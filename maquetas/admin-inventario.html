@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Panel · Inventario</title>
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#EAE0D2;--verde:#3a7d44;--rojo:#b05a5a}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:#F4EEE4;-webkit-font-smoothing:antialiased;display:flex;min-height:100vh}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  .side{width:248px;background:var(--tinta);color:#D9D1C6;flex-shrink:0;padding:26px 0;position:sticky;top:0;height:100vh;display:flex;flex-direction:column}
+  .side .brand{padding:0 26px 22px;border-bottom:1px solid #3d3933;margin-bottom:16px}
+  .side .brand .name{font-family:'Playfair Display',serif;font-size:24px;color:#F4ECE0;font-weight:700}
+  .side .brand .jp{font-size:9px;letter-spacing:.4em;color:var(--dorado);margin-top:3px}
+  .side .grp{font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:#7d756a;padding:14px 26px 8px}
+  .side a{display:flex;align-items:center;gap:12px;padding:11px 26px;font-size:14px;color:#C9C1B6;border-left:2px solid transparent}
+  .side a .ic{width:18px;text-align:center}
+  .side a:hover{background:#34302a;color:#fff}
+  .side a.on{background:#34302a;color:#fff;border-left-color:var(--dorado)}
+  .side a.lock{opacity:.45}
+  .side a .pill{margin-left:auto;font-size:9px;letter-spacing:.06em;text-transform:uppercase;background:var(--dorado);color:#2B2B2B;padding:2px 7px;border-radius:10px}
+  .side .user{margin-top:auto;padding:16px 26px 0;border-top:1px solid #3d3933;font-size:13px}
+  .side .user .av{display:inline-flex;width:30px;height:30px;border-radius:50%;background:var(--rosa-palo);color:#fff;align-items:center;justify-content:center;font-size:13px;margin-right:8px;vertical-align:middle}
+  .side .user .role{font-size:11px;color:var(--dorado)}
+
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .topbar{background:#fff;border-bottom:1px solid var(--linea);padding:18px 34px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .topbar h1{font-size:24px}
+  .topbar .note{font-size:12.5px;color:var(--gris);background:var(--crema);border:1px solid var(--linea);padding:6px 12px;border-radius:20px}
+  .topbar .note b{color:var(--dorado-osc)}
+  .content{padding:22px 34px 48px}
+
+  .tools{display:flex;gap:12px;margin-bottom:18px;flex-wrap:wrap}
+  .search{flex:1;min-width:220px;display:flex;align-items:center;gap:8px;border:1px solid var(--linea);border-radius:2px;padding:10px 14px;background:#fff;color:var(--gris);font-size:13.5px}
+  .search input{border:0;outline:0;flex:1;font-family:inherit;font-size:13.5px;background:transparent}
+  .chip{border:1px solid var(--linea);background:#fff;padding:9px 16px;border-radius:2px;font-size:13px;cursor:pointer;color:var(--gris)}
+  .chip.on{background:var(--tinta);color:#fff;border-color:var(--tinta)}
+
+  .item{background:#fff;border:1px solid var(--linea);border-radius:6px;margin-bottom:14px;overflow:hidden}
+  .item .top{display:flex;align-items:center;gap:14px;padding:16px 18px;border-bottom:1px solid var(--linea)}
+  .item .ph{width:50px;height:50px;border-radius:6px;background:linear-gradient(160deg,var(--crema),var(--beige));border:1px solid var(--linea);display:flex;align-items:center;justify-content:center;font-size:24px}
+  .item .nm{font-size:16px;font-weight:600}
+  .item .cat{font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--gris)}
+  .item .total{margin-left:auto;text-align:right;font-size:12px;color:var(--gris)}
+  .item .total b{display:block;font-family:'Playfair Display',serif;font-size:20px;color:var(--tinta)}
+
+  .var{display:flex;align-items:center;gap:14px;padding:14px 18px;border-bottom:1px solid var(--linea)}
+  .var:last-child{border-bottom:0}
+  .var .lbl{font-size:14px;min-width:150px}
+  .var .lbl .dot{width:12px;height:12px;border-radius:50%;display:inline-block;margin-right:7px;vertical-align:middle;border:1px solid rgba(0,0,0,.12)}
+  .stepper{display:inline-flex;align-items:center;border:1px solid var(--linea);border-radius:4px;overflow:hidden}
+  .stepper button{border:0;width:42px;height:42px;font-size:20px;background:#fff;cursor:pointer;color:var(--tinta)}
+  .stepper button.minus{background:#fbedec;color:var(--rojo)}
+  .stepper button.plus{background:#eef6ef;color:var(--verde)}
+  .stepper .n{min-width:54px;text-align:center;font-size:17px;font-variant-numeric:tabular-nums;font-weight:600}
+  .badge-low{font-size:11.5px;color:var(--rojo);background:#fbedec;padding:4px 10px;border-radius:20px}
+  .reason{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--gris)}
+  .reason select{font-family:inherit;font-size:13px;padding:8px 10px;border:1px solid var(--linea);border-radius:2px;background:#fff;color:var(--tinta)}
+  .save{font-size:12px;letter-spacing:.08em;text-transform:uppercase;border:1px solid var(--dorado);color:var(--dorado-osc);background:#fff;padding:9px 14px;border-radius:2px;cursor:pointer}
+  .save:hover{background:var(--dorado);color:#fff}
+
+  .mobile-head{display:none}
+  @media(max-width:820px){
+    body{display:block}
+    .side{display:none}
+    .topbar{display:none}
+    .mobile-head{display:flex;align-items:center;justify-content:space-between;background:var(--tinta);color:#F4ECE0;padding:16px 18px;position:sticky;top:0;z-index:5}
+    .mobile-head .name{font-family:'Playfair Display',serif;font-size:20px}
+    .content{padding:16px}
+    .var{flex-wrap:wrap}
+    .var .lbl{min-width:auto;flex:1}
+    .reason{margin-left:0;width:100%;justify-content:space-between;margin-top:4px}
+  }
+</style>
+</head>
+<body>
+<aside class="side">
+  <div class="brand"><img src="logo.png" alt="Saskesita" style="height:46px;width:auto;display:block;border-radius:50%"><div class="jp" style="margin-top:6px">サスケシタ · PANEL</div></div>
+  <div class="grp">Operación</div>
+  <a href="admin-dashboard.html"><span class="ic">▦</span> Dashboard</a>
+  <a href="#" class="on"><span class="ic">📦</span> Inventario</a>
+  <a href="#"><span class="ic">🧾</span> Pedidos</a>
+  <a href="admin-validacion.html"><span class="ic">💳</span> Validación de pagos <span class="pill">3</span></a>
+  <a href="#"><span class="ic">🚚</span> Envíos</a>
+  <div class="grp">Catálogo</div>
+  <a href="#"><span class="ic">🎎</span> Productos</a>
+  <a href="#"><span class="ic">👥</span> Clientes</a>
+  <a href="#" class="lock"><span class="ic">🎁</span> Promociones <span class="pill" style="background:#403b34;color:#9a9388">pronto</span></a>
+  <div class="grp">Gestión</div>
+  <a href="#"><span class="ic">📊</span> Reportes</a>
+  <a href="#"><span class="ic">⚙️</span> Configuración</a>
+  <div class="user"><span class="av">A</span> Amairani Z.<div class="role" style="margin-left:38px;margin-top:-4px">Administradora</div></div>
+</aside>
+
+<div class="mobile-head"><span class="name">saskesita · Inventario</span><span>☰</span></div>
+
+<div class="main">
+  <div class="topbar">
+    <h1>Inventario</h1>
+    <span class="note">Inventario <b>único</b> · web + bazares · cada cambio queda registrado</span>
+  </div>
+
+  <div class="content">
+    <div class="tools">
+      <div class="search">🔍 <input placeholder="Buscar producto…"></div>
+      <div class="chip on">Todos</div>
+      <div class="chip">Stock bajo</div>
+      <div class="chip">En preventa</div>
+    </div>
+
+    <!-- Producto 1 -->
+    <div class="item">
+      <div class="top">
+        <div class="ph">🎎</div>
+        <div><div class="nm">Naruto Uzumaki</div><div class="cat">Figura</div></div>
+        <div class="total">Stock total<b>7</b></div>
+      </div>
+      <div class="var">
+        <span class="lbl"><span class="dot" style="background:#D86A5C"></span>Talla M · Rojo &nbsp; <span class="badge-low">Bajo · 3</span></span>
+        <div class="stepper"><button class="minus">−</button><span class="n">3</span><button class="plus">+</button></div>
+        <div class="reason">Motivo: <select><option>Venta en bazar</option><option>Reabasto</option><option>Merma</option><option>Ajuste</option></select><button class="save">Guardar</button></div>
+      </div>
+      <div class="var">
+        <span class="lbl"><span class="dot" style="background:#5C7BD8"></span>Talla M · Azul</span>
+        <div class="stepper"><button class="minus">−</button><span class="n">4</span><button class="plus">+</button></div>
+        <div class="reason">Motivo: <select><option>Venta en bazar</option><option>Reabasto</option><option>Merma</option><option>Ajuste</option></select><button class="save">Guardar</button></div>
+      </div>
+    </div>
+
+    <!-- Producto 2 -->
+    <div class="item">
+      <div class="top">
+        <div class="ph">🧸</div>
+        <div><div class="nm">Totoro Suave</div><div class="cat">Peluche</div></div>
+        <div class="total">Stock total<b>2</b></div>
+      </div>
+      <div class="var">
+        <span class="lbl">Tamaño Grande &nbsp; <span class="badge-low">Bajo · 2</span></span>
+        <div class="stepper"><button class="minus">−</button><span class="n">2</span><button class="plus">+</button></div>
+        <div class="reason">Motivo: <select><option>Venta en bazar</option><option>Reabasto</option><option>Merma</option><option>Ajuste</option></select><button class="save">Guardar</button></div>
+      </div>
+    </div>
+
+    <!-- Producto 3 -->
+    <div class="item">
+      <div class="top">
+        <div class="ph">📚</div>
+        <div><div class="nm">Chainsaw Man · Vol. 1</div><div class="cat">Manga</div></div>
+        <div class="total">Stock total<b>18</b></div>
+      </div>
+      <div class="var">
+        <span class="lbl">Edición estándar</span>
+        <div class="stepper"><button class="minus">−</button><span class="n">18</span><button class="plus">+</button></div>
+        <div class="reason">Motivo: <select><option>Venta en bazar</option><option>Reabasto</option><option>Merma</option><option>Ajuste</option></select><button class="save">Guardar</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

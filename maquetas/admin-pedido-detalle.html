@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Panel · Pedido #1041</title>
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#EAE0D2;--verde:#3a7d44;--rojo:#b05a5a}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:#F4EEE4;-webkit-font-smoothing:antialiased;display:flex;min-height:100vh}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  .side{width:248px;background:var(--tinta);color:#D9D1C6;flex-shrink:0;padding:26px 0;position:sticky;top:0;height:100vh;display:flex;flex-direction:column}
+  .side .brand{padding:0 26px 22px;border-bottom:1px solid #3d3933;margin-bottom:16px}
+  .side .brand .name{font-family:'Playfair Display',serif;font-size:24px;color:#F4ECE0;font-weight:700}
+  .side .brand .jp{font-size:9px;letter-spacing:.4em;color:var(--dorado);margin-top:3px}
+  .side .grp{font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:#7d756a;padding:14px 26px 8px}
+  .side a{display:flex;align-items:center;gap:12px;padding:11px 26px;font-size:14px;color:#C9C1B6;border-left:2px solid transparent}
+  .side a .ic{width:18px;text-align:center}
+  .side a:hover{background:#34302a;color:#fff}
+  .side a.on{background:#34302a;color:#fff;border-left-color:var(--dorado)}
+  .side a.lock{opacity:.45}
+  .side a .pill{margin-left:auto;font-size:9px;letter-spacing:.06em;text-transform:uppercase;background:var(--dorado);color:#2B2B2B;padding:2px 7px;border-radius:10px}
+  .side .user{margin-top:auto;padding:16px 26px 0;border-top:1px solid #3d3933;font-size:13px}
+  .side .user .av{display:inline-flex;width:30px;height:30px;border-radius:50%;background:var(--rosa-palo);color:#fff;align-items:center;justify-content:center;font-size:13px;margin-right:8px;vertical-align:middle}
+  .side .user .role{font-size:11px;color:var(--dorado)}
+
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .topbar{background:#fff;border-bottom:1px solid var(--linea);padding:18px 34px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .topbar .crumbs{font-size:13px;color:var(--gris)}
+  .topbar .crumbs a:hover{color:var(--dorado-osc)}
+  .topbar .crumbs .sep{margin:0 6px;color:var(--beige)}
+  .topbar h1{font-size:24px;margin-top:2px}
+  .topbar .st{font-size:11.5px;letter-spacing:.04em;padding:5px 12px;border-radius:20px;background:#fdf3e0;color:var(--dorado-osc)}
+  .content{padding:26px 34px 48px;display:grid;grid-template-columns:1.3fr 1fr;gap:24px;align-items:start}
+
+  .card{background:#fff;border:1px solid var(--linea);border-radius:4px;overflow:hidden;margin-bottom:24px}
+  .card .hd{padding:18px 22px;border-bottom:1px solid var(--linea);display:flex;justify-content:space-between;align-items:center}
+  .card .hd h2{font-size:18px}
+  .card .hd .tag{font-size:11px;letter-spacing:.06em;color:var(--gris)}
+  .card .bd{padding:18px 22px}
+
+  /* Artículos */
+  .line{display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid var(--linea)}
+  .line:last-child{border-bottom:0}
+  .line .em{width:48px;height:48px;border-radius:6px;background:linear-gradient(160deg,var(--crema),var(--beige));border:1px solid var(--linea);display:flex;align-items:center;justify-content:center;font-size:24px;flex-shrink:0}
+  .line .nm{font-size:14.5px;font-weight:600}
+  .line .vr{font-size:12px;color:var(--gris);margin-top:2px}
+  .line .qt{margin-left:auto;font-size:13px;color:var(--gris);text-align:right;min-width:48px}
+  .line .pr{font-family:'Playfair Display',serif;font-size:16px;text-align:right;min-width:84px;font-variant-numeric:tabular-nums}
+
+  /* Totales */
+  .tot{margin-top:6px}
+  .tr{display:flex;justify-content:space-between;padding:8px 0;font-size:14px}
+  .tr.grand{border-top:1px solid var(--linea);margin-top:6px;padding-top:14px;font-size:16px}
+  .tr.grand b{font-family:'Playfair Display',serif;font-size:22px}
+  .tr .gris{color:var(--gris)}
+  .mono{font-variant-numeric:tabular-nums}
+
+  /* Preventa */
+  .preventa{background:linear-gradient(160deg,#fff,var(--rosa-suave));border:1px solid var(--rosa-palo);border-radius:6px;padding:16px 18px;margin-top:16px}
+  .preventa .pt{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#a85f74;margin-bottom:10px;font-weight:600}
+  .preventa .tr{padding:5px 0;font-size:13.5px}
+
+  /* Campos */
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px 22px}
+  .f .k{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--gris)}
+  .f .v{font-size:14.5px;margin-top:3px}
+  .f.full{grid-column:1/-1}
+  .addr{font-size:14px;line-height:1.7}
+
+  /* Timeline */
+  .tl{padding:6px 0}
+  .step{display:flex;gap:14px;position:relative;padding-bottom:22px}
+  .step:last-child{padding-bottom:0}
+  .step .marker{width:26px;flex-shrink:0;display:flex;flex-direction:column;align-items:center}
+  .step .dot{width:14px;height:14px;border-radius:50%;border:2px solid var(--linea);background:#fff;z-index:2}
+  .step.done .dot{background:var(--verde);border-color:var(--verde)}
+  .step.now .dot{background:var(--dorado);border-color:var(--dorado);box-shadow:0 0 0 4px #f3e6cd}
+  .step .liney{flex:1;width:2px;background:var(--linea);margin-top:2px}
+  .step.done .liney{background:var(--verde)}
+  .step:last-child .liney{display:none}
+  .step .txt .t{font-size:14px;font-weight:600}
+  .step .txt .d{font-size:12px;color:var(--gris);margin-top:2px}
+  .step.pending .txt .t{color:var(--gris);font-weight:500}
+
+  /* Acciones */
+  .actions{display:flex;flex-direction:column;gap:10px}
+  .btn{text-align:center;font-size:13px;letter-spacing:.08em;text-transform:uppercase;padding:13px;border-radius:2px;cursor:pointer;font-family:inherit;border:1px solid}
+  .btn.ok{background:var(--verde);border-color:var(--verde);color:#fff}
+  .btn.ok:hover{background:#2f6638}
+  .btn.gold{background:var(--dorado);border-color:var(--dorado);color:#fff}
+  .btn.gold:hover{background:var(--dorado-osc)}
+  .btn.no{background:#fff;border-color:var(--rojo);color:var(--rojo)}
+  .btn.no:hover{background:#fbedec}
+
+  .cliente .av{display:inline-flex;width:42px;height:42px;border-radius:50%;background:var(--rosa-palo);color:#fff;align-items:center;justify-content:center;font-size:18px;margin-right:12px;vertical-align:middle}
+  .cliente .row{display:flex;align-items:center;margin-bottom:14px}
+  .cliente .nm{font-weight:600;font-size:15px}
+  .cliente .sub{font-size:12px;color:var(--gris)}
+
+  .mobile-head{display:none}
+  @media(max-width:1080px){.content{grid-template-columns:1fr}}
+  @media(max-width:980px){
+    body{display:block}
+    .side{display:none}
+    .topbar{display:none}
+    .mobile-head{display:flex;align-items:center;justify-content:space-between;background:var(--tinta);color:#F4ECE0;padding:16px 18px;position:sticky;top:0;z-index:5}
+    .mobile-head .name{font-family:'Playfair Display',serif;font-size:20px}
+    .content{padding:16px;grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<aside class="side">
+  <div class="brand"><img src="logo.png" alt="Saskesita" style="height:46px;width:auto;display:block;border-radius:50%"><div class="jp" style="margin-top:6px">サスケシタ · PANEL</div></div>
+  <div class="grp">Operación</div>
+  <a href="admin-dashboard.html"><span class="ic">▦</span> Dashboard</a>
+  <a href="admin-inventario.html"><span class="ic">📦</span> Inventario</a>
+  <a href="admin-pedidos.html" class="on"><span class="ic">🧾</span> Pedidos</a>
+  <a href="admin-validacion.html"><span class="ic">💳</span> Validación de pagos <span class="pill">3</span></a>
+  <a href="admin-envios.html"><span class="ic">🚚</span> Envíos</a>
+  <div class="grp">Catálogo</div>
+  <a href="admin-productos.html"><span class="ic">🎎</span> Productos</a>
+  <a href="admin-clientes.html"><span class="ic">👥</span> Clientes</a>
+  <a href="#" class="lock"><span class="ic">🎁</span> Promociones <span class="pill" style="background:#403b34;color:#9a9388">pronto</span></a>
+  <div class="grp">Gestión</div>
+  <a href="#"><span class="ic">📊</span> Reportes</a>
+  <a href="admin-configuracion.html"><span class="ic">⚙️</span> Configuración</a>
+  <div class="user"><span class="av">A</span> Amairani Z.<div class="role" style="margin-left:38px;margin-top:-4px">Administradora</div></div>
+</aside>
+
+<div class="mobile-head"><span class="name">saskesita · #1041</span><span>☰</span></div>
+
+<div class="main">
+  <div class="topbar">
+    <div>
+      <div class="crumbs"><a href="admin-pedidos.html">Pedidos</a><span class="sep">/</span>#1041</div>
+      <h1>Pedido #1041</h1>
+    </div>
+    <span class="st">Por validar</span>
+  </div>
+
+  <div class="content">
+
+    <!-- COLUMNA IZQUIERDA -->
+    <div class="col">
+
+      <!-- Artículos -->
+      <div class="card">
+        <div class="hd"><h2>Artículos del pedido</h2><span class="tag">3 productos</span></div>
+        <div class="bd">
+          <div class="line">
+            <div class="em">🎎</div>
+            <div><div class="nm">Naruto Uzumaki</div><div class="vr">Talla M · Rojo</div></div>
+            <div class="qt">×1</div>
+            <div class="pr">$349.00</div>
+          </div>
+          <div class="line">
+            <div class="em">🧸</div>
+            <div><div class="nm">Totoro Suave</div><div class="vr">Tamaño Grande</div></div>
+            <div class="qt">×1</div>
+            <div class="pr">$280.00</div>
+          </div>
+          <div class="line">
+            <div class="em">📚</div>
+            <div><div class="nm">Chainsaw Man · Vol. 1</div><div class="vr">Edición estándar</div></div>
+            <div class="qt">×1</div>
+            <div class="pr">$50.00</div>
+          </div>
+
+          <div class="tot">
+            <div class="tr"><span class="gris">Subtotal</span><span class="mono">$679.00</span></div>
+            <div class="tr"><span class="gris">Envío · Estafeta</span><span class="mono">$0.00</span></div>
+            <div class="tr grand"><span>Total</span><b class="mono">$679.00</b></div>
+          </div>
+
+          <!-- Bloque preventa (visible solo en pedidos de preventa) -->
+          <div class="preventa">
+            <div class="pt">🌸 Pedido en preventa</div>
+            <div class="tr"><span class="gris">Anticipo (50%) · pagado</span><span class="mono">$339.50</span></div>
+            <div class="tr"><span class="gris">Saldo pendiente</span><span class="mono">$339.50</span></div>
+            <div class="tr"><span class="gris">Fecha estimada de llegada</span><span>Jul 2026</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pago -->
+      <div class="card">
+        <div class="hd"><h2>Datos de pago</h2></div>
+        <div class="bd">
+          <div class="grid2">
+            <div class="f"><div class="k">Método</div><div class="v">Transferencia manual</div></div>
+            <div class="f"><div class="k">Estado del pago</div><div class="v">Por validar</div></div>
+            <div class="f"><div class="k">Monto</div><div class="v mono">$679.00 MXN</div></div>
+            <div class="f"><div class="k">Comprobante</div><div class="v"><a href="admin-validacion.html" style="color:var(--dorado-osc)">Ver comprobante →</a></div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dirección de envío -->
+      <div class="card">
+        <div class="hd"><h2>Dirección de envío</h2></div>
+        <div class="bd">
+          <div class="addr">
+            <b>Brenda Mora</b><br>
+            Calle Cuauhtémoc 1245, Int. 3<br>
+            Col. Progreso, Acapulco de Juárez<br>
+            Guerrero, C.P. 39350<br>
+            Tel. 744 123 4567
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- COLUMNA DERECHA -->
+    <div class="col">
+
+      <!-- Línea de tiempo -->
+      <div class="card">
+        <div class="hd"><h2>Estado del pedido</h2></div>
+        <div class="bd">
+          <div class="tl">
+            <div class="step done">
+              <div class="marker"><div class="dot"></div><div class="liney"></div></div>
+              <div class="txt"><div class="t">Creado</div><div class="d">8 jun 2026, 11:42</div></div>
+            </div>
+            <div class="step now">
+              <div class="marker"><div class="dot"></div><div class="liney"></div></div>
+              <div class="txt"><div class="t">Pagado</div><div class="d">Esperando validación del comprobante</div></div>
+            </div>
+            <div class="step pending">
+              <div class="marker"><div class="dot"></div><div class="liney"></div></div>
+              <div class="txt"><div class="t">En preparación</div><div class="d">Pendiente</div></div>
+            </div>
+            <div class="step pending">
+              <div class="marker"><div class="dot"></div><div class="liney"></div></div>
+              <div class="txt"><div class="t">Enviado</div><div class="d">Pendiente</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Acciones -->
+      <div class="card">
+        <div class="hd"><h2>Acciones</h2></div>
+        <div class="bd">
+          <div class="actions">
+            <button class="btn ok">✓ Marcar como pagado</button>
+            <button class="btn gold">📦 Preparar envío</button>
+            <button class="btn no">✕ Cancelar pedido</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cliente -->
+      <div class="card cliente">
+        <div class="hd"><h2>Cliente</h2></div>
+        <div class="bd">
+          <div class="row"><span class="av">B</span><div><div class="nm">Brenda Mora</div><div class="sub">Compró como invitado</div></div></div>
+          <div class="grid2">
+            <div class="f"><div class="k">Correo</div><div class="v">brenda@correo.com</div></div>
+            <div class="f"><div class="k">Teléfono</div><div class="v">744 123 4567</div></div>
+            <div class="f full"><div class="k">Pedidos previos</div><div class="v">1 pedido · $1,290.00</div></div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+</body>
+</html>

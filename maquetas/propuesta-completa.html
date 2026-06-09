@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Propuesta de diseño completa</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#E7DCCD}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:#EFE7DA;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1240px;margin:0 auto;padding:0 24px}
+
+  /* Portada */
+  .cover{background:linear-gradient(160deg,var(--rosa-suave),var(--crema) 55%,var(--beige));text-align:center;padding:70px 24px 60px}
+  .cover .name{font-family:'Playfair Display',serif;font-size:58px;font-weight:700}
+  .cover .jp{font-size:13px;letter-spacing:.5em;color:var(--gris);margin-top:6px}
+  .cover .kick{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--dorado-osc);margin-top:26px}
+  .cover h1{font-family:'Playfair Display',serif;font-style:italic;font-weight:500;font-size:34px;margin-top:8px}
+  .cover p{color:var(--gris);max-width:560px;margin:14px auto 0}
+  .pal{display:flex;gap:10px;justify-content:center;margin-top:22px}
+  .pal i{width:30px;height:30px;border-radius:50%;border:1px solid rgba(0,0,0,.08)}
+
+  /* Sección */
+  .section-title{text-align:center;padding:54px 0 8px}
+  .section-title .n{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--dorado-osc)}
+  .section-title h2{font-family:'Playfair Display',serif;font-size:30px;font-style:italic;font-weight:500;margin-top:6px}
+  .section-title .rule{width:54px;height:1px;background:var(--dorado);margin:14px auto 0}
+
+  /* Tarjeta de pantalla */
+  .screen{background:#fff;border:1px solid var(--linea);border-radius:8px;overflow:hidden;margin:26px 0;box-shadow:0 10px 30px rgba(43,43,43,.07)}
+  .screen .bar{display:flex;align-items:center;gap:10px;padding:13px 18px;border-bottom:1px solid var(--linea);background:var(--crema)}
+  .screen .dots{display:flex;gap:6px}
+  .screen .dots span{width:10px;height:10px;border-radius:50%;display:block}
+  .screen .num{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#fff;background:var(--dorado);border-radius:20px;padding:3px 10px}
+  .screen .t{font-family:'Playfair Display',serif;font-size:17px}
+  .screen .d{font-size:12.5px;color:var(--gris);margin-left:auto}
+  .screen .frame{width:100%;border:0;display:block;background:#fff}
+
+  .footer{text-align:center;color:var(--gris);font-size:12.5px;padding:40px 0 60px}
+
+  @media print{
+    body{background:#fff}
+    .screen{break-inside:avoid;box-shadow:none}
+  }
+</style>
+</head>
+<body>
+
+<header class="cover">
+  <div class="name">saskesita</div>
+  <div class="jp">サスケシタ</div>
+  <div class="kick">Propuesta de diseño · Dirección Editorial / Premium</div>
+  <h1>Tu tienda en línea, pantalla por pantalla</h1>
+  <p>Propuesta visual completa: la tienda que verán tus clientes, su área de cuenta y el panel con el que tú la administras. Estética de boutique japonesa premium.</p>
+  <div class="pal">
+    <i style="background:#E8B4C0" title="Rosa palo"></i>
+    <i style="background:#FAF4EC" title="Crema"></i>
+    <i style="background:#E3D5C3" title="Beige"></i>
+    <i style="background:#C9A86A" title="Dorado"></i>
+    <i style="background:#2B2B2B" title="Tinta"></i>
+  </div>
+</header>
+
+<div class="wrap" id="contenido"></div>
+
+<div class="footer">Saskesita · サスケシタ · Acapulco, México · Maqueta de diseño — las fotos son marcadores temporales.</div>
+
+<script>
+  const SECCIONES = [
+    { titulo: "La tienda", subtitulo: "Lo que ve tu cliente", pantallas: [
+      ["inicio.html", "Inicio", "Página principal"],
+      ["catalogo.html", "Catálogo con filtros", "Listado por categoría"],
+      ["ficha-producto.html", "Ficha de producto", "Variantes y preventa"],
+      ["carrito.html", "Carrito", "Resumen y anticipo"],
+      ["checkout.html", "Checkout / pago", "Datos, envío y método de pago"],
+      ["confirmacion.html", "Confirmación de pedido", "¡Gracias por tu compra!"],
+      ["pago-validacion.html", "Pago en validación", "Tras subir comprobante"],
+      ["login.html", "Acceso / registro", "Login social y por correo"],
+      ["apoyo.html", "Ayuda y contacto", "Cómo comprar, envíos, FAQ"],
+      ["legal.html", "Legal", "Privacidad, términos, devoluciones"],
+    ]},
+    { titulo: "Mi cuenta", subtitulo: "El cliente gestiona lo suyo", pantallas: [
+      ["cuenta-pedidos.html", "Mis pedidos", "Historial y rastreo"],
+      ["cuenta-preventas.html", "Mis preventas y saldo", "Anticipos y crédito a favor"],
+      ["cuenta-datos.html", "Mis datos y direcciones", "Perfil del cliente"],
+    ]},
+    { titulo: "El panel de administración", subtitulo: "Tu centro de control", pantallas: [
+      ["admin-login.html", "Acceso al panel", "Con verificación en dos pasos"],
+      ["admin-dashboard.html", "Dashboard y reportes", "Los 4 bloques de reportes"],
+      ["admin-pedidos.html", "Pedidos", "Lista y filtros"],
+      ["admin-pedido-detalle.html", "Detalle de pedido", "Estados y acciones"],
+      ["admin-validacion.html", "Validación de pagos", "Bandeja de comprobantes"],
+      ["admin-envios.html", "Envíos / guías", "Preparar y rastrear"],
+      ["admin-inventario.html", "Inventario", "Ajuste rápido por variante"],
+      ["admin-productos.html", "Productos", "Catálogo del panel"],
+      ["admin-producto-edicion.html", "Alta / edición de producto", "Variantes y preventa"],
+      ["admin-clientes.html", "Clientes", "Base de clientes"],
+      ["admin-configuracion.html", "Configuración", "Envíos, pagos, usuarios, legal"],
+    ]},
+  ];
+
+  const cont = document.getElementById("contenido");
+  let n = 0;
+  SECCIONES.forEach(sec => {
+    const h = document.createElement("div");
+    h.className = "section-title";
+    h.innerHTML = `<div class="n">${sec.subtitulo}</div><h2>${sec.titulo}</h2><div class="rule"></div>`;
+    cont.appendChild(h);
+
+    sec.pantallas.forEach(([archivo, titulo, desc]) => {
+      n++;
+      const card = document.createElement("div");
+      card.className = "screen";
+      card.innerHTML = `
+        <div class="bar">
+          <span class="dots"><span style="background:#E8B4C0"></span><span style="background:#E3D5C3"></span><span style="background:#C9A86A"></span></span>
+          <span class="num">${String(n).padStart(2,"0")}</span>
+          <span class="t">${titulo}</span>
+          <span class="d">${desc}</span>
+        </div>
+        <iframe class="frame" src="${archivo}" loading="lazy" scrolling="no" style="height:1400px"></iframe>`;
+      cont.appendChild(card);
+    });
+  });
+
+  // Ajusta cada iframe a la altura de su contenido (mismo origen vía servidor local).
+  function ajustar(f){
+    try{
+      const doc = f.contentWindow.document;
+      const alto = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight);
+      if (alto > 50) f.style.height = alto + "px";
+    }catch(e){ /* origen distinto: se queda con la altura por defecto */ }
+  }
+  document.querySelectorAll("iframe").forEach(f=>{
+    f.addEventListener("load", ()=>{ ajustar(f); setTimeout(()=>ajustar(f), 500); setTimeout(()=>ajustar(f), 1500); });
+  });
+</script>
+
+</body>
+</html>

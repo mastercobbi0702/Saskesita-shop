@@ -1,0 +1,23 @@
+# === Saskesita · .gitignore raíz ===
+
+# Sistema
+.DS_Store
+*.log
+
+# Dependencias y build (app Next.js en saskesita/)
+**/node_modules/
+**/.next/
+**/out/
+**/build/
+
+# Variables de entorno (NUNCA subir secretos)
+.env
+.env.*
+!.env.example
+
+# Artefactos regenerables pesados
+maquetas/Propuesta-Saskesita.pdf
+
+# TypeScript incremental
+**/*.tsbuildinfo
+**/next-env.d.ts

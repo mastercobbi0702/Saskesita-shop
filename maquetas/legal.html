@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="logo.png">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Aviso legal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#E7DCCD;--verde:#3A7D44;--rojo:#B05A5A;--rosa-vivo:#E484A8}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:var(--crema);line-height:1.65;-webkit-font-smoothing:antialiased}
+  h1,h2,h3,h4,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+  .topbar{background:var(--tinta);color:#F4ECE0;font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;text-align:center;padding:9px 0}
+  .topbar span{color:var(--dorado)}
+  header{background:var(--crema);border-bottom:1px solid var(--linea)}
+  .head{display:flex;align-items:center;gap:28px;padding:22px 0}
+  .logo .name{font-family:'Playfair Display',serif;font-size:30px;font-weight:700}
+  .logo .jp{display:block;font-size:11px;letter-spacing:.45em;color:var(--gris);margin-top:2px;padding-left:3px}
+  .search{flex:1;display:flex;align-items:center;border:1px solid var(--linea);border-radius:2px;background:#fff;padding:10px 14px;color:var(--gris)}
+  .search input{border:0;outline:0;flex:1;font-family:inherit;font-size:14px;background:transparent}
+  .icons{display:flex;gap:20px;font-size:19px}
+  .icons a:hover{color:var(--dorado)}
+
+  .pagehead{text-align:center;padding:46px 0 6px}
+  .pagehead .kick{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--dorado-osc)}
+  .pagehead h1{font-size:38px;font-style:italic;font-weight:500;margin-top:8px}
+
+  /* Aviso borrador */
+  .draft{max-width:1180px;margin:24px auto 0;background:#FaF0DD;border:1px solid #E8D6AE;border-radius:3px;padding:14px 20px;font-size:13px;color:#8a6d2f;display:flex;align-items:center;gap:10px}
+  .draft .em{font-size:18px}
+  .draft b{font-family:'Playfair Display',serif}
+
+  .legal{display:grid;grid-template-columns:260px 1fr;gap:40px;padding:30px 0 80px;align-items:start}
+  /* Índice lateral */
+  .index{position:sticky;top:24px;background:#fff;border:1px solid var(--linea);border-radius:12px;overflow:hidden}
+  .index .ih{padding:18px 22px;border-bottom:1px solid var(--linea);font-family:'Playfair Display',serif;font-size:14px;letter-spacing:.04em;color:var(--gris);text-transform:uppercase}
+  .index nav a{display:block;padding:14px 22px;font-size:14px;color:#4a463f;border-left:3px solid transparent;border-bottom:1px solid var(--linea);transition:background .2s}
+  .index nav a:last-child{border-bottom:0}
+  .index nav a:hover{background:var(--crema)}
+  .index nav a.active{background:var(--rosa-suave);border-left-color:var(--dorado);color:var(--tinta);font-weight:500}
+  .index nav a small{display:block;font-size:11px;color:var(--gris);letter-spacing:.04em;margin-top:2px;font-weight:400}
+  .index .upd{padding:16px 22px;border-top:1px solid var(--linea);font-size:11.5px;color:var(--gris)}
+
+  /* Documento */
+  .doc article{background:#fff;border:1px solid var(--linea);border-radius:12px;padding:42px 48px;margin-bottom:26px;scroll-margin-top:24px}
+  .doc .law{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--dorado-osc)}
+  .doc h2{font-size:28px;font-style:italic;font-weight:500;margin:6px 0 4px}
+  .doc .docrule{width:48px;height:1px;background:var(--dorado);margin:14px 0 26px}
+  .doc h3{font-size:18px;margin:30px 0 10px;display:flex;align-items:baseline;gap:10px}
+  .doc h3 .num{font-size:13px;color:var(--dorado-osc);font-family:'Inter',sans-serif;letter-spacing:.06em}
+  .doc h3:first-of-type{margin-top:0}
+  .doc p{font-size:14.5px;color:#403c35;margin-bottom:14px}
+  .doc ul{margin:0 0 16px 20px}
+  .doc li{font-size:14.5px;color:#403c35;margin-bottom:8px}
+  .doc .callout{background:var(--crema);border-left:3px solid var(--dorado);padding:14px 20px;font-size:13.5px;color:#5a5249;margin-bottom:16px}
+
+  footer{background:var(--tinta);color:#9a9388;padding:28px 0;font-size:12.5px;text-align:center;letter-spacing:.05em;margin-top:30px}
+
+  @media(max-width:880px){.legal{grid-template-columns:1fr}.index{position:static}.search{display:none}.doc article{padding:30px 24px}}
+</style>
+</head>
+<body>
+<div class="topbar">Envío gratis en compras desde <span>$5,000</span> &nbsp;·&nbsp; Preventas abiertas cada mes</div>
+<header>
+  <div class="wrap head">
+    <div class="logo"><a href="inicio.html"><img src="logo.png" alt="Saskesita · Tiendita online" style="height:54px;width:auto;display:block"></a></div>
+    <div class="search"><input placeholder="Buscar figuras, peluches, blind box…"><span>🔍</span></div>
+    <div class="icons"><a href="#" style="color:var(--rosa-vivo)">♡</a><a href="cuenta-pedidos.html">👤</a><a href="carrito.html">🛒</a></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="pagehead"><div class="kick">Información legal</div><h1>Avisos y políticas</h1></div>
+</div>
+
+<div class="draft wrap"><span class="em">⚠️</span> <span><b>Borrador para revisión legal.</b> Este texto es representativo y debe ser validado por un abogado antes de publicarse.</span></div>
+
+<div class="wrap">
+  <div class="legal">
+    <!-- ÍNDICE LATERAL -->
+    <aside class="index">
+      <div class="ih">Índice</div>
+      <nav>
+        <a href="#privacidad" class="active">Aviso de Privacidad <small>LFPDPPP</small></a>
+        <a href="#terminos">Términos y Condiciones <small>De uso y compra</small></a>
+        <a href="#devoluciones">Política de Devoluciones <small>PROFECO</small></a>
+      </nav>
+      <div class="upd">Última actualización: 8 de junio de 2026</div>
+    </aside>
+
+    <!-- DOCUMENTO -->
+    <div class="doc">
+
+      <!-- AVISO DE PRIVACIDAD -->
+      <article id="privacidad">
+        <div class="law">Conforme a la LFPDPPP</div>
+        <h2>Aviso de Privacidad</h2>
+        <div class="docrule"></div>
+
+        <p>Saskesita, con domicilio en la ciudad de Acapulco de Juárez, Guerrero, México (en adelante, "Saskesita" o "nosotros"), es responsable del tratamiento de sus datos personales conforme a la Ley Federal de Protección de Datos Personales en Posesión de los Particulares (LFPDPPP), su Reglamento y los presentes lineamientos.</p>
+
+        <h3><span class="num">1.</span> Datos que recabamos</h3>
+        <p>Para procesar tus compras y mantener contacto contigo, recabamos los siguientes datos personales:</p>
+        <ul>
+          <li>Datos de identificación: nombre completo.</li>
+          <li>Datos de contacto: correo electrónico, teléfono y domicilio de envío.</li>
+          <li>Datos de tu cuenta: identificador del proveedor de inicio de sesión (por ejemplo, Google).</li>
+        </ul>
+        <p>No recabamos datos personales sensibles. Los datos de tu tarjeta son procesados directamente por nuestra plataforma de pagos y nunca se almacenan en nuestros servidores.</p>
+
+        <h3><span class="num">2.</span> Finalidades del tratamiento</h3>
+        <p>Tus datos se utilizan para finalidades primarias necesarias para nuestra relación comercial: procesar y enviar tus pedidos, gestionar preventas y saldos a favor, emitir comprobantes y brindarte atención al cliente.</p>
+        <p>De manera secundaria, y solo si lo consientes, podremos enviarte avisos sobre nuevas preventas, promociones y novedades. Puedes negarte a estas finalidades sin que ello afecte tu compra.</p>
+
+        <h3><span class="num">3.</span> Derechos ARCO</h3>
+        <p>En todo momento puedes ejercer tus derechos de Acceso, Rectificación, Cancelación u Oposición (ARCO), así como revocar tu consentimiento, enviando una solicitud al correo indicado más abajo.</p>
+        <div class="callout">Para ejercer tus derechos ARCO escríbenos a <b>privacidad@saskesita.mx</b>. Atenderemos tu solicitud en un plazo máximo de 20 días hábiles.</div>
+
+        <h3><span class="num">4.</span> Transferencia de datos</h3>
+        <p>Compartimos tus datos únicamente con proveedores necesarios para cumplir el servicio (paqueterías y procesadores de pago), quienes están obligados a mantener su confidencialidad. No vendemos ni cedemos tu información a terceros con fines comerciales.</p>
+
+        <h3><span class="num">5.</span> Cambios al aviso</h3>
+        <p>Cualquier modificación a este Aviso de Privacidad se publicará en esta misma página, indicando la fecha de la última actualización.</p>
+      </article>
+
+      <!-- TÉRMINOS Y CONDICIONES -->
+      <article id="terminos">
+        <div class="law">Condiciones de uso y compra</div>
+        <h2>Términos y Condiciones</h2>
+        <div class="docrule"></div>
+
+        <p>El uso de este sitio y la realización de compras implican la aceptación plena de los siguientes términos y condiciones. Te recomendamos leerlos antes de completar tu pedido.</p>
+
+        <h3><span class="num">1.</span> Productos y disponibilidad</h3>
+        <p>Todos nuestros productos son coleccionables originales importados de Japón. Las imágenes son ilustrativas y pueden presentar variaciones mínimas de color o empaque respecto al artículo recibido. La disponibilidad está sujeta a existencias.</p>
+
+        <h3><span class="num">2.</span> Precios y pagos</h3>
+        <p>Los precios se expresan en pesos mexicanos (MXN) e incluyen impuestos. Nos reservamos el derecho de actualizarlos sin previo aviso; el precio aplicable será el vigente al momento de confirmar tu compra. Aceptamos tarjeta, meses sin intereses, OXXO, SPEI y Mercado Pago.</p>
+
+        <h3><span class="num">3.</span> Preventas, anticipos y saldos</h3>
+        <p>En las preventas pagas un anticipo (30%, 50% o 100% según el producto) para apartar tu pieza. Cuando el artículo llega a bodega te notificamos por correo y WhatsApp.</p>
+        <div class="callout">Tras el aviso de llegada cuentas con <b>7 días naturales</b> para liquidar el saldo. Si no liquidas en ese plazo, el anticipo se convertirá en saldo a favor utilizable en futuras compras y la pieza podrá ofrecerse nuevamente.</div>
+
+        <h3><span class="num">4.</span> Envíos</h3>
+        <p>Realizamos envíos a todo México mediante Estafeta, FedEx y Correos de México. El envío es gratuito en compras iguales o mayores a $5,000 MXN. El pago contra entrega está disponible únicamente dentro de la ciudad de Acapulco.</p>
+
+        <h3><span class="num">5.</span> Propiedad intelectual</h3>
+        <p>Las marcas, logotipos y contenidos de este sitio son propiedad de Saskesita o de sus respectivos titulares y no pueden reproducirse sin autorización.</p>
+
+        <h3><span class="num">6.</span> Legislación aplicable</h3>
+        <p>Estos términos se rigen por las leyes de los Estados Unidos Mexicanos. Para cualquier controversia, las partes se someten a los tribunales competentes de Acapulco, Guerrero.</p>
+      </article>
+
+      <!-- POLÍTICA DE DEVOLUCIONES -->
+      <article id="devoluciones">
+        <div class="law">En cumplimiento de la PROFECO</div>
+        <h2>Política de Devoluciones</h2>
+        <div class="docrule"></div>
+
+        <p>En Saskesita queremos que disfrutes tu colección con total tranquilidad. Esta política se apega a la Ley Federal de Protección al Consumidor y a los lineamientos de la PROFECO.</p>
+
+        <h3><span class="num">1.</span> Plazo y condiciones</h3>
+        <p>Cuentas con <b>5 días naturales</b> a partir de la recepción de tu pedido para solicitar un cambio o devolución, siempre que el producto:</p>
+        <ul>
+          <li>Se encuentre sin usar y en su empaque original, con sus etiquetas y accesorios.</li>
+          <li>No corresponda a artículos de edición limitada o personalizados, salvo defecto de fábrica.</li>
+        </ul>
+
+        <h3><span class="num">2.</span> Productos con defecto</h3>
+        <p>Si tu artículo llega dañado o con un defecto de fábrica, contáctanos dentro de las 48 horas siguientes a la entrega, adjuntando fotografías. Cubriremos el costo del envío de reemplazo o te ofreceremos la devolución íntegra de tu dinero.</p>
+
+        <h3><span class="num">3.</span> Cómo solicitar una devolución</h3>
+        <p>Escríbenos por WhatsApp o al correo de atención indicando tu número de pedido y el motivo. Te guiaremos en el proceso y te proporcionaremos la guía de retorno cuando corresponda.</p>
+        <div class="callout">Las devoluciones por arrepentimiento (producto sin defecto) corren por cuenta del cliente en cuanto al envío de retorno. El reembolso se procesa al mismo método de pago en un plazo de 5 a 10 días hábiles.</div>
+
+        <h3><span class="num">4.</span> Reembolsos y saldo a favor</h3>
+        <p>Según el caso, podrás elegir entre el reembolso al método de pago original o un saldo a favor en tu cuenta, aplicable a tu próxima compra y sin fecha de caducidad.</p>
+
+        <h3><span class="num">5.</span> Contacto</h3>
+        <p>Para cualquier duda sobre esta política, escríbenos a <b>hola@saskesita.mx</b> o por WhatsApp. Estamos para ayudarte.</p>
+      </article>
+
+    </div>
+  </div>
+</div>
+
+<footer>© 2026 Saskesita · サスケシタ · Acapulco, México · Maqueta de diseño</footer>
+</body>
+</html>

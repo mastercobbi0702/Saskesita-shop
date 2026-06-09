@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Panel · Pedidos</title>
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#EAE0D2;--verde:#3a7d44;--rojo:#b05a5a}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:#F4EEE4;-webkit-font-smoothing:antialiased;display:flex;min-height:100vh}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  .side{width:248px;background:var(--tinta);color:#D9D1C6;flex-shrink:0;padding:26px 0;position:sticky;top:0;height:100vh;display:flex;flex-direction:column}
+  .side .brand{padding:0 26px 22px;border-bottom:1px solid #3d3933;margin-bottom:16px}
+  .side .brand .name{font-family:'Playfair Display',serif;font-size:24px;color:#F4ECE0;font-weight:700}
+  .side .brand .jp{font-size:9px;letter-spacing:.4em;color:var(--dorado);margin-top:3px}
+  .side .grp{font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:#7d756a;padding:14px 26px 8px}
+  .side a{display:flex;align-items:center;gap:12px;padding:11px 26px;font-size:14px;color:#C9C1B6;border-left:2px solid transparent}
+  .side a .ic{width:18px;text-align:center}
+  .side a:hover{background:#34302a;color:#fff}
+  .side a.on{background:#34302a;color:#fff;border-left-color:var(--dorado)}
+  .side a.lock{opacity:.45}
+  .side a .pill{margin-left:auto;font-size:9px;letter-spacing:.06em;text-transform:uppercase;background:var(--dorado);color:#2B2B2B;padding:2px 7px;border-radius:10px}
+  .side .user{margin-top:auto;padding:16px 26px 0;border-top:1px solid #3d3933;font-size:13px}
+  .side .user .av{display:inline-flex;width:30px;height:30px;border-radius:50%;background:var(--rosa-palo);color:#fff;align-items:center;justify-content:center;font-size:13px;margin-right:8px;vertical-align:middle}
+  .side .user .role{font-size:11px;color:var(--dorado)}
+
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .topbar{background:#fff;border-bottom:1px solid var(--linea);padding:18px 34px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .topbar h1{font-size:24px}
+  .topbar .meta{font-size:13px;color:var(--gris)}
+  .topbar .meta b{color:var(--dorado-osc)}
+  .content{padding:22px 34px 48px}
+
+  .tools{display:flex;gap:12px;margin-bottom:18px;flex-wrap:wrap;align-items:center}
+  .search{flex:1;min-width:240px;display:flex;align-items:center;gap:8px;border:1px solid var(--linea);border-radius:2px;padding:10px 14px;background:#fff;color:var(--gris);font-size:13.5px}
+  .search input{border:0;outline:0;flex:1;font-family:inherit;font-size:13.5px;background:transparent}
+  .chips{display:flex;gap:8px;flex-wrap:wrap}
+  .chip{border:1px solid var(--linea);background:#fff;padding:9px 16px;border-radius:2px;font-size:13px;cursor:pointer;color:var(--gris)}
+  .chip.on{background:var(--tinta);color:#fff;border-color:var(--tinta)}
+
+  .card{background:#fff;border:1px solid var(--linea);border-radius:4px;padding:8px 22px 14px}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  thead th{text-align:left;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--gris);padding:16px 12px 12px;border-bottom:1px solid var(--linea);font-weight:600}
+  tbody td{padding:15px 12px;border-bottom:1px solid var(--linea)}
+  tbody tr:last-child td{border-bottom:0}
+  tbody tr:hover{background:var(--crema)}
+  .st{font-size:11.5px;letter-spacing:.04em;padding:4px 10px;border-radius:20px;display:inline-block;white-space:nowrap}
+  .st.pag{background:#e6f2e8;color:var(--verde)}
+  .st.val{background:#fdf3e0;color:var(--dorado-osc)}
+  .st.env{background:#e9eef7;color:#4a6bbf}
+  .st.pre{background:var(--rosa-suave);color:#a85f74}
+  .st.prep{background:#f0ece4;color:var(--gris)}
+  .mono{font-variant-numeric:tabular-nums}
+  .cli b{display:block;font-weight:600}
+  .cli span{font-size:12px;color:var(--gris)}
+  .ver{font-size:12px;letter-spacing:.06em;text-transform:uppercase;border:1px solid var(--dorado);color:var(--dorado-osc);background:#fff;padding:7px 14px;border-radius:2px;cursor:pointer}
+  .ver:hover{background:var(--dorado);color:#fff}
+
+  .mobile-head{display:none}
+  @media(max-width:980px){
+    body{display:block}
+    .side{display:none}
+    .topbar{display:none}
+    .mobile-head{display:flex;align-items:center;justify-content:space-between;background:var(--tinta);color:#F4ECE0;padding:16px 18px;position:sticky;top:0;z-index:5}
+    .mobile-head .name{font-family:'Playfair Display',serif;font-size:20px}
+    .content{padding:16px}
+    .card{padding:4px 12px 10px;overflow-x:auto}
+    table{min-width:720px}
+  }
+</style>
+</head>
+<body>
+<aside class="side">
+  <div class="brand"><img src="logo.png" alt="Saskesita" style="height:46px;width:auto;display:block;border-radius:50%"><div class="jp" style="margin-top:6px">サスケシタ · PANEL</div></div>
+  <div class="grp">Operación</div>
+  <a href="admin-dashboard.html"><span class="ic">▦</span> Dashboard</a>
+  <a href="admin-inventario.html"><span class="ic">📦</span> Inventario</a>
+  <a href="#" class="on"><span class="ic">🧾</span> Pedidos</a>
+  <a href="admin-validacion.html"><span class="ic">💳</span> Validación de pagos <span class="pill">3</span></a>
+  <a href="admin-envios.html"><span class="ic">🚚</span> Envíos</a>
+  <div class="grp">Catálogo</div>
+  <a href="admin-productos.html"><span class="ic">🎎</span> Productos</a>
+  <a href="admin-clientes.html"><span class="ic">👥</span> Clientes</a>
+  <a href="#" class="lock"><span class="ic">🎁</span> Promociones <span class="pill" style="background:#403b34;color:#9a9388">pronto</span></a>
+  <div class="grp">Gestión</div>
+  <a href="#"><span class="ic">📊</span> Reportes</a>
+  <a href="admin-configuracion.html"><span class="ic">⚙️</span> Configuración</a>
+  <div class="user"><span class="av">A</span> Amairani Z.<div class="role" style="margin-left:38px;margin-top:-4px">Administradora</div></div>
+</aside>
+
+<div class="mobile-head"><span class="name">saskesita · Pedidos</span><span>☰</span></div>
+
+<div class="main">
+  <div class="topbar">
+    <h1>Pedidos</h1>
+    <div class="meta"><b>72</b> pedidos este mes · <b>3</b> por validar</div>
+  </div>
+
+  <div class="content">
+    <div class="tools">
+      <div class="search">🔍 <input placeholder="Buscar por # de pedido, cliente o correo…"></div>
+      <div class="chips">
+        <div class="chip on">Todos</div>
+        <div class="chip">Por validar</div>
+        <div class="chip">Pagado</div>
+        <div class="chip">En preparación</div>
+        <div class="chip">Enviado</div>
+        <div class="chip">Preventa</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <table>
+        <thead>
+          <tr>
+            <th>Pedido</th><th>Cliente</th><th>Fecha</th><th>Método de pago</th><th>Total</th><th>Estado</th><th></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono">#1042</td>
+            <td class="cli"><b>Brenda Mora</b><span>brenda@correo.com</span></td>
+            <td>8 jun 2026</td>
+            <td>Mercado Pago</td>
+            <td class="mono">$1,290.00</td>
+            <td><span class="st pag">Pagado</span></td>
+            <td><a class="ver" href="admin-pedido-detalle.html">Ver</a></td>
+          </tr>
+          <tr>
+            <td class="mono">#1041</td>
+            <td class="cli"><b>Invitado</b><span>brenda@correo.com</span></td>
+            <td>8 jun 2026</td>
+            <td>Transferencia manual</td>
+            <td class="mono">$679.00</td>
+            <td><span class="st val">Por validar</span></td>
+            <td><a class="ver" href="admin-pedido-detalle.html">Ver</a></td>
+          </tr>
+          <tr>
+            <td class="mono">#1040</td>
+            <td class="cli"><b>Diego Ruiz</b><span>diego.r@correo.com</span></td>
+            <td>7 jun 2026</td>
+            <td>SPEI</td>
+            <td class="mono">$2,150.00</td>
+            <td><span class="st env">Enviado</span></td>
+            <td><a class="ver" href="admin-pedido-detalle.html">Ver</a></td>
+          </tr>
+          <tr>
+            <td class="mono">#1039</td>
+            <td class="cli"><b>Sofía López</b><span>sofi.lopez@correo.com</span></td>
+            <td>7 jun 2026</td>
+            <td>Anticipo 50%</td>
+            <td class="mono">$445.00</td>
+            <td><span class="st pre">Preventa</span></td>
+            <td><a class="ver" href="admin-pedido-detalle.html">Ver</a></td>
+          </tr>
+          <tr>
+            <td class="mono">#1038</td>
+            <td class="cli"><b>Karla Vega</b><span>karla.v@correo.com</span></td>
+            <td>6 jun 2026</td>
+            <td>Mercado Pago</td>
+            <td class="mono">$890.00</td>
+            <td><span class="st prep">En preparación</span></td>
+            <td><a class="ver" href="admin-pedido-detalle.html">Ver</a></td>
+          </tr>
+          <tr>
+            <td class="mono">#1037</td>
+            <td class="cli"><b>Luis Hernández</b><span>luis.h@correo.com</span></td>
+            <td>6 jun 2026</td>
+            <td>Transferencia manual</td>
+            <td class="mono">$520.00</td>
+            <td><span class="st val">Por validar</span></td>
+            <td><a class="ver" href="admin-pedido-detalle.html">Ver</a></td>
+          </tr>
+          <tr>
+            <td class="mono">#1036</td>
+            <td class="cli"><b>Invitado</b><span>Contra entrega · Acapulco</span></td>
+            <td>5 jun 2026</td>
+            <td>Efectivo · Acapulco</td>
+            <td class="mono">$320.00</td>
+            <td><span class="st env">En reparto</span></td>
+            <td><a class="ver" href="admin-pedido-detalle.html">Ver</a></td>
+          </tr>
+          <tr>
+            <td class="mono">#1035</td>
+            <td class="cli"><b>Mariana Ortiz</b><span>mariana.o@correo.com</span></td>
+            <td>5 jun 2026</td>
+            <td>Anticipo 50%</td>
+            <td class="mono">$1,560.00</td>
+            <td><span class="st pre">Preventa</span></td>
+            <td><a class="ver" href="admin-pedido-detalle.html">Ver</a></td>
+          </tr>
+          <tr>
+            <td class="mono">#1034</td>
+            <td class="cli"><b>Diego Ruiz</b><span>diego.r@correo.com</span></td>
+            <td>4 jun 2026</td>
+            <td>Mercado Pago</td>
+            <td class="mono">$740.00</td>
+            <td><span class="st pag">Pagado</span></td>
+            <td><a class="ver" href="admin-pedido-detalle.html">Ver</a></td>
+          </tr>
+          <tr>
+            <td class="mono">#1033</td>
+            <td class="cli"><b>Sofía López</b><span>sofi.lopez@correo.com</span></td>
+            <td>3 jun 2026</td>
+            <td>SPEI</td>
+            <td class="mono">$1,080.00</td>
+            <td><span class="st env">Enviado</span></td>
+            <td><a class="ver" href="admin-pedido-detalle.html">Ver</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+</body>
+</html>

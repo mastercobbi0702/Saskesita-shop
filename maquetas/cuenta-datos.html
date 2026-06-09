@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Mis datos</title>
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#E7DCCD;--verde:#3A7D44;--rojo:#B05A5A;--rosa-vivo:#E484A8}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:var(--crema);line-height:1.6;-webkit-font-smoothing:antialiased}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+  .topbar{background:var(--tinta);color:#F4ECE0;font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;text-align:center;padding:9px 0}
+  .topbar span{color:var(--dorado)}
+  header{background:var(--crema);border-bottom:1px solid var(--linea)}
+  .head{display:flex;align-items:center;gap:28px;padding:22px 0}
+  .logo .name{font-family:'Playfair Display',serif;font-size:30px;font-weight:700}
+  .logo .jp{display:block;font-size:11px;letter-spacing:.45em;color:var(--gris);margin-top:2px;padding-left:3px}
+  .search{flex:1;display:flex;align-items:center;border:1px solid var(--linea);border-radius:2px;background:#fff;padding:10px 14px;color:var(--gris)}
+  .search input{border:0;outline:0;flex:1;font-family:inherit;font-size:14px;background:transparent}
+  .icons{display:flex;gap:20px;font-size:19px}
+  .icons a:hover{color:var(--dorado)}
+
+  .pagehead{text-align:center;padding:46px 0 6px}
+  .pagehead .kick{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--dorado-osc)}
+  .pagehead h1{font-size:38px;font-style:italic;font-weight:500;margin-top:8px}
+
+  .account{display:grid;grid-template-columns:270px 1fr;gap:36px;padding:30px 0 80px;align-items:start}
+  .side{background:#fff;border:1px solid var(--linea);border-radius:12px;overflow:hidden}
+  .side .user{padding:26px 24px;border-bottom:1px solid var(--linea);text-align:center}
+  .side .avatar{width:64px;height:64px;border-radius:50%;border:1px solid var(--dorado);background:linear-gradient(160deg,var(--rosa-suave),var(--beige));display:flex;align-items:center;justify-content:center;font-size:30px;margin:0 auto 12px}
+  .side .uname{font-family:'Playfair Display',serif;font-size:19px}
+  .side .umail{font-size:12.5px;color:var(--gris);margin-top:2px}
+  .side nav{padding:12px 0}
+  .side nav a{display:flex;align-items:center;gap:11px;padding:13px 24px;font-size:14px;color:#4a463f;border-left:3px solid transparent;transition:background .2s}
+  .side nav a:hover{background:var(--crema)}
+  .side nav a.active{background:var(--rosa-suave);border-left-color:var(--dorado);color:var(--tinta);font-weight:500}
+  .side nav a .ic{font-size:16px}
+  .side nav .sep{height:1px;background:var(--linea);margin:8px 24px}
+  .side nav a.out{color:var(--gris)}
+
+  .content h2{font-size:26px;font-weight:600;margin-bottom:4px}
+  .content .lead{font-size:14px;color:var(--gris);margin-bottom:24px}
+
+  .panel{background:#fff;border:1px solid var(--linea);border-radius:12px;padding:30px 32px;margin-bottom:26px}
+  .panel-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:6px}
+  .panel-head h3{font-size:21px;font-style:italic;font-weight:500}
+  .panel .hint{font-size:13px;color:var(--gris);margin-bottom:22px}
+
+  /* Login provider */
+  .provider{display:inline-flex;align-items:center;gap:10px;font-size:13px;color:#4a463f;background:var(--crema);border:1px solid var(--linea);border-radius:30px;padding:8px 16px}
+  .provider .g{font-weight:600;letter-spacing:.02em}
+  .provider .dot{width:8px;height:8px;border-radius:50%;background:var(--verde)}
+
+  .form{display:grid;grid-template-columns:1fr 1fr;gap:20px 24px}
+  .field{display:flex;flex-direction:column}
+  .field.full{grid-column:1/-1}
+  .field label{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--gris);margin-bottom:7px}
+  .field input,.field select{font-family:inherit;font-size:14.5px;color:var(--tinta);border:1px solid var(--linea);border-radius:2px;background:#fff;padding:12px 14px;outline:0;transition:border-color .2s}
+  .field input:focus,.field select:focus{border-color:var(--dorado)}
+  .field input:read-only{background:var(--crema);color:var(--gris)}
+  .field .sub{font-size:11.5px;color:var(--gris);margin-top:6px}
+
+  .actions{display:flex;gap:12px;margin-top:24px}
+  .btn{display:inline-block;font-size:13px;letter-spacing:.12em;text-transform:uppercase;padding:13px 28px;border:1px solid var(--tinta);background:var(--tinta);color:#F4ECE0;border-radius:2px;font-family:inherit;cursor:pointer;transition:background .2s}
+  .btn:hover{background:#000}
+  .btn.ghost{background:transparent;color:#4a463f;border-color:var(--linea)}
+  .btn.ghost:hover{background:var(--crema);color:var(--tinta)}
+
+  /* Direcciones */
+  .addr-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  .addr{border:1px solid var(--linea);border-radius:3px;padding:22px 24px;position:relative;background:#fff}
+  .addr.principal{border-color:var(--dorado);box-shadow:0 0 0 1px rgba(201,168,106,.25) inset}
+  .addr .badge{position:absolute;top:18px;right:20px;font-size:10px;letter-spacing:.16em;text-transform:uppercase;background:var(--dorado);color:#fff;padding:4px 11px;border-radius:30px}
+  .addr .name{font-family:'Playfair Display',serif;font-size:17px;margin-bottom:6px}
+  .addr p{font-size:13.5px;color:#4a463f;margin-bottom:2px}
+  .addr .tel{color:var(--gris)}
+  .addr .links{display:flex;gap:18px;margin-top:16px;padding-top:14px;border-top:1px solid var(--linea)}
+  .addr .links a{font-size:12px;letter-spacing:.06em;color:var(--dorado-osc);cursor:pointer}
+  .addr .links a:hover{color:var(--tinta)}
+  .addr .links a.del{color:var(--rojo)}
+  .addr.add{border-style:dashed;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:var(--gris);cursor:pointer;min-height:175px;transition:all .2s}
+  .addr.add:hover{border-color:var(--dorado);color:var(--dorado-osc);background:var(--crema)}
+  .addr.add .plus{font-size:30px;font-family:'Playfair Display',serif}
+  .addr.add .t{font-size:13px;letter-spacing:.1em;text-transform:uppercase;margin-top:6px}
+
+  .danger{font-size:13px;color:var(--gris)}
+  .danger a{color:var(--rojo);text-decoration:underline;cursor:pointer}
+
+  footer{background:var(--tinta);color:#9a9388;padding:28px 0;font-size:12.5px;text-align:center;letter-spacing:.05em;margin-top:30px}
+
+  @media(max-width:880px){.account{grid-template-columns:1fr}.search{display:none}.form,.addr-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="topbar">Envío gratis en compras desde <span>$5,000</span> &nbsp;·&nbsp; Preventas abiertas cada mes</div>
+<header>
+  <div class="wrap head">
+    <div class="logo"><a href="inicio.html"><img src="logo.png" alt="Saskesita · Tiendita online" style="height:54px;width:auto;display:block"></a></div>
+    <div class="search"><input placeholder="Buscar figuras, peluches, blind box…"><span>🔍</span></div>
+    <div class="icons"><a href="#" style="color:var(--rosa-vivo)">♡</a><a href="#">👤</a><a href="carrito.html">🛒</a></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="pagehead"><div class="kick">Mi cuenta</div><h1>Mis datos</h1></div>
+
+  <div class="account">
+    <!-- MENÚ LATERAL -->
+    <aside class="side">
+      <div class="user">
+        <div class="avatar">🌸</div>
+        <div class="uname">Hola, Mariana</div>
+        <div class="umail">mariana.r@gmail.com</div>
+      </div>
+      <nav>
+        <a href="cuenta-pedidos.html"><span class="ic">📦</span> Mis pedidos</a>
+        <a href="cuenta-preventas.html"><span class="ic">⏳</span> Mis preventas y saldo</a>
+        <a href="cuenta-datos.html" class="active"><span class="ic">👤</span> Mis datos</a>
+        <div class="sep"></div>
+        <a href="inicio.html" class="out"><span class="ic">↩</span> Cerrar sesión</a>
+      </nav>
+    </aside>
+
+    <!-- CONTENIDO -->
+    <main class="content">
+      <h2>Mis datos</h2>
+      <p class="lead">Mantén tu información al día para que tus envíos y avisos lleguen sin problema.</p>
+
+      <!-- DATOS PERSONALES -->
+      <section class="panel">
+        <div class="panel-head">
+          <h3>Datos personales</h3>
+          <span class="provider"><span class="dot"></span> Conectado con <span class="g">Google</span></span>
+        </div>
+        <p class="hint">Tu correo está vinculado a tu cuenta de Google y no puede modificarse aquí.</p>
+        <div class="form">
+          <div class="field">
+            <label>Nombre</label>
+            <input type="text" value="Mariana">
+          </div>
+          <div class="field">
+            <label>Apellidos</label>
+            <input type="text" value="Ramírez Soto">
+          </div>
+          <div class="field">
+            <label>Correo electrónico</label>
+            <input type="email" value="mariana.r@gmail.com" readonly>
+            <span class="sub">Gestionado por Google</span>
+          </div>
+          <div class="field">
+            <label>Teléfono (WhatsApp)</label>
+            <input type="tel" value="744 123 4567">
+            <span class="sub">Lo usamos para avisarte de preventas y envíos.</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn">Guardar cambios</button>
+          <button class="btn ghost">Cancelar</button>
+        </div>
+      </section>
+
+      <!-- DIRECCIONES -->
+      <section class="panel">
+        <div class="panel-head">
+          <h3>Mis direcciones</h3>
+        </div>
+        <p class="hint">Guarda tus direcciones para agilizar el pago.</p>
+        <div class="addr-grid">
+          <div class="addr principal">
+            <span class="badge">Principal</span>
+            <div class="name">Mariana Ramírez</div>
+            <p>Av. Costera Miguel Alemán 1234, Int. 5</p>
+            <p>Fracc. Magallanes, C.P. 39670</p>
+            <p>Acapulco, Guerrero</p>
+            <p class="tel">Tel. 744 123 4567</p>
+            <div class="links">
+              <a>Editar</a>
+              <a class="del">Eliminar</a>
+            </div>
+          </div>
+
+          <div class="addr">
+            <div class="name">Casa de mamá</div>
+            <p>Calle Cuauhtémoc 88</p>
+            <p>Col. Centro, C.P. 39300</p>
+            <p>Acapulco, Guerrero</p>
+            <p class="tel">Tel. 744 987 6543</p>
+            <div class="links">
+              <a>Hacer principal</a>
+              <a>Editar</a>
+              <a class="del">Eliminar</a>
+            </div>
+          </div>
+
+          <div class="addr add">
+            <span class="plus">+</span>
+            <span class="t">Agregar dirección</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- CUENTA -->
+      <section class="panel">
+        <div class="panel-head"><h3>Cuenta</h3></div>
+        <p class="danger">¿Necesitas un descanso? Puedes <a>cerrar sesión</a> o solicitar la <a class="del">eliminación de tu cuenta y tus datos</a> conforme a nuestro Aviso de Privacidad.</p>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<footer>© 2026 Saskesita · サスケシタ · Acapulco, México · Maqueta de diseño</footer>
+</body>
+</html>

@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Muestra estilo armonizado (Camino A)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600&family=Caveat:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    /* Base Dirección C (sin cambios) */
+    --rosa-palo:#E8B4C0;     /* fondo / ambiente */
+    --rosa-suave:#F6E2E7;    /* fondo suave */
+    --crema:#FAF4EC;
+    --beige:#E3D5C3;
+    --dorado:#C9A86A;        /* premium / estructural */
+    --dorado-osc:#A9884B;
+    --tinta:#2B2B2B;
+    --gris:#857C72;
+    --linea:#E7DCCD;
+    /* NUEVO — acento tomado del logo */
+    --rosa-vivo:#E484A8;     /* marca / ternura (afinado desde #F090B4) */
+    --rosa-vivo-osc:#D06A92;
+    --radio:12px;            /* redondez sutil para rimar con el badge */
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:var(--crema);line-height:1.6;-webkit-font-smoothing:antialiased}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  img{max-width:100%;display:block}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+  .script{font-family:'Caveat',cursive}
+
+  /* Nota de muestra */
+  .sample-note{
+    background:var(--rosa-vivo);color:#fff;text-align:center;
+    font-size:13.5px;letter-spacing:.04em;padding:11px 16px;
+    font-weight:500;
+  }
+  .sample-note b{font-weight:600}
+
+  /* Barra superior */
+  .topbar{background:var(--tinta);color:#F4ECE0;font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;text-align:center;padding:9px 0}
+  .topbar span{color:var(--dorado)}
+
+  /* Header — logo real + wordmark */
+  header{background:var(--crema);border-bottom:1px solid var(--linea);position:sticky;top:0;z-index:10}
+  .head{display:flex;align-items:center;gap:26px;padding:16px 0}
+  .brand{display:flex;align-items:center;gap:14px;line-height:1}
+  .brand .badge{height:54px;width:54px;border-radius:50%;flex:none}
+  .brand .name{font-family:'Playfair Display',serif;font-size:28px;font-weight:700;letter-spacing:.02em;display:block}
+  .brand .jp{display:block;font-size:10.5px;letter-spacing:.42em;color:var(--gris);margin-top:3px;padding-left:2px}
+  /* sutil filete rosa-vivo bajo el wordmark = gesto de marca */
+  .brand .wm{position:relative;padding-bottom:5px}
+  .brand .wm:after{content:"";position:absolute;left:2px;bottom:0;width:30px;height:2px;background:var(--rosa-vivo);border-radius:2px}
+  .search{flex:1;display:flex;align-items:center;border:1px solid var(--linea);border-radius:var(--radio);background:#fff;padding:10px 16px;color:var(--gris)}
+  .search input{border:0;outline:0;flex:1;font-family:inherit;font-size:14px;color:var(--tinta);background:transparent}
+  .icons{display:flex;gap:20px;font-size:19px;color:var(--tinta)}
+  .icons a{transition:color .2s}
+  .icons a:hover{color:var(--rosa-vivo)}
+  nav.cats{border-bottom:1px solid var(--linea);background:var(--crema)}
+  nav.cats ul{display:flex;gap:30px;justify-content:center;list-style:none;padding:13px 0;font-size:13.5px;letter-spacing:.04em}
+  nav.cats a{color:var(--gris);transition:color .2s;position:relative;padding-bottom:3px}
+  nav.cats a:hover{color:var(--tinta)}
+  nav.cats a:hover:after{content:"";position:absolute;left:0;bottom:-1px;width:100%;height:2px;background:var(--rosa-vivo);border-radius:2px}
+
+  /* Hero */
+  .hero{position:relative;background:linear-gradient(135deg,var(--rosa-suave) 0%,var(--crema) 55%,var(--beige) 130%);border-bottom:1px solid var(--linea);overflow:hidden}
+  .hero .wrap{display:flex;align-items:center;gap:40px;min-height:440px;padding-top:34px;padding-bottom:34px}
+  .hero-copy{flex:1.05;position:relative}
+  .hero-eyebrow{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--dorado-osc);margin-bottom:14px}
+  .hero h1{font-size:52px;line-height:1.12;font-weight:600;margin-bottom:8px}
+  .hero h1 em{font-style:italic;color:var(--rosa-vivo)}
+  /* guiño script puntual — un solo uso */
+  .hero .hand{display:inline-block;font-family:'Caveat',cursive;font-size:30px;color:var(--rosa-vivo-osc);transform:rotate(-4deg);margin-bottom:14px}
+  .hero p{font-size:16px;color:var(--gris);max-width:430px;margin-bottom:28px}
+  .btn{display:inline-block;font-size:13.5px;letter-spacing:.12em;text-transform:uppercase;padding:14px 34px;border:1px solid var(--dorado);color:var(--dorado-osc);background:transparent;border-radius:var(--radio);transition:all .25s;cursor:pointer;font-family:inherit}
+  .btn:hover{background:var(--dorado);color:#fff}
+  .btn-solid{background:var(--tinta);color:#F4ECE0;border-color:var(--tinta)}
+  .btn-solid:hover{background:#000}
+  .hero-art{flex:.95;display:flex;justify-content:center}
+  .hero-frame{width:330px;height:360px;border:1px solid var(--dorado);border-radius:var(--radio);position:relative;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.5)}
+  .hero-frame:before{content:"";position:absolute;inset:10px;border:1px solid rgba(201,168,106,.4);border-radius:8px}
+  .hero-frame .emoji{font-size:120px;filter:saturate(.95)}
+  .hero-frame .cap{position:absolute;bottom:-1px;left:-1px;right:-1px;background:var(--tinta);color:#F4ECE0;font-size:11px;letter-spacing:.2em;text-transform:uppercase;text-align:center;padding:7px;border-radius:0 0 var(--radio) var(--radio)}
+  /* sticker tierno discreto */
+  .hero-frame .sticker{position:absolute;top:-14px;right:-14px;background:#fff;border:1px solid var(--rosa-vivo);color:var(--rosa-vivo-osc);font-size:13px;border-radius:999px;padding:8px 14px;font-family:'Caveat',cursive;font-size:20px;box-shadow:0 6px 16px rgba(212,106,146,.18);transform:rotate(6deg)}
+
+  /* Sección producto */
+  section.block{padding:64px 0}
+  .sec-head{text-align:center;margin-bottom:42px}
+  .sec-head .kicker{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--dorado-osc)}
+  .sec-head h2{font-size:34px;margin-top:8px;font-style:italic;font-weight:500}
+  .sec-head .rule{width:54px;height:1px;background:var(--dorado);margin:16px auto 0;position:relative}
+  .sec-head .rule:after{content:"♥";position:absolute;left:50%;top:50%;transform:translate(-50%,-55%);color:var(--rosa-vivo);font-size:12px;background:var(--crema);padding:0 6px}
+
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:26px}
+  .card{background:#fff;border:1px solid var(--linea);border-radius:var(--radio);overflow:hidden;transition:box-shadow .25s,transform .25s;position:relative}
+  .card:hover{box-shadow:0 16px 38px rgba(212,106,146,.14);transform:translateY(-4px)}
+  .card .ph{aspect-ratio:1/1;background:linear-gradient(160deg,var(--crema),var(--beige));display:flex;align-items:center;justify-content:center;font-size:74px;border-bottom:1px solid var(--linea)}
+  /* etiqueta preventa = rosa vivo (gesto de marca) */
+  .tag{position:absolute;top:14px;left:14px;background:var(--rosa-vivo);color:#fff;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;padding:5px 11px;border-radius:999px}
+  .fav{position:absolute;top:12px;right:14px;font-size:18px;color:var(--rosa-vivo);cursor:pointer;transition:transform .2s}
+  .fav:hover{transform:scale(1.2)}
+  .card .info{padding:20px 20px 24px;text-align:center}
+  .card .cat{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--gris)}
+  .card h3{font-size:18px;font-weight:600;margin:6px 0 10px}
+  .card .price{font-size:17px;color:var(--tinta);margin-bottom:16px}
+  .card .price small{color:var(--gris);font-size:13px}
+  /* CTA: subrayado dorado (premium) */
+  .card .add{display:inline-block;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--dorado-osc);border-bottom:1px solid var(--dorado);padding-bottom:3px;transition:color .2s,border-color .2s}
+  .card .add:hover{color:var(--tinta);border-color:var(--tinta)}
+
+  /* Leyenda de ajustes */
+  .legend{background:var(--rosa-suave);border-top:1px solid var(--linea)}
+  .legend .wrap{padding:34px 0 40px}
+  .legend h4{font-family:'Playfair Display',serif;font-size:20px;margin-bottom:14px}
+  .legend ul{list-style:none;display:grid;grid-template-columns:repeat(2,1fr);gap:10px 30px;font-size:14px;color:#5a554d}
+  .legend li:before{content:"✦  ";color:var(--rosa-vivo)}
+  .legend .sw{display:inline-flex;align-items:center;gap:8px;margin-right:18px;font-size:13px;color:var(--gris)}
+  .legend .chip{width:16px;height:16px;border-radius:50%;display:inline-block;border:1px solid rgba(0,0,0,.1)}
+  .legend .row{margin-top:16px}
+
+  @media(max-width:880px){
+    .hero .wrap{flex-direction:column;text-align:center}
+    .hero p{margin-left:auto;margin-right:auto}
+    .hero h1{font-size:38px}
+    .grid{grid-template-columns:repeat(2,1fr)}
+    .legend ul{grid-template-columns:1fr}
+    .search{display:none}
+    .brand .wm{display:none} /* en mobile, solo el badge */
+  }
+</style>
+</head>
+<body>
+
+<!-- NOTA DE MUESTRA -->
+<div class="sample-note">Muestra — estilo armonizado (<b>Camino A</b>) · Dirección C editorial + logo real, con acento rosa vivo, redondez sutil y guiños kawaii puntuales</div>
+
+<div class="topbar">Envío gratis en compras desde <span>$5,000</span> &nbsp;·&nbsp; Preventas abiertas cada mes</div>
+
+<!-- HEADER con logo real -->
+<header>
+  <div class="wrap head">
+    <a class="brand" href="#">
+      <img class="badge" src="logo.png" alt="Saskesita">
+      <span class="wm">
+        <span class="name">saskesita</span>
+        <span class="jp">サスケシタ</span>
+      </span>
+    </a>
+    <div class="search">
+      <input type="text" placeholder="Buscar figuras, peluches, blind box…">
+      <span>🔍</span>
+    </div>
+    <div class="icons">
+      <a href="#" title="Favoritos">♡</a>
+      <a href="#" title="Mi cuenta">👤</a>
+      <a href="#" title="Carrito">🛒</a>
+    </div>
+  </div>
+  <nav class="cats">
+    <ul>
+      <li><a href="#">Figuras</a></li>
+      <li><a href="#">Blind box</a></li>
+      <li><a href="#">Ternurines</a></li>
+      <li><a href="#">Peluches</a></li>
+      <li><a href="#">Snacks</a></li>
+      <li><a href="#">Ropa</a></li>
+      <li><a href="#">Mangas</a></li>
+      <li><a href="#">Preventas</a></li>
+    </ul>
+  </nav>
+</header>
+
+<!-- HERO -->
+<div class="hero">
+  <div class="wrap">
+    <div class="hero-copy">
+      <span class="hand">hecho con cariño ♥</span>
+      <div class="hero-eyebrow">Coleccionables japoneses · Acapulco</div>
+      <h1>Piezas que se <em>atesoran</em>,<br>elegidas con cariño.</h1>
+      <p>Figuras, blind box, peluches y más, directo de Japón a tu colección. Preventas, envíos a todo México y atención de verdad.</p>
+      <a href="#" class="btn btn-solid">Ver catálogo</a>
+    </div>
+    <div class="hero-art">
+      <div class="hero-frame">
+        <span class="sticker">¡nuevo!</span>
+        <span class="emoji">🎎</span>
+        <span class="cap">Colección destacada</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- NOVEDADES -->
+<section class="block">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="kicker">Recién llegado</div>
+      <h2>Novedades</h2>
+      <div class="rule"></div>
+    </div>
+    <div class="grid">
+      <a href="#" class="card">
+        <span class="fav">♡</span>
+        <div class="ph">🎎</div>
+        <div class="info">
+          <div class="cat">Figura</div>
+          <h3>Naruto Uzumaki</h3>
+          <div class="price">$499.00</div>
+          <span class="add">Agregar al carrito</span>
+        </div>
+      </a>
+      <a href="#" class="card">
+        <span class="fav">♡</span>
+        <div class="ph">🧸</div>
+        <div class="info">
+          <div class="cat">Peluche</div>
+          <h3>Totoro Suave</h3>
+          <div class="price">$350.00</div>
+          <span class="add">Agregar al carrito</span>
+        </div>
+      </a>
+      <a href="#" class="card">
+        <span class="tag">Preventa</span>
+        <span class="fav">♡</span>
+        <div class="ph">🎁</div>
+        <div class="info">
+          <div class="cat">Blind box</div>
+          <h3>Sonny Angel · Serie</h3>
+          <div class="price">$280.00 <small>· anticipo 50%</small></div>
+          <span class="add">Reservar</span>
+        </div>
+      </a>
+      <a href="#" class="card">
+        <span class="fav">♡</span>
+        <div class="ph">📚</div>
+        <div class="info">
+          <div class="cat">Manga</div>
+          <h3>Chainsaw Man · Vol. 1</h3>
+          <div class="price">$199.00</div>
+          <span class="add">Agregar al carrito</span>
+        </div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<!-- LEYENDA DE AJUSTES (solo informativa para el cliente) -->
+<div class="legend">
+  <div class="wrap">
+    <h4>Qué cambió en esta muestra (Camino A)</h4>
+    <ul>
+      <li>Logo real a 54px con respiro, posado sobre crema, junto al wordmark Playfair</li>
+      <li>Nuevo acento <b>rosa vivo</b> tomado del logo en gestos de marca</li>
+      <li>Dorado se conserva como color premium (botones, filetes, CTA)</li>
+      <li>Bordes con redondez sutil para rimar con el badge circular</li>
+      <li>Guiño script (Caveat) puntual + sticker "¡nuevo!" en el hero</li>
+      <li>Corazón ♥ en el filete y micro-hovers tiernos sin perder lo editorial</li>
+    </ul>
+    <div class="row">
+      <span class="sw"><span class="chip" style="background:#E484A8"></span>rosa vivo #E484A8 — marca</span>
+      <span class="sw"><span class="chip" style="background:#C9A86A"></span>dorado #C9A86A — premium</span>
+      <span class="sw"><span class="chip" style="background:#E8B4C0"></span>rosa palo #E8B4C0 — ambiente</span>
+      <span class="sw"><span class="chip" style="background:#FAF4EC"></span>crema #FAF4EC — fondo</span>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

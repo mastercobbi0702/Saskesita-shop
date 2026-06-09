@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="logo.png">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Pago</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#E7DCCD;--rosa-vivo:#E484A8}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:var(--crema);line-height:1.6;-webkit-font-smoothing:antialiased}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1100px;margin:0 auto;padding:0 28px}
+  header{background:var(--crema);border-bottom:1px solid var(--linea)}
+  .head{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
+  .logo .name{font-family:'Playfair Display',serif;font-size:28px;font-weight:700}
+  .logo .jp{display:block;font-size:10px;letter-spacing:.45em;color:var(--gris);margin-top:2px;padding-left:3px}
+  .secure{font-size:12.5px;color:var(--gris);letter-spacing:.04em}
+  .secure b{color:var(--dorado-osc)}
+
+  /* Steps */
+  .steps{display:flex;justify-content:center;gap:0;padding:34px 0 10px}
+  .step{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--gris);letter-spacing:.04em}
+  .step .n{width:26px;height:26px;border-radius:50%;border:1px solid var(--linea);display:flex;align-items:center;justify-content:center;font-size:12px;background:#fff}
+  .step.on{color:var(--tinta)}
+  .step.on .n{background:var(--tinta);color:#fff;border-color:var(--tinta)}
+  .step .sep{width:46px;height:1px;background:var(--linea);margin:0 18px}
+
+  .layout{display:grid;grid-template-columns:1.5fr .9fr;gap:36px;padding:24px 0 80px;align-items:start}
+  .panel{background:#fff;border:1px solid var(--linea);padding:28px;margin-bottom:24px}
+  .panel h2{font-family:'Playfair Display',serif;font-size:20px;margin-bottom:18px;display:flex;align-items:center;gap:10px}
+  .panel h2 .b{width:22px;height:22px;border-radius:50%;background:var(--dorado);color:#fff;font-size:12px;display:flex;align-items:center;justify-content:center}
+
+  .choose{display:flex;gap:12px;margin-bottom:18px}
+  .choose .c{flex:1;border:1px solid var(--linea);text-align:center;padding:12px;border-radius:2px;font-size:13.5px;cursor:pointer}
+  .choose .c.on{border-color:var(--tinta);background:var(--crema)}
+  .social{display:flex;gap:12px;margin-bottom:8px}
+  .social a{flex:1;border:1px solid var(--linea);background:#fff;text-align:center;padding:11px;border-radius:2px;font-size:13.5px;color:#4a463f}
+  .social a:hover{border-color:var(--dorado)}
+
+  .field{margin-bottom:14px}
+  .field label{display:block;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--gris);margin-bottom:6px}
+  .field input{width:100%;border:1px solid var(--linea);padding:12px 13px;font-family:inherit;font-size:14px;background:#fff;border-radius:2px}
+  .field input:focus{outline:0;border-color:var(--dorado)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+
+  .pay{border:1px solid var(--linea);border-radius:2px;padding:16px 18px;margin-bottom:12px;cursor:pointer;display:flex;gap:14px;align-items:flex-start}
+  .pay.on{border-color:var(--dorado);background:#FFFDF8}
+  .pay .radio{width:18px;height:18px;border-radius:50%;border:1px solid var(--gris);margin-top:2px;flex-shrink:0;position:relative}
+  .pay.on .radio{border-color:var(--dorado)}
+  .pay.on .radio:after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--dorado)}
+  .pay .t{font-weight:600;font-size:14.5px}
+  .pay .d{font-size:12.5px;color:var(--gris);margin-top:3px}
+  .pay .tag{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dorado-osc);border:1px solid var(--dorado);padding:2px 8px;border-radius:2px;margin-left:8px}
+  .upload{margin-top:10px;border:1px dashed var(--rosa-palo);background:var(--rosa-suave);border-radius:3px;padding:12px;font-size:12.5px;color:#5a4750;text-align:center}
+
+  .summary{background:#fff;border:1px solid var(--linea);padding:26px;position:sticky;top:20px}
+  .summary h2{font-family:'Playfair Display',serif;font-size:20px;margin-bottom:14px}
+  .si{display:flex;gap:12px;align-items:center;margin-bottom:14px}
+  .si .ph{width:54px;height:54px;background:linear-gradient(160deg,var(--crema),var(--beige));border:1px solid var(--linea);display:flex;align-items:center;justify-content:center;font-size:26px}
+  .si .nm{font-size:13.5px}
+  .si .vr{font-size:11.5px;color:var(--gris)}
+  .si .pr{margin-left:auto;font-size:14px}
+  .ln{height:1px;background:var(--linea);margin:14px 0}
+  .row{display:flex;justify-content:space-between;font-size:14px;margin-bottom:10px;color:#4a463f}
+  .row.big{font-size:16px;color:var(--tinta);margin-top:4px}
+  .row.big b{font-family:'Playfair Display',serif;font-size:20px}
+  .anticipo{background:var(--rosa-suave);border:1px solid #E6CDD4;padding:12px 14px;border-radius:3px;font-size:12.5px;color:#5a4750;margin:8px 0 14px}
+  .anticipo b{color:var(--dorado-osc)}
+  .btn{display:block;text-align:center;width:100%;font-size:13.5px;letter-spacing:.12em;text-transform:uppercase;padding:15px;border:1px solid var(--tinta);background:var(--tinta);color:#F4ECE0;border-radius:2px;cursor:pointer;font-family:inherit;transition:background .2s}
+  .btn:hover{background:#000}
+  footer{background:var(--tinta);color:#9a9388;padding:26px 0;font-size:12.5px;text-align:center;letter-spacing:.05em}
+  @media(max-width:880px){.layout{grid-template-columns:1fr}.step span{display:none}.step .sep{width:24px;margin:0 8px}.summary{position:static}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap head">
+    <div class="logo"><a href="inicio.html"><img src="logo.png" alt="Saskesita · Tiendita online" style="height:54px;width:auto;display:block"></a></div>
+    <div class="secure">🔒 Pago <b>seguro</b></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="steps">
+    <div class="step on"><span class="n">1</span><span>Datos</span></div><span class="sep"></span>
+    <div class="step on"><span class="n">2</span><span>Envío</span></div><span class="sep"></span>
+    <div class="step on"><span class="n">3</span><span>Pago</span></div><span class="sep"></span>
+    <div class="step"><span class="n">4</span><span>Listo</span></div>
+  </div>
+
+  <div class="layout">
+    <div>
+      <!-- Datos -->
+      <div class="panel">
+        <h2><span class="b">1</span> Tus datos</h2>
+        <div class="choose">
+          <div class="c on">Continuar como invitado</div>
+          <div class="c">Iniciar sesión</div>
+        </div>
+        <div class="social">
+          <a href="#">G · Continuar con Google</a>
+          <a href="#">f · Continuar con Facebook</a>
+        </div>
+        <div class="two">
+          <div class="field"><label>Nombre</label><input placeholder="Amairani Zapata"></div>
+          <div class="field"><label>Teléfono</label><input placeholder="744 000 0000"></div>
+        </div>
+        <div class="field"><label>Correo</label><input placeholder="correo@ejemplo.com"></div>
+      </div>
+
+      <!-- Envío -->
+      <div class="panel">
+        <h2><span class="b">2</span> Envío</h2>
+        <div class="field"><label>Dirección</label><input placeholder="Calle, número, colonia"></div>
+        <div class="two">
+          <div class="field"><label>Ciudad</label><input placeholder="Acapulco"></div>
+          <div class="field"><label>Código postal</label><input placeholder="39300"></div>
+        </div>
+        <div class="pay on" style="cursor:default">
+          <span class="radio"></span>
+          <div><span class="t">Estafeta — $250</span><div class="d">Entrega estimada 3–5 días hábiles · Gratis en compras desde $5,000</div></div>
+        </div>
+      </div>
+
+      <!-- Pago -->
+      <div class="panel">
+        <h2><span class="b">3</span> Método de pago</h2>
+        <div class="pay on">
+          <span class="radio"></span>
+          <div><span class="t">Tarjeta / Meses sin intereses / OXXO <span class="tag">Mercado Pago</span></span><div class="d">Paga con débito, crédito, MSI o en efectivo en OXXO.</div></div>
+        </div>
+        <div class="pay">
+          <span class="radio"></span>
+          <div><span class="t">Transferencia SPEI (automática)</span><div class="d">Se genera una CLABE; el pago se confirma solo.</div></div>
+        </div>
+        <div class="pay">
+          <span class="radio"></span>
+          <div>
+            <span class="t">Transferencia manual</span><div class="d">Te mostramos la CLABE y subes tu comprobante. Sin comisión.</div>
+            <div class="upload">📎 Arrastra tu comprobante aquí o toca para subir</div>
+          </div>
+        </div>
+        <div class="pay">
+          <span class="radio"></span>
+          <div><span class="t">Pago contra entrega <span class="tag">Solo Acapulco</span></span><div class="d">Disponible porque tu CP es de Acapulco. Pagas al recibir.</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Resumen -->
+    <div class="summary">
+      <h2>Tu pedido</h2>
+      <div class="si"><div class="ph">🎎</div><div><div class="nm">Naruto Uzumaki</div><div class="vr">M · Rojo · Preventa</div></div><div class="pr">$499</div></div>
+      <div class="si"><div class="ph">🧸</div><div><div class="nm">Totoro Suave</div><div class="vr">Grande</div></div><div class="pr">$180</div></div>
+      <div class="ln"></div>
+      <div class="row"><span>Subtotal</span><span>$679.00</span></div>
+      <div class="row"><span>Envío (Estafeta)</span><span>$250.00</span></div>
+      <div class="ln"></div>
+      <div class="anticipo">Producto en preventa · hoy pagas el <b>anticipo</b>.<br>Saldo posterior: <b>$249.50</b></div>
+      <div class="row big"><span>A pagar hoy</span><b>$679.50</b></div>
+      <a href="#" class="btn">Pagar →</a>
+    </div>
+  </div>
+</div>
+
+<footer>© 2026 Saskesita · サスケシタ · Acapulco, México · Maqueta de diseño</footer>
+</body>
+</html>

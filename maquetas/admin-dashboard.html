@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Panel · Dashboard</title>
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#EAE0D2;--verde:#3a7d44;--rojo:#b05a5a}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:#F4EEE4;-webkit-font-smoothing:antialiased;display:flex;min-height:100vh}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+
+  /* Sidebar */
+  .side{width:248px;background:var(--tinta);color:#D9D1C6;flex-shrink:0;padding:26px 0;position:sticky;top:0;height:100vh;display:flex;flex-direction:column}
+  .side .brand{padding:0 26px 22px;border-bottom:1px solid #3d3933;margin-bottom:16px}
+  .side .brand .name{font-family:'Playfair Display',serif;font-size:24px;color:#F4ECE0;font-weight:700}
+  .side .brand .jp{font-size:9px;letter-spacing:.4em;color:var(--dorado);margin-top:3px}
+  .side .grp{font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:#7d756a;padding:14px 26px 8px}
+  .side a{display:flex;align-items:center;gap:12px;padding:11px 26px;font-size:14px;color:#C9C1B6;border-left:2px solid transparent}
+  .side a .ic{width:18px;text-align:center}
+  .side a:hover{background:#34302a;color:#fff}
+  .side a.on{background:#34302a;color:#fff;border-left-color:var(--dorado)}
+  .side a.lock{opacity:.45}
+  .side a .pill{margin-left:auto;font-size:9px;letter-spacing:.06em;text-transform:uppercase;background:#403b34;color:#9a9388;padding:2px 7px;border-radius:10px}
+  .side .user{margin-top:auto;padding:16px 26px 0;border-top:1px solid #3d3933;font-size:13px}
+  .side .user .av{display:inline-flex;width:30px;height:30px;border-radius:50%;background:var(--rosa-palo);color:#fff;align-items:center;justify-content:center;font-size:13px;margin-right:8px;vertical-align:middle}
+  .side .user .role{font-size:11px;color:var(--dorado)}
+
+  /* Main */
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .topbar{background:#fff;border-bottom:1px solid var(--linea);padding:18px 34px;display:flex;align-items:center;justify-content:space-between}
+  .topbar h1{font-size:24px}
+  .topbar .search{display:flex;align-items:center;gap:8px;border:1px solid var(--linea);border-radius:2px;padding:8px 14px;color:var(--gris);background:#fff;font-size:13px;min-width:280px}
+  .topbar .search input{border:0;outline:0;flex:1;font-family:inherit;font-size:13px;background:transparent}
+  .content{padding:30px 34px 48px}
+  .hello{color:var(--gris);font-size:14px;margin-bottom:22px}
+  .hello b{color:var(--tinta)}
+
+  /* KPI cards */
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;margin-bottom:14px}
+  .kpi{background:#fff;border:1px solid var(--linea);border-radius:4px;padding:20px 22px}
+  .kpi .lbl{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--gris)}
+  .kpi .val{font-family:'Playfair Display',serif;font-size:30px;margin:8px 0 4px}
+  .kpi .chg{font-size:12.5px;color:var(--verde)}
+  .kpi .chg.down{color:var(--rojo)}
+  .kpi .ic{float:right;font-size:20px;color:var(--dorado)}
+
+  /* Report blocks */
+  .blocks{display:grid;grid-template-columns:1.4fr 1fr;gap:20px;margin-top:20px}
+  .card{background:#fff;border:1px solid var(--linea);border-radius:4px;padding:22px}
+  .card h2{font-size:18px;margin-bottom:4px}
+  .card .sub{font-size:12px;color:var(--gris);margin-bottom:18px;letter-spacing:.04em}
+  .card h2 .tag{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--dorado-osc);border:1px solid var(--dorado);padding:2px 8px;border-radius:2px;vertical-align:middle;margin-left:8px}
+
+  /* Bar chart */
+  .chart{display:flex;align-items:flex-end;gap:14px;height:160px;padding-top:10px}
+  .bar{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:8px;height:100%}
+  .bar .b{width:100%;background:linear-gradient(180deg,var(--rosa-palo),#dfa6b5);border-radius:3px 3px 0 0}
+  .bar:nth-child(6) .b{background:linear-gradient(180deg,var(--dorado),#b8965a)}
+  .bar .m{font-size:11px;color:var(--gris)}
+
+  /* Lists */
+  .mini{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid var(--linea);font-size:13.5px}
+  .mini:last-child{border-bottom:0}
+  .mini .em{display:inline-flex;width:34px;height:34px;border-radius:6px;background:var(--crema);border:1px solid var(--linea);align-items:center;justify-content:center;font-size:17px;margin-right:10px;vertical-align:middle}
+  .mini .q{color:var(--gris)}
+  .mini .alert{color:var(--rojo);font-weight:600}
+
+  /* Orders table */
+  .full{margin-top:20px}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  thead th{text-align:left;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--gris);padding:0 12px 12px;border-bottom:1px solid var(--linea);font-weight:600}
+  tbody td{padding:14px 12px;border-bottom:1px solid var(--linea)}
+  tbody tr:last-child td{border-bottom:0}
+  .st{font-size:11.5px;letter-spacing:.04em;padding:4px 10px;border-radius:20px;display:inline-block}
+  .st.pag{background:#e6f2e8;color:var(--verde)}
+  .st.val{background:#fdf3e0;color:var(--dorado-osc)}
+  .st.env{background:#e9eef7;color:#4a6bbf}
+  .st.pre{background:var(--rosa-suave);color:#a85f74}
+  .mono{font-variant-numeric:tabular-nums}
+  @media(max-width:1080px){.kpis{grid-template-columns:repeat(2,1fr)}.blocks{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<!-- SIDEBAR -->
+<aside class="side">
+  <div class="brand"><img src="logo.png" alt="Saskesita" style="height:46px;width:auto;display:block;border-radius:50%"><div class="jp" style="margin-top:6px">サスケシタ · PANEL</div></div>
+  <div class="grp">Operación</div>
+  <a href="#" class="on"><span class="ic">▦</span> Dashboard</a>
+  <a href="admin-inventario.html"><span class="ic">📦</span> Inventario</a>
+  <a href="#"><span class="ic">🧾</span> Pedidos</a>
+  <a href="admin-validacion.html"><span class="ic">💳</span> Validación de pagos <span class="pill">3</span></a>
+  <a href="#"><span class="ic">🚚</span> Envíos</a>
+  <div class="grp">Catálogo</div>
+  <a href="#"><span class="ic">🎎</span> Productos</a>
+  <a href="#"><span class="ic">👥</span> Clientes</a>
+  <a href="#" class="lock"><span class="ic">🎁</span> Promociones <span class="pill">pronto</span></a>
+  <div class="grp">Gestión</div>
+  <a href="#"><span class="ic">📊</span> Reportes</a>
+  <a href="#"><span class="ic">⚙️</span> Configuración</a>
+  <div class="user"><span class="av">A</span> Amairani Z.<div class="role" style="margin-left:38px;margin-top:-4px">Administradora</div></div>
+</aside>
+
+<!-- MAIN -->
+<div class="main">
+  <div class="topbar">
+    <h1>Dashboard</h1>
+    <div class="search">🔍 <input placeholder="Buscar pedido, producto o cliente…"></div>
+  </div>
+
+  <div class="content">
+    <div class="hello">Hola, <b>Amairani</b> 🌸 · Esto pasó en tu tienda este mes</div>
+
+    <!-- KPIs -->
+    <div class="kpis">
+      <div class="kpi"><span class="ic">$</span><div class="lbl">Ventas del mes</div><div class="val">$84,320</div><div class="chg">▲ 18% vs. mes anterior</div></div>
+      <div class="kpi"><span class="ic">🧾</span><div class="lbl">Pedidos</div><div class="val">72</div><div class="chg">▲ 9 nuevos hoy</div></div>
+      <div class="kpi"><span class="ic">◎</span><div class="lbl">Ticket promedio</div><div class="val">$1,171</div><div class="chg">▲ 4%</div></div>
+      <div class="kpi"><span class="ic">🎎</span><div class="lbl">Preventas activas</div><div class="val">14</div><div class="chg down">5 saldos por cobrar</div></div>
+    </div>
+
+    <!-- Bloques de reportes 1 y 4 -->
+    <div class="blocks">
+      <div class="card">
+        <h2>Ventas e ingresos <span class="tag">Reporte 1</span></h2>
+        <div class="sub">Ingresos por mes (últimos 6 meses)</div>
+        <div class="chart">
+          <div class="bar"><div class="b" style="height:42%"></div><div class="m">Ene</div></div>
+          <div class="bar"><div class="b" style="height:55%"></div><div class="m">Feb</div></div>
+          <div class="bar"><div class="b" style="height:48%"></div><div class="m">Mar</div></div>
+          <div class="bar"><div class="b" style="height:68%"></div><div class="m">Abr</div></div>
+          <div class="bar"><div class="b" style="height:74%"></div><div class="m">May</div></div>
+          <div class="bar"><div class="b" style="height:92%"></div><div class="m">Jun</div></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Clientes y promociones <span class="tag">Reporte 4</span></h2>
+        <div class="sub">Top clientes del mes</div>
+        <div class="mini"><span><span class="em">👤</span> Brenda M.</span><span class="q">8 pedidos · $9,420</span></div>
+        <div class="mini"><span><span class="em">👤</span> Diego R.</span><span class="q">5 pedidos · $6,100</span></div>
+        <div class="mini"><span><span class="em">👤</span> Sofía L.</span><span class="q">4 pedidos · $4,880</span></div>
+        <div class="mini"><span><span class="em">👤</span> Invitados</span><span class="q">31 pedidos · $28,300</span></div>
+      </div>
+    </div>
+
+    <!-- Bloque reporte 3: pedidos recientes -->
+    <div class="card full">
+      <h2>Pedidos y envíos <span class="tag">Reporte 3</span></h2>
+      <div class="sub">Pedidos recientes</div>
+      <table>
+        <thead><tr><th>Pedido</th><th>Cliente</th><th>Método</th><th>Total</th><th>Estado</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">#1042</td><td>Brenda Mora</td><td>Mercado Pago</td><td class="mono">$1,290</td><td><span class="st pag">Pagado</span></td></tr>
+          <tr><td class="mono">#1041</td><td>Invitado</td><td>Transferencia manual</td><td class="mono">$679</td><td><span class="st val">Por validar</span></td></tr>
+          <tr><td class="mono">#1040</td><td>Diego Ruiz</td><td>SPEI</td><td class="mono">$2,150</td><td><span class="st env">Enviado</span></td></tr>
+          <tr><td class="mono">#1039</td><td>Sofía López</td><td>Anticipo 50%</td><td class="mono">$445</td><td><span class="st pre">Preventa</span></td></tr>
+          <tr><td class="mono">#1038</td><td>Contra entrega</td><td>Efectivo · Acapulco</td><td class="mono">$320</td><td><span class="st env">En reparto</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Bloque reporte 2: inventario -->
+    <div class="card full">
+      <h2>Productos e inventario <span class="tag">Reporte 2</span></h2>
+      <div class="sub">Alertas de stock bajo</div>
+      <div class="mini"><span><span class="em">🎎</span> Naruto Uzumaki · M / Rojo</span><span class="alert">Quedan 3 ⚠</span></div>
+      <div class="mini"><span><span class="em">🧸</span> Totoro Suave · Grande</span><span class="alert">Quedan 2 ⚠</span></div>
+      <div class="mini"><span><span class="em">🎁</span> Sonny Angel · Serie</span><span class="q">En preventa</span></div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

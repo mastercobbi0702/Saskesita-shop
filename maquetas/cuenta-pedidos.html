@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Mis pedidos</title>
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#E7DCCD;--verde:#3A7D44;--rojo:#B05A5A;--rosa-vivo:#E484A8}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:var(--crema);line-height:1.6;-webkit-font-smoothing:antialiased}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+  .topbar{background:var(--tinta);color:#F4ECE0;font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;text-align:center;padding:9px 0}
+  .topbar span{color:var(--dorado)}
+  header{background:var(--crema);border-bottom:1px solid var(--linea)}
+  .head{display:flex;align-items:center;gap:28px;padding:22px 0}
+  .logo .name{font-family:'Playfair Display',serif;font-size:30px;font-weight:700}
+  .logo .jp{display:block;font-size:11px;letter-spacing:.45em;color:var(--gris);margin-top:2px;padding-left:3px}
+  .search{flex:1;display:flex;align-items:center;border:1px solid var(--linea);border-radius:2px;background:#fff;padding:10px 14px;color:var(--gris)}
+  .search input{border:0;outline:0;flex:1;font-family:inherit;font-size:14px;background:transparent}
+  .icons{display:flex;gap:20px;font-size:19px}
+  .icons a:hover{color:var(--dorado)}
+
+  .pagehead{text-align:center;padding:46px 0 6px}
+  .pagehead .kick{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--dorado-osc)}
+  .pagehead h1{font-size:38px;font-style:italic;font-weight:500;margin-top:8px}
+
+  /* Layout de cuenta */
+  .account{display:grid;grid-template-columns:270px 1fr;gap:36px;padding:30px 0 80px;align-items:start}
+  .side{background:#fff;border:1px solid var(--linea);border-radius:12px;overflow:hidden}
+  .side .user{padding:26px 24px;border-bottom:1px solid var(--linea);text-align:center}
+  .side .avatar{width:64px;height:64px;border-radius:50%;border:1px solid var(--dorado);background:linear-gradient(160deg,var(--rosa-suave),var(--beige));display:flex;align-items:center;justify-content:center;font-size:30px;margin:0 auto 12px}
+  .side .uname{font-family:'Playfair Display',serif;font-size:19px}
+  .side .umail{font-size:12.5px;color:var(--gris);margin-top:2px}
+  .side nav{padding:12px 0}
+  .side nav a{display:flex;align-items:center;gap:11px;padding:13px 24px;font-size:14px;color:#4a463f;border-left:3px solid transparent;transition:background .2s}
+  .side nav a:hover{background:var(--crema)}
+  .side nav a.active{background:var(--rosa-suave);border-left-color:var(--dorado);color:var(--tinta);font-weight:500}
+  .side nav a .ic{font-size:16px}
+  .side nav .sep{height:1px;background:var(--linea);margin:8px 24px}
+  .side nav a.out{color:var(--gris)}
+
+  .content h2{font-size:26px;font-weight:600;margin-bottom:4px}
+  .content .lead{font-size:14px;color:var(--gris);margin-bottom:24px}
+
+  .filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:24px}
+  .filters button{font-family:inherit;font-size:12.5px;letter-spacing:.06em;padding:8px 16px;border:1px solid var(--linea);background:#fff;color:var(--gris);border-radius:2px;cursor:pointer;transition:all .2s}
+  .filters button.on,.filters button:hover{background:var(--tinta);color:#F4ECE0;border-color:var(--tinta)}
+
+  .order{background:#fff;border:1px solid var(--linea);border-radius:12px;overflow:hidden;margin-bottom:22px}
+  .order .top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:20px 24px;border-bottom:1px solid var(--linea);background:var(--crema)}
+  .order .meta{display:flex;gap:30px;flex-wrap:wrap}
+  .order .meta .lbl{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--gris)}
+  .order .meta .val{font-size:15px;font-family:'Playfair Display',serif}
+  .order .num{font-family:'Playfair Display',serif;font-size:19px}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;padding:6px 13px;border-radius:30px;border:1px solid}
+  .pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+  .pill.pagado{color:var(--dorado-osc);background:#FaF0DD;border-color:#E8D6AE}
+  .pill.prep{color:#8a6d2f;background:var(--rosa-suave);border-color:#E6CDD4}
+  .pill.enviado{color:#2f5e8a;background:#E5EEF6;border-color:#BFD6E8}
+  .pill.entregado{color:var(--verde);background:#E6F1E8;border-color:#BFDcC4}
+  .pill.preventa{color:#fff;background:var(--rosa-vivo);border-color:var(--rosa-vivo)}
+
+  .order .body{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:18px;padding:22px 24px}
+  .thumbs{display:flex;gap:12px;align-items:center}
+  .thumb{width:62px;height:62px;border:1px solid var(--linea);background:linear-gradient(160deg,var(--crema),var(--beige));display:flex;align-items:center;justify-content:center;font-size:30px}
+  .thumbs .more{font-size:13px;color:var(--gris)}
+  .order .acts{display:flex;gap:12px;flex-wrap:wrap}
+  .lk{display:inline-block;font-size:12.5px;letter-spacing:.1em;text-transform:uppercase;padding:11px 22px;border:1px solid var(--linea);background:#fff;color:#4a463f;border-radius:2px;transition:all .2s;cursor:pointer}
+  .lk:hover{border-color:var(--dorado);color:var(--dorado-osc)}
+  .lk.solid{background:var(--tinta);color:#F4ECE0;border-color:var(--tinta)}
+  .lk.solid:hover{background:#000;color:#F4ECE0}
+
+  .track{padding:0 24px 22px}
+  .track .box{background:#E5EEF6;border:1px solid #BFD6E8;border-radius:3px;padding:14px 18px;font-size:13.5px;color:#33506e;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+  .track .box b{font-family:'Playfair Display',serif;letter-spacing:.04em}
+
+  footer{background:var(--tinta);color:#9a9388;padding:28px 0;font-size:12.5px;text-align:center;letter-spacing:.05em;margin-top:30px}
+
+  @media(max-width:880px){.account{grid-template-columns:1fr}.search{display:none}.order .body{flex-direction:column;align-items:flex-start}}
+</style>
+</head>
+<body>
+<div class="topbar">Envío gratis en compras desde <span>$5,000</span> &nbsp;·&nbsp; Preventas abiertas cada mes</div>
+<header>
+  <div class="wrap head">
+    <div class="logo"><a href="inicio.html"><img src="logo.png" alt="Saskesita · Tiendita online" style="height:54px;width:auto;display:block"></a></div>
+    <div class="search"><input placeholder="Buscar figuras, peluches, blind box…"><span>🔍</span></div>
+    <div class="icons"><a href="#" style="color:var(--rosa-vivo)">♡</a><a href="#">👤</a><a href="carrito.html">🛒</a></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="pagehead"><div class="kick">Mi cuenta</div><h1>Mis pedidos</h1></div>
+
+  <div class="account">
+    <!-- MENÚ LATERAL -->
+    <aside class="side">
+      <div class="user">
+        <div class="avatar">🌸</div>
+        <div class="uname">Hola, Mariana</div>
+        <div class="umail">mariana.r@gmail.com</div>
+      </div>
+      <nav>
+        <a href="cuenta-pedidos.html" class="active"><span class="ic">📦</span> Mis pedidos</a>
+        <a href="cuenta-preventas.html"><span class="ic">⏳</span> Mis preventas y saldo</a>
+        <a href="cuenta-datos.html"><span class="ic">👤</span> Mis datos</a>
+        <div class="sep"></div>
+        <a href="inicio.html" class="out"><span class="ic">↩</span> Cerrar sesión</a>
+      </nav>
+    </aside>
+
+    <!-- CONTENIDO -->
+    <main class="content">
+      <h2>Mis pedidos</h2>
+      <p class="lead">Revisa el estado de tus compras, rastrea tus envíos y vuelve a ver tus detalles.</p>
+
+      <div class="filters">
+        <button class="on">Todos</button>
+        <button>En preparación</button>
+        <button>Enviados</button>
+        <button>Entregados</button>
+        <button>Preventas</button>
+      </div>
+
+      <!-- Pedido ENVIADO -->
+      <article class="order">
+        <div class="top">
+          <span class="num">Pedido #1042</span>
+          <div class="meta">
+            <div><div class="lbl">Fecha</div><div class="val">2 jun 2026</div></div>
+            <div><div class="lbl">Total</div><div class="val">$1,049.00</div></div>
+          </div>
+          <span class="pill enviado">Enviado</span>
+        </div>
+        <div class="body">
+          <div class="thumbs">
+            <div class="thumb">🎎</div>
+            <div class="thumb">🧸</div>
+            <div class="thumb">📚</div>
+            <span class="more">3 artículos</span>
+          </div>
+          <div class="acts">
+            <a href="#" class="lk">Ver detalle</a>
+            <a href="#track" class="lk solid">Rastrear envío</a>
+          </div>
+        </div>
+        <div class="track" id="track">
+          <div class="box">
+            <span>📮 Estafeta · Guía <b>EST778451209MX</b> · Entrega estimada 9 jun</span>
+            <a href="https://www.estafeta.com/herramientas/rastreo" target="_blank" class="lk">Rastrear en Estafeta →</a>
+          </div>
+        </div>
+      </article>
+
+      <!-- Pedido EN PREPARACIÓN -->
+      <article class="order">
+        <div class="top">
+          <span class="num">Pedido #1038</span>
+          <div class="meta">
+            <div><div class="lbl">Fecha</div><div class="val">31 may 2026</div></div>
+            <div><div class="lbl">Total</div><div class="val">$679.00</div></div>
+          </div>
+          <span class="pill prep">En preparación</span>
+        </div>
+        <div class="body">
+          <div class="thumbs">
+            <div class="thumb">🐉</div>
+            <div class="thumb">🍙</div>
+            <span class="more">2 artículos</span>
+          </div>
+          <div class="acts">
+            <a href="#" class="lk">Ver detalle</a>
+          </div>
+        </div>
+      </article>
+
+      <!-- Pedido PAGADO -->
+      <article class="order">
+        <div class="top">
+          <span class="num">Pedido #1035</span>
+          <div class="meta">
+            <div><div class="lbl">Fecha</div><div class="val">28 may 2026</div></div>
+            <div><div class="lbl">Total</div><div class="val">$350.00</div></div>
+          </div>
+          <span class="pill pagado">Pagado</span>
+        </div>
+        <div class="body">
+          <div class="thumbs">
+            <div class="thumb">🧸</div>
+            <span class="more">1 artículo</span>
+          </div>
+          <div class="acts">
+            <a href="#" class="lk">Ver detalle</a>
+          </div>
+        </div>
+      </article>
+
+      <!-- Pedido PREVENTA -->
+      <article class="order">
+        <div class="top">
+          <span class="num">Pedido #1029</span>
+          <div class="meta">
+            <div><div class="lbl">Fecha</div><div class="val">20 may 2026</div></div>
+            <div><div class="lbl">Total</div><div class="val">$890.00</div></div>
+          </div>
+          <span class="pill preventa">Preventa</span>
+        </div>
+        <div class="body">
+          <div class="thumbs">
+            <div class="thumb">🐉</div>
+            <span class="more">Goku Ultra · anticipo pagado</span>
+          </div>
+          <div class="acts">
+            <a href="#" class="lk">Ver detalle</a>
+            <a href="cuenta-preventas.html" class="lk">Ver preventa</a>
+          </div>
+        </div>
+      </article>
+
+      <!-- Pedido ENTREGADO -->
+      <article class="order">
+        <div class="top">
+          <span class="num">Pedido #1011</span>
+          <div class="meta">
+            <div><div class="lbl">Fecha</div><div class="val">3 may 2026</div></div>
+            <div><div class="lbl">Total</div><div class="val">$520.00</div></div>
+          </div>
+          <span class="pill entregado">Entregado</span>
+        </div>
+        <div class="body">
+          <div class="thumbs">
+            <div class="thumb">👘</div>
+            <span class="more">1 artículo</span>
+          </div>
+          <div class="acts">
+            <a href="#" class="lk">Ver detalle</a>
+            <a href="#" class="lk">Volver a comprar</a>
+          </div>
+        </div>
+      </article>
+
+    </main>
+  </div>
+</div>
+
+<footer>© 2026 Saskesita · サスケシタ · Acapulco, México · Maqueta de diseño</footer>
+</body>
+</html>

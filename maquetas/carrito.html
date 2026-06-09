@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="logo.png">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Carrito</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#E7DCCD;--rosa-vivo:#E484A8}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:var(--crema);line-height:1.6;-webkit-font-smoothing:antialiased}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+  .topbar{background:var(--tinta);color:#F4ECE0;font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;text-align:center;padding:9px 0}
+  .topbar span{color:var(--dorado)}
+  header{background:var(--crema);border-bottom:1px solid var(--linea)}
+  .head{display:flex;align-items:center;gap:28px;padding:22px 0}
+  .logo .name{font-family:'Playfair Display',serif;font-size:30px;font-weight:700}
+  .logo .jp{display:block;font-size:11px;letter-spacing:.45em;color:var(--gris);margin-top:2px;padding-left:3px}
+  .search{flex:1;display:flex;align-items:center;border:1px solid var(--linea);border-radius:2px;background:#fff;padding:10px 14px;color:var(--gris)}
+  .search input{border:0;outline:0;flex:1;font-family:inherit;font-size:14px;background:transparent}
+  .icons{display:flex;gap:20px;font-size:19px}
+  .icons a:first-child{color:var(--rosa-vivo)}
+  .icons a:hover{color:var(--dorado)}
+
+  .pagehead{text-align:center;padding:46px 0 6px}
+  .pagehead .kick{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--dorado-osc)}
+  .pagehead h1{font-size:38px;font-style:italic;font-weight:500;margin-top:8px}
+
+  .layout{display:grid;grid-template-columns:1.6fr .9fr;gap:36px;padding:30px 0 80px;align-items:start}
+  .items{background:#fff;border:1px solid var(--linea)}
+  .item{display:grid;grid-template-columns:96px 1fr auto;gap:20px;padding:24px;border-bottom:1px solid var(--linea);align-items:center}
+  .item:last-child{border-bottom:0}
+  .item .ph{width:96px;height:96px;background:linear-gradient(160deg,var(--crema),var(--beige));border:1px solid var(--linea);display:flex;align-items:center;justify-content:center;font-size:44px}
+  .item .cat{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--gris)}
+  .item h3{font-size:18px;margin:4px 0 6px}
+  .item .var{font-size:13px;color:var(--gris)}
+  .pre{display:inline-block;background:var(--rosa-vivo);color:#fff;font-size:11px;letter-spacing:.1em;text-transform:uppercase;padding:3px 9px;margin-top:8px;border:1px solid var(--rosa-vivo)}
+  .item .right{text-align:right}
+  .item .price{font-family:'Playfair Display',serif;font-size:19px}
+  .qty{display:inline-flex;align-items:center;border:1px solid var(--linea);background:#fff;border-radius:2px;margin-top:10px}
+  .qty button{border:0;background:transparent;width:34px;height:34px;font-size:16px;cursor:pointer}
+  .qty input{width:36px;text-align:center;border:0;outline:0;font-family:inherit;background:transparent}
+  .rm{display:block;font-size:12px;color:var(--gris);margin-top:10px;text-decoration:underline;cursor:pointer}
+  .rm:hover{color:#b05a5a}
+  .continue{display:inline-block;margin-top:24px;font-size:13px;color:var(--dorado-osc);border-bottom:1px solid var(--dorado);padding-bottom:2px}
+
+  .summary{background:#fff;border:1px solid var(--linea);padding:28px}
+  .summary h2{font-family:'Playfair Display',serif;font-size:22px;margin-bottom:6px}
+  .summary .ln{height:1px;background:var(--linea);margin:18px 0}
+  .row{display:flex;justify-content:space-between;font-size:14.5px;margin-bottom:12px;color:#4a463f}
+  .row.muted{color:var(--gris);font-size:13px}
+  .row.big{font-size:16px;color:var(--tinta)}
+  .row.big b{font-family:'Playfair Display',serif;font-size:20px}
+  .paynow{background:var(--rosa-suave);border:1px solid #E6CDD4;padding:14px 16px;border-radius:3px;font-size:13px;color:#5a4750;margin:16px 0}
+  .paynow b{color:var(--dorado-osc)}
+  .btn{display:block;text-align:center;width:100%;font-size:13.5px;letter-spacing:.12em;text-transform:uppercase;padding:15px;border:1px solid var(--tinta);background:var(--tinta);color:#F4ECE0;border-radius:2px;cursor:pointer;font-family:inherit;margin-top:6px;transition:background .2s}
+  .btn:hover{background:#000}
+  .coupon{display:flex;gap:8px;margin-top:18px;opacity:.5}
+  .coupon input{flex:1;border:1px solid var(--linea);padding:10px;font-family:inherit;font-size:13px}
+  .coupon button{border:1px solid var(--linea);background:#fff;padding:0 14px;font-family:inherit;font-size:12px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
+  .coupon-note{font-size:11px;color:var(--gris);margin-top:6px}
+  footer{background:var(--tinta);color:#9a9388;padding:28px 0;font-size:12.5px;text-align:center;letter-spacing:.05em;margin-top:30px}
+
+  @media(max-width:880px){.layout{grid-template-columns:1fr}.search{display:none}.item{grid-template-columns:72px 1fr}.item .ph{width:72px;height:72px;font-size:34px}.item .right{grid-column:1/-1;text-align:left;display:flex;gap:18px;align-items:center}}
+</style>
+</head>
+<body>
+<div class="topbar">Envío gratis en compras desde <span>$5,000</span> &nbsp;·&nbsp; Preventas abiertas cada mes</div>
+<header>
+  <div class="wrap head">
+    <div class="logo"><a href="inicio.html"><img src="logo.png" alt="Saskesita · Tiendita online" style="height:54px;width:auto;display:block"></a></div>
+    <div class="search"><input placeholder="Buscar figuras, peluches, blind box…"><span>🔍</span></div>
+    <div class="icons"><a href="#">♡</a><a href="#">👤</a><a href="#">🛒</a></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="pagehead"><div class="kick">Casi listo</div><h1>Tu carrito</h1></div>
+
+  <div class="layout">
+    <div>
+      <div class="items">
+        <div class="item">
+          <div class="ph">🎎</div>
+          <div>
+            <div class="cat">Figura</div>
+            <h3>Naruto Uzumaki</h3>
+            <div class="var">Talla M · Color Rojo</div>
+            <span class="pre">Preventa · anticipo 50%</span>
+          </div>
+          <div class="right">
+            <div class="price">$499.00</div>
+            <div class="qty"><button>−</button><input value="1"><button>+</button></div>
+            <span class="rm">Quitar</span>
+          </div>
+        </div>
+        <div class="item">
+          <div class="ph">🧸</div>
+          <div>
+            <div class="cat">Peluche</div>
+            <h3>Totoro Suave</h3>
+            <div class="var">Tamaño Grande</div>
+          </div>
+          <div class="right">
+            <div class="price">$180.00</div>
+            <div class="qty"><button>−</button><input value="1"><button>+</button></div>
+            <span class="rm">Quitar</span>
+          </div>
+        </div>
+      </div>
+      <a href="inicio.html" class="continue">← Seguir comprando</a>
+    </div>
+
+    <div class="summary">
+      <h2>Resumen</h2>
+      <div class="ln"></div>
+      <div class="row"><span>Subtotal (2 artículos)</span><span>$679.00</span></div>
+      <div class="row muted"><span>Envío</span><span>Se calcula en el pago</span></div>
+      <div class="ln"></div>
+      <div class="row big"><span>Total estimado</span><b>$679.00</b></div>
+      <div class="paynow">
+        Llevas un producto en preventa.<br>
+        Hoy pagas el anticipo: <b>$429.50</b><br>
+        Saldo a liquidar después: <b>$249.50</b>
+      </div>
+      <a href="checkout.html" class="btn">Ir a pagar →</a>
+      <div class="coupon"><input placeholder="Código de descuento"><button>Aplicar</button></div>
+      <div class="coupon-note">* Cupones disponibles próximamente.</div>
+    </div>
+  </div>
+</div>
+
+<footer>© 2026 Saskesita · サスケシタ · Acapulco, México · Maqueta de diseño</footer>
+</body>
+</html>

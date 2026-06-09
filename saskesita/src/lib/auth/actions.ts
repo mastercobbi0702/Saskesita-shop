@@ -1,0 +1,130 @@
+"use server";
+
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import type { Provider } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase/server";
+import { rutaInternaSegura } from "@/lib/auth/rutas";
+
+/**
+ * Resultado uniforme de las Server Actions de formularios de autenticación.
+ * `error` lleva un mensaje en español listo para mostrar al usuario.
+ */
+export interface ResultadoAuth {
+  error?: string;
+}
+
+/**
+ * Calcula la URL base del sitio para construir los `redirectTo` de OAuth.
+ * Prioriza la cabecera `origin` del request (funciona en local y producción)
+ * y cae a la variable de entorno como respaldo.
+ */
+async function obtenerOrigen(): Promise<string> {
+  const headerList = await headers();
+  const origin = headerList.get("origin");
+  if (origin) return origin;
+  return process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+}
+
+/**
+ * Inicio de sesión con correo y contraseña. Tras éxito redirige al destino
+ * indicado (`redirect`) o al panel.
+ */
+export async function iniciarSesion(
+  _prev: ResultadoAuth,
+  formData: FormData,
+): Promise<ResultadoAuth> {
+  const correo = String(formData.get("correo") ?? "").trim();
+  const contrasena = String(formData.get("contrasena") ?? "");
+  // Validar el destino para evitar Open Redirect (solo rutas internas).
+  const destino = rutaInternaSegura(formData.get("redirect") as string | null);
+
+  if (!correo || !contrasena) {
+    return { error: "Escribe tu correo y tu contraseña." };
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.auth.signInWithPassword({
+    email: correo,
+    password: contrasena,
+  });
+
+  if (error) {
+    return { error: "Correo o contraseña incorrectos." };
+  }
+
+  redirect(destino);
+}
+
+/**
+ * Registro de cliente con correo y contraseña. Si Supabase exige confirmación
+ * por correo, se informa al usuario; si no, se le envía al inicio.
+ */
+export async function registrarse(
+  _prev: ResultadoAuth,
+  formData: FormData,
+): Promise<ResultadoAuth> {
+  const nombre = String(formData.get("nombre") ?? "").trim();
+  const correo = String(formData.get("correo") ?? "").trim();
+  const contrasena = String(formData.get("contrasena") ?? "");
+
+  if (!correo || !contrasena) {
+    return { error: "Escribe tu correo y una contraseña." };
+  }
+  if (contrasena.length < 8) {
+    return { error: "La contraseña debe tener al menos 8 caracteres." };
+  }
+
+  const origen = await obtenerOrigen();
+  const supabase = await createClient();
+  const { error } = await supabase.auth.signUp({
+    email: correo,
+    password: contrasena,
+    options: {
+      data: { nombre },
+      emailRedirectTo: `${origen}/auth/callback`,
+    },
+  });
+
+  if (error) {
+    return { error: "No se pudo crear la cuenta. Intenta de nuevo." };
+  }
+
+  redirect("/login?registro=ok");
+}
+
+/**
+ * Inicio de sesión con un proveedor social (Google o Facebook).
+ * Devuelve al cliente la URL de autorización a la que debe navegar el
+ * navegador. El proveedor regresará a `/auth/callback`.
+ */
+export async function iniciarSesionSocial(
+  proveedor: Provider,
+  destino?: string,
+): Promise<ResultadoAuth> {
+  const origen = await obtenerOrigen();
+  const callback = new URL(`${origen}/auth/callback`);
+  // Validar el destino para evitar Open Redirect (solo rutas internas).
+  if (destino) callback.searchParams.set("next", rutaInternaSegura(destino));
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: proveedor,
+    options: { redirectTo: callback.toString() },
+  });
+
+  if (error || !data?.url) {
+    return { error: "No se pudo conectar con el proveedor. Intenta de nuevo." };
+  }
+
+  redirect(data.url);
+}
+
+/**
+ * Cierra la sesión y regresa al inicio de sesión.
+ */
+export async function cerrarSesion(): Promise<void> {
+  const supabase = await createClient();
+  await supabase.auth.signOut();
+  redirect("/login");
+}

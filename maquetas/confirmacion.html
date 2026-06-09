@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="logo.png">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · ¡Gracias por tu compra!</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#E7DCCD;--verde:#3A7D44;--rojo:#B05A5A;--rosa-vivo:#E484A8}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:var(--crema);line-height:1.6;-webkit-font-smoothing:antialiased}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1100px;margin:0 auto;padding:0 28px}
+
+  header{background:var(--crema);border-bottom:1px solid var(--linea)}
+  .head{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
+  .logo .name{font-family:'Playfair Display',serif;font-size:28px;font-weight:700}
+  .logo .jp{display:block;font-size:10px;letter-spacing:.45em;color:var(--gris);margin-top:2px;padding-left:3px}
+  .secure{font-size:12.5px;color:var(--gris);letter-spacing:.04em}
+  .secure b{color:var(--dorado-osc)}
+
+  /* Steps */
+  .steps{display:flex;justify-content:center;gap:0;padding:34px 0 10px}
+  .step{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--gris);letter-spacing:.04em}
+  .step .n{width:26px;height:26px;border-radius:50%;border:1px solid var(--linea);display:flex;align-items:center;justify-content:center;font-size:12px;background:#fff}
+  .step.on{color:var(--tinta)}
+  .step.on .n{background:var(--tinta);color:#fff;border-color:var(--tinta)}
+  .step.done .n{background:var(--verde);color:#fff;border-color:var(--verde)}
+  .step .sep{width:46px;height:1px;background:var(--linea);margin:0 18px}
+
+  /* Hero de éxito */
+  .hero{text-align:center;padding:30px 0 8px}
+  .check-circle{width:92px;height:92px;border-radius:50%;background:rgba(58,125,68,.10);border:1px solid var(--verde);display:flex;align-items:center;justify-content:center;margin:0 auto 22px;color:var(--verde);font-size:44px}
+  .hero .kicker{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--dorado-osc)}
+  .hero h1{font-size:40px;font-style:italic;font-weight:500;margin:8px 0 10px}
+  .hero p{font-size:15.5px;color:var(--gris);max-width:520px;margin:0 auto}
+  .order-no{display:inline-block;margin-top:18px;background:#fff;border:1px solid var(--linea);padding:11px 22px;border-radius:2px;font-size:14px}
+  .order-no b{font-family:'Playfair Display',serif;font-size:17px;color:var(--tinta);margin-left:6px}
+
+  /* Layout */
+  .layout{display:grid;grid-template-columns:1.5fr .9fr;gap:36px;padding:38px 0 80px;align-items:start}
+  .panel{background:#fff;border:1px solid var(--linea);padding:28px;margin-bottom:24px}
+  .panel h2{font-family:'Playfair Display',serif;font-size:20px;margin-bottom:18px}
+
+  /* Resumen de productos */
+  .si{display:flex;gap:14px;align-items:center;margin-bottom:16px}
+  .si:last-child{margin-bottom:0}
+  .si .ph{width:60px;height:60px;background:linear-gradient(160deg,var(--crema),var(--beige));border:1px solid var(--linea);display:flex;align-items:center;justify-content:center;font-size:30px;flex-shrink:0}
+  .si .nm{font-size:14.5px;font-weight:500}
+  .si .vr{font-size:12px;color:var(--gris)}
+  .si .pr{margin-left:auto;font-size:14.5px}
+  .ln{height:1px;background:var(--linea);margin:18px 0}
+  .row{display:flex;justify-content:space-between;font-size:14px;margin-bottom:10px;color:#4a463f}
+  .row.big{font-size:16px;color:var(--tinta);margin-top:4px}
+  .row.big b{font-family:'Playfair Display',serif;font-size:20px}
+
+  /* Dos columnas datos */
+  .info-cols{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+  .info-cols h3{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--gris);margin-bottom:10px;font-family:'Inter',sans-serif;font-weight:600}
+  .info-cols p{font-size:14px;color:#4a463f;margin-bottom:2px}
+  .pay-method{display:flex;align-items:center;gap:10px;font-size:14px}
+  .pay-method .ic{width:34px;height:34px;border:1px solid var(--linea);border-radius:2px;display:flex;align-items:center;justify-content:center;font-size:17px;background:var(--crema)}
+
+  /* Anticipo */
+  .anticipo{background:var(--rosa-suave);border:1px solid #E6CDD4;padding:16px 18px;border-radius:3px;margin-top:20px}
+  .anticipo .ttl{font-family:'Playfair Display',serif;font-size:16px;margin-bottom:6px}
+  .anticipo .rowa{display:flex;justify-content:space-between;font-size:14px;color:#5a4750;margin-bottom:4px}
+  .anticipo .rowa b{color:var(--dorado-osc)}
+  .anticipo .note{font-size:12.5px;color:#7a6770;margin-top:6px}
+
+  /* Qué sigue */
+  .next{position:sticky;top:20px}
+  .next .step-n{display:flex;gap:14px;margin-bottom:20px;align-items:flex-start}
+  .next .step-n:last-child{margin-bottom:0}
+  .next .step-n .dot{width:34px;height:34px;border-radius:50%;background:var(--crema);border:1px solid var(--dorado);color:var(--dorado-osc);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0}
+  .next .step-n .t{font-weight:600;font-size:14.5px}
+  .next .step-n .d{font-size:13px;color:var(--gris)}
+
+  .btns{margin-top:24px;display:flex;flex-direction:column;gap:12px}
+  .btn{display:block;text-align:center;width:100%;font-size:13.5px;letter-spacing:.12em;text-transform:uppercase;padding:15px;border:1px solid var(--tinta);background:var(--tinta);color:#F4ECE0;border-radius:2px;cursor:pointer;font-family:inherit;transition:background .2s}
+  .btn:hover{background:#000}
+  .btn-out{background:transparent;color:var(--dorado-osc);border-color:var(--dorado)}
+  .btn-out:hover{background:var(--dorado);color:#fff}
+
+  footer{background:var(--tinta);color:#9a9388;padding:26px 0;font-size:12.5px;text-align:center;letter-spacing:.05em}
+  @media(max-width:880px){.layout{grid-template-columns:1fr}.step span{display:none}.step .sep{width:24px;margin:0 8px}.next{position:static}.info-cols{grid-template-columns:1fr}.hero h1{font-size:32px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap head">
+    <div class="logo"><a href="inicio.html"><img src="logo.png" alt="Saskesita · Tiendita online" style="height:54px;width:auto;display:block"></a></div>
+    <div class="secure">🔒 Pago <b>seguro</b></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="steps">
+    <div class="step done"><span class="n">✓</span><span>Datos</span></div><span class="sep"></span>
+    <div class="step done"><span class="n">✓</span><span>Envío</span></div><span class="sep"></span>
+    <div class="step done"><span class="n">✓</span><span>Pago</span></div><span class="sep"></span>
+    <div class="step on"><span class="n">4</span><span>Listo</span></div>
+  </div>
+
+  <div class="hero">
+    <div class="check-circle">✓</div>
+    <div class="kicker">Pedido confirmado</div>
+    <h1>¡Gracias por tu compra!</h1>
+    <p>Recibimos tu pago correctamente. Te enviamos un correo de confirmación a <b>amairani@ejemplo.com</b> con todos los detalles de tu pedido.</p>
+    <div class="order-no">Número de pedido <b>#1042</b></div>
+  </div>
+
+  <div class="layout">
+    <div>
+      <!-- Resumen de productos -->
+      <div class="panel">
+        <h2>Resumen de tu pedido</h2>
+        <div class="si"><div class="ph">🎎</div><div><div class="nm">Naruto Uzumaki</div><div class="vr">M · Rojo · Preventa · x1</div></div><div class="pr">$499.00</div></div>
+        <div class="si"><div class="ph">🧸</div><div><div class="nm">Totoro Suave</div><div class="vr">Grande · x1</div></div><div class="pr">$180.00</div></div>
+        <div class="ln"></div>
+        <div class="row"><span>Subtotal</span><span>$679.00</span></div>
+        <div class="row"><span>Envío (Estafeta)</span><span>$250.00</span></div>
+        <div class="ln"></div>
+        <div class="row big"><span>Total</span><b>$929.00</b></div>
+
+        <div class="anticipo">
+          <div class="ttl">🎎 Producto en preventa</div>
+          <div class="rowa"><span>Anticipo pagado hoy</span><b>$429.50</b></div>
+          <div class="rowa"><span>Saldo pendiente</span><b>$249.50</b></div>
+          <div class="note">Te avisaremos por correo cuando tu pieza llegue para liquidar el saldo (tienes 7 días).</div>
+        </div>
+      </div>
+
+      <!-- Datos del pedido -->
+      <div class="panel">
+        <h2>Detalles</h2>
+        <div class="info-cols">
+          <div>
+            <h3>Dirección de envío</h3>
+            <p>Amairani Zapata</p>
+            <p>Av. Costera Miguel Alemán 120</p>
+            <p>Fracc. Magallanes, Acapulco</p>
+            <p>Guerrero, CP 39670</p>
+            <p>Tel. 744 000 0000</p>
+          </div>
+          <div>
+            <h3>Método de pago</h3>
+            <div class="pay-method"><span class="ic">💳</span> Tarjeta de crédito · Mercado Pago</div>
+            <h3 style="margin-top:22px">Método de envío</h3>
+            <p>Estafeta · 3–5 días hábiles</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Qué sigue -->
+    <div class="next">
+      <div class="panel" style="margin-bottom:0">
+        <h2>¿Qué sigue?</h2>
+        <div class="step-n">
+          <span class="dot">✉</span>
+          <div><div class="t">Te enviamos un correo</div><div class="d">Con tu confirmación y el detalle de la compra.</div></div>
+        </div>
+        <div class="step-n">
+          <span class="dot">📦</span>
+          <div><div class="t">Preparamos tu envío</div><div class="d">Empacamos tus piezas con cariño en 24–48 h.</div></div>
+        </div>
+        <div class="step-n">
+          <span class="dot">🚚</span>
+          <div><div class="t">Te damos el rastreo</div><div class="d">Recibirás tu número de guía para seguir el paquete.</div></div>
+        </div>
+        <div class="btns">
+          <a href="#" class="btn">Ver mi pedido</a>
+          <a href="catalogo.html" class="btn btn-out">Seguir comprando</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer>© 2026 Saskesita · サスケシタ · Acapulco, México · Maqueta de diseño</footer>
+</body>
+</html>

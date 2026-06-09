@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Panel · Productos</title>
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#EAE0D2;--verde:#3a7d44;--rojo:#b05a5a}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:#F4EEE4;-webkit-font-smoothing:antialiased;display:flex;min-height:100vh}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+
+  /* Sidebar */
+  .side{width:248px;background:var(--tinta);color:#D9D1C6;flex-shrink:0;padding:26px 0;position:sticky;top:0;height:100vh;display:flex;flex-direction:column}
+  .side .brand{padding:0 26px 22px;border-bottom:1px solid #3d3933;margin-bottom:16px}
+  .side .brand .name{font-family:'Playfair Display',serif;font-size:24px;color:#F4ECE0;font-weight:700}
+  .side .brand .jp{font-size:9px;letter-spacing:.4em;color:var(--dorado);margin-top:3px}
+  .side .grp{font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:#7d756a;padding:14px 26px 8px}
+  .side a{display:flex;align-items:center;gap:12px;padding:11px 26px;font-size:14px;color:#C9C1B6;border-left:2px solid transparent}
+  .side a .ic{width:18px;text-align:center}
+  .side a:hover{background:#34302a;color:#fff}
+  .side a.on{background:#34302a;color:#fff;border-left-color:var(--dorado)}
+  .side a.lock{opacity:.45}
+  .side a .pill{margin-left:auto;font-size:9px;letter-spacing:.06em;text-transform:uppercase;background:var(--dorado);color:#2B2B2B;padding:2px 7px;border-radius:10px}
+  .side .user{margin-top:auto;padding:16px 26px 0;border-top:1px solid #3d3933;font-size:13px}
+  .side .user .av{display:inline-flex;width:30px;height:30px;border-radius:50%;background:var(--rosa-palo);color:#fff;align-items:center;justify-content:center;font-size:13px;margin-right:8px;vertical-align:middle}
+  .side .user .role{font-size:11px;color:var(--dorado)}
+
+  /* Main */
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .topbar{background:#fff;border-bottom:1px solid var(--linea);padding:18px 34px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .topbar h1{font-size:24px}
+  .topbar .actions{display:flex;align-items:center;gap:12px}
+  .topbar .search{display:flex;align-items:center;gap:8px;border:1px solid var(--linea);border-radius:2px;padding:8px 14px;color:var(--gris);background:#fff;font-size:13px;min-width:260px}
+  .topbar .search input{border:0;outline:0;flex:1;font-family:inherit;font-size:13px;background:transparent}
+  .btn-primary{display:inline-flex;align-items:center;gap:7px;background:var(--tinta);color:#fff;border:1px solid var(--tinta);padding:10px 18px;border-radius:2px;font-size:13.5px;font-weight:500;cursor:pointer;white-space:nowrap}
+  .btn-primary:hover{background:#000}
+  .content{padding:24px 34px 48px}
+
+  /* Filters */
+  .filters{display:flex;gap:10px;margin-bottom:20px;flex-wrap:wrap}
+  .chip{border:1px solid var(--linea);background:#fff;padding:8px 16px;border-radius:2px;font-size:13px;cursor:pointer;color:var(--gris)}
+  .chip.on{background:var(--tinta);color:#fff;border-color:var(--tinta)}
+
+  /* Table card */
+  .card{background:#fff;border:1px solid var(--linea);border-radius:4px;padding:6px 22px 14px}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  thead th{text-align:left;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--gris);padding:16px 12px 12px;border-bottom:1px solid var(--linea);font-weight:600}
+  tbody td{padding:14px 12px;border-bottom:1px solid var(--linea);vertical-align:middle}
+  tbody tr:last-child td{border-bottom:0}
+  tbody tr:hover{background:#FCFAF5}
+  .prod{display:flex;align-items:center;gap:14px}
+  .ph{width:46px;height:46px;border-radius:6px;background:linear-gradient(160deg,var(--crema),var(--beige));border:1px solid var(--linea);display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0}
+  .prod .nm{font-size:14.5px;font-weight:600}
+  .prod .pre{display:inline-block;font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:#a85f74;background:var(--rosa-suave);padding:2px 7px;border-radius:10px;margin-top:3px}
+  .cat{font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--gris)}
+  .mono{font-variant-numeric:tabular-nums}
+  .stock-low{color:var(--rojo);font-weight:600}
+  .st{font-size:11.5px;letter-spacing:.04em;padding:4px 12px;border-radius:20px;display:inline-block}
+  .st.act{background:#e6f2e8;color:var(--verde)}
+  .st.bor{background:#efe9e0;color:var(--gris)}
+  .st.pre{background:var(--rosa-suave);color:#a85f74}
+  .edit{font-size:12px;letter-spacing:.06em;text-transform:uppercase;border:1px solid var(--dorado);color:var(--dorado-osc);background:#fff;padding:7px 14px;border-radius:2px;cursor:pointer;white-space:nowrap}
+  .edit:hover{background:var(--dorado);color:#fff}
+  .right{text-align:right}
+
+  .mobile-head{display:none}
+  @media(max-width:980px){
+    body{display:block}
+    .side{display:none}
+    .topbar{flex-wrap:wrap}
+    .mobile-head{display:flex;align-items:center;justify-content:space-between;background:var(--tinta);color:#F4ECE0;padding:16px 18px;position:sticky;top:0;z-index:5}
+    .mobile-head .name{font-family:'Playfair Display',serif;font-size:20px}
+    .content{padding:16px}
+    .card{padding:0 8px 8px;overflow-x:auto}
+    table{min-width:640px}
+    .topbar .search{min-width:0;flex:1}
+  }
+</style>
+</head>
+<body>
+
+<!-- SIDEBAR -->
+<aside class="side">
+  <div class="brand"><img src="logo.png" alt="Saskesita" style="height:46px;width:auto;display:block;border-radius:50%"><div class="jp" style="margin-top:6px">サスケシタ · PANEL</div></div>
+  <div class="grp">Operación</div>
+  <a href="admin-dashboard.html"><span class="ic">▦</span> Dashboard</a>
+  <a href="admin-inventario.html"><span class="ic">📦</span> Inventario</a>
+  <a href="admin-pedidos.html"><span class="ic">🧾</span> Pedidos</a>
+  <a href="admin-validacion.html"><span class="ic">💳</span> Validación de pagos <span class="pill">3</span></a>
+  <a href="admin-envios.html"><span class="ic">🚚</span> Envíos</a>
+  <div class="grp">Catálogo</div>
+  <a href="admin-productos.html" class="on"><span class="ic">🎎</span> Productos</a>
+  <a href="admin-clientes.html"><span class="ic">👥</span> Clientes</a>
+  <a href="#" class="lock"><span class="ic">🎁</span> Promociones <span class="pill" style="background:#403b34;color:#9a9388">pronto</span></a>
+  <div class="grp">Gestión</div>
+  <a href="#"><span class="ic">📊</span> Reportes</a>
+  <a href="admin-configuracion.html"><span class="ic">⚙️</span> Configuración</a>
+  <div class="user"><span class="av">A</span> Amairani Z.<div class="role" style="margin-left:38px;margin-top:-4px">Administradora</div></div>
+</aside>
+
+<div class="mobile-head"><span class="name">saskesita · Productos</span><span>☰</span></div>
+
+<!-- MAIN -->
+<div class="main">
+  <div class="topbar">
+    <h1>Productos</h1>
+    <div class="actions">
+      <div class="search">🔍 <input placeholder="Buscar producto…"></div>
+      <a href="admin-producto-edicion.html" class="btn-primary">＋ Nuevo producto</a>
+    </div>
+  </div>
+
+  <div class="content">
+    <div class="filters">
+      <div class="chip on">Todos <span style="opacity:.6">· 9</span></div>
+      <div class="chip">Activos <span style="opacity:.6">· 6</span></div>
+      <div class="chip">Borrador <span style="opacity:.6">· 1</span></div>
+      <div class="chip">En preventa <span style="opacity:.6">· 2</span></div>
+    </div>
+
+    <div class="card">
+      <table>
+        <thead>
+          <tr>
+            <th>Producto</th>
+            <th>Categoría</th>
+            <th class="right">Precio</th>
+            <th class="right">Stock</th>
+            <th>Estado</th>
+            <th class="right">Acción</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><div class="prod"><div class="ph">🎎</div><div><div class="nm">Naruto Uzumaki</div></div></div></td>
+            <td><span class="cat">Figura</span></td>
+            <td class="right mono">$899</td>
+            <td class="right mono stock-low">7 ⚠</td>
+            <td><span class="st act">Activo</span></td>
+            <td class="right"><a href="admin-producto-edicion.html" class="edit">Editar</a></td>
+          </tr>
+          <tr>
+            <td><div class="prod"><div class="ph">🧸</div><div><div class="nm">Totoro Suave</div></div></div></td>
+            <td><span class="cat">Peluche</span></td>
+            <td class="right mono">$649</td>
+            <td class="right mono stock-low">2 ⚠</td>
+            <td><span class="st act">Activo</span></td>
+            <td class="right"><a href="admin-producto-edicion.html" class="edit">Editar</a></td>
+          </tr>
+          <tr>
+            <td><div class="prod"><div class="ph">📚</div><div><div class="nm">Chainsaw Man · Vol. 1</div></div></div></td>
+            <td><span class="cat">Manga</span></td>
+            <td class="right mono">$189</td>
+            <td class="right mono">18</td>
+            <td><span class="st act">Activo</span></td>
+            <td class="right"><a href="admin-producto-edicion.html" class="edit">Editar</a></td>
+          </tr>
+          <tr>
+            <td><div class="prod"><div class="ph">🎁</div><div><div class="nm">Sonny Angel · Serie Animales</div><span class="pre">Preventa</span></div></div></td>
+            <td><span class="cat">Blind Box</span></td>
+            <td class="right mono">$420</td>
+            <td class="right mono">—</td>
+            <td><span class="st pre">Preventa</span></td>
+            <td class="right"><a href="admin-producto-edicion.html" class="edit">Editar</a></td>
+          </tr>
+          <tr>
+            <td><div class="prod"><div class="ph">🐉</div><div><div class="nm">Goku Ultra Instinto</div></div></div></td>
+            <td><span class="cat">Figura</span></td>
+            <td class="right mono">$1,290</td>
+            <td class="right mono">5</td>
+            <td><span class="st act">Activo</span></td>
+            <td class="right"><a href="admin-producto-edicion.html" class="edit">Editar</a></td>
+          </tr>
+          <tr>
+            <td><div class="prod"><div class="ph">🃏</div><div><div class="nm">Pokémon TCG · Sobre Scarlet</div></div></div></td>
+            <td><span class="cat">Cartas</span></td>
+            <td class="right mono">$159</td>
+            <td class="right mono">42</td>
+            <td><span class="st act">Activo</span></td>
+            <td class="right"><a href="admin-producto-edicion.html" class="edit">Editar</a></td>
+          </tr>
+          <tr>
+            <td><div class="prod"><div class="ph">🍙</div><div><div class="nm">Llavero Onigiri</div></div></div></td>
+            <td><span class="cat">Accesorio</span></td>
+            <td class="right mono">$89</td>
+            <td class="right mono">63</td>
+            <td><span class="st act">Activo</span></td>
+            <td class="right"><a href="admin-producto-edicion.html" class="edit">Editar</a></td>
+          </tr>
+          <tr>
+            <td><div class="prod"><div class="ph">🗡️</div><div><div class="nm">Tanjiro Kamado · Figura Pro</div><span class="pre">Preventa</span></div></div></td>
+            <td><span class="cat">Figura</span></td>
+            <td class="right mono">$1,650</td>
+            <td class="right mono">—</td>
+            <td><span class="st pre">Preventa</span></td>
+            <td class="right"><a href="admin-producto-edicion.html" class="edit">Editar</a></td>
+          </tr>
+          <tr>
+            <td><div class="prod"><div class="ph">👕</div><div><div class="nm">Playera Akatsuki</div></div></div></td>
+            <td><span class="cat">Ropa</span></td>
+            <td class="right mono">$349</td>
+            <td class="right mono">24</td>
+            <td><span class="st bor">Borrador</span></td>
+            <td class="right"><a href="admin-producto-edicion.html" class="edit">Editar</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

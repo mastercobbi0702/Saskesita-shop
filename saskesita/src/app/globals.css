@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+/* ── Saskesita · Dirección C (Kawaii Editorial / Premium) ── */
+:root {
+  --rosa-palo: #E8B4C0;
+  --rosa-suave: #F6E2E7;
+  --crema: #FAF4EC;
+  --beige: #E3D5C3;
+  --dorado: #C9A86A;
+  --dorado-osc: #A9884B;
+  --tinta: #2B2B2B;
+  --gris: #857C72;
+  --linea: #E7DCCD;
+  --verde: #3A7D44;
+  --rojo: #B05A5A;
+  /* Acento de marca tomado del logo (Camino A — Armonizar) */
+  --rosa-vivo: #E484A8;
+}
+
+@theme inline {
+  --color-rosa-palo: var(--rosa-palo);
+  --color-rosa-suave: var(--rosa-suave);
+  --color-crema: var(--crema);
+  --color-beige: var(--beige);
+  --color-dorado: var(--dorado);
+  --color-dorado-osc: var(--dorado-osc);
+  --color-tinta: var(--tinta);
+  --color-gris: var(--gris);
+  --color-linea: var(--linea);
+  --color-verde: var(--verde);
+  --color-rojo: var(--rojo);
+  --color-rosa-vivo: var(--rosa-vivo);
+
+  --font-serif: var(--font-playfair);
+  --font-sans: var(--font-inter);
+}
+
+body {
+  background: var(--crema);
+  color: var(--tinta);
+  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, .serif {
+  font-family: var(--font-playfair), Georgia, serif;
+}

@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="logo.png">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Pago en validación</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#E7DCCD;--verde:#3A7D44;--rojo:#B05A5A;--rosa-vivo:#E484A8}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:var(--crema);line-height:1.6;-webkit-font-smoothing:antialiased}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1100px;margin:0 auto;padding:0 28px}
+
+  header{background:var(--crema);border-bottom:1px solid var(--linea)}
+  .head{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
+  .logo .name{font-family:'Playfair Display',serif;font-size:28px;font-weight:700}
+  .logo .jp{display:block;font-size:10px;letter-spacing:.45em;color:var(--gris);margin-top:2px;padding-left:3px}
+  .secure{font-size:12.5px;color:var(--gris);letter-spacing:.04em}
+  .secure b{color:var(--dorado-osc)}
+
+  /* Steps */
+  .steps{display:flex;justify-content:center;gap:0;padding:34px 0 10px}
+  .step{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--gris);letter-spacing:.04em}
+  .step .n{width:26px;height:26px;border-radius:50%;border:1px solid var(--linea);display:flex;align-items:center;justify-content:center;font-size:12px;background:#fff}
+  .step.on{color:var(--tinta)}
+  .step.on .n{background:var(--dorado);color:#fff;border-color:var(--dorado)}
+  .step.done .n{background:var(--verde);color:#fff;border-color:var(--verde)}
+  .step .sep{width:46px;height:1px;background:var(--linea);margin:0 18px}
+
+  /* Hero validación */
+  .hero{text-align:center;padding:30px 0 8px}
+  .clock-circle{width:92px;height:92px;border-radius:50%;background:var(--rosa-suave);border:1px solid var(--rosa-palo);display:flex;align-items:center;justify-content:center;margin:0 auto 22px;font-size:42px}
+  .hero .kicker{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--dorado-osc)}
+  .hero h1{font-size:38px;font-style:italic;font-weight:500;margin:8px 0 10px}
+  .hero p{font-size:15.5px;color:var(--gris);max-width:540px;margin:0 auto}
+  .order-no{display:inline-block;margin-top:18px;background:#fff;border:1px solid var(--linea);padding:11px 22px;border-radius:2px;font-size:14px}
+  .order-no b{font-family:'Playfair Display',serif;font-size:17px;color:var(--tinta);margin-left:6px}
+
+  /* Timeline de estado */
+  .timeline{background:#fff;border:1px solid var(--linea);padding:26px 28px;margin:34px 0 0}
+  .tl-head{font-family:'Playfair Display',serif;font-size:18px;margin-bottom:22px;display:flex;align-items:center;gap:12px}
+  .state-badge{font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--rosa-suave);border:1px solid var(--rosa-palo);color:#9a5a6b;padding:5px 12px;border-radius:2px}
+  .tl{display:flex;justify-content:space-between;position:relative}
+  .tl:before{content:"";position:absolute;top:16px;left:8%;right:8%;height:2px;background:var(--linea)}
+  .tl .node{flex:1;text-align:center;position:relative;z-index:1}
+  .tl .node .dot{width:34px;height:34px;border-radius:50%;background:#fff;border:1px solid var(--linea);display:flex;align-items:center;justify-content:center;margin:0 auto 10px;font-size:15px;color:var(--gris)}
+  .tl .node.done .dot{background:var(--verde);border-color:var(--verde);color:#fff}
+  .tl .node.now .dot{background:var(--dorado);border-color:var(--dorado);color:#fff}
+  .tl .node .t{font-size:13px;font-weight:500;color:#4a463f}
+  .tl .node .d{font-size:11.5px;color:var(--gris)}
+  .tl .node.pending .t,.tl .node.pending .d{color:var(--gris)}
+
+  /* Layout */
+  .layout{display:grid;grid-template-columns:1.5fr .9fr;gap:36px;padding:34px 0 80px;align-items:start}
+  .panel{background:#fff;border:1px solid var(--linea);padding:28px;margin-bottom:24px}
+  .panel h2{font-family:'Playfair Display',serif;font-size:20px;margin-bottom:18px}
+
+  .infobox{background:var(--crema);border:1px solid var(--linea);border-left:3px solid var(--dorado);padding:16px 18px;font-size:14px;color:#4a463f;border-radius:2px;margin-bottom:6px}
+  .infobox b{color:var(--dorado-osc)}
+
+  /* Resumen productos */
+  .si{display:flex;gap:14px;align-items:center;margin-bottom:16px}
+  .si:last-child{margin-bottom:0}
+  .si .ph{width:60px;height:60px;background:linear-gradient(160deg,var(--crema),var(--beige));border:1px solid var(--linea);display:flex;align-items:center;justify-content:center;font-size:30px;flex-shrink:0}
+  .si .nm{font-size:14.5px;font-weight:500}
+  .si .vr{font-size:12px;color:var(--gris)}
+  .si .pr{margin-left:auto;font-size:14.5px}
+  .ln{height:1px;background:var(--linea);margin:18px 0}
+  .row{display:flex;justify-content:space-between;font-size:14px;margin-bottom:10px;color:#4a463f}
+  .row.big{font-size:16px;color:var(--tinta);margin-top:4px}
+  .row.big b{font-family:'Playfair Display',serif;font-size:20px}
+
+  /* Datos transferencia */
+  .clabe{background:var(--crema);border:1px dashed var(--linea);padding:14px 16px;border-radius:2px;margin-top:6px}
+  .clabe .k{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--gris)}
+  .clabe .v{font-family:'Playfair Display',serif;font-size:18px;letter-spacing:.04em}
+  .comprobante{display:flex;align-items:center;gap:12px;font-size:14px;color:#4a463f;background:rgba(58,125,68,.08);border:1px solid rgba(58,125,68,.4);padding:12px 14px;border-radius:2px;margin-top:14px}
+  .comprobante .ic{color:var(--verde)}
+
+  /* Sidebar ayuda */
+  .help{position:sticky;top:20px}
+  .help .panel{margin-bottom:0}
+  .help p{font-size:13.5px;color:var(--gris);margin-bottom:16px}
+  .wa{display:flex;align-items:center;justify-content:center;gap:8px;background:var(--dorado);color:#fff;padding:13px;border-radius:2px;font-size:13.5px;letter-spacing:.06em;width:100%}
+  .wa:hover{background:var(--dorado-osc)}
+  .btn-out{display:block;text-align:center;width:100%;font-size:13.5px;letter-spacing:.12em;text-transform:uppercase;padding:13px;border:1px solid var(--linea);background:transparent;color:#4a463f;border-radius:2px;margin-top:12px}
+  .btn-out:hover{border-color:var(--dorado);color:var(--tinta)}
+
+  footer{background:var(--tinta);color:#9a9388;padding:26px 0;font-size:12.5px;text-align:center;letter-spacing:.05em}
+  @media(max-width:880px){.layout{grid-template-columns:1fr}.step span{display:none}.step .sep{width:24px;margin:0 8px}.help{position:static}.tl .node .d{display:none}.hero h1{font-size:30px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap head">
+    <div class="logo"><a href="inicio.html"><img src="logo.png" alt="Saskesita · Tiendita online" style="height:54px;width:auto;display:block"></a></div>
+    <div class="secure">🔒 Pago <b>seguro</b></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="steps">
+    <div class="step done"><span class="n">✓</span><span>Datos</span></div><span class="sep"></span>
+    <div class="step done"><span class="n">✓</span><span>Envío</span></div><span class="sep"></span>
+    <div class="step done"><span class="n">✓</span><span>Pago</span></div><span class="sep"></span>
+    <div class="step on"><span class="n">4</span><span>Validación</span></div>
+  </div>
+
+  <div class="hero">
+    <div class="clock-circle">⏳</div>
+    <div class="kicker">Transferencia manual</div>
+    <h1>Recibimos tu comprobante</h1>
+    <p>Tu pago está <b>en validación</b>. Lo revisaremos pronto (normalmente en menos de 12 horas) y te avisaremos por correo en cuanto lo confirmemos. ¡Gracias por tu paciencia!</p>
+    <div class="order-no">Número de pedido <b>#1043</b></div>
+  </div>
+
+  <!-- TIMELINE -->
+  <div class="timeline">
+    <div class="tl-head">Estado de tu pedido <span class="state-badge">Por validar</span></div>
+    <div class="tl">
+      <div class="node done"><div class="dot">✓</div><div class="t">Pedido recibido</div><div class="d">Hoy, 12:04</div></div>
+      <div class="node done"><div class="dot">✓</div><div class="t">Comprobante subido</div><div class="d">Hoy, 12:06</div></div>
+      <div class="node now"><div class="dot">⏳</div><div class="t">En validación</div><div class="d">En curso</div></div>
+      <div class="node pending"><div class="dot">📦</div><div class="t">Preparando envío</div><div class="d">Pendiente</div></div>
+      <div class="node pending"><div class="dot">🚚</div><div class="t">Enviado</div><div class="d">Pendiente</div></div>
+    </div>
+  </div>
+
+  <div class="layout">
+    <div>
+      <!-- Explicación -->
+      <div class="panel">
+        <h2>¿Qué está pasando?</h2>
+        <div class="infobox">
+          Pagaste por <b>transferencia manual</b>, así que un miembro del equipo de Saskesita revisará tu comprobante para confirmar que el depósito llegó. En cuanto lo validemos (normalmente en <b>menos de 12 horas</b>), recibirás un correo y comenzaremos a preparar tu envío.
+        </div>
+      </div>
+
+      <!-- Datos de la transferencia -->
+      <div class="panel">
+        <h2>Datos de tu transferencia</h2>
+        <div class="clabe">
+          <div class="k">CLABE para depósito</div>
+          <div class="v">012 180 00123456789 0</div>
+        </div>
+        <div style="margin-top:12px;font-size:13.5px;color:#4a463f">Banco BBVA · Saskesita Coleccionables · Referencia <b>#1043</b></div>
+        <div class="comprobante"><span class="ic">✓</span> Comprobante <b>comprobante-1043.jpg</b> recibido correctamente.</div>
+      </div>
+
+      <!-- Resumen -->
+      <div class="panel" style="margin-bottom:0">
+        <h2>Resumen del pedido</h2>
+        <div class="si"><div class="ph">🎎</div><div><div class="nm">Naruto Uzumaki</div><div class="vr">M · Rojo · x1</div></div><div class="pr">$499.00</div></div>
+        <div class="si"><div class="ph">📚</div><div><div class="nm">Chainsaw Man · Vol. 1</div><div class="vr">x1</div></div><div class="pr">$199.00</div></div>
+        <div class="ln"></div>
+        <div class="row"><span>Subtotal</span><span>$698.00</span></div>
+        <div class="row"><span>Envío (Estafeta)</span><span>$250.00</span></div>
+        <div class="ln"></div>
+        <div class="row big"><span>Total transferido</span><b>$948.00</b></div>
+      </div>
+    </div>
+
+    <!-- Sidebar ayuda -->
+    <div class="help">
+      <div class="panel">
+        <h2>¿Tienes dudas?</h2>
+        <p>Si pagaste pero ves un error, o tienes cualquier pregunta sobre tu pedido, escríbenos por WhatsApp y te ayudamos al momento.</p>
+        <a href="#" class="wa">💬 Escribir por WhatsApp</a>
+        <a href="catalogo.html" class="btn-out">Seguir comprando</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer>© 2026 Saskesita · サスケシタ · Acapulco, México · Maqueta de diseño</footer>
+</body>
+</html>

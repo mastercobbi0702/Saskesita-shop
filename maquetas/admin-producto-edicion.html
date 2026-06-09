@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Panel · Editar producto</title>
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#EAE0D2;--verde:#3a7d44;--rojo:#b05a5a}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:#F4EEE4;-webkit-font-smoothing:antialiased;display:flex;min-height:100vh}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+
+  /* Sidebar */
+  .side{width:248px;background:var(--tinta);color:#D9D1C6;flex-shrink:0;padding:26px 0;position:sticky;top:0;height:100vh;display:flex;flex-direction:column}
+  .side .brand{padding:0 26px 22px;border-bottom:1px solid #3d3933;margin-bottom:16px}
+  .side .brand .name{font-family:'Playfair Display',serif;font-size:24px;color:#F4ECE0;font-weight:700}
+  .side .brand .jp{font-size:9px;letter-spacing:.4em;color:var(--dorado);margin-top:3px}
+  .side .grp{font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:#7d756a;padding:14px 26px 8px}
+  .side a{display:flex;align-items:center;gap:12px;padding:11px 26px;font-size:14px;color:#C9C1B6;border-left:2px solid transparent}
+  .side a .ic{width:18px;text-align:center}
+  .side a:hover{background:#34302a;color:#fff}
+  .side a.on{background:#34302a;color:#fff;border-left-color:var(--dorado)}
+  .side a.lock{opacity:.45}
+  .side a .pill{margin-left:auto;font-size:9px;letter-spacing:.06em;text-transform:uppercase;background:var(--dorado);color:#2B2B2B;padding:2px 7px;border-radius:10px}
+  .side .user{margin-top:auto;padding:16px 26px 0;border-top:1px solid #3d3933;font-size:13px}
+  .side .user .av{display:inline-flex;width:30px;height:30px;border-radius:50%;background:var(--rosa-palo);color:#fff;align-items:center;justify-content:center;font-size:13px;margin-right:8px;vertical-align:middle}
+  .side .user .role{font-size:11px;color:var(--dorado)}
+
+  /* Main */
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .topbar{background:#fff;border-bottom:1px solid var(--linea);padding:18px 34px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .topbar h1{font-size:24px}
+  .crumbs{font-size:13px;color:var(--gris)}
+  .crumbs a:hover{color:var(--tinta)}
+  .crumbs .sep{margin:0 7px;color:var(--linea)}
+  .crumbs b{color:var(--tinta);font-weight:600}
+  .topbar .actions{display:flex;gap:10px}
+  .btn-primary{display:inline-flex;align-items:center;gap:7px;background:var(--tinta);color:#fff;border:1px solid var(--tinta);padding:10px 18px;border-radius:2px;font-size:13.5px;font-weight:500;cursor:pointer;white-space:nowrap}
+  .btn-primary:hover{background:#000}
+  .btn-ghost{display:inline-flex;align-items:center;gap:7px;background:#fff;color:var(--dorado-osc);border:1px solid var(--dorado);padding:10px 18px;border-radius:2px;font-size:13.5px;font-weight:500;cursor:pointer;white-space:nowrap}
+  .btn-ghost:hover{background:var(--dorado);color:#fff}
+  .content{padding:26px 34px 48px;max-width:980px}
+
+  /* Cards / form */
+  .card{background:#fff;border:1px solid var(--linea);border-radius:4px;padding:24px;margin-bottom:20px}
+  .card h2{font-size:18px;margin-bottom:4px}
+  .card .sub{font-size:12.5px;color:var(--gris);margin-bottom:20px;letter-spacing:.02em}
+  .field{margin-bottom:18px}
+  .field:last-child{margin-bottom:0}
+  .field label{display:block;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--gris);margin-bottom:7px}
+  .field input,.field select,.field textarea{width:100%;font-family:inherit;font-size:14px;color:var(--tinta);border:1px solid var(--linea);border-radius:2px;padding:11px 13px;background:#fff;outline:0}
+  .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--dorado)}
+  .field textarea{resize:vertical;min-height:96px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .hint{font-size:11.5px;color:var(--gris);margin-top:6px}
+  .input-money{position:relative}
+  .input-money span{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--gris);font-size:14px}
+  .input-money input{padding-left:26px}
+
+  /* Fotos */
+  .photos{display:flex;gap:14px;flex-wrap:wrap}
+  .ph{width:118px;height:118px;border-radius:6px;background:linear-gradient(160deg,var(--crema),var(--beige));border:1px solid var(--linea);display:flex;align-items:center;justify-content:center;font-size:42px;position:relative}
+  .ph .x{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:rgba(43,43,43,.7);color:#fff;font-size:13px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .ph.main::after{content:'Principal';position:absolute;bottom:6px;left:6px;font-size:9px;letter-spacing:.08em;text-transform:uppercase;background:var(--dorado);color:#fff;padding:2px 7px;border-radius:10px}
+  .ph.add{background:#fff;border:2px dashed var(--linea);color:var(--gris);font-size:13px;flex-direction:column;gap:6px;cursor:pointer;text-align:center;line-height:1.3}
+  .ph.add .plus{font-size:30px;color:var(--dorado)}
+  .ph.add:hover{border-color:var(--dorado);color:var(--dorado-osc)}
+
+  /* Preventa */
+  .switch-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:18px;border-bottom:1px solid var(--linea);margin-bottom:20px}
+  .switch-row .txt{font-size:14.5px;font-weight:500}
+  .switch-row .txt small{display:block;font-weight:400;font-size:12px;color:var(--gris);margin-top:3px}
+  .switch{width:48px;height:27px;border-radius:20px;background:var(--dorado);position:relative;cursor:pointer;flex-shrink:0}
+  .switch::after{content:'';position:absolute;top:3px;left:24px;width:21px;height:21px;border-radius:50%;background:#fff;transition:.2s}
+  .switch.off{background:#d6cdbe}
+  .switch.off::after{left:3px}
+  .seg{display:inline-flex;border:1px solid var(--linea);border-radius:4px;overflow:hidden}
+  .seg button{border:0;background:#fff;padding:10px 20px;font-family:inherit;font-size:14px;cursor:pointer;color:var(--gris);border-right:1px solid var(--linea)}
+  .seg button:last-child{border-right:0}
+  .seg button.on{background:var(--rosa-suave);color:#a85f74;font-weight:600}
+
+  /* Variantes */
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  thead th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--gris);padding:0 10px 12px;border-bottom:1px solid var(--linea);font-weight:600}
+  tbody td{padding:10px 10px;border-bottom:1px solid var(--linea);vertical-align:middle}
+  tbody tr:last-child td{border-bottom:0}
+  .vinput{width:100%;font-family:inherit;font-size:13.5px;border:1px solid var(--linea);border-radius:2px;padding:9px 10px;outline:0;background:#fff}
+  .vinput:focus{border-color:var(--dorado)}
+  .vinput.mono{font-variant-numeric:tabular-nums}
+  .del{border:0;background:#fbedec;color:var(--rojo);width:34px;height:34px;border-radius:4px;font-size:16px;cursor:pointer}
+  .del:hover{background:var(--rojo);color:#fff}
+  .add-var{margin-top:16px;font-size:13px;letter-spacing:.04em;border:1px dashed var(--dorado);color:var(--dorado-osc);background:#fff;padding:10px 16px;border-radius:2px;cursor:pointer}
+  .add-var:hover{background:var(--rosa-suave);border-style:solid}
+  .col-talla{width:18%}.col-color{width:18%}.col-sku{width:24%}.col-stock{width:14%}.col-precio{width:16%}.col-del{width:8%;text-align:center}
+
+  .footer-actions{display:flex;gap:12px;justify-content:flex-end;margin-top:6px}
+
+  .mobile-head{display:none}
+  @media(max-width:980px){
+    body{display:block}
+    .side{display:none}
+    .topbar{flex-wrap:wrap}
+    .mobile-head{display:flex;align-items:center;justify-content:space-between;background:var(--tinta);color:#F4ECE0;padding:16px 18px;position:sticky;top:0;z-index:5}
+    .mobile-head .name{font-family:'Playfair Display',serif;font-size:20px}
+    .content{padding:16px;max-width:none}
+    .grid2{grid-template-columns:1fr}
+    .card:has(table){overflow-x:auto}
+    table{min-width:560px}
+  }
+</style>
+</head>
+<body>
+
+<!-- SIDEBAR -->
+<aside class="side">
+  <div class="brand"><img src="logo.png" alt="Saskesita" style="height:46px;width:auto;display:block;border-radius:50%"><div class="jp" style="margin-top:6px">サスケシタ · PANEL</div></div>
+  <div class="grp">Operación</div>
+  <a href="admin-dashboard.html"><span class="ic">▦</span> Dashboard</a>
+  <a href="admin-inventario.html"><span class="ic">📦</span> Inventario</a>
+  <a href="admin-pedidos.html"><span class="ic">🧾</span> Pedidos</a>
+  <a href="admin-validacion.html"><span class="ic">💳</span> Validación de pagos <span class="pill">3</span></a>
+  <a href="admin-envios.html"><span class="ic">🚚</span> Envíos</a>
+  <div class="grp">Catálogo</div>
+  <a href="admin-productos.html" class="on"><span class="ic">🎎</span> Productos</a>
+  <a href="admin-clientes.html"><span class="ic">👥</span> Clientes</a>
+  <a href="#" class="lock"><span class="ic">🎁</span> Promociones <span class="pill" style="background:#403b34;color:#9a9388">pronto</span></a>
+  <div class="grp">Gestión</div>
+  <a href="#"><span class="ic">📊</span> Reportes</a>
+  <a href="admin-configuracion.html"><span class="ic">⚙️</span> Configuración</a>
+  <div class="user"><span class="av">A</span> Amairani Z.<div class="role" style="margin-left:38px;margin-top:-4px">Administradora</div></div>
+</aside>
+
+<div class="mobile-head"><span class="name">saskesita · Editar producto</span><span>☰</span></div>
+
+<!-- MAIN -->
+<div class="main">
+  <div class="topbar">
+    <div class="crumbs"><a href="admin-productos.html">Productos</a><span class="sep">/</span><b>Editar</b></div>
+    <div class="actions">
+      <button class="btn-ghost">Guardar como borrador</button>
+      <button class="btn-primary">Guardar</button>
+    </div>
+  </div>
+
+  <div class="content">
+
+    <!-- Datos básicos -->
+    <div class="card">
+      <h2>Datos básicos</h2>
+      <div class="sub">Información principal que verán las clientas en la ficha del producto.</div>
+      <div class="field">
+        <label>Nombre del producto</label>
+        <input type="text" value="Naruto Uzumaki">
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label>Categoría</label>
+          <select>
+            <option>Figura</option>
+            <option>Peluche</option>
+            <option>Manga</option>
+            <option>Blind Box</option>
+            <option>Cartas</option>
+            <option>Accesorio</option>
+            <option>Ropa</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Precio</label>
+          <div class="input-money"><span>$</span><input type="text" class="mono" value="899.00"></div>
+          <div class="hint">Precio base. Cada variante puede ajustar su propio precio.</div>
+        </div>
+      </div>
+      <div class="field">
+        <label>Descripción</label>
+        <textarea>Figura de PVC de alta calidad de Naruto Uzumaki en pose dinámica. Altura aprox. 18 cm. Edición con base de soporte. Importación japonesa.</textarea>
+      </div>
+    </div>
+
+    <!-- Fotos -->
+    <div class="card">
+      <h2>Fotos</h2>
+      <div class="sub">Sube hasta 6 imágenes. Arrastra para reordenar; la primera es la principal.</div>
+      <div class="photos">
+        <div class="ph main">🎎<span class="x">×</span></div>
+        <div class="ph">📸<span class="x">×</span></div>
+        <div class="ph">📸<span class="x">×</span></div>
+        <div class="ph add"><span class="plus">＋</span>Subir foto</div>
+      </div>
+    </div>
+
+    <!-- Preventa -->
+    <div class="card">
+      <h2>Preventa</h2>
+      <div class="sub">Activa la preventa para cobrar un anticipo antes de que llegue el producto.</div>
+      <div class="switch-row">
+        <div class="txt">Es preventa <small>Las clientas pagan un anticipo y el saldo al llegar la mercancía.</small></div>
+        <div class="switch off"></div>
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label>% de anticipo</label>
+          <div class="seg">
+            <button>30%</button>
+            <button class="on">50%</button>
+            <button>100%</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>Fecha estimada de llegada</label>
+          <input type="date" value="2026-09-15">
+        </div>
+      </div>
+    </div>
+
+    <!-- Variantes -->
+    <div class="card">
+      <h2>Variantes</h2>
+      <div class="sub">Combinaciones de talla y color con su propio SKU, stock y precio.</div>
+      <table>
+        <thead>
+          <tr>
+            <th class="col-talla">Talla</th>
+            <th class="col-color">Color</th>
+            <th class="col-sku">SKU</th>
+            <th class="col-stock">Stock</th>
+            <th class="col-precio">Precio</th>
+            <th class="col-del"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><input class="vinput" value="M"></td>
+            <td><input class="vinput" value="Rojo"></td>
+            <td><input class="vinput mono" value="NRT-M-ROJ"></td>
+            <td><input class="vinput mono" value="3"></td>
+            <td><input class="vinput mono" value="899.00"></td>
+            <td class="col-del"><button class="del">×</button></td>
+          </tr>
+          <tr>
+            <td><input class="vinput" value="M"></td>
+            <td><input class="vinput" value="Azul"></td>
+            <td><input class="vinput mono" value="NRT-M-AZU"></td>
+            <td><input class="vinput mono" value="4"></td>
+            <td><input class="vinput mono" value="899.00"></td>
+            <td class="col-del"><button class="del">×</button></td>
+          </tr>
+          <tr>
+            <td><input class="vinput" value="G"></td>
+            <td><input class="vinput" value="Rojo"></td>
+            <td><input class="vinput mono" value="NRT-G-ROJ"></td>
+            <td><input class="vinput mono" value="0"></td>
+            <td><input class="vinput mono" value="949.00"></td>
+            <td class="col-del"><button class="del">×</button></td>
+          </tr>
+        </tbody>
+      </table>
+      <button class="add-var">＋ Agregar variante</button>
+    </div>
+
+    <div class="footer-actions">
+      <button class="btn-ghost">Guardar como borrador</button>
+      <button class="btn-primary">Guardar</button>
+    </div>
+
+  </div>
+</div>
+
+</body>
+</html>

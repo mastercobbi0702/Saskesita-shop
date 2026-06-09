@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="logo.png">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Figura Naruto Uzumaki</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FAF4EC;--beige:#E3D5C3;
+    --dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#2B2B2B;--gris:#857C72;--linea:#E7DCCD;
+    --rosa-vivo:#E484A8;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',sans-serif;color:var(--tinta);background:var(--crema);line-height:1.6;-webkit-font-smoothing:antialiased}
+  h1,h2,h3,.serif{font-family:'Playfair Display',serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+
+  .topbar{background:var(--tinta);color:#F4ECE0;font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;text-align:center;padding:9px 0}
+  .topbar span{color:var(--dorado)}
+  header{background:var(--crema);border-bottom:1px solid var(--linea);position:sticky;top:0;z-index:10}
+  .head{display:flex;align-items:center;gap:28px;padding:22px 0}
+  .logo .name{font-family:'Playfair Display',serif;font-size:30px;font-weight:700;letter-spacing:.02em}
+  .logo .jp{display:block;font-size:11px;letter-spacing:.45em;color:var(--gris);margin-top:2px;padding-left:3px}
+  .search{flex:1;display:flex;align-items:center;border:1px solid var(--linea);border-radius:2px;background:#fff;padding:10px 14px;color:var(--gris)}
+  .search input{border:0;outline:0;flex:1;font-family:inherit;font-size:14px;color:var(--tinta);background:transparent}
+  .icons{display:flex;gap:20px;font-size:19px}
+  .icons a:first-child{color:var(--rosa-vivo)}
+  .icons a:hover{color:var(--dorado)}
+  nav.cats{border-bottom:1px solid var(--linea)}
+  nav.cats ul{display:flex;gap:30px;justify-content:center;list-style:none;padding:13px 0;font-size:13.5px;letter-spacing:.04em}
+  nav.cats a{color:var(--gris)}
+  nav.cats a:hover{color:var(--tinta)}
+
+  .crumbs{font-size:12.5px;color:var(--gris);letter-spacing:.04em;padding:22px 0 4px}
+  .crumbs a:hover{color:var(--dorado)}
+
+  /* Producto */
+  .product{display:grid;grid-template-columns:1.05fr .95fr;gap:54px;padding:18px 0 70px}
+  .gallery .main{aspect-ratio:1/1;border:1px solid var(--linea);background:linear-gradient(160deg,var(--crema),var(--beige));display:flex;align-items:center;justify-content:center;font-size:170px;position:relative}
+  .gallery .main .frame{position:absolute;inset:18px;border:1px solid rgba(201,168,106,.5)}
+  .thumbs{display:flex;gap:14px;margin-top:16px}
+  .thumbs div{width:78px;height:78px;border:1px solid var(--linea);background:linear-gradient(160deg,var(--crema),var(--beige));display:flex;align-items:center;justify-content:center;font-size:34px;cursor:pointer;transition:border-color .2s}
+  .thumbs div.on,.thumbs div:hover{border-color:var(--dorado)}
+
+  .info .cat{font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:var(--gris)}
+  .info h1{font-size:38px;line-height:1.15;margin:10px 0 12px}
+  .stars{color:var(--dorado);font-size:15px;letter-spacing:2px}
+  .stars span{color:var(--gris);font-size:13px;letter-spacing:0;margin-left:8px}
+  .price-row{display:flex;align-items:center;gap:16px;margin:22px 0 6px}
+  .price{font-family:'Playfair Display',serif;font-size:32px}
+  .badge{background:var(--rosa-vivo);color:#fff;font-size:11px;letter-spacing:.16em;text-transform:uppercase;padding:6px 13px}
+  .rule{height:1px;background:var(--linea);margin:22px 0}
+
+  .opt{margin-bottom:22px}
+  .opt .lbl{font-size:12.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--gris);margin-bottom:10px}
+  .chips{display:flex;gap:10px;flex-wrap:wrap}
+  .chip{min-width:46px;text-align:center;border:1px solid var(--linea);background:#fff;padding:10px 16px;font-size:14px;cursor:pointer;border-radius:2px;transition:all .2s}
+  .chip.on{border-color:var(--tinta);background:var(--tinta);color:#F4ECE0}
+  .chip:hover:not(.on){border-color:var(--dorado)}
+  .swatch{display:flex;align-items:center;gap:8px}
+  .dot{width:14px;height:14px;border-radius:50%;display:inline-block;border:1px solid rgba(0,0,0,.15)}
+
+  .stock{font-size:13.5px;color:var(--gris);margin-bottom:6px}
+  .stock b{color:#3a7d44}
+
+  .preorder{background:var(--rosa-suave);border:1px solid #E6CDD4;border-radius:3px;padding:16px 18px;margin:6px 0 24px;font-size:14px}
+  .preorder .ttl{font-family:'Playfair Display',serif;font-size:16px;margin-bottom:4px}
+  .preorder .ant{color:var(--dorado-osc);font-weight:600}
+
+  .buy{display:flex;gap:14px;align-items:stretch;margin-bottom:14px}
+  .qty{display:flex;align-items:center;border:1px solid var(--linea);background:#fff;border-radius:2px}
+  .qty button{border:0;background:transparent;width:42px;font-size:18px;cursor:pointer;color:var(--tinta)}
+  .qty input{width:44px;text-align:center;border:0;outline:0;font-family:inherit;font-size:15px;background:transparent}
+  .btn{flex:1;font-size:13.5px;letter-spacing:.12em;text-transform:uppercase;padding:0 20px;border:1px solid var(--tinta);background:var(--tinta);color:#F4ECE0;border-radius:2px;cursor:pointer;font-family:inherit;transition:background .2s}
+  .btn:hover{background:#000}
+  .wa{display:block;text-align:center;font-size:13px;letter-spacing:.08em;color:var(--dorado-osc);border-bottom:1px solid var(--dorado);width:fit-content;padding-bottom:3px;margin-top:4px}
+  .wa:hover{color:var(--tinta);border-color:var(--tinta)}
+  .meta{margin-top:26px;font-size:13px;color:var(--gris);display:flex;flex-direction:column;gap:7px}
+  .meta span:before{content:"✦  ";color:var(--dorado)}
+
+  /* Tabs */
+  .tabs{border-top:1px solid var(--linea);padding-top:0}
+  .tabnav{display:flex;gap:34px;border-bottom:1px solid var(--linea)}
+  .tabnav button{background:0;border:0;font-family:'Playfair Display',serif;font-size:18px;padding:20px 0;color:var(--gris);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+  .tabnav button.on{color:var(--tinta);border-color:var(--dorado)}
+  .tabbody{padding:30px 0 10px;max-width:760px;color:#4a463f}
+  .tabbody p{margin-bottom:14px}
+
+  /* Relacionados */
+  .related{padding:30px 0 80px}
+  .sec-head{text-align:center;margin-bottom:38px}
+  .sec-head .kicker{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--dorado-osc)}
+  .sec-head h2{font-size:30px;margin-top:8px;font-style:italic;font-weight:500}
+  .sec-head .ln{width:54px;height:1px;background:var(--dorado);margin:14px auto 0}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:26px}
+  .card{background:#fff;border:1px solid var(--linea);border-radius:12px;overflow:hidden;transition:box-shadow .25s,transform .25s}
+  .card:hover{box-shadow:0 16px 38px rgba(43,43,43,.10);transform:translateY(-4px)}
+  .card .ph{aspect-ratio:1/1;background:linear-gradient(160deg,var(--crema),var(--beige));display:flex;align-items:center;justify-content:center;font-size:64px;border-bottom:1px solid var(--linea);border-radius:12px 12px 0 0}
+  .card .ci{padding:16px;text-align:center}
+  .card h3{font-size:16px;margin-bottom:6px}
+  .card .p{font-size:15px}
+
+  footer{background:var(--tinta);color:#9a9388;padding:30px 0;font-size:12.5px;text-align:center;letter-spacing:.05em}
+
+  @media(max-width:880px){
+    .product{grid-template-columns:1fr;gap:30px}
+    .gallery .main{font-size:120px}
+    .grid{grid-template-columns:repeat(2,1fr)}
+    .search{display:none}
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">Envío gratis en compras desde <span>$5,000</span> &nbsp;·&nbsp; Preventas abiertas cada mes</div>
+
+<header>
+  <div class="wrap head">
+    <div class="logo"><a href="inicio.html"><img src="logo.png" alt="Saskesita · Tiendita online" style="height:54px;width:auto;display:block"></a></div>
+    <div class="search"><input type="text" placeholder="Buscar figuras, peluches, blind box…"><span>🔍</span></div>
+    <div class="icons"><a href="#">♡</a><a href="#">👤</a><a href="#">🛒</a></div>
+  </div>
+  <nav class="cats"><ul>
+    <li><a href="#">Figuras</a></li><li><a href="#">Blind box</a></li><li><a href="#">Ternurines</a></li>
+    <li><a href="#">Peluches</a></li><li><a href="#">Snacks</a></li><li><a href="#">Ropa</a></li>
+    <li><a href="#">Mangas</a></li><li><a href="#">Preventas</a></li>
+  </ul></nav>
+</header>
+
+<div class="wrap">
+  <div class="crumbs"><a href="inicio.html">Inicio</a> &nbsp;/&nbsp; <a href="#">Figuras</a> &nbsp;/&nbsp; Naruto Uzumaki</div>
+
+  <!-- PRODUCTO -->
+  <div class="product">
+    <div class="gallery">
+      <div class="main"><span class="frame"></span>🎎</div>
+      <div class="thumbs">
+        <div class="on">🎎</div><div>🌀</div><div>🍥</div><div>📦</div>
+      </div>
+    </div>
+
+    <div class="info">
+      <div class="cat">Figura · Edición coleccionista</div>
+      <h1>Naruto Uzumaki</h1>
+      <div class="stars">★★★★☆ <span>(12 reseñas)</span></div>
+
+      <div class="price-row">
+        <span class="price">$499.00</span>
+        <span class="badge">Preventa</span>
+      </div>
+
+      <div class="rule"></div>
+
+      <div class="opt">
+        <div class="lbl">Talla</div>
+        <div class="chips">
+          <div class="chip">S</div><div class="chip on">M</div><div class="chip">L</div>
+        </div>
+      </div>
+
+      <div class="opt">
+        <div class="lbl">Color</div>
+        <div class="chips">
+          <div class="chip on swatch"><span class="dot" style="background:#D86A5C"></span>Rojo</div>
+          <div class="chip swatch"><span class="dot" style="background:#5C7BD8"></span>Azul</div>
+        </div>
+      </div>
+
+      <div class="stock">Disponibilidad de esta variante: <b>3 piezas</b></div>
+
+      <div class="preorder">
+        <div class="ttl">🎎 Producto en preventa</div>
+        Llega aprox. <b>15 de agosto</b>. Apártala con un anticipo del
+        <span class="ant">50% = $249.50</span>; el saldo restante ($249.50) lo liquidas
+        cuando te avisemos su llegada (tienes 7 días).
+      </div>
+
+      <div class="buy">
+        <div class="qty"><button>−</button><input value="1"><button>+</button></div>
+        <button class="btn">Reservar con anticipo</button>
+      </div>
+      <a href="#" class="wa">💬 Preguntar por WhatsApp</a>
+
+      <div class="meta">
+        <span>Envío a todo México (Estafeta, FedEx, Correos)</span>
+        <span>Pago seguro: tarjeta, MSI, OXXO, SPEI o transferencia</span>
+        <span>Pieza original importada de Japón</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- TABS -->
+  <div class="tabs">
+    <div class="tabnav">
+      <button class="on">Descripción</button>
+      <button>Detalles</button>
+      <button>Envíos</button>
+      <button>Devoluciones</button>
+    </div>
+    <div class="tabbody">
+      <p>Figura de colección de Naruto Uzumaki en pose dinámica, fabricada en PVC de alta calidad con acabado pintado a mano. Una pieza imprescindible para fans del anime y coleccionistas.</p>
+      <p>Altura aproximada: 18 cm · Incluye base decorativa y caja original. Edición de preventa con cantidades limitadas.</p>
+    </div>
+  </div>
+</div>
+
+<!-- RELACIONADOS -->
+<div class="wrap related">
+  <div class="sec-head">
+    <div class="kicker">También te puede gustar</div>
+    <h2>Productos relacionados</h2>
+    <div class="ln"></div>
+  </div>
+  <div class="grid">
+    <a href="#" class="card"><div class="ph">🐉</div><div class="ci"><h3>Goku Ultra</h3><div class="p">$890.00</div></div></a>
+    <a href="#" class="card"><div class="ph">🍥</div><div class="ci"><h3>Sasuke Uchiha</h3><div class="p">$520.00</div></div></a>
+    <a href="#" class="card"><div class="ph">🧸</div><div class="ci"><h3>Kurama Peluche</h3><div class="p">$360.00</div></div></a>
+    <a href="#" class="card"><div class="ph">📚</div><div class="ci"><h3>Naruto · Vol. 1</h3><div class="p">$189.00</div></div></a>
+  </div>
+</div>
+
+<footer>© 2026 Saskesita · サスケシタ · Acapulco, México · Maqueta de diseño</footer>
+
+</body>
+</html>
