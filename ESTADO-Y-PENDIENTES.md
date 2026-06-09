@@ -24,7 +24,9 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 
 **Mercado Pago:** ya está **integrado** (Checkout Pro), apagado hasta que pegues el token. Para activarlo: crea tu cuenta de Mercado Pago, copia el **Access Token de PRUEBA (sandbox)** y ponlo en `saskesita/.env.local` como `MERCADOPAGO_ACCESS_TOKEN=...`. Con eso, al pagar con Mercado Pago el checkout redirige a su pasarela. Para que el pago se confirme solo (webhook) hace falta además `SUPABASE_SERVICE_ROLE_KEY` y una **URL pública** (al desplegar); mientras tanto puedes confirmar el pago desde el panel (Validación de pagos).
 
-👉 **La tienda y el panel están completos y probados.** Lo que queda es opcional/externo: pegar el token de Mercado Pago para probarlo, y eventualmente desplegar.
+🌐 **EN VIVO:** la tienda ya está **desplegada y pública** en **https://saskesita-shop.vercel.app** (Vercel, plan gratuito). Verificado: carga, trae datos reales de Supabase y se ve bien. El login de admin (`saskesiita@gmail.com`) funciona ahí también.
+
+👉 **La tienda y el panel están completos, probados y publicados.** Lo que queda es opcional/externo: pegar el token de Mercado Pago (ahora ya hay URL pública para el webhook) y, cuando haya dominio propio, la confirmación de correo real.
 
 ---
 
@@ -98,6 +100,7 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 - **It. 3:** panel admin + área de cuenta + puntos (ganar/canjear). Login por rol. Acceso admin por RLS (sin service_role).
 - **It. 4:** stickers **die-cut** rotando por transacción (obs. #4 cerrada); **saldo a favor aplicable en el checkout** (ciclo de puntos cerrado: ganar → canjear → usar); **panel completo** (alta/edición de productos, estado/guía de envíos + bandeja, configuración, clientes, reportes). Verificado E2E (incluida creación real de producto vía RLS).
 - **It. 5:** **registro inmediato** (autoconfirmación de correo, trigger; al registrarse → sesión → /cuenta, probado E2E); **Mercado Pago integrado** (Checkout Pro: preferencia + redirección + webhook que confirma vía `confirmar_pago_externo`/service_role), apagado hasta poner el token. Migraciones `0007` (auto-confirmar) y `0008` (confirmar pago externo).
+- **It. 6:** **DESPLIEGUE PÚBLICO** en Vercel (plan gratuito) → **https://saskesita-shop.vercel.app**. Proyecto Vercel `pensionados-projects/saskesita-shop`, root = carpeta `saskesita/`. Variables en Vercel: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SITE_URL`. Verificado: home + catálogo con datos reales.
 
 ---
 
@@ -109,7 +112,9 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 | Maquetas + propuesta | `maquetas/` (PDF, `propuesta-completa.html`, capturas en `maquetas/capturas/`) |
 | Observaciones del cliente | `observaciones.docx` |
 | Scripts (PDF, restyle) | `herramientas/` (ver `herramientas/LEEME.md`) |
+| **Sitio en vivo** | **https://saskesita-shop.vercel.app** (Vercel, gratis) |
 | GitHub | https://github.com/mastercobbi0702/Saskesita-shop (rama `main`) |
+| Vercel | proyecto `pensionados-projects/saskesita-shop` (root: carpeta `saskesita/`) |
 | Supabase | Proyecto `hnhregqfoosabkworvgt` ("Saskesita-shop") |
 | Variables locales | `saskesita/.env.local` (NO se sube al repo; tiene URL + anon key). La `service_role` **ya no es necesaria** (acceso admin por RLS). |
 | Stickers | `saskesita/public/stickers/saskesita-01…10.png` (10 stickers de la mascota, separados de las hojas de la clienta) |
@@ -123,8 +128,17 @@ npm run dev            # abre http://localhost:3000
 # Compilar (verificar que todo esté bien)
 npm run build
 
+# Volver a publicar a producción (Vercel) tras cambios
+vercel --prod --yes --scope pensionados-projects --cwd ~/Desktop/Proyectos/saskesitashop/saskesita
+
 # Regenerar el PDF de la propuesta (ver herramientas/LEEME.md)
 ```
+
+### Recomendado (cuando puedas), en el panel de Supabase
+Authentication → URL Configuration:
+- **Site URL:** `https://saskesita-shop.vercel.app`
+- **Redirect URLs:** agregar `https://saskesita-shop.vercel.app/auth/callback` (y conservar `http://localhost:3000/auth/callback`).
+Hoy el login con correo/contraseña funciona sin esto; importa para login social, confirmación de correo y recuperación de contraseña.
 
 ## 📌 Reglas de negocio ya definidas (para no re-preguntar)
 - **Preventa:** anticipo configurable por producto (30/50/100%); 7 días para liquidar; si no, el anticipo se vuelve **saldo a favor** (crédito, no efectivo).
