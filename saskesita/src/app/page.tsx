@@ -4,11 +4,11 @@ import Footer from "@/components/tienda/Footer";
 import TarjetaProducto from "@/components/tienda/TarjetaProducto";
 import EncabezadoSeccion from "@/components/ui/EncabezadoSeccion";
 import Boton from "@/components/ui/Boton";
+import IconoCategoria from "@/components/tienda/IconoCategoria";
 import {
   listarNovedades,
   listarPreventas,
   obtenerCategorias,
-  emojiPorCategoria,
 } from "@/lib/datos/catalogo";
 
 /** Bloques de la franja de confianza (contenido estático). */
@@ -91,9 +91,12 @@ export default async function Home() {
                   <Link
                     key={categoria.id}
                     href={`/catalogo?categoria=${categoria.slug}`}
-                    className="border border-linea bg-crema px-[18px] py-[34px] text-center transition-colors duration-200 hover:bg-white"
+                    className="rounded-[18px] border border-linea bg-crema px-[18px] py-[34px] text-center transition-colors duration-200 hover:bg-white"
                   >
-                    <div className="text-[40px]">{emojiPorCategoria(categoria.slug)}</div>
+                    <IconoCategoria
+                      slug={categoria.slug}
+                      className="mx-auto h-11 w-11 text-rosa-vivo"
+                    />
                     <div className="mt-3 font-serif text-[18px]">{categoria.nombre}</div>
                   </Link>
                 ))}
