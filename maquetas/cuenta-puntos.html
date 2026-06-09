@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Mis puntos</title>
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@400;500;600;700&family=Nunito:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-palo:#E8B4C0;--rosa-suave:#F6E2E7;--crema:#FBEAF0;--beige:#E3D5C3;--dorado:#C9A86A;--dorado-osc:#A9884B;--tinta:#3A2F33;--gris:#857C72;--linea:#F0DCE4;--verde:#3A7D44;--rojo:#B05A5A;--rosa-vivo:#E484A8}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Nunito',sans-serif;color:var(--tinta);background:var(--crema);line-height:1.6;-webkit-font-smoothing:antialiased}
+  h1,h2,h3,.serif{font-family:'Quicksand',sans-serif;font-weight:600}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+  .topbar{background:var(--tinta);color:#F4ECE0;font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;text-align:center;padding:9px 0}
+  .topbar span{color:var(--dorado)}
+  header{background:var(--crema);border-bottom:1px solid var(--linea)}
+  .head{display:flex;align-items:center;gap:28px;padding:22px 0}
+  .search{flex:1;display:flex;align-items:center;border:1px solid var(--linea);border-radius:12px;background:#fff;padding:10px 14px;color:var(--gris)}
+  .search input{border:0;outline:0;flex:1;font-family:inherit;font-size:14px;background:transparent}
+  .icons{display:flex;gap:20px;font-size:19px}
+
+  .pagehead{text-align:center;padding:46px 0 6px}
+  .pagehead .kick{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--dorado-osc)}
+  .pagehead h1{font-size:38px;font-style:italic;font-weight:500;margin-top:8px}
+
+  .account{display:grid;grid-template-columns:270px 1fr;gap:36px;padding:30px 0 80px;align-items:start}
+  .side{background:#fff;border:1px solid var(--linea);border-radius:18px;overflow:hidden}
+  .side .user{padding:26px 24px;border-bottom:1px solid var(--linea);text-align:center}
+  .side .avatar{width:64px;height:64px;border-radius:50%;border:1px solid var(--rosa-palo);background:linear-gradient(160deg,var(--rosa-suave),var(--beige));display:flex;align-items:center;justify-content:center;font-size:30px;margin:0 auto 12px}
+  .side .uname{font-family:'Quicksand',sans-serif;font-weight:600;font-size:19px}
+  .side .umail{font-size:12.5px;color:var(--gris);margin-top:2px}
+  .side nav{padding:12px 0}
+  .side nav a{display:flex;align-items:center;gap:11px;padding:13px 24px;font-size:14px;color:#4a463f;border-left:3px solid transparent;transition:background .2s}
+  .side nav a:hover{background:var(--crema)}
+  .side nav a.active{background:var(--rosa-suave);border-left-color:var(--rosa-vivo);color:var(--tinta);font-weight:600}
+  .side nav a .ic{font-size:16px}
+  .side nav .sep{height:1px;background:var(--linea);margin:8px 24px}
+  .side nav a.out{color:var(--gris)}
+
+  .content h2{font-size:26px;font-weight:600;margin-bottom:4px}
+  .content .lead{font-size:14px;color:var(--gris);margin-bottom:24px}
+
+  /* Hero de puntos */
+  .pts-hero{background:linear-gradient(135deg,var(--rosa-vivo),#d06a92);color:#fff;border-radius:20px;padding:30px 34px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:20px;box-shadow:0 14px 34px rgba(228,132,168,.30)}
+  .pts-hero .lbl{font-size:13px;letter-spacing:.14em;text-transform:uppercase;opacity:.9}
+  .pts-hero .big{font-family:'Quicksand',sans-serif;font-weight:700;font-size:48px;line-height:1.1;margin-top:4px}
+  .pts-hero .eq{font-size:15px;opacity:.95;margin-top:2px}
+  .pts-hero .star{font-size:60px;opacity:.9}
+  .pts-hero .cta{background:#fff;color:var(--rosa-vivo);font-family:'Quicksand',sans-serif;font-weight:700;font-size:14px;padding:13px 26px;border-radius:30px;display:inline-block}
+
+  /* Cómo funciona */
+  .how{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:30px 0}
+  .how .step{background:#fff;border:1px solid var(--linea);border-radius:18px;padding:24px 22px;text-align:center}
+  .how .num{width:34px;height:34px;border-radius:50%;background:var(--rosa-suave);color:var(--rosa-vivo);font-family:'Quicksand',sans-serif;font-weight:700;display:flex;align-items:center;justify-content:center;margin:0 auto 12px}
+  .how h3{font-size:16px;margin-bottom:6px}
+  .how p{font-size:13.5px;color:var(--gris)}
+
+  .sec-title{font-family:'Quicksand',sans-serif;font-weight:600;font-size:20px;margin:34px 0 14px}
+
+  /* Canjes */
+  .rewards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  .reward{background:#fff;border:1px solid var(--linea);border-radius:18px;padding:22px;text-align:center}
+  .reward .em{font-size:34px}
+  .reward h3{font-size:16px;margin:8px 0 4px}
+  .reward .cost{display:inline-block;background:var(--rosa-suave);color:var(--rosa-vivo);font-weight:700;font-size:13px;padding:5px 14px;border-radius:30px;margin-top:8px}
+  .reward .btn{display:block;margin-top:14px;border:1px solid var(--rosa-vivo);color:var(--rosa-vivo);font-weight:600;font-size:13px;padding:10px;border-radius:30px;cursor:pointer}
+  .reward .btn.off{border-color:var(--linea);color:var(--gris);cursor:not-allowed}
+
+  /* Historial */
+  .history{background:#fff;border:1px solid var(--linea);border-radius:18px;overflow:hidden;margin-top:14px}
+  .history .row{display:flex;justify-content:space-between;align-items:center;padding:15px 22px;border-bottom:1px solid var(--linea);font-size:14px}
+  .history .row:last-child{border-bottom:0}
+  .history .desc .dt{font-size:12px;color:var(--gris)}
+  .history .pts{font-family:'Quicksand',sans-serif;font-weight:700;font-size:16px}
+  .history .pts.plus{color:var(--verde)}
+  .history .pts.minus{color:var(--rosa-vivo)}
+
+  footer{background:var(--tinta);color:#9a9388;padding:28px 0;font-size:12.5px;text-align:center;letter-spacing:.05em;margin-top:30px}
+  @media(max-width:880px){.account{grid-template-columns:1fr}.search{display:none}.how,.rewards{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="topbar">Envío gratis en compras desde <span>$5,000</span> &nbsp;·&nbsp; Gana puntos en cada compra</div>
+<header>
+  <div class="wrap head">
+    <div class="logo"><a href="inicio.html"><img src="logo.png" alt="Saskesita · Tiendita online" style="height:54px;width:auto;display:block"></a></div>
+    <div class="search"><input placeholder="Buscar figuras, peluches, blind box…"><span>🔍</span></div>
+    <div class="icons"><a href="#" style="color:var(--rosa-vivo)">♡</a><a href="#">👤</a><a href="carrito.html">🛒</a></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="pagehead"><div class="kick">Mi cuenta</div><h1>Mis puntos</h1></div>
+
+  <div class="account">
+    <!-- MENÚ LATERAL -->
+    <aside class="side">
+      <div class="user">
+        <div class="avatar">🌸</div>
+        <div class="uname">Hola, Mariana</div>
+        <div class="umail">mariana.r@gmail.com</div>
+      </div>
+      <nav>
+        <a href="cuenta-pedidos.html"><span class="ic">📦</span> Mis pedidos</a>
+        <a href="cuenta-preventas.html"><span class="ic">⏳</span> Mis preventas y saldo</a>
+        <a href="cuenta-puntos.html" class="active"><span class="ic">⭐</span> Mis puntos</a>
+        <a href="cuenta-datos.html"><span class="ic">👤</span> Mis datos</a>
+        <div class="sep"></div>
+        <a href="inicio.html" class="out"><span class="ic">↩</span> Cerrar sesión</a>
+      </nav>
+    </aside>
+
+    <!-- CONTENIDO -->
+    <main class="content">
+      <h2>Mis puntos Saskesita</h2>
+      <p class="lead">Acumula puntos en cada compra y canjéalos por descuentos o artículos exclusivos. 💖</p>
+
+      <!-- Saldo de puntos -->
+      <div class="pts-hero">
+        <div>
+          <div class="lbl">Tienes</div>
+          <div class="big">128 puntos</div>
+          <div class="eq">≈ $128 para tu próxima compra</div>
+        </div>
+        <span class="star">⭐</span>
+        <a href="#canjear" class="cta">Canjear puntos</a>
+      </div>
+
+      <!-- Cómo funcionan -->
+      <div class="how">
+        <div class="step"><div class="num">1</div><h3>Compra</h3><p>Ganas el <b>1% en puntos</b> de cada compra. Ej.: $1,000 = 10 puntos.</p></div>
+        <div class="step"><div class="num">2</div><h3>Acumula</h3><p>Tus puntos se suman solos a tu cuenta. <b>1 punto = $1</b> de descuento.</p></div>
+        <div class="step"><div class="num">3</div><h3>Canjea</h3><p>Úsalos como descuento o por <b>artículos exclusivos</b> de Saskesita.</p></div>
+      </div>
+
+      <!-- Canjes disponibles -->
+      <div class="sec-title" id="canjear">Canjea tus puntos</div>
+      <div class="rewards">
+        <div class="reward">
+          <div class="em">🎟️</div>
+          <h3>$50 de descuento</h3>
+          <div class="cost">50 puntos</div>
+          <div class="btn">Canjear</div>
+        </div>
+        <div class="reward">
+          <div class="em">🎟️</div>
+          <h3>$100 de descuento</h3>
+          <div class="cost">100 puntos</div>
+          <div class="btn">Canjear</div>
+        </div>
+        <div class="reward">
+          <div class="em">🎁</div>
+          <h3>Sticker pack exclusivo</h3>
+          <div class="cost">200 puntos</div>
+          <div class="btn off">Te faltan 72</div>
+        </div>
+      </div>
+
+      <!-- Historial -->
+      <div class="sec-title">Historial de puntos</div>
+      <div class="history">
+        <div class="row"><div class="desc">Compra · Pedido #1042<div class="dt">2 jun 2026</div></div><div class="pts plus">+10</div></div>
+        <div class="row"><div class="desc">Canje · $50 de descuento<div class="dt">28 may 2026</div></div><div class="pts minus">−50</div></div>
+        <div class="row"><div class="desc">Compra · Pedido #1035<div class="dt">28 may 2026</div></div><div class="pts plus">+4</div></div>
+        <div class="row"><div class="desc">Compra · Pedido #1029 (anticipo)<div class="dt">20 may 2026</div></div><div class="pts plus">+9</div></div>
+        <div class="row"><div class="desc">Bienvenida 🎉<div class="dt">3 may 2026</div></div><div class="pts plus">+20</div></div>
+      </div>
+
+    </main>
+  </div>
+</div>
+
+<footer>© 2026 Saskesita · サスケシタ · Acapulco, México · Maqueta de diseño</footer>
+</body>
+</html>
