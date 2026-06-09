@@ -1,25 +1,27 @@
 @import "tailwindcss";
 
-/* ── Saskesita · Dirección C (Kawaii Editorial / Premium) ── */
+/* ── Saskesita · estilo kawaii (rosa pastel + tipografía redonda) ── */
 :root {
+  --rosa-vivo: #E484A8;   /* acento principal de marca (del logo) */
   --rosa-palo: #E8B4C0;
   --rosa-suave: #F6E2E7;
-  --crema: #FAF4EC;
-  --beige: #E3D5C3;
-  --dorado: #C9A86A;
+  --fondo: #FBEAF0;       /* fondo de página: rosa pastel */
+  --crema: #FFFBF7;       /* superficies claras (casi blanco cálido) */
+  --beige: #F3E3D9;
+  --dorado: #C9A86A;      /* acento secundario, uso puntual */
   --dorado-osc: #A9884B;
-  --tinta: #2B2B2B;
-  --gris: #857C72;
-  --linea: #E7DCCD;
+  --tinta: #3A2F33;       /* texto: ciruela cálido (más amable que negro) */
+  --gris: #8A7E83;
+  --linea: #F0DCE4;       /* líneas con tinte rosa */
   --verde: #3A7D44;
   --rojo: #B05A5A;
-  /* Acento de marca tomado del logo (Camino A — Armonizar) */
-  --rosa-vivo: #E484A8;
 }
 
 @theme inline {
+  --color-rosa-vivo: var(--rosa-vivo);
   --color-rosa-palo: var(--rosa-palo);
   --color-rosa-suave: var(--rosa-suave);
+  --color-fondo: var(--fondo);
   --color-crema: var(--crema);
   --color-beige: var(--beige);
   --color-dorado: var(--dorado);
@@ -29,19 +31,21 @@
   --color-linea: var(--linea);
   --color-verde: var(--verde);
   --color-rojo: var(--rojo);
-  --color-rosa-vivo: var(--rosa-vivo);
 
-  --font-serif: var(--font-playfair);
-  --font-sans: var(--font-inter);
+  --font-serif: var(--font-titulo);
+  --font-sans: var(--font-texto);
 }
 
 body {
-  background: var(--crema);
+  background: var(--fondo);
   color: var(--tinta);
-  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  font-family: var(--font-texto), system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
+/* Los títulos usan la tipografía redonda (Quicksand). Se mantienen las clases
+   font-serif/.serif existentes, ahora apuntando a la fuente redonda. */
 h1, h2, h3, .serif {
-  font-family: var(--font-playfair), Georgia, serif;
+  font-family: var(--font-titulo), system-ui, sans-serif;
+  font-weight: 600;
 }

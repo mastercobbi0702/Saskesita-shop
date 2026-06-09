@@ -9,13 +9,13 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "reac
 type VarianteBoton = "solido" | "contorno";
 
 const ESTILO_BASE =
-  "inline-block cursor-pointer rounded-[2px] text-center font-sans text-[13.5px] uppercase tracking-[0.12em] transition-all duration-200";
+  "inline-block cursor-pointer rounded-full text-center font-sans text-[13.5px] font-semibold uppercase tracking-[0.08em] transition-all duration-200";
 
 const ESTILOS_VARIANTE: Record<VarianteBoton, string> = {
   solido:
-    "border border-tinta bg-tinta text-crema hover:bg-black",
+    "border border-rosa-vivo bg-rosa-vivo text-white hover:opacity-90",
   contorno:
-    "border border-dorado bg-transparent text-dorado-osc hover:bg-dorado hover:text-white",
+    "border border-rosa-vivo bg-transparent text-rosa-vivo hover:bg-rosa-vivo hover:text-white",
 };
 
 interface PropsBase {

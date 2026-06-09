@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Saskesita · Elegir tipografía redonda</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@400;500;600;700&family=Nunito:wght@300;400;600;700&family=Fredoka:wght@400;500;600;700&family=Quicksand:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{--rosa-bg:#FBEAF0;--rosa-vivo:#E484A8;--rosa-palo:#E8B4C0;--crema:#FFFDFB;--dorado:#C9A86A;--tinta:#3a2f33;--gris:#8a7e83;--linea:#F0DCE4}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:var(--rosa-bg);color:var(--tinta);padding:40px 24px 60px}
+  .wrap{max-width:1100px;margin:0 auto}
+  .head{text-align:center;margin-bottom:36px}
+  .head h1{font-family:'Baloo 2',cursive;font-size:30px;color:var(--rosa-vivo)}
+  .head p{color:var(--gris);margin-top:6px;font-family:'Nunito',sans-serif}
+
+  .opt{background:var(--crema);border:1px solid var(--linea);border-radius:22px;padding:30px 34px;margin-bottom:26px;box-shadow:0 10px 30px rgba(228,132,168,.10)}
+  .tag{display:inline-block;background:var(--rosa-vivo);color:#fff;font-family:'Nunito',sans-serif;font-weight:700;font-size:12px;letter-spacing:.06em;padding:5px 14px;border-radius:20px;margin-bottom:18px}
+  .row{display:flex;gap:34px;align-items:center;flex-wrap:wrap}
+  .left{flex:1;min-width:300px}
+  .word{font-size:40px;font-weight:700;line-height:1}
+  .h{font-size:30px;font-weight:600;margin:14px 0 8px;line-height:1.15}
+  .h em{color:var(--rosa-vivo);font-style:normal}
+  .b{font-size:15px;line-height:1.6}
+  .btn{display:inline-block;margin-top:16px;background:var(--rosa-vivo);color:#fff;font-weight:600;font-size:14px;padding:12px 26px;border-radius:30px}
+  .price-lbl{font-size:13px;letter-spacing:.1em;text-transform:uppercase}
+
+  /* Mini tarjeta de producto */
+  .card{width:210px;background:#fff;border:1px solid var(--linea);border-radius:18px;overflow:hidden;text-align:center;box-shadow:0 8px 20px rgba(228,132,168,.10)}
+  .card .ph{height:120px;display:flex;align-items:center;justify-content:center;font-size:54px;background:linear-gradient(160deg,#fff,var(--rosa-bg))}
+  .card .ci{padding:14px}
+  .card .cat{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--rosa-vivo);font-weight:700}
+  .card .nm{font-size:17px;font-weight:600;margin:4px 0}
+  .card .pr{font-size:16px;font-weight:700}
+  .badge{display:inline-block;background:var(--rosa-vivo);color:#fff;font-size:10px;font-weight:700;padding:3px 9px;border-radius:12px;margin-bottom:6px}
+
+  /* Familias por opción */
+  .fa .word,.fa .h{font-family:'Baloo 2',cursive}
+  .fa .b,.fa .btn,.fa .card{font-family:'Nunito',sans-serif}
+  .fb .word,.fb .h{font-family:'Fredoka',sans-serif}
+  .fb .b,.fb .btn,.fb .card{font-family:'Quicksand',sans-serif}
+  .fc .word,.fc .h{font-family:'Quicksand',sans-serif;font-weight:700}
+  .fc .b,.fc .btn,.fc .card{font-family:'Nunito',sans-serif}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>Saskesita · estilo kawaii ♥</h1>
+    <p>Elige la tipografía redonda — todas sobre el fondo rosa pastel propuesto</p>
+  </div>
+
+  <!-- OPCIÓN A -->
+  <div class="opt fa">
+    <span class="tag">OPCIÓN A · Baloo 2 + Nunito</span>
+    <div class="row">
+      <div class="left">
+        <div class="word">saskesita</div>
+        <div class="h">Piezas que se <em>atesoran</em>, elegidas con cariño.</div>
+        <div class="b">Figuras, blind box, peluches y más, directo de Japón a tu colección. Cálida, amable y muy legible.</div>
+        <span class="btn">Ver catálogo</span>
+      </div>
+      <div class="card">
+        <div class="ph">🧸</div>
+        <div class="ci"><span class="badge">PREVENTA</span><div class="cat">Peluche</div><div class="nm">Totoro Suave</div><div class="pr">$720.00</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- OPCIÓN B -->
+  <div class="opt fb">
+    <span class="tag">OPCIÓN B · Fredoka + Quicksand</span>
+    <div class="row">
+      <div class="left">
+        <div class="word">saskesita</div>
+        <div class="h">Piezas que se <em>atesoran</em>, elegidas con cariño.</div>
+        <div class="b">Figuras, blind box, peluches y más, directo de Japón a tu colección. Más pop y juguetona.</div>
+        <span class="btn">Ver catálogo</span>
+      </div>
+      <div class="card">
+        <div class="ph">🧸</div>
+        <div class="ci"><span class="badge">PREVENTA</span><div class="cat">Peluche</div><div class="nm">Totoro Suave</div><div class="pr">$720.00</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- OPCIÓN C -->
+  <div class="opt fc">
+    <span class="tag">OPCIÓN C · Quicksand + Nunito</span>
+    <div class="row">
+      <div class="left">
+        <div class="word">saskesita</div>
+        <div class="h">Piezas que se <em>atesoran</em>, elegidas con cariño.</div>
+        <div class="b">Figuras, blind box, peluches y más, directo de Japón a tu colección. Redonda pero más sobria (tipo Gotham redondeado).</div>
+        <span class="btn">Ver catálogo</span>
+      </div>
+      <div class="card">
+        <div class="ph">🧸</div>
+        <div class="ci"><span class="badge">PREVENTA</span><div class="cat">Peluche</div><div class="nm">Totoro Suave</div><div class="pr">$720.00</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
