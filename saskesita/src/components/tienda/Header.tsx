@@ -50,7 +50,7 @@ export default async function Header() {
             <Link href="#" title="Favoritos" className="transition-colors hover:text-dorado">
               ♡
             </Link>
-            <Link href="/login" title="Mi cuenta" className="transition-colors hover:text-dorado">
+            <Link href="/cuenta" title="Mi cuenta" className="transition-colors hover:text-dorado">
               👤
             </Link>
             <IconoCarrito />

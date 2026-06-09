@@ -1,0 +1,62 @@
+"use server";
+
+import { createClient } from "@/lib/supabase/server";
+
+/**
+ * Server Actions del panel de administración.
+ *
+ * Envuelven RPCs SECURITY DEFINER (`validar_pago`, `ajustar_inventario`) que
+ * validan `es_admin()` del lado del servidor. Aquí solo se traduce el error a
+ * un mensaje amable y se devuelve un resultado tipado para el cliente.
+ */
+
+export type ResultadoAccion =
+  | { ok: true }
+  | { ok: false; error: string };
+
+export type ResultadoAjuste =
+  | { ok: true; stock: number }
+  | { ok: false; error: string };
+
+/** Motivos válidos para un ajuste manual de inventario (enum `motivo_movimiento`). */
+export type MotivoAjuste = "reabasto" | "merma" | "ajuste";
+
+/**
+ * Aprueba o rechaza un pago. Al aprobar, la RPC `validar_pago` ya descuenta
+ * inventario de los renglones que no son preventa y marca el pedido; no se
+ * debe duplicar esa lógica aquí.
+ */
+export async function validarPagoAction(
+  pagoId: string,
+  aprobar: boolean,
+): Promise<ResultadoAccion> {
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("validar_pago", {
+    p_pago_id: pagoId,
+    aprobar,
+  });
+  return error ? { ok: false, error: "No se pudo procesar el pago." } : { ok: true };
+}
+
+/**
+ * Ajusta el stock de una variante en `delta` (positivo o negativo) y registra
+ * el movimiento. `motivo` debe pertenecer al enum (`reabasto`/`merma`/`ajuste`).
+ */
+export async function ajustarInventarioAction(
+  varianteId: string,
+  delta: number,
+  motivo: MotivoAjuste = "ajuste",
+  nota?: string,
+): Promise<ResultadoAjuste> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("ajustar_inventario", {
+    p_variante_id: varianteId,
+    p_delta: delta,
+    p_motivo: motivo,
+    p_nota: nota ?? null,
+  });
+  if (error) {
+    return { ok: false, error: "No se pudo ajustar el inventario." };
+  }
+  return { ok: true, stock: (data as { stock_actual: number }).stock_actual };
+}

@@ -1,0 +1,360 @@
+import { createClient } from "@/lib/supabase/server";
+import type {
+  EstadoPedido,
+  EstadoProducto,
+  MetodoPago,
+  EstadoPago,
+  DireccionSnapshot,
+} from "@/types/database";
+
+/**
+ * Capa de acceso a datos del panel de administración (lado servidor).
+ *
+ * El admin autenticado lee TODO gracias a las políticas RLS `*_admin_all`
+ * (basadas en `es_admin()`), por lo que aquí basta con el cliente normal de
+ * servidor (anon key + sesión). Solo lecturas; las escrituras viven en
+ * `acciones-admin.ts`.
+ */
+
+// Umbral de stock que se considera "bajo" en el inventario.
+export const UMBRAL_STOCK_BAJO = 3;
+
+// ---------------------------------------------------------------------------
+// Tipos de los embeds que devuelve Supabase (relaciones anidadas).
+// ---------------------------------------------------------------------------
+
+interface PedidoItemEmbed {
+  id: string;
+  producto_nombre: string;
+  variante_desc: string | null;
+  precio_unitario: number;
+  cantidad: number;
+  es_preventa: boolean;
+  anticipo_monto: number;
+  saldo_monto: number;
+}
+
+interface PagoEmbed {
+  id: string;
+  tipo: MetodoPago;
+  monto: number;
+  estado: EstadoPago;
+  referencia_externa: string | null;
+  mp_payment_id: string | null;
+  creado_en: string;
+}
+
+/** Pedido con sus renglones y pagos embebidos (para listados y detalle). */
+export interface PedidoConRelaciones {
+  id: string;
+  numero: string;
+  cliente_id: string | null;
+  es_invitado: boolean;
+  email: string;
+  telefono: string | null;
+  estado: EstadoPedido;
+  subtotal: number;
+  envio_costo: number;
+  total: number;
+  metodo_pago: MetodoPago | null;
+  paqueteria: string | null;
+  guia_tracking: string | null;
+  direccion_envio: DireccionSnapshot | null;
+  creado_en: string;
+  pedido_items: PedidoItemEmbed[];
+  pagos: PagoEmbed[];
+}
+
+// ---------------------------------------------------------------------------
+// Métricas del dashboard
+// ---------------------------------------------------------------------------
+
+export interface MetricasDashboard {
+  /** Conteo de pedidos por estado. */
+  pedidosPorEstado: Record<EstadoPedido, number>;
+  /** Total de pedidos. */
+  totalPedidos: number;
+  /** Pedidos pendientes de validación (estado `por_validar`). */
+  porValidar: number;
+  /** Productos en estado `activo`. */
+  productosActivos: number;
+  /** Variantes con stock bajo (≤ umbral). */
+  stockBajo: number;
+  /** Suma de piezas en inventario. */
+  piezasTotales: number;
+}
+
+const ESTADOS_PEDIDO: EstadoPedido[] = [
+  "pendiente_pago",
+  "por_validar",
+  "pagado",
+  "preventa_anticipo",
+  "en_preparacion",
+  "enviado",
+  "en_reparto",
+  "entregado",
+  "cancelado",
+];
+
+/** Métricas agregadas para las tarjetas del dashboard. */
+export async function metricasDashboard(): Promise<MetricasDashboard> {
+  const supabase = await createClient();
+
+  const [pedidosRes, productosRes, inventarioRes] = await Promise.all([
+    supabase.from("pedidos").select("estado"),
+    supabase.from("productos").select("estado"),
+    supabase.from("inventario").select("stock_actual"),
+  ]);
+
+  const pedidosPorEstado = ESTADOS_PEDID0_VACIO();
+
+  for (const fila of (pedidosRes.data ?? []) as { estado: EstadoPedido }[]) {
+    pedidosPorEstado[fila.estado] = (pedidosPorEstado[fila.estado] ?? 0) + 1;
+  }
+
+  const productos = (productosRes.data ?? []) as { estado: EstadoProducto }[];
+  const productosActivos = productos.filter((p) => p.estado === "activo").length;
+
+  const inventario = (inventarioRes.data ?? []) as { stock_actual: number }[];
+  const stockBajo = inventario.filter(
+    (i) => i.stock_actual <= UMBRAL_STOCK_BAJO,
+  ).length;
+  const piezasTotales = inventario.reduce((s, i) => s + i.stock_actual, 0);
+
+  const totalPedidos = (pedidosRes.data ?? []).length;
+
+  return {
+    pedidosPorEstado,
+    totalPedidos,
+    porValidar: pedidosPorEstado.por_validar,
+    productosActivos,
+    stockBajo,
+    piezasTotales,
+  };
+}
+
+/** Inicializa el mapa de conteo por estado con todos los estados en 0. */
+function ESTADOS_PEDID0_VACIO(): Record<EstadoPedido, number> {
+  return ESTADOS_PEDIDO.reduce(
+    (acc, e) => {
+      acc[e] = 0;
+      return acc;
+    },
+    {} as Record<EstadoPedido, number>,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Pedidos
+// ---------------------------------------------------------------------------
+
+const SELECT_PEDIDO =
+  "id, numero, cliente_id, es_invitado, email, telefono, estado, subtotal, envio_costo, total, metodo_pago, paqueteria, guia_tracking, direccion_envio, creado_en, " +
+  "pedido_items(id, producto_nombre, variante_desc, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto), " +
+  "pagos(id, tipo, monto, estado, referencia_externa, mp_payment_id, creado_en)";
+
+/** Lista de pedidos (más recientes primero), opcionalmente filtrada por estado. */
+export async function listarPedidos(
+  filtroEstado?: EstadoPedido,
+): Promise<PedidoConRelaciones[]> {
+  const supabase = await createClient();
+
+  let consulta = supabase
+    .from("pedidos")
+    .select(SELECT_PEDIDO)
+    .order("creado_en", { ascending: false });
+
+  if (filtroEstado) {
+    consulta = consulta.eq("estado", filtroEstado);
+  }
+
+  const { data, error } = await consulta;
+  if (error || !data) return [];
+
+  return data as unknown as PedidoConRelaciones[];
+}
+
+/** Detalle de un pedido por id, con renglones y pagos. `null` si no existe. */
+export async function obtenerPedido(
+  id: string,
+): Promise<PedidoConRelaciones | null> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("pedidos")
+    .select(SELECT_PEDIDO)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error || !data) return null;
+
+  return data as unknown as PedidoConRelaciones;
+}
+
+// ---------------------------------------------------------------------------
+// Validación de pagos
+// ---------------------------------------------------------------------------
+
+/** Pago pendiente de validar, con datos del pedido al que pertenece. */
+export interface PagoPorValidar {
+  id: string;
+  monto: number;
+  tipo: MetodoPago;
+  creado_en: string;
+  pedido: {
+    id: string;
+    numero: string;
+    email: string;
+    es_invitado: boolean;
+    total: number;
+    estado: EstadoPedido;
+  } | null;
+}
+
+interface PagoPorValidarRow {
+  id: string;
+  monto: number;
+  tipo: MetodoPago;
+  estado: EstadoPago;
+  creado_en: string;
+  pedidos: {
+    id: string;
+    numero: string;
+    email: string;
+    es_invitado: boolean;
+    total: number;
+    estado: EstadoPedido;
+  } | null;
+}
+
+/**
+ * Bandeja de pagos por validar: pagos con `estado='pendiente'`, ordenados del
+ * más reciente al más antiguo, con un resumen de su pedido.
+ */
+export async function listarPagosPorValidar(): Promise<PagoPorValidar[]> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("pagos")
+    .select(
+      "id, monto, tipo, estado, creado_en, pedidos(id, numero, email, es_invitado, total, estado)",
+    )
+    .eq("estado", "pendiente")
+    .order("creado_en", { ascending: false });
+
+  if (error || !data) return [];
+
+  return (data as unknown as PagoPorValidarRow[]).map((p) => ({
+    id: p.id,
+    monto: p.monto,
+    tipo: p.tipo,
+    creado_en: p.creado_en,
+    pedido: p.pedidos,
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Inventario
+// ---------------------------------------------------------------------------
+
+/** Fila de inventario: una variante con su producto y stock actual. */
+export interface FilaInventario {
+  varianteId: string;
+  talla: string | null;
+  color: string | null;
+  sku: string | null;
+  activo: boolean;
+  productoNombre: string;
+  precio: number;
+  esPreventa: boolean;
+  stockActual: number;
+}
+
+interface VarianteInventarioRow {
+  id: string;
+  talla: string | null;
+  color: string | null;
+  sku: string | null;
+  precio_override: number | null;
+  activo: boolean;
+  productos: {
+    nombre: string;
+    precio_base: number;
+    estado: EstadoProducto;
+    es_preventa: boolean;
+  } | null;
+  inventario: { stock_actual: number } | null;
+}
+
+/** Lista de variantes con su stock para el ajuste rápido del inventario. */
+export async function listarInventario(): Promise<FilaInventario[]> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("variantes")
+    .select(
+      "id, talla, color, sku, precio_override, activo, productos(nombre, precio_base, estado, es_preventa), inventario(stock_actual)",
+    )
+    .order("creado_en", { ascending: true });
+
+  if (error || !data) return [];
+
+  return (data as unknown as VarianteInventarioRow[]).map((v) => ({
+    varianteId: v.id,
+    talla: v.talla,
+    color: v.color,
+    sku: v.sku,
+    activo: v.activo,
+    productoNombre: v.productos?.nombre ?? "Producto",
+    precio: v.precio_override ?? v.productos?.precio_base ?? 0,
+    esPreventa: v.productos?.es_preventa ?? false,
+    stockActual: v.inventario?.stock_actual ?? 0,
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Productos (catálogo)
+// ---------------------------------------------------------------------------
+
+/** Fila del catálogo para el listado de productos del panel. */
+export interface FilaProducto {
+  id: string;
+  nombre: string;
+  categoria: string | null;
+  precio: number;
+  estado: EstadoProducto;
+  esPreventa: boolean;
+  numVariantes: number;
+}
+
+interface ProductoAdminRow {
+  id: string;
+  nombre: string;
+  precio_base: number;
+  estado: EstadoProducto;
+  es_preventa: boolean;
+  categorias: { nombre: string } | null;
+  variantes: { id: string }[] | null;
+}
+
+/** Lista del catálogo (más recientes primero) con categoría y nº de variantes. */
+export async function listarProductosAdmin(): Promise<FilaProducto[]> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("productos")
+    .select("*, categorias(nombre), variantes(id)")
+    .order("creado_en", { ascending: false });
+
+  if (error || !data) return [];
+
+  return (data as unknown as ProductoAdminRow[]).map((p) => ({
+    id: p.id,
+    nombre: p.nombre,
+    categoria: p.categorias?.nombre ?? null,
+    precio: p.precio_base,
+    estado: p.estado,
+    esPreventa: p.es_preventa,
+    numVariantes: p.variantes?.length ?? 0,
+  }));
+}

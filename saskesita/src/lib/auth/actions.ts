@@ -36,8 +36,7 @@ export async function iniciarSesion(
 ): Promise<ResultadoAuth> {
   const correo = String(formData.get("correo") ?? "").trim();
   const contrasena = String(formData.get("contrasena") ?? "");
-  // Validar el destino para evitar Open Redirect (solo rutas internas).
-  const destino = rutaInternaSegura(formData.get("redirect") as string | null);
+  const redirectCrudo = formData.get("redirect") as string | null;
 
   if (!correo || !contrasena) {
     return { error: "Escribe tu correo y tu contraseña." };
@@ -51,6 +50,26 @@ export async function iniciarSesion(
 
   if (error) {
     return { error: "Correo o contraseña incorrectos." };
+  }
+
+  // Si vino un destino explícito (y seguro), respétalo. Si no, decide por rol:
+  // el personal administrativo va al panel; los clientes, a su cuenta.
+  if (redirectCrudo) {
+    redirect(rutaInternaSegura(redirectCrudo));
+  }
+
+  let destino = "/cuenta";
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (user) {
+    const { data: admin } = await supabase
+      .from("usuarios_admin")
+      .select("id")
+      .eq("auth_user_id", user.id)
+      .eq("activo", true)
+      .maybeSingle();
+    if (admin) destino = "/panel";
   }
 
   redirect(destino);
