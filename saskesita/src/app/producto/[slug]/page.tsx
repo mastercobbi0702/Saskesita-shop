@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import { notFound } from "next/navigation";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
@@ -57,12 +58,45 @@ export default async function ProductoPage({
 
           {/* Producto */}
           <div className="grid grid-cols-1 gap-[54px] pb-[70px] md:grid-cols-[1.05fr_0.95fr]">
-            {/* Galería */}
+            {/* Galería: fotos reales si existen, si no el emoji en marco */}
             <div>
-              <div className="relative flex aspect-square items-center justify-center rounded-[12px] border border-linea bg-gradient-to-b from-crema to-beige text-[170px]">
-                <span className="absolute inset-[18px] rounded-[8px] border border-[rgba(201,168,106,0.5)]" />
-                {producto.emoji}
-              </div>
+              {producto.imagenes.length > 0 ? (
+                <>
+                  <div className="relative aspect-square overflow-hidden rounded-[12px] border border-linea">
+                    <Image
+                      src={producto.imagenes[0]}
+                      alt={producto.nombre}
+                      fill
+                      sizes="(max-width:768px) 100vw, 50vw"
+                      priority
+                      className="object-cover"
+                    />
+                  </div>
+                  {producto.imagenes.length > 1 && (
+                    <div className="mt-3 flex flex-wrap gap-3">
+                      {producto.imagenes.slice(1).map((url, i) => (
+                        <div
+                          key={url}
+                          className="relative h-[72px] w-[72px] overflow-hidden rounded-[8px] border border-linea"
+                        >
+                          <Image
+                            src={url}
+                            alt={`${producto.nombre} · imagen ${i + 2}`}
+                            fill
+                            sizes="72px"
+                            className="object-cover"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="relative flex aspect-square items-center justify-center rounded-[12px] border border-linea bg-gradient-to-b from-crema to-beige text-[170px]">
+                  <span className="absolute inset-[18px] rounded-[8px] border border-[rgba(201,168,106,0.5)]" />
+                  {producto.emoji}
+                </div>
+              )}
             </div>
 
             {/* Información */}

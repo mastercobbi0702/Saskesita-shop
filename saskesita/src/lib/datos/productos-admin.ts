@@ -67,6 +67,8 @@ export interface ProductoParaEditar {
   esPreventa: boolean;
   anticipoPct: AnticipoPct | null;
   fechaEstimadaLlegada: string | null;
+  /** URLs públicas de las imágenes del producto (bucket `productos`). */
+  imagenes: string[];
   variantes: VarianteParaEditar[];
 }
 
@@ -81,6 +83,7 @@ interface ProductoEdicionRow {
   es_preventa: boolean;
   anticipo_pct: AnticipoPct | null;
   fecha_estimada_llegada: string | null;
+  imagenes: string[] | null;
   variantes:
     | {
         id: string;
@@ -106,7 +109,7 @@ export async function obtenerProductoParaEditar(
   const { data, error } = await supabase
     .from("productos")
     .select(
-      "id, nombre, slug, descripcion, categoria_id, precio_base, estado, es_preventa, anticipo_pct, fecha_estimada_llegada, " +
+      "id, nombre, slug, descripcion, categoria_id, precio_base, estado, es_preventa, anticipo_pct, fecha_estimada_llegada, imagenes, " +
         "variantes(id, talla, color, sku, precio_override, creado_en, inventario(stock_actual))",
     )
     .eq("id", id)
@@ -139,6 +142,7 @@ export async function obtenerProductoParaEditar(
     esPreventa: fila.es_preventa,
     anticipoPct: fila.anticipo_pct,
     fechaEstimadaLlegada: fila.fecha_estimada_llegada,
+    imagenes: fila.imagenes ?? [],
     variantes,
   };
 }

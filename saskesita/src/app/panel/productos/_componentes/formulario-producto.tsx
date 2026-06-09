@@ -10,6 +10,7 @@ import {
 } from "@/lib/datos/acciones-productos";
 import type { AnticipoPct, EstadoProducto } from "@/types/database";
 import type { CategoriaOpcion } from "@/lib/datos/productos-admin";
+import { SubirImagenes } from "./subir-imagenes";
 
 /**
  * Formulario de alta y edición de productos (Client Component).
@@ -52,6 +53,7 @@ export interface ProductoInicial {
   esPreventa: boolean;
   anticipoPct: AnticipoPct | null;
   fechaEstimadaLlegada: string | null;
+  imagenes: string[];
   variantes: {
     id: string;
     talla: string | null;
@@ -115,6 +117,9 @@ export function FormularioProducto({
   const [fechaLlegada, setFechaLlegada] = useState(
     producto?.fechaEstimadaLlegada ?? "",
   );
+  const [imagenes, setImagenes] = useState<string[]>(
+    producto?.imagenes ?? [],
+  );
 
   const [variantes, setVariantes] = useState<FilaVariante[]>(() => {
     if (producto && producto.variantes.length > 0) {
@@ -173,6 +178,7 @@ export function FormularioProducto({
       anticipoPct: esPreventa ? anticipoPct : null,
       fechaEstimadaLlegada:
         esPreventa && fechaLlegada.trim() !== "" ? fechaLlegada : null,
+      imagenes,
       variantes: variantesInput,
     };
   }
@@ -339,6 +345,14 @@ export function FormularioProducto({
             rows={4}
             className={`${CLASE_INPUT} resize-y`}
             placeholder="Detalles del producto…"
+          />
+        </div>
+
+        <div className="mt-4">
+          <SubirImagenes
+            imagenes={imagenes}
+            onChange={setImagenes}
+            deshabilitado={pendiente}
           />
         </div>
       </section>

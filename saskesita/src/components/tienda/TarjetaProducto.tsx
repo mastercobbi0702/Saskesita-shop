@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import Etiqueta from "@/components/ui/Etiqueta";
 
 /**
@@ -22,6 +23,8 @@ export interface Producto {
   anticipo?: string;
   /** Destino del enlace de la tarjeta. Por defecto la ficha de producto. */
   href?: string;
+  /** URL de la imagen principal del producto (si tiene); si no, se usa el emoji. */
+  imagen?: string | null;
 }
 
 interface PropsTarjetaProducto {
@@ -42,6 +45,7 @@ export default function TarjetaProducto({ producto }: PropsTarjetaProducto) {
     preventa = false,
     anticipo,
     href = "#",
+    imagen,
   } = producto;
 
   return (
@@ -56,10 +60,22 @@ export default function TarjetaProducto({ producto }: PropsTarjetaProducto) {
         ♡
       </span>
 
-      {/* Imagen (emoji en marco) */}
-      <div className="flex aspect-square items-center justify-center rounded-t-[12px] border-b border-linea bg-gradient-to-b from-crema to-beige text-[74px]">
-        {emoji}
-      </div>
+      {/* Imagen: foto real si existe, si no el emoji en marco */}
+      {imagen ? (
+        <div className="relative aspect-square overflow-hidden rounded-t-[12px] border-b border-linea">
+          <Image
+            src={imagen}
+            alt={nombre}
+            fill
+            sizes="(max-width:768px) 50vw, 25vw"
+            className="object-cover"
+          />
+        </div>
+      ) : (
+        <div className="flex aspect-square items-center justify-center rounded-t-[12px] border-b border-linea bg-gradient-to-b from-crema to-beige text-[74px]">
+          {emoji}
+        </div>
+      )}
 
       {/* Información */}
       <div className="px-5 pb-6 pt-5 text-center">

@@ -39,6 +39,8 @@ export interface ProductoInput {
   esPreventa: boolean;
   anticipoPct: AnticipoPct | null;
   fechaEstimadaLlegada: string | null;
+  /** URLs públicas de las imágenes (bucket `productos`). Vacío si no hay. */
+  imagenes: string[];
   variantes: VarianteInput[];
 }
 
@@ -159,6 +161,7 @@ export async function crearProductoAction(
       es_preventa: datos.esPreventa,
       anticipo_pct: anticipoPct,
       fecha_estimada_llegada: fechaLlegada,
+      imagenes: datos.imagenes ?? [],
     })
     .select("id")
     .single<{ id: string }>();
@@ -265,6 +268,7 @@ export async function actualizarProductoAction(
       es_preventa: datos.esPreventa,
       anticipo_pct: anticipoPct,
       fecha_estimada_llegada: fechaLlegada,
+      imagenes: datos.imagenes ?? [],
     })
     .eq("id", id);
 

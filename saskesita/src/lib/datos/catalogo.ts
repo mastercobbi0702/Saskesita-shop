@@ -60,6 +60,7 @@ interface RowProducto {
   es_preventa: boolean;
   anticipo_pct: number | null;
   fecha_estimada_llegada?: string | null;
+  imagenes?: string[] | null;
   categorias: RowCategoria | RowCategoria[] | null;
   variantes: RowVariante[] | null;
 }
@@ -98,11 +99,12 @@ function aTarjeta(row: RowProducto): Producto {
     preventa: row.es_preventa,
     anticipo: row.es_preventa && row.anticipo_pct ? `anticipo ${row.anticipo_pct}%` : undefined,
     href: `/producto/${row.slug}`,
+    imagen: row.imagenes?.[0] ?? null,
   };
 }
 
 const SELECT_TARJETA =
-  "id,nombre,slug,precio_base,es_preventa,anticipo_pct,categorias(nombre,slug),variantes(precio_override,inventario(stock_actual))";
+  "id,nombre,slug,precio_base,es_preventa,anticipo_pct,imagenes,categorias(nombre,slug),variantes(precio_override,inventario(stock_actual))";
 
 export interface FiltrosCatalogo {
   categoria?: string; // slug
@@ -189,6 +191,7 @@ export interface ProductoDetalle {
   categoriaNombre: string;
   categoriaSlug: string | null;
   emoji: string;
+  imagenes: string[];
   variantes: VarianteDetalle[];
   stockTotal: number;
 }
@@ -201,7 +204,7 @@ export async function obtenerProductoPorSlug(
   const { data } = await supabase
     .from("productos")
     .select(
-      "id,nombre,slug,descripcion,precio_base,es_preventa,anticipo_pct,fecha_estimada_llegada,categorias(nombre,slug),variantes(id,talla,color,sku,precio_override,activo,inventario(stock_actual))",
+      "id,nombre,slug,descripcion,precio_base,es_preventa,anticipo_pct,fecha_estimada_llegada,imagenes,categorias(nombre,slug),variantes(id,talla,color,sku,precio_override,activo,inventario(stock_actual))",
     )
     .eq("slug", slug)
     .eq("estado", "activo")
@@ -234,6 +237,7 @@ export async function obtenerProductoPorSlug(
     categoriaNombre: cat?.nombre ?? "Producto",
     categoriaSlug: cat?.slug ?? null,
     emoji: emojiPorCategoria(cat?.slug),
+    imagenes: row.imagenes ?? [],
     variantes,
     stockTotal: variantes.reduce((s, v) => s + v.stock, 0),
   };

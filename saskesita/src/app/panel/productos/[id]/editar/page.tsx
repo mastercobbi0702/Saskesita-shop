@@ -44,6 +44,7 @@ export default async function PaginaEditarProducto({
     esPreventa: producto.esPreventa,
     anticipoPct: producto.anticipoPct,
     fechaEstimadaLlegada: producto.fechaEstimadaLlegada,
+    imagenes: producto.imagenes,
     variantes: producto.variantes,
   };
 
