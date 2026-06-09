@@ -1,0 +1,92 @@
+/**
+ * Integración con Mercado Pago (Checkout Pro) vía API REST.
+ * Todo está "apagado" si no hay `MERCADOPAGO_ACCESS_TOKEN`: en ese caso el
+ * checkout sigue funcionando como hoy (registra el pedido y muestra
+ * instrucciones). Cuando se configura el token (sandbox o producción), el
+ * checkout redirige al pago de Mercado Pago.
+ */
+
+const BASE = "https://api.mercadopago.com";
+
+/** ¿Está configurado Mercado Pago? */
+export function mercadoPagoActivo(): boolean {
+  return Boolean(process.env.MERCADOPAGO_ACCESS_TOKEN);
+}
+
+interface DatosPreferencia {
+  numero: string;
+  descripcion: string;
+  monto: number;
+  email: string;
+  /** URL base del sitio (origin) para construir los enlaces de retorno. */
+  baseUrl: string;
+}
+
+/**
+ * Crea una preferencia de Checkout Pro y devuelve el enlace al que redirigir
+ * al comprador. Usa `sandbox_init_point` cuando el token es de prueba.
+ */
+export async function crearPreferencia(
+  d: DatosPreferencia,
+): Promise<{ url: string } | { error: string }> {
+  const token = process.env.MERCADOPAGO_ACCESS_TOKEN;
+  if (!token) return { error: "Mercado Pago no está configurado." };
+
+  const destino = `${d.baseUrl}/confirmacion/${d.numero}`;
+
+  const res = await fetch(`${BASE}/checkout/preferences`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      items: [
+        {
+          id: d.numero,
+          title: d.descripcion,
+          quantity: 1,
+          unit_price: Number(d.monto.toFixed(2)),
+          currency_id: "MXN",
+        },
+      ],
+      payer: { email: d.email },
+      external_reference: d.numero,
+      back_urls: { success: destino, failure: destino, pending: destino },
+      auto_return: "approved",
+      notification_url: `${d.baseUrl}/api/mercadopago/webhook`,
+    }),
+  });
+
+  if (!res.ok) return { error: "No se pudo iniciar el pago con Mercado Pago." };
+
+  const data = (await res.json()) as {
+    init_point?: string;
+    sandbox_init_point?: string;
+  };
+  const url = data.sandbox_init_point ?? data.init_point;
+  if (!url) return { error: "Mercado Pago no devolvió el enlace de pago." };
+  return { url };
+}
+
+/**
+ * Verifica un pago contra la API de Mercado Pago (server-side, autoritativo).
+ * Devuelve si está aprobado y la referencia externa (número de pedido).
+ */
+export async function verificarPago(
+  paymentId: string,
+): Promise<{ aprobado: boolean; referencia: string | null } | null> {
+  const token = process.env.MERCADOPAGO_ACCESS_TOKEN;
+  if (!token) return null;
+
+  const res = await fetch(`${BASE}/v1/payments/${paymentId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return null;
+
+  const p = (await res.json()) as {
+    status?: string;
+    external_reference?: string | null;
+  };
+  return { aprobado: p.status === "approved", referencia: p.external_reference ?? null };
+}

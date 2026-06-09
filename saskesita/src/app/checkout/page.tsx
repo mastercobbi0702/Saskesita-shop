@@ -5,6 +5,7 @@ import {
   obtenerConfigCheckout,
   obtenerMiSaldoDisponible,
 } from "@/lib/datos/pedidos";
+import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import FormularioCheckout from "./_componentes/formulario-checkout";
 
 export const metadata: Metadata = {
@@ -40,7 +41,11 @@ export default async function CheckoutPage() {
 
       <main className="flex-1">
         <div className="mx-auto max-w-[1100px] px-7">
-          <FormularioCheckout config={config} saldoDisponible={saldoDisponible} />
+          <FormularioCheckout
+            config={config}
+            saldoDisponible={saldoDisponible}
+            mercadoPagoActivo={mercadoPagoActivo()}
+          />
         </div>
       </main>
     </>

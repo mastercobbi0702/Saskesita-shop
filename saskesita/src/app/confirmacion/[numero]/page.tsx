@@ -32,7 +32,7 @@ export default async function ConfirmacionPage({
   searchParams,
 }: {
   params: Promise<{ numero: string }>;
-  searchParams: Promise<{ email?: string }>;
+  searchParams: Promise<{ email?: string; status?: string; collection_status?: string }>;
 }) {
   const { numero } = await params;
   const sp = await searchParams;
@@ -118,6 +118,13 @@ export default async function ConfirmacionPage({
                 })}
               </p>
             </div>
+
+            {(sp.status === "approved" || sp.collection_status === "approved") && (
+              <div className="mt-6 rounded-[12px] border border-[#BFE3C6] bg-[#EAF6EC] p-[14px_18px] text-center text-[14px] text-verde">
+                ✅ Mercado Pago aprobó tu pago. En cuanto lo confirmemos verás tu
+                pedido como pagado.
+              </div>
+            )}
 
             {/* Resumen del pedido */}
             <div className="mt-9 rounded-[16px] border border-linea bg-white p-7">

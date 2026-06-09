@@ -5,7 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
-import { crearPedidoAction } from "@/lib/datos/acciones-pedido";
+import {
+  crearPedidoAction,
+  iniciarPagoMercadoPagoAction,
+} from "@/lib/datos/acciones-pedido";
 import type { ConfigCheckout } from "@/lib/datos/pedidos";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 
@@ -55,9 +58,11 @@ function esCpAcapulco(cp: string): boolean {
 export default function FormularioCheckout({
   config,
   saldoDisponible,
+  mercadoPagoActivo,
 }: {
   config: ConfigCheckout;
   saldoDisponible: number;
+  mercadoPagoActivo: boolean;
 }) {
   const router = useRouter();
   const { articulos, cargado, subtotal, anticipoHoy, saldoPosterior, vaciar } =
@@ -141,6 +146,17 @@ export default function FormularioCheckout({
 
       if (resultado.ok) {
         vaciar();
+        // Si es Mercado Pago y está configurado, redirige a su checkout.
+        if (metodoPago === "mercadopago" && mercadoPagoActivo) {
+          const pago = await iniciarPagoMercadoPagoAction(
+            resultado.numero,
+            email.trim(),
+          );
+          if (pago.estado === "ok") {
+            window.location.href = pago.url;
+            return;
+          }
+        }
         router.push(`/confirmacion/${resultado.numero}`);
       } else {
         setError(resultado.error);

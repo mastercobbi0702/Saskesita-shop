@@ -1,7 +1,9 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
+import { obtenerPedidoPublico } from "@/lib/datos/pedidos";
+import { mercadoPagoActivo, crearPreferencia } from "@/lib/pagos/mercadopago";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 
 /**
@@ -110,4 +112,42 @@ export async function crearPedidoAction(
   );
 
   return { ok: true, numero };
+}
+
+export type ResultadoPagoMP =
+  | { estado: "ok"; url: string }
+  | { estado: "no_configurado" }
+  | { estado: "error"; error: string };
+
+/**
+ * Crea la preferencia de Mercado Pago para un pedido ya creado y devuelve el
+ * enlace de pago. El importe se relee del servidor (no del cliente). Si Mercado
+ * Pago no está configurado, devuelve `no_configurado` y el checkout sigue su
+ * flujo normal (instrucciones de pago).
+ */
+export async function iniciarPagoMercadoPagoAction(
+  numero: string,
+  email: string,
+): Promise<ResultadoPagoMP> {
+  if (!mercadoPagoActivo()) return { estado: "no_configurado" };
+
+  const pedido = await obtenerPedidoPublico(numero, email);
+  if (!pedido) return { estado: "error", error: "No se encontró el pedido." };
+
+  const headerList = await headers();
+  const origin =
+    headerList.get("origin") ??
+    process.env.NEXT_PUBLIC_SITE_URL ??
+    "http://localhost:3000";
+
+  const pref = await crearPreferencia({
+    numero,
+    descripcion: `Pedido ${numero} · Saskesita`,
+    monto: pedido.a_pagar_hoy,
+    email,
+    baseUrl: origin,
+  });
+
+  if ("error" in pref) return { estado: "error", error: pref.error };
+  return { estado: "ok", url: pref.url };
 }

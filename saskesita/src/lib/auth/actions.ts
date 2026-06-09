@@ -109,7 +109,17 @@ export async function registrarse(
     return { error: "No se pudo crear la cuenta. Intenta de nuevo." };
   }
 
-  redirect("/login?registro=ok");
+  // El correo se autoconfirma en el MVP, así que iniciamos sesión de una vez
+  // y llevamos al cliente a su cuenta. Si por algo no se pudiera, caemos al
+  // login con el aviso de registro correcto.
+  const { error: errorLogin } = await supabase.auth.signInWithPassword({
+    email: correo,
+    password: contrasena,
+  });
+  if (errorLogin) {
+    redirect("/login?registro=ok");
+  }
+  redirect("/cuenta");
 }
 
 /**
