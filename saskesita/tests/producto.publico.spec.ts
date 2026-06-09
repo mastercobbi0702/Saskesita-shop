@@ -1,0 +1,152 @@
+import { test, expect } from "@playwright/test";
+
+/**
+ * Ficha de producto (`/producto/[slug]`): nombre, precio, migas de pan,
+ * disponibilidad, CTA, galería, y comportamiento de selección de variante
+ * (talla/color) que habilita el botón de "Agregar al carrito".
+ *
+ * No agrega productos al carrito ni completa compras: sólo navegación,
+ * presencia de elementos y cambios de estado de la UI.
+ *
+ * Slugs reales sembrados en la base de QA:
+ *  - figura-nendoroid-sakura          → simple, disponible (CTA "Agregar al carrito")
+ *  - peluche-totoro-mediano           → con variantes talla + color
+ *  - figura-premium-edicion-limitada  → en preventa (CTA "Reservar con anticipo")
+ */
+const SLUG_SIMPLE = "figura-nendoroid-sakura";
+const SLUG_VARIANTES = "peluche-totoro-mediano";
+const SLUG_PREVENTA = "figura-premium-edicion-limitada";
+
+test.describe("Ficha de producto (/producto/[slug])", () => {
+  test("se llega a una ficha real tomando la primera tarjeta del catálogo", async ({
+    page,
+  }) => {
+    await page.goto("/catalogo");
+    const primera = page.locator('main a[href^="/producto/"]').first();
+    const href = await primera.getAttribute("href");
+    await primera.click();
+
+    await page.waitForURL(new RegExp(`${href}$`));
+    // Encabezado (nombre del producto) y migas de pan visibles.
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Inicio", exact: true }),
+    ).toHaveAttribute("href", "/");
+  });
+
+  test("producto simple: nombre, precio, disponibilidad y CTA habilitado", async ({
+    page,
+  }) => {
+    await page.goto(`/producto/${SLUG_SIMPLE}`);
+
+    // Nombre.
+    await expect(
+      page.getByRole("heading", { name: "Figura Nendoroid Sakura" }),
+    ).toBeVisible();
+
+    // Migas de pan: Inicio + categoría enlazada.
+    await expect(
+      page.getByRole("link", { name: "Inicio", exact: true }),
+    ).toHaveAttribute("href", "/");
+    await expect(
+      page.locator('main a[href^="/catalogo?categoria="]').first(),
+    ).toBeVisible();
+
+    // Precio formateado (con símbolo $).
+    await expect(page.getByText(/\$[\d,]+\.\d{2}/).first()).toBeVisible();
+
+    // Disponibilidad.
+    await expect(page.getByText("Disponibilidad:")).toBeVisible();
+
+    // CTA presente y habilitado.
+    const cta = page.getByRole("button", { name: "Agregar al carrito" });
+    await expect(cta).toBeVisible();
+    await expect(cta).toBeEnabled();
+
+    // Enlace de WhatsApp con su href.
+    await expect(
+      page.getByRole("link", { name: /Preguntar por WhatsApp/ }),
+    ).toHaveAttribute("href", /wa\.me/);
+  });
+
+  test("la miga de categoría navega al catálogo filtrado", async ({ page }) => {
+    await page.goto(`/producto/${SLUG_SIMPLE}`);
+    const migaCategoria = page
+      .locator('main a[href^="/catalogo?categoria="]')
+      .first();
+    const href = await migaCategoria.getAttribute("href");
+    await migaCategoria.click();
+    await expect(page).toHaveURL(new RegExp(href!.replace("?", "\\?")));
+  });
+
+  test("producto con variantes: elegir color habilita el CTA y quita 'Elige una opción'", async ({
+    page,
+  }) => {
+    await page.goto(`/producto/${SLUG_VARIANTES}`);
+
+    // Antes de elegir todas las opciones, el CTA muestra "Elige una opción"
+    // y está deshabilitado.
+    const ctaInicial = page.getByRole("button", { name: "Elige una opción" });
+    await expect(ctaInicial).toBeVisible();
+    await expect(ctaInicial).toBeDisabled();
+    await expect(page.getByText("Disponibilidad:")).toBeVisible();
+
+    // Elegimos un color (la talla M ya viene preseleccionada por ser única).
+    await page.getByRole("button", { name: "gris", exact: true }).click();
+
+    // Ahora el CTA pasa a "Agregar al carrito", habilitado, y aparece el stock.
+    const cta = page.getByRole("button", { name: "Agregar al carrito" });
+    await expect(cta).toBeVisible();
+    await expect(cta).toBeEnabled();
+    await expect(page.getByText(/\d+\s+piezas/)).toBeVisible();
+  });
+
+  test("producto en preventa: CTA 'Reservar con anticipo' y términos de preventa", async ({
+    page,
+  }) => {
+    await page.goto(`/producto/${SLUG_PREVENTA}`);
+
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    // Distintivo de preventa junto al precio.
+    await expect(page.getByText("Preventa").first()).toBeVisible();
+    // CTA de reserva con anticipo, habilitado.
+    const cta = page.getByRole("button", { name: "Reservar con anticipo" });
+    await expect(cta).toBeVisible();
+    await expect(cta).toBeEnabled();
+    // Bloque informativo de anticipo.
+    await expect(page.getByText(/anticipo/i).first()).toBeVisible();
+  });
+
+  test("la galería muestra una imagen/emoji de producto visible", async ({
+    page,
+  }) => {
+    await page.goto(`/producto/${SLUG_SIMPLE}`);
+    const img = page.locator("main img").first();
+    if (await img.count()) {
+      await expect(img).toBeVisible();
+      const ok = await img.evaluate(
+        (e) =>
+          (e as HTMLImageElement).complete &&
+          (e as HTMLImageElement).naturalWidth > 0,
+      );
+      expect(ok).toBeTruthy();
+    } else {
+      // Galería por emoji: el contenedor de imagen sigue siendo visible.
+      await expect(page.locator("main").first()).toBeVisible();
+    }
+  });
+
+  test("el control de cantidad arranca en 1 y se puede incrementar", async ({
+    page,
+  }) => {
+    await page.goto(`/producto/${SLUG_SIMPLE}`);
+    const menos = page.getByRole("button", { name: "Quitar una unidad" });
+    const mas = page.getByRole("button", { name: "Agregar una unidad" });
+
+    // En 1, el botón "−" está deshabilitado.
+    await expect(menos).toBeDisabled();
+    await mas.click();
+    // Tras subir, "−" se habilita (la cantidad subió a 2).
+    await expect(menos).toBeEnabled();
+  });
+});

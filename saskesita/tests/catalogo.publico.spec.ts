@@ -1,0 +1,143 @@
+import { test, expect } from "@playwright/test";
+
+/**
+ * Catálogo (`/catalogo`): carga, grilla de tarjetas, imágenes/emoji reales,
+ * filtros por URL (categoría, preventa, orden) y estado vacío.
+ *
+ * Las aserciones de conteo son relativas (filtrar nunca da más que el total)
+ * para no romperse si cambian los datos sembrados.
+ */
+test.describe("Catálogo público (/catalogo)", () => {
+  test("carga y muestra el encabezado y la grilla de productos", async ({
+    page,
+  }) => {
+    await page.goto("/catalogo");
+    await expect(page.getByRole("heading", { name: "Catálogo" })).toBeVisible();
+
+    const tarjetas = page.locator('main a[href^="/producto/"]');
+    await expect(tarjetas.first()).toBeVisible();
+    expect(await tarjetas.count()).toBeGreaterThan(0);
+  });
+
+  test("las migas de pan llevan de vuelta al inicio", async ({ page }) => {
+    await page.goto("/catalogo");
+    const inicio = page.getByRole("link", { name: "Inicio", exact: true });
+    await expect(inicio).toHaveAttribute("href", "/");
+    await inicio.click();
+    await expect(page).toHaveURL(/\/$/);
+  });
+
+  test("cada tarjeta tiene href válido a /producto/… y CTA visible", async ({
+    page,
+  }) => {
+    await page.goto("/catalogo");
+    const tarjetas = page.locator('main a[href^="/producto/"]');
+    const total = await tarjetas.count();
+    expect(total).toBeGreaterThan(0);
+
+    for (let i = 0; i < total; i++) {
+      const href = await tarjetas.nth(i).getAttribute("href");
+      expect(href).toMatch(/^\/producto\/[a-z0-9-]+$/);
+      // Cada tarjeta muestra el CTA "Agregar al carrito" o "Reservar".
+      await expect(tarjetas.nth(i)).toContainText(
+        /Agregar al carrito|Reservar/,
+      );
+    }
+  });
+
+  test("una tarjeta muestra imagen/emoji visible y navega a su ficha", async ({
+    page,
+  }) => {
+    await page.goto("/catalogo");
+    const primera = page.locator('main a[href^="/producto/"]').first();
+    const href = await primera.getAttribute("href");
+
+    // Si la tarjeta usa foto real, debe estar cargada; si usa emoji, basta verlo.
+    const img = primera.locator("img");
+    if (await img.count()) {
+      const ok = await img
+        .first()
+        .evaluate(
+          (e) =>
+            (e as HTMLImageElement).complete &&
+            (e as HTMLImageElement).naturalWidth > 0,
+        );
+      expect(ok).toBeTruthy();
+    } else {
+      await expect(primera).toBeVisible();
+    }
+
+    await primera.click();
+    await expect(page).toHaveURL(new RegExp(`${href}$`));
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  });
+
+  test("filtrar por categoría (figuras) actualiza título y reduce la grilla", async ({
+    page,
+  }) => {
+    await page.goto("/catalogo");
+    const total = await page.locator('main a[href^="/producto/"]').count();
+
+    await page.goto("/catalogo?categoria=figuras");
+    await expect(page.getByRole("heading", { name: "Figuras" })).toBeVisible();
+
+    const conFiltro = await page.locator('main a[href^="/producto/"]').count();
+    expect(conFiltro).toBeGreaterThan(0);
+    expect(conFiltro).toBeLessThanOrEqual(total);
+  });
+
+  test("clic en el filtro lateral de categoría cambia la URL", async ({
+    page,
+  }) => {
+    await page.goto("/catalogo");
+    const filtro = page
+      .locator('aside a[href^="/catalogo?categoria="]')
+      .first();
+    const href = await filtro.getAttribute("href");
+    await filtro.click();
+    await expect(page).toHaveURL(new RegExp("categoria="));
+    expect(href).toMatch(/categoria=[a-z0-9-]+/);
+  });
+
+  test("filtrar por preventa (?preventa=1) sólo muestra preventas", async ({
+    page,
+  }) => {
+    await page.goto("/catalogo");
+    const total = await page.locator('main a[href^="/producto/"]').count();
+
+    await page.goto("/catalogo?preventa=1");
+    const tarjetas = page.locator('main a[href^="/producto/"]');
+    const conFiltro = await tarjetas.count();
+    expect(conFiltro).toBeGreaterThan(0);
+    expect(conFiltro).toBeLessThanOrEqual(total);
+
+    // Toda tarjeta visible bajo este filtro debe estar etiquetada como preventa.
+    for (let i = 0; i < conFiltro; i++) {
+      await expect(tarjetas.nth(i)).toContainText(/Preventa/i);
+    }
+  });
+
+  test("ordenar por precio (?orden=precio_asc) mantiene la grilla", async ({
+    page,
+  }) => {
+    await page.goto("/catalogo?orden=precio_asc");
+    await expect(page.getByRole("heading", { name: "Catálogo" })).toBeVisible();
+    expect(
+      await page.locator('main a[href^="/producto/"]').count(),
+    ).toBeGreaterThan(0);
+    // El orden seleccionado queda marcado como activo en el panel lateral.
+    await expect(
+      page.getByRole("link", { name: "Precio: menor a mayor" }),
+    ).toBeVisible();
+  });
+
+  test("una categoría inexistente muestra el estado vacío", async ({
+    page,
+  }) => {
+    await page.goto("/catalogo?categoria=no-existe-xyz");
+    await expect(
+      page.getByText("No hay productos que coincidan con estos filtros."),
+    ).toBeVisible();
+    expect(await page.locator('main a[href^="/producto/"]').count()).toBe(0);
+  });
+});

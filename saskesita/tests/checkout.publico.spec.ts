@@ -1,0 +1,164 @@
+import { test, expect, type Page } from "@playwright/test";
+
+/**
+ * Pruebas E2E del checkout (`/checkout`), sin sesión y SIN crear pedidos.
+ *
+ * El carrito vive en localStorage (clave `saskesita_carrito_v1`). Para que cada
+ * prueba sea determinista y aislada, sembramos el carrito directamente en
+ * localStorage con un init script antes de cargar la página, en vez de pasar
+ * por la ficha de producto. El estado vacío se prueba limpiando el storage.
+ *
+ * IMPORTANTE: no se confirma ningún pedido válido. Las pruebas se detienen en
+ * la validación del formulario; nunca se llega a crear registros en la BD.
+ */
+
+const CLAVE = "saskesita_carrito_v1";
+
+/** Un renglón de contado (figura Sakura, $850) sembrado en el carrito. */
+const ARTICULO_CONTADO = {
+  varianteId: "c1000000-0000-0000-0000-000000000001",
+  slug: "figura-nendoroid-sakura",
+  nombre: "Figura Nendoroid Sakura",
+  categoria: "Figura",
+  emoji: "🎎",
+  varianteDesc: null,
+  precio: 850,
+  esPreventa: false,
+  anticipoPct: null,
+  cantidad: 1,
+  stockMax: 12,
+};
+
+/**
+ * Siembra el carrito en localStorage antes de cargar la página y navega a
+ * `/checkout`. Si `articulos` es vacío, deja el carrito limpio (estado vacío).
+ */
+async function irAlCheckout(
+  page: Page,
+  articulos: Array<Record<string, unknown>> = [ARTICULO_CONTADO],
+): Promise<void> {
+  await page.addInitScript(
+    ([clave, datos]) => {
+      try {
+        if ((datos as unknown[]).length === 0) {
+          window.localStorage.removeItem(clave as string);
+        } else {
+          window.localStorage.setItem(clave as string, JSON.stringify(datos));
+        }
+      } catch {
+        /* storage no disponible */
+      }
+    },
+    [CLAVE, articulos] as const,
+  );
+  await page.goto("/checkout");
+}
+
+test.describe("Checkout", () => {
+  test("con el carrito vacío muestra el estado vacío", async ({ page }) => {
+    await irAlCheckout(page, []);
+
+    await expect(page.getByRole("heading", { name: "Tu carrito está vacío" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Ver catálogo" })).toHaveAttribute(
+      "href",
+      "/catalogo",
+    );
+  });
+
+  test("muestra los 3 bloques: Datos, Envío y Pago", async ({ page }) => {
+    await irAlCheckout(page);
+
+    await expect(page.getByRole("heading", { name: "Tus datos" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Envío" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Método de pago" })).toBeVisible();
+  });
+
+  test("selector de paquetería con sus tarifas (subtotal < $5,000)", async ({ page }) => {
+    await irAlCheckout(page);
+
+    // Estafeta / FedEx / Correos, cada uno con su tarifa del seed dentro de su
+    // propio botón (la tarifa de Estafeta también aparece en el resumen, así que
+    // verificamos dentro del botón para evitar ambigüedad).
+    const estafeta = page.getByRole("button", { name: /Estafeta/ });
+    const fedex = page.getByRole("button", { name: /FedEx/ });
+    const correos = page.getByRole("button", { name: /Correos de México/ });
+
+    await expect(estafeta).toBeVisible();
+    await expect(fedex).toBeVisible();
+    await expect(correos).toBeVisible();
+
+    await expect(estafeta.getByText("$250.00")).toBeVisible();
+    await expect(fedex.getByText("$300.00")).toBeVisible();
+    await expect(correos.getByText("$100.00")).toBeVisible();
+  });
+
+  test("muestra los 4 métodos de pago", async ({ page }) => {
+    await irAlCheckout(page);
+
+    await expect(page.getByText("Tarjeta / Meses sin intereses / OXXO")).toBeVisible();
+    await expect(page.getByText("Transferencia SPEI (automática)")).toBeVisible();
+    await expect(page.getByText("Transferencia manual", { exact: true })).toBeVisible();
+    await expect(page.getByText("Pago contra entrega")).toBeVisible();
+  });
+
+  test("el resumen muestra subtotal, envío y 'A pagar hoy'", async ({ page }) => {
+    await irAlCheckout(page);
+
+    await expect(page.getByText("Subtotal", { exact: true })).toBeVisible();
+    // "Envío" aparece como encabezado y en el resumen; basta con que se vea.
+    await expect(page.getByText(/^Envío/).first()).toBeVisible();
+    await expect(page.getByText("A pagar hoy")).toBeVisible();
+  });
+
+  test("envío gratis cuando el subtotal alcanza $5,000", async ({ page }) => {
+    // 6 × $850 = $5,100 ≥ umbral $5,000 → envío gratis.
+    await irAlCheckout(page, [{ ...ARTICULO_CONTADO, cantidad: 6 }]);
+
+    // Las paqueterías muestran "Gratis" en lugar de su tarifa.
+    await expect(page.getByText("Gratis").first()).toBeVisible();
+    await expect(page.getByText(/envío gratis/i)).toBeVisible();
+  });
+
+  test("contra entrega: deshabilitado sin CP de Acapulco, se habilita con 39300", async ({ page }) => {
+    await irAlCheckout(page);
+
+    const contraEntrega = page.getByRole("button", { name: /Pago contra entrega/ });
+
+    // Sin CP, el método solo-Acapulco está deshabilitado.
+    await expect(contraEntrega).toBeDisabled();
+
+    // Al escribir un CP de Acapulco se habilita.
+    await page.getByPlaceholder("39300").fill("39300");
+    await expect(contraEntrega).toBeEnabled();
+  });
+
+  test("validación: nombre vacío muestra 'Escribe tu nombre.'", async ({ page }) => {
+    await irAlCheckout(page);
+
+    await page.getByRole("button", { name: /Confirmar pedido/ }).click();
+
+    await expect(page.getByText("Escribe tu nombre.")).toBeVisible();
+  });
+
+  test("validación: correo inválido muestra 'Escribe un correo válido.'", async ({ page }) => {
+    await irAlCheckout(page);
+
+    await page.getByPlaceholder("Tu nombre completo").fill("Ana López");
+    // Correo sin '@' → inválido.
+    await page.getByPlaceholder("correo@ejemplo.com").fill("ana-sin-arroba");
+    await page.getByRole("button", { name: /Confirmar pedido/ }).click();
+
+    await expect(page.getByText("Escribe un correo válido.")).toBeVisible();
+  });
+
+  test("validación: dirección incompleta muestra 'Completa tu dirección de envío.'", async ({ page }) => {
+    await irAlCheckout(page);
+
+    await page.getByPlaceholder("Tu nombre completo").fill("Ana López");
+    await page.getByPlaceholder("correo@ejemplo.com").fill("ana@example.com");
+    // Sin dirección (calle/ciudad/estado/cp vacíos).
+    await page.getByRole("button", { name: /Confirmar pedido/ }).click();
+
+    await expect(page.getByText("Completa tu dirección de envío.")).toBeVisible();
+  });
+});
