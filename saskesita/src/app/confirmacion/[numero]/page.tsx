@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import Image from "next/image";
 import { cookies } from "next/headers";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
@@ -8,6 +9,7 @@ import {
   obtenerConfigCheckout,
 } from "@/lib/datos/pedidos";
 import { pesos } from "@/lib/formato";
+import { stickerPorClave } from "@/lib/stickers";
 
 export const metadata: Metadata = {
   title: "Pedido confirmado · Saskesita",
@@ -62,7 +64,15 @@ export default async function ConfirmacionPage({
         {!pedido || !config ? (
           <div className="mx-auto max-w-[820px] px-7 py-[50px]">
             <div className="mx-auto max-w-[480px] rounded-[16px] border border-linea bg-white p-9 text-center">
-              <div className="mb-5 text-[52px]">🎀</div>
+              <div className="mx-auto mb-5 h-[110px] w-[110px] overflow-hidden rounded-[22px] border border-linea bg-white">
+                <Image
+                  src={stickerPorClave(numero)}
+                  alt="Sticker de Saskesita"
+                  width={110}
+                  height={110}
+                  className="h-full w-full object-contain p-2"
+                />
+              </div>
               <h1 className="font-serif text-[26px] text-tinta">
                 Tu pedido {numero}
               </h1>
@@ -83,9 +93,15 @@ export default async function ConfirmacionPage({
           <div className="mx-auto max-w-[820px] px-7 py-[50px]">
             {/* Hero */}
             <div className="text-center">
-              <div className="mx-auto mb-6 flex h-[92px] w-[92px] items-center justify-center rounded-full border border-rosa-vivo bg-rosa-suave text-[44px] text-rosa-vivo">
-                {/* Placeholder: a futuro un sticker de la marca. */}
-                🎀
+              <div className="mx-auto mb-6 h-[132px] w-[132px] overflow-hidden rounded-[26px] border border-linea bg-white shadow-[0_12px_34px_rgba(228,132,168,0.20)]">
+                {/* Sticker rotativo de la mascota: cambia según el pedido. */}
+                <Image
+                  src={stickerPorClave(pedido.numero)}
+                  alt="Sticker de Saskesita"
+                  width={132}
+                  height={132}
+                  className="h-full w-full object-contain p-2"
+                />
               </div>
               <h1 className="font-serif text-[34px] text-tinta">
                 ¡Gracias por tu compra!

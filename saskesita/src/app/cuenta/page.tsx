@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import Image from "next/image";
 import { listarMisPedidos } from "@/lib/datos/cuenta";
 import { pesos } from "@/lib/formato";
+import { stickerPorClave } from "@/lib/stickers";
 import { presentacionEstado } from "./_componentes/estado-pedido";
 import { fechaCorta } from "./_componentes/fecha";
 
@@ -63,8 +65,19 @@ export default async function MisPedidosPage() {
             >
               {/* Cabecera del pedido */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-linea bg-crema px-6 py-5">
-                <span className="font-serif text-[19px] text-tinta">
-                  Pedido #{pedido.numero}
+                <span className="flex items-center gap-3">
+                  <span className="h-[46px] w-[46px] shrink-0 overflow-hidden rounded-[12px] border border-linea bg-white">
+                    <Image
+                      src={stickerPorClave(pedido.numero)}
+                      alt=""
+                      width={46}
+                      height={46}
+                      className="h-full w-full object-contain p-[3px]"
+                    />
+                  </span>
+                  <span className="font-serif text-[19px] text-tinta">
+                    Pedido #{pedido.numero}
+                  </span>
                 </span>
                 <div className="flex flex-wrap gap-[30px]">
                   <div>
