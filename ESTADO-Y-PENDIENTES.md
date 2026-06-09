@@ -1,6 +1,6 @@
 # Saskesita — Estado del proyecto y pendientes
 
-_Última actualización: 9 de junio de 2026 (Iteración 3: panel admin + cuenta + puntos)._
+_Última actualización: 9 de junio de 2026 (Iteración 4: stickers die-cut + puntos en checkout + panel completo)._
 _Este archivo es el punto de partida para retomar. Ábrelo primero._
 
 ---
@@ -18,7 +18,9 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 
 🎉 **Buena noticia:** el panel admin **NO necesita la `service_role` key** — usa políticas RLS por rol (`es_admin()`) sobre el cliente normal. Más seguro y sin claves secretas que pegar.
 
-👉 **Decisión para retomar:** ¿(a) **integrar los stickers** en la UI (reemplazar ✓/⏳ en confirmación/validación/devoluciones), (b) **aplicar saldo/puntos en el checkout** (cerrar el ciclo de puntos), o (c) **conectar Mercado Pago** (pasarela real)? También falta el **alta/edición de producto** en el panel y crear **tu login de admin** (ver abajo).
+**Login de la dueña ya creado y enlazado:** `saskesiita@gmail.com` (rol administradora). Entra en `/login` → te lleva a `/panel`.
+
+👉 **Lo que falta es básicamente externo:** **conectar Mercado Pago** (pasarela real; necesita que crees una cuenta de Mercado Pago y me pases credenciales sandbox) y decidir la **confirmación por correo** de clientes nuevos (desactivarla para el MVP o configurar el envío con Resend). Todo lo demás de la tienda y el panel ya está construido y probado.
 
 ---
 
@@ -68,27 +70,25 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 | 3 | Tipografía redonda (Quicksand + Nunito) | ✅ Hecho |
 | 5 | Sección de puntos en el perfil | ✅ Hecho (maqueta) |
 | 7 | Botones de maqueta en pastilla rosa (cosmético) | ✅ Hecho |
-| 4 | Stickers de Saskesita (en vez de ✓/⏳) | 🟡 Extraídos (`public/stickers/`); falta integrarlos en la UI |
+| 4 | Stickers de Saskesita | ✅ Hecho (10 stickers die-cut/transparentes, rotando por transacción en confirmación y "Mis pedidos") |
 
 ---
 
 ## ⏳ PENDIENTES (lo que sigue)
 
-### Requiere algo de TI (Charly)
-1. **Crear tu login de administradora:** entra a `http://localhost:3000/registro` y crea tu cuenta (correo + contraseña). Luego avísame el correo y yo lo enlazo a `usuarios_admin` con un `UPDATE` (o corre tú: `update usuarios_admin set auth_user_id = (select id from auth.users where email='TU_CORREO') where rol='administradora';`). Con eso tu cuenta entra al panel. **Ya NO necesitas la `service_role` key.**
-2. **(Opcional) Stickers transparentes:** los 10 stickers ya están separados pero con **fondo blanco** (tal cual venían). Si los quieres con fondo transparente para la UI, pásamelos o dime y los proceso.
+### Requiere algo de TI (Charly) o decisión
+1. **Pasarela de pago real (Mercado Pago):** crea una cuenta de Mercado Pago y pásame las **credenciales de prueba (sandbox)** para integrar tarjeta/MSI/OXXO y SPEI automático. Hoy el checkout registra el pedido y muestra instrucciones; **transferencia manual** y **contra entrega** ya funcionan de flujo.
+2. **Confirmación por correo de clientes nuevos:** Supabase la tiene activada; decide si la **desactivamos** para el MVP (registro inmediato) o **configuramos el envío de correos** (Resend). A ti te confirmé el correo a mano.
 
-### Construcción pendiente (código)
-3. **Integrar los stickers** en la UI: reemplazar los ✓/⏳ por los stickers en confirmación de pedido, validación de pago y devoluciones.
-4. **Cerrar el ciclo de puntos/saldo:** aplicar el **saldo a favor / puntos como descuento en el checkout** (hoy se ganan y se canjean a saldo, pero el saldo aún no se descuenta al pagar).
-5. **Pasarela de pago real**: integrar **Mercado Pago** / SPEI automático (hoy el checkout registra el pedido y muestra instrucciones; transferencia manual y contra entrega ya funcionan a nivel de flujo).
-6. **Completar el panel:** alta/edición de producto, cambio de estado/guía de envío en el detalle de pedido, y las secciones envíos/clientes/reportes/configuración (hoy son placeholders).
-7. **Detalle de pedido del cliente:** en `/cuenta`, "Ver detalle" apunta a `/confirmacion/[numero]`; conviene una página de detalle propia para clientes con sesión.
-8. Cosmético menor: en `/panel/pedidos` los números de los pedidos semilla salen con doble `#` (`##1001`) porque el dato semilla ya trae `#`.
+### Construcción pendiente (código, menor)
+3. **Detalle de pedido del cliente:** en `/cuenta`, "Ver detalle" apunta a `/confirmacion/[numero]`; conviene una página de detalle propia para clientes con sesión.
+4. Cosmético menor: en `/panel/pedidos` los números de los pedidos **semilla** salen con doble `#` (`##1001`) porque el dato semilla ya trae `#` (los pedidos reales `SK-#####` salen bien).
+5. Detalle: la edición de producto en el panel no es 100% transaccional (MVP); el alta sí limpia si algo falla.
 
-### ✅ Cerrado en las Iteraciones 2–3 (9-jun)
+### ✅ Cerrado en las Iteraciones 2–4 (9-jun)
 - **It. 2:** carrito + checkout + confirmación (compra de invitado), end-to-end. Botones de maqueta en pastilla rosa (#7).
-- **It. 3:** panel admin + área de cuenta + puntos (ganar/canjear). Login por rol. Acceso admin por RLS (sin service_role). Stickers extraídos.
+- **It. 3:** panel admin + área de cuenta + puntos (ganar/canjear). Login por rol. Acceso admin por RLS (sin service_role).
+- **It. 4:** stickers **die-cut** rotando por transacción (obs. #4 cerrada); **saldo a favor aplicable en el checkout** (ciclo de puntos cerrado: ganar → canjear → usar); **panel completo** (alta/edición de productos, estado/guía de envíos + bandeja, configuración, clientes, reportes). Verificado E2E (incluida creación real de producto vía RLS).
 
 ---
 
