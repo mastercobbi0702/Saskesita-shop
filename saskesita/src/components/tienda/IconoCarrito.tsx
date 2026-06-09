@@ -1,0 +1,29 @@
+"use client";
+
+import Link from "next/link";
+import { useCarrito } from "@/lib/carrito/contexto";
+
+/**
+ * Ícono del carrito en el encabezado, con globo de conteo.
+ * El globo solo aparece tras leer localStorage (`cargado`) para que el
+ * render del servidor y el del cliente coincidan (sin error de hidratación).
+ */
+export default function IconoCarrito() {
+  const { conteo, cargado } = useCarrito();
+
+  return (
+    <Link
+      href="/carrito"
+      title="Carrito"
+      aria-label={conteo > 0 ? `Carrito (${conteo})` : "Carrito"}
+      className="relative transition-colors hover:text-dorado"
+    >
+      🛒
+      {cargado && conteo > 0 && (
+        <span className="absolute -right-2 -top-2 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rosa-vivo px-1 text-[10px] font-bold leading-none text-white">
+          {conteo}
+        </span>
+      )}
+    </Link>
+  );
+}

@@ -3,16 +3,12 @@ import { notFound } from "next/navigation";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
 import TarjetaProducto from "@/components/tienda/TarjetaProducto";
-import Etiqueta from "@/components/ui/Etiqueta";
+import SeleccionProducto from "@/components/tienda/SeleccionProducto";
 import {
   obtenerProductoPorSlug,
   listarProductos,
   formatearPrecio,
 } from "@/lib/datos/catalogo";
-
-function distintos(valores: (string | null)[]): string[] {
-  return [...new Set(valores.filter((v): v is string => !!v))];
-}
 
 export default async function ProductoPage({
   params,
@@ -25,15 +21,6 @@ export default async function ProductoPage({
 
   const precios = producto.variantes.map((v) => v.precio);
   const precioMin = precios.length ? Math.min(...precios) : producto.precioBase;
-  const precioMax = precios.length ? Math.max(...precios) : producto.precioBase;
-  const precioTexto =
-    precioMin === precioMax
-      ? `$${formatearPrecio(precioMin)}`
-      : `$${formatearPrecio(precioMin)} – $${formatearPrecio(precioMax)}`;
-
-  const tallas = distintos(producto.variantes.map((v) => v.talla));
-  const colores = distintos(producto.variantes.map((v) => v.color));
-  const agotado = producto.stockTotal <= 0 && !producto.esPreventa;
 
   const anticipoMonto =
     producto.esPreventa && producto.anticipoPct
@@ -87,66 +74,21 @@ export default async function ProductoPage({
                 {producto.nombre}
               </h1>
 
-              <div className="mb-[6px] mt-[22px] flex items-center gap-4">
-                <span className="font-serif text-[32px]">{precioTexto}</span>
-                {producto.esPreventa && <Etiqueta />}
-              </div>
+              {/* Selección de variante, cantidad y agregar al carrito */}
+              <SeleccionProducto
+                slug={producto.slug}
+                nombre={producto.nombre}
+                emoji={producto.emoji}
+                categoria={producto.categoriaNombre}
+                esPreventa={producto.esPreventa}
+                anticipoPct={producto.anticipoPct}
+                precioBase={producto.precioBase}
+                variantes={producto.variantes}
+              />
 
-              <div className="my-[22px] h-px bg-linea" />
-
-              {/* Tallas */}
-              {tallas.length > 0 && (
-                <div className="mb-[22px]">
-                  <div className="mb-[10px] text-[12.5px] uppercase tracking-[0.14em] text-gris">
-                    Talla
-                  </div>
-                  <div className="flex flex-wrap gap-[10px]">
-                    {tallas.map((t) => (
-                      <span
-                        key={t}
-                        className="min-w-[46px] rounded-[2px] border border-linea bg-white px-4 py-[10px] text-center text-sm"
-                      >
-                        {t}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Colores */}
-              {colores.length > 0 && (
-                <div className="mb-[22px]">
-                  <div className="mb-[10px] text-[12.5px] uppercase tracking-[0.14em] text-gris">
-                    Color
-                  </div>
-                  <div className="flex flex-wrap gap-[10px]">
-                    {colores.map((c) => (
-                      <span
-                        key={c}
-                        className="rounded-[2px] border border-linea bg-white px-4 py-[10px] text-sm capitalize"
-                      >
-                        {c}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Disponibilidad */}
-              <div className="mb-[6px] text-[13.5px] text-gris">
-                Disponibilidad:{" "}
-                {agotado ? (
-                  <b className="text-rojo">Agotado</b>
-                ) : producto.esPreventa ? (
-                  <b className="text-dorado-osc">En preventa</b>
-                ) : (
-                  <b className="text-verde">{producto.stockTotal} piezas</b>
-                )}
-              </div>
-
-              {/* Bloque de preventa */}
+              {/* Bloque de preventa (términos) */}
               {producto.esPreventa && (
-                <div className="my-[18px] rounded-[3px] border border-[#E6CDD4] bg-rosa-suave p-[16px_18px] text-sm">
+                <div className="my-[18px] rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[16px_18px] text-sm">
                   <div className="mb-1 font-serif text-[16px]">🎎 Producto en preventa</div>
                   {producto.fechaEstimada && (
                     <>
@@ -172,19 +114,6 @@ export default async function ProductoPage({
                 </div>
               )}
 
-              {/* CTA */}
-              <div className="mb-[14px] mt-5 flex gap-[14px]">
-                <button
-                  disabled={agotado}
-                  className="flex-1 rounded-[2px] border border-tinta bg-tinta px-5 py-[15px] text-[13.5px] uppercase tracking-[0.12em] text-crema transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {agotado
-                    ? "Agotado"
-                    : producto.esPreventa
-                      ? "Reservar con anticipo"
-                      : "Agregar al carrito"}
-                </button>
-              </div>
               <a
                 href="https://wa.me/527440000000"
                 className="inline-block border-b border-dorado pb-[3px] text-[13px] tracking-[0.08em] text-dorado-osc hover:border-tinta hover:text-tinta"

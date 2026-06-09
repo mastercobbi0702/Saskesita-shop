@@ -1,6 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
+import IconoCarrito from "@/components/tienda/IconoCarrito";
 
 /**
  * Encabezado global de la tienda: barra superior de aviso, header con logo,
@@ -52,9 +53,7 @@ export default async function Header() {
             <Link href="/login" title="Mi cuenta" className="transition-colors hover:text-dorado">
               👤
             </Link>
-            <Link href="#" title="Carrito" className="transition-colors hover:text-dorado">
-              🛒
-            </Link>
+            <IconoCarrito />
           </div>
         </div>
 

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Quicksand, Nunito } from "next/font/google";
+import { CarritoProvider } from "@/lib/carrito/contexto";
 import "./globals.css";
 
 const quicksand = Quicksand({
@@ -33,7 +34,9 @@ export default function RootLayout({
       lang="es"
       className={`${quicksand.variable} ${nunito.variable} h-full`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <CarritoProvider>{children}</CarritoProvider>
+      </body>
     </html>
   );
 }

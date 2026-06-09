@@ -1,0 +1,189 @@
+"use client";
+
+import Link from "next/link";
+import { useCarrito } from "@/lib/carrito/contexto";
+import { pesos } from "@/lib/formato";
+
+/**
+ * Contenido interactivo del carrito: renglones con control de cantidad,
+ * quitar, y resumen con anticipo de preventa. Lee el estado del contexto.
+ */
+export default function ContenidoCarrito() {
+  const {
+    articulos,
+    cargado,
+    conteo,
+    subtotal,
+    anticipoHoy,
+    saldoPosterior,
+    cambiarCantidad,
+    quitar,
+  } = useCarrito();
+
+  // Mientras se lee localStorage, evita parpadeo de "carrito vacío".
+  if (!cargado) {
+    return (
+      <div className="py-24 text-center text-gris">Cargando tu carrito…</div>
+    );
+  }
+
+  if (articulos.length === 0) {
+    return (
+      <div className="mx-auto max-w-[520px] py-20 text-center">
+        <div className="text-[56px]">🛒</div>
+        <h2 className="mt-3 font-serif text-[22px]">Tu carrito está vacío</h2>
+        <p className="mt-2 text-[14px] text-gris">
+          Descubre figuras, blind box, peluches y más, directo de Japón. 🎀
+        </p>
+        <Link
+          href="/catalogo"
+          className="mt-6 inline-block rounded-full border border-rosa-vivo bg-rosa-vivo px-[34px] py-[14px] text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all hover:opacity-90"
+        >
+          Ver catálogo
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid grid-cols-1 items-start gap-9 pb-20 pt-[30px] md:grid-cols-[1.6fr_0.9fr]">
+      {/* Renglones */}
+      <div>
+        <div className="overflow-hidden rounded-[16px] border border-linea bg-white">
+          {articulos.map((a) => (
+            <div
+              key={a.varianteId}
+              className="grid grid-cols-[80px_1fr] items-center gap-5 border-b border-linea p-5 last:border-b-0 sm:grid-cols-[96px_1fr_auto]"
+            >
+              {/* Imagen marcador */}
+              <Link
+                href={`/producto/${a.slug}`}
+                className="flex h-[80px] w-[80px] items-center justify-center rounded-[12px] border border-linea bg-gradient-to-b from-crema to-beige text-[40px] sm:h-[96px] sm:w-[96px]"
+              >
+                {a.emoji}
+              </Link>
+
+              <div>
+                <div className="text-[11px] uppercase tracking-[0.18em] text-gris">
+                  {a.categoria}
+                </div>
+                <h3 className="my-1 font-serif text-[18px]">
+                  <Link href={`/producto/${a.slug}`} className="hover:text-rosa-vivo">
+                    {a.nombre}
+                  </Link>
+                </h3>
+                {a.varianteDesc && (
+                  <div className="text-[13px] text-gris">{a.varianteDesc}</div>
+                )}
+                {a.esPreventa && (
+                  <span className="mt-2 inline-block rounded-full bg-rosa-vivo px-[10px] py-[3px] text-[11px] uppercase tracking-[0.08em] text-white">
+                    Preventa · anticipo {a.anticipoPct}%
+                  </span>
+                )}
+              </div>
+
+              <div className="col-span-2 flex items-center justify-between sm:col-span-1 sm:block sm:text-right">
+                <div className="font-serif text-[19px]">{pesos(a.precio)}</div>
+                <div className="mt-2 inline-flex items-center rounded-full border border-linea bg-white">
+                  <button
+                    type="button"
+                    onClick={() => cambiarCantidad(a.varianteId, a.cantidad - 1)}
+                    className="h-[36px] w-[36px] text-[16px] text-tinta disabled:opacity-40"
+                    disabled={a.cantidad <= 1}
+                    aria-label="Quitar una unidad"
+                  >
+                    −
+                  </button>
+                  <span className="w-[34px] text-center text-sm">{a.cantidad}</span>
+                  <button
+                    type="button"
+                    onClick={() => cambiarCantidad(a.varianteId, a.cantidad + 1)}
+                    className="h-[36px] w-[36px] text-[16px] text-tinta disabled:opacity-40"
+                    disabled={!a.esPreventa && a.cantidad >= a.stockMax}
+                    aria-label="Agregar una unidad"
+                  >
+                    +
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => quitar(a.varianteId)}
+                  className="mt-2 block text-[12px] text-gris underline hover:text-rojo sm:ml-auto"
+                >
+                  Quitar
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <Link
+          href="/catalogo"
+          className="mt-6 inline-block border-b border-dorado pb-[2px] text-[13px] text-dorado-osc hover:text-tinta"
+        >
+          ← Seguir comprando
+        </Link>
+      </div>
+
+      {/* Resumen */}
+      <div className="rounded-[16px] border border-linea bg-white p-7">
+        <h2 className="font-serif text-[22px]">Resumen</h2>
+        <div className="my-[18px] h-px bg-linea" />
+
+        <div className="mb-3 flex justify-between text-[14.5px] text-[#4a463f]">
+          <span>
+            Subtotal ({conteo} {conteo === 1 ? "artículo" : "artículos"})
+          </span>
+          <span>{pesos(subtotal)}</span>
+        </div>
+        <div className="mb-3 flex justify-between text-[13px] text-gris">
+          <span>Envío</span>
+          <span>Se calcula en el pago</span>
+        </div>
+
+        <div className="my-[18px] h-px bg-linea" />
+
+        <div className="flex justify-between text-[16px] text-tinta">
+          <span>Total estimado</span>
+          <b className="font-serif text-[20px]">{pesos(subtotal)}</b>
+        </div>
+
+        {saldoPosterior > 0 && (
+          <div className="my-4 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[14px_16px] text-[13px] text-[#5a4750]">
+            Llevas productos en preventa.
+            <br />
+            Hoy pagas el anticipo:{" "}
+            <b className="text-dorado-osc">{pesos(anticipoHoy)}</b>
+            <br />
+            Saldo a liquidar después:{" "}
+            <b className="text-dorado-osc">{pesos(saldoPosterior)}</b>
+          </div>
+        )}
+
+        <Link
+          href="/checkout"
+          className="mt-2 block rounded-full border border-rosa-vivo bg-rosa-vivo py-[15px] text-center text-[13.5px] font-semibold uppercase tracking-[0.1em] text-white transition-all hover:opacity-90"
+        >
+          Ir a pagar →
+        </Link>
+
+        <div className="mt-[18px] flex gap-2 opacity-50">
+          <input
+            disabled
+            placeholder="Código de descuento"
+            className="flex-1 rounded-[10px] border border-linea px-3 py-[10px] text-[13px]"
+          />
+          <button
+            disabled
+            className="rounded-[10px] border border-linea bg-white px-[14px] text-[12px] uppercase tracking-[0.08em]"
+          >
+            Aplicar
+          </button>
+        </div>
+        <div className="mt-[6px] text-[11px] text-gris">
+          * Cupones y puntos disponibles próximamente.
+        </div>
+      </div>
+    </div>
+  );
+}

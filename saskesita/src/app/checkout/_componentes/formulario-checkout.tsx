@@ -1,0 +1,418 @@
+"use client";
+
+import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCarrito } from "@/lib/carrito/contexto";
+import { pesos } from "@/lib/formato";
+import { crearPedidoAction } from "@/lib/datos/acciones-pedido";
+import type { ConfigCheckout } from "@/lib/datos/pedidos";
+import type { MetodoPago, Paqueteria } from "@/types/database";
+
+const PAQUETERIAS: { id: Paqueteria; nombre: string; dias: string }[] = [
+  { id: "estafeta", nombre: "Estafeta", dias: "3–5 días hábiles" },
+  { id: "fedex", nombre: "FedEx", dias: "2–4 días hábiles" },
+  { id: "correos", nombre: "Correos de México", dias: "5–9 días hábiles" },
+];
+
+const METODOS: {
+  id: MetodoPago;
+  titulo: string;
+  etiqueta?: string;
+  desc: string;
+  soloAcapulco?: boolean;
+}[] = [
+  {
+    id: "mercadopago",
+    titulo: "Tarjeta / Meses sin intereses / OXXO",
+    etiqueta: "Mercado Pago",
+    desc: "Paga con débito, crédito, MSI o en efectivo en OXXO.",
+  },
+  {
+    id: "spei_auto",
+    titulo: "Transferencia SPEI (automática)",
+    desc: "Se genera una CLABE; el pago se confirma solo.",
+  },
+  {
+    id: "transferencia_manual",
+    titulo: "Transferencia manual",
+    desc: "Te mostramos la CLABE y nos envías tu comprobante. Sin comisión.",
+  },
+  {
+    id: "contra_entrega",
+    titulo: "Pago contra entrega",
+    etiqueta: "Solo Acapulco",
+    desc: "Pagas al recibir tu pedido.",
+    soloAcapulco: true,
+  },
+];
+
+/** CP de Acapulco (zonas 393xx–399xx). */
+function esCpAcapulco(cp: string): boolean {
+  return /^39[3-9]\d{2}$/.test(cp.trim());
+}
+
+export default function FormularioCheckout({ config }: { config: ConfigCheckout }) {
+  const router = useRouter();
+  const { articulos, cargado, subtotal, anticipoHoy, saldoPosterior, vaciar } =
+    useCarrito();
+  const [pendiente, startTransition] = useTransition();
+
+  const [nombre, setNombre] = useState("");
+  const [telefono, setTelefono] = useState("");
+  const [email, setEmail] = useState("");
+  const [calle, setCalle] = useState("");
+  const [ciudad, setCiudad] = useState("");
+  const [estado, setEstado] = useState("");
+  const [cp, setCp] = useState("");
+  const [paqueteria, setPaqueteria] = useState<Paqueteria>("estafeta");
+  const [metodoPago, setMetodoPago] = useState<MetodoPago>("mercadopago");
+  const [error, setError] = useState<string | null>(null);
+
+  const acapulco = esCpAcapulco(cp);
+  const envioGratis = subtotal >= config.umbralEnvioGratis;
+  const envio = envioGratis ? 0 : config.tarifas[paqueteria] ?? 0;
+  const total = subtotal + envio;
+  const aPagarHoy = anticipoHoy + envio;
+
+  const itemsResumen = useMemo(() => articulos, [articulos]);
+
+  if (!cargado) {
+    return <div className="py-24 text-center text-gris">Cargando…</div>;
+  }
+
+  if (articulos.length === 0) {
+    return (
+      <div className="mx-auto max-w-[520px] py-20 text-center">
+        <div className="text-[56px]">🛒</div>
+        <h2 className="mt-3 font-serif text-[22px]">Tu carrito está vacío</h2>
+        <p className="mt-2 text-[14px] text-gris">
+          Agrega algo lindo antes de pagar. 🎀
+        </p>
+        <Link
+          href="/catalogo"
+          className="mt-6 inline-block rounded-full border border-rosa-vivo bg-rosa-vivo px-[34px] py-[14px] text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all hover:opacity-90"
+        >
+          Ver catálogo
+        </Link>
+      </div>
+    );
+  }
+
+  function enviar() {
+    setError(null);
+
+    if (!nombre.trim()) return setError("Escribe tu nombre.");
+    if (!email.includes("@")) return setError("Escribe un correo válido.");
+    if (!calle.trim() || !ciudad.trim() || !estado.trim() || !cp.trim())
+      return setError("Completa tu dirección de envío.");
+    if (metodoPago === "contra_entrega" && !acapulco)
+      return setError("El pago contra entrega solo está disponible en Acapulco.");
+
+    startTransition(async () => {
+      const resultado = await crearPedidoAction({
+        email: email.trim(),
+        nombre: nombre.trim(),
+        telefono: telefono.trim() || undefined,
+        direccion: {
+          calle: calle.trim(),
+          ciudad: ciudad.trim(),
+          estado: estado.trim(),
+          cp: cp.trim(),
+        },
+        paqueteria,
+        metodoPago,
+        items: articulos.map((a) => ({
+          varianteId: a.varianteId,
+          cantidad: a.cantidad,
+        })),
+      });
+
+      if (resultado.ok) {
+        vaciar();
+        router.push(`/confirmacion/${resultado.numero}`);
+      } else {
+        setError(resultado.error);
+      }
+    });
+  }
+
+  const tarifaTexto = (id: Paqueteria) =>
+    envioGratis ? "Gratis" : pesos(config.tarifas[id] ?? 0);
+
+  return (
+    <div>
+      {/* Pasos */}
+      <div className="flex items-center justify-center gap-2 py-[30px] text-[13px] text-tinta">
+        {["Datos", "Envío", "Pago", "Listo"].map((etiqueta, i) => (
+          <div key={etiqueta} className="flex items-center gap-2">
+            <span
+              className={`flex h-[26px] w-[26px] items-center justify-center rounded-full text-[12px] ${
+                i < 3
+                  ? "bg-rosa-vivo text-white"
+                  : "border border-linea bg-white text-gris"
+              }`}
+            >
+              {i + 1}
+            </span>
+            <span className={i < 3 ? "" : "text-gris"}>{etiqueta}</span>
+            {i < 3 && <span className="mx-3 h-px w-8 bg-linea" />}
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 items-start gap-9 pb-20 md:grid-cols-[1.5fr_0.9fr]">
+        {/* Columna de formulario */}
+        <div>
+          {/* Datos */}
+          <section className="mb-6 rounded-[16px] border border-linea bg-white p-7">
+            <h2 className="mb-[18px] flex items-center gap-[10px] font-serif text-[20px]">
+              <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-rosa-vivo text-[12px] text-white">
+                1
+              </span>
+              Tus datos
+            </h2>
+            <div className="grid grid-cols-1 gap-[14px] sm:grid-cols-2">
+              <Campo
+                etiqueta="Nombre"
+                valor={nombre}
+                onChange={setNombre}
+                placeholder="Tu nombre completo"
+              />
+              <Campo
+                etiqueta="Teléfono"
+                valor={telefono}
+                onChange={setTelefono}
+                placeholder="744 000 0000"
+                tipo="tel"
+              />
+            </div>
+            <Campo
+              etiqueta="Correo"
+              valor={email}
+              onChange={setEmail}
+              placeholder="correo@ejemplo.com"
+              tipo="email"
+            />
+            <p className="mt-1 text-[12px] text-gris">
+              Te enviaremos la confirmación y el seguimiento a este correo.
+            </p>
+          </section>
+
+          {/* Envío */}
+          <section className="mb-6 rounded-[16px] border border-linea bg-white p-7">
+            <h2 className="mb-[18px] flex items-center gap-[10px] font-serif text-[20px]">
+              <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-rosa-vivo text-[12px] text-white">
+                2
+              </span>
+              Envío
+            </h2>
+            <Campo
+              etiqueta="Dirección"
+              valor={calle}
+              onChange={setCalle}
+              placeholder="Calle, número, colonia"
+            />
+            <div className="grid grid-cols-1 gap-[14px] sm:grid-cols-3">
+              <Campo etiqueta="Ciudad" valor={ciudad} onChange={setCiudad} placeholder="Acapulco" />
+              <Campo etiqueta="Estado" valor={estado} onChange={setEstado} placeholder="Guerrero" />
+              <Campo etiqueta="Código postal" valor={cp} onChange={setCp} placeholder="39300" />
+            </div>
+
+            <div className="mt-2 text-[12px] uppercase tracking-[0.1em] text-gris">
+              Paquetería
+            </div>
+            <div className="mt-2 flex flex-col gap-[10px]">
+              {PAQUETERIAS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setPaqueteria(p.id)}
+                  className={`flex items-center gap-[14px] rounded-[12px] border p-[14px_16px] text-left transition-colors ${
+                    paqueteria === p.id
+                      ? "border-rosa-vivo bg-rosa-suave"
+                      : "border-linea bg-white hover:border-rosa-palo"
+                  }`}
+                >
+                  <span
+                    className={`relative h-[18px] w-[18px] flex-shrink-0 rounded-full border ${
+                      paqueteria === p.id
+                        ? "border-rosa-vivo after:absolute after:inset-[3px] after:rounded-full after:bg-rosa-vivo"
+                        : "border-gris"
+                    }`}
+                  />
+                  <span className="flex-1">
+                    <b className="text-[14.5px]">{p.nombre}</b>
+                    <span className="block text-[12.5px] text-gris">
+                      Entrega estimada {p.dias}
+                    </span>
+                  </span>
+                  <span className="font-serif text-[15px]">{tarifaTexto(p.id)}</span>
+                </button>
+              ))}
+            </div>
+            {envioGratis && (
+              <p className="mt-2 text-[12px] text-verde">
+                🎉 ¡Tu compra supera {pesos(config.umbralEnvioGratis)}: envío gratis!
+              </p>
+            )}
+          </section>
+
+          {/* Pago */}
+          <section className="rounded-[16px] border border-linea bg-white p-7">
+            <h2 className="mb-[18px] flex items-center gap-[10px] font-serif text-[20px]">
+              <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-rosa-vivo text-[12px] text-white">
+                3
+              </span>
+              Método de pago
+            </h2>
+            <div className="flex flex-col gap-[10px]">
+              {METODOS.map((m) => {
+                const deshabilitado = m.soloAcapulco && !acapulco;
+                const activo = metodoPago === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    disabled={deshabilitado}
+                    onClick={() => setMetodoPago(m.id)}
+                    className={`flex items-start gap-[14px] rounded-[12px] border p-[14px_16px] text-left transition-colors ${
+                      activo
+                        ? "border-rosa-vivo bg-rosa-suave"
+                        : "border-linea bg-white hover:border-rosa-palo"
+                    } ${deshabilitado ? "cursor-not-allowed opacity-50" : ""}`}
+                  >
+                    <span
+                      className={`relative mt-[2px] h-[18px] w-[18px] flex-shrink-0 rounded-full border ${
+                        activo
+                          ? "border-rosa-vivo after:absolute after:inset-[3px] after:rounded-full after:bg-rosa-vivo"
+                          : "border-gris"
+                      }`}
+                    />
+                    <span className="flex-1">
+                      <span className="text-[14.5px] font-semibold">
+                        {m.titulo}
+                        {m.etiqueta && (
+                          <span className="ml-2 rounded-full border border-rosa-palo px-2 py-[1px] text-[10.5px] font-normal uppercase tracking-[0.06em] text-dorado-osc">
+                            {m.etiqueta}
+                          </span>
+                        )}
+                      </span>
+                      <span className="block text-[12.5px] text-gris">
+                        {deshabilitado
+                          ? "Disponible solo si tu CP es de Acapulco."
+                          : m.desc}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+
+        {/* Resumen */}
+        <div className="rounded-[16px] border border-linea bg-white p-6 md:sticky md:top-5">
+          <h2 className="mb-[14px] font-serif text-[20px]">Tu pedido</h2>
+
+          {itemsResumen.map((a) => (
+            <div key={a.varianteId} className="mb-[14px] flex items-center gap-3">
+              <span className="flex h-[54px] w-[54px] items-center justify-center rounded-[10px] border border-linea bg-gradient-to-b from-crema to-beige text-[26px]">
+                {a.emoji}
+              </span>
+              <span className="flex-1">
+                <span className="block text-[13.5px]">{a.nombre}</span>
+                <span className="block text-[11.5px] text-gris">
+                  {[a.varianteDesc, a.esPreventa ? "Preventa" : null]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  {a.cantidad > 1 ? ` · x${a.cantidad}` : ""}
+                </span>
+              </span>
+              <span className="text-[14px]">{pesos(a.precio * a.cantidad)}</span>
+            </div>
+          ))}
+
+          <div className="my-[14px] h-px bg-linea" />
+          <div className="mb-[10px] flex justify-between text-[14px] text-[#4a463f]">
+            <span>Subtotal</span>
+            <span>{pesos(subtotal)}</span>
+          </div>
+          <div className="mb-[10px] flex justify-between text-[14px] text-[#4a463f]">
+            <span>Envío {envioGratis ? "(gratis)" : ""}</span>
+            <span>{pesos(envio)}</span>
+          </div>
+          <div className="my-[14px] h-px bg-linea" />
+
+          {saldoPosterior > 0 && (
+            <div className="my-[8px] rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[12px_14px] text-[12.5px] text-[#5a4750]">
+              Llevas preventa · hoy pagas el <b className="text-dorado-osc">anticipo</b>.
+              <br />
+              Saldo posterior: <b className="text-dorado-osc">{pesos(saldoPosterior)}</b>
+            </div>
+          )}
+
+          <div className="mt-1 flex justify-between text-[16px] text-tinta">
+            <span>A pagar hoy</span>
+            <b className="font-serif text-[20px]">{pesos(aPagarHoy)}</b>
+          </div>
+          {saldoPosterior === 0 && (
+            <div className="mt-1 text-right text-[12px] text-gris">
+              Total del pedido: {pesos(total)}
+            </div>
+          )}
+
+          {error && (
+            <div className="mt-4 rounded-[12px] border border-[#E6B0B0] bg-[#FBEDED] p-[12px_14px] text-[13px] text-rojo">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={enviar}
+            disabled={pendiente}
+            className="mt-4 block w-full cursor-pointer rounded-full border border-rosa-vivo bg-rosa-vivo py-[15px] text-center text-[13.5px] font-semibold uppercase tracking-[0.1em] text-white transition-all hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {pendiente ? "Procesando…" : "Confirmar pedido →"}
+          </button>
+          <Link
+            href="/carrito"
+            className="mt-3 block text-center text-[12.5px] text-gris underline hover:text-tinta"
+          >
+            ← Volver al carrito
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Campo({
+  etiqueta,
+  valor,
+  onChange,
+  placeholder,
+  tipo = "text",
+}: {
+  etiqueta: string;
+  valor: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  tipo?: string;
+}) {
+  return (
+    <label className="mb-[14px] block">
+      <span className="mb-[6px] block text-[12px] uppercase tracking-[0.1em] text-gris">
+        {etiqueta}
+      </span>
+      <input
+        type={tipo}
+        value={valor}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="w-full rounded-[10px] border border-linea bg-white px-[13px] py-[12px] font-sans text-[14px] text-tinta outline-none focus:border-rosa-vivo"
+      />
+    </label>
+  );
+}
