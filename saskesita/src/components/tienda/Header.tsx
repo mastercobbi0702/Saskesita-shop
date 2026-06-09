@@ -1,24 +1,15 @@
 import Link from "next/link";
 import Image from "next/image";
-
-/** Categorías de la barra de navegación, en el mismo orden que las maquetas. */
-const CATEGORIAS: { nombre: string; href: string }[] = [
-  { nombre: "Figuras", href: "#" },
-  { nombre: "Blind box", href: "#" },
-  { nombre: "Ternurines", href: "#" },
-  { nombre: "Peluches", href: "#" },
-  { nombre: "Snacks", href: "#" },
-  { nombre: "Ropa", href: "#" },
-  { nombre: "Mangas", href: "#" },
-  { nombre: "Preventas", href: "#" },
-];
+import { obtenerCategorias } from "@/lib/datos/catalogo";
 
 /**
  * Encabezado global de la tienda: barra superior de aviso, header con logo,
- * buscador e iconos, y barra de navegación de categorías.
- * Reutilizable en todas las páginas. Replica el header de las maquetas.
+ * buscador e iconos, y barra de navegación de categorías (desde la base).
+ * Es un Server Component: carga las categorías reales de Supabase.
  */
-export default function Header() {
+export default async function Header() {
+  const categorias = await obtenerCategorias();
+
   return (
     <header className="sticky top-0 z-10">
       {/* Barra superior */}
@@ -58,7 +49,7 @@ export default function Header() {
             <Link href="#" title="Favoritos" className="transition-colors hover:text-dorado">
               ♡
             </Link>
-            <Link href="#" title="Mi cuenta" className="transition-colors hover:text-dorado">
+            <Link href="/login" title="Mi cuenta" className="transition-colors hover:text-dorado">
               👤
             </Link>
             <Link href="#" title="Carrito" className="transition-colors hover:text-dorado">
@@ -70,16 +61,29 @@ export default function Header() {
         {/* Navegación de categorías */}
         <nav className="border-t border-linea bg-crema" aria-label="Categorías">
           <ul className="mx-auto flex max-w-[1180px] flex-wrap justify-center gap-x-[30px] gap-y-2 px-7 py-[13px] text-[13.5px] tracking-[0.04em]">
-            {CATEGORIAS.map((categoria) => (
-              <li key={categoria.nombre}>
+            <li>
+              <Link href="/catalogo" className="text-gris transition-colors duration-200 hover:text-tinta">
+                Catálogo
+              </Link>
+            </li>
+            {categorias.map((categoria) => (
+              <li key={categoria.id}>
                 <Link
-                  href={categoria.href}
+                  href={`/catalogo?categoria=${categoria.slug}`}
                   className="text-gris transition-colors duration-200 hover:text-tinta"
                 >
                   {categoria.nombre}
                 </Link>
               </li>
             ))}
+            <li>
+              <Link
+                href="/catalogo?preventa=1"
+                className="text-gris transition-colors duration-200 hover:text-tinta"
+              >
+                Preventas
+              </Link>
+            </li>
           </ul>
         </nav>
       </div>
