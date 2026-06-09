@@ -82,7 +82,11 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 
 ### Requiere algo de TI (Charly), opcional
 1. **Activar Mercado Pago:** pega tu `MERCADOPAGO_ACCESS_TOKEN` (sandbox) en `saskesita/.env.local`. Ya está integrado (Checkout Pro); sin token, el checkout muestra instrucciones de pago como hasta ahora. (Auto-confirmación por webhook: requiere además `SUPABASE_SERVICE_ROLE_KEY` + URL pública al desplegar.)
-2. **Correos reales (más adelante):** hoy el correo de registro se autoconfirma (registro inmediato). Si quieres confirmación/avisos reales por correo, configuramos **Resend** (`RESEND_API_KEY`).
+2. **Correos reales — DECIDIDO: registro inmediato por ahora** (no hay dominio aún). Sin dominio verificado, Resend solo entrega al propio correo del dueño, así que la confirmación obligatoria bloquearía a clientes reales. **Cuando Saskesita tenga dominio** (ej. `saskesita.shop`), activamos la confirmación real:
+   - El usuario ya tiene cuenta de Resend (compartida con otro proyecto). Crear una **API key dedicada** ("Saskesita", permiso **Sending access**).
+   - Verificar el dominio en Resend (DNS) → enviar desde `hola@saskesita.shop`.
+   - Supabase → Authentication → SMTP: host `smtp.resend.com`, port `465`, user `resend`, pass = API key; Sender `hola@saskesita.shop`. Confirm email = ON. URL Configuration → Redirect URLs: `http://localhost:3000/auth/callback` (+ la de producción).
+   - **Yo (5 min):** quitar el trigger `auto_confirmar_email` (migración 0007) y ajustar el mensaje de registro a "revisa tu correo". El callback (`/auth/callback`) **ya soporta** el enlace de confirmación (`token_hash`/`verifyOtp`, commit `c015640`).
 
 ### Construcción pendiente (código, menor)
 3. **Detalle de pedido del cliente:** en `/cuenta`, "Ver detalle" apunta a `/confirmacion/[numero]`; conviene una página de detalle propia para clientes con sesión.
