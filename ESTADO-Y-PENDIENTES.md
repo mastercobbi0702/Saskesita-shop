@@ -1,6 +1,6 @@
 # Saskesita — Estado del proyecto y pendientes
 
-_Última actualización: 9 de junio de 2026 (Iteración 4: stickers die-cut + puntos en checkout + panel completo)._
+_Última actualización: 9 de junio de 2026 (Iteración 5: registro inmediato + Mercado Pago integrado)._
 _Este archivo es el punto de partida para retomar. Ábrelo primero._
 
 ---
@@ -20,7 +20,11 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 
 **Login de la dueña ya creado y enlazado:** `saskesiita@gmail.com` (rol administradora). Entra en `/login` → te lleva a `/panel`.
 
-👉 **Lo que falta es básicamente externo:** **conectar Mercado Pago** (pasarela real; necesita que crees una cuenta de Mercado Pago y me pases credenciales sandbox) y decidir la **confirmación por correo** de clientes nuevos (desactivarla para el MVP o configurar el envío con Resend). Todo lo demás de la tienda y el panel ya está construido y probado.
+**Registro de clientes:** ya funciona de inmediato — el correo se **autoconfirma** y al registrarse la persona queda con sesión y va a `/cuenta` (probado). Más adelante, si quieres correos reales de confirmación, se configura Resend.
+
+**Mercado Pago:** ya está **integrado** (Checkout Pro), apagado hasta que pegues el token. Para activarlo: crea tu cuenta de Mercado Pago, copia el **Access Token de PRUEBA (sandbox)** y ponlo en `saskesita/.env.local` como `MERCADOPAGO_ACCESS_TOKEN=...`. Con eso, al pagar con Mercado Pago el checkout redirige a su pasarela. Para que el pago se confirme solo (webhook) hace falta además `SUPABASE_SERVICE_ROLE_KEY` y una **URL pública** (al desplegar); mientras tanto puedes confirmar el pago desde el panel (Validación de pagos).
+
+👉 **La tienda y el panel están completos y probados.** Lo que queda es opcional/externo: pegar el token de Mercado Pago para probarlo, y eventualmente desplegar.
 
 ---
 
@@ -76,9 +80,9 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 
 ## ⏳ PENDIENTES (lo que sigue)
 
-### Requiere algo de TI (Charly) o decisión
-1. **Pasarela de pago real (Mercado Pago):** crea una cuenta de Mercado Pago y pásame las **credenciales de prueba (sandbox)** para integrar tarjeta/MSI/OXXO y SPEI automático. Hoy el checkout registra el pedido y muestra instrucciones; **transferencia manual** y **contra entrega** ya funcionan de flujo.
-2. **Confirmación por correo de clientes nuevos:** Supabase la tiene activada; decide si la **desactivamos** para el MVP (registro inmediato) o **configuramos el envío de correos** (Resend). A ti te confirmé el correo a mano.
+### Requiere algo de TI (Charly), opcional
+1. **Activar Mercado Pago:** pega tu `MERCADOPAGO_ACCESS_TOKEN` (sandbox) en `saskesita/.env.local`. Ya está integrado (Checkout Pro); sin token, el checkout muestra instrucciones de pago como hasta ahora. (Auto-confirmación por webhook: requiere además `SUPABASE_SERVICE_ROLE_KEY` + URL pública al desplegar.)
+2. **Correos reales (más adelante):** hoy el correo de registro se autoconfirma (registro inmediato). Si quieres confirmación/avisos reales por correo, configuramos **Resend** (`RESEND_API_KEY`).
 
 ### Construcción pendiente (código, menor)
 3. **Detalle de pedido del cliente:** en `/cuenta`, "Ver detalle" apunta a `/confirmacion/[numero]`; conviene una página de detalle propia para clientes con sesión.
@@ -89,6 +93,7 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 - **It. 2:** carrito + checkout + confirmación (compra de invitado), end-to-end. Botones de maqueta en pastilla rosa (#7).
 - **It. 3:** panel admin + área de cuenta + puntos (ganar/canjear). Login por rol. Acceso admin por RLS (sin service_role).
 - **It. 4:** stickers **die-cut** rotando por transacción (obs. #4 cerrada); **saldo a favor aplicable en el checkout** (ciclo de puntos cerrado: ganar → canjear → usar); **panel completo** (alta/edición de productos, estado/guía de envíos + bandeja, configuración, clientes, reportes). Verificado E2E (incluida creación real de producto vía RLS).
+- **It. 5:** **registro inmediato** (autoconfirmación de correo, trigger; al registrarse → sesión → /cuenta, probado E2E); **Mercado Pago integrado** (Checkout Pro: preferencia + redirección + webhook que confirma vía `confirmar_pago_externo`/service_role), apagado hasta poner el token. Migraciones `0007` (auto-confirmar) y `0008` (confirmar pago externo).
 
 ---
 
