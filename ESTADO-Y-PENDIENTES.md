@@ -1,6 +1,6 @@
 # Saskesita — Estado del proyecto y pendientes
 
-_Última actualización: 9 de junio de 2026 (Iteración 5: registro inmediato + Mercado Pago integrado)._
+_Última actualización: 9 de junio de 2026 (Iteración 7: imágenes de producto)._
 _Este archivo es el punto de partida para retomar. Ábrelo primero._
 
 ---
@@ -101,6 +101,7 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 - **It. 4:** stickers **die-cut** rotando por transacción (obs. #4 cerrada); **saldo a favor aplicable en el checkout** (ciclo de puntos cerrado: ganar → canjear → usar); **panel completo** (alta/edición de productos, estado/guía de envíos + bandeja, configuración, clientes, reportes). Verificado E2E (incluida creación real de producto vía RLS).
 - **It. 5:** **registro inmediato** (autoconfirmación de correo, trigger; al registrarse → sesión → /cuenta, probado E2E); **Mercado Pago integrado** (Checkout Pro: preferencia + redirección + webhook que confirma vía `confirmar_pago_externo`/service_role), apagado hasta poner el token. Migraciones `0007` (auto-confirmar) y `0008` (confirmar pago externo).
 - **It. 6:** **DESPLIEGUE PÚBLICO** en Vercel (plan gratuito) → **https://saskesita-shop.vercel.app**. Proyecto Vercel `pensionados-projects/saskesita-shop`, root = carpeta `saskesita/`. Variables en Vercel: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SITE_URL`. Verificado: home + catálogo con datos reales.
+- **It. 7:** **Imágenes de producto** (migración `0009`): el panel sube fotos a Supabase Storage (bucket `productos`, lectura pública / escritura solo admin) y la tienda las muestra en tarjetas y ficha (con respaldo al emoji). Verificado E2E (subida → guardado → visualización). Publicado en vivo.
 
 ---
 
