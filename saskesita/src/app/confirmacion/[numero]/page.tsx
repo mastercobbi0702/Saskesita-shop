@@ -64,13 +64,13 @@ export default async function ConfirmacionPage({
         {!pedido || !config ? (
           <div className="mx-auto max-w-[820px] px-7 py-[50px]">
             <div className="mx-auto max-w-[480px] rounded-[16px] border border-linea bg-white p-9 text-center">
-              <div className="mx-auto mb-5 h-[110px] w-[110px] overflow-hidden rounded-[22px] border border-linea bg-white">
+              <div className="mx-auto mb-5 flex h-[120px] w-[120px] items-center justify-center">
                 <Image
                   src={stickerPorClave(numero)}
                   alt="Sticker de Saskesita"
-                  width={110}
-                  height={110}
-                  className="h-full w-full object-contain p-2"
+                  width={120}
+                  height={120}
+                  className="h-full w-full object-contain drop-shadow-[0_8px_16px_rgba(228,132,168,0.30)]"
                 />
               </div>
               <h1 className="font-serif text-[26px] text-tinta">
@@ -93,14 +93,14 @@ export default async function ConfirmacionPage({
           <div className="mx-auto max-w-[820px] px-7 py-[50px]">
             {/* Hero */}
             <div className="text-center">
-              <div className="mx-auto mb-6 h-[132px] w-[132px] overflow-hidden rounded-[26px] border border-linea bg-white shadow-[0_12px_34px_rgba(228,132,168,0.20)]">
-                {/* Sticker rotativo de la mascota: cambia según el pedido. */}
+              {/* Sticker die-cut rotativo de la mascota: cambia según el pedido. */}
+              <div className="mx-auto mb-5 flex h-[156px] w-[156px] items-center justify-center">
                 <Image
                   src={stickerPorClave(pedido.numero)}
                   alt="Sticker de Saskesita"
-                  width={132}
-                  height={132}
-                  className="h-full w-full object-contain p-2"
+                  width={156}
+                  height={156}
+                  className="h-full w-full object-contain drop-shadow-[0_10px_20px_rgba(228,132,168,0.35)]"
                 />
               </div>
               <h1 className="font-serif text-[34px] text-tinta">

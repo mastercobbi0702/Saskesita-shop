@@ -66,13 +66,13 @@ export default async function MisPedidosPage() {
               {/* Cabecera del pedido */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-linea bg-crema px-6 py-5">
                 <span className="flex items-center gap-3">
-                  <span className="h-[46px] w-[46px] shrink-0 overflow-hidden rounded-[12px] border border-linea bg-white">
+                  <span className="h-[52px] w-[52px] shrink-0">
                     <Image
                       src={stickerPorClave(pedido.numero)}
                       alt=""
-                      width={46}
-                      height={46}
-                      className="h-full w-full object-contain p-[3px]"
+                      width={52}
+                      height={52}
+                      className="h-full w-full object-contain drop-shadow-[0_3px_6px_rgba(228,132,168,0.30)]"
                     />
                   </span>
                   <span className="font-serif text-[19px] text-tinta">

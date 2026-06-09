@@ -75,6 +75,20 @@ export interface PedidoPublico {
 }
 
 /**
+ * Suma el saldo a favor disponible del cliente con sesión (0 si no hay sesión
+ * o no tiene saldo). El RLS limita la lectura a los saldos propios.
+ */
+export async function obtenerMiSaldoDisponible(): Promise<number> {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("saldos_a_favor")
+    .select("monto")
+    .eq("estado", "disponible");
+  if (!data) return 0;
+  return (data as { monto: number }[]).reduce((s, r) => s + Number(r.monto), 0);
+}
+
+/**
  * Lee un pedido por número + correo (el correo actúa de secreto: evita
  * que cualquiera adivine pedidos ajenos). Devuelve null si no coincide.
  */

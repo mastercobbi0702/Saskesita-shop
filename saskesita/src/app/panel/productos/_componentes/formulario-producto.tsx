@@ -1,0 +1,550 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import {
+  crearProductoAction,
+  actualizarProductoAction,
+  type ProductoInput,
+  type VarianteInput,
+} from "@/lib/datos/acciones-productos";
+import type { AnticipoPct, EstadoProducto } from "@/types/database";
+import type { CategoriaOpcion } from "@/lib/datos/productos-admin";
+
+/**
+ * Formulario de alta y edición de productos (Client Component).
+ *
+ * Sirve para ambos casos:
+ * - alta: sin `producto`, arranca con una variante "única" vacía.
+ * - edición: con `producto`, precarga datos y variantes.
+ *
+ * Usa `useTransition` para el guardado, muestra errores del servidor y, al
+ * terminar bien, navega de vuelta al listado y refresca los datos.
+ */
+
+const CLASE_INPUT =
+  "w-full rounded-[10px] border border-linea px-3 py-2 text-sm text-tinta outline-none focus:border-rosa-vivo";
+const CLASE_LABEL =
+  "mb-1.5 block text-xs uppercase tracking-wider text-gris";
+
+/** Estado de una fila de variante en el formulario. */
+interface FilaVariante {
+  /** Clave estable para React (no se envía). */
+  clave: string;
+  /** Id en BD; vacío si es nueva. */
+  id: string | null;
+  talla: string;
+  color: string;
+  sku: string;
+  precioOverride: string;
+  stock: string;
+}
+
+/** Datos iniciales para precargar el formulario en modo edición. */
+export interface ProductoInicial {
+  id: string;
+  nombre: string;
+  slug: string;
+  descripcion: string | null;
+  categoriaId: string | null;
+  precioBase: number;
+  estado: EstadoProducto;
+  esPreventa: boolean;
+  anticipoPct: AnticipoPct | null;
+  fechaEstimadaLlegada: string | null;
+  variantes: {
+    id: string;
+    talla: string | null;
+    color: string | null;
+    sku: string | null;
+    precioOverride: number | null;
+    stock: number;
+  }[];
+}
+
+let contadorClaves = 0;
+function nuevaClave(): string {
+  contadorClaves += 1;
+  return `v-${contadorClaves}`;
+}
+
+function filaVacia(): FilaVariante {
+  return {
+    clave: nuevaClave(),
+    id: null,
+    talla: "",
+    color: "",
+    sku: "",
+    precioOverride: "",
+    stock: "0",
+  };
+}
+
+const ANTICIPOS: AnticipoPct[] = [30, 50, 100];
+
+const ESTADOS: { valor: EstadoProducto; etiqueta: string }[] = [
+  { valor: "borrador", etiqueta: "Borrador" },
+  { valor: "activo", etiqueta: "Activo" },
+  { valor: "inactivo", etiqueta: "Inactivo" },
+];
+
+export function FormularioProducto({
+  categorias,
+  producto,
+}: {
+  categorias: CategoriaOpcion[];
+  producto?: ProductoInicial;
+}) {
+  const router = useRouter();
+  const esEdicion = !!producto;
+
+  const [nombre, setNombre] = useState(producto?.nombre ?? "");
+  const [slug, setSlug] = useState(producto?.slug ?? "");
+  const [descripcion, setDescripcion] = useState(producto?.descripcion ?? "");
+  const [categoriaId, setCategoriaId] = useState(producto?.categoriaId ?? "");
+  const [precioBase, setPrecioBase] = useState(
+    producto ? String(producto.precioBase) : "",
+  );
+  const [estado, setEstado] = useState<EstadoProducto>(
+    producto?.estado ?? "borrador",
+  );
+  const [esPreventa, setEsPreventa] = useState(producto?.esPreventa ?? false);
+  const [anticipoPct, setAnticipoPct] = useState<AnticipoPct>(
+    producto?.anticipoPct ?? 50,
+  );
+  const [fechaLlegada, setFechaLlegada] = useState(
+    producto?.fechaEstimadaLlegada ?? "",
+  );
+
+  const [variantes, setVariantes] = useState<FilaVariante[]>(() => {
+    if (producto && producto.variantes.length > 0) {
+      return producto.variantes.map((v) => ({
+        clave: nuevaClave(),
+        id: v.id,
+        talla: v.talla ?? "",
+        color: v.color ?? "",
+        sku: v.sku ?? "",
+        precioOverride: v.precioOverride != null ? String(v.precioOverride) : "",
+        stock: String(v.stock),
+      }));
+    }
+    return [filaVacia()];
+  });
+
+  const [error, setError] = useState<string | null>(null);
+  const [pendiente, startTransition] = useTransition();
+
+  function actualizarFila(clave: string, campo: keyof FilaVariante, valor: string) {
+    setVariantes((prev) =>
+      prev.map((f) => (f.clave === clave ? { ...f, [campo]: valor } : f)),
+    );
+  }
+
+  function agregarFila() {
+    setVariantes((prev) => [...prev, filaVacia()]);
+  }
+
+  function quitarFila(clave: string) {
+    setVariantes((prev) =>
+      prev.length <= 1 ? prev : prev.filter((f) => f.clave !== clave),
+    );
+  }
+
+  /** Convierte el estado del formulario en el payload de la acción. */
+  function construirPayload(): ProductoInput {
+    const variantesInput: VarianteInput[] = variantes.map((f) => ({
+      id: f.id,
+      talla: f.talla.trim() || null,
+      color: f.color.trim() || null,
+      sku: f.sku.trim() || null,
+      precioOverride:
+        f.precioOverride.trim() === "" ? null : Number(f.precioOverride),
+      stock: f.stock.trim() === "" ? 0 : Math.trunc(Number(f.stock)),
+    }));
+
+    return {
+      nombre,
+      slug,
+      descripcion: descripcion.trim() === "" ? null : descripcion,
+      categoriaId: categoriaId === "" ? null : categoriaId,
+      precioBase: precioBase.trim() === "" ? 0 : Number(precioBase),
+      estado,
+      esPreventa,
+      anticipoPct: esPreventa ? anticipoPct : null,
+      fechaEstimadaLlegada:
+        esPreventa && fechaLlegada.trim() !== "" ? fechaLlegada : null,
+      variantes: variantesInput,
+    };
+  }
+
+  /** Validación ligera en cliente (la fuerte vive en el servidor). */
+  function validarCliente(payload: ProductoInput): string | null {
+    if (!payload.nombre.trim()) return "El nombre del producto es obligatorio.";
+    if (!Number.isFinite(payload.precioBase) || payload.precioBase < 0) {
+      return "El precio base debe ser un número válido (≥ 0).";
+    }
+    for (const v of payload.variantes) {
+      if (!Number.isInteger(v.stock) || v.stock < 0) {
+        return "El stock de cada variante debe ser un entero ≥ 0.";
+      }
+      if (
+        v.precioOverride != null &&
+        (!Number.isFinite(v.precioOverride) || v.precioOverride < 0)
+      ) {
+        return "El precio de cada variante debe ser un número válido (≥ 0).";
+      }
+    }
+    return null;
+  }
+
+  function guardar() {
+    setError(null);
+    const payload = construirPayload();
+
+    const errCliente = validarCliente(payload);
+    if (errCliente) {
+      setError(errCliente);
+      return;
+    }
+
+    startTransition(async () => {
+      const res = esEdicion
+        ? await actualizarProductoAction(producto!.id, payload)
+        : await crearProductoAction(payload);
+
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+
+      router.push("/panel/productos");
+      router.refresh();
+    });
+  }
+
+  return (
+    <div className="max-w-4xl">
+      {/* Datos básicos */}
+      <section className="mb-5 rounded-md border border-linea bg-white p-6">
+        <h2 className="font-serif text-lg text-tinta">Datos básicos</h2>
+        <p className="mb-5 text-sm text-gris">
+          Información principal que verán las clientas en la ficha del producto.
+        </p>
+
+        <div className="mb-4">
+          <label className={CLASE_LABEL} htmlFor="nombre">
+            Nombre del producto
+          </label>
+          <input
+            id="nombre"
+            type="text"
+            value={nombre}
+            onChange={(e) => setNombre(e.target.value)}
+            disabled={pendiente}
+            className={CLASE_INPUT}
+            placeholder="Ej. Figura Naruto Uzumaki"
+          />
+        </div>
+
+        <div className="mb-4">
+          <label className={CLASE_LABEL} htmlFor="slug">
+            Slug (URL)
+          </label>
+          <input
+            id="slug"
+            type="text"
+            value={slug}
+            onChange={(e) => setSlug(e.target.value)}
+            disabled={pendiente}
+            className={CLASE_INPUT}
+            placeholder="Se genera del nombre si lo dejas vacío"
+          />
+          <p className="mt-1.5 text-xs text-gris">
+            Déjalo vacío para autogenerarlo desde el nombre (minúsculas, sin
+            acentos, guiones).
+          </p>
+        </div>
+
+        <div className="mb-4 grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className={CLASE_LABEL} htmlFor="categoria">
+              Categoría
+            </label>
+            <select
+              id="categoria"
+              value={categoriaId}
+              onChange={(e) => setCategoriaId(e.target.value)}
+              disabled={pendiente}
+              className={CLASE_INPUT}
+            >
+              <option value="">Sin categoría</option>
+              {categorias.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.nombre}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className={CLASE_LABEL} htmlFor="precio">
+              Precio base
+            </label>
+            <input
+              id="precio"
+              type="number"
+              min="0"
+              step="0.01"
+              inputMode="decimal"
+              value={precioBase}
+              onChange={(e) => setPrecioBase(e.target.value)}
+              disabled={pendiente}
+              className={CLASE_INPUT}
+              placeholder="0.00"
+            />
+            <p className="mt-1.5 text-xs text-gris">
+              Cada variante puede ajustar su propio precio.
+            </p>
+          </div>
+        </div>
+
+        <div className="mb-4">
+          <label className={CLASE_LABEL} htmlFor="estado">
+            Estado
+          </label>
+          <select
+            id="estado"
+            value={estado}
+            onChange={(e) => setEstado(e.target.value as EstadoProducto)}
+            disabled={pendiente}
+            className={`${CLASE_INPUT} max-w-xs`}
+          >
+            {ESTADOS.map((e) => (
+              <option key={e.valor} value={e.valor}>
+                {e.etiqueta}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className={CLASE_LABEL} htmlFor="descripcion">
+            Descripción
+          </label>
+          <textarea
+            id="descripcion"
+            value={descripcion}
+            onChange={(e) => setDescripcion(e.target.value)}
+            disabled={pendiente}
+            rows={4}
+            className={`${CLASE_INPUT} resize-y`}
+            placeholder="Detalles del producto…"
+          />
+        </div>
+      </section>
+
+      {/* Preventa */}
+      <section className="mb-5 rounded-md border border-linea bg-white p-6">
+        <h2 className="font-serif text-lg text-tinta">Preventa</h2>
+        <p className="mb-5 text-sm text-gris">
+          Activa la preventa para cobrar un anticipo antes de que llegue el
+          producto.
+        </p>
+
+        <label className="flex cursor-pointer items-center gap-3 text-sm text-tinta">
+          <input
+            type="checkbox"
+            checked={esPreventa}
+            onChange={(e) => setEsPreventa(e.target.checked)}
+            disabled={pendiente}
+            className="h-4 w-4 accent-rosa-vivo"
+          />
+          Es preventa (las clientas pagan un anticipo y el saldo al llegar la
+          mercancía)
+        </label>
+
+        {esPreventa ? (
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className={CLASE_LABEL} htmlFor="anticipo">
+                % de anticipo
+              </label>
+              <select
+                id="anticipo"
+                value={anticipoPct}
+                onChange={(e) =>
+                  setAnticipoPct(Number(e.target.value) as AnticipoPct)
+                }
+                disabled={pendiente}
+                className={CLASE_INPUT}
+              >
+                {ANTICIPOS.map((a) => (
+                  <option key={a} value={a}>
+                    {a}%
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={CLASE_LABEL} htmlFor="fecha">
+                Fecha estimada de llegada
+              </label>
+              <input
+                id="fecha"
+                type="date"
+                value={fechaLlegada}
+                onChange={(e) => setFechaLlegada(e.target.value)}
+                disabled={pendiente}
+                className={CLASE_INPUT}
+              />
+            </div>
+          </div>
+        ) : null}
+      </section>
+
+      {/* Variantes */}
+      <section className="mb-5 rounded-md border border-linea bg-white p-6">
+        <h2 className="font-serif text-lg text-tinta">Variantes</h2>
+        <p className="mb-5 text-sm text-gris">
+          Talla y color con su propio SKU, stock y precio. Si el producto no
+          tiene variantes, deja una sola fila "única" con su stock.
+        </p>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm">
+            <thead>
+              <tr className="border-b border-linea text-left text-xs uppercase tracking-wider text-gris">
+                <th className="px-2 py-2 font-semibold">Talla</th>
+                <th className="px-2 py-2 font-semibold">Color</th>
+                <th className="px-2 py-2 font-semibold">SKU</th>
+                <th className="px-2 py-2 font-semibold">Stock</th>
+                <th className="px-2 py-2 font-semibold">Precio (opcional)</th>
+                <th className="px-2 py-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {variantes.map((f) => (
+                <tr key={f.clave} className="border-b border-linea last:border-0">
+                  <td className="px-2 py-2">
+                    <input
+                      type="text"
+                      value={f.talla}
+                      onChange={(e) =>
+                        actualizarFila(f.clave, "talla", e.target.value)
+                      }
+                      disabled={pendiente}
+                      className={CLASE_INPUT}
+                      placeholder="—"
+                    />
+                  </td>
+                  <td className="px-2 py-2">
+                    <input
+                      type="text"
+                      value={f.color}
+                      onChange={(e) =>
+                        actualizarFila(f.clave, "color", e.target.value)
+                      }
+                      disabled={pendiente}
+                      className={CLASE_INPUT}
+                      placeholder="—"
+                    />
+                  </td>
+                  <td className="px-2 py-2">
+                    <input
+                      type="text"
+                      value={f.sku}
+                      onChange={(e) =>
+                        actualizarFila(f.clave, "sku", e.target.value)
+                      }
+                      disabled={pendiente}
+                      className={`${CLASE_INPUT} font-mono`}
+                      placeholder="SKU"
+                    />
+                  </td>
+                  <td className="px-2 py-2">
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      inputMode="numeric"
+                      value={f.stock}
+                      onChange={(e) =>
+                        actualizarFila(f.clave, "stock", e.target.value)
+                      }
+                      disabled={pendiente}
+                      className={`${CLASE_INPUT} font-mono`}
+                    />
+                  </td>
+                  <td className="px-2 py-2">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      inputMode="decimal"
+                      value={f.precioOverride}
+                      onChange={(e) =>
+                        actualizarFila(f.clave, "precioOverride", e.target.value)
+                      }
+                      disabled={pendiente}
+                      className={`${CLASE_INPUT} font-mono`}
+                      placeholder="Base"
+                    />
+                  </td>
+                  <td className="px-2 py-2 text-center">
+                    <button
+                      type="button"
+                      onClick={() => quitarFila(f.clave)}
+                      disabled={pendiente || variantes.length <= 1}
+                      className="h-9 w-9 rounded-[10px] bg-[#fbedec] text-rojo transition-colors hover:bg-rojo hover:text-white disabled:opacity-40 disabled:hover:bg-[#fbedec] disabled:hover:text-rojo"
+                      aria-label="Quitar variante"
+                    >
+                      ×
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <button
+          type="button"
+          onClick={agregarFila}
+          disabled={pendiente}
+          className="mt-4 rounded-[10px] border border-dashed border-dorado px-4 py-2 text-sm text-dorado-osc transition-colors hover:border-solid hover:bg-rosa-suave disabled:opacity-50"
+        >
+          + Agregar variante
+        </button>
+      </section>
+
+      {error ? (
+        <p className="mb-4 rounded-[10px] border border-rojo/40 bg-[#fbedec] px-4 py-3 text-sm text-rojo">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="flex items-center justify-end gap-3">
+        <button
+          type="button"
+          onClick={() => router.push("/panel/productos")}
+          disabled={pendiente}
+          className="rounded-[10px] border border-linea bg-white px-5 py-2.5 text-sm text-gris transition-colors hover:border-dorado hover:text-dorado-osc disabled:opacity-50"
+        >
+          Cancelar
+        </button>
+        <button
+          type="button"
+          onClick={guardar}
+          disabled={pendiente}
+          className="rounded-full border border-rosa-vivo bg-rosa-vivo px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-rosa-vivo/90 disabled:opacity-50"
+        >
+          {pendiente
+            ? "Guardando…"
+            : esEdicion
+              ? "Guardar cambios"
+              : "Crear producto"}
+        </button>
+      </div>
+    </div>
+  );
+}

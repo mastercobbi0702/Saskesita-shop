@@ -7,12 +7,13 @@ import {
   BadgeEstado,
   etiquetaMetodo,
 } from "../../_componentes/etiquetas";
-import type { EstadoPago } from "@/types/database";
+import { PanelAccionesPedido } from "./_componentes/panel-acciones-pedido";
+import type { EstadoPago, Paqueteria } from "@/types/database";
 
 /**
  * Detalle de un pedido: artículos, totales, pagos, dirección y datos del
- * cliente. El cambio de estado/guía queda como "próximamente" (no existe aún
- * una RPC dedicada para ello).
+ * cliente, con un panel de acciones para cambiar el estado y registrar la guía
+ * de envío.
  */
 
 const ESTADO_PAGO: Record<EstadoPago, string> = {
@@ -244,11 +245,13 @@ export default async function PaginaPedidoDetalle({
           </section>
 
           <section className="rounded-md border border-linea bg-white p-6">
-            <h2 className="mb-2 font-serif text-lg text-tinta">Acciones</h2>
-            <p className="rounded-sm border border-dashed border-linea bg-crema p-4 text-sm text-gris">
-              Cambiar estado y registrar guía de envío estará disponible
-              próximamente.
-            </p>
+            <h2 className="mb-4 font-serif text-lg text-tinta">Acciones</h2>
+            <PanelAccionesPedido
+              pedidoId={pedido.id}
+              estadoActual={pedido.estado}
+              paqueteriaActual={pedido.paqueteria as Paqueteria | null}
+              guiaActual={pedido.guia_tracking}
+            />
           </section>
         </div>
       </div>

@@ -1,0 +1,380 @@
+"use server";
+
+import { createClient } from "@/lib/supabase/server";
+import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
+import type { AnticipoPct, EstadoProducto } from "@/types/database";
+
+/**
+ * Server Actions del alta y edición de productos (catálogo del panel).
+ *
+ * El admin autenticado escribe gracias a las políticas RLS `*_admin_all`
+ * (no se usa service_role). Aun así, cada acción valida primero que quien la
+ * invoca sea personal administrativo, y traduce los errores de la base a
+ * mensajes claros para el cliente.
+ */
+
+// ---------------------------------------------------------------------------
+// Tipos de entrada (compartidos con el formulario cliente)
+// ---------------------------------------------------------------------------
+
+/** Datos de una variante tal como llegan del formulario. */
+export interface VarianteInput {
+  /** Id de la variante existente; `null`/ausente si es nueva. */
+  id?: string | null;
+  talla: string | null;
+  color: string | null;
+  sku: string | null;
+  precioOverride: number | null;
+  stock: number;
+}
+
+/** Datos completos del producto que envía el formulario. */
+export interface ProductoInput {
+  nombre: string;
+  slug: string;
+  descripcion: string | null;
+  categoriaId: string | null;
+  precioBase: number;
+  estado: EstadoProducto;
+  esPreventa: boolean;
+  anticipoPct: AnticipoPct | null;
+  fechaEstimadaLlegada: string | null;
+  variantes: VarianteInput[];
+}
+
+export type ResultadoCrear =
+  | { ok: true; id: string }
+  | { ok: false; error: string };
+
+export type ResultadoActualizar =
+  | { ok: true }
+  | { ok: false; error: string };
+
+// ---------------------------------------------------------------------------
+// Utilidades
+// ---------------------------------------------------------------------------
+
+/**
+ * Genera un slug a partir de un texto: minúsculas, sin acentos, espacios y
+ * separadores → guiones, sin caracteres raros. Igual que el del formulario,
+ * pero replicado en el servidor para no confiar en la entrada del cliente.
+ */
+export async function generarSlug(texto: string): Promise<string> {
+  return texto
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "") // quita los diacríticos (acentos)
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, "") // solo letras/números/espacios/guiones
+    .replace(/[\s_-]+/g, "-") // espacios y guiones repetidos → uno
+    .replace(/^-+|-+$/g, ""); // sin guiones al inicio/fin
+}
+
+/** Código Postgres de violación de UNIQUE. */
+const ERR_UNIQUE = "23505";
+
+/** Valida y normaliza la entrada del producto. */
+function validarProducto(datos: ProductoInput): string | null {
+  if (!datos.nombre.trim()) return "El nombre del producto es obligatorio.";
+  if (!Number.isFinite(datos.precioBase) || datos.precioBase < 0) {
+    return "El precio base debe ser un número mayor o igual a 0.";
+  }
+  if (datos.esPreventa && datos.anticipoPct == null) {
+    return "Una preventa necesita un porcentaje de anticipo (30, 50 o 100).";
+  }
+  if (datos.variantes.length === 0) {
+    return "El producto necesita al menos una variante.";
+  }
+  for (const v of datos.variantes) {
+    if (!Number.isInteger(v.stock) || v.stock < 0) {
+      return "El stock de cada variante debe ser un entero mayor o igual a 0.";
+    }
+    if (
+      v.precioOverride != null &&
+      (!Number.isFinite(v.precioOverride) || v.precioOverride < 0)
+    ) {
+      return "El precio de cada variante debe ser un número mayor o igual a 0.";
+    }
+  }
+  // SKUs duplicados dentro del mismo formulario (la BD también lo rechaza).
+  const skus = datos.variantes
+    .map((v) => v.sku?.trim())
+    .filter((s): s is string => !!s);
+  if (new Set(skus).size !== skus.length) {
+    return "Hay SKUs repetidos entre las variantes; cada SKU debe ser único.";
+  }
+  return null;
+}
+
+/** Normaliza una cadena opcional: vacía → null, recortada en otro caso. */
+function textoOpcional(valor: string | null): string | null {
+  if (valor == null) return null;
+  const limpio = valor.trim();
+  return limpio === "" ? null : limpio;
+}
+
+// ---------------------------------------------------------------------------
+// Alta de producto
+// ---------------------------------------------------------------------------
+
+/**
+ * Crea un producto con sus variantes y el inventario inicial de cada una.
+ *
+ * Inserta en `productos` (returning id); luego, por cada variante, inserta en
+ * `variantes` (returning id) y su fila 1:1 en `inventario` con el stock dado.
+ * Si el slug ya existe, devuelve un error claro. Si algo falla a mitad, intenta
+ * limpiar el producto recién creado para no dejar basura.
+ */
+export async function crearProductoAction(
+  datos: ProductoInput,
+): Promise<ResultadoCrear> {
+  const admin = await obtenerUsuarioAdmin();
+  if (!admin) return { ok: false, error: "No autorizado." };
+
+  const errorValidacion = validarProducto(datos);
+  if (errorValidacion) return { ok: false, error: errorValidacion };
+
+  const supabase = await createClient();
+
+  const slug = datos.slug.trim()
+    ? await generarSlug(datos.slug)
+    : await generarSlug(datos.nombre);
+  if (!slug) {
+    return { ok: false, error: "No se pudo generar un slug válido del nombre." };
+  }
+
+  const anticipoPct = datos.esPreventa ? datos.anticipoPct : null;
+  const fechaLlegada = datos.esPreventa ? datos.fechaEstimadaLlegada : null;
+
+  // 1) Insertar producto.
+  const { data: prodCreado, error: errProd } = await supabase
+    .from("productos")
+    .insert({
+      nombre: datos.nombre.trim(),
+      slug,
+      descripcion: textoOpcional(datos.descripcion),
+      categoria_id: datos.categoriaId,
+      precio_base: datos.precioBase,
+      estado: datos.estado,
+      es_preventa: datos.esPreventa,
+      anticipo_pct: anticipoPct,
+      fecha_estimada_llegada: fechaLlegada,
+    })
+    .select("id")
+    .single<{ id: string }>();
+
+  if (errProd || !prodCreado) {
+    if (errProd?.code === ERR_UNIQUE) {
+      return {
+        ok: false,
+        error: `Ya existe un producto con el slug "${slug}". Cambia el nombre o el slug.`,
+      };
+    }
+    return { ok: false, error: "No se pudo crear el producto." };
+  }
+
+  const productoId = prodCreado.id;
+
+  // 2) Insertar variantes + inventario.
+  for (const v of datos.variantes) {
+    const { data: varCreada, error: errVar } = await supabase
+      .from("variantes")
+      .insert({
+        producto_id: productoId,
+        talla: textoOpcional(v.talla),
+        color: textoOpcional(v.color),
+        sku: textoOpcional(v.sku),
+        precio_override: v.precioOverride,
+        activo: true,
+      })
+      .select("id")
+      .single<{ id: string }>();
+
+    if (errVar || !varCreada) {
+      // Limpieza: borrar el producto (cascada elimina variantes/inventario).
+      await supabase.from("productos").delete().eq("id", productoId);
+      if (errVar?.code === ERR_UNIQUE) {
+        return {
+          ok: false,
+          error: `El SKU "${v.sku}" ya está en uso por otra variante.`,
+        };
+      }
+      return { ok: false, error: "No se pudo crear una de las variantes." };
+    }
+
+    const { error: errInv } = await supabase.from("inventario").insert({
+      variante_id: varCreada.id,
+      stock_actual: v.stock,
+    });
+
+    if (errInv) {
+      await supabase.from("productos").delete().eq("id", productoId);
+      return { ok: false, error: "No se pudo registrar el inventario inicial." };
+    }
+  }
+
+  return { ok: true, id: productoId };
+}
+
+// ---------------------------------------------------------------------------
+// Edición de producto
+// ---------------------------------------------------------------------------
+
+/**
+ * Actualiza un producto y reconcilia sus variantes:
+ * - variantes con `id` existente → se actualizan (datos + stock),
+ * - variantes sin `id` → se crean (variante + inventario),
+ * - variantes que ya no están en el formulario → se eliminan (la cascada de
+ *   `variantes → inventario` evita filas huérfanas).
+ *
+ * No es transaccional perfecto (suficiente para el MVP), pero evita dejar
+ * variantes/inventario sin su contraparte.
+ */
+export async function actualizarProductoAction(
+  id: string,
+  datos: ProductoInput,
+): Promise<ResultadoActualizar> {
+  const admin = await obtenerUsuarioAdmin();
+  if (!admin) return { ok: false, error: "No autorizado." };
+
+  const errorValidacion = validarProducto(datos);
+  if (errorValidacion) return { ok: false, error: errorValidacion };
+
+  const supabase = await createClient();
+
+  const slug = datos.slug.trim()
+    ? await generarSlug(datos.slug)
+    : await generarSlug(datos.nombre);
+  if (!slug) {
+    return { ok: false, error: "No se pudo generar un slug válido del nombre." };
+  }
+
+  const anticipoPct = datos.esPreventa ? datos.anticipoPct : null;
+  const fechaLlegada = datos.esPreventa ? datos.fechaEstimadaLlegada : null;
+
+  // 1) Actualizar producto.
+  const { error: errProd } = await supabase
+    .from("productos")
+    .update({
+      nombre: datos.nombre.trim(),
+      slug,
+      descripcion: textoOpcional(datos.descripcion),
+      categoria_id: datos.categoriaId,
+      precio_base: datos.precioBase,
+      estado: datos.estado,
+      es_preventa: datos.esPreventa,
+      anticipo_pct: anticipoPct,
+      fecha_estimada_llegada: fechaLlegada,
+    })
+    .eq("id", id);
+
+  if (errProd) {
+    if (errProd.code === ERR_UNIQUE) {
+      return {
+        ok: false,
+        error: `Ya existe otro producto con el slug "${slug}". Cambia el nombre o el slug.`,
+      };
+    }
+    return { ok: false, error: "No se pudo actualizar el producto." };
+  }
+
+  // 2) Determinar qué variantes hay que borrar (existían y ya no se enviaron).
+  const { data: existentes, error: errExist } = await supabase
+    .from("variantes")
+    .select("id")
+    .eq("producto_id", id);
+
+  if (errExist) {
+    return { ok: false, error: "No se pudieron leer las variantes actuales." };
+  }
+
+  const idsEnviados = new Set(
+    datos.variantes.map((v) => v.id).filter((v): v is string => !!v),
+  );
+  const idsABorrar = (existentes as { id: string }[])
+    .map((v) => v.id)
+    .filter((vid) => !idsEnviados.has(vid));
+
+  if (idsABorrar.length > 0) {
+    const { error: errDel } = await supabase
+      .from("variantes")
+      .delete()
+      .in("id", idsABorrar);
+    if (errDel) {
+      return { ok: false, error: "No se pudieron eliminar variantes retiradas." };
+    }
+  }
+
+  // 3) Crear/actualizar las variantes enviadas (+ su inventario).
+  for (const v of datos.variantes) {
+    if (v.id) {
+      // Actualizar variante existente.
+      const { error: errUpd } = await supabase
+        .from("variantes")
+        .update({
+          talla: textoOpcional(v.talla),
+          color: textoOpcional(v.color),
+          sku: textoOpcional(v.sku),
+          precio_override: v.precioOverride,
+        })
+        .eq("id", v.id);
+
+      if (errUpd) {
+        if (errUpd.code === ERR_UNIQUE) {
+          return {
+            ok: false,
+            error: `El SKU "${v.sku}" ya está en uso por otra variante.`,
+          };
+        }
+        return { ok: false, error: "No se pudo actualizar una variante." };
+      }
+
+      // Ajustar stock (upsert por si faltara la fila de inventario).
+      const { error: errInv } = await supabase
+        .from("inventario")
+        .upsert(
+          { variante_id: v.id, stock_actual: v.stock, actualizado_en: new Date().toISOString() },
+          { onConflict: "variante_id" },
+        );
+      if (errInv) {
+        return { ok: false, error: "No se pudo actualizar el inventario." };
+      }
+    } else {
+      // Crear variante nueva + inventario.
+      const { data: varCreada, error: errVar } = await supabase
+        .from("variantes")
+        .insert({
+          producto_id: id,
+          talla: textoOpcional(v.talla),
+          color: textoOpcional(v.color),
+          sku: textoOpcional(v.sku),
+          precio_override: v.precioOverride,
+          activo: true,
+        })
+        .select("id")
+        .single<{ id: string }>();
+
+      if (errVar || !varCreada) {
+        if (errVar?.code === ERR_UNIQUE) {
+          return {
+            ok: false,
+            error: `El SKU "${v.sku}" ya está en uso por otra variante.`,
+          };
+        }
+        return { ok: false, error: "No se pudo crear una nueva variante." };
+      }
+
+      const { error: errInv } = await supabase.from("inventario").insert({
+        variante_id: varCreada.id,
+        stock_actual: v.stock,
+      });
+      if (errInv) {
+        // Revertir la variante recién creada para no dejarla sin inventario.
+        await supabase.from("variantes").delete().eq("id", varCreada.id);
+        return { ok: false, error: "No se pudo registrar el inventario de la nueva variante." };
+      }
+    }
+  }
+
+  return { ok: true };
+}

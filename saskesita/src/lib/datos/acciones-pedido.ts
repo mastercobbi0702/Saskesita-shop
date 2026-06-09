@@ -31,6 +31,8 @@ export interface EntradaPedido {
   paqueteria: Paqueteria;
   metodoPago: MetodoPago;
   items: ItemPedido[];
+  /** Si el cliente con sesión quiere aplicar su saldo a favor al pago de hoy. */
+  usarSaldo?: boolean;
 }
 
 export type ResultadoPedido =
@@ -73,6 +75,7 @@ export async function crearPedidoAction(
     },
     paqueteria: entrada.paqueteria,
     metodo_pago: entrada.metodoPago,
+    usar_saldo: entrada.usarSaldo ?? false,
     items: entrada.items.map((i) => ({
       variante_id: i.varianteId,
       cantidad: Math.max(1, Math.floor(i.cantidad)),

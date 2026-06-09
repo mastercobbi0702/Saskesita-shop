@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarProductosAdmin } from "@/lib/datos/admin";
 import { pesos } from "@/lib/formato";
@@ -8,7 +9,7 @@ import {
 
 /**
  * Catálogo de productos del panel: nombre, categoría, precio, estado y nº de
- * variantes. El alta/edición de producto queda como "próximamente".
+ * variantes, con alta ("Nuevo producto") y edición por fila.
  */
 export default async function PaginaProductos() {
   await requiereRol(["administradora"]);
@@ -17,14 +18,18 @@ export default async function PaginaProductos() {
 
   return (
     <div>
-      <EncabezadoPanel
-        titulo="Productos"
-        subtitulo={`${productos.length} producto(s) en el catálogo`}
-      />
-
-      <p className="mb-5 inline-block rounded-sm border border-dashed border-linea bg-white px-4 py-2 text-sm text-gris">
-        El alta y edición de productos estará disponible próximamente.
-      </p>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <EncabezadoPanel
+          titulo="Productos"
+          subtitulo={`${productos.length} producto(s) en el catálogo`}
+        />
+        <Link
+          href="/panel/productos/nuevo"
+          className="rounded-full border border-rosa-vivo bg-rosa-vivo px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-rosa-vivo/90"
+        >
+          + Nuevo producto
+        </Link>
+      </div>
 
       <div className="overflow-hidden rounded-md border border-linea bg-white">
         {productos.length === 0 ? (
@@ -40,6 +45,7 @@ export default async function PaginaProductos() {
                 <th className="px-4 py-3 font-semibold">Precio</th>
                 <th className="px-4 py-3 font-semibold">Variantes</th>
                 <th className="px-4 py-3 font-semibold">Estado</th>
+                <th className="px-4 py-3 font-semibold text-right">Acción</th>
               </tr>
             </thead>
             <tbody>
@@ -61,6 +67,14 @@ export default async function PaginaProductos() {
                       estado={p.estado}
                       esPreventa={p.esPreventa}
                     />
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <Link
+                      href={`/panel/productos/${p.id}/editar`}
+                      className="text-sm text-rosa-vivo hover:underline"
+                    >
+                      Editar
+                    </Link>
                   </td>
                 </tr>
               ))}

@@ -52,7 +52,13 @@ function esCpAcapulco(cp: string): boolean {
   return /^39[3-9]\d{2}$/.test(cp.trim());
 }
 
-export default function FormularioCheckout({ config }: { config: ConfigCheckout }) {
+export default function FormularioCheckout({
+  config,
+  saldoDisponible,
+}: {
+  config: ConfigCheckout;
+  saldoDisponible: number;
+}) {
   const router = useRouter();
   const { articulos, cargado, subtotal, anticipoHoy, saldoPosterior, vaciar } =
     useCarrito();
@@ -67,6 +73,7 @@ export default function FormularioCheckout({ config }: { config: ConfigCheckout 
   const [cp, setCp] = useState("");
   const [paqueteria, setPaqueteria] = useState<Paqueteria>("estafeta");
   const [metodoPago, setMetodoPago] = useState<MetodoPago>("mercadopago");
+  const [usarSaldo, setUsarSaldo] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const acapulco = esCpAcapulco(cp);
@@ -74,6 +81,9 @@ export default function FormularioCheckout({ config }: { config: ConfigCheckout 
   const envio = envioGratis ? 0 : config.tarifas[paqueteria] ?? 0;
   const total = subtotal + envio;
   const aPagarHoy = anticipoHoy + envio;
+  // Saldo a favor aplicable hoy (no puede exceder lo que se paga hoy).
+  const saldoAplicado = usarSaldo ? Math.min(saldoDisponible, aPagarHoy) : 0;
+  const aPagarFinal = aPagarHoy - saldoAplicado;
 
   const itemsResumen = useMemo(() => articulos, [articulos]);
 
@@ -122,6 +132,7 @@ export default function FormularioCheckout({ config }: { config: ConfigCheckout 
         },
         paqueteria,
         metodoPago,
+        usarSaldo,
         items: articulos.map((a) => ({
           varianteId: a.varianteId,
           cantidad: a.cantidad,
@@ -352,9 +363,34 @@ export default function FormularioCheckout({ config }: { config: ConfigCheckout 
             </div>
           )}
 
+          {/* Saldo a favor (puntos canjeados): solo si el cliente con sesión tiene */}
+          {saldoDisponible > 0 && (
+            <label className="my-2 flex cursor-pointer items-start gap-2 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[12px_14px] text-[13px] text-[#5a4750]">
+              <input
+                type="checkbox"
+                checked={usarSaldo}
+                onChange={(e) => setUsarSaldo(e.target.checked)}
+                className="mt-[3px] accent-rosa-vivo"
+              />
+              <span>
+                Usar mi saldo a favor (<b className="text-dorado-osc">{pesos(saldoDisponible)}</b>)
+                <span className="block text-[11.5px] text-gris">
+                  Se descuenta de lo que pagas hoy. 💖
+                </span>
+              </span>
+            </label>
+          )}
+
+          {saldoAplicado > 0 && (
+            <div className="mb-[10px] flex justify-between text-[14px] text-verde">
+              <span>Saldo a favor aplicado</span>
+              <span>−{pesos(saldoAplicado)}</span>
+            </div>
+          )}
+
           <div className="mt-1 flex justify-between text-[16px] text-tinta">
             <span>A pagar hoy</span>
-            <b className="font-serif text-[20px]">{pesos(aPagarHoy)}</b>
+            <b className="font-serif text-[20px]">{pesos(aPagarFinal)}</b>
           </div>
           {saldoPosterior === 0 && (
             <div className="mt-1 text-right text-[12px] text-gris">

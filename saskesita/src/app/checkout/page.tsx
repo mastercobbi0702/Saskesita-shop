@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import {
+  obtenerConfigCheckout,
+  obtenerMiSaldoDisponible,
+} from "@/lib/datos/pedidos";
 import FormularioCheckout from "./_componentes/formulario-checkout";
 
 export const metadata: Metadata = {
@@ -9,7 +12,10 @@ export const metadata: Metadata = {
 };
 
 export default async function CheckoutPage() {
-  const config = await obtenerConfigCheckout();
+  const [config, saldoDisponible] = await Promise.all([
+    obtenerConfigCheckout(),
+    obtenerMiSaldoDisponible(),
+  ]);
 
   return (
     <>
@@ -34,7 +40,7 @@ export default async function CheckoutPage() {
 
       <main className="flex-1">
         <div className="mx-auto max-w-[1100px] px-7">
-          <FormularioCheckout config={config} />
+          <FormularioCheckout config={config} saldoDisponible={saldoDisponible} />
         </div>
       </main>
     </>

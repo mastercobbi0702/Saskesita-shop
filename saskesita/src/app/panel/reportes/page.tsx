@@ -1,14 +1,237 @@
 import { requiereRol } from "@/lib/auth/roles";
-import { Proximamente } from "../_componentes/proximamente";
+import {
+  reporteVentas,
+  reporteProductos,
+  reportePedidos,
+  reporteClientes,
+  UMBRAL_STOCK_BAJO,
+} from "@/lib/datos/reportes-admin";
+import { pesos } from "@/lib/formato";
+import { EncabezadoPanel, etiquetaEstado } from "../_componentes/etiquetas";
+import type { EstadoPedido } from "@/types/database";
+
+/**
+ * Reportes: cuatro bloques con datos reales (ventas, productos/inventario,
+ * pedidos/envíos y clientes). Solo números y listas, sin gráficas. Cada bloque
+ * se alimenta de una consulta de agregación en `reportes-admin.ts`.
+ */
+
+/** Tarjeta con una métrica grande (etiqueta + valor + pie opcional). */
+function TarjetaMetrica({
+  etiqueta,
+  valor,
+  pie,
+  alerta,
+}: {
+  etiqueta: string;
+  valor: string | number;
+  pie?: string;
+  alerta?: boolean;
+}) {
+  return (
+    <div className="rounded-md border border-linea bg-white p-5">
+      <p className="text-xs uppercase tracking-wider text-gris">{etiqueta}</p>
+      <p
+        className={`mt-2 font-serif text-3xl ${
+          alerta ? "text-rojo" : "text-tinta"
+        }`}
+      >
+        {valor}
+      </p>
+      {pie ? <p className="mt-1 text-xs text-gris">{pie}</p> : null}
+    </div>
+  );
+}
+
+/** Sección de reporte con título y contenido. */
+function BloqueReporte({
+  titulo,
+  subtitulo,
+  children,
+}: {
+  titulo: string;
+  subtitulo?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="mb-8">
+      <h2 className="font-serif text-lg text-tinta">{titulo}</h2>
+      {subtitulo ? (
+        <p className="mb-4 mt-1 text-xs text-gris">{subtitulo}</p>
+      ) : (
+        <div className="mb-4" />
+      )}
+      {children}
+    </section>
+  );
+}
 
 export default async function PaginaReportes() {
   await requiereRol(["administradora"]);
 
+  const [ventas, productos, pedidos, clientes] = await Promise.all([
+    reporteVentas(),
+    reporteProductos(),
+    reportePedidos(),
+    reporteClientes(),
+  ]);
+
+  // Desglose de pedidos por estado (solo estados con al menos uno).
+  const desglosePedidos = (
+    Object.entries(pedidos.pedidosPorEstado) as [EstadoPedido, number][]
+  )
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1]);
+
   return (
-    <Proximamente
-      titulo="Reportes"
-      emoji="📊"
-      descripcion="Aquí encontrarás reportes de ventas, inventario, pedidos y clientes. Estamos trabajando en ello."
-    />
+    <div>
+      <EncabezadoPanel
+        titulo="Reportes"
+        subtitulo="Resumen de ventas, inventario, pedidos y clientes con datos reales."
+      />
+
+      {/* 1) Ventas / ingresos */}
+      <BloqueReporte
+        titulo="Ventas e ingresos"
+        subtitulo="Sobre pedidos pagados, enviados y entregados."
+      >
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+          <TarjetaMetrica
+            etiqueta="Total vendido"
+            valor={pesos(ventas.totalVendido)}
+            pie="Ingresos confirmados"
+          />
+          <TarjetaMetrica
+            etiqueta="Pedidos pagados"
+            valor={ventas.numPedidos}
+            pie="Cuentan como venta"
+          />
+          <TarjetaMetrica
+            etiqueta="Ticket promedio"
+            valor={pesos(ventas.ticketPromedio)}
+            pie="Por pedido pagado"
+          />
+        </div>
+      </BloqueReporte>
+
+      {/* 2) Productos / inventario */}
+      <BloqueReporte
+        titulo="Productos e inventario"
+        subtitulo={`${productos.totalProductos} productos en el catálogo · ${productos.piezasTotales} piezas en inventario.`}
+      >
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <TarjetaMetrica
+            etiqueta="Activos"
+            valor={productos.productosPorEstado.activo}
+            pie="Publicados en la tienda"
+          />
+          <TarjetaMetrica
+            etiqueta="Borradores"
+            valor={productos.productosPorEstado.borrador}
+            pie="Sin publicar"
+          />
+          <TarjetaMetrica
+            etiqueta="Piezas en inventario"
+            valor={productos.piezasTotales}
+            pie="Stock total"
+          />
+          <TarjetaMetrica
+            etiqueta="Variantes con stock bajo"
+            valor={productos.variantesStockBajo}
+            pie={`Quedan ${UMBRAL_STOCK_BAJO} piezas o menos`}
+            alerta={productos.variantesStockBajo > 0}
+          />
+        </div>
+
+        <div className="mt-5 rounded-md border border-linea bg-white p-6">
+          <h3 className="font-serif text-base text-tinta">
+            Top productos por unidades vendidas
+          </h3>
+          {productos.topProductos.length === 0 ? (
+            <p className="mt-2 text-sm text-gris">
+              Todavía no hay ventas registradas.
+            </p>
+          ) : (
+            <ol className="mt-3 space-y-2">
+              {productos.topProductos.map((p, i) => (
+                <li
+                  key={p.nombre}
+                  className="flex items-center justify-between gap-4 border-b border-linea pb-2 last:border-0 last:pb-0"
+                >
+                  <span className="text-sm text-tinta">
+                    <span className="mr-2 text-gris">{i + 1}.</span>
+                    {p.nombre}
+                  </span>
+                  <span className="font-serif text-tinta">
+                    {p.unidades}{" "}
+                    <span className="text-xs font-normal text-gris">uds.</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      </BloqueReporte>
+
+      {/* 3) Pedidos / envíos */}
+      <BloqueReporte
+        titulo="Pedidos y envíos"
+        subtitulo={`${pedidos.totalPedidos} pedidos en total.`}
+      >
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+          <TarjetaMetrica
+            etiqueta="Pedidos totales"
+            valor={pedidos.totalPedidos}
+            pie="Histórico de la tienda"
+          />
+          <TarjetaMetrica
+            etiqueta="Pendientes por validar"
+            valor={pedidos.porValidar}
+            pie="Pagos esperando revisión"
+            alerta={pedidos.porValidar > 0}
+          />
+          <TarjetaMetrica
+            etiqueta="Enviados"
+            valor={pedidos.enviados}
+            pie="En camino al cliente"
+          />
+        </div>
+
+        <div className="mt-5 rounded-md border border-linea bg-white p-6">
+          <h3 className="font-serif text-base text-tinta">Pedidos por estado</h3>
+          {desglosePedidos.length === 0 ? (
+            <p className="mt-2 text-sm text-gris">Todavía no hay pedidos.</p>
+          ) : (
+            <ul className="mt-3 flex flex-wrap gap-3">
+              {desglosePedidos.map(([estado, n]) => (
+                <li
+                  key={estado}
+                  className="flex items-center gap-2 rounded-sm border border-linea bg-crema px-3 py-2 text-sm"
+                >
+                  <span className="text-gris">{etiquetaEstado(estado)}</span>
+                  <span className="font-serif text-tinta">{n}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </BloqueReporte>
+
+      {/* 4) Clientes */}
+      <BloqueReporte titulo="Clientes">
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+          <TarjetaMetrica
+            etiqueta="Clientes registrados"
+            valor={clientes.totalClientes}
+            pie="Con cuenta en la tienda"
+          />
+          <TarjetaMetrica
+            etiqueta="Clientes con pedidos"
+            valor={clientes.conPedidos}
+            pie="Al menos una compra asociada"
+          />
+        </div>
+      </BloqueReporte>
+    </div>
   );
 }
