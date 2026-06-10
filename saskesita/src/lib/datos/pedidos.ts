@@ -1,10 +1,16 @@
+import { unstable_cache } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { crearClientePublico } from "@/lib/supabase/publico";
 import type { EstadoPedido, MetodoPago, Paqueteria } from "@/types/database";
 
 /**
  * Lectura de datos para el flujo de pedido (lado servidor, anon key).
  * Las escrituras viven en `acciones-pedido.ts` (Server Action) y usan las
  * funciones SECURITY DEFINER `crear_pedido` / `obtener_pedido_publico`.
+ *
+ * Solo `obtenerConfigCheckout` se cachea: su RPC `obtener_config_publica` es
+ * pública (security definer) e idéntica para todos. Las lecturas de saldo y de
+ * pedido dependen del usuario (RLS / email-secreto) y NO se cachean.
  */
 
 export interface ConfigCheckout {
@@ -22,9 +28,11 @@ const TARIFAS_DEFECTO: Record<Paqueteria, number> = {
   correos: 100,
 };
 
-/** Configuración pública para el checkout (tarifas, umbral, datos bancarios). */
-export async function obtenerConfigCheckout(): Promise<ConfigCheckout> {
-  const supabase = await createClient();
+/** Configuración pública del checkout (sin caché, uso interno). */
+async function obtenerConfigCheckoutImpl(): Promise<ConfigCheckout> {
+  // Cliente sin cookies: lo exige `unstable_cache` (no puede leer datos de
+  // request) y la RPC `obtener_config_publica` es accesible para `anon`.
+  const supabase = crearClientePublico();
   const { data } = await supabase.rpc("obtener_config_publica");
   const c = (data ?? {}) as Record<string, unknown>;
 
@@ -39,6 +47,13 @@ export async function obtenerConfigCheckout(): Promise<ConfigCheckout> {
     contacto: (c.contacto as ConfigCheckout["contacto"]) ?? null,
   };
 }
+
+/** Configuración pública para el checkout (tarifas, umbral, datos bancarios). Cacheada 60 s. */
+export const obtenerConfigCheckout = unstable_cache(
+  obtenerConfigCheckoutImpl,
+  ["config-checkout"],
+  { tags: ["config", "config-checkout"], revalidate: 60 },
+);
 
 export interface PedidoPublicoItem {
   producto_nombre: string;

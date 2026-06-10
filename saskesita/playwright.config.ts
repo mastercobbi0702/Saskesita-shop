@@ -16,7 +16,9 @@ try {
  *                            sesión guardada por `auth.setup.ts`).
  *
  * Corre con: `npm run test:e2e` (o `npx playwright test`).
- * El servidor de desarrollo se reutiliza si ya está corriendo.
+ * Levanta la app con el BUILD DE PRODUCCIÓN (ver `webServer` abajo) para que la
+ * suite sea estable y represente lo que se despliega; reutiliza el servidor en
+ * local si ya hay uno en :3000.
  */
 export default defineConfig({
   testDir: "./tests",
@@ -66,10 +68,15 @@ export default defineConfig({
     },
   ],
 
+  // Corremos contra el BUILD DE PRODUCCIÓN (no `next dev`): sin Fast Refresh ni
+  // doble render de StrictMode ni recompilación on-demand, el comportamiento es
+  // estable y representa lo que realmente se despliega. Esto elimina flakies de
+  // hidratación/timing propios del modo desarrollo. En local se reutiliza un
+  // servidor ya levantado; en CI siempre se construye y arranca de cero.
   webServer: {
-    command: "npm run dev",
+    command: "npm run build && npm run start",
     url: "http://localhost:3000",
-    reuseExistingServer: true,
-    timeout: 120_000,
+    reuseExistingServer: !process.env.CI,
+    timeout: 180_000,
   },
 });

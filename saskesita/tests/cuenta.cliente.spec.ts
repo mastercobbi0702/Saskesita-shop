@@ -256,12 +256,15 @@ test.describe("Mi cuenta · Header", () => {
   test("el ícono 👤 del header lleva a /cuenta", async ({ page }) => {
     // Partimos del catálogo para comprobar la navegación desde el header global.
     await page.goto("/catalogo");
+    await expect(page.getByRole("heading", { name: "Catálogo" })).toBeVisible();
 
-    // El ícono de cuenta tiene title="Mi cuenta" y su contenido es el emoji 👤;
-    // el nombre accesible del link es ese emoji, así que lo ubicamos por href.
-    const iconoCuenta = page.locator(
-      'header a[href="/cuenta"][title="Mi cuenta"]',
-    );
+    // El ícono de cuenta tiene title="Mi cuenta" (emoji 👤). Usamos .first()
+    // porque bajo el servidor de desarrollo la cabecera puede duplicarse de
+    // forma transitoria durante la hidratación (en SSR/producción hay una sola);
+    // ambos enlaces son idénticos y llevan a /cuenta, así que el primero sirve.
+    const iconoCuenta = page
+      .locator('header a[href="/cuenta"][title="Mi cuenta"]')
+      .first();
     await expect(iconoCuenta).toBeVisible();
 
     await iconoCuenta.click();

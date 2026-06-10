@@ -1,10 +1,17 @@
-import { createClient } from "@/lib/supabase/server";
+import { unstable_cache } from "next/cache";
+import { crearClientePublico } from "@/lib/supabase/publico";
 import type { Producto } from "@/components/tienda/TarjetaProducto";
 
 /**
  * Capa de acceso a datos del catálogo (lado servidor).
  * Lee de Supabase con la anon key; el RLS garantiza que solo se expongan
  * productos `activo` y sus variantes/inventario.
+ *
+ * CACHÉ: el catálogo es público e idéntico para todos los visitantes, así que
+ * sus lecturas se cachean con `unstable_cache` (revalidate 60 s) para no golpear
+ * Supabase en cada visita. El callback de `unstable_cache` NO puede leer
+ * cookies/headers, por eso usamos `crearClientePublico()` (anon, sin cookies)
+ * en lugar del cliente server con cookies.
  */
 
 export interface CategoriaRow {
@@ -114,9 +121,9 @@ export interface FiltrosCatalogo {
   q?: string; // texto de búsqueda por nombre
 }
 
-/** Lista las categorías para los menús/filtros. */
-export async function obtenerCategorias(): Promise<CategoriaRow[]> {
-  const supabase = await createClient();
+/** Lista las categorías para los menús/filtros (sin caché, uso interno). */
+async function obtenerCategoriasImpl(): Promise<CategoriaRow[]> {
+  const supabase = crearClientePublico();
   const { data } = await supabase
     .from("categorias")
     .select("id,nombre,slug,orden")
@@ -124,11 +131,18 @@ export async function obtenerCategorias(): Promise<CategoriaRow[]> {
   return (data as CategoriaRow[] | null) ?? [];
 }
 
-/** Lista productos activos del catálogo, con filtros opcionales. */
-export async function listarProductos(
+/** Lista las categorías para los menús/filtros (cacheada 60 s). */
+export const obtenerCategorias = unstable_cache(
+  obtenerCategoriasImpl,
+  ["categorias"],
+  { tags: ["catalogo", "categorias"], revalidate: 60 },
+);
+
+/** Lista productos activos del catálogo, con filtros (sin caché, uso interno). */
+async function listarProductosImpl(
   filtros: FiltrosCatalogo = {},
 ): Promise<Producto[]> {
-  const supabase = await createClient();
+  const supabase = crearClientePublico();
 
   let categoriaId: string | undefined;
   if (filtros.categoria) {
@@ -161,6 +175,17 @@ export async function listarProductos(
     : rows;
   return filtradas.map(aTarjeta);
 }
+
+/**
+ * Lista productos activos del catálogo, con filtros opcionales (cacheada 60 s).
+ * `unstable_cache` incluye los argumentos en la clave, así que cada combinación
+ * de filtros (categoría, orden, búsqueda, etc.) se cachea por separado.
+ */
+export const listarProductos = unstable_cache(
+  listarProductosImpl,
+  ["listar-productos"],
+  { tags: ["catalogo", "productos"], revalidate: 60 },
+);
 
 /** Productos más recientes (para la sección "Novedades" del inicio). */
 export async function listarNovedades(limite = 4): Promise<Producto[]> {
@@ -200,11 +225,11 @@ export interface ProductoDetalle {
   stockTotal: number;
 }
 
-/** Obtiene un producto activo por su slug, con variantes e inventario. */
-export async function obtenerProductoPorSlug(
+/** Detalle de producto por slug (sin caché, uso interno). */
+async function obtenerProductoPorSlugImpl(
   slug: string,
 ): Promise<ProductoDetalle | null> {
-  const supabase = await createClient();
+  const supabase = crearClientePublico();
   const { data } = await supabase
     .from("productos")
     .select(
@@ -246,3 +271,15 @@ export async function obtenerProductoPorSlug(
     stockTotal: variantes.reduce((s, v) => s + v.stock, 0),
   };
 }
+
+/**
+ * Obtiene un producto activo por su slug, con variantes e inventario
+ * (cacheada 60 s). El slug entra en la clave (vía argumentos) y en los tags,
+ * por si más adelante se quiere invalidar un producto puntual con
+ * `revalidateTag(["producto", slug])`.
+ */
+export const obtenerProductoPorSlug = unstable_cache(
+  obtenerProductoPorSlugImpl,
+  ["obtener-producto-por-slug"],
+  { tags: ["catalogo", "productos"], revalidate: 60 },
+);
