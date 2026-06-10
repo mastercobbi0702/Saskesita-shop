@@ -23,10 +23,11 @@ test.describe("Panel · Validación de pagos (/panel/validacion-pagos)", () => {
   });
 
   test("muestra el encabezado 'Validación de pagos'", async ({ page }) => {
+    const main = page.getByRole("main");
     await expect(
-      page.getByRole("heading", { name: "Validación de pagos", level: 1 }),
+      main.getByRole("heading", { name: "Validación de pagos", level: 1 }),
     ).toBeVisible();
-    await expect(page.getByText(/comprobante\(s\) por revisar/)).toBeVisible();
+    await expect(main.getByText(/comprobante\(s\) por revisar/)).toBeVisible();
   });
 
   test("muestra la bandeja: tarjetas con Aprobar/Rechazar o el estado vacío", async ({

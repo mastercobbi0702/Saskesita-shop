@@ -44,7 +44,9 @@ test.describe("Panel · Pedidos · Lista (/panel/pedidos)", () => {
   test("cada fila tiene un enlace 'Ver' que apunta al detalle del pedido", async ({
     page,
   }) => {
-    const enlacesVer = page.getByRole("link", { name: "Ver" });
+    const enlacesVer = page.getByRole("main").getByRole("link", { name: "Ver" });
+    // Espera a que la tabla termine de renderizar (streaming) antes de contar.
+    await expect(enlacesVer.first()).toBeVisible();
     const total = await enlacesVer.count();
     expect(total).toBeGreaterThanOrEqual(1);
 

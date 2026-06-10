@@ -33,11 +33,15 @@ test.describe("Panel · Dashboard (/panel)", () => {
   test("muestra el saludo 'Hola, …' y el subtítulo de resumen", async ({
     page,
   }) => {
-    // El dashboard saluda con "Hola, {nombre} 🌸" en el h1.
-    const saludo = page.getByRole("heading", { level: 1, name: /^Hola,/ });
-    await expect(saludo).toBeVisible();
+    // Acotamos a `main`: en servidores lentos React deja copias OCULTAS del
+    // contenido mientras revela el streaming (Suspense), y un selector global
+    // chocaría con ellas (strict mode). `main` toma solo la copia visible.
+    const main = page.getByRole("main");
     await expect(
-      page.getByText(/Este es el resumen de tu tienda/),
+      main.getByRole("heading", { level: 1, name: /^Hola,/ }),
+    ).toBeVisible();
+    await expect(
+      main.getByText(/Este es el resumen de tu tienda/),
     ).toBeVisible();
   });
 
@@ -78,7 +82,8 @@ test.describe("Panel · Dashboard (/panel)", () => {
 
     for (const { etiqueta, href } of tarjetas) {
       // Cada tarjeta es un <Link> que contiene la etiqueta de la métrica.
-      const tarjeta = page.locator("a", { hasText: etiqueta });
+      // Acotado a `main` para evitar las copias ocultas del streaming.
+      const tarjeta = page.getByRole("main").locator("a", { hasText: etiqueta });
       await expect(tarjeta).toHaveAttribute("href", href);
       // Debe contener un valor numérico (la métrica).
       await expect(tarjeta).toContainText(/\d+/);
@@ -89,6 +94,7 @@ test.describe("Panel · Dashboard (/panel)", () => {
     page,
   }) => {
     await page
+      .getByRole("main")
       .locator("a", { hasText: "Productos activos" })
       .click();
     await page.waitForURL("**/panel/productos");
@@ -96,12 +102,13 @@ test.describe("Panel · Dashboard (/panel)", () => {
   });
 
   test("muestra la sección 'Pedidos por estado'", async ({ page }) => {
+    const main = page.getByRole("main");
     await expect(
-      page.getByRole("heading", { name: "Pedidos por estado" }),
+      main.getByRole("heading", { name: "Pedidos por estado" }),
     ).toBeVisible();
     // Texto de soporte con el total de piezas en inventario.
     await expect(
-      page.getByText(/piezas en inventario en total/),
+      main.getByText(/piezas en inventario en total/),
     ).toBeVisible();
   });
 });
