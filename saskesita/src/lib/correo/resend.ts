@@ -1,0 +1,60 @@
+/**
+ * Envío de correos transaccionales con Resend (API REST).
+ * Está "apagado" si no hay `RESEND_API_KEY`: en ese caso `enviarCorreo` no hace
+ * nada (no rompe el flujo). Cuando se configura la clave + un remitente de un
+ * dominio verificado, los correos se envían de verdad.
+ *
+ * Variables de entorno:
+ *   RESEND_API_KEY   — clave de Resend (re_...).
+ *   EMAIL_FROM       — remitente, ej. "Saskesita <hola@saskesita.shop>".
+ *                      Sin dominio verificado, Resend solo entrega al correo
+ *                      de la cuenta dueña (modo prueba con onboarding@resend.dev).
+ */
+const RESEND_URL = "https://api.resend.com/emails";
+
+/** ¿Está configurado el envío de correos? */
+export function correoActivo(): boolean {
+  return Boolean(process.env.RESEND_API_KEY);
+}
+
+function remitente(): string {
+  return process.env.EMAIL_FROM ?? "Saskesita <onboarding@resend.dev>";
+}
+
+interface OpcionesCorreo {
+  para: string;
+  asunto: string;
+  html: string;
+}
+
+/**
+ * Envía un correo. Devuelve `{ ok }`. Nunca lanza: un fallo de correo no debe
+ * tumbar el flujo de negocio (el pedido ya se creó, etc.).
+ */
+export async function enviarCorreo({
+  para,
+  asunto,
+  html,
+}: OpcionesCorreo): Promise<{ ok: boolean }> {
+  const clave = process.env.RESEND_API_KEY;
+  if (!clave) return { ok: false }; // correo desactivado
+
+  try {
+    const res = await fetch(RESEND_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${clave}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: remitente(),
+        to: para,
+        subject: asunto,
+        html,
+      }),
+    });
+    return { ok: res.ok };
+  } catch {
+    return { ok: false };
+  }
+}

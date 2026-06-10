@@ -2,8 +2,10 @@
 
 import { cookies, headers } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
-import { obtenerPedidoPublico } from "@/lib/datos/pedidos";
+import { obtenerPedidoPublico, obtenerConfigCheckout } from "@/lib/datos/pedidos";
 import { mercadoPagoActivo, crearPreferencia } from "@/lib/pagos/mercadopago";
+import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
+import { correoConfirmacionPedido } from "@/lib/correo/plantillas";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 
 /**
@@ -110,6 +112,20 @@ export async function crearPedidoAction(
       maxAge: 60 * 60 * 6, // 6 horas
     },
   );
+
+  // Correo de confirmación (best-effort: si falla, NO afecta el pedido ya creado).
+  try {
+    if (correoActivo()) {
+      const pedido = await obtenerPedidoPublico(numero, entrada.email);
+      if (pedido) {
+        const config = await obtenerConfigCheckout();
+        const { asunto, html } = correoConfirmacionPedido(pedido, config);
+        await enviarCorreo({ para: entrada.email, asunto, html });
+      }
+    }
+  } catch {
+    /* el correo es opcional */
+  }
 
   return { ok: true, numero };
 }

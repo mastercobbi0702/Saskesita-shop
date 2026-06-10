@@ -1,0 +1,155 @@
+import { pesos } from "@/lib/formato";
+import type { PedidoPublico, ConfigCheckout } from "@/lib/datos/pedidos";
+
+/**
+ * Plantillas HTML de los correos transaccionales (estilo kawaii de la marca).
+ * HTML "email-safe": estilos en línea, sin CSS externo.
+ */
+
+const ROSA = "#E484A8";
+const FONDO = "#FBEAF0";
+const TINTA = "#3A2F33";
+const GRIS = "#8A7E83";
+const LINEA = "#F0DCE4";
+const DORADO = "#A9884B";
+
+const SITIO =
+  process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
+
+/** Envoltura común: encabezado de marca + tarjeta + pie. */
+function envolver(contenido: string): string {
+  return `<!DOCTYPE html><html lang="es"><body style="margin:0;padding:0;background:${FONDO};font-family:'Segoe UI',Helvetica,Arial,sans-serif;color:${TINTA};">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${FONDO};padding:28px 12px;">
+    <tr><td align="center">
+      <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;">
+        <tr><td align="center" style="padding:8px 0 20px;">
+          <div style="font-size:26px;font-weight:700;color:${ROSA};letter-spacing:1px;">saskesita</div>
+          <div style="font-size:11px;letter-spacing:4px;color:${GRIS};">サスケシタ</div>
+        </td></tr>
+        <tr><td style="background:#ffffff;border:1px solid ${LINEA};border-radius:18px;padding:30px;">
+          ${contenido}
+        </td></tr>
+        <tr><td align="center" style="padding:18px 0;color:${GRIS};font-size:12px;line-height:1.6;">
+          Saskesita · Coleccionables japoneses · Acapulco, México<br>
+          <a href="${SITIO}" style="color:${DORADO};text-decoration:none;">${SITIO.replace(/^https?:\/\//, "")}</a>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body></html>`;
+}
+
+function boton(texto: string, href: string): string {
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0;"><tr><td style="background:${ROSA};border-radius:30px;">
+    <a href="${href}" style="display:inline-block;padding:13px 28px;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;">${texto}</a>
+  </td></tr></table>`;
+}
+
+function fila(etiqueta: string, valor: string, fuerte = false): string {
+  return `<tr>
+    <td style="padding:6px 0;color:${GRIS};font-size:14px;">${etiqueta}</td>
+    <td align="right" style="padding:6px 0;font-size:${fuerte ? "18px" : "14px"};font-weight:${fuerte ? "700" : "400"};color:${TINTA};">${valor}</td>
+  </tr>`;
+}
+
+interface Correo {
+  asunto: string;
+  html: string;
+}
+
+/** Confirmación de pedido recién creado. */
+export function correoConfirmacionPedido(
+  pedido: PedidoPublico,
+  config: ConfigCheckout,
+): Correo {
+  const items = pedido.items
+    .map(
+      (it) => `<tr>
+        <td style="padding:8px 0;border-bottom:1px solid ${LINEA};font-size:14px;">
+          ${it.producto_nombre}${it.variante_desc ? ` <span style="color:${GRIS};">· ${it.variante_desc}</span>` : ""}${it.es_preventa ? ` <span style="color:${ROSA};">· Preventa</span>` : ""}
+          ${it.cantidad > 1 ? ` <span style="color:${GRIS};">×${it.cantidad}</span>` : ""}
+        </td>
+        <td align="right" style="padding:8px 0;border-bottom:1px solid ${LINEA};font-size:14px;white-space:nowrap;">${pesos(it.precio_unitario * it.cantidad)}</td>
+      </tr>`,
+    )
+    .join("");
+
+  // Instrucciones de pago según el método.
+  let instrucciones = "";
+  const banco = config.datosBancarios;
+  if (
+    (pedido.metodo_pago === "transferencia_manual" ||
+      pedido.metodo_pago === "spei_auto") &&
+    banco
+  ) {
+    instrucciones = `<div style="margin-top:18px;padding:16px;background:${FONDO};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">
+      <strong>Completa tu transferencia por ${pesos(pedido.a_pagar_hoy)}</strong><br>
+      Banco: ${banco.banco}<br>
+      CLABE: <span style="font-family:monospace;">${banco.clabe}</span><br>
+      Titular: ${banco.titular}<br>
+      <span style="color:${GRIS};">Luego envíanos tu comprobante por WhatsApp y validamos tu pago.</span>
+    </div>`;
+  } else if (pedido.metodo_pago === "mercadopago") {
+    instrucciones = `<div style="margin-top:18px;padding:16px;background:${FONDO};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">En breve recibirás el enlace de pago de Mercado Pago (tarjeta, MSI u OXXO).</div>`;
+  } else if (pedido.metodo_pago === "contra_entrega") {
+    instrucciones = `<div style="margin-top:18px;padding:16px;background:${FONDO};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">Pagarás ${pesos(pedido.a_pagar_hoy)} en efectivo al recibir tu pedido.</div>`;
+  }
+
+  const preventa =
+    pedido.saldo_posterior > 0
+      ? `<p style="font-size:13px;color:${GRIS};">Llevas preventa: hoy pagas el anticipo y liquidas el saldo de <strong>${pesos(pedido.saldo_posterior)}</strong> cuando llegue tu pieza.</p>`
+      : "";
+
+  const contenido = `
+    <h1 style="margin:0 0 6px;font-size:24px;color:${TINTA};">¡Gracias por tu compra! 🎀</h1>
+    <p style="margin:0 0 4px;font-size:15px;">Tu pedido <strong>${pedido.numero}</strong> quedó registrado.</p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:18px;">${items}</table>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;">
+      ${fila("Subtotal", pesos(pedido.subtotal))}
+      ${fila("Envío", pedido.envio === 0 ? "Gratis" : pesos(pedido.envio))}
+      ${fila("A pagar hoy", pesos(pedido.a_pagar_hoy), true)}
+    </table>
+    ${preventa}
+    ${instrucciones}
+    ${boton("Ver mi pedido", `${SITIO}/confirmacion/${pedido.numero}`)}
+    <p style="font-size:13px;color:${GRIS};">Te avisaremos por aquí cuando confirmemos tu pago y cuando tu pedido salga en camino.</p>`;
+
+  return {
+    asunto: `Tu pedido ${pedido.numero} · Saskesita`,
+    html: envolver(contenido),
+  };
+}
+
+/** Pago confirmado por el equipo. */
+export function correoPagoConfirmado(numero: string): Correo {
+  const contenido = `
+    <h1 style="margin:0 0 6px;font-size:24px;color:${TINTA};">¡Confirmamos tu pago! 💖</h1>
+    <p style="font-size:15px;">Tu pedido <strong>${numero}</strong> ya está pagado y lo estamos preparando con mucho cariño.</p>
+    <p style="font-size:14px;color:${GRIS};">Te avisaremos cuando salga en camino con su número de guía.</p>
+    ${boton("Ver mi pedido", `${SITIO}/confirmacion/${numero}`)}`;
+  return { asunto: `Pago confirmado · Pedido ${numero}`, html: envolver(contenido) };
+}
+
+/** Pedido enviado con su guía de rastreo. */
+export function correoPedidoEnviado(
+  numero: string,
+  paqueteria: string | null,
+  guia: string | null,
+): Correo {
+  const detalle =
+    paqueteria || guia
+      ? `<div style="margin-top:16px;padding:16px;background:${FONDO};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">
+          ${paqueteria ? `Paquetería: <strong>${paqueteria}</strong><br>` : ""}
+          ${guia ? `Número de guía: <strong>${guia}</strong>` : ""}
+        </div>`
+      : "";
+  const contenido = `
+    <h1 style="margin:0 0 6px;font-size:24px;color:${TINTA};">¡Tu pedido va en camino! 📦</h1>
+    <p style="font-size:15px;">Tu pedido <strong>${numero}</strong> ya fue enviado.</p>
+    ${detalle}
+    <p style="font-size:14px;color:${GRIS};margin-top:14px;">Usa tu número de guía en la página de la paquetería para rastrearlo.</p>`;
+  return {
+    asunto: `Tu pedido ${numero} va en camino 📦`,
+    html: envolver(contenido),
+  };
+}

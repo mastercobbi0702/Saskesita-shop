@@ -1,6 +1,8 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
+import { correoPagoConfirmado } from "@/lib/correo/plantillas";
 
 /**
  * Server Actions del panel de administración.
@@ -35,7 +37,29 @@ export async function validarPagoAction(
     p_pago_id: pagoId,
     aprobar,
   });
-  return error ? { ok: false, error: "No se pudo procesar el pago." } : { ok: true };
+  if (error) return { ok: false, error: "No se pudo procesar el pago." };
+
+  // Al aprobar, avisar al cliente por correo (best-effort).
+  if (aprobar) {
+    try {
+      if (correoActivo()) {
+        const { data } = await supabase
+          .from("pagos")
+          .select("pedidos(numero, email)")
+          .eq("id", pagoId)
+          .maybeSingle();
+        const pedido = (data as { pedidos: { numero: string; email: string } | null } | null)?.pedidos;
+        if (pedido?.email) {
+          const { asunto, html } = correoPagoConfirmado(pedido.numero);
+          await enviarCorreo({ para: pedido.email, asunto, html });
+        }
+      }
+    } catch {
+      /* el correo es opcional */
+    }
+  }
+
+  return { ok: true };
 }
 
 /**

@@ -3,6 +3,8 @@
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import { PAQUETERIAS, transicionPermitida } from "@/lib/envios";
+import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
+import { correoPedidoEnviado } from "@/lib/correo/plantillas";
 import type { EstadoPedido, Paqueteria } from "@/types/database";
 
 /**
@@ -99,6 +101,23 @@ export async function guardarEnvioAction(
 
   if (error) {
     return { ok: false, error: "No se pudo guardar el envío." };
+  }
+
+  // Avisar al cliente que su pedido va en camino (best-effort).
+  try {
+    if (correoActivo()) {
+      const { data } = await supabase
+        .from("pedidos")
+        .select("numero, email")
+        .eq("id", pedidoId)
+        .maybeSingle<{ numero: string; email: string }>();
+      if (data?.email) {
+        const { asunto, html } = correoPedidoEnviado(data.numero, paqueteria, guiaLimpia);
+        await enviarCorreo({ para: data.email, asunto, html });
+      }
+    }
+  } catch {
+    /* el correo es opcional */
   }
 
   return { ok: true };
