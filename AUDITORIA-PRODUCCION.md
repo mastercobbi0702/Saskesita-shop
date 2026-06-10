@@ -16,7 +16,10 @@ Ya hecho, verificado y en vivo (`https://saskesita-shop.vercel.app`):
 - **Páginas legales** (aviso de privacidad LFPDPPP, términos, devoluciones), **ayuda** (cómo comprar/envíos/FAQ) y **contacto**; **footer cableado** a páginas reales + WhatsApp desde la config.
 - **Buscador del header funcional** (`/catalogo?q=`) y **WhatsApp real** (desde la config, sin el número de marcador).
 - **Vercel Analytics**.
-- **Correos transaccionales (Resend)**: confirmación de pedido, pago confirmado y pedido enviado, enganchados en los flujos. **Código completo y plantillas verificadas**, gated por env. Para que entreguen a clientes faltan: `RESEND_API_KEY` + `EMAIL_FROM` (en Vercel) y un **dominio verificado** en Resend.
+- **Correos transaccionales (Resend)**: confirmación de pedido, pago confirmado y pedido enviado, enganchados en los flujos. **Código completo y plantillas verificadas** (envío real probado en modo prueba), gated por env. Para que entreguen a clientes faltan: `RESEND_API_KEY` + `EMAIL_FROM` (en Vercel) y un **dominio verificado** en Resend.
+- **Recuperar contraseña** (UI + flujo `/recuperar`→correo→`/restablecer`; entrega depende del SMTP/dominio), **detalle de pedido del cliente** (`/cuenta/pedidos/[numero]`), y **banner de cookies** (LFPDPPP, no-bloqueante).
+
+**Estado de pruebas tras todo esto: 151 E2E en verde.** Lo que queda de código es esencialmente **PAGOS** (deferido), la **limpieza de demo + carga real** (al lanzar) y **Sentry** (necesita tu DSN).
 
 Los puntos legales requieren que un **abogado revise** los textos (hoy son plantillas LFPDPPP). El resto de la lista de abajo sigue vigente — **pagos quedaron deliberadamente para el final**.
 
