@@ -1,22 +1,44 @@
 import { test as setup, expect } from "@playwright/test";
 
 /**
- * Inicia sesión con la cuenta de prueba de CLIENTE y guarda la sesión para que
- * los specs `*.cliente.spec.ts` la reutilicen sin volver a loguearse.
+ * Inicia sesión con las cuentas de prueba y guarda las sesiones para que los
+ * specs las reutilicen sin volver a loguearse:
+ *  - `*.cliente.spec.ts` → sesión de cliente (`tests/.auth/cliente.json`).
+ *  - `*.admin.spec.ts`   → sesión de admin   (`tests/.auth/admin.json`).
  *
- * La cuenta `qa.cliente@saskesita.test` existe en Supabase (creada para QA).
+ * Las credenciales vienen de `.env.test.local` (NO está en el repo). Si faltan,
+ * el setup correspondiente se omite.
  */
-const ARCHIVO_CLIENTE = "tests/.auth/cliente.json";
+const CLIENTE = "tests/.auth/cliente.json";
+const ADMIN = "tests/.auth/admin.json";
 
 setup("autenticar cliente de prueba", async ({ page }) => {
+  const email = process.env.QA_CLIENTE_EMAIL;
+  const pass = process.env.QA_CLIENTE_PASSWORD;
+  setup.skip(!email || !pass, "Falta QA_CLIENTE_* en .env.test.local");
+
   await page.goto("/login");
-  await page.getByRole("textbox", { name: "Correo" }).fill("qa.cliente@saskesita.test");
-  await page.getByRole("textbox", { name: "Contraseña" }).fill("PruebaQA1234");
+  await page.getByRole("textbox", { name: "Correo" }).fill(email!);
+  await page.getByRole("textbox", { name: "Contraseña" }).fill(pass!);
   await page.getByRole("button", { name: "Iniciar sesión" }).click();
 
-  // Tras el login, el cliente cae en /cuenta.
   await page.waitForURL("**/cuenta**", { timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Mis pedidos" })).toBeVisible();
+  await page.context().storageState({ path: CLIENTE });
+});
 
-  await page.context().storageState({ path: ARCHIVO_CLIENTE });
+setup("autenticar admin de prueba", async ({ page }) => {
+  const email = process.env.QA_ADMIN_EMAIL;
+  const pass = process.env.QA_ADMIN_PASSWORD;
+  setup.skip(!email || !pass, "Falta QA_ADMIN_* en .env.test.local");
+
+  await page.goto("/login");
+  await page.getByRole("textbox", { name: "Correo" }).fill(email!);
+  await page.getByRole("textbox", { name: "Contraseña" }).fill(pass!);
+  await page.getByRole("button", { name: "Iniciar sesión" }).click();
+
+  // El personal administrativo cae en /panel.
+  await page.waitForURL("**/panel**", { timeout: 15_000 });
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.context().storageState({ path: ADMIN });
 });

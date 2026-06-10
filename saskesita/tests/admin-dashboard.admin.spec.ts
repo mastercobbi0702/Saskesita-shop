@@ -1,0 +1,107 @@
+import { test, expect } from "@playwright/test";
+
+/**
+ * Pruebas E2E del Dashboard del panel (`/panel`) con sesión de administradora.
+ *
+ * Corren en el proyecto `admin` (ver playwright.config.ts), que reutiliza la
+ * sesión guardada por `auth.setup.ts`. NO hay que loguearse: `page.goto("/panel")`
+ * ya entra autenticado como administradora.
+ *
+ * Estas pruebas son de SOLO LECTURA: navegan y verifican estructura. No mutan
+ * datos. Las aserciones de conteo son relativas (≥ 0 / ≥ 1) para no romperse si
+ * cambian los datos semilla.
+ */
+
+/** Enlaces del menú lateral visibles para una administradora (ver layout.tsx). */
+const ENLACES_SIDEBAR: { etiqueta: string; href: string }[] = [
+  { etiqueta: "Dashboard", href: "/panel" },
+  { etiqueta: "Inventario", href: "/panel/inventario" },
+  { etiqueta: "Pedidos", href: "/panel/pedidos" },
+  { etiqueta: "Validación de pagos", href: "/panel/validacion-pagos" },
+  { etiqueta: "Envíos", href: "/panel/envios" },
+  { etiqueta: "Productos", href: "/panel/productos" },
+  { etiqueta: "Clientes", href: "/panel/clientes" },
+  { etiqueta: "Reportes", href: "/panel/reportes" },
+  { etiqueta: "Configuración", href: "/panel/configuracion" },
+];
+
+test.describe("Panel · Dashboard (/panel)", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/panel");
+  });
+
+  test("muestra el saludo 'Hola, …' y el subtítulo de resumen", async ({
+    page,
+  }) => {
+    // El dashboard saluda con "Hola, {nombre} 🌸" en el h1.
+    const saludo = page.getByRole("heading", { level: 1, name: /^Hola,/ });
+    await expect(saludo).toBeVisible();
+    await expect(
+      page.getByText(/Este es el resumen de tu tienda/),
+    ).toBeVisible();
+  });
+
+  test("el sidebar muestra los enlaces del panel con sus rutas", async ({
+    page,
+  }) => {
+    const sidebar = page.getByRole("complementary");
+
+    for (const { etiqueta, href } of ENLACES_SIDEBAR) {
+      await expect(
+        sidebar.getByRole("link", { name: etiqueta, exact: true }),
+      ).toHaveAttribute("href", href);
+    }
+  });
+
+  test("cada enlace del sidebar navega a su ruta", async ({ page }) => {
+    // Rutas distintas a /panel para comprobar la navegación real.
+    const navegables = ENLACES_SIDEBAR.filter((e) => e.href !== "/panel");
+
+    for (const { etiqueta, href } of navegables) {
+      await page.goto("/panel");
+      const sidebar = page.getByRole("complementary");
+      await sidebar.getByRole("link", { name: etiqueta, exact: true }).click();
+      await page.waitForURL(`**${href}`);
+      expect(new URL(page.url()).pathname).toBe(href);
+    }
+  });
+
+  test("las 4 tarjetas de métricas muestran números y enlazan a su sección", async ({
+    page,
+  }) => {
+    const tarjetas: { etiqueta: string; href: string }[] = [
+      { etiqueta: "Pedidos por validar", href: "/panel/validacion-pagos" },
+      { etiqueta: "Pedidos totales", href: "/panel/pedidos" },
+      { etiqueta: "Productos activos", href: "/panel/productos" },
+      { etiqueta: "Variantes con stock bajo", href: "/panel/inventario" },
+    ];
+
+    for (const { etiqueta, href } of tarjetas) {
+      // Cada tarjeta es un <Link> que contiene la etiqueta de la métrica.
+      const tarjeta = page.locator("a", { hasText: etiqueta });
+      await expect(tarjeta).toHaveAttribute("href", href);
+      // Debe contener un valor numérico (la métrica).
+      await expect(tarjeta).toContainText(/\d+/);
+    }
+  });
+
+  test("una tarjeta de métrica navega a su sección al hacer clic", async ({
+    page,
+  }) => {
+    await page
+      .locator("a", { hasText: "Productos activos" })
+      .click();
+    await page.waitForURL("**/panel/productos");
+    expect(new URL(page.url()).pathname).toBe("/panel/productos");
+  });
+
+  test("muestra la sección 'Pedidos por estado'", async ({ page }) => {
+    await expect(
+      page.getByRole("heading", { name: "Pedidos por estado" }),
+    ).toBeVisible();
+    // Texto de soporte con el total de piezas en inventario.
+    await expect(
+      page.getByText(/piezas en inventario en total/),
+    ).toBeVisible();
+  });
+});

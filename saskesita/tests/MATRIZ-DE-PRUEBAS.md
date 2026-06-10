@@ -3,9 +3,12 @@
 Suite de pruebas **end-to-end con Playwright** que verifica que cada botón,
 enlace, imagen, formulario y elemento de la tienda **funcione como debe**.
 
-- **Total: 92 pruebas · 100% en verde** ✅ (corrida completa, determinista, ~34s).
+- **Total: 149 pruebas · 100% en verde** ✅ (corrida completa, determinista, ~53s).
 - Tecnología: `@playwright/test` (navegador Chromium real contra la app en
   `http://localhost:3000`).
+- 🐞 **La suite ya encontró (y se corrigió) un bug real:** `/panel/configuracion`
+  respondía **HTTP 500** porque un Server Component llamaba helpers de un módulo
+  `"use client"`. Corregido (helpers movidos a `lectura-config.ts`).
 
 ## Cómo correrla
 ```bash
@@ -24,7 +27,10 @@ npm run test:e2e:report    # abre el reporte HTML del último run
 | **Tienda pública** (inicio, catálogo, ficha, login/registro, header/footer) | `inicio` · `catalogo` · `producto` · `auth-paginas` · `navegacion` `.publico.spec.ts` | 40 | ✅ |
 | **Carrito y checkout** (agregar, cantidades, quitar, envío, pago, validación) | `carrito` · `checkout` `.publico.spec.ts` | 20 | ✅ |
 | **Mi cuenta del cliente** (pedidos, preventas/saldo, puntos, datos) | `cuenta.cliente.spec.ts` | 18 | ✅ |
+| **Panel admin — catálogo** (dashboard, productos, alta, inventario) | `admin-dashboard` · `admin-productos` · `admin-inventario` `.admin.spec.ts` | 24 | ✅ |
+| **Panel admin — operación** (pedidos, validación, envíos, clientes, reportes, configuración) | `admin-pedidos` · `admin-operacion` `.admin.spec.ts` | 31 | ✅ |
 | **Guardias de acceso** (rutas protegidas → login) | `guardias.publico.spec.ts` | 14 | ✅ |
+| **Setup** (login de cliente y admin de prueba) | `auth.setup.ts` | 2 | ✅ |
 
 ## Qué se verifica en cada elemento
 - **Enlaces:** que tengan el `href` correcto **y** que al hacer clic naveguen a donde deben.
@@ -45,7 +51,15 @@ Cada área tiene su tabla completa (Página | Elemento | Caso | Resultado espera
 - [Tienda pública](./matriz/tienda-publica.md)
 - [Carrito y checkout](./matriz/carrito-checkout.md)
 - [Mi cuenta](./matriz/mi-cuenta.md)
+- [Panel admin — catálogo](./matriz/admin-catalogo.md)
+- [Panel admin — operación](./matriz/admin-operacion.md)
 - [Guardias de acceso](./matriz/guardias.md)
+
+## Credenciales de prueba (no en el repo)
+Los specs con sesión usan cuentas de prueba cuyas contraseñas viven en
+`saskesita/.env.test.local` (ignorado por git): `QA_CLIENTE_*` y `QA_ADMIN_*`.
+Las cuentas (`qa.cliente@saskesita.test`, `qa.admin@saskesita.test`) existen en
+Supabase. Sin ese archivo, los proyectos `cliente`/`admin` se omiten.
 
 ## Hallazgos (no son bugs funcionales)
 - En login/registro, enviar vacío dispara la **validación nativa de HTML5**
@@ -54,10 +68,13 @@ Cada área tiene su tabla completa (Página | Elemento | Caso | Resultado espera
   pero no `aria-label`). Navega bien; **recomendación de accesibilidad:** añadir
   `aria-label="Mi cuenta"`.
 
-## Pendiente de cubrir (siguiente iteración, requieren sesión de admin)
-- **Panel de administración** (dashboard, productos, pedidos, inventario, etc.):
-  hoy se cubre el **guardia** (redirige a login sin sesión). Las pruebas de la UI
-  del panel con sesión de admin se pueden añadir creando una cuenta de admin de
-  prueba temporal (se evitó dejar una admin permanente con contraseña conocida
-  por seguridad, ya que el sitio está público). La UI del panel **sí** se validó
-  manualmente (E2E) durante su construcción.
+## Alcance y notas
+- **Panel de administración:** cubierto con sesión de admin (cuenta de prueba
+  con contraseña **fuerte fuera del repo**). Pruebas de **solo lectura** (no
+  mutan la BD): verifican estructura, navegación, presencia de botones de acción
+  y validación de formularios, sin crear/guardar registros.
+- **Mutaciones reales** (crear producto, cambiar estado de pedido, aprobar pago,
+  guardar configuración) **no se ejecutan** en la suite para no ensuciar la base
+  de datos de producción; esos flujos se validaron manualmente durante la
+  construcción. Un siguiente paso sería probarlos contra una BD de pruebas
+  separada (rama de Supabase) con limpieza automática.

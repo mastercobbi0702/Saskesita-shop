@@ -47,10 +47,20 @@ export default async function Header() {
 
           {/* Iconos */}
           <div className="flex gap-5 text-[19px] text-tinta">
-            <Link href="#" title="Favoritos" className="transition-colors hover:text-dorado">
+            <Link
+              href="#"
+              title="Favoritos"
+              aria-label="Favoritos"
+              className="transition-colors hover:text-dorado"
+            >
               ♡
             </Link>
-            <Link href="/cuenta" title="Mi cuenta" className="transition-colors hover:text-dorado">
+            <Link
+              href="/cuenta"
+              title="Mi cuenta"
+              aria-label="Mi cuenta"
+              className="transition-colors hover:text-dorado"
+            >
               👤
             </Link>
             <IconoCarrito />

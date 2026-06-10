@@ -44,14 +44,15 @@ test.describe("Header", () => {
     // ni con el CTA "Agregar al carrito" de los productos.
     const header = page.getByRole("banner");
 
-    // Favoritos (♡) — placeholder, enlaza a "#".
+    // Favoritos (♡) — placeholder, enlaza a "#". Se selecciona por su
+    // nombre accesible (aria-label="Favoritos").
     await expect(
-      header.getByRole("link", { name: "♡", exact: true }),
+      header.getByRole("link", { name: "Favoritos", exact: true }),
     ).toHaveAttribute("href", "#");
 
-    // Cuenta (👤) → /cuenta.
+    // Cuenta (👤) → /cuenta. Nombre accesible aria-label="Mi cuenta".
     await expect(
-      header.getByRole("link", { name: "👤", exact: true }),
+      header.getByRole("link", { name: "Mi cuenta", exact: true }),
     ).toHaveAttribute("href", "/cuenta");
 
     // Carrito (🛒) → /carrito.

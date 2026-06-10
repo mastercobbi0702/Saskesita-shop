@@ -1,0 +1,317 @@
+import { test, expect } from "@playwright/test";
+
+/**
+ * Pruebas E2E del panel admin · Operación (con sesión de administradora):
+ * validación de pagos, envíos, clientes, reportes y configuración.
+ *
+ * Corren en el proyecto `admin` (ver playwright.config.ts), que reutiliza la
+ * sesión guardada por `auth.setup.ts`. NO hay que loguearse.
+ *
+ * ⚠️ Base de datos REAL con datos semilla. Estas pruebas SOLO navegan y
+ * verifican estructura/presencia. NO mutan datos: no aprueban/rechazan pagos,
+ * no guardan guías ni configuración. Los botones de acción se verifican
+ * presentes/habilitados, pero NO se hace clic en los que mutarían datos.
+ */
+
+// ---------------------------------------------------------------------------
+// Validación de pagos (/panel/validacion-pagos)
+// ---------------------------------------------------------------------------
+
+test.describe("Panel · Validación de pagos (/panel/validacion-pagos)", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/panel/validacion-pagos");
+  });
+
+  test("muestra el encabezado 'Validación de pagos'", async ({ page }) => {
+    await expect(
+      page.getByRole("heading", { name: "Validación de pagos", level: 1 }),
+    ).toBeVisible();
+    await expect(page.getByText(/comprobante\(s\) por revisar/)).toBeVisible();
+  });
+
+  test("muestra la bandeja: tarjetas con Aprobar/Rechazar o el estado vacío", async ({
+    page,
+  }) => {
+    const aprobar = page.getByRole("button", { name: /Aprobar/ });
+    const numTarjetas = await aprobar.count();
+
+    if (numTarjetas === 0) {
+      // Estado vacío válido: no hay pagos pendientes.
+      await expect(
+        page.getByText(/No hay pagos pendientes de validación/),
+      ).toBeVisible();
+    } else {
+      // Hay pagos por validar: cada tarjeta tiene Aprobar y Rechazar habilitados.
+      // NO se hace clic en ellos para no mutar la base de datos.
+      const rechazar = page.getByRole("button", { name: /Rechazar/ });
+      expect(await rechazar.count()).toBe(numTarjetas);
+
+      for (let i = 0; i < numTarjetas; i++) {
+        await expect(aprobar.nth(i)).toBeEnabled();
+        await expect(rechazar.nth(i)).toBeEnabled();
+      }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Envíos (/panel/envios)
+// ---------------------------------------------------------------------------
+
+test.describe("Panel · Envíos (/panel/envios)", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/panel/envios");
+  });
+
+  test("muestra el encabezado 'Envíos'", async ({ page }) => {
+    await expect(
+      page.getByRole("heading", { name: "Envíos", level: 1 }),
+    ).toBeVisible();
+  });
+
+  test("los chips de filtro por estado existen", async ({ page }) => {
+    const nav = page.getByRole("navigation");
+    for (const etiqueta of [
+      "Todos",
+      "Pagado",
+      "En preparación",
+      "Enviado",
+      "En reparto",
+    ]) {
+      await expect(
+        nav.getByRole("link", { name: etiqueta, exact: true }),
+      ).toBeVisible();
+    }
+  });
+
+  test("el chip 'Enviado' cambia la URL a ?estado=enviado", async ({ page }) => {
+    await page
+      .getByRole("navigation")
+      .getByRole("link", { name: "Enviado", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/panel\/envios\?estado=enviado$/);
+  });
+
+  test("muestra la bandeja: tarjetas con datos o el estado vacío", async ({
+    page,
+  }) => {
+    // Sin filtro (Todos): la bandeja muestra pedidos en envío o el estado vacío.
+    const tarjetas = page.locator("article");
+    const n = await tarjetas.count();
+
+    if (n === 0) {
+      await expect(
+        page.getByText("No hay pedidos en esta bandeja."),
+      ).toBeVisible();
+    } else {
+      // Cada tarjeta enlaza al detalle del pedido y muestra el total.
+      await expect(
+        tarjetas.first().getByRole("link", { name: /^Pedido #/ }),
+      ).toBeVisible();
+      await expect(tarjetas.first().getByText("Total")).toBeVisible();
+      // Los controles de acción rápida están habilitados (NO se hace clic).
+      const botones = tarjetas.first().getByRole("button");
+      const nb = await botones.count();
+      for (let i = 0; i < nb; i++) {
+        await expect(botones.nth(i)).toBeEnabled();
+      }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Clientes (/panel/clientes)
+// ---------------------------------------------------------------------------
+
+test.describe("Panel · Clientes (/panel/clientes)", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/panel/clientes");
+  });
+
+  test("muestra el encabezado 'Clientes'", async ({ page }) => {
+    await expect(
+      page.getByRole("heading", { name: "Clientes", level: 1 }),
+    ).toBeVisible();
+    await expect(page.getByText(/cliente\(s\) registrado\(s\)/)).toBeVisible();
+  });
+
+  test("la tabla lista clientes con sus columnas", async ({ page }) => {
+    for (const col of ["Cliente", "Contacto", "Alta", "Nº de pedidos"]) {
+      await expect(
+        page.getByRole("columnheader", { name: col, exact: true }),
+      ).toBeVisible();
+    }
+
+    // Al menos una fila de cliente en el cuerpo de la tabla.
+    const filas = page.locator("tbody tr");
+    expect(await filas.count()).toBeGreaterThanOrEqual(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Reportes (/panel/reportes)
+// ---------------------------------------------------------------------------
+
+test.describe("Panel · Reportes (/panel/reportes)", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/panel/reportes");
+  });
+
+  test("muestra el encabezado 'Reportes'", async ({ page }) => {
+    await expect(
+      page.getByRole("heading", { name: "Reportes", level: 1 }),
+    ).toBeVisible();
+  });
+
+  test("muestra los 4 bloques de reporte", async ({ page }) => {
+    for (const bloque of [
+      "Ventas e ingresos",
+      "Productos e inventario",
+      "Pedidos y envíos",
+      "Clientes",
+    ]) {
+      await expect(
+        page.getByRole("heading", { name: bloque, exact: true }),
+      ).toBeVisible();
+    }
+  });
+
+  test("el bloque de Ventas muestra métricas con números reales", async ({
+    page,
+  }) => {
+    for (const metrica of [
+      "Total vendido",
+      "Pedidos pagados",
+      "Ticket promedio",
+    ]) {
+      await expect(page.getByText(metrica, { exact: true })).toBeVisible();
+    }
+    // "Total vendido" muestra un importe en pesos ($…).
+    await expect(page.getByText(/^\$[\d.,]+/).first()).toBeVisible();
+  });
+
+  test("el bloque de Productos/inventario muestra métricas reales", async ({
+    page,
+  }) => {
+    for (const metrica of [
+      "Activos",
+      "Borradores",
+      "Piezas en inventario",
+      "Variantes con stock bajo",
+    ]) {
+      await expect(page.getByText(metrica, { exact: true })).toBeVisible();
+    }
+    // Encabezado del top de productos por unidades vendidas.
+    await expect(
+      page.getByRole("heading", { name: "Top productos por unidades vendidas" }),
+    ).toBeVisible();
+  });
+
+  test("el bloque de Pedidos/envíos muestra métricas reales", async ({
+    page,
+  }) => {
+    for (const metrica of [
+      "Pedidos totales",
+      "Pendientes por validar",
+      "Enviados",
+    ]) {
+      await expect(page.getByText(metrica, { exact: true })).toBeVisible();
+    }
+    await expect(
+      page.getByRole("heading", { name: "Pedidos por estado" }),
+    ).toBeVisible();
+  });
+
+  test("el bloque de Clientes muestra las métricas reales", async ({ page }) => {
+    await expect(
+      page.getByText("Clientes registrados", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Clientes con pedidos", { exact: true }),
+    ).toBeVisible();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Configuración (/panel/configuracion)
+//
+// Nota: esta página daba HTTP 500 porque el Server Component llamaba a los
+// helpers `leer*` exportados desde un módulo `"use client"`. Se corrigió
+// moviendo esos helpers a `_componentes/lectura-config.ts` (sin `"use client"`).
+// Las pruebas de contenido quedan activas para evitar una regresión.
+// ---------------------------------------------------------------------------
+
+test("Panel · Configuración · la página carga (no 500)", async ({ page }) => {
+  const resp = await page.goto("/panel/configuracion");
+  expect(resp?.status()).toBeLessThan(400);
+});
+
+test.describe("Panel · Configuración (/panel/configuracion)", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/panel/configuracion");
+  });
+
+  test("muestra el encabezado 'Configuración'", async ({ page }) => {
+    await expect(
+      page.getByRole("heading", { name: "Configuración", level: 1 }),
+    ).toBeVisible();
+  });
+
+  test("muestra los 5 formularios de configuración", async ({ page }) => {
+    for (const titulo of [
+      "Tarifas de envío",
+      "Envío gratis",
+      "Datos bancarios",
+      "Contacto",
+      "Textos legales",
+    ]) {
+      await expect(
+        page.getByRole("heading", { name: titulo, exact: true }),
+      ).toBeVisible();
+    }
+  });
+
+  test("el formulario de tarifas de envío tiene sus 3 campos", async ({
+    page,
+  }) => {
+    const form = page.locator("form").filter({
+      has: page.getByRole("heading", { name: "Tarifas de envío" }),
+    });
+    await expect(form.getByText("Estafeta", { exact: true })).toBeVisible();
+    await expect(form.getByText("FedEx", { exact: true })).toBeVisible();
+    await expect(
+      form.getByText("Correos de México", { exact: true }),
+    ).toBeVisible();
+    // Tres inputs numéricos.
+    expect(await form.locator('input[type="number"]').count()).toBe(3);
+  });
+
+  test("el formulario de datos bancarios tiene sus campos cargados", async ({
+    page,
+  }) => {
+    const form = page.locator("form").filter({
+      has: page.getByRole("heading", { name: "Datos bancarios" }),
+    });
+    await expect(form.getByText("Banco", { exact: true })).toBeVisible();
+    await expect(
+      form.getByText("Titular de la cuenta", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      form.getByText("CLABE interbancaria", { exact: true }),
+    ).toBeVisible();
+    expect(await form.locator("input").count()).toBeGreaterThanOrEqual(3);
+  });
+
+  test("cada formulario tiene un botón 'Guardar cambios' habilitado (sin guardar)", async ({
+    page,
+  }) => {
+    // Hay un botón de guardar por formulario (5 en total). Se verifica que estén
+    // habilitados; NO se hace clic en ninguno para no mutar la configuración.
+    const guardar = page.getByRole("button", { name: "Guardar cambios" });
+    const n = await guardar.count();
+    expect(n).toBeGreaterThanOrEqual(5);
+    for (let i = 0; i < n; i++) {
+      await expect(guardar.nth(i)).toBeEnabled();
+    }
+  });
+});

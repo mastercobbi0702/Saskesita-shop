@@ -3,105 +3,21 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { guardarConfigAction } from "@/lib/datos/acciones-config";
+import type {
+  TarifasEnvio,
+  UmbralEnvioGratis,
+  DatosBancarios,
+  Contacto,
+  TextosLegales,
+} from "./lectura-config";
 
 /**
  * Formularios de la sección de Configuración. Cada tarjeta edita una clave de
  * la tabla `configuracion` (valor jsonb) y guarda con `guardarConfigAction`.
  * Tras un guardado correcto se refresca la ruta para releer el valor del
- * servidor.
- *
- * Los valores jsonb llegan como `unknown` desde el servidor; aquí se castean a
- * las formas esperadas con helpers de lectura tolerantes (sin `any`).
+ * servidor. Las formas y los helpers de lectura del jsonb viven en
+ * `lectura-config.ts` (módulo sin `"use client"`, lo usa el servidor).
  */
-
-// ---------------------------------------------------------------------------
-// Formas de cada clave de configuración.
-// ---------------------------------------------------------------------------
-
-export interface TarifasEnvio {
-  estafeta: number;
-  fedex: number;
-  correos: number;
-}
-
-export interface UmbralEnvioGratis {
-  monto: number;
-}
-
-export interface DatosBancarios {
-  banco: string;
-  clabe: string;
-  titular: string;
-}
-
-export interface Contacto {
-  whatsapp: string;
-  email: string;
-  ciudad: string;
-}
-
-export interface TextosLegales {
-  aviso_privacidad: string;
-  terminos: string;
-  politica_preventa: string;
-}
-
-// ---------------------------------------------------------------------------
-// Helpers de lectura tolerante de jsonb (unknown → forma esperada).
-// ---------------------------------------------------------------------------
-
-function esObjeto(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function aNumero(v: unknown): number {
-  return typeof v === "number" && Number.isFinite(v) ? v : 0;
-}
-
-function aTexto(v: unknown): string {
-  return typeof v === "string" ? v : "";
-}
-
-export function leerTarifasEnvio(v: unknown): TarifasEnvio {
-  const o = esObjeto(v) ? v : {};
-  return {
-    estafeta: aNumero(o.estafeta),
-    fedex: aNumero(o.fedex),
-    correos: aNumero(o.correos),
-  };
-}
-
-export function leerUmbral(v: unknown): UmbralEnvioGratis {
-  const o = esObjeto(v) ? v : {};
-  return { monto: aNumero(o.monto) };
-}
-
-export function leerDatosBancarios(v: unknown): DatosBancarios {
-  const o = esObjeto(v) ? v : {};
-  return {
-    banco: aTexto(o.banco),
-    clabe: aTexto(o.clabe),
-    titular: aTexto(o.titular),
-  };
-}
-
-export function leerContacto(v: unknown): Contacto {
-  const o = esObjeto(v) ? v : {};
-  return {
-    whatsapp: aTexto(o.whatsapp),
-    email: aTexto(o.email),
-    ciudad: aTexto(o.ciudad),
-  };
-}
-
-export function leerTextosLegales(v: unknown): TextosLegales {
-  const o = esObjeto(v) ? v : {};
-  return {
-    aviso_privacidad: aTexto(o.aviso_privacidad),
-    terminos: aTexto(o.terminos),
-    politica_preventa: aTexto(o.politica_preventa),
-  };
-}
 
 // ---------------------------------------------------------------------------
 // Componentes de presentación reutilizables.

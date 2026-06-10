@@ -1,5 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
 
+// Carga las credenciales de las cuentas de prueba (no están en el repo).
+try {
+  process.loadEnvFile?.(".env.test.local");
+} catch {
+  /* sin archivo: los specs con sesión se omiten */
+}
+
 /**
  * Configuración de la suite de pruebas E2E de Saskesita.
  *
@@ -44,6 +51,17 @@ export default defineConfig({
         storageState: "tests/.auth/cliente.json",
       },
       testMatch: /.*\.cliente\.spec\.ts/,
+      dependencies: ["setup"],
+    },
+
+    // Panel de administración (con sesión de admin).
+    {
+      name: "admin",
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: "tests/.auth/admin.json",
+      },
+      testMatch: /.*\.admin\.spec\.ts/,
       dependencies: ["setup"],
     },
   ],

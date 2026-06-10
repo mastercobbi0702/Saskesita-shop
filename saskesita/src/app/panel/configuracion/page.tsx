@@ -7,12 +7,14 @@ import {
   FormDatosBancarios,
   FormContacto,
   FormTextosLegales,
+} from "./_componentes/formularios-config";
+import {
   leerTarifasEnvio,
   leerUmbral,
   leerDatosBancarios,
   leerContacto,
   leerTextosLegales,
-} from "./_componentes/formularios-config";
+} from "./_componentes/lectura-config";
 
 /**
  * Configuración: edición de la tabla `configuracion` (clave/valor jsonb).
