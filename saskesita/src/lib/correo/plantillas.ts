@@ -7,7 +7,7 @@ import type { PedidoPublico, ConfigCheckout } from "@/lib/datos/pedidos";
  */
 
 const ROSA = "#E484A8";
-const FONDO = "#E484A8"; // fondo de página: rosa VIVO de marca (el que le gustó a la clienta)
+const FONDO = "#F2A6C6"; // fondo de página: rosa de marca un punto más claro, pero saturado (no grisáceo)
 const SUAVE = "#FBEAF0"; // rosa pastel para realces dentro de la tarjeta blanca
 const TINTA = "#3A2F33";
 const GRIS = "#8A7E83";
@@ -18,20 +18,20 @@ const SITIO =
 
 /** Envoltura común: encabezado de marca + tarjeta + pie. */
 function envolver(contenido: string): string {
-  return `<!DOCTYPE html><html lang="es"><body style="margin:0;padding:0;background:${FONDO};font-family:'Segoe UI',Helvetica,Arial,sans-serif;color:${TINTA};">
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"></head><body style="margin:0;padding:0;background:${FONDO};font-family:'Segoe UI',Helvetica,Arial,sans-serif;color:${TINTA};">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${FONDO};padding:28px 12px;">
     <tr><td align="center">
       <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;">
         <tr><td align="center" style="padding:8px 0 20px;">
-          <div style="font-size:26px;font-weight:700;color:#ffffff;letter-spacing:1px;">saskesita</div>
-          <div style="font-size:11px;letter-spacing:4px;color:#ffffff;">サスケシタ</div>
+          <div style="font-size:26px;font-weight:700;color:${TINTA};letter-spacing:1px;">saskesita</div>
+          <div style="font-size:11px;letter-spacing:4px;color:${TINTA};">サスケシタ</div>
         </td></tr>
         <tr><td style="background:#ffffff;border:1px solid ${LINEA};border-radius:18px;padding:30px;">
           ${contenido}
         </td></tr>
-        <tr><td align="center" style="padding:18px 0;color:#ffffff;font-size:12px;line-height:1.6;">
+        <tr><td align="center" style="padding:18px 0;color:${TINTA};font-size:12px;line-height:1.6;">
           Saskesita · Coleccionables japoneses · Acapulco, México<br>
-          <a href="${SITIO}" style="color:#ffffff;text-decoration:underline;">${SITIO.replace(/^https?:\/\//, "")}</a>
+          <a href="${SITIO}" style="color:${TINTA};text-decoration:underline;">${SITIO.replace(/^https?:\/\//, "")}</a>
         </td></tr>
       </table>
     </td></tr>
