@@ -16,6 +16,7 @@ Ya hecho, verificado y en vivo (`https://saskesita-shop.vercel.app`):
 - **Páginas legales** (aviso de privacidad LFPDPPP, términos, devoluciones), **ayuda** (cómo comprar/envíos/FAQ) y **contacto**; **footer cableado** a páginas reales + WhatsApp desde la config.
 - **Buscador del header funcional** (`/catalogo?q=`) y **WhatsApp real** (desde la config, sin el número de marcador).
 - **Vercel Analytics**.
+- **Correos transaccionales (Resend)**: confirmación de pedido, pago confirmado y pedido enviado, enganchados en los flujos. **Código completo y plantillas verificadas**, gated por env. Para que entreguen a clientes faltan: `RESEND_API_KEY` + `EMAIL_FROM` (en Vercel) y un **dominio verificado** en Resend.
 
 Los puntos legales requieren que un **abogado revise** los textos (hoy son plantillas LFPDPPP). El resto de la lista de abajo sigue vigente — **pagos quedaron deliberadamente para el final**.
 
