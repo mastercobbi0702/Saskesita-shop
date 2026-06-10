@@ -46,6 +46,21 @@ export async function listarMisPedidos(): Promise<PedidoConDetalle[]> {
   return data as PedidoConDetalle[];
 }
 
+/** Un pedido del cliente por su número, con renglones y pagos (o null). */
+export async function obtenerMiPedido(
+  numero: string,
+): Promise<PedidoConDetalle | null> {
+  const supabase = await createClient();
+  // El RLS (pedidos_select_propios) limita el resultado al pedido del cliente
+  // autenticado; si no es suyo o no existe, `data` viene null.
+  const { data } = await supabase
+    .from("pedidos")
+    .select("*, pedido_items(*), pagos(*)")
+    .eq("numero", numero)
+    .maybeSingle();
+  return (data as PedidoConDetalle | null) ?? null;
+}
+
 /** Saldo de puntos del cliente (0 si no hay fila). */
 export async function obtenerMisPuntos(): Promise<number> {
   const supabase = await createClient();

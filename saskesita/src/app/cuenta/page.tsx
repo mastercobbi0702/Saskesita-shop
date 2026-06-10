@@ -128,7 +128,7 @@ export default async function MisPedidosPage() {
                 </div>
                 <div className="flex flex-wrap gap-3">
                   <Link
-                    href={`/confirmacion/${pedido.numero}`}
+                    href={`/cuenta/pedidos/${pedido.numero}`}
                     className="inline-block rounded-[2px] border border-linea bg-white px-[22px] py-[11px] text-[12.5px] uppercase tracking-[0.1em] text-[#4a463f] transition-colors hover:border-dorado hover:text-dorado-osc"
                   >
                     Ver detalle

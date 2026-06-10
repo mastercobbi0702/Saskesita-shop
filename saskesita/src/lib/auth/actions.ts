@@ -123,6 +123,69 @@ export async function registrarse(
 }
 
 /**
+ * Solicita el envío del correo de recuperación de contraseña.
+ *
+ * Por seguridad responde siempre de forma genérica para no revelar si el
+ * correo está o no registrado. El enlace del correo llega a `/auth/callback`,
+ * que crea la sesión y reenvía a `/restablecer`.
+ */
+export async function solicitarRecuperacion(
+  _prev: ResultadoAuth,
+  formData: FormData,
+): Promise<ResultadoAuth> {
+  const correo = String(formData.get("correo") ?? "").trim();
+
+  // Aunque falte el correo, no lo revelamos: validamos en cliente con `required`
+  // y aquí simplemente evitamos llamar a Supabase sin un valor utilizable.
+  if (correo) {
+    const origen = await obtenerOrigen();
+    const supabase = await createClient();
+    await supabase.auth.resetPasswordForEmail(correo, {
+      redirectTo: `${origen}/auth/callback?next=/restablecer`,
+    });
+  }
+
+  // Respuesta genérica: nunca filtramos si el correo existe.
+  redirect("/recuperar?enviado=1");
+}
+
+/**
+ * Define la nueva contraseña del usuario. Requiere una sesión activa, que crea
+ * el enlace del correo al pasar por `/auth/callback`. En éxito vuelve al login.
+ */
+export async function actualizarContrasena(
+  _prev: ResultadoAuth,
+  formData: FormData,
+): Promise<ResultadoAuth> {
+  const contrasena = String(formData.get("contrasena") ?? "");
+  const confirmar = String(formData.get("confirmar") ?? "");
+
+  if (contrasena.length < 8) {
+    return { error: "La contraseña debe tener al menos 8 caracteres." };
+  }
+  if (contrasena !== confirmar) {
+    return { error: "Las contraseñas no coinciden." };
+  }
+
+  const supabase = await createClient();
+
+  // Sin sesión no se puede actualizar: el enlace del correo es quien la crea.
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return { error: "Abre el enlace desde tu correo para restablecer." };
+  }
+
+  const { error } = await supabase.auth.updateUser({ password: contrasena });
+  if (error) {
+    return { error: "No se pudo cambiar la contraseña. Intenta de nuevo." };
+  }
+
+  redirect("/login?reset=ok");
+}
+
+/**
  * Inicio de sesión con un proveedor social (Google o Facebook).
  * Devuelve al cliente la URL de autorización a la que debe navegar el
  * navegador. El proveedor regresará a `/auth/callback`.

@@ -8,13 +8,14 @@ import { FormularioLogin } from "../_componentes/formulario-login";
  * En Next.js 16 `searchParams` es asíncrono, por eso se hace `await`.
  * - `redirect`: destino al que volver tras autenticarse.
  * - `registro=ok`: aviso de cuenta creada con éxito.
+ * - `reset=ok`: aviso de contraseña cambiada con éxito.
  */
 export default async function PaginaLogin({
   searchParams,
 }: {
-  searchParams: Promise<{ redirect?: string; registro?: string }>;
+  searchParams: Promise<{ redirect?: string; registro?: string; reset?: string }>;
 }) {
-  const { redirect, registro } = await searchParams;
+  const { redirect, registro, reset } = await searchParams;
 
   return (
     <div className="rounded-md border border-linea bg-white p-8 shadow-sm">
@@ -33,6 +34,16 @@ export default async function PaginaLogin({
         </p>
       ) : null}
 
+      {reset === "ok" ? (
+        <p
+          className="mb-5 rounded-sm border border-linea bg-rosa-suave px-3 py-2 text-sm text-tinta"
+          role="status"
+        >
+          ¡Contraseña actualizada! Ya puedes iniciar sesión con tu nueva
+          contraseña.
+        </p>
+      ) : null}
+
       <BotonesSociales destino={redirect} />
 
       <div className="my-5 flex items-center gap-3">
@@ -42,6 +53,15 @@ export default async function PaginaLogin({
       </div>
 
       <FormularioLogin destino={redirect} />
+
+      <p className="mt-4 text-center text-sm text-gris">
+        <Link
+          href="/recuperar"
+          className="text-dorado-osc underline-offset-2 hover:underline"
+        >
+          ¿Olvidaste tu contraseña?
+        </Link>
+      </p>
 
       <p className="mt-6 text-center text-sm text-gris">
         ¿No tienes cuenta?{" "}
