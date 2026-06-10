@@ -8,6 +8,19 @@ Lo que funciona es sólido. Lo que falta para ser **productiva de verdad** se ag
 
 ---
 
+## ✅ Implementado tras la auditoría (sesión 9-jun, todo lo no-pagos)
+Ya hecho, verificado y en vivo (`https://saskesita-shop.vercel.app`):
+- **Endurecimiento de seguridad/rendimiento** (migración `0010`): cerrado el listado del bucket; funciones-trigger fuera de la API; permisos de funciones al mínimo; índices en 5 FKs; RLS optimizado.
+- **Manejo de errores**: `error.tsx`, `global-error.tsx`, `not-found.tsx`, `loading.tsx`.
+- **SEO/PWA**: `sitemap.xml` (dinámico con productos/categorías), `robots.txt`, `manifest`, OpenGraph (imagen de marca + metadata por producto).
+- **Páginas legales** (aviso de privacidad LFPDPPP, términos, devoluciones), **ayuda** (cómo comprar/envíos/FAQ) y **contacto**; **footer cableado** a páginas reales + WhatsApp desde la config.
+- **Buscador del header funcional** (`/catalogo?q=`) y **WhatsApp real** (desde la config, sin el número de marcador).
+- **Vercel Analytics**.
+
+Los puntos legales requieren que un **abogado revise** los textos (hoy son plantillas LFPDPPP). El resto de la lista de abajo sigue vigente — **pagos quedaron deliberadamente para el final**.
+
+---
+
 ## Evaluación por área
 
 ### 1) Arquitectura y código — 8.5/10 ✅
