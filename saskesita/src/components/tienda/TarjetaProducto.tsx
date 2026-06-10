@@ -1,6 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import Etiqueta from "@/components/ui/Etiqueta";
+import BotonFavorito from "@/components/tienda/BotonFavorito";
 
 /**
  * Datos de un producto tal como se muestran en las tarjetas.
@@ -55,54 +56,55 @@ export default function TarjetaProducto({
   } = producto;
 
   return (
-    <Link
-      href={href}
-      className="group relative block overflow-hidden rounded-[12px] border border-linea bg-white transition-all duration-[250ms] hover:-translate-y-1 hover:shadow-[0_16px_38px_rgba(228,132,168,0.14)]"
-    >
-      {preventa && (
-        <Etiqueta className="absolute left-[14px] top-[14px] z-[1]" />
-      )}
-      <span className="absolute right-[14px] top-3 z-[1] text-[18px] text-rosa-vivo">
-        ♡
-      </span>
+    <div className="group relative overflow-hidden rounded-[12px] border border-linea bg-white transition-all duration-[250ms] hover:-translate-y-1 hover:shadow-[0_16px_38px_rgba(228,132,168,0.14)]">
+      {/* ♡ funcional: va FUERA del enlace para no anidar un botón dentro de <a>. */}
+      <BotonFavorito
+        producto={producto}
+        className="absolute right-[14px] top-3 z-[2]"
+      />
 
-      {/* Imagen: foto real si existe, si no el emoji en marco */}
-      {imagen ? (
-        <div className="relative aspect-square overflow-hidden rounded-t-[12px] border-b border-linea">
-          <Image
-            src={imagen}
-            alt={nombre}
-            fill
-            sizes="(max-width:768px) 50vw, 25vw"
-            className="object-cover"
-            loading={prioridad ? "eager" : undefined}
-            fetchPriority={prioridad ? "high" : undefined}
-          />
-        </div>
-      ) : (
-        <div className="flex aspect-square items-center justify-center rounded-t-[12px] border-b border-linea bg-gradient-to-b from-crema to-beige text-[74px]">
-          {emoji}
-        </div>
-      )}
+      <Link href={href} className="block">
+        {preventa && (
+          <Etiqueta className="absolute left-[14px] top-[14px] z-[1]" />
+        )}
+        {/* Imagen: foto real si existe, si no el emoji en marco */}
+        {imagen ? (
+          <div className="relative aspect-square overflow-hidden rounded-t-[12px] border-b border-linea">
+            <Image
+              src={imagen}
+              alt={nombre}
+              fill
+              sizes="(max-width:768px) 50vw, 25vw"
+              className="object-cover"
+              loading={prioridad ? "eager" : undefined}
+              fetchPriority={prioridad ? "high" : undefined}
+            />
+          </div>
+        ) : (
+          <div className="flex aspect-square items-center justify-center rounded-t-[12px] border-b border-linea bg-gradient-to-b from-crema to-beige text-[74px]">
+            {emoji}
+          </div>
+        )}
 
-      {/* Información */}
-      <div className="px-5 pb-6 pt-5 text-center">
-        <div className="text-[11px] uppercase tracking-[0.18em] text-gris">
-          {categoria}
+        {/* Información */}
+        <div className="px-5 pb-6 pt-5 text-center">
+          <div className="text-[11px] uppercase tracking-[0.18em] text-gris">
+            {categoria}
+          </div>
+          <h3 className="mb-[10px] mt-[6px] font-serif text-[18px] font-semibold">
+            {nombre}
+          </h3>
+          <div className="mb-4 text-[17px] text-tinta">
+            ${precio}
+            {anticipo && (
+              <small className="text-[13px] text-gris"> · {anticipo}</small>
+            )}
+          </div>
+          <span className="inline-block border-b border-dorado pb-[3px] text-xs uppercase tracking-[0.12em] text-dorado-osc transition-colors group-hover:border-tinta group-hover:text-tinta">
+            {preventa ? "Reservar" : "Agregar al carrito"}
+          </span>
         </div>
-        <h3 className="mb-[10px] mt-[6px] font-serif text-[18px] font-semibold">
-          {nombre}
-        </h3>
-        <div className="mb-4 text-[17px] text-tinta">
-          ${precio}
-          {anticipo && (
-            <small className="text-[13px] text-gris"> · {anticipo}</small>
-          )}
-        </div>
-        <span className="inline-block border-b border-dorado pb-[3px] text-xs uppercase tracking-[0.12em] text-dorado-osc transition-colors group-hover:border-tinta group-hover:text-tinta">
-          {preventa ? "Reservar" : "Agregar al carrito"}
-        </span>
-      </div>
-    </Link>
+      </Link>
+    </div>
   );
 }

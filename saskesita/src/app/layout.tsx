@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Quicksand, Nunito } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import { CarritoProvider } from "@/lib/carrito/contexto";
+import { FavoritosProvider } from "@/lib/favoritos/contexto";
 import BannerCookies from "@/components/BannerCookies";
 import "./globals.css";
 
@@ -50,7 +51,9 @@ export default function RootLayout({
       className={`${quicksand.variable} ${nunito.variable} h-full`}
     >
       <body className="min-h-full flex flex-col">
-        <CarritoProvider>{children}</CarritoProvider>
+        <CarritoProvider>
+          <FavoritosProvider>{children}</FavoritosProvider>
+        </CarritoProvider>
         <BannerCookies />
         <Analytics />
       </body>

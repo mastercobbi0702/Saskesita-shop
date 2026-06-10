@@ -44,11 +44,11 @@ test.describe("Header", () => {
     // ni con el CTA "Agregar al carrito" de los productos.
     const header = page.getByRole("banner");
 
-    // Favoritos (♡) — placeholder, enlaza a "#". Se selecciona por su
-    // nombre accesible (aria-label="Favoritos").
+    // Favoritos (♡) → /favoritos (lista de deseos). Se selecciona por su
+    // nombre accesible (aria-label="Favoritos" cuando no hay conteo).
     await expect(
       header.getByRole("link", { name: "Favoritos", exact: true }),
-    ).toHaveAttribute("href", "#");
+    ).toHaveAttribute("href", "/favoritos");
 
     // Cuenta (👤) → /cuenta. Nombre accesible aria-label="Mi cuenta".
     await expect(

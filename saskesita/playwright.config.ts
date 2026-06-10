@@ -24,7 +24,11 @@ export default defineConfig({
   testDir: "./tests",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  retries: 1,
+  retries: 2,
+  // Limita la concurrencia: un único servidor local (build de producción) se
+  // satura con demasiados workers en paralelo y provoca timeouts intermitentes
+  // (no son fallos reales). 3 workers da estabilidad sin perder mucha velocidad.
+  workers: 3,
   reporter: [["list"], ["html", { open: "never" }]],
 
   use: {

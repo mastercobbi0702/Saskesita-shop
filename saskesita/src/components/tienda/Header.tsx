@@ -2,6 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
 import IconoCarrito from "@/components/tienda/IconoCarrito";
+import IconoFavoritos from "@/components/tienda/IconoFavoritos";
 import BuscadorHeader from "@/components/tienda/BuscadorHeader";
 
 /**
@@ -40,14 +41,7 @@ export default async function Header() {
 
           {/* Iconos */}
           <div className="flex gap-5 text-[19px] text-tinta">
-            <Link
-              href="#"
-              title="Favoritos"
-              aria-label="Favoritos"
-              className="transition-colors hover:text-dorado"
-            >
-              ♡
-            </Link>
+            <IconoFavoritos />
             <Link
               href="/cuenta"
               title="Mi cuenta"
