@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+#
+# Hook pre-push de Saskesita — candado local (gratis) contra subir código roto.
+# Antes de CADA push corre el linter y el chequeo de tipos en saskesita/.
+# Si algo falla, ABORTA el push (así no llega código roto a GitHub ni, vía
+# main, a producción).
+#
+# Se salta en una emergencia real con:  git push --no-verify
+#
+# Requiere activarlo una vez por clon:  git config core.hooksPath .githooks
+#
+set -euo pipefail
+
+RAIZ="$(git rev-parse --show-toplevel)"
+APP="$RAIZ/saskesita"
+
+echo "🔍 pre-push: validando (lint + tipos) en saskesita/ …"
+cd "$APP"
+
+if ! npm run lint; then
+  echo "❌ pre-push: el linter falló. Corrige los errores o usa 'git push --no-verify' si es una emergencia."
+  exit 1
+fi
+
+if ! npx tsc --noEmit; then
+  echo "❌ pre-push: el chequeo de tipos falló. Corrige los errores o usa 'git push --no-verify'."
+  exit 1
+fi
+
+echo "✅ pre-push OK — código sano, subiendo."

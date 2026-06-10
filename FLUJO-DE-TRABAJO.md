@@ -72,8 +72,9 @@ Vercel → proyecto **saskesita-shop** → **Settings → Git**:
 - [x] Rama **`staging`** creada (a partir de `main`).
 - [x] CI corre en push/PR a **`main` y `staging`** (`.github/workflows/ci.yml`).
 - [x] Guía de entornos y variables (`AMBIENTES-Y-VARIABLES.md`).
-- [ ] **Candado 1** (proteger `main`) — acción en GitHub (o autorizar `gh`).
-- [ ] **Candado 2** (Vercel ↔ Git, Production = main) — acción en Vercel.
-- [ ] **Candado 3** (proyecto Supabase staging + env por entorno) — acción en Supabase/Vercel.
+- [x] **Candado 2 ✅** — Vercel ↔ Git conectado: **Production = `main`**, **Root Directory = `saskesita`**, Previews por rama. Validado (push a `staging` → Preview READY). **Ya NO se usa `vercel --prod` manual; producción se publica SOLO desde `main`.**
+- [x] **Candado 1 (parcial) ✅** — **hook local `pre-push`** instalado (`.githooks/pre-push`): corre lint + tipos antes de cada push y aborta si fallan. Actívalo en otro clon con `git config core.hooksPath .githooks` (salta una emergencia con `git push --no-verify`).
+- [ ] **Candado 1 (server-side)** — proteger `main` en GitHub requiere **Pro** en repos privados (~$4/mes). Pendiente para enforcement duro.
+- [ ] **Candado 3** — 2º proyecto Supabase (staging) + variables por entorno (`AMBIENTES-Y-VARIABLES.md`).
 
-> Mientras no estén los candados 1 y 2, la regla manual es: **solo desplegar a prod desde `main` limpio y con el CI en verde** — nunca desde una rama de trabajo ni con cambios sin commitear.
+> Recordatorio del flujo: trabaja en `feat/*` → PR a `staging` (Preview) → PR `staging`→`main` → al fusionar, **Vercel publica producción solo**. Nada de `vercel --prod` desde local.
