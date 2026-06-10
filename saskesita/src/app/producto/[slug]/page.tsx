@@ -77,8 +77,41 @@ export default async function ProductoPage({
         .slice(0, 4)
     : [];
 
+  // Datos estructurados (JSON-LD) para que Google entienda el producto, su
+  // precio y disponibilidad (mejor indexación y posibles "rich results").
+  const SITIO =
+    process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
+  const datosEstructurados = {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: producto.nombre,
+    description:
+      producto.descripcion?.trim() ||
+      `${producto.nombre} · Coleccionable original importado de Japón en Saskesita.`,
+    image: producto.imagenes.length ? producto.imagenes : undefined,
+    category: producto.categoriaNombre,
+    offers: {
+      "@type": "Offer",
+      price: precioMin.toFixed(2),
+      priceCurrency: "MXN",
+      availability: producto.esPreventa
+        ? "https://schema.org/PreOrder"
+        : "https://schema.org/InStock",
+      url: `${SITIO}/producto/${slug}`,
+    },
+  };
+
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          // Escapamos cada `<` a su forma Unicode < para que un valor con
+          // `</script>` no pueda cerrar la etiqueta ni inyectar HTML (anti-XSS);
+          // el JSON sigue siendo válido.
+          __html: JSON.stringify(datosEstructurados).replace(/</g, "\\u003c"),
+        }}
+      />
       <Header />
 
       <main className="flex-1">
