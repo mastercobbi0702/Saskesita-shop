@@ -111,6 +111,7 @@ export interface FiltrosCatalogo {
   orden?: "nuevos" | "precio_asc" | "precio_desc";
   preventa?: boolean;
   disponibles?: boolean;
+  q?: string; // texto de búsqueda por nombre
 }
 
 /** Lista las categorías para los menús/filtros. */
@@ -143,6 +144,9 @@ export async function listarProductos(
   let q = supabase.from("productos").select(SELECT_TARJETA).eq("estado", "activo");
   if (categoriaId) q = q.eq("categoria_id", categoriaId);
   if (filtros.preventa) q = q.eq("es_preventa", true);
+  // Búsqueda por nombre (insensible a mayúsculas) si llega texto.
+  const termino = filtros.q?.trim();
+  if (termino) q = q.ilike("nombre", `%${termino}%`);
 
   if (filtros.orden === "precio_asc") q = q.order("precio_base", { ascending: true });
   else if (filtros.orden === "precio_desc") q = q.order("precio_base", { ascending: false });

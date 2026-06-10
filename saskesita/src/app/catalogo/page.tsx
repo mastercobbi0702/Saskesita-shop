@@ -13,6 +13,7 @@ type Params = {
   orden?: string;
   preventa?: string;
   disponibles?: string;
+  q?: string;
 };
 
 /** Construye un querystring conservando los filtros y cambiando algunos. */
@@ -37,11 +38,13 @@ export default async function CatalogoPage({
   searchParams: Promise<Params>;
 }) {
   const sp = await searchParams;
+  const consulta = sp.q?.trim();
   const filtros: FiltrosCatalogo = {
     categoria: sp.categoria,
     orden: (sp.orden as FiltrosCatalogo["orden"]) ?? "nuevos",
     preventa: sp.preventa === "1",
     disponibles: sp.disponibles === "1",
+    q: consulta,
   };
 
   const [categorias, productos] = await Promise.all([
@@ -50,7 +53,11 @@ export default async function CatalogoPage({
   ]);
 
   const categoriaActiva = categorias.find((c) => c.slug === sp.categoria);
-  const titulo = categoriaActiva ? categoriaActiva.nombre : "Catálogo";
+  const titulo = consulta
+    ? `Resultados para «${consulta}»`
+    : categoriaActiva
+      ? categoriaActiva.nombre
+      : "Catálogo";
 
   const claseChip = (activo: boolean) =>
     `block rounded-[8px] px-3 py-2 text-sm transition-colors ${
@@ -138,7 +145,9 @@ export default async function CatalogoPage({
 
               {productos.length === 0 ? (
                 <p className="py-20 text-center text-gris">
-                  No hay productos que coincidan con estos filtros.
+                  {consulta
+                    ? `No encontramos productos para «${consulta}».`
+                    : "No hay productos que coincidan con estos filtros."}
                 </p>
               ) : (
                 <div className="grid grid-cols-2 gap-[26px] lg:grid-cols-3">

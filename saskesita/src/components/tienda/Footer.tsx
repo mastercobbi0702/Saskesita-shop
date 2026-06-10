@@ -1,31 +1,32 @@
 import Link from "next/link";
+import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
 
 /** Columnas de enlaces del footer, replicando las maquetas. */
 const COLUMNAS: { titulo: string; enlaces: { texto: string; href: string }[] }[] = [
   {
     titulo: "Tienda",
     enlaces: [
-      { texto: "Figuras", href: "#" },
-      { texto: "Peluches", href: "#" },
-      { texto: "Blind box", href: "#" },
-      { texto: "Preventas", href: "#" },
+      { texto: "Figuras", href: "/catalogo?categoria=figuras" },
+      { texto: "Peluches", href: "/catalogo?categoria=peluches" },
+      { texto: "Blind box", href: "/catalogo" },
+      { texto: "Preventas", href: "/catalogo?preventa=1" },
     ],
   },
   {
     titulo: "Ayuda",
     enlaces: [
-      { texto: "Cómo comprar", href: "#" },
-      { texto: "Envíos y pagos", href: "#" },
-      { texto: "Preguntas frecuentes", href: "#" },
-      { texto: "Contacto", href: "#" },
+      { texto: "Cómo comprar", href: "/ayuda" },
+      { texto: "Envíos y pagos", href: "/ayuda" },
+      { texto: "Preguntas frecuentes", href: "/ayuda" },
+      { texto: "Contacto", href: "/contacto" },
     ],
   },
   {
     titulo: "Legal",
     enlaces: [
-      { texto: "Aviso de Privacidad", href: "#" },
-      { texto: "Términos y condiciones", href: "#" },
-      { texto: "Devoluciones", href: "#" },
+      { texto: "Aviso de Privacidad", href: "/legal/aviso-privacidad" },
+      { texto: "Términos y condiciones", href: "/legal/terminos" },
+      { texto: "Devoluciones", href: "/legal/devoluciones" },
     ],
   },
 ];
@@ -33,8 +34,13 @@ const COLUMNAS: { titulo: string; enlaces: { texto: string; href: string }[] }[]
 /**
  * Footer global de la tienda: columnas de enlaces, botón de WhatsApp,
  * métodos de pago y aviso de copyright. Reutilizable en todas las páginas.
+ * Server Component: lee el número de WhatsApp real de la configuración.
  */
-export default function Footer() {
+export default async function Footer() {
+  const config = await obtenerConfigCheckout();
+  const whatsapp = config.contacto?.whatsapp ?? "";
+  const whatsappHref = `https://wa.me/${whatsapp.replace(/\D/g, "")}`;
+
   return (
     <footer className="bg-tinta py-[56px] pb-7 text-[13.5px] text-[#D9D1C6]">
       <div className="mx-auto max-w-[1180px] px-7">
@@ -68,12 +74,14 @@ export default function Footer() {
               </ul>
               {/* Botón de WhatsApp bajo la columna Legal */}
               {columna.titulo === "Legal" && (
-                <Link
-                  href="#"
+                <a
+                  href={whatsappHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="mt-3 inline-block rounded-[2px] bg-dorado px-[18px] py-[9px] text-[12.5px] tracking-[0.06em] text-white"
                 >
                   💬 WhatsApp
-                </Link>
+                </a>
               )}
             </div>
           ))}

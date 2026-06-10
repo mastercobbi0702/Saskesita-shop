@@ -2,6 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
 import IconoCarrito from "@/components/tienda/IconoCarrito";
+import BuscadorHeader from "@/components/tienda/BuscadorHeader";
 
 /**
  * Encabezado global de la tienda: barra superior de aviso, header con logo,
@@ -35,15 +36,7 @@ export default async function Header() {
           </Link>
 
           {/* Buscador (oculto en móvil, como en la maqueta) */}
-          <div className="hidden flex-1 items-center gap-2 rounded-[2px] border border-linea bg-white px-[14px] py-[10px] text-gris md:flex">
-            <input
-              type="text"
-              placeholder="Buscar figuras, peluches, blind box…"
-              className="flex-1 border-0 bg-transparent font-sans text-sm text-tinta outline-none placeholder:text-gris"
-              aria-label="Buscar productos"
-            />
-            <span aria-hidden>🔍</span>
-          </div>
+          <BuscadorHeader />
 
           {/* Iconos */}
           <div className="flex gap-5 text-[19px] text-tinta">

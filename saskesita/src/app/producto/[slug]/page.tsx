@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
@@ -10,6 +11,42 @@ import {
   listarProductos,
   formatearPrecio,
 } from "@/lib/datos/catalogo";
+import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+
+/**
+ * Metadata dinámica por producto para SEO y compartibles (Open Graph).
+ * Si el producto no existe, se devuelve un título genérico.
+ */
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const producto = await obtenerProductoPorSlug(slug);
+
+  if (!producto) {
+    return {
+      title: "Producto · Saskesita",
+      description: "Coleccionables japoneses originales en Saskesita.",
+    };
+  }
+
+  const descripcion =
+    producto.descripcion?.trim() ||
+    `${producto.nombre} · Coleccionable original importado de Japón en Saskesita.`;
+  const imagen = producto.imagenes[0];
+
+  return {
+    title: `${producto.nombre} · Saskesita`,
+    description: descripcion,
+    openGraph: {
+      title: `${producto.nombre} · Saskesita`,
+      description: descripcion,
+      images: imagen ? [imagen] : undefined,
+    },
+  };
+}
 
 export default async function ProductoPage({
   params,
@@ -19,6 +56,11 @@ export default async function ProductoPage({
   const { slug } = await params;
   const producto = await obtenerProductoPorSlug(slug);
   if (!producto) notFound();
+
+  // Número de WhatsApp real desde la configuración (sin caracteres no numéricos).
+  const config = await obtenerConfigCheckout();
+  const whatsappDigitos = (config.contacto?.whatsapp ?? "").replace(/\D/g, "");
+  const wa = whatsappDigitos ? `https://wa.me/${whatsappDigitos}` : null;
 
   const precios = producto.variantes.map((v) => v.precio);
   const precioMin = precios.length ? Math.min(...precios) : producto.precioBase;
@@ -148,12 +190,23 @@ export default async function ProductoPage({
                 </div>
               )}
 
-              <a
-                href="https://wa.me/527440000000"
-                className="inline-block border-b border-dorado pb-[3px] text-[13px] tracking-[0.08em] text-dorado-osc hover:border-tinta hover:text-tinta"
-              >
-                💬 Preguntar por WhatsApp
-              </a>
+              {wa ? (
+                <a
+                  href={wa}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-block border-b border-dorado pb-[3px] text-[13px] tracking-[0.08em] text-dorado-osc hover:border-tinta hover:text-tinta"
+                >
+                  💬 Preguntar por WhatsApp
+                </a>
+              ) : (
+                <Link
+                  href="/contacto"
+                  className="inline-block border-b border-dorado pb-[3px] text-[13px] tracking-[0.08em] text-dorado-osc hover:border-tinta hover:text-tinta"
+                >
+                  💬 Preguntar por WhatsApp
+                </Link>
+              )}
 
               {/* Meta */}
               <div className="mt-[26px] flex flex-col gap-[7px] text-[13px] text-gris">
