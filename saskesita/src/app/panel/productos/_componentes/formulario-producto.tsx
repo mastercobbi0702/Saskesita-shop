@@ -421,7 +421,7 @@ export function FormularioProducto({
         <h2 className="font-serif text-lg text-tinta">Variantes</h2>
         <p className="mb-5 text-sm text-gris">
           Talla y color con su propio SKU, stock y precio. Si el producto no
-          tiene variantes, deja una sola fila "única" con su stock.
+          tiene variantes, deja una sola fila «única» con su stock.
         </p>
 
         <div className="overflow-x-auto">
