@@ -1,14 +1,14 @@
 # Integración continua de Saskesita.
-# Se ejecuta en cada push y pull request hacia main, y valida que la app
-# compile, pase el chequeo de tipos y el linter. La app vive en saskesita/,
+# Se ejecuta en cada push y pull request hacia main o staging, y valida que la
+# app compile, pase el chequeo de tipos y el linter. La app vive en saskesita/,
 # por eso todos los pasos usan working-directory: saskesita.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
   pull_request:
-    branches: [main]
+    branches: [main, staging]
 
 # Cancela ejecuciones anteriores del mismo ref si llega un push nuevo,
 # para no malgastar minutos de Actions.
