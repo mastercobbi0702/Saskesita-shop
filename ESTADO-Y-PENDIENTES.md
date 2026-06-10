@@ -1,6 +1,6 @@
 # Saskesita — Estado del proyecto y pendientes
 
-_Última actualización: 9 de junio de 2026 (Iteración 8: suite de pruebas E2E)._
+_Última actualización: 11 de junio de 2026 (Its. 9–12 + dominio elegido + buzón Zoho). **Decisión del usuario (11-jun): dominio + correo + pagos se dejan PARA EL FINAL (antes de lanzar).** Mientras tanto: revisiones/QA y mejoras que no dependan de comprar nada._
 _Este archivo es el punto de partida para retomar. Ábrelo primero._
 
 ---
@@ -26,7 +26,37 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 
 🌐 **EN VIVO:** la tienda ya está **desplegada y pública** en **https://saskesita-shop.vercel.app** (Vercel, plan gratuito). Verificado: carga, trae datos reales de Supabase y se ve bien. El login de admin (`saskesiita@gmail.com`) funciona ahí también.
 
-👉 **La tienda y el panel están completos, probados y publicados.** Lo que queda es opcional/externo: pegar el token de Mercado Pago (ahora ya hay URL pública para el webhook) y, cuando haya dominio propio, la confirmación de correo real.
+👉 **La tienda, la cuenta y el panel están completos, probados (151 pruebas E2E verdes) y publicados.** Además ya hay **correos transaccionales** (Resend), **SEO/PWA**, **manejo de errores**, **páginas legales**, **recuperación de contraseña**, **detalle de pedido del cliente** y **banner de cookies**. Lo que queda se **difiere al final, antes de lanzar** (decisión del usuario, 11-jun): (a) **dominio + correo con el dominio**, y (b) **pagos en vivo** (Mercado Pago). Mientras, se avanza en **revisiones/QA y mejoras sin dependencias externas**.
+
+---
+
+## 🔚 PARA EL FINAL (antes de lanzar): dominio + correo + pagos
+_Diferido por decisión del usuario (11-jun). No se toca hasta la fase de lanzamiento. Detalle del plan de dominio/correo abajo (dominio elegido `saskesitashop.com.mx` en Neubox; buzón Zoho)._
+
+**Dominio ELEGIDO:** `saskesitashop.com.mx` (verificado **LIBRE** el 10-jun; combina con la marca "Saskesita-shop"). También están libres `saskesitashop.mx` y `saskesitashop.com` por si se quiere proteger la marca.
+**Dónde comprarlo:** **Neubox** (registrador mexicano; paga en MXN con OXXO/SPEI/tarjeta). `.com.mx` ≈ **$169.90 + IVA** el 1er año (renueva **$319.90 + IVA**/año).
+
+### Paso 1 — Comprar el dominio (lo hace Charly, ~10 min)
+1. Entrar a https://neubox.com/encuentra-tu-dominio y buscar **`saskesitashop`** → elegir **`.com.mx`** → agregar al carrito.
+2. ⚠️ En el checkout **RECHAZAR los upsells**: **NO** hosting (la tienda vive en Vercel), **NO** correo/email hosting (lo armamos nosotros). Dejar **solo el dominio**.
+3. Pagar. Tener a la mano datos de la dueña (Amairani) por si `.com.mx` pide identificación.
+4. Después, entrar al panel de Neubox → **Mis dominios → Administrar → Zona DNS** (ahí se pegan los registros del Paso 3).
+
+### Paso 2 — Buzón: ✅ ZOHO MAIL (gratis) — ELEGIDO (11-jun)
+Para **recibir y responder** como `hola@saskesitashop.com.mx` se usará **Zoho Mail (gratis)**: buzón real (enviar + recibir), web/app, hasta 5 cuentas. Una vez comprado el dominio: crear cuenta en Zoho → agregar el dominio → pegar en Neubox los registros que pida (TXT de verificación + **MX** + SPF/DKIM) → crear el buzón `hola@saskesitashop.com.mx`.
+- (Descartada la opción B — reenvío Cloudflare.)
+> Nota: los correos **automáticos** de la tienda (confirmación de pedido, etc.) los manda **Resend** en ambos casos; esto es solo el **buzón humano**.
+
+### Paso 3 — Lo que hace Claude una vez comprado el dominio (te guío clic por clic)
+1. **Conectar a Vercel:** agregar `saskesitashop.com.mx` al proyecto `saskesita-shop` (SSL automático) + registro DNS en Neubox que apunte a Vercel.
+2. **Verificar el dominio en Resend:** pegar registros **DKIM/SPF/DMARC** en Neubox → poner `EMAIL_FROM="Saskesita <hola@saskesitashop.com.mx>"` en Vercel.
+3. **SMTP de Supabase con Resend** (host `smtp.resend.com`, port `465`, user `resend`, pass = API key) → para que lleguen los correos de **confirmación de cuenta** y **recuperación de contraseña**.
+4. **Activar confirmación de correo real:** quitar el trigger `auto_confirmar_email` (mig. `0007`) + ajustar el mensaje de registro a "revisa tu correo". El callback `/auth/callback` ya soporta el enlace (`token_hash`/`verifyOtp`).
+5. **Actualizar URLs:** `NEXT_PUBLIC_SITE_URL=https://saskesitashop.com.mx` en Vercel + Supabase → Auth → URL Configuration (Site URL + Redirect URLs al dominio nuevo).
+6. Montar el **buzón** (Zoho o reenvío) según lo decidido en el Paso 2.
+
+### ⚠️ Recordatorio de seguridad
+La API key de Resend que se pegó en el chat (`re_28Bp8…`) quedó **expuesta** → **ROTARLA** en el panel de Resend y crear una **key dedicada "Saskesita" (Sending access)**. Guardarla **solo** en Vercel (env) y en `.env.local` (gitignored), nunca en el chat ni en el repo.
 
 ---
 
@@ -84,14 +114,11 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 
 ### Requiere algo de TI (Charly), opcional
 1. **Activar Mercado Pago:** pega tu `MERCADOPAGO_ACCESS_TOKEN` (sandbox) en `saskesita/.env.local`. Ya está integrado (Checkout Pro); sin token, el checkout muestra instrucciones de pago como hasta ahora. (Auto-confirmación por webhook: requiere además `SUPABASE_SERVICE_ROLE_KEY` + URL pública al desplegar.)
-2. **Correos reales — DECIDIDO: registro inmediato por ahora** (no hay dominio aún). Sin dominio verificado, Resend solo entrega al propio correo del dueño, así que la confirmación obligatoria bloquearía a clientes reales. **Cuando Saskesita tenga dominio** (ej. `saskesita.shop`), activamos la confirmación real:
-   - El usuario ya tiene cuenta de Resend (compartida con otro proyecto). Crear una **API key dedicada** ("Saskesita", permiso **Sending access**).
-   - Verificar el dominio en Resend (DNS) → enviar desde `hola@saskesita.shop`.
-   - Supabase → Authentication → SMTP: host `smtp.resend.com`, port `465`, user `resend`, pass = API key; Sender `hola@saskesita.shop`. Confirm email = ON. URL Configuration → Redirect URLs: `http://localhost:3000/auth/callback` (+ la de producción).
-   - **Yo (5 min):** quitar el trigger `auto_confirmar_email` (migración 0007) y ajustar el mensaje de registro a "revisa tu correo". El callback (`/auth/callback`) **ya soporta** el enlace de confirmación (`token_hash`/`verifyOtp`, commit `c015640`).
+2. **Dominio + correo real — ES LA TAREA DE MAÑANA.** Resend ya está integrado y probado; falta el dominio verificado para que entregue a clientes reales y para activar la confirmación de cuenta. **Pasos detallados arriba en "🚀 PARA MAÑANA".** Dominio elegido: `saskesitashop.com.mx` (Neubox). Decisión pendiente: el buzón (Zoho gratis vs reenvío Cloudflare).
 
 ### Construcción pendiente (código, menor)
-3. **Detalle de pedido del cliente:** en `/cuenta`, "Ver detalle" apunta a `/confirmacion/[numero]`; conviene una página de detalle propia para clientes con sesión.
+3. ✅ **Detalle de pedido del cliente:** HECHO en It. 12 — página propia `/cuenta/pedidos/[numero]` (con RLS); "Ver detalle" ya apunta ahí.
+6. **Al lanzar:** limpiar datos demo (productos/pedidos semilla + cuentas `qa.*`) y cargar el catálogo real. ⚠️ NO hacerlo antes: las 151 pruebas dependen de esos datos y cuentas.
 4. Cosmético menor: en `/panel/pedidos` los números de los pedidos **semilla** salen con doble `#` (`##1001`) porque el dato semilla ya trae `#` (los pedidos reales `SK-#####` salen bien).
 5. Detalle: la edición de producto en el panel no es 100% transaccional (MVP); el alta sí limpia si algo falla.
 
@@ -102,7 +129,11 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 - **It. 5:** **registro inmediato** (autoconfirmación de correo, trigger; al registrarse → sesión → /cuenta, probado E2E); **Mercado Pago integrado** (Checkout Pro: preferencia + redirección + webhook que confirma vía `confirmar_pago_externo`/service_role), apagado hasta poner el token. Migraciones `0007` (auto-confirmar) y `0008` (confirmar pago externo).
 - **It. 6:** **DESPLIEGUE PÚBLICO** en Vercel (plan gratuito) → **https://saskesita-shop.vercel.app**. Proyecto Vercel `pensionados-projects/saskesita-shop`, root = carpeta `saskesita/`. Variables en Vercel: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SITE_URL`. Verificado: home + catálogo con datos reales.
 - **It. 7:** **Imágenes de producto** (migración `0009`): el panel sube fotos a Supabase Storage (bucket `productos`, lectura pública / escritura solo admin) y la tienda las muestra en tarjetas y ficha (con respaldo al emoji). Verificado E2E (subida → guardado → visualización). Publicado en vivo.
-- **It. 8–9:** **Suite de pruebas automatizadas E2E** con Playwright (`@playwright/test`) — **149 casos, 100% en verde** (tienda pública, carrito/checkout, mi cuenta, **panel admin con sesión**, guardias). Matriz en `saskesita/tests/MATRIZ-DE-PRUEBAS.md`. Correr con `npm run test:e2e`. Credenciales de prueba en `saskesita/.env.test.local` (fuera del repo): `qa.cliente@saskesita.test` y `qa.admin@saskesita.test`. **Las pruebas encontraron un bug real ya corregido:** `/panel/configuracion` daba HTTP 500 (Server Component llamaba helpers de un módulo `"use client"`; movidos a `lectura-config.ts`). También se aplicó la mejora de accesibilidad (`aria-label` en ♡/👤). Todo republicado en vivo.
+- **It. 8–9:** **Suite de pruebas automatizadas E2E** con Playwright (`@playwright/test`) — **149 casos en verde** (hoy **151** tras Its. 11–12: tienda pública, carrito/checkout, mi cuenta, **panel admin con sesión**, banner de cookies, guardias). Matriz en `saskesita/tests/MATRIZ-DE-PRUEBAS.md`. Correr con `npm run test:e2e`. Credenciales de prueba en `saskesita/.env.test.local` (fuera del repo): `qa.cliente@saskesita.test` y `qa.admin@saskesita.test`. **Las pruebas encontraron un bug real ya corregido:** `/panel/configuracion` daba HTTP 500 (Server Component llamaba helpers de un módulo `"use client"`; movidos a `lectura-config.ts`). También se aplicó la mejora de accesibilidad (`aria-label` en ♡/👤). Todo republicado en vivo.
+- **It. 10 (commits `a23f6ce`/`6281c34`):** **Auditoría de producción** (`AUDITORIA-PRODUCCION.md` en la raíz) + todo lo **no-pagos**: migración `0010` de **endurecimiento de seguridad** (cierra el listado de bucket, saca funciones-trigger de RPC, permisos al mínimo, índices en FKs, RLS optimizado con `(select auth.uid())`), **SEO/PWA** (sitemap/robots/manifest/OpenGraph/metadata por producto), **manejo de errores** (error/global-error/not-found/loading), **páginas legales** (aviso de privacidad LFPDPPP/términos/devoluciones), **ayuda** y **contacto**, **footer** cableado a páginas reales + WhatsApp desde config, **buscador funcional** (`/catalogo?q=`), **Vercel Analytics**.
+- **It. 11 (commit `d22de81`):** **Correos transaccionales con Resend** — `src/lib/correo/` (cliente API *gated* por env + 3 plantillas HTML kawaii: confirmación de pedido, pago confirmado, pedido enviado), enganchados al **crear pedido / validar pago / registrar envío** (best-effort). Probado con **envío real** (modo prueba → llegó al correo de la cuenta de Resend). Sin dominio verificado, Resend solo entrega al correo dueño → por eso el Paso de mañana.
+- **It. 12 (commit `e893336`):** **recuperar contraseña** (`/recuperar` → `resetPasswordForEmail` → `/restablecer` → `updateUser`, enlace en login), **detalle de pedido del cliente** (`/cuenta/pedidos/[numero]`, vía RLS propia) y **banner de cookies** (LFPDPPP, no-bloqueante con `pointer-events`, `localStorage`). Nueva prueba `cookies.publico.spec.ts`; `auth.setup` pre-acepta cookies para no interferir. **Suite total: 151 pruebas E2E en verde.**
+- **It. 13 — Verificación/QA (11-jun):** revisión integral sin tocar dominio/pagos. **Build limpio** (37 rutas, TS sin errores), **151 E2E en verde**, sitio en vivo OK (home/catálogo/robots/sitemap → 200). **2 pruebas frágiles endurecidas** en `catalogo.publico.spec.ts` (ahora esperan de verdad a que cargue la imagen remota de Supabase y a que la página quede en reposo; verificadas 3× sin reintentos). **Migraciones `0007`/`0008` recuperadas al repo** (estaban aplicadas en la BD pero faltaban en `supabase/migrations/` → riesgo al reconstruir; ya quedaron versionadas). **Seguridad reverificada:** los advisors son **por diseño** (RPC público de checkout); `validar_pago`/`ajustar_inventario` se blindan con `es_admin()` y `canjear_puntos` opera solo sobre el `auth.uid()` propio → sin vulnerabilidad. Acción del usuario (toggle): activar **"Leaked Password Protection"** en Supabase Auth. Nota de rendimiento menor: la imagen de producto **sobre el pliegue** debería usar `priority` en `next/image` (mejora el LCP).
 
 ---
 
@@ -118,7 +149,9 @@ El proyecto **Saskesita** (tienda online de coleccionables japoneses) ya tiene:
 | GitHub | https://github.com/mastercobbi0702/Saskesita-shop (rama `main`) |
 | Vercel | proyecto `pensionados-projects/saskesita-shop` (root: carpeta `saskesita/`) |
 | Supabase | Proyecto `hnhregqfoosabkworvgt` ("Saskesita-shop") |
-| Variables locales | `saskesita/.env.local` (NO se sube al repo; tiene URL + anon key). La `service_role` **ya no es necesaria** (acceso admin por RLS). |
+| Variables locales | `saskesita/.env.local` (NO se sube al repo; tiene URL + anon key + `RESEND_API_KEY` + `EMAIL_FROM` + `NEXT_PUBLIC_SITE_URL`). La `service_role` **ya no es necesaria** (acceso admin por RLS). ⚠️ Rotar la key de Resend que quedó expuesta en el chat. |
+| Variables de prueba | `saskesita/.env.test.local` (gitignored): credenciales QA `qa.cliente@saskesita.test` / `qa.admin@saskesita.test` que usan las 151 pruebas E2E. |
+| Auditoría de producción | `AUDITORIA-PRODUCCION.md` (raíz) — áreas evaluadas, bloqueadores, costos (~$45–65 USD/mes), orden de lanzamiento. |
 | Stickers | `saskesita/public/stickers/saskesita-01…10.png` (10 stickers de la mascota, separados de las hojas de la clienta) |
 
 ## 🛠️ Comandos útiles
@@ -130,7 +163,7 @@ npm run dev            # abre http://localhost:3000
 # Compilar (verificar que todo esté bien)
 npm run build
 
-# Correr la suite de pruebas E2E (92 casos)
+# Correr la suite de pruebas E2E (151 casos)
 npm run test:e2e
 
 # Volver a publicar a producción (Vercel) tras cambios

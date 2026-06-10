@@ -151,8 +151,12 @@ export default async function CatalogoPage({
                 </p>
               ) : (
                 <div className="grid grid-cols-2 gap-[26px] lg:grid-cols-3">
-                  {productos.map((producto) => (
-                    <TarjetaProducto key={producto.id} producto={producto} />
+                  {productos.map((producto, i) => (
+                    <TarjetaProducto
+                      key={producto.id}
+                      producto={producto}
+                      prioridad={i === 0}
+                    />
                   ))}
                 </div>
               )}

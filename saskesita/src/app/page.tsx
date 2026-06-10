@@ -73,8 +73,12 @@ export default async function Home() {
             <div className="mx-auto max-w-[1180px] px-7">
               <EncabezadoSeccion kicker="Recién llegado" titulo="Novedades" />
               <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
-                {novedades.map((producto) => (
-                  <TarjetaProducto key={producto.id} producto={producto} />
+                {novedades.map((producto, i) => (
+                  <TarjetaProducto
+                    key={producto.id}
+                    producto={producto}
+                    prioridad={i === 0}
+                  />
                 ))}
               </div>
             </div>

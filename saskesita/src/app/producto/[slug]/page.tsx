@@ -110,7 +110,8 @@ export default async function ProductoPage({
                       alt={producto.nombre}
                       fill
                       sizes="(max-width:768px) 100vw, 50vw"
-                      priority
+                      loading="eager"
+                      fetchPriority="high"
                       className="object-cover"
                     />
                   </div>

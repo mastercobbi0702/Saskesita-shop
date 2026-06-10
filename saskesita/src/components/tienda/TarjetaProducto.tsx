@@ -29,6 +29,9 @@ export interface Producto {
 
 interface PropsTarjetaProducto {
   producto: Producto;
+  /** Si la tarjeta está sobre el pliegue (candidata a LCP): carga la imagen de
+   *  inmediato (`eager` + `fetchPriority=high`) en vez de diferirla. */
+  prioridad?: boolean;
 }
 
 /**
@@ -36,7 +39,10 @@ interface PropsTarjetaProducto {
  * marco con emoji, etiqueta de preventa opcional, botón de favorito,
  * categoría, nombre, precio (con nota de anticipo opcional) y CTA.
  */
-export default function TarjetaProducto({ producto }: PropsTarjetaProducto) {
+export default function TarjetaProducto({
+  producto,
+  prioridad = false,
+}: PropsTarjetaProducto) {
   const {
     emoji,
     categoria,
@@ -69,6 +75,8 @@ export default function TarjetaProducto({ producto }: PropsTarjetaProducto) {
             fill
             sizes="(max-width:768px) 50vw, 25vw"
             className="object-cover"
+            loading={prioridad ? "eager" : undefined}
+            fetchPriority={prioridad ? "high" : undefined}
           />
         </div>
       ) : (

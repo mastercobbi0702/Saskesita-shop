@@ -55,14 +55,21 @@ test.describe("Catálogo público (/catalogo)", () => {
     // Si la tarjeta usa foto real, debe estar cargada; si usa emoji, basta verlo.
     const img = primera.locator("img");
     if (await img.count()) {
-      const ok = await img
-        .first()
-        .evaluate(
-          (e) =>
-            (e as HTMLImageElement).complete &&
-            (e as HTMLImageElement).naturalWidth > 0,
-        );
-      expect(ok).toBeTruthy();
+      // La foto puede ser remota (Supabase Storage) y tardar en cargar; la
+      // bajamos a vista y esperamos con reintentos a que termine de cargar,
+      // para que la prueba no salga "flaky" si la imagen responde lento.
+      await img.first().scrollIntoViewIfNeeded();
+      await expect
+        .poll(
+          () =>
+            img.first().evaluate(
+              (e) =>
+                (e as HTMLImageElement).complete &&
+                (e as HTMLImageElement).naturalWidth > 0,
+            ),
+          { timeout: 10_000 },
+        )
+        .toBeTruthy();
     } else {
       await expect(primera).toBeVisible();
     }
@@ -134,10 +141,14 @@ test.describe("Catálogo público (/catalogo)", () => {
   test("una categoría inexistente muestra el estado vacío", async ({
     page,
   }) => {
-    await page.goto("/catalogo?categoria=no-existe-xyz");
+    // Esperamos a que la página termine de renderizar (red en reposo) para que
+    // el mensaje de estado vacío no se evalúe mientras aún se hidrata/transiciona.
+    await page.goto("/catalogo?categoria=no-existe-xyz", {
+      waitUntil: "networkidle",
+    });
+    await expect(page.locator('main a[href^="/producto/"]')).toHaveCount(0);
     await expect(
       page.getByText("No hay productos que coincidan con estos filtros."),
-    ).toBeVisible();
-    expect(await page.locator('main a[href^="/producto/"]').count()).toBe(0);
+    ).toBeVisible({ timeout: 10_000 });
   });
 });
