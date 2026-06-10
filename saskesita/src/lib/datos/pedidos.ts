@@ -33,6 +33,15 @@ async function obtenerConfigCheckoutImpl(): Promise<ConfigCheckout> {
   // Cliente sin cookies: lo exige `unstable_cache` (no puede leer datos de
   // request) y la RPC `obtener_config_publica` es accesible para `anon`.
   const supabase = crearClientePublico();
+  if (!supabase) {
+    // Sin env (build sin secretos): valores por defecto, sin reventar el build.
+    return {
+      tarifas: { ...TARIFAS_DEFECTO },
+      umbralEnvioGratis: 5000,
+      datosBancarios: null,
+      contacto: null,
+    };
+  }
   const { data } = await supabase.rpc("obtener_config_publica");
   const c = (data ?? {}) as Record<string, unknown>;
 

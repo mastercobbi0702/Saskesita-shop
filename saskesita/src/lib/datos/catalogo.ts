@@ -124,6 +124,7 @@ export interface FiltrosCatalogo {
 /** Lista las categorías para los menús/filtros (sin caché, uso interno). */
 async function obtenerCategoriasImpl(): Promise<CategoriaRow[]> {
   const supabase = crearClientePublico();
+  if (!supabase) return [];
   const { data } = await supabase
     .from("categorias")
     .select("id,nombre,slug,orden")
@@ -143,6 +144,7 @@ async function listarProductosImpl(
   filtros: FiltrosCatalogo = {},
 ): Promise<Producto[]> {
   const supabase = crearClientePublico();
+  if (!supabase) return [];
 
   let categoriaId: string | undefined;
   if (filtros.categoria) {
@@ -230,6 +232,7 @@ async function obtenerProductoPorSlugImpl(
   slug: string,
 ): Promise<ProductoDetalle | null> {
   const supabase = crearClientePublico();
+  if (!supabase) return null;
   const { data } = await supabase
     .from("productos")
     .select(
