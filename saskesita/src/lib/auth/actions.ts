@@ -37,6 +37,9 @@ export async function iniciarSesion(
   const correo = String(formData.get("correo") ?? "").trim();
   const contrasena = String(formData.get("contrasena") ?? "");
   const redirectCrudo = formData.get("redirect") as string | null;
+  // Token de Turnstile (opcional). Si el captcha está apagado nunca llega y el
+  // comportamiento es idéntico al de siempre. Supabase lo verifica server-side.
+  const captchaToken = String(formData.get("captchaToken") ?? "").trim();
 
   if (!correo || !contrasena) {
     return { error: "Escribe tu correo y tu contraseña." };
@@ -46,6 +49,7 @@ export async function iniciarSesion(
   const { error } = await supabase.auth.signInWithPassword({
     email: correo,
     password: contrasena,
+    options: captchaToken ? { captchaToken } : undefined,
   });
 
   if (error) {
@@ -86,6 +90,9 @@ export async function registrarse(
   const nombre = String(formData.get("nombre") ?? "").trim();
   const correo = String(formData.get("correo") ?? "").trim();
   const contrasena = String(formData.get("contrasena") ?? "");
+  // Token de Turnstile (opcional). Si el captcha está apagado nunca llega y el
+  // comportamiento es idéntico al de siempre. Supabase lo verifica server-side.
+  const captchaToken = String(formData.get("captchaToken") ?? "").trim();
 
   if (!correo || !contrasena) {
     return { error: "Escribe tu correo y una contraseña." };
@@ -102,6 +109,10 @@ export async function registrarse(
     options: {
       data: { nombre },
       emailRedirectTo: `${origen}/auth/callback`,
+      // El token de Turnstile es de un solo uso: se gasta aquí. El inicio de
+      // sesión posterior va sin token; si el captcha estuviera exigido también
+      // en login, se cae al respaldo `/login?registro=ok` (flujo existente).
+      ...(captchaToken ? { captchaToken } : {}),
     },
   });
 
@@ -134,6 +145,9 @@ export async function solicitarRecuperacion(
   formData: FormData,
 ): Promise<ResultadoAuth> {
   const correo = String(formData.get("correo") ?? "").trim();
+  // Token de Turnstile (opcional). Si el captcha está apagado nunca llega y el
+  // comportamiento es idéntico al de siempre. Supabase lo verifica server-side.
+  const captchaToken = String(formData.get("captchaToken") ?? "").trim();
 
   // Aunque falte el correo, no lo revelamos: validamos en cliente con `required`
   // y aquí simplemente evitamos llamar a Supabase sin un valor utilizable.
@@ -142,6 +156,7 @@ export async function solicitarRecuperacion(
     const supabase = await createClient();
     await supabase.auth.resetPasswordForEmail(correo, {
       redirectTo: `${origen}/auth/callback?next=/restablecer`,
+      ...(captchaToken ? { captchaToken } : {}),
     });
   }
 

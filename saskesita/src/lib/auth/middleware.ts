@@ -58,14 +58,68 @@ export async function actualizarSesion(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // Usuario ya autenticado que visita login/registro → lo mandamos al panel.
-  if (user && (pathname === "/login" || pathname === "/registro")) {
-    const panelUrl = request.nextUrl.clone();
-    panelUrl.pathname = "/panel";
-    panelUrl.search = "";
-    return NextResponse.redirect(panelUrl);
+  // ¿El usuario enroló un segundo factor (TOTP) pero aún no lo ha pasado en
+  // esta sesión? Es decir, currentLevel = 'aal1' y nextLevel = 'aal2'. En ese
+  // caso debe completar el reto 2FA antes de tocar el panel.
+  //
+  // - Sin MFA → currentLevel y nextLevel coinciden ('aal1'/'aal1'): no bloquea.
+  // - Con MFA ya verificada en la sesión → 'aal2'/'aal2': no bloquea.
+  // - Cualquier error o data nulo → no bloquea (evita lockouts del admin).
+  //
+  // La consulta de AAL va DESPUÉS de getUser() para no romper el patrón
+  // oficial de @supabase/ssr (nada de lógica entre createServerClient y
+  // getUser). Solo la lanzamos si hay usuario, para no gastar red de más.
+  if (user) {
+    const requiere2fa = await necesitaSegundoFactor(supabase);
+
+    // Panel: exigir el reto cuando todavía no se ha alcanzado aal2.
+    // No redirigimos si ya estamos en la propia página de verificación.
+    if (
+      requiere2fa &&
+      pathname.startsWith("/panel") &&
+      pathname !== "/verificar-2fa"
+    ) {
+      const retoUrl = request.nextUrl.clone();
+      retoUrl.pathname = "/verificar-2fa";
+      retoUrl.search = "";
+      retoUrl.searchParams.set("redirect", pathname);
+      return NextResponse.redirect(retoUrl);
+    }
+
+    // Usuario autenticado que visita login/registro.
+    if (pathname === "/login" || pathname === "/registro") {
+      const destinoUrl = request.nextUrl.clone();
+      // Si le falta el segundo factor lo mandamos al reto en lugar del panel.
+      destinoUrl.pathname = requiere2fa ? "/verificar-2fa" : "/panel";
+      destinoUrl.search = "";
+      return NextResponse.redirect(destinoUrl);
+    }
   }
 
   // Devolver SIEMPRE `supabaseResponse` para no perder las cookies renovadas.
   return supabaseResponse;
+}
+
+/**
+ * Indica si el usuario tiene un segundo factor verificado pendiente de pasar
+ * en esta sesión: `currentLevel === 'aal1'` y `nextLevel === 'aal2'`.
+ *
+ * Ante cualquier error o respuesta vacía devuelve `false` para no bloquear el
+ * acceso (preferimos no provocar lockouts del panel admin).
+ */
+async function necesitaSegundoFactor(
+  supabase: ReturnType<typeof createServerClient>,
+): Promise<boolean> {
+  try {
+    const { data, error } =
+      await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+
+    if (error || !data) {
+      return false;
+    }
+
+    return data.currentLevel === "aal1" && data.nextLevel === "aal2";
+  } catch {
+    return false;
+  }
 }

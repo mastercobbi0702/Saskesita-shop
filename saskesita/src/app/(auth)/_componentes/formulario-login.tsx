@@ -1,7 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { iniciarSesion, type ResultadoAuth } from "@/lib/auth/actions";
+import { Captcha, captchaActivo } from "@/components/Captcha";
 
 const estadoInicial: ResultadoAuth = {};
 
@@ -14,6 +15,11 @@ export function FormularioLogin({ destino }: { destino?: string }) {
     iniciarSesion,
     estadoInicial,
   );
+  // Token del captcha (vacío mientras no se resuelve). Solo importa si el
+  // captcha está activo; sin site key, `Captcha` no renderiza y el flujo es
+  // idéntico al de siempre.
+  const [captcha, setCaptcha] = useState("");
+  const faltaCaptcha = captchaActivo() && !captcha;
 
   return (
     <form action={accion} className="flex flex-col gap-4">
@@ -45,6 +51,8 @@ export function FormularioLogin({ destino }: { destino?: string }) {
         />
       </label>
 
+      <Captcha onToken={setCaptcha} />
+
       {estado.error ? (
         <p className="text-sm text-rojo" role="alert">
           {estado.error}
@@ -53,7 +61,7 @@ export function FormularioLogin({ destino }: { destino?: string }) {
 
       <button
         type="submit"
-        disabled={pendiente}
+        disabled={pendiente || faltaCaptcha}
         className="rounded-sm bg-tinta px-4 py-2.5 text-sm font-medium text-crema transition-colors hover:bg-dorado-osc disabled:opacity-60"
       >
         {pendiente ? "Entrando…" : "Iniciar sesión"}
