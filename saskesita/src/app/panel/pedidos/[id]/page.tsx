@@ -53,11 +53,11 @@ export default async function PaginaPedidoDetalle({
           <Link href="/panel/pedidos" className="hover:underline">
             Pedidos
           </Link>{" "}
-          / #{pedido.numero}
+          / #{pedido.numero.replace(/^#+/, "")}
         </div>
         <div className="flex items-center justify-between gap-4">
           <h1 className="font-serif text-2xl text-tinta">
-            Pedido #{pedido.numero}
+            Pedido #{pedido.numero.replace(/^#+/, "")}
           </h1>
           <BadgeEstado estado={pedido.estado} />
         </div>

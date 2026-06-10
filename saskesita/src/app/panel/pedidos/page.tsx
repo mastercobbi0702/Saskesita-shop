@@ -107,7 +107,9 @@ export default async function PaginaPedidos({
                   key={p.id}
                   className="border-b border-linea last:border-0 hover:bg-crema"
                 >
-                  <td className="px-4 py-3 font-mono text-tinta">#{p.numero}</td>
+                  <td className="px-4 py-3 font-mono text-tinta">
+                    #{p.numero.replace(/^#+/, "")}
+                  </td>
                   <td className="px-4 py-3">
                     <div className="text-tinta">
                       {p.es_invitado ? "Invitado" : p.email}

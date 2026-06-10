@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 
@@ -57,5 +58,9 @@ export async function guardarConfigAction(
     return { ok: false, error: "No se pudo guardar la configuración." };
   }
 
+  // La config (envío, datos bancarios, contacto) está cacheada vía
+  // obtenerConfigCheckout (tag "config"); invalidamos para que el cambio
+  // aplique de inmediato en el checkout y la tienda.
+  revalidateTag("config", "max");
   return { ok: true };
 }

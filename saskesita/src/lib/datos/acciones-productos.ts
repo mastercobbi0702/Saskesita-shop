@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import type { AnticipoPct, EstadoProducto } from "@/types/database";
@@ -216,6 +217,9 @@ export async function crearProductoAction(
     }
   }
 
+  // El catálogo público está cacheado (unstable_cache); invalidamos para que el
+  // producto nuevo aparezca de inmediato y no en hasta 60 s.
+  revalidateTag("productos", "max");
   return { ok: true, id: productoId };
 }
 
@@ -380,5 +384,7 @@ export async function actualizarProductoAction(
     }
   }
 
+  // Invalida la caché del catálogo público para reflejar los cambios al instante.
+  revalidateTag("productos", "max");
   return { ok: true };
 }

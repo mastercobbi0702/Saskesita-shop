@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
 import { correoPagoConfirmado } from "@/lib/correo/plantillas";
@@ -59,6 +60,8 @@ export async function validarPagoAction(
     }
   }
 
+  // Aprobar un pago descuenta inventario → refrescamos el stock del catálogo.
+  if (aprobar) revalidateTag("productos", "max");
   return { ok: true };
 }
 
@@ -82,5 +85,7 @@ export async function ajustarInventarioAction(
   if (error) {
     return { ok: false, error: "No se pudo ajustar el inventario." };
   }
+  // El ajuste cambia el stock visible en la tienda; invalidamos su caché.
+  revalidateTag("productos", "max");
   return { ok: true, stock: (data as { stock_actual: number }).stock_actual };
 }
