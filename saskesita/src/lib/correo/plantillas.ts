@@ -7,11 +7,11 @@ import type { PedidoPublico, ConfigCheckout } from "@/lib/datos/pedidos";
  */
 
 const ROSA = "#E484A8";
-const FONDO = "#FBEAF0";
+const FONDO = "#E484A8"; // fondo de página: rosa VIVO de marca (el que le gustó a la clienta)
+const SUAVE = "#FBEAF0"; // rosa pastel para realces dentro de la tarjeta blanca
 const TINTA = "#3A2F33";
 const GRIS = "#8A7E83";
 const LINEA = "#F0DCE4";
-const DORADO = "#A9884B";
 
 const SITIO =
   process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
@@ -23,15 +23,15 @@ function envolver(contenido: string): string {
     <tr><td align="center">
       <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;">
         <tr><td align="center" style="padding:8px 0 20px;">
-          <div style="font-size:26px;font-weight:700;color:${ROSA};letter-spacing:1px;">saskesita</div>
-          <div style="font-size:11px;letter-spacing:4px;color:${GRIS};">サスケシタ</div>
+          <div style="font-size:26px;font-weight:700;color:#ffffff;letter-spacing:1px;">saskesita</div>
+          <div style="font-size:11px;letter-spacing:4px;color:#ffffff;">サスケシタ</div>
         </td></tr>
         <tr><td style="background:#ffffff;border:1px solid ${LINEA};border-radius:18px;padding:30px;">
           ${contenido}
         </td></tr>
-        <tr><td align="center" style="padding:18px 0;color:${GRIS};font-size:12px;line-height:1.6;">
+        <tr><td align="center" style="padding:18px 0;color:#ffffff;font-size:12px;line-height:1.6;">
           Saskesita · Coleccionables japoneses · Acapulco, México<br>
-          <a href="${SITIO}" style="color:${DORADO};text-decoration:none;">${SITIO.replace(/^https?:\/\//, "")}</a>
+          <a href="${SITIO}" style="color:#ffffff;text-decoration:underline;">${SITIO.replace(/^https?:\/\//, "")}</a>
         </td></tr>
       </table>
     </td></tr>
@@ -82,7 +82,7 @@ export function correoConfirmacionPedido(
       pedido.metodo_pago === "spei_auto") &&
     banco
   ) {
-    instrucciones = `<div style="margin-top:18px;padding:16px;background:${FONDO};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">
+    instrucciones = `<div style="margin-top:18px;padding:16px;background:${SUAVE};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">
       <strong>Completa tu transferencia por ${pesos(pedido.a_pagar_hoy)}</strong><br>
       Banco: ${banco.banco}<br>
       CLABE: <span style="font-family:monospace;">${banco.clabe}</span><br>
@@ -90,9 +90,9 @@ export function correoConfirmacionPedido(
       <span style="color:${GRIS};">Luego envíanos tu comprobante por WhatsApp y validamos tu pago.</span>
     </div>`;
   } else if (pedido.metodo_pago === "mercadopago") {
-    instrucciones = `<div style="margin-top:18px;padding:16px;background:${FONDO};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">En breve recibirás el enlace de pago de Mercado Pago (tarjeta, MSI u OXXO).</div>`;
+    instrucciones = `<div style="margin-top:18px;padding:16px;background:${SUAVE};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">En breve recibirás el enlace de pago de Mercado Pago (tarjeta, MSI u OXXO).</div>`;
   } else if (pedido.metodo_pago === "contra_entrega") {
-    instrucciones = `<div style="margin-top:18px;padding:16px;background:${FONDO};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">Pagarás ${pesos(pedido.a_pagar_hoy)} en efectivo al recibir tu pedido.</div>`;
+    instrucciones = `<div style="margin-top:18px;padding:16px;background:${SUAVE};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">Pagarás ${pesos(pedido.a_pagar_hoy)} en efectivo al recibir tu pedido.</div>`;
   }
 
   const preventa =
@@ -138,7 +138,7 @@ export function correoPedidoEnviado(
 ): Correo {
   const detalle =
     paqueteria || guia
-      ? `<div style="margin-top:16px;padding:16px;background:${FONDO};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">
+      ? `<div style="margin-top:16px;padding:16px;background:${SUAVE};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">
           ${paqueteria ? `Paquetería: <strong>${paqueteria}</strong><br>` : ""}
           ${guia ? `Número de guía: <strong>${guia}</strong>` : ""}
         </div>`
