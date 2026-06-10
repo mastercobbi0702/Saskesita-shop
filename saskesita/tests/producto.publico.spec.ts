@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 /**
  * Ficha de producto (`/producto/[slug]`): nombre, precio, migas de pan,

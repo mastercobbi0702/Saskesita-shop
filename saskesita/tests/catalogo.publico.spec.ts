@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 /**
  * Catálogo (`/catalogo`): carga, grilla de tarjetas, imágenes/emoji reales,

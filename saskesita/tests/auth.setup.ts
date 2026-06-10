@@ -1,4 +1,4 @@
-import { test as setup, expect } from "@playwright/test";
+import { test as setup, expect } from "./fixtures";
 
 /**
  * Inicia sesión con las cuentas de prueba y guarda las sesiones para que los

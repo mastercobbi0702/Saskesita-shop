@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 /**
  * Lista de deseos (favoritos): marcar un producto con ♡ desde el catálogo,

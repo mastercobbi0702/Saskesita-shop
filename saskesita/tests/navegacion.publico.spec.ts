@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 /**
  * Navegación global: header (logo, buscador, íconos ♡/cuenta/carrito,

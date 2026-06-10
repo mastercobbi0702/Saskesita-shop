@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 /**
  * Página de inicio (`/`): hero, CTA "Ver catálogo", secciones de productos

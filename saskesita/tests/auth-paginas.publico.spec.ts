@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 /**
  * Páginas de autenticación (`/login` y `/registro`): SÓLO UI y validación.

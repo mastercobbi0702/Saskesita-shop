@@ -1,4 +1,5 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "./fixtures";
+import type { Page } from "@playwright/test";
 
 /**
  * Pruebas E2E del checkout (`/checkout`), sin sesión y SIN crear pedidos.

@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 /**
  * Pruebas E2E del área "Mi cuenta" con sesión de cliente.

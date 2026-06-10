@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 /**
  * Pruebas E2E de Inventario del panel (`/panel/inventario`) con sesión de

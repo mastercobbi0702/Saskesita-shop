@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 /**
  * Guardias de acceso: sin sesión, las rutas protegidas (panel admin y cuenta
