@@ -31,7 +31,9 @@
 
 ## 1) 🔴 SMTP de Supabase con Resend
 
-**Para qué:** Que los correos de **confirmación al registrarse** y de **recuperar contraseña** lleguen de verdad (hoy NO llegan: Supabase usa un correo de prueba muy limitado). Saldrán desde `hola@saskesitashop.com.mx`.
+**Para qué:** Que los correos de **confirmación al registrarse** y de **recuperar contraseña** lleguen de verdad (hoy NO llegan: Supabase usa un correo de prueba muy limitado). Saldrán desde `atencionclientes@saskesitashop.com.mx` (el remitente cara al cliente).
+
+> Nota: enviar desde `atencionclientes@` **no requiere** tener el buzón creado todavía (Resend solo necesita el dominio, que ya está verificado). El buzón Zoho es para *recibir* (paso 6).
 
 ### Parte A — Crear una API key NUEVA en Resend
 > ⚠️ Crea una **clave nueva**. No reutilices ninguna vieja, por seguridad.
@@ -47,7 +49,7 @@
 
 | Campo | Valor |
 |-------|-------|
-| **Sender email** | `hola@saskesitashop.com.mx` |
+| **Sender email** | `atencionclientes@saskesitashop.com.mx` |
 | **Sender name** | `Saskesita` |
 | **Host** | `smtp.resend.com` |
 | **Port** | `465` |
@@ -116,13 +118,15 @@
 
 ## 6) 🟠 Correo de contacto + buzón para recibir
 
+**Tus 2 buzones (Zoho):** `atencionclientes@saskesitashop.com.mx` (cara al cliente) y `administrador@saskesitashop.com.mx` (interno).
+
 **6a — El correo que se MUESTRA en la tienda (rápido):**
-- [ ] Panel → **Configuración** → tarjeta **Contacto** → campo **Email**: cámbialo a `hola@saskesitashop.com.mx` (hoy dice `hola@saskesita.shop`, que no es tu dominio).
+- [ ] Panel → **Configuración** → tarjeta **Contacto** → campo **Email**: cámbialo a `atencionclientes@saskesitashop.com.mx` (hoy dice `hola@saskesita.shop`, que no es tu dominio). *(O dime y lo cambio yo.)*
 - [ ] **Guardar**.
 
-**6b — Poder RECIBIR correo en esa dirección (buzón):**
-Esto necesita crear un buzón (p. ej. **Zoho Mail**, plan gratis) y **tocar el DNS en Neubox** con cuidado para no romper el correo de envío que ya funciona.
-- [ ] **Avísame y lo hacemos juntos en vivo** (te voy dictando los registros exactos paso a paso). Es el único que conviene hacer acompañada.
+**6b — Poder RECIBIR correo en esos buzones (Zoho):**
+Crear los 2 buzones en **Zoho Mail** (plan gratis) y **tocar el DNS en Neubox** con cuidado para no romper el correo de envío que ya funciona (Resend usa el subdominio `send.`; Zoho usa el dominio principal, no chocan).
+- [ ] **Avísame y lo hacemos juntos en vivo** (te voy dictando los registros MX/TXT/DKIM exactos, paso a paso). Es el único que conviene hacer acompañada.
 
 ---
 
