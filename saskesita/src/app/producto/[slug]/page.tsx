@@ -12,6 +12,7 @@ import {
   formatearPrecio,
 } from "@/lib/datos/catalogo";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { enlaceWhatsApp } from "@/lib/contacto";
 
 /**
  * Metadata dinámica por producto para SEO y compartibles (Open Graph).
@@ -57,10 +58,9 @@ export default async function ProductoPage({
   const producto = await obtenerProductoPorSlug(slug);
   if (!producto) notFound();
 
-  // Número de WhatsApp real desde la configuración (sin caracteres no numéricos).
+  // Enlace de WhatsApp real desde la configuración (null si no hay número o es el marcador).
   const config = await obtenerConfigCheckout();
-  const whatsappDigitos = (config.contacto?.whatsapp ?? "").replace(/\D/g, "");
-  const wa = whatsappDigitos ? `https://wa.me/${whatsappDigitos}` : null;
+  const wa = enlaceWhatsApp(config.contacto?.whatsapp);
 
   const precios = producto.variantes.map((v) => v.precio);
   const precioMin = precios.length ? Math.min(...precios) : producto.precioBase;

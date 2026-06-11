@@ -148,10 +148,13 @@ test.describe("Footer", () => {
       footer.getByRole("link", { name: "Aviso de Privacidad" }),
     ).toBeVisible();
 
-    // Botón de WhatsApp.
-    await expect(
-      footer.getByRole("link", { name: /WhatsApp/ }),
-    ).toBeVisible();
+    // Botón de WhatsApp: solo aparece cuando hay un número real configurado.
+    // Con el seed por defecto (número marcador) NO se renderiza, para no dejar
+    // un enlace muerto. Si está presente, debe apuntar a wa.me.
+    const whatsapp = footer.getByRole("link", { name: /WhatsApp/ });
+    if (await whatsapp.count()) {
+      await expect(whatsapp.first()).toHaveAttribute("href", /wa\.me\//);
+    }
 
     // Cada enlace del footer tiene atributo href.
     const enlaces = footer.getByRole("link");

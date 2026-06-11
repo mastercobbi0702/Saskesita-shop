@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { enlaceWhatsApp } from "@/lib/contacto";
 
 export const metadata: Metadata = {
   title: "Contacto · Saskesita",
@@ -18,7 +19,8 @@ export default async function ContactoPage() {
   const whatsapp = config.contacto?.whatsapp ?? "";
   const email = config.contacto?.email ?? "";
   const ciudad = config.contacto?.ciudad ?? "Acapulco, México";
-  const whatsappHref = `https://wa.me/${whatsapp.replace(/\D/g, "")}`;
+  // null si el número no está configurado o es el marcador del seed.
+  const whatsappHref = enlaceWhatsApp(whatsapp);
 
   return (
     <>
@@ -37,7 +39,7 @@ export default async function ContactoPage() {
           </p>
 
           <div className="mt-8 space-y-4">
-            {whatsapp && (
+            {whatsappHref && (
               <div className="rounded-[6px] border border-linea bg-crema p-5">
                 <h2 className="font-serif text-[18px] font-medium text-tinta">
                   WhatsApp

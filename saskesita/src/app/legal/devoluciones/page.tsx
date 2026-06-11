@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { enlaceWhatsApp } from "@/lib/contacto";
 
 export const metadata: Metadata = {
   title: "Devoluciones · Saskesita",
@@ -18,7 +19,8 @@ export default async function DevolucionesPage() {
   const config = await obtenerConfigCheckout();
   const email = config.contacto?.email ?? "hola@saskesita.com";
   const whatsapp = config.contacto?.whatsapp ?? "";
-  const whatsappHref = `https://wa.me/${whatsapp.replace(/\D/g, "")}`;
+  // null si el número no está configurado o es el marcador del seed.
+  const whatsappHref = enlaceWhatsApp(whatsapp);
 
   return (
     <>
@@ -90,18 +92,20 @@ export default async function DevolucionesPage() {
             problema por cualquiera de estos canales:
           </p>
           <ul className="mt-3 list-disc space-y-1 pl-6">
-            <li>
-              WhatsApp:{" "}
-              <a
-                className="text-rosa-vivo hover:underline"
-                href={whatsappHref}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                escríbenos por WhatsApp
-              </a>
-              .
-            </li>
+            {whatsappHref && (
+              <li>
+                WhatsApp:{" "}
+                <a
+                  className="text-rosa-vivo hover:underline"
+                  href={whatsappHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  escríbenos por WhatsApp
+                </a>
+                .
+              </li>
+            )}
             <li>
               Correo:{" "}
               <a

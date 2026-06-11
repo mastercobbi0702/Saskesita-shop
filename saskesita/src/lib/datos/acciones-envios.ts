@@ -2,10 +2,40 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
-import { PAQUETERIAS, transicionPermitida } from "@/lib/envios";
+import {
+  PAQUETERIAS,
+  requiereSaldoLiquidado,
+  transicionPermitida,
+} from "@/lib/envios";
 import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
 import { correoPedidoEnviado } from "@/lib/correo/plantillas";
 import type { EstadoPedido, Paqueteria } from "@/types/database";
+
+/**
+ * Mensaje de error cuando un pedido de preventa intenta salir (prepararse o
+ * enviarse) con saldo aún sin liquidar.
+ */
+const ERROR_SALDO_PREVENTA =
+  "No se puede enviar: hay saldo de preventa pendiente de liquidar.";
+
+/**
+ * ¿El pedido tiene algún renglón de preventa con saldo pendiente (>0)?
+ * Se usa para bloquear el avance a `en_preparacion`/`enviado` antes de cobrar
+ * el saldo de la preventa.
+ */
+async function tieneSaldoPreventaPendiente(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  pedidoId: string,
+): Promise<boolean> {
+  const { data } = await supabase
+    .from("pedido_items")
+    .select("id")
+    .eq("pedido_id", pedidoId)
+    .eq("es_preventa", true)
+    .gt("saldo_monto", 0)
+    .limit(1);
+  return (data?.length ?? 0) > 0;
+}
 
 /**
  * Server Actions de gestión de envíos / estado de pedidos.
@@ -55,6 +85,14 @@ export async function cambiarEstadoPedidoAction(
     return { ok: false, error: "Cambio de estado no permitido." };
   }
 
+  // No dejar salir mercancía de preventa sin que el saldo esté liquidado.
+  if (
+    requiereSaldoLiquidado(nuevoEstado) &&
+    (await tieneSaldoPreventaPendiente(supabase, pedidoId))
+  ) {
+    return { ok: false, error: ERROR_SALDO_PREVENTA };
+  }
+
   const { error } = await supabase
     .from("pedidos")
     .update({ estado: nuevoEstado })
@@ -89,6 +127,11 @@ export async function guardarEnvioAction(
   }
 
   const supabase = await createClient();
+
+  // No marcar como enviado un pedido de preventa con saldo pendiente.
+  if (await tieneSaldoPreventaPendiente(supabase, pedidoId)) {
+    return { ok: false, error: ERROR_SALDO_PREVENTA };
+  }
 
   const { error } = await supabase
     .from("pedidos")

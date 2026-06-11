@@ -97,7 +97,8 @@ test.describe("Checkout", () => {
     await irAlCheckout(page);
 
     await expect(page.getByText("Tarjeta / Meses sin intereses / OXXO")).toBeVisible();
-    await expect(page.getByText("Transferencia SPEI (automática)")).toBeVisible();
+    // Título honesto: ya no promete "(automática)" (no hay CLABE dinámica).
+    await expect(page.getByText("Transferencia SPEI", { exact: true })).toBeVisible();
     await expect(page.getByText("Transferencia manual", { exact: true })).toBeVisible();
     await expect(page.getByText("Pago contra entrega")).toBeVisible();
   });

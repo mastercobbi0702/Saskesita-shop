@@ -230,6 +230,12 @@ interface PagoPorValidarRow {
 /**
  * Bandeja de pagos por validar: pagos con `estado='pendiente'`, ordenados del
  * más reciente al más antiguo, con un resumen de su pedido.
+ *
+ * SOLO incluye transferencias manuales (`tipo='transferencia_manual'`): son las
+ * únicas que un humano aprueba revisando el comprobante. Los pagos de Mercado
+ * Pago los confirma el webhook (`confirmar_pago_externo`) y los de contra
+ * entrega se confirman al entregar; no deben aprobarse desde esta bandeja para
+ * no descontar stock antes de cobrar.
  */
 export async function listarPagosPorValidar(): Promise<PagoPorValidar[]> {
   const supabase = await createClient();
@@ -240,6 +246,7 @@ export async function listarPagosPorValidar(): Promise<PagoPorValidar[]> {
       "id, monto, tipo, estado, creado_en, pedidos(id, numero, email, es_invitado, total, estado)",
     )
     .eq("estado", "pendiente")
+    .eq("tipo", "transferencia_manual")
     .order("creado_en", { ascending: false });
 
   if (error || !data) return [];

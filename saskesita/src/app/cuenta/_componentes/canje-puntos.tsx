@@ -100,8 +100,8 @@ export function CanjePuntos({ puntosDisponibles }: { puntosDisponibles: number }
       <p className="mt-4 text-[12px] text-gris">
         Al canjear, tus puntos se convierten en saldo a favor (1 punto = $1),
         visible en{" "}
-        <span className="text-dorado-osc">Mis preventas y saldo</span>. El uso
-        del saldo en el pago estará disponible próximamente.
+        <span className="text-dorado-osc">Mis preventas y saldo</span>. Ya puedes
+        usar ese saldo al pagar: se descuenta de lo que pagas hoy en el checkout.
       </p>
     </div>
   );

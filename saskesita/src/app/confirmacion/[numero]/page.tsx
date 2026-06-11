@@ -10,6 +10,7 @@ import {
 } from "@/lib/datos/pedidos";
 import { pesos } from "@/lib/formato";
 import { stickerPorClave } from "@/lib/stickers";
+import { enlaceWhatsApp } from "@/lib/contacto";
 
 export const metadata: Metadata = {
   title: "Pedido confirmado · Saskesita",
@@ -54,6 +55,9 @@ export default async function ConfirmacionPage({
   // Sin correo no podemos validar la propiedad del pedido.
   const pedido = email ? await obtenerPedidoPublico(numero, email) : null;
   const config = pedido ? await obtenerConfigCheckout() : null;
+  // Enlace de WhatsApp para enviar el comprobante (null si no hay número real).
+  const whatsappNumero = config?.contacto?.whatsapp ?? "";
+  const whatsappHref = enlaceWhatsApp(whatsappNumero);
 
   return (
     <>
@@ -245,14 +249,14 @@ export default async function ConfirmacionPage({
                   <b className="text-tinta">{pesos(pedido.a_pagar_hoy)}</b> y
                   envíanos tu comprobante por WhatsApp.
                 </p>
-                {config.contacto?.whatsapp && (
+                {whatsappHref && (
                   <a
-                    href={`https://wa.me/${config.contacto.whatsapp.replace(/\D/g, "")}`}
+                    href={whatsappHref}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="mt-4 inline-block rounded-full border border-rosa-vivo bg-rosa-vivo px-[34px] py-[14px] text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all hover:opacity-90"
                   >
-                    💬 Enviar comprobante · {config.contacto.whatsapp}
+                    💬 Enviar comprobante · {whatsappNumero}
                   </a>
                 )}
               </div>

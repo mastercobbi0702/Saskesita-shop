@@ -63,10 +63,12 @@ test.describe("Ficha de producto (/producto/[slug])", () => {
     await expect(cta).toBeVisible();
     await expect(cta).toBeEnabled();
 
-    // Enlace de WhatsApp con su href.
+    // Enlace "Preguntar por WhatsApp": apunta a wa.me si hay número configurado,
+    // o cae a /contacto cuando no lo hay (sin enlace muerto). Con el seed por
+    // defecto (número marcador) cae a /contacto.
     await expect(
       page.getByRole("link", { name: /Preguntar por WhatsApp/ }),
-    ).toHaveAttribute("href", /wa\.me/);
+    ).toHaveAttribute("href", /wa\.me|\/contacto/);
   });
 
   test("la miga de categoría navega al catálogo filtrado", async ({ page }) => {

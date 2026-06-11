@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { obtenerUsuario } from "@/lib/auth/session";
 import { FormularioVerificar2FA } from "./_componentes/formulario-verificar-2fa";
 
 export const metadata: Metadata = {
@@ -20,7 +22,15 @@ export default async function PaginaVerificar2FA({
 }: {
   searchParams: Promise<{ redirect?: string }>;
 }) {
-  const { redirect } = await searchParams;
+  // Guard server-side: sin usuario en sesión no hay reto 2FA que mostrar.
+  // (El parámetro de la URL se llama `redirect`; usamos un alias para no chocar
+  // con la función `redirect` de next/navigation.)
+  const usuario = await obtenerUsuario();
+  if (!usuario) {
+    redirect("/login");
+  }
+
+  const { redirect: destino } = await searchParams;
 
   return (
     <div className="rounded-md border border-linea bg-white p-8 shadow-sm">
@@ -31,7 +41,7 @@ export default async function PaginaVerificar2FA({
         Introduce el código de tu aplicación de autenticación 🌸
       </p>
 
-      <FormularioVerificar2FA destino={redirect} />
+      <FormularioVerificar2FA destino={destino} />
     </div>
   );
 }

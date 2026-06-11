@@ -6,9 +6,10 @@ import { EncabezadoPanel, etiquetaMetodo } from "../_componentes/etiquetas";
 import { BotonesValidacion } from "./_componentes/botones-validacion";
 
 /**
- * Bandeja de validación de pagos: lista de pagos `estado='pendiente'` (incluye
- * las transferencias manuales por revisar). Cada tarjeta tiene botones para
- * aprobar o rechazar el pago.
+ * Bandeja de validación de pagos: SOLO transferencias manuales con
+ * `estado='pendiente'` por revisar (los pagos de Mercado Pago los confirma el
+ * webhook y los de contra entrega se confirman al entregar). Cada tarjeta tiene
+ * botones para aprobar o rechazar el pago.
  */
 
 function formatearFechaHora(iso: string): string {

@@ -26,6 +26,128 @@ const CLAVES_PERMITIDAS = new Set<string>([
   "textos_legales",
 ]);
 
+/** Paqueterías válidas para las tarifas de envío (deben coincidir con `Paqueteria`). */
+const PAQUETERIAS_TARIFA = ["estafeta", "fedex", "correos"] as const;
+
+function esObjetoPlano(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Número finito y no negativo (los montos/tarifas no pueden ser negativos). */
+function esMontoValido(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0;
+}
+
+/**
+ * Valida y NORMALIZA la estructura de `valorJson` según la clave, para no
+ * guardar formas que luego rompan el cálculo de envío o la lectura del jsonb.
+ * Devuelve el valor normalizado (solo los campos esperados) o un error claro.
+ */
+function validarValorConfig(
+  clave: string,
+  valor: unknown,
+): { ok: true; valor: unknown } | { ok: false; error: string } {
+  switch (clave) {
+    case "tarifas_envio": {
+      // Debe ser un objeto con una tarifa numérica (≥ 0) por cada paquetería.
+      if (!esObjetoPlano(valor)) {
+        return { ok: false, error: "Las tarifas de envío deben ser un objeto." };
+      }
+      const normalizado: Record<string, number> = {};
+      for (const paq of PAQUETERIAS_TARIFA) {
+        if (!esMontoValido(valor[paq])) {
+          return {
+            ok: false,
+            error: `La tarifa de "${paq}" debe ser un número mayor o igual a 0.`,
+          };
+        }
+        normalizado[paq] = valor[paq];
+      }
+      return { ok: true, valor: normalizado };
+    }
+
+    case "umbral_envio_gratis": {
+      // Forma esperada por la lectura del checkout: { monto: number }.
+      if (!esObjetoPlano(valor) || !esMontoValido(valor.monto)) {
+        return {
+          ok: false,
+          error: "El umbral de envío gratis debe ser un número mayor o igual a 0.",
+        };
+      }
+      return { ok: true, valor: { monto: valor.monto } };
+    }
+
+    case "datos_bancarios": {
+      if (
+        !esObjetoPlano(valor) ||
+        typeof valor.banco !== "string" ||
+        typeof valor.clabe !== "string" ||
+        typeof valor.titular !== "string"
+      ) {
+        return {
+          ok: false,
+          error: "Los datos bancarios requieren banco, CLABE y titular en texto.",
+        };
+      }
+      return {
+        ok: true,
+        valor: {
+          banco: valor.banco,
+          clabe: valor.clabe,
+          titular: valor.titular,
+        },
+      };
+    }
+
+    case "contacto": {
+      if (
+        !esObjetoPlano(valor) ||
+        typeof valor.whatsapp !== "string" ||
+        typeof valor.email !== "string" ||
+        typeof valor.ciudad !== "string"
+      ) {
+        return {
+          ok: false,
+          error: "El contacto requiere WhatsApp, email y ciudad en texto.",
+        };
+      }
+      return {
+        ok: true,
+        valor: {
+          whatsapp: valor.whatsapp,
+          email: valor.email,
+          ciudad: valor.ciudad,
+        },
+      };
+    }
+
+    case "textos_legales": {
+      if (
+        !esObjetoPlano(valor) ||
+        typeof valor.aviso_privacidad !== "string" ||
+        typeof valor.terminos !== "string" ||
+        typeof valor.politica_preventa !== "string"
+      ) {
+        return {
+          ok: false,
+          error: "Los textos legales requieren aviso, términos y política en texto.",
+        };
+      }
+      return {
+        ok: true,
+        valor: {
+          aviso_privacidad: valor.aviso_privacidad,
+          terminos: valor.terminos,
+          politica_preventa: valor.politica_preventa,
+        },
+      };
+    }
+
+    default:
+      return { ok: false, error: "Clave de configuración no válida." };
+  }
+}
+
 /**
  * Guarda (upsert) el valor jsonb de una clave de configuración.
  *
@@ -47,12 +169,19 @@ export async function guardarConfigAction(
     return { ok: false, error: "Clave de configuración no válida." };
   }
 
+  // Validamos/normalizamos la forma del jsonb según la clave: así no guardamos
+  // basura que luego rompa el cálculo de envío o la lectura de la config.
+  const validado = validarValorConfig(clave, valorJson);
+  if (!validado.ok) {
+    return { ok: false, error: validado.error };
+  }
+
   const supabase = await createClient();
 
   // Upsert sobre la PK `clave`: inserta si no existe, actualiza si ya está.
   const { error } = await supabase
     .from("configuracion")
-    .upsert({ clave, valor: valorJson }, { onConflict: "clave" });
+    .upsert({ clave, valor: validado.valor }, { onConflict: "clave" });
 
   if (error) {
     return { ok: false, error: "No se pudo guardar la configuración." };

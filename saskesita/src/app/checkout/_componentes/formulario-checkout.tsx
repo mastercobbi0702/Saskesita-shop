@@ -33,8 +33,8 @@ const METODOS: {
   },
   {
     id: "spei_auto",
-    titulo: "Transferencia SPEI (automática)",
-    desc: "Se genera una CLABE; el pago se confirma solo.",
+    titulo: "Transferencia SPEI",
+    desc: "Te damos la CLABE para tu transferencia SPEI y validamos tu comprobante.",
   },
   {
     id: "transferencia_manual",
@@ -54,6 +54,9 @@ const METODOS: {
 function esCpAcapulco(cp: string): boolean {
   return /^39[3-9]\d{2}$/.test(cp.trim());
 }
+
+/** Validación razonable de correo: usuario@dominio.tld, sin espacios. */
+const REGEX_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function FormularioCheckout({
   config,
@@ -118,7 +121,10 @@ export default function FormularioCheckout({
     setError(null);
 
     if (!nombre.trim()) return setError("Escribe tu nombre.");
-    if (!email.includes("@")) return setError("Escribe un correo válido.");
+    // Correo normalizado a minúsculas y validado con una regex real.
+    const emailNormalizado = email.trim().toLowerCase();
+    if (!REGEX_EMAIL.test(emailNormalizado))
+      return setError("Escribe un correo válido.");
     if (!calle.trim() || !ciudad.trim() || !estado.trim() || !cp.trim())
       return setError("Completa tu dirección de envío.");
     if (metodoPago === "contra_entrega" && !acapulco)
@@ -126,7 +132,7 @@ export default function FormularioCheckout({
 
     startTransition(async () => {
       const resultado = await crearPedidoAction({
-        email: email.trim(),
+        email: emailNormalizado,
         nombre: nombre.trim(),
         telefono: telefono.trim() || undefined,
         direccion: {
@@ -150,7 +156,7 @@ export default function FormularioCheckout({
         if (metodoPago === "mercadopago" && mercadoPagoActivo) {
           const pago = await iniciarPagoMercadoPagoAction(
             resultado.numero,
-            email.trim(),
+            emailNormalizado,
           );
           if (pago.estado === "ok") {
             window.location.href = pago.url;

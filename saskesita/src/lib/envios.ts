@@ -39,3 +39,15 @@ export function transicionPermitida(
 export function estadosSiguientes(desde: EstadoPedido): EstadoPedido[] {
   return TRANSICIONES[desde] ?? [];
 }
+
+/**
+ * Estados de "salida" del pedido: a partir de aquí se prepara/envía la
+ * mercancía. Antes de entrar en ellos hay que exigir que la preventa esté
+ * liquidada (sin saldo pendiente), porque después ya va en camino al cliente.
+ */
+const ESTADOS_DE_SALIDA: EstadoPedido[] = ["en_preparacion", "enviado"];
+
+/** ¿El paso a este estado implica preparar/enviar mercancía? */
+export function requiereSaldoLiquidado(hacia: EstadoPedido): boolean {
+  return ESTADOS_DE_SALIDA.includes(hacia);
+}

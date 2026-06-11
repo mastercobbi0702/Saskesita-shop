@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { enlaceWhatsApp } from "@/lib/contacto";
 
 /** Columnas de enlaces del footer, replicando las maquetas. */
 const COLUMNAS: { titulo: string; enlaces: { texto: string; href: string }[] }[] = [
@@ -38,8 +39,9 @@ const COLUMNAS: { titulo: string; enlaces: { texto: string; href: string }[] }[]
  */
 export default async function Footer() {
   const config = await obtenerConfigCheckout();
-  const whatsapp = config.contacto?.whatsapp ?? "";
-  const whatsappHref = `https://wa.me/${whatsapp.replace(/\D/g, "")}`;
+  // null cuando el número no está configurado o es el marcador del seed: en ese
+  // caso NO renderizamos el enlace (evitamos un wa.me muerto).
+  const whatsappHref = enlaceWhatsApp(config.contacto?.whatsapp);
 
   return (
     <footer className="bg-tinta py-[56px] pb-7 text-[13.5px] text-[#D9D1C6]">
@@ -72,8 +74,8 @@ export default async function Footer() {
                   </li>
                 ))}
               </ul>
-              {/* Botón de WhatsApp bajo la columna Legal */}
-              {columna.titulo === "Legal" && (
+              {/* Botón de WhatsApp bajo la columna Legal (solo si hay número real) */}
+              {columna.titulo === "Legal" && whatsappHref && (
                 <a
                   href={whatsappHref}
                   target="_blank"

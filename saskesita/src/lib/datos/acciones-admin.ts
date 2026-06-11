@@ -34,6 +34,25 @@ export async function validarPagoAction(
   aprobar: boolean,
 ): Promise<ResultadoAccion> {
   const supabase = await createClient();
+
+  // Defensa en profundidad: desde esta bandeja SOLO se aprueban/rechazan
+  // transferencias manuales. Los pagos de Mercado Pago los confirma el webhook
+  // y los de contra entrega se confirman al entregar; aprobarlos aquí
+  // descontaría stock antes de cobrar.
+  const { data: pago } = await supabase
+    .from("pagos")
+    .select("tipo")
+    .eq("id", pagoId)
+    .maybeSingle<{ tipo: string }>();
+  if (!pago) return { ok: false, error: "No se encontró el pago." };
+  if (pago.tipo !== "transferencia_manual") {
+    return {
+      ok: false,
+      error:
+        "Este pago no es transferencia manual; se confirma automáticamente.",
+    };
+  }
+
   const { error } = await supabase.rpc("validar_pago", {
     p_pago_id: pagoId,
     aprobar,

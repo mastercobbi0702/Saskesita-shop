@@ -16,6 +16,20 @@ const LINEA = "#F0DCE4";
 const SITIO =
   process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
 
+/**
+ * Escapa los caracteres especiales de HTML para impedir inyección al
+ * interpolar valores dinámicos (nombres de producto, direcciones, guías, etc.)
+ * en el HTML del correo. Debe aplicarse a TODO valor que venga de datos.
+ */
+function escaparHtml(valor: unknown): string {
+  return String(valor ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 /** Envoltura común: encabezado de marca + tarjeta + pie. */
 function envolver(contenido: string): string {
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"></head><body style="margin:0;padding:0;background:${FONDO};font-family:'Segoe UI',Helvetica,Arial,sans-serif;color:${TINTA};">
@@ -40,8 +54,9 @@ function envolver(contenido: string): string {
 }
 
 function boton(texto: string, href: string): string {
+  // `href` se escapa para no romper el atributo si la URL trae caracteres raros.
   return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0;"><tr><td style="background:${ROSA};border-radius:30px;">
-    <a href="${href}" style="display:inline-block;padding:13px 28px;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;">${texto}</a>
+    <a href="${escaparHtml(href)}" style="display:inline-block;padding:13px 28px;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;">${texto}</a>
   </td></tr></table>`;
 }
 
@@ -66,7 +81,7 @@ export function correoConfirmacionPedido(
     .map(
       (it) => `<tr>
         <td style="padding:8px 0;border-bottom:1px solid ${LINEA};font-size:14px;">
-          ${it.producto_nombre}${it.variante_desc ? ` <span style="color:${GRIS};">· ${it.variante_desc}</span>` : ""}${it.es_preventa ? ` <span style="color:${ROSA};">· Preventa</span>` : ""}
+          ${escaparHtml(it.producto_nombre)}${it.variante_desc ? ` <span style="color:${GRIS};">· ${escaparHtml(it.variante_desc)}</span>` : ""}${it.es_preventa ? ` <span style="color:${ROSA};">· Preventa</span>` : ""}
           ${it.cantidad > 1 ? ` <span style="color:${GRIS};">×${it.cantidad}</span>` : ""}
         </td>
         <td align="right" style="padding:8px 0;border-bottom:1px solid ${LINEA};font-size:14px;white-space:nowrap;">${pesos(it.precio_unitario * it.cantidad)}</td>
@@ -84,9 +99,9 @@ export function correoConfirmacionPedido(
   ) {
     instrucciones = `<div style="margin-top:18px;padding:16px;background:${SUAVE};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">
       <strong>Completa tu transferencia por ${pesos(pedido.a_pagar_hoy)}</strong><br>
-      Banco: ${banco.banco}<br>
-      CLABE: <span style="font-family:monospace;">${banco.clabe}</span><br>
-      Titular: ${banco.titular}<br>
+      Banco: ${escaparHtml(banco.banco)}<br>
+      CLABE: <span style="font-family:monospace;">${escaparHtml(banco.clabe)}</span><br>
+      Titular: ${escaparHtml(banco.titular)}<br>
       <span style="color:${GRIS};">Luego envíanos tu comprobante por WhatsApp y validamos tu pago.</span>
     </div>`;
   } else if (pedido.metodo_pago === "mercadopago") {
@@ -102,7 +117,7 @@ export function correoConfirmacionPedido(
 
   const contenido = `
     <h1 style="margin:0 0 6px;font-size:24px;color:${TINTA};">¡Gracias por tu compra! 🎀</h1>
-    <p style="margin:0 0 4px;font-size:15px;">Tu pedido <strong>${pedido.numero}</strong> quedó registrado.</p>
+    <p style="margin:0 0 4px;font-size:15px;">Tu pedido <strong>${escaparHtml(pedido.numero)}</strong> quedó registrado.</p>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:18px;">${items}</table>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;">
       ${fila("Subtotal", pesos(pedido.subtotal))}
@@ -111,7 +126,7 @@ export function correoConfirmacionPedido(
     </table>
     ${preventa}
     ${instrucciones}
-    ${boton("Ver mi pedido", `${SITIO}/confirmacion/${pedido.numero}`)}
+    ${boton("Ver mi pedido", `${SITIO}/confirmacion/${encodeURIComponent(pedido.numero)}`)}
     <p style="font-size:13px;color:${GRIS};">Te avisaremos por aquí cuando confirmemos tu pago y cuando tu pedido salga en camino.</p>`;
 
   return {
@@ -124,9 +139,9 @@ export function correoConfirmacionPedido(
 export function correoPagoConfirmado(numero: string): Correo {
   const contenido = `
     <h1 style="margin:0 0 6px;font-size:24px;color:${TINTA};">¡Confirmamos tu pago! 💖</h1>
-    <p style="font-size:15px;">Tu pedido <strong>${numero}</strong> ya está pagado y lo estamos preparando con mucho cariño.</p>
+    <p style="font-size:15px;">Tu pedido <strong>${escaparHtml(numero)}</strong> ya está pagado y lo estamos preparando con mucho cariño.</p>
     <p style="font-size:14px;color:${GRIS};">Te avisaremos cuando salga en camino con su número de guía.</p>
-    ${boton("Ver mi pedido", `${SITIO}/confirmacion/${numero}`)}`;
+    ${boton("Ver mi pedido", `${SITIO}/confirmacion/${encodeURIComponent(numero)}`)}`;
   return { asunto: `Pago confirmado · Pedido ${numero}`, html: envolver(contenido) };
 }
 
@@ -139,13 +154,13 @@ export function correoPedidoEnviado(
   const detalle =
     paqueteria || guia
       ? `<div style="margin-top:16px;padding:16px;background:${SUAVE};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">
-          ${paqueteria ? `Paquetería: <strong>${paqueteria}</strong><br>` : ""}
-          ${guia ? `Número de guía: <strong>${guia}</strong>` : ""}
+          ${paqueteria ? `Paquetería: <strong>${escaparHtml(paqueteria)}</strong><br>` : ""}
+          ${guia ? `Número de guía: <strong>${escaparHtml(guia)}</strong>` : ""}
         </div>`
       : "";
   const contenido = `
     <h1 style="margin:0 0 6px;font-size:24px;color:${TINTA};">¡Tu pedido va en camino! 📦</h1>
-    <p style="font-size:15px;">Tu pedido <strong>${numero}</strong> ya fue enviado.</p>
+    <p style="font-size:15px;">Tu pedido <strong>${escaparHtml(numero)}</strong> ya fue enviado.</p>
     ${detalle}
     <p style="font-size:14px;color:${GRIS};margin-top:14px;">Usa tu número de guía en la página de la paquetería para rastrearlo.</p>`;
   return {

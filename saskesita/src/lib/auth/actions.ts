@@ -15,6 +15,24 @@ export interface ResultadoAuth {
 }
 
 /**
+ * Regex pragmática para validar el formato de un correo: exige algo antes y
+ * después de la `@`, un dominio con punto y sin espacios. No pretende ser un
+ * validador RFC completo (imposible con regex), pero descarta los errores
+ * típicos mejor que un `includes("@")`.
+ */
+const REGEX_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Normaliza un correo recortando espacios y pasándolo a minúsculas, y valida
+ * su formato. Devuelve el correo normalizado o `null` si no es válido.
+ */
+function normalizarCorreo(crudo: string): string | null {
+  const correo = crudo.trim().toLowerCase();
+  if (!REGEX_CORREO.test(correo)) return null;
+  return correo;
+}
+
+/**
  * Calcula la URL base del sitio para construir los `redirectTo` de OAuth.
  * Prioriza la cabecera `origin` del request (funciona en local y producción)
  * y cae a la variable de entorno como respaldo.
@@ -34,15 +52,21 @@ export async function iniciarSesion(
   _prev: ResultadoAuth,
   formData: FormData,
 ): Promise<ResultadoAuth> {
-  const correo = String(formData.get("correo") ?? "").trim();
+  const correoCrudo = String(formData.get("correo") ?? "");
   const contrasena = String(formData.get("contrasena") ?? "");
   const redirectCrudo = formData.get("redirect") as string | null;
   // Token de Turnstile (opcional). Si el captcha está apagado nunca llega y el
   // comportamiento es idéntico al de siempre. Supabase lo verifica server-side.
   const captchaToken = String(formData.get("captchaToken") ?? "").trim();
 
-  if (!correo || !contrasena) {
+  if (!correoCrudo || !contrasena) {
     return { error: "Escribe tu correo y tu contraseña." };
+  }
+
+  // Normaliza (trim + minúsculas) y valida el formato del correo.
+  const correo = normalizarCorreo(correoCrudo);
+  if (!correo) {
+    return { error: "Escribe un correo electrónico válido." };
   }
 
   const supabase = await createClient();
@@ -88,14 +112,19 @@ export async function registrarse(
   formData: FormData,
 ): Promise<ResultadoAuth> {
   const nombre = String(formData.get("nombre") ?? "").trim();
-  const correo = String(formData.get("correo") ?? "").trim();
+  const correoCrudo = String(formData.get("correo") ?? "");
   const contrasena = String(formData.get("contrasena") ?? "");
   // Token de Turnstile (opcional). Si el captcha está apagado nunca llega y el
   // comportamiento es idéntico al de siempre. Supabase lo verifica server-side.
   const captchaToken = String(formData.get("captchaToken") ?? "").trim();
 
-  if (!correo || !contrasena) {
+  if (!correoCrudo || !contrasena) {
     return { error: "Escribe tu correo y una contraseña." };
+  }
+  // Normaliza (trim + minúsculas) y valida el formato del correo.
+  const correo = normalizarCorreo(correoCrudo);
+  if (!correo) {
+    return { error: "Escribe un correo electrónico válido." };
   }
   if (contrasena.length < 8) {
     return { error: "La contraseña debe tener al menos 8 caracteres." };
@@ -103,7 +132,7 @@ export async function registrarse(
 
   const origen = await obtenerOrigen();
   const supabase = await createClient();
-  const { error } = await supabase.auth.signUp({
+  const { data, error } = await supabase.auth.signUp({
     email: correo,
     password: contrasena,
     options: {
@@ -120,17 +149,22 @@ export async function registrarse(
     return { error: "No se pudo crear la cuenta. Intenta de nuevo." };
   }
 
-  // El correo se autoconfirma en el MVP, así que iniciamos sesión de una vez
-  // y llevamos al cliente a su cuenta. Si por algo no se pudiera, caemos al
-  // login con el aviso de registro correcto.
-  const { error: errorLogin } = await supabase.auth.signInWithPassword({
-    email: correo,
-    password: contrasena,
-  });
-  if (errorLogin) {
-    redirect("/login?registro=ok");
+  // Anti-enumeración: cuando el correo YA existe, Supabase no falla; devuelve un
+  // usuario fantasma con `identities` vacío. Lo detectamos para no fingir éxito.
+  if (data.user?.identities?.length === 0) {
+    return { error: "Ese correo ya está registrado. Inicia sesión." };
   }
-  redirect("/cuenta");
+
+  // Flujo ADAPTATIVO según si `signUp` ya creó sesión:
+  //  - Con sesión (confirmaciones apagadas / auto-confirmado): el usuario ya
+  //    está dentro, lo llevamos a su cuenta. La sesión la escribe @supabase/ssr.
+  //  - Sin sesión (confirmaciones encendidas): le pedimos revisar su correo.
+  // Así el código es seguro en ambos estados sin necesidad de redeploy al
+  // activar la confirmación real de correo en Supabase.
+  if (data.session) {
+    redirect("/cuenta");
+  }
+  redirect("/revisa-tu-correo");
 }
 
 /**
@@ -144,13 +178,17 @@ export async function solicitarRecuperacion(
   _prev: ResultadoAuth,
   formData: FormData,
 ): Promise<ResultadoAuth> {
-  const correo = String(formData.get("correo") ?? "").trim();
+  const correoCrudo = String(formData.get("correo") ?? "");
   // Token de Turnstile (opcional). Si el captcha está apagado nunca llega y el
   // comportamiento es idéntico al de siempre. Supabase lo verifica server-side.
   const captchaToken = String(formData.get("captchaToken") ?? "").trim();
 
-  // Aunque falte el correo, no lo revelamos: validamos en cliente con `required`
-  // y aquí simplemente evitamos llamar a Supabase sin un valor utilizable.
+  // Normaliza (trim + minúsculas) y valida el formato. Si el correo es inválido
+  // no llamamos a Supabase, pero NO lo revelamos: respondemos igual de genérico.
+  const correo = normalizarCorreo(correoCrudo);
+
+  // Aunque falte o sea inválido el correo, no lo revelamos: validamos en cliente
+  // con `required` y aquí evitamos llamar a Supabase sin un valor utilizable.
   if (correo) {
     const origen = await obtenerOrigen();
     const supabase = await createClient();
