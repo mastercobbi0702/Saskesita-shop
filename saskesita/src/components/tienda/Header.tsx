@@ -48,7 +48,7 @@ export default async function Header() {
               aria-label="Mi cuenta"
               className="transition-colors hover:text-dorado"
             >
-              👤
+              <span aria-hidden="true">👤</span>
             </Link>
             <IconoCarrito />
           </div>

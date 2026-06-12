@@ -71,11 +71,18 @@ export async function crearPreferencia(
 
 /**
  * Verifica un pago contra la API de Mercado Pago (server-side, autoritativo).
- * Devuelve si está aprobado y la referencia externa (número de pedido).
+ * Devuelve si está aprobado, la referencia externa (número de pedido) y, para
+ * que el webhook pueda validar en profundidad, el importe cobrado
+ * (`transaction_amount`) y la moneda (`currency_id`) tal como los reporta MP.
  */
 export async function verificarPago(
   paymentId: string,
-): Promise<{ aprobado: boolean; referencia: string | null } | null> {
+): Promise<{
+  aprobado: boolean;
+  referencia: string | null;
+  monto: number | null;
+  moneda: string | null;
+} | null> {
   const token = process.env.MERCADOPAGO_ACCESS_TOKEN;
   if (!token) return null;
 
@@ -87,6 +94,13 @@ export async function verificarPago(
   const p = (await res.json()) as {
     status?: string;
     external_reference?: string | null;
+    transaction_amount?: number | null;
+    currency_id?: string | null;
   };
-  return { aprobado: p.status === "approved", referencia: p.external_reference ?? null };
+  return {
+    aprobado: p.status === "approved",
+    referencia: p.external_reference ?? null,
+    monto: typeof p.transaction_amount === "number" ? p.transaction_amount : null,
+    moneda: p.currency_id ?? null,
+  };
 }

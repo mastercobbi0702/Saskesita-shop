@@ -54,6 +54,8 @@ const MENSAJES: Record<string, string> = {
   VARIANTE_INEXISTENTE: "Uno de los productos ya no está disponible.",
   PRODUCTO_NO_DISPONIBLE: "Uno de los productos ya no está disponible.",
   SIN_STOCK: "No hay suficiente inventario de alguno de los productos.",
+  CONTRA_ENTREGA_FUERA_ZONA:
+    "El pago contra entrega solo está disponible en Acapulco.",
 };
 
 export async function crearPedidoAction(

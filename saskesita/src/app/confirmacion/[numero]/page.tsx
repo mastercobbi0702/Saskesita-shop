@@ -11,6 +11,7 @@ import {
 import { pesos } from "@/lib/formato";
 import { stickerPorClave } from "@/lib/stickers";
 import { enlaceWhatsApp } from "@/lib/contacto";
+import Boton from "@/components/ui/Boton";
 
 export const metadata: Metadata = {
   title: "Pedido confirmado · Saskesita",
@@ -71,7 +72,7 @@ export default async function ConfirmacionPage({
               <div className="mx-auto mb-5 flex h-[120px] w-[120px] items-center justify-center">
                 <Image
                   src={stickerPorClave(numero)}
-                  alt="Sticker de Saskesita"
+                  alt=""
                   width={120}
                   height={120}
                   className="h-full w-full object-contain drop-shadow-[0_8px_16px_rgba(228,132,168,0.30)]"
@@ -84,12 +85,9 @@ export default async function ConfirmacionPage({
                 Para ver los detalles de tu pedido, abre el enlace que te
                 enviamos por correo o escríbenos por WhatsApp.
               </p>
-              <Link
-                href="/"
-                className="mt-7 inline-block rounded-full border border-rosa-vivo bg-rosa-vivo px-[34px] py-[14px] text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all hover:opacity-90"
-              >
+              <Boton href="/" className="mt-7">
                 Volver al inicio
-              </Link>
+              </Boton>
             </div>
           </div>
         ) : (
@@ -101,7 +99,7 @@ export default async function ConfirmacionPage({
               <div className="mx-auto mb-5 flex h-[156px] w-[156px] items-center justify-center">
                 <Image
                   src={stickerPorClave(pedido.numero)}
-                  alt="Sticker de Saskesita"
+                  alt=""
                   width={156}
                   height={156}
                   className="h-full w-full object-contain drop-shadow-[0_10px_20px_rgba(228,132,168,0.35)]"
@@ -250,14 +248,14 @@ export default async function ConfirmacionPage({
                   envíanos tu comprobante por WhatsApp.
                 </p>
                 {whatsappHref && (
-                  <a
+                  <Boton
                     href={whatsappHref}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="mt-4 inline-block rounded-full border border-rosa-vivo bg-rosa-vivo px-[34px] py-[14px] text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all hover:opacity-90"
+                    className="mt-4"
                   >
                     💬 Enviar comprobante · {whatsappNumero}
-                  </a>
+                  </Boton>
                 )}
               </div>
             )}
@@ -318,12 +316,7 @@ export default async function ConfirmacionPage({
 
             {/* Botones finales */}
             <div className="mt-8 flex flex-col items-center gap-4">
-              <Link
-                href="/catalogo"
-                className="inline-block rounded-full border border-rosa-vivo bg-rosa-vivo px-[34px] py-[14px] text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all hover:opacity-90"
-              >
-                Seguir comprando
-              </Link>
+              <Boton href="/catalogo">Seguir comprando</Boton>
               <Link
                 href="/"
                 className="text-[13.5px] text-gris transition-colors hover:text-tinta"

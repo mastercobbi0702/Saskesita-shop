@@ -1,8 +1,10 @@
 "use client";
 
-import Link from "next/link";
+import Image from "next/image";
 import { useFavoritos } from "@/lib/favoritos/contexto";
 import TarjetaProducto from "@/components/tienda/TarjetaProducto";
+import { stickerPorClave } from "@/lib/stickers";
+import Boton from "@/components/ui/Boton";
 
 /**
  * Lista los productos favoritos (leídos de localStorage vía el contexto).
@@ -18,16 +20,20 @@ export default function ListaFavoritos() {
   if (favoritos.length === 0) {
     return (
       <div className="rounded-[16px] border border-linea bg-white py-16 text-center">
-        <p className="text-lg text-tinta">Aún no tienes favoritos 🎀</p>
+        <Image
+          src={stickerPorClave("favoritos")}
+          alt=""
+          width={120}
+          height={120}
+          className="mx-auto h-[120px] w-[120px] object-contain"
+        />
+        <p className="mt-3 text-lg text-tinta">Aún no tienes favoritos</p>
         <p className="mt-2 text-sm text-gris">
           Toca el ♡ en cualquier producto para guardarlo aquí.
         </p>
-        <Link
-          href="/catalogo"
-          className="mt-6 inline-block rounded-full bg-rosa-vivo px-6 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-        >
+        <Boton href="/catalogo" className="mt-6">
           Ver catálogo
-        </Link>
+        </Boton>
       </div>
     );
   }

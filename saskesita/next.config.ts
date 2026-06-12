@@ -34,7 +34,36 @@ const contentSecurityPolicy = [
   "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://va.vercel-scripts.com",
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data: blob: ${ORIGEN_SUPABASE}`,
-  `connect-src 'self' ${ORIGEN_SUPABASE} ${ORIGEN_SUPABASE_WSS} https://va.vercel-scripts.com`,
+  // Turnstile hace fetch a challenges.cloudflare.com para resolver el reto; sin
+  // este origen en connect-src el CAPTCHA se rompería al activarse.
+  `connect-src 'self' ${ORIGEN_SUPABASE} ${ORIGEN_SUPABASE_WSS} https://challenges.cloudflare.com https://va.vercel-scripts.com`,
+  "frame-src https://challenges.cloudflare.com",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+]
+  .map((directiva) => directiva.trim())
+  .join("; ");
+
+/**
+ * CSP en modo SOLO-REPORTE (Report-Only): un navegador NUNCA bloquea con esta
+ * cabecera, únicamente informa en consola (y, si se configura `report-to`, al
+ * endpoint) qué se rompería con una política más estricta. La usamos como ensayo
+ * del endurecimiento de `script-src`: es idéntica a la enforcing salvo que QUITA
+ * 'unsafe-inline' de script-src. Cuando los reportes confirmen que no se rompe
+ * nada (los scripts inline del App Router migrarán a nonce/hash en un paso
+ * posterior), se podrá mover esta política a la cabecera enforcing y, en esa
+ * misma fase, activar `experimental.sri`. POR AHORA NO se toca la enforcing.
+ */
+const contentSecurityPolicyReportOnly = [
+  "default-src 'self'",
+  // script-src SIN 'unsafe-inline' (lo único que cambia frente a la enforcing).
+  "script-src 'self' https://challenges.cloudflare.com https://va.vercel-scripts.com",
+  "style-src 'self' 'unsafe-inline'",
+  `img-src 'self' data: blob: ${ORIGEN_SUPABASE}`,
+  `connect-src 'self' ${ORIGEN_SUPABASE} ${ORIGEN_SUPABASE_WSS} https://challenges.cloudflare.com https://va.vercel-scripts.com`,
   "frame-src https://challenges.cloudflare.com",
   "font-src 'self' data:",
   "object-src 'none'",
@@ -53,6 +82,13 @@ const contentSecurityPolicy = [
  */
 const cabecerasSeguridad = [
   { key: "Content-Security-Policy", value: contentSecurityPolicy },
+  // Solo-reporte: ensaya el enforce de script-src sin bloquear nada. Ver el
+  // comentario de `contentSecurityPolicyReportOnly`. El enforce real de
+  // script-src (quitar 'unsafe-inline') se hará TRAS revisar estos reportes.
+  {
+    key: "Content-Security-Policy-Report-Only",
+    value: contentSecurityPolicyReportOnly,
+  },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "SAMEORIGIN" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },

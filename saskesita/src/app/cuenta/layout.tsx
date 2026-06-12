@@ -1,9 +1,11 @@
+import Image from "next/image";
 import { redirect } from "next/navigation";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
 import { BotonCerrarSesion } from "@/app/panel/_componentes/boton-cerrar-sesion";
 import { obtenerUsuario } from "@/lib/auth/session";
 import { obtenerMiCliente } from "@/lib/datos/cuenta";
+import { stickerPorClave } from "@/lib/stickers";
 import { NavLateral } from "./_componentes/nav-lateral";
 
 /**
@@ -41,8 +43,17 @@ export default async function CuentaLayout({
             {/* SIDEBAR */}
             <aside className="overflow-hidden rounded-[16px] border border-linea bg-white">
               <div className="border-b border-linea px-6 py-[26px] text-center">
-                <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-dorado bg-gradient-to-b from-rosa-suave to-beige text-[30px]">
-                  🌸
+                {/* Avatar: sticker estable por usuario (mismo correo → mismo
+                    sticker), en vez de un emoji genérico. */}
+                <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border border-dorado bg-gradient-to-b from-rosa-suave to-beige">
+                  <Image
+                    src={stickerPorClave(correo || nombre)}
+                    alt=""
+                    aria-hidden
+                    width={64}
+                    height={64}
+                    className="h-[52px] w-[52px] object-contain"
+                  />
                 </div>
                 <div className="font-serif text-[19px] text-tinta">
                   Hola, {nombre}

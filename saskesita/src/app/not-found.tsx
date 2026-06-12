@@ -1,10 +1,12 @@
-import Link from "next/link";
+import Image from "next/image";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
+import Boton from "@/components/ui/Boton";
+import { stickerPorClave } from "@/lib/stickers";
 
 /**
- * Página 404 de la tienda (Server Component). Mensaje amable con un guiño
- * kawaii y un botón pill para volver al inicio, manteniendo Header y Footer.
+ * Página 404 de la tienda (Server Component). Mensaje amable con un sticker de
+ * la mascota y botones pill para volver, manteniendo Header y Footer.
  */
 export default function NotFound() {
   return (
@@ -12,9 +14,15 @@ export default function NotFound() {
       <Header />
       <main className="flex flex-1 items-center justify-center bg-fondo px-7 py-24">
         <div className="max-w-[460px] text-center">
-          <div className="mb-4 text-[72px] leading-none" aria-hidden>
-            🎀
-          </div>
+          {/* Mascota Saskesita en vez del lazo: momento de "respiro" tierno. */}
+          <Image
+            src={stickerPorClave("404")}
+            alt=""
+            aria-hidden
+            width={120}
+            height={120}
+            className="mx-auto mb-4 h-[120px] w-[120px] object-contain drop-shadow-[0_4px_10px_rgba(228,132,168,0.30)]"
+          />
           <p className="font-serif text-[15px] uppercase tracking-[0.18em] text-rosa-vivo">
             Error 404
           </p>
@@ -26,18 +34,12 @@ export default function NotFound() {
             disponible. ¡Pero seguro encuentras algo lindo en el catálogo!
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
-            <Link
-              href="/"
-              className="rounded-full border border-rosa-vivo bg-rosa-vivo px-6 py-3 text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white hover:opacity-90"
-            >
+            <Boton href="/" variante="solido">
               Volver al inicio
-            </Link>
-            <Link
-              href="/catalogo"
-              className="rounded-full border border-rosa-vivo px-6 py-3 text-[13.5px] font-semibold uppercase tracking-[0.08em] text-rosa-vivo hover:opacity-90"
-            >
+            </Boton>
+            <Boton href="/catalogo" variante="contorno">
               Ver el catálogo
-            </Link>
+            </Boton>
           </div>
         </div>
       </main>

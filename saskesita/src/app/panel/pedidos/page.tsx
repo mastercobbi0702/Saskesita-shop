@@ -83,13 +83,15 @@ export default async function PaginaPedidos({
         })}
       </nav>
 
-      <div className="overflow-hidden rounded-md border border-linea bg-white">
+      <div className="overflow-x-auto rounded-md border border-linea bg-white">
         {pedidos.length === 0 ? (
           <p className="px-6 py-10 text-center text-sm text-gris">
             No hay pedidos que mostrar.
           </p>
         ) : (
-          <table className="w-full text-sm">
+          // `min-w` evita que las 7 columnas se aplasten; el contenedor hace
+          // scroll horizontal en móvil en vez de recortar (antes overflow-hidden).
+          <table className="w-full min-w-[680px] text-sm">
             <thead>
               <tr className="border-b border-linea text-left text-xs uppercase tracking-wider text-gris">
                 <th className="px-4 py-3 font-semibold">Pedido</th>

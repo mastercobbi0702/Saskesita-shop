@@ -1,10 +1,12 @@
 import Link from "next/link";
+import Image from "next/image";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
 import TarjetaProducto from "@/components/tienda/TarjetaProducto";
 import EncabezadoSeccion from "@/components/ui/EncabezadoSeccion";
 import Boton from "@/components/ui/Boton";
 import IconoCategoria from "@/components/tienda/IconoCategoria";
+import { stickerPorClave } from "@/lib/stickers";
 import {
   listarNovedades,
   listarPreventas,
@@ -59,6 +61,16 @@ export default async function Home() {
             <div className="flex justify-center md:flex-[0.95]">
               <div className="relative flex h-[360px] w-[330px] items-center justify-center border border-dorado bg-white/45 before:absolute before:inset-[10px] before:border before:border-[rgba(201,168,106,0.4)] before:content-['']">
                 <span className="text-[120px] [filter:saturate(.9)]">🎎</span>
+                {/* Mascota decorativa que asoma en la esquina para dar vida al
+                    marco (decorativa: aria-hidden, sin valor semántico). */}
+                <Image
+                  src={stickerPorClave("hero")}
+                  alt=""
+                  aria-hidden
+                  width={96}
+                  height={96}
+                  className="pointer-events-none absolute -right-5 -top-6 h-24 w-24 rotate-6 object-contain drop-shadow-[0_6px_14px_rgba(228,132,168,0.35)]"
+                />
                 <span className="absolute -bottom-px -left-px -right-px bg-tinta px-2 py-[7px] text-center text-[11px] uppercase tracking-[0.2em] text-[#F4ECE0]">
                   Colección destacada
                 </span>

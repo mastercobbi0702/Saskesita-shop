@@ -61,8 +61,11 @@ export async function cambiarEstadoPedidoAction(
   pedidoId: string,
   nuevoEstado: EstadoPedido,
 ): Promise<ResultadoEnvio> {
+  // Gestión de envíos: la abren administradora y auxiliar (cuenta activa).
   const admin = await obtenerUsuarioAdmin();
-  if (!admin) return { ok: false, error: "No autorizado." };
+  if (!admin || !admin.activo || !["administradora", "auxiliar"].includes(admin.rol)) {
+    return { ok: false, error: "No autorizado." };
+  }
 
   const supabase = await createClient();
 
@@ -114,8 +117,11 @@ export async function guardarEnvioAction(
   paqueteria: Paqueteria,
   guia: string,
 ): Promise<ResultadoEnvio> {
+  // Gestión de envíos: la abren administradora y auxiliar (cuenta activa).
   const admin = await obtenerUsuarioAdmin();
-  if (!admin) return { ok: false, error: "No autorizado." };
+  if (!admin || !admin.activo || !["administradora", "auxiliar"].includes(admin.rol)) {
+    return { ok: false, error: "No autorizado." };
+  }
 
   if (!PAQUETERIAS.includes(paqueteria)) {
     return { ok: false, error: "Paquetería no válida." };

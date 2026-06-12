@@ -131,8 +131,12 @@ function textoOpcional(valor: string | null): string | null {
 export async function crearProductoAction(
   datos: ProductoInput,
 ): Promise<ResultadoCrear> {
+  // Productos es una sección exclusiva de la administradora: exigimos rol y
+  // cuenta activa (defensa en profundidad, además de las políticas RLS).
   const admin = await obtenerUsuarioAdmin();
-  if (!admin) return { ok: false, error: "No autorizado." };
+  if (!admin || !admin.activo || admin.rol !== "administradora") {
+    return { ok: false, error: "No autorizado." };
+  }
 
   const errorValidacion = validarProducto(datos);
   if (errorValidacion) return { ok: false, error: errorValidacion };
@@ -241,8 +245,12 @@ export async function actualizarProductoAction(
   id: string,
   datos: ProductoInput,
 ): Promise<ResultadoActualizar> {
+  // Productos es una sección exclusiva de la administradora: exigimos rol y
+  // cuenta activa (defensa en profundidad, además de las políticas RLS).
   const admin = await obtenerUsuarioAdmin();
-  if (!admin) return { ok: false, error: "No autorizado." };
+  if (!admin || !admin.activo || admin.rol !== "administradora") {
+    return { ok: false, error: "No autorizado." };
+  }
 
   const errorValidacion = validarProducto(datos);
   if (errorValidacion) return { ok: false, error: errorValidacion };

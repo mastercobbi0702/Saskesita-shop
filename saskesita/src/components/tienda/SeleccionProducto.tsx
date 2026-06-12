@@ -118,11 +118,13 @@ export default function SeleccionProducto({
           <div className="mb-[10px] text-[12.5px] uppercase tracking-[0.14em] text-gris">
             Talla
           </div>
-          <div className="flex flex-wrap gap-[10px]">
+          <div role="radiogroup" aria-label="Talla" className="flex flex-wrap gap-[10px]">
             {tallas.map((t) => (
               <button
                 key={t}
                 type="button"
+                role="radio"
+                aria-checked={talla === t}
                 onClick={() => setTalla(t)}
                 className={chip(talla === t)}
               >
@@ -139,11 +141,13 @@ export default function SeleccionProducto({
           <div className="mb-[10px] text-[12.5px] uppercase tracking-[0.14em] text-gris">
             Color
           </div>
-          <div className="flex flex-wrap gap-[10px]">
+          <div role="radiogroup" aria-label="Color" className="flex flex-wrap gap-[10px]">
             {colores.map((c) => (
               <button
                 key={c}
                 type="button"
+                role="radio"
+                aria-checked={color === c}
                 onClick={() => setColor(c)}
                 className={chip(color === c)}
               >

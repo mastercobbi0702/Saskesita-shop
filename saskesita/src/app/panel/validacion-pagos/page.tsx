@@ -42,7 +42,16 @@ export default async function PaginaValidacionPagos() {
       ) : (
         <ul className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           {pagos.map((p) => {
-            const coincide = p.pedido ? p.pedido.total === p.monto : false;
+            // `p.monto` es el importe que el cliente DEBE pagar por esta
+            // transferencia (lo fijó `crear_pedido`), no necesariamente el total
+            // del pedido: en preventas se cobra el anticipo y, si aplicó saldo a
+            // favor, el monto baja. Por eso comparar `total === monto` daba un
+            // falso "no coincide" en pagos legítimos con anticipo. Solo cuando el
+            // monto a pagar IGUALA el total estamos ante un pago completo y
+            // podemos confirmar la coincidencia; si es menor, es un anticipo
+            // esperado y se muestra un aviso informativo (no una alarma).
+            const pagoCompleto = p.pedido ? p.pedido.total === p.monto : false;
+            const esAnticipo = p.pedido ? p.monto < p.pedido.total : false;
             return (
               <li
                 key={p.id}
@@ -83,12 +92,14 @@ export default async function PaginaValidacionPagos() {
                 {p.pedido ? (
                   <p
                     className={`mb-4 text-xs ${
-                      coincide ? "text-verde" : "text-rojo"
+                      pagoCompleto ? "text-verde" : "text-gris"
                     }`}
                   >
-                    {coincide
+                    {pagoCompleto
                       ? "✓ El monto coincide con el total del pedido"
-                      : `⚠ El monto no coincide con el total (${pesos(p.pedido.total)})`}
+                      : esAnticipo
+                        ? `Anticipo esperado: ${pesos(p.monto)} de un total de ${pesos(p.pedido.total)}`
+                        : `Monto a cobrar: ${pesos(p.monto)} (total del pedido ${pesos(p.pedido.total)})`}
                   </p>
                 ) : null}
 

@@ -18,7 +18,7 @@ export default function IconoFavoritos() {
       aria-label={conteo > 0 ? `Favoritos (${conteo})` : "Favoritos"}
       className="relative transition-colors hover:text-dorado"
     >
-      ♡
+      <span aria-hidden="true">♡</span>
       {cargado && conteo > 0 && (
         <span className="absolute -right-2 -top-2 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rosa-vivo px-1 text-[10px] font-bold leading-none text-white">
           {conteo}

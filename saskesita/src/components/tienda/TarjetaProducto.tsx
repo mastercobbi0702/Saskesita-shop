@@ -63,7 +63,18 @@ export default function TarjetaProducto({
         className="absolute right-[14px] top-3 z-[2]"
       />
 
-      <Link href={href} className="block">
+      {/* El enlace solo NAVEGA a la ficha (no agrega al carrito); el aria-label
+          describe la acción real para no engañar a los lectores de pantalla,
+          aunque el texto visible conserve "Agregar al carrito"/"Reservar". */}
+      <Link
+        href={href}
+        className="block"
+        aria-label={
+          preventa
+            ? `Ver preventa: ${nombre}`
+            : `Ver producto: ${nombre}`
+        }
+      >
         {preventa && (
           <Etiqueta className="absolute left-[14px] top-[14px] z-[1]" />
         )}

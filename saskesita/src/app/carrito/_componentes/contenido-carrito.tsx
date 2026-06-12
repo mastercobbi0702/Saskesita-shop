@@ -1,8 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
+import { stickerPorClave } from "@/lib/stickers";
+import Boton from "@/components/ui/Boton";
 
 /**
  * Contenido interactivo del carrito: renglones con control de cantidad,
@@ -30,17 +33,20 @@ export default function ContenidoCarrito() {
   if (articulos.length === 0) {
     return (
       <div className="mx-auto max-w-[520px] py-20 text-center">
-        <div className="text-[56px]">🛒</div>
+        <Image
+          src={stickerPorClave("carrito")}
+          alt=""
+          width={120}
+          height={120}
+          className="mx-auto h-[120px] w-[120px] object-contain"
+        />
         <h2 className="mt-3 font-serif text-[22px]">Tu carrito está vacío</h2>
         <p className="mt-2 text-[14px] text-gris">
           Descubre figuras, blind box, peluches y más, directo de Japón. 🎀
         </p>
-        <Link
-          href="/catalogo"
-          className="mt-6 inline-block rounded-full border border-rosa-vivo bg-rosa-vivo px-[34px] py-[14px] text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all hover:opacity-90"
-        >
+        <Boton href="/catalogo" className="mt-6">
           Ver catálogo
-        </Link>
+        </Boton>
       </div>
     );
   }
@@ -88,7 +94,7 @@ export default function ContenidoCarrito() {
                   <button
                     type="button"
                     onClick={() => cambiarCantidad(a.varianteId, a.cantidad - 1)}
-                    className="h-[36px] w-[36px] text-[16px] text-tinta disabled:opacity-40"
+                    className="h-[44px] w-[44px] text-[16px] text-tinta disabled:opacity-40"
                     disabled={a.cantidad <= 1}
                     aria-label="Quitar una unidad"
                   >
@@ -98,7 +104,7 @@ export default function ContenidoCarrito() {
                   <button
                     type="button"
                     onClick={() => cambiarCantidad(a.varianteId, a.cantidad + 1)}
-                    className="h-[36px] w-[36px] text-[16px] text-tinta disabled:opacity-40"
+                    className="h-[44px] w-[44px] text-[16px] text-tinta disabled:opacity-40"
                     disabled={!a.esPreventa && a.cantidad >= a.stockMax}
                     aria-label="Agregar una unidad"
                   >
@@ -160,17 +166,15 @@ export default function ContenidoCarrito() {
           </div>
         )}
 
-        <Link
-          href="/checkout"
-          className="mt-2 block rounded-full border border-rosa-vivo bg-rosa-vivo py-[15px] text-center text-[13.5px] font-semibold uppercase tracking-[0.1em] text-white transition-all hover:opacity-90"
-        >
+        <Boton href="/checkout" className="mt-2 block py-[15px] tracking-[0.1em]">
           Ir a pagar →
-        </Link>
+        </Boton>
 
         <div className="mt-[18px] flex gap-2 opacity-50">
           <input
             disabled
             placeholder="Código de descuento"
+            aria-label="Código de descuento (próximamente)"
             className="flex-1 rounded-[10px] border border-linea px-3 py-[10px] text-[13px]"
           />
           <button

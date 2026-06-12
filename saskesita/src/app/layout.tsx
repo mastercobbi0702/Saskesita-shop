@@ -51,8 +51,23 @@ export default function RootLayout({
       className={`${quicksand.variable} ${nunito.variable} h-full`}
     >
       <body className="min-h-full flex flex-col">
+        {/* Skip-link: oculto salvo cuando recibe foco por teclado. Permite
+            saltar la navegación e ir directo al contenido principal. */}
+        <a
+          href="#contenido"
+          className="sr-only rounded-full bg-rosa-vivo px-4 py-2 text-sm font-semibold text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50"
+        >
+          Saltar al contenido
+        </a>
         <CarritoProvider>
-          <FavoritosProvider>{children}</FavoritosProvider>
+          <FavoritosProvider>
+            {/* Destino del skip-link: envuelve el contenido de cada página.
+                El `<main>` real vive en cada layout/página; este wrapper solo
+                aporta el ancla global `#contenido`. */}
+            <div id="contenido" className="contents">
+              {children}
+            </div>
+          </FavoritosProvider>
         </CarritoProvider>
         <BannerCookies />
         <Analytics />

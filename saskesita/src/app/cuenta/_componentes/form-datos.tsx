@@ -55,7 +55,7 @@ export function FormDatos({
     <form onSubmit={guardar}>
       {aviso ? (
         <div
-          role="status"
+          role={aviso.tipo === "error" ? "alert" : "status"}
           className={`mb-4 rounded-[12px] border px-4 py-3 text-[13.5px] ${
             aviso.tipo === "ok"
               ? "border-[#BFDCC4] bg-[#E6F1E8] text-verde"

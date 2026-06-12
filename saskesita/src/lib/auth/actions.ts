@@ -235,6 +235,11 @@ export async function actualizarContrasena(
     return { error: "No se pudo cambiar la contraseña. Intenta de nuevo." };
   }
 
+  // Cambio de contraseña EXITOSO: invalidamos TODAS las sesiones (incluida la
+  // actual) con `scope: "global"`. Si la cuenta estaba comprometida, expulsa al
+  // atacante; el dueño vuelve a entrar con la nueva contraseña vía `?reset=ok`.
+  await supabase.auth.signOut({ scope: "global" });
+
   redirect("/login?reset=ok");
 }
 

@@ -23,13 +23,21 @@ import { crearClienteAdmin } from "@/lib/supabase/admin";
  * SHA-256 usando `MERCADOPAGO_WEBHOOK_SECRET`. Comparamos contra `v1` en tiempo
  * constante.
  *
- * Si `MERCADOPAGO_WEBHOOK_SECRET` NO está definido devolvemos `true` (el flujo
- * de pagos aún no está en vivo) tras un `console.warn`. EN PRODUCCIÓN EL SECRETO
- * ES OBLIGATORIO: sin él no se puede garantizar que la notificación venga de MP.
+ * Si `MERCADOPAGO_WEBHOOK_SECRET` NO está definido:
+ *  - EN PRODUCCIÓN se rechaza (fail-CLOSED): sin secreto no se puede garantizar
+ *    que la notificación venga de MP, así que no se procesa ningún pago.
+ *  - Fuera de producción se devuelve `true` (el flujo de pagos aún no está en
+ *    vivo) tras un `console.warn`, para no estorbar el desarrollo local.
  */
 function firmaWebhookValida(req: NextRequest, dataId: string | null): boolean {
   const secreto = process.env.MERCADOPAGO_WEBHOOK_SECRET;
   if (!secreto) {
+    if (process.env.NODE_ENV === "production") {
+      console.error(
+        "[mercadopago/webhook] MERCADOPAGO_WEBHOOK_SECRET no definido EN PRODUCCIÓN: se rechaza la notificación (fail-closed).",
+      );
+      return false;
+    }
     console.warn(
       "[mercadopago/webhook] MERCADOPAGO_WEBHOOK_SECRET no definido: se omite la verificación de firma. En producción es OBLIGATORIO.",
     );
@@ -90,6 +98,47 @@ export async function POST(req: NextRequest) {
     if (info?.aprobado && info.referencia) {
       const admin = crearClienteAdmin();
       if (admin) {
+        // Defensa en profundidad antes de confirmar el pago:
+        //  1) la moneda reportada por MP debe ser MXN (la tienda solo cobra en
+        //     pesos); cualquier otra cosa es anómala y no se procesa.
+        //  2) el importe cobrado debe cubrir el monto a pagar del pedido, que se
+        //     RELEE del servidor (no se confía en el dato que viaja en el
+        //     webhook). Releemos el pago pendiente del pedido por su número.
+        if (info.moneda !== "MXN") {
+          console.error(
+            `[mercadopago/webhook] Moneda inesperada (${info.moneda ?? "?"}) para el pedido ${info.referencia}; no se confirma.`,
+          );
+          return new Response("moneda invalida", { status: 200 });
+        }
+
+        const { data: pedido } = await admin
+          .from("pedidos")
+          .select("id, pagos(monto, tipo, estado)")
+          .eq("numero", info.referencia)
+          .maybeSingle<{
+            id: string;
+            pagos: { monto: number; tipo: string; estado: string }[] | null;
+          }>();
+
+        // Monto esperado = el pago de Mercado Pago de este pedido (lo fijó
+        // `crear_pedido`). Si no lo encontramos, no podemos validar el importe.
+        const pagoMp = (pedido?.pagos ?? []).find((p) => p.tipo === "mercadopago");
+        const montoEsperado = pagoMp?.monto ?? null;
+        if (montoEsperado == null) {
+          console.error(
+            `[mercadopago/webhook] No se encontró el monto a pagar del pedido ${info.referencia}; no se confirma.`,
+          );
+          return new Response("pedido sin monto", { status: 200 });
+        }
+
+        // Tolerancia de 1 centavo por redondeos de MP al cobrar.
+        if (info.monto == null || info.monto + 0.01 < montoEsperado) {
+          console.error(
+            `[mercadopago/webhook] Importe insuficiente para el pedido ${info.referencia}: MP cobró ${info.monto ?? "?"} y se esperaban ${montoEsperado}; no se confirma.`,
+          );
+          return new Response("monto insuficiente", { status: 200 });
+        }
+
         await admin.rpc("confirmar_pago_externo", {
           p_numero: info.referencia,
           p_referencia: String(paymentId),

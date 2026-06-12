@@ -35,9 +35,15 @@ export default async function MisPedidosPage() {
 
       {pedidos.length === 0 ? (
         <div className="rounded-[16px] border border-linea bg-white px-7 py-12 text-center">
-          <div className="mb-3 text-[40px]" aria-hidden>
-            📦
-          </div>
+          {/* Estado vacío con la mascota: momento de "respiro" más cálido. */}
+          <Image
+            src={stickerPorClave("sin-pedidos")}
+            alt=""
+            aria-hidden
+            width={96}
+            height={96}
+            className="mx-auto mb-3 h-24 w-24 object-contain drop-shadow-[0_3px_8px_rgba(228,132,168,0.25)]"
+          />
           <h2 className="font-serif text-[20px] text-tinta">
             Aún no tienes pedidos
           </h2>

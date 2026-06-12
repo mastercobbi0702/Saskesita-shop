@@ -1,7 +1,9 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
+import type { HTMLAttributes } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
@@ -11,6 +13,8 @@ import {
 } from "@/lib/datos/acciones-pedido";
 import type { ConfigCheckout } from "@/lib/datos/pedidos";
 import type { MetodoPago, Paqueteria } from "@/types/database";
+import Boton from "@/components/ui/Boton";
+import { stickerPorClave } from "@/lib/stickers";
 
 const PAQUETERIAS: { id: Paqueteria; nombre: string; dias: string }[] = [
   { id: "estafeta", nombre: "Estafeta", dias: "3–5 días hábiles" },
@@ -31,11 +35,7 @@ const METODOS: {
     etiqueta: "Mercado Pago",
     desc: "Paga con débito, crédito, MSI o en efectivo en OXXO.",
   },
-  {
-    id: "spei_auto",
-    titulo: "Transferencia SPEI",
-    desc: "Te damos la CLABE para tu transferencia SPEI y validamos tu comprobante.",
-  },
+  // SPEI: oculto hasta tener flujo de conciliación
   {
     id: "transferencia_manual",
     titulo: "Transferencia manual",
@@ -83,6 +83,9 @@ export default function FormularioCheckout({
   const [metodoPago, setMetodoPago] = useState<MetodoPago>("mercadopago");
   const [usarSaldo, setUsarSaldo] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Guarda contra doble pedido: se pone `true` al primer envío válido y bloquea
+  // reenvíos aunque la UI alcance a re-renderizar. Solo se libera si falla.
+  const yaEnviado = useRef(false);
 
   const acapulco = esCpAcapulco(cp);
   const envioGratis = subtotal >= config.umbralEnvioGratis;
@@ -102,23 +105,30 @@ export default function FormularioCheckout({
   if (articulos.length === 0) {
     return (
       <div className="mx-auto max-w-[520px] py-20 text-center">
-        <div className="text-[56px]">🛒</div>
+        <Image
+          src={stickerPorClave("checkout-vacio")}
+          alt=""
+          width={120}
+          height={120}
+          className="mx-auto h-[120px] w-[120px] object-contain"
+        />
         <h2 className="mt-3 font-serif text-[22px]">Tu carrito está vacío</h2>
         <p className="mt-2 text-[14px] text-gris">
           Agrega algo lindo antes de pagar. 🎀
         </p>
-        <Link
-          href="/catalogo"
-          className="mt-6 inline-block rounded-full border border-rosa-vivo bg-rosa-vivo px-[34px] py-[14px] text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all hover:opacity-90"
-        >
+        <Boton href="/catalogo" className="mt-6">
           Ver catálogo
-        </Link>
+        </Boton>
       </div>
     );
   }
 
   function enviar() {
     setError(null);
+
+    // Bloqueo síncrono contra doble pedido: si ya se disparó un envío válido,
+    // no permitimos un segundo (cubre dobles clics más rápido que el re-render).
+    if (yaEnviado.current) return;
 
     if (!nombre.trim()) return setError("Escribe tu nombre.");
     // Correo normalizado a minúsculas y validado con una regex real.
@@ -130,42 +140,54 @@ export default function FormularioCheckout({
     if (metodoPago === "contra_entrega" && !acapulco)
       return setError("El pago contra entrega solo está disponible en Acapulco.");
 
-    startTransition(async () => {
-      const resultado = await crearPedidoAction({
-        email: emailNormalizado,
-        nombre: nombre.trim(),
-        telefono: telefono.trim() || undefined,
-        direccion: {
-          calle: calle.trim(),
-          ciudad: ciudad.trim(),
-          estado: estado.trim(),
-          cp: cp.trim(),
-        },
-        paqueteria,
-        metodoPago,
-        usarSaldo,
-        items: articulos.map((a) => ({
-          varianteId: a.varianteId,
-          cantidad: a.cantidad,
-        })),
-      });
+    // A partir de aquí el envío es válido: marcamos para impedir reenvíos.
+    yaEnviado.current = true;
 
-      if (resultado.ok) {
-        vaciar();
-        // Si es Mercado Pago y está configurado, redirige a su checkout.
-        if (metodoPago === "mercadopago" && mercadoPagoActivo) {
-          const pago = await iniciarPagoMercadoPagoAction(
-            resultado.numero,
-            emailNormalizado,
-          );
-          if (pago.estado === "ok") {
-            window.location.href = pago.url;
-            return;
+    startTransition(async () => {
+      try {
+        const resultado = await crearPedidoAction({
+          email: emailNormalizado,
+          nombre: nombre.trim(),
+          telefono: telefono.trim() || undefined,
+          direccion: {
+            calle: calle.trim(),
+            ciudad: ciudad.trim(),
+            estado: estado.trim(),
+            cp: cp.trim(),
+          },
+          paqueteria,
+          metodoPago,
+          usarSaldo,
+          items: articulos.map((a) => ({
+            varianteId: a.varianteId,
+            cantidad: a.cantidad,
+          })),
+        });
+
+        if (resultado.ok) {
+          vaciar();
+          // Si es Mercado Pago y está configurado, redirige a su checkout.
+          if (metodoPago === "mercadopago" && mercadoPagoActivo) {
+            const pago = await iniciarPagoMercadoPagoAction(
+              resultado.numero,
+              emailNormalizado,
+            );
+            if (pago.estado === "ok") {
+              window.location.href = pago.url;
+              return;
+            }
           }
+          router.push(`/confirmacion/${resultado.numero}`);
+        } else {
+          // Fallo lógico devuelto por la acción: liberamos el bloqueo para reintentar.
+          yaEnviado.current = false;
+          setError(resultado.error);
         }
-        router.push(`/confirmacion/${resultado.numero}`);
-      } else {
-        setError(resultado.error);
+      } catch {
+        // La promesa RECHAZÓ (red caída, error de servidor, etc.): liberamos el
+        // bloqueo y mostramos un error genérico para que el cliente reintente.
+        yaEnviado.current = false;
+        setError("No pudimos crear tu pedido, intenta de nuevo.");
       }
     });
   }
@@ -175,10 +197,15 @@ export default function FormularioCheckout({
 
   return (
     <div>
-      {/* Pasos */}
+      {/* Pasos. El último paso ("Listo") es el destino; los tres previos están
+          activos en el formulario, por lo que marcamos el 3º (Pago) como actual. */}
       <div className="flex items-center justify-center gap-2 py-[30px] text-[13px] text-tinta">
         {["Datos", "Envío", "Pago", "Listo"].map((etiqueta, i) => (
-          <div key={etiqueta} className="flex items-center gap-2">
+          <div
+            key={etiqueta}
+            className="flex items-center gap-2"
+            aria-current={i === 2 ? "step" : undefined}
+          >
             <span
               className={`flex h-[26px] w-[26px] items-center justify-center rounded-full text-[12px] ${
                 i < 3
@@ -211,6 +238,8 @@ export default function FormularioCheckout({
                 valor={nombre}
                 onChange={setNombre}
                 placeholder="Tu nombre completo"
+                name="nombre"
+                autoComplete="name"
               />
               <Campo
                 etiqueta="Teléfono"
@@ -218,6 +247,9 @@ export default function FormularioCheckout({
                 onChange={setTelefono}
                 placeholder="744 000 0000"
                 tipo="tel"
+                name="telefono"
+                autoComplete="tel"
+                inputMode="tel"
               />
             </div>
             <Campo
@@ -226,6 +258,8 @@ export default function FormularioCheckout({
               onChange={setEmail}
               placeholder="correo@ejemplo.com"
               tipo="email"
+              name="email"
+              autoComplete="email"
             />
             <p className="mt-1 text-[12px] text-gris">
               Te enviaremos la confirmación y el seguimiento a este correo.
@@ -245,44 +279,81 @@ export default function FormularioCheckout({
               valor={calle}
               onChange={setCalle}
               placeholder="Calle, número, colonia"
+              name="calle"
+              autoComplete="street-address"
             />
             <div className="grid grid-cols-1 gap-[14px] sm:grid-cols-3">
-              <Campo etiqueta="Ciudad" valor={ciudad} onChange={setCiudad} placeholder="Acapulco" />
-              <Campo etiqueta="Estado" valor={estado} onChange={setEstado} placeholder="Guerrero" />
-              <Campo etiqueta="Código postal" valor={cp} onChange={setCp} placeholder="39300" />
+              <Campo
+                etiqueta="Ciudad"
+                valor={ciudad}
+                onChange={setCiudad}
+                placeholder="Acapulco"
+                name="ciudad"
+                autoComplete="address-level2"
+              />
+              <Campo
+                etiqueta="Estado"
+                valor={estado}
+                onChange={setEstado}
+                placeholder="Guerrero"
+                name="estado"
+                autoComplete="address-level1"
+              />
+              <Campo
+                etiqueta="Código postal"
+                valor={cp}
+                onChange={setCp}
+                placeholder="39300"
+                name="cp"
+                autoComplete="postal-code"
+                inputMode="numeric"
+              />
             </div>
 
-            <div className="mt-2 text-[12px] uppercase tracking-[0.1em] text-gris">
+            <div
+              id="etiqueta-paqueteria"
+              className="mt-2 text-[12px] uppercase tracking-[0.1em] text-gris"
+            >
               Paquetería
             </div>
-            <div className="mt-2 flex flex-col gap-[10px]">
-              {PAQUETERIAS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setPaqueteria(p.id)}
-                  className={`flex items-center gap-[14px] rounded-[12px] border p-[14px_16px] text-left transition-colors ${
-                    paqueteria === p.id
-                      ? "border-rosa-vivo bg-rosa-suave"
-                      : "border-linea bg-white hover:border-rosa-palo"
-                  }`}
-                >
-                  <span
-                    className={`relative h-[18px] w-[18px] flex-shrink-0 rounded-full border ${
-                      paqueteria === p.id
-                        ? "border-rosa-vivo after:absolute after:inset-[3px] after:rounded-full after:bg-rosa-vivo"
-                        : "border-gris"
+            {/* "Radios" accesibles: contenedor radiogroup + cada opción role=radio. */}
+            <div
+              role="radiogroup"
+              aria-labelledby="etiqueta-paqueteria"
+              className="mt-2 flex flex-col gap-[10px]"
+            >
+              {PAQUETERIAS.map((p) => {
+                const activo = paqueteria === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={activo}
+                    onClick={() => setPaqueteria(p.id)}
+                    className={`flex items-center gap-[14px] rounded-[12px] border p-[14px_16px] text-left transition-colors ${
+                      activo
+                        ? "border-rosa-vivo bg-rosa-suave"
+                        : "border-linea bg-white hover:border-rosa-palo"
                     }`}
-                  />
-                  <span className="flex-1">
-                    <b className="text-[14.5px]">{p.nombre}</b>
-                    <span className="block text-[12.5px] text-gris">
-                      Entrega estimada {p.dias}
+                  >
+                    <span
+                      className={`relative h-[18px] w-[18px] flex-shrink-0 rounded-full border ${
+                        activo
+                          ? "border-rosa-vivo after:absolute after:inset-[3px] after:rounded-full after:bg-rosa-vivo"
+                          : "border-gris"
+                      }`}
+                    />
+                    <span className="flex-1">
+                      <b className="text-[14.5px]">{p.nombre}</b>
+                      <span className="block text-[12.5px] text-gris">
+                        Entrega estimada {p.dias}
+                      </span>
                     </span>
-                  </span>
-                  <span className="font-serif text-[15px]">{tarifaTexto(p.id)}</span>
-                </button>
-              ))}
+                    <span className="font-serif text-[15px]">{tarifaTexto(p.id)}</span>
+                  </button>
+                );
+              })}
             </div>
             {envioGratis && (
               <p className="mt-2 text-[12px] text-verde">
@@ -299,7 +370,11 @@ export default function FormularioCheckout({
               </span>
               Método de pago
             </h2>
-            <div className="flex flex-col gap-[10px]">
+            <div
+              role="radiogroup"
+              aria-label="Método de pago"
+              className="flex flex-col gap-[10px]"
+            >
               {METODOS.map((m) => {
                 const deshabilitado = m.soloAcapulco && !acapulco;
                 const activo = metodoPago === m.id;
@@ -307,6 +382,8 @@ export default function FormularioCheckout({
                   <button
                     key={m.id}
                     type="button"
+                    role="radio"
+                    aria-checked={activo}
                     disabled={deshabilitado}
                     onClick={() => setMetodoPago(m.id)}
                     className={`flex items-start gap-[14px] rounded-[12px] border p-[14px_16px] text-left transition-colors ${
@@ -420,20 +497,24 @@ export default function FormularioCheckout({
             </div>
           )}
 
+          {/* Mensaje de error anunciado por lectores de pantalla (aria-live). */}
           {error && (
-            <div className="mt-4 rounded-[12px] border border-[#E6B0B0] bg-[#FBEDED] p-[12px_14px] text-[13px] text-rojo">
+            <div
+              role="alert"
+              className="mt-4 rounded-[12px] border border-[#E6B0B0] bg-[#FBEDED] p-[12px_14px] text-[13px] text-rojo"
+            >
               {error}
             </div>
           )}
 
-          <button
+          <Boton
             type="button"
             onClick={enviar}
             disabled={pendiente}
-            className="mt-4 block w-full cursor-pointer rounded-full border border-rosa-vivo bg-rosa-vivo py-[15px] text-center text-[13.5px] font-semibold uppercase tracking-[0.1em] text-white transition-all hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+            className="mt-4 block w-full py-[15px] tracking-[0.1em] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {pendiente ? "Procesando…" : "Confirmar pedido →"}
-          </button>
+          </Boton>
           <Link
             href="/carrito"
             className="mt-3 block text-center text-[12.5px] text-gris underline hover:text-tinta"
@@ -452,12 +533,21 @@ function Campo({
   onChange,
   placeholder,
   tipo = "text",
+  name,
+  autoComplete,
+  inputMode,
 }: {
   etiqueta: string;
   valor: string;
   onChange: (v: string) => void;
   placeholder?: string;
   tipo?: string;
+  /** `name` del input (lo usan los gestores de contraseñas y el autocompletado). */
+  name?: string;
+  /** Token de `autocomplete` adecuado al campo (name, tel, email, etc.). */
+  autoComplete?: string;
+  /** Teclado virtual sugerido en móvil (tel, numeric…). */
+  inputMode?: HTMLAttributes<HTMLInputElement>["inputMode"];
 }) {
   return (
     <label className="mb-[14px] block">
@@ -466,6 +556,9 @@ function Campo({
       </span>
       <input
         type={tipo}
+        name={name}
+        autoComplete={autoComplete}
+        inputMode={inputMode}
         value={valor}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}

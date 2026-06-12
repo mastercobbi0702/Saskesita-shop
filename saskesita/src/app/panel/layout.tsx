@@ -1,4 +1,3 @@
-import Link from "next/link";
 import Image from "next/image";
 import { redirect } from "next/navigation";
 import {
@@ -7,6 +6,7 @@ import {
   type Seccion,
 } from "@/lib/auth/roles";
 import { BotonCerrarSesion } from "./_componentes/boton-cerrar-sesion";
+import { NavPanel } from "./_componentes/nav-panel";
 
 /**
  * Enlaces del menú lateral del panel, asociados a su sección para poder
@@ -57,10 +57,14 @@ export default async function LayoutPanel({
   const permitidas = seccionesPermitidas(admin.rol);
   const enlaces = ENLACES.filter((e) => permitidas.includes(e.seccion));
 
+  // Solo las etiquetas/hrefs viajan al Client Component de la nav.
+  const enlacesNav = enlaces.map((e) => ({ etiqueta: e.etiqueta, href: e.href }));
+
   return (
-    <div className="flex min-h-screen bg-crema">
-      <aside className="flex w-60 flex-col border-r border-linea bg-white">
-        <div className="flex items-center gap-3 border-b border-linea px-5 py-5">
+    // En móvil se apila (barra superior + contenido); en md+ es sidebar lateral.
+    <div className="flex min-h-screen flex-col bg-crema md:flex-row">
+      <aside className="flex flex-col border-b border-linea bg-white md:w-60 md:border-b-0 md:border-r">
+        <div className="flex items-center gap-3 border-b border-linea px-5 py-4 md:py-5">
           <Image
             src="/logo.png"
             alt="Saskesita"
@@ -69,21 +73,17 @@ export default async function LayoutPanel({
             className="h-[42px] w-[42px] rounded-full"
           />
           <p className="text-xs text-gris">Panel de administración</p>
+          {/* En móvil, nombre/rol y cerrar sesión a la derecha de la cabecera. */}
+          <div className="ml-auto flex items-center gap-3 md:hidden">
+            <span className="text-xs capitalize text-dorado-osc">{admin.rol}</span>
+            <BotonCerrarSesion />
+          </div>
         </div>
 
-        <nav className="flex flex-1 flex-col gap-1 px-3 py-4">
-          {enlaces.map((enlace) => (
-            <Link
-              key={enlace.href}
-              href={enlace.href}
-              className="rounded-sm px-3 py-2 text-sm text-gris transition-colors hover:bg-rosa-suave hover:text-tinta"
-            >
-              {enlace.etiqueta}
-            </Link>
-          ))}
-        </nav>
+        <NavPanel enlaces={enlacesNav} />
 
-        <div className="border-t border-linea px-4 py-4">
+        {/* Pie del sidebar: solo en escritorio (en móvil va en la cabecera). */}
+        <div className="hidden border-t border-linea px-4 py-4 md:block">
           <p className="mb-1 text-sm text-tinta">{admin.nombre}</p>
           <p className="mb-3 text-xs capitalize text-dorado-osc">
             {admin.rol}
@@ -92,7 +92,7 @@ export default async function LayoutPanel({
         </div>
       </aside>
 
-      <main className="flex-1 px-8 py-8">{children}</main>
+      <main className="flex-1 px-5 py-6 md:px-8 md:py-8">{children}</main>
     </div>
   );
 }

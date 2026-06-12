@@ -11,7 +11,9 @@
   --dorado: #C9A86A;      /* acento secundario, uso puntual */
   --dorado-osc: #A9884B;
   --tinta: #3A2F33;       /* texto: ciruela cálido (más amable que negro) */
-  --gris: #8A7E83;
+  /* Gris oscurecido lo justo para pasar contraste AA sobre blanco/crema y
+     sobre el rosa pastel del fondo (antes #8A7E83 fallaba en texto normal). */
+  --gris: #6E6469;
   --linea: #F0DCE4;       /* líneas con tinte rosa */
   --verde: #3A7D44;
   --rojo: #B05A5A;
@@ -48,4 +50,15 @@ body {
 h1, h2, h3, .serif {
   font-family: var(--font-titulo), system-ui, sans-serif;
   font-weight: 600;
+}
+
+/* ── Accesibilidad: foco de teclado visible en toda la app ──
+   Muchos inputs usan `outline-none` y los botones no traían `:focus-visible`,
+   dejando el foco invisible para quien navega con teclado. Esta regla global
+   dibuja un anillo rosa de marca solo cuando el foco llega por teclado
+   (`:focus-visible`), sin afectar el clic con ratón. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--rosa-vivo);
+  outline-offset: 2px;
+  border-radius: 4px;
 }

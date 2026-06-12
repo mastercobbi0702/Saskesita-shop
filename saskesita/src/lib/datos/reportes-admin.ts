@@ -20,8 +20,17 @@ import type {
 // Umbral de stock que se considera "bajo" en el inventario (≤ este valor).
 export const UMBRAL_STOCK_BAJO = 3;
 
-// Estados de pedido que cuentan como "venta" para ingresos: ya pagados.
-const ESTADOS_VENTA: EstadoPedido[] = ["pagado", "enviado", "entregado"];
+// Estados de pedido que cuentan como "venta" para ingresos: ya cobrados.
+// Incluye los estados operativos en tránsito (`en_preparacion`, `en_reparto`):
+// son pedidos YA pagados, así que el ingreso no debe oscilar según en qué punto
+// del flujo logístico se encuentren.
+const ESTADOS_VENTA: EstadoPedido[] = [
+  "pagado",
+  "en_preparacion",
+  "enviado",
+  "en_reparto",
+  "entregado",
+];
 
 const ESTADOS_PEDIDO: EstadoPedido[] = [
   "pendiente_pago",
