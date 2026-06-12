@@ -1,23 +1,27 @@
 # Saskesita — Estado del proyecto y pendientes
 
-_Última actualización: 11 de junio de 2026 (It. 26 — Zoho verificado + 2 buzones, SMTP Resend funcionando, y HOTFIX del bucle login↔panel desplegado a prod). Ábrelo primero._
+_Última actualización: 12 de junio de 2026 (It. 27 — correo del dominio CERRADO + AUDITORÍA pre-lanzamiento desplegada a prod: seguridad, robustez, a11y y visual; 156/156 E2E). Ábrelo primero._
 
 ---
 
-## 🔖 RETOMAR AQUÍ — fin del 11-jun-2026 (It. 26)
+## 🔖 RETOMAR AQUÍ — fin del 12-jun-2026 (It. 27)
 
-**Avances de hoy:**
-- ✅ **Zoho Mail (Forever Free):** dominio `saskesitashop.com.mx` **verificado** (TXT `zoho-verification=zb14302304…zmverify.zoho.com` en apex) + **2 buzones creados** (`atencionclientes@`, `administrador@`).
-- ✅ **SMTP del sistema (Resend):** conectado en Supabase (host `smtp.resend.com`, user `resend`, remitente `atencionclientes@saskesitashop.com.mx`, puerto 465). **Probado:** la recuperación de contraseña se envía y llega (a spam la 1ª vez, normal; mejora con reputación/DKIM).
-- ✅ **HOTFIX crítico desplegado** (commit `7da0c07`, verificado en producción): bucle infinito `/login ↔ /panel` para **clientes autenticados** (se disparaba tras recuperar contraseña → quedaban en `/login?reset=ok` con sesión → spinner eterno "rosa"). Causa: el middleware mandaba a `/panel` a cualquier autenticado en `/login`/`/registro`, y `/panel` rebotaba a no-staff a `/login`. Arreglo: `middleware.ts` → autenticado en login/registro va a `/cuenta`; `panel/layout.tsx` → no-staff va a `/cuenta` (no a `/login`). + test de regresión en `cuenta.cliente.spec.ts`.
+**Avances de hoy (It. 27):**
+- ✅ **Correo del dominio CERRADO (recibir + enviar):** los **3 MX de Zoho** quedaron en el apex (`mx.zoho.com 10 / mx2 20 / mx3 30`) + SPF `v=spf1 include:zoho.com ~all`; **recepción PROBADA** (correo de prueba llegó a `atencionclientes@`). Resend (envío del sistema) intacto (`send.*`, `resend._domainkey`, `_dmarc`). **Diferido por la dueña:** el **DKIM de Zoho** (TXT `<selector>._domainkey`, se genera en mailadmin.zoho.com → el TXT lo agrega ella en Neubox; mejora la entrega SALIENTE, no afecta recibir).
+- ✅ **AUDITORÍA PRE-LANZAMIENTO desplegada a PRODUCCIÓN** (commits `65b4062` + `2da6d88` en `main`; migración **`0013_auditoria_pre_lanzamiento`** aplicada a la NUBE; páginas clave verificadas 200 en vivo). **8 agentes Opus** (4 diagnóstico + 4 implementación) sobre **31 archivos disjuntos**, validado por el coordinador: **tsc/lint/build limpios + 156/156 E2E verde + revisión visual**. Cerró:
+  - 🔒 **Seguridad:** escalada de privilegios por rol (productos = solo administradora; envíos = admin/auxiliar); **contra entrega valida el CP en el servidor** (`0013`); **locks `FOR UPDATE`** anti-carrera en `canjear_puntos` y consumo de saldo a favor (`0013`); `signOut({scope:global})` tras restablecer contraseña; el callback resuelve destino por rol y fuerza `recovery → /restablecer`; **CSP Report-Only** de `script-src` sin `unsafe-inline` (ensayo, no bloquea).
+  - 🧱 **Robustez:** reporte "total vendido" incluye pedidos cobrados en tránsito; webhook MP valida monto/moneda + fail-closed en prod; fin de la falsa alerta "el monto no coincide"; `connect-src` + Turnstile; **SPEI oculto** del checkout (sin flujo de conciliación todavía).
+  - ♿ **A11y:** foco de teclado visible global; checkout con `autocomplete` + radios accesibles + `aria-live`; skip-link; emojis de iconos `aria-hidden`; `aria-current` en el panel; contraste `--gris` a AA (`#6E6469`).
+  - 🎀 **Visual/móvil:** stickers en estados vacíos (carrito/favoritos/404/avatar de cuenta/hero); **buscador en móvil** (antes no existía); **panel admin responsive**.
 
-**▶️ Siguiente paso EXACTO (2 frentes):**
-1. **Correo del dominio (RECIBIR):** esperando a **Soporte de Neubox** — la dueña les pidió (ticket/chat) configurar los **MX de Zoho**, porque el Administrador de DNS de Neubox **no deja editar/borrar MX** (error `you_cannot_edit_zone_that_is_not_your_own_zone`; los TXT sí los dejó). Cuando lo apliquen, confirmar por DNS: **reemplazar** MX apex `0 saskesitashop.com.mx` por `mx.zoho.com 10 / mx2.zoho.com 20 / mx3.zoho.com 50` + SPF `v=spf1 include:zoho.com ~all` en apex + DKIM de Zoho. **NO tocar** Resend (`send.*` MX/SPF, `resend._domainkey`) ni `_dmarc p=none`.
-2. **Cutover de envío/confirmación (Paso 4 del correo del sistema):** aplicar la migración **`0011_quitar_auto_confirmar.sql`** a la NUBE (quita el trigger que auto-confirma) + verificar "Confirm email" en Supabase + probar un registro nuevo real (que llegue el correo de confirmación). Tras tener Zoho: cambiar contacto del sitio + `EMAIL_FROM` (Vercel) a `atencionclientes@`.
+**▶️ Siguiente paso EXACTO (pendientes reales):**
+1. **Cutover de confirmación de correo (Paso 4):** aplicar **`0011_quitar_auto_confirmar.sql`** a la NUBE (quita el trigger auto-confirmar) + verificar **"Confirm email" ON** en Supabase Auth + probar un registro nuevo REAL (que llegue el correo de confirmación). **El SMTP ya funciona**; falta solo este cutover. Luego cambiar el contacto del sitio + `EMAIL_FROM` (Vercel) a `atencionclientes@`.
+2. **DKIM de Zoho (opcional, saliente):** generarlo en mailadmin.zoho.com y agregar el TXT en Neubox.
+3. **Lanzamiento (tareas de la dueña, `PASOS-PARA-TI.md`):** catálogo real, datos bancarios, textos legales, limpiar demo (incl. `SK-01008`), y opcionales (Turnstile, OAuth, Mercado Pago live, Supabase Pro).
 
-**⚠️ Cuentas de PRUEBA (no reales):** durante el diagnóstico del bug se rotaron las contraseñas de `qa.admin@saskesita.test` y `qa.cliente@saskesita.test` a valores aleatorios desconocidos. Para correr los E2E con sesión, restablecerlas desde Supabase (Authentication → Users) y/o actualizar `.env.test.local`. **No afecta** cuentas reales (la admin real es `saskesiita@gmail.com`) ni la tienda.
+**⚠️ Cuentas de PRUEBA:** `qa.admin@` y `qa.cliente@saskesita.test` en la NUBE tienen pass rotada (del diagnóstico previo); en LOCAL persisten OK (los E2E corren 156/156 verde contra la Supabase local en Docker). No afecta cuentas reales (admin real `saskesiita@gmail.com`).
 
-**ℹ️ Doc:** este handoff quedó **commiteado en local** (no pusheado, para no disparar un deploy de Vercel sin cambios de app). El **fix de código sí está en producción** (push `7da0c07`). Guía completa para la dueña: **`PASOS-PARA-TI.md`**.
+**ℹ️ Verificación visual pendiente (menor):** que la dueña confirme el **panel admin en su celular** (entrar a `/panel` a 360 px). El resto (buscador móvil, stickers, contraste) ya verificado con capturas. Guía de la dueña: **`PASOS-PARA-TI.md`**.
 
 ---
 
