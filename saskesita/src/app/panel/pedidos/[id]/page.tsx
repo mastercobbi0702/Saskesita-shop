@@ -46,6 +46,14 @@ export default async function PaginaPedidoDetalle({
   const dir = pedido.direccion_envio;
   const tienePreventa = pedido.pedido_items.some((i) => i.es_preventa);
 
+  // Hay saldo de preventa pendiente si algún renglón de preventa lo conserva.
+  const tienePreventaPorLiquidar = pedido.pedido_items.some(
+    (i) => i.es_preventa && i.saldo_monto > 0,
+  );
+  // El pedido admite cancelación mientras no esté ya entregado o cancelado.
+  const pedidoCancelable =
+    pedido.estado !== "entregado" && pedido.estado !== "cancelado";
+
   return (
     <div>
       <header className="mb-6">
@@ -204,6 +212,11 @@ export default async function PaginaPedidoDetalle({
                         {ESTADO_PAGO[pg.estado]}
                       </span>
                     </div>
+                    {pg.concepto === "saldo" ? (
+                      <p className="mt-1 text-xs text-rosa-vivo">
+                        Saldo de preventa
+                      </p>
+                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -251,6 +264,9 @@ export default async function PaginaPedidoDetalle({
               estadoActual={pedido.estado}
               paqueteriaActual={pedido.paqueteria as Paqueteria | null}
               guiaActual={pedido.guia_tracking}
+              tienePreventaPorLiquidar={tienePreventaPorLiquidar}
+              preventaListaEn={pedido.preventa_lista_en}
+              pedidoCancelable={pedidoCancelable}
             />
           </section>
         </div>

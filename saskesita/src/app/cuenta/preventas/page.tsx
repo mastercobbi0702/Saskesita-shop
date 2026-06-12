@@ -1,8 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { listarMisPedidos, listarMisSaldos } from "@/lib/datos/cuenta";
+import {
+  estadoLiquidacionPreventa,
+  listarMisPedidos,
+  listarMisSaldos,
+} from "@/lib/datos/cuenta";
+import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { obtenerUsuario } from "@/lib/auth/session";
 import { pesos } from "@/lib/formato";
 import { fechaCorta } from "../_componentes/fecha";
+import { LiquidarPreventa } from "./_componentes/liquidar-preventa";
 
 export const metadata: Metadata = {
   title: "Mis preventas y saldo · Saskesita",
@@ -15,16 +22,29 @@ const TEXTO_ORIGEN: Record<string, string> = {
 };
 
 export default async function PreventasPage() {
-  const [pedidos, saldos] = await Promise.all([
+  // El layout de /cuenta ya garantiza sesión; aquí obtenemos el user.id para
+  // pasarlo al control de subida (es el primer segmento de la ruta de Storage).
+  const [pedidos, saldos, config, usuario] = await Promise.all([
     listarMisPedidos(),
     listarMisSaldos(),
+    obtenerConfigCheckout(),
+    obtenerUsuario(),
   ]);
+  const userId = usuario?.id ?? "";
+  const datosBancarios = config.datosBancarios;
 
   // Saldo disponible total (sumamos los saldos en estado "disponible").
   const saldosDisponibles = saldos.filter((s) => s.estado === "disponible");
   const saldoTotal = saldosDisponibles.reduce((acc, s) => acc + s.monto, 0);
 
-  // Renglones en preventa, aplanados con su número de pedido.
+  // Renglones en preventa, aplanados con su número de pedido. El estado de
+  // liquidación es por PEDIDO, así que lo derivamos una vez por pedido y solo
+  // mostramos el control de liquidación en el primer renglón de cada pedido.
+  const estadoPorPedido = new Map(
+    pedidos.map((p) => [p.id, estadoLiquidacionPreventa(p)] as const),
+  );
+  const pedidosConControlMostrado = new Set<string>();
+
   const renglonesPreventa = pedidos.flatMap((pedido) =>
     (pedido.pedido_items ?? [])
       .filter((it) => it.es_preventa)
@@ -87,6 +107,16 @@ export default async function PreventasPage() {
           const anticipo = item.anticipo_monto;
           const saldoPend = item.saldo_monto;
           const liquidado = saldoPend <= 0;
+          const estado = estadoPorPedido.get(pedido.id)!;
+          // El control de liquidación es por pedido: lo mostramos una sola vez,
+          // en el primer renglón de preventa de ese pedido.
+          const mostrarControl = !pedidosConControlMostrado.has(pedido.id);
+          if (mostrarControl) pedidosConControlMostrado.add(pedido.id);
+
+          // ¿El pedido como conjunto ya quedó liquidado? (saldo aprobado o $0).
+          const pedidoLiquidado =
+            estado.saldoPagoAprobado || estado.saldoPendiente <= 0;
+
           return (
             <article
               key={item.id}
@@ -115,14 +145,20 @@ export default async function PreventasPage() {
                   className={`inline-flex items-center gap-[6px] rounded-full border px-[13px] py-[6px] text-[11.5px] uppercase tracking-[0.08em] ${
                     liquidado
                       ? "border-[#BFDCC4] bg-[#E6F1E8] text-verde"
-                      : "border-[#E2C9DC] bg-[#F3E6EF] text-[#9a5a8a]"
+                      : estado.listaParaLiquidar
+                        ? "border-[#E0CFA0] bg-[#FAF3E0] text-dorado-osc"
+                        : "border-[#E2C9DC] bg-[#F3E6EF] text-[#9a5a8a]"
                   }`}
                 >
                   <span
                     className="h-[7px] w-[7px] rounded-full bg-current"
                     aria-hidden
                   />
-                  {liquidado ? "Liquidada" : "Esperando llegada"}
+                  {liquidado
+                    ? "Liquidada"
+                    : estado.listaParaLiquidar
+                      ? "¡Llegó! Liquida tu saldo"
+                      : "Esperando llegada"}
                 </span>
               </div>
 
@@ -160,13 +196,23 @@ export default async function PreventasPage() {
 
               <div className="flex flex-wrap items-center justify-between gap-[14px] border-t border-linea px-6 py-4">
                 <span className="text-[12.5px] text-gris">
-                  {liquidado
+                  {pedidoLiquidado
                     ? "Ya liquidaste esta pieza. Te avisaremos cuando se prepare y envíe."
-                    : "Te avisaremos por correo y WhatsApp cuando llegue. Tendrás 7 días para liquidar."}
+                    : estado.listaParaLiquidar
+                      ? "Tu pieza llegó. Liquida el saldo para que la preparemos y enviemos."
+                      : "Te avisaremos por correo y WhatsApp cuando llegue. Tendrás 7 días para liquidar."}
                 </span>
-                <span className="inline-block cursor-default rounded-[2px] border border-linea bg-transparent px-[26px] py-[13px] text-[13px] uppercase tracking-[0.12em] text-gris">
-                  {liquidado ? "Liquidada" : "Aún no disponible"}
-                </span>
+                {/* El control de liquidación va una vez por pedido. En los demás
+                    renglones del mismo pedido no repetimos el botón. */}
+                {mostrarControl ? (
+                  <LiquidarPreventa
+                    pedidoId={pedido.id}
+                    saldoPendiente={estado.saldoPendiente}
+                    estado={estado}
+                    userId={userId}
+                    datosBancarios={datosBancarios}
+                  />
+                ) : null}
               </div>
             </article>
           );

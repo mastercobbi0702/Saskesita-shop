@@ -6,6 +6,8 @@ import {
   cambiarEstadoPedidoAction,
   guardarEnvioAction,
 } from "@/lib/datos/acciones-envios";
+import { marcarPreventaListaAction } from "@/lib/datos/acciones-preventa";
+import { cancelarPedidoAction } from "@/lib/datos/acciones-cancelacion";
 import { estadosSiguientes, PAQUETERIAS } from "@/lib/envios";
 import { etiquetaEstado } from "@/app/panel/_componentes/etiquetas";
 import type { EstadoPedido, Paqueteria } from "@/types/database";
@@ -15,9 +17,17 @@ import type { EstadoPedido, Paqueteria } from "@/types/database";
  * envíos: cambia el estado del pedido (según transiciones permitidas) y captura
  * paquetería + número de guía para marcarlo como enviado.
  *
+ * En el detalle del pedido (no en modo `compacto`) ofrece además dos acciones
+ * de gestión, según props opcionales:
+ *   - Marcar la preventa lista para liquidar (si hay saldo pendiente y aún no
+ *     se ha marcado) → `marcarPreventaListaAction`.
+ *   - Cancelar el pedido reponiendo stock (si no está entregado ni cancelado),
+ *     pidiendo un motivo → `cancelarPedidoAction`.
+ *
  * Tras cada acción exitosa refresca la vista con `router.refresh()`.
  *
- * Modo `compacto`: variante reducida para listas (oculta títulos de sección).
+ * Modo `compacto`: variante reducida para listas (oculta títulos de sección y
+ * las acciones de preventa/cancelación, que solo viven en el detalle).
  */
 
 const ETIQUETA_PAQUETERIA: Record<Paqueteria, { texto: string; icono: string }> = {
@@ -32,12 +42,21 @@ export function PanelAccionesPedido({
   paqueteriaActual,
   guiaActual,
   compacto = false,
+  tienePreventaPorLiquidar = false,
+  preventaListaEn = null,
+  pedidoCancelable = false,
 }: {
   pedidoId: string;
   estadoActual: EstadoPedido;
   paqueteriaActual: Paqueteria | null;
   guiaActual: string | null;
   compacto?: boolean;
+  /** Hay renglones de preventa con saldo pendiente (solo detalle). */
+  tienePreventaPorLiquidar?: boolean;
+  /** Fecha ISO en que ya se marcó la preventa lista, o null si aún no. */
+  preventaListaEn?: string | null;
+  /** El pedido admite cancelación (no está entregado ni cancelado). */
+  pedidoCancelable?: boolean;
 }) {
   const router = useRouter();
   const [pendiente, startTransition] = useTransition();
@@ -49,8 +68,22 @@ export function PanelAccionesPedido({
   );
   const [guia, setGuia] = useState(guiaActual ?? "");
 
-  const siguientes = estadosSiguientes(estadoActual);
+  // Estado del formulario de cancelación: se despliega al pulsar "Cancelar".
+  const [mostrarCancelar, setMostrarCancelar] = useState(false);
+  const [motivoCancelacion, setMotivoCancelacion] = useState("");
+
+  // Excluimos `cancelado` de las transiciones rápidas: la cancelación se hace
+  // ahora con la acción dedicada (`cancelarPedidoAction`), que REPONE el stock.
+  // El cambio de estado directo solo actualizaba el estado y dejaba el stock
+  // descontado, así que evitamos esa vía aquí para no duplicar el botón con dos
+  // comportamientos distintos.
+  const siguientes = estadosSiguientes(estadoActual).filter(
+    (e) => e !== "cancelado",
+  );
   const finalizado = estadoActual === "entregado" || estadoActual === "cancelado";
+
+  // Estas acciones de gestión solo se muestran en el detalle (no en listas).
+  const muestraGestion = !compacto;
 
   function cambiarEstado(nuevoEstado: EstadoPedido) {
     setError(null);
@@ -88,6 +121,55 @@ export function PanelAccionesPedido({
     });
   }
 
+  function marcarPreventaLista() {
+    setError(null);
+    setOk(null);
+    if (
+      !window.confirm(
+        "¿Marcar esta preventa como lista para liquidar? Se avisará al cliente por correo para que pague el saldo.",
+      )
+    ) {
+      return;
+    }
+    startTransition(async () => {
+      const res = await marcarPreventaListaAction(pedidoId);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setOk("Preventa marcada como lista. Se avisó al cliente.");
+      router.refresh();
+    });
+  }
+
+  function cancelar() {
+    setError(null);
+    setOk(null);
+    const motivo = motivoCancelacion.trim();
+    if (!motivo) {
+      setError("Escribe el motivo de la cancelación.");
+      return;
+    }
+    if (
+      !window.confirm(
+        "¿Cancelar este pedido? Esto repondrá el stock descontado y marcará el pedido como cancelado.",
+      )
+    ) {
+      return;
+    }
+    startTransition(async () => {
+      const res = await cancelarPedidoAction(pedidoId, motivo);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setOk("Pedido cancelado y stock repuesto.");
+      setMostrarCancelar(false);
+      setMotivoCancelacion("");
+      router.refresh();
+    });
+  }
+
   const tituloClases = "mb-2 text-xs uppercase tracking-wider text-gris";
   // Permite capturar/actualizar guía mientras el pedido siga en flujo de envío.
   const puedeRegistrarEnvio =
@@ -107,24 +189,23 @@ export function PanelAccionesPedido({
         </p>
       ) : (
         <div className="flex flex-wrap gap-2">
-          {siguientes.map((est) => {
-            const esCancelar = est === "cancelado";
-            return (
+          {siguientes.length === 0 ? (
+            <p className="text-xs text-gris">
+              No hay avances de estado disponibles ahora mismo.
+            </p>
+          ) : (
+            siguientes.map((est) => (
               <button
                 key={est}
                 type="button"
                 disabled={pendiente}
                 onClick={() => cambiarEstado(est)}
-                className={
-                  esCancelar
-                    ? "rounded-full border border-rojo bg-white px-4 py-1.5 text-xs text-rojo transition-colors hover:bg-[#fbedec] disabled:opacity-60"
-                    : "rounded-full border border-dorado bg-white px-4 py-1.5 text-xs text-dorado-osc transition-colors hover:bg-[#fdf6ea] disabled:opacity-60"
-                }
+                className="rounded-full border border-dorado bg-white px-4 py-1.5 text-xs text-dorado-osc transition-colors hover:bg-[#fdf6ea] disabled:opacity-60"
               >
-                {esCancelar ? "✕ Cancelar pedido" : `→ ${etiquetaEstado(est)}`}
+                → {etiquetaEstado(est)}
               </button>
-            );
-          })}
+            ))
+          )}
         </div>
       )}
 
@@ -180,9 +261,112 @@ export function PanelAccionesPedido({
         </div>
       ) : null}
 
-      {pendiente ? <p className="text-xs text-gris">Procesando…</p> : null}
-      {ok ? <p className="text-xs text-verde">{ok}</p> : null}
-      {error ? <p className="text-xs text-rojo">{error}</p> : null}
+      {/* Gestión de preventa: marcar lista para liquidar o avisar que ya lo está. */}
+      {muestraGestion && tienePreventaPorLiquidar ? (
+        <div className="border-t border-linea pt-5">
+          <p className={tituloClases}>Preventa</p>
+          {preventaListaEn ? (
+            <p className="rounded-[10px] border border-rosa-palo bg-rosa-suave/60 p-3 text-xs text-rosa-vivo">
+              🌸 Preventa lista desde {formatearFechaCorta(preventaListaEn)}. El
+              cliente ya puede liquidar el saldo.
+            </p>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={pendiente}
+                onClick={marcarPreventaLista}
+                className="w-full rounded-full border border-rosa-vivo bg-rosa-vivo px-4 py-2.5 text-sm text-white transition-colors hover:bg-rosa-vivo/90 disabled:opacity-60"
+              >
+                🌸 Marcar preventa lista para liquidar
+              </button>
+              <p className="mt-1.5 text-xs text-gris">
+                Se avisará al cliente por correo para que pague el saldo.
+              </p>
+            </>
+          )}
+        </div>
+      ) : null}
+
+      {/* Cancelación con reposición de stock: acción de advertencia, no primaria. */}
+      {muestraGestion && pedidoCancelable ? (
+        <div className="border-t border-linea pt-5">
+          <p className={tituloClases}>Cancelar pedido</p>
+          {mostrarCancelar ? (
+            <div className="space-y-2">
+              <textarea
+                value={motivoCancelacion}
+                onChange={(e) => setMotivoCancelacion(e.target.value)}
+                disabled={pendiente}
+                rows={2}
+                placeholder="Motivo de la cancelación…"
+                className="w-full rounded-[10px] border border-linea bg-white px-3 py-2.5 text-sm text-tinta outline-none placeholder:text-gris/70 focus:border-rojo disabled:opacity-60"
+              />
+              <p className="text-xs text-gris">
+                Esto repondrá el stock descontado y marcará el pedido como
+                cancelado.
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={pendiente}
+                  onClick={cancelar}
+                  className="flex-1 rounded-full border border-rojo bg-white px-4 py-2 text-xs text-rojo transition-colors hover:bg-[#fbedec] disabled:opacity-60"
+                >
+                  ✕ Confirmar cancelación
+                </button>
+                <button
+                  type="button"
+                  disabled={pendiente}
+                  onClick={() => {
+                    setMostrarCancelar(false);
+                    setMotivoCancelacion("");
+                    setError(null);
+                  }}
+                  className="rounded-full border border-linea bg-white px-4 py-2 text-xs text-gris transition-colors hover:bg-crema disabled:opacity-60"
+                >
+                  Volver
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={pendiente}
+              onClick={() => setMostrarCancelar(true)}
+              className="w-full rounded-full border border-rojo bg-white px-4 py-2 text-sm text-rojo transition-colors hover:bg-[#fbedec] disabled:opacity-60"
+            >
+              ✕ Cancelar pedido
+            </button>
+          )}
+        </div>
+      ) : null}
+
+      {pendiente ? (
+        <p role="status" className="text-xs text-gris">
+          Procesando…
+        </p>
+      ) : null}
+      {ok ? (
+        <p role="status" className="text-xs text-verde">
+          {ok}
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-xs text-rojo">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
+}
+
+/** Fecha legible en español para la marca de "preventa lista" (sin hora exacta). */
+function formatearFechaCorta(iso: string): string {
+  return new Date(iso).toLocaleString("es-MX", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }

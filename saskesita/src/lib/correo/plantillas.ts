@@ -145,6 +145,23 @@ export function correoPagoConfirmado(numero: string): Correo {
   return { asunto: `Pago confirmado · Pedido ${numero}`, html: envolver(contenido) };
 }
 
+/** Preventa lista para liquidar: la pieza llegó y el cliente debe pagar el saldo. */
+export function correoPreventaLista(numero: string, saldo: number): Correo {
+  const contenido = `
+    <h1 style="margin:0 0 6px;font-size:24px;color:${TINTA};">¡Tu preventa llegó! 🎉</h1>
+    <p style="font-size:15px;">La pieza de tu pedido <strong>${escaparHtml(numero)}</strong> ya está con nosotros.</p>
+    <div style="margin-top:16px;padding:16px;background:${SUAVE};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">
+      Para enviártela, liquida el saldo pendiente de <strong>${pesos(saldo)}</strong> desde tu cuenta.
+      <span style="color:${GRIS};display:block;margin-top:6px;">Tienes 7 días para liquidar; pasado ese plazo el anticipo se convierte en saldo a favor.</span>
+    </div>
+    ${boton("Liquidar mi saldo", `${SITIO}/cuenta/preventas`)}
+    <p style="font-size:13px;color:${GRIS};">Cualquier duda, escríbenos por WhatsApp y con gusto te ayudamos.</p>`;
+  return {
+    asunto: `Tu preventa ${numero} ya llegó · Liquida tu saldo`,
+    html: envolver(contenido),
+  };
+}
+
 /** Pedido enviado con su guía de rastreo. */
 export function correoPedidoEnviado(
   numero: string,

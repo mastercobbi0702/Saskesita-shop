@@ -4,6 +4,7 @@ import type {
   EstadoProducto,
   MetodoPago,
   EstadoPago,
+  ConceptoPago,
   DireccionSnapshot,
 } from "@/types/database";
 
@@ -39,6 +40,7 @@ interface PagoEmbed {
   tipo: MetodoPago;
   monto: number;
   estado: EstadoPago;
+  concepto: ConceptoPago;
   referencia_externa: string | null;
   mp_payment_id: string | null;
   creado_en: string;
@@ -60,6 +62,8 @@ export interface PedidoConRelaciones {
   paqueteria: string | null;
   guia_tracking: string | null;
   direccion_envio: DireccionSnapshot | null;
+  /** Marca de tiempo en que el admin declaró la preventa lista para liquidar (0014). */
+  preventa_lista_en: string | null;
   creado_en: string;
   pedido_items: PedidoItemEmbed[];
   pagos: PagoEmbed[];
@@ -149,9 +153,9 @@ function ESTADOS_PEDID0_VACIO(): Record<EstadoPedido, number> {
 // ---------------------------------------------------------------------------
 
 const SELECT_PEDIDO =
-  "id, numero, cliente_id, es_invitado, email, telefono, estado, subtotal, envio_costo, total, metodo_pago, paqueteria, guia_tracking, direccion_envio, creado_en, " +
+  "id, numero, cliente_id, es_invitado, email, telefono, estado, subtotal, envio_costo, total, metodo_pago, paqueteria, guia_tracking, direccion_envio, preventa_lista_en, creado_en, " +
   "pedido_items(id, producto_nombre, variante_desc, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto), " +
-  "pagos(id, tipo, monto, estado, referencia_externa, mp_payment_id, creado_en)";
+  "pagos(id, tipo, monto, estado, concepto, referencia_externa, mp_payment_id, creado_en)";
 
 /** Lista de pedidos (más recientes primero), opcionalmente filtrada por estado. */
 export async function listarPedidos(
@@ -200,7 +204,11 @@ export interface PagoPorValidar {
   id: string;
   monto: number;
   tipo: MetodoPago;
+  /** completo | anticipo | saldo. 'saldo' = liquidación de una preventa (0014). */
+  concepto: ConceptoPago;
   creado_en: string;
+  /** URL/ruta del comprobante subido por el cliente (en el bucket privado), o null. */
+  comprobanteUrl: string | null;
   pedido: {
     id: string;
     numero: string;
@@ -216,7 +224,9 @@ interface PagoPorValidarRow {
   monto: number;
   tipo: MetodoPago;
   estado: EstadoPago;
+  concepto: ConceptoPago;
   creado_en: string;
+  comprobantes: { archivo_url: string; subido_en: string }[] | null;
   pedidos: {
     id: string;
     numero: string;
@@ -243,7 +253,7 @@ export async function listarPagosPorValidar(): Promise<PagoPorValidar[]> {
   const { data, error } = await supabase
     .from("pagos")
     .select(
-      "id, monto, tipo, estado, creado_en, pedidos(id, numero, email, es_invitado, total, estado)",
+      "id, monto, tipo, estado, concepto, creado_en, comprobantes(archivo_url, subido_en), pedidos(id, numero, email, es_invitado, total, estado)",
     )
     .eq("estado", "pendiente")
     .eq("tipo", "transferencia_manual")
@@ -251,13 +261,21 @@ export async function listarPagosPorValidar(): Promise<PagoPorValidar[]> {
 
   if (error || !data) return [];
 
-  return (data as unknown as PagoPorValidarRow[]).map((p) => ({
-    id: p.id,
-    monto: p.monto,
-    tipo: p.tipo,
-    creado_en: p.creado_en,
-    pedido: p.pedidos,
-  }));
+  return (data as unknown as PagoPorValidarRow[]).map((p) => {
+    // El comprobante más reciente del pago (el cliente puede resubir).
+    const comprobante = (p.comprobantes ?? [])
+      .slice()
+      .sort((a, b) => (a.subido_en < b.subido_en ? 1 : -1))[0];
+    return {
+      id: p.id,
+      monto: p.monto,
+      tipo: p.tipo,
+      concepto: p.concepto,
+      creado_en: p.creado_en,
+      comprobanteUrl: comprobante?.archivo_url ?? null,
+      pedido: p.pedidos,
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------

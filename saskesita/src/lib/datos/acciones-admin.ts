@@ -25,9 +25,15 @@ export type ResultadoAjuste =
 export type MotivoAjuste = "reabasto" | "merma" | "ajuste";
 
 /**
- * Aprueba o rechaza un pago. Al aprobar, la RPC `validar_pago` ya descuenta
- * inventario de los renglones que no son preventa y marca el pedido; no se
- * debe duplicar esa lógica aquí.
+ * Aprueba o rechaza un pago. Al aprobar, la RPC correspondiente descuenta
+ * inventario y marca el pedido; no se debe duplicar esa lógica aquí.
+ *
+ * Distingue dos tipos de pago según `concepto`:
+ *   - `'saldo'`  → liquidación de una preventa: llama `validar_pago_saldo`, que
+ *     descuenta el inventario de los renglones de PREVENTA y deja el pedido en
+ *     `pagado`.
+ *   - resto      → pago normal/anticipo: llama `validar_pago` (transferencias
+ *     manuales), que descuenta los renglones que NO son preventa.
  */
 export async function validarPagoAction(
   pagoId: string,
@@ -35,17 +41,22 @@ export async function validarPagoAction(
 ): Promise<ResultadoAccion> {
   const supabase = await createClient();
 
-  // Defensa en profundidad: desde esta bandeja SOLO se aprueban/rechazan
-  // transferencias manuales. Los pagos de Mercado Pago los confirma el webhook
-  // y los de contra entrega se confirman al entregar; aprobarlos aquí
-  // descontaría stock antes de cobrar.
+  // Leemos `tipo` y `concepto` para decidir la RPC correcta.
   const { data: pago } = await supabase
     .from("pagos")
-    .select("tipo")
+    .select("tipo, concepto")
     .eq("id", pagoId)
-    .maybeSingle<{ tipo: string }>();
+    .maybeSingle<{ tipo: string; concepto: string }>();
   if (!pago) return { ok: false, error: "No se encontró el pago." };
-  if (pago.tipo !== "transferencia_manual") {
+
+  const esSaldo = pago.concepto === "saldo";
+
+  // Defensa en profundidad: los pagos que NO son de saldo solo se aprueban aquí
+  // si son transferencia manual. Los de Mercado Pago los confirma el webhook y
+  // los de contra entrega se confirman al entregar; aprobarlos aquí descontaría
+  // stock antes de cobrar. Los pagos de saldo se generan siempre como
+  // transferencia manual, así que esta guarda no les estorba.
+  if (!esSaldo && pago.tipo !== "transferencia_manual") {
     return {
       ok: false,
       error:
@@ -53,10 +64,10 @@ export async function validarPagoAction(
     };
   }
 
-  const { error } = await supabase.rpc("validar_pago", {
-    p_pago_id: pagoId,
-    aprobar,
-  });
+  // El pago de saldo de preventa usa su propia RPC (descuenta renglones preventa).
+  const { error } = esSaldo
+    ? await supabase.rpc("validar_pago_saldo", { p_pago_id: pagoId, aprobar })
+    : await supabase.rpc("validar_pago", { p_pago_id: pagoId, aprobar });
   if (error) return { ok: false, error: "No se pudo procesar el pago." };
 
   // Al aprobar, avisar al cliente por correo (best-effort).

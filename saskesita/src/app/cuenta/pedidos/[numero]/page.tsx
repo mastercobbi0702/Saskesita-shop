@@ -3,10 +3,13 @@ import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
 import { obtenerMiPedido } from "@/lib/datos/cuenta";
+import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { obtenerUsuario } from "@/lib/auth/session";
 import { pesos } from "@/lib/formato";
 import { stickerPorClave } from "@/lib/stickers";
 import { presentacionEstado } from "../../_componentes/estado-pedido";
 import { fechaCorta } from "../../_componentes/fecha";
+import { ComprobantePedido } from "./_componentes/comprobante-pedido";
 
 export const metadata: Metadata = {
   title: "Detalle de pedido · Saskesita",
@@ -47,6 +50,22 @@ export default async function DetallePedidoPage({
   const dir = pedido.direccion_envio;
   const tieneGuia =
     pedido.guia_tracking !== null && pedido.guia_tracking !== "";
+
+  // Pago inicial por transferencia manual aún pendiente de validar: permitimos
+  // subir el comprobante (NO los pagos de saldo de preventa, que se liquidan en
+  // /cuenta/preventas con su propio flujo). El más reciente, por si hubo varios.
+  const pagoTransferencia = (pedido.pagos ?? [])
+    .filter(
+      (p) =>
+        p.tipo === "transferencia_manual" &&
+        p.estado === "pendiente" &&
+        p.concepto !== "saldo",
+    )
+    .sort((a, b) => (a.creado_en < b.creado_en ? 1 : -1))[0];
+
+  // Solo cargamos config + usuario si hace falta (hay un pago por subir).
+  const config = pagoTransferencia ? await obtenerConfigCheckout() : null;
+  const usuario = pagoTransferencia ? await obtenerUsuario() : null;
 
   return (
     <>
@@ -193,6 +212,24 @@ export default async function DetallePedidoPage({
           </div>
         </section>
       </div>
+
+      {/* Subir comprobante (pago inicial por transferencia, pendiente) */}
+      {pagoTransferencia && usuario ? (
+        <section className="mt-[22px] overflow-hidden rounded-[16px] border border-linea bg-white">
+          <h2 className="border-b border-linea bg-crema px-6 py-4 font-serif text-[18px] text-tinta">
+            Completa tu transferencia
+          </h2>
+          <ComprobantePedido
+            pagoId={pagoTransferencia.id}
+            userId={usuario.id}
+            monto={pagoTransferencia.monto}
+            yaTieneComprobante={
+              (pagoTransferencia.comprobantes?.length ?? 0) > 0
+            }
+            datosBancarios={config?.datosBancarios ?? null}
+          />
+        </section>
+      ) : null}
 
       {/* Guía de rastreo */}
       {tieneGuia ? (

@@ -47,6 +47,9 @@ export type Paqueteria = 'estafeta' | 'fedex' | 'correos';
 /** Estado de un pago individual. */
 export type EstadoPago = 'pendiente' | 'aprobado' | 'rechazado';
 
+/** Concepto de un pago: distingue el saldo de preventa del pago normal (0014). */
+export type ConceptoPago = 'completo' | 'anticipo' | 'saldo';
+
 /** Origen de un saldo a favor. */
 export type OrigenSaldo = 'anticipo_no_liquidado' | 'otro';
 
@@ -169,6 +172,8 @@ export interface PedidoRow {
   paqueteria: Paqueteria | null;
   guia_tracking: string | null;
   direccion_envio: DireccionSnapshot | null;
+  /** Marca de tiempo en que el admin declaró la preventa lista para liquidar (0014). */
+  preventa_lista_en: string | null;
   creado_en: string;
 }
 
@@ -193,6 +198,8 @@ export interface PagoRow {
   tipo: MetodoPago;
   monto: number;
   estado: EstadoPago;
+  /** completo | anticipo | saldo. El pago de liquidación de preventa usa 'saldo' (0014). */
+  concepto: ConceptoPago;
   referencia_externa: string | null;
   mp_payment_id: string | null;
   creado_en: string;

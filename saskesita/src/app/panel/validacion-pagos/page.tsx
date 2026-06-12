@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarPagosPorValidar } from "@/lib/datos/admin";
+import { createClient } from "@/lib/supabase/server";
 import { pesos } from "@/lib/formato";
 import { EncabezadoPanel, etiquetaMetodo } from "../_componentes/etiquetas";
 import { BotonesValidacion } from "./_componentes/botones-validacion";
@@ -12,6 +13,10 @@ import { BotonesValidacion } from "./_componentes/botones-validacion";
  * botones para aprobar o rechazar el pago.
  */
 
+// Vigencia de la URL firmada del comprobante: 10 minutos, suficiente para que
+// el admin lo revise sin dejar un enlace público durante mucho tiempo.
+const VIGENCIA_FIRMA_SEG = 60 * 10;
+
 function formatearFechaHora(iso: string): string {
   return new Date(iso).toLocaleString("es-MX", {
     day: "numeric",
@@ -21,10 +26,29 @@ function formatearFechaHora(iso: string): string {
   });
 }
 
+/** true si la ruta del comprobante apunta a un PDF (se mostrará como enlace). */
+function esPdf(ruta: string): boolean {
+  return ruta.toLowerCase().endsWith(".pdf");
+}
+
 export default async function PaginaValidacionPagos() {
   await requiereRol(["administradora", "auxiliar"]);
 
   const pagos = await listarPagosPorValidar();
+
+  // El comprobante vive en un bucket PRIVADO: el cliente solo recibe la RUTA,
+  // así que aquí (en el servidor, con RLS de lectura del admin) generamos una
+  // URL firmada por cada pago que tenga comprobante. Las firmamos en paralelo.
+  const supabase = await createClient();
+  const firmas = await Promise.all(
+    pagos.map(async (p) => {
+      if (!p.comprobanteUrl) return null;
+      const { data } = await supabase.storage
+        .from("comprobantes")
+        .createSignedUrl(p.comprobanteUrl, VIGENCIA_FIRMA_SEG);
+      return data?.signedUrl ?? null;
+    }),
+  );
 
   return (
     <div>
@@ -41,7 +65,9 @@ export default async function PaginaValidacionPagos() {
         </div>
       ) : (
         <ul className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          {pagos.map((p) => {
+          {pagos.map((p, indice) => {
+            // URL firmada ya resuelta en el servidor (o null si no hay comprobante).
+            const comprobanteFirmadoUrl = firmas[indice];
             // `p.monto` es el importe que el cliente DEBE pagar por esta
             // transferencia (lo fijó `crear_pedido`), no necesariamente el total
             // del pedido: en preventas se cobra el anticipo y, si aplicó saldo a
@@ -103,7 +129,14 @@ export default async function PaginaValidacionPagos() {
                   </p>
                 ) : null}
 
-                <BotonesValidacion pagoId={p.id} />
+                <BotonesValidacion
+                  pagoId={p.id}
+                  concepto={p.concepto}
+                  comprobanteFirmadoUrl={comprobanteFirmadoUrl}
+                  comprobanteEsPdf={
+                    p.comprobanteUrl ? esPdf(p.comprobanteUrl) : false
+                  }
+                />
               </li>
             );
           })}
