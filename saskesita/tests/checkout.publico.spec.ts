@@ -80,9 +80,10 @@ test.describe("Checkout", () => {
     // Estafeta / FedEx / Correos, cada uno con su tarifa del seed dentro de su
     // propio botón (la tarifa de Estafeta también aparece en el resumen, así que
     // verificamos dentro del botón para evitar ambigüedad).
-    const estafeta = page.getByRole("button", { name: /Estafeta/ });
-    const fedex = page.getByRole("button", { name: /FedEx/ });
-    const correos = page.getByRole("button", { name: /Correos de México/ });
+    // Las opciones de paquetería son radios accesibles (role="radio").
+    const estafeta = page.getByRole("radio", { name: /Estafeta/ });
+    const fedex = page.getByRole("radio", { name: /FedEx/ });
+    const correos = page.getByRole("radio", { name: /Correos de México/ });
 
     await expect(estafeta).toBeVisible();
     await expect(fedex).toBeVisible();
@@ -93,12 +94,11 @@ test.describe("Checkout", () => {
     await expect(correos.getByText("$100.00")).toBeVisible();
   });
 
-  test("muestra los 4 métodos de pago", async ({ page }) => {
+  test("muestra los 3 métodos de pago", async ({ page }) => {
     await irAlCheckout(page);
 
     await expect(page.getByText("Tarjeta / Meses sin intereses / OXXO")).toBeVisible();
-    // Título honesto: ya no promete "(automática)" (no hay CLABE dinámica).
-    await expect(page.getByText("Transferencia SPEI", { exact: true })).toBeVisible();
+    // SPEI se ocultó (aún no tiene flujo de conciliación): quedan 3 métodos.
     await expect(page.getByText("Transferencia manual", { exact: true })).toBeVisible();
     await expect(page.getByText("Pago contra entrega")).toBeVisible();
   });
@@ -124,7 +124,7 @@ test.describe("Checkout", () => {
   test("contra entrega: deshabilitado sin CP de Acapulco, se habilita con 39300", async ({ page }) => {
     await irAlCheckout(page);
 
-    const contraEntrega = page.getByRole("button", { name: /Pago contra entrega/ });
+    const contraEntrega = page.getByRole("radio", { name: /Pago contra entrega/ });
 
     // Sin CP, el método solo-Acapulco está deshabilitado.
     await expect(contraEntrega).toBeDisabled();

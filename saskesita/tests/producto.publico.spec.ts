@@ -94,7 +94,8 @@ test.describe("Ficha de producto (/producto/[slug])", () => {
     await expect(page.getByText("Disponibilidad:")).toBeVisible();
 
     // Elegimos un color (la talla M ya viene preseleccionada por ser única).
-    await page.getByRole("button", { name: "gris", exact: true }).click();
+    // Los chips de talla/color son radios accesibles (role="radio").
+    await page.getByRole("radio", { name: "gris", exact: true }).click();
 
     // Ahora el CTA pasa a "Agregar al carrito", habilitado, y aparece el stock.
     const cta = page.getByRole("button", { name: "Agregar al carrito" });

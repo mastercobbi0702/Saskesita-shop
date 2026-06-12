@@ -9,7 +9,7 @@ guardan datos personales ni cierran sesión).
 
 | Página | Elemento | Caso | Resultado esperado |
 |---|---|---|---|
-| Layout `/cuenta` | Sidebar (avatar + saludo) | Cargar `/cuenta` | El `<aside>` muestra el avatar 🌸, el saludo "Hola, …" y el correo `qa.cliente@saskesita.test` |
+| Layout `/cuenta` | Sidebar (avatar + saludo) | Cargar `/cuenta` | El `<aside>` muestra el avatar (sticker de la mascota), el saludo "Hola, …" y el correo `qa.cliente@saskesita.test` |
 | Layout `/cuenta` | Enlaces de navegación | Cargar `/cuenta` | Los 4 enlaces existen con su href: Mis pedidos→`/cuenta`, Mis preventas y saldo→`/cuenta/preventas`, Mis puntos→`/cuenta/puntos`, Mis datos→`/cuenta/datos` |
 | Layout `/cuenta` | Botón "Cerrar sesión" | Cargar `/cuenta` | El botón "Cerrar sesión" es visible (NO se hace clic para no invalidar la sesión compartida) |
 | Layout `/cuenta` | Ítem activo (aria-current) | Estar en `/cuenta` | "Mis pedidos" tiene `aria-current="page"`; los demás no |

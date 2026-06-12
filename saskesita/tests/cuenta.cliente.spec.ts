@@ -24,8 +24,8 @@ test.describe("Mi cuenta · Layout y navegación lateral", () => {
   }) => {
     const sidebar = page.getByRole("complementary");
 
-    // Avatar decorativo (emoji 🌸) y saludo.
-    await expect(sidebar.getByText("🌸").first()).toBeVisible();
+    // Avatar decorativo (sticker de la mascota, <img> aria-hidden) y saludo.
+    await expect(sidebar.locator("img").first()).toBeVisible();
     await expect(sidebar.getByText(/^Hola,/)).toBeVisible();
     // El correo de la cuenta de prueba aparece bajo el saludo.
     await expect(sidebar.getByText(CORREO_QA)).toBeVisible();

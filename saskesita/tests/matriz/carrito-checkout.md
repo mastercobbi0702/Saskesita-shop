@@ -38,7 +38,7 @@ Datos reales del seed usados:
 | /checkout | Estado vacío | Entrar con el carrito vacío | Se ve "Tu carrito está vacío" y "Ver catálogo" |
 | /checkout | Bloques de pasos | Con producto en el carrito | Se ven "Tus datos", "Envío" y "Método de pago" |
 | /checkout | Selector de paquetería | Con producto (subtotal < $5,000) | Se ven Estafeta/FedEx/Correos con su tarifa ($250/$300/$100) |
-| /checkout | Métodos de pago | Lista de métodos | Se ven los 4: Mercado Pago, SPEI automática, transferencia manual y contra entrega |
+| /checkout | Métodos de pago | Lista de métodos | Se ven los 3: Mercado Pago, transferencia manual y contra entrega (SPEI oculto hasta tener conciliación) |
 | /checkout | Resumen | Con producto | Se ven "Subtotal", "Envío" y "A pagar hoy" |
 | /checkout | Envío gratis | Subir cantidad hasta subtotal ≥ $5,000 | Las paqueterías muestran "Gratis" y aparece el aviso de envío gratis |
 | /checkout | Contra entrega (sin CP Acapulco) | CP vacío o no-Acapulco | El método "Pago contra entrega" está deshabilitado |
