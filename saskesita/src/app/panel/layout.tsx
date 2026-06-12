@@ -37,8 +37,11 @@ const ENLACES: { seccion: Seccion; etiqueta: string; href: string }[] = [
  * Shell protegido del panel de administración.
  *
  * Verifica que haya sesión y que el usuario pertenezca a `usuarios_admin` y
- * esté activo; si no, redirige a `/login`. El middleware ya bloquea el acceso
- * sin sesión, pero aquí se comprueba además el rol/estado (defensa en capas).
+ * esté activo. El middleware ya bloquea el acceso sin sesión; aquí se comprueba
+ * además el rol/estado (defensa en capas). A un usuario autenticado que NO es
+ * staff lo enviamos a su área de cuenta (`/cuenta`), NUNCA a `/login`: el
+ * middleware regresaría al panel a cualquier autenticado que visite /login, y
+ * se formaría un bucle infinito de redirecciones.
  */
 export default async function LayoutPanel({
   children,
@@ -48,7 +51,7 @@ export default async function LayoutPanel({
   const admin = await obtenerUsuarioAdmin();
 
   if (!admin || !admin.activo) {
-    redirect("/login");
+    redirect("/cuenta");
   }
 
   const permitidas = seccionesPermitidas(admin.rol);

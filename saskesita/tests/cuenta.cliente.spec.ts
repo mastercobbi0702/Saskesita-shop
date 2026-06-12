@@ -274,3 +274,42 @@ test.describe("Mi cuenta · Header", () => {
     ).toBeVisible();
   });
 });
+
+test.describe("Mi cuenta · sin bucles de redirección (regresión)", () => {
+  // Regresión del bug de producción (jun-2026): un cliente AUTENTICADO que
+  // caía en /login —p. ej. tras recuperar contraseña, cuyo flujo termina en
+  // /login?reset=ok ya con sesión activa— era enviado por el middleware a
+  // /panel; como /panel es solo para staff, el layout lo regresaba a /login,
+  // formando un bucle infinito de redirecciones (spinner de carga eterno).
+  // El cliente debe terminar en /cuenta, con la página renderizada.
+
+  test("un cliente autenticado que visita /login termina en /cuenta", async ({
+    page,
+  }) => {
+    await page.goto("/login");
+    await expect(page).toHaveURL(/\/cuenta$/);
+    await expect(
+      page.getByRole("heading", { name: "Mis pedidos", level: 1 }),
+    ).toBeVisible();
+  });
+
+  test("tras recuperar contraseña (/login?reset=ok) el cliente llega a /cuenta", async ({
+    page,
+  }) => {
+    await page.goto("/login?reset=ok");
+    await expect(page).toHaveURL(/\/cuenta$/);
+    await expect(
+      page.getByRole("heading", { name: "Mis pedidos", level: 1 }),
+    ).toBeVisible();
+  });
+
+  test("un cliente que entra a /panel es enviado a su cuenta, no a /login", async ({
+    page,
+  }) => {
+    await page.goto("/panel");
+    await expect(page).toHaveURL(/\/cuenta$/);
+    await expect(
+      page.getByRole("heading", { name: "Mis pedidos", level: 1 }),
+    ).toBeVisible();
+  });
+});

@@ -86,11 +86,17 @@ export async function actualizarSesion(request: NextRequest) {
       return NextResponse.redirect(retoUrl);
     }
 
-    // Usuario autenticado que visita login/registro.
+    // Usuario autenticado que visita login/registro: ya tiene sesión, así que
+    // lo enviamos a su área de cuenta. NO al panel: el panel es solo para el
+    // personal (`usuarios_admin`), y un cliente normal sería rebotado por el
+    // layout de `/panel` de vuelta a `/login`, formando un bucle infinito de
+    // redirecciones. El login por formulario (Server Action `iniciarSesion`)
+    // ya manda al staff a `/panel` según su rol; aquí solo cubrimos el caso de
+    // visitar /login estando ya autenticado (p. ej. tras recuperar contraseña).
     if (pathname === "/login" || pathname === "/registro") {
       const destinoUrl = request.nextUrl.clone();
-      // Si le falta el segundo factor lo mandamos al reto en lugar del panel.
-      destinoUrl.pathname = requiere2fa ? "/verificar-2fa" : "/panel";
+      // Si le falta el segundo factor (staff con 2FA) lo mandamos al reto.
+      destinoUrl.pathname = requiere2fa ? "/verificar-2fa" : "/cuenta";
       destinoUrl.search = "";
       return NextResponse.redirect(destinoUrl);
     }
