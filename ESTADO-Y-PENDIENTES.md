@@ -1,21 +1,23 @@
 # Saskesita — Estado del proyecto y pendientes
 
-_Última actualización: 10 de junio de 2026 (It. 25 — auditoría desplegada a prod + WhatsApp real + plan de correo). Ábrelo primero._
+_Última actualización: 11 de junio de 2026 (It. 26 — Zoho verificado + 2 buzones, SMTP Resend funcionando, y HOTFIX del bucle login↔panel desplegado a prod). Ábrelo primero._
 
 ---
 
-## 🔖 RETOMAR AQUÍ — fin del 10-jun-2026
+## 🔖 RETOMAR AQUÍ — fin del 11-jun-2026 (It. 26)
 
-**Dónde quedamos:** montando el **correo del dominio con Zoho**. Amairani está dando de alta **Zoho Mail (plan Forever Free)** para 2 buzones:
-- **`atencionclientes@saskesitashop.com.mx`** → remitente cara al cliente + contacto público.
-- **`administrador@saskesitashop.com.mx`** → buzón interno.
-Se registra con su **correo personal** + dominio `saskesitashop.com.mx`.
+**Avances de hoy:**
+- ✅ **Zoho Mail (Forever Free):** dominio `saskesitashop.com.mx` **verificado** (TXT `zoho-verification=zb14302304…zmverify.zoho.com` en apex) + **2 buzones creados** (`atencionclientes@`, `administrador@`).
+- ✅ **SMTP del sistema (Resend):** conectado en Supabase (host `smtp.resend.com`, user `resend`, remitente `atencionclientes@saskesitashop.com.mx`, puerto 465). **Probado:** la recuperación de contraseña se envía y llega (a spam la 1ª vez, normal; mejora con reputación/DKIM).
+- ✅ **HOTFIX crítico desplegado** (commit `7da0c07`, verificado en producción): bucle infinito `/login ↔ /panel` para **clientes autenticados** (se disparaba tras recuperar contraseña → quedaban en `/login?reset=ok` con sesión → spinner eterno "rosa"). Causa: el middleware mandaba a `/panel` a cualquier autenticado en `/login`/`/registro`, y `/panel` rebotaba a no-staff a `/login`. Arreglo: `middleware.ts` → autenticado en login/registro va a `/cuenta`; `panel/layout.tsx` → no-staff va a `/cuenta` (no a `/login`). + test de regresión en `cuenta.cliente.spec.ts`.
 
-**▶️ Siguiente paso EXACTO:** ella llega a la pantalla **"Verificar dominio"** en Zoho y me pasa el registro de verificación (TXT/CNAME) que le muestre. Entonces yo le guío el DNS en **Neubox**.
+**▶️ Siguiente paso EXACTO (2 frentes):**
+1. **Correo del dominio (RECIBIR):** esperando a **Soporte de Neubox** — la dueña les pidió (ticket/chat) configurar los **MX de Zoho**, porque el Administrador de DNS de Neubox **no deja editar/borrar MX** (error `you_cannot_edit_zone_that_is_not_your_own_zone`; los TXT sí los dejó). Cuando lo apliquen, confirmar por DNS: **reemplazar** MX apex `0 saskesitashop.com.mx` por `mx.zoho.com 10 / mx2.zoho.com 20 / mx3.zoho.com 50` + SPF `v=spf1 include:zoho.com ~all` en apex + DKIM de Zoho. **NO tocar** Resend (`send.*` MX/SPF, `resend._domainkey`) ni `_dmarc p=none`.
+2. **Cutover de envío/confirmación (Paso 4 del correo del sistema):** aplicar la migración **`0011_quitar_auto_confirmar.sql`** a la NUBE (quita el trigger que auto-confirma) + verificar "Confirm email" en Supabase + probar un registro nuevo real (que llegue el correo de confirmación). Tras tener Zoho: cambiar contacto del sitio + `EMAIL_FROM` (Vercel) a `atencionclientes@`.
 
-**DNS ya inspeccionado (NO romper):** A/www→Vercel ✅ · Resend intacto (`send.*` MX `feedback-smtp…amazonses.com`, SPF `include:amazonses.com`, DKIM `resend._domainkey`) ✅ · `_dmarc p=none` ✅ · SPF apex vacío. **Único cambio delicado pendiente:** el MX apex actual `0 saskesitashop.com.mx` (auto-apunta, inútil) se **reemplaza** por los MX de Zoho (mx.zoho.com 10 / mx2 20 / mx3 50, confirmar según data center) + TXT de verificación + SPF `v=spf1 include:zoho.com ~all` en apex + DKIM de Zoho.
+**⚠️ Cuentas de PRUEBA (no reales):** durante el diagnóstico del bug se rotaron las contraseñas de `qa.admin@saskesita.test` y `qa.cliente@saskesita.test` a valores aleatorios desconocidos. Para correr los E2E con sesión, restablecerlas desde Supabase (Authentication → Users) y/o actualizar `.env.test.local`. **No afecta** cuentas reales (la admin real es `saskesiita@gmail.com`) ni la tienda.
 
-**Tras tener el "recibir":** cambiar el contacto del sitio a `atencionclientes@` + `EMAIL_FROM` en Vercel. El **cutover de envío/confirmación** (paso 1 SMTP con remitente `atencionclientes@` + migración `0011`) sigue **pendiente/gated**. Guía completa, ordenada y al día: **`PASOS-PARA-TI.md`**.
+**ℹ️ Doc:** este handoff quedó **commiteado en local** (no pusheado, para no disparar un deploy de Vercel sin cambios de app). El **fix de código sí está en producción** (push `7da0c07`). Guía completa para la dueña: **`PASOS-PARA-TI.md`**.
 
 ---
 
