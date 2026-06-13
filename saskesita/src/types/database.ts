@@ -106,6 +106,12 @@ export interface VarianteRow {
 export interface InventarioRow {
   variante_id: string;
   stock_actual: number;
+  /**
+   * Unidades comprometidas por pedidos sin pagar (reserva temporal). El stock
+   * DISPONIBLE para vender = stock_actual - stock_reservado. El panel admin
+   * muestra `stock_actual` real; la tienda pública muestra el disponible.
+   */
+  stock_reservado: number;
   actualizado_en: string;
 }
 

@@ -44,6 +44,11 @@ export function formatearPrecio(n: number): string {
 // ---- Tipos crudos de las filas que regresa Supabase ----
 interface RowInventario {
   stock_actual: number;
+  // Unidades comprometidas por pedidos sin pagar (reserva temporal). La tienda
+  // pública NO debe poder vender lo reservado, así que el stock visible para el
+  // cliente es el DISPONIBLE = stock_actual - stock_reservado (ver
+  // `stockDeVariante`). El panel admin sigue viendo `stock_actual` real.
+  stock_reservado: number;
 }
 interface RowVariante {
   id?: string;
@@ -78,9 +83,17 @@ function uno<T>(valor: T | T[] | null | undefined): T | null {
   return valor ?? null;
 }
 
+/**
+ * Stock DISPONIBLE para la tienda pública = stock_actual - stock_reservado.
+ * Nunca devuelve negativo (la BD garantiza stock_reservado <= stock_actual en
+ * la práctica, pero acotamos por seguridad). El panel admin NO usa esta función:
+ * allá se muestra `stock_actual` real.
+ */
 function stockDeVariante(v: RowVariante): number {
   const inv = uno(v.inventario);
-  return inv?.stock_actual ?? 0;
+  if (!inv) return 0;
+  const disponible = (inv.stock_actual ?? 0) - (inv.stock_reservado ?? 0);
+  return Math.max(0, disponible);
 }
 
 function stockTotal(row: RowProducto): number {
@@ -111,7 +124,7 @@ function aTarjeta(row: RowProducto): Producto {
 }
 
 const SELECT_TARJETA =
-  "id,nombre,slug,precio_base,es_preventa,anticipo_pct,imagenes,categorias(nombre,slug),variantes(precio_override,inventario(stock_actual))";
+  "id,nombre,slug,precio_base,es_preventa,anticipo_pct,imagenes,categorias(nombre,slug),variantes(precio_override,inventario(stock_actual,stock_reservado))";
 
 export interface FiltrosCatalogo {
   categoria?: string; // slug
@@ -236,7 +249,7 @@ async function obtenerProductoPorSlugImpl(
   const { data } = await supabase
     .from("productos")
     .select(
-      "id,nombre,slug,descripcion,precio_base,es_preventa,anticipo_pct,fecha_estimada_llegada,imagenes,categorias(nombre,slug),variantes(id,talla,color,sku,precio_override,activo,inventario(stock_actual))",
+      "id,nombre,slug,descripcion,precio_base,es_preventa,anticipo_pct,fecha_estimada_llegada,imagenes,categorias(nombre,slug),variantes(id,talla,color,sku,precio_override,activo,inventario(stock_actual,stock_reservado))",
     )
     .eq("slug", slug)
     .eq("estado", "activo")
