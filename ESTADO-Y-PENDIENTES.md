@@ -1,12 +1,13 @@
 # Saskesita — Estado del proyecto y pendientes
 
-_Última actualización: 12 de junio de 2026 (It. 27 — correo del dominio CERRADO + AUDITORÍA pre-lanzamiento desplegada a prod: seguridad, robustez, a11y y visual; 156/156 E2E). Ábrelo primero._
+_Última actualización: 12 de junio de 2026 (It. 28 — FUNCIONALIDAD DE PREVENTA en prod: liquidación de saldo + comprobantes + cancelación con reposición + cron de vencimiento; 156/156 E2E + smoke del ciclo real). Ábrelo primero._
 
 ---
 
 ## 🔖 RETOMAR AQUÍ — fin del 12-jun-2026 (It. 27)
 
-**Avances de hoy (It. 27):**
+**Avances recientes (It. 27-28):**
+- ✅ **FUNCIONALIDAD DE PREVENTA en PRODUCCIÓN (It. 28, commit `f7839f4`; migración `0014` en la nube):** ciclo completo de preventa (el admin marca "lista para liquidar" → el cliente paga el saldo **subiendo comprobante** → el admin valida → se descuenta el stock → listo para enviar), **comprobantes de transferencia** (bucket privado `comprobantes` + subida del cliente + visor con URL firmada en el panel), **cancelación con reposición de stock** (movimiento inverso idempotente; se quitó el botón viejo que no reponía), y **vencimiento automático** (pg_cron diario en la nube: 7 días sin liquidar → saldo a favor). Construido por **8 agentes en 4 olas** (diseño → backend → UI cliente/admin → guía), validado por el coordinador: tsc/lint/build + **smoke SQL del ciclo real** (stock −1 al liquidar, +1 al cancelar, saldo→0) + **156/156 E2E**. NO toca `crear_pedido`/`validar_pago` (aislado). Guía nueva para la dueña: `PASOS-PARA-TI-FUNCIONALIDAD.md`.
 - ✅ **Correo del dominio CERRADO (recibir + enviar):** los **3 MX de Zoho** quedaron en el apex (`mx.zoho.com 10 / mx2 20 / mx3 30`) + SPF `v=spf1 include:zoho.com ~all`; **recepción PROBADA** (correo de prueba llegó a `atencionclientes@`). Resend (envío del sistema) intacto (`send.*`, `resend._domainkey`, `_dmarc`). **Diferido por la dueña:** el **DKIM de Zoho** (TXT `<selector>._domainkey`, se genera en mailadmin.zoho.com → el TXT lo agrega ella en Neubox; mejora la entrega SALIENTE, no afecta recibir).
 - ✅ **AUDITORÍA PRE-LANZAMIENTO desplegada a PRODUCCIÓN** (commits `65b4062` + `2da6d88` en `main`; migración **`0013_auditoria_pre_lanzamiento`** aplicada a la NUBE; páginas clave verificadas 200 en vivo). **8 agentes Opus** (4 diagnóstico + 4 implementación) sobre **31 archivos disjuntos**, validado por el coordinador: **tsc/lint/build limpios + 156/156 E2E verde + revisión visual**. Cerró:
   - 🔒 **Seguridad:** escalada de privilegios por rol (productos = solo administradora; envíos = admin/auxiliar); **contra entrega valida el CP en el servidor** (`0013`); **locks `FOR UPDATE`** anti-carrera en `canjear_puntos` y consumo de saldo a favor (`0013`); `signOut({scope:global})` tras restablecer contraseña; el callback resuelve destino por rol y fuerza `recovery → /restablecer`; **CSP Report-Only** de `script-src` sin `unsafe-inline` (ensayo, no bloquea).
