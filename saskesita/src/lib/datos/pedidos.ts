@@ -1,6 +1,10 @@
 import { unstable_cache } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { crearClientePublico } from "@/lib/supabase/publico";
+import {
+  TARIFAS_ENVIO_DEFECTO,
+  UMBRAL_ENVIO_GRATIS_DEFECTO,
+} from "@/lib/constantes";
 import type { EstadoPedido, MetodoPago, Paqueteria } from "@/types/database";
 
 /**
@@ -22,12 +26,6 @@ export interface ConfigCheckout {
   contacto: { whatsapp?: string; email?: string; ciudad?: string } | null;
 }
 
-const TARIFAS_DEFECTO: Record<Paqueteria, number> = {
-  estafeta: 250,
-  fedex: 300,
-  correos: 100,
-};
-
 /** Configuración pública del checkout (sin caché, uso interno). */
 async function obtenerConfigCheckoutImpl(): Promise<ConfigCheckout> {
   // Cliente sin cookies: lo exige `unstable_cache` (no puede leer datos de
@@ -36,8 +34,8 @@ async function obtenerConfigCheckoutImpl(): Promise<ConfigCheckout> {
   if (!supabase) {
     // Sin env (build sin secretos): valores por defecto, sin reventar el build.
     return {
-      tarifas: { ...TARIFAS_DEFECTO },
-      umbralEnvioGratis: 5000,
+      tarifas: { ...TARIFAS_ENVIO_DEFECTO },
+      umbralEnvioGratis: UMBRAL_ENVIO_GRATIS_DEFECTO,
       datosBancarios: null,
       contacto: null,
     };
@@ -45,11 +43,14 @@ async function obtenerConfigCheckoutImpl(): Promise<ConfigCheckout> {
   const { data } = await supabase.rpc("obtener_config_publica");
   const c = (data ?? {}) as Record<string, unknown>;
 
-  const tarifas = (c.tarifas_envio as Record<Paqueteria, number>) ?? TARIFAS_DEFECTO;
-  const umbral = (c.umbral_envio_gratis as { monto?: number } | undefined)?.monto ?? 5000;
+  const tarifas =
+    (c.tarifas_envio as Record<Paqueteria, number>) ?? TARIFAS_ENVIO_DEFECTO;
+  const umbral =
+    (c.umbral_envio_gratis as { monto?: number } | undefined)?.monto ??
+    UMBRAL_ENVIO_GRATIS_DEFECTO;
 
   return {
-    tarifas: { ...TARIFAS_DEFECTO, ...tarifas },
+    tarifas: { ...TARIFAS_ENVIO_DEFECTO, ...tarifas },
     umbralEnvioGratis: umbral,
     datosBancarios:
       (c.datos_bancarios as ConfigCheckout["datosBancarios"]) ?? null,

@@ -129,6 +129,14 @@ export async function registrarse(
   if (contrasena.length < 8) {
     return { error: "La contraseña debe tener al menos 8 caracteres." };
   }
+  // Consentimiento del Aviso de Privacidad (LFPDPPP, PRIV-01): obligatorio. El
+  // checkbox `required` lo exige en el cliente; lo reforzamos en el servidor por
+  // si el POST llegara directo a la Server Action saltándose el formulario.
+  if (formData.get("acepta_aviso") !== "on") {
+    return {
+      error: "Debes aceptar el Aviso de Privacidad para crear tu cuenta.",
+    };
+  }
 
   const origen = await obtenerOrigen();
   const supabase = await createClient();

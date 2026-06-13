@@ -6,6 +6,8 @@
  * checkout redirige al pago de Mercado Pago.
  */
 
+import { log } from "@/lib/log";
+
 const BASE = "https://api.mercadopago.com";
 
 /** ¿Está configurado Mercado Pago? */
@@ -58,7 +60,10 @@ export async function crearPreferencia(
     }),
   });
 
-  if (!res.ok) return { error: "No se pudo iniciar el pago con Mercado Pago." };
+  if (!res.ok) {
+    log("error", "mp.api.crearPreferencia", { status: res.status });
+    return { error: "No se pudo iniciar el pago con Mercado Pago." };
+  }
 
   const data = (await res.json()) as {
     init_point?: string;
@@ -89,7 +94,10 @@ export async function verificarPago(
   const res = await fetch(`${BASE}/v1/payments/${paymentId}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!res.ok) return null;
+  if (!res.ok) {
+    log("error", "mp.api.verificarPago", { status: res.status });
+    return null;
+  }
 
   const p = (await res.json()) as {
     status?: string;

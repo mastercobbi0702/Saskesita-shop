@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 import type {
   EstadoPedido,
   EstadoProducto,
@@ -18,7 +19,9 @@ import type {
  */
 
 // Umbral de stock que se considera "bajo" en el inventario (≤ este valor).
-export const UMBRAL_STOCK_BAJO = 3;
+// Re-exportado desde la constante compartida para que los consumidores que ya
+// lo importan desde este módulo (páginas del panel) sigan funcionando.
+export { UMBRAL_STOCK_BAJO };
 
 // Estados de pedido que cuentan como "venta" para ingresos: ya cobrados.
 // Incluye los estados operativos en tránsito (`en_preparacion`, `en_reparto`):

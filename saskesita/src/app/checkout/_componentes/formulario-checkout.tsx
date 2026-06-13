@@ -316,44 +316,35 @@ export default function FormularioCheckout({
             >
               Paquetería
             </div>
-            {/* "Radios" accesibles: contenedor radiogroup + cada opción role=radio. */}
-            <div
-              role="radiogroup"
-              aria-labelledby="etiqueta-paqueteria"
-              className="mt-2 flex flex-col gap-[10px]"
-            >
-              {PAQUETERIAS.map((p) => {
-                const activo = paqueteria === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={activo}
-                    onClick={() => setPaqueteria(p.id)}
-                    className={`flex items-center gap-[14px] rounded-[12px] border p-[14px_16px] text-left transition-colors ${
-                      activo
-                        ? "border-rosa-vivo bg-rosa-suave"
-                        : "border-linea bg-white hover:border-rosa-palo"
-                    }`}
-                  >
-                    <span
-                      className={`relative h-[18px] w-[18px] flex-shrink-0 rounded-full border ${
-                        activo
-                          ? "border-rosa-vivo after:absolute after:inset-[3px] after:rounded-full after:bg-rosa-vivo"
-                          : "border-gris"
-                      }`}
-                    />
-                    <span className="flex-1">
-                      <b className="text-[14.5px]">{p.nombre}</b>
-                      <span className="block text-[12.5px] text-gris">
-                        Entrega estimada {p.dias}
-                      </span>
+            {/* Radios accesibles (WCAG 2.2 AA · SC 2.1.1/4.1.2): <input type="radio">
+                nativo oculto (peer sr-only) dentro de un <label> estilizado. Esto
+                da navegación con flechas, roving focus y semántica de grupo gratis;
+                el estilo activo se aplica con peer-checked: y el foco con
+                peer-focus-visible:. */}
+            <div className="mt-2 flex flex-col gap-[10px]">
+              {PAQUETERIAS.map((p) => (
+                <label
+                  key={p.id}
+                  className="flex cursor-pointer items-center gap-[14px] rounded-[12px] border border-linea bg-white p-[14px_16px] text-left transition-colors hover:border-rosa-palo has-[:checked]:border-rosa-vivo has-[:checked]:bg-rosa-suave has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-rosa-vivo"
+                >
+                  <input
+                    type="radio"
+                    name="paqueteria"
+                    value={p.id}
+                    checked={paqueteria === p.id}
+                    onChange={() => setPaqueteria(p.id)}
+                    className="peer sr-only"
+                  />
+                  <span className="relative h-[18px] w-[18px] flex-shrink-0 rounded-full border border-gris peer-checked:border-rosa-vivo peer-checked:after:absolute peer-checked:after:inset-[3px] peer-checked:after:rounded-full peer-checked:after:bg-rosa-vivo" />
+                  <span className="flex-1">
+                    <b className="text-[14.5px]">{p.nombre}</b>
+                    <span className="block text-[12.5px] text-gris">
+                      Entrega estimada {p.dias}
                     </span>
-                    <span className="font-serif text-[15px]">{tarifaTexto(p.id)}</span>
-                  </button>
-                );
-              })}
+                  </span>
+                  <span className="font-serif text-[15px]">{tarifaTexto(p.id)}</span>
+                </label>
+              ))}
             </div>
             {envioGratis && (
               <p className="mt-2 text-[12px] text-verde">
@@ -370,35 +361,30 @@ export default function FormularioCheckout({
               </span>
               Método de pago
             </h2>
-            <div
-              role="radiogroup"
-              aria-label="Método de pago"
-              className="flex flex-col gap-[10px]"
-            >
+            {/* Radios accesibles (WCAG 2.2 AA · SC 2.1.1/4.1.2): fieldset agrupa los
+                <input type="radio"> nativos (navegación con flechas y roving focus).
+                La leyenda sr-only da el nombre del grupo a los lectores de pantalla. */}
+            <fieldset className="flex flex-col gap-[10px] border-0 p-0">
+              <legend className="sr-only">Método de pago</legend>
               {METODOS.map((m) => {
                 const deshabilitado = m.soloAcapulco && !acapulco;
-                const activo = metodoPago === m.id;
                 return (
-                  <button
+                  <label
                     key={m.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={activo}
-                    disabled={deshabilitado}
-                    onClick={() => setMetodoPago(m.id)}
-                    className={`flex items-start gap-[14px] rounded-[12px] border p-[14px_16px] text-left transition-colors ${
-                      activo
-                        ? "border-rosa-vivo bg-rosa-suave"
-                        : "border-linea bg-white hover:border-rosa-palo"
-                    } ${deshabilitado ? "cursor-not-allowed opacity-50" : ""}`}
+                    className={`flex items-start gap-[14px] rounded-[12px] border border-linea bg-white p-[14px_16px] text-left transition-colors hover:border-rosa-palo has-[:checked]:border-rosa-vivo has-[:checked]:bg-rosa-suave has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-rosa-vivo ${
+                      deshabilitado ? "cursor-not-allowed opacity-50" : "cursor-pointer"
+                    }`}
                   >
-                    <span
-                      className={`relative mt-[2px] h-[18px] w-[18px] flex-shrink-0 rounded-full border ${
-                        activo
-                          ? "border-rosa-vivo after:absolute after:inset-[3px] after:rounded-full after:bg-rosa-vivo"
-                          : "border-gris"
-                      }`}
+                    <input
+                      type="radio"
+                      name="metodoPago"
+                      value={m.id}
+                      checked={metodoPago === m.id}
+                      disabled={deshabilitado}
+                      onChange={() => setMetodoPago(m.id)}
+                      className="peer sr-only"
                     />
+                    <span className="relative mt-[2px] h-[18px] w-[18px] flex-shrink-0 rounded-full border border-gris peer-checked:border-rosa-vivo peer-checked:after:absolute peer-checked:after:inset-[3px] peer-checked:after:rounded-full peer-checked:after:bg-rosa-vivo" />
                     <span className="flex-1">
                       <span className="text-[14.5px] font-semibold">
                         {m.titulo}
@@ -414,10 +400,10 @@ export default function FormularioCheckout({
                           : m.desc}
                       </span>
                     </span>
-                  </button>
+                  </label>
                 );
               })}
-            </div>
+            </fieldset>
           </section>
         </div>
 

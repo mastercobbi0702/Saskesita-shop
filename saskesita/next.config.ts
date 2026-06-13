@@ -104,6 +104,10 @@ const cabecerasSeguridad = [
 
 const nextConfig: NextConfig = {
   images: {
+    // Sirve AVIF (mejor compresión) con WebP como respaldo; el navegador elige
+    // según su cabecera Accept y, si no soporta ninguno, cae al formato original
+    // (PERF-04). El orden importa: AVIF se prefiere sobre WebP.
+    formats: ["image/avif", "image/webp"],
     // Permite servir las imágenes de producto guardadas en Supabase Storage.
     remotePatterns: [
       {

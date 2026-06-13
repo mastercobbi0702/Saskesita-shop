@@ -1,5 +1,8 @@
+import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+
+import { env } from "@/lib/env";
 
 /**
  * Cliente de Supabase para Server Components, Server Actions y Route Handlers.
@@ -8,25 +11,30 @@ import { cookies } from "next/headers";
 export async function createClient() {
   const cookieStore = await cookies();
 
-  return createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return cookieStore.getAll();
-        },
-        setAll(cookiesToSet) {
-          try {
-            cookiesToSet.forEach(({ name, value, options }) =>
-              cookieStore.set(name, value, options),
-            );
-          } catch {
-            // Llamado desde un Server Component: se puede ignorar si hay middleware
-            // que refresca la sesión.
-          }
-        },
+  // Vars desde el entorno validado (con fallback a `process.env` si la
+  // validación falló en build de CI). El `!` conserva el guard de tipos: si
+  // faltan, `createServerClient` falla en runtime igual que antes.
+  const url =
+    env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL!;
+  const anonKey =
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+
+  return createServerClient(url, anonKey, {
+    cookies: {
+      getAll() {
+        return cookieStore.getAll();
+      },
+      setAll(cookiesToSet) {
+        try {
+          cookiesToSet.forEach(({ name, value, options }) =>
+            cookieStore.set(name, value, options),
+          );
+        } catch {
+          // Llamado desde un Server Component: se puede ignorar si hay middleware
+          // que refresca la sesión.
+        }
       },
     },
-  );
+  });
 }

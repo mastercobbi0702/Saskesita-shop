@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 import type {
   EstadoPedido,
   EstadoProducto,
@@ -18,7 +19,9 @@ import type {
  */
 
 // Umbral de stock que se considera "bajo" en el inventario.
-export const UMBRAL_STOCK_BAJO = 3;
+// Re-exportado desde la constante compartida para que los consumidores que ya
+// lo importan desde este módulo (páginas del panel) sigan funcionando.
+export { UMBRAL_STOCK_BAJO };
 
 // ---------------------------------------------------------------------------
 // Tipos de los embeds que devuelve Supabase (relaciones anidadas).
@@ -110,7 +113,7 @@ export async function metricasDashboard(): Promise<MetricasDashboard> {
     supabase.from("inventario").select("stock_actual"),
   ]);
 
-  const pedidosPorEstado = ESTADOS_PEDID0_VACIO();
+  const pedidosPorEstado = estadosPedidoVacio();
 
   for (const fila of (pedidosRes.data ?? []) as { estado: EstadoPedido }[]) {
     pedidosPorEstado[fila.estado] = (pedidosPorEstado[fila.estado] ?? 0) + 1;
@@ -138,7 +141,7 @@ export async function metricasDashboard(): Promise<MetricasDashboard> {
 }
 
 /** Inicializa el mapa de conteo por estado con todos los estados en 0. */
-function ESTADOS_PEDID0_VACIO(): Record<EstadoPedido, number> {
+function estadosPedidoVacio(): Record<EstadoPedido, number> {
   return ESTADOS_PEDIDO.reduce(
     (acc, e) => {
       acc[e] = 0;

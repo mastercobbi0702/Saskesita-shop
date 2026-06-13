@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { Quicksand, Nunito } from "next/font/google";
-import { Analytics } from "@vercel/analytics/next";
 import { CarritoProvider } from "@/lib/carrito/contexto";
 import { FavoritosProvider } from "@/lib/favoritos/contexto";
 import BannerCookies from "@/components/BannerCookies";
+import AnalyticsConsentido from "@/components/AnalyticsConsentido";
 import "./globals.css";
 
 const SITIO = process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
@@ -70,7 +70,7 @@ export default function RootLayout({
           </FavoritosProvider>
         </CarritoProvider>
         <BannerCookies />
-        <Analytics />
+        <AnalyticsConsentido />
       </body>
     </html>
   );

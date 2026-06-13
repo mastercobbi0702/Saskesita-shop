@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { NextRequest } from "next/server";
+import { log } from "@/lib/log";
 import { verificarPago } from "@/lib/pagos/mercadopago";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 
@@ -10,9 +11,13 @@ import { crearClienteAdmin } from "@/lib/supabase/admin";
  * contra la API de MP; si está aprobado marcamos el pedido como pagado mediante
  * `confirmar_pago_externo` (requiere service_role).
  *
- * Siempre respondemos 200 para que MP no reintente en bucle. En local (sin URL
- * pública) MP no puede alcanzar esta ruta; en ese caso el pago se valida desde
- * el panel. Requiere `MERCADOPAGO_ACCESS_TOKEN` y `SUPABASE_SERVICE_ROLE_KEY`.
+ * Respondemos 200 en los caminos de DESCARTE intencional (no es un pago, firma
+ * inválida, moneda/monto anómalos): son notificaciones que no debemos procesar
+ * y no queremos que MP reintente. En cambio, ante un fallo TRANSITORIO (no se
+ * pudo confirmar el pago o excepción inesperada) respondemos 500 para que MP
+ * reintente la notificación y el cobro no se pierda. En local (sin URL pública)
+ * MP no puede alcanzar esta ruta; en ese caso el pago se valida desde el panel.
+ * Requiere `MERCADOPAGO_ACCESS_TOKEN` y `SUPABASE_SERVICE_ROLE_KEY`.
  */
 
 /**
@@ -84,6 +89,8 @@ export async function POST(req: NextRequest) {
       params.get("data.id") ??
       params.get("id");
 
+    log("info", "mp.webhook.recibido", { paymentId, tipo });
+
     if (tipo !== "payment" || !paymentId) {
       return new Response("ignored", { status: 200 });
     }
@@ -105,9 +112,10 @@ export async function POST(req: NextRequest) {
         //     RELEE del servidor (no se confía en el dato que viaja en el
         //     webhook). Releemos el pago pendiente del pedido por su número.
         if (info.moneda !== "MXN") {
-          console.error(
-            `[mercadopago/webhook] Moneda inesperada (${info.moneda ?? "?"}) para el pedido ${info.referencia}; no se confirma.`,
-          );
+          log("warn", "mp.webhook.moneda_invalida", {
+            referencia: info.referencia,
+            moneda: info.moneda ?? null,
+          });
           return new Response("moneda invalida", { status: 200 });
         }
 
@@ -125,29 +133,48 @@ export async function POST(req: NextRequest) {
         const pagoMp = (pedido?.pagos ?? []).find((p) => p.tipo === "mercadopago");
         const montoEsperado = pagoMp?.monto ?? null;
         if (montoEsperado == null) {
-          console.error(
-            `[mercadopago/webhook] No se encontró el monto a pagar del pedido ${info.referencia}; no se confirma.`,
-          );
+          log("warn", "mp.webhook.pedido_sin_monto", {
+            referencia: info.referencia,
+          });
           return new Response("pedido sin monto", { status: 200 });
         }
 
         // Tolerancia de 1 centavo por redondeos de MP al cobrar.
         if (info.monto == null || info.monto + 0.01 < montoEsperado) {
-          console.error(
-            `[mercadopago/webhook] Importe insuficiente para el pedido ${info.referencia}: MP cobró ${info.monto ?? "?"} y se esperaban ${montoEsperado}; no se confirma.`,
-          );
+          log("warn", "mp.webhook.monto_insuficiente", {
+            referencia: info.referencia,
+            montoCobrado: info.monto ?? null,
+            montoEsperado,
+          });
           return new Response("monto insuficiente", { status: 200 });
         }
 
-        await admin.rpc("confirmar_pago_externo", {
-          p_numero: info.referencia,
-          p_referencia: String(paymentId),
-        });
+        // Confirmamos el pago vía RPC. Si la RPC falla (error de transporte) o
+        // devuelve `{ ok: false }` (regla de negocio rechazada), respondemos 500
+        // para que Mercado Pago reintente la notificación: nunca damos por bueno
+        // un pago que el servidor no pudo confirmar.
+        const { data: r, error: rpcError } = await admin.rpc(
+          "confirmar_pago_externo",
+          {
+            p_numero: info.referencia,
+            p_referencia: String(paymentId),
+          },
+        );
+        if (rpcError || (r as { ok?: boolean })?.ok === false) {
+          log("error", "mp.webhook.confirmacion_fallida", {
+            referencia: info.referencia,
+            error: rpcError ?? r,
+          });
+          return new Response("error", { status: 500 });
+        }
       }
     }
 
     return new Response("ok", { status: 200 });
-  } catch {
-    return new Response("error", { status: 200 });
+  } catch (e) {
+    log("error", "mp.webhook.excepcion", {
+      error: e instanceof Error ? e.message : String(e),
+    });
+    return new Response("error", { status: 500 });
   }
 }

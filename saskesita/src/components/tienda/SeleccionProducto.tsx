@@ -91,12 +91,11 @@ export default function SeleccionProducto({
     window.setTimeout(() => setAgregado(false), 3000);
   }
 
-  const chip = (activo: boolean) =>
-    `min-w-[46px] rounded-full border px-4 py-[9px] text-center text-sm capitalize transition-colors ${
-      activo
-        ? "border-rosa-vivo bg-rosa-suave text-tinta"
-        : "border-linea bg-white text-tinta hover:border-rosa-palo"
-    }`;
+  // Estilo del "chip" de talla/color. El estado activo y el foco se derivan del
+  // <input type="radio"> nativo (peer) hermano, no de un booleano de JS:
+  // peer-checked: para el seleccionado y peer-focus-visible: para el foco de teclado.
+  const chip =
+    "min-w-[46px] cursor-pointer rounded-full border border-linea bg-white px-4 py-[9px] text-center text-sm capitalize text-tinta transition-colors hover:border-rosa-palo peer-checked:border-rosa-vivo peer-checked:bg-rosa-suave peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-rosa-vivo";
 
   return (
     <div>
@@ -112,50 +111,54 @@ export default function SeleccionProducto({
 
       <div className="my-[22px] h-px bg-linea" />
 
-      {/* Talla */}
+      {/* Talla · radios accesibles (WCAG 2.2 AA · SC 2.1.1/4.1.2): <input type="radio">
+          nativo oculto (peer sr-only) dentro de un <label>. Da navegación con
+          flechas, roving focus y semántica de grupo (fieldset/legend). */}
       {tallas.length > 0 && (
-        <div className="mb-[22px]">
-          <div className="mb-[10px] text-[12.5px] uppercase tracking-[0.14em] text-gris">
+        <fieldset className="mb-[22px] border-0 p-0">
+          <legend className="mb-[10px] text-[12.5px] uppercase tracking-[0.14em] text-gris">
             Talla
-          </div>
-          <div role="radiogroup" aria-label="Talla" className="flex flex-wrap gap-[10px]">
+          </legend>
+          <div className="flex flex-wrap gap-[10px]">
             {tallas.map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="radio"
-                aria-checked={talla === t}
-                onClick={() => setTalla(t)}
-                className={chip(talla === t)}
-              >
-                {t}
-              </button>
+              <label key={t}>
+                <input
+                  type="radio"
+                  name="talla"
+                  value={t}
+                  checked={talla === t}
+                  onChange={() => setTalla(t)}
+                  className="peer sr-only"
+                />
+                <span className={chip}>{t}</span>
+              </label>
             ))}
           </div>
-        </div>
+        </fieldset>
       )}
 
-      {/* Color */}
+      {/* Color · radios accesibles, mismo patrón que Talla. */}
       {colores.length > 0 && (
-        <div className="mb-[22px]">
-          <div className="mb-[10px] text-[12.5px] uppercase tracking-[0.14em] text-gris">
+        <fieldset className="mb-[22px] border-0 p-0">
+          <legend className="mb-[10px] text-[12.5px] uppercase tracking-[0.14em] text-gris">
             Color
-          </div>
-          <div role="radiogroup" aria-label="Color" className="flex flex-wrap gap-[10px]">
+          </legend>
+          <div className="flex flex-wrap gap-[10px]">
             {colores.map((c) => (
-              <button
-                key={c}
-                type="button"
-                role="radio"
-                aria-checked={color === c}
-                onClick={() => setColor(c)}
-                className={chip(color === c)}
-              >
-                {c}
-              </button>
+              <label key={c}>
+                <input
+                  type="radio"
+                  name="color"
+                  value={c}
+                  checked={color === c}
+                  onChange={() => setColor(c)}
+                  className="peer sr-only"
+                />
+                <span className={chip}>{c}</span>
+              </label>
             ))}
           </div>
-        </div>
+        </fieldset>
       )}
 
       {/* Disponibilidad */}
