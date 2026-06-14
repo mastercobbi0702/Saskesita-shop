@@ -160,25 +160,38 @@ const SELECT_PEDIDO =
   "pedido_items(id, producto_nombre, variante_desc, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto), " +
   "pagos(id, tipo, monto, estado, concepto, referencia_externa, mp_payment_id, creado_en)";
 
-/** Lista de pedidos (más recientes primero), opcionalmente filtrada por estado. */
+/**
+ * Lista de pedidos (más recientes primero), opcionalmente filtrada por estado.
+ * Paginada vía `pagina` (0-indexada) y `porPagina`. Devuelve las filas de la
+ * página y el total de coincidencias (count exact) para la paginación.
+ */
 export async function listarPedidos(
   filtroEstado?: EstadoPedido,
-): Promise<PedidoConRelaciones[]> {
+  pagina = 0,
+  porPagina = 25,
+): Promise<{ filas: PedidoConRelaciones[]; total: number }> {
   const supabase = await createClient();
+
+  const desde = pagina * porPagina;
+  const hasta = desde + porPagina - 1;
 
   let consulta = supabase
     .from("pedidos")
-    .select(SELECT_PEDIDO)
-    .order("creado_en", { ascending: false });
+    .select(SELECT_PEDIDO, { count: "exact" })
+    .order("creado_en", { ascending: false })
+    .range(desde, hasta);
 
   if (filtroEstado) {
     consulta = consulta.eq("estado", filtroEstado);
   }
 
-  const { data, error } = await consulta;
-  if (error || !data) return [];
+  const { data, error, count } = await consulta;
+  if (error || !data) return { filas: [], total: 0 };
 
-  return data as unknown as PedidoConRelaciones[];
+  return {
+    filas: data as unknown as PedidoConRelaciones[],
+    total: count ?? 0,
+  };
 }
 
 /** Detalle de un pedido por id, con renglones y pagos. `null` si no existe. */
@@ -314,20 +327,32 @@ interface VarianteInventarioRow {
   inventario: { stock_actual: number } | null;
 }
 
-/** Lista de variantes con su stock para el ajuste rápido del inventario. */
-export async function listarInventario(): Promise<FilaInventario[]> {
+/**
+ * Lista de variantes con su stock para el ajuste rápido del inventario.
+ * Paginada vía `pagina` (0-indexada) y `porPagina`. Devuelve las filas de la
+ * página y el total de variantes (count exact) para la paginación.
+ */
+export async function listarInventario(
+  pagina = 0,
+  porPagina = 25,
+): Promise<{ filas: FilaInventario[]; total: number; bajosTotal: number }> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
+  const desde = pagina * porPagina;
+  const hasta = desde + porPagina - 1;
+
+  const { data, error, count } = await supabase
     .from("variantes")
     .select(
       "id, talla, color, sku, precio_override, activo, productos(nombre, precio_base, estado, es_preventa), inventario(stock_actual)",
+      { count: "exact" },
     )
-    .order("creado_en", { ascending: true });
+    .order("creado_en", { ascending: true })
+    .range(desde, hasta);
 
-  if (error || !data) return [];
+  if (error || !data) return { filas: [], total: 0, bajosTotal: 0 };
 
-  return (data as unknown as VarianteInventarioRow[]).map((v) => ({
+  const filas = (data as unknown as VarianteInventarioRow[]).map((v) => ({
     varianteId: v.id,
     talla: v.talla,
     color: v.color,
@@ -338,6 +363,15 @@ export async function listarInventario(): Promise<FilaInventario[]> {
     esPreventa: v.productos?.es_preventa ?? false,
     stockActual: v.inventario?.stock_actual ?? 0,
   }));
+
+  // Conteo GLOBAL de variantes con stock bajo (no solo las de esta página), para
+  // que el aviso del panel refleje el estado real de TODO el inventario.
+  const { count: bajosTotal } = await supabase
+    .from("inventario")
+    .select("variante_id", { count: "exact", head: true })
+    .lte("stock_actual", UMBRAL_STOCK_BAJO);
+
+  return { filas, total: count ?? 0, bajosTotal: bajosTotal ?? 0 };
 }
 
 // ---------------------------------------------------------------------------
@@ -365,18 +399,29 @@ interface ProductoAdminRow {
   variantes: { id: string }[] | null;
 }
 
-/** Lista del catálogo (más recientes primero) con categoría y nº de variantes. */
-export async function listarProductosAdmin(): Promise<FilaProducto[]> {
+/**
+ * Lista del catálogo (más recientes primero) con categoría y nº de variantes.
+ * Paginada vía `pagina` (0-indexada) y `porPagina`. Devuelve las filas de la
+ * página y el total de productos (count exact) para la paginación.
+ */
+export async function listarProductosAdmin(
+  pagina = 0,
+  porPagina = 25,
+): Promise<{ filas: FilaProducto[]; total: number }> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
+  const desde = pagina * porPagina;
+  const hasta = desde + porPagina - 1;
+
+  const { data, error, count } = await supabase
     .from("productos")
-    .select("*, categorias(nombre), variantes(id)")
-    .order("creado_en", { ascending: false });
+    .select("*, categorias(nombre), variantes(id)", { count: "exact" })
+    .order("creado_en", { ascending: false })
+    .range(desde, hasta);
 
-  if (error || !data) return [];
+  if (error || !data) return { filas: [], total: 0 };
 
-  return (data as unknown as ProductoAdminRow[]).map((p) => ({
+  const filas = (data as unknown as ProductoAdminRow[]).map((p) => ({
     id: p.id,
     nombre: p.nombre,
     categoria: p.categorias?.nombre ?? null,
@@ -385,4 +430,6 @@ export async function listarProductosAdmin(): Promise<FilaProducto[]> {
     esPreventa: p.es_preventa,
     numVariantes: p.variantes?.length ?? 0,
   }));
+
+  return { filas, total: count ?? 0 };
 }

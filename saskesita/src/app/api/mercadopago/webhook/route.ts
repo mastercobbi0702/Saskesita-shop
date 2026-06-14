@@ -4,6 +4,49 @@ import { log } from "@/lib/log";
 import { verificarPago } from "@/lib/pagos/mercadopago";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 
+/** Cliente admin de Supabase (service_role). Lo que devuelve `crearClienteAdmin`. */
+type ClienteAdmin = NonNullable<ReturnType<typeof crearClienteAdmin>>;
+
+/**
+ * Registra en la bitácora `mp_eventos_webhook` (PAY-02) el desenlace de una
+ * notificación. Se escribe con service_role (omite RLS). NUNCA lanza: un fallo
+ * de logging no debe romper la respuesta del webhook ni cambiar su código. Por
+ * eso envolvemos el insert y solo lo dejamos asentado en el log de la app.
+ */
+async function registrarEvento(
+  admin: ClienteAdmin,
+  evento: {
+    paymentId: string | null;
+    tipo: string | null;
+    referencia: string | null;
+    resultado:
+      | "confirmado"
+      | "ignorado"
+      | "firma_invalida"
+      | "moneda_invalida"
+      | "monto_insuficiente"
+      | "error";
+    procesadoOk: boolean;
+    detalle?: Record<string, unknown> | null;
+  },
+): Promise<void> {
+  try {
+    await admin.from("mp_eventos_webhook").insert({
+      payment_id: evento.paymentId,
+      tipo: evento.tipo,
+      referencia: evento.referencia,
+      resultado: evento.resultado,
+      procesado_ok: evento.procesadoOk,
+      detalle: evento.detalle ?? null,
+    });
+  } catch (e) {
+    log("warn", "mp.webhook.registro_evento_fallido", {
+      error: e instanceof Error ? e.message : String(e),
+      resultado: evento.resultado,
+    });
+  }
+}
+
 /**
  * Webhook de Mercado Pago. MP lo llama (server-to-server) cuando cambia un pago.
  * Antes de procesar verificamos la FIRMA de la notificación (HMAC-SHA256 sobre
@@ -116,6 +159,14 @@ export async function POST(req: NextRequest) {
             referencia: info.referencia,
             moneda: info.moneda ?? null,
           });
+          await registrarEvento(admin, {
+            paymentId: String(paymentId),
+            tipo,
+            referencia: info.referencia,
+            resultado: "moneda_invalida",
+            procesadoOk: false,
+            detalle: { moneda: info.moneda ?? null },
+          });
           return new Response("moneda invalida", { status: 200 });
         }
 
@@ -146,6 +197,14 @@ export async function POST(req: NextRequest) {
             montoCobrado: info.monto ?? null,
             montoEsperado,
           });
+          await registrarEvento(admin, {
+            paymentId: String(paymentId),
+            tipo,
+            referencia: info.referencia,
+            resultado: "monto_insuficiente",
+            procesadoOk: false,
+            detalle: { montoCobrado: info.monto ?? null, montoEsperado },
+          });
           return new Response("monto insuficiente", { status: 200 });
         }
 
@@ -165,8 +224,26 @@ export async function POST(req: NextRequest) {
             referencia: info.referencia,
             error: rpcError ?? r,
           });
+          await registrarEvento(admin, {
+            paymentId: String(paymentId),
+            tipo,
+            referencia: info.referencia,
+            resultado: "error",
+            procesadoOk: false,
+            detalle: { error: rpcError ?? r },
+          });
           return new Response("error", { status: 500 });
         }
+
+        // Pago confirmado correctamente.
+        await registrarEvento(admin, {
+          paymentId: String(paymentId),
+          tipo,
+          referencia: info.referencia,
+          resultado: "confirmado",
+          procesadoOk: true,
+          detalle: { monto: info.monto ?? null, montoEsperado },
+        });
       }
     }
 

@@ -72,6 +72,9 @@ function fakeAdmin(opts: {
           }),
         }),
       }),
+      // PAY-02: el webhook registra cada notificación en `mp_eventos_webhook`.
+      // El insert devuelve una promesa resuelta sin error para no romper el flujo.
+      insert: async () => ({ data: null, error: null }),
     }),
     rpc,
   };

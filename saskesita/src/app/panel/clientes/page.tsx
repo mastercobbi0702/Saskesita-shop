@@ -1,6 +1,10 @@
 import { requiereRol } from "@/lib/auth/roles";
 import { listarClientes } from "@/lib/datos/reportes-admin";
+import Paginacion from "@/components/ui/Paginacion";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
+
+// Filas por página en el listado de clientes.
+const POR_PAGINA = 25;
 
 /**
  * Clientes: lista de la base de clientes con su contacto, fecha de alta y nº
@@ -21,17 +25,24 @@ function inicial(nombre: string | null, email: string | null): string {
   return base.charAt(0).toUpperCase();
 }
 
-export default async function PaginaClientes() {
+export default async function PaginaClientes({
+  searchParams,
+}: {
+  searchParams: Promise<{ pagina?: string }>;
+}) {
   await requiereRol(["administradora"]);
 
-  const clientes = await listarClientes();
+  const sp = await searchParams;
+  const pagina = Math.max(0, Number(sp.pagina ?? 0));
+
+  const { filas: clientes, total } = await listarClientes(pagina, POR_PAGINA);
   const conPedidos = clientes.filter((c) => c.numPedidos > 0).length;
 
   return (
     <div>
       <EncabezadoPanel
         titulo="Clientes"
-        subtitulo={`${clientes.length} cliente(s) registrado(s) · ${conPedidos} con al menos un pedido`}
+        subtitulo={`${total} cliente(s) registrado(s) · ${conPedidos} en esta página con al menos un pedido`}
       />
 
       <div className="overflow-hidden rounded-md border border-linea bg-white">
@@ -87,6 +98,13 @@ export default async function PaginaClientes() {
           </div>
         )}
       </div>
+
+      <Paginacion
+        pagina={pagina}
+        total={total}
+        porPagina={POR_PAGINA}
+        basePath="/panel/clientes"
+      />
     </div>
   );
 }

@@ -2,12 +2,16 @@ import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarPedidosEnvio, ESTADOS_ENVIO } from "@/lib/datos/envios-admin";
 import { pesos } from "@/lib/formato";
+import Paginacion from "@/components/ui/Paginacion";
 import {
   BadgeEstado,
   EncabezadoPanel,
 } from "../_componentes/etiquetas";
 import { PanelAccionesPedido } from "../pedidos/[id]/_componentes/panel-acciones-pedido";
 import type { EstadoPedido } from "@/types/database";
+
+// Filas por página en la bandeja de envíos.
+const POR_PAGINA = 25;
 
 /**
  * Bandeja de envíos: pedidos en estados `pagado` / `en_preparacion` /
@@ -36,23 +40,29 @@ const PAQUETERIA_TEXTO: Record<string, string> = {
 export default async function PaginaEnvios({
   searchParams,
 }: {
-  searchParams: Promise<{ estado?: string }>;
+  searchParams: Promise<{ estado?: string; pagina?: string }>;
 }) {
   await requiereRol(["administradora", "auxiliar"]);
 
-  const { estado } = await searchParams;
+  const sp = await searchParams;
+  const estado = sp.estado;
   const filtro =
     estado && ESTADOS_VALIDOS.has(estado as EstadoPedido)
       ? (estado as EstadoPedido)
       : undefined;
+  const pagina = Math.max(0, Number(sp.pagina ?? 0));
 
-  const pedidos = await listarPedidosEnvio(filtro);
+  const { filas: pedidos, total } = await listarPedidosEnvio(
+    filtro,
+    pagina,
+    POR_PAGINA,
+  );
 
   return (
     <div>
       <EncabezadoPanel
         titulo="Envíos"
-        subtitulo={`${pedidos.length} ${
+        subtitulo={`${total} ${
           filtro ? "pedido(s) con este estado" : "pedido(s) en la bandeja"
         }`}
       />
@@ -151,6 +161,14 @@ export default async function PaginaEnvios({
           ))}
         </div>
       )}
+
+      <Paginacion
+        pagina={pagina}
+        total={total}
+        porPagina={POR_PAGINA}
+        basePath="/panel/envios"
+        parametros={filtro ? { estado: filtro } : {}}
+      />
     </div>
   );
 }

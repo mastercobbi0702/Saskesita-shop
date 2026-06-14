@@ -47,6 +47,10 @@ export async function limpiarPorMarca(): Promise<void> {
     `delete from public.direcciones where cliente_id in ${cl}`,
     `delete from public.usuarios_admin where email like $1`,
     `delete from public.clientes where email like $1`,
+    // auth.identities ANTES de auth.users: en modo `replica` las FK no cascadean,
+    // así que borramos a mano para no dejar identidades huérfanas (que rompen el
+    // alta posterior de un usuario con el mismo correo).
+    `delete from auth.identities where user_id in (select id from auth.users where email like $1)`,
     `delete from auth.users where email like $1`,
   ];
 

@@ -7,7 +7,13 @@ import { actualizarSesion } from "@/lib/auth/middleware";
  * (`/panel*`). La lógica vive en `src/lib/auth/middleware.ts`.
  */
 export async function proxy(request: NextRequest) {
-  return await actualizarSesion(request);
+  const respuesta = await actualizarSesion(request);
+  // Id de correlación por request: reutiliza el entrante o genera uno nuevo
+  // para poder correlacionar logs cliente↔servidor (SRE-03).
+  const id =
+    request.headers.get("x-request-id") ?? globalThis.crypto.randomUUID();
+  respuesta.headers.set("x-request-id", id);
+  return respuesta;
 }
 
 export const config = {

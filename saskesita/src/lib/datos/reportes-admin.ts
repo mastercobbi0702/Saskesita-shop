@@ -297,19 +297,30 @@ interface ClienteListaRow {
  * Lista de clientes (más recientes primero) con el nº de pedidos de cada uno.
  * El conteo se hace cruzando con `pedidos.cliente_id` en una segunda consulta
  * (PostgREST no devuelve agregaciones de relaciones de forma sencilla).
+ *
+ * Paginada vía `pagina` (0-indexada) y `porPagina`: solo se trae la página de
+ * clientes (con count exact), mientras que la consulta de pedidos sigue siendo
+ * completa para poder contar los pedidos de cada cliente de la página.
  */
-export async function listarClientes(): Promise<FilaCliente[]> {
+export async function listarClientes(
+  pagina = 0,
+  porPagina = 25,
+): Promise<{ filas: FilaCliente[]; total: number }> {
   const supabase = await createClient();
+
+  const desde = pagina * porPagina;
+  const hasta = desde + porPagina - 1;
 
   const [clientesRes, pedidosRes] = await Promise.all([
     supabase
       .from("clientes")
-      .select("id, nombre, email, telefono, creado_en")
-      .order("creado_en", { ascending: false }),
+      .select("id, nombre, email, telefono, creado_en", { count: "exact" })
+      .order("creado_en", { ascending: false })
+      .range(desde, hasta),
     supabase.from("pedidos").select("cliente_id"),
   ]);
 
-  if (clientesRes.error || !clientesRes.data) return [];
+  if (clientesRes.error || !clientesRes.data) return { filas: [], total: 0 };
 
   const pedidos = (pedidosRes.data ?? []) as { cliente_id: string | null }[];
   const pedidosPorCliente = new Map<string, number>();
@@ -321,7 +332,7 @@ export async function listarClientes(): Promise<FilaCliente[]> {
     );
   }
 
-  return (clientesRes.data as ClienteListaRow[]).map((c) => ({
+  const filas = (clientesRes.data as ClienteListaRow[]).map((c) => ({
     id: c.id,
     nombre: c.nombre,
     email: c.email,
@@ -329,6 +340,8 @@ export async function listarClientes(): Promise<FilaCliente[]> {
     creadoEn: c.creado_en,
     numPedidos: pedidosPorCliente.get(c.id) ?? 0,
   }));
+
+  return { filas, total: clientesRes.count ?? 0 };
 }
 
 // ---------------------------------------------------------------------------

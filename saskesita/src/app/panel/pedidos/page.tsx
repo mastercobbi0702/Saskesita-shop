@@ -2,12 +2,16 @@ import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarPedidos } from "@/lib/datos/admin";
 import { pesos } from "@/lib/formato";
+import Paginacion from "@/components/ui/Paginacion";
 import {
   BadgeEstado,
   EncabezadoPanel,
   etiquetaMetodo,
 } from "../_componentes/etiquetas";
 import type { EstadoPedido } from "@/types/database";
+
+// Filas por página en el listado de pedidos.
+const POR_PAGINA = 25;
 
 /**
  * Listado de pedidos del panel, con filtro por estado vía `searchParams`.
@@ -41,23 +45,29 @@ function formatearFecha(iso: string): string {
 export default async function PaginaPedidos({
   searchParams,
 }: {
-  searchParams: Promise<{ estado?: string }>;
+  searchParams: Promise<{ estado?: string; pagina?: string }>;
 }) {
   await requiereRol(["administradora", "auxiliar"]);
 
-  const { estado } = await searchParams;
+  const sp = await searchParams;
+  const estado = sp.estado;
   const filtro =
     estado && ESTADOS_VALIDOS.has(estado as EstadoPedido)
       ? (estado as EstadoPedido)
       : undefined;
+  const pagina = Math.max(0, Number(sp.pagina ?? 0));
 
-  const pedidos = await listarPedidos(filtro);
+  const { filas: pedidos, total } = await listarPedidos(
+    filtro,
+    pagina,
+    POR_PAGINA,
+  );
 
   return (
     <div>
       <EncabezadoPanel
         titulo="Pedidos"
-        subtitulo={`${pedidos.length} ${
+        subtitulo={`${total} ${
           filtro ? "pedido(s) con este estado" : "pedidos en total"
         }`}
       />
@@ -144,6 +154,14 @@ export default async function PaginaPedidos({
           </table>
         )}
       </div>
+
+      <Paginacion
+        pagina={pagina}
+        total={total}
+        porPagina={POR_PAGINA}
+        basePath="/panel/pedidos"
+        parametros={filtro ? { estado: filtro } : {}}
+      />
     </div>
   );
 }

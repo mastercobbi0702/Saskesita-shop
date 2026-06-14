@@ -63,16 +63,25 @@ const SELECT_ENVIO =
  * Lista los pedidos en estados de envío (`pagado`/`en_preparacion`/`enviado`/
  * `en_reparto`), más recientes primero. Si se pasa `filtro` (un estado válido
  * de envío) se acota a ese estado; en caso contrario devuelve todos.
+ *
+ * Paginada vía `pagina` (0-indexada) y `porPagina`. Devuelve las filas de la
+ * página y el total de coincidencias (count exact) para la paginación.
  */
 export async function listarPedidosEnvio(
   filtro?: EstadoPedido,
-): Promise<FilaEnvio[]> {
+  pagina = 0,
+  porPagina = 25,
+): Promise<{ filas: FilaEnvio[]; total: number }> {
   const supabase = await createClient();
+
+  const desde = pagina * porPagina;
+  const hasta = desde + porPagina - 1;
 
   let consulta = supabase
     .from("pedidos")
-    .select(SELECT_ENVIO)
-    .order("creado_en", { ascending: false });
+    .select(SELECT_ENVIO, { count: "exact" })
+    .order("creado_en", { ascending: false })
+    .range(desde, hasta);
 
   // El filtro solo aplica si es uno de los estados de envío; de lo contrario,
   // se traen todos los estados de la bandeja con `in`.
@@ -82,10 +91,10 @@ export async function listarPedidosEnvio(
     consulta = consulta.in("estado", ESTADOS_ENVIO);
   }
 
-  const { data, error } = await consulta;
-  if (error || !data) return [];
+  const { data, error, count } = await consulta;
+  if (error || !data) return { filas: [], total: 0 };
 
-  return (data as unknown as PedidoEnvioRow[]).map((p) => ({
+  const filas = (data as unknown as PedidoEnvioRow[]).map((p) => ({
     id: p.id,
     numero: p.numero,
     email: p.email,
@@ -100,4 +109,6 @@ export async function listarPedidosEnvio(
     numArticulos: (p.pedido_items ?? []).reduce((s, i) => s + i.cantidad, 0),
     creadoEn: p.creado_en,
   }));
+
+  return { filas, total: count ?? 0 };
 }

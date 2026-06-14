@@ -84,6 +84,8 @@ export interface ProductoRow {
   categoria_id: string | null;
   precio_base: number;
   estado: EstadoProducto;
+  /** URLs públicas de las imágenes; la 1ª es la principal. NOT NULL, default '{}' (0009). */
+  imagenes: string[];
   es_preventa: boolean;
   anticipo_pct: AnticipoPct | null;
   fecha_estimada_llegada: string | null; // date ISO (YYYY-MM-DD)

@@ -37,6 +37,24 @@ export type PedidoConDetalle = PedidoRow & {
   pagos: PagoConComprobante[];
 };
 
+/**
+ * Resultado paginado genérico de un listado del área de cuenta.
+ * `filas` es la página actual y `total` el conteo exacto (para la paginación).
+ */
+export interface Pagina<T> {
+  filas: T[];
+  total: number;
+}
+
+/** Filas por página en los listados de "Mi cuenta" (mismo valor que el panel). */
+export const POR_PAGINA_CUENTA = 20;
+
+/** Calcula el rango [desde, hasta] (inclusivo) para `.range()` de una página. */
+function rango(pagina: number, porPagina = POR_PAGINA_CUENTA) {
+  const desde = Math.max(0, pagina) * porPagina;
+  return { desde, hasta: desde + porPagina - 1 };
+}
+
 /** Cliente del usuario autenticado (o null si aún no tiene ficha). */
 export async function obtenerMiCliente(): Promise<ClienteRow | null> {
   const supabase = await createClient();
@@ -54,14 +72,18 @@ const SELECT_PEDIDO_DETALLE =
   "*, pedido_items(*), pagos(*, comprobantes(*))";
 
 /** Historial de pedidos del cliente, con renglones y pagos, más reciente primero. */
-export async function listarMisPedidos(): Promise<PedidoConDetalle[]> {
+export async function listarMisPedidos(
+  pagina = 0,
+): Promise<Pagina<PedidoConDetalle>> {
   const supabase = await createClient();
-  const { data, error } = await supabase
+  const { desde, hasta } = rango(pagina);
+  const { data, error, count } = await supabase
     .from("pedidos")
-    .select(SELECT_PEDIDO_DETALLE)
-    .order("creado_en", { ascending: false });
-  if (error || !data) return [];
-  return data as unknown as PedidoConDetalle[];
+    .select(SELECT_PEDIDO_DETALLE, { count: "exact" })
+    .order("creado_en", { ascending: false })
+    .range(desde, hasta);
+  if (error || !data) return { filas: [], total: 0 };
+  return { filas: data as unknown as PedidoConDetalle[], total: count ?? 0 };
 }
 
 /** Un pedido del cliente por su número, con renglones y pagos (o null). */
@@ -91,14 +113,18 @@ export async function obtenerMisPuntos(): Promise<number> {
 }
 
 /** Movimientos de puntos del cliente, más reciente primero. */
-export async function listarMovimientosPuntos(): Promise<MovimientoPuntosRow[]> {
+export async function listarMovimientosPuntos(
+  pagina = 0,
+): Promise<Pagina<MovimientoPuntosRow>> {
   const supabase = await createClient();
-  const { data, error } = await supabase
+  const { desde, hasta } = rango(pagina);
+  const { data, error, count } = await supabase
     .from("movimientos_puntos")
-    .select("*")
-    .order("creado_en", { ascending: false });
-  if (error || !data) return [];
-  return data as MovimientoPuntosRow[];
+    .select("*", { count: "exact" })
+    .order("creado_en", { ascending: false })
+    .range(desde, hasta);
+  if (error || !data) return { filas: [], total: 0 };
+  return { filas: data as MovimientoPuntosRow[], total: count ?? 0 };
 }
 
 /** Saldos a favor del cliente, más reciente primero. */

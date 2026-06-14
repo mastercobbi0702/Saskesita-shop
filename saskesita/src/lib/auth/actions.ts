@@ -5,6 +5,11 @@ import { redirect } from "next/navigation";
 import type { Provider } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { rutaInternaSegura } from "@/lib/auth/rutas";
+import { dentroDelLimite, ipDeCabeceras } from "@/lib/seguridad/rate-limit";
+
+/** Mensaje genérico al exceder el límite de intentos por IP (SEC-6.7). */
+const ERROR_RATE_LIMIT =
+  "Demasiados intentos. Espera un minuto e inténtalo de nuevo.";
 
 /**
  * Resultado uniforme de las Server Actions de formularios de autenticación.
@@ -59,6 +64,14 @@ export async function iniciarSesion(
   // comportamiento es idéntico al de siempre. Supabase lo verifica server-side.
   const captchaToken = String(formData.get("captchaToken") ?? "").trim();
 
+  // Rate limit por IP (SEC-6.7): freno a fuerza bruta de credenciales antes de
+  // tocar Supabase Auth. 10 intentos por minuto y por IP.
+  const supabase = await createClient();
+  const ip = await ipDeCabeceras();
+  if (!(await dentroDelLimite(supabase, `login:${ip}`, 10, 60))) {
+    return { error: ERROR_RATE_LIMIT };
+  }
+
   if (!correoCrudo || !contrasena) {
     return { error: "Escribe tu correo y tu contraseña." };
   }
@@ -69,7 +82,6 @@ export async function iniciarSesion(
     return { error: "Escribe un correo electrónico válido." };
   }
 
-  const supabase = await createClient();
   const { error } = await supabase.auth.signInWithPassword({
     email: correo,
     password: contrasena,
@@ -118,6 +130,14 @@ export async function registrarse(
   // comportamiento es idéntico al de siempre. Supabase lo verifica server-side.
   const captchaToken = String(formData.get("captchaToken") ?? "").trim();
 
+  // Rate limit por IP (SEC-6.7): freno a la creación masiva de cuentas antes de
+  // tocar Supabase Auth. 5 registros por minuto y por IP.
+  const supabase = await createClient();
+  const ip = await ipDeCabeceras();
+  if (!(await dentroDelLimite(supabase, `registro:${ip}`, 5, 60))) {
+    return { error: ERROR_RATE_LIMIT };
+  }
+
   if (!correoCrudo || !contrasena) {
     return { error: "Escribe tu correo y una contraseña." };
   }
@@ -139,7 +159,6 @@ export async function registrarse(
   }
 
   const origen = await obtenerOrigen();
-  const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
     email: correo,
     password: contrasena,
@@ -191,6 +210,14 @@ export async function solicitarRecuperacion(
   // comportamiento es idéntico al de siempre. Supabase lo verifica server-side.
   const captchaToken = String(formData.get("captchaToken") ?? "").trim();
 
+  // Rate limit por IP (SEC-6.7): freno al abuso del envío de correos de
+  // recuperación antes de tocar Supabase Auth. 5 solicitudes cada 5 minutos.
+  const supabase = await createClient();
+  const ip = await ipDeCabeceras();
+  if (!(await dentroDelLimite(supabase, `recuperar:${ip}`, 5, 300))) {
+    return { error: ERROR_RATE_LIMIT };
+  }
+
   // Normaliza (trim + minúsculas) y valida el formato. Si el correo es inválido
   // no llamamos a Supabase, pero NO lo revelamos: respondemos igual de genérico.
   const correo = normalizarCorreo(correoCrudo);
@@ -199,7 +226,6 @@ export async function solicitarRecuperacion(
   // con `required` y aquí evitamos llamar a Supabase sin un valor utilizable.
   if (correo) {
     const origen = await obtenerOrigen();
-    const supabase = await createClient();
     await supabase.auth.resetPasswordForEmail(correo, {
       redirectTo: `${origen}/auth/callback?next=/restablecer`,
       ...(captchaToken ? { captchaToken } : {}),

@@ -91,13 +91,12 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
     const aviso = page.getByText(/variante\(s\) con stock bajo/);
 
     if (await aviso.isVisible().catch(() => false)) {
-      // Si hay aviso de stock bajo, debe existir al menos una insignia "Bajo".
-      const insignias = page.getByText("Bajo", { exact: true });
-      expect(await insignias.count()).toBeGreaterThanOrEqual(1);
-      // El aviso menciona el umbral configurado.
+      // El aviso es GLOBAL (todo el inventario) y menciona el umbral. Las
+      // insignias "Bajo" se pintan por fila, así que con la paginación pueden
+      // estar en otra página: no exigimos que haya una en la página actual.
       await expect(aviso).toContainText(String(UMBRAL_BAJO));
     } else {
-      // Sin aviso, no debería haber insignias "Bajo": estado consistente.
+      // Sin aviso → no hay stock bajo en ningún lado → 0 insignias en esta página.
       expect(
         await page.getByText("Bajo", { exact: true }).count(),
       ).toBe(0);
