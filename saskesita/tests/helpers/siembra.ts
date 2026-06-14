@@ -1,0 +1,169 @@
+/**
+ * Siembra y limpieza de datos para las pruebas de integración / RLS.
+ * Todo lo creado lleva la `MARCA` de la corrida para poder borrarlo después.
+ */
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { admin } from "./clientes";
+import { MARCA } from "./entorno";
+import { limpiarPorMarca } from "./limpieza";
+
+let nProd = 0;
+
+export interface Variante {
+  productoId: string;
+  varianteId: string;
+  precio: number;
+}
+
+/**
+ * Crea un producto activo con una variante e inventario. Devuelve los ids.
+ * Por defecto: producto de contado, activo, con stock 10.
+ */
+export async function crearVariante(opts: {
+  precio: number;
+  stock?: number;
+  esPreventa?: boolean;
+  anticipoPct?: number | null;
+  activo?: boolean;
+  estado?: "activo" | "borrador" | "inactivo";
+}): Promise<Variante> {
+  const a = admin();
+  const n = nProd++;
+  const slug = `${MARCA}-p${n}`;
+
+  const { data: prod, error: ep } = await a
+    .from("productos")
+    .insert({
+      nombre: `${MARCA} Producto ${n}`,
+      slug,
+      precio_base: opts.precio,
+      estado: opts.estado ?? "activo",
+      es_preventa: opts.esPreventa ?? false,
+      anticipo_pct: opts.anticipoPct ?? (opts.esPreventa ? 50 : null),
+    })
+    .select("id")
+    .single();
+  if (ep || !prod) throw new Error(`crearVariante producto: ${ep?.message}`);
+
+  const { data: variante, error: ev } = await a
+    .from("variantes")
+    .insert({
+      producto_id: prod.id,
+      talla: "U",
+      color: "Rosa",
+      sku: `${slug}-sku`,
+      activo: opts.activo ?? true,
+    })
+    .select("id")
+    .single();
+  if (ev || !variante) throw new Error(`crearVariante variante: ${ev?.message}`);
+
+  const { error: ei } = await a.from("inventario").insert({
+    variante_id: variante.id,
+    stock_actual: opts.stock ?? 10,
+    stock_reservado: 0,
+  });
+  if (ei) throw new Error(`crearVariante inventario: ${ei.message}`);
+
+  return { productoId: prod.id, varianteId: variante.id, precio: opts.precio };
+}
+
+/** Lee el inventario (actual/reservado) de una variante. */
+export async function inventarioDe(
+  varianteId: string,
+): Promise<{ stock_actual: number; stock_reservado: number }> {
+  const { data } = await admin()
+    .from("inventario")
+    .select("stock_actual, stock_reservado")
+    .eq("variante_id", varianteId)
+    .single();
+  return data ?? { stock_actual: 0, stock_reservado: 0 };
+}
+
+/**
+ * Fija las tarifas de envío y el umbral de envío gratis a valores conocidos,
+ * para que las aserciones de totales sean deterministas independientemente del
+ * seed. Tarifas: estafeta 250 / fedex 300 / correos 100; gratis a partir de 5000.
+ */
+export async function asegurarConfig(): Promise<void> {
+  const a = admin();
+  await a
+    .from("configuracion")
+    .upsert(
+      { clave: "tarifas_envio", valor: { estafeta: 250, fedex: 300, correos: 100 } },
+      { onConflict: "clave" },
+    );
+  await a
+    .from("configuracion")
+    .upsert(
+      { clave: "umbral_envio_gratis", valor: { monto: 5000 } },
+      { onConflict: "clave" },
+    );
+}
+
+/** Construye un payload de checkout válido para `crear_pedido`. */
+export function payloadPedido(
+  items: { variante_id: string; cantidad: number }[],
+  opts: {
+    metodo?: string;
+    paqueteria?: string;
+    cp?: string;
+    email?: string;
+    usarSaldo?: boolean;
+  } = {},
+): Record<string, unknown> {
+  return {
+    email: opts.email ?? `${MARCA}-pedido@saskesita.test`,
+    nombre: "QA Comprador",
+    telefono: "7440000000",
+    paqueteria: opts.paqueteria ?? "estafeta",
+    metodo_pago: opts.metodo ?? "transferencia_manual",
+    usar_saldo: opts.usarSaldo ?? false,
+    direccion: {
+      calle: "Calle de Prueba 1",
+      ciudad: "Acapulco",
+      estado: "Guerrero",
+      cp: opts.cp ?? "39300",
+    },
+    items,
+  };
+}
+
+/** Devuelve el primer pago (id, monto, tipo, estado) de un pedido por número. */
+export async function pagoDePedido(numero: string): Promise<{
+  id: string;
+  pedido_id: string;
+  monto: number;
+  tipo: string;
+  estado: string;
+} | null> {
+  const a = admin();
+  const { data: pedido } = await a
+    .from("pedidos")
+    .select("id")
+    .eq("numero", numero)
+    .single();
+  if (!pedido) return null;
+  const { data: pago } = await a
+    .from("pagos")
+    .select("id, pedido_id, monto, tipo, estado")
+    .eq("pedido_id", pedido.id)
+    .order("creado_en", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return pago ?? null;
+}
+
+/**
+ * Borra TODO lo creado por esta corrida (por MARCA), incluidos pedidos/pagos/
+ * comprobantes aunque 0017 los proteja con triggers de inmutabilidad: la
+ * limpieza usa una conexión directa con los triggers desactivados (ver
+ * `limpieza.ts`). El parámetro `userIds` se mantiene por compatibilidad pero ya
+ * no es necesario: la limpieza borra los usuarios de Auth por su email marcado.
+ */
+export async function limpiarTodo(_userIds: string[] = []): Promise<void> {
+  await limpiarPorMarca();
+}
+
+/** Espera un import de tipo para los consumidores. */
+export type { SupabaseClient };

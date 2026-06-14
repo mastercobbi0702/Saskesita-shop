@@ -36,6 +36,12 @@ const eslintConfig = defineConfig([
       //    (`x == null`), un patrón legítimo ya presente en el código.
       "no-console": ["warn", { allow: ["warn", "error"] }],
       eqeqeq: ["error", "smart"],
+      // Permite parámetros/variables intencionalmente sin usar con prefijo `_`
+      // (p. ej. argumentos vestigiales que se conservan por compatibilidad).
+      "@typescript-eslint/no-unused-vars": [
+        "warn",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none" },
+      ],
     },
   },
   // eslint-config-prettier AL FINAL: apaga reglas de formato en conflicto con
