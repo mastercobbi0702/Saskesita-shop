@@ -66,7 +66,7 @@ export default async function PaginaLogin({
       <p className="mt-4 text-center text-sm text-gris">
         <Link
           href="/recuperar"
-          className="text-dorado-osc underline-offset-2 hover:underline"
+          className="text-dorado-osc underline underline-offset-2"
         >
           ¿Olvidaste tu contraseña?
         </Link>
@@ -76,7 +76,7 @@ export default async function PaginaLogin({
         ¿No tienes cuenta?{" "}
         <Link
           href="/registro"
-          className="text-dorado-osc underline-offset-2 hover:underline"
+          className="text-dorado-osc underline underline-offset-2"
         >
           Regístrate
         </Link>

@@ -63,7 +63,7 @@ export default async function ContactoPage() {
                 </h2>
                 <p className="mt-1">
                   <a
-                    className="text-rosa-vivo hover:underline"
+                    className="text-dorado-osc underline underline-offset-2 hover:text-tinta"
                     href={`mailto:${email}`}
                   >
                     {email}
@@ -86,7 +86,10 @@ export default async function ContactoPage() {
           <p className="mt-10 text-gris">
             ¿Buscas información sobre envíos, pagos o preventas? Visita la
             página de{" "}
-            <a className="text-rosa-vivo hover:underline" href="/ayuda">
+            <a
+              className="text-dorado-osc underline underline-offset-2 hover:text-tinta"
+              href="/ayuda"
+            >
               Ayuda
             </a>
             .

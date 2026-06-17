@@ -46,18 +46,26 @@ test.describe("Accesibilidad pública (axe / WCAG)", () => {
       );
       if (informe.length > 0) {
         const resumen = informe.map(
-          (v) => `${v.impact}:${v.id} (${v.nodes.length})`,
+          (v) =>
+            `${v.impact}:${v.id} (${v.nodes.length}) → ${v.nodes
+              .map((n) => n.target.join(" "))
+              .join(" | ")}`,
         );
         console.warn(
-          `[a11y] ${ruta} → serious/moderate: ${resumen.join(", ")}`,
+          `[a11y] ${ruta} → serious/moderate:\n  ${resumen.join("\n  ")}`,
         );
       } else {
         console.warn(`[a11y] ${ruta} → sin violaciones serious/moderate`);
       }
 
-      // Gate (falla): no debe haber violaciones de impacto "critical".
-      const criticas = r.violations.filter((v) => v.impact === "critical");
-      expect(criticas, JSON.stringify(criticas.map((v) => v.id))).toEqual([]);
+      // Gate (falla): no debe haber violaciones de impacto "critical" NI
+      // "serious". Tras la ronda 3 las rutas públicas quedaron sin violaciones
+      // serious, así que subimos el listón para blindar regresiones (las
+      // "moderate" siguen como informe).
+      const graves = r.violations.filter(
+        (v) => v.impact === "critical" || v.impact === "serious",
+      );
+      expect(graves, JSON.stringify(graves.map((v) => v.id))).toEqual([]);
     });
   }
 });

@@ -56,7 +56,7 @@ export default async function Footer() {
             <div className="mt-1 text-[10px] tracking-[0.4em] text-dorado">
               サスケシタ
             </div>
-            <p className="mt-[14px] max-w-[240px] text-[#9a9388]">
+            <p className="mt-[14px] max-w-[240px] text-[#c3bbb0]">
               Coleccionables japoneses con todo el cariño, desde Acapulco para
               todo México.
             </p>
@@ -100,7 +100,7 @@ export default async function Footer() {
         </div>
 
         {/* Barra inferior */}
-        <div className="flex flex-wrap items-center justify-between gap-[14px] border-t border-[#45413B] pt-[22px] text-xs text-[#9a9388]">
+        <div className="flex flex-wrap items-center justify-between gap-[14px] border-t border-[#45413B] pt-[22px] text-xs text-[#c3bbb0]">
           <span>© 2026 Saskesita · Acapulco, México</span>
           <span className="tracking-[0.1em]">
             💳 OXXO · SPEI · Mercado Pago

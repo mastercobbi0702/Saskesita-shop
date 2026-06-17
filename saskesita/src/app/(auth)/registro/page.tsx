@@ -32,7 +32,7 @@ export default function PaginaRegistro() {
         ¿Ya tienes cuenta?{" "}
         <Link
           href="/login"
-          className="text-dorado-osc underline-offset-2 hover:underline"
+          className="text-dorado-osc underline underline-offset-2"
         >
           Inicia sesión
         </Link>
