@@ -115,6 +115,10 @@ $$;
 comment on function public.impedir_borrado() is
   'Trigger BEFORE DELETE: impide el borrado físico de registros legales (pedidos, pagos, comprobantes). Las bajas se hacen por soft-delete (pedidos.eliminado_en); pagos y comprobantes se conservan siempre.';
 
+-- No expuesta como API REST: es una función-trigger (igual que audit_pedido).
+-- Se revoca EXECUTE de los roles públicos para no exponerla en /rest/v1/rpc.
+revoke execute on function public.impedir_borrado() from public, anon, authenticated;
+
 drop trigger if exists trg_impedir_borrado_pedidos on public.pedidos;
 create trigger trg_impedir_borrado_pedidos
   before delete on public.pedidos
