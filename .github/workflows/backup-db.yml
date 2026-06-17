@@ -39,7 +39,11 @@ jobs:
       - name: Instalar Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Versión FIJA (no `latest`): con `latest`, setup-cli consulta la API de
+          # GitHub para resolver la última release y choca con su rate limit
+          # ("Failed to resolve latest Supabase CLI release: rate limit exceeded").
+          # Fijar la versión evita esa llamada.
+          version: 2.105.0
 
       - name: Generar dump lógico
         env:
