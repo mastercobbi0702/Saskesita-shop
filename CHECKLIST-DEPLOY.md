@@ -32,6 +32,7 @@
 - [ ] **`0018_indices_performance.sql`** 🔵 — índices (`creado_en`, `pg_trgm`, `es_preventa`).
 - [ ] **`0019_conciliacion_pagos.sql`** 🟠 — tabla `mp_eventos_webhook` + `pagos_mp_sin_confirmar()`.
 - [ ] **`0020_rate_limit.sql`** 🟠 — tabla `rate_limits` + `consumir_rate_limit()`.
+- [ ] **`0021_endurecimiento.sql`** 🔵 — endurece `es_admin()` con `search_path=''` (6.2).
 - [ ] **Verificar** post-migración (SQL Editor):
   ```sql
   select count(*) from pg_trigger where tgname='trg_auto_confirmar';            -- debe ser 0 (0011)
@@ -108,7 +109,7 @@
 ```
 0) Backup de prod (DB + Storage)
 1) Dashboard Auth: SMTP Resend + Confirm email ON + 2FA + HIBP
-2) Migraciones: 0011 → 0016 (+saneamiento si MP estuvo vivo) → 0017 → 0018 → 0019 → 0020
+2) Migraciones: 0011 → 0016 (+saneamiento si MP estuvo vivo) → 0017 → 0018 → 0019 → 0020 → 0021
 3) Vercel: variables (incl. MERCADOPAGO_WEBHOOK_SECRET) + webhook MP configurado
 4) Supabase Pro + backup probado + uptime + branch protection
 5) Merge PR #1 → deploy
