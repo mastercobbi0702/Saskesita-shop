@@ -4,15 +4,18 @@
 # entre clientes, ejercitando las RPCs reales sobre el esquema completo
 # (migraciones 0001-0018, incluidas las nuevas de la auditoría).
 #
-# Van en un workflow aparte del CI rápido (lint/tipos/build/unit) porque
-# `supabase start` levanta el stack en Docker y tarda más.
+# Levantar el stack COMPLETO de Supabase (`supabase start`, ~15 contenedores) en
+# cada PR es lento y frágil en los runners de GitHub, así que estas pruebas NO
+# bloquean cada PR: corren a DEMANDA (workflow_dispatch) y de forma NOCTURNA
+# (schedule). El gate rápido por-PR es el job de CI (lint/tipos/build + unit +
+# contract en `npm run test:ci`), que NO necesita base de datos. En local se
+# corren con `npm run test:db` (requiere `supabase start`).
 name: Pruebas de BD
 
 on:
-  push:
-    branches: [main, staging]
-  pull_request:
-    branches: [main, staging]
+  workflow_dispatch: {}
+  schedule:
+    - cron: "0 7 * * *" # nocturno (≈01:00 CDMX)
 
 concurrency:
   group: pruebas-bd-${{ github.ref }}
