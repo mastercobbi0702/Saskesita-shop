@@ -32,7 +32,10 @@ export default async function PaginaInventario({
   const sp = await searchParams;
   const pagina = Math.max(0, Number(sp.pagina ?? 0));
 
-  const { filas, total, bajosTotal } = await listarInventario(pagina, POR_PAGINA);
+  const { filas, total, bajosTotal } = await listarInventario(
+    pagina,
+    POR_PAGINA,
+  );
 
   return (
     <div>

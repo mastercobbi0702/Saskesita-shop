@@ -3,10 +3,7 @@ import { requiereRol } from "@/lib/auth/roles";
 import { listarPedidosEnvio, ESTADOS_ENVIO } from "@/lib/datos/envios-admin";
 import { pesos } from "@/lib/formato";
 import Paginacion from "@/components/ui/Paginacion";
-import {
-  BadgeEstado,
-  EncabezadoPanel,
-} from "../_componentes/etiquetas";
+import { BadgeEstado, EncabezadoPanel } from "../_componentes/etiquetas";
 import { PanelAccionesPedido } from "../pedidos/[id]/_componentes/panel-acciones-pedido";
 import type { EstadoPedido } from "@/types/database";
 

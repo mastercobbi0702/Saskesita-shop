@@ -89,7 +89,7 @@ export default function FormularioCheckout({
 
   const acapulco = esCpAcapulco(cp);
   const envioGratis = subtotal >= config.umbralEnvioGratis;
-  const envio = envioGratis ? 0 : config.tarifas[paqueteria] ?? 0;
+  const envio = envioGratis ? 0 : (config.tarifas[paqueteria] ?? 0);
   const total = subtotal + envio;
   const aPagarHoy = anticipoHoy + envio;
   // Saldo a favor aplicable hoy (no puede exceder lo que se paga hoy).
@@ -138,7 +138,9 @@ export default function FormularioCheckout({
     if (!calle.trim() || !ciudad.trim() || !estado.trim() || !cp.trim())
       return setError("Completa tu dirección de envío.");
     if (metodoPago === "contra_entrega" && !acapulco)
-      return setError("El pago contra entrega solo está disponible en Acapulco.");
+      return setError(
+        "El pago contra entrega solo está disponible en Acapulco.",
+      );
 
     // A partir de aquí el envío es válido: marcamos para impedir reenvíos.
     yaEnviado.current = true;
@@ -342,13 +344,16 @@ export default function FormularioCheckout({
                       Entrega estimada {p.dias}
                     </span>
                   </span>
-                  <span className="font-serif text-[15px]">{tarifaTexto(p.id)}</span>
+                  <span className="font-serif text-[15px]">
+                    {tarifaTexto(p.id)}
+                  </span>
                 </label>
               ))}
             </div>
             {envioGratis && (
               <p className="mt-2 text-[12px] text-verde">
-                🎉 ¡Tu compra supera {pesos(config.umbralEnvioGratis)}: envío gratis!
+                🎉 ¡Tu compra supera {pesos(config.umbralEnvioGratis)}: envío
+                gratis!
               </p>
             )}
           </section>
@@ -372,7 +377,9 @@ export default function FormularioCheckout({
                   <label
                     key={m.id}
                     className={`flex items-start gap-[14px] rounded-[12px] border border-linea bg-white p-[14px_16px] text-left transition-colors hover:border-rosa-palo has-[:checked]:border-rosa-vivo has-[:checked]:bg-rosa-suave has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-rosa-vivo ${
-                      deshabilitado ? "cursor-not-allowed opacity-50" : "cursor-pointer"
+                      deshabilitado
+                        ? "cursor-not-allowed opacity-50"
+                        : "cursor-pointer"
                     }`}
                   >
                     <input
@@ -412,7 +419,10 @@ export default function FormularioCheckout({
           <h2 className="mb-[14px] font-serif text-[20px]">Tu pedido</h2>
 
           {itemsResumen.map((a) => (
-            <div key={a.varianteId} className="mb-[14px] flex items-center gap-3">
+            <div
+              key={a.varianteId}
+              className="mb-[14px] flex items-center gap-3"
+            >
               <span className="flex h-[54px] w-[54px] items-center justify-center rounded-[10px] border border-linea bg-gradient-to-b from-crema to-beige text-[26px]">
                 {a.emoji}
               </span>
@@ -425,7 +435,9 @@ export default function FormularioCheckout({
                   {a.cantidad > 1 ? ` · x${a.cantidad}` : ""}
                 </span>
               </span>
-              <span className="text-[14px]">{pesos(a.precio * a.cantidad)}</span>
+              <span className="text-[14px]">
+                {pesos(a.precio * a.cantidad)}
+              </span>
             </div>
           ))}
 
@@ -442,9 +454,11 @@ export default function FormularioCheckout({
 
           {saldoPosterior > 0 && (
             <div className="my-[8px] rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[12px_14px] text-[12.5px] text-[#5a4750]">
-              Llevas preventa · hoy pagas el <b className="text-dorado-osc">anticipo</b>.
+              Llevas preventa · hoy pagas el{" "}
+              <b className="text-dorado-osc">anticipo</b>.
               <br />
-              Saldo posterior: <b className="text-dorado-osc">{pesos(saldoPosterior)}</b>
+              Saldo posterior:{" "}
+              <b className="text-dorado-osc">{pesos(saldoPosterior)}</b>
             </div>
           )}
 
@@ -458,7 +472,8 @@ export default function FormularioCheckout({
                 className="mt-[3px] accent-rosa-vivo"
               />
               <span>
-                Usar mi saldo a favor (<b className="text-dorado-osc">{pesos(saldoDisponible)}</b>)
+                Usar mi saldo a favor (
+                <b className="text-dorado-osc">{pesos(saldoDisponible)}</b>)
                 <span className="block text-[11.5px] text-gris">
                   Se descuenta de lo que pagas hoy. 💖
                 </span>

@@ -2,7 +2,10 @@
 
 import { cookies, headers } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
-import { obtenerPedidoPublico, obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import {
+  obtenerPedidoPublico,
+  obtenerConfigCheckout,
+} from "@/lib/datos/pedidos";
 import { mercadoPagoActivo, crearPreferencia } from "@/lib/pagos/mercadopago";
 import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
 import { correoConfirmacionPedido } from "@/lib/correo/plantillas";
@@ -83,7 +86,8 @@ export async function crearPedidoAction(
     nombre: entrada.nombre,
     telefono: entrada.telefono ?? null,
     direccion: {
-      nombre_destinatario: entrada.direccion.nombreDestinatario ?? entrada.nombre,
+      nombre_destinatario:
+        entrada.direccion.nombreDestinatario ?? entrada.nombre,
       calle: entrada.direccion.calle,
       ciudad: entrada.direccion.ciudad,
       estado: entrada.direccion.estado,
@@ -105,7 +109,8 @@ export async function crearPedidoAction(
     const codigo = (error.message ?? "").match(/[A-Z_]{4,}/)?.[0] ?? "";
     return {
       ok: false,
-      error: MENSAJES[codigo] ?? "No se pudo crear el pedido. Inténtalo de nuevo.",
+      error:
+        MENSAJES[codigo] ?? "No se pudo crear el pedido. Inténtalo de nuevo.",
     };
   }
 

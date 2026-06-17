@@ -13,6 +13,38 @@ import {
 } from "@/lib/datos/catalogo";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
 import { enlaceWhatsApp } from "@/lib/contacto";
+import { crearClientePublico } from "@/lib/supabase/publico";
+
+/**
+ * ISR (PERF-03): la página de detalle se regenera cada 60 s. Junto con
+ * `generateStaticParams` esto permite servir versiones estáticas pre-renderizadas
+ * y refrescarlas en segundo plano sin golpear Supabase en cada visita.
+ */
+export const revalidate = 60;
+
+/**
+ * SSG (PERF-03): pre-genera en build las rutas de los productos activos leyendo
+ * solo sus slugs con el cliente público (anon key; el RLS limita a `activo`).
+ *
+ * Los slugs no incluidos aquí (productos creados/activados después del build)
+ * siguen funcionando: el App Router renderiza bajo demanda por defecto
+ * (`dynamicParams` true) y los cachea según `revalidate`. Si faltan las envs
+ * (build de CI sin secretos), devolvemos un arreglo vacío para no romper el
+ * build: todas las rutas quedan dinámicas con ISR.
+ */
+export async function generateStaticParams(): Promise<{ slug: string }[]> {
+  const supabase = crearClientePublico();
+  if (!supabase) return [];
+
+  const { data } = await supabase
+    .from("productos")
+    .select("slug")
+    .eq("estado", "activo");
+
+  return ((data as { slug: string }[] | null) ?? []).map((p) => ({
+    slug: p.slug,
+  }));
+}
 
 /**
  * Metadata dinámica por producto para SEO y compartibles (Open Graph).
@@ -199,15 +231,20 @@ export default async function ProductoPage({
               {/* Bloque de preventa (términos) */}
               {producto.esPreventa && (
                 <div className="my-[18px] rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[16px_18px] text-sm">
-                  <div className="mb-1 font-serif text-[16px]">🎎 Producto en preventa</div>
+                  <div className="mb-1 font-serif text-[16px]">
+                    🎎 Producto en preventa
+                  </div>
                   {producto.fechaEstimada && (
                     <>
                       Llega aprox.{" "}
                       <b>
-                        {new Date(producto.fechaEstimada).toLocaleDateString("es-MX", {
-                          day: "numeric",
-                          month: "long",
-                        })}
+                        {new Date(producto.fechaEstimada).toLocaleDateString(
+                          "es-MX",
+                          {
+                            day: "numeric",
+                            month: "long",
+                          },
+                        )}
                       </b>
                       .{" "}
                     </>
@@ -216,9 +253,11 @@ export default async function ProductoPage({
                     <>
                       Apártala con un anticipo del{" "}
                       <span className="font-semibold text-dorado-osc">
-                        {producto.anticipoPct}% = ${formatearPrecio(anticipoMonto)}
+                        {producto.anticipoPct}% = $
+                        {formatearPrecio(anticipoMonto)}
                       </span>
-                      ; el saldo lo liquidas cuando te avisemos su llegada (7 días).
+                      ; el saldo lo liquidas cuando te avisemos su llegada (7
+                      días).
                     </>
                   )}
                 </div>
@@ -245,7 +284,9 @@ export default async function ProductoPage({
               {/* Meta */}
               <div className="mt-[26px] flex flex-col gap-[7px] text-[13px] text-gris">
                 <span>✦ Envío a todo México (Estafeta, FedEx, Correos)</span>
-                <span>✦ Pago seguro: tarjeta, MSI, OXXO, SPEI o transferencia</span>
+                <span>
+                  ✦ Pago seguro: tarjeta, MSI, OXXO, SPEI o transferencia
+                </span>
                 <span>✦ Pieza original importada de Japón</span>
               </div>
             </div>
@@ -255,7 +296,9 @@ export default async function ProductoPage({
           {producto.descripcion && (
             <div className="border-t border-linea py-8">
               <h2 className="mb-4 font-serif text-[18px]">Descripción</h2>
-              <p className="max-w-[760px] text-[#4a463f]">{producto.descripcion}</p>
+              <p className="max-w-[760px] text-[#4a463f]">
+                {producto.descripcion}
+              </p>
             </div>
           )}
         </div>

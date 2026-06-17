@@ -9,7 +9,8 @@ import { listarProductos, obtenerCategorias } from "@/lib/datos/catalogo";
  * se degrada con elegancia devolviendo únicamente las rutas estáticas.
  */
 
-const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
+const base =
+  process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
 
 /** Rutas estáticas de la tienda, con su prioridad y frecuencia de cambio. */
 const RUTAS_ESTATICAS: {

@@ -28,7 +28,9 @@ export default function BuscadorHeader() {
     const consulta = texto.trim();
     setAbiertoMovil(false);
     // Si no hay texto, llevamos al catálogo completo.
-    router.push(consulta ? `/catalogo?q=${encodeURIComponent(consulta)}` : "/catalogo");
+    router.push(
+      consulta ? `/catalogo?q=${encodeURIComponent(consulta)}` : "/catalogo",
+    );
   }
 
   return (

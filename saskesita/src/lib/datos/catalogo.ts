@@ -116,7 +116,10 @@ function aTarjeta(row: RowProducto): Producto {
     nombre: row.nombre,
     precio: formatearPrecio(precioDesde(row)),
     preventa: row.es_preventa,
-    anticipo: row.es_preventa && row.anticipo_pct ? `anticipo ${row.anticipo_pct}%` : undefined,
+    anticipo:
+      row.es_preventa && row.anticipo_pct
+        ? `anticipo ${row.anticipo_pct}%`
+        : undefined,
     href: `/producto/${row.slug}`,
     imagen: row.imagenes?.[0] ?? null,
   };
@@ -169,15 +172,20 @@ async function listarProductosImpl(
     categoriaId = (cat as { id: string }).id;
   }
 
-  let q = supabase.from("productos").select(SELECT_TARJETA).eq("estado", "activo");
+  let q = supabase
+    .from("productos")
+    .select(SELECT_TARJETA)
+    .eq("estado", "activo");
   if (categoriaId) q = q.eq("categoria_id", categoriaId);
   if (filtros.preventa) q = q.eq("es_preventa", true);
   // Búsqueda por nombre (insensible a mayúsculas) si llega texto.
   const termino = filtros.q?.trim();
   if (termino) q = q.ilike("nombre", `%${termino}%`);
 
-  if (filtros.orden === "precio_asc") q = q.order("precio_base", { ascending: true });
-  else if (filtros.orden === "precio_desc") q = q.order("precio_base", { ascending: false });
+  if (filtros.orden === "precio_asc")
+    q = q.order("precio_base", { ascending: true });
+  else if (filtros.orden === "precio_desc")
+    q = q.order("precio_base", { ascending: false });
   else q = q.order("creado_en", { ascending: false });
 
   const { data, error } = await q;

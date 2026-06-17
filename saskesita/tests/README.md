@@ -3,14 +3,14 @@
 Pirámide de pruebas en cuatro niveles, organizada por **proyectos de Vitest**
 (`vitest.config.ts`) más las pruebas **E2E** de Playwright.
 
-| Proyecto | Carpeta | Necesita BD | Qué cubre |
-|----------|---------|:-----------:|-----------|
-| `unit` | `tests/unit/` | No | Lógica pura (formato de precios, transición de estados de envío, redirección segura). |
-| `contract` | `tests/contract/` | No (mocks) | Contrato del **webhook de Mercado Pago**: firma HMAC, fail-closed sin secreto, moneda, monto re-leído, idempotencia y reintento 500 (PAY-02). |
-| `integracion` | `tests/integracion/` | **Sí** | **Flujo de dinero** real: `crear_pedido` (totales, envío, umbral gratis, zona contra-entrega, reserva, SIN_STOCK, puntos), `validar_pago` (idempotencia, materialización, anti-sobreventa, admin-only), `confirmar_pago_externo` (fix **PAY-01**), `cancelar_pedido`, `canjear_puntos`. |
-| `rls` | `tests/rls/` | **Sí** | **Aislamiento multi-tenant**: cliente A no lee/escribe datos de B (pedidos, pagos, saldos, puntos, direcciones, perfil), el anónimo no ve pedidos, y el rol cliente no ejecuta operaciones de admin (`validar_pago`, `cancelar_pedido`, `marcar_preventa_lista`, `ajustar_inventario`). |
-| E2E `publico/cliente/admin` | `tests/*.spec.ts` | Sí (app + BD) | Navegación y estructura, no mutante (`npm run test:e2e`, Playwright). |
-| E2E `dinero` | `tests/*.dinero.spec.ts` | Sí (app + BD) | **Flujo de dinero de punta a punta**: COMPLETA una compra real (carrito → checkout → confirmación) y verifica el pedido y sus totales en la BD (`npm run test:e2e:dinero`). |
+| Proyecto                    | Carpeta                  |  Necesita BD  | Qué cubre                                                                                                                                                                                                                                                                               |
+| --------------------------- | ------------------------ | :-----------: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unit`                      | `tests/unit/`            |      No       | Lógica pura (formato de precios, transición de estados de envío, redirección segura).                                                                                                                                                                                                   |
+| `contract`                  | `tests/contract/`        |  No (mocks)   | Contrato del **webhook de Mercado Pago**: firma HMAC, fail-closed sin secreto, moneda, monto re-leído, idempotencia y reintento 500 (PAY-02).                                                                                                                                           |
+| `integracion`               | `tests/integracion/`     |    **Sí**     | **Flujo de dinero** real: `crear_pedido` (totales, envío, umbral gratis, zona contra-entrega, reserva, SIN_STOCK, puntos), `validar_pago` (idempotencia, materialización, anti-sobreventa, admin-only), `confirmar_pago_externo` (fix **PAY-01**), `cancelar_pedido`, `canjear_puntos`. |
+| `rls`                       | `tests/rls/`             |    **Sí**     | **Aislamiento multi-tenant**: cliente A no lee/escribe datos de B (pedidos, pagos, saldos, puntos, direcciones, perfil), el anónimo no ve pedidos, y el rol cliente no ejecuta operaciones de admin (`validar_pago`, `cancelar_pedido`, `marcar_preventa_lista`, `ajustar_inventario`). |
+| E2E `publico/cliente/admin` | `tests/*.spec.ts`        | Sí (app + BD) | Navegación y estructura, no mutante (`npm run test:e2e`, Playwright).                                                                                                                                                                                                                   |
+| E2E `dinero`                | `tests/*.dinero.spec.ts` | Sí (app + BD) | **Flujo de dinero de punta a punta**: COMPLETA una compra real (carrito → checkout → confirmación) y verifica el pedido y sus totales en la BD (`npm run test:e2e:dinero`).                                                                                                             |
 
 ## Comandos
 

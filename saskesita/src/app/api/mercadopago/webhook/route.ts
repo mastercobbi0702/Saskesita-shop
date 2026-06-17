@@ -106,6 +106,19 @@ function firmaWebhookValida(req: NextRequest, dataId: string | null): boolean {
   }
   if (!ts || !v1) return false;
 
+  // PAY-03 (anti-replay): el `ts` del header debe estar dentro de una ventana
+  // de ±5 min respecto al reloj del servidor. Rechaza notificaciones muy viejas
+  // (replay de una notificación capturada) o con timestamp futuro. Solo aplica
+  // cuando hay secreto configurado (este bloque), nunca en el bypass sin secreto.
+  const tsSegundos = Number(ts);
+  const ahoraSegundos = Math.floor(Date.now() / 1000);
+  if (
+    !Number.isFinite(tsSegundos) ||
+    Math.abs(ahoraSegundos - tsSegundos) > 300
+  ) {
+    return false;
+  }
+
   // MP recomienda usar el data.id en minúsculas dentro del manifest.
   const manifest = `id:${dataId.toLowerCase()};request-id:${requestId};ts:${ts};`;
   const esperado = crypto
@@ -126,7 +139,9 @@ export async function POST(req: NextRequest) {
     const params = req.nextUrl.searchParams;
 
     const tipo =
-      (body as { type?: string }).type ?? params.get("type") ?? params.get("topic");
+      (body as { type?: string }).type ??
+      params.get("type") ??
+      params.get("topic");
     const paymentId =
       (body as { data?: { id?: string } }).data?.id ??
       params.get("data.id") ??
@@ -181,7 +196,9 @@ export async function POST(req: NextRequest) {
 
         // Monto esperado = el pago de Mercado Pago de este pedido (lo fijó
         // `crear_pedido`). Si no lo encontramos, no podemos validar el importe.
-        const pagoMp = (pedido?.pagos ?? []).find((p) => p.tipo === "mercadopago");
+        const pagoMp = (pedido?.pagos ?? []).find(
+          (p) => p.tipo === "mercadopago",
+        );
         const montoEsperado = pagoMp?.monto ?? null;
         if (montoEsperado == null) {
           log("warn", "mp.webhook.pedido_sin_monto", {

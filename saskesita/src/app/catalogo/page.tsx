@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
@@ -25,6 +26,12 @@ function conParams(actuales: Params, cambios: Partial<Params>): string {
   const qs = new URLSearchParams(merged).toString();
   return qs ? `/catalogo?${qs}` : "/catalogo";
 }
+
+export const metadata: Metadata = {
+  title: "Catálogo · Saskesita",
+  description:
+    "Explora el catálogo de coleccionables japoneses: figuras, blind box, peluches y más, con filtros por categoría, disponibilidad y preventa.",
+};
 
 const ORDENES: { clave: FiltrosCatalogo["orden"]; etiqueta: string }[] = [
   { clave: "nuevos", etiqueta: "Más recientes" },
@@ -61,7 +68,9 @@ export default async function CatalogoPage({
 
   const claseChip = (activo: boolean) =>
     `block rounded-[8px] px-3 py-2 text-sm transition-colors ${
-      activo ? "bg-tinta text-crema" : "text-gris hover:bg-rosa-suave hover:text-tinta"
+      activo
+        ? "bg-tinta text-crema"
+        : "text-gris hover:bg-rosa-suave hover:text-tinta"
     }`;
 
   return (
@@ -82,10 +91,13 @@ export default async function CatalogoPage({
             {/* FILTROS */}
             <aside className="space-y-7">
               <div>
-                <h3 className="mb-3 text-[12px] uppercase tracking-[0.14em] text-dorado-osc">
+                <h2 className="mb-3 text-[12px] uppercase tracking-[0.14em] text-dorado-osc">
                   Categorías
-                </h3>
-                <Link href={conParams(sp, { categoria: undefined })} className={claseChip(!sp.categoria)}>
+                </h2>
+                <Link
+                  href={conParams(sp, { categoria: undefined })}
+                  className={claseChip(!sp.categoria)}
+                >
                   Todas
                 </Link>
                 {categorias.map((c) => (
@@ -100,17 +112,21 @@ export default async function CatalogoPage({
               </div>
 
               <div>
-                <h3 className="mb-3 text-[12px] uppercase tracking-[0.14em] text-dorado-osc">
+                <h2 className="mb-3 text-[12px] uppercase tracking-[0.14em] text-dorado-osc">
                   Disponibilidad
-                </h3>
+                </h2>
                 <Link
-                  href={conParams(sp, { disponibles: sp.disponibles === "1" ? undefined : "1" })}
+                  href={conParams(sp, {
+                    disponibles: sp.disponibles === "1" ? undefined : "1",
+                  })}
                   className={claseChip(sp.disponibles === "1")}
                 >
                   En existencia
                 </Link>
                 <Link
-                  href={conParams(sp, { preventa: sp.preventa === "1" ? undefined : "1" })}
+                  href={conParams(sp, {
+                    preventa: sp.preventa === "1" ? undefined : "1",
+                  })}
                   className={claseChip(sp.preventa === "1")}
                 >
                   En preventa
@@ -118,9 +134,9 @@ export default async function CatalogoPage({
               </div>
 
               <div>
-                <h3 className="mb-3 text-[12px] uppercase tracking-[0.14em] text-dorado-osc">
+                <h2 className="mb-3 text-[12px] uppercase tracking-[0.14em] text-dorado-osc">
                   Ordenar por
-                </h3>
+                </h2>
                 {ORDENES.map((o) => (
                   <Link
                     key={o.clave}
@@ -136,7 +152,9 @@ export default async function CatalogoPage({
             {/* RESULTADOS */}
             <section>
               <div className="mb-6 flex items-baseline justify-between border-b border-linea pb-4">
-                <h1 className="font-serif text-[30px] font-medium italic">{titulo}</h1>
+                <h1 className="font-serif text-[30px] font-medium italic">
+                  {titulo}
+                </h1>
                 <span className="text-[13px] text-gris">
                   {productos.length}{" "}
                   {productos.length === 1 ? "producto" : "productos"}

@@ -10,7 +10,13 @@
  * Requisito: `supabase start` y `.env.local` con las claves locales.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { admin, anonimo, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
+import {
+  admin,
+  anonimo,
+  crearAdmin,
+  crearUsuario,
+  type UsuarioPrueba,
+} from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import {
   asegurarConfig,
@@ -142,7 +148,10 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
         payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]),
       });
       const pago = await pagoDePedido(r.data.numero);
-      await adminUser.sb.rpc("validar_pago", { p_pago_id: pago!.id, aprobar: true });
+      await adminUser.sb.rpc("validar_pago", {
+        p_pago_id: pago!.id,
+        aprobar: true,
+      });
       const segunda = await adminUser.sb.rpc("validar_pago", {
         p_pago_id: pago!.id,
         aprobar: true,
@@ -236,7 +245,11 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
         payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 4 }]),
       });
       const pedidoId = (
-        await admin().from("pedidos").select("id").eq("numero", r.data.numero).single()
+        await admin()
+          .from("pedidos")
+          .select("id")
+          .eq("numero", r.data.numero)
+          .single()
       ).data!.id;
       const { error } = await adminUser.sb.rpc("cancelar_pedido", {
         p_pedido_id: pedidoId,
@@ -254,7 +267,9 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
     it("rechaza canje con puntos insuficientes", async () => {
       const cliente = await crearUsuario();
       usuarios.push(cliente.userId);
-      const { error } = await cliente.sb.rpc("canjear_puntos", { p_puntos: 50 });
+      const { error } = await cliente.sb.rpc("canjear_puntos", {
+        p_puntos: 50,
+      });
       expect(error?.message ?? "").toContain("PUNTOS_INSUFICIENTES");
     });
 
@@ -263,9 +278,14 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
       usuarios.push(cliente.userId);
       await admin()
         .from("cuenta_puntos")
-        .upsert({ cliente_id: cliente.clienteId, puntos: 100 }, { onConflict: "cliente_id" });
+        .upsert(
+          { cliente_id: cliente.clienteId, puntos: 100 },
+          { onConflict: "cliente_id" },
+        );
 
-      const { data, error } = await cliente.sb.rpc("canjear_puntos", { p_puntos: 60 });
+      const { data, error } = await cliente.sb.rpc("canjear_puntos", {
+        p_puntos: 60,
+      });
       expect(error).toBeNull();
       expect(Number(data.puntos_restantes)).toBe(40);
       expect(Number(data.saldo_generado)).toBe(60);
@@ -274,9 +294,11 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
         .from("saldos_a_favor")
         .select("monto, estado")
         .eq("cliente_id", cliente.clienteId);
-      expect((saldos ?? []).some((s) => Number(s.monto) === 60 && s.estado === "disponible")).toBe(
-        true,
-      );
+      expect(
+        (saldos ?? []).some(
+          (s) => Number(s.monto) === 60 && s.estado === "disponible",
+        ),
+      ).toBe(true);
     });
   });
 });

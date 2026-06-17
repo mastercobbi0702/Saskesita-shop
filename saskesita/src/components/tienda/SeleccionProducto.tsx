@@ -39,11 +39,21 @@ export default function SeleccionProducto({
 }: Props) {
   const { agregar } = useCarrito();
 
-  const tallas = useMemo(() => distintos(variantes.map((v) => v.talla)), [variantes]);
-  const colores = useMemo(() => distintos(variantes.map((v) => v.color)), [variantes]);
+  const tallas = useMemo(
+    () => distintos(variantes.map((v) => v.talla)),
+    [variantes],
+  );
+  const colores = useMemo(
+    () => distintos(variantes.map((v) => v.color)),
+    [variantes],
+  );
 
-  const [talla, setTalla] = useState<string | null>(tallas.length === 1 ? tallas[0] : null);
-  const [color, setColor] = useState<string | null>(colores.length === 1 ? colores[0] : null);
+  const [talla, setTalla] = useState<string | null>(
+    tallas.length === 1 ? tallas[0] : null,
+  );
+  const [color, setColor] = useState<string | null>(
+    colores.length === 1 ? colores[0] : null,
+  );
   const [cantidad, setCantidad] = useState(1);
   const [agregado, setAgregado] = useState(false);
 
@@ -62,9 +72,11 @@ export default function SeleccionProducto({
     : precioBase;
   const precio = variante?.precio ?? precioMin;
   const stock = variante?.stock ?? 0;
-  const faltaElegir = (tallas.length > 0 && !talla) || (colores.length > 0 && !color);
+  const faltaElegir =
+    (tallas.length > 0 && !talla) || (colores.length > 0 && !color);
   const agotado = !esPreventa && variante != null && stock <= 0;
-  const puedeAgregar = variante != null && !faltaElegir && (esPreventa || stock > 0);
+  const puedeAgregar =
+    variante != null && !faltaElegir && (esPreventa || stock > 0);
 
   const anticipoMonto =
     esPreventa && anticipoPct ? (precio * anticipoPct) / 100 : 0;
@@ -201,7 +213,9 @@ export default function SeleccionProducto({
           <button
             type="button"
             onClick={() =>
-              setCantidad((q) => (esPreventa ? q + 1 : Math.min(stock || 1, q + 1)))
+              setCantidad((q) =>
+                esPreventa ? q + 1 : Math.min(stock || 1, q + 1),
+              )
             }
             className="h-[44px] w-[42px] text-[18px] text-tinta disabled:opacity-40"
             disabled={!esPreventa && cantidad >= (stock || 1)}
@@ -231,7 +245,10 @@ export default function SeleccionProducto({
       {agregado && (
         <div className="mb-2 flex items-center justify-between gap-3 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave px-4 py-[10px] text-[13.5px] text-tinta">
           <span>¡Agregado al carrito! 🎀</span>
-          <Link href="/carrito" className="font-semibold text-rosa-vivo underline">
+          <Link
+            href="/carrito"
+            className="font-semibold text-rosa-vivo underline"
+          >
             Ver carrito →
           </Link>
         </div>

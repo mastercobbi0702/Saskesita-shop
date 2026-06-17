@@ -60,12 +60,14 @@ Los comprobantes de **transferencia manual** se guardan en un bucket
 apunta a la ruta dentro de ese bucket.
 
 ### Crearlo desde el panel
+
 1. Ve a **Storage** → **New bucket**.
 2. Nombre: `comprobantes`.
 3. Desmarca **Public bucket** (debe quedar **privado**).
 4. **Create bucket**.
 
 ### Crearlo por SQL (alternativa)
+
 ```sql
 insert into storage.buckets (id, name, public)
 values ('comprobantes', 'comprobantes', false)

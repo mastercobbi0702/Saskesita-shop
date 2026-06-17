@@ -30,8 +30,8 @@ export default function TerminosPage() {
 
           <p className="mt-8">
             Al navegar y realizar compras en <strong>Saskesita</strong> aceptas
-            los presentes Términos y Condiciones. Te pedimos leerlos con atención
-            antes de hacer un pedido.
+            los presentes Términos y Condiciones. Te pedimos leerlos con
+            atención antes de hacer un pedido.
           </p>
 
           <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
@@ -40,9 +40,9 @@ export default function TerminosPage() {
           <p className="mt-3">
             Saskesita es una tienda en línea de coleccionables japoneses
             (figuras, blind box, peluches y mangas, entre otros) operada desde
-            Acapulco, Guerrero, México, con envíos a todo el país. Estos términos
-            regulan el uso del sitio y la relación de compraventa entre Saskesita
-            y la persona usuaria.
+            Acapulco, Guerrero, México, con envíos a todo el país. Estos
+            términos regulan el uso del sitio y la relación de compraventa entre
+            Saskesita y la persona usuaria.
           </p>
 
           <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
@@ -50,21 +50,22 @@ export default function TerminosPage() {
           </h2>
           <p className="mt-3">
             Para algunos servicios puedes crear una cuenta. Eres responsable de
-            mantener la confidencialidad de tus credenciales y de la veracidad de
-            los datos que proporciones, especialmente la dirección de envío y los
-            datos de contacto. Los datos de contacto incorrectos pueden retrasar
-            o impedir la entrega de tu pedido.
+            mantener la confidencialidad de tus credenciales y de la veracidad
+            de los datos que proporciones, especialmente la dirección de envío y
+            los datos de contacto. Los datos de contacto incorrectos pueden
+            retrasar o impedir la entrega de tu pedido.
           </p>
 
           <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
             3. Precios
           </h2>
           <p className="mt-3">
-            Todos los precios se muestran en <strong>pesos mexicanos (MXN)</strong>{" "}
-            e incluyen los impuestos aplicables, salvo que se indique lo
-            contrario. Los precios pueden cambiar sin previo aviso; el precio
-            válido es el vigente al momento de confirmar tu pedido. El costo de
-            envío se calcula y muestra durante el proceso de compra.
+            Todos los precios se muestran en{" "}
+            <strong>pesos mexicanos (MXN)</strong> e incluyen los impuestos
+            aplicables, salvo que se indique lo contrario. Los precios pueden
+            cambiar sin previo aviso; el precio válido es el vigente al momento
+            de confirmar tu pedido. El costo de envío se calcula y muestra
+            durante el proceso de compra.
           </p>
 
           <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
@@ -82,19 +83,20 @@ export default function TerminosPage() {
             5. Preventas
           </h2>
           <p className="mt-3">
-            Algunos productos se ofrecen en <strong>preventa</strong>: se importan
-            desde Japón y llegan en una fecha posterior estimada. Para asegurar
-            tu pieza pagas un <strong>anticipo</strong> (configurable según el
-            producto, comúnmente del <strong>30%, 50% o 100%</strong> del precio).
+            Algunos productos se ofrecen en <strong>preventa</strong>: se
+            importan desde Japón y llegan en una fecha posterior estimada. Para
+            asegurar tu pieza pagas un <strong>anticipo</strong> (configurable
+            según el producto, comúnmente del <strong>30%, 50% o 100%</strong>{" "}
+            del precio).
           </p>
           <ul className="mt-3 list-disc space-y-1 pl-6">
             <li>
-              Cuentas con <strong>7 días</strong> para liquidar el saldo restante
-              a partir del aviso de que el producto está disponible.
+              Cuentas con <strong>7 días</strong> para liquidar el saldo
+              restante a partir del aviso de que el producto está disponible.
             </li>
             <li>
-              El anticipo <strong>no es reembolsable en efectivo</strong>. En caso
-              de cancelación, el monto se convierte en{" "}
+              El anticipo <strong>no es reembolsable en efectivo</strong>. En
+              caso de cancelación, el monto se convierte en{" "}
               <strong>saldo a favor</strong> que podrás usar en futuras compras.
             </li>
             <li>
@@ -108,9 +110,9 @@ export default function TerminosPage() {
           </h2>
           <p className="mt-3">
             Realizamos envíos a todo México mediante distintas paqueterías. El
-            costo y los tiempos estimados se muestran en el checkout y dependen de
-            tu ubicación y del peso del pedido. El envío es gratuito a partir del
-            monto indicado en la sección de{" "}
+            costo y los tiempos estimados se muestran en el checkout y dependen
+            de tu ubicación y del peso del pedido. El envío es gratuito a partir
+            del monto indicado en la sección de{" "}
             <a className="text-rosa-vivo hover:underline" href="/ayuda">
               Ayuda
             </a>
@@ -133,11 +135,12 @@ export default function TerminosPage() {
             8. Productos originales importados
           </h2>
           <p className="mt-3">
-            Nuestros productos son artículos <strong>originales importados desde
-            Japón</strong>. Las imágenes son ilustrativas y pueden presentar
-            variaciones menores de color o empaque respecto al producto final. Las
-            marcas y personajes pertenecen a sus respectivos titulares; Saskesita
-            actúa únicamente como distribuidor.
+            Nuestros productos son artículos{" "}
+            <strong>originales importados desde Japón</strong>. Las imágenes son
+            ilustrativas y pueden presentar variaciones menores de color o
+            empaque respecto al producto final. Las marcas y personajes
+            pertenecen a sus respectivos titulares; Saskesita actúa únicamente
+            como distribuidor.
           </p>
 
           <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">

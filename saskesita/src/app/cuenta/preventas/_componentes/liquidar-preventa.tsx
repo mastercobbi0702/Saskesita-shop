@@ -49,7 +49,10 @@ export function LiquidarPreventa({
   const [pendiente, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   // Pago de saldo recién creado en esta sesión (antes de que llegue el refresh).
-  const [pagoLocal, setPagoLocal] = useState<{ pagoId: string; monto: number } | null>(null);
+  const [pagoLocal, setPagoLocal] = useState<{
+    pagoId: string;
+    monto: number;
+  } | null>(null);
 
   // 1) Preventa aún sin llegar: aviso inerte, igual que hoy.
   if (!estado.listaParaLiquidar) {
@@ -74,25 +77,23 @@ export function LiquidarPreventa({
     return (
       <div className="w-full">
         <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#E2C9DC] bg-[#F3E6EF] px-[16px] py-[7px] text-[12px] uppercase tracking-[0.08em] text-[#9a5a8a]">
-          <span className="h-[7px] w-[7px] rounded-full bg-current" aria-hidden />
+          <span
+            className="h-[7px] w-[7px] rounded-full bg-current"
+            aria-hidden
+          />
           Saldo en revisión
         </div>
         {estado.tieneComprobante ? (
-          <p
-            role="status"
-            className="text-[13px] text-gris"
-          >
-            Comprobante recibido, validando. Te avisaremos en cuanto quede liquidada. 💌
+          <p role="status" className="text-[13px] text-gris">
+            Comprobante recibido, validando. Te avisaremos en cuanto quede
+            liquidada. 💌
           </p>
         ) : (
           <PanelTransferencia
             monto={estado.pagoSaldo.monto}
             datosBancarios={datosBancarios}
           >
-            <SubirComprobante
-              pagoId={estado.pagoSaldo.id}
-              userId={userId}
-            />
+            <SubirComprobante pagoId={estado.pagoSaldo.id} userId={userId} />
           </PanelTransferencia>
         )}
       </div>
@@ -104,7 +105,10 @@ export function LiquidarPreventa({
   if (pagoLocal) {
     return (
       <div className="w-full">
-        <PanelTransferencia monto={pagoLocal.monto} datosBancarios={datosBancarios}>
+        <PanelTransferencia
+          monto={pagoLocal.monto}
+          datosBancarios={datosBancarios}
+        >
           <SubirComprobante pagoId={pagoLocal.pagoId} userId={userId} />
         </PanelTransferencia>
       </div>
@@ -190,8 +194,8 @@ function PanelTransferencia({
         </p>
       )}
       <p className="mt-4 mb-3 text-[13px] text-gris">
-        Transfiere el saldo y sube tu comprobante aquí. Lo validamos y dejamos tu
-        pieza lista para envío.
+        Transfiere el saldo y sube tu comprobante aquí. Lo validamos y dejamos
+        tu pieza lista para envío.
       </p>
       {children}
     </div>

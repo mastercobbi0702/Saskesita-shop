@@ -6,7 +6,8 @@ import BannerCookies from "@/components/BannerCookies";
 import AnalyticsConsentido from "@/components/AnalyticsConsentido";
 import "./globals.css";
 
-const SITIO = process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
+const SITIO =
+  process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
 
 const quicksand = Quicksand({
   variable: "--font-titulo",

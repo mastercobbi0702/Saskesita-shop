@@ -198,7 +198,9 @@ export default async function PaginaReportes() {
         </div>
 
         <div className="mt-5 rounded-md border border-linea bg-white p-6">
-          <h3 className="font-serif text-base text-tinta">Pedidos por estado</h3>
+          <h3 className="font-serif text-base text-tinta">
+            Pedidos por estado
+          </h3>
           {desglosePedidos.length === 0 ? (
             <p className="mt-2 text-sm text-gris">Todavía no hay pedidos.</p>
           ) : (

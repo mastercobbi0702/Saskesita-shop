@@ -42,7 +42,9 @@ export default async function PaginaDashboard() {
   ];
 
   // Estados con al menos un pedido, para el desglose.
-  const desglose = (Object.entries(m.pedidosPorEstado) as [EstadoPedido, number][])
+  const desglose = (
+    Object.entries(m.pedidosPorEstado) as [EstadoPedido, number][]
+  )
     .filter(([, n]) => n > 0)
     .sort((a, b) => b[1] - a[1]);
 

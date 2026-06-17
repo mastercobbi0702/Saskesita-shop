@@ -13,9 +13,7 @@ import { correoPagoConfirmado } from "@/lib/correo/plantillas";
  * un mensaje amable y se devuelve un resultado tipado para el cliente.
  */
 
-export type ResultadoAccion =
-  | { ok: true }
-  | { ok: false; error: string };
+export type ResultadoAccion = { ok: true } | { ok: false; error: string };
 
 export type ResultadoAjuste =
   | { ok: true; stock: number }
@@ -79,7 +77,9 @@ export async function validarPagoAction(
           .select("pedidos(numero, email)")
           .eq("id", pagoId)
           .maybeSingle();
-        const pedido = (data as { pedidos: { numero: string; email: string } | null } | null)?.pedidos;
+        const pedido = (
+          data as { pedidos: { numero: string; email: string } | null } | null
+        )?.pedidos;
         if (pedido?.email) {
           const { asunto, html } = correoPagoConfirmado(pedido.numero);
           await enviarCorreo({ para: pedido.email, asunto, html });

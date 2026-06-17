@@ -11,7 +11,12 @@
  *   liberar_reservas_vencidas()  — pedido sin pagar > 24 h → reserva liberada.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
+import {
+  admin,
+  crearAdmin,
+  crearUsuario,
+  type UsuarioPrueba,
+} from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import {
   asegurarConfig,
@@ -90,8 +95,13 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
 
     // 2) El admin valida el ANTICIPO → el pedido pasa a 'preventa_anticipo'.
     const anticipo = await pagoDePedido(r.data.numero);
-    await adminUser.sb.rpc("validar_pago", { p_pago_id: anticipo!.id, aprobar: true });
-    expect((await pedidoPorNumero(r.data.numero)).estado).toBe("preventa_anticipo");
+    await adminUser.sb.rpc("validar_pago", {
+      p_pago_id: anticipo!.id,
+      aprobar: true,
+    });
+    expect((await pedidoPorNumero(r.data.numero)).estado).toBe(
+      "preventa_anticipo",
+    );
 
     // 3) El admin marca la preventa como lista (llegó el producto).
     const listo = await adminUser.sb.rpc("marcar_preventa_lista", {
@@ -120,33 +130,58 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
   it("crear_pago_saldo_preventa rechaza si la preventa no está marcada lista", async () => {
     const cliente = await crearUsuario();
     usuarios.push(cliente.userId);
-    const v = await crearVariante({ precio: 1000, stock: 10, esPreventa: true, anticipoPct: 50 });
+    const v = await crearVariante({
+      precio: 1000,
+      stock: 10,
+      esPreventa: true,
+      anticipoPct: 50,
+    });
     const r = await cliente.sb.rpc("crear_pedido", {
-      payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], { email: cliente.email }),
+      payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
+        email: cliente.email,
+      }),
     });
     const pedido = await pedidoPorNumero(r.data.numero);
     const anticipo = await pagoDePedido(r.data.numero);
-    await adminUser.sb.rpc("validar_pago", { p_pago_id: anticipo!.id, aprobar: true });
+    await adminUser.sb.rpc("validar_pago", {
+      p_pago_id: anticipo!.id,
+      aprobar: true,
+    });
     // Sin marcar_preventa_lista → no se puede liquidar.
-    const saldo = await cliente.sb.rpc("crear_pago_saldo_preventa", { p_pedido_id: pedido.id });
+    const saldo = await cliente.sb.rpc("crear_pago_saldo_preventa", {
+      p_pedido_id: pedido.id,
+    });
     expect(saldo.error?.message ?? "").toContain("PREVENTA_NO_LISTA");
   });
 
   it("vencer_anticipos_preventa cancela una preventa lista no liquidada y abona el anticipo como saldo a favor", async () => {
     const cliente = await crearUsuario();
     usuarios.push(cliente.userId);
-    const v = await crearVariante({ precio: 1000, stock: 10, esPreventa: true, anticipoPct: 50 });
+    const v = await crearVariante({
+      precio: 1000,
+      stock: 10,
+      esPreventa: true,
+      anticipoPct: 50,
+    });
     const r = await cliente.sb.rpc("crear_pedido", {
-      payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], { email: cliente.email }),
+      payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
+        email: cliente.email,
+      }),
     });
     const pedido = await pedidoPorNumero(r.data.numero);
     const anticipo = await pagoDePedido(r.data.numero);
-    await adminUser.sb.rpc("validar_pago", { p_pago_id: anticipo!.id, aprobar: true });
+    await adminUser.sb.rpc("validar_pago", {
+      p_pago_id: anticipo!.id,
+      aprobar: true,
+    });
     await adminUser.sb.rpc("marcar_preventa_lista", { p_pedido_id: pedido.id });
 
     // Antigüedad: la marcamos lista hace 10 días (el corte es 7 días).
     const hace10dias = new Date(Date.now() - 10 * 86_400_000).toISOString();
-    await admin().from("pedidos").update({ preventa_lista_en: hace10dias }).eq("id", pedido.id);
+    await admin()
+      .from("pedidos")
+      .update({ preventa_lista_en: hace10dias })
+      .eq("id", pedido.id);
 
     const venc = await admin().rpc("vencer_anticipos_preventa");
     expect(venc.error).toBeNull();
@@ -158,7 +193,10 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
       .eq("cliente_id", cliente.clienteId);
     expect(
       (saldos ?? []).some(
-        (s) => Number(s.monto) === 500 && s.origen === "anticipo_no_liquidado" && s.estado === "disponible",
+        (s) =>
+          Number(s.monto) === 500 &&
+          s.origen === "anticipo_no_liquidado" &&
+          s.estado === "disponible",
       ),
     ).toBe(true);
   });
@@ -173,7 +211,10 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
 
     const pedido = await pedidoPorNumero(r.data.numero);
     const hace2dias = new Date(Date.now() - 2 * 86_400_000).toISOString();
-    await admin().from("pedidos").update({ creado_en: hace2dias }).eq("id", pedido.id);
+    await admin()
+      .from("pedidos")
+      .update({ creado_en: hace2dias })
+      .eq("id", pedido.id);
 
     const lib = await admin().rpc("liberar_reservas_vencidas");
     expect(lib.error).toBeNull();

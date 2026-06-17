@@ -79,6 +79,15 @@ export default defineConfig({
       testMatch: /.*\.admin\.spec\.ts/,
       dependencies: ["setup"],
     },
+
+    // Accesibilidad automatizada (sin sesión): recorre las rutas públicas y las
+    // analiza con axe-core. Corre contra el webServer (build de producción), igual
+    // que "publico"/"dinero". Ver `tests/a11y.publico.spec.ts`.
+    {
+      name: "a11y",
+      use: { ...devices["Desktop Chrome"] },
+      testMatch: /.*\.a11y\.spec\.ts/,
+    },
   ],
 
   // Corremos contra el BUILD DE PRODUCCIÓN (no `next dev`): sin Fast Refresh ni

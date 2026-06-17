@@ -142,7 +142,10 @@ export function correoPagoConfirmado(numero: string): Correo {
     <p style="font-size:15px;">Tu pedido <strong>${escaparHtml(numero)}</strong> ya está pagado y lo estamos preparando con mucho cariño.</p>
     <p style="font-size:14px;color:${GRIS};">Te avisaremos cuando salga en camino con su número de guía.</p>
     ${boton("Ver mi pedido", `${SITIO}/confirmacion/${encodeURIComponent(numero)}`)}`;
-  return { asunto: `Pago confirmado · Pedido ${numero}`, html: envolver(contenido) };
+  return {
+    asunto: `Pago confirmado · Pedido ${numero}`,
+    html: envolver(contenido),
+  };
 }
 
 /** Preventa lista para liquidar: la pieza llegó y el cliente debe pagar el saldo. */

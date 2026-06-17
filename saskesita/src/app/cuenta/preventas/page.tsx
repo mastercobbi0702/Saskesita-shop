@@ -81,8 +81,8 @@ export default async function PreventasPage({
             {pesos(saldoTotal)}
           </div>
           <div className="text-[13.5px] text-[#5a4750]">
-            Ya puedes aplicarlo al pagar · se descuenta de lo que pagas hoy en el
-            checkout.
+            Ya puedes aplicarlo al pagar · se descuenta de lo que pagas hoy en
+            el checkout.
           </div>
         </div>
       </div>

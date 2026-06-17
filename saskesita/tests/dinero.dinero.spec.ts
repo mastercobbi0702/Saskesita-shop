@@ -60,12 +60,16 @@ test.describe("E2E · flujo de dinero (crea pedido real)", () => {
     const email = `${MARCA}-e2e@saskesita.test`;
     await page.getByPlaceholder("Tu nombre completo").fill("QA E2E");
     await page.getByPlaceholder("correo@ejemplo.com").fill(email);
-    await page.getByPlaceholder("Calle, número, colonia").fill("Calle de Prueba 1");
+    await page
+      .getByPlaceholder("Calle, número, colonia")
+      .fill("Calle de Prueba 1");
     await page.getByPlaceholder("Acapulco").fill("Acapulco");
     await page.getByPlaceholder("Guerrero").fill("Guerrero");
     await page.getByPlaceholder("39300").fill("39300");
     await page.getByRole("radio", { name: /Estafeta/ }).check({ force: true });
-    await page.getByRole("radio", { name: /Transferencia manual/ }).check({ force: true });
+    await page
+      .getByRole("radio", { name: /Transferencia manual/ })
+      .check({ force: true });
 
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
@@ -121,7 +125,9 @@ test.describe("E2E · flujo de dinero (crea pedido real)", () => {
     await page.getByPlaceholder("Guerrero").fill("Guerrero");
     await page.getByPlaceholder("39300").fill("39300");
     await page.getByRole("radio", { name: /Estafeta/ }).check({ force: true });
-    await page.getByRole("radio", { name: /Transferencia manual/ }).check({ force: true });
+    await page
+      .getByRole("radio", { name: /Transferencia manual/ })
+      .check({ force: true });
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
     await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });

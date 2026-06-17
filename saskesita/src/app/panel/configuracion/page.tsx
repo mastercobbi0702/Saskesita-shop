@@ -35,7 +35,9 @@ export default async function PaginaConfiguracion() {
 
       <FormTarifasEnvio inicial={leerTarifasEnvio(config.tarifas_envio)} />
       <FormUmbralEnvio inicial={leerUmbral(config.umbral_envio_gratis)} />
-      <FormDatosBancarios inicial={leerDatosBancarios(config.datos_bancarios)} />
+      <FormDatosBancarios
+        inicial={leerDatosBancarios(config.datos_bancarios)}
+      />
       <FormContacto inicial={leerContacto(config.contacto)} />
       <FormTextosLegales inicial={leerTextosLegales(config.textos_legales)} />
     </div>

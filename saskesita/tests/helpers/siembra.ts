@@ -56,7 +56,8 @@ export async function crearVariante(opts: {
     })
     .select("id")
     .single();
-  if (ev || !variante) throw new Error(`crearVariante variante: ${ev?.message}`);
+  if (ev || !variante)
+    throw new Error(`crearVariante variante: ${ev?.message}`);
 
   const { error: ei } = await a.from("inventario").insert({
     variante_id: variante.id,
@@ -87,12 +88,13 @@ export async function inventarioDe(
  */
 export async function asegurarConfig(): Promise<void> {
   const a = admin();
-  await a
-    .from("configuracion")
-    .upsert(
-      { clave: "tarifas_envio", valor: { estafeta: 250, fedex: 300, correos: 100 } },
-      { onConflict: "clave" },
-    );
+  await a.from("configuracion").upsert(
+    {
+      clave: "tarifas_envio",
+      valor: { estafeta: 250, fedex: 300, correos: 100 },
+    },
+    { onConflict: "clave" },
+  );
   await a
     .from("configuracion")
     .upsert(

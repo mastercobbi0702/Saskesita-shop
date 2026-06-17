@@ -59,28 +59,36 @@ test.describe("Checkout", () => {
   test("con el carrito vacío muestra el estado vacío", async ({ page }) => {
     await irAlCheckout(page, []);
 
-    await expect(page.getByRole("heading", { name: "Tu carrito está vacío" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Ver catálogo" })).toHaveAttribute(
-      "href",
-      "/catalogo",
-    );
+    await expect(
+      page.getByRole("heading", { name: "Tu carrito está vacío" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Ver catálogo" }),
+    ).toHaveAttribute("href", "/catalogo");
   });
 
   test("muestra los 3 bloques: Datos, Envío y Pago", async ({ page }) => {
     await irAlCheckout(page);
 
-    await expect(page.getByRole("heading", { name: "Tus datos" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Tus datos" }),
+    ).toBeVisible();
     await expect(page.getByRole("heading", { name: "Envío" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Método de pago" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Método de pago" }),
+    ).toBeVisible();
   });
 
-  test("selector de paquetería con sus tarifas (subtotal < $5,000)", async ({ page }) => {
+  test("selector de paquetería con sus tarifas (subtotal < $5,000)", async ({
+    page,
+  }) => {
     await irAlCheckout(page);
 
-    // Estafeta / FedEx / Correos, cada uno con su tarifa del seed dentro de su
-    // propio botón (la tarifa de Estafeta también aparece en el resumen, así que
-    // verificamos dentro del botón para evitar ambigüedad).
-    // Las opciones de paquetería son radios accesibles (role="radio").
+    // Estafeta / FedEx / Correos, cada uno con su tarifa del seed. Las opciones
+    // son radios accesibles (<input type="radio"> dentro de un <label> que
+    // incluye nombre, descripción y tarifa). La tarifa también aparece en el
+    // resumen, así que en vez de buscarla suelta (ambiguo) verificamos que forme
+    // parte del NOMBRE ACCESIBLE del radio (= texto de su label).
     const estafeta = page.getByRole("radio", { name: /Estafeta/ });
     const fedex = page.getByRole("radio", { name: /FedEx/ });
     const correos = page.getByRole("radio", { name: /Correos de México/ });
@@ -89,21 +97,27 @@ test.describe("Checkout", () => {
     await expect(fedex).toBeVisible();
     await expect(correos).toBeVisible();
 
-    await expect(estafeta.getByText("$250.00")).toBeVisible();
-    await expect(fedex.getByText("$300.00")).toBeVisible();
-    await expect(correos.getByText("$100.00")).toBeVisible();
+    await expect(estafeta).toHaveAccessibleName(/\$?250\.00/);
+    await expect(fedex).toHaveAccessibleName(/\$?300\.00/);
+    await expect(correos).toHaveAccessibleName(/\$?100\.00/);
   });
 
   test("muestra los 3 métodos de pago", async ({ page }) => {
     await irAlCheckout(page);
 
-    await expect(page.getByText("Tarjeta / Meses sin intereses / OXXO")).toBeVisible();
+    await expect(
+      page.getByText("Tarjeta / Meses sin intereses / OXXO"),
+    ).toBeVisible();
     // SPEI se ocultó (aún no tiene flujo de conciliación): quedan 3 métodos.
-    await expect(page.getByText("Transferencia manual", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Transferencia manual", { exact: true }),
+    ).toBeVisible();
     await expect(page.getByText("Pago contra entrega")).toBeVisible();
   });
 
-  test("el resumen muestra subtotal, envío y 'A pagar hoy'", async ({ page }) => {
+  test("el resumen muestra subtotal, envío y 'A pagar hoy'", async ({
+    page,
+  }) => {
     await irAlCheckout(page);
 
     await expect(page.getByText("Subtotal", { exact: true })).toBeVisible();
@@ -121,10 +135,14 @@ test.describe("Checkout", () => {
     await expect(page.getByText(/envío gratis/i)).toBeVisible();
   });
 
-  test("contra entrega: deshabilitado sin CP de Acapulco, se habilita con 39300", async ({ page }) => {
+  test("contra entrega: deshabilitado sin CP de Acapulco, se habilita con 39300", async ({
+    page,
+  }) => {
     await irAlCheckout(page);
 
-    const contraEntrega = page.getByRole("radio", { name: /Pago contra entrega/ });
+    const contraEntrega = page.getByRole("radio", {
+      name: /Pago contra entrega/,
+    });
 
     // Sin CP, el método solo-Acapulco está deshabilitado.
     await expect(contraEntrega).toBeDisabled();
@@ -134,7 +152,9 @@ test.describe("Checkout", () => {
     await expect(contraEntrega).toBeEnabled();
   });
 
-  test("validación: nombre vacío muestra 'Escribe tu nombre.'", async ({ page }) => {
+  test("validación: nombre vacío muestra 'Escribe tu nombre.'", async ({
+    page,
+  }) => {
     await irAlCheckout(page);
 
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
@@ -142,7 +162,9 @@ test.describe("Checkout", () => {
     await expect(page.getByText("Escribe tu nombre.")).toBeVisible();
   });
 
-  test("validación: correo inválido muestra 'Escribe un correo válido.'", async ({ page }) => {
+  test("validación: correo inválido muestra 'Escribe un correo válido.'", async ({
+    page,
+  }) => {
     await irAlCheckout(page);
 
     await page.getByPlaceholder("Tu nombre completo").fill("Ana López");
@@ -153,7 +175,9 @@ test.describe("Checkout", () => {
     await expect(page.getByText("Escribe un correo válido.")).toBeVisible();
   });
 
-  test("validación: dirección incompleta muestra 'Completa tu dirección de envío.'", async ({ page }) => {
+  test("validación: dirección incompleta muestra 'Completa tu dirección de envío.'", async ({
+    page,
+  }) => {
     await irAlCheckout(page);
 
     await page.getByPlaceholder("Tu nombre completo").fill("Ana López");
@@ -161,6 +185,8 @@ test.describe("Checkout", () => {
     // Sin dirección (calle/ciudad/estado/cp vacíos).
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
-    await expect(page.getByText("Completa tu dirección de envío.")).toBeVisible();
+    await expect(
+      page.getByText("Completa tu dirección de envío."),
+    ).toBeVisible();
   });
 });

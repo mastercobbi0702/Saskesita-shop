@@ -53,8 +53,8 @@ export default function AyudaPage() {
           </ol>
           <p className="mt-4">
             En el caso de <strong>preventas</strong>, pagas un anticipo para
-            asegurar tu pieza y liquidas el saldo cuando llega a México (tienes 7
-            días para hacerlo).
+            asegurar tu pieza y liquidas el saldo cuando llega a México (tienes
+            7 días para hacerlo).
           </p>
 
           {/* ── Envíos y pagos ── */}
@@ -140,8 +140,8 @@ export default function AyudaPage() {
               <p className="mt-2">
                 Los productos en existencia se envían en cuanto se confirma el
                 pago; el tiempo de entrega depende de la paquetería y de tu
-                ubicación. Las preventas llegan a México en la fecha estimada del
-                producto y luego se envían a tu domicilio.
+                ubicación. Las preventas llegan a México en la fecha estimada
+                del producto y luego se envían a tu domicilio.
               </p>
             </div>
 
@@ -152,8 +152,8 @@ export default function AyudaPage() {
               <p className="mt-2">
                 Por cada compra acumulas puntos equivalentes al{" "}
                 <strong>1%</strong> de tu gasto. Cada{" "}
-                <strong>1 punto equivale a $1 MXN</strong> de descuento que puedes
-                aplicar en tus próximas compras.
+                <strong>1 punto equivale a $1 MXN</strong> de descuento que
+                puedes aplicar en tus próximas compras.
               </p>
             </div>
           </div>

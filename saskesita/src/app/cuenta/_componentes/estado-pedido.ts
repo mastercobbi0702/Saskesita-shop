@@ -17,7 +17,10 @@ const MAPA: Record<EstadoPedido, PresentacionEstado> = {
   pendiente_pago: { etiqueta: "Pendiente de pago", clases: GRIS },
   por_validar: { etiqueta: "Validando pago", clases: DORADO },
   pagado: { etiqueta: "Pagado", clases: VERDE },
-  preventa_anticipo: { etiqueta: "Preventa (anticipo pagado)", clases: ROSA_VIVO },
+  preventa_anticipo: {
+    etiqueta: "Preventa (anticipo pagado)",
+    clases: ROSA_VIVO,
+  },
   en_preparacion: { etiqueta: "En preparación", clases: DORADO },
   enviado: { etiqueta: "Enviado", clases: VERDE },
   en_reparto: { etiqueta: "En reparto", clases: VERDE },

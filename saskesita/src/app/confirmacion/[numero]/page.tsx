@@ -34,7 +34,11 @@ export default async function ConfirmacionPage({
   searchParams,
 }: {
   params: Promise<{ numero: string }>;
-  searchParams: Promise<{ email?: string; status?: string; collection_status?: string }>;
+  searchParams: Promise<{
+    email?: string;
+    status?: string;
+    collection_status?: string;
+  }>;
 }) {
   const { numero } = await params;
   const sp = await searchParams;
@@ -121,10 +125,11 @@ export default async function ConfirmacionPage({
               </p>
             </div>
 
-            {(sp.status === "approved" || sp.collection_status === "approved") && (
+            {(sp.status === "approved" ||
+              sp.collection_status === "approved") && (
               <div className="mt-6 rounded-[12px] border border-[#BFE3C6] bg-[#EAF6EC] p-[14px_18px] text-center text-[14px] text-verde">
-                ✅ Mercado Pago aprobó tu pago. En cuanto lo confirmemos verás tu
-                pedido como pagado.
+                ✅ Mercado Pago aprobó tu pago. En cuanto lo confirmemos verás
+                tu pedido como pagado.
               </div>
             )}
 
@@ -266,8 +271,8 @@ export default async function ConfirmacionPage({
                   Enlace de pago
                 </h2>
                 <p className="text-[13.5px] text-gris">
-                  En breve te enviaremos a tu correo el enlace de pago de Mercado
-                  Pago (tarjeta, MSI u OXXO).
+                  En breve te enviaremos a tu correo el enlace de pago de
+                  Mercado Pago (tarjeta, MSI u OXXO).
                 </p>
               </div>
             )}

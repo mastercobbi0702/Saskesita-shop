@@ -16,9 +16,11 @@ export const metadata: Metadata = {
 function emojiProducto(nombre: string): string {
   const n = nombre.toLowerCase();
   if (n.includes("peluche") || n.includes("plush")) return "🧸";
-  if (n.includes("blind") || n.includes("box") || n.includes("sonny")) return "🎁";
+  if (n.includes("blind") || n.includes("box") || n.includes("sonny"))
+    return "🎁";
   if (n.includes("manga") || n.includes("libro")) return "📚";
-  if (n.includes("figura") || n.includes("goku") || n.includes("dragon")) return "🎎";
+  if (n.includes("figura") || n.includes("goku") || n.includes("dragon"))
+    return "🎎";
   return "🌸";
 }
 
@@ -68,7 +70,10 @@ export default async function MisPedidosPage({
         pedidos.map((pedido) => {
           const estado = presentacionEstado(pedido.estado);
           const items = pedido.pedido_items ?? [];
-          const totalArticulos = items.reduce((acc, it) => acc + it.cantidad, 0);
+          const totalArticulos = items.reduce(
+            (acc, it) => acc + it.cantidad,
+            0,
+          );
           const thumbs = items.slice(0, 3);
 
           return (

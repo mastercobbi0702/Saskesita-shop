@@ -34,7 +34,9 @@ setup("autenticar cliente de prueba", async ({ page }) => {
   await page.getByRole("button", { name: "Iniciar sesión" }).click();
 
   await page.waitForURL("**/cuenta**", { timeout: 15_000 });
-  await expect(page.getByRole("heading", { name: "Mis pedidos" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Mis pedidos" }),
+  ).toBeVisible();
   await page.context().storageState({ path: CLIENTE });
 });
 

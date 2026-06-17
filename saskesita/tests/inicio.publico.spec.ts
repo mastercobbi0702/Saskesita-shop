@@ -30,7 +30,9 @@ test.describe("Inicio público (/)", () => {
     expect(ok).toBeTruthy();
   });
 
-  test('el CTA "Ver catálogo" enlaza a /catalogo y navega', async ({ page }) => {
+  test('el CTA "Ver catálogo" enlaza a /catalogo y navega', async ({
+    page,
+  }) => {
     const cta = page.getByRole("link", { name: "Ver catálogo" });
     await expect(cta).toBeVisible();
     await expect(cta).toHaveAttribute("href", "/catalogo");

@@ -76,7 +76,9 @@ export default async function PaginaPedidos({
       <nav className="mb-5 flex flex-wrap gap-2">
         {FILTROS.map((f) => {
           const activo = f.estado === filtro || (!f.estado && !filtro);
-          const href = f.estado ? `/panel/pedidos?estado=${f.estado}` : "/panel/pedidos";
+          const href = f.estado
+            ? `/panel/pedidos?estado=${f.estado}`
+            : "/panel/pedidos";
           return (
             <Link
               key={f.etiqueta}

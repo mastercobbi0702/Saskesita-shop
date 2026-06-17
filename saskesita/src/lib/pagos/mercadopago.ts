@@ -80,9 +80,7 @@ export async function crearPreferencia(
  * que el webhook pueda validar en profundidad, el importe cobrado
  * (`transaction_amount`) y la moneda (`currency_id`) tal como los reporta MP.
  */
-export async function verificarPago(
-  paymentId: string,
-): Promise<{
+export async function verificarPago(paymentId: string): Promise<{
   aprobado: boolean;
   referencia: string | null;
   monto: number | null;
@@ -108,7 +106,8 @@ export async function verificarPago(
   return {
     aprobado: p.status === "approved",
     referencia: p.external_reference ?? null,
-    monto: typeof p.transaction_amount === "number" ? p.transaction_amount : null,
+    monto:
+      typeof p.transaction_amount === "number" ? p.transaction_amount : null,
     moneda: p.currency_id ?? null,
   };
 }

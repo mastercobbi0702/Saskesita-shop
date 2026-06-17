@@ -3,10 +3,7 @@ import { notFound } from "next/navigation";
 import { requiereRol } from "@/lib/auth/roles";
 import { obtenerPedido } from "@/lib/datos/admin";
 import { pesos } from "@/lib/formato";
-import {
-  BadgeEstado,
-  etiquetaMetodo,
-} from "../../_componentes/etiquetas";
+import { BadgeEstado, etiquetaMetodo } from "../../_componentes/etiquetas";
 import { PanelAccionesPedido } from "./_componentes/panel-acciones-pedido";
 import type { EstadoPago, Paqueteria } from "@/types/database";
 
@@ -251,7 +248,9 @@ export default async function PaginaPedidoDetalle({
                   Tipo
                 </dt>
                 <dd className="text-tinta">
-                  {pedido.es_invitado ? "Compró como invitado" : "Cliente registrado"}
+                  {pedido.es_invitado
+                    ? "Compró como invitado"
+                    : "Cliente registrado"}
                 </dd>
               </div>
             </dl>

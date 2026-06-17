@@ -12,9 +12,7 @@ import { createClient } from "@/lib/supabase/server";
  * el componente cliente; aquí solo se guarda la referencia (`archivo_url`).
  */
 
-export type ResultadoAccion =
-  | { ok: true }
-  | { ok: false; error: string };
+export type ResultadoAccion = { ok: true } | { ok: false; error: string };
 
 export async function registrarComprobanteAction(
   pagoId: string,

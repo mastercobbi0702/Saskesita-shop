@@ -20,9 +20,7 @@ test.describe("Login (/login)", () => {
     await expect(
       page.getByRole("heading", { name: "Iniciar sesión" }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("textbox", { name: "Correo" }),
-    ).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Correo" })).toBeVisible();
     await expect(
       page.getByRole("textbox", { name: "Contraseña" }),
     ).toBeVisible();

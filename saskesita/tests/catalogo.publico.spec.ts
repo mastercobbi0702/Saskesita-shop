@@ -62,11 +62,13 @@ test.describe("Catálogo público (/catalogo)", () => {
       await expect
         .poll(
           () =>
-            img.first().evaluate(
-              (e) =>
-                (e as HTMLImageElement).complete &&
-                (e as HTMLImageElement).naturalWidth > 0,
-            ),
+            img
+              .first()
+              .evaluate(
+                (e) =>
+                  (e as HTMLImageElement).complete &&
+                  (e as HTMLImageElement).naturalWidth > 0,
+              ),
           { timeout: 10_000 },
         )
         .toBeTruthy();

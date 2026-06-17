@@ -70,9 +70,16 @@ export default function BannerCookies() {
   return (
     // El contenedor exterior es solo una franja abajo y no captura clics
     // (pointer-events-none), de modo que el resto de la página sigue clickeable.
+    //
+    // WCAG 2.2 · A11Y-09: este aviso es un mensaje informativo persistente, no
+    // un cuadro de diálogo modal. Usar role="region" (en vez de role="dialog")
+    // evita prometer a los lectores de pantalla un comportamiento modal que no
+    // existe: NO atrapamos el foco ni bloqueamos el resto de la página, y el
+    // orden de tabulación (enlace → "Solo esenciales" → "Aceptar") sigue el
+    // flujo natural del documento.
     <div
       className="pointer-events-none fixed bottom-0 left-0 right-0 z-[100]"
-      role="dialog"
+      role="region"
       aria-label="Aviso de cookies"
     >
       {/* La barra interna sí captura clics (pointer-events-auto). */}

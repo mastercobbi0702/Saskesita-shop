@@ -24,7 +24,12 @@ import { registrarComprobanteAction } from "@/lib/datos/acciones-comprobante";
 const MAX_BYTES = 5 * 1024 * 1024;
 
 /** Tipos aceptados: imágenes (foto del comprobante) o PDF (recibo del banco). */
-const TIPOS_ACEPTADOS = ["image/png", "image/jpeg", "image/webp", "application/pdf"];
+const TIPOS_ACEPTADOS = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "application/pdf",
+];
 const ACCEPT_INPUT = "image/png,image/jpeg,image/webp,application/pdf";
 
 /** Estado interno del control de subida. */

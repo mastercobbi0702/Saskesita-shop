@@ -5,7 +5,8 @@ import type { MetadataRoute } from "next";
  * zonas privadas (panel de administración, cuenta del cliente y la API).
  */
 
-const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
+const base =
+  process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
 
 export default function robots(): MetadataRoute.Robots {
   return {

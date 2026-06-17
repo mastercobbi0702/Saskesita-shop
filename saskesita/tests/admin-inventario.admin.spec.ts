@@ -23,9 +23,7 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Inventario" }),
     ).toBeVisible();
-    await expect(
-      page.getByText(/cada cambio queda registrado/),
-    ).toBeVisible();
+    await expect(page.getByText(/cada cambio queda registrado/)).toBeVisible();
   });
 
   test("lista al menos una variante con su producto y stock", async ({
@@ -36,7 +34,9 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
     expect(total).toBeGreaterThanOrEqual(1);
 
     // La primera variante muestra la etiqueta "Stock".
-    await expect(items.first().getByText("Stock", { exact: true })).toBeVisible();
+    await expect(
+      items.first().getByText("Stock", { exact: true }),
+    ).toBeVisible();
   });
 
   test("cada variante tiene los controles de ajuste rápido (+/−, motivo, guardar)", async ({
@@ -56,9 +56,7 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
     const motivo = primera.getByRole("combobox");
     await expect(motivo).toBeVisible();
     for (const op of ["Ajuste", "Reabasto", "Merma"]) {
-      await expect(
-        motivo.locator("option", { hasText: op }),
-      ).toHaveCount(1);
+      await expect(motivo.locator("option", { hasText: op })).toHaveCount(1);
     }
 
     // Botón Guardar presente y deshabilitado mientras no haya cambio (delta = 0).
@@ -97,9 +95,7 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
       await expect(aviso).toContainText(String(UMBRAL_BAJO));
     } else {
       // Sin aviso → no hay stock bajo en ningún lado → 0 insignias en esta página.
-      expect(
-        await page.getByText("Bajo", { exact: true }).count(),
-      ).toBe(0);
+      expect(await page.getByText("Bajo", { exact: true }).count()).toBe(0);
     }
   });
 });

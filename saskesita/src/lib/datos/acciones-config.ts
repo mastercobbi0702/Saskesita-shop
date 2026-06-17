@@ -13,9 +13,7 @@ import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
  * control del lado de la base de datos.
  */
 
-export type ResultadoConfig =
-  | { ok: true }
-  | { ok: false; error: string };
+export type ResultadoConfig = { ok: true } | { ok: false; error: string };
 
 /** Claves de configuración que esta acción acepta editar. */
 const CLAVES_PERMITIDAS = new Set<string>([
@@ -51,7 +49,10 @@ function validarValorConfig(
     case "tarifas_envio": {
       // Debe ser un objeto con una tarifa numérica (≥ 0) por cada paquetería.
       if (!esObjetoPlano(valor)) {
-        return { ok: false, error: "Las tarifas de envío deben ser un objeto." };
+        return {
+          ok: false,
+          error: "Las tarifas de envío deben ser un objeto.",
+        };
       }
       const normalizado: Record<string, number> = {};
       for (const paq of PAQUETERIAS_TARIFA) {
@@ -71,7 +72,8 @@ function validarValorConfig(
       if (!esObjetoPlano(valor) || !esMontoValido(valor.monto)) {
         return {
           ok: false,
-          error: "El umbral de envío gratis debe ser un número mayor o igual a 0.",
+          error:
+            "El umbral de envío gratis debe ser un número mayor o igual a 0.",
         };
       }
       return { ok: true, valor: { monto: valor.monto } };
@@ -86,7 +88,8 @@ function validarValorConfig(
       ) {
         return {
           ok: false,
-          error: "Los datos bancarios requieren banco, CLABE y titular en texto.",
+          error:
+            "Los datos bancarios requieren banco, CLABE y titular en texto.",
         };
       }
       return {
@@ -130,7 +133,8 @@ function validarValorConfig(
       ) {
         return {
           ok: false,
-          error: "Los textos legales requieren aviso, términos y política en texto.",
+          error:
+            "Los textos legales requieren aviso, términos y política en texto.",
         };
       }
       return {

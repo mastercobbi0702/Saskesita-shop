@@ -16,8 +16,12 @@ const { verificarPagoMock, crearClienteAdminMock } = vi.hoisted(() => ({
   crearClienteAdminMock: vi.fn(),
 }));
 
-vi.mock("@/lib/pagos/mercadopago", () => ({ verificarPago: verificarPagoMock }));
-vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: crearClienteAdminMock }));
+vi.mock("@/lib/pagos/mercadopago", () => ({
+  verificarPago: verificarPagoMock,
+}));
+vi.mock("@/lib/supabase/admin", () => ({
+  crearClienteAdmin: crearClienteAdminMock,
+}));
 vi.mock("@/lib/log", () => ({ log: vi.fn() }));
 
 import { POST } from "@/app/api/mercadopago/webhook/route";
@@ -33,14 +37,20 @@ function firmar(dataId: string, ts: string, secret = SECRETO): string {
 }
 
 /** Construye una petición falsa con lo que el handler realmente usa. */
-function pedir(opts: {
-  body?: unknown;
-  firma?: string | null;
-  requestId?: string | null;
-} = {}): NextRequest {
-  const ts = "1700000000";
+function pedir(
+  opts: {
+    body?: unknown;
+    firma?: string | null;
+    requestId?: string | null;
+  } = {},
+): NextRequest {
+  // PAY-03: el anti-replay exige un `ts` dentro de ±5 min del reloj del
+  // servidor, así que usamos uno RECIENTE y firmamos con ese mismo `ts`.
+  const ts = String(Math.floor(Date.now() / 1000));
   const firma =
-    opts.firma === undefined ? `ts=${ts},v1=${firmar(PAYMENT_ID, ts)}` : opts.firma;
+    opts.firma === undefined
+      ? `ts=${ts},v1=${firmar(PAYMENT_ID, ts)}`
+      : opts.firma;
   const headers: Record<string, string> = {};
   if (firma) headers["x-signature"] = firma;
   const rid = opts.requestId === undefined ? REQUEST_ID : opts.requestId;
@@ -58,7 +68,11 @@ function fakeAdmin(opts: {
   pago?: { monto: number; tipo: string; estado: string };
   rpc?: { data: unknown; error: unknown };
 }) {
-  const pago = opts.pago ?? { monto: 1100, tipo: "mercadopago", estado: "pendiente" };
+  const pago = opts.pago ?? {
+    monto: 1100,
+    tipo: "mercadopago",
+    estado: "pendiente",
+  };
   const rpc = vi
     .fn()
     .mockResolvedValue(opts.rpc ?? { data: { ok: true }, error: null });
@@ -116,7 +130,24 @@ describe("webhook Mercado Pago · contrato", () => {
     const admin = fakeAdmin({});
     crearClienteAdminMock.mockReturnValue(admin);
 
-    const res = await POST(pedir({ firma: "ts=1700000000,v1=deadbeef" }));
+    // ts reciente (pasa el anti-replay PAY-03) pero v1 no coincide con el HMAC.
+    const tsReciente = String(Math.floor(Date.now() / 1000));
+    const res = await POST(pedir({ firma: `ts=${tsReciente},v1=deadbeef` }));
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("firma invalida");
+    expect(admin.rpc).not.toHaveBeenCalled();
+  });
+
+  it("PAY-03: ts viejo (>5 min) con firma válida → 200 y NO confirma (anti-replay)", async () => {
+    pagoAprobadoMXN();
+    const admin = fakeAdmin({});
+    crearClienteAdminMock.mockReturnValue(admin);
+
+    // Manifest firmado correctamente pero con un ts de hace 10 min: el HMAC es
+    // válido, así que solo el control anti-replay puede frenar esta notificación.
+    const tsViejo = String(Math.floor(Date.now() / 1000) - 600);
+    const firma = `ts=${tsViejo},v1=${firmar(PAYMENT_ID, tsViejo)}`;
+    const res = await POST(pedir({ firma }));
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("firma invalida");
     expect(admin.rpc).not.toHaveBeenCalled();
@@ -152,7 +183,9 @@ describe("webhook Mercado Pago · contrato", () => {
 
   it("monto cobrado insuficiente → no confirma", async () => {
     pagoAprobadoMXN(1000); // el pedido espera 1100
-    const admin = fakeAdmin({ pago: { monto: 1100, tipo: "mercadopago", estado: "pendiente" } });
+    const admin = fakeAdmin({
+      pago: { monto: 1100, tipo: "mercadopago", estado: "pendiente" },
+    });
     crearClienteAdminMock.mockReturnValue(admin);
 
     const res = await POST(pedir());
@@ -185,7 +218,9 @@ describe("webhook Mercado Pago · contrato", () => {
 
   it("PAY-02: error de transporte en la RPC → 500", async () => {
     pagoAprobadoMXN();
-    const admin = fakeAdmin({ rpc: { data: null, error: { message: "boom" } } });
+    const admin = fakeAdmin({
+      rpc: { data: null, error: { message: "boom" } },
+    });
     crearClienteAdminMock.mockReturnValue(admin);
 
     const res = await POST(pedir());
@@ -193,7 +228,9 @@ describe("webhook Mercado Pago · contrato", () => {
   });
 
   it("notificación que no es de tipo 'payment' → ignorada (200) sin llamar a MP", async () => {
-    const res = await POST(pedir({ body: { type: "merchant_order", data: { id: "x" } } }));
+    const res = await POST(
+      pedir({ body: { type: "merchant_order", data: { id: "x" } } }),
+    );
     expect(res.status).toBe(200);
     expect(verificarPagoMock).not.toHaveBeenCalled();
   });

@@ -11,9 +11,7 @@ import { createClient } from "@/lib/supabase/server";
  * pedido en `cancelado`. Como repone stock, invalidamos el caché del catálogo.
  */
 
-export type ResultadoAccion =
-  | { ok: true }
-  | { ok: false; error: string };
+export type ResultadoAccion = { ok: true } | { ok: false; error: string };
 
 export async function cancelarPedidoAction(
   pedidoId: string,

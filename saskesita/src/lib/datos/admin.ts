@@ -120,7 +120,9 @@ export async function metricasDashboard(): Promise<MetricasDashboard> {
   }
 
   const productos = (productosRes.data ?? []) as { estado: EstadoProducto }[];
-  const productosActivos = productos.filter((p) => p.estado === "activo").length;
+  const productosActivos = productos.filter(
+    (p) => p.estado === "activo",
+  ).length;
 
   const inventario = (inventarioRes.data ?? []) as { stock_actual: number }[];
   const stockBajo = inventario.filter(

@@ -1,4 +1,8 @@
-import type { EstadoPedido, MetodoPago, EstadoProducto } from "@/types/database";
+import type {
+  EstadoPedido,
+  MetodoPago,
+  EstadoProducto,
+} from "@/types/database";
 
 /**
  * Componentes y utilidades de presentación compartidos por las páginas del
@@ -13,15 +17,42 @@ interface EstiloEstado {
 
 /** Etiqueta en español + clases de color para cada estado de pedido. */
 const ESTADO_PEDIDO: Record<EstadoPedido, EstiloEstado> = {
-  pendiente_pago: { etiqueta: "Pendiente de pago", clases: "bg-crema text-gris border-linea" },
-  por_validar: { etiqueta: "Por validar", clases: "bg-[#fdf3e0] text-dorado-osc border-dorado" },
-  pagado: { etiqueta: "Pagado", clases: "bg-[#e6f2e8] text-verde border-verde/40" },
-  preventa_anticipo: { etiqueta: "Preventa", clases: "bg-rosa-suave text-rosa-vivo border-rosa-palo" },
-  en_preparacion: { etiqueta: "En preparación", clases: "bg-[#e9eef7] text-[#4a6bbf] border-[#c7d3ec]" },
-  enviado: { etiqueta: "Enviado", clases: "bg-[#e6f2e8] text-verde border-verde/40" },
-  en_reparto: { etiqueta: "En reparto", clases: "bg-[#e9eef7] text-[#4a6bbf] border-[#c7d3ec]" },
-  entregado: { etiqueta: "Entregado", clases: "bg-[#e6f2e8] text-verde border-verde/40" },
-  cancelado: { etiqueta: "Cancelado", clases: "bg-[#fbedec] text-rojo border-rojo/40" },
+  pendiente_pago: {
+    etiqueta: "Pendiente de pago",
+    clases: "bg-crema text-gris border-linea",
+  },
+  por_validar: {
+    etiqueta: "Por validar",
+    clases: "bg-[#fdf3e0] text-dorado-osc border-dorado",
+  },
+  pagado: {
+    etiqueta: "Pagado",
+    clases: "bg-[#e6f2e8] text-verde border-verde/40",
+  },
+  preventa_anticipo: {
+    etiqueta: "Preventa",
+    clases: "bg-rosa-suave text-rosa-vivo border-rosa-palo",
+  },
+  en_preparacion: {
+    etiqueta: "En preparación",
+    clases: "bg-[#e9eef7] text-[#4a6bbf] border-[#c7d3ec]",
+  },
+  enviado: {
+    etiqueta: "Enviado",
+    clases: "bg-[#e6f2e8] text-verde border-verde/40",
+  },
+  en_reparto: {
+    etiqueta: "En reparto",
+    clases: "bg-[#e9eef7] text-[#4a6bbf] border-[#c7d3ec]",
+  },
+  entregado: {
+    etiqueta: "Entregado",
+    clases: "bg-[#e6f2e8] text-verde border-verde/40",
+  },
+  cancelado: {
+    etiqueta: "Cancelado",
+    clases: "bg-[#fbedec] text-rojo border-rojo/40",
+  },
 };
 
 /** Insignia (pill) con el estado de un pedido. */
@@ -54,9 +85,15 @@ export function etiquetaMetodo(metodo: MetodoPago | null): string {
 }
 
 const ESTADO_PRODUCTO: Record<EstadoProducto, EstiloEstado> = {
-  activo: { etiqueta: "Activo", clases: "bg-[#e6f2e8] text-verde border-verde/40" },
+  activo: {
+    etiqueta: "Activo",
+    clases: "bg-[#e6f2e8] text-verde border-verde/40",
+  },
   borrador: { etiqueta: "Borrador", clases: "bg-crema text-gris border-linea" },
-  inactivo: { etiqueta: "Inactivo", clases: "bg-[#fbedec] text-rojo border-rojo/40" },
+  inactivo: {
+    etiqueta: "Inactivo",
+    clases: "bg-[#fbedec] text-rojo border-rojo/40",
+  },
 };
 
 /** Insignia con el estado de publicación de un producto. */

@@ -11,28 +11,31 @@ enlace, imagen, formulario y elemento de la tienda **funcione como debe**.
   `"use client"`. Corregido (helpers movidos a `lectura-config.ts`).
 
 ## Cómo correrla
+
 ```bash
 cd saskesita
 npm run test:e2e            # corre toda la suite
 npm run test:e2e -- --ui   # modo visual interactivo
 npm run test:e2e:report    # abre el reporte HTML del último run
 ```
+
 > El servidor de desarrollo se levanta/reutiliza solo. La cuenta de cliente de
 > prueba (`qa.cliente@saskesita.test`) ya existe en Supabase para los specs con sesión.
 
 ## Resumen por área
 
-| Área | Archivo(s) de prueba | Casos | Estado |
-|------|----------------------|:-----:|:------:|
-| **Tienda pública** (inicio, catálogo, ficha, login/registro, header/footer) | `inicio` · `catalogo` · `producto` · `auth-paginas` · `navegacion` `.publico.spec.ts` | 40 | ✅ |
-| **Carrito y checkout** (agregar, cantidades, quitar, envío, pago, validación) | `carrito` · `checkout` `.publico.spec.ts` | 20 | ✅ |
-| **Mi cuenta del cliente** (pedidos, preventas/saldo, puntos, datos) | `cuenta.cliente.spec.ts` | 18 | ✅ |
-| **Panel admin — catálogo** (dashboard, productos, alta, inventario) | `admin-dashboard` · `admin-productos` · `admin-inventario` `.admin.spec.ts` | 24 | ✅ |
-| **Panel admin — operación** (pedidos, validación, envíos, clientes, reportes, configuración) | `admin-pedidos` · `admin-operacion` `.admin.spec.ts` | 31 | ✅ |
-| **Guardias de acceso** (rutas protegidas → login) | `guardias.publico.spec.ts` | 14 | ✅ |
-| **Setup** (login de cliente y admin de prueba) | `auth.setup.ts` | 2 | ✅ |
+| Área                                                                                         | Archivo(s) de prueba                                                                  | Casos | Estado |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | :---: | :----: |
+| **Tienda pública** (inicio, catálogo, ficha, login/registro, header/footer)                  | `inicio` · `catalogo` · `producto` · `auth-paginas` · `navegacion` `.publico.spec.ts` |  40   |   ✅   |
+| **Carrito y checkout** (agregar, cantidades, quitar, envío, pago, validación)                | `carrito` · `checkout` `.publico.spec.ts`                                             |  20   |   ✅   |
+| **Mi cuenta del cliente** (pedidos, preventas/saldo, puntos, datos)                          | `cuenta.cliente.spec.ts`                                                              |  18   |   ✅   |
+| **Panel admin — catálogo** (dashboard, productos, alta, inventario)                          | `admin-dashboard` · `admin-productos` · `admin-inventario` `.admin.spec.ts`           |  24   |   ✅   |
+| **Panel admin — operación** (pedidos, validación, envíos, clientes, reportes, configuración) | `admin-pedidos` · `admin-operacion` `.admin.spec.ts`                                  |  31   |   ✅   |
+| **Guardias de acceso** (rutas protegidas → login)                                            | `guardias.publico.spec.ts`                                                            |  14   |   ✅   |
+| **Setup** (login de cliente y admin de prueba)                                               | `auth.setup.ts`                                                                       |   2   |   ✅   |
 
 ## Qué se verifica en cada elemento
+
 - **Enlaces:** que tengan el `href` correcto **y** que al hacer clic naveguen a donde deben.
 - **Imágenes:** que **carguen de verdad** (`complete && naturalWidth > 0`), no solo que existan.
 - **Botones:** presencia, estado habilitado/deshabilitado correcto (ej. CTA "Elige una opción" → "Agregar al carrito"; canje de puntos deshabilitado sin saldo; contra entrega deshabilitado sin CP de Acapulco).
@@ -41,13 +44,16 @@ npm run test:e2e:report    # abre el reporte HTML del último run
 - **Seguridad:** las rutas de `/panel` y `/cuenta` redirigen a `/login` sin sesión.
 
 ## Reglas de la suite
+
 - **No ensucia la base de datos:** ninguna prueba registra cuentas reales ni
   confirma compras; el carrito vive en `localStorage` y el checkout se prueba
   solo hasta la validación.
 - Determinista (sin esperas arbitrarias), selectores por rol/texto.
 
 ## Detalle por área
+
 Cada área tiene su tabla completa (Página | Elemento | Caso | Resultado esperado):
+
 - [Tienda pública](./matriz/tienda-publica.md)
 - [Carrito y checkout](./matriz/carrito-checkout.md)
 - [Mi cuenta](./matriz/mi-cuenta.md)
@@ -56,12 +62,14 @@ Cada área tiene su tabla completa (Página | Elemento | Caso | Resultado espera
 - [Guardias de acceso](./matriz/guardias.md)
 
 ## Credenciales de prueba (no en el repo)
+
 Los specs con sesión usan cuentas de prueba cuyas contraseñas viven en
 `saskesita/.env.test.local` (ignorado por git): `QA_CLIENTE_*` y `QA_ADMIN_*`.
 Las cuentas (`qa.cliente@saskesita.test`, `qa.admin@saskesita.test`) existen en
 Supabase. Sin ese archivo, los proyectos `cliente`/`admin` se omiten.
 
 ## Hallazgos (no son bugs funcionales)
+
 - En login/registro, enviar vacío dispara la **validación nativa de HTML5**
   (`required`/`minLength`), que bloquea el envío (la app funciona bien; la prueba verifica ese estado).
 - El ícono **👤** del header no expone un nombre accesible propio (tiene `title`
@@ -69,6 +77,7 @@ Supabase. Sin ese archivo, los proyectos `cliente`/`admin` se omiten.
   `aria-label="Mi cuenta"`.
 
 ## Alcance y notas
+
 - **Panel de administración:** cubierto con sesión de admin (cuenta de prueba
   con contraseña **fuerte fuera del repo**). Pruebas de **solo lectura** (no
   mutan la BD): verifican estructura, navegación, presencia de botones de acción

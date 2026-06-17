@@ -12,7 +12,9 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { entorno, MARCA } from "./entorno";
 
-const OPC = { auth: { persistSession: false, autoRefreshToken: false } } as const;
+const OPC = {
+  auth: { persistSession: false, autoRefreshToken: false },
+} as const;
 
 export function admin(): SupabaseClient {
   return createClient(entorno.url, entorno.serviceKey, OPC);
@@ -47,7 +49,9 @@ export async function crearUsuario(
     email_confirm: true,
   });
   if (errCrear || !creado.user) {
-    throw new Error(`No se pudo crear el usuario de prueba: ${errCrear?.message}`);
+    throw new Error(
+      `No se pudo crear el usuario de prueba: ${errCrear?.message}`,
+    );
   }
   const userId = creado.user.id;
 
@@ -59,7 +63,8 @@ export async function crearUsuario(
       rol: opts.rol ?? "administradora",
       activo: true,
     });
-    if (errAdmin) throw new Error(`No se pudo dar de alta admin: ${errAdmin.message}`);
+    if (errAdmin)
+      throw new Error(`No se pudo dar de alta admin: ${errAdmin.message}`);
   }
 
   // El trigger trg_crear_cliente crea la fila en `clientes`; la leemos.
@@ -70,8 +75,12 @@ export async function crearUsuario(
     .maybeSingle();
 
   const sb = anonimo();
-  const { error: errLogin } = await sb.auth.signInWithPassword({ email, password });
-  if (errLogin) throw new Error(`No se pudo iniciar sesión: ${errLogin.message}`);
+  const { error: errLogin } = await sb.auth.signInWithPassword({
+    email,
+    password,
+  });
+  if (errLogin)
+    throw new Error(`No se pudo iniciar sesión: ${errLogin.message}`);
 
   return { userId, email, password, clienteId: cliente?.id ?? null, sb };
 }

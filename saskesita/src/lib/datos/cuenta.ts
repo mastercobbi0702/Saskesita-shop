@@ -68,8 +68,7 @@ export async function obtenerMiCliente(): Promise<ClienteRow | null> {
 
 // Select reutilizable: pedido + renglones + pagos (con su concepto) + el
 // comprobante embebido de cada pago. El RLS limita todo a lo del cliente.
-const SELECT_PEDIDO_DETALLE =
-  "*, pedido_items(*), pagos(*, comprobantes(*))";
+const SELECT_PEDIDO_DETALLE = "*, pedido_items(*), pagos(*, comprobantes(*))";
 
 /** Historial de pedidos del cliente, con renglones y pagos, más reciente primero. */
 export async function listarMisPedidos(

@@ -29,7 +29,8 @@ export function NavPanel({ enlaces }: { enlaces: EnlacePanel[] }) {
         const activo =
           enlace.href === "/panel"
             ? pathname === "/panel"
-            : pathname === enlace.href || pathname.startsWith(`${enlace.href}/`);
+            : pathname === enlace.href ||
+              pathname.startsWith(`${enlace.href}/`);
         return (
           <Link
             key={enlace.href}

@@ -3,7 +3,10 @@ import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
 import { enlaceWhatsApp } from "@/lib/contacto";
 
 /** Columnas de enlaces del footer, replicando las maquetas. */
-const COLUMNAS: { titulo: string; enlaces: { texto: string; href: string }[] }[] = [
+const COLUMNAS: {
+  titulo: string;
+  enlaces: { texto: string; href: string }[];
+}[] = [
   {
     titulo: "Tienda",
     enlaces: [
@@ -68,7 +71,14 @@ export default async function Footer() {
               <ul>
                 {columna.enlaces.map((enlace) => (
                   <li key={enlace.texto} className="mb-[9px]">
-                    <Link href={enlace.href} className="transition-colors hover:text-dorado">
+                    {/* WCAG 2.2 · A11Y-06: los enlaces de texto del footer no
+                        deben distinguirse solo por color. Llevan subrayado
+                        permanente (con leve separación) para ser perceptibles
+                        sin depender del contraste de color. */}
+                    <Link
+                      href={enlace.href}
+                      className="underline underline-offset-2 transition-colors hover:text-dorado"
+                    >
                       {enlace.texto}
                     </Link>
                   </li>
@@ -92,7 +102,9 @@ export default async function Footer() {
         {/* Barra inferior */}
         <div className="flex flex-wrap items-center justify-between gap-[14px] border-t border-[#45413B] pt-[22px] text-xs text-[#9a9388]">
           <span>© 2026 Saskesita · Acapulco, México</span>
-          <span className="tracking-[0.1em]">💳  OXXO  ·  SPEI  ·  Mercado Pago</span>
+          <span className="tracking-[0.1em]">
+            💳 OXXO · SPEI · Mercado Pago
+          </span>
         </div>
       </div>
     </footer>

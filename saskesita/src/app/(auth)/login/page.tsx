@@ -1,6 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { BotonesSociales } from "../_componentes/botones-sociales";
 import { FormularioLogin } from "../_componentes/formulario-login";
+
+export const metadata: Metadata = {
+  title: "Iniciar sesión · Saskesita",
+};
 
 /**
  * Página de inicio de sesión.
@@ -13,7 +18,11 @@ import { FormularioLogin } from "../_componentes/formulario-login";
 export default async function PaginaLogin({
   searchParams,
 }: {
-  searchParams: Promise<{ redirect?: string; registro?: string; reset?: string }>;
+  searchParams: Promise<{
+    redirect?: string;
+    registro?: string;
+    reset?: string;
+  }>;
 }) {
   const { redirect, registro, reset } = await searchParams;
 

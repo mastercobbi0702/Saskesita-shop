@@ -101,7 +101,10 @@ export default async function DetallePedidoPage({
         <span
           className={`inline-flex items-center gap-[6px] rounded-full border px-[14px] py-[7px] text-[11.5px] uppercase tracking-[0.08em] ${estado.clases}`}
         >
-          <span className="h-[7px] w-[7px] rounded-full bg-current" aria-hidden />
+          <span
+            className="h-[7px] w-[7px] rounded-full bg-current"
+            aria-hidden
+          />
           {estado.etiqueta}
         </span>
       </div>
@@ -159,7 +162,9 @@ export default async function DetallePedidoPage({
           <dl className="px-6 py-5 text-[14px]">
             <div className="flex items-center justify-between py-1.5">
               <dt className="text-gris">Subtotal</dt>
-              <dd className="font-serif text-tinta">{pesos(pedido.subtotal)}</dd>
+              <dd className="font-serif text-tinta">
+                {pesos(pedido.subtotal)}
+              </dd>
             </div>
             <div className="flex items-center justify-between py-1.5">
               <dt className="text-gris">Envío</dt>
@@ -205,9 +210,7 @@ export default async function DetallePedidoPage({
                 ) : null}
               </address>
             ) : (
-              <p className="text-gris">
-                Sin dirección de envío registrada.
-              </p>
+              <p className="text-gris">Sin dirección de envío registrada.</p>
             )}
           </div>
         </section>

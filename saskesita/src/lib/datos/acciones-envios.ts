@@ -49,9 +49,7 @@ async function tieneSaldoPreventaPendiente(
  * Tras un éxito, el cliente debe llamar a `router.refresh()`.
  */
 
-export type ResultadoEnvio =
-  | { ok: true }
-  | { ok: false; error: string };
+export type ResultadoEnvio = { ok: true } | { ok: false; error: string };
 
 /**
  * Cambia el estado de un pedido, validando que la transición esté permitida
@@ -63,7 +61,11 @@ export async function cambiarEstadoPedidoAction(
 ): Promise<ResultadoEnvio> {
   // Gestión de envíos: la abren administradora y auxiliar (cuenta activa).
   const admin = await obtenerUsuarioAdmin();
-  if (!admin || !admin.activo || !["administradora", "auxiliar"].includes(admin.rol)) {
+  if (
+    !admin ||
+    !admin.activo ||
+    !["administradora", "auxiliar"].includes(admin.rol)
+  ) {
     return { ok: false, error: "No autorizado." };
   }
 
@@ -119,7 +121,11 @@ export async function guardarEnvioAction(
 ): Promise<ResultadoEnvio> {
   // Gestión de envíos: la abren administradora y auxiliar (cuenta activa).
   const admin = await obtenerUsuarioAdmin();
-  if (!admin || !admin.activo || !["administradora", "auxiliar"].includes(admin.rol)) {
+  if (
+    !admin ||
+    !admin.activo ||
+    !["administradora", "auxiliar"].includes(admin.rol)
+  ) {
     return { ok: false, error: "No autorizado." };
   }
 
@@ -161,7 +167,11 @@ export async function guardarEnvioAction(
         .eq("id", pedidoId)
         .maybeSingle<{ numero: string; email: string }>();
       if (data?.email) {
-        const { asunto, html } = correoPedidoEnviado(data.numero, paqueteria, guiaLimpia);
+        const { asunto, html } = correoPedidoEnviado(
+          data.numero,
+          paqueteria,
+          guiaLimpia,
+        );
         await enviarCorreo({ para: data.email, asunto, html });
       }
     }

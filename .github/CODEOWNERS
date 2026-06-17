@@ -1,0 +1,14 @@
+# CODEOWNERS de Saskesita.
+#
+# Define quién es responsable por defecto de revisar los cambios del repo.
+# La regla "*" cubre todos los archivos: cualquier PR pide revisión del owner.
+#
+# IMPORTANTE: este archivo por sí solo NO obliga a nada. Para que la revisión
+# sea OBLIGATORIA antes de mergear hay que PROTEGER LA RAMA en GitHub:
+#   Settings → Branches → Branch protection rules → (rama: main)
+#     ✓ Require a pull request before merging
+#     ✓ Require review from Code Owners
+# Sin esa protección de rama, CODEOWNERS solo sugiere revisores; no bloquea.
+
+# Owner por defecto de todo el repositorio.
+* @mastercobbi0702

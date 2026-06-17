@@ -9,7 +9,12 @@
  * Se SALTAN si no hay credenciales (CI sin Docker).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { admin, anonimo, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
+import {
+  admin,
+  anonimo,
+  crearUsuario,
+  type UsuarioPrueba,
+} from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { crearVariante, limpiarTodo, payloadPedido } from "../helpers/siembra";
 
@@ -36,7 +41,11 @@ describe.skipIf(!HAY_DB)("RLS · aislamiento entre clientes", () => {
       }),
     });
     pedidoBId = (
-      await admin().from("pedidos").select("id").eq("numero", r.data.numero).single()
+      await admin()
+        .from("pedidos")
+        .select("id")
+        .eq("numero", r.data.numero)
+        .single()
     ).data!.id;
 
     const dir = await B.sb
@@ -68,12 +77,18 @@ describe.skipIf(!HAY_DB)("RLS · aislamiento entre clientes", () => {
 
   // ─────────────────────── Lectura cruzada (debe dar vacío) ───────────────────────
   it("A no puede leer los PEDIDOS de B", async () => {
-    const { data } = await A.sb.from("pedidos").select("id").eq("id", pedidoBId);
+    const { data } = await A.sb
+      .from("pedidos")
+      .select("id")
+      .eq("id", pedidoBId);
     expect(data ?? []).toEqual([]);
   });
 
   it("A no puede leer los PAGOS de B", async () => {
-    const { data } = await A.sb.from("pagos").select("id").eq("pedido_id", pedidoBId);
+    const { data } = await A.sb
+      .from("pagos")
+      .select("id")
+      .eq("pedido_id", pedidoBId);
     expect(data ?? []).toEqual([]);
   });
 
@@ -109,7 +124,10 @@ describe.skipIf(!HAY_DB)("RLS · aislamiento entre clientes", () => {
   });
 
   it("un visitante ANÓNIMO no ve ningún pedido", async () => {
-    const { data } = await anonimo().from("pedidos").select("id").eq("id", pedidoBId);
+    const { data } = await anonimo()
+      .from("pedidos")
+      .select("id")
+      .eq("id", pedidoBId);
     expect(data ?? []).toEqual([]);
   });
 

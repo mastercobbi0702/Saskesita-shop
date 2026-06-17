@@ -94,8 +94,13 @@ test.describe("Ficha de producto (/producto/[slug])", () => {
     await expect(page.getByText("Disponibilidad:")).toBeVisible();
 
     // Elegimos un color (la talla M ya viene preseleccionada por ser única).
-    // Los chips de talla/color son radios accesibles (role="radio").
-    await page.getByRole("radio", { name: "gris", exact: true }).click();
+    // Los chips de talla/color son radios accesibles: <input type="radio"> oculto
+    // (sr-only) dentro de un <label>. Se selecciona con check({ force }) porque el
+    // input no es "visible" para un click directo (lo intercepta su label); el
+    // usuario real hace clic en el label, equivalente funcional.
+    await page
+      .getByRole("radio", { name: "gris", exact: true })
+      .check({ force: true });
 
     // Ahora el CTA pasa a "Agregar al carrito", habilitado, y aparece el stock.
     const cta = page.getByRole("button", { name: "Agregar al carrito" });

@@ -30,7 +30,10 @@ import type { EstadoPedido, Paqueteria } from "@/types/database";
  * las acciones de preventa/cancelación, que solo viven en el detalle).
  */
 
-const ETIQUETA_PAQUETERIA: Record<Paqueteria, { texto: string; icono: string }> = {
+const ETIQUETA_PAQUETERIA: Record<
+  Paqueteria,
+  { texto: string; icono: string }
+> = {
   estafeta: { texto: "Estafeta", icono: "🚚" },
   fedex: { texto: "FedEx", icono: "✈️" },
   correos: { texto: "Correos de México", icono: "📮" },
@@ -80,7 +83,8 @@ export function PanelAccionesPedido({
   const siguientes = estadosSiguientes(estadoActual).filter(
     (e) => e !== "cancelado",
   );
-  const finalizado = estadoActual === "entregado" || estadoActual === "cancelado";
+  const finalizado =
+    estadoActual === "entregado" || estadoActual === "cancelado";
 
   // Estas acciones de gestión solo se muestran en el detalle (no en listas).
   const muestraGestion = !compacto;
@@ -245,7 +249,8 @@ export function PanelAccionesPedido({
             className="w-full rounded-[10px] border border-linea bg-white px-3 py-2.5 text-sm text-tinta outline-none placeholder:text-gris/70 focus:border-dorado disabled:opacity-60"
           />
           <p className="mt-1.5 text-xs text-gris">
-            Se guardará y el pedido pasará a {etiquetaEstado("enviado").toLowerCase()}.
+            Se guardará y el pedido pasará a{" "}
+            {etiquetaEstado("enviado").toLowerCase()}.
           </p>
 
           <button

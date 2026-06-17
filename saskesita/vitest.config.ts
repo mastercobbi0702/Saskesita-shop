@@ -31,15 +31,27 @@ export default defineConfig({
     projects: [
       {
         resolve: { alias },
-        test: { name: "unit", environment: "node", include: ["tests/unit/**/*.test.ts"] },
+        test: {
+          name: "unit",
+          environment: "node",
+          include: ["tests/unit/**/*.test.ts"],
+        },
       },
       {
         resolve: { alias },
-        test: { name: "contract", environment: "node", include: ["tests/contract/**/*.test.ts"] },
+        test: {
+          name: "contract",
+          environment: "node",
+          include: ["tests/contract/**/*.test.ts"],
+        },
       },
       {
         resolve: { alias },
-        test: { ...baseDB, name: "integracion", include: ["tests/integracion/**/*.test.ts"] },
+        test: {
+          ...baseDB,
+          name: "integracion",
+          include: ["tests/integracion/**/*.test.ts"],
+        },
       },
       {
         resolve: { alias },

@@ -65,7 +65,7 @@ export function credencialesPresentes(): boolean {
  * letras/dígitos (sin `_`, que en `LIKE` es comodín) y se separa con `-` de los
  * sufijos, para que `like('email', MARCA + '-%')` borre exactamente lo nuestro.
  */
-export const MARCA = `qa${Date.now().toString(36)}${process
-  .hrtime.bigint()
+export const MARCA = `qa${Date.now().toString(36)}${process.hrtime
+  .bigint()
   .toString(36)
   .slice(-4)}`;

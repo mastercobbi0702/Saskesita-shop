@@ -17,7 +17,8 @@ export default async function Header() {
     <header className="sticky top-0 z-10">
       {/* Barra superior */}
       <div className="bg-tinta py-[9px] text-center text-[12.5px] uppercase tracking-[0.08em] text-[#F4ECE0]">
-        Envío gratis en compras desde <span className="text-dorado">$5,000</span>
+        Envío gratis en compras desde{" "}
+        <span className="text-dorado">$5,000</span>
         &nbsp;·&nbsp; Preventas abiertas cada mes
       </div>
 
@@ -25,7 +26,11 @@ export default async function Header() {
       <div className="border-b border-linea bg-crema">
         <div className="mx-auto flex max-w-[1180px] items-center gap-[28px] px-7 py-[22px]">
           {/* Logo */}
-          <Link href="/" className="leading-none" aria-label="Saskesita · Inicio">
+          <Link
+            href="/"
+            className="leading-none"
+            aria-label="Saskesita · Inicio"
+          >
             <Image
               src="/logo.png"
               alt="Saskesita · Tiendita online"
@@ -46,7 +51,10 @@ export default async function Header() {
               href="/cuenta"
               title="Mi cuenta"
               aria-label="Mi cuenta"
-              className="transition-colors hover:text-dorado"
+              /* WCAG 2.2 · A11Y-03 (SC 2.5.8): control solo-ícono con área
+                 táctil mínima de 24×24px. inline-flex centrado para no alterar
+                 la alineación de la fila de iconos. */
+              className="inline-flex min-h-6 min-w-6 items-center justify-center transition-colors hover:text-dorado"
             >
               <span aria-hidden="true">👤</span>
             </Link>
@@ -58,7 +66,10 @@ export default async function Header() {
         <nav className="border-t border-linea bg-crema" aria-label="Categorías">
           <ul className="mx-auto flex max-w-[1180px] flex-wrap justify-center gap-x-[30px] gap-y-2 px-7 py-[13px] text-[13.5px] tracking-[0.04em]">
             <li>
-              <Link href="/catalogo" className="text-gris transition-colors duration-200 hover:text-tinta">
+              <Link
+                href="/catalogo"
+                className="text-gris transition-colors duration-200 hover:text-tinta"
+              >
                 Catálogo
               </Link>
             </li>

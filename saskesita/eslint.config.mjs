@@ -40,7 +40,11 @@ const eslintConfig = defineConfig([
       // (p. ej. argumentos vestigiales que se conservan por compatibilidad).
       "@typescript-eslint/no-unused-vars": [
         "warn",
-        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none" },
+        {
+          argsIgnorePattern: "^_",
+          varsIgnorePattern: "^_",
+          caughtErrors: "none",
+        },
       ],
     },
   },
