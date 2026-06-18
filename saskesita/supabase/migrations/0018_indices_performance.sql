@@ -12,7 +12,7 @@
 --   PERF-11 · El listado de preventas filtra productos por es_preventa → índice
 --             parcial pequeño solo sobre las filas de preventa.
 --
--- NO APLICADA AÚN: la aplica el coordinador en local y nube.
+-- APLICADA (local y producción); el header previo "NO APLICADA AÚN" quedó obsoleto.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------

@@ -21,7 +21,7 @@
 -- stock que se hubiera descontado (movimiento inverso con lock).
 --
 -- NO modifica `crear_pedido` ni `validar_pago` (ambas en producción).
--- NO APLICADA AÚN: la aplica el coordinador en local y nube.
+-- APLICADA (local y producción); el header previo "NO APLICADA AÚN" quedó obsoleto.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------

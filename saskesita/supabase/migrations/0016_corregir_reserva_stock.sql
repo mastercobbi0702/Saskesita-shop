@@ -29,7 +29,7 @@
 -- stock_reservado REAL a partir de las reservas legítimas aún sin materializar,
 -- para corregir las reservas ya colgadas por este bug.
 --
--- NO APLICADA AÚN: la aplica el coordinador en local y nube.
+-- APLICADA (local y producción); el header previo "NO APLICADA AÚN" quedó obsoleto.
 -- ============================================================================
 
 create or replace function public.confirmar_pago_externo(p_numero text, p_referencia text default null)
