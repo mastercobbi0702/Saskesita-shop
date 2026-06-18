@@ -16,7 +16,7 @@
 --      si no alcanza, aborta la transacción (no deja stock negativo en silencio).
 --
 -- Conserva el chequeo `es_admin()` y los GRANTs equivalentes a 0005/0010.
--- NO APLICADA AÚN: la aplica el coordinador en local y nube.
+-- APLICADA (local y producción); el header previo "NO APLICADA AÚN" quedó obsoleto.
 -- ============================================================================
 
 create or replace function public.validar_pago(p_pago_id uuid, aprobar boolean)

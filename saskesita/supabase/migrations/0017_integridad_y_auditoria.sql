@@ -21,7 +21,7 @@
 -- TODO es IDEMPOTENTE (if not exists / do$$…duplicate_object / create or replace
 -- / drop trigger if exists). NO se aplica aquí: la aplica el coordinador.
 --
--- NO APLICADA AÚN: la aplica el coordinador en local y nube.
+-- APLICADA (local y producción); el header previo "NO APLICADA AÚN" quedó obsoleto.
 -- ============================================================================
 
 -- ============================================================================

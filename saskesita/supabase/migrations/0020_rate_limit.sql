@@ -18,7 +18,7 @@
 --      toca a través de la función, cuyo EXECUTE sí se concede.
 --
 -- Idempotente (create table/function if not exists / or replace, revoke+grant).
--- NO APLICADA AÚN: la aplica el coordinador en local y nube.
+-- APLICADA (local y producción); el header previo "NO APLICADA AÚN" quedó obsoleto.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------

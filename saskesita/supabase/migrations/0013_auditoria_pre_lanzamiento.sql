@@ -26,7 +26,7 @@
 -- partiendo del cuerpo VIGENTE (crear_pedido: 0006; canjear_puntos: 0005) sin
 -- perder nada (saldo a favor, preventa, puntos, etc.). Se reponen los GRANTs
 -- equivalentes a 0004/0005/0010.
--- NO APLICADA AÚN: la aplica el coordinador en local y nube.
+-- APLICADA (local y producción); el header previo "NO APLICADA AÚN" quedó obsoleto.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------

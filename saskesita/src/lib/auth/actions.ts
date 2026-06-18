@@ -6,6 +6,7 @@ import type { Provider } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { rutaInternaSegura } from "@/lib/auth/rutas";
 import { dentroDelLimite, ipDeCabeceras } from "@/lib/seguridad/rate-limit";
+import { log } from "@/lib/log";
 
 /** Mensaje genérico al exceder el límite de intentos por IP (SEC-6.7). */
 const ERROR_RATE_LIMIT =
@@ -69,6 +70,7 @@ export async function iniciarSesion(
   const supabase = await createClient();
   const ip = await ipDeCabeceras();
   if (!(await dentroDelLimite(supabase, `login:${ip}`, 10, 60))) {
+    log("warn", "auth.login.rate_limit", { ip });
     return { error: ERROR_RATE_LIMIT };
   }
 
@@ -82,15 +84,19 @@ export async function iniciarSesion(
     return { error: "Escribe un correo electrónico válido." };
   }
 
-  const { error } = await supabase.auth.signInWithPassword({
+  const { data: datosLogin, error } = await supabase.auth.signInWithPassword({
     email: correo,
     password: contrasena,
     options: captchaToken ? { captchaToken } : undefined,
   });
 
   if (error) {
+    // Sin correo (PII): basta la IP para detectar fuerza bruta.
+    log("warn", "auth.login.fallo", { ip });
     return { error: "Correo o contraseña incorrectos." };
   }
+
+  log("info", "auth.login.ok", { userId: datosLogin.user?.id });
 
   // Si vino un destino explícito (y seguro), respétalo. Si no, decide por rol:
   // el personal administrativo va al panel; los clientes, a su cuenta.
@@ -135,6 +141,7 @@ export async function registrarse(
   const supabase = await createClient();
   const ip = await ipDeCabeceras();
   if (!(await dentroDelLimite(supabase, `registro:${ip}`, 5, 60))) {
+    log("warn", "auth.registro.rate_limit", { ip });
     return { error: ERROR_RATE_LIMIT };
   }
 
@@ -181,6 +188,8 @@ export async function registrarse(
   // Anti-enumeración: cuando el correo YA existe, Supabase no falla; devuelve un
   // usuario fantasma con `identities` vacío. Lo detectamos para no fingir éxito.
   if (data.user?.identities?.length === 0) {
+    // Sin correo: no registramos qué correos ya existen (anti-enumeración).
+    log("info", "auth.registro.duplicado", { ip });
     return { error: "Ese correo ya está registrado. Inicia sesión." };
   }
 
@@ -190,6 +199,10 @@ export async function registrarse(
   //  - Sin sesión (confirmaciones encendidas): le pedimos revisar su correo.
   // Así el código es seguro en ambos estados sin necesidad de redeploy al
   // activar la confirmación real de correo en Supabase.
+  log("info", "auth.registro.ok", {
+    userId: data.user?.id,
+    requiereConfirmacion: !data.session,
+  });
   if (data.session) {
     redirect("/cuenta");
   }
@@ -234,6 +247,9 @@ export async function solicitarRecuperacion(
     });
   }
 
+  // Sin correo: no revelamos en logs qué cuentas piden recuperación.
+  log("info", "auth.recuperacion.solicitada", { ip });
+
   // Respuesta genérica: nunca filtramos si el correo existe.
   redirect("/recuperar?enviado=1");
 }
@@ -271,6 +287,8 @@ export async function actualizarContrasena(
     return { error: "No se pudo cambiar la contraseña. Intenta de nuevo." };
   }
 
+  log("info", "auth.password.actualizada", { userId: user.id });
+
   // Cambio de contraseña EXITOSO: invalidamos TODAS las sesiones (incluida la
   // actual) con `scope: "global"`. Si la cuenta estaba comprometida, expulsa al
   // atacante; el dueño vuelve a entrar con la nueva contraseña vía `?reset=ok`.
@@ -300,9 +318,11 @@ export async function iniciarSesionSocial(
   });
 
   if (error || !data?.url) {
+    log("warn", "auth.login.social_fallo", { proveedor });
     return { error: "No se pudo conectar con el proveedor. Intenta de nuevo." };
   }
 
+  log("info", "auth.login.social", { proveedor });
   redirect(data.url);
 }
 
@@ -312,5 +332,6 @@ export async function iniciarSesionSocial(
 export async function cerrarSesion(): Promise<void> {
   const supabase = await createClient();
   await supabase.auth.signOut();
+  log("info", "auth.logout", {});
   redirect("/login");
 }
