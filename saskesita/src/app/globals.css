@@ -100,3 +100,32 @@ h3,
     scroll-behavior: auto !important;
   }
 }
+
+/* ── Ticket de compra imprimible (#ticket-imprimible) ──
+   En pantalla está oculto. El ticket se monta como hijo directo de <body> con un
+   portal (PortalImpresion), así que al imprimir basta ocultar el resto de
+   `body > *` y mostrarlo solo a él: fluye desde arriba y pagina correctamente
+   aunque tenga muchos artículos (sin position:absolute, que dependía de los
+   ancestros). `break-inside: avoid` evita partir una fila entre páginas. */
+#ticket-imprimible {
+  display: none;
+}
+@media print {
+  body > *:not(#ticket-imprimible) {
+    display: none !important;
+  }
+  #ticket-imprimible {
+    display: block !important;
+  }
+  #ticket-imprimible tr {
+    break-inside: avoid;
+  }
+  html,
+  body {
+    margin: 0 !important;
+    background: #fff !important;
+  }
+}
+@page {
+  margin: 14mm;
+}
