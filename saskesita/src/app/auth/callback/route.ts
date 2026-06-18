@@ -55,7 +55,10 @@ export async function GET(request: NextRequest) {
 
   // Confirmación de correo / recuperación (token_hash + type).
   if (tokenHash && type) {
-    const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash });
+    const { error } = await supabase.auth.verifyOtp({
+      type,
+      token_hash: tokenHash,
+    });
     if (!error) {
       const destino = await resolverDestino(supabase, type, nextCrudo);
       return NextResponse.redirect(`${origin}${destino}`);

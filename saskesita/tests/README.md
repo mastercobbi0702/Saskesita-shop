@@ -1,0 +1,58 @@
+# Suite de pruebas · Saskesita
+
+Pirámide de pruebas en cuatro niveles, organizada por **proyectos de Vitest**
+(`vitest.config.ts`) más las pruebas **E2E** de Playwright.
+
+| Proyecto                    | Carpeta                  |  Necesita BD  | Qué cubre                                                                                                                                                                                                                                                                               |
+| --------------------------- | ------------------------ | :-----------: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unit`                      | `tests/unit/`            |      No       | Lógica pura (formato de precios, transición de estados de envío, redirección segura).                                                                                                                                                                                                   |
+| `contract`                  | `tests/contract/`        |  No (mocks)   | Contrato del **webhook de Mercado Pago**: firma HMAC, fail-closed sin secreto, moneda, monto re-leído, idempotencia y reintento 500 (PAY-02).                                                                                                                                           |
+| `integracion`               | `tests/integracion/`     |    **Sí**     | **Flujo de dinero** real: `crear_pedido` (totales, envío, umbral gratis, zona contra-entrega, reserva, SIN_STOCK, puntos), `validar_pago` (idempotencia, materialización, anti-sobreventa, admin-only), `confirmar_pago_externo` (fix **PAY-01**), `cancelar_pedido`, `canjear_puntos`. |
+| `rls`                       | `tests/rls/`             |    **Sí**     | **Aislamiento multi-tenant**: cliente A no lee/escribe datos de B (pedidos, pagos, saldos, puntos, direcciones, perfil), el anónimo no ve pedidos, y el rol cliente no ejecuta operaciones de admin (`validar_pago`, `cancelar_pedido`, `marcar_preventa_lista`, `ajustar_inventario`). |
+| E2E `publico/cliente/admin` | `tests/*.spec.ts`        | Sí (app + BD) | Navegación y estructura, no mutante (`npm run test:e2e`, Playwright).                                                                                                                                                                                                                   |
+| E2E `dinero`                | `tests/*.dinero.spec.ts` | Sí (app + BD) | **Flujo de dinero de punta a punta**: COMPLETA una compra real (carrito → checkout → confirmación) y verifica el pedido y sus totales en la BD (`npm run test:e2e:dinero`).                                                                                                             |
+
+## Comandos
+
+```bash
+npm test               # todo (las suites de BD se SALTAN si no hay BD)
+npm run test:ci        # solo unit + contract (lo que corre el CI rápido)
+npm run test:db        # solo integración + RLS (requiere Supabase local)
+npm run test:unit
+npm run test:contract
+npm run test:integracion
+npm run test:rls
+npm run test:watch     # modo interactivo
+```
+
+## Requisitos para las suites de BD (`integracion`, `rls`)
+
+Se ejecutan contra una **Supabase local** (Docker), nunca contra producción.
+
+1. Docker corriendo.
+2. `supabase start` (en `saskesita/`) — levanta el stack y aplica las migraciones `0001`–`0018` + seed.
+3. `.env.local` con las claves locales (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`). Alternativamente, variables `SUPABASE_TEST_URL` / `SUPABASE_TEST_ANON_KEY` / `SUPABASE_TEST_SERVICE_ROLE_KEY`.
+
+Si no hay credenciales, esas suites se **saltan** de forma elegante (el CI rápido sin Docker sigue en verde). El workflow `.github/workflows/pruebas-bd.yml` las corre en su propio job levantando Supabase en el runner.
+
+## Cómo está aislado el estado
+
+- Cada corrida usa una **`MARCA`** única (ver `helpers/entorno.ts`). Productos, usuarios y pedidos de prueba la llevan en su nombre/slug/email.
+- La limpieza (`helpers/limpieza.ts`) borra **solo** lo de la `MARCA`, usando una conexión directa de Postgres con `session_replication_role = 'replica'` para poder borrar incluso los registros legales que la migración `0017` protege con triggers de inmutabilidad.
+- Los usuarios se crean con la **Admin API** de Auth (email confirmado); el trigger `trg_crear_cliente` genera su fila en `clientes`.
+
+## Helpers (`tests/helpers/`)
+
+- `entorno.ts` — carga de `.env.local`/`.env.test.local`, detección de credenciales y `MARCA`.
+- `clientes.ts` — `admin()` (service_role), `anonimo()` (anon), `crearUsuario()` / `crearAdmin()` con sesión iniciada.
+- `siembra.ts` — `crearVariante()`, `asegurarConfig()`, `payloadPedido()`, `inventarioDe()`, `pagoDePedido()`, `limpiarTodo()`.
+- `limpieza.ts` — borrado por `MARCA` robusto frente a triggers/inmutabilidad.
+- `setup-ws.ts` — polyfill de `WebSocket` (`ws`) para `@supabase/supabase-js` en Node < 22.
+
+## Añadir pruebas
+
+- **Unitaria** de una función pura → `tests/unit/<modulo>.test.ts`.
+- **De una RPC de dinero** → `tests/integracion/`, sembrando con `crearVariante`/`crearUsuario` y aseverando contra `inventarioDe`/`pagoDePedido`.
+- **De una política RLS nueva** → `tests/rls/`, con dos usuarios (`A`, `B`) verificando que A no alcanza lo de B.
+
+> Nota: la migración `0017` (constraints, FORCE RLS, inmutabilidad, auditoría) fue validada localmente corriendo TODA la suite con `0017` aplicada: las 55 pruebas pasan. `FORCE RLS` no rompe las funciones `SECURITY DEFINER` porque sus dueños (`postgres`, `service_role`) tienen `BYPASSRLS`, igual que en producción.

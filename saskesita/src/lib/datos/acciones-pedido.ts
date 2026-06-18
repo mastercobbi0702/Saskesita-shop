@@ -2,10 +2,14 @@
 
 import { cookies, headers } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
-import { obtenerPedidoPublico, obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import {
+  obtenerPedidoPublico,
+  obtenerConfigCheckout,
+} from "@/lib/datos/pedidos";
 import { mercadoPagoActivo, crearPreferencia } from "@/lib/pagos/mercadopago";
 import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
 import { correoConfirmacionPedido } from "@/lib/correo/plantillas";
+import { dentroDelLimite, ipDeCabeceras } from "@/lib/seguridad/rate-limit";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 
 /**
@@ -67,12 +71,23 @@ export async function crearPedidoAction(
 
   const supabase = await createClient();
 
+  // Rate limit por IP (SEC-6.7): freno al abuso de creación de pedidos antes de
+  // invocar la RPC `crear_pedido`. 20 pedidos por minuto y por IP.
+  const ip = await ipDeCabeceras();
+  if (!(await dentroDelLimite(supabase, `checkout:${ip}`, 20, 60))) {
+    return {
+      ok: false,
+      error: "Demasiados intentos. Espera un minuto e inténtalo de nuevo.",
+    };
+  }
+
   const payload = {
     email: entrada.email,
     nombre: entrada.nombre,
     telefono: entrada.telefono ?? null,
     direccion: {
-      nombre_destinatario: entrada.direccion.nombreDestinatario ?? entrada.nombre,
+      nombre_destinatario:
+        entrada.direccion.nombreDestinatario ?? entrada.nombre,
       calle: entrada.direccion.calle,
       ciudad: entrada.direccion.ciudad,
       estado: entrada.direccion.estado,
@@ -94,7 +109,8 @@ export async function crearPedidoAction(
     const codigo = (error.message ?? "").match(/[A-Z_]{4,}/)?.[0] ?? "";
     return {
       ok: false,
-      error: MENSAJES[codigo] ?? "No se pudo crear el pedido. Inténtalo de nuevo.",
+      error:
+        MENSAJES[codigo] ?? "No se pudo crear el pedido. Inténtalo de nuevo.",
     };
   }
 

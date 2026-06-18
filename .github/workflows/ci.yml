@@ -53,6 +53,9 @@ jobs:
       - name: Chequeo de tipos
         run: npx tsc --noEmit
 
+      - name: Pruebas unitarias y de contrato
+        run: npm run test:ci
+
       - name: Build
         run: npm run build
 

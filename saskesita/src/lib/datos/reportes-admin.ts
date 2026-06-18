@@ -1,8 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
-import type {
-  EstadoPedido,
-  EstadoProducto,
-} from "@/types/database";
+import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
+import type { EstadoPedido, EstadoProducto } from "@/types/database";
 
 /**
  * Capa de lectura de los reportes del panel de administración (lado servidor).
@@ -18,7 +16,9 @@ import type {
  */
 
 // Umbral de stock que se considera "bajo" en el inventario (≤ este valor).
-export const UMBRAL_STOCK_BAJO = 3;
+// Re-exportado desde la constante compartida para que los consumidores que ya
+// lo importan desde este módulo (páginas del panel) sigan funcionando.
+export { UMBRAL_STOCK_BAJO };
 
 // Estados de pedido que cuentan como "venta" para ingresos: ya cobrados.
 // Incluye los estados operativos en tránsito (`en_preparacion`, `en_reparto`):
@@ -288,44 +288,50 @@ interface ClienteListaRow {
   email: string | null;
   telefono: string | null;
   creado_en: string;
+  // Conteo agregado del lado de la BD vía el embed `pedidos(count)` de PostgREST.
+  // Llega como `[{ count: n }]` (arreglo con un único objeto agregado).
+  pedidos: { count: number }[] | null;
 }
 
 /**
  * Lista de clientes (más recientes primero) con el nº de pedidos de cada uno.
- * El conteo se hace cruzando con `pedidos.cliente_id` en una segunda consulta
- * (PostgREST no devuelve agregaciones de relaciones de forma sencilla).
+ * El conteo de pedidos se hace EN LA BD con el embed agregado de PostgREST
+ * (`pedidos(count)`), que aprovecha la FK `pedidos.cliente_id -> clientes.id`.
+ * Así NO se trae toda la tabla `pedidos` a memoria: cada fila ya viene con su
+ * conteo (PERF-06).
+ *
+ * Paginada vía `pagina` (0-indexada) y `porPagina`: solo se trae la página de
+ * clientes (con count exact) y su agregado de pedidos.
  */
-export async function listarClientes(): Promise<FilaCliente[]> {
+export async function listarClientes(
+  pagina = 0,
+  porPagina = 25,
+): Promise<{ filas: FilaCliente[]; total: number }> {
   const supabase = await createClient();
 
-  const [clientesRes, pedidosRes] = await Promise.all([
-    supabase
-      .from("clientes")
-      .select("id, nombre, email, telefono, creado_en")
-      .order("creado_en", { ascending: false }),
-    supabase.from("pedidos").select("cliente_id"),
-  ]);
+  const desde = pagina * porPagina;
+  const hasta = desde + porPagina - 1;
 
-  if (clientesRes.error || !clientesRes.data) return [];
+  const clientesRes = await supabase
+    .from("clientes")
+    .select("id, nombre, email, telefono, creado_en, pedidos(count)", {
+      count: "exact",
+    })
+    .order("creado_en", { ascending: false })
+    .range(desde, hasta);
 
-  const pedidos = (pedidosRes.data ?? []) as { cliente_id: string | null }[];
-  const pedidosPorCliente = new Map<string, number>();
-  for (const p of pedidos) {
-    if (!p.cliente_id) continue;
-    pedidosPorCliente.set(
-      p.cliente_id,
-      (pedidosPorCliente.get(p.cliente_id) ?? 0) + 1,
-    );
-  }
+  if (clientesRes.error || !clientesRes.data) return { filas: [], total: 0 };
 
-  return (clientesRes.data as ClienteListaRow[]).map((c) => ({
+  const filas = (clientesRes.data as unknown as ClienteListaRow[]).map((c) => ({
     id: c.id,
     nombre: c.nombre,
     email: c.email,
     telefono: c.telefono,
     creadoEn: c.creado_en,
-    numPedidos: pedidosPorCliente.get(c.id) ?? 0,
+    numPedidos: c.pedidos?.[0]?.count ?? 0,
   }));
+
+  return { filas, total: clientesRes.count ?? 0 };
 }
 
 // ---------------------------------------------------------------------------

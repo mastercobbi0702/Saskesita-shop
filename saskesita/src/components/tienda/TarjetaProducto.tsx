@@ -70,9 +70,7 @@ export default function TarjetaProducto({
         href={href}
         className="block"
         aria-label={
-          preventa
-            ? `Ver preventa: ${nombre}`
-            : `Ver producto: ${nombre}`
+          preventa ? `Ver preventa: ${nombre}` : `Ver producto: ${nombre}`
         }
       >
         {preventa && (

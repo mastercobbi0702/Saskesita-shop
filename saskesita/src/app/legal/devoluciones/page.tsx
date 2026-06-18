@@ -47,11 +47,12 @@ export default async function DevolucionesPage() {
             1. Preventas y saldo a favor
           </h2>
           <p className="mt-3">
-            Los anticipos de preventa <strong>no se reembolsan en efectivo</strong>.
-            Si cancelas una preventa o no liquidas el saldo dentro del plazo de 7
-            días, el monto del anticipo se conserva como{" "}
-            <strong>saldo a favor</strong> en tu cuenta, que podrás aplicar a
-            cualquier compra futura sin fecha de caducidad.
+            Los anticipos de preventa{" "}
+            <strong>no se reembolsan en efectivo</strong>. Si cancelas una
+            preventa o no liquidas el saldo dentro del plazo de 7 días, el monto
+            del anticipo se conserva como <strong>saldo a favor</strong> en tu
+            cuenta, que podrás aplicar a cualquier compra futura sin fecha de
+            caducidad.
           </p>
 
           <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
@@ -64,9 +65,9 @@ export default async function DevolucionesPage() {
             fuera posible, un saldo a favor o reembolso según el método de pago.
           </p>
           <p className="mt-3">
-            Para agilizar el proceso, toma fotografías del producto y del empaque
-            tal como los recibiste; nos ayudan a gestionar la reclamación con la
-            paquetería.
+            Para agilizar el proceso, toma fotografías del producto y del
+            empaque tal como los recibiste; nos ayudan a gestionar la
+            reclamación con la paquetería.
           </p>
 
           <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
@@ -75,13 +76,13 @@ export default async function DevolucionesPage() {
           <p className="mt-3">
             Cuentas con un plazo razonable de{" "}
             <strong>hasta 5 días naturales</strong> a partir de la recepción del
-            pedido para reportar daños, defectos o errores. Pasado ese tiempo nos
-            resulta difícil verificar el estado original del producto.
+            pedido para reportar daños, defectos o errores. Pasado ese tiempo
+            nos resulta difícil verificar el estado original del producto.
           </p>
           <p className="mt-3">
             Por tratarse de coleccionables, no se aceptan devoluciones de
-            productos abiertos o usados por simple cambio de opinión, salvo lo que
-            la legislación de protección al consumidor establezca.
+            productos abiertos o usados por simple cambio de opinión, salvo lo
+            que la legislación de protección al consumidor establezca.
           </p>
 
           <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">

@@ -114,9 +114,7 @@ test.describe("Panel · Nuevo producto (/panel/productos/nuevo)", () => {
     page,
   }) => {
     await expect(page.getByText("Imágenes del producto")).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: /\+ Imagen/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /\+ Imagen/ })).toBeVisible();
   });
 
   test("muestra el checkbox de Preventa", async ({ page }) => {
@@ -183,9 +181,7 @@ test.describe("Panel · Nuevo producto (/panel/productos/nuevo)", () => {
   test("muestra los botones 'Cancelar' y 'Crear producto'", async ({
     page,
   }) => {
-    await expect(
-      page.getByRole("button", { name: "Cancelar" }),
-    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Cancelar" })).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Crear producto" }),
     ).toBeVisible();

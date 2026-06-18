@@ -3,9 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 
 /** Resultado de actualizar los datos básicos del cliente. */
-export type ResultadoDatos =
-  | { ok: true }
-  | { ok: false; error: string };
+export type ResultadoDatos = { ok: true } | { ok: false; error: string };
 
 /**
  * Actualiza el nombre y teléfono del cliente autenticado.
@@ -28,7 +26,8 @@ export async function actualizarMisDatosAction(
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Inicia sesión para editar tus datos." };
+  if (!user)
+    return { ok: false, error: "Inicia sesión para editar tus datos." };
 
   const { error } = await supabase
     .from("clientes")
@@ -36,7 +35,10 @@ export async function actualizarMisDatosAction(
     .eq("auth_user_id", user.id);
 
   if (error) {
-    return { ok: false, error: "No se pudieron guardar tus datos. Inténtalo de nuevo." };
+    return {
+      ok: false,
+      error: "No se pudieron guardar tus datos. Inténtalo de nuevo.",
+    };
   }
   return { ok: true };
 }

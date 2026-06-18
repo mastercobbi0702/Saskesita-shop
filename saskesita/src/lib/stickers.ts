@@ -15,7 +15,9 @@ export const STICKERS: readonly string[] = Array.from(
  * los 10. Si la clave trae dígitos (p.ej. "SK-01007"), rota de forma
  * secuencial; si no, usa un hash estable.
  */
-export function stickerPorClave(clave: string | number | null | undefined): string {
+export function stickerPorClave(
+  clave: string | number | null | undefined,
+): string {
   const texto = String(clave ?? "");
   const digitos = texto.replace(/\D/g, "");
 

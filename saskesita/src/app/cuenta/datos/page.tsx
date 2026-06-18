@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
-import {
-  listarMisDirecciones,
-  obtenerMiCliente,
-} from "@/lib/datos/cuenta";
+import { listarMisDirecciones, obtenerMiCliente } from "@/lib/datos/cuenta";
 import { obtenerUsuario } from "@/lib/auth/session";
 import { FormDatos } from "../_componentes/form-datos";
 
@@ -49,10 +46,7 @@ export default async function DatosPage() {
           </h2>
           {proveedor ? (
             <span className="inline-flex items-center gap-[10px] rounded-full border border-linea bg-crema px-4 py-2 text-[13px] text-[#4a463f]">
-              <span
-                className="h-2 w-2 rounded-full bg-verde"
-                aria-hidden
-              />
+              <span className="h-2 w-2 rounded-full bg-verde" aria-hidden />
               Conectado con <span className="font-semibold">{proveedor}</span>
             </span>
           ) : null}

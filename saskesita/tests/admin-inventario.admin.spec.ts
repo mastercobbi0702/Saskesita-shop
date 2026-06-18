@@ -23,9 +23,7 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Inventario" }),
     ).toBeVisible();
-    await expect(
-      page.getByText(/cada cambio queda registrado/),
-    ).toBeVisible();
+    await expect(page.getByText(/cada cambio queda registrado/)).toBeVisible();
   });
 
   test("lista al menos una variante con su producto y stock", async ({
@@ -36,7 +34,9 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
     expect(total).toBeGreaterThanOrEqual(1);
 
     // La primera variante muestra la etiqueta "Stock".
-    await expect(items.first().getByText("Stock", { exact: true })).toBeVisible();
+    await expect(
+      items.first().getByText("Stock", { exact: true }),
+    ).toBeVisible();
   });
 
   test("cada variante tiene los controles de ajuste rápido (+/−, motivo, guardar)", async ({
@@ -56,9 +56,7 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
     const motivo = primera.getByRole("combobox");
     await expect(motivo).toBeVisible();
     for (const op of ["Ajuste", "Reabasto", "Merma"]) {
-      await expect(
-        motivo.locator("option", { hasText: op }),
-      ).toHaveCount(1);
+      await expect(motivo.locator("option", { hasText: op })).toHaveCount(1);
     }
 
     // Botón Guardar presente y deshabilitado mientras no haya cambio (delta = 0).
@@ -91,16 +89,13 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
     const aviso = page.getByText(/variante\(s\) con stock bajo/);
 
     if (await aviso.isVisible().catch(() => false)) {
-      // Si hay aviso de stock bajo, debe existir al menos una insignia "Bajo".
-      const insignias = page.getByText("Bajo", { exact: true });
-      expect(await insignias.count()).toBeGreaterThanOrEqual(1);
-      // El aviso menciona el umbral configurado.
+      // El aviso es GLOBAL (todo el inventario) y menciona el umbral. Las
+      // insignias "Bajo" se pintan por fila, así que con la paginación pueden
+      // estar en otra página: no exigimos que haya una en la página actual.
       await expect(aviso).toContainText(String(UMBRAL_BAJO));
     } else {
-      // Sin aviso, no debería haber insignias "Bajo": estado consistente.
-      expect(
-        await page.getByText("Bajo", { exact: true }).count(),
-      ).toBe(0);
+      // Sin aviso → no hay stock bajo en ningún lado → 0 insignias en esta página.
+      expect(await page.getByText("Bajo", { exact: true }).count()).toBe(0);
     }
   });
 });

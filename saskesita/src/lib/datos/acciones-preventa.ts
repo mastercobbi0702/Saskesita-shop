@@ -13,9 +13,7 @@ import { correoPreventaLista } from "@/lib/correo/plantillas";
  * traduce el error a un mensaje amable y se devuelve un resultado tipado.
  */
 
-export type ResultadoAccion =
-  | { ok: true }
-  | { ok: false; error: string };
+export type ResultadoAccion = { ok: true } | { ok: false; error: string };
 
 export type ResultadoPagoSaldo =
   | { ok: true; pagoId: string; monto: number }
@@ -42,9 +40,7 @@ export async function marcarPreventaListaAction(
     if (correoActivo()) {
       const { data } = await supabase
         .from("pedidos")
-        .select(
-          "numero, email, pedido_items(saldo_monto, es_preventa)",
-        )
+        .select("numero, email, pedido_items(saldo_monto, es_preventa)")
         .eq("id", pedidoId)
         .maybeSingle<{
           numero: string;

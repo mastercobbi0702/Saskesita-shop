@@ -58,10 +58,7 @@ export default async function PaginaEditarProducto({
         <span className="text-tinta">Editar</span>
       </nav>
 
-      <EncabezadoPanel
-        titulo="Editar producto"
-        subtitulo={producto.nombre}
-      />
+      <EncabezadoPanel titulo="Editar producto" subtitulo={producto.nombre} />
 
       <FormularioProducto categorias={categorias} producto={inicial} />
     </div>

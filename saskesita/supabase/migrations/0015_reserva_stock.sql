@@ -40,7 +40,8 @@
 --   · validar_pago_saldo  (vigente: 0014)  → CONFIRMADO sin cambios funcionales
 --                                            (preventa no reserva; no toca reservado)
 -- Se crea liberar_reservas_vencidas() (cron horario). Se reponen los GRANTs.
--- NO APLICADA AÚN: la aplica el coordinador en local y nube.
+-- YA APLICADA EN PRODUCCIÓN (verificado: la columna inventario.stock_reservado
+-- existe en la nube). Las migraciones 0016+ parten de este estado vivo.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------

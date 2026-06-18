@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import { listarMisPedidos } from "@/lib/datos/cuenta";
+import { listarMisPedidos, POR_PAGINA_CUENTA } from "@/lib/datos/cuenta";
+import Paginacion from "@/components/ui/Paginacion";
 import { pesos } from "@/lib/formato";
 import { stickerPorClave } from "@/lib/stickers";
 import { presentacionEstado } from "./_componentes/estado-pedido";
@@ -15,14 +16,22 @@ export const metadata: Metadata = {
 function emojiProducto(nombre: string): string {
   const n = nombre.toLowerCase();
   if (n.includes("peluche") || n.includes("plush")) return "🧸";
-  if (n.includes("blind") || n.includes("box") || n.includes("sonny")) return "🎁";
+  if (n.includes("blind") || n.includes("box") || n.includes("sonny"))
+    return "🎁";
   if (n.includes("manga") || n.includes("libro")) return "📚";
-  if (n.includes("figura") || n.includes("goku") || n.includes("dragon")) return "🎎";
+  if (n.includes("figura") || n.includes("goku") || n.includes("dragon"))
+    return "🎎";
   return "🌸";
 }
 
-export default async function MisPedidosPage() {
-  const pedidos = await listarMisPedidos();
+export default async function MisPedidosPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ pagina?: string }>;
+}) {
+  const sp = await searchParams;
+  const pagina = Math.max(0, Number(sp.pagina ?? 0));
+  const { filas: pedidos, total } = await listarMisPedidos(pagina);
 
   return (
     <>
@@ -61,7 +70,10 @@ export default async function MisPedidosPage() {
         pedidos.map((pedido) => {
           const estado = presentacionEstado(pedido.estado);
           const items = pedido.pedido_items ?? [];
-          const totalArticulos = items.reduce((acc, it) => acc + it.cantidad, 0);
+          const totalArticulos = items.reduce(
+            (acc, it) => acc + it.cantidad,
+            0,
+          );
           const thumbs = items.slice(0, 3);
 
           return (
@@ -160,6 +172,13 @@ export default async function MisPedidosPage() {
           );
         })
       )}
+
+      <Paginacion
+        pagina={pagina}
+        total={total}
+        porPagina={POR_PAGINA_CUENTA}
+        basePath="/cuenta"
+      />
     </>
   );
 }

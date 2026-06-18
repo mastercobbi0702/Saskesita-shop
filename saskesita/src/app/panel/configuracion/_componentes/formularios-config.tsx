@@ -239,7 +239,11 @@ export function FormDatosBancarios({ inicial }: { inicial: DatosBancarios }) {
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Campo etiqueta="Banco">
-            <input value={v.banco} onChange={txt("banco")} className={CLASE_INPUT} />
+            <input
+              value={v.banco}
+              onChange={txt("banco")}
+              className={CLASE_INPUT}
+            />
           </Campo>
           <Campo etiqueta="Titular de la cuenta">
             <input

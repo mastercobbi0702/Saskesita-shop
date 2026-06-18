@@ -240,9 +240,7 @@ test.describe("Mi cuenta · Mis datos (/cuenta/datos)", () => {
     await expect(
       page.getByRole("button", { name: "Guardar cambios" }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Cancelar" }),
-    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Cancelar" })).toBeVisible();
   });
 
   test("muestra la sección de direcciones", async ({ page }) => {

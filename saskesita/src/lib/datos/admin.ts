@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 import type {
   EstadoPedido,
   EstadoProducto,
@@ -18,7 +19,9 @@ import type {
  */
 
 // Umbral de stock que se considera "bajo" en el inventario.
-export const UMBRAL_STOCK_BAJO = 3;
+// Re-exportado desde la constante compartida para que los consumidores que ya
+// lo importan desde este módulo (páginas del panel) sigan funcionando.
+export { UMBRAL_STOCK_BAJO };
 
 // ---------------------------------------------------------------------------
 // Tipos de los embeds que devuelve Supabase (relaciones anidadas).
@@ -110,14 +113,16 @@ export async function metricasDashboard(): Promise<MetricasDashboard> {
     supabase.from("inventario").select("stock_actual"),
   ]);
 
-  const pedidosPorEstado = ESTADOS_PEDID0_VACIO();
+  const pedidosPorEstado = estadosPedidoVacio();
 
   for (const fila of (pedidosRes.data ?? []) as { estado: EstadoPedido }[]) {
     pedidosPorEstado[fila.estado] = (pedidosPorEstado[fila.estado] ?? 0) + 1;
   }
 
   const productos = (productosRes.data ?? []) as { estado: EstadoProducto }[];
-  const productosActivos = productos.filter((p) => p.estado === "activo").length;
+  const productosActivos = productos.filter(
+    (p) => p.estado === "activo",
+  ).length;
 
   const inventario = (inventarioRes.data ?? []) as { stock_actual: number }[];
   const stockBajo = inventario.filter(
@@ -138,7 +143,7 @@ export async function metricasDashboard(): Promise<MetricasDashboard> {
 }
 
 /** Inicializa el mapa de conteo por estado con todos los estados en 0. */
-function ESTADOS_PEDID0_VACIO(): Record<EstadoPedido, number> {
+function estadosPedidoVacio(): Record<EstadoPedido, number> {
   return ESTADOS_PEDIDO.reduce(
     (acc, e) => {
       acc[e] = 0;
@@ -157,25 +162,38 @@ const SELECT_PEDIDO =
   "pedido_items(id, producto_nombre, variante_desc, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto), " +
   "pagos(id, tipo, monto, estado, concepto, referencia_externa, mp_payment_id, creado_en)";
 
-/** Lista de pedidos (más recientes primero), opcionalmente filtrada por estado. */
+/**
+ * Lista de pedidos (más recientes primero), opcionalmente filtrada por estado.
+ * Paginada vía `pagina` (0-indexada) y `porPagina`. Devuelve las filas de la
+ * página y el total de coincidencias (count exact) para la paginación.
+ */
 export async function listarPedidos(
   filtroEstado?: EstadoPedido,
-): Promise<PedidoConRelaciones[]> {
+  pagina = 0,
+  porPagina = 25,
+): Promise<{ filas: PedidoConRelaciones[]; total: number }> {
   const supabase = await createClient();
+
+  const desde = pagina * porPagina;
+  const hasta = desde + porPagina - 1;
 
   let consulta = supabase
     .from("pedidos")
-    .select(SELECT_PEDIDO)
-    .order("creado_en", { ascending: false });
+    .select(SELECT_PEDIDO, { count: "exact" })
+    .order("creado_en", { ascending: false })
+    .range(desde, hasta);
 
   if (filtroEstado) {
     consulta = consulta.eq("estado", filtroEstado);
   }
 
-  const { data, error } = await consulta;
-  if (error || !data) return [];
+  const { data, error, count } = await consulta;
+  if (error || !data) return { filas: [], total: 0 };
 
-  return data as unknown as PedidoConRelaciones[];
+  return {
+    filas: data as unknown as PedidoConRelaciones[],
+    total: count ?? 0,
+  };
 }
 
 /** Detalle de un pedido por id, con renglones y pagos. `null` si no existe. */
@@ -311,20 +329,32 @@ interface VarianteInventarioRow {
   inventario: { stock_actual: number } | null;
 }
 
-/** Lista de variantes con su stock para el ajuste rápido del inventario. */
-export async function listarInventario(): Promise<FilaInventario[]> {
+/**
+ * Lista de variantes con su stock para el ajuste rápido del inventario.
+ * Paginada vía `pagina` (0-indexada) y `porPagina`. Devuelve las filas de la
+ * página y el total de variantes (count exact) para la paginación.
+ */
+export async function listarInventario(
+  pagina = 0,
+  porPagina = 25,
+): Promise<{ filas: FilaInventario[]; total: number; bajosTotal: number }> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
+  const desde = pagina * porPagina;
+  const hasta = desde + porPagina - 1;
+
+  const { data, error, count } = await supabase
     .from("variantes")
     .select(
       "id, talla, color, sku, precio_override, activo, productos(nombre, precio_base, estado, es_preventa), inventario(stock_actual)",
+      { count: "exact" },
     )
-    .order("creado_en", { ascending: true });
+    .order("creado_en", { ascending: true })
+    .range(desde, hasta);
 
-  if (error || !data) return [];
+  if (error || !data) return { filas: [], total: 0, bajosTotal: 0 };
 
-  return (data as unknown as VarianteInventarioRow[]).map((v) => ({
+  const filas = (data as unknown as VarianteInventarioRow[]).map((v) => ({
     varianteId: v.id,
     talla: v.talla,
     color: v.color,
@@ -335,6 +365,15 @@ export async function listarInventario(): Promise<FilaInventario[]> {
     esPreventa: v.productos?.es_preventa ?? false,
     stockActual: v.inventario?.stock_actual ?? 0,
   }));
+
+  // Conteo GLOBAL de variantes con stock bajo (no solo las de esta página), para
+  // que el aviso del panel refleje el estado real de TODO el inventario.
+  const { count: bajosTotal } = await supabase
+    .from("inventario")
+    .select("variante_id", { count: "exact", head: true })
+    .lte("stock_actual", UMBRAL_STOCK_BAJO);
+
+  return { filas, total: count ?? 0, bajosTotal: bajosTotal ?? 0 };
 }
 
 // ---------------------------------------------------------------------------
@@ -362,18 +401,29 @@ interface ProductoAdminRow {
   variantes: { id: string }[] | null;
 }
 
-/** Lista del catálogo (más recientes primero) con categoría y nº de variantes. */
-export async function listarProductosAdmin(): Promise<FilaProducto[]> {
+/**
+ * Lista del catálogo (más recientes primero) con categoría y nº de variantes.
+ * Paginada vía `pagina` (0-indexada) y `porPagina`. Devuelve las filas de la
+ * página y el total de productos (count exact) para la paginación.
+ */
+export async function listarProductosAdmin(
+  pagina = 0,
+  porPagina = 25,
+): Promise<{ filas: FilaProducto[]; total: number }> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
+  const desde = pagina * porPagina;
+  const hasta = desde + porPagina - 1;
+
+  const { data, error, count } = await supabase
     .from("productos")
-    .select("*, categorias(nombre), variantes(id)")
-    .order("creado_en", { ascending: false });
+    .select("*, categorias(nombre), variantes(id)", { count: "exact" })
+    .order("creado_en", { ascending: false })
+    .range(desde, hasta);
 
-  if (error || !data) return [];
+  if (error || !data) return { filas: [], total: 0 };
 
-  return (data as unknown as ProductoAdminRow[]).map((p) => ({
+  const filas = (data as unknown as ProductoAdminRow[]).map((p) => ({
     id: p.id,
     nombre: p.nombre,
     categoria: p.categorias?.nombre ?? null,
@@ -382,4 +432,6 @@ export async function listarProductosAdmin(): Promise<FilaProducto[]> {
     esPreventa: p.es_preventa,
     numVariantes: p.variantes?.length ?? 0,
   }));
+
+  return { filas, total: count ?? 0 };
 }

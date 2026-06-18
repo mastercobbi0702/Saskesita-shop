@@ -12,52 +12,52 @@
 // ----------------------------------------------------------------------------
 
 /** Estado de publicación de un producto. */
-export type EstadoProducto = 'borrador' | 'activo' | 'inactivo';
+export type EstadoProducto = "borrador" | "activo" | "inactivo";
 
 /** Motivo de un movimiento de inventario. */
 export type MotivoMovimiento =
-  | 'venta_web'
-  | 'venta_bazar'
-  | 'reabasto'
-  | 'merma'
-  | 'ajuste';
+  | "venta_web"
+  | "venta_bazar"
+  | "reabasto"
+  | "merma"
+  | "ajuste";
 
 /** Estado del ciclo de vida de un pedido. */
 export type EstadoPedido =
-  | 'pendiente_pago'
-  | 'por_validar'
-  | 'pagado'
-  | 'preventa_anticipo'
-  | 'en_preparacion'
-  | 'enviado'
-  | 'en_reparto'
-  | 'entregado'
-  | 'cancelado';
+  | "pendiente_pago"
+  | "por_validar"
+  | "pagado"
+  | "preventa_anticipo"
+  | "en_preparacion"
+  | "enviado"
+  | "en_reparto"
+  | "entregado"
+  | "cancelado";
 
 /** Método de pago de un pedido / pago. */
 export type MetodoPago =
-  | 'mercadopago'
-  | 'spei_auto'
-  | 'transferencia_manual'
-  | 'contra_entrega';
+  | "mercadopago"
+  | "spei_auto"
+  | "transferencia_manual"
+  | "contra_entrega";
 
 /** Paqueterías disponibles para el envío. */
-export type Paqueteria = 'estafeta' | 'fedex' | 'correos';
+export type Paqueteria = "estafeta" | "fedex" | "correos";
 
 /** Estado de un pago individual. */
-export type EstadoPago = 'pendiente' | 'aprobado' | 'rechazado';
+export type EstadoPago = "pendiente" | "aprobado" | "rechazado";
 
 /** Concepto de un pago: distingue el saldo de preventa del pago normal (0014). */
-export type ConceptoPago = 'completo' | 'anticipo' | 'saldo';
+export type ConceptoPago = "completo" | "anticipo" | "saldo";
 
 /** Origen de un saldo a favor. */
-export type OrigenSaldo = 'anticipo_no_liquidado' | 'otro';
+export type OrigenSaldo = "anticipo_no_liquidado" | "otro";
 
 /** Estado de un saldo a favor. */
-export type EstadoSaldo = 'disponible' | 'usado' | 'expirado';
+export type EstadoSaldo = "disponible" | "usado" | "expirado";
 
 /** Rol de un usuario del panel administrativo (RBAC). */
-export type Rol = 'administradora' | 'auxiliar' | 'almacen';
+export type Rol = "administradora" | "auxiliar" | "almacen";
 
 /** Porcentaje de anticipo permitido en preventas. */
 export type AnticipoPct = 30 | 50 | 100;
@@ -84,6 +84,8 @@ export interface ProductoRow {
   categoria_id: string | null;
   precio_base: number;
   estado: EstadoProducto;
+  /** URLs públicas de las imágenes; la 1ª es la principal. NOT NULL, default '{}' (0009). */
+  imagenes: string[];
   es_preventa: boolean;
   anticipo_pct: AnticipoPct | null;
   fecha_estimada_llegada: string | null; // date ISO (YYYY-MM-DD)

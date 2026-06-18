@@ -121,9 +121,7 @@ export function BotonesValidacion({
           ✕ Rechazar
         </button>
       </div>
-      {pendiente ? (
-        <p className="mt-2 text-xs text-gris">Procesando…</p>
-      ) : null}
+      {pendiente ? <p className="mt-2 text-xs text-gris">Procesando…</p> : null}
       {error ? <p className="mt-2 text-xs text-rojo">{error}</p> : null}
     </div>
   );

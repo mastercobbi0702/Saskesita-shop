@@ -34,10 +34,13 @@ export default async function AvisoPrivacidadPage() {
           </p>
 
           <p className="mt-8">
-            En cumplimiento de la <strong>Ley Federal de Protección de Datos
-            Personales en Posesión de los Particulares</strong> (LFPDPPP), su
-            Reglamento y demás disposiciones aplicables en México, ponemos a tu
-            disposición el presente Aviso de Privacidad.
+            En cumplimiento de la{" "}
+            <strong>
+              Ley Federal de Protección de Datos Personales en Posesión de los
+              Particulares
+            </strong>{" "}
+            (LFPDPPP), su Reglamento y demás disposiciones aplicables en México,
+            ponemos a tu disposición el presente Aviso de Privacidad.
           </p>
 
           <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
@@ -85,8 +88,8 @@ export default async function AvisoPrivacidadPage() {
             <li>Gestionar el envío y la entrega de los productos.</li>
             <li>Brindarte atención al cliente y resolver aclaraciones.</li>
             <li>
-              Enviarte avisos relacionados con tu compra (confirmaciones,
-              estado del pedido, preventas que liquidas).
+              Enviarte avisos relacionados con tu compra (confirmaciones, estado
+              del pedido, preventas que liquidas).
             </li>
             <li>Emitir comprobantes y cumplir obligaciones legales.</li>
           </ul>
@@ -95,7 +98,10 @@ export default async function AvisoPrivacidadPage() {
             oponerte a ellas): envío de promociones, novedades y avisos de
             preventas. Si no deseas que tus datos se traten para estas
             finalidades, puedes manifestarlo escribiéndonos a{" "}
-            <a className="text-rosa-vivo hover:underline" href={`mailto:${email}`}>
+            <a
+              className="text-rosa-vivo hover:underline"
+              href={`mailto:${email}`}
+            >
               {email}
             </a>
             .
@@ -123,8 +129,8 @@ export default async function AvisoPrivacidadPage() {
           </ul>
           <p className="mt-3">
             Estas transferencias no requieren de tu consentimiento conforme al
-            artículo 37 de la LFPDPPP, al ser necesarias para el cumplimiento
-            de la relación jurídica contigo.
+            artículo 37 de la LFPDPPP, al ser necesarias para el cumplimiento de
+            la relación jurídica contigo.
           </p>
 
           <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
@@ -140,7 +146,10 @@ export default async function AvisoPrivacidadPage() {
           <p className="mt-3">
             Para ejercer cualquiera de estos derechos, así como para revocar tu
             consentimiento, envía una solicitud al correo{" "}
-            <a className="text-rosa-vivo hover:underline" href={`mailto:${email}`}>
+            <a
+              className="text-rosa-vivo hover:underline"
+              href={`mailto:${email}`}
+            >
               {email}
             </a>{" "}
             indicando tu nombre, el derecho que deseas ejercer y los datos

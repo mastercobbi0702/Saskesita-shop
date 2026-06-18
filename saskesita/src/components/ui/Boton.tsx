@@ -1,5 +1,9 @@
 import Link from "next/link";
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
+import type {
+  AnchorHTMLAttributes,
+  ButtonHTMLAttributes,
+  ReactNode,
+} from "react";
 
 /**
  * Variantes visuales del botón, replicando las maquetas:
@@ -12,8 +16,7 @@ const ESTILO_BASE =
   "inline-block cursor-pointer rounded-full text-center font-sans text-[13.5px] font-semibold uppercase tracking-[0.08em] transition-all duration-200";
 
 const ESTILOS_VARIANTE: Record<VarianteBoton, string> = {
-  solido:
-    "border border-rosa-vivo bg-rosa-vivo text-white hover:opacity-90",
+  solido: "border border-rosa-vivo bg-rosa-vivo text-white hover:opacity-90",
   contorno:
     "border border-rosa-vivo bg-transparent text-rosa-vivo hover:bg-rosa-vivo hover:text-white",
 };
@@ -49,7 +52,8 @@ const PADDING_DEFECTO = "px-[34px] py-[14px]";
  */
 export default function Boton(props: PropsBotonComponente) {
   const { variante = "solido", children, className = "", ...resto } = props;
-  const clases = `${ESTILO_BASE} ${ESTILOS_VARIANTE[variante]} ${PADDING_DEFECTO} ${className}`.trim();
+  const clases =
+    `${ESTILO_BASE} ${ESTILOS_VARIANTE[variante]} ${PADDING_DEFECTO} ${className}`.trim();
 
   if ("href" in props && props.href !== undefined) {
     const { href, ...restoEnlace } = resto as PropsEnlace;

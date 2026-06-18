@@ -39,11 +39,21 @@ export default function SeleccionProducto({
 }: Props) {
   const { agregar } = useCarrito();
 
-  const tallas = useMemo(() => distintos(variantes.map((v) => v.talla)), [variantes]);
-  const colores = useMemo(() => distintos(variantes.map((v) => v.color)), [variantes]);
+  const tallas = useMemo(
+    () => distintos(variantes.map((v) => v.talla)),
+    [variantes],
+  );
+  const colores = useMemo(
+    () => distintos(variantes.map((v) => v.color)),
+    [variantes],
+  );
 
-  const [talla, setTalla] = useState<string | null>(tallas.length === 1 ? tallas[0] : null);
-  const [color, setColor] = useState<string | null>(colores.length === 1 ? colores[0] : null);
+  const [talla, setTalla] = useState<string | null>(
+    tallas.length === 1 ? tallas[0] : null,
+  );
+  const [color, setColor] = useState<string | null>(
+    colores.length === 1 ? colores[0] : null,
+  );
   const [cantidad, setCantidad] = useState(1);
   const [agregado, setAgregado] = useState(false);
 
@@ -62,9 +72,11 @@ export default function SeleccionProducto({
     : precioBase;
   const precio = variante?.precio ?? precioMin;
   const stock = variante?.stock ?? 0;
-  const faltaElegir = (tallas.length > 0 && !talla) || (colores.length > 0 && !color);
+  const faltaElegir =
+    (tallas.length > 0 && !talla) || (colores.length > 0 && !color);
   const agotado = !esPreventa && variante != null && stock <= 0;
-  const puedeAgregar = variante != null && !faltaElegir && (esPreventa || stock > 0);
+  const puedeAgregar =
+    variante != null && !faltaElegir && (esPreventa || stock > 0);
 
   const anticipoMonto =
     esPreventa && anticipoPct ? (precio * anticipoPct) / 100 : 0;
@@ -91,12 +103,11 @@ export default function SeleccionProducto({
     window.setTimeout(() => setAgregado(false), 3000);
   }
 
-  const chip = (activo: boolean) =>
-    `min-w-[46px] rounded-full border px-4 py-[9px] text-center text-sm capitalize transition-colors ${
-      activo
-        ? "border-rosa-vivo bg-rosa-suave text-tinta"
-        : "border-linea bg-white text-tinta hover:border-rosa-palo"
-    }`;
+  // Estilo del "chip" de talla/color. El estado activo y el foco se derivan del
+  // <input type="radio"> nativo (peer) hermano, no de un booleano de JS:
+  // peer-checked: para el seleccionado y peer-focus-visible: para el foco de teclado.
+  const chip =
+    "min-w-[46px] cursor-pointer rounded-full border border-linea bg-white px-4 py-[9px] text-center text-sm capitalize text-tinta transition-colors hover:border-rosa-palo peer-checked:border-rosa-vivo peer-checked:bg-rosa-suave peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-rosa-vivo";
 
   return (
     <div>
@@ -112,50 +123,54 @@ export default function SeleccionProducto({
 
       <div className="my-[22px] h-px bg-linea" />
 
-      {/* Talla */}
+      {/* Talla · radios accesibles (WCAG 2.2 AA · SC 2.1.1/4.1.2): <input type="radio">
+          nativo oculto (peer sr-only) dentro de un <label>. Da navegación con
+          flechas, roving focus y semántica de grupo (fieldset/legend). */}
       {tallas.length > 0 && (
-        <div className="mb-[22px]">
-          <div className="mb-[10px] text-[12.5px] uppercase tracking-[0.14em] text-gris">
+        <fieldset className="mb-[22px] border-0 p-0">
+          <legend className="mb-[10px] text-[12.5px] uppercase tracking-[0.14em] text-gris">
             Talla
-          </div>
-          <div role="radiogroup" aria-label="Talla" className="flex flex-wrap gap-[10px]">
+          </legend>
+          <div className="flex flex-wrap gap-[10px]">
             {tallas.map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="radio"
-                aria-checked={talla === t}
-                onClick={() => setTalla(t)}
-                className={chip(talla === t)}
-              >
-                {t}
-              </button>
+              <label key={t}>
+                <input
+                  type="radio"
+                  name="talla"
+                  value={t}
+                  checked={talla === t}
+                  onChange={() => setTalla(t)}
+                  className="peer sr-only"
+                />
+                <span className={chip}>{t}</span>
+              </label>
             ))}
           </div>
-        </div>
+        </fieldset>
       )}
 
-      {/* Color */}
+      {/* Color · radios accesibles, mismo patrón que Talla. */}
       {colores.length > 0 && (
-        <div className="mb-[22px]">
-          <div className="mb-[10px] text-[12.5px] uppercase tracking-[0.14em] text-gris">
+        <fieldset className="mb-[22px] border-0 p-0">
+          <legend className="mb-[10px] text-[12.5px] uppercase tracking-[0.14em] text-gris">
             Color
-          </div>
-          <div role="radiogroup" aria-label="Color" className="flex flex-wrap gap-[10px]">
+          </legend>
+          <div className="flex flex-wrap gap-[10px]">
             {colores.map((c) => (
-              <button
-                key={c}
-                type="button"
-                role="radio"
-                aria-checked={color === c}
-                onClick={() => setColor(c)}
-                className={chip(color === c)}
-              >
-                {c}
-              </button>
+              <label key={c}>
+                <input
+                  type="radio"
+                  name="color"
+                  value={c}
+                  checked={color === c}
+                  onChange={() => setColor(c)}
+                  className="peer sr-only"
+                />
+                <span className={chip}>{c}</span>
+              </label>
             ))}
           </div>
-        </div>
+        </fieldset>
       )}
 
       {/* Disponibilidad */}
@@ -198,7 +213,9 @@ export default function SeleccionProducto({
           <button
             type="button"
             onClick={() =>
-              setCantidad((q) => (esPreventa ? q + 1 : Math.min(stock || 1, q + 1)))
+              setCantidad((q) =>
+                esPreventa ? q + 1 : Math.min(stock || 1, q + 1),
+              )
             }
             className="h-[44px] w-[42px] text-[18px] text-tinta disabled:opacity-40"
             disabled={!esPreventa && cantidad >= (stock || 1)}
@@ -228,7 +245,10 @@ export default function SeleccionProducto({
       {agregado && (
         <div className="mb-2 flex items-center justify-between gap-3 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave px-4 py-[10px] text-[13.5px] text-tinta">
           <span>¡Agregado al carrito! 🎀</span>
-          <Link href="/carrito" className="font-semibold text-rosa-vivo underline">
+          <Link
+            href="/carrito"
+            className="font-semibold text-rosa-vivo underline"
+          >
             Ver carrito →
           </Link>
         </div>

@@ -2,21 +2,31 @@
 
 /* ── Saskesita · estilo kawaii (rosa pastel + tipografía redonda) ── */
 :root {
-  --rosa-vivo: #E484A8;   /* acento principal de marca (del logo) */
-  --rosa-palo: #E8B4C0;
-  --rosa-suave: #F6E2E7;
-  --fondo: #FBEAF0;       /* fondo de página: rosa pastel */
-  --crema: #FFFBF7;       /* superficies claras (casi blanco cálido) */
-  --beige: #F3E3D9;
-  --dorado: #C9A86A;      /* acento secundario, uso puntual */
-  --dorado-osc: #A9884B;
-  --tinta: #3A2F33;       /* texto: ciruela cálido (más amable que negro) */
+  /* WCAG 2.2 AA · SC 1.4.3 (contraste mínimo 4.5:1). El rosa pastel original
+     (#E484A8) daba solo 2.57:1 con el texto/ícono BLANCO encima del CTA y como
+     texto de marca sobre blanco/crema. Se oscurece a #C2487A (≈4.66:1 con
+     blanco y ≈4.53:1 sobre crema) sin salir de la identidad rosa de marca.
+     Los tonos claros de fondo decorativo (--rosa-palo, --rosa-suave) NO se
+     tocan: solo este token lleva texto/íconos encima. */
+  --rosa-vivo: #c2487a; /* acento principal de marca (del logo) */
+  --rosa-palo: #e8b4c0;
+  --rosa-suave: #f6e2e7;
+  --fondo: #fbeaf0; /* fondo de página: rosa pastel */
+  --crema: #fffbf7; /* superficies claras (casi blanco cálido) */
+  --beige: #f3e3d9;
+  --dorado: #c9a86a; /* acento secundario, uso puntual */
+  /* WCAG 2.2 AA · SC 1.4.3: el dorado oscuro se usa como TEXTO (kickers, enlaces,
+     anticipo) sobre crema/blanco Y sobre el rosa pastel (bg-rosa-suave). #8A6D34
+     pasaba en blanco pero fallaba sobre el rosa tintado; #6A521C da ≥4.5:1 también
+     ahí, manteniendo el acento dorado (más bronce). */
+  --dorado-osc: #6a521c;
+  --tinta: #3a2f33; /* texto: ciruela cálido (más amable que negro) */
   /* Gris oscurecido lo justo para pasar contraste AA sobre blanco/crema y
      sobre el rosa pastel del fondo (antes #8A7E83 fallaba en texto normal). */
-  --gris: #6E6469;
-  --linea: #F0DCE4;       /* líneas con tinte rosa */
-  --verde: #3A7D44;
-  --rojo: #B05A5A;
+  --gris: #6e6469;
+  --linea: #f0dce4; /* líneas con tinte rosa */
+  --verde: #3a7d44;
+  --rojo: #b05a5a;
 }
 
 @theme inline {
@@ -41,13 +51,20 @@
 body {
   background: var(--fondo);
   color: var(--tinta);
-  font-family: var(--font-texto), system-ui, -apple-system, sans-serif;
+  font-family:
+    var(--font-texto),
+    system-ui,
+    -apple-system,
+    sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
 /* Los títulos usan la tipografía redonda (Quicksand). Se mantienen las clases
    font-serif/.serif existentes, ahora apuntando a la fuente redonda. */
-h1, h2, h3, .serif {
+h1,
+h2,
+h3,
+.serif {
   font-family: var(--font-titulo), system-ui, sans-serif;
   font-weight: 600;
 }
@@ -61,4 +78,25 @@ h1, h2, h3, .serif {
   outline: 2px solid var(--rosa-vivo);
   outline-offset: 2px;
   border-radius: 4px;
+}
+
+/* ── Accesibilidad: respeta "reducir movimiento" (WCAG 2.2 · A11Y-07) ──
+   Si la persona ha pedido en su sistema reducir el movimiento
+   (`prefers-reduced-motion: reduce`), neutralizamos animaciones y
+   transiciones (las dejamos casi instantáneas en lugar de eliminarlas para
+   no romper estados que dependen de su finalización) y desactivamos el
+   desplazamiento suave. Cubre toda la app, incluidas utilidades de Tailwind. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  html {
+    scroll-behavior: auto !important;
+  }
 }

@@ -66,14 +66,16 @@ test.describe("Header", () => {
     await expect(nav).toBeVisible();
 
     // "Catálogo" → /catalogo.
-    await expect(
-      nav.getByRole("link", { name: "Catálogo" }),
-    ).toHaveAttribute("href", "/catalogo");
+    await expect(nav.getByRole("link", { name: "Catálogo" })).toHaveAttribute(
+      "href",
+      "/catalogo",
+    );
 
     // "Preventas" → /catalogo?preventa=1.
-    await expect(
-      nav.getByRole("link", { name: "Preventas" }),
-    ).toHaveAttribute("href", "/catalogo?preventa=1");
+    await expect(nav.getByRole("link", { name: "Preventas" })).toHaveAttribute(
+      "href",
+      "/catalogo?preventa=1",
+    );
 
     // Cada categoría de la barra apunta a /catalogo?categoria=…
     const categorias = nav.locator('a[href^="/catalogo?categoria="]');
@@ -125,9 +127,7 @@ test.describe("Footer", () => {
   test("muestra sus columnas Tienda, Ayuda y Legal", async ({ page }) => {
     const footer = page.getByRole("contentinfo");
     await expect(footer).toBeVisible();
-    await expect(
-      footer.getByRole("heading", { name: "Tienda" }),
-    ).toBeVisible();
+    await expect(footer.getByRole("heading", { name: "Tienda" })).toBeVisible();
     await expect(footer.getByRole("heading", { name: "Ayuda" })).toBeVisible();
     await expect(footer.getByRole("heading", { name: "Legal" })).toBeVisible();
   });
@@ -138,9 +138,7 @@ test.describe("Footer", () => {
     const footer = page.getByRole("contentinfo");
 
     // Algunos enlaces representativos de cada columna.
-    await expect(
-      footer.getByRole("link", { name: "Figuras" }),
-    ).toBeVisible();
+    await expect(footer.getByRole("link", { name: "Figuras" })).toBeVisible();
     await expect(
       footer.getByRole("link", { name: "Cómo comprar" }),
     ).toBeVisible();

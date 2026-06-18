@@ -1,7 +1,51 @@
 import crypto from "node:crypto";
 import type { NextRequest } from "next/server";
+import { log } from "@/lib/log";
 import { verificarPago } from "@/lib/pagos/mercadopago";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
+
+/** Cliente admin de Supabase (service_role). Lo que devuelve `crearClienteAdmin`. */
+type ClienteAdmin = NonNullable<ReturnType<typeof crearClienteAdmin>>;
+
+/**
+ * Registra en la bitácora `mp_eventos_webhook` (PAY-02) el desenlace de una
+ * notificación. Se escribe con service_role (omite RLS). NUNCA lanza: un fallo
+ * de logging no debe romper la respuesta del webhook ni cambiar su código. Por
+ * eso envolvemos el insert y solo lo dejamos asentado en el log de la app.
+ */
+async function registrarEvento(
+  admin: ClienteAdmin,
+  evento: {
+    paymentId: string | null;
+    tipo: string | null;
+    referencia: string | null;
+    resultado:
+      | "confirmado"
+      | "ignorado"
+      | "firma_invalida"
+      | "moneda_invalida"
+      | "monto_insuficiente"
+      | "error";
+    procesadoOk: boolean;
+    detalle?: Record<string, unknown> | null;
+  },
+): Promise<void> {
+  try {
+    await admin.from("mp_eventos_webhook").insert({
+      payment_id: evento.paymentId,
+      tipo: evento.tipo,
+      referencia: evento.referencia,
+      resultado: evento.resultado,
+      procesado_ok: evento.procesadoOk,
+      detalle: evento.detalle ?? null,
+    });
+  } catch (e) {
+    log("warn", "mp.webhook.registro_evento_fallido", {
+      error: e instanceof Error ? e.message : String(e),
+      resultado: evento.resultado,
+    });
+  }
+}
 
 /**
  * Webhook de Mercado Pago. MP lo llama (server-to-server) cuando cambia un pago.
@@ -10,9 +54,13 @@ import { crearClienteAdmin } from "@/lib/supabase/admin";
  * contra la API de MP; si está aprobado marcamos el pedido como pagado mediante
  * `confirmar_pago_externo` (requiere service_role).
  *
- * Siempre respondemos 200 para que MP no reintente en bucle. En local (sin URL
- * pública) MP no puede alcanzar esta ruta; en ese caso el pago se valida desde
- * el panel. Requiere `MERCADOPAGO_ACCESS_TOKEN` y `SUPABASE_SERVICE_ROLE_KEY`.
+ * Respondemos 200 en los caminos de DESCARTE intencional (no es un pago, firma
+ * inválida, moneda/monto anómalos): son notificaciones que no debemos procesar
+ * y no queremos que MP reintente. En cambio, ante un fallo TRANSITORIO (no se
+ * pudo confirmar el pago o excepción inesperada) respondemos 500 para que MP
+ * reintente la notificación y el cobro no se pierda. En local (sin URL pública)
+ * MP no puede alcanzar esta ruta; en ese caso el pago se valida desde el panel.
+ * Requiere `MERCADOPAGO_ACCESS_TOKEN` y `SUPABASE_SERVICE_ROLE_KEY`.
  */
 
 /**
@@ -58,6 +106,19 @@ function firmaWebhookValida(req: NextRequest, dataId: string | null): boolean {
   }
   if (!ts || !v1) return false;
 
+  // PAY-03 (anti-replay): el `ts` del header debe estar dentro de una ventana
+  // de ±5 min respecto al reloj del servidor. Rechaza notificaciones muy viejas
+  // (replay de una notificación capturada) o con timestamp futuro. Solo aplica
+  // cuando hay secreto configurado (este bloque), nunca en el bypass sin secreto.
+  const tsSegundos = Number(ts);
+  const ahoraSegundos = Math.floor(Date.now() / 1000);
+  if (
+    !Number.isFinite(tsSegundos) ||
+    Math.abs(ahoraSegundos - tsSegundos) > 300
+  ) {
+    return false;
+  }
+
   // MP recomienda usar el data.id en minúsculas dentro del manifest.
   const manifest = `id:${dataId.toLowerCase()};request-id:${requestId};ts:${ts};`;
   const esperado = crypto
@@ -78,11 +139,15 @@ export async function POST(req: NextRequest) {
     const params = req.nextUrl.searchParams;
 
     const tipo =
-      (body as { type?: string }).type ?? params.get("type") ?? params.get("topic");
+      (body as { type?: string }).type ??
+      params.get("type") ??
+      params.get("topic");
     const paymentId =
       (body as { data?: { id?: string } }).data?.id ??
       params.get("data.id") ??
       params.get("id");
+
+    log("info", "mp.webhook.recibido", { paymentId, tipo });
 
     if (tipo !== "payment" || !paymentId) {
       return new Response("ignored", { status: 200 });
@@ -105,9 +170,18 @@ export async function POST(req: NextRequest) {
         //     RELEE del servidor (no se confía en el dato que viaja en el
         //     webhook). Releemos el pago pendiente del pedido por su número.
         if (info.moneda !== "MXN") {
-          console.error(
-            `[mercadopago/webhook] Moneda inesperada (${info.moneda ?? "?"}) para el pedido ${info.referencia}; no se confirma.`,
-          );
+          log("warn", "mp.webhook.moneda_invalida", {
+            referencia: info.referencia,
+            moneda: info.moneda ?? null,
+          });
+          await registrarEvento(admin, {
+            paymentId: String(paymentId),
+            tipo,
+            referencia: info.referencia,
+            resultado: "moneda_invalida",
+            procesadoOk: false,
+            detalle: { moneda: info.moneda ?? null },
+          });
           return new Response("moneda invalida", { status: 200 });
         }
 
@@ -122,32 +196,79 @@ export async function POST(req: NextRequest) {
 
         // Monto esperado = el pago de Mercado Pago de este pedido (lo fijó
         // `crear_pedido`). Si no lo encontramos, no podemos validar el importe.
-        const pagoMp = (pedido?.pagos ?? []).find((p) => p.tipo === "mercadopago");
+        const pagoMp = (pedido?.pagos ?? []).find(
+          (p) => p.tipo === "mercadopago",
+        );
         const montoEsperado = pagoMp?.monto ?? null;
         if (montoEsperado == null) {
-          console.error(
-            `[mercadopago/webhook] No se encontró el monto a pagar del pedido ${info.referencia}; no se confirma.`,
-          );
+          log("warn", "mp.webhook.pedido_sin_monto", {
+            referencia: info.referencia,
+          });
           return new Response("pedido sin monto", { status: 200 });
         }
 
         // Tolerancia de 1 centavo por redondeos de MP al cobrar.
         if (info.monto == null || info.monto + 0.01 < montoEsperado) {
-          console.error(
-            `[mercadopago/webhook] Importe insuficiente para el pedido ${info.referencia}: MP cobró ${info.monto ?? "?"} y se esperaban ${montoEsperado}; no se confirma.`,
-          );
+          log("warn", "mp.webhook.monto_insuficiente", {
+            referencia: info.referencia,
+            montoCobrado: info.monto ?? null,
+            montoEsperado,
+          });
+          await registrarEvento(admin, {
+            paymentId: String(paymentId),
+            tipo,
+            referencia: info.referencia,
+            resultado: "monto_insuficiente",
+            procesadoOk: false,
+            detalle: { montoCobrado: info.monto ?? null, montoEsperado },
+          });
           return new Response("monto insuficiente", { status: 200 });
         }
 
-        await admin.rpc("confirmar_pago_externo", {
-          p_numero: info.referencia,
-          p_referencia: String(paymentId),
+        // Confirmamos el pago vía RPC. Si la RPC falla (error de transporte) o
+        // devuelve `{ ok: false }` (regla de negocio rechazada), respondemos 500
+        // para que Mercado Pago reintente la notificación: nunca damos por bueno
+        // un pago que el servidor no pudo confirmar.
+        const { data: r, error: rpcError } = await admin.rpc(
+          "confirmar_pago_externo",
+          {
+            p_numero: info.referencia,
+            p_referencia: String(paymentId),
+          },
+        );
+        if (rpcError || (r as { ok?: boolean })?.ok === false) {
+          log("error", "mp.webhook.confirmacion_fallida", {
+            referencia: info.referencia,
+            error: rpcError ?? r,
+          });
+          await registrarEvento(admin, {
+            paymentId: String(paymentId),
+            tipo,
+            referencia: info.referencia,
+            resultado: "error",
+            procesadoOk: false,
+            detalle: { error: rpcError ?? r },
+          });
+          return new Response("error", { status: 500 });
+        }
+
+        // Pago confirmado correctamente.
+        await registrarEvento(admin, {
+          paymentId: String(paymentId),
+          tipo,
+          referencia: info.referencia,
+          resultado: "confirmado",
+          procesadoOk: true,
+          detalle: { monto: info.monto ?? null, montoEsperado },
         });
       }
     }
 
     return new Response("ok", { status: 200 });
-  } catch {
-    return new Response("error", { status: 200 });
+  } catch (e) {
+    log("error", "mp.webhook.excepcion", {
+      error: e instanceof Error ? e.message : String(e),
+    });
+    return new Response("error", { status: 500 });
   }
 }

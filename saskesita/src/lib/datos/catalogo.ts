@@ -1,6 +1,13 @@
 import { unstable_cache } from "next/cache";
 import { crearClientePublico } from "@/lib/supabase/publico";
+import { formatearPrecio } from "@/lib/formato";
+import { REVALIDATE_CATALOGO_S } from "@/lib/constantes";
 import type { Producto } from "@/components/tienda/TarjetaProducto";
+
+// Re-exportado para los consumidores que ya importan `formatearPrecio` desde
+// este módulo (p. ej. la página de detalle de producto). La implementación
+// vive en `@/lib/formato` (única fuente de verdad, ARCH-05/CQ-05).
+export { formatearPrecio };
 
 /**
  * Capa de acceso a datos del catálogo (lado servidor).
@@ -31,14 +38,6 @@ const EMOJIS_CATEGORIA: Record<string, string> = {
 /** Emoji marcador según la categoría (mientras no haya fotos reales). */
 export function emojiPorCategoria(slug?: string | null): string {
   return (slug && EMOJIS_CATEGORIA[slug]) || "🎀";
-}
-
-/** Formatea un precio a estilo mexicano: 1,234.00 (sin símbolo). */
-export function formatearPrecio(n: number): string {
-  return new Intl.NumberFormat("es-MX", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(n);
 }
 
 // ---- Tipos crudos de las filas que regresa Supabase ----
@@ -117,7 +116,10 @@ function aTarjeta(row: RowProducto): Producto {
     nombre: row.nombre,
     precio: formatearPrecio(precioDesde(row)),
     preventa: row.es_preventa,
-    anticipo: row.es_preventa && row.anticipo_pct ? `anticipo ${row.anticipo_pct}%` : undefined,
+    anticipo:
+      row.es_preventa && row.anticipo_pct
+        ? `anticipo ${row.anticipo_pct}%`
+        : undefined,
     href: `/producto/${row.slug}`,
     imagen: row.imagenes?.[0] ?? null,
   };
@@ -149,7 +151,7 @@ async function obtenerCategoriasImpl(): Promise<CategoriaRow[]> {
 export const obtenerCategorias = unstable_cache(
   obtenerCategoriasImpl,
   ["categorias"],
-  { tags: ["catalogo", "categorias"], revalidate: 60 },
+  { tags: ["catalogo", "categorias"], revalidate: REVALIDATE_CATALOGO_S },
 );
 
 /** Lista productos activos del catálogo, con filtros (sin caché, uso interno). */
@@ -170,15 +172,20 @@ async function listarProductosImpl(
     categoriaId = (cat as { id: string }).id;
   }
 
-  let q = supabase.from("productos").select(SELECT_TARJETA).eq("estado", "activo");
+  let q = supabase
+    .from("productos")
+    .select(SELECT_TARJETA)
+    .eq("estado", "activo");
   if (categoriaId) q = q.eq("categoria_id", categoriaId);
   if (filtros.preventa) q = q.eq("es_preventa", true);
   // Búsqueda por nombre (insensible a mayúsculas) si llega texto.
   const termino = filtros.q?.trim();
   if (termino) q = q.ilike("nombre", `%${termino}%`);
 
-  if (filtros.orden === "precio_asc") q = q.order("precio_base", { ascending: true });
-  else if (filtros.orden === "precio_desc") q = q.order("precio_base", { ascending: false });
+  if (filtros.orden === "precio_asc")
+    q = q.order("precio_base", { ascending: true });
+  else if (filtros.orden === "precio_desc")
+    q = q.order("precio_base", { ascending: false });
   else q = q.order("creado_en", { ascending: false });
 
   const { data, error } = await q;
@@ -199,7 +206,7 @@ async function listarProductosImpl(
 export const listarProductos = unstable_cache(
   listarProductosImpl,
   ["listar-productos"],
-  { tags: ["catalogo", "productos"], revalidate: 60 },
+  { tags: ["catalogo", "productos"], revalidate: REVALIDATE_CATALOGO_S },
 );
 
 /** Productos más recientes (para la sección "Novedades" del inicio). */
@@ -297,5 +304,5 @@ async function obtenerProductoPorSlugImpl(
 export const obtenerProductoPorSlug = unstable_cache(
   obtenerProductoPorSlugImpl,
   ["obtener-producto-por-slug"],
-  { tags: ["catalogo", "productos"], revalidate: 60 },
+  { tags: ["catalogo", "productos"], revalidate: REVALIDATE_CATALOGO_S },
 );

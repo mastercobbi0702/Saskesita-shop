@@ -1,6 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { BotonesSociales } from "../_componentes/botones-sociales";
 import { FormularioRegistro } from "../_componentes/formulario-registro";
+
+export const metadata: Metadata = {
+  title: "Crear cuenta · Saskesita",
+};
 
 /**
  * Página de registro de cliente (correo + contraseña + proveedores sociales).
@@ -27,7 +32,7 @@ export default function PaginaRegistro() {
         ¿Ya tienes cuenta?{" "}
         <Link
           href="/login"
-          className="text-dorado-osc underline-offset-2 hover:underline"
+          className="text-dorado-osc underline underline-offset-2"
         >
           Inicia sesión
         </Link>

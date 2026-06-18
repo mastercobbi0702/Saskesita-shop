@@ -28,7 +28,14 @@ test.describe("Panel · Pedidos · Lista (/panel/pedidos)", () => {
     page,
   }) => {
     // Cabeceras de columna esperadas.
-    for (const col of ["Pedido", "Cliente", "Fecha", "Método", "Total", "Estado"]) {
+    for (const col of [
+      "Pedido",
+      "Cliente",
+      "Fecha",
+      "Método",
+      "Total",
+      "Estado",
+    ]) {
       await expect(
         page.getByRole("columnheader", { name: col, exact: true }),
       ).toBeVisible();
@@ -44,7 +51,9 @@ test.describe("Panel · Pedidos · Lista (/panel/pedidos)", () => {
   test("cada fila tiene un enlace 'Ver' que apunta al detalle del pedido", async ({
     page,
   }) => {
-    const enlacesVer = page.getByRole("main").getByRole("link", { name: "Ver" });
+    const enlacesVer = page
+      .getByRole("main")
+      .getByRole("link", { name: "Ver" });
     // Espera a que la tabla termine de renderizar (streaming) antes de contar.
     await expect(enlacesVer.first()).toBeVisible();
     const total = await enlacesVer.count();
@@ -94,7 +103,9 @@ test.describe("Panel · Pedidos · Lista (/panel/pedidos)", () => {
     });
     const n = await filas.count();
     for (let i = 0; i < n; i++) {
-      await expect(filas.nth(i).getByText("Pagado", { exact: true })).toBeVisible();
+      await expect(
+        filas.nth(i).getByText("Pagado", { exact: true }),
+      ).toBeVisible();
     }
   });
 
@@ -127,7 +138,9 @@ test.describe("Panel · Pedidos · Detalle (/panel/pedidos/[id])", () => {
     // Migaja de pan con enlace de regreso a la lista (en el <header> de la
     // página, no en el sidebar de navegación que también enlaza "Pedidos").
     await expect(
-      page.locator("header").getByRole("link", { name: "Pedidos", exact: true }),
+      page
+        .locator("header")
+        .getByRole("link", { name: "Pedidos", exact: true }),
     ).toHaveAttribute("href", "/panel/pedidos");
   });
 
@@ -187,9 +200,9 @@ test.describe("Panel · Pedidos · Detalle (/panel/pedidos/[id])", () => {
       page.getByRole("heading", { name: "Acciones", exact: true }),
     ).toBeVisible();
 
-    const acciones = page
-      .locator("section")
-      .filter({ has: page.getByRole("heading", { name: "Acciones", exact: true }) });
+    const acciones = page.locator("section").filter({
+      has: page.getByRole("heading", { name: "Acciones", exact: true }),
+    });
 
     // El panel de acciones siempre muestra algo: o botones de transición /
     // captura de envío, o el aviso de "no admite más cambios" (entregado/cancelado).

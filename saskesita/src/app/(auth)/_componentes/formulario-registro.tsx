@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import Link from "next/link";
 import { registrarse, type ResultadoAuth } from "@/lib/auth/actions";
 import { Captcha, captchaActivo } from "@/components/Captcha";
 
@@ -60,6 +61,34 @@ export function FormularioRegistro() {
       </label>
 
       <Captcha onToken={setCaptcha} />
+
+      {/* Consentimiento del aviso de privacidad (PRIV-01, LFPDPPP).
+          Obligatorio y NO premarcado: `required` impide el envío en cliente. */}
+      <label className="flex items-start gap-2 text-sm text-tinta">
+        <input
+          type="checkbox"
+          name="acepta_aviso"
+          required
+          value="si"
+          className="mt-0.5 size-4 shrink-0 rounded-sm border border-linea accent-rosa-vivo outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-dorado"
+        />
+        <span>
+          He leído y acepto el{" "}
+          <Link
+            href="/legal/aviso-privacidad"
+            className="font-semibold text-rosa-vivo underline underline-offset-2"
+          >
+            Aviso de Privacidad
+          </Link>{" "}
+          y los{" "}
+          <Link
+            href="/legal/terminos"
+            className="font-semibold text-rosa-vivo underline underline-offset-2"
+          >
+            Términos
+          </Link>
+        </span>
+      </label>
 
       {estado.error ? (
         <p className="text-sm text-rojo" role="alert">

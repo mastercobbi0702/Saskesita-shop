@@ -4,9 +4,11 @@ import {
   estadoLiquidacionPreventa,
   listarMisPedidos,
   listarMisSaldos,
+  POR_PAGINA_CUENTA,
 } from "@/lib/datos/cuenta";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
 import { obtenerUsuario } from "@/lib/auth/session";
+import Paginacion from "@/components/ui/Paginacion";
 import { pesos } from "@/lib/formato";
 import { fechaCorta } from "../_componentes/fecha";
 import { LiquidarPreventa } from "./_componentes/liquidar-preventa";
@@ -21,15 +23,24 @@ const TEXTO_ORIGEN: Record<string, string> = {
   otro: "Crédito a tu favor",
 };
 
-export default async function PreventasPage() {
+export default async function PreventasPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ pagina?: string }>;
+}) {
+  const sp = await searchParams;
+  const pagina = Math.max(0, Number(sp.pagina ?? 0));
   // El layout de /cuenta ya garantiza sesión; aquí obtenemos el user.id para
   // pasarlo al control de subida (es el primer segmento de la ruta de Storage).
-  const [pedidos, saldos, config, usuario] = await Promise.all([
-    listarMisPedidos(),
+  // Paginamos los pedidos (el listado que crece); el saldo a favor se muestra
+  // como un bloque agregado, por eso `listarMisSaldos` no se pagina.
+  const [pedidosPagina, saldos, config, usuario] = await Promise.all([
+    listarMisPedidos(pagina),
     listarMisSaldos(),
     obtenerConfigCheckout(),
     obtenerUsuario(),
   ]);
+  const { filas: pedidos, total: totalPedidos } = pedidosPagina;
   const userId = usuario?.id ?? "";
   const datosBancarios = config.datosBancarios;
 
@@ -70,8 +81,8 @@ export default async function PreventasPage() {
             {pesos(saldoTotal)}
           </div>
           <div className="text-[13.5px] text-[#5a4750]">
-            Ya puedes aplicarlo al pagar · se descuenta de lo que pagas hoy en el
-            checkout.
+            Ya puedes aplicarlo al pagar · se descuenta de lo que pagas hoy en
+            el checkout.
           </div>
         </div>
       </div>
@@ -218,6 +229,13 @@ export default async function PreventasPage() {
           );
         })
       )}
+
+      <Paginacion
+        pagina={pagina}
+        total={totalPedidos}
+        porPagina={POR_PAGINA_CUENTA}
+        basePath="/cuenta/preventas"
+      />
 
       <p className="mt-2 text-[12px] text-gris">
         ¿Tienes dudas con una preventa?{" "}

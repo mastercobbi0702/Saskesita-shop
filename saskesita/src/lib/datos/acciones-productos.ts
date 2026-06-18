@@ -49,9 +49,7 @@ export type ResultadoCrear =
   | { ok: true; id: string }
   | { ok: false; error: string };
 
-export type ResultadoActualizar =
-  | { ok: true }
-  | { ok: false; error: string };
+export type ResultadoActualizar = { ok: true } | { ok: false; error: string };
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -147,7 +145,10 @@ export async function crearProductoAction(
     ? await generarSlug(datos.slug)
     : await generarSlug(datos.nombre);
   if (!slug) {
-    return { ok: false, error: "No se pudo generar un slug válido del nombre." };
+    return {
+      ok: false,
+      error: "No se pudo generar un slug válido del nombre.",
+    };
   }
 
   const anticipoPct = datos.esPreventa ? datos.anticipoPct : null;
@@ -217,7 +218,10 @@ export async function crearProductoAction(
 
     if (errInv) {
       await supabase.from("productos").delete().eq("id", productoId);
-      return { ok: false, error: "No se pudo registrar el inventario inicial." };
+      return {
+        ok: false,
+        error: "No se pudo registrar el inventario inicial.",
+      };
     }
   }
 
@@ -261,7 +265,10 @@ export async function actualizarProductoAction(
     ? await generarSlug(datos.slug)
     : await generarSlug(datos.nombre);
   if (!slug) {
-    return { ok: false, error: "No se pudo generar un slug válido del nombre." };
+    return {
+      ok: false,
+      error: "No se pudo generar un slug válido del nombre.",
+    };
   }
 
   const anticipoPct = datos.esPreventa ? datos.anticipoPct : null;
@@ -317,7 +324,10 @@ export async function actualizarProductoAction(
       .delete()
       .in("id", idsABorrar);
     if (errDel) {
-      return { ok: false, error: "No se pudieron eliminar variantes retiradas." };
+      return {
+        ok: false,
+        error: "No se pudieron eliminar variantes retiradas.",
+      };
     }
   }
 
@@ -346,12 +356,14 @@ export async function actualizarProductoAction(
       }
 
       // Ajustar stock (upsert por si faltara la fila de inventario).
-      const { error: errInv } = await supabase
-        .from("inventario")
-        .upsert(
-          { variante_id: v.id, stock_actual: v.stock, actualizado_en: new Date().toISOString() },
-          { onConflict: "variante_id" },
-        );
+      const { error: errInv } = await supabase.from("inventario").upsert(
+        {
+          variante_id: v.id,
+          stock_actual: v.stock,
+          actualizado_en: new Date().toISOString(),
+        },
+        { onConflict: "variante_id" },
+      );
       if (errInv) {
         return { ok: false, error: "No se pudo actualizar el inventario." };
       }
@@ -387,7 +399,10 @@ export async function actualizarProductoAction(
       if (errInv) {
         // Revertir la variante recién creada para no dejarla sin inventario.
         await supabase.from("variantes").delete().eq("id", varCreada.id);
-        return { ok: false, error: "No se pudo registrar el inventario de la nueva variante." };
+        return {
+          ok: false,
+          error: "No se pudo registrar el inventario de la nueva variante.",
+        };
       }
     }
   }

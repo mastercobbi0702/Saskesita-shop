@@ -21,3 +21,4 @@ maquetas/Propuesta-Saskesita.pdf
 # TypeScript incremental
 **/*.tsbuildinfo
 **/next-env.d.ts
+.playwright-mcp/

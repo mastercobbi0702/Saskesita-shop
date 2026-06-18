@@ -1,0 +1,22 @@
+# Actualización automática de dependencias (DEVOPS-05).
+# Dependabot abre PRs semanales con las actualizaciones disponibles.
+version: 2
+updates:
+  # Dependencias de la app Next.js (vive en /saskesita).
+  - package-ecosystem: "npm"
+    directory: "/saskesita"
+    schedule:
+      interval: "weekly"
+    # Agrupa minor/patch en un solo PR para reducir ruido; las actualizaciones
+    # major quedan en PRs individuales para revisarse con cuidado.
+    groups:
+      minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Versiones de las GitHub Actions usadas en los workflows (/.github/workflows).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

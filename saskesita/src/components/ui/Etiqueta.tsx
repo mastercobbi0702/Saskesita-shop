@@ -9,8 +9,7 @@ import type { ReactNode } from "react";
  */
 type VarianteEtiqueta = "preventa" | "suave";
 
-const ESTILO_BASE =
-  "inline-block font-sans uppercase tracking-[0.16em]";
+const ESTILO_BASE = "inline-block font-sans uppercase tracking-[0.16em]";
 
 const ESTILOS_VARIANTE: Record<VarianteEtiqueta, string> = {
   preventa: "bg-rosa-vivo text-white text-[10.5px] px-[11px] py-[5px]",
@@ -38,7 +37,9 @@ export default function Etiqueta({
   className = "",
 }: PropsEtiqueta) {
   return (
-    <span className={`${ESTILO_BASE} ${ESTILOS_VARIANTE[variante]} ${className}`.trim()}>
+    <span
+      className={`${ESTILO_BASE} ${ESTILOS_VARIANTE[variante]} ${className}`.trim()}
+    >
       {children}
     </span>
   );

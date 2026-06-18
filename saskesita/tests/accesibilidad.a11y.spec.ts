@@ -1,0 +1,71 @@
+import AxeBuilder from "@axe-core/playwright";
+import { test, expect } from "./fixtures";
+
+/**
+ * Accesibilidad automatizada (QA-06) sobre las rutas PÚBLICAS, con axe-core.
+ *
+ * Por cada ruta navegamos, analizamos el DOM con axe contra las reglas
+ * WCAG 2.0 A/AA y WCAG 2.2 AA, y aplicamos el "gate":
+ *
+ *   GATE (lo que hace fallar el test): NINGUNA violación de impacto "critical".
+ *   Esto bloquea regresiones graves de accesibilidad sin volver la suite
+ *   inestable por hallazgos menores.
+ *
+ *   INFORME (no falla): las violaciones "serious"/"moderate" se imprimen con
+ *   console.warn como resumen por ruta, para irlas resolviendo de forma
+ *   iterativa. Cuando bajen a cero podremos endurecer el gate.
+ *
+ * Corre dentro del proyecto "a11y" (ver `playwright.config.ts`), sin sesión y
+ * contra el build de producción que levanta el `webServer`.
+ */
+
+// Rutas públicas (sin sesión) que cubrimos.
+const RUTAS_PUBLICAS = [
+  "/",
+  "/catalogo",
+  "/carrito",
+  "/checkout",
+  "/contacto",
+  "/login",
+  "/registro",
+] as const;
+
+// Conjunto de reglas: WCAG 2.0 nivel A, nivel AA y las nuevas de WCAG 2.2 AA.
+const TAGS_WCAG = ["wcag2a", "wcag2aa", "wcag22aa"];
+
+test.describe("Accesibilidad pública (axe / WCAG)", () => {
+  for (const ruta of RUTAS_PUBLICAS) {
+    test(`sin violaciones críticas de a11y en ${ruta}`, async ({ page }) => {
+      await page.goto(ruta);
+
+      const r = await new AxeBuilder({ page }).withTags(TAGS_WCAG).analyze();
+
+      // Informe (no falla): resumimos serious/moderate por ruta para iterar.
+      const informe = r.violations.filter(
+        (v) => v.impact === "serious" || v.impact === "moderate",
+      );
+      if (informe.length > 0) {
+        const resumen = informe.map(
+          (v) =>
+            `${v.impact}:${v.id} (${v.nodes.length}) → ${v.nodes
+              .map((n) => n.target.join(" "))
+              .join(" | ")}`,
+        );
+        console.warn(
+          `[a11y] ${ruta} → serious/moderate:\n  ${resumen.join("\n  ")}`,
+        );
+      } else {
+        console.warn(`[a11y] ${ruta} → sin violaciones serious/moderate`);
+      }
+
+      // Gate (falla): no debe haber violaciones de impacto "critical" NI
+      // "serious". Tras la ronda 3 las rutas públicas quedaron sin violaciones
+      // serious, así que subimos el listón para blindar regresiones (las
+      // "moderate" siguen como informe).
+      const graves = r.violations.filter(
+        (v) => v.impact === "critical" || v.impact === "serious",
+      );
+      expect(graves, JSON.stringify(graves.map((v) => v.id))).toEqual([]);
+    });
+  }
+});

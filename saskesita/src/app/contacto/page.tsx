@@ -34,8 +34,8 @@ export default async function ContactoPage() {
             Contacto
           </h1>
           <p className="mt-3 text-gris">
-            Estamos para resolver tus dudas sobre productos, preventas y pedidos.
-            Te respondemos lo antes posible.
+            Estamos para resolver tus dudas sobre productos, preventas y
+            pedidos. Te respondemos lo antes posible.
           </p>
 
           <div className="mt-8 space-y-4">
@@ -63,7 +63,7 @@ export default async function ContactoPage() {
                 </h2>
                 <p className="mt-1">
                   <a
-                    className="text-rosa-vivo hover:underline"
+                    className="text-dorado-osc underline underline-offset-2 hover:text-tinta"
                     href={`mailto:${email}`}
                   >
                     {email}
@@ -84,9 +84,12 @@ export default async function ContactoPage() {
           </div>
 
           <p className="mt-10 text-gris">
-            ¿Buscas información sobre envíos, pagos o preventas? Visita la página
-            de{" "}
-            <a className="text-rosa-vivo hover:underline" href="/ayuda">
+            ¿Buscas información sobre envíos, pagos o preventas? Visita la
+            página de{" "}
+            <a
+              className="text-dorado-osc underline underline-offset-2 hover:text-tinta"
+              href="/ayuda"
+            >
               Ayuda
             </a>
             .

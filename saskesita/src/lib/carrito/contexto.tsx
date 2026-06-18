@@ -43,7 +43,10 @@ interface CarritoValor {
   anticipoHoy: number;
   /** Saldo de preventa que se liquidará después. */
   saldoPosterior: number;
-  agregar: (articulo: Omit<ArticuloCarrito, "cantidad">, cantidad?: number) => void;
+  agregar: (
+    articulo: Omit<ArticuloCarrito, "cantidad">,
+    cantidad?: number,
+  ) => void;
   cambiarCantidad: (varianteId: string, cantidad: number) => void;
   quitar: (varianteId: string) => void;
   vaciar: () => void;
@@ -79,27 +82,32 @@ export function CarritoProvider({ children }: { children: ReactNode }) {
     }
   }, [articulos, cargado]);
 
-  const agregar = useCallback<CarritoValor["agregar"]>((articulo, cantidad = 1) => {
-    setArticulos((prev) => {
-      const i = prev.findIndex((a) => a.varianteId === articulo.varianteId);
-      if (i >= 0) {
-        const copia = [...prev];
-        copia[i] = {
-          ...copia[i],
-          ...articulo,
-          cantidad: acotar(articulo, copia[i].cantidad + cantidad),
-        };
-        return copia;
-      }
-      return [...prev, { ...articulo, cantidad: acotar(articulo, cantidad) }];
-    });
-  }, []);
+  const agregar = useCallback<CarritoValor["agregar"]>(
+    (articulo, cantidad = 1) => {
+      setArticulos((prev) => {
+        const i = prev.findIndex((a) => a.varianteId === articulo.varianteId);
+        if (i >= 0) {
+          const copia = [...prev];
+          copia[i] = {
+            ...copia[i],
+            ...articulo,
+            cantidad: acotar(articulo, copia[i].cantidad + cantidad),
+          };
+          return copia;
+        }
+        return [...prev, { ...articulo, cantidad: acotar(articulo, cantidad) }];
+      });
+    },
+    [],
+  );
 
   const cambiarCantidad = useCallback<CarritoValor["cambiarCantidad"]>(
     (varianteId, cantidad) => {
       setArticulos((prev) =>
         prev.map((a) =>
-          a.varianteId === varianteId ? { ...a, cantidad: acotar(a, cantidad) } : a,
+          a.varianteId === varianteId
+            ? { ...a, cantidad: acotar(a, cantidad) }
+            : a,
         ),
       );
     },
@@ -123,7 +131,9 @@ export function CarritoProvider({ children }: { children: ReactNode }) {
       conteo += a.cantidad;
       subtotal += totalLinea;
       if (a.esPreventa) {
-        const anticipo = redondear2((totalLinea * (a.anticipoPct ?? 100)) / 100);
+        const anticipo = redondear2(
+          (totalLinea * (a.anticipoPct ?? 100)) / 100,
+        );
         anticipoHoy += anticipo;
         saldoPosterior += totalLinea - anticipo;
       } else {
@@ -145,12 +155,15 @@ export function CarritoProvider({ children }: { children: ReactNode }) {
     };
   }, [articulos, cargado, agregar, cambiarCantidad, quitar, vaciar]);
 
-  return <CarritoContext.Provider value={valor}>{children}</CarritoContext.Provider>;
+  return (
+    <CarritoContext.Provider value={valor}>{children}</CarritoContext.Provider>
+  );
 }
 
 /** Hook para consumir el carrito. Debe usarse dentro de <CarritoProvider>. */
 export function useCarrito(): CarritoValor {
   const ctx = useContext(CarritoContext);
-  if (!ctx) throw new Error("useCarrito debe usarse dentro de <CarritoProvider>");
+  if (!ctx)
+    throw new Error("useCarrito debe usarse dentro de <CarritoProvider>");
   return ctx;
 }

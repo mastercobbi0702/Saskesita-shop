@@ -1,8 +1,12 @@
 import { requiereRol } from "@/lib/auth/roles";
 import { listarInventario, UMBRAL_STOCK_BAJO } from "@/lib/datos/admin";
 import { pesos } from "@/lib/formato";
+import Paginacion from "@/components/ui/Paginacion";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
 import { AjusteStock } from "./_componentes/ajuste-stock";
+
+// Filas por página en el listado de inventario.
+const POR_PAGINA = 25;
 
 /**
  * Inventario: lista de variantes con su stock actual y ajuste rápido (+/-).
@@ -18,11 +22,20 @@ function descripcionVariante(
   return partes.length ? partes.join(" · ") : "Única";
 }
 
-export default async function PaginaInventario() {
+export default async function PaginaInventario({
+  searchParams,
+}: {
+  searchParams: Promise<{ pagina?: string }>;
+}) {
   await requiereRol(["administradora", "almacen"]);
 
-  const filas = await listarInventario();
-  const bajas = filas.filter((f) => f.stockActual <= UMBRAL_STOCK_BAJO).length;
+  const sp = await searchParams;
+  const pagina = Math.max(0, Number(sp.pagina ?? 0));
+
+  const { filas, total, bajosTotal } = await listarInventario(
+    pagina,
+    POR_PAGINA,
+  );
 
   return (
     <div>
@@ -31,9 +44,10 @@ export default async function PaginaInventario() {
         subtitulo="Inventario único (web + bazares) · cada cambio queda registrado"
       />
 
-      {bajas > 0 ? (
+      {bajosTotal > 0 ? (
         <p className="mb-5 rounded-sm border border-rojo/40 bg-[#fbedec] px-4 py-2 text-sm text-rojo">
-          ⚠ {bajas} variante(s) con stock bajo (≤ {UMBRAL_STOCK_BAJO}).
+          ⚠ {bajosTotal} variante(s) con stock bajo (≤ {UMBRAL_STOCK_BAJO}) en
+          todo el inventario.
         </p>
       ) : null}
 
@@ -89,6 +103,13 @@ export default async function PaginaInventario() {
           })}
         </ul>
       )}
+
+      <Paginacion
+        pagina={pagina}
+        total={total}
+        porPagina={POR_PAGINA}
+        basePath="/panel/inventario"
+      />
     </div>
   );
 }

@@ -1,0 +1,86 @@
+# Pruebas de integración y RLS contra una Supabase LOCAL (Docker) levantada en
+# el runner. Verifican la lógica de dinero (crear_pedido, validar_pago,
+# confirmar_pago_externo, cancelar_pedido, canjear_puntos) y el aislamiento RLS
+# entre clientes, ejercitando las RPCs reales sobre el esquema completo
+# (migraciones 0001-0018, incluidas las nuevas de la auditoría).
+#
+# Levantar el stack COMPLETO de Supabase (`supabase start`, ~15 contenedores) en
+# cada PR es lento y frágil en los runners de GitHub, así que estas pruebas NO
+# bloquean cada PR: corren a DEMANDA (workflow_dispatch) y de forma NOCTURNA
+# (schedule). El gate rápido por-PR es el job de CI (lint/tipos/build + unit +
+# contract en `npm run test:ci`), que NO necesita base de datos. En local se
+# corren con `npm run test:db` (requiere `supabase start`).
+name: Pruebas de BD
+
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: "0 7 * * *" # nocturno (≈01:00 CDMX)
+
+concurrency:
+  group: pruebas-bd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integracion-rls:
+    name: Integración + RLS (Supabase local)
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: saskesita
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: saskesita/package-lock.json
+
+      - name: Instalar Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Levantar Supabase local (aplica migraciones + seed)
+        run: supabase start
+
+      - name: Exportar credenciales locales al entorno
+        run: |
+          ENV="$(supabase status -o env)"
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$(echo "$ENV" | sed -n 's/^API_URL="\(.*\)"/\1/p')"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$(echo "$ENV" | sed -n 's/^ANON_KEY="\(.*\)"/\1/p')"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$(echo "$ENV" | sed -n 's/^SERVICE_ROLE_KEY="\(.*\)"/\1/p')"
+            echo "SUPABASE_DB_URL=$(echo "$ENV" | sed -n 's/^DB_URL="\(.*\)"/\1/p')"
+          } >> "$GITHUB_ENV"
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Pruebas de integración y RLS
+        run: npm run test:db
+
+      - name: Instalar navegador de Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: E2E del flujo de dinero
+        # Playwright construye y arranca la app (build de producción) con las
+        # NEXT_PUBLIC_* ya exportadas al entorno, y la apunta a la Supabase local.
+        run: npm run test:e2e:dinero
+
+      - name: Subir reporte de Playwright si algo falla
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: saskesita/playwright-report
+          retention-days: 7
+
+      - name: Detener Supabase
+        if: always()
+        run: supabase stop

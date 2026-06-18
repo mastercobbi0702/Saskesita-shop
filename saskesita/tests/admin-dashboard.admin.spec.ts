@@ -83,7 +83,9 @@ test.describe("Panel · Dashboard (/panel)", () => {
     for (const { etiqueta, href } of tarjetas) {
       // Cada tarjeta es un <Link> que contiene la etiqueta de la métrica.
       // Acotado a `main` para evitar las copias ocultas del streaming.
-      const tarjeta = page.getByRole("main").locator("a", { hasText: etiqueta });
+      const tarjeta = page
+        .getByRole("main")
+        .locator("a", { hasText: etiqueta });
       await expect(tarjeta).toHaveAttribute("href", href);
       // Debe contener un valor numérico (la métrica).
       await expect(tarjeta).toContainText(/\d+/);
@@ -107,8 +109,6 @@ test.describe("Panel · Dashboard (/panel)", () => {
       main.getByRole("heading", { name: "Pedidos por estado" }),
     ).toBeVisible();
     // Texto de soporte con el total de piezas en inventario.
-    await expect(
-      main.getByText(/piezas en inventario en total/),
-    ).toBeVisible();
+    await expect(main.getByText(/piezas en inventario en total/)).toBeVisible();
   });
 });

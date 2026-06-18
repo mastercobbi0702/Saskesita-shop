@@ -74,7 +74,10 @@ export default function ContenidoCarrito() {
                   {a.categoria}
                 </div>
                 <h3 className="my-1 font-serif text-[18px]">
-                  <Link href={`/producto/${a.slug}`} className="hover:text-rosa-vivo">
+                  <Link
+                    href={`/producto/${a.slug}`}
+                    className="hover:text-rosa-vivo"
+                  >
                     {a.nombre}
                   </Link>
                 </h3>
@@ -93,17 +96,23 @@ export default function ContenidoCarrito() {
                 <div className="mt-2 inline-flex items-center rounded-full border border-linea bg-white">
                   <button
                     type="button"
-                    onClick={() => cambiarCantidad(a.varianteId, a.cantidad - 1)}
+                    onClick={() =>
+                      cambiarCantidad(a.varianteId, a.cantidad - 1)
+                    }
                     className="h-[44px] w-[44px] text-[16px] text-tinta disabled:opacity-40"
                     disabled={a.cantidad <= 1}
                     aria-label="Quitar una unidad"
                   >
                     −
                   </button>
-                  <span className="w-[34px] text-center text-sm">{a.cantidad}</span>
+                  <span className="w-[34px] text-center text-sm">
+                    {a.cantidad}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => cambiarCantidad(a.varianteId, a.cantidad + 1)}
+                    onClick={() =>
+                      cambiarCantidad(a.varianteId, a.cantidad + 1)
+                    }
                     className="h-[44px] w-[44px] text-[16px] text-tinta disabled:opacity-40"
                     disabled={!a.esPreventa && a.cantidad >= a.stockMax}
                     aria-label="Agregar una unidad"
@@ -166,7 +175,10 @@ export default function ContenidoCarrito() {
           </div>
         )}
 
-        <Boton href="/checkout" className="mt-2 block py-[15px] tracking-[0.1em]">
+        <Boton
+          href="/checkout"
+          className="mt-2 block py-[15px] tracking-[0.1em]"
+        >
           Ir a pagar →
         </Boton>
 

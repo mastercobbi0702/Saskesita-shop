@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import Header from "@/components/tienda/Header";
@@ -15,10 +16,25 @@ import {
 
 /** Bloques de la franja de confianza (contenido estático). */
 const CONFIANZA: { titulo: string; texto: string }[] = [
-  { titulo: "Envío a todo México", texto: "Estafeta, FedEx y Correos · gratis desde $5,000" },
-  { titulo: "Pagos seguros", texto: "Tarjeta, MSI, OXXO, SPEI y transferencia" },
-  { titulo: "Atención cercana", texto: "Te acompañamos por WhatsApp en cada pedido" },
+  {
+    titulo: "Envío a todo México",
+    texto: "Estafeta, FedEx y Correos · gratis desde $5,000",
+  },
+  {
+    titulo: "Pagos seguros",
+    texto: "Tarjeta, MSI, OXXO, SPEI y transferencia",
+  },
+  {
+    titulo: "Atención cercana",
+    texto: "Te acompañamos por WhatsApp en cada pedido",
+  },
 ];
+
+export const metadata: Metadata = {
+  title: "Inicio · Saskesita",
+  description:
+    "Figuras, blind box, peluches y más, directo de Japón a tu colección. Preventas, envíos a todo México y atención de verdad.",
+};
 
 export default async function Home() {
   const [novedades, preventas, categorias] = await Promise.all([
@@ -44,7 +60,8 @@ export default async function Home() {
                 Coleccionables japoneses · Acapulco
               </div>
               <h1 className="mb-[18px] font-serif text-[38px] font-semibold leading-[1.12] md:text-[52px]">
-                Piezas que se <em className="italic text-rosa-palo">atesoran</em>,
+                Piezas que se{" "}
+                <em className="italic text-rosa-palo">atesoran</em>,
                 <br />
                 elegidas con cariño.
               </h1>
@@ -113,7 +130,9 @@ export default async function Home() {
                       slug={categoria.slug}
                       className="mx-auto h-11 w-11 text-rosa-vivo"
                     />
-                    <div className="mt-3 font-serif text-[18px]">{categoria.nombre}</div>
+                    <div className="mt-3 font-serif text-[18px]">
+                      {categoria.nombre}
+                    </div>
                   </Link>
                 ))}
               </div>
@@ -141,7 +160,9 @@ export default async function Home() {
             {CONFIANZA.map((bloque) => (
               <div key={bloque.titulo}>
                 <div className="text-[26px] text-rosa-vivo">♥</div>
-                <h4 className="mb-1 mt-2 font-serif text-[17px]">{bloque.titulo}</h4>
+                <h3 className="mb-1 mt-2 font-serif text-[17px]">
+                  {bloque.titulo}
+                </h3>
                 <p className="text-[13px] text-gris">{bloque.texto}</p>
               </div>
             ))}

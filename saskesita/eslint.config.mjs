@@ -1,6 +1,9 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+// Desactiva las reglas de ESLint que chocan con el formateo de Prettier
+// (CQ-01). Debe ir AL FINAL del array para sobreescribir lo anterior.
+import prettier from "eslint-config-prettier";
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -25,8 +28,29 @@ const eslintConfig = defineConfig([
   {
     rules: {
       "react-hooks/set-state-in-effect": "warn",
+      // Reglas seguras de calidad (CQ-01): no rompen el lint actual.
+      //  - `no-console`: avisa de los `console.log` olvidados, pero deja pasar
+      //    `console.warn`/`console.error` (que el código usa a propósito, p.ej.
+      //    en el webhook de Mercado Pago).
+      //  - `eqeqeq` "smart": exige === salvo en comparaciones con null/undefined
+      //    (`x == null`), un patrón legítimo ya presente en el código.
+      "no-console": ["warn", { allow: ["warn", "error"] }],
+      eqeqeq: ["error", "smart"],
+      // Permite parámetros/variables intencionalmente sin usar con prefijo `_`
+      // (p. ej. argumentos vestigiales que se conservan por compatibilidad).
+      "@typescript-eslint/no-unused-vars": [
+        "warn",
+        {
+          argsIgnorePattern: "^_",
+          varsIgnorePattern: "^_",
+          caughtErrors: "none",
+        },
+      ],
     },
   },
+  // eslint-config-prettier AL FINAL: apaga reglas de formato en conflicto con
+  // Prettier sin activar ninguna regla nueva.
+  prettier,
 ]);
 
 export default eslintConfig;

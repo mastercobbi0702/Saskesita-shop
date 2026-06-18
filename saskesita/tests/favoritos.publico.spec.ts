@@ -6,7 +6,9 @@ import { test, expect } from "./fixtures";
  * localStorage (sin sesión), así que cada test corre en un contexto limpio.
  */
 test.describe("Lista de deseos (favoritos)", () => {
-  test("la página /favoritos vacía muestra su estado vacío", async ({ page }) => {
+  test("la página /favoritos vacía muestra su estado vacío", async ({
+    page,
+  }) => {
     await page.goto("/favoritos");
     await expect(
       page.getByRole("heading", { name: "Mis favoritos" }),

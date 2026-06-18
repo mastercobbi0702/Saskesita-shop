@@ -2,26 +2,40 @@ import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarProductosAdmin } from "@/lib/datos/admin";
 import { pesos } from "@/lib/formato";
+import Paginacion from "@/components/ui/Paginacion";
 import {
   BadgeEstadoProducto,
   EncabezadoPanel,
 } from "../_componentes/etiquetas";
 
+// Filas por página en el catálogo de productos.
+const POR_PAGINA = 25;
+
 /**
  * Catálogo de productos del panel: nombre, categoría, precio, estado y nº de
  * variantes, con alta ("Nuevo producto") y edición por fila.
  */
-export default async function PaginaProductos() {
+export default async function PaginaProductos({
+  searchParams,
+}: {
+  searchParams: Promise<{ pagina?: string }>;
+}) {
   await requiereRol(["administradora"]);
 
-  const productos = await listarProductosAdmin();
+  const sp = await searchParams;
+  const pagina = Math.max(0, Number(sp.pagina ?? 0));
+
+  const { filas: productos, total } = await listarProductosAdmin(
+    pagina,
+    POR_PAGINA,
+  );
 
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <EncabezadoPanel
           titulo="Productos"
-          subtitulo={`${productos.length} producto(s) en el catálogo`}
+          subtitulo={`${total} producto(s) en el catálogo`}
         />
         <Link
           href="/panel/productos/nuevo"
@@ -82,6 +96,13 @@ export default async function PaginaProductos() {
           </table>
         )}
       </div>
+
+      <Paginacion
+        pagina={pagina}
+        total={total}
+        porPagina={POR_PAGINA}
+        basePath="/panel/productos"
+      />
     </div>
   );
 }

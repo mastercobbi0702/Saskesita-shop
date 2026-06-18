@@ -29,7 +29,7 @@ export default function BotonFavorito({
       aria-pressed={activo}
       aria-label={activo ? "Quitar de favoritos" : "Agregar a favoritos"}
       title={activo ? "Quitar de favoritos" : "Agregar a favoritos"}
-      className={`text-[18px] leading-none text-rosa-vivo transition-transform hover:scale-110 ${className}`}
+      className={`inline-flex min-h-6 min-w-6 items-center justify-center text-[18px] leading-none text-rosa-vivo transition-transform hover:scale-110 ${className}`}
     >
       {activo ? "♥" : "♡"}
     </button>

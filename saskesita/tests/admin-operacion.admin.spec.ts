@@ -85,7 +85,9 @@ test.describe("Panel · Envíos (/panel/envios)", () => {
     }
   });
 
-  test("el chip 'Enviado' cambia la URL a ?estado=enviado", async ({ page }) => {
+  test("el chip 'Enviado' cambia la URL a ?estado=enviado", async ({
+    page,
+  }) => {
     await page
       .getByRole("navigation")
       .getByRole("link", { name: "Enviado", exact: true })
@@ -204,7 +206,9 @@ test.describe("Panel · Reportes (/panel/reportes)", () => {
     }
     // Encabezado del top de productos por unidades vendidas.
     await expect(
-      page.getByRole("heading", { name: "Top productos por unidades vendidas" }),
+      page.getByRole("heading", {
+        name: "Top productos por unidades vendidas",
+      }),
     ).toBeVisible();
   });
 
@@ -223,7 +227,9 @@ test.describe("Panel · Reportes (/panel/reportes)", () => {
     ).toBeVisible();
   });
 
-  test("el bloque de Clientes muestra las métricas reales", async ({ page }) => {
+  test("el bloque de Clientes muestra las métricas reales", async ({
+    page,
+  }) => {
     await expect(
       page.getByText("Clientes registrados", { exact: true }),
     ).toBeVisible();

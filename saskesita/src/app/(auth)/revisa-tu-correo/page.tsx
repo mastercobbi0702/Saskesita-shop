@@ -24,8 +24,8 @@ export default function PaginaRevisaTuCorreo() {
         className="mb-5 rounded-sm border border-linea bg-rosa-suave px-3 py-2 text-sm text-tinta"
         role="status"
       >
-        Te enviamos un enlace de confirmación a tu correo. Ábrelo para activar tu
-        cuenta y poder iniciar sesión. Revisa también la carpeta de spam.
+        Te enviamos un enlace de confirmación a tu correo. Ábrelo para activar
+        tu cuenta y poder iniciar sesión. Revisa también la carpeta de spam.
       </p>
 
       <p className="text-center text-sm text-gris">

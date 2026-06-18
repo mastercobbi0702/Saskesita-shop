@@ -23,9 +23,7 @@ export function FormularioLogin({ destino }: { destino?: string }) {
 
   return (
     <form action={accion} className="flex flex-col gap-4">
-      {destino ? (
-        <input type="hidden" name="redirect" value={destino} />
-      ) : null}
+      {destino ? <input type="hidden" name="redirect" value={destino} /> : null}
 
       <label className="flex flex-col gap-1 text-sm text-tinta">
         Correo

@@ -27,7 +27,10 @@ export async function canjearPuntosAction(
       NO_AUTENTICADO: "Inicia sesión para canjear.",
       SIN_CLIENTE: "No encontramos tu cuenta.",
     };
-    return { ok: false, error: M[code] ?? "No se pudo canjear. Inténtalo de nuevo." };
+    return {
+      ok: false,
+      error: M[code] ?? "No se pudo canjear. Inténtalo de nuevo.",
+    };
   }
   const d = data as { puntos_restantes: number; saldo_generado: number };
   return {

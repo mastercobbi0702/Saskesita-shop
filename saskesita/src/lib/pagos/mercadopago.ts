@@ -6,6 +6,8 @@
  * checkout redirige al pago de Mercado Pago.
  */
 
+import { log } from "@/lib/log";
+
 const BASE = "https://api.mercadopago.com";
 
 /** ¿Está configurado Mercado Pago? */
@@ -58,7 +60,10 @@ export async function crearPreferencia(
     }),
   });
 
-  if (!res.ok) return { error: "No se pudo iniciar el pago con Mercado Pago." };
+  if (!res.ok) {
+    log("error", "mp.api.crearPreferencia", { status: res.status });
+    return { error: "No se pudo iniciar el pago con Mercado Pago." };
+  }
 
   const data = (await res.json()) as {
     init_point?: string;
@@ -75,9 +80,7 @@ export async function crearPreferencia(
  * que el webhook pueda validar en profundidad, el importe cobrado
  * (`transaction_amount`) y la moneda (`currency_id`) tal como los reporta MP.
  */
-export async function verificarPago(
-  paymentId: string,
-): Promise<{
+export async function verificarPago(paymentId: string): Promise<{
   aprobado: boolean;
   referencia: string | null;
   monto: number | null;
@@ -89,7 +92,10 @@ export async function verificarPago(
   const res = await fetch(`${BASE}/v1/payments/${paymentId}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!res.ok) return null;
+  if (!res.ok) {
+    log("error", "mp.api.verificarPago", { status: res.status });
+    return null;
+  }
 
   const p = (await res.json()) as {
     status?: string;
@@ -100,7 +106,8 @@ export async function verificarPago(
   return {
     aprobado: p.status === "approved",
     referencia: p.external_reference ?? null,
-    monto: typeof p.transaction_amount === "number" ? p.transaction_amount : null,
+    monto:
+      typeof p.transaction_amount === "number" ? p.transaction_amount : null,
     moneda: p.currency_id ?? null,
   };
 }

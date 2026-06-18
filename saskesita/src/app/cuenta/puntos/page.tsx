@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import {
   listarMovimientosPuntos,
   obtenerMisPuntos,
+  POR_PAGINA_CUENTA,
 } from "@/lib/datos/cuenta";
+import Paginacion from "@/components/ui/Paginacion";
 import { pesos } from "@/lib/formato";
 import { CanjePuntos } from "../_componentes/canje-puntos";
 import { fechaCorta } from "../_componentes/fecha";
@@ -11,11 +13,18 @@ export const metadata: Metadata = {
   title: "Mis puntos · Saskesita",
 };
 
-export default async function PuntosPage() {
-  const [puntos, movimientos] = await Promise.all([
+export default async function PuntosPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ pagina?: string }>;
+}) {
+  const sp = await searchParams;
+  const pagina = Math.max(0, Number(sp.pagina ?? 0));
+  const [puntos, movimientosPagina] = await Promise.all([
     obtenerMisPuntos(),
-    listarMovimientosPuntos(),
+    listarMovimientosPuntos(pagina),
   ]);
+  const { filas: movimientos, total } = movimientosPagina;
 
   return (
     <>
@@ -123,6 +132,13 @@ export default async function PuntosPage() {
           })}
         </div>
       )}
+
+      <Paginacion
+        pagina={pagina}
+        total={total}
+        porPagina={POR_PAGINA_CUENTA}
+        basePath="/cuenta/puntos"
+      />
     </>
   );
 }

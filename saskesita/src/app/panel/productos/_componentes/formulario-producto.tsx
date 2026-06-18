@@ -25,8 +25,7 @@ import { SubirImagenes } from "./subir-imagenes";
 
 const CLASE_INPUT =
   "w-full rounded-[10px] border border-linea px-3 py-2 text-sm text-tinta outline-none focus:border-rosa-vivo";
-const CLASE_LABEL =
-  "mb-1.5 block text-xs uppercase tracking-wider text-gris";
+const CLASE_LABEL = "mb-1.5 block text-xs uppercase tracking-wider text-gris";
 
 /** Estado de una fila de variante en el formulario. */
 interface FilaVariante {
@@ -117,9 +116,7 @@ export function FormularioProducto({
   const [fechaLlegada, setFechaLlegada] = useState(
     producto?.fechaEstimadaLlegada ?? "",
   );
-  const [imagenes, setImagenes] = useState<string[]>(
-    producto?.imagenes ?? [],
-  );
+  const [imagenes, setImagenes] = useState<string[]>(producto?.imagenes ?? []);
 
   const [variantes, setVariantes] = useState<FilaVariante[]>(() => {
     if (producto && producto.variantes.length > 0) {
@@ -129,7 +126,8 @@ export function FormularioProducto({
         talla: v.talla ?? "",
         color: v.color ?? "",
         sku: v.sku ?? "",
-        precioOverride: v.precioOverride != null ? String(v.precioOverride) : "",
+        precioOverride:
+          v.precioOverride != null ? String(v.precioOverride) : "",
         stock: String(v.stock),
       }));
     }
@@ -139,7 +137,11 @@ export function FormularioProducto({
   const [error, setError] = useState<string | null>(null);
   const [pendiente, startTransition] = useTransition();
 
-  function actualizarFila(clave: string, campo: keyof FilaVariante, valor: string) {
+  function actualizarFila(
+    clave: string,
+    campo: keyof FilaVariante,
+    valor: string,
+  ) {
     setVariantes((prev) =>
       prev.map((f) => (f.clave === clave ? { ...f, [campo]: valor } : f)),
     );
@@ -438,7 +440,10 @@ export function FormularioProducto({
             </thead>
             <tbody>
               {variantes.map((f) => (
-                <tr key={f.clave} className="border-b border-linea last:border-0">
+                <tr
+                  key={f.clave}
+                  className="border-b border-linea last:border-0"
+                >
                   <td className="px-2 py-2">
                     <input
                       type="text"
@@ -497,7 +502,11 @@ export function FormularioProducto({
                       inputMode="decimal"
                       value={f.precioOverride}
                       onChange={(e) =>
-                        actualizarFila(f.clave, "precioOverride", e.target.value)
+                        actualizarFila(
+                          f.clave,
+                          "precioOverride",
+                          e.target.value,
+                        )
                       }
                       disabled={pendiente}
                       className={`${CLASE_INPUT} font-mono`}

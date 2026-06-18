@@ -58,7 +58,10 @@ export default async function LayoutPanel({
   const enlaces = ENLACES.filter((e) => permitidas.includes(e.seccion));
 
   // Solo las etiquetas/hrefs viajan al Client Component de la nav.
-  const enlacesNav = enlaces.map((e) => ({ etiqueta: e.etiqueta, href: e.href }));
+  const enlacesNav = enlaces.map((e) => ({
+    etiqueta: e.etiqueta,
+    href: e.href,
+  }));
 
   return (
     // En móvil se apila (barra superior + contenido); en md+ es sidebar lateral.
@@ -75,7 +78,9 @@ export default async function LayoutPanel({
           <p className="text-xs text-gris">Panel de administración</p>
           {/* En móvil, nombre/rol y cerrar sesión a la derecha de la cabecera. */}
           <div className="ml-auto flex items-center gap-3 md:hidden">
-            <span className="text-xs capitalize text-dorado-osc">{admin.rol}</span>
+            <span className="text-xs capitalize text-dorado-osc">
+              {admin.rol}
+            </span>
             <BotonCerrarSesion />
           </div>
         </div>
@@ -85,9 +90,7 @@ export default async function LayoutPanel({
         {/* Pie del sidebar: solo en escritorio (en móvil va en la cabecera). */}
         <div className="hidden border-t border-linea px-4 py-4 md:block">
           <p className="mb-1 text-sm text-tinta">{admin.nombre}</p>
-          <p className="mb-3 text-xs capitalize text-dorado-osc">
-            {admin.rol}
-          </p>
+          <p className="mb-3 text-xs capitalize text-dorado-osc">{admin.rol}</p>
           <BotonCerrarSesion />
         </div>
       </aside>

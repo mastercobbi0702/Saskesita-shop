@@ -49,6 +49,15 @@ export default defineConfig({
       testMatch: /.*\.publico\.spec\.ts/,
     },
 
+    // Flujo de dinero de punta a punta (sin sesión): COMPLETA compras reales
+    // contra la Supabase local y verifica el pedido en la BD. Se omite solo si
+    // no hay credenciales locales. Ver `tests/dinero.dinero.spec.ts`.
+    {
+      name: "dinero",
+      use: { ...devices["Desktop Chrome"] },
+      testMatch: /.*\.dinero\.spec\.ts/,
+    },
+
     // Páginas de "Mi cuenta" (con sesión de cliente).
     {
       name: "cliente",
@@ -69,6 +78,15 @@ export default defineConfig({
       },
       testMatch: /.*\.admin\.spec\.ts/,
       dependencies: ["setup"],
+    },
+
+    // Accesibilidad automatizada (sin sesión): recorre las rutas públicas y las
+    // analiza con axe-core. Corre contra el webServer (build de producción), igual
+    // que "publico"/"dinero". Ver `tests/a11y.publico.spec.ts`.
+    {
+      name: "a11y",
+      use: { ...devices["Desktop Chrome"] },
+      testMatch: /.*\.a11y\.spec\.ts/,
     },
   ],
 
