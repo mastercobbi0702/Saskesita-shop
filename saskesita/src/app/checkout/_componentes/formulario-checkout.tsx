@@ -80,7 +80,11 @@ export default function FormularioCheckout({
   const [estado, setEstado] = useState("");
   const [cp, setCp] = useState("");
   const [paqueteria, setPaqueteria] = useState<Paqueteria>("estafeta");
-  const [metodoPago, setMetodoPago] = useState<MetodoPago>("mercadopago");
+  // Default: Mercado Pago si está configurado; si no, un método que SÍ cobra
+  // (transferencia manual). Evita que el default sea una opción no operativa.
+  const [metodoPago, setMetodoPago] = useState<MetodoPago>(
+    mercadoPagoActivo ? "mercadopago" : "transferencia_manual",
+  );
   const [usarSaldo, setUsarSaldo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Guarda contra doble pedido: se pone `true` al primer envío válido y bloquea
@@ -371,7 +375,9 @@ export default function FormularioCheckout({
                 La leyenda sr-only da el nombre del grupo a los lectores de pantalla. */}
             <fieldset className="flex flex-col gap-[10px] border-0 p-0">
               <legend className="sr-only">Método de pago</legend>
-              {METODOS.map((m) => {
+              {METODOS.filter(
+                (m) => m.id !== "mercadopago" || mercadoPagoActivo,
+              ).map((m) => {
                 const deshabilitado = m.soloAcapulco && !acapulco;
                 return (
                   <label

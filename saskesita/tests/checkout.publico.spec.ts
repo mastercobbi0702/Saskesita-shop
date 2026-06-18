@@ -102,13 +102,17 @@ test.describe("Checkout", () => {
     await expect(correos).toHaveAccessibleName(/\$?100\.00/);
   });
 
-  test("muestra los 3 métodos de pago", async ({ page }) => {
+  test("métodos de pago: MP oculto sin credenciales, quedan los manuales", async ({
+    page,
+  }) => {
     await irAlCheckout(page);
 
+    // Sin MERCADOPAGO_ACCESS_TOKEN (entorno de pruebas) la opción de tarjeta/MP
+    // se OCULTA para no crear pedidos sin cobro. Reaparece sola al definir el
+    // token. SPEI sigue oculto (sin flujo de conciliación).
     await expect(
       page.getByText("Tarjeta / Meses sin intereses / OXXO"),
-    ).toBeVisible();
-    // SPEI se ocultó (aún no tiene flujo de conciliación): quedan 3 métodos.
+    ).toHaveCount(0);
     await expect(
       page.getByText("Transferencia manual", { exact: true }),
     ).toBeVisible();
