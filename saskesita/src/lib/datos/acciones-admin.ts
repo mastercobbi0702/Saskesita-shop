@@ -110,7 +110,7 @@ export async function ajustarInventarioAction(
     p_variante_id: varianteId,
     p_delta: delta,
     p_motivo: motivo,
-    p_nota: nota ?? null,
+    p_nota: nota ?? undefined,
   });
   if (error) {
     return { ok: false, error: "No se pudo ajustar el inventario." };

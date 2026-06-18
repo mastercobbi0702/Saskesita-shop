@@ -3,6 +3,7 @@
 import { revalidateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
+import type { Json } from "@/types/supabase";
 
 /**
  * Server Actions de la sección de Configuración del panel.
@@ -185,7 +186,7 @@ export async function guardarConfigAction(
   // Upsert sobre la PK `clave`: inserta si no existe, actualiza si ya está.
   const { error } = await supabase
     .from("configuracion")
-    .upsert({ clave, valor: validado.valor }, { onConflict: "clave" });
+    .upsert({ clave, valor: validado.valor as Json }, { onConflict: "clave" });
 
   if (error) {
     return { ok: false, error: "No se pudo guardar la configuración." };
