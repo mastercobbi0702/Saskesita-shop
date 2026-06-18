@@ -152,7 +152,9 @@ export async function registrarse(
   // Consentimiento del Aviso de Privacidad (LFPDPPP, PRIV-01): obligatorio. El
   // checkbox `required` lo exige en el cliente; lo reforzamos en el servidor por
   // si el POST llegara directo a la Server Action saltándose el formulario.
-  if (formData.get("acepta_aviso") !== "on") {
+  // El checkbox del formulario envía value="si" (no el "on" por defecto), así que
+  // comparamos contra "si": de lo contrario el registro se rechazaba SIEMPRE.
+  if (formData.get("acepta_aviso") !== "si") {
     return {
       error: "Debes aceptar el Aviso de Privacidad para crear tu cuenta.",
     };
