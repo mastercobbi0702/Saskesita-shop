@@ -4,14 +4,17 @@ import { pesos } from "@/lib/formato";
  * Ticket de compra IMPRIMIBLE / DESCARGABLE (no fiscal).
  *
  * Se renderiza oculto en pantalla (`#ticket-imprimible { display:none }` en
- * globals.css) y solo aparece al imprimir: el bloque `@media print` oculta toda
- * la app y muestra únicamente este ticket. Con `window.print()` (ver
- * `BotonImprimirTicket`) el usuario puede imprimirlo o "Guardar como PDF", así
- * que cubrimos imprimir y descargar sin librerías de PDF.
+ * globals.css) y, vía `PortalImpresion`, se monta como hijo directo de <body>.
+ * Al imprimir, el bloque `@media print` oculta el resto del <body> y deja solo
+ * el ticket, que fluye desde arriba (pagina bien si hay muchos artículos). Con
+ * `window.print()` (ver `BotonImprimirTicket`) el usuario imprime o "Guarda como
+ * PDF", así que cubrimos imprimir y descargar sin librerías de PDF.
  *
  * Props NORMALIZADAS: las dos páginas que lo usan (confirmación pública y
  * detalle de pedido de la cuenta) tienen formas de datos distintas, así que cada
- * una mapea sus campos a esta interfaz común.
+ * una mapea sus campos a esta interfaz común. El monto final se pasa explícito
+ * (`montoFinal`) en vez de recalcularlo, para no desincronizarse del importe que
+ * ya muestra cada página (que puede incluir saldo a favor / anticipo).
  *
  * Estilo PRINT-SAFE: texto oscuro + bordes, sin rellenos de color (los
  * navegadores no imprimen fondos por defecto), para que el ticket salga legible.
@@ -53,9 +56,8 @@ export function TicketCompra({
   items,
   subtotal,
   envio,
-  total,
-  pagadoHoy,
   saldoPosterior,
+  montoFinal,
   metodoPago,
   paqueteria,
   direccion,
@@ -67,11 +69,11 @@ export function TicketCompra({
   items: ItemTicket[];
   subtotal: number;
   envio: number;
-  total: number;
-  /** Solo preventa: anticipo pagado hoy. */
-  pagadoHoy?: number;
-  /** Solo preventa: saldo que queda por liquidar. */
+  /** Solo preventa: saldo que queda por liquidar (se muestra si > 0). */
   saldoPosterior?: number;
+  /** Importe destacado al pie. La página lo provee para no recalcular: en
+   *  confirmación es "A pagar hoy"; en la cuenta es el "Total" del pedido. */
+  montoFinal: { label: string; monto: number };
   metodoPago?: string | null;
   paqueteria?: string | null;
   direccion?: DireccionTicket;
@@ -82,7 +84,7 @@ export function TicketCompra({
     month: "long",
     year: "numeric",
   });
-  const hayPreventa = (saldoPosterior ?? 0) > 0;
+  const haySaldo = (saldoPosterior ?? 0) > 0;
   const lineaCiudad = direccion
     ? [direccion.ciudad, direccion.estado, direccion.cp && `CP ${direccion.cp}`]
         .filter(Boolean)
@@ -162,22 +164,16 @@ export function TicketCompra({
           <span className="text-gris">Envío</span>
           <span>{envio === 0 ? "Gratis" : pesos(envio)}</span>
         </div>
-        <div className="mt-1 flex justify-between border-t border-tinta pt-1.5 text-[14px] font-semibold">
-          <span>Total</span>
-          <span>{pesos(total)}</span>
-        </div>
-        {hayPreventa ? (
-          <div className="mt-1.5 border-t border-linea pt-1.5">
-            <div className="flex justify-between py-0.5">
-              <span className="text-gris">Pagado hoy (anticipo)</span>
-              <span>{pesos(pagadoHoy ?? 0)}</span>
-            </div>
-            <div className="flex justify-between py-0.5">
-              <span className="text-gris">Saldo por liquidar</span>
-              <span>{pesos(saldoPosterior ?? 0)}</span>
-            </div>
+        {haySaldo ? (
+          <div className="flex justify-between py-0.5">
+            <span className="text-gris">Saldo por liquidar</span>
+            <span>{pesos(saldoPosterior ?? 0)}</span>
           </div>
         ) : null}
+        <div className="mt-1 flex justify-between border-t border-tinta pt-1.5 text-[14px] font-semibold">
+          <span>{montoFinal.label}</span>
+          <span>{pesos(montoFinal.monto)}</span>
+        </div>
       </div>
 
       {/* Pago y envío */}

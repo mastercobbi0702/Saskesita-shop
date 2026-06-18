@@ -14,6 +14,7 @@ import { enlaceWhatsApp } from "@/lib/contacto";
 import Boton from "@/components/ui/Boton";
 import { TicketCompra } from "@/components/tienda/TicketCompra";
 import { BotonImprimirTicket } from "@/components/tienda/BotonImprimirTicket";
+import { PortalImpresion } from "@/components/tienda/PortalImpresion";
 
 export const metadata: Metadata = {
   title: "Pedido confirmado · Saskesita",
@@ -333,41 +334,42 @@ export default async function ConfirmacionPage({
               </Link>
             </div>
 
-            {/* Ticket imprimible/descargable (oculto en pantalla; solo aparece al
-                imprimir, ver TicketCompra + @media print en globals.css). */}
-            <TicketCompra
-              numero={pedido.numero}
-              fechaISO={pedido.creado_en}
-              email={pedido.email}
-              items={pedido.items.map((it) => ({
-                nombre: it.producto_nombre,
-                variante: it.variante_desc,
-                esPreventa: it.es_preventa,
-                cantidad: it.cantidad,
-                precioUnitario: it.precio_unitario,
-              }))}
-              subtotal={pedido.subtotal}
-              envio={pedido.envio}
-              total={pedido.subtotal + pedido.envio}
-              pagadoHoy={pedido.a_pagar_hoy}
-              saldoPosterior={pedido.saldo_posterior}
-              metodoPago={pedido.metodo_pago}
-              paqueteria={pedido.paqueteria}
-              direccion={
-                pedido.direccion && {
-                  nombre: pedido.direccion.nombre_destinatario,
-                  calle: pedido.direccion.calle,
-                  ciudad: pedido.direccion.ciudad,
-                  estado: pedido.direccion.estado,
-                  cp: pedido.direccion.cp,
+            {/* Ticket imprimible/descargable: se monta en <body> con un portal y
+                solo aparece al imprimir (ver TicketCompra + @media print). */}
+            <PortalImpresion>
+              <TicketCompra
+                numero={pedido.numero}
+                fechaISO={pedido.creado_en}
+                email={pedido.email}
+                items={pedido.items.map((it) => ({
+                  nombre: it.producto_nombre,
+                  variante: it.variante_desc,
+                  esPreventa: it.es_preventa,
+                  cantidad: it.cantidad,
+                  precioUnitario: it.precio_unitario,
+                }))}
+                subtotal={pedido.subtotal}
+                envio={pedido.envio}
+                saldoPosterior={pedido.saldo_posterior}
+                montoFinal={{ label: "A pagar hoy", monto: pedido.a_pagar_hoy }}
+                metodoPago={pedido.metodo_pago}
+                paqueteria={pedido.paqueteria}
+                direccion={
+                  pedido.direccion && {
+                    nombre: pedido.direccion.nombre_destinatario,
+                    calle: pedido.direccion.calle,
+                    ciudad: pedido.direccion.ciudad,
+                    estado: pedido.direccion.estado,
+                    cp: pedido.direccion.cp,
+                  }
                 }
-              }
-              negocio={{
-                nombre: "Saskesita",
-                sitio: "saskesitashop.com.mx",
-                whatsapp: whatsappNumero || undefined,
-              }}
-            />
+                negocio={{
+                  nombre: "Saskesita",
+                  sitio: "saskesitashop.com.mx",
+                  whatsapp: whatsappNumero || undefined,
+                }}
+              />
+            </PortalImpresion>
           </div>
         )}
       </main>

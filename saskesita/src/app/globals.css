@@ -102,30 +102,30 @@ h3,
 }
 
 /* ── Ticket de compra imprimible (#ticket-imprimible) ──
-   En pantalla está oculto. Al imprimir (o "Guardar como PDF") ocultamos toda la
-   app con visibility:hidden y mostramos SOLO el ticket, posicionado arriba a la
-   izquierda. Usamos visibility (no display) en `body *` para que los ancestros
-   no colapsen el ticket; el ticket y sus hijos vuelven a visible. */
+   En pantalla está oculto. El ticket se monta como hijo directo de <body> con un
+   portal (PortalImpresion), así que al imprimir basta ocultar el resto de
+   `body > *` y mostrarlo solo a él: fluye desde arriba y pagina correctamente
+   aunque tenga muchos artículos (sin position:absolute, que dependía de los
+   ancestros). `break-inside: avoid` evita partir una fila entre páginas. */
 #ticket-imprimible {
   display: none;
 }
 @media print {
-  body * {
-    visibility: hidden !important;
+  body > *:not(#ticket-imprimible) {
+    display: none !important;
   }
   #ticket-imprimible {
     display: block !important;
   }
-  #ticket-imprimible,
-  #ticket-imprimible * {
-    visibility: visible !important;
+  #ticket-imprimible tr {
+    break-inside: avoid;
   }
-  #ticket-imprimible {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    padding: 24px;
-    background: #fff;
+  html,
+  body {
+    margin: 0 !important;
+    background: #fff !important;
   }
+}
+@page {
+  margin: 14mm;
 }
