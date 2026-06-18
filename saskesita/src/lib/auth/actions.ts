@@ -84,18 +84,19 @@ export async function iniciarSesion(
     return { error: "Escribe un correo electrónico válido." };
   }
 
-  const { error } = await supabase.auth.signInWithPassword({
+  const { data: datosLogin, error } = await supabase.auth.signInWithPassword({
     email: correo,
     password: contrasena,
     options: captchaToken ? { captchaToken } : undefined,
   });
 
   if (error) {
-    log("warn", "auth.login.fallo", { correo, ip });
+    // Sin correo (PII): basta la IP para detectar fuerza bruta.
+    log("warn", "auth.login.fallo", { ip });
     return { error: "Correo o contraseña incorrectos." };
   }
 
-  log("info", "auth.login.ok", { correo });
+  log("info", "auth.login.ok", { userId: datosLogin.user?.id });
 
   // Si vino un destino explícito (y seguro), respétalo. Si no, decide por rol:
   // el personal administrativo va al panel; los clientes, a su cuenta.
@@ -187,7 +188,8 @@ export async function registrarse(
   // Anti-enumeración: cuando el correo YA existe, Supabase no falla; devuelve un
   // usuario fantasma con `identities` vacío. Lo detectamos para no fingir éxito.
   if (data.user?.identities?.length === 0) {
-    log("info", "auth.registro.duplicado", { correo });
+    // Sin correo: no registramos qué correos ya existen (anti-enumeración).
+    log("info", "auth.registro.duplicado", { ip });
     return { error: "Ese correo ya está registrado. Inicia sesión." };
   }
 
@@ -198,7 +200,7 @@ export async function registrarse(
   // Así el código es seguro en ambos estados sin necesidad de redeploy al
   // activar la confirmación real de correo en Supabase.
   log("info", "auth.registro.ok", {
-    correo,
+    userId: data.user?.id,
     requiereConfirmacion: !data.session,
   });
   if (data.session) {
@@ -245,7 +247,8 @@ export async function solicitarRecuperacion(
     });
   }
 
-  log("info", "auth.recuperacion.solicitada", { correo: correo ?? null });
+  // Sin correo: no revelamos en logs qué cuentas piden recuperación.
+  log("info", "auth.recuperacion.solicitada", { ip });
 
   // Respuesta genérica: nunca filtramos si el correo existe.
   redirect("/recuperar?enviado=1");
