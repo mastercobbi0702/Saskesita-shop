@@ -6,6 +6,22 @@
 
 ---
 
+## 📍 ESTADO ACTUAL (17-jun-2026) — leer primero
+
+La mayor parte de este checklist **ya está hecha**. Resumen real:
+
+- ✅ **Fase 0 (backup):** GitHub Action diaria cifrada (`.github/workflows/backup-db.yml`) en verde + artefacto guardado.
+- ✅ **Fase 1 (migraciones):** `0011` ya estaba aplicado (cutover correo, It.30). **`0016`→`0021` + saneamiento aplicadas y verificadas en prod** (esta sesión, vía MCP). + revoke de `impedir_borrado`.
+- ✅ **Fase 2 (Auth):** SMTP Resend + confirmación de correo **ya configurados y probados** (It.30). Limpieza de admins: queda **1** (`saskesiita@gmail.com`), no 4. **Pendiente menor:** activar **2FA TOTP** + **Leaked Password** (toggles) y enrolar 2FA tras el deploy.
+- ✅ **Fase 3 (env Vercel):** `NEXT_PUBLIC_SUPABASE_URL/ANON_KEY/SITE_URL` + **Auth URL Config** + **dominio `saskesitashop.com.mx`** + **Resend** ya configurados. **Pendiente (NO bloquea):** credenciales **Mercado Pago** + `SUPABASE_SERVICE_ROLE_KEY` + webhook. El checkout **oculta MP** si no hay token (fix de esta sesión), así que se puede lanzar con métodos manuales.
+- ⏳ **Fase 5 (deploy):** falta **merge del PR #1 → main**.
+- ⏳ **Fase 6:** verificación post-deploy.
+- ⏳ **Fase 4 (Pro / branch protection / uptime):** pendiente, no bloquea el lanzamiento.
+
+> En resumen: **a un merge del deploy.** Lo de Mercado Pago y Supabase Pro es post-lanzamiento.
+
+---
+
 ## FASE 0 — Respaldo antes de tocar nada 🔴
 
 - [ ] **Backup manual de la BD de prod** (red de seguridad para revertir migraciones):
