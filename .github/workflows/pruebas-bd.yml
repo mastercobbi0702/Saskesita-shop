@@ -42,7 +42,7 @@ jobs:
           cache-dependency-path: saskesita/package-lock.json
 
       - name: Instalar Supabase CLI
-        uses: supabase/setup-cli@v1
+        uses: supabase/setup-cli@v2
         with:
           version: latest
 
