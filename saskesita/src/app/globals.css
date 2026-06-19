@@ -116,6 +116,10 @@ h3,
   }
   #ticket-imprimible {
     display: block !important;
+    /* Forzar impresión de colores de marca (header rosa, etc.); por defecto los
+       navegadores omiten fondos/colores al imprimir. */
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   #ticket-imprimible tr {
     break-inside: avoid;

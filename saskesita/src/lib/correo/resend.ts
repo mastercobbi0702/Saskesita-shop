@@ -10,6 +10,8 @@
  *                      Sin dominio verificado, Resend solo entrega al correo
  *                      de la cuenta dueña (modo prueba con onboarding@resend.dev).
  */
+import { log } from "@/lib/log";
+
 const RESEND_URL = "https://api.resend.com/emails";
 
 /** ¿Está configurado el envío de correos? */
@@ -53,8 +55,22 @@ export async function enviarCorreo({
         html,
       }),
     });
+    if (!res.ok) {
+      // Registramos el fallo para poder diagnosticarlo (p. ej. dominio del
+      // remitente sin verificar en Resend). Sigue siendo best-effort: no rompe.
+      const detalle = await res.text().catch(() => "");
+      log("warn", "correo.envio_fallido", {
+        status: res.status,
+        asunto,
+        detalle: detalle.slice(0, 500),
+      });
+    }
     return { ok: res.ok };
-  } catch {
+  } catch (e) {
+    log("warn", "correo.envio_excepcion", {
+      asunto,
+      error: e instanceof Error ? e.message : String(e),
+    });
     return { ok: false };
   }
 }
