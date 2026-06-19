@@ -1,5 +1,7 @@
 import "server-only";
 import { headers } from "next/headers";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/types/supabase";
 
 /**
  * Rate limiting de aplicación apoyado en la BD (SEC-6.7).
@@ -8,21 +10,6 @@ import { headers } from "next/headers";
  * contador vive en Postgres. La RPC `consumir_rate_limit` (migración 0020) hace
  * el conteo atómico por ventana fija y devuelve si la petición está permitida.
  */
-
-/**
- * Tipo laxo: aceptamos cualquier cliente Supabase que exponga `.rpc(...)`. Así
- * sirve tanto el cliente de Server Actions como el de Route Handlers sin atar
- * este helper a una firma concreta de `@supabase/ssr`.
- */
-type SupabaseRpc = {
-  // El `.rpc()` de @supabase/ssr devuelve un PostgrestFilterBuilder, que es un
-  // "thenable" (PromiseLike) y no un Promise completo; por eso usamos PromiseLike
-  // para que el cliente real sea asignable sin castear.
-  rpc: (
-    fn: string,
-    args: Record<string, unknown>,
-  ) => PromiseLike<{ data: unknown; error: unknown }>;
-};
 
 /**
  * Consume una unidad del límite para `clave` y dice si la petición está
@@ -36,7 +23,7 @@ type SupabaseRpc = {
  * @param ventanaSeg tamaño de la ventana en segundos.
  */
 export async function dentroDelLimite(
-  supabase: SupabaseRpc,
+  supabase: SupabaseClient<Database>,
   clave: string,
   max: number,
   ventanaSeg: number,

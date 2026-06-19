@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/types/supabase";
 
 /**
  * Cliente de Supabase SIN cookies, con la anon key pública.
@@ -14,11 +15,11 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
  * sin secretos): así las lecturas públicas devuelven vacío en vez de reventar
  * el build al prerenderizar (la app está pensada para tolerar env ausente).
  */
-export function crearClientePublico(): SupabaseClient | null {
+export function crearClientePublico(): SupabaseClient<Database> | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !anon) return null;
-  return createClient(url, anon, {
+  return createClient<Database>(url, anon, {
     // Sin sesión persistente: estas lecturas son anónimas e idénticas para todos.
     auth: { persistSession: false, autoRefreshToken: false },
   });

@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { log } from "@/lib/log";
 import { verificarPago } from "@/lib/pagos/mercadopago";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
+import type { Json } from "@/types/supabase";
 
 /** Cliente admin de Supabase (service_role). Lo que devuelve `crearClienteAdmin`. */
 type ClienteAdmin = NonNullable<ReturnType<typeof crearClienteAdmin>>;
@@ -37,7 +38,7 @@ async function registrarEvento(
       referencia: evento.referencia,
       resultado: evento.resultado,
       procesado_ok: evento.procesadoOk,
-      detalle: evento.detalle ?? null,
+      detalle: (evento.detalle ?? null) as Json,
     });
   } catch (e) {
     log("warn", "mp.webhook.registro_evento_fallido", {
