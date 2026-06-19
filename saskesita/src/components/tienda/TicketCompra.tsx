@@ -5,20 +5,23 @@ import { pesos } from "@/lib/formato";
  *
  * Se renderiza oculto en pantalla (`#ticket-imprimible { display:none }` en
  * globals.css) y, vía `PortalImpresion`, se monta como hijo directo de <body>.
- * Al imprimir, el bloque `@media print` oculta el resto del <body> y deja solo
- * el ticket, que fluye desde arriba (pagina bien si hay muchos artículos). Con
- * `window.print()` (ver `BotonImprimirTicket`) el usuario imprime o "Guarda como
- * PDF", así que cubrimos imprimir y descargar sin librerías de PDF.
+ * Al imprimir, el bloque `@media print` oculta el resto del <body>, muestra solo
+ * el ticket y activa `print-color-adjust: exact` para que SÍ se impriman los
+ * colores de marca (los navegadores los omiten por defecto). Con `window.print()`
+ * el usuario imprime o "Guarda como PDF".
  *
- * Props NORMALIZADAS: las dos páginas que lo usan (confirmación pública y
- * detalle de pedido de la cuenta) tienen formas de datos distintas, así que cada
- * una mapea sus campos a esta interfaz común. El monto final se pasa explícito
- * (`montoFinal`) en vez de recalcularlo, para no desincronizarse del importe que
- * ya muestra cada página (que puede incluir saldo a favor / anticipo).
+ * Tipografías: se fijan con `style` (var(--font-…) + system-ui de respaldo) para
+ * que, si la fuente de marca no se incrusta al imprimir, caiga a una sans limpia
+ * y NUNCA a la serif por defecto del navegador.
  *
- * Estilo PRINT-SAFE: texto oscuro + bordes, sin rellenos de color (los
- * navegadores no imprimen fondos por defecto), para que el ticket salga legible.
+ * Props NORMALIZADAS: las dos páginas que lo usan (confirmación pública y detalle
+ * de pedido de la cuenta) mapean sus campos a esta interfaz común. El monto final
+ * se pasa explícito (`montoFinal`) para no desincronizarse del importe que ya
+ * muestra cada página.
  */
+
+const FUENTE_TITULO = "var(--font-titulo), system-ui, sans-serif";
+const FUENTE_TEXTO = "var(--font-texto), system-ui, -apple-system, sans-serif";
 
 type ItemTicket = {
   nombre: string;
@@ -69,10 +72,7 @@ export function TicketCompra({
   items: ItemTicket[];
   subtotal: number;
   envio: number;
-  /** Solo preventa: saldo que queda por liquidar (se muestra si > 0). */
   saldoPosterior?: number;
-  /** Importe destacado al pie. La página lo provee para no recalcular: en
-   *  confirmación es "A pagar hoy"; en la cuenta es el "Total" del pedido. */
   montoFinal: { label: string; monto: number };
   metodoPago?: string | null;
   paqueteria?: string | null;
@@ -94,117 +94,136 @@ export function TicketCompra({
   return (
     <div
       id="ticket-imprimible"
-      className="mx-auto max-w-[560px] text-[13px] text-tinta"
+      style={{ fontFamily: FUENTE_TEXTO }}
+      className="mx-auto max-w-[580px] text-[13px] text-tinta"
     >
-      {/* Encabezado de marca */}
-      <div className="flex items-start justify-between border-b-2 border-tinta pb-3">
+      {/* Encabezado de marca (barra rosa) */}
+      <div className="flex items-end justify-between rounded-t-[12px] bg-rosa-vivo px-6 py-4 text-white">
         <div>
-          <div className="font-serif text-[22px] font-semibold">
+          <div
+            style={{ fontFamily: FUENTE_TITULO }}
+            className="text-[24px] font-bold leading-none"
+          >
             {negocio.nombre}
           </div>
-          <div className="text-[11px] text-gris">{negocio.sitio}</div>
+          <div className="mt-1 text-[11px] opacity-90">{negocio.sitio}</div>
         </div>
         <div className="text-right">
-          <div className="font-serif text-[15px]">Ticket de compra</div>
-          <div className="text-[11px] text-gris">No es comprobante fiscal</div>
+          <div
+            style={{ fontFamily: FUENTE_TITULO }}
+            className="text-[15px] font-semibold"
+          >
+            Ticket de compra
+          </div>
+          <div className="text-[10.5px] opacity-90">No es comprobante fiscal</div>
         </div>
       </div>
 
-      {/* Datos del pedido */}
-      <div className="mt-3 flex flex-wrap justify-between gap-x-4 gap-y-1 text-[12px]">
-        <span>
-          Pedido: <b>{numero}</b>
-        </span>
-        <span>Fecha: {fecha}</span>
-        {email ? <span>Cliente: {email}</span> : null}
-      </div>
+      {/* Cuerpo */}
+      <div className="rounded-b-[12px] border border-t-0 border-linea px-6 py-5">
+        {/* Datos del pedido */}
+        <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-[12px]">
+          <span>
+            Pedido: <b>{numero}</b>
+          </span>
+          <span>Fecha: {fecha}</span>
+          {email ? <span>Cliente: {email}</span> : null}
+        </div>
 
-      {/* Artículos */}
-      <table className="mt-4 w-full border-collapse text-[12.5px]">
-        <thead>
-          <tr className="border-b border-tinta text-left">
-            <th className="py-1 pr-2 font-semibold">Producto</th>
-            <th className="px-2 py-1 text-center font-semibold">Cant</th>
-            <th className="px-2 py-1 text-right font-semibold">P. unit</th>
-            <th className="py-1 pl-2 text-right font-semibold">Importe</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((it, i) => (
-            <tr key={i} className="border-b border-linea align-top">
-              <td className="py-1.5 pr-2">
-                {it.nombre}
-                {(it.variante || it.esPreventa) && (
-                  <div className="text-[11px] text-gris">
-                    {it.variante}
-                    {it.variante && it.esPreventa ? " · " : ""}
-                    {it.esPreventa ? "Preventa" : ""}
-                  </div>
-                )}
-              </td>
-              <td className="px-2 py-1.5 text-center">{it.cantidad}</td>
-              <td className="px-2 py-1.5 text-right">
-                {pesos(it.precioUnitario)}
-              </td>
-              <td className="py-1.5 pl-2 text-right">
-                {pesos(it.precioUnitario * it.cantidad)}
-              </td>
+        {/* Artículos */}
+        <table className="mt-4 w-full border-collapse text-[12.5px]">
+          <thead>
+            <tr className="bg-rosa-suave text-left text-tinta">
+              <th className="rounded-l-[6px] px-2 py-2 font-semibold">Producto</th>
+              <th className="px-2 py-2 text-center font-semibold">Cant</th>
+              <th className="px-2 py-2 text-right font-semibold">P. unit</th>
+              <th className="rounded-r-[6px] px-2 py-2 text-right font-semibold">
+                Importe
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {items.map((it, i) => (
+              <tr key={i} className="border-b border-linea align-top">
+                <td className="px-2 py-2">
+                  {it.nombre}
+                  {(it.variante || it.esPreventa) && (
+                    <div className="text-[11px] text-gris">
+                      {it.variante}
+                      {it.variante && it.esPreventa ? " · " : ""}
+                      {it.esPreventa ? "Preventa" : ""}
+                    </div>
+                  )}
+                </td>
+                <td className="px-2 py-2 text-center">{it.cantidad}</td>
+                <td className="px-2 py-2 text-right">
+                  {pesos(it.precioUnitario)}
+                </td>
+                <td className="px-2 py-2 text-right">
+                  {pesos(it.precioUnitario * it.cantidad)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
 
-      {/* Totales */}
-      <div className="ml-auto mt-3 w-[260px] text-[12.5px]">
-        <div className="flex justify-between py-0.5">
-          <span className="text-gris">Subtotal</span>
-          <span>{pesos(subtotal)}</span>
-        </div>
-        <div className="flex justify-between py-0.5">
-          <span className="text-gris">Envío</span>
-          <span>{envio === 0 ? "Gratis" : pesos(envio)}</span>
-        </div>
-        {haySaldo ? (
+        {/* Totales */}
+        <div className="ml-auto mt-4 w-[270px] text-[12.5px]">
           <div className="flex justify-between py-0.5">
-            <span className="text-gris">Saldo por liquidar</span>
-            <span>{pesos(saldoPosterior ?? 0)}</span>
+            <span className="text-gris">Subtotal</span>
+            <span>{pesos(subtotal)}</span>
           </div>
-        ) : null}
-        <div className="mt-1 flex justify-between border-t border-tinta pt-1.5 text-[14px] font-semibold">
-          <span>{montoFinal.label}</span>
-          <span>{pesos(montoFinal.monto)}</span>
+          <div className="flex justify-between py-0.5">
+            <span className="text-gris">Envío</span>
+            <span>{envio === 0 ? "Gratis" : pesos(envio)}</span>
+          </div>
+          {haySaldo ? (
+            <div className="flex justify-between py-0.5">
+              <span className="text-gris">Saldo por liquidar</span>
+              <span>{pesos(saldoPosterior ?? 0)}</span>
+            </div>
+          ) : null}
+          <div className="mt-1.5 flex items-center justify-between rounded-[8px] bg-rosa-suave px-3 py-2 text-[14px] font-bold text-tinta">
+            <span>{montoFinal.label}</span>
+            <span>{pesos(montoFinal.monto)}</span>
+          </div>
         </div>
-      </div>
 
-      {/* Pago y envío */}
-      <div className="mt-4 border-t border-linea pt-3 text-[12px]">
-        {metodoPago ? (
-          <div>
-            <span className="text-gris">Método de pago: </span>
-            {NOMBRE_METODO[metodoPago] ?? metodoPago}
-          </div>
-        ) : null}
-        {direccion ? (
-          <div className="mt-2">
-            <div className="text-gris">Enviar a:</div>
-            {direccion.nombre ? <div>{direccion.nombre}</div> : null}
-            {direccion.calle ? <div>{direccion.calle}</div> : null}
-            {lineaCiudad ? <div>{lineaCiudad}</div> : null}
-            {paqueteria ? (
-              <div className="text-gris">
-                Paquetería: {NOMBRE_PAQUETERIA[paqueteria] ?? paqueteria}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+        {/* Pago y envío */}
+        <div className="mt-4 border-t border-linea pt-3 text-[12px]">
+          {metodoPago ? (
+            <div>
+              <span className="text-gris">Método de pago: </span>
+              {NOMBRE_METODO[metodoPago] ?? metodoPago}
+            </div>
+          ) : null}
+          {direccion ? (
+            <div className="mt-2">
+              <div className="text-gris">Enviar a:</div>
+              {direccion.nombre ? <div>{direccion.nombre}</div> : null}
+              {direccion.calle ? <div>{direccion.calle}</div> : null}
+              {lineaCiudad ? <div>{lineaCiudad}</div> : null}
+              {paqueteria ? (
+                <div className="text-gris">
+                  Paquetería: {NOMBRE_PAQUETERIA[paqueteria] ?? paqueteria}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
 
-      {/* Pie */}
-      <div className="mt-4 border-t border-tinta pt-3 text-center text-[12px]">
-        <div className="font-serif text-[14px]">¡Gracias por tu compra! 🎀</div>
-        <div className="mt-1 text-gris">
-          {negocio.sitio}
-          {negocio.whatsapp ? ` · WhatsApp ${negocio.whatsapp}` : ""}
+        {/* Pie */}
+        <div className="mt-5 border-t border-linea pt-3 text-center text-[12px]">
+          <div
+            style={{ fontFamily: FUENTE_TITULO }}
+            className="text-[15px] font-semibold text-rosa-vivo"
+          >
+            ¡Gracias por tu compra! 🎀
+          </div>
+          <div className="mt-1 text-gris">
+            {negocio.sitio}
+            {negocio.whatsapp ? ` · WhatsApp ${negocio.whatsapp}` : ""}
+          </div>
         </div>
       </div>
     </div>
