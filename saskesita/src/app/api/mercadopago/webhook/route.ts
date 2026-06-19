@@ -134,6 +134,17 @@ function firmaWebhookValida(req: NextRequest, dataId: string | null): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+/**
+ * Verificación de la URL del webhook. Al configurar/guardar el webhook, Mercado
+ * Pago hace un GET de prueba a esta URL (p. ej. `?topic=payment&id=123456`) y
+ * exige una respuesta 2xx para aceptarla. Aquí solo confirmamos disponibilidad
+ * (sirve también de health-check); el procesamiento REAL de notificaciones —con
+ * verificación de firma— ocurre en `POST`, que es como MP envía los avisos.
+ */
+export function GET() {
+  return new Response("ok", { status: 200 });
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}) as Record<string, unknown>);
