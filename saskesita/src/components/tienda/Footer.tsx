@@ -2,6 +2,7 @@ import Link from "next/link";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
 import { enlaceWhatsApp } from "@/lib/contacto";
+import { FormularioBoletin } from "@/components/tienda/FormularioBoletin";
 
 /** Columnas de enlaces del footer, replicando las maquetas. */
 const COLUMNAS: {
@@ -79,6 +80,17 @@ export default async function Footer() {
               Coleccionables japoneses con todo el cariño, desde Acapulco para
               todo México.
             </p>
+
+            {/* Boletín (newsletter): captación de correos. */}
+            <div className="mt-6 max-w-[270px]">
+              <h5 className="mb-1 font-serif text-[15px] font-medium text-[#F4ECE0]">
+                Boletín
+              </h5>
+              <p className="mb-3 text-[12.5px] text-[#c3bbb0]">
+                Novedades, preventas y ofertas en tu correo.
+              </p>
+              <FormularioBoletin />
+            </div>
           </div>
 
           {/* Columnas de enlaces */}

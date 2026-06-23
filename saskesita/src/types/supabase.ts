@@ -816,6 +816,27 @@ export type Database = {
           },
         ]
       }
+      suscriptores: {
+        Row: {
+          activo: boolean
+          creado_en: string
+          email: string
+          id: string
+        }
+        Insert: {
+          activo?: boolean
+          creado_en?: string
+          email: string
+          id?: string
+        }
+        Update: {
+          activo?: boolean
+          creado_en?: string
+          email?: string
+          id?: string
+        }
+        Relationships: []
+      }
       usuarios_admin: {
         Row: {
           activo: boolean
@@ -923,6 +944,7 @@ export type Database = {
       liberar_reservas_vencidas: { Args: never; Returns: number }
       marcar_preventa_lista: { Args: { p_pedido_id: string }; Returns: Json }
       obtener_config_publica: { Args: never; Returns: Json }
+      suscribir_boletin: { Args: { p_email: string }; Returns: string }
       obtener_pedido_publico: {
         Args: { p_email: string; p_numero: string }
         Returns: Json
