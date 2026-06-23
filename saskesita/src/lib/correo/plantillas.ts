@@ -148,6 +148,36 @@ export function correoPagoConfirmado(numero: string): Correo {
   };
 }
 
+/** Aviso INTERNO al equipo: variantes con stock bajo (≤ umbral) que reabastecer. */
+export function correoStockBajo(
+  items: { producto: string; variante: string | null; disponible: number }[],
+): Correo {
+  const filas = items
+    .map(
+      (it) => `<tr>
+        <td style="padding:8px 0;border-bottom:1px solid ${LINEA};font-size:14px;">
+          ${escaparHtml(it.producto)}${it.variante ? ` <span style="color:${GRIS};">· ${escaparHtml(it.variante)}</span>` : ""}
+        </td>
+        <td align="right" style="padding:8px 0;border-bottom:1px solid ${LINEA};font-size:14px;font-weight:700;white-space:nowrap;color:${it.disponible <= 0 ? "#b05a5a" : TINTA};">
+          ${it.disponible} ${it.disponible === 1 ? "pieza" : "piezas"}
+        </td>
+      </tr>`,
+    )
+    .join("");
+
+  const plural = items.length === 1 ? "producto" : "productos";
+  const contenido = `
+    <h1 style="margin:0 0 6px;font-size:22px;color:${TINTA};">Stock bajo en ${items.length} ${plural} ⚠️</h1>
+    <p style="margin:0 0 4px;font-size:14px;color:${GRIS};">Estas variantes están en o por debajo del umbral. Conviene reabastecer pronto.</p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;">${filas}</table>
+    ${boton("Ver inventario", `${SITIO}/panel/inventario`)}`;
+
+  return {
+    asunto: `⚠️ Stock bajo: ${items.length} ${plural} · Saskesita`,
+    html: envolver(contenido),
+  };
+}
+
 /** Preventa lista para liquidar: la pieza llegó y el cliente debe pagar el saldo. */
 export function correoPreventaLista(numero: string, saldo: number): Correo {
   const contenido = `

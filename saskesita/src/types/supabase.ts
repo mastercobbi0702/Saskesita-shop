@@ -1000,6 +1000,14 @@ export type Database = {
         }
         Returns: Json
       }
+      productos_stock_bajo: {
+        Args: { p_umbral?: number }
+        Returns: {
+          disponible: number
+          producto: string
+          variante: string
+        }[]
+      }
       show_limit: { Args: never; Returns: number }
       show_trgm: { Args: { "": string }; Returns: string[] }
       suscribir_boletin: { Args: { p_email: string }; Returns: string }
