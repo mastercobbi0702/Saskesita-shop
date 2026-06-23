@@ -27,6 +27,7 @@ const ENLACES: { seccion: Seccion; etiqueta: string; href: string }[] = [
   { seccion: "categorias", etiqueta: "Categorías", href: "/panel/categorias" },
   { seccion: "clientes", etiqueta: "Clientes", href: "/panel/clientes" },
   { seccion: "boletin", etiqueta: "Boletín", href: "/panel/boletin" },
+  { seccion: "cupones", etiqueta: "Cupones", href: "/panel/cupones" },
   { seccion: "reportes", etiqueta: "Reportes", href: "/panel/reportes" },
   {
     seccion: "configuracion",

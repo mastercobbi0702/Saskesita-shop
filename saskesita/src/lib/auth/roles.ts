@@ -23,6 +23,7 @@ export type Seccion =
   | "categorias"
   | "clientes"
   | "boletin"
+  | "cupones"
   | "reportes"
   | "configuracion";
 
@@ -54,6 +55,7 @@ export const PERMISOS_POR_SECCION: Record<Seccion, Rol[]> = {
   categorias: ["administradora"],
   clientes: ["administradora"],
   boletin: ["administradora"],
+  cupones: ["administradora"],
   reportes: ["administradora"],
   configuracion: ["administradora"],
 };
