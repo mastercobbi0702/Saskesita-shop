@@ -1,21 +1,14 @@
 import Link from "next/link";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { obtenerCategorias } from "@/lib/datos/catalogo";
 import { enlaceWhatsApp } from "@/lib/contacto";
+import { FormularioBoletin } from "@/components/tienda/FormularioBoletin";
 
 /** Columnas de enlaces del footer, replicando las maquetas. */
 const COLUMNAS: {
   titulo: string;
   enlaces: { texto: string; href: string }[];
 }[] = [
-  {
-    titulo: "Tienda",
-    enlaces: [
-      { texto: "Figuras", href: "/catalogo?categoria=figuras" },
-      { texto: "Peluches", href: "/catalogo?categoria=peluches" },
-      { texto: "Blind box", href: "/catalogo" },
-      { texto: "Preventas", href: "/catalogo?preventa=1" },
-    ],
-  },
   {
     titulo: "Ayuda",
     enlaces: [
@@ -57,6 +50,22 @@ export default async function Footer() {
   const facebookHref = enlaceWeb(config.contacto?.facebook);
   const instagramHref = enlaceWeb(config.contacto?.instagram);
 
+  // Columna "Tienda" dinámica: primeras categorías activas + Preventas.
+  const categorias = await obtenerCategorias();
+  const columnas = [
+    {
+      titulo: "Tienda",
+      enlaces: [
+        ...categorias.slice(0, 4).map((c) => ({
+          texto: c.nombre,
+          href: `/catalogo?categoria=${c.slug}`,
+        })),
+        { texto: "Preventas", href: "/catalogo?preventa=1" },
+      ],
+    },
+    ...COLUMNAS,
+  ];
+
   return (
     <footer className="bg-tinta py-[56px] pb-7 text-[13.5px] text-[#D9D1C6]">
       <div className="mx-auto max-w-[1180px] px-7">
@@ -71,10 +80,21 @@ export default async function Footer() {
               Coleccionables japoneses con todo el cariño, desde Acapulco para
               todo México.
             </p>
+
+            {/* Boletín (newsletter): captación de correos. */}
+            <div className="mt-6 max-w-[270px]">
+              <h5 className="mb-1 font-serif text-[15px] font-medium text-[#F4ECE0]">
+                Boletín
+              </h5>
+              <p className="mb-3 text-[12.5px] text-[#c3bbb0]">
+                Novedades, preventas y ofertas en tu correo.
+              </p>
+              <FormularioBoletin />
+            </div>
           </div>
 
           {/* Columnas de enlaces */}
-          {COLUMNAS.map((columna) => (
+          {columnas.map((columna) => (
             <div key={columna.titulo}>
               <h5 className="mb-[14px] font-serif text-[15px] font-medium text-[#F4ECE0]">
                 {columna.titulo}

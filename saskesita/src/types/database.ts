@@ -66,12 +66,23 @@ export type AnticipoPct = 30 | 50 | 100;
 // FILAS (Row) por tabla
 // ----------------------------------------------------------------------------
 
+/** Una fila de la ficha técnica flexible de un producto (medidas, materiales,
+ *  ingredientes, etc.). Se guarda como arreglo en `productos.atributos` (jsonb). */
+export interface AtributoFicha {
+  etiqueta: string;
+  valor: string;
+}
+
 /** Categoría del catálogo. */
 export interface CategoriaRow {
   id: string;
   nombre: string;
   slug: string;
   orden: number;
+  /** Emoji/ícono mostrado en el catálogo (null = usa el emoji por defecto). */
+  icono: string | null;
+  /** Si es false, la categoría se oculta del catálogo público. */
+  activo: boolean;
   creado_en: string; // timestamptz ISO
 }
 
@@ -81,6 +92,10 @@ export interface ProductoRow {
   nombre: string;
   slug: string;
   descripcion: string | null;
+  /** Marca del producto (texto libre), mostrada en catálogo y ficha. */
+  marca: string | null;
+  /** Ficha técnica flexible: medidas/materiales (ropa), ingredientes (alimentos), etc. */
+  atributos: AtributoFicha[];
   categoria_id: string | null;
   precio_base: number;
   estado: EstadoProducto;

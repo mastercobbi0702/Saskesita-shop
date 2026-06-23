@@ -38,6 +38,8 @@ export default async function PaginaEditarProducto({
     nombre: producto.nombre,
     slug: producto.slug,
     descripcion: producto.descripcion,
+    marca: producto.marca,
+    atributos: producto.atributos,
     categoriaId: producto.categoriaId,
     precioBase: producto.precioBase,
     estado: producto.estado,
