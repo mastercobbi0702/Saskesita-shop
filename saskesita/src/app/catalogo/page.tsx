@@ -31,6 +31,12 @@ export const metadata: Metadata = {
   title: "Catálogo · Saskesita",
   description:
     "Explora el catálogo de coleccionables japoneses: figuras, blind box, peluches y más, con filtros por categoría, disponibilidad y preventa.",
+  // og:title propio del catálogo (en vez del genérico del layout).
+  openGraph: {
+    title: "Catálogo · Saskesita",
+    description:
+      "Explora el catálogo de coleccionables japoneses: figuras, blind box, peluches y más.",
+  },
 };
 
 const ORDENES: { clave: FiltrosCatalogo["orden"]; etiqueta: string }[] = [

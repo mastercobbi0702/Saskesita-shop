@@ -90,7 +90,8 @@ const cabecerasSeguridad = [
     value: contentSecurityPolicyReportOnly,
   },
   { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "X-Frame-Options", value: "SAMEORIGIN" },
+  // DENY para alinear con la CSP `frame-ancestors 'none'` (nadie nos embebe).
+  { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   {
     key: "Permissions-Policy",
