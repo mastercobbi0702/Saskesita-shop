@@ -18,8 +18,12 @@ export interface Producto {
   nombre: string;
   /** Precio formateado sin símbolo (ej. "499.00"). */
   precio: string;
+  /** Marca del producto (opcional), mostrada bajo la categoría. */
+  marca?: string | null;
   /** Si es preventa, muestra la etiqueta y cambia el CTA a "Reservar". */
   preventa?: boolean;
+  /** Si está agotado (contado sin stock): muestra el badge y el CTA "Agotado". */
+  agotado?: boolean;
   /** Nota de anticipo opcional, junto al precio (ej. "anticipo 50%"). */
   anticipo?: string;
   /** Destino del enlace de la tarjeta. Por defecto la ficha de producto. */
@@ -47,9 +51,11 @@ export default function TarjetaProducto({
   const {
     emoji,
     categoria,
+    marca,
     nombre,
     precio,
     preventa = false,
+    agotado = false,
     anticipo,
     href = "#",
     imagen,
@@ -76,6 +82,11 @@ export default function TarjetaProducto({
         {preventa && (
           <Etiqueta className="absolute left-[14px] top-[14px] z-[1]" />
         )}
+        {!preventa && agotado && (
+          <span className="absolute left-[14px] top-[14px] z-[1] rounded-full bg-tinta/85 px-3 py-1 text-[11px] uppercase tracking-[0.08em] text-white">
+            Agotado
+          </span>
+        )}
         {/* Imagen: foto real si existe, si no el emoji en marco */}
         {imagen ? (
           <div className="relative aspect-square overflow-hidden rounded-t-[12px] border-b border-linea">
@@ -100,6 +111,11 @@ export default function TarjetaProducto({
           <div className="text-[11px] uppercase tracking-[0.18em] text-gris">
             {categoria}
           </div>
+          {marca && (
+            <div className="mt-[2px] text-[12px] font-medium text-dorado-osc">
+              {marca}
+            </div>
+          )}
           <h3 className="mb-[10px] mt-[6px] font-serif text-[18px] font-semibold">
             {nombre}
           </h3>
@@ -110,7 +126,7 @@ export default function TarjetaProducto({
             )}
           </div>
           <span className="inline-block border-b border-dorado pb-[3px] text-xs uppercase tracking-[0.12em] text-dorado-osc transition-colors group-hover:border-tinta group-hover:text-tinta">
-            {preventa ? "Reservar" : "Agregar al carrito"}
+            {preventa ? "Reservar" : agotado ? "Agotado" : "Agregar al carrito"}
           </span>
         </div>
       </Link>

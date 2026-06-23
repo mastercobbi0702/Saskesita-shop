@@ -3,6 +3,7 @@ import { crearClientePublico } from "@/lib/supabase/publico";
 import { formatearPrecio } from "@/lib/formato";
 import { REVALIDATE_CATALOGO_S } from "@/lib/constantes";
 import type { Producto } from "@/components/tienda/TarjetaProducto";
+import type { AtributoFicha } from "@/types/database";
 
 // Re-exportado para los consumidores que ya importan `formatearPrecio` desde
 // este módulo (p. ej. la página de detalle de producto). La implementación
@@ -26,6 +27,23 @@ export interface CategoriaRow {
   nombre: string;
   slug: string;
   orden: number;
+  icono: string | null;
+}
+
+/** Lee de forma tolerante el jsonb `atributos` (arreglo de {etiqueta, valor}),
+ *  descartando filas vacías o mal formadas. */
+function leerAtributos(v: unknown): AtributoFicha[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter(
+      (a): a is { etiqueta?: unknown; valor?: unknown } =>
+        typeof a === "object" && a !== null,
+    )
+    .map((a) => ({
+      etiqueta: typeof a.etiqueta === "string" ? a.etiqueta.trim() : "",
+      valor: typeof a.valor === "string" ? a.valor.trim() : "",
+    }))
+    .filter((a) => a.etiqueta !== "" || a.valor !== "");
 }
 
 const EMOJIS_CATEGORIA: Record<string, string> = {
@@ -61,12 +79,15 @@ interface RowVariante {
 interface RowCategoria {
   nombre: string;
   slug: string;
+  icono?: string | null;
 }
 interface RowProducto {
   id: string;
   nombre: string;
   slug: string;
   descripcion?: string | null;
+  marca?: string | null;
+  atributos?: unknown;
   precio_base: number;
   es_preventa: boolean;
   anticipo_pct: number | null;
@@ -111,11 +132,15 @@ function aTarjeta(row: RowProducto): Producto {
   const cat = uno(row.categorias);
   return {
     id: row.id,
-    emoji: emojiPorCategoria(cat?.slug),
+    emoji: cat?.icono ?? emojiPorCategoria(cat?.slug),
     categoria: cat?.nombre ?? "Producto",
+    marca: row.marca ?? null,
     nombre: row.nombre,
     precio: formatearPrecio(precioDesde(row)),
     preventa: row.es_preventa,
+    // Agotado solo aplica a contado; las preventas se reservan aunque aún no
+    // haya stock físico.
+    agotado: !row.es_preventa && stockTotal(row) <= 0,
     anticipo:
       row.es_preventa && row.anticipo_pct
         ? `anticipo ${row.anticipo_pct}%`
@@ -126,7 +151,7 @@ function aTarjeta(row: RowProducto): Producto {
 }
 
 const SELECT_TARJETA =
-  "id,nombre,slug,precio_base,es_preventa,anticipo_pct,imagenes,categorias(nombre,slug),variantes(precio_override,inventario(stock_actual,stock_reservado))";
+  "id,nombre,slug,marca,precio_base,es_preventa,anticipo_pct,imagenes,categorias(nombre,slug,icono),variantes(precio_override,inventario(stock_actual,stock_reservado))";
 
 export interface FiltrosCatalogo {
   categoria?: string; // slug
@@ -142,7 +167,8 @@ async function obtenerCategoriasImpl(): Promise<CategoriaRow[]> {
   if (!supabase) return [];
   const { data } = await supabase
     .from("categorias")
-    .select("id,nombre,slug,orden")
+    .select("id,nombre,slug,orden,icono")
+    .eq("activo", true)
     .order("orden");
   return (data as CategoriaRow[] | null) ?? [];
 }
@@ -235,6 +261,8 @@ export interface ProductoDetalle {
   nombre: string;
   slug: string;
   descripcion: string | null;
+  marca: string | null;
+  atributos: AtributoFicha[];
   precioBase: number;
   esPreventa: boolean;
   anticipoPct: number | null;
@@ -256,7 +284,7 @@ async function obtenerProductoPorSlugImpl(
   const { data } = await supabase
     .from("productos")
     .select(
-      "id,nombre,slug,descripcion,precio_base,es_preventa,anticipo_pct,fecha_estimada_llegada,imagenes,categorias(nombre,slug),variantes(id,talla,color,sku,precio_override,activo,inventario(stock_actual,stock_reservado))",
+      "id,nombre,slug,descripcion,marca,atributos,precio_base,es_preventa,anticipo_pct,fecha_estimada_llegada,imagenes,categorias(nombre,slug,icono),variantes(id,talla,color,sku,precio_override,activo,inventario(stock_actual,stock_reservado))",
     )
     .eq("slug", slug)
     .eq("estado", "activo")
@@ -282,13 +310,15 @@ async function obtenerProductoPorSlugImpl(
     nombre: row.nombre,
     slug: row.slug,
     descripcion: row.descripcion ?? null,
+    marca: row.marca ?? null,
+    atributos: leerAtributos(row.atributos),
     precioBase: row.precio_base,
     esPreventa: row.es_preventa,
     anticipoPct: row.anticipo_pct,
     fechaEstimada: row.fecha_estimada_llegada ?? null,
     categoriaNombre: cat?.nombre ?? "Producto",
     categoriaSlug: cat?.slug ?? null,
-    emoji: emojiPorCategoria(cat?.slug),
+    emoji: cat?.icono ?? emojiPorCategoria(cat?.slug),
     imagenes: row.imagenes ?? [],
     variantes,
     stockTotal: variantes.reduce((s, v) => s + v.stock, 0),

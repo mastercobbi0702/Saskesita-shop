@@ -40,12 +40,22 @@ interface FilaVariante {
   stock: string;
 }
 
+/** Estado de una fila de atributo (ficha técnica) en el formulario. */
+interface FilaAtributo {
+  /** Clave estable para React (no se envía). */
+  clave: string;
+  etiqueta: string;
+  valor: string;
+}
+
 /** Datos iniciales para precargar el formulario en modo edición. */
 export interface ProductoInicial {
   id: string;
   nombre: string;
   slug: string;
   descripcion: string | null;
+  marca: string | null;
+  atributos: { etiqueta: string; valor: string }[];
   categoriaId: string | null;
   precioBase: number;
   estado: EstadoProducto;
@@ -103,6 +113,7 @@ export function FormularioProducto({
   const [slug, setSlug] = useState(producto?.slug ?? "");
   const [descripcion, setDescripcion] = useState(producto?.descripcion ?? "");
   const [categoriaId, setCategoriaId] = useState(producto?.categoriaId ?? "");
+  const [marca, setMarca] = useState(producto?.marca ?? "");
   const [precioBase, setPrecioBase] = useState(
     producto ? String(producto.precioBase) : "",
   );
@@ -134,6 +145,14 @@ export function FormularioProducto({
     return [filaVacia()];
   });
 
+  const [atributos, setAtributos] = useState<FilaAtributo[]>(() =>
+    (producto?.atributos ?? []).map((a) => ({
+      clave: nuevaClave(),
+      etiqueta: a.etiqueta,
+      valor: a.valor,
+    })),
+  );
+
   const [error, setError] = useState<string | null>(null);
   const [pendiente, startTransition] = useTransition();
 
@@ -157,6 +176,27 @@ export function FormularioProducto({
     );
   }
 
+  function actualizarAtributo(
+    clave: string,
+    campo: "etiqueta" | "valor",
+    valor: string,
+  ) {
+    setAtributos((prev) =>
+      prev.map((a) => (a.clave === clave ? { ...a, [campo]: valor } : a)),
+    );
+  }
+
+  function agregarAtributo() {
+    setAtributos((prev) => [
+      ...prev,
+      { clave: nuevaClave(), etiqueta: "", valor: "" },
+    ]);
+  }
+
+  function quitarAtributo(clave: string) {
+    setAtributos((prev) => prev.filter((a) => a.clave !== clave));
+  }
+
   /** Convierte el estado del formulario en el payload de la acción. */
   function construirPayload(): ProductoInput {
     const variantesInput: VarianteInput[] = variantes.map((f) => ({
@@ -169,10 +209,16 @@ export function FormularioProducto({
       stock: f.stock.trim() === "" ? 0 : Math.trunc(Number(f.stock)),
     }));
 
+    const atributosInput = atributos
+      .map((a) => ({ etiqueta: a.etiqueta.trim(), valor: a.valor.trim() }))
+      .filter((a) => a.etiqueta !== "" || a.valor !== "");
+
     return {
       nombre,
       slug,
       descripcion: descripcion.trim() === "" ? null : descripcion,
+      marca: marca.trim() === "" ? null : marca.trim(),
+      atributos: atributosInput,
       categoriaId: categoriaId === "" ? null : categoriaId,
       precioBase: precioBase.trim() === "" ? 0 : Number(precioBase),
       estado,
@@ -314,6 +360,21 @@ export function FormularioProducto({
               Cada variante puede ajustar su propio precio.
             </p>
           </div>
+        </div>
+
+        <div className="mb-4">
+          <label className={CLASE_LABEL} htmlFor="marca">
+            Marca
+          </label>
+          <input
+            id="marca"
+            type="text"
+            value={marca}
+            onChange={(e) => setMarca(e.target.value)}
+            disabled={pendiente}
+            className={`${CLASE_INPUT} max-w-xs`}
+            placeholder="Ej. Bandai, Sanrio, Good Smile…"
+          />
         </div>
 
         <div className="mb-4">
@@ -537,6 +598,65 @@ export function FormularioProducto({
           className="mt-4 rounded-[10px] border border-dashed border-dorado px-4 py-2 text-sm text-dorado-osc transition-colors hover:border-solid hover:bg-rosa-suave disabled:opacity-50"
         >
           + Agregar variante
+        </button>
+      </section>
+
+      {/* Ficha técnica (atributos por tipo: medidas/materiales, ingredientes…) */}
+      <section className="mb-5 rounded-md border border-linea bg-white p-6">
+        <h2 className="font-serif text-lg text-tinta">Ficha técnica</h2>
+        <p className="mb-5 text-sm text-gris">
+          Atributos opcionales que se muestran en la ficha del producto. Útil
+          para medidas y materiales (ropa) o ingredientes (alimentos). Ej.
+          «Material» → «Algodón 100%».
+        </p>
+
+        {atributos.length > 0 && (
+          <div className="mb-4 space-y-3">
+            {atributos.map((a) => (
+              <div key={a.clave} className="flex flex-wrap items-center gap-3">
+                <input
+                  type="text"
+                  value={a.etiqueta}
+                  onChange={(e) =>
+                    actualizarAtributo(a.clave, "etiqueta", e.target.value)
+                  }
+                  disabled={pendiente}
+                  className={`${CLASE_INPUT} sm:max-w-[220px]`}
+                  placeholder="Etiqueta (ej. Material)"
+                  aria-label="Etiqueta del atributo"
+                />
+                <input
+                  type="text"
+                  value={a.valor}
+                  onChange={(e) =>
+                    actualizarAtributo(a.clave, "valor", e.target.value)
+                  }
+                  disabled={pendiente}
+                  className={`${CLASE_INPUT} flex-1`}
+                  placeholder="Valor (ej. Algodón 100%)"
+                  aria-label="Valor del atributo"
+                />
+                <button
+                  type="button"
+                  onClick={() => quitarAtributo(a.clave)}
+                  disabled={pendiente}
+                  className="h-9 w-9 shrink-0 rounded-[10px] bg-[#fbedec] text-rojo transition-colors hover:bg-rojo hover:text-white disabled:opacity-40"
+                  aria-label="Quitar atributo"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={agregarAtributo}
+          disabled={pendiente}
+          className="rounded-[10px] border border-dashed border-dorado px-4 py-2 text-sm text-dorado-osc transition-colors hover:border-solid hover:bg-rosa-suave disabled:opacity-50"
+        >
+          + Agregar atributo
         </button>
       </section>
 

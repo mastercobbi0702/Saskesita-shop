@@ -215,6 +215,14 @@ export default async function ProductoPage({
               <h1 className="mb-3 mt-[10px] font-serif text-[38px] font-semibold leading-[1.15]">
                 {producto.nombre}
               </h1>
+              {producto.marca && (
+                <div className="-mt-1 mb-2 text-[14px] text-gris">
+                  Marca:{" "}
+                  <span className="font-medium text-tinta">
+                    {producto.marca}
+                  </span>
+                </div>
+              )}
 
               {/* Selección de variante, cantidad y agregar al carrito */}
               <SeleccionProducto
@@ -260,6 +268,29 @@ export default async function ProductoPage({
                       días).
                     </>
                   )}
+                </div>
+              )}
+
+              {/* Ficha técnica (atributos por tipo: medidas/materiales en ropa,
+                  ingredientes en alimentos, etc.). Solo si el producto la tiene. */}
+              {producto.atributos.length > 0 && (
+                <div className="my-[18px]">
+                  <h2 className="mb-2 font-serif text-[18px] font-semibold">
+                    Ficha técnica
+                  </h2>
+                  <dl className="overflow-hidden rounded-[12px] border border-linea">
+                    {producto.atributos.map((a, i) => (
+                      <div
+                        key={`${a.etiqueta}-${i}`}
+                        className="flex gap-4 border-b border-linea px-4 py-[10px] text-sm last:border-b-0"
+                      >
+                        <dt className="w-1/3 shrink-0 font-medium text-gris">
+                          {a.etiqueta}
+                        </dt>
+                        <dd className="flex-1 text-tinta">{a.valor}</dd>
+                      </div>
+                    ))}
+                  </dl>
                 </div>
               )}
 

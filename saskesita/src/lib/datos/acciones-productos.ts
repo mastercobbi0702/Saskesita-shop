@@ -3,7 +3,12 @@
 import { revalidateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
-import type { AnticipoPct, EstadoProducto } from "@/types/database";
+import type {
+  AnticipoPct,
+  AtributoFicha,
+  EstadoProducto,
+} from "@/types/database";
+import type { Json } from "@/types/supabase";
 
 /**
  * Server Actions del alta y edición de productos (catálogo del panel).
@@ -34,6 +39,8 @@ export interface ProductoInput {
   nombre: string;
   slug: string;
   descripcion: string | null;
+  marca: string | null;
+  atributos: AtributoFicha[];
   categoriaId: string | null;
   precioBase: number;
   estado: EstadoProducto;
@@ -126,6 +133,28 @@ function textoOpcional(valor: string | null): string | null {
  * Si el slug ya existe, devuelve un error claro. Si algo falla a mitad, intenta
  * limpiar el producto recién creado para no dejar basura.
  */
+/**
+ * Sanea los atributos de la ficha técnica que llegan del cliente: recorta,
+ * descarta filas vacías y acota cantidad/longitud (no confiamos en la entrada).
+ */
+function sanearAtributos(atributos: AtributoFicha[] | undefined): Json {
+  if (!Array.isArray(atributos)) return [];
+  const limpios = atributos
+    .map((a) => ({
+      etiqueta: String(a?.etiqueta ?? "")
+        .trim()
+        .slice(0, 80),
+      valor: String(a?.valor ?? "")
+        .trim()
+        .slice(0, 400),
+    }))
+    .filter((a) => a.etiqueta !== "" || a.valor !== "")
+    .slice(0, 30);
+  // El cliente tipado espera `Json` para la columna jsonb; el arreglo de
+  // {etiqueta, valor} es JSON válido (el cast salva la falta de index signature).
+  return limpios as unknown as Json;
+}
+
 export async function crearProductoAction(
   datos: ProductoInput,
 ): Promise<ResultadoCrear> {
@@ -168,6 +197,8 @@ export async function crearProductoAction(
       anticipo_pct: anticipoPct,
       fecha_estimada_llegada: fechaLlegada,
       imagenes: datos.imagenes ?? [],
+      marca: textoOpcional(datos.marca),
+      atributos: sanearAtributos(datos.atributos),
     })
     .select("id")
     .single<{ id: string }>();
@@ -288,6 +319,8 @@ export async function actualizarProductoAction(
       anticipo_pct: anticipoPct,
       fecha_estimada_llegada: fechaLlegada,
       imagenes: datos.imagenes ?? [],
+      marca: textoOpcional(datos.marca),
+      atributos: sanearAtributos(datos.atributos),
     })
     .eq("id", id);
 

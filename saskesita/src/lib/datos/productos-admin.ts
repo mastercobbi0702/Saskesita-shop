@@ -1,9 +1,25 @@
 import { createClient } from "@/lib/supabase/server";
 import type {
   AnticipoPct,
+  AtributoFicha,
   CategoriaRow,
   EstadoProducto,
 } from "@/types/database";
+
+/** Lee de forma tolerante el jsonb `atributos` (arreglo de {etiqueta, valor}). */
+function leerAtributos(v: unknown): AtributoFicha[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter(
+      (a): a is { etiqueta?: unknown; valor?: unknown } =>
+        typeof a === "object" && a !== null,
+    )
+    .map((a) => ({
+      etiqueta: typeof a.etiqueta === "string" ? a.etiqueta : "",
+      valor: typeof a.valor === "string" ? a.valor : "",
+    }))
+    .filter((a) => a.etiqueta !== "" || a.valor !== "");
+}
 
 /**
  * Lecturas para el alta/edición de productos del panel (lado servidor).
@@ -61,6 +77,8 @@ export interface ProductoParaEditar {
   nombre: string;
   slug: string;
   descripcion: string | null;
+  marca: string | null;
+  atributos: AtributoFicha[];
   categoriaId: string | null;
   precioBase: number;
   estado: EstadoProducto;
@@ -77,6 +95,8 @@ interface ProductoEdicionRow {
   nombre: string;
   slug: string;
   descripcion: string | null;
+  marca: string | null;
+  atributos: unknown;
   categoria_id: string | null;
   precio_base: number;
   estado: EstadoProducto;
@@ -109,7 +129,7 @@ export async function obtenerProductoParaEditar(
   const { data, error } = await supabase
     .from("productos")
     .select(
-      "id, nombre, slug, descripcion, categoria_id, precio_base, estado, es_preventa, anticipo_pct, fecha_estimada_llegada, imagenes, " +
+      "id, nombre, slug, descripcion, marca, atributos, categoria_id, precio_base, estado, es_preventa, anticipo_pct, fecha_estimada_llegada, imagenes, " +
         "variantes(id, talla, color, sku, precio_override, creado_en, inventario(stock_actual))",
     )
     .eq("id", id)
@@ -136,6 +156,8 @@ export async function obtenerProductoParaEditar(
     nombre: fila.nombre,
     slug: fila.slug,
     descripcion: fila.descripcion,
+    marca: fila.marca,
+    atributos: leerAtributos(fila.atributos),
     categoriaId: fila.categoria_id,
     precioBase: fila.precio_base,
     estado: fila.estado,

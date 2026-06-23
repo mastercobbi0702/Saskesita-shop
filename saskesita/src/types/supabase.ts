@@ -54,21 +54,27 @@ export type Database = {
       }
       categorias: {
         Row: {
+          activo: boolean
           creado_en: string
+          icono: string | null
           id: string
           nombre: string
           orden: number
           slug: string
         }
         Insert: {
+          activo?: boolean
           creado_en?: string
+          icono?: string | null
           id?: string
           nombre: string
           orden?: number
           slug: string
         }
         Update: {
+          activo?: boolean
           creado_en?: string
+          icono?: string | null
           id?: string
           nombre?: string
           orden?: number
@@ -634,6 +640,7 @@ export type Database = {
       productos: {
         Row: {
           anticipo_pct: number | null
+          atributos: Json
           categoria_id: string | null
           creado_en: string
           descripcion: string | null
@@ -642,12 +649,14 @@ export type Database = {
           fecha_estimada_llegada: string | null
           id: string
           imagenes: string[]
+          marca: string | null
           nombre: string
           precio_base: number
           slug: string
         }
         Insert: {
           anticipo_pct?: number | null
+          atributos?: Json
           categoria_id?: string | null
           creado_en?: string
           descripcion?: string | null
@@ -656,12 +665,14 @@ export type Database = {
           fecha_estimada_llegada?: string | null
           id?: string
           imagenes?: string[]
+          marca?: string | null
           nombre: string
           precio_base?: number
           slug: string
         }
         Update: {
           anticipo_pct?: number | null
+          atributos?: Json
           categoria_id?: string | null
           creado_en?: string
           descripcion?: string | null
@@ -670,6 +681,7 @@ export type Database = {
           fecha_estimada_llegada?: string | null
           id?: string
           imagenes?: string[]
+          marca?: string | null
           nombre?: string
           precio_base?: number
           slug?: string
