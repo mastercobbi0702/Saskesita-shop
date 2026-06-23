@@ -24,6 +24,8 @@ export interface Contacto {
   whatsapp: string;
   email: string;
   ciudad: string;
+  facebook: string;
+  instagram: string;
 }
 
 export interface TextosLegales {
@@ -73,6 +75,8 @@ export function leerContacto(v: unknown): Contacto {
     whatsapp: aTexto(o.whatsapp),
     email: aTexto(o.email),
     ciudad: aTexto(o.ciudad),
+    facebook: aTexto(o.facebook),
+    instagram: aTexto(o.instagram),
   };
 }
 

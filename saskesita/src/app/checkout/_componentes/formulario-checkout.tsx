@@ -17,9 +17,9 @@ import Boton from "@/components/ui/Boton";
 import { stickerPorClave } from "@/lib/stickers";
 
 const PAQUETERIAS: { id: Paqueteria; nombre: string; dias: string }[] = [
-  { id: "estafeta", nombre: "Estafeta", dias: "3–5 días hábiles" },
-  { id: "fedex", nombre: "FedEx", dias: "2–4 días hábiles" },
-  { id: "correos", nombre: "Correos de México", dias: "5–9 días hábiles" },
+  { id: "estafeta", nombre: "Estafeta", dias: "5–10 días hábiles" },
+  { id: "fedex", nombre: "FedEx", dias: "5–10 días hábiles" },
+  { id: "correos", nombre: "Correos de México", dias: "10–20 días hábiles" },
 ];
 
 const METODOS: {

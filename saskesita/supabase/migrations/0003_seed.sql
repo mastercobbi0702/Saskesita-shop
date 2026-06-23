@@ -18,7 +18,7 @@ insert into configuracion (clave, valor) values
   ('umbral_envio_gratis', '{"monto": 5000}'::jsonb),
   ('datos_bancarios', '{"banco": "BBVA", "clabe": "012180001234567890", "titular": "Saskesita Shop"}'::jsonb),
   ('textos_legales', '{"aviso_privacidad": "Pendiente.", "terminos": "Pendiente.", "politica_preventa": "Los anticipos no son reembolsables en efectivo; se convierten en saldo a favor."}'::jsonb),
-  ('contacto', '{"whatsapp": "+52 744 000 0000", "email": "hola@saskesita.shop", "ciudad": "Acapulco, Guerrero"}'::jsonb)
+  ('contacto', '{"whatsapp": "+52 744 337 0833", "email": "saskesiita@gmail.com", "ciudad": "Acapulco, Guerrero", "facebook": "https://www.facebook.com/Saskesita/", "instagram": "https://www.instagram.com/saskesiita/"}'::jsonb)
 on conflict (clave) do nothing;
 
 -- ============================================================================
