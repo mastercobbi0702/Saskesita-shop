@@ -115,12 +115,26 @@ function validarValorConfig(
           error: "El contacto requiere WhatsApp, email y ciudad en texto.",
         };
       }
+      // Facebook e Instagram son opcionales (URLs de redes); se guardan vacíos
+      // si no se capturan. Solo validamos que, si vienen, sean texto.
+      if (
+        (valor.facebook !== undefined && typeof valor.facebook !== "string") ||
+        (valor.instagram !== undefined && typeof valor.instagram !== "string")
+      ) {
+        return {
+          ok: false,
+          error: "Facebook e Instagram deben ser texto (URL).",
+        };
+      }
       return {
         ok: true,
         valor: {
           whatsapp: valor.whatsapp,
           email: valor.email,
           ciudad: valor.ciudad,
+          facebook: typeof valor.facebook === "string" ? valor.facebook : "",
+          instagram:
+            typeof valor.instagram === "string" ? valor.instagram : "",
         },
       };
     }

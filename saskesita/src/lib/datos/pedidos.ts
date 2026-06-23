@@ -23,7 +23,13 @@ export interface ConfigCheckout {
   /** Monto a partir del cual el envío es gratis. */
   umbralEnvioGratis: number;
   datosBancarios: { banco: string; clabe: string; titular: string } | null;
-  contacto: { whatsapp?: string; email?: string; ciudad?: string } | null;
+  contacto: {
+    whatsapp?: string;
+    email?: string;
+    ciudad?: string;
+    facebook?: string;
+    instagram?: string;
+  } | null;
 }
 
 /** Configuración pública del checkout (sin caché, uso interno). */

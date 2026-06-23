@@ -316,6 +316,22 @@ export function FormContacto({ inicial }: { inicial: Contacto }) {
               className={CLASE_INPUT}
             />
           </Campo>
+          <Campo etiqueta="Facebook (URL)">
+            <input
+              value={v.facebook}
+              onChange={txt("facebook")}
+              placeholder="https://www.facebook.com/Saskesita/"
+              className={CLASE_INPUT}
+            />
+          </Campo>
+          <Campo etiqueta="Instagram (URL)">
+            <input
+              value={v.instagram}
+              onChange={txt("instagram")}
+              placeholder="https://www.instagram.com/saskesiita/"
+              className={CLASE_INPUT}
+            />
+          </Campo>
         </div>
         <BarraGuardar pendiente={pendiente} ok={ok} error={error} />
       </Tarjeta>
