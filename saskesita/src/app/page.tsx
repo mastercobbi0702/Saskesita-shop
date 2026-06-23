@@ -34,6 +34,13 @@ export const metadata: Metadata = {
   title: "Inicio · Saskesita",
   description:
     "Figuras, blind box, peluches y más, directo de Japón a tu colección. Preventas, envíos a todo México y atención de verdad.",
+  // og:title propio (no el genérico del layout) para que al compartir la home
+  // muestre su título descriptivo.
+  openGraph: {
+    title: "Saskesita · Coleccionables japoneses de Japón",
+    description:
+      "Figuras, blind box, peluches y más, directo de Japón a tu colección. Preventas y envíos a todo México.",
+  },
 };
 
 export default async function Home() {
