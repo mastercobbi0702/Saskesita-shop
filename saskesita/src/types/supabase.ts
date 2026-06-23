@@ -1,8 +1,3 @@
-// Tipos generados desde el esquema de PRODUCCIÓN (Supabase) — NO editar a mano.
-// Regenerar con:  npm run types:db   (requiere SUPABASE_ACCESS_TOKEN o supabase login)
-//   supabase gen types typescript --project-id hnhregqfoosabkworvgt > src/types/supabase.ts
-// Fuente de verdad del esquema; los clientes se tipan con createClient<Database>.
-
 export type Json =
   | string
   | number
@@ -12,10 +7,30 @@ export type Json =
   | Json[]
 
 export type Database = {
-  // Allows to automatically instantiate createClient with right options
-  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
-  __InternalSupabase: {
-    PostgrestVersion: "14.5"
+  graphql_public: {
+    Tables: {
+      [_ in never]: never
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      graphql: {
+        Args: {
+          extensions?: Json
+          operationName?: string
+          query?: string
+          variables?: Json
+        }
+        Returns: Json
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
   }
   public: {
     Tables: {
@@ -189,6 +204,7 @@ export type Database = {
           creado_en: string
           expira_en: string | null
           id: string
+          minimo_compra: number
           tipo: string | null
           usos_actuales: number
           usos_maximos: number | null
@@ -200,6 +216,7 @@ export type Database = {
           creado_en?: string
           expira_en?: string | null
           id?: string
+          minimo_compra?: number
           tipo?: string | null
           usos_actuales?: number
           usos_maximos?: number | null
@@ -211,6 +228,7 @@ export type Database = {
           creado_en?: string
           expira_en?: string | null
           id?: string
+          minimo_compra?: number
           tipo?: string | null
           usos_actuales?: number
           usos_maximos?: number | null
@@ -566,6 +584,8 @@ export type Database = {
           cancelado_por: string | null
           cliente_id: string | null
           creado_en: string
+          cupon_id: string | null
+          descuento: number
           direccion_envio: Json | null
           eliminado_en: string | null
           email: string
@@ -588,6 +608,8 @@ export type Database = {
           cancelado_por?: string | null
           cliente_id?: string | null
           creado_en?: string
+          cupon_id?: string | null
+          descuento?: number
           direccion_envio?: Json | null
           eliminado_en?: string | null
           email: string
@@ -610,6 +632,8 @@ export type Database = {
           cancelado_por?: string | null
           cliente_id?: string | null
           creado_en?: string
+          cupon_id?: string | null
+          descuento?: number
           direccion_envio?: Json | null
           eliminado_en?: string | null
           email?: string
@@ -633,6 +657,13 @@ export type Database = {
             columns: ["cliente_id"]
             isOneToOne: false
             referencedRelation: "clientes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pedidos_cupon_id_fkey"
+            columns: ["cupon_id"]
+            isOneToOne: false
+            referencedRelation: "cupones"
             referencedColumns: ["id"]
           },
         ]
@@ -944,7 +975,6 @@ export type Database = {
       liberar_reservas_vencidas: { Args: never; Returns: number }
       marcar_preventa_lista: { Args: { p_pedido_id: string }; Returns: Json }
       obtener_config_publica: { Args: never; Returns: Json }
-      suscribir_boletin: { Args: { p_email: string }; Returns: string }
       obtener_pedido_publico: {
         Args: { p_email: string; p_numero: string }
         Returns: Json
@@ -962,8 +992,25 @@ export type Database = {
           referencia_externa: string
         }[]
       }
+      previsualizar_cupon: {
+        Args: {
+          p_codigo: string
+          p_subtotal: number
+          p_tiene_preventa: boolean
+        }
+        Returns: Json
+      }
+      productos_stock_bajo: {
+        Args: { p_umbral?: number }
+        Returns: {
+          disponible: number
+          producto: string
+          variante: string
+        }[]
+      }
       show_limit: { Args: never; Returns: number }
       show_trgm: { Args: { "": string }; Returns: string[] }
+      suscribir_boletin: { Args: { p_email: string }; Returns: string }
       validar_pago: {
         Args: { aprobar: boolean; p_pago_id: string }
         Returns: Json
@@ -1127,6 +1174,9 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
+  graphql_public: {
+    Enums: {},
+  },
   public: {
     Enums: {
       estado_pago: ["pendiente", "aprobado", "rechazado"],
@@ -1162,3 +1212,4 @@ export const Constants = {
     },
   },
 } as const
+

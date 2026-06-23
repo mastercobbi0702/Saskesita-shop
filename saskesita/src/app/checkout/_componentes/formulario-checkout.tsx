@@ -10,6 +10,7 @@ import { pesos } from "@/lib/formato";
 import {
   crearPedidoAction,
   iniciarPagoMercadoPagoAction,
+  previsualizarCuponAction,
 } from "@/lib/datos/acciones-pedido";
 import type { ConfigCheckout } from "@/lib/datos/pedidos";
 import type { MetodoPago, Paqueteria } from "@/types/database";
@@ -86,16 +87,28 @@ export default function FormularioCheckout({
     mercadoPagoActivo ? "mercadopago" : "transferencia_manual",
   );
   const [usarSaldo, setUsarSaldo] = useState(false);
+  // Cupón (solo aplica a pedidos de contado, sin preventa).
+  const [cuponInput, setCuponInput] = useState("");
+  const [cupon, setCupon] = useState<{
+    codigo: string;
+    descuento: number;
+  } | null>(null);
+  const [cuponError, setCuponError] = useState<string | null>(null);
+  const [cuponPendiente, setCuponPendiente] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Guarda contra doble pedido: se pone `true` al primer envío válido y bloquea
   // reenvíos aunque la UI alcance a re-renderizar. Solo se libera si falla.
   const yaEnviado = useRef(false);
 
   const acapulco = esCpAcapulco(cp);
+  const tienePreventa = articulos.some((a) => a.esPreventa);
   const envioGratis = subtotal >= config.umbralEnvioGratis;
   const envio = envioGratis ? 0 : (config.tarifas[paqueteria] ?? 0);
-  const total = subtotal + envio;
-  const aPagarHoy = anticipoHoy + envio;
+  // El cupón (solo contado) descuenta del subtotal; si hay preventa, no aplica.
+  const descuento =
+    cupon && !tienePreventa ? Math.min(cupon.descuento, subtotal) : 0;
+  const total = subtotal - descuento + envio;
+  const aPagarHoy = Math.max(0, anticipoHoy + envio - descuento);
   // Saldo a favor aplicable hoy (no puede exceder lo que se paga hoy).
   const saldoAplicado = usarSaldo ? Math.min(saldoDisponible, aPagarHoy) : 0;
   const aPagarFinal = aPagarHoy - saldoAplicado;
@@ -164,6 +177,7 @@ export default function FormularioCheckout({
           paqueteria,
           metodoPago,
           usarSaldo,
+          cupon: cupon?.codigo,
           items: articulos.map((a) => ({
             varianteId: a.varianteId,
             cantidad: a.cantidad,
@@ -196,6 +210,36 @@ export default function FormularioCheckout({
         setError("No pudimos crear tu pedido, intenta de nuevo.");
       }
     });
+  }
+
+  async function aplicarCupon() {
+    const codigo = cuponInput.trim();
+    if (!codigo) return;
+    setCuponError(null);
+    setCuponPendiente(true);
+    try {
+      const res = await previsualizarCuponAction(
+        codigo,
+        subtotal,
+        tienePreventa,
+      );
+      if (res.ok) {
+        setCupon({ codigo: res.codigo, descuento: res.descuento });
+      } else {
+        setCupon(null);
+        setCuponError(res.motivo);
+      }
+    } catch {
+      setCuponError("No se pudo validar el cupón, intenta de nuevo.");
+    } finally {
+      setCuponPendiente(false);
+    }
+  }
+
+  function quitarCupon() {
+    setCupon(null);
+    setCuponInput("");
+    setCuponError(null);
   }
 
   const tarifaTexto = (id: Paqueteria) =>
@@ -457,6 +501,62 @@ export default function FormularioCheckout({
             <span>{pesos(envio)}</span>
           </div>
           <div className="my-[14px] h-px bg-linea" />
+
+          {/* Cupón (solo pedidos de contado, sin preventa). */}
+          {!tienePreventa && (
+            <div className="mb-3">
+              {cupon ? (
+                <div className="flex items-center justify-between rounded-[10px] border border-verde/40 bg-[#eef6ef] px-3 py-2 text-[13px]">
+                  <span className="text-verde">
+                    Cupón <b>{cupon.codigo}</b> aplicado
+                  </span>
+                  <button
+                    type="button"
+                    onClick={quitarCupon}
+                    className="text-[12px] text-gris underline hover:text-rojo"
+                  >
+                    Quitar
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="cupon"
+                    className="mb-[6px] block text-[12px] uppercase tracking-[0.1em] text-gris"
+                  >
+                    ¿Tienes un cupón?
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="cupon"
+                      value={cuponInput}
+                      onChange={(e) => setCuponInput(e.target.value)}
+                      placeholder="CÓDIGO"
+                      className="min-w-0 flex-1 rounded-[10px] border border-linea px-3 py-2 text-[14px] uppercase outline-none focus:border-rosa-vivo"
+                    />
+                    <button
+                      type="button"
+                      onClick={aplicarCupon}
+                      disabled={cuponPendiente || !cuponInput.trim()}
+                      className="shrink-0 rounded-[10px] border border-rosa-vivo px-4 py-2 text-[13px] font-medium text-rosa-vivo transition-colors hover:bg-rosa-suave disabled:opacity-50"
+                    >
+                      {cuponPendiente ? "…" : "Aplicar"}
+                    </button>
+                  </div>
+                  {cuponError && (
+                    <p className="mt-1 text-[12px] text-rojo">{cuponError}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {descuento > 0 && (
+            <div className="mb-[10px] flex justify-between text-[14px] text-verde">
+              <span>Descuento ({cupon?.codigo})</span>
+              <span>−{pesos(descuento)}</span>
+            </div>
+          )}
 
           {saldoPosterior > 0 && (
             <div className="my-[8px] rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[12px_14px] text-[12.5px] text-[#5a4750]">

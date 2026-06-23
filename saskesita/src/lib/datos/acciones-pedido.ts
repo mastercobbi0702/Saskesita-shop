@@ -41,6 +41,8 @@ export interface EntradaPedido {
   items: ItemPedido[];
   /** Si el cliente con sesión quiere aplicar su saldo a favor al pago de hoy. */
   usarSaldo?: boolean;
+  /** Código de cupón a aplicar (opcional; lo valida `crear_pedido`). */
+  cupon?: string;
 }
 
 export type ResultadoPedido =
@@ -60,6 +62,11 @@ const MENSAJES: Record<string, string> = {
   SIN_STOCK: "No hay suficiente inventario de alguno de los productos.",
   CONTRA_ENTREGA_FUERA_ZONA:
     "El pago contra entrega solo está disponible en Acapulco.",
+  CUPON_INVALIDO: "El cupón no es válido.",
+  CUPON_EXPIRADO: "El cupón ya expiró.",
+  CUPON_AGOTADO: "El cupón llegó a su límite de usos.",
+  CUPON_MINIMO_NO_ALCANZADO: "Tu compra no alcanza el mínimo del cupón.",
+  CUPON_NO_APLICA_PREVENTA: "Los cupones no aplican a pedidos con preventa.",
 };
 
 export async function crearPedidoAction(
@@ -97,6 +104,7 @@ export async function crearPedidoAction(
     paqueteria: entrada.paqueteria,
     metodo_pago: entrada.metodoPago,
     usar_saldo: entrada.usarSaldo ?? false,
+    cupon: entrada.cupon ?? null,
     items: entrada.items.map((i) => ({
       variante_id: i.varianteId,
       cantidad: Math.max(1, Math.floor(i.cantidad)),
@@ -184,4 +192,44 @@ export async function iniciarPagoMercadoPagoAction(
 
   if ("error" in pref) return { estado: "error", error: pref.error };
   return { estado: "ok", url: pref.url };
+}
+
+export type ResultadoCupon =
+  | { ok: true; codigo: string; descuento: number }
+  | { ok: false; motivo: string };
+
+/**
+ * Previsualiza un cupón en el carrito SIN consumirlo (llama a la función
+ * `previsualizar_cupon`). Devuelve el descuento que aplicaría o el motivo del
+ * rechazo. El descuento real lo recalcula `crear_pedido` al confirmar.
+ */
+export async function previsualizarCuponAction(
+  codigo: string,
+  subtotal: number,
+  tienePreventa: boolean,
+): Promise<ResultadoCupon> {
+  const code = String(codigo ?? "").trim();
+  if (!code) return { ok: false, motivo: "Escribe un código de cupón." };
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("previsualizar_cupon", {
+    p_codigo: code,
+    p_subtotal: Number.isFinite(subtotal) ? subtotal : 0,
+    p_tiene_preventa: !!tienePreventa,
+  });
+
+  if (error) return { ok: false, motivo: "No se pudo validar el cupón." };
+
+  const r = (data ?? {}) as {
+    ok?: boolean;
+    descuento?: number;
+    codigo?: string;
+    motivo?: string;
+  };
+  if (!r.ok) return { ok: false, motivo: r.motivo ?? "Cupón no válido." };
+  return {
+    ok: true,
+    codigo: r.codigo ?? code.toUpperCase(),
+    descuento: Number(r.descuento ?? 0),
+  };
 }
