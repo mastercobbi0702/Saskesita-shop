@@ -1,23 +1,24 @@
 import type { Metadata } from "next";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
-import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
 
 export const metadata: Metadata = {
   title: "Aviso de Privacidad · Saskesita",
   description:
-    "Aviso de Privacidad de Saskesita conforme a la LFPDPPP: datos que recabamos, finalidades, transferencias y derechos ARCO.",
+    "Aviso de Privacidad Integral de Saskesita Shop conforme a la LFPDPPP: datos que recabamos, finalidades, transferencias, medidas de seguridad y derechos ARCO.",
 };
 
-/**
- * Aviso de Privacidad (plantilla conforme a la LFPDPPP, México).
- * BORRADOR: debe revisarse con un abogado antes de publicarse en firme.
- * Lee el correo de contacto de la configuración para los derechos ARCO.
- */
-export default async function AvisoPrivacidadPage() {
-  const config = await obtenerConfigCheckout();
-  const email = config.contacto?.email ?? "hola@saskesita.com";
+const H2 = "mt-10 font-serif text-[22px] font-medium text-tinta";
+const UL = "mt-3 list-disc space-y-2 pl-6";
+const LINK = "text-rosa-vivo hover:underline";
 
+// Correos oficiales del aviso (texto del cliente): privacidad/negativa/contacto
+// en `administrador@`, ejercicio de derechos ARCO en la cuenta de la tienda.
+const EMAIL_PRIVACIDAD = "administrador@saskesitashop.com.mx";
+const EMAIL_ARCO = "saskesiita@gmail.com";
+
+/** Aviso de Privacidad Integral de Saskesita Shop (texto oficial · LFPDPPP). */
+export default function AvisoPrivacidadPage() {
   return (
     <>
       <Header />
@@ -29,157 +30,196 @@ export default async function AvisoPrivacidadPage() {
           <h1 className="font-serif text-[34px] font-medium text-tinta">
             Aviso de Privacidad
           </h1>
-          <p className="mt-3 text-sm italic text-gris">
-            Borrador sujeto a revisión legal.
-          </p>
 
           <p className="mt-8">
-            En cumplimiento de la{" "}
+            En cumplimiento con lo dispuesto por el artículo 16, segundo párrafo
+            de la Constitución Política de los Estados Unidos Mexicanos y los
+            artículos 11, 12, 13, 14, 15 y demás aplicables de la{" "}
             <strong>
               Ley Federal de Protección de Datos Personales en Posesión de los
               Particulares
             </strong>{" "}
-            (LFPDPPP), su Reglamento y demás disposiciones aplicables en México,
-            ponemos a tu disposición el presente Aviso de Privacidad.
+            (LFPDPPP), <strong>Saskesita Shops</strong>, con domicilio en Vicente
+            Guerrero #96, pone a su disposición el presente Aviso de Privacidad
+            Integral.
+          </p>
+          <p className="mt-3">
+            Saskesita Shops, en su carácter de responsable del tratamiento y
+            resguardo de sus datos personales, con domicilio en Vicente Guerrero
+            #96, se encargará del tratamiento, resguardo y protección conforme a
+            lo establecido en el marco normativo aplicable.
           </p>
 
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            1. Identidad y domicilio del responsable
-          </h2>
-          <p className="mt-3">
-            <strong>Saskesita</strong>, tienda en línea de coleccionables
-            japoneses operada por <strong>Amairani Zapata Bibiano</strong>, con
-            domicilio en <strong>Acapulco de Juárez, Guerrero, México</strong>,
-            es responsable del tratamiento, uso y protección de tus datos
-            personales conforme al presente aviso.
-          </p>
-
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            2. Datos personales que recabamos
-          </h2>
-          <p className="mt-3">
-            Para brindarte nuestros productos y servicios, podemos recabar los
-            siguientes datos personales:
-          </p>
-          <ul className="mt-3 list-disc space-y-1 pl-6">
-            <li>Nombre completo.</li>
-            <li>Correo electrónico.</li>
-            <li>Número de teléfono.</li>
+          <h2 className={H2}>Datos personales que recabamos</h2>
+          <ul className={UL}>
             <li>
-              Dirección de envío (calle, número, colonia, ciudad, estado y
-              código postal).
+              <strong>Datos de contacto:</strong> nombre, correo electrónico,
+              teléfono y dirección.
             </li>
           </ul>
           <p className="mt-3">
-            No recabamos datos personales sensibles. Los datos de tus medios de
-            pago son procesados directamente por la pasarela de pago y no se
-            almacenan en nuestros sistemas.
+            No recabamos datos personales sensibles de manera habitual. En caso
+            de llegar a requerirlos, se solicitará consentimiento expreso y por
+            escrito.
           </p>
 
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            3. Finalidades del tratamiento
-          </h2>
+          <h2 className={H2}>Finalidades necesarias (primarias)</h2>
           <p className="mt-3">
-            <strong>Finalidades primarias</strong> (necesarias para la relación
-            con nosotros):
+            Los datos personales recabados serán utilizados para las siguientes
+            finalidades primarias, necesarias para la prestación del servicio:
           </p>
-          <ul className="mt-3 list-disc space-y-1 pl-6">
-            <li>Procesar, confirmar y dar seguimiento a tus pedidos.</li>
-            <li>Gestionar el envío y la entrega de los productos.</li>
-            <li>Brindarte atención al cliente y resolver aclaraciones.</li>
+          <ul className={UL}>
             <li>
-              Enviarte avisos relacionados con tu compra (confirmaciones, estado
-              del pedido, preventas que liquidas).
+              Procesar los pedidos y, así mismo, realizar los envíos
+              correspondientes de nuestros productos.
             </li>
-            <li>Emitir comprobantes y cumplir obligaciones legales.</li>
+          </ul>
+
+          <h2 className={H2}>Finalidades secundarias</h2>
+          <ul className={UL}>
+            <li>Enviar comunicaciones de marketing, encuestas o invitaciones.</li>
+            <li>Remitir promociones o información de la empresa.</li>
+            <li>Suscripción y envío de nuestro newsletter.</li>
           </ul>
           <p className="mt-3">
-            <strong>Finalidades secundarias</strong> (no necesarias, puedes
-            oponerte a ellas): envío de promociones, novedades y avisos de
-            preventas. Si no deseas que tus datos se traten para estas
-            finalidades, puedes manifestarlo escribiéndonos a{" "}
-            <a
-              className="text-rosa-vivo hover:underline"
-              href={`mailto:${email}`}
-            >
-              {email}
+            Si usted no desea que sus datos personales sean tratados para estas
+            finalidades, puede manifestar su negativa enviando un correo
+            electrónico a{" "}
+            <a className={LINK} href={`mailto:${EMAIL_PRIVACIDAD}`}>
+              {EMAIL_PRIVACIDAD}
             </a>
-            .
+            . La negativa al uso de sus datos para estas finalidades no será
+            motivo para negarle los servicios y productos que solicita o contrata
+            con Saskesita Shops.
           </p>
 
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            4. Transferencias de datos
-          </h2>
+          <h2 className={H2}>Principios del tratamiento</h2>
           <p className="mt-3">
-            Para cumplir con las finalidades anteriores, tus datos pueden ser
-            transferidos a terceros estrictamente necesarios para el servicio:
+            El tratamiento de datos personales en Saskesita Shops se rige por los
+            principios de licitud, consentimiento, información, calidad,
+            finalidad, lealtad, proporcionalidad, seguridad y responsabilidad,
+            garantizando siempre el respeto a la privacidad y a los derechos
+            humanos.
           </p>
-          <ul className="mt-3 list-disc space-y-1 pl-6">
+
+          <h2 className={H2}>Transferencias de datos</h2>
+          <p className="mt-3">
+            Sus datos personales no serán compartidos ni transferidos con
+            terceros sin su consentimiento, salvo por mandato legal o para el
+            cumplimiento de obligaciones contractuales. Cuando compartimos sus
+            datos con terceros (nacionales o extranjeros), estos deben respetar
+            el mismo aviso de privacidad y finalidades que usted aceptó,
+            cumpliendo las mismas obligaciones establecidas.
+          </p>
+          <p className="mt-3">
+            En algunos casos, podemos transferir sus datos sin su consentimiento,
+            por ejemplo:
+          </p>
+          <ul className={UL}>
+            <li>Por leyes, tratados o requisitos legales.</li>
+            <li>Para atención médica o servicios de salud.</li>
             <li>
-              <strong>Empresas de paquetería</strong> (por ejemplo Estafeta,
-              FedEx o Correos de México), para la entrega de tus pedidos.
+              Entre empresas del mismo grupo que sigan las mismas políticas de
+              privacidad.
             </li>
             <li>
-              <strong>Pasarelas y proveedores de pago</strong> (por ejemplo
-              Mercado Pago), para procesar las transacciones.
+              Para cumplir contratos, proteger derechos o intereses públicos, o
+              procesos judiciales.
+            </li>
+          </ul>
+
+          <h2 className={H2}>Cookies</h2>
+          <p className="mt-3">
+            No utilizamos cookies ni tecnologías de rastreo no esenciales. Puede
+            gestionar las cookies necesarias desde la configuración de su
+            navegador.
+          </p>
+
+          <h2 className={H2}>Medidas de seguridad</h2>
+          <p className="mt-3">
+            Saskesita Shops ha implementado medidas de seguridad administrativas,
+            técnicas y físicas conforme a la LFPDPPP, incluyendo:
+          </p>
+          <ul className={UL}>
+            <li>Contraseñas</li>
+            <li>Cifrado</li>
+            <li>Acceso restringido</li>
+            <li>Antivirus</li>
+            <li>Backups</li>
+          </ul>
+
+          <h2 className={H2}>Derechos ARCO</h2>
+          <p className="mt-3">
+            Usted tiene derecho a <strong>acceder</strong>,{" "}
+            <strong>rectificar</strong>, <strong>cancelar</strong> u{" "}
+            <strong>oponerse</strong> al tratamiento de sus datos personales
+            (derechos ARCO), conforme a lo dispuesto en los artículos 22 al 27 de
+            la LFPDPPP. Para ejercer estos derechos, deberá enviar una solicitud
+            al correo electrónico{" "}
+            <a className={LINK} href={`mailto:${EMAIL_ARCO}`}>
+              {EMAIL_ARCO}
+            </a>{" "}
+            o acudir directamente a nuestro domicilio.
+          </p>
+          <p className="mt-3">Su solicitud deberá contener:</p>
+          <ul className={UL}>
+            <li>
+              Nombre completo de la persona titular y medio para comunicarle la
+              respuesta (correo electrónico o domicilio).
             </li>
             <li>
-              Autoridades competentes, cuando exista un requerimiento legal.
+              Descripción clara y precisa de los datos personales respecto de los
+              que se busca ejercer alguno de los derechos ARCO.
+            </li>
+            <li>
+              Copia de una identificación oficial vigente de la persona titular
+              o, en su caso, de su representante legal, así como el documento que
+              acredite dicha representación.
             </li>
           </ul>
           <p className="mt-3">
-            Estas transferencias no requieren de tu consentimiento conforme al
-            artículo 37 de la LFPDPPP, al ser necesarias para el cumplimiento de
-            la relación jurídica contigo.
+            Saskesita Shops dará respuesta en un término de{" "}
+            <strong>20 días hábiles</strong> a más tardar.
           </p>
 
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            5. Derechos ARCO
-          </h2>
+          <h2 className={H2}>Consentimiento</h2>
           <p className="mt-3">
-            Tienes derecho a <strong>Acceder</strong> a tus datos personales,
-            <strong> Rectificarlos</strong> cuando sean inexactos,
-            <strong> Cancelarlos</strong> cuando consideres que no se requieren
-            para las finalidades señaladas y <strong>Oponerte</strong> a su
-            tratamiento para fines específicos (derechos ARCO).
+            El tratamiento de datos personales se basa en su consentimiento, el
+            cual para este caso es tácito (habiendo puesto a su disposición este
+            aviso, no se manifiesta oposición).
           </p>
+
+          <h2 className={H2}>Cambios al Aviso de Privacidad</h2>
           <p className="mt-3">
-            Para ejercer cualquiera de estos derechos, así como para revocar tu
-            consentimiento, envía una solicitud al correo{" "}
-            <a
-              className="text-rosa-vivo hover:underline"
-              href={`mailto:${email}`}
-            >
-              {email}
+            Nos reservamos el derecho de modificar o actualizar este Aviso de
+            Privacidad. Cualquier cambio será notificado a través de nuestra
+            página web{" "}
+            <a className={LINK} href="https://saskesitashop.com.mx/">
+              https://saskesitashop.com.mx/
             </a>{" "}
-            indicando tu nombre, el derecho que deseas ejercer y los datos
-            involucrados. Daremos respuesta en los plazos previstos por la ley.
+            o mediante correo electrónico a las personas usuarias registradas.
           </p>
 
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            6. Uso de cookies
-          </h2>
+          <h2 className={H2}>Contacto</h2>
           <p className="mt-3">
-            Nuestro sitio puede utilizar cookies y tecnologías similares para
-            recordar tu carrito, mantener tu sesión iniciada y mejorar tu
-            experiencia de navegación. Puedes deshabilitar las cookies desde la
-            configuración de tu navegador, considerando que algunas funciones
-            del sitio podrían dejar de operar correctamente.
+            Si tiene dudas o desea ejercer sus derechos en materia de protección
+            de datos, puede contactarnos en:
           </p>
-
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            7. Cambios al Aviso de Privacidad
-          </h2>
-          <p className="mt-3">
-            Este aviso puede modificarse en cualquier momento para atender
-            novedades legislativas, internas o de nuestras prácticas. Las
-            actualizaciones estarán disponibles en esta misma página, por lo que
-            te recomendamos consultarla periódicamente.
-          </p>
-
-          <p className="mt-10 text-sm text-gris">
-            Última actualización: pendiente de fijar tras la revisión legal.
-          </p>
+          <ul className={UL}>
+            <li>
+              Correo:{" "}
+              <a className={LINK} href={`mailto:${EMAIL_PRIVACIDAD}`}>
+                {EMAIL_PRIVACIDAD}
+              </a>
+            </li>
+            <li>
+              Teléfono:{" "}
+              <a className={LINK} href="tel:+527443370833">
+                744 337 0833
+              </a>
+            </li>
+            <li>Domicilio: Vicente Guerrero #96, Acapulco de Juárez, Gro.</li>
+          </ul>
         </article>
       </main>
       <Footer />

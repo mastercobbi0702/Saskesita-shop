@@ -5,13 +5,13 @@ import Footer from "@/components/tienda/Footer";
 export const metadata: Metadata = {
   title: "Términos y Condiciones · Saskesita",
   description:
-    "Términos y Condiciones de Saskesita: cuenta, precios en MXN, proceso de compra, preventas, envíos, pagos y limitación de responsabilidad.",
+    "Términos y Condiciones de Saskesita Shop: preventas, mercancía en stock, envíos, garantía, entregas personales, almacenamiento y horarios de atención.",
 };
 
-/**
- * Términos y Condiciones de uso de la tienda.
- * BORRADOR: debe revisarse con un abogado antes de publicarse en firme.
- */
+const H2 = "mt-10 font-serif text-[22px] font-medium text-tinta";
+const UL = "mt-3 list-disc space-y-2 pl-6";
+
+/** Términos y Condiciones de Saskesita Shop (texto oficial · Junio 2026). */
 export default function TerminosPage() {
   return (
     <>
@@ -24,139 +24,179 @@ export default function TerminosPage() {
           <h1 className="font-serif text-[34px] font-medium text-tinta">
             Términos y Condiciones
           </h1>
-          <p className="mt-3 text-sm italic text-gris">
-            Borrador sujeto a revisión legal.
-          </p>
+          <p className="mt-3 text-sm text-gris">Saskesita Shop · Junio 2026</p>
 
           <p className="mt-8">
-            Al navegar y realizar compras en <strong>Saskesita</strong> aceptas
-            los presentes Términos y Condiciones. Te pedimos leerlos con
-            atención antes de hacer un pedido.
+            ¡Hola! Para hacer tu experiencia más amena en{" "}
+            <strong>Saskesita Shop</strong> te recomendamos leer nuestros
+            términos y condiciones citados a continuación; estos puntos fueron
+            revisados con nuestro equipo de trabajo y también tomando en cuenta
+            la opinión de algunos clientes.
+          </p>
+          <p className="mt-3">
+            De igual manera, si tienes alguna duda sobre algún punto o apartado
+            puedes mandarnos mensaje con confianza.
           </p>
 
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            1. Alcance
-          </h2>
-          <p className="mt-3">
-            Saskesita es una tienda en línea de coleccionables japoneses
-            (figuras, blind box, peluches y mangas, entre otros) operada desde
-            Acapulco, Guerrero, México, con envíos a todo el país. Estos
-            términos regulan el uso del sitio y la relación de compraventa entre
-            Saskesita y la persona usuaria.
-          </p>
-
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            2. Cuenta de usuario
-          </h2>
-          <p className="mt-3">
-            Para algunos servicios puedes crear una cuenta. Eres responsable de
-            mantener la confidencialidad de tus credenciales y de la veracidad
-            de los datos que proporciones, especialmente la dirección de envío y
-            los datos de contacto. Los datos de contacto incorrectos pueden
-            retrasar o impedir la entrega de tu pedido.
-          </p>
-
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            3. Precios
-          </h2>
-          <p className="mt-3">
-            Todos los precios se muestran en{" "}
-            <strong>pesos mexicanos (MXN)</strong> e incluyen los impuestos
-            aplicables, salvo que se indique lo contrario. Los precios pueden
-            cambiar sin previo aviso; el precio válido es el vigente al momento
-            de confirmar tu pedido. El costo de envío se calcula y muestra
-            durante el proceso de compra.
-          </p>
-
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            4. Proceso de compra
-          </h2>
-          <p className="mt-3">
-            Eliges tus productos, los agregas al carrito y completas el pago en
-            el checkout. Una vez confirmado el pedido recibirás los detalles por
-            correo. La confirmación de un pedido está sujeta a la disponibilidad
-            de inventario; si un producto no estuviera disponible, te lo haremos
-            saber y te ofreceremos una solución (reposición o saldo a favor).
-          </p>
-
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            5. Preventas
-          </h2>
-          <p className="mt-3">
-            Algunos productos se ofrecen en <strong>preventa</strong>: se
-            importan desde Japón y llegan en una fecha posterior estimada. Para
-            asegurar tu pieza pagas un <strong>anticipo</strong> (configurable
-            según el producto, comúnmente del <strong>30%, 50% o 100%</strong>{" "}
-            del precio).
-          </p>
-          <ul className="mt-3 list-disc space-y-1 pl-6">
+          <h2 className={H2}>A) Preventas</h2>
+          <ul className={UL}>
             <li>
-              Cuentas con <strong>7 días</strong> para liquidar el saldo
-              restante a partir del aviso de que el producto está disponible.
+              No apartaremos artículos de preventa que no cuenten con un pago
+              registrado, <strong>sin excepción alguna</strong>.
             </li>
             <li>
-              El anticipo <strong>no es reembolsable en efectivo</strong>. En
-              caso de cancelación, el monto se convierte en{" "}
-              <strong>saldo a favor</strong> que podrás usar en futuras compras.
+              Las preventas deben liquidarse en el tiempo estipulado; de lo
+              contrario la preventa se cancela y{" "}
+              <strong>no hay derecho de reembolso</strong> para el cliente.
             </li>
             <li>
-              Si no liquidas el saldo dentro del plazo, el pedido podrá
-              cancelarse y el anticipo se conservará como saldo a favor.
+              Los envíos de preventas tienen un tiempo máximo de{" "}
+              <strong>1 semana</strong> para liquidarse (si es que corresponde).
+            </li>
+            <li>
+              Las fechas de salida y/o liberación de las preventas están sujetas
+              al distribuidor; si sucede algún cambio, la preventa{" "}
+              <strong>no se puede cancelar</strong>. Solo se pueden cancelar las
+              preventas por demoras en paquetería internacional.
+            </li>
+            <li>
+              Precio sujeto a cambio por el valor de divisas al momento de la
+              preventa y/o impuestos de envío internacional (boleta aduanal).
+            </li>
+            <li>
+              El tiempo de llegada de las preventas a nuestra tienda es de{" "}
+              <strong>30 a 60 días naturales</strong> a partir de la fecha de
+              liberación señalada en nuestra página. Posteriormente se envían y
+              se entregan a nuestros clientes.
+            </li>
+            <li>
+              El estado de las cajas puede presentar abolladuras o desgaste de
+              manera regular; favor de considerarlo al adquirir el artículo, ya
+              que esto <strong>no es motivo de devolución o reembolso</strong>.
             </li>
           </ul>
 
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            6. Envíos
-          </h2>
+          <h2 className={H2}>B) Mercancía en stock</h2>
+          <ul className={UL}>
+            <li>
+              Solo se procesará la mercancía que cuente con un pago registrado,
+              sin excepción alguna. Si no hay registro de pago no se procesará
+              la mercancía para su entrega y/o envío.
+            </li>
+            <li>
+              El estado de las cajas puede presentar abolladuras o desgaste de
+              manera regular; favor de considerarlo al adquirir el artículo, ya
+              que esto no es motivo de devolución o reembolso.
+            </li>
+          </ul>
+
+          <h2 className={H2}>C) Envíos</h2>
+          <ul className={UL}>
+            <li>
+              <strong>Correos de México</strong> — costo <strong>$100 MXN</strong>{" "}
+              (de 1 a 3 piezas). Si el pedido es de 4 piezas o más, la tarifa se
+              ajustará. Tiempo de entrega aproximado:{" "}
+              <strong>10 a 20 días hábiles</strong>.
+            </li>
+            <li>
+              <strong>Estafeta</strong> — costo <strong>$200 MXN</strong> (de 1 a
+              3 piezas). Si el pedido es de 4 piezas o más, la tarifa se
+              ajustará. Tiempo de entrega aproximado:{" "}
+              <strong>5 a 10 días hábiles</strong>.
+            </li>
+            <li>
+              <strong>FedEx</strong> — costo <strong>$250 MXN</strong> (de 1 a 3
+              piezas). Si el pedido es de 4 piezas o más, la tarifa se ajustará.
+              Tiempo de entrega aproximado:{" "}
+              <strong>5 a 10 días hábiles</strong>.
+            </li>
+          </ul>
           <p className="mt-3">
-            Realizamos envíos a todo México mediante distintas paqueterías. El
-            costo y los tiempos estimados se muestran en el checkout y dependen
-            de tu ubicación y del peso del pedido. El envío es gratuito a partir
-            del monto indicado en la sección de{" "}
-            <a className="text-rosa-vivo hover:underline" href="/ayuda">
-              Ayuda
-            </a>
-            . Los tiempos de entrega son estimados y pueden variar por causas
-            ajenas a Saskesita.
+            El tiempo de llegada varía de acuerdo con la zona de entrega dentro
+            de la República Mexicana y puede variar por situaciones fuera del
+            control de nuestra tienda. La tienda no se hace responsable por daños
+            ocasionados por las paqueterías, así como por el extravío de
+            paquetes.
+          </p>
+          <p className="mt-3">
+            <strong>Envíos combinados:</strong> se pueden combinar envíos de
+            productos en stock y preventas. Los envíos combinados se procesarán
+            hasta que esté <strong>completo</strong> el pedido y todos los
+            productos estén en nuestra tienda.
           </p>
 
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            7. Pagos
-          </h2>
+          <h2 className={H2}>D) Garantía de los artículos</h2>
           <p className="mt-3">
-            Aceptamos los métodos de pago indicados durante el checkout, que
-            pueden incluir tarjeta (con o sin meses sin intereses), pago en
-            efectivo en tiendas de conveniencia, transferencia SPEI y, para
-            algunas zonas, pago contra entrega. El pedido se procesa una vez
-            confirmado el pago correspondiente.
+            Nuestros artículos <strong>no cuentan con garantía</strong> en caso
+            de algún defecto de fábrica o faltante de pieza, ya que estos vienen
+            sellados.
+          </p>
+          <p className="mt-3">
+            Nuestros artículos son previamente revisados al llegar a nuestra
+            tienda y, si llegan con algún defecto visible, se le notifica al
+            cliente, con quien —mediante una negociación— se llega a un acuerdo
+            de descuento o cambio.
+          </p>
+          <p className="mt-3">
+            No hay garantía de los artículos por daños de la paquetería.
           </p>
 
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            8. Productos originales importados
-          </h2>
+          <h2 className={H2}>E) Entregas personales (pago contra entrega)</h2>
           <p className="mt-3">
-            Nuestros productos son artículos{" "}
-            <strong>originales importados desde Japón</strong>. Las imágenes son
-            ilustrativas y pueden presentar variaciones menores de color o
-            empaque respecto al producto final. Las marcas y personajes
-            pertenecen a sus respectivos titulares; Saskesita actúa únicamente
-            como distribuidor.
+            Las entregas personales son <strong>únicamente</strong> para la
+            ciudad de Acapulco, en los siguientes puntos:
+          </p>
+          <ul className={UL}>
+            <li>Walmart Las Palmas Diamante (Colosio)</li>
+            <li>Zócalo de Acapulco</li>
+            <li>Galerías Acapulco</li>
+            <li>Galerías Diana</li>
+          </ul>
+          <p className="mt-3">
+            Los horarios y días de entrega serán proporcionados de manera
+            personal mediante la página al momento de generar el pedido.
           </p>
 
-          <h2 className="mt-10 font-serif text-[22px] font-medium text-tinta">
-            9. Limitación de responsabilidad
-          </h2>
+          <h2 className={H2}>F) Almacenamiento</h2>
           <p className="mt-3">
-            Saskesita no será responsable por retrasos o incumplimientos
-            derivados de caso fortuito o fuerza mayor, ni por daños indirectos
-            relacionados con el uso del sitio o de los productos. Nuestra
-            responsabilidad se limita, en todo caso, al valor del producto
-            adquirido. Nada de lo aquí señalado limita los derechos que la
-            legislación de protección al consumidor te reconoce.
+            Los artículos adquiridos en preventa no se pueden resguardar en
+            bodega por más de <strong>2 semanas</strong>.
+          </p>
+          <p className="mt-3">
+            La única opción de resguardo para los artículos es para juntarlos con
+            otro pedido y/o preventa previamente pagada o separada por el
+            cliente, cuando este quiera juntar los artículos para realizar un
+            solo envío.
+          </p>
+          <p className="mt-3">
+            No nos hacemos responsables de daños o pérdidas ocasionadas en
+            mercancía retenida en bodega que no cumpla con el plazo de
+            almacenamiento.
+          </p>
+
+          <h2 className={H2}>G) Horarios de atención</h2>
+          <p className="mt-3">
+            Nuestro horario de atención es de{" "}
+            <strong>lunes a viernes de 11:00 a.m. a 5:00 p.m.</strong> Si el
+            equipo se toma vacaciones, esto se avisará con anticipación.
+          </p>
+
+          <h2 className={H2}>Conformidad</h2>
+          <p className="mt-3">
+            Nuestros términos y condiciones están sujetos a cambios. Saskesita
+            Shop se reserva el derecho de actualizarlos en cualquier momento;
+            cuando se realice, se notificará en la página. Es responsabilidad del
+            cliente y de las personas usuarias de nuestros servicios revisarlos
+            periódicamente para mantenerse informados sobre los cambios.
+          </p>
+          <p className="mt-3">
+            Al realizar una compra con nosotros, reconoce haber leído y tener
+            conocimiento de los términos y condiciones establecidos y mencionados
+            en el presente texto.
           </p>
 
           <p className="mt-10 text-sm text-gris">
-            Última actualización: pendiente de fijar tras la revisión legal.
+            Última actualización: junio de 2026.
           </p>
         </article>
       </main>
