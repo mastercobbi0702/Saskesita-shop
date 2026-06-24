@@ -3,6 +3,8 @@ import type { NextRequest } from "next/server";
 import { log } from "@/lib/log";
 import { verificarPago } from "@/lib/pagos/mercadopago";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
+import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
+import { correoPagoConfirmado } from "@/lib/correo/plantillas";
 import type { Json } from "@/types/supabase";
 
 /** Cliente admin de Supabase (service_role). Lo que devuelve `crearClienteAdmin`. */
@@ -199,10 +201,11 @@ export async function POST(req: NextRequest) {
 
         const { data: pedido } = await admin
           .from("pedidos")
-          .select("id, pagos(monto, tipo, estado)")
+          .select("id, email, pagos(monto, tipo, estado)")
           .eq("numero", info.referencia)
           .maybeSingle<{
             id: string;
+            email: string;
             pagos: { monto: number; tipo: string; estado: string }[] | null;
           }>();
 
@@ -273,6 +276,20 @@ export async function POST(req: NextRequest) {
           procesadoOk: true,
           detalle: { monto: info.monto ?? null, montoEsperado },
         });
+
+        // Correo de "pago confirmado" (best-effort): un pago por Mercado Pago
+        // ahora también dispara el recibo, igual que la validación manual. Un
+        // fallo de correo NO cambia la respuesta del webhook ni el pago ya hecho.
+        if (correoActivo() && pedido?.email) {
+          try {
+            const { asunto, html } = correoPagoConfirmado(info.referencia);
+            await enviarCorreo({ para: pedido.email, asunto, html });
+          } catch (e) {
+            log("warn", "mp.webhook.correo_fallido", {
+              error: e instanceof Error ? e.message : String(e),
+            });
+          }
+        }
       }
     }
 

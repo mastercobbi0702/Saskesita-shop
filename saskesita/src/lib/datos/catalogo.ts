@@ -218,9 +218,14 @@ async function listarProductosImpl(
   if (error || !data) return [];
 
   const rows = data as RowProducto[];
+  // Ocultar agotados (requisito del cliente): NUNCA listamos productos de
+  // CONTADO sin stock disponible. Las PREVENTAS sí se muestran (se reservan aun
+  // sin stock físico). El filtro `disponibles` (chip) además exige stock real,
+  // ocultando también las preventas sin existencias.
+  const sinAgotados = rows.filter((r) => r.es_preventa || stockTotal(r) > 0);
   const filtradas = filtros.disponibles
-    ? rows.filter((r) => stockTotal(r) > 0)
-    : rows;
+    ? sinAgotados.filter((r) => stockTotal(r) > 0)
+    : sinAgotados;
   return filtradas.map(aTarjeta);
 }
 
