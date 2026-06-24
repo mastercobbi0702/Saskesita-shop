@@ -20,8 +20,8 @@ export const UMBRAL_ENVIO_GRATIS_DEFECTO = 5000;
  * verdad es la tabla `configuracion`.
  */
 export const TARIFAS_ENVIO_DEFECTO = {
-  estafeta: 250,
-  fedex: 300,
+  estafeta: 200,
+  fedex: 250,
   correos: 100,
 } as const;
 

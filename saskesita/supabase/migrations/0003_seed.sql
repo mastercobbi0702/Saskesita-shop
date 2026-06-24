@@ -14,7 +14,7 @@
 -- CONFIGURACIÓN (tarifas de envío, umbral de envío gratis, CLABE, etc.)
 -- ============================================================================
 insert into configuracion (clave, valor) values
-  ('tarifas_envio', '{"estafeta": 250, "fedex": 300, "correos": 100}'::jsonb),
+  ('tarifas_envio', '{"estafeta": 200, "fedex": 250, "correos": 100}'::jsonb),
   ('umbral_envio_gratis', '{"monto": 5000}'::jsonb),
   ('datos_bancarios', '{"banco": "BBVA", "clabe": "012180001234567890", "titular": "Saskesita Shop"}'::jsonb),
   ('textos_legales', '{"aviso_privacidad": "Pendiente.", "terminos": "Pendiente.", "politica_preventa": "Los anticipos no son reembolsables en efectivo; se convierten en saldo a favor."}'::jsonb),
