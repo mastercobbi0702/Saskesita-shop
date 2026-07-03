@@ -31,6 +31,10 @@ export const metadata: Metadata = {
   title: "Catálogo · Saskesita",
   description:
     "Explora el catálogo de coleccionables japoneses: figuras, blind box, peluches y más, con filtros por categoría, disponibilidad y preventa.",
+  // Canonical hacia /catalogo sin querystring: las variantes filtradas
+  // (?categoria=, ?orden=, ?q=…) son la misma página y canonicalizan a la
+  // base. Se resuelve a URL absoluta con el metadataBase del layout raíz.
+  alternates: { canonical: "/catalogo" },
   // og:title propio del catálogo (en vez del genérico del layout).
   openGraph: {
     title: "Catálogo · Saskesita",

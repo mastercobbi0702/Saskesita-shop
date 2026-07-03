@@ -18,6 +18,8 @@ import { PortalImpresion } from "@/components/tienda/PortalImpresion";
 
 export const metadata: Metadata = {
   title: "Pedido confirmado · Saskesita",
+  // Página privada de cada pedido: fuera del índice de los buscadores.
+  robots: { index: false, follow: false },
 };
 
 /** Etiqueta legible de la paquetería elegida. */

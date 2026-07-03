@@ -6,10 +6,13 @@ import {
   obtenerMiSaldoDisponible,
 } from "@/lib/datos/pedidos";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
+import SellosPago from "@/components/tienda/SellosPago";
 import FormularioCheckout from "./_componentes/formulario-checkout";
 
 export const metadata: Metadata = {
   title: "Pago · Saskesita",
+  // Página transaccional: no debe aparecer en buscadores.
+  robots: { index: false, follow: false },
 };
 
 export default async function CheckoutPage() {
@@ -33,9 +36,13 @@ export default async function CheckoutPage() {
               className="h-12 w-auto"
             />
           </Link>
-          <span className="text-[12.5px] text-gris">
-            🔒 Pago <b className="text-dorado-osc">seguro</b>
-          </span>
+          <div className="flex flex-col items-end gap-[6px]">
+            <span className="text-[12.5px] text-gris">
+              🔒 Pago <b className="text-dorado-osc">seguro</b>
+            </span>
+            {/* Sellos de método de pago: refuerzo de confianza discreto. */}
+            <SellosPago className="text-gris" />
+          </div>
         </div>
       </header>
 

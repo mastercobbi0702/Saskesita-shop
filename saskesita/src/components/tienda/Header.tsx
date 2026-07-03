@@ -1,6 +1,9 @@
 import Link from "next/link";
 import Image from "next/image";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
+import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { UMBRAL_ENVIO_GRATIS_DEFECTO } from "@/lib/constantes";
+import { pesos } from "@/lib/formato";
 import IconoCarrito from "@/components/tienda/IconoCarrito";
 import IconoFavoritos from "@/components/tienda/IconoFavoritos";
 import IconoCategoria from "@/components/tienda/IconoCategoria";
@@ -17,14 +20,22 @@ const ICONO_NAV = "h-[18px] w-[18px] shrink-0 text-rosa-vivo";
  * Es un Server Component: carga las categorías reales de Supabase.
  */
 export default async function Header() {
-  const categorias = await obtenerCategorias();
+  // Categorías y configuración pública en paralelo (ambas cacheadas). Si la
+  // config falla, la barra cae al umbral por defecto sin romper el header.
+  const [categorias, config] = await Promise.all([
+    obtenerCategorias(),
+    obtenerConfigCheckout().catch(() => null),
+  ]);
+  const umbralEnvioGratis =
+    config?.umbralEnvioGratis ?? UMBRAL_ENVIO_GRATIS_DEFECTO;
 
   return (
     <header className="sticky top-0 z-10">
-      {/* Barra superior */}
+      {/* Barra superior: el umbral de envío gratis sale de la configuración
+          (el mismo que aplica el checkout), no de un literal hardcodeado. */}
       <div className="bg-tinta py-[9px] text-center text-[12.5px] uppercase tracking-[0.08em] text-[#F4ECE0]">
         Envío gratis en compras desde{" "}
-        <span className="text-dorado">$5,000</span>
+        <span className="text-dorado">{pesos(umbralEnvioGratis)}</span>
         &nbsp;·&nbsp; Preventas abiertas cada mes
       </div>
 

@@ -141,6 +141,8 @@ function aTarjeta(row: RowProducto): Producto {
     // Agotado solo aplica a contado; las preventas se reservan aunque aún no
     // haya stock físico.
     agotado: !row.es_preventa && stockTotal(row) <= 0,
+    // Alimenta el badge "¡Últimas piezas!" de la tarjeta (urgencia real).
+    stockTotal: stockTotal(row),
     anticipo:
       row.es_preventa && row.anticipo_pct
         ? `anticipo ${row.anticipo_pct}%`

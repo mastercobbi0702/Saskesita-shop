@@ -2,6 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import Etiqueta from "@/components/ui/Etiqueta";
 import BotonFavorito from "@/components/tienda/BotonFavorito";
+import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 
 /**
  * Datos de un producto tal como se muestran en las tarjetas.
@@ -24,6 +25,9 @@ export interface Producto {
   preventa?: boolean;
   /** Si está agotado (contado sin stock): muestra el badge y el CTA "Agotado". */
   agotado?: boolean;
+  /** Stock total disponible (suma de variantes). Si viene y es ≤ el umbral de
+   *  stock bajo, la tarjeta muestra el badge "¡Últimas piezas!" (solo contado). */
+  stockTotal?: number | null;
   /** Nota de anticipo opcional, junto al precio (ej. "anticipo 50%"). */
   anticipo?: string;
   /** Destino del enlace de la tarjeta. Por defecto la ficha de producto. */
@@ -56,10 +60,20 @@ export default function TarjetaProducto({
     precio,
     preventa = false,
     agotado = false,
+    stockTotal,
     anticipo,
     href = "#",
     imagen,
   } = producto;
+
+  // Urgencia honesta: solo para productos de contado con stock real y bajo.
+  // Las preventas no tienen stock físico y los agotados ya llevan su badge.
+  const pocasPiezas =
+    !preventa &&
+    !agotado &&
+    stockTotal != null &&
+    stockTotal > 0 &&
+    stockTotal <= UMBRAL_STOCK_BAJO;
 
   return (
     <div className="group relative overflow-hidden rounded-[12px] border border-linea bg-white transition-all duration-[250ms] hover:-translate-y-1 hover:shadow-[0_16px_38px_rgba(228,132,168,0.14)]">
@@ -69,9 +83,9 @@ export default function TarjetaProducto({
         className="absolute right-[14px] top-3 z-[2]"
       />
 
-      {/* El enlace solo NAVEGA a la ficha (no agrega al carrito); el aria-label
-          describe la acción real para no engañar a los lectores de pantalla,
-          aunque el texto visible conserve "Agregar al carrito"/"Reservar". */}
+      {/* El enlace solo NAVEGA a la ficha (no agrega al carrito); el texto
+          visible del CTA ("Ver producto"/"Reservar") y el aria-label describen
+          esa misma acción para no engañar a nadie, con o sin lector de pantalla. */}
       <Link
         href={href}
         className="block"
@@ -85,6 +99,13 @@ export default function TarjetaProducto({
         {!preventa && agotado && (
           <span className="absolute left-[14px] top-[14px] z-[1] rounded-full bg-tinta/85 px-3 py-1 text-[11px] uppercase tracking-[0.08em] text-white">
             Agotado
+          </span>
+        )}
+        {/* Urgencia real de stock: mismo formato que "Agotado" pero en dorado
+            (tono suave de la paleta); texto real, no solo color (a11y). */}
+        {pocasPiezas && (
+          <span className="absolute left-[14px] top-[14px] z-[1] rounded-full bg-dorado px-3 py-1 text-[11px] uppercase tracking-[0.08em] text-tinta">
+            ¡Últimas piezas!
           </span>
         )}
         {/* Imagen: foto real si existe, si no el emoji en marco */}
@@ -126,7 +147,7 @@ export default function TarjetaProducto({
             )}
           </div>
           <span className="inline-block border-b border-dorado pb-[3px] text-xs uppercase tracking-[0.12em] text-dorado-osc transition-colors group-hover:border-tinta group-hover:text-tinta">
-            {preventa ? "Reservar" : agotado ? "Agotado" : "Agregar al carrito"}
+            {preventa ? "Reservar" : agotado ? "Agotado" : "Ver producto"}
           </span>
         </div>
       </Link>

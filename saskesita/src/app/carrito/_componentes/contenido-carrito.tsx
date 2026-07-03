@@ -182,23 +182,11 @@ export default function ContenidoCarrito() {
           Ir a pagar →
         </Boton>
 
-        <div className="mt-[18px] flex gap-2 opacity-50">
-          <input
-            disabled
-            placeholder="Código de descuento"
-            aria-label="Código de descuento (próximamente)"
-            className="flex-1 rounded-[10px] border border-linea px-3 py-[10px] text-[13px]"
-          />
-          <button
-            disabled
-            className="rounded-[10px] border border-linea bg-white px-[14px] text-[12px] uppercase tracking-[0.08em]"
-          >
-            Aplicar
-          </button>
-        </div>
-        <div className="mt-[6px] text-[11px] text-gris">
-          * Cupones y puntos disponibles próximamente.
-        </div>
+        {/* El cupón se aplica en el checkout (donde sí funciona): aquí solo
+            avisamos, sin campos deshabilitados que confundan. */}
+        <p className="mt-[18px] text-center text-[12px] text-gris">
+          🎟️ ¿Tienes un cupón? Podrás aplicarlo en el paso de pago.
+        </p>
       </div>
     </div>
   );

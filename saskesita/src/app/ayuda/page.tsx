@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
+import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { pesos } from "@/lib/formato";
 
 export const metadata: Metadata = {
   title: "Ayuda · Saskesita",
@@ -10,10 +12,20 @@ export const metadata: Metadata = {
 
 /**
  * Centro de ayuda: cómo comprar, envíos y pagos, y preguntas frecuentes.
- * Server Component estático (la info de tarifas se documenta de forma fija
- * para el cliente; el cálculo real vive en el checkout).
+ * Server Component: las tarifas y el umbral de envío gratis se leen de la
+ * MISMA configuración que usa el checkout (`obtenerConfigCheckout`, que ya
+ * respalda con TARIFAS_ENVIO_DEFECTO/UMBRAL_ENVIO_GRATIS_DEFECTO), para que
+ * lo documentado aquí nunca se desincronice de lo que se cobra.
  */
-export default function AyudaPage() {
+export default async function AyudaPage() {
+  const config = await obtenerConfigCheckout();
+  // Filas de la tabla de tarifas, en el mismo orden que el checkout.
+  const filasTarifas = [
+    { nombre: "Estafeta", tarifa: config.tarifas.estafeta },
+    { nombre: "FedEx", tarifa: config.tarifas.fedex },
+    { nombre: "Correos de México", tarifa: config.tarifas.correos },
+  ];
+
   return (
     <>
       <Header />
@@ -74,24 +86,18 @@ export default function AyudaPage() {
                 </tr>
               </thead>
               <tbody>
-                <tr className="border-t border-linea">
-                  <td className="px-4 py-2">Estafeta</td>
-                  <td className="px-4 py-2">$250</td>
-                </tr>
-                <tr className="border-t border-linea">
-                  <td className="px-4 py-2">FedEx</td>
-                  <td className="px-4 py-2">$300</td>
-                </tr>
-                <tr className="border-t border-linea">
-                  <td className="px-4 py-2">Correos de México</td>
-                  <td className="px-4 py-2">$100</td>
-                </tr>
+                {filasTarifas.map((fila) => (
+                  <tr key={fila.nombre} className="border-t border-linea">
+                    <td className="px-4 py-2">{fila.nombre}</td>
+                    <td className="px-4 py-2">{pesos(fila.tarifa)}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
           <p className="mt-3">
             <strong className="text-rosa-vivo">Envío gratis</strong> en compras
-            desde <strong>$5,000 MXN</strong>.
+            desde <strong>{pesos(config.umbralEnvioGratis)} MXN</strong>.
           </p>
 
           <h3 className="mt-6 font-serif text-[18px] font-medium text-tinta">
