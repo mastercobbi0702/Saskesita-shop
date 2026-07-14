@@ -38,7 +38,7 @@ export default async function DevolucionesPage() {
             Por tratarse de coleccionables originales importados, nuestra
             política de garantía y devoluciones tiene condiciones particulares.
             Te pedimos leerlas con atención; forman parte de nuestros{" "}
-            <a className="text-rosa-vivo hover:underline" href="/legal/terminos">
+            <a className="text-rosa-osc underline" href="/legal/terminos">
               Términos y Condiciones
             </a>
             .
@@ -95,7 +95,7 @@ export default async function DevolucionesPage() {
               <li>
                 WhatsApp:{" "}
                 <a
-                  className="text-rosa-vivo hover:underline"
+                  className="text-rosa-osc underline"
                   href={whatsappHref}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -108,7 +108,7 @@ export default async function DevolucionesPage() {
             <li>
               Correo:{" "}
               <a
-                className="text-rosa-vivo hover:underline"
+                className="text-rosa-osc underline"
                 href={`mailto:${email}`}
               >
                 {email}

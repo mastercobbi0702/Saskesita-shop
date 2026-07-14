@@ -271,8 +271,12 @@ export function FormularioProducto({
         return;
       }
 
-      router.push("/panel/productos");
-      router.refresh();
+      // Navegación DURA a propósito: en Next 16 (bug vercel/next.js#86055) una
+      // navegación/refresh del router disparada dentro de la transición de un
+      // Server Action puede no llegar a commitear nunca y la UI se queda en
+      // "Guardando…" aunque el guardado sí se aplicó. La recarga completa
+      // garantiza salir con datos frescos; en el panel su costo es irrelevante.
+      window.location.assign("/panel/productos");
     });
   }
 

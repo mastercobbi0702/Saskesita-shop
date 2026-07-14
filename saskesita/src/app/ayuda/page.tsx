@@ -96,7 +96,7 @@ export default async function AyudaPage() {
             </table>
           </div>
           <p className="mt-3">
-            <strong className="text-rosa-vivo">Envío gratis</strong> en compras
+            <strong className="text-rosa-osc">Envío gratis</strong> en compras
             desde <strong>{pesos(config.umbralEnvioGratis)} MXN</strong>.
           </p>
 
@@ -166,7 +166,7 @@ export default async function AyudaPage() {
 
           <p className="mt-12 text-gris">
             ¿No encontraste lo que buscabas? Escríbenos desde la página de{" "}
-            <a className="text-rosa-vivo hover:underline" href="/contacto">
+            <a className="text-rosa-osc underline" href="/contacto">
               Contacto
             </a>{" "}
             y con gusto te ayudamos.

@@ -9,6 +9,11 @@
      Los tonos claros de fondo decorativo (--rosa-palo, --rosa-suave) NO se
      tocan: solo este token lleva texto/íconos encima. */
   --rosa-vivo: #c2487a; /* acento principal de marca (del logo) */
+  /* WCAG 2.2 AA · SC 1.4.3: rosa-vivo da 4.02:1 sobre el fondo de página
+     (--fondo #fbeaf0), por debajo del 4.5:1. Para TEXTO/enlaces que viven
+     directamente sobre el fondo se usa este tono más profundo (≈5.5:1 sobre
+     --fondo, ≈6.3:1 sobre blanco), manteniendo la identidad rosa. */
+  --rosa-osc: #a83364;
   --rosa-palo: #e8b4c0;
   --rosa-suave: #f6e2e7;
   --fondo: #fbeaf0; /* fondo de página: rosa pastel */
@@ -31,6 +36,7 @@
 
 @theme inline {
   --color-rosa-vivo: var(--rosa-vivo);
+  --color-rosa-osc: var(--rosa-osc);
   --color-rosa-palo: var(--rosa-palo);
   --color-rosa-suave: var(--rosa-suave);
   --color-fondo: var(--fondo);
