@@ -84,14 +84,15 @@ export async function inventarioDe(
 /**
  * Fija las tarifas de envío y el umbral de envío gratis a valores conocidos,
  * para que las aserciones de totales sean deterministas independientemente del
- * seed. Tarifas: estafeta 250 / fedex 300 / correos 100; gratis a partir de 5000.
+ * seed. Tarifas alineadas al T&C oficial (igual que el seed y producción):
+ * estafeta 200 / fedex 250 / correos 100; gratis a partir de 5000.
  */
 export async function asegurarConfig(): Promise<void> {
   const a = admin();
   await a.from("configuracion").upsert(
     {
       clave: "tarifas_envio",
-      valor: { estafeta: 250, fedex: 300, correos: 100 },
+      valor: { estafeta: 200, fedex: 250, correos: 100 },
     },
     { onConflict: "clave" },
   );

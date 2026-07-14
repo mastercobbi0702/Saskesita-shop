@@ -67,8 +67,8 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     });
     expect(error).toBeNull();
     expect(data.tiene_preventa).toBe(true);
-    // anticipo 50% = 500; a_pagar_hoy = anticipo(500) + envío(250); saldo = 500.
-    expect(Number(data.a_pagar_hoy)).toBe(750);
+    // anticipo 50% = 500; a_pagar_hoy = anticipo(500) + envío(200); saldo = 500.
+    expect(Number(data.a_pagar_hoy)).toBe(700);
     expect(Number(data.saldo_posterior)).toBe(500);
     // La preventa NO reserva stock (no hay stock al momento).
     const inv = await inventarioDe(v.varianteId);

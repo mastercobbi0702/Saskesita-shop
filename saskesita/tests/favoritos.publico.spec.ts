@@ -44,4 +44,63 @@ test.describe("Lista de deseos (favoritos)", () => {
       page.locator('main a[href^="/producto/"]').first(),
     ).toBeVisible();
   });
+
+  test("quitar un favorito desde /favoritos lo elimina y baja el contador del header", async ({
+    page,
+  }) => {
+    // Sembramos un favorito desde el catálogo.
+    await page.goto("/catalogo");
+    await page
+      .getByRole("button", { name: "Agregar a favoritos" })
+      .first()
+      .click();
+
+    const header = page.getByRole("banner");
+    // Con 1 favorito, el nombre accesible del enlace incluye el conteo.
+    await expect(
+      header.getByRole("link", { name: "Favoritos (1)", exact: true }),
+    ).toBeVisible();
+
+    // En /favoritos, el ♥ de la tarjeta ahora ofrece quitarlo.
+    await page.goto("/favoritos");
+    await expect(
+      page.locator('main a[href^="/producto/"]').first(),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Quitar de favoritos" })
+      .first()
+      .click();
+
+    // La tarjeta desaparece y vuelve el estado vacío.
+    await expect(page.locator('main a[href^="/producto/"]')).toHaveCount(0);
+    await expect(page.getByText("Aún no tienes favoritos")).toBeVisible();
+    // El contador del header vuelve a cero (nombre accesible sin conteo).
+    await expect(
+      header.getByRole("link", { name: "Favoritos", exact: true }),
+    ).toBeVisible();
+  });
+
+  test("los favoritos persisten tras recargar la página", async ({ page }) => {
+    // Marcamos el primer producto del catálogo y anotamos su ficha.
+    await page.goto("/catalogo");
+    const primera = page.locator('main a[href^="/producto/"]').first();
+    const href = await primera.getAttribute("href");
+    await page
+      .getByRole("button", { name: "Agregar a favoritos" })
+      .first()
+      .click();
+
+    await page.goto("/favoritos");
+    await expect(page.locator(`main a[href="${href}"]`)).toBeVisible();
+
+    // Al recargar, el favorito sigue ahí (persistencia en localStorage del
+    // mismo contexto) y el header conserva su conteo.
+    await page.reload();
+    await expect(page.locator(`main a[href="${href}"]`)).toBeVisible();
+    await expect(
+      page
+        .getByRole("banner")
+        .getByRole("link", { name: "Favoritos (1)", exact: true }),
+    ).toBeVisible();
+  });
 });

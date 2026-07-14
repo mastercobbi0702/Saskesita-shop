@@ -3,7 +3,8 @@
 Suite de pruebas **end-to-end con Playwright** que verifica que cada botón,
 enlace, imagen, formulario y elemento de la tienda **funcione como debe**.
 
-- **Total: 149 pruebas · 100% en verde** ✅ (corrida completa, determinista, ~53s).
+- **Total: 428 pruebas · 100% en verde** ✅ (280 E2E Playwright ~4 min + 148 Vitest unit/contract/integración/RLS ~3s).
+- Cobertura ampliada (jul 2026): cupones, boletín, stock bajo, confirmación, preventa/puntos por UI, operación admin que MUTA (aprobar/rechazar pago, estados, CRUD de productos), login social, recuperación, SEO/JSON-LD, legales, salud y quick wins de urgencia/confianza.
 - Tecnología: `@playwright/test` (navegador Chromium real contra la app en
   `http://localhost:3000`).
 - 🐞 **La suite ya encontró (y se corrigió) un bug real:** `/panel/configuracion`

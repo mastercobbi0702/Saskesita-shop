@@ -87,6 +87,28 @@ test.describe("Header", () => {
     }
   });
 
+  test("cada enlace del menú de categorías lleva su icono SVG decorativo", async ({
+    page,
+  }) => {
+    const nav = page.getByRole("navigation", { name: "Categorías" });
+    const enlaces = nav.getByRole("link");
+    const total = await enlaces.count();
+    expect(total).toBeGreaterThan(0);
+
+    for (let i = 0; i < total; i++) {
+      const enlace = enlaces.nth(i);
+      // Un (y solo un) icono SVG por enlace: Catálogo y Preventas llevan el
+      // suyo propio y cada categoría el de `IconoCategoria` según su slug.
+      const icono = enlace.locator("svg");
+      await expect(icono).toHaveCount(1);
+      // El icono es decorativo (aria-hidden): el nombre accesible del enlace
+      // sigue siendo su texto, no el dibujo.
+      await expect(icono).toHaveAttribute("aria-hidden", "true");
+      // El enlace conserva texto visible además del icono.
+      expect((await enlace.innerText()).trim().length).toBeGreaterThan(0);
+    }
+  });
+
   test('clic en "Catálogo" del header navega a /catalogo', async ({ page }) => {
     await page
       .getByRole("navigation", { name: "Categorías" })

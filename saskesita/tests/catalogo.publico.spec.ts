@@ -38,10 +38,33 @@ test.describe("Catálogo público (/catalogo)", () => {
     for (let i = 0; i < total; i++) {
       const href = await tarjetas.nth(i).getAttribute("href");
       expect(href).toMatch(/^\/producto\/[a-z0-9-]+$/);
-      // Cada tarjeta muestra el CTA "Agregar al carrito" o "Reservar".
-      await expect(tarjetas.nth(i)).toContainText(
-        /Agregar al carrito|Reservar/,
-      );
+      // Cada tarjeta muestra el CTA "Ver producto" (contado) o "Reservar"
+      // (preventa). El catálogo nunca lista agotados de contado, así que no
+      // aparece el CTA "Agotado" en la grilla.
+      await expect(tarjetas.nth(i)).toContainText(/Ver producto|Reservar/);
+    }
+  });
+
+  test('las tarjetas con poco stock muestran el badge "¡Últimas piezas!"', async ({
+    page,
+  }) => {
+    await page.goto("/catalogo");
+
+    // El seed incluye productos de contado con stock total ≤ 3 (p. ej.
+    // Peluche Totoro con 2 piezas y Figura Scale Rem con 3), así que al menos
+    // una tarjeta debe llevar el badge de urgencia.
+    const conBadge = page.locator('main a[href^="/producto/"]', {
+      hasText: "¡Últimas piezas!",
+    });
+    await expect(conBadge.first()).toBeVisible();
+
+    // El badge es honesto: solo productos de CONTADO lo llevan. Ninguna
+    // tarjeta con badge puede ser a la vez preventa (esa lleva su etiqueta).
+    const total = await conBadge.count();
+    for (let i = 0; i < total; i++) {
+      await expect(conBadge.nth(i)).not.toContainText(/Preventa/i);
+      // Y su CTA sigue siendo el de contado.
+      await expect(conBadge.nth(i)).toContainText("Ver producto");
     }
   });
 
