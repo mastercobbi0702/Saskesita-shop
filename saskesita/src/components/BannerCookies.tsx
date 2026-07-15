@@ -89,7 +89,7 @@ export default function BannerCookies() {
             Usamos cookies para que la tienda funcione y mejorar tu experiencia.{" "}
             <Link
               href="/legal/aviso-privacidad"
-              className="font-semibold text-rosa-vivo underline underline-offset-2"
+              className="font-semibold text-rosa-osc underline underline-offset-2"
             >
               Aviso de privacidad
             </Link>

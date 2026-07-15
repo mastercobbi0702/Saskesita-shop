@@ -28,6 +28,11 @@ const RUTAS_PUBLICAS = [
   "/contacto",
   "/login",
   "/registro",
+  // Contenido informativo/legal: también debe pasar el gate de axe.
+  "/ayuda",
+  "/legal/terminos",
+  "/legal/aviso-privacidad",
+  "/legal/devoluciones",
 ] as const;
 
 // Conjunto de reglas: WCAG 2.0 nivel A, nivel AA y las nuevas de WCAG 2.2 AA.

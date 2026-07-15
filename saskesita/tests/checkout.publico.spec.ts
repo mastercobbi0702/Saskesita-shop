@@ -97,8 +97,8 @@ test.describe("Checkout", () => {
     await expect(fedex).toBeVisible();
     await expect(correos).toBeVisible();
 
-    await expect(estafeta).toHaveAccessibleName(/\$?250\.00/);
-    await expect(fedex).toHaveAccessibleName(/\$?300\.00/);
+    await expect(estafeta).toHaveAccessibleName(/\$?200\.00/);
+    await expect(fedex).toHaveAccessibleName(/\$?250\.00/);
     await expect(correos).toHaveAccessibleName(/\$?100\.00/);
   });
 

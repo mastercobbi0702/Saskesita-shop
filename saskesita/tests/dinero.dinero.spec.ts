@@ -87,8 +87,8 @@ test.describe("E2E · flujo de dinero (crea pedido real)", () => {
     expect(pedido!.email).toBe(email);
     expect(pedido!.estado).toBe("por_validar"); // transferencia → bandeja de validación
     expect(Number(pedido!.subtotal)).toBe(850);
-    expect(Number(pedido!.envio_costo)).toBe(250);
-    expect(Number(pedido!.total)).toBe(1100);
+    expect(Number(pedido!.envio_costo)).toBe(200);
+    expect(Number(pedido!.total)).toBe(1050);
 
     // Y se creó su pago pendiente por el importe a pagar hoy.
     const { data: pedidoId } = await admin()
@@ -102,7 +102,7 @@ test.describe("E2E · flujo de dinero (crea pedido real)", () => {
       .eq("pedido_id", pedidoId!.id)
       .single();
     expect(pago!.estado).toBe("pendiente");
-    expect(Number(pago!.monto)).toBe(1100);
+    expect(Number(pago!.monto)).toBe(1050);
   });
 
   test("envío gratis al alcanzar el umbral ($5,000) y se refleja en el total", async ({

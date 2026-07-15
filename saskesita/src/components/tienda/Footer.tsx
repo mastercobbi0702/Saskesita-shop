@@ -3,6 +3,7 @@ import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { FormularioBoletin } from "@/components/tienda/FormularioBoletin";
+import SellosPago from "@/components/tienda/SellosPago";
 
 /** Columnas de enlaces del footer, replicando las maquetas. */
 const COLUMNAS: {
@@ -188,8 +189,10 @@ export default async function Footer() {
         {/* Barra inferior */}
         <div className="flex flex-wrap items-center justify-between gap-[14px] border-t border-[#45413B] pt-[22px] text-xs text-[#c3bbb0]">
           <span>© 2026 Saskesita · Acapulco, México</span>
-          <span className="tracking-[0.1em]">
-            💳 OXXO · SPEI · Mercado Pago
+          {/* Sellos de pago (mismos SVG que el checkout, heredan este gris). */}
+          <span className="flex items-center gap-2">
+            <span aria-hidden="true">💳</span>
+            <SellosPago />
           </span>
         </div>
       </div>

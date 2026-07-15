@@ -4,8 +4,12 @@ import Image from "next/image";
 import { notFound } from "next/navigation";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
-import TarjetaProducto from "@/components/tienda/TarjetaProducto";
+import TarjetaProducto, {
+  type Producto,
+} from "@/components/tienda/TarjetaProducto";
 import SeleccionProducto from "@/components/tienda/SeleccionProducto";
+import BotonFavorito from "@/components/tienda/BotonFavorito";
+import CompartirProducto from "@/components/tienda/CompartirProducto";
 import {
   obtenerProductoPorSlug,
   listarProductos,
@@ -21,6 +25,10 @@ import { crearClientePublico } from "@/lib/supabase/publico";
  * y refrescarlas en segundo plano sin golpear Supabase en cada visita.
  */
 export const revalidate = 60;
+
+/** Base absoluta del sitio: canonical, JSON-LD y botón de compartir. */
+const SITIO =
+  process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
 
 /**
  * SSG (PERF-03): pre-genera en build las rutas de los productos activos leyendo
@@ -73,6 +81,9 @@ export async function generateMetadata({
   return {
     title: `${producto.nombre} · Saskesita`,
     description: descripcion,
+    // Canonical absoluto: evita contenido duplicado si la ficha se sirve con
+    // parámetros de query (utm, etc.).
+    alternates: { canonical: `${SITIO}/producto/${producto.slug}` },
     openGraph: {
       title: `${producto.nombre} · Saskesita`,
       description: descripcion,
@@ -109,10 +120,30 @@ export default async function ProductoPage({
         .slice(0, 4)
     : [];
 
+  // URL absoluta de la ficha (canonical, JSON-LD y botón de compartir).
+  const urlProducto = `${SITIO}/producto/${slug}`;
+
+  // "Foto" de tarjeta del producto para el contexto de favoritos (guarda los
+  // mismos campos que usa `TarjetaProducto` en el listado y en /favoritos).
+  const productoTarjeta: Producto = {
+    id: producto.id,
+    emoji: producto.emoji,
+    categoria: producto.categoriaNombre,
+    nombre: producto.nombre,
+    precio: formatearPrecio(precioMin),
+    marca: producto.marca,
+    preventa: producto.esPreventa,
+    agotado: !producto.esPreventa && producto.stockTotal <= 0,
+    anticipo:
+      producto.esPreventa && producto.anticipoPct
+        ? `anticipo ${producto.anticipoPct}%`
+        : undefined,
+    href: `/producto/${producto.slug}`,
+    imagen: producto.imagenes[0] ?? null,
+  };
+
   // Datos estructurados (JSON-LD) para que Google entienda el producto, su
   // precio y disponibilidad (mejor indexación y posibles "rich results").
-  const SITIO =
-    process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
   const datosEstructurados = {
     "@context": "https://schema.org",
     "@type": "Product",
@@ -129,8 +160,42 @@ export default async function ProductoPage({
       availability: producto.esPreventa
         ? "https://schema.org/PreOrder"
         : "https://schema.org/InStock",
-      url: `${SITIO}/producto/${slug}`,
+      // Todo es pieza nueva importada; la vigencia del precio se renueva en
+      // cada regeneración ISR (fin del año en curso, calculado en el server).
+      itemCondition: "https://schema.org/NewCondition",
+      priceValidUntil: `${new Date().getFullYear()}-12-31`,
+      url: urlProducto,
     },
+  };
+
+  // JSON-LD de las migas (BreadcrumbList), coherente con las migas visibles:
+  // Inicio → Catálogo → categoría → producto, con URLs absolutas.
+  const migasEstructuradas = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Inicio", item: SITIO },
+      {
+        "@type": "ListItem",
+        position: 2,
+        name: "Catálogo",
+        item: `${SITIO}/catalogo`,
+      },
+      {
+        "@type": "ListItem",
+        position: 3,
+        name: producto.categoriaNombre,
+        item: producto.categoriaSlug
+          ? `${SITIO}/catalogo?categoria=${producto.categoriaSlug}`
+          : `${SITIO}/catalogo`,
+      },
+      {
+        "@type": "ListItem",
+        position: 4,
+        name: producto.nombre,
+        item: urlProducto,
+      },
+    ],
   };
 
   return (
@@ -142,6 +207,13 @@ export default async function ProductoPage({
           // `</script>` no pueda cerrar la etiqueta ni inyectar HTML (anti-XSS);
           // el JSON sigue siendo válido.
           __html: JSON.stringify(datosEstructurados).replace(/</g, "\\u003c"),
+        }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          // Mismo escape anti-XSS que el JSON-LD del producto.
+          __html: JSON.stringify(migasEstructuradas).replace(/</g, "\\u003c"),
         }}
       />
       <Header />
@@ -175,8 +247,11 @@ export default async function ProductoPage({
                       alt={producto.nombre}
                       fill
                       sizes="(max-width:768px) 100vw, 50vw"
-                      loading="eager"
-                      fetchPriority="high"
+                      // LCP: en Next 16 `priority` está deprecado; su reemplazo
+                      // es `preload` (inserta un <link rel="preload"> en el
+                      // <head> y desactiva el lazy loading). No se combina con
+                      // `loading`/`fetchPriority` manuales.
+                      preload
                       className="object-cover"
                     />
                   </div>
@@ -223,6 +298,19 @@ export default async function ProductoPage({
                   </span>
                 </div>
               )}
+
+              {/* Favorito (lista de deseos) y compartir, junto al título. El
+                  ♡ va dentro de un círculo con borde para darle el mismo peso
+                  visual que la pastilla de compartir. */}
+              <div className="mt-2 flex flex-wrap items-center gap-[10px]">
+                <span className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-full border border-linea bg-white transition-colors hover:border-dorado">
+                  <BotonFavorito producto={productoTarjeta} />
+                </span>
+                <CompartirProducto
+                  titulo={producto.nombre}
+                  url={urlProducto}
+                />
+              </div>
 
               {/* Selección de variante, cantidad y agregar al carrito */}
               <SeleccionProducto

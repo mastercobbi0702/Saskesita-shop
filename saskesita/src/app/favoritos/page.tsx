@@ -6,6 +6,8 @@ import ListaFavoritos from "./_componentes/lista-favoritos";
 export const metadata: Metadata = {
   title: "Mis favoritos · Saskesita",
   description: "Los coleccionables japoneses que guardaste para después.",
+  // Lista personal del cliente: fuera del índice de los buscadores.
+  robots: { index: false, follow: false },
 };
 
 export default function FavoritosPage() {

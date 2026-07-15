@@ -17,6 +17,12 @@ const RUTAS_PANEL = [
   "/panel/clientes",
   "/panel/reportes",
   "/panel/configuracion",
+  // Rutas del panel añadidas después (cupones, boletín, categorías y 2FA):
+  // también deben quedar detrás del guardia.
+  "/panel/cupones",
+  "/panel/boletin",
+  "/panel/categorias",
+  "/panel/seguridad/2fa",
 ];
 
 const RUTAS_CUENTA = [

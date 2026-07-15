@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Quicksand, Nunito } from "next/font/google";
 import { CarritoProvider } from "@/lib/carrito/contexto";
 import { FavoritosProvider } from "@/lib/favoritos/contexto";
@@ -7,7 +7,7 @@ import AnalyticsConsentido from "@/components/AnalyticsConsentido";
 import "./globals.css";
 
 const SITIO =
-  process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
+  process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesitashop.com.mx";
 
 const quicksand = Quicksand({
   variable: "--font-titulo",
@@ -22,6 +22,46 @@ const nunito = Nunito({
   weight: ["300", "400", "600", "700"],
   display: "swap",
 });
+
+/** Barra del navegador móvil en el rosa pastel del fondo de marca
+ *  (`--fondo` en globals.css), para que se funda con la página. */
+export const viewport: Viewport = {
+  themeColor: "#fbeaf0",
+};
+
+/**
+ * Datos estructurados (JSON-LD) globales: identidad del negocio (Organization)
+ * y buscador interno del sitio (WebSite + SearchAction hacia /catalogo?q=).
+ * Las redes sociales (sameAs) viven en la configuración de Supabase y el
+ * layout raíz no hace fetch de datos, así que se omiten a propósito.
+ */
+const DATOS_ESTRUCTURADOS = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": `${SITIO}/#organizacion`,
+      name: "Saskesita",
+      url: SITIO,
+      logo: `${SITIO}/logo.png`,
+    },
+    {
+      "@type": "WebSite",
+      "@id": `${SITIO}/#sitio`,
+      name: "Saskesita",
+      url: SITIO,
+      publisher: { "@id": `${SITIO}/#organizacion` },
+      potentialAction: {
+        "@type": "SearchAction",
+        target: {
+          "@type": "EntryPoint",
+          urlTemplate: `${SITIO}/catalogo?q={search_term_string}`,
+        },
+        "query-input": "required name=search_term_string",
+      },
+    },
+  ],
+};
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITIO),
@@ -52,6 +92,18 @@ export default function RootLayout({
       className={`${quicksand.variable} ${nunito.variable} h-full`}
     >
       <body className="min-h-full flex flex-col">
+        {/* JSON-LD (Organization + WebSite). Script nativo, no next/script:
+            es dato estructurado, no código ejecutable. El replace escapa `<`
+            para prevenir inyección de HTML dentro del JSON. */}
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(DATOS_ESTRUCTURADOS).replace(
+              /</g,
+              "\\u003c",
+            ),
+          }}
+        />
         {/* Skip-link: oculto salvo cuando recibe foco por teclado. Permite
             saltar la navegación e ir directo al contenido principal. */}
         <a

@@ -5,6 +5,8 @@ import ContenidoCarrito from "./_componentes/contenido-carrito";
 
 export const metadata: Metadata = {
   title: "Tu carrito · Saskesita",
+  // Página transaccional y personal: fuera del índice de los buscadores.
+  robots: { index: false, follow: false },
 };
 
 export default function CarritoPage() {

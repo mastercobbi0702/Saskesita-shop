@@ -86,7 +86,7 @@ export default async function DatosPage() {
                 }`}
               >
                 {dir.es_principal ? (
-                  <span className="absolute right-5 top-[18px] rounded-full bg-dorado px-[11px] py-1 text-[10px] uppercase tracking-[0.16em] text-white">
+                  <span className="absolute right-5 top-[18px] rounded-full bg-dorado px-[11px] py-1 text-[10px] uppercase tracking-[0.16em] text-tinta">
                     Principal
                   </span>
                 ) : null}

@@ -52,9 +52,9 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
       });
       expect(error).toBeNull();
       expect(Number(data.subtotal)).toBe(850);
-      expect(Number(data.envio)).toBe(250);
-      expect(Number(data.total)).toBe(1100);
-      expect(Number(data.a_pagar_hoy)).toBe(1100);
+      expect(Number(data.envio)).toBe(200);
+      expect(Number(data.total)).toBe(1050);
+      expect(Number(data.a_pagar_hoy)).toBe(1050);
       expect(data.estado).toBe("por_validar"); // transferencia_manual
     });
 

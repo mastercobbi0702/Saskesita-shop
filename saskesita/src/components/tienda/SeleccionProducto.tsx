@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
+import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 import type { VarianteDetalle } from "@/lib/datos/catalogo";
 
 /**
@@ -182,6 +183,12 @@ export default function SeleccionProducto({
           <b className="text-rojo">Agotado</b>
         ) : esPreventa ? (
           <b className="text-dorado-osc">En preventa</b>
+        ) : stock > 0 && stock <= UMBRAL_STOCK_BAJO ? (
+          // Urgencia real: con poco stock lo decimos con texto (no solo color)
+          // en el rosa de marca, sin alarmismo. Con stock holgado, tono neutro.
+          <b className="text-rosa-vivo">
+            {stock === 1 ? "¡Solo queda 1 pieza!" : `¡Solo quedan ${stock} piezas!`}
+          </b>
         ) : (
           <b className="text-verde">{stock} piezas</b>
         )}

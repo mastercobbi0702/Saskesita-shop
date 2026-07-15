@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import {
   cambiarEstadoPedidoAction,
   guardarEnvioAction,
@@ -24,7 +23,8 @@ import type { EstadoPedido, Paqueteria } from "@/types/database";
  *   - Cancelar el pedido reponiendo stock (si no está entregado ni cancelado),
  *     pidiendo un motivo → `cancelarPedidoAction`.
  *
- * Tras cada acción exitosa refresca la vista con `router.refresh()`.
+ * Tras cada acción exitosa recarga la vista (recarga dura: workaround del
+ * bug vercel/next.js#86055; ver el comentario en botones-validacion.tsx).
  *
  * Modo `compacto`: variante reducida para listas (oculta títulos de sección y
  * las acciones de preventa/cancelación, que solo viven en el detalle).
@@ -61,7 +61,6 @@ export function PanelAccionesPedido({
   /** El pedido admite cancelación (no está entregado ni cancelado). */
   pedidoCancelable?: boolean;
 }) {
-  const router = useRouter();
   const [pendiente, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
@@ -99,7 +98,8 @@ export function PanelAccionesPedido({
         return;
       }
       setOk(`Estado actualizado a "${etiquetaEstado(nuevoEstado)}".`);
-      router.refresh();
+      // Recarga DURA: workaround del bug vercel/next.js#86055 (ver botones-validacion).
+      window.location.reload();
     });
   }
 
@@ -121,7 +121,8 @@ export function PanelAccionesPedido({
         return;
       }
       setOk("Envío registrado. Pedido marcado como enviado.");
-      router.refresh();
+      // Recarga DURA: workaround del bug vercel/next.js#86055 (ver botones-validacion).
+      window.location.reload();
     });
   }
 
@@ -142,7 +143,8 @@ export function PanelAccionesPedido({
         return;
       }
       setOk("Preventa marcada como lista. Se avisó al cliente.");
-      router.refresh();
+      // Recarga DURA: workaround del bug vercel/next.js#86055 (ver botones-validacion).
+      window.location.reload();
     });
   }
 
@@ -170,7 +172,8 @@ export function PanelAccionesPedido({
       setOk("Pedido cancelado y stock repuesto.");
       setMostrarCancelar(false);
       setMotivoCancelacion("");
-      router.refresh();
+      // Recarga DURA: workaround del bug vercel/next.js#86055 (ver botones-validacion).
+      window.location.reload();
     });
   }
 

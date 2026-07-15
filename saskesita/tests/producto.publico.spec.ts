@@ -103,10 +103,112 @@ test.describe("Ficha de producto (/producto/[slug])", () => {
       .check({ force: true });
 
     // Ahora el CTA pasa a "Agregar al carrito", habilitado, y aparece el stock.
+    // El texto depende del nivel de existencias: con stock ≤ 3 la ficha muestra
+    // la urgencia "¡Solo quedan N piezas!" (o el singular "¡Solo queda 1
+    // pieza!"); con stock ≥ 4, el conteo neutro "N piezas".
     const cta = page.getByRole("button", { name: "Agregar al carrito" });
     await expect(cta).toBeVisible();
     await expect(cta).toBeEnabled();
-    await expect(page.getByText(/\d+\s+piezas/)).toBeVisible();
+    await expect(
+      page.getByText(/¡Solo qued(?:a|an) \d+ piezas?!|\d+\s+piezas/),
+    ).toBeVisible();
+  });
+
+  test("variante con stock bajo: muestra la urgencia '¡Solo quedan N piezas!'", async ({
+    page,
+  }) => {
+    // El Totoro gris tiene 2 piezas en el seed (≤ umbral de stock bajo), así
+    // que al elegirlo la disponibilidad debe usar la fórmula de urgencia (no el
+    // conteo verde neutro). No fijamos el número exacto para no acoplarnos al
+    // valor sembrado.
+    await page.goto(`/producto/${SLUG_VARIANTES}`);
+    await page
+      .getByRole("radio", { name: "gris", exact: true })
+      .check({ force: true });
+
+    await expect(
+      page.getByText(/¡Solo qued(?:a|an) \d+ piezas?!/),
+    ).toBeVisible();
+    // Con urgencia, sigue siendo comprable.
+    await expect(
+      page.getByRole("button", { name: "Agregar al carrito" }),
+    ).toBeEnabled();
+  });
+
+  test("producto con stock holgado conserva el conteo neutro 'N piezas'", async ({
+    page,
+  }) => {
+    // La Sakura tiene 12 piezas en el seed (≥ 4): nada de urgencia, solo el
+    // conteo. El ancla ^…$ garantiza que NO es la variante "¡Solo quedan…!".
+    await page.goto(`/producto/${SLUG_SIMPLE}`);
+    await expect(page.getByText(/^\d+ piezas$/)).toBeVisible();
+  });
+
+  test("el ♡ de la ficha agrega a favoritos y sube el contador del header", async ({
+    page,
+  }) => {
+    await page.goto(`/producto/${SLUG_SIMPLE}`);
+    const header = page.getByRole("banner");
+
+    // Contexto limpio: el enlace del header aún no muestra conteo.
+    await expect(
+      header.getByRole("link", { name: "Favoritos", exact: true }),
+    ).toBeVisible();
+
+    // El primer ♡ del DOM es el de la ficha (los de las tarjetas relacionadas
+    // vienen después). Al pulsarlo queda presionado (aria-pressed).
+    const corazon = page
+      .getByRole("button", { name: "Agregar a favoritos" })
+      .first();
+    await expect(corazon).toBeVisible();
+    await corazon.click();
+    await expect(
+      page.getByRole("button", { name: "Quitar de favoritos" }).first(),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    // El ícono del header refleja el conteo en su nombre accesible.
+    await expect(
+      header.getByRole("link", { name: "Favoritos (1)", exact: true }),
+    ).toBeVisible();
+  });
+
+  test("el botón Compartir está presente y sin Web Share API copia el enlace", async ({
+    page,
+    context,
+  }) => {
+    // Permisos de portapapeles para poder verificar el texto copiado.
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.goto(`/producto/${SLUG_SIMPLE}`);
+
+    const compartir = page.getByRole("button", { name: /Compartir/ });
+    await expect(compartir).toBeVisible();
+
+    // Con Web Share API el clic abriría el diálogo NATIVO del sistema (no
+    // automatizable); en ese caso basta la presencia del botón. En el Chromium
+    // de la suite normalmente NO existe `navigator.share`, y aplica el fallback.
+    const tieneShare = await page.evaluate(
+      () => typeof navigator.share === "function",
+    );
+    if (tieneShare) return;
+
+    // Fallback: aparece el enlace directo a WhatsApp (wa.me con el texto).
+    await expect(
+      page.locator('a[href^="https://wa.me/?text="]'),
+    ).toBeVisible();
+
+    // El clic copia la URL canónica de la ficha y lo confirma en la región
+    // viva (aria-live) "¡Enlace copiado!".
+    await compartir.click();
+    await expect(page.getByText("¡Enlace copiado!")).toBeVisible();
+    const copiado = await page.evaluate(() => navigator.clipboard.readText());
+    // Assert estructural: la URL termina en la ruta de la ficha (el host
+    // depende de NEXT_PUBLIC_SITE_URL en cada entorno).
+    expect(copiado).toMatch(new RegExp(`/producto/${SLUG_SIMPLE}$`));
+
+    // La confirmación desaparece sola después de unos segundos.
+    await expect(page.getByText("¡Enlace copiado!")).toBeHidden({
+      timeout: 10_000,
+    });
   });
 
   test("producto en preventa: CTA 'Reservar con anticipo' y términos de preventa", async ({

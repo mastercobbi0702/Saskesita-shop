@@ -49,7 +49,7 @@ export default async function ContactoPage() {
                   href={whatsappHref}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-3 inline-block rounded-[2px] bg-dorado px-[18px] py-[9px] text-[13px] tracking-[0.04em] text-white transition-colors hover:bg-dorado-osc"
+                  className="mt-3 inline-block rounded-[2px] bg-dorado px-[18px] py-[9px] text-[13px] tracking-[0.04em] text-tinta transition-colors hover:bg-dorado-osc hover:text-white"
                 >
                   💬 Escríbenos por WhatsApp
                 </a>

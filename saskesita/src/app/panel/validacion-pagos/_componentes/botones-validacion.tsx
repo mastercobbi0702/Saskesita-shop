@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { validarPagoAction } from "@/lib/datos/acciones-admin";
 import type { ConceptoPago } from "@/types/database";
 
@@ -16,8 +15,8 @@ import type { ConceptoPago } from "@/types/database";
  * cliente lo envió por WhatsApp.
  *
  * Al aprobar/rechazar llama a `validarPagoAction(pagoId, aprobar)` (funciona
- * igual para pagos de saldo y de pedido) y refresca la lista con
- * `router.refresh()`.
+ * igual para pagos de saldo y de pedido) y recarga la bandeja (recarga dura:
+ * workaround del bug vercel/next.js#86055, ver `ejecutar`).
  */
 export function BotonesValidacion({
   pagoId,
@@ -32,7 +31,6 @@ export function BotonesValidacion({
   /** true si el comprobante es un PDF (se muestra como enlace, no miniatura). */
   comprobanteEsPdf: boolean;
 }) {
-  const router = useRouter();
   const [pendiente, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -46,7 +44,11 @@ export function BotonesValidacion({
         setError(res.error);
         return;
       }
-      router.refresh();
+      // Recarga DURA a propósito: en Next 16 (bug vercel/next.js#86055) el
+      // router.refresh() dentro de la transición de un Server Action puede no
+      // commitear nunca y el botón se queda en "Procesando…" aunque el pago SÍ
+      // se validó. La recarga garantiza una bandeja fresca.
+      window.location.reload();
     });
   }
 

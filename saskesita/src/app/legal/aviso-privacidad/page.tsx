@@ -10,7 +10,9 @@ export const metadata: Metadata = {
 
 const H2 = "mt-10 font-serif text-[22px] font-medium text-tinta";
 const UL = "mt-3 list-disc space-y-2 pl-6";
-const LINK = "text-rosa-vivo hover:underline";
+/* rosa-osc + subrayado permanente: AA de contraste sobre el fondo de página y
+   SC 1.4.1 (los enlaces dentro de párrafos no se distinguen solo por color). */
+const LINK = "text-rosa-osc underline";
 
 // Correos oficiales del aviso (texto del cliente): privacidad/negativa/contacto
 // en `administrador@`, ejercicio de derechos ARCO en la cuenta de la tienda.

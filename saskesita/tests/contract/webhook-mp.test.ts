@@ -11,9 +11,16 @@ import crypto from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
 
-const { verificarPagoMock, crearClienteAdminMock } = vi.hoisted(() => ({
+const {
+  verificarPagoMock,
+  crearClienteAdminMock,
+  correoActivoMock,
+  enviarCorreoMock,
+} = vi.hoisted(() => ({
   verificarPagoMock: vi.fn(),
   crearClienteAdminMock: vi.fn(),
+  correoActivoMock: vi.fn(),
+  enviarCorreoMock: vi.fn(),
 }));
 
 vi.mock("@/lib/pagos/mercadopago", () => ({
@@ -21,6 +28,12 @@ vi.mock("@/lib/pagos/mercadopago", () => ({
 }));
 vi.mock("@/lib/supabase/admin", () => ({
   crearClienteAdmin: crearClienteAdminMock,
+}));
+// Correo (Resend) mockeado: por defecto `correoActivo()` devuelve undefined
+// (falsy), así que las pruebas previas conservan su comportamiento (sin correo).
+vi.mock("@/lib/correo/resend", () => ({
+  correoActivo: correoActivoMock,
+  enviarCorreo: enviarCorreoMock,
 }));
 vi.mock("@/lib/log", () => ({ log: vi.fn() }));
 
@@ -67,6 +80,8 @@ function pedir(
 function fakeAdmin(opts: {
   pago?: { monto: number; tipo: string; estado: string };
   rpc?: { data: unknown; error: unknown };
+  /** Email del pedido; sin él, el webhook no debe intentar enviar correo. */
+  email?: string;
 }) {
   const pago = opts.pago ?? {
     monto: 1100,
@@ -81,7 +96,7 @@ function fakeAdmin(opts: {
       select: () => ({
         eq: () => ({
           maybeSingle: async () => ({
-            data: { id: "ped-1", pagos: [pago] },
+            data: { id: "ped-1", email: opts.email, pagos: [pago] },
             error: null,
           }),
         }),
@@ -108,6 +123,8 @@ beforeEach(() => {
   vi.stubEnv("NODE_ENV", "test");
   verificarPagoMock.mockReset();
   crearClienteAdminMock.mockReset();
+  correoActivoMock.mockReset();
+  enviarCorreoMock.mockReset();
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -233,5 +250,85 @@ describe("webhook Mercado Pago · contrato", () => {
     );
     expect(res.status).toBe(200);
     expect(verificarPagoMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("webhook Mercado Pago · correo de pago confirmado (best-effort)", () => {
+  const EMAIL_CLIENTE = "clienta@ejemplo.test";
+
+  beforeEach(() => {
+    // Correo configurado y funcional por defecto; cada caso ajusta lo suyo.
+    correoActivoMock.mockReturnValue(true);
+    enviarCorreoMock.mockResolvedValue({ ok: true });
+  });
+
+  it("confirmación exitosa con email en el pedido → dispara el correo de pago confirmado y responde 200", async () => {
+    pagoAprobadoMXN(1100);
+    const admin = fakeAdmin({ email: EMAIL_CLIENTE });
+    crearClienteAdminMock.mockReturnValue(admin);
+
+    const res = await POST(pedir());
+    expect(res.status).toBe(200);
+    expect(admin.rpc).toHaveBeenCalledWith("confirmar_pago_externo", {
+      p_numero: REFERENCIA,
+      p_referencia: PAYMENT_ID,
+    });
+    // El recibo va al email del pedido con la plantilla real (asunto y HTML
+    // incluyen el número de pedido).
+    expect(enviarCorreoMock).toHaveBeenCalledTimes(1);
+    expect(enviarCorreoMock).toHaveBeenCalledWith({
+      para: EMAIL_CLIENTE,
+      asunto: expect.stringContaining(REFERENCIA),
+      html: expect.stringContaining(REFERENCIA),
+    });
+  });
+
+  it("best-effort: si el envío de correo LANZA, el webhook igual responde 200 (el pago ya quedó confirmado)", async () => {
+    pagoAprobadoMXN(1100);
+    enviarCorreoMock.mockRejectedValue(new Error("resend caído"));
+    const admin = fakeAdmin({ email: EMAIL_CLIENTE });
+    crearClienteAdminMock.mockReturnValue(admin);
+
+    const res = await POST(pedir());
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("ok");
+    // La confirmación del pago SÍ ocurrió antes del intento de correo.
+    expect(admin.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("pedido sin email → confirma el pago pero NO intenta enviar correo", async () => {
+    pagoAprobadoMXN(1100);
+    const admin = fakeAdmin({}); // sin email en el pedido
+    crearClienteAdminMock.mockReturnValue(admin);
+
+    const res = await POST(pedir());
+    expect(res.status).toBe(200);
+    expect(admin.rpc).toHaveBeenCalledTimes(1);
+    expect(enviarCorreoMock).not.toHaveBeenCalled();
+  });
+
+  it("correo desactivado (sin RESEND_API_KEY) → confirma el pago sin intentar enviar", async () => {
+    pagoAprobadoMXN(1100);
+    correoActivoMock.mockReturnValue(false);
+    const admin = fakeAdmin({ email: EMAIL_CLIENTE });
+    crearClienteAdminMock.mockReturnValue(admin);
+
+    const res = await POST(pedir());
+    expect(res.status).toBe(200);
+    expect(admin.rpc).toHaveBeenCalledTimes(1);
+    expect(enviarCorreoMock).not.toHaveBeenCalled();
+  });
+
+  it("si la confirmación falla (RPC error) NO se envía correo aunque haya email", async () => {
+    pagoAprobadoMXN(1100);
+    const admin = fakeAdmin({
+      email: EMAIL_CLIENTE,
+      rpc: { data: null, error: { message: "boom" } },
+    });
+    crearClienteAdminMock.mockReturnValue(admin);
+
+    const res = await POST(pedir());
+    expect(res.status).toBe(500);
+    expect(enviarCorreoMock).not.toHaveBeenCalled();
   });
 });

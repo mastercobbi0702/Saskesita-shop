@@ -42,7 +42,9 @@ export function FormularioBoletin() {
         <button
           type="submit"
           disabled={pendiente}
-          className="shrink-0 rounded-[6px] bg-dorado px-4 py-2 text-[12.5px] font-medium text-white transition-colors hover:bg-dorado-osc disabled:opacity-60"
+          /* WCAG AA (SC 1.4.3): tinta sobre dorado ≈5:1; blanco solo en el
+             hover bronce (dorado-osc), donde sí alcanza el contraste. */
+          className="shrink-0 rounded-[6px] bg-dorado px-4 py-2 text-[12.5px] font-medium text-tinta transition-colors hover:bg-dorado-osc hover:text-white disabled:opacity-60"
         >
           {pendiente ? "…" : "Suscribirme"}
         </button>
