@@ -25,7 +25,8 @@ export type Seccion =
   | "boletin"
   | "cupones"
   | "reportes"
-  | "configuracion";
+  | "configuracion"
+  | "legales";
 
 /**
  * Datos del usuario administrativo (subconjunto de `usuarios_admin`).
@@ -58,6 +59,7 @@ export const PERMISOS_POR_SECCION: Record<Seccion, Rol[]> = {
   cupones: ["administradora"],
   reportes: ["administradora"],
   configuracion: ["administradora"],
+  legales: ["administradora"],
 };
 
 /**

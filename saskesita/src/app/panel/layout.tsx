@@ -34,6 +34,7 @@ const ENLACES: { seccion: Seccion; etiqueta: string; href: string }[] = [
     etiqueta: "Configuración",
     href: "/panel/configuracion",
   },
+  { seccion: "legales", etiqueta: "Legales", href: "/panel/legales" },
 ];
 
 /**
