@@ -17,42 +17,18 @@ import {
 } from "@/lib/datos/catalogo";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
 import { enlaceWhatsApp } from "@/lib/contacto";
-import { crearClientePublico } from "@/lib/supabase/publico";
 
-/**
- * ISR (PERF-03): la página de detalle se regenera cada 60 s. Junto con
- * `generateStaticParams` esto permite servir versiones estáticas pre-renderizadas
- * y refrescarlas en segundo plano sin golpear Supabase en cada visita.
+/*
+ * NOTA (antes PERF-03): esta ficha tenía ISR (`revalidate = 60`) y
+ * `generateStaticParams`. Se retiraron al endurecer la CSP por nonce
+ * (`src/proxy.ts`): el layout raíz fuerza render dinámico en todo el árbol,
+ * así que un HTML prerenderizado jamás se serviría y solo gastaba build y
+ * consultas a Supabase. Costo aceptado y documentado en el proxy.
  */
-export const revalidate = 60;
 
 /** Base absoluta del sitio: canonical, JSON-LD y botón de compartir. */
 const SITIO =
   process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
-
-/**
- * SSG (PERF-03): pre-genera en build las rutas de los productos activos leyendo
- * solo sus slugs con el cliente público (anon key; el RLS limita a `activo`).
- *
- * Los slugs no incluidos aquí (productos creados/activados después del build)
- * siguen funcionando: el App Router renderiza bajo demanda por defecto
- * (`dynamicParams` true) y los cachea según `revalidate`. Si faltan las envs
- * (build de CI sin secretos), devolvemos un arreglo vacío para no romper el
- * build: todas las rutas quedan dinámicas con ISR.
- */
-export async function generateStaticParams(): Promise<{ slug: string }[]> {
-  const supabase = crearClientePublico();
-  if (!supabase) return [];
-
-  const { data } = await supabase
-    .from("productos")
-    .select("slug")
-    .eq("estado", "activo");
-
-  return ((data as { slug: string }[] | null) ?? []).map((p) => ({
-    slug: p.slug,
-  }));
-}
 
 /**
  * Metadata dinámica por producto para SEO y compartibles (Open Graph).
@@ -160,8 +136,8 @@ export default async function ProductoPage({
       availability: producto.esPreventa
         ? "https://schema.org/PreOrder"
         : "https://schema.org/InStock",
-      // Todo es pieza nueva importada; la vigencia del precio se renueva en
-      // cada regeneración ISR (fin del año en curso, calculado en el server).
+      // Todo es pieza nueva importada; la vigencia del precio se recalcula en
+      // cada render del servidor (fin del año en curso).
       itemCondition: "https://schema.org/NewCondition",
       priceValidUntil: `${new Date().getFullYear()}-12-31`,
       url: urlProducto,

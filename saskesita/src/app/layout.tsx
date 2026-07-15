@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { connection } from "next/server";
 import { Quicksand, Nunito } from "next/font/google";
 import { CarritoProvider } from "@/lib/carrito/contexto";
 import { FavoritosProvider } from "@/lib/favoritos/contexto";
@@ -81,11 +82,18 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image" },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Render DINÁMICO en todo el árbol (patrón de la guía oficial de CSP de
+  // Next): la CSP por nonce que emite `src/proxy.ts` exige que cada página se
+  // renderice por request — un HTML prerenderizado en build no puede llevar el
+  // nonce fresco y sus scripts quedarían bloqueados. Costo aceptado: adiós
+  // prerender estático/ISR a cambio de `script-src` sin 'unsafe-inline'.
+  await connection();
+
   return (
     <html
       lang="es"
