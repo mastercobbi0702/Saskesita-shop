@@ -10,6 +10,7 @@ import { mercadoPagoActivo, crearPreferencia } from "@/lib/pagos/mercadopago";
 import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
 import { correoConfirmacionPedido } from "@/lib/correo/plantillas";
 import { dentroDelLimite, ipDeCabeceras } from "@/lib/seguridad/rate-limit";
+import { esPuntoEntregaValido } from "@/lib/constantes";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 
 /**
@@ -35,6 +36,8 @@ export interface EntradaPedido {
     estado: string;
     cp: string;
     telefono?: string;
+    /** Punto de entrega personal (T&C sección E); solo con contra entrega. */
+    puntoEntrega?: string;
   };
   paqueteria: Paqueteria;
   metodoPago: MetodoPago;
@@ -88,6 +91,20 @@ export async function crearPedidoAction(
     };
   }
 
+  // Punto de entrega personal (T&C sección E): con contra entrega es
+  // OBLIGATORIO y debe ser uno de los 4 puntos oficiales de Acapulco; con
+  // cualquier otro método se ignora (no viaja en la dirección del pedido).
+  // No se confía en la UI: se revalida aquí antes de invocar la RPC.
+  const puntoEntrega =
+    entrada.metodoPago === "contra_entrega"
+      ? (entrada.direccion?.puntoEntrega ?? "").trim()
+      : null;
+  if (entrada.metodoPago === "contra_entrega") {
+    if (!esPuntoEntregaValido(puntoEntrega)) {
+      return { ok: false, error: "Elige un punto de entrega en Acapulco." };
+    }
+  }
+
   const payload = {
     email: entrada.email,
     nombre: entrada.nombre,
@@ -100,6 +117,9 @@ export async function crearPedidoAction(
       estado: entrada.direccion.estado,
       cp: entrada.direccion.cp,
       telefono: entrada.direccion.telefono ?? entrada.telefono ?? null,
+      // Se persiste dentro del jsonb `direccion_envio` del pedido (la RPC
+      // `crear_pedido` guarda la dirección tal cual, sin recortar campos).
+      ...(puntoEntrega ? { punto_entrega: puntoEntrega } : {}),
     },
     paqueteria: entrada.paqueteria,
     metodo_pago: entrada.metodoPago,

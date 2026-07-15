@@ -216,6 +216,12 @@ export default async function DetallePedidoPage({
                 {dir.telefono ? (
                   <div className="text-gris">Tel. {dir.telefono}</div>
                 ) : null}
+                {dir.punto_entrega ? (
+                  <div className="mt-1 text-gris">
+                    Punto de entrega:{" "}
+                    <span className="text-tinta">{dir.punto_entrega}</span>
+                  </div>
+                ) : null}
               </address>
             ) : (
               <p className="text-gris">Sin dirección de envío registrada.</p>
@@ -295,6 +301,7 @@ export default async function DetallePedidoPage({
               ciudad: dir.ciudad,
               estado: dir.estado,
               cp: dir.cp,
+              puntoEntrega: dir.punto_entrega,
             }
           }
           negocio={{ nombre: "Saskesita", sitio: "saskesitashop.com.mx" }}

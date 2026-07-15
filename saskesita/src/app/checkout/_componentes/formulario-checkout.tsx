@@ -16,6 +16,10 @@ import type { ConfigCheckout } from "@/lib/datos/pedidos";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 import Boton from "@/components/ui/Boton";
 import { stickerPorClave } from "@/lib/stickers";
+import {
+  PUNTOS_ENTREGA_ACAPULCO,
+  esPuntoEntregaValido,
+} from "@/lib/constantes";
 
 const PAQUETERIAS: { id: Paqueteria; nombre: string; dias: string }[] = [
   { id: "estafeta", nombre: "Estafeta", dias: "5–10 días hábiles" },
@@ -86,6 +90,8 @@ export default function FormularioCheckout({
   const [metodoPago, setMetodoPago] = useState<MetodoPago>(
     mercadoPagoActivo ? "mercadopago" : "transferencia_manual",
   );
+  // Punto de entrega personal (T&C sección E): solo aplica a contra entrega.
+  const [puntoEntrega, setPuntoEntrega] = useState("");
   const [usarSaldo, setUsarSaldo] = useState(false);
   // Cupón (solo aplica a pedidos de contado, sin preventa).
   const [cuponInput, setCuponInput] = useState("");
@@ -158,6 +164,8 @@ export default function FormularioCheckout({
       return setError(
         "El pago contra entrega solo está disponible en Acapulco.",
       );
+    if (metodoPago === "contra_entrega" && !esPuntoEntregaValido(puntoEntrega))
+      return setError("Elige un punto de entrega en Acapulco.");
 
     // A partir de aquí el envío es válido: marcamos para impedir reenvíos.
     yaEnviado.current = true;
@@ -173,6 +181,10 @@ export default function FormularioCheckout({
             ciudad: ciudad.trim(),
             estado: estado.trim(),
             cp: cp.trim(),
+            // El punto de entrega solo viaja con contra entrega; en cualquier
+            // otro método se omite (la acción lo ignora de todas formas).
+            puntoEntrega:
+              metodoPago === "contra_entrega" ? puntoEntrega.trim() : undefined,
           },
           paqueteria,
           metodoPago,
@@ -461,6 +473,41 @@ export default function FormularioCheckout({
                 );
               })}
             </fieldset>
+
+            {/* Punto de entrega personal (T&C sección E): el pago contra
+                entrega es en persona, en uno de los 4 puntos oficiales de
+                Acapulco. Solo se muestra con ese método ELEGIDO. */}
+            {metodoPago === "contra_entrega" && (
+              <div className="mt-4">
+                <label
+                  htmlFor="punto-entrega"
+                  className="mb-[6px] block text-[12px] uppercase tracking-[0.1em] text-gris"
+                >
+                  Punto de entrega
+                </label>
+                <select
+                  id="punto-entrega"
+                  name="puntoEntrega"
+                  required
+                  value={puntoEntrega}
+                  onChange={(e) => setPuntoEntrega(e.target.value)}
+                  className="w-full rounded-[10px] border border-linea bg-white px-[13px] py-[12px] font-sans text-[14px] text-tinta outline-none focus:border-rosa-vivo"
+                >
+                  <option value="" disabled>
+                    Elige un punto de entrega
+                  </option>
+                  {PUNTOS_ENTREGA_ACAPULCO.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[12px] text-gris">
+                  Los horarios y días de entrega se coordinan contigo al
+                  confirmar el pedido.
+                </p>
+              </div>
+            )}
           </section>
         </div>
 

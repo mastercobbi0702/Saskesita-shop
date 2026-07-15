@@ -37,6 +37,8 @@ type DireccionTicket = {
   ciudad?: string | null;
   estado?: string | null;
   cp?: string | null;
+  /** Punto de entrega personal en Acapulco (T&C E); solo contra entrega. */
+  puntoEntrega?: string | null;
 } | null;
 
 const NOMBRE_METODO: Record<string, string> = {
@@ -115,7 +117,9 @@ export function TicketCompra({
           >
             Ticket de compra
           </div>
-          <div className="text-[10.5px] opacity-90">No es comprobante fiscal</div>
+          <div className="text-[10.5px] opacity-90">
+            No es comprobante fiscal
+          </div>
         </div>
       </div>
 
@@ -134,7 +138,9 @@ export function TicketCompra({
         <table className="mt-4 w-full border-collapse text-[12.5px]">
           <thead>
             <tr className="bg-rosa-suave text-left text-tinta">
-              <th className="rounded-l-[6px] px-2 py-2 font-semibold">Producto</th>
+              <th className="rounded-l-[6px] px-2 py-2 font-semibold">
+                Producto
+              </th>
               <th className="px-2 py-2 text-center font-semibold">Cant</th>
               <th className="px-2 py-2 text-right font-semibold">P. unit</th>
               <th className="rounded-r-[6px] px-2 py-2 text-right font-semibold">
@@ -203,6 +209,9 @@ export function TicketCompra({
               {direccion.nombre ? <div>{direccion.nombre}</div> : null}
               {direccion.calle ? <div>{direccion.calle}</div> : null}
               {lineaCiudad ? <div>{lineaCiudad}</div> : null}
+              {direccion.puntoEntrega ? (
+                <div>Punto de entrega: {direccion.puntoEntrega}</div>
+              ) : null}
               {paqueteria ? (
                 <div className="text-gris">
                   Paquetería: {NOMBRE_PAQUETERIA[paqueteria] ?? paqueteria}

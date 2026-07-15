@@ -8,6 +8,7 @@ import IconoCarrito from "@/components/tienda/IconoCarrito";
 import IconoFavoritos from "@/components/tienda/IconoFavoritos";
 import IconoCategoria from "@/components/tienda/IconoCategoria";
 import BuscadorHeader from "@/components/tienda/BuscadorHeader";
+import MenuMovil from "@/components/tienda/MenuMovil";
 
 /** Clase compartida de cada enlace del menú (ícono + texto en una fila). */
 const ENLACE_NAV =
@@ -77,10 +78,17 @@ export default async function Header() {
             </Link>
             <IconoCarrito />
           </div>
+
+          {/* Menú hamburguesa (solo móvil): drawer con categorías y accesos */}
+          <MenuMovil categorias={categorias} />
         </div>
 
-        {/* Navegación de categorías */}
-        <nav className="border-t border-linea bg-crema" aria-label="Categorías">
+        {/* Navegación de categorías (solo escritorio; en móvil vive en el
+            drawer de MenuMovil para no apretar la fila con flex-wrap) */}
+        <nav
+          className="hidden border-t border-linea bg-crema md:block"
+          aria-label="Categorías"
+        >
           <ul className="mx-auto flex max-w-[1180px] flex-wrap justify-center gap-x-[30px] gap-y-2 px-7 py-[13px] text-[13.5px] tracking-[0.04em]">
             <li>
               <Link href="/catalogo" className={ENLACE_NAV}>

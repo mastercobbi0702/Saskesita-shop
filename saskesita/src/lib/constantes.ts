@@ -27,3 +27,32 @@ export const TARIFAS_ENVIO_DEFECTO = {
 
 /** Segundos de revalidación de la caché del catálogo público (`unstable_cache`). */
 export const REVALIDATE_CATALOGO_S = 60;
+
+/**
+ * Puntos de entrega personal en Acapulco para el pago CONTRA ENTREGA.
+ * Nombres EXACTOS a los publicados en los T&C (sección "E) Entregas
+ * personales", `/legal/terminos`): si cambian ahí, deben cambiar aquí.
+ */
+export const PUNTOS_ENTREGA_ACAPULCO = [
+  "Walmart Las Palmas Diamante (Colosio)",
+  "Zócalo de Acapulco",
+  "Galerías Acapulco",
+  "Galerías Diana",
+] as const;
+
+/** Uno de los 4 puntos oficiales de entrega personal en Acapulco. */
+export type PuntoEntregaAcapulco = (typeof PUNTOS_ENTREGA_ACAPULCO)[number];
+
+/**
+ * ¿Es `punto` uno de los 4 puntos oficiales de entrega en Acapulco?
+ * Compara el texto exacto tras recortar espacios: el `<select>` del checkout
+ * envía el valor tal cual, pero el servidor no confía en la UI.
+ */
+export function esPuntoEntregaValido(
+  punto: unknown,
+): punto is PuntoEntregaAcapulco {
+  return (
+    typeof punto === "string" &&
+    (PUNTOS_ENTREGA_ACAPULCO as readonly string[]).includes(punto.trim())
+  );
+}
