@@ -4,39 +4,42 @@ import { test, expect } from "./fixtures";
  * Autenticación social (`BotonesSociales`) y callback de OAuth
  * (`/auth/callback`), sin sesión.
  *
- * IMPORTANTE: NO se hace clic en los botones sociales (el flujo OAuth real
- * depende de proveedores externos que no existen en el entorno local); solo se
- * comprueba que existen y están habilitados en `/login` y `/registro`.
+ * Por decisión de producto el acceso social es SOLO con Google: se verifica
+ * que el botón de Google exista y esté habilitado, y que NO haya botón de
+ * Facebook.
+ *
+ * IMPORTANTE: NO se hace clic en el botón social (el flujo OAuth real depende
+ * del proveedor externo, que no existe en el entorno local).
  *
  * Del callback se prueba el camino de error: sin `code`/`token_hash` (o con un
  * `code` inválido) el route handler redirige a `/login?error=auth` — nunca un
  * error 500.
  */
 
-/** Los dos botones sociales, visibles y habilitados en la página actual. */
-async function esperarBotonesSociales(page: import("@playwright/test").Page) {
+/** Botón de Google visible/habilitado y SIN botón de Facebook. */
+async function esperarBotonSocial(page: import("@playwright/test").Page) {
   const google = page.getByRole("button", { name: "Continuar con Google" });
-  const facebook = page.getByRole("button", { name: "Continuar con Facebook" });
 
   await expect(google).toBeVisible();
   await expect(google).toBeEnabled();
-  await expect(facebook).toBeVisible();
-  await expect(facebook).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Continuar con Facebook" }),
+  ).toHaveCount(0);
 }
 
-test.describe("Botones de acceso social", () => {
-  test("/login muestra 'Continuar con Google' y 'Continuar con Facebook' habilitados", async ({
+test.describe("Botón de acceso social (solo Google)", () => {
+  test("/login muestra 'Continuar con Google' habilitado y sin Facebook", async ({
     page,
   }) => {
     await page.goto("/login");
-    await esperarBotonesSociales(page);
+    await esperarBotonSocial(page);
   });
 
-  test("/registro muestra los mismos botones sociales habilitados", async ({
+  test("/registro muestra el mismo botón social habilitado", async ({
     page,
   }) => {
     await page.goto("/registro");
-    await esperarBotonesSociales(page);
+    await esperarBotonSocial(page);
   });
 });
 
