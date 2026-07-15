@@ -58,6 +58,9 @@ test.describe("Panel · Dashboard (/panel)", () => {
   });
 
   test("cada enlace del sidebar navega a su ruta", async ({ page }) => {
+    // Recorre TODO el panel en un solo test (~8 navegaciones): con la suite
+    // completa en paralelo los 30s por defecto quedan cortos y daba flaky.
+    test.setTimeout(90_000);
     // Rutas distintas a /panel para comprobar la navegación real.
     const navegables = ENLACES_SIDEBAR.filter((e) => e.href !== "/panel");
 

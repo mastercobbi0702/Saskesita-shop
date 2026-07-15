@@ -173,6 +173,13 @@ export default async function PaginaPedidoDetalle({
                     Tel. {dir.telefono}
                   </>
                 ) : null}
+                {dir.punto_entrega ? (
+                  <>
+                    <br />
+                    Punto de entrega:{" "}
+                    <span className="text-tinta">{dir.punto_entrega}</span>
+                  </>
+                ) : null}
               </address>
             ) : (
               <p className="text-sm text-gris">Sin dirección registrada.</p>

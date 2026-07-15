@@ -177,6 +177,8 @@ export interface DireccionSnapshot {
   estado: string;
   cp: string;
   telefono?: string | null;
+  /** Punto de entrega personal en Acapulco (T&C E); solo contra entrega. */
+  punto_entrega?: string | null;
 }
 
 /** Pedido. */

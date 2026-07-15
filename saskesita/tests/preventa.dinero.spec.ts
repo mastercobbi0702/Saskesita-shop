@@ -163,6 +163,10 @@ test.describe("E2E · compra de preventa con anticipo (crea pedido real)", () =>
     await page
       .getByRole("radio", { name: /Pago contra entrega/ })
       .check({ force: true });
+    // Contra entrega exige elegir uno de los 4 puntos del T&C (sección E).
+    await page
+      .getByLabel("Punto de entrega")
+      .selectOption("Zócalo de Acapulco");
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
     await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });

@@ -315,6 +315,14 @@ export default async function ConfirmacionPage({
                       .filter(Boolean)
                       .join(", ")}
                   </p>
+                  {pedido.direccion.punto_entrega && (
+                    <p className="mt-2 text-[13px] text-gris">
+                      Punto de entrega:{" "}
+                      <b className="text-tinta">
+                        {pedido.direccion.punto_entrega}
+                      </b>
+                    </p>
+                  )}
                   {pedido.paqueteria && (
                     <p className="mt-2 text-[13px] text-gris">
                       Paquetería: {NOMBRE_PAQUETERIA[pedido.paqueteria]}
@@ -363,6 +371,7 @@ export default async function ConfirmacionPage({
                     ciudad: pedido.direccion.ciudad,
                     estado: pedido.direccion.estado,
                     cp: pedido.direccion.cp,
+                    puntoEntrega: pedido.direccion.punto_entrega,
                   }
                 }
                 negocio={{

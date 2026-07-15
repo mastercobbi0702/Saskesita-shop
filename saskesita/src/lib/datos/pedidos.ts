@@ -98,6 +98,8 @@ export interface PedidoPublico {
     estado?: string;
     cp?: string;
     telefono?: string | null;
+    /** Punto de entrega personal en Acapulco (T&C E); solo contra entrega. */
+    punto_entrega?: string | null;
   } | null;
   creado_en: string;
   a_pagar_hoy: number;
