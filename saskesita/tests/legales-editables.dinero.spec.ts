@@ -1,0 +1,160 @@
+/**
+ * E2E DINERO · Textos legales editables de punta a punta (MUTA la BD local).
+ *
+ * Como administradora guarda en `/panel/legales` un contenido con la MARCA de
+ * la corrida para `legal_devoluciones` → verifica que la página PÚBLICA
+ * `/legal/devoluciones` muestre ese contenido (con el mini-formato: subtítulo,
+ * negritas y viñeta) → LIMPIA borrando la fila de `configuracion` con
+ * service_role → verifica que la página vuelve al TEXTO OFICIAL (fallback).
+ *
+ * La lectura pública se cachea 60 s (tag "legales"); al guardar desde el panel
+ * el tag se invalida, pero el borrado directo por service_role NO invalida
+ * nada, así que la vuelta al fallback se verifica con reintentos hasta que
+ * venza la caché.
+ *
+ * Corre en el proyecto Playwright `dinero` (sin `storageState` propio): la
+ * sesión de admin se carga aquí desde `tests/.auth/admin.json`, igual que en
+ * `admin-productos-crud.dinero.spec.ts`. Se salta elegante sin credenciales o
+ * sin esa sesión.
+ */
+import "./helpers/setup-ws";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { test, expect } from "./fixtures";
+import { admin } from "./helpers/clientes";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
+
+const SESION_ADMIN = "tests/.auth/admin.json";
+const HAY_SESION_ADMIN = existsSync(resolve(process.cwd(), SESION_ADMIN));
+
+test.use({
+  storageState: HAY_SESION_ADMIN ? SESION_ADMIN : { cookies: [], origins: [] },
+});
+
+const CLAVE = "legal_devoluciones";
+
+// Contenido de prueba en el mini-formato, marcado con la MARCA de la corrida.
+const SUBTITULO = `Política de prueba ${MARCA}`;
+const CONTENIDO = [
+  `## ${SUBTITULO}`,
+  "",
+  `Contenido editable de prueba **${MARCA}** guardado desde el panel.`,
+  "",
+  `- Viñeta de prueba ${MARCA}`,
+].join("\n");
+
+// Encabezado del texto oficial hardcodeado (debe volver tras la limpieza).
+const H2_FALLBACK = "1. Garantía de los artículos";
+
+test.describe("E2E · Documento legal editable (guardar → público → fallback)", () => {
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  test.skip(
+    !HAY_SESION_ADMIN,
+    "Sin sesión admin (tests/.auth/admin.json): se omite.",
+  );
+
+  // Si la clave ya existía (edición manual previa en la BD local), se guarda
+  // su valor para restaurarlo al final; si no existía, se borra al terminar.
+  let valorPrevio: unknown = null;
+  let habiaFila = false;
+
+  test.beforeAll(async () => {
+    const { data } = await admin()
+      .from("configuracion")
+      .select("valor")
+      .eq("clave", CLAVE)
+      .maybeSingle();
+    habiaFila = Boolean(data);
+    valorPrevio = data?.valor ?? null;
+  });
+
+  test.afterAll(async () => {
+    if (!credencialesPresentes()) return;
+    const sb = admin();
+    if (habiaFila) {
+      await sb
+        .from("configuracion")
+        .upsert({ clave: CLAVE, valor: valorPrevio }, { onConflict: "clave" });
+    } else {
+      await sb.from("configuracion").delete().eq("clave", CLAVE);
+    }
+  });
+
+  test("guarda contenido con MARCA, se publica en /legal/devoluciones y al borrar la clave vuelve el texto oficial", async ({
+    page,
+  }) => {
+    // Guardado + página pública + vencimiento de caché (60 s) tras el borrado.
+    test.setTimeout(300_000);
+
+    // ——— 1) GUARDAR desde el panel ———
+    await page.goto("/panel/legales");
+    const editor = page
+      .getByRole("main")
+      .getByLabel("Contenido de Devoluciones y Garantía");
+    await editor.fill(CONTENIDO);
+
+    const form = page
+      .locator("form")
+      .filter({ hasText: "Devoluciones y Garantía" });
+    // Tras guardar con éxito el editor hace RECARGA DURA (bug Next 16 #86055):
+    // se espera el evento `load` de esa recarga para sincronizar.
+    await Promise.all([
+      page.waitForEvent("load", { timeout: 60_000 }),
+      form.getByRole("button", { name: "Guardar documento" }).click(),
+    ]);
+
+    // Tras la recarga, el editor muestra el contenido YA persistido en la BD.
+    await expect(
+      page.getByRole("main").getByLabel("Contenido de Devoluciones y Garantía"),
+    ).toHaveValue(CONTENIDO);
+
+    // Y la fila existe en `configuracion` con la forma { contenido }.
+    const { data: fila } = await admin()
+      .from("configuracion")
+      .select("valor")
+      .eq("clave", CLAVE)
+      .single();
+    expect((fila?.valor as { contenido?: string })?.contenido).toBe(CONTENIDO);
+
+    // ——— 2) PÁGINA PÚBLICA con el contenido editado ———
+    // Guardar invalida el tag "legales"; reintenta por si el primer render
+    // llega antes de que el servidor termine de revalidar.
+    await expect(async () => {
+      await page.goto("/legal/devoluciones");
+      await expect(
+        page.getByRole("heading", { level: 2, name: SUBTITULO }),
+      ).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 45_000 });
+
+    // El mini-formato se renderiza: negritas y viñeta con la MARCA.
+    await expect(page.locator("strong", { hasText: MARCA })).toBeVisible();
+    await expect(
+      page
+        .getByRole("listitem")
+        .filter({ hasText: `Viñeta de prueba ${MARCA}` }),
+    ).toBeVisible();
+    // El h1 de la página se conserva y el texto oficial NO se muestra.
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Devoluciones y Garantía" }),
+    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: H2_FALLBACK })).toBeHidden();
+
+    // ——— 3) LIMPIEZA: borrar la clave vía service_role → vuelve el fallback ———
+    const { error: errBorrado } = await admin()
+      .from("configuracion")
+      .delete()
+      .eq("clave", CLAVE);
+    expect(errBorrado).toBeNull();
+
+    // Sin invalidación de tag, hay que esperar a que venza la caché (60 s).
+    await expect(async () => {
+      await page.goto("/legal/devoluciones");
+      await expect(
+        page.getByRole("heading", { name: H2_FALLBACK }),
+      ).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 150_000, intervals: [5_000] });
+
+    // El contenido marcado ya no aparece por ningún lado.
+    await expect(page.getByText(MARCA)).toHaveCount(0);
+  });
+});

@@ -23,6 +23,7 @@ const ENLACES_SIDEBAR: { etiqueta: string; href: string }[] = [
   { etiqueta: "Clientes", href: "/panel/clientes" },
   { etiqueta: "Reportes", href: "/panel/reportes" },
   { etiqueta: "Configuración", href: "/panel/configuracion" },
+  { etiqueta: "Legales", href: "/panel/legales" },
 ];
 
 test.describe("Panel · Dashboard (/panel)", () => {

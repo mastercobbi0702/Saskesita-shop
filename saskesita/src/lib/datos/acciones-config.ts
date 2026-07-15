@@ -3,6 +3,8 @@
 import { revalidateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
+import { CLAVES_LEGALES } from "@/lib/legales/documentos";
+import { LONGITUD_MAX_CONTENIDO_LEGAL } from "@/lib/legales/formato";
 import type { Json } from "@/types/supabase";
 
 /**
@@ -23,6 +25,9 @@ const CLAVES_PERMITIDAS = new Set<string>([
   "datos_bancarios",
   "contacto",
   "textos_legales",
+  // Documentos legales editables (/panel/legales): legal_terminos,
+  // legal_aviso_privacidad y legal_devoluciones, con valor { contenido }.
+  ...CLAVES_LEGALES,
 ]);
 
 /** Paqueterías válidas para las tarifas de envío (deben coincidir con `Paqueteria`). */
@@ -133,8 +138,7 @@ function validarValorConfig(
           email: valor.email,
           ciudad: valor.ciudad,
           facebook: typeof valor.facebook === "string" ? valor.facebook : "",
-          instagram:
-            typeof valor.instagram === "string" ? valor.instagram : "",
+          instagram: typeof valor.instagram === "string" ? valor.instagram : "",
         },
       };
     }
@@ -160,6 +164,37 @@ function validarValorConfig(
           politica_preventa: valor.politica_preventa,
         },
       };
+    }
+
+    case "legal_terminos":
+    case "legal_aviso_privacidad":
+    case "legal_devoluciones": {
+      // Documento legal editable: { contenido: string } en el mini-formato de
+      // src/lib/legales/formato.ts. Se renderiza SIEMPRE como texto (JSX), por
+      // lo que aquí solo se valida presencia y longitud razonable.
+      if (!esObjetoPlano(valor) || typeof valor.contenido !== "string") {
+        return {
+          ok: false,
+          error: "El documento legal requiere su contenido en texto.",
+        };
+      }
+      // Normalizamos saltos de línea de Windows para que el parser y el
+      // contador de caracteres del editor vean lo mismo.
+      const contenido = valor.contenido.replace(/\r\n/g, "\n");
+      if (contenido.trim().length === 0) {
+        return {
+          ok: false,
+          error:
+            "El contenido no puede estar vacío. Si quieres volver al texto oficial, conserva el documento sin guardar.",
+        };
+      }
+      if (contenido.length > LONGITUD_MAX_CONTENIDO_LEGAL) {
+        return {
+          ok: false,
+          error: `El contenido supera el máximo de ${LONGITUD_MAX_CONTENIDO_LEGAL.toLocaleString("es-MX")} caracteres.`,
+        };
+      }
+      return { ok: true, valor: { contenido } };
     }
 
     default:
@@ -210,5 +245,12 @@ export async function guardarConfigAction(
   // obtenerConfigCheckout (tag "config"); invalidamos para que el cambio
   // aplique de inmediato en el checkout y la tienda.
   revalidateTag("config", "max");
+
+  // Los documentos legales editables se cachean aparte (tag "legales", ver
+  // obtenerContenidosLegales); al guardarlos, la página /legal/* debe
+  // reflejar el texto nuevo de inmediato.
+  if (clave.startsWith("legal_")) {
+    revalidateTag("legales", "max");
+  }
   return { ok: true };
 }
