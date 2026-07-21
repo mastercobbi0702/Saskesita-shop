@@ -10,8 +10,15 @@ import Boton from "@/components/ui/Boton";
 /**
  * Contenido interactivo del carrito: renglones con control de cantidad,
  * quitar, y resumen con anticipo de preventa. Lee el estado del contexto.
+ *
+ * El umbral de envío gratis llega como prop desde la página (Server Component)
+ * para no duplicar la lectura de configuración en el cliente.
  */
-export default function ContenidoCarrito() {
+export default function ContenidoCarrito({
+  umbralEnvioGratis,
+}: {
+  umbralEnvioGratis: number;
+}) {
   const {
     articulos,
     cargado,
@@ -155,6 +162,45 @@ export default function ContenidoCarrito() {
           <span>Envío</span>
           <span>Se calcula en el pago</span>
         </div>
+
+        {/* Progreso hacia el envío gratis: el mensaje es texto real (no solo la
+            barra de color) y la barra se anuncia como progressbar. */}
+        {(() => {
+          const falta = Math.max(0, umbralEnvioGratis - subtotal);
+          const avance =
+            umbralEnvioGratis > 0
+              ? Math.min(100, Math.round((subtotal / umbralEnvioGratis) * 100))
+              : 100;
+          return (
+            <div className="mb-1 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave px-4 py-3">
+              <p className="text-[13px] text-[#5a4750]">
+                {falta > 0 ? (
+                  <>
+                    Te faltan <b className="text-rosa-osc">{pesos(falta)}</b>{" "}
+                    para el envío gratis.
+                  </>
+                ) : (
+                  <>
+                    <b className="text-rosa-osc">¡Tu envío es gratis!</b> 🌸
+                  </>
+                )}
+              </p>
+              <div
+                role="progressbar"
+                aria-valuenow={avance}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Progreso hacia el envío gratis"
+                className="mt-2 h-1.5 overflow-hidden rounded-full bg-white"
+              >
+                <div
+                  className="h-full rounded-full bg-rosa-vivo transition-[width] duration-500"
+                  style={{ width: `${avance}%` }}
+                />
+              </div>
+            </div>
+          );
+        })()}
 
         <div className="my-[18px] h-px bg-linea" />
 
