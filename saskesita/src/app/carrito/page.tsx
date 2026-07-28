@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
+import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { UMBRAL_ENVIO_GRATIS_DEFECTO } from "@/lib/constantes";
 import ContenidoCarrito from "./_componentes/contenido-carrito";
 
 export const metadata: Metadata = {
@@ -9,7 +11,13 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function CarritoPage() {
+export default async function CarritoPage() {
+  // Umbral real de la configuración; si la consulta falla, el respaldo evita
+  // que la barra de progreso mienta con un número inventado.
+  const umbralEnvioGratis = await obtenerConfigCheckout()
+    .then((c) => c.umbralEnvioGratis)
+    .catch(() => UMBRAL_ENVIO_GRATIS_DEFECTO);
+
   return (
     <>
       <Header />
@@ -23,7 +31,7 @@ export default function CarritoPage() {
               Tu carrito
             </h1>
           </div>
-          <ContenidoCarrito />
+          <ContenidoCarrito umbralEnvioGratis={umbralEnvioGratis} />
         </div>
       </main>
       <Footer />

@@ -6,6 +6,7 @@ import { obtenerMiPedido } from "@/lib/datos/cuenta";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
 import { obtenerUsuario } from "@/lib/auth/session";
 import { pesos } from "@/lib/formato";
+import BotonRastreo from "@/components/tienda/BotonRastreo";
 import { stickerPorClave } from "@/lib/stickers";
 import { presentacionEstado } from "../../_componentes/estado-pedido";
 import { fechaCorta } from "../../_componentes/fecha";
@@ -271,6 +272,10 @@ export default async function DetallePedidoPage({
                 </span>
               </div>
             </div>
+            <BotonRastreo
+              paqueteria={pedido.paqueteria}
+              guia={pedido.guia_tracking!}
+            />
           </div>
         </section>
       ) : null}

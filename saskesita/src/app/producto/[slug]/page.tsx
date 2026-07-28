@@ -16,6 +16,7 @@ import {
   formatearPrecio,
 } from "@/lib/datos/catalogo";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { pesos } from "@/lib/formato";
 import { enlaceWhatsApp } from "@/lib/contacto";
 
 /*
@@ -334,6 +335,48 @@ export default async function ProductoPage({
                   )}
                 </div>
               )}
+
+              {/* Costos de envío ANTES del checkout: saber cuánto cuesta llegar
+                  es de las primeras dudas que frenan la compra. Las tarifas
+                  salen de la misma configuración que cobra el checkout, así que
+                  no pueden desincronizarse. */}
+              <section
+                aria-label="Costos de envío"
+                className="my-[18px] rounded-[12px] border border-linea bg-crema p-[16px_18px] text-sm"
+              >
+                <div className="mb-2 font-serif text-[16px]">
+                  🚚 Envíos a todo México
+                </div>
+                <ul className="flex flex-col gap-1 text-gris">
+                  <li className="flex justify-between gap-4">
+                    <span>Estafeta</span>
+                    <span className="text-tinta">
+                      {pesos(config.tarifas.estafeta)}
+                    </span>
+                  </li>
+                  <li className="flex justify-between gap-4">
+                    <span>FedEx</span>
+                    <span className="text-tinta">
+                      {pesos(config.tarifas.fedex)}
+                    </span>
+                  </li>
+                  <li className="flex justify-between gap-4">
+                    <span>Correos de México</span>
+                    <span className="text-tinta">
+                      {pesos(config.tarifas.correos)}
+                    </span>
+                  </li>
+                </ul>
+                <p className="mt-2 border-t border-linea pt-2 text-[13px] text-gris">
+                  <b className="text-rosa-osc">Envío gratis</b> en compras desde{" "}
+                  {pesos(config.umbralEnvioGratis)}. En Acapulco también puedes
+                  pagar contra entrega en uno de nuestros{" "}
+                  <Link href="/legal/terminos" className="text-rosa-osc underline">
+                    puntos de entrega
+                  </Link>
+                  .
+                </p>
+              </section>
 
               {/* Ficha técnica (atributos por tipo: medidas/materiales en ropa,
                   ingredientes en alimentos, etc.). Solo si el producto la tiene. */}
