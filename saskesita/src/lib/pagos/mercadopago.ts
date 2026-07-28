@@ -89,8 +89,12 @@ export async function crearPreferencia(
  */
 export async function verificarPago(paymentId: string): Promise<{
   aprobado: boolean;
+  /** Status crudo de MP: approved | refunded | charged_back | cancelled | … */
+  estado: string | null;
   referencia: string | null;
   monto: number | null;
+  /** Monto ya reembolsado (para distinguir reembolso parcial de total). */
+  montoReembolsado: number | null;
   moneda: string | null;
 } | null> {
   const token = process.env.MERCADOPAGO_ACCESS_TOKEN;
@@ -108,13 +112,19 @@ export async function verificarPago(paymentId: string): Promise<{
     status?: string;
     external_reference?: string | null;
     transaction_amount?: number | null;
+    transaction_amount_refunded?: number | null;
     currency_id?: string | null;
   };
   return {
     aprobado: p.status === "approved",
+    estado: p.status ?? null,
     referencia: p.external_reference ?? null,
     monto:
       typeof p.transaction_amount === "number" ? p.transaction_amount : null,
+    montoReembolsado:
+      typeof p.transaction_amount_refunded === "number"
+        ? p.transaction_amount_refunded
+        : null,
     moneda: p.currency_id ?? null,
   };
 }

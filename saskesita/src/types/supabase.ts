@@ -1008,6 +1008,10 @@ export type Database = {
           variante: string
         }[]
       }
+      revertir_pago_externo: {
+        Args: { p_numero: string; p_referencia?: string }
+        Returns: Json
+      }
       show_limit: { Args: never; Returns: number }
       show_trgm: { Args: { "": string }; Returns: string[] }
       suscribir_boletin: { Args: { p_email: string }; Returns: string }
