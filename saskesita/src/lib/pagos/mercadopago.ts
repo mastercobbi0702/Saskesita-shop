@@ -69,7 +69,14 @@ export async function crearPreferencia(
     init_point?: string;
     sandbox_init_point?: string;
   };
-  const url = data.sandbox_init_point ?? data.init_point;
+  // C-001: la API devuelve `sandbox_init_point` TAMBIÉN con credenciales de
+  // producción (APP_USR-), así que elegir con `??` mandaría a compradores
+  // reales al checkout de PRUEBAS. Decidimos por el prefijo del token: los de
+  // producción empiezan con "APP_USR", los de prueba con "TEST".
+  const esProduccion = token.startsWith("APP_USR");
+  const url = esProduccion
+    ? (data.init_point ?? data.sandbox_init_point)
+    : (data.sandbox_init_point ?? data.init_point);
   if (!url) return { error: "Mercado Pago no devolvió el enlace de pago." };
   return { url };
 }
