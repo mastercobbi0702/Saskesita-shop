@@ -29,7 +29,7 @@ export default async function CuentaLayout({
     <>
       <Header />
 
-      <main className="flex-1">
+      <main id="contenido" tabIndex={-1} className="flex-1">
         <div className="mx-auto max-w-[1180px] px-7">
           {/* Encabezado de página */}
           <div className="px-0 pb-[6px] pt-[46px] text-center">

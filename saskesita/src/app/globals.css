@@ -31,6 +31,10 @@
   --gris: #6e6469;
   --linea: #f0dce4; /* líneas con tinte rosa */
   --verde: #3a7d44;
+  /* WCAG 2.2 AA · SC 1.4.3: --verde da 4.31:1 sobre el fondo rosa (--fondo
+     #fbeaf0), por debajo de 4.5:1. Para TEXTO verde sobre el fondo de página se
+     usa este tono más profundo (≈5:1 sobre --fondo). */
+  --verde-osc: #2f6b3c;
   --rojo: #b05a5a;
 }
 
@@ -48,6 +52,7 @@
   --color-gris: var(--gris);
   --color-linea: var(--linea);
   --color-verde: var(--verde);
+  --color-verde-osc: var(--verde-osc);
   --color-rojo: var(--rojo);
 
   --font-serif: var(--font-titulo);

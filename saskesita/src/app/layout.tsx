@@ -122,12 +122,11 @@ export default async function RootLayout({
         </a>
         <CarritoProvider>
           <FavoritosProvider>
-            {/* Destino del skip-link: envuelve el contenido de cada página.
-                El `<main>` real vive en cada layout/página; este wrapper solo
-                aporta el ancla global `#contenido`. */}
-            <div id="contenido" className="contents">
-              {children}
-            </div>
+            {/* C-039: el destino del skip-link (`#contenido`) es ahora el
+                `<main>` de cada página (enfocable con tabIndex=-1), que va
+                DESPUÉS del header — así el enlace salta de verdad la navegación.
+                Antes el ancla envolvía todo (incluido el header) y no saltaba. */}
+            {children}
           </FavoritosProvider>
         </CarritoProvider>
         <BannerCookies />

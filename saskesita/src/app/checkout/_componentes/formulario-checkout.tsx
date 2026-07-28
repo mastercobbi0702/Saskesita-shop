@@ -268,7 +268,16 @@ export default function FormularioCheckout({
     envioGratis ? "Gratis" : pesos(config.tarifas[id] ?? 0);
 
   return (
-    <div>
+    // C-037: el checkout es un <form> real → Enter envía y los lectores de
+    // pantalla lo anuncian como formulario. `noValidate` porque la validación
+    // es propia (mensajes en español, no los nativos del navegador).
+    <form
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        enviar();
+      }}
+    >
       {/* Pasos. El último paso ("Listo") es el destino; los tres previos están
           activos en el formulario, por lo que marcamos el 3º (Pago) como actual. */}
       <div className="flex items-center justify-center gap-2 py-[30px] text-[13px] text-tinta">
@@ -393,7 +402,11 @@ export default function FormularioCheckout({
                 da navegación con flechas, roving focus y semántica de grupo gratis;
                 el estilo activo se aplica con peer-checked: y el foco con
                 peer-focus-visible:. */}
-            <div className="mt-2 flex flex-col gap-[10px]">
+            <div
+              role="radiogroup"
+              aria-labelledby="etiqueta-paqueteria"
+              className="mt-2 flex flex-col gap-[10px]"
+            >
               {PAQUETERIAS.map((p) => (
                 <label
                   key={p.id}
@@ -588,6 +601,14 @@ export default function FormularioCheckout({
                       id="cupon"
                       value={cuponInput}
                       onChange={(e) => setCuponInput(e.target.value)}
+                      // C-037: dentro del <form>, Enter aquí aplicaría el CUPÓN,
+                      // no debe enviar el pedido.
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          aplicarCupon();
+                        }
+                      }}
                       placeholder="CÓDIGO"
                       className="min-w-0 flex-1 rounded-[10px] border border-linea px-3 py-2 text-[14px] uppercase outline-none focus:border-rosa-vivo"
                     />
@@ -672,8 +693,7 @@ export default function FormularioCheckout({
           )}
 
           <Boton
-            type="button"
-            onClick={enviar}
+            type="submit"
             disabled={pendiente}
             className="mt-4 block w-full py-[15px] tracking-[0.1em] disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -687,7 +707,7 @@ export default function FormularioCheckout({
           </Link>
         </div>
       </div>
-    </div>
+    </form>
   );
 }
 

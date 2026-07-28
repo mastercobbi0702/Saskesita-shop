@@ -74,7 +74,7 @@ export default async function ConfirmacionPage({
     <>
       <Header />
 
-      <main className="flex-1">
+      <main id="contenido" tabIndex={-1} className="flex-1">
         {/* ─────────── Caso B: pedido no encontrado ─────────── */}
         {!pedido || !config ? (
           <div className="mx-auto max-w-[820px] px-7 py-[50px]">

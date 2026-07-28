@@ -12,7 +12,7 @@ export default function NotFound() {
   return (
     <>
       <Header />
-      <main className="flex flex-1 items-center justify-center bg-fondo px-7 py-24">
+      <main id="contenido" tabIndex={-1} className="flex flex-1 items-center justify-center bg-fondo px-7 py-24">
         <div className="max-w-[460px] text-center">
           {/* Mascota Saskesita en vez del lazo: momento de "respiro" tierno. */}
           <Image

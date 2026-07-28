@@ -4,7 +4,7 @@
  */
 export default function Loading() {
   return (
-    <main className="flex flex-1 items-center justify-center bg-fondo px-7 py-24">
+    <main id="contenido" tabIndex={-1} className="flex flex-1 items-center justify-center bg-fondo px-7 py-24">
       <div className="flex flex-col items-center gap-4 text-center">
         <div
           className="h-12 w-12 animate-spin rounded-full border-[3px] border-linea border-t-rosa-vivo"

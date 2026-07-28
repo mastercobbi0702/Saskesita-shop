@@ -21,7 +21,7 @@ export default async function CarritoPage() {
   return (
     <>
       <Header />
-      <main className="flex-1">
+      <main id="contenido" tabIndex={-1} className="flex-1">
         <div className="mx-auto max-w-[1180px] px-7">
           <div className="pb-[6px] pt-[46px] text-center">
             <div className="text-[12px] uppercase tracking-[0.3em] text-dorado-osc">

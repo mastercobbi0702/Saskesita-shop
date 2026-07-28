@@ -87,7 +87,7 @@ export default async function CatalogoPage({
     <>
       <Header />
 
-      <main className="flex-1">
+      <main id="contenido" tabIndex={-1} className="flex-1">
         <div className="mx-auto max-w-[1180px] px-7 py-10">
           {/* Migas */}
           <div className="mb-6 text-[12.5px] tracking-[0.04em] text-gris">

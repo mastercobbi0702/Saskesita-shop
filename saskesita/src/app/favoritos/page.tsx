@@ -14,7 +14,7 @@ export default function FavoritosPage() {
   return (
     <>
       <Header />
-      <main className="flex-1">
+      <main id="contenido" tabIndex={-1} className="flex-1">
         <div className="mx-auto max-w-[1180px] px-7 py-10">
           <h1 className="mb-2 font-serif text-3xl text-tinta">Mis favoritos</h1>
           <p className="mb-8 text-sm text-gris">

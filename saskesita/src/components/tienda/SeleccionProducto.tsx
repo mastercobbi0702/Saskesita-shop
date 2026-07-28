@@ -186,11 +186,12 @@ export default function SeleccionProducto({
         ) : stock > 0 && stock <= UMBRAL_STOCK_BAJO ? (
           // Urgencia real: con poco stock lo decimos con texto (no solo color)
           // en el rosa de marca, sin alarmismo. Con stock holgado, tono neutro.
-          <b className="text-rosa-vivo">
+          <b className="text-rosa-osc">
             {stock === 1 ? "¡Solo queda 1 pieza!" : `¡Solo quedan ${stock} piezas!`}
           </b>
         ) : (
-          <b className="text-verde">{stock} piezas</b>
+          // verde-osc: AA sobre el fondo rosa de la página (C-040/SC 1.4.3).
+          <b className="text-verde-osc">{stock} piezas</b>
         )}
       </div>
 
