@@ -197,19 +197,29 @@ export default function FormularioCheckout({
         });
 
         if (resultado.ok) {
-          vaciar();
-          // Si es Mercado Pago y está configurado, redirige a su checkout.
+          const numero = resultado.numero;
+          // C-005: el pedido YA existe. Para Mercado Pago intentamos iniciar el
+          // pago y, pase lo que pase, terminamos en la confirmación —que ofrece
+          // "Pagar ahora" si el pago no arrancó—, NUNCA de vuelta al checkout
+          // (que crearía un pedido duplicado). El carrito se vacía solo cuando
+          // ya decidimos a dónde vamos, no antes de saber si el pago inició.
           if (metodoPago === "mercadopago" && mercadoPagoActivo) {
-            const pago = await iniciarPagoMercadoPagoAction(
-              resultado.numero,
-              emailNormalizado,
-            );
-            if (pago.estado === "ok") {
-              window.location.href = pago.url;
-              return;
+            try {
+              const pago = await iniciarPagoMercadoPagoAction(
+                numero,
+                emailNormalizado,
+              );
+              if (pago.estado === "ok") {
+                vaciar();
+                window.location.href = pago.url;
+                return;
+              }
+            } catch {
+              /* El pedido existe; caemos a la confirmación con "Pagar ahora". */
             }
           }
-          router.push(`/confirmacion/${resultado.numero}`);
+          vaciar();
+          router.push(`/confirmacion/${numero}`);
         } else {
           // Fallo lógico devuelto por la acción: liberamos el bloqueo para reintentar.
           yaEnviado.current = false;

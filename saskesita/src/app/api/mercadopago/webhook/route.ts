@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { NextRequest } from "next/server";
 import { log } from "@/lib/log";
+import { capturarError } from "@/lib/observabilidad";
 import { verificarPago } from "@/lib/pagos/mercadopago";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
@@ -252,9 +253,11 @@ export async function POST(req: NextRequest) {
           },
         );
         if (rpcError || (r as { ok?: boolean })?.ok === false) {
-          log("error", "mp.webhook.confirmacion_fallida", {
+          // C-004: cobro que no se pudo confirmar → a Sentry, no solo al log.
+          // MP reintentará (respondemos 500), pero si el fallo persiste esto es
+          // dinero cobrado sin acreditar y debe ALERTAR, no pasar en silencio.
+          capturarError("mp.webhook.confirmacion_fallida", rpcError ?? r, {
             referencia: info.referencia,
-            error: rpcError ?? r,
           });
           await registrarEvento(admin, {
             paymentId: String(paymentId),
@@ -295,9 +298,7 @@ export async function POST(req: NextRequest) {
 
     return new Response("ok", { status: 200 });
   } catch (e) {
-    log("error", "mp.webhook.excepcion", {
-      error: e instanceof Error ? e.message : String(e),
-    });
+    capturarError("mp.webhook.excepcion", e);
     return new Response("error", { status: 500 });
   }
 }

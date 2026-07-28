@@ -15,6 +15,7 @@ import Boton from "@/components/ui/Boton";
 import { TicketCompra } from "@/components/tienda/TicketCompra";
 import { BotonImprimirTicket } from "@/components/tienda/BotonImprimirTicket";
 import { PortalImpresion } from "@/components/tienda/PortalImpresion";
+import { BotonPagarMP } from "./_componentes/boton-pagar-mp";
 
 export const metadata: Metadata = {
   title: "Pedido confirmado · Saskesita",
@@ -270,17 +271,35 @@ export default async function ConfirmacionPage({
               </div>
             )}
 
-            {pedido.metodo_pago === "mercadopago" && (
-              <div className="mt-6 rounded-[16px] border border-linea bg-crema p-7">
-                <h2 className="mb-3 font-serif text-[18px] text-tinta">
-                  Enlace de pago
-                </h2>
-                <p className="text-[13.5px] text-gris">
-                  En breve te enviaremos a tu correo el enlace de pago de
-                  Mercado Pago (tarjeta, MSI u OXXO).
-                </p>
-              </div>
-            )}
+            {pedido.metodo_pago === "mercadopago" &&
+              (pedido.estado === "pendiente_pago" ? (
+                <div className="mt-6 rounded-[16px] border border-linea bg-crema p-7">
+                  <h2 className="mb-3 font-serif text-[18px] text-tinta">
+                    Completa tu pago
+                  </h2>
+                  <p className="mb-4 text-[13.5px] text-gris">
+                    Tu pedido está apartado. Paga{" "}
+                    <b className="text-tinta">{pesos(pedido.a_pagar_hoy)}</b> con
+                    tarjeta, meses sin intereses u OXXO para confirmarlo.
+                  </p>
+                  {email ? (
+                    <BotonPagarMP numero={numero} email={email} />
+                  ) : (
+                    <p className="text-[13px] text-gris">
+                      Abre este pedido desde el enlace de tu correo para pagarlo.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-6 rounded-[16px] border border-linea bg-crema p-7">
+                  <h2 className="mb-3 font-serif text-[18px] text-tinta">
+                    Pago con Mercado Pago
+                  </h2>
+                  <p className="text-[13.5px] text-gris">
+                    Tu pago está confirmado. ¡Gracias por tu compra! 🌸
+                  </p>
+                </div>
+              ))}
 
             {pedido.metodo_pago === "contra_entrega" && (
               <div className="mt-6 rounded-[16px] border border-linea bg-crema p-7">
