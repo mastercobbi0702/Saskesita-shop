@@ -29,6 +29,8 @@ async function registrarEvento(
       | "firma_invalida"
       | "moneda_invalida"
       | "monto_insuficiente"
+      | "revertido"
+      | "reembolso_parcial"
       | "error";
     procesadoOk: boolean;
     detalle?: Record<string, unknown> | null;
@@ -177,7 +179,18 @@ export async function POST(req: NextRequest) {
     const info = await verificarPago(String(paymentId));
     if (info?.aprobado && info.referencia) {
       const admin = crearClienteAdmin();
-      if (admin) {
+      // C-016: pago APROBADO que no podemos confirmar sin service_role.
+      // Fail-CLOSED (500) para que Mercado Pago REINTENTE, en vez de responder
+      // 200 y perder un cobro que quedaría sin acreditar.
+      if (!admin) {
+        capturarError(
+          "mp.webhook.sin_service_role",
+          "Pago aprobado pero falta SUPABASE_SERVICE_ROLE_KEY",
+          { referencia: info.referencia },
+        );
+        return new Response("error", { status: 500 });
+      }
+      {
         // Defensa en profundidad antes de confirmar el pago:
         //  1) la moneda reportada por MP debe ser MXN (la tienda solo cobra en
         //     pesos); cualquier otra cosa es anómala y no se procesa.
@@ -294,6 +307,91 @@ export async function POST(req: NextRequest) {
           }
         }
       }
+    } else if (
+      info &&
+      info.referencia &&
+      (info.estado === "refunded" ||
+        info.estado === "charged_back" ||
+        info.estado === "cancelled")
+    ) {
+      // C-008: reembolso / contracargo / cancelación de un pago. Sin esto, un
+      // pedido reembolsado quedaba 'pagado' con el stock descontado.
+      const admin = crearClienteAdmin();
+      if (!admin) {
+        capturarError(
+          "mp.webhook.sin_service_role",
+          "Reembolso/contracargo sin SUPABASE_SERVICE_ROLE_KEY",
+          { referencia: info.referencia },
+        );
+        return new Response("error", { status: 500 });
+      }
+
+      // Reembolso PARCIAL: no se revierte automáticamente (requiere criterio de
+      // negocio sobre qué reponer). Se marca para revisión manual y se acusa
+      // recibo (200) para que MP no reintente.
+      const esParcial =
+        info.estado === "refunded" &&
+        info.montoReembolsado != null &&
+        info.monto != null &&
+        info.montoReembolsado + 0.01 < info.monto;
+      if (esParcial) {
+        capturarError(
+          "mp.webhook.reembolso_parcial",
+          "Reembolso parcial: requiere revisión manual",
+          {
+            referencia: info.referencia,
+            montoReembolsado: info.montoReembolsado,
+            monto: info.monto,
+          },
+        );
+        await registrarEvento(admin, {
+          paymentId: String(paymentId),
+          tipo,
+          referencia: info.referencia,
+          resultado: "reembolso_parcial",
+          procesadoOk: false,
+          detalle: {
+            montoReembolsado: info.montoReembolsado,
+            monto: info.monto,
+          },
+        });
+        return new Response("ok", { status: 200 });
+      }
+
+      // Reversión TOTAL: repone stock, marca el pago rechazado y el pedido
+      // cancelado (idempotente). Si falla, 500 para que MP reintente.
+      const { data: r, error: rpcError } = await admin.rpc(
+        "revertir_pago_externo",
+        { p_numero: info.referencia, p_referencia: String(paymentId) },
+      );
+      if (rpcError || (r as { ok?: boolean })?.ok === false) {
+        capturarError("mp.webhook.reversion_fallida", rpcError ?? r, {
+          referencia: info.referencia,
+          estado: info.estado,
+        });
+        await registrarEvento(admin, {
+          paymentId: String(paymentId),
+          tipo,
+          referencia: info.referencia,
+          resultado: "error",
+          procesadoOk: false,
+          detalle: { error: rpcError ?? r, estado: info.estado },
+        });
+        return new Response("error", { status: 500 });
+      }
+
+      log("info", "mp.webhook.revertido", {
+        referencia: info.referencia,
+        estado: info.estado,
+      });
+      await registrarEvento(admin, {
+        paymentId: String(paymentId),
+        tipo,
+        referencia: info.referencia,
+        resultado: "revertido",
+        procesadoOk: true,
+        detalle: { estado: info.estado },
+      });
     }
 
     return new Response("ok", { status: 200 });

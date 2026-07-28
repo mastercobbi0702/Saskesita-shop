@@ -36,6 +36,8 @@ vi.mock("@/lib/correo/resend", () => ({
   enviarCorreo: enviarCorreoMock,
 }));
 vi.mock("@/lib/log", () => ({ log: vi.fn() }));
+// La observabilidad usa `server-only` + Sentry: la mockeamos para no cargarlos.
+vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
 
 import { POST } from "@/app/api/mercadopago/webhook/route";
 
@@ -112,8 +114,25 @@ function fakeAdmin(opts: {
 function pagoAprobadoMXN(monto = 1100) {
   verificarPagoMock.mockResolvedValue({
     aprobado: true,
+    estado: "approved",
     referencia: REFERENCIA,
     monto,
+    montoReembolsado: null,
+    moneda: "MXN",
+  });
+}
+
+/** Pago NO aprobado con un estado dado (refunded/charged_back/cancelled). */
+function pagoConEstado(
+  estado: string,
+  opts: { monto?: number; montoReembolsado?: number | null } = {},
+) {
+  verificarPagoMock.mockResolvedValue({
+    aprobado: false,
+    estado,
+    referencia: REFERENCIA,
+    monto: opts.monto ?? 1100,
+    montoReembolsado: opts.montoReembolsado ?? null,
     moneda: "MXN",
   });
 }
@@ -330,5 +349,73 @@ describe("webhook Mercado Pago · correo de pago confirmado (best-effort)", () =
     const res = await POST(pedir());
     expect(res.status).toBe(500);
     expect(enviarCorreoMock).not.toHaveBeenCalled();
+  });
+
+  // ─────────────── C-016: fail-CLOSED sin service_role ───────────────
+  it("C-016: pago aprobado sin service_role responde 500 (no 200), para que MP reintente", async () => {
+    pagoAprobadoMXN();
+    crearClienteAdminMock.mockReturnValue(null);
+
+    const res = await POST(pedir());
+    // Antes respondía 200 y el cobro se perdía; ahora 500 → MP reintenta.
+    expect(res.status).toBe(500);
+  });
+
+  // ─────────────── C-008: reembolsos / contracargos ───────────────
+  it("reembolso TOTAL revierte el pago (llama revertir_pago_externo) y responde 200", async () => {
+    pagoConEstado("refunded", { monto: 1100, montoReembolsado: 1100 });
+    const admin = fakeAdmin({ rpc: { data: { ok: true }, error: null } });
+    crearClienteAdminMock.mockReturnValue(admin);
+
+    const res = await POST(pedir());
+    expect(res.status).toBe(200);
+    expect(admin.rpc).toHaveBeenCalledWith(
+      "revertir_pago_externo",
+      expect.objectContaining({ p_numero: REFERENCIA }),
+    );
+  });
+
+  it("contracargo (charged_back) también revierte el pago", async () => {
+    pagoConEstado("charged_back");
+    const admin = fakeAdmin({ rpc: { data: { ok: true }, error: null } });
+    crearClienteAdminMock.mockReturnValue(admin);
+
+    const res = await POST(pedir());
+    expect(res.status).toBe(200);
+    expect(admin.rpc).toHaveBeenCalledWith(
+      "revertir_pago_externo",
+      expect.anything(),
+    );
+  });
+
+  it("reembolso PARCIAL NO revierte automáticamente (revisión manual) y responde 200", async () => {
+    pagoConEstado("refunded", { monto: 1100, montoReembolsado: 400 });
+    const admin = fakeAdmin({ rpc: { data: { ok: true }, error: null } });
+    crearClienteAdminMock.mockReturnValue(admin);
+
+    const res = await POST(pedir());
+    expect(res.status).toBe(200);
+    // No debe intentar revertir el pago: es un reembolso parcial.
+    expect(admin.rpc).not.toHaveBeenCalledWith(
+      "revertir_pago_externo",
+      expect.anything(),
+    );
+  });
+
+  it("si la reversión falla, responde 500 para que MP reintente", async () => {
+    pagoConEstado("refunded", { monto: 1100, montoReembolsado: 1100 });
+    const admin = fakeAdmin({ rpc: { data: { ok: false }, error: null } });
+    crearClienteAdminMock.mockReturnValue(admin);
+
+    const res = await POST(pedir());
+    expect(res.status).toBe(500);
+  });
+
+  it("reembolso sin service_role responde 500 (no 200)", async () => {
+    pagoConEstado("refunded");
+    crearClienteAdminMock.mockReturnValue(null);
+
+    const res = await POST(pedir());
+    expect(res.status).toBe(500);
   });
 });
