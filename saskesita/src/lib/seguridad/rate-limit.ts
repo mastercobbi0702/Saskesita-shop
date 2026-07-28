@@ -2,6 +2,7 @@ import "server-only";
 import { headers } from "next/headers";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/supabase";
+import { capturarError } from "@/lib/observabilidad";
 
 /**
  * Rate limiting de aplicación apoyado en la BD (SEC-6.7).
@@ -15,9 +16,11 @@ import type { Database } from "@/types/supabase";
  * Consume una unidad del límite para `clave` y dice si la petición está
  * PERMITIDA (`true`) o si se excedió el límite (`false`).
  *
- * FALLA-ABIERTO: si la RPC devuelve error (BD caída, función ausente, etc.) se
- * devuelve `true` para no bloquear a usuarios legítimos por un fallo nuestro.
- * El rate limit es una defensa en profundidad, no la única barrera.
+ * C-018: FALLA-CERRADO. Si la RPC devuelve error (BD caída, función ausente,
+ * etc.) se devuelve `false` (bloquea) y se ALERTA. La misma BD sostiene la
+ * operación que este límite protege (crear_pedido, login…): si el rate limit no
+ * puede evaluarse, esa operación tampoco es de fiar, y fallar abierto convertía
+ * el único freno del checkout en una barrera evadible con solo tirar la RPC.
  *
  * @param max        peticiones permitidas por ventana.
  * @param ventanaSeg tamaño de la ventana en segundos.
@@ -34,22 +37,41 @@ export async function dentroDelLimite(
     p_ventana_seg: ventanaSeg,
   });
 
-  // Ante cualquier error, fallamos abierto (permitimos) para no romper el flujo.
-  if (error) return true;
+  // Ante cualquier error, fallamos CERRADO (bloqueamos) y alertamos: un rate
+  // limit que no se puede evaluar no debe abrir la puerta.
+  if (error) {
+    capturarError("seguridad.rate_limit.fallo", error, { clave });
+    return false;
+  }
 
   return data === true;
 }
 
 /**
- * Mejor IP disponible del cliente a partir de las cabeceras del request.
+ * IP del cliente CONFIABLE a partir de las cabeceras del request.
  *
- * Toma el PRIMER valor de `x-forwarded-for` (el cliente original; los proxies
- * van añadiendo a la derecha). Si no hay cabecera, cae a "desconocido" para que
- * la clave del límite siga siendo válida (todos los sin-IP comparten cubeta).
+ * C-017: NO se puede tomar el primer valor de `x-forwarded-for`: ese extremo lo
+ * pone el cliente y es falsificable (un bot manda `X-Forwarded-For: <IP random>`
+ * y evade el rate-limit rotando el valor). El proxy de confianza (Vercel) añade
+ * SU valor a la DERECHA y además expone la IP real del conector en `x-real-ip`.
+ * Preferimos `x-real-ip`; si no está, tomamos el ÚLTIMO segmento de
+ * `x-forwarded-for` (el que puso el proxy más cercano, no el cliente).
  */
 export async function ipDeCabeceras(): Promise<string> {
   const cabeceras = await headers();
-  return (
-    cabeceras.get("x-forwarded-for")?.split(",")[0]?.trim() || "desconocido"
-  );
+
+  const real = cabeceras.get("x-real-ip")?.trim();
+  if (real) return real;
+
+  const xff = cabeceras.get("x-forwarded-for");
+  if (xff) {
+    const partes = xff
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    // El último es el añadido por el proxy de confianza, no por el cliente.
+    if (partes.length > 0) return partes[partes.length - 1];
+  }
+
+  return "desconocido";
 }
