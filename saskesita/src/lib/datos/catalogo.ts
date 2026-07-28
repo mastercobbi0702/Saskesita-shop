@@ -116,12 +116,18 @@ function stockDeVariante(v: RowVariante): number {
   return Math.max(0, disponible);
 }
 
+/** Variantes VIGENTES (C-011): las retiradas (`activo=false`) no cuentan en el
+ *  catálogo público — su stock y precio no deben aparecer en la tarjeta. */
+function variantesVigentes(row: RowProducto): RowVariante[] {
+  return (row.variantes ?? []).filter((v) => v.activo !== false);
+}
+
 function stockTotal(row: RowProducto): number {
-  return (row.variantes ?? []).reduce((s, v) => s + stockDeVariante(v), 0);
+  return variantesVigentes(row).reduce((s, v) => s + stockDeVariante(v), 0);
 }
 
 function precioDesde(row: RowProducto): number {
-  const precios = (row.variantes ?? [])
+  const precios = variantesVigentes(row)
     .map((v) => v.precio_override ?? row.precio_base)
     .filter((p): p is number => typeof p === "number");
   return precios.length ? Math.min(...precios) : row.precio_base;
@@ -153,7 +159,7 @@ function aTarjeta(row: RowProducto): Producto {
 }
 
 const SELECT_TARJETA =
-  "id,nombre,slug,marca,precio_base,es_preventa,anticipo_pct,imagenes,categorias(nombre,slug,icono),variantes(precio_override,inventario(stock_actual,stock_reservado))";
+  "id,nombre,slug,marca,precio_base,es_preventa,anticipo_pct,imagenes,categorias(nombre,slug,icono),variantes(precio_override,activo,inventario(stock_actual,stock_reservado))";
 
 export interface FiltrosCatalogo {
   categoria?: string; // slug

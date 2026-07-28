@@ -199,6 +199,13 @@ export async function iniciarPagoMercadoPagoAction(
 ): Promise<ResultadoPagoMP> {
   if (!mercadoPagoActivo()) return { estado: "no_configurado" };
 
+  const supabase = await createClient();
+  // C-020: freno al abuso de generación de enlaces de pago por IP.
+  const ip = await ipDeCabeceras();
+  if (!(await dentroDelLimite(supabase, `pago-mp:${ip}`, 15, 60))) {
+    return { estado: "error", error: "Demasiados intentos. Espera un momento." };
+  }
+
   const pedido = await obtenerPedidoPublico(numero, email);
   if (!pedido) return { estado: "error", error: "No se encontró el pedido." };
 
@@ -242,6 +249,14 @@ export async function previsualizarCuponAction(
   if (!code) return { ok: false, motivo: "Escribe un código de cupón." };
 
   const supabase = await createClient();
+  // C-020: la previsualización revela si un código existe; sin freno se puede
+  // ENUMERAR cupones. Límite por IP (más holgado que el checkout: se prueba al
+  // teclear, pero acota el barrido masivo).
+  const ip = await ipDeCabeceras();
+  if (!(await dentroDelLimite(supabase, `cupon:${ip}`, 30, 60))) {
+    return { ok: false, motivo: "Demasiados intentos. Espera un momento." };
+  }
+
   const { data, error } = await supabase.rpc("previsualizar_cupon", {
     p_codigo: code,
     p_subtotal: Number.isFinite(subtotal) ? subtotal : 0,

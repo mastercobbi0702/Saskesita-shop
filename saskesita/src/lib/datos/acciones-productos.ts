@@ -352,15 +352,53 @@ export async function actualizarProductoAction(
     .filter((vid) => !idsEnviados.has(vid));
 
   if (idsABorrar.length > 0) {
-    const { error: errDel } = await supabase
-      .from("variantes")
-      .delete()
-      .in("id", idsABorrar);
-    if (errDel) {
-      return {
-        ok: false,
-        error: "No se pudieron eliminar variantes retiradas.",
-      };
+    // C-011: NO borrar físicamente variantes con historial. El FK de
+    // movimientos_inventario es ON DELETE CASCADE (borrar la variante destruye
+    // su historial de ventas) y el de pedido_items es SET NULL (desliga pedidos
+    // pasados). Las que tienen historial se DESACTIVAN (activo=false); solo se
+    // borran de verdad las que no tienen ninguna referencia.
+    const [{ data: conMov }, { data: conItems }] = await Promise.all([
+      supabase
+        .from("movimientos_inventario")
+        .select("variante_id")
+        .in("variante_id", idsABorrar),
+      supabase
+        .from("pedido_items")
+        .select("variante_id")
+        .in("variante_id", idsABorrar),
+    ]);
+    const conHistorial = new Set(
+      [
+        ...(conMov ?? []).map((m) => m.variante_id),
+        ...(conItems ?? []).map((i) => i.variante_id),
+      ].filter((vid): vid is string => !!vid),
+    );
+    const aDesactivar = idsABorrar.filter((vid) => conHistorial.has(vid));
+    const aBorrar = idsABorrar.filter((vid) => !conHistorial.has(vid));
+
+    if (aDesactivar.length > 0) {
+      const { error } = await supabase
+        .from("variantes")
+        .update({ activo: false })
+        .in("id", aDesactivar);
+      if (error) {
+        return {
+          ok: false,
+          error: "No se pudieron retirar variantes con historial.",
+        };
+      }
+    }
+    if (aBorrar.length > 0) {
+      const { error } = await supabase
+        .from("variantes")
+        .delete()
+        .in("id", aBorrar);
+      if (error) {
+        return {
+          ok: false,
+          error: "No se pudieron eliminar variantes retiradas.",
+        };
+      }
     }
   }
 
@@ -388,7 +426,18 @@ export async function actualizarProductoAction(
         return { ok: false, error: "No se pudo actualizar una variante." };
       }
 
-      // Ajustar stock (upsert por si faltara la fila de inventario).
+      // C-034: ajustar stock DEJANDO TRAZA. Antes se sobrescribía stock_actual
+      // con un valor absoluto sin registrar el movimiento, rompiendo la
+      // auditoría append-only (0017). Leemos el stock actual, calculamos el
+      // delta y, si cambió, registramos un movimiento 'ajuste'.
+      const { data: invPrev } = await supabase
+        .from("inventario")
+        .select("stock_actual")
+        .eq("variante_id", v.id)
+        .maybeSingle();
+      const stockPrevio = invPrev?.stock_actual ?? 0;
+      const delta = v.stock - stockPrevio;
+
       const { error: errInv } = await supabase.from("inventario").upsert(
         {
           variante_id: v.id,
@@ -399,6 +448,16 @@ export async function actualizarProductoAction(
       );
       if (errInv) {
         return { ok: false, error: "No se pudo actualizar el inventario." };
+      }
+      if (delta !== 0) {
+        // El movimiento es la bitácora, no la fuente de verdad del stock: un
+        // fallo aquí no debe abortar la edición ya aplicada (best-effort).
+        await supabase.from("movimientos_inventario").insert({
+          variante_id: v.id,
+          delta,
+          motivo: "ajuste",
+          nota: "ajuste_manual_editor",
+        });
       }
     } else {
       // Crear variante nueva + inventario.
