@@ -33,6 +33,9 @@ const esquemaEnv = z.object({
   // Resend (correo transaccional). Sin clave no se envían correos.
   RESEND_API_KEY: z.string().min(1).optional(),
   EMAIL_FROM: z.string().min(1).optional(),
+  // Sentry (observabilidad de servidor). Sin DSN los errores solo van al logger
+  // estructurado; con DSN además alertan en Sentry (ver instrumentation.ts).
+  SENTRY_DSN: z.string().min(1).optional(),
 
   // ── Públicas (también usadas en server-side) ──
   // Requeridas para que los clientes de Supabase funcionen. En build de CI sin
@@ -73,6 +76,7 @@ export const env: Env = resultado.success
       MERCADOPAGO_WEBHOOK_SECRET: process.env.MERCADOPAGO_WEBHOOK_SECRET,
       RESEND_API_KEY: process.env.RESEND_API_KEY,
       EMAIL_FROM: process.env.EMAIL_FROM,
+      SENTRY_DSN: process.env.SENTRY_DSN,
       NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
       NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
     } as Env);

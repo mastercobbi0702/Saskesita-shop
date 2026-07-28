@@ -10,6 +10,7 @@ import { mercadoPagoActivo, crearPreferencia } from "@/lib/pagos/mercadopago";
 import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
 import { correoConfirmacionPedido } from "@/lib/correo/plantillas";
 import { dentroDelLimite, ipDeCabeceras } from "@/lib/seguridad/rate-limit";
+import { capturarError } from "@/lib/observabilidad";
 import { esPuntoEntregaValido } from "@/lib/constantes";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 
@@ -135,6 +136,11 @@ export async function crearPedidoAction(
 
   if (error) {
     const codigo = (error.message ?? "").match(/[A-Z_]{4,}/)?.[0] ?? "";
+    // C-004/C-024: un error INESPERADO (no un rechazo de negocio conocido como
+    // SIN_STOCK) deja traza y alerta; los rechazos conocidos son normales.
+    if (!MENSAJES[codigo]) {
+      capturarError("pedido.crear.fallo_inesperado", error, { codigo });
+    }
     return {
       ok: false,
       error:
@@ -210,7 +216,11 @@ export async function iniciarPagoMercadoPagoAction(
     baseUrl: origin,
   });
 
-  if ("error" in pref) return { estado: "error", error: pref.error };
+  if ("error" in pref) {
+    // C-004: no poder iniciar el pago con tarjeta es pérdida de venta directa.
+    capturarError("pago.mp.iniciar_fallo", pref.error, { numero });
+    return { estado: "error", error: pref.error };
+  }
   return { estado: "ok", url: pref.url };
 }
 
