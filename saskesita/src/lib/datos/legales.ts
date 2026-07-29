@@ -1,5 +1,5 @@
 import { unstable_cache } from "next/cache";
-import { crearClienteAdmin } from "@/lib/supabase/admin";
+import { crearClientePublico } from "@/lib/supabase/publico";
 import {
   CLAVES_LEGALES,
   leerContenidoLegal,
@@ -10,11 +10,12 @@ import {
  * Lectura PÚBLICA (lado servidor) del contenido editable de los documentos
  * legales, guardado en `configuracion` bajo las claves `legal_*`.
  *
- * Por RLS, `configuracion` solo es accesible para la administradora o con
- * service_role, y la RPC `obtener_config_publica` únicamente expone las claves
- * del checkout. Para no requerir migración, aquí se lee con el cliente
- * service_role (solo servidor, solo estas claves conocidas y solo lectura),
- * cacheado con el mismo patrón tag/revalidate que `obtenerConfigCheckout`.
+ * MÍNIMO PRIVILEGIO (C-033): se lee con el cliente ANÓNIMO. La migración 0030
+ * añade una policy RLS que permite a anon leer EXCLUSIVAMENTE las claves
+ * `legal_*` de `configuracion`; el resto (tarifas, CLABE, umbrales) sigue
+ * cerrado. Antes se usaba la service_role key (omite RLS) solo por no requerir
+ * migración; ya no hace falta esa llave privilegiada para una lectura pública.
+ * Cacheado con el mismo patrón tag/revalidate que `obtenerConfigCheckout`.
  *
  * Si la clave no existe (o no hay entorno, p. ej. build sin secretos) se
  * devuelve `null` y la página pública usa su texto oficial hardcodeado.
@@ -30,7 +31,7 @@ const SIN_CONTENIDOS: ContenidosLegales = {
 
 /** Contenidos legales editables (sin caché, uso interno). */
 async function obtenerContenidosLegalesImpl(): Promise<ContenidosLegales> {
-  const supabase = crearClienteAdmin();
+  const supabase = crearClientePublico();
   if (!supabase) return { ...SIN_CONTENIDOS };
 
   try {

@@ -64,7 +64,8 @@ export async function actualizarSesion(request: NextRequest) {
   //
   // - Sin MFA → currentLevel y nextLevel coinciden ('aal1'/'aal1'): no bloquea.
   // - Con MFA ya verificada en la sesión → 'aal2'/'aal2': no bloquea.
-  // - Cualquier error o data nulo → no bloquea (evita lockouts del admin).
+  // - Si NO se puede determinar el AAL → se decide por los factores enrolados
+  //   (fail-closed, C-032): con un TOTP verificado, exige el reto.
   //
   // La consulta de AAL va DESPUÉS de getUser() para no romper el patrón
   // oficial de @supabase/ssr (nada de lógica entre createServerClient y
@@ -110,8 +111,17 @@ export async function actualizarSesion(request: NextRequest) {
  * Indica si el usuario tiene un segundo factor verificado pendiente de pasar
  * en esta sesión: `currentLevel === 'aal1'` y `nextLevel === 'aal2'`.
  *
- * Ante cualquier error o respuesta vacía devuelve `false` para no bloquear el
- * acceso (preferimos no provocar lockouts del panel admin).
+ * FAIL-CLOSED (C-032): antes, ante cualquier error o respuesta vacía de la
+ * consulta de AAL se devolvía `false` (= "no requiere 2FA"), de modo que un
+ * fallo transitorio dejaba entrar al panel SALTÁNDOSE el segundo factor. Ahora,
+ * cuando no se puede determinar el AAL, se decide por los factores enrolados:
+ *
+ * - AAL legible → regla normal (aal1→aal2 exige el reto; si no, no bloquea).
+ * - AAL ilegible pero HAY un TOTP verificado → exige el reto (no dejamos pasar
+ *   por un error transitorio a quien tiene 2FA).
+ * - AAL ilegible y SIN factores verificados → no hay 2FA que exigir.
+ * - Doble fallo (ni AAL ni factores) → se bloquea de forma conservadora: en un
+ *   portón de admin preferimos negar el acceso a concederlo por un fallo raro.
  */
 async function necesitaSegundoFactor(
   supabase: ReturnType<typeof createServerClient>,
@@ -119,13 +129,21 @@ async function necesitaSegundoFactor(
   try {
     const { data, error } =
       await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-
-    if (error || !data) {
-      return false;
+    if (!error && data) {
+      return data.currentLevel === "aal1" && data.nextLevel === "aal2";
     }
-
-    return data.currentLevel === "aal1" && data.nextLevel === "aal2";
   } catch {
-    return false;
+    // Cae al fallback por factores enrolados.
+  }
+
+  // No se pudo leer el AAL: decidir por los factores TOTP enrolados.
+  try {
+    const { data, error } = await supabase.auth.mfa.listFactors();
+    if (error || !data) return true; // ni AAL ni factores → bloquear
+    return (data.totp ?? []).some(
+      (f: { status: string }) => f.status === "verified",
+    );
+  } catch {
+    return true; // doble fallo → bloquear (portón de admin)
   }
 }
