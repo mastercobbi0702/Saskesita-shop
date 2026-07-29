@@ -189,12 +189,17 @@ export const obtenerCategorias = unstable_cache(
 );
 
 /** Lista productos activos del catálogo, con filtros (sin caché, uso interno). */
-async function listarProductosImpl(
-  filtros: FiltrosCatalogo = {},
-): Promise<Producto[]> {
-  const supabase = crearClientePublico();
-  if (!supabase) return [];
+/** Productos por página en el catálogo público (C-035: paginación). */
+export const CATALOGO_POR_PAGINA = 24;
 
+/**
+ * Construye la consulta base del catálogo (filtros de categoría/preventa/texto y
+ * orden), SIN ejecutarla. Devuelve `null` si se pidió una categoría inexistente.
+ */
+async function construirConsultaCatalogo(
+  supabase: NonNullable<ReturnType<typeof crearClientePublico>>,
+  filtros: FiltrosCatalogo,
+) {
   let categoriaId: string | undefined;
   if (filtros.categoria) {
     const { data: cat } = await supabase
@@ -202,7 +207,7 @@ async function listarProductosImpl(
       .select("id")
       .eq("slug", filtros.categoria)
       .maybeSingle();
-    if (!cat) return [];
+    if (!cat) return null;
     categoriaId = (cat as { id: string }).id;
   }
 
@@ -222,19 +227,73 @@ async function listarProductosImpl(
     q = q.order("precio_base", { ascending: false });
   else q = q.order("creado_en", { ascending: false });
 
-  const { data, error } = await q;
-  if (error || !data) return [];
+  // Envuelto en un objeto: el builder de Supabase es "thenable", y devolverlo
+  // pelado desde una función async haría que `await` EJECUTE la consulta antes
+  // de que podamos añadirle `.range()`.
+  return { q };
+}
 
-  const rows = data as RowProducto[];
-  // Ocultar agotados (requisito del cliente): NUNCA listamos productos de
-  // CONTADO sin stock disponible. Las PREVENTAS sí se muestran (se reservan aun
-  // sin stock físico). El filtro `disponibles` (chip) además exige stock real,
-  // ocultando también las preventas sin existencias.
+/**
+ * Oculta agotados: NUNCA listamos productos de CONTADO sin stock disponible;
+ * las PREVENTAS sí se muestran (se reservan aun sin stock físico). El filtro
+ * `disponibles` (chip) además exige stock real, ocultando preventas sin
+ * existencias.
+ */
+function filtrarDisponibles(
+  rows: RowProducto[],
+  soloDisponibles: boolean,
+): RowProducto[] {
   const sinAgotados = rows.filter((r) => r.es_preventa || stockTotal(r) > 0);
-  const filtradas = filtros.disponibles
+  return soloDisponibles
     ? sinAgotados.filter((r) => stockTotal(r) > 0)
     : sinAgotados;
-  return filtradas.map(aTarjeta);
+}
+
+async function listarProductosImpl(
+  filtros: FiltrosCatalogo = {},
+): Promise<Producto[]> {
+  const supabase = crearClientePublico();
+  if (!supabase) return [];
+  const consulta = await construirConsultaCatalogo(supabase, filtros);
+  if (!consulta) return [];
+  const { q } = consulta;
+
+  const { data, error } = await q;
+  if (error || !data) return [];
+  return filtrarDisponibles(data as RowProducto[], !!filtros.disponibles).map(
+    aTarjeta,
+  );
+}
+
+/**
+ * C-035: variante PAGINADA para el catálogo público, que acota la consulta con
+ * `.range()` en vez de traer TODO el catálogo. `hayMas` se estima sobre-leyendo
+ * una fila: como los agotados se filtran en memoria, una página puede mostrar
+ * ligeramente menos de `CATALOGO_POR_PAGINA` (aceptable en una boutique).
+ */
+async function listarProductosPaginadoImpl(
+  filtros: FiltrosCatalogo,
+  pagina: number,
+  porPagina: number = CATALOGO_POR_PAGINA,
+): Promise<{ productos: Producto[]; hayMas: boolean }> {
+  const supabase = crearClientePublico();
+  if (!supabase) return { productos: [], hayMas: false };
+  const consulta = await construirConsultaCatalogo(supabase, filtros);
+  if (!consulta) return { productos: [], hayMas: false };
+  const { q } = consulta;
+
+  const desde = (Math.max(1, pagina) - 1) * porPagina;
+  // Sobre-lee 1 fila (rango de tamaño +1) para saber si hay página siguiente.
+  const { data, error } = await q.range(desde, desde + porPagina);
+  if (error || !data) return { productos: [], hayMas: false };
+
+  const rows = data as RowProducto[];
+  const hayMas = rows.length > porPagina;
+  const productos = filtrarDisponibles(
+    rows.slice(0, porPagina),
+    !!filtros.disponibles,
+  ).map(aTarjeta);
+  return { productos, hayMas };
 }
 
 /**
@@ -245,6 +304,13 @@ async function listarProductosImpl(
 export const listarProductos = unstable_cache(
   listarProductosImpl,
   ["listar-productos"],
+  { tags: ["catalogo", "productos"], revalidate: REVALIDATE_CATALOGO_S },
+);
+
+/** Catálogo PAGINADO (C-035). Cada (filtros, página) se cachea por separado. */
+export const listarProductosPaginado = unstable_cache(
+  listarProductosPaginadoImpl,
+  ["listar-productos-paginado"],
   { tags: ["catalogo", "productos"], revalidate: REVALIDATE_CATALOGO_S },
 );
 

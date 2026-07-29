@@ -265,8 +265,19 @@ interface PagoPorValidarRow {
  * entrega se confirman al entregar; no deben aprobarse desde esta bandeja para
  * no descontar stock antes de cobrar.
  */
-export async function listarPagosPorValidar(): Promise<PagoPorValidar[]> {
+/** Pagos por validar mostrados por página en la bandeja. */
+export const PAGOS_POR_VALIDAR_POR_PAGINA = 20;
+
+/**
+ * C-035: bandeja de validación PAGINADA. Antes traía TODOS los pagos pendientes
+ * y generaba una URL firmada por cada comprobante — con muchos pendientes la
+ * página se hacía lenta. Ahora acota con `.range()` y devuelve si hay más.
+ */
+export async function listarPagosPorValidar(
+  pagina = 1,
+): Promise<{ pagos: PagoPorValidar[]; hayMas: boolean }> {
   const supabase = await createClient();
+  const desde = (Math.max(1, pagina) - 1) * PAGOS_POR_VALIDAR_POR_PAGINA;
 
   const { data, error } = await supabase
     .from("pagos")
@@ -275,11 +286,15 @@ export async function listarPagosPorValidar(): Promise<PagoPorValidar[]> {
     )
     .eq("estado", "pendiente")
     .eq("tipo", "transferencia_manual")
-    .order("creado_en", { ascending: false });
+    .order("creado_en", { ascending: false })
+    // Sobre-lee 1 fila para saber si hay página siguiente.
+    .range(desde, desde + PAGOS_POR_VALIDAR_POR_PAGINA);
 
-  if (error || !data) return [];
+  if (error || !data) return { pagos: [], hayMas: false };
 
-  return (data as unknown as PagoPorValidarRow[]).map((p) => {
+  const rows = data as unknown as PagoPorValidarRow[];
+  const hayMas = rows.length > PAGOS_POR_VALIDAR_POR_PAGINA;
+  const pagos = rows.slice(0, PAGOS_POR_VALIDAR_POR_PAGINA).map((p) => {
     // El comprobante más reciente del pago (el cliente puede resubir).
     const comprobante = (p.comprobantes ?? [])
       .slice()
@@ -294,6 +309,7 @@ export async function listarPagosPorValidar(): Promise<PagoPorValidar[]> {
       pedido: p.pedidos,
     };
   });
+  return { pagos, hayMas };
 }
 
 // ---------------------------------------------------------------------------
