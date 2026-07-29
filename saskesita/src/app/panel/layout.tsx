@@ -99,7 +99,7 @@ export default async function LayoutPanel({
         </div>
       </aside>
 
-      <main className="flex-1 px-5 py-6 md:px-8 md:py-8">{children}</main>
+      <main id="contenido" tabIndex={-1} className="flex-1 px-5 py-6 md:px-8 md:py-8">{children}</main>
     </div>
   );
 }

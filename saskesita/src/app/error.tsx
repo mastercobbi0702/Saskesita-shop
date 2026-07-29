@@ -24,7 +24,7 @@ export default function Error({
   const reintentar = () => (unstable_retry ?? reset)();
 
   return (
-    <main className="flex flex-1 items-center justify-center bg-fondo px-7 py-24">
+    <main id="contenido" tabIndex={-1} className="flex flex-1 items-center justify-center bg-fondo px-7 py-24">
       <div className="max-w-[460px] text-center">
         <div className="mb-4 text-[72px] leading-none" aria-hidden>
           🌸

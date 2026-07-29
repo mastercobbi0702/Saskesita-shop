@@ -46,7 +46,7 @@ export default async function CheckoutPage() {
         </div>
       </header>
 
-      <main className="flex-1">
+      <main id="contenido" tabIndex={-1} className="flex-1">
         <div className="mx-auto max-w-[1100px] px-7">
           <FormularioCheckout
             config={config}

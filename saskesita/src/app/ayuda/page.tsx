@@ -29,7 +29,7 @@ export default async function AyudaPage() {
   return (
     <>
       <Header />
-      <main className="flex-1">
+      <main id="contenido" tabIndex={-1} className="flex-1">
         <article className="mx-auto max-w-[820px] px-7 py-12 text-[#4a463f] leading-relaxed">
           <p className="mb-2 text-[12px] uppercase tracking-[0.3em] text-dorado-osc">
             Estamos para ayudarte

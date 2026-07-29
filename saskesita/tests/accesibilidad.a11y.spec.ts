@@ -23,6 +23,9 @@ import { test, expect } from "./fixtures";
 const RUTAS_PUBLICAS = [
   "/",
   "/catalogo",
+  // C-040: la ficha de producto (página de dinero dinámica) también entra al
+  // gate de axe. Usa el slug del seed.
+  "/producto/figura-nendoroid-sakura",
   "/carrito",
   "/checkout",
   "/contacto",

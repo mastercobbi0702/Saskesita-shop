@@ -54,7 +54,7 @@ export default async function Home() {
     <>
       <Header />
 
-      <main className="flex-1">
+      <main id="contenido" tabIndex={-1} className="flex-1">
         {/* HERO */}
         <section className="overflow-hidden border-b border-linea bg-[linear-gradient(135deg,var(--rosa-suave)_0%,var(--crema)_55%,var(--beige)_130%)]">
           <div className="mx-auto flex min-h-[430px] max-w-[1180px] flex-col items-center gap-10 px-7 py-[30px] text-center md:flex-row md:text-left">

@@ -100,6 +100,9 @@ export default async function ProductoPage({
   // URL absoluta de la ficha (canonical, JSON-LD y botón de compartir).
   const urlProducto = `${SITIO}/producto/${slug}`;
 
+  // Contado sin stock: agotado (las preventas se reservan aunque no haya stock).
+  const agotado = !producto.esPreventa && producto.stockTotal <= 0;
+
   // "Foto" de tarjeta del producto para el contexto de favoritos (guarda los
   // mismos campos que usa `TarjetaProducto` en el listado y en /favoritos).
   const productoTarjeta: Producto = {
@@ -110,7 +113,7 @@ export default async function ProductoPage({
     precio: formatearPrecio(precioMin),
     marca: producto.marca,
     preventa: producto.esPreventa,
-    agotado: !producto.esPreventa && producto.stockTotal <= 0,
+    agotado,
     anticipo:
       producto.esPreventa && producto.anticipoPct
         ? `anticipo ${producto.anticipoPct}%`
@@ -134,9 +137,13 @@ export default async function ProductoPage({
       "@type": "Offer",
       price: precioMin.toFixed(2),
       priceCurrency: "MXN",
-      availability: producto.esPreventa
-        ? "https://schema.org/PreOrder"
-        : "https://schema.org/InStock",
+      // C-026: coherente con el stock real. Un contado AGOTADO no debe
+      // declararse InStock (Google penaliza los datos estructurados incoherentes).
+      availability: agotado
+        ? "https://schema.org/OutOfStock"
+        : producto.esPreventa
+          ? "https://schema.org/PreOrder"
+          : "https://schema.org/InStock",
       // Todo es pieza nueva importada; la vigencia del precio se recalcula en
       // cada render del servidor (fin del año en curso).
       itemCondition: "https://schema.org/NewCondition",
@@ -195,7 +202,7 @@ export default async function ProductoPage({
       />
       <Header />
 
-      <main className="flex-1">
+      <main id="contenido" tabIndex={-1} className="flex-1">
         <div className="mx-auto max-w-[1180px] px-7">
           {/* Migas */}
           <div className="py-[22px] text-[12.5px] tracking-[0.04em] text-gris">
