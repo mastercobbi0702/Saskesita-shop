@@ -4,7 +4,7 @@ import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
 import TarjetaProducto from "@/components/tienda/TarjetaProducto";
 import {
-  listarProductos,
+  listarProductosPaginado,
   obtenerCategorias,
   type FiltrosCatalogo,
 } from "@/lib/datos/catalogo";
@@ -15,6 +15,7 @@ type Params = {
   preventa?: string;
   disponibles?: string;
   q?: string;
+  pagina?: string;
 };
 
 /** Construye un querystring conservando los filtros y cambiando algunos. */
@@ -23,6 +24,9 @@ function conParams(actuales: Params, cambios: Partial<Params>): string {
   for (const [k, v] of Object.entries({ ...actuales, ...cambios })) {
     if (v) merged[k] = String(v);
   }
+  // Cambiar un filtro vuelve a la página 1; solo se conserva `pagina` cuando el
+  // propio enlace de paginación la fija explícitamente.
+  if (!("pagina" in cambios)) delete merged.pagina;
   const qs = new URLSearchParams(merged).toString();
   return qs ? `/catalogo?${qs}` : "/catalogo";
 }
@@ -64,9 +68,10 @@ export default async function CatalogoPage({
     q: consulta,
   };
 
-  const [categorias, productos] = await Promise.all([
+  const pagina = Math.max(1, Number(sp.pagina) || 1);
+  const [categorias, { productos, hayMas }] = await Promise.all([
     obtenerCategorias(),
-    listarProductos(filtros),
+    listarProductosPaginado(filtros, pagina),
   ]);
 
   const categoriaActiva = categorias.find((c) => c.slug === sp.categoria);
@@ -187,6 +192,43 @@ export default async function CatalogoPage({
                     />
                   ))}
                 </div>
+              )}
+
+              {/* C-035: paginación. Prev/Next conservan los filtros; cambiar un
+                  filtro vuelve a página 1 (ver conParams). */}
+              {(pagina > 1 || hayMas) && (
+                <nav
+                  aria-label="Paginación del catálogo"
+                  className="mt-10 flex items-center justify-center gap-4"
+                >
+                  {pagina > 1 ? (
+                    <Link
+                      href={conParams(sp, { pagina: String(pagina - 1) })}
+                      rel="prev"
+                      className="rounded-[8px] border border-linea px-4 py-2 text-sm text-tinta transition-colors hover:border-dorado"
+                    >
+                      ← Anterior
+                    </Link>
+                  ) : (
+                    <span className="rounded-[8px] border border-linea px-4 py-2 text-sm text-gris opacity-50">
+                      ← Anterior
+                    </span>
+                  )}
+                  <span className="text-sm text-gris">Página {pagina}</span>
+                  {hayMas ? (
+                    <Link
+                      href={conParams(sp, { pagina: String(pagina + 1) })}
+                      rel="next"
+                      className="rounded-[8px] border border-linea px-4 py-2 text-sm text-tinta transition-colors hover:border-dorado"
+                    >
+                      Siguiente →
+                    </Link>
+                  ) : (
+                    <span className="rounded-[8px] border border-linea px-4 py-2 text-sm text-gris opacity-50">
+                      Siguiente →
+                    </span>
+                  )}
+                </nav>
               )}
             </section>
           </div>

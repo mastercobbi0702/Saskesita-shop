@@ -31,10 +31,16 @@ function esPdf(ruta: string): boolean {
   return ruta.toLowerCase().endsWith(".pdf");
 }
 
-export default async function PaginaValidacionPagos() {
+export default async function PaginaValidacionPagos({
+  searchParams,
+}: {
+  searchParams: Promise<{ pagina?: string }>;
+}) {
   await requiereRol(["administradora", "auxiliar"]);
 
-  const pagos = await listarPagosPorValidar();
+  const sp = await searchParams;
+  const pagina = Math.max(1, Number(sp.pagina) || 1);
+  const { pagos, hayMas } = await listarPagosPorValidar(pagina);
 
   // El comprobante vive en un bucket PRIVADO: el cliente solo recibe la RUTA,
   // así que aquí (en el servidor, con RLS de lectura del admin) generamos una
@@ -141,6 +147,40 @@ export default async function PaginaValidacionPagos() {
             );
           })}
         </ul>
+      )}
+
+      {/* C-035: paginación de la bandeja (acota los comprobantes firmados). */}
+      {(pagina > 1 || hayMas) && (
+        <nav
+          aria-label="Paginación de pagos por validar"
+          className="mt-6 flex items-center justify-center gap-4"
+        >
+          {pagina > 1 ? (
+            <Link
+              href={`/panel/validacion-pagos?pagina=${pagina - 1}`}
+              className="rounded-md border border-linea px-4 py-2 text-sm text-tinta hover:border-dorado"
+            >
+              ← Anterior
+            </Link>
+          ) : (
+            <span className="rounded-md border border-linea px-4 py-2 text-sm text-gris opacity-50">
+              ← Anterior
+            </span>
+          )}
+          <span className="text-sm text-gris">Página {pagina}</span>
+          {hayMas ? (
+            <Link
+              href={`/panel/validacion-pagos?pagina=${pagina + 1}`}
+              className="rounded-md border border-linea px-4 py-2 text-sm text-tinta hover:border-dorado"
+            >
+              Siguiente →
+            </Link>
+          ) : (
+            <span className="rounded-md border border-linea px-4 py-2 text-sm text-gris opacity-50">
+              Siguiente →
+            </span>
+          )}
+        </nav>
       )}
     </div>
   );
