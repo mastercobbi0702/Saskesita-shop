@@ -1,15 +1,15 @@
 import { test, expect } from "./fixtures";
 
 /**
- * Endpoint de salud (`GET /api/health`, SRE-04), sin sesión.
+ * Endpoint de salud (`GET /api/health`, SRE-04 · C-042), sin sesión.
  *
- * Con la Supabase local ARRIBA debe responder 200 con la forma exacta
- * `{ status: "ok", checks: { db: "ok" }, ts }` y sin filtrar detalles
- * internos (mensajes de error, SQL, etc.). Solo lectura: no muta nada.
+ * Con la Supabase local ARRIBA debe responder 200 verificando el CAMINO DEL
+ * DINERO —no solo la BD—: `db`, `checkout` (RPC de config) y `catalogo` en
+ * "ok", más `pagos` (informativo). Sin filtrar detalles internos. Solo lectura.
  */
 
 test.describe("Salud (/api/health)", () => {
-  test("responde 200 con status ok, db ok y timestamp ISO", async ({
+  test("responde 200 verificando db, checkout y catalogo", async ({
     request,
   }) => {
     const respuesta = await request.get("/api/health");
@@ -17,13 +17,22 @@ test.describe("Salud (/api/health)", () => {
 
     const cuerpo = (await respuesta.json()) as {
       status: string;
-      checks: { db: string };
+      checks: {
+        db: string;
+        checkout: string;
+        catalogo: string;
+        pagos: string;
+      };
       ts: string;
     };
     expect(cuerpo.status).toBe("ok");
-    expect(cuerpo.checks).toEqual({ db: "ok" });
+    expect(cuerpo.checks.db).toBe("ok");
+    // C-042: el health verifica que la ruta de cobro y el catálogo respondan.
+    expect(cuerpo.checks.checkout).toBe("ok");
+    expect(cuerpo.checks.catalogo).toBe("ok");
+    // `pagos` es informativo: "ok" o "sin_configurar" (ambos válidos).
+    expect(["ok", "sin_configurar"]).toContain(cuerpo.checks.pagos);
 
-    // `ts` es un timestamp ISO 8601 válido (refleja el momento REAL del check).
     expect(cuerpo.ts).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
     expect(Number.isNaN(new Date(cuerpo.ts).getTime())).toBe(false);
   });
@@ -36,8 +45,8 @@ test.describe("Salud (/api/health)", () => {
 
     // Forma cerrada de la respuesta: nada de mensajes de error ni SQL.
     expect(Object.keys(cuerpo).sort()).toEqual(["checks", "status", "ts"]);
-    expect(Object.keys(cuerpo.checks as Record<string, unknown>)).toEqual([
-      "db",
-    ]);
+    expect(
+      Object.keys(cuerpo.checks as Record<string, unknown>).sort(),
+    ).toEqual(["catalogo", "checkout", "db", "pagos"]);
   });
 });

@@ -4,6 +4,14 @@
     {
       "path": "/api/cron/stock-bajo",
       "schedule": "0 15 * * *"
+    },
+    {
+      "path": "/api/cron/liberar-reservas",
+      "schedule": "*/30 * * * *"
+    },
+    {
+      "path": "/api/cron/vencer-anticipos",
+      "schedule": "0 16 * * *"
     }
   ]
 }
