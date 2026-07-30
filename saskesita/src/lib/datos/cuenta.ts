@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { paginaSegura } from "@/lib/datos/paginacion";
 import type {
   ClienteRow,
   ComprobanteRow,
@@ -51,7 +52,7 @@ export const POR_PAGINA_CUENTA = 20;
 
 /** Calcula el rango [desde, hasta] (inclusivo) para `.range()` de una página. */
 function rango(pagina: number, porPagina = POR_PAGINA_CUENTA) {
-  const desde = Math.max(0, pagina) * porPagina;
+  const desde = paginaSegura(pagina) * porPagina;
   return { desde, hasta: desde + porPagina - 1 };
 }
 

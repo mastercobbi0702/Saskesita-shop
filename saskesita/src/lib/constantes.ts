@@ -8,6 +8,13 @@
 export const UMBRAL_STOCK_BAJO = 3;
 
 /**
+ * Tope de piezas por artículo en PREVENTA: como no hay stock físico que limite,
+ * se acota a un máximo razonable por pedido. Lo comparten la ficha de producto
+ * y el carrito para que no se desincronicen.
+ */
+export const TOPE_CANTIDAD_PREVENTA = 99;
+
+/**
  * Monto a partir del cual el envío es gratis cuando la configuración pública
  * no trae un umbral propio. Es solo un valor por defecto: la fuente de verdad
  * sigue siendo la tabla `configuracion` (ver `obtenerConfigCheckout`).

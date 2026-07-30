@@ -16,18 +16,12 @@ import { TicketCompra } from "@/components/tienda/TicketCompra";
 import { BotonImprimirTicket } from "@/components/tienda/BotonImprimirTicket";
 import { PortalImpresion } from "@/components/tienda/PortalImpresion";
 import { BotonPagarMP } from "./_componentes/boton-pagar-mp";
+import { nombrePaqueteria } from "@/lib/rastreo";
 
 export const metadata: Metadata = {
   title: "Pedido confirmado · Saskesita",
   // Página privada de cada pedido: fuera del índice de los buscadores.
   robots: { index: false, follow: false },
-};
-
-/** Etiqueta legible de la paquetería elegida. */
-const NOMBRE_PAQUETERIA: Record<string, string> = {
-  estafeta: "Estafeta",
-  fedex: "FedEx",
-  correos: "Correos de México",
 };
 
 /**
@@ -344,7 +338,7 @@ export default async function ConfirmacionPage({
                   )}
                   {pedido.paqueteria && (
                     <p className="mt-2 text-[13px] text-gris">
-                      Paquetería: {NOMBRE_PAQUETERIA[pedido.paqueteria]}
+                      Paquetería: {nombrePaqueteria(pedido.paqueteria)}
                     </p>
                   )}
                 </div>

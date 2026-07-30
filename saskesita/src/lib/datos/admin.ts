@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { paginaSegura } from "@/lib/datos/paginacion";
 import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 import type {
   EstadoPedido,
@@ -174,7 +175,7 @@ export async function listarPedidos(
 ): Promise<{ filas: PedidoConRelaciones[]; total: number }> {
   const supabase = await createClient();
 
-  const desde = pagina * porPagina;
+  const desde = paginaSegura(pagina) * porPagina;
   const hasta = desde + porPagina - 1;
 
   let consulta = supabase
@@ -356,7 +357,7 @@ export async function listarInventario(
 ): Promise<{ filas: FilaInventario[]; total: number; bajosTotal: number }> {
   const supabase = await createClient();
 
-  const desde = pagina * porPagina;
+  const desde = paginaSegura(pagina) * porPagina;
   const hasta = desde + porPagina - 1;
 
   const { data, error, count } = await supabase
@@ -428,7 +429,7 @@ export async function listarProductosAdmin(
 ): Promise<{ filas: FilaProducto[]; total: number }> {
   const supabase = await createClient();
 
-  const desde = pagina * porPagina;
+  const desde = paginaSegura(pagina) * porPagina;
   const hasta = desde + porPagina - 1;
 
   const { data, error, count } = await supabase

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 /**
- * Sellos de métodos de pago (Visa, Mastercard, OXXO, SPEI, Mercado Pago) como
+ * Sellos de métodos de pago (Visa, Mastercard, OXXO, Mercado Pago) como
  * pequeños SVG inline monocromos. Heredan el color del texto (`currentColor`),
  * así combinan igual sobre fondo claro (checkout) que oscuro (footer), sin
  * depender de assets externos ni de las marcas oficiales a color.
@@ -93,9 +93,6 @@ export default function SellosPago({ className }: { className?: string }) {
       </Sello>
       <Sello ancho={40} nombre="OXXO">
         <TextoSello ancho={40} texto="OXXO" largo={24} />
-      </Sello>
-      <Sello ancho={38} nombre="SPEI">
-        <TextoSello ancho={38} texto="SPEI" largo={22} />
       </Sello>
       <Sello ancho={72} nombre="Mercado Pago">
         <TextoSello ancho={72} texto="MERCADO PAGO" largo={58} tamano={7} />

@@ -140,7 +140,10 @@ export function SubirImagenes({
       </p>
 
       {error ? (
-        <p className="mt-2 rounded-[10px] border border-rojo/40 bg-[#fbedec] px-3 py-2 text-xs text-rojo">
+        <p
+          role="alert"
+          className="mt-2 rounded-[10px] border border-rojo/40 bg-[#fbedec] px-3 py-2 text-xs text-rojo"
+        >
           {error}
         </p>
       ) : null}

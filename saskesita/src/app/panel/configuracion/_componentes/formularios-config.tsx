@@ -76,8 +76,16 @@ function BarraGuardar({
 }) {
   return (
     <div className="mt-5 flex items-center justify-end gap-3">
-      {ok ? <span className="text-xs text-verde">✓ Guardado</span> : null}
-      {error ? <span className="text-xs text-rojo">{error}</span> : null}
+      {ok ? (
+        <span role="status" className="text-xs text-verde">
+          ✓ Guardado
+        </span>
+      ) : null}
+      {error ? (
+        <span role="alert" className="text-xs text-rojo">
+          {error}
+        </span>
+      ) : null}
       <button
         type="submit"
         disabled={pendiente}
@@ -235,7 +243,7 @@ export function FormDatosBancarios({ inicial }: { inicial: DatosBancarios }) {
     >
       <Tarjeta
         titulo="Datos bancarios"
-        descripcion="Se muestran a quien elija transferencia o SPEI."
+        descripcion="Se muestran a quien elija transferencia bancaria."
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Campo etiqueta="Banco">

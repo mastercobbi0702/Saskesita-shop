@@ -46,3 +46,15 @@ export function rastreadorDe(
   if (!paqueteria) return null;
   return RASTREADORES[paqueteria] ?? null;
 }
+
+/**
+ * Nombre comercial de una paquetería (Estafeta / FedEx / Correos de México),
+ * fuente única para las etiquetas que antes se duplicaban en la confirmación,
+ * el detalle de pedido y el ticket. Si la clave no se conoce, la devuelve tal cual.
+ */
+export function nombrePaqueteria(
+  paqueteria: Paqueteria | string | null | undefined,
+): string {
+  if (!paqueteria) return "";
+  return RASTREADORES[paqueteria as Paqueteria]?.nombre ?? String(paqueteria);
+}

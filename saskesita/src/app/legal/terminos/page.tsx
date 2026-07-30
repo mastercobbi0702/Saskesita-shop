@@ -8,6 +8,7 @@ export const metadata: Metadata = {
   title: "Términos y Condiciones · Saskesita",
   description:
     "Términos y Condiciones de Saskesita Shop: preventas, mercancía en stock, envíos, garantía, entregas personales, almacenamiento y horarios de atención.",
+  alternates: { canonical: "/legal/terminos" },
 };
 
 const H2 = "mt-10 font-serif text-[22px] font-medium text-tinta";

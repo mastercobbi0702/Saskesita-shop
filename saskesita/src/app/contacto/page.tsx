@@ -8,6 +8,7 @@ export const metadata: Metadata = {
   title: "Contacto · Saskesita",
   description:
     "Contáctanos por WhatsApp o correo. Coleccionables japoneses desde Acapulco para todo México.",
+  alternates: { canonical: "/contacto" },
 };
 
 /**

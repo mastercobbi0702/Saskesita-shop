@@ -7,6 +7,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
+import { esCorreoValido } from "@/lib/validacion";
 import {
   crearPedidoAction,
   iniciarPagoMercadoPagoAction,
@@ -60,8 +61,6 @@ function esCpAcapulco(cp: string): boolean {
   return /^39[3-9]\d{2}$/.test(cp.trim());
 }
 
-/** Validación razonable de correo: usuario@dominio.tld, sin espacios. */
-const REGEX_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function FormularioCheckout({
   config,
@@ -156,7 +155,7 @@ export default function FormularioCheckout({
     if (!nombre.trim()) return setError("Escribe tu nombre.");
     // Correo normalizado a minúsculas y validado con una regex real.
     const emailNormalizado = email.trim().toLowerCase();
-    if (!REGEX_EMAIL.test(emailNormalizado))
+    if (!esCorreoValido(emailNormalizado))
       return setError("Escribe un correo válido.");
     if (!calle.trim() || !ciudad.trim() || !estado.trim() || !cp.trim())
       return setError("Completa tu dirección de envío.");

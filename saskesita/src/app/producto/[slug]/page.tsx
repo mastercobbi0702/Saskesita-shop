@@ -29,7 +29,7 @@ import { enlaceWhatsApp } from "@/lib/contacto";
 
 /** Base absoluta del sitio: canonical, JSON-LD y botón de compartir. */
 const SITIO =
-  process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesita-shop.vercel.app";
+  process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesitashop.com.mx";
 
 /**
  * Metadata dinámica por producto para SEO y compartibles (Open Graph).
@@ -133,6 +133,10 @@ export default async function ProductoPage({
       `${producto.nombre} · Coleccionable original importado de Japón en Saskesita.`,
     image: producto.imagenes.length ? producto.imagenes : undefined,
     category: producto.categoriaNombre,
+    // Google recomienda `brand` para los rich results de producto.
+    brand: producto.marca
+      ? { "@type": "Brand", name: producto.marca }
+      : undefined,
     offers: {
       "@type": "Offer",
       price: precioMin.toFixed(2),
@@ -430,7 +434,7 @@ export default async function ProductoPage({
               <div className="mt-[26px] flex flex-col gap-[7px] text-[13px] text-gris">
                 <span>✦ Envío a todo México (Estafeta, FedEx, Correos)</span>
                 <span>
-                  ✦ Pago seguro: tarjeta, MSI, OXXO, SPEI o transferencia
+                  ✦ Pago seguro: tarjeta, MSI, OXXO o transferencia
                 </span>
                 <span>✦ Pieza original importada de Japón</span>
               </div>

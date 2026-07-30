@@ -108,7 +108,7 @@ export default function ContenidoCarrito({
                     }
                     className="h-[44px] w-[44px] text-[16px] text-tinta disabled:opacity-40"
                     disabled={a.cantidad <= 1}
-                    aria-label="Quitar una unidad"
+                    aria-label={`Quitar una unidad de ${a.nombre}`}
                   >
                     −
                   </button>
@@ -122,7 +122,7 @@ export default function ContenidoCarrito({
                     }
                     className="h-[44px] w-[44px] text-[16px] text-tinta disabled:opacity-40"
                     disabled={!a.esPreventa && a.cantidad >= a.stockMax}
-                    aria-label="Agregar una unidad"
+                    aria-label={`Agregar una unidad de ${a.nombre}`}
                   >
                     +
                   </button>
@@ -131,6 +131,7 @@ export default function ContenidoCarrito({
                   type="button"
                   onClick={() => quitar(a.varianteId)}
                   className="mt-2 block text-[12px] text-gris underline hover:text-rojo sm:ml-auto"
+                  aria-label={`Quitar ${a.nombre} del carrito`}
                 >
                   Quitar
                 </button>

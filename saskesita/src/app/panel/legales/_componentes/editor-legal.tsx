@@ -88,9 +88,15 @@ export function EditorLegal({
 
         <div className="mt-4 flex items-center justify-end gap-3">
           {ok ? (
-            <span className="text-xs text-verde">✓ Guardado, recargando…</span>
+            <span role="status" className="text-xs text-verde">
+              ✓ Guardado, recargando…
+            </span>
           ) : null}
-          {error ? <span className="text-xs text-rojo">{error}</span> : null}
+          {error ? (
+            <span role="alert" className="text-xs text-rojo">
+              {error}
+            </span>
+          ) : null}
           <button
             type="submit"
             disabled={pendiente}
