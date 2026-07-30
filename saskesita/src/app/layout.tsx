@@ -5,6 +5,7 @@ import { CarritoProvider } from "@/lib/carrito/contexto";
 import { FavoritosProvider } from "@/lib/favoritos/contexto";
 import BannerCookies from "@/components/BannerCookies";
 import AnalyticsConsentido from "@/components/AnalyticsConsentido";
+import GoogleAnalytics from "@/components/GoogleAnalytics";
 import "./globals.css";
 
 const SITIO =
@@ -131,6 +132,7 @@ export default async function RootLayout({
         </CarritoProvider>
         <BannerCookies />
         <AnalyticsConsentido />
+        <GoogleAnalytics />
       </body>
     </html>
   );

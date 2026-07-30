@@ -65,14 +65,29 @@ const ORIGEN_SUPABASE_WSS = ORIGEN_SUPABASE.replace(/^https:/, "wss:");
 function construirCsp(nonce: string): string {
   const esDev = process.env.NODE_ENV === "development";
 
+  // GA4 (C-041): abrimos los orígenes de Google Analytics SOLO cuando hay
+  // measurement id, para no ensanchar el CSP si la analítica está apagada.
+  // - script-src/img-src: googletagmanager.com (respaldo CSP2; con next/script
+  //   + nonce + 'strict-dynamic' ya funciona en CSP3, pero se lista igual).
+  // - connect-src: google-analytics.com (obligatorio; 'strict-dynamic' NO
+  //   afecta a connect-src, así que sin esto los beacons se bloquearían).
+  const gaActivo = Boolean(process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID);
+  const gaScript = gaActivo ? " https://www.googletagmanager.com" : "";
+  const gaImg = gaActivo
+    ? " https://www.googletagmanager.com https://*.google-analytics.com"
+    : "";
+  const gaConnect = gaActivo
+    ? " https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com"
+    : "";
+
   return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${esDev ? " 'unsafe-eval'" : ""} https://challenges.cloudflare.com https://va.vercel-scripts.com`,
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${esDev ? " 'unsafe-eval'" : ""} https://challenges.cloudflare.com https://va.vercel-scripts.com${gaScript}`,
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: blob: ${ORIGEN_SUPABASE}`,
+    `img-src 'self' data: blob: ${ORIGEN_SUPABASE}${gaImg}`,
     // Turnstile hace fetch a challenges.cloudflare.com para resolver el reto;
     // sin este origen en connect-src el CAPTCHA se rompería al activarse.
-    `connect-src 'self' ${ORIGEN_SUPABASE} ${ORIGEN_SUPABASE_WSS} https://challenges.cloudflare.com https://va.vercel-scripts.com`,
+    `connect-src 'self' ${ORIGEN_SUPABASE} ${ORIGEN_SUPABASE_WSS} https://challenges.cloudflare.com https://va.vercel-scripts.com${gaConnect}`,
     "frame-src https://challenges.cloudflare.com",
     "font-src 'self' data:",
     "object-src 'none'",
