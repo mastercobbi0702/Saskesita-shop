@@ -42,6 +42,10 @@ const esquemaEnv = z.object({
   // secretos pueden faltar: el `safeParse` lo tolera con un aviso (ver abajo).
   NEXT_PUBLIC_SUPABASE_URL: z.string().url(),
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().min(1),
+  // Google Analytics 4 (C-041). Sin measurement id, GA4 queda inerte (no se
+  // carga gtag.js). El componente cliente la lee como literal, no vía este
+  // objeto (ver GoogleAnalytics.tsx); aquí solo se documenta/valida el contrato.
+  NEXT_PUBLIC_GA_MEASUREMENT_ID: z.string().min(1).optional(),
 });
 
 /** Forma tipada del entorno del servidor. */
@@ -79,4 +83,5 @@ export const env: Env = resultado.success
       SENTRY_DSN: process.env.SENTRY_DSN,
       NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
       NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+      NEXT_PUBLIC_GA_MEASUREMENT_ID: process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID,
     } as Env);
