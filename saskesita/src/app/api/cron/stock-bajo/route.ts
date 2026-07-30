@@ -4,6 +4,7 @@ import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
 import { correoStockBajo } from "@/lib/correo/plantillas";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
 import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
+import { autorizarCron } from "@/lib/seguridad/cron";
 
 /**
  * Cron de alerta de stock bajo (CLI-E). Pensado para Vercel Cron (ver
@@ -22,16 +23,8 @@ interface FilaStockBajo {
 }
 
 export async function GET(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) {
-    return Response.json(
-      { error: "CRON_SECRET no configurado" },
-      { status: 503 },
-    );
-  }
-  if (req.headers.get("authorization") !== `Bearer ${secret}`) {
-    return Response.json({ error: "no autorizado" }, { status: 401 });
-  }
+  const noAutorizado = autorizarCron(req);
+  if (noAutorizado) return noAutorizado;
 
   const supabase = crearClienteAdmin();
   if (!supabase) {

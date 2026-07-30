@@ -39,6 +39,15 @@ export type PedidoConDetalle = PedidoRow & {
 };
 
 /**
+ * Pedido con renglones pero SIN pagos ni comprobantes: para la lista de
+ * historial, que no los muestra. Traer el subárbol `pagos(*, comprobantes(*))`
+ * de cada fila era over-fetch (ver `listarMisPedidosResumen`).
+ */
+export type PedidoResumen = PedidoRow & {
+  pedido_items: PedidoItemRow[];
+};
+
+/**
  * Resultado paginado genérico de un listado del área de cuenta.
  * `filas` es la página actual y `total` el conteo exacto (para la paginación).
  */
@@ -84,6 +93,26 @@ export async function listarMisPedidos(
     .range(desde, hasta);
   if (error || !data) return { filas: [], total: 0 };
   return { filas: data as unknown as PedidoConDetalle[], total: count ?? 0 };
+}
+
+// Select LIGERO para la lista de historial: pedido + renglones, SIN el subárbol
+// pagos(*, comprobantes(*)). Evita traer los pagos de hasta 20 pedidos por
+// página cuando la lista no los muestra (los pagos solo los usa /cuenta/preventas).
+const SELECT_PEDIDO_RESUMEN = "*, pedido_items(*)";
+
+/** Historial de pedidos del cliente SIN pagos (para la lista), reciente primero. */
+export async function listarMisPedidosResumen(
+  pagina = 0,
+): Promise<Pagina<PedidoResumen>> {
+  const supabase = await createClient();
+  const { desde, hasta } = rango(pagina);
+  const { data, error, count } = await supabase
+    .from("pedidos")
+    .select(SELECT_PEDIDO_RESUMEN, { count: "exact" })
+    .order("creado_en", { ascending: false })
+    .range(desde, hasta);
+  if (error || !data) return { filas: [], total: 0 };
+  return { filas: data as unknown as PedidoResumen[], total: count ?? 0 };
 }
 
 /** Un pedido del cliente por su número, con renglones y pagos (o null). */

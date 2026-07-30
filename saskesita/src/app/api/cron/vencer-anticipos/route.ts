@@ -1,5 +1,6 @@
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { capturarError } from "@/lib/observabilidad";
+import { autorizarCron } from "@/lib/seguridad/cron";
 
 /**
  * Cron de Vercel: vence las preventas cuyo anticipo no se liquidó a tiempo
@@ -13,16 +14,8 @@ import { capturarError } from "@/lib/observabilidad";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) {
-    return Response.json(
-      { error: "CRON_SECRET no configurado" },
-      { status: 503 },
-    );
-  }
-  if (req.headers.get("authorization") !== `Bearer ${secret}`) {
-    return Response.json({ error: "no autorizado" }, { status: 401 });
-  }
+  const noAutorizado = autorizarCron(req);
+  if (noAutorizado) return noAutorizado;
 
   const supabase = crearClienteAdmin();
   if (!supabase) {

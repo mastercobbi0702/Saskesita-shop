@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import { listarMisPedidos, POR_PAGINA_CUENTA } from "@/lib/datos/cuenta";
+import { listarMisPedidosResumen, POR_PAGINA_CUENTA } from "@/lib/datos/cuenta";
 import Paginacion from "@/components/ui/Paginacion";
 import { pesos } from "@/lib/formato";
 import { stickerPorClave } from "@/lib/stickers";
@@ -31,7 +31,7 @@ export default async function MisPedidosPage({
 }) {
   const sp = await searchParams;
   const pagina = Math.max(0, Number(sp.pagina ?? 0));
-  const { filas: pedidos, total } = await listarMisPedidos(pagina);
+  const { filas: pedidos, total } = await listarMisPedidosResumen(pagina);
 
   return (
     <>
