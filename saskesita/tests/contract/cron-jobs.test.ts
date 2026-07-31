@@ -10,6 +10,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// `server-only` (en el guard de cron `autorizarCron`) no resuelve en el entorno
+// de test: lo neutralizamos, igual que en rate-limit/webhook.
+vi.mock("server-only", () => ({}));
+
 const { crearClienteAdminMock, capturarErrorMock } = vi.hoisted(() => ({
   crearClienteAdminMock: vi.fn(),
   capturarErrorMock: vi.fn(),

@@ -188,9 +188,18 @@ export const obtenerCategorias = unstable_cache(
   { tags: ["catalogo", "categorias"], revalidate: REVALIDATE_CATALOGO_S },
 );
 
-/** Lista productos activos del catálogo, con filtros (sin caché, uso interno). */
 /** Productos por página en el catálogo público (C-035: paginación). */
 export const CATALOGO_POR_PAGINA = 24;
+
+/**
+ * Escapa los comodines de LIKE para tratar el texto de búsqueda de forma
+ * LITERAL: `\`, `%` y `_` (metacaracteres de SQL LIKE) y `*` (que PostgREST
+ * convierte en `%` antes de llegar a SQL). Sin esto, teclear `%`, `_` o `*` en
+ * la búsqueda pública produce coincidencias arbitrarias (p. ej. `*` traería todo).
+ */
+function escaparLike(texto: string): string {
+  return texto.replace(/[\\%_*]/g, "\\$&");
+}
 
 /**
  * Construye la consulta base del catálogo (filtros de categoría/preventa/texto y
@@ -217,9 +226,10 @@ async function construirConsultaCatalogo(
     .eq("estado", "activo");
   if (categoriaId) q = q.eq("categoria_id", categoriaId);
   if (filtros.preventa) q = q.eq("es_preventa", true);
-  // Búsqueda por nombre (insensible a mayúsculas) si llega texto.
+  // Búsqueda por nombre (insensible a mayúsculas) si llega texto. Se escapan los
+  // comodines para tratar el texto del usuario de forma LITERAL (ver escaparLike).
   const termino = filtros.q?.trim();
-  if (termino) q = q.ilike("nombre", `%${termino}%`);
+  if (termino) q = q.ilike("nombre", `%${escaparLike(termino)}%`);
 
   if (filtros.orden === "precio_asc")
     q = q.order("precio_base", { ascending: true });
