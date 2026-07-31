@@ -8,6 +8,7 @@ export const metadata: Metadata = {
   title: "Aviso de Privacidad · Saskesita",
   description:
     "Aviso de Privacidad Integral de Saskesita Shop conforme a la LFPDPPP: datos que recabamos, finalidades, transferencias, medidas de seguridad y derechos ARCO.",
+  alternates: { canonical: "/legal/aviso-privacidad" },
 };
 
 const H2 = "mt-10 font-serif text-[22px] font-medium text-tinta";

@@ -32,7 +32,7 @@ export default async function CheckoutPage() {
               alt="Saskesita"
               width={48}
               height={48}
-              priority
+              preload
               className="h-12 w-auto"
             />
           </Link>

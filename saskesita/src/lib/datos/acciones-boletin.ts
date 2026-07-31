@@ -1,6 +1,7 @@
 "use server";
 
 import { crearClientePublico } from "@/lib/supabase/publico";
+import { normalizarCorreo } from "@/lib/validacion";
 
 /**
  * Alta pública en el boletín (newsletter). El formulario vive en el pie del
@@ -14,17 +15,13 @@ export interface ResultadoBoletin {
   error?: string;
 }
 
-const REGEX_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 export async function suscribirBoletinAction(
   _prev: ResultadoBoletin,
   formData: FormData,
 ): Promise<ResultadoBoletin> {
-  const email = String(formData.get("correo") ?? "")
-    .trim()
-    .toLowerCase();
+  const email = normalizarCorreo(String(formData.get("correo") ?? ""));
 
-  if (!REGEX_EMAIL.test(email)) {
+  if (!email) {
     return { error: "Escribe un correo válido." };
   }
 

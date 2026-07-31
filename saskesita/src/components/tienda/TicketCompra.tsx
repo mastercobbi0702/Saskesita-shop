@@ -1,4 +1,5 @@
 import { pesos } from "@/lib/formato";
+import { nombrePaqueteria } from "@/lib/rastreo";
 
 /**
  * Ticket de compra IMPRIMIBLE / DESCARGABLE (no fiscal).
@@ -46,12 +47,6 @@ const NOMBRE_METODO: Record<string, string> = {
   spei_auto: "Transferencia SPEI",
   transferencia_manual: "Transferencia bancaria",
   contra_entrega: "Pago contra entrega",
-};
-
-const NOMBRE_PAQUETERIA: Record<string, string> = {
-  estafeta: "Estafeta",
-  fedex: "FedEx",
-  correos: "Correos de México",
 };
 
 export function TicketCompra({
@@ -214,7 +209,7 @@ export function TicketCompra({
               ) : null}
               {paqueteria ? (
                 <div className="text-gris">
-                  Paquetería: {NOMBRE_PAQUETERIA[paqueteria] ?? paqueteria}
+                  Paquetería: {nombrePaqueteria(paqueteria)}
                 </div>
               ) : null}
             </div>

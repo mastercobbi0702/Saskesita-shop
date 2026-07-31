@@ -6,11 +6,16 @@ import type { Provider } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { rutaInternaSegura } from "@/lib/auth/rutas";
 import { dentroDelLimite, ipDeCabeceras } from "@/lib/seguridad/rate-limit";
+import { normalizarCorreo } from "@/lib/validacion";
 import { log } from "@/lib/log";
 
 /** Mensaje genérico al exceder el límite de intentos por IP (SEC-6.7). */
 const ERROR_RATE_LIMIT =
   "Demasiados intentos. Espera un minuto e inténtalo de nuevo.";
+
+/** Longitud mínima de contraseña (registro y cambio de contraseña). */
+const LONGITUD_MIN_CONTRASENA = 8;
+const ERROR_CONTRASENA_CORTA = `La contraseña debe tener al menos ${LONGITUD_MIN_CONTRASENA} caracteres.`;
 
 /**
  * Resultado uniforme de las Server Actions de formularios de autenticación.
@@ -18,24 +23,6 @@ const ERROR_RATE_LIMIT =
  */
 export interface ResultadoAuth {
   error?: string;
-}
-
-/**
- * Regex pragmática para validar el formato de un correo: exige algo antes y
- * después de la `@`, un dominio con punto y sin espacios. No pretende ser un
- * validador RFC completo (imposible con regex), pero descarta los errores
- * típicos mejor que un `includes("@")`.
- */
-const REGEX_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-/**
- * Normaliza un correo recortando espacios y pasándolo a minúsculas, y valida
- * su formato. Devuelve el correo normalizado o `null` si no es válido.
- */
-function normalizarCorreo(crudo: string): string | null {
-  const correo = crudo.trim().toLowerCase();
-  if (!REGEX_CORREO.test(correo)) return null;
-  return correo;
 }
 
 /**
@@ -153,8 +140,8 @@ export async function registrarse(
   if (!correo) {
     return { error: "Escribe un correo electrónico válido." };
   }
-  if (contrasena.length < 8) {
-    return { error: "La contraseña debe tener al menos 8 caracteres." };
+  if (contrasena.length < LONGITUD_MIN_CONTRASENA) {
+    return { error: ERROR_CONTRASENA_CORTA };
   }
   // Consentimiento del Aviso de Privacidad (LFPDPPP, PRIV-01): obligatorio. El
   // checkbox `required` lo exige en el cliente; lo reforzamos en el servidor por
@@ -265,8 +252,8 @@ export async function actualizarContrasena(
   const contrasena = String(formData.get("contrasena") ?? "");
   const confirmar = String(formData.get("confirmar") ?? "");
 
-  if (contrasena.length < 8) {
-    return { error: "La contraseña debe tener al menos 8 caracteres." };
+  if (contrasena.length < LONGITUD_MIN_CONTRASENA) {
+    return { error: ERROR_CONTRASENA_CORTA };
   }
   if (contrasena !== confirmar) {
     return { error: "Las contraseñas no coinciden." };

@@ -14,6 +14,7 @@ import { ComprobantePedido } from "./_componentes/comprobante-pedido";
 import { TicketCompra } from "@/components/tienda/TicketCompra";
 import { BotonImprimirTicket } from "@/components/tienda/BotonImprimirTicket";
 import { PortalImpresion } from "@/components/tienda/PortalImpresion";
+import { nombrePaqueteria } from "@/lib/rastreo";
 
 export const metadata: Metadata = {
   title: "Detalle de pedido · Saskesita",
@@ -25,13 +26,6 @@ const NOMBRE_METODO_PAGO: Record<string, string> = {
   spei_auto: "Transferencia SPEI",
   transferencia_manual: "Transferencia bancaria",
   contra_entrega: "Pago contra entrega",
-};
-
-/** Etiqueta legible de la paquetería del envío. */
-const NOMBRE_PAQUETERIA: Record<string, string> = {
-  estafeta: "Estafeta",
-  fedex: "FedEx",
-  correos: "Correos de México",
 };
 
 /**
@@ -261,7 +255,7 @@ export default async function DetallePedidoPage({
                 <div className="text-gris">
                   Paquetería:{" "}
                   <span className="text-tinta">
-                    {NOMBRE_PAQUETERIA[pedido.paqueteria] ?? pedido.paqueteria}
+                    {nombrePaqueteria(pedido.paqueteria)}
                   </span>
                 </div>
               ) : null}

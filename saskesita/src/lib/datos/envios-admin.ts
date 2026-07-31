@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { paginaSegura } from "@/lib/datos/paginacion";
 import type {
   EstadoPedido,
   Paqueteria,
@@ -74,7 +75,7 @@ export async function listarPedidosEnvio(
 ): Promise<{ filas: FilaEnvio[]; total: number }> {
   const supabase = await createClient();
 
-  const desde = pagina * porPagina;
+  const desde = paginaSegura(pagina) * porPagina;
   const hasta = desde + porPagina - 1;
 
   let consulta = supabase

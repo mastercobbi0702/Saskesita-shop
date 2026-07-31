@@ -8,6 +8,7 @@ export const metadata: Metadata = {
   title: "Ayuda · Saskesita",
   description:
     "Cómo comprar en Saskesita, envíos y pagos (Estafeta, FedEx, Correos), métodos de pago y preguntas frecuentes sobre preventas, tiempos y puntos.",
+  alternates: { canonical: "/ayuda" },
 };
 
 /**
@@ -107,9 +108,6 @@ export default async function AyudaPage() {
             <li>
               <strong>Mercado Pago:</strong> tarjeta de crédito o débito, meses
               sin intereses (MSI) y pago en efectivo en OXXO.
-            </li>
-            <li>
-              <strong>SPEI:</strong> transferencia electrónica.
             </li>
             <li>
               <strong>Transferencia manual</strong> a nuestra cuenta bancaria.

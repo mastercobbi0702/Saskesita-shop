@@ -114,8 +114,16 @@ export function AjusteStock({
         {pendiente ? "Guardando…" : "Guardar"}
       </button>
 
-      {ok ? <span className="text-xs text-verde">✓ Guardado</span> : null}
-      {error ? <span className="text-xs text-rojo">{error}</span> : null}
+      {ok ? (
+        <span role="status" className="text-xs text-verde">
+          ✓ Guardado
+        </span>
+      ) : null}
+      {error ? (
+        <span role="alert" className="text-xs text-rojo">
+          {error}
+        </span>
+      ) : null}
     </div>
   );
 }

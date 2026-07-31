@@ -10,6 +10,7 @@ export const metadata: Metadata = {
   title: "Devoluciones y Garantía · Saskesita",
   description:
     "Política de devoluciones y garantía de Saskesita Shop: preventas y saldo a favor, artículos sellados, defectos visibles y daños de paquetería.",
+  alternates: { canonical: "/legal/devoluciones" },
 };
 
 const H2 = "mt-10 font-serif text-[22px] font-medium text-tinta";

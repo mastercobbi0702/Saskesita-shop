@@ -22,7 +22,7 @@ const CONFIANZA: { titulo: string; texto: string }[] = [
   },
   {
     titulo: "Pagos seguros",
-    texto: "Tarjeta, MSI, OXXO, SPEI y transferencia",
+    texto: "Tarjeta, MSI, OXXO y transferencia",
   },
   {
     titulo: "Atención cercana",
@@ -34,6 +34,10 @@ export const metadata: Metadata = {
   title: "Inicio · Saskesita",
   description:
     "Figuras, blind box, peluches y más, directo de Japón a tu colección. Preventas, envíos a todo México y atención de verdad.",
+  // Canonical autorreferente: la home es la landing de anuncios/redes y suele
+  // recibir ?utm_*/?fbclid; sin esto Google podría indexar una variante
+  // parametrizada. Se resuelve a absoluto con el metadataBase del layout raíz.
+  alternates: { canonical: "/" },
   // og:title propio (no el genérico del layout) para que al compartir la home
   // muestre su título descriptivo.
   openGraph: {

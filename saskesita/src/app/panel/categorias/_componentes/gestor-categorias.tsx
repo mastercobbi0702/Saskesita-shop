@@ -186,7 +186,10 @@ export function GestorCategorias({
         </label>
 
         {error ? (
-          <p className="mt-4 rounded-[10px] border border-rojo/40 bg-[#fbedec] px-4 py-3 text-sm text-rojo">
+          <p
+            role="alert"
+            className="mt-4 rounded-[10px] border border-rojo/40 bg-[#fbedec] px-4 py-3 text-sm text-rojo"
+          >
             {error}
           </p>
         ) : null}

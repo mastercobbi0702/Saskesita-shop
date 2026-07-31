@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
-import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
+import { TOPE_CANTIDAD_PREVENTA, UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 import type { VarianteDetalle } from "@/lib/datos/catalogo";
 
 /**
@@ -96,7 +96,7 @@ export default function SeleccionProducto({
         precio,
         esPreventa,
         anticipoPct,
-        stockMax: esPreventa ? 99 : stock,
+        stockMax: esPreventa ? TOPE_CANTIDAD_PREVENTA : stock,
       },
       cantidad,
     );
@@ -249,9 +249,14 @@ export default function SeleccionProducto({
         </button>
       </div>
 
-      {/* Confirmación de agregado */}
+      {/* Confirmación de agregado. role=status + aria-live para que los
+          lectores de pantalla anuncien el éxito de la acción (WCAG 4.1.3). */}
       {agregado && (
-        <div className="mb-2 flex items-center justify-between gap-3 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave px-4 py-[10px] text-[13.5px] text-tinta">
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-2 flex items-center justify-between gap-3 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave px-4 py-[10px] text-[13.5px] text-tinta"
+        >
           <span>¡Agregado al carrito! 🎀</span>
           <Link
             href="/carrito"

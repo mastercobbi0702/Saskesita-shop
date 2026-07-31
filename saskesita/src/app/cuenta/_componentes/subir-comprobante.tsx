@@ -30,7 +30,8 @@ const TIPOS_ACEPTADOS = [
   "image/webp",
   "application/pdf",
 ];
-const ACCEPT_INPUT = "image/png,image/jpeg,image/webp,application/pdf";
+// Deriva el atributo `accept` del <input> de la lista única (evita divergencia).
+const ACCEPT_INPUT = TIPOS_ACEPTADOS.join(",");
 
 /** Estado interno del control de subida. */
 type Fase = "inactivo" | "subiendo" | "exito" | "error";

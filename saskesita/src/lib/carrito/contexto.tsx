@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { TOPE_CANTIDAD_PREVENTA } from "@/lib/constantes";
 import type { ArticuloCarrito } from "./tipos";
 
 /**
@@ -27,7 +28,9 @@ function acotar(
   articulo: { esPreventa: boolean; stockMax: number },
   cantidad: number,
 ): number {
-  const tope = articulo.esPreventa ? 99 : Math.max(1, articulo.stockMax);
+  const tope = articulo.esPreventa
+    ? TOPE_CANTIDAD_PREVENTA
+    : Math.max(1, articulo.stockMax);
   return Math.max(1, Math.min(cantidad, tope));
 }
 

@@ -31,8 +31,3 @@ export function capturarError(
     });
   }
 }
-
-/** ¿Está la observabilidad con Sentry activa? (para logs/diagnóstico). */
-export function sentryActivo(): boolean {
-  return Boolean(process.env.SENTRY_DSN);
-}
