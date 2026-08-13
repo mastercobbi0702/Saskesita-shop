@@ -122,5 +122,3 @@ export function Captcha({ onToken, name = "captchaToken" }: CaptchaProps) {
     </div>
   );
 }
-
-export default Captcha;
