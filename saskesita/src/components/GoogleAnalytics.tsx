@@ -22,11 +22,6 @@ import { useConsentimientoAnalitico } from "@/lib/cookies/consentimiento";
 // variable en el bundle de cliente cuando se lee de forma literal (ver env.ts).
 const GA_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID ?? "";
 
-/** true si GA4 está configurado (hay measurement id). */
-export function analyticsGaActivo(): boolean {
-  return Boolean(process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID);
-}
-
 export default function GoogleAnalytics() {
   const permitido = useConsentimientoAnalitico();
 
