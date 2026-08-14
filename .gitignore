@@ -16,7 +16,7 @@
 !.env.example
 
 # Artefactos regenerables pesados
-maquetas/Propuesta-Saskesita.pdf
+docs/historico/maquetas/Propuesta-Saskesita.pdf
 
 # TypeScript incremental
 **/*.tsbuildinfo
