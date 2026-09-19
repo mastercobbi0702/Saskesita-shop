@@ -20,6 +20,9 @@ export default async function CheckoutPage() {
     obtenerConfigCheckout(),
     obtenerMiSaldoDisponible(),
   ]);
+  // Un solo cálculo del flag para los sellos y el formulario: si no hay
+  // MERCADOPAGO_ACCESS_TOKEN, MP no se ofrece y la publicidad se ajusta sola.
+  const mpActivo = mercadoPagoActivo();
 
   return (
     <>
@@ -41,7 +44,7 @@ export default async function CheckoutPage() {
               🔒 Pago <b className="text-dorado-osc">seguro</b>
             </span>
             {/* Sellos de método de pago: refuerzo de confianza discreto. */}
-            <SellosPago className="text-gris" />
+            <SellosPago mpActivo={mpActivo} className="text-gris" />
           </div>
         </div>
       </header>
@@ -51,7 +54,7 @@ export default async function CheckoutPage() {
           <FormularioCheckout
             config={config}
             saldoDisponible={saldoDisponible}
-            mercadoPagoActivo={mercadoPagoActivo()}
+            mercadoPagoActivo={mpActivo}
           />
         </div>
       </main>

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
 import { enlaceWhatsApp } from "@/lib/contacto";
+import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { FormularioBoletin } from "@/components/tienda/FormularioBoletin";
 import SellosPago from "@/components/tienda/SellosPago";
 
@@ -192,7 +193,7 @@ export default async function Footer() {
           {/* Sellos de pago (mismos SVG que el checkout, heredan este gris). */}
           <span className="flex items-center gap-2">
             <span aria-hidden="true">💳</span>
-            <SellosPago />
+            <SellosPago mpActivo={mercadoPagoActivo()} />
           </span>
         </div>
       </div>

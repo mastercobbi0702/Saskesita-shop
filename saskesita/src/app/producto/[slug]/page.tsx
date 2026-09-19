@@ -16,6 +16,7 @@ import {
   formatearPrecio,
 } from "@/lib/datos/catalogo";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { pesos } from "@/lib/formato";
 import { enlaceWhatsApp } from "@/lib/contacto";
 
@@ -102,6 +103,8 @@ export default async function ProductoPage({
 
   // Contado sin stock: agotado (las preventas se reservan aunque no haya stock).
   const agotado = !producto.esPreventa && producto.stockTotal <= 0;
+  // Métodos de pago anunciados: se ajustan según haya o no Mercado Pago.
+  const mpActivo = mercadoPagoActivo();
 
   // "Foto" de tarjeta del producto para el contexto de favoritos (guarda los
   // mismos campos que usa `TarjetaProducto` en el listado y en /favoritos).
@@ -434,7 +437,10 @@ export default async function ProductoPage({
               <div className="mt-[26px] flex flex-col gap-[7px] text-[13px] text-gris">
                 <span>✦ Envío a todo México (Estafeta, FedEx, Correos)</span>
                 <span>
-                  ✦ Pago seguro: tarjeta, MSI, OXXO o transferencia
+                  ✦ Pago seguro:{" "}
+                  {mpActivo
+                    ? "tarjeta, MSI, OXXO o transferencia"
+                    : "transferencia o pago contra entrega"}
                 </span>
                 <span>✦ Pieza original importada de Japón</span>
               </div>

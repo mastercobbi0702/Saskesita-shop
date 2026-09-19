@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
 import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { pesos } from "@/lib/formato";
 
 export const metadata: Metadata = {
@@ -20,6 +21,7 @@ export const metadata: Metadata = {
  */
 export default async function AyudaPage() {
   const config = await obtenerConfigCheckout();
+  const mpActivo = mercadoPagoActivo();
   // Filas de la tabla de tarifas, en el mismo orden que el checkout.
   const filasTarifas = [
     { nombre: "Estafeta", tarifa: config.tarifas.estafeta },
@@ -105,12 +107,15 @@ export default async function AyudaPage() {
             Métodos de pago
           </h3>
           <ul className="mt-3 list-disc space-y-1 pl-6">
+            {mpActivo && (
+              <li>
+                <strong>Mercado Pago:</strong> tarjeta de crédito o débito, meses
+                sin intereses (MSI) y pago en efectivo en OXXO.
+              </li>
+            )}
             <li>
-              <strong>Mercado Pago:</strong> tarjeta de crédito o débito, meses
-              sin intereses (MSI) y pago en efectivo en OXXO.
-            </li>
-            <li>
-              <strong>Transferencia manual</strong> a nuestra cuenta bancaria.
+              <strong>Transferencia bancaria:</strong> te mostramos la CLABE y nos
+              envías tu comprobante por WhatsApp.
             </li>
             <li>
               <strong>Pago contra entrega:</strong> disponible{" "}
