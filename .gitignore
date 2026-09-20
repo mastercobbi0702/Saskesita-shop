@@ -22,3 +22,6 @@ docs/historico/maquetas/Propuesta-Saskesita.pdf
 **/*.tsbuildinfo
 **/next-env.d.ts
 .playwright-mcp/
+
+# Link del proyecto Vercel (deploys por CLI desde la raíz)
+.vercel
