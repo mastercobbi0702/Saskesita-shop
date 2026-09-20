@@ -13,22 +13,31 @@ import {
   listarPreventas,
   obtenerCategorias,
 } from "@/lib/datos/catalogo";
+import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 
-/** Bloques de la franja de confianza (contenido estático). */
-const CONFIANZA: { titulo: string; texto: string }[] = [
-  {
-    titulo: "Envío a todo México",
-    texto: "Estafeta, FedEx y Correos · gratis desde $5,000",
-  },
-  {
-    titulo: "Pagos seguros",
-    texto: "Tarjeta, MSI, OXXO y transferencia",
-  },
-  {
-    titulo: "Atención cercana",
-    texto: "Te acompañamos por WhatsApp en cada pedido",
-  },
-];
+/**
+ * Bloques de la franja de confianza. El texto de "Pagos seguros" depende de si
+ * Mercado Pago está activo, para no prometer tarjeta/OXXO/MSI cuando la tienda
+ * solo acepta transferencia y contra entrega.
+ */
+function confianza(mpActivo: boolean): { titulo: string; texto: string }[] {
+  return [
+    {
+      titulo: "Envío a todo México",
+      texto: "Estafeta, FedEx y Correos · gratis desde $5,000",
+    },
+    {
+      titulo: "Pagos seguros",
+      texto: mpActivo
+        ? "Tarjeta, MSI, OXXO y transferencia"
+        : "Transferencia y pago contra entrega",
+    },
+    {
+      titulo: "Atención cercana",
+      texto: "Te acompañamos por WhatsApp en cada pedido",
+    },
+  ];
+}
 
 export const metadata: Metadata = {
   title: "Inicio · Saskesita",
@@ -53,6 +62,7 @@ export default async function Home() {
     listarPreventas(4),
     obtenerCategorias(),
   ]);
+  const bloquesConfianza = confianza(mercadoPagoActivo());
 
   return (
     <>
@@ -168,7 +178,7 @@ export default async function Home() {
         {/* FRANJA DE CONFIANZA */}
         <div className="mx-auto max-w-[1180px] px-7">
           <div className="grid grid-cols-1 gap-[30px] border-y border-linea py-[50px] text-center md:grid-cols-3">
-            {CONFIANZA.map((bloque) => (
+            {bloquesConfianza.map((bloque) => (
               <div key={bloque.titulo}>
                 <div className="text-[26px] text-rosa-vivo">♥</div>
                 <h3 className="mb-1 mt-2 font-serif text-[17px]">
