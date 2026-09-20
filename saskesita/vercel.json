@@ -7,7 +7,7 @@
     },
     {
       "path": "/api/cron/liberar-reservas",
-      "schedule": "*/30 * * * *"
+      "schedule": "0 7 * * *"
     },
     {
       "path": "/api/cron/vencer-anticipos",
