@@ -210,7 +210,10 @@ export default async function CatalogoPage({
                       ← Anterior
                     </Link>
                   ) : (
-                    <span className="rounded-[8px] border border-linea px-4 py-2 text-sm text-gris opacity-50">
+                    <span
+                      aria-disabled="true"
+                      className="rounded-[8px] border border-linea px-4 py-2 text-sm text-gris"
+                    >
                       ← Anterior
                     </span>
                   )}
@@ -224,7 +227,10 @@ export default async function CatalogoPage({
                       Siguiente →
                     </Link>
                   ) : (
-                    <span className="rounded-[8px] border border-linea px-4 py-2 text-sm text-gris opacity-50">
+                    <span
+                      aria-disabled="true"
+                      className="rounded-[8px] border border-linea px-4 py-2 text-sm text-gris"
+                    >
                       Siguiente →
                     </span>
                   )}

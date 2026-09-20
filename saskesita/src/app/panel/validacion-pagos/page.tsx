@@ -163,7 +163,10 @@ export default async function PaginaValidacionPagos({
               ← Anterior
             </Link>
           ) : (
-            <span className="rounded-md border border-linea px-4 py-2 text-sm text-gris opacity-50">
+            <span
+              aria-disabled="true"
+              className="rounded-md border border-linea px-4 py-2 text-sm text-gris"
+            >
               ← Anterior
             </span>
           )}
@@ -176,7 +179,10 @@ export default async function PaginaValidacionPagos({
               Siguiente →
             </Link>
           ) : (
-            <span className="rounded-md border border-linea px-4 py-2 text-sm text-gris opacity-50">
+            <span
+              aria-disabled="true"
+              className="rounded-md border border-linea px-4 py-2 text-sm text-gris"
+            >
               Siguiente →
             </span>
           )}

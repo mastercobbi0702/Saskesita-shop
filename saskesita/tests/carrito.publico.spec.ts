@@ -119,7 +119,11 @@ test.describe("Carrito", () => {
       page.getByRole("heading", { name: "Figura Nendoroid Sakura" }),
     ).toBeVisible();
 
-    await page.getByRole("button", { name: "Quitar", exact: true }).click();
+    // El nombre accesible incluye el producto ("Quitar X del carrito") para
+    // distinguir el botón de cada renglón (WCAG 4.1.2); por eso no es exacto.
+    await page
+      .getByRole("button", { name: /^Quitar .+ del carrito$/ })
+      .click();
 
     await expect(
       page.getByRole("heading", { name: "Tu carrito está vacío" }),
