@@ -5,8 +5,8 @@ import type { Page } from "@playwright/test";
  * Quick wins de la auditoría (conversión y confianza), sin sesión:
  *
  *  - Carrito: aviso de cupón como texto (ya NO hay input deshabilitado).
- *  - Checkout: "Pago seguro" + sellos de pago (5 SVG con aria-label).
- *  - Footer: mismos 5 sellos en lugar del texto plano "OXXO · SPEI · …".
+ *  - Checkout: "Pago seguro" + sellos de pago (SVG con aria-label).
+ *  - Footer: los mismos sellos en lugar del texto plano "OXXO · SPEI · …".
  *  - Header: umbral de envío gratis con 2 decimales ($5,000.00).
  *  - Tarjetas: CTA honesto "Ver producto" (navega, no agrega al carrito).
  *
@@ -31,8 +31,17 @@ const ARTICULO_CONTADO = {
   stockMax: 12,
 };
 
-/** Los 5 sellos de pago, por su nombre accesible (aria-label del SVG). */
-const SELLOS = ["Visa", "Mastercard", "OXXO", "SPEI", "Mercado Pago"] as const;
+/**
+ * Sellos de pago esperados, por su nombre accesible (aria-label del SVG).
+ * Dependen de la configuración: SIN Mercado Pago (MVP actual, sin
+ * MERCADOPAGO_ACCESS_TOKEN) la tienda solo acepta transferencia y contra
+ * entrega, así que esos son los sellos. Si se reactiva MP, pasan a ser
+ * Visa/Mastercard/OXXO/Mercado Pago (ver `SellosPago.tsx`).
+ */
+const SELLOS = ["Transferencia bancaria", "Pago contra entrega"] as const;
+
+/** Sellos que NO deben aparecer sin Mercado Pago: son métodos que MP provee. */
+const SELLOS_SOLO_MP = ["Visa", "Mastercard", "OXXO", "Mercado Pago"] as const;
 
 /** Siembra el carrito en localStorage antes de la siguiente navegación. */
 async function sembrarCarrito(page: Page): Promise<void> {
@@ -66,7 +75,7 @@ test.describe("Quick wins · carrito", () => {
 });
 
 test.describe("Quick wins · checkout", () => {
-  test('muestra "Pago seguro" y los 5 sellos de pago accesibles', async ({
+  test('muestra "Pago seguro" y los sellos de pago accesibles', async ({
     page,
   }) => {
     await sembrarCarrito(page);
@@ -75,18 +84,26 @@ test.describe("Quick wins · checkout", () => {
     // Refuerzo de confianza en el encabezado mínimo de pago.
     await expect(page.getByText(/Pago\s+seguro/)).toBeVisible();
 
-    // Los 5 sellos son SVG role="img" con su aria-label de marca.
+    // Los sellos son SVG role="img" con su aria-label.
     for (const sello of SELLOS) {
       await expect(
         page.getByRole("img", { name: sello, exact: true }),
         `sello ${sello} en el checkout`,
       ).toBeVisible();
     }
+
+    // Guarda de regresión: sin Mercado Pago no debemos prometer tarjeta/OXXO.
+    for (const sello of SELLOS_SOLO_MP) {
+      await expect(
+        page.getByRole("img", { name: sello, exact: true }),
+        `${sello} NO debe anunciarse sin Mercado Pago`,
+      ).toHaveCount(0);
+    }
   });
 });
 
 test.describe("Quick wins · footer", () => {
-  test("muestra los 5 sellos de pago y ya no el texto plano", async ({
+  test("muestra los sellos de pago y ya no el texto plano", async ({
     page,
   }) => {
     await page.goto("/");

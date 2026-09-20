@@ -168,8 +168,10 @@ test.describe("Ayuda (/ayuda)", () => {
     await expect(
       page.getByRole("heading", { name: "Métodos de pago" }),
     ).toBeVisible();
-    await expect(page.getByText("Mercado Pago:")).toBeVisible();
-    await expect(page.getByText("SPEI:")).toBeVisible();
+    // Solo se afirman los métodos SIEMPRE disponibles: el punto de Mercado Pago
+    // es condicional (aparece únicamente con MERCADOPAGO_ACCESS_TOKEN) y SPEI se
+    // retiró de la copy porque el checkout no lo ofrece.
+    await expect(page.getByText("Transferencia bancaria:")).toBeVisible();
     // Contra entrega con su restricción geográfica real.
     await expect(page.getByText("Pago contra entrega:")).toBeVisible();
     await expect(page.getByText("solo en Acapulco")).toBeVisible();
