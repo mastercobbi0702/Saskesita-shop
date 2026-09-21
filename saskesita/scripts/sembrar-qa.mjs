@@ -1,0 +1,82 @@
+/**
+ * Siembra las cuentas QA que necesitan los E2E de Playwright.
+ *
+ * Tras un `supabase db reset` la base queda con catálogo y roles, pero SIN
+ * usuarios en Auth: `auth.setup.ts` inicia sesión por la UI con las
+ * credenciales de `.env.test.local`, así que hay que crearlas o todos los
+ * specs de `cliente`/`admin` fallan.
+ *
+ * Uso:  node scripts/sembrar-qa.mjs
+ */
+import { createClient } from "@supabase/supabase-js";
+import { readFileSync } from "node:fs";
+
+function leerEnv(archivo) {
+  const out = {};
+  try {
+    for (const linea of readFileSync(archivo, "utf8").split("\n")) {
+      const s = linea.trim();
+      if (!s || s.startsWith("#")) continue;
+      const i = s.indexOf("=");
+      if (i === -1) continue;
+      let v = s.slice(i + 1).trim();
+      if (
+        (v.startsWith('"') && v.endsWith('"')) ||
+        (v.startsWith("'") && v.endsWith("'"))
+      )
+        v = v.slice(1, -1);
+      out[s.slice(0, i).trim()] = v;
+    }
+  } catch {
+    /* archivo ausente: se devuelve lo que haya */
+  }
+  return out;
+}
+
+const local = leerEnv(".env.local");
+const test = leerEnv(".env.test.local");
+const a = createClient(
+  local.NEXT_PUBLIC_SUPABASE_URL,
+  local.SUPABASE_SERVICE_ROLE_KEY,
+  { auth: { persistSession: false } },
+);
+
+/** Crea (o actualiza) un usuario confirmado y devuelve su id. Idempotente. */
+async function asegurarUsuario(email, password) {
+  const { data, error } = await a.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+  });
+  if (!error && data?.user) return data.user.id;
+
+  const { data: lista } = await a.auth.admin.listUsers({ perPage: 1000 });
+  const u = (lista?.users ?? []).find((x) => x.email === email);
+  if (!u)
+    throw new Error(`No se pudo crear ni encontrar ${email}: ${error?.message}`);
+  await a.auth.admin.updateUserById(u.id, { password, email_confirm: true });
+  return u.id;
+}
+
+await asegurarUsuario(test.QA_CLIENTE_EMAIL, test.QA_CLIENTE_PASSWORD);
+console.log("cliente QA listo:", test.QA_CLIENTE_EMAIL);
+
+const adminId = await asegurarUsuario(
+  test.QA_ADMIN_EMAIL,
+  test.QA_ADMIN_PASSWORD,
+);
+console.log("admin QA listo:", test.QA_ADMIN_EMAIL);
+
+// `es_admin()` mira usuarios_admin: sin esta fila, /panel rebota al admin.
+const { error } = await a.from("usuarios_admin").upsert(
+  {
+    auth_user_id: adminId,
+    nombre: "QA Admin",
+    email: test.QA_ADMIN_EMAIL,
+    rol: "administradora",
+    activo: true,
+  },
+  { onConflict: "auth_user_id" },
+);
+if (error) throw new Error(`usuarios_admin: ${error.message}`);
+console.log("admin QA dado de alta en usuarios_admin ✅");
