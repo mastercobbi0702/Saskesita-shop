@@ -18,6 +18,8 @@
  * Se ejecuta SOLO con `PRUEBA_CARGA=1` para no alargar la suite normal:
  *   PRUEBA_CARGA=1 npx vitest run tests/integracion/carga-negocio.test.ts
  */
+/* eslint-disable no-console -- el valor de esta prueba ES su reporte por
+   consola: el conteo de flujos por tipo y las cifras del catálogo. */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 // Identidad en lugar de caché: cada llamada al catálogo lee la BD real.

@@ -8,6 +8,8 @@
  *
  * Uso:  node scripts/sembrar-qa.mjs
  */
+/* eslint-disable no-console -- es una herramienta de CLI: su salida por
+   consola ES la interfaz (qué cuentas creó y con qué rol). */
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync } from "node:fs";
 

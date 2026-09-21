@@ -21,14 +21,13 @@ import {
   crearUsuario,
   type UsuarioPrueba,
 } from "../helpers/clientes";
-import { credencialesPresentes, MARCA } from "../helpers/entorno";
+import { credencialesPresentes } from "../helpers/entorno";
 import {
   asegurarConfig,
   crearVariante,
   inventarioDe,
   limpiarTodo,
   payloadPedido,
-  type Variante,
 } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
