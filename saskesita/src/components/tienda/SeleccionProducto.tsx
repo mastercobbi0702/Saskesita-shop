@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
 import { TOPE_CANTIDAD_PREVENTA, UMBRAL_STOCK_BAJO } from "@/lib/constantes";
+import AvisarmeRestock from "@/components/tienda/AvisarmeRestock";
 import type { VarianteDetalle } from "@/lib/datos/catalogo";
 
 /**
@@ -248,6 +249,13 @@ export default function SeleccionProducto({
                 : "Agregar al carrito"}
         </button>
       </div>
+
+      {/* Agotado: en vez de un callejón sin salida, capturamos la demanda.
+          Estos productos se OCULTAN del catálogo al agotarse, así que sin esto
+          el interés se pierde sin dejar rastro. */}
+      {agotado && variante != null && (
+        <AvisarmeRestock varianteId={variante.id} nombre={nombre} />
+      )}
 
       {/* Confirmación de agregado. role=status + aria-live para que los
           lectores de pantalla anuncien el éxito de la acción (WCAG 4.1.3). */}
