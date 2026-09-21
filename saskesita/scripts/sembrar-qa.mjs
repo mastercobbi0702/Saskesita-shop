@@ -12,6 +12,12 @@
    consola ES la interfaz (qué cuentas creó y con qué rol). */
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync } from "node:fs";
+import WebSocket from "ws";
+
+// `createClient` instancia un cliente Realtime, y en Node < 22 no existe el
+// `WebSocket` global, así que revienta al construirse. No usamos Realtime aquí;
+// basta exponer el de `ws` (mismo shim que `tests/helpers/setup-ws.ts`).
+if (!globalThis.WebSocket) globalThis.WebSocket = WebSocket;
 
 function leerEnv(archivo) {
   const out = {};
