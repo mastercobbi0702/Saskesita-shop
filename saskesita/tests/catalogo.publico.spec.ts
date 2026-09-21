@@ -48,11 +48,14 @@ test.describe("Catálogo público (/catalogo)", () => {
   test('las tarjetas con poco stock muestran el badge "¡Últimas piezas!"', async ({
     page,
   }) => {
-    await page.goto("/catalogo");
+    // Se BUSCA un producto semilla concreto en vez de mirar la página 1 del
+    // catálogo: el catálogo ordena por más reciente y pagina, así que los
+    // productos que siembran en paralelo los specs del proyecto `dinero`
+    // desplazaban a los del seed fuera de la primera página y esta prueba
+    // fallaba por contaminación, no por un fallo real. "Peluche Totoro
+    // mediano" tiene 2 piezas en el seed → debe llevar el badge de urgencia.
+    await page.goto("/catalogo?q=Totoro");
 
-    // El seed incluye productos de contado con stock total ≤ 3 (p. ej.
-    // Peluche Totoro con 2 piezas y Figura Scale Rem con 3), así que al menos
-    // una tarjeta debe llevar el badge de urgencia.
     const conBadge = page.locator('main a[href^="/producto/"]', {
       hasText: "¡Últimas piezas!",
     });
