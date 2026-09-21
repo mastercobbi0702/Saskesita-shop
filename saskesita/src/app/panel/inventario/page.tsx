@@ -50,10 +50,19 @@ export default async function PaginaInventario({
 
       {/* Demanda de lo AGOTADO: al agotarse, estos productos desaparecen del
           catálogo, así que esta lista es la única forma de ver qué pide la
-          gente y decidir qué reabastecer primero. */}
+          gente y decidir qué reabastecer primero.
+          `aria-labelledby` nombra la sección con su propio título para que se
+          exponga como landmark "region" y un lector de pantalla pueda saltar
+          aquí directo (WCAG 1.3.1 / 2.4.1). */}
       {demanda.length > 0 ? (
-        <section className="mb-6 rounded-md border border-dorado/40 bg-[#fdf8ee] p-5">
-          <h2 className="mb-1 font-serif text-[17px] text-tinta">
+        <section
+          aria-labelledby="titulo-demanda-espera"
+          className="mb-6 rounded-md border border-dorado/40 bg-[#fdf8ee] p-5"
+        >
+          <h2
+            id="titulo-demanda-espera"
+            className="mb-1 font-serif text-[17px] text-tinta"
+          >
             Gente esperando reabastecimiento
           </h2>
           <p className="mb-3 text-xs text-gris">
