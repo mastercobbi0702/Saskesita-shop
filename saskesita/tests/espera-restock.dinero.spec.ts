@@ -78,13 +78,20 @@ test.describe("E2E · avísame cuando vuelva (producto agotado)", () => {
   test("el agotado se oculta del catálogo pero su ficha sigue siendo alcanzable", async ({
     page,
   }) => {
-    await page.goto(`/catalogo?q=${encodeURIComponent(MARCA)}`);
-
-    // El de stock sí se lista; el agotado no. Esa ocultación es la razón de ser
-    // de esta feature: sin ella la demanda se perdería sin dejar rastro.
+    // Se busca por NOMBRE exacto, no por la MARCA: la marca es por WORKER y la
+    // comparten todos los specs que corren en él, así que `?q=MARCA` devuelve
+    // decenas de productos y pagina, dejando estas tarjetas fuera de la primera
+    // página.
+    await page.goto(`/catalogo?q=${encodeURIComponent(conStock.nombre)}`);
     await expect(
       page.getByRole("link", { name: `Ver producto: ${conStock.nombre}` }),
+      "el que tiene stock sí se lista",
     ).toBeVisible();
+
+    // El agotado NO aparece ni buscándolo por su nombre exacto. Esa ocultación
+    // es la razón de ser de esta feature: sin ella la demanda se perdería sin
+    // dejar rastro.
+    await page.goto(`/catalogo?q=${encodeURIComponent(agotado.nombre)}`);
     await expect(
       page.getByRole("link", { name: `Ver producto: ${agotado.nombre}` }),
     ).toHaveCount(0);
