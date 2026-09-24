@@ -4,8 +4,13 @@ import { test, expect } from "./fixtures";
  * Catálogo (`/catalogo`): carga, grilla de tarjetas, imágenes/emoji reales,
  * filtros por URL (categoría, preventa, orden) y estado vacío.
  *
- * Las aserciones de conteo son relativas (filtrar nunca da más que el total)
- * para no romperse si cambian los datos sembrados.
+ * OJO con los conteos: comparar "filtrado" contra "sin filtrar" NO es un
+ * invariante seguro. Son dos mediciones en momentos distintos y los specs del
+ * proyecto `dinero` siembran productos en paralelo; además el catálogo oculta
+ * los de contado agotados pero lista SIEMPRE las preventas, así que el conteo
+ * filtrado puede salir mayor que el total. Donde se conserva la comparación
+ * (categoría) es porque los productos sembrados no llevan categoría y solo
+ * pueden inflar el total, nunca el filtrado.
  */
 test.describe("Catálogo público (/catalogo)", () => {
   test("carga y muestra el encabezado y la grilla de productos", async ({
@@ -134,14 +139,16 @@ test.describe("Catálogo público (/catalogo)", () => {
   test("filtrar por preventa (?preventa=1) sólo muestra preventas", async ({
     page,
   }) => {
-    await page.goto("/catalogo");
-    const total = await page.locator('main a[href^="/producto/"]').count();
-
+    // NO se compara el conteo filtrado contra el del catálogo sin filtrar: son
+    // dos mediciones en momentos distintos, y entre ellas los specs del
+    // proyecto `dinero` pueden sembrar preventas —que se listan SIEMPRE, con o
+    // sin stock, mientras los de contado agotados se ocultan—, así que el
+    // filtrado puede salir mayor que el total. Esa comparación era flaky y no
+    // afirmaba nada útil. El invariante de verdad es el del bucle de abajo.
     await page.goto("/catalogo?preventa=1");
     const tarjetas = page.locator('main a[href^="/producto/"]');
     const conFiltro = await tarjetas.count();
     expect(conFiltro).toBeGreaterThan(0);
-    expect(conFiltro).toBeLessThanOrEqual(total);
 
     // Toda tarjeta visible bajo este filtro debe estar etiquetada como preventa.
     for (let i = 0; i < conFiltro; i++) {
