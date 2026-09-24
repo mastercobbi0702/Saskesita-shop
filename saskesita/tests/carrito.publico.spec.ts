@@ -44,20 +44,22 @@ test.describe("Carrito", () => {
     await expect(page.getByRole("link", { name: "Carrito (1)" })).toBeVisible();
   });
 
-  test("navegar desde el catálogo al primer producto y agregarlo", async ({
+  test("navegar desde el catálogo a un producto y agregarlo", async ({
     page,
   }) => {
-    await page.goto("/catalogo");
+    // Se BUSCA el producto del seed en vez de tomar el primero de la rejilla:
+    // el catálogo ordena por más reciente, así que los productos que siembran
+    // en paralelo los specs del proyecto `dinero` quedaban de primeros y el
+    // test aterrizaba en una preventa, cuyo botón dice "Reservar con anticipo".
+    // Sakura es de contado, con variante única sin talla ni color, así que el
+    // botón siempre es "Agregar al carrito".
+    await page.goto("/catalogo?q=Sakura");
 
-    // Entra al primer producto real de la rejilla del catálogo.
     const primero = page.locator('a[href^="/producto/"]').first();
     await expect(primero).toBeVisible();
     await primero.click();
 
-    await expect(page).toHaveURL(/\/producto\//);
-
-    // Algunos productos piden variante; el de prueba (Sakura) no, pero por
-    // robustez probamos el caso simple: si el botón está disponible, agregamos.
+    await expect(page).toHaveURL(/\/producto\/figura-nendoroid-sakura/);
     const agregar = page.getByRole("button", { name: "Agregar al carrito" });
     await expect(agregar).toBeEnabled();
     await agregar.click();
