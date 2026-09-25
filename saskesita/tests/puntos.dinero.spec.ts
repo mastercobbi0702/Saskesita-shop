@@ -9,14 +9,20 @@
  * dejar residuos en la cuenta QA persistente ni depender del proyecto `setup`.
  *
  * Flujos cubiertos:
- *  1. La compra con sesión otorga el 1% del subtotal en puntos (BD + /cuenta/puntos).
+ *  1. La compra con sesión da el 1% del subtotal en puntos, pero SOLO cuando se
+ *     confirma el pago (migración 0031): recién pedida, la cuenta sigue en 0.
  *  2. El canje de puntos genera saldo a favor y el checkout lo descuenta del
  *     pago de hoy (checkbox por UI; canje vía RPC `canjear_puntos`, la misma
  *     función que usa el botón de /cuenta/puntos).
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
-import { admin, anonimo } from "./helpers/clientes";
+import {
+  admin,
+  anonimo,
+  crearAdmin,
+  type UsuarioPrueba,
+} from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import {
   asegurarConfig,
@@ -109,17 +115,36 @@ async function comprarPorUI(page: Page, emailPedido: string): Promise<string> {
   return page.url().split("/").pop()!;
 }
 
+/** La dueña valida el pago pendiente de un pedido (misma RPC que el panel). */
+async function validarPagoDe(jefa: UsuarioPrueba, pedidoId: string) {
+  const { data: pago } = await admin()
+    .from("pagos")
+    .select("id")
+    .eq("pedido_id", pedidoId)
+    .eq("estado", "pendiente")
+    .order("creado_en", { ascending: false })
+    .limit(1)
+    .single();
+  const { error } = await jefa.sb.rpc("validar_pago", {
+    p_pago_id: pago!.id,
+    aprobar: true,
+  });
+  expect(error, error?.message).toBeNull();
+}
+
 test.describe("E2E · puntos: otorgamiento y canje (crea pedidos reales)", () => {
+  let jefa: UsuarioPrueba;
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
 
   test.beforeAll(async () => {
     await asegurarConfig(); // estafeta 200, gratis desde 5000
+    jefa = await crearAdmin();
   });
   test.afterAll(async () => {
     await limpiarTodo();
   });
 
-  test("la compra con sesión otorga el 1% del subtotal en puntos", async ({
+  test("la compra con sesión da el 1% en puntos cuando se confirma el pago", async ({
     page,
   }) => {
     const { email, clienteId } = await crearClienteMarca("ptos1");
@@ -136,13 +161,24 @@ test.describe("E2E · puntos: otorgamiento y canje (crea pedidos reales)", () =>
     await page.goto("/checkout");
     const numero = await comprarPorUI(page, `${MARCA}-ptos1p@saskesita.test`);
 
-    // BD: el pedido quedó ligado al cliente y otorgó floor(850/100) = 8 puntos.
+    // BD: el pedido quedó ligado a la clienta.
     const { data: pedido } = await admin()
       .from("pedidos")
       .select("id, cliente_id")
       .eq("numero", numero)
       .single();
     expect(pedido!.cliente_id).toBe(clienteId);
+
+    // Recién pedido (transferencia sin validar): TODAVÍA no hay puntos. Darlos
+    // antes del pago era la fuga que cerró la migración 0031.
+    const { data: antes } = await admin()
+      .from("movimientos_puntos")
+      .select("delta")
+      .eq("pedido_id", pedido!.id);
+    expect(antes ?? [], "sin pago no hay puntos").toHaveLength(0);
+
+    // La dueña valida el comprobante: ahora sí, floor(850/100) = 8 puntos.
+    await validarPagoDe(jefa, pedido!.id);
 
     const { data: mov } = await admin()
       .from("movimientos_puntos")
@@ -175,7 +211,8 @@ test.describe("E2E · puntos: otorgamiento y canje (crea pedidos reales)", () =>
     const vCompra = await crearVariante({ precio: 850, stock: 10 });
 
     // 1) Gana 8 puntos con una compra como cliente (RPC = misma función del
-    //    checkout) y canjea 5 por saldo (RPC = misma función del botón de canje).
+    //    checkout), se le valida el pago y canjea 5 por saldo (RPC = misma
+    //    función del botón de canje).
     const sb = anonimo();
     const { error: errLogin } = await sb.auth.signInWithPassword({
       email,
@@ -183,13 +220,21 @@ test.describe("E2E · puntos: otorgamiento y canje (crea pedidos reales)", () =>
     });
     expect(errLogin).toBeNull();
 
-    const { error: errPedido } = await sb.rpc("crear_pedido", {
+    const { data: creado, error: errPedido } = await sb.rpc("crear_pedido", {
       payload: payloadPedido(
         [{ variante_id: vPuntos.varianteId, cantidad: 1 }],
         { email: `${MARCA}-ptos2rpc@saskesita.test` },
       ),
     });
     expect(errPedido).toBeNull();
+
+    // Los 8 puntos llegan al validarse el pago (0031), no al pedir.
+    const { data: pPuntos } = await admin()
+      .from("pedidos")
+      .select("id")
+      .eq("numero", (creado as { numero: string }).numero)
+      .single();
+    await validarPagoDe(jefa, pPuntos!.id);
 
     const { data: canje, error: errCanje } = await sb.rpc("canjear_puntos", {
       p_puntos: 5,
@@ -251,8 +296,9 @@ test.describe("E2E · puntos: otorgamiento y canje (crea pedidos reales)", () =>
     expect(pago!.estado).toBe("pendiente");
     expect(Number(pago!.monto)).toBe(1045); // 1050 − $5 de saldo aplicado
 
-    // El saldo quedó consumido y el balance de puntos cierra en 3 + 8 = 11
-    // (8 de la 1ª compra − 5 canjeados + 8 de la compra por UI).
+    // El saldo quedó consumido y el balance de puntos cierra en 3 (8 de la 1ª
+    // compra − 5 canjeados). La compra por UI sigue SIN pagar, así que todavía
+    // no suma: sus 8 puntos llegarán cuando se valide su comprobante.
     const { data: saldos } = await admin()
       .from("saldos_a_favor")
       .select("monto, estado")
@@ -266,6 +312,6 @@ test.describe("E2E · puntos: otorgamiento y canje (crea pedidos reales)", () =>
       .select("puntos")
       .eq("cliente_id", clienteId)
       .single();
-    expect(cuenta!.puntos).toBe(11);
+    expect(cuenta!.puntos).toBe(3);
   });
 });

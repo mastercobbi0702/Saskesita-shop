@@ -59,7 +59,7 @@ export default async function PuntosPage({
           {
             n: "1",
             t: "Compra",
-            d: "Ganas el 1% en puntos de cada compra. Ej.: $1,000 = 10 puntos.",
+            d: "Ganas el 1% en puntos de cada compra, en cuanto se confirma tu pago. Ej.: $1,000 = 10 puntos.",
           },
           {
             n: "2",

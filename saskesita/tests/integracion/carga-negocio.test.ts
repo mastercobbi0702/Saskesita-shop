@@ -28,7 +28,13 @@ vi.mock("next/cache", () => ({
 }));
 
 import { listarProductos } from "@/lib/datos/catalogo";
-import { admin, anonimo, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
+import {
+  admin,
+  anonimo,
+  crearAdmin,
+  crearUsuario,
+  type UsuarioPrueba,
+} from "../helpers/clientes";
 import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 
@@ -151,9 +157,19 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de negocio", () =
    */
   let jefa: UsuarioPrueba;
 
+  /**
+   * Clientas con sesión. Sin ellas TODO el arnés compraba como invitada, y las
+   * invitadas no acumulan puntos: la fuga de puntos (0031) quedaba fuera de la
+   * prueba de carga. Una parte de las compras las hace ahora una clienta.
+   */
+  let clientas: UsuarioPrueba[] = [];
+
   beforeAll(async () => {
     await asegurarConfig();
     jefa = await crearAdmin();
+    clientas = await Promise.all(
+      Array.from({ length: 5 }, () => crearUsuario()),
+    );
     const a = admin();
     const { data: cats } = await a.from("categorias").select("id");
     const categorias = (cats ?? []).map((c) => c.id as string);
@@ -299,8 +315,11 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de negocio", () =
         );
         if (items.length > 1) cuenta("carrito_multilinea");
 
+        // 40% de las compras las hace una clienta con sesión (acumula puntos).
+        const clienta = azar() < 0.4 ? elegir(clientas) : null;
+
         const payload: Record<string, unknown> = {
-          email: `${MARCA}-c${paso}@saskesita.test`,
+          email: clienta ? clienta.email : `${MARCA}-c${paso}@saskesita.test`,
           nombre: "QA Carga",
           telefono: "7440000000",
           // Contra entrega exige CP de Acapulco y punto de entrega.
@@ -320,7 +339,11 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de negocio", () =
         };
         if (cupon) payload.cupon = cupon;
 
-        const { data, error } = await anon.rpc("crear_pedido", { payload });
+        const { data, error } = await (clienta ? clienta.sb : anon).rpc(
+          "crear_pedido",
+          { payload },
+        );
+        if (!error && clienta) cuenta("compra_con_sesion");
 
         if (error) {
           const esFaltaDeStock = /SIN_STOCK|PRODUCTO_NO_DISPONIBLE/.test(
@@ -495,6 +518,76 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de negocio", () =
     expect(conteo["reabastecimiento"] ?? 0).toBeGreaterThan(0);
     expect(conteo["compra_con_cupon"] ?? 0).toBeGreaterThan(0);
   }, 900_000);
+
+  it("los puntos de cada pedido cuadran con su estado (0031)", async () => {
+    const a = admin();
+    const POST_PAGO = new Set([
+      "pagado",
+      "en_preparacion",
+      "enviado",
+      "en_reparto",
+      "entregado",
+    ]);
+    const descuadres: string[] = [];
+    let pedidosRevisados = 0;
+    let puntosOtorgados = 0;
+
+    for (const c of clientas) {
+      const { data: peds } = await a
+        .from("pedidos")
+        .select("id, numero, estado, subtotal")
+        .eq("cliente_id", c.clienteId!);
+      const { data: movs } = await a
+        .from("movimientos_puntos")
+        .select("pedido_id, delta")
+        .eq("cliente_id", c.clienteId!);
+
+      const neto = new Map<string, number>();
+      for (const m of (movs ?? []) as { pedido_id: string; delta: number }[]) {
+        neto.set(m.pedido_id, (neto.get(m.pedido_id) ?? 0) + Number(m.delta));
+      }
+
+      // Regla: un pedido tiene floor(subtotal/100) puntos netos si llegó a un
+      // estado posterior al pago, y 0 en cualquier otro (sin pagar o cancelado).
+      for (const p of (peds ?? []) as {
+        id: string;
+        numero: string;
+        estado: string;
+        subtotal: number;
+      }[]) {
+        pedidosRevisados++;
+        const esperado = POST_PAGO.has(p.estado)
+          ? Math.floor(Number(p.subtotal) / 100)
+          : 0;
+        const real = neto.get(p.id) ?? 0;
+        puntosOtorgados += real;
+        if (real !== esperado) {
+          descuadres.push(
+            `${p.numero} (${p.estado}): tiene ${real}, debería tener ${esperado}`,
+          );
+        }
+      }
+
+      // El saldo de la cuenta es exactamente la suma de su libro de movimientos.
+      const { data: cta } = await a
+        .from("cuenta_puntos")
+        .select("puntos")
+        .eq("cliente_id", c.clienteId!)
+        .maybeSingle();
+      const libro = [...neto.values()].reduce((s, v) => s + v, 0);
+      if (Number(cta?.puntos ?? 0) !== libro) {
+        descuadres.push(
+          `cuenta ${c.email}: saldo ${cta?.puntos ?? 0} ≠ libro ${libro}`,
+        );
+      }
+    }
+
+    console.log(
+      `  pedidos con sesión revisados: ${pedidosRevisados} · puntos netos otorgados: ${puntosOtorgados}`,
+    );
+    expect(pedidosRevisados, "el arnés debe generar pedidos con sesión").toBeGreaterThan(0);
+    expect(descuadres, "cada pedido debe tener los puntos de su estado").toEqual([]);
+  });
 
   it("el catálogo oculta los agotados de contado y muestra las preventas", async () => {
     const listados = await listarProductos({ q: MARCA });
