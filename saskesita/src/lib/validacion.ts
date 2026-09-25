@@ -25,3 +25,36 @@ export function normalizarCorreo(crudo: string): string | null {
   const correo = crudo.trim().toLowerCase();
   return esCorreoValido(correo) ? correo : null;
 }
+
+/**
+ * CLABE interbancaria: 18 dígitos (3 de banco, 3 de plaza, 11 de cuenta y 1
+ * verificador). El verificador sigue el algoritmo de Banxico: cada uno de los
+ * 17 primeros dígitos se multiplica por los pesos 3, 7, 1 (cíclicos), se suma
+ * el último dígito de cada producto, y el verificador es lo que le falta a esa
+ * suma para llegar a la siguiente decena.
+ *
+ * Validarlo atrapa casi cualquier dígito mal tecleado o transpuesto al
+ * capturarla a mano, que es justo el riesgo que importa: una CLABE mal escrita
+ * manda el dinero de la clienta a una cuenta ajena.
+ */
+const PESOS_CLABE = [3, 7, 1] as const;
+
+/** Quita espacios y guiones, que se aceptan como separadores al capturarla. */
+export function normalizarClabe(cruda: string): string {
+  return cruda.replace(/[\s-]/g, "");
+}
+
+/** Dígito verificador que les corresponde a los 17 primeros dígitos. */
+export function digitoVerificadorClabe(primeros17: string): number {
+  let suma = 0;
+  for (let i = 0; i < 17; i++) {
+    suma += (Number(primeros17[i]) * PESOS_CLABE[i % 3]) % 10;
+  }
+  return (10 - (suma % 10)) % 10;
+}
+
+/** true si `clabe` (ya normalizada) tiene 18 dígitos y su verificador cuadra. */
+export function esClabeValida(clabe: string): boolean {
+  if (!/^\d{18}$/.test(clabe)) return false;
+  return digitoVerificadorClabe(clabe.slice(0, 17)) === Number(clabe[17]);
+}

@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import { CLAVES_LEGALES } from "@/lib/legales/documentos";
 import { LONGITUD_MAX_CONTENIDO_LEGAL } from "@/lib/legales/formato";
+import { esClabeValida, normalizarClabe } from "@/lib/validacion";
 import type { Json } from "@/types/supabase";
 
 /**
@@ -98,14 +99,28 @@ function validarValorConfig(
             "Los datos bancarios requieren banco, CLABE y titular en texto.",
         };
       }
-      return {
-        ok: true,
-        valor: {
-          banco: valor.banco,
-          clabe: valor.clabe,
-          titular: valor.titular,
-        },
-      };
+      // De estos tres datos depende cobrar: la clienta transfiere a lo que se
+      // guarde aquí. Por eso no basta con que sean texto.
+      const banco = valor.banco.trim();
+      const titular = valor.titular.trim();
+      const clabe = normalizarClabe(valor.clabe);
+      if (!banco || !titular) {
+        return {
+          ok: false,
+          error: "Escribe el nombre del banco y el del titular de la cuenta.",
+        };
+      }
+      if (!/^\d{18}$/.test(clabe)) {
+        return { ok: false, error: "La CLABE debe tener exactamente 18 dígitos." };
+      }
+      if (!esClabeValida(clabe)) {
+        return {
+          ok: false,
+          error:
+            "Esa CLABE no es válida: su dígito verificador no cuadra. Revisa que no se haya cambiado o saltado ningún número.",
+        };
+      }
+      return { ok: true, valor: { banco, clabe, titular } };
     }
 
     case "contacto": {
