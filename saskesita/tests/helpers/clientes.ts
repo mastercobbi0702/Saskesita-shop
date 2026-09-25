@@ -40,7 +40,9 @@ export async function crearUsuario(
   opts: { esAdmin?: boolean; rol?: string } = {},
 ): Promise<UsuarioPrueba> {
   const a = admin();
-  const email = `${MARCA}_u${contador++}@saskesita.test`;
+  // Guion, no guion bajo: la limpieza borra `${MARCA}-%`. Con `_u` estas
+  // cuentas (y sus pedidos y puntos) nunca se borraban y ensuciaban la base.
+  const email = `${MARCA}-u${contador++}@saskesita.test`;
   const password = "Prueba1234!";
 
   const { data: creado, error: errCrear } = await a.auth.admin.createUser({
