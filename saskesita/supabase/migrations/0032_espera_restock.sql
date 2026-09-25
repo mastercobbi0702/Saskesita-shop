@@ -1,5 +1,5 @@
 -- ============================================================================
--- Saskesita · 0031 · Lista de espera de reabastecimiento ("avísame cuando vuelva")
+-- Saskesita · 0032 · Lista de espera de reabastecimiento ("avísame cuando vuelva")
 --
 -- PROBLEMA QUE RESUELVE: los productos de CONTADO sin stock se OCULTAN del
 -- catálogo (regla de negocio deliberada, ver `listarProductos`). En una tienda

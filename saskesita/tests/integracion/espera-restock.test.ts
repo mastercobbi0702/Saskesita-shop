@@ -1,5 +1,5 @@
 /**
- * Lista de espera de reabastecimiento ("avísame cuando vuelva", migración 0031).
+ * Lista de espera de reabastecimiento ("avísame cuando vuelva", migración 0032).
  *
  * Verifica el alta pública (función SECURITY DEFINER), su idempotencia y
  * anti-enumeración, que la tabla esté CERRADA a `anon` por RLS, y que la
@@ -20,7 +20,7 @@ import { crearVariante, limpiarTodo, type Variante } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
 
-describe.skipIf(!HAY_DB)("Espera de reabastecimiento (0031)", () => {
+describe.skipIf(!HAY_DB)("Espera de reabastecimiento (0032)", () => {
   let agotada: Variante;
   let jefa: UsuarioPrueba;
   const correo = `${MARCA}-espera@saskesita.test`;
