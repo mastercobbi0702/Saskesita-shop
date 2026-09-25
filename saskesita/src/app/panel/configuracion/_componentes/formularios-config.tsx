@@ -250,6 +250,7 @@ export function FormDatosBancarios({ inicial }: { inicial: DatosBancarios }) {
             <input
               value={v.banco}
               onChange={txt("banco")}
+              required
               className={CLASE_INPUT}
             />
           </Campo>
@@ -257,6 +258,7 @@ export function FormDatosBancarios({ inicial }: { inicial: DatosBancarios }) {
             <input
               value={v.titular}
               onChange={txt("titular")}
+              required
               className={CLASE_INPUT}
             />
           </Campo>
@@ -267,9 +269,19 @@ export function FormDatosBancarios({ inicial }: { inicial: DatosBancarios }) {
               value={v.clabe}
               onChange={txt("clabe")}
               inputMode="numeric"
+              required
+              autoComplete="off"
+              spellCheck={false}
+              aria-describedby="ayuda-clabe"
               className={`${CLASE_INPUT} font-mono`}
             />
           </Campo>
+          {/* Fuera del <label>: así la pista se anuncia como descripción y no
+              se suma al nombre accesible del campo. */}
+          <p id="ayuda-clabe" className="mt-1.5 text-xs text-gris">
+            18 dígitos. Se revisa el dígito verificador para atrapar un número
+            mal copiado antes de que una clienta transfiera a otra cuenta.
+          </p>
         </div>
         <BarraGuardar pendiente={pendiente} ok={ok} error={error} />
       </Tarjeta>
