@@ -9,19 +9,67 @@
  * son inmutables. Como las FKs no se aplican en modo `replica`, borramos en
  * orden explícito de hijos→padres. El borrado se acota SIEMPRE a la `MARCA`.
  *
- * La cadena de conexión sale de `SUPABASE_DB_URL` o, por defecto, la Supabase
- * local de Docker.
+ * La cadena de conexión sale de `SUPABASE_DB_URL` o, si no está, del puerto
+ * `[db]` de `supabase/config.toml`. NO se asume el 54322 por defecto de Supabase:
+ * en una máquina con varios proyectos ese puerto puede ser de OTRO proyecto (aquí
+ * fue el de mushimushi2), y como esta limpieza desactiva disparadores y llaves
+ * foráneas, apuntarla a la base equivocada es peligroso. Por eso, además, antes de
+ * borrar nada se comprueba que la base destino tenga las tablas de Saskesita.
  */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { Client } from "pg";
 import { MARCA } from "./entorno";
 
+/** Puerto de la base según `supabase/config.toml` (la fuente de verdad local). */
+function puertoDbLocal(): number {
+  try {
+    const toml = readFileSync(
+      resolve(process.cwd(), "supabase/config.toml"),
+      "utf8",
+    );
+    // El primer `port = N` dentro de la sección [db], antes de la siguiente sección.
+    const seccion = toml.split(/^\[db\]\s*$/m)[1]?.split(/^\[/m)[0] ?? "";
+    const m = seccion.match(/^\s*port\s*=\s*(\d+)/m);
+    if (m) return Number(m[1]);
+  } catch {
+    /* sin config.toml: se usa el valor por defecto de Supabase */
+  }
+  return 54322;
+}
+
 const DB_URL =
   process.env.SUPABASE_DB_URL ??
-  "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+  `postgresql://postgres:postgres@127.0.0.1:${puertoDbLocal()}/postgres`;
+
+/**
+ * Candado: la base destino debe ser la de Saskesita. Sin esto, una cadena de
+ * conexión equivocada borraría (con disparadores apagados) en otro proyecto y,
+ * como cada DELETE ignora sus errores, reportaría "limpio" sin haber limpiado.
+ */
+async function exigirBaseSaskesita(c: Client): Promise<void> {
+  const { rows } = await c.query<{ ok: boolean }>(
+    `select to_regclass('public.pedidos') is not null
+        and to_regclass('public.cuenta_puntos') is not null
+        and to_regclass('public.usuarios_admin') is not null as ok`,
+  );
+  if (!rows[0]?.ok) {
+    throw new Error(
+      `limpiarPorMarca: la base ${DB_URL.replace(/:[^:@/]*@/, ":***@")} no es la de ` +
+        "Saskesita (faltan pedidos/cuenta_puntos/usuarios_admin). No se borra nada.",
+    );
+  }
+}
 
 export async function limpiarPorMarca(): Promise<void> {
   const c = new Client({ connectionString: DB_URL });
   await c.connect();
+  try {
+    await exigirBaseSaskesita(c);
+  } catch (e) {
+    await c.end();
+    throw e;
+  }
   const m = `${MARCA}-%`;
   // Subconsultas de alcance (se reevalúan en cada DELETE).
   const cl = `(select id from public.clientes where email like $1)`;

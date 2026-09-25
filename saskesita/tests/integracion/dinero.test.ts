@@ -110,7 +110,10 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
       expect(dentro.error).toBeNull();
     });
 
-    it("otorga puntos (floor(subtotal/100)) a un cliente con sesión", async () => {
+    // Desde la 0031 los puntos NO se acreditan al crear el pedido (eso era la
+    // fuga): se informan como "por ganar" y llegan al confirmarse el pago. Ver
+    // tests/integracion/puntos-al-pagar.test.ts.
+    it("informa los puntos por ganar (floor(subtotal/100)) a un cliente con sesión", async () => {
       const cliente = await crearUsuario();
       usuarios.push(cliente.userId);
       const v = await crearVariante({ precio: 850, stock: 10 });
@@ -120,7 +123,7 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
         }),
       });
       expect(error).toBeNull();
-      expect(Number(data.puntos_ganados)).toBe(8);
+      expect(Number(data.puntos_por_ganar)).toBe(8);
     });
   });
 
