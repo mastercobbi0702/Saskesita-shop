@@ -65,6 +65,8 @@ const MENSAJES: Record<string, string> = {
   PRODUCTO_NO_DISPONIBLE: "Uno de los productos ya no está disponible.",
   SIN_STOCK: "No hay suficiente inventario de alguno de los productos.",
   CANTIDAD_EXCEDIDA: "Puedes pedir hasta 99 piezas de cada producto.",
+  PREVENTA_SIN_CONTRA_ENTREGA:
+    "Las preventas se pagan por transferencia: tu anticipo aparta la pieza.",
   CONTRA_ENTREGA_FUERA_ZONA:
     "El pago contra entrega solo está disponible en Acapulco.",
   CUPON_INVALIDO: "El cupón no es válido.",

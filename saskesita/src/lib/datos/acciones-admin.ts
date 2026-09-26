@@ -95,6 +95,69 @@ export async function validarPagoAction(
   return { ok: true };
 }
 
+/** Traduce los códigos de `registrar_pago_efectivo` a mensajes para la dueña. */
+const MENSAJES_COBRO_EFECTIVO: Record<string, string> = {
+  PEDIDO_CANCELADO: "Este pedido ya estaba cancelado; no se puede cobrar.",
+  METODO_NO_ES_EFECTIVO: "Este pedido no es de pago contra entrega.",
+  PREVENTA_SIN_CONTRA_ENTREGA: "Las preventas se pagan por transferencia.",
+  ESTADO_NO_COBRABLE: "Este pedido no está pendiente de pago.",
+  SIN_STOCK:
+    "No hay inventario suficiente para cerrar la venta. Revisa el stock del producto.",
+  NO_AUTORIZADO: "No tienes permiso para registrar cobros.",
+  PEDIDO_INEXISTENTE: "No se encontró el pedido.",
+};
+
+/**
+ * Botón "Pagado" de un pedido contra entrega: registra el cobro en efectivo.
+ * La RPC `registrar_pago_efectivo` (0033) aprueba el pago, convierte la reserva
+ * en venta y pasa el pedido a `pagado`; desde ahí sigue el flujo normal y el
+ * disparador de la 0031 otorga los puntos. Es idempotente y nunca revive un
+ * pedido cancelado. No se duplica esa lógica aquí.
+ */
+export async function registrarPagoEfectivoAction(
+  pedidoId: string,
+): Promise<ResultadoAccion> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("registrar_pago_efectivo", {
+    p_pedido_id: pedidoId,
+  });
+  if (error) {
+    const clave = Object.keys(MENSAJES_COBRO_EFECTIVO).find((k) =>
+      error.message.includes(k),
+    );
+    return {
+      ok: false,
+      error: clave
+        ? MENSAJES_COBRO_EFECTIVO[clave]
+        : "No se pudo registrar el cobro.",
+    };
+  }
+
+  // Si ya estaba pagado (doble clic), no hay nada nuevo que avisar ni refrescar.
+  if ((data as { ya_pagado?: boolean } | null)?.ya_pagado) return { ok: true };
+
+  // Recibo por correo para la clienta (best-effort, igual que una transferencia).
+  try {
+    if (correoActivo()) {
+      const { data: pedido } = await supabase
+        .from("pedidos")
+        .select("numero, email")
+        .eq("id", pedidoId)
+        .maybeSingle<{ numero: string; email: string | null }>();
+      if (pedido?.email) {
+        const { asunto, html } = correoPagoConfirmado(pedido.numero);
+        await enviarCorreo({ para: pedido.email, asunto, html });
+      }
+    }
+  } catch {
+    /* el correo es opcional */
+  }
+
+  // La venta descontó inventario → refrescamos el stock del catálogo.
+  revalidateTag("productos", "max");
+  return { ok: true };
+}
+
 /**
  * Ajusta el stock de una variante en `delta` (positivo o negativo) y registra
  * el movimiento. `motivo` debe pertenecer al enum (`reabasto`/`merma`/`ajuste`).

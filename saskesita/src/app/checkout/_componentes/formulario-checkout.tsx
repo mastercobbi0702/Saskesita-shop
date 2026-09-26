@@ -163,6 +163,10 @@ export default function FormularioCheckout({
       return setError(
         "El pago contra entrega solo está disponible en Acapulco.",
       );
+    if (metodoPago === "contra_entrega" && tienePreventa)
+      return setError(
+        "Las preventas se pagan por transferencia: tu anticipo aparta la pieza.",
+      );
     if (metodoPago === "contra_entrega" && !esPuntoEntregaValido(puntoEntrega))
       return setError("Elige un punto de entrega en Acapulco.");
 
@@ -456,7 +460,12 @@ export default function FormularioCheckout({
               {METODOS.filter(
                 (m) => m.id !== "mercadopago" || mercadoPagoActivo,
               ).map((m) => {
-                const deshabilitado = m.soloAcapulco && !acapulco;
+                // Contra entrega: solo en Acapulco y nunca con preventa (los
+                // términos exigen un pago registrado para apartar una preventa).
+                const bloqueadoPorPreventa =
+                  m.id === "contra_entrega" && tienePreventa;
+                const deshabilitado =
+                  (m.soloAcapulco && !acapulco) || bloqueadoPorPreventa;
                 return (
                   <label
                     key={m.id}
@@ -486,9 +495,11 @@ export default function FormularioCheckout({
                         )}
                       </span>
                       <span className="block text-[12.5px] text-gris">
-                        {deshabilitado
-                          ? "Disponible solo si tu CP es de Acapulco."
-                          : m.desc}
+                        {bloqueadoPorPreventa
+                          ? "Las preventas se pagan por transferencia: tu anticipo aparta la pieza."
+                          : deshabilitado
+                            ? "Disponible solo si tu CP es de Acapulco."
+                            : m.desc}
                       </span>
                     </span>
                   </label>

@@ -1008,6 +1008,7 @@ export type Database = {
           variante: string
         }[]
       }
+      registrar_pago_efectivo: { Args: { p_pedido_id: string }; Returns: Json }
       revertir_pago_externo: {
         Args: { p_numero: string; p_referencia?: string }
         Returns: Json
