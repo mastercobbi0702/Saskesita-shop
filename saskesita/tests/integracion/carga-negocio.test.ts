@@ -37,6 +37,8 @@ import {
 } from "../helpers/clientes";
 import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
+import { DB_URL } from "../helpers/limpieza";
+import { Client } from "pg";
 
 // `crearClientePublico` (que usa el catálogo) lee estas variables.
 process.env.NEXT_PUBLIC_SUPABASE_URL = entorno.url;
@@ -79,6 +81,8 @@ const productos: Prod[] = [];
 const porValidar: { numero: string; pagoId: string; varianteId: string }[] = [];
 const pagadosMP: { numero: string; varianteId: string }[] = [];
 const pagados: { pedidoId: string; varianteId: string }[] = [];
+/** Contra entrega pendientes de que la dueña presione "Pagado" (0033). */
+const porCobrar: { pedidoId: string; varianteId: string }[] = [];
 
 const MARCAS = ["Bandai", "Good Smile", "Sanrio", "Re-Ment", "Kotobukiya"];
 const PAQUETERIAS = ["estafeta", "fedex", "correos"] as const;
@@ -115,6 +119,49 @@ async function limpiarProductosDePrueba(): Promise<void> {
  * no hay stock negativo, no se reserva más de lo que existe, y por tanto el
  * disponible nunca baja de cero (no hay sobreventa).
  */
+/**
+ * Contabilidad de reservas: `stock_reservado` debe ser EXACTAMENTE la suma de lo
+ * que apartan los pedidos de contado abiertos (sin cobrar, sin rechazar y sin
+ * cancelar). La invariante de abajo (real ≥ reservado ≥ 0) NO ve una reserva
+ * liberada dos veces —sigue cumpliéndose—, pero esa reserva perdida deja que
+ * otro pedido aparte una pieza ya comprometida: sobreventa silenciosa que solo
+ * aflora al intentar cobrar o entregar. Esta sí la ve.
+ */
+async function descuadresDeReservas(): Promise<string[]> {
+  const c = new Client({ connectionString: DB_URL });
+  await c.connect();
+  try {
+    const { rows } = await c.query<{
+      variante_id: string;
+      stock_reservado: number;
+      esperado: number;
+    }>(
+      `with esperado as (
+         select pi.variante_id, sum(pi.cantidad)::int as unidades
+           from public.pedido_items pi
+           join public.pedidos p on p.id = pi.pedido_id
+          where pi.es_preventa = false
+            and p.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo')
+            and not exists (select 1 from public.pagos pg
+                             where pg.pedido_id = p.id
+                               and pg.estado in ('aprobado', 'rechazado'))
+          group by pi.variante_id)
+       select i.variante_id, i.stock_reservado, coalesce(e.unidades, 0)::int as esperado
+         from public.inventario i
+         left join esperado e on e.variante_id = i.variante_id
+        where i.variante_id = any($1::uuid[])
+          and i.stock_reservado <> coalesce(e.unidades, 0)`,
+      [productos.map((p) => p.varianteId)],
+    );
+    return rows.map(
+      (r) =>
+        `${r.variante_id.slice(0, 8)}: reservado ${r.stock_reservado}, los pedidos abiertos apartan ${r.esperado}`,
+    );
+  } finally {
+    await c.end();
+  }
+}
+
 async function verificarInvariantes(contexto: string): Promise<void> {
   const { data } = await admin()
     .from("inventario")
@@ -138,6 +185,10 @@ async function verificarInvariantes(contexto: string): Promise<void> {
       `${contexto}: SOBREVENTA (reservado > actual) en ${fila.variante_id}`,
     ).toBeGreaterThanOrEqual(0);
   }
+  expect(
+    await descuadresDeReservas(),
+    `${contexto}: reservas descuadradas (una reserva se liberó de más o de menos)`,
+  ).toEqual([]);
 }
 
 describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de negocio", () => {
@@ -396,7 +447,34 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de negocio", () =
             else anota("buscar_pago", "no se encontró el pago del pedido");
           } else if (metodo === "mercadopago") {
             pagadosMP.push({ numero, varianteId: p.varianteId });
+          } else if (metodo === "contra_entrega") {
+            const { data: ped } = await a
+              .from("pedidos")
+              .select("id")
+              .eq("numero", numero)
+              .maybeSingle();
+            if (ped?.id)
+              porCobrar.push({
+                pedidoId: ped.id as string,
+                varianteId: p.varianteId,
+              });
           }
+        }
+      }
+
+      // ── 7%: COBRAR EN EFECTIVO un contra entrega (botón "Pagado", 0033) ──
+      // Si no hay nada por cobrar, cae a la validación de transferencias.
+      else if (dado < 0.62 && porCobrar.length > 0) {
+        const idx = entero(0, porCobrar.length - 1);
+        const [c] = porCobrar.splice(idx, 1);
+        const { error } = await jefa.sb.rpc("registrar_pago_efectivo", {
+          p_pedido_id: c.pedidoId,
+        });
+        if (error) anota("registrar_pago_efectivo", error.message);
+        else {
+          cuenta("cobro_efectivo");
+          // Ya es un pedido pagado: puede cancelarse después (y revertir puntos).
+          pagados.push({ pedidoId: c.pedidoId, varianteId: c.varianteId });
         }
       }
 
@@ -514,6 +592,7 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de negocio", () =
       "debió haber agotamientos",
     ).toBeGreaterThan(0);
     expect(conteo["transferencia_aprobada"] ?? 0).toBeGreaterThan(0);
+    expect(conteo["cobro_efectivo"] ?? 0, "debe ejercitar el botón Pagado").toBeGreaterThan(0);
     expect(conteo["pedido_cancelado"] ?? 0).toBeGreaterThan(0);
     expect(conteo["reabastecimiento"] ?? 0).toBeGreaterThan(0);
     expect(conteo["compra_con_cupon"] ?? 0).toBeGreaterThan(0);
