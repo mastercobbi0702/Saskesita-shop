@@ -584,6 +584,7 @@ export type Database = {
           cancelado_por: string | null
           cliente_id: string | null
           creado_en: string
+          credito_devuelto: boolean
           cupon_id: string | null
           descuento: number
           direccion_envio: Json | null
@@ -599,6 +600,8 @@ export type Database = {
           numero: string
           paqueteria: Database["public"]["Enums"]["paqueteria"] | null
           preventa_lista_en: string | null
+          requiere_reembolso: boolean
+          saldo_aplicado: number
           subtotal: number
           telefono: string | null
           total: number
@@ -608,6 +611,7 @@ export type Database = {
           cancelado_por?: string | null
           cliente_id?: string | null
           creado_en?: string
+          credito_devuelto?: boolean
           cupon_id?: string | null
           descuento?: number
           direccion_envio?: Json | null
@@ -623,6 +627,8 @@ export type Database = {
           numero: string
           paqueteria?: Database["public"]["Enums"]["paqueteria"] | null
           preventa_lista_en?: string | null
+          requiere_reembolso?: boolean
+          saldo_aplicado?: number
           subtotal?: number
           telefono?: string | null
           total?: number
@@ -632,6 +638,7 @@ export type Database = {
           cancelado_por?: string | null
           cliente_id?: string | null
           creado_en?: string
+          credito_devuelto?: boolean
           cupon_id?: string | null
           descuento?: number
           direccion_envio?: Json | null
@@ -647,6 +654,8 @@ export type Database = {
           numero?: string
           paqueteria?: Database["public"]["Enums"]["paqueteria"] | null
           preventa_lista_en?: string | null
+          requiere_reembolso?: boolean
+          saldo_aplicado?: number
           subtotal?: number
           telefono?: string | null
           total?: number
@@ -972,6 +981,7 @@ export type Database = {
       }
       crear_pedido: { Args: { payload: Json }; Returns: Json }
       es_admin: { Args: never; Returns: boolean }
+      es_administradora: { Args: never; Returns: boolean }
       liberar_reservas_vencidas: { Args: never; Returns: number }
       marcar_preventa_lista: { Args: { p_pedido_id: string }; Returns: Json }
       obtener_config_publica: { Args: never; Returns: Json }
@@ -1009,6 +1019,10 @@ export type Database = {
         }[]
       }
       registrar_pago_efectivo: { Args: { p_pedido_id: string }; Returns: Json }
+      reponer_credito_pedido: {
+        Args: { p_pedido_id: string }
+        Returns: undefined
+      }
       revertir_pago_externo: {
         Args: { p_numero: string; p_referencia?: string }
         Returns: Json

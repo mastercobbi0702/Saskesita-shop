@@ -327,10 +327,19 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
           .select("monto")
           .eq("pedido_origen_id", pedidoId)
       ).data ?? [];
+    // 0034: al vencer se abona como saldo TODO lo que la clienta pagó (no solo
+    // el anticipo): se le devuelve lo que puso. p2 nunca pagó → nada que abonar.
+    const pagadoP1 = (
+      (await DB.from("pagos").select("monto, estado").eq("pedido_id", p1.id))
+        .data ?? []
+    )
+      .filter((p) => p.estado === "aprobado")
+      .reduce((a, p) => a + Number(p.monto), 0);
+    expect(pagadoP1, "el anticipo se cobró").toBeGreaterThan(0);
     expect(
       (await saldo(p1.id)).map((s) => Number(s.monto)),
-      "el anticipo cobrado sí se abona",
-    ).toEqual([500]);
+      "lo cobrado se abona completo como saldo",
+    ).toEqual([pagadoP1]);
     expect(await saldo(p2.id), "el que nunca se cobró NO se regala").toHaveLength(0);
   }, 180_000);
 });

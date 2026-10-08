@@ -219,7 +219,10 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de negocio", () =
     await asegurarConfig();
     jefa = await crearAdmin();
     clientas = await Promise.all(
-      Array.from({ length: 5 }, () => crearUsuario()),
+      // 30 clientas (no 5): con el tope 0034 de 3 pedidos abiertos por correo,
+      // reusar pocas clientas para el 40% de 1000 flujos saturaría el tope y
+      // rechazaría sus compras. Más clientas distintas mantienen la carga real.
+      Array.from({ length: 30 }, () => crearUsuario()),
     );
     const a = admin();
     const { data: cats } = await a.from("categorias").select("id");
@@ -372,7 +375,10 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de negocio", () =
         const payload: Record<string, unknown> = {
           email: clienta ? clienta.email : `${MARCA}-c${paso}@saskesita.test`,
           nombre: "QA Carga",
-          telefono: "7440000000",
+          // Sin teléfono: el tope 0034 de pedidos abiertos cuenta por correo O
+          // teléfono. Un teléfono fijo compartido por los 1000 flujos dispararía
+          // el tope y haría rechazar casi toda creación (prueba de carga vacía).
+          telefono: null,
           // Contra entrega exige CP de Acapulco y punto de entrega.
           paqueteria: elegir(PAQUETERIAS),
           metodo_pago: metodo,
