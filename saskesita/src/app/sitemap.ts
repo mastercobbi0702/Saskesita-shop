@@ -25,8 +25,8 @@ const RUTAS_ESTATICAS: {
 }[] = [
   { ruta: "/", prioridad: 1, frecuencia: "daily" },
   { ruta: "/catalogo", prioridad: 0.9, frecuencia: "daily" },
-  { ruta: "/login", prioridad: 0.3, frecuencia: "yearly" },
-  { ruta: "/registro", prioridad: 0.3, frecuencia: "yearly" },
+  // /login y /registro NO van en el sitemap: son páginas de sesión sin valor de
+  // búsqueda (SEO). Siguen siendo accesibles, solo no se anuncian a Google.
   { ruta: "/ayuda", prioridad: 0.5, frecuencia: "monthly" },
   { ruta: "/contacto", prioridad: 0.5, frecuencia: "monthly" },
   { ruta: "/legal/aviso-privacidad", prioridad: 0.2, frecuencia: "yearly" },

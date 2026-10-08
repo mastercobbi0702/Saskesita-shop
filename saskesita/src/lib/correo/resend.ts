@@ -54,6 +54,9 @@ export async function enviarCorreo({
         subject: asunto,
         html,
       }),
+      // Timeout duro: si Resend no responde en 8 s, abortamos en vez de colgar
+      // la petición (el correo es best-effort y el flujo no debe esperarlo).
+      signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) {
       // Registramos el fallo para poder diagnosticarlo (p. ej. dominio del

@@ -22,6 +22,18 @@ export type ResultadoAjuste =
 /** Motivos válidos para un ajuste manual de inventario (enum `motivo_movimiento`). */
 export type MotivoAjuste = "reabasto" | "merma" | "ajuste";
 
+/** Traduce los errores de negocio de validar_pago/validar_pago_saldo (0034). */
+const MENSAJES_VALIDAR_PAGO: Record<string, string> = {
+  NO_AUTORIZADO: "No tienes permiso para validar pagos.",
+  PAGO_RECHAZADO_NO_APROBABLE:
+    "Este pago ya fue rechazado; no se puede aprobar. Crea un pedido nuevo si fue un error.",
+  PEDIDO_ESTADO_NO_VALIDABLE:
+    "El pedido no está en un estado que permita validar este pago.",
+  PAGO_APROBADO_NO_RECHAZABLE:
+    "Este pago ya fue aprobado; para devolverlo usa el reembolso, no el rechazo.",
+  SIN_STOCK: "Ya no hay inventario suficiente para surtir este pedido.",
+};
+
 /**
  * Aprueba o rechaza un pago. Al aprobar, la RPC correspondiente descuenta
  * inventario y marca el pedido; no se debe duplicar esa lógica aquí.
@@ -63,27 +75,55 @@ export async function validarPagoAction(
   }
 
   // El pago de saldo de preventa usa su propia RPC (descuenta renglones preventa).
-  const { error } = esSaldo
+  const { data, error } = esSaldo
     ? await supabase.rpc("validar_pago_saldo", { p_pago_id: pagoId, aprobar })
     : await supabase.rpc("validar_pago", { p_pago_id: pagoId, aprobar });
-  if (error) return { ok: false, error: "No se pudo procesar el pago." };
+  if (error) {
+    const codigo = (error.message ?? "").match(/[A-Z_]{4,}/)?.[0] ?? "";
+    return { ok: false, error: MENSAJES_VALIDAR_PAGO[codigo] ?? "No se pudo procesar el pago." };
+  }
 
-  // Al aprobar, avisar al cliente por correo (best-effort).
-  if (aprobar) {
+  // 0034: el pago entró pero el pedido estaba cancelado y ya no se puede surtir
+  // (sin stock, o su crédito ya se devolvió). Quedó marcado requiere_reembolso.
+  // Leemos la BANDERA del pedido (no solo el retorno de la RPC): así un SEGUNDO
+  // clic —que ve el pago ya 'aprobado' y devuelve ya_aprobado:true— tampoco
+  // reporta éxito ni envía el correo de "pago confirmado", ocultando el reembolso.
+  const { data: infoPedido } = await supabase
+    .from("pagos")
+    .select("pedidos(numero, email, requiere_reembolso)")
+    .eq("id", pagoId)
+    .maybeSingle();
+  const pedido = (
+    infoPedido as {
+      pedidos: {
+        numero: string;
+        email: string;
+        requiere_reembolso: boolean;
+      } | null;
+    } | null
+  )?.pedidos;
+
+  if (
+    (data as { requiere_reembolso?: boolean } | null)?.requiere_reembolso ||
+    pedido?.requiere_reembolso
+  ) {
+    revalidateTag("productos", "max");
+    return {
+      ok: false,
+      error:
+        "El pago se registró, pero el pedido ya estaba cancelado y no se puede surtir. Reembólsalo manualmente.",
+    };
+  }
+
+  // Al aprobar, avisar al cliente por correo (best-effort). Se omite si la RPC
+  // devolvió `ya_aprobado` (segundo clic / reintento idempotente): el pago ya
+  // estaba aprobado y el correo ya se envió, no hay que duplicarlo.
+  const yaAprobado = (data as { ya_aprobado?: boolean } | null)?.ya_aprobado;
+  if (aprobar && !yaAprobado) {
     try {
-      if (correoActivo()) {
-        const { data } = await supabase
-          .from("pagos")
-          .select("pedidos(numero, email)")
-          .eq("id", pagoId)
-          .maybeSingle();
-        const pedido = (
-          data as { pedidos: { numero: string; email: string } | null } | null
-        )?.pedidos;
-        if (pedido?.email) {
-          const { asunto, html } = correoPagoConfirmado(pedido.numero);
-          await enviarCorreo({ para: pedido.email, asunto, html });
-        }
+      if (correoActivo() && pedido?.email) {
+        const { asunto, html } = correoPagoConfirmado(pedido.numero);
+        await enviarCorreo({ para: pedido.email, asunto, html });
       }
     } catch {
       /* el correo es opcional */

@@ -112,6 +112,20 @@ h3,
   }
 }
 
+/* ── Móvil: evitar el zoom automático de iOS en los formularios (MOB-01) ──
+   Safari en iOS hace zoom al enfocar un campo cuya fuente mide < 16px, lo que
+   descoloca el checkout. Forzamos 16px en los campos de texto SOLO en pantallas
+   chicas (en escritorio se conserva el tamaño de diseño). El `!important` vence
+   a las utilidades de Tailwind (text-sm = 14px), que tienen mayor especificidad.
+   Se excluyen checkbox/radio (su tamaño no dispara el zoom). */
+@media (max-width: 640px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 /* ── Ticket de compra imprimible (#ticket-imprimible) ──
    En pantalla está oculto. El ticket se monta como hijo directo de <body> con un
    portal (PortalImpresion), así que al imprimir basta ocultar el resto de

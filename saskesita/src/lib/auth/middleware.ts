@@ -87,6 +87,32 @@ export async function actualizarSesion(request: NextRequest) {
       return NextResponse.redirect(retoUrl);
     }
 
+    // 2FA OBLIGATORIO (0034): el personal que todavía NO enroló un segundo
+    // factor es llevado a la página para configurarlo antes de usar el panel.
+    // La base también lo exige (es_admin pide aal2 en cuanto hay un factor), así
+    // que esto solo es el empujón de UI. Se exceptúa la propia página de 2FA
+    // para no hacer bucle; un cliente sin rol será rebotado a /cuenta por el
+    // layout del panel.
+    //
+    // DETRÁS DE UN FLAG (ENFORCE_2FA=1) a propósito: este redirect SOLO es seguro
+    // cuando TOTP está HABILITADO en Supabase (Auth → MFA). Si estuviera
+    // deshabilitado, la admin no podría enrolar y quedaría atrapada en el bucle
+    // de esta pantalla. El gate real (es_admin exige aal2) ya viaja siempre y NO
+    // encierra a nadie: una cuenta sin factor sigue entrando. Pasos para activar:
+    // 1) habilitar TOTP en Supabase, 2) poner ENFORCE_2FA=1 en Vercel.
+    if (
+      process.env.ENFORCE_2FA === "1" &&
+      !requiere2fa &&
+      pathname.startsWith("/panel") &&
+      pathname !== "/panel/seguridad/2fa" &&
+      (await faltaEnrolarSegundoFactor(supabase))
+    ) {
+      const enrolarUrl = request.nextUrl.clone();
+      enrolarUrl.pathname = "/panel/seguridad/2fa";
+      enrolarUrl.search = "";
+      return NextResponse.redirect(enrolarUrl);
+    }
+
     // Usuario autenticado que visita login/registro: ya tiene sesión, así que
     // lo enviamos a su área de cuenta. NO al panel: el panel es solo para el
     // personal (`usuarios_admin`), y un cliente normal sería rebotado por el
@@ -146,4 +172,25 @@ async function necesitaSegundoFactor(
   } catch {
     return true; // doble fallo → bloquear (portón de admin)
   }
+}
+
+/**
+ * ¿La cuenta todavía NO tiene un segundo factor enrolado? (nextLevel 'aal1').
+ * Fail-OPEN a propósito: si no se puede determinar, NO forzamos el enrolado
+ * (para no arriesgar un bucle de redirección); el reto de 2FA de quien SÍ tiene
+ * factor ya se cubre, fail-closed, en `necesitaSegundoFactor`.
+ */
+async function faltaEnrolarSegundoFactor(
+  supabase: ReturnType<typeof createServerClient>,
+): Promise<boolean> {
+  try {
+    const { data, error } =
+      await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (!error && data) {
+      return data.currentLevel === "aal1" && data.nextLevel === "aal1";
+    }
+  } catch {
+    /* no determinable */
+  }
+  return false;
 }

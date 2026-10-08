@@ -29,6 +29,9 @@ const cabecerasSeguridad = [
 ];
 
 const nextConfig: NextConfig = {
+  // No anunciar el framework en la cabecera `X-Powered-By` (menos huella para
+  // un atacante que busca versiones vulnerables). INFO de la auditoría.
+  poweredByHeader: false,
   images: {
     // Sirve AVIF (mejor compresión) con WebP como respaldo; el navegador elige
     // según su cabecera Accept y, si no soporta ninguno, cae al formato original

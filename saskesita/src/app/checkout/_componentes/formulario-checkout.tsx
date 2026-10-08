@@ -709,6 +709,29 @@ export default function FormularioCheckout({
           >
             {pendiente ? "Procesando…" : "Confirmar pedido →"}
           </Boton>
+          {/* Aviso legal: la compradora entrega datos personales aquí, así que
+              debe ver y poder abrir el aviso de privacidad y los términos antes
+              de confirmar (LFPDPPP). Abren en pestaña nueva para no perder el
+              formulario a medio llenar. */}
+          <p className="mt-3 text-center text-[12px] leading-relaxed text-gris">
+            Al confirmar tu pedido aceptas nuestros{" "}
+            <Link
+              href="/legal/terminos"
+              target="_blank"
+              className="underline hover:text-tinta"
+            >
+              Términos y condiciones
+            </Link>{" "}
+            y el{" "}
+            <Link
+              href="/legal/aviso-privacidad"
+              target="_blank"
+              className="underline hover:text-tinta"
+            >
+              Aviso de privacidad
+            </Link>
+            .
+          </p>
           <Link
             href="/carrito"
             className="mt-3 block text-center text-[12.5px] text-gris underline hover:text-tinta"
