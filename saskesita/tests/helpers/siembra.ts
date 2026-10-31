@@ -8,6 +8,7 @@ import { MARCA } from "./entorno";
 import { limpiarPorMarca } from "./limpieza";
 
 let nProd = 0;
+let nPedido = 0;
 
 export interface Variante {
   productoId: string;
@@ -116,9 +117,16 @@ export function payloadPedido(
   } = {},
 ): Record<string, unknown> {
   return {
-    email: opts.email ?? `${MARCA}-pedido@saskesita.test`,
+    // Correo ÚNICO por defecto: cada pedido simula una compradora distinta, para
+    // no chocar con el tope de pedidos abiertos por correo (0034). Un test que
+    // necesite reusar un correo lo pasa explícito en `opts.email`.
+    email: opts.email ?? `${MARCA}-pedido${nPedido++}@saskesita.test`,
     nombre: "QA Comprador",
-    telefono: "7440000000",
+    // Sin teléfono por defecto: el tope de pedidos abiertos (0034) cuenta por
+    // correo O teléfono. El correo ya es único por corrida (MARCA); un teléfono
+    // fijo, en cambio, chocaría con pedidos de OTRAS corridas (la limpieza borra
+    // por MARCA, no por teléfono). El cap por teléfono se cubre aparte.
+    telefono: null,
     paqueteria: opts.paqueteria ?? "estafeta",
     metodo_pago: opts.metodo ?? "transferencia_manual",
     usar_saldo: opts.usarSaldo ?? false,

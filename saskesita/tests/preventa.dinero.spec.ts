@@ -137,10 +137,12 @@ test.describe("E2E · compra de preventa con anticipo (crea pedido real)", () =>
     expect(Number(pago!.monto)).toBe(700); // 1200 − 500 de saldo posterior
   });
 
-  test("preventa con pago contra entrega: el pedido queda en preventa_anticipo", async ({
+  test("una preventa no se puede pagar contra entrega: la opción se deshabilita y se explica", async ({
     page,
   }) => {
-    // Preventa de $900 con anticipo del 30% → hoy $270 + envío; saldo $630.
+    // 0033: las preventas se pagan por transferencia. Los términos (sección A)
+    // dicen que no se aparta una preventa sin pago registrado, y contra entrega
+    // no deja ningún pago previo.
     const v = await crearVariante({
       precio: 900,
       esPreventa: true,
@@ -155,38 +157,22 @@ test.describe("E2E · compra de preventa con anticipo (crea pedido real)", () =>
     );
     await page.goto("/checkout");
 
-    await expect(page.getByText("$630.00")).toBeVisible(); // saldo posterior
+    // Con CP de Acapulco (39300), contra entrega estaría disponible... pero no
+    // con una preventa en el carrito.
+    await llenarEnvio(page, `${MARCA}-prev2@saskesita.test`);
+    const contraEntrega = page.getByRole("radio", {
+      name: /Pago contra entrega/,
+    });
+    await expect(contraEntrega).toBeDisabled();
+    await expect(
+      page.getByText(
+        "Las preventas se pagan por transferencia: tu anticipo aparta la pieza.",
+      ),
+    ).toBeVisible();
 
-    const email = `${MARCA}-prev2@saskesita.test`;
-    // El CP de Acapulco (39300) ya va lleno: habilita el contra entrega.
-    await llenarEnvio(page, email);
-    await page
-      .getByRole("radio", { name: /Pago contra entrega/ })
-      .check({ force: true });
-    // Contra entrega exige elegir uno de los 4 puntos del T&C (sección E).
-    await page
-      .getByLabel("Punto de entrega")
-      .selectOption("Zócalo de Acapulco");
-    await page.getByRole("button", { name: /Confirmar pedido/ }).click();
-
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
-    const numero = page.url().split("/").pop()!;
-
-    const { data: pedido } = await admin()
-      .from("pedidos")
-      .select("id, estado, total")
-      .eq("numero", numero)
-      .single();
-    expect(pedido!.estado).toBe("preventa_anticipo");
-    expect(Number(pedido!.total)).toBe(1100); // 900 + 200 de envío
-
-    const { data: pago } = await admin()
-      .from("pagos")
-      .select("monto, tipo, estado")
-      .eq("pedido_id", pedido!.id)
-      .single();
-    expect(pago!.tipo).toBe("contra_entrega");
-    expect(pago!.estado).toBe("pendiente");
-    expect(Number(pago!.monto)).toBe(470); // 1100 − 630 de saldo posterior
+    // Transferencia sigue disponible y es la que queda elegida.
+    await expect(
+      page.getByRole("radio", { name: /Transferencia manual/ }),
+    ).toBeEnabled();
   });
 });

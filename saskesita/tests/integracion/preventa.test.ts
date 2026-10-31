@@ -191,13 +191,22 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
       .from("saldos_a_favor")
       .select("monto, origen, estado")
       .eq("cliente_id", cliente.clienteId);
+    // 0034: se abona como saldo TODO lo pagado (anticipo + envío si lo hubo),
+    // no un monto fijo. Lo comparamos contra lo realmente cobrado.
+    const pagado = (
+      (await admin().from("pagos").select("monto, estado").eq("pedido_id", pedido.id))
+        .data ?? []
+    )
+      .filter((p) => p.estado === "aprobado")
+      .reduce((a, p) => a + Number(p.monto), 0);
     expect(
       (saldos ?? []).some(
         (s) =>
-          Number(s.monto) === 500 &&
+          Number(s.monto) === pagado &&
           s.origen === "anticipo_no_liquidado" &&
           s.estado === "disponible",
       ),
+      `se abona lo pagado (${pagado}) como saldo a favor`,
     ).toBe(true);
   });
 

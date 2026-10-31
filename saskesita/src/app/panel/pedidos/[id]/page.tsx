@@ -50,6 +50,12 @@ export default async function PaginaPedidoDetalle({
   // El pedido admite cancelación mientras no esté ya entregado o cancelado.
   const pedidoCancelable =
     pedido.estado !== "entregado" && pedido.estado !== "cancelado";
+  // Contra entrega de contado todavía sin cobrar: la dueña registra el pago en
+  // efectivo con el botón "Pagado" (las preventas se pagan por transferencia).
+  const cobroEfectivoPendiente =
+    pedido.metodo_pago === "contra_entrega" &&
+    pedido.estado === "pendiente_pago" &&
+    !tienePreventa;
 
   return (
     <div>
@@ -273,6 +279,7 @@ export default async function PaginaPedidoDetalle({
               tienePreventaPorLiquidar={tienePreventaPorLiquidar}
               preventaListaEn={pedido.preventa_lista_en}
               pedidoCancelable={pedidoCancelable}
+              cobroEfectivoPendiente={cobroEfectivoPendiente}
             />
           </section>
         </div>

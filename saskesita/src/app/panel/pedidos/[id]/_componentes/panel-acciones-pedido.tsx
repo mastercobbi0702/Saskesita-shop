@@ -7,6 +7,7 @@ import {
 } from "@/lib/datos/acciones-envios";
 import { marcarPreventaListaAction } from "@/lib/datos/acciones-preventa";
 import { cancelarPedidoAction } from "@/lib/datos/acciones-cancelacion";
+import { registrarPagoEfectivoAction } from "@/lib/datos/acciones-admin";
 import { estadosSiguientes, PAQUETERIAS } from "@/lib/envios";
 import { etiquetaEstado } from "@/app/panel/_componentes/etiquetas";
 import type { EstadoPedido, Paqueteria } from "@/types/database";
@@ -22,6 +23,9 @@ import type { EstadoPedido, Paqueteria } from "@/types/database";
  *     se ha marcado) → `marcarPreventaListaAction`.
  *   - Cancelar el pedido reponiendo stock (si no está entregado ni cancelado),
  *     pidiendo un motivo → `cancelarPedidoAction`.
+ *   - Registrar el cobro en efectivo de un pedido contra entrega ("Pagado")
+ *     → `registrarPagoEfectivoAction`: el pedido pasa a pagado, la reserva se
+ *     vuelve venta y desde ahí sigue su flujo normal.
  *
  * Tras cada acción exitosa recarga la vista (recarga dura: workaround del
  * bug vercel/next.js#86055; ver el comentario en botones-validacion.tsx).
@@ -48,6 +52,7 @@ export function PanelAccionesPedido({
   tienePreventaPorLiquidar = false,
   preventaListaEn = null,
   pedidoCancelable = false,
+  cobroEfectivoPendiente = false,
 }: {
   pedidoId: string;
   estadoActual: EstadoPedido;
@@ -60,6 +65,8 @@ export function PanelAccionesPedido({
   preventaListaEn?: string | null;
   /** El pedido admite cancelación (no está entregado ni cancelado). */
   pedidoCancelable?: boolean;
+  /** Contra entrega de contado aún sin cobrar (solo detalle). */
+  cobroEfectivoPendiente?: boolean;
 }) {
   const [pendiente, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -148,6 +155,28 @@ export function PanelAccionesPedido({
     });
   }
 
+  function registrarPagoEfectivo() {
+    setError(null);
+    setOk(null);
+    if (
+      !window.confirm(
+        "¿Confirmas que recibiste el pago en efectivo? El pedido pasará a pagado y se descontará el inventario.",
+      )
+    ) {
+      return;
+    }
+    startTransition(async () => {
+      const res = await registrarPagoEfectivoAction(pedidoId);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setOk("Pago en efectivo registrado. El pedido pasó a pagado.");
+      // Recarga DURA: workaround del bug vercel/next.js#86055 (ver botones-validacion).
+      window.location.reload();
+    });
+  }
+
   function cancelar() {
     setError(null);
     setOk(null);
@@ -187,6 +216,26 @@ export function PanelAccionesPedido({
 
   return (
     <div className="space-y-5">
+      {/* Cobro en efectivo (contra entrega): es LA acción pendiente de este
+          pedido, así que va primero. */}
+      {muestraGestion && cobroEfectivoPendiente ? (
+        <div className="border-b border-linea pb-5">
+          <p className={tituloClases}>Cobro en efectivo</p>
+          <button
+            type="button"
+            disabled={pendiente}
+            onClick={registrarPagoEfectivo}
+            className="w-full rounded-full border border-rosa-vivo bg-rosa-vivo px-4 py-2.5 text-sm text-white transition-colors hover:bg-rosa-vivo/90 disabled:opacity-60"
+          >
+            ✓ Pagado
+          </button>
+          <p className="mt-1.5 text-xs text-gris">
+            Presiónalo cuando la clienta te pague en efectivo. El pedido pasa a
+            pagado y sigue su flujo normal.
+          </p>
+        </div>
+      ) : null}
+
       {/* Cambio de estado */}
       {!compacto ? <p className={tituloClases}>Cambiar estado</p> : null}
       {finalizado ? (

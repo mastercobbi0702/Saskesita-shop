@@ -270,12 +270,11 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
         email: cliente.email,
       }),
     });
-    expect(r.error, r.error?.message).toBeNull();
-
-    // Con la regla vieja esto daba 1,188 puntos = $1,188 de saldo a favor.
+    // 0034: el ataque ni siquiera crea el pedido — el tope de 20 piezas por
+    // pedido lo frena en la puerta (antes nacía y había que confiar en que el
+    // disparador de puntos no lo premiara). Con la regla vieja daba 1,188 puntos.
+    expect(r.error?.message ?? "").toContain("LIMITE_PIEZAS_EXCEDIDO");
     expect(await puntosDe(cliente.clienteId!)).toBe(0);
-    const canje = await cliente.sb.rpc("canjear_puntos", { p_puntos: 1188 });
-    expect(canje.error?.message ?? "").toContain("PUNTOS_INSUFICIENTES");
 
     const { count } = await DB.from("saldos_a_favor")
       .select("*", { count: "exact", head: true })

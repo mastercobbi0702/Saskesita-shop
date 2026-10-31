@@ -1,6 +1,7 @@
 "use server";
 
 import { cookies, headers } from "next/headers";
+import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import {
   obtenerPedidoPublico,
@@ -65,6 +66,13 @@ const MENSAJES: Record<string, string> = {
   PRODUCTO_NO_DISPONIBLE: "Uno de los productos ya no está disponible.",
   SIN_STOCK: "No hay suficiente inventario de alguno de los productos.",
   CANTIDAD_EXCEDIDA: "Puedes pedir hasta 99 piezas de cada producto.",
+  LIMITE_PIEZAS_EXCEDIDO: "Puedes pedir hasta 20 piezas por pedido.",
+  DEMASIADOS_PEDIDOS_ABIERTOS:
+    "Tienes varios pedidos sin pagar. Termínalos o espera a que venzan antes de crear otro.",
+  DEMASIADOS_INTENTOS:
+    "Demasiados pedidos seguidos. Espera un momento e inténtalo de nuevo.",
+  PREVENTA_SIN_CONTRA_ENTREGA:
+    "Las preventas se pagan por transferencia: tu anticipo aparta la pieza.",
   CONTRA_ENTREGA_FUERA_ZONA:
     "El pago contra entrega solo está disponible en Acapulco.",
   CUPON_INVALIDO: "El cupón no es válido.",
@@ -166,19 +174,23 @@ export async function crearPedidoAction(
     },
   );
 
-  // Correo de confirmación (best-effort: si falla, NO afecta el pedido ya creado).
-  try {
-    if (correoActivo()) {
-      const pedido = await obtenerPedidoPublico(numero, entrada.email);
-      if (pedido) {
-        const config = await obtenerConfigCheckout();
-        const { asunto, html } = correoConfirmacionPedido(pedido, config);
-        await enviarCorreo({ para: entrada.email, asunto, html });
+  // Correo de confirmación (best-effort). Se envía DESPUÉS de responder con
+  // `after()`: el pedido ya está creado y la clienta no debe esperar a Resend
+  // (si tarda, antes veía el spinner hasta el timeout y podía reenviar el form).
+  after(async () => {
+    try {
+      if (correoActivo()) {
+        const pedido = await obtenerPedidoPublico(numero, entrada.email);
+        if (pedido) {
+          const config = await obtenerConfigCheckout();
+          const { asunto, html } = correoConfirmacionPedido(pedido, config);
+          await enviarCorreo({ para: entrada.email, asunto, html });
+        }
       }
+    } catch {
+      /* el correo es opcional */
     }
-  } catch {
-    /* el correo es opcional */
-  }
+  });
 
   return { ok: true, numero };
 }
