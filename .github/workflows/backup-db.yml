@@ -48,6 +48,14 @@ jobs:
     name: Dump + cifrado
     runs-on: ubuntu-latest
     steps:
+      - name: Clonar el repo (necesario para el script de comprobantes)
+        uses: actions/checkout@v4
+
+      - name: Preparar Node (para el respaldo de comprobantes)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
       - name: Instalar Supabase CLI
         uses: supabase/setup-cli@v1
         with:
@@ -87,29 +95,35 @@ jobs:
             rm -f "$f"
           done
 
+      - name: Respaldar comprobantes (bucket privado de Storage · evidencia de pago)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: |
+          # Guardado: sin los secrets, se omite (no rompe el respaldo de la BD).
+          # Agrega SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY en los secrets de Actions
+          # para activarlo.
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "Sin SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY: se omiten los comprobantes."
+            exit 0
+          fi
+          npm install --no-save --no-audit --no-fund @supabase/supabase-js@2
+          node scripts/respaldar-comprobantes.mjs
+          mkdir -p comprobantes_backup
+          tar czf "comprobantes-$(date +%F).tar.gz" comprobantes_backup
+          gpg --batch --yes --symmetric --cipher-algo AES256 \
+            --passphrase "$BACKUP_PASS" "comprobantes-$(date +%F).tar.gz"
+          rm -rf comprobantes_backup "comprobantes-$(date +%F).tar.gz"
+
       - name: Guardar como artefacto (retención 90 días)
         uses: actions/upload-artifact@v4
         with:
           name: backup-db-${{ github.run_id }}
-          path: backup-*.sql.gpg
+          path: |
+            backup-*.sql.gpg
+            comprobantes-*.tar.gz.gpg
           retention-days: 90
-
-      # --- OPCIONAL: respaldar el bucket privado `comprobantes` (evidencia de pago) ---
-      # Requiere los secrets SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY. Descarga todo
-      # el bucket, lo empaqueta cifrado y lo sube como artefacto. Probar con
-      # workflow_dispatch antes de confiar en él.
-      # - name: Respaldar comprobantes (Storage)
-      #   env:
-      #     SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      #     SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      #     BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
-      #   run: |
-      #     test -n "$SUPABASE_SERVICE_ROLE_KEY" || { echo "Sin service key: se omite"; exit 0; }
-      #     pip install --quiet supabase
-      #     python scripts/respaldar-comprobantes.py  # (a implementar: lista y baja el bucket)
-      #     tar czf "comprobantes-$(date +%F).tar.gz" comprobantes_backup/
-      #     gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase "$BACKUP_PASS" \
-      #       "comprobantes-$(date +%F).tar.gz"
 
       # --- OPCIONAL: subida a almacenamiento externo (grado producción) ---
       # Guardar el respaldo en el MISMO proveedor que el código (GitHub) no es ideal:
