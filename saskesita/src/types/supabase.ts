@@ -283,6 +283,38 @@ export type Database = {
           },
         ]
       }
+      espera_restock: {
+        Row: {
+          avisado_en: string | null
+          creado_en: string
+          email: string
+          id: string
+          variante_id: string
+        }
+        Insert: {
+          avisado_en?: string | null
+          creado_en?: string
+          email: string
+          id?: string
+          variante_id: string
+        }
+        Update: {
+          avisado_en?: string | null
+          creado_en?: string
+          email?: string
+          id?: string
+          variante_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "espera_restock_variante_id_fkey"
+            columns: ["variante_id"]
+            isOneToOne: false
+            referencedRelation: "variantes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       inventario: {
         Row: {
           actualizado_en: string
@@ -980,6 +1012,18 @@ export type Database = {
         Returns: Json
       }
       crear_pedido: { Args: { payload: Json }; Returns: Json }
+      demanda_en_espera: {
+        Args: never
+        Returns: {
+          disponible: number
+          en_espera: number
+          producto: string
+          producto_id: string
+          sin_avisar: number
+          variante_desc: string
+          variante_id: string
+        }[]
+      }
       es_admin: { Args: never; Returns: boolean }
       es_administradora: { Args: never; Returns: boolean }
       liberar_reservas_vencidas: { Args: never; Returns: number }
@@ -1030,6 +1074,10 @@ export type Database = {
       show_limit: { Args: never; Returns: number }
       show_trgm: { Args: { "": string }; Returns: string[] }
       suscribir_boletin: { Args: { p_email: string }; Returns: string }
+      suscribir_espera_restock: {
+        Args: { p_email: string; p_variante_id: string }
+        Returns: string
+      }
       validar_pago: {
         Args: { aprobar: boolean; p_pago_id: string }
         Returns: Json

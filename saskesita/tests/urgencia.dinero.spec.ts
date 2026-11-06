@@ -10,13 +10,14 @@
  *    y el conteo verde "N piezas" cuando el stock es holgado (≥ 4).
  *
  * Va en el proyecto `dinero` porque SIEMBRA datos en la BD local (no crea
- * pedidos). La búsqueda `/catalogo?q=MARCA` además garantiza una entrada de
- * caché fresca del catálogo (la clave incluye los filtros). Limpia por MARCA.
+ * pedidos). Cada producto se busca por su NOMBRE exacto, lo que además
+ * garantiza una entrada de caché fresca del catálogo (la clave incluye los
+ * filtros). Limpia por MARCA.
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
-import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { credencialesPresentes } from "./helpers/entorno";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
 /** Datos que las pruebas necesitan de cada producto sembrado. */
@@ -59,7 +60,11 @@ test.describe("E2E · urgencia de stock en catálogo y ficha (siembra datos)", (
   test('catálogo: la tarjeta con stock ≤ 3 muestra "¡Últimas piezas!" y la holgada no', async ({
     page,
   }) => {
-    await page.goto(`/catalogo?q=${encodeURIComponent(MARCA)}`);
+    // Se busca cada producto por su NOMBRE exacto, no por la MARCA: la marca
+    // es por WORKER y la comparten todos los specs que corren en él, así que
+    // `?q=MARCA` puede devolver decenas de productos y paginar, dejando estas
+    // tarjetas fuera de la primera página (eso volvía la prueba flaky).
+    await page.goto(`/catalogo?q=${encodeURIComponent(conStock2.nombre)}`);
 
     // Tarjeta con stock 2: badge de urgencia + CTA honesto "Ver producto".
     const tarjetaBaja = page.getByRole("link", {
@@ -72,6 +77,7 @@ test.describe("E2E · urgencia de stock en catálogo y ficha (siembra datos)", (
     ).toBeVisible();
 
     // Tarjeta con stock 10: sin badge de urgencia.
+    await page.goto(`/catalogo?q=${encodeURIComponent(conStock10.nombre)}`);
     const tarjetaHolgada = page.getByRole("link", {
       name: `Ver producto: ${conStock10.nombre}`,
     });

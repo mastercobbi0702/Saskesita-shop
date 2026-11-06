@@ -1,5 +1,9 @@
 import { requiereRol } from "@/lib/auth/roles";
-import { listarInventario, UMBRAL_STOCK_BAJO } from "@/lib/datos/admin";
+import {
+  listarDemandaEnEspera,
+  listarInventario,
+  UMBRAL_STOCK_BAJO,
+} from "@/lib/datos/admin";
 import { pesos } from "@/lib/formato";
 import Paginacion from "@/components/ui/Paginacion";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
@@ -32,10 +36,10 @@ export default async function PaginaInventario({
   const sp = await searchParams;
   const pagina = Math.max(0, Number(sp.pagina ?? 0));
 
-  const { filas, total, bajosTotal } = await listarInventario(
-    pagina,
-    POR_PAGINA,
-  );
+  const [{ filas, total, bajosTotal }, demanda] = await Promise.all([
+    listarInventario(pagina, POR_PAGINA),
+    listarDemandaEnEspera(),
+  ]);
 
   return (
     <div>
@@ -43,6 +47,55 @@ export default async function PaginaInventario({
         titulo="Inventario"
         subtitulo="Inventario único (web + bazares) · cada cambio queda registrado"
       />
+
+      {/* Demanda de lo AGOTADO: al agotarse, estos productos desaparecen del
+          catálogo, así que esta lista es la única forma de ver qué pide la
+          gente y decidir qué reabastecer primero.
+          `aria-labelledby` nombra la sección con su propio título para que se
+          exponga como landmark "region" y un lector de pantalla pueda saltar
+          aquí directo (WCAG 1.3.1 / 2.4.1). */}
+      {demanda.length > 0 ? (
+        <section
+          aria-labelledby="titulo-demanda-espera"
+          className="mb-6 rounded-md border border-dorado/40 bg-[#fdf8ee] p-5"
+        >
+          <h2
+            id="titulo-demanda-espera"
+            className="mb-1 font-serif text-[17px] text-tinta"
+          >
+            Gente esperando reabastecimiento
+          </h2>
+          <p className="mb-3 text-xs text-gris">
+            Personas que pidieron aviso en productos agotados. Ordenado por
+            quienes aún no han sido avisados.
+          </p>
+          <ul className="flex flex-col gap-2">
+            {demanda.map((d) => (
+              <li
+                key={d.varianteId}
+                className="flex flex-wrap items-baseline justify-between gap-3 border-b border-linea pb-2 last:border-0 last:pb-0"
+              >
+                <span className="text-sm text-tinta">
+                  {d.producto}
+                  {d.varianteDesc ? (
+                    <span className="text-gris"> · {d.varianteDesc}</span>
+                  ) : null}
+                </span>
+                <span className="text-xs text-gris">
+                  <b className="font-serif text-[15px] text-dorado-osc">
+                    {d.enEspera}
+                  </b>{" "}
+                  esperando
+                  {d.sinAvisar > 0 ? ` · ${d.sinAvisar} sin avisar` : ""}
+                  {d.disponible > 0
+                    ? ` · ya hay ${d.disponible} en stock`
+                    : " · agotado"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {bajosTotal > 0 ? (
         <p className="mb-5 rounded-sm border border-rojo/40 bg-[#fbedec] px-4 py-2 text-sm text-rojo">

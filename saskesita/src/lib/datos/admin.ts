@@ -452,3 +452,50 @@ export async function listarProductosAdmin(
 
   return { filas, total: count ?? 0 };
 }
+
+// ---------------------------------------------------------------------------
+// Demanda en espera ("avísame cuando vuelva")
+// ---------------------------------------------------------------------------
+
+/** Una variante con gente esperando su reabastecimiento. */
+export interface DemandaEnEspera {
+  varianteId: string;
+  productoId: string;
+  producto: string;
+  varianteDesc: string | null;
+  disponible: number;
+  enEspera: number;
+  sinAvisar: number;
+}
+
+/**
+ * Cuánta gente espera cada producto agotado, para priorizar reabastecimientos.
+ *
+ * Los productos de contado sin stock se OCULTAN del catálogo, así que sin esto
+ * la demanda de lo agotado es invisible. La RPC `demanda_en_espera` valida
+ * `es_admin()` internamente y ordena por pendientes de avisar.
+ */
+export async function listarDemandaEnEspera(): Promise<DemandaEnEspera[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("demanda_en_espera");
+  if (error || !data) return [];
+  return (
+    data as {
+      variante_id: string;
+      producto_id: string;
+      producto: string;
+      variante_desc: string | null;
+      disponible: number;
+      en_espera: number;
+      sin_avisar: number;
+    }[]
+  ).map((d) => ({
+    varianteId: d.variante_id,
+    productoId: d.producto_id,
+    producto: d.producto,
+    varianteDesc: d.variante_desc,
+    disponible: d.disponible ?? 0,
+    enEspera: Number(d.en_espera ?? 0),
+    sinAvisar: Number(d.sin_avisar ?? 0),
+  }));
+}
