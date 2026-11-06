@@ -282,7 +282,11 @@ export default function FormularioCheckout({
       }}
     >
       {/* Pasos. El último paso ("Listo") es el destino; los tres previos están
-          activos en el formulario, por lo que marcamos el 3º (Pago) como actual. */}
+          activos en el formulario, por lo que marcamos el 3º (Pago) como actual.
+          MÓVIL: con las 4 etiquetas visibles el indicador mide ~411px y en un
+          teléfono de 390px (334px útiles) desbordaba la página a 426px de
+          ancho. Bajo `sm` solo se ve la etiqueta del paso actual; las demás
+          siguen en el árbol de accesibilidad (sr-only). */}
       <div className="flex items-center justify-center gap-2 py-[30px] text-[13px] text-tinta">
         {["Datos", "Envío", "Pago", "Listo"].map((etiqueta, i) => (
           <div
@@ -291,7 +295,7 @@ export default function FormularioCheckout({
             aria-current={i === 2 ? "step" : undefined}
           >
             <span
-              className={`flex h-[26px] w-[26px] items-center justify-center rounded-full text-[12px] ${
+              className={`flex h-[26px] w-[26px] flex-shrink-0 items-center justify-center rounded-full text-[12px] ${
                 i < 3
                   ? "bg-rosa-vivo text-white"
                   : "border border-linea bg-white text-gris"
@@ -299,15 +303,29 @@ export default function FormularioCheckout({
             >
               {i + 1}
             </span>
-            <span className={i < 3 ? "" : "text-gris"}>{etiqueta}</span>
-            {i < 3 && <span className="mx-3 h-px w-8 bg-linea" />}
+            <span
+              className={`${i < 3 ? "" : "text-gris"} ${
+                i === 2 ? "" : "sr-only sm:not-sr-only"
+              }`}
+            >
+              {etiqueta}
+            </span>
+            {i < 3 && (
+              <span
+                aria-hidden="true"
+                className="mx-1 h-px w-5 bg-linea sm:mx-3 sm:w-8"
+              />
+            )}
           </div>
         ))}
       </div>
 
-      <div className="grid grid-cols-1 items-start gap-9 pb-20 md:grid-cols-[1.5fr_0.9fr]">
+      {/* `minmax(0,1fr)` / `min-w-0`: sin esto, un texto largo sin espacios
+          (nombre de producto, correo) ensancha la columna más allá de la
+          pantalla en vez de partirse. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-9 pb-20 md:grid-cols-[minmax(0,1.5fr)_minmax(0,0.9fr)]">
         {/* Columna de formulario */}
-        <div>
+        <div className="min-w-0">
           {/* Datos */}
           <section className="mb-6 rounded-[16px] border border-linea bg-white p-7">
             <h2 className="mb-[18px] flex items-center gap-[10px] font-serif text-[20px]">
@@ -545,7 +563,7 @@ export default function FormularioCheckout({
         </div>
 
         {/* Resumen */}
-        <div className="rounded-[16px] border border-linea bg-white p-6 md:sticky md:top-5">
+        <div className="min-w-0 rounded-[16px] border border-linea bg-white p-6 md:sticky md:top-5">
           <h2 className="mb-[14px] font-serif text-[20px]">Tu pedido</h2>
 
           {itemsResumen.map((a) => (
@@ -553,11 +571,13 @@ export default function FormularioCheckout({
               key={a.varianteId}
               className="mb-[14px] flex items-center gap-3"
             >
-              <span className="flex h-[54px] w-[54px] items-center justify-center rounded-[10px] border border-linea bg-gradient-to-b from-crema to-beige text-[26px]">
+              <span className="flex h-[54px] w-[54px] flex-shrink-0 items-center justify-center rounded-[10px] border border-linea bg-gradient-to-b from-crema to-beige text-[26px]">
                 {a.emoji}
               </span>
-              <span className="flex-1">
-                <span className="block text-[13.5px]">{a.nombre}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block break-words text-[13.5px]">
+                  {a.nombre}
+                </span>
                 <span className="block text-[11.5px] text-gris">
                   {[a.varianteDesc, a.esPreventa ? "Preventa" : null]
                     .filter(Boolean)
@@ -565,7 +585,7 @@ export default function FormularioCheckout({
                   {a.cantidad > 1 ? ` · x${a.cantidad}` : ""}
                 </span>
               </span>
-              <span className="text-[14px]">
+              <span className="whitespace-nowrap text-[14px]">
                 {pesos(a.precio * a.cantidad)}
               </span>
             </div>
