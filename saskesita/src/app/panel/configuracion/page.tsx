@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
 import { obtenerConfiguracion } from "@/lib/datos/reportes-admin";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
@@ -6,14 +7,12 @@ import {
   FormUmbralEnvio,
   FormDatosBancarios,
   FormContacto,
-  FormTextosLegales,
 } from "./_componentes/formularios-config";
 import {
   leerTarifasEnvio,
   leerUmbral,
   leerDatosBancarios,
   leerContacto,
-  leerTextosLegales,
 } from "./_componentes/lectura-config";
 
 /**
@@ -30,7 +29,7 @@ export default async function PaginaConfiguracion() {
     <div>
       <EncabezadoPanel
         titulo="Configuración"
-        subtitulo="Tarifas de envío, datos bancarios, contacto y textos legales."
+        subtitulo="Tarifas de envío, datos bancarios y contacto."
       />
 
       <FormTarifasEnvio inicial={leerTarifasEnvio(config.tarifas_envio)} />
@@ -39,7 +38,23 @@ export default async function PaginaConfiguracion() {
         inicial={leerDatosBancarios(config.datos_bancarios)}
       />
       <FormContacto inicial={leerContacto(config.contacto)} />
-      <FormTextosLegales inicial={leerTextosLegales(config.textos_legales)} />
+      {/* Los textos legales viven en /panel/legales (claves legal_*), que es lo
+          que la tienda publica. Aquí había un formulario que guardaba en
+          `textos_legales`, una clave que nadie lee: decía "Guardado" y no
+          publicaba nada. */}
+      <section className="mb-6 rounded-md border border-linea bg-white p-6">
+        <h2 className="font-serif text-lg text-tinta">Documentos legales</h2>
+        <p className="mb-4 mt-1 text-xs text-gris">
+          Términos y condiciones, Aviso de privacidad y Devoluciones se editan y
+          publican desde su propia sección.
+        </p>
+        <Link
+          href="/panel/legales"
+          className="inline-flex rounded-md border border-linea px-4 py-2 text-sm text-tinta hover:border-dorado"
+        >
+          Editar textos legales →
+        </Link>
+      </section>
     </div>
   );
 }
