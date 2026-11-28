@@ -1,4 +1,3 @@
-import Image from "next/image";
 import Link from "next/link";
 import Boton from "@/components/ui/Boton";
 
@@ -18,7 +17,9 @@ export default function NotFound() {
     >
       <div className="max-w-[460px] text-center">
         <Link href="/" aria-label="Saskesita · Inicio" className="inline-block">
-          <Image
+          {/* <img> y no next/image: su cliente iría en un chunk raíz que cargan todas las rutas */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
             src="/logo.png"
             alt=""
             width={54}
