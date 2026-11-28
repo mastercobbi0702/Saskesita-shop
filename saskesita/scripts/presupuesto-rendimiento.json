@@ -24,18 +24,24 @@
       "/ayuda": 1166.3,
       "/contacto": 1163.3,
       "/legal/terminos": 1172.2,
-      "/checkout": 4262.8,
-      "/cuenta": 4275.6,
-      "/confirmacion/[numero]": 4277.8,
-      "/login": 4266.6,
-      "/panel": 4275.8
+      "/checkout": 1176.7,
+      "/cuenta": 1189.6,
+      "/confirmacion/[numero]": 1191.7,
+      "/login": 1180.5,
+      "/panel": 1189.8
     },
-    "instrumentacionKB": 3102.1,
+    "instrumentacionKB": 0.8,
     "proxyKB": 450.5,
     "cssBrotliKB": 9.4
   },
   "sinZod": [],
-  "sinSentry": [],
+  "sinSentry": [
+    "/checkout",
+    "/login",
+    "/cuenta",
+    "/panel",
+    "/confirmacion/[numero]"
+  ],
   "matcher": {
     "pasan": [],
     "noPasan": []

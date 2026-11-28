@@ -1,33 +1,47 @@
-import * as Sentry from "@sentry/nextjs";
+import type { Instrumentation } from "next";
 
 /**
- * Observabilidad de servidor (C-004 de la auditoría).
+ * Observabilidad de servidor (C-004 de la auditoría; perezosa desde la
+ * Sección 6 · E2).
  *
- * Inicializa Sentry SOLO del lado servidor y SOLO si hay `SENTRY_DSN`. No se
- * carga ningún SDK en el navegador (no existe `instrumentation-client.ts`), así
- * que la CSP endurecida por nonce no se toca. Sin DSN, `register` no hace nada
- * y la app funciona igual: los errores siguen quedando en el logger
- * estructurado vía `capturarError`.
+ * Sentry se carga SOLO en el servidor y SOLO si hay `SENTRY_DSN`, con un
+ * `await import()` dentro de `register` (como recomienda la guía de
+ * instrumentation de Next). Sin DSN no entra a ningún arranque en frío: antes,
+ * el import estático metía ~3 MB en cada función aunque no hubiera DSN.
+ * No hay SDK en el navegador (no existe `instrumentation-client.ts`), así que
+ * la CSP por nonce no se toca.
  */
-export function register() {
-  const dsn = process.env.SENTRY_DSN;
-  if (!dsn) return;
 
-  Sentry.init({
+/** Opciones de Sentry en un solo lugar (la fase 3 agrega aquí beforeSend). */
+function opcionesSentry(dsn: string) {
+  return {
     dsn,
     // Muestreo conservador de trazas de rendimiento; los errores van al 100%.
     tracesSampleRate: 0.1,
-    environment: process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? "development",
-  });
+    environment:
+      process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? "development",
+  };
+}
+
+export async function register() {
+  const dsn = process.env.SENTRY_DSN;
+  if (!dsn) return;
+  const Sentry = await import("@sentry/nextjs");
+  Sentry.init(opcionesSentry(dsn));
 }
 
 /**
  * Captura CUALQUIER error de servidor (route handlers, Server Components y
- * Server Actions) que Next intercepte, incluyendo el webhook de Mercado Pago.
- * Es la red que faltaba: un error en la ruta del dinero deja de ser invisible.
+ * Server Actions) que Next intercepte, incluido el webhook de Mercado Pago.
+ * Espera el envío: la función de Vercel puede congelarse al responder.
  */
-export const onRequestError: typeof Sentry.captureRequestError = (
-  ...args
+export const onRequestError: Instrumentation.onRequestError = async (
+  error,
+  peticion,
+  contexto,
 ) => {
-  if (process.env.SENTRY_DSN) Sentry.captureRequestError(...args);
+  if (!process.env.SENTRY_DSN) return;
+  const Sentry = await import("@sentry/nextjs");
+  Sentry.captureRequestError(error, peticion, contexto);
+  await Sentry.flush(2000);
 };
