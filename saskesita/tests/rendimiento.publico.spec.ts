@@ -56,4 +56,41 @@ test.describe("Rendimiento · estructura", () => {
     );
     expect(logo, "<img> del logo").toContain('loading="eager"');
   });
+
+  test("una ficha que no existe responde 404 real con noindex y conserva el encabezado", async ({
+    page,
+    request,
+  }) => {
+    const respuesta = await request.get("/producto/no-existe-qa-404");
+    expect(respuesta.status()).toBe(404);
+    expect(await respuesta.text()).toMatch(/<meta name="robots" content="noindex/);
+    // Con notFound() antes de transmitir, Next manda un HTML mínimo y el
+    // navegador pinta el 404 de (tienda), con encabezado, desde el payload RSC.
+    const navegacion = await page.goto("/producto/no-existe-qa-404");
+    expect(navegacion?.status()).toBe(404);
+    await expect(page.getByRole("banner")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "No encontramos esta página" }),
+    ).toBeVisible();
+  });
+
+  test("una ruta que no existe responde 404 ligero con buscador GET", async ({
+    request,
+  }) => {
+    const respuesta = await request.get("/ruta-que-no-existe-qa");
+    expect(respuesta.status()).toBe(404);
+    const html = await respuesta.text();
+    expect(html).toContain('action="/catalogo"');
+    expect(html).toContain('id="contenido"');
+    expect(html).not.toContain("<header");
+  });
+
+  test("el <header> llega antes del byte 10 000", async ({ request }) => {
+    for (const ruta of ["/", "/catalogo"]) {
+      const cuerpo = await (await request.get(ruta)).body();
+      const posicion = cuerpo.indexOf("<header");
+      expect(posicion, ruta).toBeGreaterThan(-1);
+      expect(posicion, ruta).toBeLessThan(10_000);
+    }
+  });
 });
