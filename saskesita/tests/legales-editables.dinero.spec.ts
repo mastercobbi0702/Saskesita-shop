@@ -173,6 +173,16 @@ test.describe("E2E · Documento legal editable (guardar → público → fallbac
         .click(),
     ]);
 
+    // Guardar OTRA dejó vencido el tag, pero el servidor sirve lo viejo y relee
+    // en segundo plano: se borran por SQL AMBAS filas antes del primer sondeo
+    // para que esa relectura vea la BD limpia y la caché (1 h) no quede con la
+    // MARCA para las demás pruebas.
+    const { error: errLimpieza } = await admin()
+      .from("configuracion")
+      .delete()
+      .in("clave", CLAVES);
+    expect(errLimpieza).toBeNull();
+
     await expect(async () => {
       await page.goto("/legal/devoluciones");
       await expect(
@@ -181,6 +191,14 @@ test.describe("E2E · Documento legal editable (guardar → público → fallbac
     }).toPass({ timeout: 45_000 });
 
     // El contenido marcado ya no aparece por ningún lado.
+    await expect(page.getByText(MARCA)).toHaveCount(0);
+
+    // La caché compartida (1 h) quedó limpia también para el aviso de
+    // privacidad: texto oficial, sin la MARCA.
+    await page.goto("/legal/aviso-privacidad");
+    await expect(
+      page.getByRole("heading", { name: "Derechos ARCO" }),
+    ).toBeVisible();
     await expect(page.getByText(MARCA)).toHaveCount(0);
   });
 });
