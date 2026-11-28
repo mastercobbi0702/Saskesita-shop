@@ -2,8 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import { cookies } from "next/headers";
-import Header from "@/components/tienda/Header";
-import Footer from "@/components/tienda/Footer";
 import {
   obtenerPedidoPublico,
   obtenerConfigCheckout,
@@ -66,9 +64,6 @@ export default async function ConfirmacionPage({
 
   return (
     <>
-      <Header />
-
-      <main id="contenido" tabIndex={-1} className="flex-1">
         {/* ─────────── Caso B: pedido no encontrado ─────────── */}
         {!pedido || !config ? (
           <div className="mx-auto max-w-[820px] px-7 py-[50px]">
@@ -396,9 +391,6 @@ export default async function ConfirmacionPage({
             </PortalImpresion>
           </div>
         )}
-      </main>
-
-      <Footer />
     </>
   );
 }

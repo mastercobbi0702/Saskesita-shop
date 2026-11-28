@@ -7,7 +7,7 @@ import {
 import Paginacion from "@/components/ui/Paginacion";
 import { pesos } from "@/lib/formato";
 import { CanjePuntos } from "../_componentes/canje-puntos";
-import { fechaCorta } from "../_componentes/fecha";
+import { fechaCorta } from "@/lib/fecha-corta";
 
 export const metadata: Metadata = {
   title: "Mis puntos · Saskesita",

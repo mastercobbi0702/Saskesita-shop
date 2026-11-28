@@ -1,6 +1,4 @@
 import type { Metadata } from "next";
-import Header from "@/components/tienda/Header";
-import Footer from "@/components/tienda/Footer";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { enlaceWhatsApp } from "@/lib/contacto";
 
@@ -25,8 +23,6 @@ export default async function ContactoPage() {
 
   return (
     <>
-      <Header />
-      <main id="contenido" tabIndex={-1} className="flex-1">
         <article className="mx-auto max-w-[820px] px-7 py-12 text-[#4a463f] leading-relaxed">
           <p className="mb-2 text-[12px] uppercase tracking-[0.3em] text-dorado-osc">
             Hablemos
@@ -96,8 +92,6 @@ export default async function ContactoPage() {
             .
           </p>
         </article>
-      </main>
-      <Footer />
     </>
   );
 }

@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import Header from "@/components/tienda/Header";
-import Footer from "@/components/tienda/Footer";
 import TarjetaProducto from "@/components/tienda/TarjetaProducto";
 import EncabezadoSeccion from "@/components/ui/EncabezadoSeccion";
 import Boton from "@/components/ui/Boton";
@@ -66,9 +64,6 @@ export default async function Home() {
 
   return (
     <>
-      <Header />
-
-      <main id="contenido" tabIndex={-1} className="flex-1">
         {/* HERO */}
         <section className="overflow-hidden border-b border-linea bg-[linear-gradient(135deg,var(--rosa-suave)_0%,var(--crema)_55%,var(--beige)_130%)]">
           <div className="mx-auto flex min-h-[430px] max-w-[1180px] flex-col items-center gap-10 px-7 py-[30px] text-center md:flex-row md:text-left">
@@ -185,9 +180,6 @@ export default async function Home() {
             ))}
           </div>
         </div>
-      </main>
-
-      <Footer />
     </>
   );
 }

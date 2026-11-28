@@ -1,6 +1,4 @@
 import type { Metadata } from "next";
-import Header from "@/components/tienda/Header";
-import Footer from "@/components/tienda/Footer";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { pesos } from "@/lib/formato";
@@ -31,8 +29,6 @@ export default async function AyudaPage() {
 
   return (
     <>
-      <Header />
-      <main id="contenido" tabIndex={-1} className="flex-1">
         <article className="mx-auto max-w-[820px] px-7 py-12 text-[#4a463f] leading-relaxed">
           <p className="mb-2 text-[12px] uppercase tracking-[0.3em] text-dorado-osc">
             Estamos para ayudarte
@@ -175,8 +171,6 @@ export default async function AyudaPage() {
             y con gusto te ayudamos.
           </p>
         </article>
-      </main>
-      <Footer />
     </>
   );
 }

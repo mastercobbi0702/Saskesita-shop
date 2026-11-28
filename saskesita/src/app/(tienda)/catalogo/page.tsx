@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import Header from "@/components/tienda/Header";
-import Footer from "@/components/tienda/Footer";
 import TarjetaProducto from "@/components/tienda/TarjetaProducto";
 import { SIZES_REJILLA_CATALOGO } from "@/components/tienda/rejillas";
 import {
@@ -91,9 +89,6 @@ export default async function CatalogoPage({
 
   return (
     <>
-      <Header />
-
-      <main id="contenido" tabIndex={-1} className="flex-1">
         <div className="mx-auto max-w-[1180px] px-7 py-10">
           {/* Migas */}
           <div className="mb-6 text-[12.5px] tracking-[0.04em] text-gris">
@@ -241,9 +236,6 @@ export default async function CatalogoPage({
             </section>
           </div>
         </div>
-      </main>
-
-      <Footer />
     </>
   );
 }

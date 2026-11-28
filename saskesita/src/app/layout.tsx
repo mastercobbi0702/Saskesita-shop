@@ -123,7 +123,7 @@ export default async function RootLayout({
         <CarritoProvider>
           <FavoritosProvider>
             {/* C-039: el destino del skip-link (`#contenido`) es ahora el
-                `<main>` de cada página (enfocable con tabIndex=-1), que va
+                `<main>` del layout de cada grupo de rutas (enfocable con tabIndex=-1), que va
                 DESPUÉS del header — así el enlace salta de verdad la navegación.
                 Antes el ancla envolvía todo (incluido el header) y no saltaba. */}
             {children}

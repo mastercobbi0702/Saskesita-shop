@@ -6,7 +6,7 @@ import Paginacion from "@/components/ui/Paginacion";
 import { pesos } from "@/lib/formato";
 import { stickerPorClave } from "@/lib/stickers";
 import { presentacionEstado } from "./_componentes/estado-pedido";
-import { fechaCorta } from "./_componentes/fecha";
+import { fechaCorta } from "@/lib/fecha-corta";
 
 export const metadata: Metadata = {
   title: "Mis pedidos · Saskesita",

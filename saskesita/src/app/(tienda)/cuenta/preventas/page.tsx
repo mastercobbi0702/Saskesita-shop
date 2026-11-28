@@ -10,7 +10,7 @@ import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
 import { obtenerUsuario } from "@/lib/auth/session";
 import Paginacion from "@/components/ui/Paginacion";
 import { pesos } from "@/lib/formato";
-import { fechaCorta } from "../_componentes/fecha";
+import { fechaCorta } from "@/lib/fecha-corta";
 import { LiquidarPreventa } from "./_componentes/liquidar-preventa";
 
 export const metadata: Metadata = {

@@ -1,6 +1,4 @@
 import type { Metadata } from "next";
-import Header from "@/components/tienda/Header";
-import Footer from "@/components/tienda/Footer";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { UMBRAL_ENVIO_GRATIS_DEFECTO } from "@/lib/constantes";
 import ContenidoCarrito from "./_componentes/contenido-carrito";
@@ -20,8 +18,6 @@ export default async function CarritoPage() {
 
   return (
     <>
-      <Header />
-      <main id="contenido" tabIndex={-1} className="flex-1">
         <div className="mx-auto max-w-[1180px] px-7">
           <div className="pb-[6px] pt-[46px] text-center">
             <div className="text-[12px] uppercase tracking-[0.3em] text-dorado-osc">
@@ -33,8 +29,6 @@ export default async function CarritoPage() {
           </div>
           <ContenidoCarrito umbralEnvioGratis={umbralEnvioGratis} />
         </div>
-      </main>
-      <Footer />
     </>
   );
 }

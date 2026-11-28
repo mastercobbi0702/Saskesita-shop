@@ -1,7 +1,5 @@
 import Image from "next/image";
 import { redirect } from "next/navigation";
-import Header from "@/components/tienda/Header";
-import Footer from "@/components/tienda/Footer";
 import { BotonCerrarSesion } from "@/app/panel/_componentes/boton-cerrar-sesion";
 import { obtenerUsuario } from "@/lib/auth/session";
 import { obtenerMiCliente } from "@/lib/datos/cuenta";
@@ -27,9 +25,6 @@ export default async function CuentaLayout({
 
   return (
     <>
-      <Header />
-
-      <main id="contenido" tabIndex={-1} className="flex-1">
         <div className="mx-auto max-w-[1180px] px-7">
           {/* Encabezado de página */}
           <div className="px-0 pb-[6px] pt-[46px] text-center">
@@ -76,9 +71,6 @@ export default async function CuentaLayout({
             <section className="min-w-0">{children}</section>
           </div>
         </div>
-      </main>
-
-      <Footer />
     </>
   );
 }

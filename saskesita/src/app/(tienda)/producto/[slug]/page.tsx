@@ -2,8 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
-import Header from "@/components/tienda/Header";
-import Footer from "@/components/tienda/Footer";
 import TarjetaProducto, {
   type Producto,
 } from "@/components/tienda/TarjetaProducto";
@@ -207,9 +205,6 @@ export default async function ProductoPage({
           __html: JSON.stringify(migasEstructuradas).replace(/</g, "\\u003c"),
         }}
       />
-      <Header />
-
-      <main id="contenido" tabIndex={-1} className="flex-1">
         <div className="mx-auto max-w-[1180px] px-7">
           {/* Migas */}
           <div className="py-[22px] text-[12.5px] tracking-[0.04em] text-gris">
@@ -477,9 +472,6 @@ export default async function ProductoPage({
             </div>
           </div>
         )}
-      </main>
-
-      <Footer />
     </>
   );
 }

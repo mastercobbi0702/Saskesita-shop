@@ -9,7 +9,7 @@ import { pesos } from "@/lib/formato";
 import BotonRastreo from "@/components/tienda/BotonRastreo";
 import { stickerPorClave } from "@/lib/stickers";
 import { presentacionEstado } from "../../_componentes/estado-pedido";
-import { fechaCorta } from "../../_componentes/fecha";
+import { fechaCorta } from "@/lib/fecha-corta";
 import { ComprobantePedido } from "./_componentes/comprobante-pedido";
 import { TicketCompra } from "@/components/tienda/TicketCompra";
 import { BotonImprimirTicket } from "@/components/tienda/BotonImprimirTicket";
