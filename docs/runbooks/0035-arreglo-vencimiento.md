@@ -13,6 +13,7 @@ select p.numero, p.estado, p.metodo_pago, p.creado_en,
        count(c.id) as comprobantes, max(c.subido_en) as ultimo_comprobante
   from public.pedidos p
   join public.pagos pg on pg.pedido_id = p.id and pg.estado = 'pendiente'
+                      and pg.tipo = 'transferencia_manual'
   join public.comprobantes c on c.pago_id = pg.id
  where p.estado in ('pendiente_pago', 'por_validar')
  group by p.numero, p.estado, p.metodo_pago, p.creado_en
@@ -25,7 +26,7 @@ select p.numero, p.estado, p.metodo_pago, p.creado_en,
 select pg_get_functiondef('public.liberar_reservas_vencidas()'::regprocedure);
 ```
 
-Copia el resultado completo a un archivo `reversa-0035.sql` en tu computadora.
+Copia el resultado completo a un archivo `reversa-0035.sql` en tu computadora. Si no puedes copiar la celda completa, la misma definición está en `saskesita/supabase/migrations/0034_endurecimiento_auditoria.sql` (función `liberar_reservas_vencidas`).
 
 ## 2. Aplicar
 
@@ -57,22 +58,29 @@ select status, return_message, start_time
 
 Esperado: `succeeded`. Los pedidos de la consulta 1a no deben aparecer cancelados.
 
+Si la consulta no devuelve filas, el proceso de cada hora no existe en producción; el proceso diario de Vercel (todos los días a las 7:00 UTC, `/api/cron/liberar-reservas`) aplica la regla nueva igual.
+
 ## 4. Pedidos que ya se cancelaron teniendo comprobante: solo lectura
 
 ```sql
 select p.numero, p.email, p.creado_en, p.cancelado_en, p.motivo_cancelacion,
+       p.cancelado_en is null as lo_cancelo_el_proceso, p.credito_devuelto,
        count(c.id) as comprobantes, max(c.subido_en) as ultimo_comprobante
   from public.pedidos p
   join public.pagos pg on pg.pedido_id = p.id and pg.estado = 'pendiente'
+                      and pg.tipo = 'transferencia_manual'
   join public.comprobantes c on c.pago_id = pg.id
  where p.estado = 'cancelado'
- group by p.numero, p.email, p.creado_en, p.cancelado_en, p.motivo_cancelacion
+ group by p.numero, p.email, p.creado_en, p.cancelado_en, p.motivo_cancelacion,
+          p.credito_devuelto
  order by p.creado_en desc;
 ```
 
+Revisa solo los que tienen `lo_cancelo_el_proceso = true`; los demás los canceló una persona a propósito.
+
 Para cada uno, revisa el comprobante en el panel (Validación de pagos).
 
-- **Si el pago es real**, apruébalo. El sitio reactiva el pedido si todavía hay piezas y no se le devolvió saldo a favor.
+- **Si el pago es real**, apruébalo. El sitio reactiva el pedido si todavía hay piezas y no se le devolvió saldo a favor ni cupón (`credito_devuelto = false`).
 - **Si ya no hay piezas**, escríbele a la clienta para devolverle su pago.
 
 ## 5. Si algo sale mal (reversa)
