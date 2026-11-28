@@ -9,6 +9,7 @@ import IconoFavoritos from "@/components/tienda/IconoFavoritos";
 import IconoCategoria from "@/components/tienda/IconoCategoria";
 import BuscadorHeader from "@/components/tienda/BuscadorHeader";
 import MenuMovil from "@/components/tienda/MenuMovil";
+import ReiniciarAlNavegar from "@/components/tienda/ReiniciarAlNavegar";
 
 /** Clase compartida de cada enlace del menú (ícono + texto en una fila). */
 const ENLACE_NAV =
@@ -60,7 +61,9 @@ export default async function Header() {
           </Link>
 
           {/* Buscador (oculto en móvil, como en la maqueta) */}
-          <BuscadorHeader />
+          <ReiniciarAlNavegar>
+            <BuscadorHeader />
+          </ReiniciarAlNavegar>
 
           {/* Iconos */}
           <div className="flex gap-5 text-[19px] text-tinta">
@@ -80,7 +83,9 @@ export default async function Header() {
           </div>
 
           {/* Menú hamburguesa (solo móvil): drawer con categorías y accesos */}
-          <MenuMovil categorias={categorias} />
+          <ReiniciarAlNavegar>
+            <MenuMovil categorias={categorias} />
+          </ReiniciarAlNavegar>
         </div>
 
         {/* Navegación de categorías (solo escritorio; en móvil vive en el
