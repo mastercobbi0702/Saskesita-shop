@@ -1,3 +1,4 @@
+import { cache, Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
@@ -31,6 +32,12 @@ const SITIO =
   process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesitashop.com.mx";
 
 /**
+ * Lectura del producto compartida por generateMetadata y la página dentro del
+ * mismo request (Sección 6 · E6): antes se pedía dos veces.
+ */
+const obtenerProducto = cache(obtenerProductoPorSlug);
+
+/**
  * Metadata dinámica por producto para SEO y compartibles (Open Graph).
  * Si el producto no existe, se devuelve un título genérico.
  */
@@ -40,7 +47,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const producto = await obtenerProductoPorSlug(slug);
+  const producto = await obtenerProducto(slug);
 
   if (!producto) {
     return {
@@ -74,11 +81,16 @@ export default async function ProductoPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const producto = await obtenerProductoPorSlug(slug);
+  // Producto y configuración en paralelo. notFound() va ANTES de cualquier
+  // Suspense: así la respuesta aún no empezó y sale un 404 real (guía de
+  // Next, «Status codes»).
+  const [producto, config] = await Promise.all([
+    obtenerProducto(slug),
+    obtenerConfigCheckout(),
+  ]);
   if (!producto) notFound();
 
   // Enlace de WhatsApp real desde la configuración (null si no hay número o es el marcador).
-  const config = await obtenerConfigCheckout();
   const wa = enlaceWhatsApp(config.contacto?.whatsapp);
 
   const precios = producto.variantes.map((v) => v.precio);
@@ -88,13 +100,6 @@ export default async function ProductoPage({
     producto.esPreventa && producto.anticipoPct
       ? (precioMin * producto.anticipoPct) / 100
       : 0;
-
-  // Relacionados de la misma categoría (excluye el actual).
-  const relacionados = producto.categoriaSlug
-    ? (await listarProductos({ categoria: producto.categoriaSlug }))
-        .filter((p) => p.href !== `/producto/${slug}`)
-        .slice(0, 4)
-    : [];
 
   // URL absoluta de la ficha (canonical, JSON-LD y botón de compartir).
   const urlProducto = `${SITIO}/producto/${slug}`;
@@ -232,12 +237,13 @@ export default async function ProductoPage({
                       src={producto.imagenes[0]}
                       alt={producto.nombre}
                       fill
-                      sizes="(max-width:768px) 100vw, 50vw"
-                      // LCP: en Next 16 `priority` está deprecado; su reemplazo
-                      // es `preload` (inserta un <link rel="preload"> en el
-                      // <head> y desactiva el lazy loading). No se combina con
-                      // `loading`/`fetchPriority` manuales.
-                      preload
+                      sizes="(min-width: 1180px) 576px, (min-width: 768px) 50vw, calc(100vw - 56px)"
+                      // LCP (Sección 6 · E6): eager + fetchPriority y no
+                      // `preload`, porque con streaming el <link rel=preload>
+                      // llegaba tarde (byte ~58 000) y la guía de next/image
+                      // recomienda eager/fetchPriority.
+                      loading="eager"
+                      fetchPriority="high"
                       className="object-cover"
                     />
                   </div>
@@ -453,25 +459,51 @@ export default async function ProductoPage({
           )}
         </div>
 
-        {/* Relacionados */}
-        {relacionados.length > 0 && (
-          <div className="mx-auto max-w-[1180px] px-7 pb-20 pt-6">
-            <div className="mb-9 text-center">
-              <div className="text-[12px] uppercase tracking-[0.3em] text-dorado-osc">
-                También te puede gustar
-              </div>
-              <h2 className="mt-2 font-serif text-[30px] font-medium italic">
-                Productos relacionados
-              </h2>
-              <div className="mx-auto mt-[14px] h-px w-[54px] bg-dorado" />
-            </div>
-            <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
-              {relacionados.map((p) => (
-                <TarjetaProducto key={p.id} producto={p} />
-              ))}
-            </div>
-          </div>
+        {/* Relacionados: no frenan el primer envío (H1, precio y foto). */}
+        {producto.categoriaSlug && (
+          <Suspense fallback={null}>
+            <Relacionados
+              categoriaSlug={producto.categoriaSlug}
+              slugActual={slug}
+            />
+          </Suspense>
         )}
     </>
+  );
+}
+
+/**
+ * Relacionados de la misma categoría (excluye el actual). Va en Suspense: si
+ * tarda, la ficha ya se pintó; si la lectura falla, `listarProductos` devuelve
+ * vacío y la sección no se muestra.
+ */
+async function Relacionados({
+  categoriaSlug,
+  slugActual,
+}: {
+  categoriaSlug: string;
+  slugActual: string;
+}) {
+  const relacionados = (await listarProductos({ categoria: categoriaSlug }))
+    .filter((p) => p.href !== `/producto/${slugActual}`)
+    .slice(0, 4);
+  if (relacionados.length === 0) return null;
+  return (
+    <div className="mx-auto max-w-[1180px] px-7 pb-20 pt-6">
+      <div className="mb-9 text-center">
+        <div className="text-[12px] uppercase tracking-[0.3em] text-dorado-osc">
+          También te puede gustar
+        </div>
+        <h2 className="mt-2 font-serif text-[30px] font-medium italic">
+          Productos relacionados
+        </h2>
+        <div className="mx-auto mt-[14px] h-px w-[54px] bg-dorado" />
+      </div>
+      <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
+        {relacionados.map((p) => (
+          <TarjetaProducto key={p.id} producto={p} />
+        ))}
+      </div>
+    </div>
   );
 }
