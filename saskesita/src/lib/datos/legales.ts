@@ -1,5 +1,6 @@
 import { unstable_cache } from "next/cache";
 import { crearClientePublico } from "@/lib/supabase/publico";
+import { REVALIDATE_ESTABLE_S } from "@/lib/constantes";
 import {
   CLAVES_LEGALES,
   leerContenidoLegal,
@@ -57,14 +58,14 @@ async function obtenerContenidosLegalesImpl(): Promise<ContenidosLegales> {
 }
 
 /**
- * Contenidos legales editables, cacheados 60 s. El tag "legales" se invalida
+ * Contenidos legales editables, cacheados 1 h. El tag "legales" se invalida
  * al guardar desde el panel (`guardarConfigAction`) para que la página pública
  * refleje el cambio de inmediato.
  */
 export const obtenerContenidosLegales = unstable_cache(
   obtenerContenidosLegalesImpl,
   ["contenidos-legales"],
-  { tags: ["legales"], revalidate: 60 },
+  { tags: ["legales"], revalidate: REVALIDATE_ESTABLE_S },
 );
 
 /** Contenido editable de UN documento legal, o `null` si aplica el fallback. */

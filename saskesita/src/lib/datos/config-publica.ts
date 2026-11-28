@@ -1,6 +1,8 @@
+import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { crearClientePublico } from "@/lib/supabase/publico";
 import {
+  REVALIDATE_ESTABLE_S,
   TARIFAS_ENVIO_DEFECTO,
   UMBRAL_ENVIO_GRATIS_DEFECTO,
 } from "@/lib/constantes";
@@ -62,9 +64,13 @@ async function obtenerConfigCheckoutImpl(): Promise<ConfigCheckout> {
   };
 }
 
-/** Configuración pública para el checkout (tarifas, umbral, datos bancarios). Cacheada 60 s. */
-export const obtenerConfigCheckout = unstable_cache(
-  obtenerConfigCheckoutImpl,
-  ["config-checkout"],
-  { tags: ["config", "config-checkout"], revalidate: 60 },
+/**
+ * Configuración pública (tarifas, umbral, datos bancarios, contacto). Cacheada
+ * 1 h entre requests y deduplicada dentro de cada request con `cache()`.
+ */
+export const obtenerConfigCheckout = cache(
+  unstable_cache(obtenerConfigCheckoutImpl, ["config-checkout"], {
+    tags: ["config", "config-checkout"],
+    revalidate: REVALIDATE_ESTABLE_S,
+  }),
 );
