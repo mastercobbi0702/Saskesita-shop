@@ -33,6 +33,7 @@ export function NavPanel({ enlaces }: { enlaces: EnlacePanel[] }) {
               pathname.startsWith(`${enlace.href}/`);
         return (
           <Link
+            prefetch={false}
             key={enlace.href}
             href={enlace.href}
             aria-current={activo ? "page" : undefined}

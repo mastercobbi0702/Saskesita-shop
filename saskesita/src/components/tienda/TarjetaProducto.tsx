@@ -91,6 +91,7 @@ export default function TarjetaProducto({
           visible del CTA ("Ver producto"/"Reservar") y el aria-label describen
           esa misma acción para no engañar a nadie, con o sin lector de pantalla. */}
       <Link
+        prefetch={false}
         href={href}
         className="block"
         aria-label={

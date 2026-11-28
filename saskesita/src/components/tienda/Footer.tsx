@@ -113,6 +113,7 @@ export default async function Footer() {
                         permanente (con leve separación) para ser perceptibles
                         sin depender del contraste de color. */}
                     <Link
+                      prefetch={false}
                       href={enlace.href}
                       className="underline underline-offset-2 transition-colors hover:text-dorado"
                     >

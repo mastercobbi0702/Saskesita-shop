@@ -69,6 +69,7 @@ export default async function Header() {
           <div className="flex gap-5 text-[19px] text-tinta">
             <IconoFavoritos />
             <Link
+              prefetch={false}
               href="/cuenta"
               title="Mi cuenta"
               aria-label="Mi cuenta"

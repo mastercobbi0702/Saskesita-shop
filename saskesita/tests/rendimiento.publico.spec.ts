@@ -94,3 +94,27 @@ test.describe("Rendimiento · estructura", () => {
     }
   });
 });
+
+test.describe("Precarga en el celular", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("las tarjetas del catálogo no se precargan al aparecer en pantalla", async ({
+    page,
+  }) => {
+    const precargas: string[] = [];
+    page.on("request", (peticion) => {
+      const url = new URL(peticion.url());
+      const encabezados = peticion.headers();
+      if (
+        url.pathname.startsWith("/producto/") &&
+        (encabezados["next-router-prefetch"] !== undefined ||
+          url.searchParams.has("_rsc"))
+      )
+        precargas.push(url.pathname);
+    });
+    await page.goto("/catalogo");
+    await page.mouse.wheel(0, 1500);
+    await page.waitForTimeout(1500);
+    expect(precargas).toEqual([]);
+  });
+});
