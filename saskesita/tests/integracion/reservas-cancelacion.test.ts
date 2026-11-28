@@ -136,13 +136,13 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
     });
   }, 120_000);
 
-  it("el vencimiento de 24 h tampoco vuelve a liberar la reserva de una transferencia rechazada", async () => {
+  it("el vencimiento de 48 h tampoco vuelve a liberar la reserva de una transferencia rechazada", async () => {
     const pieza = await crearVariante({ precio: 300, stock: 5 });
     const rechazado = await pedir([{ variante_id: pieza.varianteId, cantidad: 2 }]);
     await pedir([{ variante_id: pieza.varianteId, cantidad: 1 }]); // ajeno
 
     await jefa.sb.rpc("validar_pago", { p_pago_id: rechazado.pagoId, aprobar: false });
-    const hace = new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString();
+    const hace = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
     await DB.from("pedidos").update({ creado_en: hace }).eq("id", rechazado.id);
 
     const lib = await DB.rpc("liberar_reservas_vencidas");
