@@ -115,6 +115,21 @@ describe.skipIf(!HAY_DB)(
       return r.data as number;
     }
 
+    /**
+     * Corre la RPC y espera (hasta ~3 s) a que el pedido quede cancelado: otras
+     * suites llaman a la RPC en paralelo y, si su transacción tiene bloqueado
+     * nuestro pedido sin confirmar, la nuestra lo salta (SKIP LOCKED).
+     */
+    async function vencerHastaCancelar(pedidoId: string) {
+      await vencer();
+      for (let i = 0; i < 15; i++) {
+        if ((await estadoDe(pedidoId)).estado === "cancelado") break;
+        await new Promise((ok) => setTimeout(ok, 200));
+        await vencer();
+      }
+      return estadoDe(pedidoId);
+    }
+
     it("no cancela una transferencia con comprobante en revisión aunque tenga 3 días (caso #1002)", async () => {
       const p = await pedir();
       await subirComprobante(p.pagoId);
@@ -144,9 +159,8 @@ describe.skipIf(!HAY_DB)(
       const p = await pedir();
       await envejecerHoras(p.id, 49);
 
-      await vencer();
+      const ped = await vencerHastaCancelar(p.id);
 
-      const ped = await estadoDe(p.id);
       expect(ped.estado).toBe("cancelado");
       expect(ped.motivo_cancelacion).toBe(MOTIVO_TRANSFERENCIA);
       expect(ped.cancelado_en).not.toBeNull();
@@ -162,10 +176,24 @@ describe.skipIf(!HAY_DB)(
       await envejecerHoras(abierto.id, 71);
       await envejecerHoras(vencido.id, 73);
 
-      await vencer();
+      const ped = await vencerHastaCancelar(vencido.id);
 
       expect((await estadoDe(abierto.id)).estado).toBe("pendiente_pago");
-      const ped = await estadoDe(vencido.id);
+      expect(ped.estado).toBe("cancelado");
+      expect(ped.motivo_cancelacion).toBe(MOTIVO_CONTRA_ENTREGA);
+      expect(ped.cancelado_en).not.toBeNull();
+    }, 120_000);
+
+    it("contra entrega con un comprobante sigue venciendo a las 73 h", async () => {
+      // Un cliente con sesión puede insertar un comprobante en un pago de contra
+      // entrega (RLS), pero el panel no lo muestra ni se puede validar: no debe
+      // dejar el pedido reservando piezas para siempre.
+      const p = await pedir("contra_entrega");
+      await subirComprobante(p.pagoId);
+      await envejecerHoras(p.id, 73);
+
+      const ped = await vencerHastaCancelar(p.id);
+
       expect(ped.estado).toBe("cancelado");
       expect(ped.motivo_cancelacion).toBe(MOTIVO_CONTRA_ENTREGA);
       expect(ped.cancelado_en).not.toBeNull();
@@ -181,9 +209,8 @@ describe.skipIf(!HAY_DB)(
       expect(rech.error, rech.error?.message).toBeNull();
       await envejecerHoras(p.id, 49);
 
-      await vencer();
+      const ped = await vencerHastaCancelar(p.id);
 
-      const ped = await estadoDe(p.id);
       expect(ped.estado).toBe("cancelado");
       expect(ped.motivo_cancelacion).toBe(MOTIVO_TRANSFERENCIA);
     }, 120_000);

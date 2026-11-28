@@ -7,9 +7,10 @@
 --
 -- Regla nueva (docs/superpowers/specs/2026-11-27-pedido-confiable-design.md,
 -- Anexo A.6):
---   * transferencia: vence a las 48 h, pero NUNCA si un pago pendiente del
---     pedido tiene un comprobante en revisión (se vuelve a revisar con el
---     pedido bloqueado);
+--   * transferencia: vence a las 48 h, pero NUNCA si hay un comprobante en
+--     revisión sobre un pago por transferencia pendiente del pedido (se vuelve
+--     a revisar con el pedido bloqueado; en contra entrega el comprobante no
+--     cuenta: el panel no lo muestra ni se puede validar);
 --   * contra entrega: sigue venciendo a las 72 h;
 --   * nunca se cancela un pedido con un pago aprobado (guarda de 0034);
 --   * un pedido bloqueado por otra operación se deja para la siguiente corrida
@@ -48,7 +49,8 @@ begin
         and not exists (select 1
                           from public.comprobantes c
                           join public.pagos pg on pg.id = c.pago_id
-                         where pg.pedido_id = p.id and pg.estado = 'pendiente')
+                         where pg.pedido_id = p.id and pg.estado = 'pendiente'
+                           and pg.tipo = 'transferencia_manual')
       order by p.creado_en
       for update of p skip locked
   loop
@@ -57,7 +59,8 @@ begin
     if exists (select 1
                  from public.comprobantes c
                  join public.pagos pg on pg.id = c.pago_id
-                where pg.pedido_id = r_pedido.id and pg.estado = 'pendiente') then
+                where pg.pedido_id = r_pedido.id and pg.estado = 'pendiente'
+                  and pg.tipo = 'transferencia_manual') then
       continue;
     end if;
 
