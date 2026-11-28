@@ -16,22 +16,22 @@
       "/panel": 137.4
     },
     "servidorKB": {
-      "/": 756.3,
-      "/catalogo": 755.5,
-      "/producto/[slug]": 771.6,
-      "/carrito": 748.9,
-      "/favoritos": 748.8,
-      "/ayuda": 753.2,
-      "/contacto": 750.2,
-      "/legal/terminos": 759.1,
-      "/checkout": 1176.8,
-      "/cuenta": 1189.2,
-      "/confirmacion/[numero]": 1191.8,
-      "/login": 1180.1,
-      "/panel": 1189.4
+      "/": 757.2,
+      "/catalogo": 756.2,
+      "/producto/[slug]": 772.3,
+      "/carrito": 749.4,
+      "/favoritos": 749.2,
+      "/ayuda": 753.7,
+      "/contacto": 750.7,
+      "/legal/terminos": 759.7,
+      "/checkout": 1177.4,
+      "/cuenta": 1189.6,
+      "/confirmacion/[numero]": 1192.5,
+      "/login": 1180.6,
+      "/panel": 1189.9
     },
     "instrumentacionKB": 0.8,
-    "proxyKB": 450.5,
+    "proxyKB": 450.6,
     "cssBrotliKB": 9.4
   },
   "sinZod": [
@@ -54,7 +54,44 @@
     "/confirmacion/[numero]"
   ],
   "matcher": {
-    "pasan": ["/", "/catalogo", "/producto/figura-nendoroid-sakura", "/checkout", "/panel", "/panel/pedidos", "/cuenta/pedidos/1001", "/login", "/legal/terminos", "/ruta-que-no-existe", "/auth/callback"],
-    "noPasan": ["/robots.txt", "/sitemap.xml", "/manifest.webmanifest", "/opengraph-image", "/api/health", "/api/cron/stock-bajo", "/api/mercadopago/webhook", "/_next/static/chunks/a.js", "/_next/image", "/_vercel/insights/script.js", "/favicon.ico", "/logo.png", "/apple-icon.png", "/stickers/saludo.webp", "/adornos/nube.avif", "/adornos/brillo.webm", "/adornos/intro.mp4", "/fuentes/quicksand.woff2"]
+    "pasan": [
+      "/",
+      "/catalogo",
+      "/producto/figura-nendoroid-sakura",
+      "/checkout",
+      "/panel",
+      "/panel/pedidos",
+      "/cuenta/pedidos/1001",
+      "/login",
+      "/legal/terminos",
+      "/ruta-que-no-existe",
+      "/auth/callback"
+    ],
+    "noPasan": [
+      "/robots.txt",
+      "/sitemap.xml",
+      "/manifest.webmanifest",
+      "/opengraph-image",
+      "/api/health",
+      "/api/cron/stock-bajo",
+      "/api/mercadopago/webhook",
+      "/_next/static/chunks/a.js",
+      "/_next/image",
+      "/_vercel/insights/script.js",
+      "/favicon.ico",
+      "/logo.png",
+      "/apple-icon.png",
+      "/stickers/saludo.webp",
+      "/adornos/nube.avif",
+      "/adornos/brillo.webm",
+      "/adornos/intro.mp4",
+      "/fuentes/quicksand.woff2"
+    ]
+  },
+  "imagenes": {
+    "minimumCacheTTL": 2678400,
+    "deviceSizesIncluye": [
+      480
+    ]
   }
 }

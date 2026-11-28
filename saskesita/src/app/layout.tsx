@@ -70,7 +70,6 @@ export const metadata: Metadata = {
   title: "Saskesita · Coleccionables japoneses",
   description:
     "Figuras, blind box, peluches y más, directo de Japón a tu colección. Preventas y envíos a todo México.",
-  icons: { icon: "/logo.png", apple: "/logo.png" },
   openGraph: {
     type: "website",
     siteName: "Saskesita",

@@ -3,6 +3,7 @@ import Link from "next/link";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
 import TarjetaProducto from "@/components/tienda/TarjetaProducto";
+import { SIZES_REJILLA_CATALOGO } from "@/components/tienda/rejillas";
 import {
   listarProductosPaginado,
   obtenerCategorias,
@@ -188,7 +189,8 @@ export default async function CatalogoPage({
                     <TarjetaProducto
                       key={producto.id}
                       producto={producto}
-                      prioridad={i === 0}
+                      prioridad={i < 2}
+                      sizes={SIZES_REJILLA_CATALOGO}
                     />
                   ))}
                 </div>

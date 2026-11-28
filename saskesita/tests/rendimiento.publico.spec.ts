@@ -25,4 +25,35 @@ test.describe("Rendimiento · estructura", () => {
       expect(respuesta.headers()["x-request-id"], ruta).toBeUndefined();
     }
   });
+
+  test("íconos: favicon.ico y apple-icon chico; el logo ya no es ícono ni se precarga con prioridad alta", async ({
+    request,
+  }) => {
+    const html = await (await request.get("/ayuda")).text();
+    const enlaces = html.match(/<link\b[^>]*>/g) ?? [];
+    expect(
+      enlaces.some(
+        (l) => l.includes('rel="apple-touch-icon"') && l.includes("/apple-icon.png"),
+      ),
+    ).toBe(true);
+    expect(
+      enlaces.some((l) => /rel="(shortcut )?icon"/.test(l) && l.includes("logo.png")),
+    ).toBe(false);
+    // React 19 precarga por su cuenta las imágenes no diferidas del primer
+    // envío, así que el logo conserva una precarga normal; lo que no debe
+    // llevar es prioridad alta, para no competir con la foto del LCP.
+    expect(
+      enlaces.some(
+        (l) =>
+          l.includes('rel="preload"') &&
+          l.includes("logo.png") &&
+          /fetchpriority="high"/i.test(l),
+      ),
+    ).toBe(false);
+    // Con `preload` Next no escribía `loading`; con `loading="eager"` sí.
+    const logo = (html.match(/<img\b[^>]*>/g) ?? []).find((i) =>
+      i.includes("logo.png"),
+    );
+    expect(logo, "<img> del logo").toContain('loading="eager"');
+  });
 });

@@ -54,7 +54,7 @@ export default async function Header() {
               alt="Saskesita · Tiendita online"
               width={54}
               height={54}
-              preload
+              loading="eager"
               className="h-[54px] w-auto"
             />
           </Link>
