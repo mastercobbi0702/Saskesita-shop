@@ -15,6 +15,7 @@ Marca lo que ejecutaste localmente (desde `saskesita/`):
 - [ ] `npm run lint` — sin errores
 - [ ] `npx tsc --noEmit` — sin errores de tipos
 - [ ] `npm run build` — compila
+- [ ] `npm run perf:presupuesto` — trinquete de rendimiento en verde (no se mergea en rojo: Vercel despliega sin esperar a Actions)
 - [ ] `npm run test` — pruebas unitarias y de contrato en verde
 - [ ] `npm run test:db` — pruebas de integración y RLS en verde (si toqué BD/queries)
 - [ ] `npm run test:e2e` — pruebas E2E en verde (si afecta flujos de usuario)

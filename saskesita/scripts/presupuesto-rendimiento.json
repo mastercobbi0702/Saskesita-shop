@@ -1,0 +1,43 @@
+{
+  "maximos": {
+    "jsClienteKB": {
+      "/": 140,
+      "/catalogo": 140,
+      "/producto/[slug]": 141.6,
+      "/carrito": 141.7,
+      "/favoritos": 141.4,
+      "/ayuda": 131.9,
+      "/contacto": 131.9,
+      "/legal/terminos": 131.9,
+      "/checkout": 141.9,
+      "/cuenta": 140.2,
+      "/confirmacion/[numero]": 140.5,
+      "/login": 133.7,
+      "/panel": 137.4
+    },
+    "servidorKB": {
+      "/": 1169.4,
+      "/catalogo": 1168.5,
+      "/producto/[slug]": 1184.7,
+      "/carrito": 1162,
+      "/favoritos": 1161.8,
+      "/ayuda": 1166.3,
+      "/contacto": 1163.3,
+      "/legal/terminos": 1172.2,
+      "/checkout": 4262.8,
+      "/cuenta": 4275.6,
+      "/confirmacion/[numero]": 4277.8,
+      "/login": 4266.6,
+      "/panel": 4275.8
+    },
+    "instrumentacionKB": 3102.1,
+    "proxyKB": 450.5,
+    "cssBrotliKB": 9.4
+  },
+  "sinZod": [],
+  "sinSentry": [],
+  "matcher": {
+    "pasan": [],
+    "noPasan": []
+  }
+}
