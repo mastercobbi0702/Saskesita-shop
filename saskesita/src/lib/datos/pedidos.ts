@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { tieneCookieDeSesion } from "@/lib/auth/cookie-sesion";
 import type { EstadoPedido, MetodoPago, Paqueteria } from "@/types/database";
 
 /**
@@ -54,9 +55,11 @@ export interface PedidoPublico {
 
 /**
  * Suma el saldo a favor disponible del cliente con sesión (0 si no hay sesión
- * o no tiene saldo). El RLS limita la lectura a los saldos propios.
+ * o no tiene saldo). El RLS limita la lectura a los saldos propios. Sin cookie
+ * de sesión no se crea cliente ni se consulta la base (Sección 6 · E2).
  */
 export async function obtenerMiSaldoDisponible(): Promise<number> {
+  if (!(await tieneCookieDeSesion())) return 0;
   const supabase = await createClient();
   const { data } = await supabase
     .from("saldos_a_favor")
