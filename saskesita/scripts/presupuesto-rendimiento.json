@@ -54,7 +54,7 @@
     "/confirmacion/[numero]"
   ],
   "matcher": {
-    "pasan": [],
-    "noPasan": []
+    "pasan": ["/", "/catalogo", "/producto/figura-nendoroid-sakura", "/checkout", "/panel", "/panel/pedidos", "/cuenta/pedidos/1001", "/login", "/legal/terminos", "/ruta-que-no-existe", "/auth/callback"],
+    "noPasan": ["/robots.txt", "/sitemap.xml", "/manifest.webmanifest", "/opengraph-image", "/api/health", "/api/cron/stock-bajo", "/api/mercadopago/webhook", "/_next/static/chunks/a.js", "/_next/image", "/_vercel/insights/script.js", "/favicon.ico", "/logo.png", "/apple-icon.png", "/stickers/saludo.webp", "/adornos/nube.avif", "/adornos/brillo.webm", "/adornos/intro.mp4", "/fuentes/quicksand.woff2"]
   }
 }
