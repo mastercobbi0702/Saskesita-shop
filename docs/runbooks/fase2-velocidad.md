@@ -57,10 +57,11 @@ SHELL=/bin/bash
 Son 6 horas al azar por día. A los 7 días:
 
 ```bash
-awk -F'\t' '$4 > 1.5 { split($1, d, "T"); n[d[1]]++ } END { for (k in n) print k, n[k] }' $HOME/sonda-fria.tsv | sort
+awk -F'\t' '$3 == "000" || $4 > 1.5 { split($1, d, "T"); n[d[1]]++ } END { for (k in n) print k, n[k] }' $HOME/sonda-fria.tsv | sort
 ```
 
 - **Criterio:** como máximo **una** respuesta de más de 1.5 s por día. Ningún día debe aparecer con 2 o más.
+- **Cualquier `000` cuenta como fallo** (tiempo agotado o sin respuesta: la sonda anota `http=000` y `ttfb=0`). Un día caído no pasa por «0 lentas».
 - La columna 6 debe decir `no` en `/robots.txt` (ya no pasa por el proxy) y `si` en las páginas.
 - Si falla: guarda el archivo y avisa. Las salidas posibles son un segundo origen más cercano o el proxy liviano (E8, fase 8).
 
