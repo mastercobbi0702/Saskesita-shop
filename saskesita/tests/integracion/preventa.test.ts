@@ -8,7 +8,7 @@
  *
  *   vencer_anticipos_preventa()  — preventa lista no liquidada a tiempo → cancelada
  *                                  + saldo a favor del anticipo.
- *   liberar_reservas_vencidas()  — pedido sin pagar > 24 h → reserva liberada.
+ *   liberar_reservas_vencidas()  — pedido sin pagar > 48 h → reserva liberada.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -210,7 +210,7 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     ).toBe(true);
   });
 
-  it("liberar_reservas_vencidas libera la reserva de un pedido sin pagar de más de 24 h", async () => {
+  it("liberar_reservas_vencidas libera la reserva de un pedido sin pagar de más de 48 h", async () => {
     const v = await crearVariante({ precio: 200, stock: 10 });
     const r = await admin().rpc("crear_pedido", {
       payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 3 }]),
@@ -219,10 +219,10 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     expect((await inventarioDe(v.varianteId)).stock_reservado).toBe(3);
 
     const pedido = await pedidoPorNumero(r.data.numero);
-    const hace2dias = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    const hace3dias = new Date(Date.now() - 3 * 86_400_000).toISOString();
     await admin()
       .from("pedidos")
-      .update({ creado_en: hace2dias })
+      .update({ creado_en: hace3dias })
       .eq("id", pedido.id);
 
     const lib = await admin().rpc("liberar_reservas_vencidas");

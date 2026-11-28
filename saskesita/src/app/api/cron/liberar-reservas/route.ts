@@ -3,8 +3,9 @@ import { capturarError } from "@/lib/observabilidad";
 import { autorizarCron } from "@/lib/seguridad/cron";
 
 /**
- * Cron de Vercel: libera la reserva de stock de los pedidos sin pagar vencidos
- * (más de 24 h), devolviendo esas unidades al inventario disponible.
+ * Cron de Vercel: cancela los pedidos sin pagar vencidos y libera su reserva de
+ * stock (transferencia: 48 h y nunca si hay un comprobante en revisión; contra
+ * entrega: 72 h). La regla vive en `liberar_reservas_vencidas` (0035).
  *
  * C-028: la programación por pg_cron se envolvía en `exception when others` y,
  * si la extensión no está disponible, fallaba EN SILENCIO — las reservas nunca

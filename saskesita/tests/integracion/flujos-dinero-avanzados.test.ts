@@ -8,7 +8,7 @@
  *  2. Canje de puntos de lealtad (`canjear_puntos`).
  *  3. Umbral de ENVÍO GRATIS ($5,000) y su frontera exacta.
  *  4. CONCURRENCIA real por la última pieza (valida el `FOR UPDATE`).
- *  5. Expiración de reservas a 24 h (`liberar_reservas_vencidas`).
+ *  5. Expiración de reservas a 48 h (`liberar_reservas_vencidas`).
  *  6. Liquidación completa de una PREVENTA (anticipo → lista → saldo).
  *
  * Se SALTAN sin Supabase local.
@@ -185,8 +185,8 @@ describe.skipIf(!HAY_DB)("Flujos de dinero avanzados", () => {
     expect(inv.stock_actual - inv.stock_reservado).toBe(0);
   }, 180_000);
 
-  // ── 5. EXPIRACIÓN DE RESERVAS A 24 H ────────────────────────────────────
-  it("libera la reserva de un pedido sin pagar con más de 24 h", async () => {
+  // ── 5. EXPIRACIÓN DE RESERVAS A 48 H ────────────────────────────────────
+  it("libera la reserva de un pedido sin pagar con más de 48 h", async () => {
     const v = await crearVariante({ precio: 400, stock: 2 });
     const r = await anonimo().rpc("crear_pedido", {
       payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 2 }]),
@@ -196,9 +196,9 @@ describe.skipIf(!HAY_DB)("Flujos de dinero avanzados", () => {
 
     expect((await inventarioDe(v.varianteId)).stock_reservado).toBe(2);
 
-    // Envejecemos el pedido 25 h para cruzar la ventana de 24 h.
+    // Envejecemos el pedido 49 h para cruzar la ventana de 48 h.
     const { error: eUp } = await DB.from("pedidos")
-      .update({ creado_en: new Date(Date.now() - 25 * 3600_000).toISOString() })
+      .update({ creado_en: new Date(Date.now() - 49 * 3600_000).toISOString() })
       .eq("numero", numero);
     expect(eUp, eUp?.message).toBeNull();
 
