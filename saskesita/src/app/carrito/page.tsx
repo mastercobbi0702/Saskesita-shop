@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
-import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { UMBRAL_ENVIO_GRATIS_DEFECTO } from "@/lib/constantes";
 import ContenidoCarrito from "./_componentes/contenido-carrito";
 

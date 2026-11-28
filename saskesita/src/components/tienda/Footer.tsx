@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";

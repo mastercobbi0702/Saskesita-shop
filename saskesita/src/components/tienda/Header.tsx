@@ -1,7 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
-import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { UMBRAL_ENVIO_GRATIS_DEFECTO } from "@/lib/constantes";
 import { pesos } from "@/lib/formato";
 import IconoCarrito from "@/components/tienda/IconoCarrito";

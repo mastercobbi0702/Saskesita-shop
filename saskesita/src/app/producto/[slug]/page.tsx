@@ -15,7 +15,7 @@ import {
   listarProductos,
   formatearPrecio,
 } from "@/lib/datos/catalogo";
-import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { pesos } from "@/lib/formato";
 import { enlaceWhatsApp } from "@/lib/contacto";
