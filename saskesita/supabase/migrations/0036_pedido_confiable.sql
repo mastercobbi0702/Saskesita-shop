@@ -4520,6 +4520,190 @@ grant execute on function public.anunciar_enlaces_pedidos_abiertos(timestamptz) 
 
 
 -- >>> 0036 §D preventas (3d)
+-- ── 3d · D1 · Liquidación del saldo (spec §3.3.5, §3.3.6) ────────────────────
+
+-- Núcleo SIN ROL de la aprobación del saldo: la rama «aprobar» de 0034:401-484
+-- con los cambios de §3.3.5. Lo usan validar_pago_saldo (que exige es_admin),
+-- _paso_lista (saldo de $0) y _cancelar_renglones_preventa.
+create or replace function public._aprobar_saldo_preventa(p_pago_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pedido        uuid;
+  v_concepto      text;
+  v_estado_pago   public.estado_pago;
+  v_estado_pedido public.estado_pedido;
+  v_falta_stock   boolean := false;
+  v_credito_dev   boolean := false;
+  v_actual        int;
+  v_reservado     int;
+  r               record;
+begin
+  select pedido_id, concepto, estado into v_pedido, v_concepto, v_estado_pago
+    from public.pagos where id = p_pago_id for update;
+  if v_pedido is null then raise exception 'PAGO_INEXISTENTE'; end if;
+  if v_concepto <> 'saldo' then raise exception 'PAGO_NO_ES_SALDO'; end if;
+  if v_estado_pago = 'aprobado' then
+    return jsonb_build_object('ok', true, 'ya_aprobado', true);
+  end if;
+  if v_estado_pago = 'rechazado' then raise exception 'PAGO_RECHAZADO_NO_APROBABLE'; end if;
+
+  select estado, credito_devuelto into v_estado_pedido, v_credito_dev
+    from public.pedidos where id = v_pedido for update;
+  if v_estado_pedido not in ('por_validar', 'preventa_anticipo', 'cancelado') then
+    raise exception 'PEDIDO_ESTADO_NO_VALIDABLE';
+  end if;
+
+  -- 0036: solo renglones activos y el inventario en orden. Lo apartado sale de
+  -- stock_actual y stock_reservado; lo no apartado, del DISPONIBLE (0034:446 usaba stock_actual).
+  for r in
+    select i.variante_id, sum(i.cantidad)::int as cantidad, sum(i.piezas_apartadas)::int as apartadas
+      from public.pedido_items i
+     where i.pedido_id = v_pedido and i.es_preventa and i.cancelado_en is null
+       and i.variante_id is not null
+     group by i.variante_id
+     order by i.variante_id
+  loop
+    select stock_actual, stock_reservado into v_actual, v_reservado
+      from public.inventario where variante_id = r.variante_id for update;
+    if not found then raise exception 'INVENTARIO_INEXISTENTE'; end if;
+    if v_actual < r.cantidad or v_reservado < r.apartadas
+       or (v_actual - v_reservado) < (r.cantidad - r.apartadas) then
+      v_falta_stock := true;
+    end if;
+  end loop;
+
+  update public.pagos set estado = 'aprobado' where id = p_pago_id;
+
+  -- Cancelado y no reactivable (sin pieza o con crédito ya devuelto): reembolso (literal de 0034).
+  if v_estado_pedido = 'cancelado' and (v_falta_stock or v_credito_dev) then
+    update public.pedidos set requiere_reembolso = true where id = v_pedido;
+    return jsonb_build_object('ok', false, 'requiere_reembolso', true);
+  end if;
+  if v_falta_stock then raise exception 'SIN_STOCK'; end if;
+
+  for r in
+    select i.variante_id, sum(i.cantidad)::int as cantidad, sum(i.piezas_apartadas)::int as apartadas
+      from public.pedido_items i
+     where i.pedido_id = v_pedido and i.es_preventa and i.cancelado_en is null
+       and i.variante_id is not null
+     group by i.variante_id
+     order by i.variante_id
+  loop
+    update public.inventario
+       set stock_actual = stock_actual - r.cantidad,
+           stock_reservado = stock_reservado - r.apartadas,
+           actualizado_en = now()
+     where variante_id = r.variante_id;
+    insert into public.movimientos_inventario (variante_id, delta, motivo, pedido_id)
+    values (r.variante_id, -r.cantidad, 'venta_web', v_pedido);
+  end loop;
+
+  update public.pedido_items set saldo_monto = 0, piezas_apartadas = 0
+   where pedido_id = v_pedido and es_preventa and cancelado_en is null;
+  update public.pedidos set estado = 'pagado', requiere_reembolso = false where id = v_pedido;
+
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public._aprobar_saldo_preventa(uuid) from public, anon, authenticated, service_role;
+
+-- validar_pago_saldo: misma firma (0034:401). La aprobación vive en el núcleo;
+-- el rechazo queda literal (desde 0036 trg_pagos_guarda lo frena en transferencias).
+create or replace function public.validar_pago_saldo(p_pago_id uuid, aprobar boolean)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pedido        uuid;
+  v_concepto      text;
+  v_estado_pago   public.estado_pago;
+  v_estado_pedido public.estado_pedido;
+begin
+  if not public.es_admin() then raise exception 'NO_AUTORIZADO'; end if;
+
+  if aprobar then
+    return public._aprobar_saldo_preventa(p_pago_id);  -- 0036
+  end if;
+
+  select pedido_id, concepto, estado into v_pedido, v_concepto, v_estado_pago
+    from public.pagos where id = p_pago_id for update;
+  if v_pedido is null then raise exception 'PAGO_INEXISTENTE'; end if;
+  if v_concepto <> 'saldo' then raise exception 'PAGO_NO_ES_SALDO'; end if;
+  if v_estado_pago = 'aprobado' then raise exception 'PAGO_APROBADO_NO_RECHAZABLE'; end if;
+  select estado into v_estado_pedido from public.pedidos where id = v_pedido for update;
+  update public.pagos set estado = 'rechazado' where id = p_pago_id;
+  if v_estado_pedido <> 'cancelado' then
+    update public.pedidos set estado = 'preventa_anticipo' where id = v_pedido;
+  end if;
+
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.validar_pago_saldo(uuid, boolean) from public, anon, authenticated;
+grant execute on function public.validar_pago_saldo(uuid, boolean) to authenticated;
+
+-- crear_pago_saldo_preventa: misma firma (0034:805). Devuelve el pago que dejó
+-- _paso_lista y ya no pasa a por_validar (0034:847): eso lo hace el primer
+-- comprobante. Si lo tiene que crear, le pone 7 días. Lo revoca 3k al activar.
+create or replace function public.crear_pago_saldo_preventa(p_pedido_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid        uuid := auth.uid();
+  v_cliente_id uuid;
+  v_estado     public.estado_pedido;
+  v_lista_en   timestamptz;
+  v_saldo      numeric;
+  v_pago_id    uuid;
+  v_monto      numeric;
+  v_vence      timestamptz;
+begin
+  if v_uid is null then raise exception 'NO_AUTENTICADO'; end if;
+
+  select pe.estado, pe.preventa_lista_en, pe.cliente_id
+    into v_estado, v_lista_en, v_cliente_id
+    from public.pedidos pe
+    join public.clientes c on c.id = pe.cliente_id
+   where pe.id = p_pedido_id and c.auth_user_id = v_uid
+   for update of pe;
+  if not found then raise exception 'PEDIDO_NO_PROPIO'; end if;
+  if v_estado <> 'preventa_anticipo' then raise exception 'PEDIDO_NO_LIQUIDABLE'; end if;
+  if v_lista_en is null then raise exception 'PREVENTA_NO_LISTA'; end if;
+
+  select id, monto, vence_en into v_pago_id, v_monto, v_vence
+    from public.pagos
+   where pedido_id = p_pedido_id and concepto = 'saldo' and estado = 'pendiente' and cerrado_en is null
+   order by creado_en desc
+   limit 1;
+  if v_pago_id is not null then
+    return jsonb_build_object('ok', true, 'pago_id', v_pago_id, 'monto', v_monto, 'vence_en', v_vence);
+  end if;
+
+  select coalesce(sum(saldo_monto), 0) into v_saldo
+    from public.pedido_items
+   where pedido_id = p_pedido_id and es_preventa and cancelado_en is null;
+  if v_saldo <= 0 then raise exception 'SIN_SALDO_PENDIENTE'; end if;
+
+  v_vence := public._fin_de_dia(now() + make_interval(days => public._plazo('liquidar_dias')::int));
+  insert into public.pagos (pedido_id, tipo, monto, estado, concepto, vence_en)
+  values (p_pedido_id, 'transferencia_manual', v_saldo, 'pendiente', 'saldo', v_vence)
+  returning id into v_pago_id;
+
+  return jsonb_build_object('ok', true, 'pago_id', v_pago_id, 'monto', v_saldo, 'vence_en', v_vence);
+end;
+$$;
+revoke all on function public.crear_pago_saldo_preventa(uuid) from public, anon, authenticated;
+grant execute on function public.crear_pago_saldo_preventa(uuid) to authenticated;
+
 -- <<< 0036 §D
 
 
