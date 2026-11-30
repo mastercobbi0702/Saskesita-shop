@@ -6,7 +6,7 @@
  * verifica que el checkout cobre HOY solo el anticipo (más el envío) dejando el
  * saldo posterior visible; después comprueba en la BD el reparto exacto
  * (`pedido_items.anticipo_monto` / `saldo_monto`, `pagos.monto`) y el estado
- * del pedido según el método de pago (transferencia → `por_validar`;
+ * del pedido según el método de pago (0036: transferencia → `pendiente_pago`;
  * contra entrega → `preventa_anticipo`).
  *
  * Proyecto Playwright `dinero` (sin sesión). Limpia por MARCA al terminar.
@@ -113,7 +113,7 @@ test.describe("E2E · compra de preventa con anticipo (crea pedido real)", () =>
       .select("id, estado, subtotal, envio_costo, total")
       .eq("numero", numero)
       .single();
-    expect(pedido!.estado).toBe("por_validar"); // transferencia manda sobre preventa
+    expect(pedido!.estado).toBe("pendiente_pago"); // 0036: espera su anticipo
     expect(Number(pedido!.subtotal)).toBe(1000);
     expect(Number(pedido!.envio_costo)).toBe(200);
     expect(Number(pedido!.total)).toBe(1200);

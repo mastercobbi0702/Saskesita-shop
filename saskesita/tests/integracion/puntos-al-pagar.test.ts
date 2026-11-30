@@ -100,7 +100,7 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     const cliente = await crearUsuario();
     const p = await apartar(cliente);
 
-    expect(p.estado).toBe("por_validar");
+    expect(p.estado).toBe("pendiente_pago");
     expect(await puntosDe(cliente.clienteId!), "sin pago no hay puntos").toBe(0);
     expect(await movimientosDe(p.id)).toHaveLength(0);
   }, 120_000);

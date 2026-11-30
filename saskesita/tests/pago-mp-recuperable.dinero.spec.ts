@@ -1,7 +1,8 @@
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
-import { admin, anonimo } from "./helpers/clientes";
+import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { crearPedidoMercadoPago } from "./helpers/pedido-y-pago";
 import {
   asegurarConfig,
   crearVariante,
@@ -32,14 +33,11 @@ test.describe("E2E · pago Mercado Pago recuperable (C-005)", () => {
   /** Crea un pedido de Mercado Pago sin pagar y devuelve su número. */
   async function crearPedidoMP(email: string): Promise<string> {
     const v = await crearVariante({ precio: 850, stock: 10 });
-    const { data, error } = await anonimo().rpc("crear_pedido", {
-      payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
-        metodo: "mercadopago",
-        email,
-      }),
-    });
-    expect(error).toBeNull();
-    return (data as { numero: string }).numero;
+    // 0036: Mercado Pago solo con su bandera; el helper la enciende en su transacción.
+    const r = await crearPedidoMercadoPago(
+      payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], { email }),
+    );
+    return r.numero;
   }
 
   test("un pedido MP sin pagar ofrece 'Pagar ahora' en la confirmación", async ({

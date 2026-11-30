@@ -86,7 +86,7 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
       anticipoPct: 50,
     });
 
-    // 1) El cliente crea la preventa (transferencia → entra a por_validar).
+    // 1) El cliente crea la preventa (0036: nace en pendiente_pago, esperando su anticipo).
     const r = await cliente.sb.rpc("crear_pedido", {
       payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
         email: cliente.email,

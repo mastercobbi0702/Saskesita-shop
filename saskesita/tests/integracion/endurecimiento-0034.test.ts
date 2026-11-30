@@ -122,7 +122,7 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
       resultados.push(r.error?.message);
     }
     expect(resultados.slice(0, 3).every((e) => !e)).toBe(true); // 3 pasan
-    expect(resultados[3]).toMatch(/DEMASIADOS_PEDIDOS_ABIERTOS/); // el 4º no
+    expect(resultados[3]).toMatch(/DEMASIADOS_PEDIDOS_SIN_PAGO/); // 0036: el 4.º sin pagar no (COH-39)
   }, 120_000);
 
   it("F-05 · validar un pago sobre un pedido CANCELADO con stock lo reactiva, sin comerse reserva ajena", async () => {

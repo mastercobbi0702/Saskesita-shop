@@ -27,6 +27,7 @@ import {
   payloadPedido,
 } from "../helpers/siembra";
 import { conComprobante } from "../helpers/pedido-confiable";
+import { crearPedidoMercadoPago } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
 const usuarios: string[] = [];
@@ -56,7 +57,7 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
       expect(Number(data.envio)).toBe(200);
       expect(Number(data.total)).toBe(1050);
       expect(Number(data.a_pagar_hoy)).toBe(1050);
-      expect(data.estado).toBe("por_validar"); // transferencia_manual
+      expect(data.estado).toBe("pendiente_pago"); // 0036: espera su comprobante
     });
 
     it("aplica envío gratis cuando el subtotal alcanza el umbral (5000)", async () => {
@@ -169,12 +170,11 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
 
     it("rechaza un pago que no es transferencia_manual", async () => {
       const v = await crearVariante({ precio: 200, stock: 10 });
-      const r = await anonimo().rpc("crear_pedido", {
-        payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
-          metodo: "mercadopago",
-        }),
-      });
-      const pago = await pagoDePedido(r.data.numero);
+      // 0036: Mercado Pago solo con su bandera; el helper la enciende en su transacción.
+      const r = await crearPedidoMercadoPago(
+        payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]),
+      );
+      const pago = await pagoDePedido(r.numero);
       const { error } = await adminUser.sb.rpc("validar_pago", {
         p_pago_id: pago!.id,
         aprobar: true,
@@ -202,11 +202,7 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
   describe("confirmar_pago_externo (webhook MP) — fix PAY-01", () => {
     it("confirma el pago, descuenta stock_actual Y libera stock_reservado", async () => {
       const v = await crearVariante({ precio: 200, stock: 10 });
-      const r = await anonimo().rpc("crear_pedido", {
-        payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 2 }], {
-          metodo: "mercadopago",
-        }),
-      });
+      const r = { data: await crearPedidoMercadoPago(payloadPedido([{ variante_id: v.varianteId, cantidad: 2 }])) };
       const antes = await inventarioDe(v.varianteId);
       expect(antes.stock_reservado).toBe(2); // reservado al crear
 
@@ -223,11 +219,7 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
 
     it("es idempotente: confirmar dos veces no descuenta de más", async () => {
       const v = await crearVariante({ precio: 200, stock: 10 });
-      const r = await anonimo().rpc("crear_pedido", {
-        payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
-          metodo: "mercadopago",
-        }),
-      });
+      const r = { data: await crearPedidoMercadoPago(payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }])) };
       await admin().rpc("confirmar_pago_externo", {
         p_numero: r.data.numero,
         p_referencia: "mp-test-2",
