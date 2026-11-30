@@ -20,7 +20,7 @@
  */
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { admin, crearUsuario } from "../helpers/clientes";
+import { admin, crearAdmin, crearUsuario } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { conComprobante } from "../helpers/pedido-confiable";
 import {
@@ -205,6 +205,46 @@ describe.skipIf(!HAY_DB)("3b · crear_pedido (0036)", () => {
       expect((await pedidoDe(p.id)).estado).toBe("pagado");
     });
 
+    it("dos saldos que nacieron y vencen igual: se gasta primero el de menor id (orden único de locks)", async () => {
+      const clienta = await crearUsuario();
+      const { data: saldos, error } = await DB.from("saldos_a_favor")
+        .insert([
+          { cliente_id: clienta.clienteId, monto: 500, origen: "otro", estado: "disponible" },
+          { cliente_id: clienta.clienteId, monto: 500, origen: "otro", estado: "disponible" },
+        ])
+        .select("id");
+      expect(error, error?.message).toBeNull();
+      const [menor, mayor] = (saldos ?? []).map((s) => s.id as string).sort();
+      // El de menor id se reescribe al final: queda detrás en el heap, así que
+      // sin el desempate por id se leería (y gastaría) después.
+      for (const id of [mayor, menor]) {
+        await sql(
+          `update public.saldos_a_favor
+              set creado_en = '2026-01-01T12:00:00Z',
+                  expira_en = (now() at time zone 'America/Mexico_City')::date + 30
+            where id = $1`,
+          [id],
+        );
+      }
+
+      const v = await crearVariante({ precio: 400, stock: 5 });
+      const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }], {
+        sb: clienta.sb,
+        email: clienta.email,
+        usarSaldo: true,
+      });
+
+      // 400 + 200 de envío = 600: los 500 del de menor id y 100 del otro.
+      expect(Number(p.respuesta.saldo_aplicado)).toBe(600);
+      const filas = await sql<{ id: string; monto: string; estado: string }>(
+        "select id, monto::text as monto, estado::text as estado from public.saldos_a_favor where id = any($1::uuid[])",
+        [[menor, mayor]],
+      );
+      const de = (id: string) => filas.find((f) => f.id === id);
+      expect(de(menor)?.estado).toBe("usado");
+      expect(de(mayor)).toMatchObject({ estado: "disponible", monto: "400.00" });
+    });
+
     it("el auth_uid del payload solo cuenta con service_role", async () => {
       const clienta = await crearUsuario();
       const v = await crearVariante({ precio: 200, stock: 5 });
@@ -250,6 +290,34 @@ describe.skipIf(!HAY_DB)("3b · crear_pedido (0036)", () => {
       await expect(uno()).rejects.toThrow(/DEMASIADOS_PEDIDOS_SIN_PAGO/);
 
       await conComprobante(d.pagoId); // 4 por_validar + 2 pendiente_pago = 6 abiertos
+      await expect(uno()).rejects.toThrow(/DEMASIADOS_PEDIDOS_ABIERTOS/);
+    }, 120_000);
+
+    it("el tope también cuenta por teléfono, con correos distintos", async () => {
+      // Único por corrida: la limpieza borra por correo (MARCA), no por teléfono.
+      const telefono = `744${String(Date.now()).slice(-7)}`;
+      const v = await crearVariante({ precio: 50, stock: 20 });
+      const uno = () =>
+        pedir([{ variante_id: v.varianteId, cantidad: 1 }], { extra: { telefono } });
+
+      await uno();
+      await uno();
+      await uno();
+      await expect(uno()).rejects.toThrow(/DEMASIADOS_PEDIDOS_SIN_PAGO/);
+    }, 120_000);
+
+    it("un pedido en preventa_anticipo cuenta entre los abiertos", async () => {
+      const correo = `${MARCA}-topes-preventa@saskesita.test`;
+      const pv = await crearVariante({ precio: 1000, stock: 0, esPreventa: true, anticipoPct: 50 });
+      const uno = () => pedir([{ variante_id: pv.varianteId, cantidad: 1 }], { email: correo });
+
+      // 4 con el anticipo ya pagado (preventa_anticipo) + 2 sin pagar = 6 abiertos.
+      for (let i = 0; i < 4; i++) {
+        const p = await uno();
+        await sql("update public.pedidos set estado = 'preventa_anticipo' where id = $1", [p.id]);
+      }
+      await uno();
+      await uno();
       await expect(uno()).rejects.toThrow(/DEMASIADOS_PEDIDOS_ABIERTOS/);
     }, 120_000);
   });
@@ -445,6 +513,30 @@ describe.skipIf(!HAY_DB)("3b · crear_pedido (0036)", () => {
         expect(ped.version_terminos).toBe("98.1");
         expect(ped.acepto_terminos_en).not.toBeNull();
         expect(ped.acepto_pena_preventa_en, "sin preventa no hay pena").toBeNull();
+      });
+    });
+
+    it("con dos versiones publicadas en el mismo instante guarda la mayor (999.10 > 999.2), igual que obtener_config_publica", async () => {
+      const jefa = await crearAdmin();
+      const v = await crearVariante({ precio: 300, stock: 5 });
+
+      await revertido(async (c) => {
+        // Misma transacción → mismo now() en publicado_en.
+        await c.query("select set_config('request.jwt.claims', $1, true)", [
+          JSON.stringify({ sub: jefa.userId, role: "authenticated" }),
+        ]);
+        for (const version of ["999.2", "999.10"]) {
+          await c.query("select public.publicar_terminos($1, 'Texto de prueba de 3b', false)", [version]);
+        }
+        await c.query("select set_config('request.jwt.claims', '', true)");
+
+        const r = await crearPedidoSql(c, payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]));
+        const { rows } = await c.query<{ vigente: string }>(
+          "select public.obtener_config_publica()->>'terminos_version_vigente' as vigente",
+        );
+        expect(rows[0].vigente).toBe("999.10");
+        expect(r.version_terminos).toBe("999.10");
+        expect((await pedidoEn(c, r.numero)).version_terminos).toBe("999.10");
       });
     });
 

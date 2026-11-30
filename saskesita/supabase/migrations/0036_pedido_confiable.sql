@@ -1749,6 +1749,7 @@ begin
   if v_uid is not null then select id into v_cliente_id from clientes where auth_user_id = v_uid limit 1; end if;
 
   -- 0036 (e): topes por correo o teléfono, por estado (COH-39).
+  -- consumir_rate_limit (arriba) va ANTES de este count: serializa las llamadas con el mismo correo. No moverlo.
   select count(*) filter (where p.estado = 'pendiente_pago'), count(*)
     into v_sin_pago, v_abiertos
     from pedidos p
@@ -1759,7 +1760,8 @@ begin
   if v_abiertos >= 6 then raise exception 'DEMASIADOS_PEDIDOS_ABIERTOS'; end if;
 
   -- 0036 (f2): la versión vigente sale de la BD, nunca del payload (A.3).
-  select tv.version into v_version from terminos_versiones tv order by tv.publicado_en desc limit 1;
+  select tv.version into v_version from terminos_versiones tv
+   order by tv.publicado_en desc, string_to_array(tv.version, '.')::int[] desc limit 1;
 
   v_numero := 'SK-' || lpad(nextval('pedido_numero_seq')::text, 5, '0');
   insert into pedidos(numero, cliente_id, es_invitado, email, telefono, estado, subtotal, envio_costo, total, metodo_pago, paqueteria, direccion_envio,
@@ -1873,7 +1875,7 @@ begin
     for r_saldo in select id, monto from saldos_a_favor
         where cliente_id = v_cliente_id and estado = 'disponible'
           and (expira_en is null or expira_en >= v_hoy)
-        order by expira_en nulls last, creado_en
+        order by expira_en nulls last, creado_en, id
         for update
     loop
       exit when v_saldo_aplicado >= v_a_pagar;
