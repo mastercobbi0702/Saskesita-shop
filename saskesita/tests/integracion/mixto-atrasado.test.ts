@@ -1,0 +1,256 @@
+/**
+ * 3d · D9: mixto con la preventa atrasada (A.1.1, decisión 7; I8 con su excepción).
+ * La clienta elige que se le mande ya lo de existencia pagando el envío extra;
+ * sale solo después de pagarlo y sin cambiar el estado del pedido.
+ * Se SALTA sin Supabase local.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
+import { credencialesPresentes, MARCA } from "../helpers/entorno";
+import { conComprobante } from "../helpers/pedido-confiable";
+import {
+  avisosDePedido,
+  compensacionesDe,
+  pedidoDe,
+  revertido,
+  rondaDe,
+  sql,
+  type Fila,
+} from "../helpers/pedido-y-pago";
+import {
+  atrasar,
+  codigoDe,
+  datos,
+  pagosDe,
+  preventaVerificada,
+  renglonesDe,
+  type PedidoPreventa,
+} from "../helpers/preventas";
+import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
+
+const HAY_DB = credencialesPresentes();
+const DB = admin();
+let nRef = 0;
+
+describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () => {
+  let jefa: UsuarioPrueba;
+  let auxiliar: UsuarioPrueba;
+
+  beforeAll(async () => {
+    await asegurarConfig();
+    jefa = await crearAdmin();
+    auxiliar = await crearAdmin("auxiliar");
+  }, 120_000);
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  /** Mixto (existencia $300 + preventa $1,000) con el anticipo verificado; atrasado salvo que se diga. */
+  async function mixto(atrasado = true): Promise<PedidoPreventa> {
+    const p = await preventaVerificada(jefa, [{ precio: 300 }, { precio: 1000, preventa: true }]);
+    if (atrasado) await atrasar([p.itemIds[1]], 1);
+    return p;
+  }
+  const pedirEnvio = (p: PedidoPreventa, token = p.token) =>
+    DB.rpc("pedir_envio_existencia", { p_numero: p.numero, p_token: token, p_auth_uid: null });
+
+  /** La clienta sube su comprobante del cargo y la dueña lo aprueba (3b). */
+  async function pagarCargo(pagoId: string, monto = 200) {
+    await conComprobante(pagoId);
+    datos(
+      await jefa.sb.rpc("aprobar_revision", {
+        p_pago_id: pagoId,
+        p_comprobante_ids: await rondaDe(pagoId),
+        p_monto_recibido: monto,
+        p_referencia: `${MARCA}-extra-${nRef++}`,
+      }),
+    );
+  }
+
+  it("antes de la llegada prometida responde MIXTO_NO_ATRASADO", async () => {
+    const p = await mixto(false);
+    expect(codigoDe(await pedirEnvio(p))).toBe("MIXTO_NO_ATRASADO");
+  });
+
+  it("dos clics: un solo cargo de 48 h con la tarifa por piezas y su aviso", async () => {
+    const p = await mixto();
+
+    const a = datos<Fila>(await pedirEnvio(p));
+    const b = datos<Fila>(await pedirEnvio(p));
+
+    expect(a).toMatchObject({ ok: true, monto: 200, aprobado: false });
+    expect(b).toMatchObject({ ok: true, ya_existe: true, pago_id: a.pago_id });
+    expect(await pagosDe(p.id, "envio_extra")).toHaveLength(1);
+    const [g] = await sql<{ ok: boolean }>(
+      "select abs(extract(epoch from (vence_en - creado_en)) - 48 * 3600) < 5 as ok from public.pagos where id = $1",
+      [a.pago_id],
+    );
+    expect(g.ok).toBe(true);
+    const aviso = (await avisosDePedido(p.id)).find((x) => x.clave_idem === `extra:${a.pago_id}`);
+    expect(aviso).toMatchObject({ tipo: "envio_extra_pendiente", datos: { pago_id: a.pago_id, monto: 200 } });
+  });
+
+  it("sin pagarlo no sale nada a logística (I8)", async () => {
+    const p = await mixto();
+    datos(await pedirEnvio(p));
+    expect(
+      codigoDe(
+        await jefa.sb.rpc("enviar_lo_de_existencia", { p_pedido_id: p.id, p_paqueteria: "estafeta", p_guia: "GUIA123456" }),
+      ),
+    ).toBe("EXISTENCIA_NO_LISTA");
+  });
+
+  it("pagado: Logística envía lo de existencia sin tocar la preventa, el inventario ni el estado", async () => {
+    const p = await mixto();
+    const cargo = datos<Fila>(await pedirEnvio(p)).pago_id as string;
+    const antes = await inventarioDe(p.varianteIds[0]);
+
+    await pagarCargo(cargo);
+
+    const pe = await pedidoDe(p.id);
+    expect(pe.estado, "el cargo no cambia el estado del pedido (I8)").toBe("preventa_anticipo");
+    expect(pe.existencia_lista_envio_en).not.toBeNull();
+    expect(await pagosDe(p.id, "envio_extra")).toMatchObject([{ estado: "aprobado" }]);
+    expect(await inventarioDe(p.varianteIds[0]), "no se vuelve a descontar lo de existencia").toEqual(antes);
+    expect((await renglonesDe(p))[1]).toMatchObject({ llegada_registrada_en: null, cancelado_en: null });
+
+    const r = datos(
+      await auxiliar.sb.rpc("enviar_lo_de_existencia", {
+        p_pedido_id: p.id,
+        p_paqueteria: "estafeta",
+        p_guia: "GUIA123456",
+      }),
+    );
+    expect(r).toMatchObject({ ok: true });
+    const despues = await pedidoDe(p.id);
+    expect(despues).toMatchObject({ guia_existencia: "GUIA123456", estado: "preventa_anticipo" });
+    expect(despues.existencia_enviada_en).not.toBeNull();
+    const aviso = (await avisosDePedido(p.id)).find((x) => x.clave_idem === `exist:${p.id}`);
+    expect(aviso).toMatchObject({ tipo: "existencia_enviada", datos: { paqueteria: "estafeta" } });
+    expect(
+      datos(await jefa.sb.rpc("enviar_lo_de_existencia", { p_pedido_id: p.id, p_paqueteria: "estafeta", p_guia: "OTRA12345" })),
+    ).toMatchObject({ ok: true, ya_enviado: true, guia: "GUIA123456" });
+  });
+
+  it("vence sin pagar: se cierra, el pedido sigue vivo y se puede volver a pedir", async () => {
+    const p = await mixto();
+    const viejo = datos<Fila>(await pedirEnvio(p)).pago_id as string;
+    await sql("update public.pagos set vence_en = now() - interval '1 hour' where id = $1", [viejo]);
+
+    const nuevo = datos<Fila>(await pedirEnvio(p));
+
+    expect(nuevo.pago_id).not.toBe(viejo);
+    const pagos = await pagosDe(p.id, "envio_extra");
+    expect(pagos.find((x) => x.id === viejo)).toMatchObject({ cerrado_motivo: "envio_extra_vencido" });
+    expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
+  });
+
+  it("la preventa llega con el cargo pagado y sin enviar: envio_no_prestado y todo sale junto", async () => {
+    const p = await mixto();
+    const cargo = datos<Fila>(await pedirEnvio(p)).pago_id as string;
+    await pagarCargo(cargo);
+
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+
+    const comp = (await compensacionesDe(p.id)).find((c) => c.causa === "envio_no_prestado");
+    expect(comp).toMatchObject({ pago_id: cargo, monto_de_pago: 200, estado: "esperando_eleccion" });
+    expect((await pedidoDe(p.id)).existencia_lista_envio_en).toBeNull();
+  });
+
+  it("si el cargo se aprueba cuando la preventa ya llegó, también se compensa", async () => {
+    const p = await mixto();
+    const cargo = datos<Fila>(await pedirEnvio(p)).pago_id as string;
+    await conComprobante(cargo); // ronda abierta: la llegada no puede cerrarlo
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+
+    datos(
+      await jefa.sb.rpc("aprobar_revision", {
+        p_pago_id: cargo,
+        p_comprobante_ids: await rondaDe(cargo),
+        p_monto_recibido: 200,
+        p_referencia: `${MARCA}-extra-${nRef++}`,
+      }),
+    );
+
+    expect((await compensacionesDe(p.id)).find((c) => c.causa === "envio_no_prestado")).toMatchObject({
+      pago_id: cargo,
+      monto_de_pago: 200,
+    });
+    expect((await pedidoDe(p.id)).existencia_lista_envio_en).toBeNull();
+  });
+
+  it("con envio_extra_lo_paga_clienta en false: el cargo nace en $0 y se aprueba solo", async () => {
+    const p = await mixto();
+
+    const r = await revertido(async (c) => {
+      await c.query(
+        `update public.configuracion set valor = jsonb_set(valor, '{envio_extra_lo_paga_clienta}', 'false'::jsonb)
+          where clave = 'plazos'`,
+      );
+      const cargo = (await c.query<{ r: Fila }>("select public._crear_cargo_envio_extra($1) as r", [p.id])).rows[0].r;
+      const pe = (
+        await c.query<Fila>("select existencia_lista_envio_en is not null as lista from public.pedidos where id = $1", [p.id])
+      ).rows[0];
+      const pago = (
+        await c.query<Fila>("select estado::text as estado from public.pagos where id = $1", [cargo.pago_id])
+      ).rows[0];
+      return { cargo, pe, pago };
+    });
+
+    expect(r.cargo).toMatchObject({ ok: true, monto: 0, aprobado: true });
+    expect(r.pago).toEqual({ estado: "aprobado" });
+    expect(r.pe).toEqual({ lista: true });
+  });
+
+  it("panel: por WhatsApp con la fecha del mensaje, nunca futura, y queda la constancia", async () => {
+    const p = await mixto();
+    const pedirPanel = (origen: string, avisado: string) =>
+      auxiliar.sb.rpc("enviar_existencia_mixto", {
+        p_pedido_id: p.id,
+        p_origen: origen,
+        p_avisado_en: avisado,
+        p_nota: "Pidió por WhatsApp que se le mande ya",
+      });
+
+    expect(codigoDe(await pedirPanel("whatsapp", new Date(Date.now() + 3600_000).toISOString()))).toBe("AVISO_FUTURO");
+    expect(codigoDe(await pedirPanel("telefono", new Date().toISOString()))).toBe("MOTIVO_INVALIDO");
+    const r = datos<Fila>(await pedirPanel("whatsapp", new Date(Date.now() - 3600_000).toISOString()));
+
+    expect(r).toMatchObject({ ok: true, monto: 200 });
+    const [b] = await sql<{ datos: Fila }>(
+      "select datos_despues as datos from public.auditoria_pedidos where registro_id = $1 and accion = 'PEDIR_ENVIO_EXISTENCIA'",
+      [p.id],
+    );
+    expect(b.datos).toMatchObject({ origen: "whatsapp", pago_id: r.pago_id });
+  });
+
+  // Residual 3c·10 (H1 del preflight): el cargo y el saldo no deben convivir, porque
+  // _pago_vigente solo muestra uno y el cargo quedaría escondido o huérfano.
+  it("preventa ya lista (legado) con saldo pendiente: MIXTO_NO_ATRASADO y no nace cargo", async () => {
+    const p = await mixto();
+    await sql("update public.pedidos set preventa_lista_en = now() - interval '2 days' where id = $1", [p.id]);
+    await sql(
+      `insert into public.pagos (pedido_id, tipo, monto, estado, concepto)
+       values ($1, 'transferencia_manual', 500, 'pendiente', 'saldo')`,
+      [p.id],
+    );
+
+    expect(codigoDe(await pedirEnvio(p))).toBe("MIXTO_NO_ATRASADO");
+    expect(await pagosDe(p.id, "envio_extra")).toHaveLength(0);
+  });
+
+  it("con el cargo pendiente en revisión y la preventa ya llegada, no se vuelve a ofrecer", async () => {
+    const p = await mixto();
+    const cargo = datos<Fila>(await pedirEnvio(p)).pago_id as string;
+    await conComprobante(cargo); // ronda abierta: la llegada no puede cerrarlo
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+
+    expect(codigoDe(await pedirEnvio(p))).toBe("MIXTO_NO_ATRASADO");
+    expect(await pagosDe(p.id, "envio_extra")).toHaveLength(1);
+  });
+
+  it("sin acceso al pedido responde SIN_ACCESO", async () => {
+    const p = await mixto();
+    expect(codigoDe(await pedirEnvio(p, "skp_token_que_no_existe"))).toBe("SIN_ACCESO");
+  });
+});

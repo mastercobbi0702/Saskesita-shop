@@ -5960,6 +5960,247 @@ $$;
 revoke all on function public.descartar_oferta_retraso(uuid, text, text) from public, anon, authenticated;
 grant execute on function public.descartar_oferta_retraso(uuid, text, text) to authenticated;
 
+-- ── 3d · D9 · Mixto con la preventa atrasada (A.1.1, decisión 7) ─────────────
+
+-- Un solo cargo envio_extra vivo por pedido: lo garantiza uq_pagos_envio_extra_pendiente (3a, §A).
+
+-- Crea el cargo del envío aparte de lo de existencia (idempotente). Revalida la
+-- condición con el pedido bloqueado. Se paga por transferencia con comprobante.
+create or replace function public._crear_cargo_envio_extra(p_pedido_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_p      public.pedidos;
+  v_g      public.pagos;
+  v_hoy    date := (now() at time zone 'America/Mexico_City')::date;
+  v_piezas int;
+  v_paga   boolean;
+  v_monto  numeric;
+  v_vence  timestamptz;
+  v_id     uuid;
+begin
+  -- Orden de locks: pagos (por id) → pedido.
+  perform 1 from public.pagos where pedido_id = p_pedido_id order by id for update;
+  select * into v_p from public.pedidos where id = p_pedido_id for update;
+  if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
+
+  -- Con la preventa ya lista el saldo toma el lugar del cargo: no conviven (3c·10,
+  -- _pago_vigente solo muestra uno) y un cargo que quedó pendiente no se vuelve a ofrecer.
+  if v_p.preventa_lista_en is not null then raise exception 'MIXTO_NO_ATRASADO'; end if;
+
+  -- Un cargo vencido sin pagar (y sin ronda) se cierra: el pedido sigue vivo.
+  update public.pagos pg
+     set cerrado_en = now(), cerrado_motivo = 'envio_extra_vencido'
+   where pg.pedido_id = p_pedido_id and pg.concepto = 'envio_extra' and pg.estado = 'pendiente'
+     and pg.cerrado_en is null and pg.vence_en < now()
+     and not exists (select 1 from public.comprobantes c
+                      where c.pago_id = pg.id and c.estado_revision = 'en_revision');
+
+  select * into v_g
+    from public.pagos
+   where pedido_id = p_pedido_id and concepto = 'envio_extra'
+     and (estado = 'aprobado' or (estado = 'pendiente' and cerrado_en is null))
+   order by creado_en desc
+   limit 1;
+  if found then
+    return jsonb_build_object('ok', true, 'ya_existe', true, 'pago_id', v_g.id, 'monto', v_g.monto,
+                              'vence_en', v_g.vence_en, 'aprobado', v_g.estado = 'aprobado');
+  end if;
+
+  if v_p.estado <> 'preventa_anticipo'
+     or v_p.existencia_lista_envio_en is not null or v_p.existencia_enviada_en is not null
+     or not exists (select 1 from public.pedido_items i
+                     where i.pedido_id = p_pedido_id and not i.es_preventa and i.cancelado_en is null)
+     or not exists (select 1 from public.pedido_items i
+                     where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelado_en is null
+                       and i.llegada_registrada_en is null and i.llegada_prometida < v_hoy) then
+    raise exception 'MIXTO_NO_ATRASADO';
+  end if;
+
+  select coalesce(sum(cantidad), 0)::int into v_piezas
+    from public.pedido_items
+   where pedido_id = p_pedido_id and not es_preventa and cancelado_en is null;
+  -- Variante de respaldo (pregunta 19 del borrador): la tienda absorbe el envío.
+  v_paga := coalesce((public._config('plazos') ->> 'envio_extra_lo_paga_clienta')::boolean, true);
+  v_monto := case when not v_paga or v_p.paqueteria is null then 0
+                  else public._tarifa_envio(v_p.paqueteria, v_piezas) end;
+  v_vence := now() + interval '48 hours';
+
+  insert into public.pagos (pedido_id, tipo, monto, estado, concepto, vence_en)
+  values (p_pedido_id, 'transferencia_manual', v_monto, 'pendiente', 'envio_extra', v_vence)
+  returning id into v_id;
+
+  if v_monto = 0 then
+    perform public._aprobar_pago_sin_monto(v_id);  -- trg_pagos_envio_extra_aprobado lo deja listo
+  else
+    perform public._encolar_aviso(p_pedido_id, 'envio_extra_pendiente', 'clienta',
+              jsonb_build_object('pago_id', v_id, 'monto', v_monto, 'vence_en', v_vence),
+              'extra:' || v_id, v_vence);
+  end if;
+  return jsonb_build_object('ok', true, 'pago_id', v_id, 'monto', v_monto, 'vence_en', v_vence,
+                            'aprobado', v_monto = 0);
+end;
+$$;
+revoke all on function public._crear_cargo_envio_extra(uuid) from public, anon, authenticated, service_role;
+
+-- Al aprobarse un envio_extra (por cualquier vía): si la preventa sigue sin
+-- llegar, lo de existencia queda listo para Logística; si ya llegó o el pedido
+-- ya no espera la preventa, el envío aparte no se presta y se compensa.
+create or replace function public._envio_extra_aprobado()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (select 1 from public.pedidos pe
+              where pe.id = new.pedido_id and pe.estado in ('preventa_anticipo', 'por_validar')
+                and pe.preventa_lista_en is null and pe.existencia_enviada_en is null) then
+    update public.pedidos set existencia_lista_envio_en = coalesce(existencia_lista_envio_en, now())
+     where id = new.pedido_id;
+  else
+    perform public._cerrar_envio_extra(new.pedido_id);
+  end if;
+  return null;
+end;
+$$;
+revoke all on function public._envio_extra_aprobado() from public, anon, authenticated, service_role;
+
+drop trigger if exists trg_pagos_envio_extra_aprobado on public.pagos;
+create trigger trg_pagos_envio_extra_aprobado
+  after update of estado on public.pagos
+  for each row
+  when (new.concepto = 'envio_extra' and old.estado = 'pendiente' and new.estado = 'aprobado')
+  execute function public._envio_extra_aprobado();
+
+-- I8 con su excepción (A.1.1): lo de existencia solo queda «listo para enviar»
+-- mientras la preventa no llega y el pedido la espera. aprobar_revision (3b) lo
+-- fija DESPUÉS de aprobar el cargo; si la preventa ya llegó, el trigger de arriba
+-- ya compensó el envío aparte (envio_no_prestado) y esto no debe reabrirlo.
+create or replace function public._pedidos_existencia_lista()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.existencia_lista_envio_en is not null and old.existencia_lista_envio_en is null
+     and (new.preventa_lista_en is not null or new.existencia_enviada_en is not null
+          or new.estado not in ('preventa_anticipo', 'por_validar')) then
+    new.existencia_lista_envio_en := null;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._pedidos_existencia_lista() from public, anon, authenticated, service_role;
+
+drop trigger if exists trg_pedidos_existencia_lista on public.pedidos;
+create trigger trg_pedidos_existencia_lista
+  before update of existencia_lista_envio_en on public.pedidos
+  for each row execute function public._pedidos_existencia_lista();
+
+-- [S] La clienta pide desde «Mi pedido» que se le mande ya lo de existencia.
+create or replace function public.pedir_envio_existencia(p_numero text, p_token text, p_auth_uid uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pedido uuid;
+begin
+  perform public._solo_servidor();
+  select a.pedido_id into v_pedido from public._acceso_pedido(p_numero, p_token, p_auth_uid) a limit 1;
+  if v_pedido is null then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  begin
+    return public._crear_cargo_envio_extra(v_pedido);
+  exception when raise_exception then
+    return jsonb_build_object('ok', false, 'error', sqlerrm);
+  end;
+end;
+$$;
+revoke all on function public.pedir_envio_existencia(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.pedir_envio_existencia(text, text, uuid) to service_role;
+
+-- [P administradora, auxiliar] Lo pidió por correo o WhatsApp: la fecha del
+-- mensaje (no futura) y la nota quedan en la bitácora.
+create or replace function public.enviar_existencia_mixto(
+  p_pedido_id uuid, p_origen text, p_avisado_en timestamptz, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_res jsonb;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_origen is null or p_origen not in ('correo', 'whatsapp')
+     or char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  if p_avisado_en is null or p_avisado_en > now() then
+    raise exception 'AVISO_FUTURO';
+  end if;
+  v_res := public._crear_cargo_envio_extra(p_pedido_id);
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues, actor_auth_uid)
+  values ('pedidos', p_pedido_id, 'PEDIR_ENVIO_EXISTENCIA', null,
+          jsonb_build_object('origen', p_origen, 'avisado_en', p_avisado_en, 'nota', btrim(p_nota),
+                             'pago_id', v_res ->> 'pago_id'),
+          auth.uid());
+  return v_res;
+end;
+$$;
+revoke all on function public.enviar_existencia_mixto(uuid, text, timestamptz, text) from public, anon, authenticated;
+grant execute on function public.enviar_existencia_mixto(uuid, text, timestamptz, text) to authenticated;
+
+-- [P administradora, auxiliar] Logística manda lo de existencia con su guía
+-- propia. Solo con el envío extra pagado; el pedido sigue en preventa_anticipo.
+create or replace function public.enviar_lo_de_existencia(
+  p_pedido_id uuid, p_paqueteria public.paqueteria, p_guia text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_p public.pedidos;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_paqueteria is null or char_length(btrim(coalesce(p_guia, ''))) < 5 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  select * into v_p from public.pedidos where id = p_pedido_id for update;
+  if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
+  if v_p.existencia_enviada_en is not null then
+    return jsonb_build_object('ok', true, 'ya_enviado', true, 'guia', v_p.guia_existencia);
+  end if;
+  if v_p.existencia_lista_envio_en is null or v_p.estado <> 'preventa_anticipo' then
+    raise exception 'EXISTENCIA_NO_LISTA';
+  end if;
+
+  update public.pedidos set guia_existencia = btrim(p_guia), existencia_enviada_en = now()
+   where id = p_pedido_id;
+  perform public._encolar_aviso(p_pedido_id, 'existencia_enviada', 'clienta',
+            jsonb_build_object('paqueteria', p_paqueteria), 'exist:' || p_pedido_id, now() + interval '48 hours');
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues, actor_auth_uid)
+  values ('pedidos', p_pedido_id, 'ENVIAR_EXISTENCIA', null,
+          jsonb_build_object('paqueteria', p_paqueteria, 'guia', btrim(p_guia)), auth.uid());
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.enviar_lo_de_existencia(uuid, public.paqueteria, text) from public, anon, authenticated;
+grant execute on function public.enviar_lo_de_existencia(uuid, public.paqueteria, text) to authenticated;
+
 -- <<< 0036 §D
 
 
