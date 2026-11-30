@@ -1,0 +1,232 @@
+/**
+ * 3d · D7: cancelar renglones de preventa por el proveedor o por retraso (spec
+ * §9.5, §9.6; A.4: bono solo sobre V; A.2: el núcleo que reutiliza 3e con causa
+ * revocacion). Se SALTA sin Supabase local.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
+import { credencialesPresentes } from "../helpers/entorno";
+import { conComprobante } from "../helpers/pedido-confiable";
+import { avisosDePedido, compensacionesDe, pedidoDe, revertido, sql, type Fila } from "../helpers/pedido-y-pago";
+import {
+  codigoDe,
+  comoSesion,
+  crearPreventa,
+  datos,
+  pagoSaldo,
+  preventaVerificada,
+  renglonesDe,
+  type PedidoPreventa,
+} from "../helpers/preventas";
+import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
+
+const HAY_DB = credencialesPresentes();
+const MOTIVO = "El proveedor canceló el envío";
+
+describe.skipIf(!HAY_DB)("3d · cancelar renglones de preventa (0036 §D7)", () => {
+  let jefa: UsuarioPrueba;
+  let auxiliar: UsuarioPrueba;
+
+  beforeAll(async () => {
+    await asegurarConfig();
+    jefa = await crearAdmin();
+    auxiliar = await crearAdmin("auxiliar");
+  }, 120_000);
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  const cancelar = (u: UsuarioPrueba, p: PedidoPreventa, ids: string[], causa = "proveedor", motivo = MOTIVO) =>
+    u.sb.rpc("cancelar_preventa_renglones", {
+      p_pedido_id: p.id,
+      p_item_ids: ids,
+      p_causa: causa,
+      p_motivo: motivo,
+    });
+  const nucleo = async (p: PedidoPreventa, ids: string[], causa: string) =>
+    (
+      await sql<{ r: Fila }>("select public._cancelar_renglones_preventa($1, $2::uuid[], $3, $4) as r", [
+        p.id,
+        ids,
+        causa,
+        "La clienta canceló su preventa",
+      ])
+    )[0].r;
+  const vivas = async (pedidoId: string) =>
+    (await compensacionesDe(pedidoId)).filter((c) => !["cancelada", "sin_efecto"].includes(c.estado as string));
+  const oferta = async (p: PedidoPreventa, ids: string[], monto: number) =>
+    (
+      await sql<{ id: string }>(
+        `select public._crear_compensacion($1, 'retraso', array['reembolso','credito','esperar'],
+                $3, 0, null, $2::uuid[], 'propuesta') as id`,
+        [p.id, ids, monto],
+      )
+    )[0].id;
+
+  it("mixto, proveedor: compensa solo el anticipo del renglón y lo de existencia pasa a pagado", async () => {
+    const p = await preventaVerificada(jefa, [{ precio: 300 }, { precio: 1000, preventa: true }]);
+
+    const r = datos(await cancelar(jefa, p, [p.itemIds[1]]));
+
+    expect(r).toMatchObject({ ok: true, total: false, convertidas: 0 });
+    const comps = await vivas(p.id);
+    expect(comps).toHaveLength(1);
+    expect(comps[0]).toMatchObject({
+      id: r.compensacion_id,
+      causa: "proveedor",
+      monto_de_pago: 500,
+      opciones: ["reembolso", "credito"],
+      pedido_item_ids: [p.itemIds[1]],
+    });
+    expect(comps[0].bono_pct ?? 0, "bono_activo está apagado hasta el encendido").toBe(0);
+    expect((await pedidoDe(p.id)).estado).toBe("pagado");
+    expect((await renglonesDe(p))[1]).toMatchObject({ cancelacion_causa: "proveedor", saldo: 0 });
+    expect((await avisosDePedido(p.id)).map((a) => a.clave_idem)).toContain(`comp_of:${r.compensacion_id}`);
+  });
+
+  it("solo preventa: caída total con el envío y el bono va solo sobre V (A.4, COH-45)", async () => {
+    const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
+
+    const x = await revertido(async (c) => {
+      await c.query(
+        `update public.configuracion set valor = jsonb_set(valor, '{bono_activo}', 'true'::jsonb)
+          where clave = 'compensaciones_preventa'`,
+      );
+      await comoSesion(c, jefa.userId);
+      const r = (
+        await c.query<Fila>(
+          "select public.cancelar_preventa_renglones($1, $2::uuid[], 'proveedor', $3) as r",
+          [p.id, p.itemIds, MOTIVO],
+        )
+      ).rows[0].r as Fila;
+      const comps = (
+        await c.query<Fila>(
+          `select k.causa, k.bono_pct::float8 as bono, k.monto_de_pago::float8 as monto, k.pedido_item_ids,
+                  (select sum(i.anticipo_monto)::float8 from public.pedido_items i
+                    where i.id = any (k.pedido_item_ids)) as v
+             from public.compensaciones k
+            where k.pedido_id = $1 and k.estado not in ('cancelada', 'sin_efecto')`,
+          [p.id],
+        )
+      ).rows;
+      const pe = (
+        await c.query<Fila>("select estado::text as estado, cancelado_origen from public.pedidos where id = $1", [p.id])
+      ).rows[0];
+      return { r, comps, pe };
+    });
+
+    expect(x.r).toMatchObject({ ok: true, total: true });
+    expect(x.pe).toEqual({ estado: "cancelado", cancelado_origen: "proveedor" });
+    expect(x.comps).toEqual([{ causa: "proveedor", bono: 10, monto: 700, pedido_item_ids: [p.itemIds[0]], v: 500 }]);
+  });
+
+  it("una oferta de retraso viva se convierte a proveedor y ya no ofrece «esperar»", async () => {
+    const p = await preventaVerificada(jefa, [{ precio: 300 }, { precio: 1000, preventa: true }]);
+    const id = await oferta(p, [p.itemIds[1]], 500);
+
+    const r = datos(await cancelar(jefa, p, [p.itemIds[1]]));
+
+    expect(r).toMatchObject({ ok: true, convertidas: 1, compensacion_id: null });
+    const comps = await vivas(p.id);
+    expect(comps).toHaveLength(1);
+    expect(comps[0]).toMatchObject({ id, causa: "proveedor", estado: "esperando_eleccion", opciones: ["reembolso", "credito"] });
+    expect((await avisosDePedido(p.id)).map((a) => a.clave_idem)).toContain(`comp_of:${id}`);
+  });
+
+  it("por retraso: reutiliza la oferta viva en lugar de crear otra", async () => {
+    const p = await preventaVerificada(jefa, [{ precio: 300 }, { precio: 1000, preventa: true }]);
+    const id = await oferta(p, [p.itemIds[1]], 500);
+
+    datos(await cancelar(jefa, p, [p.itemIds[1]], "retraso", "Más de 90 días sin fecha del proveedor"));
+
+    expect((await vivas(p.id)).map((c) => [c.id, c.causa, c.estado])).toEqual([[id, "retraso", "esperando_eleccion"]]);
+  });
+
+  it("por retraso y sin nada más: la oferta viva queda sin efecto y la compensación total la cubre (re-revisión de 3b)", async () => {
+    const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
+    const id = await oferta(p, [p.itemIds[0]], 500);
+
+    const r = datos(await cancelar(jefa, p, [p.itemIds[0]], "retraso", "Más de 90 días sin fecha del proveedor"));
+
+    expect(r).toMatchObject({ ok: true, total: true, convertidas: 0 });
+    const comps = await vivas(p.id);
+    expect(comps).toHaveLength(1);
+    expect(comps[0].id).not.toBe(id);
+    expect(comps[0]).toMatchObject({ causa: "retraso", estado: "esperando_eleccion", pedido_item_ids: [p.itemIds[0]] });
+    expect((await avisosDePedido(p.id)).map((a) => a.clave_idem)).not.toContain(`comp_of:${id}`);
+  });
+
+  it("dos preventas: si la que queda ya llegó, el pedido pasa a lista", async () => {
+    const p = await preventaVerificada(jefa, [
+      { precio: 1000, preventa: true },
+      { precio: 400, preventa: true },
+    ]);
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: [p.itemIds[1]] }));
+
+    datos(await cancelar(jefa, p, [p.itemIds[0]]));
+
+    expect((await pedidoDe(p.id)).preventa_lista_en).not.toBeNull();
+    expect(await pagoSaldo(p.id)).toMatchObject({ monto: 200, vence_en: null });
+  });
+
+  it("revocación (3e) de un renglón ya llegado: libera su pieza y baja el saldo del pago, sin bono", async () => {
+    const p = await preventaVerificada(jefa, [
+      { precio: 1000, preventa: true, stock: 2 },
+      { precio: 400, preventa: true, stock: 2 },
+    ]);
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    expect(await pagoSaldo(p.id)).toMatchObject({ monto: 700 });
+
+    const r = await nucleo(p, [p.itemIds[0]], "revocacion");
+
+    expect(r).toMatchObject({ ok: true, total: false });
+    expect(await pagoSaldo(p.id)).toMatchObject({ monto: 200, estado: "pendiente" });
+    expect(await inventarioDe(p.varianteIds[0])).toEqual({ stock_actual: 2, stock_reservado: 0 });
+    const [c] = await vivas(p.id);
+    expect(c).toMatchObject({ causa: "revocacion", monto_de_pago: 500 });
+    expect(c.bono_pct ?? 0).toBe(0);
+  });
+
+  it("errores: ya llegó (proveedor), comprobante en revisión, existencia o todo el pedido por revocación", async () => {
+    const llegado = await preventaVerificada(jefa, [{ precio: 300 }, { precio: 1000, preventa: true }]);
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: llegado.id, p_item_ids: null }));
+    expect(codigoDe(await cancelar(jefa, llegado, [llegado.itemIds[1]]))).toBe("RENGLON_YA_LLEGO");
+
+    const enRevision = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }, { precio: 400, preventa: true }]);
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: enRevision.id, p_item_ids: null }));
+    await conComprobante((await pagoSaldo(enRevision.id))!.id as string);
+    expect(codigoDe(await cancelar(jefa, enRevision, [enRevision.itemIds[0]]))).toBe("HAY_COMPROBANTE_EN_REVISION");
+
+    const mixto = await preventaVerificada(jefa, [{ precio: 300 }, { precio: 1000, preventa: true }]);
+    expect((await nucleo(mixto, [mixto.itemIds[0]], "revocacion")).error).toBe("SOLO_PREVENTA_CANCELABLE");
+    const sola = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
+    expect((await nucleo(sola, sola.itemIds, "revocacion")).error, "la cancelación completa es de 3e").toBe(
+      "SOLO_PREVENTA_CANCELABLE",
+    );
+  });
+
+  it("en pendiente_pago se cae el pedido entero, sin compensación (R = 0)", async () => {
+    const p = await crearPreventa([{ precio: 1000, preventa: true }]);
+
+    const r = datos(await cancelar(jefa, p, p.itemIds));
+
+    expect(r).toMatchObject({ ok: true, total: true, compensacion_id: null });
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "proveedor" });
+    expect(await vivas(p.id)).toHaveLength(0);
+  });
+
+  it("idempotente: el segundo clic responde ya_cancelado sin otra compensación", async () => {
+    const p = await preventaVerificada(jefa, [{ precio: 300 }, { precio: 1000, preventa: true }]);
+    datos(await cancelar(jefa, p, [p.itemIds[1]]));
+
+    expect(datos(await cancelar(jefa, p, [p.itemIds[1]]))).toMatchObject({ ok: true, ya_cancelado: true });
+    expect(await vivas(p.id)).toHaveLength(1);
+  });
+
+  it("solo la administradora, solo proveedor o retraso y con motivo", async () => {
+    const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
+    expect(codigoDe(await cancelar(auxiliar, p, p.itemIds))).toBe("ROL_INSUFICIENTE");
+    expect(codigoDe(await cancelar(jefa, p, p.itemIds, "revocacion"))).toBe("MOTIVO_INVALIDO");
+    expect(codigoDe(await cancelar(jefa, p, p.itemIds, "proveedor", "ya"))).toBe("MOTIVO_INVALIDO");
+  });
+});

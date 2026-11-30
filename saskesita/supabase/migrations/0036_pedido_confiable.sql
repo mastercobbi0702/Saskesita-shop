@@ -5574,6 +5574,238 @@ end;
 $$;
 revoke all on function public._revertir_pena_preventa(uuid, date) from public, anon, authenticated, service_role;
 
+-- ── 3d · D7 · Cancelar renglones de preventa (spec §9.5, §9.6; A.2, A.4) ─────
+
+-- Núcleo sin rol. Causas: proveedor y retraso (panel) y revocacion (3e, cancelar
+-- solo la preventa). Valida todo antes de escribir.
+create or replace function public._cancelar_renglones_preventa(
+  p_pedido_id uuid, p_item_ids uuid[], p_causa text, p_motivo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_p     public.pedidos;
+  v_ids   uuid[];
+  v_u     uuid[];
+  v_v     numeric;
+  v_dp    numeric;
+  v_ds    numeric;
+  v_comp  uuid;
+  v_conv  int := 0;
+  v_total boolean;
+  v_saldo numeric;
+  v_pago  uuid;
+  v_prev  text;
+  b       record;
+  k       record;
+begin
+  if p_causa is null or p_causa not in ('proveedor', 'retraso', 'revocacion') then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  select array_agg(distinct x order by x) into v_ids from unnest(p_item_ids) as x where x is not null;
+  if v_ids is null then
+    return jsonb_build_object('ok', false, 'error', 'RENGLON_INVALIDO');
+  end if;
+
+  -- Orden de locks (§3.1): pagos → pedido.
+  perform 1 from public.pagos where pedido_id = p_pedido_id order by id for update;
+  select * into v_p from public.pedidos where id = p_pedido_id for update;
+  if not found then return jsonb_build_object('ok', false, 'error', 'PEDIDO_INEXISTENTE'); end if;
+
+  if exists (select 1 from unnest(v_ids) as x(id)
+              where not exists (select 1 from public.pedido_items i
+                                 where i.id = x.id and i.pedido_id = p_pedido_id and i.es_preventa)) then
+    return jsonb_build_object('ok', false, 'error',
+             case when p_causa = 'revocacion' then 'SOLO_PREVENTA_CANCELABLE' else 'RENGLON_INVALIDO' end);
+  end if;
+
+  -- Idempotente: los mismos renglones ya cancelados por la misma causa.
+  if not exists (select 1 from public.pedido_items i where i.id = any (v_ids) and i.cancelado_en is null) then
+    if not exists (select 1 from public.pedido_items i
+                    where i.id = any (v_ids) and i.cancelacion_causa is distinct from p_causa) then
+      return jsonb_build_object('ok', true, 'ya_cancelado', true, 'total', v_p.estado = 'cancelado',
+               'compensacion_id', (select cr.compensacion_id from public.compensacion_renglones cr
+                                    where cr.pedido_item_id = v_ids[1]),
+               'convertidas', 0);
+    end if;
+    return jsonb_build_object('ok', false, 'error', 'RENGLON_INVALIDO');
+  end if;
+  if exists (select 1 from public.pedido_items i where i.id = any (v_ids) and i.cancelado_en is not null) then
+    return jsonb_build_object('ok', false, 'error', 'RENGLON_INVALIDO');
+  end if;
+
+  if v_p.estado = 'por_validar' then
+    return jsonb_build_object('ok', false, 'error', 'HAY_COMPROBANTE_EN_REVISION');
+  end if;
+  if v_p.estado = 'pendiente_pago' then
+    if p_causa = 'revocacion' then
+      return jsonb_build_object('ok', false, 'error', 'SOLO_PREVENTA_CANCELABLE');
+    end if;
+    -- §9.5: sin dinero recibido (R = 0) se cae el pedido entero y sin compensación;
+    -- un comprobante tardío (≤ 7 días) se compensa después con esta causa.
+    update public.pedido_items set cancelado_en = now(), cancelacion_causa = p_causa, saldo_monto = 0
+     where id = any (v_ids);
+    perform public._caida_total(p_pedido_id, p_causa, p_motivo);
+    return jsonb_build_object('ok', true, 'total', true, 'compensacion_id', null, 'convertidas', 0);
+  end if;
+  if v_p.estado <> 'preventa_anticipo' then
+    return jsonb_build_object('ok', false, 'error', 'RENGLON_YA_LLEGO');
+  end if;
+  if p_causa <> 'revocacion'
+     and exists (select 1 from public.pedido_items i
+                  where i.id = any (v_ids) and i.llegada_registrada_en is not null) then
+    return jsonb_build_object('ok', false, 'error', 'RENGLON_YA_LLEGO');
+  end if;
+
+  v_total := not exists (select 1 from public.pedido_items i
+                          where i.pedido_id = p_pedido_id and i.cancelado_en is null
+                            and not (i.id = any (v_ids)));
+  if v_total and p_causa = 'revocacion' then
+    -- La cancelación del pedido completo por la clienta es de 3e (_cancelar_pedido_interno).
+    return jsonb_build_object('ok', false, 'error', 'SOLO_PREVENTA_CANCELABLE');
+  end if;
+
+  -- Ofertas de retraso vivas sobre estos renglones (§9.5; A.2; COH-15).
+  for k in
+    select c.id,
+           not exists (select 1 from public.compensacion_renglones cr2
+                        where cr2.compensacion_id = c.id and not (cr2.pedido_item_id = any (v_ids))) as solo_estos
+      from public.compensaciones c
+     where c.pedido_id = p_pedido_id and c.causa = 'retraso'
+       and c.estado in ('propuesta', 'esperando_eleccion')
+       and exists (select 1 from public.compensacion_renglones cr
+                    where cr.compensacion_id = c.id and cr.pedido_item_id = any (v_ids))
+     order by c.id
+  loop
+    -- En una caída total por retraso tampoco se convierte: la oferta seguiría con causa
+    -- 'retraso' y _caida_total (vía _bolsa_caida, 3b) la dejaría sin efecto con su aviso
+    -- ya mandado. La compensación total de abajo cubre esos renglones.
+    if p_causa = 'revocacion' or not k.solo_estos or (v_total and p_causa = 'retraso') then
+      -- La revocación no lleva bono: la oferta queda sin efecto. Si cubría otros
+      -- renglones, esos regresan al detector y estos se compensan abajo.
+      update public.pedido_items i set retraso_ofrecido_en = null
+        from public.compensacion_renglones cr
+       where cr.compensacion_id = k.id and cr.pedido_item_id = i.id and not (i.id = any (v_ids));
+      update public.compensaciones set estado = 'sin_efecto', actualizado_en = now() where id = k.id;
+      delete from public.compensacion_renglones where compensacion_id = k.id;
+    else
+      -- §9.5: la oferta se CONVIERTE a esta causa (conserva montos y bono) y se ofrece ya.
+      update public.compensaciones
+         set causa = p_causa, opciones = array_remove(opciones, 'esperar'), estado = 'esperando_eleccion',
+             nota = concat_ws(' · ', nota, p_motivo), actualizado_en = now()
+       where id = k.id;
+      perform public._encolar_aviso(p_pedido_id, 'compensacion_ofrecida', 'clienta',
+                jsonb_build_object('compensacion_id', k.id), 'comp_of:' || k.id, now() + interval '7 days');
+      v_conv := v_conv + 1;
+    end if;
+  end loop;
+
+  update public.pedido_items set cancelado_en = now(), cancelacion_causa = p_causa, saldo_monto = 0
+   where id = any (v_ids);
+  perform public._soltar_apartados(v_ids);
+  -- fase 5: repartir_fila
+
+  -- Renglones sin compensación viva (las convertidas ya los cubren).
+  delete from public.compensacion_renglones cr
+   using public.compensaciones c
+   where cr.compensacion_id = c.id and cr.pedido_item_id = any (v_ids)
+     and c.estado in ('cancelada', 'sin_efecto');
+  select array_agg(i.id order by i.id), coalesce(sum(i.anticipo_monto), 0) into v_u, v_v
+    from public.pedido_items i
+   where i.id = any (v_ids)
+     and not exists (select 1 from public.compensacion_renglones cr where cr.pedido_item_id = i.id);
+
+  if v_total then
+    -- §9.5: no queda nada → caída total y compensación TOTAL que incluye el envío.
+    -- pedido_item_ids = los renglones: el bono (si está activo) va solo sobre V (A.4).
+    perform public._caida_total(p_pedido_id, p_causa, p_motivo);
+    -- Bolsa de la caída total (3b, mapa §3.2): sin lo que retuvo L2. Después de _caida_total
+    -- es idempotente (las ofertas de retraso ya quedaron sin efecto) y Bp no cambia.
+    select * into b from public._bolsa_caida(p_pedido_id);
+    if b.bp > 0 then
+      v_comp := public._crear_compensacion(p_pedido_id, p_causa, array['reembolso', 'credito'],
+                  b.bp, 0, null, v_u, 'esperando_eleccion', p_motivo);
+    end if;
+  else
+    if v_u is not null then
+      select * into b from public._bolsa(p_pedido_id);
+      v_dp := least(v_v, b.bp);
+      v_ds := least(v_v - v_dp, b.bs);
+      if v_dp + v_ds > 0 then
+        v_comp := public._crear_compensacion(p_pedido_id, p_causa, array['reembolso', 'credito'],
+                    v_dp, v_ds, null, v_u, 'esperando_eleccion', p_motivo);
+      end if;
+    end if;
+
+    if not exists (select 1 from public.pedido_items i
+                    where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelado_en is null) then
+      -- T12: solo queda lo de existencia, que ya está pagado.
+      update public.pagos set cerrado_en = now(), cerrado_motivo = 'sistema'
+       where pedido_id = p_pedido_id and concepto = 'saldo' and estado = 'pendiente' and cerrado_en is null;
+      perform public._cerrar_envio_extra(p_pedido_id);
+      -- Su aviso es compensacion_ofrecida (abajo): sin el genérico de 3f («liquidaste tu preventa»).
+      v_prev := current_setting('saskesita.aviso_especifico', true);
+      perform set_config('saskesita.aviso_especifico', 'on', true);
+      update public.pedidos set estado = 'pagado' where id = p_pedido_id;
+      perform set_config('saskesita.aviso_especifico', coalesce(v_prev, ''), true);
+    else
+      select id into v_pago
+        from public.pagos
+       where pedido_id = p_pedido_id and concepto = 'saldo' and estado = 'pendiente' and cerrado_en is null
+       order by creado_en desc
+       limit 1;
+      select coalesce(sum(saldo_monto), 0) into v_saldo
+        from public.pedido_items
+       where pedido_id = p_pedido_id and es_preventa and cancelado_en is null;
+      if v_pago is not null then
+        -- Ya estaba lista: el saldo baja; si queda en 0, se liquida sola.
+        update public.pagos set monto = v_saldo where id = v_pago;
+        if v_saldo = 0 then
+          perform public._aprobar_saldo_preventa(v_pago);
+        end if;
+      elsif v_p.preventa_lista_en is null
+        and not exists (select 1 from public.pedido_items i
+                         where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelado_en is null
+                           and i.llegada_registrada_en is null) then
+        perform public._paso_lista(p_pedido_id);
+      end if;
+    end if;
+  end if;
+
+  if v_comp is not null and p_causa <> 'revocacion' then
+    perform public._encolar_aviso(p_pedido_id, 'compensacion_ofrecida', 'clienta',
+              jsonb_build_object('compensacion_id', v_comp), 'comp_of:' || v_comp, now() + interval '7 days');
+  end if;
+  return jsonb_build_object('ok', true, 'total', v_total, 'compensacion_id', v_comp, 'convertidas', v_conv);
+end;
+$$;
+revoke all on function public._cancelar_renglones_preventa(uuid, uuid[], text, text)
+  from public, anon, authenticated, service_role;
+
+-- [P administradora] Siempre disponible; la bandera bono_activo solo decide el bono.
+create or replace function public.cancelar_preventa_renglones(
+  p_pedido_id uuid, p_item_ids uuid[], p_causa text, p_motivo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_causa is null or p_causa not in ('proveedor', 'retraso')
+     or char_length(btrim(coalesce(p_motivo, ''))) < 5 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  return public._cancelar_renglones_preventa(p_pedido_id, p_item_ids, p_causa, btrim(p_motivo));
+end;
+$$;
+revoke all on function public.cancelar_preventa_renglones(uuid, uuid[], text, text) from public, anon, authenticated;
+grant execute on function public.cancelar_preventa_renglones(uuid, uuid[], text, text) to authenticated;
+
 -- <<< 0036 §D
 
 
