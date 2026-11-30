@@ -331,10 +331,67 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
     expect(await vivas(p.id, "no_liquidado")).toMatchObject([{ monto_de_pago: 700, sin_caducidad: true }]);
   });
 
-  // Pendiente de decisión del usuario (dueño 3d; ver «Cambios propuestos al mapa» n.º 20 del plan):
-  // en los tres casos de arriba el pedido vuelve a `pagado` (la cola de envío) aunque ya no queda
-  // nada por mandar. La misma pregunta vale para la revocación de 3e por esa ruta.
-  it.todo("lo de existencia ya salió y la preventa se cae: estado final del pedido (hoy `pagado`)");
+  // N.º 20 de «Cambios propuestos al mapa»: si ya no queda nada por mandar, el pedido no vuelve a
+  // la cola de envío; T12 sigue con T14 (pagado → enviado) en la misma transacción.
+  /** Cambios de estado del pedido en la bitácora (trg_audit_pedidos), del más viejo al más nuevo. */
+  const cambiosDeEstado = async (pedidoId: string) =>
+    (
+      await sql<{ paso: string }>(
+        `select (datos_antes ->> 'estado') || '>' || (datos_despues ->> 'estado') as paso
+           from public.auditoria_pedidos
+          where registro_id = $1 and accion = 'UPDATE'
+            and datos_antes ->> 'estado' is distinct from datos_despues ->> 'estado'
+          order by id`,
+        [pedidoId],
+      )
+    ).map((f) => f.paso);
+  const avisoVencida = async (pedidoId: string) =>
+    (await avisosDePedido(pedidoId)).find((x) => x.clave_idem === `vencida:${pedidoId}`);
+  const cancelarPorProveedor = async (p: PedidoPreventa) =>
+    datos(
+      await jefa.sb.rpc("cancelar_preventa_renglones", {
+        p_pedido_id: p.id,
+        p_item_ids: [p.itemIds[1]],
+        p_causa: "proveedor",
+        p_motivo: "El proveedor ya no lo surte",
+      }),
+    );
+
+  it("lo de existencia ya salió y el proveedor cancela la preventa: pasa a enviado con su guía (T12 → T14)", async () => {
+    const p = await existenciaEnviada();
+
+    await cancelarPorProveedor(p);
+
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "enviado", guia_tracking: "GUIA123456" });
+    expect((await cambiosDeEstado(p.id)).slice(-2)).toEqual(["preventa_anticipo>pagado", "pagado>enviado"]);
+  });
+
+  it("lo de existencia ya salió y la preventa vence: pasa a enviado y el aviso lo dice (existencia_enviada)", async () => {
+    const p = await existenciaEnviada();
+
+    expect(await llegaYVence(p, true)).toBe("vencido");
+
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "enviado", guia_tracking: "GUIA123456" });
+    expect((await cambiosDeEstado(p.id)).slice(-2)).toEqual(["preventa_anticipo>pagado", "pagado>enviado"]);
+    expect(await avisoVencida(p.id)).toMatchObject({
+      tipo: "preventa_vencida_envio",
+      datos: { regla: "retener", existencia_enviada: true },
+    });
+  });
+
+  it("lo de existencia no ha salido: la preventa se cae y el pedido sigue en pagado (cancelación y vencimiento)", async () => {
+    const cancelado = await mixto(false);
+    await cancelarPorProveedor(cancelado);
+    expect(await pedidoDe(cancelado.id)).toMatchObject({ estado: "pagado", guia_tracking: null });
+
+    const vencido = await mixto(false);
+    expect(await llegaYVence(vencido, true)).toBe("vencido");
+    expect(await pedidoDe(vencido.id)).toMatchObject({ estado: "pagado", guia_tracking: null });
+    expect(await avisoVencida(vencido.id)).toMatchObject({
+      tipo: "preventa_vencida_envio",
+      datos: { existencia_enviada: false },
+    });
+  });
 
   it("sin acceso al pedido responde SIN_ACCESO", async () => {
     const p = await mixto();

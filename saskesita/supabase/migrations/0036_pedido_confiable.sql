@@ -5189,6 +5189,7 @@ declare
   v_envio    numeric;
   v_monto    numeric;
   v_queda    boolean;
+  v_salio    boolean;
   v_dp       numeric;
   v_ds       numeric;
   v_comp     uuid;
@@ -5291,9 +5292,9 @@ begin
   -- Lo de existencia sale con el envío original: el envío aparte ya no se presta (A.1.1).
   v_comps := v_comps || public._cerrar_envio_extra(p_pedido_id);
   -- Si lo de existencia ya salió con el envío extra y no queda preventa por enviar,
-  -- el envío original tampoco se presta (COH-03).
-  v_envio := case when v_queda and (v_r0 is not null or v_p.existencia_enviada_en is null) then 0
-                  else coalesce(v_p.envio_costo, 0) end;
+  -- el envío original tampoco se presta (COH-03) y ya no queda nada por mandar (T14 abajo).
+  v_salio := v_queda and v_r0 is null and v_p.existencia_enviada_en is not null;
+  v_envio := case when v_queda and not v_salio then 0 else coalesce(v_p.envio_costo, 0) end;
 
   select * into b from public._bolsa(p_pedido_id);
   if v_retener then
@@ -5368,6 +5369,11 @@ begin
   perform set_config('saskesita.aviso_especifico', 'on', true);
   if v_queda then
     update public.pedidos set estado = 'pagado' where id = p_pedido_id;
+    -- T14 en la misma transacción: ya no queda nada por mandar (n.º 20); la guía es la de lo de existencia.
+    if v_salio then
+      update public.pedidos set estado = 'enviado', guia_tracking = coalesce(guia_tracking, guia_existencia)
+       where id = p_pedido_id;
+    end if;
   else
     update public.pedidos
        set estado = 'cancelado', cancelado_origen = 'preventa_vencida', cancelado_en = now(),
@@ -5376,10 +5382,12 @@ begin
   end if;
   perform set_config('saskesita.aviso_especifico', coalesce(v_prev, ''), true);
 
+  -- existencia_enviada: 3f no dice «te enviamos lo de existencia» si ya salió.
   perform public._encolar_aviso(p_pedido_id,
             case when v_queda then 'preventa_vencida_envio' else 'preventa_vencida' end, 'clienta',
             jsonb_build_object('regla', case when v_retener then 'retener' else 'saldo_a_favor' end,
-                               'compensacion_ids', to_jsonb(v_comps)),
+                               'compensacion_ids', to_jsonb(v_comps),
+                               'existencia_enviada', v_p.existencia_enviada_en is not null),
             'vencida:' || p_pedido_id, now() + interval '48 hours');
   return 'vencido';
 end;
@@ -5767,6 +5775,11 @@ begin
       v_prev := current_setting('saskesita.aviso_especifico', true);
       perform set_config('saskesita.aviso_especifico', 'on', true);
       update public.pedidos set estado = 'pagado' where id = p_pedido_id;
+      -- T14 en la misma transacción: ya no queda nada por mandar (n.º 20); la guía es la de lo de existencia.
+      if v_p.existencia_enviada_en is not null then
+        update public.pedidos set estado = 'enviado', guia_tracking = coalesce(guia_tracking, guia_existencia)
+         where id = p_pedido_id;
+      end if;
       perform set_config('saskesita.aviso_especifico', coalesce(v_prev, ''), true);
     else
       select id into v_pago
