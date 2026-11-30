@@ -4065,6 +4065,138 @@ end;
 $$;
 revoke all on function public.autorizar_subida_comprobante(text, text, uuid, text, int, text, uuid) from public, anon, authenticated;
 grant execute on function public.autorizar_subida_comprobante(text, text, uuid, text, int, text, uuid) to service_role;
+
+-- Registra el archivo ya subido con URL firmada. Locks pago → pedido (los
+-- mismos que el trigger de 3a y que aprobar_revision), repite las guardas e
+-- inserta con la bandera de vía. Idempotente por ruta.
+create or replace function public.registrar_comprobante(
+  p_numero text, p_token text, p_auth_uid uuid, p_ruta text, p_sha256 text,
+  p_modo text, p_reemplaza_id uuid default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc      record;
+  v_prev     record;
+  v_sub      record;
+  v_obj      record;
+  v_pago_id  uuid;
+  v_mime_ext text;
+  v_id       uuid;
+  v_ronda    smallint;
+  v_estado   public.estado_pedido;
+  v_via_prev text;
+begin
+  perform public._solo_servidor();
+  if p_modo is null or p_modo not in ('agregar', 'reemplazar') then
+    raise exception 'MODO_INVALIDO';
+  end if;
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  if p_ruta is null then
+    return jsonb_build_object('ok', false, 'error', 'RUTA_INVALIDA');
+  end if;
+  if p_sha256 is null or p_sha256 !~ '^[0-9a-f]{64}$' then
+    return jsonb_build_object('ok', false, 'error', 'ARCHIVO_INVALIDO');
+  end if;
+
+  -- Idempotencia: la misma ruta ya registrada en este pedido.
+  select c.id, c.ronda, pg.pedido_id
+    into v_prev
+    from public.comprobantes c
+    join public.pagos pg on pg.id = c.pago_id
+   where c.archivo_url = p_ruta;
+  if found then
+    if v_prev.pedido_id <> v_acc.pedido_id then
+      return jsonb_build_object('ok', false, 'error', 'RUTA_INVALIDA');
+    end if;
+    select pe.estado into v_estado from public.pedidos pe where pe.id = v_acc.pedido_id;
+    return jsonb_build_object('ok', true, 'comprobante_id', v_prev.id, 'ronda', v_prev.ronda,
+                              'estado_pedido', v_estado, 'ya_registrado', true);
+  end if;
+
+  v_pago_id := public._pago_vigente(v_acc.pedido_id);
+  if v_pago_id is null then
+    return jsonb_build_object('ok', false, 'error', 'PAGO_NO_PENDIENTE');
+  end if;
+  perform 1 from public.pagos pg where pg.id = v_pago_id for update;
+  perform 1 from public.pedidos pe where pe.id = v_acc.pedido_id for update;
+
+  -- Bajo lock: doble clic concurrente con la misma ruta.
+  select c.id, c.ronda into v_prev from public.comprobantes c where c.archivo_url = p_ruta;
+  if found then
+    select pe.estado into v_estado from public.pedidos pe where pe.id = v_acc.pedido_id;
+    return jsonb_build_object('ok', true, 'comprobante_id', v_prev.id, 'ronda', v_prev.ronda,
+                              'estado_pedido', v_estado, 'ya_registrado', true);
+  end if;
+
+  -- Bajo lock: el cron o el panel pudieron cambiar el pedido.
+  select * into v_sub from public._pago_subible(v_acc.pedido_id);
+  if v_sub.motivo is not null then
+    return jsonb_build_object('ok', false, 'error', v_sub.motivo);
+  end if;
+  if v_sub.pago_id is distinct from v_pago_id then
+    return jsonb_build_object('ok', false, 'error', 'PAGO_NO_PENDIENTE');
+  end if;
+
+  if p_ruta !~ ('^pedidos/' || v_acc.pedido_id || '/' || v_pago_id || '/[0-9a-f-]{36}[.](png|jpg|webp|pdf)$') then
+    return jsonb_build_object('ok', false, 'error', 'RUTA_INVALIDA');
+  end if;
+  v_mime_ext := case substring(p_ruta from '[.]([a-z]+)$')
+                  when 'png' then 'image/png' when 'jpg' then 'image/jpeg'
+                  when 'webp' then 'image/webp' when 'pdf' then 'application/pdf' end;
+  select o.metadata->>'mimetype' as mime, (o.metadata->>'size')::bigint as tamano
+    into v_obj
+    from storage.objects o
+   where o.bucket_id = 'comprobantes' and o.name = p_ruta;
+  if not found or v_obj.mime is distinct from v_mime_ext
+     or v_obj.tamano is null or v_obj.tamano not between 1 and 5242880 then
+    return jsonb_build_object('ok', false, 'error', 'ARCHIVO_INVALIDO');
+  end if;
+
+  if p_modo = 'agregar' then
+    if (select count(*) from public.comprobantes c
+         where c.pago_id = v_pago_id and c.estado_revision = 'en_revision')
+       >= public._plazo('max_en_revision') then
+      return jsonb_build_object('ok', false, 'error', 'LIMITE_COMPROBANTES');
+    end if;
+  else
+    if not public._comprobante_propio(p_reemplaza_id, v_acc.acceso_id, v_acc.por_sesion, p_auth_uid) then
+      return jsonb_build_object('ok', false, 'error', 'REEMPLAZO_AJENO');
+    end if;
+    update public.comprobantes
+       set estado_revision = 'sustituido'
+     where id = p_reemplaza_id
+       and pago_id = v_pago_id
+       and estado_revision = 'en_revision';
+    if not found then
+      return jsonb_build_object('ok', false, 'error', 'REEMPLAZO_AJENO');
+    end if;
+  end if;
+
+  -- Regla de 3a: quien prende la bandera la regresa a su valor anterior.
+  v_via_prev := coalesce(current_setting('saskesita.via_rpc', true), '');
+  perform set_config('saskesita.via_rpc', 'on', true);
+  insert into public.comprobantes (pago_id, archivo_url, origen, acceso_id, subido_por, mime, tamano_bytes, sha256)
+  values (v_pago_id, p_ruta,
+          case when v_acc.por_sesion then 'cuenta' else 'enlace' end,
+          v_acc.acceso_id,
+          case when v_acc.por_sesion then p_auth_uid end,
+          v_obj.mime, v_obj.tamano::int, p_sha256)
+  returning id, ronda into v_id, v_ronda;
+  perform set_config('saskesita.via_rpc', v_via_prev, true);
+
+  select pe.estado into v_estado from public.pedidos pe where pe.id = v_acc.pedido_id;
+  return jsonb_build_object('ok', true, 'comprobante_id', v_id, 'ronda', v_ronda,
+                            'estado_pedido', v_estado, 'ya_registrado', false);
+end;
+$$;
+revoke all on function public.registrar_comprobante(text, text, uuid, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.registrar_comprobante(text, text, uuid, text, text, text, uuid) to service_role;
 -- <<< 0036 §C
 
 
