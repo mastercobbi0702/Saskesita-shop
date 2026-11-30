@@ -27,6 +27,15 @@ export async function crearVariante(opts: {
   anticipoPct?: number | null;
   activo?: boolean;
   estado?: "activo" | "borrador" | "inactivo";
+  /**
+   * Fecha estimada de llegada (YYYY-MM-DD). En preventa, por omisión hoy + 60
+   * días: desde la 0036 no se vende una preventa sin fecha. `null` = sin fecha.
+   */
+  fechaEstimada?: string | null;
+  /** Anticipo mínimo por pieza, en pesos (excluye `anticipoPct`; CHECK de 0036). */
+  anticipoMinimoMonto?: number;
+  /** Detalles del empaque de la variante (A.5, RL-13). */
+  detallesEmpaque?: string;
 }): Promise<Variante> {
   const a = admin();
   const n = nProd++;
@@ -40,7 +49,17 @@ export async function crearVariante(opts: {
       precio_base: opts.precio,
       estado: opts.estado ?? "activo",
       es_preventa: opts.esPreventa ?? false,
-      anticipo_pct: opts.anticipoPct ?? (opts.esPreventa ? 50 : null),
+      anticipo_pct:
+        opts.anticipoMinimoMonto != null
+          ? null
+          : (opts.anticipoPct ?? (opts.esPreventa ? 50 : null)),
+      anticipo_minimo_monto: opts.anticipoMinimoMonto ?? null,
+      fecha_estimada_llegada:
+        opts.fechaEstimada !== undefined
+          ? opts.fechaEstimada
+          : opts.esPreventa
+            ? new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10)
+            : null,
     })
     .select("id")
     .single();
@@ -54,6 +73,7 @@ export async function crearVariante(opts: {
       color: "Rosa",
       sku: `${slug}-sku`,
       activo: opts.activo ?? true,
+      detalles_empaque: opts.detallesEmpaque ?? null,
     })
     .select("id")
     .single();

@@ -1,0 +1,16 @@
+{
+  "descripcion": "Casos de la tarifa de envío por piezas (decisión 8; spec pedido confiable A.5). Los recorre la prueba SQL de 3b (tests/integracion/tarifa-envio.test.ts) y los recorrerá la función TS espejo del checkout (3h). Piezas = todas las del pedido, existencia y preventa. Precio unitario 100 en todos los casos.",
+  "precio_unitario": 100,
+  "tarifas": { "estafeta": 200, "fedex": 250, "correos": 100 },
+  "tarifasDesde4": { "estafeta": 260, "fedex": 320, "correos": 150 },
+  "umbral": 1500,
+  "casos": [
+    { "nombre": "3 piezas: tarifa de 1 a 3", "paqueteria": "estafeta", "metodo": "transferencia_manual", "contado": 3, "preventa": 0, "piezas": 3, "subtotal": 300, "esperado": 200 },
+    { "nombre": "4 piezas: tarifa desde 4", "paqueteria": "estafeta", "metodo": "transferencia_manual", "contado": 4, "preventa": 0, "piezas": 4, "subtotal": 400, "esperado": 260 },
+    { "nombre": "4 piezas con una de preventa: tarifa desde 4", "paqueteria": "fedex", "metodo": "transferencia_manual", "contado": 3, "preventa": 1, "piezas": 4, "subtotal": 400, "esperado": 320 },
+    { "nombre": "1 pieza por Correos", "paqueteria": "correos", "metodo": "transferencia_manual", "contado": 1, "preventa": 0, "piezas": 1, "subtotal": 100, "esperado": 100 },
+    { "nombre": "subtotal igual al umbral: envío gratis", "paqueteria": "fedex", "metodo": "transferencia_manual", "contado": 15, "preventa": 0, "piezas": 15, "subtotal": 1500, "esperado": 0 },
+    { "nombre": "subtotal sobre el umbral: envío gratis", "paqueteria": "estafeta", "metodo": "transferencia_manual", "contado": 16, "preventa": 0, "piezas": 16, "subtotal": 1600, "esperado": 0 },
+    { "nombre": "contra entrega en Acapulco: sin envío", "paqueteria": "estafeta", "metodo": "contra_entrega", "contado": 5, "preventa": 0, "piezas": 5, "subtotal": 500, "esperado": 0 }
+  ]
+}

@@ -14,7 +14,7 @@
  */
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { admin, anonimo } from "../helpers/clientes";
+import { admin, anonimo, crearAdmin } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { DB_URL } from "../helpers/limpieza";
 import {
@@ -25,6 +25,7 @@ import {
   payloadPedido,
 } from "../helpers/siembra";
 import { rechazoDeLegado } from "../helpers/pedido-confiable";
+import { envejecerPedido, rondaDe } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -74,11 +75,8 @@ describe.skipIf(!HAY_DB)(
     }
 
     async function envejecerHoras(pedidoId: string, horas: number) {
-      const hace = new Date(Date.now() - horas * 3600_000).toISOString();
-      const { error } = await DB.from("pedidos")
-        .update({ creado_en: hace })
-        .eq("id", pedidoId);
-      expect(error, error?.message).toBeNull();
+      // 0036: el plazo vive en el pago; se envejecen el pedido y su pago.
+      await envejecerPedido(pedidoId, horas);
     }
 
     async function subirComprobante(pagoId: string) {
@@ -201,6 +199,25 @@ describe.skipIf(!HAY_DB)(
       await subirComprobante(p.pagoId);
       // Rechazo del sistema anterior (desde 0036 ya no se puede rechazar).
       await rechazoDeLegado(p.pagoId);
+      await envejecerHoras(p.id, 49);
+
+      const ped = await vencerHastaCancelar(p.id);
+
+      expect(ped.estado).toBe("cancelado");
+      expect(ped.motivo_cancelacion).toBe(MOTIVO_TRANSFERENCIA);
+    }, 120_000);
+
+    it("tras rechazar la ronda, el pedido vence en su plazo nuevo (48 h más)", async () => {
+      // 3a quitó `jefa` de este archivo: esta prueba usa su propia administradora.
+      const jefa = await crearAdmin();
+      const p = await pedir();
+      await subirComprobante(p.pagoId);
+      const rech = await jefa.sb.rpc("rechazar_revision", {
+        p_pago_id: p.pagoId,
+        p_comprobante_ids: await rondaDe(p.pagoId),
+        p_motivo: "El comprobante no es de este pedido",
+      });
+      expect(rech.error, rech.error?.message).toBeNull();
       await envejecerHoras(p.id, 49);
 
       const ped = await vencerHastaCancelar(p.id);

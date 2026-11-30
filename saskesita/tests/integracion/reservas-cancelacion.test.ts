@@ -32,6 +32,7 @@ import {
   payloadPedido,
 } from "../helpers/siembra";
 import { conComprobante, rechazoDeLegado } from "../helpers/pedido-confiable";
+import { envejecerPedido, rondaDe } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -139,6 +140,37 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
     });
   }, 120_000);
 
+  it("cancelar un pedido con el comprobante RECHAZADO libera su reserva una sola vez", async () => {
+    const pieza = await crearVariante({ precio: 300, stock: 5 });
+    const rechazado = await pedir([{ variante_id: pieza.varianteId, cantidad: 2 }]);
+    await pedir([{ variante_id: pieza.varianteId, cantidad: 1 }]); // ajeno
+
+    // 0036: rechazar la ronda NO libera la reserva (la clienta tiene 48 h más).
+    await conComprobante(rechazado.pagoId);
+    const r = await jefa.sb.rpc("rechazar_revision", {
+      p_pago_id: rechazado.pagoId,
+      p_comprobante_ids: await rondaDe(rechazado.pagoId),
+      p_motivo: "Comprobante inválido",
+    });
+    expect(r.error, r.error?.message).toBeNull();
+    expect(await inventarioDe(pieza.varianteId)).toEqual({
+      stock_actual: 5,
+      stock_reservado: 3,
+    });
+
+    // Cancelarlo libera sus 2 piezas; cancelarlo otra vez no libera de más.
+    for (let i = 0; i < 2; i++) {
+      await jefa.sb.rpc("cancelar_pedido", {
+        p_pedido_id: rechazado.id,
+        p_motivo: "Comprobante inválido",
+      });
+    }
+    expect(await inventarioDe(pieza.varianteId), "la reserva ajena sigue").toEqual({
+      stock_actual: 5,
+      stock_reservado: 1,
+    });
+  }, 120_000);
+
   it("el vencimiento de 48 h tampoco vuelve a liberar la reserva de una transferencia rechazada", async () => {
     const pieza = await crearVariante({ precio: 300, stock: 5 });
     const rechazado = await pedir([{ variante_id: pieza.varianteId, cantidad: 2 }]);
@@ -150,6 +182,37 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
 
     const lib = await DB.rpc("liberar_reservas_vencidas");
     expect(lib.error, lib.error?.message).toBeNull();
+
+    const { data: ped } = await DB.from("pedidos")
+      .select("estado")
+      .eq("id", rechazado.id)
+      .single();
+    expect(ped!.estado, "el pedido vencido sí se cancela").toBe("cancelado");
+    expect(await inventarioDe(pieza.varianteId), "la reserva ajena sigue").toEqual({
+      stock_actual: 5,
+      stock_reservado: 1,
+    });
+  }, 120_000);
+
+  it("tras un rechazo por ronda, el vencimiento libera la reserva una sola vez", async () => {
+    const pieza = await crearVariante({ precio: 300, stock: 5 });
+    const rechazado = await pedir([{ variante_id: pieza.varianteId, cantidad: 2 }]);
+    await pedir([{ variante_id: pieza.varianteId, cantidad: 1 }]); // ajeno
+
+    await conComprobante(rechazado.pagoId);
+    const r = await jefa.sb.rpc("rechazar_revision", {
+      p_pago_id: rechazado.pagoId,
+      p_comprobante_ids: await rondaDe(rechazado.pagoId),
+      p_motivo: "Comprobante inválido",
+    });
+    expect(r.error, r.error?.message).toBeNull();
+    // 0036: el plazo nuevo vive en el pago; 49 h después ya pasó.
+    await envejecerPedido(rechazado.id, 49);
+
+    for (let i = 0; i < 2; i++) {
+      const lib = await DB.rpc("liberar_reservas_vencidas");
+      expect(lib.error, lib.error?.message).toBeNull();
+    }
 
     const { data: ped } = await DB.from("pedidos")
       .select("estado")
