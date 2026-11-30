@@ -3604,6 +3604,168 @@ end;
 $$;
 revoke all on function public.reenviar_enlace_vencido(text) from public, anon, authenticated;
 grant execute on function public.reenviar_enlace_vencido(text) to service_role;
+
+-- ── 3c · códigos de un solo uso ─────────────────────────────────────────────
+
+-- Genera un código de 6 dígitos para un propósito (recuperar_enlace,
+-- confirmar_compensacion o cancelar_compra). Topes por pedido y propósito:
+-- 3 por hora y 10 al día. Invalida los anteriores. Bloquea el pedido.
+create or replace function public._emitir_codigo(p_pedido_id uuid, p_proposito text, p_contexto_hash bytea default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_email  text;
+  v_hora   int;
+  v_dia    int;
+  v_codigo text;
+  v_id     uuid := gen_random_uuid();
+begin
+  select pe.email into v_email from public.pedidos pe where pe.id = p_pedido_id for update;
+  if not found then
+    return jsonb_build_object('enviar', false);
+  end if;
+  select count(*) filter (where ca.creado_en > now() - interval '1 hour'),
+         count(*) filter (where ca.creado_en > now() - interval '1 day')
+    into v_hora, v_dia
+    from public.codigos_acceso ca
+   where ca.pedido_id = p_pedido_id
+     and ca.proposito = p_proposito;
+  if v_hora >= 3 or v_dia >= 10 then
+    return jsonb_build_object('enviar', false);
+  end if;
+  update public.codigos_acceso
+     set invalidado_en = now()
+   where pedido_id = p_pedido_id
+     and proposito = p_proposito
+     and usado_en is null
+     and invalidado_en is null;
+  -- 6 dígitos de 4 bytes aleatorios; el sesgo del módulo (2^32 mod 10^6) es despreciable.
+  v_codigo := lpad(((('x' || encode(extensions.gen_random_bytes(4), 'hex'))::bit(32)::bigint) % 1000000)::text, 6, '0');
+  insert into public.codigos_acceso (id, pedido_id, proposito, codigo_hash, contexto_hash, creado_en, expira_en)
+  values (v_id, p_pedido_id, p_proposito,
+          public._hash(p_pedido_id::text || ':' || v_codigo), p_contexto_hash,
+          now(), now() + make_interval(mins => public._plazo('codigo_minutos')::int));
+  return jsonb_build_object('enviar', true, 'para', v_email, 'codigo', v_codigo, 'codigo_id', v_id);
+end;
+$$;
+revoke all on function public._emitir_codigo(uuid, text, bytea) from public, anon, authenticated, service_role;
+
+-- Consume el código vigente más reciente del propósito. Acierto: lo marca usado
+-- y devuelve su id. Fallo: suma un intento y al 5.º lo invalida; devuelve null.
+-- Ojo (3e): si quien la llama termina en raise, el intento se deshace.
+create or replace function public._consumir_codigo(p_pedido_id uuid, p_proposito text, p_codigo text, p_contexto_hash bytea default null)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_c record;
+begin
+  select ca.id, ca.codigo_hash, ca.contexto_hash
+    into v_c
+    from public.codigos_acceso ca
+   where ca.pedido_id = p_pedido_id
+     and ca.proposito = p_proposito
+     and ca.usado_en is null
+     and ca.invalidado_en is null
+     and ca.expira_en > now()
+   order by ca.creado_en desc
+   limit 1
+   for update;
+  if not found then
+    return null;
+  end if;
+  if coalesce(p_codigo, '') ~ '^[0-9]{6}$'
+     and v_c.codigo_hash = public._hash(p_pedido_id::text || ':' || p_codigo)
+     and v_c.contexto_hash is not distinct from p_contexto_hash then
+    update public.codigos_acceso set usado_en = now() where id = v_c.id;
+    return v_c.id;
+  end if;
+  update public.codigos_acceso
+     set intentos = intentos + 1,
+         invalidado_en = case when intentos + 1 >= 5 then now() end
+   where id = v_c.id;
+  return null;
+end;
+$$;
+revoke all on function public._consumir_codigo(uuid, text, text, bytea) from public, anon, authenticated, service_role;
+
+-- Recuperación: el servidor responde siempre «Si los datos coinciden, te
+-- enviamos un código» y solo manda el correo si enviar = true.
+create or replace function public.solicitar_codigo(p_numero text, p_email text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pedido uuid;
+begin
+  perform public._solo_servidor();
+  v_pedido := public._pedido_por_numero(p_numero);
+  if v_pedido is null
+     or not exists (select 1 from public.pedidos pe
+                     where pe.id = v_pedido
+                       and lower(pe.email) = lower(btrim(coalesce(p_email, '')))) then
+    return jsonb_build_object('enviar', false);
+  end if;
+  return public._emitir_codigo(v_pedido, 'recuperar_enlace');
+end;
+$$;
+revoke all on function public.solicitar_codigo(text, text) from public, anon, authenticated;
+grant execute on function public.solicitar_codigo(text, text) to service_role;
+
+-- Resultado del envío directo con Resend (los códigos no pasan por la bandeja).
+create or replace function public.marcar_envio_codigo(p_codigo_id uuid, p_ok boolean)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public._solo_servidor();
+  update public.codigos_acceso
+     set envio_fallido_en = case when p_ok then null else now() end
+   where id = p_codigo_id;
+end;
+$$;
+revoke all on function public.marcar_envio_codigo(uuid, boolean) from public, anon, authenticated;
+grant execute on function public.marcar_envio_codigo(uuid, boolean) to service_role;
+
+-- Canje: una sola respuesta de error. Al acertar emite un enlace (origen
+-- recuperacion), no revoca los demás y encola acceso_recuperado.
+create or replace function public.canjear_codigo(p_numero text, p_codigo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pedido uuid;
+  v_token  text;
+  v_expira timestamptz;
+begin
+  perform public._solo_servidor();
+  v_pedido := public._pedido_por_numero(p_numero);
+  if v_pedido is null then
+    return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+  end if;
+  if public._consumir_codigo(v_pedido, 'recuperar_enlace', p_codigo) is null then
+    return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+  end if;
+  v_token := public._emitir_acceso(v_pedido, 'recuperacion');
+  select a.expira_en into v_expira from public.pedido_accesos a where a.token_hash = public._hash(v_token);
+  perform public._aviso_seguridad(v_pedido, 'acceso_recuperado');
+  return jsonb_build_object('ok', true, 'token', v_token, 'expira_en', v_expira,
+                            'numero', (select pe.numero from public.pedidos pe where pe.id = v_pedido));
+end;
+$$;
+revoke all on function public.canjear_codigo(text, text) from public, anon, authenticated;
+grant execute on function public.canjear_codigo(text, text) to service_role;
 -- <<< 0036 §C
 
 
