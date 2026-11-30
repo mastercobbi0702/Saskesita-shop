@@ -64,6 +64,12 @@ const FUNCIONES_3A: [string, Permisos][] = [
   ["public._pedidos_escritura_directa()", C],
   ["public._inventario_reservado_directo()", C],
   ["public._clientes_identidad()", C],
+  // Tarea 10 y 11
+  ["public._comprobantes_antes_insertar()", C],
+  ["public._comprobantes_despues_insertar()", C],
+  ["public._comprobantes_inmutables()", C],
+  ["public._relleno_0036(uuid[])", C],
+  ["public._informe_0036(jsonb)", C],
 ];
 
 describe.skipIf(!HAY_DB)("3a · permisos de las funciones de 0036", () => {

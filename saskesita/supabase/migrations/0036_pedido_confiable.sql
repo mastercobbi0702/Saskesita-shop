@@ -1698,6 +1698,411 @@ create trigger trg_impedir_borrado_devoluciones before delete on public.devoluci
 
 -- ── R1 · relleno B1–B12 (Tarea 11) ──────────────────────────────────────────
 
+-- Los triggers de comprobantes se crean DESPUÉS del relleno (R2), porque B3
+-- reclasifica los de legado. En una segunda aplicación ya existen: se quitan
+-- aquí y R2 los vuelve a crear.
+drop trigger if exists trg_comprobantes_antes_insertar on public.comprobantes;
+drop trigger if exists trg_comprobantes_despues_insertar on public.comprobantes;
+drop trigger if exists trg_comprobantes_inmutables on public.comprobantes;
+
+-- [C] Relleno de la expand (spec §2.1 «Relleno»; B12 de A.2). Idempotente.
+-- p_pedidos = null: todos (producción). Las pruebas pasan sus pedidos.
+create or replace function public._relleno_0036(p_pedidos uuid[] default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v        jsonb := '{}'::jsonb;
+  n        int;
+  r        record;
+  v_prev   text := coalesce(current_setting('saskesita.aviso_especifico', true), '');
+  v_faltan text[] := '{}';
+  v_viejo  constant text := 'Venció el plazo (automático, sistema anterior)';
+  v_tardio interval := make_interval(days => public._plazo('tardio_dias')::int);
+  v_liq    interval := make_interval(days => public._plazo('liquidar_dias')::int);
+begin
+  perform set_config('saskesita.aviso_especifico', 'on', true);
+
+  -- B11 · el saldo emitido antes de 0036: monto original = monto y nunca caduca (A.5, H1).
+  update public.saldos_a_favor sf
+     set monto_original = sf.monto, expira_en = null
+   where sf.monto_original is null
+     and (p_pedidos is null or sf.pedido_origen_id = any (p_pedidos));
+  get diagnostics n = row_count;
+  v := v || jsonb_build_object('b11_saldos', n);
+
+  -- B12 · entregado_en (A.2): el paso a entregado en la bitácora; sin bitácora
+  -- (antes de 0017), la fecha del pedido, para que su ventana de L1 no quede abierta.
+  update public.pedidos pe
+     set entregado_en = a.creado_en
+    from (select distinct on (ap.registro_id) ap.registro_id, ap.creado_en
+            from public.auditoria_pedidos ap
+           where ap.tabla = 'pedidos' and ap.accion = 'UPDATE'
+             and ap.datos_despues ->> 'estado' = 'entregado'
+             and ap.datos_antes ->> 'estado' is distinct from 'entregado'
+           order by ap.registro_id, ap.creado_en) a
+   where a.registro_id = pe.id and pe.estado = 'entregado' and pe.entregado_en is null
+     and (p_pedidos is null or pe.id = any (p_pedidos));
+  get diagnostics n = row_count;
+  v := v || jsonb_build_object('b12_entregado', n);
+  update public.pedidos pe set entregado_en = pe.creado_en
+   where pe.estado = 'entregado' and pe.entregado_en is null
+     and (p_pedidos is null or pe.id = any (p_pedidos));
+  get diagnostics n = row_count;
+  v := v || jsonb_build_object('b12_sin_bitacora', n);
+
+  -- B4 · origen de las cancelaciones, con la fila de bitácora del paso a cancelado.
+  n := 0;
+  for r in
+    select pe.id, pe.cancelado_por, pe.motivo_cancelacion,
+           a.id as fila, a.actor_auth_uid as actor, a.creado_en as en_bitacora,
+           exists (select 1 from public.pagos g where g.pedido_id = pe.id and g.estado = 'aprobado') as con_aprobados
+      from public.pedidos pe
+      left join lateral (
+        select ap.id, ap.actor_auth_uid, ap.creado_en
+          from public.auditoria_pedidos ap
+         where ap.tabla = 'pedidos' and ap.registro_id = pe.id and ap.accion = 'UPDATE'
+           and ap.datos_despues ->> 'estado' = 'cancelado'
+           and ap.datos_antes ->> 'estado' is distinct from 'cancelado'
+         order by ap.creado_en desc
+         limit 1) a on true
+     where pe.estado = 'cancelado' and pe.cancelado_origen is null
+       and (p_pedidos is null or pe.id = any (p_pedidos))
+  loop
+    if r.cancelado_por is not null or r.actor is not null then
+      update public.pedidos set cancelado_origen = 'panel' where id = r.id;
+    elsif r.motivo_cancelacion in ('Venció el plazo de 48 h para subir el comprobante',
+                                   'Venció el apartado de 72 h de contra entrega') then
+      update public.pedidos set cancelado_origen = 'plazo', cancelado_en = coalesce(cancelado_en, r.en_bitacora)
+       where id = r.id;
+    elsif r.motivo_cancelacion = 'Reembolso/contracargo de Mercado Pago' then
+      update public.pedidos set cancelado_origen = 'sistema' where id = r.id;
+    elsif r.fila is null then
+      update public.pedidos set cancelado_origen = 'sistema_anterior' where id = r.id;
+    elsif r.motivo_cancelacion is null then
+      update public.pedidos
+         set cancelado_origen = case when r.con_aprobados then 'preventa_vencida' else 'plazo' end,
+             motivo_cancelacion = v_viejo,
+             cancelado_en = r.en_bitacora
+       where id = r.id;
+    else
+      update public.pedidos set cancelado_origen = 'sistema' where id = r.id;
+    end if;
+    n := n + 1;
+  end loop;
+  v := v || jsonb_build_object('b4_cancelados', n);
+
+  -- B3 · comprobantes de legado (origen 'legado' sin UPDATE, por el default de A2).
+  with c as (
+    select co.id,
+           case
+             when g.estado = 'aprobado' then 'aceptado'
+             when g.estado = 'rechazado' then 'rechazado'
+             when g.estado = 'pendiente' and g.tipo = 'transferencia_manual'
+                  and pe.estado in ('pendiente_pago','por_validar','preventa_anticipo')
+               then case when row_number() over (partition by co.pago_id order by co.subido_en desc, co.id desc) <= 3
+                         then 'en_revision' else 'sustituido' end
+             when g.estado = 'pendiente' and g.tipo = 'transferencia_manual' and pe.estado = 'cancelado'
+                  and pe.cancelado_origen = 'plazo' and pe.cancelado_en >= now() - v_tardio
+               then case when row_number() over (partition by co.pago_id order by co.subido_en desc, co.id desc) = 1
+                         then 'en_revision' else 'archivado' end
+             else 'archivado'
+           end as destino
+      from public.comprobantes co
+      join public.pagos g on g.id = co.pago_id
+      join public.pedidos pe on pe.id = g.pedido_id
+     where co.origen = 'legado' and co.estado_revision = 'en_revision'
+       and (p_pedidos is null or pe.id = any (p_pedidos))
+  )
+  update public.comprobantes co
+     set estado_revision = c.destino,
+         motivo_rechazo = case when c.destino = 'rechazado' then '(sin motivo: sistema anterior)' end
+    from c
+   where c.id = co.id and c.destino <> 'en_revision';
+  get diagnostics n = row_count;
+  v := v || jsonb_build_object('b3_comprobantes', n);
+
+  -- B2 · el estado sigue a la ronda (I1).
+  update public.pedidos pe set estado = 'pendiente_pago'
+   where pe.estado = 'por_validar'
+     and (p_pedidos is null or pe.id = any (p_pedidos))
+     and not exists (select 1 from public.pagos g where g.pedido_id = pe.id and g.estado = 'aprobado')
+     and not exists (select 1 from public.pagos g
+                      where g.pedido_id = pe.id and g.estado = 'pendiente' and g.concepto = 'saldo')
+     and not exists (select 1 from public.comprobantes co join public.pagos g on g.id = co.pago_id
+                      where g.pedido_id = pe.id and g.estado = 'pendiente' and co.estado_revision = 'en_revision');
+  get diagnostics n = row_count;
+  v := v || jsonb_build_object('b2_a_pendiente', n);
+  update public.pedidos pe set estado = 'por_validar'
+   where pe.estado = 'pendiente_pago'
+     and (p_pedidos is null or pe.id = any (p_pedidos))
+     and exists (select 1 from public.comprobantes co join public.pagos g on g.id = co.pago_id
+                  where g.pedido_id = pe.id and g.estado = 'pendiente' and g.tipo = 'transferencia_manual'
+                    and g.concepto in ('completo','anticipo') and co.estado_revision = 'en_revision');
+  get diagnostics n = row_count;
+  v := v || jsonb_build_object('b2_a_por_validar', n);
+
+  -- B1 · plazos de los pagos iniciales pendientes de pedidos abiertos (solo donde falta).
+  update public.pagos g
+     set vence_en = case g.tipo
+       when 'transferencia_manual' then greatest(g.creado_en + make_interval(hours => public._plazo('transferencia_horas')::int),
+                                                 now() + interval '24 hours')
+       when 'contra_entrega' then greatest(public._vence_contra_entrega(g.creado_en), now() + interval '24 hours')
+       else g.creado_en + make_interval(hours => public._plazo('mercadopago_horas')::int) end
+    from public.pedidos pe
+   where pe.id = g.pedido_id and g.estado = 'pendiente' and g.vence_en is null
+     and g.concepto in ('completo','anticipo')
+     and g.tipo in ('transferencia_manual','contra_entrega','mercadopago')
+     and pe.estado in ('pendiente_pago','por_validar')
+     and (p_pedidos is null or pe.id = any (p_pedidos));
+  get diagnostics n = row_count;
+  v := v || jsonb_build_object('b1_plazos', n);
+
+  -- B5 · preventas ya marcadas con anticipo aprobado.
+  -- (a) «Liquidar» viejo sin comprobante (0034:847): vuelven a preventa_anticipo con 7 días.
+  with x as (
+    select pe.id as pedido_id, g.id as pago_id
+      from public.pedidos pe
+      join public.pagos g on g.pedido_id = pe.id and g.concepto = 'saldo' and g.estado = 'pendiente'
+     where pe.estado = 'por_validar' and pe.preventa_lista_en is not null
+       and not exists (select 1 from public.comprobantes co where co.pago_id = g.id and co.estado_revision = 'en_revision')
+       and (p_pedidos is null or pe.id = any (p_pedidos))
+  ), u as (
+    update public.pagos g set vence_en = public._fin_de_dia(now() + v_liq)
+      from x where g.id = x.pago_id
+    returning x.pedido_id
+  )
+  update public.pedidos pe set estado = 'preventa_anticipo' from u where pe.id = u.pedido_id;
+  get diagnostics n = row_count;
+  v := v || jsonb_build_object('b5_regresan', n);
+
+  -- (b) Apartar la pieza en orden de preventa_lista_en mientras alcance el disponible.
+  n := 0;
+  for r in
+    select pi.id, pi.variante_id, pi.cantidad, pe.preventa_lista_en, pe.numero
+      from public.pedido_items pi
+      join public.pedidos pe on pe.id = pi.pedido_id
+     where pe.preventa_lista_en is not null
+       and pe.estado in ('preventa_anticipo','por_validar')
+       and exists (select 1 from public.pagos g where g.pedido_id = pe.id and g.estado = 'aprobado'
+                    and g.concepto in ('completo','anticipo'))
+       and pi.es_preventa and pi.cancelado_en is null and pi.piezas_apartadas = 0
+       and pi.saldo_monto > 0 and pi.variante_id is not null
+       and (p_pedidos is null or pe.id = any (p_pedidos))
+     order by pe.preventa_lista_en, pi.id
+  loop
+    update public.inventario i
+       set stock_reservado = i.stock_reservado + r.cantidad, actualizado_en = now()
+     where i.variante_id = r.variante_id and i.stock_actual - i.stock_reservado >= r.cantidad;
+    if found then
+      update public.pedido_items
+         set piezas_apartadas = r.cantidad,
+             llegada_registrada_en = coalesce(llegada_registrada_en, r.preventa_lista_en)
+       where id = r.id;
+      n := n + 1;
+    else
+      v_faltan := v_faltan || (r.numero || ' renglón ' || r.id::text);
+    end if;
+  end loop;
+  v := v || jsonb_build_object('b5_apartados', n, 'b5_sin_pieza', to_jsonb(v_faltan));
+
+  -- (c) Sin pago de saldo: se crea con su plazo.
+  insert into public.pagos (pedido_id, tipo, monto, estado, concepto, vence_en)
+  select pe.id, 'transferencia_manual', s.saldo, 'pendiente', 'saldo',
+         greatest(public._fin_de_dia(pe.preventa_lista_en + v_liq), now() + interval '48 hours')
+    from public.pedidos pe
+    cross join lateral (select coalesce(sum(pi.saldo_monto), 0) as saldo
+                          from public.pedido_items pi
+                         where pi.pedido_id = pe.id and pi.es_preventa and pi.cancelado_en is null) s
+   where pe.estado = 'preventa_anticipo' and pe.preventa_lista_en is not null and s.saldo > 0
+     and exists (select 1 from public.pagos g where g.pedido_id = pe.id and g.estado = 'aprobado'
+                  and g.concepto in ('completo','anticipo'))
+     and not exists (select 1 from public.pagos g
+                      where g.pedido_id = pe.id and g.concepto = 'saldo' and g.estado = 'pendiente')
+     and (p_pedidos is null or pe.id = any (p_pedidos));
+  get diagnostics n = row_count;
+  v := v || jsonb_build_object('b5_saldos_creados', n);
+
+  -- (d) Saldo pendiente sin plazo en una preventa marcada: el mismo plazo de (c).
+  update public.pagos g
+     set vence_en = greatest(public._fin_de_dia(pe.preventa_lista_en + v_liq), now() + interval '48 hours')
+    from public.pedidos pe
+   where pe.id = g.pedido_id and g.concepto = 'saldo' and g.estado = 'pendiente' and g.vence_en is null
+     and pe.estado = 'preventa_anticipo' and pe.preventa_lista_en is not null
+     and (p_pedidos is null or pe.id = any (p_pedidos));
+  get diagnostics n = row_count;
+  v := v || jsonb_build_object('b5_saldos_con_plazo', n);
+
+  -- B6 · renglones de preventa: llegada prometida (fin de mes; el respaldo de 60
+  -- días vale solo aquí), anticipo mínimo y llegada registrada de los ya marcados.
+  update public.pedido_items pi
+     set llegada_prometida = coalesce(pi.llegada_prometida, greatest(
+           public._fin_de_mes(coalesce(
+             (select pr.fecha_estimada_llegada
+                from public.variantes va join public.productos pr on pr.id = va.producto_id
+               where va.id = pi.variante_id),
+             (pe.creado_en at time zone 'America/Mexico_City')::date + public._plazo('llegada_sin_fecha_dias')::int)),
+           (pe.creado_en at time zone 'America/Mexico_City')::date)),
+         anticipo_minimo = coalesce(pi.anticipo_minimo, pi.anticipo_monto),
+         llegada_registrada_en = case
+           when pi.llegada_registrada_en is null and pi.cancelado_en is null
+                and (pe.preventa_lista_en is not null
+                     or pe.estado in ('pagado','en_preparacion','enviado','en_reparto','entregado'))
+           then coalesce(pe.preventa_lista_en,
+                         (select min(ap.creado_en) from public.auditoria_pedidos ap
+                           where ap.tabla = 'pedidos' and ap.registro_id = pe.id and ap.accion = 'UPDATE'
+                             and ap.datos_despues ->> 'estado' = 'pagado'),
+                         pe.creado_en)
+           else pi.llegada_registrada_en end
+    from public.pedidos pe
+   where pe.id = pi.pedido_id and pi.es_preventa
+     and (pi.llegada_prometida is null or pi.anticipo_minimo is null
+          or (pi.llegada_registrada_en is null and pi.cancelado_en is null
+              and (pe.preventa_lista_en is not null
+                   or pe.estado in ('pagado','en_preparacion','enviado','en_reparto','entregado'))))
+     and (p_pedidos is null or pe.id = any (p_pedidos));
+  get diagnostics n = row_count;
+  v := v || jsonb_build_object('b6_renglones', n);
+
+  -- B7 · el pago inicial de un pedido con preventa es 'anticipo' (el sitio viejo
+  -- solo distingue 'saldo': acciones-admin.ts:62-80, cuenta/pedidos/[numero]).
+  update public.pagos g set concepto = 'anticipo'
+   where g.concepto = 'completo'
+     and exists (select 1 from public.pedido_items pi where pi.pedido_id = g.pedido_id and pi.es_preventa)
+     and (p_pedidos is null or g.pedido_id = any (p_pedidos));
+  get diagnostics n = row_count;
+  v := v || jsonb_build_object('b7_anticipos', n);
+
+  -- B8 · pagos iniciales de $0 pendientes de pedidos abiertos.
+  n := 0;
+  for r in
+    select g.id from public.pagos g join public.pedidos pe on pe.id = g.pedido_id
+     where g.estado = 'pendiente' and g.monto = 0 and g.concepto in ('completo','anticipo')
+       and pe.estado in ('pendiente_pago','por_validar')
+       and (p_pedidos is null or pe.id = any (p_pedidos))
+     order by g.id
+  loop
+    perform public._aprobar_pago_sin_monto(r.id);
+    n := n + 1;
+  end loop;
+  v := v || jsonb_build_object('b8_pagos_cero', n);
+
+  -- B10 · compensaciones de legado de los saldos de preventas vencidas.
+  n := 0;
+  for r in
+    select sf.id as saldo_id, sf.pedido_origen_id as pedido_id, sf.creado_en,
+           coalesce(sf.monto_original, sf.monto) as monto, coalesce(pe.saldo_aplicado, 0) as saldo_aplicado,
+           (select coalesce(sum(coalesce(g.monto_recibido, g.monto)), 0) from public.pagos g
+             where g.pedido_id = pe.id and g.estado = 'aprobado') as pagado
+      from public.saldos_a_favor sf
+      join public.pedidos pe on pe.id = sf.pedido_origen_id
+     where sf.origen = 'anticipo_no_liquidado' and pe.estado = 'cancelado'
+       and not exists (select 1 from public.compensaciones k where k.saldo_id = sf.id)
+       and (p_pedidos is null or pe.id = any (p_pedidos))
+  loop
+    continue when r.pagado + r.saldo_aplicado <= 0;
+    insert into public.compensaciones (pedido_id, causa, opciones, monto_de_pago, monto_de_saldo, estado,
+                                       opcion_elegida, monto_credito, saldo_id, elegido_en, elegido_por,
+                                       sin_caducidad, nota, creado_en)
+    values (r.pedido_id, 'no_liquidado', array['credito'], r.pagado, r.saldo_aplicado, 'credito_emitido',
+            'credito', r.monto, r.saldo_id, r.creado_en, 'sistema', true, 'legado', r.creado_en);
+    n := n + 1;
+  end loop;
+  v := v || jsonb_build_object('b10_compensaciones', n);
+
+  perform set_config('saskesita.aviso_especifico', v_prev, true);
+  return v;
+end;
+$$;
+revoke all on function public._relleno_0036(uuid[]) from public, anon, authenticated, service_role;
+
+-- [C] Informe genérico (B9; mapa §4.1). Ningún subplan lo edita: lista el md5
+-- de cada función de public por nombre, así que cubre las de todos.
+create or replace function public._informe_0036(p_relleno jsonb default null)
+returns table (orden int, chequeo text, valor text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select t.orden, t.chequeo, t.valor from (
+    select 1 as orden, 'version_esquema' as chequeo, public.version_esquema()::text as valor
+    union all
+    select 2, 'relleno', coalesce(p_relleno::text, '(sin relleno)')
+    union all
+    select 3, 'cron_jobs',
+           (select string_agg(j.jobid || ':' || j.jobname || ':' || j.schedule || ':' || j.active, ' | ' order by j.jobid)
+              from cron.job j)
+    union all
+    select 4, 'descuadre_reservas (I4)',
+           (select count(*)::text || coalesce(': ' || string_agg(left(d.variante_id::text, 8) || ' reservado '
+                                                                || d.reservado || ' esperado ' || d.esperado, ', '), '')
+              from public._descuadre_reservas() d)
+    union all
+    select 5, 'i1_por_validar_sin_ronda',
+           (select count(*)::text || coalesce(': ' || string_agg(pe.numero, ', '), '')
+              from public.pedidos pe
+             where pe.estado = 'por_validar'
+               and not exists (select 1 from public.comprobantes co join public.pagos g on g.id = co.pago_id
+                                where g.pedido_id = pe.id and g.estado = 'pendiente' and co.estado_revision = 'en_revision'))
+    union all
+    select 6, 'i1_pendiente_pago_con_ronda',
+           (select count(*)::text || coalesce(': ' || string_agg(pe.numero, ', '), '')
+              from public.pedidos pe
+             where pe.estado = 'pendiente_pago'
+               and exists (select 1 from public.comprobantes co join public.pagos g on g.id = co.pago_id
+                            where g.pedido_id = pe.id and g.estado = 'pendiente' and co.estado_revision = 'en_revision'))
+    union all
+    select 7, 'rechazos_de_legado_abiertos',
+           (select count(*)::text || coalesce(': ' || string_agg(distinct pe.numero, ', '), '')
+              from public.pagos g join public.pedidos pe on pe.id = g.pedido_id
+             where g.tipo = 'transferencia_manual' and g.estado = 'rechazado' and pe.estado <> 'cancelado')
+    union all
+    select 8, 'preventas_sin_apartar_por_falta_de_pieza', coalesce(p_relleno -> 'b5_sin_pieza', '[]'::jsonb)::text
+    union all
+    select 9, 'contra_entrega_fuera_de_pendiente_con_pago_pendiente (tipo #1005)',
+           (select count(*)::text || coalesce(': ' || string_agg(pe.numero || '=' || pe.estado, ', '), '')
+              from public.pedidos pe
+             where pe.metodo_pago = 'contra_entrega' and pe.estado not in ('pendiente_pago','cancelado')
+               and exists (select 1 from public.pagos g where g.pedido_id = pe.id and g.estado = 'pendiente'))
+    union all
+    select 10, 'requiere_reembolso',
+           (select count(*)::text || coalesce(': ' || string_agg(pe.numero, ', '), '')
+              from public.pedidos pe where pe.requiere_reembolso)
+    union all
+    select 11, 'preventas_activas_con_fecha_vencida',
+           (select count(*)::text || coalesce(': ' || string_agg(pr.nombre || ' (' || pr.fecha_estimada_llegada || ')', ', '), '')
+              from public.productos pr
+             where pr.es_preventa and pr.estado = 'activo' and pr.fecha_estimada_llegada < current_date)
+    union all
+    select 12, 'comprobantes_archivados_de_legado',
+           (select count(*)::text from public.comprobantes co where co.origen = 'legado' and co.estado_revision = 'archivado')
+    union all
+    select 13, 'cancelados_por_origen',
+           (select string_agg(x.o || '=' || x.n, ', ' order by x.o)
+              from (select coalesce(pe.cancelado_origen, '(sin origen)') as o, count(*) as n
+                      from public.pedidos pe where pe.estado = 'cancelado' group by 1) x)
+    union all
+    select (100 + row_number() over (order by p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid)))::int,
+           'md5 ' || p.proname || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')',
+           md5(p.prosrc)
+      from pg_catalog.pg_proc p
+     where p.pronamespace = 'public'::regnamespace
+       and not exists (select 1 from pg_catalog.pg_depend d
+                        where d.classid = 'pg_catalog.pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+  ) t
+  order by t.orden;
+$$;
+revoke all on function public._informe_0036(jsonb) from public, anon, authenticated, service_role;
+
+-- Corre el relleno una vez y guarda sus conteos para el informe (después del commit).
+create temp table if not exists _resultado_relleno_0036 (r jsonb);
+truncate pg_temp._resultado_relleno_0036;
+insert into pg_temp._resultado_relleno_0036 select public._relleno_0036();
+
 -- ── R2 · triggers de comprobantes (Tarea 10) ────────────────────────────────
 
 -- Trigger 1 (§2.1). Bloquea pago → pedido (orden de §3.1). El FOR UPDATE del
@@ -1878,3 +2283,8 @@ create trigger trg_comprobantes_inmutables
 -- <<< 0036 §R
 
 commit;
+
+
+-- Informe (B9). Es la última consulta: el SQL Editor muestra su resultado.
+-- Copia la tabla completa al runbook y compara los md5 con la base local.
+select * from public._informe_0036((select r from pg_temp._resultado_relleno_0036 limit 1));
