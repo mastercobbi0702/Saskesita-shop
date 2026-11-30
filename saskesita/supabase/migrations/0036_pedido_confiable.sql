@@ -568,9 +568,9 @@ create policy terminos_versiones_select_publico on public.terminos_versiones
   for select to anon, authenticated using (true);
 
 -- §1.7: el personal solo LEE estas tablas; escriben las RPC SECURITY DEFINER.
--- La tienda web no les escribe directo (verificado con grep), salvo el
--- movimiento «best-effort» de acciones-productos.ts:455, que deja de guardarse
--- (ver «Cambios propuestos al mapa», punto 4).
+-- La tienda web no les escribe directo (verificado con grep): el editor de
+-- productos ajusta el stock con la RPC ajustar_inventario (cb3320b), que deja
+-- el movimiento en la bitácora; de movimientos_inventario solo lee.
 drop policy if exists pagos_admin_all on public.pagos;
 create policy pagos_admin_all on public.pagos
   for select to authenticated using (public.es_admin());
@@ -1596,8 +1596,8 @@ create trigger trg_pedidos_escritura_directa
   before update on public.pedidos
   for each row execute function public._pedidos_escritura_directa();
 
--- El alta de variantes inserta inventario y el editor cambia stock_actual
--- (acciones-productos.ts:245, 441, 487): solo stock_reservado queda fuera.
+-- El alta de variantes inserta inventario (acciones-productos.ts) y el editor
+-- cambia stock_actual con ajustar_inventario: solo stock_reservado queda fuera.
 create or replace function public._inventario_reservado_directo()
 returns trigger
 language plpgsql
