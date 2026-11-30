@@ -2890,6 +2890,96 @@ $$;
 revoke all on function public.adjuntar_comprobante_panel(uuid, text, text, text, date) from public, anon, authenticated;
 grant execute on function public.adjuntar_comprobante_panel(uuid, text, text, text, date) to authenticated;
 
+-- ── B9 · Extender plazos (spec §3.6 «Plazos», §6) ──────────────────────────
+create or replace function public.extender_plazo_pago(p_pago_id uuid, p_horas int, p_motivo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pago   record;
+  v_estado public.estado_pedido;
+  v_motivo text := btrim(coalesce(p_motivo, ''));
+  v_vence  timestamptz;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  if p_horas is null or p_horas not between 1 and 168 then raise exception 'HORAS_FUERA_DE_RANGO'; end if;
+  if char_length(v_motivo) not between 5 and 500 then raise exception 'MOTIVO_INVALIDO'; end if;
+
+  -- Locks (§3.1): pago → pedido.
+  select id, pedido_id, estado, vence_en, cerrado_en into v_pago
+    from public.pagos where id = p_pago_id for update;
+  if not found then raise exception 'PAGO_INEXISTENTE'; end if;
+  select estado into v_estado from public.pedidos where id = v_pago.pedido_id for update;
+  if v_estado = 'cancelado' then raise exception 'PEDIDO_CERRADO'; end if;
+  -- El saldo «esperando aviso» (vence_en nulo) arranca con iniciar_plazo_liquidacion (3d).
+  if v_pago.estado <> 'pendiente' or v_pago.cerrado_en is not null or v_pago.vence_en is null then
+    raise exception 'PAGO_NO_PENDIENTE';
+  end if;
+
+  v_vence := greatest(v_pago.vence_en, now()) + make_interval(hours => p_horas);
+  update public.pagos
+     set vence_en = v_vence,
+         -- Mismo criterio que el rechazo: el recordatorio se rearma solo si le
+         -- queda su ventana más 12 h.
+         recordatorio_en = case
+           when v_vence - now() > make_interval(hours => public._plazo('recordatorio_horas_antes')::int + 12)
+             then null else recordatorio_en end
+   where id = p_pago_id;
+
+  -- El cambio ya lo registra trg_audit_pagos; esta fila guarda el porqué.
+  insert into public.auditoria_pedidos(tabla, registro_id, accion, datos_antes, datos_despues)
+  values ('pagos', p_pago_id, 'EXTENDER_PLAZO',
+          jsonb_build_object('vence_en', v_pago.vence_en),
+          jsonb_build_object('vence_en', v_vence, 'horas', p_horas, 'motivo', v_motivo));
+
+  perform public._encolar_aviso(v_pago.pedido_id, 'plazo_extendido', 'clienta',
+    jsonb_build_object('pago_id', p_pago_id, 'vence_en', v_vence),
+    'ext:' || p_pago_id || ':' || floor(extract(epoch from v_vence))::bigint, v_vence);
+
+  return jsonb_build_object('ok', true, 'vence_en', v_vence);
+end;
+$$;
+revoke all on function public.extender_plazo_pago(uuid, int, text) from public, anon, authenticated;
+grant execute on function public.extender_plazo_pago(uuid, int, text) to authenticated;
+
+-- Para cuando se pausa la subida o falla el correo (§10 caso 35).
+create or replace function public.extender_plazos_masivo(p_horas int, p_motivo text)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r      record;
+  v_cont int := 0;
+begin
+  if not public.es_personal('{administradora}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  if p_horas is null or p_horas not between 1 and 48 then raise exception 'HORAS_FUERA_DE_RANGO'; end if;
+  if char_length(btrim(coalesce(p_motivo, ''))) not between 5 and 500 then raise exception 'MOTIVO_INVALIDO'; end if;
+
+  for r in
+    select pg.id
+      from public.pagos pg
+      join public.pedidos pe on pe.id = pg.pedido_id
+     where pg.tipo = 'transferencia_manual' and pg.estado = 'pendiente' and pg.cerrado_en is null
+       and pg.vence_en > now() and pg.vence_en <= now() + interval '24 hours'
+       and pe.estado <> 'cancelado'
+       and not exists (select 1 from public.comprobantes c
+                        where c.pago_id = pg.id and c.estado_revision = 'en_revision')
+     order by pg.id
+     for update of pg skip locked
+  loop
+    perform public.extender_plazo_pago(r.id, p_horas, p_motivo);
+    v_cont := v_cont + 1;
+  end loop;
+  return v_cont;
+end;
+$$;
+revoke all on function public.extender_plazos_masivo(int, text) from public, anon, authenticated;
+grant execute on function public.extender_plazos_masivo(int, text) to authenticated;
+
 -- <<< 0036 §B
 
 
