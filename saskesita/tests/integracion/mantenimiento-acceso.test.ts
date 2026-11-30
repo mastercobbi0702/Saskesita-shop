@@ -109,12 +109,14 @@ describe.skipIf(!HAY_DB)("Mantenimiento: huérfanos y anuncio de enlaces (0036 �
       );
       expect(deCancelado.rows).toHaveLength(0);
 
-      // Otras suites crean pedidos en paralelo: n2 puede no ser 0, pero debe
-      // contar exactamente las filas nuevas con la clave de este corte.
+      // Otras suites crean pedidos y emiten avisos de seguridad en paralelo (con el
+      // mismo epoch si caen en el mismo segundo): n2 puede no ser 0, y solo cuentan
+      // las filas de esta transacción (creado_en = now()) con la clave de este corte.
       const conCorte = async () =>
         Number((await c.query<{ n: string }>(
           `select count(*) as n from public.avisos
-            where clave_idem like '%:enlace_pedido:' || floor(extract(epoch from $1::timestamptz))::bigint`,
+            where creado_en = now()
+              and clave_idem like '%:enlace_pedido:' || floor(extract(epoch from $1::timestamptz))::bigint`,
           [ped!.creado_en],
         )).rows[0].n);
       const antes = await conCorte();
