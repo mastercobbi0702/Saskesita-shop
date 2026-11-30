@@ -368,6 +368,31 @@ describe.skipIf(!HAY_DB)("3a · esquema de 0036 en la BD local", () => {
     });
   });
 
+  it("guarda de archivo_o_nota: re-ejecutable con comprobante «del banco»; aborta solo con filas que violan", async () => {
+    const bloque = SQL_0036.slice(
+      SQL_0036.indexOf("-- >>> 0036 §0"),
+      SQL_0036.indexOf("-- <<< 0036 §0"),
+    );
+    const desde = SQL_0036.indexOf("select pg_temp._guarda_0036('chk_comprobantes_archivo_o_nota'");
+    expect(desde).toBeGreaterThan(0);
+    const guarda = SQL_0036.slice(desde, SQL_0036.indexOf("$q$);", desde) + 5);
+    await enTransaccion(async (c) => {
+      await c.query(bloque);
+      // Legítimo: origen 'panel', sin archivo, con nota de 5 o más caracteres (lo permite el CHECK).
+      await c.query(
+        "insert into public.comprobantes (pago_id, archivo_url, origen, nota) values ($1, null, 'panel', 'Lo vi en mi banco')",
+        [contado.pagoId],
+      );
+      expect(await errorSql(c, guarda)).toBeNull();
+      // Violación (solo existe con el CHECK suelto): sin archivo y sin nota de panel.
+      await c.query("alter table public.comprobantes drop constraint chk_comprobantes_archivo_o_nota");
+      await c.query("insert into public.comprobantes (pago_id, archivo_url, origen) values ($1, null, 'cuenta')", [
+        contado.pagoId,
+      ]);
+      expect(await errorSql(c, guarda)).toMatch(/GUARDA_0036 chk_comprobantes_archivo_o_nota: 1 fila\(s\)/);
+    });
+  });
+
   it("_descuadre_reservas: los pedidos de prueba cuadran (I4)", async () => {
     const filas = await consultaPg("select * from public._descuadre_reservas($1::uuid[])", [
       [contado.varianteId, preventa.varianteId],

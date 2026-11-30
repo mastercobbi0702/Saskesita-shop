@@ -411,7 +411,8 @@ alter table public.pagos add constraint chk_pagos_monto_recibido
 -- comprobantes: «lo vi en mi banco» no trae archivo, pero sí una nota del panel.
 -- coalesce: un CHECK que da NULL se acepta; sin él, nota o motivo nulos pasarían.
 select pg_temp._guarda_0036('chk_comprobantes_archivo_o_nota',
-  $q$select id from public.comprobantes where archivo_url is null$q$);
+  $q$select id from public.comprobantes where archivo_url is null
+     and not (origen = 'panel' and coalesce(char_length(btrim(nota)), 0) >= 5)$q$);
 alter table public.comprobantes drop constraint if exists chk_comprobantes_archivo_o_nota;
 alter table public.comprobantes add constraint chk_comprobantes_archivo_o_nota
   check (archivo_url is not null or (origen = 'panel' and coalesce(char_length(btrim(nota)), 0) >= 5));
