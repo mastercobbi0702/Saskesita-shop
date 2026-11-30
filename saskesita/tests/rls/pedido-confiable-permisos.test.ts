@@ -44,6 +44,11 @@ const FUNCIONES_3A: [string, Permisos][] = [
   ["public._audit_dias_inhabiles()", C],
   ["public._terminos_inmutables()", C],
   // Tarea 6
+  ["public._hash(text)", C],
+  ["public._nuevo_token()", C],
+  ["public._emitir_acceso(uuid,text)", C],
+  ["public._acceso_pedido(text,text,uuid)", C],
+  ["public._encolar_aviso(uuid,text,text,jsonb,text,timestamptz,timestamptz)", C],
   // Tarea 7
   // Tarea 8
 ];

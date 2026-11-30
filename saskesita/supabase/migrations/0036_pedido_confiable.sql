@@ -1016,6 +1016,133 @@ grant execute on function public.obtener_terminos(text) to anon, authenticated, 
 
 -- ── A8 · token, acceso y bandeja de avisos (Tarea 6) ────────────────────────
 
+create or replace function public._hash(p_texto text)
+returns bytea
+language sql
+immutable
+security definer
+set search_path = ''
+as $$ select extensions.digest(p_texto, 'sha256') $$;
+revoke all on function public._hash(text) from public, anon, authenticated, service_role;
+
+-- 32 bytes al azar en base64url sin relleno: 'skp_' + 43 caracteres.
+create or replace function public._nuevo_token()
+returns text
+language sql
+volatile
+security definer
+set search_path = ''
+as $$
+  select 'skp_' || translate(rtrim(encode(extensions.gen_random_bytes(32), 'base64'), '='), '+/', '-_')
+$$;
+revoke all on function public._nuevo_token() from public, anon, authenticated, service_role;
+
+-- La BD guarda solo el hash; el token en claro sale una sola vez.
+create or replace function public._emitir_acceso(p_pedido_id uuid, p_origen text)
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_token text := public._nuevo_token();
+begin
+  insert into public.pedido_accesos (pedido_id, token_hash, origen, expira_en)
+  values (p_pedido_id, public._hash(v_token), p_origen,
+          now() + make_interval(days => public._plazo('enlace_dias')::int));
+  return v_token;
+end;
+$$;
+revoke all on function public._emitir_acceso(uuid, text) from public, anon, authenticated, service_role;
+
+-- STABLE y sin escrituras: la usan mi_pedido y contexto_subida (3c), que son
+-- STABLE. El número se normaliza como _pedido_por_numero (3c).
+create or replace function public._acceso_pedido(p_numero text, p_token text, p_auth_uid uuid)
+returns table (pedido_id uuid, acceso_id uuid, por_sesion boolean)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_exacto  text := upper(btrim(coalesce(p_numero, '')));
+  v_digitos text;
+  v_pedido  uuid;
+begin
+  if v_exacto = '' or length(v_exacto) > 20 then
+    return;
+  end if;
+  if v_exacto ~ '^(SK-?|#)?[0-9]+$' then
+    v_digitos := nullif(ltrim(regexp_replace(v_exacto, '[^0-9]', '', 'g'), '0'), '');
+  end if;
+  select pe.id into v_pedido
+    from public.pedidos pe
+   where pe.eliminado_en is null
+     and pe.numero in (v_exacto,
+                       'SK-' || lpad(v_digitos, greatest(5, length(v_digitos)), '0'),
+                       '#' || v_digitos)
+   order by (pe.numero = v_exacto) desc
+   limit 1;
+  if v_pedido is null then
+    return;
+  end if;
+
+  if p_auth_uid is not null and exists (
+       select 1 from public.pedidos pe
+         join public.clientes cl on cl.id = pe.cliente_id
+        where pe.id = v_pedido and cl.auth_user_id = p_auth_uid) then
+    return query select v_pedido, null::uuid, true;
+    return;
+  end if;
+
+  if coalesce(p_token, '') <> '' then
+    return query
+      select a.pedido_id, a.id, false
+        from public.pedido_accesos a
+       where a.pedido_id = v_pedido
+         and a.token_hash = public._hash(p_token)
+         and a.revocado_en is null
+         and a.expira_en > now()
+       limit 1;
+  end if;
+end;
+$$;
+revoke all on function public._acceso_pedido(text, text, uuid) from public, anon, authenticated, service_role;
+
+-- Corte de activación (spec §7): con la tienda apagada el aviso nace descartado
+-- y nunca se manda después; el tipo 'prueba' está exento.
+create or replace function public._encolar_aviso(p_pedido_id uuid, p_tipo text, p_para text, p_datos jsonb,
+                                                 p_clave_idem text, p_caduca_en timestamptz,
+                                                 p_enviar_desde timestamptz default now())
+returns bigint
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_inactivo boolean := p_tipo <> 'prueba'
+    and not coalesce((public._config('pedido_confiable') ->> 'activo')::boolean, false);
+  v_id bigint;
+begin
+  insert into public.avisos (pedido_id, tipo, para, datos, clave_idem, caduca_en, enviar_desde,
+                             descartado_en, ultimo_error)
+  values (p_pedido_id, p_tipo, p_para, coalesce(p_datos, '{}'::jsonb), p_clave_idem, p_caduca_en,
+          coalesce(p_enviar_desde, now()),
+          case when v_inactivo then now() end,
+          case when v_inactivo then 'inactivo' end)
+  on conflict (clave_idem) do nothing
+  returning id into v_id;
+  if v_id is null then
+    select a.id into v_id from public.avisos a where a.clave_idem = p_clave_idem;
+  end if;
+  return v_id;
+end;
+$$;
+revoke all on function public._encolar_aviso(uuid, text, text, jsonb, text, timestamptz, timestamptz)
+  from public, anon, authenticated, service_role;
+
 -- ── A9 · bolsa, compensaciones, saldo y pago de $0 (Tarea 7) ────────────────
 
 -- ── A10 · defensas de pagos, pedidos, inventario, clientes y bitácora (Tarea 8)
