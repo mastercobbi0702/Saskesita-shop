@@ -1145,6 +1145,280 @@ revoke all on function public._encolar_aviso(uuid, text, text, jsonb, text, time
 
 -- ── A9 · bolsa, compensaciones, saldo y pago de $0 (Tarea 7) ────────────────
 
+-- §2.1 punto 12 y A.5 (decisión 5; H1: expira_en es date): el saldo nuevo vence
+-- al año en hora del Centro, salvo el de la regla 'saldo_a_favor' de A.3
+-- (bandera saskesita.saldo_sin_caducidad). El monto baja con el uso parcial
+-- (0034:240), por eso se guarda el original para cuadrar.
+create or replace function public._saldos_monto_original()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.monto_original := coalesce(new.monto_original, new.monto);
+  if coalesce(current_setting('saskesita.saldo_sin_caducidad', true), '') = 'on' then
+    new.expira_en := null;
+  else
+    new.expira_en := coalesce(new.expira_en,
+      ((now() at time zone 'America/Mexico_City')::date + interval '1 year')::date);
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._saldos_monto_original() from public, anon, authenticated, service_role;
+drop trigger if exists trg_saldos_monto_original on public.saldos_a_favor;
+create trigger trg_saldos_monto_original
+  before insert on public.saldos_a_favor
+  for each row execute function public._saldos_monto_original();
+
+-- §9.6. R = lo aprobado; S = saldo aplicado; Kp/Ks = compensaciones vivas;
+-- Sr = saldo 'otro' devuelto por reponer_credito_pedido (sin compensación).
+create or replace function public._bolsa(p_pedido_id uuid)
+returns table (r numeric, s numeric, kp numeric, ks numeric, sr numeric, bp numeric, bs numeric)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with v as (
+    select
+      coalesce((select sum(coalesce(g.monto_recibido, g.monto)) from public.pagos g
+                 where g.pedido_id = p_pedido_id and g.estado = 'aprobado'), 0) as r,
+      coalesce((select pe.saldo_aplicado from public.pedidos pe where pe.id = p_pedido_id), 0) as s,
+      coalesce((select sum(k.monto_de_pago) from public.compensaciones k
+                 where k.pedido_id = p_pedido_id
+                   and k.estado not in ('cancelada','sin_efecto','propuesta')), 0) as kp,
+      coalesce((select sum(k.monto_de_saldo) from public.compensaciones k
+                 where k.pedido_id = p_pedido_id
+                   and k.estado not in ('cancelada','sin_efecto','propuesta')), 0) as ks,
+      coalesce((select sum(coalesce(sf.monto_original, sf.monto)) from public.saldos_a_favor sf
+                 where sf.pedido_origen_id = p_pedido_id and sf.origen = 'otro'
+                   and not exists (select 1 from public.compensaciones k where k.saldo_id = sf.id)), 0) as sr
+  )
+  select v.r, v.s, v.kp, v.ks, v.sr, v.r - v.kp, v.s - v.ks - v.sr from v;
+$$;
+revoke all on function public._bolsa(uuid) from public, anon, authenticated, service_role;
+
+-- §2.1 trigger 11 e I7, con la bonificación fuera de la bolsa (A.4). Bloquea el
+-- pedido antes de contar, así dos compensaciones simultáneas no se pasan.
+-- Orden de locks (§3): en un UPDATE la fila de la compensación ya está tomada
+-- cuando corre este trigger, así que quien actualice una compensación DEBE
+-- bloquear antes el pedido (como _emitir_credito); si no, choca con ella.
+create or replace function public._compensaciones_tope()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_viva   boolean := new.estado not in ('cancelada','sin_efecto','propuesta');
+  v_r      numeric;
+  v_s      numeric;
+  v_kp     numeric;
+  v_ks     numeric;
+  v_transf numeric;
+  v_sr     numeric;
+begin
+  perform 1 from public.pedidos where id = new.pedido_id for update;
+  select coalesce(sum(coalesce(g.monto_recibido, g.monto)), 0) into v_r
+    from public.pagos g where g.pedido_id = new.pedido_id and g.estado = 'aprobado';
+  select coalesce(pe.saldo_aplicado, 0) into v_s from public.pedidos pe where pe.id = new.pedido_id;
+  select coalesce(sum(k.monto_de_pago), 0) + case when v_viva then new.monto_de_pago else 0 end,
+         coalesce(sum(k.monto_de_saldo), 0) + case when v_viva then new.monto_de_saldo else 0 end,
+         coalesce(sum(k.monto_transferir - k.monto_bonificacion) filter (where k.estado = 'transferido'), 0)
+           + case when new.estado = 'transferido'
+                  then coalesce(new.monto_transferir, 0) - new.monto_bonificacion else 0 end
+    into v_kp, v_ks, v_transf
+    from public.compensaciones k
+   where k.pedido_id = new.pedido_id and k.id <> new.id
+     and k.estado not in ('cancelada','sin_efecto','propuesta');
+  select coalesce(sum(coalesce(sf.monto_original, sf.monto)), 0) into v_sr
+    from public.saldos_a_favor sf
+   where sf.pedido_origen_id = new.pedido_id and sf.origen = 'otro'
+     and sf.id is distinct from new.saldo_id
+     and not exists (select 1 from public.compensaciones k where k.saldo_id = sf.id and k.id <> new.id);
+  if v_kp > v_r or v_ks + v_sr > v_s or v_transf > v_kp then
+    raise exception 'BOLSA_EXCEDIDA';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._compensaciones_tope() from public, anon, authenticated, service_role;
+drop trigger if exists trg_compensaciones_tope on public.compensaciones;
+create trigger trg_compensaciones_tope
+  before insert or update on public.compensaciones
+  for each row execute function public._compensaciones_tope();
+
+-- [C] Toda compensación nace aquí (3b, 3d, 3e, 3f).
+create or replace function public._crear_compensacion(p_pedido_id uuid, p_causa text, p_opciones text[],
+                                                      p_monto_de_pago numeric, p_monto_de_saldo numeric,
+                                                      p_pago_id uuid default null, p_item_ids uuid[] default null,
+                                                      p_estado text default 'esperando_eleccion',
+                                                      p_nota text default null)
+returns uuid
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_bono jsonb := coalesce(public._config('compensaciones_preventa'), '{}'::jsonb);
+  v_id   uuid;
+begin
+  insert into public.compensaciones (pedido_id, pedido_item_ids, pago_id, causa, opciones,
+                                     monto_de_pago, monto_de_saldo, bono_pct, estado, propuesta_en,
+                                     nota, creado_por)
+  values (p_pedido_id, p_item_ids, p_pago_id, p_causa, p_opciones,
+          coalesce(p_monto_de_pago, 0), coalesce(p_monto_de_saldo, 0),
+          case when p_causa in ('proveedor','retraso') and coalesce((v_bono ->> 'bono_activo')::boolean, false)
+               then coalesce((v_bono ->> 'bono_pct')::numeric, 0) else 0 end,
+          coalesce(p_estado, 'esperando_eleccion'),
+          case when p_estado = 'propuesta' then now() end,
+          p_nota, auth.uid())
+  returning id into v_id;
+  if p_item_ids is not null then
+    insert into public.compensacion_renglones (pedido_item_id, compensacion_id)
+    select distinct u, v_id from unnest(p_item_ids) as u;
+  end if;
+  return v_id;
+end;
+$$;
+revoke all on function public._crear_compensacion(uuid, text, text[], numeric, numeric, uuid, uuid[], text, text)
+  from public, anon, authenticated, service_role;
+
+-- [C] Emite el saldo a favor de una compensación (§9.6 «Crédito»; A.4).
+create or replace function public._emitir_credito(p_compensacion_id uuid)
+returns uuid
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  c         public.compensaciones;
+  v_pedido  uuid;
+  v_cliente uuid;
+  v_v       numeric;
+  v_monto   numeric;
+  v_saldo   uuid;
+  v_prev    text;
+begin
+  select k.pedido_id into v_pedido from public.compensaciones k where k.id = p_compensacion_id;
+  if v_pedido is null then
+    return null;
+  end if;
+  perform 1 from public.pedidos where id = v_pedido for update;        -- orden: pedido → compensación
+  select * into c from public.compensaciones where id = p_compensacion_id for update;
+  if c.saldo_id is not null then
+    return c.saldo_id;
+  end if;
+  if c.estado not in ('esperando_eleccion','por_transferir','credito_pendiente_cuenta') then
+    return null;
+  end if;
+
+  select pe.cliente_id into v_cliente from public.pedidos pe where pe.id = c.pedido_id;
+  select coalesce(sum(pi.anticipo_monto), 0) into v_v
+    from public.pedido_items pi where pi.id = any (coalesce(c.pedido_item_ids, '{}'::uuid[]));
+  -- El bono solo va sobre V (lo pagado por los renglones cancelados), nunca sobre el envío.
+  v_monto := coalesce(c.monto_credito,
+                      round(c.monto_base + least(v_v, c.monto_base) * c.bono_pct / 100, 2) + c.monto_bonificacion);
+
+  if v_cliente is null then
+    update public.compensaciones
+       set estado = 'credito_pendiente_cuenta', opcion_elegida = 'credito',
+           monto_credito = v_monto, actualizado_en = now()
+     where id = c.id;
+    return null;
+  end if;
+
+  v_prev := coalesce(current_setting('saskesita.saldo_sin_caducidad', true), '');
+  if c.sin_caducidad then
+    perform set_config('saskesita.saldo_sin_caducidad', 'on', true);
+  end if;
+  insert into public.saldos_a_favor (cliente_id, monto, origen, estado, pedido_origen_id)
+  values (v_cliente, v_monto,
+          (case when c.causa = 'no_liquidado' then 'anticipo_no_liquidado' else 'otro' end)::public.origen_saldo,
+          'disponible', c.pedido_id)
+  returning id into v_saldo;
+  perform set_config('saskesita.saldo_sin_caducidad', v_prev, true);
+
+  update public.compensaciones
+     set estado = 'credito_emitido', opcion_elegida = coalesce(opcion_elegida, 'credito'),
+         monto_credito = v_monto, saldo_id = v_saldo, elegido_en = coalesce(elegido_en, now()),
+         actualizado_en = now()
+   where id = c.id;
+  return v_saldo;
+end;
+$$;
+revoke all on function public._emitir_credito(uuid) from public, anon, authenticated, service_role;
+
+-- [C] Pago de $0 (a pagar = 0, o envío extra que absorbe la tienda, A.1.1).
+-- Orden de locks: pago → pedido → inventario por variante_id.
+create or replace function public._aprobar_pago_sin_monto(p_pago_id uuid)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  g        public.pagos;
+  v_estado public.estado_pedido;
+  r        record;
+begin
+  select * into g from public.pagos where id = p_pago_id for update;
+  if not found then
+    raise exception 'PAGO_INEXISTENTE';
+  end if;
+  if g.estado = 'aprobado' then
+    return;
+  end if;
+  if g.estado <> 'pendiente' or g.monto <> 0 then
+    raise exception 'PAGO_SIN_COMPROBANTE';
+  end if;
+  select estado into v_estado from public.pedidos where id = g.pedido_id for update;
+
+  if g.concepto = 'envio_extra' then
+    update public.pagos set estado = 'aprobado' where id = g.id;
+    update public.pedidos set existencia_lista_envio_en = coalesce(existencia_lista_envio_en, now())
+     where id = g.pedido_id;
+    return;
+  end if;
+
+  -- shortcut: no hay saldo de $0 (crear_pago_saldo_preventa exige saldo > 0 y 3d
+  -- liquida solo con saldo 0); si algún día aparece, se aprueba en 3d.
+  if g.concepto = 'saldo' or v_estado not in ('pendiente_pago','por_validar') then
+    raise exception 'PEDIDO_ESTADO_NO_VALIDABLE';
+  end if;
+
+  for r in
+    select pi.variante_id, sum(pi.cantidad)::int as c
+      from public.pedido_items pi
+     where pi.pedido_id = g.pedido_id and not pi.es_preventa and pi.variante_id is not null
+     group by pi.variante_id
+     order by pi.variante_id
+  loop
+    update public.inventario
+       set stock_actual = stock_actual - r.c,
+           stock_reservado = greatest(0, stock_reservado - r.c),
+           actualizado_en = now()
+     where variante_id = r.variante_id;
+    insert into public.movimientos_inventario (variante_id, delta, motivo, pedido_id)
+    values (r.variante_id, -r.c, 'venta_web', g.pedido_id);
+  end loop;
+
+  update public.pagos set estado = 'aprobado' where id = g.id;
+  update public.pedidos
+     set estado = case when exists (select 1 from public.pedido_items pi
+                                     where pi.pedido_id = g.pedido_id and pi.es_preventa)
+                       then 'preventa_anticipo'::public.estado_pedido
+                       else 'pagado'::public.estado_pedido end
+   where id = g.pedido_id;
+end;
+$$;
+revoke all on function public._aprobar_pago_sin_monto(uuid) from public, anon, authenticated, service_role;
+
 -- ── A10 · defensas de pagos, pedidos, inventario, clientes y bitácora (Tarea 8)
 
 -- <<< 0036 §A

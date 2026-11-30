@@ -50,6 +50,12 @@ const FUNCIONES_3A: [string, Permisos][] = [
   ["public._acceso_pedido(text,text,uuid)", C],
   ["public._encolar_aviso(uuid,text,text,jsonb,text,timestamptz,timestamptz)", C],
   // Tarea 7
+  ["public._saldos_monto_original()", C],
+  ["public._bolsa(uuid)", C],
+  ["public._compensaciones_tope()", C],
+  ["public._crear_compensacion(uuid,text,text[],numeric,numeric,uuid,uuid[],text,text)", C],
+  ["public._emitir_credito(uuid)", C],
+  ["public._aprobar_pago_sin_monto(uuid)", C],
   // Tarea 8
 ];
 
