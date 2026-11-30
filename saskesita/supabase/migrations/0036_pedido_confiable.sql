@@ -5161,6 +5161,276 @@ end;
 $$;
 revoke all on function public._pena_preventa(uuid, uuid) from public, anon, authenticated, service_role;
 
+-- ── 3d · D5 · Vencimiento L2 (spec A.3, §3.3.3, §9.4; A.1.1 opción A) ────────
+
+-- Vence UN pedido. Devuelve 'vencido', 'recorrido' u 'omitido'. Sin rol: lo
+-- llama la cola y lo prueban las suites solo para su pedido.
+create or replace function public._vencer_preventa(p_pedido_id uuid, p_pago_id uuid)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_p        public.pedidos;
+  v_pg       public.pagos;
+  v_gracia   int := public._plazo('gracia_liquidar_dias')::int;
+  v_liquidar int := public._plazo('liquidar_dias')::int;
+  v_pena     jsonb;
+  v_faltan   text[];
+  v_nuevo    timestamptz;
+  v_n        int;
+  v_retener  boolean;
+  v_c        uuid[];
+  v_r0       uuid[];
+  v_v        numeric;
+  v_exc      numeric;
+  v_envio    numeric;
+  v_monto    numeric;
+  v_queda    boolean;
+  v_dp       numeric;
+  v_ds       numeric;
+  v_comp     uuid;
+  v_comps    uuid[] := '{}';
+  v_prev     text;
+  b          record;
+  r          record;
+begin
+  -- Orden de locks: pago → pedido. SKIP LOCKED: lo que otra operación tiene
+  -- tomado (una subida de comprobante, una cancelación) queda para la siguiente corrida.
+  if p_pago_id is not null then
+    select * into v_pg from public.pagos where id = p_pago_id for update skip locked;
+    if not found then return 'omitido'; end if;
+  end if;
+  -- Los demás pagos pendientes (el cargo envio_extra que cierra _cerrar_envio_extra)
+  -- también van antes del pedido; si uno está tomado, queda para la siguiente corrida.
+  select count(*) into v_n
+    from public.pagos g
+   where g.pedido_id = p_pedido_id and g.estado = 'pendiente' and g.id is distinct from p_pago_id;
+  if v_n > (select count(*) from (select g.id from public.pagos g
+                                   where g.pedido_id = p_pedido_id and g.estado = 'pendiente'
+                                     and g.id is distinct from p_pago_id
+                                   order by g.id
+                                     for update skip locked) x) then
+    return 'omitido';
+  end if;
+  select * into v_p from public.pedidos where id = p_pedido_id for update skip locked;
+  if not found or v_p.estado <> 'preventa_anticipo' then return 'omitido'; end if;
+
+  -- Revalida con todo bloqueado.
+  if p_pago_id is not null then
+    if v_pg.pedido_id <> p_pedido_id or v_pg.concepto <> 'saldo' or v_pg.estado <> 'pendiente'
+       or v_pg.cerrado_en is not null or v_pg.vence_en is null
+       or v_pg.vence_en + make_interval(days => v_gracia) >= now()
+       or exists (select 1 from public.comprobantes c
+                   where c.pago_id = p_pago_id and c.estado_revision = 'en_revision') then
+      return 'omitido';
+    end if;
+  elsif v_p.preventa_lista_en is null
+     or v_p.preventa_lista_en >= now() - make_interval(days => v_liquidar + v_gracia)
+     or exists (select 1 from public.pagos g
+                 where g.pedido_id = p_pedido_id and g.concepto = 'saldo'
+                   and g.estado = 'pendiente' and g.cerrado_en is null) then
+    return 'omitido';
+  end if;
+
+  v_pena := public._pena_preventa(p_pedido_id, p_pago_id);
+
+  -- A.3, COH-02: si lo único que falla son los avisos, se recorre el plazo y no se cancela.
+  if (v_pena ->> 'recorrer')::boolean then
+    v_faltan := array(select jsonb_array_elements_text(v_pena -> 'faltan'));
+    v_n := (v_pena ->> 'recorridos')::int + 1;
+    v_nuevo := case when 'preventa_llego' = any (v_faltan)
+                    then public._fin_de_dia(now() + make_interval(days => v_liquidar))
+                    else public._fin_de_dia(now() + interval '48 hours') end;
+    update public.pagos set vence_en = v_nuevo, recordatorio_en = null where id = p_pago_id;
+    if 'preventa_llego' = any (v_faltan) then
+      perform public._encolar_aviso(p_pedido_id, 'preventa_llego', 'clienta',
+                jsonb_build_object('pago_id', p_pago_id), 'llego:' || p_pago_id || ':r' || v_n,
+                now() + make_interval(days => v_liquidar));
+    end if;
+    -- Recordatorio y gracia del plazo nuevo (la clave del recordatorio es la de programar_recordatorios).
+    perform public._encolar_aviso(p_pedido_id, 'recordatorio_liquidar', 'clienta',
+              jsonb_build_object('pago_id', p_pago_id),
+              'rec:' || p_pago_id || ':' || extract(epoch from v_nuevo)::bigint,
+              v_nuevo,
+              greatest(now(), v_nuevo - make_interval(hours => public._plazo('recordatorio_liquidar_horas_antes')::int)));
+    perform public._encolar_aviso(p_pedido_id, 'gracia_liquidar', 'clienta',
+              jsonb_build_object('pago_id', p_pago_id), 'gracia:' || p_pago_id || ':r' || v_n,
+              v_nuevo + make_interval(days => v_gracia), v_nuevo);
+    insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+    values ('vencer_anticipos_preventa', p_pedido_id,
+            'AVISO_NO_ENTREGADO:' || array_to_string(v_faltan, ',') || ':' || p_pago_id, now());
+    return 'recorrido';
+  end if;
+
+  v_retener := (v_pena ->> 'retener')::boolean;
+
+  -- Renglones de preventa activos: con saldo se cancelan; pagados completos se venden.
+  select array_agg(i.id order by i.id) filter (where i.saldo_monto > 0),
+         array_agg(i.id order by i.id) filter (where i.saldo_monto = 0),
+         coalesce(sum(i.anticipo_monto) filter (where i.saldo_monto > 0), 0),
+         coalesce(sum(greatest(i.anticipo_monto - coalesce(i.anticipo_minimo, i.anticipo_monto), 0))
+                    filter (where i.saldo_monto > 0), 0)
+    into v_c, v_r0, v_v, v_exc
+    from public.pedido_items i
+   where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelado_en is null;
+  if v_c is null then return 'omitido'; end if;
+
+  perform public._ofertas_retraso_sin_efecto(v_c, null);
+  update public.pedido_items
+     set cancelado_en = now(), cancelacion_causa = 'no_liquidado', saldo_monto = 0
+   where id = any (v_c);
+  perform public._soltar_apartados(v_c);
+  -- fase 5: repartir_fila
+
+  v_queda := v_r0 is not null
+          or exists (select 1 from public.pedido_items i
+                      where i.pedido_id = p_pedido_id and not i.es_preventa and i.cancelado_en is null);
+  -- Lo de existencia sale con el envío original: el envío aparte ya no se presta (A.1.1).
+  v_comps := v_comps || public._cerrar_envio_extra(p_pedido_id);
+  v_envio := case when v_queda then 0 else coalesce(v_p.envio_costo, 0) end;
+
+  select * into b from public._bolsa(p_pedido_id);
+  if v_retener then
+    -- Pena (decisión 1): se retiene lo adelantado; con el respaldo 'anticipo_minimo',
+    -- lo pagado de más sobre el mínimo se compensa (A.3), sin bono.
+    if (v_pena ->> 'tope') = 'anticipo_minimo' and v_exc > 0 then
+      v_dp := least(v_exc, b.bp);
+      v_ds := least(v_exc - v_dp, b.bs);
+      if v_dp + v_ds > 0 then
+        v_comp := public._crear_compensacion(p_pedido_id, 'no_liquidado', array['reembolso', 'credito'],
+                    v_dp, v_ds, null, v_c, 'esperando_eleccion', 'L2: excedente sobre el anticipo mínimo');
+        v_comps := v_comps || v_comp;
+        select * into b from public._bolsa(p_pedido_id);
+      end if;
+    end if;
+    -- El envío nunca se retiene (COH-03).
+    if v_envio > 0 then
+      v_dp := least(v_envio, b.bp);
+      v_ds := least(v_envio - v_dp, b.bs);
+      if v_dp + v_ds > 0 then
+        v_comps := v_comps || public._crear_compensacion(p_pedido_id, 'envio_no_prestado',
+                     array['reembolso', 'credito'], v_dp, v_ds, null, null, 'esperando_eleccion',
+                     'El envío no se prestó');
+      end if;
+    end if;
+  else
+    -- Sin pena: lo adelantado (y el envío, si ya no queda nada) va a saldo a favor
+    -- que no caduca (RL-18). La clienta no lo eligió: lo emite el sistema.
+    v_monto := v_v + v_envio;
+    v_dp := least(v_monto, b.bp);
+    v_ds := least(v_monto - v_dp, b.bs);
+    if v_dp + v_ds > 0 then
+      v_comp := public._crear_compensacion(p_pedido_id, 'no_liquidado', array['credito'],
+                  v_dp, v_ds, null, v_c, 'esperando_eleccion', 'L2: preventa no liquidada (saldo a favor)');
+      update public.compensaciones
+         set sin_caducidad = true, opcion_elegida = 'credito', monto_credito = v_dp + v_ds,
+             elegido_en = now(), elegido_por = 'sistema', actualizado_en = now()
+       where id = v_comp;
+      perform public._emitir_credito(v_comp);
+      v_comps := v_comps || v_comp;
+    end if;
+  end if;
+
+  -- Preventas pagadas completas: se venden (consumen su apartado).
+  if v_r0 is not null then
+    for r in
+      select i.variante_id, sum(i.cantidad)::int as c, sum(i.piezas_apartadas)::int as a
+        from public.pedido_items i
+       where i.id = any (v_r0) and i.variante_id is not null
+       group by i.variante_id
+       order by i.variante_id
+    loop
+      update public.inventario
+         set stock_actual = stock_actual - r.c,
+             stock_reservado = greatest(0, stock_reservado - r.a),
+             actualizado_en = now()
+       where variante_id = r.variante_id;
+      insert into public.movimientos_inventario (variante_id, delta, motivo, pedido_id)
+      values (r.variante_id, -r.c, 'venta_web', p_pedido_id);
+    end loop;
+    update public.pedido_items set piezas_apartadas = 0 where id = any (v_r0);
+  end if;
+
+  if p_pago_id is not null then
+    update public.pagos
+       set cerrado_en = now(),
+           cerrado_motivo = case when v_queda then 'mixto_vencido' else 'preventa_vencida' end
+     where id = p_pago_id;
+  end if;
+
+  v_prev := current_setting('saskesita.aviso_especifico', true);
+  perform set_config('saskesita.aviso_especifico', 'on', true);
+  if v_queda then
+    update public.pedidos set estado = 'pagado' where id = p_pedido_id;
+  else
+    update public.pedidos
+       set estado = 'cancelado', cancelado_origen = 'preventa_vencida', cancelado_en = now(),
+           motivo_cancelacion = 'No se liquidó la preventa a tiempo', credito_devuelto = true
+     where id = p_pedido_id;
+  end if;
+  perform set_config('saskesita.aviso_especifico', coalesce(v_prev, ''), true);
+
+  perform public._encolar_aviso(p_pedido_id,
+            case when v_queda then 'preventa_vencida_envio' else 'preventa_vencida' end, 'clienta',
+            jsonb_build_object('regla', case when v_retener then 'retener' else 'saldo_a_favor' end,
+                               'compensacion_ids', to_jsonb(v_comps)),
+            'vencida:' || p_pedido_id, now() + interval '48 hours');
+  return 'vencido';
+end;
+$$;
+revoke all on function public._vencer_preventa(uuid, uuid) from public, anon, authenticated, service_role;
+
+-- vencer_anticipos_preventa: misma firma (0034:734). Pedidos en preventa_anticipo
+-- cuyo saldo pendiente venció (vence_en + gracia) sin ronda abierta, más el legado
+-- marcado antes de 0036 sin pago de saldo. Cada pedido en su propio bloque.
+create or replace function public.vencer_anticipos_preventa()
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_gracia   int := public._plazo('gracia_liquidar_dias')::int;
+  v_liquidar int := public._plazo('liquidar_dias')::int;
+  v_n        int := 0;
+  r          record;
+begin
+  for r in
+    select pe.id as pedido_id, g.id as pago_id, pe.creado_en
+      from public.pedidos pe
+      join public.pagos g on g.pedido_id = pe.id
+     where pe.estado = 'preventa_anticipo'
+       and g.concepto = 'saldo' and g.estado = 'pendiente' and g.cerrado_en is null
+       and g.vence_en is not null
+       and g.vence_en + make_interval(days => v_gracia) < now()
+       and not exists (select 1 from public.comprobantes c
+                        where c.pago_id = g.id and c.estado_revision = 'en_revision')
+    union all
+    select pe.id, null::uuid, pe.creado_en
+      from public.pedidos pe
+     where pe.estado = 'preventa_anticipo' and pe.preventa_lista_en is not null
+       and pe.preventa_lista_en < now() - make_interval(days => v_liquidar + v_gracia)
+       and not exists (select 1 from public.pagos g
+                        where g.pedido_id = pe.id and g.concepto = 'saldo'
+                          and g.estado = 'pendiente' and g.cerrado_en is null)
+     order by 3
+  loop
+    begin
+      if public._vencer_preventa(r.pedido_id, r.pago_id) = 'vencido' then
+        v_n := v_n + 1;
+      end if;
+    exception when others then
+      insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+      values ('vencer_anticipos_preventa', r.pedido_id, sqlerrm, now());
+    end;
+  end loop;
+  return v_n;
+end;
+$$;
+revoke all on function public.vencer_anticipos_preventa() from public, anon, authenticated;
+
 -- <<< 0036 §D
 
 
