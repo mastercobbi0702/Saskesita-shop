@@ -278,6 +278,12 @@ describe.skipIf(!HAY_DB)("Flujos de dinero avanzados", () => {
       "con el anticipo cobrado el pedido queda en preventa_anticipo",
     ).toBe("preventa_anticipo");
 
+    // 0036: la llegada aparta la pieza contra el inventario, así que primero entra.
+    const repone = await DB.from("inventario")
+      .update({ stock_actual: 1 })
+      .eq("variante_id", v.varianteId);
+    expect(repone.error, repone.error?.message).toBeNull();
+
     // La admin marca la preventa como lista…
     const lista = await jefa.sb.rpc("marcar_preventa_lista", {
       p_pedido_id: pedidoId,

@@ -5004,6 +5004,88 @@ $$;
 revoke all on function public.registrar_llegada(uuid, uuid[]) from public, anon, authenticated;
 grant execute on function public.registrar_llegada(uuid, uuid[]) to authenticated;
 
+-- ── 3d · D3 · Marcar lista y «Ya le avisé» (spec §3.3.4, §3.6 «Plazos») ──────
+
+-- marcar_preventa_lista: misma firma (0014:90) = registrar_llegada(pedido, null).
+-- Con la preventa ya marcada (legado), solo llena llegada_registrada_en.
+create or replace function public.marcar_preventa_lista(p_pedido_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_lista timestamptz;
+  v_vence timestamptz;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  -- Orden de locks (§3.1): pagos → pedido, como _registrar_llegada.
+  perform 1 from public.pagos where pedido_id = p_pedido_id and estado = 'pendiente' order by id for update;
+  select preventa_lista_en into v_lista from public.pedidos where id = p_pedido_id for update;
+  if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
+
+  if v_lista is not null then
+    update public.pedido_items set llegada_registrada_en = v_lista
+     where pedido_id = p_pedido_id and es_preventa and cancelado_en is null
+       and llegada_registrada_en is null;
+    select g.vence_en into v_vence
+      from public.pagos g
+     where g.pedido_id = p_pedido_id and g.concepto = 'saldo' and g.estado = 'pendiente' and g.cerrado_en is null
+     order by g.creado_en desc
+     limit 1;
+    return jsonb_build_object('ok', true, 'ya_marcada', true, 'faltan', 0, 'liquidar_antes_de', v_vence);
+  end if;
+
+  return public._registrar_llegada(p_pedido_id, null) || jsonb_build_object('ya_marcada', false);
+end;
+$$;
+revoke all on function public.marcar_preventa_lista(uuid) from public, anon, authenticated;
+grant execute on function public.marcar_preventa_lista(uuid) to authenticated;
+
+-- [P administradora, auxiliar] «Ya le avisé por WhatsApp»: arranca el plazo de
+-- 7 días y TAMBIÉN encola «¡Llegó!» (el plazo legal cuenta desde el correo; sin
+-- él no hay pena, A.3 COH-02). Si ya había un «¡Llegó!», va con clave nueva.
+create or replace function public.iniciar_plazo_liquidacion(p_pago_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pg    public.pagos;
+  v_vence timestamptz;
+  v_clave text;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  select * into v_pg from public.pagos where id = p_pago_id for update;
+  if not found or v_pg.concepto <> 'saldo' or v_pg.estado <> 'pendiente' or v_pg.cerrado_en is not null then
+    raise exception 'PAGO_NO_PENDIENTE';
+  end if;
+  perform 1 from public.pedidos where id = v_pg.pedido_id for update;
+  if v_pg.vence_en is not null then
+    return jsonb_build_object('ok', true, 'ya_iniciado', true, 'vence_en', v_pg.vence_en);
+  end if;
+
+  v_vence := public._fin_de_dia(now() + make_interval(days => public._plazo('liquidar_dias')::int));
+  update public.pagos set vence_en = v_vence where id = p_pago_id;
+
+  v_clave := 'llego:' || p_pago_id;
+  if exists (select 1 from public.avisos a where a.clave_idem = v_clave) then
+    v_clave := v_clave || ':wa' || extract(epoch from now())::bigint;
+  end if;
+  perform public._encolar_aviso(v_pg.pedido_id, 'preventa_llego', 'clienta',
+            jsonb_build_object('pago_id', p_pago_id), v_clave, now() + interval '7 days');
+
+  return jsonb_build_object('ok', true, 'vence_en', v_vence);
+end;
+$$;
+revoke all on function public.iniciar_plazo_liquidacion(uuid) from public, anon, authenticated;
+grant execute on function public.iniciar_plazo_liquidacion(uuid) to authenticated;
+
 -- <<< 0036 §D
 
 

@@ -15,6 +15,14 @@ import { correoPreventaLista } from "@/lib/correo/plantillas";
 
 export type ResultadoAccion = { ok: true } | { ok: false; error: string };
 
+/** 0036 (3d): «marcar lista» registra la llegada y aparta la pieza contra el inventario. */
+const MENSAJES_LLEGADA: Record<string, string> = {
+  SIN_STOCK_PREVENTA:
+    "Primero registra en el inventario las piezas que llegaron: no alcanzan para apartar esta preventa.",
+  ANTICIPO_NO_VERIFICADO: "Primero verifica el anticipo de este pedido.",
+  ROL_INSUFICIENTE: "Tu rol no puede registrar la llegada de una preventa.",
+};
+
 export type ResultadoPagoSaldo =
   | { ok: true; pagoId: string; monto: number }
   | { ok: false; error: string };
@@ -32,7 +40,10 @@ export async function marcarPreventaListaAction(
     p_pedido_id: pedidoId,
   });
   if (error) {
-    return { ok: false, error: "No se pudo marcar la preventa como lista." };
+    return {
+      ok: false,
+      error: MENSAJES_LLEGADA[error.message] ?? "No se pudo marcar la preventa como lista.",
+    };
   }
 
   // Aviso por correo "tu preventa llegó, liquida el saldo" (no rompe el flujo).
