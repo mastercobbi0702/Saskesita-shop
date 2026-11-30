@@ -4440,6 +4440,79 @@ end;
 $$;
 revoke all on function public.mi_pedido(text, text, uuid) from public, anon, authenticated;
 grant execute on function public.mi_pedido(text, text, uuid) to service_role;
+
+-- ── 3c · mantenimiento [S] ──────────────────────────────────────────────────
+
+-- Archivos de pedidos/ sin comprobante registrado con esa ruta exacta. Con más
+-- del tope no devuelve nada (la ruta diaria no borra) y alerta.
+create or replace function public.subidas_huerfanas(p_dias int default 7, p_tope int default 20)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_rutas text[];
+begin
+  perform public._solo_servidor();
+  select coalesce(array_agg(o.name order by o.name), '{}')
+    into v_rutas
+    from storage.objects o
+   where o.bucket_id = 'comprobantes'
+     and o.name like 'pedidos/%'
+     and o.created_at < now() - make_interval(days => greatest(coalesce(p_dias, 7), 0))
+     and not exists (select 1 from public.comprobantes c where c.archivo_url = o.name);
+  if cardinality(v_rutas) > coalesce(p_tope, 20) then
+    return jsonb_build_object(
+      'rutas', '[]'::jsonb,
+      'alerta', format('Hay %s archivos huérfanos en pedidos/ (tope %s): revísalos antes de borrar.',
+                       cardinality(v_rutas), coalesce(p_tope, 20)));
+  end if;
+  return jsonb_build_object('rutas', to_jsonb(v_rutas), 'alerta', null);
+end;
+$$;
+revoke all on function public.subidas_huerfanas(int, int) from public, anon, authenticated;
+grant execute on function public.subidas_huerfanas(int, int) to service_role;
+
+-- Después del encendido (3k, Paso 6): un enlace_pedido por pedido abierto creado
+-- desde p_desde. La clave usa el epoch de p_desde, así que repetirlo no duplica;
+-- devuelve solo los nuevos.
+create or replace function public.anunciar_enlaces_pedidos_abiertos(p_desde timestamptz)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r   record;
+  v_n int := 0;
+begin
+  perform public._solo_servidor();
+  -- Apagada, el aviso nacería descartado y su clave bloquearía el anuncio real.
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    raise exception 'PEDIDO_CONFIABLE_INACTIVO';
+  end if;
+  for r in
+    select pe.id, 'seg:' || pe.id || ':enlace_pedido:' || floor(extract(epoch from p_desde))::bigint as clave
+      from public.pedidos pe
+     where pe.creado_en >= p_desde
+       and pe.eliminado_en is null
+       and pe.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado',
+                         'en_preparacion', 'enviado', 'en_reparto')
+     order by pe.creado_en
+  loop
+    -- _encolar_aviso devuelve el id existente si la clave ya estaba: se cuenta antes.
+    continue when exists (select 1 from public.avisos av where av.clave_idem = r.clave);
+    perform public._encolar_aviso(r.id, 'enlace_pedido', 'clienta', '{}'::jsonb, r.clave,
+                                  now() + interval '24 hours');
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end;
+$$;
+revoke all on function public.anunciar_enlaces_pedidos_abiertos(timestamptz) from public, anon, authenticated;
+grant execute on function public.anunciar_enlaces_pedidos_abiertos(timestamptz) to service_role;
 -- <<< 0036 §C
 
 
