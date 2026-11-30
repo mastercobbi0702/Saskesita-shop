@@ -6201,6 +6201,46 @@ $$;
 revoke all on function public.enviar_lo_de_existencia(uuid, public.paqueteria, text) from public, anon, authenticated;
 grant execute on function public.enviar_lo_de_existencia(uuid, public.paqueteria, text) to authenticated;
 
+-- ── 3d · D10 · «Mi pedido» del mixto atrasado (A.1.1) ────────────────────────
+
+-- Redefine el stub de §C. Sigue stable y sin escrituras (mi_pedido es stable).
+create or replace function public._mi_pedido_mixto(p_pedido_id uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+           when pe.estado = 'preventa_anticipo' and pe.existencia_enviada_en is null
+            and exists (select 1 from public.pedido_items i
+                         where i.pedido_id = pe.id and not i.es_preventa and i.cancelado_en is null)
+            and (pe.existencia_lista_envio_en is not null
+                 or exists (select 1 from public.pedido_items i
+                             where i.pedido_id = pe.id and i.es_preventa and i.cancelado_en is null
+                               and i.llegada_registrada_en is null
+                               and i.llegada_prometida < (now() at time zone 'America/Mexico_City')::date))
+           then jsonb_build_object(
+             'costo_envio_extra',
+               case when not coalesce((public._config('plazos') ->> 'envio_extra_lo_paga_clienta')::boolean, true)
+                         or pe.paqueteria is null then 0
+                    else public._tarifa_envio(pe.paqueteria,
+                           (select coalesce(sum(i.cantidad), 0)::int from public.pedido_items i
+                             where i.pedido_id = pe.id and not i.es_preventa and i.cancelado_en is null))
+               end,
+             'cargo',
+               (select jsonb_build_object('monto', g.monto, 'vence_en', g.vence_en, 'estado', g.estado)
+                  from public.pagos g
+                 where g.pedido_id = pe.id and g.concepto = 'envio_extra'
+                   and (g.estado = 'aprobado' or (g.estado = 'pendiente' and g.cerrado_en is null))
+                 order by g.creado_en desc
+                 limit 1))
+         end
+    from public.pedidos pe
+   where pe.id = p_pedido_id;
+$$;
+revoke all on function public._mi_pedido_mixto(uuid) from public, anon, authenticated, service_role;
+
 -- <<< 0036 §D
 
 
