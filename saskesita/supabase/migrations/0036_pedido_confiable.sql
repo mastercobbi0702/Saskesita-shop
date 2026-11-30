@@ -5113,7 +5113,8 @@ begin
   v_l2 := exists (select 1 from public.terminos_versiones t
                    where t.version = v_p.version_terminos and t.incluye_pena_l2);
   if v_l2 then
-    v_quiere := v_p.regla_no_liquidada = 'retener' and v_p.acepto_pena_preventa_en is not null;
+    -- Sin regla guardada vale el 'saldo_a_favor' por omisión (A.3): nunca NULL, que retendría.
+    v_quiere := coalesce(v_p.regla_no_liquidada, 'saldo_a_favor') = 'retener' and v_p.acepto_pena_preventa_en is not null;
   else
     -- Legado o términos sin L2 (decisión 6): manda su clave propia, 'saldo_a_favor' por omisión.
     v_quiere := coalesce(public._config('preventa_no_liquidada_legado') #>> '{}', 'saldo_a_favor') = 'retener';

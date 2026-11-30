@@ -75,6 +75,14 @@ describe.skipIf(!HAY_DB)("3d · condiciones de la pena (0036 §D4)", () => {
     });
   });
 
+  it("sin regla guardada (null) cuenta como 'saldo_a_favor' → sin pena aunque se cumpla lo demás", async () => {
+    const { p, pago } = await saldoConPlazo();
+    await fijarRegla(p.id, { version: l2, acepto: true });
+    await sql("update public.pedidos set regla_no_liquidada = null where id = $1", [p.id]);
+    await entregarAvisosSaldo(p.id, pago);
+    expect(await pena(p.id, pago)).toMatchObject({ retener: false, recorrer: false, l2: true });
+  });
+
   it("'retener' sin la casilla aceptada → sin pena", async () => {
     const { p, pago } = await saldoConPlazo();
     await fijarRegla(p.id, { regla: "retener", acepto: false, version: l2 });
