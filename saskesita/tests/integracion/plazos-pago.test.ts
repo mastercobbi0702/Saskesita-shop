@@ -12,14 +12,15 @@
  */
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
+import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { DB_URL } from "../helpers/limpieza";
 import { conComprobante } from "../helpers/pedido-confiable";
-import { avisosDePedido, pagoDe, pedir, revertido, sql } from "../helpers/pedido-y-pago";
+import { avisosDePedido, pagoDe, pedidoDe, pedir, revertido, sql } from "../helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
+const DB = admin();
 const HORA = 3_600_000;
 const MOTIVO = "Pidió más tiempo por WhatsApp";
 
@@ -178,5 +179,26 @@ describe.skipIf(!HAY_DB)("3b · extender plazos de pago", () => {
       await otra.query("rollback").catch(() => undefined);
       await otra.end();
     }
+  }, 120_000);
+
+  it("un plazo vencido y extendido antes de que corra el proceso ya no se cancela", async () => {
+    const p = await unPedido();
+    await sql("update public.pagos set vence_en = now() - interval '1 hour' where id = $1", [p.pagoId]);
+
+    expect((await extender(aux, p.pagoId, 2)).error).toBeNull();
+    expect((await DB.rpc("liberar_reservas_vencidas")).error).toBeNull();
+
+    expect((await pedidoDe(p.id)).estado).toBe("pendiente_pago");
+  }, 120_000);
+
+  it("lo mismo con contra entrega (§10 caso 23)", async () => {
+    const v = await crearVariante({ precio: 300, stock: 10 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }], { metodo: "contra_entrega", cp: "39300" });
+    await sql("update public.pagos set vence_en = now() - interval '1 hour' where id = $1", [p.pagoId]);
+
+    expect((await extender(aux, p.pagoId, 2)).error).toBeNull();
+    expect((await DB.rpc("liberar_reservas_vencidas")).error).toBeNull();
+
+    expect((await pedidoDe(p.id)).estado).toBe("pendiente_pago");
   }, 120_000);
 });
