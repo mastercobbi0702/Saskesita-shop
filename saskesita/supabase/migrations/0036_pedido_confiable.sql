@@ -735,6 +735,268 @@ revoke all on function public._tarifa_envio(public.paqueteria, int) from public,
 
 -- ── A7 · fechas, días inhábiles y términos (Tarea 5) ────────────────────────
 
+-- Fechas en hora del Centro (America/Mexico_City no tiene horario de verano desde 2022).
+create or replace function public._fin_de_dia(p_t timestamptz)
+returns timestamptz
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select ((p_t at time zone 'America/Mexico_City')::date + time '23:59:59') at time zone 'America/Mexico_City'
+$$;
+revoke all on function public._fin_de_dia(timestamptz) from public, anon, authenticated, service_role;
+
+create or replace function public._fin_de_mes(p_d date)
+returns date
+language sql
+immutable
+security definer
+set search_path = ''
+as $$ select (date_trunc('month', p_d::timestamp) + interval '1 month - 1 day')::date $$;
+revoke all on function public._fin_de_mes(date) from public, anon, authenticated, service_role;
+
+-- A.1.2: la contra entrega vence a las 72 h corridas, sin recorrer a día hábil.
+create or replace function public._vence_contra_entrega(p_t timestamptz)
+returns timestamptz
+language sql
+stable
+security definer
+set search_path = ''
+as $$ select p_t + interval '72 hours' $$;
+revoke all on function public._vence_contra_entrega(timestamptz) from public, anon, authenticated, service_role;
+
+-- Semilla (A.2): art. 74 de la LFT con los lunes móviles ya calculados, más los
+-- inhábiles bancarios (Jueves y Viernes Santo, 2 de noviembre y 12 de diciembre).
+-- fijo = true: no se borran ni se editan desde la tienda web.
+insert into public.dias_inhabiles (fecha, motivo, fijo) values
+  ('2026-01-01', 'Año Nuevo (LFT art. 74)', true),
+  ('2026-02-02', 'Día de la Constitución, primer lunes de febrero (LFT art. 74)', true),
+  ('2026-03-16', 'Natalicio de Benito Juárez, tercer lunes de marzo (LFT art. 74)', true),
+  ('2026-04-02', 'Jueves Santo (inhábil bancario)', true),
+  ('2026-04-03', 'Viernes Santo (inhábil bancario)', true),
+  ('2026-05-01', 'Día del Trabajo (LFT art. 74)', true),
+  ('2026-09-16', 'Día de la Independencia (LFT art. 74)', true),
+  ('2026-11-02', 'Día de Muertos (inhábil bancario)', true),
+  ('2026-11-16', 'Día de la Revolución, tercer lunes de noviembre (LFT art. 74)', true),
+  ('2026-12-12', 'Día de la Virgen de Guadalupe (inhábil bancario)', true),
+  ('2026-12-25', 'Navidad (LFT art. 74)', true),
+  ('2027-01-01', 'Año Nuevo (LFT art. 74)', true),
+  ('2027-02-01', 'Día de la Constitución, primer lunes de febrero (LFT art. 74)', true),
+  ('2027-03-15', 'Natalicio de Benito Juárez, tercer lunes de marzo (LFT art. 74)', true),
+  ('2027-03-25', 'Jueves Santo (inhábil bancario)', true),
+  ('2027-03-26', 'Viernes Santo (inhábil bancario)', true),
+  ('2027-05-01', 'Día del Trabajo (LFT art. 74)', true),
+  ('2027-09-16', 'Día de la Independencia (LFT art. 74)', true),
+  ('2027-11-02', 'Día de Muertos (inhábil bancario)', true),
+  ('2027-11-15', 'Día de la Revolución, tercer lunes de noviembre (LFT art. 74)', true),
+  ('2027-12-12', 'Día de la Virgen de Guadalupe (inhábil bancario)', true),
+  ('2027-12-25', 'Navidad (LFT art. 74)', true),
+  ('2028-01-01', 'Año Nuevo (LFT art. 74)', true),
+  ('2028-02-07', 'Día de la Constitución, primer lunes de febrero (LFT art. 74)', true),
+  ('2028-03-20', 'Natalicio de Benito Juárez, tercer lunes de marzo (LFT art. 74)', true),
+  ('2028-04-13', 'Jueves Santo (inhábil bancario)', true),
+  ('2028-04-14', 'Viernes Santo (inhábil bancario)', true),
+  ('2028-05-01', 'Día del Trabajo (LFT art. 74)', true),
+  ('2028-09-16', 'Día de la Independencia (LFT art. 74)', true),
+  ('2028-11-02', 'Día de Muertos (inhábil bancario)', true),
+  ('2028-11-20', 'Día de la Revolución, tercer lunes de noviembre (LFT art. 74)', true),
+  ('2028-12-12', 'Día de la Virgen de Guadalupe (inhábil bancario)', true),
+  ('2028-12-25', 'Navidad (LFT art. 74)', true)
+on conflict (fecha) do nothing;
+
+-- Fuera de una migración (auth.role() con valor) nadie toca un día fijo.
+create or replace function public._dias_inhabiles_fijos()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if coalesce(auth.role(), '') in ('anon', 'authenticated', 'service_role') then
+    if tg_op in ('UPDATE', 'DELETE') and old.fijo then
+      raise exception 'DIA_FIJO_INMUTABLE';
+    end if;
+    if tg_op in ('INSERT', 'UPDATE') and new.fijo then
+      raise exception 'DIA_FIJO_INMUTABLE';
+    end if;
+  end if;
+  return case when tg_op = 'DELETE' then old else new end;
+end;
+$$;
+revoke all on function public._dias_inhabiles_fijos() from public, anon, authenticated, service_role;
+drop trigger if exists trg_dias_inhabiles_fijos on public.dias_inhabiles;
+create trigger trg_dias_inhabiles_fijos
+  before insert or update or delete on public.dias_inhabiles
+  for each row execute function public._dias_inhabiles_fijos();
+
+-- Bitácora (spec §2.1 trigger 6). audit_pedido() usa new.id y esta tabla tiene
+-- llave por fecha, así que lleva su propia función. Se crea DESPUÉS de la semilla.
+create or replace function public._audit_dias_inhabiles()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+  values ('dias_inhabiles', null, tg_op,
+          case when tg_op in ('UPDATE', 'DELETE') then to_jsonb(old) end,
+          case when tg_op in ('INSERT', 'UPDATE') then to_jsonb(new) end);
+  return null;
+end;
+$$;
+revoke all on function public._audit_dias_inhabiles() from public, anon, authenticated, service_role;
+drop trigger if exists trg_audit_dias_inhabiles on public.dias_inhabiles;
+create trigger trg_audit_dias_inhabiles
+  after insert or update or delete on public.dias_inhabiles
+  for each row execute function public._audit_dias_inhabiles();
+
+-- A.2: días con fecha (hora del Centro) en (desde, hasta]; el día del hecho no cuenta.
+create or replace function public.dias_habiles_entre(p_desde timestamptz, p_hasta timestamptz,
+                                                     p_solo_fijos boolean default false)
+returns int
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select count(*)::int
+    from generate_series(((p_desde at time zone 'America/Mexico_City')::date + 1)::timestamp,
+                         ((p_hasta at time zone 'America/Mexico_City')::date)::timestamp,
+                         interval '1 day') as g(d)
+   where extract(isodow from g.d) < 6
+     and not exists (select 1 from public.dias_inhabiles di
+                      where di.fecha = g.d::date and (di.fijo or not p_solo_fijos));
+$$;
+revoke all on function public.dias_habiles_entre(timestamptz, timestamptz, boolean) from public, anon;
+grant execute on function public.dias_habiles_entre(timestamptz, timestamptz, boolean) to authenticated;
+
+-- 23:59:59 (Centro) del N-ésimo día hábil siguiente. Un plazo de la clienta
+-- nunca vence en un día inhábil. Los de la tienda usan p_solo_fijos = true.
+create or replace function public._mas_dias_habiles(p_desde timestamptz, p_n int,
+                                                    p_solo_fijos boolean default false)
+returns timestamptz
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_d      date := (p_desde at time zone 'America/Mexico_City')::date;
+  v_cuenta int := 0;
+begin
+  if p_n is null or p_n < 0 or p_n > 366 then
+    raise exception '_mas_dias_habiles: p_n fuera de rango (%)', p_n;
+  end if;
+  while v_cuenta < p_n loop
+    v_d := v_d + 1;
+    if extract(isodow from v_d) < 6
+       and not exists (select 1 from public.dias_inhabiles di
+                        where di.fecha = v_d and (di.fijo or not p_solo_fijos)) then
+      v_cuenta := v_cuenta + 1;
+    end if;
+  end loop;
+  return (v_d + time '23:59:59') at time zone 'America/Mexico_City';
+end;
+$$;
+revoke all on function public._mas_dias_habiles(timestamptz, int, boolean) from public, anon, authenticated, service_role;
+
+-- [P: administradora] Agrega un día inhábil propio (vacaciones). Alarga los
+-- plazos de la clienta, nunca los de la tienda.
+create or replace function public.agregar_dia_inhabil(p_fecha date, p_motivo text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_fecha is null or char_length(btrim(coalesce(p_motivo, ''))) not between 3 and 120 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  insert into public.dias_inhabiles (fecha, motivo, fijo, creado_por)
+  values (p_fecha, btrim(p_motivo), false, auth.uid())
+  on conflict (fecha) do nothing;
+end;
+$$;
+revoke all on function public.agregar_dia_inhabil(date, text) from public, anon, authenticated;
+grant execute on function public.agregar_dia_inhabil(date, text) to authenticated;
+
+-- A.3: los términos publicados no cambian; la vigente es la de mayor publicado_en.
+create or replace function public._terminos_inmutables()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  raise exception 'TERMINOS_INMUTABLES';
+end;
+$$;
+revoke all on function public._terminos_inmutables() from public, anon, authenticated, service_role;
+drop trigger if exists trg_terminos_inmutables on public.terminos_versiones;
+create trigger trg_terminos_inmutables
+  before update or delete on public.terminos_versiones
+  for each row execute function public._terminos_inmutables();
+
+-- [P: administradora] Lo usa /panel/legales (3j). La versión crece (N.N).
+create or replace function public.publicar_terminos(p_version text, p_texto text, p_incluye_pena_l2 boolean)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_vigente text;
+  v_fila    public.terminos_versiones;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_version is null or p_version !~ '^\d+\.\d+$' or p_incluye_pena_l2 is null
+     or char_length(btrim(coalesce(p_texto, ''))) = 0 then
+    raise exception 'VERSION_INVALIDA';
+  end if;
+  select t.version into v_vigente
+    from public.terminos_versiones t
+   order by t.publicado_en desc, string_to_array(t.version, '.')::int[] desc
+   limit 1;
+  if v_vigente is not null
+     and (split_part(p_version, '.', 1)::int, split_part(p_version, '.', 2)::int)
+         <= (split_part(v_vigente, '.', 1)::int, split_part(v_vigente, '.', 2)::int) then
+    raise exception 'VERSION_INVALIDA';
+  end if;
+  insert into public.terminos_versiones (version, texto, sha256, incluye_pena_l2, publicado_por)
+  values (p_version, p_texto, encode(extensions.digest(p_texto, 'sha256'), 'hex'), p_incluye_pena_l2, auth.uid())
+  returning * into v_fila;
+  return jsonb_build_object('ok', true, 'version', v_fila.version,
+                            'publicado_en', v_fila.publicado_en, 'sha256', v_fila.sha256);
+end;
+$$;
+revoke all on function public.publicar_terminos(text, text, boolean) from public, anon, authenticated;
+grant execute on function public.publicar_terminos(text, text, boolean) to authenticated;
+
+-- Pública: /legal/terminos?v= (3h) y el pie de los correos (3f).
+create or replace function public.obtener_terminos(p_version text default null)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select jsonb_build_object('version', t.version, 'publicado_en', t.publicado_en,
+                            'texto', t.texto, 'incluye_pena_l2', t.incluye_pena_l2)
+    from public.terminos_versiones t
+   where p_version is null or t.version = p_version
+   order by t.publicado_en desc, string_to_array(t.version, '.')::int[] desc
+   limit 1;
+$$;
+revoke all on function public.obtener_terminos(text) from public;
+grant execute on function public.obtener_terminos(text) to anon, authenticated, service_role;
+
 -- ── A8 · token, acceso y bandeja de avisos (Tarea 6) ────────────────────────
 
 -- ── A9 · bolsa, compensaciones, saldo y pago de $0 (Tarea 7) ────────────────

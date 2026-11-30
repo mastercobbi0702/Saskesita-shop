@@ -32,6 +32,17 @@ const FUNCIONES_3A: [string, Permisos][] = [
   ["public._clabe_valida(text)", C],
   ["public._tarifa_envio(public.paqueteria,integer)", C],
   // Tarea 5
+  ["public._fin_de_dia(timestamptz)", C],
+  ["public._fin_de_mes(date)", C],
+  ["public._vence_contra_entrega(timestamptz)", C],
+  ["public.dias_habiles_entre(timestamptz,timestamptz,boolean)", PANEL],
+  ["public._mas_dias_habiles(timestamptz,integer,boolean)", C],
+  ["public.agregar_dia_inhabil(date,text)", PANEL],
+  ["public.publicar_terminos(text,text,boolean)", PANEL],
+  ["public.obtener_terminos(text)", PUBLICA],
+  ["public._dias_inhabiles_fijos()", C],
+  ["public._audit_dias_inhabiles()", C],
+  ["public._terminos_inmutables()", C],
   // Tarea 6
   // Tarea 7
   // Tarea 8
