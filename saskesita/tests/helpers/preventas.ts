@@ -217,14 +217,20 @@ export async function entregarAvisosSaldo(
   }
 }
 
-/** Versión de términos de prueba (con o sin L2), publicada en 2000 para que nunca sea la vigente. */
+/**
+ * Versión de términos de prueba (con o sin L2). terminos_versiones es inmutable, así que
+ * son dos filas FIJAS (se reusan con on conflict, nunca se acumulan) y de fechas remotas (1999-2000):
+ * ni empatan la «vigente» de otras suites ni les ganan en número ('900.0', '999.10'…).
+ * La sin L2 es la vigente si nadie publica otra: se comporta como el legado (decisión 6).
+ */
 export async function terminosConL2(incluyePena = true): Promise<string> {
-  const version = `${9000 + Math.floor(Math.random() * 999)}.${Date.now() % 1_000_000}`;
+  const [version, publicado] = incluyePena ? ["0.1", "1999-12-31"] : ["0.2", "2000-01-01"];
   await sql(
     `insert into public.terminos_versiones (version, publicado_en, texto, sha256, incluye_pena_l2)
-     values ($1, '2000-01-01', 'Términos de prueba ' || $1,
-             encode(extensions.digest('terminos ' || $1, 'sha256'), 'hex'), $2)`,
-    [version, incluyePena],
+     values ($1, $2, 'Términos de prueba ' || $1,
+             encode(extensions.digest('terminos ' || $1, 'sha256'), 'hex'), $3)
+     on conflict (version) do nothing`,
+    [version, publicado, incluyePena],
   );
   return version;
 }

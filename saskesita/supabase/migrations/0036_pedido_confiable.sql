@@ -5086,6 +5086,81 @@ $$;
 revoke all on function public.iniciar_plazo_liquidacion(uuid) from public, anon, authenticated;
 grant execute on function public.iniciar_plazo_liquidacion(uuid) to authenticated;
 
+-- ── 3d · D4 · ¿Aplica la pena de L2? (spec A.3; decisiones 1 y 6) ────────────
+
+-- Solo lee. Avisos entregados = enviado, sin descartar ni rebote (COH-02,
+-- RL-05): «¡Llegó!» cualquiera; el recordatorio del plazo vigente (su clave
+-- lleva el epoch de vence_en, como la de programar_recordatorios); la gracia
+-- enviada después de vence_en. Los recorridos se cuentan en procesos_incidencias.
+create or replace function public._pena_preventa(p_pedido_id uuid, p_pago_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_p      public.pedidos;
+  v_vence  timestamptz;
+  v_l2     boolean;
+  v_quiere boolean;
+  v_tope   text;
+  v_faltan text[] := '{}';
+  v_rec    int := 0;
+begin
+  select * into v_p from public.pedidos where id = p_pedido_id;
+  v_tope := coalesce(v_p.pena_tope, 'todo_lo_adelantado');
+  v_l2 := exists (select 1 from public.terminos_versiones t
+                   where t.version = v_p.version_terminos and t.incluye_pena_l2);
+  if v_l2 then
+    v_quiere := v_p.regla_no_liquidada = 'retener' and v_p.acepto_pena_preventa_en is not null;
+  else
+    -- Legado o términos sin L2 (decisión 6): manda su clave propia, 'saldo_a_favor' por omisión.
+    v_quiere := coalesce(public._config('preventa_no_liquidada_legado') #>> '{}', 'saldo_a_favor') = 'retener';
+  end if;
+
+  if not v_quiere or p_pago_id is null then
+    return jsonb_build_object('retener', false, 'recorrer', false, 'faltan', '[]'::jsonb,
+                              'tope', v_tope, 'recorridos', 0, 'l2', v_l2);
+  end if;
+
+  select vence_en into v_vence from public.pagos where id = p_pago_id;
+
+  if not exists (select 1 from public.avisos a
+                  where a.pedido_id = p_pedido_id and a.tipo = 'preventa_llego'
+                    and a.datos ->> 'pago_id' = p_pago_id::text
+                    and a.enviado_en is not null and a.descartado_en is null and a.rebotado_en is null) then
+    v_faltan := v_faltan || 'preventa_llego'::text;
+  end if;
+  if not exists (select 1 from public.avisos a
+                  where a.pedido_id = p_pedido_id and a.tipo = 'recordatorio_liquidar'
+                    and a.clave_idem = 'rec:' || p_pago_id || ':' || extract(epoch from v_vence)::bigint
+                    and a.enviado_en is not null and a.descartado_en is null and a.rebotado_en is null) then
+    v_faltan := v_faltan || 'recordatorio_liquidar'::text;
+  end if;
+  if not exists (select 1 from public.avisos a
+                  where a.pedido_id = p_pedido_id and a.tipo = 'gracia_liquidar'
+                    and a.datos ->> 'pago_id' = p_pago_id::text and a.enviado_en >= v_vence
+                    and a.descartado_en is null and a.rebotado_en is null) then
+    v_faltan := v_faltan || 'gracia_liquidar'::text;
+  end if;
+
+  select count(*) into v_rec
+    from public.procesos_incidencias i
+   where i.pedido_id = p_pedido_id and i.proceso = 'vencer_anticipos_preventa'
+     and i.error like 'AVISO_NO_ENTREGADO:%:' || p_pago_id::text;
+
+  return jsonb_build_object(
+    'retener', cardinality(v_faltan) = 0,
+    'recorrer', cardinality(v_faltan) > 0 and v_rec < 2,
+    'faltan', to_jsonb(v_faltan),
+    'tope', v_tope,
+    'recorridos', v_rec,
+    'l2', v_l2);
+end;
+$$;
+revoke all on function public._pena_preventa(uuid, uuid) from public, anon, authenticated, service_role;
+
 -- <<< 0036 §D
 
 
