@@ -57,6 +57,13 @@ const FUNCIONES_3A: [string, Permisos][] = [
   ["public._emitir_credito(uuid)", C],
   ["public._aprobar_pago_sin_monto(uuid)", C],
   // Tarea 8
+  ["public._pagos_guarda()", C],
+  ["public._pagos_sincroniza_comprobantes()", C],
+  ["public._pedidos_origen_cancelacion()", C],
+  ["public._pedidos_libera_apartados()", C],
+  ["public._pedidos_escritura_directa()", C],
+  ["public._inventario_reservado_directo()", C],
+  ["public._clientes_identidad()", C],
 ];
 
 describe.skipIf(!HAY_DB)("3a · permisos de las funciones de 0036", () => {

@@ -1421,6 +1421,238 @@ revoke all on function public._aprobar_pago_sin_monto(uuid) from public, anon, a
 
 -- ── A10 · defensas de pagos, pedidos, inventario, clientes y bitácora (Tarea 8)
 
+-- §1.7 / trigger 4. Solo transferencias: Mercado Pago (revertir_pago_externo) y
+-- contra entrega no pasan por aquí. Aplica también dentro de las RPC (postgres).
+create or replace function public._pagos_guarda()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.estado is distinct from old.estado
+     and (old.tipo = 'transferencia_manual' or new.tipo = 'transferencia_manual') then
+    if old.estado = 'aprobado' then
+      raise exception 'PAGO_APROBADO_INMUTABLE';
+    end if;
+    if new.estado = 'rechazado' then
+      raise exception 'RECHAZO_SOLO_POR_COMPROBANTE';
+    end if;
+    if old.estado = 'pendiente' and new.estado = 'aprobado' and new.monto <> 0
+       and not exists (select 1 from public.comprobantes c
+                        where c.pago_id = new.id and c.estado_revision = 'en_revision') then
+      raise exception 'PAGO_SIN_COMPROBANTE';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._pagos_guarda() from public, anon, authenticated, service_role;
+drop trigger if exists trg_pagos_guarda on public.pagos;
+create trigger trg_pagos_guarda
+  before update of estado on public.pagos
+  for each row execute function public._pagos_guarda();
+
+-- Trigger 5: al aprobar, la ronda en revisión queda aceptada.
+create or replace function public._pagos_sincroniza_comprobantes()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if old.estado = 'pendiente' and new.estado = 'aprobado' then
+    update public.comprobantes
+       set estado_revision = 'aceptado',
+           revisado_por = coalesce(revisado_por, auth.uid()),
+           revisado_en = coalesce(revisado_en, now())
+     where pago_id = new.id and estado_revision = 'en_revision';
+  end if;
+  return null;
+end;
+$$;
+revoke all on function public._pagos_sincroniza_comprobantes() from public, anon, authenticated, service_role;
+drop trigger if exists trg_pagos_sincroniza_comprobantes on public.pagos;
+create trigger trg_pagos_sincroniza_comprobantes
+  after update of estado on public.pagos
+  for each row execute function public._pagos_sincroniza_comprobantes();
+
+-- Trigger 8. Así cancelar_pedido, revertir_pago_externo y el 0035 quedan intactas.
+-- Solo cuenta lo que ESTE update trae: un pedido reactivado y vuelto a cancelar
+-- no hereda el origen ni la fecha de la cancelación anterior.
+create or replace function public._pedidos_origen_cancelacion()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.estado = 'cancelado' and old.estado is distinct from 'cancelado' then
+    new.cancelado_en := coalesce(
+      case when new.cancelado_en is distinct from old.cancelado_en then new.cancelado_en end, now());
+    new.cancelado_origen := coalesce(
+      case when new.cancelado_origen is distinct from old.cancelado_origen then new.cancelado_origen end,
+      case when (new.cancelado_por is not null and new.cancelado_por is distinct from old.cancelado_por)
+                or auth.uid() is not null
+           then 'panel' else 'sistema' end);
+  elsif new.estado = 'entregado' and old.estado is distinct from 'entregado' then
+    -- A.2: los 5 días hábiles corren desde aquí; el panel marca «Entregado» con un UPDATE directo.
+    new.entregado_en := coalesce(new.entregado_en, now());
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._pedidos_origen_cancelacion() from public, anon, authenticated, service_role;
+drop trigger if exists trg_pedidos_origen_cancelacion on public.pedidos;
+create trigger trg_pedidos_origen_cancelacion
+  before update of estado on public.pedidos
+  for each row execute function public._pedidos_origen_cancelacion();
+
+-- Trigger 9: cubre todas las vías de cancelación. Idempotente: las piezas quedan en 0.
+create or replace function public._pedidos_libera_apartados()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r record;
+begin
+  if new.estado = 'cancelado' and old.estado is distinct from 'cancelado' then
+    for r in
+      select pi.variante_id, sum(pi.piezas_apartadas)::int as piezas
+        from public.pedido_items pi
+       where pi.pedido_id = new.id and pi.piezas_apartadas > 0 and pi.variante_id is not null
+       group by pi.variante_id
+       order by pi.variante_id
+    loop
+      update public.inventario
+         set stock_reservado = greatest(0, stock_reservado - r.piezas), actualizado_en = now()
+       where variante_id = r.variante_id;
+    end loop;
+    update public.pedido_items set piezas_apartadas = 0
+     where pedido_id = new.id and piezas_apartadas > 0;
+  end if;
+  return null;
+end;
+$$;
+revoke all on function public._pedidos_libera_apartados() from public, anon, authenticated, service_role;
+drop trigger if exists trg_pedidos_libera_apartados on public.pedidos;
+create trigger trg_pedidos_libera_apartados
+  after update of estado on public.pedidos
+  for each row execute function public._pedidos_libera_apartados();
+
+-- Trigger 10 (§1.7). SECURITY INVOKER a propósito: miran current_user. Dentro
+-- de una RPC SECURITY DEFINER current_user es postgres y el webhook entra como
+-- service_role: ninguno se ve afectado.
+create or replace function public._pedidos_escritura_directa()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_paso   text;
+  v_activo boolean;
+begin
+  if current_user not in ('authenticated', 'anon') then
+    return new;
+  end if;
+  if (to_jsonb(new) - array['estado','paqueteria','guia_tracking'])
+     is distinct from (to_jsonb(old) - array['estado','paqueteria','guia_tracking']) then
+    raise exception 'TRANSICION_SOLO_POR_RPC';
+  end if;
+  if new.estado is distinct from old.estado then
+    v_paso := old.estado::text || '>' || new.estado::text;
+    if v_paso = any (array['pagado>en_preparacion', 'pagado>enviado', 'en_preparacion>enviado',
+                           'enviado>en_reparto', 'enviado>entregado', 'en_reparto>entregado']) then
+      return new;
+    end if;
+    if new.metodo_pago = 'contra_entrega'
+       and v_paso = any (array['pagado>entregado', 'en_preparacion>entregado']) then
+      return new;
+    end if;
+    -- Compatibilidad con el formulario viejo de guía (acciones-envios.ts:148-155),
+    -- solo con la tienda apagada; la quita 0037. El personal lee configuracion por RLS.
+    select coalesce((c.valor ->> 'activo')::boolean, false) into v_activo
+      from public.configuracion c where c.clave = 'pedido_confiable';
+    if v_paso = 'en_reparto>enviado' and not coalesce(v_activo, false) then
+      return new;
+    end if;
+    raise exception 'TRANSICION_SOLO_POR_RPC';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._pedidos_escritura_directa() from public, anon, authenticated, service_role;
+drop trigger if exists trg_pedidos_escritura_directa on public.pedidos;
+create trigger trg_pedidos_escritura_directa
+  before update on public.pedidos
+  for each row execute function public._pedidos_escritura_directa();
+
+-- El alta de variantes inserta inventario y el editor cambia stock_actual
+-- (acciones-productos.ts:245, 441, 487): solo stock_reservado queda fuera.
+create or replace function public._inventario_reservado_directo()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if current_user in ('authenticated', 'anon') and new.stock_reservado is distinct from old.stock_reservado then
+    raise exception 'TRANSICION_SOLO_POR_RPC';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._inventario_reservado_directo() from public, anon, authenticated, service_role;
+drop trigger if exists trg_inventario_reservado_directo on public.inventario;
+create trigger trg_inventario_reservado_directo
+  before update on public.inventario
+  for each row execute function public._inventario_reservado_directo();
+
+-- La clienta solo edita nombre y teléfono (cuenta/_componentes/acciones-datos.ts:34).
+create or replace function public._clientes_identidad()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if current_user in ('authenticated', 'anon')
+     and (new.auth_user_id is distinct from old.auth_user_id or new.email is distinct from old.email) then
+    raise exception 'TRANSICION_SOLO_POR_RPC';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._clientes_identidad() from public, anon, authenticated, service_role;
+drop trigger if exists trg_clientes_identidad on public.clientes;
+create trigger trg_clientes_identidad
+  before update on public.clientes
+  for each row execute function public._clientes_identidad();
+
+-- Trigger 6: bitácora (0017) en las tablas nuevas o que ahora cambian solas, y
+-- registros que nunca se borran.
+drop trigger if exists trg_audit_comprobantes on public.comprobantes;
+create trigger trg_audit_comprobantes after insert or update or delete on public.comprobantes
+  for each row execute function public.audit_pedido();
+drop trigger if exists trg_audit_compensaciones on public.compensaciones;
+create trigger trg_audit_compensaciones after insert or update or delete on public.compensaciones
+  for each row execute function public.audit_pedido();
+drop trigger if exists trg_audit_pedido_items on public.pedido_items;
+create trigger trg_audit_pedido_items after insert or update or delete on public.pedido_items
+  for each row execute function public.audit_pedido();
+drop trigger if exists trg_audit_devoluciones on public.devoluciones;
+create trigger trg_audit_devoluciones after insert or update or delete on public.devoluciones
+  for each row execute function public.audit_pedido();
+drop trigger if exists trg_impedir_borrado_compensaciones on public.compensaciones;
+create trigger trg_impedir_borrado_compensaciones before delete on public.compensaciones
+  for each row execute function public.impedir_borrado();
+drop trigger if exists trg_impedir_borrado_devoluciones on public.devoluciones;
+create trigger trg_impedir_borrado_devoluciones before delete on public.devoluciones
+  for each row execute function public.impedir_borrado();
+
 -- <<< 0036 §A
 
 
