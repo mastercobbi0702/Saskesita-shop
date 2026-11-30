@@ -91,7 +91,8 @@ describe.skipIf(!HAY_DB)(
     async function subirComprobante(pagoId: string) {
       const { error } = await DB.from("comprobantes").insert({
         pago_id: pagoId,
-        archivo_url: `${MARCA}/comprobante.png`,
+        // 0036: uq_comprobantes_archivo exige una ruta por comprobante.
+        archivo_url: `${MARCA}/comprobante-${pagoId}.png`,
       });
       expect(error, error?.message).toBeNull();
     }
