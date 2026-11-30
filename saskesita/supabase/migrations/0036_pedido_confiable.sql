@@ -4704,6 +4704,306 @@ $$;
 revoke all on function public.crear_pago_saldo_preventa(uuid) from public, anon, authenticated;
 grant execute on function public.crear_pago_saldo_preventa(uuid) to authenticated;
 
+-- ── 3d · D2 · Llegada por renglón (spec §3.6 «Preventas», §9.2; A.1.1) ───────
+
+-- Devuelve al inventario lo apartado de esos renglones (por variante_id asc).
+create or replace function public._soltar_apartados(p_item_ids uuid[])
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r record;
+begin
+  for r in
+    select i.variante_id, sum(i.piezas_apartadas)::int as n
+      from public.pedido_items i
+     where i.id = any (p_item_ids) and i.piezas_apartadas > 0 and i.variante_id is not null
+     group by i.variante_id
+     order by i.variante_id
+  loop
+    update public.inventario
+       set stock_reservado = greatest(0, stock_reservado - r.n), actualizado_en = now()
+     where variante_id = r.variante_id;
+  end loop;
+  update public.pedido_items set piezas_apartadas = 0
+   where id = any (p_item_ids) and piezas_apartadas > 0;
+end;
+$$;
+revoke all on function public._soltar_apartados(uuid[]) from public, anon, authenticated, service_role;
+
+-- Ofertas de retraso vivas que cubren esos renglones → sin_efecto (§1.5). Los
+-- otros renglones que cubría la oferta regresan al detector.
+create or replace function public._ofertas_retraso_sin_efecto(p_item_ids uuid[], p_motivo text default null)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_ids uuid[];
+begin
+  select array_agg(distinct c.id) into v_ids
+    from public.compensaciones c
+    join public.compensacion_renglones cr on cr.compensacion_id = c.id
+   where cr.pedido_item_id = any (p_item_ids)
+     and c.causa = 'retraso' and c.estado in ('propuesta', 'esperando_eleccion');
+  if v_ids is null then return 0; end if;
+
+  update public.pedido_items i set retraso_ofrecido_en = null
+    from public.compensacion_renglones cr
+   where cr.compensacion_id = any (v_ids) and cr.pedido_item_id = i.id
+     and not (i.id = any (p_item_ids));
+  update public.compensaciones
+     set estado = 'sin_efecto', descarte_motivo = coalesce(p_motivo, descarte_motivo), actualizado_en = now()
+   where id = any (v_ids);
+  delete from public.compensacion_renglones where compensacion_id = any (v_ids);
+  return cardinality(v_ids);
+end;
+$$;
+revoke all on function public._ofertas_retraso_sin_efecto(uuid[], text) from public, anon, authenticated, service_role;
+
+-- A.1.1: si lo de existencia de un mixto no ha salido y la preventa llega (o se
+-- cancela), el envío aparte ya no se presta. El cargo pendiente sin ronda se
+-- cierra; el pagado se compensa (envio_no_prestado, sin bono). Con una ronda
+-- abierta no se cierra: al aprobarse, trg_pagos_envio_extra_aprobado (D9) compensa.
+create or replace function public._cerrar_envio_extra(p_pedido_id uuid)
+returns uuid[]
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  g     record;
+  b     record;
+  v_id  uuid;
+  v_dp  numeric;
+  v_ids uuid[] := '{}';
+begin
+  update public.pagos pg
+     set cerrado_en = now(), cerrado_motivo = 'sistema'
+   where pg.pedido_id = p_pedido_id and pg.concepto = 'envio_extra'
+     and pg.estado = 'pendiente' and pg.cerrado_en is null
+     and not exists (select 1 from public.comprobantes c
+                      where c.pago_id = pg.id and c.estado_revision = 'en_revision');
+
+  for g in
+    select pg.id, pg.monto
+      from public.pagos pg
+      join public.pedidos pe on pe.id = pg.pedido_id
+     where pg.pedido_id = p_pedido_id and pg.concepto = 'envio_extra'
+       and pg.estado = 'aprobado' and pg.monto > 0 and pe.existencia_enviada_en is null
+       and not exists (select 1 from public.compensaciones k
+                        where k.pago_id = pg.id and k.causa = 'envio_no_prestado'
+                          and k.estado not in ('cancelada', 'sin_efecto'))
+     order by pg.id
+  loop
+    select * into b from public._bolsa(p_pedido_id);
+    v_dp := least(g.monto, b.bp);
+    if v_dp > 0 then
+      v_id := public._crear_compensacion(p_pedido_id, 'envio_no_prestado', array['reembolso', 'credito'],
+                v_dp, 0, g.id, null, 'esperando_eleccion',
+                'El envío aparte de lo de existencia ya no se prestó');
+      perform public._encolar_aviso(p_pedido_id, 'compensacion_ofrecida', 'clienta',
+                jsonb_build_object('compensacion_id', v_id), 'comp_of:' || v_id,
+                now() + interval '7 days');
+      v_ids := v_ids || v_id;
+    end if;
+  end loop;
+
+  update public.pedidos set existencia_lista_envio_en = null
+   where id = p_pedido_id and existencia_enviada_en is null and existencia_lista_envio_en is not null;
+  return v_ids;
+end;
+$$;
+revoke all on function public._cerrar_envio_extra(uuid) from public, anon, authenticated, service_role;
+
+-- La preventa llegó completa (§3.6). Se puede llamar sin rol (fase 5: repartir_fila).
+create or replace function public._paso_lista(p_pedido_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_saldo numeric;
+  v_pago  uuid;
+  v_prev  text;
+begin
+  -- Orden de locks (§3.1): pagos → pedido. Aquí se tocan el saldo y el envío extra;
+  -- si el llamador ya los tomó, esto no espera.
+  perform 1 from public.pagos where pedido_id = p_pedido_id and estado = 'pendiente' order by id for update;
+  perform 1 from public.pedidos where id = p_pedido_id for update;
+  update public.pedidos set preventa_lista_en = coalesce(preventa_lista_en, now()) where id = p_pedido_id;
+  perform public._cerrar_envio_extra(p_pedido_id);
+
+  select coalesce(sum(saldo_monto), 0) into v_saldo
+    from public.pedido_items
+   where pedido_id = p_pedido_id and es_preventa and cancelado_en is null;
+  select id into v_pago
+    from public.pagos
+   where pedido_id = p_pedido_id and concepto = 'saldo' and estado = 'pendiente' and cerrado_en is null
+   order by creado_en desc
+   limit 1;
+
+  if v_saldo > 0 then
+    if v_pago is null then
+      -- vence_en nulo: el plazo arranca con el correo «¡Llegó!» (marcar_aviso, 3f) o con «Ya le avisé».
+      insert into public.pagos (pedido_id, tipo, monto, estado, concepto, vence_en)
+      values (p_pedido_id, 'transferencia_manual', v_saldo, 'pendiente', 'saldo', null)
+      returning id into v_pago;
+    else
+      update public.pagos set monto = v_saldo where id = v_pago and monto <> v_saldo;
+    end if;
+    perform public._encolar_aviso(p_pedido_id, 'preventa_llego', 'clienta',
+              jsonb_build_object('pago_id', v_pago), 'llego:' || v_pago,
+              now() + make_interval(days => public._plazo('liquidar_dias')::int));
+  else
+    if v_pago is null then
+      insert into public.pagos (pedido_id, tipo, monto, estado, concepto)
+      values (p_pedido_id, 'transferencia_manual', 0, 'pendiente', 'saldo')
+      returning id into v_pago;
+    else
+      update public.pagos set monto = 0 where id = v_pago;
+    end if;
+    v_prev := current_setting('saskesita.aviso_especifico', true);
+    perform set_config('saskesita.aviso_especifico', 'on', true);
+    perform public._aprobar_saldo_preventa(v_pago);
+    perform set_config('saskesita.aviso_especifico', coalesce(v_prev, ''), true);
+    perform public._encolar_aviso(p_pedido_id, 'preventa_llego_pagada', 'clienta', '{}'::jsonb,
+              'llego:' || p_pedido_id, now() + interval '48 hours');
+  end if;
+end;
+$$;
+revoke all on function public._paso_lista(uuid) from public, anon, authenticated, service_role;
+
+-- Núcleo SIN ROL de la llegada (mapa §2.4): aparta contra el disponible, por
+-- renglón, sin arrancar el plazo; atómico por llamada. Si ya llegó todo lo
+-- activo, _paso_lista. Fase 5: repartir_fila lo reutiliza.
+create or replace function public._registrar_llegada(p_pedido_id uuid, p_item_ids uuid[])
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_estado public.estado_pedido;
+  v_lista  timestamptz;
+  v_ids    uuid[];
+  v_faltan jsonb;
+  v_restan int;
+  v_paso   boolean := false;
+  v_vence  timestamptz;
+  r        record;
+begin
+  -- Orden de locks (§3.1): pagos → pedido → compensación → inventario. _paso_lista
+  -- toca el saldo y el envío extra: tomarlos después del pedido chocaría con una
+  -- subida de comprobante (trigger 1 de 3a: pago → pedido).
+  perform 1 from public.pagos where pedido_id = p_pedido_id and estado = 'pendiente' order by id for update;
+  select estado, preventa_lista_en into v_estado, v_lista
+    from public.pedidos where id = p_pedido_id for update;
+  if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
+  if v_estado <> 'preventa_anticipo'
+     or not exists (select 1 from public.pagos g
+                     where g.pedido_id = p_pedido_id and g.concepto in ('anticipo', 'completo')
+                       and g.estado = 'aprobado') then
+    raise exception 'ANTICIPO_NO_VERIFICADO';
+  end if;
+
+  if p_item_ids is not null then
+    if exists (select 1 from unnest(p_item_ids) as x(id)
+                where not exists (select 1 from public.pedido_items i
+                                   where i.id = x.id and i.pedido_id = p_pedido_id and i.es_preventa)) then
+      raise exception 'RENGLON_INVALIDO';
+    end if;
+    if exists (select 1 from public.pedido_items i
+                where i.id = any (p_item_ids)
+                  and (i.llegada_registrada_en is not null or i.cancelado_en is not null)) then
+      raise exception 'RENGLON_YA_LLEGO';
+    end if;
+  end if;
+
+  select array_agg(i.id order by i.id) into v_ids
+    from public.pedido_items i
+   where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelado_en is null
+     and i.llegada_registrada_en is null and i.variante_id is not null
+     and (p_item_ids is null or i.id = any (p_item_ids));
+
+  if v_ids is not null then
+    -- Inventario bloqueado en orden; primero se revisa todo y después se escribe.
+    perform 1 from public.inventario inv
+     where inv.variante_id in (select i.variante_id from public.pedido_items i where i.id = any (v_ids))
+     order by inv.variante_id
+       for update;
+    select coalesce(jsonb_agg(jsonb_build_object('variante_id', f.variante_id, 'producto', f.producto,
+                                                 'faltan', f.faltan) order by f.variante_id), '[]'::jsonb)
+      into v_faltan
+      from (select i.variante_id, min(i.producto_nombre) as producto,
+                   sum(i.cantidad - i.piezas_apartadas)::int
+                     - (min(inv.stock_actual) - min(inv.stock_reservado)) as faltan
+              from public.pedido_items i
+              join public.inventario inv on inv.variante_id = i.variante_id
+             where i.id = any (v_ids)
+             group by i.variante_id
+            having sum(i.cantidad - i.piezas_apartadas) > min(inv.stock_actual) - min(inv.stock_reservado)) f;
+    if jsonb_array_length(v_faltan) > 0 then
+      raise exception 'SIN_STOCK_PREVENTA' using detail = v_faltan::text;
+    end if;
+
+    for r in
+      select i.variante_id, sum(i.cantidad - i.piezas_apartadas)::int as n
+        from public.pedido_items i
+       where i.id = any (v_ids)
+       group by i.variante_id
+       order by i.variante_id
+    loop
+      update public.inventario
+         set stock_reservado = stock_reservado + r.n, actualizado_en = now()
+       where variante_id = r.variante_id;
+    end loop;
+    update public.pedido_items
+       set piezas_apartadas = cantidad, llegada_registrada_en = now()
+     where id = any (v_ids);
+    perform public._ofertas_retraso_sin_efecto(v_ids, 'ya_llego');
+  end if;
+
+  select count(*) into v_restan
+    from public.pedido_items
+   where pedido_id = p_pedido_id and es_preventa and cancelado_en is null and llegada_registrada_en is null;
+  if v_restan = 0 and v_lista is null then
+    perform public._paso_lista(p_pedido_id);
+    v_paso := true;
+  end if;
+
+  select g.vence_en into v_vence
+    from public.pagos g
+   where g.pedido_id = p_pedido_id and g.concepto = 'saldo' and g.estado = 'pendiente' and g.cerrado_en is null
+   order by g.creado_en desc
+   limit 1;
+  return jsonb_build_object('ok', true, 'apartados', coalesce(cardinality(v_ids), 0),
+                            'faltan', v_restan, 'lista', v_paso, 'liquidar_antes_de', v_vence);
+end;
+$$;
+revoke all on function public._registrar_llegada(uuid, uuid[]) from public, anon, authenticated, service_role;
+
+-- [P administradora, auxiliar] El panel registra la llegada (por renglón o de todo, p_item_ids null).
+create or replace function public.registrar_llegada(p_pedido_id uuid, p_item_ids uuid[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  return public._registrar_llegada(p_pedido_id, p_item_ids);
+end;
+$$;
+revoke all on function public.registrar_llegada(uuid, uuid[]) from public, anon, authenticated;
+grant execute on function public.registrar_llegada(uuid, uuid[]) to authenticated;
+
 -- <<< 0036 §D
 
 
