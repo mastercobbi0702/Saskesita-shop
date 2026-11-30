@@ -5806,6 +5806,160 @@ $$;
 revoke all on function public.cancelar_preventa_renglones(uuid, uuid[], text, text) from public, anon, authenticated;
 grant execute on function public.cancelar_preventa_renglones(uuid, uuid[], text, text) to authenticated;
 
+-- ── 3d · D8 · Retraso de más de 90 días (spec §3.7, §9.7; A.5 COH-15) ────────
+
+-- Cron (job resumen-retrasos-saskesita, 3f). Solo con detector_retraso_activo.
+-- Quien eligió «Prefiero esperar» queda fuera (decisión 12). Una propuesta por
+-- pedido; sale sola a los 3 días hábiles (programar_recordatorios, 3f).
+create or replace function public.detectar_preventas_retrasadas()
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_hoy  date := (now() at time zone 'America/Mexico_City')::date;
+  v_dias int := public._plazo('retraso_dias')::int;
+  v_n    int := 0;
+  v_ids  uuid[];
+  v_v    numeric;
+  v_dp   numeric;
+  v_ds   numeric;
+  v_comp uuid;
+  b      record;
+  r      record;
+begin
+  if not coalesce((public._config('compensaciones_preventa') ->> 'detector_retraso_activo')::boolean, false) then
+    return 0;
+  end if;
+
+  for r in
+    select pe.id
+      from public.pedidos pe
+     where pe.estado = 'preventa_anticipo' and pe.preventa_lista_en is null
+       and exists (select 1 from public.pagos g
+                    where g.pedido_id = pe.id and g.concepto in ('anticipo', 'completo') and g.estado = 'aprobado')
+       and exists (select 1 from public.pedido_items i
+                    where i.pedido_id = pe.id and i.es_preventa and i.cancelado_en is null
+                      and i.llegada_registrada_en is null and i.llegada_prometida + v_dias < v_hoy
+                      and i.retraso_ofrecido_en is null and i.espera_elegida_en is null)
+     order by pe.creado_en
+       for update of pe skip locked
+  loop
+    begin
+      select array_agg(i.id order by i.id), coalesce(sum(i.anticipo_monto), 0) into v_ids, v_v
+        from public.pedido_items i
+       where i.pedido_id = r.id and i.es_preventa and i.cancelado_en is null
+         and i.llegada_registrada_en is null and i.llegada_prometida + v_dias < v_hoy
+         and i.retraso_ofrecido_en is null and i.espera_elegida_en is null
+         and not exists (select 1 from public.compensacion_renglones cr where cr.pedido_item_id = i.id);
+      if v_ids is null then continue; end if;
+
+      select * into b from public._bolsa(r.id);
+      v_dp := least(v_v, b.bp);
+      v_ds := least(v_v - v_dp, b.bs);
+      if v_dp + v_ds > 0 then
+        v_comp := public._crear_compensacion(r.id, 'retraso', array['reembolso', 'credito', 'esperar'],
+                    v_dp, v_ds, null, v_ids, 'propuesta', 'Retraso de más de 90 días');
+        update public.compensaciones set propuesta_en = now() where id = v_comp;
+        v_n := v_n + 1;
+      end if;
+      update public.pedido_items set retraso_ofrecido_en = now() where id = any (v_ids);
+    exception when others then
+      insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+      values ('detectar_preventas_retrasadas', r.id, sqlerrm, now());
+    end;
+  end loop;
+  return v_n;
+end;
+$$;
+revoke all on function public.detectar_preventas_retrasadas() from public, anon, authenticated;
+
+-- [P administradora] Confirma las propuestas: se ofrecen ya a la clienta.
+create or replace function public.confirmar_ofertas_retraso(p_ids uuid[])
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_n int := 0;
+  r   record;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  for r in
+    select c.id, c.pedido_id
+      from public.compensaciones c
+     where c.id = any (coalesce(p_ids, '{}')) and c.causa = 'retraso' and c.estado = 'propuesta'
+     order by c.pedido_id, c.id
+  loop
+    perform 1 from public.pedidos where id = r.pedido_id for update;
+    update public.compensaciones set estado = 'esperando_eleccion', actualizado_en = now()
+     where id = r.id and estado = 'propuesta';
+    if found then
+      perform public._encolar_aviso(r.pedido_id, 'compensacion_ofrecida', 'clienta',
+                jsonb_build_object('compensacion_id', r.id), 'comp_of:' || r.id, now() + interval '7 days');
+      v_n := v_n + 1;
+    end if;
+  end loop;
+  return v_n;
+end;
+$$;
+revoke all on function public.confirmar_ofertas_retraso(uuid[]) from public, anon, authenticated;
+grant execute on function public.confirmar_ofertas_retraso(uuid[]) to authenticated;
+
+-- [P administradora] Descarta una propuesta con un motivo de lista cerrada (A.5).
+-- «sí viene, con fecha» exige que cambiar_fecha_estimada (fase 5) o el panel ya
+-- movieran la fecha a un mes futuro posterior a la llegada prometida.
+create or replace function public.descartar_oferta_retraso(p_id uuid, p_motivo text, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  c     public.compensaciones;
+  v_hoy date := (now() at time zone 'America/Mexico_City')::date;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_motivo is null or p_motivo not in ('ya_llego', 'si_viene_con_fecha')
+     or char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  select * into c from public.compensaciones where id = p_id;
+  if not found or c.causa <> 'retraso' then raise exception 'OFERTA_NO_DESCARTABLE'; end if;
+  perform 1 from public.pedidos where id = c.pedido_id for update;
+  select * into c from public.compensaciones where id = p_id for update;
+  if c.estado = 'sin_efecto' then
+    return jsonb_build_object('ok', true, 'ya_descartada', true);
+  end if;
+  if c.estado <> 'propuesta' then raise exception 'OFERTA_NO_DESCARTABLE'; end if;
+
+  if p_motivo = 'si_viene_con_fecha'
+     and exists (select 1
+                   from public.pedido_items i
+                   left join public.variantes v on v.id = i.variante_id
+                   left join public.productos pr on pr.id = v.producto_id
+                  where i.id = any (c.pedido_item_ids)
+                    and (pr.fecha_estimada_llegada is null or pr.fecha_estimada_llegada < v_hoy
+                         or public._fin_de_mes(pr.fecha_estimada_llegada) <= i.llegada_prometida)) then
+    raise exception 'FECHA_NO_MOVIDA';
+  end if;
+
+  update public.compensaciones
+     set estado = 'sin_efecto', descarte_motivo = p_motivo, nota = btrim(p_nota), actualizado_en = now()
+   where id = p_id;
+  delete from public.compensacion_renglones where compensacion_id = p_id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.descartar_oferta_retraso(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.descartar_oferta_retraso(uuid, text, text) to authenticated;
+
 -- <<< 0036 §D
 
 
