@@ -109,6 +109,24 @@ describe.skipIf(!HAY_DB)("Panel: enlaces y correo del pedido (0036 §C)", () => 
     expect(await tiposDeAviso(p.id)).toContain("enlace_pedido");
   }, 60_000);
 
+  it("corregir el correo invalida el código de recuperación pendiente (iba al buzón equivocado)", async () => {
+    const p = await pedidoConToken();
+    const s = await rpcServidor<{ enviar: boolean; codigo: string }>("solicitar_codigo", {
+      p_numero: p.numero,
+      p_email: p.email,
+    });
+    expect(s.enviar).toBe(true);
+    const r = await jefa.sb.rpc("corregir_correo_pedido", {
+      p_pedido_id: p.id,
+      p_email: `${MARCA}-codigo@saskesita.test`,
+      p_motivo: "La clienta escribió mal su correo",
+    });
+    expect(r.error, r.error?.message).toBeNull();
+    expect(
+      await rpcServidor("canjear_codigo", { p_numero: p.numero, p_codigo: s.codigo }),
+    ).toEqual({ ok: false, error: "CODIGO_INVALIDO" });
+  }, 60_000);
+
   it("solo la administradora corrige; correo o motivo inválidos se rechazan; el mismo correo no cambia nada", async () => {
     const p = await pedidoConToken();
     const rAux = await aux.sb.rpc("corregir_correo_pedido", {

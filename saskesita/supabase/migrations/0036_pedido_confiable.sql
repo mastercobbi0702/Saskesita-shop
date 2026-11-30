@@ -3848,6 +3848,13 @@ begin
      set revocado_en = now()
    where pedido_id = p_pedido_id
      and revocado_en is null;
+  -- Un código pendiente pudo llegar al correo equivocado: canjear_codigo no compara
+  -- el correo, así que también se invalida (pedido -> códigos, como _consumir_codigo).
+  update public.codigos_acceso
+     set invalidado_en = now()
+   where pedido_id = p_pedido_id
+     and usado_en is null
+     and invalidado_en is null;
   -- Verificación cruzada: el render congelado (3f) lleva el destinatario; los
   -- avisos pendientes se vuelven a armar con el correo nuevo en su próximo intento.
   update public.avisos
