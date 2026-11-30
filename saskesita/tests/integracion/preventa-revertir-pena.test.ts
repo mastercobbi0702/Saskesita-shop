@@ -1,0 +1,186 @@
+/**
+ * 3d · D6: el saldo se transfirió a tiempo pero el comprobante llegó tarde
+ * (A.3 COH-27, RL-06; RLFPC 20 fr. VII). adjuntar_comprobante_panel (3b) llama
+ * al hook ANTES de insertar el comprobante y solo si el pago está cerrado. Con
+ * la fecha del estado de cuenta antes de la fecha límite, la pena se revierte y
+ * el pago se reabre; la aprobación es la de siempre (aprobar_revision →
+ * validar_pago_saldo). Sin pieza, «Registrar y compensar» devuelve anticipo +
+ * saldo (§10 caso 28). Sin reversa, el pago se reabre como tardío (A.5).
+ * Se SALTA sin Supabase local.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
+import { credencialesPresentes } from "../helpers/entorno";
+import { conComprobante } from "../helpers/pedido-confiable";
+import { compensacionesDe, pedidoDe, rondaDe, sql, type Fila } from "../helpers/pedido-y-pago";
+import {
+  codigoDe,
+  confirmado,
+  datos,
+  entregarAvisosSaldo,
+  fechaCentro,
+  fijarRegla,
+  pagoSaldo,
+  preventaVerificada,
+  renglonesDe,
+  terminosConL2,
+  vencerSaldo,
+  vencerUno,
+  type PedidoPreventa,
+  type RenglonPrueba,
+} from "../helpers/preventas";
+import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
+
+const HAY_DB = credencialesPresentes();
+const MIXTO: RenglonPrueba[] = [{ precio: 300 }, { precio: 1000, preventa: true, stock: 1 }];
+
+describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
+  let jefa: UsuarioPrueba;
+  let l2: string;
+
+  beforeAll(async () => {
+    await asegurarConfig();
+    jefa = await crearAdmin();
+    l2 = await terminosConL2(true);
+  }, 120_000);
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  /**
+   * Preventa vencida hace 4 días con la pena aplicada (o sin ella). La fecha
+   * límite es vence_en + 3 de gracia = fin del día de ayer (hora del Centro).
+   */
+  async function vencida(
+    opts: { pena?: boolean; renglones?: RenglonPrueba[] } = {},
+  ): Promise<{ p: PedidoPreventa; pago: string }> {
+    const p = await preventaVerificada(jefa, opts.renglones ?? [{ precio: 1000, preventa: true, stock: 1 }]);
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    const pago = (await pagoSaldo(p.id))!.id as string;
+    const r = await confirmado(async (c) => {
+      await vencerSaldo(pago, 4, c);
+      if (opts.pena ?? true) {
+        await fijarRegla(p.id, { regla: "retener", acepto: true, version: l2 }, c);
+        await entregarAvisosSaldo(p.id, pago, undefined, c);
+      }
+      return vencerUno(p.id, pago, c);
+    });
+    expect(r).toBe("vencido");
+    return { p, pago };
+  }
+
+  const revertir = async (pago: string, fecha: string) =>
+    (await sql<{ r: Fila | null }>("select public._revertir_pena_preventa($1, $2::date) as r", [pago, fecha]))[0].r;
+
+  it("a tiempo y con pieza: se revierte, el pago se reabre y al aprobar la ronda se entrega", async () => {
+    const x = await vencida();
+
+    const r = await revertir(x.pago, fechaCentro(-2));
+
+    expect(r).toEqual({ ok: true, revertida: true, resultado: "entregar" });
+    expect(await pedidoDe(x.p.id)).toMatchObject({
+      estado: "preventa_anticipo",
+      cancelado_origen: null,
+      credito_devuelto: false,
+    });
+    const [ren] = await renglonesDe(x.p);
+    expect(ren).toMatchObject({ cancelado_en: null, cancelacion_causa: null, saldo: 500, piezas_apartadas: 1 });
+    expect(await inventarioDe(x.p.varianteIds[0]), "la pieza vuelve a apartarse").toEqual({
+      stock_actual: 1,
+      stock_reservado: 1,
+    });
+    expect(await pagoSaldo(x.p.id)).toMatchObject({ estado: "pendiente", cerrado_en: null, cerrado_motivo: null });
+    const envio = (await compensacionesDe(x.p.id)).find((c) => c.causa === "envio_no_prestado");
+    expect(envio, "el envío sí se presta").toMatchObject({ estado: "cancelada" });
+
+    // La ronda entra como cualquier otra y la dueña la aprueba (aprobar_revision llama a validar_pago_saldo).
+    await conComprobante(x.pago);
+    expect((await pedidoDe(x.p.id)).estado).toBe("por_validar");
+    datos(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: x.pago, aprobar: true }));
+    expect((await pedidoDe(x.p.id)).estado).toBe("pagado");
+    expect(await inventarioDe(x.p.varianteIds[0]), "la pieza se vendió").toEqual({
+      stock_actual: 0,
+      stock_reservado: 0,
+    });
+  });
+
+  it("a tiempo pero sin pieza: se revierte sin apartar y «Registrar y compensar» devuelve anticipo + saldo", async () => {
+    const x = await vencida();
+    await sql("update public.inventario set stock_actual = 0 where variante_id = $1", [x.p.varianteIds[0]]);
+
+    expect(await revertir(x.pago, fechaCentro(-2))).toMatchObject({ revertida: true, resultado: "sin_pieza" });
+    expect((await renglonesDe(x.p))[0]).toMatchObject({ cancelado_en: null, piezas_apartadas: 0, saldo: 500 });
+
+    await conComprobante(x.pago);
+    expect(codigoDe(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: x.pago, aprobar: true }))).toBe(
+      "SIN_STOCK",
+    );
+    datos(
+      await jefa.sb.rpc("aprobar_revision", {
+        p_pago_id: x.pago,
+        p_comprobante_ids: await rondaDe(x.pago),
+        p_monto_recibido: 500,
+        p_referencia: null,
+        p_modo: "registrar_y_compensar",
+        p_fecha_transferencia: fechaCentro(-2),
+      }),
+    );
+
+    // Bolsa: anticipo 500 + envío 200 + saldo 500 (la de envío no prestado se canceló al revertir).
+    const comp = (await compensacionesDe(x.p.id)).find((c) => c.causa === "cancelacion_con_pago");
+    expect(comp).toMatchObject({ monto_de_pago: 1200, pago_id: x.pago, estado: "esperando_eleccion" });
+    expect((await pedidoDe(x.p.id)).estado).toBe("cancelado");
+    expect(await pagoSaldo(x.p.id)).toMatchObject({ estado: "aprobado" });
+  });
+
+  it("transferencia después de la fecha límite: no revierte; solo reabre el pago para el tardío", async () => {
+    const x = await vencida();
+
+    expect(await revertir(x.pago, fechaCentro(0))).toEqual({ ok: true, revertida: false, resultado: "tardio" });
+
+    expect(await pedidoDe(x.p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "preventa_vencida" });
+    expect((await renglonesDe(x.p))[0].cancelacion_causa).toBe("no_liquidado");
+    expect(await pagoSaldo(x.p.id)).toMatchObject({ estado: "pendiente", cerrado_en: null });
+  });
+
+  it("sin pena (regla de saldo a favor) no hay nada que revertir: también entra como tardío", async () => {
+    const x = await vencida({ pena: false });
+    expect(await revertir(x.pago, fechaCentro(-2))).toMatchObject({ revertida: false, resultado: "tardio" });
+    expect((await pedidoDe(x.p.id)).estado).toBe("cancelado");
+  });
+
+  it("mixto: lo de existencia no ha salido, así que la preventa vuelve y todo sale junto", async () => {
+    const x = await vencida({ renglones: MIXTO });
+    expect((await pedidoDe(x.p.id)).estado).toBe("pagado");
+
+    expect(await revertir(x.pago, fechaCentro(-2))).toMatchObject({ resultado: "entregar" });
+
+    expect((await pedidoDe(x.p.id)).estado).toBe("preventa_anticipo");
+    const [, pre] = await renglonesDe(x.p);
+    expect(pre).toMatchObject({ cancelado_en: null, saldo: 500, piezas_apartadas: 1 });
+  });
+
+  it("mixto con lo de existencia ya enviado: no aplica y el pago sigue cerrado", async () => {
+    const x = await vencida({ renglones: MIXTO });
+    await sql("update public.pedidos set estado = 'enviado' where id = $1", [x.p.id]);
+
+    expect(await revertir(x.pago, fechaCentro(-2))).toBeNull();
+    expect(await pagoSaldo(x.p.id)).toMatchObject({ cerrado_motivo: "mixto_vencido" });
+  });
+
+  it("de punta a punta: adjuntar_comprobante_panel revierte la pena y deja la ronda por revisar", async () => {
+    const x = await vencida();
+
+    const r = await jefa.sb.rpc("adjuntar_comprobante_panel", {
+      p_pago_id: x.pago,
+      p_ruta: null,
+      p_nota: "Lo vi en mi banco: transferencia a tiempo",
+      p_sha256: null,
+      p_fecha_transferencia: fechaCentro(-2),
+    });
+
+    expect(datos<Fila>(r).pena).toMatchObject({ revertida: true, resultado: "entregar" });
+    expect((await pedidoDe(x.p.id)).estado, "la ronda espera a la dueña").toBe("por_validar");
+    expect(await rondaDe(x.pago)).toHaveLength(1);
+  });
+});

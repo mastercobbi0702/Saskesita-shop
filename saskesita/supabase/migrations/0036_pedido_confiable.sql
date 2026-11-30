@@ -5431,6 +5431,123 @@ end;
 $$;
 revoke all on function public.vencer_anticipos_preventa() from public, anon, authenticated;
 
+-- ── 3d · D6 · Reversa de la pena (A.3 COH-27, RL-06; A.4; A.5) ───────────────
+
+-- Redefine el stub de §B. adjuntar_comprobante_panel (3b) lo llama con pago →
+-- pedido bloqueados, ANTES de insertar el comprobante y solo si el pago está
+-- cerrado. El trigger 1 de 3a no acepta comprobantes en un pago cerrado: aquí
+-- se REABRE cuando aplica. No aprueba nada (todavía no hay ronda); la aprobación
+-- es la normal: aprobar_revision → validar_pago_saldo.
+-- null = no aplica y el pago sigue cerrado.
+create or replace function public._revertir_pena_preventa(p_pago_id uuid, p_fecha_transferencia date)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pg      public.pagos;
+  v_p       public.pedidos;
+  v_items   uuid[];
+  v_limite  date;
+  v_pena    boolean;
+  v_apartar boolean;
+  v_prev    text;
+  r         record;
+begin
+  select * into v_pg from public.pagos where id = p_pago_id for update;
+  if not found or v_pg.concepto <> 'saldo' or v_pg.estado <> 'pendiente'
+     or coalesce(v_pg.cerrado_motivo, '') not in ('preventa_vencida', 'mixto_vencido') then
+    return null;
+  end if;
+  select * into v_p from public.pedidos where id = v_pg.pedido_id for update;
+
+  -- ¿Se aplicó la pena? La regla APLICADA queda en el aviso del vencimiento (D5).
+  v_pena := exists (select 1 from public.avisos a
+                     where a.clave_idem = 'vencida:' || v_p.id and a.datos ->> 'regla' = 'retener');
+  v_limite := ((v_pg.vence_en + make_interval(days => public._plazo('gracia_liquidar_dias')::int))
+               at time zone 'America/Mexico_City')::date;
+
+  if not v_pena or p_fecha_transferencia is null or p_fecha_transferencia > v_limite
+     -- Lo de existencia de un mixto ya salió, o la clienta ya eligió lo que nació al vencer.
+     or not (v_p.estado = 'pagado' or (v_p.estado = 'cancelado' and v_p.cancelado_origen = 'preventa_vencida'))
+     or exists (select 1 from public.compensaciones k
+                 where k.pedido_id = v_p.id
+                   and (k.causa = 'no_liquidado' or (k.causa = 'envio_no_prestado' and k.pago_id is null))
+                   and k.estado not in ('esperando_eleccion', 'cancelada', 'sin_efecto')) then
+    -- Sin reversa. Con el pedido cancelado, el comprobante entra como tardío y la
+    -- dueña devuelve lo transferido con «Registrar y compensar» (pago_tardio, A.5).
+    if v_p.estado = 'cancelado' then
+      update public.pagos set cerrado_en = null, cerrado_motivo = null where id = p_pago_id;
+      return jsonb_build_object('ok', true, 'revertida', false, 'resultado', 'tardio');
+    end if;
+    return null;
+  end if;
+
+  select array_agg(i.id order by i.id) into v_items
+    from public.pedido_items i
+   where i.pedido_id = v_p.id and i.es_preventa and i.cancelacion_causa = 'no_liquidado';
+  if v_items is null then return null; end if;
+
+  -- Lo que nació al vencer ya no aplica: la clienta sí pagó a tiempo.
+  with anuladas as (
+    update public.compensaciones k
+       set estado = 'cancelada', actualizado_en = now(),
+           nota = concat_ws(' · ', k.nota, 'Se revirtió la pena: la transferencia fue a tiempo')
+     where k.pedido_id = v_p.id and k.estado = 'esperando_eleccion'
+       and (k.causa = 'no_liquidado' or (k.causa = 'envio_no_prestado' and k.pago_id is null))
+    returning k.id)
+  delete from public.compensacion_renglones cr using anuladas a where cr.compensacion_id = a.id;
+
+  -- Inventario en orden. Se aparta solo si el disponible alcanza para todo; si no,
+  -- al aprobar falta la pieza y la dueña usa «Registrar y compensar» (§10 caso 28).
+  perform 1 from public.inventario inv
+   where inv.variante_id in (select i.variante_id from public.pedido_items i where i.id = any (v_items))
+   order by inv.variante_id
+     for update;
+  v_apartar := not exists (
+    select 1
+      from (select i.variante_id, sum(i.cantidad) as c
+              from public.pedido_items i
+             where i.id = any (v_items) and i.variante_id is not null
+             group by i.variante_id) n
+      join public.inventario inv on inv.variante_id = n.variante_id
+     where inv.stock_actual - inv.stock_reservado < n.c);
+  if v_apartar then
+    for r in
+      select i.variante_id, sum(i.cantidad)::int as c
+        from public.pedido_items i
+       where i.id = any (v_items) and i.variante_id is not null
+       group by i.variante_id
+       order by i.variante_id
+    loop
+      update public.inventario set stock_reservado = stock_reservado + r.c, actualizado_en = now()
+       where variante_id = r.variante_id;
+    end loop;
+  end if;
+  update public.pedido_items
+     set cancelado_en = null, cancelacion_causa = null,
+         piezas_apartadas = case when v_apartar then cantidad else 0 end,
+         saldo_monto = round(precio_unitario * cantidad - anticipo_monto, 2)
+   where id = any (v_items);
+
+  -- Se reabre para que el comprobante del panel entre (3b lo inserta al volver).
+  update public.pagos set cerrado_en = null, cerrado_motivo = null where id = p_pago_id;
+
+  v_prev := current_setting('saskesita.aviso_especifico', true);
+  perform set_config('saskesita.aviso_especifico', 'on', true);
+  update public.pedidos
+     set estado = 'preventa_anticipo', cancelado_en = null, cancelado_origen = null,
+         motivo_cancelacion = null, cancelado_por = null, credito_devuelto = false
+   where id = v_p.id;
+  perform set_config('saskesita.aviso_especifico', coalesce(v_prev, ''), true);
+
+  return jsonb_build_object('ok', true, 'revertida', true,
+                            'resultado', case when v_apartar then 'entregar' else 'sin_pieza' end);
+end;
+$$;
+revoke all on function public._revertir_pena_preventa(uuid, date) from public, anon, authenticated, service_role;
+
 -- <<< 0036 §D
 
 
