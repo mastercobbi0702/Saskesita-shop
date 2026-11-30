@@ -488,7 +488,7 @@ create index if not exists idx_items_llegada on public.pedido_items(variante_id)
 
 -- I4 (§1.7): stock_reservado = Σ contado de los pedidos que sostienen la reserva
 -- (abiertos sin pago aprobado ni rechazado, más las contra entregas de legado en
--- logística sin pago aprobado) + Σ piezas_apartadas de pedidos no cancelados. Lo usan el informe y las pruebas.
+-- logística sin pago aprobado) + Σ piezas_apartadas. Lo usan el informe y las pruebas.
 create or replace function public._descuadre_reservas(p_variantes uuid[] default null)
 returns table (variante_id uuid, reservado int, esperado int)
 language sql
@@ -508,11 +508,9 @@ as $$
              and not exists (select 1 from public.pagos g where g.pedido_id = p.id and g.estado = 'aprobado')))
      group by pi.variante_id
   ), apartado as (
-    -- Un pedido cancelado ya soltó sus piezas (trigger 9): si aún las trae, es una fuga y se marca.
     select pi.variante_id, sum(pi.piezas_apartadas)::int as u
       from public.pedido_items pi
-      join public.pedidos p on p.id = pi.pedido_id
-     where pi.piezas_apartadas > 0 and pi.variante_id is not null and p.estado <> 'cancelado'
+     where pi.piezas_apartadas > 0 and pi.variante_id is not null
      group by pi.variante_id
   )
   select i.variante_id, i.stock_reservado, coalesce(c.u, 0) + coalesce(a.u, 0)
@@ -2711,6 +2709,44 @@ end;
 $$;
 revoke all on function public.cancelar_pedido_panel(uuid, text, text, jsonb) from public, anon, authenticated;
 grant execute on function public.cancelar_pedido_panel(uuid, text, text, jsonb) to authenticated;
+
+-- I4 (§1.7) redefinido por 3b (mapa §4.1: §A es de 3a): las piezas apartadas
+-- solo cuentan en pedidos no cancelados. Un cancelado ya las soltó (trigger 9):
+-- si aún las trae, es una fuga y se marca.
+create or replace function public._descuadre_reservas(p_variantes uuid[] default null)
+returns table (variante_id uuid, reservado int, esperado int)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with contado as (
+    select pi.variante_id, sum(pi.cantidad)::int as u
+      from public.pedido_items pi
+      join public.pedidos p on p.id = pi.pedido_id
+     where not pi.es_preventa and pi.variante_id is not null
+       and ((p.estado in ('pendiente_pago','por_validar','preventa_anticipo')
+             and not exists (select 1 from public.pagos g
+                              where g.pedido_id = p.id and g.estado in ('aprobado','rechazado')))
+         or (p.metodo_pago = 'contra_entrega' and p.estado in ('en_preparacion','enviado','en_reparto')
+             and not exists (select 1 from public.pagos g where g.pedido_id = p.id and g.estado = 'aprobado')))
+     group by pi.variante_id
+  ), apartado as (
+    select pi.variante_id, sum(pi.piezas_apartadas)::int as u
+      from public.pedido_items pi
+      join public.pedidos p on p.id = pi.pedido_id
+     where pi.piezas_apartadas > 0 and pi.variante_id is not null and p.estado <> 'cancelado'
+     group by pi.variante_id
+  )
+  select i.variante_id, i.stock_reservado, coalesce(c.u, 0) + coalesce(a.u, 0)
+    from public.inventario i
+    left join contado c on c.variante_id = i.variante_id
+    left join apartado a on a.variante_id = i.variante_id
+   where (p_variantes is null or i.variante_id = any (p_variantes))
+     and i.stock_reservado <> coalesce(c.u, 0) + coalesce(a.u, 0)
+   order by i.variante_id;
+$$;
+revoke all on function public._descuadre_reservas(uuid[]) from public, anon, authenticated, service_role;
 
 -- ── B7 · Aprobar una ronda (spec §3.6; T6, T11, T16, T18; A.5; A.1.1) ───────
 create or replace function public.aprobar_revision(
