@@ -27,6 +27,10 @@ const FUNCIONES_3A: [string, Permisos][] = [
   ["public._plazo(text)", C],
   ["public._descuadre_reservas(uuid[])", C],
   // Tarea 4
+  ["public.obtener_config_publica()", PUBLICA],
+  ["public._proveedor_completo(jsonb)", C],
+  ["public._clabe_valida(text)", C],
+  ["public._tarifa_envio(public.paqueteria,integer)", C],
   // Tarea 5
   // Tarea 6
   // Tarea 7

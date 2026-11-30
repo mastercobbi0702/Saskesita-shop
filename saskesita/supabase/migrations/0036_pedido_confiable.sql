@@ -607,6 +607,132 @@ create policy reembolsos_select_administradora on storage.objects
 
 -- ── A6 · configuración y obtener_config_publica (Tarea 4) ───────────────────
 
+-- Mapa §3.4. Los datos de la dueña (proveedor, tarifas desde 4 piezas, tiempos
+-- de entrega, correos de la tienda) nacen vacíos: los exige 0036_activar (3k).
+-- Los plazos se COPIAN a cada pago al crearlo: cambiarlos no altera pedidos hechos.
+insert into public.configuracion (clave, valor) values
+  ('pedido_confiable', '{"activo": false, "activado_en": null}'),
+  ('plazos', '{"transferencia_horas": 48, "recordatorio_horas_antes": 24, "reintento_horas": 48,
+               "contra_entrega_horas": 72, "mercadopago_horas": 24, "liquidar_dias": 7,
+               "recordatorio_liquidar_horas_antes": 48, "gracia_liquidar_dias": 3, "tardio_dias": 7,
+               "retraso_dias": 90, "llegada_sin_fecha_dias": 60, "enlace_dias": 30, "codigo_minutos": 15,
+               "max_en_revision": 3, "max_comprobantes": 8, "max_rechazos": 3, "subidas_dia_pago": 6,
+               "cuota_mb_dia": 300, "cuota_subidas_dia": 400, "devolucion_envio_dias_habiles": 10,
+               "reembolso_dias_habiles": 5, "retraso_oferta_dias_habiles": 3,
+               "pena_preventa_tope": "todo_lo_adelantado", "envio_extra_lo_paga_clienta": true}'),
+  ('preventa_no_liquidada', '"saldo_a_favor"'),
+  ('preventa_no_liquidada_legado', '"saldo_a_favor"'),
+  ('tarifas_envio_desde_4', '{}'),
+  ('proveedor', '{}'),
+  ('tiempos_entrega', '{"paqueteria": {}, "acapulco": ""}'),
+  ('avisos', '{"pausado": false, "correos_tienda": []}'),
+  ('compensaciones_preventa', '{"bono_activo": false, "bono_pct": 10, "detector_retraso_activo": false}'),
+  ('horario_atencion', '{"texto": "lunes a viernes de 11:00 a 17:00 (hora del Centro)"}'),
+  ('mostrar_agotados', 'true'),
+  ('mercadopago', '{"activo": false}'),
+  ('banderas_legales', '{"consentimiento_expreso_clabe": false, "revocacion_descuenta_envio": false}')
+on conflict (clave) do nothing;
+
+-- Misma firma; conserva las 4 claves de 0034 (config-publica.ts las lee) y
+-- agrega lo de la fase 3 (spec §2.1; mapa §3.4).
+create or replace function public.obtener_config_publica()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with c as (select clave, valor from public.configuracion)
+  select coalesce((select jsonb_object_agg(c.clave, c.valor) from c
+                    where c.clave in ('tarifas_envio','umbral_envio_gratis','datos_bancarios','contacto',
+                                      'horario_atencion','proveedor','tiempos_entrega','mostrar_agotados',
+                                      'tarifas_envio_desde_4','preventa_no_liquidada',
+                                      'preventa_no_liquidada_legado','banderas_legales')), '{}'::jsonb)
+    || jsonb_build_object(
+         -- Verificación cruzada (C4 de 3h, 12 de 3g): la copia legal sigue la pena que se cobra.
+         'pena_preventa_tope',
+           (select c.valor ->> 'pena_preventa_tope' from c where c.clave = 'plazos'),
+         'plazos_publicos', (select jsonb_build_object(
+             'transferencia_horas', (c.valor ->> 'transferencia_horas')::numeric,
+             'contra_entrega_horas', (c.valor ->> 'contra_entrega_horas')::numeric,
+             'liquidar_dias', (c.valor ->> 'liquidar_dias')::numeric,
+             'gracia_liquidar_dias', (c.valor ->> 'gracia_liquidar_dias')::numeric,
+             'devolucion_dias_habiles', 5,
+             'reembolso_dias_habiles', (c.valor ->> 'reembolso_dias_habiles')::numeric)
+           from c where c.clave = 'plazos'),
+         'pedido_confiable_activo',
+           coalesce((select (c.valor ->> 'activo')::boolean from c where c.clave = 'pedido_confiable'), false),
+         'avisos_activos',
+           coalesce((select (c.valor ->> 'activo')::boolean from c where c.clave = 'pedido_confiable'), false)
+           and not coalesce((select (c.valor ->> 'pausado')::boolean from c where c.clave = 'avisos'), false),
+         'mercadopago_activo',
+           coalesce((select (c.valor ->> 'activo')::boolean from c where c.clave = 'mercadopago'), false),
+         'terminos_version_vigente',
+           (select t.version from public.terminos_versiones t
+             order by t.publicado_en desc, string_to_array(t.version, '.')::int[] desc limit 1));
+$$;
+revoke all on function public.obtener_config_publica() from public;
+grant execute on function public.obtener_config_publica() to anon, authenticated, service_role;
+
+-- A.5: el encendido exige estos datos completos (RFC de 12 o 13, CP de 5 dígitos).
+create or replace function public._proveedor_completo(p_valor jsonb)
+returns boolean
+language sql
+immutable
+security definer
+set search_path = ''
+as $$
+  select coalesce(
+    jsonb_typeof(p_valor) = 'object'
+    and length(btrim(coalesce(p_valor ->> 'nombre_comercial', ''))) >= 2
+    and p_valor ->> 'tipo_persona' in ('fisica', 'moral')
+    and length(btrim(coalesce(p_valor ->> 'titular_o_razon_social', ''))) >= 3
+    and upper(btrim(coalesce(p_valor ->> 'rfc', ''))) ~ '^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$'
+    and length(btrim(coalesce(p_valor #>> '{domicilio,calle}', ''))) > 0
+    and length(btrim(coalesce(p_valor #>> '{domicilio,numero}', ''))) > 0
+    and length(btrim(coalesce(p_valor #>> '{domicilio,colonia}', ''))) > 0
+    and coalesce(p_valor #>> '{domicilio,cp}', '') ~ '^[0-9]{5}$'
+    and length(btrim(coalesce(p_valor #>> '{domicilio,municipio}', ''))) > 0
+    and length(btrim(coalesce(p_valor #>> '{domicilio,estado}', ''))) > 0
+    and regexp_replace(coalesce(p_valor ->> 'telefono', ''), '[^0-9]', '', 'g') ~ '^[0-9]{10}$'
+    and coalesce(p_valor ->> 'correo', '') ~* '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$',
+    false);
+$$;
+revoke all on function public._proveedor_completo(jsonb) from public, anon, authenticated, service_role;
+
+-- Mismo algoritmo que esClabeValida (src/lib/validacion.ts:57): pesos 3, 7, 1.
+create or replace function public._clabe_valida(p_clabe text)
+returns boolean
+language sql
+immutable
+security definer
+set search_path = ''
+as $$
+  select case
+    when coalesce(p_clabe, '') !~ '^[0-9]{18}$' then false
+    else (10 - ((select sum((substr(p_clabe, i, 1)::int * (array[3, 7, 1])[((i - 1) % 3) + 1]) % 10)
+                   from generate_series(1, 17) as i)::int % 10)) % 10 = substr(p_clabe, 18, 1)::int
+  end;
+$$;
+revoke all on function public._clabe_valida(text) from public, anon, authenticated, service_role;
+
+-- A.5, decisión 8: piezas = Σ cantidad de todo el pedido (existencia y preventa).
+create or replace function public._tarifa_envio(p_paqueteria public.paqueteria, p_piezas int)
+returns numeric
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  -- shortcut: sin la tarifa desde 4 piezas (dato pendiente de la dueña) se cobra
+  -- la de 1 a 3; 0036_activar (3k) exige las tres paqueterías antes de encender.
+  select coalesce(
+    case when p_piezas >= 4
+         then (public._config('tarifas_envio_desde_4') ->> p_paqueteria::text)::numeric end,
+    (public._config('tarifas_envio') ->> p_paqueteria::text)::numeric);
+$$;
+revoke all on function public._tarifa_envio(public.paqueteria, int) from public, anon, authenticated, service_role;
+
 -- ── A7 · fechas, días inhábiles y términos (Tarea 5) ────────────────────────
 
 -- ── A8 · token, acceso y bandeja de avisos (Tarea 6) ────────────────────────
