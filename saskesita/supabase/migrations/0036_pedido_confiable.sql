@@ -2321,6 +2321,64 @@ end;
 $$;
 revoke all on function public.liberar_reservas_vencidas() from public, anon, authenticated;
 
+-- ── B5 · Trigger 13: puntos al pagar (spec §2.1, 13) ────────────────────────
+-- Copia de 0031 con bloques «-- 0036». El trigger trg_puntos_segun_estado_pedido
+-- no cambia: solo su función.
+create or replace function public.puntos_segun_estado_pedido()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_neto   int;
+  v_puntos int;
+  v_base   numeric;
+begin
+  if new.cliente_id is null or new.estado is not distinct from old.estado then
+    return new;
+  end if;
+
+  select coalesce(sum(delta), 0)::int into v_neto
+    from public.movimientos_puntos
+   where pedido_id = new.id;
+
+  -- 0036: otorga desde cualquier estado (también la reactivación desde
+  -- cancelado), con el neto en 0 y sin pagos pendientes con monto.
+  if new.estado in ('pagado', 'en_preparacion', 'enviado', 'en_reparto', 'entregado')
+     and v_neto = 0
+     and not exists (select 1 from public.pagos pg
+                      where pg.pedido_id = new.id and pg.estado = 'pendiente'
+                        and pg.monto > 0 and pg.cerrado_en is null) then
+    -- 0036: los renglones cancelados no suman.
+    select new.subtotal - coalesce(sum(i.precio_unitario * i.cantidad), 0) into v_base
+      from public.pedido_items i
+     where i.pedido_id = new.id and i.cancelado_en is not null;
+    v_puntos := floor(greatest(v_base, 0) / 100);
+    if v_puntos > 0 then
+      insert into public.cuenta_puntos as cp (cliente_id, puntos)
+        values (new.cliente_id, v_puntos)
+        on conflict (cliente_id) do update
+          set puntos = cp.puntos + excluded.puntos,
+              actualizado_en = now();
+      insert into public.movimientos_puntos(cliente_id, delta, motivo, pedido_id)
+        values (new.cliente_id, v_puntos, 'Compra ' || new.numero, new.id);
+    end if;
+
+  elsif new.estado = 'cancelado' and v_neto > 0 then
+    update public.cuenta_puntos
+       set puntos = puntos - v_neto, actualizado_en = now()
+     where cliente_id = new.cliente_id;
+    insert into public.movimientos_puntos(cliente_id, delta, motivo, pedido_id)
+      values (new.cliente_id, -v_neto, 'Cancelación ' || new.numero, new.id);
+  end if;
+
+  return new;
+end;
+$$;
+-- Un trigger no revisa EXECUTE: nadie necesita invocarla directo (como los helpers de 3a).
+revoke all on function public.puntos_segun_estado_pedido() from public, anon, authenticated, service_role;
+
 -- <<< 0036 §B
 
 
