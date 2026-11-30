@@ -3057,7 +3057,8 @@ begin
        and not exists (select 1 from public.comprobantes c
                         where c.pago_id = pg.id and c.estado_revision = 'en_revision')
      order by pg.id
-     for update of pg skip locked
+     -- pago → pedido (§3.1); un pedido ocupado se salta en vez de esperarlo.
+     for update of pg, pe skip locked
   loop
     perform public.extender_plazo_pago(r.id, p_horas, p_motivo);
     v_cont := v_cont + 1;

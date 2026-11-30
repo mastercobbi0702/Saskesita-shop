@@ -10,9 +10,11 @@
  *
  * Se SALTA sin Supabase local.
  */
+import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
+import { DB_URL } from "../helpers/limpieza";
 import { conComprobante } from "../helpers/pedido-confiable";
 import { avisosDePedido, pagoDe, pedir, revertido, sql } from "../helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
@@ -142,5 +144,39 @@ describe.skipIf(!HAY_DB)("3b · extender plazos de pago", () => {
     expect(r.h[pronto.pagoId]).toBe(26);
     expect(r.h[lejos.pagoId], "vence después de 24 h").toBe(30);
     expect(r.h[enRevision.pagoId], "con ronda abierta no vence: no se toca").toBe(2);
+  }, 120_000);
+
+  it("en bloque: un pedido bloqueado por otra sesión se salta, sin esperar ni fallar", async () => {
+    const ocupado = await unPedido();
+    const libre = await unPedido();
+    await sql("update public.pagos set vence_en = now() + interval '2 hours' where id = any($1::uuid[])", [
+      [ocupado.pagoId, libre.pagoId],
+    ]);
+    const otra = new Client({ connectionString: DB_URL });
+    await otra.connect();
+    try {
+      await otra.query("begin");
+      await otra.query("select 1 from public.pedidos where id = $1 for update", [ocupado.id]);
+
+      const h = await revertido(async (c) => {
+        await c.query("set local lock_timeout = '2s'");
+        await c.query("select set_config('request.jwt.claims', $1, true)", [
+          JSON.stringify({ sub: jefa.userId, role: "authenticated" }),
+        ]);
+        await c.query("select public.extender_plazos_masivo(24, 'Se cayó el correo de avisos')");
+        const { rows } = await c.query<{ id: string; h: number }>(
+          `select id, round(extract(epoch from vence_en - now()) / 3600)::int as h
+             from public.pagos where id = any($1::uuid[])`,
+          [[ocupado.pagoId, libre.pagoId]],
+        );
+        return Object.fromEntries(rows.map((f) => [f.id, f.h]));
+      });
+
+      expect(h[libre.pagoId]).toBe(26);
+      expect(h[ocupado.pagoId], "su pedido estaba bloqueado: no se cuenta").toBe(2);
+    } finally {
+      await otra.query("rollback").catch(() => undefined);
+      await otra.end();
+    }
   }, 120_000);
 });
