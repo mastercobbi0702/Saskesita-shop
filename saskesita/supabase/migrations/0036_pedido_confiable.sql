@@ -2379,6 +2379,249 @@ $$;
 -- Un trigger no revisa EXECUTE: nadie necesita invocarla directo (como los helpers de 3a).
 revoke all on function public.puntos_segun_estado_pedido() from public, anon, authenticated, service_role;
 
+-- ── B6 · Caída total y cancelación desde el panel (spec §3.6; A.1.3; A.5) ────
+-- Núcleo de toda cancelación completa (§3.6). Llama a cancelar_pedido
+-- (intacta), que exige sesión de panel: los procesos sin sesión usan
+-- _cancelar_pedido_interno (3e).
+create or replace function public._caida_total(p_pedido_id uuid, p_origen text, p_motivo text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_estado  public.estado_pedido;
+  v_cliente uuid;
+  v_cupon   uuid;
+  v_b       record;
+begin
+  select estado, cliente_id, cupon_id into v_estado, v_cliente, v_cupon
+    from public.pedidos where id = p_pedido_id for update;
+  if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
+  if v_estado = 'cancelado' then return; end if;
+
+  select * into v_b from public._bolsa(p_pedido_id);
+  -- Con saldo ya comprometido en compensaciones (Ks > 0), reponer_credito_pedido
+  -- no debe devolver S completo: se marca antes y aquí se repone lo que toca.
+  if v_b.ks > 0 then
+    update public.pedidos set credito_devuelto = true where id = p_pedido_id;
+  end if;
+  perform public.cancelar_pedido(p_pedido_id, p_motivo);
+  -- trg_pedidos_origen_cancelacion (3a, Tarea 8) solo respeta el origen que trae
+  -- el UPDATE que cancela, y cancelar_pedido (intacta) no lo trae: con sesión
+  -- deja 'panel'. Se fija después, sin tocar estado (el trigger no se repite).
+  update public.pedidos set cancelado_origen = p_origen
+   where id = p_pedido_id and cancelado_origen is distinct from p_origen;
+  if v_b.ks > 0 then
+    -- Lo que reponer_credito_pedido ya no hizo: el uso del cupón y S − Ks − Sr.
+    if v_cupon is not null then
+      update public.cupones set usos_actuales = greatest(0, usos_actuales - 1) where id = v_cupon;
+    end if;
+    if v_b.bs > 0 and v_cliente is not null then
+      insert into public.saldos_a_favor(cliente_id, monto, origen, estado, pedido_origen_id)
+      values (v_cliente, v_b.bs, 'otro', 'disponible', p_pedido_id);
+    end if;
+  end if;
+end;
+$$;
+revoke all on function public._caida_total(uuid, text, text) from public, anon, authenticated, service_role;
+
+-- D12 (decisión del usuario, 2026-11-29): por dónde se devuelve un reembolso del pedido.
+-- 'mercadopago' si todo lo cobrado entró por Mercado Pago (la dueña lo devuelve desde su
+-- cuenta de MP, con el folio del pago); si no, 'transferencia' a la CLABE de la clienta.
+-- Invoker a propósito: el panel la lee como campo calculado de PostgREST
+-- (pedidos?select=…,reembolso_por) con su RLS; dentro de una función definer ve todo.
+create or replace function public.reembolso_por(p public.pedidos)
+returns text
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select case when bool_and(pg.tipo = 'mercadopago') then 'mercadopago' else 'transferencia' end
+    from public.pagos pg
+   where pg.pedido_id = p.id and pg.estado = 'aprobado' and pg.monto > 0;
+$$;
+revoke all on function public.reembolso_por(public.pedidos) from public, anon;
+grant execute on function public.reembolso_por(public.pedidos) to authenticated, service_role;
+
+create or replace function public.cancelar_pedido_panel(
+  p_pedido_id uuid,
+  p_motivo text,
+  p_destino text default 'ofrecer_eleccion',
+  p_constancia jsonb default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_ped      record;
+  v_b        record;
+  v_motivo   text := btrim(coalesce(p_motivo, ''));
+  v_c        jsonb := coalesce(p_constancia, '{}'::jsonb);
+  v_nota     text := btrim(coalesce(p_constancia->>'nota', ''));
+  v_ref      text := btrim(coalesce(p_constancia->>'referencia', ''));
+  v_clabe    text := btrim(coalesce(p_constancia->>'clabe', ''));
+  v_hoy      date := (now() at time zone 'America/Mexico_City')::date;
+  v_fecha    date;
+  v_eleccion boolean;
+  v_comp     uuid;
+  v_disp     timestamptz;
+  v_medio    text;
+  r          record;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  if char_length(v_motivo) not between 5 and 500
+     or p_destino is null
+     or p_destino not in ('ofrecer_eleccion', 'reembolso', 'credito', 'fuera_del_sitio') then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+
+  -- Locks (§3.6): los pagos pendientes y luego el pedido.
+  perform 1 from public.pagos
+   where pedido_id = p_pedido_id and estado = 'pendiente'
+   order by id for update;
+  select id, estado, metodo_pago into v_ped
+    from public.pedidos where id = p_pedido_id for update;
+  if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
+  if v_ped.estado = 'cancelado' then
+    return jsonb_build_object('ok', true, 'ya_cancelado', true);
+  end if;
+  -- Un entregado solo se cancela al recibir la devolución (T20, 3e).
+  if v_ped.estado = 'entregado' then raise exception 'PEDIDO_ESTADO_NO_VALIDABLE'; end if;
+  if exists (select 1
+               from public.comprobantes c
+               join public.pagos pg on pg.id = c.pago_id
+              where pg.pedido_id = p_pedido_id and pg.estado = 'pendiente'
+                and c.estado_revision = 'en_revision') then
+    raise exception 'COMPROBANTE_POR_REVISAR';
+  end if;
+
+  select * into v_b from public._bolsa(p_pedido_id);
+  if v_b.r > 0 and not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  select public.reembolso_por(p) into v_medio from public.pedidos p where p.id = p_pedido_id;  -- D12
+
+  -- LFPC 92 (A.5, COH-21): reembolso o saldo a favor solo con la elección de la
+  -- clienta registrada; sin ella, el único destino es ofrecer_eleccion.
+  if v_b.bp > 0 and p_destino <> 'ofrecer_eleccion' then
+    begin
+      v_fecha := (v_c->>'fecha')::date;
+    exception when others then
+      v_fecha := null;
+    end;
+    v_eleccion := coalesce(v_c->>'medio', '') in ('whatsapp', 'correo')
+      and v_fecha is not null and v_fecha <= v_hoy
+      and v_c->'telefono_coincide' = 'true'::jsonb
+      and char_length(v_nota) between 5 and 500;
+    if (p_destino = 'credito' and not v_eleccion)
+       or (p_destino = 'reembolso'
+           and not (v_eleccion
+                    and (v_medio = 'mercadopago'  -- D12: se devuelve por Mercado Pago, sin CLABE
+                         or (public._clabe_valida(v_clabe)
+                             and char_length(btrim(coalesce(v_c->>'titular', ''))) between 3 and 120
+                             and char_length(btrim(coalesce(v_c->>'banco', ''))) between 2 and 60))))
+       or (p_destino = 'fuera_del_sitio'
+           and not (char_length(v_nota) between 5 and 500 and char_length(v_ref) between 3 and 120)) then
+      raise exception 'CONSTANCIA_REQUERIDA';
+    end if;
+  end if;
+
+  -- Contra entrega de legado ya en logística y sin cobrar (#1005): cancelar_pedido
+  -- solo libera la reserva en estados abiertos, así que se libera aquí.
+  if v_ped.metodo_pago = 'contra_entrega'
+     and v_ped.estado in ('en_preparacion', 'enviado', 'en_reparto')
+     and not exists (select 1 from public.pagos
+                      where pedido_id = p_pedido_id and estado = 'aprobado') then
+    for r in
+      select variante_id, sum(cantidad)::int as cantidad
+        from public.pedido_items
+       where pedido_id = p_pedido_id and es_preventa = false and variante_id is not null
+       group by variante_id
+       order by variante_id
+    loop
+      perform 1 from public.inventario where variante_id = r.variante_id for update;
+      update public.inventario
+         set stock_reservado = greatest(0, stock_reservado - r.cantidad), actualizado_en = now()
+       where variante_id = r.variante_id;
+    end loop;
+  end if;
+
+  perform public._caida_total(p_pedido_id, 'panel', v_motivo);
+
+  if v_b.bp > 0 then
+    -- Total (§9.6): monto_de_pago = Bp; el saldo aplicado ya lo devolvió la caída.
+    v_comp := public._crear_compensacion(
+      p_pedido_id, 'cancelacion_con_pago',
+      case when v_ped.metodo_pago = 'contra_entrega'
+           then array['reembolso', 'credito', 'efectivo']
+           else array['reembolso', 'credito'] end,
+      v_b.bp, 0, null, null, 'esperando_eleccion', v_motivo);
+
+    if p_destino = 'ofrecer_eleccion' then
+      perform public._encolar_aviso(p_pedido_id, 'compensacion_ofrecida', 'clienta',
+        jsonb_build_object('compensacion_id', v_comp), 'comp_of:' || v_comp, now() + interval '7 days');
+
+    elsif p_destino = 'credito' then
+      update public.compensaciones
+         set opcion_elegida = 'credito', monto_credito = v_b.bp,
+             elegido_en = now(), elegido_por = 'tienda_whatsapp',
+             constancia = jsonb_build_object('medio', v_c->>'medio', 'fecha', v_fecha,
+                                             'telefono_coincide', true, 'nota', v_nota)
+       where id = v_comp;
+      perform public._emitir_credito(v_comp);
+      -- Quien llama a _emitir_credito encola el aviso (regla del mapa §3.2, como _aplicar_eleccion de 3e).
+      -- Invitada → credito_pendiente_cuenta: su aviso es compensacion_ofrecida (la reclama con cuenta + código).
+      if (select estado from public.compensaciones where id = v_comp) = 'credito_emitido' then
+        perform public._encolar_aviso(p_pedido_id, 'credito_emitido', 'clienta',
+          jsonb_build_object('compensacion_id', v_comp),
+          'credito_emitido:' || v_comp || ':' || floor(extract(epoch from now()))::bigint,
+          now() + interval '7 days');
+      else
+        perform public._encolar_aviso(p_pedido_id, 'compensacion_ofrecida', 'clienta',
+          jsonb_build_object('compensacion_id', v_comp), 'comp_of:' || v_comp, now() + interval '7 days');
+      end if;
+
+    elsif p_destino = 'reembolso' then
+      v_disp := now() + interval '24 hours';
+      update public.compensaciones
+         set estado = 'por_transferir', opcion_elegida = 'reembolso', monto_transferir = v_b.bp,
+             medio_devolucion = v_medio,
+             elegido_en = now(), elegido_por = 'tienda_whatsapp',
+             constancia = jsonb_build_object('medio', v_c->>'medio', 'fecha', v_fecha,
+                                             'telefono_coincide', true, 'nota', v_nota),
+             disponible_desde = v_disp,
+             transferir_antes_de = public._mas_dias_habiles(
+               v_disp, public._plazo('reembolso_dias_habiles')::int, true)
+       where id = v_comp;
+      if v_medio = 'transferencia' then
+        insert into public.compensacion_cuentas(compensacion_id, clabe, clabe_ultimos4, titular, banco)
+        values (v_comp, v_clabe, right(v_clabe, 4), btrim(v_c->>'titular'), btrim(v_c->>'banco'));
+      end if;
+      perform public._encolar_aviso(p_pedido_id, 'reembolso_registrado', 'clienta',
+        jsonb_build_object('compensacion_id', v_comp),
+        'reembolso_registrado:' || v_comp || ':' || floor(extract(epoch from now()))::bigint,
+        now() + interval '7 days');
+
+    else -- fuera_del_sitio: la dueña ya le devolvió por fuera.
+      update public.compensaciones
+         set estado = 'transferido', opcion_elegida = 'reembolso', monto_transferir = v_b.bp,
+             elegido_en = now(), elegido_por = 'tienda_whatsapp',
+             transferido_en = now(), transferido_por = auth.uid(),
+             referencia = v_ref, nota = v_motivo || ' · ' || v_nota
+       where id = v_comp;
+    end if;
+  end if;
+
+  return jsonb_build_object('ok', true, 'compensacion_id', v_comp,
+                            'destino', case when v_b.bp > 0 then p_destino end);
+end;
+$$;
+revoke all on function public.cancelar_pedido_panel(uuid, text, text, jsonb) from public, anon, authenticated;
+grant execute on function public.cancelar_pedido_panel(uuid, text, text, jsonb) to authenticated;
+
 -- <<< 0036 §B
 
 
