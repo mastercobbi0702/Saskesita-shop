@@ -1933,6 +1933,100 @@ revoke all on function public.crear_pedido(jsonb) from public, anon, authenticat
 -- anon y authenticated solo hasta la activación (0036_activar, 3k).
 grant execute on function public.crear_pedido(jsonb) to anon, authenticated, service_role;
 
+-- ── B2 · Vistas de revisión (spec §2.1 «Vistas»; las lee 3i) ────────────────
+-- security_invoker: cada lectora ve lo que su RLS le deja; además se filtran
+-- por rol, para que almacén y las clientas vean 0 filas.
+drop view if exists public.v_pagos_tardios;
+drop view if exists public.v_revisiones_por_revisar;
+drop view if exists public.v_rondas_abiertas;
+drop view if exists public.v_pagos_esperando;
+
+-- Base (enmienda de 3b): una fila por pago de transferencia pendiente con
+-- ronda abierta, en cualquier pedido.
+create view public.v_rondas_abiertas with (security_invoker = on) as
+select pg.id as pago_id,
+       pe.id as pedido_id, pe.numero, pe.email, pe.telefono,
+       pe.direccion_envio->>'nombre_destinatario' as destinatario,
+       pe.es_invitado, pe.estado as pedido_estado, pe.total,
+       pe.cancelado_origen, pe.cancelado_en, pe.motivo_cancelacion,
+       pg.concepto, pg.monto, pg.vence_en, pg.cerrado_en,
+       r.ronda, r.comprobantes, r.ronda_desde, now() - r.ronda_desde as antiguedad, r.adjunto_panel,
+       (select count(distinct c2.ronda)::int
+          from public.comprobantes c2
+         where c2.pago_id = pg.id and c2.estado_revision = 'rechazado'
+           and coalesce(c2.tipo_rechazo, 'otro') <> 'monto_incompleto') as rondas_rechazadas,
+       exists (select 1
+                 from public.comprobantes c3
+                 join public.comprobantes o on o.sha256 = c3.sha256 and o.id <> c3.id
+                 join public.pagos op on op.id = o.pago_id
+                where c3.pago_id = pg.id and c3.estado_revision = 'en_revision'
+                  and op.pedido_id <> pe.id) as mismo_sha_otro_pedido
+  from public.pagos pg
+  join public.pedidos pe on pe.id = pg.pedido_id
+  join lateral (
+    select max(c.ronda) as ronda,
+           jsonb_agg(jsonb_build_object('id', c.id, 'subido_en', c.subido_en, 'origen', c.origen,
+                                        'mime', c.mime, 'archivo_url', c.archivo_url, 'nota', c.nota)
+                     order by c.subido_en) as comprobantes,
+           min(c.subido_en) as ronda_desde,
+           bool_or(c.origen = 'panel') as adjunto_panel
+      from public.comprobantes c
+     where c.pago_id = pg.id and c.estado_revision = 'en_revision'
+  ) r on r.ronda is not null
+ where pg.estado = 'pendiente'
+   and pg.tipo = 'transferencia_manual'
+   and public.es_personal('{administradora,auxiliar}');
+
+create view public.v_revisiones_por_revisar with (security_invoker = on) as
+select r.* from public.v_rondas_abiertas r where r.pedido_estado <> 'cancelado';
+
+-- Tardíos: origen plazo, proveedor o clienta dentro de tardio_dias (A.2), o
+-- cualquier cancelado con una ronda adjuntada por el panel.
+create view public.v_pagos_tardios with (security_invoker = on) as
+select r.*, (r.cancelado_origen = 'clienta') as la_clienta_cancelo
+  from public.v_rondas_abiertas r
+ where r.pedido_estado = 'cancelado'
+   and (r.adjunto_panel
+        or (r.cancelado_origen in ('plazo', 'proveedor', 'clienta')
+            and r.cancelado_en >= now() - make_interval(days => (
+                  select (cf.valor->>'tardio_dias')::int
+                    from public.configuracion cf where cf.clave = 'plazos'))));
+
+-- Esperando pago: pendientes, sin cerrar y sin ronda abierta (incluye el saldo
+-- «esperando aviso», con vence_en nulo).
+create view public.v_pagos_esperando with (security_invoker = on) as
+select pg.id as pago_id,
+       pe.id as pedido_id, pe.numero, pe.email, pe.telefono,
+       pe.direccion_envio->>'nombre_destinatario' as destinatario,
+       pe.es_invitado, pe.estado as pedido_estado, pe.total, pe.metodo_pago,
+       pg.tipo, pg.concepto, pg.monto, pg.vence_en, pg.recordatorio_en,
+       (pg.vence_en is null) as esperando_aviso,
+       (select c.motivo_rechazo
+          from public.comprobantes c
+         where c.pago_id = pg.id and c.estado_revision = 'rechazado'
+         order by c.revisado_en desc nulls last
+         limit 1) as ultimo_rechazo,
+       (select count(distinct c2.ronda)::int
+          from public.comprobantes c2
+         where c2.pago_id = pg.id and c2.estado_revision = 'rechazado'
+           and coalesce(c2.tipo_rechazo, 'otro') <> 'monto_incompleto') as rondas_rechazadas
+  from public.pagos pg
+  join public.pedidos pe on pe.id = pg.pedido_id
+ where pg.estado = 'pendiente'
+   and pg.cerrado_en is null
+   and ((pe.estado = 'pendiente_pago' and pg.concepto in ('completo', 'anticipo'))
+        or (pe.estado = 'preventa_anticipo' and pg.concepto in ('saldo', 'envio_extra')))
+   and not exists (select 1 from public.comprobantes c
+                    where c.pago_id = pg.id and c.estado_revision = 'en_revision')
+   and public.es_personal('{administradora,auxiliar}');
+
+revoke all on public.v_rondas_abiertas, public.v_revisiones_por_revisar,
+              public.v_pagos_tardios, public.v_pagos_esperando
+  from public, anon, authenticated;
+grant select on public.v_rondas_abiertas, public.v_revisiones_por_revisar,
+                public.v_pagos_tardios, public.v_pagos_esperando
+  to authenticated;
+
 -- <<< 0036 §B
 
 
