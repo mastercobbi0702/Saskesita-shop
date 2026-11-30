@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { formatearInstante } from "@/lib/fechas";
-import { fechaCorta } from "@/app/cuenta/_componentes/fecha";
+import { fechaCorta } from "@/lib/fecha-corta";
 
 /**
  * Fechas en la HORA DE LA TIENDA (America/Mexico_City), no en la del servidor.
