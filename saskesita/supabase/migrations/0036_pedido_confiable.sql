@@ -5449,6 +5449,7 @@ declare
   v_pg      public.pagos;
   v_p       public.pedidos;
   v_items   uuid[];
+  v_vend    uuid[];
   v_limite  date;
   v_pena    boolean;
   v_apartar boolean;
@@ -5488,6 +5489,11 @@ begin
     from public.pedido_items i
    where i.pedido_id = v_p.id and i.es_preventa and i.cancelacion_causa = 'no_liquidado';
   if v_items is null then return null; end if;
+  -- Las preventas pagadas completas que _vencer_preventa ya vendió (D5): siguen activas
+  -- y sin apartado. Se leen ANTES de reactivar los renglones de la pena.
+  select array_agg(i.id order by i.id) into v_vend
+    from public.pedido_items i
+   where i.pedido_id = v_p.id and i.es_preventa and i.cancelado_en is null and i.variante_id is not null;
 
   -- Lo que nació al vencer ya no aplica: la clienta sí pagó a tiempo.
   with anuladas as (
@@ -5502,9 +5508,29 @@ begin
   -- Inventario en orden. Se aparta solo si el disponible alcanza para todo; si no,
   -- al aprobar falta la pieza y la dueña usa «Registrar y compensar» (§10 caso 28).
   perform 1 from public.inventario inv
-   where inv.variante_id in (select i.variante_id from public.pedido_items i where i.id = any (v_items))
+   where inv.variante_id in (select i.variante_id from public.pedido_items i
+                              where i.id = any (v_items || coalesce(v_vend, '{}')))
    order by inv.variante_id
      for update;
+  -- Lo vendido al vencer vuelve al inventario como apartado: la aprobación (D1) recorre
+  -- todos los renglones activos y lo vende una sola vez. El ajuste con la nota de las
+  -- cancelaciones netea la venta de ese libro, así que cancelar después no repone dos veces.
+  if v_vend is not null then
+    for r in
+      select i.variante_id, sum(i.cantidad)::int as c
+        from public.pedido_items i
+       where i.id = any (v_vend)
+       group by i.variante_id
+       order by i.variante_id
+    loop
+      update public.inventario
+         set stock_actual = stock_actual + r.c, stock_reservado = stock_reservado + r.c, actualizado_en = now()
+       where variante_id = r.variante_id;
+      insert into public.movimientos_inventario (variante_id, delta, motivo, pedido_id, nota)
+      values (r.variante_id, r.c, 'ajuste', v_p.id, 'reposicion_cancelacion');
+    end loop;
+    update public.pedido_items set piezas_apartadas = cantidad where id = any (v_vend);
+  end if;
   v_apartar := not exists (
     select 1
       from (select i.variante_id, sum(i.cantidad) as c

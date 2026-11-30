@@ -168,6 +168,59 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
     expect(await pagoSaldo(x.p.id)).toMatchObject({ cerrado_motivo: "mixto_vencido" });
   });
 
+  it("dos preventas, una pagada al 100 %: al revertir vuelve lo ya vendido y al aprobar cada pieza sale una sola vez", async () => {
+    const x = await vencida({
+      renglones: [
+        { precio: 600, preventa: true, anticipoPct: 100 },
+        { precio: 1000, preventa: true },
+      ],
+    });
+    const [pagada, otra] = x.p.varianteIds;
+    expect(await inventarioDe(pagada), "al vencer, la pagada se vendió").toEqual({ stock_actual: 9, stock_reservado: 0 });
+
+    expect(await revertir(x.pago, fechaCentro(-2))).toMatchObject({ revertida: true, resultado: "entregar" });
+
+    // Todo vuelve a como estaba al pasar a lista: las dos piezas apartadas.
+    expect(await inventarioDe(pagada)).toEqual({ stock_actual: 10, stock_reservado: 1 });
+    expect(await inventarioDe(otra)).toEqual({ stock_actual: 10, stock_reservado: 1 });
+    expect((await renglonesDe(x.p)).map((r) => r.piezas_apartadas)).toEqual([1, 1]);
+
+    await conComprobante(x.pago);
+    datos(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: x.pago, aprobar: true }));
+
+    expect((await pedidoDe(x.p.id)).estado).toBe("pagado");
+    expect(await inventarioDe(pagada), "la pagada sale una sola vez").toEqual({ stock_actual: 9, stock_reservado: 0 });
+    expect(await inventarioDe(otra)).toEqual({ stock_actual: 9, stock_reservado: 0 });
+    const [mov] = await sql<{ n: number }>(
+      "select coalesce(sum(delta), 0)::int as n from public.movimientos_inventario where pedido_id = $1 and variante_id = $2",
+      [x.p.id, pagada],
+    );
+    expect(mov.n, "el libro neto de la pagada es una sola salida").toBe(-1);
+  });
+
+  it("dos preventas, una pagada al 100 %: cancelar tras revertir deja el inventario completo, sin reponer dos veces", async () => {
+    const x = await vencida({
+      renglones: [
+        { precio: 600, preventa: true, anticipoPct: 100 },
+        { precio: 1000, preventa: true },
+      ],
+    });
+    expect(await revertir(x.pago, fechaCentro(-2))).toMatchObject({ resultado: "entregar" });
+
+    datos(
+      await jefa.sb.rpc("cancelar_pedido_panel", {
+        p_pedido_id: x.p.id,
+        p_motivo: "La clienta ya no la quiere",
+        p_destino: "ofrecer_eleccion",
+        p_constancia: null,
+      }),
+    );
+
+    for (const v of x.p.varianteIds) {
+      expect(await inventarioDe(v)).toEqual({ stock_actual: 10, stock_reservado: 0 });
+    }
+  });
+
   it("de punta a punta: adjuntar_comprobante_panel revierte la pena y deja la ronda por revisar", async () => {
     const x = await vencida();
 
