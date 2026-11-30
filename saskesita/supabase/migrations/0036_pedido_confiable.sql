@@ -853,21 +853,33 @@ create trigger trg_audit_dias_inhabiles
   for each row execute function public._audit_dias_inhabiles();
 
 -- A.2: días con fecha (hora del Centro) en (desde, hasta]; el día del hecho no cuenta.
+-- [P] La clienta no la usa: sin la guarda sería un oráculo de los días de vacaciones
+-- (la RLS de dias_inhabiles se los oculta) y un rango enorme gastaría CPU. La guarda
+-- solo aplica a quien entra por PostgREST como anon/authenticated; postgres (pg_cron,
+-- SQL Editor) y service_role pasan.
 create or replace function public.dias_habiles_entre(p_desde timestamptz, p_hasta timestamptz,
                                                      p_solo_fijos boolean default false)
 returns int
-language sql
+language plpgsql
 stable
 security definer
 set search_path = ''
 as $$
-  select count(*)::int
-    from generate_series(((p_desde at time zone 'America/Mexico_City')::date + 1)::timestamp,
-                         ((p_hasta at time zone 'America/Mexico_City')::date)::timestamp,
-                         interval '1 day') as g(d)
-   where extract(isodow from g.d) < 6
-     and not exists (select 1 from public.dias_inhabiles di
-                      where di.fecha = g.d::date and (di.fijo or not p_solo_fijos));
+begin
+  if coalesce(auth.role(), '') in ('anon', 'authenticated')
+     and not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  return (
+    select count(*)::int
+      from generate_series(((p_desde at time zone 'America/Mexico_City')::date + 1)::timestamp,
+                           ((p_hasta at time zone 'America/Mexico_City')::date)::timestamp,
+                           interval '1 day') as g(d)
+     where extract(isodow from g.d) < 6
+       and not exists (select 1 from public.dias_inhabiles di
+                        where di.fecha = g.d::date and (di.fijo or not p_solo_fijos))
+  );
+end;
 $$;
 revoke all on function public.dias_habiles_entre(timestamptz, timestamptz, boolean) from public, anon;
 grant execute on function public.dias_habiles_entre(timestamptz, timestamptz, boolean) to authenticated;
@@ -886,8 +898,13 @@ declare
   v_d      date := (p_desde at time zone 'America/Mexico_City')::date;
   v_cuenta int := 0;
 begin
-  if p_n is null or p_n < 0 or p_n > 366 then
-    raise exception '_mas_dias_habiles: p_n fuera de rango (%)', p_n;
+  -- Sin fecha de inicio no hay plazo (las columnas de origen pueden ser NULL).
+  -- NULL, infinito o un p_n fuera de 0..366 nunca llegan al while: ahí no avanza.
+  if p_desde is null then
+    return null;
+  end if;
+  if not isfinite(p_desde) or p_n is null or p_n < 0 or p_n > 366 then
+    raise exception '_mas_dias_habiles: p_desde o p_n fuera de rango (%, %)', p_desde, p_n;
   end if;
   while v_cuenta < p_n loop
     v_d := v_d + 1;

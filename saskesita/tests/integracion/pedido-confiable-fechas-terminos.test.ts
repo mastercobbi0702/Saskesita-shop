@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { anonimo, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
+import { anonimo, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import {
   comoPostgres,
@@ -23,10 +23,12 @@ const iso = (v: unknown) => new Date(v as string).toISOString();
 describe.skipIf(!HAY_DB)("3a · fechas, días hábiles y términos", () => {
   let jefa: UsuarioPrueba;
   let aux: UsuarioPrueba;
+  let clienta: UsuarioPrueba;
 
   beforeAll(async () => {
     jefa = await crearAdmin();
     aux = await crearAdmin("auxiliar");
+    clienta = await crearUsuario();
   }, 120_000);
 
   afterAll(async () => {
@@ -89,6 +91,35 @@ describe.skipIf(!HAY_DB)("3a · fechas, días hábiles y términos", () => {
     expect(iso(r.tres)).toBe("2026-09-19T05:59:59.000Z"); // viernes 18, 23:59:59 del Centro
     expect(iso(r.revolucion)).toBe("2026-11-18T05:59:59.000Z"); // sáb, dom y lunes 16 no cuentan
     expect(iso(r.cero)).toBe("2026-09-15T05:59:59.000Z");
+  });
+
+  it("_mas_dias_habiles no se cicla: NULL da NULL; infinito y p_n fuera de rango fallan", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("set local statement_timeout = '3s'");
+      const { rows } = await c.query(
+        "select public._mas_dias_habiles(null, 3) as t, public._mas_dias_habiles(null, 3, true) as u",
+      );
+      expect(rows[0]).toEqual({ t: null, u: null });
+      const malos = ["'infinity', 3", "'-infinity', 3", "'2026-09-14 10:00-06', null", "'2026-09-14 10:00-06', -1", "'2026-09-14 10:00-06', 367"];
+      for (const args of malos) {
+        const e = await errorSql(c, `select public._mas_dias_habiles(${args})`);
+        expect(e, args).toMatch(/fuera de rango/);
+      }
+    });
+  });
+
+  it("dias_habiles_entre es del personal: la clienta no lo usa (ni como oráculo de los días de vacaciones)", async () => {
+    await enTransaccion(async (c) => {
+      const q = "select public.dias_habiles_entre('2026-09-14 10:00-06', '2026-09-18 12:00-06') as n";
+      await comoUsuario(c, clienta.userId);
+      expect(await errorSql(c, q)).toMatch(/ROL_INSUFICIENTE/);
+      for (const u of [aux, jefa]) {
+        await comoUsuario(c, u.userId);
+        expect((await c.query(q)).rows[0].n).toBe(3);
+      }
+      await comoServicio(c);
+      expect(await errorSql(c, q)).toBeNull();
+    });
   });
 
   it("un día agregado alarga el plazo de la clienta, no el de la tienda (p_solo_fijos)", async () => {
