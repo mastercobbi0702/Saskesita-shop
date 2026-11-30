@@ -22,6 +22,9 @@ const RUTAS_PANEL = [
   "/panel/cupones",
   "/panel/boletin",
   "/panel/categorias",
+  // Fase 7a: Series y Fabricantes también quedan detrás del guardia.
+  "/panel/series",
+  "/panel/fabricantes",
   "/panel/seguridad/2fa",
   "/panel/legales",
   "/panel/reembolsos",
