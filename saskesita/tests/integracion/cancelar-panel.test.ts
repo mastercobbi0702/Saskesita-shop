@@ -7,7 +7,9 @@
  *     por Bp según el destino: ofrecer_eleccion, credito o reembolso (los dos
  *     últimos con la elección de la clienta registrada) o fuera_del_sitio;
  *   - con una ronda abierta: COMPROBANTE_POR_REVISAR;
- *   - _caida_total con Ks > 0 devuelve solo S − Ks (sin doble saldo).
+ *   - _caida_total con Ks > 0 devuelve solo S − Ks (sin doble saldo);
+ *   - la caída total no devuelve lo que la pena L2 retuvo (A.3, decisión 1),
+ *     deja sin efecto las ofertas de retraso vivas y suelta lo apartado.
  *
  * Se SALTA sin Supabase local.
  */
@@ -15,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, reservasCuadran } from "../helpers/pedido-confiable";
 import {
   avisosDePedido, compensacionesDe, crearPedidoMercadoPago, idsDe, pedidoDe, pedir, revertido, sql,
 } from "../helpers/pedido-y-pago";
@@ -275,5 +277,133 @@ describe.skipIf(!HAY_DB)("3b · cancelar_pedido_panel y _caida_total", () => {
     expect(r.error, r.error?.message).toBeNull();
     expect(await inventarioDe(v.varianteId)).toEqual({ stock_actual: 5, stock_reservado: 0 });
     expect(await compensacionesDe(p.id)).toHaveLength(0);
+  }, 120_000);
+
+  /**
+   * Mixto pagado (preventa de 1000 con anticipo 500, existencia de 300 y envío de 200)
+   * y vencida por L2 como la dejaría `_vencer_preventa` (3d) con la regla 'retener':
+   * el renglón de preventa cancelado 'no_liquidado', sin compensación, y el pedido pagado.
+   */
+  async function mixtoVencido(opts: { precioPreventa?: number; sb?: SupabaseClient; email?: string; usarSaldo?: boolean } = {}) {
+    const pv = await crearVariante({ precio: opts.precioPreventa ?? 1000, stock: 0, esPreventa: true, anticipoPct: 50 });
+    const v = await crearVariante({ precio: 300, stock: 5 });
+    const p = await pedir(
+      [
+        { variante_id: pv.varianteId, cantidad: 1 },
+        { variante_id: v.varianteId, cantidad: 1 },
+      ],
+      opts,
+    );
+    await conComprobante(p.pagoId);
+    const r = await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true });
+    expect(r.error, r.error?.message).toBeNull();
+    expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
+    const [item] = await sql<{ id: string }>(
+      `update public.pedido_items
+          set cancelado_en = now(), cancelacion_causa = 'no_liquidado', saldo_monto = 0
+        where pedido_id = $1 and es_preventa returning id`,
+      [p.id],
+    );
+    await sql("update public.pedidos set estado = 'pagado' where id = $1", [p.id]);
+    return { ...p, itemId: item.id, varianteId: v.varianteId, preventaId: pv.varianteId };
+  }
+
+  it("L2 retener en un mixto: cancelar desde el panel NO devuelve lo retenido, solo existencia y envío (A.3)", async () => {
+    const p = await mixtoVencido();
+    const r = await cancelar(jefa, p.id);
+    expect(r.error, r.error?.message).toBeNull();
+    const [c] = await compensacionesDe(p.id);
+    expect(c).toMatchObject({ causa: "cancelacion_con_pago", estado: "esperando_eleccion" });
+    expect(Number(c.monto_de_pago), "300 de existencia + 200 de envío; los 500 del anticipo se quedan").toBe(500);
+  }, 120_000);
+
+  it("L2 con tope anticipo_minimo: se retiene también el mínimo que no pasó por la compensación del excedente", async () => {
+    const p = await mixtoVencido();
+    // Como la deja _vencer_preventa: el excedente sobre el mínimo (250) va a una compensación no_liquidado.
+    await sql(
+      `select public._crear_compensacion($1::uuid, 'no_liquidado', array['reembolso','credito'], 250, 0,
+                                         null::uuid, array[$2::uuid], 'esperando_eleccion', 'L2: excedente')`,
+      [p.id, p.itemId],
+    );
+    expect((await cancelar(jefa, p.id)).error).toBeNull();
+    const total = (await compensacionesDe(p.id)).find((c) => c.causa === "cancelacion_con_pago");
+    expect(Number(total?.monto_de_pago), "R 1000 − excedente 250 − mínimo retenido 250").toBe(500);
+  }, 120_000);
+
+  it("L2 con saldo a favor aplicado: lo retenido se descuenta primero del pago y luego del saldo", async () => {
+    const clienta = await crearUsuario();
+    const { error } = await DB.from("saldos_a_favor").insert({
+      cliente_id: clienta.clienteId, monto: 800, origen: "otro", estado: "disponible",
+    });
+    expect(error, error?.message).toBeNull();
+    // Preventa de 2000: anticipo 1000 + existencia 300 + envío 200 = 1500; 800 de saldo y 700 pagados.
+    const p = await mixtoVencido({ precioPreventa: 2000, sb: clienta.sb, email: clienta.email, usarSaldo: true });
+    expect(Number((await pedidoDe(p.id)).saldo_aplicado)).toBe(800);
+
+    const r = await cancelar(jefa, p.id);
+    expect(r.error, r.error?.message).toBeNull();
+    expect(r.data).toMatchObject({ ok: true, compensacion_id: null });
+    expect(await compensacionesDe(p.id), "los 700 pagados y 300 del saldo cubren el anticipo retenido").toHaveLength(0);
+    const repuesto = await sql<{ monto: string }>(
+      "select monto::text as monto from public.saldos_a_favor where pedido_origen_id = $1 and origen = 'otro'",
+      [p.id],
+    );
+    expect(repuesto.map((s) => s.monto), "800 − 300 retenidos").toEqual(["500.00"]);
+  }, 120_000);
+
+  it("las ofertas de retraso vivas pasan a sin_efecto y su V entra en la compensación total (propuesta y esperando_eleccion)", async () => {
+    const p = await mixtoVencido();
+    // Aquí se necesita el renglón de preventa vivo, con su oferta de retraso encima.
+    await sql(
+      "update public.pedido_items set cancelado_en = null, cancelacion_causa = null, saldo_monto = 500 where id = $1",
+      [p.itemId],
+    );
+    await sql("update public.pedidos set estado = 'preventa_anticipo' where id = $1", [p.id]);
+    const esperando = await sql<{ id: string }>(
+      `select public._crear_compensacion($1::uuid, 'retraso', array['reembolso','credito','esperar'], 500, 0,
+                                         null::uuid, array[$2::uuid], 'esperando_eleccion', 'oferta') as id`,
+      [p.id, p.itemId],
+    );
+    const otro = await pagado(300);
+    const propuesta = await sql<{ id: string }>(
+      `select public._crear_compensacion($1::uuid, 'retraso', array['reembolso','credito','esperar'], 300, 0,
+                                         null::uuid, array[(select id from public.pedido_items where pedido_id = $1 limit 1)], 'propuesta', 'oferta') as id`,
+      [otro.id],
+    );
+
+    const r = await cancelar(jefa, p.id);
+    expect(r.error, r.error?.message).toBeNull();
+    const cs = await compensacionesDe(p.id);
+    expect(cs.find((c) => c.id === esperando[0].id)?.estado).toBe("sin_efecto");
+    expect(Number(cs.find((c) => c.causa === "cancelacion_con_pago")?.monto_de_pago), "R completo: 1000").toBe(1000);
+    expect(await sql("select 1 from public.compensacion_renglones where compensacion_id = $1", [esperando[0].id])).toHaveLength(0);
+
+    // La oferta en propuesta (no cuenta en Kp) también se cierra: si no, programar_recordatorios la promovería.
+    expect((await cancelar(jefa, otro.id)).error).toBeNull();
+    const ps = await compensacionesDe(otro.id);
+    expect(ps.find((c) => c.id === propuesta[0].id)?.estado).toBe("sin_efecto");
+    expect(Number(ps.find((c) => c.causa === "cancelacion_con_pago")?.monto_de_pago)).toBe(500);
+  }, 120_000);
+
+  it("una preventa con la pieza ya apartada vuelve al inventario al cancelar (trigger 9) y I4 lo vigila", async () => {
+    const pv = await crearVariante({ precio: 1000, stock: 0, esPreventa: true, anticipoPct: 50 });
+    const p = await pedir([{ variante_id: pv.varianteId, cantidad: 1 }]);
+    await conComprobante(p.pagoId);
+    expect((await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true })).error).toBeNull();
+    // Llegó la pieza y se apartó (lo hará registrar_llegada de 3d).
+    await sql("update public.inventario set stock_actual = 1, stock_reservado = 1 where variante_id = $1", [pv.varianteId]);
+    await sql("update public.pedido_items set piezas_apartadas = 1 where pedido_id = $1", [p.id]);
+    expect(await reservasCuadran([pv.varianteId])).toEqual([]);
+
+    expect((await cancelar(jefa, p.id)).error).toBeNull();
+    expect(await inventarioDe(pv.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 0 });
+    const [it] = await sql<{ n: number }>("select piezas_apartadas as n from public.pedido_items where pedido_id = $1", [p.id]);
+    expect(it.n).toBe(0);
+    expect(await reservasCuadran([pv.varianteId])).toEqual([]);
+
+    // Si una pieza quedara apartada en un pedido cancelado, I4 la marca (antes la sumaba como esperada).
+    await sql("update public.inventario set stock_reservado = 1 where variante_id = $1", [pv.varianteId]);
+    await sql("update public.pedido_items set piezas_apartadas = 1 where pedido_id = $1", [p.id]);
+    expect(await reservasCuadran([pv.varianteId])).toHaveLength(1);
   }, 120_000);
 });

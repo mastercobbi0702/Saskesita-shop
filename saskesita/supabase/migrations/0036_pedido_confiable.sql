@@ -488,7 +488,7 @@ create index if not exists idx_items_llegada on public.pedido_items(variante_id)
 
 -- I4 (§1.7): stock_reservado = Σ contado de los pedidos que sostienen la reserva
 -- (abiertos sin pago aprobado ni rechazado, más las contra entregas de legado en
--- logística sin pago aprobado) + Σ piezas_apartadas. Lo usan el informe y las pruebas.
+-- logística sin pago aprobado) + Σ piezas_apartadas de pedidos no cancelados. Lo usan el informe y las pruebas.
 create or replace function public._descuadre_reservas(p_variantes uuid[] default null)
 returns table (variante_id uuid, reservado int, esperado int)
 language sql
@@ -508,9 +508,11 @@ as $$
              and not exists (select 1 from public.pagos g where g.pedido_id = p.id and g.estado = 'aprobado')))
      group by pi.variante_id
   ), apartado as (
+    -- Un pedido cancelado ya soltó sus piezas (trigger 9): si aún las trae, es una fuga y se marca.
     select pi.variante_id, sum(pi.piezas_apartadas)::int as u
       from public.pedido_items pi
-     where pi.piezas_apartadas > 0 and pi.variante_id is not null
+      join public.pedidos p on p.id = pi.pedido_id
+     where pi.piezas_apartadas > 0 and pi.variante_id is not null and p.estado <> 'cancelado'
      group by pi.variante_id
   )
   select i.variante_id, i.stock_reservado, coalesce(c.u, 0) + coalesce(a.u, 0)
@@ -2383,6 +2385,85 @@ $$;
 revoke all on function public.puntos_segun_estado_pedido() from public, anon, authenticated, service_role;
 
 -- ── B6 · Caída total y cancelación desde el panel (spec §3.6; A.1.3; A.5) ────
+-- Ofertas de retraso vivas (propuesta o esperando_eleccion) que cubren esos renglones → sin_efecto
+-- (§1.5). Los otros renglones que cubría la oferta regresan al detector. Misma firma y cuerpo que
+-- la de 3d (que la redefine igual): aquí la necesita la caída total.
+create or replace function public._ofertas_retraso_sin_efecto(p_item_ids uuid[], p_motivo text default null)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_ids uuid[];
+begin
+  select array_agg(distinct c.id) into v_ids
+    from public.compensaciones c
+    join public.compensacion_renglones cr on cr.compensacion_id = c.id
+   where cr.pedido_item_id = any (p_item_ids)
+     and c.causa = 'retraso' and c.estado in ('propuesta', 'esperando_eleccion');
+  if v_ids is null then return 0; end if;
+
+  update public.pedido_items i set retraso_ofrecido_en = null
+    from public.compensacion_renglones cr
+   where cr.compensacion_id = any (v_ids) and cr.pedido_item_id = i.id
+     and not (i.id = any (p_item_ids));
+  update public.compensaciones
+     set estado = 'sin_efecto', descarte_motivo = coalesce(p_motivo, descarte_motivo), actualizado_en = now()
+   where id = any (v_ids);
+  delete from public.compensacion_renglones where compensacion_id = any (v_ids);
+  return cardinality(v_ids);
+end;
+$$;
+revoke all on function public._ofertas_retraso_sin_efecto(uuid[], text) from public, anon, authenticated, service_role;
+
+-- Bolsa de una CAÍDA TOTAL (§9.6 «Total»): R, Bp, Bs, Ks y lo que L2 retuvo del saldo (rs).
+-- VOLÁTIL a propósito. Quien cancele un pedido completo calcula Bp con ella, con el pedido ya
+-- bloqueado (cancelar_pedido_panel, _caida_total y, en 3e, cancelar_por_clienta):
+--  1. Deja sin efecto las ofertas de retraso vivas. Las que esperan elección cuentan en Kp y las
+--     propuestas no, pero ninguna sobrevive a un pedido cancelado: su V pasa a la total.
+--  2. Descuenta lo que la pena L2 retuvo (A.3, decisión 1: no nace compensación por ello, así que
+--     _bolsa lo deja dentro de Bp): Σ anticipo de los renglones 'no_liquidado' menos lo que alguna
+--     compensación viva ya devolvió de ellos (el excedente del tope 'anticipo_minimo'; el saldo a
+--     favor de la regla sin pena). Sale primero de Bp y, si no alcanza, de Bs. No va dentro de
+--     _bolsa porque _vencer_preventa (3d) la mide antes de crear esas compensaciones.
+create or replace function public._bolsa_caida(p_pedido_id uuid)
+returns table (r numeric, bp numeric, bs numeric, ks numeric, rs numeric)
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  b     record;
+  v_ret numeric;
+  v_rp  numeric;
+  v_rs  numeric;
+begin
+  perform public._ofertas_retraso_sin_efecto(
+    array(select i.id from public.pedido_items i where i.pedido_id = p_pedido_id), null);
+  select * into b from public._bolsa(p_pedido_id);
+  select greatest(0,
+           coalesce(sum(i.anticipo_monto), 0)
+           - coalesce((select sum(k.monto_de_pago + k.monto_de_saldo)
+                         from public.compensaciones k
+                        where k.pedido_id = p_pedido_id
+                          and k.estado not in ('cancelada','sin_efecto','propuesta')
+                          and exists (select 1
+                                        from public.compensacion_renglones cr
+                                        join public.pedido_items x on x.id = cr.pedido_item_id
+                                       where cr.compensacion_id = k.id
+                                         and x.cancelacion_causa = 'no_liquidado')), 0))
+    into v_ret
+    from public.pedido_items i
+   where i.pedido_id = p_pedido_id and i.cancelacion_causa = 'no_liquidado';
+  v_rp := least(v_ret, b.bp);
+  v_rs := least(v_ret - v_rp, b.bs);
+  return query select b.r, b.bp - v_rp, b.bs - v_rs, b.ks, v_rs;
+end;
+$$;
+revoke all on function public._bolsa_caida(uuid) from public, anon, authenticated, service_role;
+
 -- Núcleo de toda cancelación completa (§3.6). Llama a cancelar_pedido
 -- (intacta), que exige sesión de panel: los procesos sin sesión usan
 -- _cancelar_pedido_interno (3e).
@@ -2403,10 +2484,11 @@ begin
   if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
   if v_estado = 'cancelado' then return; end if;
 
-  select * into v_b from public._bolsa(p_pedido_id);
-  -- Con saldo ya comprometido en compensaciones (Ks > 0), reponer_credito_pedido
-  -- no debe devolver S completo: se marca antes y aquí se repone lo que toca.
-  if v_b.ks > 0 then
+  select * into v_b from public._bolsa_caida(p_pedido_id);
+  -- Con saldo ya comprometido en compensaciones (Ks > 0) o retenido por L2 (rs > 0),
+  -- reponer_credito_pedido no debe devolver S completo: se marca antes y aquí se
+  -- repone lo que toca.
+  if v_b.ks > 0 or v_b.rs > 0 then
     update public.pedidos set credito_devuelto = true where id = p_pedido_id;
   end if;
   perform public.cancelar_pedido(p_pedido_id, p_motivo);
@@ -2415,8 +2497,8 @@ begin
   -- deja 'panel'. Se fija después, sin tocar estado (el trigger no se repite).
   update public.pedidos set cancelado_origen = p_origen
    where id = p_pedido_id and cancelado_origen is distinct from p_origen;
-  if v_b.ks > 0 then
-    -- Lo que reponer_credito_pedido ya no hizo: el uso del cupón y S − Ks − Sr.
+  if v_b.ks > 0 or v_b.rs > 0 then
+    -- Lo que reponer_credito_pedido ya no hizo: el uso del cupón y S − Ks − Sr − retenido.
     if v_cupon is not null then
       update public.cupones set usos_actuales = greatest(0, usos_actuales - 1) where id = v_cupon;
     end if;
@@ -2501,7 +2583,8 @@ begin
     raise exception 'COMPROBANTE_POR_REVISAR';
   end if;
 
-  select * into v_b from public._bolsa(p_pedido_id);
+  -- Bp de la caída total (ofertas de retraso sin efecto y sin lo que retuvo L2).
+  select * into v_b from public._bolsa_caida(p_pedido_id);
   if v_b.r > 0 and not public.es_personal('{administradora}') then
     raise exception 'ROL_INSUFICIENTE';
   end if;

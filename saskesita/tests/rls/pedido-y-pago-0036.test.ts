@@ -39,6 +39,8 @@ const PANEL: [string, string, Record<string, unknown>][] = [
 const INTERNAS = [
   "liberar_reservas_vencidas()",
   "_caida_total(uuid,text,text)",
+  "_bolsa_caida(uuid)",
+  "_ofertas_retraso_sin_efecto(uuid[],text)",
   "_revertir_pena_preventa(uuid,date)",
   "puntos_segun_estado_pedido()",
 ];

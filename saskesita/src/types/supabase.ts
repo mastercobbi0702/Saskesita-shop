@@ -2153,6 +2153,16 @@ export type Database = {
           sr: number
         }[]
       }
+      _bolsa_caida: {
+        Args: { p_pedido_id: string }
+        Returns: {
+          bp: number
+          bs: number
+          ks: number
+          r: number
+          rs: number
+        }[]
+      }
       _caida_total: {
         Args: { p_motivo: string; p_origen: string; p_pedido_id: string }
         Returns: undefined
@@ -2214,6 +2224,10 @@ export type Database = {
         Returns: string
       }
       _nuevo_token: { Args: never; Returns: string }
+      _ofertas_retraso_sin_efecto: {
+        Args: { p_item_ids: string[]; p_motivo?: string }
+        Returns: number
+      }
       _plazo: { Args: { p_clave: string }; Returns: number }
       _proveedor_completo: { Args: { p_valor: Json }; Returns: boolean }
       _relleno_0036: { Args: { p_pedidos?: string[] }; Returns: Json }
