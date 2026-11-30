@@ -1980,17 +1980,20 @@ select pg.id as pago_id,
 create view public.v_revisiones_por_revisar with (security_invoker = on) as
 select r.* from public.v_rondas_abiertas r where r.pedido_estado <> 'cancelado';
 
--- Tardíos: origen plazo, proveedor o clienta dentro de tardio_dias (A.2), o
--- cualquier cancelado con una ronda adjuntada por el panel.
+-- Tardíos: toda ronda abierta en un pedido cancelado. La ventana de tardio_dias
+-- (A.2) la impone el trigger de subida; aquí NO se vuelve a medir, para que un
+-- pago ya recibido no desaparezca del panel a los 8 días (A.5: «Registrar el
+-- pago y compensar»). Desvío del cuerpo §2.1, que decía `cancelado_en ≥ now() −
+-- tardio_dias`. `fuera_de_ventana` deja a 3i deshabilitar «Reactivar» (la
+-- guarda de aprobar_revision 'surtir' solo mide la ventana en esa rama); lee
+-- configuracion porque _plazo no es ejecutable por el invoker.
 create view public.v_pagos_tardios with (security_invoker = on) as
-select r.*, (r.cancelado_origen = 'clienta') as la_clienta_cancelo
+select r.*, (r.cancelado_origen = 'clienta') as la_clienta_cancelo,
+       (r.cancelado_en < now() - make_interval(days => (
+          select (cf.valor->>'tardio_dias')::int
+            from public.configuracion cf where cf.clave = 'plazos'))) as fuera_de_ventana
   from public.v_rondas_abiertas r
- where r.pedido_estado = 'cancelado'
-   and (r.adjunto_panel
-        or (r.cancelado_origen in ('plazo', 'proveedor', 'clienta')
-            and r.cancelado_en >= now() - make_interval(days => (
-                  select (cf.valor->>'tardio_dias')::int
-                    from public.configuracion cf where cf.clave = 'plazos'))));
+ where r.pedido_estado = 'cancelado';
 
 -- Esperando pago: pendientes, sin cerrar y sin ronda abierta (incluye el saldo
 -- «esperando aviso», con vence_en nulo).

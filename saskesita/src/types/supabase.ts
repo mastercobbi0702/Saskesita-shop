@@ -2053,6 +2053,7 @@ export type Database = {
           destinatario: string | null
           email: string | null
           es_invitado: boolean | null
+          fuera_de_ventana: boolean | null
           la_clienta_cancelo: boolean | null
           mismo_sha_otro_pedido: boolean | null
           monto: number | null

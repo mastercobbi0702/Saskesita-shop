@@ -3,8 +3,9 @@
  * las consume la pantalla «Comprobantes» de 3i).
  *
  *   v_revisiones_por_revisar — rondas abiertas en pedidos vivos;
- *   v_pagos_tardios          — rondas en pedidos cancelados (plazo, proveedor o
- *                              clienta ≤ tardio_dias, o adjuntadas por el panel);
+ *   v_pagos_tardios          — toda ronda abierta en un pedido cancelado, sin
+ *                              medir la ventana de tardio_dias (la impone la subida;
+ *                              `fuera_de_ventana` la marca);
  *   v_pagos_esperando        — pagos pendientes sin ronda (incluye «esperando aviso»).
  * Solo las ven la administradora y la auxiliar.
  *
@@ -91,7 +92,7 @@ describe.skipIf(!HAY_DB)("3b · vistas de revisión", () => {
     expect((await fila("v_revisiones_por_revisar", a.pagoId))[0].mismo_sha_otro_pedido).toBe(true);
   });
 
-  it("un tardío (cancelado por plazo o por la clienta, ≤ 7 días) sale en v_pagos_tardios; a los 8 días ya no", async () => {
+  it("un tardío (cancelado por plazo o por la clienta) sale en v_pagos_tardios y a los 8 días sigue, marcado fuera de ventana", async () => {
     const v = await crearVariante({ precio: 500, stock: 5 });
     const plazo = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     const clienta = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
@@ -104,14 +105,22 @@ describe.skipIf(!HAY_DB)("3b · vistas de revisión", () => {
     expect((await fila("v_pagos_tardios", plazo.pagoId))[0]).toMatchObject({
       cancelado_origen: "plazo",
       la_clienta_cancelo: false,
+      fuera_de_ventana: false,
     });
     expect((await fila("v_pagos_tardios", clienta.pagoId))[0]).toMatchObject({
       cancelado_origen: "clienta",
       la_clienta_cancelo: true,
     });
 
+    // A.5: el dinero ya recibido no se esconde al pasar la ventana; la dueña lo resuelve con
+    // «Registrar el pago y compensar». La ventana solo la mide el trigger de subida.
     await sql("update public.pedidos set cancelado_en = now() - interval '8 days' where id = $1", [plazo.id]);
-    expect(await fila("v_pagos_tardios", plazo.pagoId)).toHaveLength(0);
+    expect((await fila("v_pagos_tardios", plazo.pagoId))[0]).toMatchObject({ fuera_de_ventana: true });
+    expect(await fila("v_revisiones_por_revisar", plazo.pagoId)).toHaveLength(0);
+
+    // Un cancelado con otro origen (p. ej. 'retraso', que 3d deja con la ronda abierta) también sale.
+    await sql("update public.pedidos set cancelado_origen = 'retraso' where id = $1", [plazo.id]);
+    expect((await fila("v_pagos_tardios", plazo.pagoId))[0]).toMatchObject({ cancelado_origen: "retraso" });
   });
 
   it("un saldo de preventa con vence_en nulo sale como «esperando aviso»", async () => {
