@@ -3116,6 +3116,110 @@ $$;
 revoke all on function public.entregar_contra_entrega(uuid) from public, anon, authenticated;
 grant execute on function public.entregar_contra_entrega(uuid) to authenticated;
 
+-- ── B11 · confirmar_pago_externo con la clienta que ya canceló (decisión D11) ──
+-- Única excepción al «byte a byte» de spec §3.2 (decisión del usuario, 2026-11-29;
+-- mapa §2.3): es la de 0034:487 tal cual, salvo las líneas marcadas «D11».
+create or replace function public.confirmar_pago_externo(p_numero text, p_referencia text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_pedido uuid; v_pago_id uuid; v_estado_pago estado_pago;
+  v_estado_pedido estado_pedido; v_sostiene boolean; v_falta_stock boolean := false;
+  v_credito_dev boolean := false; v_actual int; v_reservado int; r record;
+  v_b record; v_comp uuid;  -- D11
+begin
+  select id into v_pedido from pedidos where numero = p_numero;
+  if v_pedido is null then return jsonb_build_object('ok', false, 'error', 'PEDIDO_INEXISTENTE'); end if;
+
+  select id, estado into v_pago_id, v_estado_pago
+    from pagos
+   where pedido_id = v_pedido and tipo = 'mercadopago'::metodo_pago
+   order by (estado <> 'aprobado'::estado_pago) desc, creado_en desc
+   limit 1
+   for update;
+  if v_pago_id is null then return jsonb_build_object('ok', false, 'error', 'SIN_PAGO'); end if;
+  -- D11: el reintento de un pago tardío tampoco debe mandar «pago confirmado» (webhook, 3h).
+  if v_estado_pago = 'aprobado' then return jsonb_build_object('ok', true, 'ya_aprobado', true,
+    'tardio', exists (select 1 from pedidos where id = v_pedido and estado = 'cancelado')); end if;
+
+  -- 0034: lock + guarda de estado (igual que validar_pago).
+  select estado, credito_devuelto into v_estado_pedido, v_credito_dev
+    from pedidos where id = v_pedido for update;
+  if v_estado_pedido not in ('pendiente_pago','por_validar','cancelado') then
+    return jsonb_build_object('ok', false, 'error', 'PEDIDO_ESTADO_NO_VALIDABLE');
+  end if;
+  v_sostiene := v_estado_pedido in ('pendiente_pago','por_validar');
+
+  -- D11: si la clienta canceló, el pago no reactiva el pedido: se registra como pago
+  -- tardío y va a la cola de compensación, como un tardío de transferencia.
+  if v_estado_pedido = 'cancelado'
+     and (select cancelado_origen from pedidos where id = v_pedido) = 'clienta' then
+    update pagos set estado = 'aprobado', referencia_externa = coalesce(p_referencia, referencia_externa) where id = v_pago_id;
+    update pedidos set requiere_reembolso = true where id = v_pedido;
+    select * into v_b from public._bolsa(v_pedido);
+    v_comp := public._crear_compensacion(
+      v_pedido, 'pago_tardio', array['reembolso', 'credito'],
+      least((select monto from pagos where id = v_pago_id), v_b.bp), 0, v_pago_id, null,
+      'esperando_eleccion', 'Pago de Mercado Pago después de que la clienta canceló');
+    perform public._encolar_aviso(v_pedido, 'compensacion_ofrecida', 'clienta',
+      jsonb_build_object('compensacion_id', v_comp), 'comp_of:' || v_comp, now() + interval '7 days');
+    perform public._encolar_aviso(v_pedido, 'tienda_pago_tardio', 'tienda',
+      jsonb_build_object('pago_id', v_pago_id, 'mercadopago', true),
+      'tienda_comp:' || v_pago_id || ':mp', now() + interval '24 hours');
+    return jsonb_build_object('ok', true, 'tardio', true, 'compensacion_id', v_comp);
+  end if;
+
+  for r in select variante_id, sum(cantidad) as cantidad from pedido_items
+           where pedido_id = v_pedido and es_preventa = false and variante_id is not null
+           group by variante_id
+  loop
+    select stock_actual, stock_reservado into v_actual, v_reservado
+      from inventario where variante_id = r.variante_id for update;
+    if not found then continue; end if;
+    if v_sostiene then
+      if v_actual < r.cantidad then v_falta_stock := true; end if;
+    else
+      if (v_actual - v_reservado) < r.cantidad then v_falta_stock := true; end if;
+    end if;
+  end loop;
+
+  update pagos set estado = 'aprobado', referencia_externa = coalesce(p_referencia, referencia_externa) where id = v_pago_id;
+
+  -- No reactivar un cancelado sin stock o con crédito ya devuelto → reembolso.
+  if v_falta_stock or ((not v_sostiene) and v_credito_dev) then
+    update pedidos set requiere_reembolso = true where id = v_pedido;
+    return jsonb_build_object('ok', false, 'requiere_reembolso', true);
+  end if;
+
+  for r in select variante_id, cantidad from pedido_items
+           where pedido_id = v_pedido and es_preventa = false and variante_id is not null
+  loop
+    if v_sostiene then
+      update inventario set stock_actual = stock_actual - r.cantidad,
+        stock_reservado = greatest(0, stock_reservado - r.cantidad), actualizado_en = now()
+        where variante_id = r.variante_id;
+    else
+      update inventario set stock_actual = stock_actual - r.cantidad, actualizado_en = now()
+        where variante_id = r.variante_id;
+    end if;
+    insert into movimientos_inventario(variante_id, delta, motivo, pedido_id) values (r.variante_id, -r.cantidad, 'venta_web', v_pedido);
+  end loop;
+
+  update pedidos set estado = case
+    when exists (select 1 from pedido_items where pedido_id = v_pedido and es_preventa) then 'preventa_anticipo'::estado_pedido
+    else 'pagado'::estado_pedido end,
+    requiere_reembolso = false
+  where id = v_pedido;
+
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.confirmar_pago_externo(text, text) from public, anon, authenticated;
+grant execute on function public.confirmar_pago_externo(text, text) to service_role;
+
 -- <<< 0036 §B
 
 
