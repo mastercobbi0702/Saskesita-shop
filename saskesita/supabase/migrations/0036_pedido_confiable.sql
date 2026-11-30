@@ -2980,6 +2980,142 @@ $$;
 revoke all on function public.extender_plazos_masivo(int, text) from public, anon, authenticated;
 grant execute on function public.extender_plazos_masivo(int, text) to authenticated;
 
+-- ── B10 · Contra entrega desde el panel (spec §3.6; T7, T7b, T17, T19) ──────
+create or replace function public.registrar_pago_contra_entrega(p_pedido_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_res jsonb;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  v_res := public.registrar_pago_efectivo(p_pedido_id);
+  -- 0033 dice «ya pagado» por el estado; un legado (#1005) en logística sigue
+  -- con el pago pendiente: ese se cierra con «Entregado y pagado».
+  if coalesce((v_res->>'ya_pagado')::boolean, false)
+     and exists (select 1 from public.pagos
+                  where pedido_id = p_pedido_id and tipo = 'contra_entrega' and estado = 'pendiente') then
+    raise exception 'ESTADO_NO_COBRABLE';
+  end if;
+  return v_res;
+end;
+$$;
+revoke all on function public.registrar_pago_contra_entrega(uuid) from public, anon, authenticated;
+grant execute on function public.registrar_pago_contra_entrega(uuid) to authenticated;
+
+create or replace function public.entregar_contra_entrega(p_pedido_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_ped       record;
+  v_aprobado  boolean;
+  v_pendiente boolean;
+  v_actual    int;
+  v_reservado int;
+  r           record;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
+
+  -- Locks (§3.1): el pago pendiente, el pedido y luego el inventario por variante.
+  perform 1 from public.pagos
+   where pedido_id = p_pedido_id and estado = 'pendiente'
+   order by id for update;
+  select id, estado, metodo_pago, cancelado_origen, cancelado_en, credito_devuelto into v_ped
+    from public.pedidos where id = p_pedido_id for update;
+  if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
+  if v_ped.metodo_pago <> 'contra_entrega' then raise exception 'METODO_NO_ES_EFECTIVO'; end if;
+  if v_ped.estado = 'entregado' then
+    return jsonb_build_object('ok', true, 'ya_entregado', true);
+  end if;
+  v_aprobado := exists (select 1 from public.pagos
+                         where pedido_id = p_pedido_id and tipo = 'contra_entrega' and estado = 'aprobado');
+  v_pendiente := exists (select 1 from public.pagos
+                          where pedido_id = p_pedido_id and tipo = 'contra_entrega' and estado = 'pendiente');
+
+  -- Un solo correo (entregado_contra_entrega): se suprimen los genéricos de
+  -- pagado y entregado que dispararían estos cambios de estado.
+  perform set_config('saskesita.aviso_especifico', 'on', true);
+
+  if v_ped.estado = 'pendiente_pago' then
+    -- T7b: cobra y convierte la reserva en venta (0033).
+    perform public.registrar_pago_efectivo(p_pedido_id);
+
+  elsif v_ped.estado in ('pagado', 'en_preparacion', 'enviado', 'en_reparto') and v_aprobado then
+    null; -- ya cobrado: solo se entrega.
+
+  elsif v_ped.estado in ('en_preparacion', 'enviado', 'en_reparto') and v_pendiente then
+    -- T19 (legado #1005): la reserva sigue puesta; se vende y se cobra.
+    for r in
+      select variante_id, sum(cantidad)::int as cantidad
+        from public.pedido_items
+       where pedido_id = p_pedido_id and es_preventa = false and variante_id is not null
+       group by variante_id
+       order by variante_id
+    loop
+      select stock_actual into v_actual from public.inventario where variante_id = r.variante_id for update;
+      if not found then raise exception 'INVENTARIO_INEXISTENTE'; end if;
+      if v_actual < r.cantidad then raise exception 'SIN_STOCK'; end if;
+      update public.inventario
+         set stock_actual = stock_actual - r.cantidad,
+             stock_reservado = greatest(0, stock_reservado - r.cantidad),
+             actualizado_en = now()
+       where variante_id = r.variante_id;
+      insert into public.movimientos_inventario(variante_id, delta, motivo, pedido_id)
+      values (r.variante_id, -r.cantidad, 'venta_web', p_pedido_id);
+    end loop;
+    update public.pagos set estado = 'aprobado'
+     where pedido_id = p_pedido_id and tipo = 'contra_entrega' and estado = 'pendiente';
+
+  elsif v_ped.estado = 'cancelado' then
+    -- T17: apartado vencido hace ≤ tardio_dias; su reserva ya se liberó.
+    if v_ped.cancelado_origen is distinct from 'plazo'
+       or v_ped.cancelado_en < now() - make_interval(days => public._plazo('tardio_dias')::int)
+       or v_ped.credito_devuelto
+       or not v_pendiente then
+      raise exception 'NO_REACTIVABLE';
+    end if;
+    for r in
+      select variante_id, sum(cantidad)::int as cantidad
+        from public.pedido_items
+       where pedido_id = p_pedido_id and es_preventa = false and variante_id is not null
+       group by variante_id
+       order by variante_id
+    loop
+      select stock_actual, stock_reservado into v_actual, v_reservado
+        from public.inventario where variante_id = r.variante_id for update;
+      if not found or v_actual - v_reservado < r.cantidad then raise exception 'SIN_STOCK_TARDIO'; end if;
+      update public.inventario
+         set stock_actual = stock_actual - r.cantidad, actualizado_en = now()
+       where variante_id = r.variante_id;
+      insert into public.movimientos_inventario(variante_id, delta, motivo, pedido_id)
+      values (r.variante_id, -r.cantidad, 'venta_web', p_pedido_id);
+    end loop;
+    update public.pagos set estado = 'aprobado'
+     where pedido_id = p_pedido_id and tipo = 'contra_entrega' and estado = 'pendiente';
+
+  else
+    raise exception 'ESTADO_NO_COBRABLE';
+  end if;
+
+  update public.pedidos
+     set estado = 'entregado', entregado_en = now(),
+         cancelado_origen = null, cancelado_en = null, cancelado_por = null, motivo_cancelacion = null
+   where id = p_pedido_id;
+  perform set_config('saskesita.aviso_especifico', 'off', true);
+
+  perform public._encolar_aviso(p_pedido_id, 'entregado_contra_entrega', 'clienta', '{}'::jsonb,
+                                'ce:' || p_pedido_id, now() + interval '48 hours');
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.entregar_contra_entrega(uuid) from public, anon, authenticated;
+grant execute on function public.entregar_contra_entrega(uuid) to authenticated;
+
 -- <<< 0036 §B
 
 
