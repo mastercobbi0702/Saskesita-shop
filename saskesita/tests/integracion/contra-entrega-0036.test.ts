@@ -9,9 +9,12 @@
  *
  * Se SALTA sin Supabase local.
  */
+import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
+import { DB_URL } from "../helpers/limpieza";
+import { comoUsuario } from "../helpers/pedido-confiable";
 import { avisosDePedido, envejecerPedido, pagoDe, pedidoDe, pedir, sql } from "../helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "../helpers/siembra";
 
@@ -57,6 +60,48 @@ describe.skipIf(!HAY_DB)("3b · contra entrega desde el panel (0036)", () => {
     expect((await pedidoDe(p.id)).estado).toBe("pagado");
     expect((await pagado(aux, p.id)).data).toMatchObject({ ok: true, ya_pagado: true });
     expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 4, stock_reservado: 0 });
+  }, 120_000);
+
+  it("«Pagado» toma el pago antes que el pedido, como cancelar_pedido_panel (sin abrazo mortal)", async () => {
+    const p = await contraEntrega();
+    const [b, a] = [new Client({ connectionString: DB_URL }), new Client({ connectionString: DB_URL })];
+    await b.connect();
+    await a.connect();
+    try {
+      // B (p. ej. una cancelación en curso) tiene el pago pendiente.
+      await b.query("begin");
+      await b.query("select 1 from public.pagos where id = $1 for update", [p.pagoId]);
+
+      await a.query("begin");
+      await a.query("set local lock_timeout = '3s'");
+      await comoUsuario(a, aux.userId);
+      const { rows } = await a.query<{ pid: number }>("select pg_backend_pid() as pid");
+      const cobro = a
+        .query("select public.registrar_pago_contra_entrega($1)", [p.id])
+        .then(() => "sin error", (e: Error) => e.message);
+
+      // Espera a que A quede formada por un lock.
+      for (let i = 0; i < 50; i++) {
+        const [w] = await sql<{ t: string | null }>(
+          "select wait_event_type as t from pg_stat_activity where pid = $1",
+          [rows[0].pid],
+        );
+        if (w?.t === "Lock") break;
+        await new Promise((ok) => setTimeout(ok, 50));
+      }
+      // Una tercera conexión: A espera el pago SIN tener el pedido.
+      await expect(
+        sql("select 1 from public.pedidos where id = $1 for update nowait", [p.id]),
+      ).resolves.toHaveLength(1);
+
+      expect(await cobro).toMatch(/lock timeout/);
+    } finally {
+      await a.query("rollback").catch(() => undefined);
+      await b.query("rollback").catch(() => undefined);
+      await a.end();
+      await b.end();
+    }
+    expect((await pedidoDe(p.id)).estado).toBe("pendiente_pago");
   }, 120_000);
 
   it("legado en logística con el pago pendiente: «Pagado» no aplica; «Entregado y pagado» lo cierra (T19)", async () => {

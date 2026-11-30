@@ -3079,6 +3079,11 @@ declare
   v_res jsonb;
 begin
   if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  -- Locks (§3.1): el pago antes que el pedido que bloquea registrar_pago_efectivo,
+  -- como cancelar_pedido_panel y entregar_contra_entrega.
+  perform 1 from public.pagos
+   where pedido_id = p_pedido_id and estado = 'pendiente'
+   order by id for update;
   v_res := public.registrar_pago_efectivo(p_pedido_id);
   -- 0033 dice «ya pagado» por el estado; un legado (#1005) en logística sigue
   -- con el pago pendiente: ese se cierra con «Entregado y pagado».
