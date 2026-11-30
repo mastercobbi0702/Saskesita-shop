@@ -9,7 +9,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { admin, anonimo } from "../helpers/clientes";
+import { admin, anonimo, crearUsuario } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import {
   consultaPg,
@@ -162,5 +162,96 @@ describe.skipIf(!HAY_DB)("Enlace privado del pedido (0036 §C)", () => {
   it("tiposDeAviso ve los avisos que encola crear_pedido", async () => {
     const p = await pedidoConToken();
     expect(await tiposDeAviso(p.id)).toContain("pedido_recibido");
+  }, 60_000);
+
+  it("rotar_accesos revoca todos los enlaces y encola enlaces_revocados", async () => {
+    const p = await pedidoConToken();
+    const otro = await tokenDe(p.id);
+    const r = await rpcServidor<{ ok: boolean; revocados: number }>("rotar_accesos", {
+      p_numero: p.numero,
+      p_token: p.token,
+      p_auth_uid: null,
+    });
+    expect(r).toMatchObject({ ok: true, revocados: 2 });
+    expect(await abrir(p.token)).toBeNull();
+    expect(await abrir(otro)).toBeNull();
+
+    const { data } = await DB.from("avisos")
+      .select("clave_idem")
+      .eq("pedido_id", p.id)
+      .eq("tipo", "enlaces_revocados");
+    expect(data).toHaveLength(1);
+    expect(data![0].clave_idem).toMatch(new RegExp(`^seg:${p.id}:enlaces_revocados:\\d+$`));
+  }, 60_000);
+
+  it("rotar_accesos sin acceso responde SIN_ACCESO", async () => {
+    const p = await pedidoConToken();
+    expect(
+      await rpcServidor("rotar_accesos", {
+        p_numero: p.numero,
+        p_token: `skp_${randomBytes(32).toString("base64url")}`,
+        p_auth_uid: null,
+      }),
+    ).toEqual({ ok: false, error: "SIN_ACCESO" });
+  }, 60_000);
+
+  it("rotar_accesos admite 3 al día por pedido; la 4.ª responde DEMASIADOS_INTENTOS", async () => {
+    const p = await pedidoConToken();
+    for (let i = 0; i < 3; i++) {
+      const t = await tokenDe(p.id);
+      expect(
+        await rpcServidor("rotar_accesos", { p_numero: p.numero, p_token: t, p_auth_uid: null }),
+      ).toMatchObject({ ok: true });
+    }
+    const t = await tokenDe(p.id);
+    expect(
+      await rpcServidor("rotar_accesos", { p_numero: p.numero, p_token: t, p_auth_uid: null }),
+    ).toEqual({ ok: false, error: "DEMASIADOS_INTENTOS" });
+  }, 60_000);
+
+  it("rotar_accesos funciona con la sesión de la dueña, sin token", async () => {
+    const u = await crearUsuario();
+    const p = await pedidoConToken({ sb: u.sb });
+    expect(
+      await rpcServidor("rotar_accesos", { p_numero: p.numero, p_token: null, p_auth_uid: u.userId }),
+    ).toMatchObject({ ok: true, revocados: 1 });
+    expect(await abrir(p.token)).toBeNull();
+  }, 60_000);
+
+  it("reenviar_enlace_vencido acepta un token vencido o revocado y encola enlace_pedido", async () => {
+    const vencido = await pedidoConToken();
+    await DB.from("pedido_accesos").update({ expira_en: hace(1) }).eq("pedido_id", vencido.id);
+    const r = await rpcServidor<{ ok: boolean; correo_enmascarado: string }>(
+      "reenviar_enlace_vencido",
+      { p_token: vencido.token },
+    );
+    expect(r.ok).toBe(true);
+    expect(r.correo_enmascarado).toMatch(/^.{1,2}\*\*\*@saskesita\.test$/);
+    expect(await tiposDeAviso(vencido.id)).toContain("enlace_pedido");
+
+    const revocado = await pedidoConToken();
+    await rpcServidor("revocar_acceso", { p_token: revocado.token });
+    expect(
+      await rpcServidor("reenviar_enlace_vencido", { p_token: revocado.token }),
+    ).toMatchObject({ ok: true });
+  }, 60_000);
+
+  it("reenviar_enlace_vencido: token desconocido → SIN_ACCESO; la 4.ª del día → DEMASIADOS_INTENTOS", async () => {
+    expect(
+      await rpcServidor("reenviar_enlace_vencido", {
+        p_token: `skp_${randomBytes(32).toString("base64url")}`,
+      }),
+    ).toEqual({ ok: false, error: "SIN_ACCESO" });
+
+    const p = await pedidoConToken();
+    for (let i = 0; i < 3; i++) {
+      expect(
+        await rpcServidor("reenviar_enlace_vencido", { p_token: p.token }),
+      ).toMatchObject({ ok: true });
+    }
+    expect(await rpcServidor("reenviar_enlace_vencido", { p_token: p.token })).toEqual({
+      ok: false,
+      error: "DEMASIADOS_INTENTOS",
+    });
   }, 60_000);
 });

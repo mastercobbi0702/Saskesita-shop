@@ -3537,6 +3537,73 @@ end;
 $$;
 revoke all on function public.revocar_acceso(text) from public, anon, authenticated;
 grant execute on function public.revocar_acceso(text) to service_role;
+
+-- «¿Compartiste este enlace? Genera uno nuevo»: revoca todos y el enlace nuevo
+-- sale por correo (enlaces_revocados) a pedidos.email. Tope: 3 al día.
+create or replace function public.rotar_accesos(p_numero text, p_token text, p_auth_uid uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc record;
+  v_n   int;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  if not public.consumir_rate_limit('rotar:' || v_acc.pedido_id, 3, 86400) then
+    return jsonb_build_object('ok', false, 'error', 'DEMASIADOS_INTENTOS');
+  end if;
+  perform 1 from public.pedidos where id = v_acc.pedido_id for update;
+  update public.pedido_accesos
+     set revocado_en = now()
+   where pedido_id = v_acc.pedido_id
+     and revocado_en is null;
+  get diagnostics v_n = row_count;
+  perform public._aviso_seguridad(v_acc.pedido_id, 'enlaces_revocados');
+  return jsonb_build_object('ok', true, 'revocados', v_n);
+end;
+$$;
+revoke all on function public.rotar_accesos(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.rotar_accesos(text, text, uuid) to service_role;
+
+-- Token vencido o revocado (cookie corta de /pedido/recuperar): manda un
+-- enlace nuevo al correo guardado. Tope: 3 al día por pedido.
+create or replace function public.reenviar_enlace_vencido(p_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_ped record;
+begin
+  perform public._solo_servidor();
+  if p_token is null or left(p_token, 4) <> 'skp_' or length(p_token) > 100 then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  select pe.id, pe.email
+    into v_ped
+    from public.pedido_accesos a
+    join public.pedidos pe on pe.id = a.pedido_id
+   where a.token_hash = public._hash(p_token)
+     and pe.eliminado_en is null;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  if not public.consumir_rate_limit('reenviar:' || v_ped.id, 3, 86400) then
+    return jsonb_build_object('ok', false, 'error', 'DEMASIADOS_INTENTOS');
+  end if;
+  perform public._aviso_seguridad(v_ped.id, 'enlace_pedido');
+  return jsonb_build_object('ok', true, 'correo_enmascarado', public._enmascarar_correo(v_ped.email));
+end;
+$$;
+revoke all on function public.reenviar_enlace_vencido(text) from public, anon, authenticated;
+grant execute on function public.reenviar_enlace_vencido(text) to service_role;
 -- <<< 0036 §C
 
 
