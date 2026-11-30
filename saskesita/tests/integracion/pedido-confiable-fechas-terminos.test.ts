@@ -228,6 +228,29 @@ describe.skipIf(!HAY_DB)("3a · fechas, días hábiles y términos", () => {
     });
   });
 
+  it("la versión tiene tope de 6 dígitos por parte: un número enorme no rompe el orden (::int[])", async () => {
+    await enTransaccion(async (c) => {
+      await comoUsuario(c, jefa.userId);
+      for (const v of ["1000000.0", "1.1000000", "99999999999.0"]) {
+        expect(await errorSql(c, "select public.publicar_terminos($1, 'Términos', false)", [v]), v).toMatch(
+          /VERSION_INVALIDA/,
+        );
+      }
+      await comoPostgres(c);
+      expect(
+        await errorSql(
+          c,
+          "insert into public.terminos_versiones (version, texto, sha256, incluye_pena_l2) values ('99999999999.0', 'x', repeat('0', 64), false)",
+        ),
+      ).toMatch(/chk_terminos_version/);
+      await comoUsuario(c, jefa.userId);
+      expect(await errorSql(c, "select public.publicar_terminos('999999.999999', 'Términos', false)")).toBeNull();
+      await comoPostgres(c);
+      const { rows } = await c.query("select public.obtener_config_publica() ->> 'terminos_version_vigente' as v");
+      expect(rows[0].v).toBe("999999.999999");
+    });
+  });
+
   it("obtener_terminos es pública (anon)", async () => {
     const { data, error } = await anonimo().rpc("obtener_terminos", { p_version: "0.0" });
     expect(error, error?.message).toBeNull();

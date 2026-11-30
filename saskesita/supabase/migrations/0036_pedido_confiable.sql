@@ -397,6 +397,12 @@ alter table public.devoluciones drop constraint if exists fk_devoluciones_compen
 alter table public.devoluciones add constraint fk_devoluciones_compensacion
   foreign key (compensacion_id) references public.compensaciones(id);
 
+-- Tope de 6 dígitos por parte: el orden usa string_to_array(version)::int[] y un
+-- número enorme lo rompería (y con él obtener_config_publica). Nace vacía: sin guarda.
+alter table public.terminos_versiones drop constraint if exists chk_terminos_version;
+alter table public.terminos_versiones add constraint chk_terminos_version
+  check (version ~ '^\d{1,6}\.\d{1,6}$');
+
 -- pagos.concepto agrega 'envio_extra' (A.1.1)
 select pg_temp._guarda_0036('chk_pagos_concepto_dominio',
   $q$select id from public.pagos where concepto not in ('completo','anticipo','saldo','envio_extra')$q$);
@@ -973,7 +979,7 @@ begin
   if not public.es_personal('{administradora}') then
     raise exception 'ROL_INSUFICIENTE';
   end if;
-  if p_version is null or p_version !~ '^\d+\.\d+$' or p_incluye_pena_l2 is null
+  if p_version is null or p_version !~ '^\d{1,6}\.\d{1,6}$' or p_incluye_pena_l2 is null
      or char_length(btrim(coalesce(p_texto, ''))) = 0 then
     raise exception 'VERSION_INVALIDA';
   end if;
