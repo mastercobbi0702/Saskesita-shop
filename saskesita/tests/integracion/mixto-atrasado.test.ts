@@ -20,6 +20,7 @@ import {
 import {
   atrasar,
   codigoDe,
+  comoSesion,
   confirmado,
   datos,
   entregarAvisosSaldo,
@@ -408,6 +409,37 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
     expect(envio).toMatchObject([{ pago_id: null, monto_de_pago: 200, opciones: ["reembolso", "credito"] }]);
     expect(envio[0].bono_pct ?? 0).toBe(0);
     expect(await pedidoDe(p.id)).toMatchObject({ estado: "enviado", guia_tracking: "GUIA123456" });
+  });
+
+  // Términos 6.14: aunque el envío extra no le costara (lo absorbe la tienda), el envío
+  // original que pagó no se prestó y se compensa completo.
+  it("envío extra en $0 y la preventa cae: igual se compensa el envío original", async () => {
+    const p = await mixto();
+
+    const r = await revertido(async (c) => {
+      await c.query(
+        `update public.configuracion set valor = jsonb_set(valor, '{envio_extra_lo_paga_clienta}', 'false'::jsonb)
+          where clave = 'plazos'`,
+      );
+      const cargo = (await c.query<{ r: Fila }>("select public._crear_cargo_envio_extra($1) as r", [p.id])).rows[0].r;
+      await comoSesion(c, auxiliar.userId);
+      await c.query("select public.enviar_lo_de_existencia($1, 'estafeta', 'GUIA123456')", [p.id]);
+      await c.query(
+        "select public._cancelar_renglones_preventa($1, $2::uuid[], 'proveedor', 'El proveedor ya no lo surte')",
+        [p.id, [p.itemIds[1]]],
+      );
+      const envio = (
+        await c.query<Fila>(
+          `select pago_id, monto_de_pago::float8 as monto_de_pago from public.compensaciones
+            where pedido_id = $1 and causa = 'envio_no_prestado'`,
+          [p.id],
+        )
+      ).rows;
+      return { cargo, envio };
+    });
+
+    expect(r.cargo).toMatchObject({ ok: true, monto: 0, aprobado: true });
+    expect(r.envio).toEqual([{ pago_id: null, monto_de_pago: 200 }]);
   });
 
   it("sin acceso al pedido responde SIN_ACCESO", async () => {
