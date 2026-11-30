@@ -159,6 +159,34 @@ test.describe("SEO de la ficha de producto", () => {
   });
 });
 
+test.describe("Open Graph al compartir (regresión auditoría 2026-10)", () => {
+  // En Next, `openGraph` de una página REEMPLAZA (no fusiona) el del layout:
+  // /catalogo y las fichas sin foto se compartían sin imagen ni site_name.
+  // La ficha del seed NO tiene foto, así que ejercita el respaldo de marca.
+  for (const ruta of ["/", "/catalogo", `/producto/${SLUG}`]) {
+    test(`${ruta} emite og:image absoluta, og:site_name y og:locale`, async ({
+      page,
+    }) => {
+      await page.goto(ruta);
+
+      const imagen = page.locator('meta[property="og:image"]').first();
+      await expect(imagen).toHaveAttribute("content", /^https?:\/\/.+/);
+      await expect(page.locator('meta[property="og:site_name"]')).toHaveAttribute(
+        "content",
+        "Saskesita",
+      );
+      await expect(page.locator('meta[property="og:locale"]')).toHaveAttribute(
+        "content",
+        "es_MX",
+      );
+      // twitter:card es summary_large_image: sin imagen la tarjeta sale rota.
+      await expect(
+        page.locator('meta[name="twitter:image"]').first(),
+      ).toHaveAttribute("content", /^https?:\/\/.+/);
+    });
+  }
+});
+
 test.describe("Canonical del catálogo", () => {
   test("/catalogo canonicaliza a /catalogo sin querystring", async ({
     page,

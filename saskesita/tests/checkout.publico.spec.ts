@@ -67,6 +67,39 @@ test.describe("Checkout", () => {
     ).toHaveAttribute("href", "/catalogo");
   });
 
+  // Regresión auditoría 2026-10: a 390px el indicador de pasos (~411px)
+  // ensanchaba la página a 426–433px y cortaba "1 Datos" por la izquierda.
+  for (const ancho of [360, 390, 414]) {
+    test(`en móvil (${ancho}px) no hay desborde horizontal`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: ancho, height: 844 });
+      await irAlCheckout(page);
+      await expect(
+        page.getByRole("heading", { name: "Tu pedido" }),
+      ).toBeVisible();
+
+      const medida = await page.evaluate(() => {
+        // El contenedor mide lo que su padre; lo que desborda son sus hijos
+        // (centrados, sobresalen por ambos lados): medimos el primero y el último.
+        const pasos = document.querySelector('[aria-current="step"]')
+          ?.parentElement as HTMLElement | null;
+        const primero = pasos?.firstElementChild?.getBoundingClientRect();
+        const ultimo = pasos?.lastElementChild?.getBoundingClientRect();
+        return {
+          documento: document.documentElement.scrollWidth,
+          pasosIzq: primero?.left ?? -1,
+          pasosDer: ultimo?.right ?? Infinity,
+        };
+      });
+      expect(medida.documento).toBeLessThanOrEqual(ancho);
+      expect(medida.pasosIzq).toBeGreaterThanOrEqual(0);
+      expect(medida.pasosDer).toBeLessThanOrEqual(ancho);
+      // La etiqueta del paso actual sigue visible; las demás, para lector de pantalla.
+      await expect(page.locator('[aria-current="step"]')).toContainText("Pago");
+    });
+  }
+
   test("muestra los 3 bloques: Datos, Envío y Pago", async ({ page }) => {
     await irAlCheckout(page);
 
