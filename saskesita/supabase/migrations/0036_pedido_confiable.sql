@@ -3379,6 +3379,164 @@ grant execute on function public.confirmar_pago_externo(text, text) to service_r
 
 
 -- >>> 0036 §C acceso y subida (3c)
+-- ── 3c · helpers internos [C] ───────────────────────────────────────────────
+
+-- Número de pedido tal como lo escribe la clienta: «SK-01023», «sk-1023»,
+-- «1023» o «#1023». Gana la coincidencia exacta (la semilla usa «#NNNN»).
+create or replace function public._pedido_por_numero(p_numero text)
+returns uuid
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_exacto  text := upper(btrim(coalesce(p_numero, '')));
+  v_digitos text;
+  v_id      uuid;
+begin
+  if v_exacto = '' or length(v_exacto) > 20 then
+    return null;
+  end if;
+  if v_exacto ~ '^(SK-?|#)?[0-9]+$' then
+    v_digitos := nullif(ltrim(regexp_replace(v_exacto, '[^0-9]', '', 'g'), '0'), '');
+  end if;
+  select pe.id into v_id
+    from public.pedidos pe
+   where pe.eliminado_en is null
+     and pe.numero in (v_exacto,
+                       'SK-' || lpad(v_digitos, greatest(5, length(v_digitos)), '0'),
+                       '#' || v_digitos)
+   order by (pe.numero = v_exacto) desc, pe.creado_en desc
+   limit 1;
+  return v_id;
+end;
+$$;
+revoke all on function public._pedido_por_numero(text) from public, anon, authenticated, service_role;
+
+-- «ana@dominio.mx» → «an***@dominio.mx»; con 1 o 2 letras antes de la @, deja 1.
+create or replace function public._enmascarar_correo(p_email text)
+returns text
+language sql
+immutable
+security definer
+set search_path = ''
+as $$
+  select case
+           when position('@' in coalesce(p_email, '')) > 1 then
+             left(split_part(p_email, '@', 1),
+                  case when length(split_part(p_email, '@', 1)) <= 2 then 1 else 2 end)
+             || '***@' || split_part(p_email, '@', 2)
+         end;
+$$;
+revoke all on function public._enmascarar_correo(text) from public, anon, authenticated, service_role;
+
+-- Aviso de seguridad a la clienta (enlace_pedido, acceso_recuperado,
+-- enlaces_revocados, correo_corregido): clave por segundo, caduca en 24 h.
+create or replace function public._aviso_seguridad(p_pedido_id uuid, p_tipo text, p_datos jsonb default '{}'::jsonb)
+returns bigint
+language sql
+security definer
+set search_path = ''
+as $$
+  select public._encolar_aviso(
+           p_pedido_id, p_tipo, 'clienta', p_datos,
+           'seg:' || p_pedido_id || ':' || p_tipo || ':' || floor(extract(epoch from now()))::bigint,
+           now() + interval '24 hours');
+$$;
+revoke all on function public._aviso_seguridad(uuid, text, jsonb) from public, anon, authenticated, service_role;
+
+-- ── 3c · enlace privado [S] ─────────────────────────────────────────────────
+
+-- Abre un enlace vigente. No lo gasta; ultimo_uso_en como mucho cada 10 min.
+create or replace function public.abrir_acceso(p_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc record;
+begin
+  perform public._solo_servidor();
+  if p_token is null or left(p_token, 4) <> 'skp_' or length(p_token) > 100 then
+    return null;
+  end if;
+  select a.id, a.expira_en, a.ultimo_uso_en, pe.numero
+    into v_acc
+    from public.pedido_accesos a
+    join public.pedidos pe on pe.id = a.pedido_id
+   where a.token_hash = public._hash(p_token)
+     and a.revocado_en is null
+     and a.expira_en > now()
+     and pe.eliminado_en is null;
+  if not found then
+    return null;
+  end if;
+  if v_acc.ultimo_uso_en is null or v_acc.ultimo_uso_en < now() - interval '10 minutes' then
+    update public.pedido_accesos set ultimo_uso_en = now() where id = v_acc.id;
+  end if;
+  return jsonb_build_object('numero', v_acc.numero, 'expira_en', v_acc.expira_en);
+end;
+$$;
+revoke all on function public.abrir_acceso(text) from public, anon, authenticated;
+grant execute on function public.abrir_acceso(text) to service_role;
+
+-- El trabajador de correos (3f) arma el token con HMAC por aviso y registra
+-- aquí su sha256. Idempotente por aviso: el reintento manda el mismo cuerpo.
+create or replace function public.registrar_acceso_aviso(p_aviso_id bigint, p_token_hash bytea)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_aviso  record;
+  v_expira timestamptz;
+begin
+  perform public._solo_servidor();
+  select av.pedido_id, av.para, av.tipo into v_aviso from public.avisos av where av.id = p_aviso_id;
+  -- correo_corregido va al correo ANTERIOR (quizá de otra persona): nunca lleva enlace.
+  if not found or v_aviso.para <> 'clienta' or v_aviso.pedido_id is null
+     or v_aviso.tipo = 'correo_corregido'
+     or p_token_hash is null or length(p_token_hash) <> 32 then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  insert into public.pedido_accesos (pedido_id, token_hash, aviso_id, origen, expira_en)
+  values (v_aviso.pedido_id, p_token_hash, p_aviso_id, 'correo',
+          now() + make_interval(days => public._plazo('enlace_dias')::int))
+  on conflict (aviso_id) do nothing
+  returning expira_en into v_expira;
+  if v_expira is not null then
+    return jsonb_build_object('ok', true, 'nuevo', true, 'expira_en', v_expira);
+  end if;
+  select a.expira_en into v_expira from public.pedido_accesos a where a.aviso_id = p_aviso_id;
+  return jsonb_build_object('ok', true, 'nuevo', false, 'expira_en', v_expira);
+end;
+$$;
+revoke all on function public.registrar_acceso_aviso(bigint, bytea) from public, anon, authenticated;
+grant execute on function public.registrar_acceso_aviso(bigint, bytea) to service_role;
+
+-- «Cerrar en este dispositivo»: revoca solo ese token.
+create or replace function public.revocar_acceso(p_token text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public._solo_servidor();
+  if p_token is null or left(p_token, 4) <> 'skp_' then
+    return;
+  end if;
+  update public.pedido_accesos
+     set revocado_en = now()
+   where token_hash = public._hash(p_token)
+     and revocado_en is null;
+end;
+$$;
+revoke all on function public.revocar_acceso(text) from public, anon, authenticated;
+grant execute on function public.revocar_acceso(text) to service_role;
 -- <<< 0036 §C
 
 

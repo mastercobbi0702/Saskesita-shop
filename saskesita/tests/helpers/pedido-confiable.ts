@@ -10,6 +10,8 @@
  * 3c agrega al final de este archivo sus helpers (`tokenDe`,
  * `subirComprobanteDePrueba`…); aquí no se definen.
  */
+import { createHash, randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { Client } from "pg";
 import { admin, anonimo, type UsuarioPrueba } from "./clientes";
 import { MARCA } from "./entorno";
@@ -278,4 +280,101 @@ export async function rechazoDeLegado(pagoId: string): Promise<void> {
   } finally {
     await c.end();
   }
+}
+
+// ── 3c · acceso y subida ────────────────────────────────────────────────────
+
+export interface PedidoConToken {
+  id: string;
+  numero: string;
+  email: string;
+  pagoId: string;
+  /** Token del checkout (`crear_pedido` lo devuelve desde 3b). */
+  token: string;
+}
+
+/** Llama una RPC de servidor con service role, como lo hará la tienda web. */
+export async function rpcServidor<T = Record<string, unknown>>(
+  fn: string,
+  args: Record<string, unknown>,
+): Promise<T> {
+  const r = await admin().rpc(fn, args);
+  if (r.error) throw new Error(`${fn}: ${r.error.message}`);
+  return r.data as T;
+}
+
+/** Tipos de los avisos encolados para un pedido (con la tienda apagada llegan descartados). */
+export async function tiposDeAviso(pedidoId: string): Promise<string[]> {
+  const { data, error } = await admin()
+    .from("avisos")
+    .select("tipo")
+    .eq("pedido_id", pedidoId);
+  if (error) throw new Error(`tiposDeAviso: ${error.message}`);
+  return (data ?? []).map((a) => a.tipo as string);
+}
+
+/**
+ * Crea un pedido por la vía del checkout (`crear_pedido`) y devuelve su id, su
+ * pago vigente y el token del enlace. `tipo` arma renglones de existencia y/o de
+ * preventa (con fecha estimada a un año, que 3b exige).
+ */
+export async function pedidoConToken(
+  opts: {
+    tipo?: "contado" | "preventa" | "mixto";
+    metodo?: "transferencia_manual" | "contra_entrega";
+    sb?: SupabaseClient;
+  } = {},
+): Promise<PedidoConToken> {
+  const tipo = opts.tipo ?? "contado";
+  const items: { variante_id: string; cantidad: number }[] = [];
+  if (tipo !== "preventa") {
+    const v = await crearVariante({ precio: 300, stock: 5 });
+    items.push({ variante_id: v.varianteId, cantidad: 1 });
+  }
+  if (tipo !== "contado") {
+    const v = await crearVariante({ precio: 400, stock: 0, esPreventa: true });
+    const fecha = new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10);
+    const { error } = await admin()
+      .from("productos")
+      .update({ fecha_estimada_llegada: fecha })
+      .eq("id", v.productoId);
+    if (error) throw new Error(`pedidoConToken fecha: ${error.message}`);
+    items.push({ variante_id: v.varianteId, cantidad: 1 });
+  }
+  const r = await (opts.sb ?? anonimo()).rpc("crear_pedido", {
+    payload: payloadPedido(items, {
+      metodo: opts.metodo ?? "transferencia_manual",
+      cp: "39300",
+    }),
+  });
+  if (r.error) throw new Error(`pedidoConToken crear_pedido: ${r.error.message}`);
+  const d = r.data as { numero: string; token?: string };
+  if (!d.token?.startsWith("skp_")) {
+    throw new Error("crear_pedido no devolvió el token del checkout (¿falta 3b?)");
+  }
+  const a = admin();
+  const { data: p, error: ep } = await a
+    .from("pedidos")
+    .select("id, email")
+    .eq("numero", d.numero)
+    .single();
+  if (ep || !p) throw new Error(`pedidoConToken pedido: ${ep?.message}`);
+  const { data: pago, error: eg } = await a
+    .from("pagos")
+    .select("id")
+    .eq("pedido_id", p.id)
+    .order("creado_en", { ascending: false })
+    .limit(1)
+    .single();
+  if (eg || !pago) throw new Error(`pedidoConToken pago: ${eg?.message}`);
+  return { id: p.id, numero: d.numero, email: p.email, pagoId: pago.id, token: d.token };
+}
+
+/** Emite un enlace nuevo del pedido (origen `panel`) y devuelve el token en claro. */
+export async function tokenDe(pedidoId: string): Promise<string> {
+  const filas = await consultaPg<{ token: string }>(
+    "select public._emitir_acceso($1, 'panel') as token",
+    [pedidoId],
+  );
+  return filas[0].token;
 }
