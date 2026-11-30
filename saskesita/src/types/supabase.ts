@@ -955,6 +955,66 @@ export type Database = {
           },
         ]
       }
+      fabricantes: {
+        Row: {
+          alias: string[]
+          creado_en: string
+          id: string
+          nombre: string
+          slug: string
+        }
+        Insert: {
+          alias?: string[]
+          creado_en?: string
+          id?: string
+          nombre: string
+          slug: string
+        }
+        Update: {
+          alias?: string[]
+          creado_en?: string
+          id?: string
+          nombre?: string
+          slug?: string
+        }
+        Relationships: []
+      }
+      franquicias: {
+        Row: {
+          activo: boolean
+          alias: string[]
+          creado_en: string
+          en_portada: boolean
+          id: string
+          imagen: string | null
+          nombre: string
+          orden: number
+          slug: string
+        }
+        Insert: {
+          activo?: boolean
+          alias?: string[]
+          creado_en?: string
+          en_portada?: boolean
+          id?: string
+          imagen?: string | null
+          nombre: string
+          orden?: number
+          slug: string
+        }
+        Update: {
+          activo?: boolean
+          alias?: string[]
+          creado_en?: string
+          en_portada?: boolean
+          id?: string
+          imagen?: string | null
+          nombre?: string
+          orden?: number
+          slug?: string
+        }
+        Relationships: []
+      }
       inventario: {
         Row: {
           actualizado_en: string
@@ -1685,6 +1745,14 @@ export type Database = {
           descripcion: string | null
           es_preventa: boolean
           estado: Database["public"]["Enums"]["estado_producto"]
+          altura_cm: number | null
+          busqueda: string | null
+          destacado_portada: boolean
+          escala: string | null
+          fabricante_id: string | null
+          franquicia_id: string | null
+          material: string | null
+          pais_origen: string | null
           fecha_estimada_llegada: string | null
           id: string
           imagenes: string[]
@@ -1704,6 +1772,13 @@ export type Database = {
           descripcion?: string | null
           es_preventa?: boolean
           estado?: Database["public"]["Enums"]["estado_producto"]
+          altura_cm?: number | null
+          destacado_portada?: boolean
+          escala?: string | null
+          fabricante_id?: string | null
+          franquicia_id?: string | null
+          material?: string | null
+          pais_origen?: string | null
           fecha_estimada_llegada?: string | null
           id?: string
           imagenes?: string[]
@@ -1723,6 +1798,13 @@ export type Database = {
           descripcion?: string | null
           es_preventa?: boolean
           estado?: Database["public"]["Enums"]["estado_producto"]
+          altura_cm?: number | null
+          destacado_portada?: boolean
+          escala?: string | null
+          fabricante_id?: string | null
+          franquicia_id?: string | null
+          material?: string | null
+          pais_origen?: string | null
           fecha_estimada_llegada?: string | null
           id?: string
           imagenes?: string[]
@@ -1734,6 +1816,20 @@ export type Database = {
           slug?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "productos_fabricante_id_fkey"
+            columns: ["fabricante_id"]
+            isOneToOne: false
+            referencedRelation: "fabricantes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "productos_franquicia_id_fkey"
+            columns: ["franquicia_id"]
+            isOneToOne: false
+            referencedRelation: "franquicias"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "productos_categoria_id_fkey"
             columns: ["categoria_id"]
