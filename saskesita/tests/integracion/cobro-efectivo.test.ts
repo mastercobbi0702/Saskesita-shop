@@ -29,7 +29,7 @@ import {
   payloadPedido,
 } from "../helpers/siembra";
 import { conComprobante } from "../helpers/pedido-confiable";
-import { crearPedidoMercadoPago } from "../helpers/pedido-y-pago";
+import { crearPedidoMercadoPago, envejecerPedido } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -57,13 +57,9 @@ async function puntosDe(clienteId: string): Promise<number> {
   return Number(data?.puntos ?? 0);
 }
 
-/** Envejece un pedido para probar los vencimientos. */
+/** Envejece un pedido y su pago (0036: el plazo vive en el pago). */
 async function envejecer(pedidoId: string, dias: number) {
-  const hace = new Date(Date.now() - dias * 24 * 3600 * 1000).toISOString();
-  const { error } = await DB.from("pedidos")
-    .update({ creado_en: hace })
-    .eq("id", pedidoId);
-  expect(error, error?.message).toBeNull();
+  await envejecerPedido(pedidoId, dias * 24);
 }
 
 describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {

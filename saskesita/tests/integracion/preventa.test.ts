@@ -27,6 +27,7 @@ import {
   payloadPedido,
 } from "../helpers/siembra";
 import { conComprobante } from "../helpers/pedido-confiable";
+import { envejecerPedido } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
 const usuarios: string[] = [];
@@ -224,11 +225,8 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     expect((await inventarioDe(v.varianteId)).stock_reservado).toBe(3);
 
     const pedido = await pedidoPorNumero(r.data.numero);
-    const hace3dias = new Date(Date.now() - 3 * 86_400_000).toISOString();
-    await admin()
-      .from("pedidos")
-      .update({ creado_en: hace3dias })
-      .eq("id", pedido.id);
+    // 0036: el plazo vive en el pago; se envejecen 3 días el pedido y su pago.
+    await envejecerPedido(pedido.id, 72);
 
     const lib = await admin().rpc("liberar_reservas_vencidas");
     expect(lib.error).toBeNull();
