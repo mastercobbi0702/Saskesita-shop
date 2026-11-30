@@ -7,10 +7,13 @@
  * sin revocar los demás. Se SALTA sin Supabase local.
  */
 import { randomUUID } from "node:crypto";
+import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, anonimo } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
+import { DB_URL } from "../helpers/limpieza";
 import {
+  comoServicio,
   pedidoConToken,
   rpcServidor,
   tiposDeAviso,
@@ -115,6 +118,41 @@ describe.skipIf(!HAY_DB)("Códigos de recuperación (0036 §C)", () => {
       expect(await canjear(p.numero, s1.codigo!)).toEqual(INVALIDO);
     }
     expect(await canjear(p.numero, s2.codigo!)).toMatchObject({ ok: true });
+  }, 60_000);
+
+  it("pedir reenvío mientras se canjea el código anterior no se cruza (sin 40P01): pedido y luego código", async () => {
+    const p = await pedidoConToken();
+    const s = await solicitar(p.numero, p.email);
+    const A = new Client({ connectionString: DB_URL });
+    const B = new Client({ connectionString: DB_URL });
+    await Promise.all([A.connect(), B.connect()]);
+    try {
+      await A.query("begin");
+      await A.query("set local statement_timeout = '15s'");
+      await A.query("select 1 from public.pedidos where id = $1 for update", [p.id]);
+      await B.query("begin");
+      await B.query("set local statement_timeout = '15s'");
+      await comoServicio(B);
+      const canje = B.query("select public.canjear_codigo($1, $2) as r", [p.numero, s.codigo]);
+      const canjeResultado = canje.then(
+        (r) => ({ error: null, r: r.rows[0].r as Record<string, unknown> }),
+        (e: Error & { code?: string }) => ({ error: e.code ?? e.message, r: null }),
+      );
+      await new Promise((ok) => setTimeout(ok, 500)); // que B ya esté dentro de canjear_codigo
+      const reenvio = await A.query("select public._emitir_codigo($1, 'recuperar_enlace') as r", [p.id]).then(
+        () => null,
+        (e: Error & { code?: string }) => e.code ?? e.message,
+      );
+      await A.query("commit").catch(() => undefined);
+      const b = await canjeResultado;
+      await B.query("commit").catch(() => undefined);
+      expect(reenvio, "reenvío").toBeNull();
+      expect(b.error, "canje").toBeNull();
+      expect([true, false]).toContain(b.r!.ok); // ok:true o CODIGO_INVALIDO, nunca un error
+    } finally {
+      await Promise.all([A.query("rollback").catch(() => undefined), B.query("rollback").catch(() => undefined)]);
+      await Promise.all([A.end(), B.end()]);
+    }
   }, 60_000);
 
   it("después de 5 fallos ni el código correcto sirve, y la respuesta es siempre la misma", async () => {

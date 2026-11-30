@@ -3655,6 +3655,7 @@ revoke all on function public._emitir_codigo(uuid, text, bytea) from public, ano
 
 -- Consume el código vigente más reciente del propósito. Acierto: lo marca usado
 -- y devuelve su id. Fallo: suma un intento y al 5.º lo invalida; devuelve null.
+-- Bloquea el pedido primero (igual que _emitir_codigo).
 -- Ojo (3e): si quien la llama termina en raise, el intento se deshace.
 create or replace function public._consumir_codigo(p_pedido_id uuid, p_proposito text, p_codigo text, p_contexto_hash bytea default null)
 returns uuid
@@ -3665,6 +3666,8 @@ as $$
 declare
   v_c record;
 begin
+  -- Mismo orden que _emitir_codigo (pedido y luego código): al revés se cruzan y da 40P01.
+  perform 1 from public.pedidos pe where pe.id = p_pedido_id for update;
   select ca.id, ca.codigo_hash, ca.contexto_hash
     into v_c
     from public.codigos_acceso ca
