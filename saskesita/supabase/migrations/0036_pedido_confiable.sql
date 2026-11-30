@@ -3769,6 +3769,98 @@ end;
 $$;
 revoke all on function public.canjear_codigo(text, text) from public, anon, authenticated;
 grant execute on function public.canjear_codigo(text, text) to service_role;
+
+-- ── 3c · panel [P] ──────────────────────────────────────────────────────────
+
+-- Reenvía el enlace al correo del pedido; con p_revocar, revoca los anteriores.
+create or replace function public.reenviar_enlace_pedido(p_pedido_id uuid, p_revocar boolean)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_n     int := 0;
+  v_aviso bigint;
+begin
+  if not public.es_personal('{administradora,auxiliar}'::public.rol_admin[]) then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  perform 1 from public.pedidos pe where pe.id = p_pedido_id and pe.eliminado_en is null for update;
+  if not found then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  if coalesce(p_revocar, false) then
+    update public.pedido_accesos
+       set revocado_en = now()
+     where pedido_id = p_pedido_id
+       and revocado_en is null;
+    get diagnostics v_n = row_count;
+  end if;
+  v_aviso := public._aviso_seguridad(p_pedido_id, 'enlace_pedido');
+  return jsonb_build_object('ok', true, 'revocados', v_n, 'aviso_id', v_aviso);
+end;
+$$;
+revoke all on function public.reenviar_enlace_pedido(uuid, boolean) from public, anon, authenticated;
+grant execute on function public.reenviar_enlace_pedido(uuid, boolean) to authenticated;
+
+-- Corrige el correo: revoca los enlaces, deja el correo anterior y el motivo en
+-- la bitácora (correo_corregido lleva solo su auditoria_id, sin datos
+-- personales) y encola un enlace nuevo al correo corregido.
+create or replace function public.corregir_correo_pedido(p_pedido_id uuid, p_email text, p_motivo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_email    text := lower(btrim(coalesce(p_email, '')));
+  v_motivo   text := btrim(coalesce(p_motivo, ''));
+  v_anterior text;
+  v_audit    bigint;
+begin
+  if not public.es_personal('{administradora}'::public.rol_admin[]) then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if v_email !~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' then
+    return jsonb_build_object('ok', false, 'error', 'CORREO_INVALIDO');
+  end if;
+  if char_length(v_motivo) not between 5 and 500 then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  select pe.email into v_anterior
+    from public.pedidos pe
+   where pe.id = p_pedido_id and pe.eliminado_en is null
+   for update;
+  if not found then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  if lower(v_anterior) = v_email then
+    return jsonb_build_object('ok', true, 'sin_cambio', true);
+  end if;
+  update public.pedidos set email = v_email where id = p_pedido_id;
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+  values ('pedidos', p_pedido_id, 'CORREGIR_CORREO',
+          jsonb_build_object('email', v_anterior),
+          jsonb_build_object('email', v_email, 'motivo', v_motivo))
+  returning id into v_audit;
+  update public.pedido_accesos
+     set revocado_en = now()
+   where pedido_id = p_pedido_id
+     and revocado_en is null;
+  -- Verificación cruzada: el render congelado (3f) lleva el destinatario; los
+  -- avisos pendientes se vuelven a armar con el correo nuevo en su próximo intento.
+  update public.avisos
+     set render = null
+   where pedido_id = p_pedido_id and para = 'clienta'
+     and enviado_en is null and descartado_en is null;
+  perform public._aviso_seguridad(p_pedido_id, 'correo_corregido', jsonb_build_object('auditoria_id', v_audit));
+  perform public._aviso_seguridad(p_pedido_id, 'enlace_pedido');
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.corregir_correo_pedido(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.corregir_correo_pedido(uuid, text, text) to authenticated;
 -- <<< 0036 §C
 
 
