@@ -24,6 +24,7 @@ import {
   pagoDePedido,
   payloadPedido,
 } from "../helpers/siembra";
+import { conComprobante } from "../helpers/pedido-confiable";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -138,6 +139,7 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
     const pedA = await pedidoPorNumero(numA);
     await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: pedA.id, p_motivo: "vencido" });
     // Hay stock de sobra (3). La transferencia llega tarde y se valida.
+    await conComprobante(pagoA!.id);
     const r = await jefa.sb.rpc("validar_pago", { p_pago_id: pagoA!.id, aprobar: true });
     expect(r.error, r.error?.message).toBeNull();
     const estA = (await pedidoPorNumero(numA)).estado;
@@ -166,6 +168,7 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
       }),
     });
     expect(B.error, B.error?.message).toBeNull();
+    await conComprobante(pagoA!.id);
     const r = await jefa.sb.rpc("validar_pago", { p_pago_id: pagoA!.id, aprobar: true });
     const ped = await pedidoPorNumero(numA);
     expect(ped.estado).toBe("cancelado"); // no revivió
@@ -223,6 +226,7 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
     expect(await saldoDisponible(comprador.clienteId!)).toBe(500);
     // Llega la transferencia de $300 y la admin la valida. NO debe reactivar:
     // regalaría el pedido de $800 por $300 + los $500 ya devueltos.
+    await conComprobante(pago!.id);
     const val = await jefa.sb.rpc("validar_pago", { p_pago_id: pago!.id, aprobar: true });
     const after = await pedidoPorNumero(d.numero);
     expect(after.estado).toBe("cancelado"); // no reactivado
@@ -249,6 +253,7 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
     const num = (r.data as { numero: string }).numero;
     const ped = await pedidoPorNumero(num);
     const anticipo = await pagoDePedido(num);
+    await conComprobante(anticipo!.id);
     await jefa.sb.rpc("validar_pago", { p_pago_id: anticipo!.id, aprobar: true });
     expect((await pedidoPorNumero(num)).estado).toBe("preventa_anticipo");
     // Envejecemos el pedido 20 días y la clienta pide liquidar el saldo

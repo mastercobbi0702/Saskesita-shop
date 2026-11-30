@@ -240,3 +240,42 @@ export async function bolsaCuadra(pedidoId: string): Promise<Bolsa> {
     ok: n("kp") <= n("r") && n("ks") + n("sr") <= n("s") && n("transferido") <= n("kp"),
   };
 }
+
+/**
+ * Reproduce un rechazo de transferencia del sistema ANTERIOR a 0036
+ * (`validar_pago(false)` de 0034): libera la reserva de contado, deja el pago
+ * `rechazado` y regresa el pedido a `pendiente_pago` si no estaba cancelado.
+ * Desde 0036 la BD ya no lo permite (RECHAZO_SOLO_POR_COMPROBANTE), pero esos
+ * datos siguen en producción y las reglas viejas deben respetarlos. Usa
+ * `session_replication_role = replica` para saltarse los triggers.
+ */
+export async function rechazoDeLegado(pagoId: string): Promise<void> {
+  const c = new Client({ connectionString: DB_URL });
+  await c.connect();
+  try {
+    await c.query("begin");
+    await c.query("set local session_replication_role = replica");
+    await c.query(
+      `update public.inventario i
+          set stock_reservado = greatest(0, i.stock_reservado - x.c), actualizado_en = now()
+         from (select pi.variante_id, sum(pi.cantidad)::int as c
+                 from public.pedido_items pi join public.pagos g on g.pedido_id = pi.pedido_id
+                where g.id = $1 and not pi.es_preventa and pi.variante_id is not null
+                group by pi.variante_id) x
+        where i.variante_id = x.variante_id`,
+      [pagoId],
+    );
+    await c.query("update public.pagos set estado = 'rechazado' where id = $1", [pagoId]);
+    await c.query(
+      `update public.pedidos set estado = 'pendiente_pago'
+        where id = (select pedido_id from public.pagos where id = $1) and estado <> 'cancelado'`,
+      [pagoId],
+    );
+    await c.query("commit");
+  } catch (e) {
+    await c.query("rollback");
+    throw e;
+  } finally {
+    await c.end();
+  }
+}

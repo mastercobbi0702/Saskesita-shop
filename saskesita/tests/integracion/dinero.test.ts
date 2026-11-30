@@ -26,6 +26,7 @@ import {
   pagoDePedido,
   payloadPedido,
 } from "../helpers/siembra";
+import { conComprobante } from "../helpers/pedido-confiable";
 
 const HAY_DB = credencialesPresentes();
 const usuarios: string[] = [];
@@ -135,6 +136,7 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
         payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 2 }]),
       });
       const pago = await pagoDePedido(r.data.numero);
+      await conComprobante(pago!.id);
       const { error } = await adminUser.sb.rpc("validar_pago", {
         p_pago_id: pago!.id,
         aprobar: true,
@@ -151,6 +153,7 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
         payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]),
       });
       const pago = await pagoDePedido(r.data.numero);
+      await conComprobante(pago!.id);
       await adminUser.sb.rpc("validar_pago", {
         p_pago_id: pago!.id,
         aprobar: true,

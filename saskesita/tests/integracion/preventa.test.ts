@@ -26,6 +26,7 @@ import {
   pagoDePedido,
   payloadPedido,
 } from "../helpers/siembra";
+import { conComprobante } from "../helpers/pedido-confiable";
 
 const HAY_DB = credencialesPresentes();
 const usuarios: string[] = [];
@@ -95,6 +96,7 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
 
     // 2) El admin valida el ANTICIPO → el pedido pasa a 'preventa_anticipo'.
     const anticipo = await pagoDePedido(r.data.numero);
+    await conComprobante(anticipo!.id);
     await adminUser.sb.rpc("validar_pago", {
       p_pago_id: anticipo!.id,
       aprobar: true,
@@ -117,6 +119,7 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     expect(Number(saldo.data.monto)).toBe(500);
 
     // 5) El admin valida el saldo → liquidado: estado 'pagado' y stock descontado.
+    await conComprobante(saldo.data.pago_id);
     const val = await adminUser.sb.rpc("validar_pago_saldo", {
       p_pago_id: saldo.data.pago_id,
       aprobar: true,
@@ -143,6 +146,7 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     });
     const pedido = await pedidoPorNumero(r.data.numero);
     const anticipo = await pagoDePedido(r.data.numero);
+    await conComprobante(anticipo!.id);
     await adminUser.sb.rpc("validar_pago", {
       p_pago_id: anticipo!.id,
       aprobar: true,
@@ -170,6 +174,7 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     });
     const pedido = await pedidoPorNumero(r.data.numero);
     const anticipo = await pagoDePedido(r.data.numero);
+    await conComprobante(anticipo!.id);
     await adminUser.sb.rpc("validar_pago", {
       p_pago_id: anticipo!.id,
       aprobar: true,

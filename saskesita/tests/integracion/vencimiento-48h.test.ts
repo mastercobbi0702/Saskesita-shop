@@ -14,12 +14,7 @@
  */
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  admin,
-  anonimo,
-  crearAdmin,
-  type UsuarioPrueba,
-} from "../helpers/clientes";
+import { admin, anonimo } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { DB_URL } from "../helpers/limpieza";
 import {
@@ -29,6 +24,7 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
+import { rechazoDeLegado } from "../helpers/pedido-confiable";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -39,11 +35,8 @@ const MOTIVO_CONTRA_ENTREGA = "Venció el apartado de 72 h de contra entrega";
 describe.skipIf(!HAY_DB)(
   "Vencimiento: 48 h y nunca con comprobante en revisión (0035)",
   () => {
-    let jefa: UsuarioPrueba;
-
     beforeAll(async () => {
       await asegurarConfig();
-      jefa = await crearAdmin();
     }, 120_000);
 
     afterAll(async () => {
@@ -203,11 +196,8 @@ describe.skipIf(!HAY_DB)(
     it("un comprobante de un pago RECHAZADO no protege al pedido", async () => {
       const p = await pedir();
       await subirComprobante(p.pagoId);
-      const rech = await jefa.sb.rpc("validar_pago", {
-        p_pago_id: p.pagoId,
-        aprobar: false,
-      });
-      expect(rech.error, rech.error?.message).toBeNull();
+      // Rechazo del sistema anterior (desde 0036 ya no se puede rechazar).
+      await rechazoDeLegado(p.pagoId);
       await envejecerHoras(p.id, 49);
 
       const ped = await vencerHastaCancelar(p.id);
