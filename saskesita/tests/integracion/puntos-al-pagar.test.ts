@@ -28,6 +28,7 @@ import {
   payloadPedido,
 } from "../helpers/siembra";
 import { conComprobante } from "../helpers/pedido-confiable";
+import { rondaDe } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -149,6 +150,23 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     });
     expect(r.error?.message ?? "").toContain("RECHAZO_SOLO_POR_COMPROBANTE");
     expect((await pedido(p.numero)).estado).toBe("por_validar");
+    expect(await puntosDe(cliente.clienteId!)).toBe(0);
+  }, 120_000);
+
+  it("rechazar la ronda (0036) tampoco da puntos", async () => {
+    const cliente = await crearUsuario();
+    const p = await apartar(cliente);
+    const pagoId = await pagoPendiente(p.id);
+    await conComprobante(pagoId);
+
+    // 0036: el rechazo es de la ronda; el pago sigue pendiente.
+    const r = await jefa.sb.rpc("rechazar_revision", {
+      p_pago_id: pagoId,
+      p_comprobante_ids: await rondaDe(pagoId),
+      p_motivo: "No se ve la referencia",
+    });
+    expect(r.error, r.error?.message).toBeNull();
+    expect((await pedido(p.numero)).estado).toBe("pendiente_pago");
     expect(await puntosDe(cliente.clienteId!)).toBe(0);
   }, 120_000);
 
