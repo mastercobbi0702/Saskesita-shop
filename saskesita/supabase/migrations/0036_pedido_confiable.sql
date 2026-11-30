@@ -3868,6 +3868,203 @@ end;
 $$;
 revoke all on function public.corregir_correo_pedido(uuid, text, text) from public, anon, authenticated;
 grant execute on function public.corregir_correo_pedido(uuid, text, text) to authenticated;
+
+-- ── 3c · subida de comprobantes ─────────────────────────────────────────────
+
+-- Pago pendiente y no cerrado que hoy cuenta para la clienta. Saldo y
+-- envio_extra no conviven pendientes (3d cierra el envio_extra al llegar la
+-- preventa); si conviven, gana el que ya tiene ronda abierta.
+create or replace function public._pago_vigente(p_pedido_id uuid)
+returns uuid
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select pg.id
+    from public.pagos pg
+   where pg.pedido_id = p_pedido_id
+     and pg.estado = 'pendiente'
+     and pg.cerrado_en is null
+   order by exists (select 1 from public.comprobantes c
+                     where c.pago_id = pg.id and c.estado_revision = 'en_revision') desc,
+            case pg.concepto when 'saldo' then 1 when 'envio_extra' then 2 else 0 end,
+            pg.creado_en desc
+   limit 1;
+$$;
+revoke all on function public._pago_vigente(uuid) from public, anon, authenticated, service_role;
+
+-- ¿Se puede subir un comprobante al pago vigente? (spec §3.5, A.2)
+create or replace function public._pago_subible(p_pedido_id uuid)
+returns table (pago_id uuid, motivo text)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+#variable_conflict use_column
+declare
+  v_ped   record;
+  v_pago  record;
+  v_total int;
+  v_rech  int;
+begin
+  select pe.estado, pe.cancelado_origen, pe.cancelado_en
+    into v_ped
+    from public.pedidos pe where pe.id = p_pedido_id;
+  select pg.id, pg.tipo, pg.monto, pg.concepto
+    into v_pago
+    from public.pagos pg where pg.id = public._pago_vigente(p_pedido_id);
+  if v_pago.id is null then
+    return query select null::uuid, 'PAGO_NO_PENDIENTE'::text;
+    return;
+  end if;
+  if v_pago.tipo <> 'transferencia_manual' or v_pago.monto <= 0 then
+    return query select null::uuid, 'PAGO_NO_ACEPTA_COMPROBANTE'::text;
+    return;
+  end if;
+  if v_ped.estado = 'cancelado' then
+    -- Tardío: cancelado por plazo, proveedor o la clienta, dentro de tardio_dias,
+    -- sin pagos aprobados y con el pago inicial pendiente.
+    if v_ped.cancelado_origen is null
+       or v_ped.cancelado_origen not in ('plazo', 'proveedor', 'clienta')
+       -- Sin fecha de cancelación (legado) no hay ventana de tardío.
+       or v_ped.cancelado_en is null
+       or v_ped.cancelado_en < now() - make_interval(days => public._plazo('tardio_dias')::int)
+       or v_pago.concepto not in ('completo', 'anticipo')
+       or exists (select 1 from public.pagos a where a.pedido_id = p_pedido_id and a.estado = 'aprobado') then
+      return query select null::uuid, 'PEDIDO_CERRADO'::text;
+      return;
+    end if;
+  elsif not ((v_ped.estado in ('pendiente_pago', 'por_validar') and v_pago.concepto in ('completo', 'anticipo'))
+          or (v_ped.estado in ('preventa_anticipo', 'por_validar') and v_pago.concepto in ('saldo', 'envio_extra'))) then
+    return query select null::uuid, 'PAGO_NO_PENDIENTE'::text;
+    return;
+  end if;
+  select count(*),
+         count(distinct c.ronda) filter (where c.estado_revision = 'rechazado'
+                                           and coalesce(c.tipo_rechazo, 'otro') <> 'monto_incompleto')
+    into v_total, v_rech
+    from public.comprobantes c
+   where c.pago_id = v_pago.id;
+  if v_total >= public._plazo('max_comprobantes') or v_rech >= public._plazo('max_rechazos') then
+    return query select v_pago.id, 'LIMITE_COMPROBANTES'::text;
+    return;
+  end if;
+  return query select v_pago.id, null::text;
+end;
+$$;
+revoke all on function public._pago_subible(uuid) from public, anon, authenticated, service_role;
+
+-- Lo subió quien pregunta: el mismo enlace (acceso_id) o la misma sesión.
+create or replace function public._comprobante_propio(p_comprobante_id uuid, p_acceso_id uuid, p_por_sesion boolean, p_auth_uid uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.comprobantes c
+     where c.id = p_comprobante_id
+       and ((p_acceso_id is not null and c.acceso_id = p_acceso_id)
+            or (coalesce(p_por_sesion, false) and p_auth_uid is not null and c.subido_por = p_auth_uid)));
+$$;
+revoke all on function public._comprobante_propio(uuid, uuid, boolean, uuid) from public, anon, authenticated, service_role;
+
+-- Sin efectos: confirmarSubidaAction (3g) valida con esto que la ruta es de
+-- este pedido y este pago ANTES de descargar el archivo.
+create or replace function public.contexto_subida(p_numero text, p_token text, p_auth_uid uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc record;
+  v_sub record;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  select * into v_sub from public._pago_subible(v_acc.pedido_id);
+  if v_sub.pago_id is null then
+    return jsonb_build_object('ok', false, 'error', v_sub.motivo);
+  end if;
+  return jsonb_build_object('ok', true, 'pedido_id', v_acc.pedido_id, 'pago_id', v_sub.pago_id,
+                            'prefijo', 'pedidos/' || v_acc.pedido_id || '/' || v_sub.pago_id || '/');
+end;
+$$;
+revoke all on function public.contexto_subida(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.contexto_subida(text, text, uuid) to service_role;
+
+-- Antes de firmar la URL de subida. Devuelve errores en jsonb (no raise) para
+-- que los contadores de consumir_rate_limit queden guardados.
+create or replace function public.autorizar_subida_comprobante(
+  p_numero text, p_token text, p_auth_uid uuid, p_mime text, p_tamano int,
+  p_modo text, p_reemplaza_id uuid default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc   record;
+  v_sub   record;
+  v_ext   text;
+  v_bytes bigint;
+begin
+  perform public._solo_servidor();
+  if p_modo is null or p_modo not in ('agregar', 'reemplazar') then
+    raise exception 'MODO_INVALIDO';
+  end if;
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  v_ext := case p_mime when 'image/png' then 'png' when 'image/jpeg' then 'jpg'
+                       when 'image/webp' then 'webp' when 'application/pdf' then 'pdf' end;
+  if v_ext is null or p_tamano is null or p_tamano not between 1 and 5242880 then
+    return jsonb_build_object('ok', false, 'error', 'ARCHIVO_INVALIDO');
+  end if;
+  select * into v_sub from public._pago_subible(v_acc.pedido_id);
+  if v_sub.pago_id is null or v_sub.motivo is not null then
+    return jsonb_build_object('ok', false, 'error', v_sub.motivo);
+  end if;
+  if p_modo = 'agregar' then
+    if (select count(*) from public.comprobantes c
+         where c.pago_id = v_sub.pago_id and c.estado_revision = 'en_revision')
+       >= public._plazo('max_en_revision') then
+      return jsonb_build_object('ok', false, 'error', 'LIMITE_COMPROBANTES');
+    end if;
+  elsif not exists (select 1 from public.comprobantes c
+                     where c.id = p_reemplaza_id and c.pago_id = v_sub.pago_id
+                       and c.estado_revision = 'en_revision')
+        or not public._comprobante_propio(p_reemplaza_id, v_acc.acceso_id, v_acc.por_sesion, p_auth_uid) then
+    return jsonb_build_object('ok', false, 'error', 'REEMPLAZO_AJENO');
+  end if;
+  if not public.consumir_rate_limit('subida:' || v_sub.pago_id, public._plazo('subidas_dia_pago')::int, 86400) then
+    return jsonb_build_object('ok', false, 'error', 'DEMASIADOS_INTENTOS');
+  end if;
+  if not public.consumir_rate_limit('subidas:global', public._plazo('cuota_subidas_dia')::int, 86400) then
+    return jsonb_build_object('ok', false, 'error', 'CUOTA_DIARIA');
+  end if;
+  select coalesce(sum(c.tamano_bytes), 0) into v_bytes
+    from public.comprobantes c
+   where c.subido_en >= (date_trunc('day', now() at time zone 'America/Mexico_City') at time zone 'America/Mexico_City');
+  if v_bytes + p_tamano > public._plazo('cuota_mb_dia') * 1048576 then
+    return jsonb_build_object('ok', false, 'error', 'CUOTA_DIARIA');
+  end if;
+  return jsonb_build_object('ok', true, 'pedido_id', v_acc.pedido_id, 'pago_id', v_sub.pago_id,
+                            'prefijo', 'pedidos/' || v_acc.pedido_id || '/' || v_sub.pago_id || '/',
+                            'extension', v_ext);
+end;
+$$;
+revoke all on function public.autorizar_subida_comprobante(text, text, uuid, text, int, text, uuid) from public, anon, authenticated;
+grant execute on function public.autorizar_subida_comprobante(text, text, uuid, text, int, text, uuid) to service_role;
 -- <<< 0036 §C
 
 

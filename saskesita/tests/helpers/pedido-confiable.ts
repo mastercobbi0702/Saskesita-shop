@@ -378,3 +378,55 @@ export async function tokenDe(pedidoId: string): Promise<string> {
   );
   return filas[0].token;
 }
+
+/** Bytes iniciales válidos por tipo (la tienda web compara la firma con el MIME). */
+const FIRMAS = {
+  "image/png": { ext: "png", bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
+  "image/jpeg": { ext: "jpg", bytes: [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10] },
+  "image/webp": {
+    ext: "webp",
+    bytes: [0x52, 0x49, 0x46, 0x46, 0x04, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50],
+  },
+  "application/pdf": { ext: "pdf", bytes: [0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34] },
+} as const;
+export type MimeComprobante = keyof typeof FIRMAS;
+
+const rutasSubidas: string[] = [];
+
+/**
+ * Sube un archivo al bucket `comprobantes` como lo hace la URL firmada (service
+ * role) o, con `cliente`, como la clienta con sesión (vía vieja). Por defecto en
+ * `pedidos/<pedido>/<pago>/<uuid>.<ext>`. Cada archivo lleva bytes únicos para
+ * que su sha256 no se repita. Devuelve la ruta y el sha256.
+ */
+export async function subirComprobanteDePrueba(opts: {
+  pedidoId: string;
+  pagoId: string;
+  mime?: MimeComprobante;
+  ruta?: string;
+  cliente?: SupabaseClient;
+}): Promise<{ ruta: string; sha256: string; mime: MimeComprobante; tamano: number }> {
+  const mime = opts.mime ?? "image/png";
+  const f = FIRMAS[mime];
+  const cuerpo = Buffer.concat([Buffer.from(f.bytes), Buffer.from(randomUUID())]);
+  const ruta = opts.ruta ?? `pedidos/${opts.pedidoId}/${opts.pagoId}/${randomUUID()}.${f.ext}`;
+  const { error } = await (opts.cliente ?? admin())
+    .storage.from("comprobantes")
+    .upload(ruta, cuerpo, { contentType: mime, upsert: false });
+  if (error) throw new Error(`subirComprobanteDePrueba: ${error.message}`);
+  rutasSubidas.push(ruta);
+  return {
+    ruta,
+    sha256: createHash("sha256").update(cuerpo).digest("hex"),
+    mime,
+    tamano: cuerpo.length,
+  };
+}
+
+/** Borra por la API de Storage lo que subió este archivo de pruebas (el SQL directo está bloqueado). */
+export async function borrarSubidasDePrueba(): Promise<void> {
+  const rutas = rutasSubidas.splice(0);
+  for (let i = 0; i < rutas.length; i += 100) {
+    await admin().storage.from("comprobantes").remove(rutas.slice(i, i + 100));
+  }
+}
