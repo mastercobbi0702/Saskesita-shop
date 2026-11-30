@@ -393,6 +393,23 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
     });
   });
 
+  it("lo de existencia ya salió y la clienta revoca la preventa (núcleo de 3e): se compensa el envío original, no el extra", async () => {
+    const p = await existenciaEnviada();
+
+    const [{ r }] = await sql<{ r: Fila }>(
+      "select public._cancelar_renglones_preventa($1, $2::uuid[], 'revocacion', 'La clienta canceló su preventa') as r",
+      [p.id, [p.itemIds[1]]],
+    );
+
+    expect(r).toMatchObject({ ok: true, total: false });
+    expect(await vivas(p.id, "revocacion")).toMatchObject([{ monto_de_pago: 500 }]);
+    // Una sola: la del envío original (pago_id null); el envío extra sí se prestó (A.1.1).
+    const envio = await vivas(p.id, "envio_no_prestado");
+    expect(envio).toMatchObject([{ pago_id: null, monto_de_pago: 200, opciones: ["reembolso", "credito"] }]);
+    expect(envio[0].bono_pct ?? 0).toBe(0);
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "enviado", guia_tracking: "GUIA123456" });
+  });
+
   it("sin acceso al pedido responde SIN_ACCESO", async () => {
     const p = await mixto();
     expect(codigoDe(await pedirEnvio(p, "skp_token_que_no_existe"))).toBe("SIN_ACCESO");

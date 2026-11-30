@@ -5759,8 +5759,9 @@ begin
        where pedido_id = p_pedido_id and concepto = 'saldo' and estado = 'pendiente' and cerrado_en is null;
       perform public._cerrar_envio_extra(p_pedido_id);
       -- Lo de existencia ya salió con el envío extra: el envío original ya no se presta
-      -- (COH-03), sin bono. La revocación (3e) queda fuera hasta que el usuario lo decida.
-      if v_p.existencia_enviada_en is not null and p_causa <> 'revocacion' then
+      -- (COH-03), sin bono. También con la revocación (3e): lo único que no se devuelve
+      -- es el envío extra que sí se prestó (A.1.1; _cerrar_envio_extra no lo toca).
+      if v_p.existencia_enviada_en is not null then
         select * into b from public._bolsa(p_pedido_id);
         v_dp := least(coalesce(v_p.envio_costo, 0), b.bp);
         v_ds := least(coalesce(v_p.envio_costo, 0) - v_dp, b.bs);
