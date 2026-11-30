@@ -2214,6 +2214,7 @@ begin
                          from public.comprobantes c
                          join public.pagos pg on pg.id = c.pago_id
                         where pg.pedido_id = p.id and pg.estado = 'pendiente'
+                          and pg.tipo = 'transferencia_manual'
                           and c.estado_revision = 'en_revision')
        and (
              -- (A) transferencia: pago inicial pendiente, con monto y sin cerrar, vencido…
@@ -2265,6 +2266,7 @@ begin
                       from public.comprobantes c
                       join public.pagos pg on pg.id = c.pago_id
                      where pg.pedido_id = r_pedido.id and pg.estado = 'pendiente'
+                       and pg.tipo = 'transferencia_manual'
                        and c.estado_revision = 'en_revision')
          or exists (select 1 from public.pagos
                      where pedido_id = r_pedido.id and estado = 'pendiente'
