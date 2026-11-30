@@ -3113,8 +3113,13 @@ begin
      -- pago → pedido (§3.1); un pedido ocupado se salta en vez de esperarlo.
      for update of pg, pe skip locked
   loop
-    perform public.extender_plazo_pago(r.id, p_horas, p_motivo);
-    v_cont := v_cont + 1;
+    begin
+      perform public.extender_plazo_pago(r.id, p_horas, p_motivo);
+      v_cont := v_cont + 1;
+    exception when raise_exception then
+      -- D-A y D-C: el que pasaría el tope o tiene ronda abierta se omite en silencio.
+      if sqlerrm not in ('TOPE_AMPLIACION', 'COMPROBANTE_EN_REVISION') then raise; end if;
+    end;
   end loop;
   return v_cont;
 end;

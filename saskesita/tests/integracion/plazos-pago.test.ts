@@ -7,7 +7,7 @@
  *                             en revisión (D-C);
  *   extender_plazos_masivo  — ≤ 48 h, solo administradora, para los pagos que
  *                             vencen en las próximas 24 h (correo caído o
- *                             subida pausada).
+ *                             subida pausada); omite los que no se pueden.
  * El motivo queda en la bitácora y a la clienta se le avisa el nuevo plazo.
  *
  * Se SALTA sin Supabase local.
@@ -140,12 +140,14 @@ describe.skipIf(!HAY_DB)("3b · extender plazos de pago", () => {
     expect((await extender(aux, saldo.id, 24)).error?.message ?? "").toContain("PAGO_NO_PENDIENTE");
   }, 120_000);
 
-  it("en bloque: solo la administradora, hasta 48 h, y solo lo que vence en 24 h sin ronda abierta", async () => {
+  it("en bloque: solo la administradora, hasta 48 h, y lo que vence en 24 h sin ronda abierta ni tope", async () => {
     const pronto = await unPedido();
     const lejos = await unPedido();
     const enRevision = await unPedido();
+    const topado = await unPedido();
+    expect((await extender(aux, topado.pagoId, 150)).error).toBeNull();
     await sql("update public.pagos set vence_en = now() + interval '2 hours' where id = any($1::uuid[])", [
-      [pronto.pagoId, enRevision.pagoId],
+      [pronto.pagoId, enRevision.pagoId, topado.pagoId],
     ]);
     await sql("update public.pagos set vence_en = now() + interval '30 hours' where id = $1", [lejos.pagoId]);
     await conComprobante(enRevision.pagoId);
@@ -164,18 +166,29 @@ describe.skipIf(!HAY_DB)("3b · extender plazos de pago", () => {
       const { rows } = await c.query<{ n: number }>(
         "select public.extender_plazos_masivo(24, 'Se cayó el correo de avisos') as n",
       );
+      // Las filas de esta transacción llevan su now().
+      const { rows: bitacora } = await c.query<{ ampliados: number }>(
+        `select count(*)::int as ampliados from public.auditoria_pedidos
+          where accion = 'EXTENDER_PLAZO' and creado_en = now()`,
+      );
       const { rows: horas } = await c.query<{ id: string; h: number }>(
         `select id, round(extract(epoch from vence_en - now()) / 3600)::int as h
            from public.pagos where id = any($1::uuid[])`,
-        [[pronto.pagoId, lejos.pagoId, enRevision.pagoId]],
+        [[pronto.pagoId, lejos.pagoId, enRevision.pagoId, topado.pagoId]],
       );
-      return { n: rows[0].n, h: Object.fromEntries(horas.map((f) => [f.id, f.h])) };
+      return {
+        n: rows[0].n,
+        ampliados: bitacora[0].ampliados,
+        h: Object.fromEntries(horas.map((f) => [f.id, f.h])),
+      };
     });
 
     expect(r.n).toBeGreaterThanOrEqual(1);
+    expect(r.n, "cuenta solo los ampliados").toBe(r.ampliados);
     expect(r.h[pronto.pagoId]).toBe(26);
     expect(r.h[lejos.pagoId], "vence después de 24 h").toBe(30);
     expect(r.h[enRevision.pagoId], "con ronda abierta no vence: no se toca").toBe(2);
+    expect(r.h[topado.pagoId], "150 + 24 pasaría de 168 h: se omite").toBe(2);
   }, 120_000);
 
   it("en bloque: un pedido bloqueado por otra sesión se salta, sin esperar ni fallar", async () => {
