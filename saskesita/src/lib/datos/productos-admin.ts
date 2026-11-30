@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
 import { createClient } from "@/lib/supabase/server";
+import type { ClasificacionInput } from "@/lib/datos/clasificacion-producto";
 import type {
   AnticipoPct,
   AtributoFicha,
@@ -95,6 +96,8 @@ export interface ProductoParaEditar {
   /** URLs públicas de las imágenes del producto (bucket `productos`). */
   imagenes: string[];
   variantes: VarianteParaEditar[];
+  /** Fabricante, serie y especificaciones (M1). */
+  clasificacion: ClasificacionInput;
 }
 
 interface ProductoEdicionRow {
@@ -113,6 +116,11 @@ interface ProductoEdicionRow {
   fecha_estimada_llegada: string | null;
   pais_origen: string | null;
   imagenes: string[] | null;
+  fabricante_id: string | null;
+  franquicia_id: string | null;
+  escala: string | null;
+  altura_cm: number | null;
+  material: string | null;
   variantes:
     | {
         id: string;
@@ -141,6 +149,7 @@ export async function obtenerProductoParaEditar(
     .select(
       "id, nombre, slug, descripcion, marca, atributos, categoria_id, precio_base, estado, es_preventa, anticipo_pct, " +
         "anticipo_minimo_monto, fecha_estimada_llegada, pais_origen, imagenes, " +
+        "fabricante_id, franquicia_id, escala, altura_cm, material, " +
         "variantes(id, talla, color, sku, precio_override, detalles_empaque, creado_en, inventario(stock_actual))",
     )
     .eq("id", id)
@@ -180,6 +189,13 @@ export async function obtenerProductoParaEditar(
     paisOrigen: fila.pais_origen,
     imagenes: fila.imagenes ?? [],
     variantes,
+    clasificacion: {
+      fabricanteId: fila.fabricante_id,
+      franquiciaId: fila.franquicia_id,
+      escala: fila.escala,
+      alturaCm: fila.altura_cm,
+      material: fila.material,
+    },
   };
 }
 
