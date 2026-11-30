@@ -4197,6 +4197,249 @@ end;
 $$;
 revoke all on function public.registrar_comprobante(text, text, uuid, text, text, text, uuid) from public, anon, authenticated;
 grant execute on function public.registrar_comprobante(text, text, uuid, text, text, text, uuid) to service_role;
+
+-- ── 3c · «Mi pedido» ────────────────────────────────────────────────────────
+
+-- Stubs: 3d (§D) y 3e (§E) los redefinen con create or replace. Deben seguir
+-- siendo stable y sin escrituras, porque mi_pedido es stable.
+create or replace function public._mi_pedido_mixto(p_pedido_id uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select null::jsonb;
+$$;
+revoke all on function public._mi_pedido_mixto(uuid) from public, anon, authenticated, service_role;
+
+create or replace function public._mi_pedido_compensaciones(p_pedido_id uuid, p_por_sesion boolean)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select '[]'::jsonb;
+$$;
+revoke all on function public._mi_pedido_compensaciones(uuid, boolean) from public, anon, authenticated, service_role;
+
+create or replace function public._mi_pedido_cancelacion(p_pedido_id uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select '{"puede_cancelar": false, "solo_preventa": false, "cancelar_hasta": null, "devolucion": null}'::jsonb;
+$$;
+revoke all on function public._mi_pedido_cancelacion(uuid) from public, anon, authenticated, service_role;
+
+-- Lectura de la clienta (mapa §3.8). Sin acceso: null. Nunca lleva el id del
+-- pago; el id de un comprobante solo si es propio; la calle solo con sesión.
+create or replace function public.mi_pedido(p_numero text, p_token text, p_auth_uid uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc              record;
+  v_p                public.pedidos%rowtype;
+  v_pago             public.pagos%rowtype;
+  v_sub              record;
+  v_tipo             text;
+  v_paso             text;
+  v_puede_subir      boolean := false;
+  v_puede_reemplazar boolean := false;
+  v_motivo           text;
+  v_en_revision      int := 0;
+  v_rech             int := 0;
+  v_pago_json        jsonb;
+  v_banco            jsonb;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return null;
+  end if;
+  select * into v_p from public.pedidos pe where pe.id = v_acc.pedido_id;
+
+  select case
+           when v_p.metodo_pago = 'contra_entrega' then 'contra_entrega'
+           when count(*) filter (where i.es_preventa) = 0 then 'contado'
+           when count(*) filter (where not i.es_preventa) = 0 then 'preventa'
+           else 'mixto'
+         end
+    into v_tipo
+    from public.pedido_items i
+   where i.pedido_id = v_p.id;
+
+  select * into v_pago from public.pagos pg where pg.id = public._pago_vigente(v_p.id);
+  if v_pago.id is not null then
+    select * into v_sub from public._pago_subible(v_p.id);
+    select count(*) filter (where c.estado_revision = 'en_revision'),
+           count(distinct c.ronda) filter (where c.estado_revision = 'rechazado'
+                                             and coalesce(c.tipo_rechazo, 'otro') <> 'monto_incompleto')
+      into v_en_revision, v_rech
+      from public.comprobantes c
+     where c.pago_id = v_pago.id;
+    v_puede_subir := v_sub.pago_id is not distinct from v_pago.id and v_sub.motivo is null
+                     and v_en_revision < public._plazo('max_en_revision');
+    v_puede_reemplazar := v_sub.pago_id is not distinct from v_pago.id and v_sub.motivo is null
+                          and exists (select 1 from public.comprobantes c
+                                       where c.pago_id = v_pago.id and c.estado_revision = 'en_revision'
+                                         and public._comprobante_propio(c.id, v_acc.acceso_id, v_acc.por_sesion, p_auth_uid));
+    v_motivo := case when v_puede_subir then null else coalesce(v_sub.motivo, 'LIMITE_COMPROBANTES') end;
+    v_pago_json := jsonb_build_object(
+      'concepto', v_pago.concepto,
+      'tipo', v_pago.tipo,
+      'monto', v_pago.monto,
+      'vence_en', v_pago.vence_en,
+      'puede_subir', v_puede_subir,
+      'motivo_no_subir', v_motivo,
+      'puede_reemplazar', v_puede_reemplazar,
+      'intentos_restantes', greatest(public._plazo('max_rechazos')::int - v_rech, 0),
+      'ronda', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'id', case when r.propio then r.id end,
+                 'subido_en', r.subido_en,
+                 'estado', r.estado_revision,
+                 'propio', r.propio) order by r.subido_en, r.id)
+          from (select c.id, c.subido_en, c.estado_revision,
+                       public._comprobante_propio(c.id, v_acc.acceso_id, v_acc.por_sesion, p_auth_uid) as propio
+                  from public.comprobantes c
+                 where c.pago_id = v_pago.id and c.estado_revision = 'en_revision') r), '[]'::jsonb),
+      'rondas_previas', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'ronda', r.ronda,
+                 'estado', r.estado,
+                 'motivo_rechazo', r.motivo_rechazo,
+                 'revisado_en', r.revisado_en) order by r.ronda)
+          from (select c.ronda,
+                       (array_agg(c.estado_revision order by c.revisado_en desc nulls last))[1] as estado,
+                       max(c.motivo_rechazo) as motivo_rechazo,
+                       max(c.revisado_en) as revisado_en
+                  from public.comprobantes c
+                 where c.pago_id = v_pago.id
+                   and c.estado_revision in ('rechazado', 'archivado', 'aceptado')
+                 group by c.ronda) r), '[]'::jsonb));
+  end if;
+
+  if v_puede_subir then
+    v_banco := public._config('datos_bancarios');
+    v_banco := jsonb_build_object('banco', v_banco->>'banco', 'clabe', v_banco->>'clabe',
+                                  'titular', v_banco->>'titular');
+  end if;
+
+  -- Paso de la clienta (spec §1.6).
+  v_paso := case v_p.estado
+    when 'cancelado' then 'cancelado'
+    when 'entregado' then 'entregado'
+    when 'enviado' then 'enviado'
+    when 'en_reparto' then 'enviado'
+    when 'en_preparacion' then 'preparando'
+    when 'pagado' then 'pago_verificado'
+    when 'por_validar' then 'comprobante_recibido'
+    when 'preventa_anticipo' then
+      case when v_p.preventa_lista_en is null then 'apartado'
+           when v_pago.id is null or v_pago.concepto <> 'saldo' then 'apartado'
+           when v_pago.vence_en is null then 'llego'
+           when v_pago.vence_en > now() then 'liquidar'
+           else 'liquidar_vencido' end
+    when 'pendiente_pago' then
+      case when v_p.metodo_pago = 'contra_entrega' then 'pagas_al_recibir'
+           when v_pago.id is not null and v_pago.concepto in ('completo', 'anticipo') then 'esperando_pago'
+           else 'pago_no_aceptado' end
+  end;
+
+  return jsonb_build_object(
+    'numero', v_p.numero,
+    'estado', v_p.estado,
+    'paso', v_paso,
+    'tipo', v_tipo,
+    'metodo_pago', v_p.metodo_pago,
+    'creado_en', v_p.creado_en,
+    'linea', coalesce((
+      select jsonb_agg(jsonb_build_object('paso', e.paso, 'fecha', e.fecha) order by e.fecha, e.orden)
+        from (select 'creado'::text as paso, v_p.creado_en as fecha, 0::bigint as orden
+              union all
+              select a.datos_despues->>'estado', a.creado_en, a.id
+                from public.auditoria_pedidos a
+               where a.tabla = 'pedidos' and a.registro_id = v_p.id and a.accion = 'UPDATE'
+                 and a.datos_antes->>'estado' is distinct from a.datos_despues->>'estado'
+              union all
+              select 'llego', v_p.preventa_lista_en, 0
+               where v_p.preventa_lista_en is not null) e), '[]'::jsonb),
+    'renglones', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', i.id,
+               'producto_nombre', i.producto_nombre,
+               'variante_desc', i.variante_desc,
+               'cantidad', i.cantidad,
+               'precio_unitario', i.precio_unitario,
+               'es_preventa', i.es_preventa,
+               'anticipo_monto', i.anticipo_monto,
+               'saldo_monto', i.saldo_monto,
+               'llegada_prometida', i.llegada_prometida,
+               'llegada_registrada_en', i.llegada_registrada_en,
+               'cancelado_en', i.cancelado_en,
+               'cancelacion_causa', i.cancelacion_causa,
+               'detalles_empaque', i.detalles_empaque) order by i.producto_nombre, i.id)
+        from public.pedido_items i
+       where i.pedido_id = v_p.id), '[]'::jsonb),
+    'totales', jsonb_build_object(
+      'subtotal', v_p.subtotal,
+      'descuento', v_p.descuento,
+      'envio', v_p.envio_costo,
+      'total', v_p.total,
+      'saldo_aplicado', v_p.saldo_aplicado,
+      'pagado', (select coalesce(sum(coalesce(pg.monto_recibido, pg.monto)), 0)
+                   from public.pagos pg
+                  where pg.pedido_id = v_p.id and pg.estado = 'aprobado'),
+      'por_pagar_ahora', case when v_pago.id is not null and (v_p.estado <> 'cancelado' or v_puede_subir)
+                              then v_pago.monto else 0 end),
+    'pago', v_pago_json,
+    'datos_bancarios', v_banco,
+    'envio', jsonb_build_object(
+      'destinatario', v_p.direccion_envio->>'nombre_destinatario',
+      'calle', case when v_acc.por_sesion then v_p.direccion_envio->>'calle' end,
+      'colonia', v_p.direccion_envio->>'colonia',
+      'ciudad', v_p.direccion_envio->>'ciudad',
+      'cp', v_p.direccion_envio->>'cp',
+      'punto_entrega', v_p.direccion_envio->>'punto_entrega',
+      'paqueteria', v_p.paqueteria,
+      'guia', v_p.guia_tracking,
+      'guia_existencia', v_p.guia_existencia),
+    'cancelacion', case when v_p.estado = 'cancelado' then jsonb_build_object(
+      'motivo', v_p.motivo_cancelacion,
+      'cancelado_en', v_p.cancelado_en,
+      'origen', v_p.cancelado_origen,
+      'tardio_hasta', case when v_p.cancelado_origen in ('plazo', 'proveedor', 'clienta')
+                           then v_p.cancelado_en + make_interval(days => public._plazo('tardio_dias')::int) end)
+      end,
+    'compensaciones', public._mi_pedido_compensaciones(v_p.id, v_acc.por_sesion),
+    'cancelar', public._mi_pedido_cancelacion(v_p.id),
+    'mixto_atrasado', public._mi_pedido_mixto(v_p.id),
+    'terminos', jsonb_build_object('version', v_p.version_terminos, 'aceptados_en', v_p.acepto_terminos_en),
+    -- A.3: la regla efectiva (la misma de _regla_no_liquidada_efectiva, 3f): «o pierdes tu anticipo» solo en retener.
+    'regla_no_liquidada', case
+      when coalesce((select tv.incluye_pena_l2 from public.terminos_versiones tv
+                     where tv.version = v_p.version_terminos), false)
+        then case when v_p.regla_no_liquidada = 'retener' and v_p.acepto_pena_preventa_en is not null
+                  then 'retener' else 'saldo_a_favor' end
+      else coalesce(public._config('preventa_no_liquidada_legado') #>> '{}', 'saldo_a_favor')
+    end,
+    'contacto', jsonb_build_object(
+      'correo_enmascarado', public._enmascarar_correo(v_p.email),
+      'telefono_ultimos4', nullif(right(regexp_replace(coalesce(v_p.telefono, ''), '[^0-9]', '', 'g'), 4), ''),
+      'horario', public._config('horario_atencion')->>'texto'),
+    'por_sesion', coalesce(v_acc.por_sesion, false));
+end;
+$$;
+revoke all on function public.mi_pedido(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.mi_pedido(text, text, uuid) to service_role;
 -- <<< 0036 §C
 
 
