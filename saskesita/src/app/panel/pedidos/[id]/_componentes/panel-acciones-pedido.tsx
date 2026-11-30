@@ -1,5 +1,6 @@
 "use client";
 
+import { formatearInstante } from "@/lib/fechas";
 import { useState, useTransition } from "react";
 import {
   cambiarEstadoPedidoAction,
@@ -420,7 +421,7 @@ export function PanelAccionesPedido({
 
 /** Fecha legible en español para la marca de "preventa lista" (sin hora exacta). */
 function formatearFechaCorta(iso: string): string {
-  return new Date(iso).toLocaleString("es-MX", {
+  return formatearInstante(iso, {
     day: "numeric",
     month: "short",
     hour: "2-digit",

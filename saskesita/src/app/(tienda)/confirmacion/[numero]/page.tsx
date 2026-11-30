@@ -1,3 +1,4 @@
+import { formatearInstante } from "@/lib/fechas";
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
@@ -112,7 +113,7 @@ export default async function ConfirmacionPage({
                 registrado. Te enviamos un correo a {pedido.email}.
               </p>
               <p className="mt-2 text-[13px] text-gris">
-                {new Date(pedido.creado_en).toLocaleDateString("es-MX", {
+                {formatearInstante(pedido.creado_en, {
                   day: "numeric",
                   month: "long",
                   year: "numeric",

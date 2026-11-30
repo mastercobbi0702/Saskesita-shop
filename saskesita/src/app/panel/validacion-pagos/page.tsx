@@ -1,3 +1,4 @@
+import { formatearInstante } from "@/lib/fechas";
 import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarPagosPorValidar } from "@/lib/datos/admin";
@@ -18,7 +19,7 @@ import { BotonesValidacion } from "./_componentes/botones-validacion";
 const VIGENCIA_FIRMA_SEG = 60 * 10;
 
 function formatearFechaHora(iso: string): string {
-  return new Date(iso).toLocaleString("es-MX", {
+  return formatearInstante(iso, {
     day: "numeric",
     month: "short",
     hour: "2-digit",
