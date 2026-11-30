@@ -2,7 +2,9 @@
  * 3b · Extender el plazo de un pago (spec pedido confiable §3.6 «Plazos», §6
  * «Extensión»; §10 casos 6, 23 y 35).
  *
- *   extender_plazo_pago     — 1 a 168 h, administradora o auxiliar;
+ *   extender_plazo_pago     — 1 a 168 h, administradora o auxiliar; en total,
+ *                             168 h por pago (D-A) y nunca con un comprobante
+ *                             en revisión (D-C);
  *   extender_plazos_masivo  — ≤ 48 h, solo administradora, para los pagos que
  *                             vencen en las próximas 24 h (correo caído o
  *                             subida pausada).
@@ -86,6 +88,35 @@ describe.skipIf(!HAY_DB)("3b · extender plazos de pago", () => {
       );
     }
     expect((await extender(aux, p.pagoId, 24, "x")).error?.message ?? "").toContain("MOTIVO_INVALIDO");
+  }, 120_000);
+
+  it("tope acumulado de 168 h por pago (D-A): 100 + 68 pasa, 1 h más no", async () => {
+    const p = await unPedido();
+    expect((await extender(aux, p.pagoId, 100)).error).toBeNull();
+
+    const pasaria = await extender(aux, p.pagoId, 69);
+    expect(pasaria.error?.message).toBe("TOPE_AMPLIACION");
+    expect(JSON.parse(pasaria.error?.details ?? "null")).toEqual({ horas_restantes: 68 });
+
+    expect((await extender(aux, p.pagoId, 68)).error).toBeNull();
+    const vence = (await pagoDe(p.pagoId)).vence_en;
+
+    const otra = await extender(jefa, p.pagoId, 1);
+    expect(otra.error?.message).toBe("TOPE_AMPLIACION");
+    expect(JSON.parse(otra.error?.details ?? "null")).toEqual({ horas_restantes: 0 });
+    expect((await pagoDe(p.pagoId)).vence_en, "sin cambios").toBe(vence);
+    expect((await avisosDePedido(p.id)).filter((a) => a.tipo === "plazo_extendido")).toHaveLength(2);
+  }, 120_000);
+
+  it("con un comprobante en revisión no amplía ni avisa (D-C)", async () => {
+    const p = await unPedido();
+    await conComprobante(p.pagoId);
+    const vence = (await pagoDe(p.pagoId)).vence_en;
+
+    const r = await extender(aux, p.pagoId, 24);
+    expect(r.error?.message).toBe("COMPROBANTE_EN_REVISION");
+    expect((await pagoDe(p.pagoId)).vence_en).toBe(vence);
+    expect((await avisosDePedido(p.id)).some((a) => a.tipo === "plazo_extendido")).toBe(false);
   }, 120_000);
 
   it("no extiende un pedido cancelado, un pago aprobado ni un saldo que espera su aviso", async () => {

@@ -3028,6 +3028,7 @@ declare
   v_estado public.estado_pedido;
   v_motivo text := btrim(coalesce(p_motivo, ''));
   v_vence  timestamptz;
+  v_usadas int;
 begin
   if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
   if p_horas is null or p_horas not between 1 and 168 then raise exception 'HORAS_FUERA_DE_RANGO'; end if;
@@ -3042,6 +3043,20 @@ begin
   -- El saldo «esperando aviso» (vence_en nulo) arranca con iniciar_plazo_liquidacion (3d).
   if v_pago.estado <> 'pendiente' or v_pago.cerrado_en is not null or v_pago.vence_en is null then
     raise exception 'PAGO_NO_PENDIENTE';
+  end if;
+  -- D-C: con una ronda abierta el plazo no corre; se decide al revisarla.
+  if exists (select 1 from public.comprobantes c
+              where c.pago_id = p_pago_id and c.estado_revision = 'en_revision') then
+    raise exception 'COMPROBANTE_EN_REVISION';
+  end if;
+  -- D-A: 168 h en total por pago. La bitácora es append-only y la fila de cada
+  -- extensión se escribe bajo el lock del pago, así que la suma es exacta.
+  select coalesce(sum((a.datos_despues->>'horas')::int), 0) into v_usadas
+    from public.auditoria_pedidos a
+   where a.registro_id = p_pago_id and a.tabla = 'pagos' and a.accion = 'EXTENDER_PLAZO';
+  if v_usadas + p_horas > 168 then
+    raise exception 'TOPE_AMPLIACION'
+      using detail = jsonb_build_object('horas_restantes', 168 - v_usadas)::text;
   end if;
 
   v_vence := greatest(v_pago.vence_en, now()) + make_interval(hours => p_horas);
