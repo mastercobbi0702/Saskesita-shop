@@ -1,0 +1,84 @@
+/**
+ * 3a · Permisos de las funciones que crea 3a en 0036 (mapa §3 «Convenciones»,
+ * §3.2 y §3.3). [C] sin grant (tampoco service_role); [P] authenticated con su
+ * revisión de rol adentro; las públicas, también anon.
+ * Las Tareas 4 a 8 agregan sus funciones debajo de su comentario.
+ * Se SALTA sin Supabase local.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
+import { credencialesPresentes } from "../helpers/entorno";
+import { comoUsuario, consultaPg, enTransaccion } from "../helpers/pedido-confiable";
+import { limpiarTodo } from "../helpers/siembra";
+
+const HAY_DB = credencialesPresentes();
+
+type Permisos = { anon: boolean; authenticated: boolean; service_role: boolean };
+const C: Permisos = { anon: false, authenticated: false, service_role: false };
+const PANEL: Permisos = { anon: false, authenticated: true, service_role: true };
+const PUBLICA: Permisos = { anon: true, authenticated: true, service_role: true };
+
+const FUNCIONES_3A: [string, Permisos][] = [
+  // Tarea 2
+  ["public.version_esquema()", PUBLICA],
+  ["public._solo_servidor()", C],
+  ["public.es_personal(public.rol_admin[])", PANEL],
+  ["public._config(text)", C],
+  ["public._plazo(text)", C],
+  ["public._descuadre_reservas(uuid[])", C],
+  // Tarea 4
+  // Tarea 5
+  // Tarea 6
+  // Tarea 7
+  // Tarea 8
+];
+
+describe.skipIf(!HAY_DB)("3a · permisos de las funciones de 0036", () => {
+  let jefa: UsuarioPrueba;
+  let aux: UsuarioPrueba;
+  let almacen: UsuarioPrueba;
+  let clienta: UsuarioPrueba;
+
+  beforeAll(async () => {
+    jefa = await crearAdmin();
+    aux = await crearAdmin("auxiliar");
+    almacen = await crearAdmin("almacen");
+    clienta = await crearUsuario();
+  }, 120_000);
+
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  it.each(FUNCIONES_3A)("%s", async (firma, esperado) => {
+    const [r] = await consultaPg<Permisos>(
+      `select has_function_privilege('anon', $1, 'execute') as anon,
+              has_function_privilege('authenticated', $1, 'execute') as authenticated,
+              has_function_privilege('service_role', $1, 'execute') as service_role`,
+      [firma],
+    );
+    expect(r).toEqual(esperado);
+  });
+
+  it("es_personal distingue los roles del panel", async () => {
+    const roles = async (u: UsuarioPrueba) =>
+      enTransaccion(async (c) => {
+        await comoUsuario(c, u.userId);
+        const { rows } = await c.query(
+          `select public.es_personal('{administradora}') as a,
+                  public.es_personal('{administradora,auxiliar}') as b,
+                  public.es_personal('{almacen}') as c`,
+        );
+        return rows[0];
+      });
+    expect(await roles(jefa)).toEqual({ a: true, b: true, c: false });
+    expect(await roles(aux)).toEqual({ a: false, b: true, c: false });
+    expect(await roles(almacen)).toEqual({ a: false, b: false, c: true });
+    expect(await roles(clienta)).toEqual({ a: false, b: false, c: false });
+  });
+
+  it("_solo_servidor deja pasar a postgres (SQL Editor y pg_cron)", async () => {
+    const [r] = await consultaPg<{ ok: string }>("select public._solo_servidor()::text as ok");
+    expect(r.ok).toBe("");
+  });
+});

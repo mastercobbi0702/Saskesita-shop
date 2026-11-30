@@ -519,6 +519,92 @@ revoke all on function public._descuadre_reservas(uuid[]) from public, anon, aut
 
 -- ── A5 · RLS, políticas de solo SELECT y bucket (Tarea 3) ───────────────────
 
+-- Tablas nuevas: RLS forzada y sin escritura directa. Escriben solo funciones
+-- SECURITY DEFINER; se concede únicamente el SELECT que pide su política.
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['pedido_accesos','codigos_acceso','avisos','avisos_disparos','procesos_incidencias',
+                           'compensaciones','compensacion_renglones','compensacion_cuentas','devoluciones',
+                           'dias_inhabiles','terminos_versiones'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('alter table public.%I force row level security', t);
+    execute format('revoke all on table public.%I from anon, authenticated', t);
+  end loop;
+end $$;
+
+grant select on public.avisos, public.devoluciones, public.dias_inhabiles,
+                public.procesos_incidencias, public.compensaciones, public.compensacion_cuentas
+  to authenticated;
+grant select on public.terminos_versiones to anon, authenticated;
+
+drop policy if exists avisos_select_personal on public.avisos;
+create policy avisos_select_personal on public.avisos
+  for select to authenticated using (public.es_personal('{administradora,auxiliar}'));
+drop policy if exists devoluciones_select_personal on public.devoluciones;
+create policy devoluciones_select_personal on public.devoluciones
+  for select to authenticated using (public.es_personal('{administradora,auxiliar}'));
+drop policy if exists dias_inhabiles_select_personal on public.dias_inhabiles;
+create policy dias_inhabiles_select_personal on public.dias_inhabiles
+  for select to authenticated using (public.es_personal('{administradora,auxiliar}'));
+drop policy if exists procesos_incidencias_select_administradora on public.procesos_incidencias;
+create policy procesos_incidencias_select_administradora on public.procesos_incidencias
+  for select to authenticated using (public.es_administradora());
+drop policy if exists compensaciones_select_administradora on public.compensaciones;
+create policy compensaciones_select_administradora on public.compensaciones
+  for select to authenticated using (public.es_administradora());
+drop policy if exists compensacion_cuentas_select_administradora on public.compensacion_cuentas;
+create policy compensacion_cuentas_select_administradora on public.compensacion_cuentas
+  for select to authenticated using (public.es_administradora());
+drop policy if exists terminos_versiones_select_publico on public.terminos_versiones;
+create policy terminos_versiones_select_publico on public.terminos_versiones
+  for select to anon, authenticated using (true);
+
+-- §1.7: el personal solo LEE estas tablas; escriben las RPC SECURITY DEFINER.
+-- La tienda web no les escribe directo (verificado con grep), salvo el
+-- movimiento «best-effort» de acciones-productos.ts:455, que deja de guardarse
+-- (ver «Cambios propuestos al mapa», punto 4).
+drop policy if exists pagos_admin_all on public.pagos;
+create policy pagos_admin_all on public.pagos
+  for select to authenticated using (public.es_admin());
+drop policy if exists pedido_items_admin_all on public.pedido_items;
+create policy pedido_items_admin_all on public.pedido_items
+  for select to authenticated using (public.es_admin());
+drop policy if exists saldos_a_favor_admin_all on public.saldos_a_favor;
+create policy saldos_a_favor_admin_all on public.saldos_a_favor
+  for select to authenticated using (public.es_admin());
+drop policy if exists comprobantes_admin_all on public.comprobantes;
+create policy comprobantes_admin_all on public.comprobantes
+  for select to authenticated using (public.es_admin());
+drop policy if exists movimientos_inventario_admin_all on public.movimientos_inventario;
+create policy movimientos_inventario_admin_all on public.movimientos_inventario
+  for select to authenticated using (public.es_admin());
+
+-- Verificación cruzada (C1 de 3j): con 0005 cualquier personal activo (auxiliar o
+-- almacén) escribía `configuracion` por REST, incluidas `pedido_confiable`,
+-- `mercadopago` y las reglas L2. Lee todo el personal (el trigger invoker de
+-- escritura directa la lee); escribe solo la administradora, como el panel.
+drop policy if exists configuracion_admin_all on public.configuracion;
+create policy configuracion_admin_all on public.configuracion
+  for select to authenticated using (public.es_admin());
+drop policy if exists configuracion_escribe_administradora on public.configuracion;
+create policy configuracion_escribe_administradora on public.configuracion
+  for all to authenticated using (public.es_administradora()) with check (public.es_administradora());
+
+-- Bucket privado de los comprobantes de reembolso. Solo la administradora lee;
+-- nadie sube directo: el servidor firma la subida (3j).
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('reembolsos', 'reembolsos', false, 5242880,
+        array['image/png','image/jpeg','image/webp','application/pdf'])
+on conflict (id) do update
+  set public = false,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+drop policy if exists reembolsos_select_administradora on storage.objects;
+create policy reembolsos_select_administradora on storage.objects
+  for select to authenticated using (bucket_id = 'reembolsos' and public.es_administradora());
+
 -- ── A6 · configuración y obtener_config_publica (Tarea 4) ───────────────────
 
 -- ── A7 · fechas, días inhábiles y términos (Tarea 5) ────────────────────────
