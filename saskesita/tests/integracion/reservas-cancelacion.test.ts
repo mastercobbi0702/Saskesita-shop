@@ -31,6 +31,7 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
+import { conComprobante, rechazoDeLegado } from "../helpers/pedido-confiable";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -89,6 +90,7 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
     });
 
     // Se cobra el mixto: sus 2 piezas se VENDEN y queda en preventa_anticipo.
+    await conComprobante(mixto.pagoId);
     await jefa.sb.rpc("validar_pago", { p_pago_id: mixto.pagoId, aprobar: true });
     const { data: tras } = await DB.from("pedidos")
       .select("estado")
@@ -118,8 +120,9 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
     const rechazado = await pedir([{ variante_id: pieza.varianteId, cantidad: 2 }]);
     await pedir([{ variante_id: pieza.varianteId, cantidad: 1 }]); // ajeno
 
-    // Rechazar ya libera la reserva del pedido (vuelve a pendiente_pago).
-    await jefa.sb.rpc("validar_pago", { p_pago_id: rechazado.pagoId, aprobar: false });
+    // Un rechazo del sistema anterior (antes de 0036) ya liberó la reserva y
+    // regresó el pedido a pendiente_pago; desde 0036 ya no se puede rechazar.
+    await rechazoDeLegado(rechazado.pagoId);
     expect(await inventarioDe(pieza.varianteId)).toEqual({
       stock_actual: 5,
       stock_reservado: 1,
@@ -141,7 +144,7 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
     const rechazado = await pedir([{ variante_id: pieza.varianteId, cantidad: 2 }]);
     await pedir([{ variante_id: pieza.varianteId, cantidad: 1 }]); // ajeno
 
-    await jefa.sb.rpc("validar_pago", { p_pago_id: rechazado.pagoId, aprobar: false });
+    await rechazoDeLegado(rechazado.pagoId); // dato de legado (antes de 0036)
     const hace = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
     await DB.from("pedidos").update({ creado_en: hace }).eq("id", rechazado.id);
 
@@ -172,6 +175,7 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
   it("(control) cancelar un pedido de contado pagado sigue reponiendo su stock una sola vez", async () => {
     const pieza = await crearVariante({ precio: 300, stock: 5 });
     const p = await pedir([{ variante_id: pieza.varianteId, cantidad: 2 }]);
+    await conComprobante(p.pagoId);
     await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true });
     await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: p.id, p_motivo: "x" });
     await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: p.id, p_motivo: "x" }); // idempotente

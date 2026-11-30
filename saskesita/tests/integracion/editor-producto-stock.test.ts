@@ -36,6 +36,7 @@ import {
   payloadPedido,
   type Variante,
 } from "../helpers/siembra";
+import { conComprobante } from "../helpers/pedido-confiable";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -109,6 +110,7 @@ describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedi
     });
     expect(r.error, r.error?.message).toBeNull();
     const pago = await pagoDePedido((r.data as { numero: string }).numero);
+    await conComprobante(pago!.id);
     const ok = await jefa.sb.rpc("validar_pago", { p_pago_id: pago!.id, aprobar: true });
     expect(ok.error, ok.error?.message).toBeNull();
   }

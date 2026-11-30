@@ -37,6 +37,7 @@ import {
 } from "../helpers/clientes";
 import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
+import { conComprobante } from "../helpers/pedido-confiable";
 import { DB_URL } from "../helpers/limpieza";
 import { Client } from "pg";
 
@@ -489,11 +490,20 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de negocio", () =
         const idx = entero(0, porValidar.length - 1);
         const [t] = porValidar.splice(idx, 1);
         const aprobar = azar() < 0.8;
+        // 0036: aprobar exige un comprobante en revisión y la transferencia ya no
+        // se rechaza; el «rechazo» queda en revisión (nunca vence, I1).
+        try {
+          await conComprobante(t.pagoId);
+        } catch (e) {
+          anota("conComprobante", (e as Error).message);
+        }
         const { error } = await jefa.sb.rpc("validar_pago", {
           p_pago_id: t.pagoId,
           aprobar,
         });
-        if (error) anota("validar_pago", error.message);
+        if (!aprobar && (error?.message ?? "").includes("RECHAZO_SOLO_POR_COMPROBANTE")) {
+          cuenta("rechazo_bloqueado_0036");
+        } else if (error) anota("validar_pago", error.message);
         if (!error) {
           cuenta(aprobar ? "transferencia_aprobada" : "transferencia_rechazada");
           if (aprobar) {

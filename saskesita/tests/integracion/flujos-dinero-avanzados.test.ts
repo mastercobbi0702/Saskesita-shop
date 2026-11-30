@@ -29,6 +29,7 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
+import { conComprobante } from "../helpers/pedido-confiable";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -258,6 +259,7 @@ describe.skipIf(!HAY_DB)("Flujos de dinero avanzados", () => {
       .eq("pedido_id", pedidoId)
       .limit(1)
       .single();
+    await conComprobante(pago!.id as string);
     const cobro = await jefa.sb.rpc("validar_pago", {
       p_pago_id: pago!.id as string,
       aprobar: true,
