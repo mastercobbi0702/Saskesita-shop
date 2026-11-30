@@ -1700,6 +1700,181 @@ create trigger trg_impedir_borrado_devoluciones before delete on public.devoluci
 
 -- ── R2 · triggers de comprobantes (Tarea 10) ────────────────────────────────
 
+-- Trigger 1 (§2.1). Bloquea pago → pedido (orden de §3.1). El FOR UPDATE del
+-- pago choca con el que toma liberar_reservas_vencidas (0035): una subida en
+-- curso hace que el pedido se salte en esa corrida.
+create or replace function public._comprobantes_antes_insertar()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pago    record;
+  v_ped     record;
+  v_vieja   boolean := coalesce(current_setting('saskesita.via_rpc', true), '') <> 'on'
+                       and coalesce(auth.role(), '') in ('authenticated', 'anon');
+  v_en_rev  int;
+  v_total   int;
+  v_rech    int;
+  v_ultima  smallint;
+  v_cerrada boolean;
+begin
+  select g.id, g.pedido_id, g.estado, g.tipo, g.cerrado_en into v_pago
+    from public.pagos g where g.id = new.pago_id for update;
+  if not found then
+    raise exception 'PAGO_NO_ACEPTA_COMPROBANTE';
+  end if;
+  select p.estado, p.cancelado_origen, p.cancelado_en into v_ped
+    from public.pedidos p where p.id = v_pago.pedido_id for update;
+  if v_pago.estado <> 'pendiente' or v_pago.tipo <> 'transferencia_manual' or v_pago.cerrado_en is not null then
+    raise exception 'PAGO_NO_ACEPTA_COMPROBANTE';
+  end if;
+
+  if v_vieja then
+    -- Vía vieja (cuenta, 0002 + 0014), viva hasta la activación (3k).
+    new.origen := 'cuenta';
+    new.subido_por := auth.uid();
+    new.subido_en := now();
+    new.nota := null;
+    new.sha256 := null;
+    new.mime := null;
+    new.tamano_bytes := null;
+    new.acceso_id := null;
+    if new.archivo_url is null or auth.uid() is null
+       or new.archivo_url not like auth.uid()::text || '/%'
+       or not exists (select 1 from storage.objects o
+                       where o.bucket_id = 'comprobantes' and o.name = new.archivo_url) then
+      raise exception 'RUTA_INVALIDA';
+    end if;
+  end if;
+  new.estado_revision := 'en_revision';
+  new.motivo_rechazo := null;
+  new.tipo_rechazo := null;
+  new.faltante := null;
+  new.revisado_por := null;
+  new.revisado_en := null;
+
+  if v_ped.estado = 'cancelado' then
+    if new.origen = 'panel' then
+      null;  -- el panel adjunta en cualquier cancelado (v_pagos_tardios, 3b)
+    elsif v_ped.cancelado_origen = any (case when v_vieja then array['plazo']
+                                             else array['plazo','proveedor','clienta'] end)
+          and v_ped.cancelado_en >= now() - make_interval(days => public._plazo('tardio_dias')::int) then
+      null;  -- comprobante tardío
+    else
+      raise exception 'PEDIDO_CERRADO';
+    end if;
+  elsif v_ped.estado not in ('pendiente_pago','por_validar','preventa_anticipo') then
+    raise exception 'PEDIDO_CERRADO';
+  end if;
+
+  -- §1.3: topes por pago, bajo el lock del pago.
+  select count(*) filter (where c.estado_revision = 'en_revision'),
+         count(*),
+         count(distinct c.ronda) filter (where c.estado_revision = 'rechazado'
+                                           and coalesce(c.tipo_rechazo, 'otro') <> 'monto_incompleto'),
+         max(c.ronda)
+    into v_en_rev, v_total, v_rech, v_ultima
+    from public.comprobantes c where c.pago_id = new.pago_id;
+  if v_en_rev >= public._plazo('max_en_revision')
+     or v_total >= public._plazo('max_comprobantes')
+     or v_rech >= public._plazo('max_rechazos') then
+    raise exception 'LIMITE_COMPROBANTES';
+  end if;
+  -- La ronda sigue abierta mientras nada de ella se haya resuelto.
+  select exists (select 1 from public.comprobantes c
+                  where c.pago_id = new.pago_id and c.ronda = v_ultima
+                    and c.estado_revision in ('aceptado','rechazado','archivado'))
+    into v_cerrada;
+  new.ronda := case when v_ultima is null then 1 when v_cerrada then v_ultima + 1 else v_ultima end;
+  return new;
+end;
+$$;
+revoke all on function public._comprobantes_antes_insertar() from public, anon, authenticated, service_role;
+
+-- Trigger 2. El pedido ya quedó bloqueado en el BEFORE: el UPDATE condicional
+-- lee ese estado y no pisa una cancelación concurrente.
+create or replace function public._comprobantes_despues_insertar()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pago   record;
+  v_estado public.estado_pedido;
+  v_prev   text := coalesce(current_setting('saskesita.aviso_especifico', true), '');
+  v_datos  jsonb := jsonb_build_object('pago_id', new.pago_id, 'ronda', new.ronda);
+  v_caduca timestamptz := now() + interval '24 hours';
+begin
+  select g.pedido_id, g.concepto into v_pago from public.pagos g where g.id = new.pago_id;
+  select p.estado into v_estado from public.pedidos p where p.id = v_pago.pedido_id;
+
+  perform set_config('saskesita.aviso_especifico', 'on', true);  -- sin aviso genérico (3f)
+  if v_estado = 'pendiente_pago' and v_pago.concepto in ('completo','anticipo') then
+    update public.pedidos set estado = 'por_validar' where id = v_pago.pedido_id and estado = 'pendiente_pago';
+  elsif v_estado = 'preventa_anticipo' and v_pago.concepto = 'saldo' then
+    update public.pedidos set estado = 'por_validar' where id = v_pago.pedido_id and estado = 'preventa_anticipo';
+  end if;
+  perform set_config('saskesita.aviso_especifico', v_prev, true);
+
+  if v_estado = 'cancelado' then
+    perform public._encolar_aviso(v_pago.pedido_id, 'comprobante_tardio_recibido', 'clienta', v_datos,
+                                  'tardio:' || new.pago_id || ':' || new.ronda, v_caduca);
+    perform public._encolar_aviso(v_pago.pedido_id, 'tienda_pago_tardio', 'tienda', v_datos,
+                                  'tienda_comp:' || new.pago_id || ':' || new.ronda, v_caduca);
+  else
+    perform public._encolar_aviso(v_pago.pedido_id, 'comprobante_recibido', 'clienta', v_datos,
+                                  'comp:' || new.pago_id || ':' || new.ronda, v_caduca);
+    perform public._encolar_aviso(v_pago.pedido_id, 'tienda_comprobante', 'tienda', v_datos,
+                                  'tienda_comp:' || new.pago_id || ':' || new.ronda, v_caduca);
+  end if;
+  return null;
+end;
+$$;
+revoke all on function public._comprobantes_despues_insertar() from public, anon, authenticated, service_role;
+
+-- Trigger 3. Las filas nunca se borran (0017) ni cambian de dueño o de archivo.
+create or replace function public._comprobantes_inmutables()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.pago_id is distinct from old.pago_id
+     or new.archivo_url is distinct from old.archivo_url
+     or new.subido_en is distinct from old.subido_en
+     or new.origen is distinct from old.origen
+     or new.sha256 is distinct from old.sha256
+     or new.acceso_id is distinct from old.acceso_id
+     or new.ronda is distinct from old.ronda then
+    raise exception 'TRANSICION_SOLO_POR_RPC';
+  end if;
+  if new.estado_revision is distinct from old.estado_revision
+     and (old.estado_revision <> 'en_revision'
+          or new.estado_revision not in ('aceptado','rechazado','sustituido','archivado')) then
+    raise exception 'TRANSICION_SOLO_POR_RPC';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._comprobantes_inmutables() from public, anon, authenticated, service_role;
+
+drop trigger if exists trg_comprobantes_antes_insertar on public.comprobantes;
+create trigger trg_comprobantes_antes_insertar
+  before insert on public.comprobantes
+  for each row execute function public._comprobantes_antes_insertar();
+drop trigger if exists trg_comprobantes_despues_insertar on public.comprobantes;
+create trigger trg_comprobantes_despues_insertar
+  after insert on public.comprobantes
+  for each row execute function public._comprobantes_despues_insertar();
+drop trigger if exists trg_comprobantes_inmutables on public.comprobantes;
+create trigger trg_comprobantes_inmutables
+  before update on public.comprobantes
+  for each row execute function public._comprobantes_inmutables();
+
 -- <<< 0036 §R
 
 commit;

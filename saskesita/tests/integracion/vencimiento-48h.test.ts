@@ -178,12 +178,15 @@ describe.skipIf(!HAY_DB)(
       expect(ped.cancelado_en).not.toBeNull();
     }, 120_000);
 
-    it("contra entrega con un comprobante sigue venciendo a las 73 h", async () => {
-      // Un cliente con sesión puede insertar un comprobante en un pago de contra
-      // entrega (RLS), pero el panel no lo muestra ni se puede validar: no debe
-      // dejar el pedido reservando piezas para siempre.
+    it("contra entrega no acepta comprobante y sigue venciendo a las 73 h", async () => {
+      // 0036: un comprobante solo entra en un pago de transferencia pendiente.
+      // Antes la clienta podía subir uno a su contra entrega; ya no.
       const p = await pedir("contra_entrega");
-      await subirComprobante(p.pagoId);
+      const { error } = await DB.from("comprobantes").insert({
+        pago_id: p.pagoId,
+        archivo_url: `${MARCA}/comprobante-${p.pagoId}.png`,
+      });
+      expect(error?.message ?? "").toContain("PAGO_NO_ACEPTA_COMPROBANTE");
       await envejecerHoras(p.id, 73);
 
       const ped = await vencerHastaCancelar(p.id);
