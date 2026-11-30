@@ -3379,6 +3379,1140 @@ grant execute on function public.confirmar_pago_externo(text, text) to service_r
 
 
 -- >>> 0036 §C acceso y subida (3c)
+-- ── 3c · helpers internos [C] ───────────────────────────────────────────────
+
+-- Número de pedido tal como lo escribe la clienta: «SK-01023», «sk-1023»,
+-- «1023» o «#1023». Gana la coincidencia exacta (la semilla usa «#NNNN»).
+create or replace function public._pedido_por_numero(p_numero text)
+returns uuid
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_exacto  text := upper(btrim(coalesce(p_numero, '')));
+  v_digitos text;
+  v_id      uuid;
+begin
+  if v_exacto = '' or length(v_exacto) > 20 then
+    return null;
+  end if;
+  if v_exacto ~ '^(SK-?|#)?[0-9]+$' then
+    v_digitos := nullif(ltrim(regexp_replace(v_exacto, '[^0-9]', '', 'g'), '0'), '');
+  end if;
+  select pe.id into v_id
+    from public.pedidos pe
+   where pe.eliminado_en is null
+     and pe.numero in (v_exacto,
+                       'SK-' || lpad(v_digitos, greatest(5, length(v_digitos)), '0'),
+                       '#' || v_digitos)
+   order by (pe.numero = v_exacto) desc, pe.creado_en desc
+   limit 1;
+  return v_id;
+end;
+$$;
+revoke all on function public._pedido_por_numero(text) from public, anon, authenticated, service_role;
+
+-- «ana@dominio.mx» → «an***@dominio.mx»; con 1 o 2 letras antes de la @, deja 1.
+create or replace function public._enmascarar_correo(p_email text)
+returns text
+language sql
+immutable
+security definer
+set search_path = ''
+as $$
+  select case
+           when position('@' in coalesce(p_email, '')) > 1 then
+             left(split_part(p_email, '@', 1),
+                  case when length(split_part(p_email, '@', 1)) <= 2 then 1 else 2 end)
+             || '***@' || split_part(p_email, '@', 2)
+         end;
+$$;
+revoke all on function public._enmascarar_correo(text) from public, anon, authenticated, service_role;
+
+-- Aviso de seguridad a la clienta (enlace_pedido, acceso_recuperado,
+-- enlaces_revocados, correo_corregido): clave por segundo, caduca en 24 h.
+create or replace function public._aviso_seguridad(p_pedido_id uuid, p_tipo text, p_datos jsonb default '{}'::jsonb)
+returns bigint
+language sql
+security definer
+set search_path = ''
+as $$
+  select public._encolar_aviso(
+           p_pedido_id, p_tipo, 'clienta', p_datos,
+           'seg:' || p_pedido_id || ':' || p_tipo || ':' || floor(extract(epoch from now()))::bigint,
+           now() + interval '24 hours');
+$$;
+revoke all on function public._aviso_seguridad(uuid, text, jsonb) from public, anon, authenticated, service_role;
+
+-- ── 3c · enlace privado [S] ─────────────────────────────────────────────────
+
+-- Abre un enlace vigente. No lo gasta; ultimo_uso_en como mucho cada 10 min.
+create or replace function public.abrir_acceso(p_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc record;
+begin
+  perform public._solo_servidor();
+  if p_token is null or left(p_token, 4) <> 'skp_' or length(p_token) > 100 then
+    return null;
+  end if;
+  select a.id, a.expira_en, a.ultimo_uso_en, pe.numero
+    into v_acc
+    from public.pedido_accesos a
+    join public.pedidos pe on pe.id = a.pedido_id
+   where a.token_hash = public._hash(p_token)
+     and a.revocado_en is null
+     and a.expira_en > now()
+     and pe.eliminado_en is null;
+  if not found then
+    return null;
+  end if;
+  if v_acc.ultimo_uso_en is null or v_acc.ultimo_uso_en < now() - interval '10 minutes' then
+    update public.pedido_accesos set ultimo_uso_en = now() where id = v_acc.id;
+  end if;
+  return jsonb_build_object('numero', v_acc.numero, 'expira_en', v_acc.expira_en);
+end;
+$$;
+revoke all on function public.abrir_acceso(text) from public, anon, authenticated;
+grant execute on function public.abrir_acceso(text) to service_role;
+
+-- El trabajador de correos (3f) arma el token con HMAC por aviso y registra
+-- aquí su sha256. Idempotente por aviso: el reintento manda el mismo cuerpo.
+create or replace function public.registrar_acceso_aviso(p_aviso_id bigint, p_token_hash bytea)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_aviso  record;
+  v_expira timestamptz;
+begin
+  perform public._solo_servidor();
+  select av.pedido_id, av.para, av.tipo into v_aviso from public.avisos av where av.id = p_aviso_id;
+  -- correo_corregido va al correo ANTERIOR (quizá de otra persona): nunca lleva enlace.
+  if not found or v_aviso.para <> 'clienta' or v_aviso.pedido_id is null
+     or v_aviso.tipo = 'correo_corregido'
+     or p_token_hash is null or length(p_token_hash) <> 32 then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  insert into public.pedido_accesos (pedido_id, token_hash, aviso_id, origen, expira_en)
+  values (v_aviso.pedido_id, p_token_hash, p_aviso_id, 'correo',
+          now() + make_interval(days => public._plazo('enlace_dias')::int))
+  on conflict (aviso_id) do nothing
+  returning expira_en into v_expira;
+  if v_expira is not null then
+    return jsonb_build_object('ok', true, 'nuevo', true, 'expira_en', v_expira);
+  end if;
+  select a.expira_en into v_expira from public.pedido_accesos a where a.aviso_id = p_aviso_id;
+  return jsonb_build_object('ok', true, 'nuevo', false, 'expira_en', v_expira);
+end;
+$$;
+revoke all on function public.registrar_acceso_aviso(bigint, bytea) from public, anon, authenticated;
+grant execute on function public.registrar_acceso_aviso(bigint, bytea) to service_role;
+
+-- «Cerrar en este dispositivo»: revoca solo ese token.
+create or replace function public.revocar_acceso(p_token text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public._solo_servidor();
+  if p_token is null or left(p_token, 4) <> 'skp_' then
+    return;
+  end if;
+  update public.pedido_accesos
+     set revocado_en = now()
+   where token_hash = public._hash(p_token)
+     and revocado_en is null;
+end;
+$$;
+revoke all on function public.revocar_acceso(text) from public, anon, authenticated;
+grant execute on function public.revocar_acceso(text) to service_role;
+
+-- «¿Compartiste este enlace? Genera uno nuevo»: revoca todos y el enlace nuevo
+-- sale por correo (enlaces_revocados) a pedidos.email. Tope: 3 al día.
+create or replace function public.rotar_accesos(p_numero text, p_token text, p_auth_uid uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc record;
+  v_n   int;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  if not public.consumir_rate_limit('rotar:' || v_acc.pedido_id, 3, 86400) then
+    return jsonb_build_object('ok', false, 'error', 'DEMASIADOS_INTENTOS');
+  end if;
+  perform 1 from public.pedidos where id = v_acc.pedido_id for update;
+  update public.pedido_accesos
+     set revocado_en = now()
+   where pedido_id = v_acc.pedido_id
+     and revocado_en is null;
+  get diagnostics v_n = row_count;
+  perform public._aviso_seguridad(v_acc.pedido_id, 'enlaces_revocados');
+  return jsonb_build_object('ok', true, 'revocados', v_n);
+end;
+$$;
+revoke all on function public.rotar_accesos(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.rotar_accesos(text, text, uuid) to service_role;
+
+-- Token vencido o revocado (cookie corta de /pedido/recuperar): manda un
+-- enlace nuevo al correo guardado. Tope: 3 al día por pedido.
+create or replace function public.reenviar_enlace_vencido(p_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_ped record;
+begin
+  perform public._solo_servidor();
+  if p_token is null or left(p_token, 4) <> 'skp_' or length(p_token) > 100 then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  select pe.id, pe.email
+    into v_ped
+    from public.pedido_accesos a
+    join public.pedidos pe on pe.id = a.pedido_id
+   where a.token_hash = public._hash(p_token)
+     and pe.eliminado_en is null;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  if not public.consumir_rate_limit('reenviar:' || v_ped.id, 3, 86400) then
+    return jsonb_build_object('ok', false, 'error', 'DEMASIADOS_INTENTOS');
+  end if;
+  perform public._aviso_seguridad(v_ped.id, 'enlace_pedido');
+  return jsonb_build_object('ok', true, 'correo_enmascarado', public._enmascarar_correo(v_ped.email));
+end;
+$$;
+revoke all on function public.reenviar_enlace_vencido(text) from public, anon, authenticated;
+grant execute on function public.reenviar_enlace_vencido(text) to service_role;
+
+-- ── 3c · códigos de un solo uso ─────────────────────────────────────────────
+
+-- Genera un código de 6 dígitos para un propósito (recuperar_enlace,
+-- confirmar_compensacion o cancelar_compra). Topes por pedido y propósito:
+-- 3 por hora y 10 al día. Invalida los anteriores. Bloquea el pedido.
+create or replace function public._emitir_codigo(p_pedido_id uuid, p_proposito text, p_contexto_hash bytea default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_email  text;
+  v_hora   int;
+  v_dia    int;
+  v_codigo text;
+  v_id     uuid := gen_random_uuid();
+begin
+  select pe.email into v_email from public.pedidos pe where pe.id = p_pedido_id for update;
+  if not found then
+    return jsonb_build_object('enviar', false);
+  end if;
+  select count(*) filter (where ca.creado_en > now() - interval '1 hour'),
+         count(*) filter (where ca.creado_en > now() - interval '1 day')
+    into v_hora, v_dia
+    from public.codigos_acceso ca
+   where ca.pedido_id = p_pedido_id
+     and ca.proposito = p_proposito;
+  if v_hora >= 3 or v_dia >= 10 then
+    return jsonb_build_object('enviar', false);
+  end if;
+  update public.codigos_acceso
+     set invalidado_en = now()
+   where pedido_id = p_pedido_id
+     and proposito = p_proposito
+     and usado_en is null
+     and invalidado_en is null;
+  -- 6 dígitos de 4 bytes aleatorios; el sesgo del módulo (2^32 mod 10^6) es despreciable.
+  v_codigo := lpad(((('x' || encode(extensions.gen_random_bytes(4), 'hex'))::bit(32)::bigint) % 1000000)::text, 6, '0');
+  insert into public.codigos_acceso (id, pedido_id, proposito, codigo_hash, contexto_hash, creado_en, expira_en)
+  values (v_id, p_pedido_id, p_proposito,
+          public._hash(p_pedido_id::text || ':' || v_codigo), p_contexto_hash,
+          now(), now() + make_interval(mins => public._plazo('codigo_minutos')::int));
+  return jsonb_build_object('enviar', true, 'para', v_email, 'codigo', v_codigo, 'codigo_id', v_id);
+end;
+$$;
+revoke all on function public._emitir_codigo(uuid, text, bytea) from public, anon, authenticated, service_role;
+
+-- Consume el código vigente más reciente del propósito. Acierto: lo marca usado
+-- y devuelve su id. Fallo: suma un intento y al 5.º lo invalida; devuelve null.
+-- Bloquea el pedido primero (igual que _emitir_codigo).
+-- Ojo (3e): si quien la llama termina en raise, el intento se deshace.
+create or replace function public._consumir_codigo(p_pedido_id uuid, p_proposito text, p_codigo text, p_contexto_hash bytea default null)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_c record;
+begin
+  -- Mismo orden que _emitir_codigo (pedido y luego código): al revés se cruzan y da 40P01.
+  perform 1 from public.pedidos pe where pe.id = p_pedido_id for update;
+  select ca.id, ca.codigo_hash, ca.contexto_hash
+    into v_c
+    from public.codigos_acceso ca
+   where ca.pedido_id = p_pedido_id
+     and ca.proposito = p_proposito
+     and ca.usado_en is null
+     and ca.invalidado_en is null
+     and ca.expira_en > now()
+   order by ca.creado_en desc
+   limit 1
+   for update;
+  if not found then
+    return null;
+  end if;
+  if coalesce(p_codigo, '') ~ '^[0-9]{6}$'
+     and v_c.codigo_hash = public._hash(p_pedido_id::text || ':' || p_codigo)
+     and v_c.contexto_hash is not distinct from p_contexto_hash then
+    update public.codigos_acceso set usado_en = now() where id = v_c.id;
+    return v_c.id;
+  end if;
+  update public.codigos_acceso
+     set intentos = intentos + 1,
+         invalidado_en = case when intentos + 1 >= 5 then now() end
+   where id = v_c.id;
+  return null;
+end;
+$$;
+revoke all on function public._consumir_codigo(uuid, text, text, bytea) from public, anon, authenticated, service_role;
+
+-- Recuperación: el servidor responde siempre «Si los datos coinciden, te
+-- enviamos un código» y solo manda el correo si enviar = true.
+create or replace function public.solicitar_codigo(p_numero text, p_email text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pedido uuid;
+begin
+  perform public._solo_servidor();
+  v_pedido := public._pedido_por_numero(p_numero);
+  if v_pedido is null
+     or not exists (select 1 from public.pedidos pe
+                     where pe.id = v_pedido
+                       and lower(pe.email) = lower(btrim(coalesce(p_email, '')))) then
+    return jsonb_build_object('enviar', false);
+  end if;
+  return public._emitir_codigo(v_pedido, 'recuperar_enlace');
+end;
+$$;
+revoke all on function public.solicitar_codigo(text, text) from public, anon, authenticated;
+grant execute on function public.solicitar_codigo(text, text) to service_role;
+
+-- Resultado del envío directo con Resend (los códigos no pasan por la bandeja).
+create or replace function public.marcar_envio_codigo(p_codigo_id uuid, p_ok boolean)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public._solo_servidor();
+  update public.codigos_acceso
+     set envio_fallido_en = case when p_ok then null else now() end
+   where id = p_codigo_id;
+end;
+$$;
+revoke all on function public.marcar_envio_codigo(uuid, boolean) from public, anon, authenticated;
+grant execute on function public.marcar_envio_codigo(uuid, boolean) to service_role;
+
+-- Canje: una sola respuesta de error. Al acertar emite un enlace (origen
+-- recuperacion), no revoca los demás y encola acceso_recuperado.
+create or replace function public.canjear_codigo(p_numero text, p_codigo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pedido uuid;
+  v_token  text;
+  v_expira timestamptz;
+begin
+  perform public._solo_servidor();
+  v_pedido := public._pedido_por_numero(p_numero);
+  if v_pedido is null then
+    return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+  end if;
+  if public._consumir_codigo(v_pedido, 'recuperar_enlace', p_codigo) is null then
+    return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+  end if;
+  v_token := public._emitir_acceso(v_pedido, 'recuperacion');
+  select a.expira_en into v_expira from public.pedido_accesos a where a.token_hash = public._hash(v_token);
+  perform public._aviso_seguridad(v_pedido, 'acceso_recuperado');
+  return jsonb_build_object('ok', true, 'token', v_token, 'expira_en', v_expira,
+                            'numero', (select pe.numero from public.pedidos pe where pe.id = v_pedido));
+end;
+$$;
+revoke all on function public.canjear_codigo(text, text) from public, anon, authenticated;
+grant execute on function public.canjear_codigo(text, text) to service_role;
+
+-- ── 3c · panel [P] ──────────────────────────────────────────────────────────
+
+-- Reenvía el enlace al correo del pedido; con p_revocar, revoca los anteriores.
+create or replace function public.reenviar_enlace_pedido(p_pedido_id uuid, p_revocar boolean)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_n     int := 0;
+  v_aviso bigint;
+begin
+  if not public.es_personal('{administradora,auxiliar}'::public.rol_admin[]) then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  perform 1 from public.pedidos pe where pe.id = p_pedido_id and pe.eliminado_en is null for update;
+  if not found then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  if coalesce(p_revocar, false) then
+    update public.pedido_accesos
+       set revocado_en = now()
+     where pedido_id = p_pedido_id
+       and revocado_en is null;
+    get diagnostics v_n = row_count;
+  end if;
+  v_aviso := public._aviso_seguridad(p_pedido_id, 'enlace_pedido');
+  return jsonb_build_object('ok', true, 'revocados', v_n, 'aviso_id', v_aviso);
+end;
+$$;
+revoke all on function public.reenviar_enlace_pedido(uuid, boolean) from public, anon, authenticated;
+grant execute on function public.reenviar_enlace_pedido(uuid, boolean) to authenticated;
+
+-- Corrige el correo: revoca los enlaces, deja el correo anterior y el motivo en
+-- la bitácora (correo_corregido lleva solo su auditoria_id, sin datos
+-- personales) y encola un enlace nuevo al correo corregido.
+create or replace function public.corregir_correo_pedido(p_pedido_id uuid, p_email text, p_motivo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_email    text := lower(btrim(coalesce(p_email, '')));
+  v_motivo   text := btrim(coalesce(p_motivo, ''));
+  v_anterior text;
+  v_audit    bigint;
+begin
+  if not public.es_personal('{administradora}'::public.rol_admin[]) then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if v_email !~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' then
+    return jsonb_build_object('ok', false, 'error', 'CORREO_INVALIDO');
+  end if;
+  if char_length(v_motivo) not between 5 and 500 then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  select pe.email into v_anterior
+    from public.pedidos pe
+   where pe.id = p_pedido_id and pe.eliminado_en is null
+   for update;
+  if not found then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  if lower(v_anterior) = v_email then
+    return jsonb_build_object('ok', true, 'sin_cambio', true);
+  end if;
+  update public.pedidos set email = v_email where id = p_pedido_id;
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+  values ('pedidos', p_pedido_id, 'CORREGIR_CORREO',
+          jsonb_build_object('email', v_anterior),
+          jsonb_build_object('email', v_email, 'motivo', v_motivo))
+  returning id into v_audit;
+  update public.pedido_accesos
+     set revocado_en = now()
+   where pedido_id = p_pedido_id
+     and revocado_en is null;
+  -- Un código pendiente pudo llegar al correo equivocado: canjear_codigo no compara
+  -- el correo, así que también se invalida (pedido -> códigos, como _consumir_codigo).
+  update public.codigos_acceso
+     set invalidado_en = now()
+   where pedido_id = p_pedido_id
+     and usado_en is null
+     and invalidado_en is null;
+  -- Verificación cruzada: el render congelado (3f) lleva el destinatario; los
+  -- avisos pendientes se vuelven a armar con el correo nuevo en su próximo intento.
+  update public.avisos
+     set render = null
+   where pedido_id = p_pedido_id and para = 'clienta'
+     and enviado_en is null and descartado_en is null;
+  perform public._aviso_seguridad(p_pedido_id, 'correo_corregido', jsonb_build_object('auditoria_id', v_audit));
+  perform public._aviso_seguridad(p_pedido_id, 'enlace_pedido');
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.corregir_correo_pedido(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.corregir_correo_pedido(uuid, text, text) to authenticated;
+
+-- ── 3c · subida de comprobantes ─────────────────────────────────────────────
+
+-- Pago pendiente y no cerrado que hoy cuenta para la clienta. Saldo y
+-- envio_extra no conviven pendientes (3d cierra el envio_extra al llegar la
+-- preventa); si conviven, gana el que ya tiene ronda abierta.
+create or replace function public._pago_vigente(p_pedido_id uuid)
+returns uuid
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select pg.id
+    from public.pagos pg
+   where pg.pedido_id = p_pedido_id
+     and pg.estado = 'pendiente'
+     and pg.cerrado_en is null
+   order by exists (select 1 from public.comprobantes c
+                     where c.pago_id = pg.id and c.estado_revision = 'en_revision') desc,
+            case pg.concepto when 'saldo' then 1 when 'envio_extra' then 2 else 0 end,
+            pg.creado_en desc
+   limit 1;
+$$;
+revoke all on function public._pago_vigente(uuid) from public, anon, authenticated, service_role;
+
+-- ¿Se puede subir un comprobante al pago vigente? (spec §3.5, A.2)
+create or replace function public._pago_subible(p_pedido_id uuid)
+returns table (pago_id uuid, motivo text)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+#variable_conflict use_column
+declare
+  v_ped   record;
+  v_pago  record;
+  v_total int;
+  v_rech  int;
+begin
+  select pe.estado, pe.cancelado_origen, pe.cancelado_en
+    into v_ped
+    from public.pedidos pe where pe.id = p_pedido_id;
+  select pg.id, pg.tipo, pg.monto, pg.concepto
+    into v_pago
+    from public.pagos pg where pg.id = public._pago_vigente(p_pedido_id);
+  if v_pago.id is null then
+    return query select null::uuid, 'PAGO_NO_PENDIENTE'::text;
+    return;
+  end if;
+  if v_pago.tipo <> 'transferencia_manual' or v_pago.monto <= 0 then
+    return query select null::uuid, 'PAGO_NO_ACEPTA_COMPROBANTE'::text;
+    return;
+  end if;
+  if v_ped.estado = 'cancelado' then
+    -- Tardío: cancelado por plazo, proveedor o la clienta, dentro de tardio_dias,
+    -- sin pagos aprobados y con el pago inicial pendiente.
+    if v_ped.cancelado_origen is null
+       or v_ped.cancelado_origen not in ('plazo', 'proveedor', 'clienta')
+       -- Sin fecha de cancelación (legado) no hay ventana de tardío.
+       or v_ped.cancelado_en is null
+       or v_ped.cancelado_en < now() - make_interval(days => public._plazo('tardio_dias')::int)
+       or v_pago.concepto not in ('completo', 'anticipo')
+       or exists (select 1 from public.pagos a where a.pedido_id = p_pedido_id and a.estado = 'aprobado') then
+      return query select null::uuid, 'PEDIDO_CERRADO'::text;
+      return;
+    end if;
+  elsif not ((v_ped.estado in ('pendiente_pago', 'por_validar') and v_pago.concepto in ('completo', 'anticipo'))
+          or (v_ped.estado in ('preventa_anticipo', 'por_validar') and v_pago.concepto in ('saldo', 'envio_extra'))) then
+    return query select null::uuid, 'PAGO_NO_PENDIENTE'::text;
+    return;
+  end if;
+  select count(*),
+         count(distinct c.ronda) filter (where c.estado_revision = 'rechazado'
+                                           and coalesce(c.tipo_rechazo, 'otro') <> 'monto_incompleto')
+    into v_total, v_rech
+    from public.comprobantes c
+   where c.pago_id = v_pago.id;
+  if v_total >= public._plazo('max_comprobantes') or v_rech >= public._plazo('max_rechazos') then
+    return query select v_pago.id, 'LIMITE_COMPROBANTES'::text;
+    return;
+  end if;
+  return query select v_pago.id, null::text;
+end;
+$$;
+revoke all on function public._pago_subible(uuid) from public, anon, authenticated, service_role;
+
+-- Lo subió quien pregunta: el mismo enlace (acceso_id) o la misma sesión.
+create or replace function public._comprobante_propio(p_comprobante_id uuid, p_acceso_id uuid, p_por_sesion boolean, p_auth_uid uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.comprobantes c
+     where c.id = p_comprobante_id
+       and ((p_acceso_id is not null and c.acceso_id = p_acceso_id)
+            or (coalesce(p_por_sesion, false) and p_auth_uid is not null and c.subido_por = p_auth_uid)));
+$$;
+revoke all on function public._comprobante_propio(uuid, uuid, boolean, uuid) from public, anon, authenticated, service_role;
+
+-- Sin efectos: confirmarSubidaAction (3g) valida con esto que la ruta es de
+-- este pedido y este pago ANTES de descargar el archivo.
+create or replace function public.contexto_subida(p_numero text, p_token text, p_auth_uid uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc record;
+  v_sub record;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  select * into v_sub from public._pago_subible(v_acc.pedido_id);
+  if v_sub.pago_id is null then
+    return jsonb_build_object('ok', false, 'error', v_sub.motivo);
+  end if;
+  return jsonb_build_object('ok', true, 'pedido_id', v_acc.pedido_id, 'pago_id', v_sub.pago_id,
+                            'prefijo', 'pedidos/' || v_acc.pedido_id || '/' || v_sub.pago_id || '/');
+end;
+$$;
+revoke all on function public.contexto_subida(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.contexto_subida(text, text, uuid) to service_role;
+
+-- Antes de firmar la URL de subida. Devuelve errores en jsonb (no raise) para
+-- que los contadores de consumir_rate_limit queden guardados.
+create or replace function public.autorizar_subida_comprobante(
+  p_numero text, p_token text, p_auth_uid uuid, p_mime text, p_tamano int,
+  p_modo text, p_reemplaza_id uuid default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc   record;
+  v_sub   record;
+  v_ext   text;
+  v_bytes bigint;
+begin
+  perform public._solo_servidor();
+  if p_modo is null or p_modo not in ('agregar', 'reemplazar') then
+    raise exception 'MODO_INVALIDO';
+  end if;
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  v_ext := case p_mime when 'image/png' then 'png' when 'image/jpeg' then 'jpg'
+                       when 'image/webp' then 'webp' when 'application/pdf' then 'pdf' end;
+  if v_ext is null or p_tamano is null or p_tamano not between 1 and 5242880 then
+    return jsonb_build_object('ok', false, 'error', 'ARCHIVO_INVALIDO');
+  end if;
+  select * into v_sub from public._pago_subible(v_acc.pedido_id);
+  if v_sub.pago_id is null or v_sub.motivo is not null then
+    return jsonb_build_object('ok', false, 'error', v_sub.motivo);
+  end if;
+  if p_modo = 'agregar' then
+    if (select count(*) from public.comprobantes c
+         where c.pago_id = v_sub.pago_id and c.estado_revision = 'en_revision')
+       >= public._plazo('max_en_revision') then
+      return jsonb_build_object('ok', false, 'error', 'LIMITE_COMPROBANTES');
+    end if;
+  elsif not exists (select 1 from public.comprobantes c
+                     where c.id = p_reemplaza_id and c.pago_id = v_sub.pago_id
+                       and c.estado_revision = 'en_revision')
+        or not public._comprobante_propio(p_reemplaza_id, v_acc.acceso_id, v_acc.por_sesion, p_auth_uid) then
+    return jsonb_build_object('ok', false, 'error', 'REEMPLAZO_AJENO');
+  end if;
+  if not public.consumir_rate_limit('subida:' || v_sub.pago_id, public._plazo('subidas_dia_pago')::int, 86400) then
+    return jsonb_build_object('ok', false, 'error', 'DEMASIADOS_INTENTOS');
+  end if;
+  if not public.consumir_rate_limit('subidas:global', public._plazo('cuota_subidas_dia')::int, 86400) then
+    return jsonb_build_object('ok', false, 'error', 'CUOTA_DIARIA');
+  end if;
+  select coalesce(sum(c.tamano_bytes), 0) into v_bytes
+    from public.comprobantes c
+   where c.subido_en >= (date_trunc('day', now() at time zone 'America/Mexico_City') at time zone 'America/Mexico_City');
+  if v_bytes + p_tamano > public._plazo('cuota_mb_dia') * 1048576 then
+    return jsonb_build_object('ok', false, 'error', 'CUOTA_DIARIA');
+  end if;
+  return jsonb_build_object('ok', true, 'pedido_id', v_acc.pedido_id, 'pago_id', v_sub.pago_id,
+                            'prefijo', 'pedidos/' || v_acc.pedido_id || '/' || v_sub.pago_id || '/',
+                            'extension', v_ext);
+end;
+$$;
+revoke all on function public.autorizar_subida_comprobante(text, text, uuid, text, int, text, uuid) from public, anon, authenticated;
+grant execute on function public.autorizar_subida_comprobante(text, text, uuid, text, int, text, uuid) to service_role;
+
+-- Registra el archivo ya subido con URL firmada. Locks pago → pedido (los
+-- mismos que el trigger de 3a y que aprobar_revision), repite las guardas e
+-- inserta con la bandera de vía. Idempotente por ruta.
+create or replace function public.registrar_comprobante(
+  p_numero text, p_token text, p_auth_uid uuid, p_ruta text, p_sha256 text,
+  p_modo text, p_reemplaza_id uuid default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc      record;
+  v_prev     record;
+  v_sub      record;
+  v_obj      record;
+  v_pago_id  uuid;
+  v_mime_ext text;
+  v_id       uuid;
+  v_ronda    smallint;
+  v_estado   public.estado_pedido;
+  v_via_prev text;
+begin
+  perform public._solo_servidor();
+  if p_modo is null or p_modo not in ('agregar', 'reemplazar') then
+    raise exception 'MODO_INVALIDO';
+  end if;
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  if p_ruta is null then
+    return jsonb_build_object('ok', false, 'error', 'RUTA_INVALIDA');
+  end if;
+  if p_sha256 is null or p_sha256 !~ '^[0-9a-f]{64}$' then
+    return jsonb_build_object('ok', false, 'error', 'ARCHIVO_INVALIDO');
+  end if;
+
+  -- Idempotencia: la misma ruta ya registrada en este pedido.
+  select c.id, c.ronda, pg.pedido_id
+    into v_prev
+    from public.comprobantes c
+    join public.pagos pg on pg.id = c.pago_id
+   where c.archivo_url = p_ruta;
+  if found then
+    if v_prev.pedido_id <> v_acc.pedido_id then
+      return jsonb_build_object('ok', false, 'error', 'RUTA_INVALIDA');
+    end if;
+    select pe.estado into v_estado from public.pedidos pe where pe.id = v_acc.pedido_id;
+    return jsonb_build_object('ok', true, 'comprobante_id', v_prev.id, 'ronda', v_prev.ronda,
+                              'estado_pedido', v_estado, 'ya_registrado', true);
+  end if;
+
+  v_pago_id := public._pago_vigente(v_acc.pedido_id);
+  if v_pago_id is null then
+    return jsonb_build_object('ok', false, 'error', 'PAGO_NO_PENDIENTE');
+  end if;
+  perform 1 from public.pagos pg where pg.id = v_pago_id for update;
+  perform 1 from public.pedidos pe where pe.id = v_acc.pedido_id for update;
+
+  -- Bajo lock: doble clic concurrente con la misma ruta.
+  select c.id, c.ronda into v_prev from public.comprobantes c where c.archivo_url = p_ruta;
+  if found then
+    select pe.estado into v_estado from public.pedidos pe where pe.id = v_acc.pedido_id;
+    return jsonb_build_object('ok', true, 'comprobante_id', v_prev.id, 'ronda', v_prev.ronda,
+                              'estado_pedido', v_estado, 'ya_registrado', true);
+  end if;
+
+  -- Bajo lock: el cron o el panel pudieron cambiar el pedido.
+  select * into v_sub from public._pago_subible(v_acc.pedido_id);
+  if v_sub.motivo is not null then
+    return jsonb_build_object('ok', false, 'error', v_sub.motivo);
+  end if;
+  if v_sub.pago_id is distinct from v_pago_id then
+    return jsonb_build_object('ok', false, 'error', 'PAGO_NO_PENDIENTE');
+  end if;
+
+  if p_ruta !~ ('^pedidos/' || v_acc.pedido_id || '/' || v_pago_id || '/[0-9a-f-]{36}[.](png|jpg|webp|pdf)$') then
+    return jsonb_build_object('ok', false, 'error', 'RUTA_INVALIDA');
+  end if;
+  v_mime_ext := case substring(p_ruta from '[.]([a-z]+)$')
+                  when 'png' then 'image/png' when 'jpg' then 'image/jpeg'
+                  when 'webp' then 'image/webp' when 'pdf' then 'application/pdf' end;
+  select o.metadata->>'mimetype' as mime, (o.metadata->>'size')::bigint as tamano
+    into v_obj
+    from storage.objects o
+   where o.bucket_id = 'comprobantes' and o.name = p_ruta;
+  if not found or v_obj.mime is distinct from v_mime_ext
+     or v_obj.tamano is null or v_obj.tamano not between 1 and 5242880 then
+    return jsonb_build_object('ok', false, 'error', 'ARCHIVO_INVALIDO');
+  end if;
+
+  if p_modo = 'agregar' then
+    if (select count(*) from public.comprobantes c
+         where c.pago_id = v_pago_id and c.estado_revision = 'en_revision')
+       >= public._plazo('max_en_revision') then
+      return jsonb_build_object('ok', false, 'error', 'LIMITE_COMPROBANTES');
+    end if;
+  else
+    if not public._comprobante_propio(p_reemplaza_id, v_acc.acceso_id, v_acc.por_sesion, p_auth_uid) then
+      return jsonb_build_object('ok', false, 'error', 'REEMPLAZO_AJENO');
+    end if;
+    update public.comprobantes
+       set estado_revision = 'sustituido'
+     where id = p_reemplaza_id
+       and pago_id = v_pago_id
+       and estado_revision = 'en_revision';
+    if not found then
+      return jsonb_build_object('ok', false, 'error', 'REEMPLAZO_AJENO');
+    end if;
+  end if;
+
+  -- Regla de 3a: quien prende la bandera la regresa a su valor anterior.
+  v_via_prev := coalesce(current_setting('saskesita.via_rpc', true), '');
+  perform set_config('saskesita.via_rpc', 'on', true);
+  insert into public.comprobantes (pago_id, archivo_url, origen, acceso_id, subido_por, mime, tamano_bytes, sha256)
+  values (v_pago_id, p_ruta,
+          case when v_acc.por_sesion then 'cuenta' else 'enlace' end,
+          v_acc.acceso_id,
+          case when v_acc.por_sesion then p_auth_uid end,
+          v_obj.mime, v_obj.tamano::int, p_sha256)
+  returning id, ronda into v_id, v_ronda;
+  perform set_config('saskesita.via_rpc', v_via_prev, true);
+
+  select pe.estado into v_estado from public.pedidos pe where pe.id = v_acc.pedido_id;
+  return jsonb_build_object('ok', true, 'comprobante_id', v_id, 'ronda', v_ronda,
+                            'estado_pedido', v_estado, 'ya_registrado', false);
+end;
+$$;
+revoke all on function public.registrar_comprobante(text, text, uuid, text, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.registrar_comprobante(text, text, uuid, text, text, text, uuid) to service_role;
+
+-- ── 3c · «Mi pedido» ────────────────────────────────────────────────────────
+
+-- Stubs: 3d (§D) y 3e (§E) los redefinen con create or replace. Deben seguir
+-- siendo stable y sin escrituras, porque mi_pedido es stable.
+create or replace function public._mi_pedido_mixto(p_pedido_id uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select null::jsonb;
+$$;
+revoke all on function public._mi_pedido_mixto(uuid) from public, anon, authenticated, service_role;
+
+create or replace function public._mi_pedido_compensaciones(p_pedido_id uuid, p_por_sesion boolean)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select '[]'::jsonb;
+$$;
+revoke all on function public._mi_pedido_compensaciones(uuid, boolean) from public, anon, authenticated, service_role;
+
+create or replace function public._mi_pedido_cancelacion(p_pedido_id uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select '{"puede_cancelar": false, "solo_preventa": false, "cancelar_hasta": null, "devolucion": null}'::jsonb;
+$$;
+revoke all on function public._mi_pedido_cancelacion(uuid) from public, anon, authenticated, service_role;
+
+-- Lectura de la clienta (mapa §3.8). Sin acceso: null. Nunca lleva el id del
+-- pago; el id de un comprobante solo si es propio; la calle solo con sesión.
+create or replace function public.mi_pedido(p_numero text, p_token text, p_auth_uid uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc              record;
+  v_p                public.pedidos%rowtype;
+  v_pago             public.pagos%rowtype;
+  v_sub              record;
+  v_tipo             text;
+  v_paso             text;
+  v_puede_subir      boolean := false;
+  v_puede_reemplazar boolean := false;
+  v_motivo           text;
+  v_en_revision      int := 0;
+  v_rech             int := 0;
+  v_pago_json        jsonb;
+  v_banco            jsonb;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return null;
+  end if;
+  select * into v_p from public.pedidos pe where pe.id = v_acc.pedido_id;
+
+  select case
+           when v_p.metodo_pago = 'contra_entrega' then 'contra_entrega'
+           when count(*) filter (where i.es_preventa) = 0 then 'contado'
+           when count(*) filter (where not i.es_preventa) = 0 then 'preventa'
+           else 'mixto'
+         end
+    into v_tipo
+    from public.pedido_items i
+   where i.pedido_id = v_p.id;
+
+  select * into v_pago from public.pagos pg where pg.id = public._pago_vigente(v_p.id);
+  if v_pago.id is not null then
+    select * into v_sub from public._pago_subible(v_p.id);
+    select count(*) filter (where c.estado_revision = 'en_revision'),
+           count(distinct c.ronda) filter (where c.estado_revision = 'rechazado'
+                                             and coalesce(c.tipo_rechazo, 'otro') <> 'monto_incompleto')
+      into v_en_revision, v_rech
+      from public.comprobantes c
+     where c.pago_id = v_pago.id;
+    v_puede_subir := v_sub.pago_id is not distinct from v_pago.id and v_sub.motivo is null
+                     and v_en_revision < public._plazo('max_en_revision');
+    v_puede_reemplazar := v_sub.pago_id is not distinct from v_pago.id and v_sub.motivo is null
+                          and exists (select 1 from public.comprobantes c
+                                       where c.pago_id = v_pago.id and c.estado_revision = 'en_revision'
+                                         and public._comprobante_propio(c.id, v_acc.acceso_id, v_acc.por_sesion, p_auth_uid));
+    v_motivo := case when v_puede_subir then null else coalesce(v_sub.motivo, 'LIMITE_COMPROBANTES') end;
+    v_pago_json := jsonb_build_object(
+      'concepto', v_pago.concepto,
+      'tipo', v_pago.tipo,
+      'monto', v_pago.monto,
+      'vence_en', v_pago.vence_en,
+      'puede_subir', v_puede_subir,
+      'motivo_no_subir', v_motivo,
+      'puede_reemplazar', v_puede_reemplazar,
+      'intentos_restantes', greatest(public._plazo('max_rechazos')::int - v_rech, 0),
+      'ronda', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'id', case when r.propio then r.id end,
+                 'subido_en', r.subido_en,
+                 'estado', r.estado_revision,
+                 'propio', r.propio) order by r.subido_en, r.id)
+          from (select c.id, c.subido_en, c.estado_revision,
+                       public._comprobante_propio(c.id, v_acc.acceso_id, v_acc.por_sesion, p_auth_uid) as propio
+                  from public.comprobantes c
+                 where c.pago_id = v_pago.id and c.estado_revision = 'en_revision') r), '[]'::jsonb),
+      'rondas_previas', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'ronda', r.ronda,
+                 'estado', r.estado,
+                 'motivo_rechazo', r.motivo_rechazo,
+                 'revisado_en', r.revisado_en) order by r.ronda)
+          from (select c.ronda,
+                       (array_agg(c.estado_revision order by c.revisado_en desc nulls last))[1] as estado,
+                       max(c.motivo_rechazo) as motivo_rechazo,
+                       max(c.revisado_en) as revisado_en
+                  from public.comprobantes c
+                 where c.pago_id = v_pago.id
+                   and c.estado_revision in ('rechazado', 'archivado', 'aceptado')
+                 group by c.ronda) r), '[]'::jsonb));
+  end if;
+
+  if v_puede_subir then
+    v_banco := public._config('datos_bancarios');
+    v_banco := jsonb_build_object('banco', v_banco->>'banco', 'clabe', v_banco->>'clabe',
+                                  'titular', v_banco->>'titular');
+  end if;
+
+  -- Paso de la clienta (spec §1.6).
+  v_paso := case v_p.estado
+    when 'cancelado' then 'cancelado'
+    when 'entregado' then 'entregado'
+    when 'enviado' then 'enviado'
+    when 'en_reparto' then 'enviado'
+    when 'en_preparacion' then 'preparando'
+    when 'pagado' then 'pago_verificado'
+    when 'por_validar' then 'comprobante_recibido'
+    when 'preventa_anticipo' then
+      case when v_p.preventa_lista_en is null then 'apartado'
+           when v_pago.id is null or v_pago.concepto <> 'saldo' then 'apartado'
+           when v_pago.vence_en is null then 'llego'
+           when v_pago.vence_en > now() then 'liquidar'
+           else 'liquidar_vencido' end
+    when 'pendiente_pago' then
+      case when v_p.metodo_pago = 'contra_entrega' then 'pagas_al_recibir'
+           when v_pago.id is not null and v_pago.concepto in ('completo', 'anticipo') then 'esperando_pago'
+           else 'pago_no_aceptado' end
+  end;
+
+  return jsonb_build_object(
+    'numero', v_p.numero,
+    'estado', v_p.estado,
+    'paso', v_paso,
+    'tipo', v_tipo,
+    'metodo_pago', v_p.metodo_pago,
+    'creado_en', v_p.creado_en,
+    'linea', coalesce((
+      select jsonb_agg(jsonb_build_object('paso', e.paso, 'fecha', e.fecha) order by e.fecha, e.orden)
+        from (select 'creado'::text as paso, v_p.creado_en as fecha, 0::bigint as orden
+              union all
+              select a.datos_despues->>'estado', a.creado_en, a.id
+                from public.auditoria_pedidos a
+               where a.tabla = 'pedidos' and a.registro_id = v_p.id and a.accion = 'UPDATE'
+                 and a.datos_antes->>'estado' is distinct from a.datos_despues->>'estado'
+              union all
+              select 'llego', v_p.preventa_lista_en, 0
+               where v_p.preventa_lista_en is not null) e), '[]'::jsonb),
+    'renglones', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', i.id,
+               'producto_nombre', i.producto_nombre,
+               'variante_desc', i.variante_desc,
+               'cantidad', i.cantidad,
+               'precio_unitario', i.precio_unitario,
+               'es_preventa', i.es_preventa,
+               'anticipo_monto', i.anticipo_monto,
+               'saldo_monto', i.saldo_monto,
+               'llegada_prometida', i.llegada_prometida,
+               'llegada_registrada_en', i.llegada_registrada_en,
+               'cancelado_en', i.cancelado_en,
+               'cancelacion_causa', i.cancelacion_causa,
+               'detalles_empaque', i.detalles_empaque) order by i.producto_nombre, i.id)
+        from public.pedido_items i
+       where i.pedido_id = v_p.id), '[]'::jsonb),
+    'totales', jsonb_build_object(
+      'subtotal', v_p.subtotal,
+      'descuento', v_p.descuento,
+      'envio', v_p.envio_costo,
+      'total', v_p.total,
+      'saldo_aplicado', v_p.saldo_aplicado,
+      'pagado', (select coalesce(sum(coalesce(pg.monto_recibido, pg.monto)), 0)
+                   from public.pagos pg
+                  where pg.pedido_id = v_p.id and pg.estado = 'aprobado'),
+      'por_pagar_ahora', case when v_pago.id is not null and (v_p.estado <> 'cancelado' or v_puede_subir)
+                              then v_pago.monto else 0 end),
+    'pago', v_pago_json,
+    'datos_bancarios', v_banco,
+    'envio', jsonb_build_object(
+      'destinatario', v_p.direccion_envio->>'nombre_destinatario',
+      'calle', case when v_acc.por_sesion then v_p.direccion_envio->>'calle' end,
+      'colonia', v_p.direccion_envio->>'colonia',
+      'ciudad', v_p.direccion_envio->>'ciudad',
+      'cp', v_p.direccion_envio->>'cp',
+      'punto_entrega', v_p.direccion_envio->>'punto_entrega',
+      'paqueteria', v_p.paqueteria,
+      'guia', v_p.guia_tracking,
+      'guia_existencia', v_p.guia_existencia),
+    'cancelacion', case when v_p.estado = 'cancelado' then jsonb_build_object(
+      'motivo', v_p.motivo_cancelacion,
+      'cancelado_en', v_p.cancelado_en,
+      'origen', v_p.cancelado_origen,
+      'tardio_hasta', case when v_p.cancelado_origen in ('plazo', 'proveedor', 'clienta')
+                           then v_p.cancelado_en + make_interval(days => public._plazo('tardio_dias')::int) end)
+      end,
+    'compensaciones', public._mi_pedido_compensaciones(v_p.id, v_acc.por_sesion),
+    'cancelar', public._mi_pedido_cancelacion(v_p.id),
+    'mixto_atrasado', public._mi_pedido_mixto(v_p.id),
+    'terminos', jsonb_build_object('version', v_p.version_terminos, 'aceptados_en', v_p.acepto_terminos_en),
+    -- A.3: la regla efectiva (la misma de _regla_no_liquidada_efectiva, 3f): «o pierdes tu anticipo» solo en retener.
+    'regla_no_liquidada', case
+      when coalesce((select tv.incluye_pena_l2 from public.terminos_versiones tv
+                     where tv.version = v_p.version_terminos), false)
+        then case when v_p.regla_no_liquidada = 'retener' and v_p.acepto_pena_preventa_en is not null
+                  then 'retener' else 'saldo_a_favor' end
+      else coalesce(public._config('preventa_no_liquidada_legado') #>> '{}', 'saldo_a_favor')
+    end,
+    'contacto', jsonb_build_object(
+      'correo_enmascarado', public._enmascarar_correo(v_p.email),
+      'telefono_ultimos4', nullif(right(regexp_replace(coalesce(v_p.telefono, ''), '[^0-9]', '', 'g'), 4), ''),
+      'horario', public._config('horario_atencion')->>'texto'),
+    'por_sesion', coalesce(v_acc.por_sesion, false));
+end;
+$$;
+revoke all on function public.mi_pedido(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.mi_pedido(text, text, uuid) to service_role;
+
+-- ── 3c · mantenimiento [S] ──────────────────────────────────────────────────
+
+-- Archivos de pedidos/ sin comprobante registrado con esa ruta exacta. Con más
+-- del tope no devuelve nada (la ruta diaria no borra) y alerta.
+create or replace function public.subidas_huerfanas(p_dias int default 7, p_tope int default 20)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_rutas text[];
+begin
+  perform public._solo_servidor();
+  select coalesce(array_agg(o.name order by o.name), '{}')
+    into v_rutas
+    from storage.objects o
+   where o.bucket_id = 'comprobantes'
+     and o.name like 'pedidos/%'
+     and o.created_at < now() - make_interval(days => greatest(coalesce(p_dias, 7), 0))
+     and not exists (select 1 from public.comprobantes c where c.archivo_url = o.name);
+  if cardinality(v_rutas) > coalesce(p_tope, 20) then
+    return jsonb_build_object(
+      'rutas', '[]'::jsonb,
+      'alerta', format('Hay %s archivos huérfanos en pedidos/ (tope %s): revísalos antes de borrar.',
+                       cardinality(v_rutas), coalesce(p_tope, 20)));
+  end if;
+  return jsonb_build_object('rutas', to_jsonb(v_rutas), 'alerta', null);
+end;
+$$;
+revoke all on function public.subidas_huerfanas(int, int) from public, anon, authenticated;
+grant execute on function public.subidas_huerfanas(int, int) to service_role;
+
+-- Después del encendido (3k, Paso 6): un enlace_pedido por pedido abierto creado
+-- desde p_desde. La clave usa el epoch de p_desde, así que repetirlo no duplica;
+-- devuelve solo los nuevos.
+create or replace function public.anunciar_enlaces_pedidos_abiertos(p_desde timestamptz)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r   record;
+  v_n int := 0;
+begin
+  perform public._solo_servidor();
+  -- Apagada, el aviso nacería descartado y su clave bloquearía el anuncio real.
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    raise exception 'PEDIDO_CONFIABLE_INACTIVO';
+  end if;
+  for r in
+    select pe.id, 'seg:' || pe.id || ':enlace_pedido:' || floor(extract(epoch from p_desde))::bigint as clave
+      from public.pedidos pe
+     where pe.creado_en >= p_desde
+       and pe.eliminado_en is null
+       and pe.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado',
+                         'en_preparacion', 'enviado', 'en_reparto')
+     order by pe.creado_en
+  loop
+    -- _encolar_aviso devuelve el id existente si la clave ya estaba: se cuenta antes.
+    continue when exists (select 1 from public.avisos av where av.clave_idem = r.clave);
+    perform public._encolar_aviso(r.id, 'enlace_pedido', 'clienta', '{}'::jsonb, r.clave,
+                                  now() + interval '24 hours');
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end;
+$$;
+revoke all on function public.anunciar_enlaces_pedidos_abiertos(timestamptz) from public, anon, authenticated;
+grant execute on function public.anunciar_enlaces_pedidos_abiertos(timestamptz) to service_role;
 -- <<< 0036 §C
 
 
