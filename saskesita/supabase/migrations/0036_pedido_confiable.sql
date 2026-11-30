@@ -5289,7 +5289,10 @@ begin
                       where i.pedido_id = p_pedido_id and not i.es_preventa and i.cancelado_en is null);
   -- Lo de existencia sale con el envío original: el envío aparte ya no se presta (A.1.1).
   v_comps := v_comps || public._cerrar_envio_extra(p_pedido_id);
-  v_envio := case when v_queda then 0 else coalesce(v_p.envio_costo, 0) end;
+  -- Si lo de existencia ya salió con el envío extra y no queda preventa por enviar,
+  -- el envío original tampoco se presta (COH-03).
+  v_envio := case when v_queda and (v_r0 is not null or v_p.existencia_enviada_en is null) then 0
+                  else coalesce(v_p.envio_costo, 0) end;
 
   select * into b from public._bolsa(p_pedido_id);
   if v_retener then
@@ -5598,6 +5601,7 @@ declare
   v_saldo numeric;
   v_pago  uuid;
   v_prev  text;
+  v_env   uuid;
   b       record;
   k       record;
 begin
@@ -5745,6 +5749,19 @@ begin
       update public.pagos set cerrado_en = now(), cerrado_motivo = 'sistema'
        where pedido_id = p_pedido_id and concepto = 'saldo' and estado = 'pendiente' and cerrado_en is null;
       perform public._cerrar_envio_extra(p_pedido_id);
+      -- Lo de existencia ya salió con el envío extra: el envío original ya no se presta
+      -- (COH-03), sin bono. La revocación (3e) queda fuera hasta que el usuario lo decida.
+      if v_p.existencia_enviada_en is not null and p_causa <> 'revocacion' then
+        select * into b from public._bolsa(p_pedido_id);
+        v_dp := least(coalesce(v_p.envio_costo, 0), b.bp);
+        v_ds := least(coalesce(v_p.envio_costo, 0) - v_dp, b.bs);
+        if v_dp + v_ds > 0 then
+          v_env := public._crear_compensacion(p_pedido_id, 'envio_no_prestado', array['reembolso', 'credito'],
+                     v_dp, v_ds, null, null, 'esperando_eleccion', 'El envío no se prestó');
+          perform public._encolar_aviso(p_pedido_id, 'compensacion_ofrecida', 'clienta',
+                    jsonb_build_object('compensacion_id', v_env), 'comp_of:' || v_env, now() + interval '7 days');
+        end if;
+      end if;
       -- Su aviso es compensacion_ofrecida (abajo): sin el genérico de 3f («liquidaste tu preventa»).
       v_prev := current_setting('saskesita.aviso_especifico', true);
       perform set_config('saskesita.aviso_especifico', 'on', true);

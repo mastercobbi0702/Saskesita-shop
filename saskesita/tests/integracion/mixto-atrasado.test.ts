@@ -20,10 +20,17 @@ import {
 import {
   atrasar,
   codigoDe,
+  confirmado,
   datos,
+  entregarAvisosSaldo,
+  fijarRegla,
   pagosDe,
+  pagoSaldo,
   preventaVerificada,
   renglonesDe,
+  terminosConL2,
+  vencerSaldo,
+  vencerUno,
   type PedidoPreventa,
 } from "../helpers/preventas";
 import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
@@ -35,11 +42,13 @@ let nRef = 0;
 describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () => {
   let jefa: UsuarioPrueba;
   let auxiliar: UsuarioPrueba;
+  let l2: string;
 
   beforeAll(async () => {
     await asegurarConfig();
     jefa = await crearAdmin();
     auxiliar = await crearAdmin("auxiliar");
+    l2 = await terminosConL2(true);
   }, 120_000);
   afterAll(async () => {
     await limpiarTodo();
@@ -248,6 +257,84 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
     expect(codigoDe(await pedirEnvio(p))).toBe("MIXTO_NO_ATRASADO");
     expect(await pagosDe(p.id, "envio_extra")).toHaveLength(1);
   });
+
+  // Revisión final de 3d: lo de existencia ya salió con el envío extra y después se cae la
+  // preventa. La clienta pagó dos envíos y recibió uno: el original no se prestó (COH-03).
+  async function existenciaEnviada(): Promise<PedidoPreventa> {
+    const p = await mixto();
+    await pagarCargo(datos<Fila>(await pedirEnvio(p)).pago_id as string);
+    datos(
+      await auxiliar.sb.rpc("enviar_lo_de_existencia", {
+        p_pedido_id: p.id,
+        p_paqueteria: "estafeta",
+        p_guia: "GUIA123456",
+      }),
+    );
+    return p;
+  }
+  const vivas = async (pedidoId: string, causa: string) =>
+    (await compensacionesDe(pedidoId)).filter(
+      (c) => c.causa === causa && !["cancelada", "sin_efecto"].includes(c.estado as string),
+    );
+  /** Llega la preventa y su saldo vence (pena opcional), todo en una transacción. */
+  async function llegaYVence(p: PedidoPreventa, pena: boolean): Promise<string> {
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    const pago = (await pagoSaldo(p.id))!.id as string;
+    return confirmado(async (c) => {
+      await vencerSaldo(pago, 4, c);
+      if (pena) {
+        await fijarRegla(p.id, { regla: "retener", acepto: true, version: l2 }, c);
+        await entregarAvisosSaldo(p.id, pago, undefined, c);
+      }
+      return vencerUno(p.id, pago, c);
+    });
+  }
+
+  it("lo de existencia ya salió y el proveedor cancela la preventa: el envío original se compensa sin bono", async () => {
+    const p = await existenciaEnviada();
+
+    datos(
+      await jefa.sb.rpc("cancelar_preventa_renglones", {
+        p_pedido_id: p.id,
+        p_item_ids: [p.itemIds[1]],
+        p_causa: "proveedor",
+        p_motivo: "El proveedor ya no lo surte",
+      }),
+    );
+
+    expect(await vivas(p.id, "proveedor")).toMatchObject([{ monto_de_pago: 500 }]);
+    const envio = await vivas(p.id, "envio_no_prestado");
+    expect(envio).toMatchObject([
+      { pago_id: null, monto_de_pago: 200, estado: "esperando_eleccion", opciones: ["reembolso", "credito"] },
+    ]);
+    expect(envio[0].bono_pct ?? 0).toBe(0);
+    const aviso = (await avisosDePedido(p.id)).find((x) => x.clave_idem === `comp_of:${envio[0].id}`);
+    expect(aviso).toMatchObject({ tipo: "compensacion_ofrecida" });
+  });
+
+  it("lo de existencia ya salió y la preventa vence con pena: nace envio_no_prestado por el envío original", async () => {
+    const p = await existenciaEnviada();
+
+    expect(await llegaYVence(p, true)).toBe("vencido");
+
+    expect(await vivas(p.id, "no_liquidado")).toHaveLength(0);
+    expect(await vivas(p.id, "envio_no_prestado")).toMatchObject([
+      { pago_id: null, monto_de_pago: 200, opciones: ["reembolso", "credito"] },
+    ]);
+  });
+
+  it("lo de existencia ya salió y la preventa vence sin pena: el envío original va al saldo a favor", async () => {
+    const p = await existenciaEnviada();
+
+    expect(await llegaYVence(p, false)).toBe("vencido");
+
+    expect(await vivas(p.id, "no_liquidado")).toMatchObject([{ monto_de_pago: 700, sin_caducidad: true }]);
+  });
+
+  // Pendiente de decisión del usuario (dueño 3d; ver «Cambios propuestos al mapa» n.º 20 del plan):
+  // en los tres casos de arriba el pedido vuelve a `pagado` (la cola de envío) aunque ya no queda
+  // nada por mandar. La misma pregunta vale para la revocación de 3e por esa ruta.
+  it.todo("lo de existencia ya salió y la preventa se cae: estado final del pedido (hoy `pagado`)");
 
   it("sin acceso al pedido responde SIN_ACCESO", async () => {
     const p = await mixto();
