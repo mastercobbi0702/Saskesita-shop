@@ -10,6 +10,7 @@ import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/
 import { credencialesPresentes } from "../helpers/entorno";
 import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
 import {
+  codigoCancelacion,
   codigoDe,
   compensacionesDe,
   datos,
@@ -126,11 +127,13 @@ describe.skipIf(!HAY_DB)("marcar_devolucion_recibida y rechazar_devolucion (0036
       [id],
     );
     expect(d).toEqual({ estado: "compensada", compensacion_id: r.compensacion_id, recibida: true, enviado: true });
-    const mov = await sql<{ nota: string }>(
-      "select nota from public.movimientos_inventario where variante_id = $1 and delta = 2 and motivo = 'ajuste'",
+    // En el libro del pedido con la nota de las cancelaciones: una cancelación posterior no la repone otra vez.
+    const mov = await sql<{ pedido_id: string; nota: string; quien: boolean }>(
+      `select pedido_id, nota, usuario_admin_id is not null as quien from public.movimientos_inventario
+        where variante_id = $1 and delta = 2 and motivo = 'ajuste'`,
       [p.varianteIds[0]],
     );
-    expect(mov.map((m) => m.nota)).toContain(`devolución ${p.numero}`);
+    expect(mov).toEqual([{ pedido_id: p.id, nota: "reposicion_cancelacion", quien: true }]);
     expect(await tiposDeAviso(p.id)).toContain("devolucion_recibida");
     expect(await i7Rotos()).toEqual([]);
   });
@@ -376,6 +379,28 @@ describe.skipIf(!HAY_DB)("marcar_devolucion_recibida y rechazar_devolucion (0036
         devolucion_id: id,
         pedido_item_ids: [p.itemIds[0]],
       });
+      expect(await i7Rotos()).toEqual([]);
+    });
+
+    it("recibida la devolución, cancelar después el total no vuelve a reponer la pieza que ya reingresó", async () => {
+      const { p, id } = await revertida();
+      datos(await recibir(auxiliar, id));
+      const e0 = await inventarioDe(p.varianteIds[0]);
+      const { codigo } = await codigoCancelacion(p);
+
+      const r = datos<{ ok: boolean; total: boolean }>(
+        await DB.rpc("cancelar_por_clienta", {
+          p_numero: p.numero,
+          p_token: p.token,
+          p_auth_uid: null,
+          p_codigo: codigo,
+          p_item_ids: null,
+        }),
+      );
+
+      expect(r).toMatchObject({ ok: true, total: true });
+      expect((await pedidoDe(p.id)).estado).toBe("cancelado");
+      expect((await inventarioDe(p.varianteIds[0])).stock_actual, "sin pieza fantasma").toBe(e0.stock_actual);
       expect(await i7Rotos()).toEqual([]);
     });
 

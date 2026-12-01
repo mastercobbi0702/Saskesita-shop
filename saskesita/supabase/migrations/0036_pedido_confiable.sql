@@ -7097,14 +7097,23 @@ begin
                              where i.pedido_id = v.id and i.cancelado_en is null
                                and not (i.id = any (v_items)));
 
-  -- Reingreso de lo que volvió (el enum motivo_movimiento no tiene valor propio: se usa «ajuste» con la nota).
+  -- Reingreso de lo que volvió, en el libro del pedido con la nota de las cancelaciones:
+  -- así una cancelación posterior (T21: la reversa de la pena deja el pedido vivo) netea
+  -- esta pieza y no la repone dos veces (mismo criterio que el ajuste de §D al vencer).
   for r in select variante_id, sum(cantidad)::int as c
              from public.pedido_items
             where id = any (v_items) and variante_id is not null
             group by variante_id
             order by variante_id
   loop
-    perform public.ajustar_inventario(r.variante_id, r.c, 'ajuste', 'devolución ' || v.numero);
+    perform 1 from public.inventario where variante_id = r.variante_id for update;
+    update public.inventario
+       set stock_actual = stock_actual + r.c, actualizado_en = now()
+     where variante_id = r.variante_id;
+    insert into public.movimientos_inventario (variante_id, delta, motivo, pedido_id, usuario_admin_id, nota)
+    values (r.variante_id, r.c, 'ajuste', v.id,
+            (select ua.id from public.usuarios_admin ua where ua.auth_user_id = auth.uid() limit 1),
+            'reposicion_cancelacion');
   end loop;
 
   if v_full then
