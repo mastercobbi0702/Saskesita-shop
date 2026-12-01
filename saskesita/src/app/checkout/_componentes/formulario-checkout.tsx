@@ -147,6 +147,15 @@ export default function FormularioCheckout({
   // Copia legal de la fase 3: solo con la tienda encendida (mapa §7).
   const legal = config.pedidoConfiableActivo;
   const pidePena = legal && saldoPosterior > 0;
+  // La casilla de la pena vale para el anticipo y el saldo que leyó: si cambian,
+  // se desmarca y se limpia su error (ajuste de estado durante el render).
+  const cifrasPena = `${resumen.preventa.reduce((s, r) => s + r.elegido, 0)}|${saldoPosterior}`;
+  const [cifrasLeidas, setCifrasLeidas] = useState(cifrasPena);
+  if (cifrasLeidas !== cifrasPena) {
+    setCifrasLeidas(cifrasPena);
+    setAceptaPena(false);
+    setErroresCasillas((e) => ({ ...e, pena: undefined }));
+  }
 
   const itemsResumen = useMemo(() => articulos, [articulos]);
 

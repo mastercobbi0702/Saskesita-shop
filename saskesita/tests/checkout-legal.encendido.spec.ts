@@ -118,6 +118,21 @@ test.describe("E2E · checkout legal con la tienda encendida (3h)", () => {
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
     await expect(page.getByText("Para apartar tu preventa, acepta sus condiciones.")).toBeVisible();
 
+    // Fix ronda 1: la casilla vale para las cifras que leyó. Si cambia el anticipo
+    // (a mano o con «Pagar completo») se desmarca y se limpia su error; si el saldo
+    // llega a 0 y vuelve, reaparece sin marcar.
+    await pena.check();
+    const anticipo = page.getByLabel(/Anticipo de hoy/);
+    await anticipo.fill("400");
+    await expect(pena).not.toBeChecked();
+    await expect(page.getByText("Para apartar tu preventa, acepta sus condiciones.")).toBeHidden();
+    await pena.check();
+    await page.getByRole("button", { name: "Pagar completo" }).click();
+    await expect(pena).toBeHidden();
+    await anticipo.fill("300");
+    await expect(pena).toBeVisible();
+    await expect(pena).not.toBeChecked();
+
     await pena.check();
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
