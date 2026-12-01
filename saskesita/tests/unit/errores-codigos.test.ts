@@ -4,7 +4,7 @@
  * español, sin palabras prohibidas, y lo desconocido cae a un genérico.
  */
 import { describe, expect, it } from "vitest";
-import { CODIGOS_ERROR, codigoDe, mensajeDeError } from "@/lib/errores/codigos";
+import { CODIGOS_ERROR, codigoDe, conFallo, mensajeDeError } from "@/lib/errores/codigos";
 
 /** Copia literal de la tabla §3.7 del mapa, más MODO_INVALIDO y PEDIDO_INEXISTENTE (3c). */
 const DEL_CONTRATO = [
@@ -76,5 +76,17 @@ describe("codigoDe", () => {
     expect(codigoDe("duplicate key value violates unique constraint")).toBeNull();
     expect(codigoDe("ERROR XYZ_DESCONOCIDO")).toBeNull();
     expect(codigoDe(undefined)).toBeNull();
+  });
+});
+
+describe("conFallo", () => {
+  it("deja pasar el resultado de la acción", async () => {
+    expect(await conFallo(Promise.resolve({ ok: true as const, n: 1 }))).toEqual({ ok: true, n: 1 });
+    expect(await conFallo(Promise.resolve({ ok: false as const, error: "x" }))).toEqual({ ok: false, error: "x" });
+  });
+
+  it("si la acción rechaza (red caída u origen ajeno) devuelve el mensaje genérico, sin código crudo", async () => {
+    const r = await conFallo(Promise.reject(new Error("ORIGEN_INVALIDO")));
+    expect(r).toEqual({ ok: false, error: GENERICO });
   });
 });

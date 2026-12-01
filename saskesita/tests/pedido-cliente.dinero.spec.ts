@@ -123,7 +123,7 @@ test.describe("E2E · detalle de pedido en Mi cuenta (crea pedido real)", () => 
       .getByRole("radio", { name: /Transferencia manual/ })
       .check({ force: true });
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
 
     // El pedido quedó ligado al cliente (el RLS de la página depende de eso).

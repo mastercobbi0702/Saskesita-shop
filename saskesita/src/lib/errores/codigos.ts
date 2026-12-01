@@ -124,3 +124,18 @@ export function codigoDe(mensaje: string | null | undefined): CodigoError | null
   }
   return null;
 }
+
+/**
+ * Espera una Server Action desde un componente: si la promesa rechaza (red
+ * caída u origen ajeno) devuelve el mensaje genérico en vez de dejar el botón
+ * en «Subiendo…» o mandar la pantalla al `error.tsx`.
+ */
+export async function conFallo<T extends { ok: boolean }>(
+  accion: Promise<T>,
+): Promise<T | { ok: false; error: string }> {
+  try {
+    return await accion;
+  } catch {
+    return { ok: false, error: mensajeDeError(null) };
+  }
+}
