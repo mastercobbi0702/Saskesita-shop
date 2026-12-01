@@ -54,6 +54,8 @@ const MENSAJES = {
   CUPON_NO_APLICA_PREVENTA: "Los cupones no aplican a pedidos con preventa.",
   // De 0004–0033, que la fila 3b del mapa conserva.
   METODO_NO_ES_EFECTIVO: "Este pedido no es de pago contra entrega.",
+  // «Pagado» pasa por registrar_pago_efectivo (0033), que lanza este código.
+  PEDIDO_CANCELADO: "Este pedido ya estaba cancelado; no se puede cobrar.",
   EMAIL_INVALIDO: "El correo no es válido.",
   VARIANTE_INEXISTENTE: "Una pieza de tu carrito ya no existe. Quítala e inténtalo de nuevo.",
   INVENTARIO_INEXISTENTE:

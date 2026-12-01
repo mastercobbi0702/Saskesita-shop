@@ -15,7 +15,9 @@ import {
 import { motivoNoReactivable } from "@/lib/comprobantes/revision";
 import { createClient } from "@/lib/supabase/server";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
+import { AccionesEsperando } from "./_componentes/acciones-esperando";
 import { AccionesRonda } from "./_componentes/acciones-ronda";
+import { ExtenderEnBloque } from "./_componentes/extender-en-bloque";
 import { ListaArchivados } from "./_componentes/lista-archivados";
 import { TarjetaEsperando } from "./_componentes/tarjeta-esperando";
 import { TarjetaRonda } from "./_componentes/tarjeta-ronda";
@@ -119,15 +121,20 @@ export default async function PaginaComprobantes({
     const c = await cargarEsperando(supabase, pagina, pedidoId);
     total = c.ok ? c.total : 0;
     lista = (
-      <Resultado carga={c} vacio={VACIO.esperando}>
-        {(filas) => (
-          <ul className={REJILLA}>
-            {filas.map((f) => (
-              <TarjetaEsperando key={f.pago_id} fila={f} />
-            ))}
-          </ul>
-        )}
-      </Resultado>
+      <>
+        {esAdministradora ? <ExtenderEnBloque /> : null}
+        <Resultado carga={c} vacio={VACIO.esperando}>
+          {(filas) => (
+            <ul className={REJILLA}>
+              {filas.map((f) => (
+                <TarjetaEsperando key={f.pago_id} fila={f}>
+                  <AccionesEsperando fila={f} />
+                </TarjetaEsperando>
+              ))}
+            </ul>
+          )}
+        </Resultado>
+      </>
     );
   } else if (pestana === "archivados") {
     const c = await cargarArchivados(supabase, pagina, pedidoId);

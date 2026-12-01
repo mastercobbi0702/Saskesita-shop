@@ -1,16 +1,16 @@
 "use server";
 
+import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { createClient } from "@/lib/supabase/server";
 import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
 import { correoPreventaLista } from "@/lib/correo/plantillas";
+import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-panel";
 
 /**
- * Server Actions de la liquidación de preventas.
- *
- * Envuelven RPCs SECURITY DEFINER de 0014 (`marcar_preventa_lista`,
- * `crear_pago_saldo_preventa`) que validan permisos del lado del servidor
- * (`es_admin()` / pertenencia del pedido al cliente con sesión). Aquí solo se
- * traduce el error a un mensaje amable y se devuelve un resultado tipado.
+ * Server Actions de las preventas del panel. Envuelven RPC que revisan el rol en
+ * la BD. `marcarPreventaListaAction` (con su correo directo) se va en la Tarea 12
+ * de 3i, junto con el botón viejo del detalle; `crearPagoSaldoAction` se borró
+ * porque la clienta ya no liquida desde la tienda web (el saldo lo cobra el panel).
  */
 
 export type ResultadoAccion = { ok: true } | { ok: false; error: string };
@@ -23,9 +23,20 @@ const MENSAJES_LLEGADA: Record<string, string> = {
   ROL_INSUFICIENTE: "Tu rol no puede registrar la llegada de una preventa.",
 };
 
-export type ResultadoPagoSaldo =
-  | { ok: true; pagoId: string; monto: number }
-  | { ok: false; error: string };
+/**
+ * «Ya le avisé por WhatsApp» (spec §3.6): fija el plazo de 7 días de un saldo
+ * que esperaba aviso y encola `preventa_llego` (sin el correo no hay pena, A.3).
+ */
+export async function iniciarPlazoLiquidacionAction(
+  pagoId: string,
+  pedidoId: string,
+): Promise<ResultadoPanel> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  const r = resolverRpc(await supabase.rpc("iniciar_plazo_liquidacion", { p_pago_id: pagoId }));
+  if (r.ok) avisarDespues(pedidoId);
+  return r;
+}
 
 /**
  * (Admin) Marca una preventa como lista para liquidar: la pieza llegó. Al
@@ -71,25 +82,4 @@ export async function marcarPreventaListaAction(
   }
 
   return { ok: true };
-}
-
-/**
- * (Cliente con sesión) Genera el pago del saldo de su preventa. La RPC valida
- * que el pedido sea suyo, esté en `preventa_anticipo` y lista para liquidar; es
- * idempotente (si ya existe un pago de saldo pendiente, lo devuelve).
- */
-export async function crearPagoSaldoAction(
-  pedidoId: string,
-): Promise<ResultadoPagoSaldo> {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase.rpc("crear_pago_saldo_preventa", {
-    p_pedido_id: pedidoId,
-  });
-  if (error || !data) {
-    return { ok: false, error: "No se pudo generar el pago del saldo." };
-  }
-
-  const res = data as { ok: boolean; pago_id: string; monto: number };
-  return { ok: true, pagoId: res.pago_id, monto: res.monto };
 }
