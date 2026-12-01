@@ -88,6 +88,15 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
       testMatch: /.*\.a11y\.spec\.ts/,
     },
+
+    // Fase 3 encendida (3h): enciende `pedido_confiable` en la base LOCAL y la
+    // regresa al terminar. Corre SOLA y solo con la variable:
+    //   PRUEBA_ENCENDIDO=1 npx playwright test --project=encendido --workers 1
+    {
+      name: "encendido",
+      use: { ...devices["Desktop Chrome"] },
+      testMatch: /.*\.encendido\.spec\.ts/,
+    },
   ],
 
   // Corremos contra el BUILD DE PRODUCCIÓN (no `next dev`): sin Fast Refresh ni

@@ -7,6 +7,8 @@ import {
 } from "@/lib/datos/pedidos";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import SellosPago from "@/components/tienda/SellosPago";
+import { QuienTeVende } from "@/components/legal/QuienTeVende";
+import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
 import FormularioCheckout from "./_componentes/formulario-checkout";
 
 export const metadata: Metadata = {
@@ -55,6 +57,10 @@ export default async function CheckoutPage() {
             config={config}
             saldoDisponible={saldoDisponible}
             mercadoPagoActivo={mpActivo}
+            quienTeVende={<QuienTeVende config={config} />}
+            avisoPrivacidad={
+              <AvisoSimplificado contexto="checkout" activo={config.pedidoConfiableActivo} />
+            }
           />
         </div>
       </main>

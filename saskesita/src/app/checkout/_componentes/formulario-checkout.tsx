@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition } from "react";
-import type { HTMLAttributes } from "react";
+import { lazy, Suspense, useMemo, useRef, useState, useTransition } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useCarrito } from "@/lib/carrito/contexto";
@@ -19,10 +19,16 @@ import { calcularEnvio } from "@/lib/envio/tarifa";
 import { anticipoParaEnviar, calcularResumen } from "@/lib/checkout/resumen";
 import { NOMBRE_PAQUETERIA } from "@/lib/checkout/entrega";
 import { ControlAnticipo } from "./control-anticipo";
+import type { ErroresCasillas } from "./casillas-legales";
 import {
   PUNTOS_ENTREGA_ACAPULCO,
   esPuntoEntregaValido,
 } from "@/lib/constantes";
+
+// Copia legal de la fase 3 (A.5): módulo aparte y perezoso, solo con la tienda
+// encendida (la «tienda apagada» no paga su peso; H1 del preflight). `lazy` y no
+// `next/dynamic`: ahorra su envoltorio y el formulario no se pinta en el servidor.
+const BloqueLegal = lazy(() => import("./bloque-legal"));
 
 const PAQUETERIAS: { id: Paqueteria; nombre: string; dias: string }[] = [
   { id: "estafeta", nombre: "Estafeta", dias: "5–10 días hábiles" },
@@ -69,10 +75,16 @@ export default function FormularioCheckout({
   config,
   saldoDisponible,
   mercadoPagoActivo,
+  quienTeVende,
+  avisoPrivacidad,
 }: {
   config: ConfigCheckout;
   saldoDisponible: number;
   mercadoPagoActivo: boolean;
+  /** «Quién te vende» (3g); lo pinta el servidor. */
+  quienTeVende: ReactNode;
+  /** Aviso de privacidad simplificado (3g); lo pinta el servidor. */
+  avisoPrivacidad: ReactNode;
 }) {
   const { articulos, cargado, vaciar } = useCarrito();
   const [pendiente, startTransition] = useTransition();
@@ -95,6 +107,11 @@ export default function FormularioCheckout({
   const [usarSaldo, setUsarSaldo] = useState(false);
   // Anticipo elegido por renglón de preventa (§9.1); si falta, el mínimo.
   const [anticipos, setAnticipos] = useState<Record<string, number>>({});
+  // Casillas de aceptación (A.3; docs/legal §4.4): nacen sin marcar.
+  const [aceptaTerminos, setAceptaTerminos] = useState(false);
+  const [aceptaPena, setAceptaPena] = useState(false);
+  const [aceptaPrivacidad, setAceptaPrivacidad] = useState(false);
+  const [erroresCasillas, setErroresCasillas] = useState<ErroresCasillas>({});
   // Cupón (solo aplica a pedidos de contado, sin preventa).
   const [cuponInput, setCuponInput] = useState("");
   const [cupon, setCupon] = useState<{
@@ -127,6 +144,9 @@ export default function FormularioCheckout({
     resumen;
   const aPagarFinal = resumen.aPagar;
   const envioGratis = subtotal >= config.umbralEnvioGratis;
+  // Copia legal de la fase 3: solo con la tienda encendida (mapa §7).
+  const legal = config.pedidoConfiableActivo;
+  const pidePena = legal && saldoPosterior > 0;
 
   const itemsResumen = useMemo(() => articulos, [articulos]);
 
@@ -180,6 +200,20 @@ export default function FormularioCheckout({
     if (metodoPago === "contra_entrega" && !esPuntoEntregaValido(puntoEntrega))
       return setError("Elige un punto de entrega en Acapulco.");
 
+    if (legal) {
+      const faltan: ErroresCasillas = {
+        terminos: aceptaTerminos ? undefined : "Para continuar, acepta los Términos y la Política de cancelaciones.",
+        pena: !pidePena || aceptaPena ? undefined : "Para apartar tu preventa, acepta sus condiciones.",
+        privacidad: aceptaPrivacidad ? undefined : "Para continuar, confirma que leíste el Aviso de privacidad.",
+      };
+      setErroresCasillas(faltan);
+      const primera = (["terminos", "pena", "privacidad"] as const).find((k) => faltan[k]);
+      if (primera) {
+        document.getElementById(`acepta-${primera}`)?.focus();
+        return;
+      }
+    }
+
     // A partir de aquí el envío es válido: marcamos para impedir reenvíos.
     yaEnviado.current = true;
 
@@ -203,6 +237,9 @@ export default function FormularioCheckout({
           metodoPago,
           usarSaldo,
           cupon: cupon?.codigo,
+          aceptaTerminos,
+          aceptaPrivacidad,
+          aceptaPenaPreventa: pidePena && aceptaPena,
           items: articulos.map((a) => {
             const r = resumen.preventa.find((p) => p.varianteId === a.varianteId);
             return {
@@ -579,7 +616,10 @@ export default function FormularioCheckout({
         </div>
 
         {/* Resumen */}
-        <div className="min-w-0 rounded-[16px] border border-linea bg-white p-6 md:sticky md:top-5">
+        <div
+          // Con la copia legal el resumen es más alto que la pantalla: fijo no se alcanzaría el botón.
+          className={`min-w-0 rounded-[16px] border border-linea bg-white p-6 ${legal ? "" : "md:sticky md:top-5"}`}
+        >
           <h2 className="mb-[14px] font-serif text-[20px]">Tu pedido</h2>
 
           {itemsResumen.map((a) => (
@@ -748,6 +788,28 @@ export default function FormularioCheckout({
             </div>
           )}
 
+          {legal && (
+            <Suspense fallback={null}>
+              <BloqueLegal
+                config={config}
+                articulos={articulos}
+                resumen={resumen}
+                metodo={metodoPago}
+                paqueteria={paqueteria}
+                aceptaTerminos={aceptaTerminos}
+                onTerminos={setAceptaTerminos}
+                aceptaPena={aceptaPena}
+                onPena={setAceptaPena}
+                aceptaPrivacidad={aceptaPrivacidad}
+                onPrivacidad={setAceptaPrivacidad}
+                pidePena={pidePena}
+                errores={erroresCasillas}
+                avisoPrivacidad={avisoPrivacidad}
+                quienTeVende={quienTeVende}
+              />
+            </Suspense>
+          )}
+
           {/* Mensaje de error anunciado por lectores de pantalla (aria-live). */}
           {error && (
             <div
@@ -763,31 +825,42 @@ export default function FormularioCheckout({
             disabled={pendiente}
             className="mt-4 block w-full py-[15px] tracking-[0.1em] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {pendiente ? "Procesando…" : "Confirmar pedido →"}
+            {pendiente ? "Procesando…" : "Confirmar pedido"}
           </Boton>
           {/* Aviso legal: la compradora entrega datos personales aquí, así que
               debe ver y poder abrir el aviso de privacidad y los términos antes
               de confirmar (LFPDPPP). Abren en pestaña nueva para no perder el
               formulario a medio llenar. */}
-          <p className="mt-3 text-center text-[12px] leading-relaxed text-gris">
-            Al confirmar tu pedido aceptas nuestros{" "}
-            <Link
-              href="/legal/terminos"
-              target="_blank"
-              className="underline hover:text-tinta"
-            >
-              Términos y condiciones
-            </Link>{" "}
-            y el{" "}
-            <Link
-              href="/legal/aviso-privacidad"
-              target="_blank"
-              className="underline hover:text-tinta"
-            >
-              Aviso de privacidad
-            </Link>
-            .
-          </p>
+          {!legal && (
+            <p className="mt-3 text-center text-[12px] leading-relaxed text-gris">
+              Al confirmar tu pedido aceptas nuestros{" "}
+              <Link
+                href="/legal/terminos"
+                target="_blank"
+                className="underline hover:text-tinta"
+              >
+                Términos y condiciones
+              </Link>{" "}
+              y el{" "}
+              <Link
+                href="/legal/aviso-privacidad"
+                target="_blank"
+                className="underline hover:text-tinta"
+              >
+                Aviso de privacidad
+              </Link>
+              .
+            </p>
+          )}
+          {legal && (
+            <p className="mt-2 text-center text-[12px] text-gris">
+              {metodoPago === "contra_entrega"
+                ? "Al confirmar, apartamos tu pedido 72 horas."
+                : metodoPago === "mercadopago"
+                  ? "Al confirmar, te llevamos a Mercado Pago."
+                  : "Al confirmar, apartamos tus piezas y te damos los datos para pagar."}
+            </p>
+          )}
           <Link
             href="/carrito"
             className="mt-3 block text-center text-[12.5px] text-gris underline hover:text-tinta"
