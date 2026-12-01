@@ -28,6 +28,18 @@ const cabecerasSeguridad = [
   },
 ];
 
+/**
+ * «Mi pedido» y el enlace del correo (spec §3.8): nunca en caché compartida,
+ * sin Referer (la URL de /p lleva el token) y fuera de los buscadores. Van
+ * DESPUÉS de la regla global: si dos reglas ponen la misma cabecera, gana la
+ * última (headers.md, «Header Overriding Behavior»).
+ */
+const cabecerasPrivadas = [
+  { key: "Cache-Control", value: "private, no-store" },
+  { key: "Referrer-Policy", value: "no-referrer" },
+  { key: "X-Robots-Tag", value: "noindex" },
+];
+
 const nextConfig: NextConfig = {
   // No anunciar el framework en la cabecera `X-Powered-By` (menos huella para
   // un atacante que busca versiones vulnerables). INFO de la auditoría.
@@ -55,7 +67,11 @@ const nextConfig: NextConfig = {
     ],
   },
   async headers() {
-    return [{ source: "/:path*", headers: cabecerasSeguridad }];
+    return [
+      { source: "/:path*", headers: cabecerasSeguridad },
+      { source: "/pedido/:path*", headers: cabecerasPrivadas },
+      { source: "/p/:path*", headers: cabecerasPrivadas },
+    ];
   },
 };
 
