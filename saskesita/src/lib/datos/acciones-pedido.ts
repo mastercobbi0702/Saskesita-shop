@@ -213,20 +213,25 @@ export async function crearPedidoAction(
   });
 
   // Mercado Pago: la preferencia se crea aquí porque la cookie del enlace
-  // (Path=/pedido/<numero>) no llega a /checkout. Si falla, «Mi pedido»
-  // ofrece «Pagar ahora» (C-005).
+  // (Path=/pedido/<numero>) no llega a /checkout. Si falla —incluso si `fetch` lanza por un
+  // corte de red— el pedido ya existe: se responde ok sin enlace y «Mi pedido» ofrece
+  // «Pagar ahora» (C-005). Rechazar aquí haría reintentar a la clienta y duplicaría el pedido.
   let urlPago: string | null = null;
   if (entrada.metodoPago === "mercadopago" && Number(r.a_pagar_hoy ?? 0) > 0) {
-    const pref = await crearPreferencia({
-      numero,
-      descripcion: `Pedido ${numero} · Saskesita`,
-      monto: Number(r.a_pagar_hoy),
-      email: entrada.email,
-      baseUrl: await baseDelSitio(),
-      venceEn: r.pago_vence_en ?? null,
-    });
-    if ("url" in pref) urlPago = pref.url;
-    else capturarError("pago.mp.iniciar_fallo", pref.error, { numero });
+    try {
+      const pref = await crearPreferencia({
+        numero,
+        descripcion: `Pedido ${numero} · Saskesita`,
+        monto: Number(r.a_pagar_hoy),
+        email: entrada.email,
+        baseUrl: await baseDelSitio(),
+        venceEn: r.pago_vence_en ?? null,
+      });
+      if ("url" in pref) urlPago = pref.url;
+      else capturarError("pago.mp.iniciar_fallo", pref.error, { numero });
+    } catch (e) {
+      capturarError("pago.mp.iniciar_fallo", e, { numero });
+    }
   }
 
   return { ok: true, numero, urlPago };

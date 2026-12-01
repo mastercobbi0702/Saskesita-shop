@@ -153,6 +153,15 @@ describe("3h · crearPedidoAction", () => {
     });
   });
 
+  it("Mercado Pago lanza (corte de red): el pedido ya existe, responde ok sin enlace y alerta", async () => {
+    m.obtenerConfigCheckout.mockResolvedValue({ pedidoConfiableActivo: false, mercadoPagoActivo: true });
+    const corte = new TypeError("fetch failed");
+    m.crearPreferencia.mockRejectedValue(corte);
+    const r = await crearPedidoAction({ ...ENTRADA, metodoPago: "mercadopago" });
+    expect(r).toEqual({ ok: true, numero: "SK-01023", urlPago: null });
+    expect(m.capturarError).toHaveBeenCalledWith("pago.mp.iniciar_fallo", corte, { numero: "SK-01023" });
+  });
+
   it("errores: los de negocio se traducen sin alertar; los inesperados alertan", async () => {
     admin.rpc.mockImplementation(async (n: string) =>
       n === "crear_pedido" ? { data: null, error: { message: "FALTA_ACEPTAR_TERMINOS" } } : { data: null, error: null },
