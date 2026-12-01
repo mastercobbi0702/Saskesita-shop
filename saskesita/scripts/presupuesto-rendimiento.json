@@ -11,7 +11,8 @@
       "/legal/terminos": 132.6,
       "/checkout": 134,
       "/cuenta": 133.4,
-      "/confirmacion/[numero]": 133.7,
+      "/pedido/[numero]": 142,
+      "/pedido/recuperar": 136.4,
       "/login": 125.7,
       "/panel": 129.6
     },
@@ -26,7 +27,8 @@
       "/legal/terminos": 762.7,
       "/checkout": 1156.5,
       "/cuenta": 1192.6,
-      "/confirmacion/[numero]": 1195.6,
+      "/pedido/[numero]": 1257.4,
+      "/pedido/recuperar": 1226.4,
       "/login": 1063.7,
       "/panel": 1083.6
     },
@@ -51,7 +53,9 @@
     "/login",
     "/cuenta",
     "/panel",
-    "/confirmacion/[numero]"
+    "/confirmacion/[numero]",
+    "/pedido/[numero]",
+    "/pedido/recuperar"
   ],
   "matcher": {
     "pasan": [

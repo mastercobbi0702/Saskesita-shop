@@ -9,7 +9,6 @@ import {
 } from "@/lib/archivos/firma-archivo";
 import { confirmarSubidaAction, prepararSubidaAction } from "@/lib/datos/acciones-mi-pedido";
 import { mensajeDeError } from "@/lib/errores/codigos";
-import { createClient } from "@/lib/supabase/client";
 
 /**
  * Subida del comprobante (spec §5), igual para la invitada por enlace, la
@@ -71,6 +70,8 @@ export function SubirComprobante({
       if (cuerpo.size > TAMANO_MAXIMO) return fallar("El archivo pesa más de 5 MB.");
       const prep = await prepararSubidaAction(numero, cuerpo.type, cuerpo.size, modo, reemplazaId);
       if (!prep.ok) return fallar(prep.error);
+      // Perezoso: supabase-js (~55 KB br) solo se baja al subir, no con la página.
+      const { createClient } = await import("@/lib/supabase/client");
       const { error: errorSubida } = await createClient()
         .storage.from("comprobantes")
         .uploadToSignedUrl(prep.ruta, prep.token, cuerpo, { contentType: cuerpo.type });
