@@ -24,20 +24,29 @@ function remitente(): string {
 }
 
 interface OpcionesCorreo {
-  para: string;
+  para: string | string[];
   asunto: string;
   html: string;
+  /** Versión de texto plano (los avisos de la bandeja la llevan siempre). */
+  texto?: string;
+  /** Dirección para responder (el correo de contacto de la tienda). */
+  responderA?: string;
+  /** `Idempotency-Key` de Resend: el mismo aviso nunca sale dos veces. */
+  llaveIdempotencia?: string;
 }
 
 /**
- * Envía un correo. Devuelve `{ ok }`. Nunca lanza: un fallo de correo no debe
- * tumbar el flujo de negocio (el pedido ya se creó, etc.).
+ * Envía un correo. Devuelve `{ ok, status }`. Nunca lanza: un fallo de correo
+ * no debe tumbar el flujo de negocio (el pedido ya se creó, etc.).
  */
 export async function enviarCorreo({
   para,
   asunto,
   html,
-}: OpcionesCorreo): Promise<{ ok: boolean }> {
+  texto,
+  responderA,
+  llaveIdempotencia,
+}: OpcionesCorreo): Promise<{ ok: boolean; status?: number }> {
   const clave = process.env.RESEND_API_KEY;
   if (!clave) return { ok: false }; // correo desactivado
 
@@ -47,12 +56,15 @@ export async function enviarCorreo({
       headers: {
         Authorization: `Bearer ${clave}`,
         "Content-Type": "application/json",
+        ...(llaveIdempotencia ? { "Idempotency-Key": llaveIdempotencia } : {}),
       },
       body: JSON.stringify({
         from: remitente(),
         to: para,
         subject: asunto,
         html,
+        ...(texto ? { text: texto } : {}),
+        ...(responderA ? { reply_to: responderA } : {}),
       }),
       // Timeout duro: si Resend no responde en 8 s, abortamos en vez de colgar
       // la petición (el correo es best-effort y el flujo no debe esperarlo).
@@ -68,7 +80,7 @@ export async function enviarCorreo({
         detalle: detalle.slice(0, 500),
       });
     }
-    return { ok: res.ok };
+    return { ok: res.ok, status: res.status };
   } catch (e) {
     log("warn", "correo.envio_excepcion", {
       asunto,
