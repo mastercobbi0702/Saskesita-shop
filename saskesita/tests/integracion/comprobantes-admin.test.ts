@@ -103,9 +103,9 @@ describe.skipIf(!hay)("cargadores de «Comprobantes» (3i)", () => {
 
     const a = await cargarRondas(aux.sb, "tardios", 0, plazo.id);
     const b = await cargarRondas(aux.sb, "tardios", 0, clienta.id);
-    expect(a.ok && a.filas[0].la_clienta_cancelo).toBe(false);
-    expect(a.ok && a.filas[0].fuera_de_ventana).toBe(false);
-    expect(b.ok && b.filas[0].la_clienta_cancelo).toBe(true);
+    // toMatchObject y no `a.ok && …`: con {ok:false} el `toBe(false)` pasaría en vacío.
+    expect(a).toMatchObject({ ok: true, filas: [{ la_clienta_cancelo: false, fuera_de_ventana: false }] });
+    expect(b).toMatchObject({ ok: true, filas: [{ la_clienta_cancelo: true }] });
     expect(await cargarRondas(aux.sb, "por-revisar", 0, plazo.id)).toMatchObject({
       ok: true,
       total: 0,
