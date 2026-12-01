@@ -160,7 +160,8 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
     expect(pre).toMatchObject({ cancelado_en: null, saldo: 500, piezas_apartadas: 1 });
   });
 
-  it("mixto con lo de existencia ya enviado: no aplica y el pago sigue cerrado", async () => {
+  // El envío original ya se usó. El n.º 20 (enviado con la guía de lo de existencia) sí revierte: mixto-atrasado.test.ts.
+  it("mixto que Logística ya envió con el envío original: no aplica y el pago sigue cerrado", async () => {
     const x = await vencida({ renglones: MIXTO });
     await sql("update public.pedidos set estado = 'enviado' where id = $1", [x.p.id]);
 

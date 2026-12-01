@@ -24,6 +24,7 @@ import {
   confirmado,
   datos,
   entregarAvisosSaldo,
+  fechaCentro,
   fijarRegla,
   pagosDe,
   pagoSaldo,
@@ -378,6 +379,48 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
       tipo: "preventa_vencida_envio",
       datos: { regla: "retener", existencia_enviada: true },
     });
+  });
+
+  // A.3 sin excepción: el envío original no se usó (por eso nació envio_no_prestado), así que la
+  // transferencia a tiempo revierte la pena; el pedido vuelve a esperar la preventa (enviado → preventa_anticipo).
+  it("lo de existencia ya salió, vence con pena y la transferencia fue a tiempo: se revierte de punta a punta", async () => {
+    const p = await existenciaEnviada();
+    expect(await llegaYVence(p, true)).toBe("vencido");
+    const pago = (await pagoSaldo(p.id))!.id as string;
+
+    const r = await jefa.sb.rpc("adjuntar_comprobante_panel", {
+      p_pago_id: pago,
+      p_ruta: null,
+      p_nota: "Lo vi en mi banco: transferencia a tiempo",
+      p_sha256: null,
+      p_fecha_transferencia: fechaCentro(-2),
+    });
+
+    expect(datos<Fila>(r).pena).toMatchObject({ revertida: true, resultado: "entregar" });
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "por_validar", guia_tracking: null });
+    expect((await cambiosDeEstado(p.id)).slice(-2)).toEqual(["enviado>preventa_anticipo", "preventa_anticipo>por_validar"]);
+    expect(await vivas(p.id, "envio_no_prestado"), "el envío original sí se presta").toHaveLength(0);
+    expect((await renglonesDe(p))[1]).toMatchObject({ cancelado_en: null, saldo: 500, piezas_apartadas: 1 });
+
+    datos(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: pago, aprobar: true }));
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "pagado", guia_tracking: null });
+    expect(await pagoSaldo(p.id)).toMatchObject({ estado: "aprobado" });
+  });
+
+  it("lo de existencia ya salió y vence con pena, pero Logística ya puso otra guía: no se revierte", async () => {
+    const p = await existenciaEnviada();
+    expect(await llegaYVence(p, true)).toBe("vencido");
+    const pago = (await pagoSaldo(p.id))!.id as string;
+    await sql("update public.pedidos set guia_tracking = 'OTRA-GUIA' where id = $1", [p.id]);
+
+    const [{ r }] = await sql<{ r: Fila | null }>("select public._revertir_pena_preventa($1, $2::date) as r", [
+      pago,
+      fechaCentro(-2),
+    ]);
+
+    expect(r).toBeNull();
+    expect(await pagoSaldo(p.id)).toMatchObject({ cerrado_motivo: "mixto_vencido" });
+    expect((await pedidoDe(p.id)).estado).toBe("enviado");
   });
 
   it("lo de existencia no ha salido: la preventa se cae y el pedido sigue en pagado (cancelación y vencimiento)", async () => {
