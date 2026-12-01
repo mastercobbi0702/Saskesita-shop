@@ -19,10 +19,23 @@ import {
   type PestanaReembolsos,
 } from "@/lib/datos/reembolsos-admin";
 import { leerInhabiles, type Inhabiles } from "@/lib/plazos/dias-habiles";
-import { semaforoReembolso } from "@/lib/reembolsos/presentacion";
+import { fechaHoraPanel } from "@/lib/comprobantes/revision";
+import { puedeTransferirYa, saleSolaEl, semaforoPropuesta, semaforoReembolso } from "@/lib/reembolsos/presentacion";
 import { createClient } from "@/lib/supabase/server";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
+import {
+  Bonificacion,
+  CancelarCompensacion,
+  DescartarPropuesta,
+  MarcarEfectivo,
+  MarcarTransferido,
+  Reabrir,
+  RegistrarEleccion,
+} from "./_componentes/acciones-compensacion";
+import { ClabeRevelable } from "./_componentes/clabe-revelable";
 import { TarjetaPorAtender } from "./_componentes/fila-por-atender";
+import { ConfirmarPropuestas } from "./_componentes/propuestas-retraso";
+import { ReembolsoFuera, RegistrarCompensacion } from "./_componentes/registrar-compensacion";
 import { TarjetaCompensacion } from "./_componentes/tarjeta-compensacion";
 import { TarjetaDevolucion } from "./_componentes/tarjeta-devolucion";
 
@@ -112,17 +125,84 @@ async function leerAjustes(sb: Awaited<ReturnType<typeof createClient>>): Promis
   };
 }
 
-// ── Las Tareas 7 y 8 reemplazan estas funciones completas ─────────────────────
-function cabecera(_pestana: PestanaReembolsos): ReactNode {
-  return null;
+const FORM_PROPUESTAS = "form-propuestas";
+
+function cabecera(pestana: PestanaReembolsos): ReactNode {
+  return pestana === "propuestas" ? <ConfirmarPropuestas formId={FORM_PROPUESTAS} /> : null;
 }
 
-function accionesCompensacion(_fila: FilaCompensacion, _pestana: PestanaReembolsos): ReactNode {
-  return null;
+function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos): ReactNode {
+  const ids = { compensacionId: fila.id, pedidoId: fila.pedido.id };
+  switch (fila.estado) {
+    case "esperando_eleccion":
+      return (
+        <div className="space-y-3">
+          <RegistrarEleccion
+            {...ids}
+            opciones={fila.opciones}
+            telefono={fila.pedido.telefono}
+            reembolsoPor={fila.pedido.reembolso_por}
+          />
+          <Bonificacion {...ids} />
+          <CancelarCompensacion {...ids} />
+        </div>
+      );
+    case "por_transferir":
+      return (
+        <div className="space-y-3">
+          {fila.medio_devolucion === "efectivo" ? (
+            <MarcarEfectivo {...ids} />
+          ) : (
+            <>
+              {fila.cuenta ? <ClabeRevelable compensacionId={fila.id} ultimos4={fila.cuenta.clabe_ultimos4} /> : null}
+              <MarcarTransferido
+                {...ids}
+                disponible={puedeTransferirYa(fila)}
+                numero={fila.pedido.numero}
+                medioPropuesto={fila.medio_devolucion === "mercadopago" ? "mercadopago" : "transferencia"}
+              />
+            </>
+          )}
+          <Bonificacion {...ids} />
+          <Reabrir {...ids} />
+          <CancelarCompensacion {...ids} />
+        </div>
+      );
+    case "transferido":
+      return (
+        <div className="space-y-3">
+          <Bonificacion {...ids} />
+          <Reabrir {...ids} />
+        </div>
+      );
+    case "credito_pendiente_cuenta":
+      return (
+        <div className="space-y-3">
+          <Bonificacion {...ids} />
+          <CancelarCompensacion {...ids} />
+        </div>
+      );
+    case "propuesta":
+      return pestana === "propuestas" ? <DescartarPropuesta {...ids} /> : null;
+    default:
+      return null;
+  }
 }
 
-function accionesPorAtender(_fila: FilaPorAtender, _legado: boolean): ReactNode {
-  return null;
+function accionesPorAtender(fila: FilaPorAtender, legado: boolean): ReactNode {
+  return (
+    <div className="space-y-3">
+      <RegistrarCompensacion
+        pedidoId={fila.pedido.id}
+        causas={["cancelacion_con_pago"]}
+        opciones={fila.opciones}
+        tope={fila.bp}
+        devolucionId={null}
+        reclamadoEnInicial={null}
+      />
+      {legado ? <ReembolsoFuera pedidoId={fila.pedido.id} /> : null}
+    </div>
+  );
 }
 
 function accionesDevolucion(_fila: FilaDevolucion): ReactNode {
@@ -133,20 +213,38 @@ function listaCompensaciones(
   filas: FilaCompensacion[],
   pestana: PestanaCompensaciones,
   inhabiles: Inhabiles,
-  _diasOferta: number,
+  diasOferta: number,
 ): ReactNode {
   return (
     <ul className={REJILLA}>
-      {filas.map((f) => (
-        <li key={f.id}>
-          <TarjetaCompensacion
-            fila={f}
-            semaforo={pestana === "por-transferir" ? semaforoReembolso(f, inhabiles) : "normal"}
-          >
-            {accionesCompensacion(f, pestana)}
-          </TarjetaCompensacion>
-        </li>
-      ))}
+      {filas.map((f) => {
+        const propuestaEn = pestana === "propuestas" ? f.propuesta_en : null;
+        const semaforo =
+          pestana === "por-transferir"
+            ? semaforoReembolso(f, inhabiles)
+            : propuestaEn
+              ? semaforoPropuesta(propuestaEn, diasOferta, inhabiles)
+              : "normal";
+        return (
+          <li key={f.id}>
+            <TarjetaCompensacion fila={f} semaforo={semaforo}>
+              {propuestaEn ? (
+                <div className="mb-3 space-y-2">
+                  <p className="text-sm text-tinta">
+                    Sale sola el {fechaHoraPanel(saleSolaEl(propuestaEn, diasOferta, inhabiles).toISOString())} si no la
+                    confirmas ni la descartas.
+                  </p>
+                  <label className="flex items-center gap-2 text-sm text-tinta">
+                    <input type="checkbox" form={FORM_PROPUESTAS} name="ids" value={f.id} className="h-4 w-4 accent-rosa-vivo" />
+                    Confirmar esta propuesta
+                  </label>
+                </div>
+              ) : null}
+              {accionesCompensacion(f, pestana)}
+            </TarjetaCompensacion>
+          </li>
+        );
+      })}
     </ul>
   );
 }

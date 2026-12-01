@@ -8,8 +8,15 @@ import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./fixtures";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { credencialesPresentes } from "./helpers/entorno";
-import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
-import { aPorTransferir, CLABE_PRUEBA, compensacionEsperando } from "./helpers/reembolsos-e2e";
+import { ESTADO_SESION, HAY_SESION_ADMIN, PNG_1X1 } from "./helpers/panel-cobro";
+import { sql } from "./helpers/pedido-y-pago";
+import {
+  aPorTransferir,
+  CLABE_PRUEBA,
+  compensacionEsperando,
+  pedidoEntregado,
+  propuestaRetraso,
+} from "./helpers/reembolsos-e2e";
 import { asegurarConfig, limpiarTodo } from "./helpers/siembra";
 
 test.use({ storageState: ESTADO_SESION });
@@ -64,5 +71,103 @@ test.describe("E2E · Reembolsos y créditos", () => {
     const r = await page.goto("/panel/reembolsos?pestana=historial&pagina=Infinity");
     expect(r?.status()).toBe(200);
     await expect(page.getByText("No se pudo cargar esta lista")).toHaveCount(0);
+  });
+
+  test("flujo del reembolso: elección por WhatsApp, CLABE, comprobante y transferido", async ({ page, context }) => {
+    test.setTimeout(90_000);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const { p, compensacionId } = await compensacionEsperando(jefa, 470);
+
+    await page.goto(`/panel/reembolsos?pestana=esperando-eleccion&pedido=${p.id}`);
+    const esperando = page.getByRole("article", { name: `Pedido #${p.numero}` });
+    await esperando.getByText("Registrar lo que eligió por WhatsApp").click();
+    await esperando.getByLabel("Lo que eligió").selectOption("reembolso");
+    await esperando.getByLabel("CLABE (18 dígitos)").fill(CLABE_PRUEBA);
+    await esperando.getByLabel("Titular de la cuenta").fill("Ana Pérez");
+    await esperando.getByLabel("Banco").fill("BBVA");
+    await esperando.getByLabel(/El mensaje vino del teléfono del pedido/).check();
+    await esperando.getByLabel("Nota: qué te escribió y cuándo").fill("Me escribió hoy por WhatsApp pidiendo su dinero");
+    await esperando.getByRole("button", { name: "Registrar elección" }).click();
+    await expect(esperando).toHaveCount(0);
+
+    await page.goto(`/panel/reembolsos?pestana=por-transferir&pedido=${p.id}`);
+    const porTransferir = page.getByRole("article", { name: `Pedido #${p.numero}` });
+    // Por WhatsApp se esperan 24 h (§3.6).
+    await expect(porTransferir.getByRole("button", { name: "Marcar transferido" })).toBeDisabled();
+    await sql("update public.compensaciones set disponible_desde = now() - interval '1 minute' where id = $1", [
+      compensacionId,
+    ]);
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+
+    await porTransferir.getByRole("button", { name: "Mostrar CLABE" }).click();
+    await expect(porTransferir.getByText(CLABE_PRUEBA, { exact: true })).toBeVisible();
+    await porTransferir.getByRole("button", { name: "Copiar CLABE" }).click();
+    await expect(porTransferir.getByRole("button", { name: "Copiada ✓" })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(CLABE_PRUEBA);
+
+    await porTransferir.getByLabel("Clave de rastreo o referencia").fill("BNET01234567");
+    await porTransferir
+      .getByLabel("Comprobante de la transferencia (opcional)")
+      .setInputFiles({ name: "spei.png", mimeType: "image/png", buffer: PNG_1X1 });
+    await porTransferir.getByRole("button", { name: "Marcar transferido" }).click();
+    await expect(porTransferir).toHaveCount(0);
+
+    await page.goto(`/panel/reembolsos?pestana=historial&pedido=${p.id}`);
+    const historial = page.getByRole("article", { name: `Pedido #${p.numero}` });
+    await expect(historial).toContainText("Transferido");
+    await expect(historial).toContainText("referencia BNET01234567");
+    await expect(historial).toContainText("con comprobante");
+    const objetos = await sql<{ name: string }>(
+      "select name from storage.objects where bucket_id = 'reembolsos' and name like $1",
+      [`${compensacionId}/%`],
+    );
+    expect(objetos.map((o) => o.name)).toEqual([expect.stringMatching(new RegExp(`^${compensacionId}/[0-9a-f-]{36}\\.png$`))]);
+  });
+
+  test("una propuesta de retraso confirmada pasa a Esperando elección", async ({ page }) => {
+    page.on("dialog", (d) => d.accept());
+    const { p } = await propuestaRetraso(jefa);
+    await page.goto(`/panel/reembolsos?pestana=propuestas&pedido=${p.id}`);
+    const tarjeta = page.getByRole("article", { name: `Pedido #${p.numero}` });
+    await expect(tarjeta).toContainText("Sale sola el");
+    await tarjeta.getByLabel("Confirmar esta propuesta").check();
+    await page.getByRole("button", { name: "Confirmar las seleccionadas" }).click();
+    await expect(tarjeta).toHaveCount(0);
+
+    await page.goto(`/panel/reembolsos?pestana=esperando-eleccion&pedido=${p.id}`);
+    await expect(page.getByRole("article", { name: `Pedido #${p.numero}` })).toContainText("Retraso de más de 90 días");
+  });
+
+  test("el sistema anterior se confirma con «Ya lo reembolsé por fuera»", async ({ page }) => {
+    page.on("dialog", (d) => d.accept());
+    const p = await pedidoEntregado(jefa, 333);
+    // creado_en antiguo: la lista va por antigüedad y la prueba no depende de lo que haya en la base.
+    await sql("update public.pedidos set requiere_reembolso = true, creado_en = '2000-01-01' where id = $1", [p.id]);
+    await page.goto("/panel/reembolsos?pestana=sistema-anterior");
+    const tarjeta = page.getByRole("article", { name: `Pedido #${p.numero}` });
+    await tarjeta.getByText("Registrar compensación").click();
+    await expect(tarjeta.getByLabel(/Monto a compensar/)).toBeVisible();
+    const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+    expect(axe.violations).toEqual([]);
+    await tarjeta.getByText("Ya lo reembolsé por fuera").click();
+    await tarjeta.getByLabel("Referencia de la devolución").fill("REF-123");
+    await tarjeta.getByLabel("Nota: cuándo y cómo se lo devolviste").fill("Se lo devolví por transferencia el lunes");
+    await tarjeta.getByRole("button", { name: "Confirmar" }).click();
+    await expect(tarjeta).toHaveCount(0);
+  });
+
+  test("la entrega en efectivo trae su formulario con la fecha topada en ahora", async ({ page }) => {
+    const { p, compensacionId } = await compensacionEsperando(jefa, 444);
+    await aPorTransferir(jefa, compensacionId);
+    await sql("update public.compensaciones set medio_devolucion = 'efectivo' where id = $1", [compensacionId]);
+    await page.goto(`/panel/reembolsos?pestana=por-transferir&pedido=${p.id}`);
+    await page.waitForLoadState("networkidle");
+    const tarjeta = page.getByRole("article", { name: `Pedido #${p.numero}` });
+    const fecha = tarjeta.getByLabel("Fecha y hora en que le entregaste el efectivo");
+    await expect(fecha).toHaveAttribute("max", /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+    await expect(tarjeta.getByRole("button", { name: "Marcar entregado en efectivo" })).toBeVisible();
+    const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+    expect(axe.violations).toEqual([]);
   });
 });
