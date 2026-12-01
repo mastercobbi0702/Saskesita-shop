@@ -8107,6 +8107,105 @@ revoke all on function public.registrar_compensacion_manual(uuid, text, numeric,
 grant execute on function public.registrar_compensacion_manual(uuid, text, numeric, text[], text, timestamptz, uuid)
   to authenticated;
 
+-- ════════════════════════════════════════════════════════════════════════════
+-- E12 · Lo que mi_pedido muestra de compensaciones y de «Cancelar mi compra»
+-- (redefinen los stubs de 3c; deben seguir STABLE y sin escrituras)
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- requiere_codigo: por enlace, elegir cualquier opción salvo «esperar» pide código; con sesión,
+-- solo el reembolso (regla fija de §9.6 que la pantalla ya conoce). Reclamar un saldo a favor
+-- pendiente de cuenta pide siempre sesión y código.
+create or replace function public._mi_pedido_compensaciones(p_pedido_id uuid, p_por_sesion boolean)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', c.id,
+           'causa', c.causa,
+           'monto_de_pago', c.monto_de_pago,
+           'monto_de_saldo', c.monto_de_saldo,
+           'bono_pct', coalesce(c.bono_pct, 0),
+           'opciones', to_jsonb(c.opciones),
+           'estado', c.estado,
+           'requiere_codigo', case
+                                when c.estado = 'credito_pendiente_cuenta' then true
+                                when c.estado in ('esperando_eleccion', 'por_transferir')
+                                  then not coalesce(p_por_sesion, false)
+                                else false
+                              end,
+           'requiere_sesion', c.estado = 'credito_pendiente_cuenta',
+           'sin_caducidad', c.sin_caducidad,
+           -- D12: cómo llega el reembolso; con 'mercadopago' la pantalla no pide CLABE (3g).
+           'reembolso_por', (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id))
+           order by c.creado_en, c.id), '[]'::jsonb)
+    from public.compensaciones c
+   where c.pedido_id = p_pedido_id
+     and c.estado not in ('propuesta', 'cancelada', 'sin_efecto');
+$$;
+revoke all on function public._mi_pedido_compensaciones(uuid, boolean) from public, anon, authenticated, service_role;
+
+-- Las mismas reglas que cancelar_por_clienta (Tarea 3) y solicitar_devolucion (Tarea 6), sin escribir.
+create or replace function public._mi_pedido_cancelacion(p_pedido_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v       public.pedidos;
+  d       public.devoluciones;
+  v_hasta timestamptz;
+  v_puede boolean := false;
+begin
+  select * into v from public.pedidos where id = p_pedido_id;
+  select * into d
+    from public.devoluciones
+   where pedido_id = p_pedido_id and tipo = 'revocacion'
+   order by solicitada_en desc
+   limit 1;
+
+  if v.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado', 'en_preparacion') then
+    -- T&C 8.1: el mismo límite que _cancelacion_clienta (fin de la gracia del saldo de preventa).
+    select max(pg.vence_en + make_interval(days => coalesce(public._plazo('gracia_liquidar_dias'), 3)::int))
+      into v_hasta
+      from public.pagos pg
+     where pg.pedido_id = p_pedido_id and pg.concepto = 'saldo' and pg.estado = 'pendiente'
+       and pg.cerrado_en is null and pg.vence_en is not null;
+    v_puede := v_hasta is null or now() <= v_hasta;
+  elsif v.estado in ('enviado', 'en_reparto', 'entregado') then
+    -- «Quiero devolverlo»: sin entregado_en la ventana sigue abierta (COH-08).
+    v_hasta := public._devolver_hasta(v.entregado_en);
+    v_puede := (v_hasta is null or now() <= v_hasta)
+               and coalesce(d.estado not in ('solicitada', 'recibida'), true);
+  end if;
+
+  return jsonb_build_object(
+    'puede_cancelar', v_puede,
+    'solo_preventa', v_puede and v.estado = 'preventa_anticipo'
+      and exists (select 1 from public.pedido_items i
+                   where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelado_en is null)
+      and exists (select 1 from public.pedido_items i
+                   where i.pedido_id = p_pedido_id and not i.es_preventa and i.cancelado_en is null),
+    -- Decisión 7: con lo de existencia ya enviado, «Mi pedido» solo ofrece cancelar la preventa.
+    'existencia_enviada', v.existencia_enviada_en is not null,
+    'cancelar_hasta', v_hasta,
+    'devolucion', case when d.id is not null then jsonb_build_object(
+      'id', d.id,
+      'estado', d.estado,
+      'devolver_hasta', public._devolver_hasta(v.entregado_en),
+      'enviar_antes_de', case when d.estado = 'solicitada' and d.enviado_en is null
+                              then public._mas_dias_habiles(d.avisado_en,
+                                     coalesce(public._plazo('devolucion_envio_dias_habiles'), 10)::int)
+                         end)
+    end);
+end;
+$$;
+revoke all on function public._mi_pedido_cancelacion(uuid) from public, anon, authenticated, service_role;
+
 -- <<< 0036 §E
 
 
