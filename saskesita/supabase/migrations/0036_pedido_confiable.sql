@@ -8231,6 +8231,98 @@ revoke all on function public._mi_pedido_cancelacion(uuid) from public, anon, au
 
 
 -- >>> 0036 §F avisos y procesos (3f)
+-- ── F1. Trigger 7: un aviso a la clienta por cada cambio de estado (§2.1, §7) ──
+create or replace function public._aviso_por_cambio()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_tipo  text;
+  v_clave text;
+  v_epoch bigint := extract(epoch from now())::bigint;
+begin
+  -- Reversa de la pena (3d): `_revertir_pena_preventa` ya leyó la regla de `vencida:<pedido>` y
+  -- reabre el pedido en preventa_anticipo (con la bandera de abajo). Se archiva ese aviso para
+  -- que un segundo vencimiento encole el suyo, con su regla y sus compensaciones, en vez de
+  -- chocar con la clave vieja (`_encolar_aviso` devuelve el id viejo). Va antes del return.
+  if new.estado = 'preventa_anticipo' and old.estado is distinct from 'preventa_anticipo' then
+    update public.avisos
+       set clave_idem = clave_idem || ':rev' || floor(extract(epoch from clock_timestamp()) * 1000)::bigint
+     where clave_idem = 'vencida:' || new.id;
+  end if;
+
+  -- Las RPC con aviso propio lo suprimen (§3.1).
+  if coalesce(current_setting('saskesita.aviso_especifico', true), '') = 'on' then
+    return null;
+  end if;
+
+  if new.estado is distinct from old.estado then
+    -- Mercado Pago: el webhook conserva su correo (§7). Un saldo aprobado por
+    -- transferencia (D1) sí avisa.
+    if new.estado in ('pagado', 'preventa_anticipo')
+       and exists (select 1 from public.pagos pg
+                    where pg.pedido_id = new.id and pg.tipo = 'mercadopago' and pg.estado = 'aprobado')
+       and not exists (select 1 from public.pagos pg
+                        where pg.pedido_id = new.id and pg.concepto = 'saldo' and pg.estado = 'aprobado') then
+      return null;
+    end if;
+
+    v_tipo := case
+      when old.estado = 'cancelado' and new.estado in ('pagado', 'preventa_anticipo')
+        then 'pedido_reactivado'
+      -- Un rechazo del saldo (T10) también vuelve a preventa_anticipo: lo avisa rechazar_revision.
+      when new.estado = 'preventa_anticipo' and old.estado in ('pendiente_pago', 'por_validar')
+           and not exists (select 1 from public.pagos pg
+                            where pg.pedido_id = new.id and pg.concepto = 'saldo' and pg.estado = 'pendiente')
+        then 'apartado'
+      -- preventa_anticipo → pagado directo: la pena revertida de 3d (_revertir_pena_preventa
+      -- reabre en preventa_anticipo con la bandera y luego aprueba el saldo sin ella).
+      -- Solo si alguien pagó el saldo: el de $0 de D7 («ya estaba lista», al cancelar renglones)
+      -- pasa a pagado sin pago y lo explica el correo de la cancelación o de la oferta.
+      when new.estado = 'pagado' and old.estado in ('por_validar', 'preventa_anticipo')
+           and exists (select 1 from public.pagos pg
+                        where pg.pedido_id = new.id and pg.concepto = 'saldo' and pg.estado = 'aprobado'
+                          and pg.monto > 0)
+        then 'preventa_liquidada'
+      when new.estado = 'pagado' and old.estado = 'pendiente_pago' and new.metodo_pago = 'contra_entrega'
+        then 'pago_recibido_contra_entrega'
+      when new.estado = 'pagado' and old.estado in ('pendiente_pago', 'por_validar')
+        then 'pago_verificado'
+      when new.estado = 'en_preparacion' then 'preparando'
+      -- Compatibilidad (en_reparto → enviado con el formulario viejo): solo si cambió la guía.
+      when new.estado = 'enviado' and old.estado = 'en_reparto'
+        then case when new.guia_tracking is distinct from old.guia_tracking
+                       and new.guia_tracking is not null then 'guia_actualizada' end
+      when new.estado = 'enviado' then 'enviado'
+      when new.estado = 'en_reparto' then 'en_camino'
+      when new.estado = 'entregado' then 'entregado'
+      when new.estado = 'cancelado' then 'cancelado'
+    end;
+    v_clave := 'estado:' || new.id || ':' || new.estado || ':' || v_epoch;
+  elsif new.guia_tracking is distinct from old.guia_tracking
+        and new.guia_tracking is not null
+        and new.estado in ('enviado', 'en_reparto') then
+    v_tipo  := 'guia_actualizada';
+    v_clave := 'estado:' || new.id || ':guia:' || v_epoch;
+  end if;
+
+  if v_tipo is not null then
+    perform public._encolar_aviso(new.id, v_tipo, 'clienta', '{}'::jsonb, v_clave,
+                                  now() + interval '48 hours');
+  end if;
+  return null;
+end;
+$$;
+-- [C]: también fuera de service_role (Supabase se lo da por omisión; regla de 3a).
+revoke all on function public._aviso_por_cambio() from public, anon, authenticated, service_role;
+
+drop trigger if exists trg_pedidos_avisos on public.pedidos;
+create trigger trg_pedidos_avisos
+  after update of estado, guia_tracking on public.pedidos
+  for each row execute function public._aviso_por_cambio();
+
 -- <<< 0036 §F
 
 
