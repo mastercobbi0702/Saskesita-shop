@@ -96,3 +96,32 @@ describe("Unit · dentroDelLimite (C-018 falla-cerrado)", () => {
     expect(ok).toBe(false);
   });
 });
+
+const adminSim = vi.hoisted(() => ({ cliente: null as unknown }));
+vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: () => adminSim.cliente }));
+
+describe("Unit · limitePorIp (3g, falla cerrado)", () => {
+  it("sin service role bloquea y alerta", async () => {
+    const { limitePorIp } = await import("@/lib/seguridad/rate-limit");
+    const { capturarError } = await import("@/lib/observabilidad");
+    adminSim.cliente = null;
+    expect(await limitePorIp("subir", 10, 600)).toBe(false);
+    expect(capturarError).toHaveBeenCalledWith(
+      "seguridad.rate_limit.sin_clave",
+      expect.any(Error),
+      { prefijo: "subir" },
+    );
+  });
+
+  it("con service role consume <prefijo>:<ip>", async () => {
+    const { limitePorIp } = await import("@/lib/seguridad/rate-limit");
+    const rpc = vi.fn(async () => ({ data: true, error: null }));
+    adminSim.cliente = { rpc };
+    expect(await limitePorIp("codigo", 5, 900)).toBe(true);
+    expect(rpc).toHaveBeenCalledWith("consumir_rate_limit", {
+      p_clave: expect.stringMatching(/^codigo:/),
+      p_max: 5,
+      p_ventana_seg: 900,
+    });
+  });
+});

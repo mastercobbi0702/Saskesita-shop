@@ -78,4 +78,41 @@ describe("Unit · instrumentation (Sentry perezoso)", () => {
     );
     expect(sentry.flush).toHaveBeenCalledWith(2000);
   });
+
+  it("beforeSend quita el token del enlace y las cookies sk_* (3g)", async () => {
+    vi.stubEnv("SENTRY_DSN", DSN);
+    const { register } = await import("@/instrumentation");
+    await register();
+    const opciones = sentry.init.mock.calls[0][0] as {
+      beforeSend: (e: unknown) => unknown;
+      beforeSendTransaction: (e: unknown) => unknown;
+    };
+    const token = "skp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcd";
+    const limpio = opciones.beforeSend({
+      message: `falló con ${token}`,
+      request: {
+        url: `https://saskesitashop.com.mx/p/${token}`,
+        cookies: { sk_token: token, sk_token_viejo: token, _ga: "1" },
+        headers: { cookie: `sk_token=${token}; _ga=1`, "user-agent": "x" },
+      },
+      tags: { request_path: `/p/${token}` },
+    }) as {
+      message: string;
+      request: { url: string; cookies: unknown; headers: Record<string, string> };
+      tags: Record<string, string>;
+    };
+    expect(JSON.stringify(limpio)).not.toContain(token);
+    expect(limpio.request.url).toBe("https://saskesitashop.com.mx/p/[token]");
+    expect(limpio.tags.request_path).toBe("/p/[token]");
+    expect(limpio.request.cookies).toEqual({ _ga: "1" });
+    expect(limpio.request.headers.cookie).toBe("_ga=1");
+    expect(limpio.message).toBe("falló con skp_[filtrado]");
+
+    const transaccion = opciones.beforeSendTransaction({
+      transaction: `GET /p/${token}`,
+      spans: [{ description: `GET /p/${token}` }],
+    }) as { transaction: string; spans: { description: string }[] };
+    expect(transaccion.transaction).toBe("GET /p/[token]");
+    expect(transaccion.spans[0].description).toBe("GET /p/[token]");
+  });
 });

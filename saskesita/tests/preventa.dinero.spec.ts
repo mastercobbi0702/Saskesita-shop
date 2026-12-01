@@ -94,7 +94,7 @@ test.describe("E2E · compra de preventa con anticipo (crea pedido real)", () =>
       .check({ force: true });
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
 
     // La confirmación explica la preventa y el saldo posterior (acotado a

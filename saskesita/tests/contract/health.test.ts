@@ -1,0 +1,45 @@
+/**
+ * Fase 3g · /api/health agrega `esquema` y `activo` (spec §3.8); `commit`
+ * solo sale con Bearer CRON_SECRET. Sin BD: se simulan los clientes.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/log", () => ({ log: vi.fn() }));
+const lectura = { limit: async () => ({ data: [], error: null }) };
+const cliente = {
+  from: () => ({ select: () => lectura }),
+  rpc: async (fn: string) =>
+    fn === "version_esquema"
+      ? { data: 36, error: null }
+      : { data: { pedido_confiable_activo: false }, error: null },
+};
+vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: () => cliente }));
+vi.mock("@/lib/supabase/publico", () => ({ crearClientePublico: () => null }));
+
+import { GET } from "@/app/api/health/route";
+
+beforeEach(() => {
+  vi.stubEnv("CRON_SECRET", "secreto-cron");
+  vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "abc123");
+});
+afterEach(() => vi.unstubAllEnvs());
+
+const pedir = (auth?: string) =>
+  GET(new Request("http://localhost/api/health", auth ? { headers: { authorization: auth } } : {}));
+
+describe("GET /api/health (3g)", () => {
+  it("sin Bearer: esquema y activo, sin commit", async () => {
+    const r = await pedir();
+    expect(r.status).toBe(200);
+    const cuerpo = (await r.json()) as Record<string, unknown>;
+    expect(Object.keys(cuerpo).sort()).toEqual(["activo", "checks", "esquema", "status", "ts"]);
+    expect(cuerpo.esquema).toBe(36);
+    expect(cuerpo.activo).toBe(false);
+  });
+
+  it("con Bearer correcto agrega commit; con uno falso, no", async () => {
+    expect(((await (await pedir("Bearer secreto-cron")).json()) as Record<string, unknown>).commit).toBe("abc123");
+    expect(await (await pedir("Bearer otro")).json()).not.toHaveProperty("commit");
+  });
+});

@@ -37,14 +37,24 @@ test.describe("Salud (/api/health)", () => {
     expect(Number.isNaN(new Date(cuerpo.ts).getTime())).toBe(false);
   });
 
-  test("no expone detalles internos: solo status, checks y ts", async ({
+  test("no expone detalles internos: solo status, checks, esquema, activo y ts", async ({
     request,
   }) => {
     const respuesta = await request.get("/api/health");
     const cuerpo = (await respuesta.json()) as Record<string, unknown>;
 
-    // Forma cerrada de la respuesta: nada de mensajes de error ni SQL.
-    expect(Object.keys(cuerpo).sort()).toEqual(["checks", "status", "ts"]);
+    // Forma cerrada de la respuesta: nada de mensajes de error ni SQL. Desde
+    // la fase 3 lleva la versión del esquema y si la tienda nueva está activa;
+    // `commit` solo sale con el Bearer del cron.
+    expect(Object.keys(cuerpo).sort()).toEqual([
+      "activo",
+      "checks",
+      "esquema",
+      "status",
+      "ts",
+    ]);
+    expect(cuerpo.esquema).toBe(36);
+    expect(typeof cuerpo.activo).toBe("boolean");
     expect(
       Object.keys(cuerpo.checks as Record<string, unknown>).sort(),
     ).toEqual(["catalogo", "checkout", "db", "pagos"]);

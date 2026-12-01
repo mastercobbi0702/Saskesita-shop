@@ -12,8 +12,9 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
-import { admin } from "./helpers/clientes";
+import { admin, crearUsuario } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
 import type { Page } from "@playwright/test";
 
@@ -123,7 +124,7 @@ test.describe("E2E · detalle de pedido en Mi cuenta (crea pedido real)", () => 
       .getByRole("radio", { name: /Transferencia manual/ })
       .check({ force: true });
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
 
     // El pedido quedó ligado al cliente (el RLS de la página depende de eso).
@@ -142,8 +143,9 @@ test.describe("E2E · detalle de pedido en Mi cuenta (crea pedido real)", () => 
     await expect(
       principal.getByRole("heading", { name: `Pedido #${numero}` }),
     ).toBeVisible();
-    // 0036: la transferencia nace esperando su comprobante (pendiente_pago).
-    await expect(principal.getByText("Pendiente de pago")).toBeVisible();
+    // 0036: la transferencia nace esperando su comprobante (pendiente_pago),
+    // que la clienta ve como «Esperando tu pago» (spec §4, etiquetas).
+    await expect(principal.getByText("Esperando tu pago").first()).toBeVisible();
 
     // Artículos: nombre real y cantidad.
     const articulos = principal
@@ -178,5 +180,77 @@ test.describe("E2E · detalle de pedido en Mi cuenta (crea pedido real)", () => 
     await expect(
       principal.getByRole("heading", { name: "Completa tu transferencia" }),
     ).toBeVisible();
+  });
+
+  test("Mis preventas y saldo: «Vence el …» o «No caduca» por saldo, y sin «Liquidar»", async ({
+    page,
+  }) => {
+    const { email, clienteId } = await crearClienteMarca("pcli2");
+    const a = admin();
+    const { data: saldos, error } = await a
+      .from("saldos_a_favor")
+      .insert([
+        { cliente_id: clienteId, monto: 40, origen: "otro", estado: "disponible" },
+        { cliente_id: clienteId, monto: 60, origen: "otro", estado: "disponible" },
+      ])
+      .select("id, expira_en");
+    expect(error).toBeNull();
+    // El trigger de 3a le pone vencimiento a 1 año al saldo nuevo (A.5).
+    expect(saldos!.every((s) => s.expira_en !== null)).toBe(true);
+    // Como el saldo emitido antes del cambio (relleno de la expand): nunca vence.
+    await a.from("saldos_a_favor").update({ expira_en: null }).eq("id", saldos![1].id);
+
+    await iniciarSesion(page, email);
+    await page.goto("/cuenta/preventas");
+    const principal = page.getByRole("main");
+    await expect(principal.getByText("Saldo a favor disponible")).toBeVisible();
+    await expect(principal.getByText("$100.00")).toBeVisible();
+    await expect(principal.getByText(/\$40\.00 · Vence el \d{1,2} de [a-z]+ de \d{4}/)).toBeVisible();
+    await expect(principal.getByText("$60.00 · No caduca")).toBeVisible();
+    await expect(principal.getByText(/Liquidar/)).toHaveCount(0);
+  });
+
+  test("Mis preventas y Mis pedidos: la preventa cancelada no cuenta como activa, la activa enlaza a su «Mi pedido» y los cancelados van al final", async ({
+    page,
+  }) => {
+    const clienta = await crearUsuario();
+    const activa = await pedidoConToken({ tipo: "preventa", sb: clienta.sb });
+    const mixto = await pedidoConToken({ tipo: "mixto", sb: clienta.sb });
+    const cancelado = await pedidoConToken({ tipo: "contado", sb: clienta.sb });
+    const a = admin();
+    // Por si `crear_pedido` con la sesión no lo liga: el RLS de la cuenta lo exige.
+    await a
+      .from("pedidos")
+      .update({ cliente_id: clienta.clienteId })
+      .in("id", [activa.id, mixto.id, cancelado.id]);
+    // La clienta canceló solo la preventa del mixto (3e): el pedido sigue vivo.
+    await consultaPg(
+      "update public.pedido_items set cancelado_en = now(), cancelacion_causa = 'revocacion', saldo_monto = 0 where pedido_id = $1 and es_preventa",
+      [mixto.id],
+    );
+    await consultaPg("update public.pedidos set estado = 'cancelado' where id = $1", [cancelado.id]);
+
+    await iniciarSesion(page, clienta.email);
+    await page.goto("/cuenta/preventas");
+    const principal = page.getByRole("main");
+    // Solo la preventa del pedido activo: la cancelada del mixto no aparece.
+    await expect(principal.locator("article")).toHaveCount(1);
+    await expect(principal.locator("article").getByText(`Pedido #${activa.numero}`)).toBeVisible();
+    await expect(principal.getByText(`Pedido #${mixto.numero}`)).toHaveCount(0);
+    await expect(principal.getByRole("link", { name: "Ver mi pedido" })).toHaveAttribute(
+      "href",
+      `/cuenta/pedidos/${activa.numero}`,
+    );
+
+    // En /cuenta los cancelados van aparte, al final.
+    await page.goto("/cuenta");
+    const encabezado = principal.getByRole("heading", { name: "Cancelados" });
+    await expect(encabezado).toBeVisible();
+    const yCancelados = (await encabezado.boundingBox())!.y;
+    const yActiva = (await principal.locator("article", { hasText: `#${activa.numero}` }).boundingBox())!.y;
+    const yMixto = (await principal.locator("article", { hasText: `#${mixto.numero}` }).boundingBox())!.y;
+    const yCancelado = (await principal.locator("article", { hasText: `#${cancelado.numero}` }).boundingBox())!.y;
+    expect(Math.max(yActiva, yMixto)).toBeLessThan(yCancelados);
+    expect(yCancelados).toBeLessThan(yCancelado);
   });
 });
