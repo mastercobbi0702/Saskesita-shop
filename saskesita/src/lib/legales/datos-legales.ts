@@ -1,6 +1,6 @@
 import type { ConfigCheckout } from "@/lib/datos/config-publica";
 import { formatearInstante } from "@/lib/fechas";
-import { listaTarifas, type DatosLegales } from "@/lib/legales/textos-fase3";
+import { listaTarifas, type DatosLegales } from "@/lib/legales/textos-checkout";
 
 /** Plazos de liquidación por omisión de 3a (`plazos`), por si `plazosPublicos` viniera null. */
 export const LIQUIDAR_DIAS = 7;

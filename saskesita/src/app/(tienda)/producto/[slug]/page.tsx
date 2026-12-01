@@ -19,7 +19,7 @@ import {
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
-import { listaTarifas } from "@/lib/legales/textos-fase3";
+import { listaTarifas } from "@/lib/legales/textos-checkout";
 import { GRACIA_DIAS, LIQUIDAR_DIAS } from "@/lib/legales/datos-legales";
 import { pesos } from "@/lib/formato";
 import { enlaceWhatsApp } from "@/lib/contacto";

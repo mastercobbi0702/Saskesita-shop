@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { pesos } from "@/lib/formato";
 import { mesAnio, type TiemposEntrega } from "@/lib/checkout/entrega";
-import { importantePreventa, type PenaTope, type ReglaNoLiquidada } from "@/lib/legales/textos-fase3";
+import { importantePreventa, type PenaTope, type ReglaNoLiquidada } from "@/lib/legales/textos-checkout";
 
 /**
  * Bloque de preventa de la ficha, «versión fase 3» (docs/legal §3.1–3.3):

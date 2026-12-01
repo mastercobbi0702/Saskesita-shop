@@ -6,7 +6,7 @@ import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
 import { llegadaEstimada } from "@/lib/checkout/entrega";
-import { avisoMixto } from "@/lib/legales/textos-fase3";
+import { avisoMixto } from "@/lib/legales/textos-checkout";
 import { stickerPorClave } from "@/lib/stickers";
 import Boton from "@/components/ui/Boton";
 

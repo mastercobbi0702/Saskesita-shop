@@ -6,7 +6,7 @@ import { entregaEstimada, hoyEnTienda, llegadaEstimada } from "@/lib/checkout/en
 import type { Resumen } from "@/lib/checkout/resumen";
 import type { ConfigCheckout } from "@/lib/datos/config-publica";
 import { GRACIA_DIAS, LIQUIDAR_DIAS } from "@/lib/legales/datos-legales";
-import { casillaPena, importantePreventa, listaTarifas } from "@/lib/legales/textos-fase3";
+import { casillaPena, importantePreventa, listaTarifas } from "@/lib/legales/textos-checkout";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 import { AntesDeConfirmar } from "./antes-de-confirmar";
 import { CasillasLegales, type ErroresCasillas } from "./casillas-legales";
