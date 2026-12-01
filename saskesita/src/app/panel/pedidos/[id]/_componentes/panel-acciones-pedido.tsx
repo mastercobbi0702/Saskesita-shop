@@ -149,7 +149,7 @@ export function PanelAccionesPedido({
       return;
     }
     startTransition(async () => {
-      const res = await cancelarPedidoAction(pedidoId, motivo);
+      const res = await cancelarPedidoAction({ pedidoId, motivo, destino: "ofrecer_eleccion", constancia: null });
       if (!res.ok) {
         setError(res.error);
         return;
