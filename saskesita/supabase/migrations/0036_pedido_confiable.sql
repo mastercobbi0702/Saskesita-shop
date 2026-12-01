@@ -8913,6 +8913,269 @@ revoke all on function public.programar_recordatorios() from public, anon, authe
 -- /api/cron/liberar-reservas la llama con service role (respaldo diario de Vercel, §3.8).
 grant execute on function public.programar_recordatorios() to service_role;
 
+-- ── F4. Procesos diarios: cuota, resumen a la tienda, mantenimiento y disparo (§3.7) ──
+
+-- Las mismas ventanas que autorizar_subida_comprobante (3c): subidas en la de
+-- consumir_rate_limit('subidas:global', …, 86400) (día UTC) y bytes desde las 00:00 del Centro.
+create or replace function public._cuota_subidas()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with v as (select to_timestamp(floor(extract(epoch from now()) / 86400) * 86400) as inicio,
+                    date_trunc('day', now() at time zone 'America/Mexico_City')
+                      at time zone 'America/Mexico_City' as inicio_centro),
+       s as (select coalesce((select max(r.conteo) from public.rate_limits r, v
+                               where r.clave = 'subidas:global' and r.ventana_inicio = v.inicio), 0) as n,
+                    public._plazo('cuota_subidas_dia') as tope),
+       b as (select coalesce((select sum(c.tamano_bytes) from public.comprobantes c, v
+                               where c.subido_en >= v.inicio_centro), 0) as bytes,
+                    public._plazo('cuota_mb_dia') as tope)
+  select jsonb_build_object(
+           'subidas', s.n, 'tope_subidas', s.tope,
+           'mb', round(b.bytes / 1048576.0, 1), 'tope_mb', b.tope,
+           'al_70', s.n >= 0.7 * s.tope or b.bytes >= 0.7 * b.tope * 1048576)
+    from s, b;
+$$;
+revoke all on function public._cuota_subidas() from public, anon, authenticated, service_role;
+
+create or replace function public.resumen_diario_tienda()
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_hoy     date := (now() at time zone 'America/Mexico_City')::date;
+  v_fin_hoy timestamptz := (v_hoy + 1)::timestamp at time zone 'America/Mexico_City';
+  v_gracia  int := public._plazo('gracia_liquidar_dias')::int;
+  v_oferta  int := public._plazo('retraso_oferta_dias_habiles')::int;
+  v_dev     int := public._plazo('devolucion_envio_dias_habiles')::int;
+  v_cuota   jsonb := public._cuota_subidas();
+  v_secc    jsonb;
+  v_id      bigint;
+begin
+  -- Ya salió hoy. Va antes de armar nada: _encolar_aviso devuelve el id existente
+  -- cuando la clave choca, así que no sirve para saber si encoló.
+  if exists (select 1 from public.avisos a where a.clave_idem = 'resumen:' || v_hoy) then
+    return 0;
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object('clave', s.clave, 'titulo', s.titulo,
+                                               'elementos', to_jsonb(s.elementos)) order by s.orden), '[]'::jsonb)
+    into v_secc
+    from (
+      select 1 as orden, 'revisiones_24h' as clave, 'Comprobantes en revisión hace más de 24 h' as titulo,
+             array(select distinct pe.numero
+                     from public.comprobantes c
+                     join public.pagos pg on pg.id = c.pago_id
+                     join public.pedidos pe on pe.id = pg.pedido_id
+                    where c.estado_revision = 'en_revision' and c.subido_en < now() - interval '24 hours'
+                    order by pe.numero) as elementos
+      union all
+      select 2, 'vencen_hoy', 'Pagos por transferencia que vencen hoy',
+             array(select pe.numero from public.pagos pg join public.pedidos pe on pe.id = pg.pedido_id
+                    where pg.estado = 'pendiente' and pg.tipo = 'transferencia_manual' and pg.cerrado_en is null
+                      and pg.vence_en between now() and v_fin_hoy
+                      and pe.estado in ('pendiente_pago', 'preventa_anticipo')
+                    order by pg.vence_en)
+      union all
+      select 3, 'contra_entrega_24h', 'Contra entregas cuyo apartado vence en las próximas 24 h',
+             array(select pe.numero from public.pagos pg join public.pedidos pe on pe.id = pg.pedido_id
+                    where pe.metodo_pago = 'contra_entrega' and pe.estado = 'pendiente_pago'
+                      and pg.estado = 'pendiente' and pg.vence_en < now() + interval '24 hours'
+                    order by pg.vence_en)
+      union all
+      select 4, 'en_gracia', 'Saldos de preventa en sus días de gracia',
+             array(select pe.numero from public.pagos pg join public.pedidos pe on pe.id = pg.pedido_id
+                    where pg.concepto = 'saldo' and pg.estado = 'pendiente' and pg.cerrado_en is null
+                      and pe.estado = 'preventa_anticipo'
+                      and pg.vence_en < now() and now() < pg.vence_en + make_interval(days => v_gracia)
+                    order by pg.vence_en)
+      union all
+      select 5, 'esperando_aviso', 'Saldos de preventa esperando el aviso «¡Llegó!»',
+             array(select pe.numero from public.pagos pg join public.pedidos pe on pe.id = pg.pedido_id
+                    where pg.concepto = 'saldo' and pg.estado = 'pendiente' and pg.cerrado_en is null
+                      and pg.vence_en is null and pe.estado = 'preventa_anticipo'
+                    order by pe.numero)
+      union all
+      select 6, 'propuestas_retraso', 'Ofertas por retraso sin confirmar',
+             array(select pe.numero from public.compensaciones c join public.pedidos pe on pe.id = c.pedido_id
+                    where c.estado = 'propuesta' order by c.propuesta_en)
+      union all
+      select 7, 'propuestas_manana', 'Ofertas por retraso que saldrán solas mañana',
+             array(select pe.numero from public.compensaciones c join public.pedidos pe on pe.id = c.pedido_id
+                    where c.estado = 'propuesta' and c.propuesta_en is not null
+                      and public._mas_dias_habiles(c.propuesta_en, v_oferta, true) < now() + interval '1 day'
+                    order by c.propuesta_en)
+      union all
+      select 8, 'reembolsos_3_dias', 'Reembolsos por transferir con 3 días hábiles o más',
+             array(select pe.numero from public.compensaciones c join public.pedidos pe on pe.id = c.pedido_id
+                    where c.estado = 'por_transferir'
+                      and public.dias_habiles_entre(greatest(c.elegido_en, coalesce(c.disponible_desde, c.elegido_en)),
+                                                    now(), true) >= 3
+                    order by c.transferir_antes_de nulls last)
+      union all
+      select 9, 'eleccion_7_dias', 'Compensaciones esperando la elección de la clienta hace más de 7 días',
+             array(select pe.numero from public.compensaciones c join public.pedidos pe on pe.id = c.pedido_id
+                    where c.estado = 'esperando_eleccion' and c.creado_en < now() - interval '7 days'
+                    order by c.creado_en)
+      union all
+      select 10, 'sin_entregar_20', 'Pedidos enviados hace más de 20 días hábiles sin marcar «Entregado»',
+             array(select pe.numero from public.pedidos pe
+                    where pe.estado in ('enviado', 'en_reparto') and pe.entregado_en is null
+                      and public.dias_habiles_entre(
+                            coalesce((select max(a.creado_en) from public.auditoria_pedidos a
+                                       where a.tabla = 'pedidos' and a.registro_id = pe.id
+                                         and a.datos_despues->>'estado' = 'enviado'
+                                         and a.datos_antes->>'estado' is distinct from 'enviado'), pe.creado_en),
+                            now()) > 20
+                    order by pe.numero)
+      union all
+      select 11, 'devoluciones_sin_guia', 'Devoluciones sin envío de la pieza después de 10 días hábiles',
+             array(select pe.numero from public.devoluciones d join public.pedidos pe on pe.id = d.pedido_id
+                    where d.estado = 'solicitada' and d.enviado_en is null and d.recibida_en is null
+                      and public.dias_habiles_entre(d.avisado_en, now()) > v_dev
+                    order by d.avisado_en)
+      union all
+      select 12, 'reclamaciones_10_dias', 'Reclamaciones con 10 días o más (el plazo legal es de 15)',
+             array(select pe.numero from public.compensaciones c join public.pedidos pe on pe.id = c.pedido_id
+                    where c.causa in ('defecto', 'paqueteria')
+                      and c.estado in ('propuesta', 'esperando_eleccion', 'por_transferir')
+                      and c.reclamado_en < now() - interval '10 days'
+                   union
+                   select pe.numero from public.devoluciones d join public.pedidos pe on pe.id = d.pedido_id
+                    where d.tipo <> 'revocacion' and d.estado = 'solicitada'
+                      and d.solicitada_en < now() - interval '10 days')
+      union all
+      select 13, 'avisos_fallidos', 'Correos con fallas en las últimas 24 h',
+             array(select '#' || a.id || ' ' || a.tipo from public.avisos a
+                    where a.creado_en > now() - interval '24 hours'
+                      and ((a.enviado_en is null and a.descartado_en is null and a.ultimo_error is not null)
+                        or (a.descartado_en is not null
+                            and a.ultimo_error not in ('inactivo', 'premisa', 'caducado')
+                            and a.ultimo_error not like 'agrupado:%'))
+                    order by a.id)
+      union all
+      select 14, 'corridas_fallidas', 'Procesos automáticos que fallaron en 24 h',
+             array(select j.jobname || ' · ' || to_char(d.start_time at time zone 'America/Mexico_City', 'DD/MM HH24:MI')
+                     from cron.job_run_details d join cron.job j on j.jobid = d.jobid
+                    where d.status = 'failed' and d.start_time > now() - interval '24 hours'
+                    order by d.start_time)
+      union all
+      select 15, 'incidencias', 'Incidencias de los procesos en 24 h',
+             -- AVISO_NO_ENTREGADO no es un fallo: se recorrió el plazo del saldo porque faltó un correo.
+             array(select case when i.error like 'AVISO_NO_ENTREGADO:%'
+                               then 'Correo de preventa no entregado a tiempo (se recorrió el plazo): '
+                                    || coalesce(pe.numero, 'sin pedido')
+                               else i.proceso || ': ' || left(coalesce(i.error, ''), 120) end
+                     from public.procesos_incidencias i
+                     left join public.pedidos pe on pe.id = i.pedido_id
+                    where i.creado_en > now() - interval '24 hours' order by i.creado_en)
+      union all
+      select 16, 'cuota_subidas', 'Cuota diaria de subidas de comprobantes al 70 %',
+             case when (v_cuota->>'al_70')::boolean
+                  then array['Subidas: ' || (v_cuota->>'subidas') || ' de ' || (v_cuota->>'tope_subidas')
+                             || ' · MB: ' || (v_cuota->>'mb') || ' de ' || (v_cuota->>'tope_mb')]
+                  else array[]::text[] end
+    ) s
+   where cardinality(s.elementos) > 0;
+
+  if jsonb_array_length(v_secc) = 0 then return 0; end if;
+  v_id := public._encolar_aviso(null, 'tienda_resumen', 'tienda',
+            jsonb_build_object('fecha', v_hoy, 'secciones', v_secc),
+            'resumen:' || v_hoy, now() + interval '12 hours');
+  return case when v_id is null then 0 else 1 end;
+end;
+$$;
+revoke all on function public.resumen_diario_tienda() from public, anon, authenticated, service_role;
+
+create or replace function public.mantenimiento_diario()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_codigos int; v_accesos int; v_avisos int; v_disparos int; v_clabes int; v_cron int;
+begin
+  delete from public.codigos_acceso where creado_en < now() - interval '30 days';
+  get diagnostics v_codigos = row_count;
+
+  -- Los accesos con comprobantes que los citan se quedan (fk de comprobantes.acceso_id).
+  delete from public.pedido_accesos a
+   where a.expira_en < now() - interval '180 days'
+     and not exists (select 1 from public.comprobantes c where c.acceso_id = a.id);
+  get diagnostics v_accesos = row_count;
+
+  delete from public.avisos av
+   where (av.enviado_en < now() - interval '180 days' or av.descartado_en < now() - interval '180 days')
+     and not exists (select 1 from public.pedido_accesos a where a.aviso_id = av.id);
+  get diagnostics v_avisos = row_count;
+
+  delete from public.avisos_disparos where creado_en < now() - interval '7 days';
+  get diagnostics v_disparos = row_count;
+
+  -- CLABE: 60 días después de transferir, salvo que se haya reabierto (ya no estaría en 'transferido').
+  update public.compensacion_cuentas cc set clabe = null, purgada_en = now()
+    from public.compensaciones c
+   where c.id = cc.compensacion_id and cc.purgada_en is null
+     and c.estado = 'transferido' and c.transferido_en < now() - interval '60 days';
+  get diagnostics v_clabes = row_count;
+
+  -- pg_cron no limpia su historial y la base Free es de 500 MB.
+  delete from cron.job_run_details where end_time < now() - interval '14 days';
+  get diagnostics v_cron = row_count;
+
+  -- shortcut: comprobantes y comprobantes de reembolso no se purgan; se agrega cuando el abogado
+  -- y el contador fijen la conservación (§3.7, p. ej. 10 años por el art. 49 del Código de Comercio).
+  return jsonb_build_object('codigos', v_codigos, 'accesos', v_accesos, 'avisos', v_avisos,
+           'disparos', v_disparos, 'clabes', v_clabes, 'cron_detalles', v_cron,
+           'tamano_cron_detalles', pg_size_pretty(pg_total_relation_size('cron.job_run_details')));
+end;
+$$;
+revoke all on function public.mantenimiento_diario() from public, anon, authenticated, service_role;
+
+create or replace function public.disparar_avisos()
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_url     text;
+  v_secreto text;
+  v_id      bigint;
+begin
+  if coalesce((public._config('avisos')->>'pausado')::boolean, false) then return null; end if;
+  if not exists (select 1 from public.avisos
+                  where enviado_en is null and descartado_en is null
+                    and enviar_desde <= now() and caduca_en > now()
+                    and (tomado_en is null or tomado_en < now() - interval '10 minutes')) then
+    return null;
+  end if;
+  select decrypted_secret into v_url from vault.decrypted_secrets where name = 'saskesita_url_avisos';
+  select decrypted_secret into v_secreto from vault.decrypted_secrets where name = 'saskesita_cron_secret';
+  if v_url is null or v_secreto is null then
+    insert into public.procesos_incidencias (proceso, error, creado_en)
+    values ('disparar_avisos', 'FALTAN_SECRETOS_VAULT', now());
+    return null;
+  end if;
+  -- La ruta corta a los 45 s; pg_net espera hasta 55 s antes de marcar timed_out.
+  v_id := net.http_post(
+            url := v_url,
+            body := '{}'::jsonb,
+            params := '{}'::jsonb,
+            headers := jsonb_build_object('Authorization', 'Bearer ' || v_secreto,
+                                          'Content-Type', 'application/json'),
+            timeout_milliseconds := 55000);
+  insert into public.avisos_disparos (request_id, creado_en) values (v_id, now());
+  return v_id;
+end;
+$$;
+revoke all on function public.disparar_avisos() from public, anon, authenticated, service_role;
+
 -- <<< 0036 §F
 
 
