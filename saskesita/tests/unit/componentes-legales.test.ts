@@ -58,6 +58,12 @@ describe("QuienTeVende", () => {
       expect(t).toContain(parte);
     }
   });
+
+  it("con un proveedor a medias (sin domicilio) no revienta el pie: no pinta nada", () => {
+    const { domicilio: _, ...sinDomicilio } = proveedor;
+    const aMedias = { ...config(true), proveedor: sinDomicilio as unknown as ConfigCheckout["proveedor"] };
+    expect(html(createElement(QuienTeVende, { config: aMedias }))).toBe("");
+  });
 });
 
 describe("AvisoSimplificado", () => {

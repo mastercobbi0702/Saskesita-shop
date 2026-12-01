@@ -14,7 +14,8 @@ export function QuienTeVende({
   className?: string;
 }) {
   const p = config.proveedor;
-  if (!config.pedidoConfiableActivo || !p) return null;
+  // config-publica acepta el proveedor con solo el titular; sin domicilio, el pie no debe reventar la tienda web.
+  if (!config.pedidoConfiableActivo || !p?.domicilio) return null;
   const d = p.domicilio;
   const domicilio = [
     `${d.calle} ${d.numero}`.trim(),
