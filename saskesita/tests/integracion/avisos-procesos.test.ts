@@ -159,3 +159,20 @@ describe.skipIf(!hay)("disparar_avisos", () => {
     expect(rows[0].id).toBeNull();
   });
 });
+
+describe.skipIf(!hay)("jobs de pg_cron de la 0036", () => {
+  it("existen con su horario; jobid 1 y 2 siguen iguales; avisos-saskesita solo con el snippet", async () => {
+    const { rows } = await c.query<{ jobid: string; jobname: string; schedule: string; command: string }>(
+      "select jobid, jobname, schedule, command from cron.job where jobname like '%-saskesita' order by jobname",
+    );
+    const por = Object.fromEntries(rows.map((r) => [r.jobname, r]));
+    expect(por["recordatorios-saskesita"].schedule).toBe("15 * * * *");
+    expect(por["recordatorios-saskesita"].command).toContain("programar_recordatorios");
+    expect(por["resumen-retrasos-saskesita"].schedule).toBe("0 14 * * *");
+    expect(por["resumen-retrasos-saskesita"].command).toMatch(/detectar_preventas_retrasadas[\s\S]*resumen_diario_tienda/);
+    expect(por["mantenimiento-saskesita"].schedule).toBe("30 10 * * *");
+    // pg devuelve el bigint como texto
+    expect(Number(por["vencer-anticipos-saskesita"].jobid)).toBe(1);
+    expect(Number(por["liberar-reservas-saskesita"].jobid)).toBe(2);
+  });
+});

@@ -9337,6 +9337,16 @@ $$;
 revoke all on function public.marcar_aviso_rebotado(bigint, text) from public, anon, authenticated;
 grant execute on function public.marcar_aviso_rebotado(bigint, text) to authenticated;
 
+-- ── F6. Jobs nuevos de pg_cron (§6). Sin tragar excepciones: si pg_cron falla, 0036 aborta.
+--    cron.schedule con un nombre existente lo actualiza (re-ejecutable). Los jobid 1 y 2 no se tocan.
+--    avisos-saskesita vive en supabase/snippets/0036_programar_avisos.sql (exige Vault).
+select cron.schedule('recordatorios-saskesita', '15 * * * *',
+                     'select public.programar_recordatorios();');
+select cron.schedule('resumen-retrasos-saskesita', '0 14 * * *',
+                     $cmd$do $$ begin perform public.detectar_preventas_retrasadas(); perform public.resumen_diario_tienda(); end $$;$cmd$);
+select cron.schedule('mantenimiento-saskesita', '30 10 * * *',
+                     'select public.mantenimiento_diario();');
+
 -- <<< 0036 §F
 
 
