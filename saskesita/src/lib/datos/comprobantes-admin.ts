@@ -1,10 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ConceptoPago, EstadoPedido, MetodoPago } from "@/types/database";
+import { paginaSegura } from "./paginacion";
 
 /**
  * Cargadores de «Comprobantes» (spec pedido confiable §8.1). Reciben el cliente
  * con la sesión de quien mira: las vistas de 3b filtran por rol, así que
- * almacén y las clientas ven 0 filas. Distinguen ERROR (`{ok:false}`) de VACÍO
+ * almacén y las clientas ven 0 filas (Archivados no: ver cargarArchivados). Distinguen ERROR (`{ok:false}`) de VACÍO
  * (`{ok:true, filas:[]}`): el panel viejo devolvía [] ante un error (admin.ts:294).
  */
 
@@ -107,7 +108,7 @@ const COLUMNAS_ESPERANDO =
   "metodo_pago, tipo, concepto, monto, vence_en, recordatorio_en, esperando_aviso, ultimo_rechazo, rondas_rechazadas";
 
 function rango(pagina: number): [number, number] {
-  const desde = Math.max(0, pagina) * POR_PAGINA_COMPROBANTES;
+  const desde = paginaSegura(pagina) * POR_PAGINA_COMPROBANTES;
   return [desde, desde + POR_PAGINA_COMPROBANTES - 1];
 }
 
@@ -155,6 +156,7 @@ export async function cargarRondas(
       count: "exact",
     })
     .order("ronda_desde", { ascending: true })
+    .order("pago_id")
     .range(desde, hasta);
   if (pedidoId) consulta = consulta.eq("pedido_id", pedidoId);
   const { data, error, count } = await consulta;
@@ -188,6 +190,7 @@ export async function cargarEsperando(
     .from("v_pagos_esperando")
     .select(COLUMNAS_ESPERANDO, { count: "exact" })
     .order("vence_en", { ascending: true, nullsFirst: true })
+    .order("pago_id")
     .range(desde, hasta);
   if (pedidoId) consulta = consulta.eq("pedido_id", pedidoId);
   const { data, error, count } = await consulta;
@@ -202,7 +205,11 @@ export async function cargarEsperando(
   };
 }
 
-/** Archivados: todo comprobante ya revisado (aceptado, rechazado, archivado o sustituido). */
+/**
+ * Archivados: todo comprobante ya revisado (aceptado, rechazado, archivado o sustituido).
+ * Lee `comprobantes` directo, cuya RLS deja ver a todo el personal (almacén incluido) y a
+ * cada clienta lo suyo: quien llama debe exigir el rol administradora o auxiliar.
+ */
 export async function cargarArchivados(
   sb: SupabaseClient,
   pagina = 0,
@@ -218,6 +225,7 @@ export async function cargarArchivados(
     )
     .neq("estado_revision", "en_revision")
     .order("revisado_en", { ascending: false, nullsFirst: false })
+    .order("id")
     .range(desde, hasta);
   if (pedidoId) consulta = consulta.eq("pagos.pedido_id", pedidoId);
   const { data, error, count } = await consulta;
