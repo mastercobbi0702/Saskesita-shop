@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { conFallo } from "@/lib/errores/codigos";
 
 /**
  * Patrón común de los botones del panel: confirma (opcional), corre la Server
@@ -19,7 +20,8 @@ export function useAccionPanel() {
     setError(null);
     if (confirmar && !window.confirm(confirmar)) return;
     iniciar(async () => {
-      const r = await accion();
+      // conFallo: un origen ajeno o una red caída no deben mandar el panel al error.tsx.
+      const r = await conFallo(accion());
       if (!r.ok) {
         setError(r.error ?? "No se pudo completar la acción.");
         return;
