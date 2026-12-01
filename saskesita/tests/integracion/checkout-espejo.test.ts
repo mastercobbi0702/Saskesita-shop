@@ -9,6 +9,8 @@ import { credencialesPresentes } from "../helpers/entorno";
 import { crearPedidoSql, revertido } from "../helpers/pedido-y-pago";
 import { crearVariante, limpiarTodo, payloadPedido } from "../helpers/siembra";
 import { calcularEnvio } from "@/lib/envio/tarifa";
+import { calcularResumen, anticipoParaEnviar } from "@/lib/checkout/resumen";
+import type { ArticuloCarrito } from "@/lib/carrito/tipos";
 
 const HAY_DB = credencialesPresentes();
 const TARIFAS = { estafeta: 200, fedex: 250, correos: 100 };
@@ -67,5 +69,64 @@ describe.skipIf(!HAY_DB)("3h · checkout espejo · tarifa por piezas", () => {
     });
     expect(Number(r.envio)).toBe(ts);
     expect(ts).toBe(260);
+  });
+});
+
+describe.skipIf(!HAY_DB)("3h · checkout espejo · total, anticipo y hoy", () => {
+  let contado = "";
+  let preventa = "";
+
+  beforeAll(async () => {
+    contado = (await crearVariante({ precio: 150.5, stock: 20 })).varianteId;
+    preventa = (await crearVariante({ precio: 999.99, stock: 0, esPreventa: true, anticipoPct: 50 })).varianteId;
+  }, 120_000);
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  it("mixto con anticipo elegido: total, envío, saldo y a_pagar_hoy iguales", async () => {
+    const articulos: ArticuloCarrito[] = [
+      { varianteId: contado, slug: "c", nombre: "C", categoria: "X", emoji: "🎎", varianteDesc: null, precio: 150.5, esPreventa: false, anticipoPct: null, cantidad: 2, stockMax: 20 },
+      { varianteId: preventa, slug: "p", nombre: "P", categoria: "X", emoji: "🎎", varianteDesc: null, precio: 999.99, esPreventa: true, anticipoPct: 50, cantidad: 2, stockMax: 99 },
+    ];
+    const ts = calcularResumen({
+      articulos, anticipos: { [preventa]: 1200.1 },
+      tarifas: TARIFAS, tarifasDesde4: DESDE_4, umbral: UMBRAL,
+      paqueteria: "fedex", metodo: "transferencia_manual",
+      descuentoCupon: 0, saldoDisponible: 0, usarSaldo: false,
+    });
+    const r = await revertido(async (c) => {
+      await fijarTarifas(c, DESDE_4);
+      const base = payloadPedido([], { paqueteria: "fedex" });
+      return crearPedidoSql(c, {
+        ...base,
+        items: [
+          { variante_id: contado, cantidad: 2 },
+          { variante_id: preventa, cantidad: 2, anticipo: anticipoParaEnviar(ts.preventa[0]) },
+        ],
+      });
+    });
+    expect(ts.piezas).toBe(4);
+    expect(Number(r.envio)).toBe(ts.envio);
+    expect(Number(r.total)).toBe(ts.total);
+    expect(Number(r.saldo_posterior)).toBe(ts.saldoPosterior);
+    expect(Number(r.a_pagar_hoy)).toBe(ts.aPagar);
+  });
+
+  it("preventa con el mínimo (anticipo null): la BD calcula el mismo mínimo", async () => {
+    const articulos: ArticuloCarrito[] = [
+      { varianteId: preventa, slug: "p", nombre: "P", categoria: "X", emoji: "🎎", varianteDesc: null, precio: 999.99, esPreventa: true, anticipoPct: 50, cantidad: 1, stockMax: 99 },
+    ];
+    const ts = calcularResumen({
+      articulos, anticipos: {}, tarifas: TARIFAS, tarifasDesde4: DESDE_4, umbral: UMBRAL,
+      paqueteria: "estafeta", metodo: "transferencia_manual", descuentoCupon: 0, saldoDisponible: 0, usarSaldo: false,
+    });
+    const r = await revertido(async (c) => {
+      await fijarTarifas(c, DESDE_4);
+      return crearPedidoSql(c, payloadPedido([{ variante_id: preventa, cantidad: 1 }], { paqueteria: "estafeta" }));
+    });
+    expect(ts.preventa[0].minimo).toBe(500);
+    expect(Number(r.a_pagar_hoy)).toBe(ts.aPagar);
+    expect(Number(r.saldo_posterior)).toBe(ts.saldoPosterior);
   });
 });

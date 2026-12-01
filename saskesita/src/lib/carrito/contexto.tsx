@@ -11,6 +11,7 @@ import {
 } from "react";
 import { TOPE_CANTIDAD_PREVENTA } from "@/lib/constantes";
 import type { ArticuloCarrito } from "./tipos";
+import { anticipoMinimo } from "@/lib/checkout/resumen";
 
 /**
  * Estado global del carrito (cliente). Persiste en localStorage para que
@@ -134,9 +135,8 @@ export function CarritoProvider({ children }: { children: ReactNode }) {
       conteo += a.cantidad;
       subtotal += totalLinea;
       if (a.esPreventa) {
-        const anticipo = redondear2(
-          (totalLinea * (a.anticipoPct ?? 100)) / 100,
-        );
+        // Mismo mínimo que crear_pedido (porcentaje o monto por pieza, §9.1).
+        const anticipo = anticipoMinimo(a);
         anticipoHoy += anticipo;
         saldoPosterior += totalLinea - anticipo;
       } else {
