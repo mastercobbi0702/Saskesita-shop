@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
+import { anticipoMinimo } from "@/lib/checkout/resumen";
 import { TOPE_CANTIDAD_PREVENTA, UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 import type { VarianteDetalle } from "@/lib/datos/catalogo";
 
@@ -24,6 +25,8 @@ interface Props {
   categoria: string;
   esPreventa: boolean;
   anticipoPct: number | null;
+  anticipoMinimoMonto: number | null;
+  fechaEstimada: string | null;
   precioBase: number;
   variantes: VarianteDetalle[];
 }
@@ -35,6 +38,8 @@ export default function SeleccionProducto({
   categoria,
   esPreventa,
   anticipoPct,
+  anticipoMinimoMonto,
+  fechaEstimada,
   precioBase,
   variantes,
 }: Props) {
@@ -79,8 +84,10 @@ export default function SeleccionProducto({
   const puedeAgregar =
     variante != null && !faltaElegir && (esPreventa || stock > 0);
 
-  const anticipoMonto =
-    esPreventa && anticipoPct ? (precio * anticipoPct) / 100 : 0;
+  // Mismo mínimo que crear_pedido: porcentaje o monto por pieza (§9.1).
+  const anticipoMonto = esPreventa
+    ? anticipoMinimo({ precio, cantidad: 1, anticipoPct, anticipoMinimoMonto })
+    : 0;
 
   function onAgregar() {
     if (!variante || !puedeAgregar) return;
@@ -96,6 +103,9 @@ export default function SeleccionProducto({
         precio,
         esPreventa,
         anticipoPct,
+        anticipoMinimoMonto,
+        fechaEstimada,
+        detallesEmpaque: variante.detallesEmpaque,
         stockMax: esPreventa ? TOPE_CANTIDAD_PREVENTA : stock,
       },
       cantidad,
@@ -195,14 +205,22 @@ export default function SeleccionProducto({
         )}
       </div>
 
-      {esPreventa && anticipoPct && (
+      {esPreventa && anticipoMonto > 0 && (
         <div className="my-[6px] text-[13px] text-gris">
           Hoy pagas el anticipo{" "}
           <b className="text-dorado-osc">
-            {anticipoPct}% = {pesos(anticipoMonto)}
+            {anticipoPct ? `${anticipoPct}% = ` : "mínimo de "}
+            {pesos(anticipoMonto)}
           </b>
           ; el saldo lo liquidas cuando te avisemos su llegada.
         </div>
+      )}
+
+      {/* A.5 (RL-13): la deficiencia de la caja consta antes de comprar. */}
+      {variante?.detallesEmpaque && (
+        <p className="my-[6px] rounded-[10px] border border-linea bg-crema px-3 py-2 text-[13px] text-[#4a463f]">
+          <b>Detalles del empaque:</b> {variante.detallesEmpaque}
+        </p>
       )}
 
       {/* Cantidad + Agregar */}

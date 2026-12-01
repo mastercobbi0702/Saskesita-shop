@@ -8,6 +8,7 @@ import TarjetaProducto, {
   type Producto,
 } from "@/components/tienda/TarjetaProducto";
 import SeleccionProducto from "@/components/tienda/SeleccionProducto";
+import PreventaFicha from "@/components/tienda/PreventaFicha";
 import BotonFavorito from "@/components/tienda/BotonFavorito";
 import CompartirProducto from "@/components/tienda/CompartirProducto";
 import {
@@ -17,6 +18,9 @@ import {
 } from "@/lib/datos/catalogo";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
+import { anticipoMinimo } from "@/lib/checkout/resumen";
+import { listaTarifas } from "@/lib/legales/textos-fase3";
+import { GRACIA_DIAS, LIQUIDAR_DIAS } from "@/lib/legales/datos-legales";
 import { pesos } from "@/lib/formato";
 import { enlaceWhatsApp } from "@/lib/contacto";
 
@@ -102,10 +106,15 @@ export default async function ProductoPage({
   const precios = producto.variantes.map((v) => v.precio);
   const precioMin = precios.length ? Math.min(...precios) : producto.precioBase;
 
-  const anticipoMonto =
-    producto.esPreventa && producto.anticipoPct
-      ? (precioMin * producto.anticipoPct) / 100
-      : 0;
+  // Mismo mínimo que crear_pedido: porcentaje o monto por pieza (§9.1).
+  const anticipoMonto = producto.esPreventa
+    ? anticipoMinimo({
+        precio: precioMin,
+        cantidad: 1,
+        anticipoPct: producto.anticipoPct,
+        anticipoMinimoMonto: producto.anticipoMinimoMonto,
+      })
+    : 0;
 
   // URL absoluta de la ficha (canonical, JSON-LD y botón de compartir).
   const urlProducto = `${SITIO}/producto/${slug}`;
@@ -318,12 +327,14 @@ export default async function ProductoPage({
                 categoria={producto.categoriaNombre}
                 esPreventa={producto.esPreventa}
                 anticipoPct={producto.anticipoPct}
+                anticipoMinimoMonto={producto.anticipoMinimoMonto}
+                fechaEstimada={producto.fechaEstimada}
                 precioBase={producto.precioBase}
                 variantes={producto.variantes}
               />
 
               {/* Bloque de preventa (términos) */}
-              {producto.esPreventa && (
+              {producto.esPreventa && !config.pedidoConfiableActivo && (
                 <div className="my-[18px] rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[16px_18px] text-sm">
                   <div className="mb-1 font-serif text-[16px]">
                     🎎 Producto en preventa
@@ -343,18 +354,35 @@ export default async function ProductoPage({
                       .{" "}
                     </>
                   )}
-                  {producto.anticipoPct && (
+                  {anticipoMonto > 0 && (
                     <>
-                      Apártala con un anticipo del{" "}
+                      Apártala con un anticipo{" "}
+                      {producto.anticipoPct ? `del ${producto.anticipoPct}% = ` : "mínimo de "}
                       <span className="font-semibold text-dorado-osc">
-                        {producto.anticipoPct}% = $
-                        {formatearPrecio(anticipoMonto)}
+                        ${formatearPrecio(anticipoMonto)}
                       </span>
                       ; el saldo lo liquidas cuando te avisemos su llegada (7
                       días).
                     </>
                   )}
                 </div>
+              )}
+
+              {/* Versión fase 3 del bloque (docs/legal §3.1–3.3): solo con la tienda encendida. */}
+              {producto.esPreventa && config.pedidoConfiableActivo && (
+                <PreventaFicha
+                  fechaEstimada={producto.fechaEstimada}
+                  anticipoPct={producto.anticipoPct}
+                  anticipoMinimo={anticipoMonto}
+                  precio={precioMin}
+                  tiempos={config.tiemposEntrega ?? { paqueteria: {}, acapulco: "" }}
+                  mpActivo={mpActivo}
+                  regla={config.preventaNoLiquidada}
+                  penaTope={config.penaTope}
+                  liquidarDias={config.plazosPublicos?.liquidar_dias ?? LIQUIDAR_DIAS}
+                  graciaDias={config.plazosPublicos?.gracia_liquidar_dias ?? GRACIA_DIAS}
+                  correo={config.proveedor?.correo ?? ""}
+                />
               )}
 
               {/* Costos de envío ANTES del checkout: saber cuánto cuesta llegar
@@ -388,6 +416,12 @@ export default async function ProductoPage({
                     </span>
                   </li>
                 </ul>
+                {/* Decisión 8: desde 4 piezas cambia la tarifa (cuando la dueña la captura). */}
+                {listaTarifas(config.tarifasDesde4) && (
+                  <p className="mt-2 text-[13px] text-gris">
+                    Desde 4 piezas: {listaTarifas(config.tarifasDesde4)}.
+                  </p>
+                )}
                 <p className="mt-2 border-t border-linea pt-2 text-[13px] text-gris">
                   <b className="text-rosa-osc">Envío gratis</b> en compras desde{" "}
                   {pesos(config.umbralEnvioGratis)}. En Acapulco también puedes
@@ -449,7 +483,8 @@ export default async function ProductoPage({
                     ? "tarjeta, MSI o transferencia"
                     : "transferencia o pago contra entrega"}
                 </span>
-                <span>✦ Pieza original importada de Japón</span>
+                {/* LFPC 33 (COH-05): el país que dice la caja; sin dato, no se promete un origen. */}
+                {producto.paisOrigen && <span>✦ País de origen: {producto.paisOrigen}</span>}
               </div>
             </div>
           </div>
