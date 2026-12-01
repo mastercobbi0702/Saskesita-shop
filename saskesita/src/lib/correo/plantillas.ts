@@ -105,7 +105,7 @@ export function correoConfirmacionPedido(
       <span style="color:${GRIS};">Luego envíanos tu comprobante por WhatsApp y validamos tu pago.</span>
     </div>`;
   } else if (pedido.metodo_pago === "mercadopago") {
-    instrucciones = `<div style="margin-top:18px;padding:16px;background:${SUAVE};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">En breve recibirás el enlace de pago de Mercado Pago (tarjeta, MSI u OXXO).</div>`;
+    instrucciones = `<div style="margin-top:18px;padding:16px;background:${SUAVE};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">En breve recibirás el enlace de pago de Mercado Pago (tarjeta o MSI).</div>`;
   } else if (pedido.metodo_pago === "contra_entrega") {
     instrucciones = `<div style="margin-top:18px;padding:16px;background:${SUAVE};border:1px solid ${LINEA};border-radius:12px;font-size:14px;">Pagarás ${pesos(pedido.a_pagar_hoy)} en efectivo al recibir tu pedido.</div>`;
   }
@@ -126,7 +126,7 @@ export function correoConfirmacionPedido(
     </table>
     ${preventa}
     ${instrucciones}
-    ${boton("Ver mi pedido", `${SITIO}/confirmacion/${encodeURIComponent(pedido.numero)}`)}
+    ${boton("Ver mi pedido", `${SITIO}/pedido/${encodeURIComponent(pedido.numero)}`)}
     <p style="font-size:13px;color:${GRIS};">Te avisaremos por aquí cuando confirmemos tu pago y cuando tu pedido salga en camino.</p>`;
 
   return {
@@ -141,7 +141,7 @@ export function correoPagoConfirmado(numero: string): Correo {
     <h1 style="margin:0 0 6px;font-size:24px;color:${TINTA};">¡Confirmamos tu pago! 💖</h1>
     <p style="font-size:15px;">Tu pedido <strong>${escaparHtml(numero)}</strong> ya está pagado y lo estamos preparando con mucho cariño.</p>
     <p style="font-size:14px;color:${GRIS};">Te avisaremos cuando salga en camino con su número de guía.</p>
-    ${boton("Ver mi pedido", `${SITIO}/confirmacion/${encodeURIComponent(numero)}`)}`;
+    ${boton("Ver mi pedido", `${SITIO}/pedido/${encodeURIComponent(numero)}`)}`;
   return {
     asunto: `Pago confirmado · Pedido ${numero}`,
     html: envolver(contenido),

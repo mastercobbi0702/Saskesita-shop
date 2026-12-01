@@ -283,6 +283,10 @@ export async function POST(req: NextRequest) {
           return new Response("error", { status: 500 });
         }
 
+        // D11 (3b): la clienta ya había cancelado; el pago quedó como pago tardío y
+        // su aviso es compensacion_ofrecida. No es una confirmación.
+        const tardio = (r as { tardio?: boolean } | null)?.tardio === true;
+
         // Pago confirmado correctamente.
         await registrarEvento(admin, {
           paymentId: String(paymentId),
@@ -290,13 +294,13 @@ export async function POST(req: NextRequest) {
           referencia: info.referencia,
           resultado: "confirmado",
           procesadoOk: true,
-          detalle: { monto: info.monto ?? null, montoEsperado },
+          detalle: { monto: info.monto ?? null, montoEsperado, tardio },
         });
 
         // Correo de "pago confirmado" (best-effort): un pago por Mercado Pago
         // ahora también dispara el recibo, igual que la validación manual. Un
         // fallo de correo NO cambia la respuesta del webhook ni el pago ya hecho.
-        if (correoActivo() && pedido?.email) {
+        if (!tardio && correoActivo() && pedido?.email) {
           try {
             const { asunto, html } = correoPagoConfirmado(info.referencia);
             await enviarCorreo({ para: pedido.email, asunto, html });

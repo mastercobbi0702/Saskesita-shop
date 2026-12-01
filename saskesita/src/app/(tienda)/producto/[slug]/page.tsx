@@ -113,7 +113,7 @@ export default async function ProductoPage({
   // Contado sin stock: agotado (las preventas se reservan aunque no haya stock).
   const agotado = !producto.esPreventa && producto.stockTotal <= 0;
   // Métodos de pago anunciados: se ajustan según haya o no Mercado Pago.
-  const mpActivo = mercadoPagoActivo();
+  const mpActivo = mercadoPagoActivo(config);
 
   // "Foto" de tarjeta del producto para el contexto de favoritos (guarda los
   // mismos campos que usa `TarjetaProducto` en el listado y en /favoritos).
@@ -446,7 +446,7 @@ export default async function ProductoPage({
                 <span>
                   ✦ Pago seguro:{" "}
                   {mpActivo
-                    ? "tarjeta, MSI, OXXO o transferencia"
+                    ? "tarjeta, MSI o transferencia"
                     : "transferencia o pago contra entrega"}
                 </span>
                 <span>✦ Pieza original importada de Japón</span>

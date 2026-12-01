@@ -1,32 +1,34 @@
 /**
  * Integración con Mercado Pago (Checkout Pro) vía API REST.
- * Todo está "apagado" si no hay `MERCADOPAGO_ACCESS_TOKEN`: en ese caso el
- * checkout sigue funcionando como hoy (registra el pedido y muestra
- * instrucciones). Cuando se configura el token (sandbox o producción), el
- * checkout redirige al pago de Mercado Pago.
+ * Se ofrece solo con el token de la dueña (`MERCADOPAGO_ACCESS_TOKEN`) Y la
+ * bandera `configuracion.mercadopago.activo` (mapa de la fase 3, H5 y §2.3). Su
+ * encendido es aparte del de la fase 3 y lo hace la administradora en el panel.
  */
 
 import { log } from "@/lib/log";
 
 const BASE = "https://api.mercadopago.com";
 
-/** ¿Está configurado Mercado Pago? */
-export function mercadoPagoActivo(): boolean {
-  return Boolean(process.env.MERCADOPAGO_ACCESS_TOKEN);
+/** ¿Se ofrece Mercado Pago? Token y bandera, los dos. */
+export function mercadoPagoActivo(config: { mercadoPagoActivo: boolean }): boolean {
+  return Boolean(process.env.MERCADOPAGO_ACCESS_TOKEN) && config.mercadoPagoActivo === true;
 }
 
 interface DatosPreferencia {
   numero: string;
   descripcion: string;
   monto: number;
-  email: string;
+  /** Correo del pedido; si falta, Mercado Pago lo pide en su página. */
+  email: string | null;
   /** URL base del sitio (origin) para construir los enlaces de retorno. */
   baseUrl: string;
+  /** `vence_en` del pago pendiente: el enlace caduca con el plazo (24 h). */
+  venceEn: string | null;
 }
 
 /**
  * Crea una preferencia de Checkout Pro y devuelve el enlace al que redirigir
- * al comprador. Usa `sandbox_init_point` cuando el token es de prueba.
+ * a la compradora. Regresa siempre a «Mi pedido» (`/pedido/<numero>`).
  */
 export async function crearPreferencia(
   d: DatosPreferencia,
@@ -34,7 +36,7 @@ export async function crearPreferencia(
   const token = process.env.MERCADOPAGO_ACCESS_TOKEN;
   if (!token) return { error: "Mercado Pago no está configurado." };
 
-  const destino = `${d.baseUrl}/confirmacion/${d.numero}`;
+  const destino = `${d.baseUrl}/pedido/${encodeURIComponent(d.numero)}`;
 
   const res = await fetch(`${BASE}/checkout/preferences`, {
     method: "POST",
@@ -52,11 +54,17 @@ export async function crearPreferencia(
           currency_id: "MXN",
         },
       ],
-      payer: { email: d.email },
+      ...(d.email ? { payer: { email: d.email } } : {}),
       external_reference: d.numero,
       back_urls: { success: destino, failure: destino, pending: destino },
       auto_return: "approved",
       notification_url: `${d.baseUrl}/api/mercadopago/webhook`,
+      // Decisión 9 y A.5: no hay OXXO ni pago en ventanilla o cajero.
+      payment_methods: { excluded_payment_types: [{ id: "ticket" }, { id: "atm" }] },
+      // Después de `vence_en`, liberar_reservas cancela el pedido: el enlace no debe cobrar ya.
+      ...(d.venceEn
+        ? { expires: true, expiration_date_to: new Date(d.venceEn).toISOString().replace("Z", "+00:00") }
+        : {}),
     }),
   });
 

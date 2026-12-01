@@ -20,9 +20,9 @@ export default async function CheckoutPage() {
     obtenerConfigCheckout(),
     obtenerMiSaldoDisponible(),
   ]);
-  // Un solo cálculo del flag para los sellos y el formulario: si no hay
-  // MERCADOPAGO_ACCESS_TOKEN, MP no se ofrece y la publicidad se ajusta sola.
-  const mpActivo = mercadoPagoActivo();
+  // Un solo cálculo del flag para los sellos y el formulario: token y bandera
+  // (`mercadopago.activo`); si falta alguno, MP no se ofrece y la publicidad se ajusta sola.
+  const mpActivo = mercadoPagoActivo(config);
 
   return (
     <>

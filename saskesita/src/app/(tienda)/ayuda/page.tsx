@@ -19,7 +19,7 @@ export const metadata: Metadata = {
  */
 export default async function AyudaPage() {
   const config = await obtenerConfigCheckout();
-  const mpActivo = mercadoPagoActivo();
+  const mpActivo = mercadoPagoActivo(config);
   // Filas de la tabla de tarifas, en el mismo orden que el checkout.
   const filasTarifas = [
     { nombre: "Estafeta", tarifa: config.tarifas.estafeta },
@@ -105,8 +105,8 @@ export default async function AyudaPage() {
           <ul className="mt-3 list-disc space-y-1 pl-6">
             {mpActivo && (
               <li>
-                <strong>Mercado Pago:</strong> tarjeta de crédito o débito, meses
-                sin intereses (MSI) y pago en efectivo en OXXO.
+                <strong>Mercado Pago:</strong> tarjeta de crédito o débito y meses
+                sin intereses (MSI).
               </li>
             )}
             <li>

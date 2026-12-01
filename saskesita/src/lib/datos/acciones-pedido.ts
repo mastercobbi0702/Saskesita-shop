@@ -219,7 +219,7 @@ export async function iniciarPagoMercadoPagoAction(
   numero: string,
   email: string,
 ): Promise<ResultadoPagoMP> {
-  if (!mercadoPagoActivo()) return { estado: "no_configurado" };
+  if (!mercadoPagoActivo(await obtenerConfigCheckout())) return { estado: "no_configurado" };
 
   const supabase = await createClient();
   // C-020: freno al abuso de generación de enlaces de pago por IP.
@@ -242,6 +242,7 @@ export async function iniciarPagoMercadoPagoAction(
     descripcion: `Pedido ${numero} · Saskesita`,
     monto: pedido.a_pagar_hoy,
     email,
+    venceEn: null,
     baseUrl: origin,
   });
 

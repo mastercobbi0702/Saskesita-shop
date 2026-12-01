@@ -37,9 +37,10 @@ const METODOS: {
 }[] = [
   {
     id: "mercadopago",
-    titulo: "Tarjeta / Meses sin intereses / OXXO",
+    titulo: "Tarjeta o meses sin intereses",
     etiqueta: "Mercado Pago",
-    desc: "Paga con débito, crédito, MSI o en efectivo en OXXO.",
+    // docs/legal §4.1.
+    desc: "Al confirmar te llevamos a Mercado Pago para pagar. Tienes 24 horas para completar el pago; no tienes que subir comprobante.",
   },
   // SPEI: oculto hasta tener flujo de conciliación
   {
