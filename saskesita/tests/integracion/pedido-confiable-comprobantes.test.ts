@@ -190,7 +190,12 @@ describe.skipIf(!HAY_DB)("3a · triggers de comprobantes y vía vieja", () => {
     const proveedor = await crearCancelado("proveedor", 1);
 
     expect((await subirVieja(u, plazo)).error).toBeNull();
-    expect((await avisosDe(plazo.id)).filter((a) => !CREACION.includes(String(a.tipo))).map((a) => a.clave_idem)).toEqual([
+    // El `cancelado` de `cancelarComo` ya lo encola el trigger 7 (3f, `estado:*`): no es de este flujo.
+    expect(
+      (await avisosDe(plazo.id))
+        .filter((a) => !CREACION.includes(String(a.tipo)) && !String(a.clave_idem).startsWith("estado:"))
+        .map((a) => a.clave_idem),
+    ).toEqual([
       `tardio:${plazo.pagoId}:1`,
       `tienda_comp:${plazo.pagoId}:1`,
     ]);
