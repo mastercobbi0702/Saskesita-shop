@@ -7666,6 +7666,72 @@ revoke all on function public.elegir_compensacion(text, text, uuid, uuid, text, 
 grant execute on function public.elegir_compensacion(text, text, uuid, uuid, text, text, text, text, text)
   to service_role;
 
+-- ════════════════════════════════════════════════════════════════════════════
+-- E9 · Reclamar el saldo a favor pendiente de cuenta (§9.6, caso borde 21)
+-- ════════════════════════════════════════════════════════════════════════════
+create or replace function public.reclamar_credito_pendiente(p_auth_uid uuid, p_compensacion_id uuid, p_codigo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_cliente uuid;
+  v_pid     uuid;
+  c         public.compensaciones;
+  v_saldo   uuid;
+  v_monto   numeric;
+begin
+  perform public._solo_servidor();
+  select id into v_cliente from public.clientes where auth_user_id = p_auth_uid;
+  if p_auth_uid is null or v_cliente is null then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_compensacion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_compensacion_id for update;
+  if c.estado = 'credito_emitido'
+     and exists (select 1 from public.saldos_a_favor s where s.id = c.saldo_id and s.cliente_id = v_cliente) then
+    return jsonb_build_object('ok', true, 'ya_reclamado', true, 'saldo_id', c.saldo_id);
+  end if;
+  if c.estado <> 'credito_pendiente_cuenta' then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+  -- {ok:false}, no raise: así el intento fallido se guarda (el 5.º invalida el código).
+  if public._canjear_codigo_pedido(v_pid, 'confirmar_compensacion', p_codigo,
+                                   public._contexto_eleccion(c.id, 'credito', null)) is null then
+    return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+  end if;
+
+  v_monto := coalesce(c.monto_credito, public._credito_de(c.id));
+  if c.sin_caducidad then
+    perform set_config('saskesita.saldo_sin_caducidad', 'on', true);
+  end if;
+  -- El origen sigue a la causa, igual que en _emitir_credito.
+  insert into public.saldos_a_favor (cliente_id, monto, origen, estado, pedido_origen_id)
+  values (v_cliente, v_monto,
+          (case when c.causa = 'no_liquidado' then 'anticipo_no_liquidado' else 'otro' end)::public.origen_saldo,
+          'disponible', v_pid)
+  returning id into v_saldo;
+  perform set_config('saskesita.saldo_sin_caducidad', 'off', true);
+
+  update public.compensaciones
+     set saldo_id = v_saldo, monto_credito = v_monto, estado = 'credito_emitido', actualizado_en = now()
+   where id = c.id and estado = 'credito_pendiente_cuenta';
+  perform public._encolar_aviso(v_pid, 'credito_emitido', 'clienta',
+    jsonb_build_object('compensacion_id', c.id),
+    'credito_emitido:' || c.id || ':' || floor(extract(epoch from now()))::bigint, now() + interval '7 days');
+
+  return jsonb_build_object('ok', true, 'saldo_id', v_saldo, 'monto', v_monto);
+end;
+$$;
+revoke all on function public.reclamar_credito_pendiente(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.reclamar_credito_pendiente(uuid, uuid, text) to service_role;
+
 -- <<< 0036 §E
 
 
