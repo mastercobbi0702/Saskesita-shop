@@ -9176,6 +9176,161 @@ end;
 $$;
 revoke all on function public.disparar_avisos() from public, anon, authenticated, service_role;
 
+-- ── F5. Panel: salud de los procesos, banner, prueba de correo y rebote (§3.6, §8) ──
+create or replace function public.salud_procesos()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_worker boolean;
+begin
+  if not public.es_personal('{administradora}'::public.rol_admin[]) then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  begin
+    perform net.check_worker_is_up();
+    v_worker := true;
+  exception when others then
+    v_worker := false;
+  end;
+  return jsonb_build_object(
+    'activo',  coalesce((public._config('pedido_confiable')->>'activo')::boolean, false),
+    'pausado', coalesce((public._config('avisos')->>'pausado')::boolean, false),
+    'jobs', (select coalesce(jsonb_agg(jsonb_build_object(
+               'jobname', j.jobname, 'schedule', j.schedule, 'active', j.active,
+               'ultima', (select jsonb_build_object('status', d.status, 'inicio', d.start_time,
+                                                    'fin', d.end_time, 'mensaje', left(d.return_message, 200))
+                            from cron.job_run_details d where d.jobid = j.jobid
+                           order by d.start_time desc limit 1)) order by j.jobid), '[]'::jsonb)
+               from cron.job j where j.jobname like '%-saskesita'),
+    'avisos', (select jsonb_build_object(
+                 'ultimo_enviado_en', max(a.enviado_en),
+                 'pendiente_mas_viejo_en', min(a.enviar_desde) filter (where a.enviado_en is null and a.descartado_en is null),
+                 'pendientes', count(*) filter (where a.enviado_en is null and a.descartado_en is null),
+                 'fallidos_24h', count(*) filter (where a.enviado_en is null and a.descartado_en is null
+                                                   and a.ultimo_error is not null and a.creado_en > now() - interval '24 hours'),
+                 'descartados_24h', count(*) filter (where a.descartado_en > now() - interval '24 hours'
+                                                      and a.ultimo_error is distinct from 'inactivo'))
+                 from public.avisos a),
+    'pg_net', jsonb_build_object('worker_arriba', v_worker,
+                                 'cola', (select count(*) from net.http_request_queue)),
+    'disparos', (select coalesce(jsonb_agg(jsonb_build_object(
+                   'request_id', ad.request_id, 'creado_en', ad.creado_en, 'status_code', r.status_code,
+                   'error', left(r.error_msg, 200), 'timed_out', r.timed_out) order by ad.creado_en desc), '[]'::jsonb)
+                   from (select * from public.avisos_disparos order by creado_en desc limit 20) ad
+                   left join net._http_response r on r.id = ad.request_id),
+    'incidencias', (select coalesce(jsonb_agg(jsonb_build_object(
+                      'proceso', i.proceso, 'pedido_id', i.pedido_id, 'error', left(i.error, 300),
+                      'creado_en', i.creado_en) order by i.creado_en desc), '[]'::jsonb)
+                      from (select * from public.procesos_incidencias order by creado_en desc limit 20) i));
+end;
+$$;
+revoke all on function public.salud_procesos() from public, anon, authenticated;
+grant execute on function public.salud_procesos() to authenticated;
+
+create or replace function public.alertas_panel()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v       jsonb := '[]'::jsonb;
+  v_viejo timestamptz;
+  v_ultimo timestamptz;
+begin
+  if not public.es_personal('{administradora,auxiliar}'::public.rol_admin[]) then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  select min(enviar_desde) into v_viejo from public.avisos
+   where enviado_en is null and descartado_en is null and enviar_desde <= now() and caduca_en > now();
+  select max(enviado_en) into v_ultimo from public.avisos;
+
+  if v_viejo < now() - interval '30 minutes' then
+    v := v || jsonb_build_array(jsonb_build_object('clave', 'avisos_atrasados', 'nivel', 'rojo',
+           'texto', 'Hay correos sin enviar desde hace más de 30 minutos.'));
+  end if;
+  -- Solo con correos pendientes: una tienda tranquila puede pasar 2 h sin mandar nada.
+  if v_viejo is not null and (v_ultimo is null or v_ultimo < now() - interval '2 hours') then
+    v := v || jsonb_build_array(jsonb_build_object('clave', 'sin_envios', 'nivel', 'rojo',
+           'texto', 'No ha salido ningún correo en 2 horas y hay correos pendientes.'));
+  end if;
+  if exists (select 1 from public.comprobantes c
+               join public.pagos pg on pg.id = c.pago_id
+               join public.pedidos pe on pe.id = pg.pedido_id
+              where c.estado_revision = 'en_revision' and pe.estado <> 'cancelado'
+                and c.subido_en < now() - interval '24 hours') then
+    v := v || jsonb_build_array(jsonb_build_object('clave', 'revisiones_24h', 'nivel', 'rojo',
+           'texto', 'Hay comprobantes esperando revisión desde hace más de 24 horas.'));
+  end if;
+  if exists (select 1 from cron.job_run_details d join cron.job j on j.jobid = d.jobid
+              where j.jobname like '%-saskesita' and d.status = 'failed'
+                and d.start_time > now() - interval '24 hours') then
+    v := v || jsonb_build_array(jsonb_build_object('clave', 'corrida_fallida', 'nivel', 'rojo',
+           'texto', 'Falló un proceso automático en las últimas 24 horas.'));
+  end if;
+  if (public._cuota_subidas()->>'al_70')::boolean then
+    v := v || jsonb_build_array(jsonb_build_object('clave', 'cuota_subidas', 'nivel', 'rojo',
+           'texto', 'Las subidas de comprobantes de hoy pasan del 70 % de la cuota diaria.'));
+  end if;
+  return jsonb_build_object('alertas', v,
+                            'por_revisar', (select count(*) from public.v_revisiones_por_revisar));
+end;
+$$;
+revoke all on function public.alertas_panel() from public, anon, authenticated;
+grant execute on function public.alertas_panel() to authenticated;
+
+create or replace function public.enviar_aviso_prueba(p_programado boolean)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  -- Milisegundos: dos pruebas en el mismo segundo no chocan en clave_idem.
+  v_ms bigint := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+begin
+  if not public.es_personal('{administradora}'::public.rol_admin[]) then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  -- La programada espera 1 minuto: la manda el job de 5 minutos (pg_net), no after().
+  return public._encolar_aviso(null, 'prueba', 'tienda',
+           jsonb_build_object('programado', coalesce(p_programado, false)),
+           'prueba:' || v_ms, now() + interval '1 hour',
+           case when p_programado then now() + interval '1 minute' else now() end);
+end;
+$$;
+revoke all on function public.enviar_aviso_prueba(boolean) from public, anon, authenticated;
+grant execute on function public.enviar_aviso_prueba(boolean) to authenticated;
+
+create or replace function public.marcar_aviso_rebotado(p_aviso_id bigint, p_nota text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.es_personal('{administradora,auxiliar}'::public.rol_admin[]) then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) not between 5 and 500 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  -- Lo usa la pena de A.3: un aviso rebotado no cuenta como entregado.
+  update public.avisos
+     set rebotado_en = coalesce(rebotado_en, now()),
+         ultimo_error = left('rebote: ' || btrim(p_nota), 300)
+   where id = p_aviso_id and para = 'clienta' and enviado_en is not null;
+  if not found then
+    raise exception 'AVISO_NO_ENVIADO';
+  end if;
+end;
+$$;
+revoke all on function public.marcar_aviso_rebotado(bigint, text) from public, anon, authenticated;
+grant execute on function public.marcar_aviso_rebotado(bigint, text) to authenticated;
+
 -- <<< 0036 §F
 
 
