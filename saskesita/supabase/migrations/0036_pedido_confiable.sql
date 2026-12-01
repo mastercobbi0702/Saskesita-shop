@@ -6728,6 +6728,57 @@ $$;
 revoke all on function public.cancelar_por_clienta(text, text, uuid, text, uuid[]) from public, anon, authenticated;
 grant execute on function public.cancelar_por_clienta(text, text, uuid, text, uuid[]) to service_role;
 
+-- ════════════════════════════════════════════════════════════════════════════
+-- E5 · L1 desde el panel (correo o WhatsApp; A.2, COH-10, COH-21)
+-- ════════════════════════════════════════════════════════════════════════════
+create or replace function public.cancelar_por_clienta_panel(
+  p_pedido_id uuid, p_origen text, p_avisado_en timestamptz, p_telefono_coincide boolean,
+  p_nota text, p_item_ids uuid[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v      public.pedidos;
+  v_prev jsonb;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_origen is null or p_origen not in ('correo', 'whatsapp') then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  if p_avisado_en is null or p_avisado_en > now() then
+    return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
+  end if;
+  if not coalesce(p_telefono_coincide, false) then
+    return jsonb_build_object('ok', false, 'error', 'TELEFONO_NO_COINCIDE');
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+  end if;
+  p_item_ids := nullif(p_item_ids, '{}');
+
+  v := public._bloquear_pedido(p_pedido_id);
+  if v.id is null then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  v_prev := public._cancelacion_ya_hecha(v.id, p_item_ids);
+  if v_prev is not null then
+    return v_prev;
+  end if;
+
+  return public._cancelacion_clienta(v.id, p_avisado_en, p_item_ids,
+    jsonb_build_object('medio', p_origen, 'fecha', p_avisado_en, 'telefono_coincide', true,
+                       'nota', btrim(p_nota), 'registrado_por', auth.uid()));
+end;
+$$;
+revoke all on function public.cancelar_por_clienta_panel(uuid, text, timestamptz, boolean, text, uuid[])
+  from public, anon, authenticated;
+grant execute on function public.cancelar_por_clienta_panel(uuid, text, timestamptz, boolean, text, uuid[])
+  to authenticated;
+
 -- <<< 0036 §E
 
 
