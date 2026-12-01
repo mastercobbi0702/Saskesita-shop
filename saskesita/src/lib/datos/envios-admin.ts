@@ -1,25 +1,29 @@
 import { createClient } from "@/lib/supabase/server";
 import { paginaSegura } from "@/lib/datos/paginacion";
 import type {
-  EstadoPedido,
-  Paqueteria,
   DireccionSnapshot,
+  EstadoPago,
+  EstadoPedido,
+  MetodoPago,
+  Paqueteria,
 } from "@/types/database";
 
 /**
- * Capa de lectura (lado servidor) para la bandeja de Envíos.
- *
- * El admin autenticado lee TODO gracias a las políticas RLS `*_admin_all`
- * (basadas en `es_admin()`), por lo que basta con el cliente normal de servidor
- * (anon key + sesión). Solo lecturas; las escrituras viven en
- * `acciones-envios.ts`.
- *
- * Para el detalle de un pedido se reutiliza `obtenerPedido` de
- * `@/lib/datos/admin` (no se duplica aquí).
+ * Capa de lectura (lado servidor) para la bandeja de Envíos (spec §8.5).
+ * Para el detalle de un pedido se reutiliza `obtenerPedido` de `@/lib/datos/admin`.
  */
 
 /** Estados que entran a la bandeja de envíos (en orden de flujo). */
-export const ESTADOS_ENVIO: EstadoPedido[] = [
+export const ESTADOS_ENVIO: EstadoPedido[] = ["pagado", "en_preparacion", "enviado", "en_reparto"];
+
+/** Un estado de envío, «esperando pago» o las contra entregas por cobrar. */
+export type FiltroEnvio = EstadoPedido | "esperando_pago" | "contra_entrega";
+
+export const FILTROS_ENVIO: FiltroEnvio[] = [...ESTADOS_ENVIO, "esperando_pago", "contra_entrega"];
+
+const ESTADOS_ESPERANDO_PAGO: EstadoPedido[] = ["pendiente_pago", "por_validar"];
+const ESTADOS_CONTRA_ENTREGA: EstadoPedido[] = [
+  "pendiente_pago",
   "pagado",
   "en_preparacion",
   "enviado",
@@ -34,8 +38,13 @@ export interface FilaEnvio {
   esInvitado: boolean;
   estado: EstadoPedido;
   total: number;
+  metodoPago: MetodoPago | null;
+  /** Contra entrega con su pago todavía pendiente: muestra «Pagado» / «Entregado y pagado». */
+  cobroPendiente: boolean;
   paqueteria: Paqueteria | null;
   guiaTracking: string | null;
+  /** Guía de lo de existencia si salió por separado (T14, mixto): ver `notaGuiaExistencia`. */
+  guiaExistencia: string | null;
   destinatario: string | null;
   ciudad: string | null;
   estadoEnvio: string | null;
@@ -50,26 +59,25 @@ interface PedidoEnvioRow {
   es_invitado: boolean;
   estado: EstadoPedido;
   total: number;
+  metodo_pago: MetodoPago | null;
   paqueteria: Paqueteria | null;
   guia_tracking: string | null;
+  guia_existencia: string | null;
   direccion_envio: DireccionSnapshot | null;
   creado_en: string;
   pedido_items: { cantidad: number }[] | null;
+  pagos: { estado: EstadoPago }[] | null;
 }
 
 const SELECT_ENVIO =
-  "id, numero, email, es_invitado, estado, total, paqueteria, guia_tracking, direccion_envio, creado_en, pedido_items(cantidad)";
+  "id, numero, email, es_invitado, estado, total, metodo_pago, paqueteria, guia_tracking, guia_existencia, direccion_envio, creado_en, pedido_items(cantidad), ";
 
 /**
- * Lista los pedidos en estados de envío (`pagado`/`en_preparacion`/`enviado`/
- * `en_reparto`), más recientes primero. Si se pasa `filtro` (un estado válido
- * de envío) se acota a ese estado; en caso contrario devuelve todos.
- *
- * Paginada vía `pagina` (0-indexada) y `porPagina`. Devuelve las filas de la
- * página y el total de coincidencias (count exact) para la paginación.
+ * Lista la bandeja (más recientes primero). Sin filtro: los estados de envío.
+ * Paginada vía `pagina` (0-indexada) y `porPagina`.
  */
 export async function listarPedidosEnvio(
-  filtro?: EstadoPedido,
+  filtro?: FiltroEnvio,
   pagina = 0,
   porPagina = 25,
 ): Promise<{ filas: FilaEnvio[]; total: number }> {
@@ -77,16 +85,22 @@ export async function listarPedidosEnvio(
 
   const desde = paginaSegura(pagina) * porPagina;
   const hasta = desde + porPagina - 1;
+  const conCobro = filtro === "contra_entrega";
 
   let consulta = supabase
     .from("pedidos")
-    .select(SELECT_ENVIO, { count: "exact" })
+    .select(SELECT_ENVIO + (conCobro ? "pagos!inner(estado)" : "pagos(estado)"), { count: "exact" })
     .order("creado_en", { ascending: false })
     .range(desde, hasta);
 
-  // El filtro solo aplica si es uno de los estados de envío; de lo contrario,
-  // se traen todos los estados de la bandeja con `in`.
-  if (filtro && ESTADOS_ENVIO.includes(filtro)) {
+  if (filtro === "esperando_pago") {
+    consulta = consulta.in("estado", ESTADOS_ESPERANDO_PAGO);
+  } else if (conCobro) {
+    consulta = consulta
+      .eq("metodo_pago", "contra_entrega")
+      .in("estado", ESTADOS_CONTRA_ENTREGA)
+      .eq("pagos.estado", "pendiente");
+  } else if (filtro && ESTADOS_ENVIO.includes(filtro as EstadoPedido)) {
     consulta = consulta.eq("estado", filtro);
   } else {
     consulta = consulta.in("estado", ESTADOS_ENVIO);
@@ -102,8 +116,12 @@ export async function listarPedidosEnvio(
     esInvitado: p.es_invitado,
     estado: p.estado,
     total: p.total,
+    metodoPago: p.metodo_pago,
+    cobroPendiente:
+      p.metodo_pago === "contra_entrega" && (p.pagos ?? []).some((pg) => pg.estado === "pendiente"),
     paqueteria: p.paqueteria,
     guiaTracking: p.guia_tracking,
+    guiaExistencia: p.guia_existencia,
     destinatario: p.direccion_envio?.nombre_destinatario ?? null,
     ciudad: p.direccion_envio?.ciudad ?? null,
     estadoEnvio: p.direccion_envio?.estado ?? null,

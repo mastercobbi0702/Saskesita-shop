@@ -13,11 +13,12 @@ import { test, expect } from "./fixtures";
  */
 
 /** Enlaces del menú lateral visibles para una administradora (ver layout.tsx). */
-const ENLACES_SIDEBAR: { etiqueta: string; href: string }[] = [
+const ENLACES_SIDEBAR: { etiqueta: string | RegExp; href: string }[] = [
   { etiqueta: "Dashboard", href: "/panel" },
   { etiqueta: "Inventario", href: "/panel/inventario" },
   { etiqueta: "Pedidos", href: "/panel/pedidos" },
-  { etiqueta: "Validación de pagos", href: "/panel/validacion-pagos" },
+  // Con rondas por revisar el nombre accesible es «Comprobantes, N por revisar».
+  { etiqueta: /^Comprobantes(, \d+ por revisar)?$/, href: "/panel/validacion-pagos" },
   { etiqueta: "Envíos", href: "/panel/envios" },
   { etiqueta: "Productos", href: "/panel/productos" },
   { etiqueta: "Clientes", href: "/panel/clientes" },
@@ -53,7 +54,7 @@ test.describe("Panel · Dashboard (/panel)", () => {
 
     for (const { etiqueta, href } of ENLACES_SIDEBAR) {
       await expect(
-        sidebar.getByRole("link", { name: etiqueta, exact: true }),
+        sidebar.getByRole("link", { name: etiqueta, exact: typeof etiqueta === "string" }),
       ).toHaveAttribute("href", href);
     }
   });
@@ -68,7 +69,7 @@ test.describe("Panel · Dashboard (/panel)", () => {
     for (const { etiqueta, href } of navegables) {
       await page.goto("/panel");
       const sidebar = page.getByRole("complementary");
-      await sidebar.getByRole("link", { name: etiqueta, exact: true }).click();
+      await sidebar.getByRole("link", { name: etiqueta, exact: typeof etiqueta === "string" }).click();
       await page.waitForURL(`**${href}`);
       expect(new URL(page.url()).pathname).toBe(href);
     }

@@ -81,7 +81,7 @@ test.describe("E2E · cobro en efectivo contra entrega (botón Pagado)", () => {
     await expect(
       page.locator("header").getByText("Pendiente de pago", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("Cobro en efectivo")).toBeVisible();
+    await expect(page.getByText("Cobro contra entrega")).toBeVisible();
 
     // El clic puede caer antes de que el panel hidrate: se reintenta hasta que
     // la insignia cambie. La RPC es idempotente, así que un doble clic es inocuo.
@@ -117,7 +117,7 @@ test.describe("E2E · cobro en efectivo contra entrega (botón Pagado)", () => {
     });
 
     // UI: el cobro ya no se ofrece y el pedido puede seguir su flujo.
-    await expect(page.getByText("Cobro en efectivo")).toHaveCount(0);
+    await expect(page.getByText("Cobro contra entrega")).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: /En preparación/ }),
     ).toBeVisible();
@@ -131,7 +131,7 @@ test.describe("E2E · cobro en efectivo contra entrega (botón Pagado)", () => {
     await expect(
       page.getByRole("heading", { name: `Pedido #${p.numero}`, level: 1 }),
     ).toBeVisible();
-    await expect(page.getByText("Cobro en efectivo")).toHaveCount(0);
+    await expect(page.getByText("Cobro contra entrega")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "✓ Pagado" })).toHaveCount(0);
   });
 });
