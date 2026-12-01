@@ -10,7 +10,13 @@ select has_function_privilege('authenticated', 'public.validar_pago(uuid,boolean
 
 Esperado: `false`. Si sale `true`, **detente**: la fase 3 todavía no cierra.
 
-**Orden:** primero el SQL en producción, después el merge del PR. Si el merge llegara antes, la tienda web sigue funcionando (la ficha cae a su versión anterior) y `/api/health` responde 503, que el aviso automático convierte en correo.
+**Orden:** primero el SQL en producción, después el merge del PR. **No hagas el merge antes.** Si llegara antes por error, la tienda web sigue vendiendo (la ficha del producto cae a su versión anterior) y `/api/health` responde 503, que el aviso automático convierte en correo, pero **el panel se rompe** hasta que corras el SQL:
+
+- al abrir un producto para editarlo sale «no encontrado» (404);
+- crear o guardar un producto falla;
+- **Series** y **Fabricantes** salen vacías y no dejan guardar.
+
+En ese caso no captures nada en el panel: aplica el SQL cuanto antes (pasos 0 a 4) o revierte el merge (paso 7, punto 1).
 
 Archivo: `saskesita/supabase/migrations/0038_descubrimiento_modelo.sql` (si el PR dice otro número, usa ese).
 
