@@ -5483,9 +5483,10 @@ begin
 
   if not v_pena or p_fecha_transferencia is null or p_fecha_transferencia > v_limite
      -- Logística ya usó el envío original, o la clienta ya eligió lo que nació al vencer.
-     -- n.º 20: en enviado con la guía de lo de existencia, el envío original no se usó (A.3 sin excepción).
+     -- n.º 20: enviado, en reparto o entregado con la guía de lo de existencia: el envío
+     -- original no se usó (A.3 sin excepción).
      or not (v_p.estado = 'pagado' or (v_p.estado = 'cancelado' and v_p.cancelado_origen = 'preventa_vencida')
-             or (v_p.estado = 'enviado' and v_p.existencia_enviada_en is not null
+             or (v_p.estado in ('enviado', 'en_reparto', 'entregado') and v_p.existencia_enviada_en is not null
                  and v_p.guia_tracking is not distinct from v_p.guia_existencia))
      or exists (select 1 from public.compensaciones k
                  where k.pedido_id = v_p.id
@@ -5581,7 +5582,10 @@ begin
      set estado = 'preventa_anticipo', cancelado_en = null, cancelado_origen = null,
          motivo_cancelacion = null, cancelado_por = null, credito_devuelto = false,
          -- La guía de lo de existencia que puso el T14 del vencimiento: la preventa sale con la suya.
-         guia_tracking = case when v_p.estado = 'enviado' then null else guia_tracking end
+         guia_tracking = case when v_p.estado in ('enviado', 'en_reparto', 'entregado') then null
+                              else guia_tracking end,
+         -- El trigger 8 hace coalesce: sin esto, los 5 días hábiles (A.2) contarían desde la entrega vieja.
+         entregado_en = null
    where id = v_p.id;
   perform set_config('saskesita.aviso_especifico', coalesce(v_prev, ''), true);
 

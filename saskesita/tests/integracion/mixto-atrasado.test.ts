@@ -383,10 +383,23 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
 
   // A.3 sin excepción: el envío original no se usó (por eso nació envio_no_prestado), así que la
   // transferencia a tiempo revierte la pena; el pedido vuelve a esperar la preventa (enviado → preventa_anticipo).
-  it("lo de existencia ya salió, vence con pena y la transferencia fue a tiempo: se revierte de punta a punta", async () => {
+  // Igual si la dueña ya lo marcó «En reparto» o «Entregado» con la misma guía: el ciclo de envío empieza limpio.
+  it.each([
+    { desde: "enviado", panel: [] as string[] },
+    { desde: "en_reparto", panel: ["en_reparto"] },
+    { desde: "entregado", panel: ["en_reparto", "entregado"] },
+  ])("lo de existencia ya salió, vence con pena y la transferencia fue a tiempo: se revierte de punta a punta (desde $desde)", async ({ desde, panel }) => {
     const p = await existenciaEnviada();
     expect(await llegaYVence(p, true)).toBe("vencido");
     const pago = (await pagoSaldo(p.id))!.id as string;
+    // El panel avanza el pedido con un update directo (acciones-envios; _pedidos_escritura_directa).
+    for (const estado of panel) {
+      const u = await jefa.sb.from("pedidos").update({ estado }).eq("id", p.id);
+      expect(u.error, u.error?.message).toBeNull();
+    }
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: desde, guia_tracking: "GUIA123456" });
+    if (desde === "entregado") expect((await pedidoDe(p.id)).entregado_en).not.toBeNull();
+    expect(await vivas(p.id, "envio_no_prestado")).toHaveLength(1);
 
     const r = await jefa.sb.rpc("adjuntar_comprobante_panel", {
       p_pago_id: pago,
@@ -397,14 +410,15 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
     });
 
     expect(datos<Fila>(r).pena).toMatchObject({ revertida: true, resultado: "entregar" });
-    expect(await pedidoDe(p.id)).toMatchObject({ estado: "por_validar", guia_tracking: null });
-    expect((await cambiosDeEstado(p.id)).slice(-2)).toEqual(["enviado>preventa_anticipo", "preventa_anticipo>por_validar"]);
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "por_validar", guia_tracking: null, entregado_en: null });
+    expect((await cambiosDeEstado(p.id)).slice(-2)).toEqual([`${desde}>preventa_anticipo`, "preventa_anticipo>por_validar"]);
     expect(await vivas(p.id, "envio_no_prestado"), "el envío original sí se presta").toHaveLength(0);
     expect((await renglonesDe(p))[1]).toMatchObject({ cancelado_en: null, saldo: 500, piezas_apartadas: 1 });
 
     datos(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: pago, aprobar: true }));
-    expect(await pedidoDe(p.id)).toMatchObject({ estado: "pagado", guia_tracking: null });
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "pagado", guia_tracking: null, entregado_en: null });
     expect(await pagoSaldo(p.id)).toMatchObject({ estado: "aprobado" });
+    expect(await vivas(p.id, "envio_no_prestado")).toHaveLength(0);
   });
 
   it("lo de existencia ya salió y vence con pena, pero Logística ya puso otra guía: no se revierte", async () => {
