@@ -110,6 +110,19 @@ describe.skipIf(!HAY_DB)("Códigos de 3e (0036 §E1)", () => {
     expect(Date.now() - ok.t!.getTime()).toBeGreaterThan(9 * 60_000);
   });
 
+  it("un código recién emitido lleva creado_en = hora de la solicitud (COH-11, reloj de la BD)", async () => {
+    const p = await pedir();
+    const reloj = async () => (await sql<{ t: Date }>("select clock_timestamp() as t"))[0].t.getTime();
+    const antes = await reloj();
+    const r = datos<{ codigo_id: string }>(await pedirCodigo(p.numero, p.token));
+    const despues = await reloj();
+    const [f] = await sql<{ c: Date }>("select creado_en as c from public.codigos_acceso where id = $1", [
+      r.codigo_id,
+    ]);
+    expect(f.c.getTime()).toBeGreaterThanOrEqual(antes);
+    expect(f.c.getTime()).toBeLessThanOrEqual(despues);
+  });
+
   it("un código vencido no sirve y uno con otro contexto tampoco", async () => {
     const p = await pedir();
     const r = datos<{ codigo: string; codigo_id: string }>(await pedirCodigo(p.numero, p.token));
