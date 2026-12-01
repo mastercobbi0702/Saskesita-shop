@@ -6779,6 +6779,239 @@ revoke all on function public.cancelar_por_clienta_panel(uuid, text, timestamptz
 grant execute on function public.cancelar_por_clienta_panel(uuid, text, timestamptz, boolean, text, uuid[])
   to authenticated;
 
+-- ════════════════════════════════════════════════════════════════════════════
+-- E6 · Después del envío: «Quiero devolverlo», «Ya lo recibí» y registro
+-- (entregado_en al pasar a entregado lo fija trg_pedidos_origen_cancelacion de 3a)
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- [S] «Quiero devolverlo» (A.2): en enviado, en_reparto o entregado dentro de 5 días hábiles.
+create or replace function public.solicitar_devolucion(
+  p_numero text, p_token text, p_auth_uid uuid, p_codigo text, p_item_ids uuid[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc     record;
+  v         public.pedidos;
+  v_dev     uuid;
+  v_avisado timestamptz;
+begin
+  perform public._solo_servidor();
+  p_item_ids := nullif(p_item_ids, '{}');
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+
+  v := public._bloquear_pedido(v_acc.pedido_id);
+  if v.estado not in ('enviado', 'en_reparto', 'entregado') then
+    return jsonb_build_object('ok', false, 'error', 'PEDIDO_CERRADO');
+  end if;
+
+  select id into v_dev
+    from public.devoluciones
+   where pedido_id = v.id and tipo = 'revocacion' and estado in ('solicitada', 'recibida')
+   order by solicitada_en desc
+   limit 1;
+  if found then
+    return jsonb_build_object('ok', true, 'ya_solicitada', true, 'devolucion_id', v_dev);
+  end if;
+
+  if p_item_ids is not null and exists (
+       select 1 from unnest(p_item_ids) as x(id)
+        where not exists (select 1 from public.pedido_items i
+                           where i.id = x.id and i.pedido_id = v.id and i.cancelado_en is null)) then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  if v_acc.por_sesion and p_codigo is null then
+    v_avisado := now();
+  else
+    v_avisado := public._canjear_codigo_pedido(v.id, 'cancelar_compra', p_codigo, null);
+    if v_avisado is null then
+      return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+    end if;
+  end if;
+
+  -- Sin entregado_en la ventana sigue abierta (COH-08).
+  if v.entregado_en is not null and v_avisado > public._devolver_hasta(v.entregado_en) then
+    return jsonb_build_object('ok', false, 'error', 'FUERA_DE_PLAZO');
+  end if;
+
+  v_dev := gen_random_uuid();
+  insert into public.devoluciones (id, pedido_id, tipo, pedido_item_ids, solicitada_en, avisado_en, origen_aviso)
+  values (v_dev, v.id, 'revocacion', p_item_ids, now(), v_avisado, 'mi_pedido');
+
+  perform public._encolar_aviso(v.id, 'devolucion_solicitada', 'clienta',
+    jsonb_build_object('devolucion_id', v_dev), 'devolucion_solicitada:' || v_dev, now() + interval '7 days');
+  perform public._encolar_aviso(v.id, 'tienda_cancelacion_clienta', 'tienda',
+    jsonb_build_object('devolucion_id', v_dev), 'cancel:' || v.id, now() + interval '24 hours');
+
+  return jsonb_build_object('ok', true, 'devolucion_id', v_dev,
+    'enviar_antes_de', public._mas_dias_habiles(v_avisado,
+                         coalesce(public._plazo('devolucion_envio_dias_habiles'), 10)::int));
+end;
+$$;
+revoke all on function public.solicitar_devolucion(text, text, uuid, text, uuid[]) from public, anon, authenticated;
+grant execute on function public.solicitar_devolucion(text, text, uuid, text, uuid[]) to service_role;
+
+-- [S] «Ya lo recibí» (A.2): fija entregado_en si la dueña nunca marcó la entrega.
+create or replace function public.confirmar_recibido(p_numero text, p_token text, p_auth_uid uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc record;
+  v     public.pedidos;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+
+  v := public._bloquear_pedido(v_acc.pedido_id);
+  if v.estado = 'entregado' then
+    if v.entregado_en is null then
+      update public.pedidos set entregado_en = now() where id = v.id returning * into v;
+    end if;
+    return jsonb_build_object('ok', true, 'ya_entregado', true, 'entregado_en', v.entregado_en,
+                              'devolver_hasta', public._devolver_hasta(v.entregado_en));
+  end if;
+  if v.estado not in ('enviado', 'en_reparto') then
+    return jsonb_build_object('ok', false, 'error', 'PEDIDO_CERRADO');
+  end if;
+  if exists (select 1 from public.pagos
+              where pedido_id = v.id and estado = 'pendiente' and monto > 0 and cerrado_en is null) then
+    return jsonb_build_object('ok', false, 'error', 'ESTADO_NO_COBRABLE');
+  end if;
+
+  perform set_config('saskesita.aviso_especifico', 'on', true);
+  update public.pedidos set estado = 'entregado' where id = v.id returning * into v;
+  return jsonb_build_object('ok', true, 'entregado_en', v.entregado_en,
+                            'devolver_hasta', public._devolver_hasta(v.entregado_en));
+end;
+$$;
+revoke all on function public.confirmar_recibido(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.confirmar_recibido(text, text, uuid) to service_role;
+
+-- [P] Devolución o reclamación que llegó por correo o WhatsApp (A.2, decisión 11).
+create or replace function public.registrar_devolucion_panel(
+  p_pedido_id uuid, p_tipo text, p_origen text, p_avisado_en timestamptz, p_item_ids uuid[], p_nota text)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v     public.pedidos;
+  v_dev uuid;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_tipo is null or p_tipo not in ('revocacion', 'defecto', 'faltante', 'distinto', 'paquete_perdido')
+     or p_origen is null or p_origen not in ('correo', 'whatsapp') then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  if p_avisado_en is null or p_avisado_en > now() then
+    raise exception 'AVISO_FUTURO';
+  end if;
+  p_item_ids := nullif(p_item_ids, '{}');
+
+  v := public._bloquear_pedido(p_pedido_id);
+  if v.id is null then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  if v.estado not in ('enviado', 'en_reparto', 'entregado') then
+    raise exception 'PEDIDO_CERRADO';
+  end if;
+
+  select id into v_dev
+    from public.devoluciones
+   where pedido_id = v.id and estado <> 'rechazada'
+     and ((tipo = p_tipo and avisado_en = p_avisado_en)
+          or (p_tipo = 'revocacion' and tipo = 'revocacion' and estado in ('solicitada', 'recibida')))
+   order by solicitada_en desc
+   limit 1;
+  if found then
+    return v_dev;
+  end if;
+
+  if p_item_ids is not null and exists (
+       select 1 from unnest(p_item_ids) as x(id)
+        where not exists (select 1 from public.pedido_items i
+                           where i.id = x.id and i.pedido_id = v.id and i.cancelado_en is null)) then
+    raise exception 'OPCION_NO_DISPONIBLE';
+  end if;
+  if p_tipo = 'revocacion' and v.entregado_en is not null
+     and p_avisado_en > public._devolver_hasta(v.entregado_en) then
+    raise exception 'FUERA_DE_PLAZO';
+  end if;
+
+  v_dev := gen_random_uuid();
+  insert into public.devoluciones (id, pedido_id, tipo, pedido_item_ids, solicitada_en, avisado_en,
+                                   origen_aviso, responder_antes_de, nota, evidencias, creado_por)
+  values (v_dev, v.id, p_tipo, p_item_ids, p_avisado_en, p_avisado_en, p_origen,
+          case when p_tipo <> 'revocacion' then p_avisado_en + interval '15 days' end,
+          case when p_tipo = 'revocacion' then nullif(btrim(coalesce(p_nota, '')), '') end,
+          case when p_tipo <> 'revocacion' then nullif(btrim(coalesce(p_nota, '')), '') end,
+          auth.uid());
+
+  if p_tipo = 'revocacion' then
+    perform public._encolar_aviso(v.id, 'devolucion_solicitada', 'clienta',
+      jsonb_build_object('devolucion_id', v_dev), 'devolucion_solicitada:' || v_dev, now() + interval '7 days');
+  end if;
+  return v_dev;
+end;
+$$;
+revoke all on function public.registrar_devolucion_panel(uuid, text, text, timestamptz, uuid[], text)
+  from public, anon, authenticated;
+grant execute on function public.registrar_devolucion_panel(uuid, text, text, timestamptz, uuid[], text)
+  to authenticated;
+
+-- [P] La clienta entregó la pieza a la paquetería (guía de regreso opcional).
+create or replace function public.marcar_devolucion_enviada(p_devolucion_id uuid, p_guia text, p_enviado_en timestamptz)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid uuid;
+  d     public.devoluciones;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_enviado_en is not null and p_enviado_en > now() then
+    return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
+  end if;
+  select pedido_id into v_pid from public.devoluciones where id = p_devolucion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+  perform public._bloquear_pedido(v_pid);
+  select * into d from public.devoluciones where id = p_devolucion_id for update;
+  if d.estado <> 'solicitada' then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+
+  update public.devoluciones
+     set enviado_en = coalesce(p_enviado_en, now()),
+         guia_regreso = nullif(btrim(coalesce(p_guia, '')), ''),
+         medio_regreso = 'paqueteria'
+   where id = d.id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.marcar_devolucion_enviada(uuid, text, timestamptz) from public, anon, authenticated;
+grant execute on function public.marcar_devolucion_enviada(uuid, text, timestamptz) to authenticated;
+
 -- <<< 0036 §E
 
 
