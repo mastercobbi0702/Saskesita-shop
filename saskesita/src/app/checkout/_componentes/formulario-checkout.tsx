@@ -15,6 +15,10 @@ import type { ConfigCheckout } from "@/lib/datos/pedidos";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 import Boton from "@/components/ui/Boton";
 import { stickerPorClave } from "@/lib/stickers";
+import { calcularEnvio } from "@/lib/envio/tarifa";
+import { anticipoParaEnviar, calcularResumen } from "@/lib/checkout/resumen";
+import { NOMBRE_PAQUETERIA } from "@/lib/checkout/entrega";
+import { ControlAnticipo } from "./control-anticipo";
 import {
   PUNTOS_ENTREGA_ACAPULCO,
   esPuntoEntregaValido,
@@ -70,8 +74,7 @@ export default function FormularioCheckout({
   saldoDisponible: number;
   mercadoPagoActivo: boolean;
 }) {
-  const { articulos, cargado, subtotal, anticipoHoy, saldoPosterior, vaciar } =
-    useCarrito();
+  const { articulos, cargado, vaciar } = useCarrito();
   const [pendiente, startTransition] = useTransition();
 
   const [nombre, setNombre] = useState("");
@@ -90,6 +93,8 @@ export default function FormularioCheckout({
   // Punto de entrega personal (T&C sección E): solo aplica a contra entrega.
   const [puntoEntrega, setPuntoEntrega] = useState("");
   const [usarSaldo, setUsarSaldo] = useState(false);
+  // Anticipo elegido por renglón de preventa (§9.1); si falta, el mínimo.
+  const [anticipos, setAnticipos] = useState<Record<string, number>>({});
   // Cupón (solo aplica a pedidos de contado, sin preventa).
   const [cuponInput, setCuponInput] = useState("");
   const [cupon, setCupon] = useState<{
@@ -104,17 +109,24 @@ export default function FormularioCheckout({
   const yaEnviado = useRef(false);
 
   const acapulco = esCpAcapulco(cp);
-  const tienePreventa = articulos.some((a) => a.esPreventa);
+  // Mismo cálculo que crear_pedido (0036 §B1): lo que se cobra es lo que se
+  // muestra (LFPC 7 Bis). Tarifa por piezas, anticipo elegido y cupón solo de contado.
+  const resumen = calcularResumen({
+    articulos,
+    anticipos,
+    tarifas: config.tarifas,
+    tarifasDesde4: config.tarifasDesde4,
+    umbral: config.umbralEnvioGratis,
+    paqueteria,
+    metodo: metodoPago,
+    descuentoCupon: cupon?.descuento ?? 0,
+    saldoDisponible,
+    usarSaldo,
+  });
+  const { subtotal, envio, descuento, total, saldoPosterior, saldoAplicado, tienePreventa } =
+    resumen;
+  const aPagarFinal = resumen.aPagar;
   const envioGratis = subtotal >= config.umbralEnvioGratis;
-  const envio = envioGratis ? 0 : (config.tarifas[paqueteria] ?? 0);
-  // El cupón (solo contado) descuenta del subtotal; si hay preventa, no aplica.
-  const descuento =
-    cupon && !tienePreventa ? Math.min(cupon.descuento, subtotal) : 0;
-  const total = subtotal - descuento + envio;
-  const aPagarHoy = Math.max(0, anticipoHoy + envio - descuento);
-  // Saldo a favor aplicable hoy (no puede exceder lo que se paga hoy).
-  const saldoAplicado = usarSaldo ? Math.min(saldoDisponible, aPagarHoy) : 0;
-  const aPagarFinal = aPagarHoy - saldoAplicado;
 
   const itemsResumen = useMemo(() => articulos, [articulos]);
 
@@ -191,10 +203,15 @@ export default function FormularioCheckout({
           metodoPago,
           usarSaldo,
           cupon: cupon?.codigo,
-          items: articulos.map((a) => ({
-            varianteId: a.varianteId,
-            cantidad: a.cantidad,
-          })),
+          items: articulos.map((a) => {
+            const r = resumen.preventa.find((p) => p.varianteId === a.varianteId);
+            return {
+              varianteId: a.varianteId,
+              cantidad: a.cantidad,
+              // Solo si supera el mínimo (§3.8); null = el mínimo que calcula la BD.
+              anticipo: r ? anticipoParaEnviar(r) : null,
+            };
+          }),
         });
 
         if (resultado.ok) {
@@ -250,8 +267,24 @@ export default function FormularioCheckout({
     setCuponError(null);
   }
 
-  const tarifaTexto = (id: Paqueteria) =>
-    envioGratis ? "Gratis" : pesos(config.tarifas[id] ?? 0);
+  const tarifaTexto = (id: Paqueteria) => {
+    const monto = calcularEnvio({
+      tarifas: config.tarifas,
+      tarifasDesde4: config.tarifasDesde4,
+      umbral: config.umbralEnvioGratis,
+      paqueteria: id,
+      piezas: resumen.piezas,
+      subtotal,
+      metodo: metodoPago,
+    });
+    return monto === 0 ? "Gratis" : pesos(monto);
+  };
+  // Días de cada paquetería: los de Configuración (A.5). Mientras la dueña
+  // no los capture, los de siempre.
+  const diasDe = (p: (typeof PAQUETERIAS)[number]) => {
+    const r = config.tiemposEntrega?.paqueteria[p.id];
+    return r ? `${r.min}–${r.max} días hábiles` : p.dias;
+  };
 
   return (
     // C-037: el checkout es un <form> real → Enter envía y los lectores de
@@ -428,7 +461,7 @@ export default function FormularioCheckout({
                   <span className="flex-1">
                     <b className="text-[14.5px]">{p.nombre}</b>
                     <span className="block text-[12.5px] text-gris">
-                      Entrega estimada {p.dias}
+                      Entrega estimada {diasDe(p)}
                     </span>
                   </span>
                   <span className="font-serif text-[15px]">
@@ -580,8 +613,11 @@ export default function FormularioCheckout({
             <span>{pesos(subtotal)}</span>
           </div>
           <div className="mb-[10px] flex justify-between text-[14px] text-[#4a463f]">
-            <span>Envío {envioGratis ? "(gratis)" : ""}</span>
-            <span>{pesos(envio)}</span>
+            <span>
+              Envío ({resumen.piezas} {resumen.piezas === 1 ? "pieza" : "piezas"},{" "}
+              {NOMBRE_PAQUETERIA[paqueteria]})
+            </span>
+            <span>{envio === 0 ? "Gratis" : pesos(envio)}</span>
           </div>
           <div className="my-[14px] h-px bg-linea" />
 
@@ -648,6 +684,23 @@ export default function FormularioCheckout({
               <span>−{pesos(descuento)}</span>
             </div>
           )}
+
+          {resumen.preventa.map((r) => (
+            <ControlAnticipo
+              key={r.varianteId}
+              renglon={r}
+              nombre={articulos.find((a) => a.varianteId === r.varianteId)?.nombre ?? ""}
+              valor={anticipos[r.varianteId]}
+              onCambiar={(v) =>
+                setAnticipos((prev) => {
+                  const siguiente = { ...prev };
+                  if (v === undefined) delete siguiente[r.varianteId];
+                  else siguiente[r.varianteId] = v;
+                  return siguiente;
+                })
+              }
+            />
+          ))}
 
           {saldoPosterior > 0 && (
             <div className="my-[8px] rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[12px_14px] text-[12.5px] text-[#5a4750]">

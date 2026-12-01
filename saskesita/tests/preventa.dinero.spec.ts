@@ -84,7 +84,8 @@ test.describe("E2E · compra de preventa con anticipo (crea pedido real)", () =>
     // (calculado del anticipo, sin depender de la tarifa de envío en caché).
     await expect(page.getByText("Preventa").first()).toBeVisible();
     await expect(page.getByText(/Llevas preventa/)).toBeVisible();
-    await expect(page.getByText("$500.00")).toBeVisible(); // saldo posterior
+    // exact: «mínimo $500.00 · hasta $1,000.00» (ControlAnticipo) también lo contiene.
+    await expect(page.getByText("$500.00", { exact: true })).toBeVisible(); // saldo posterior
     await expect(page.getByText("A pagar hoy")).toBeVisible();
 
     const email = `${MARCA}-prev1@saskesita.test`;
