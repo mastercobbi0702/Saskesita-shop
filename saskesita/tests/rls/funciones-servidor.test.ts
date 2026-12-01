@@ -31,6 +31,7 @@ const SERVIDOR_OTROS = [
 /** Las de servidor de 3e que ya existen: cada tarea de 3e agrega la suya (la T15 la deja completa). */
 const SERVIDOR_3E_HECHAS = [
   "solicitar_codigo_cancelacion", "cancelar_por_clienta", "solicitar_devolucion", "confirmar_recibido",
+  "solicitar_codigo_confirmacion", "elegir_compensacion",
 ];
 const PANEL_3C = ["reenviar_enlace_pedido", "corregir_correo_pedido"];
 /** previsualizar_cupon(p_codigo, …) es pública por diseño (0025): su p_codigo es un cupón, no un código de acceso. */

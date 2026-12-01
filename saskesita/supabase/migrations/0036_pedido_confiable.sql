@@ -7270,6 +7270,402 @@ end;
 $$;
 revoke all on function public.puntos_segun_estado_pedido() from public, anon, authenticated, service_role;
 
+-- ════════════════════════════════════════════════════════════════════════════
+-- E8 · La clienta elige su compensación (§9.6; A.4, A.5)
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- Ata el código a compensación + opción + CLABE (§3.5; caso borde 18). D12 (mapa §3.2): en un
+-- reembolso de un pedido cobrado por Mercado Pago la CLABE no cuenta, así que el código pedido
+-- con una CLABE canjea con la misma, con otra o sin ella.
+create or replace function public._contexto_eleccion(p_comp_id uuid, p_opcion text, p_clabe text)
+returns bytea
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select public._hash(p_comp_id::text || ':' || coalesce(p_opcion, '') || ':'
+           || case when p_opcion = 'reembolso'
+                        and (select public.reembolso_por(pe) from public.compensaciones c
+                               join public.pedidos pe on pe.id = c.pedido_id
+                              where c.id = p_comp_id) = 'mercadopago'
+                   then '' else coalesce(p_clabe, '') end);
+$$;
+revoke all on function public._contexto_eleccion(uuid, text, text) from public, anon, authenticated, service_role;
+
+-- §9.6 con A.4: el bono va solo sobre V (lo pagado por los renglones) y la bonificación se suma después.
+create or replace function public._credito_de(p_comp_id uuid)
+returns numeric
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select round(c.monto_de_pago + c.monto_de_saldo
+               + least(coalesce((select sum(i.anticipo_monto) from public.pedido_items i
+                                  where i.id = any (c.pedido_item_ids)), 0),
+                       c.monto_de_pago + c.monto_de_saldo)
+                 * coalesce(c.bono_pct, 0) / 100, 2)
+         + c.monto_bonificacion
+    from public.compensaciones c
+   where c.id = p_comp_id;
+$$;
+revoke all on function public._credito_de(uuid) from public, anon, authenticated, service_role;
+
+create or replace function public._validar_eleccion(p_comp_id uuid, p_opcion text, p_clabe text)
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+           when c.id is null then 'OPCION_NO_DISPONIBLE'
+           when c.estado = 'esperando_eleccion' and not (coalesce(p_opcion, '') = any (c.opciones)) then 'OPCION_NO_DISPONIBLE'
+           when c.estado = 'por_transferir' and not (p_opcion = 'credito' and 'credito' = any (c.opciones)) then 'OPCION_NO_DISPONIBLE'
+           when c.estado not in ('esperando_eleccion', 'por_transferir') then 'OPCION_NO_DISPONIBLE'
+           -- D12 (mapa §3.2): con todo cobrado por Mercado Pago no se pide CLABE, llegue o no.
+           when p_opcion = 'reembolso'
+                and (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id) <> 'mercadopago'
+                and not coalesce(public._clabe_valida(p_clabe), false) then 'CLABE_INVALIDA'
+         end
+    from (select 1) as uno
+    left join public.compensaciones c on c.id = p_comp_id;
+$$;
+revoke all on function public._validar_eleccion(uuid, text, text) from public, anon, authenticated, service_role;
+
+create or replace function public._eleccion_ya_hecha(p_comp_id uuid, p_opcion text, p_clabe text)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+           when c.opcion_elegida = p_opcion
+                and c.estado in ('por_transferir', 'transferido', 'credito_emitido', 'credito_pendiente_cuenta', 'sin_efecto')
+                and (p_opcion <> 'reembolso'
+                     or c.medio_devolucion = 'mercadopago'  -- D12: la CLABE no cuenta
+                     or exists (select 1 from public.compensacion_cuentas k
+                                 where k.compensacion_id = c.id and k.clabe = p_clabe))
+             then jsonb_build_object('ok', true, 'ya_elegida', true, 'estado', c.estado, 'compensacion_id', c.id)
+         end
+    from public.compensaciones c
+   where c.id = p_comp_id;
+$$;
+revoke all on function public._eleccion_ya_hecha(uuid, text, text) from public, anon, authenticated, service_role;
+
+-- Núcleo de la elección (§9.6). Quien llama ya bloqueó pagos → pedido → compensación y validó.
+create or replace function public._aplicar_eleccion(
+  p_comp_id uuid, p_opcion text, p_clabe text, p_titular text, p_banco text,
+  p_elegido_por text, p_disponible_desde timestamptz)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  c             public.compensaciones;
+  v_cliente     uuid;
+  v_saldo       uuid;
+  v_credito     numeric;
+  v_resta       numeric;
+  v_d           numeric;
+  v_pago_saldo  uuid;
+  v_monto_saldo numeric;
+  r             record;
+  v_epoch       text := floor(extract(epoch from now()))::bigint::text;
+  v_r           jsonb;
+  v_medio       text;
+  v_caida_total boolean := false;
+  b             record;
+  v_env         uuid;
+begin
+  select * into c from public.compensaciones where id = p_comp_id for update;
+  select cliente_id into v_cliente from public.pedidos where id = c.pedido_id;
+
+  -- §9.7 / decisión 12 (verificación cruzada): elegir compensación por retraso cancela esos
+  -- renglones como §9.5. Parcial: el núcleo de 3d (convierte la oferta viva, no crea otra).
+  -- Total: _cancelar_pedido_interno (sin es_admin; _caida_total lo exigiría desde el servidor).
+  if c.causa = 'retraso' and p_opcion <> 'esperar' then
+    if exists (select 1 from public.pedido_items i
+                where i.pedido_id = c.pedido_id and i.cancelado_en is null
+                  and not (i.id = any (c.pedido_item_ids))) then
+      v_r := public._cancelar_renglones_preventa(c.pedido_id, c.pedido_item_ids, 'retraso',
+               'La clienta eligió compensación por el retraso');
+      if not coalesce((v_r ->> 'ok')::boolean, false) then
+        return v_r;
+      end if;
+    else
+      if (select estado from public.pedidos where id = c.pedido_id) <> 'preventa_anticipo' then
+        return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+      end if;
+      update public.pedido_items set cancelado_en = now(), cancelacion_causa = 'retraso', saldo_monto = 0
+       where id = any (c.pedido_item_ids) and cancelado_en is null;
+      perform public._soltar_apartados(c.pedido_item_ids);
+      -- R15 (re-revisión de 3b): _cancelar_pedido_interno mide con _bolsa_caida, que deja sin efecto
+      -- TODA oferta de retraso viva, también c. Se difiere hasta aplicar la elección (abajo): c sale
+      -- de esperando_eleccion y _bolsa ya la cuenta en Kp.
+      v_caida_total := true;
+    end if;
+    select * into c from public.compensaciones where id = p_comp_id;
+  end if;
+
+  if p_opcion in ('reembolso', 'efectivo') then
+    -- D12 (mapa §3.2): lo cobrado por Mercado Pago vuelve por Mercado Pago aunque llegue una CLABE
+    -- (no se guarda); la dueña lo pasa a transferencia al marcarlo, con la CLABE que ya tiene por WhatsApp.
+    v_medio := case when p_opcion = 'efectivo' then 'efectivo'
+                    when (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id) = 'mercadopago' then 'mercadopago'
+                    else 'transferencia' end;
+    if v_medio = 'transferencia' then
+      insert into public.compensacion_cuentas (compensacion_id, clabe, clabe_ultimos4, titular, banco, purgada_en)
+      values (c.id, p_clabe, right(p_clabe, 4), btrim(p_titular), nullif(btrim(coalesce(p_banco, '')), ''), null)
+      on conflict (compensacion_id) do update
+        set clabe = excluded.clabe, clabe_ultimos4 = excluded.clabe_ultimos4,
+            titular = excluded.titular, banco = excluded.banco, purgada_en = null;
+    end if;
+    -- §9.6: lo pagado con saldo a favor vuelve como saldo a favor, sin bono, en la misma transacción.
+    if c.monto_de_saldo > 0 and c.saldo_id is null and v_cliente is not null then
+      if c.sin_caducidad then
+        perform set_config('saskesita.saldo_sin_caducidad', 'on', true);
+      end if;
+      insert into public.saldos_a_favor (cliente_id, monto, origen, estado, pedido_origen_id)
+      values (v_cliente, c.monto_de_saldo, 'otro', 'disponible', c.pedido_id)
+      returning id into v_saldo;
+      perform set_config('saskesita.saldo_sin_caducidad', 'off', true);
+    end if;
+    update public.compensaciones
+       set estado = 'por_transferir',
+           opcion_elegida = p_opcion,
+           medio_devolucion = v_medio,
+           monto_transferir = c.monto_de_pago + c.monto_bonificacion,
+           saldo_id = coalesce(c.saldo_id, v_saldo),
+           monto_credito = case when coalesce(c.saldo_id, v_saldo) is not null then c.monto_de_saldo end,
+           elegido_en = now(),
+           elegido_por = p_elegido_por,
+           disponible_desde = p_disponible_desde,
+           -- A.5 (COH-14): plazo de la tienda, solo con los días inhábiles fijos.
+           transferir_antes_de = public._mas_dias_habiles(greatest(now(), p_disponible_desde),
+                                   coalesce(public._plazo('reembolso_dias_habiles'), 5)::int, true),
+           actualizado_en = now()
+     where id = c.id and estado = c.estado;
+    perform public._encolar_aviso(c.pedido_id, 'reembolso_registrado', 'clienta',
+      jsonb_build_object('compensacion_id', c.id), 'reembolso_registrado:' || c.id || ':' || v_epoch,
+      now() + interval '7 days');
+    perform public._encolar_aviso(c.pedido_id, 'tienda_reembolso_por_transferir', 'tienda',
+      jsonb_build_object('compensacion_id', c.id), 'tienda_reemb:' || c.id, now() + interval '7 days');
+
+  elsif p_opcion = 'credito' then
+    v_credito := public._credito_de(c.id);
+    delete from public.compensacion_cuentas where compensacion_id = c.id;
+    update public.compensaciones
+       set opcion_elegida = 'credito', monto_credito = v_credito, monto_transferir = null,
+           medio_devolucion = null, transferir_antes_de = null,
+           elegido_en = now(), elegido_por = p_elegido_por, actualizado_en = now()
+     where id = c.id;
+    if c.saldo_id is not null then
+      -- Ya había vuelto la parte pagada con saldo (un reembolso que cambia a saldo a favor):
+      -- se completa ese mismo saldo, porque saldo_id es único. Si la clienta ya lo usó
+      -- (crear_pedido lo deja 'usado' sin bajar monto) o caducó, solo la diferencia queda
+      -- disponible: nunca se revive lo ya gastado (I7).
+      update public.saldos_a_favor
+         set monto = case when estado = 'disponible' then monto else 0 end
+                     + (v_credito - coalesce(c.monto_credito, 0)),
+             monto_original = monto_original + (v_credito - coalesce(c.monto_credito, 0)),
+             estado = 'disponible'
+       where id = c.saldo_id;
+      update public.compensaciones set estado = 'credito_emitido' where id = c.id;
+    else
+      perform public._emitir_credito(c.id);
+    end if;
+    if (select estado from public.compensaciones where id = c.id) = 'credito_emitido' then
+      perform public._encolar_aviso(c.pedido_id, 'credito_emitido', 'clienta',
+        jsonb_build_object('compensacion_id', c.id), 'credito_emitido:' || c.id || ':' || v_epoch,
+        now() + interval '7 days');
+    end if;
+
+  elsif p_opcion = 'esperar' then
+    update public.compensaciones
+       set estado = 'sin_efecto', opcion_elegida = 'esperar', elegido_en = now(),
+           elegido_por = p_elegido_por, actualizado_en = now()
+     where id = c.id;
+    delete from public.compensacion_renglones where compensacion_id = c.id;
+    -- Decisión 12: quien eligió esperar ya no recibe otra oferta con bono.
+    update public.pedido_items
+       set espera_elegida_en = now()
+     where id = any (c.pedido_item_ids) and espera_elegida_en is null;
+
+  elsif p_opcion = 'abonar_saldo' then
+    select id, monto into v_pago_saldo, v_monto_saldo
+      from public.pagos
+     where pedido_id = c.pedido_id and concepto = 'saldo' and estado = 'pendiente' and cerrado_en is null;
+    if v_pago_saldo is not null and exists (select 1 from public.comprobantes
+                                             where pago_id = v_pago_saldo and estado_revision = 'en_revision') then
+      return jsonb_build_object('ok', false, 'error', 'HAY_COMPROBANTE_EN_REVISION');
+    end if;
+    -- shortcut: si el abono liquidaría un pago de saldo ya creado, se ofrece reembolso o saldo a favor;
+    -- liquidarlo aquí exigiría validar_pago_saldo (panel). Ampliar si la dueña lo pide.
+    if v_pago_saldo is not null and v_monto_saldo <= c.monto_de_pago then
+      return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+    end if;
+    v_resta := c.monto_de_pago;
+    for r in select id, saldo_monto
+               from public.pedido_items
+              where pedido_id = c.pedido_id and es_preventa and cancelado_en is null and saldo_monto > 0
+              order by id
+              for update
+    loop
+      v_d := least(v_resta, r.saldo_monto);
+      update public.pedido_items
+         set anticipo_monto = anticipo_monto + v_d, saldo_monto = saldo_monto - v_d
+       where id = r.id;
+      v_resta := v_resta - v_d;
+      exit when v_resta = 0;
+    end loop;
+    if v_resta > 0 then
+      raise exception 'OPCION_NO_DISPONIBLE';
+    end if;
+    if v_pago_saldo is not null then
+      update public.pagos set monto = monto - c.monto_de_pago where id = v_pago_saldo;
+    end if;
+    -- El dinero ya es parte del anticipo: deja de ser una devolución pendiente (sale de Kp).
+    update public.compensaciones
+       set estado = 'sin_efecto', opcion_elegida = 'abonar_saldo', elegido_en = now(),
+           elegido_por = p_elegido_por, actualizado_en = now()
+     where id = c.id;
+    delete from public.compensacion_renglones where compensacion_id = c.id;
+  end if;
+
+  if v_caida_total then
+    perform public._cancelar_pedido_interno(c.pedido_id, 'retraso',
+              'La clienta eligió compensación por el retraso');
+    -- fase 5: repartir_fila
+    -- §9.5: en la caída total el envío no prestado se devuelve siempre (lo que quede de Bp,
+    -- ya sin la oferta elegida).
+    select * into b from public._bolsa(c.pedido_id);
+    if b.bp > 0 then
+      v_env := public._crear_compensacion(c.pedido_id, 'envio_no_prestado', array['reembolso', 'credito'],
+                 b.bp, 0, null, null, 'esperando_eleccion',
+                 'Envío no prestado: la preventa no llegó a tiempo');
+      perform public._encolar_aviso(c.pedido_id, 'compensacion_ofrecida', 'clienta',
+                jsonb_build_object('compensacion_id', v_env), 'comp_of:' || v_env, now() + interval '7 days');
+    end if;
+  end if;
+
+  return jsonb_build_object('ok', true, 'compensacion_id', c.id,
+    'estado', (select estado from public.compensaciones where id = c.id));
+end;
+$$;
+revoke all on function public._aplicar_eleccion(uuid, text, text, text, text, text, timestamptz)
+  from public, anon, authenticated, service_role;
+
+-- [S] Manda el código de confirmación: «para enviar $X a la CLABE terminada en 1234».
+create or replace function public.solicitar_codigo_confirmacion(
+  p_numero text, p_token text, p_auth_uid uuid, p_compensacion_id uuid, p_opcion text, p_clabe text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc record;
+  c     public.compensaciones;
+  v_err text;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('enviar', false, 'error', 'SIN_ACCESO');
+  end if;
+  select * into c from public.compensaciones where id = p_compensacion_id and pedido_id = v_acc.pedido_id;
+  if not found then
+    return jsonb_build_object('enviar', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+  -- La invitada que ya tiene cuenta pide aquí el código para reclamar su saldo a favor.
+  if not (c.estado = 'credito_pendiente_cuenta' and p_opcion = 'credito') then
+    v_err := public._validar_eleccion(c.id, p_opcion, p_clabe);
+    if v_err is not null then
+      return jsonb_build_object('enviar', false, 'error', v_err);
+    end if;
+  end if;
+
+  return public._emitir_codigo_pedido(c.pedido_id, 'confirmar_compensacion',
+           public._contexto_eleccion(c.id, p_opcion, p_clabe))
+      || jsonb_build_object(
+           'monto', case when p_opcion in ('reembolso', 'efectivo', 'abonar_saldo')
+                           then c.monto_de_pago + case when p_opcion = 'abonar_saldo' then 0 else c.monto_bonificacion end
+                         when c.estado = 'credito_pendiente_cuenta'
+                           then coalesce(c.monto_credito, public._credito_de(c.id))
+                         else public._credito_de(c.id) end,
+           'clabe_ultimos4', case when p_opcion = 'reembolso'
+                                       and (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id) <> 'mercadopago'
+                                  then right(p_clabe, 4) end);
+end;
+$$;
+revoke all on function public.solicitar_codigo_confirmacion(text, text, uuid, uuid, text, text)
+  from public, anon, authenticated;
+grant execute on function public.solicitar_codigo_confirmacion(text, text, uuid, uuid, text, text) to service_role;
+
+-- [S] La clienta elige. El reembolso pide siempre el código atado a la CLABE; lo demás, solo por
+-- enlace; «esperar» nunca (§9.6).
+create or replace function public.elegir_compensacion(
+  p_numero text, p_token text, p_auth_uid uuid, p_compensacion_id uuid, p_opcion text,
+  p_codigo text, p_clabe text, p_titular text, p_banco text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc  record;
+  v      public.pedidos;
+  c      public.compensaciones;
+  v_prev jsonb;
+  v_err  text;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+
+  v := public._bloquear_pedido(v_acc.pedido_id);
+  select * into c from public.compensaciones where id = p_compensacion_id and pedido_id = v.id for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+  v_prev := public._eleccion_ya_hecha(c.id, p_opcion, p_clabe);
+  if v_prev is not null then
+    return v_prev;
+  end if;
+  v_err := public._validar_eleccion(c.id, p_opcion, p_clabe);
+  -- El titular acompaña a la CLABE; por Mercado Pago (D12) no hay CLABE ni titular.
+  if v_err is null and p_opcion = 'reembolso' and public.reembolso_por(v) <> 'mercadopago'
+     and char_length(btrim(coalesce(p_titular, ''))) < 3 then
+    v_err := 'CLABE_INVALIDA';
+  end if;
+  if v_err is not null then
+    return jsonb_build_object('ok', false, 'error', v_err);
+  end if;
+
+  if p_opcion <> 'esperar' then
+    if p_opcion = 'reembolso' or not v_acc.por_sesion then
+      if public._canjear_codigo_pedido(v.id, 'confirmar_compensacion', p_codigo,
+                                       public._contexto_eleccion(c.id, p_opcion, p_clabe)) is null then
+        return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+      end if;
+    end if;
+  end if;
+
+  return public._aplicar_eleccion(c.id, p_opcion, p_clabe, p_titular, p_banco,
+           case when v_acc.por_sesion then 'clienta_cuenta' else 'clienta_enlace' end, now());
+end;
+$$;
+revoke all on function public.elegir_compensacion(text, text, uuid, uuid, text, text, text, text, text)
+  from public, anon, authenticated;
+grant execute on function public.elegir_compensacion(text, text, uuid, uuid, text, text, text, text, text)
+  to service_role;
+
 -- <<< 0036 §E
 
 
