@@ -14,7 +14,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { after } from "next/server";
-import { leerTokenPedido } from "@/lib/acceso/cookie";
+import {
+  fijarCookieAcceso,
+  leerTokenPedido,
+  leerTokenViejo,
+  olvidarCookie,
+  olvidarTokenViejo,
+} from "@/lib/acceso/cookie";
 import {
   EXTENSION_POR_MIME,
   MIME_POR_EXTENSION,
@@ -24,11 +30,14 @@ import {
 } from "@/lib/archivos/firma-archivo";
 import { obtenerUsuario } from "@/lib/auth/session";
 import { procesarAvisos } from "@/lib/avisos/procesar";
+import { correoCodigo, type PropositoCodigo } from "@/lib/correo/codigo-acceso";
+import { enviarCorreo } from "@/lib/correo/resend";
 import { codigoDe, mensajeDeError } from "@/lib/errores/codigos";
 import { capturarError } from "@/lib/observabilidad";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { limitePorIp } from "@/lib/seguridad/rate-limit";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
+import { normalizarCorreo } from "@/lib/validacion";
 
 export type Resultado<T extends object = object> =
   | ({ ok: true } & T)
@@ -158,4 +167,101 @@ export async function confirmarSubidaAction(
   if (!r.ok) return r;
   avisar(String(ctx.d.pedido_id));
   return { ok: true };
+}
+
+// ─── Códigos y enlace (spec §3.5 y §4) ──────────────────────────────────────
+
+/** Manda el código que generó la BD y le avisa si salió o no. */
+async function mandarCodigo(d: Datos, proposito: PropositoCodigo, numero: string): Promise<void> {
+  if (d.enviar !== true || typeof d.para !== "string" || typeof d.codigo !== "string") return;
+  const { asunto, html, texto } = correoCodigo({
+    proposito,
+    numero,
+    codigo: d.codigo,
+    monto: d.monto == null ? null : Number(d.monto),
+    clabeUltimos4: typeof d.clabe_ultimos4 === "string" ? d.clabe_ultimos4 : null,
+  });
+  const r = await enviarCorreo({
+    para: d.para,
+    asunto,
+    html,
+    texto,
+    llaveIdempotencia: `codigo-${String(d.codigo_id)}`,
+  });
+  await llamar("marcar_envio_codigo", { p_codigo_id: d.codigo_id, p_ok: r.ok });
+}
+
+const MISMA_RESPUESTA = "Si los datos coinciden, te enviamos un código a tu correo.";
+
+/** Recuperación: la respuesta nunca dice si el pedido o el correo existen. */
+export async function solicitarCodigoAction(
+  numero: string,
+  email: string,
+): Promise<Resultado<{ mensaje: string }>> {
+  await exigirMismoOrigen();
+  if (!(await limitePorIp("codigo", 5, 900))) return DEMASIADOS;
+  const n = (numero ?? "").trim();
+  const correo = normalizarCorreo(email ?? "");
+  if (n && correo) {
+    after(async () => {
+      try {
+        const r = await llamar("solicitar_codigo", { p_numero: n, p_email: correo });
+        if (r.ok) await mandarCodigo(r.d, "recuperar_enlace", n);
+      } catch (e) {
+        capturarError("mi_pedido.solicitar_codigo", e, {});
+      }
+    });
+  }
+  return { ok: true, mensaje: MISMA_RESPUESTA };
+}
+
+export async function canjearCodigoAction(
+  numero: string,
+  codigo: string,
+): Promise<Resultado<{ numero: string }>> {
+  await exigirMismoOrigen();
+  if (!(await limitePorIp("canje", 10, 900))) return DEMASIADOS;
+  const invalido = { ok: false as const, error: mensajeDeError("CODIGO_INVALIDO") };
+  if (!/^\d{6}$/.test((codigo ?? "").trim())) return invalido;
+  const r = await llamar("canjear_codigo", { p_numero: (numero ?? "").trim(), p_codigo: codigo.trim() });
+  if (!r.ok || typeof r.d.token !== "string") return invalido;
+  const n = String(r.d.numero);
+  await fijarCookieAcceso(n, r.d.token, String(r.d.expira_en));
+  avisar();
+  return { ok: true, numero: n };
+}
+
+/** «¿Compartiste este enlace? Genera uno nuevo»: revoca todos y manda uno al correo. */
+export async function rotarEnlaceAction(numero: string): Promise<Resultado> {
+  await exigirMismoOrigen();
+  const r = await llamar("rotar_accesos", await acceso(numero));
+  if (!r.ok) return r;
+  await olvidarCookie(numero);
+  avisar();
+  return { ok: true };
+}
+
+/** «Cerrar en este dispositivo»: revoca este token en la BD y borra la cookie. */
+export async function olvidarDispositivoAction(numero: string): Promise<Resultado> {
+  await exigirMismoOrigen();
+  const token = await leerTokenPedido(numero);
+  if (token) {
+    const r = await llamar("revocar_acceso", { p_token: token });
+    if (!r.ok) return r;
+  }
+  await olvidarCookie(numero);
+  return { ok: true };
+}
+
+/** «Envíame un enlace nuevo»: solo con la cookie corta del enlace vencido. */
+export async function reenviarEnlaceVencidoAction(): Promise<Resultado<{ correo: string }>> {
+  await exigirMismoOrigen();
+  if (!(await limitePorIp("reenviar", 5, 3600))) return DEMASIADOS;
+  const token = await leerTokenViejo();
+  if (!token) return { ok: false, error: mensajeDeError("SIN_ACCESO") };
+  const r = await llamar("reenviar_enlace_vencido", { p_token: token });
+  if (!r.ok) return r;
+  await olvidarTokenViejo();
+  avisar();
+  return { ok: true, correo: String(r.d.correo_enmascarado ?? "") };
 }
