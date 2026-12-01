@@ -142,8 +142,9 @@ test.describe("E2E · detalle de pedido en Mi cuenta (crea pedido real)", () => 
     await expect(
       principal.getByRole("heading", { name: `Pedido #${numero}` }),
     ).toBeVisible();
-    // 0036: la transferencia nace esperando su comprobante (pendiente_pago).
-    await expect(principal.getByText("Pendiente de pago")).toBeVisible();
+    // 0036: la transferencia nace esperando su comprobante (pendiente_pago),
+    // que la clienta ve como «Esperando tu pago» (spec §4, etiquetas).
+    await expect(principal.getByText("Esperando tu pago").first()).toBeVisible();
 
     // Artículos: nombre real y cantidad.
     const articulos = principal

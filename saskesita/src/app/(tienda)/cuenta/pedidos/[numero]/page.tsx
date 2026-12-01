@@ -8,7 +8,7 @@ import { obtenerUsuario } from "@/lib/auth/session";
 import { pesos } from "@/lib/formato";
 import BotonRastreo from "@/components/tienda/BotonRastreo";
 import { stickerPorClave } from "@/lib/stickers";
-import { presentacionEstado } from "../../_componentes/estado-pedido";
+import { presentacionEstado } from "@/lib/mi-pedido/estado-pedido";
 import { fechaCorta } from "@/lib/fecha-corta";
 import { ComprobantePedido } from "./_componentes/comprobante-pedido";
 import { TicketCompra } from "@/components/tienda/TicketCompra";

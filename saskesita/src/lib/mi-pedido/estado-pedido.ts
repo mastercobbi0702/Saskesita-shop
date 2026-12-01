@@ -1,4 +1,5 @@
 import type { EstadoPedido } from "@/types/database";
+import type { PasoMiPedido } from "./tipos";
 
 /** Etiqueta + clases Tailwind del badge para cada estado de pedido. */
 interface PresentacionEstado {
@@ -14,13 +15,10 @@ const ROSA_VIVO = "text-white bg-rosa-vivo border-rosa-vivo";
 const ROJO = "text-rojo bg-[#F6E7E7] border-[#E2C5C5]";
 
 const MAPA: Record<EstadoPedido, PresentacionEstado> = {
-  pendiente_pago: { etiqueta: "Pendiente de pago", clases: GRIS },
-  por_validar: { etiqueta: "Validando pago", clases: DORADO },
+  pendiente_pago: { etiqueta: "Esperando tu pago", clases: GRIS },
+  por_validar: { etiqueta: "Comprobante recibido", clases: DORADO },
   pagado: { etiqueta: "Pagado", clases: VERDE },
-  preventa_anticipo: {
-    etiqueta: "Preventa (anticipo pagado)",
-    clases: ROSA_VIVO,
-  },
+  preventa_anticipo: { etiqueta: "Apartado", clases: ROSA_VIVO },
   en_preparacion: { etiqueta: "En preparación", clases: DORADO },
   enviado: { etiqueta: "Enviado", clases: VERDE },
   en_reparto: { etiqueta: "En reparto", clases: VERDE },
@@ -28,7 +26,18 @@ const MAPA: Record<EstadoPedido, PresentacionEstado> = {
   cancelado: { etiqueta: "Cancelado", clases: ROJO },
 };
 
-/** Devuelve etiqueta y clases del badge para un estado de pedido. */
-export function presentacionEstado(estado: EstadoPedido): PresentacionEstado {
-  return MAPA[estado] ?? { etiqueta: estado, clases: GRIS };
+const LLEGO: PresentacionEstado = { etiqueta: "¡Llegó! Liquida tu saldo", clases: DORADO };
+const POR_PASO: Partial<Record<PasoMiPedido, PresentacionEstado>> = {
+  pagas_al_recibir: { etiqueta: "Pagas al recibir", clases: GRIS },
+  llego: LLEGO,
+  liquidar: LLEGO,
+  liquidar_vencido: LLEGO,
+};
+
+/** Etiqueta y clases del badge; el paso de `mi_pedido` la afina si se conoce. */
+export function presentacionEstado(
+  estado: EstadoPedido,
+  paso?: PasoMiPedido,
+): PresentacionEstado {
+  return (paso && POR_PASO[paso]) ?? MAPA[estado] ?? { etiqueta: estado, clases: GRIS };
 }

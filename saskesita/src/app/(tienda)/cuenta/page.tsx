@@ -5,7 +5,7 @@ import { listarMisPedidosResumen, POR_PAGINA_CUENTA } from "@/lib/datos/cuenta";
 import Paginacion from "@/components/ui/Paginacion";
 import { pesos } from "@/lib/formato";
 import { stickerPorClave } from "@/lib/stickers";
-import { presentacionEstado } from "./_componentes/estado-pedido";
+import { presentacionEstado } from "@/lib/mi-pedido/estado-pedido";
 import { fechaCorta } from "@/lib/fecha-corta";
 
 export const metadata: Metadata = {
