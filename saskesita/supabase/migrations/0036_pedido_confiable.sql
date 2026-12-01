@@ -9470,6 +9470,7 @@ as $$
 declare
   v_pago   record;
   v_estado public.estado_pedido;
+  v_lista  timestamptz;
   v_ronda  uuid[];
   v_nota   text := btrim(coalesce(p_nota, ''));
 begin
@@ -9484,7 +9485,7 @@ begin
     from public.pagos where id = p_pago_id for update;
   if not found then raise exception 'PAGO_INEXISTENTE'; end if;
   if v_pago.tipo <> 'transferencia_manual' then raise exception 'METODO_NO_VALIDABLE_MANUALMENTE'; end if;
-  select estado into v_estado from public.pedidos where id = v_pago.pedido_id for update;
+  select estado, preventa_lista_en into v_estado, v_lista from public.pedidos where id = v_pago.pedido_id for update;
   select coalesce(array_agg(c.id order by c.id), '{}') into v_ronda
     from (select id from public.comprobantes
            where pago_id = p_pago_id and estado_revision = 'en_revision'
@@ -9509,6 +9510,12 @@ begin
                          else 'pendiente_pago'::public.estado_pedido end
      where id = v_pago.pedido_id;
     perform set_config('saskesita.aviso_especifico', 'off', true);
+  end if;
+
+  -- Mismo criterio que G1: un cargo de envío extra que ya no se puede pagar se cierra; si no,
+  -- queda pendiente y vivo en v_pagos_esperando (_cerrar_envio_extra ya corrió en la llegada).
+  if v_pago.concepto = 'envio_extra' and (v_lista is not null or v_estado <> 'preventa_anticipo') then
+    update public.pagos set cerrado_en = now(), cerrado_motivo = 'sistema' where id = p_pago_id;
   end if;
   return jsonb_build_object('ok', true);
 end;

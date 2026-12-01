@@ -114,4 +114,26 @@ describe.skipIf(!HAY_DB)("3i · rechazar_revision sobre el cargo de envío extra
     datos(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: saldo, aprobar: true }));
     expect((await pedidoDe(p.id)).estado).toBe("pagado");
   });
+
+  it("cerrar sin aviso el cargo tras la llegada lo cierra (sistema) y sale de «Esperando pago»", async () => {
+    const { p, cargo } = await cargoEnRevision();
+    // La ronda abierta impide que la llegada cierre el cargo (_cerrar_envio_extra), y nada lo cierra después.
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+
+    const r = datos<Fila>(
+      await jefa.sb.rpc("cerrar_revision_sin_aviso", {
+        p_pago_id: cargo,
+        p_motivo: "no_corresponde",
+        p_nota: "Cargo que ya no aplica",
+      }),
+    );
+
+    expect(r).toMatchObject({ ok: true });
+    const { data: esperando } = await jefa.sb.from("v_pagos_esperando").select("pago_id").eq("pedido_id", p.id);
+    expect((esperando ?? []).map((f) => f.pago_id)).not.toContain(cargo);
+    const [g] = await pagosDe(p.id, "envio_extra");
+    expect(g).toMatchObject({ estado: "pendiente", cerrado_motivo: "sistema" });
+    expect(g.cerrado_en).not.toBeNull();
+    expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
+  });
 });
