@@ -12,8 +12,10 @@ import {
   type Carga,
   type Pestana,
 } from "@/lib/datos/comprobantes-admin";
+import { motivoNoReactivable } from "@/lib/comprobantes/revision";
 import { createClient } from "@/lib/supabase/server";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
+import { AccionesRonda } from "./_componentes/acciones-ronda";
 import { ListaArchivados } from "./_componentes/lista-archivados";
 import { TarjetaEsperando } from "./_componentes/tarjeta-esperando";
 import { TarjetaRonda } from "./_componentes/tarjeta-ronda";
@@ -102,7 +104,8 @@ export default async function PaginaComprobantes({
   searchParams: Promise<{ pestana?: string; pagina?: string; pedido?: string }>;
 }) {
   // Archivados lee `comprobantes` con RLS `es_admin` (almacén también entra): el rol se exige aquí.
-  await requiereRol(["administradora", "auxiliar"]);
+  const personal = await requiereRol(["administradora", "auxiliar"]);
+  const esAdministradora = personal.rol === "administradora";
 
   const sp = await searchParams;
   const pestana = pestanaDe(sp.pestana);
@@ -142,7 +145,14 @@ export default async function PaginaComprobantes({
         {(filas) => (
           <ul className={REJILLA}>
             {filas.map((f) => (
-              <TarjetaRonda key={f.pago_id} fila={f} />
+              <TarjetaRonda key={f.pago_id} fila={f}>
+                <AccionesRonda
+                  fila={f}
+                  tardio={pestana === "tardios"}
+                  esAdministradora={esAdministradora}
+                  motivoNoReactivable={pestana === "tardios" ? motivoNoReactivable(f) : null}
+                />
+              </TarjetaRonda>
             ))}
           </ul>
         )}

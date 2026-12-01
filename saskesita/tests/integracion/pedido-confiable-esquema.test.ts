@@ -122,7 +122,7 @@ const GUARDADOS: [string, string][] = [
 ];
 
 describe("3a · archivo 0036 (sin BD)", () => {
-  it("trae los 8 marcadores del mapa §4.1, en orden", () => {
+  it("trae los 9 marcadores del mapa §4.1 (con §G de 3i), en orden", () => {
     const marcas = [
       "-- >>> 0036 §0 guardas (3a)",
       "-- <<< 0036 §0",
@@ -138,6 +138,8 @@ describe("3a · archivo 0036 (sin BD)", () => {
       "-- <<< 0036 §E",
       "-- >>> 0036 §F avisos y procesos (3f)",
       "-- <<< 0036 §F",
+      "-- >>> 0036 §G panel de cobro (3i)",
+      "-- <<< 0036 §G",
       "-- >>> 0036 §R relleno, triggers de comprobantes e informe (3a)",
       "-- <<< 0036 §R",
     ];

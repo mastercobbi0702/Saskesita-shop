@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  avisoDelRechazo,
   esPdf,
   etiquetaConcepto,
   intentoDe,
@@ -86,6 +87,28 @@ describe("plazoTrasRechazo", () => {
     const lejos = new Date(AHORA + 60 * 3_600_000).toISOString();
     expect(plazoTrasRechazo(lejos, AHORA).toISOString()).toBe(lejos);
     expect(plazoTrasRechazo(null, AHORA).getTime()).toBe(AHORA + 48 * 3_600_000);
+  });
+});
+
+describe("avisoDelRechazo", () => {
+  const vence = hace(1);
+  const nuevoPlazo = /^Tendrá hasta el .+ para subir otro\.$/;
+
+  it("un cobro normal dice el plazo nuevo y un tardío solo avisa", () => {
+    expect(avisoDelRechazo({ concepto: "completo", vence_en: vence }, false, AHORA)).toMatch(nuevoPlazo);
+    expect(avisoDelRechazo({ concepto: "completo", vence_en: vence }, true, AHORA)).toBe(
+      "En un pago tardío solo se le avisa a la clienta.",
+    );
+  });
+
+  it("el envío de lo de existencia avisa que se cierra sin aviso si la preventa ya llegó (0036 §G)", () => {
+    const t = avisoDelRechazo({ concepto: "envio_extra", vence_en: vence }, false, AHORA);
+    expect(t).toMatch(/^Si la preventa todavía no llega, tendrá hasta el .+ para subir otro\. /);
+    expect(t).toMatch(/Si ya llegó, este cargo se cierra y la clienta no recibe aviso\.$/);
+    // En un tardío el pedido ya está cancelado: el cargo siempre se cierra.
+    expect(avisoDelRechazo({ concepto: "envio_extra", vence_en: vence }, true, AHORA)).toBe(
+      "Este cargo se cierra y la clienta no recibe aviso.",
+    );
   });
 });
 

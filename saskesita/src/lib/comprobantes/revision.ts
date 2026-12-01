@@ -68,6 +68,26 @@ export function plazoTrasRechazo(venceEn: string | null, ahora: number = Date.no
   return new Date(Math.max(venceEn ? Date.parse(venceEn) : 0, ahora + 48 * HORA));
 }
 
+/**
+ * Lo que la dueña lee antes de confirmar un rechazo. Un cargo de «envío de lo de
+ * existencia» se cierra sin aviso si la preventa ya llegó o el pedido está
+ * cancelado (0036 §G, 3d n.º 21): la BD decide; aquí solo se explica.
+ */
+export function avisoDelRechazo(
+  f: { concepto: ConceptoPago; vence_en: string | null },
+  tardio: boolean,
+  ahora: number = Date.now(),
+): string {
+  const extra = f.concepto === "envio_extra";
+  if (tardio) {
+    return extra ? "Este cargo se cierra y la clienta no recibe aviso." : "En un pago tardío solo se le avisa a la clienta.";
+  }
+  const plazo = fechaHoraPanel(plazoTrasRechazo(f.vence_en, ahora).toISOString());
+  return extra
+    ? `Si la preventa todavía no llega, tendrá hasta el ${plazo} para subir otro. Si ya llegó, este cargo se cierra y la clienta no recibe aviso.`
+    : `Tendrá hasta el ${plazo} para subir otro.`;
+}
+
 /** WhatsApp del teléfono del pedido: los 10 dígitos de México llevan 52 delante. */
 export function whatsappDe(telefono: string | null): string | null {
   const digitos = (telefono ?? "").replace(/\D/g, "");

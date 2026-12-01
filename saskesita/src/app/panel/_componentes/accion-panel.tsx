@@ -48,7 +48,8 @@ export function MensajesAccion({
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="mt-2 text-xs text-rojo">
+        // #9a4a4a y no text-rojo: AA también sobre #fbedec, el fondo del semáforo rojo de una tarjeta.
+        <p role="alert" className="mt-2 text-xs text-[#9a4a4a]">
           {error}
         </p>
       ) : null}
