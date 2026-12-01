@@ -4,13 +4,11 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import type { HTMLAttributes } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
 import { esCorreoValido } from "@/lib/validacion";
 import {
   crearPedidoAction,
-  iniciarPagoMercadoPagoAction,
   previsualizarCuponAction,
 } from "@/lib/datos/acciones-pedido";
 import type { ConfigCheckout } from "@/lib/datos/pedidos";
@@ -72,7 +70,6 @@ export default function FormularioCheckout({
   saldoDisponible: number;
   mercadoPagoActivo: boolean;
 }) {
-  const router = useRouter();
   const { articulos, cargado, subtotal, anticipoHoy, saldoPosterior, vaciar } =
     useCarrito();
   const [pendiente, startTransition] = useTransition();
@@ -201,29 +198,14 @@ export default function FormularioCheckout({
         });
 
         if (resultado.ok) {
-          const numero = resultado.numero;
-          // C-005: el pedido YA existe. Para Mercado Pago intentamos iniciar el
-          // pago y, pase lo que pase, terminamos en la confirmación —que ofrece
-          // "Pagar ahora" si el pago no arrancó—, NUNCA de vuelta al checkout
-          // (que crearía un pedido duplicado). El carrito se vacía solo cuando
-          // ya decidimos a dónde vamos, no antes de saber si el pago inició.
-          if (metodoPago === "mercadopago" && mercadoPagoActivo) {
-            try {
-              const pago = await iniciarPagoMercadoPagoAction(
-                numero,
-                emailNormalizado,
-              );
-              if (pago.estado === "ok") {
-                vaciar();
-                window.location.href = pago.url;
-                return;
-              }
-            } catch {
-              /* El pedido existe; caemos a la confirmación con "Pagar ahora". */
-            }
-          }
+          // C-005: el pedido YA existe. Pase lo que pase terminamos fuera del
+          // checkout (nunca se reenvía: crearía un duplicado). Recarga dura a
+          // «Mi pedido», que ya lee la cookie del enlace (§3.8); con Mercado
+          // Pago, a su página de pago, que regresa a «Mi pedido».
           vaciar();
-          router.push(`/confirmacion/${numero}`);
+          window.location.assign(
+            resultado.urlPago ?? `/pedido/${encodeURIComponent(resultado.numero)}`,
+          );
         } else {
           // Fallo lógico devuelto por la acción: liberamos el bloqueo para reintentar.
           yaEnviado.current = false;
