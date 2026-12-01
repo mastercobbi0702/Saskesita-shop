@@ -256,13 +256,15 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
     await conComprobante(anticipo!.id);
     await jefa.sb.rpc("validar_pago", { p_pago_id: anticipo!.id, aprobar: true });
     expect((await pedidoPorNumero(num)).estado).toBe("preventa_anticipo");
-    // Envejecemos el pedido 20 días y la clienta pide liquidar el saldo
-    // (crear_pago_saldo_preventa lo pone en por_validar con creado_en viejo).
+    // Envejecemos el pedido 20 días y la clienta liquida el saldo: desde 0036
+    // lo pone en por_validar su comprobante (crear_pago_saldo_preventa ya no).
     await DB.from("pedidos")
       .update({ creado_en: new Date(Date.now() - 20 * 86_400_000).toISOString() })
       .eq("id", ped.id);
     await jefa.sb.rpc("marcar_preventa_lista", { p_pedido_id: ped.id });
-    await comprador.sb.rpc("crear_pago_saldo_preventa", { p_pedido_id: ped.id });
+    const saldo = await comprador.sb.rpc("crear_pago_saldo_preventa", { p_pedido_id: ped.id });
+    expect(saldo.error, saldo.error?.message).toBeNull();
+    await conComprobante((saldo.data as { pago_id: string }).pago_id);
     expect((await pedidoPorNumero(num)).estado).toBe("por_validar");
     // El cron de 24h NO debe cancelarlo: tiene un pago aprobado (el anticipo).
     const venc = await DB.rpc("liberar_reservas_vencidas");

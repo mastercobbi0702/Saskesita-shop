@@ -67,6 +67,14 @@ describe.skipIf(!HAY_DB)("RLS · catálogo de funciones de servidor (fase 3c)", 
     expect(rows.map((r) => r.proname).sort()).toEqual([...SERVIDOR_3C].sort());
   });
 
+  // SERVIDOR_OTROS no valida nombres (basta con >= SERVIDOR_3C): las de 3e y 3f se piden cuando existan.
+  it("existe la de servidor de 3d (pedir_envio_existencia) con ese nombre", async () => {
+    const { rows } = await c.query<{ proname: string }>(
+      "select proname from pg_proc where pronamespace = 'public'::regnamespace and proname = 'pedir_envio_existencia'",
+    );
+    expect(rows).toHaveLength(1);
+  });
+
   it("las de servidor: ni anon ni authenticated; service_role sí", async () => {
     const { rows } = await c.query<Fila>(`${PRIVILEGIOS} and p.proname = any($1)`, [
       [...SERVIDOR_3C, ...SERVIDOR_OTROS],

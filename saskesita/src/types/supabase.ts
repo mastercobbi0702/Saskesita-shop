@@ -2141,6 +2141,7 @@ export type Database = {
         Args: { p_pago_id: string }
         Returns: undefined
       }
+      _aprobar_saldo_preventa: { Args: { p_pago_id: string }; Returns: Json }
       _aviso_seguridad: {
         Args: { p_datos?: Json; p_pedido_id: string; p_tipo: string }
         Returns: number
@@ -2171,6 +2172,16 @@ export type Database = {
         Args: { p_motivo: string; p_origen: string; p_pedido_id: string }
         Returns: undefined
       }
+      _cancelar_renglones_preventa: {
+        Args: {
+          p_causa: string
+          p_item_ids: string[]
+          p_motivo: string
+          p_pedido_id: string
+        }
+        Returns: Json
+      }
+      _cerrar_envio_extra: { Args: { p_pedido_id: string }; Returns: string[] }
       _clabe_valida: { Args: { p_clabe: string }; Returns: boolean }
       _comprobante_propio: {
         Args: {
@@ -2191,6 +2202,7 @@ export type Database = {
         }
         Returns: string
       }
+      _crear_cargo_envio_extra: { Args: { p_pedido_id: string }; Returns: Json }
       _crear_compensacion: {
         Args: {
           p_causa: string
@@ -2273,15 +2285,25 @@ export type Database = {
         }[]
       }
       _pago_vigente: { Args: { p_pedido_id: string }; Returns: string }
+      _paso_lista: { Args: { p_pedido_id: string }; Returns: undefined }
       _pedido_por_numero: { Args: { p_numero: string }; Returns: string }
+      _pena_preventa: {
+        Args: { p_pago_id: string; p_pedido_id: string }
+        Returns: Json
+      }
       _plazo: { Args: { p_clave: string }; Returns: number }
       _proveedor_completo: { Args: { p_valor: Json }; Returns: boolean }
+      _registrar_llegada: {
+        Args: { p_item_ids: string[]; p_pedido_id: string }
+        Returns: Json
+      }
       _relleno_0036: { Args: { p_pedidos?: string[] }; Returns: Json }
       _revertir_pena_preventa: {
         Args: { p_fecha_transferencia: string; p_pago_id: string }
         Returns: Json
       }
       _solo_servidor: { Args: never; Returns: undefined }
+      _soltar_apartados: { Args: { p_item_ids: string[] }; Returns: undefined }
       _tarifa_envio: {
         Args: {
           p_paqueteria: Database["public"]["Enums"]["paqueteria"]
@@ -2290,6 +2312,10 @@ export type Database = {
         Returns: number
       }
       _vence_contra_entrega: { Args: { p_t: string }; Returns: string }
+      _vencer_preventa: {
+        Args: { p_pago_id: string; p_pedido_id: string }
+        Returns: string
+      }
       abrir_acceso: { Args: { p_token: string }; Returns: Json }
       adjuntar_comprobante_panel: {
         Args: {
@@ -2354,6 +2380,15 @@ export type Database = {
         }
         Returns: Json
       }
+      cancelar_preventa_renglones: {
+        Args: {
+          p_causa: string
+          p_item_ids: string[]
+          p_motivo: string
+          p_pedido_id: string
+        }
+        Returns: Json
+      }
       canjear_codigo: {
         Args: { p_codigo: string; p_numero: string }
         Returns: Json
@@ -2363,6 +2398,7 @@ export type Database = {
         Args: { p_motivo: string; p_nota: string; p_pago_id: string }
         Returns: Json
       }
+      confirmar_ofertas_retraso: { Args: { p_ids: string[] }; Returns: number }
       confirmar_pago_externo: {
         Args: { p_numero: string; p_referencia?: string }
         Returns: Json
@@ -2384,11 +2420,33 @@ export type Database = {
         Returns: Json
       }
       crear_pedido: { Args: { payload: Json }; Returns: Json }
+      descartar_oferta_retraso: {
+        Args: { p_id: string; p_motivo: string; p_nota: string }
+        Returns: Json
+      }
+      detectar_preventas_retrasadas: { Args: never; Returns: number }
       dias_habiles_entre: {
         Args: { p_desde: string; p_hasta: string; p_solo_fijos?: boolean }
         Returns: number
       }
       entregar_contra_entrega: { Args: { p_pedido_id: string }; Returns: Json }
+      enviar_existencia_mixto: {
+        Args: {
+          p_avisado_en: string
+          p_nota: string
+          p_origen: string
+          p_pedido_id: string
+        }
+        Returns: Json
+      }
+      enviar_lo_de_existencia: {
+        Args: {
+          p_guia: string
+          p_paqueteria: Database["public"]["Enums"]["paqueteria"]
+          p_pedido_id: string
+        }
+        Returns: Json
+      }
       es_admin: { Args: never; Returns: boolean }
       es_administradora: { Args: never; Returns: boolean }
       es_personal: {
@@ -2403,6 +2461,7 @@ export type Database = {
         Args: { p_horas: number; p_motivo: string }
         Returns: number
       }
+      iniciar_plazo_liquidacion: { Args: { p_pago_id: string }; Returns: Json }
       liberar_reservas_vencidas: { Args: never; Returns: number }
       marcar_envio_codigo: {
         Args: { p_codigo_id: string; p_ok: boolean }
@@ -2431,6 +2490,10 @@ export type Database = {
           pedido_id: string
           referencia_externa: string
         }[]
+      }
+      pedir_envio_existencia: {
+        Args: { p_auth_uid: string; p_numero: string; p_token: string }
+        Returns: Json
       }
       previsualizar_cupon: {
         Args: {
@@ -2485,6 +2548,10 @@ export type Database = {
           p_sha256: string
           p_token: string
         }
+        Returns: Json
+      }
+      registrar_llegada: {
+        Args: { p_item_ids?: string[]; p_pedido_id: string }
         Returns: Json
       }
       registrar_pago_contra_entrega: {

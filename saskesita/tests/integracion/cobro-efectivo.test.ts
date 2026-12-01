@@ -307,10 +307,13 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     const p2 = await pedido(r2.numero);
     expect(p2.estado, "espera su pago como cualquier compra").toBe("pendiente_pago");
 
-    // La pagada se marca lista hace 8 días y no liquida.
-    await jefa.sb.rpc("marcar_preventa_lista", { p_pedido_id: p1.id });
+    // La pieza llega (0036: la llegada aparta contra el inventario), se marca lista
+    // y la clienta no liquida: su plazo de saldo venció hace 8 días.
+    await DB.from("inventario").update({ stock_actual: 1 }).eq("variante_id", v.varianteId);
+    const lista = await jefa.sb.rpc("marcar_preventa_lista", { p_pedido_id: p1.id });
+    expect(lista.error, lista.error?.message).toBeNull();
     const hace = new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString();
-    await DB.from("pedidos").update({ preventa_lista_en: hace }).eq("id", p1.id);
+    await DB.from("pagos").update({ vence_en: hace }).eq("pedido_id", p1.id).eq("concepto", "saldo");
     const venc = await DB.rpc("vencer_anticipos_preventa");
     expect(venc.error, venc.error?.message).toBeNull();
 
@@ -332,10 +335,15 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
       .filter((p) => p.estado === "aprobado")
       .reduce((a, p) => a + Number(p.monto), 0);
     expect(pagadoP1, "el anticipo se cobró").toBeGreaterThan(0);
+    // 0036: lo cobrado vuelve por la compensación no_liquidado (saldo a favor que no caduca).
+    const comps = async (pedidoId: string) =>
+      (await DB.from("compensaciones").select("monto_de_pago, monto_de_saldo").eq("pedido_id", pedidoId))
+        .data ?? [];
     expect(
-      (await saldo(p1.id)).map((s) => Number(s.monto)),
+      (await comps(p1.id)).map((c) => Number(c.monto_de_pago) + Number(c.monto_de_saldo)),
       "lo cobrado se abona completo como saldo",
     ).toEqual([pagadoP1]);
-    expect(await saldo(p2.id), "el que nunca se cobró NO se regala").toHaveLength(0);
+    expect(await comps(p2.id), "el que nunca se cobró NO se regala").toHaveLength(0);
+    expect(await saldo(p2.id)).toHaveLength(0);
   }, 180_000);
 });

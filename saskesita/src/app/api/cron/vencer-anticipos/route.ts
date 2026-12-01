@@ -3,8 +3,10 @@ import { capturarError } from "@/lib/observabilidad";
 import { autorizarCron } from "@/lib/seguridad/cron";
 
 /**
- * Cron de Vercel: vence las preventas cuyo anticipo no se liquidó a tiempo
- * (cancela el pedido y abona el anticipo como saldo a favor, según la RPC).
+ * Cron de Vercel: vence las preventas cuyo saldo no se liquidó a tiempo (7 días
+ * desde el aviso «¡Llegó!» más 3 de gracia). La regla L2 de cada pedido decide si
+ * lo adelantado se retiene o va a saldo a favor; vive en `vencer_anticipos_preventa`
+ * (0036 §D).
  *
  * C-028: mismo problema que liberar-reservas — el pg_cron podía fallar en
  * silencio. Este disparador es confiable y observable (Sentry ante fallo).
