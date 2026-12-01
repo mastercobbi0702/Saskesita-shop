@@ -115,7 +115,10 @@ export async function guardarEnvioAction(
   const cambios = soloGuia
     ? { paqueteria, guia_tracking: guiaLimpia }
     : { paqueteria, guia_tracking: guiaLimpia, estado: "enviado" as const };
-  const { error } = await supabase.from("pedidos").update(cambios).eq("id", pedidoId);
+  // Solo guía: que el pedido siga en enviado o en reparto al escribir (otra persona pudo entregarlo o cancelarlo).
+  let q = supabase.from("pedidos").update(cambios).eq("id", pedidoId);
+  if (soloGuia) q = q.in("estado", ["enviado", "en_reparto"]);
+  const { error } = await q;
   if (error) return { ok: false, error: mensajeDeError(codigoDeError(error.message)) };
 
   avisarDespues(pedidoId);
