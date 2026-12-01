@@ -2,7 +2,7 @@ import "server-only";
 import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { procesarAvisos } from "@/lib/avisos/procesar";
-import { mensajeDeError } from "@/lib/errores/codigos";
+import { CODIGOS_ERROR, mensajeDeError } from "@/lib/errores/codigos";
 import { capturarError } from "@/lib/observabilidad";
 
 /**
@@ -52,6 +52,14 @@ export function mensajeTopeAmpliacion(detalle: string | null | undefined): strin
     : `Solo se pueden ampliar ${h} h más a este pago (el tope es de 7 días, 168 h, en total).`;
 }
 
+/** `fallo`, y si el código no está en `CODIGOS_ERROR` (0036 fuera de orden, `PGRST202`, `40P01`…) lo deja en Sentry. */
+function falloRpc(codigo: string, mensaje: string) {
+  if (!(CODIGOS_ERROR as string[]).includes(codigo)) {
+    capturarError("panel.rpc.codigo_desconocido", new Error(mensaje), { codigo });
+  }
+  return fallo(codigo);
+}
+
 export function resolverRpc<T = Record<string, unknown>>(r: {
   data: unknown;
   error: { message: string; details?: string | null } | null;
@@ -60,12 +68,13 @@ export function resolverRpc<T = Record<string, unknown>>(r: {
     const codigo = codigoDeError(r.error.message);
     return codigo === "TOPE_AMPLIACION"
       ? { ok: false, codigo, error: mensajeTopeAmpliacion(r.error.details) }
-      : fallo(codigo);
+      : falloRpc(codigo, r.error.message);
   }
   const d = r.data as { ok?: unknown; error?: unknown; ya_revisado?: unknown } | null;
   // `{ok:false, ya_revisado:true}`: otra persona ya revisó la ronda; la recarga lo muestra.
   if (d?.ok === false && !d.ya_revisado) {
-    return fallo(typeof d.error === "string" ? d.error : "ERROR_DESCONOCIDO");
+    const codigo = typeof d.error === "string" ? d.error : "ERROR_DESCONOCIDO";
+    return falloRpc(codigo, codigo);
   }
   return { ok: true, datos: r.data as T };
 }
