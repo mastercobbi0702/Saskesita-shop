@@ -57,6 +57,7 @@ test.describe("E2E · pago Mercado Pago recuperable en «Mi pedido» (C-005, 3h)
     await page.goto(`/p/${token}`);
     await page.waitForURL(new RegExp(`/pedido/${numero}$`));
     const principal = page.getByRole("main");
+    await expect(principal.locator('[aria-current="step"]')).toContainText("Pago verificado");
     await expect(principal.getByRole("heading", { name: "Completa tu pago" })).toHaveCount(0);
     await expect(principal.getByRole("button", { name: /Pagar ahora/ })).toHaveCount(0);
   });
