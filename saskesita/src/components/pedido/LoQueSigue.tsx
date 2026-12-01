@@ -3,8 +3,12 @@ import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { pesos } from "@/lib/formato";
 import type { MiPedido, PagoMiPedido, PasoMiPedido } from "@/lib/mi-pedido/tipos";
+import { haVencido, ofreceMixto } from "@/lib/mi-pedido/reglas";
 import { fechaHoraCentro, masDias } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
+import { CancelarCompra } from "./CancelarCompra";
+import { EleccionCompensacion } from "./EleccionCompensacion";
+import { MixtoAtrasado } from "./MixtoAtrasado";
 import { SubirComprobante } from "./SubirComprobante";
 
 /**
@@ -112,6 +116,8 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
   }
 
   const enRevision = pago.ronda.length > 0;
+  // F13 (3d): el cargo del envío extra venció y el cron aún no lo cierra; lo atiende la tarjeta del mixto.
+  if (!enRevision && pago.concepto === "envio_extra" && haVencido(pago.vence_en)) return null;
   const ultima = pago.rondas_previas.at(-1);
   const limite = !pago.puede_subir && pago.motivo_no_subir === "LIMITE_COMPROBANTES";
   if (!enRevision && !pago.puede_subir && !limite) return null;
@@ -253,12 +259,42 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
             }.`
           : TEXTO_PASO[mi.paso]}
       </p>
+      {mi.compensaciones
+        .filter((c) => c.estado === "esperando_eleccion" || c.estado === "credito_pendiente_cuenta")
+        .map((c) => (
+          <EleccionCompensacion
+            key={c.id}
+            numero={mi.numero}
+            c={c}
+            porSesion={mi.por_sesion}
+            haySesion={ctx.haySesion}
+            activo={ctx.activo}
+            consentimientoClabe={ctx.consentimientoClabe}
+          />
+        ))}
+      {ofreceMixto(mi.mixto_atrasado) ? (
+        <MixtoAtrasado numero={mi.numero} costo={mi.mixto_atrasado.costo_envio_extra} activo={ctx.activo} />
+      ) : null}
+      {mi.mixto_atrasado?.cargo?.estado === "aprobado" ? (
+        <p className="mt-4 text-[13.5px] text-tinta">
+          Recibimos el pago del envío de tus piezas en existencia: te las enviamos pronto.
+        </p>
+      ) : null}
       {mi.pago ? <BloquePago mi={mi} pago={mi.pago} ctx={ctx} /> : null}
       {mi.envio.guia ? <Guia titulo="Rastreo de tu envío" paqueteria={mi.envio.paqueteria} guia={mi.envio.guia} /> : null}
       {guiaExistencia ? (
         // No hay `paqueteria_existencia`: sin nombre ni botón de rastreo, para no atribuirla a la paquetería del pedido.
         <Guia titulo="Rastreo de tus piezas en existencia" paqueteria={null} guia={guiaExistencia} />
       ) : null}
+      <CancelarCompra
+        numero={mi.numero}
+        estado={mi.estado}
+        cancelar={mi.cancelar}
+        preventaIds={mi.renglones.filter((r) => r.es_preventa && !r.cancelado_en).map((r) => r.id)}
+        porSesion={mi.por_sesion}
+        activo={ctx.activo}
+        whatsapp={ctx.whatsapp}
+      />
     </section>
   );
 }

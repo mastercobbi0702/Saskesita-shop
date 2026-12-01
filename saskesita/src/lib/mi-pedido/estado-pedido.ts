@@ -8,11 +8,12 @@ interface PresentacionEstado {
   clases: string;
 }
 
-const VERDE = "text-verde bg-[#E6F1E8] border-[#BFDCC4]";
+// AA (4.5:1) sobre el tinte de cada insignia: text-verde y text-rojo se quedaban en ~4.2 y ~3.7.
+const VERDE = "text-verde-osc bg-[#E6F1E8] border-[#BFDCC4]";
 const DORADO = "text-dorado-osc bg-[#FAF0DD] border-[#E8D6AE]";
 const GRIS = "text-gris bg-crema border-linea";
 const ROSA_VIVO = "text-white bg-rosa-vivo border-rosa-vivo";
-const ROJO = "text-rojo bg-[#F6E7E7] border-[#E2C5C5]";
+const ROJO = "text-[#8F3F3F] bg-[#F6E7E7] border-[#E2C5C5]";
 
 const MAPA: Record<EstadoPedido, PresentacionEstado> = {
   pendiente_pago: { etiqueta: "Esperando tu pago", clases: GRIS },

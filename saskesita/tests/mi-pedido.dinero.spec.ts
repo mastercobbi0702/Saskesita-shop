@@ -11,7 +11,8 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
-import { consultaPg, pedidoConToken, rpcServidor } from "./helpers/pedido-confiable";
+import { crearAdmin } from "./helpers/clientes";
+import { consultaPg, pedidoConToken, rpcServidor, subirComprobanteDePrueba } from "./helpers/pedido-confiable";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
 
 const CLAVE_CARRITO = "saskesita_carrito_v1";
@@ -241,5 +242,181 @@ test.describe("E2E · recuperar el pedido (3g)", () => {
       expect(h["referrer-policy"], ruta).toBe("no-referrer");
       expect(h["x-robots-tag"], ruta).toBe("noindex");
     }
+  });
+});
+
+test.describe("E2E · elegir y cancelar desde «Mi pedido» (3g)", () => {
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  test.beforeAll(async () => {
+    await asegurarConfig();
+  });
+  test.beforeEach(limpiarLimitesIp);
+  test.afterAll(async () => {
+    await limpiarTodo();
+  });
+
+  /** Espera a que el after() de la acción emita su código y pide uno fresco en claro. */
+  async function codigoFresco(pedidoId: string, proposito: string, pedir: () => Promise<{ codigo: string }>) {
+    await expect
+      .poll(async () =>
+        (await consultaPg<{ n: number }>(
+          "select count(*)::int n from public.codigos_acceso where pedido_id = $1 and proposito = $2",
+          [pedidoId, proposito],
+        ))[0].n,
+      )
+      .toBeGreaterThan(0);
+    return (await pedir()).codigo;
+  }
+
+  test("cancelar mi compra por enlace exige el código del correo", async ({ page }) => {
+    const p = await pedidoConToken();
+    await page.goto(`/p/${p.token}`);
+    const principal = page.getByRole("main");
+    await expect(principal.getByRole("heading", { name: "Cancelar mi compra" })).toBeVisible();
+    await pasaAxe(page, "cancelar mi compra");
+
+    await principal.getByRole("button", { name: "Cancelar mi compra" }).click();
+    await expect(principal.getByLabel("Código de 6 dígitos")).toBeVisible();
+    const codigo = await codigoFresco(p.id, "cancelar_compra", () =>
+      rpcServidor("solicitar_codigo_cancelacion", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+    );
+    await principal.getByLabel("Código de 6 dígitos").fill(codigo);
+    await principal.getByRole("button", { name: "Confirmar la cancelación" }).click();
+    // Al refrescar, la tarjeta de cancelar desaparece (ya no se puede cancelar):
+    // lo que queda es el paso «Cancelado» de la línea de tiempo.
+    await expect(principal.locator('[aria-current="step"]')).toContainText("Cancelado", { timeout: 15_000 });
+    expect((await consultaPg<{ o: string }>(
+      "select cancelado_origen as o from public.pedidos where id = $1", [p.id],
+    ))[0].o).toBe("clienta");
+    await pasaAxe(page, "cancelado");
+  });
+
+  /** Un pago de $100 de más aprobado por la administradora: deja la compensación `excedente` por elegir (A.5). */
+  async function pedidoConExcedente() {
+    const p = await pedidoConToken();
+    const [{ monto }] = await consultaPg<{ monto: number }>(
+      "select monto::float8 as monto from public.pagos where id = $1", [p.pagoId],
+    );
+    const sub = await subirComprobanteDePrueba({ pedidoId: p.id, pagoId: p.pagoId });
+    const reg = await rpcServidor<{ comprobante_id: string }>("registrar_comprobante", {
+      p_numero: p.numero, p_token: p.token, p_auth_uid: null, p_ruta: sub.ruta,
+      p_sha256: sub.sha256, p_modo: "agregar", p_reemplaza_id: null,
+    });
+    const jefa = await crearAdmin();
+    const { error } = await jefa.sb.rpc("aprobar_revision", {
+      p_pago_id: p.pagoId, p_comprobante_ids: [reg.comprobante_id], p_monto_recibido: monto + 100,
+      p_referencia: `E2E-${MARCA}-${p.numero}`, p_modo: "surtir", p_fecha_transferencia: null,
+    });
+    expect(error).toBeNull();
+    const [comp] = await consultaPg<{ id: string }>(
+      "select id from public.compensaciones where pedido_id = $1 and causa = 'excedente'", [p.id],
+    );
+    return { p, comp };
+  }
+
+  test("un pago de más se elige como saldo a favor con código; la invitada ve cómo usarlo", async ({ page }) => {
+    const { p, comp } = await pedidoConExcedente();
+
+    await page.goto(`/p/${p.token}`);
+    const principal = page.getByRole("main");
+    await expect(principal.getByRole("heading", { name: /Tienes \$100\.00 a tu favor/ })).toBeVisible();
+    await pasaAxe(page, "elegir compensación");
+    await principal.getByLabel("Saldo a favor en la tienda").check();
+    await principal.getByRole("button", { name: "Continuar" }).click();
+    const codigo = await codigoFresco(p.id, "confirmar_compensacion", () =>
+      rpcServidor("solicitar_codigo_confirmacion", {
+        p_numero: p.numero, p_token: p.token, p_auth_uid: null,
+        p_compensacion_id: comp.id, p_opcion: "credito", p_clabe: null,
+      }),
+    );
+    await principal.getByLabel("Código de 6 dígitos").fill(codigo);
+    await principal.getByRole("button", { name: "Confirmar", exact: true }).click();
+    // Invitada + saldo a favor → queda esperando cuenta (§9.6): la tarjeta lo explica.
+    await expect(principal.getByText(/crea una cuenta o inicia sesión con el correo de este pedido/)).toBeVisible({
+      timeout: 15_000,
+    });
+    expect((await consultaPg<{ estado: string }>(
+      "select estado from public.compensaciones where id = $1", [comp.id],
+    ))[0].estado).toBe("credito_pendiente_cuenta");
+    await pasaAxe(page, "saldo a favor por reclamar");
+  });
+
+  test("residual 3: con el código de la compensación ya pedido, se puede pedir otro o cambiar la elección", async ({ page }) => {
+    const { p } = await pedidoConExcedente();
+    await page.goto(`/p/${p.token}`);
+    const principal = page.getByRole("main");
+    await principal.getByLabel("Saldo a favor en la tienda").check();
+    await principal.getByRole("button", { name: "Continuar" }).click();
+    await expect(principal.getByLabel("Código de 6 dígitos")).toBeVisible();
+
+    await principal.getByRole("button", { name: "Pedir otro código" }).click();
+    await expect(principal.getByRole("status").filter({ hasText: "Te enviamos otro código" })).toBeVisible();
+    await expect(principal.getByLabel("Código de 6 dígitos")).toHaveValue("");
+    // Dos códigos emitidos: el primero quedó invalidado y solo el segundo sirve.
+    await expect
+      .poll(async () =>
+        (await consultaPg<{ n: number; vigentes: number }>(
+          `select count(*)::int n, (count(*) filter (where usado_en is null and invalidado_en is null))::int vigentes
+             from public.codigos_acceso where pedido_id = $1 and proposito = 'confirmar_compensacion'`,
+          [p.id],
+        ))[0],
+      )
+      .toEqual({ n: 2, vigentes: 1 });
+    await pasaAxe(page, "compensación: otro código");
+
+    await principal.getByRole("button", { name: "Cambiar mi elección" }).click();
+    await expect(principal.getByLabel("Saldo a favor en la tienda")).toBeChecked();
+    await expect(principal.getByLabel("Código de 6 dígitos")).toHaveCount(0);
+  });
+
+  test("residual 3 (H7): si el núcleo rechaza tras gastar el código, ofrece pedir otro y no deja atorada a la clienta", async ({ page }) => {
+    const p = await pedidoConToken();
+    await page.goto(`/p/${p.token}`);
+    const principal = page.getByRole("main");
+    await principal.getByRole("button", { name: "Cancelar mi compra" }).click();
+    await expect(principal.getByLabel("Código de 6 dígitos")).toBeVisible();
+    const codigo = await codigoFresco(p.id, "cancelar_compra", () =>
+      rpcServidor("solicitar_codigo_cancelacion", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+    );
+    // Mientras la clienta teclea, el pedido sale a «enviado»: cancelar_por_clienta consume el
+    // código y el núcleo responde PEDIDO_CERRADO sin lanzar (el código queda gastado).
+    await consultaPg("update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-3G' where id = $1", [p.id]);
+    await principal.getByLabel("Código de 6 dígitos").fill(codigo);
+    await principal.getByRole("button", { name: "Confirmar la cancelación" }).click();
+    await expect(principal.getByRole("alert")).toContainText("Este pedido ya no permite este cambio.");
+    expect((await consultaPg<{ n: number }>(
+      "select count(*)::int n from public.codigos_acceso where pedido_id = $1 and proposito = 'cancelar_compra' and usado_en is not null",
+      [p.id],
+    ))[0].n).toBe(1);
+
+    // La salida: un código nuevo, sin recargar la página.
+    await principal.getByRole("button", { name: "Pedir otro código" }).click();
+    await expect(principal.getByRole("status")).toContainText("Te enviamos otro código");
+    await expect(principal.getByLabel("Código de 6 dígitos")).toHaveValue("");
+    await expect
+      .poll(async () =>
+        (await consultaPg<{ n: number }>(
+          `select count(*)::int n from public.codigos_acceso
+            where pedido_id = $1 and proposito = 'cancelar_compra' and usado_en is null and invalidado_en is null`,
+          [p.id],
+        ))[0].n,
+      )
+      .toBe(1);
+    await pasaAxe(page, "pedir otro código");
+  });
+
+  test("residual 4: si se cae la conexión al cancelar, avisa con un mensaje claro y deja reintentar", async ({ page }) => {
+    const p = await pedidoConToken();
+    await page.goto(`/p/${p.token}`);
+    const principal = page.getByRole("main");
+    await expect(principal.getByRole("button", { name: "Cancelar mi compra" })).toBeVisible();
+    await page.route("**/pedido/**", (ruta) =>
+      ruta.request().headers()["next-action"] ? ruta.abort("failed") : ruta.continue(),
+    );
+    await principal.getByRole("button", { name: "Cancelar mi compra" }).click();
+    await expect(principal.getByRole("alert")).toContainText("No pudimos completar la acción", { timeout: 15_000 });
+    await expect(principal.getByRole("button", { name: "Cancelar mi compra" })).toBeEnabled();
+    await page.mouse.move(0, 0); // el hover del botón (estilo de la casa) baja el contraste solo con el cursor encima
+    await pasaAxe(page, "cancelar: error en pantalla");
   });
 });

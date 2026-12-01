@@ -1,0 +1,169 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { enlaceWhatsApp } from "@/lib/contacto";
+import {
+  cancelarCompraAction,
+  confirmarRecibidoAction,
+  solicitarCodigoCancelacionAction,
+  solicitarDevolucionAction,
+} from "@/lib/datos/acciones-mi-pedido";
+import { conFallo } from "@/lib/errores/codigos";
+import type { CancelarMiPedido, EstadoPedido } from "@/lib/mi-pedido/tipos";
+import { fechaHoraCentro } from "@/lib/plazos/formato";
+import { ConfirmarConCodigo } from "./ConfirmarConCodigo";
+
+/**
+ * «Cancelar mi compra» (A.2 · L1), visible en «Lo que sigue», no escondida: en
+ * pendiente, revisión, apartado, pagado o preparando cancela en el acto (todo
+ * el pedido o solo la preventa, decisión 3); ya enviado es «Quiero devolverlo».
+ * «Ya lo recibí» fija la entrega si la dueña no la marcó (COH-08).
+ *
+ * Con lo de existencia ya enviado (decisión 7) solo se cancela la preventa, y
+ * en `por_validar` (o fuera de plazo) la BD no deja cancelar en línea; ahí no
+ * hay botón pero sí una explicación y WhatsApp, no silencio (residuales 1 y 5).
+ */
+const DEVOLUCION = {
+  solicitada: "Recibimos tu solicitud de devolución.",
+  recibida: "Recibimos tu pieza; estamos preparando tu reembolso.",
+  compensada: "Tu devolución está lista: elige arriba cómo recibir tu dinero.",
+  rechazada: "No pudimos aceptar tu devolución; te escribimos con el motivo.",
+} as const;
+const ANTES_DEL_ENVIO: EstadoPedido[] = ["pendiente_pago", "por_validar", "preventa_anticipo", "pagado", "en_preparacion"];
+const CAJA = "mt-4 rounded-[12px] border border-linea bg-crema p-5";
+
+export function CancelarCompra({
+  numero,
+  estado,
+  cancelar,
+  preventaIds,
+  porSesion,
+  activo,
+  whatsapp = null,
+}: {
+  numero: string;
+  estado: EstadoPedido;
+  cancelar: CancelarMiPedido;
+  preventaIds: string[];
+  porSesion: boolean;
+  activo: boolean;
+  whatsapp?: string | null;
+}) {
+  const router = useRouter();
+  const [soloPreventa, setSoloPreventa] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pendiente, iniciar] = useTransition();
+  const enCamino = estado === "enviado" || estado === "en_reparto";
+  const enviado = enCamino || estado === "entregado";
+  const existenciaEnviada = cancelar.existencia_enviada === true;
+  const wa = enlaceWhatsApp(whatsapp, `Hola, necesito cancelar mi pedido ${numero}.`);
+  const escribenos = wa ? (
+    <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
+      escríbenos por WhatsApp
+    </a>
+  ) : (
+    "escríbenos"
+  );
+
+  if (cancelar.devolucion) {
+    const d = cancelar.devolucion;
+    return (
+      <div className={CAJA}>
+        <h3 className="mb-2 font-serif text-[16px] text-tinta">Tu devolución</h3>
+        <p className="text-[13.5px] text-tinta">
+          {DEVOLUCION[d.estado]}
+          {d.estado === "solicitada" && d.enviar_antes_de
+            ? ` Envía o entrega la pieza antes del ${fechaHoraCentro(d.enviar_antes_de)}.`
+            : ""}
+        </p>
+      </div>
+    );
+  }
+  if (!cancelar.puede_cancelar && !enCamino) {
+    if (!existenciaEnviada || !ANTES_DEL_ENVIO.includes(estado)) return null;
+    return (
+      <div className={CAJA}>
+        <h3 className="mb-2 font-serif text-[16px] text-tinta">¿Necesitas cancelar?</h3>
+        <p className="text-[13.5px] text-tinta">
+          Lo de existencia ya salió, así que por ahora no se puede cancelar en línea
+          {estado === "por_validar" ? " mientras revisamos tu comprobante" : ""}. Para resolverlo, {escribenos}.
+        </p>
+      </div>
+    );
+  }
+
+  const recibido = () =>
+    iniciar(async () => {
+      setError(null);
+      const r = await conFallo(confirmarRecibidoAction(numero));
+      if (!r.ok) return setError(r.error);
+      router.refresh();
+    });
+  const hasta = cancelar.cancelar_hasta ? ` hasta el ${fechaHoraCentro(cancelar.cancelar_hasta)}` : "";
+
+  return (
+    <div className={CAJA}>
+      {enCamino ? (
+        <button
+          type="button"
+          onClick={recibido}
+          disabled={pendiente}
+          className="mb-3 inline-flex rounded-full border border-verde-osc px-5 py-2 text-[13px] font-semibold text-verde-osc disabled:opacity-60"
+        >
+          Ya lo recibí
+        </button>
+      ) : null}
+      {cancelar.puede_cancelar ? (
+        <>
+          <h3 className="mb-2 font-serif text-[16px] text-tinta">{enviado ? "Quiero devolverlo" : "Cancelar mi compra"}</h3>
+          <p className="text-[13.5px] text-gris">
+            {enviado
+              ? `Puedes devolverlo${hasta}. Tú cubres el envío de regreso; en Acapulco también puedes entregarlo en un punto de entrega.`
+              : `Puedes cancelarla${hasta}.`}
+            {activo ? " Te devolvemos el 100 % de lo que pagaste, o saldo a favor si así lo eliges." : ""}
+          </p>
+          {!enviado && existenciaEnviada && preventaIds.length > 0 ? (
+            <p className="mt-3 text-[13.5px] text-tinta">
+              Lo de existencia ya te lo enviamos, así que aquí cancelas solo la preventa. Si no quieres esas piezas,{" "}
+              {escribenos}.
+            </p>
+          ) : !enviado && cancelar.solo_preventa && preventaIds.length > 0 ? (
+            <fieldset className="mt-3">
+              <legend className="text-[13.5px] text-tinta">¿Qué quieres cancelar?</legend>
+              <label className="mt-1 flex items-center gap-2 text-[14px] text-tinta">
+                <input type="radio" name={`cancelar-${numero}`} checked={!soloPreventa} onChange={() => setSoloPreventa(false)} />
+                Todo el pedido
+              </label>
+              <label className="mt-1 flex items-center gap-2 text-[14px] text-tinta">
+                <input type="radio" name={`cancelar-${numero}`} checked={soloPreventa} onChange={() => setSoloPreventa(true)} />
+                Solo la preventa (lo de existencia te lo enviamos)
+              </label>
+            </fieldset>
+          ) : null}
+          <ConfirmarConCodigo
+            porSesion={porSesion}
+            textoBoton={enviado ? "Quiero devolverlo" : "Cancelar mi compra"}
+            textoConfirmar={enviado ? "Confirmar la devolución" : "Confirmar la cancelación"}
+            listo={
+              enviado
+                ? "Registramos tu solicitud de devolución. Te escribimos con las instrucciones."
+                : "Cancelaste tu compra. Te escribimos por correo."
+            }
+            pedirCodigo={() => solicitarCodigoCancelacionAction(numero)}
+            confirmar={(codigo) =>
+              enviado
+                ? solicitarDevolucionAction(numero, codigo)
+                : cancelarCompraAction(numero, codigo, soloPreventa || existenciaEnviada ? preventaIds : null)
+            }
+          />
+        </>
+      ) : null}
+      {error ? (
+        <p role="alert" className="mt-3 rounded-[10px] border border-[#E2C5C5] bg-[#F6E7E7] px-3 py-2 text-[13px] text-tinta">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
