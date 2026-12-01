@@ -129,6 +129,8 @@ export async function marcarTransferidaAction(e: {
 }): Promise<ResultadoPanel> {
   await exigirMismoOrigen();
   const supabase = await createClient();
+  // Antes de tocar Storage con service role: una Server Action no pasa por el layout del panel.
+  if (!(await esPersonal(supabase, ["administradora"]))) return fallo("ROL_INSUFICIENTE");
   let bucket: Bucket | null = null;
   if (e.ruta) {
     const partes = RUTA_COMPROBANTE.exec(e.ruta);

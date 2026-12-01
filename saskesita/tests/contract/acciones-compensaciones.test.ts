@@ -263,7 +263,25 @@ describe("marcarTransferidaAction", () => {
     const r = await marcarTransferidaAction({ compensacionId: COMP, pedidoId: PEDIDO, referencia: "BNET0001", ruta });
     expect(r).toMatchObject({ ok: false, codigo: "RUTA_INVALIDA" });
     expect(s.bucket.download).not.toHaveBeenCalled();
-    expect(sb.rpc).not.toHaveBeenCalled();
+    expect(sb.rpc).not.toHaveBeenCalledWith("marcar_compensacion_transferida", expect.anything());
+  });
+
+  it("sin rol de administradora no descarga, no borra y no llama a la RPC", async () => {
+    const sb = clienteFalso({ es_personal: { data: false, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    const s = servicioFalso(BYTES);
+    m.crearClienteAdmin.mockReturnValue(s.cliente);
+    const r = await marcarTransferidaAction({
+      compensacionId: COMP, pedidoId: PEDIDO, referencia: "BNET0001", ruta: `${COMP}/${ARCHIVO}.pdf`,
+    });
+    expect(r).toMatchObject({ ok: false, codigo: "ROL_INSUFICIENTE" });
+    expect(sb.rpc).toHaveBeenCalledWith("es_personal", { p_roles: ["administradora"] });
+    expect(sb.rpc).not.toHaveBeenCalledWith("marcar_compensacion_transferida", expect.anything());
+    expect(s.cliente.storage.from).not.toHaveBeenCalled();
+    expect(s.bucket.download).not.toHaveBeenCalled();
+    expect(s.bucket.remove).not.toHaveBeenCalled();
+    expect(m.capturarError).not.toHaveBeenCalled();
+    expect(m.after).not.toHaveBeenCalled();
   });
 
   it("con ruta y sin service role es SOLO_SERVIDOR", async () => {
@@ -436,25 +454,37 @@ describe("efectivo, cancelar, bonificación, manual y propuestas", () => {
 });
 
 describe("confirmarReembolsoLegadoAction («Ya lo reembolsé por fuera»)", () => {
-  function servicioLegado(requiere: boolean, vivas: number) {
-    const insert = vi.fn(async () => ({ error: null }));
-    const actualizado = vi.fn(async () => ({ error: null }));
-    const update = vi.fn(() => ({ eq: () => ({ eq: actualizado }) }));
+  type FallasLegado = { pedido?: boolean; conteo?: "error" | "nulo"; update?: boolean; bitacora?: boolean };
+  function servicioLegado(requiere: boolean, vivas: number, fallas: FallasLegado = {}) {
+    const err = { message: "falla" };
+    const insert = vi.fn(async () => ({ error: fallas.bitacora ? err : null }));
+    const actualizado = vi.fn(async () => ({ error: fallas.update ? err : null }));
+    const eq2 = vi.fn(() => ({ eq: actualizado }));
+    const update = vi.fn(() => ({ eq: eq2 }));
+    const conteo = {
+      count: fallas.conteo === "nulo" ? null : vivas,
+      error: fallas.conteo === "error" ? err : null,
+    };
     const from = vi.fn((tabla: string) => {
       if (tabla === "pedidos") {
         return {
           select: () => ({
-            eq: () => ({ maybeSingle: async () => ({ data: { id: PEDIDO, requiere_reembolso: requiere }, error: null }) }),
+            eq: () => ({
+              maybeSingle: async () =>
+                fallas.pedido
+                  ? { data: null, error: err }
+                  : { data: { id: PEDIDO, requiere_reembolso: requiere }, error: null },
+            }),
           }),
           update,
         };
       }
       if (tabla === "compensaciones") {
-        return { select: () => ({ eq: () => ({ not: async () => ({ count: vivas, error: null }) }) }) };
+        return { select: () => ({ eq: () => ({ not: async () => conteo }) }) };
       }
       return { insert };
     });
-    return { cliente: { from }, insert, update };
+    return { cliente: { from }, from, insert, update, actualizado };
   }
 
   function sesionJefa() {
@@ -471,6 +501,8 @@ describe("confirmarReembolsoLegadoAction («Ya lo reembolsé por fuera»)", () =
     const r = await confirmarReembolsoLegadoAction({ pedidoId: PEDIDO, referencia: "SPEI 123", nota: "Le devolví en octubre" });
     expect(r.ok).toBe(true);
     expect(s.update).toHaveBeenCalledWith({ requiere_reembolso: false });
+    // El UPDATE solo pega si la marca sigue puesta (otra pestaña pudo quitarla antes).
+    expect(s.actualizado).toHaveBeenCalledWith("requiere_reembolso", true);
     expect(s.insert).toHaveBeenCalledWith(
       expect.objectContaining({
         tabla: "pedidos",
@@ -500,5 +532,53 @@ describe("confirmarReembolsoLegadoAction («Ya lo reembolsé por fuera»)", () =
     expect(
       await confirmarReembolsoLegadoAction({ pedidoId: PEDIDO, referencia: "x", nota: "ok" }),
     ).toMatchObject({ ok: false, codigo: "CONSTANCIA_REQUERIDA" });
+  });
+
+  const DATOS = { pedidoId: PEDIDO, referencia: "SPEI 123", nota: "Le devolví en octubre" };
+
+  it("sin rol de administradora no lee ni escribe con service role", async () => {
+    const sb = { ...sesionJefa(), rpc: clienteFalso({ es_personal: { data: false, error: null } }).rpc };
+    m.createClient.mockResolvedValue(sb);
+    const s = servicioLegado(true, 0);
+    m.crearClienteAdmin.mockReturnValue(s.cliente);
+    expect(await confirmarReembolsoLegadoAction(DATOS)).toMatchObject({ ok: false, codigo: "ROL_INSUFICIENTE" });
+    expect(sb.rpc).toHaveBeenCalledWith("es_personal", { p_roles: ["administradora"] });
+    expect(s.from).not.toHaveBeenCalled();
+    expect(s.update).not.toHaveBeenCalled();
+    expect(s.insert).not.toHaveBeenCalled();
+  });
+
+  it("sin service role es SOLO_SERVIDOR", async () => {
+    m.createClient.mockResolvedValue(sesionJefa());
+    m.crearClienteAdmin.mockReturnValue(null);
+    expect(await confirmarReembolsoLegadoAction(DATOS)).toMatchObject({ ok: false, codigo: "SOLO_SERVIDOR" });
+  });
+
+  it.each([
+    ["no lee el pedido", { pedido: true }],
+    ["no puede contar las compensaciones (error)", { conteo: "error" }],
+    ["no puede contar las compensaciones (count nulo)", { conteo: "nulo" }],
+    ["falla el UPDATE", { update: true }],
+  ] as [string, FallasLegado][])("si %s, es ERROR_DESCONOCIDO y no queda constancia", async (_caso, fallas) => {
+    m.createClient.mockResolvedValue(sesionJefa());
+    const s = servicioLegado(true, 0, fallas);
+    m.crearClienteAdmin.mockReturnValue(s.cliente);
+    expect(await confirmarReembolsoLegadoAction(DATOS)).toMatchObject({ ok: false, codigo: "ERROR_DESCONOCIDO" });
+    // Sin conteo confiable, ni siquiera se intenta quitar la marca (dinero doble).
+    if (fallas.pedido || fallas.conteo) expect(s.update).not.toHaveBeenCalled();
+    expect(s.insert).not.toHaveBeenCalled();
+  });
+
+  it("si la bitácora falla, la marca ya se quitó: sigue ok y avisa a Sentry", async () => {
+    m.createClient.mockResolvedValue(sesionJefa());
+    const s = servicioLegado(true, 0, { bitacora: true });
+    m.crearClienteAdmin.mockReturnValue(s.cliente);
+    expect(await confirmarReembolsoLegadoAction(DATOS)).toEqual({ ok: true, datos: { ok: true } });
+    expect(s.update).toHaveBeenCalledWith({ requiere_reembolso: false });
+    expect(m.capturarError).toHaveBeenCalledWith(
+      "panel.reembolso_legado.bitacora",
+      expect.anything(),
+      expect.objectContaining({ pedidoId: PEDIDO, referencia: "SPEI 123" }),
+    );
   });
 });
