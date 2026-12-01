@@ -39,7 +39,9 @@ const MENSAJES = {
   NO_REACTIVABLE: "Este pedido ya no se puede reactivar.",
   SIN_STOCK: "No hay suficiente inventario de alguno de los productos.",
   SIN_STOCK_TARDIO: "Las piezas de este pedido ya no están disponibles.",
-  ESTADO_NO_COBRABLE: "Este pedido no tiene un cobro pendiente.",
+  // Sirve a dos casos opuestos: el cobro del panel (no hay pago que cobrar) y «Ya lo recibí» (sí queda uno).
+  ESTADO_NO_COBRABLE:
+    "El pedido no está en un estado en que se pueda hacer esto; revisa si queda un pago pendiente.",
   COMPROBANTE_POR_REVISAR: "Hay un comprobante por revisar en este pedido.",
   CONSTANCIA_REQUERIDA: "Falta la constancia: medio, fecha y una nota.",
   MOTIVO_INVALIDO: "Elige un motivo de la lista.",

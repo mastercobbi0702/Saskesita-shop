@@ -53,6 +53,12 @@ describe("mensajeDeError (§3.7)", () => {
     expect(mensajeDeError("MIXTO_NO_ATRASADO")).not.toMatch(/dentro de su fecha/i);
   });
 
+  it("ESTADO_NO_COBRABLE sirve al cobro del panel y a «Ya lo recibí»: no afirma que no haya pago pendiente", () => {
+    // confirmar_recibido (0036) la devuelve justo cuando SÍ queda un pago pendiente (p. ej. contra entrega de legado).
+    expect(mensajeDeError("ESTADO_NO_COBRABLE")).not.toMatch(/no tiene un cobro pendiente/i);
+    expect(mensajeDeError("ESTADO_NO_COBRABLE")).toMatch(/pago pendiente/i);
+  });
+
   it("lo desconocido, lo vacío y null caen al genérico", () => {
     expect(GENERICO).toBe("No pudimos completar la acción. Inténtalo de nuevo.");
     expect(mensajeDeError("")).toBe(GENERICO);
