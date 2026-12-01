@@ -35,6 +35,7 @@ interface Render {
   pago: { vence_en: string };
   datos: { agrupados: string[] };
   compensaciones: { causa: string }[];
+  preventa: { adelantado: number; saldo: number; minimo: number; a_devolver: number };
 }
 
 async function tomar(limite: number, pedidoId: string) {
@@ -374,6 +375,24 @@ describe.skipIf(!hay)("bandeja · dentro de una transacción", () => {
     expect(otros.map((t) => t.tipo).sort()).toEqual(["cancelaste_tu_compra", "compensacion_ofrecida"]);
     const cancelaste = otros.find((t) => t.tipo === "cancelaste_tu_compra")!;
     expect(cancelaste.render.compensaciones).toEqual([]);
+  });
+
+  // Ronda 1 · _vencer_preventa deja saldo_monto = 0 en lo vencido: lo adelantado es el anticipo, no el precio.
+  it("render.preventa.adelantado de un renglón vencido por no liquidar es su anticipo, no el precio", async () => {
+    const p = await sembrarPedido(c, {
+      estado: "cancelado",
+      renglones: [{ preventa: true, precio: 500 }, { preventa: true, precio: 400, saldo: 250 }],
+    });
+    await c.query(
+      `update public.pedido_items
+          set cancelado_en = now(), cancelacion_causa = 'no_liquidado', saldo_monto = 0
+        where pedido_id = $1 and precio_unitario = 500`,
+      [p.id],
+    );
+    await insertarAviso(c, { pedidoId: p.id, tipo: "preventa_vencida" });
+    const [a] = await tomar(20, p.id);
+    // 250 (vencido: anticipo) + 150 (activo: 400 − saldo 250); el envío vuelve porque no queda lo de existencia.
+    expect(a.render.preventa).toEqual({ adelantado: 400, saldo: 250, minimo: 400, a_devolver: 500 });
   });
 
   it("agrupa tienda_pedido_nuevo cuando ya salieron 10 en la última hora", async () => {

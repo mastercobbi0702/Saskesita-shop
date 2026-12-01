@@ -8515,10 +8515,12 @@ begin
   end if;
 
   -- Preventa: lo adelantado cuenta los renglones activos y los vencidos por no liquidar.
+  -- Un renglón vencido ya tiene saldo_monto = 0 (_vencer_preventa): lo adelantado es su anticipo.
   if v_pe.id is not null and exists (select 1 from public.pedido_items i
                                       where i.pedido_id = v_pe.id and i.es_preventa) then
     select jsonb_build_object(
-             'adelantado', coalesce(sum(i.precio_unitario * i.cantidad - i.saldo_monto), 0),
+             'adelantado', coalesce(sum(case when i.cancelado_en is not null then i.anticipo_monto
+                                             else i.precio_unitario * i.cantidad - i.saldo_monto end), 0),
              'saldo',      coalesce(sum(i.saldo_monto) filter (where i.cancelado_en is null), 0),
              'minimo',     coalesce(sum(coalesce(i.anticipo_minimo, i.anticipo_monto)), 0))
       into v_preventa
