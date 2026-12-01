@@ -7981,6 +7981,132 @@ $$;
 revoke all on function public.cancelar_compensacion(uuid, text) from public, anon, authenticated;
 grant execute on function public.cancelar_compensacion(uuid, text) to authenticated;
 
+-- ════════════════════════════════════════════════════════════════════════════
+-- E11 · Bonificación (A.4) y compensación manual de reclamaciones (A.2)
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- [P] Bonificación adicional que la clienta reclama (LFPC 92); va fuera de la bolsa.
+create or replace function public.registrar_bonificacion(p_compensacion_id uuid, p_monto numeric, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid   uuid;
+  c       public.compensaciones;
+  v_monto numeric := round(p_monto, 2);
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if v_monto is null or v_monto <= 0 then
+    return jsonb_build_object('ok', false, 'error', 'MONTO_INSUFICIENTE');
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_compensacion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_compensacion_id for update;
+  if c.estado not in ('esperando_eleccion', 'por_transferir', 'transferido', 'credito_pendiente_cuenta') then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  update public.compensaciones
+     set monto_bonificacion = monto_bonificacion + v_monto,
+         monto_transferir = case when estado in ('por_transferir', 'transferido')
+                                 then monto_transferir + v_monto else monto_transferir end,
+         monto_credito = case when estado = 'credito_pendiente_cuenta' and monto_credito is not null
+                              then monto_credito + v_monto else monto_credito end,
+         nota = concat_ws(' · ', nota,
+                  case when estado = 'transferido'
+                       then format('Bonificación de $%s transferida aparte: %s', v_monto, btrim(p_nota))
+                       else format('Bonificación de $%s: %s', v_monto, btrim(p_nota)) end),
+         actualizado_en = now()
+   where id = c.id;
+  return jsonb_build_object('ok', true,
+    'monto_bonificacion', (select monto_bonificacion from public.compensaciones where id = c.id));
+end;
+$$;
+revoke all on function public.registrar_bonificacion(uuid, numeric, text) from public, anon, authenticated;
+grant execute on function public.registrar_bonificacion(uuid, numeric, text) to authenticated;
+
+-- [P] Compensación que registra la dueña: reclamaciones defecto/paqueteria (A.2) y cancelaciones
+-- con pago de legado («Registrar compensación», §8.2). Tope Bp; trg_compensaciones_tope lo repite.
+create or replace function public.registrar_compensacion_manual(
+  p_pedido_id uuid, p_causa text, p_monto_de_pago numeric, p_opciones text[], p_nota text,
+  p_reclamado_en timestamptz default null, p_devolucion_id uuid default null)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v       public.pedidos;
+  d       public.devoluciones;
+  b       record;
+  v_monto numeric := round(p_monto_de_pago, 2);
+  v_comp  uuid;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_causa is null or p_causa not in ('defecto', 'paqueteria', 'cancelacion_con_pago') then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  if v_monto is null or v_monto <= 0 then
+    raise exception 'MONTO_INSUFICIENTE';
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    raise exception 'CONSTANCIA_REQUERIDA';
+  end if;
+  if p_causa in ('defecto', 'paqueteria') and (p_reclamado_en is null or p_reclamado_en > now()) then
+    raise exception 'AVISO_FUTURO';
+  end if;
+
+  v := public._bloquear_pedido(p_pedido_id);
+  if v.id is null then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  if p_opciones is null or cardinality(p_opciones) = 0
+     or not (p_opciones <@ public._opciones_devolucion(v.id)) then
+    raise exception 'OPCION_NO_DISPONIBLE';
+  end if;
+  if p_devolucion_id is not null then
+    select * into d from public.devoluciones where id = p_devolucion_id and pedido_id = v.id for update;
+    if not found or d.tipo = 'revocacion' or d.estado in ('compensada', 'rechazada') then
+      raise exception 'OPCION_NO_DISPONIBLE';
+    end if;
+  end if;
+
+  select * into b from public._bolsa(v.id);
+  if v_monto > b.bp then
+    raise exception 'BOLSA_EXCEDIDA';
+  end if;
+
+  v_comp := public._crear_compensacion(v.id, p_causa, p_opciones, v_monto, 0, null, null,
+                                       'esperando_eleccion', btrim(p_nota));
+  update public.compensaciones
+     set reclamado_en = p_reclamado_en, devolucion_id = p_devolucion_id, creado_por = auth.uid()
+   where id = v_comp;
+  if p_devolucion_id is not null then
+    update public.devoluciones set estado = 'compensada', compensacion_id = v_comp where id = p_devolucion_id;
+  end if;
+  perform public._encolar_aviso(v.id, 'compensacion_ofrecida', 'clienta',
+    jsonb_build_object('compensacion_id', v_comp), 'comp_of:' || v_comp, now() + interval '7 days');
+  return v_comp;
+end;
+$$;
+revoke all on function public.registrar_compensacion_manual(uuid, text, numeric, text[], text, timestamptz, uuid)
+  from public, anon, authenticated;
+grant execute on function public.registrar_compensacion_manual(uuid, text, numeric, text[], text, timestamptz, uuid)
+  to authenticated;
+
 -- <<< 0036 §E
 
 
