@@ -5,29 +5,18 @@ import { iniciarPagoMercadoPagoAction } from "@/lib/datos/acciones-pedido";
 import Boton from "@/components/ui/Boton";
 
 /**
- * Botón "Pagar ahora" para un pedido de Mercado Pago que aún no se ha pagado.
- *
- * Es la red de recuperación del hallazgo de auditoría C-005: si el pago no
- * pudo iniciarse durante el checkout (o el cliente cerró la pestaña antes de
- * pagar), aquí puede reintentarlo sin depender del correo con el enlace —que
- * hoy no llega si Resend no está configurado—.
- *
- * `email` es el secreto que autoriza a re-generar el enlace de pago del pedido.
+ * «Pagar ahora» de un pedido de Mercado Pago que aún no se paga (C-005): si el
+ * pago no arrancó en el checkout o la clienta cerró la pestaña, aquí lo
+ * reintenta. Autoriza el enlace privado o la sesión, no el correo (3h).
  */
-export function BotonPagarMP({
-  numero,
-  email,
-}: {
-  numero: string;
-  email: string;
-}) {
+export function BotonPagarMP({ numero }: { numero: string }) {
   const [pendiente, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
   function pagar() {
     setError(null);
     startTransition(async () => {
-      const r = await iniciarPagoMercadoPagoAction(numero, email);
+      const r = await iniciarPagoMercadoPagoAction(numero);
       if (r.estado === "ok") {
         window.location.href = r.url;
         return;

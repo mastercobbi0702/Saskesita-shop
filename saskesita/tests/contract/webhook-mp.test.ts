@@ -351,6 +351,20 @@ describe("webhook Mercado Pago · correo de pago confirmado (best-effort)", () =
     expect(enviarCorreoMock).not.toHaveBeenCalled();
   });
 
+  it("D11: la clienta ya había cancelado (la RPC responde tardio) → 200 y NO manda «pago confirmado»", async () => {
+    pagoAprobadoMXN(1100);
+    for (const data of [
+      { ok: true, tardio: true, compensacion_id: "c-1" },
+      { ok: true, ya_aprobado: true, tardio: true },
+    ]) {
+      const admin = fakeAdmin({ email: EMAIL_CLIENTE, rpc: { data, error: null } });
+      crearClienteAdminMock.mockReturnValue(admin);
+      const res = await POST(pedir());
+      expect(res.status).toBe(200);
+    }
+    expect(enviarCorreoMock).not.toHaveBeenCalled();
+  });
+
   // ─────────────── C-016: fail-CLOSED sin service_role ───────────────
   it("C-016: pago aprobado sin service_role responde 500 (no 200), para que MP reintente", async () => {
     pagoAprobadoMXN();

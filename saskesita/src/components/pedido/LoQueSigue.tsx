@@ -1,3 +1,4 @@
+import { BotonPagarMP } from "@/app/(tienda)/pedido/[numero]/_componentes/boton-pagar-mp";
 import BotonRastreo from "@/components/tienda/BotonRastreo";
 import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
 import { enlaceWhatsApp } from "@/lib/contacto";
@@ -98,6 +99,12 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
           Paga <b className="text-tinta">{pesos(pago.monto)}</b> con Mercado Pago para confirmar tu pedido.
           {pago.vence_en ? ` Tu pedido está apartado hasta el ${fechaHoraCentro(pago.vence_en)}.` : ""}
         </p>
+        {/* 3h (C-005): si el pago no arrancó en el checkout, aquí se reintenta. Solo el pago inicial (mapa §2.3, D1). */}
+        {mi.estado === "pendiente_pago" ? (
+          <div className="mt-3">
+            <BotonPagarMP numero={mi.numero} />
+          </div>
+        ) : null}
       </div>
     );
   }

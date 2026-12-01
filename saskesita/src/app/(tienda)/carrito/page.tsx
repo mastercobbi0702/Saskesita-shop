@@ -12,9 +12,8 @@ export const metadata: Metadata = {
 export default async function CarritoPage() {
   // Umbral real de la configuración; si la consulta falla, el respaldo evita
   // que la barra de progreso mienta con un número inventado.
-  const umbralEnvioGratis = await obtenerConfigCheckout()
-    .then((c) => c.umbralEnvioGratis)
-    .catch(() => UMBRAL_ENVIO_GRATIS_DEFECTO);
+  const config = await obtenerConfigCheckout().catch(() => null);
+  const umbralEnvioGratis = config?.umbralEnvioGratis ?? UMBRAL_ENVIO_GRATIS_DEFECTO;
 
   return (
     <>
@@ -27,7 +26,10 @@ export default async function CarritoPage() {
               Tu carrito
             </h1>
           </div>
-          <ContenidoCarrito umbralEnvioGratis={umbralEnvioGratis} />
+          <ContenidoCarrito
+            umbralEnvioGratis={umbralEnvioGratis}
+            pedidoConfiableActivo={config?.pedidoConfiableActivo ?? false}
+          />
         </div>
     </>
   );

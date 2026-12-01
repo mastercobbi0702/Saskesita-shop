@@ -1,0 +1,105 @@
+import Link from "next/link";
+import { pesos } from "@/lib/formato";
+import { mesAnio, type TiemposEntrega } from "@/lib/checkout/entrega";
+import { importantePreventa, type PenaTope, type ReglaNoLiquidada } from "@/lib/legales/textos-checkout";
+
+/**
+ * Bloque de preventa de la ficha, «versión fase 3» (docs/legal §3.1–3.3):
+ * llegada en mes y año, entrega, anticipo mínimo, plazo, forma de pago,
+ * derechos y línea de tiempo. Sin cierre, cupo ni límite (llegan con la fase 5).
+ */
+export default function PreventaFicha({
+  fechaEstimada,
+  anticipoPct,
+  anticipoMinimo,
+  precio,
+  tiempos,
+  mpActivo,
+  regla,
+  penaTope,
+  liquidarDias,
+  graciaDias,
+  correo,
+}: {
+  fechaEstimada: string | null;
+  anticipoPct: number | null;
+  anticipoMinimo: number;
+  precio: number;
+  tiempos: TiemposEntrega;
+  mpActivo: boolean;
+  regla: ReglaNoLiquidada;
+  penaTope: PenaTope;
+  liquidarDias: number;
+  graciaDias: number;
+  correo: string;
+}) {
+  const llegada = fechaEstimada ? mesAnio(fechaEstimada) : null;
+  const rangos = Object.values(tiempos.paqueteria).filter((r): r is { min: number; max: number } => !!r);
+  const rango = rangos.length
+    ? `de ${Math.min(...rangos.map((r) => r.min))} a ${Math.max(...rangos.map((r) => r.max))} días hábiles más`
+    : null;
+
+  return (
+    <section
+      aria-labelledby="preventa-ficha"
+      className="my-[18px] rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[16px_18px] text-sm text-[#4a463f]"
+    >
+      <h2 id="preventa-ficha" className="mb-2 font-serif text-[16px] text-tinta">
+        🎎 Preventa
+      </h2>
+      <ul className="flex flex-col gap-1">
+        {llegada && (
+          <li>
+            Llega a la tienda aprox. en <b>{llegada}</b>. Es una fecha estimada del fabricante; si cambia, te avisamos.
+          </li>
+        )}
+        <li>Cuando llegue y esté pagada, te la enviamos{rango ? `: ${rango}, según la paquetería` : ""}.</li>
+        <li>
+          {anticipoPct
+            ? `Apártala con mínimo el ${anticipoPct} % (${pesos(anticipoMinimo)}).`
+            : `Apártala con mínimo ${pesos(anticipoMinimo)} por pieza.`}{" "}
+          Puedes adelantar más o pagarla completa.
+        </li>
+        <li>Precio total: {pesos(precio)}. El envío se paga con tu primer pago.</li>
+        <li>
+          Cuando llegue, tienes {liquidarDias} días desde nuestro aviso para pagar el resto, más {graciaDias} días de
+          gracia. Si la pagas completa, te la enviamos en cuanto llegue.
+        </li>
+        <li>
+          Preventas: se apartan por transferencia{mpActivo ? " o con Mercado Pago (el resto, cuando llegue, solo por transferencia)" : ""} (no aplica pago contra entrega).
+        </li>
+      </ul>
+
+      <h3 className="mt-3 font-serif text-[15px] text-tinta">Tus derechos en una preventa: qué pasa si…</h3>
+      <ul className="mt-1 list-disc space-y-1 pl-5">
+        <li>
+          Si cambias de opinión: cancela antes de que terminen tus días de gracia (o hasta 5 días hábiles después de
+          recibirla) y te devolvemos el 100 % de lo que pagaste.
+        </li>
+        <li>Si el proveedor la cancela: eliges reembolso de lo que pagaste o saldo a favor con 10 % extra.</li>
+        <li>
+          Si se retrasa más de 90 días de la fecha estimada: eliges reembolso, saldo a favor con 10 % extra o seguir
+          esperando.
+        </li>
+        <li>
+          Si llega dañada, incompleta o distinta: avísanos en los 2 meses siguientes y te la cambiamos o te devolvemos tu
+          dinero, más una bonificación de al menos el 20 %.
+        </li>
+        <li>
+          Cómo usar estos derechos: te escribimos por correo y eliges en «Mi pedido»; también puedes escribirnos a{" "}
+          {correo} o por WhatsApp. Además conservas la bonificación y los derechos que te da la ley.
+        </li>
+        <li>{importantePreventa({ regla, penaTope, minimo: anticipoMinimo })}</li>
+      </ul>
+
+      <p className="mt-3 text-[12.5px]">
+        Apartas con tu anticipo → Verificamos tu anticipo: pieza apartada → Llega a la tienda
+        {llegada ? ` (aprox. ${llegada})` : ""} y te avisamos → Pagas tu saldo en {liquidarDias} días (+{graciaDias} de
+        gracia) o cancelas y recuperas lo que pagaste → Te la enviamos.
+      </p>
+      <Link href="/legal/terminos" className="mt-2 inline-block text-[13px] text-rosa-osc underline">
+        Así funcionan las preventas
+      </Link>
+    </section>
+  );
+}

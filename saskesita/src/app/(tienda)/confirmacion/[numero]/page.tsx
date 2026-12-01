@@ -5,9 +5,6 @@ import { redirect } from "next/navigation";
  * una página responde 307 (temporal, redirect.md): se puede revertir la tienda
  * web mientras dure la ventana de compatibilidad. Conserva el query (p. ej.
  * `status` de Mercado Pago) salvo `email`, que ya no autoriza nada.
- *
- * `./_componentes/boton-pagar-mp.tsx` se queda aquí hasta que 3h lo mueva a
- * `src/app/(tienda)/pedido/[numero]/_componentes/`.
  */
 export default async function ConfirmacionPage({
   params,
