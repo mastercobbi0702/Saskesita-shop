@@ -228,7 +228,11 @@ export async function obtenerPedido(
     .eq("id", id)
     .maybeSingle();
 
-  if (error || !data) return null;
+  // Un error de lectura no es «no existe»: que lo muestre la página de error, no un 404.
+  // Un id mal escrito en la URL (uuid inválido, 22P02) tampoco existe.
+  if (error?.code === "22P02") return null;
+  if (error) throw new Error(`obtenerPedido: ${error.message}`);
+  if (!data) return null;
 
   return data as unknown as PedidoConRelaciones;
 }
