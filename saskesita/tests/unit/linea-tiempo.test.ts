@@ -87,6 +87,60 @@ describe("lineaDeTiempo", () => {
     ).toEqual(["hecho:Pago recibido", "actual:Preparando", "pendiente:Entregado"]);
   });
 
+  it("contra entrega pagada y entregada al recibir (misma fecha): Pagas al recibir → Entregado y pagado", () => {
+    // entregar_contra_entrega cobra (pagado) y entrega en la misma transacción.
+    const mismaFecha = "2026-11-30T18:00:00Z";
+    const pasos = lineaDeTiempo({
+      tipo: "contra_entrega", paso: "entregado", pago: null,
+      linea: [
+        { paso: "creado", fecha: "2026-11-28T18:00:00Z" },
+        { paso: "pagado", fecha: mismaFecha },
+        { paso: "entregado", fecha: mismaFecha },
+      ],
+    });
+    expect(pasos.map((p) => `${p.estado}:${p.etiqueta}`)).toEqual(["hecho:Pagas al recibir", "actual:Entregado y pagado"]);
+    expect(pasos[1].fecha).toBe(mismaFecha);
+  });
+
+  it("contra entrega que la dueña marcó pagada y entregó sin pasar por preparación: sin pasos inventados", () => {
+    expect(
+      resumen({
+        tipo: "contra_entrega", paso: "entregado", pago: null,
+        linea: [
+          { paso: "creado", fecha: "2026-11-28T18:00:00Z" },
+          { paso: "pagado", fecha: "2026-11-29T18:00:00Z" },
+          { paso: "entregado", fecha: "2026-11-30T18:00:00Z" },
+        ],
+      }),
+    ).toEqual(["hecho:Pagas al recibir", "actual:Entregado y pagado"]);
+  });
+
+  it("contra entrega con preparación anterior al cobro (legado): no usa «Pago recibido → Preparando»", () => {
+    expect(
+      resumen({
+        tipo: "contra_entrega", paso: "entregado", pago: null,
+        linea: [
+          { paso: "creado", fecha: "2026-11-28T18:00:00Z" },
+          { paso: "en_preparacion", fecha: "2026-11-29T18:00:00Z" },
+          { paso: "pagado", fecha: "2026-11-30T18:00:00Z" },
+          { paso: "entregado", fecha: "2026-11-30T18:00:00Z" },
+        ],
+      }),
+    ).toEqual(["hecho:Pagas al recibir", "actual:Entregado y pagado"]);
+  });
+
+  it("contra entrega recién marcada pagada por la dueña: «Pago recibido» actual", () => {
+    expect(
+      resumen({
+        tipo: "contra_entrega", paso: "pago_verificado", pago: null,
+        linea: [
+          { paso: "creado", fecha: "2026-11-28T18:00:00Z" },
+          { paso: "pagado", fecha: "2026-11-29T18:00:00Z" },
+        ],
+      }),
+    ).toEqual(["actual:Pago recibido", "pendiente:Preparando", "pendiente:Entregado"]);
+  });
+
   it("cancelado: solo lo que pasó y al final «Cancelado» como actual", () => {
     expect(
       resumen({

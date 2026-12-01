@@ -71,11 +71,19 @@ export function lineaDeTiempo(e: Entrada): PasoLinea[] {
     return eventos.find((x) => x.paso === evento && (!desde || x.fecha > desde))?.fecha ?? null;
   };
 
+  // «Pagado» también lo deja `entregar_contra_entrega` (cobra y entrega a la vez), así que
+  // solo cuenta como «pagada antes» si la dueña la marcó y el pedido siguió su curso después.
+  const pagadaAntes =
+    !!fechaDe("pagado") &&
+    (["pago_verificado", "preparando", "enviado"].includes(e.paso) ||
+      !!fechaDe("en_preparacion", "pagado") ||
+      !!fechaDe("enviado", "pagado"));
+
   const lista =
     e.tipo === "contado"
       ? CONTADO
       : e.tipo === "contra_entrega"
-        ? fechaDe("pagado")
+        ? pagadaAntes
           ? CONTRA_ENTREGA_PAGADA
           : CONTRA_ENTREGA
         : PREVENTA;
