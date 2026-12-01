@@ -24,6 +24,7 @@ const config: ConfigCheckout = {
   tarifas: { estafeta: 200, fedex: 250, correos: 100 }, umbralEnvioGratis: 3000, datosBancarios: null,
   contacto: null, proveedor: null, tiemposEntrega: null, tarifasDesde4: {}, horario: null,
   mercadoPagoActivo: false, pedidoConfiableActivo: true, plazosPublicos: null, terminosVersionVigente: "1.0",
+  preventaNoLiquidada: "saldo_a_favor", penaTope: "todo_lo_adelantado", legado: "saldo_a_favor",
 };
 
 const pago = (extra: Partial<PagoMiPedido> = {}): PagoMiPedido => ({

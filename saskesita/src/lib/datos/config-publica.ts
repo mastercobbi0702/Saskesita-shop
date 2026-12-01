@@ -79,6 +79,15 @@ export interface ConfigCheckout {
   terminosVersionVigente: string | null;
   /** `banderas_legales.consentimiento_expreso_clabe` (spec §1.6, A.5): casilla de la CLABE. Opcional para no romper los literales de prueba. */
   consentimientoExpresoClabe?: boolean;
+  /**
+   * Regla vigente de la preventa no liquidada (A.3). Elige la variante de la
+   * casilla de la pena y de la copia legal (3h). Enmienda de 3h al contrato.
+   */
+  preventaNoLiquidada: "retener" | "saldo_a_favor";
+  /** Tope de la pena L2 (`plazos.pena_preventa_tope`, A.3). Por omisión, el de 3a. */
+  penaTope: "todo_lo_adelantado" | "anticipo_minimo";
+  /** Regla de las preventas compradas antes de la fase 3 (`preventa_no_liquidada_legado`). */
+  legado: "retener" | "saldo_a_favor";
 }
 
 /** Configuración pública del checkout (sin caché, uso interno). */
@@ -102,6 +111,9 @@ async function obtenerConfigCheckoutImpl(): Promise<ConfigCheckout> {
       plazosPublicos: null,
       terminosVersionVigente: null,
       consentimientoExpresoClabe: false,
+      preventaNoLiquidada: "saldo_a_favor",
+      penaTope: "todo_lo_adelantado",
+      legado: "saldo_a_favor",
     };
   }
   const { data } = await supabase.rpc("obtener_config_publica");
@@ -133,6 +145,12 @@ async function obtenerConfigCheckoutImpl(): Promise<ConfigCheckout> {
     consentimientoExpresoClabe:
       (c.banderas_legales as { consentimiento_expreso_clabe?: boolean } | undefined)
         ?.consentimiento_expreso_clabe === true,
+    preventaNoLiquidada:
+      c.preventa_no_liquidada === "retener" ? "retener" : "saldo_a_favor",
+    // obtener_config_publica (3a) ya expone estas dos claves; el valor por
+    // omisión (el de 3a) cubre una config sin ellas.
+    penaTope: c.pena_preventa_tope === "anticipo_minimo" ? "anticipo_minimo" : "todo_lo_adelantado",
+    legado: c.preventa_no_liquidada_legado === "retener" ? "retener" : "saldo_a_favor",
   };
 }
 

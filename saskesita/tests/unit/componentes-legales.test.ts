@@ -23,6 +23,7 @@ const config = (activo: boolean): ConfigCheckout => ({
   contacto: null, proveedor, tiemposEntrega: null, tarifasDesde4: {},
   horario: "lunes a viernes de 11:00 a 17:00 (hora del Centro)", mercadoPagoActivo: false,
   pedidoConfiableActivo: activo, plazosPublicos: null, terminosVersionVigente: "1.0",
+  preventaNoLiquidada: "saldo_a_favor", penaTope: "todo_lo_adelantado", legado: "saldo_a_favor",
 });
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
