@@ -260,6 +260,64 @@ describe.skipIf(!HAY_DB)("Devoluciones: solicitud y registro (0036 §E6)", () =>
     expect(d).toEqual({ estado: "solicitada", guia_regreso: "EST999" });
   });
 
+  describe("el aviso a la tienda de cada devolución no choca con otro del mismo pedido", () => {
+    const porSesion = (rpc: string, p: PedidoPrueba, u: UsuarioPrueba, extra: Record<string, unknown> = {}) =>
+      DB.rpc(rpc, { p_numero: p.numero, p_token: null, p_auth_uid: u.userId, p_codigo: null, p_item_ids: null, ...extra });
+    const avisosTienda = async (pedidoId: string) =>
+      (await tiposDeAviso(pedidoId)).filter((t) => t === "tienda_cancelacion_clienta").length;
+
+    it("rechazada la primera, la segunda devolución también avisa a la tienda", async () => {
+      const u = await crearUsuario();
+      const p = await pedir([{ precio: 300 }], { clienta: u });
+      await pagar(jefa, p.pagoId);
+      await enviar(p.id);
+      const a = datos<{ devolucion_id: string }>(await porSesion("solicitar_devolucion", p, u));
+      datos(
+        await jefa.sb.rpc("rechazar_devolucion", {
+          p_devolucion_id: a.devolucion_id,
+          p_motivo: "incompleta",
+          p_nota: "Faltó la caja (prueba 3e)",
+        }),
+      );
+
+      const b = datos<{ devolucion_id: string }>(await porSesion("solicitar_devolucion", p, u));
+
+      expect(b.devolucion_id).not.toBe(a.devolucion_id);
+      expect(await avisosTienda(p.id)).toBe(2);
+    });
+
+    it("T21: devolución pedida, reversa de la pena y «Cancelar mi compra» total: la cancelación también avisa", async () => {
+      const u = await crearUsuario();
+      const p = await pedir([{ precio: 300 }, { precio: 400, preventa: true }], { clienta: u });
+      await pagar(jefa, p.pagoId);
+      await sql(
+        "update public.pedidos set estado = 'enviado', existencia_enviada_en = now(), guia_existencia = 'GUIA-3E', guia_tracking = 'GUIA-3E' where id = $1",
+        [p.id],
+      );
+      const { devolucion_id } = datos<{ devolucion_id: string }>(
+        await porSesion("solicitar_devolucion", p, u, { p_item_ids: [p.itemIds[0]] }),
+      );
+      // Lo que deja _revertir_pena_preventa (§D, n.º 20): vuelve a preventa_anticipo sin guía ni entrega.
+      await sql(
+        "update public.pedidos set estado = 'preventa_anticipo', guia_tracking = null, entregado_en = null where id = $1",
+        [p.id],
+      );
+      datos(
+        await jefa.sb.rpc("marcar_devolucion_recibida", {
+          p_devolucion_id: devolucion_id,
+          p_nota: "Llegó sin usar",
+          p_punto_entrega: null,
+        }),
+      );
+
+      expect(datos<{ ok: boolean; total: boolean }>(await porSesion("cancelar_por_clienta", p, u))).toMatchObject({
+        ok: true,
+        total: true,
+      });
+      expect(await avisosTienda(p.id)).toBe(2);
+    });
+  });
+
   it("una clienta con cuenta pide la devolución con su sesión, sin código", async () => {
     const u = await crearUsuario();
     const p = await pedir([{ precio: 300 }], { clienta: u });

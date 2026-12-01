@@ -6846,8 +6846,9 @@ begin
 
   perform public._encolar_aviso(v.id, 'devolucion_solicitada', 'clienta',
     jsonb_build_object('devolucion_id', v_dev), 'devolucion_solicitada:' || v_dev, now() + interval '7 days');
+  -- Clave por devolución: con 'cancel:<pedido>' a secas callaban la 2.ª devolución y la cancelación total.
   perform public._encolar_aviso(v.id, 'tienda_cancelacion_clienta', 'tienda',
-    jsonb_build_object('devolucion_id', v_dev), 'cancel:' || v.id, now() + interval '24 hours');
+    jsonb_build_object('devolucion_id', v_dev), 'cancel:' || v.id || ':' || v_dev, now() + interval '24 hours');
 
   return jsonb_build_object('ok', true, 'devolucion_id', v_dev,
     'enviar_antes_de', public._mas_dias_habiles(v_avisado,
