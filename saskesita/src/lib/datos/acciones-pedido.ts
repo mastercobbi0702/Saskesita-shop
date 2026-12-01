@@ -4,10 +4,8 @@ import { headers } from "next/headers";
 import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
-import {
-  obtenerPedidoPublico,
-  obtenerConfigCheckout,
-} from "@/lib/datos/pedidos";
+import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { leerMiPedido } from "@/lib/mi-pedido/leer";
 import { ESQUEMA_MINIMO, versionEsquema } from "@/lib/datos/version-esquema";
 import { mercadoPagoActivo, crearPreferencia } from "@/lib/pagos/mercadopago";
 import { fijarCookieAcceso } from "@/lib/acceso/cookie";
@@ -243,48 +241,58 @@ export type ResultadoPagoMP =
   | { estado: "error"; error: string };
 
 /**
- * Crea la preferencia de Mercado Pago para un pedido ya creado y devuelve el
- * enlace de pago. El importe se relee del servidor (no del cliente). Si Mercado
- * Pago no está configurado, devuelve `no_configurado` y el checkout sigue su
- * flujo normal (instrucciones de pago).
+ * Crea la preferencia de Mercado Pago de un pedido que ya existe («Pagar
+ * ahora» en «Mi pedido», C-005). Autoriza con la cookie del enlace o con la
+ * sesión de la dueña del pedido a través de `mi_pedido` (que usa
+ * `_acceso_pedido`), nunca con el correo. El monto y el plazo se releen del
+ * servidor. Solo el pago inicial va por Mercado Pago (mapa §2.3, D1).
  */
 export async function iniciarPagoMercadoPagoAction(
   numero: string,
-  email: string,
 ): Promise<ResultadoPagoMP> {
   if (!mercadoPagoActivo(await obtenerConfigCheckout())) return { estado: "no_configurado" };
 
-  const supabase = await createClient();
+  const admin = crearClienteAdmin();
+  if (!admin) {
+    capturarError("pago.mp.sin_service_role", new Error("Falta SUPABASE_SERVICE_ROLE_KEY"), { numero });
+    return { estado: "error", error: MANTENIMIENTO };
+  }
   // C-020: freno al abuso de generación de enlaces de pago por IP.
   const ip = await ipDeCabeceras();
-  if (!(await dentroDelLimite(supabase, `pago-mp:${ip}`, 15, 60))) {
+  if (!(await dentroDelLimite(admin, `pago-mp:${ip}`, 15, 60))) {
     return { estado: "error", error: "Demasiados intentos. Espera un momento." };
   }
 
-  const pedido = await obtenerPedidoPublico(numero, email);
-  if (!pedido) return { estado: "error", error: "No se encontró el pedido." };
+  // La misma lectura autorizada que pinta «Mi pedido»: cookie del enlace o sesión.
+  const { mi: pedido } = await leerMiPedido(numero);
+  if (!pedido) return { estado: "error", error: mensajeDeError("SIN_ACCESO") };
+  if (pedido.estado !== "pendiente_pago" || pedido.pago?.tipo !== "mercadopago") {
+    return { estado: "error", error: "Este pedido ya no tiene un pago pendiente con Mercado Pago." };
+  }
 
-  const headerList = await headers();
-  const origin =
-    headerList.get("origin") ??
-    process.env.NEXT_PUBLIC_SITE_URL ??
-    "http://localhost:3000";
-
-  const pref = await crearPreferencia({
-    numero,
-    descripcion: `Pedido ${numero} · Saskesita`,
-    monto: pedido.a_pagar_hoy,
-    email,
-    venceEn: null,
-    baseUrl: origin,
-  });
-
-  if ("error" in pref) {
+  const { data: fila } = await admin
+    .from("pedidos")
+    .select("email")
+    .eq("numero", pedido.numero)
+    .single();
+  try {
+    const pref = await crearPreferencia({
+      numero: pedido.numero,
+      descripcion: `Pedido ${pedido.numero} · Saskesita`,
+      monto: Number(pedido.pago.monto),
+      email: (fila as { email?: string } | null)?.email ?? null,
+      baseUrl: await baseDelSitio(),
+      venceEn: pedido.pago.vence_en,
+    });
+    if ("url" in pref) return { estado: "ok", url: pref.url };
     // C-004: no poder iniciar el pago con tarjeta es pérdida de venta directa.
     capturarError("pago.mp.iniciar_fallo", pref.error, { numero });
     return { estado: "error", error: pref.error };
+  } catch (e) {
+    // Un corte de red hace lanzar a `fetch`: respuesta visible en el botón, no un 500.
+    capturarError("pago.mp.iniciar_fallo", e, { numero });
+    return { estado: "error", error: "No pudimos abrir Mercado Pago. Inténtalo de nuevo en un momento." };
   }
-  return { estado: "ok", url: pref.url };
 }
 
 export type ResultadoCupon =

@@ -24,6 +24,7 @@ vi.mock("@/lib/datos/acciones-mi-pedido", () => ({
   pedirEnvioExistenciaAction: vi.fn(),
 }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/datos/acciones-pedido", () => ({ iniciarPagoMercadoPagoAction: vi.fn() }));
 
 import { CancelarCompra } from "@/components/pedido/CancelarCompra";
 import { EleccionCompensacion } from "@/components/pedido/EleccionCompensacion";
