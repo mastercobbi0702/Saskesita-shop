@@ -9459,6 +9459,63 @@ $$;
 revoke all on function public.rechazar_revision(uuid, uuid[], text, text, numeric) from public, anon, authenticated;
 grant execute on function public.rechazar_revision(uuid, uuid[], text, text, numeric) to authenticated;
 
+-- ── G2 · cerrar_revision_sin_aviso: no bajar el pedido por un envío extra ────────────
+-- Misma firma y permisos que en §B; esta definición va después y gana. Hermana de G1.
+create or replace function public.cerrar_revision_sin_aviso(p_pago_id uuid, p_motivo text, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pago   record;
+  v_estado public.estado_pedido;
+  v_ronda  uuid[];
+  v_nota   text := btrim(coalesce(p_nota, ''));
+begin
+  if not public.es_personal('{administradora}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  if p_motivo is null
+     or p_motivo not in ('no_corresponde', 'duplicado', 'sin_deposito_en_estado_de_cuenta')
+     or char_length(v_nota) not between 5 and 500 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+
+  select id, pedido_id, tipo, concepto, estado into v_pago
+    from public.pagos where id = p_pago_id for update;
+  if not found then raise exception 'PAGO_INEXISTENTE'; end if;
+  if v_pago.tipo <> 'transferencia_manual' then raise exception 'METODO_NO_VALIDABLE_MANUALMENTE'; end if;
+  select estado into v_estado from public.pedidos where id = v_pago.pedido_id for update;
+  select coalesce(array_agg(c.id order by c.id), '{}') into v_ronda
+    from (select id from public.comprobantes
+           where pago_id = p_pago_id and estado_revision = 'en_revision'
+           order by id for update) c;
+  if cardinality(v_ronda) = 0 or v_pago.estado <> 'pendiente' then
+    return jsonb_build_object('ok', false, 'ya_revisado', true);
+  end if;
+
+  -- La bitácora de comprobantes (3a) guarda quién y cuándo; el motivo queda en la fila.
+  update public.comprobantes
+     set estado_revision = 'archivado', motivo_rechazo = p_motivo || ' · ' || v_nota,
+         revisado_por = auth.uid(), revisado_en = now()
+   where id = any(v_ronda);
+
+  -- I1: sin ronda abierta, el pedido deja de estar en por_validar. El cargo envio_extra nunca lo
+  -- movió a por_validar (_comprobantes_despues_insertar), así que cerrarlo no lo devuelve: con la
+  -- ronda del saldo aún en revisión, bajarlo a pendiente_pago dejaría el saldo sin aprobar.
+  if v_estado = 'por_validar' and v_pago.concepto <> 'envio_extra' then
+    perform set_config('saskesita.aviso_especifico', 'on', true);
+    update public.pedidos
+       set estado = case when v_pago.concepto = 'saldo' then 'preventa_anticipo'::public.estado_pedido
+                         else 'pendiente_pago'::public.estado_pedido end
+     where id = v_pago.pedido_id;
+    perform set_config('saskesita.aviso_especifico', 'off', true);
+  end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.cerrar_revision_sin_aviso(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.cerrar_revision_sin_aviso(uuid, text, text) to authenticated;
+
 -- <<< 0036 §G
 
 
