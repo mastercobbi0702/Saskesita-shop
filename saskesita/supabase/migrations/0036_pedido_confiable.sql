@@ -8731,6 +8731,188 @@ $$;
 revoke all on function public.marcar_aviso(bigint, text, text) from public, anon, authenticated;
 grant execute on function public.marcar_aviso(bigint, text, text) to service_role;
 
+-- ── F3. programar_recordatorios() (§3.7; A.1.1, A.3, A.5) ──
+create or replace function public.programar_recordatorios()
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r             record;
+  v_n           int := 0;
+  v_id          bigint;
+  v_hoy         date := (now() at time zone 'America/Mexico_City')::date;
+  v_h_pago      int := public._plazo('recordatorio_horas_antes')::int;
+  v_h_liq       int := public._plazo('recordatorio_liquidar_horas_antes')::int;
+  v_gracia      int := public._plazo('gracia_liquidar_dias')::int;
+  v_oferta      int := public._plazo('retraso_oferta_dias_habiles')::int;
+  v_paga_ella   boolean := coalesce((public._config('plazos')->>'envio_extra_lo_paga_clienta')::boolean, true);
+begin
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    return 0;
+  end if;
+
+  -- 1) Pago inicial (24 h antes) y saldo de preventa (48 h antes). Se vuelve a recordar
+  --    si el plazo cambió después del último recordatorio (la clave lleva el plazo).
+  for r in
+    select pg.id, pg.pedido_id, pg.vence_en, pg.concepto
+      from public.pagos pg
+      join public.pedidos pe on pe.id = pg.pedido_id
+     where pg.estado = 'pendiente' and pg.tipo = 'transferencia_manual' and pg.monto > 0
+       and pg.cerrado_en is null and pg.vence_en > now()
+       and ((pg.concepto in ('completo', 'anticipo') and pe.estado = 'pendiente_pago'
+             and pg.vence_en <= now() + make_interval(hours => v_h_pago)
+             and (pg.recordatorio_en is null or pg.recordatorio_en < pg.vence_en - make_interval(hours => v_h_pago)))
+         or (pg.concepto = 'saldo' and pe.estado = 'preventa_anticipo'
+             and pg.vence_en <= now() + make_interval(hours => v_h_liq)
+             and (pg.recordatorio_en is null or pg.recordatorio_en < pg.vence_en - make_interval(hours => v_h_liq))))
+       and not exists (select 1 from public.comprobantes c
+                        where c.pago_id = pg.id and c.estado_revision = 'en_revision')
+     for update of pg skip locked
+  loop
+    begin
+      update public.pagos set recordatorio_en = now() where id = r.id;
+      v_id := public._encolar_aviso(r.pedido_id,
+                case when r.concepto = 'saldo' then 'recordatorio_liquidar' else 'recordatorio_pago' end,
+                'clienta', jsonb_build_object('pago_id', r.id),
+                'rec:' || r.id || ':' || extract(epoch from r.vence_en)::bigint, r.vence_en);
+      if v_id is not null then v_n := v_n + 1; end if;
+    exception when others then
+      insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+      values ('programar_recordatorios', r.pedido_id, sqlerrm, now());
+    end;
+  end loop;
+
+  -- 2) Inicio de la gracia del saldo (A.3).
+  for r in
+    select pg.id, pg.pedido_id, pg.vence_en
+      from public.pagos pg
+      join public.pedidos pe on pe.id = pg.pedido_id
+     where pg.concepto = 'saldo' and pg.estado = 'pendiente' and pg.monto > 0 and pg.cerrado_en is null
+       and pe.estado = 'preventa_anticipo'
+       and pg.vence_en <= now() and now() < pg.vence_en + make_interval(days => v_gracia)
+       and not exists (select 1 from public.comprobantes c
+                        where c.pago_id = pg.id and c.estado_revision = 'en_revision')
+       and not exists (select 1 from public.avisos a where a.clave_idem = 'gracia:' || pg.id)
+  loop
+    begin
+      v_id := public._encolar_aviso(r.pedido_id, 'gracia_liquidar', 'clienta',
+                jsonb_build_object('pago_id', r.id), 'gracia:' || r.id,
+                r.vence_en + make_interval(days => v_gracia));
+      if v_id is not null then v_n := v_n + 1; end if;
+    exception when others then
+      insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+      values ('programar_recordatorios', r.pedido_id, sqlerrm, now());
+    end;
+  end loop;
+
+  -- 3) Recordatorio de elección a los 7 y a los 21 días del ofrecimiento. Solo las
+  --    claves que aún no existen (no recorre cada hora las ya avisadas).
+  for r in
+    select x.id, x.pedido_id, x.clave
+      from (select c.id, c.pedido_id, d.desde,
+                   'comp_rec:' || c.id || ':'
+                     || case when d.desde <= now() - interval '21 days' then '21' else '7' end as clave
+              from public.compensaciones c
+              cross join lateral (
+                select coalesce((select min(a.creado_en) from public.avisos a
+                                  where a.clave_idem = 'comp_of:' || c.id), c.creado_en) as desde) d
+             where c.estado = 'esperando_eleccion') x
+     where x.desde <= now() - interval '7 days'
+       and not exists (select 1 from public.avisos a where a.clave_idem = x.clave)
+  loop
+    begin
+      v_id := public._encolar_aviso(r.pedido_id, 'compensacion_recordatorio', 'clienta',
+                jsonb_build_object('compensacion_id', r.id), r.clave,
+                now() + interval '7 days');
+      if v_id is not null then v_n := v_n + 1; end if;
+    exception when others then
+      insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+      values ('programar_recordatorios', r.pedido_id, sqlerrm, now());
+    end;
+  end loop;
+
+  -- 4) Propuestas por retraso que salen solas a los 3 días hábiles (A.5, COH-15). Es
+  --    un plazo de la tienda: cuenta solo los días inhábiles fijos.
+  for r in
+    select c.id, c.pedido_id
+      from public.compensaciones c
+     where c.estado = 'propuesta' and c.propuesta_en is not null
+       and public._mas_dias_habiles(c.propuesta_en, v_oferta, true) < now()
+  loop
+    begin
+      perform 1 from public.pedidos where id = r.pedido_id for update skip locked;
+      continue when not found;
+      update public.compensaciones set estado = 'esperando_eleccion', actualizado_en = now()
+       where id = r.id and estado = 'propuesta';
+      if found then
+        v_id := public._encolar_aviso(r.pedido_id, 'compensacion_ofrecida', 'clienta',
+                  jsonb_build_object('compensacion_id', r.id), 'comp_of:' || r.id,
+                  now() + interval '7 days');
+        if v_id is not null then v_n := v_n + 1; end if;
+      end if;
+    exception when others then
+      insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+      values ('programar_recordatorios', r.pedido_id, sqlerrm, now());
+    end;
+  end loop;
+
+  -- 5) Mixto con la preventa atrasada (A.1.1, decisión 7): se pregunta una sola vez.
+  for r in
+    select pe.id, pe.paqueteria,
+           (select coalesce(sum(i.cantidad), 0)::int from public.pedido_items i
+             where i.pedido_id = pe.id and not i.es_preventa and i.cancelado_en is null) as piezas
+      from public.pedidos pe
+     where pe.estado = 'preventa_anticipo'
+       and pe.existencia_lista_envio_en is null and pe.existencia_enviada_en is null
+       and exists (select 1 from public.pedido_items i
+                    where i.pedido_id = pe.id and not i.es_preventa and i.cancelado_en is null)
+       and exists (select 1 from public.pedido_items i
+                    where i.pedido_id = pe.id and i.es_preventa and i.cancelado_en is null
+                      and i.llegada_registrada_en is null and i.llegada_prometida < v_hoy)
+       and not exists (select 1 from public.avisos a where a.clave_idem = 'mixto:' || pe.id)
+  loop
+    begin
+      v_id := public._encolar_aviso(r.id, 'mixto_atrasado', 'clienta',
+                jsonb_build_object('costo_envio_extra',
+                  case when not v_paga_ella or r.paqueteria is null then 0
+                       else public._tarifa_envio(r.paqueteria, r.piezas) end),
+                'mixto:' || r.id, now() + interval '7 days');
+      if v_id is not null then v_n := v_n + 1; end if;
+    exception when others then
+      insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+      values ('programar_recordatorios', r.id, sqlerrm, now());
+    end;
+  end loop;
+
+  -- 6) Saldo a favor que vence en 30 días o menos (A.5, decisión 5).
+  for r in
+    select s.id, s.monto, s.expira_en, s.pedido_origen_id
+      from public.saldos_a_favor s
+     where s.expira_en is not null and s.monto > 0 and s.estado = 'disponible'
+       and s.expira_en between v_hoy and v_hoy + 30
+       and not exists (select 1 from public.avisos a where a.clave_idem = 'saldo_vence:' || s.id)
+  loop
+    begin
+      v_id := public._encolar_aviso(r.pedido_origen_id, 'saldo_por_vencer', 'clienta',
+                jsonb_build_object('saldo_id', r.id, 'monto', r.monto, 'expira_en', r.expira_en),
+                'saldo_vence:' || r.id,
+                (r.expira_en + 1)::timestamp at time zone 'America/Mexico_City');
+      if v_id is not null then v_n := v_n + 1; end if;
+    exception when others then
+      insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+      values ('programar_recordatorios', r.pedido_origen_id, sqlerrm, now());
+    end;
+  end loop;
+
+  return v_n;
+end;
+$$;
+revoke all on function public.programar_recordatorios() from public, anon, authenticated;
+-- /api/cron/liberar-reservas la llama con service role (respaldo diario de Vercel, §3.8).
+grant execute on function public.programar_recordatorios() to service_role;
+
 -- <<< 0036 §F
 
 
