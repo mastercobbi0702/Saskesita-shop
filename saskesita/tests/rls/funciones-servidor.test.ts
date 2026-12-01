@@ -28,6 +28,8 @@ const SERVIDOR_OTROS = [
   "reclamar_credito_pendiente", "solicitar_codigo_cancelacion", "cancelar_por_clienta",
   "solicitar_devolucion", "confirmar_recibido", "tomar_avisos", "marcar_aviso",
 ];
+/** Las de servidor de 3e que ya existen: cada tarea de 3e agrega la suya (la T15 la deja completa). */
+const SERVIDOR_3E_HECHAS = ["solicitar_codigo_cancelacion"];
 const PANEL_3C = ["reenviar_enlace_pedido", "corregir_correo_pedido"];
 /** previsualizar_cupon(p_codigo, …) es pública por diseño (0025): su p_codigo es un cupón, no un código de acceso. */
 const PUBLICAS_CON_P_CODIGO = ["previsualizar_cupon"];
@@ -73,6 +75,14 @@ describe.skipIf(!HAY_DB)("RLS · catálogo de funciones de servidor (fase 3c)", 
       "select proname from pg_proc where pronamespace = 'public'::regnamespace and proname = 'pedir_envio_existencia'",
     );
     expect(rows).toHaveLength(1);
+  });
+
+  it("existen las de servidor de 3e ya implementadas con ese nombre", async () => {
+    const { rows } = await c.query<{ proname: string }>(
+      "select distinct proname from pg_proc where pronamespace = 'public'::regnamespace and proname = any($1)",
+      [SERVIDOR_3E_HECHAS],
+    );
+    expect(rows.map((r) => r.proname).sort()).toEqual([...SERVIDOR_3E_HECHAS].sort());
   });
 
   it("las de servidor: ni anon ni authenticated; service_role sí", async () => {

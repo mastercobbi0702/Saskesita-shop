@@ -6289,6 +6289,131 @@ revoke all on function public._mi_pedido_mixto(uuid) from public, anon, authenti
 
 
 -- >>> 0036 §E compensaciones y L1 (3e)
+-- ════════════════════════════════════════════════════════════════════════════
+-- E1 · Utilidades de 3e: bloqueo, opciones de devolución, ventana L1 y códigos
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- Bloquea en el orden de §3.1 (pagos → pedido) y devuelve el pedido.
+create or replace function public._bloquear_pedido(p_pedido_id uuid)
+returns public.pedidos
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v public.pedidos;
+begin
+  perform 1 from public.pagos where pedido_id = p_pedido_id order by id for update;
+  select * into v from public.pedidos where id = p_pedido_id for update;
+  return v;
+end;
+$$;
+revoke all on function public._bloquear_pedido(uuid) from public, anon, authenticated, service_role;
+
+-- LFPC 92: se devuelve por la misma vía; en contra entrega pagada en efectivo se ofrece efectivo.
+create or replace function public._opciones_devolucion(p_pedido_id uuid)
+returns text[]
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+           when exists (select 1
+                          from public.pagos pg
+                          join public.pedidos p on p.id = pg.pedido_id
+                         where pg.pedido_id = p_pedido_id
+                           and p.metodo_pago = 'contra_entrega'
+                           and pg.tipo = 'contra_entrega'
+                           and pg.estado = 'aprobado'
+                           and pg.monto > 0)
+             then array['efectivo', 'reembolso', 'credito']
+           else array['reembolso', 'credito']
+         end;
+$$;
+revoke all on function public._opciones_devolucion(uuid) from public, anon, authenticated, service_role;
+
+-- L1 (LFPC 56): 5 días hábiles después de recibir; el día de la entrega no cuenta.
+-- Fijo por ley: es el mismo 5 que publica obtener_config_publica (devolucion_dias_habiles).
+create or replace function public._devolver_hasta(p_entregado_en timestamptz)
+returns timestamptz
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case when p_entregado_en is not null then public._mas_dias_habiles(p_entregado_en, 5) end;
+$$;
+revoke all on function public._devolver_hasta(timestamptz) from public, anon, authenticated, service_role;
+
+-- Códigos de 6 dígitos de cancelar_compra y confirmar_compensacion: envoltorios de los helpers
+-- de 3c (_emitir_codigo y _consumir_codigo, §C; enmienda 1 de 3c). Mismos topes: 3 por hora y
+-- 10 al día por pedido y propósito, 15 min, 5 intentos.
+create or replace function public._emitir_codigo_pedido(
+  p_pedido_id uuid, p_proposito text, p_contexto_hash bytea)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v jsonb := public._emitir_codigo(p_pedido_id, p_proposito, p_contexto_hash);
+begin
+  -- 3c calla el motivo (anti-enumeración en «recuperar enlace»); aquí ya hay acceso al pedido.
+  if not coalesce((v ->> 'enviar')::boolean, false) then
+    return jsonb_build_object('enviar', false, 'error', 'DEMASIADOS_INTENTOS');
+  end if;
+  return v;
+end;
+$$;
+revoke all on function public._emitir_codigo_pedido(uuid, text, bytea) from public, anon, authenticated, service_role;
+
+-- Canjea el código vigente más reciente. Devuelve su creado_en (la hora del aviso, COH-11) o null.
+-- Cada fallo cuenta; al 5.º el código queda invalidado. Quien llama devuelve {ok:false} (no raise)
+-- para que el contador se guarde.
+create or replace function public._canjear_codigo_pedido(
+  p_pedido_id uuid, p_proposito text, p_codigo text, p_contexto_hash bytea)
+returns timestamptz
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  -- En una variable y no en un WHERE: _consumir_codigo escribe y debe correr una sola vez.
+  v_id uuid := public._consumir_codigo(p_pedido_id, p_proposito, btrim(p_codigo), p_contexto_hash);
+begin
+  return (select ca.creado_en from public.codigos_acceso ca where ca.id = v_id);
+end;
+$$;
+revoke all on function public._canjear_codigo_pedido(uuid, text, text, bytea) from public, anon, authenticated, service_role;
+
+-- [S] «Cancelar mi compra» / «Quiero devolverlo» por enlace: manda un código al correo del pedido.
+-- Su creado_en es la hora del aviso (COH-11).
+create or replace function public.solicitar_codigo_cancelacion(p_numero text, p_token text, p_auth_uid uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc    record;
+  v_estado public.estado_pedido;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('enviar', false, 'error', 'SIN_ACCESO');
+  end if;
+  select estado into v_estado from public.pedidos where id = v_acc.pedido_id;
+  if v_estado = 'cancelado' then
+    return jsonb_build_object('enviar', false, 'error', 'PEDIDO_CERRADO');
+  end if;
+  return public._emitir_codigo_pedido(v_acc.pedido_id, 'cancelar_compra', null);
+end;
+$$;
+revoke all on function public.solicitar_codigo_cancelacion(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.solicitar_codigo_cancelacion(text, text, uuid) to service_role;
+
 -- <<< 0036 §E
 
 
