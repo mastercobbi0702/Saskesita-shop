@@ -1,0 +1,186 @@
+import type { Semaforo } from "@/lib/comprobantes/revision";
+import { diasHabilesEntre, finDelDiaHabil, type Inhabiles } from "@/lib/plazos/dias-habiles";
+
+/**
+ * Reglas de presentación de «Reembolsos y créditos» y del tablero (spec pedido
+ * confiable §8.2, §8.3; A.2, A.5). Sin servidor ni BD: los semáforos reciben los
+ * días inhábiles ya cargados. Los valores de los tipos son los CHECK de 0036.
+ */
+
+export type CausaCompensacion =
+  | "proveedor" | "retraso" | "no_liquidado" | "pago_tardio" | "cancelacion_con_pago"
+  | "excedente" | "revocacion" | "defecto" | "paqueteria" | "envio_no_prestado";
+export type OpcionCompensacion = "reembolso" | "credito" | "esperar" | "efectivo" | "abonar_saldo";
+export type EstadoCompensacion =
+  | "propuesta" | "esperando_eleccion" | "por_transferir" | "transferido"
+  | "credito_pendiente_cuenta" | "credito_emitido" | "sin_efecto" | "cancelada";
+export type TipoDevolucion = "revocacion" | "defecto" | "faltante" | "distinto" | "paquete_perdido";
+
+export const ETIQUETA_CAUSA: Record<CausaCompensacion, string> = {
+  proveedor: "El proveedor canceló",
+  retraso: "Retraso de más de 90 días",
+  no_liquidado: "Preventa no liquidada",
+  pago_tardio: "Pago tardío",
+  cancelacion_con_pago: "Cancelamos un pedido pagado",
+  excedente: "Pago de más",
+  revocacion: "La clienta canceló o devolvió",
+  defecto: "Pieza dañada, incompleta o distinta",
+  paqueteria: "Paquete dañado o perdido",
+  envio_no_prestado: "Envío que ya no se hizo",
+};
+
+export const ETIQUETA_OPCION: Record<OpcionCompensacion, string> = {
+  reembolso: "Reembolso por transferencia",
+  credito: "Saldo a favor",
+  esperar: "Prefiere esperar",
+  efectivo: "Efectivo en un punto de entrega",
+  abonar_saldo: "Abonar al saldo de su preventa",
+};
+
+export const ETIQUETA_ESTADO_COMPENSACION: Record<EstadoCompensacion, string> = {
+  propuesta: "Propuesta sin confirmar",
+  esperando_eleccion: "Esperando su elección",
+  por_transferir: "Por transferir",
+  transferido: "Transferido",
+  credito_pendiente_cuenta: "Saldo a favor pendiente de cuenta",
+  credito_emitido: "Saldo a favor emitido",
+  sin_efecto: "Sin efecto",
+  cancelada: "Cancelada",
+};
+
+export const ETIQUETA_TIPO_DEVOLUCION: Record<TipoDevolucion, string> = {
+  revocacion: "Cancelación después de recibir",
+  defecto: "Pieza dañada o con defecto",
+  faltante: "Faltan piezas",
+  distinto: "Llegó una pieza distinta",
+  paquete_perdido: "Paquete perdido",
+};
+
+/** Lista cerrada de A.2 (NMX 5.2.1.4, a validar por el abogado). */
+export const MOTIVOS_RECHAZO_DEVOLUCION = [
+  { valor: "pieza_usada", etiqueta: "La pieza está usada" },
+  { valor: "incompleta", etiqueta: "Llegó incompleta" },
+  { valor: "sin_empaque", etiqueta: "Llegó sin su empaque" },
+] as const;
+
+/** COH-15: la dueña solo descarta una propuesta con uno de estos motivos. */
+export const MOTIVOS_DESCARTE_RETRASO = [
+  { valor: "ya_llego", etiqueta: "Ya llegó" },
+  { valor: "si_viene_con_fecha", etiqueta: "Sí viene: ya moví la fecha estimada" },
+] as const;
+
+const DIA = 86_400_000;
+
+/** COH-14: el plazo del reembolso arranca en greatest(elegido_en, disponible_desde). */
+export function inicioPlazoReembolso(c: {
+  elegido_en: string | null;
+  disponible_desde: string | null;
+}): string | null {
+  if (!c.elegido_en) return c.disponible_desde;
+  if (!c.disponible_desde) return c.elegido_en;
+  return Date.parse(c.disponible_desde) > Date.parse(c.elegido_en) ? c.disponible_desde : c.elegido_en;
+}
+
+/** «Por transferir»: ámbar a los 3 días hábiles oficiales; rojo pasado `transferir_antes_de`. */
+export function semaforoReembolso(
+  c: { elegido_en: string | null; disponible_desde: string | null; transferir_antes_de: string | null },
+  inhabiles: Inhabiles,
+  ahora: Date = new Date(),
+): Semaforo {
+  if (c.transferir_antes_de && ahora.getTime() > Date.parse(c.transferir_antes_de)) return "rojo";
+  const inicio = inicioPlazoReembolso(c);
+  if (inicio && diasHabilesEntre(inicio, ahora, inhabiles, true) >= 3) return "ambar";
+  return "normal";
+}
+
+/** Por WhatsApp el reembolso espera 24 h antes de poder transferirse (§3.6). */
+export function puedeTransferirYa(c: { disponible_desde: string | null }, ahora: Date = new Date()): boolean {
+  return !c.disponible_desde || Date.parse(c.disponible_desde) <= ahora.getTime();
+}
+
+/** Cuándo `programar_recordatorios` (3f) la ofrece sola: fin del N-ésimo hábil oficial. */
+export function saleSolaEl(propuestaEn: string, diasOferta: number, inhabiles: Inhabiles): Date {
+  return finDelDiaHabil(propuestaEn, diasOferta, inhabiles, true);
+}
+
+export function semaforoPropuesta(
+  propuestaEn: string,
+  diasOferta: number,
+  inhabiles: Inhabiles,
+  ahora: Date = new Date(),
+): Semaforo {
+  return saleSolaEl(propuestaEn, diasOferta, inhabiles).getTime() - ahora.getTime() < DIA ? "ambar" : "normal";
+}
+
+/** Reclamaciones (LFPC 93): ámbar a los 10 días; rojo pasado `responder_antes_de` (15 días). */
+export function semaforoReclamacion(
+  r: { desde: string; responderAntesDe: string | null },
+  ahora: Date = new Date(),
+): Semaforo {
+  const desde = Date.parse(r.desde);
+  const limite = r.responderAntesDe ? Date.parse(r.responderAntesDe) : desde + 15 * DIA;
+  if (ahora.getTime() > limite) return "rojo";
+  return ahora.getTime() - desde >= 10 * DIA ? "ambar" : "normal";
+}
+
+/** COH-09: sin guía pasados N hábiles desde el aviso; no caduca, solo se avisa. */
+export function devolucionSinGuia(
+  d: { estado: string; enviado_en: string | null; recibida_en: string | null; avisado_en: string },
+  diasEnvio: number,
+  inhabiles: Inhabiles,
+  ahora: Date = new Date(),
+): boolean {
+  return (
+    d.estado === "solicitada" &&
+    !d.enviado_en &&
+    !d.recibida_en &&
+    diasHabilesEntre(d.avisado_en, ahora, inhabiles) > diasEnvio
+  );
+}
+
+const FUERA_DE_LA_BOLSA = new Set(["cancelada", "sin_efecto", "propuesta"]);
+
+/** El `bp` de `_bolsa` (0036 §A): R − Kp. */
+export function bpDe(
+  pagos: { estado: string; monto: number | string; monto_recibido: number | string | null }[],
+  comps: { estado: string; monto_de_pago: number | string }[],
+): number {
+  const r = pagos
+    .filter((p) => p.estado === "aprobado")
+    .reduce((s, p) => s + Number(p.monto_recibido ?? p.monto), 0);
+  const kp = comps
+    .filter((c) => !FUERA_DE_LA_BOLSA.has(c.estado))
+    .reduce((s, c) => s + Number(c.monto_de_pago), 0);
+  return Math.round((r - kp) * 100) / 100;
+}
+
+/**
+ * Espejo de `_opciones_devolucion` (3e): efectivo solo en contra entrega (COH-13).
+ * shortcut: la BD exige además un pago contra_entrega aprobado con monto > 0; aquí basta el método, porque se usa solo con Bp > 0 (donde coincide). Si se usara sin ese filtro, pasar el pedido.
+ */
+export function opcionesDevolucion(metodoPago: string | null): OpcionCompensacion[] {
+  return metodoPago === "contra_entrega" ? ["efectivo", "reembolso", "credito"] : ["reembolso", "credito"];
+}
+
+function palabras(t: string): string[] {
+  return t
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((p) => p.length > 2);
+}
+
+/** Ayuda visual de «titular frente al pedido»: decide la dueña, no el sistema. */
+export function titularCoincide(titular: string | null, nombre: string | null): boolean {
+  if (!titular || !nombre) return false;
+  const delTitular = new Set(palabras(titular));
+  return palabras(nombre).some((p) => delTitular.has(p));
+}
+
+/** Igual que `_pedido_por_numero` (3c): SK-01023, sk-1023, 1023 y #1023. */
+export function normalizarNumeroPedido(crudo: string): string | null {
+  const digitos = crudo.trim().replace(/^(sk-|#)/i, "");
+  if (!/^\d{1,9}$/.test(digitos)) return null;
+  return `SK-${digitos.padStart(5, "0")}`;
+}

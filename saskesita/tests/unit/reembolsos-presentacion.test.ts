@@ -1,0 +1,117 @@
+/**
+ * 3j · Reglas de presentación de «Reembolsos y créditos» (spec §8.2, §8.3; A.2,
+ * A.5 COH-14 y COH-15). Lunes 14 de septiembre de 2026; el 16 es oficial.
+ */
+import { describe, expect, it } from "vitest";
+import { indiceInhabiles } from "@/lib/plazos/dias-habiles";
+import {
+  bpDe,
+  devolucionSinGuia,
+  inicioPlazoReembolso,
+  normalizarNumeroPedido,
+  opcionesDevolucion,
+  puedeTransferirYa,
+  saleSolaEl,
+  semaforoPropuesta,
+  semaforoReclamacion,
+  semaforoReembolso,
+  titularCoincide,
+} from "@/lib/reembolsos/presentacion";
+
+const INH = indiceInhabiles([{ fecha: "2026-09-16", fijo: true }]);
+const LUNES = "2026-09-14T16:00:00Z";
+const DIA = 86_400_000;
+
+describe("semaforoReembolso (A.5: 3 días hábiles; rojo pasado el plazo)", () => {
+  const c = { elegido_en: LUNES, disponible_desde: null, transferir_antes_de: "2026-09-22T05:59:59Z" };
+
+  it("normal con 2 hábiles (15 y 17), ámbar al tercero (18)", () => {
+    expect(semaforoReembolso(c, INH, new Date("2026-09-17T16:00:00Z"))).toBe("normal");
+    expect(semaforoReembolso(c, INH, new Date("2026-09-18T16:00:00Z"))).toBe("ambar");
+  });
+
+  it("rojo pasado transferir_antes_de", () => {
+    expect(semaforoReembolso(c, INH, new Date("2026-09-22T06:00:00Z"))).toBe("rojo");
+  });
+
+  it("por WhatsApp cuenta desde disponible_desde (24 h después)", () => {
+    const w = { ...c, disponible_desde: "2026-09-15T16:00:00Z" };
+    expect(inicioPlazoReembolso(w)).toBe("2026-09-15T16:00:00Z");
+    expect(semaforoReembolso(w, INH, new Date("2026-09-18T16:00:00Z"))).toBe("normal");
+    expect(puedeTransferirYa(w, new Date("2026-09-15T15:59:00Z"))).toBe(false);
+    expect(puedeTransferirYa(w, new Date("2026-09-15T16:00:00Z"))).toBe(true);
+    expect(puedeTransferirYa({ disponible_desde: null })).toBe(true);
+  });
+});
+
+describe("propuestas de retraso (COH-15: salen solas a los 3 hábiles oficiales)", () => {
+  it("sale sola al terminar el 18 (15, 17 y 18) y es ámbar el último día", () => {
+    expect(saleSolaEl(LUNES, 3, INH).toISOString()).toBe("2026-09-19T05:59:59.000Z");
+    expect(semaforoPropuesta(LUNES, 3, INH, new Date("2026-09-17T05:00:00Z"))).toBe("normal");
+    expect(semaforoPropuesta(LUNES, 3, INH, new Date("2026-09-18T07:00:00Z"))).toBe("ambar");
+  });
+});
+
+describe("semaforoReclamacion (LFPC 93: alerta a los 10 días, plazo de 15)", () => {
+  const desde = "2026-11-01T12:00:00Z";
+  it("normal antes de 10 días, ámbar a los 10 y rojo pasado el plazo", () => {
+    const en = (dias: number) => new Date(Date.parse(desde) + dias * DIA);
+    expect(semaforoReclamacion({ desde, responderAntesDe: null }, en(9))).toBe("normal");
+    expect(semaforoReclamacion({ desde, responderAntesDe: null }, en(10))).toBe("ambar");
+    expect(semaforoReclamacion({ desde, responderAntesDe: null }, en(16))).toBe("rojo");
+    expect(semaforoReclamacion({ desde, responderAntesDe: en(12).toISOString() }, en(13))).toBe("rojo");
+  });
+});
+
+describe("devolucionSinGuia (COH-09: 10 hábiles; la solicitud sigue viva)", () => {
+  const d = { estado: "solicitada", enviado_en: null, recibida_en: null, avisado_en: LUNES };
+  it("con 10 hábiles todavía no; con 11 sí", () => {
+    expect(devolucionSinGuia(d, 10, INH, new Date("2026-09-29T16:00:00Z"))).toBe(false);
+    expect(devolucionSinGuia(d, 10, INH, new Date("2026-09-30T16:00:00Z"))).toBe(true);
+  });
+  it("con guía o ya recibida, nunca", () => {
+    const tarde = new Date("2026-10-30T16:00:00Z");
+    expect(devolucionSinGuia({ ...d, enviado_en: "2026-09-20T10:00:00Z" }, 10, INH, tarde)).toBe(false);
+    expect(devolucionSinGuia({ ...d, estado: "recibida", recibida_en: "2026-09-25T10:00:00Z" }, 10, INH, tarde)).toBe(false);
+  });
+});
+
+describe("bpDe (§9.6: lo pagado que falta compensar)", () => {
+  it("suma lo aprobado (lo recibido si lo hay) y resta las compensaciones vivas", () => {
+    const pagos = [
+      { estado: "aprobado", monto: "500.00", monto_recibido: "520.00" },
+      { estado: "pendiente", monto: 300, monto_recibido: null },
+    ];
+    expect(bpDe(pagos, [])).toBe(520);
+    expect(bpDe(pagos, [{ estado: "transferido", monto_de_pago: "200.50" }])).toBe(319.5);
+    expect(
+      bpDe(pagos, [
+        { estado: "cancelada", monto_de_pago: 500 },
+        { estado: "sin_efecto", monto_de_pago: 500 },
+        { estado: "propuesta", monto_de_pago: 500 },
+      ]),
+    ).toBe(520);
+  });
+});
+
+describe("opcionesDevolucion, titularCoincide y normalizarNumeroPedido", () => {
+  it("contra entrega agrega efectivo (COH-13)", () => {
+    expect(opcionesDevolucion("contra_entrega")).toEqual(["efectivo", "reembolso", "credito"]);
+    expect(opcionesDevolucion("transferencia_manual")).toEqual(["reembolso", "credito"]);
+    expect(opcionesDevolucion(null)).toEqual(["reembolso", "credito"]);
+  });
+
+  it("el titular coincide si comparte un nombre o apellido, sin acentos", () => {
+    expect(titularCoincide("María José Pérez", "Maria Perez")).toBe(true);
+    expect(titularCoincide("Juan López", "Ana Ruiz")).toBe(false);
+    expect(titularCoincide(null, "Ana Ruiz")).toBe(false);
+  });
+
+  it("acepta SK-01023, sk-1023, 1023 y #1023", () => {
+    for (const n of ["SK-01023", "sk-1023", "1023", "#1023", " 01023 "]) {
+      expect(normalizarNumeroPedido(n)).toBe("SK-01023");
+    }
+    expect(normalizarNumeroPedido("SK-123456")).toBe("SK-123456");
+    expect(normalizarNumeroPedido("hola")).toBeNull();
+  });
+});
