@@ -6414,6 +6414,106 @@ $$;
 revoke all on function public.solicitar_codigo_cancelacion(text, text, uuid) from public, anon, authenticated;
 grant execute on function public.solicitar_codigo_cancelacion(text, text, uuid) to service_role;
 
+-- ════════════════════════════════════════════════════════════════════════════
+-- E2 · _cancelar_pedido_interno (A.2): como cancelar_pedido, sin es_admin()
+-- ════════════════════════════════════════════════════════════════════════════
+-- cancelar_pedido empieza con es_admin() (0034:579) y falla desde service role, y
+-- _caida_total la llama. Este núcleo copia su lógica (con ORDER BY en el inventario),
+-- agrega el caso Ks > 0 de _caida_total y fija el origen. Quien llama ya bloqueó el pedido.
+create or replace function public._cancelar_pedido_interno(p_pedido_id uuid, p_origen text, p_motivo text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v          public.pedidos;
+  v_sostiene boolean;
+  v_parcial  boolean;
+  b          record;
+  r          record;
+begin
+  select * into v from public.pedidos where id = p_pedido_id for update;
+  if not found then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  if v.estado = 'cancelado' then
+    return;
+  end if;
+
+  -- Como _caida_total (3b): con saldo ya comprometido en compensaciones vivas (Ks > 0) o
+  -- retenido por L2 (rs > 0), reponer_credito_pedido devolvería S completo. Se marca antes y
+  -- abajo se repone a mano lo que reponer ya no hará: el uso del cupón y bs = S − Ks − Sr − rs.
+  -- _bolsa_caida (3b, mapa §3.2) deja además sin efecto las ofertas de retraso vivas.
+  select * into b from public._bolsa_caida(p_pedido_id);
+  v_parcial := (b.ks > 0 or b.rs > 0) and not v.credito_devuelto;
+  if v_parcial then
+    update public.pedidos set credito_devuelto = true where id = p_pedido_id;
+  end if;
+
+  -- Reserva: la regla de 0034:590-593, más la contra entrega de legado en logística sin pago (I4).
+  v_sostiene := (v.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo')
+                 or (v.metodo_pago = 'contra_entrega' and v.estado in ('en_preparacion', 'enviado', 'en_reparto')))
+                and not exists (select 1 from public.pagos
+                                 where pedido_id = p_pedido_id and estado in ('aprobado', 'rechazado'));
+  if v_sostiene then
+    for r in select variante_id, sum(cantidad)::int as cantidad
+               from public.pedido_items
+              where pedido_id = p_pedido_id and not es_preventa and variante_id is not null
+              group by variante_id
+              order by variante_id
+    loop
+      perform 1 from public.inventario where variante_id = r.variante_id for update;
+      update public.inventario
+         set stock_reservado = greatest(0, stock_reservado - r.cantidad), actualizado_en = now()
+       where variante_id = r.variante_id;
+    end loop;
+  end if;
+
+  -- Repone lo vendido (neto venta_web menos reposiciones previas), como cancelar_pedido.
+  for r in
+    select mi.variante_id,
+           -sum(mi.delta) filter (where mi.motivo = 'venta_web')
+             - coalesce(sum(mi.delta) filter (where mi.motivo = 'ajuste'
+                 and mi.nota = 'reposicion_cancelacion'), 0) as a_reponer
+      from public.movimientos_inventario mi
+     where mi.pedido_id = p_pedido_id and mi.variante_id is not null
+     group by mi.variante_id
+     order by mi.variante_id
+  loop
+    if coalesce(r.a_reponer, 0) > 0 then
+      perform 1 from public.inventario where variante_id = r.variante_id for update;
+      update public.inventario
+         set stock_actual = stock_actual + r.a_reponer, actualizado_en = now()
+       where variante_id = r.variante_id;
+      insert into public.movimientos_inventario (variante_id, delta, motivo, pedido_id, nota)
+      values (r.variante_id, r.a_reponer, 'ajuste', p_pedido_id, 'reposicion_cancelacion');
+    end if;
+  end loop;
+
+  perform public.reponer_credito_pedido(p_pedido_id);
+  if v_parcial then
+    if v.cupon_id is not null then
+      update public.cupones set usos_actuales = greatest(0, usos_actuales - 1) where id = v.cupon_id;
+    end if;
+    if b.bs > 0 and v.cliente_id is not null then
+      insert into public.saldos_a_favor (cliente_id, monto, origen, estado, pedido_origen_id)
+      values (v.cliente_id, b.bs, 'otro', 'disponible', p_pedido_id);
+    end if;
+  end if;
+
+  perform set_config('saskesita.aviso_especifico', 'on', true);
+  update public.pedidos
+     set estado = 'cancelado',
+         motivo_cancelacion = nullif(btrim(coalesce(p_motivo, '')), ''),
+         cancelado_por = auth.uid(),
+         cancelado_en = now(),
+         cancelado_origen = p_origen
+   where id = p_pedido_id;
+end;
+$$;
+revoke all on function public._cancelar_pedido_interno(uuid, text, text) from public, anon, authenticated, service_role;
+
 -- <<< 0036 §E
 
 
