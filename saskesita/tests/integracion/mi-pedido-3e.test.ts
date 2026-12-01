@@ -9,7 +9,9 @@ import { credencialesPresentes } from "../helpers/entorno";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 import {
   codigoCancelacion,
+  codigoDe,
   compensacionesDe,
+  conRonda,
   darSaldo,
   datos,
   entregar,
@@ -174,6 +176,33 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     datos(await cancelarPorSesion(p, u, [p.itemIds[1]]));
     const despues = (await leer(p, u)).cancelar;
     expect(despues).toMatchObject({ puede_cancelar: true, solo_preventa: false, existencia_enviada: true });
+  });
+
+  it("decisión 7 con el saldo en revisión (por_validar): no ofrece cancelar, porque cancelar_por_clienta no deja ni el total ni solo la preventa", async () => {
+    const u = await crearUsuario();
+    const p = await pedir([{ precio: 300 }, { precio: 1000, preventa: true }], { clienta: u });
+    await pagar(jefa, p.pagoId);
+    await atrasar([p.itemIds[1]], 1);
+    const cargo = datos<{ pago_id: string }>(
+      await DB.rpc("pedir_envio_existencia", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+    );
+    await pagar(jefa, cargo.pago_id);
+    datos(await jefa.sb.rpc("enviar_lo_de_existencia", { p_pedido_id: p.id, p_paqueteria: "estafeta", p_guia: "GUIA-3E" }));
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    const { data: saldo } = await DB.from("pagos").select("id").eq("pedido_id", p.id).eq("concepto", "saldo").single();
+    datos(await jefa.sb.rpc("iniciar_plazo_liquidacion", { p_pago_id: saldo!.id }));
+
+    // Antes del comprobante del saldo, preventa_anticipo: sí se ofrece y el servidor sí deja cancelar la preventa.
+    expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
+    expect((await leer(p, u)).cancelar).toMatchObject({ puede_cancelar: true, solo_preventa: true, existencia_enviada: true });
+
+    // La clienta sube el comprobante del saldo: _comprobantes_despues_insertar → por_validar.
+    await conRonda(jefa, saldo!.id as string);
+    expect((await pedidoDe(p.id)).estado).toBe("por_validar");
+
+    expect(codigoDe(await cancelarPorSesion(p, u))).toBe("SOLO_PREVENTA_CANCELABLE");
+    expect(codigoDe(await cancelarPorSesion(p, u, [p.itemIds[1]]))).toBe("SOLO_PREVENTA_CANCELABLE");
+    expect((await leer(p, u)).cancelar).toMatchObject({ puede_cancelar: false, solo_preventa: false, existencia_enviada: true });
   });
 
   it("invitada con saldo a favor pendiente de cuenta: pide sesión y código", async () => {

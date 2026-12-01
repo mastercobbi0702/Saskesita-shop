@@ -8176,6 +8176,14 @@ begin
      where pg.pedido_id = p_pedido_id and pg.concepto = 'saldo' and pg.estado = 'pendiente'
        and pg.cerrado_en is null and pg.vence_en is not null;
     v_puede := v_hasta is null or now() <= v_hasta;
+    -- Decisión 7 + guarda de la parcial: con lo de existencia ya enviado, cancelar_por_clienta solo
+    -- deja cancelar la preventa y solo en preventa_anticipo. Fuera de ahí (p. ej. por_validar con el
+    -- comprobante del saldo en revisión) rechaza el total y la parcial: no se ofrece lo que falla.
+    if v.existencia_enviada_en is not null and v.estado <> 'preventa_anticipo'
+       and exists (select 1 from public.pedido_items i
+                    where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa) then
+      v_puede := false;
+    end if;
   elsif v.estado in ('enviado', 'en_reparto', 'entregado') then
     -- «Quiero devolverlo»: sin entregado_en la ventana sigue abierta (COH-08).
     v_hasta := public._devolver_hasta(v.entregado_en);
