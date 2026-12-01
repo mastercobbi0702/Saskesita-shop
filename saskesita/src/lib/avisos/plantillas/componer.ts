@@ -1,0 +1,226 @@
+/**
+ * Correos de la bandeja de avisos (§7). Cada plantilla convierte el `render`
+ * congelado por la BD en un `Contenido` (texto plano, sin HTML) y `componer`
+ * lo vuelve HTML con la marca + versión de texto + pie legal. Todo valor se
+ * escapa aquí, una sola vez. La copia sale de docs/legal/ (A.7).
+ */
+import { enlaceWhatsApp } from "@/lib/contacto";
+import { boton, envolver, escaparHtml, fila } from "@/lib/correo/plantillas";
+import { formatearInstante } from "@/lib/fechas";
+import { pesos } from "@/lib/formato";
+
+export interface Proveedor {
+  nombre_comercial?: string;
+  tipo_persona?: string;
+  titular_o_razon_social?: string;
+  rfc?: string;
+  domicilio?: { calle?: string; numero?: string; colonia?: string; cp?: string; municipio?: string; estado?: string };
+  telefono?: string;
+  correo?: string;
+}
+export interface Renglon {
+  producto_nombre: string;
+  variante_desc: string | null;
+  cantidad: number;
+  precio_unitario: number;
+  es_preventa: boolean;
+  anticipo_monto: number;
+  saldo_monto: number;
+  anticipo_minimo: number | null;
+  detalles_empaque: string | null;
+  llegada_prometida: string | null;
+  cancelado_en: string | null;
+  cancelacion_causa: string | null;
+}
+export interface Compensacion {
+  causa: string;
+  monto_base: number;
+  monto_de_pago: number;
+  monto_de_saldo: number;
+  bono_pct: number | null;
+  opciones: string[];
+  estado: string;
+  opcion_elegida: string | null;
+  monto_transferir: number | null;
+  monto_credito: number | null;
+  referencia: string | null;
+  transferir_antes_de: string | null;
+  medio_devolucion: string | null;
+  clabe_ultimos4: string | null;
+  motivo_devolucion: string | null;
+  saldo_expira_en: string | null;
+}
+export interface PedidoRender {
+  id: string;
+  numero: string;
+  estado: string;
+  metodo_pago: string | null;
+  paqueteria: string | null;
+  guia: string | null;
+  guia_existencia: string | null;
+  subtotal: number;
+  descuento: number;
+  envio: number;
+  total: number;
+  saldo_aplicado: number;
+  creado_en: string;
+  motivo_cancelacion: string | null;
+  cancelado_origen: string | null;
+  punto_entrega: string | null;
+  version_terminos: string | null;
+  terminos_publicado_en: string | null;
+  regla: "retener" | "saldo_a_favor" | null;
+  pena_tope: string | null;
+  legado: boolean;
+  es_mixto: boolean;
+}
+/** Forma de `avisos.render` (la arma `_render_aviso` en la 0036 §F). */
+export interface Render {
+  v: 1;
+  tipo: string;
+  para: string[];
+  tienda: { nombre: string; horario: string | null; whatsapp: string | null; correo: string | null };
+  proveedor: Proveedor;
+  datos: Record<string, unknown>;
+  pedido: PedidoRender | null;
+  terminos_vigentes: { version: string; publicado_en: string } | null;
+  renglones: Renglon[];
+  pago: null | {
+    concepto: string;
+    tipo: string;
+    monto: number;
+    estado: string;
+    vence_en: string | null;
+    gracia_hasta: string | null;
+    cerrado: boolean;
+  };
+  datos_bancarios: { banco: string; clabe: string; titular: string } | null;
+  preventa: { adelantado: number; saldo: number; minimo: number; a_devolver: number } | null;
+  compensaciones: Compensacion[];
+  devolucion: null | {
+    tipo: string;
+    estado: string;
+    avisado_en: string;
+    enviar_antes_de: string | null;
+    recibida_en: string | null;
+    medio_regreso: string | null;
+    punto_entrega: string | null;
+  };
+  saldo: { monto: number; expira_en: string } | null;
+  tiempos_entrega: { paqueteria?: Record<string, { min: number; max: number }>; acapulco?: string } | null;
+}
+
+export interface Contenido {
+  asunto: string;
+  titulo: string;
+  parrafos: string[];
+  filas?: [string, string][];
+  /** Ruta del botón cuando no hay enlace privado (panel o cuenta). */
+  ruta?: string;
+  /** Líneas extra del pie (constancia de la compra). */
+  pie?: string[];
+}
+export type Plantilla = (r: Render, sitio: string) => Contenido;
+export interface Correo {
+  asunto: string;
+  html: string;
+  texto: string;
+}
+export interface Contexto {
+  enlace: string | null;
+  sitio: string;
+  paraTienda: boolean;
+}
+
+export class PlantillaIncompleta extends Error {
+  constructor(mensaje: string) {
+    super(mensaje);
+    this.name = "PlantillaIncompleta";
+  }
+}
+
+export { pesos };
+
+export function fechaHora(iso: string): string {
+  return `${formatearInstante(iso, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} (hora del Centro)`;
+}
+export function fecha(iso: string): string {
+  return formatearInstante(iso, { day: "numeric", month: "long", year: "numeric" });
+}
+// Columnas `date` (sin hora): se formatean en UTC para no recorrerlas un día (src/lib/fechas.ts).
+function formatoDia(d: string, o: Intl.DateTimeFormatOptions): string {
+  return new Intl.DateTimeFormat("es-MX", { ...o, timeZone: "UTC" }).format(new Date(`${d.slice(0, 10)}T00:00:00Z`));
+}
+export const dia = (d: string) => formatoDia(d, { day: "numeric", month: "long", year: "numeric" });
+export const mesAnio = (d: string) => formatoDia(d, { month: "long", year: "numeric" });
+
+export function sinVacios(xs: (string | null | undefined | false | 0)[]): string[] {
+  return xs.filter((x): x is string => typeof x === "string" && x.length > 0);
+}
+
+export const num = (r: Render) => r.pedido?.numero ?? "";
+
+/** Borrador legal §4.6, «Datos». */
+export function datosParaPagar(r: Render, monto = r.pago?.monto ?? 0): string | null {
+  const b = r.datos_bancarios;
+  return b
+    ? `Paga ${pesos(monto)} a: ${b.titular} · ${b.banco} · CLABE ${b.clabe}. Paga solo a esta cuenta: nunca te pediremos que pagues a otra.`
+    : null;
+}
+
+export function domicilioTexto(p: Proveedor): string | null {
+  const d = p.domicilio;
+  if (!d?.calle) return null;
+  return sinVacios([`${d.calle} ${d.numero ?? ""}`.trim(), d.colonia, d.cp && `C.P. ${d.cp}`, d.municipio, d.estado]).join(", ");
+}
+
+/** «Quién te vende» en el pie de cada correo a la clienta (A.5, LFPC). */
+function quienTeVende(p: Proveedor): string[] {
+  const dom = domicilioTexto(p);
+  return sinVacios([
+    p.titular_o_razon_social &&
+      `Te vende ${p.titular_o_razon_social}${p.nombre_comercial ? ` (${p.nombre_comercial})` : ""}${p.rfc ? `, RFC ${p.rfc}` : ""}.`,
+    dom && `Domicilio: ${dom}.`,
+    sinVacios([p.telefono && `Teléfono: ${p.telefono}`, p.correo && `Correo: ${p.correo}`]).join(" · "),
+  ]);
+}
+
+export function componer(c: Contenido, r: Render, ctx: Contexto): Correo {
+  const numero = r.pedido?.numero ?? null;
+  const destino = ctx.paraTienda
+    ? c.ruta ? { texto: "Abrir en el panel", href: `${ctx.sitio}${c.ruta}` } : null
+    : ctx.enlace ? { texto: "Ver mi pedido", href: ctx.enlace }
+    : c.ruta ? { texto: "Abrir mi cuenta", href: `${ctx.sitio}${c.ruta}` }
+    : numero ? { texto: "Recuperar mi pedido", href: `${ctx.sitio}/pedido/recuperar` }
+    : null;
+  const wa = enlaceWhatsApp(r.tienda.whatsapp);
+  const pie = ctx.paraTienda
+    ? []
+    : sinVacios([
+        numero && `Pedido ${numero}`,
+        r.tienda.horario && `Atendemos ${r.tienda.horario}.`,
+        wa && `WhatsApp: ${wa}?text=${encodeURIComponent(`Hola, te escribo por ${numero ? `mi pedido ${numero}` : "mi saldo a favor"}`)}`,
+        ...quienTeVende(r.proveedor),
+        ...(c.pie ?? []),
+      ]);
+  const filas = c.filas ?? [];
+  const html = envolver(
+    `<h1 style="margin:0 0 10px;font-size:22px;">${escaparHtml(c.titulo)}</h1>` +
+      c.parrafos.map((p) => `<p style="font-size:15px;line-height:1.5;margin:0 0 10px;">${escaparHtml(p)}</p>`).join("") +
+      (filas.length
+        ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;">${filas
+            .map(([a, b]) => fila(escaparHtml(a), escaparHtml(b)))
+            .join("")}</table>`
+        : "") +
+      (destino ? boton(escaparHtml(destino.texto), destino.href) : "") +
+      pie.map((p) => `<p style="font-size:12px;color:#8A7E83;margin:4px 0;">${escaparHtml(p)}</p>`).join(""),
+  );
+  const texto = sinVacios([
+    c.titulo,
+    c.parrafos.join("\n\n"),
+    filas.map(([a, b]) => `${a}: ${b}`).join("\n"),
+    destino && `${destino.texto}: ${destino.href}`,
+    pie.join("\n"),
+  ]).join("\n\n");
+  return { asunto: c.asunto, html, texto };
+}
