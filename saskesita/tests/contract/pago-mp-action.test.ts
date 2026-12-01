@@ -95,6 +95,13 @@ describe("3h · iniciarPagoMercadoPagoAction", () => {
     expect(m.crearPreferencia).not.toHaveBeenCalled();
   });
 
+  it("pedido de Mercado Pago cancelado o vencido (pago aún de MP): no crea preferencia", async () => {
+    admin = fakeAdmin({ ...PEDIDO_MP, estado: "cancelado" });
+    m.crearClienteAdmin.mockReturnValue(admin);
+    expect((await iniciarPagoMercadoPagoAction("SK-01023")).estado).toBe("error");
+    expect(m.crearPreferencia).not.toHaveBeenCalled();
+  });
+
   it("por enlace: autoriza con el token y cobra el monto y el plazo del servidor", async () => {
     expect(await iniciarPagoMercadoPagoAction("SK-01023")).toEqual({ estado: "ok", url: "https://mp/pago" });
     expect(admin.rpc).toHaveBeenCalledWith("mi_pedido", { p_numero: "SK-01023", p_token: "skp_abc", p_auth_uid: null });
