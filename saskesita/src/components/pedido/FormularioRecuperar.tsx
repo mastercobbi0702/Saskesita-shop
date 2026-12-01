@@ -164,7 +164,7 @@ export function FormularioRecuperar({
       )}
 
       {error ? (
-        <p role="alert" className="mt-4 rounded-[12px] border border-[#E2C5C5] bg-[#F6E7E7] px-3 py-2 text-[13px] text-rojo">
+        <p role="alert" className="mt-4 rounded-[12px] border border-[#E2C5C5] bg-[#F6E7E7] px-3 py-2 text-[13px] text-tinta">
           {error}
         </p>
       ) : null}

@@ -229,6 +229,8 @@ test.describe("E2E · recuperar el pedido (3g)", () => {
     await page.getByRole("button", { name: "Enviarme un código" }).click();
     await expect(page.getByRole("alert").filter({ hasText: "No pudimos completar la acción" })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("button", { name: "Enviarme un código" })).toBeEnabled();
+    await page.mouse.move(0, 0); // el hover:opacity-90 del botón (estilo de la casa) baja el contraste solo mientras el cursor está encima
+    await pasaAxe(page, "recuperar: error en pantalla");
   });
 
   test("/pedido y /p van con no-store, no-referrer y noindex", async ({ request }) => {
