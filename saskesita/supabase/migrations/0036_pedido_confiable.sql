@@ -9240,6 +9240,7 @@ declare
   v       jsonb := '[]'::jsonb;
   v_viejo timestamptz;
   v_ultimo timestamptz;
+  v_hay_pendientes boolean;
 begin
   if not public.es_personal('{administradora,auxiliar}'::public.rol_admin[]) then
     raise exception 'ROL_INSUFICIENTE';
@@ -9247,13 +9248,18 @@ begin
   select min(enviar_desde) into v_viejo from public.avisos
    where enviado_en is null and descartado_en is null and enviar_desde <= now() and caduca_en > now();
   select max(enviado_en) into v_ultimo from public.avisos;
+  -- Con el proveedor caído marcar_aviso deja los fallidos en espera (enviar_desde futuro, 5 min · 2^intentos):
+  -- no están «vencidos», pero siguen pendientes y sin_envios debe verlos.
+  select exists (select 1 from public.avisos
+                  where enviado_en is null and descartado_en is null and caduca_en > now()
+                    and (enviar_desde <= now() or ultimo_error is not null)) into v_hay_pendientes;
 
   if v_viejo < now() - interval '30 minutes' then
     v := v || jsonb_build_array(jsonb_build_object('clave', 'avisos_atrasados', 'nivel', 'rojo',
            'texto', 'Hay correos sin enviar desde hace más de 30 minutos.'));
   end if;
   -- Solo con correos pendientes: una tienda tranquila puede pasar 2 h sin mandar nada.
-  if v_viejo is not null and (v_ultimo is null or v_ultimo < now() - interval '2 hours') then
+  if v_hay_pendientes and (v_ultimo is null or v_ultimo < now() - interval '2 hours') then
     v := v || jsonb_build_array(jsonb_build_object('clave', 'sin_envios', 'nivel', 'rojo',
            'texto', 'No ha salido ningún correo en 2 horas y hay correos pendientes.'));
   end if;
