@@ -6575,6 +6575,7 @@ declare
   v_comp   uuid;
   v_res    jsonb;
   b        record;
+  v_extra  numeric := 0;
   v_sufijo text := '';
 begin
   select * into v from public.pedidos where id = p_pedido_id for update;
@@ -6639,9 +6640,16 @@ begin
     -- Cancelación total (3b, mapa §3.2): sin lo que retuvo L2. Después de cancelar es
     -- idempotente: las ofertas ya están sin efecto y Sr ya trae lo que se repuso.
     select * into b from public._bolsa_caida(p_pedido_id);
-    if b.bp > 0 or b.bs > 0 then
+    -- A.1.1 (L1): el envío extra que sí se prestó no se devuelve en una revocación posterior,
+    -- aunque se haya devuelto lo de existencia y el pedido completo se cancele después.
+    if v.existencia_enviada_en is not null then
+      select coalesce(sum(coalesce(g.monto_recibido, g.monto)), 0) into v_extra
+        from public.pagos g
+       where g.pedido_id = p_pedido_id and g.concepto = 'envio_extra' and g.estado = 'aprobado';
+    end if;
+    if b.bp - v_extra > 0 or b.bs > 0 then
       v_comp := public._crear_compensacion(p_pedido_id, 'revocacion', public._opciones_devolucion(p_pedido_id),
-                                           greatest(b.bp, 0), greatest(b.bs, 0));
+                                           greatest(b.bp - v_extra, 0), greatest(b.bs, 0));
     end if;
   else
     v_res := public._cancelacion_clienta_parcial(p_pedido_id, p_item_ids);

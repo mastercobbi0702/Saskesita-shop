@@ -22,6 +22,7 @@ import {
   tiposDeAviso,
   type PedidoPrueba,
 } from "../helpers/compensaciones";
+import { atrasar, pagosDe } from "../helpers/preventas";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -316,6 +317,67 @@ describe.skipIf(!HAY_DB)("Cancelar mi compra · pedido completo (0036 §E3)", ()
       expect((await pedidoDe(p.id)).estado).toBe("cancelado");
       const [c] = await compensacionesDe(p.id);
       expect(c).toMatchObject({ id: r.compensacion_id, causa: "revocacion" });
+      expect(await i7Rotos()).toEqual([]);
+    });
+  });
+
+  describe("decisión 7 con el envío extra ya prestado (A.1.1, L1)", () => {
+    it("tras devolver lo de existencia, la revocación total no devuelve el envío extra que sí se prestó", async () => {
+      const u = await crearUsuario();
+      // Existencia 300 + preventa 1000 al 50 % + envío 200 = 1000 pagados (anticipo 500).
+      const p = await pedir([{ precio: 300 }, { precio: 1000, preventa: true }], { clienta: u });
+      await pagar(jefa, p.pagoId);
+      // Camino real de 3d: atrasada, la clienta pide el envío aparte, lo paga y Logística manda lo de existencia.
+      await atrasar([p.itemIds[1]], 1);
+      const cargo = datos<{ pago_id: string; monto: number }>(
+        await DB.rpc("pedir_envio_existencia", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+      );
+      expect(cargo.monto).toBe(200);
+      await pagar(jefa, cargo.pago_id);
+      datos(
+        await jefa.sb.rpc("enviar_lo_de_existencia", { p_pedido_id: p.id, p_paqueteria: "estafeta", p_guia: "GUIA-3E" }),
+      );
+      // Devolución de la pieza (como la deja marcar_devolucion_recibida, T7): renglón por revocación y su
+      // compensación por la pieza sin envío.
+      await sql(
+        "update public.pedido_items set cancelado_en = now(), cancelacion_causa = 'revocacion' where id = $1",
+        [p.itemIds[0]],
+      );
+      await sql(
+        `select public._crear_compensacion($1, 'revocacion', array['reembolso','credito'], 300, 0, null,
+                                           array[$2]::uuid[], 'esperando_eleccion', 'Devolución de lo de existencia')`,
+        [p.id, p.itemIds[0]],
+      );
+
+      const r = datos<{ ok: boolean; total: boolean; compensacion_id: string }>(await porSesion(p, u));
+
+      expect(r).toMatchObject({ ok: true, total: true });
+      const comps = await compensacionesDe(p.id);
+      const total = comps.find((c) => c.id === r.compensacion_id)!;
+      expect(
+        total.monto_de_pago,
+        "1,200 pagados − 300 de la pieza − 200 del envío extra ya prestado = 500 de anticipo + 200 del envío original",
+      ).toBe(700);
+      expect(comps.map((c) => c.causa)).toEqual(["revocacion", "revocacion"]);
+      expect((await pagosDe(p.id, "envio_extra"))[0]).toMatchObject({ estado: "aprobado" });
+      expect(await i7Rotos()).toEqual([]);
+    });
+
+    it("con el cargo pagado pero sin enviar, el envío extra no se prestó: la revocación devuelve todo lo pagado", async () => {
+      const u = await crearUsuario();
+      const p = await pedir([{ precio: 300 }, { precio: 1000, preventa: true }], { clienta: u });
+      await pagar(jefa, p.pagoId);
+      await atrasar([p.itemIds[1]], 1);
+      const cargo = datos<{ pago_id: string }>(
+        await DB.rpc("pedir_envio_existencia", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+      );
+      await pagar(jefa, cargo.pago_id);
+
+      const r = datos<{ ok: boolean; compensacion_id: string }>(await porSesion(p, u));
+
+      expect(r.ok).toBe(true);
+      const [c] = await compensacionesDe(p.id);
+      expect(c.monto_de_pago, "1,000 del pago inicial + 200 del cargo, nada se prestó").toBe(1200);
       expect(await i7Rotos()).toEqual([]);
     });
   });
