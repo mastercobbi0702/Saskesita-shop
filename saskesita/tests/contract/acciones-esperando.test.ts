@@ -19,10 +19,8 @@ vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
-// acciones-preventa.ts aún importa el correo viejo de marcarPreventaListaAction (se va en la Tarea 12).
 // El correo "activo" con un pedido legible haría que cualquier envío directo se notara en `enviarCorreo`.
 vi.mock("@/lib/correo/resend", () => ({ correoActivo: () => true, enviarCorreo: m.enviarCorreo }));
-vi.mock("@/lib/correo/plantillas", () => ({ correoPreventaLista: vi.fn(() => ({ asunto: "a", html: "h" })) }));
 
 import { entregarContraEntregaAction, registrarPagoEfectivoAction } from "@/lib/datos/acciones-admin";
 import { reenviarEnlaceAction } from "@/lib/datos/acciones-enlaces-panel";

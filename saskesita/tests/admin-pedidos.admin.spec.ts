@@ -210,9 +210,10 @@ test.describe("Panel · Pedidos · Detalle (/panel/pedidos/[id])", () => {
     const numBotones = await botones.count();
 
     if (numBotones === 0) {
-      // Pedido finalizado: aparece el aviso de que no admite más cambios.
+      // Pedido finalizado, o en un estado de cobro (la matriz de la 0036 no
+      // ofrece avances de logística): aparece el aviso correspondiente.
       await expect(
-        acciones.getByText(/no\s+admite más cambios de estado/i),
+        acciones.getByText(/no\s+admite más cambios de estado|No hay avances de estado disponibles/i),
       ).toBeVisible();
     } else {
       // Hay controles de acción: deben estar habilitados (no se hace clic).

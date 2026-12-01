@@ -18,8 +18,6 @@ vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
-vi.mock("@/lib/correo/resend", () => ({ correoActivo: () => false, enviarCorreo: vi.fn() }));
-vi.mock("@/lib/correo/plantillas", () => ({ correoPreventaLista: vi.fn() }));
 
 import { cancelarPedidoAction, registrarCancelacionClientaAction } from "@/lib/datos/acciones-cancelacion";
 import { corregirCorreoAction, marcarAvisoRebotadoAction } from "@/lib/datos/acciones-enlaces-panel";

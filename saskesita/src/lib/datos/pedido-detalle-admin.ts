@@ -1,4 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { nombrePaqueteria } from "@/lib/rastreo";
 
 /**
  * Lo que el detalle del pedido agrega en la fase 3 (spec §8.4): rondas, avisos
@@ -143,10 +145,55 @@ export function estadoAviso(a: AvisoDetalle): string {
 export function resumenBitacora(e: EntradaBitacora): string {
   if (e.accion === "CORREGIR_CORREO") return "Se corrigió el correo";
   if (e.tabla === "pedidos" && e.accion === "INSERT") return "Pedido creado";
+  // `pedidos` no tiene columna para la paquetería de lo de existencia: solo queda aquí (3d n.º 8).
+  if (e.accion === "ENVIAR_EXISTENCIA") {
+    return `Lo de existencia salió por ${nombrePaqueteria(e.datos_despues?.paqueteria as string | undefined)} · guía ${e.datos_despues?.guia ?? "—"}`;
+  }
   const antes = e.datos_antes?.estado;
   const despues = e.datos_despues?.estado;
   if (typeof antes === "string" && typeof despues === "string" && antes !== despues) {
     return `${e.tabla === "pagos" ? "Pago" : "Pedido"}: ${antes} → ${despues}`;
   }
   return `${e.tabla} · ${e.accion}`;
+}
+
+/** Un renglón tal como lo trae `obtenerPedido` (columnas de la 0036, Tarea 8). */
+export interface RenglonDetalle {
+  id: string;
+  producto_nombre: string;
+  variante_desc: string | null;
+  cantidad: number;
+  es_preventa: boolean;
+  saldo_monto: number;
+  llegada_prometida: string | null;
+  llegada_registrada_en: string | null;
+  cancelado_en: string | null;
+  cancelacion_causa: string | null;
+}
+
+export interface ResumenPreventa {
+  /** Renglones de preventa, en el orden del pedido. */
+  preventa: RenglonDetalle[];
+  /** Vivos y sin llegada: los que se registran o cancelan (también con saldo 0, spec §8.4). */
+  porLlegar: RenglonDetalle[];
+  /** Tiene existencia activa y preventa activa. */
+  mixto: boolean;
+  /** Alguno por llegar pasó su llegada prometida: la misma regla que MIXTO_NO_ATRASADO (3d). */
+  atrasado: boolean;
+}
+
+export function resumirPreventa(items: RenglonDetalle[], hoy: string): ResumenPreventa {
+  const preventa = items.filter((i) => i.es_preventa);
+  const porLlegar = preventa.filter((i) => !i.cancelado_en && !i.llegada_registrada_en);
+  return {
+    preventa,
+    porLlegar,
+    mixto: items.some((i) => !i.es_preventa && !i.cancelado_en) && preventa.some((i) => !i.cancelado_en),
+    atrasado: porLlegar.some((i) => !!i.llegada_prometida && i.llegada_prometida < hoy),
+  };
+}
+
+/** «AAAA-MM-DD» de hoy en la hora del Centro (la que usa `_crear_cargo_envio_extra`). */
+export function hoyCentro(ahora: Date = new Date()): string {
+  return hoyEnTienda(ahora);
 }
