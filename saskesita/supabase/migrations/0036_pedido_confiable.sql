@@ -7732,6 +7732,255 @@ $$;
 revoke all on function public.reclamar_credito_pendiente(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.reclamar_credito_pendiente(uuid, uuid, text) to service_role;
 
+-- ════════════════════════════════════════════════════════════════════════════
+-- E10 · Panel de compensaciones (§3.6; A.5 COH-13 y COH-21)
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- [P] Lo que la clienta eligió por WhatsApp, con constancia (LFPC 92: el saldo a favor solo si ella lo elige).
+create or replace function public.registrar_eleccion_compensacion(
+  p_id uuid, p_opcion text, p_clabe text, p_titular text, p_banco text, p_telefono_coincide boolean, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid  uuid;
+  c      public.compensaciones;
+  v_prev jsonb;
+  v_err  text;
+  v_r    jsonb;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if not coalesce(p_telefono_coincide, false) then
+    return jsonb_build_object('ok', false, 'error', 'TELEFONO_NO_COINCIDE');
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_id for update;
+  v_prev := public._eleccion_ya_hecha(c.id, p_opcion, p_clabe);
+  if v_prev is not null then
+    return v_prev;
+  end if;
+  v_err := public._validar_eleccion(c.id, p_opcion, p_clabe);
+  -- El titular acompaña a la CLABE; por Mercado Pago (D12) no hay CLABE ni titular, llegue o no.
+  if v_err is null and p_opcion = 'reembolso'
+     and (select public.reembolso_por(pe) from public.pedidos pe where pe.id = v_pid) <> 'mercadopago'
+     and char_length(btrim(coalesce(p_titular, ''))) < 3 then
+    v_err := 'CLABE_INVALIDA';
+  end if;
+  if v_err is not null then
+    return jsonb_build_object('ok', false, 'error', v_err);
+  end if;
+
+  -- §3.6: por WhatsApp, el reembolso espera 24 h antes de poder transferirse.
+  v_r := public._aplicar_eleccion(c.id, p_opcion, p_clabe, p_titular, p_banco, 'tienda_whatsapp',
+           case when p_opcion = 'reembolso' then now() + interval '24 hours' else now() end);
+  -- La constancia solo se guarda si la elección se aplicó (un {ok:false} del núcleo no deja rastro).
+  if coalesce((v_r ->> 'ok')::boolean, false) then
+    update public.compensaciones
+       set constancia = jsonb_build_object('medio', 'whatsapp', 'fecha', now(), 'telefono_coincide', true,
+                                           'nota', btrim(p_nota), 'registrado_por', auth.uid())
+     where id = c.id;
+  end if;
+  return v_r;
+end;
+$$;
+revoke all on function public.registrar_eleccion_compensacion(uuid, text, text, text, text, boolean, text)
+  from public, anon, authenticated;
+grant execute on function public.registrar_eleccion_compensacion(uuid, text, text, text, text, boolean, text)
+  to authenticated;
+
+-- [P] La dueña transfirió fuera del sitio (o entregó el efectivo en un punto de Acapulco).
+create or replace function public.marcar_compensacion_transferida(
+  p_id uuid, p_referencia text, p_ruta text, p_medio text default 'transferencia',
+  p_entregado_en timestamptz default null, p_punto_entrega text default null, p_nota text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid   uuid;
+  c       public.compensaciones;
+  v_medio text := coalesce(p_medio, 'transferencia');
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_id for update;
+  if c.estado = 'transferido' then
+    return jsonb_build_object('ok', true, 'ya_transferida', true);
+  end if;
+  -- D12: el panel propone el medio guardado; entre transferencia y Mercado Pago puede cambiarlo
+  -- (p. ej., si Mercado Pago ya no deja devolver), pero el efectivo solo se marca como efectivo.
+  if c.estado <> 'por_transferir'
+     or v_medio not in ('transferencia', 'efectivo', 'mercadopago')
+     or (v_medio = 'efectivo') <> (coalesce(c.medio_devolucion, 'transferencia') = 'efectivo') then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+  if c.disponible_desde is not null and now() < c.disponible_desde then
+    return jsonb_build_object('ok', false, 'error', 'DISPONIBLE_DESDE_FUTURO');
+  end if;
+
+  if v_medio in ('transferencia', 'mercadopago') then  -- en Mercado Pago, la referencia es el folio del pago
+    if char_length(btrim(coalesce(p_referencia, ''))) < 4 then
+      return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+    end if;
+    if p_ruta is not null and (
+         p_ruta !~ ('^' || c.id::text || '/[0-9a-f-]{36}[.](png|jpg|jpeg|webp|pdf)$')
+         or not exists (select 1 from storage.objects o where o.bucket_id = 'reembolsos' and o.name = p_ruta)) then
+      return jsonb_build_object('ok', false, 'error', 'RUTA_INVALIDA');
+    end if;
+  else
+    if p_entregado_en is null or p_entregado_en > now() then
+      return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
+    end if;
+    if p_punto_entrega is null or p_punto_entrega not in (
+         'Walmart Las Palmas Diamante (Colosio)', 'Zócalo de Acapulco', 'Galerías Acapulco', 'Galerías Diana') then
+      return jsonb_build_object('ok', false, 'error', 'PUNTO_INVALIDO');
+    end if;
+    if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+      return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+    end if;
+  end if;
+
+  update public.compensaciones
+     set estado = 'transferido',
+         medio_devolucion = v_medio,
+         transferido_en = case when v_medio = 'efectivo' then p_entregado_en else now() end,
+         transferido_por = auth.uid(),
+         referencia = nullif(btrim(coalesce(p_referencia, '')), ''),
+         ruta_comprobante_transferencia = p_ruta,
+         entregado_efectivo_en = case when v_medio = 'efectivo' then p_entregado_en end,
+         punto_entrega = case when v_medio = 'efectivo' then p_punto_entrega end,
+         nota = concat_ws(' · ', nota, nullif(btrim(coalesce(p_nota, '')), '')),
+         actualizado_en = now()
+   where id = c.id and estado = 'por_transferir';
+  perform public._encolar_aviso(c.pedido_id, 'reembolso_transferido', 'clienta',
+    jsonb_build_object('compensacion_id', c.id),
+    'reembolso_transferido:' || c.id || ':' || floor(extract(epoch from now()))::bigint, now() + interval '7 days');
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.marcar_compensacion_transferida(uuid, text, text, text, timestamptz, text, text)
+  from public, anon, authenticated;
+grant execute on function public.marcar_compensacion_transferida(uuid, text, text, text, timestamptz, text, text)
+  to authenticated;
+
+-- [P] El reembolso rebotó (caso borde 32): vuelve a esperar elección y se borra la CLABE.
+create or replace function public.reabrir_compensacion(p_id uuid, p_motivo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid uuid;
+  c     public.compensaciones;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if char_length(btrim(coalesce(p_motivo, ''))) < 5 then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_id for update;
+  if c.estado = 'esperando_eleccion' and c.devuelta_en is not null then
+    return jsonb_build_object('ok', true, 'ya_reabierta', true);
+  end if;
+  if c.estado not in ('por_transferir', 'transferido') then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  delete from public.compensacion_cuentas where compensacion_id = c.id;
+  -- El historial de la transferencia que rebotó queda en la bitácora.
+  update public.compensaciones
+     set estado = 'esperando_eleccion',
+         devuelta_en = now(),
+         motivo_devolucion = btrim(p_motivo),
+         opcion_elegida = null, medio_devolucion = null, monto_transferir = null,
+         elegido_en = null, elegido_por = null, constancia = null, disponible_desde = null, transferir_antes_de = null,
+         transferido_en = null, transferido_por = null, referencia = null,
+         ruta_comprobante_transferencia = null, entregado_efectivo_en = null, punto_entrega = null,
+         actualizado_en = now()
+   where id = c.id and estado = c.estado;
+  perform public._encolar_aviso(c.pedido_id, 'reembolso_devuelto', 'clienta',
+    jsonb_build_object('compensacion_id', c.id),
+    'reembolso_devuelto:' || c.id || ':' || floor(extract(epoch from now()))::bigint, now() + interval '7 days');
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.reabrir_compensacion(uuid, text) from public, anon, authenticated;
+grant execute on function public.reabrir_compensacion(uuid, text) to authenticated;
+
+-- [P] Cancelar una compensación abierta, con nota (§1.5).
+create or replace function public.cancelar_compensacion(p_id uuid, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid uuid;
+  c     public.compensaciones;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_id for update;
+  if c.estado = 'cancelada' then
+    return jsonb_build_object('ok', true, 'ya_cancelada', true);
+  end if;
+  if c.estado not in ('propuesta', 'esperando_eleccion', 'por_transferir', 'credito_pendiente_cuenta') then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  delete from public.compensacion_cuentas where compensacion_id = c.id;
+  delete from public.compensacion_renglones where compensacion_id = c.id;
+  -- Si ya había vuelto la parte pagada con saldo, ese saldo sigue siendo de la clienta: al soltar
+  -- saldo_id cuenta como Sr en la bolsa y no se vuelve a devolver.
+  update public.compensaciones
+     set estado = 'cancelada', saldo_id = null,
+         nota = concat_ws(' · ', nota, btrim(p_nota)),
+         actualizado_en = now()
+   where id = c.id and estado = c.estado;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.cancelar_compensacion(uuid, text) from public, anon, authenticated;
+grant execute on function public.cancelar_compensacion(uuid, text) to authenticated;
+
 -- <<< 0036 §E
 
 
