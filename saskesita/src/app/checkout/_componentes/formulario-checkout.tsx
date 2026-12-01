@@ -156,6 +156,11 @@ export default function FormularioCheckout({
     setAceptaPena(false);
     setErroresCasillas((e) => ({ ...e, pena: undefined }));
   }
+  // AA: al cambiar una casilla se limpia su error, sin esperar otro envío.
+  const alCambiar = (clave: keyof ErroresCasillas, fijar: (v: boolean) => void) => (v: boolean) => {
+    fijar(v);
+    setErroresCasillas((e) => ({ ...e, [clave]: undefined }));
+  };
 
   const itemsResumen = useMemo(() => articulos, [articulos]);
 
@@ -806,11 +811,11 @@ export default function FormularioCheckout({
                 metodo={metodoPago}
                 paqueteria={paqueteria}
                 aceptaTerminos={aceptaTerminos}
-                onTerminos={setAceptaTerminos}
+                onTerminos={alCambiar("terminos", setAceptaTerminos)}
                 aceptaPena={aceptaPena}
-                onPena={setAceptaPena}
+                onPena={alCambiar("pena", setAceptaPena)}
                 aceptaPrivacidad={aceptaPrivacidad}
-                onPrivacidad={setAceptaPrivacidad}
+                onPrivacidad={alCambiar("privacidad", setAceptaPrivacidad)}
                 pidePena={pidePena}
                 errores={erroresCasillas}
                 avisoPrivacidad={avisoPrivacidad}

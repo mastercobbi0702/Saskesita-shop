@@ -97,6 +97,17 @@ test.describe("E2E · checkout legal con la tienda encendida (3h)", () => {
     expect(page.url()).toMatch(/\/checkout$/);
 
     await sinCriticos(page);
+
+    // AA: al marcar una casilla su error se va en el acto, sin esperar otro envío.
+    const terminos = page.getByRole("checkbox", { name: /Leí y acepto los Términos/ });
+    await terminos.check();
+    await expect(terminos).not.toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText("Para continuar, acepta los Términos y la Política de cancelaciones.")).toBeHidden();
+    await expect(page.getByText("Para continuar, confirma que leíste el Aviso de privacidad.")).toBeVisible();
+    const privacidad = page.getByRole("checkbox", { name: /Leí el Aviso de privacidad/ });
+    await privacidad.check();
+    await expect(privacidad).not.toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText("Para continuar, confirma que leíste el Aviso de privacidad.")).toBeHidden();
   });
 
   test("preventa con saldo: casilla de la pena, axe con ella visible y, con todo aceptado, se guardan las aceptaciones", async ({ page }) => {
@@ -115,17 +126,24 @@ test.describe("E2E · checkout legal con la tienda encendida (3h)", () => {
 
     await page.getByRole("checkbox", { name: /Leí y acepto los Términos/ }).check();
     await page.getByRole("checkbox", { name: /Leí el Aviso de privacidad/ }).check();
+    const errorPena = page.getByText("Para apartar tu preventa, acepta sus condiciones.");
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
-    await expect(page.getByText("Para apartar tu preventa, acepta sus condiciones.")).toBeVisible();
+    await expect(errorPena).toBeVisible();
+    // AA: marcarla limpia su error en el acto.
+    await pena.check();
+    await expect(pena).not.toHaveAttribute("aria-invalid", "true");
+    await expect(errorPena).toBeHidden();
 
     // Fix ronda 1: la casilla vale para las cifras que leyó. Si cambia el anticipo
     // (a mano o con «Pagar completo») se desmarca y se limpia su error; si el saldo
     // llega a 0 y vuelve, reaparece sin marcar.
-    await pena.check();
     const anticipo = page.getByLabel(/Anticipo de hoy/);
     await anticipo.fill("400");
     await expect(pena).not.toBeChecked();
-    await expect(page.getByText("Para apartar tu preventa, acepta sus condiciones.")).toBeHidden();
+    await page.getByRole("button", { name: /Confirmar pedido/ }).click();
+    await expect(errorPena).toBeVisible();
+    await anticipo.fill("350");
+    await expect(errorPena).toBeHidden();
     await pena.check();
     await page.getByRole("button", { name: "Pagar completo" }).click();
     await expect(pena).toBeHidden();
