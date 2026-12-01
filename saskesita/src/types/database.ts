@@ -47,8 +47,11 @@ export type Paqueteria = "estafeta" | "fedex" | "correos";
 /** Estado de un pago individual. */
 export type EstadoPago = "pendiente" | "aprobado" | "rechazado";
 
-/** Concepto de un pago: distingue el saldo de preventa del pago normal (0014). */
-export type ConceptoPago = "completo" | "anticipo" | "saldo";
+/**
+ * Concepto de un pago: distingue el saldo de preventa del pago normal (0014) y,
+ * desde la 0036, el envío extra de lo de existencia de un carrito mixto (A.1.1).
+ */
+export type ConceptoPago = "completo" | "anticipo" | "saldo" | "envio_extra";
 
 /** Origen de un saldo a favor. */
 export type OrigenSaldo = "anticipo_no_liquidado" | "otro";
