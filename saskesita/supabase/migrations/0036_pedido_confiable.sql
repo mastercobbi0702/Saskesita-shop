@@ -8323,6 +8323,412 @@ create trigger trg_pedidos_avisos
   after update of estado, guia_tracking on public.pedidos
   for each row execute function public._aviso_por_cambio();
 
+-- ── F2. Bandeja de avisos: premisa, render congelado, tomar y marcar (§3.5, §7) ──
+
+-- Regla que de verdad aplica a una preventa no liquidada (A.3, decisión 6): la del
+-- pedido si aceptó términos con L2; si los términos no traen L2 (o es legado), la
+-- clave preventa_no_liquidada_legado. La usan los correos para elegir la variante.
+create or replace function public._regla_no_liquidada_efectiva(p_pedido_id uuid)
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+    when coalesce(tv.incluye_pena_l2, false) then
+      case when pe.regla_no_liquidada = 'retener' and pe.acepto_pena_preventa_en is not null
+           then 'retener' else 'saldo_a_favor' end
+    else coalesce(public._config('preventa_no_liquidada_legado') #>> '{}', 'saldo_a_favor')
+  end
+  from public.pedidos pe
+  left join public.terminos_versiones tv on tv.version = pe.version_terminos
+  where pe.id = p_pedido_id;
+$$;
+revoke all on function public._regla_no_liquidada_efectiva(uuid) from public, anon, authenticated, service_role;
+
+-- ¿Sigue siendo verdad lo que el aviso va a decir? (§7 «Premisa al enviar»)
+create or replace function public._premisa_aviso(p_aviso public.avisos)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_estado public.estado_pedido;
+  v_pg     public.pagos;
+  v_hoy    date := (now() at time zone 'America/Mexico_City')::date;
+begin
+  if p_aviso.pedido_id is not null then
+    select pe.estado into v_estado from public.pedidos pe where pe.id = p_aviso.pedido_id;
+    if v_estado is null then return false; end if;
+    if p_aviso.tipo = 'cancelado' and v_estado <> 'cancelado' then return false; end if;
+    -- Pedido cancelado: no salen los avisos que no son de cancelación.
+    if v_estado = 'cancelado' and p_aviso.tipo = any (array[
+         'pedido_recibido','tienda_pedido_nuevo','recordatorio_pago','comprobante_recibido',
+         'tienda_comprobante','plazo_extendido','apartado','pago_verificado','preventa_liquidada',
+         'pago_recibido_contra_entrega','pedido_reactivado','preparando','enviado','guia_actualizada',
+         'en_camino','entregado','entregado_contra_entrega','preventa_llego','preventa_llego_pagada',
+         'recordatorio_liquidar','gracia_liquidar','envio_extra_pendiente','existencia_enviada',
+         'mixto_atrasado','preventa_vencida_envio']) then
+      return false;
+    end if;
+    -- Reversa de la pena (n.º 23): el pedido volvió a preventa_anticipo antes de que saliera el
+    -- aviso de vencimiento; decirle «venció» a quien ya la recuperó sería falso.
+    if p_aviso.tipo in ('preventa_vencida', 'preventa_vencida_envio') and v_estado = 'preventa_anticipo' then
+      return false;
+    end if;
+  end if;
+
+  -- registrar_acceso_aviso (3c) valida el hash solo en el primer registro: si el enlace propio de
+  -- este aviso ya se revocó (rotación o corrección de correo), el reintento llevaría un enlace muerto.
+  if exists (select 1 from public.pedido_accesos pa
+              where pa.aviso_id = p_aviso.id and pa.revocado_en is not null) then
+    return false;
+  end if;
+
+  if p_aviso.tipo in ('recordatorio_pago', 'recordatorio_liquidar', 'gracia_liquidar') then
+    select * into v_pg from public.pagos where id = (p_aviso.datos->>'pago_id')::uuid;
+    if v_pg.id is null or v_pg.estado <> 'pendiente' or v_pg.cerrado_en is not null
+       or v_pg.vence_en is null
+       or exists (select 1 from public.comprobantes c
+                   where c.pago_id = v_pg.id and c.estado_revision = 'en_revision') then
+      return false;
+    end if;
+    if p_aviso.tipo = 'gracia_liquidar' then
+      return now() < v_pg.vence_en + make_interval(days => public._plazo('gracia_liquidar_dias')::int);
+    end if;
+    -- El recordatorio es del plazo con el que se encoló (rec:<pago>:<epoch>).
+    return v_pg.vence_en > now()
+       and extract(epoch from v_pg.vence_en)::bigint::text = split_part(p_aviso.clave_idem, ':', 3);
+  elsif p_aviso.tipo = 'mixto_atrasado' then
+    return exists (select 1 from public.pedidos pe
+                    where pe.id = p_aviso.pedido_id and pe.estado = 'preventa_anticipo'
+                      and pe.existencia_lista_envio_en is null and pe.existencia_enviada_en is null);
+  elsif p_aviso.tipo in ('compensacion_ofrecida', 'compensacion_recordatorio') then
+    return exists (select 1 from public.compensaciones c
+                    where c.id = (p_aviso.datos->>'compensacion_id')::uuid
+                      and c.estado = 'esperando_eleccion')
+       -- Lo de existencia ya enviado + revocación: la oferta del envío que no se prestó nace en la
+       -- misma transacción que cancelaste_tu_compra y ese correo ya lleva las dos compensaciones.
+       and not (p_aviso.tipo = 'compensacion_ofrecida'
+                and exists (select 1 from public.compensaciones c
+                             where c.id = (p_aviso.datos->>'compensacion_id')::uuid
+                               and c.causa = 'envio_no_prestado')
+                and exists (select 1 from public.avisos o
+                             where o.pedido_id = p_aviso.pedido_id and o.tipo = 'cancelaste_tu_compra'
+                               and o.creado_en = p_aviso.creado_en and o.descartado_en is null));
+  elsif p_aviso.tipo = 'preventa_llego' then
+    -- «Ya le avisé» (3d) encola llego:<pago>:wa<epoch> aunque llego:<pago> siga en cola: sale un
+    -- solo «¡Llegó!». El recorrido llego:<pago>:r<n> pasa cuando el anterior rebotó o se descartó.
+    return not exists (select 1 from public.avisos o
+                        where o.tipo = 'preventa_llego' and o.id < p_aviso.id
+                          and o.datos->>'pago_id' = p_aviso.datos->>'pago_id'
+                          and o.descartado_en is null and o.rebotado_en is null);
+  elsif p_aviso.tipo = 'saldo_por_vencer' then
+    return exists (select 1 from public.saldos_a_favor s
+                    where s.id = (p_aviso.datos->>'saldo_id')::uuid
+                      and s.monto > 0 and s.estado = 'disponible' and s.expira_en >= v_hoy);
+  end if;
+  return true;
+end;
+$$;
+revoke all on function public._premisa_aviso(public.avisos) from public, anon, authenticated, service_role;
+
+-- Datos del correo, leídos UNA vez (primer intento) y congelados en avisos.render:
+-- así cada reintento lleva el mismo cuerpo. Sin dirección de la clienta ni token.
+create or replace function public._render_aviso(p_aviso public.avisos)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_pe        public.pedidos;
+  v_para      text[];
+  v_pago_id   uuid := nullif(p_aviso.datos->>'pago_id', '')::uuid;
+  v_pago      jsonb;
+  v_bancarios jsonb;
+  v_preventa  jsonb;
+  v_comp_ids  uuid[];
+  v_gracia    int := public._plazo('gracia_liquidar_dias')::int;
+  v_proveedor jsonb := coalesce(public._config('proveedor'), '{}'::jsonb);
+  v_contacto  jsonb := coalesce(public._config('contacto'), '{}'::jsonb);
+begin
+  if p_aviso.pedido_id is not null then
+    select * into v_pe from public.pedidos where id = p_aviso.pedido_id;
+  end if;
+
+  -- Destinatarios
+  if p_aviso.para = 'tienda' then
+    select array_agg(e) into v_para
+      from jsonb_array_elements_text(coalesce(public._config('avisos')->'correos_tienda', '[]'::jsonb)) e;
+    if coalesce(cardinality(v_para), 0) = 0 then
+      -- Red de seguridad de §7: las administradoras activas.
+      select array_agg(ua.email order by ua.email) into v_para
+        from public.usuarios_admin ua
+       where ua.activo and ua.rol = 'administradora' and ua.email is not null;
+    end if;
+  elsif p_aviso.datos ? 'saldo_id' then
+    select array_remove(array[coalesce(cl.email, pe.email)], null) into v_para
+      from public.saldos_a_favor s
+      join public.clientes cl on cl.id = s.cliente_id
+      left join public.pedidos pe on pe.id = s.pedido_origen_id
+     where s.id = (p_aviso.datos->>'saldo_id')::uuid;
+  elsif p_aviso.tipo = 'correo_corregido' then
+    -- 3c: datos = {auditoria_id}; el correo ANTERIOR vive en la bitácora (avisos.datos
+    -- no lleva datos personales). Sin fila, sin destinatario: el trabajador lo descarta.
+    select array_remove(array[a.datos_antes->>'email'], null) into v_para
+      from public.auditoria_pedidos a
+     where a.id = nullif(p_aviso.datos->>'auditoria_id', '')::bigint
+       and a.accion = 'CORREGIR_CORREO' and a.registro_id = p_aviso.pedido_id;
+  else
+    v_para := array_remove(array[v_pe.email], null);
+  end if;
+  v_para := coalesce(v_para, '{}');
+
+  -- Pago: el del aviso o el pendiente más reciente (abierto primero).
+  if v_pago_id is null and v_pe.id is not null then
+    select pg.id into v_pago_id from public.pagos pg
+     where pg.pedido_id = v_pe.id and pg.estado = 'pendiente'
+     order by (pg.cerrado_en is null) desc, pg.creado_en desc
+     limit 1;
+  end if;
+  if v_pago_id is not null then
+    select jsonb_build_object(
+             'concepto', pg.concepto, 'tipo', pg.tipo, 'monto', pg.monto, 'estado', pg.estado,
+             'cerrado', pg.cerrado_en is not null,
+             -- preventa_llego: el plazo arranca con el correo (§6); marcar_aviso lo fija con este valor.
+             'vence_en', coalesce(pg.vence_en,
+                           case when p_aviso.tipo = 'preventa_llego'
+                                then public._fin_de_dia(now() + make_interval(days => public._plazo('liquidar_dias')::int)) end))
+      into v_pago
+      from public.pagos pg where pg.id = v_pago_id;
+    v_pago := v_pago || jsonb_build_object('gracia_hasta',
+                (v_pago->>'vence_en')::timestamptz + make_interval(days => v_gracia));
+    if v_pago->>'tipo' = 'transferencia_manual' and v_pago->>'estado' = 'pendiente'
+       and not (v_pago->>'cerrado')::boolean then
+      v_bancarios := public._config('datos_bancarios');
+    end if;
+  end if;
+
+  -- Preventa: lo adelantado cuenta los renglones activos y los vencidos por no liquidar.
+  if v_pe.id is not null and exists (select 1 from public.pedido_items i
+                                      where i.pedido_id = v_pe.id and i.es_preventa) then
+    select jsonb_build_object(
+             'adelantado', coalesce(sum(i.precio_unitario * i.cantidad - i.saldo_monto), 0),
+             'saldo',      coalesce(sum(i.saldo_monto) filter (where i.cancelado_en is null), 0),
+             'minimo',     coalesce(sum(coalesce(i.anticipo_minimo, i.anticipo_monto)), 0))
+      into v_preventa
+      from public.pedido_items i
+     where i.pedido_id = v_pe.id and i.es_preventa
+       and (i.cancelado_en is null or i.cancelacion_causa = 'no_liquidado');
+    -- Lo que recibiría si cancela hoy: lo pagado por la preventa, más el envío si ya no
+    -- queda nada por enviarle (borrador legal §3.6).
+    v_preventa := v_preventa || jsonb_build_object('a_devolver',
+      (v_preventa->>'adelantado')::numeric
+      + case when exists (select 1 from public.pedido_items i
+                           where i.pedido_id = v_pe.id and not i.es_preventa and i.cancelado_en is null)
+             then 0 else v_pe.envio_costo end);
+  end if;
+
+  select array_agg(x::uuid) into v_comp_ids
+    from jsonb_array_elements_text(coalesce(p_aviso.datos->'compensacion_ids', '[]'::jsonb)) x;
+  if p_aviso.datos ? 'compensacion_id' then
+    v_comp_ids := coalesce(v_comp_ids, '{}') || (p_aviso.datos->>'compensacion_id')::uuid;
+  end if;
+  -- Un solo correo con las dos compensaciones (revocación + envío que no se prestó): _premisa_aviso
+  -- suprime la oferta suelta, que nace en la misma transacción (mismo creado_en).
+  if p_aviso.tipo = 'cancelaste_tu_compra' then
+    v_comp_ids := coalesce(v_comp_ids, '{}') || coalesce((
+      select array_agg(c.id) from public.compensaciones c
+       where c.pedido_id = p_aviso.pedido_id and c.causa = 'envio_no_prestado'
+         and c.creado_en = p_aviso.creado_en), '{}'::uuid[]);
+  end if;
+
+  return jsonb_build_object(
+    'v', 1,
+    'tipo', p_aviso.tipo,
+    'para', to_jsonb(v_para),
+    'tienda', jsonb_build_object(
+       'nombre',   coalesce(v_proveedor->>'nombre_comercial', 'Saskesita'),
+       'horario',  public._config('horario_atencion')->>'texto',
+       'whatsapp', v_contacto->>'whatsapp',
+       'correo',   coalesce(v_proveedor->>'correo', v_contacto->>'email')),
+    'proveedor', v_proveedor,
+    'datos', p_aviso.datos,
+    'pedido', case when v_pe.id is null then null else jsonb_build_object(
+       'id', v_pe.id, 'numero', v_pe.numero, 'estado', v_pe.estado, 'metodo_pago', v_pe.metodo_pago,
+       'paqueteria', v_pe.paqueteria, 'guia', v_pe.guia_tracking, 'guia_existencia', v_pe.guia_existencia,
+       'subtotal', v_pe.subtotal, 'descuento', v_pe.descuento, 'envio', v_pe.envio_costo,
+       'total', v_pe.total, 'saldo_aplicado', v_pe.saldo_aplicado, 'creado_en', v_pe.creado_en,
+       'motivo_cancelacion', v_pe.motivo_cancelacion, 'cancelado_origen', v_pe.cancelado_origen,
+       'punto_entrega', v_pe.direccion_envio->>'punto_entrega',
+       'version_terminos', v_pe.version_terminos,
+       'terminos_publicado_en', (select tv.publicado_en from public.terminos_versiones tv
+                                  where tv.version = v_pe.version_terminos),
+       'regla', public._regla_no_liquidada_efectiva(v_pe.id),
+       'pena_tope', coalesce(v_pe.pena_tope, 'todo_lo_adelantado'),
+       'legado', not coalesce((select tv.incluye_pena_l2 from public.terminos_versiones tv
+                                where tv.version = v_pe.version_terminos), false),
+       'es_mixto', exists (select 1 from public.pedido_items i where i.pedido_id = v_pe.id and i.es_preventa)
+               and exists (select 1 from public.pedido_items i where i.pedido_id = v_pe.id and not i.es_preventa))
+     end,
+    'terminos_vigentes', (select jsonb_build_object('version', tv.version, 'publicado_en', tv.publicado_en)
+                            from public.terminos_versiones tv order by tv.publicado_en desc limit 1),
+    'renglones', coalesce((select jsonb_agg(jsonb_build_object(
+         'producto_nombre', i.producto_nombre, 'variante_desc', i.variante_desc, 'cantidad', i.cantidad,
+         'precio_unitario', i.precio_unitario, 'es_preventa', i.es_preventa,
+         'anticipo_monto', i.anticipo_monto, 'saldo_monto', i.saldo_monto,
+         'anticipo_minimo', i.anticipo_minimo, 'detalles_empaque', i.detalles_empaque,
+         'llegada_prometida', i.llegada_prometida, 'cancelado_en', i.cancelado_en,
+         'cancelacion_causa', i.cancelacion_causa) order by i.es_preventa, i.producto_nombre)
+       from public.pedido_items i where i.pedido_id = v_pe.id), '[]'::jsonb),
+    'pago', v_pago,
+    'datos_bancarios', v_bancarios,
+    'preventa', v_preventa,
+    'compensaciones', coalesce((select jsonb_agg(jsonb_build_object(
+         'causa', c.causa, 'monto_base', c.monto_base, 'monto_de_pago', c.monto_de_pago,
+         'monto_de_saldo', c.monto_de_saldo, 'bono_pct', c.bono_pct, 'opciones', to_jsonb(c.opciones),
+         'estado', c.estado, 'opcion_elegida', c.opcion_elegida, 'monto_transferir', c.monto_transferir,
+         'monto_credito', c.monto_credito, 'referencia', c.referencia,
+         'transferir_antes_de', c.transferir_antes_de, 'medio_devolucion', c.medio_devolucion,
+         'clabe_ultimos4', cc.clabe_ultimos4, 'motivo_devolucion', c.motivo_devolucion,
+         'saldo_expira_en', (select s.expira_en from public.saldos_a_favor s where s.id = c.saldo_id))
+         order by c.creado_en, c.causa = 'envio_no_prestado', c.id)
+       from public.compensaciones c
+       left join public.compensacion_cuentas cc on cc.compensacion_id = c.id
+      where c.id = any (v_comp_ids)), '[]'::jsonb),
+    'devolucion', (select jsonb_build_object(
+         'tipo', d.tipo, 'estado', d.estado, 'avisado_en', d.avisado_en,
+         'enviar_antes_de', public._mas_dias_habiles(d.avisado_en,
+                              public._plazo('devolucion_envio_dias_habiles')::int),
+         'recibida_en', d.recibida_en, 'medio_regreso', d.medio_regreso, 'punto_entrega', d.punto_entrega)
+       from public.devoluciones d where d.id = nullif(p_aviso.datos->>'devolucion_id', '')::uuid),
+    'saldo', (select jsonb_build_object('monto', s.monto, 'expira_en', s.expira_en)
+                from public.saldos_a_favor s where s.id = nullif(p_aviso.datos->>'saldo_id', '')::uuid),
+    'tiempos_entrega', public._config('tiempos_entrega'));
+end;
+$$;
+revoke all on function public._render_aviso(public.avisos) from public, anon, authenticated, service_role;
+
+create or replace function public.tomar_avisos(p_limite int, p_pedido_id uuid default null)
+returns setof public.avisos
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  a      public.avisos;
+  v_ids  bigint[];
+begin
+  perform public._solo_servidor();
+  -- Pausa (§7): no se toma nada; la caducidad sigue corriendo.
+  if coalesce((public._config('avisos')->>'pausado')::boolean, false) then return; end if;
+
+  -- SKIP LOCKED: dos trabajadores a la vez (after() + pg_net) no se esperan ni se
+  -- bloquean en cruz; lo que otro tiene tomado lo descarta él o la siguiente toma.
+  update public.avisos set descartado_en = now(), ultimo_error = 'caducado'
+   where id in (select id from public.avisos
+                 where enviado_en is null and descartado_en is null and caduca_en <= now()
+                 for update skip locked);
+
+  -- Más de 10 pedidos nuevos en una hora: un solo correo a la tienda con la lista (§3.8).
+  -- shortcut: agrupa todos los pendientes de una vez; si llegan muchos más, se agrupan en la siguiente toma.
+  if (select count(*) from public.avisos
+       where tipo = 'tienda_pedido_nuevo' and enviado_en > now() - interval '1 hour') >= 10 then
+    select array_agg(id order by id) into v_ids from (
+      select id from public.avisos
+       where tipo = 'tienda_pedido_nuevo' and enviado_en is null and descartado_en is null
+         and render is null and enviar_desde <= now()
+         and (tomado_en is null or tomado_en < now() - interval '10 minutes')
+       order by id
+       for update skip locked) s;
+    if coalesce(cardinality(v_ids), 0) > 1 then
+      update public.avisos
+         set datos = datos || jsonb_build_object('agrupados',
+               (select jsonb_agg(pe.numero order by av.id)
+                  from public.avisos av join public.pedidos pe on pe.id = av.pedido_id
+                 where av.id = any (v_ids)))
+       where id = v_ids[1];
+      update public.avisos set descartado_en = now(), ultimo_error = 'agrupado:' || v_ids[1]
+       where id = any (v_ids[2:]);
+    end if;
+  end if;
+
+  for a in
+    select * from public.avisos
+     where enviado_en is null and descartado_en is null and enviar_desde <= now()
+       and (tomado_en is null or tomado_en < now() - interval '10 minutes')
+       and (p_pedido_id is null or pedido_id = p_pedido_id)
+     order by id
+     limit least(greatest(coalesce(p_limite, 20), 1), 50)
+     for update skip locked
+  loop
+    if not public._premisa_aviso(a) then
+      update public.avisos set descartado_en = now(), ultimo_error = 'premisa' where id = a.id;
+      update public.pedido_accesos set revocado_en = now()
+       where aviso_id = a.id and revocado_en is null;
+      continue;
+    end if;
+    update public.avisos
+       set tomado_en = now(), intentos = intentos + 1,
+           render = coalesce(render, public._render_aviso(a))
+     where id = a.id
+     returning * into a;
+    return next a;
+  end loop;
+end;
+$$;
+revoke all on function public.tomar_avisos(int, uuid) from public, anon, authenticated;
+grant execute on function public.tomar_avisos(int, uuid) to service_role;
+
+create or replace function public.marcar_aviso(p_id bigint, p_resultado text, p_error text default null)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  a public.avisos;
+begin
+  perform public._solo_servidor();
+  if p_resultado is null or p_resultado not in ('ok', 'error', 'descartar') then
+    raise exception 'RESULTADO_INVALIDO';
+  end if;
+  select * into a from public.avisos where id = p_id for update;
+  if not found or a.enviado_en is not null or a.descartado_en is not null then return; end if;
+
+  if p_resultado = 'ok' then
+    update public.avisos set enviado_en = now(), ultimo_error = null where id = p_id;
+    -- El plazo para liquidar arranca con el correo «¡Llegó!» (§6, §7): la fecha que dice el
+    -- correo, salvo que el envío llegara tarde (reintentos); entonces la de hoy + 7 días,
+    -- para no darle menos de lo que promete la cláusula 6.5.
+    if a.tipo = 'preventa_llego' and a.datos ? 'pago_id' then
+      update public.pagos
+         set vence_en = greatest((a.render->'pago'->>'vence_en')::timestamptz,
+                                 public._fin_de_dia(now() + make_interval(days => public._plazo('liquidar_dias')::int)))
+       where id = (a.datos->>'pago_id')::uuid and vence_en is null and estado = 'pendiente';
+    end if;
+  elsif p_resultado = 'error' and a.intentos < 8 then
+    update public.avisos
+       set ultimo_error = left(coalesce(p_error, 'error'), 300), tomado_en = null,
+           enviar_desde = now() + interval '5 minutes' * power(2, a.intentos)
+     where id = p_id;
+  else
+    update public.avisos
+       set descartado_en = now(), ultimo_error = left(coalesce(p_error, p_resultado), 300)
+     where id = p_id;
+    update public.pedido_accesos set revocado_en = now()
+     where aviso_id = p_id and revocado_en is null;
+  end if;
+end;
+$$;
+revoke all on function public.marcar_aviso(bigint, text, text) from public, anon, authenticated;
+grant execute on function public.marcar_aviso(bigint, text, text) to service_role;
+
 -- <<< 0036 §F
 
 
