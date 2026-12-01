@@ -197,6 +197,9 @@ test.describe("E2E · recuperar el pedido (3g)", () => {
     await page.getByLabel("Correo de tu pedido").fill(p.email);
     await page.getByRole("button", { name: "Enviarme un código" }).click();
     await expect(page.getByRole("status")).toContainText("Si los datos coinciden, te enviamos un código a tu correo.");
+    // El botón se desmonta: el foco va al campo del código y el aviso se lee con él (no cae al body).
+    await expect(page.getByLabel("Código de 6 dígitos")).toBeFocused();
+    await expect(page.getByLabel("Código de 6 dígitos")).toHaveAccessibleDescription(/Si los datos coinciden, te enviamos un código/);
     await pasaAxe(page, "recuperar: código");
 
     // El código del correo no se puede leer (en la BD solo vive su hash): se
@@ -277,6 +280,11 @@ test.describe("E2E · elegir y cancelar desde «Mi pedido» (3g)", () => {
 
     await principal.getByRole("button", { name: "Cancelar mi compra" }).click();
     await expect(principal.getByLabel("Código de 6 dígitos")).toBeVisible();
+    // El botón se desmonta: el foco va al campo del código y el aviso se lee con él (no cae al body).
+    await expect(principal.getByLabel("Código de 6 dígitos")).toBeFocused();
+    await expect(principal.getByLabel("Código de 6 dígitos")).toHaveAccessibleDescription(
+      "Te enviamos un código al correo de tu pedido.",
+    );
     const codigo = await codigoFresco(p.id, "cancelar_compra", () =>
       rpcServidor("solicitar_codigo_cancelacion", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
     );
@@ -323,6 +331,9 @@ test.describe("E2E · elegir y cancelar desde «Mi pedido» (3g)", () => {
     await pasaAxe(page, "elegir compensación");
     await principal.getByLabel("Saldo a favor en la tienda").check();
     await principal.getByRole("button", { name: "Continuar" }).click();
+    // Al pasar de «elegir» a «código» el foco va al campo y el aviso se lee con él (no cae al body).
+    await expect(principal.getByLabel("Código de 6 dígitos")).toBeFocused();
+    await expect(principal.getByLabel("Código de 6 dígitos")).toHaveAccessibleDescription(/Te enviamos un código al correo de tu pedido/);
     const codigo = await codigoFresco(p.id, "confirmar_compensacion", () =>
       rpcServidor("solicitar_codigo_confirmacion", {
         p_numero: p.numero, p_token: p.token, p_auth_uid: null,

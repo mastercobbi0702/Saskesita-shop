@@ -137,7 +137,7 @@ export function FormularioRecuperar({
       ) : (
         <form onSubmit={canjear} noValidate>
           {aviso ? (
-            <p role="status" className="mb-4 text-[14px] text-tinta">
+            <p id="recuperar-aviso" role="status" className="mb-4 text-[14px] text-tinta">
               {aviso}
             </p>
           ) : null}
@@ -151,9 +151,12 @@ export function FormularioRecuperar({
             inputMode="numeric"
             autoComplete="one-time-code"
             required
+            // Al pasar de «datos» a «código» el foco va al campo y el aviso se lee con él.
+            autoFocus
+            aria-describedby={aviso ? "recuperar-aviso recuperar-vigencia" : "recuperar-vigencia"}
             className={CAMPO}
           />
-          <p className="mt-2 text-[12.5px] text-gris">Vale 15 minutos. Revisa también tu correo no deseado.</p>
+          <p id="recuperar-vigencia" className="mt-2 text-[12.5px] text-gris">Vale 15 minutos. Revisa también tu correo no deseado.</p>
           <button type="submit" disabled={pendiente || codigo.length !== 6} className={BOTON}>
             Ver mi pedido
           </button>

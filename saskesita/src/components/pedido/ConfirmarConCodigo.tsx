@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { Resultado } from "@/lib/datos/acciones-mi-pedido";
 import { conFallo } from "@/lib/errores/codigos";
@@ -34,6 +34,7 @@ export function ConfirmarConCodigo({
   const [aviso, setAviso] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendiente, iniciar] = useTransition();
+  const idNota = useId();
 
   const correr = (accion: () => Promise<Resultado>, despues: () => void) =>
     iniciar(async () => {
@@ -70,7 +71,14 @@ export function ConfirmarConCodigo({
       ) : null}
       {fase === "seguro" ? (
         <div className="mt-3 flex flex-wrap gap-3">
-          <button type="button" disabled={pendiente} className={boton} onClick={() => correr(() => confirmar(null), terminar)}>
+          {/* El botón que abrió esta fase se desmonta: el foco pasa aquí y no cae al body. */}
+          <button
+            type="button"
+            autoFocus
+            disabled={pendiente}
+            className={boton}
+            onClick={() => correr(() => confirmar(null), terminar)}
+          >
             {textoConfirmar}
           </button>
           <button type="button" className="mt-3 text-[13px] text-tinta underline" onClick={() => setFase("inicio")}>
@@ -86,7 +94,10 @@ export function ConfirmarConCodigo({
             correr(() => confirmar(codigo), terminar);
           }}
         >
-          <p className="text-[13px] text-tinta">Te enviamos un código al correo de tu pedido.</p>
+          {/* Región viva montada con la fase: «Pedir otro código» cambia su texto y se anuncia. */}
+          <p id={idNota} role="status" className="text-[13px] text-tinta">
+            {aviso ?? "Te enviamos un código al correo de tu pedido."}
+          </p>
           <label className="mt-2 block text-[13.5px] text-tinta">
             Código de 6 dígitos
             <input
@@ -94,6 +105,9 @@ export function ConfirmarConCodigo({
               onChange={(e) => setCodigo(e.target.value.replace(/\D/g, "").slice(0, 6))}
               inputMode="numeric"
               autoComplete="one-time-code"
+              // El botón que abrió esta fase se desmonta: el foco va al campo y el aviso se lee con él.
+              autoFocus
+              aria-describedby={idNota}
               className="mt-1 block w-[180px] rounded-[10px] border border-linea bg-white px-3 py-2 text-[15px]"
             />
           </label>
@@ -108,11 +122,6 @@ export function ConfirmarConCodigo({
       {fase === "listo" ? (
         <p role="status" className="mt-3 text-[13.5px] text-verde-osc">
           {listo}
-        </p>
-      ) : null}
-      {aviso ? (
-        <p role="status" className="mt-3 text-[13px] text-tinta">
-          {aviso}
         </p>
       ) : null}
       {error ? (

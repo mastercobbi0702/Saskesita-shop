@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, type FormEvent } from "react";
+import { useId, useState, useTransition, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
@@ -79,6 +79,7 @@ export function EleccionCompensacion({
   const [nota, setNota] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendiente, iniciar] = useTransition();
+  const idNota = useId();
 
   if (c.estado === "credito_pendiente_cuenta") {
     return (
@@ -230,7 +231,7 @@ export function EleccionCompensacion({
           ) : (
             <>
               {nota ? (
-                <p role="status" className="text-[13px] text-tinta">
+                <p id={idNota} role="status" className="text-[13px] text-tinta">
                   {nota}
                 </p>
               ) : null}
@@ -241,6 +242,9 @@ export function EleccionCompensacion({
                   onChange={(e) => setCodigo(e.target.value.replace(/\D/g, "").slice(0, 6))}
                   inputMode="numeric"
                   autoComplete="one-time-code"
+                  // Al pasar de «elegir» a «código» el foco va al campo y el aviso se lee con él.
+                  autoFocus
+                  aria-describedby={nota ? idNota : undefined}
                   className={`${CAMPO} w-[180px]`}
                 />
               </label>
