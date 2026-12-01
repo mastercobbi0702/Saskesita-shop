@@ -249,3 +249,26 @@ describe("EleccionCompensacion · saldo a favor por reclamar", () => {
     expect(mp).not.toContain("Reembolso a mi cuenta bancaria");
   });
 });
+
+describe("CancelarCompra · devolución compensada (revisión final 3g)", () => {
+  const devolucion = { id: "d1", estado: "compensada" as const, devolver_hasta: null, enviar_antes_de: null };
+  const comp = (estado: CompensacionMiPedido["estado"]): CompensacionMiPedido => ({
+    id: "c1", causa: "revocacion", monto_de_pago: 300, monto_de_saldo: 0, bono_pct: 0,
+    opciones: ["reembolso", "credito"], estado, requiere_codigo: true, requiere_sesion: false,
+    sin_caducidad: false, reembolso_por: "transferencia",
+  });
+  const enDevolucion = (compensaciones: CompensacionMiPedido[]) =>
+    html({ estado: "entregado", paso: "entregado", cancelar: cancelar({ puede_cancelar: false, devolucion }), compensaciones });
+
+  it("con la compensación por elegir, manda a elegir arriba", () => {
+    expect(enDevolucion([comp("esperando_eleccion")])).toContain("elige arriba cómo recibir tu dinero");
+  });
+
+  it("ya elegida, no da una instrucción que ya no aplica: dice que el reembolso está en proceso", () => {
+    for (const estado of ["por_transferir", "transferido", "credito_emitido"] as const) {
+      const h = enDevolucion([comp(estado)]);
+      expect(h, estado).not.toContain("elige arriba");
+      expect(h, estado).toContain("Tu reembolso está en proceso");
+    }
+  });
+});

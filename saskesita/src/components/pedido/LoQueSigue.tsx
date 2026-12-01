@@ -294,6 +294,7 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
         porSesion={mi.por_sesion}
         activo={ctx.activo}
         whatsapp={ctx.whatsapp}
+        porElegir={mi.compensaciones.some((c) => c.estado === "esperando_eleccion")}
       />
     </section>
   );

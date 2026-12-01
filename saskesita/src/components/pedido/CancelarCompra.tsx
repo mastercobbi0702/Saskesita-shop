@@ -27,7 +27,8 @@ import { ConfirmarConCodigo } from "./ConfirmarConCodigo";
 const DEVOLUCION = {
   solicitada: "Recibimos tu solicitud de devolución.",
   recibida: "Recibimos tu pieza; estamos preparando tu reembolso.",
-  compensada: "Tu devolución está lista: elige arriba cómo recibir tu dinero.",
+  // «compensada» ya no cambia: «elige arriba» solo mientras haya una compensación por elegir.
+  compensada: "Recibimos tu pieza. Tu reembolso está en proceso.",
   rechazada: "No pudimos aceptar tu devolución; te escribimos con el motivo.",
 } as const;
 const ANTES_DEL_ENVIO: EstadoPedido[] = ["pendiente_pago", "por_validar", "preventa_anticipo", "pagado", "en_preparacion"];
@@ -41,6 +42,7 @@ export function CancelarCompra({
   porSesion,
   activo,
   whatsapp = null,
+  porElegir = false,
 }: {
   numero: string;
   estado: EstadoPedido;
@@ -49,6 +51,8 @@ export function CancelarCompra({
   porSesion: boolean;
   activo: boolean;
   whatsapp?: string | null;
+  /** Hay una compensación esperando la elección de la clienta (su tarjeta va arriba). */
+  porElegir?: boolean;
 }) {
   const router = useRouter();
   const [soloPreventa, setSoloPreventa] = useState(false);
@@ -72,7 +76,9 @@ export function CancelarCompra({
       <div className={CAJA}>
         <h3 className="mb-2 font-serif text-[16px] text-tinta">Tu devolución</h3>
         <p className="text-[13.5px] text-tinta">
-          {DEVOLUCION[d.estado]}
+          {d.estado === "compensada" && porElegir
+            ? "Tu devolución está lista: elige arriba cómo recibir tu dinero."
+            : DEVOLUCION[d.estado]}
           {d.estado === "solicitada" && d.enviar_antes_de
             ? ` Envía o entrega la pieza antes del ${fechaHoraCentro(d.enviar_antes_de)}.`
             : ""}
