@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
-import { consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
+import { consultaPg, pedidoConToken, rpcServidor } from "./helpers/pedido-confiable";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
 
 const CLAVE_CARRITO = "saskesita_carrito_v1";
@@ -165,5 +165,79 @@ test.describe("E2E · «Mi pedido» (3g)", () => {
     );
     await expect(page.getByText(p.email)).toHaveCount(0);
     await pasaAxe(page, "sin acceso");
+  });
+});
+
+test.describe("E2E · recuperar el pedido (3g)", () => {
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  test.beforeAll(async () => {
+    await asegurarConfig();
+  });
+  test.beforeEach(limpiarLimitesIp);
+  test.afterAll(async () => {
+    await limpiarTodo();
+  });
+
+  test("un enlace revocado lleva a recuperar, sin datos del pedido", async ({ page }) => {
+    const p = await pedidoConToken();
+    await rpcServidor("revocar_acceso", { p_token: p.token });
+    await page.goto(`/p/${p.token}`);
+    await expect(page).toHaveURL(/\/pedido\/recuperar\?motivo=vencido$/);
+    await expect(page.getByRole("heading", { name: "Recupera tu pedido", level: 1 })).toBeVisible();
+    await expect(page.getByText(/Tu enlace ya no funciona/)).toBeVisible();
+    await expect(page.getByText(p.email)).toHaveCount(0);
+    await pasaAxe(page, "enlace vencido");
+  });
+
+  test("número + correo + código abren el pedido con una recarga dura", async ({ page }) => {
+    const p = await pedidoConToken();
+    await page.goto("/pedido/recuperar");
+    await page.getByLabel("Número de pedido").fill(p.numero);
+    await page.getByLabel("Correo de tu pedido").fill(p.email);
+    await page.getByRole("button", { name: "Enviarme un código" }).click();
+    await expect(page.getByRole("status")).toContainText("Si los datos coinciden, te enviamos un código a tu correo.");
+    await pasaAxe(page, "recuperar: código");
+
+    // El código del correo no se puede leer (en la BD solo vive su hash): se
+    // espera a que el after() de la acción lo emita y se pide uno nuevo con
+    // service role, que invalida el anterior (3c).
+    await expect
+      .poll(async () =>
+        (await consultaPg<{ n: number }>(
+          "select count(*)::int n from public.codigos_acceso where pedido_id = $1 and proposito = 'recuperar_enlace'",
+          [p.id],
+        ))[0].n,
+      )
+      .toBe(1);
+    const { codigo } = await rpcServidor<{ codigo: string }>("solicitar_codigo", {
+      p_numero: p.numero, p_email: p.email,
+    });
+    await page.getByLabel("Código de 6 dígitos").fill(codigo);
+    await page.getByRole("button", { name: "Ver mi pedido" }).click();
+    await page.waitForURL(new RegExp(`/pedido/${p.numero}$`));
+    await expect(page.getByRole("heading", { name: `Pedido #${p.numero}`, level: 1 })).toBeVisible();
+  });
+
+  test("si se cae la conexión al pedir el código, avisa con un mensaje claro y deja reintentar", async ({ page }) => {
+    await page.goto("/pedido/recuperar");
+    // Residual 4 (P4): la Server Action rechaza (red caída): ni botón colgado ni código crudo.
+    await page.route("**/pedido/**", (ruta) =>
+      ruta.request().headers()["next-action"] ? ruta.abort("failed") : ruta.continue(),
+    );
+    await page.getByLabel("Número de pedido").fill("SK-00001");
+    await page.getByLabel("Correo de tu pedido").fill("clienta@ejemplo.test");
+    await page.getByRole("button", { name: "Enviarme un código" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "No pudimos completar la acción" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Enviarme un código" })).toBeEnabled();
+  });
+
+  test("/pedido y /p van con no-store, no-referrer y noindex", async ({ request }) => {
+    for (const ruta of ["/pedido/recuperar", "/p/no-es-un-token"]) {
+      const r = await request.get(ruta, { maxRedirects: 0 });
+      const h = r.headers();
+      expect(h["cache-control"], ruta).toContain("no-store");
+      expect(h["referrer-policy"], ruta).toBe("no-referrer");
+      expect(h["x-robots-tag"], ruta).toBe("noindex");
+    }
   });
 });
