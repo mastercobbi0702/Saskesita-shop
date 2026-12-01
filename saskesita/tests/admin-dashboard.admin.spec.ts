@@ -20,6 +20,7 @@ const ENLACES_SIDEBAR: { etiqueta: string | RegExp; href: string }[] = [
   // Con rondas por revisar el nombre accesible es «Comprobantes, N por revisar».
   { etiqueta: /^Comprobantes(, \d+ por revisar)?$/, href: "/panel/validacion-pagos" },
   { etiqueta: "Envíos", href: "/panel/envios" },
+  { etiqueta: "Reembolsos y créditos", href: "/panel/reembolsos" },
   { etiqueta: "Productos", href: "/panel/productos" },
   { etiqueta: "Clientes", href: "/panel/clientes" },
   { etiqueta: "Reportes", href: "/panel/reportes" },
