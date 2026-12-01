@@ -11,9 +11,7 @@ import { stickerPorClave } from "@/lib/stickers";
 import { presentacionEstado } from "@/lib/mi-pedido/estado-pedido";
 import { fechaCorta } from "@/lib/fecha-corta";
 import { ComprobantePedido } from "./_componentes/comprobante-pedido";
-import { TicketCompra } from "@/components/tienda/TicketCompra";
 import { BotonImprimirTicket } from "@/components/tienda/BotonImprimirTicket";
-import { PortalImpresion } from "@/components/tienda/PortalImpresion";
 import { nombrePaqueteria } from "@/lib/rastreo";
 
 export const metadata: Metadata = {
@@ -273,39 +271,6 @@ export default async function DetallePedidoPage({
           </div>
         </section>
       ) : null}
-
-      {/* Ticket imprimible/descargable: se monta en <body> con un portal y solo
-          aparece al imprimir (ver TicketCompra + @media print). */}
-      <PortalImpresion>
-        <TicketCompra
-          numero={pedido.numero}
-          fechaISO={pedido.creado_en}
-          email={pedido.email}
-          items={items.map((it) => ({
-            nombre: it.producto_nombre,
-            variante: it.variante_desc,
-            esPreventa: it.es_preventa,
-            cantidad: it.cantidad,
-            precioUnitario: it.precio_unitario,
-          }))}
-          subtotal={pedido.subtotal}
-          envio={pedido.envio_costo}
-          montoFinal={{ label: "Total", monto: pedido.total }}
-          metodoPago={pedido.metodo_pago}
-          paqueteria={pedido.paqueteria}
-          direccion={
-            dir && {
-              nombre: dir.nombre_destinatario,
-              calle: dir.calle,
-              ciudad: dir.ciudad,
-              estado: dir.estado,
-              cp: dir.cp,
-              puntoEntrega: dir.punto_entrega,
-            }
-          }
-          negocio={{ nombre: "Saskesita", sitio: "saskesitashop.com.mx" }}
-        />
-      </PortalImpresion>
     </>
   );
 }
