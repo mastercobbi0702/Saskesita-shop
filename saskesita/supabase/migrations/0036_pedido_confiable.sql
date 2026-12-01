@@ -7012,6 +7012,264 @@ $$;
 revoke all on function public.marcar_devolucion_enviada(uuid, text, timestamptz) from public, anon, authenticated;
 grant execute on function public.marcar_devolucion_enviada(uuid, text, timestamptz) to authenticated;
 
+-- ════════════════════════════════════════════════════════════════════════════
+-- E7 · Devolución recibida (T20) y rechazo (A.2)
+-- ════════════════════════════════════════════════════════════════════════════
+create or replace function public.marcar_devolucion_recibida(
+  p_devolucion_id uuid, p_nota text, p_punto_entrega text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid    uuid;
+  v        public.pedidos;
+  d        public.devoluciones;
+  v_items  uuid[];
+  v_full   boolean;
+  v_espera boolean;
+  v_valor  numeric;
+  v_dp     numeric;
+  v_ds     numeric;
+  v_extra  numeric := 0;
+  v_comp   uuid;
+  b        record;
+  r        record;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_punto_entrega is not null and p_punto_entrega not in (
+       'Walmart Las Palmas Diamante (Colosio)', 'Zócalo de Acapulco', 'Galerías Acapulco', 'Galerías Diana') then
+    return jsonb_build_object('ok', false, 'error', 'PUNTO_INVALIDO');
+  end if;
+  select pedido_id into v_pid from public.devoluciones where id = p_devolucion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+
+  v := public._bloquear_pedido(v_pid);
+  select * into d from public.devoluciones where id = p_devolucion_id for update;
+  -- 'recibida' también en revocación: una pieza con Bp + Bs = 0 no genera compensación.
+  if d.estado in ('compensada', 'recibida') then
+    return jsonb_build_object('ok', true, 'ya_recibida', true, 'estado', d.estado,
+                              'compensacion_id', d.compensacion_id);
+  end if;
+  -- H5 (n.º 3, T21): la reversa de la pena regresa el pedido a esperar la preventa
+  -- (preventa_anticipo y, con el comprobante a tiempo, por_validar; después pagado o
+  -- en_preparacion) con lo de existencia ya enviado. Una devolución abierta de esas piezas
+  -- se recibe igual (A.3 sin excepción); la preventa, que no ha salido, queda fuera.
+  v_espera := v.existencia_enviada_en is not null
+              and v.estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion');
+  if d.estado <> 'solicitada'
+     or (d.tipo = 'revocacion'
+         and not (v.estado in ('enviado', 'en_reparto', 'entregado') or v_espera)) then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+
+  -- COH-09: si no avisó de la guía, cuenta el día en que la entregó.
+  update public.devoluciones
+     set estado = 'recibida',
+         recibida_en = now(),
+         enviado_en = coalesce(enviado_en, now()),
+         medio_regreso = case when p_punto_entrega is not null then 'en_persona'
+                              else coalesce(medio_regreso, 'paqueteria') end,
+         punto_entrega = coalesce(p_punto_entrega, punto_entrega),
+         nota = concat_ws(' · ', nota, nullif(btrim(coalesce(p_nota, '')), ''))
+   where id = d.id;
+
+  if d.tipo <> 'revocacion' then
+    return jsonb_build_object('ok', true, 'estado', 'recibida', 'compensacion_id', null, 'total', false);
+  end if;
+
+  select coalesce(array_agg(i.id order by i.id), '{}') into v_items
+    from public.pedido_items i
+   where i.pedido_id = v.id and i.cancelado_en is null
+     and (d.pedido_item_ids is null or i.id = any (d.pedido_item_ids))
+     and (not v_espera or not i.es_preventa);
+  -- Nada que reingresar (los renglones ya se habían cancelado): queda recibida, sin T20.
+  if cardinality(v_items) = 0 then
+    return jsonb_build_object('ok', true, 'estado', 'recibida', 'compensacion_id', null, 'total', false);
+  end if;
+  v_full := not v_espera
+            and not exists (select 1 from public.pedido_items i
+                             where i.pedido_id = v.id and i.cancelado_en is null
+                               and not (i.id = any (v_items)));
+
+  -- Reingreso de lo que volvió (el enum motivo_movimiento no tiene valor propio: se usa «ajuste» con la nota).
+  for r in select variante_id, sum(cantidad)::int as c
+             from public.pedido_items
+            where id = any (v_items) and variante_id is not null
+            group by variante_id
+            order by variante_id
+  loop
+    perform public.ajustar_inventario(r.variante_id, r.c, 'ajuste', 'devolución ' || v.numero);
+  end loop;
+
+  if v_full then
+    -- Cancelación total (3b, mapa §3.2): sin lo que retuvo L2; se mide antes de cancelar.
+    select * into b from public._bolsa_caida(v.id);
+    -- L1 del maestro: el 100 % de lo pagado, envío de ida incluido (salvo la bandera del abogado).
+    v_dp := greatest(b.bp, 0);
+    -- A.1.1 (L1): el envío extra que sí se prestó no se devuelve (mismo criterio que _cancelacion_clienta).
+    if v.existencia_enviada_en is not null then
+      select coalesce(sum(coalesce(g.monto_recibido, g.monto)), 0) into v_extra
+        from public.pagos g
+       where g.pedido_id = v.id and g.concepto = 'envio_extra' and g.estado = 'aprobado';
+      v_dp := greatest(v_dp - v_extra, 0);
+    end if;
+    if coalesce((public._config('banderas_legales') ->> 'revocacion_descuenta_envio')::boolean, false) then
+      -- Solo el envío que sigue dentro de Bp: el original ya compensado (envio_no_prestado) no se descuenta dos veces.
+      v_dp := greatest(v_dp - greatest(v.envio_costo - coalesce(
+                (select sum(k.monto_de_pago) from public.compensaciones k
+                  where k.pedido_id = v.id and k.causa = 'envio_no_prestado' and k.pago_id is null
+                    and k.estado not in ('cancelada', 'sin_efecto', 'propuesta')), 0), 0), 0);
+    end if;
+    v_ds := greatest(b.bs, 0);
+    perform set_config('saskesita.aviso_especifico', 'on', true);
+    -- T20. También desde enviado/en_reparto: la pieza volvió aunque nadie marcó la entrega.
+    update public.pedidos
+       set estado = 'cancelado',
+           cancelado_origen = 'clienta',
+           cancelado_en = now(),
+           cancelado_por = auth.uid(),
+           credito_devuelto = true,
+           motivo_cancelacion = 'Devolución recibida: la clienta canceló su compra'
+     where id = v.id;
+  else
+    -- COH-06: parcial = solo esas piezas, sin envío, con el descuento del pedido prorrateado.
+    select round(sum(i.precio_unitario * i.cantidad)
+                 * coalesce(1 - coalesce(v.descuento, 0) / nullif(v.subtotal, 0), 1), 2)
+      into v_valor
+      from public.pedido_items i
+     where i.id = any (v_items);
+    select * into b from public._bolsa(v.id);
+    v_dp := least(v_valor, greatest(b.bp, 0));
+    v_ds := least(v_valor - v_dp, greatest(b.bs, 0));
+    update public.pedido_items
+       set cancelado_en = now(), cancelacion_causa = 'revocacion'
+     where id = any (v_items);
+  end if;
+
+  if v_dp + v_ds > 0 then
+    v_comp := public._crear_compensacion(v.id, 'revocacion', public._opciones_devolucion(v.id), v_dp, v_ds,
+                                         null, case when v_full then null else v_items end);
+    update public.compensaciones set devolucion_id = d.id where id = v_comp;
+    update public.devoluciones set estado = 'compensada', compensacion_id = v_comp where id = d.id;
+  end if;
+
+  perform public._encolar_aviso(v.id, 'devolucion_recibida', 'clienta',
+    jsonb_strip_nulls(jsonb_build_object('devolucion_id', d.id, 'compensacion_id', v_comp)),
+    'devolucion_recibida:' || d.id, now() + interval '7 days');
+
+  return jsonb_build_object('ok', true, 'estado', case when v_comp is null then 'recibida' else 'compensada' end,
+                            'compensacion_id', v_comp, 'total', v_full);
+end;
+$$;
+revoke all on function public.marcar_devolucion_recibida(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.marcar_devolucion_recibida(uuid, text, text) to authenticated;
+
+-- [P] Rechazo con motivo de lista cerrada (NMX 5.2.1.4; a validar por el abogado).
+create or replace function public.rechazar_devolucion(p_devolucion_id uuid, p_motivo text, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid uuid;
+  d     public.devoluciones;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_motivo is null or p_motivo not in ('pieza_usada', 'incompleta', 'sin_empaque') then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  select pedido_id into v_pid from public.devoluciones where id = p_devolucion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+  perform public._bloquear_pedido(v_pid);
+  select * into d from public.devoluciones where id = p_devolucion_id for update;
+  if d.estado = 'rechazada' then
+    return jsonb_build_object('ok', true, 'ya_rechazada', true);
+  end if;
+  if d.estado not in ('solicitada', 'recibida') then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+
+  update public.devoluciones
+     set estado = 'rechazada',
+         motivo_rechazo = p_motivo,
+         nota = concat_ws(' · ', nota, nullif(btrim(coalesce(p_nota, '')), ''))
+   where id = d.id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.rechazar_devolucion(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.rechazar_devolucion(uuid, text, text) to authenticated;
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- E7b · Puntos tras la reversa de la pena (n.º 16, H4)
+-- ════════════════════════════════════════════════════════════════════════════
+-- Redefine la de §B (mapa §4.1). Otorga la diferencia entre lo que corresponde a la base
+-- vigente y lo ya otorgado (neto de «Compra» menos «Cancelación»): con neto 0 se comporta
+-- igual; pagado → en_preparacion → enviado no duplica, y tras la reversa de la pena, cuando la
+-- preventa reactivada se liquida y el pedido vuelve a pagado, otorga solo los de la preventa.
+-- La rama de cancelación no cambia.
+create or replace function public.puntos_segun_estado_pedido()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_neto   int;
+  v_puntos int;
+  v_base   numeric;
+begin
+  if new.cliente_id is null or new.estado is not distinct from old.estado then
+    return new;
+  end if;
+
+  select coalesce(sum(delta), 0)::int into v_neto
+    from public.movimientos_puntos
+   where pedido_id = new.id;
+
+  if new.estado in ('pagado', 'en_preparacion', 'enviado', 'en_reparto', 'entregado')
+     and not exists (select 1 from public.pagos pg
+                      where pg.pedido_id = new.id and pg.estado = 'pendiente'
+                        and pg.monto > 0 and pg.cerrado_en is null) then
+    -- Los renglones cancelados no suman.
+    select new.subtotal - coalesce(sum(i.precio_unitario * i.cantidad), 0) into v_base
+      from public.pedido_items i
+     where i.pedido_id = new.id and i.cancelado_en is not null;
+    v_puntos := floor(greatest(v_base, 0) / 100)::int - greatest(v_neto, 0);
+    if v_puntos > 0 then
+      insert into public.cuenta_puntos as cp (cliente_id, puntos)
+        values (new.cliente_id, v_puntos)
+        on conflict (cliente_id) do update
+          set puntos = cp.puntos + excluded.puntos,
+              actualizado_en = now();
+      insert into public.movimientos_puntos(cliente_id, delta, motivo, pedido_id)
+        values (new.cliente_id, v_puntos, 'Compra ' || new.numero, new.id);
+    end if;
+
+  elsif new.estado = 'cancelado' and v_neto > 0 then
+    update public.cuenta_puntos
+       set puntos = puntos - v_neto, actualizado_en = now()
+     where cliente_id = new.cliente_id;
+    insert into public.movimientos_puntos(cliente_id, delta, motivo, pedido_id)
+      values (new.cliente_id, -v_neto, 'Cancelación ' || new.numero, new.id);
+  end if;
+
+  return new;
+end;
+$$;
+revoke all on function public.puntos_segun_estado_pedido() from public, anon, authenticated, service_role;
+
 -- <<< 0036 §E
 
 
