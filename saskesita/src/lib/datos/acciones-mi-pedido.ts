@@ -1,0 +1,161 @@
+"use server";
+
+/**
+ * Server Actions de «Mi pedido» (fase 3g; spec §3.5, §3.8, §4, §5 y A.2).
+ *
+ * Todas llaman a la BD con SERVICE ROLE: las RPC de «Mi pedido» no son
+ * ejecutables por anon ni authenticated (3c). El acceso lo da el token de la
+ * cookie `sk_token` (ruta del pedido) o el uid de la sesión, que la BD revisa
+ * con `_acceso_pedido`. Cada acción empieza con `exigirMismoOrigen()`; las que
+ * pueden abusarse llevan un límite por IP que falla cerrado. Los errores de
+ * negocio vuelven como `{ ok: false, error }` con el mensaje de
+ * `mensajeDeError`; nada de esto lanza, salvo un origen ajeno.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { after } from "next/server";
+import { leerTokenPedido } from "@/lib/acceso/cookie";
+import {
+  EXTENSION_POR_MIME,
+  MIME_POR_EXTENSION,
+  TAMANO_MAXIMO,
+  esMimeComprobante,
+  firmaCoincide,
+} from "@/lib/archivos/firma-archivo";
+import { obtenerUsuario } from "@/lib/auth/session";
+import { procesarAvisos } from "@/lib/avisos/procesar";
+import { codigoDe, mensajeDeError } from "@/lib/errores/codigos";
+import { capturarError } from "@/lib/observabilidad";
+import { exigirMismoOrigen } from "@/lib/seguridad/origen";
+import { limitePorIp } from "@/lib/seguridad/rate-limit";
+import { crearClienteAdmin } from "@/lib/supabase/admin";
+
+export type Resultado<T extends object = object> =
+  | ({ ok: true } & T)
+  | { ok: false; error: string };
+
+type Datos = Record<string, unknown>;
+type Llamada = { ok: true; d: Datos } | { ok: false; error: string };
+
+const DEMASIADOS = { ok: false as const, error: mensajeDeError("DEMASIADOS_INTENTOS") };
+
+/** Cliente sin tipos de la BD: las RPC se nombran por texto. */
+function admin(): SupabaseClient | null {
+  return crearClienteAdmin() as unknown as SupabaseClient | null;
+}
+
+/** Lo que identifica a quien pide: token de la cookie de ese pedido y uid de la sesión. */
+async function acceso(numero: string) {
+  const [token, usuario] = await Promise.all([leerTokenPedido(numero), obtenerUsuario()]);
+  return { p_numero: numero, p_token: token, p_auth_uid: usuario?.id ?? null };
+}
+
+/** Llama una RPC de servidor y normaliza su error a un mensaje para la clienta. */
+async function llamar(fn: string, args: Datos): Promise<Llamada> {
+  const sb = admin();
+  if (!sb) {
+    capturarError("mi_pedido.sin_service_role", new Error("falta SUPABASE_SERVICE_ROLE_KEY"), { fn });
+    return { ok: false, error: mensajeDeError(null) };
+  }
+  const { data, error } = await sb.rpc(fn, args);
+  if (error) {
+    const codigo = codigoDe(error.message);
+    if (!codigo) capturarError(`mi_pedido.${fn}`, error, {});
+    return { ok: false, error: mensajeDeError(codigo) };
+  }
+  const d = (data ?? {}) as Datos;
+  if (d.ok === false || (d.enviar === false && typeof d.error === "string")) {
+    return { ok: false, error: mensajeDeError(String(d.error ?? "")) };
+  }
+  return { ok: true, d };
+}
+
+/** Manda los avisos encolados después de responder (spec §3.8, after.md). */
+function avisar(pedidoId?: string): void {
+  after(() =>
+    procesarAvisos(pedidoId ? { pedidoId } : { limite: 10 })
+      .then(() => undefined)
+      .catch((e) => capturarError("mi_pedido.avisos", e, {})),
+  );
+}
+
+// ─── Subida del comprobante (spec §5) ────────────────────────────────────────
+
+export async function prepararSubidaAction(
+  numero: string,
+  mime: string,
+  tamano: number,
+  modo: "agregar" | "reemplazar",
+  reemplazaId: string | null = null,
+): Promise<Resultado<{ ruta: string; token: string }>> {
+  await exigirMismoOrigen();
+  if (!(await limitePorIp("subir", 10, 600))) return DEMASIADOS;
+  if (!esMimeComprobante(mime) || !(tamano > 0 && tamano <= TAMANO_MAXIMO)) {
+    return { ok: false, error: mensajeDeError("ARCHIVO_INVALIDO") };
+  }
+  const r = await llamar("autorizar_subida_comprobante", {
+    ...(await acceso(numero)),
+    p_mime: mime,
+    p_tamano: Math.floor(tamano),
+    p_modo: modo,
+    p_reemplaza_id: reemplazaId,
+  });
+  if (!r.ok) return r;
+  const extension = String(r.d.extension ?? EXTENSION_POR_MIME[mime]);
+  const ruta = `${String(r.d.prefijo)}${randomUUID()}.${extension}`;
+  const { data, error } = await admin()!
+    .storage.from("comprobantes")
+    .createSignedUploadUrl(ruta, { upsert: false });
+  if (error || !data) {
+    capturarError("mi_pedido.firma_subida", error ?? new Error("sin datos"), {});
+    return { ok: false, error: mensajeDeError(null) };
+  }
+  return { ok: true, ruta, token: data.token };
+}
+
+export async function confirmarSubidaAction(
+  numero: string,
+  ruta: string,
+  modo: "agregar" | "reemplazar",
+  reemplazaId: string | null = null,
+): Promise<Resultado> {
+  await exigirMismoOrigen();
+  if (!(await limitePorIp("confirmar", 10, 600))) return DEMASIADOS;
+  const quien = await acceso(numero);
+
+  // Primero el contexto: la ruta debe ser de ESTE pedido y ESTE pago.
+  const ctx = await llamar("contexto_subida", quien);
+  if (!ctx.ok) return ctx;
+  const prefijo = String(ctx.d.prefijo);
+  const nombre = ruta.startsWith(prefijo) ? ruta.slice(prefijo.length) : "";
+  const m = /^[0-9a-f-]{36}\.(png|jpg|webp|pdf)$/.exec(nombre);
+  if (!m) return { ok: false, error: mensajeDeError("RUTA_INVALIDA") };
+
+  const bucket = admin()!.storage.from("comprobantes");
+  const { data: blob, error } = await bucket.download(ruta);
+  if (error || !blob) return { ok: false, error: mensajeDeError("ARCHIVO_INVALIDO") };
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const mime = MIME_POR_EXTENSION[m[1]];
+  const tipoGuardado = blob.type.split(";")[0].trim();
+  if (
+    bytes.length === 0 ||
+    bytes.length > TAMANO_MAXIMO ||
+    (tipoGuardado && tipoGuardado !== mime) ||
+    !firmaCoincide(bytes, mime)
+  ) {
+    // Solo ese objeto, y solo porque la ruta ya se validó dentro del prefijo.
+    await bucket.remove([ruta]);
+    return { ok: false, error: mensajeDeError("ARCHIVO_INVALIDO") };
+  }
+
+  const r = await llamar("registrar_comprobante", {
+    ...quien,
+    p_ruta: ruta,
+    p_sha256: createHash("sha256").update(bytes).digest("hex"),
+    p_modo: modo,
+    p_reemplaza_id: reemplazaId,
+  });
+  if (!r.ok) return r;
+  avisar(String(ctx.d.pedido_id));
+  return { ok: true };
+}
