@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 
 /**
@@ -14,6 +15,13 @@ import { test, expect } from "./fixtures";
 
 const UMBRAL_BAJO = 3;
 
+// Solo los renglones del inventario: el banner de alertas del panel también
+// pinta <li> dentro de <main> y saldría primero.
+const renglones = (page: Page) =>
+  page
+    .getByRole("listitem")
+    .filter({ has: page.getByText("Stock", { exact: true }) });
+
 test.describe("Panel · Inventario (/panel/inventario)", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/panel/inventario");
@@ -29,7 +37,7 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
   test("lista al menos una variante con su producto y stock", async ({
     page,
   }) => {
-    const items = page.getByRole("listitem");
+    const items = renglones(page);
     const total = await items.count();
     expect(total).toBeGreaterThanOrEqual(1);
 
@@ -42,7 +50,7 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
   test("cada variante tiene los controles de ajuste rápido (+/−, motivo, guardar)", async ({
     page,
   }) => {
-    const primera = page.getByRole("listitem").first();
+    const primera = renglones(page).first();
 
     // Stepper +/−.
     await expect(
@@ -68,7 +76,7 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
   test("el stepper actualiza la vista previa y habilita Guardar (sin guardar)", async ({
     page,
   }) => {
-    const primera = page.getByRole("listitem").first();
+    const primera = renglones(page).first();
     const guardar = primera.getByRole("button", { name: "Guardar" });
 
     // Al sumar uno, el botón Guardar se habilita (cambio pendiente, estado local).
