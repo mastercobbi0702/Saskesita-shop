@@ -6514,6 +6514,200 @@ end;
 $$;
 revoke all on function public._cancelar_pedido_interno(uuid, text, text) from public, anon, authenticated, service_role;
 
+-- ════════════════════════════════════════════════════════════════════════════
+-- E3 · L1 «Cancelar mi compra» (A.2): núcleo y RPC de la clienta
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- Idempotencia: si la clienta ya canceló eso, devuelve el mismo resultado.
+create or replace function public._cancelacion_ya_hecha(p_pedido_id uuid, p_item_ids uuid[])
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+           when p_item_ids is null and p.estado = 'cancelado' and p.cancelado_origen = 'clienta' then
+             jsonb_build_object('ok', true, 'ya_cancelado', true, 'total', true, 'estado', 'cancelado',
+               'compensacion_id', (select c.id from public.compensaciones c
+                                    where c.pedido_id = p.id and c.causa = 'revocacion'
+                                    order by c.creado_en limit 1))
+           when p_item_ids is not null and cardinality(p_item_ids) > 0
+                and not exists (select 1 from unnest(p_item_ids) as x(id)
+                                 where not exists (select 1 from public.pedido_items i
+                                                    where i.id = x.id and i.pedido_id = p.id
+                                                      and i.cancelacion_causa = 'revocacion')) then
+             jsonb_build_object('ok', true, 'ya_cancelado', true, 'total', false, 'estado', p.estado,
+               'compensacion_id', (select cr.compensacion_id from public.compensacion_renglones cr
+                                    where cr.pedido_item_id = p_item_ids[1]))
+         end
+    from public.pedidos p
+   where p.id = p_pedido_id;
+$$;
+revoke all on function public._cancelacion_ya_hecha(uuid, uuid[]) from public, anon, authenticated, service_role;
+
+-- Solo la preventa: la Tarea 4 reemplaza este stub.
+create or replace function public._cancelacion_clienta_parcial(p_pedido_id uuid, p_item_ids uuid[])
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  raise exception 'SOLO_PREVENTA_CANCELABLE';
+end;
+$$;
+revoke all on function public._cancelacion_clienta_parcial(uuid, uuid[]) from public, anon, authenticated, service_role;
+
+-- Núcleo de L1, compartido por la clienta y el panel. Quien llama ya bloqueó pagos y pedido,
+-- revisó el acceso (o el rol) y fijó la hora del aviso. Errores de negocio antes de escribir.
+create or replace function public._cancelacion_clienta(
+  p_pedido_id uuid, p_avisado_en timestamptz, p_item_ids uuid[], p_constancia jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v        public.pedidos;
+  v_limite timestamptz;
+  v_total  boolean := p_item_ids is null;
+  v_comp   uuid;
+  v_res    jsonb;
+  b        record;
+  v_sufijo text := '';
+begin
+  select * into v from public.pedidos where id = p_pedido_id for update;
+  if v.estado not in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado', 'en_preparacion') then
+    return jsonb_build_object('ok', false, 'error', 'PEDIDO_CERRADO');
+  end if;
+
+  -- T&C 8.1: en preventa, el 100 % dura hasta el último día de gracia; después aplica L2.
+  select max(pg.vence_en + make_interval(days => coalesce(public._plazo('gracia_liquidar_dias'), 3)::int))
+    into v_limite
+    from public.pagos pg
+   where pg.pedido_id = p_pedido_id and pg.concepto = 'saldo' and pg.estado = 'pendiente'
+     and pg.cerrado_en is null and pg.vence_en is not null;
+  if v_limite is not null and p_avisado_en > v_limite then
+    return jsonb_build_object('ok', false, 'error', 'FUERA_DE_PLAZO');
+  end if;
+
+  if not v_total then
+    if exists (select 1 from unnest(p_item_ids) as x(id)
+                where not exists (select 1 from public.pedido_items i
+                                   where i.id = x.id and i.pedido_id = p_pedido_id
+                                     and i.es_preventa and i.cancelado_en is null)) then
+      return jsonb_build_object('ok', false, 'error', 'SOLO_PREVENTA_CANCELABLE');
+    end if;
+    -- Si esos renglones son todo lo que queda activo, es la cancelación del pedido completo.
+    v_total := not exists (select 1 from public.pedido_items i
+                            where i.pedido_id = p_pedido_id and i.cancelado_en is null
+                              and not (i.id = any (p_item_ids)));
+    -- Antes del anticipo verificado, cancelar una parte exigiría rehacer el pago inicial.
+    if not v_total and v.estado <> 'preventa_anticipo' then
+      return jsonb_build_object('ok', false, 'error', 'SOLO_PREVENTA_CANCELABLE');
+    end if;
+  end if;
+
+  -- Decisión 7 (verificación cruzada): si lo de existencia ya salió, solo se cancela la
+  -- preventa; esas piezas se devuelven con «Quiero devolverlo» cuando lleguen. Si ya se
+  -- devolvió todo (o la reversa de la pena dejó el pedido en preventa_anticipo), solo quedan
+  -- renglones de preventa y el pedido completo sí se cancela (H5, n.º 3).
+  if v_total and v.existencia_enviada_en is not null
+     and exists (select 1 from public.pedido_items i
+                  where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa) then
+    return jsonb_build_object('ok', false, 'error', 'SOLO_PREVENTA_CANCELABLE');
+  end if;
+
+  if v_total then
+    -- A.2: antes de la revocación, las ofertas de retraso vivas quedan sin efecto. En la parcial
+    -- lo hace _cancelar_renglones_preventa (3d) con causa revocacion, que además devuelve al
+    -- detector los otros renglones de una oferta compartida (retraso_ofrecido_en = null).
+    with sin_efecto as (
+      update public.compensaciones c
+         set estado = 'sin_efecto',
+             nota = concat_ws(' · ', c.nota, 'Sin efecto: la clienta canceló'),
+             actualizado_en = now()
+       where c.pedido_id = p_pedido_id and c.causa = 'retraso'
+         and c.estado in ('propuesta', 'esperando_eleccion')
+      returning c.id)
+    delete from public.compensacion_renglones cr using sin_efecto s where cr.compensacion_id = s.id;
+    perform public._cancelar_pedido_interno(p_pedido_id, 'clienta', 'La clienta canceló su compra');
+    -- A.2 (COH-11): la cancelación cuenta desde el aviso, no desde el clic.
+    update public.pedidos set cancelado_en = least(p_avisado_en, now()) where id = p_pedido_id;
+    -- fase 5: repartir_fila
+    -- Cancelación total (3b, mapa §3.2): sin lo que retuvo L2. Después de cancelar es
+    -- idempotente: las ofertas ya están sin efecto y Sr ya trae lo que se repuso.
+    select * into b from public._bolsa_caida(p_pedido_id);
+    if b.bp > 0 or b.bs > 0 then
+      v_comp := public._crear_compensacion(p_pedido_id, 'revocacion', public._opciones_devolucion(p_pedido_id),
+                                           greatest(b.bp, 0), greatest(b.bs, 0));
+    end if;
+  else
+    v_res := public._cancelacion_clienta_parcial(p_pedido_id, p_item_ids);
+    v_comp := (v_res ->> 'compensacion_id')::uuid;
+    v_sufijo := ':' || floor(extract(epoch from now()))::bigint;
+  end if;
+
+  if v_comp is not null and p_constancia is not null then
+    update public.compensaciones set constancia = p_constancia where id = v_comp;
+  end if;
+
+  perform public._encolar_aviso(p_pedido_id, 'cancelaste_tu_compra', 'clienta',
+    jsonb_strip_nulls(jsonb_build_object('compensacion_id', v_comp)),
+    'cancelaste_tu_compra:' || p_pedido_id || v_sufijo, now() + interval '7 days');
+  perform public._encolar_aviso(p_pedido_id, 'tienda_cancelacion_clienta', 'tienda',
+    jsonb_strip_nulls(jsonb_build_object('compensacion_id', v_comp)),
+    'cancel:' || p_pedido_id || v_sufijo, now() + interval '24 hours');
+
+  return jsonb_build_object('ok', true, 'total', v_total, 'compensacion_id', v_comp,
+    'estado', (select estado from public.pedidos where id = p_pedido_id));
+end;
+$$;
+revoke all on function public._cancelacion_clienta(uuid, timestamptz, uuid[], jsonb) from public, anon, authenticated, service_role;
+
+-- [S] «Cancelar mi compra». Por enlace exige el código; con la sesión de la dueña basta la sesión.
+create or replace function public.cancelar_por_clienta(
+  p_numero text, p_token text, p_auth_uid uuid, p_codigo text, p_item_ids uuid[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc     record;
+  v         public.pedidos;
+  v_prev    jsonb;
+  v_avisado timestamptz;
+begin
+  perform public._solo_servidor();
+  p_item_ids := nullif(p_item_ids, '{}');
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+
+  v := public._bloquear_pedido(v_acc.pedido_id);
+  v_prev := public._cancelacion_ya_hecha(v.id, p_item_ids);
+  if v_prev is not null then
+    return v_prev;
+  end if;
+
+  if v_acc.por_sesion and p_codigo is null then
+    v_avisado := now();
+  else
+    v_avisado := public._canjear_codigo_pedido(v.id, 'cancelar_compra', p_codigo, null);
+    if v_avisado is null then
+      return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+    end if;
+  end if;
+
+  return public._cancelacion_clienta(v.id, v_avisado, p_item_ids, null);
+end;
+$$;
+revoke all on function public.cancelar_por_clienta(text, text, uuid, text, uuid[]) from public, anon, authenticated;
+grant execute on function public.cancelar_por_clienta(text, text, uuid, text, uuid[]) to service_role;
+
 -- <<< 0036 §E
 
 
