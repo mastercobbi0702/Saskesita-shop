@@ -1,32 +1,36 @@
 "use server";
 
-import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import {
+  ESTADOS_CON_FORMULARIO,
   PAQUETERIAS,
   requiereSaldoLiquidado,
   transicionPermitida,
 } from "@/lib/envios";
-import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
-import { correoPedidoEnviado } from "@/lib/correo/plantillas";
-import type { EstadoPedido, Paqueteria } from "@/types/database";
+import { mensajeDeError } from "@/lib/errores/codigos";
+import { exigirMismoOrigen } from "@/lib/seguridad/origen";
+import { createClient } from "@/lib/supabase/server";
+import type { EstadoPedido, MetodoPago, Paqueteria } from "@/types/database";
+import { avisarDespues, codigoDeError } from "./resultado-panel";
 
 /**
- * Mensaje de error cuando un pedido de preventa intenta salir (prepararse o
- * enviarse) con saldo aún sin liquidar.
+ * Server Actions de gestión de envíos / estado de pedidos (spec §8.5).
+ *
+ * El personal escribe directo sobre `pedidos` (política `pedidos_admin_all`) y
+ * la BD revisa la matriz (trg_pedidos_escritura_directa). Aquí se valida antes
+ * para dar un error amable. Sin correos directos: el trigger 7 (3f) encola
+ * `enviado`, `guia_actualizada`, etc., y `avisarDespues` los manda.
  */
+
+export type ResultadoEnvio = { ok: true } | { ok: false; error: string };
+
 const ERROR_SALDO_PREVENTA =
   "No se puede enviar: hay saldo de preventa pendiente de liquidar.";
 
-/**
- * ¿El pedido tiene algún renglón de preventa con saldo pendiente (>0)?
- * Se usa para bloquear el avance a `en_preparacion`/`enviado` antes de cobrar
- * el saldo de la preventa.
- */
-async function tieneSaldoPreventaPendiente(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  pedidoId: string,
-): Promise<boolean> {
+type Cliente = Awaited<ReturnType<typeof createClient>>;
+
+/** ¿El pedido tiene algún renglón de preventa con saldo pendiente (>0)? */
+async function tieneSaldoPreventaPendiente(supabase: Cliente, pedidoId: string): Promise<boolean> {
   const { data } = await supabase
     .from("pedido_items")
     .select("id")
@@ -37,147 +41,83 @@ async function tieneSaldoPreventaPendiente(
   return (data?.length ?? 0) > 0;
 }
 
-/**
- * Server Actions de gestión de envíos / estado de pedidos.
- *
- * El admin escribe directamente sobre `pedidos` apoyándose en la política RLS
- * `pedidos_admin_all` (no se usa la service_role). Aun así validamos primero
- * que el usuario sea personal administrativo activo, como defensa en
- * profundidad y para devolver un error amable. Las constantes/helpers de
- * estados viven en `@/lib/envios` (un archivo "use server" solo exporta async).
- *
- * Tras un éxito, el cliente debe llamar a `router.refresh()`.
- */
+/** Gestión de envíos: administradora y auxiliar con la cuenta activa. */
+async function esPersonalDeEnvios(): Promise<boolean> {
+  const admin = await obtenerUsuarioAdmin();
+  return !!admin && admin.activo && ["administradora", "auxiliar"].includes(admin.rol);
+}
 
-export type ResultadoEnvio = { ok: true } | { ok: false; error: string };
-
-/**
- * Cambia el estado de un pedido, validando que la transición esté permitida
- * según el estado actual leído de la base de datos.
- */
+/** Cambia el estado de un pedido dentro de la matriz de logística. */
 export async function cambiarEstadoPedidoAction(
   pedidoId: string,
   nuevoEstado: EstadoPedido,
 ): Promise<ResultadoEnvio> {
-  // Gestión de envíos: la abren administradora y auxiliar (cuenta activa).
-  const admin = await obtenerUsuarioAdmin();
-  if (
-    !admin ||
-    !admin.activo ||
-    !["administradora", "auxiliar"].includes(admin.rol)
-  ) {
-    return { ok: false, error: "No autorizado." };
-  }
+  await exigirMismoOrigen();
+  if (!(await esPersonalDeEnvios())) return { ok: false, error: "No autorizado." };
 
   const supabase = await createClient();
-
-  // Leemos el estado actual para validar la transición del lado servidor.
   const { data: actual, error: errLectura } = await supabase
     .from("pedidos")
-    .select("estado")
+    .select("estado, metodo_pago")
     .eq("id", pedidoId)
-    .maybeSingle<{ estado: EstadoPedido }>();
+    .maybeSingle<{ estado: EstadoPedido; metodo_pago: MetodoPago | null }>();
+  if (errLectura || !actual) return { ok: false, error: "No se encontró el pedido." };
+  if (actual.estado === nuevoEstado) return { ok: true };
 
-  if (errLectura || !actual) {
-    return { ok: false, error: "No se encontró el pedido." };
+  if (ESTADOS_CON_FORMULARIO.includes(nuevoEstado)) {
+    return { ok: false, error: "Para marcarlo como enviado captura la paquetería y la guía." };
   }
-
-  if (actual.estado === nuevoEstado) {
-    return { ok: true };
-  }
-
-  if (!transicionPermitida(actual.estado, nuevoEstado)) {
+  if (!transicionPermitida(actual.estado, nuevoEstado, actual.metodo_pago)) {
     return { ok: false, error: "Cambio de estado no permitido." };
   }
-
-  // No dejar salir mercancía de preventa sin que el saldo esté liquidado.
-  if (
-    requiereSaldoLiquidado(nuevoEstado) &&
-    (await tieneSaldoPreventaPendiente(supabase, pedidoId))
-  ) {
+  if (requiereSaldoLiquidado(nuevoEstado) && (await tieneSaldoPreventaPendiente(supabase, pedidoId))) {
     return { ok: false, error: ERROR_SALDO_PREVENTA };
   }
 
-  const { error } = await supabase
-    .from("pedidos")
-    .update({ estado: nuevoEstado })
-    .eq("id", pedidoId);
+  const { error } = await supabase.from("pedidos").update({ estado: nuevoEstado }).eq("id", pedidoId);
+  if (error) return { ok: false, error: mensajeDeError(codigoDeError(error.message)) };
 
-  if (error) {
-    return { ok: false, error: "No se pudo cambiar el estado del pedido." };
-  }
-
+  avisarDespues(pedidoId);
   return { ok: true };
 }
 
 /**
- * Guarda la paquetería y el número de guía de un pedido y lo marca como
- * `enviado`. La guía es texto libre (la genera la paquetería).
+ * Guarda paquetería y guía. En pagado o en preparación lo marca `enviado`; en
+ * enviado o en reparto solo corrige la guía y el estado no se mueve (§8.5).
  */
 export async function guardarEnvioAction(
   pedidoId: string,
   paqueteria: Paqueteria,
   guia: string,
 ): Promise<ResultadoEnvio> {
-  // Gestión de envíos: la abren administradora y auxiliar (cuenta activa).
-  const admin = await obtenerUsuarioAdmin();
-  if (
-    !admin ||
-    !admin.activo ||
-    !["administradora", "auxiliar"].includes(admin.rol)
-  ) {
-    return { ok: false, error: "No autorizado." };
-  }
-
-  if (!PAQUETERIAS.includes(paqueteria)) {
-    return { ok: false, error: "Paquetería no válida." };
-  }
-
+  await exigirMismoOrigen();
+  if (!(await esPersonalDeEnvios())) return { ok: false, error: "No autorizado." };
+  if (!PAQUETERIAS.includes(paqueteria)) return { ok: false, error: "Paquetería no válida." };
   const guiaLimpia = guia.trim();
-  if (!guiaLimpia) {
-    return { ok: false, error: "Captura el número de guía." };
-  }
+  if (!guiaLimpia) return { ok: false, error: "Captura el número de guía." };
 
   const supabase = await createClient();
+  const { data: actual } = await supabase
+    .from("pedidos")
+    .select("estado")
+    .eq("id", pedidoId)
+    .maybeSingle<{ estado: EstadoPedido }>();
+  if (!actual) return { ok: false, error: "No se encontró el pedido." };
 
-  // No marcar como enviado un pedido de preventa con saldo pendiente.
-  if (await tieneSaldoPreventaPendiente(supabase, pedidoId)) {
+  const soloGuia = actual.estado === "enviado" || actual.estado === "en_reparto";
+  if (!soloGuia && actual.estado !== "pagado" && actual.estado !== "en_preparacion") {
+    return { ok: false, error: "Este pedido todavía no se puede enviar." };
+  }
+  if (!soloGuia && (await tieneSaldoPreventaPendiente(supabase, pedidoId))) {
     return { ok: false, error: ERROR_SALDO_PREVENTA };
   }
 
-  const { error } = await supabase
-    .from("pedidos")
-    .update({
-      paqueteria,
-      guia_tracking: guiaLimpia,
-      estado: "enviado" satisfies EstadoPedido,
-    })
-    .eq("id", pedidoId);
+  const cambios = soloGuia
+    ? { paqueteria, guia_tracking: guiaLimpia }
+    : { paqueteria, guia_tracking: guiaLimpia, estado: "enviado" as const };
+  const { error } = await supabase.from("pedidos").update(cambios).eq("id", pedidoId);
+  if (error) return { ok: false, error: mensajeDeError(codigoDeError(error.message)) };
 
-  if (error) {
-    return { ok: false, error: "No se pudo guardar el envío." };
-  }
-
-  // Avisar al cliente que su pedido va en camino (best-effort).
-  try {
-    if (correoActivo()) {
-      const { data } = await supabase
-        .from("pedidos")
-        .select("numero, email")
-        .eq("id", pedidoId)
-        .maybeSingle<{ numero: string; email: string }>();
-      if (data?.email) {
-        const { asunto, html } = correoPedidoEnviado(
-          data.numero,
-          paqueteria,
-          guiaLimpia,
-        );
-        await enviarCorreo({ para: data.email, asunto, html });
-      }
-    }
-  } catch {
-    /* el correo es opcional */
-  }
-
+  avisarDespues(pedidoId);
   return { ok: true };
 }

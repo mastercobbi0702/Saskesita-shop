@@ -37,6 +37,11 @@ interface PedidoItemEmbed {
   es_preventa: boolean;
   anticipo_monto: number;
   saldo_monto: number;
+  llegada_prometida: string | null;
+  llegada_registrada_en: string | null;
+  cancelado_en: string | null;
+  cancelacion_causa: string | null;
+  piezas_apartadas: number;
 }
 
 interface PagoEmbed {
@@ -48,6 +53,9 @@ interface PagoEmbed {
   referencia_externa: string | null;
   mp_payment_id: string | null;
   creado_en: string;
+  vence_en: string | null;
+  cerrado_en: string | null;
+  monto_recibido: number | null;
 }
 
 /** Pedido con sus renglones y pagos embebidos (para listados y detalle). */
@@ -68,6 +76,16 @@ export interface PedidoConRelaciones {
   direccion_envio: DireccionSnapshot | null;
   /** Marca de tiempo en que el admin declaró la preventa lista para liquidar (0014). */
   preventa_lista_en: string | null;
+  cancelado_origen: string | null;
+  cancelado_en: string | null;
+  motivo_cancelacion: string | null;
+  credito_devuelto: boolean;
+  entregado_en: string | null;
+  existencia_lista_envio_en: string | null;
+  existencia_enviada_en: string | null;
+  guia_existencia: string | null;
+  /** D12: campo calculado `reembolso_por` (3b); con "mercadopago" el reembolso no pide CLABE. */
+  reembolso_por?: "transferencia" | "mercadopago";
   creado_en: string;
   pedido_items: PedidoItemEmbed[];
   pagos: PagoEmbed[];
@@ -160,8 +178,9 @@ function estadosPedidoVacio(): Record<EstadoPedido, number> {
 
 const SELECT_PEDIDO =
   "id, numero, cliente_id, es_invitado, email, telefono, estado, subtotal, envio_costo, total, metodo_pago, paqueteria, guia_tracking, direccion_envio, preventa_lista_en, creado_en, " +
-  "pedido_items(id, producto_nombre, variante_desc, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto), " +
-  "pagos(id, tipo, monto, estado, concepto, referencia_externa, mp_payment_id, creado_en)";
+  "cancelado_origen, cancelado_en, motivo_cancelacion, credito_devuelto, entregado_en, existencia_lista_envio_en, existencia_enviada_en, guia_existencia, reembolso_por, " +
+  "pedido_items(id, producto_nombre, variante_desc, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto, llegada_prometida, llegada_registrada_en, cancelado_en, cancelacion_causa, piezas_apartadas), " +
+  "pagos(id, tipo, monto, estado, concepto, referencia_externa, mp_payment_id, creado_en, vence_en, cerrado_en, monto_recibido)";
 
 /**
  * Lista de pedidos (más recientes primero), opcionalmente filtrada por estado.

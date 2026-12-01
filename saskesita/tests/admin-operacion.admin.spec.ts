@@ -76,6 +76,8 @@ test.describe("Panel · Envíos (/panel/envios)", () => {
       "En preparación",
       "Enviado",
       "En reparto",
+      "Esperando pago",
+      "Contra entrega por cobrar",
     ]) {
       await expect(
         nav.getByRole("link", { name: etiqueta, exact: true }),

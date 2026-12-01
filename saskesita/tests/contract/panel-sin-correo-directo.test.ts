@@ -1,8 +1,8 @@
 /**
  * 3i · Las acciones del panel ya no mandan correo directo: las RPC encolan el
  * aviso y la bandeja (`procesarAvisos`) lo manda (mapa R20/C12). Prueba estática
- * del código fuente: se agrega cada módulo al reescribirlo (acciones-envios en
- * la Tarea 8, acciones-preventa en la 12).
+ * del código fuente: se agrega cada módulo al reescribirlo (acciones-preventa en
+ * la Tarea 12).
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -13,6 +13,7 @@ const MODULOS = [
   "acciones-revision",
   "acciones-enlaces-panel",
   "acciones-cancelacion",
+  "acciones-envios",
 ];
 
 describe("acciones del panel sin correo directo", () => {

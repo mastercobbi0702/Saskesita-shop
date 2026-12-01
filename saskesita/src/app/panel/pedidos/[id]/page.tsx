@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { requiereRol } from "@/lib/auth/roles";
 import { obtenerPedido } from "@/lib/datos/admin";
 import { pesos } from "@/lib/formato";
+import { cobroContraEntregaPendiente } from "@/lib/envios";
 import { BadgeEstado, etiquetaMetodo } from "../../_componentes/etiquetas";
 import { PanelAccionesPedido } from "./_componentes/panel-acciones-pedido";
 import type { EstadoPago, Paqueteria } from "@/types/database";
@@ -51,12 +52,8 @@ export default async function PaginaPedidoDetalle({
   // El pedido admite cancelación mientras no esté ya entregado o cancelado.
   const pedidoCancelable =
     pedido.estado !== "entregado" && pedido.estado !== "cancelado";
-  // Contra entrega de contado todavía sin cobrar: la dueña registra el pago en
-  // efectivo con el botón "Pagado" (las preventas se pagan por transferencia).
-  const cobroEfectivoPendiente =
-    pedido.metodo_pago === "contra_entrega" &&
-    pedido.estado === "pendiente_pago" &&
-    !tienePreventa;
+  // Contra entrega con su cobro pendiente (también el tardío de T17).
+  const cobroCE = cobroContraEntregaPendiente(pedido);
 
   return (
     <div>
@@ -277,10 +274,12 @@ export default async function PaginaPedidoDetalle({
               estadoActual={pedido.estado}
               paqueteriaActual={pedido.paqueteria as Paqueteria | null}
               guiaActual={pedido.guia_tracking}
+              guiaExistencia={pedido.guia_existencia}
               tienePreventaPorLiquidar={tienePreventaPorLiquidar}
               preventaListaEn={pedido.preventa_lista_en}
               pedidoCancelable={pedidoCancelable}
-              cobroEfectivoPendiente={cobroEfectivoPendiente}
+              metodoPago={pedido.metodo_pago}
+              cobroContraEntregaPendiente={cobroCE}
             />
           </section>
         </div>
