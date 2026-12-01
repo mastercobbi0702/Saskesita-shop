@@ -6546,15 +6546,27 @@ as $$
 $$;
 revoke all on function public._cancelacion_ya_hecha(uuid, uuid[]) from public, anon, authenticated, service_role;
 
--- Solo la preventa: la Tarea 4 reemplaza este stub.
+-- Solo la preventa (decisión 3, COH-04): reutiliza la cancelación de renglones de 3d con causa
+-- revocacion. El núcleo ya validó que son preventas activas en preventa_anticipo; 3d deja sin
+-- efecto sus ofertas de retraso (con revocacion nunca las convierte) y reparte §9.6 sin bono.
 create or replace function public._cancelacion_clienta_parcial(p_pedido_id uuid, p_item_ids uuid[])
 returns jsonb
 language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_res jsonb;
 begin
-  raise exception 'SOLO_PREVENTA_CANCELABLE';
+  v_res := public._cancelar_renglones_preventa(p_pedido_id, p_item_ids, 'revocacion',
+                                                'La clienta canceló su preventa');
+  if coalesce((v_res ->> 'ok')::boolean, true) = false then
+    -- raise y no return: deshace también lo que el núcleo ya escribió.
+    raise exception '%', coalesce(v_res ->> 'error', 'SOLO_PREVENTA_CANCELABLE');
+  end if;
+  -- fase 5: repartir_fila
+  return jsonb_build_object('ok', true, 'compensacion_id',
+    (select cr.compensacion_id from public.compensacion_renglones cr where cr.pedido_item_id = p_item_ids[1]));
 end;
 $$;
 revoke all on function public._cancelacion_clienta_parcial(uuid, uuid[]) from public, anon, authenticated, service_role;
