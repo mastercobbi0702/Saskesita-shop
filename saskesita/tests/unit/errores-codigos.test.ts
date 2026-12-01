@@ -1,0 +1,74 @@
+/**
+ * Fase 3g · traducción de los códigos de error estables (mapa §3.7 y
+ * enmiendas de 3c). Todo código que la BD puede devolver tiene un mensaje en
+ * español, sin palabras prohibidas, y lo desconocido cae a un genérico.
+ */
+import { describe, expect, it } from "vitest";
+import { CODIGOS_ERROR, codigoDe, mensajeDeError } from "@/lib/errores/codigos";
+
+/** Copia literal de la tabla §3.7 del mapa, más MODO_INVALIDO y PEDIDO_INEXISTENTE (3c). */
+const DEL_CONTRATO = [
+  "SOLO_SERVIDOR", "ROL_INSUFICIENTE", "TRANSICION_SOLO_POR_RPC", "RECHAZO_SOLO_POR_COMPROBANTE",
+  "PAGO_NO_ACEPTA_COMPROBANTE", "PEDIDO_CERRADO", "LIMITE_COMPROBANTES", "BOLSA_EXCEDIDA",
+  "DIA_FIJO_INMUTABLE", "TERMINOS_INMUTABLES", "VERSION_INVALIDA",
+  "ANTICIPO_INVALIDO", "ANTICIPO_FUERA_DE_RANGO", "PREVENTA_SIN_FECHA", "DEMASIADOS_PEDIDOS_SIN_PAGO",
+  "DEMASIADOS_PEDIDOS_ABIERTOS", "METODO_NO_DISPONIBLE", "FALTA_ACEPTAR_TERMINOS",
+  "FALTA_ACEPTAR_PENA_PREVENTA", "REVISION_CAMBIO", "MONTO_INSUFICIENTE", "REFERENCIA_REPETIDA",
+  "NO_REACTIVABLE", "SIN_STOCK", "SIN_STOCK_TARDIO", "ESTADO_NO_COBRABLE", "COMPROBANTE_POR_REVISAR",
+  "CONSTANCIA_REQUERIDA", "MOTIVO_INVALIDO", "HORAS_FUERA_DE_RANGO", "TOPE_AMPLIACION",
+  "COMPROBANTE_EN_REVISION", "PREVENTA_SIN_CONTRA_ENTREGA",
+  "CUPON_NO_APLICA_PREVENTA",
+  "SIN_ACCESO", "PAGO_NO_PENDIENTE", "ARCHIVO_INVALIDO", "DEMASIADOS_INTENTOS", "CUOTA_DIARIA",
+  "CODIGO_INVALIDO", "RUTA_INVALIDA", "REEMPLAZO_AJENO", "CORREO_INVALIDO", "MODO_INVALIDO",
+  "PEDIDO_INEXISTENTE",
+  "ANTICIPO_NO_VERIFICADO", "SIN_STOCK_PREVENTA", "HAY_COMPROBANTE_EN_REVISION", "RENGLON_YA_LLEGO",
+  "MIXTO_NO_ATRASADO", "EXISTENCIA_NO_LISTA", "FECHA_NO_MOVIDA",
+  "SOLO_PREVENTA_CANCELABLE", "FUERA_DE_PLAZO", "AVISO_FUTURO", "CLABE_INVALIDA", "OPCION_NO_DISPONIBLE",
+  "TELEFONO_NO_COINCIDE", "DISPONIBLE_DESDE_FUTURO", "DEVOLUCION_NO_RECIBIBLE", "PUNTO_INVALIDO",
+  // Verificación cruzada (mapa §9): enmiendas de 3a, 3b, 3d y 3f que ve el panel o la clienta.
+  "PAGO_SIN_COMPROBANTE", "PAGO_APROBADO_INMUTABLE", "PEDIDO_ESTADO_NO_VALIDABLE", "PAGO_INEXISTENTE",
+  "METODO_NO_VALIDABLE_MANUALMENTE", "VARIANTE_DUPLICADA", "RENGLON_INVALIDO", "OFERTA_NO_DESCARTABLE",
+  "AVISO_NO_ENVIADO", "RESULTADO_INVALIDO",
+  // Fila 3b del mapa: los de 0004–0033 que se reutilizan y no estaban en la copia del plan.
+  "METODO_NO_ES_EFECTIVO", "EMAIL_INVALIDO", "VARIANTE_INEXISTENTE", "INVENTARIO_INEXISTENTE",
+];
+const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
+
+describe("mensajeDeError (§3.7)", () => {
+  it("traduce cada código del contrato a un mensaje propio", () => {
+    expect([...CODIGOS_ERROR].sort()).toEqual([...DEL_CONTRATO].sort());
+    for (const c of DEL_CONTRATO) {
+      expect(mensajeDeError(c), c).not.toBe(GENERICO);
+      expect(mensajeDeError(c).length, c).toBeGreaterThan(10);
+    }
+  });
+
+  it("no usa palabras que la tienda no le dice a la clienta", () => {
+    for (const c of DEL_CONTRATO) {
+      expect(mensajeDeError(c), c).not.toMatch(/\bapp\b|crédito|garantía|depósito/i);
+    }
+  });
+
+  it("MIXTO_NO_ATRASADO no afirma nada falso: también sale con la preventa ya lista o sin preventa", () => {
+    expect(mensajeDeError("MIXTO_NO_ATRASADO")).not.toMatch(/dentro de su fecha/i);
+  });
+
+  it("lo desconocido, lo vacío y null caen al genérico", () => {
+    expect(GENERICO).toBe("No pudimos completar la acción. Inténtalo de nuevo.");
+    expect(mensajeDeError("")).toBe(GENERICO);
+    expect(mensajeDeError(null)).toBe(GENERICO);
+  });
+});
+
+describe("codigoDe", () => {
+  it("saca el código conocido de un mensaje de Postgres", () => {
+    expect(codigoDe("SIN_ACCESO")).toBe("SIN_ACCESO");
+    expect(codigoDe('P0001: CODIGO_INVALIDO at "public.canjear_codigo"')).toBe("CODIGO_INVALIDO");
+  });
+
+  it("devuelve null si no hay un código conocido", () => {
+    expect(codigoDe("duplicate key value violates unique constraint")).toBeNull();
+    expect(codigoDe("ERROR XYZ_DESCONOCIDO")).toBeNull();
+    expect(codigoDe(undefined)).toBeNull();
+  });
+});
