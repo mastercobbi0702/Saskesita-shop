@@ -265,3 +265,159 @@ export async function reenviarEnlaceVencidoAction(): Promise<Resultado<{ correo:
   avisar();
   return { ok: true, correo: String(r.d.correo_enmascarado ?? "") };
 }
+
+// ─── Compensación (§9.6) ─────────────────────────────────────────────────────
+
+/** Código para confirmar una elección; en reembolso queda atado a la CLABE. */
+export async function pedirCodigoConfirmacionAction(
+  numero: string,
+  compensacionId: string,
+  opcion: string,
+  clabe: string | null,
+): Promise<Resultado<{ monto: number; clabeUltimos4: string | null }>> {
+  await exigirMismoOrigen();
+  if (!(await limitePorIp("codigo", 5, 900))) return DEMASIADOS;
+  const r = await llamar("solicitar_codigo_confirmacion", {
+    ...(await acceso(numero)),
+    p_compensacion_id: compensacionId,
+    p_opcion: opcion,
+    p_clabe: clabe?.replace(/[\s-]/g, "") || null,
+  });
+  if (!r.ok) return r;
+  after(() =>
+    mandarCodigo(r.d, "confirmar_compensacion", numero).catch((e) =>
+      capturarError("mi_pedido.codigo_confirmacion", e, {}),
+    ),
+  );
+  return {
+    ok: true,
+    monto: Number(r.d.monto ?? 0),
+    clabeUltimos4: typeof r.d.clabe_ultimos4 === "string" ? r.d.clabe_ultimos4 : null,
+  };
+}
+
+export async function elegirCompensacionAction(
+  numero: string,
+  compensacionId: string,
+  opcion: string,
+  codigo: string | null,
+  clabe: string | null,
+  titular: string | null,
+  banco: string | null,
+): Promise<Resultado<{ estado: string }>> {
+  await exigirMismoOrigen();
+  if (!(await limitePorIp("canje", 10, 900))) return DEMASIADOS;
+  const r = await llamar("elegir_compensacion", {
+    ...(await acceso(numero)),
+    p_compensacion_id: compensacionId,
+    p_opcion: opcion,
+    p_codigo: codigo?.trim() || null,
+    p_clabe: clabe?.replace(/[\s-]/g, "") || null,
+    p_titular: titular?.trim() || null,
+    p_banco: banco?.trim() || null,
+  });
+  if (!r.ok) return r;
+  avisar();
+  return { ok: true, estado: String(r.d.estado ?? "") };
+}
+
+/** Saldo a favor que quedó esperando cuenta: sesión + código al correo del pedido. */
+export async function reclamarCreditoAction(
+  compensacionId: string,
+  codigo: string,
+): Promise<Resultado<{ monto: number }>> {
+  await exigirMismoOrigen();
+  const usuario = await obtenerUsuario();
+  if (!usuario) return { ok: false, error: mensajeDeError("SIN_ACCESO") };
+  if (!(await limitePorIp("canje", 10, 900))) return DEMASIADOS;
+  const r = await llamar("reclamar_credito_pendiente", {
+    p_auth_uid: usuario.id,
+    p_compensacion_id: compensacionId,
+    p_codigo: (codigo ?? "").trim(),
+  });
+  if (!r.ok) return r;
+  avisar();
+  return { ok: true, monto: Number(r.d.monto ?? 0) };
+}
+
+// ─── Cancelar mi compra, devolver y «Ya lo recibí» (A.2) ─────────────────────
+
+/** El código va al correo del pedido; la hora del aviso es la de esta solicitud (COH-11). */
+export async function solicitarCodigoCancelacionAction(numero: string): Promise<Resultado> {
+  await exigirMismoOrigen();
+  if (!(await limitePorIp("codigo", 5, 900))) return DEMASIADOS;
+  const r = await llamar("solicitar_codigo_cancelacion", await acceso(numero));
+  if (!r.ok) return r;
+  after(() =>
+    mandarCodigo(r.d, "cancelar_compra", numero).catch((e) =>
+      capturarError("mi_pedido.codigo_cancelacion", e, {}),
+    ),
+  );
+  return { ok: true };
+}
+
+/**
+ * Todo el pedido (`itemIds` null) o solo los renglones de preventa indicados.
+ * `total` es la bandera de la RPC (¿quedó cancelado el pedido completo?), no un monto.
+ */
+export async function cancelarCompraAction(
+  numero: string,
+  codigo: string | null,
+  itemIds: string[] | null,
+): Promise<Resultado<{ total: boolean }>> {
+  await exigirMismoOrigen();
+  if (!(await limitePorIp("canje", 10, 900))) return DEMASIADOS;
+  const r = await llamar("cancelar_por_clienta", {
+    ...(await acceso(numero)),
+    p_codigo: codigo?.trim() || null,
+    p_item_ids: itemIds?.length ? itemIds : null,
+  });
+  if (!r.ok) return r;
+  avisar();
+  return { ok: true, total: r.d.total === true };
+}
+
+/** «Quiero devolverlo» del pedido completo (después del envío). */
+export async function solicitarDevolucionAction(
+  numero: string,
+  codigo: string | null,
+): Promise<Resultado<{ enviarAntesDe: string | null }>> {
+  await exigirMismoOrigen();
+  if (!(await limitePorIp("canje", 10, 900))) return DEMASIADOS;
+  const r = await llamar("solicitar_devolucion", {
+    ...(await acceso(numero)),
+    p_codigo: codigo?.trim() || null,
+    p_item_ids: null,
+  });
+  if (!r.ok) return r;
+  avisar();
+  return {
+    ok: true,
+    enviarAntesDe: typeof r.d.enviar_antes_de === "string" ? r.d.enviar_antes_de : null,
+  };
+}
+
+/** «Ya lo recibí»: fija la entrega y abre la ventana de 5 días hábiles. */
+export async function confirmarRecibidoAction(
+  numero: string,
+): Promise<Resultado<{ devolverHasta: string | null }>> {
+  await exigirMismoOrigen();
+  const r = await llamar("confirmar_recibido", await acceso(numero));
+  if (!r.ok) return r;
+  avisar();
+  return {
+    ok: true,
+    devolverHasta: typeof r.d.devolver_hasta === "string" ? r.d.devolver_hasta : null,
+  };
+}
+
+// ─── Mixto con la preventa atrasada (A.1.1) ─────────────────────────────────
+
+/** «Enviarme ya lo de existencia»: crea el cargo del envío extra (idempotente). */
+export async function pedirEnvioExistenciaAction(numero: string): Promise<Resultado> {
+  await exigirMismoOrigen();
+  const r = await llamar("pedir_envio_existencia", await acceso(numero));
+  if (!r.ok) return r;
+  avisar();
+  return { ok: true };
+}
