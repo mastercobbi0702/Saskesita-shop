@@ -102,7 +102,7 @@ describe.skipIf(!HAY_DB)("«Mi pedido» (0036 §C)", () => {
       metodo_pago: "transferencia_manual",
       por_sesion: false,
       compensaciones: [],
-      cancelar: { puede_cancelar: false, solo_preventa: false, cancelar_hasta: null, devolucion: null },
+      cancelar: { puede_cancelar: true, solo_preventa: false, cancelar_hasta: null, devolucion: null },
       mixto_atrasado: null,
       cancelacion: null,
     });

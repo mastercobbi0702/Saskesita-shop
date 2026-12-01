@@ -6289,6 +6289,1941 @@ revoke all on function public._mi_pedido_mixto(uuid) from public, anon, authenti
 
 
 -- >>> 0036 §E compensaciones y L1 (3e)
+-- ════════════════════════════════════════════════════════════════════════════
+-- E1 · Utilidades de 3e: bloqueo, opciones de devolución, ventana L1 y códigos
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- Bloquea en el orden de §3.1 (pagos → pedido) y devuelve el pedido.
+create or replace function public._bloquear_pedido(p_pedido_id uuid)
+returns public.pedidos
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v public.pedidos;
+begin
+  perform 1 from public.pagos where pedido_id = p_pedido_id order by id for update;
+  select * into v from public.pedidos where id = p_pedido_id for update;
+  return v;
+end;
+$$;
+revoke all on function public._bloquear_pedido(uuid) from public, anon, authenticated, service_role;
+
+-- LFPC 92: se devuelve por la misma vía; en contra entrega pagada en efectivo se ofrece efectivo.
+create or replace function public._opciones_devolucion(p_pedido_id uuid)
+returns text[]
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+           when exists (select 1
+                          from public.pagos pg
+                          join public.pedidos p on p.id = pg.pedido_id
+                         where pg.pedido_id = p_pedido_id
+                           and p.metodo_pago = 'contra_entrega'
+                           and pg.tipo = 'contra_entrega'
+                           and pg.estado = 'aprobado'
+                           and pg.monto > 0)
+             then array['efectivo', 'reembolso', 'credito']
+           else array['reembolso', 'credito']
+         end;
+$$;
+revoke all on function public._opciones_devolucion(uuid) from public, anon, authenticated, service_role;
+
+-- L1 (LFPC 56): 5 días hábiles después de recibir; el día de la entrega no cuenta.
+-- Fijo por ley: es el mismo 5 que publica obtener_config_publica (devolucion_dias_habiles).
+create or replace function public._devolver_hasta(p_entregado_en timestamptz)
+returns timestamptz
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case when p_entregado_en is not null then public._mas_dias_habiles(p_entregado_en, 5) end;
+$$;
+revoke all on function public._devolver_hasta(timestamptz) from public, anon, authenticated, service_role;
+
+-- Códigos de 6 dígitos de cancelar_compra y confirmar_compensacion: envoltorios de los helpers
+-- de 3c (_emitir_codigo y _consumir_codigo, §C; enmienda 1 de 3c). Mismos topes: 3 por hora y
+-- 10 al día por pedido y propósito, 15 min, 5 intentos.
+create or replace function public._emitir_codigo_pedido(
+  p_pedido_id uuid, p_proposito text, p_contexto_hash bytea)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v jsonb := public._emitir_codigo(p_pedido_id, p_proposito, p_contexto_hash);
+begin
+  -- 3c calla el motivo (anti-enumeración en «recuperar enlace»); aquí ya hay acceso al pedido.
+  if not coalesce((v ->> 'enviar')::boolean, false) then
+    return jsonb_build_object('enviar', false, 'error', 'DEMASIADOS_INTENTOS');
+  end if;
+  return v;
+end;
+$$;
+revoke all on function public._emitir_codigo_pedido(uuid, text, bytea) from public, anon, authenticated, service_role;
+
+-- Canjea el código vigente más reciente. Devuelve su creado_en (la hora del aviso, COH-11) o null.
+-- Cada fallo cuenta; al 5.º el código queda invalidado. Quien llama devuelve {ok:false} (no raise)
+-- para que el contador se guarde.
+create or replace function public._canjear_codigo_pedido(
+  p_pedido_id uuid, p_proposito text, p_codigo text, p_contexto_hash bytea)
+returns timestamptz
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  -- En una variable y no en un WHERE: _consumir_codigo escribe y debe correr una sola vez.
+  v_id uuid := public._consumir_codigo(p_pedido_id, p_proposito, btrim(p_codigo), p_contexto_hash);
+begin
+  return (select ca.creado_en from public.codigos_acceso ca where ca.id = v_id);
+end;
+$$;
+revoke all on function public._canjear_codigo_pedido(uuid, text, text, bytea) from public, anon, authenticated, service_role;
+
+-- [S] «Cancelar mi compra» / «Quiero devolverlo» por enlace: manda un código al correo del pedido.
+-- Su creado_en es la hora del aviso (COH-11).
+create or replace function public.solicitar_codigo_cancelacion(p_numero text, p_token text, p_auth_uid uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc    record;
+  v_estado public.estado_pedido;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('enviar', false, 'error', 'SIN_ACCESO');
+  end if;
+  select estado into v_estado from public.pedidos where id = v_acc.pedido_id;
+  if v_estado = 'cancelado' then
+    return jsonb_build_object('enviar', false, 'error', 'PEDIDO_CERRADO');
+  end if;
+  return public._emitir_codigo_pedido(v_acc.pedido_id, 'cancelar_compra', null);
+end;
+$$;
+revoke all on function public.solicitar_codigo_cancelacion(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.solicitar_codigo_cancelacion(text, text, uuid) to service_role;
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- E2 · _cancelar_pedido_interno (A.2): como cancelar_pedido, sin es_admin()
+-- ════════════════════════════════════════════════════════════════════════════
+-- cancelar_pedido empieza con es_admin() (0034:579) y falla desde service role, y
+-- _caida_total la llama. Este núcleo copia su lógica (con ORDER BY en el inventario),
+-- agrega el caso Ks > 0 de _caida_total y fija el origen. Quien llama ya bloqueó el pedido.
+create or replace function public._cancelar_pedido_interno(p_pedido_id uuid, p_origen text, p_motivo text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v          public.pedidos;
+  v_sostiene boolean;
+  v_parcial  boolean;
+  b          record;
+  r          record;
+begin
+  select * into v from public.pedidos where id = p_pedido_id for update;
+  if not found then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  if v.estado = 'cancelado' then
+    return;
+  end if;
+
+  -- Como _caida_total (3b): con saldo ya comprometido en compensaciones vivas (Ks > 0) o
+  -- retenido por L2 (rs > 0), reponer_credito_pedido devolvería S completo. Se marca antes y
+  -- abajo se repone a mano lo que reponer ya no hará: el uso del cupón y bs = S − Ks − Sr − rs.
+  -- _bolsa_caida (3b, mapa §3.2) deja además sin efecto las ofertas de retraso vivas.
+  select * into b from public._bolsa_caida(p_pedido_id);
+  v_parcial := (b.ks > 0 or b.rs > 0) and not v.credito_devuelto;
+  if v_parcial then
+    update public.pedidos set credito_devuelto = true where id = p_pedido_id;
+  end if;
+
+  -- Reserva: la regla de 0034:590-593, más la contra entrega de legado en logística sin pago (I4).
+  v_sostiene := (v.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo')
+                 or (v.metodo_pago = 'contra_entrega' and v.estado in ('en_preparacion', 'enviado', 'en_reparto')))
+                and not exists (select 1 from public.pagos
+                                 where pedido_id = p_pedido_id and estado in ('aprobado', 'rechazado'));
+  if v_sostiene then
+    for r in select variante_id, sum(cantidad)::int as cantidad
+               from public.pedido_items
+              where pedido_id = p_pedido_id and not es_preventa and variante_id is not null
+              group by variante_id
+              order by variante_id
+    loop
+      perform 1 from public.inventario where variante_id = r.variante_id for update;
+      update public.inventario
+         set stock_reservado = greatest(0, stock_reservado - r.cantidad), actualizado_en = now()
+       where variante_id = r.variante_id;
+    end loop;
+  end if;
+
+  -- Repone lo vendido (neto venta_web menos reposiciones previas), como cancelar_pedido.
+  for r in
+    select mi.variante_id,
+           -sum(mi.delta) filter (where mi.motivo = 'venta_web')
+             - coalesce(sum(mi.delta) filter (where mi.motivo = 'ajuste'
+                 and mi.nota = 'reposicion_cancelacion'), 0) as a_reponer
+      from public.movimientos_inventario mi
+     where mi.pedido_id = p_pedido_id and mi.variante_id is not null
+     group by mi.variante_id
+     order by mi.variante_id
+  loop
+    if coalesce(r.a_reponer, 0) > 0 then
+      perform 1 from public.inventario where variante_id = r.variante_id for update;
+      update public.inventario
+         set stock_actual = stock_actual + r.a_reponer, actualizado_en = now()
+       where variante_id = r.variante_id;
+      insert into public.movimientos_inventario (variante_id, delta, motivo, pedido_id, nota)
+      values (r.variante_id, r.a_reponer, 'ajuste', p_pedido_id, 'reposicion_cancelacion');
+    end if;
+  end loop;
+
+  perform public.reponer_credito_pedido(p_pedido_id);
+  if v_parcial then
+    if v.cupon_id is not null then
+      update public.cupones set usos_actuales = greatest(0, usos_actuales - 1) where id = v.cupon_id;
+    end if;
+    if b.bs > 0 and v.cliente_id is not null then
+      insert into public.saldos_a_favor (cliente_id, monto, origen, estado, pedido_origen_id)
+      values (v.cliente_id, b.bs, 'otro', 'disponible', p_pedido_id);
+    end if;
+  end if;
+
+  perform set_config('saskesita.aviso_especifico', 'on', true);
+  update public.pedidos
+     set estado = 'cancelado',
+         motivo_cancelacion = nullif(btrim(coalesce(p_motivo, '')), ''),
+         cancelado_por = auth.uid(),
+         cancelado_en = now(),
+         cancelado_origen = p_origen
+   where id = p_pedido_id;
+end;
+$$;
+revoke all on function public._cancelar_pedido_interno(uuid, text, text) from public, anon, authenticated, service_role;
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- E3 · L1 «Cancelar mi compra» (A.2): núcleo y RPC de la clienta
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- Idempotencia: si la clienta ya canceló eso, devuelve el mismo resultado.
+create or replace function public._cancelacion_ya_hecha(p_pedido_id uuid, p_item_ids uuid[])
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+           when p_item_ids is null and p.estado = 'cancelado' and p.cancelado_origen = 'clienta' then
+             jsonb_build_object('ok', true, 'ya_cancelado', true, 'total', true, 'estado', 'cancelado',
+               'compensacion_id', (select c.id from public.compensaciones c
+                                    where c.pedido_id = p.id and c.causa = 'revocacion'
+                                    order by c.creado_en limit 1))
+           when p_item_ids is not null and cardinality(p_item_ids) > 0
+                and not exists (select 1 from unnest(p_item_ids) as x(id)
+                                 where not exists (select 1 from public.pedido_items i
+                                                    where i.id = x.id and i.pedido_id = p.id
+                                                      and i.cancelacion_causa = 'revocacion')) then
+             jsonb_build_object('ok', true, 'ya_cancelado', true, 'total', false, 'estado', p.estado,
+               'compensacion_id', (select cr.compensacion_id from public.compensacion_renglones cr
+                                    where cr.pedido_item_id = p_item_ids[1]))
+         end
+    from public.pedidos p
+   where p.id = p_pedido_id;
+$$;
+revoke all on function public._cancelacion_ya_hecha(uuid, uuid[]) from public, anon, authenticated, service_role;
+
+-- Solo la preventa (decisión 3, COH-04): reutiliza la cancelación de renglones de 3d con causa
+-- revocacion. El núcleo ya validó que son preventas activas en preventa_anticipo; 3d deja sin
+-- efecto sus ofertas de retraso (con revocacion nunca las convierte) y reparte §9.6 sin bono.
+create or replace function public._cancelacion_clienta_parcial(p_pedido_id uuid, p_item_ids uuid[])
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_res jsonb;
+begin
+  v_res := public._cancelar_renglones_preventa(p_pedido_id, p_item_ids, 'revocacion',
+                                                'La clienta canceló su preventa');
+  if coalesce((v_res ->> 'ok')::boolean, true) = false then
+    -- raise y no return: deshace también lo que el núcleo ya escribió.
+    raise exception '%', coalesce(v_res ->> 'error', 'SOLO_PREVENTA_CANCELABLE');
+  end if;
+  -- fase 5: repartir_fila
+  return jsonb_build_object('ok', true, 'compensacion_id',
+    (select cr.compensacion_id from public.compensacion_renglones cr where cr.pedido_item_id = p_item_ids[1]));
+end;
+$$;
+revoke all on function public._cancelacion_clienta_parcial(uuid, uuid[]) from public, anon, authenticated, service_role;
+
+-- Núcleo de L1, compartido por la clienta y el panel. Quien llama ya bloqueó pagos y pedido,
+-- revisó el acceso (o el rol) y fijó la hora del aviso. Errores de negocio antes de escribir.
+create or replace function public._cancelacion_clienta(
+  p_pedido_id uuid, p_avisado_en timestamptz, p_item_ids uuid[], p_constancia jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v        public.pedidos;
+  v_limite timestamptz;
+  v_total  boolean := p_item_ids is null;
+  v_comp   uuid;
+  v_res    jsonb;
+  b        record;
+  v_extra  numeric := 0;
+  v_sufijo text := '';
+begin
+  select * into v from public.pedidos where id = p_pedido_id for update;
+  if v.estado not in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado', 'en_preparacion') then
+    return jsonb_build_object('ok', false, 'error', 'PEDIDO_CERRADO');
+  end if;
+
+  -- T&C 8.1: en preventa, el 100 % dura hasta el último día de gracia; después aplica L2.
+  select max(pg.vence_en + make_interval(days => coalesce(public._plazo('gracia_liquidar_dias'), 3)::int))
+    into v_limite
+    from public.pagos pg
+   where pg.pedido_id = p_pedido_id and pg.concepto = 'saldo' and pg.estado = 'pendiente'
+     and pg.cerrado_en is null and pg.vence_en is not null;
+  if v_limite is not null and p_avisado_en > v_limite then
+    return jsonb_build_object('ok', false, 'error', 'FUERA_DE_PLAZO');
+  end if;
+
+  if not v_total then
+    if exists (select 1 from unnest(p_item_ids) as x(id)
+                where not exists (select 1 from public.pedido_items i
+                                   where i.id = x.id and i.pedido_id = p_pedido_id
+                                     and i.es_preventa and i.cancelado_en is null)) then
+      return jsonb_build_object('ok', false, 'error', 'SOLO_PREVENTA_CANCELABLE');
+    end if;
+    -- Si esos renglones son todo lo que queda activo, es la cancelación del pedido completo.
+    v_total := not exists (select 1 from public.pedido_items i
+                            where i.pedido_id = p_pedido_id and i.cancelado_en is null
+                              and not (i.id = any (p_item_ids)));
+    -- Antes del anticipo verificado, cancelar una parte exigiría rehacer el pago inicial.
+    if not v_total and v.estado <> 'preventa_anticipo' then
+      return jsonb_build_object('ok', false, 'error', 'SOLO_PREVENTA_CANCELABLE');
+    end if;
+  end if;
+
+  -- Decisión 7 (verificación cruzada): si lo de existencia ya salió, solo se cancela la
+  -- preventa; esas piezas se devuelven con «Quiero devolverlo» cuando lleguen. Si ya se
+  -- devolvió todo (o la reversa de la pena dejó el pedido en preventa_anticipo), solo quedan
+  -- renglones de preventa y el pedido completo sí se cancela (H5, n.º 3).
+  if v_total and v.existencia_enviada_en is not null
+     and exists (select 1 from public.pedido_items i
+                  where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa) then
+    return jsonb_build_object('ok', false, 'error', 'SOLO_PREVENTA_CANCELABLE');
+  end if;
+
+  if v_total then
+    -- A.2: antes de la revocación, las ofertas de retraso vivas quedan sin efecto. En la parcial
+    -- lo hace _cancelar_renglones_preventa (3d) con causa revocacion, que además devuelve al
+    -- detector los otros renglones de una oferta compartida (retraso_ofrecido_en = null).
+    with sin_efecto as (
+      update public.compensaciones c
+         set estado = 'sin_efecto',
+             nota = concat_ws(' · ', c.nota, 'Sin efecto: la clienta canceló'),
+             actualizado_en = now()
+       where c.pedido_id = p_pedido_id and c.causa = 'retraso'
+         and c.estado in ('propuesta', 'esperando_eleccion')
+      returning c.id)
+    delete from public.compensacion_renglones cr using sin_efecto s where cr.compensacion_id = s.id;
+    perform public._cancelar_pedido_interno(p_pedido_id, 'clienta', 'La clienta canceló su compra');
+    -- A.2 (COH-11): la cancelación cuenta desde el aviso, no desde el clic.
+    update public.pedidos set cancelado_en = least(p_avisado_en, now()) where id = p_pedido_id;
+    -- fase 5: repartir_fila
+    -- Cancelación total (3b, mapa §3.2): sin lo que retuvo L2. Después de cancelar es
+    -- idempotente: las ofertas ya están sin efecto y Sr ya trae lo que se repuso.
+    select * into b from public._bolsa_caida(p_pedido_id);
+    -- A.1.1 (L1): el envío extra que sí se prestó no se devuelve en una revocación posterior,
+    -- aunque se haya devuelto lo de existencia y el pedido completo se cancele después.
+    if v.existencia_enviada_en is not null then
+      select coalesce(sum(coalesce(g.monto_recibido, g.monto)), 0) into v_extra
+        from public.pagos g
+       where g.pedido_id = p_pedido_id and g.concepto = 'envio_extra' and g.estado = 'aprobado';
+    end if;
+    if b.bp - v_extra > 0 or b.bs > 0 then
+      v_comp := public._crear_compensacion(p_pedido_id, 'revocacion', public._opciones_devolucion(p_pedido_id),
+                                           greatest(b.bp - v_extra, 0), greatest(b.bs, 0));
+    end if;
+  else
+    v_res := public._cancelacion_clienta_parcial(p_pedido_id, p_item_ids);
+    v_comp := (v_res ->> 'compensacion_id')::uuid;
+    v_sufijo := ':' || floor(extract(epoch from now()))::bigint;
+  end if;
+
+  if v_comp is not null and p_constancia is not null then
+    update public.compensaciones set constancia = p_constancia where id = v_comp;
+  end if;
+
+  perform public._encolar_aviso(p_pedido_id, 'cancelaste_tu_compra', 'clienta',
+    jsonb_strip_nulls(jsonb_build_object('compensacion_id', v_comp)),
+    'cancelaste_tu_compra:' || p_pedido_id || v_sufijo, now() + interval '7 days');
+  perform public._encolar_aviso(p_pedido_id, 'tienda_cancelacion_clienta', 'tienda',
+    jsonb_strip_nulls(jsonb_build_object('compensacion_id', v_comp)),
+    'cancel:' || p_pedido_id || v_sufijo, now() + interval '24 hours');
+
+  return jsonb_build_object('ok', true, 'total', v_total, 'compensacion_id', v_comp,
+    'estado', (select estado from public.pedidos where id = p_pedido_id));
+end;
+$$;
+revoke all on function public._cancelacion_clienta(uuid, timestamptz, uuid[], jsonb) from public, anon, authenticated, service_role;
+
+-- [S] «Cancelar mi compra». Por enlace exige el código; con la sesión de la dueña basta la sesión.
+create or replace function public.cancelar_por_clienta(
+  p_numero text, p_token text, p_auth_uid uuid, p_codigo text, p_item_ids uuid[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc     record;
+  v         public.pedidos;
+  v_prev    jsonb;
+  v_avisado timestamptz;
+begin
+  perform public._solo_servidor();
+  p_item_ids := nullif(p_item_ids, '{}');
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+
+  v := public._bloquear_pedido(v_acc.pedido_id);
+  v_prev := public._cancelacion_ya_hecha(v.id, p_item_ids);
+  if v_prev is not null then
+    return v_prev;
+  end if;
+
+  if v_acc.por_sesion and p_codigo is null then
+    v_avisado := now();
+  else
+    v_avisado := public._canjear_codigo_pedido(v.id, 'cancelar_compra', p_codigo, null);
+    if v_avisado is null then
+      return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+    end if;
+  end if;
+
+  return public._cancelacion_clienta(v.id, v_avisado, p_item_ids, null);
+end;
+$$;
+revoke all on function public.cancelar_por_clienta(text, text, uuid, text, uuid[]) from public, anon, authenticated;
+grant execute on function public.cancelar_por_clienta(text, text, uuid, text, uuid[]) to service_role;
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- E5 · L1 desde el panel (correo o WhatsApp; A.2, COH-10, COH-21)
+-- ════════════════════════════════════════════════════════════════════════════
+create or replace function public.cancelar_por_clienta_panel(
+  p_pedido_id uuid, p_origen text, p_avisado_en timestamptz, p_telefono_coincide boolean,
+  p_nota text, p_item_ids uuid[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v      public.pedidos;
+  v_prev jsonb;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_origen is null or p_origen not in ('correo', 'whatsapp') then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  if p_avisado_en is null or p_avisado_en > now() then
+    return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
+  end if;
+  if not coalesce(p_telefono_coincide, false) then
+    return jsonb_build_object('ok', false, 'error', 'TELEFONO_NO_COINCIDE');
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+  end if;
+  p_item_ids := nullif(p_item_ids, '{}');
+
+  v := public._bloquear_pedido(p_pedido_id);
+  if v.id is null then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  v_prev := public._cancelacion_ya_hecha(v.id, p_item_ids);
+  if v_prev is not null then
+    return v_prev;
+  end if;
+
+  return public._cancelacion_clienta(v.id, p_avisado_en, p_item_ids,
+    jsonb_build_object('medio', p_origen, 'fecha', p_avisado_en, 'telefono_coincide', true,
+                       'nota', btrim(p_nota), 'registrado_por', auth.uid()));
+end;
+$$;
+revoke all on function public.cancelar_por_clienta_panel(uuid, text, timestamptz, boolean, text, uuid[])
+  from public, anon, authenticated;
+grant execute on function public.cancelar_por_clienta_panel(uuid, text, timestamptz, boolean, text, uuid[])
+  to authenticated;
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- E6 · Después del envío: «Quiero devolverlo», «Ya lo recibí» y registro
+-- (entregado_en al pasar a entregado lo fija trg_pedidos_origen_cancelacion de 3a)
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- [S] «Quiero devolverlo» (A.2): en enviado, en_reparto o entregado dentro de 5 días hábiles.
+create or replace function public.solicitar_devolucion(
+  p_numero text, p_token text, p_auth_uid uuid, p_codigo text, p_item_ids uuid[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc     record;
+  v         public.pedidos;
+  v_dev     uuid;
+  v_avisado timestamptz;
+begin
+  perform public._solo_servidor();
+  p_item_ids := nullif(p_item_ids, '{}');
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+
+  v := public._bloquear_pedido(v_acc.pedido_id);
+  if v.estado not in ('enviado', 'en_reparto', 'entregado') then
+    return jsonb_build_object('ok', false, 'error', 'PEDIDO_CERRADO');
+  end if;
+
+  select id into v_dev
+    from public.devoluciones
+   where pedido_id = v.id and tipo = 'revocacion' and estado in ('solicitada', 'recibida')
+   order by solicitada_en desc
+   limit 1;
+  if found then
+    return jsonb_build_object('ok', true, 'ya_solicitada', true, 'devolucion_id', v_dev);
+  end if;
+
+  if p_item_ids is not null and exists (
+       select 1 from unnest(p_item_ids) as x(id)
+        where not exists (select 1 from public.pedido_items i
+                           where i.id = x.id and i.pedido_id = v.id and i.cancelado_en is null)) then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  if v_acc.por_sesion and p_codigo is null then
+    v_avisado := now();
+  else
+    v_avisado := public._canjear_codigo_pedido(v.id, 'cancelar_compra', p_codigo, null);
+    if v_avisado is null then
+      return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+    end if;
+  end if;
+
+  -- Sin entregado_en la ventana sigue abierta (COH-08).
+  if v.entregado_en is not null and v_avisado > public._devolver_hasta(v.entregado_en) then
+    return jsonb_build_object('ok', false, 'error', 'FUERA_DE_PLAZO');
+  end if;
+
+  v_dev := gen_random_uuid();
+  insert into public.devoluciones (id, pedido_id, tipo, pedido_item_ids, solicitada_en, avisado_en, origen_aviso)
+  values (v_dev, v.id, 'revocacion', p_item_ids, now(), v_avisado, 'mi_pedido');
+
+  perform public._encolar_aviso(v.id, 'devolucion_solicitada', 'clienta',
+    jsonb_build_object('devolucion_id', v_dev), 'devolucion_solicitada:' || v_dev, now() + interval '7 days');
+  -- Clave por devolución: con 'cancel:<pedido>' a secas callaban la 2.ª devolución y la cancelación total.
+  perform public._encolar_aviso(v.id, 'tienda_cancelacion_clienta', 'tienda',
+    jsonb_build_object('devolucion_id', v_dev), 'cancel:' || v.id || ':' || v_dev, now() + interval '24 hours');
+
+  return jsonb_build_object('ok', true, 'devolucion_id', v_dev,
+    'enviar_antes_de', public._mas_dias_habiles(v_avisado,
+                         coalesce(public._plazo('devolucion_envio_dias_habiles'), 10)::int));
+end;
+$$;
+revoke all on function public.solicitar_devolucion(text, text, uuid, text, uuid[]) from public, anon, authenticated;
+grant execute on function public.solicitar_devolucion(text, text, uuid, text, uuid[]) to service_role;
+
+-- [S] «Ya lo recibí» (A.2): fija entregado_en si la dueña nunca marcó la entrega.
+create or replace function public.confirmar_recibido(p_numero text, p_token text, p_auth_uid uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc record;
+  v     public.pedidos;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+
+  v := public._bloquear_pedido(v_acc.pedido_id);
+  if v.estado = 'entregado' then
+    if v.entregado_en is null then
+      update public.pedidos set entregado_en = now() where id = v.id returning * into v;
+    end if;
+    return jsonb_build_object('ok', true, 'ya_entregado', true, 'entregado_en', v.entregado_en,
+                              'devolver_hasta', public._devolver_hasta(v.entregado_en));
+  end if;
+  if v.estado not in ('enviado', 'en_reparto') then
+    return jsonb_build_object('ok', false, 'error', 'PEDIDO_CERRADO');
+  end if;
+  if exists (select 1 from public.pagos
+              where pedido_id = v.id and estado = 'pendiente' and monto > 0 and cerrado_en is null) then
+    return jsonb_build_object('ok', false, 'error', 'ESTADO_NO_COBRABLE');
+  end if;
+
+  perform set_config('saskesita.aviso_especifico', 'on', true);
+  update public.pedidos set estado = 'entregado' where id = v.id returning * into v;
+  return jsonb_build_object('ok', true, 'entregado_en', v.entregado_en,
+                            'devolver_hasta', public._devolver_hasta(v.entregado_en));
+end;
+$$;
+revoke all on function public.confirmar_recibido(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.confirmar_recibido(text, text, uuid) to service_role;
+
+-- [P] Devolución o reclamación que llegó por correo o WhatsApp (A.2, decisión 11).
+create or replace function public.registrar_devolucion_panel(
+  p_pedido_id uuid, p_tipo text, p_origen text, p_avisado_en timestamptz, p_item_ids uuid[], p_nota text)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v     public.pedidos;
+  v_dev uuid;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_tipo is null or p_tipo not in ('revocacion', 'defecto', 'faltante', 'distinto', 'paquete_perdido')
+     or p_origen is null or p_origen not in ('correo', 'whatsapp') then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  if p_avisado_en is null or p_avisado_en > now() then
+    raise exception 'AVISO_FUTURO';
+  end if;
+  p_item_ids := nullif(p_item_ids, '{}');
+
+  v := public._bloquear_pedido(p_pedido_id);
+  if v.id is null then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  if v.estado not in ('enviado', 'en_reparto', 'entregado') then
+    raise exception 'PEDIDO_CERRADO';
+  end if;
+
+  select id into v_dev
+    from public.devoluciones
+   where pedido_id = v.id and estado <> 'rechazada'
+     and ((tipo = p_tipo and avisado_en = p_avisado_en)
+          or (p_tipo = 'revocacion' and tipo = 'revocacion' and estado in ('solicitada', 'recibida')))
+   order by solicitada_en desc
+   limit 1;
+  if found then
+    return v_dev;
+  end if;
+
+  if p_item_ids is not null and exists (
+       select 1 from unnest(p_item_ids) as x(id)
+        where not exists (select 1 from public.pedido_items i
+                           where i.id = x.id and i.pedido_id = v.id and i.cancelado_en is null)) then
+    raise exception 'OPCION_NO_DISPONIBLE';
+  end if;
+  if p_tipo = 'revocacion' and v.entregado_en is not null
+     and p_avisado_en > public._devolver_hasta(v.entregado_en) then
+    raise exception 'FUERA_DE_PLAZO';
+  end if;
+
+  v_dev := gen_random_uuid();
+  insert into public.devoluciones (id, pedido_id, tipo, pedido_item_ids, solicitada_en, avisado_en,
+                                   origen_aviso, responder_antes_de, nota, evidencias, creado_por)
+  values (v_dev, v.id, p_tipo, p_item_ids, p_avisado_en, p_avisado_en, p_origen,
+          case when p_tipo <> 'revocacion' then p_avisado_en + interval '15 days' end,
+          case when p_tipo = 'revocacion' then nullif(btrim(coalesce(p_nota, '')), '') end,
+          case when p_tipo <> 'revocacion' then nullif(btrim(coalesce(p_nota, '')), '') end,
+          auth.uid());
+
+  if p_tipo = 'revocacion' then
+    perform public._encolar_aviso(v.id, 'devolucion_solicitada', 'clienta',
+      jsonb_build_object('devolucion_id', v_dev), 'devolucion_solicitada:' || v_dev, now() + interval '7 days');
+  end if;
+  return v_dev;
+end;
+$$;
+revoke all on function public.registrar_devolucion_panel(uuid, text, text, timestamptz, uuid[], text)
+  from public, anon, authenticated;
+grant execute on function public.registrar_devolucion_panel(uuid, text, text, timestamptz, uuid[], text)
+  to authenticated;
+
+-- [P] La clienta entregó la pieza a la paquetería (guía de regreso opcional).
+create or replace function public.marcar_devolucion_enviada(p_devolucion_id uuid, p_guia text, p_enviado_en timestamptz)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid uuid;
+  d     public.devoluciones;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_enviado_en is not null and p_enviado_en > now() then
+    return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
+  end if;
+  select pedido_id into v_pid from public.devoluciones where id = p_devolucion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+  perform public._bloquear_pedido(v_pid);
+  select * into d from public.devoluciones where id = p_devolucion_id for update;
+  if d.estado <> 'solicitada' then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+
+  update public.devoluciones
+     set enviado_en = coalesce(p_enviado_en, now()),
+         guia_regreso = nullif(btrim(coalesce(p_guia, '')), ''),
+         medio_regreso = 'paqueteria'
+   where id = d.id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.marcar_devolucion_enviada(uuid, text, timestamptz) from public, anon, authenticated;
+grant execute on function public.marcar_devolucion_enviada(uuid, text, timestamptz) to authenticated;
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- E7 · Devolución recibida (T20) y rechazo (A.2)
+-- ════════════════════════════════════════════════════════════════════════════
+create or replace function public.marcar_devolucion_recibida(
+  p_devolucion_id uuid, p_nota text, p_punto_entrega text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid    uuid;
+  v        public.pedidos;
+  d        public.devoluciones;
+  v_items  uuid[];
+  v_full   boolean;
+  v_espera boolean;
+  v_valor  numeric;
+  v_dp     numeric;
+  v_ds     numeric;
+  v_extra  numeric := 0;
+  v_comp   uuid;
+  b        record;
+  r        record;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_punto_entrega is not null and p_punto_entrega not in (
+       'Walmart Las Palmas Diamante (Colosio)', 'Zócalo de Acapulco', 'Galerías Acapulco', 'Galerías Diana') then
+    return jsonb_build_object('ok', false, 'error', 'PUNTO_INVALIDO');
+  end if;
+  select pedido_id into v_pid from public.devoluciones where id = p_devolucion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+
+  v := public._bloquear_pedido(v_pid);
+  select * into d from public.devoluciones where id = p_devolucion_id for update;
+  -- 'recibida' también en revocación: una pieza con Bp + Bs = 0 no genera compensación.
+  if d.estado in ('compensada', 'recibida') then
+    return jsonb_build_object('ok', true, 'ya_recibida', true, 'estado', d.estado,
+                              'compensacion_id', d.compensacion_id);
+  end if;
+  -- H5 (n.º 3, T21): la reversa de la pena regresa el pedido a esperar la preventa
+  -- (preventa_anticipo y, con el comprobante a tiempo, por_validar; después pagado o
+  -- en_preparacion) con lo de existencia ya enviado. Una devolución abierta de esas piezas
+  -- se recibe igual (A.3 sin excepción); la preventa, que no ha salido, queda fuera.
+  v_espera := v.existencia_enviada_en is not null
+              and v.estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion');
+  if d.estado <> 'solicitada'
+     or (d.tipo = 'revocacion'
+         and not (v.estado in ('enviado', 'en_reparto', 'entregado') or v_espera)) then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+
+  -- COH-09: si no avisó de la guía, cuenta el día en que la entregó.
+  update public.devoluciones
+     set estado = 'recibida',
+         recibida_en = now(),
+         enviado_en = coalesce(enviado_en, now()),
+         medio_regreso = case when p_punto_entrega is not null then 'en_persona'
+                              else coalesce(medio_regreso, 'paqueteria') end,
+         punto_entrega = coalesce(p_punto_entrega, punto_entrega),
+         nota = concat_ws(' · ', nota, nullif(btrim(coalesce(p_nota, '')), ''))
+   where id = d.id;
+
+  if d.tipo <> 'revocacion' then
+    return jsonb_build_object('ok', true, 'estado', 'recibida', 'compensacion_id', null, 'total', false);
+  end if;
+
+  select coalesce(array_agg(i.id order by i.id), '{}') into v_items
+    from public.pedido_items i
+   where i.pedido_id = v.id and i.cancelado_en is null
+     and (d.pedido_item_ids is null or i.id = any (d.pedido_item_ids))
+     and (not v_espera or not i.es_preventa);
+  -- Nada que reingresar (los renglones ya se habían cancelado): queda recibida, sin T20.
+  if cardinality(v_items) = 0 then
+    return jsonb_build_object('ok', true, 'estado', 'recibida', 'compensacion_id', null, 'total', false);
+  end if;
+  v_full := not v_espera
+            and not exists (select 1 from public.pedido_items i
+                             where i.pedido_id = v.id and i.cancelado_en is null
+                               and not (i.id = any (v_items)));
+
+  -- Reingreso de lo que volvió, en el libro del pedido con la nota de las cancelaciones:
+  -- así una cancelación posterior (T21: la reversa de la pena deja el pedido vivo) netea
+  -- esta pieza y no la repone dos veces (mismo criterio que el ajuste de §D al vencer).
+  for r in select variante_id, sum(cantidad)::int as c
+             from public.pedido_items
+            where id = any (v_items) and variante_id is not null
+            group by variante_id
+            order by variante_id
+  loop
+    perform 1 from public.inventario where variante_id = r.variante_id for update;
+    update public.inventario
+       set stock_actual = stock_actual + r.c, actualizado_en = now()
+     where variante_id = r.variante_id;
+    insert into public.movimientos_inventario (variante_id, delta, motivo, pedido_id, usuario_admin_id, nota)
+    values (r.variante_id, r.c, 'ajuste', v.id,
+            (select ua.id from public.usuarios_admin ua where ua.auth_user_id = auth.uid() limit 1),
+            'reposicion_cancelacion');
+  end loop;
+
+  if v_full then
+    -- Cancelación total (3b, mapa §3.2): sin lo que retuvo L2; se mide antes de cancelar.
+    select * into b from public._bolsa_caida(v.id);
+    -- L1 del maestro: el 100 % de lo pagado, envío de ida incluido (salvo la bandera del abogado).
+    v_dp := greatest(b.bp, 0);
+    -- A.1.1 (L1): el envío extra que sí se prestó no se devuelve (mismo criterio que _cancelacion_clienta).
+    if v.existencia_enviada_en is not null then
+      select coalesce(sum(coalesce(g.monto_recibido, g.monto)), 0) into v_extra
+        from public.pagos g
+       where g.pedido_id = v.id and g.concepto = 'envio_extra' and g.estado = 'aprobado';
+      v_dp := greatest(v_dp - v_extra, 0);
+    end if;
+    if coalesce((public._config('banderas_legales') ->> 'revocacion_descuenta_envio')::boolean, false) then
+      -- Solo el envío que sigue dentro de Bp: el original ya compensado (envio_no_prestado) no se descuenta dos veces.
+      v_dp := greatest(v_dp - greatest(v.envio_costo - coalesce(
+                (select sum(k.monto_de_pago) from public.compensaciones k
+                  where k.pedido_id = v.id and k.causa = 'envio_no_prestado' and k.pago_id is null
+                    and k.estado not in ('cancelada', 'sin_efecto', 'propuesta')), 0), 0), 0);
+    end if;
+    v_ds := greatest(b.bs, 0);
+    perform set_config('saskesita.aviso_especifico', 'on', true);
+    -- T20. También desde enviado/en_reparto: la pieza volvió aunque nadie marcó la entrega.
+    update public.pedidos
+       set estado = 'cancelado',
+           cancelado_origen = 'clienta',
+           cancelado_en = now(),
+           cancelado_por = auth.uid(),
+           credito_devuelto = true,
+           motivo_cancelacion = 'Devolución recibida: la clienta canceló su compra'
+     where id = v.id;
+  else
+    -- COH-06: parcial = solo esas piezas, sin envío, con el descuento del pedido prorrateado.
+    select round(sum(i.precio_unitario * i.cantidad)
+                 * coalesce(1 - coalesce(v.descuento, 0) / nullif(v.subtotal, 0), 1), 2)
+      into v_valor
+      from public.pedido_items i
+     where i.id = any (v_items);
+    select * into b from public._bolsa(v.id);
+    v_dp := least(v_valor, greatest(b.bp, 0));
+    v_ds := least(v_valor - v_dp, greatest(b.bs, 0));
+    update public.pedido_items
+       set cancelado_en = now(), cancelacion_causa = 'revocacion'
+     where id = any (v_items);
+  end if;
+
+  if v_dp + v_ds > 0 then
+    v_comp := public._crear_compensacion(v.id, 'revocacion', public._opciones_devolucion(v.id), v_dp, v_ds,
+                                         null, case when v_full then null else v_items end);
+    update public.compensaciones set devolucion_id = d.id where id = v_comp;
+    update public.devoluciones set estado = 'compensada', compensacion_id = v_comp where id = d.id;
+  end if;
+
+  perform public._encolar_aviso(v.id, 'devolucion_recibida', 'clienta',
+    jsonb_strip_nulls(jsonb_build_object('devolucion_id', d.id, 'compensacion_id', v_comp)),
+    'devolucion_recibida:' || d.id, now() + interval '7 days');
+
+  return jsonb_build_object('ok', true, 'estado', case when v_comp is null then 'recibida' else 'compensada' end,
+                            'compensacion_id', v_comp, 'total', v_full);
+end;
+$$;
+revoke all on function public.marcar_devolucion_recibida(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.marcar_devolucion_recibida(uuid, text, text) to authenticated;
+
+-- [P] Rechazo con motivo de lista cerrada (NMX 5.2.1.4; a validar por el abogado).
+create or replace function public.rechazar_devolucion(p_devolucion_id uuid, p_motivo text, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid uuid;
+  d     public.devoluciones;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_motivo is null or p_motivo not in ('pieza_usada', 'incompleta', 'sin_empaque') then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  select pedido_id into v_pid from public.devoluciones where id = p_devolucion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+  perform public._bloquear_pedido(v_pid);
+  select * into d from public.devoluciones where id = p_devolucion_id for update;
+  if d.estado = 'rechazada' then
+    return jsonb_build_object('ok', true, 'ya_rechazada', true);
+  end if;
+  if d.estado not in ('solicitada', 'recibida') then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+
+  update public.devoluciones
+     set estado = 'rechazada',
+         motivo_rechazo = p_motivo,
+         nota = concat_ws(' · ', nota, nullif(btrim(coalesce(p_nota, '')), ''))
+   where id = d.id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.rechazar_devolucion(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.rechazar_devolucion(uuid, text, text) to authenticated;
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- E7b · Puntos tras la reversa de la pena (n.º 16, H4)
+-- ════════════════════════════════════════════════════════════════════════════
+-- Redefine la de §B (mapa §4.1). Otorga la diferencia entre lo que corresponde a la base
+-- vigente y lo ya otorgado (neto de «Compra» menos «Cancelación»): con neto 0 se comporta
+-- igual; pagado → en_preparacion → enviado no duplica, y tras la reversa de la pena, cuando la
+-- preventa reactivada se liquida y el pedido vuelve a pagado, otorga solo los de la preventa.
+-- La rama de cancelación no cambia.
+create or replace function public.puntos_segun_estado_pedido()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_neto   int;
+  v_puntos int;
+  v_base   numeric;
+begin
+  if new.cliente_id is null or new.estado is not distinct from old.estado then
+    return new;
+  end if;
+
+  select coalesce(sum(delta), 0)::int into v_neto
+    from public.movimientos_puntos
+   where pedido_id = new.id;
+
+  if new.estado in ('pagado', 'en_preparacion', 'enviado', 'en_reparto', 'entregado')
+     and not exists (select 1 from public.pagos pg
+                      where pg.pedido_id = new.id and pg.estado = 'pendiente'
+                        and pg.monto > 0 and pg.cerrado_en is null) then
+    -- Los renglones cancelados no suman.
+    select new.subtotal - coalesce(sum(i.precio_unitario * i.cantidad), 0) into v_base
+      from public.pedido_items i
+     where i.pedido_id = new.id and i.cancelado_en is not null;
+    v_puntos := floor(greatest(v_base, 0) / 100)::int - greatest(v_neto, 0);
+    if v_puntos > 0 then
+      insert into public.cuenta_puntos as cp (cliente_id, puntos)
+        values (new.cliente_id, v_puntos)
+        on conflict (cliente_id) do update
+          set puntos = cp.puntos + excluded.puntos,
+              actualizado_en = now();
+      insert into public.movimientos_puntos(cliente_id, delta, motivo, pedido_id)
+        values (new.cliente_id, v_puntos, 'Compra ' || new.numero, new.id);
+    end if;
+
+  elsif new.estado = 'cancelado' and v_neto > 0 then
+    update public.cuenta_puntos
+       set puntos = puntos - v_neto, actualizado_en = now()
+     where cliente_id = new.cliente_id;
+    insert into public.movimientos_puntos(cliente_id, delta, motivo, pedido_id)
+      values (new.cliente_id, -v_neto, 'Cancelación ' || new.numero, new.id);
+  end if;
+
+  return new;
+end;
+$$;
+revoke all on function public.puntos_segun_estado_pedido() from public, anon, authenticated, service_role;
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- E8 · La clienta elige su compensación (§9.6; A.4, A.5)
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- Ata el código a compensación + opción + CLABE (§3.5; caso borde 18). D12 (mapa §3.2): en un
+-- reembolso de un pedido cobrado por Mercado Pago la CLABE no cuenta, así que el código pedido
+-- con una CLABE canjea con la misma, con otra o sin ella.
+create or replace function public._contexto_eleccion(p_comp_id uuid, p_opcion text, p_clabe text)
+returns bytea
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select public._hash(p_comp_id::text || ':' || coalesce(p_opcion, '') || ':'
+           || case when p_opcion = 'reembolso'
+                        and (select public.reembolso_por(pe) from public.compensaciones c
+                               join public.pedidos pe on pe.id = c.pedido_id
+                              where c.id = p_comp_id) = 'mercadopago'
+                   then '' else coalesce(p_clabe, '') end);
+$$;
+revoke all on function public._contexto_eleccion(uuid, text, text) from public, anon, authenticated, service_role;
+
+-- §9.6 con A.4: el bono va solo sobre V (lo pagado por los renglones) y la bonificación se suma después.
+create or replace function public._credito_de(p_comp_id uuid)
+returns numeric
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select round(c.monto_de_pago + c.monto_de_saldo
+               + least(coalesce((select sum(i.anticipo_monto) from public.pedido_items i
+                                  where i.id = any (c.pedido_item_ids)), 0),
+                       c.monto_de_pago + c.monto_de_saldo)
+                 * coalesce(c.bono_pct, 0) / 100, 2)
+         + c.monto_bonificacion
+    from public.compensaciones c
+   where c.id = p_comp_id;
+$$;
+revoke all on function public._credito_de(uuid) from public, anon, authenticated, service_role;
+
+create or replace function public._validar_eleccion(p_comp_id uuid, p_opcion text, p_clabe text)
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+           when c.id is null then 'OPCION_NO_DISPONIBLE'
+           when c.estado = 'esperando_eleccion' and not (coalesce(p_opcion, '') = any (c.opciones)) then 'OPCION_NO_DISPONIBLE'
+           when c.estado = 'por_transferir' and not (p_opcion = 'credito' and 'credito' = any (c.opciones)) then 'OPCION_NO_DISPONIBLE'
+           when c.estado not in ('esperando_eleccion', 'por_transferir') then 'OPCION_NO_DISPONIBLE'
+           -- D12 (mapa §3.2): con todo cobrado por Mercado Pago no se pide CLABE, llegue o no.
+           when p_opcion = 'reembolso'
+                and (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id) <> 'mercadopago'
+                and not coalesce(public._clabe_valida(p_clabe), false) then 'CLABE_INVALIDA'
+         end
+    from (select 1) as uno
+    left join public.compensaciones c on c.id = p_comp_id;
+$$;
+revoke all on function public._validar_eleccion(uuid, text, text) from public, anon, authenticated, service_role;
+
+create or replace function public._eleccion_ya_hecha(p_comp_id uuid, p_opcion text, p_clabe text)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+           when c.opcion_elegida = p_opcion
+                and c.estado in ('por_transferir', 'transferido', 'credito_emitido', 'credito_pendiente_cuenta', 'sin_efecto')
+                and (p_opcion <> 'reembolso'
+                     or c.medio_devolucion = 'mercadopago'  -- D12: la CLABE no cuenta
+                     or exists (select 1 from public.compensacion_cuentas k
+                                 where k.compensacion_id = c.id and k.clabe = p_clabe))
+             then jsonb_build_object('ok', true, 'ya_elegida', true, 'estado', c.estado, 'compensacion_id', c.id)
+         end
+    from public.compensaciones c
+   where c.id = p_comp_id;
+$$;
+revoke all on function public._eleccion_ya_hecha(uuid, text, text) from public, anon, authenticated, service_role;
+
+-- Núcleo de la elección (§9.6). Quien llama ya bloqueó pagos → pedido → compensación y validó.
+create or replace function public._aplicar_eleccion(
+  p_comp_id uuid, p_opcion text, p_clabe text, p_titular text, p_banco text,
+  p_elegido_por text, p_disponible_desde timestamptz)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  c             public.compensaciones;
+  v_cliente     uuid;
+  v_saldo       uuid;
+  v_credito     numeric;
+  v_resta       numeric;
+  v_d           numeric;
+  v_pago_saldo  uuid;
+  v_monto_saldo numeric;
+  r             record;
+  v_epoch       text := floor(extract(epoch from now()))::bigint::text;
+  v_r           jsonb;
+  v_medio       text;
+  v_caida_total boolean := false;
+  b             record;
+  v_env         uuid;
+begin
+  select * into c from public.compensaciones where id = p_comp_id for update;
+  select cliente_id into v_cliente from public.pedidos where id = c.pedido_id;
+
+  -- §9.7 / decisión 12 (verificación cruzada): elegir compensación por retraso cancela esos
+  -- renglones como §9.5. Parcial: el núcleo de 3d (convierte la oferta viva, no crea otra).
+  -- Total: _cancelar_pedido_interno (sin es_admin; _caida_total lo exigiría desde el servidor).
+  if c.causa = 'retraso' and p_opcion <> 'esperar' then
+    if exists (select 1 from public.pedido_items i
+                where i.pedido_id = c.pedido_id and i.cancelado_en is null
+                  and not (i.id = any (c.pedido_item_ids))) then
+      v_r := public._cancelar_renglones_preventa(c.pedido_id, c.pedido_item_ids, 'retraso',
+               'La clienta eligió compensación por el retraso');
+      if not coalesce((v_r ->> 'ok')::boolean, false) then
+        return v_r;
+      end if;
+    else
+      if (select estado from public.pedidos where id = c.pedido_id) <> 'preventa_anticipo' then
+        return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+      end if;
+      update public.pedido_items set cancelado_en = now(), cancelacion_causa = 'retraso', saldo_monto = 0
+       where id = any (c.pedido_item_ids) and cancelado_en is null;
+      perform public._soltar_apartados(c.pedido_item_ids);
+      -- R15 (re-revisión de 3b): _cancelar_pedido_interno mide con _bolsa_caida, que deja sin efecto
+      -- TODA oferta de retraso viva, también c. Se difiere hasta aplicar la elección (abajo): c sale
+      -- de esperando_eleccion y _bolsa ya la cuenta en Kp.
+      v_caida_total := true;
+    end if;
+    select * into c from public.compensaciones where id = p_comp_id;
+  end if;
+
+  if p_opcion in ('reembolso', 'efectivo') then
+    -- D12 (mapa §3.2): lo cobrado por Mercado Pago vuelve por Mercado Pago aunque llegue una CLABE
+    -- (no se guarda); la dueña lo pasa a transferencia al marcarlo, con la CLABE que ya tiene por WhatsApp.
+    v_medio := case when p_opcion = 'efectivo' then 'efectivo'
+                    when (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id) = 'mercadopago' then 'mercadopago'
+                    else 'transferencia' end;
+    if v_medio = 'transferencia' then
+      insert into public.compensacion_cuentas (compensacion_id, clabe, clabe_ultimos4, titular, banco, purgada_en)
+      values (c.id, p_clabe, right(p_clabe, 4), btrim(p_titular), nullif(btrim(coalesce(p_banco, '')), ''), null)
+      on conflict (compensacion_id) do update
+        set clabe = excluded.clabe, clabe_ultimos4 = excluded.clabe_ultimos4,
+            titular = excluded.titular, banco = excluded.banco, purgada_en = null;
+    end if;
+    -- §9.6: lo pagado con saldo a favor vuelve como saldo a favor, sin bono, en la misma transacción.
+    if c.monto_de_saldo > 0 and c.saldo_id is null and v_cliente is not null then
+      if c.sin_caducidad then
+        perform set_config('saskesita.saldo_sin_caducidad', 'on', true);
+      end if;
+      insert into public.saldos_a_favor (cliente_id, monto, origen, estado, pedido_origen_id)
+      values (v_cliente, c.monto_de_saldo, 'otro', 'disponible', c.pedido_id)
+      returning id into v_saldo;
+      perform set_config('saskesita.saldo_sin_caducidad', 'off', true);
+    end if;
+    update public.compensaciones
+       set estado = 'por_transferir',
+           opcion_elegida = p_opcion,
+           medio_devolucion = v_medio,
+           monto_transferir = c.monto_de_pago + c.monto_bonificacion,
+           saldo_id = coalesce(c.saldo_id, v_saldo),
+           monto_credito = case when coalesce(c.saldo_id, v_saldo) is not null then c.monto_de_saldo end,
+           elegido_en = now(),
+           elegido_por = p_elegido_por,
+           disponible_desde = p_disponible_desde,
+           -- A.5 (COH-14): plazo de la tienda, solo con los días inhábiles fijos.
+           transferir_antes_de = public._mas_dias_habiles(greatest(now(), p_disponible_desde),
+                                   coalesce(public._plazo('reembolso_dias_habiles'), 5)::int, true),
+           actualizado_en = now()
+     where id = c.id and estado = c.estado;
+    perform public._encolar_aviso(c.pedido_id, 'reembolso_registrado', 'clienta',
+      jsonb_build_object('compensacion_id', c.id), 'reembolso_registrado:' || c.id || ':' || v_epoch,
+      now() + interval '7 days');
+    perform public._encolar_aviso(c.pedido_id, 'tienda_reembolso_por_transferir', 'tienda',
+      jsonb_build_object('compensacion_id', c.id), 'tienda_reemb:' || c.id, now() + interval '7 days');
+
+  elsif p_opcion = 'credito' then
+    v_credito := public._credito_de(c.id);
+    delete from public.compensacion_cuentas where compensacion_id = c.id;
+    update public.compensaciones
+       set opcion_elegida = 'credito', monto_credito = v_credito, monto_transferir = null,
+           medio_devolucion = null, transferir_antes_de = null,
+           elegido_en = now(), elegido_por = p_elegido_por, actualizado_en = now()
+     where id = c.id;
+    if c.saldo_id is not null then
+      -- Ya había vuelto la parte pagada con saldo (un reembolso que cambia a saldo a favor):
+      -- se completa ese mismo saldo, porque saldo_id es único. Si la clienta ya lo usó
+      -- (crear_pedido lo deja 'usado' sin bajar monto) o caducó, solo la diferencia queda
+      -- disponible: nunca se revive lo ya gastado (I7).
+      update public.saldos_a_favor
+         set monto = case when estado = 'disponible' then monto else 0 end
+                     + (v_credito - coalesce(c.monto_credito, 0)),
+             monto_original = monto_original + (v_credito - coalesce(c.monto_credito, 0)),
+             estado = 'disponible'
+       where id = c.saldo_id;
+      update public.compensaciones set estado = 'credito_emitido' where id = c.id;
+    else
+      perform public._emitir_credito(c.id);
+    end if;
+    if (select estado from public.compensaciones where id = c.id) = 'credito_emitido' then
+      perform public._encolar_aviso(c.pedido_id, 'credito_emitido', 'clienta',
+        jsonb_build_object('compensacion_id', c.id), 'credito_emitido:' || c.id || ':' || v_epoch,
+        now() + interval '7 days');
+    end if;
+
+  elsif p_opcion = 'esperar' then
+    update public.compensaciones
+       set estado = 'sin_efecto', opcion_elegida = 'esperar', elegido_en = now(),
+           elegido_por = p_elegido_por, actualizado_en = now()
+     where id = c.id;
+    delete from public.compensacion_renglones where compensacion_id = c.id;
+    -- Decisión 12: quien eligió esperar ya no recibe otra oferta con bono.
+    update public.pedido_items
+       set espera_elegida_en = now()
+     where id = any (c.pedido_item_ids) and espera_elegida_en is null;
+
+  elsif p_opcion = 'abonar_saldo' then
+    select id, monto into v_pago_saldo, v_monto_saldo
+      from public.pagos
+     where pedido_id = c.pedido_id and concepto = 'saldo' and estado = 'pendiente' and cerrado_en is null;
+    if v_pago_saldo is not null and exists (select 1 from public.comprobantes
+                                             where pago_id = v_pago_saldo and estado_revision = 'en_revision') then
+      return jsonb_build_object('ok', false, 'error', 'HAY_COMPROBANTE_EN_REVISION');
+    end if;
+    -- shortcut: si el abono liquidaría un pago de saldo ya creado, se ofrece reembolso o saldo a favor;
+    -- liquidarlo aquí exigiría validar_pago_saldo (panel). Ampliar si la dueña lo pide.
+    if v_pago_saldo is not null and v_monto_saldo <= c.monto_de_pago then
+      return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+    end if;
+    v_resta := c.monto_de_pago;
+    for r in select id, saldo_monto
+               from public.pedido_items
+              where pedido_id = c.pedido_id and es_preventa and cancelado_en is null and saldo_monto > 0
+              order by id
+              for update
+    loop
+      v_d := least(v_resta, r.saldo_monto);
+      update public.pedido_items
+         set anticipo_monto = anticipo_monto + v_d, saldo_monto = saldo_monto - v_d
+       where id = r.id;
+      v_resta := v_resta - v_d;
+      exit when v_resta = 0;
+    end loop;
+    if v_resta > 0 then
+      raise exception 'OPCION_NO_DISPONIBLE';
+    end if;
+    if v_pago_saldo is not null then
+      update public.pagos set monto = monto - c.monto_de_pago where id = v_pago_saldo;
+    end if;
+    -- El dinero ya es parte del anticipo: deja de ser una devolución pendiente (sale de Kp).
+    update public.compensaciones
+       set estado = 'sin_efecto', opcion_elegida = 'abonar_saldo', elegido_en = now(),
+           elegido_por = p_elegido_por, actualizado_en = now()
+     where id = c.id;
+    delete from public.compensacion_renglones where compensacion_id = c.id;
+  end if;
+
+  if v_caida_total then
+    perform public._cancelar_pedido_interno(c.pedido_id, 'retraso',
+              'La clienta eligió compensación por el retraso');
+    -- fase 5: repartir_fila
+    -- §9.5: en la caída total el envío no prestado se devuelve siempre (lo que quede de Bp,
+    -- ya sin la oferta elegida).
+    select * into b from public._bolsa(c.pedido_id);
+    if b.bp > 0 then
+      v_env := public._crear_compensacion(c.pedido_id, 'envio_no_prestado', array['reembolso', 'credito'],
+                 b.bp, 0, null, null, 'esperando_eleccion',
+                 'Envío no prestado: la preventa no llegó a tiempo');
+      perform public._encolar_aviso(c.pedido_id, 'compensacion_ofrecida', 'clienta',
+                jsonb_build_object('compensacion_id', v_env), 'comp_of:' || v_env, now() + interval '7 days');
+    end if;
+  end if;
+
+  return jsonb_build_object('ok', true, 'compensacion_id', c.id,
+    'estado', (select estado from public.compensaciones where id = c.id));
+end;
+$$;
+revoke all on function public._aplicar_eleccion(uuid, text, text, text, text, text, timestamptz)
+  from public, anon, authenticated, service_role;
+
+-- [S] Manda el código de confirmación: «para enviar $X a la CLABE terminada en 1234».
+create or replace function public.solicitar_codigo_confirmacion(
+  p_numero text, p_token text, p_auth_uid uuid, p_compensacion_id uuid, p_opcion text, p_clabe text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc record;
+  c     public.compensaciones;
+  v_err text;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('enviar', false, 'error', 'SIN_ACCESO');
+  end if;
+  select * into c from public.compensaciones where id = p_compensacion_id and pedido_id = v_acc.pedido_id;
+  if not found then
+    return jsonb_build_object('enviar', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+  -- La invitada que ya tiene cuenta pide aquí el código para reclamar su saldo a favor.
+  if not (c.estado = 'credito_pendiente_cuenta' and p_opcion = 'credito') then
+    v_err := public._validar_eleccion(c.id, p_opcion, p_clabe);
+    if v_err is not null then
+      return jsonb_build_object('enviar', false, 'error', v_err);
+    end if;
+  end if;
+
+  return public._emitir_codigo_pedido(c.pedido_id, 'confirmar_compensacion',
+           public._contexto_eleccion(c.id, p_opcion, p_clabe))
+      || jsonb_build_object(
+           'monto', case when p_opcion in ('reembolso', 'efectivo', 'abonar_saldo')
+                           then c.monto_de_pago + case when p_opcion = 'abonar_saldo' then 0 else c.monto_bonificacion end
+                         when c.estado = 'credito_pendiente_cuenta'
+                           then coalesce(c.monto_credito, public._credito_de(c.id))
+                         else public._credito_de(c.id) end,
+           'clabe_ultimos4', case when p_opcion = 'reembolso'
+                                       and (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id) <> 'mercadopago'
+                                  then right(p_clabe, 4) end);
+end;
+$$;
+revoke all on function public.solicitar_codigo_confirmacion(text, text, uuid, uuid, text, text)
+  from public, anon, authenticated;
+grant execute on function public.solicitar_codigo_confirmacion(text, text, uuid, uuid, text, text) to service_role;
+
+-- [S] La clienta elige. El reembolso pide siempre el código atado a la CLABE; lo demás, solo por
+-- enlace; «esperar» nunca (§9.6).
+create or replace function public.elegir_compensacion(
+  p_numero text, p_token text, p_auth_uid uuid, p_compensacion_id uuid, p_opcion text,
+  p_codigo text, p_clabe text, p_titular text, p_banco text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc  record;
+  v      public.pedidos;
+  c      public.compensaciones;
+  v_prev jsonb;
+  v_err  text;
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+
+  v := public._bloquear_pedido(v_acc.pedido_id);
+  select * into c from public.compensaciones where id = p_compensacion_id and pedido_id = v.id for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+  v_prev := public._eleccion_ya_hecha(c.id, p_opcion, p_clabe);
+  if v_prev is not null then
+    return v_prev;
+  end if;
+  v_err := public._validar_eleccion(c.id, p_opcion, p_clabe);
+  -- El titular acompaña a la CLABE; por Mercado Pago (D12) no hay CLABE ni titular.
+  if v_err is null and p_opcion = 'reembolso' and public.reembolso_por(v) <> 'mercadopago'
+     and char_length(btrim(coalesce(p_titular, ''))) < 3 then
+    v_err := 'CLABE_INVALIDA';
+  end if;
+  if v_err is not null then
+    return jsonb_build_object('ok', false, 'error', v_err);
+  end if;
+
+  if p_opcion <> 'esperar' then
+    if p_opcion = 'reembolso' or not v_acc.por_sesion then
+      if public._canjear_codigo_pedido(v.id, 'confirmar_compensacion', p_codigo,
+                                       public._contexto_eleccion(c.id, p_opcion, p_clabe)) is null then
+        return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+      end if;
+    end if;
+  end if;
+
+  return public._aplicar_eleccion(c.id, p_opcion, p_clabe, p_titular, p_banco,
+           case when v_acc.por_sesion then 'clienta_cuenta' else 'clienta_enlace' end, now());
+end;
+$$;
+revoke all on function public.elegir_compensacion(text, text, uuid, uuid, text, text, text, text, text)
+  from public, anon, authenticated;
+grant execute on function public.elegir_compensacion(text, text, uuid, uuid, text, text, text, text, text)
+  to service_role;
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- E9 · Reclamar el saldo a favor pendiente de cuenta (§9.6, caso borde 21)
+-- ════════════════════════════════════════════════════════════════════════════
+create or replace function public.reclamar_credito_pendiente(p_auth_uid uuid, p_compensacion_id uuid, p_codigo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_cliente uuid;
+  v_pid     uuid;
+  c         public.compensaciones;
+  v_saldo   uuid;
+  v_monto   numeric;
+begin
+  perform public._solo_servidor();
+  select id into v_cliente from public.clientes where auth_user_id = p_auth_uid;
+  if p_auth_uid is null or v_cliente is null then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_compensacion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_compensacion_id for update;
+  if c.estado = 'credito_emitido'
+     and exists (select 1 from public.saldos_a_favor s where s.id = c.saldo_id and s.cliente_id = v_cliente) then
+    return jsonb_build_object('ok', true, 'ya_reclamado', true, 'saldo_id', c.saldo_id);
+  end if;
+  if c.estado <> 'credito_pendiente_cuenta' then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+  -- {ok:false}, no raise: así el intento fallido se guarda (el 5.º invalida el código).
+  if public._canjear_codigo_pedido(v_pid, 'confirmar_compensacion', p_codigo,
+                                   public._contexto_eleccion(c.id, 'credito', null)) is null then
+    return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+  end if;
+
+  v_monto := coalesce(c.monto_credito, public._credito_de(c.id));
+  if c.sin_caducidad then
+    perform set_config('saskesita.saldo_sin_caducidad', 'on', true);
+  end if;
+  -- El origen sigue a la causa, igual que en _emitir_credito.
+  insert into public.saldos_a_favor (cliente_id, monto, origen, estado, pedido_origen_id)
+  values (v_cliente, v_monto,
+          (case when c.causa = 'no_liquidado' then 'anticipo_no_liquidado' else 'otro' end)::public.origen_saldo,
+          'disponible', v_pid)
+  returning id into v_saldo;
+  perform set_config('saskesita.saldo_sin_caducidad', 'off', true);
+
+  update public.compensaciones
+     set saldo_id = v_saldo, monto_credito = v_monto, estado = 'credito_emitido', actualizado_en = now()
+   where id = c.id and estado = 'credito_pendiente_cuenta';
+  perform public._encolar_aviso(v_pid, 'credito_emitido', 'clienta',
+    jsonb_build_object('compensacion_id', c.id),
+    'credito_emitido:' || c.id || ':' || floor(extract(epoch from now()))::bigint, now() + interval '7 days');
+
+  return jsonb_build_object('ok', true, 'saldo_id', v_saldo, 'monto', v_monto);
+end;
+$$;
+revoke all on function public.reclamar_credito_pendiente(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.reclamar_credito_pendiente(uuid, uuid, text) to service_role;
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- E10 · Panel de compensaciones (§3.6; A.5 COH-13 y COH-21)
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- [P] Lo que la clienta eligió por WhatsApp, con constancia (LFPC 92: el saldo a favor solo si ella lo elige).
+create or replace function public.registrar_eleccion_compensacion(
+  p_id uuid, p_opcion text, p_clabe text, p_titular text, p_banco text, p_telefono_coincide boolean, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid  uuid;
+  c      public.compensaciones;
+  v_prev jsonb;
+  v_err  text;
+  v_r    jsonb;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if not coalesce(p_telefono_coincide, false) then
+    return jsonb_build_object('ok', false, 'error', 'TELEFONO_NO_COINCIDE');
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_id for update;
+  v_prev := public._eleccion_ya_hecha(c.id, p_opcion, p_clabe);
+  if v_prev is not null then
+    return v_prev;
+  end if;
+  v_err := public._validar_eleccion(c.id, p_opcion, p_clabe);
+  -- El titular acompaña a la CLABE; por Mercado Pago (D12) no hay CLABE ni titular, llegue o no.
+  if v_err is null and p_opcion = 'reembolso'
+     and (select public.reembolso_por(pe) from public.pedidos pe where pe.id = v_pid) <> 'mercadopago'
+     and char_length(btrim(coalesce(p_titular, ''))) < 3 then
+    v_err := 'CLABE_INVALIDA';
+  end if;
+  if v_err is not null then
+    return jsonb_build_object('ok', false, 'error', v_err);
+  end if;
+
+  -- §3.6: por WhatsApp, el reembolso espera 24 h antes de poder transferirse.
+  v_r := public._aplicar_eleccion(c.id, p_opcion, p_clabe, p_titular, p_banco, 'tienda_whatsapp',
+           case when p_opcion = 'reembolso' then now() + interval '24 hours' else now() end);
+  -- La constancia solo se guarda si la elección se aplicó (un {ok:false} del núcleo no deja rastro).
+  if coalesce((v_r ->> 'ok')::boolean, false) then
+    update public.compensaciones
+       set constancia = jsonb_build_object('medio', 'whatsapp', 'fecha', now(), 'telefono_coincide', true,
+                                           'nota', btrim(p_nota), 'registrado_por', auth.uid())
+     where id = c.id;
+  end if;
+  return v_r;
+end;
+$$;
+revoke all on function public.registrar_eleccion_compensacion(uuid, text, text, text, text, boolean, text)
+  from public, anon, authenticated;
+grant execute on function public.registrar_eleccion_compensacion(uuid, text, text, text, text, boolean, text)
+  to authenticated;
+
+-- [P] La dueña transfirió fuera del sitio (o entregó el efectivo en un punto de Acapulco).
+create or replace function public.marcar_compensacion_transferida(
+  p_id uuid, p_referencia text, p_ruta text, p_medio text default 'transferencia',
+  p_entregado_en timestamptz default null, p_punto_entrega text default null, p_nota text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid   uuid;
+  c       public.compensaciones;
+  v_medio text := coalesce(p_medio, 'transferencia');
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_id for update;
+  if c.estado = 'transferido' then
+    return jsonb_build_object('ok', true, 'ya_transferida', true);
+  end if;
+  -- D12: el panel propone el medio guardado; entre transferencia y Mercado Pago puede cambiarlo
+  -- (p. ej., si Mercado Pago ya no deja devolver), pero el efectivo solo se marca como efectivo.
+  if c.estado <> 'por_transferir'
+     or v_medio not in ('transferencia', 'efectivo', 'mercadopago')
+     or (v_medio = 'efectivo') <> (coalesce(c.medio_devolucion, 'transferencia') = 'efectivo') then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+  if c.disponible_desde is not null and now() < c.disponible_desde then
+    return jsonb_build_object('ok', false, 'error', 'DISPONIBLE_DESDE_FUTURO');
+  end if;
+
+  if v_medio in ('transferencia', 'mercadopago') then  -- en Mercado Pago, la referencia es el folio del pago
+    if char_length(btrim(coalesce(p_referencia, ''))) < 4 then
+      return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+    end if;
+    if p_ruta is not null and (
+         p_ruta !~ ('^' || c.id::text || '/[0-9a-f-]{36}[.](png|jpg|jpeg|webp|pdf)$')
+         or not exists (select 1 from storage.objects o where o.bucket_id = 'reembolsos' and o.name = p_ruta)) then
+      return jsonb_build_object('ok', false, 'error', 'RUTA_INVALIDA');
+    end if;
+  else
+    if p_entregado_en is null or p_entregado_en > now() then
+      return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
+    end if;
+    if p_punto_entrega is null or p_punto_entrega not in (
+         'Walmart Las Palmas Diamante (Colosio)', 'Zócalo de Acapulco', 'Galerías Acapulco', 'Galerías Diana') then
+      return jsonb_build_object('ok', false, 'error', 'PUNTO_INVALIDO');
+    end if;
+    if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+      return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+    end if;
+  end if;
+
+  update public.compensaciones
+     set estado = 'transferido',
+         medio_devolucion = v_medio,
+         transferido_en = case when v_medio = 'efectivo' then p_entregado_en else now() end,
+         transferido_por = auth.uid(),
+         referencia = nullif(btrim(coalesce(p_referencia, '')), ''),
+         ruta_comprobante_transferencia = p_ruta,
+         entregado_efectivo_en = case when v_medio = 'efectivo' then p_entregado_en end,
+         punto_entrega = case when v_medio = 'efectivo' then p_punto_entrega end,
+         nota = concat_ws(' · ', nota, nullif(btrim(coalesce(p_nota, '')), '')),
+         actualizado_en = now()
+   where id = c.id and estado = 'por_transferir';
+  perform public._encolar_aviso(c.pedido_id, 'reembolso_transferido', 'clienta',
+    jsonb_build_object('compensacion_id', c.id),
+    'reembolso_transferido:' || c.id || ':' || floor(extract(epoch from now()))::bigint, now() + interval '7 days');
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.marcar_compensacion_transferida(uuid, text, text, text, timestamptz, text, text)
+  from public, anon, authenticated;
+grant execute on function public.marcar_compensacion_transferida(uuid, text, text, text, timestamptz, text, text)
+  to authenticated;
+
+-- [P] El reembolso rebotó (caso borde 32): vuelve a esperar elección y se borra la CLABE.
+create or replace function public.reabrir_compensacion(p_id uuid, p_motivo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid uuid;
+  c     public.compensaciones;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if char_length(btrim(coalesce(p_motivo, ''))) < 5 then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_id for update;
+  if c.estado = 'esperando_eleccion' and c.devuelta_en is not null then
+    return jsonb_build_object('ok', true, 'ya_reabierta', true);
+  end if;
+  if c.estado not in ('por_transferir', 'transferido') then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  delete from public.compensacion_cuentas where compensacion_id = c.id;
+  -- El historial de la transferencia que rebotó queda en la bitácora.
+  update public.compensaciones
+     set estado = 'esperando_eleccion',
+         devuelta_en = now(),
+         motivo_devolucion = btrim(p_motivo),
+         opcion_elegida = null, medio_devolucion = null, monto_transferir = null,
+         elegido_en = null, elegido_por = null, constancia = null, disponible_desde = null, transferir_antes_de = null,
+         transferido_en = null, transferido_por = null, referencia = null,
+         ruta_comprobante_transferencia = null, entregado_efectivo_en = null, punto_entrega = null,
+         actualizado_en = now()
+   where id = c.id and estado = c.estado;
+  perform public._encolar_aviso(c.pedido_id, 'reembolso_devuelto', 'clienta',
+    jsonb_build_object('compensacion_id', c.id),
+    'reembolso_devuelto:' || c.id || ':' || floor(extract(epoch from now()))::bigint, now() + interval '7 days');
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.reabrir_compensacion(uuid, text) from public, anon, authenticated;
+grant execute on function public.reabrir_compensacion(uuid, text) to authenticated;
+
+-- [P] Cancelar una compensación abierta, con nota (§1.5).
+create or replace function public.cancelar_compensacion(p_id uuid, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid uuid;
+  c     public.compensaciones;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_id for update;
+  if c.estado = 'cancelada' then
+    return jsonb_build_object('ok', true, 'ya_cancelada', true);
+  end if;
+  if c.estado not in ('propuesta', 'esperando_eleccion', 'por_transferir', 'credito_pendiente_cuenta') then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  delete from public.compensacion_cuentas where compensacion_id = c.id;
+  delete from public.compensacion_renglones where compensacion_id = c.id;
+  -- Si ya había vuelto la parte pagada con saldo, ese saldo sigue siendo de la clienta: al soltar
+  -- saldo_id cuenta como Sr en la bolsa y no se vuelve a devolver.
+  update public.compensaciones
+     set estado = 'cancelada', saldo_id = null,
+         nota = concat_ws(' · ', nota, btrim(p_nota)),
+         actualizado_en = now()
+   where id = c.id and estado = c.estado;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.cancelar_compensacion(uuid, text) from public, anon, authenticated;
+grant execute on function public.cancelar_compensacion(uuid, text) to authenticated;
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- E11 · Bonificación (A.4) y compensación manual de reclamaciones (A.2)
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- [P] Bonificación adicional que la clienta reclama (LFPC 92); va fuera de la bolsa.
+create or replace function public.registrar_bonificacion(p_compensacion_id uuid, p_monto numeric, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid   uuid;
+  c       public.compensaciones;
+  v_monto numeric := round(p_monto, 2);
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if v_monto is null or v_monto <= 0 then
+    return jsonb_build_object('ok', false, 'error', 'MONTO_INSUFICIENTE');
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_compensacion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_compensacion_id for update;
+  if c.estado not in ('esperando_eleccion', 'por_transferir', 'transferido', 'credito_pendiente_cuenta') then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  update public.compensaciones
+     set monto_bonificacion = monto_bonificacion + v_monto,
+         monto_transferir = case when estado in ('por_transferir', 'transferido')
+                                 then monto_transferir + v_monto else monto_transferir end,
+         monto_credito = case when estado = 'credito_pendiente_cuenta' and monto_credito is not null
+                              then monto_credito + v_monto else monto_credito end,
+         nota = concat_ws(' · ', nota,
+                  case when estado = 'transferido'
+                       then format('Bonificación de $%s transferida aparte: %s', v_monto, btrim(p_nota))
+                       else format('Bonificación de $%s: %s', v_monto, btrim(p_nota)) end),
+         actualizado_en = now()
+   where id = c.id;
+  return jsonb_build_object('ok', true,
+    'monto_bonificacion', (select monto_bonificacion from public.compensaciones where id = c.id));
+end;
+$$;
+revoke all on function public.registrar_bonificacion(uuid, numeric, text) from public, anon, authenticated;
+grant execute on function public.registrar_bonificacion(uuid, numeric, text) to authenticated;
+
+-- [P] Compensación que registra la dueña: reclamaciones defecto/paqueteria (A.2) y cancelaciones
+-- con pago de legado («Registrar compensación», §8.2). Tope Bp; trg_compensaciones_tope lo repite.
+create or replace function public.registrar_compensacion_manual(
+  p_pedido_id uuid, p_causa text, p_monto_de_pago numeric, p_opciones text[], p_nota text,
+  p_reclamado_en timestamptz default null, p_devolucion_id uuid default null)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v       public.pedidos;
+  d       public.devoluciones;
+  b       record;
+  v_monto numeric := round(p_monto_de_pago, 2);
+  v_comp  uuid;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_causa is null or p_causa not in ('defecto', 'paqueteria', 'cancelacion_con_pago') then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  if v_monto is null or v_monto <= 0 then
+    raise exception 'MONTO_INSUFICIENTE';
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    raise exception 'CONSTANCIA_REQUERIDA';
+  end if;
+  if p_causa in ('defecto', 'paqueteria') and (p_reclamado_en is null or p_reclamado_en > now()) then
+    raise exception 'AVISO_FUTURO';
+  end if;
+
+  v := public._bloquear_pedido(p_pedido_id);
+  if v.id is null then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  if p_opciones is null or cardinality(p_opciones) = 0
+     or not (p_opciones <@ public._opciones_devolucion(v.id)) then
+    raise exception 'OPCION_NO_DISPONIBLE';
+  end if;
+  if p_devolucion_id is not null then
+    select * into d from public.devoluciones where id = p_devolucion_id and pedido_id = v.id for update;
+    if not found or d.tipo = 'revocacion' or d.estado in ('compensada', 'rechazada') then
+      raise exception 'OPCION_NO_DISPONIBLE';
+    end if;
+  end if;
+
+  select * into b from public._bolsa(v.id);
+  if v_monto > b.bp then
+    raise exception 'BOLSA_EXCEDIDA';
+  end if;
+
+  v_comp := public._crear_compensacion(v.id, p_causa, p_opciones, v_monto, 0, null, null,
+                                       'esperando_eleccion', btrim(p_nota));
+  update public.compensaciones
+     set reclamado_en = p_reclamado_en, devolucion_id = p_devolucion_id, creado_por = auth.uid()
+   where id = v_comp;
+  if p_devolucion_id is not null then
+    update public.devoluciones set estado = 'compensada', compensacion_id = v_comp where id = p_devolucion_id;
+  end if;
+  perform public._encolar_aviso(v.id, 'compensacion_ofrecida', 'clienta',
+    jsonb_build_object('compensacion_id', v_comp), 'comp_of:' || v_comp, now() + interval '7 days');
+  return v_comp;
+end;
+$$;
+revoke all on function public.registrar_compensacion_manual(uuid, text, numeric, text[], text, timestamptz, uuid)
+  from public, anon, authenticated;
+grant execute on function public.registrar_compensacion_manual(uuid, text, numeric, text[], text, timestamptz, uuid)
+  to authenticated;
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- E12 · Lo que mi_pedido muestra de compensaciones y de «Cancelar mi compra»
+-- (redefinen los stubs de 3c; deben seguir STABLE y sin escrituras)
+-- ════════════════════════════════════════════════════════════════════════════
+
+-- requiere_codigo: por enlace, elegir cualquier opción salvo «esperar» pide código; con sesión,
+-- solo el reembolso (regla fija de §9.6 que la pantalla ya conoce). Reclamar un saldo a favor
+-- pendiente de cuenta pide siempre sesión y código.
+create or replace function public._mi_pedido_compensaciones(p_pedido_id uuid, p_por_sesion boolean)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', c.id,
+           'causa', c.causa,
+           'monto_de_pago', c.monto_de_pago,
+           'monto_de_saldo', c.monto_de_saldo,
+           'bono_pct', coalesce(c.bono_pct, 0),
+           'opciones', to_jsonb(c.opciones),
+           'estado', c.estado,
+           'requiere_codigo', case
+                                when c.estado = 'credito_pendiente_cuenta' then true
+                                when c.estado in ('esperando_eleccion', 'por_transferir')
+                                  then not coalesce(p_por_sesion, false)
+                                else false
+                              end,
+           'requiere_sesion', c.estado = 'credito_pendiente_cuenta',
+           'sin_caducidad', c.sin_caducidad,
+           -- D12: cómo llega el reembolso; con 'mercadopago' la pantalla no pide CLABE (3g).
+           'reembolso_por', (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id))
+           order by c.creado_en, c.id), '[]'::jsonb)
+    from public.compensaciones c
+   where c.pedido_id = p_pedido_id
+     and c.estado not in ('propuesta', 'cancelada', 'sin_efecto');
+$$;
+revoke all on function public._mi_pedido_compensaciones(uuid, boolean) from public, anon, authenticated, service_role;
+
+-- Las mismas reglas que cancelar_por_clienta (Tarea 3) y solicitar_devolucion (Tarea 6), sin escribir.
+create or replace function public._mi_pedido_cancelacion(p_pedido_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v       public.pedidos;
+  d       public.devoluciones;
+  v_hasta timestamptz;
+  v_puede boolean := false;
+begin
+  select * into v from public.pedidos where id = p_pedido_id;
+  select * into d
+    from public.devoluciones
+   where pedido_id = p_pedido_id and tipo = 'revocacion'
+   order by solicitada_en desc
+   limit 1;
+
+  if v.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado', 'en_preparacion') then
+    -- T&C 8.1: el mismo límite que _cancelacion_clienta (fin de la gracia del saldo de preventa).
+    select max(pg.vence_en + make_interval(days => coalesce(public._plazo('gracia_liquidar_dias'), 3)::int))
+      into v_hasta
+      from public.pagos pg
+     where pg.pedido_id = p_pedido_id and pg.concepto = 'saldo' and pg.estado = 'pendiente'
+       and pg.cerrado_en is null and pg.vence_en is not null;
+    v_puede := v_hasta is null or now() <= v_hasta;
+    -- Decisión 7 + guarda de la parcial: con lo de existencia ya enviado, cancelar_por_clienta solo
+    -- deja cancelar la preventa y solo en preventa_anticipo. Fuera de ahí (p. ej. por_validar con el
+    -- comprobante del saldo en revisión) rechaza el total y la parcial: no se ofrece lo que falla.
+    if v.existencia_enviada_en is not null and v.estado <> 'preventa_anticipo'
+       and exists (select 1 from public.pedido_items i
+                    where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa) then
+      v_puede := false;
+    end if;
+  elsif v.estado in ('enviado', 'en_reparto', 'entregado') then
+    -- «Quiero devolverlo»: sin entregado_en la ventana sigue abierta (COH-08).
+    v_hasta := public._devolver_hasta(v.entregado_en);
+    v_puede := (v_hasta is null or now() <= v_hasta)
+               and coalesce(d.estado not in ('solicitada', 'recibida'), true);
+  end if;
+
+  return jsonb_build_object(
+    'puede_cancelar', v_puede,
+    'solo_preventa', v_puede and v.estado = 'preventa_anticipo'
+      and exists (select 1 from public.pedido_items i
+                   where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelado_en is null)
+      and exists (select 1 from public.pedido_items i
+                   where i.pedido_id = p_pedido_id and not i.es_preventa and i.cancelado_en is null),
+    -- Decisión 7: con lo de existencia ya enviado, «Mi pedido» solo ofrece cancelar la preventa.
+    'existencia_enviada', v.existencia_enviada_en is not null,
+    'cancelar_hasta', v_hasta,
+    'devolucion', case when d.id is not null then jsonb_build_object(
+      'id', d.id,
+      'estado', d.estado,
+      'devolver_hasta', public._devolver_hasta(v.entregado_en),
+      'enviar_antes_de', case when d.estado = 'solicitada' and d.enviado_en is null
+                              then public._mas_dias_habiles(d.avisado_en,
+                                     coalesce(public._plazo('devolucion_envio_dias_habiles'), 10)::int)
+                         end)
+    end);
+end;
+$$;
+revoke all on function public._mi_pedido_cancelacion(uuid) from public, anon, authenticated, service_role;
+
 -- <<< 0036 §E
 
 
