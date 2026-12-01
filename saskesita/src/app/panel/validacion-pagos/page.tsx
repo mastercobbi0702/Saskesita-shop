@@ -1,194 +1,178 @@
-import { formatearInstante } from "@/lib/fechas";
 import Link from "next/link";
+import type { ReactNode } from "react";
+import Paginacion from "@/components/ui/Paginacion";
 import { requiereRol } from "@/lib/auth/roles";
-import { listarPagosPorValidar } from "@/lib/datos/admin";
+import {
+  cargarArchivados,
+  cargarEsperando,
+  cargarRondas,
+  PESTANAS,
+  pestanaDe,
+  POR_PAGINA_COMPROBANTES,
+  type Carga,
+  type Pestana,
+} from "@/lib/datos/comprobantes-admin";
 import { createClient } from "@/lib/supabase/server";
-import { pesos } from "@/lib/formato";
-import { EncabezadoPanel, etiquetaMetodo } from "../_componentes/etiquetas";
-import { BotonesValidacion } from "./_componentes/botones-validacion";
+import { EncabezadoPanel } from "../_componentes/etiquetas";
+import { ListaArchivados } from "./_componentes/lista-archivados";
+import { TarjetaEsperando } from "./_componentes/tarjeta-esperando";
+import { TarjetaRonda } from "./_componentes/tarjeta-ronda";
 
 /**
- * Bandeja de validación de pagos: SOLO transferencias manuales con
- * `estado='pendiente'` por revisar (los pagos de Mercado Pago los confirma el
- * webhook y los de contra entrega se confirman al entregar). Cada tarjeta tiene
- * botones para aprobar o rechazar el pago.
+ * «Comprobantes» (spec pedido confiable §8.1). La ruta /panel/validacion-pagos
+ * se conserva. Pestañas por `?pestana=`; `?pedido=<id>` acota a un pedido (el
+ * detalle enlaza aquí). Los cargadores distinguen error de vacío.
  */
 
-// Vigencia de la URL firmada del comprobante: 10 minutos, suficiente para que
-// el admin lo revise sin dejar un enlace público durante mucho tiempo.
-const VIGENCIA_FIRMA_SEG = 60 * 10;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function formatearFechaHora(iso: string): string {
-  return formatearInstante(iso, {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+const VACIO: Record<Pestana, string> = {
+  "por-revisar": "No hay comprobantes por revisar. 🌸",
+  tardios: "No hay pagos tardíos.",
+  esperando: "No hay pagos esperando.",
+  archivados: "Todavía no hay comprobantes archivados.",
+};
+
+const SUBTITULO: Record<Pestana, string> = {
+  "por-revisar": "ronda(s) por revisar",
+  tardios: "pago(s) tardío(s)",
+  esperando: "pago(s) esperando",
+  archivados: "comprobante(s) archivado(s)",
+};
+
+const REJILLA = "grid grid-cols-1 gap-5 lg:grid-cols-2";
+
+/** Error, vacío o la lista: el panel viejo mostraba «vacío» cuando la lectura fallaba. */
+function Resultado<T>({
+  carga,
+  vacio,
+  children,
+}: {
+  carga: Carga<T>;
+  vacio: string;
+  children: (filas: T[]) => ReactNode;
+}) {
+  if (!carga.ok) {
+    // text-[#9a4a4a] y no text-rojo: AA sobre #fbedec (preflight, sección A).
+    return (
+      <p role="alert" className="rounded-md border border-rojo/40 bg-[#fbedec] px-6 py-6 text-sm text-[#9a4a4a]">
+        No se pudo cargar esta lista. Recarga la página; si sigue fallando, avisa a soporte.
+      </p>
+    );
+  }
+  if (carga.filas.length === 0) {
+    return (
+      <div className="rounded-md border border-linea bg-white px-6 py-12 text-center">
+        <p className="text-sm text-gris">{vacio}</p>
+      </div>
+    );
+  }
+  return <>{children(carga.filas)}</>;
 }
 
-/** true si la ruta del comprobante apunta a un PDF (se mostrará como enlace). */
-function esPdf(ruta: string): boolean {
-  return ruta.toLowerCase().endsWith(".pdf");
+function Pestanas({ actual, pedidoId }: { actual: Pestana; pedidoId?: string }) {
+  return (
+    <nav aria-label="Pestañas de comprobantes" className="mb-5 flex flex-wrap gap-2">
+      {PESTANAS.map((p) => {
+        const qs = new URLSearchParams({ pestana: p.clave });
+        if (pedidoId) qs.set("pedido", pedidoId);
+        return (
+          <Link
+            key={p.clave}
+            href={`/panel/validacion-pagos?${qs.toString()}`}
+            aria-current={p.clave === actual ? "page" : undefined}
+            // text-rosa-osc: rosa-vivo sobre rosa-suave da 3.77, bajo AA (preflight, sección A).
+            className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+              p.clave === actual
+                ? "border-rosa-vivo bg-rosa-suave text-rosa-osc"
+                : "border-linea bg-white text-gris hover:border-dorado"
+            }`}
+          >
+            {p.etiqueta}
+          </Link>
+        );
+      })}
+    </nav>
+  );
 }
 
-export default async function PaginaValidacionPagos({
+export default async function PaginaComprobantes({
   searchParams,
 }: {
-  searchParams: Promise<{ pagina?: string }>;
+  searchParams: Promise<{ pestana?: string; pagina?: string; pedido?: string }>;
 }) {
+  // Archivados lee `comprobantes` con RLS `es_admin` (almacén también entra): el rol se exige aquí.
   await requiereRol(["administradora", "auxiliar"]);
 
   const sp = await searchParams;
-  const pagina = Math.max(1, Number(sp.pagina) || 1);
-  const { pagos, hayMas } = await listarPagosPorValidar(pagina);
-
-  // El comprobante vive en un bucket PRIVADO: el cliente solo recibe la RUTA,
-  // así que aquí (en el servidor, con RLS de lectura del admin) generamos una
-  // URL firmada por cada pago que tenga comprobante. Las firmamos en paralelo.
+  const pestana = pestanaDe(sp.pestana);
+  const pagina = Math.max(0, Number(sp.pagina ?? 0) || 0);
+  const pedidoId = sp.pedido && UUID.test(sp.pedido) ? sp.pedido : undefined;
   const supabase = await createClient();
-  const firmas = await Promise.all(
-    pagos.map(async (p) => {
-      if (!p.comprobanteUrl) return null;
-      const { data } = await supabase.storage
-        .from("comprobantes")
-        .createSignedUrl(p.comprobanteUrl, VIGENCIA_FIRMA_SEG);
-      return data?.signedUrl ?? null;
-    }),
-  );
+
+  let total = 0;
+  let lista: ReactNode;
+  if (pestana === "esperando") {
+    const c = await cargarEsperando(supabase, pagina, pedidoId);
+    total = c.ok ? c.total : 0;
+    lista = (
+      <Resultado carga={c} vacio={VACIO.esperando}>
+        {(filas) => (
+          <ul className={REJILLA}>
+            {filas.map((f) => (
+              <TarjetaEsperando key={f.pago_id} fila={f} />
+            ))}
+          </ul>
+        )}
+      </Resultado>
+    );
+  } else if (pestana === "archivados") {
+    const c = await cargarArchivados(supabase, pagina, pedidoId);
+    total = c.ok ? c.total : 0;
+    lista = (
+      <Resultado carga={c} vacio={VACIO.archivados}>
+        {(filas) => <ListaArchivados filas={filas} />}
+      </Resultado>
+    );
+  } else {
+    const c = await cargarRondas(supabase, pestana, pagina, pedidoId);
+    total = c.ok ? c.total : 0;
+    lista = (
+      <Resultado carga={c} vacio={VACIO[pestana]}>
+        {(filas) => (
+          <ul className={REJILLA}>
+            {filas.map((f) => (
+              <TarjetaRonda key={f.pago_id} fila={f} />
+            ))}
+          </ul>
+        )}
+      </Resultado>
+    );
+  }
+
+  const parametros: Record<string, string> = { pestana };
+  if (pedidoId) parametros.pedido = pedidoId;
 
   return (
     <div>
-      <EncabezadoPanel
-        titulo="Validación de pagos"
-        subtitulo={`${pagos.length} comprobante(s) por revisar`}
+      <EncabezadoPanel titulo="Comprobantes" subtitulo={`${total} ${SUBTITULO[pestana]}`} />
+      <Pestanas actual={pestana} pedidoId={pedidoId} />
+      {pedidoId ? (
+        <p className="mb-4 text-xs text-gris">
+          Solo un pedido ·{" "}
+          <Link href={`/panel/validacion-pagos?pestana=${pestana}`} className="text-dorado-osc hover:underline">
+            Ver todos
+          </Link>
+        </p>
+      ) : null}
+      {lista}
+      <Paginacion
+        pagina={pagina}
+        total={total}
+        porPagina={POR_PAGINA_COMPROBANTES}
+        basePath="/panel/validacion-pagos"
+        parametros={parametros}
       />
-
-      {pagos.length === 0 ? (
-        <div className="rounded-md border border-linea bg-white px-6 py-12 text-center">
-          <p className="text-sm text-gris">
-            No hay pagos pendientes de validación. 🌸
-          </p>
-        </div>
-      ) : (
-        <ul className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          {pagos.map((p, indice) => {
-            // URL firmada ya resuelta en el servidor (o null si no hay comprobante).
-            const comprobanteFirmadoUrl = firmas[indice];
-            // `p.monto` es el importe que el cliente DEBE pagar por esta
-            // transferencia (lo fijó `crear_pedido`), no necesariamente el total
-            // del pedido: en preventas se cobra el anticipo y, si aplicó saldo a
-            // favor, el monto baja. Por eso comparar `total === monto` daba un
-            // falso "no coincide" en pagos legítimos con anticipo. Solo cuando el
-            // monto a pagar IGUALA el total estamos ante un pago completo y
-            // podemos confirmar la coincidencia; si es menor, es un anticipo
-            // esperado y se muestra un aviso informativo (no una alarma).
-            const pagoCompleto = p.pedido ? p.pedido.total === p.monto : false;
-            const esAnticipo = p.pedido ? p.monto < p.pedido.total : false;
-            return (
-              <li
-                key={p.id}
-                className="rounded-md border border-linea bg-white p-5"
-              >
-                <div className="mb-3 flex items-start justify-between gap-4">
-                  <div>
-                    <p className="font-serif text-lg text-tinta">
-                      {p.pedido ? (
-                        <Link
-                          href={`/panel/pedidos/${p.pedido.id}`}
-                          className="hover:underline"
-                        >
-                          Pedido #{p.pedido.numero}
-                        </Link>
-                      ) : (
-                        "Pedido eliminado"
-                      )}
-                    </p>
-                    <p className="text-xs text-gris">
-                      {p.pedido?.es_invitado ? "Invitado · " : ""}
-                      {p.pedido?.email ?? "—"}
-                    </p>
-                    <p className="mt-1 text-xs text-gris">
-                      {formatearFechaHora(p.creado_en)}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-serif text-xl text-tinta">
-                      {pesos(p.monto)}
-                    </p>
-                    <p className="text-xs text-dorado-osc">
-                      {etiquetaMetodo(p.tipo)}
-                    </p>
-                  </div>
-                </div>
-
-                {p.pedido ? (
-                  <p
-                    className={`mb-4 text-xs ${
-                      pagoCompleto ? "text-verde" : "text-gris"
-                    }`}
-                  >
-                    {pagoCompleto
-                      ? "✓ El monto coincide con el total del pedido"
-                      : esAnticipo
-                        ? `Anticipo esperado: ${pesos(p.monto)} de un total de ${pesos(p.pedido.total)}`
-                        : `Monto a cobrar: ${pesos(p.monto)} (total del pedido ${pesos(p.pedido.total)})`}
-                  </p>
-                ) : null}
-
-                <BotonesValidacion
-                  pagoId={p.id}
-                  concepto={p.concepto}
-                  comprobanteFirmadoUrl={comprobanteFirmadoUrl}
-                  comprobanteEsPdf={
-                    p.comprobanteUrl ? esPdf(p.comprobanteUrl) : false
-                  }
-                />
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      {/* C-035: paginación de la bandeja (acota los comprobantes firmados). */}
-      {(pagina > 1 || hayMas) && (
-        <nav
-          aria-label="Paginación de pagos por validar"
-          className="mt-6 flex items-center justify-center gap-4"
-        >
-          {pagina > 1 ? (
-            <Link
-              href={`/panel/validacion-pagos?pagina=${pagina - 1}`}
-              className="rounded-md border border-linea px-4 py-2 text-sm text-tinta hover:border-dorado"
-            >
-              ← Anterior
-            </Link>
-          ) : (
-            <span
-              aria-disabled="true"
-              className="rounded-md border border-linea px-4 py-2 text-sm text-gris"
-            >
-              ← Anterior
-            </span>
-          )}
-          <span className="text-sm text-gris">Página {pagina}</span>
-          {hayMas ? (
-            <Link
-              href={`/panel/validacion-pagos?pagina=${pagina + 1}`}
-              className="rounded-md border border-linea px-4 py-2 text-sm text-tinta hover:border-dorado"
-            >
-              Siguiente →
-            </Link>
-          ) : (
-            <span
-              aria-disabled="true"
-              className="rounded-md border border-linea px-4 py-2 text-sm text-gris"
-            >
-              Siguiente →
-            </span>
-          )}
-        </nav>
-      )}
     </div>
   );
 }
