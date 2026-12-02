@@ -135,9 +135,11 @@ test.describe("E2E · Reembolsos y créditos", () => {
     // La BD no guarda CLABE en un pedido de Mercado Pago (D12): el formulario no la pide ni promete guardarla.
     await expect(esperando.getByLabel("CLABE (18 dígitos)")).toHaveCount(0);
     await expect(esperando.getByLabel(/Devolver por Mercado Pago/)).toHaveCount(0);
-    await expect(esperando).toContainText("anota la CLABE en la nota");
+    // La nota no se purga (constancia): la CLABE se queda en el chat, como promete la política (6.7).
+    await expect(esperando).toContainText("no la anotes aquí");
+    await expect(esperando).not.toContainText("anota la CLABE en la nota");
     await esperando.getByLabel(/El mensaje vino del teléfono del pedido/).check();
-    await esperando.getByLabel("Nota: qué te escribió y cuándo").fill("Pidió su dinero por WhatsApp; su CLABE va aquí");
+    await esperando.getByLabel("Nota: qué te escribió y cuándo").fill("Pidió su dinero por WhatsApp");
     await esperando.getByRole("button", { name: "Registrar elección" }).click();
     await expect(esperando).toHaveCount(0);
     const [d] = await sql<{ estado: string; medio_devolucion: string }>(

@@ -86,7 +86,8 @@ export function RegistrarEleccion({
         {opcion === "reembolso" && porMercadoPago ? (
           <p className="text-xs text-gris">
             Pagó con Mercado Pago: se le devuelve por Mercado Pago, desde tu cuenta, y aquí no se guarda CLABE. Si Mercado
-            Pago ya no deja devolverlo, anota la CLABE en la nota y cámbialo a transferencia al marcarlo.
+            Pago ya no deja devolverlo, la CLABE que te mandó la tienes en el chat (no la anotes aquí); cámbialo a
+            transferencia al marcarlo.
           </p>
         ) : null}
         {opcion === "reembolso" && !porMercadoPago ? (
