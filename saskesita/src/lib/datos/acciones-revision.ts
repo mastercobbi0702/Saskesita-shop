@@ -9,6 +9,7 @@ import {
   MIME_POR_EXTENSION,
   TAMANO_MAXIMO,
 } from "@/lib/archivos/firma-archivo";
+import { capturarError } from "@/lib/observabilidad";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -138,7 +139,10 @@ export async function prepararAdjuntoPanelAction(e: {
   if (!servicio) return fallo("SOLO_SERVIDOR");
   const ruta = `pedidos/${pedido.datos}/${e.pagoId}/${randomUUID()}.${extension}`;
   const { data, error } = await servicio.storage.from("comprobantes").createSignedUploadUrl(ruta);
-  if (error || !data) return fallo("ERROR_DESCONOCIDO");
+  if (error || !data) {
+    capturarError("panel.adjunto.firma", error ?? new Error("sin datos"), { pagoId: e.pagoId });
+    return fallo("ERROR_DESCONOCIDO");
+  }
   return { ok: true, datos: { ruta, token: data.token } };
 }
 
@@ -153,19 +157,24 @@ export async function confirmarAdjuntoPanelAction(e: {
   const supabase = await createClient();
   const pedido = await pedidoDelPago(supabase, e.pagoId);
   if (!pedido.ok) return pedido;
-  const extension = e.ruta.split(".").pop() ?? "";
-  const mime = MIME_POR_EXTENSION[extension];
-  if (!e.ruta.startsWith(`pedidos/${pedido.datos}/${e.pagoId}/`) || e.ruta.includes("..") || !mime) {
-    return fallo("RUTA_INVALIDA");
-  }
+  // Misma regla que la subida de la clienta (3g): solo `<uuid>.<png|jpg|webp|pdf>` dentro de la carpeta del pago.
+  const prefijo = `pedidos/${pedido.datos}/${e.pagoId}/`;
+  const nombre = e.ruta.startsWith(prefijo) ? e.ruta.slice(prefijo.length) : "";
+  const coincide = /^[0-9a-f-]{36}\.(png|jpg|webp|pdf)$/.exec(nombre);
+  if (!coincide) return fallo("RUTA_INVALIDA");
+  const mime = MIME_POR_EXTENSION[coincide[1]];
   const servicio = crearClienteAdmin();
   if (!servicio) return fallo("SOLO_SERVIDOR");
   const bucket = servicio.storage.from("comprobantes");
   const { data: archivo, error } = await bucket.download(e.ruta);
-  if (error || !archivo) return fallo("ARCHIVO_INVALIDO");
+  if (error || !archivo) {
+    capturarError("panel.adjunto.descarga", error ?? new Error("sin datos"), { pagoId: e.pagoId });
+    return fallo("ARCHIVO_INVALIDO");
+  }
   const bytes = new Uint8Array(await archivo.arrayBuffer());
   if (bytes.length > TAMANO_MAXIMO || !firmaCoincide(bytes, mime)) {
-    await bucket.remove([e.ruta]);
+    const { error: errorBorrado } = await bucket.remove([e.ruta]);
+    if (errorBorrado) capturarError("panel.adjunto.borrado", errorBorrado, { pagoId: e.pagoId });
     return fallo("ARCHIVO_INVALIDO");
   }
   const r = resolverRpc(
