@@ -18,7 +18,7 @@ Esperado: `false`. Si sale `true`, **detente**: la fase 3 todavía no cierra.
 
 En ese caso no captures nada en el panel: aplica el SQL cuanto antes (pasos 0 a 4) o revierte el merge (paso 7, punto 1).
 
-Archivo: `saskesita/supabase/migrations/0038_descubrimiento_modelo.sql` (si el PR dice otro número, usa ese).
+Archivo: `saskesita/supabase/migrations/0038_descubrimiento_modelo.sql`. El número es definitivo: va después de la 0036 y la 0037 de la fase 3.
 
 ## 0. Respaldo (obligatorio: el plan Free no guarda respaldos de datos)
 
@@ -187,8 +187,6 @@ Solo si existe la tabla del historial (`select to_regclass('supabase_migrations.
 ```sql
 insert into supabase_migrations.schema_migrations (version, name) values ('0038', 'descubrimiento_modelo') on conflict do nothing;
 ```
-
-Usa el número final del PR. Nunca registres números provisionales.
 
 ## 6. Después
 

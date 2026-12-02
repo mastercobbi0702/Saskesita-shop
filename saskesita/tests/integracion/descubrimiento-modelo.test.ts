@@ -22,7 +22,7 @@ import { crearVariante, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
 
-/** Lee M1 sin depender de su número (es provisional; maestro §9). */
+/** Lee M1 por su nombre, sin depender del número. */
 function leerM1(): string {
   const dir = resolve(process.cwd(), "supabase/migrations");
   const archivo = readdirSync(dir).find((f) =>

@@ -1,8 +1,7 @@
 -- ============================================================================
 -- Saskesita · 0038 · M1 · Modelo de descubrimiento (Sección 6, fase 7a)
 -- ----------------------------------------------------------------------------
--- NÚMERO PROVISIONAL (maestro §9): se confirma contra origin/main al empezar
--- y antes del PR.
+-- Número definitivo: se aplica después de la 0036 y la 0037 de la fase 3.
 --
 -- - public.normalizar_busqueda(text): minúsculas sin acentos, «1/7» → «1x7»,
 --   «25cm» → «25 cm»; lo que no sea [a-z0-9] se vuelve un espacio.
