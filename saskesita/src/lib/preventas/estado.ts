@@ -4,6 +4,9 @@
  * el editor y el panel. La hora del Centro no tiene horario de verano desde 2022.
  */
 import { formatearInstante, ZONA_TIENDA } from "@/lib/fechas";
+import type { AjustePreventa } from "./ajuste";
+
+export { ajustarCarrito, type AjustePreventa } from "./ajuste";
 
 export type EstadoPreventa = "abierta" | "cupo_lleno" | "cerrada";
 export type EstadoPanel = EstadoPreventa | "llegando" | "cancelada" | "terminada";
@@ -90,12 +93,6 @@ export function cierreACampo(iso: string): string {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
 
-/** Lo que el checkout ofrece ajustar: esas variantes del carrito suman a lo más `maximo`. */
-export interface AjustePreventa {
-  varianteIds: string[];
-  maximo: number;
-}
-
 /**
  * Spec §2, «Mensajes en el checkout». `detalle` es el `error.details` de crear_pedido
  * (JSON `{producto, variantes, lugares | limite, ya}`); sin él, el mensaje va sin números.
@@ -136,21 +133,6 @@ export function errorDePreventa(
     mensaje: `Puedes apartar hasta ${limite} piezas de este producto${producto}; ya tienes ${ya}.`,
     ajuste: { varianteIds, maximo: Math.max(0, limite - ya) },
   };
-}
-
-/** Reparte `maximo` piezas entre las variantes del ajuste, en el orden del carrito; 0 = quitar. */
-export function ajustarCarrito(
-  articulos: { varianteId: string; cantidad: number }[],
-  a: AjustePreventa,
-): { varianteId: string; cantidad: number }[] {
-  let resta = a.maximo;
-  return articulos
-    .filter((x) => a.varianteIds.includes(x.varianteId))
-    .map((x) => {
-      const cantidad = Math.min(x.cantidad, resta);
-      resta -= cantidad;
-      return { varianteId: x.varianteId, cantidad };
-    });
 }
 
 /** Lo que el panel necesita de un renglón de la fila (panel_fila_preventa). */
