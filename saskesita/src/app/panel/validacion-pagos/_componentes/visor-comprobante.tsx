@@ -50,7 +50,7 @@ export function VisorComprobante({ comprobante: c }: { comprobante: ComprobanteR
       <button
         type="button"
         onClick={() => setZoom(!zoom)}
-        aria-pressed={zoom}
+        // Un botón cuyo nombre cambia no lleva además aria-pressed: se anunciaría dos veces el estado.
         aria-label={zoom ? "Reducir comprobante" : "Ampliar comprobante"}
         className="block"
       >

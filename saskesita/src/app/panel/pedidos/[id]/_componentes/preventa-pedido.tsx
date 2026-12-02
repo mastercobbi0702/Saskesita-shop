@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
+import { useAhoraLocal } from "@/app/panel/_componentes/ahora-local";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import type { MedioConstancia } from "@/lib/datos/acciones-cancelacion";
 import {
@@ -73,6 +74,7 @@ export function PreventaPedido({
   const [nota, setNota] = useState("");
   const [paq, setPaq] = useState<Paqueteria>(paqueteria ?? "estafeta");
   const [guia, setGuia] = useState("");
+  const ahora = useAhoraLocal();
 
   const abierto = estado !== "cancelado" && estado !== "entregado";
   const porLlegar = new Set(resumen.porLlegar.map((r) => r.id));
@@ -98,30 +100,38 @@ export function PreventaPedido({
       </h2>
 
       <ul className="divide-y divide-linea text-sm">
-        {resumen.preventa.map((r) => (
-          <li key={r.id} className="flex items-start gap-3 py-2">
-            {abierto && porLlegar.has(r.id) ? (
-              <input
-                id={campo(r.id)}
-                type="checkbox"
-                value={r.id}
-                checked={marcados.includes(r.id)}
-                onChange={(e) => marcar(r.id, e.target.checked)}
-                className="mt-1"
-              />
-            ) : null}
-            <div className="flex-1">
-              <label htmlFor={campo(r.id)} className="text-tinta">
-                {r.producto_nombre}
-                {r.variante_desc ? ` · ${r.variante_desc}` : ""} ×{r.cantidad}
-              </label>
-              <p className="text-xs text-gris">
-                {estadoRenglon(r)}
-                {r.saldo_monto === 0 ? " · pagado al 100 %" : ""}
-              </p>
-            </div>
-          </li>
-        ))}
+        {resumen.preventa.map((r) => {
+          const marcable = abierto && porLlegar.has(r.id);
+          const nombre = `${r.producto_nombre}${r.variante_desc ? ` · ${r.variante_desc}` : ""} ×${r.cantidad}`;
+          return (
+            <li key={r.id} className="flex items-start gap-3 py-2">
+              {marcable ? (
+                <input
+                  id={campo(r.id)}
+                  type="checkbox"
+                  value={r.id}
+                  checked={marcados.includes(r.id)}
+                  onChange={(e) => marcar(r.id, e.target.checked)}
+                  className="mt-1"
+                />
+              ) : null}
+              <div className="flex-1">
+                {/* Sin casilla (pedido cerrado o renglón ya resuelto) no hay control al que apunte un label. */}
+                {marcable ? (
+                  <label htmlFor={campo(r.id)} className="text-tinta">
+                    {nombre}
+                  </label>
+                ) : (
+                  <span className="text-tinta">{nombre}</span>
+                )}
+                <p className="text-xs text-gris">
+                  {estadoRenglon(r)}
+                  {r.saldo_monto === 0 ? " · pagado al 100 %" : ""}
+                </p>
+              </div>
+            </li>
+          );
+        })}
       </ul>
 
       {abierto && resumen.porLlegar.length > 0 ? (
@@ -284,6 +294,7 @@ export function PreventaPedido({
                 <input
                   id={campo("cuando")}
                   type="datetime-local"
+                  max={ahora}
                   className={CLASES.campo}
                   value={cuando}
                   onChange={(e) => setCuando(e.target.value)}

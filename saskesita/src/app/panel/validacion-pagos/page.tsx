@@ -115,11 +115,12 @@ export default async function PaginaComprobantes({
   const pedidoId = sp.pedido && UUID.test(sp.pedido) ? sp.pedido : undefined;
   const supabase = await createClient();
 
-  let total = 0;
+  // null = la lista no cargó: el subtítulo no puede decir «0 …» como si estuviera vacía.
+  let total: number | null = 0;
   let lista: ReactNode;
   if (pestana === "esperando") {
     const c = await cargarEsperando(supabase, pagina, pedidoId);
-    total = c.ok ? c.total : 0;
+    total = c.ok ? c.total : null;
     lista = (
       <>
         {esAdministradora ? <ExtenderEnBloque /> : null}
@@ -138,7 +139,7 @@ export default async function PaginaComprobantes({
     );
   } else if (pestana === "archivados") {
     const c = await cargarArchivados(supabase, pagina, pedidoId);
-    total = c.ok ? c.total : 0;
+    total = c.ok ? c.total : null;
     lista = (
       <Resultado carga={c} vacio={VACIO.archivados}>
         {(filas) => <ListaArchivados filas={filas} />}
@@ -146,7 +147,7 @@ export default async function PaginaComprobantes({
     );
   } else {
     const c = await cargarRondas(supabase, pestana, pagina, pedidoId);
-    total = c.ok ? c.total : 0;
+    total = c.ok ? c.total : null;
     lista = (
       <Resultado carga={c} vacio={VACIO[pestana]}>
         {(filas) => (
@@ -172,7 +173,7 @@ export default async function PaginaComprobantes({
 
   return (
     <div>
-      <EncabezadoPanel titulo="Comprobantes" subtitulo={`${total} ${SUBTITULO[pestana]}`} />
+      <EncabezadoPanel titulo="Comprobantes" subtitulo={total === null ? undefined : `${total} ${SUBTITULO[pestana]}`} />
       <Pestanas actual={pestana} pedidoId={pedidoId} />
       {pedidoId ? (
         <p className="mb-4 text-xs text-gris">
@@ -185,7 +186,7 @@ export default async function PaginaComprobantes({
       {lista}
       <Paginacion
         pagina={pagina}
-        total={total}
+        total={total ?? 0}
         porPagina={POR_PAGINA_COMPROBANTES}
         basePath="/panel/validacion-pagos"
         parametros={parametros}

@@ -73,7 +73,7 @@ export const CLASES = {
   peligro:
     "rounded-full border border-rojo bg-white px-4 py-2 text-sm text-rojo transition-colors hover:bg-[#fbedec] disabled:opacity-60",
   campo:
-    "w-full rounded-[10px] border border-linea bg-white px-3 py-2 text-sm text-tinta placeholder:text-gris/70 focus:border-rosa-vivo disabled:opacity-60",
+    "w-full rounded-[10px] border border-linea bg-white px-3 py-2 text-sm text-tinta placeholder:text-gris focus:border-rosa-vivo disabled:opacity-60",
   etiqueta: "mb-1 block text-xs text-gris",
   titulo: "mb-2 text-xs uppercase tracking-wider text-gris",
 } as const;

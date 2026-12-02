@@ -150,7 +150,7 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
 
             {tienePreventa ? (
               <div className="mt-4 rounded-sm border border-rosa-palo bg-rosa-suave/50 p-4 text-sm">
-                <p className="mb-2 text-rosa-vivo">🌸 Pedido en preventa</p>
+                <p className="mb-2 text-rosa-osc">🌸 Pedido en preventa</p>
                 <div className="flex justify-between text-gris">
                   <span>Anticipo</span>
                   <span className="font-mono">
@@ -327,6 +327,7 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
                 esAdministradora={esAdministradora}
                 preventaIds={preventa.mixto ? preventa.preventa.filter((i) => !i.cancelado_en).map((i) => i.id) : []}
                 reembolsoPor={pedido.reembolso_por}
+                enCamino={pedido.estado === "enviado" || pedido.estado === "en_reparto"}
               />
             </section>
           ) : null}
