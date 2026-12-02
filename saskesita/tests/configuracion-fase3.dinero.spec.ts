@@ -1,0 +1,115 @@
+/**
+ * E2E · Configuración de la fase 3 (3j, spec §8.7). Toca filas GLOBALES de la
+ * base local (avisos, proveedor, un día inhábil y las pruebas de correo): corre
+ * en serie y las restaura al terminar.
+ */
+import "./helpers/setup-ws";
+import AxeBuilder from "@axe-core/playwright";
+import { test, expect } from "./fixtures";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
+import { sql } from "./helpers/pedido-y-pago";
+
+test.use({ storageState: ESTADO_SESION });
+test.describe.configure({ mode: "serial" });
+
+const DIA_PRUEBA = "2099-01-05";
+
+test.describe("E2E · Configuración de la fase 3", () => {
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  test.skip(!HAY_SESION_ADMIN, "Sin sesión de admin (auth.setup): se omite.");
+
+  let original: { clave: string; valor: unknown }[] = [];
+  let inicio = "";
+
+  test.beforeAll(async () => {
+    inicio = new Date().toISOString();
+    original = await sql<{ clave: string; valor: unknown }>(
+      "select clave, valor from public.configuracion where clave = any ($1)",
+      [["avisos", "proveedor"]],
+    );
+  });
+
+  test.afterAll(async () => {
+    for (const fila of original) {
+      await sql("update public.configuracion set valor = $2::jsonb where clave = $1", [fila.clave, JSON.stringify(fila.valor)]);
+    }
+    await sql("delete from public.dias_inhabiles where fecha = $1 and not fijo", [DIA_PRUEBA]);
+    await sql("delete from public.avisos where tipo = 'prueba' and creado_en >= $1", [inicio]);
+    // La config está cacheada con el tag «config»: se refresca si el entorno trae CRON_SECRET (3f).
+    if (process.env.CRON_SECRET) {
+      await fetch("http://localhost:3000/api/cron/revalidar-config", {
+        headers: { authorization: `Bearer ${process.env.CRON_SECRET}` },
+      }).catch(() => undefined);
+    }
+  });
+
+  test("correos de la tienda y sus dos pruebas", async ({ page }) => {
+    const correo = `tienda-${MARCA}@saskesita.test`;
+    await page.goto("/panel/configuracion");
+    const correos = page.getByRole("region", { name: "Correos de la tienda" });
+    const lista = correos.getByLabel("Correos que reciben los avisos de la tienda (uno por línea)");
+    await lista.fill(correo);
+    await correos.getByRole("button", { name: "Guardar correos" }).click();
+    // Con la lista guardada (tras la recarga) se habilitan las pruebas.
+    await expect(correos.getByRole("button", { name: "Enviar prueba", exact: true })).toBeEnabled();
+    await expect(lista).toHaveValue(correo);
+    await page.waitForLoadState("networkidle");
+
+    await correos.getByRole("button", { name: "Enviar prueba", exact: true }).click();
+    await expect(correos.getByText(/^Inmediata · creada/)).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await correos.getByRole("button", { name: "Enviar prueba programada" }).click();
+    await expect(correos.getByText(/^Programada · creada/)).toBeVisible();
+
+    const filas = await sql<{ programado: string }>(
+      "select datos->>'programado' as programado from public.avisos where tipo = 'prueba' and creado_en >= $1 order by id",
+      [inicio],
+    );
+    expect(filas.map((f) => f.programado)).toEqual(["false", "true"]);
+  });
+
+  test("agregar un día inhábil; los oficiales no se pueden quitar", async ({ page }) => {
+    await page.goto("/panel/configuracion");
+    const dias = page.getByRole("region", { name: "Días inhábiles" });
+    await dias.getByLabel("Fecha", { exact: true }).fill(DIA_PRUEBA);
+    await dias.getByLabel("Motivo del día inhábil").fill("Vacaciones (e2e 3j)");
+    await dias.getByRole("button", { name: "Agregar día" }).click();
+    await expect(dias.getByText("Vacaciones (e2e 3j)")).toBeVisible();
+    await expect(dias.getByText("Oficial").first()).toBeVisible();
+    await expect(dias.getByRole("button", { name: /Quitar|Borrar/ })).toHaveCount(0);
+  });
+
+  test("el proveedor se guarda solo completo", async ({ page }) => {
+    await page.goto("/panel/configuracion");
+    const prov = page.getByRole("region", { name: "Datos del proveedor" });
+    await prov.getByLabel("Nombre comercial").fill("Saskesita");
+    await prov.getByLabel("Tipo de persona").selectOption("fisica");
+    await prov.getByLabel("Titular o razón social").fill("Ana María Pérez López");
+    await prov.getByLabel("RFC", { exact: true }).fill("abc");
+    await prov.getByLabel("Calle", { exact: true }).fill("Av. Costera Miguel Alemán");
+    await prov.getByLabel("Número", { exact: true }).fill("100");
+    await prov.getByLabel("Colonia").fill("Centro");
+    await prov.getByLabel("Código postal").fill("39300");
+    await prov.getByLabel("Municipio").fill("Acapulco de Juárez");
+    await prov.getByLabel("Estado", { exact: true }).fill("Guerrero");
+    await prov.getByLabel("Teléfono").fill("744 123 4567");
+    await prov.getByLabel("Correo del proveedor").fill("hola@saskesita.test");
+    await expect(prov.getByRole("status")).toContainText("RFC de 12 o 13 caracteres");
+    await expect(prov.getByRole("button", { name: "Guardar proveedor" })).toBeDisabled();
+
+    await prov.getByLabel("RFC", { exact: true }).fill("pela800101ab1");
+    await expect(prov.getByRole("status")).toContainText("Completo para el encendido");
+    await prov.getByRole("button", { name: "Guardar proveedor" }).click();
+    await expect(prov.getByLabel("RFC", { exact: true })).toHaveValue("PELA800101AB1");
+  });
+
+  test("Mercado Pago no se enciende sin la tienda nueva; axe sin violaciones", async ({ page }) => {
+    await page.goto("/panel/configuracion");
+    const mp = page.getByRole("region", { name: "Mercado Pago" });
+    await expect(mp).toContainText("Primero se enciende la tienda nueva");
+    await expect(mp.getByRole("button", { name: "Encender Mercado Pago" })).toBeDisabled();
+    const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+    expect(axe.violations).toEqual([]);
+  });
+});
