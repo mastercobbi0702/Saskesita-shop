@@ -89,6 +89,61 @@ describe("resolverRpc", () => {
     ).toBe(true);
   });
 
+  describe("códigos que no conoce (pendiente 3i n.º 1)", () => {
+    it.each([
+      "permission denied for function registrar_bonificacion",
+      "Could not find the function public.reabrir_compensacion in the schema cache",
+      "deadlock detected",
+    ])("un error de la RPC sin código (%s) se registra y cae al genérico", (message) => {
+      expect(resolverRpc({ data: null, error: { message } })).toEqual(fallo("ERROR_DESCONOCIDO"));
+      expect(m.capturarError).toHaveBeenCalledTimes(1);
+      expect(m.capturarError).toHaveBeenCalledWith(
+        "panel.rpc.codigo_desconocido",
+        expect.any(Error),
+        { codigo: "ERROR_DESCONOCIDO" },
+      );
+    });
+
+    it("un código con forma de código pero fuera de CODIGOS_ERROR (PGRST202) también se registra", () => {
+      expect(resolverRpc({ data: null, error: { message: "PGRST202" } })).toEqual(fallo("PGRST202"));
+      expect(m.capturarError).toHaveBeenCalledWith(
+        "panel.rpc.codigo_desconocido",
+        expect.any(Error),
+        { codigo: "PGRST202" },
+      );
+    });
+
+    it("{ok:false, error:'CODIGO_NUEVO'} en los datos se registra", () => {
+      expect(
+        resolverRpc({ data: { ok: false, error: "CODIGO_NUEVO" }, error: null }),
+      ).toEqual(fallo("CODIGO_NUEVO"));
+      expect(m.capturarError).toHaveBeenCalledTimes(1);
+      expect(m.capturarError).toHaveBeenCalledWith(
+        "panel.rpc.codigo_desconocido",
+        expect.any(Error),
+        { codigo: "CODIGO_NUEVO" },
+      );
+    });
+
+    it("{ok:false} sin texto de error en los datos se registra como ERROR_DESCONOCIDO", () => {
+      resolverRpc({ data: { ok: false }, error: null });
+      expect(m.capturarError).toHaveBeenCalledWith(
+        "panel.rpc.codigo_desconocido",
+        expect.any(Error),
+        { codigo: "ERROR_DESCONOCIDO" },
+      );
+    });
+
+    it("un código conocido, TOPE_AMPLIACION, ya_revisado y el éxito no registran nada", () => {
+      resolverRpc({ data: null, error: { message: "MONTO_INSUFICIENTE" } });
+      resolverRpc({ data: null, error: { message: "TOPE_AMPLIACION", details: '{"horas_restantes":68}' } });
+      resolverRpc({ data: { ok: false, error: "MONTO_INSUFICIENTE" }, error: null });
+      resolverRpc({ data: { ok: false, ya_revisado: true }, error: null });
+      resolverRpc({ data: { ok: true }, error: null });
+      expect(m.capturarError).not.toHaveBeenCalled();
+    });
+  });
+
   it("devuelve los datos tal cual, también si son un número", () => {
     expect(resolverRpc({ data: { ok: true, vence_en: "x" }, error: null })).toEqual({
       ok: true,

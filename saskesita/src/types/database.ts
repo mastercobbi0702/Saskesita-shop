@@ -62,8 +62,11 @@ export type EstadoSaldo = "disponible" | "usado" | "expirado";
 /** Rol de un usuario del panel administrativo (RBAC). */
 export type Rol = "administradora" | "auxiliar" | "almacen";
 
-/** Porcentaje de anticipo permitido en preventas. */
-export type AnticipoPct = 30 | 50 | 100;
+/**
+ * Porcentaje de anticipo de una preventa: un entero de 1 a 100 desde la 0036
+ * (`chk_anticipo_pct`). La alternativa es `anticipo_minimo_monto` (monto por pieza).
+ */
+export type AnticipoPct = number;
 
 // ----------------------------------------------------------------------------
 // FILAS (Row) por tabla

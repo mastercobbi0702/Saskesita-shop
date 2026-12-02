@@ -1,0 +1,73 @@
+import type { EstadoProducto } from "@/types/database";
+
+/**
+ * Validación del alta y edición de productos (spec pedido confiable §8.6; A.5).
+ * La comparten la Server Action (fuente de verdad) y el formulario. Los CHECK de
+ * 0036 (`chk_anticipo_pct`, `chk_preventa_anticipo`, `pais_origen`,
+ * `detalles_empaque`) refuerzan lo mismo en la BD.
+ */
+
+export interface DatosProductoValidar {
+  nombre: string;
+  precioBase: number;
+  estado: EstadoProducto;
+  esPreventa: boolean;
+  anticipoPct: number | null;
+  anticipoMinimoMonto: number | null;
+  fechaEstimadaLlegada: string | null;
+  paisOrigen: string | null;
+  variantes: { stock: number; precioOverride: number | null; sku: string | null; detallesEmpaque: string | null }[];
+}
+
+/** `hoy` = YYYY-MM-DD en hora del Centro. Devuelve el primer error o null. */
+export function validarProducto(d: DatosProductoValidar, hoy: string): string | null {
+  if (!d.nombre.trim()) return "El nombre del producto es obligatorio.";
+  if (!Number.isFinite(d.precioBase) || d.precioBase < 0) {
+    return "El precio base debe ser un número mayor o igual a 0.";
+  }
+  if (d.esPreventa) {
+    const conPct = d.anticipoPct != null;
+    const conMonto = d.anticipoMinimoMonto != null;
+    if (conPct === conMonto) {
+      return "Una preventa necesita su anticipo mínimo: un porcentaje o un monto fijo por pieza (solo uno).";
+    }
+    if (conPct && (!Number.isInteger(d.anticipoPct) || (d.anticipoPct as number) < 1 || (d.anticipoPct as number) > 100)) {
+      return "El porcentaje de anticipo debe ser un entero de 1 a 100.";
+    }
+    if (conMonto) {
+      const monto = d.anticipoMinimoMonto as number;
+      if (!Number.isFinite(monto) || monto <= 0) return "El anticipo por pieza debe ser mayor que 0.";
+      if (monto > d.precioBase) return "El anticipo por pieza no puede ser mayor que el precio.";
+    }
+    if (d.fechaEstimadaLlegada && !/^\d{4}-\d{2}-\d{2}$/.test(d.fechaEstimadaLlegada)) {
+      return "La fecha estimada de llegada no es válida.";
+    }
+    // RL-14: ninguna preventa activa sin fecha, y la fecha es futura.
+    if (d.estado === "activo" && (!d.fechaEstimadaLlegada || d.fechaEstimadaLlegada <= hoy)) {
+      return "Una preventa activa necesita una fecha estimada de llegada futura.";
+    }
+  }
+  if (d.paisOrigen != null) {
+    const pais = d.paisOrigen.trim();
+    if (pais.length < 2 || pais.length > 60) return "El país de origen debe tener de 2 a 60 caracteres.";
+  }
+  if (d.variantes.length === 0) return "El producto necesita al menos una variante.";
+  for (const v of d.variantes) {
+    if (!Number.isInteger(v.stock) || v.stock < 0) {
+      return "El stock de cada variante debe ser un entero mayor o igual a 0.";
+    }
+    if (v.precioOverride != null && (!Number.isFinite(v.precioOverride) || v.precioOverride < 0)) {
+      return "El precio de cada variante debe ser un número mayor o igual a 0.";
+    }
+    if (v.detallesEmpaque != null) {
+      const largo = v.detallesEmpaque.trim().length;
+      if (largo < 3 || largo > 300) return "Los detalles del empaque deben tener de 3 a 300 caracteres.";
+    }
+  }
+  // SKUs duplicados dentro del mismo formulario (la BD también lo rechaza).
+  const skus = d.variantes.map((v) => v.sku?.trim()).filter((s): s is string => !!s);
+  if (new Set(skus).size !== skus.length) {
+    return "Hay SKUs repetidos entre las variantes; cada SKU debe ser único.";
+  }
+  return null;
+}

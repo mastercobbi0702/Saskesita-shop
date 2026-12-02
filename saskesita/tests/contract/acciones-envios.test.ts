@@ -27,14 +27,17 @@ import type { EstadoPedido, MetodoPago } from "@/types/database";
 
 const PEDIDO = "22222222-2222-4222-8222-222222222222";
 
-/** Cliente falso: lee el pedido, dice si hay saldo de preventa y apunta los UPDATE. */
+/** Cliente falso: lee el pedido, dice si hay saldo de preventa y apunta los UPDATE y sus `.in()`. */
 function cliente(opciones: {
   estado: EstadoPedido;
   metodo?: MetodoPago | null;
   saldoPendiente?: boolean;
   errorUpdate?: { message: string } | null;
+  /** Filas que toca el UPDATE (0 = el pedido cambió de estado entre la lectura y la escritura). */
+  filas?: number;
 }) {
   const cambios: Record<string, unknown>[] = [];
+  const condiciones: { columna: string; valores: unknown[] }[] = [];
   const from = vi.fn((tabla: string) => {
     if (tabla === "pedido_items") {
       const q = {
@@ -56,11 +59,25 @@ function cliente(opciones: {
       }),
       update: (c: Record<string, unknown>) => {
         cambios.push(c);
-        return { eq: async () => ({ error: opciones.errorUpdate ?? null }) };
+        // Como el builder de PostgREST: `.eq()` se puede esperar directo o seguir con `.in()` y `.select()`.
+        const resultado = {
+          data: Array.from({ length: opciones.filas ?? 1 }, () => ({ id: PEDIDO })),
+          error: opciones.errorUpdate ?? null,
+        };
+        const q = {
+          in: (columna: string, valores: unknown[]) => {
+            condiciones.push({ columna, valores });
+            return q;
+          },
+          select: () => q,
+          then: (ok: (r: typeof resultado) => unknown, ko?: (e: unknown) => unknown) =>
+            Promise.resolve(resultado).then(ok, ko),
+        };
+        return { eq: () => q };
       },
     };
   });
-  return { from, cambios };
+  return { from, cambios, condiciones };
 }
 
 beforeEach(() => {
@@ -150,6 +167,7 @@ describe("guardarEnvioAction", () => {
       m.createClient.mockResolvedValue(sb);
       expect(await guardarEnvioAction(PEDIDO, "estafeta", "  G-1  ")).toEqual({ ok: true });
       expect(sb.cambios).toEqual([{ paqueteria: "estafeta", guia_tracking: "G-1", estado: "enviado" }]);
+      expect(sb.condiciones).toEqual([]); // marcar enviado no lleva condición de estado
     }
     expect(m.enviarCorreo).not.toHaveBeenCalled();
     expect(m.after).toHaveBeenCalledTimes(2);
@@ -162,6 +180,25 @@ describe("guardarEnvioAction", () => {
       expect(await guardarEnvioAction(PEDIDO, "fedex", "G-2")).toEqual({ ok: true });
       expect(sb.cambios).toEqual([{ paqueteria: "fedex", guia_tracking: "G-2" }]);
     }
+  });
+
+  it("solo corregir la guía queda condicionado al estado: no pisa un pedido que ya salió de enviado o en reparto (pendiente 3i n.º 5)", async () => {
+    for (const estado of ["enviado", "en_reparto"] as const) {
+      const sb = cliente({ estado });
+      m.createClient.mockResolvedValue(sb);
+      await guardarEnvioAction(PEDIDO, "fedex", "G-2");
+      expect(sb.condiciones).toEqual([{ columna: "estado", valores: ["enviado", "en_reparto"] }]);
+    }
+  });
+
+  it("si el pedido cambió de estado antes de escribir, no dice éxito ni avisa (el UPDATE no tocó filas)", async () => {
+    const sb = cliente({ estado: "enviado", filas: 0 });
+    m.createClient.mockResolvedValue(sb);
+    expect(await guardarEnvioAction(PEDIDO, "fedex", "G-2")).toEqual({
+      ok: false,
+      error: "El pedido cambió de estado; recarga la página.",
+    });
+    expect(m.after).not.toHaveBeenCalled();
   });
 
   it("en otros estados no se envía nada", async () => {
