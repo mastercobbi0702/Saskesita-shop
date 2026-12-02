@@ -43,7 +43,7 @@ ls -lh roles.sql schema.sql data.sql   # data.sql debe pesar bastante más que 2
 unset SUPABASE_DB_URL
 ```
 
-Archivos de Storage (desde la raíz del repositorio; el script baja `comprobantes` y `reembolsos`):
+Archivos de Storage (desde la raíz del repositorio; el script baja `comprobantes` y `reembolsos`). Necesita Node 22 o más reciente: si `node --version` da `v20`, instala Node 22 antes (por ejemplo `brew install node@22`); con Node 20 el script se detiene con ese aviso y no baja nada:
 
 ```bash
 cd <carpeta del repositorio>

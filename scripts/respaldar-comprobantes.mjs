@@ -22,7 +22,6 @@
  *
  * Uso:  node scripts/respaldar-comprobantes.mjs
  */
-import { createClient } from "@supabase/supabase-js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -35,6 +34,12 @@ if (!URL || !KEY) {
   console.error("Faltan SUPABASE_URL y/o SUPABASE_SERVICE_ROLE_KEY.");
   process.exit(1);
 }
+// supabase-js 2.x exige el WebSocket nativo de Node (llega en Node 22).
+if (typeof globalThis.WebSocket === "undefined") {
+  console.error(`Este respaldo necesita Node 22 o más reciente (tienes ${process.version}).`);
+  process.exit(1);
+}
+const { createClient } = await import("@supabase/supabase-js");
 
 const sb = createClient(URL, KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
