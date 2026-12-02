@@ -18,6 +18,7 @@ describe.skipIf(!credencialesPresentes())("Invariantes I1–I9 (supabase/snippet
   beforeAll(async () => {
     for (const k of ["sano", "i1a", "i1b", "i2", "i3", "i4", "i5", "i6", "i7", "i9"]) p[k] = await crearPedidoPrueba();
     p.i8 = await crearPedidoPrueba({ preventa: true, precio: 900 });
+    p.extra = await crearPedidoPrueba({ preventa: true, precio: 900 });
     await conComprobante(p.i1b.pagoId); // queda en por_validar (T4)
     await conComprobante(p.i6.pagoId);
   }, 120_000);
@@ -27,6 +28,30 @@ describe.skipIf(!credencialesPresentes())("Invariantes I1–I9 (supabase/snippet
   it("un pedido sano no aparece", async () => {
     const v = await violacionesInvariantes(inicio);
     expect(v.filter((x) => x.clave === p.sano.numero)).toEqual([]);
+  });
+
+  it("I1 · un comprobante en revisión sobre un cargo envio_extra no es violación (0036 deja el pedido en preventa_anticipo)", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("set local lock_timeout = '5s'");
+      await c.query("set local session_replication_role = replica");
+      await c.query("update public.pedidos set estado = 'preventa_anticipo' where id = $1", [p.extra.id]);
+      await c.query("set local session_replication_role = origin"); // el trigger real decide el estado
+      const pago = (
+        await c.query(
+          `insert into public.pagos (pedido_id, tipo, monto, estado, concepto)
+           values ($1, 'transferencia_manual', 150, 'pendiente', 'envio_extra') returning id`,
+          [p.extra.id],
+        )
+      ).rows[0].id;
+      await c.query("insert into public.comprobantes (pago_id, archivo_url) values ($1, $2)", [
+        pago,
+        `envio_extra/${pago}.png`,
+      ]);
+      const { rows } = await c.query("select estado from public.pedidos where id = $1", [p.extra.id]);
+      expect(rows[0].estado).toBe("preventa_anticipo");
+      const v = await violacionesInvariantes(inicio, c);
+      expect(v.filter((x) => x.clave === p.extra.numero)).toEqual([]);
+    });
   });
 
   const CASOS: [string, string, (c: Client) => Promise<string>][] = [

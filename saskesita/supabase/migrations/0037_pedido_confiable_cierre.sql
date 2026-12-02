@@ -9,6 +9,7 @@ set local lock_timeout = '5s';
 
 -- 1 · Aserción I1 (spec §1.7): un pedido está en por_validar ⟺ tiene un comprobante en
 --     revisión sobre un pago pendiente sin cerrar. Los tardíos viven en pedidos cancelados.
+--     El cargo envio_extra no cuenta: su comprobante deja al pedido en preventa_anticipo.
 do $$
 declare
   v_rotos text;
@@ -20,6 +21,7 @@ begin
                            from public.comprobantes co
                            join public.pagos g on g.id = co.pago_id
                           where g.pedido_id = pe.id and g.estado = 'pendiente' and g.cerrado_en is null
+                            and g.concepto <> 'envio_extra' -- nunca mueve al pedido a por_validar (0036)
                             and co.estado_revision = 'en_revision') as tiene_ronda
             from public.pedidos pe
            where pe.estado <> 'cancelado') x

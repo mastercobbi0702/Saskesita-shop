@@ -16,8 +16,10 @@ ronda_abierta as (
     from public.comprobantes co
     join public.pagos g on g.id = co.pago_id
    where co.estado_revision = 'en_revision' and g.estado = 'pendiente' and g.cerrado_en is null
+     and g.concepto <> 'envio_extra' -- ese cargo nunca mueve al pedido a por_validar (0036)
 )
--- I1: por_validar ⟺ hay un comprobante en revisión sobre un pago pendiente sin cerrar.
+-- I1: por_validar ⟺ hay un comprobante en revisión sobre un pago pendiente sin cerrar (el cargo
+--     envio_extra no cuenta: su comprobante deja al pedido en preventa_anticipo).
 select 'I1' as invariante, pe.numero as clave, 'por_validar sin comprobante en revisión' as detalle
   from public.pedidos pe
  where pe.estado = 'por_validar' and pe.id not in (select ra.pedido_id from ronda_abierta ra)

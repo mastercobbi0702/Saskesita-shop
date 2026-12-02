@@ -29,6 +29,27 @@ describe.skipIf(!ACTIVA)("0037_pedido_confiable_cierre.sql y reversa-0037.sql", 
     });
   });
 
+  it("un comprobante en revisión sobre un cargo envio_extra no es una I1 rota", async () => {
+    const p = await crearPedidoPrueba({ preventa: true, precio: 900 });
+    await enTransaccion(async (c) => {
+      await c.query("set local session_replication_role = replica");
+      await c.query("update public.pedidos set estado = 'preventa_anticipo' where id = $1", [p.id]);
+      await c.query("set local session_replication_role = origin");
+      const pago = (
+        await c.query(
+          `insert into public.pagos (pedido_id, tipo, monto, estado, concepto)
+           values ($1, 'transferencia_manual', 150, 'pendiente', 'envio_extra') returning id`,
+          [p.id],
+        )
+      ).rows[0].id;
+      await c.query("insert into public.comprobantes (pago_id, archivo_url) values ($1, $2)", [
+        pago,
+        `envio_extra/${pago}.png`,
+      ]);
+      expect((await errorSql(c, CIERRE)) ?? "").not.toContain(p.numero);
+    });
+  });
+
   it("la reversa deja exactamente el estado de la 0036, y la 0037 se puede volver a aplicar", async () => {
     await enTransaccion(async (c) => {
       expect(await errorSql(c, REVERSA)).toBeNull();
