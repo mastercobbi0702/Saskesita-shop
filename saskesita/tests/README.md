@@ -64,6 +64,6 @@ Tocan permisos, políticas o datos globales de la base local; por eso se saltan 
 | Comando | Qué prueba |
 | --- | --- |
 | `PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/encendido-0036.test.ts tests/integracion/cierre-0037.test.ts tests/integracion/invariantes-pedido-confiable.test.ts` | Encendido, apagado, anuncio de enlaces, la 0037 y su reversa, y el caso I2 de las invariantes (dentro de transacciones que se deshacen) |
-| `PRUEBA_ENCENDIDO=1 npx playwright test --project encendido --workers 1` | La tienda web con la fase 3 encendida (3h) |
+| `PRUEBA_ENCENDIDO=1 npx playwright test --project encendido --workers 1`, poniendo en ese mismo comando `CRON_SECRET` con cualquier valor desechable y `RESEND_API_KEY` vacía | La tienda web con la fase 3 encendida (3h). Playwright hereda `CRON_SECRET` al servidor que levanta; sin ella los 8 e2e se saltan en lugar de correr. Con `RESEND_API_KEY` vacía no se envían correos reales |
 | `PRUEBA_ENSAYO=activar …` / `PRUEBA_ENSAYO=desactivar …` sobre `tests/integracion/ensayo-encendido.test.ts` | Ensayo con commit; ver el plan de 3k, Tarea 10 |
 | `PRUEBA_CARGA=1 npx vitest run tests/integracion/carga-negocio.test.ts` | 1000 flujos con las invariantes I1–I9 |
