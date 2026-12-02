@@ -456,9 +456,225 @@ $$;
 -- <<< P4
 
 -- >>> P5 fila y reparto (Tareas 3 y 4)
+-- Quién está en la fila de una variante (D6): pedidos con el anticipo aprobado y un renglón
+-- de preventa de esa variante sin llegada ni cancelar, en orden de compra. Con
+-- p_con_saltadas (la llegada con piezas nuevas) también los saltados: recuperan su lugar.
+-- Solo lee: quien la usa para bloquear (repartir_fila, saltar_en_fila) relee con todo bloqueado.
+create or replace function public._fila_preventa(p_variante_id uuid, p_con_saltadas boolean default false)
+returns uuid[]
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(array_agg(pe.id order by pe.creado_en, pe.id), '{}')
+    from public.pedidos pe
+   where pe.estado = 'preventa_anticipo'
+     and exists (select 1 from public.pagos g
+                  where g.pedido_id = pe.id and g.concepto in ('anticipo', 'completo') and g.estado = 'aprobado')
+     and exists (select 1 from public.pedido_items i
+                  where i.pedido_id = pe.id and i.variante_id = p_variante_id and i.es_preventa
+                    and i.cancelado_en is null and i.llegada_registrada_en is null
+                    and (i.saltado_en is null or p_con_saltadas));
+$$;
+revoke all on function public._fila_preventa(uuid, boolean) from public, anon, authenticated, service_role;
+
+-- D6 (spec §3): reparte el disponible de una variante en ORDEN ESTRICTO de compra
+-- (pedidos.creado_en, id) entre los pedidos con el anticipo aprobado. A la que toca
+-- se le completa lo que alcance; si no alcanza, se le guardan las piezas y nadie se
+-- le adelanta. Con p_llegaron > 0 (solo la llegada del panel) suma las piezas con
+-- ajustar_inventario ('reabasto') y las saltadas recuperan su lugar. Con
+-- p_esperar = false (triggers) no espera ningún bloqueo: falla con
+-- lock_not_available y quien llama lo deja para «Repartir».
+create or replace function public.repartir_fila(
+  p_variante_id uuid, p_esperar boolean default true, p_llegaron int default 0, p_nota text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_fila    uuid[];
+  v_id      uuid;
+  v_disp    int;
+  v_n       int;
+  v_res     jsonb;
+  v_reparto jsonb := '[]'::jsonb;
+  r         record;
+begin
+  v_fila := public._fila_preventa(p_variante_id, p_llegaron > 0);
+
+  -- Orden de locks (§3.1): por pedido de la fila, pagos pendientes → pedido; al final, el inventario.
+  foreach v_id in array v_fila loop
+    if p_esperar then
+      perform 1 from public.pagos where pedido_id = v_id and estado = 'pendiente' order by id for update;
+      perform 1 from public.pedidos where id = v_id for update;
+    else
+      perform 1 from public.pagos where pedido_id = v_id and estado = 'pendiente' order by id for update nowait;
+      perform 1 from public.pedidos where id = v_id for update nowait;
+    end if;
+  end loop;
+  if p_esperar then
+    perform 1 from public.inventario where variante_id = p_variante_id for update;
+  else
+    perform 1 from public.inventario where variante_id = p_variante_id for update nowait;
+  end if;
+  if not found then raise exception 'INVENTARIO_INEXISTENTE'; end if;
+
+  if p_llegaron > 0 then
+    update public.pedido_items set saltado_en = null
+     where variante_id = p_variante_id and saltado_en is not null and pedido_id = any (v_fila);
+    perform public.ajustar_inventario(p_variante_id, p_llegaron, 'reabasto',
+              concat_ws(' · ', 'llegada de preventa', nullif(btrim(coalesce(p_nota, '')), '')));
+  end if;
+  select stock_actual - stock_reservado into v_disp from public.inventario where variante_id = p_variante_id;
+
+  -- Se relee con todo bloqueado: lo cancelado o llegado mientras se esperaba ya no cuenta.
+  for r in
+    select i.id, i.pedido_id, pe.numero, i.cantidad - i.piezas_apartadas as falta
+      from public.pedido_items i
+      join public.pedidos pe on pe.id = i.pedido_id
+     where pe.id = any (v_fila) and pe.estado = 'preventa_anticipo'
+       and i.variante_id = p_variante_id and i.es_preventa and i.cancelado_en is null
+       and i.llegada_registrada_en is null and i.saltado_en is null
+     order by pe.creado_en, pe.id
+  loop
+    exit when v_disp <= 0;
+    v_n := least(v_disp, r.falta);
+    v_res := null;
+    if v_n = r.falta then
+      -- Completa con la lógica de la fase 3: aparta, marca la llegada, ofertas de retraso
+      -- sin efecto y, si ya llegó todo el pedido, «¡Llegó!» (_paso_lista).
+      v_res := public._registrar_llegada(r.pedido_id, array[r.id]);
+    else
+      update public.inventario set stock_reservado = stock_reservado + v_n, actualizado_en = now()
+       where variante_id = p_variante_id;
+      update public.pedido_items set piezas_apartadas = piezas_apartadas + v_n where id = r.id;
+    end if;
+    v_disp := v_disp - v_n;
+    v_reparto := v_reparto || jsonb_build_array(jsonb_build_object(
+      'pedido_id', r.pedido_id, 'numero', r.numero, 'item_id', r.id, 'piezas', v_n,
+      'estado', case when v_n < r.falta then 'guardadas'
+                     when coalesce((v_res ->> 'lista')::boolean, false) then 'lista'
+                     else 'completa' end));
+    exit when v_n < r.falta;  -- D6: se le guardan; nadie se le adelanta
+  end loop;
+
+  return jsonb_build_object('ok', true, 'reparto', v_reparto, 'disponible', greatest(v_disp, 0));
+end;
+$$;
+revoke all on function public.repartir_fila(uuid, boolean, int, text) from public, anon, authenticated, service_role;
+
+-- D6: registrar la llegada de un renglón con un pedido más viejo de esa variante
+-- esperando (anticipo aprobado, sin llegada, sin salto) es FUERA_DE_TURNO. Rige para
+-- registrar_llegada, marcar_preventa_lista y cualquier vía nueva. repartir_fila
+-- siempre completa en orden, así que nunca lo dispara.
+create or replace function public._preventa_en_turno()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (
+    select 1
+      from public.pedidos yo
+      join public.pedido_items j on j.variante_id = new.variante_id and j.id <> new.id
+      join public.pedidos pj on pj.id = j.pedido_id
+     where yo.id = new.pedido_id
+       and j.es_preventa and j.cancelado_en is null and j.llegada_registrada_en is null and j.saltado_en is null
+       and pj.estado = 'preventa_anticipo'
+       and exists (select 1 from public.pagos g
+                    where g.pedido_id = pj.id and g.concepto in ('anticipo', 'completo') and g.estado = 'aprobado')
+       and (pj.creado_en, pj.id) < (yo.creado_en, yo.id)) then
+    raise exception 'FUERA_DE_TURNO';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._preventa_en_turno() from public, anon, authenticated, service_role;
+drop trigger if exists trg_pedido_items_en_turno on public.pedido_items;
+create trigger trg_pedido_items_en_turno
+  before update of llegada_registrada_en on public.pedido_items
+  for each row
+  when (new.es_preventa and old.llegada_registrada_en is null and new.llegada_registrada_en is not null
+        and new.piezas_apartadas > old.piezas_apartadas)
+  execute function public._preventa_en_turno();
 -- <<< P5
 
 -- >>> P6 producto y panel (Tareas 5 y 6)
+-- [P administradora, auxiliar] Llegada por producto (spec §3): suma las piezas
+-- (movimiento 'reabasto') y las reparte en orden estricto. Con 0 piezas solo
+-- reparte lo disponible («Repartir» del panel).
+create or replace function public.registrar_llegada_producto(
+  p_variante_id uuid, p_piezas_llegaron int, p_nota text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_es  boolean;
+  v_res jsonb;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_piezas_llegaron is null or p_piezas_llegaron not between 0 and 999 then
+    raise exception 'PIEZAS_INVALIDAS';
+  end if;
+  -- Orden de locks (§3.1): el producto primero; repartir_fila sigue con la fila y el inventario.
+  select pr.es_preventa into v_es
+    from public.productos pr
+    join public.variantes v on v.producto_id = pr.id
+   where v.id = p_variante_id
+     for update of pr;
+  if not found then raise exception 'VARIANTE_INEXISTENTE'; end if;
+  if not v_es then raise exception 'NO_ES_PREVENTA'; end if;
+
+  v_res := public.repartir_fila(p_variante_id, true, p_piezas_llegaron, p_nota);
+  return v_res || jsonb_build_object(
+    'variante_id', p_variante_id,
+    'piezas_llegaron', p_piezas_llegaron,
+    -- COH-17: un anticipo con comprobante en revisión aún no tiene lugar; la dueña lo revisa primero.
+    'revisar_primero', (select coalesce(jsonb_agg(distinct pe.numero), '[]'::jsonb)
+                          from public.pedido_items i
+                          join public.pedidos pe on pe.id = i.pedido_id
+                         where i.variante_id = p_variante_id and i.es_preventa and i.cancelado_en is null
+                           and i.llegada_registrada_en is null
+                           and pe.estado in ('pendiente_pago', 'por_validar')
+                           and exists (select 1
+                                         from public.pagos g
+                                         join public.comprobantes c on c.pago_id = g.id
+                                        where g.pedido_id = pe.id and g.concepto in ('anticipo', 'completo')
+                                          and c.estado_revision = 'en_revision')));
+end;
+$$;
+revoke all on function public.registrar_llegada_producto(uuid, int, text) from public, anon, authenticated;
+grant execute on function public.registrar_llegada_producto(uuid, int, text) to authenticated;
+
+-- [P administradora, auxiliar] Vista previa (spec §3: «no hay sorpresas»): corre la
+-- llegada de verdad y la deshace con una excepción propia. Mismo código, mismo reparto.
+create or replace function public.vista_previa_llegada_producto(p_variante_id uuid, p_piezas_llegaron int)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_res jsonb;
+begin
+  begin
+    v_res := public.registrar_llegada_producto(p_variante_id, p_piezas_llegaron, null);
+    raise exception 'VISTA_PREVIA';
+  exception when raise_exception then
+    if sqlerrm <> 'VISTA_PREVIA' then raise; end if;
+  end;
+  return v_res || jsonb_build_object('vista_previa', true);
+end;
+$$;
+revoke all on function public.vista_previa_llegada_producto(uuid, int) from public, anon, authenticated;
+grant execute on function public.vista_previa_llegada_producto(uuid, int) to authenticated;
 -- <<< P6
 
 commit;
