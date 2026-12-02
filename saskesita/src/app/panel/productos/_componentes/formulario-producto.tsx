@@ -8,6 +8,8 @@ import {
   type ProductoInput,
   type VarianteInput,
 } from "@/lib/datos/acciones-productos";
+import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { validarProducto } from "@/lib/productos/validar";
 import type { AnticipoPct, EstadoProducto } from "@/types/database";
 import type { CategoriaOpcion } from "@/lib/datos/productos-admin";
 import { SubirImagenes } from "./subir-imagenes";
@@ -44,6 +46,7 @@ interface FilaVariante {
    * aprobadas mientras el formulario estaba abierto.
    */
   stockOriginal: number | null;
+  detallesEmpaque: string;
 }
 
 /** Estado de una fila de atributo (ficha técnica) en el formulario. */
@@ -67,7 +70,9 @@ export interface ProductoInicial {
   estado: EstadoProducto;
   esPreventa: boolean;
   anticipoPct: AnticipoPct | null;
+  anticipoMinimoMonto: number | null;
   fechaEstimadaLlegada: string | null;
+  paisOrigen: string | null;
   imagenes: string[];
   variantes: {
     id: string;
@@ -76,6 +81,7 @@ export interface ProductoInicial {
     sku: string | null;
     precioOverride: number | null;
     stock: number;
+    detallesEmpaque: string | null;
   }[];
 }
 
@@ -95,10 +101,12 @@ function filaVacia(): FilaVariante {
     precioOverride: "",
     stock: "0",
     stockOriginal: null,
+    detallesEmpaque: "",
   };
 }
 
-const ANTICIPOS: AnticipoPct[] = [30, 50, 100];
+/** Sugerencias de país de origen (LFPC 33); lo que manda es lo que dice la caja. */
+const PAISES_SUGERIDOS = ["Japón", "China", "Corea del Sur", "Taiwán", "Estados Unidos", "México", "Tailandia", "Vietnam"];
 
 const ESTADOS: { valor: EstadoProducto; etiqueta: string }[] = [
   { valor: "borrador", etiqueta: "Borrador" },
@@ -128,9 +136,17 @@ export function FormularioProducto({
     producto?.estado ?? "borrador",
   );
   const [esPreventa, setEsPreventa] = useState(producto?.esPreventa ?? false);
-  const [anticipoPct, setAnticipoPct] = useState<AnticipoPct>(
-    producto?.anticipoPct ?? 50,
+  const [modoAnticipo, setModoAnticipo] = useState<"pct" | "monto">(
+    producto?.anticipoMinimoMonto != null ? "monto" : "pct",
   );
+  const [anticipoPct, setAnticipoPct] = useState(
+    producto?.anticipoPct != null ? String(producto.anticipoPct) : "50",
+  );
+  const [anticipoMonto, setAnticipoMonto] = useState(
+    producto?.anticipoMinimoMonto != null ? String(producto.anticipoMinimoMonto) : "",
+  );
+  const [paisOrigen, setPaisOrigen] = useState(producto?.paisOrigen ?? "");
+  const manana = new Date(Date.parse(`${hoyEnTienda()}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   const [fechaLlegada, setFechaLlegada] = useState(
     producto?.fechaEstimadaLlegada ?? "",
   );
@@ -148,6 +164,7 @@ export function FormularioProducto({
           v.precioOverride != null ? String(v.precioOverride) : "",
         stock: String(v.stock),
         stockOriginal: v.stock,
+        detallesEmpaque: v.detallesEmpaque ?? "",
       }));
     }
     return [filaVacia()];
@@ -216,7 +233,7 @@ export function FormularioProducto({
         f.precioOverride.trim() === "" ? null : Number(f.precioOverride),
       stock: f.stock.trim() === "" ? 0 : Math.trunc(Number(f.stock)),
       stockOriginal: f.stockOriginal,
-      detallesEmpaque: null,
+      detallesEmpaque: f.detallesEmpaque.trim() || null,
     }));
 
     const atributosInput = atributos
@@ -233,9 +250,10 @@ export function FormularioProducto({
       precioBase: precioBase.trim() === "" ? 0 : Number(precioBase),
       estado,
       esPreventa,
-      anticipoPct: esPreventa ? anticipoPct : null,
-      anticipoMinimoMonto: null,
-      paisOrigen: null,
+      anticipoPct: esPreventa && modoAnticipo === "pct" ? Number(anticipoPct) : null,
+      anticipoMinimoMonto:
+        esPreventa && modoAnticipo === "monto" && anticipoMonto.trim() !== "" ? Number(anticipoMonto) : null,
+      paisOrigen: paisOrigen.trim() || null,
       fechaEstimadaLlegada:
         esPreventa && fechaLlegada.trim() !== "" ? fechaLlegada : null,
       imagenes,
@@ -243,24 +261,9 @@ export function FormularioProducto({
     };
   }
 
-  /** Validación ligera en cliente (la fuerte vive en el servidor). */
+  /** Las mismas reglas que el servidor (src/lib/productos/validar.ts). */
   function validarCliente(payload: ProductoInput): string | null {
-    if (!payload.nombre.trim()) return "El nombre del producto es obligatorio.";
-    if (!Number.isFinite(payload.precioBase) || payload.precioBase < 0) {
-      return "El precio base debe ser un número válido (≥ 0).";
-    }
-    for (const v of payload.variantes) {
-      if (!Number.isInteger(v.stock) || v.stock < 0) {
-        return "El stock de cada variante debe ser un entero ≥ 0.";
-      }
-      if (
-        v.precioOverride != null &&
-        (!Number.isFinite(v.precioOverride) || v.precioOverride < 0)
-      ) {
-        return "El precio de cada variante debe ser un número válido (≥ 0).";
-      }
-    }
-    return null;
+    return validarProducto(payload, hoyEnTienda());
   }
 
   function guardar() {
@@ -394,6 +397,32 @@ export function FormularioProducto({
         </div>
 
         <div className="mb-4">
+          <label className={CLASE_LABEL} htmlFor="pais-origen">
+            País de origen
+          </label>
+          <input
+            id="pais-origen"
+            type="text"
+            list="paises-origen"
+            value={paisOrigen}
+            onChange={(e) => setPaisOrigen(e.target.value)}
+            disabled={pendiente}
+            maxLength={60}
+            className={`${CLASE_INPUT} max-w-xs`}
+            placeholder="Ej. Japón"
+            aria-describedby="pais-origen-ayuda"
+          />
+          <datalist id="paises-origen">
+            {PAISES_SUGERIDOS.map((p) => (
+              <option key={p} value={p} />
+            ))}
+          </datalist>
+          <p id="pais-origen-ayuda" className="mt-1.5 text-xs text-gris">
+            Copia lo que dice la caja. La ficha dirá «País de origen: …»; si lo dejas vacío, no dice nada.
+          </p>
+        </div>
+
+        <div className="mb-4">
           <label className={CLASE_LABEL} htmlFor="estado">
             Estado
           </label>
@@ -457,39 +486,94 @@ export function FormularioProducto({
         </label>
 
         {esPreventa ? (
-          <div className="mt-5 grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className={CLASE_LABEL} htmlFor="anticipo">
-                % de anticipo
-              </label>
-              <select
-                id="anticipo"
-                value={anticipoPct}
-                onChange={(e) =>
-                  setAnticipoPct(Number(e.target.value) as AnticipoPct)
-                }
-                disabled={pendiente}
-                className={CLASE_INPUT}
-              >
-                {ANTICIPOS.map((a) => (
-                  <option key={a} value={a}>
-                    {a}%
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className={CLASE_LABEL} htmlFor="fecha">
-                Fecha estimada de llegada
-              </label>
-              <input
-                id="fecha"
-                type="date"
-                value={fechaLlegada}
-                onChange={(e) => setFechaLlegada(e.target.value)}
-                disabled={pendiente}
-                className={CLASE_INPUT}
-              />
+          <div className="mt-5 space-y-4">
+            <fieldset>
+              <legend className={CLASE_LABEL}>Anticipo mínimo</legend>
+              <div className="flex flex-wrap gap-4 text-sm text-tinta">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="modo-anticipo"
+                    value="pct"
+                    checked={modoAnticipo === "pct"}
+                    onChange={() => setModoAnticipo("pct")}
+                    disabled={pendiente}
+                    className="accent-rosa-vivo"
+                  />
+                  Porcentaje del precio
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="modo-anticipo"
+                    value="monto"
+                    checked={modoAnticipo === "monto"}
+                    onChange={() => setModoAnticipo("monto")}
+                    disabled={pendiente}
+                    className="accent-rosa-vivo"
+                  />
+                  Monto fijo por pieza
+                </label>
+              </div>
+            </fieldset>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {modoAnticipo === "pct" ? (
+                <div>
+                  <label className={CLASE_LABEL} htmlFor="anticipo">
+                    % de anticipo
+                  </label>
+                  <input
+                    id="anticipo"
+                    type="number"
+                    min="1"
+                    max="100"
+                    step="1"
+                    inputMode="numeric"
+                    value={anticipoPct}
+                    onChange={(e) => setAnticipoPct(e.target.value)}
+                    disabled={pendiente}
+                    className={CLASE_INPUT}
+                  />
+                  <p className="mt-1.5 text-xs text-gris">
+                    Lo mínimo que paga al apartar; puede adelantar más, hasta el precio.
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <label className={CLASE_LABEL} htmlFor="anticipo-monto">
+                    Anticipo mínimo por pieza ($)
+                  </label>
+                  <input
+                    id="anticipo-monto"
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    inputMode="decimal"
+                    value={anticipoMonto}
+                    onChange={(e) => setAnticipoMonto(e.target.value)}
+                    disabled={pendiente}
+                    className={CLASE_INPUT}
+                  />
+                </div>
+              )}
+              <div>
+                <label className={CLASE_LABEL} htmlFor="fecha">
+                  Fecha estimada de llegada
+                </label>
+                <input
+                  id="fecha"
+                  type="date"
+                  min={manana}
+                  value={fechaLlegada}
+                  onChange={(e) => setFechaLlegada(e.target.value)}
+                  disabled={pendiente}
+                  className={CLASE_INPUT}
+                  aria-describedby="fecha-ayuda"
+                />
+                <p id="fecha-ayuda" className="mt-1.5 text-xs text-gris">
+                  Obligatoria y futura si el producto está activo. La clienta ve el mes y el año.
+                </p>
+              </div>
             </div>
           </div>
         ) : null}
@@ -504,7 +588,7 @@ export function FormularioProducto({
         </p>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-sm">
+          <table className="w-full min-w-[860px] text-sm">
             <thead>
               <tr className="border-b border-linea text-left text-xs uppercase tracking-wider text-gris">
                 <th className="px-2 py-2 font-semibold">Talla</th>
@@ -512,6 +596,7 @@ export function FormularioProducto({
                 <th className="px-2 py-2 font-semibold">SKU</th>
                 <th className="px-2 py-2 font-semibold">Stock</th>
                 <th className="px-2 py-2 font-semibold">Precio (opcional)</th>
+                <th className="px-2 py-2 font-semibold">Detalles del empaque</th>
                 <th className="px-2 py-2" />
               </tr>
             </thead>
@@ -569,6 +654,7 @@ export function FormularioProducto({
                       }
                       disabled={pendiente}
                       className={`${CLASE_INPUT} font-mono`}
+                      aria-label="Stock"
                     />
                   </td>
                   <td className="px-2 py-2">
@@ -588,6 +674,18 @@ export function FormularioProducto({
                       disabled={pendiente}
                       className={`${CLASE_INPUT} font-mono`}
                       placeholder="Base"
+                    />
+                  </td>
+                  <td className="px-2 py-2">
+                    <input
+                      type="text"
+                      value={f.detallesEmpaque}
+                      onChange={(e) => actualizarFila(f.clave, "detallesEmpaque", e.target.value)}
+                      disabled={pendiente}
+                      maxLength={300}
+                      className={CLASE_INPUT}
+                      placeholder="Ej. caja con esquina golpeada"
+                      aria-label="Detalles del empaque"
                     />
                   </td>
                   <td className="px-2 py-2 text-center">
