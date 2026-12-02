@@ -62,10 +62,15 @@ Cifra todo y borra lo que quedó en claro:
 
 ```bash
 cd ~/respaldos/0036
-tar czf respaldo-0036-$(date +%F).tar.gz roles.sql schema.sql data.sql archivos
-gpg --symmetric --cipher-algo AES256 respaldo-0036-$(date +%F).tar.gz
-rm -rf roles.sql schema.sql data.sql archivos respaldo-0036-$(date +%F).tar.gz
+R=respaldo-0036-$(date +%F).tar.gz
+tar czf "$R" roles.sql schema.sql data.sql archivos \
+  && gpg --symmetric --cipher-algo AES256 "$R" \
+  && [ "$(wc -c < "$R.gpg")" -gt 2048 ] \
+  && rm -rf roles.sql schema.sql data.sql archivos "$R"
+ls -lh "$R.gpg"                # debe existir y pesar más de 2 KB
 ```
+
+El `rm` solo corre si el cifrado terminó bien y el `.gpg` pesa más de 2 KB. Si `gpg` falla o lo cancelas (la contraseña no coincide, Ctrl-C), no se borra nada: vuelve a correr el bloque. No sigas sin ver el `.gpg` en el `ls`.
 
 **Además, las funciones que la 0036 redefine:** en el SQL Editor, abre `saskesita/supabase/snippets/respaldo_funciones_pre_0036.sql`, pégalo y córrelo. Guarda la celda completa como `respaldo_pre_0036.sql` junto al respaldo cifrado (es la reversa de `crear_pedido`, `obtener_config_publica` y de los CHECK que cambian).
 
@@ -111,7 +116,7 @@ Ya está hecho en el PR de la fase 3 (encendido y apagado con commit, la suite c
    ```
 
    Esperado: ninguna fila. Si hay, espera a que termine.
-3. Aplica **entre el minuto :05 y el :55** y lejos de las 07:00, 15:00 y 16:00 UTC (los procesos de Vercel). Abre `saskesita/supabase/migrations/0036_pedido_confiable.sql` del PR, copia **todo** su contenido a una consulta nueva y pulsa **Run**. Si algo falla, la transacción entera se deshace y no queda nada a medias: anota el error y detente.
+3. Aplica **entre el minuto :05 y el :55** y lejos de las 07:00, 15:00 y 16:00 UTC (los procesos de Vercel). Abre `saskesita/supabase/migrations/0036_pedido_confiable.sql` del PR, copia **todo** su contenido a una consulta nueva y pulsa **Run**. Si algo falla, la transacción entera se deshace y no queda nada a medias: anota el error, **antes de detenerte corre el bloque de reactivación del punto 5** (solo la consulta con `active := true`; sin él, las reservas vencidas no se liberan ni los anticipos vencen) y detente.
 4. **Solo lectura.** La última tabla que muestra es el informe de la 0036: cópialo a tus notas. Compara el md5 de las funciones con el de la base local (lo trae la descripción del PR final de la fase 3, «md5 de la 0036»):
 
    ```sql
