@@ -154,6 +154,28 @@ export function bpDe(
   return Math.round((r - kp) * 100) / 100;
 }
 
+const ESPERA_DE_PREVENTA = new Set(["preventa_anticipo", "por_validar", "pagado", "en_preparacion"]);
+
+/**
+ * ¿«Devolución recibida» (revocación) cancela el pedido? Espejo de `marcar_devolucion_recibida` (0036):
+ * `v_espera` = lo de existencia ya salió y el pedido sigue esperando la preventa; entonces solo vuelven
+ * las piezas que no son de preventa y el pedido no se cancela. Sin espera, se cancela si ningún renglón
+ * vivo queda fuera de las piezas. Sin piezas que reingresar, la devolución queda recibida y no cancela.
+ */
+export function recibirCancelaElPedido(f: {
+  pedido_item_ids: string[] | null;
+  estado: string;
+  existencia_enviada_en: string | null;
+  renglones: { id: string; cancelado_en: string | null; es_preventa: boolean }[];
+}): boolean {
+  const espera = f.existencia_enviada_en !== null && ESPERA_DE_PREVENTA.has(f.estado);
+  const vivos = f.renglones.filter((r) => r.cancelado_en === null);
+  const piezas = vivos.filter(
+    (r) => (f.pedido_item_ids === null || f.pedido_item_ids.includes(r.id)) && (!espera || !r.es_preventa),
+  );
+  return !espera && piezas.length > 0 && piezas.length === vivos.length;
+}
+
 /**
  * Espejo de `_opciones_devolucion` (3e): efectivo solo en contra entrega (COH-13).
  * shortcut: la BD exige además un pago contra_entrega aprobado con monto > 0; aquí basta el método, porque se usa solo con Bp > 0 (donde coincide). Si se usara sin ese filtro, pasar el pedido.

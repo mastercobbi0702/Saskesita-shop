@@ -9,7 +9,7 @@ import {
 } from "@/lib/datos/acciones-devoluciones";
 import { MOTIVOS_RECHAZO_DEVOLUCION } from "@/lib/reembolsos/presentacion";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
-import { useAhoraLocal } from "./registrar-compensacion";
+import { useAhoraLocal } from "../../_componentes/ahora-local";
 
 type Ids = { devolucionId: string; pedidoId: string };
 type MotivoRechazo = (typeof MOTIVOS_RECHAZO_DEVOLUCION)[number]["valor"];
@@ -67,13 +67,13 @@ export function MarcarEnviada({ devolucionId, pedidoId }: Ids) {
   );
 }
 
-/** `total`: la devolución es de todo el pedido (sin piezas elegidas); así lo decide marcar_devolucion_recibida. */
+/** `cancela`: «Marcar recibida» cancela el pedido (la regla de marcar_devolucion_recibida, calculada en el servidor). */
 export function MarcarRecibida({
   devolucionId,
   pedidoId,
   esRevocacion,
-  total,
-}: Ids & { esRevocacion: boolean; total: boolean }) {
+  cancela,
+}: Ids & { esRevocacion: boolean; cancela: boolean }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
   const [punto, setPunto] = useState("");
   const [nota, setNota] = useState("");
@@ -87,7 +87,7 @@ export function MarcarRecibida({
             () => marcarDevolucionRecibidaAction({ devolucionId, pedidoId, nota, puntoEntrega: punto || null }),
             !esRevocacion
               ? undefined
-              : total
+              : cancela
                 ? "Las piezas regresan al inventario, se cancela el pedido y nace el reembolso de lo pagado, menos lo que no se devuelve (el envío extra ya usado y, si las reglas legales lo piden, el envío). ¿Seguir?"
                 : "Esas piezas regresan al inventario y nace el reembolso por el valor de esas piezas, sin envío. ¿Seguir?",
           );

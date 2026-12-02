@@ -227,7 +227,7 @@ function accionesDevolucion(fila: FilaDevolucion): ReactNode {
   return (
     <div className="space-y-3">
       {solicitada && !fila.enviado_en ? <MarcarEnviada {...ids} /> : null}
-      {solicitada ? <MarcarRecibida {...ids} esRevocacion={fila.tipo === "revocacion"} total={fila.pedido_item_ids === null} /> : null}
+      {solicitada ? <MarcarRecibida {...ids} esRevocacion={fila.tipo === "revocacion"} cancela={fila.cancela_al_recibir} /> : null}
       {fila.tipo !== "revocacion" ? (
         // Reclamación (A.2): la compensación la ofrece la dueña, con la fecha del reclamo (LFPC 93).
         <RegistrarCompensacion
@@ -302,11 +302,12 @@ export default async function PaginaReembolsos({
   // shortcut: si no se pudieron leer los días inhábiles, el semáforo cuenta solo fines de semana.
   const inhabiles: Inhabiles = inhabilesLeidos ?? new Map();
 
-  let total = 0;
+  // null = la lista no cargó: el subtítulo no puede decir «0 …» como si estuviera vacía.
+  let total: number | null = 0;
   let lista: ReactNode;
   if (pestana === "devoluciones") {
     const c = await cargarDevoluciones(supabase, pagina, pedidoId);
-    total = c.ok ? c.total : 0;
+    total = c.ok ? c.total : null;
     lista = (
       <Resultado carga={c} vacio={VACIO.devoluciones}>
         {(filas) => (
@@ -330,7 +331,7 @@ export default async function PaginaReembolsos({
       : ajustes.error
         ? { ok: false }
         : await cargarPorAtender(supabase, ajustes.activadoEn, pagina);
-    total = c.ok ? c.total : 0;
+    total = c.ok ? c.total : null;
     lista = (
       <Resultado carga={c} vacio={VACIO[pestana]}>
         {(filas) => (
@@ -348,7 +349,7 @@ export default async function PaginaReembolsos({
     );
   } else {
     const c = await cargarCompensaciones(supabase, pestana, pagina, pedidoId);
-    total = c.ok ? c.total : 0;
+    total = c.ok ? c.total : null;
     lista = (
       <Resultado carga={c} vacio={VACIO[pestana]}>
         {(filas) => listaCompensaciones(filas, pestana, inhabiles, ajustes.diasOferta)}
@@ -360,7 +361,11 @@ export default async function PaginaReembolsos({
     <div>
       <EncabezadoPanel
         titulo="Reembolsos y créditos"
-        subtitulo={`${total} en «${PESTANAS_REEMBOLSOS.find((p) => p.clave === pestana)?.etiqueta}»`}
+        subtitulo={
+          total === null
+            ? undefined
+            : `${total} en «${PESTANAS_REEMBOLSOS.find((p) => p.clave === pestana)?.etiqueta}»`
+        }
       />
       <Pestanas actual={pestana} />
       {cabecera(pestana)}
@@ -368,7 +373,7 @@ export default async function PaginaReembolsos({
       <div className="mt-6">
         <Paginacion
           pagina={pagina}
-          total={total}
+          total={total ?? 0}
           porPagina={POR_PAGINA_REEMBOLSOS}
           basePath="/panel/reembolsos"
           parametros={{ pestana, ...(pedidoId ? { pedido: pedidoId } : {}) }}
