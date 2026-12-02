@@ -1,3 +1,5 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { hoyEnTienda } from "@/lib/checkout/entrega";
 import { createClient } from "@/lib/supabase/server";
 import type {
   AnticipoPct,
@@ -69,6 +71,8 @@ export interface VarianteParaEditar {
   sku: string | null;
   precioOverride: number | null;
   stock: number;
+  /** RL-13: «caja con esquina golpeada»; consta en la ficha, el carrito y el ticket. */
+  detallesEmpaque: string | null;
 }
 
 /** Producto completo (datos + variantes + stock) para el formulario de edición. */
@@ -84,7 +88,10 @@ export interface ProductoParaEditar {
   estado: EstadoProducto;
   esPreventa: boolean;
   anticipoPct: AnticipoPct | null;
+  /** Anticipo mínimo por pieza (alternativa al porcentaje, 0036). */
+  anticipoMinimoMonto: number | null;
   fechaEstimadaLlegada: string | null;
+  paisOrigen: string | null;
   /** URLs públicas de las imágenes del producto (bucket `productos`). */
   imagenes: string[];
   variantes: VarianteParaEditar[];
@@ -102,7 +109,9 @@ interface ProductoEdicionRow {
   estado: EstadoProducto;
   es_preventa: boolean;
   anticipo_pct: AnticipoPct | null;
+  anticipo_minimo_monto: number | string | null;
   fecha_estimada_llegada: string | null;
+  pais_origen: string | null;
   imagenes: string[] | null;
   variantes:
     | {
@@ -111,6 +120,7 @@ interface ProductoEdicionRow {
         color: string | null;
         sku: string | null;
         precio_override: number | null;
+        detalles_empaque: string | null;
         creado_en: string;
         inventario: { stock_actual: number } | null;
       }[]
@@ -129,8 +139,9 @@ export async function obtenerProductoParaEditar(
   const { data, error } = await supabase
     .from("productos")
     .select(
-      "id, nombre, slug, descripcion, marca, atributos, categoria_id, precio_base, estado, es_preventa, anticipo_pct, fecha_estimada_llegada, imagenes, " +
-        "variantes(id, talla, color, sku, precio_override, creado_en, inventario(stock_actual))",
+      "id, nombre, slug, descripcion, marca, atributos, categoria_id, precio_base, estado, es_preventa, anticipo_pct, " +
+        "anticipo_minimo_monto, fecha_estimada_llegada, pais_origen, imagenes, " +
+        "variantes(id, talla, color, sku, precio_override, detalles_empaque, creado_en, inventario(stock_actual))",
     )
     .eq("id", id)
     .maybeSingle();
@@ -149,6 +160,7 @@ export async function obtenerProductoParaEditar(
       sku: v.sku,
       precioOverride: v.precio_override,
       stock: v.inventario?.stock_actual ?? 0,
+      detallesEmpaque: v.detalles_empaque,
     }));
 
   return {
@@ -163,8 +175,46 @@ export async function obtenerProductoParaEditar(
     estado: fila.estado,
     esPreventa: fila.es_preventa,
     anticipoPct: fila.anticipo_pct,
+    anticipoMinimoMonto: fila.anticipo_minimo_monto === null ? null : Number(fila.anticipo_minimo_monto),
     fechaEstimadaLlegada: fila.fecha_estimada_llegada,
+    paisOrigen: fila.pais_origen,
     imagenes: fila.imagenes ?? [],
     variantes,
   };
+}
+
+/**
+ * §8.6: renglones de preventa de este producto sin llegar ni cancelar, en
+ * pedidos que no están cancelados ni entregados. Con alguno, el producto no
+ * puede pasar a contado. `null` si la lectura falla.
+ */
+export async function contarPreventasAbiertas(sb: SupabaseClient, productoId: string): Promise<number | null> {
+  const { count, error } = await sb
+    .from("pedido_items")
+    .select("id, variantes!inner(producto_id), pedidos!inner(estado)", { count: "exact", head: true })
+    .eq("variantes.producto_id", productoId)
+    .eq("es_preventa", true)
+    .is("cancelado_en", null)
+    .is("llegada_registrada_en", null)
+    .not("pedidos.estado", "in", "(cancelado,entregado)");
+  return error ? null : (count ?? 0);
+}
+
+/** §8.6 (A.5 RL-14): preventas activas sin fecha o con la fecha ya vencida. */
+export async function preventasConFechaVencida(): Promise<{ id: string; nombre: string; fecha: string | null }[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("productos")
+    .select("id, nombre, fecha_estimada_llegada")
+    .eq("es_preventa", true)
+    .eq("estado", "activo")
+    .or(`fecha_estimada_llegada.is.null,fecha_estimada_llegada.lte.${hoyEnTienda()}`)
+    .order("nombre")
+    .limit(50);
+  if (error || !data) return [];
+  return (data as { id: string; nombre: string; fecha_estimada_llegada: string | null }[]).map((p) => ({
+    id: p.id,
+    nombre: p.nombre,
+    fecha: p.fecha_estimada_llegada,
+  }));
 }

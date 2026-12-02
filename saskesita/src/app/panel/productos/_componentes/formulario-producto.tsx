@@ -216,6 +216,7 @@ export function FormularioProducto({
         f.precioOverride.trim() === "" ? null : Number(f.precioOverride),
       stock: f.stock.trim() === "" ? 0 : Math.trunc(Number(f.stock)),
       stockOriginal: f.stockOriginal,
+      detallesEmpaque: null,
     }));
 
     const atributosInput = atributos
@@ -233,6 +234,8 @@ export function FormularioProducto({
       estado,
       esPreventa,
       anticipoPct: esPreventa ? anticipoPct : null,
+      anticipoMinimoMonto: null,
+      paisOrigen: null,
       fechaEstimadaLlegada:
         esPreventa && fechaLlegada.trim() !== "" ? fechaLlegada : null,
       imagenes,
