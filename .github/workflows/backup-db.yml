@@ -25,10 +25,12 @@
 #                                          # estorba, correr antes: set session_replication_role = replica;
 #   # y verificar conteos (pedidos/pagos/clientes) + login admin. Documentar la fecha.
 #
-# COMPROBANTES (bucket privado `comprobantes` de Storage): este dump NO cubre los
-# archivos de Storage, y son la EVIDENCIA DE PAGO que libera cada pedido. Hay que
-# respaldarlos aparte: Supabase Pro los incluye, o descomenta el paso "Respaldar
-# comprobantes" de abajo (requiere los secrets SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY).
+# ARCHIVOS (buckets privados `comprobantes` y `reembolsos` de Storage): este dump NO
+# cubre Storage, y ahí vive la EVIDENCIA DE PAGO y la de los reembolsos. El paso
+# "Respaldar archivos" los baja con scripts/respaldar-comprobantes.mjs (cada bucket en
+# su carpeta), los cifra y los guarda en un artefacto aparte con retención de 7 días
+# (son pesados y traen datos personales; requiere los secrets SUPABASE_URL +
+# SUPABASE_SERVICE_ROLE_KEY).
 name: Backup BD
 
 on:
@@ -95,17 +97,22 @@ jobs:
             rm -f "$f"
           done
 
-      - name: Respaldar comprobantes (bucket privado de Storage · evidencia de pago)
+      - name: Guardar el respaldo de la BD (retención 90 días)
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-db-${{ github.run_id }}
+          path: backup-*.sql.gpg
+          retention-days: 90
+
+      - name: Respaldar archivos (buckets comprobantes y reembolsos)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
         run: |
-          # Guardado: sin los secrets, se omite (no rompe el respaldo de la BD).
-          # Agrega SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY en los secrets de Actions
-          # para activarlo.
+          # Sin los secrets se omite (no rompe el respaldo de la BD).
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
-            echo "Sin SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY: se omiten los comprobantes."
+            echo "Sin SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY: se omiten los archivos."
             exit 0
           fi
           npm install --no-save --no-audit --no-fund @supabase/supabase-js@2
@@ -116,14 +123,13 @@ jobs:
             --passphrase "$BACKUP_PASS" "comprobantes-$(date +%F).tar.gz"
           rm -rf comprobantes_backup "comprobantes-$(date +%F).tar.gz"
 
-      - name: Guardar como artefacto (retención 90 días)
+      - name: Guardar los archivos (comprobantes y reembolsos; retención 7 días)
         uses: actions/upload-artifact@v4
         with:
-          name: backup-db-${{ github.run_id }}
-          path: |
-            backup-*.sql.gpg
-            comprobantes-*.tar.gz.gpg
-          retention-days: 90
+          name: backup-archivos-${{ github.run_id }}
+          path: comprobantes-*.tar.gz.gpg
+          if-no-files-found: ignore
+          retention-days: 7
 
       # --- OPCIONAL: subida a almacenamiento externo (grado producción) ---
       # Guardar el respaldo en el MISMO proveedor que el código (GitHub) no es ideal:
