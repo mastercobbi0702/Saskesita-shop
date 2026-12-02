@@ -4,8 +4,8 @@ import type { EstadoPedido, MetodoPago, Paqueteria } from "@/types/database";
 
 /**
  * Lectura de datos para el flujo de pedido (lado servidor, anon key).
- * Las escrituras viven en `acciones-pedido.ts` (Server Action) y usan las
- * funciones SECURITY DEFINER `crear_pedido` / `obtener_pedido_publico`.
+ * Las escrituras viven en `acciones-pedido.ts` (Server Action) y usan la
+ * función SECURITY DEFINER `crear_pedido`.
  *
  * La configuración pública vive en `config-publica.ts` (sin zod, para las
  * rutas públicas) y se reexporta aquí para no cambiar a sus importadores.
@@ -67,21 +67,4 @@ export async function obtenerMiSaldoDisponible(): Promise<number> {
     .eq("estado", "disponible");
   if (!data) return 0;
   return (data as { monto: number }[]).reduce((s, r) => s + Number(r.monto), 0);
-}
-
-/**
- * Lee un pedido por número + correo (el correo actúa de secreto: evita
- * que cualquiera adivine pedidos ajenos). Devuelve null si no coincide.
- */
-export async function obtenerPedidoPublico(
-  numero: string,
-  email: string,
-): Promise<PedidoPublico | null> {
-  if (!numero || !email) return null;
-  const supabase = await createClient();
-  const { data } = await supabase.rpc("obtener_pedido_publico", {
-    p_numero: numero,
-    p_email: email,
-  });
-  return (data as PedidoPublico | null) ?? null;
 }

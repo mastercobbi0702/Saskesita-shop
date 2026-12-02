@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import type { Provider } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { rutaInternaSegura } from "@/lib/auth/rutas";
-import { dentroDelLimite, ipDeCabeceras } from "@/lib/seguridad/rate-limit";
+import { ipDeCabeceras, limitePorIp } from "@/lib/seguridad/rate-limit";
 import { normalizarCorreo } from "@/lib/validacion";
 import { log } from "@/lib/log";
 
@@ -56,7 +56,7 @@ export async function iniciarSesion(
   // tocar Supabase Auth. 10 intentos por minuto y por IP.
   const supabase = await createClient();
   const ip = await ipDeCabeceras();
-  if (!(await dentroDelLimite(supabase, `login:${ip}`, 10, 60))) {
+  if (!(await limitePorIp("login", 10, 60))) {
     log("warn", "auth.login.rate_limit", { ip });
     return { error: ERROR_RATE_LIMIT };
   }
@@ -127,7 +127,7 @@ export async function registrarse(
   // tocar Supabase Auth. 5 registros por minuto y por IP.
   const supabase = await createClient();
   const ip = await ipDeCabeceras();
-  if (!(await dentroDelLimite(supabase, `registro:${ip}`, 5, 60))) {
+  if (!(await limitePorIp("registro", 5, 60))) {
     log("warn", "auth.registro.rate_limit", { ip });
     return { error: ERROR_RATE_LIMIT };
   }
@@ -216,7 +216,7 @@ export async function solicitarRecuperacion(
   // recuperación antes de tocar Supabase Auth. 5 solicitudes cada 5 minutos.
   const supabase = await createClient();
   const ip = await ipDeCabeceras();
-  if (!(await dentroDelLimite(supabase, `recuperar:${ip}`, 5, 300))) {
+  if (!(await limitePorIp("recuperar", 5, 300))) {
     return { error: ERROR_RATE_LIMIT };
   }
 
