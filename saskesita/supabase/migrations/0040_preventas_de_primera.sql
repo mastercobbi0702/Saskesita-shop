@@ -600,6 +600,132 @@ create trigger trg_pedido_items_en_turno
   when (new.es_preventa and old.llegada_registrada_en is null and new.llegada_registrada_en is not null
         and new.piezas_apartadas > old.piezas_apartadas)
   execute function public._preventa_en_turno();
+-- Reparto desde un trigger (supuesto 5 del plan): sin esperar bloqueos y sin tumbar
+-- a quien lo llamó (una cancelación o un vencimiento).
+create or replace function public._repartir_sin_esperar(p_variante_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  -- cancelar_preventa_producto lo apaga: lo liberado no pasa a pedidos que cancela la misma corrida.
+  if coalesce(current_setting('saskesita.sin_reparto', true), '') = 'on'
+     or not exists (select 1 from public.inventario
+                     where variante_id = p_variante_id and stock_actual > stock_reservado) then
+    return;
+  end if;
+  begin
+    perform public.repartir_fila(p_variante_id, false);
+  exception
+    when lock_not_available or deadlock_detected then
+      null;  -- otro proceso tiene un pedido de la fila: el panel lo muestra «por repartir»
+    when others then
+      insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+      values ('repartir_fila', null, p_variante_id || ': ' || sqlerrm, now());
+  end;
+end;
+$$;
+revoke all on function public._repartir_sin_esperar(uuid) from public, anon, authenticated, service_role;
+
+-- Gancho de «Avísame» (fase 4, look-and-feel §7: preventa_lugar y preventa_reabre).
+-- La fase 5 lo llama cuando se libera cupo o se mueve el cierre; la fase 4 trae el real.
+-- Solo se crea el stub si no existe, para no pisar a la fase 4.
+do $$
+begin
+  if to_regprocedure('public._disparar_avisame_preventa(uuid)') is null then
+    create function public._disparar_avisame_preventa(p_producto_id uuid)
+    returns int language sql stable security definer set search_path = '' as 'select 0';
+    revoke all on function public._disparar_avisame_preventa(uuid) from public, anon, authenticated, service_role;
+  end if;
+end $$;
+
+-- La premisa «sigue comprable» (`_avisame_comprable`) es SOLO de la fase 4 (su S22): ya pide,
+-- para preventa_lugar y preventa_reabre, cierre nulo o futuro y lugares_restantes > 0 de
+-- preventa_resumen, con SQL dinámico (vale en cualquier orden). Aquí NO se redefine (cruce
+-- de planes): esta fase solo pone los nombres que lee (preventa_cierre_en, preventa_cupo y
+-- preventa_resumen) y llama al gancho desde los triggers de abajo.
+
+-- Renglón de preventa: (a) cancelado → cupo liberado; (b) piezas devueltas al
+-- inventario por la cancelación del renglón o del pedido → pasan a la siguiente
+-- (D6). Una venta (saldo aprobado) baja piezas sin cancelar: no dispara nada.
+create or replace function public._preventa_items_cambio()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if old.cancelado_en is null and new.cancelado_en is not null then
+    perform public._disparar_avisame_preventa(v.producto_id) from public.variantes v where v.id = new.variante_id;
+  end if;
+  if new.piezas_apartadas < old.piezas_apartadas and new.variante_id is not null
+     and (new.cancelado_en is not null
+          or exists (select 1 from public.pedidos pe where pe.id = new.pedido_id and pe.estado = 'cancelado')) then
+    perform public._repartir_sin_esperar(new.variante_id);
+  end if;
+  return null;
+end;
+$$;
+revoke all on function public._preventa_items_cambio() from public, anon, authenticated, service_role;
+drop trigger if exists trg_pedido_items_preventa on public.pedido_items;
+create trigger trg_pedido_items_preventa
+  after update of cancelado_en, piezas_apartadas on public.pedido_items
+  for each row when (new.es_preventa)
+  execute function public._preventa_items_cambio();
+
+-- Pedido cancelado → cupo liberado («Avísame»). Las piezas las devuelve el trigger 9
+-- de 3a y las reparte trg_pedido_items_preventa. Un anticipo verificado NO reparte
+-- solo (supuesto 6): lo disponible lo reparte la dueña con «Repartir», con vista previa.
+create or replace function public._preventa_pedido_cambio()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r record;
+begin
+  for r in
+    select distinct v.producto_id
+      from public.pedido_items i
+      join public.variantes v on v.id = i.variante_id
+     where i.pedido_id = new.id and i.es_preventa
+     order by 1
+  loop
+    perform public._disparar_avisame_preventa(r.producto_id);
+  end loop;
+  return null;
+end;
+$$;
+revoke all on function public._preventa_pedido_cambio() from public, anon, authenticated, service_role;
+drop trigger if exists trg_pedidos_preventa on public.pedidos;
+create trigger trg_pedidos_preventa
+  after update of estado on public.pedidos
+  for each row
+  when (old.estado is distinct from new.estado and new.estado = 'cancelado')
+  execute function public._preventa_pedido_cambio();
+
+-- Producto: se movió el cierre o el cupo → puede haber lugar otra vez («Avísame»).
+create or replace function public._preventa_producto_cambio()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public._disparar_avisame_preventa(new.id);
+  return null;
+end;
+$$;
+revoke all on function public._preventa_producto_cambio() from public, anon, authenticated, service_role;
+drop trigger if exists trg_productos_preventa on public.productos;
+create trigger trg_productos_preventa
+  after update of preventa_cierre_en, preventa_cupo on public.productos
+  for each row
+  when (new.es_preventa and (old.preventa_cierre_en is distinct from new.preventa_cierre_en
+                             or old.preventa_cupo is distinct from new.preventa_cupo))
+  execute function public._preventa_producto_cambio();
 -- <<< P5
 
 -- >>> P6 producto y panel (Tareas 5 y 6)
@@ -675,6 +801,78 @@ end;
 $$;
 revoke all on function public.vista_previa_llegada_producto(uuid, int) from public, anon, authenticated;
 grant execute on function public.vista_previa_llegada_producto(uuid, int) to authenticated;
+-- [P administradora] D6: la dueña salta a la siguiente de la fila; lo que tenía
+-- guardado pasa a las siguientes y ella conserva su lugar para la próxima llegada.
+create or replace function public.saltar_en_fila(p_item_id uuid, p_motivo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_i    public.pedido_items;
+  v_prod uuid;
+  v_lock uuid[];
+  v_id   uuid;
+  v_res  jsonb;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if char_length(btrim(coalesce(p_motivo, ''))) < 5 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  -- (Dos lecturas: mezclar un registro y un escalar en un mismo `into` es frágil en plpgsql.)
+  select v.producto_id into v_prod
+    from public.pedido_items i join public.variantes v on v.id = i.variante_id
+   where i.id = p_item_id and i.es_preventa;
+  if not found then raise exception 'RENGLON_INVALIDO'; end if;
+  select * into v_i from public.pedido_items where id = p_item_id;
+
+  -- Orden de locks (§3.1): producto → [pagos → pedido] de TODA la fila, en orden de compra →
+  -- inventario. repartir_fila espera esos mismos bloqueos, así que se toman ANTES de tocar el
+  -- inventario: si no, una cancelación o un vencimiento que ya tiene su pedido y pide el
+  -- inventario se interbloquearía con este salto (40P01). El pedido de este renglón se bloquea
+  -- siempre, aunque ya no esté en la fila (para poder responder NO_ESTA_EN_FILA con todo quieto).
+  -- shortcut: un anticipo que se verifique entre este bloqueo y el reparto se bloquea después del
+  -- inventario; verificar un anticipo no toca el inventario de una preventa (supuesto 6), así que
+  -- no puede formar un ciclo. Revisar si eso cambia.
+  perform 1 from public.productos where id = v_prod for update;
+  select array_agg(pe.id order by pe.creado_en, pe.id) into v_lock
+    from public.pedidos pe
+   where pe.id = v_i.pedido_id or pe.id = any (public._fila_preventa(v_i.variante_id, false));
+  foreach v_id in array v_lock loop
+    perform 1 from public.pagos where pedido_id = v_id and estado = 'pendiente' order by id for update;
+    perform 1 from public.pedidos where id = v_id for update;
+  end loop;
+  select * into v_i from public.pedido_items where id = p_item_id;
+  if v_i.cancelado_en is not null or v_i.llegada_registrada_en is not null or v_i.saltado_en is not null
+     or not exists (select 1 from public.pedidos pe
+                     where pe.id = v_i.pedido_id and pe.estado = 'preventa_anticipo')
+     or not exists (select 1 from public.pagos g
+                     where g.pedido_id = v_i.pedido_id and g.concepto in ('anticipo', 'completo')
+                       and g.estado = 'aprobado') then
+    raise exception 'NO_ESTA_EN_FILA';
+  end if;
+  perform 1 from public.inventario where variante_id = v_i.variante_id for update;
+
+  if v_i.piezas_apartadas > 0 then
+    update public.inventario
+       set stock_reservado = greatest(0, stock_reservado - v_i.piezas_apartadas), actualizado_en = now()
+     where variante_id = v_i.variante_id;
+  end if;
+  update public.pedido_items set saltado_en = now(), piezas_apartadas = 0 where id = p_item_id;
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+  values ('pedido_items', p_item_id, 'SALTAR_EN_FILA',
+          jsonb_build_object('piezas_apartadas', v_i.piezas_apartadas),
+          jsonb_build_object('motivo', btrim(p_motivo), 'pedido_id', v_i.pedido_id));
+
+  v_res := public.repartir_fila(v_i.variante_id, true);
+  return jsonb_build_object('ok', true, 'piezas_liberadas', v_i.piezas_apartadas, 'reparto', v_res -> 'reparto');
+end;
+$$;
+revoke all on function public.saltar_en_fila(uuid, text) from public, anon, authenticated;
+grant execute on function public.saltar_en_fila(uuid, text) to authenticated;
 -- <<< P6
 
 commit;
