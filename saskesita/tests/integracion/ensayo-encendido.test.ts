@@ -20,7 +20,8 @@ import { DB_URL } from "../helpers/limpieza";
 import { huella, JOBS_ENCENDIDO, leerSql, prepararCompuertas, type Huella } from "../helpers/encendido-bd";
 
 const FASE = process.env.PRUEBA_ENSAYO;
-const RESPALDO = join(fileURLToPath(new URL("../../", import.meta.url)), "node_modules", ".cache", "ensayo-0036.json");
+const SASKESITA = fileURLToPath(new URL("../../", import.meta.url));
+const RESPALDO = join(SASKESITA, "node_modules", ".cache", "ensayo-0036.json");
 const CLAVES = [
   "pedido_confiable",
   "compensaciones_preventa",
@@ -152,6 +153,10 @@ describe.skipIf(!credencialesPresentes() || FASE !== "desactivar")("Ensayo · ap
       expect((await c.query("select 1 from public.terminos_versiones where version = $1", [VERSION_ENSAYO])).rowCount).toBe(0);
       expect(await huella(c)).toEqual(r.huella);
       rmSync(RESPALDO);
+      // Sin servidor al que invalidar el tag `config`, la copia en disco de la config pública y
+      // de los Términos (revalidate 1 h) quedó con la tienda ENCENDIDA y la versión de prueba:
+      // el próximo `next start` la serviría contra esta base ya apagada.
+      rmSync(join(SASKESITA, ".next", "cache", "fetch-cache"), { recursive: true, force: true });
     } finally {
       await c.end();
     }
