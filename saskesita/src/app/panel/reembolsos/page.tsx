@@ -120,16 +120,22 @@ interface Ajustes {
   diasEnvio: number;
   diasOferta: number;
   activadoEn: string | null;
+  /** No se pudo leer `configuracion`: «Por atender» muestra el error, no el vacío. */
+  error: boolean;
 }
 
 async function leerAjustes(sb: Awaited<ReturnType<typeof createClient>>): Promise<Ajustes> {
-  const { data } = await sb.from("configuracion").select("clave, valor").in("clave", ["plazos", "pedido_confiable"]);
+  const { data, error } = await sb
+    .from("configuracion")
+    .select("clave, valor")
+    .in("clave", ["plazos", "pedido_confiable"]);
   const de = (clave: string) =>
     ((data ?? []).find((f) => f.clave === clave)?.valor ?? {}) as Record<string, unknown>;
   return {
     diasEnvio: Number(de("plazos").devolucion_envio_dias_habiles ?? 10),
     diasOferta: Number(de("plazos").retraso_oferta_dias_habiles ?? 3),
     activadoEn: typeof de("pedido_confiable").activado_en === "string" ? (de("pedido_confiable").activado_en as string) : null,
+    error: Boolean(error),
   };
 }
 
@@ -318,9 +324,12 @@ export default async function PaginaReembolsos({
     );
   } else if (pestana === "por-atender" || pestana === "sistema-anterior") {
     const legado = pestana === "sistema-anterior";
-    const c = legado
+    // Sin la fecha de activación no se sabe qué cancelados cuentan: error, nunca «no hay nada».
+    const c: Carga<FilaPorAtender> = legado
       ? await cargarSistemaAnterior(supabase, pagina)
-      : await cargarPorAtender(supabase, ajustes.activadoEn, pagina);
+      : ajustes.error
+        ? { ok: false }
+        : await cargarPorAtender(supabase, ajustes.activadoEn, pagina);
     total = c.ok ? c.total : 0;
     lista = (
       <Resultado carga={c} vacio={VACIO[pestana]}>
