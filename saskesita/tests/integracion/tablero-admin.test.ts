@@ -118,6 +118,16 @@ describe.skipIf(!HAY_DB)("tablero del panel (3j)", () => {
     expect(elementosDe(t, "revisiones").map((e) => e.numero)).toContain(numeros.revision);
   });
 
+  it("«Ver todo» de devoluciones y reclamaciones lleva a una página que el rol puede abrir", async () => {
+    const href = (t: SeccionTablero[], clave: string) => t.find((s) => s.clave === clave)?.href;
+    const deAux = await cargarTablero(aux.sb, "auxiliar");
+    const deJefa = await cargarTablero(jefa.sb, "administradora");
+    for (const clave of ["devoluciones", "reclamaciones"]) {
+      expect(href(deAux, clave), `auxiliar · ${clave}`).toBe("/panel/pedidos");
+      expect(href(deJefa, clave), `administradora · ${clave}`).toBe("/panel/reembolsos?pestana=devoluciones");
+    }
+  });
+
   it("almacén no tiene tablero", async () => {
     expect(await cargarTablero(almacen.sb, "almacen")).toEqual([]);
   });

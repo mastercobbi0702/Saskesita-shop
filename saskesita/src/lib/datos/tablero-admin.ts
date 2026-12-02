@@ -322,6 +322,8 @@ async function clientas(
             },
           ),
         ];
+  // Reembolsos es solo de la administradora: a la auxiliar se le manda a Pedidos.
+  const hrefDev = esAdministradora ? "/panel/reembolsos?pestana=devoluciones" : "/panel/pedidos";
   return [
     seccion(
       "cancelaciones_clienta",
@@ -339,7 +341,7 @@ async function clientas(
     seccion(
       "devoluciones",
       "Devoluciones por recibir",
-      "/panel/reembolsos?pestana=devoluciones",
+      hrefDev,
       devs
         ?.filter((d) => d.tipo === "revocacion" && d.estado === "solicitada")
         .map((d) => {
@@ -355,7 +357,7 @@ async function clientas(
           };
         }) ?? null,
     ),
-    seccion("reclamaciones", "Reclamaciones por responder", "/panel/reembolsos?pestana=devoluciones", reclamaciones),
+    seccion("reclamaciones", "Reclamaciones por responder", hrefDev, reclamaciones),
   ];
 }
 
