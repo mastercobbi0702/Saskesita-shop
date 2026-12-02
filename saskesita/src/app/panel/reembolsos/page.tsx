@@ -20,7 +20,13 @@ import {
 } from "@/lib/datos/reembolsos-admin";
 import { leerInhabiles, type Inhabiles } from "@/lib/plazos/dias-habiles";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
-import { puedeTransferirYa, saleSolaEl, semaforoPropuesta, semaforoReembolso } from "@/lib/reembolsos/presentacion";
+import {
+  opcionesDevolucion,
+  puedeTransferirYa,
+  saleSolaEl,
+  semaforoPropuesta,
+  semaforoReembolso,
+} from "@/lib/reembolsos/presentacion";
 import { createClient } from "@/lib/supabase/server";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
 import {
@@ -36,6 +42,8 @@ import { ClabeRevelable } from "./_componentes/clabe-revelable";
 import { TarjetaPorAtender } from "./_componentes/fila-por-atender";
 import { ConfirmarPropuestas } from "./_componentes/propuestas-retraso";
 import { ReembolsoFuera, RegistrarCompensacion } from "./_componentes/registrar-compensacion";
+import { MarcarEnviada, MarcarRecibida, RechazarDevolucion } from "./_componentes/acciones-devolucion";
+import { RegistrarDevolucion } from "./_componentes/registrar-devolucion";
 import { TarjetaCompensacion } from "./_componentes/tarjeta-compensacion";
 import { TarjetaDevolucion } from "./_componentes/tarjeta-devolucion";
 
@@ -128,7 +136,9 @@ async function leerAjustes(sb: Awaited<ReturnType<typeof createClient>>): Promis
 const FORM_PROPUESTAS = "form-propuestas";
 
 function cabecera(pestana: PestanaReembolsos): ReactNode {
-  return pestana === "propuestas" ? <ConfirmarPropuestas formId={FORM_PROPUESTAS} /> : null;
+  if (pestana === "propuestas") return <ConfirmarPropuestas formId={FORM_PROPUESTAS} />;
+  if (pestana === "devoluciones") return <RegistrarDevolucion />;
+  return null;
 }
 
 function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos): ReactNode {
@@ -205,8 +215,27 @@ function accionesPorAtender(fila: FilaPorAtender, legado: boolean): ReactNode {
   );
 }
 
-function accionesDevolucion(_fila: FilaDevolucion): ReactNode {
-  return null;
+function accionesDevolucion(fila: FilaDevolucion): ReactNode {
+  const ids = { devolucionId: fila.id, pedidoId: fila.pedido.id };
+  const solicitada = fila.estado === "solicitada";
+  return (
+    <div className="space-y-3">
+      {solicitada && !fila.enviado_en ? <MarcarEnviada {...ids} /> : null}
+      {solicitada ? <MarcarRecibida {...ids} esRevocacion={fila.tipo === "revocacion"} /> : null}
+      {fila.tipo !== "revocacion" ? (
+        // Reclamación (A.2): la compensación la ofrece la dueña, con la fecha del reclamo (LFPC 93).
+        <RegistrarCompensacion
+          pedidoId={fila.pedido.id}
+          causas={["defecto", "paqueteria"]}
+          opciones={opcionesDevolucion(fila.pedido.metodo_pago)}
+          tope={fila.bp}
+          devolucionId={fila.id}
+          reclamadoEnInicial={fila.avisado_en}
+        />
+      ) : null}
+      {solicitada ? <RechazarDevolucion {...ids} /> : null}
+    </div>
+  );
 }
 
 function listaCompensaciones(
