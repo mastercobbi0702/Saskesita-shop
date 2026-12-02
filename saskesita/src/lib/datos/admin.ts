@@ -100,8 +100,6 @@ export interface MetricasDashboard {
   pedidosPorEstado: Record<EstadoPedido, number>;
   /** Total de pedidos. */
   totalPedidos: number;
-  /** Pedidos pendientes de validación (estado `por_validar`). */
-  porValidar: number;
   /** Productos en estado `activo`. */
   productosActivos: number;
   /** Variantes con stock bajo (≤ umbral). */
@@ -154,7 +152,6 @@ export async function metricasDashboard(): Promise<MetricasDashboard> {
   return {
     pedidosPorEstado,
     totalPedidos,
-    porValidar: pedidosPorEstado.por_validar,
     productosActivos,
     stockBajo,
     piezasTotales,

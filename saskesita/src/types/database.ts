@@ -7,6 +7,8 @@
 // Mantener sincronizado con las migraciones SQL.
 // ============================================================================
 
+import type { Tables } from "@/types/supabase";
+
 // ----------------------------------------------------------------------------
 // ENUMS (deben coincidir con los enums de Postgres)
 // ----------------------------------------------------------------------------
@@ -208,21 +210,25 @@ export interface PedidoRow {
   creado_en: string;
 }
 
-/** Renglón de un pedido (con snapshots). */
-export interface PedidoItemRow {
-  id: string;
-  pedido_id: string;
-  variante_id: string | null;
-  producto_nombre: string;
-  variante_desc: string | null;
-  precio_unitario: number;
-  cantidad: number;
-  es_preventa: boolean;
-  anticipo_monto: number;
-  saldo_monto: number;
-  /** Renglón cancelado por separado (preventa revocada, 0036): ya no está activo. */
-  cancelado_en?: string | null;
-}
+/**
+ * Renglón de un pedido (con snapshots): sale de los tipos generados. Es un `Pick` porque las
+ * consultas de la tienda no traen las columnas de la preventa; `cancelado_en` es opcional
+ * (renglón cancelado por separado, 0036: ya no está activo).
+ */
+export type PedidoItemRow = Pick<
+  Tables<"pedido_items">,
+  | "id"
+  | "pedido_id"
+  | "variante_id"
+  | "producto_nombre"
+  | "variante_desc"
+  | "precio_unitario"
+  | "cantidad"
+  | "es_preventa"
+  | "anticipo_monto"
+  | "saldo_monto"
+> &
+  Partial<Pick<Tables<"pedido_items">, "cancelado_en">>;
 
 /** Pago asociado a un pedido. */
 export interface PagoRow {
