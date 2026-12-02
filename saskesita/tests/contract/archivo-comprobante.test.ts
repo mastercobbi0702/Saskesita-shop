@@ -25,17 +25,18 @@ function falso({
   const createSignedUrl = vi.fn(async () =>
     firma ? { data: { signedUrl: firma }, error: null } : { data: null, error: { message: "x" } },
   );
+  const eq = vi.fn(() => consulta);
   const consulta = {
     select: () => consulta,
-    eq: () => consulta,
+    eq,
     maybeSingle: async () => ({ data: fila, error: errorLectura }),
   };
   const cliente = {
-    rpc: vi.fn(async () => ({ data: personal, error: null })),
+    rpc: vi.fn(async (_nombre: string, _args?: unknown) => ({ data: personal, error: null })),
     from: vi.fn(() => consulta),
     storage: { from: vi.fn(() => ({ createSignedUrl })) },
   };
-  return { cliente, createSignedUrl };
+  return { cliente, createSignedUrl, eq };
 }
 
 function pedir(id = ID) {
@@ -57,6 +58,15 @@ describe("GET /panel/comprobantes/[id]/archivo", () => {
     expect(r.headers.get("location")).toBe(FIRMADA);
     expect(r.headers.get("cache-control")).toBe("no-store");
     expect(f.createSignedUrl).toHaveBeenCalledWith(RUTA, 120);
+  });
+
+  it("revisa es_personal con los dos roles del personal y lee SOLO el comprobante pedido (.eq id)", async () => {
+    const f = falso();
+    m.createClient.mockResolvedValue(f.cliente);
+    await pedir();
+    expect(f.cliente.rpc).toHaveBeenCalledWith("es_personal", { p_roles: ["administradora", "auxiliar"] });
+    expect(f.cliente.from).toHaveBeenCalledWith("comprobantes");
+    expect(f.eq).toHaveBeenCalledWith("id", ID);
   });
 
   it("sin rol de administradora o auxiliar responde 403 y no lee el comprobante", async () => {
