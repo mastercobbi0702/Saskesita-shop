@@ -103,6 +103,45 @@ describe.skipIf(!ACTIVA)("0036_activar.sql", () => {
     });
   });
 
+  // Mismas notas que pendientesDelBorrador (tests/unit/config-fase3.test.ts): no empiezan con
+  // 2+ MAYÚSCULAS y la compuerta de SQL las dejaba pasar.
+  const NOTAS_PENDIENTES = [
+    "[Con la VARIANTE B de la cláusula 6.9, se agrega…]",
+    "[El abogado decide si hace falta una casilla.]",
+    "[Dueña: confirmar el domicilio]",
+    "[Borrador: revisar con el contador]",
+    "[se quita si el abogado lo rechaza]",
+    "[RFC]",
+  ];
+  it.each(NOTAS_PENDIENTES)("Términos con la nota %s no enciende y no cambia nada", async (nota) => {
+    await enTransaccion(async (c) => {
+      await prepararCompuertas(c);
+      await c.query(
+        `insert into public.terminos_versiones (version, texto, sha256, incluye_pena_l2, publicado_en)
+         values ('999.1', $1, encode(extensions.digest('x', 'sha256'), 'hex'), true, now() + interval '1 second')`,
+        [`Cláusula 6.\n${nota}\nFin.`],
+      );
+      const antes = await huella(c);
+      const error = await errorSql(c, ACTIVAR);
+      expect(error ?? "").toMatch(/^ENCENDIDO_BLOQUEADO: terminos con texto entre corchetes pendiente: /);
+      expect(error).toContain(nota.slice(0, 20));
+      expect(await huella(c)).toEqual(antes);
+    });
+  });
+
+  it("Términos con corchetes que no son notas (enlaces, referencias) sí dejan encender", async () => {
+    await enTransaccion(async (c) => {
+      await prepararCompuertas(c);
+      await c.query(
+        `insert into public.terminos_versiones (version, texto, sha256, incluye_pena_l2, publicado_en)
+         values ('999.1', $1, encode(extensions.digest('x', 'sha256'), 'hex'), true, now() + interval '1 second')`,
+        ["Consulta el [Aviso de privacidad](/legal/privacidad) y la cláusula [1]."],
+      );
+      expect(await errorSql(c, ACTIVAR)).toBeNull();
+      expect(await estaActiva(c)).toBe(true);
+    });
+  });
+
   it("sin fecha estimada en una preventa no enciende (preventas_sin_fecha)", async () => {
     await enTransaccion(async (c) => {
       await prepararCompuertas(c);

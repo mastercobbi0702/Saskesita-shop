@@ -28,6 +28,7 @@ declare
   v_n      int;
   v_jobs   text[];
   v_texto  text;
+  v_pend   text;
   v_activa boolean;
   r        record;
 begin
@@ -102,13 +103,18 @@ begin
     from public.terminos_versiones t
    order by t.publicado_en desc, string_to_array(t.version, '.')::int[] desc
    limit 1;
+  -- Mismo criterio que pendientesDelBorrador (src/lib/config/fase3.ts): un corchete cuenta si trae
+  -- 3 MAYÚSCULAS seguidas ([RFC], [VARIANTE B…], [VALIDAR…]) o una palabra de las notas del
+  -- borrador, aunque empiece en minúscula ([El abogado decide…], [Dueña: …], [se quita si …]).
+  select m[1] into v_pend
+    from regexp_matches(v_texto, '\[[^\]\n]{1,200}\]?', 'g') as m
+   where m[1] ~ '[A-ZÁÉÍÓÚÜÑ]{3,}'
+      or m[1] ~* 'abogad|dueñ|variante|validar|b[oó]rr|se quita|criterio'
+   limit 1;
   if v_texto is null then
     v_faltan := array_append(v_faltan, 'terminos (publica la versión revisada por el abogado en /panel/legales)');
-  -- Marcadores del borrador legal: [FECHA DE PUBLICACIÓN], [RFC], [VALIDAR CON EL ABOGADO…],
-  -- [SOLO CUANDO SE ACTIVE MERCADO PAGO…] y el único en minúsculas, «[se quita si …]».
-  elsif v_texto ~ '\[([A-ZÁÉÍÓÚÑ]{2,}[A-ZÁÉÍÓÚÑ \]]|[Ss]e quita )' then
-    v_faltan := array_append(v_faltan, 'terminos con texto entre corchetes pendiente: '
-                                       || substring(v_texto from '\[(?:[A-ZÁÉÍÓÚÑ]|[Ss]e quita )[^\]]{0,60}\]?'));
+  elsif v_pend is not null then
+    v_faltan := array_append(v_faltan, 'terminos con texto entre corchetes pendiente: ' || left(v_pend, 60));
   end if;
 
   if cardinality(v_faltan) > 0 then
