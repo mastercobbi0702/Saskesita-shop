@@ -5,6 +5,7 @@ import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { UMBRAL_ENVIO_GRATIS_DEFECTO } from "@/lib/constantes";
 import { pesos } from "@/lib/formato";
 import IconoCarrito from "@/components/tienda/IconoCarrito";
+import Marquesina from "@/components/tienda/Marquesina";
 import IconoFavoritos from "@/components/tienda/IconoFavoritos";
 import IconoCategoria from "@/components/tienda/IconoCategoria";
 import BuscadorHeader from "@/components/tienda/BuscadorHeader";
@@ -33,13 +34,15 @@ export default async function Header() {
 
   return (
     <header className="sticky top-0 z-10">
-      {/* Barra superior: el umbral de envío gratis sale de la configuración
-          (el mismo que aplica el checkout), no de un literal hardcodeado. */}
-      <div className="bg-tinta py-[9px] text-center text-[12.5px] uppercase tracking-[0.08em] text-[#F4ECE0]">
-        Envío gratis en compras desde{" "}
-        <span className="text-dorado">{pesos(umbralEnvioGratis)}</span>
-        &nbsp;·&nbsp; Preventas abiertas cada mes
-      </div>
+      {/* Marquesina (Sección 3, pieza 6). El umbral sale de la misma
+          configuración que cobra el checkout. La fase 6 la alimenta con
+          `portada.marquesina`. */}
+      <Marquesina
+        avisos={[
+          `Envío gratis en compras desde ${pesos(umbralEnvioGratis)}`,
+          "Preventas abiertas cada mes",
+        ]}
+      />
 
       {/* Header principal */}
       <div className="border-b border-linea bg-crema">
