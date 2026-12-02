@@ -45,6 +45,8 @@ test.describe("E2E · panel «Preventas» (fase 5)", () => {
     await page.getByLabel("Piezas que llegaron").fill("1");
     await page.getByRole("button", { name: "Ver reparto" }).click();
     const previa = page.getByRole("region", { name: "Vista previa del reparto" });
+    // WCAG 4.1.3: aparece tras la acción, así que va dentro de una región viva que el lector de pantalla anuncia.
+    await expect(page.locator('[aria-live="polite"]').filter({ has: previa })).toHaveCount(1);
     await expect(previa).toContainText(a.numero);
     await expect(previa).not.toContainText(b.numero);
     // La vista previa no deja nada.
@@ -75,6 +77,7 @@ test.describe("E2E · panel «Preventas» (fase 5)", () => {
     const informe = page.getByRole("region", { name: "Resultado de la cancelación" });
     await expect(informe).toContainText("Revísalos primero");
     await expect(informe).toContainText(enRevision.numero);
+    await expect(page.locator('[aria-live="polite"]').filter({ has: informe })).toHaveCount(1);
   });
 
   test("con una red caída, «Ver reparto» y «Cancelar a todas» avisan en la pantalla (no van al error.tsx)", async ({ page }) => {

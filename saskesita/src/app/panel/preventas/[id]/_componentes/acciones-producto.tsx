@@ -150,48 +150,51 @@ export function RegistrarLlegada({
         ) : null}
       </div>
 
-      {previa ? (
-        <section
-          aria-label="Vista previa del reparto"
-          className="mt-4 rounded-[10px] border border-dorado bg-[#fdf6ea] p-4 text-sm text-tinta"
-        >
-          {previa.reparto.length === 0 ? (
-            <p>Nadie con el anticipo verificado espera esta pieza: quedan {previa.disponible} disponible(s).</p>
-          ) : (
-            <ol className="list-decimal space-y-1 pl-5">
-              {previa.reparto.map((x) => (
-                <li key={x.item_id}>
-                  Pedido {x.numero}: {x.piezas} pieza(s), {PASO_REPARTO[x.estado]}
-                </li>
-              ))}
-            </ol>
-          )}
-          {previa.revisar_primero.length > 0 ? (
-            <p className="mt-2">
-              Revísalos primero (comprobante en revisión; todavía sin lugar en la fila): {previa.revisar_primero.join(", ")}.
-            </p>
-          ) : null}
-          {previa.reparto.length > 0 && previa.disponible > 0 ? (
-            <p className="mt-2">Sobran {previa.disponible} pieza(s): quedan como existencia.</p>
-          ) : null}
-          <button
-            type="button"
-            className={`${CLASES.primario} ${TACTIL} mt-3`}
-            disabled={pendiente}
-            onClick={() =>
-              ejecutar(() =>
-                registrarLlegadaProductoAction({
-                  varianteId: previa.variante_id,
-                  piezas: previa.piezas_llegaron,
-                  nota,
-                }),
-              )
-            }
+      {/* WCAG 4.1.3: la región viva existe siempre, así el lector anuncia la vista previa cuando aparece. */}
+      <div aria-live="polite">
+        {previa ? (
+          <section
+            aria-label="Vista previa del reparto"
+            className="mt-4 rounded-[10px] border border-dorado bg-[#fdf6ea] p-4 text-sm text-tinta"
           >
-            Confirmar llegada
-          </button>
-        </section>
-      ) : null}
+            {previa.reparto.length === 0 ? (
+              <p>Nadie con el anticipo verificado espera esta pieza: quedan {previa.disponible} disponible(s).</p>
+            ) : (
+              <ol className="list-decimal space-y-1 pl-5">
+                {previa.reparto.map((x) => (
+                  <li key={x.item_id}>
+                    Pedido {x.numero}: {x.piezas} pieza(s), {PASO_REPARTO[x.estado]}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {previa.revisar_primero.length > 0 ? (
+              <p className="mt-2">
+                Revísalos primero (comprobante en revisión; todavía sin lugar en la fila): {previa.revisar_primero.join(", ")}.
+              </p>
+            ) : null}
+            {previa.reparto.length > 0 && previa.disponible > 0 ? (
+              <p className="mt-2">Sobran {previa.disponible} pieza(s): quedan como existencia.</p>
+            ) : null}
+            <button
+              type="button"
+              className={`${CLASES.primario} ${TACTIL} mt-3`}
+              disabled={pendiente}
+              onClick={() =>
+                ejecutar(() =>
+                  registrarLlegadaProductoAction({
+                    varianteId: previa.variante_id,
+                    piezas: previa.piezas_llegaron,
+                    nota,
+                  }),
+                )
+              }
+            >
+              Confirmar llegada
+            </button>
+          </section>
+        ) : null}
+      </div>
       <MensajesAccion pendiente={pendiente || calculando} error={error} />
     </section>
   );
@@ -377,41 +380,44 @@ export function AccionesProducto({
           >
             Cancelar la preventa a todas
           </button>
-          {informe ? (
-            <section
-              aria-label="Resultado de la cancelación"
-              className="mt-3 rounded-[10px] border border-dorado bg-[#fdf6ea] p-4 text-sm text-tinta"
-            >
-              <p className="font-semibold">
-                Se canceló en {informe.cancelados} pedido(s). Todavía falta esto:
-              </p>
-              {informe.revisar_primero.length > 0 ? (
-                <p className="mt-2">
-                  Revísalos primero (comprobante en revisión; no se tocaron): {informe.revisar_primero.join(", ")}. Cuando los
-                  hayas revisado, vuelve a pulsar «Cancelar la preventa a todas».
-                </p>
-              ) : null}
-              {informe.errores.length > 0 ? (
-                <div className="mt-2">
-                  <p>No se pudieron cancelar (siguen en la fila; vuelve a pulsar el botón o avisa si se repite):</p>
-                  <ul className="list-disc pl-5">
-                    {informe.errores.map((x) => (
-                      <li key={x.numero}>
-                        {x.numero}: {x.error}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-              <button
-                type="button"
-                className={`${CLASES.secundario} ${TACTIL} mt-3`}
-                onClick={() => window.location.reload()}
+          {/* WCAG 4.1.3: región viva siempre presente para que se anuncie «Revísalos primero». */}
+          <div aria-live="polite">
+            {informe ? (
+              <section
+                aria-label="Resultado de la cancelación"
+                className="mt-3 rounded-[10px] border border-dorado bg-[#fdf6ea] p-4 text-sm text-tinta"
               >
-                Entendido, recargar
-              </button>
-            </section>
-          ) : null}
+                <p className="font-semibold">
+                  Se canceló en {informe.cancelados} pedido(s). Todavía falta esto:
+                </p>
+                {informe.revisar_primero.length > 0 ? (
+                  <p className="mt-2">
+                    Revísalos primero (comprobante en revisión; no se tocaron): {informe.revisar_primero.join(", ")}. Cuando los
+                    hayas revisado, vuelve a pulsar «Cancelar la preventa a todas».
+                  </p>
+                ) : null}
+                {informe.errores.length > 0 ? (
+                  <div className="mt-2">
+                    <p>No se pudieron cancelar (siguen en la fila; vuelve a pulsar el botón o avisa si se repite):</p>
+                    <ul className="list-disc pl-5">
+                      {informe.errores.map((x) => (
+                        <li key={x.numero}>
+                          {x.numero}: {x.error}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  className={`${CLASES.secundario} ${TACTIL} mt-3`}
+                  onClick={() => window.location.reload()}
+                >
+                  Entendido, recargar
+                </button>
+              </section>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
