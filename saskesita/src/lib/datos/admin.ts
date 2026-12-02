@@ -373,3 +373,37 @@ export async function listarProductosAdmin(
 
   return { filas, total: count ?? 0 };
 }
+
+// ---------------------------------------------------------------------------
+// Demanda de «Avísame» (fase 4; del PR #68)
+// ---------------------------------------------------------------------------
+
+/** Una variante o preventa con gente apuntada en «Avísame». */
+export interface DemandaAvisame {
+  tipo: string;
+  objetivoId: string;
+  producto: string;
+  varianteDesc: string | null;
+  disponible: number;
+  enEspera: number;
+  sinAvisar: number;
+}
+
+/**
+ * Cuánta gente espera cada cosa que no se puede comprar, para decidir qué
+ * reabastecer. La RPC revisa el rol (administradora o almacén).
+ */
+export async function listarDemandaAvisame(): Promise<DemandaAvisame[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("demanda_avisame");
+  if (error || !data) return [];
+  return data.map((d) => ({
+    tipo: d.tipo,
+    objetivoId: d.objetivo_id,
+    producto: d.producto,
+    varianteDesc: d.variante_desc,
+    disponible: d.disponible ?? 0,
+    enEspera: Number(d.en_espera ?? 0),
+    sinAvisar: Number(d.sin_avisar ?? 0),
+  }));
+}

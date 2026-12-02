@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import Avisame from "@/components/tienda/Avisame";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
@@ -29,6 +30,8 @@ interface Props {
   fechaEstimada: string | null;
   precioBase: number;
   variantes: VarianteDetalle[];
+  /** Bandera pedidoConfiableActivo de la tienda: con ella existe el aviso de privacidad de «Avísame» y, por eso, el formulario (S21). */
+  avisoPrivacidadActivo: boolean;
 }
 
 export default function SeleccionProducto({
@@ -42,6 +45,7 @@ export default function SeleccionProducto({
   fechaEstimada,
   precioBase,
   variantes,
+  avisoPrivacidadActivo,
 }: Props) {
   const { agregar } = useCarrito();
 
@@ -223,49 +227,72 @@ export default function SeleccionProducto({
         </p>
       )}
 
-      {/* Cantidad + Agregar */}
-      <div className="mb-[14px] mt-5 flex flex-wrap items-center gap-[14px]">
-        <div className="inline-flex items-center rounded-full border border-linea bg-white">
-          <button
-            type="button"
-            onClick={() => setCantidad((q) => Math.max(1, q - 1))}
-            className="h-[44px] w-[42px] text-[18px] text-tinta disabled:opacity-40"
-            disabled={cantidad <= 1}
-            aria-label="Quitar una unidad"
-          >
-            −
-          </button>
-          <span className="w-[34px] text-center text-sm">{cantidad}</span>
-          <button
-            type="button"
-            onClick={() =>
-              setCantidad((q) =>
-                esPreventa ? q + 1 : Math.min(stock || 1, q + 1),
-              )
-            }
-            className="h-[44px] w-[42px] text-[18px] text-tinta disabled:opacity-40"
-            disabled={!esPreventa && cantidad >= (stock || 1)}
-            aria-label="Agregar una unidad"
-          >
-            +
-          </button>
+      {/* Sin piezas (Sección 3 §7): con la tienda encendida el CTA es «Avísame»; apagada, el «Agotado» de
+          siempre (S21: no se recogen correos sin aviso de privacidad). Si no, cantidad + agregar.
+          El contenedor `flex` es donde la Tarea 13 pone la mascota «Triste». */}
+      {agotado && variante ? (
+        <div className="mb-[14px] mt-5 flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            {avisoPrivacidadActivo ? (
+              <Avisame
+                motivo="agotado"
+                objetivoId={variante.id}
+                nombre={nombre}
+                avisoActivo={avisoPrivacidadActivo}
+              />
+            ) : (
+              <button
+                type="button"
+                disabled
+                className="w-full cursor-not-allowed rounded-full border border-linea bg-white px-6 py-[14px] text-center text-[13.5px] font-semibold uppercase tracking-[0.08em] text-gris opacity-70"
+              >
+                Agotado
+              </button>
+            )}
+          </div>
         </div>
+      ) : (
+        <div className="mb-[14px] mt-5 flex flex-wrap items-center gap-[14px]">
+          <div className="inline-flex items-center rounded-full border border-linea bg-white">
+            <button
+              type="button"
+              onClick={() => setCantidad((q) => Math.max(1, q - 1))}
+              className="h-[44px] w-[42px] text-[18px] text-tinta disabled:opacity-40"
+              disabled={cantidad <= 1}
+              aria-label="Quitar una unidad"
+            >
+              −
+            </button>
+            <span className="w-[34px] text-center text-sm">{cantidad}</span>
+            <button
+              type="button"
+              onClick={() =>
+                setCantidad((q) =>
+                  esPreventa ? q + 1 : Math.min(stock || 1, q + 1),
+                )
+              }
+              className="h-[44px] w-[42px] text-[18px] text-tinta disabled:opacity-40"
+              disabled={!esPreventa && cantidad >= (stock || 1)}
+              aria-label="Agregar una unidad"
+            >
+              +
+            </button>
+          </div>
 
-        <button
-          type="button"
-          onClick={onAgregar}
-          disabled={!puedeAgregar}
-          className="flex-1 cursor-pointer rounded-full border border-rosa-vivo bg-rosa-vivo px-6 py-[14px] text-center text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {agotado
-            ? "Agotado"
-            : faltaElegir
+          <button
+            type="button"
+            onClick={onAgregar}
+            disabled={!puedeAgregar}
+            className="flex-1 cursor-pointer rounded-full border border-rosa-vivo bg-rosa-vivo px-6 py-[14px] text-center text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {faltaElegir
               ? "Elige una opción"
               : esPreventa
                 ? "Reservar con anticipo"
                 : "Agregar al carrito"}
-        </button>
-      </div>
+          </button>
+        </div>
+      )}
 
       {/* Confirmación de agregado. role=status + aria-live para que los
           lectores de pantalla anuncien el éxito de la acción (WCAG 4.1.3). */}

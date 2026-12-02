@@ -1,0 +1,64 @@
+/**
+ * Fase 4 · «Avísame» con la tienda ENCENDIDA (S21; Sección 3 §7): sin piezas, el
+ * CTA es el formulario con su aviso de privacidad; la clienta queda apuntada y,
+ * al volver las piezas, se encola su correo (la bandeja queda en pausa con
+ * `encenderTienda()`: no sale nada). Corre solo con PRUEBA_ENCENDIDO=1
+ * (proyecto `encendido`, `--workers 1`; ver playwright.config.ts de 3h).
+ */
+import "./helpers/setup-ws";
+import AxeBuilder from "@axe-core/playwright";
+import { test, expect } from "./fixtures";
+import { admin } from "./helpers/clientes";
+import { apagarTienda, encenderTienda } from "./helpers/encendido";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { consultaPg } from "./helpers/pedido-confiable";
+import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
+
+test.describe.configure({ mode: "serial" });
+
+async function slugDe(productoId: string): Promise<string> {
+  const { data } = await admin().from("productos").select("slug").eq("id", productoId).single();
+  return data!.slug as string;
+}
+
+test.describe("E2E · «Avísame» con la tienda encendida", () => {
+  test.skip(
+    process.env.PRUEBA_ENCENDIDO !== "1" || !credencialesPresentes() || !process.env.CRON_SECRET,
+    "Solo con PRUEBA_ENCENDIDO=1, Supabase local y CRON_SECRET.",
+  );
+  test.beforeAll(async () => {
+    await asegurarConfig();
+    await encenderTienda();
+  });
+  test.afterAll(async () => {
+    await apagarTienda();
+    await limpiarTodo();
+  });
+
+  test("sin piezas: apunta a la clienta y al volver encola su correo", async ({ page }) => {
+    const v = await crearVariante({ precio: 350, stock: 0 });
+    const correo = `${MARCA}-e2e-avisame@saskesita.test`;
+    await page.goto(`/producto/${await slugDe(v.productoId)}`);
+    await expect(page.getByRole("button", { name: "Agregar al carrito" })).toHaveCount(0);
+    const form = page.getByRole("form", { name: "Avísame cuando vuelva" });
+    await expect(form).toBeVisible();
+    const axe = await new AxeBuilder({ page })
+      .include('form[aria-label="Avísame cuando vuelva"]')
+      .withTags(["wcag2a", "wcag2aa", "wcag22aa"])
+      .analyze();
+    expect(axe.violations.filter((x) => x.impact === "serious" || x.impact === "critical")).toEqual([]);
+
+    await form.getByLabel("Avísame cuando vuelva").fill(correo);
+    await form.getByRole("button", { name: "Avísame" }).click();
+    await expect(page.getByText(/¡Listo! Te escribimos una sola vez cuando vuelva/)).toBeVisible();
+    const [fila] = await consultaPg<{ id: string }>("select id from public.avisame where email = $1", [correo]);
+    expect(fila).toBeTruthy();
+
+    await consultaPg("update public.inventario set stock_actual = 2 where variante_id = $1", [v.varianteId]);
+    const avisos = await consultaPg(
+      "select 1 from public.avisos where tipo = 'avisame_disponible' and datos->>'avisame_id' = $1 and descartado_en is null",
+      [fila.id],
+    );
+    expect(avisos).toHaveLength(1);
+  });
+});

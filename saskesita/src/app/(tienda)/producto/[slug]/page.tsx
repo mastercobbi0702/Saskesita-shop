@@ -329,6 +329,7 @@ export default async function ProductoPage({
                 fechaEstimada={producto.fechaEstimada}
                 precioBase={producto.precioBase}
                 variantes={producto.variantes}
+                avisoPrivacidadActivo={config.pedidoConfiableActivo}
               />
 
               {/* Bloque de preventa (términos) */}
