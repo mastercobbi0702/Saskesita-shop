@@ -115,11 +115,16 @@ export async function guardarEnvioAction(
   const cambios = soloGuia
     ? { paqueteria, guia_tracking: guiaLimpia }
     : { paqueteria, guia_tracking: guiaLimpia, estado: "enviado" as const };
-  // Solo guía: que el pedido siga en enviado o en reparto al escribir (otra persona pudo entregarlo o cancelarlo).
-  let q = supabase.from("pedidos").update(cambios).eq("id", pedidoId);
-  if (soloGuia) q = q.in("estado", ["enviado", "en_reparto"]);
-  const { error } = await q;
-  if (error) return { ok: false, error: mensajeDeError(codigoDeError(error.message)) };
+  const q = supabase.from("pedidos").update(cambios).eq("id", pedidoId);
+  if (soloGuia) {
+    // Que el pedido siga en enviado o en reparto al escribir (otra persona pudo entregarlo o cancelarlo).
+    const { data, error } = await q.in("estado", ["enviado", "en_reparto"]).select("id");
+    if (error) return { ok: false, error: mensajeDeError(codigoDeError(error.message)) };
+    if (!data?.length) return { ok: false, error: "El pedido cambió de estado; recarga la página." };
+  } else {
+    const { error } = await q;
+    if (error) return { ok: false, error: mensajeDeError(codigoDeError(error.message)) };
+  }
 
   avisarDespues(pedidoId);
   return { ok: true };

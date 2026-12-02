@@ -33,6 +33,8 @@ function cliente(opciones: {
   metodo?: MetodoPago | null;
   saldoPendiente?: boolean;
   errorUpdate?: { message: string } | null;
+  /** Filas que toca el UPDATE (0 = el pedido cambió de estado entre la lectura y la escritura). */
+  filas?: number;
 }) {
   const cambios: Record<string, unknown>[] = [];
   const condiciones: { columna: string; valores: unknown[] }[] = [];
@@ -57,13 +59,17 @@ function cliente(opciones: {
       }),
       update: (c: Record<string, unknown>) => {
         cambios.push(c);
-        // Como el builder de PostgREST: `.eq()` se puede esperar directo o seguir con `.in()`.
-        const resultado = { error: opciones.errorUpdate ?? null };
+        // Como el builder de PostgREST: `.eq()` se puede esperar directo o seguir con `.in()` y `.select()`.
+        const resultado = {
+          data: Array.from({ length: opciones.filas ?? 1 }, () => ({ id: PEDIDO })),
+          error: opciones.errorUpdate ?? null,
+        };
         const q = {
           in: (columna: string, valores: unknown[]) => {
             condiciones.push({ columna, valores });
             return q;
           },
+          select: () => q,
           then: (ok: (r: typeof resultado) => unknown, ko?: (e: unknown) => unknown) =>
             Promise.resolve(resultado).then(ok, ko),
         };
@@ -183,6 +189,16 @@ describe("guardarEnvioAction", () => {
       await guardarEnvioAction(PEDIDO, "fedex", "G-2");
       expect(sb.condiciones).toEqual([{ columna: "estado", valores: ["enviado", "en_reparto"] }]);
     }
+  });
+
+  it("si el pedido cambió de estado antes de escribir, no dice éxito ni avisa (el UPDATE no tocó filas)", async () => {
+    const sb = cliente({ estado: "enviado", filas: 0 });
+    m.createClient.mockResolvedValue(sb);
+    expect(await guardarEnvioAction(PEDIDO, "fedex", "G-2")).toEqual({
+      ok: false,
+      error: "El pedido cambió de estado; recarga la página.",
+    });
+    expect(m.after).not.toHaveBeenCalled();
   });
 
   it("en otros estados no se envía nada", async () => {
