@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { verClabeAction } from "@/lib/datos/acciones-compensaciones";
+import { conFallo } from "@/lib/errores/codigos";
 import { CLASES } from "../../_componentes/accion-panel";
 
 /**
@@ -18,7 +19,8 @@ export function ClabeRevelable({ compensacionId, ultimos4 }: { compensacionId: s
   function mostrar() {
     setError(null);
     iniciar(async () => {
-      const r = await verClabeAction(compensacionId);
+      // conFallo: un origen ajeno o una red caída no deben mandar el panel al error.tsx.
+      const r = await conFallo(verClabeAction(compensacionId));
       if (!r.ok) {
         setError(r.error);
         return;

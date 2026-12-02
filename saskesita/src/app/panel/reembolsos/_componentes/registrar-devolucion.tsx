@@ -6,6 +6,7 @@ import {
   registrarDevolucionAction,
   type PedidoParaDevolucion,
 } from "@/lib/datos/acciones-devoluciones";
+import { conFallo } from "@/lib/errores/codigos";
 import { ETIQUETA_TIPO_DEVOLUCION, type TipoDevolucion } from "@/lib/reembolsos/presentacion";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 import { useAhoraLocal } from "./registrar-compensacion";
@@ -33,7 +34,8 @@ export function RegistrarDevolucion() {
     e.preventDefault();
     setErrorBusqueda(null);
     iniciar(async () => {
-      const r = await buscarPedidoDevolucionAction(numero);
+      // conFallo: un origen ajeno o una red caída no deben mandar el panel al error.tsx.
+      const r = await conFallo(buscarPedidoDevolucionAction(numero));
       if (!r.ok) {
         setPedido(null);
         setErrorBusqueda(r.error);
