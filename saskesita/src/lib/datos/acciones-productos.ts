@@ -4,7 +4,6 @@ import { revalidateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
-import { validarCamposPreventa } from "@/lib/preventas/estado";
 import { validarProducto as validarDatosProducto } from "@/lib/productos/validar";
 import { contarPreventasAbiertas } from "./productos-admin";
 import type {
@@ -120,9 +119,6 @@ const ERR_CHECK = "23514";
 function validarProducto(datos: ProductoInput): string | null {
   const error = validarDatosProducto(datos, hoyEnTienda());
   if (error) return error;
-  // Fase 5 (spec preventas §1 y §6): fecha en toda preventa, cupo, límite y cierre.
-  const errorPreventa = validarCamposPreventa(datos);
-  if (errorPreventa) return errorPreventa;
   for (const v of datos.variantes) {
     if (
       v.id &&

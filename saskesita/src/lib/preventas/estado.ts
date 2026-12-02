@@ -80,35 +80,6 @@ export function avisoCierreTardio(cierreEn: string | null, fechaEstimada: string
 }
 
 /**
- * Spec §1 y §6: reglas del editor de productos para fecha, cierre, cupo y límite.
- * `preventaCierreEn` llega YA convertido a instante (el campo ilegible lo rechaza el formulario);
- * en un producto de contado nada de esto se revisa. Variante de la base (3j no está): en 3j estas
- * reglas viven en `validarProducto` y esta función se retira. Los textos son los del plan.
- */
-export function validarCamposPreventa(d: {
-  esPreventa: boolean;
-  fechaEstimadaLlegada: string | null;
-  preventaCierreEn?: string | null;
-  preventaCupo?: number | null;
-  preventaLimitePorPersona?: number | null;
-}): string | null {
-  if (!d.esPreventa) return null;
-  // Toda preventa lleva fecha (chk_productos_preventa_fecha), también en borrador.
-  if (!d.fechaEstimadaLlegada) {
-    return "Una preventa necesita su fecha estimada de llegada, aunque esté en borrador.";
-  }
-  const enteroPositivo = (n: number | null | undefined) => n == null || (Number.isInteger(n) && n > 0);
-  if (!enteroPositivo(d.preventaCupo)) return "El cupo debe ser un número entero de piezas mayor que 0.";
-  if (!enteroPositivo(d.preventaLimitePorPersona)) {
-    return "El límite por persona debe ser un número entero de piezas mayor que 0.";
-  }
-  if (d.preventaCierreEn && Number.isNaN(Date.parse(d.preventaCierreEn))) {
-    return "La fecha y hora de cierre no son válidas.";
-  }
-  return null;
-}
-
-/**
  * `<input type="datetime-local">` (hora del Centro) → instante ISO. Vacío o ilegible da `null`
  * (nunca lanza: corre en cada tecla); el editor debe tratar «no vacío y null» como error, no como «sin cierre».
  * El patrón exige año de 4 dígitos y sin segundos: `new Date` acepta basura como «mañana» (año 2000).

@@ -32,9 +32,9 @@ test.describe("E2E · editor con cierre, cupo y límite (fase 5)", () => {
     await page.getByLabel("Slug (URL)").fill(slug);
     await page.getByLabel("Precio base").fill("900");
     await page.getByLabel("Estado", { exact: true }).selectOption(estado);
+    await page.getByLabel("País de origen").fill("Japón");
     await page.getByRole("checkbox", { name: /^Es preventa/ }).check();
-    // Para el rebase: con 3j el «% de anticipo» es numérico y el plan usa .fill("40"); en la base es un select (30, 50, 100).
-    await page.getByLabel("% de anticipo").selectOption("50");
+    await page.getByLabel("% de anticipo").fill("40");
   }
 
   test("guarda cierre, cupo y límite; el aviso del cierre tardío no bloquea", async ({ page }) => {

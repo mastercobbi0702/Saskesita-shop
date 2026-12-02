@@ -16,7 +16,6 @@ import {
   textoCierre,
   textoCupo,
   textoLimite,
-  validarCamposPreventa,
 } from "@/lib/preventas/estado";
 
 const AHORA = new Date("2026-12-10T18:00:00Z"); // 12:00 en el Centro
@@ -138,46 +137,6 @@ describe("panel: paso de cada pedido en la fila", () => {
     expect(pasoEnFila({ ...llego, saldo_vence: "2026-12-11T05:59:59Z" }, AHORA)).toBe("Por liquidar");
     expect(pasoEnFila({ ...llego, saldo_vence: "2026-12-09T05:59:59Z" }, AHORA)).toBe("En gracia");
     expect(pasoEnFila({ ...llego, saldo: 0 }, AHORA)).toBe("Pagada");
-  });
-});
-
-// Variante de la base de la Tarea 10 (para el rebase: en 3j estas reglas viven en
-// `validarProducto` de src/lib/productos/validar.ts y esta función se retira).
-describe("fase 5 · fecha, cierre, cupo y límite por persona (spec preventas §1 y §6)", () => {
-  const PREVENTA = {
-    esPreventa: true,
-    fechaEstimadaLlegada: "2026-01-10",
-    preventaCierreEn: null,
-    preventaCupo: null,
-    preventaLimitePorPersona: null,
-  };
-
-  it("toda preventa lleva fecha, también en borrador (chk_productos_preventa_fecha)", () => {
-    expect(validarCamposPreventa({ ...PREVENTA, fechaEstimadaLlegada: null })).toMatch(/aunque esté en borrador/);
-    expect(validarCamposPreventa(PREVENTA)).toBeNull();
-  });
-
-  it("cierre, cupo y límite son opcionales; si vienen, cupo y límite son enteros mayores que 0", () => {
-    expect(validarCamposPreventa({ ...PREVENTA, preventaCupo: 20, preventaLimitePorPersona: 2 })).toBeNull();
-    expect(validarCamposPreventa({ ...PREVENTA, preventaCupo: 0 })).toMatch(/cupo/);
-    expect(validarCamposPreventa({ ...PREVENTA, preventaCupo: 2.5 })).toMatch(/cupo/);
-    expect(validarCamposPreventa({ ...PREVENTA, preventaLimitePorPersona: 0 })).toMatch(/límite por persona/);
-  });
-
-  it("el cierre es un instante válido", () => {
-    expect(validarCamposPreventa({ ...PREVENTA, preventaCierreEn: "2026-12-15T23:30:00.000Z" })).toBeNull();
-    expect(validarCamposPreventa({ ...PREVENTA, preventaCierreEn: "mañana" })).toMatch(/cierre/);
-  });
-
-  it("en un producto de contado no se revisan", () => {
-    expect(
-      validarCamposPreventa({
-        esPreventa: false,
-        fechaEstimadaLlegada: null,
-        preventaCupo: 0,
-        preventaCierreEn: "x",
-      }),
-    ).toBeNull();
   });
 });
 
