@@ -125,6 +125,29 @@ test.describe("E2E · Reembolsos y créditos", () => {
     expect(objetos.map((o) => o.name)).toEqual([expect.stringMatching(new RegExp(`^${compensacionId}/[0-9a-f-]{36}\\.png$`))]);
   });
 
+  test("pagó con Mercado Pago: la elección no pide CLABE y la BD lo deja por Mercado Pago", async ({ page }) => {
+    const { p, compensacionId } = await compensacionEsperando(jefa, 430);
+    await sql("update public.pagos set tipo = 'mercadopago' where pedido_id = $1", [p.id]);
+    await page.goto(`/panel/reembolsos?pestana=esperando-eleccion&pedido=${p.id}`);
+    const esperando = page.getByRole("article", { name: `Pedido #${p.numero}` });
+    await esperando.getByText("Registrar lo que eligió por WhatsApp").click();
+    await esperando.getByLabel("Lo que eligió").selectOption("reembolso");
+    // La BD no guarda CLABE en un pedido de Mercado Pago (D12): el formulario no la pide ni promete guardarla.
+    await expect(esperando.getByLabel("CLABE (18 dígitos)")).toHaveCount(0);
+    await expect(esperando.getByLabel(/Devolver por Mercado Pago/)).toHaveCount(0);
+    await expect(esperando).toContainText("anota la CLABE en la nota");
+    await esperando.getByLabel(/El mensaje vino del teléfono del pedido/).check();
+    await esperando.getByLabel("Nota: qué te escribió y cuándo").fill("Pidió su dinero por WhatsApp; su CLABE va aquí");
+    await esperando.getByRole("button", { name: "Registrar elección" }).click();
+    await expect(esperando).toHaveCount(0);
+    const [d] = await sql<{ estado: string; medio_devolucion: string }>(
+      "select estado, medio_devolucion from public.compensaciones where id = $1",
+      [compensacionId],
+    );
+    expect(d).toMatchObject({ estado: "por_transferir", medio_devolucion: "mercadopago" });
+    expect(await sql("select 1 from public.compensacion_cuentas where compensacion_id = $1", [compensacionId])).toHaveLength(0);
+  });
+
   test("una propuesta de retraso confirmada pasa a Esperando elección", async ({ page }) => {
     page.on("dialog", (d) => d.accept());
     const { p } = await propuestaRetraso(jefa);

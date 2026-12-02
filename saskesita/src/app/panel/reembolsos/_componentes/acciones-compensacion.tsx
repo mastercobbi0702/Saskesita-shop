@@ -37,12 +37,12 @@ export function RegistrarEleccion({
 }: Ids & {
   opciones: OpcionCompensacion[];
   telefono: string | null;
-  /** D12: con "mercadopago" se propone devolver por Mercado Pago (sin CLABE); se puede cambiar a transferencia. */
+  /** D12: con "mercadopago" la BD devuelve por Mercado Pago y no guarda CLABE aunque llegue (3e). */
   reembolsoPor?: "transferencia" | "mercadopago";
 }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
   const [opcion, setOpcion] = useState<OpcionCompensacion>(opciones[0]);
-  const [porTransferencia, setPorTransferencia] = useState(reembolsoPor !== "mercadopago");
+  const porMercadoPago = reembolsoPor === "mercadopago";
   const [clabe, setClabe] = useState("");
   const [titular, setTitular] = useState("");
   const [banco, setBanco] = useState("");
@@ -56,10 +56,9 @@ export function RegistrarEleccion({
         compensacionId,
         pedidoId,
         opcion,
-        // D12: sin CLABE, la BD lo deja por Mercado Pago (3e).
-        clabe: porTransferencia ? clabe : "",
-        titular: porTransferencia ? titular : "",
-        banco: porTransferencia ? banco : "",
+        clabe: porMercadoPago ? "" : clabe,
+        titular: porMercadoPago ? "" : titular,
+        banco: porMercadoPago ? "" : banco,
         telefonoCoincide: coincide,
         nota,
       }),
@@ -84,21 +83,13 @@ export function RegistrarEleccion({
             ))}
           </select>
         </label>
-        {opcion === "reembolso" && reembolsoPor === "mercadopago" ? (
-          <label className="flex items-start gap-2 text-sm text-tinta">
-            <input
-              type="checkbox"
-              checked={!porTransferencia}
-              onChange={(e) => setPorTransferencia(!e.target.checked)}
-              className="mt-1 h-4 w-4 accent-rosa-vivo"
-            />
-            <span>
-              Devolver por Mercado Pago, desde tu cuenta (pagó con Mercado Pago). Quita la marca solo si Mercado Pago ya
-              no deja devolverlo y te dio una CLABE.
-            </span>
-          </label>
+        {opcion === "reembolso" && porMercadoPago ? (
+          <p className="text-xs text-gris">
+            Pagó con Mercado Pago: se le devuelve por Mercado Pago, desde tu cuenta, y aquí no se guarda CLABE. Si Mercado
+            Pago ya no deja devolverlo, anota la CLABE en la nota y cámbialo a transferencia al marcarlo.
+          </p>
         ) : null}
-        {opcion === "reembolso" && porTransferencia ? (
+        {opcion === "reembolso" && !porMercadoPago ? (
           <>
             <label className="block">
               <span className={CLASES.etiqueta}>CLABE (18 dígitos)</span>
