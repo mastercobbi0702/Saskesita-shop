@@ -2,11 +2,22 @@
 
 import { revalidateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
+import {
+  CLAVES_FASE3,
+  CLAVES_PARCIALES,
+  compuertasMercadoPago,
+  validarClaveFase3,
+} from "@/lib/config/fase3";
 import { CLAVES_LEGALES } from "@/lib/legales/documentos";
 import { LONGITUD_MAX_CONTENIDO_LEGAL } from "@/lib/legales/formato";
+import { capturarError } from "@/lib/observabilidad";
+import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { esClabeValida, normalizarClabe } from "@/lib/validacion";
 import type { Json } from "@/types/supabase";
+import { leerCompuertasMercadoPago } from "./configuracion-fase3";
+import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-panel";
 
 /**
  * Server Actions de la sección de Configuración del panel.
@@ -28,6 +39,8 @@ const CLAVES_PERMITIDAS = new Set<string>([
   // Documentos legales editables (/panel/legales): legal_terminos,
   // legal_aviso_privacidad y legal_devoluciones, con valor { contenido }.
   ...CLAVES_LEGALES,
+  // Fase 3 (mapa §3.4). `pedido_confiable` no: la escribe el encendido (3k).
+  ...CLAVES_FASE3,
 ]);
 
 /** Paqueterías válidas para las tarifas de envío (deben coincidir con `Paqueteria`). */
@@ -189,59 +202,162 @@ function validarValorConfig(
     }
 
     default:
-      return { ok: false, error: "Clave de configuración no válida." };
+      return validarClaveFase3(clave, valor) ?? { ok: false, error: "Clave de configuración no válida." };
   }
 }
 
-/**
- * Guarda (upsert) el valor jsonb de una clave de configuración.
- *
- * `valorJson` es la forma ya validada por el formulario (objeto plano). Se
- * envía como jsonb a Supabase. Si la clave no existe se inserta; si existe se
- * actualiza, vía `upsert` sobre la PK `clave`.
- */
-export async function guardarConfigAction(
-  clave: string,
-  valorJson: unknown,
-): Promise<ResultadoConfig> {
-  // Validación de permisos del lado del servidor.
+type Cliente = Awaited<ReturnType<typeof createClient>>;
+
+const SIN_PERMISO: ResultadoConfig = { ok: false, error: "No tienes permiso para esta acción." };
+
+async function esAdministradora(): Promise<boolean> {
   const admin = await obtenerUsuarioAdmin();
-  if (!admin || !admin.activo || admin.rol !== "administradora") {
-    return { ok: false, error: "No tienes permiso para esta acción." };
+  return Boolean(admin && admin.activo && admin.rol === "administradora");
+}
+
+/**
+ * Bitácora de Configuración (spec §8.7: los modos legales y los días quedan
+ * registrados): una fila en auditoria_pedidos con la actora, antes y después.
+ */
+async function anotarBitacora(supabase: Cliente, clave: string, antes: unknown, despues: unknown): Promise<void> {
+  const { data } = await supabase.auth.getUser();
+  const servicio = crearClienteAdmin();
+  // shortcut: la escribe el servidor después del upsert; si falla, el cambio queda y solo se avisa (Cambios propuestos, C1: trigger en la BD).
+  const r = servicio
+    ? await servicio.from("auditoria_pedidos").insert({
+        tabla: "configuracion",
+        registro_id: null,
+        accion: "UPDATE",
+        datos_antes: { clave, valor: antes } as Json,
+        datos_despues: { clave, valor: despues } as Json,
+        actor_auth_uid: data.user?.id ?? null,
+      })
+    : { error: new Error("sin service role") };
+  if (r.error) capturarError("panel.config.bitacora", r.error, { clave });
+}
+
+/** Upsert de una clave ya validada: mezcla sub-claves, revisa compuertas y deja bitácora. */
+async function escribirClave(supabase: Cliente, clave: string, valor: unknown): Promise<ResultadoConfig> {
+  const { data: actual, error: errLeer } = await supabase
+    .from("configuracion")
+    .select("valor")
+    .eq("clave", clave)
+    .maybeSingle<{ valor: unknown }>();
+  if (errLeer) return { ok: false, error: "No se pudo leer la configuración actual." };
+
+  let nuevo = valor;
+  if (CLAVES_PARCIALES.has(clave)) {
+    if (!esObjetoPlano(actual?.valor)) {
+      return { ok: false, error: "Falta la configuración base de esta clave: ¿se aplicó la 0036?" };
+    }
+    nuevo = { ...actual.valor, ...(valor as Record<string, unknown>) };
   }
 
-  if (!CLAVES_PERMITIDAS.has(clave)) {
-    return { ok: false, error: "Clave de configuración no válida." };
+  if (clave === "mercadopago" && esObjetoPlano(nuevo) && nuevo.activo === true) {
+    const faltan = compuertasMercadoPago(await leerCompuertasMercadoPago(supabase)).filter((c) => !c.ok);
+    if (faltan.length > 0) {
+      return {
+        ok: false,
+        error: `Todavía no se puede encender Mercado Pago. ${faltan.map((c) => c.texto).join(" ")}`,
+      };
+    }
   }
+
+  const { error } = await supabase
+    .from("configuracion")
+    .upsert({ clave, valor: nuevo as Json }, { onConflict: "clave" });
+  if (error) return { ok: false, error: "No se pudo guardar la configuración." };
+
+  await anotarBitacora(supabase, clave, actual?.valor ?? null, nuevo);
+
+  // La config (envío, datos bancarios, contacto, proveedor…) está cacheada con
+  // el tag "config"; los documentos legales, con "legales".
+  revalidateTag("config", "max");
+  if (clave.startsWith("legal_")) revalidateTag("legales", "max");
+  return { ok: true };
+}
+
+/**
+ * Guarda (upsert) el valor jsonb de una clave de configuración. Solo la
+ * administradora; la RLS `configuracion_admin_all` refuerza en la BD.
+ */
+export async function guardarConfigAction(clave: string, valorJson: unknown): Promise<ResultadoConfig> {
+  await exigirMismoOrigen();
+  if (!(await esAdministradora())) return SIN_PERMISO;
+  if (!CLAVES_PERMITIDAS.has(clave)) return { ok: false, error: "Clave de configuración no válida." };
 
   // Validamos/normalizamos la forma del jsonb según la clave: así no guardamos
   // basura que luego rompa el cálculo de envío o la lectura de la config.
   const validado = validarValorConfig(clave, valorJson);
-  if (!validado.ok) {
-    return { ok: false, error: validado.error };
-  }
+  if (!validado.ok) return { ok: false, error: validado.error };
 
+  return escribirClave(await createClient(), clave, validado.valor);
+}
+
+/**
+ * Reglas legales (A.3, A.1.1, A.5): dependen del visto bueno del abogado. Se
+ * validan las cuatro antes de escribir ninguna; cada una deja su bitácora.
+ */
+export async function guardarReglasLegalesAction(r: {
+  regla: string;
+  legado: string;
+  tope: string;
+  envioExtraPagaClienta: boolean;
+  consentimientoClabe: boolean;
+  revocacionDescuentaEnvio: boolean;
+}): Promise<ResultadoConfig> {
+  await exigirMismoOrigen();
+  if (!(await esAdministradora())) return SIN_PERMISO;
+  const cambios: [string, unknown][] = [
+    ["preventa_no_liquidada", r.regla],
+    ["preventa_no_liquidada_legado", r.legado],
+    ["plazos", { pena_preventa_tope: r.tope, envio_extra_lo_paga_clienta: r.envioExtraPagaClienta }],
+    [
+      "banderas_legales",
+      { consentimiento_expreso_clabe: r.consentimientoClabe, revocacion_descuenta_envio: r.revocacionDescuentaEnvio },
+    ],
+  ];
+  const validados: [string, unknown][] = [];
+  for (const [clave, valor] of cambios) {
+    const v = validarValorConfig(clave, valor);
+    if (!v.ok) return { ok: false, error: v.error };
+    validados.push([clave, v.valor]);
+  }
   const supabase = await createClient();
-
-  // Upsert sobre la PK `clave`: inserta si no existe, actualiza si ya está.
-  const { error } = await supabase
-    .from("configuracion")
-    .upsert({ clave, valor: validado.valor as Json }, { onConflict: "clave" });
-
-  if (error) {
-    return { ok: false, error: "No se pudo guardar la configuración." };
-  }
-
-  // La config (envío, datos bancarios, contacto) está cacheada vía
-  // obtenerConfigCheckout (tag "config"); invalidamos para que el cambio
-  // aplique de inmediato en el checkout y la tienda.
-  revalidateTag("config", "max");
-
-  // Los documentos legales editables se cachean aparte (tag "legales", ver
-  // obtenerContenidosLegales); al guardarlos, la página /legal/* debe
-  // reflejar el texto nuevo de inmediato.
-  if (clave.startsWith("legal_")) {
-    revalidateTag("legales", "max");
+  for (const [clave, valor] of validados) {
+    const res = await escribirClave(supabase, clave, valor);
+    if (!res.ok) return res;
   }
   return { ok: true };
+}
+
+/**
+ * «Enviar prueba» / «Enviar prueba programada» (3f, compuerta del encendido).
+ * La inmediata la manda el trabajador al responder; la programada, el job de 5 minutos.
+ */
+export async function enviarPruebaCorreoAction(programado: boolean): Promise<ResultadoPanel<number>> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  const r = resolverRpc<number>(await supabase.rpc("enviar_aviso_prueba", { p_programado: programado }));
+  if (r.ok && !programado) avisarDespues();
+  return r;
+}
+
+/**
+ * Agrega un día inhábil propio (A.2): alarga los plazos de la clienta, no los de la tienda.
+ * Fecha y motivo se revisan aquí con texto propio (H11): el de `MOTIVO_INVALIDO`
+ * («Elige un motivo de la lista.») confunde ante una fecha mala; la BD vuelve a validar.
+ */
+export async function agregarDiaInhabilAction(e: { fecha: string; motivo: string }): Promise<ResultadoPanel> {
+  await exigirMismoOrigen();
+  const motivo = typeof e?.motivo === "string" ? e.motivo.trim() : "";
+  // El viaje de ida y vuelta por Date rechaza también 2026-02-30 (que Postgres no recibiría).
+  if (typeof e?.fecha !== "string" || new Date(`${e.fecha}T00:00:00Z`).toJSON()?.slice(0, 10) !== e.fecha) {
+    return { ok: false, codigo: "MOTIVO_INVALIDO", error: "La fecha no es válida." };
+  }
+  if (motivo.length < 3 || motivo.length > 120) {
+    return { ok: false, codigo: "MOTIVO_INVALIDO", error: "El motivo debe tener de 3 a 120 caracteres." };
+  }
+  const supabase = await createClient();
+  return resolverRpc(await supabase.rpc("agregar_dia_inhabil", { p_fecha: e.fecha, p_motivo: motivo }));
 }
