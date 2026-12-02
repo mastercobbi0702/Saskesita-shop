@@ -8,10 +8,17 @@ const PUNTO: Record<Semaforo, string> = {
   rojo: "bg-rojo",
 };
 
+// Etiqueta visible: el color del punto solo no basta (WCAG 1.4.1 y 1.4.11; bg-dorado da ~2.3:1).
 const LEIDO: Record<Semaforo, string> = {
   normal: "",
   ambar: " (atención)",
   rojo: " (urgente)",
+};
+
+const TONO: Record<Semaforo, string> = {
+  normal: "",
+  ambar: "text-dorado-osc",
+  rojo: "text-[#9a4a4a]",
 };
 
 const MAXIMO = 8;
@@ -57,7 +64,7 @@ export function Tablero({ secciones }: { secciones: SeccionTablero[] }) {
                         </Link>
                       ) : null}{" "}
                       <span className="text-gris">{e.detalle}</span>
-                      {LEIDO[e.semaforo] ? <span className="sr-only">{LEIDO[e.semaforo]}</span> : null}
+                      {LEIDO[e.semaforo] ? <span className={TONO[e.semaforo]}>{LEIDO[e.semaforo]}</span> : null}
                     </span>
                   </li>
                 ))}

@@ -42,6 +42,8 @@ test.describe("E2E · Tablero", () => {
     const tarea = page.getByRole("region", { name: "Por transferir (pagos de más y reembolsos)" });
     const fila = tarea.getByRole("listitem").filter({ hasText: `Pedido #${p.numero}` });
     await expect(fila).toHaveAttribute("data-semaforo", "rojo");
+    // El semáforo no se entiende solo por el color del punto: «(urgente)» se ve (no es sr-only de 1 px).
+    expect((await fila.getByText("(urgente)").boundingBox())?.width ?? 0).toBeGreaterThan(1);
     await expect(fila.getByRole("link", { name: `Pedido #${p.numero}` })).toHaveAttribute(
       "href",
       `/panel/pedidos/${p.id}`,
