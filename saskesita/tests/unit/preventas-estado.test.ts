@@ -12,6 +12,7 @@ import {
   estadoPreventa,
   faltaPara,
   pasoEnFila,
+  puedeCerrarAhora,
   textoCierre,
   textoCupo,
   textoLimite,
@@ -177,5 +178,21 @@ describe("fase 5 · fecha, cierre, cupo y límite por persona (spec preventas §
         preventaCierreEn: "x",
       }),
     ).toBeNull();
+  });
+});
+
+describe("panel: «Cerrar ahora» (spec preventas §5 y §6)", () => {
+  const FUTURO = "2026-12-20T18:00:00Z";
+  it("sigue disponible con llegadas repartidas (estado «llegando») mientras la tienda sigue apartando", () => {
+    expect(puedeCerrarAhora({ estado: "llegando", cierre_en: null }, AHORA)).toBe(true);
+    expect(puedeCerrarAhora({ estado: "llegando", cierre_en: FUTURO }, AHORA)).toBe(true);
+    expect(puedeCerrarAhora({ estado: "abierta", cierre_en: null }, AHORA)).toBe(true);
+    expect(puedeCerrarAhora({ estado: "cupo_lleno", cierre_en: FUTURO }, AHORA)).toBe(true);
+  });
+  it("no con la preventa cancelada ni con el cierre ya pasado", () => {
+    expect(puedeCerrarAhora({ estado: "cancelada", cierre_en: null }, AHORA)).toBe(false);
+    expect(puedeCerrarAhora({ estado: "llegando", cierre_en: "2026-12-01T18:00:00Z" }, AHORA)).toBe(false);
+    expect(puedeCerrarAhora({ estado: "cerrada", cierre_en: AHORA.toISOString() }, AHORA)).toBe(false);
+    expect(puedeCerrarAhora({ estado: "terminada", cierre_en: "2026-12-01T18:00:00Z" }, AHORA)).toBe(false);
   });
 });

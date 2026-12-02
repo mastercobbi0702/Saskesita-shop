@@ -13,7 +13,8 @@ import {
   vistaPreviaLlegadaAction,
   type ResultadoLlegada,
 } from "@/lib/datos/acciones-preventa";
-import type { EstadoPanel } from "@/lib/preventas/estado";
+import { conFallo } from "@/lib/errores/codigos";
+import { puedeCerrarAhora, type EstadoPanel } from "@/lib/preventas/estado";
 
 /** Objetivo táctil de 44 px (WCAG 2.2 AA) sobre las clases de 3i. */
 const TACTIL = "min-h-[44px]";
@@ -54,7 +55,8 @@ export function RegistrarLlegada({
     avisar(null);
     setPrevia(null);
     iniciar(async () => {
-      const r = await vistaPreviaLlegadaAction({ varianteId, piezas: n });
+      // conFallo, como useAccionPanel: un origen ajeno o una red caída no deben mandar el panel al error.tsx.
+      const r = await conFallo(vistaPreviaLlegadaAction({ varianteId, piezas: n }));
       if (r.ok) setPrevia(r.datos);
       else avisar(r.error);
     });
@@ -207,6 +209,7 @@ export function AccionesProducto({
     nombre: string;
     estado: EstadoPanel;
     fecha_estimada: string | null;
+    cierre_en: string | null;
     abiertos: number;
     disponible: number;
   };
@@ -220,7 +223,8 @@ export function AccionesProducto({
   const [nombreEscrito, setNombreEscrito] = useState("");
   const manana = new Date(Date.parse(`${hoyEnTienda()}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   const vigente = producto.estado !== "cancelada" && producto.estado !== "terminada";
-  const puedeCerrar = producto.estado === "abierta" || producto.estado === "cupo_lleno";
+  // No depende del estado derivado: «llegando» gana a «abierta» y a «cupo lleno», y con llegadas la tienda sigue apartando.
+  const puedeCerrar = puedeCerrarAhora(producto, new Date());
 
   /**
    * «Cancelar por el proveedor» NO pasa por `ejecutar`: este recarga la página en cuanto la acción sale
@@ -232,7 +236,8 @@ export function AccionesProducto({
     avisar(null);
     setInforme(null);
     iniciarCancelacion(async () => {
-      const r = await cancelarPreventaProductoAction({ productoId: producto.producto_id, nota: motivo });
+      // conFallo: si la red se cae con la cancelación ya confirmada, la dueña ve el aviso en vez del error.tsx y recarga.
+      const r = await conFallo(cancelarPreventaProductoAction({ productoId: producto.producto_id, nota: motivo }));
       if (!r.ok) {
         avisar(r.error);
         return;

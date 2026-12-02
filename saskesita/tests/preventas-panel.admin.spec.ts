@@ -76,4 +76,53 @@ test.describe("E2E · panel «Preventas» (fase 5)", () => {
     await expect(informe).toContainText("Revísalos primero");
     await expect(informe).toContainText(enRevision.numero);
   });
+
+  test("con una red caída, «Ver reparto» y «Cancelar a todas» avisan en la pantalla (no van al error.tsx)", async ({ page }) => {
+    test.setTimeout(90_000);
+    const p = await crearPreventaProducto();
+    await enFila(jefa, p.varianteId, 1);
+    const [{ nombre }] = await consultaPg<{ nombre: string }>("select nombre from public.productos where id = $1", [
+      p.productoId,
+    ]);
+    await page.goto(`/panel/preventas/${p.productoId}`);
+    // Solo las Server Actions (POST a la página) se caen: la lectura de la pantalla ya cargó.
+    await page.route(`**/panel/preventas/${p.productoId}`, (r) => (r.request().method() === "POST" ? r.abort() : r.continue()));
+    const aviso = page.getByRole("alert").filter({ hasText: /\S/ });
+
+    await page.getByLabel("Piezas que llegaron").fill("1");
+    await page.getByRole("button", { name: "Ver reparto" }).click();
+    await expect(aviso).toBeVisible();
+    await expect(page.getByRole("heading", { name: nombre })).toBeVisible();
+
+    await page.getByLabel("Motivo (queda en la bitácora)").fill("El fabricante canceló la producción");
+    await page.getByLabel(`Para confirmar, escribe el nombre del producto: ${nombre}`).fill(nombre);
+    await page.getByRole("button", { name: "Cancelar la preventa a todas" }).click();
+    await expect(aviso.nth(1)).toBeVisible();
+    await expect(page.getByRole("heading", { name: nombre })).toBeVisible();
+  });
+
+  test("«Cerrar ahora» sigue disponible con una llegada repartida y sin cierre (estado «Llegando»)", async ({ page }) => {
+    test.setTimeout(90_000);
+    const p = await crearPreventaProducto();
+    await enFila(jefa, p.varianteId, 1);
+    await enFila(jefa, p.varianteId, 1);
+    const llegada = await jefa.sb.rpc("registrar_llegada_producto", {
+      p_variante_id: p.varianteId,
+      p_piezas_llegaron: 1,
+      p_nota: undefined,
+    });
+    expect(llegada.error).toBeNull();
+
+    await page.goto(`/panel/preventas/${p.productoId}`);
+    await expect(page.getByText("Llegando · llega en")).toBeVisible();
+    page.once("dialog", (d) => d.accept());
+    await page.getByRole("button", { name: "Cerrar ahora" }).click();
+    await expect
+      .poll(
+        async () =>
+          (await consultaPg<{ c: boolean }>("select preventa_cierre_en is not null as c from public.productos where id = $1", [p.productoId]))[0].c,
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+  });
 });

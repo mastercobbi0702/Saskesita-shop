@@ -30,6 +30,15 @@ export function estadoPreventa(
   return "abierta";
 }
 
+/**
+ * «Cerrar ahora» (spec §5/§6): vale mientras la tienda siga apartando, o sea, sin cancelar y con
+ * el cierre aún por llegar. NO usa el estado derivado: `llegando` gana a `abierta` y a `cupo_lleno`
+ * (0040), pero `crear_pedido` no mira las llegadas.
+ */
+export function puedeCerrarAhora(p: { estado: EstadoPanel; cierre_en: string | null }, ahora: Date): boolean {
+  return p.estado !== "cancelada" && (!p.cierre_en || ahora.getTime() < new Date(p.cierre_en).getTime());
+}
+
 /** docs/legal §3.1: «Cierra el {día} de {mes} a las {hora} (hora del Centro)». */
 export function textoCierre(cierreEn: string): string {
   const dia = formatearInstante(cierreEn, { day: "numeric", month: "long" });
