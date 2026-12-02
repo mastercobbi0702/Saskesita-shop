@@ -23,7 +23,7 @@ export const MIME_POR_EXTENSION: Record<string, MimeComprobante> = {
 export const TAMANO_MAXIMO = 5 * 1024 * 1024;
 
 export function esMimeComprobante(m: string): m is MimeComprobante {
-  return m in EXTENSION_POR_MIME;
+  return Object.hasOwn(EXTENSION_POR_MIME, m);
 }
 
 /** ¿Los primeros bytes son los del tipo dicho? */

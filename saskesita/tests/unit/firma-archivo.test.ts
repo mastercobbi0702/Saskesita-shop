@@ -31,4 +31,10 @@ describe("firmaCoincide", () => {
     expect(esMimeComprobante("image/gif")).toBe(false);
     expect(esMimeComprobante("application/pdf")).toBe(true);
   });
+
+  it("esMimeComprobante no acepta nombres heredados del prototipo", () => {
+    for (const m of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+      expect(esMimeComprobante(m)).toBe(false);
+    }
+  });
 });
