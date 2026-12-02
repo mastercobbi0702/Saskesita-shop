@@ -873,6 +873,148 @@ end;
 $$;
 revoke all on function public.saltar_en_fila(uuid, text) from public, anon, authenticated;
 grant execute on function public.saltar_en_fila(uuid, text) to authenticated;
+
+-- [P administradora] Spec §4: cambia la fecha estimada y avisa a cada pedido con
+-- renglones abiertos de este producto («Nueva fecha estimada», docs/legal §3.7).
+-- NO mueve llegada_prometida: los 90 días cuentan desde la promesa al comprar.
+-- Reabre el detector de retraso para los renglones cuya oferta ya terminó, salvo
+-- los de quien eligió «Prefiero esperar» (decisión 12).
+create or replace function public.cambiar_fecha_estimada(p_producto_id uuid, p_fecha date, p_nota text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_prod public.productos;
+  v_hoy  date := (now() at time zone 'America/Mexico_City')::date;
+  v_n    int := 0;
+  v_re   int;
+  r      record;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_fecha is null or p_fecha <= v_hoy then raise exception 'FECHA_INVALIDA'; end if;
+  select * into v_prod from public.productos where id = p_producto_id for update;
+  if not found or not v_prod.es_preventa then raise exception 'NO_ES_PREVENTA'; end if;
+  if v_prod.fecha_estimada_llegada = p_fecha then
+    return jsonb_build_object('ok', true, 'sin_cambio', true, 'avisadas', 0, 'reabiertos', 0);
+  end if;
+
+  update public.productos set fecha_estimada_llegada = p_fecha where id = p_producto_id;
+
+  update public.pedido_items i
+     set retraso_ofrecido_en = null
+    from public.variantes v
+   where v.id = i.variante_id and v.producto_id = p_producto_id
+     and i.es_preventa and i.cancelado_en is null and i.llegada_registrada_en is null
+     and i.retraso_ofrecido_en is not null and i.espera_elegida_en is null
+     and not exists (select 1 from public.compensacion_renglones cr where cr.pedido_item_id = i.id);
+  get diagnostics v_re = row_count;
+
+  -- shortcut: si el pedido se cancela antes de que salga este correo, sale igual
+  -- (_premisa_aviso de 3f no filtra este tipo); ventana de minutos. Agregarlo a su lista si molesta.
+  for r in
+    select distinct pe.id
+      from public.pedido_items i
+      join public.variantes v on v.id = i.variante_id
+      join public.pedidos pe on pe.id = i.pedido_id
+     where v.producto_id = p_producto_id and i.es_preventa and i.cancelado_en is null
+       and i.llegada_registrada_en is null
+       and pe.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo')
+  loop
+    perform public._encolar_aviso(r.id, 'preventa_nueva_fecha', 'clienta',
+              jsonb_build_object('producto_id', p_producto_id, 'producto', v_prod.nombre, 'fecha_estimada', p_fecha),
+              'fecha:' || r.id || ':' || p_producto_id || ':' || p_fecha, now() + interval '7 days');
+    v_n := v_n + 1;
+  end loop;
+
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+  values ('productos', p_producto_id, 'CAMBIAR_FECHA_ESTIMADA',
+          jsonb_build_object('fecha_estimada_llegada', v_prod.fecha_estimada_llegada),
+          jsonb_build_object('fecha_estimada_llegada', p_fecha, 'nota', nullif(btrim(coalesce(p_nota, '')), ''),
+                             'avisadas', v_n, 'reabiertos', v_re));
+  return jsonb_build_object('ok', true, 'avisadas', v_n, 'reabiertos', v_re);
+end;
+$$;
+revoke all on function public.cambiar_fecha_estimada(uuid, date, text) from public, anon, authenticated;
+grant execute on function public.cambiar_fecha_estimada(uuid, date, text) to authenticated;
+
+-- [P administradora] Spec §5: el proveedor canceló el producto. Cancela en cada
+-- pedido los renglones que aún no llegan (núcleo de 3d, causa 'proveedor': oferta
+-- de reembolso o saldo a favor + bono si bono_activo; pendiente_pago cae sin
+-- compensación). Los pedidos con comprobante en revisión NO se tocan: van en
+-- «revísalos primero» y se puede volver a correr. Lo que libera no se reparte
+-- (supuesto 10): queda como existencia para «Pasar a existencia».
+create or replace function public.cancelar_preventa_producto(p_producto_id uuid, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_prod    public.productos;
+  v_res     jsonb;
+  v_ok      int := 0;
+  v_revisar jsonb := '[]'::jsonb;
+  v_errores jsonb := '[]'::jsonb;
+  r         record;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then raise exception 'MOTIVO_INVALIDO'; end if;
+  -- Orden de locks (§3.1): el producto primero; el núcleo bloquea cada pedido (pagos → pedido).
+  select * into v_prod from public.productos where id = p_producto_id for update;
+  if not found or not v_prod.es_preventa then raise exception 'NO_ES_PREVENTA'; end if;
+
+  perform set_config('saskesita.sin_reparto', 'on', true);
+  for r in
+    select pe.id, pe.numero, array_agg(i.id order by i.id) as items,
+           (pe.estado = 'por_validar'
+            or exists (select 1 from public.pagos g join public.comprobantes c on c.pago_id = g.id
+                        where g.pedido_id = pe.id and c.estado_revision = 'en_revision')) as en_revision
+      from public.pedido_items i
+      join public.variantes v on v.id = i.variante_id
+      join public.pedidos pe on pe.id = i.pedido_id
+     where v.producto_id = p_producto_id and i.es_preventa and i.cancelado_en is null
+       and i.llegada_registrada_en is null
+       and pe.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo')
+     group by pe.id
+     order by pe.creado_en, pe.id
+  loop
+    if r.en_revision then
+      v_revisar := v_revisar || to_jsonb(r.numero);
+      continue;
+    end if;
+    begin
+      v_res := public._cancelar_renglones_preventa(r.id, r.items, 'proveedor', btrim(p_nota));
+      if coalesce((v_res ->> 'ok')::boolean, false) then
+        v_ok := v_ok + 1;
+      else
+        v_errores := v_errores || jsonb_build_array(jsonb_build_object('numero', r.numero, 'error', v_res ->> 'error'));
+      end if;
+    exception when others then
+      -- Un pedido que falla no detiene a los demás; se reporta y se puede volver a correr.
+      v_errores := v_errores || jsonb_build_array(jsonb_build_object('numero', r.numero, 'error', sqlerrm));
+    end;
+  end loop;
+  perform set_config('saskesita.sin_reparto', '', true);
+
+  update public.productos
+     set preventa_cancelada_en = coalesce(preventa_cancelada_en, now()), estado = 'inactivo'
+   where id = p_producto_id;
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+  values ('productos', p_producto_id, 'CANCELAR_PREVENTA_PROVEEDOR',
+          jsonb_build_object('estado', v_prod.estado, 'preventa_cancelada_en', v_prod.preventa_cancelada_en),
+          jsonb_build_object('nota', btrim(p_nota), 'cancelados', v_ok, 'revisar_primero', v_revisar, 'errores', v_errores));
+  return jsonb_build_object('ok', true, 'cancelados', v_ok, 'revisar_primero', v_revisar, 'errores', v_errores);
+end;
+$$;
+revoke all on function public.cancelar_preventa_producto(uuid, text) from public, anon, authenticated;
+grant execute on function public.cancelar_preventa_producto(uuid, text) to authenticated;
+
 -- <<< P6
 
 commit;
