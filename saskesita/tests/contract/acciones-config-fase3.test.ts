@@ -29,6 +29,7 @@ import {
   enviarPruebaCorreoAction,
   guardarConfigAction,
   guardarReglasLegalesAction,
+  publicarTerminosAction,
 } from "@/lib/datos/acciones-config";
 import { clienteFalso, type RespuestaRpc } from "../helpers/panel-falso";
 
@@ -240,5 +241,50 @@ describe("reglas legales, pruebas de correo y días inhábiles", () => {
     sb.rpc.mockResolvedValueOnce({ data: null, error: null });
     expect((await agregarDiaInhabilAction({ fecha: "2026-12-26", motivo: "  Vacaciones  " })).ok).toBe(true);
     expect(sb.rpc).toHaveBeenCalledWith("agregar_dia_inhabil", { p_fecha: "2026-12-26", p_motivo: "Vacaciones" });
+  });
+});
+
+describe("publicarTerminosAction (A.3: versiones inmutables)", () => {
+  it("con marcadores del borrador no llega a la BD", async () => {
+    const { sb } = sesion();
+    const r = await publicarTerminosAction({
+      version: "1.0",
+      texto: "## 1. Quién te vende\n[NOMBRE COMERCIAL], RFC [RFC].",
+      incluyePenaL2: false,
+    });
+    expect(r).toMatchObject({ ok: false, codigo: "TEXTO_CON_PENDIENTES" });
+    if (r.ok) return;
+    expect(r.error).toContain("[NOMBRE COMERCIAL]");
+    expect(sb.rpc).not.toHaveBeenCalled();
+  });
+
+  it("publica con los saltos de línea normalizados e invalida legales y config", async () => {
+    const { sb } = sesion({}, {
+      publicar_terminos: {
+        data: { ok: true, version: "1.1", publicado_en: "2026-12-01T18:00:00Z", sha256: "a".repeat(64) },
+        error: null,
+      },
+    });
+    const r = await publicarTerminosAction({
+      version: " 1.1 ",
+      texto: "## 1. Quién te vende\r\nSaskesita.",
+      incluyePenaL2: true,
+    });
+    expect(r.ok).toBe(true);
+    expect(sb.rpc).toHaveBeenCalledWith("publicar_terminos", {
+      p_version: "1.1",
+      p_texto: "## 1. Quién te vende\nSaskesita.",
+      p_incluye_pena_l2: true,
+    });
+    expect(m.revalidateTag).toHaveBeenCalledWith("legales", "max");
+    expect(m.revalidateTag).toHaveBeenCalledWith("config", "max");
+  });
+
+  it("una versión que no es mayor que la vigente vuelve como VERSION_INVALIDA", async () => {
+    sesion({}, { publicar_terminos: { data: null, error: { message: "VERSION_INVALIDA" } } });
+    expect(
+      await publicarTerminosAction({ version: "1.0", texto: "## Términos\nTexto.", incluyePenaL2: false }),
+    ).toMatchObject({ ok: false, codigo: "VERSION_INVALIDA" });
+    expect(m.revalidateTag).not.toHaveBeenCalled();
   });
 });

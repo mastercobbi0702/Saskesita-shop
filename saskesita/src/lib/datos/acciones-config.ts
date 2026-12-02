@@ -8,6 +8,7 @@ import {
   CLAVES_FASE3,
   CLAVES_PARCIALES,
   compuertasMercadoPago,
+  pendientesDelBorrador,
   validarClaveFase3,
 } from "@/lib/config/fase3";
 import { CLAVES_LEGALES } from "@/lib/legales/documentos";
@@ -17,7 +18,7 @@ import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { esClabeValida, normalizarClabe } from "@/lib/validacion";
 import type { Json } from "@/types/supabase";
 import { leerCompuertasMercadoPago } from "./configuracion-fase3";
-import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-panel";
+import { avisarDespues, fallo, resolverRpc, type ResultadoPanel } from "./resultado-panel";
 
 /**
  * Server Actions de la sección de Configuración del panel.
@@ -360,4 +361,41 @@ export async function agregarDiaInhabilAction(e: { fecha: string; motivo: string
   }
   const supabase = await createClient();
   return resolverRpc(await supabase.rpc("agregar_dia_inhabil", { p_fecha: e.fecha, p_motivo: motivo }));
+}
+
+/**
+ * Publica una versión de los Términos (A.3; spec §8.7): queda inmutable en
+ * `terminos_versiones` y es la que acepta cada pedido nuevo. No se publica un
+ * texto con marcadores del borrador legal (`[DATO…]`, `[VARIANTE…]`…).
+ */
+export async function publicarTerminosAction(e: {
+  version: string;
+  texto: string;
+  incluyePenaL2: boolean;
+}): Promise<ResultadoPanel<{ version: string; publicado_en: string; sha256: string }>> {
+  await exigirMismoOrigen();
+  const texto = e.texto.replace(/\r\n/g, "\n");
+  const pendientes = pendientesDelBorrador(texto);
+  if (pendientes.length > 0) {
+    return {
+      ok: false,
+      codigo: "TEXTO_CON_PENDIENTES",
+      error: `Antes de publicar, llena o borra lo que está entre corchetes: ${pendientes.slice(0, 5).join(" · ")}`,
+    };
+  }
+  if (texto.length > LONGITUD_MAX_CONTENIDO_LEGAL) return fallo("VERSION_INVALIDA");
+  const supabase = await createClient();
+  const r = resolverRpc<{ version: string; publicado_en: string; sha256: string }>(
+    await supabase.rpc("publicar_terminos", {
+      p_version: e.version.trim(),
+      p_texto: texto,
+      p_incluye_pena_l2: e.incluyePenaL2,
+    }),
+  );
+  if (r.ok) {
+    // /legal/terminos (3h) y la versión vigente de obtener_config_publica.
+    revalidateTag("legales", "max");
+    revalidateTag("config", "max");
+  }
+  return r;
 }

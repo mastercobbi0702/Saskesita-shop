@@ -62,3 +62,28 @@ export async function leerCompuertasMercadoPago(sb: SupabaseClient): Promise<Est
     terminos: (terminos.data as { texto?: string } | null)?.texto ?? null,
   };
 }
+
+export interface VersionPublicada {
+  version: string;
+  publicado_en: string;
+  sha256: string;
+  incluye_pena_l2: boolean;
+}
+
+export async function cargarVersionesTerminos(sb: SupabaseClient): Promise<Carga<VersionPublicada>> {
+  const { data, error } = await sb
+    .from("terminos_versiones")
+    .select("version, publicado_en, sha256, incluye_pena_l2")
+    .order("publicado_en", { ascending: false })
+    .limit(20);
+  if (error || !data) return { ok: false };
+  return { ok: true, filas: data as VersionPublicada[], total: data.length };
+}
+
+export async function leerTerminosVigentes(
+  sb: SupabaseClient,
+): Promise<{ version: string; texto: string; incluye_pena_l2: boolean } | null> {
+  const { data, error } = await sb.rpc("obtener_terminos", { p_version: null });
+  if (error || !data) return null;
+  return data as { version: string; texto: string; incluye_pena_l2: boolean };
+}
