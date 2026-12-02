@@ -236,6 +236,7 @@ export default function SeleccionProducto({
           <div className="min-w-0 flex-1">
             {avisoPrivacidadActivo ? (
               <Avisame
+                key={variante.id} // cada variante agotada es otro aviso: sin key arrastraría el «¡Listo!» de la anterior
                 motivo="agotado"
                 objetivoId={variante.id}
                 nombre={nombre}

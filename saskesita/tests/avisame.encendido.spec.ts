@@ -29,6 +29,8 @@ test.describe("E2E · «Avísame» con la tienda encendida", () => {
   test.beforeAll(async () => {
     await asegurarConfig();
     await encenderTienda();
+    // Cada alta cuenta contra el límite por IP (10/h): sin esto, repetir el archivo lo agota.
+    await consultaPg("delete from public.rate_limits where split_part(clave, ':', 1) = 'avisame'");
   });
   test.afterAll(async () => {
     await apagarTienda();
@@ -60,5 +62,30 @@ test.describe("E2E · «Avísame» con la tienda encendida", () => {
       [fila.id],
     );
     expect(avisos).toHaveLength(1);
+  });
+
+  test("dos variantes agotadas: al cambiar de talla el formulario vuelve vacío, sin el «¡Listo!» de la otra", async ({
+    page,
+  }) => {
+    const u = await crearVariante({ precio: 350, stock: 0 });
+    const { data: l, error } = await admin()
+      .from("variantes")
+      .insert({ producto_id: u.productoId, talla: "L", color: "Rosa", sku: `${MARCA}-avisame-l-sku`, activo: true })
+      .select("id")
+      .single();
+    if (error || !l) throw new Error(`variante L: ${error?.message}`);
+    await admin().from("inventario").insert({ variante_id: l.id, stock_actual: 0, stock_reservado: 0 });
+
+    await page.goto(`/producto/${await slugDe(u.productoId)}`);
+    await page.getByRole("radio", { name: "U" }).check({ force: true });
+    const form = page.getByRole("form", { name: "Avísame cuando vuelva" });
+    await form.getByLabel("Avísame cuando vuelva").fill(`${MARCA}-e2e-avisame-talla@saskesita.test`);
+    await form.getByRole("button", { name: "Avísame" }).click();
+    await expect(page.getByText(/¡Listo! Te escribimos una sola vez/)).toBeVisible();
+
+    await page.locator("label").filter({ hasText: /^L$/ }).click();
+    await expect(page.getByText(/¡Listo! Te escribimos una sola vez/)).toHaveCount(0);
+    await expect(form).toBeVisible();
+    await expect(form.getByLabel("Avísame cuando vuelva")).toHaveValue("");
   });
 });
