@@ -12,7 +12,7 @@ const SITIO = "https://saskesitashop.com.mx";
 const ENLACE = `${SITIO}/p/skp_tokenDePrueba`;
 const esTienda = (t: string) => t.startsWith("tienda_") || t === "prueba";
 
-// Los 50 tipos de §3.6 del mapa de la fase 3.
+// Los 50 tipos de §3.6 del mapa de la fase 3, más avisame_disponible (fase 4).
 const MAPA = [
   "pedido_recibido", "recordatorio_pago", "comprobante_recibido", "comprobante_tardio_recibido",
   "comprobante_rechazado", "pago_de_mas", "plazo_extendido", "entregado_contra_entrega", "cancelado_plazo",
@@ -26,6 +26,7 @@ const MAPA = [
   "compensacion_recordatorio", "recordatorio_liquidar", "gracia_liquidar", "mixto_atrasado", "saldo_por_vencer",
   "tienda_pedido_nuevo", "tienda_comprobante", "tienda_pago_tardio", "tienda_reembolso_por_transferir",
   "tienda_cancelacion_clienta", "tienda_resumen", "prueba",
+  "avisame_disponible",
 ];
 
 describe("plantillas de avisos", () => {
@@ -168,5 +169,26 @@ describe("plantillas de avisos", () => {
     const cancel = PLANTILLAS.tienda_cancelacion_clienta({ ...base, devolucion: null }, SITIO);
     expect(cancel.asunto).toContain("canceló");
     expect(cancel.parrafos.join(" ")).toContain("canceló el pedido SK-01023");
+  });
+
+  it("avisame_disponible: botón a la ficha, enlace de baja y nada de «Mi pedido»", () => {
+    const base = renderCompleto({ tipo: "avisame_disponible", pedido: null });
+    const r = { ...base, tienda: { ...base.tienda, whatsapp: null } };
+    const correo = componer(PLANTILLAS.avisame_disponible(r, SITIO), r, {
+      enlace: null,
+      sitio: SITIO,
+      paraTienda: false,
+    });
+    expect(correo.asunto).toBe("Volvió Figura <b>Rosa</b> a la tienda");
+    expect(correo.html).toContain(`${SITIO}/producto/figura-rosa`);
+    expect(correo.html).toContain("Ver la pieza");
+    expect(correo.html).not.toContain("<b>Rosa</b>");
+    expect(correo.texto).toContain(`${SITIO}/avisame/baja/00000000-0000-4000-8000-0000000000aa`);
+    expect(correo.texto).not.toMatch(/Ver mi pedido|Recuperar mi pedido|Abrir mi cuenta/);
+    const lugar = { ...r, datos: { ...r.datos, tipo_avisame: "preventa_lugar" } };
+    expect(PLANTILLAS.avisame_disponible(lugar, SITIO).asunto).toBe(
+      "Se liberó un lugar en la preventa de Figura <b>Rosa</b>",
+    );
+    expect(() => PLANTILLAS.avisame_disponible({ ...r, datos: {} }, SITIO)).toThrow(PlantillaIncompleta);
   });
 });

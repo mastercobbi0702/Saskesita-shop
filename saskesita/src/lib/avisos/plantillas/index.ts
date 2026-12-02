@@ -1,4 +1,5 @@
 import type { Plantilla } from "./componer";
+import * as avisame from "./avisame";
 import * as dinero from "./dinero";
 import * as estado from "./estado";
 import * as pago from "./pago";
@@ -6,7 +7,7 @@ import * as preventa from "./preventa";
 import * as seguridad from "./seguridad";
 import * as tienda from "./tienda";
 
-/** Los tipos de `avisos.tipo` (§3.6 del mapa de la fase 3). */
+/** Los tipos de `avisos.tipo` (§3.6 del mapa de la fase 3, más avisame_disponible de la fase 4). */
 export const TIPOS_AVISO = [
   "pedido_recibido", "recordatorio_pago", "comprobante_recibido", "comprobante_tardio_recibido",
   "comprobante_rechazado", "pago_de_mas", "plazo_extendido", "entregado_contra_entrega", "cancelado_plazo",
@@ -20,6 +21,7 @@ export const TIPOS_AVISO = [
   "compensacion_recordatorio", "recordatorio_liquidar", "gracia_liquidar", "mixto_atrasado", "saldo_por_vencer",
   "tienda_pedido_nuevo", "tienda_comprobante", "tienda_pago_tardio", "tienda_reembolso_por_transferir",
   "tienda_cancelacion_clienta", "tienda_resumen", "prueba",
+  "avisame_disponible",
 ] as const;
 export type TipoAviso = (typeof TIPOS_AVISO)[number];
 
@@ -31,4 +33,5 @@ export const PLANTILLAS = {
   ...dinero,
   ...seguridad,
   ...tienda,
+  ...avisame,
 } satisfies Record<TipoAviso, Plantilla>;
