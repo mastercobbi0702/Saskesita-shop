@@ -70,9 +70,16 @@ export function avisoCierreTardio(cierreEn: string | null, fechaEstimada: string
   return diaCentro(cierreEn) > fechaEstimada ? "Ojo: el cierre queda después de la fecha estimada de llegada." : null;
 }
 
-/** `<input type="datetime-local">` (hora del Centro) → instante ISO. */
+/**
+ * `<input type="datetime-local">` (hora del Centro) → instante ISO. Vacío o ilegible da `null`
+ * (nunca lanza: corre en cada tecla); el editor debe tratar «no vacío y null» como error, no como «sin cierre».
+ * El patrón exige año de 4 dígitos y sin segundos: `new Date` acepta basura como «mañana» (año 2000).
+ */
+const CAMPO_FECHA_HORA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 export function cierreDesdeCampo(valor: string): string | null {
-  return valor ? new Date(`${valor}:00-06:00`).toISOString() : null;
+  if (!CAMPO_FECHA_HORA.test(valor)) return null;
+  const d = new Date(`${valor}:00-06:00`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 /** Instante ISO → valor de `<input type="datetime-local">` en hora del Centro. */

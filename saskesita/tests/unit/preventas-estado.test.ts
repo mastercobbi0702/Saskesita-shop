@@ -58,6 +58,14 @@ describe("editor", () => {
     expect(cierreDesdeCampo("")).toBeNull();
     expect(cierreACampo("2026-12-15T23:30:00Z")).toBe("2026-12-15T17:30");
   });
+
+  it("un campo con texto que no es fecha y hora da null (no lanza ni inventa un instante)", () => {
+    // año de 5 dígitos (el datetime-local lo admite al teclear), con segundos, mes u hora fuera de rango, texto libre
+    for (const malo of ["20261-12-15T17:30", "2026-12-15T17:30:15", "2026-13-01T10:00", "2026-12-15T25:00", "mañana"]) {
+      expect(() => cierreDesdeCampo(malo), malo).not.toThrow();
+      expect(cierreDesdeCampo(malo), malo).toBeNull();
+    }
+  });
 });
 
 describe("checkout", () => {
