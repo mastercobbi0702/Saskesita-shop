@@ -129,3 +129,29 @@ describe.skipIf(!ACTIVA)("0036_activar.sql", () => {
     });
   });
 });
+
+describe.skipIf(!ACTIVA)("0036_desactivar.sql", () => {
+  const ACTIVAR = leerSql("supabase/snippets/0036_activar.sql");
+  const DESACTIVAR = leerSql("supabase/reversa/0036_desactivar.sql");
+
+  it("después de encender, deja permisos, políticas y banderas como estaban", async () => {
+    await enTransaccion(async (c) => {
+      await prepararCompuertas(c);
+      const antes = await huella(c);
+      expect(antes.activo).toBe(false);
+      expect(await errorSql(c, ACTIVAR)).toBeNull();
+      expect(await huella(c)).not.toEqual(antes);
+      expect(await errorSql(c, DESACTIVAR)).toBeNull();
+      expect(await huella(c)).toEqual(antes);
+    });
+  });
+
+  it("con la tienda apagada no cambia nada (re-ejecutable)", async () => {
+    await enTransaccion(async (c) => {
+      const antes = await huella(c);
+      expect(await errorSql(c, DESACTIVAR)).toBeNull();
+      expect(await errorSql(c, DESACTIVAR)).toBeNull();
+      expect(await huella(c)).toEqual(antes);
+    });
+  });
+});
