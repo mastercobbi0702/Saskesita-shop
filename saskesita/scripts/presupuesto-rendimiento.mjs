@@ -22,6 +22,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import { propiedadesNoPermitidas } from "./perf/keyframes.mjs";
 
 const RAIZ = process.cwd();
 const NEXT = path.join(RAIZ, ".next");
@@ -108,6 +109,20 @@ medido.cssBrotliKB = kb(
     .filter((f) => f.endsWith(".css"))
     .reduce((s, f) => s + brotli(fs.readFileSync(path.join(dirChunks, f))), 0),
 );
+
+// 4b. Guardia E9: los @keyframes publicados solo animan transform u opacity.
+const cssPublicado = fs
+  .readdirSync(dirChunks)
+  .filter((f) => f.endsWith(".css"))
+  .map((f) => fs.readFileSync(path.join(dirChunks, f), "utf8"))
+  .join("\n");
+for (const f of propiedadesNoPermitidas(cssPublicado))
+  fallas.push(`keyframes ${f}: solo transform u opacity (Sección 3 §3)`);
+
+// 4c. Nada de GIF en /public (Sección 3 §4): AVIF o WebM.
+for (const f of fs.readdirSync(path.join(RAIZ, "public"), { recursive: true }))
+  if (String(f).toLowerCase().endsWith(".gif"))
+    fallas.push(`public/${f}: nada de GIF (usa AVIF o WebM)`);
 
 // 5. Matcher real del proxy.
 const funcion = leerJson("server/functions-config-manifest.json").functions["/_middleware"];
