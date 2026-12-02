@@ -24,6 +24,7 @@ import { listaTarifas } from "@/lib/legales/textos-checkout";
 import { GRACIA_DIAS, LIQUIDAR_DIAS } from "@/lib/legales/datos-legales";
 import { pesos } from "@/lib/formato";
 import { enlaceWhatsApp } from "@/lib/contacto";
+import { especificacionesFicha } from "@/lib/catalogo/especificaciones";
 
 /*
  * NOTA (antes PERF-03): esta ficha tenía ISR (`revalidate = 60`) y
@@ -124,6 +125,10 @@ export default async function ProductoPage({
   const agotado = !producto.esPreventa && producto.stockTotal <= 0;
   // Métodos de pago anunciados: se ajustan según haya o no Mercado Pago.
   const mpActivo = mercadoPagoActivo(config);
+  // Especificaciones tipadas (M1) y atributos libres que no las repiten.
+  const especificaciones = especificacionesFicha(producto);
+  // Marca visible: el fabricante elegido o, si no hay, la marca heredada.
+  const marcaVisible = producto.fabricante?.nombre ?? producto.marca;
 
   // "Foto" de tarjeta del producto para el contexto de favoritos (guarda los
   // mismos campos que usa `TarjetaProducto` en el listado y en /favoritos).
@@ -156,8 +161,8 @@ export default async function ProductoPage({
     image: producto.imagenes.length ? producto.imagenes : undefined,
     category: producto.categoriaNombre,
     // Google recomienda `brand` para los rich results de producto.
-    brand: producto.marca
-      ? { "@type": "Brand", name: producto.marca }
+    brand: marcaVisible
+      ? { "@type": "Brand", name: marcaVisible }
       : undefined,
     offers: {
       "@type": "Offer",
@@ -298,14 +303,6 @@ export default async function ProductoPage({
               <h1 className="mb-3 mt-[10px] font-serif text-[38px] font-semibold leading-[1.15]">
                 {producto.nombre}
               </h1>
-              {producto.marca && (
-                <div className="-mt-1 mb-2 text-[14px] text-gris">
-                  Marca:{" "}
-                  <span className="font-medium text-tinta">
-                    {producto.marca}
-                  </span>
-                </div>
-              )}
 
               {/* Favorito (lista de deseos) y compartir, junto al título. El
                   ♡ va dentro de un círculo con borde para darle el mismo peso
@@ -434,15 +431,19 @@ export default async function ProductoPage({
                 </p>
               </section>
 
-              {/* Ficha técnica (atributos por tipo: medidas/materiales en ropa,
-                  ingredientes en alimentos, etc.). Solo si el producto la tiene. */}
-              {producto.atributos.length > 0 && (
-                <div className="my-[18px]">
-                  <h2 className="mb-2 font-serif text-[18px] font-semibold">
-                    Ficha técnica
+              {/* Especificaciones (Sección 6 §2.8): fabricante, serie, escala,
+                  altura, material y país de origen, y debajo los atributos
+                  libres que no las repiten. Solo si hay algo que mostrar. */}
+              {especificaciones.length > 0 && (
+                <section aria-labelledby="especificaciones" className="my-[18px]">
+                  <h2
+                    id="especificaciones"
+                    className="mb-2 font-serif text-[18px] font-semibold"
+                  >
+                    Especificaciones
                   </h2>
                   <dl className="overflow-hidden rounded-[12px] border border-linea">
-                    {producto.atributos.map((a, i) => (
+                    {especificaciones.map((a, i) => (
                       <div
                         key={`${a.etiqueta}-${i}`}
                         className="flex gap-4 border-b border-linea px-4 py-[10px] text-sm last:border-b-0"
@@ -454,7 +455,7 @@ export default async function ProductoPage({
                       </div>
                     ))}
                   </dl>
-                </div>
+                </section>
               )}
 
               {wa ? (

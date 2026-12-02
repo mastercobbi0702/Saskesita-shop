@@ -11,6 +11,11 @@ import { crearClientePublico } from "@/lib/supabase/publico";
  *  - `db`       : la base responde (lectura mínima de `configuracion`).
  *  - `checkout` : la RPC `obtener_config_publica` funciona.
  *  - `catalogo` : hay productos legibles.
+ *  - `modelo_catalogo`: el modelo de M1 (fase 7a) se lee COMO ANÓNIMO y con
+ *                 la misma forma que la ficha (columnas nuevas y embeds de
+ *                 fabricantes y series). Si falta la migración o un permiso,
+ *                 la ficha cae a su versión de compatibilidad y este check lo
+ *                 delata.
  *  - `pagos`    : Mercado Pago configurado ("ok") o no ("sin_configurar").
  *
  * Fase 3 (spec §3.8): `esquema` (`version_esquema()`, null si aún no existe)
@@ -18,8 +23,8 @@ import { crearClientePublico } from "@/lib/supabase/publico";
  * versión; el runbook espera `esquema: 36`. `commit` solo sale con el Bearer
  * del cron, para no anunciar la versión desplegada.
  *
- * `degraded` (503) si falla db, checkout o catalogo. NO expone detalles del
- * error: solo `ok`/`fail`. Ninguna consulta MUTA.
+ * `degraded` (503) si falla db, checkout, catalogo o modelo_catalogo. NO expone
+ * detalles del error: solo `ok`/`fail`. Ninguna consulta MUTA.
  */
 export const dynamic = "force-dynamic";
 
@@ -31,11 +36,13 @@ export async function GET(req: Request) {
     db: Estado;
     checkout: Estado;
     catalogo: Estado;
+    modelo_catalogo: Estado;
     pagos: "ok" | "sin_configurar";
   } = {
     db: "fail",
     checkout: "fail",
     catalogo: "fail",
+    modelo_catalogo: "fail",
     pagos: "sin_configurar",
   };
   let esquema: number | null = null;
@@ -70,7 +77,23 @@ export async function GET(req: Request) {
     const cat = await supabase.from("productos").select("id").limit(1);
     checks.catalogo = cat.error ? "fail" : "ok";
 
-    // 5) Pagos: Mercado Pago configurado (informativo, no degrada).
+    // 5) Modelo del catálogo (M1) con la anon key, sin service_role: así se
+    //    ven los mismos permisos y la misma RLS que usa la tienda.
+    //    Misma forma que la ficha: columnas nuevas y los dos embeds, así también
+    //    delata un PGRST200 (caché de esquema vieja) o un permiso faltante en
+    //    fabricantes/franquicias, no solo las columnas.
+    const anon = crearClientePublico();
+    const modelo = anon
+      ? await anon
+          .from("productos")
+          .select(
+            "id,escala,altura_cm,material,fabricante:fabricantes(slug),franquicia:franquicias(slug)",
+          )
+          .limit(1)
+      : null;
+    checks.modelo_catalogo = modelo && !modelo.error ? "ok" : "fail";
+
+    // 6) Pagos: Mercado Pago configurado (informativo, no degrada).
     checks.pagos =
       process.env.MERCADOPAGO_ACCESS_TOKEN &&
       process.env.MERCADOPAGO_WEBHOOK_SECRET
@@ -85,7 +108,10 @@ export async function GET(req: Request) {
 
   // Degrada solo por fallos que impiden VENDER.
   const sano =
-    checks.db === "ok" && checks.checkout === "ok" && checks.catalogo === "ok";
+    checks.db === "ok" &&
+    checks.checkout === "ok" &&
+    checks.catalogo === "ok" &&
+    checks.modelo_catalogo === "ok";
   if (!sano) {
     log("error", "health.degradado", { checks });
     return responder("degraded", 503);

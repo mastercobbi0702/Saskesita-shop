@@ -15,7 +15,8 @@ const cliente = {
       : { data: { pedido_confiable_activo: false }, error: null },
 };
 vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: () => cliente }));
-vi.mock("@/lib/supabase/publico", () => ({ crearClientePublico: () => null }));
+// 7a: `modelo_catalogo` lee como anónimo; sin cliente público daría 503.
+vi.mock("@/lib/supabase/publico", () => ({ crearClientePublico: () => cliente }));
 
 import { GET } from "@/app/api/health/route";
 
