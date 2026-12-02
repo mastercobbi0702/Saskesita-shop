@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuario } from "@/lib/auth/session";
@@ -87,9 +88,11 @@ export function seccionesPermitidas(rol: Rol): Seccion[] {
  * devuelve `{ nombre, rol, activo }`, o `null` si no hay sesión o el usuario
  * no es parte del personal administrativo.
  *
- * Pensado para Server Components, Server Actions y Route Handlers.
+ * Pensado para Server Components, Server Actions y Route Handlers. Va en `cache`
+ * de React: el layout, `generateMetadata` y la página del panel lo piden en el
+ * mismo render y la sesión se lee una sola vez.
  */
-export async function obtenerUsuarioAdmin(): Promise<UsuarioAdmin | null> {
+export const obtenerUsuarioAdmin = cache(async (): Promise<UsuarioAdmin | null> => {
   const usuario = await obtenerUsuario();
   if (!usuario) return null;
 
@@ -107,7 +110,7 @@ export async function obtenerUsuarioAdmin(): Promise<UsuarioAdmin | null> {
     rol: data.rol,
     activo: data.activo,
   };
-}
+});
 
 /**
  * Asegura que el usuario actual sea personal administrativo activo y, además,

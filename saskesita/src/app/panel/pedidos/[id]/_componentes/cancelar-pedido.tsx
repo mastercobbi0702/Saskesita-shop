@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useId, useState } from "react";
 import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
+import { useAhoraLocal } from "@/app/panel/_componentes/ahora-local";
 import {
   cancelarPedidoAction,
   registrarCancelacionClientaAction,
@@ -17,6 +18,11 @@ const DESTINOS: { valor: DestinoCancelacion; texto: string }[] = [
   { valor: "reembolso", texto: "Reembolso a su cuenta (ya lo eligió)" },
   { valor: "fuera_del_sitio", texto: "Ya se resolvió fuera de la tienda web" },
 ];
+
+const SE_REPONE = "Se libera lo apartado y se repone el inventario.";
+// cancelar_pedido repone siempre lo vendido, aunque la pieza todavía no haya vuelto.
+const SE_REPONE_EN_CAMINO =
+  "Se libera lo apartado. El paquete ya salió: el sistema repone el inventario igual, pero la pieza no ha vuelto; revisa que regrese antes de venderla.";
 
 /** «AAAA-MM-DDThh:mm» de este minuto en la hora del navegador (para un `datetime-local`). */
 export function ahoraLocal(): string {
@@ -40,6 +46,7 @@ export function CancelarPedido({
   esAdministradora,
   preventaIds,
   reembolsoPor = "transferencia",
+  enCamino = false,
 }: {
   pedidoId: string;
   rondaEnRevision: boolean;
@@ -49,6 +56,8 @@ export function CancelarPedido({
   esAdministradora: boolean;
   /** Renglones de preventa vivos de un carrito mixto («Solo lo de preventa»); vacío si no aplica. */
   preventaIds: string[];
+  /** Enviado o en reparto: el paquete ya salió y nadie lo ha recibido de vuelta. */
+  enCamino?: boolean;
 }) {
   const id = useId();
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
@@ -56,7 +65,10 @@ export function CancelarPedido({
   const [motivo, setMotivo] = useState("");
   const [destino, setDestino] = useState<DestinoCancelacion>("ofrecer_eleccion");
   const [medio, setMedio] = useState<MedioConstancia>("whatsapp");
+  // Dos estados: «AAAA-MM-DD» (constancia) y «AAAA-MM-DDThh:mm» (avisó la clienta) no se mezclan al volver.
   const [fecha, setFecha] = useState("");
+  const [fechaHora, setFechaHora] = useState("");
+  const ahora = useAhoraLocal();
   const [coincide, setCoincide] = useState(false);
   const [nota, setNota] = useState("");
   const [clabe, setClabe] = useState("");
@@ -105,7 +117,7 @@ export function CancelarPedido({
       : null;
     ejecutar(
       () => cancelarPedidoAction({ pedidoId, motivo, destino: conPagoAprobado ? destino : "ofrecer_eleccion", constancia }),
-      "¿Cancelar este pedido? Se libera lo apartado y se repone el inventario.",
+      `¿Cancelar este pedido? ${enCamino ? SE_REPONE_EN_CAMINO : SE_REPONE}`,
     );
   }
 
@@ -123,7 +135,7 @@ export function CancelarPedido({
         registrarCancelacionClientaAction({
           pedidoId,
           origen: medio,
-          avisadoEn: new Date(fecha || ahoraLocal()).toISOString(),
+          avisadoEn: new Date(fechaHora || ahoraLocal()).toISOString(),
           telefonoCoincide: coincide,
           nota,
           itemIds: soloPreventa ? preventaIds : null,
@@ -217,6 +229,7 @@ export function CancelarPedido({
                 <input
                   id={campo("fecha")}
                   type="date"
+                  max={ahora?.slice(0, 10)}
                   className={CLASES.campo}
                   value={fecha}
                   onChange={(e) => setFecha(e.target.value)}
@@ -291,7 +304,7 @@ export function CancelarPedido({
               />
             </div>
           ) : null}
-          <p className="text-xs text-gris">Se libera lo apartado y se repone el inventario.</p>
+          <p className="text-xs text-gris">{enCamino ? SE_REPONE_EN_CAMINO : SE_REPONE}</p>
           <div className="flex gap-2">
             <button type="button" disabled={pendiente} className={`flex-1 ${CLASES.peligro}`} onClick={cancelarTienda}>
               ✕ Confirmar cancelación
@@ -311,9 +324,10 @@ export function CancelarPedido({
             <input
               id={campo("cuando")}
               type="datetime-local"
+              max={ahora}
               className={CLASES.campo}
-              value={fecha}
-              onChange={(e) => setFecha(e.target.value)}
+              value={fechaHora}
+              onChange={(e) => setFechaHora(e.target.value)}
             />
           </div>
           {casillaTelefono}

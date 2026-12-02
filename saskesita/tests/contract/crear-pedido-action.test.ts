@@ -35,7 +35,7 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { getUser: m.getUser } }) }));
 vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: m.crearClienteAdmin }));
-vi.mock("@/lib/datos/pedidos", () => ({ obtenerConfigCheckout: m.obtenerConfigCheckout, obtenerPedidoPublico: vi.fn() }));
+vi.mock("@/lib/datos/pedidos", () => ({ obtenerConfigCheckout: m.obtenerConfigCheckout }));
 vi.mock("@/lib/datos/version-esquema", () => ({ versionEsquema: m.versionEsquema, ESQUEMA_MINIMO: 36 }));
 vi.mock("@/lib/pagos/mercadopago", () => ({
   mercadoPagoActivo: (c: { mercadoPagoActivo: boolean }) => c.mercadoPagoActivo,

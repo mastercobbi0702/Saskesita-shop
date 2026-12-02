@@ -11,6 +11,7 @@ import {
   normalizarNumeroPedido,
   opcionesDevolucion,
   puedeTransferirYa,
+  recibirCancelaElPedido,
   saleSolaEl,
   semaforoPropuesta,
   semaforoReclamacion,
@@ -113,5 +114,51 @@ describe("opcionesDevolucion, titularCoincide y normalizarNumeroPedido", () => {
     }
     expect(normalizarNumeroPedido("SK-123456")).toBe("SK-123456");
     expect(normalizarNumeroPedido("hola")).toBeNull();
+  });
+});
+
+/**
+ * 3k · Tarea 17 · «Marcar recibida»: el texto de confirmación sigue la regla de
+ * `marcar_devolucion_recibida` (0036): el pedido se cancela solo si no queda un
+ * renglón vivo fuera de las piezas y no hay espera de preventa (`v_espera`).
+ */
+describe("recibirCancelaElPedido (regla de marcar_devolucion_recibida)", () => {
+  const r = (id: string, extra: Record<string, unknown> = {}) => ({ id, cancelado_en: null, es_preventa: false, ...extra });
+  const base = { pedido_item_ids: null as string[] | null, estado: "entregado", existencia_enviada_en: null as string | null };
+
+  it("sin piezas elegidas y sin espera: cancela", () => {
+    expect(recibirCancelaElPedido({ ...base, renglones: [r("a"), r("b")] })).toBe(true);
+  });
+
+  it("piezas elegidas que son todas las vivas (marcadas a mano): cancela aunque la devolución diga ids", () => {
+    expect(recibirCancelaElPedido({ ...base, pedido_item_ids: ["a", "b"], renglones: [r("a"), r("b")] })).toBe(true);
+  });
+
+  it("un renglón ya cancelado fuera de la lista no cuenta como vivo", () => {
+    const renglones = [r("a"), r("b", { cancelado_en: "2026-09-01T00:00:00Z" })];
+    expect(recibirCancelaElPedido({ ...base, pedido_item_ids: ["a"], renglones })).toBe(true);
+  });
+
+  it("devolución parcial (queda un renglón vivo fuera): no cancela", () => {
+    expect(recibirCancelaElPedido({ ...base, pedido_item_ids: ["a"], renglones: [r("a"), r("b")] })).toBe(false);
+  });
+
+  it("pedido_item_ids nulo con espera de preventa: no cancela (solo vuelven las piezas de existencia)", () => {
+    const renglones = [r("a"), r("b", { es_preventa: true })];
+    for (const estado of ["preventa_anticipo", "por_validar", "pagado", "en_preparacion"]) {
+      expect(recibirCancelaElPedido({ ...base, estado, existencia_enviada_en: "2026-09-10T00:00:00Z", renglones })).toBe(false);
+    }
+  });
+
+  it("con lo de existencia enviado pero el pedido ya entregado, no hay espera: cancela", () => {
+    const renglones = [r("a"), r("b", { es_preventa: true })];
+    expect(recibirCancelaElPedido({ ...base, estado: "entregado", existencia_enviada_en: "2026-09-10T00:00:00Z", renglones })).toBe(true);
+  });
+
+  it("nada que reingresar (todo cancelado o solo preventa en espera): queda recibida, no cancela", () => {
+    const cancelado = { cancelado_en: "2026-09-01T00:00:00Z" };
+    expect(recibirCancelaElPedido({ ...base, pedido_item_ids: ["a"], renglones: [r("a", cancelado), r("b")] })).toBe(false);
+    const espera = { ...base, estado: "pagado", existencia_enviada_en: "2026-09-10T00:00:00Z" };
+    expect(recibirCancelaElPedido({ ...espera, renglones: [r("p", { es_preventa: true })] })).toBe(false);
   });
 });

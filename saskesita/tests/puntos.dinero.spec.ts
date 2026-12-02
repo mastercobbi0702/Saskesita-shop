@@ -30,7 +30,7 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "./helpers/siembra";
-import { conComprobante } from "./helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "./helpers/pedido-confiable";
 import type { Page } from "@playwright/test";
 
 const CLAVE_CARRITO = "saskesita_carrito_v1";
@@ -127,7 +127,7 @@ async function validarPagoDe(jefa: UsuarioPrueba, pedidoId: string) {
     .limit(1)
     .single();
   await conComprobante(pago!.id as string);
-  const { error } = await jefa.sb.rpc("validar_pago", {
+  const { error } = await rpcComoPersonal(jefa, "validar_pago", {
     p_pago_id: pago!.id,
     aprobar: true,
   });

@@ -4,6 +4,7 @@ import { paginaSegura } from "@/lib/datos/paginacion";
 import {
   bpDe,
   opcionesDevolucion,
+  recibirCancelaElPedido,
   type CausaCompensacion,
   type EstadoCompensacion,
   type OpcionCompensacion,
@@ -321,6 +322,7 @@ export interface RenglonDevolucion {
   variante_desc: string | null;
   cantidad: number;
   cancelado_en: string | null;
+  es_preventa: boolean;
 }
 
 export interface FilaDevolucion {
@@ -343,16 +345,24 @@ export interface FilaDevolucion {
   nota: string | null;
   /** Lo pagado que falta compensar: el tope de una compensación manual (A.2). */
   bp: number;
+  /** «Marcar recibida» (revocación) cancela el pedido: la regla de `marcar_devolucion_recibida`, calculada aquí. */
+  cancela_al_recibir: boolean;
 }
 
-interface DevolucionCruda extends Omit<FilaDevolucion, "pedido" | "renglones" | "bp"> {
-  pedidos: (PedidoConDinero & { pedido_items: RenglonDevolucion[] }) | (PedidoConDinero & { pedido_items: RenglonDevolucion[] })[];
+type PedidoDeDevolucion = PedidoConDinero & {
+  existencia_enviada_en: string | null;
+  pedido_items: RenglonDevolucion[];
+};
+
+interface DevolucionCruda extends Omit<FilaDevolucion, "pedido" | "renglones" | "bp" | "cancela_al_recibir"> {
+  pedidos: PedidoDeDevolucion | PedidoDeDevolucion[];
 }
 
 const COLUMNAS_DEVOLUCION =
   "id, tipo, estado, pedido_item_ids, solicitada_en, avisado_en, origen_aviso, enviado_en, guia_regreso, " +
   "medio_regreso, punto_entrega, responder_antes_de, recibida_en, evidencias, nota, " +
-  `pedidos(${COLUMNAS_DINERO}, pedido_items(id, producto_nombre, variante_desc, cantidad, cancelado_en))`;
+  `pedidos(${COLUMNAS_DINERO}, existencia_enviada_en, ` +
+  "pedido_items(id, producto_nombre, variante_desc, cantidad, cancelado_en, es_preventa))";
 
 export async function cargarDevoluciones(
   sb: SupabaseClient,
@@ -375,12 +385,19 @@ export async function cargarDevoluciones(
     total: count ?? data.length,
     filas: (data as unknown as DevolucionCruda[]).map((d) => {
       const { pedidos, ...resto } = d;
-      const p = uno(pedidos) as PedidoConDinero & { pedido_items: RenglonDevolucion[] };
+      const p = uno(pedidos) as PedidoDeDevolucion;
+      const renglones = (p.pedido_items ?? []).map((r) => ({ ...r, cantidad: Number(r.cantidad) }));
       return {
         ...resto,
         pedido: pedidoDe(p),
-        renglones: (p.pedido_items ?? []).map((r) => ({ ...r, cantidad: Number(r.cantidad) })),
+        renglones,
         bp: bpDe(p.pagos ?? [], p.compensaciones ?? []),
+        cancela_al_recibir: recibirCancelaElPedido({
+          pedido_item_ids: resto.pedido_item_ids,
+          estado: p.estado,
+          existencia_enviada_en: p.existencia_enviada_en,
+          renglones,
+        }),
       };
     }),
   };

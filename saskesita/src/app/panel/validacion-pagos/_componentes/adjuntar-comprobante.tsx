@@ -8,6 +8,7 @@ import {
 } from "@/lib/datos/acciones-revision";
 import { createClient } from "@/lib/supabase/client";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
+import { useAhoraLocal } from "../../_componentes/ahora-local";
 
 const ACEPTA = "image/png,image/jpeg,image/webp,application/pdf";
 
@@ -23,6 +24,7 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
   const [archivo, setArchivo] = useState<File | null>(null);
   const [nota, setNota] = useState("");
   const [fecha, setFecha] = useState("");
+  const ahora = useAhoraLocal();
 
   async function subir(f: File) {
     const prep = await prepararAdjuntoPanelAction({ pagoId, mime: f.type, tamano: f.size });
@@ -34,15 +36,25 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
     return confirmarAdjuntoPanelAction({ pagoId, ruta: prep.datos.ruta, nota, fechaTransferencia: fecha || null });
   }
 
+  // Al abrir, el formulario arranca vacío: «Volver» no deja el archivo, la nota ni la fecha de la vez anterior.
   function abrir(cual: null | "archivo" | "banco") {
     avisar(null);
+    setArchivo(null);
+    setNota("");
+    setFecha("");
     setModo(cual);
   }
 
   const campoFecha = (
     <label className="block">
       <span className={CLASES.etiqueta}>Fecha de la transferencia (de tu estado de cuenta)</span>
-      <input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} className={CLASES.campo} />
+      <input
+        type="date"
+        max={ahora?.slice(0, 10)}
+        value={fecha}
+        onChange={(e) => setFecha(e.target.value)}
+        className={CLASES.campo}
+      />
     </label>
   );
   const volver = (
@@ -65,7 +77,7 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
         </label>
         <label className="block">
           <span className={CLASES.etiqueta}>Nota (opcional)</span>
-          <input value={nota} onChange={(e) => setNota(e.target.value)} className={CLASES.campo} />
+          <input value={nota} maxLength={500} onChange={(e) => setNota(e.target.value)} className={CLASES.campo} />
         </label>
         {campoFecha}
         <div className="flex flex-wrap gap-2">
@@ -89,7 +101,13 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
       <div className="space-y-2">
         <label className="block">
           <span className={CLASES.etiqueta}>Qué viste en tu banco (monto, hora, banco)</span>
-          <textarea rows={2} value={nota} onChange={(e) => setNota(e.target.value)} className={CLASES.campo} />
+          <textarea
+            rows={2}
+            maxLength={500}
+            value={nota}
+            onChange={(e) => setNota(e.target.value)}
+            className={CLASES.campo}
+          />
         </label>
         {campoFecha}
         <div className="flex flex-wrap gap-2">

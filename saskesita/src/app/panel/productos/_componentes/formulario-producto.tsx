@@ -9,6 +9,7 @@ import {
   type VarianteInput,
 } from "@/lib/datos/acciones-productos";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { conFallo } from "@/lib/errores/codigos";
 import { validarProducto } from "@/lib/productos/validar";
 import type { AnticipoPct, EstadoProducto } from "@/types/database";
 import type { CategoriaOpcion } from "@/lib/datos/productos-admin";
@@ -277,9 +278,10 @@ export function FormularioProducto({
     }
 
     startTransition(async () => {
-      const res = esEdicion
-        ? await actualizarProductoAction(producto!.id, payload)
-        : await crearProductoAction(payload);
+      // conFallo: una red caída no manda el panel al error.tsx ni pierde lo capturado.
+      const res = await conFallo(
+        esEdicion ? actualizarProductoAction(producto!.id, payload) : crearProductoAction(payload),
+      );
 
       if (!res.ok) {
         setError(res.error);

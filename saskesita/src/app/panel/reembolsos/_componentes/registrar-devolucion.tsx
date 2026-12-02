@@ -9,7 +9,7 @@ import {
 import { conFallo } from "@/lib/errores/codigos";
 import { ETIQUETA_TIPO_DEVOLUCION, type TipoDevolucion } from "@/lib/reembolsos/presentacion";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
-import { useAhoraLocal } from "./registrar-compensacion";
+import { useAhoraLocal } from "../../_componentes/ahora-local";
 
 const TIPOS = Object.keys(ETIQUETA_TIPO_DEVOLUCION) as TipoDevolucion[];
 

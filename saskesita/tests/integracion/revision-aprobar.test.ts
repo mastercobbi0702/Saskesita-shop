@@ -15,7 +15,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import {
   avisosDePedido,
   cancelarComo,
@@ -184,7 +184,7 @@ describe.skipIf(!HAY_DB)("3b · aprobar_revision", () => {
   it("NO_REACTIVABLE: cancelado por el panel, o por plazo hace más de 7 días", async () => {
     const v = await crearVariante({ precio: 300, stock: 5 });
     const porPanel = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
-    await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: porPanel.id, p_motivo: "Lo canceló la dueña" });
+    await rpcComoPersonal(jefa, "cancelar_pedido", { p_pedido_id: porPanel.id, p_motivo: "Lo canceló la dueña" });
     await conComprobante(porPanel.pagoId);
     expect((await aprobar(aux, porPanel.pagoId)).error?.message ?? "").toContain("NO_REACTIVABLE");
 

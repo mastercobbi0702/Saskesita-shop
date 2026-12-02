@@ -7,6 +7,7 @@ import {
   avisoDelRechazo,
   esPdf,
   etiquetaConcepto,
+  fechaHoraPanel,
   intentoDe,
   motivoNoReactivable,
   plazoTrasRechazo,
@@ -143,5 +144,12 @@ describe("pestanaDe", () => {
     expect(pestanaDe("esperando")).toBe("esperando");
     expect(pestanaDe("<script>")).toBe("por-revisar");
     expect(pestanaDe(undefined)).toBe("por-revisar");
+  });
+});
+
+describe("fechaHoraPanel (3i n.º 9)", () => {
+  it("trae el año: en el detalle una fecha de diciembre no se confunde con la del año pasado", () => {
+    expect(fechaHoraPanel("2026-12-05T18:30:00Z")).toMatch(/2026/);
+    expect(fechaHoraPanel("2027-01-05T18:30:00Z")).toMatch(/2027/);
   });
 });

@@ -12,7 +12,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { envejecerPedido, pedidoDe, pedir, sql } from "../helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
 
@@ -62,7 +62,7 @@ describe.skipIf(!HAY_DB)("3b · trigger 13 de puntos (0036)", () => {
 
     // Pago tardío: el comprobante llega y la dueña aprueba (T16).
     await conComprobante(p.pagoId);
-    const r = await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true });
+    const r = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true });
     expect(r.error, r.error?.message).toBeNull();
     expect((await pedidoDe(p.id)).estado).toBe("pagado");
     expect(await puntosDe(clienta.clienteId!)).toBe(8);
@@ -91,7 +91,7 @@ describe.skipIf(!HAY_DB)("3b · trigger 13 de puntos (0036)", () => {
     );
 
     await conComprobante(p.pagoId);
-    const r = await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true });
+    const r = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true });
     expect(r.error, r.error?.message).toBeNull();
 
     expect(await puntosDe(clienta.clienteId!), "floor((800 − 300) / 100)").toBe(5);

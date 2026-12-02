@@ -145,6 +145,7 @@ export function estadoAviso(a: AvisoDetalle): string {
 export function resumenBitacora(e: EntradaBitacora): string {
   if (e.accion === "CORREGIR_CORREO") return "Se corrigió el correo";
   if (e.tabla === "pedidos" && e.accion === "INSERT") return "Pedido creado";
+  if (e.accion === "PEDIR_ENVIO_EXISTENCIA") return "La clienta pidió el envío de lo de existencia";
   // `pedidos` no tiene columna para la paquetería de lo de existencia: solo queda aquí (3d n.º 8).
   if (e.accion === "ENVIAR_EXISTENCIA") {
     return `Lo de existencia salió por ${nombrePaqueteria(e.datos_despues?.paqueteria as string | undefined)} · guía ${e.datos_despues?.guia ?? "—"}`;

@@ -3,6 +3,7 @@ import {
   estadoAviso,
   hoyCentro,
   resumenBitacora,
+  resumirAccesos,
   resumirPreventa,
   type AvisoDetalle,
   type RenglonDetalle,
@@ -110,5 +111,62 @@ describe("resumenBitacora · lo de existencia (residual 3d n.º 8)", () => {
         datos_despues: { paqueteria: "estafeta", guia: "EST123456" },
       }),
     ).toBe("Lo de existencia salió por Estafeta · guía EST123456");
+  });
+});
+
+describe("resumenBitacora · la clienta pidió lo de existencia (3i n.º 9)", () => {
+  it("PEDIR_ENVIO_EXISTENCIA sale con su etiqueta, no en crudo", () => {
+    const e = {
+      id: 3, creado_en: "2026-11-28T10:00:00Z", tabla: "pedidos", accion: "PEDIR_ENVIO_EXISTENCIA",
+      datos_antes: null, datos_despues: { origen: "whatsapp", nota: "Lo quiero ya" },
+    };
+    const texto = resumenBitacora(e);
+    expect(texto).not.toMatch(/PEDIR_ENVIO_EXISTENCIA/);
+    expect(texto).toMatch(/pidió el envío de lo de existencia/);
+  });
+});
+
+/** 3k · Tarea 17 (3i n.º 6): resumirAccesos cuenta solo enlaces vigentes (no vencidos ni revocados). */
+describe("resumirAccesos", () => {
+  const AHORA = Date.parse("2026-11-28T18:00:00Z");
+  const MAS = "2026-12-28T18:00:00Z";
+  const MENOS = "2026-10-28T18:00:00Z";
+  const falso = (data: unknown, error: unknown = null) =>
+    ({ from: () => ({ select: () => ({ eq: async () => ({ data, error }) }) }) }) as never;
+  const fila = (extra: Record<string, unknown> = {}) => ({ expira_en: MAS, ultimo_uso_en: null, revocado_en: null, ...extra });
+
+  it("sin cliente de servicio o con error de lectura devuelve null (no un resumen vacío)", async () => {
+    expect(await resumirAccesos(null, "p", AHORA)).toBeNull();
+    expect(await resumirAccesos(falso(null, { message: "x" }), "p", AHORA)).toBeNull();
+    expect(await resumirAccesos(falso(null), "p", AHORA)).toBeNull();
+  });
+
+  it("vigente: sin vencer ni revocar", async () => {
+    expect(await resumirAccesos(falso([fila()]), "p", AHORA)).toEqual({ total: 1, vigentes: 1, ultimoUsoEn: null });
+  });
+
+  it("vencido: expira_en en el pasado no es vigente", async () => {
+    expect(await resumirAccesos(falso([fila({ expira_en: MENOS })]), "p", AHORA)).toMatchObject({ total: 1, vigentes: 0 });
+  });
+
+  it("revocado: aunque no haya vencido, no es vigente", async () => {
+    expect(await resumirAccesos(falso([fila({ revocado_en: MENOS })]), "p", AHORA)).toMatchObject({ total: 1, vigentes: 0 });
+  });
+
+  it("usado: el último uso es el más reciente de todos, y un enlace usado puede seguir vigente", async () => {
+    const filas = [
+      fila({ ultimo_uso_en: "2026-11-01T10:00:00Z" }),
+      fila({ ultimo_uso_en: "2026-11-20T10:00:00Z", expira_en: MENOS }),
+      fila(),
+    ];
+    expect(await resumirAccesos(falso(filas), "p", AHORA)).toEqual({
+      total: 3,
+      vigentes: 2,
+      ultimoUsoEn: "2026-11-20T10:00:00Z",
+    });
+  });
+
+  it("sin accesos: total 0", async () => {
+    expect(await resumirAccesos(falso([]), "p", AHORA)).toEqual({ total: 0, vigentes: 0, ultimoUsoEn: null });
   });
 });

@@ -95,7 +95,7 @@ export function whatsappDe(telefono: string | null): string | null {
 }
 
 export function fechaHoraPanel(iso: string): string {
-  return formatearInstante(iso, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return formatearInstante(iso, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 /**

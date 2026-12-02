@@ -164,7 +164,7 @@ export function PanelAccionesPedido({
             onChange={(e) => setGuia(e.target.value)}
             disabled={pendiente}
             placeholder="Número de guía de la paquetería…"
-            className="w-full rounded-[10px] border border-linea bg-white px-3 py-2.5 text-sm text-tinta outline-none placeholder:text-gris/70 focus:border-dorado disabled:opacity-60"
+            className="w-full rounded-[10px] border border-linea bg-white px-3 py-2.5 text-sm text-tinta outline-none placeholder:text-gris focus:border-dorado disabled:opacity-60"
           />
           {notaExistencia ? (
             <p className="mt-1.5 rounded-[10px] border border-dashed border-linea bg-crema p-2 text-xs text-gris">

@@ -39,7 +39,7 @@ export interface FilaEnvio {
   estado: EstadoPedido;
   total: number;
   metodoPago: MetodoPago | null;
-  /** Contra entrega con su pago todavía pendiente: muestra «Pagado» / «Entregado y pagado». */
+  /** Contra entrega con su pago pendiente y abierto (sin `cerrado_en`): muestra «Pagado» / «Entregado y pagado». */
   cobroPendiente: boolean;
   paqueteria: Paqueteria | null;
   guiaTracking: string | null;
@@ -66,7 +66,7 @@ interface PedidoEnvioRow {
   direccion_envio: DireccionSnapshot | null;
   creado_en: string;
   pedido_items: { cantidad: number }[] | null;
-  pagos: { estado: EstadoPago }[] | null;
+  pagos: { estado: EstadoPago; cerrado_en: string | null }[] | null;
 }
 
 const SELECT_ENVIO =
@@ -89,7 +89,7 @@ export async function listarPedidosEnvio(
 
   let consulta = supabase
     .from("pedidos")
-    .select(SELECT_ENVIO + (conCobro ? "pagos!inner(estado)" : "pagos(estado)"), { count: "exact" })
+    .select(SELECT_ENVIO + (conCobro ? "pagos!inner(estado, cerrado_en)" : "pagos(estado, cerrado_en)"), { count: "exact" })
     .order("creado_en", { ascending: false })
     .range(desde, hasta);
 
@@ -99,7 +99,8 @@ export async function listarPedidosEnvio(
     consulta = consulta
       .eq("metodo_pago", "contra_entrega")
       .in("estado", ESTADOS_CONTRA_ENTREGA)
-      .eq("pagos.estado", "pendiente");
+      .eq("pagos.estado", "pendiente")
+      .is("pagos.cerrado_en", null);
   } else if (filtro && ESTADOS_ENVIO.includes(filtro as EstadoPedido)) {
     consulta = consulta.eq("estado", filtro);
   } else {
@@ -118,7 +119,7 @@ export async function listarPedidosEnvio(
     total: p.total,
     metodoPago: p.metodo_pago,
     cobroPendiente:
-      p.metodo_pago === "contra_entrega" && (p.pagos ?? []).some((pg) => pg.estado === "pendiente"),
+      p.metodo_pago === "contra_entrega" && (p.pagos ?? []).some((pg) => pg.estado === "pendiente" && pg.cerrado_en === null),
     paqueteria: p.paqueteria,
     guiaTracking: p.guia_tracking,
     guiaExistencia: p.guia_existencia,

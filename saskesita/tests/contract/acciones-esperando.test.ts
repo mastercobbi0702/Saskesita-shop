@@ -22,7 +22,11 @@ vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
 // El correo "activo" con un pedido legible haría que cualquier envío directo se notara en `enviarCorreo`.
 vi.mock("@/lib/correo/resend", () => ({ correoActivo: () => true, enviarCorreo: m.enviarCorreo }));
 
-import { entregarContraEntregaAction, registrarPagoEfectivoAction } from "@/lib/datos/acciones-admin";
+import {
+  ajustarInventarioAction,
+  entregarContraEntregaAction,
+  registrarPagoEfectivoAction,
+} from "@/lib/datos/acciones-admin";
 import { reenviarEnlaceAction } from "@/lib/datos/acciones-enlaces-panel";
 import { iniciarPlazoLiquidacionAction } from "@/lib/datos/acciones-preventa";
 import { clienteFalso } from "../helpers/panel-falso";
@@ -95,5 +99,25 @@ describe("contra entrega", () => {
       clienteFalso({ entregar_contra_entrega: { data: null, error: { message: "SIN_STOCK_TARDIO" } } }),
     );
     expect(await entregarContraEntregaAction(PEDIDO)).toMatchObject({ ok: false, codigo: "SIN_STOCK_TARDIO" });
+  });
+});
+
+describe("ajustarInventarioAction (3k · origen)", () => {
+  it("exige el mismo origen antes de tocar el inventario", async () => {
+    const sb = clienteFalso({ ajustar_inventario: { data: { stock_actual: 7 }, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    const r = await ajustarInventarioAction("33333333-3333-4333-8333-333333333333", 2, "reabasto");
+    expect(r).toEqual({ ok: true, stock: 7 });
+    expect(m.exigirMismoOrigen).toHaveBeenCalledTimes(1);
+  });
+
+  it("con un origen ajeno lanza ORIGEN_INVALIDO y no llama a la RPC", async () => {
+    m.exigirMismoOrigen.mockRejectedValueOnce(new Error("ORIGEN_INVALIDO"));
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await expect(ajustarInventarioAction("33333333-3333-4333-8333-333333333333", 2)).rejects.toThrow(
+      "ORIGEN_INVALIDO",
+    );
+    expect(sb.rpc).not.toHaveBeenCalled();
   });
 });

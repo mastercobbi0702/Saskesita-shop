@@ -71,6 +71,10 @@ test.describe("E2E · Comprobante en PDF desde Safari de iPhone", () => {
     });
     const [pestana] = await Promise.all([page.waitForEvent("popup"), enlace.tap()]);
     expect(pestana).toBeTruthy();
-    expect(await llego).toContain("application/pdf");
+    // Con su propio tope: si no llega ni la respuesta firmada ni la descarga, falla en 20 s y dice qué faltó.
+    const sinPdf = new Promise<never>((_, rechazar) =>
+      setTimeout(() => rechazar(new Error("No llegó el PDF firmado ni la descarga en 20 s")), 20_000),
+    );
+    expect(await Promise.race([llego, sinPdf])).toContain("application/pdf");
   });
 });

@@ -31,7 +31,7 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
-import { conComprobante, rechazoDeLegado } from "../helpers/pedido-confiable";
+import { conComprobante, rechazoDeLegado, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { envejecerPedido, rondaDe } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
@@ -92,7 +92,7 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
 
     // Se cobra el mixto: sus 2 piezas se VENDEN y queda en preventa_anticipo.
     await conComprobante(mixto.pagoId);
-    await jefa.sb.rpc("validar_pago", { p_pago_id: mixto.pagoId, aprobar: true });
+    await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: mixto.pagoId, aprobar: true });
     const { data: tras } = await DB.from("pedidos")
       .select("estado")
       .eq("id", mixto.id)
@@ -104,7 +104,7 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
     });
 
     // Se cancela el mixto: sus 2 piezas VUELVEN y la reserva ajena se respeta.
-    const c = await jefa.sb.rpc("cancelar_pedido", {
+    const c = await rpcComoPersonal(jefa, "cancelar_pedido", {
       p_pedido_id: mixto.id,
       p_motivo: "La clienta canceló",
     });
@@ -130,7 +130,7 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
     });
 
     // Cancelarlo después NO debe volver a liberar.
-    await jefa.sb.rpc("cancelar_pedido", {
+    await rpcComoPersonal(jefa, "cancelar_pedido", {
       p_pedido_id: rechazado.id,
       p_motivo: "Comprobante inválido",
     });
@@ -160,7 +160,7 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
 
     // Cancelarlo libera sus 2 piezas; cancelarlo otra vez no libera de más.
     for (let i = 0; i < 2; i++) {
-      await jefa.sb.rpc("cancelar_pedido", {
+      await rpcComoPersonal(jefa, "cancelar_pedido", {
         p_pedido_id: rechazado.id,
         p_motivo: "Comprobante inválido",
       });
@@ -228,7 +228,7 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
   it("(control) cancelar un pedido sin pagar sigue liberando su reserva", async () => {
     const pieza = await crearVariante({ precio: 300, stock: 5 });
     const p = await pedir([{ variante_id: pieza.varianteId, cantidad: 2 }]);
-    await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: p.id, p_motivo: "x" });
+    await rpcComoPersonal(jefa, "cancelar_pedido", { p_pedido_id: p.id, p_motivo: "x" });
     expect(await inventarioDe(pieza.varianteId)).toEqual({
       stock_actual: 5,
       stock_reservado: 0,
@@ -239,9 +239,9 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
     const pieza = await crearVariante({ precio: 300, stock: 5 });
     const p = await pedir([{ variante_id: pieza.varianteId, cantidad: 2 }]);
     await conComprobante(p.pagoId);
-    await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true });
-    await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: p.id, p_motivo: "x" });
-    await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: p.id, p_motivo: "x" }); // idempotente
+    await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true });
+    await rpcComoPersonal(jefa, "cancelar_pedido", { p_pedido_id: p.id, p_motivo: "x" });
+    await rpcComoPersonal(jefa, "cancelar_pedido", { p_pedido_id: p.id, p_motivo: "x" }); // idempotente
     expect(await inventarioDe(pieza.varianteId)).toEqual({
       stock_actual: 5,
       stock_reservado: 0,

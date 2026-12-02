@@ -7,8 +7,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function simularFetch(status: number) {
-  const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status }));
+function simularFetch(status: number, cuerpo = "{}") {
+  const fetchMock = vi.fn().mockResolvedValue(new Response(cuerpo, { status }));
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
@@ -33,6 +33,17 @@ describe("enviarCorreo (§3.8)", () => {
       text: "Hola",
       reply_to: "tienda@ejemplo.test",
     });
+  });
+
+  it("en un error de Resend devuelve su código (`name`) para distinguir los 409", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_de_prueba");
+    simularFetch(409, '{"statusCode":409,"name":"concurrent_idempotent_requests","message":"x"}');
+    const op = { para: "a@ejemplo.test", asunto: "x", html: "x" };
+    expect(await enviarCorreo(op)).toEqual({ ok: false, status: 409, codigo: "concurrent_idempotent_requests" });
+    simularFetch(500, "<html>no es JSON</html>");
+    expect(await enviarCorreo(op)).toEqual({ ok: false, status: 500 });
+    simularFetch(200, '{"id":"re_1","name":"no es un error"}');
+    expect(await enviarCorreo(op)).toEqual({ ok: true, status: 200 });
   });
 
   it("sin opciones extra no manda esas cabeceras ni campos (llamados anteriores)", async () => {

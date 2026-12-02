@@ -17,6 +17,7 @@ import {
   crearPedidoPrueba,
   enTransaccion,
   type PedidoPrueba,
+  rpcComoPersonal,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 
@@ -58,7 +59,7 @@ describe.skipIf(!HAY_DB)("3a · relleno B1–B12 e informe", () => {
     pvCuenta = await crearPedidoPrueba({ cliente: u, preventa: true, precio: 1000 });
     for (const p of [...pv, pvCuenta]) {
       await conComprobante(p.pagoId);
-      const r = await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true });
+      const r = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true });
       expect(r.error, r.error?.message).toBeNull();
     }
   }, 180_000);

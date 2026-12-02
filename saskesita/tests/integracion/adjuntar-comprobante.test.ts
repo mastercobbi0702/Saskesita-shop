@@ -12,7 +12,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { comprobantesDe, pagoDe, pedidoDe, pedir, sql } from "../helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
 
@@ -114,7 +114,7 @@ describe.skipIf(!HAY_DB)("3b · adjuntar_comprobante_panel", () => {
 
   it("se permite en un pedido cancelado: sale en «Pagos tardíos» como adjuntado por el panel", async () => {
     const p = await unPedido();
-    await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: p.id, p_motivo: "Lo canceló la dueña" });
+    await rpcComoPersonal(jefa, "cancelar_pedido", { p_pedido_id: p.id, p_motivo: "Lo canceló la dueña" });
 
     const r = await adjuntar(aux, p.pagoId);
     expect(r.error, r.error?.message).toBeNull();
@@ -144,7 +144,7 @@ describe.skipIf(!HAY_DB)("3b · adjuntar_comprobante_panel", () => {
     expect((await adjuntar(clienta, p.pagoId)).error?.message ?? "").toContain("ROL_INSUFICIENTE");
 
     await conComprobante(p.pagoId);
-    expect((await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true })).error).toBeNull();
+    expect((await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true })).error).toBeNull();
     expect((await adjuntar(aux, p.pagoId)).error?.message ?? "").toContain("PAGO_NO_PENDIENTE");
   }, 120_000);
 });

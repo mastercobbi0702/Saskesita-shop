@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { avisoDelRechazo } from "@/lib/comprobantes/revision";
 import {
   aprobarRevisionAction,
@@ -12,8 +12,11 @@ import {
 import type { FilaRonda } from "@/lib/datos/comprobantes-admin";
 import { pesos } from "@/lib/formato";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
+import { useAhoraLocal } from "../../_componentes/ahora-local";
 
 type Abierto = null | "aprobar" | "compensar" | "rechazar" | "cerrar";
+
+const TEXTO_CAIDA = "El pedido se cancela y se libera lo apartado: se registra el pago y nace una compensación para la clienta.";
 
 const MOTIVOS_CIERRE: { valor: MotivoCierre; texto: string }[] = [
   { valor: "no_corresponde", texto: "No corresponde a este pedido" },
@@ -49,6 +52,15 @@ export function AccionesRonda({
   const [faltante, setFaltante] = useState("");
   const [motivoCierre, setMotivoCierre] = useState<MotivoCierre>("no_corresponde");
   const [nota, setNota] = useState("");
+  const ahora = useAhoraLocal();
+  // El botón que se pulsó desaparece al cambiar de vista: el foco pasa a la vista nueva (no a <body>).
+  const vista = useRef<HTMLDivElement>(null);
+  const vistaPrevia = useRef(abierto);
+  useEffect(() => {
+    if (vistaPrevia.current === abierto) return;
+    vistaPrevia.current = abierto;
+    vista.current?.focus();
+  }, [abierto]);
 
   const base = {
     pagoId: fila.pago_id,
@@ -64,14 +76,17 @@ export function AccionesRonda({
   function aprobar(modo: ModoAprobacion) {
     const monto = coincide ? fila.monto : Number(recibido);
     if (!Number.isFinite(monto) || monto <= 0) return avisar("Escribe el monto que recibiste.");
-    ejecutar(() =>
-      aprobarRevisionAction({
-        ...base,
-        montoRecibido: monto,
-        referencia,
-        modo,
-        fechaTransferencia: fechaTransferencia || null,
-      }),
+    ejecutar(
+      () =>
+        aprobarRevisionAction({
+          ...base,
+          montoRecibido: monto,
+          referencia,
+          modo,
+          fechaTransferencia: fechaTransferencia || null,
+        }),
+      // Con el pedido abierto, compensar es una caída total (_caida_total): se cancela y se libera lo apartado.
+      modo === "registrar_y_compensar" && !tardio ? `¿Registrar el pago y compensar? ${TEXTO_CAIDA}` : undefined,
     );
   }
 
@@ -103,7 +118,7 @@ export function AccionesRonda({
   if (abierto === "aprobar" || abierto === "compensar") {
     const compensar = abierto === "compensar";
     return (
-      <div className="mt-4 space-y-3 border-t border-linea pt-4">
+      <div ref={vista} tabIndex={-1} className="mt-4 space-y-3 border-t border-linea pt-4">
         <p className={CLASES.titulo}>
           {compensar ? "Registrar el pago y compensar" : tardio ? "Reactivar" : "Aprobar"}
         </p>
@@ -127,13 +142,19 @@ export function AccionesRonda({
         ) : null}
         <label className="block">
           <span className={CLASES.etiqueta}>Clave de rastreo (opcional)</span>
-          <input value={referencia} onChange={(e) => setReferencia(e.target.value)} className={CLASES.campo} />
+          <input
+            value={referencia}
+            maxLength={120}
+            onChange={(e) => setReferencia(e.target.value)}
+            className={CLASES.campo}
+          />
         </label>
         {tardio || compensar ? (
           <label className="block">
             <span className={CLASES.etiqueta}>Fecha de la transferencia (de tu estado de cuenta)</span>
             <input
               type="date"
+              max={ahora?.slice(0, 10)}
               value={fechaTransferencia}
               onChange={(e) => setFechaTransferencia(e.target.value)}
               className={CLASES.campo}
@@ -142,7 +163,9 @@ export function AccionesRonda({
         ) : null}
         {compensar ? (
           <p className="text-xs text-gris">
-            El pedido no se surte: se registra el pago y nace una compensación para la clienta.
+            {tardio
+              ? "El pedido no se surte: se registra el pago y nace una compensación para la clienta."
+              : TEXTO_CAIDA}
           </p>
         ) : null}
         <div className="flex flex-wrap gap-2">
@@ -163,7 +186,7 @@ export function AccionesRonda({
 
   if (abierto === "rechazar") {
     return (
-      <div className="mt-4 space-y-3 border-t border-linea pt-4">
+      <div ref={vista} tabIndex={-1} className="mt-4 space-y-3 border-t border-linea pt-4">
         <p className={CLASES.titulo}>Rechazar la ronda</p>
         <label className="block">
           <span className={CLASES.etiqueta}>Motivo (lo verá la clienta)</span>
@@ -207,7 +230,7 @@ export function AccionesRonda({
 
   if (abierto === "cerrar") {
     return (
-      <div className="mt-4 space-y-3 border-t border-linea pt-4">
+      <div ref={vista} tabIndex={-1} className="mt-4 space-y-3 border-t border-linea pt-4">
         <p className={CLASES.titulo}>Cerrar sin aviso</p>
         <label className="block">
           <span className={CLASES.etiqueta}>Motivo del cierre</span>
@@ -225,7 +248,13 @@ export function AccionesRonda({
         </label>
         <label className="block">
           <span className={CLASES.etiqueta}>Nota interna</span>
-          <textarea rows={2} value={nota} onChange={(e) => setNota(e.target.value)} className={CLASES.campo} />
+          <textarea
+            rows={2}
+            maxLength={500}
+            value={nota}
+            onChange={(e) => setNota(e.target.value)}
+            className={CLASES.campo}
+          />
         </label>
         <p className="text-xs text-gris">
           No se manda correo a la clienta. Úsalo solo si no entró dinero; si entró, registra el pago y compensa.
@@ -243,7 +272,7 @@ export function AccionesRonda({
 
   const bloqueada = tardio && motivoNoReactivable !== null;
   return (
-    <div className="mt-4 border-t border-linea pt-4">
+    <div ref={vista} tabIndex={-1} className="mt-4 border-t border-linea pt-4">
       <div className="flex flex-wrap gap-2">
         <button
           type="button"

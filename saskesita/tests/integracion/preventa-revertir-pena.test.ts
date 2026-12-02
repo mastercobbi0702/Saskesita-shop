@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { compensacionesDe, pedidoDe, rondaDe, sql, type Fila } from "../helpers/pedido-y-pago";
 import {
   codigoDe,
@@ -96,7 +96,7 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
     // La ronda entra como cualquier otra y la dueña la aprueba (aprobar_revision llama a validar_pago_saldo).
     await conComprobante(x.pago);
     expect((await pedidoDe(x.p.id)).estado).toBe("por_validar");
-    datos(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: x.pago, aprobar: true }));
+    datos(await rpcComoPersonal(jefa, "validar_pago_saldo", { p_pago_id: x.pago, aprobar: true }));
     expect((await pedidoDe(x.p.id)).estado).toBe("pagado");
     expect(await inventarioDe(x.p.varianteIds[0]), "la pieza se vendió").toEqual({
       stock_actual: 0,
@@ -112,7 +112,7 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
     expect((await renglonesDe(x.p))[0]).toMatchObject({ cancelado_en: null, piezas_apartadas: 0, saldo: 500 });
 
     await conComprobante(x.pago);
-    expect(codigoDe(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: x.pago, aprobar: true }))).toBe(
+    expect(codigoDe(await rpcComoPersonal(jefa, "validar_pago_saldo", { p_pago_id: x.pago, aprobar: true }))).toBe(
       "SIN_STOCK",
     );
     datos(
@@ -187,7 +187,7 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
     expect((await renglonesDe(x.p)).map((r) => r.piezas_apartadas)).toEqual([1, 1]);
 
     await conComprobante(x.pago);
-    datos(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: x.pago, aprobar: true }));
+    datos(await rpcComoPersonal(jefa, "validar_pago_saldo", { p_pago_id: x.pago, aprobar: true }));
 
     expect((await pedidoDe(x.p.id)).estado).toBe("pagado");
     expect(await inventarioDe(pagada), "la pagada sale una sola vez").toEqual({ stock_actual: 9, stock_reservado: 0 });

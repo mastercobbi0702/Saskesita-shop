@@ -175,7 +175,10 @@ describe.skipIf(!HAY_DB)("cargadores de «Reembolsos y créditos» (3j)", () => 
       estado: "solicitada",
       origen_aviso: "whatsapp",
       evidencias: "Llegó con la caja rota (prueba 3j)",
+      // 3k: el cargador trae existencia_enviada_en y es_preventa y calcula la regla de «Marcar recibida».
+      cancela_al_recibir: true,
     });
+    expect(c.filas[0].renglones[0].es_preventa).toBe(false);
     expect(c.filas[0].responder_antes_de).not.toBeNull();
     expect(c.filas[0].renglones).toHaveLength(1);
     expect(c.filas[0].bp).toBeGreaterThan(0);

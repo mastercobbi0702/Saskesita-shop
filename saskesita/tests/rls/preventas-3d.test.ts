@@ -23,9 +23,10 @@ const PANEL = [
   "public.descartar_oferta_retraso(uuid, text, text)",
   "public.enviar_existencia_mixto(uuid, text, timestamp with time zone, text)",
   "public.enviar_lo_de_existencia(uuid, public.paqueteria, text)",
-  "public.validar_pago_saldo(uuid, boolean)",
   "public.crear_pago_saldo_preventa(uuid)",
 ];
+// Desde la 0037 el panel llega a validar_pago_saldo por aprobar_revision: authenticated ya no la ejecuta.
+const REVOCADA_0037 = "public.validar_pago_saldo(uuid, boolean)";
 const SERVIDOR = ["public.pedir_envio_existencia(text, text, uuid)"];
 const INTERNAS = [
   "public._aprobar_saldo_preventa(uuid)",
@@ -63,6 +64,10 @@ describe.skipIf(!HAY_DB)("RLS · permisos de 3d (0036 §D)", () => {
     for (const f of PANEL) expect(await permisos(f), f).toMatchObject({ anon: false, authenticated: true });
   });
 
+  it("validar_pago_saldo (0037): authenticated ya no; service_role sí", async () => {
+    expect(await permisos(REVOCADA_0037)).toEqual({ anon: false, authenticated: false, service_role: true });
+  });
+
   it("la de servidor: solo service_role", async () => {
     for (const f of SERVIDOR) {
       expect(await permisos(f), f).toEqual({ anon: false, authenticated: false, service_role: true });
@@ -86,7 +91,7 @@ describe.skipIf(!HAY_DB)("RLS · permisos de 3d (0036 §D)", () => {
          from pg_proc p
         where p.oid = any ($1::regprocedure[])
           and (not p.prosecdef or not coalesce('search_path=""' = any (p.proconfig), false))`,
-      [[...PANEL, ...SERVIDOR, ...INTERNAS, ...PROCESOS]],
+      [[...PANEL, REVOCADA_0037, ...SERVIDOR, ...INTERNAS, ...PROCESOS]],
     );
     expect(malas).toEqual([]);
   });

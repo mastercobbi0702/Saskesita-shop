@@ -55,7 +55,7 @@ export function ExtenderEnBloque() {
       </label>
       <label className="block">
         <span className={CLASES.etiqueta}>Motivo</span>
-        <input value={motivo} onChange={(e) => setMotivo(e.target.value)} className={CLASES.campo} />
+        <input value={motivo} maxLength={500} onChange={(e) => setMotivo(e.target.value)} className={CLASES.campo} />
       </label>
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={pendiente} className={CLASES.primario} onClick={confirmar}>

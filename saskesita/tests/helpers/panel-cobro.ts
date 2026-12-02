@@ -48,7 +48,11 @@ export async function adjuntarArchivo(
     p_sha256: createHash("sha256").update(bytes).digest("hex"),
     p_fecha_transferencia: null,
   });
-  if (r.error) throw new Error(`adjuntar: ${r.error.message}`);
+  if (r.error) {
+    // No dejar el objeto huérfano en el bucket si la BD no lo registró.
+    await admin().storage.from("comprobantes").remove([ruta]);
+    throw new Error(`adjuntar: ${r.error.message}`);
+  }
   return ruta;
 }
 
