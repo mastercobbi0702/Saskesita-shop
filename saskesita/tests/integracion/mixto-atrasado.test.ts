@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import {
   avisosDePedido,
   compensacionesDe,
@@ -415,7 +415,7 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
     expect(await vivas(p.id, "envio_no_prestado"), "el envío original sí se presta").toHaveLength(0);
     expect((await renglonesDe(p))[1]).toMatchObject({ cancelado_en: null, saldo: 500, piezas_apartadas: 1 });
 
-    datos(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: pago, aprobar: true }));
+    datos(await rpcComoPersonal(jefa, "validar_pago_saldo", { p_pago_id: pago, aprobar: true }));
     expect(await pedidoDe(p.id)).toMatchObject({ estado: "pagado", guia_tracking: null, entregado_en: null });
     expect(await pagoSaldo(p.id)).toMatchObject({ estado: "aprobado" });
     expect(await vivas(p.id, "envio_no_prestado")).toHaveLength(0);

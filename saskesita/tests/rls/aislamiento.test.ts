@@ -175,7 +175,7 @@ describe.skipIf(!HAY_DB)("RLS · aislamiento entre clientes", () => {
       p_pago_id: UUID_CUALQUIERA,
       aprobar: true,
     });
-    expect(error?.message ?? "").toContain("NO_AUTORIZADO");
+    expect(error?.message ?? "").toMatch(/permission denied for function|NO_AUTORIZADO/);
   });
 
   it("un cliente no puede ejecutar cancelar_pedido", async () => {
@@ -183,7 +183,7 @@ describe.skipIf(!HAY_DB)("RLS · aislamiento entre clientes", () => {
       p_pedido_id: UUID_CUALQUIERA,
       p_motivo: "x",
     });
-    expect(error?.message ?? "").toContain("NO_AUTORIZADO");
+    expect(error?.message ?? "").toMatch(/permission denied for function|NO_AUTORIZADO/);
   });
 
   it("un cliente no puede ejecutar marcar_preventa_lista", async () => {

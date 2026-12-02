@@ -27,7 +27,7 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { rondaDe } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
@@ -119,7 +119,7 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     const p = await apartar(cliente, 850);
 
     await conComprobante(await pagoPendiente(p.id));
-    const r = await jefa.sb.rpc("validar_pago", {
+    const r = await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: true,
     });
@@ -144,7 +144,7 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     const p = await apartar(cliente);
     await conComprobante(await pagoPendiente(p.id));
 
-    const r = await jefa.sb.rpc("validar_pago", {
+    const r = await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: false,
     });
@@ -174,13 +174,13 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     const cliente = await crearUsuario();
     const p = await apartar(cliente, 850);
     await conComprobante(await pagoPendiente(p.id));
-    await jefa.sb.rpc("validar_pago", {
+    await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: true,
     });
     expect(await puntosDe(cliente.clienteId!)).toBe(8);
 
-    const c = await jefa.sb.rpc("cancelar_pedido", {
+    const c = await rpcComoPersonal(jefa, "cancelar_pedido", {
       p_pedido_id: p.id,
       p_motivo: "Prueba de reversión de puntos",
     });
@@ -196,7 +196,7 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     const cliente = await crearUsuario();
     const p = await apartar(cliente);
 
-    await jefa.sb.rpc("cancelar_pedido", {
+    await rpcComoPersonal(jefa, "cancelar_pedido", {
       p_pedido_id: p.id,
       p_motivo: "Nunca pagó",
     });
@@ -208,7 +208,7 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     const cliente = await crearUsuario();
     const p = await apartar(cliente, 850);
     await conComprobante(await pagoPendiente(p.id));
-    await jefa.sb.rpc("validar_pago", {
+    await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: true,
     });
@@ -217,7 +217,7 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     expect(canje.error, canje.error?.message).toBeNull();
     expect(await puntosDe(cliente.clienteId!)).toBe(0);
 
-    await jefa.sb.rpc("cancelar_pedido", {
+    await rpcComoPersonal(jefa, "cancelar_pedido", {
       p_pedido_id: p.id,
       p_motivo: "Canjeó y luego canceló",
     });
@@ -248,7 +248,7 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
 
     // Se cobra el anticipo: el pedido queda en preventa_anticipo, SIN puntos.
     await conComprobante(await pagoPendiente(p.id));
-    await jefa.sb.rpc("validar_pago", {
+    await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: true,
     });
@@ -272,7 +272,7 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
         .error,
     ).toBeNull();
     await conComprobante(await pagoPendiente(p.id));
-    const s = await jefa.sb.rpc("validar_pago_saldo", {
+    const s = await rpcComoPersonal(jefa, "validar_pago_saldo", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: true,
     });
@@ -332,7 +332,7 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     const p = await pedido((r.data as { numero: string }).numero);
 
     await conComprobante(await pagoPendiente(p.id));
-    await jefa.sb.rpc("validar_pago", {
+    await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: true,
     });

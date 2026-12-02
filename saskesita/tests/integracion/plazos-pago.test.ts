@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { DB_URL } from "../helpers/limpieza";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { avisosDePedido, pagoDe, pedidoDe, pedir, revertido, sql } from "../helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
 
@@ -121,12 +121,12 @@ describe.skipIf(!HAY_DB)("3b · extender plazos de pago", () => {
 
   it("no extiende un pedido cancelado, un pago aprobado ni un saldo que espera su aviso", async () => {
     const cancelado = await unPedido();
-    await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: cancelado.id, p_motivo: "Prueba de plazos" });
+    await rpcComoPersonal(jefa, "cancelar_pedido", { p_pedido_id: cancelado.id, p_motivo: "Prueba de plazos" });
     expect((await extender(aux, cancelado.pagoId, 24)).error?.message ?? "").toContain("PEDIDO_CERRADO");
 
     const aprobado = await unPedido();
     await conComprobante(aprobado.pagoId);
-    await jefa.sb.rpc("validar_pago", { p_pago_id: aprobado.pagoId, aprobar: true });
+    await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: aprobado.pagoId, aprobar: true });
     expect((await extender(aux, aprobado.pagoId, 24)).error?.message ?? "").toContain("PAGO_NO_PENDIENTE");
 
     const pv = await crearVariante({ precio: 1000, stock: 0, esPreventa: true });

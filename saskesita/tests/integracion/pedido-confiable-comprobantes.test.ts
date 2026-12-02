@@ -16,6 +16,7 @@ import {
   enTransaccion,
   errorSql,
   type PedidoPrueba,
+  rpcComoPersonal,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 
@@ -36,7 +37,7 @@ describe.skipIf(!HAY_DB)("3a · triggers de comprobantes y vía vieja", () => {
     clienta = await crearUsuario();
     preventa = await crearPedidoPrueba({ cliente: clienta, preventa: true, precio: 1000 });
     await conComprobante(preventa.pagoId);
-    expect((await jefa.sb.rpc("validar_pago", { p_pago_id: preventa.pagoId, aprobar: true })).error).toBeNull();
+    expect((await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: preventa.pagoId, aprobar: true })).error).toBeNull();
   }, 120_000);
 
   afterAll(async () => {

@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { pagoDe, pedidoDe, sql, type Fila } from "../helpers/pedido-y-pago";
 import {
   apartarPorSql,
@@ -40,7 +40,7 @@ describe.skipIf(!HAY_DB)("3d · liquidación del saldo (0036 §D1)", () => {
     expect(await inventarioDe(p.varianteIds[0])).toEqual({ stock_actual: 3, stock_reservado: 1 });
     await conComprobante(pago);
 
-    datos(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: pago, aprobar: true }));
+    datos(await rpcComoPersonal(jefa, "validar_pago_saldo", { p_pago_id: pago, aprobar: true }));
 
     expect((await pedidoDe(p.id)).estado).toBe("pagado");
     expect(await inventarioDe(p.varianteIds[0])).toEqual({ stock_actual: 2, stock_reservado: 0 });
@@ -55,7 +55,7 @@ describe.skipIf(!HAY_DB)("3d · liquidación del saldo (0036 §D1)", () => {
     await sql("update public.pedido_items set piezas_apartadas = 0 where pedido_id = $1", [p.id]);
     await conComprobante(pago);
 
-    const r = await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: pago, aprobar: true });
+    const r = await rpcComoPersonal(jefa, "validar_pago_saldo", { p_pago_id: pago, aprobar: true });
 
     expect(r.error?.message ?? "").toContain("SIN_STOCK");
     expect((await pagoDe(pago)).estado, "no se aprueba a medias").toBe("pendiente");
@@ -75,7 +75,7 @@ describe.skipIf(!HAY_DB)("3d · liquidación del saldo (0036 §D1)", () => {
     expect(Number((await pagoDe(pago)).monto)).toBe(500);
     await conComprobante(pago);
 
-    datos(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: pago, aprobar: true }));
+    datos(await rpcComoPersonal(jefa, "validar_pago_saldo", { p_pago_id: pago, aprobar: true }));
 
     expect(await inventarioDe(p.varianteIds[0])).toEqual({ stock_actual: 1, stock_reservado: 0 });
     expect(await inventarioDe(p.varianteIds[1]), "el cancelado no se vende").toEqual({
@@ -102,7 +102,7 @@ describe.skipIf(!HAY_DB)("3d · liquidación del saldo (0036 §D1)", () => {
     const pago = await apartarPorSql(p);
     await conComprobante(pago);
 
-    const r = await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: pago, aprobar: false });
+    const r = await rpcComoPersonal(jefa, "validar_pago_saldo", { p_pago_id: pago, aprobar: false });
 
     expect(r.error?.message ?? "").toContain("RECHAZO_SOLO_POR_COMPROBANTE");
   });
@@ -138,10 +138,11 @@ describe.skipIf(!HAY_DB)("3d · liquidación del saldo (0036 §D1)", () => {
     expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
   });
 
-  it("permisos: validar_pago_saldo y crear_pago_saldo_preventa para authenticated; el núcleo para nadie", async () => {
-    expect(await permisos("public.validar_pago_saldo(uuid, boolean)")).toMatchObject({
+  it("permisos: crear_pago_saldo_preventa para authenticated; validar_pago_saldo ya no (0037); el núcleo para nadie", async () => {
+    expect(await permisos("public.validar_pago_saldo(uuid, boolean)")).toEqual({
       anon: false,
-      authenticated: true,
+      authenticated: false,
+      service_role: true,
     });
     expect(await permisos("public.crear_pago_saldo_preventa(uuid)")).toMatchObject({
       anon: false,

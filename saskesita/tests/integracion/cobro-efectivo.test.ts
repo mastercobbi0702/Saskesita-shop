@@ -28,7 +28,7 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { crearPedidoMercadoPago, envejecerPedido } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
@@ -100,7 +100,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
       stock_reservado: 2,
     });
 
-    const r = await jefa.sb.rpc("registrar_pago_efectivo", {
+    const r = await rpcComoPersonal(jefa, "registrar_pago_efectivo", {
       p_pedido_id: p.id,
     });
     expect(r.error, r.error?.message).toBeNull();
@@ -125,7 +125,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     const p = await pedirContraEntrega(clienta, { precio: 850 });
     expect(await puntosDe(clienta.clienteId!), "sin cobrar no hay puntos").toBe(0);
 
-    await jefa.sb.rpc("registrar_pago_efectivo", { p_pedido_id: p.id });
+    await rpcComoPersonal(jefa, "registrar_pago_efectivo", { p_pedido_id: p.id });
     expect(await puntosDe(clienta.clienteId!), "floor(850 / 100)").toBe(8);
   }, 120_000);
 
@@ -133,8 +133,8 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     const clienta = await crearUsuario();
     const p = await pedirContraEntrega(clienta, { precio: 850, stock: 5 });
 
-    await jefa.sb.rpc("registrar_pago_efectivo", { p_pedido_id: p.id });
-    const segunda = await jefa.sb.rpc("registrar_pago_efectivo", {
+    await rpcComoPersonal(jefa, "registrar_pago_efectivo", { p_pedido_id: p.id });
+    const segunda = await rpcComoPersonal(jefa, "registrar_pago_efectivo", {
       p_pedido_id: p.id,
     });
     expect(segunda.error, segunda.error?.message).toBeNull();
@@ -150,7 +150,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
   it("tras 'Pagado' siguen los flujos normales hasta entregado, sin más cobros", async () => {
     const clienta = await crearUsuario();
     const p = await pedirContraEntrega(clienta, { precio: 850, stock: 5 });
-    await jefa.sb.rpc("registrar_pago_efectivo", { p_pedido_id: p.id });
+    await rpcComoPersonal(jefa, "registrar_pago_efectivo", { p_pedido_id: p.id });
 
     // El panel avanza el pedido con un update directo (ver acciones-envios).
     for (const estado of ["en_preparacion", "enviado", "entregado"]) {
@@ -167,13 +167,13 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
 
   it("un pedido cancelado NO se revive con 'Pagado'", async () => {
     const p = await pedirContraEntrega(null, { stock: 5 });
-    const c = await jefa.sb.rpc("cancelar_pedido", {
+    const c = await rpcComoPersonal(jefa, "cancelar_pedido", {
       p_pedido_id: p.id,
       p_motivo: "La clienta no se presentó",
     });
     expect(c.error, c.error?.message).toBeNull();
 
-    const r = await jefa.sb.rpc("registrar_pago_efectivo", {
+    const r = await rpcComoPersonal(jefa, "registrar_pago_efectivo", {
       p_pedido_id: p.id,
     });
     expect(r.error?.message ?? "").toContain("PEDIDO_CANCELADO");
@@ -191,7 +191,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     });
     const p = await pedido((r.data as { numero: string }).numero);
 
-    const cobro = await jefa.sb.rpc("registrar_pago_efectivo", {
+    const cobro = await rpcComoPersonal(jefa, "registrar_pago_efectivo", {
       p_pedido_id: p.id,
     });
     expect(cobro.error?.message ?? "").toContain("METODO_NO_ES_EFECTIVO");
@@ -202,7 +202,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     const p = await pedirContraEntrega(null);
     const clienta = await crearUsuario();
 
-    const deClienta = await clienta.sb.rpc("registrar_pago_efectivo", {
+    const deClienta = await rpcComoPersonal(clienta, "registrar_pago_efectivo", {
       p_pedido_id: p.id,
     });
     expect(deClienta.error?.message ?? "").toContain("NO_AUTORIZADO");
@@ -293,7 +293,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
       .eq("pedido_id", p1.id)
       .single();
     await conComprobante(pago1!.id as string);
-    await jefa.sb.rpc("validar_pago", { p_pago_id: pago1!.id, aprobar: true });
+    await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: pago1!.id, aprobar: true });
 
     // Anticipo NUNCA cobrado: desde la 0036 una preventa por Mercado Pago nace
     // en pendiente_pago con 24 h para pagar (mapa §2.3), ya no en

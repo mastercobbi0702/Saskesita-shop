@@ -15,6 +15,7 @@ import {
   enTransaccion,
   errorSql,
   type PedidoPrueba,
+  rpcComoPersonal,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 
@@ -33,7 +34,7 @@ describe.skipIf(!HAY_DB)("3a · bolsa, compensaciones y saldo a favor", () => {
 
   async function aprobar(p: PedidoPrueba) {
     await conComprobante(p.pagoId);
-    const r = await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true });
+    const r = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true });
     expect(r.error, r.error?.message).toBeNull();
   }
 

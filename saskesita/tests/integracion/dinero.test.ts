@@ -26,7 +26,7 @@ import {
   pagoDePedido,
   payloadPedido,
 } from "../helpers/siembra";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { crearPedidoMercadoPago } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
@@ -138,7 +138,7 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
       });
       const pago = await pagoDePedido(r.data.numero);
       await conComprobante(pago!.id);
-      const { error } = await adminUser.sb.rpc("validar_pago", {
+      const { error } = await rpcComoPersonal(adminUser, "validar_pago", {
         p_pago_id: pago!.id,
         aprobar: true,
       });
@@ -155,15 +155,15 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
       });
       const pago = await pagoDePedido(r.data.numero);
       await conComprobante(pago!.id);
-      await adminUser.sb.rpc("validar_pago", {
+      await rpcComoPersonal(adminUser, "validar_pago", {
         p_pago_id: pago!.id,
         aprobar: true,
       });
-      const segunda = await adminUser.sb.rpc("validar_pago", {
+      const segunda = await rpcComoPersonal(adminUser, "validar_pago", {
         p_pago_id: pago!.id,
         aprobar: true,
       });
-      expect(segunda.data.ya_aprobado).toBe(true);
+      expect((segunda.data as { ya_aprobado: boolean }).ya_aprobado).toBe(true);
       const inv = await inventarioDe(v.varianteId);
       expect(inv.stock_actual).toBe(9); // -1, no -2
     });
@@ -175,7 +175,7 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
         payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]),
       );
       const pago = await pagoDePedido(r.numero);
-      const { error } = await adminUser.sb.rpc("validar_pago", {
+      const { error } = await rpcComoPersonal(adminUser, "validar_pago", {
         p_pago_id: pago!.id,
         aprobar: true,
       });
@@ -190,7 +190,7 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
         payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]),
       });
       const pago = await pagoDePedido(r.data.numero);
-      const { error } = await cliente.sb.rpc("validar_pago", {
+      const { error } = await rpcComoPersonal(cliente, "validar_pago", {
         p_pago_id: pago!.id,
         aprobar: true,
       });
@@ -249,7 +249,7 @@ describe.skipIf(!HAY_DB)("Integración · flujo de dinero", () => {
           .eq("numero", r.data.numero)
           .single()
       ).data!.id;
-      const { error } = await adminUser.sb.rpc("cancelar_pedido", {
+      const { error } = await rpcComoPersonal(adminUser, "cancelar_pedido", {
         p_pedido_id: pedidoId,
         p_motivo: "prueba",
       });
