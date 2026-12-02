@@ -38,7 +38,11 @@ test.describe("E2E · Devoluciones", () => {
 
   test("cancelación después de recibir: registrar, recibir y reembolso del 100 %", async ({ page }) => {
     test.setTimeout(90_000);
-    page.on("dialog", (d) => d.accept());
+    const dialogos: string[] = [];
+    page.on("dialog", (d) => {
+      dialogos.push(d.message());
+      void d.accept();
+    });
     const p = await pedidoEntregado(jefa);
 
     await page.goto("/panel/reembolsos?pestana=devoluciones");
@@ -60,6 +64,8 @@ test.describe("E2E · Devoluciones", () => {
     await tarjeta.getByLabel("Nota de la recepción").fill("Llegó completa y en su caja");
     await tarjeta.getByRole("button", { name: "Marcar recibida" }).click();
     await expect(tarjeta).toHaveCount(0);
+    // Todo el pedido: la confirmación avisa que se cancela (T20), no promete el 100 % a secas.
+    expect(dialogos).toContainEqual(expect.stringContaining("se cancela el pedido"));
 
     await page.goto(`/panel/reembolsos?pestana=esperando-eleccion&pedido=${p.id}`);
     await expect(page.getByRole("article", { name: `Pedido #${p.numero}` })).toContainText(

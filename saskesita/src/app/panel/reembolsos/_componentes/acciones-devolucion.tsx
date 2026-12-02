@@ -67,7 +67,13 @@ export function MarcarEnviada({ devolucionId, pedidoId }: Ids) {
   );
 }
 
-export function MarcarRecibida({ devolucionId, pedidoId, esRevocacion }: Ids & { esRevocacion: boolean }) {
+/** `total`: la devolución es de todo el pedido (sin piezas elegidas); así lo decide marcar_devolucion_recibida. */
+export function MarcarRecibida({
+  devolucionId,
+  pedidoId,
+  esRevocacion,
+  total,
+}: Ids & { esRevocacion: boolean; total: boolean }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
   const [punto, setPunto] = useState("");
   const [nota, setNota] = useState("");
@@ -79,9 +85,11 @@ export function MarcarRecibida({ devolucionId, pedidoId, esRevocacion }: Ids & {
           e.preventDefault();
           ejecutar(
             () => marcarDevolucionRecibidaAction({ devolucionId, pedidoId, nota, puntoEntrega: punto || null }),
-            esRevocacion
-              ? "La pieza regresa al inventario y nace el reembolso del 100 % de lo pagado. ¿Seguir?"
-              : undefined,
+            !esRevocacion
+              ? undefined
+              : total
+                ? "Las piezas regresan al inventario, se cancela el pedido y nace el reembolso de lo pagado, menos lo que no se devuelve (el envío extra ya usado y, si las reglas legales lo piden, el envío). ¿Seguir?"
+                : "Esas piezas regresan al inventario y nace el reembolso por el valor de esas piezas, sin envío. ¿Seguir?",
           );
         }}
         className="mt-3 space-y-3"

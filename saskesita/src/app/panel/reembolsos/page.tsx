@@ -227,7 +227,7 @@ function accionesDevolucion(fila: FilaDevolucion): ReactNode {
   return (
     <div className="space-y-3">
       {solicitada && !fila.enviado_en ? <MarcarEnviada {...ids} /> : null}
-      {solicitada ? <MarcarRecibida {...ids} esRevocacion={fila.tipo === "revocacion"} /> : null}
+      {solicitada ? <MarcarRecibida {...ids} esRevocacion={fila.tipo === "revocacion"} total={fila.pedido_item_ids === null} /> : null}
       {fila.tipo !== "revocacion" ? (
         // Reclamación (A.2): la compensación la ofrece la dueña, con la fecha del reclamo (LFPC 93).
         <RegistrarCompensacion
