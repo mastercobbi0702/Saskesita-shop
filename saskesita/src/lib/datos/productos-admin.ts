@@ -93,6 +93,10 @@ export interface ProductoParaEditar {
   anticipoMinimoMonto: number | null;
   fechaEstimadaLlegada: string | null;
   paisOrigen: string | null;
+  /** Fase 5 (spec preventas §1): cierre, cupo y límite por persona. */
+  preventaCierreEn: string | null;
+  preventaCupo: number | null;
+  preventaLimitePorPersona: number | null;
   /** URLs públicas de las imágenes del producto (bucket `productos`). */
   imagenes: string[];
   variantes: VarianteParaEditar[];
@@ -115,6 +119,9 @@ interface ProductoEdicionRow {
   anticipo_minimo_monto: number | string | null;
   fecha_estimada_llegada: string | null;
   pais_origen: string | null;
+  preventa_cierre_en: string | null;
+  preventa_cupo: number | null;
+  preventa_limite_por_persona: number | null;
   imagenes: string[] | null;
   fabricante_id: string | null;
   franquicia_id: string | null;
@@ -148,7 +155,8 @@ export async function obtenerProductoParaEditar(
     .from("productos")
     .select(
       "id, nombre, slug, descripcion, marca, atributos, categoria_id, precio_base, estado, es_preventa, anticipo_pct, " +
-        "anticipo_minimo_monto, fecha_estimada_llegada, pais_origen, imagenes, " +
+        "anticipo_minimo_monto, fecha_estimada_llegada, pais_origen, " +
+        "preventa_cierre_en, preventa_cupo, preventa_limite_por_persona, imagenes, " +
         "fabricante_id, franquicia_id, escala, altura_cm, material, " +
         "variantes(id, talla, color, sku, precio_override, detalles_empaque, creado_en, inventario(stock_actual))",
     )
@@ -187,6 +195,9 @@ export async function obtenerProductoParaEditar(
     anticipoMinimoMonto: fila.anticipo_minimo_monto === null ? null : Number(fila.anticipo_minimo_monto),
     fechaEstimadaLlegada: fila.fecha_estimada_llegada,
     paisOrigen: fila.pais_origen,
+    preventaCierreEn: fila.preventa_cierre_en,
+    preventaCupo: fila.preventa_cupo,
+    preventaLimitePorPersona: fila.preventa_limite_por_persona,
     imagenes: fila.imagenes ?? [],
     variantes,
     clasificacion: {

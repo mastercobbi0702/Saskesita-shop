@@ -4,6 +4,7 @@ import { revalidateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { validarCamposPreventa } from "@/lib/preventas/estado";
 import { validarProducto as validarDatosProducto } from "@/lib/productos/validar";
 import { contarPreventasAbiertas } from "./productos-admin";
 import type {
@@ -71,6 +72,10 @@ export interface ProductoInput {
   fechaEstimadaLlegada: string | null;
   /** LFPC 33 (COH-05): «País de origen: {país}» en la ficha. */
   paisOrigen: string | null;
+  /** Fase 5 (spec preventas §6): cierre (instante ISO), cupo y límite por persona; null = sin. */
+  preventaCierreEn?: string | null;
+  preventaCupo?: number | null;
+  preventaLimitePorPersona?: number | null;
   /** URLs públicas de las imágenes (bucket `productos`). Vacío si no hay. */
   imagenes: string[];
   variantes: VarianteInput[];
@@ -115,6 +120,9 @@ const ERR_CHECK = "23514";
 function validarProducto(datos: ProductoInput): string | null {
   const error = validarDatosProducto(datos, hoyEnTienda());
   if (error) return error;
+  // Fase 5 (spec preventas §1 y §6): fecha en toda preventa, cupo, límite y cierre.
+  const errorPreventa = validarCamposPreventa(datos);
+  if (errorPreventa) return errorPreventa;
   for (const v of datos.variantes) {
     if (
       v.id &&
@@ -241,6 +249,10 @@ export async function crearProductoAction(
       anticipo_minimo_monto: anticipoMonto,
       fecha_estimada_llegada: fechaLlegada,
       pais_origen: textoOpcional(datos.paisOrigen),
+      // Fase 5 (spec preventas §6): opcionales y solo en preventa.
+      preventa_cierre_en: datos.esPreventa ? (datos.preventaCierreEn ?? null) : null,
+      preventa_cupo: datos.esPreventa ? (datos.preventaCupo ?? null) : null,
+      preventa_limite_por_persona: datos.esPreventa ? (datos.preventaLimitePorPersona ?? null) : null,
       imagenes: datos.imagenes ?? [],
       atributos: sanearAtributos(datos.atributos),
       ...clasificacion.valor,
@@ -391,6 +403,10 @@ export async function actualizarProductoAction(
       anticipo_minimo_monto: anticipoMonto,
       fecha_estimada_llegada: fechaLlegada,
       pais_origen: textoOpcional(datos.paisOrigen),
+      // Fase 5 (spec preventas §6): opcionales y solo en preventa.
+      preventa_cierre_en: datos.esPreventa ? (datos.preventaCierreEn ?? null) : null,
+      preventa_cupo: datos.esPreventa ? (datos.preventaCupo ?? null) : null,
+      preventa_limite_por_persona: datos.esPreventa ? (datos.preventaLimitePorPersona ?? null) : null,
       imagenes: datos.imagenes ?? [],
       atributos: sanearAtributos(datos.atributos),
       ...clasificacion.valor,
