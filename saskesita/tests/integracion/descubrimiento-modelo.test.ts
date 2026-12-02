@@ -230,6 +230,18 @@ describe.skipIf(!HAY_DB)("M1 · modelo de descubrimiento", () => {
           JSON.stringify([{ etiqueta: "Tamaño", valor: "aprox 15cm" }]),
         ])
       ).rows[0].id as string;
+      // Una etiqueta de medida que no dice «NN cm» no tapa a la que sí.
+      const p4 = (
+        await pg.query(ins, [
+          `${MARCA} B4`,
+          `${MARCA}-b4`,
+          null,
+          JSON.stringify([
+            { etiqueta: "Medida", valor: "grande" },
+            { etiqueta: "Altura", valor: "25 cm" },
+          ]),
+        ])
+      ).rows[0].id as string;
       // El fabricante toma el nombre del producto más antiguo con esa marca.
       await pg.query(
         "update public.productos set creado_en = now() - interval '1 day' where id = $1",
@@ -252,7 +264,7 @@ describe.skipIf(!HAY_DB)("M1 · modelo de descubrimiento", () => {
       const { rows } = await pg.query(
         `select id, marca, atributos, fabricante_id, escala, altura_cm::text as altura, material
            from public.productos where id = any($1::uuid[]) order by slug`,
-        [[p1, p2, p3]],
+        [[p1, p2, p3, p4]],
       );
       expect(rows[0]).toMatchObject({
         fabricante_id: fab.rows[0].id,
@@ -264,6 +276,7 @@ describe.skipIf(!HAY_DB)("M1 · modelo de descubrimiento", () => {
       expect(rows[0].atributos).toHaveLength(3);
       expect(rows[1]).toMatchObject({ fabricante_id: fab.rows[0].id, altura: null });
       expect(rows[2]).toMatchObject({ fabricante_id: null, altura: null });
+      expect(rows[3]).toMatchObject({ fabricante_id: null, altura: "25.0" });
     } finally {
       await pg.query("rollback");
     }

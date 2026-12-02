@@ -115,7 +115,9 @@ update public.productos p set
   -- nullif(…, 0): «0 cm» violaría el CHECK altura_cm > 0 y abortaría toda la migración.
   altura_cm = coalesce(p.altura_cm, (select nullif(replace((regexp_match(a->>'valor', '^\s*([0-9]{1,3}([.,][0-9])?)\s*cm\s*$', 'i'))[1], ',', '.')::numeric, 0)
                 from jsonb_array_elements(p.atributos) a
-                where public.normalizar_busqueda(a->>'etiqueta') in ('altura','alto','medida','tamano') limit 1))
+                where public.normalizar_busqueda(a->>'etiqueta') in ('altura','alto','medida','tamano')
+                  -- Solo etiquetas cuyo valor es «NN cm»: «Medida: grande» no tapa a «Altura: 25 cm».
+                  and regexp_match(a->>'valor', '^\s*([0-9]{1,3}([.,][0-9])?)\s*cm\s*$', 'i') is not null limit 1))
  where jsonb_array_length(p.atributos) > 0;
 -- </datos>
 
