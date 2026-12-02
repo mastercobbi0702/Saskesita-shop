@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 
 /**
@@ -14,6 +15,20 @@ import { test, expect } from "./fixtures";
 
 const SLUG_SAKURA = "figura-nendoroid-sakura";
 const SLUG_PREMIUM = "figura-premium-edicion-limitada";
+
+/**
+ * Clic en «Agregar al carrito» con la ficha ya hidratada. El botón sale habilitado en el HTML del
+ * servidor: un clic que cae antes de hidratar se pierde, «¡Agregado al carrito!» nunca aparece y la
+ * prueba cae a los 5 s (la flake de carrito.publico:74 con la máquina cargada). React marca el nodo
+ * con `__reactProps$…` al hidratarlo; se espera esa marca, no un tiempo.
+ */
+async function agregarAlCarrito(page: Page): Promise<void> {
+  const boton = page.getByRole("button", { name: "Agregar al carrito" });
+  await expect
+    .poll(() => boton.evaluate((el) => Object.keys(el).some((k) => k.startsWith("__reactProps$"))), { timeout: 20_000 })
+    .toBe(true);
+  await boton.click();
+}
 
 test.describe("Carrito", () => {
   test("carrito vacío muestra el estado vacío y el botón Ver catálogo", async ({
@@ -35,7 +50,7 @@ test.describe("Carrito", () => {
   }) => {
     await page.goto(`/producto/${SLUG_SAKURA}`);
 
-    await page.getByRole("button", { name: "Agregar al carrito" }).click();
+    await agregarAlCarrito(page);
 
     // Confirmación visible en la ficha.
     await expect(page.getByText("¡Agregado al carrito!")).toBeVisible();
@@ -60,9 +75,8 @@ test.describe("Carrito", () => {
     await primero.click();
 
     await expect(page).toHaveURL(/\/producto\/figura-nendoroid-sakura/);
-    const agregar = page.getByRole("button", { name: "Agregar al carrito" });
-    await expect(agregar).toBeEnabled();
-    await agregar.click();
+    await expect(page.getByRole("button", { name: "Agregar al carrito" })).toBeEnabled();
+    await agregarAlCarrito(page);
 
     await expect(page.getByText("¡Agregado al carrito!")).toBeVisible();
     // El globo muestra al menos 1.
@@ -75,7 +89,7 @@ test.describe("Carrito", () => {
     page,
   }) => {
     await page.goto(`/producto/${SLUG_SAKURA}`);
-    await page.getByRole("button", { name: "Agregar al carrito" }).click();
+    await agregarAlCarrito(page);
     await expect(page.getByText("¡Agregado al carrito!")).toBeVisible();
 
     await page.goto("/carrito");
@@ -89,7 +103,7 @@ test.describe("Carrito", () => {
 
   test("el control de cantidad cambia número y subtotal", async ({ page }) => {
     await page.goto(`/producto/${SLUG_SAKURA}`);
-    await page.getByRole("button", { name: "Agregar al carrito" }).click();
+    await agregarAlCarrito(page);
     await expect(page.getByText("¡Agregado al carrito!")).toBeVisible();
 
     await page.goto("/carrito");
@@ -113,7 +127,7 @@ test.describe("Carrito", () => {
     page,
   }) => {
     await page.goto(`/producto/${SLUG_SAKURA}`);
-    await page.getByRole("button", { name: "Agregar al carrito" }).click();
+    await agregarAlCarrito(page);
     await expect(page.getByText("¡Agregado al carrito!")).toBeVisible();
 
     await page.goto("/carrito");
@@ -134,7 +148,7 @@ test.describe("Carrito", () => {
 
   test("enlaces 'Ir a pagar' y 'Seguir comprando'", async ({ page }) => {
     await page.goto(`/producto/${SLUG_SAKURA}`);
-    await page.getByRole("button", { name: "Agregar al carrito" }).click();
+    await agregarAlCarrito(page);
     await expect(page.getByText("¡Agregado al carrito!")).toBeVisible();
 
     await page.goto("/carrito");
@@ -151,7 +165,7 @@ test.describe("Carrito", () => {
     page,
   }) => {
     await page.goto(`/producto/${SLUG_SAKURA}`);
-    await page.getByRole("button", { name: "Agregar al carrito" }).click();
+    await agregarAlCarrito(page);
     await expect(page.getByText("¡Agregado al carrito!")).toBeVisible();
 
     await page.goto("/carrito");
