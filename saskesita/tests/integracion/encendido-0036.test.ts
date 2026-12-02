@@ -194,3 +194,61 @@ describe.skipIf(!ACTIVA)("0036_desactivar.sql", () => {
     });
   });
 });
+
+describe.skipIf(!ACTIVA)("anunciar_enlaces.sql", () => {
+  const ACTIVAR = leerSql("supabase/snippets/0036_activar.sql");
+  const ANUNCIAR = leerSql("supabase/snippets/anunciar_enlaces.sql");
+  const corte = new Date(Date.now() - 60_000);
+  let real: PedidoPrueba;
+  let demo: PedidoPrueba;
+
+  beforeAll(async () => {
+    real = await crearPedidoPrueba();
+    demo = await crearPedidoPrueba();
+  });
+
+  function conParametros(excluir: string[]): string {
+    const sql = ANUNCIAR.replace(/v_corte\s+timestamptz := null;/, `v_corte timestamptz := '${corte.toISOString()}';`).replace(
+      /v_excluir\s+text\[\]\s+:= '\{\}';/,
+      `v_excluir text[] := '{${excluir.join(",")}}';`,
+    );
+    expect(sql).not.toBe(ANUNCIAR);
+    return sql;
+  }
+
+  async function enlaces(c: Client) {
+    return (
+      await c.query<{ numero: string; pendiente: boolean; ultimo_error: string | null }>(
+        `select pe.numero, (a.descartado_en is null and a.enviado_en is null) as pendiente, a.ultimo_error
+           from public.avisos a join public.pedidos pe on pe.id = a.pedido_id
+          where a.tipo = 'enlace_pedido' and pe.id = any($1::uuid[])
+          order by pe.numero`,
+        [[real.id, demo.id]],
+      )
+    ).rows;
+  }
+
+  it("encola un enlace por pedido abierto, descarta los de demostración y no duplica", async () => {
+    await enTransaccion(async (c) => {
+      await prepararCompuertas(c);
+      expect(await errorSql(c, ACTIVAR)).toBeNull();
+      const sql = conParametros([demo.numero]);
+      expect(await errorSql(c, sql)).toBeNull();
+      const esperado = [
+        { numero: real.numero, pendiente: true, ultimo_error: null },
+        { numero: demo.numero, pendiente: false, ultimo_error: "demostracion" },
+      ].sort((x, y) => x.numero.localeCompare(y.numero));
+      expect(await enlaces(c)).toEqual(esperado);
+      expect(await errorSql(c, sql)).toBeNull();
+      expect(await enlaces(c)).toEqual(esperado);
+    });
+  });
+
+  it("sin corte o con la tienda apagada no encola nada", async () => {
+    await enTransaccion(async (c) => {
+      expect(await errorSql(c, ANUNCIAR)).toMatch(/FALTA_CORTE/);
+      expect(await errorSql(c, conParametros([]))).toMatch(/TIENDA_APAGADA/);
+      expect(await enlaces(c)).toEqual([]);
+    });
+  });
+});
