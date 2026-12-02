@@ -5,6 +5,7 @@
  * (encenderTienda/apagarTienda leen PLAYWRIGHT_BASE_URL de playwright.fase5.config.ts).
  */
 import { existsSync } from "node:fs";
+import type { Page } from "@playwright/test";
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
 import { credencialesPresentes } from "./helpers/entorno";
@@ -19,6 +20,11 @@ test.describe.configure({ mode: "serial" });
 const CON_TERMINOS = { extra: { acepta_terminos: true } };
 // Con la fase 4 en la base, el estado bloqueado trae «Avísame» en lugar del botón (Tarea 8, Step 3).
 const CON_AVISAME = existsSync("src/components/tienda/Avisame.tsx");
+// C-026: el JSON-LD Product debe decir lo mismo que el botón (Google penaliza los datos incoherentes).
+const disponibilidad = async (page: Page) =>
+  (await page.locator('script[type="application/ld+json"]').allTextContents())
+    .map((t) => JSON.parse(t))
+    .find((b) => b["@type"] === "Product")?.offers?.availability;
 const slugDe = async (productoId: string) =>
   (await consultaPg<{ slug: string }>("select slug from public.productos where id = $1", [productoId]))[0].slug;
 
@@ -49,6 +55,7 @@ test.describe("E2E · ficha de preventa (fase 5)", () => {
     await expect(page.getByText("Queda 1 lugar")).toBeVisible();
     await expect(page.getByText("Hasta 1 por persona")).toBeVisible();
     await expect(page.getByRole("button", { name: /Reservar|Apartar/ })).toBeEnabled();
+    expect(await disponibilidad(page)).toBe("https://schema.org/PreOrder");
   });
 
   test("cupo lleno y cerrada: la ficha lo dice y no deja apartar", async ({ page }) => {
@@ -63,6 +70,7 @@ test.describe("E2E · ficha de preventa (fase 5)", () => {
     } else {
       await expect(page.getByRole("button", { name: "Cupo lleno" })).toBeDisabled();
     }
+    expect(await disponibilidad(page)).toBe("https://schema.org/OutOfStock");
 
     const cerrada = await crearPreventaProducto({ cierreEn: new Date(Date.now() - 60_000).toISOString() });
     await page.goto(`/producto/${await slugDe(cerrada.productoId)}`);
@@ -73,5 +81,6 @@ test.describe("E2E · ficha de preventa (fase 5)", () => {
     } else {
       await expect(page.getByRole("button", { name: "Preventa cerrada" })).toBeDisabled();
     }
+    expect(await disponibilidad(page)).toBe("https://schema.org/OutOfStock");
   });
 });

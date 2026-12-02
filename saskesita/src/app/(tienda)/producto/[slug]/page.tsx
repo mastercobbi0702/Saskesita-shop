@@ -121,6 +121,7 @@ export default async function ProductoPage({
     : [null, null];
   const lugaresRestantes = resumenes?.[0]?.lugaresRestantes ?? null;
   const estadoPv = estadoPreventa({ cierreEn: campos?.cierreEn ?? null, lugaresRestantes }, new Date());
+  const bloqueoPreventa = producto.esPreventa && estadoPv !== "abierta" ? estadoPv : null;
 
   // Mismo mínimo que crear_pedido: porcentaje o monto por pieza (§9.1).
   const anticipoMonto = producto.esPreventa
@@ -187,8 +188,9 @@ export default async function ProductoPage({
       price: precioMin.toFixed(2),
       priceCurrency: "MXN",
       // C-026: coherente con el stock real. Un contado AGOTADO no debe
-      // declararse InStock (Google penaliza los datos estructurados incoherentes).
-      availability: agotado
+      // declararse InStock, ni una preventa cerrada o con el cupo lleno PreOrder
+      // (Google penaliza los datos estructurados incoherentes).
+      availability: agotado || bloqueoPreventa
         ? "https://schema.org/OutOfStock"
         : producto.esPreventa
           ? "https://schema.org/PreOrder"
@@ -313,7 +315,7 @@ export default async function ProductoPage({
                 esPreventa={producto.esPreventa}
                 anticipoPct={producto.anticipoPct}
                 anticipoMinimoMonto={producto.anticipoMinimoMonto}
-                bloqueoPreventa={producto.esPreventa && estadoPv !== "abierta" ? estadoPv : null}
+                bloqueoPreventa={bloqueoPreventa}
                 fechaEstimada={producto.fechaEstimada}
                 precioBase={producto.precioBase}
                 variantes={producto.variantes}
