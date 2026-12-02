@@ -22,7 +22,8 @@ function distintos(valores: (string | null)[]): string[] {
 interface Props {
   slug: string;
   nombre: string;
-  emoji: string;
+  /** Foto principal: viaja al carrito (Sección 3 §6). */
+  imagen: string | null;
   categoria: string;
   esPreventa: boolean;
   anticipoPct: number | null;
@@ -37,7 +38,7 @@ interface Props {
 export default function SeleccionProducto({
   slug,
   nombre,
-  emoji,
+  imagen,
   categoria,
   esPreventa,
   anticipoPct,
@@ -101,7 +102,7 @@ export default function SeleccionProducto({
         slug,
         nombre,
         categoria,
-        emoji,
+        imagen,
         varianteDesc:
           [variante.talla, variante.color].filter(Boolean).join(" · ") || null,
         precio,

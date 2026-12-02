@@ -1,19 +1,16 @@
 import Link from "next/link";
 import Image from "next/image";
 import Etiqueta from "@/components/ui/Etiqueta";
+import FotoEnCamino from "@/components/tienda/FotoEnCamino";
 import BotonFavorito from "@/components/tienda/BotonFavorito";
 import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 import { SIZES_REJILLA_4 } from "@/components/tienda/rejillas";
+import type { MotivoNoComprable } from "@/lib/tienda/avisame";
 
-/**
- * Datos de un producto tal como se muestran en las tarjetas.
- * Las fotos son emojis (marcador), igual que en las maquetas.
- */
+/** Datos de un producto tal como se muestran en las tarjetas. */
 export interface Producto {
   /** Identificador único (para keys y futuras rutas). */
   id: string;
-  /** Emoji que hace de imagen del producto. */
-  emoji: string;
   /** Categoría en mayúsculas pequeñas (ej. "Figura", "Blind box"). */
   categoria: string;
   /** Nombre del producto. */
@@ -33,8 +30,14 @@ export interface Producto {
   anticipo?: string;
   /** Destino del enlace de la tarjeta. Por defecto la ficha de producto. */
   href?: string;
-  /** URL de la imagen principal del producto (si tiene); si no, se usa el emoji. */
+  /** URL de la imagen principal del producto (si tiene); si no, «Foto en camino». */
   imagen?: string | null;
+  /** Por qué no se puede comprar (Sección 6, A.4). Manda sobre `agotado`. */
+  motivoNoComprable?: MotivoNoComprable | null;
+  /** Segunda foto: se monta al pasar el cursor (Sección 3 §6). */
+  imagen2?: string | null;
+  /** Fecha estimada de llegada de la preventa (YYYY-MM-DD). */
+  fechaEstimada?: string | null;
 }
 
 interface PropsTarjetaProducto {
@@ -57,7 +60,6 @@ export default function TarjetaProducto({
   sizes = SIZES_REJILLA_4,
 }: PropsTarjetaProducto) {
   const {
-    emoji,
     categoria,
     marca,
     nombre,
@@ -113,7 +115,7 @@ export default function TarjetaProducto({
             ¡Últimas piezas!
           </span>
         )}
-        {/* Imagen: foto real si existe, si no el emoji en marco */}
+        {/* Foto real; sin foto, «Foto en camino». */}
         {imagen ? (
           <div className="relative aspect-square overflow-hidden rounded-t-[12px] border-b border-linea">
             <Image
@@ -127,8 +129,8 @@ export default function TarjetaProducto({
             />
           </div>
         ) : (
-          <div className="flex aspect-square items-center justify-center rounded-t-[12px] border-b border-linea bg-gradient-to-b from-crema to-beige text-[74px]">
-            {emoji}
+          <div className="aspect-square overflow-hidden rounded-t-[12px] border-b border-linea">
+            <FotoEnCamino />
           </div>
         )}
 

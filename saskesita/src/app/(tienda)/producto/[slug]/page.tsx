@@ -9,6 +9,7 @@ import TarjetaProducto, {
   type Producto,
 } from "@/components/tienda/TarjetaProducto";
 import SeleccionProducto from "@/components/tienda/SeleccionProducto";
+import FotoEnCamino from "@/components/tienda/FotoEnCamino";
 import PreventaFicha from "@/components/tienda/PreventaFicha";
 import BotonFavorito from "@/components/tienda/BotonFavorito";
 import CompartirProducto from "@/components/tienda/CompartirProducto";
@@ -134,7 +135,6 @@ export default async function ProductoPage({
   // mismos campos que usa `TarjetaProducto` en el listado y en /favoritos).
   const productoTarjeta: Producto = {
     id: producto.id,
-    emoji: producto.emoji,
     categoria: producto.categoriaNombre,
     nombre: producto.nombre,
     precio: formatearPrecio(precioMin),
@@ -147,6 +147,9 @@ export default async function ProductoPage({
         : undefined,
     href: `/producto/${producto.slug}`,
     imagen: producto.imagenes[0] ?? null,
+    imagen2: producto.imagenes[1] ?? null,
+    fechaEstimada: producto.esPreventa ? producto.fechaEstimada : null,
+    motivoNoComprable: agotado ? "agotado" : null,
   };
 
   // Datos estructurados (JSON-LD) para que Google entienda el producto, su
@@ -249,7 +252,7 @@ export default async function ProductoPage({
 
           {/* Producto */}
           <div className="grid grid-cols-1 gap-[54px] pb-[70px] md:grid-cols-[1.05fr_0.95fr]">
-            {/* Galería: fotos reales si existen, si no el emoji en marco */}
+            {/* Galería: fotos reales si existen; si no, «Foto en camino». */}
             <div>
               {producto.imagenes.length > 0 ? (
                 <>
@@ -288,9 +291,8 @@ export default async function ProductoPage({
                   )}
                 </>
               ) : (
-                <div className="relative flex aspect-square items-center justify-center rounded-[12px] border border-linea bg-gradient-to-b from-crema to-beige text-[170px]">
-                  <span className="absolute inset-[18px] rounded-[8px] border border-[rgba(201,168,106,0.5)]" />
-                  {producto.emoji}
+                <div className="relative aspect-square overflow-hidden rounded-[12px] border border-linea">
+                  <FotoEnCamino />
                 </div>
               )}
             </div>
@@ -321,7 +323,7 @@ export default async function ProductoPage({
               <SeleccionProducto
                 slug={producto.slug}
                 nombre={producto.nombre}
-                emoji={producto.emoji}
+                imagen={producto.imagenes[0] ?? null}
                 categoria={producto.categoriaNombre}
                 esPreventa={producto.esPreventa}
                 anticipoPct={producto.anticipoPct}

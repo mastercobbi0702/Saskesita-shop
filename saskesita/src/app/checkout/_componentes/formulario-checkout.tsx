@@ -14,6 +14,7 @@ import {
 import type { ConfigCheckout } from "@/lib/datos/pedidos";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 import Boton from "@/components/ui/Boton";
+import FotoEnCamino from "@/components/tienda/FotoEnCamino";
 import { stickerPorClave } from "@/lib/stickers";
 import { calcularEnvio } from "@/lib/envio/tarifa";
 import { anticipoParaEnviar, calcularResumen } from "@/lib/checkout/resumen";
@@ -641,8 +642,12 @@ export default function FormularioCheckout({
               key={a.varianteId}
               className="mb-[14px] flex items-center gap-3"
             >
-              <span className="flex h-[54px] w-[54px] flex-shrink-0 items-center justify-center rounded-[10px] border border-linea bg-gradient-to-b from-crema to-beige text-[26px]">
-                {a.emoji}
+              <span className="relative block h-[54px] w-[54px] flex-shrink-0 overflow-hidden rounded-[10px] border border-linea bg-crema">
+                {a.imagen ? (
+                  <Image src={a.imagen} alt="" fill sizes="54px" className="object-contain p-1" />
+                ) : (
+                  <FotoEnCamino compacta />
+                )}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block break-words text-[13.5px]">

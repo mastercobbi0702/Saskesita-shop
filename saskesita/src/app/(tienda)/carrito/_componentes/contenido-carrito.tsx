@@ -9,6 +9,7 @@ import { llegadaEstimada } from "@/lib/checkout/entrega";
 import { avisoMixto } from "@/lib/legales/textos-checkout";
 import { stickerPorClave } from "@/lib/stickers";
 import Boton from "@/components/ui/Boton";
+import FotoEnCamino from "@/components/tienda/FotoEnCamino";
 
 /**
  * Contenido interactivo del carrito: renglones con control de cantidad,
@@ -73,12 +74,17 @@ export default function ContenidoCarrito({
               key={a.varianteId}
               className="grid grid-cols-[80px_1fr] items-center gap-5 border-b border-linea p-5 last:border-b-0 sm:grid-cols-[96px_1fr_auto]"
             >
-              {/* Imagen marcador */}
+              {/* Foto real (Sección 3 §6) o «Foto en camino». */}
               <Link
                 href={`/producto/${a.slug}`}
-                className="flex h-[80px] w-[80px] items-center justify-center rounded-[12px] border border-linea bg-gradient-to-b from-crema to-beige text-[40px] sm:h-[96px] sm:w-[96px]"
+                aria-label={`Ver ${a.nombre}`}
+                className="relative block h-[80px] w-[80px] overflow-hidden rounded-[12px] border border-linea bg-crema sm:h-[96px] sm:w-[96px]"
               >
-                {a.emoji}
+                {a.imagen ? (
+                  <Image src={a.imagen} alt="" fill sizes="96px" className="object-contain p-1" />
+                ) : (
+                  <FotoEnCamino compacta />
+                )}
               </Link>
 
               <div>
