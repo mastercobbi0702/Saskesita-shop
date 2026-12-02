@@ -34,3 +34,43 @@ export function stickerPorClave(
 
   return STICKERS[n % STICKERS.length];
 }
+
+/** Momentos con significado (Sección 3 §5). Cada uno tiene su pose fija. */
+export const MOMENTOS_MASCOTA = [
+  "saluda",
+  "se_asoma",
+  "leyendo",
+  "emocionada",
+  "anotando",
+  "telefono",
+  "trabajando",
+  "celebrando",
+  "letrero",
+  "triste",
+] as const;
+export type MomentoMascota = (typeof MOMENTOS_MASCOTA)[number];
+
+const POSE_POR_MOMENTO: Record<MomentoMascota, string> = {
+  saluda: "09",
+  se_asoma: "03",
+  leyendo: "10",
+  emocionada: "04",
+  anotando: "01",
+  telefono: "07",
+  trabajando: "08",
+  celebrando: "05",
+  letrero: "06",
+  triste: "02",
+};
+
+/** Versión de los archivos de /public/adornos (caché inmutable: cambia la URL, no el archivo). */
+export const VERSION_ADORNOS = "v1";
+
+/**
+ * Pose de la mascota para un momento (portada, carrito vacío, pago verificado…).
+ * Reemplaza la rotación de `stickerPorClave` donde el momento tiene significado;
+ * el ticket sigue rotando.
+ */
+export function stickerPorMomento(momento: MomentoMascota): string {
+  return `/adornos/mascota/saskesita-${POSE_POR_MOMENTO[momento]}.${VERSION_ADORNOS}.avif`;
+}
