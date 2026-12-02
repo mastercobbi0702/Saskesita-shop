@@ -17,7 +17,7 @@ import type { Database } from "@/types/supabase";
  */
 type Aviso = Database["public"]["Tables"]["avisos"]["Row"];
 type Cliente = NonNullable<ReturnType<typeof crearClienteAdmin>>;
-type Resultado = "ok" | "error" | "descartado";
+type Resultado = "ok" | "error" | "descartado" | "reintento";
 
 const CORTE_MS = 45_000;
 // Va al correo ANTERIOR (3c): un enlace ahí abriría el pedido a quien ya no es su dueña.
@@ -77,10 +77,16 @@ async function enviarUno(sb: Cliente, aviso: Aviso): Promise<Resultado> {
       responderA: aviso.para === "clienta" ? (render.tienda.correo ?? undefined) : undefined,
       llaveIdempotencia: `aviso-${aviso.id}`,
     });
-    // 409: Resend ya recibió esta llave (inferido, §13 riesgo 16) → cuenta como enviado.
-    if (r.ok || r.status === 409) {
+    // 409 (§13 riesgo 16) se distingue por el código de Resend: `invalid_idempotent_request` = esta
+    // llave ya se aceptó antes con otro contenido → enviado; `concurrent_idempotent_requests` = el
+    // primer envío sigue en curso → se reintenta sin contarlo como fallo; cualquier otro 409 es error.
+    if (r.ok || (r.status === 409 && r.codigo === "invalid_idempotent_request")) {
       await marcar(sb, aviso.id, "ok");
       return "ok";
+    }
+    if (r.status === 409 && r.codigo === "concurrent_idempotent_requests") {
+      await marcar(sb, aviso.id, "error", `http_409_${r.codigo}`);
+      return "reintento";
     }
     await marcar(sb, aviso.id, "error", `http_${r.status ?? "red"}`);
     return "error";

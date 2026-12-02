@@ -1,6 +1,6 @@
 /**
  * Contrato del trabajador de avisos y de /api/avisos/procesar (§12 Contract):
- * 503/401, reintento con el mismo cuerpo e Idempotency-Key, 409 = enviado,
+ * 503/401, reintento con el mismo cuerpo e Idempotency-Key, 409 (solo invalid_idempotent_request = enviado),
  * caducidad, sin token para la tienda ni para correo_corregido, y nunca se
  * registra el HTML ni el token. No toca la BD: simula el cliente admin y Resend.
  */
@@ -57,8 +57,14 @@ function fakeAdmin(avisos: unknown[]) {
 const llamadas = (sb: ReturnType<typeof fakeAdmin>, fn: string) =>
   sb.rpc.mock.calls.filter((c) => c[0] === fn).map((c) => c[1] as Record<string, unknown>);
 
-function resend(...estados: number[]) {
-  const f = vi.fn(async () => new Response('{"id":"re_1"}', { status: estados.shift() ?? 200 }));
+function resend(...estados: (number | [number, string])[]) {
+  const f = vi.fn(async () => {
+    const e = estados.shift() ?? 200;
+    const [status, nombre] = typeof e === "number" ? [e, null] : e;
+    // Los errores de Resend traen su código en `name` (409: invalid_idempotent_request, concurrent_idempotent_requests).
+    const cuerpo = nombre ? { statusCode: status, name: nombre, message: "x" } : { id: "re_1" };
+    return new Response(JSON.stringify(cuerpo), { status });
+  });
   vi.stubGlobal("fetch", f);
   return f;
 }
@@ -142,12 +148,33 @@ describe("procesarAvisos · contrato", () => {
     );
   });
 
-  it("un 409 de Resend (llave repetida) cuenta como enviado", async () => {
+  it("409 invalid_idempotent_request (misma llave, otro contenido: ya se aceptó antes) cuenta como enviado", async () => {
     const sb = fakeAdmin([aviso()]);
     crearClienteAdminMock.mockReturnValue(sb);
-    resend(409);
+    resend([409, "invalid_idempotent_request"]);
     expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
     expect(llamadas(sb, "marcar_aviso")[0].p_resultado).toBe("ok");
+  });
+
+  it("409 concurrent_idempotent_requests queda para reintento: ni enviado ni fallo definitivo", async () => {
+    const sb = fakeAdmin([aviso()]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    resend([409, "concurrent_idempotent_requests"]);
+    expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 0 });
+    // 'error' reprograma con espera (marcar_aviso); 'descartar' lo daría por perdido.
+    expect(llamadas(sb, "marcar_aviso")).toEqual([
+      { p_id: 41, p_resultado: "error", p_error: "http_409_concurrent_idempotent_requests" },
+    ]);
+  });
+
+  it("cualquier otro 409 (otro código o sin código) ya no cuenta como enviado: se reintenta", async () => {
+    for (const e of [[409, "otro_conflicto"], 409] as const) {
+      const sb = fakeAdmin([aviso()]);
+      crearClienteAdminMock.mockReturnValue(sb);
+      resend(e as number | [number, string]);
+      expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 1 });
+      expect(llamadas(sb, "marcar_aviso")[0]).toMatchObject({ p_resultado: "error", p_error: "http_409" });
+    }
   });
 
   it("un 500 marca error sin el token ni el HTML, y nada de eso llega a los logs", async () => {
