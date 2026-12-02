@@ -1015,6 +1015,128 @@ $$;
 revoke all on function public.cancelar_preventa_producto(uuid, text) from public, anon, authenticated;
 grant execute on function public.cancelar_preventa_producto(uuid, text) to authenticated;
 
+-- [P administradora, auxiliar] Lista «Preventas» (spec §6): conteos en piezas y
+-- estado derivado (spec §1; sin columna). Con p_producto_id, solo ese producto.
+create or replace function public.panel_preventas(p_producto_id uuid default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  return coalesce((
+    select jsonb_agg(to_jsonb(x) order by (x.cancelada_en is not null), x.cierre_en nulls last, x.nombre)
+      from (
+        select pr.id as producto_id, pr.nombre, pr.slug, pr.imagenes[1] as foto,
+               pr.preventa_cierre_en as cierre_en, pr.preventa_cupo as cupo,
+               pr.preventa_limite_por_persona as limite, pr.fecha_estimada_llegada as fecha_estimada,
+               pr.preventa_cancelada_en as cancelada_en,
+               ap.n as apartadas,
+               coalesce(c.pagadas, 0) as pagadas, coalesce(c.por_liquidar, 0) as por_liquidar,
+               coalesce(c.en_gracia, 0) as en_gracia, coalesce(c.llegadas, 0) as llegadas,
+               coalesce(c.canceladas, 0) as canceladas, coalesce(c.esperando, 0) as esperando,
+               coalesce(c.abiertos, 0) as abiertos, coalesce(d.disponible, 0) as disponible,
+               case
+                 when pr.preventa_cancelada_en is not null then 'cancelada'
+                 when coalesce(c.llegadas, 0) > 0 and coalesce(c.abiertos, 0) > 0 then 'llegando'
+                 when pr.preventa_cierre_en is not null and now() >= pr.preventa_cierre_en
+                   then case when coalesce(c.abiertos, 0) > 0 then 'cerrada' else 'terminada' end
+                 when pr.preventa_cupo is not null and ap.n >= pr.preventa_cupo then 'cupo_lleno'
+                 else 'abierta'
+               end as estado
+          from public.productos pr
+          cross join lateral (select public._apartadas_preventa(pr.id) as n) ap
+          left join lateral (
+            select sum(i.cantidad) filter (where i.cancelado_en is null and pe.estado not in ('cancelado', 'pendiente_pago', 'por_validar')
+                                             and i.saldo_monto = 0)::int as pagadas,
+                   sum(i.cantidad) filter (where i.cancelado_en is null and pe.estado <> 'cancelado'
+                                             and i.llegada_registrada_en is not null and i.saldo_monto > 0
+                                             and (s.vence_en is null or s.vence_en >= now()))::int as por_liquidar,
+                   sum(i.cantidad) filter (where i.cancelado_en is null and pe.estado <> 'cancelado'
+                                             and i.llegada_registrada_en is not null and i.saldo_monto > 0
+                                             and s.vence_en < now())::int as en_gracia,
+                   sum(i.cantidad) filter (where i.cancelado_en is null and pe.estado <> 'cancelado'
+                                             and i.llegada_registrada_en is not null)::int as llegadas,
+                   sum(i.cantidad) filter (where i.cancelado_en is not null)::int as canceladas,
+                   sum(i.cantidad) filter (where i.cancelado_en is null and pe.estado = 'preventa_anticipo'
+                                             and i.llegada_registrada_en is null and i.saltado_en is null)::int as esperando,
+                   sum(i.cantidad) filter (where i.cancelado_en is null and i.llegada_registrada_en is null
+                                             and pe.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo'))::int as abiertos
+              from public.pedido_items i
+              join public.variantes v on v.id = i.variante_id
+              join public.pedidos pe on pe.id = i.pedido_id
+              left join lateral (select g.vence_en from public.pagos g
+                                  where g.pedido_id = pe.id and g.concepto = 'saldo' and g.estado = 'pendiente'
+                                    and g.cerrado_en is null
+                                  order by g.creado_en desc limit 1) s on true
+             where v.producto_id = pr.id and i.es_preventa) c on true
+          left join lateral (
+            select sum(greatest(inv.stock_actual - inv.stock_reservado, 0))::int as disponible
+              from public.variantes v join public.inventario inv on inv.variante_id = v.id
+             where v.producto_id = pr.id) d on true
+         where (pr.es_preventa or pr.preventa_cancelada_en is not null)
+           and (p_producto_id is null or pr.id = p_producto_id)
+      ) x), '[]'::jsonb);
+end;
+$$;
+revoke all on function public.panel_preventas(uuid) from public, anon, authenticated;
+grant execute on function public.panel_preventas(uuid) to authenticated;
+
+-- [P administradora, auxiliar] Detalle «Preventas» (spec §6): la fila en orden de
+-- compra (sin cancelados ni entregados) y lo disponible por variante.
+create or replace function public.panel_fila_preventa(p_producto_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  return jsonb_build_object(
+    'producto', public.panel_preventas(p_producto_id) -> 0,
+    'variantes', (select coalesce(jsonb_agg(jsonb_build_object(
+                           'id', v.id,
+                           'descripcion', nullif(concat_ws(' · ', v.talla, v.color), ''),
+                           'disponible', greatest(coalesce(inv.stock_actual - inv.stock_reservado, 0), 0))
+                         order by v.creado_en, v.id), '[]'::jsonb)
+                    from public.variantes v
+                    left join public.inventario inv on inv.variante_id = v.id
+                   where v.producto_id = p_producto_id and v.activo),
+    'fila', (select coalesce(jsonb_agg(jsonb_build_object(
+                      'item_id', i.id, 'pedido_id', pe.id, 'numero', pe.numero,
+                      'clienta', pe.direccion_envio ->> 'nombre_destinatario',
+                      'variante_id', i.variante_id, 'variante_desc', i.variante_desc,
+                      'cantidad', i.cantidad, 'piezas_apartadas', i.piezas_apartadas,
+                      'anticipo', i.anticipo_monto, 'saldo', i.saldo_monto, 'pedido_estado', pe.estado,
+                      'verificado', exists (select 1 from public.pagos g
+                                             where g.pedido_id = pe.id and g.concepto in ('anticipo', 'completo')
+                                               and g.estado = 'aprobado'),
+                      'en_revision', exists (select 1 from public.pagos g
+                                               join public.comprobantes c on c.pago_id = g.id
+                                              where g.pedido_id = pe.id and c.estado_revision = 'en_revision'),
+                      'llegada_registrada_en', i.llegada_registrada_en, 'saltado_en', i.saltado_en,
+                      'saldo_vence', (select g.vence_en from public.pagos g
+                                       where g.pedido_id = pe.id and g.concepto = 'saldo' and g.estado = 'pendiente'
+                                         and g.cerrado_en is null
+                                       order by g.creado_en desc limit 1))
+                    order by pe.creado_en, pe.id), '[]'::jsonb)
+               from public.pedido_items i
+               join public.variantes v on v.id = i.variante_id
+               join public.pedidos pe on pe.id = i.pedido_id
+              where v.producto_id = p_producto_id and i.es_preventa and i.cancelado_en is null
+                and pe.estado not in ('cancelado', 'entregado')));
+end;
+$$;
+revoke all on function public.panel_fila_preventa(uuid) from public, anon, authenticated;
+grant execute on function public.panel_fila_preventa(uuid) to authenticated;
+
 -- <<< P6
 
 commit;
