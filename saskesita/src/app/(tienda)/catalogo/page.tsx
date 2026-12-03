@@ -20,6 +20,7 @@ import {
   serializarFiltros,
   type Filtros,
 } from "@/lib/catalogo/filtros";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { politicaSeo } from "@/lib/catalogo/seo-catalogo";
 import { agruparPorMes } from "@/lib/catalogo/agrupar-preventas";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
@@ -96,7 +97,15 @@ export async function generateMetadata({
 }
 
 /** Rejilla de tarjetas: las dos primeras del listado completo van con prioridad (LCP). */
-function Rejilla({ productos, inicio = 0 }: { productos: Producto[]; inicio?: number }) {
+function Rejilla({
+  productos,
+  inicio = 0,
+  avisoPrivacidadActivo,
+}: {
+  productos: Producto[];
+  inicio?: number;
+  avisoPrivacidadActivo: boolean;
+}) {
   return (
     <div className="grid grid-cols-2 gap-[26px] lg:grid-cols-3">
       {productos.map((p, i) => (
@@ -106,6 +115,7 @@ function Rejilla({ productos, inicio = 0 }: { productos: Producto[]; inicio?: nu
           prioridad={inicio + i < 2}
           aparece={inicio + i > 1}
           sizes={SIZES_REJILLA_CATALOGO}
+          avisoPrivacidadActivo={avisoPrivacidadActivo}
         />
       ))}
     </div>
@@ -120,6 +130,8 @@ export default async function CatalogoPage({
   const f = parsearFiltros(await searchParams);
   // Un error de datos LANZA (lo pinta error.tsx): nunca una página vacía cacheada.
   const r = await buscarCatalogo(f, { facetas: true });
+  // La misma lectura que ya hizo buscarCatalogo (cache() la deduplica en el request).
+  const { pedidoConfiableActivo } = await obtenerConfigCheckout();
   const totalPaginas = Math.max(1, Math.ceil(r.total / Math.max(1, r.porPagina)));
   const fueraDeRango = r.total > 0 && f.pagina > totalPaginas;
 
@@ -248,11 +260,12 @@ export default async function CatalogoPage({
                     <Rejilla
                       productos={g.items}
                       inicio={grupos.slice(0, i).reduce((s, x) => s + x.items.length, 0)}
+                      avisoPrivacidadActivo={pedidoConfiableActivo}
                     />
                   </section>
                 ))
               ) : (
-                <Rejilla productos={r.productos} />
+                <Rejilla productos={r.productos} avisoPrivacidadActivo={pedidoConfiableActivo} />
               )}
               <PaginacionCatalogo f={f} totalPaginas={totalPaginas} />
             </>

@@ -540,6 +540,7 @@ export default async function ProductoPage({
               id={producto.id}
               serie={producto.franquicia}
               categoriaSlug={producto.categoriaSlug}
+              avisoPrivacidadActivo={config.pedidoConfiableActivo}
             />
           </Suspense>
         )}
@@ -556,10 +557,12 @@ async function Relacionados({
   id,
   serie,
   categoriaSlug,
+  avisoPrivacidadActivo,
 }: {
   id: string;
   serie: EtiquetaFicha | null;
   categoriaSlug: string | null;
+  avisoPrivacidadActivo: boolean;
 }) {
   let deSerie: Producto[] = [];
   let deCategoria: Producto[] = [];
@@ -597,7 +600,7 @@ async function Relacionados({
       </div>
       <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
         {relacionados.map((p) => (
-          <TarjetaProducto key={p.id} producto={p} />
+          <TarjetaProducto key={p.id} producto={p} avisoPrivacidadActivo={avisoPrivacidadActivo} />
         ))}
       </div>
     </section>

@@ -53,11 +53,13 @@ function SeccionProductos({
   productos,
   verTodo,
   cierre = false,
+  avisoPrivacidadActivo,
 }: {
   kicker: string;
   titulo: string;
   productos: Producto[];
   verTodo?: string;
+  avisoPrivacidadActivo: boolean;
   /** «Cierra el …» debajo de cada tarjeta: texto fijo, sin tictac (Sección 6 §2.4, WCAG 2.2.2). */
   cierre?: boolean;
 }) {
@@ -69,7 +71,7 @@ function SeccionProductos({
         <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
           {productos.map((p) => (
             <div key={p.id} className="flex flex-col [&>:first-child]:flex-1">
-              <TarjetaProducto producto={p} />
+              <TarjetaProducto producto={p} avisoPrivacidadActivo={avisoPrivacidadActivo} />
               {cierre && p.cierreEn && (
                 <p className="mt-2 text-center text-[12.5px] text-tinta">{textoCierre(p.cierreEn)}</p>
               )}
@@ -207,8 +209,14 @@ export default async function Home() {
           titulo="Lo más nuevo"
           productos={portada.nuevos}
           verTodo="/catalogo"
+          avisoPrivacidadActivo={config.pedidoConfiableActivo}
         />
-        <SeccionProductos kicker="Quedan pocas" titulo="Últimas piezas" productos={portada.ultimas} />
+        <SeccionProductos
+          kicker="Quedan pocas"
+          titulo="Últimas piezas"
+          productos={portada.ultimas}
+          avisoPrivacidadActivo={config.pedidoConfiableActivo}
+        />
 
         {/* PREVENTAS: «Preventas por cerrar» (M3, 7 días, solo abiertas); si no hay, «En preventa». */}
         {portada.porCerrar.length > 0 ? (
@@ -218,6 +226,7 @@ export default async function Home() {
             productos={portada.porCerrar}
             verTodo="/catalogo?preventa=1&orden=cierre"
             cierre
+            avisoPrivacidadActivo={config.pedidoConfiableActivo}
           />
         ) : (
           <SeccionProductos
@@ -225,6 +234,7 @@ export default async function Home() {
             titulo="En preventa"
             productos={portada.preventas}
             verTodo="/catalogo?preventa=1"
+            avisoPrivacidadActivo={config.pedidoConfiableActivo}
           />
         )}
 
