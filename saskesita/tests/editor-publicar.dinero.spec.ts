@@ -61,6 +61,16 @@ test.describe("E2E · Publicar desde el editor de producto", () => {
 
     // Con foto y país se publica; la vista previa los muestra.
     await page.goto(`/panel/productos/${creado!.id}/editar`);
+
+    // Pasar de borrador a activo sin foto ni país: la Server Action de edición tampoco lo deja.
+    await page.getByLabel("Estado", { exact: true }).selectOption("activo");
+    await page.getByRole("button", { name: "Guardar cambios" }).click();
+    await expect(
+      page.getByText("Para publicarlo falta una foto y el país de origen. Guárdalo como borrador y complétalo."),
+    ).toBeVisible({ timeout: 15_000 });
+    const { data: sigue } = await admin().from("productos").select("estado").eq("id", creado!.id).single();
+    expect(sigue!.estado).toBe("borrador");
+
     await page.getByLabel("País de origen").fill("Japón");
     await subirFotoDePrueba(page);
     await expect(aviso).toHaveText("");
