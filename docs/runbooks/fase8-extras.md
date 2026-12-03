@@ -12,13 +12,13 @@ Cada pieza de la fase 8 es condicional: se programa y se fusiona solo si se cump
 
 | Pieza | Compuerta | Fecha | Resultado | Commit |
 |---|---|---|---|---|
-| Medición con visitas reales (§1) | Aviso automático activo y Aviso de privacidad al día; al cierre del mes, 300 visitantes por semana en promedio | — | pendiente | — |
+| Medición con visitas reales (§1) | Aviso automático activo y Aviso de privacidad al día; al cierre del mes, 300 visitantes por semana en promedio | 2026-12-03 | se hace (código listo); antes de fusionar: pendiente de confirmar el aviso automático y el Aviso de privacidad, y activar Speed Insights en Vercel | — |
 | Indicador de navegación pendiente | Sin compuerta | — | — | — |
-| Proxy liviano, E8 (§2) | Sonda de `/panel`: algún día con más de 2 respuestas lentas | — | pendiente | — |
-| Precarga por intención, E7 (§3) | Ningún cupo de Hobby proyectado arriba del 50 % y 300 visitantes en esos 7 días (antes y después de fusionar) | — | pendiente | — |
-| Retiro de la compatibilidad de la búsqueda (§4) | 7b fusionada, M2 aplicada en producción y `/api/health` como anon sin avisos 7 días | — | pendiente | — |
-| M4-A (§4) | Compatibilidad retirada **y desplegada**; `idx_scan` quieto 7 días contados desde ese despliegue | — | pendiente | — |
-| M4-B (§4) | Media > 30 ms, máximo > 300 ms o más de 2 000 activos | — | no se cumple | — |
+| Proxy liviano, E8 (§2) | Sonda de `/panel`: algún día con más de 2 respuestas lentas | 2026-12-03 | pendiente: falta correr la sonda 7 días | — |
+| Precarga por intención, E7 (§3) | Ningún cupo de Hobby proyectado arriba del 50 % y 300 visitantes en esos 7 días (antes y después de fusionar) | 2026-12-03 | pendiente: sin tráfico para medir (menos de 300 visitantes en 7 días) | — |
+| Retiro de la compatibilidad de la búsqueda (§4) | 7b fusionada, M2 aplicada en producción y `/api/health` como anon sin avisos 7 días | 2026-12-03 | pendiente: falta llevar la 7b y M2 a producción y 7 días de `/api/health` sin avisos | — |
+| M4-A (§4) | Compatibilidad retirada **y desplegada**; `idx_scan` quieto 7 días contados desde ese despliegue | 2026-12-03 | pendiente: falta desplegar el retiro de la compatibilidad | — |
+| M4-B (§4) | Media > 30 ms, máximo > 300 ms o más de 2 000 activos | 2026-12-03 | no se cumple | — |
 
 En «Resultado» va «se hace», «no hace falta», «no se activa» o «pendiente» (con lo que falta). En «Commit» va el SHA corto con el que entró la pieza: lo usan los `git revert` de §1 y §3. Esta tabla la escribe la Tarea 8 del plan en un commit de documentación aparte: los commits de las piezas no la tocan, para que su `git revert` no choque con ella.
 
@@ -55,7 +55,10 @@ En «Resultado» va «se hace», «no hace falta», «no se activa» o «pendien
    cd saskesita && npm ci && npm run build && npm run perf:presupuesto
    ```
 
-   Si `git revert` dice `CONFLICT`, el `--abort` deja todo como estaba: avisa a quien mantiene el código. A mano se quita así: en `src/components/AnalyticsConsentido.tsx`, borra `<SpeedInsights … />` y su `dynamic`; después `npm uninstall @vercel/speed-insights`.
+   Si `git revert` dice `CONFLICT`, el `--abort` deja todo como estaba: avisa a quien mantiene el código. A mano se quita así:
+   - En `src/components/AnalyticsConsentido.tsx`, borra `<SpeedInsights beforeSend={sinRutasPrivadas} />`, los `import("@vercel/speed-insights/next")` e `import("@/lib/medicion/rutas-medidas")`, y sus nombres (`{ SpeedInsights }` y `{ sinRutasPrivadas }`) en el `.then` de `Medicion`.
+   - Borra `src/lib/medicion/rutas-medidas.ts`, `tests/unit/rutas-medidas.test.ts` y `tests/medicion-visitas.publico.spec.ts`.
+   - Después corre `npm uninstall @vercel/speed-insights`.
 
    Abre el PR, espera el CI en verde y haz el merge (con «Create a merge commit»).
 4. Ya con el revert en producción: Vercel → Speed Insights → **Disable**.
