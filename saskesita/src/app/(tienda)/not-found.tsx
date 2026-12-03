@@ -1,6 +1,5 @@
-import Image from "next/image";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import Boton from "@/components/ui/Boton";
-import { stickerPorClave } from "@/lib/stickers";
 
 /**
  * 404 amable de la tienda (p. ej. una ficha que no existe). Vive dentro del
@@ -12,15 +11,10 @@ export default function NotFoundTienda() {
   return (
     <div className="flex flex-1 items-center justify-center bg-fondo px-7 py-24">
       <div className="max-w-[460px] text-center">
-        {/* Mascota Saskesita en vez del lazo: momento de "respiro" tierno. */}
-        <Image
-          src={stickerPorClave("404")}
-          alt=""
-          aria-hidden
-          width={120}
-          height={120}
-          className="mx-auto mb-4 h-[120px] w-[120px] object-contain drop-shadow-[0_4px_10px_rgba(228,132,168,0.30)]"
-        />
+        {/* «Triste» (Sección 3 §5): el mensaje va en el título. */}
+        <span className="relative mx-auto mb-4 block h-[120px] w-[120px]">
+          <MascotaTrasCarga momento="triste" tamano={120} chispas={false} className="inset-0" />
+        </span>
         <p className="font-serif text-[15px] uppercase tracking-[0.18em] text-rosa-vivo">
           Error 404
         </p>

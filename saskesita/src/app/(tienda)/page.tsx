@@ -6,11 +6,14 @@ import TarjetaProducto from "@/components/tienda/TarjetaProducto";
 import EncabezadoSeccion from "@/components/ui/EncabezadoSeccion";
 import Boton from "@/components/ui/Boton";
 import IconoCategoria from "@/components/tienda/IconoCategoria";
-import { stickerPorClave } from "@/lib/stickers";
+import FondoRespira from "@/components/tienda/FondoRespira";
+import FotoEnCamino from "@/components/tienda/FotoEnCamino";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import {
   listarNovedades,
   listarPreventas,
   obtenerCategorias,
+  obtenerDestacadoPortada,
 } from "@/lib/datos/catalogo";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
@@ -60,67 +63,82 @@ export const metadata: Metadata = {
 };
 
 export default async function Home() {
-  const [novedades, preventas, categorias, config] = await Promise.all([
+  const [novedades, preventas, categorias, config, destacado] = await Promise.all([
     listarNovedades(4),
     listarPreventas(4),
     obtenerCategorias(),
     obtenerConfigCheckout(),
+    obtenerDestacadoPortada(),
   ]);
+  // Panel «Hoy» §5: sin destacado con foto, el producto comprable más nuevo con foto.
+  const conFoto = novedades.find((p) => p.imagen);
+  const heroe = destacado ?? (conFoto ? { producto: conFoto, serie: null } : null);
   const bloquesConfianza = confianza(mercadoPagoActivo(config));
 
   return (
     <>
-        {/* HERO */}
-        <section className="overflow-hidden border-b border-linea bg-[linear-gradient(135deg,var(--rosa-suave)_0%,var(--crema)_55%,var(--beige)_130%)]">
-          <div className="mx-auto flex min-h-[430px] max-w-[1180px] flex-col items-center gap-10 px-7 py-[30px] text-center md:flex-row md:text-left">
+        {/* HERO (Sección 3 §6): foto destacada como LCP, sin animación encima;
+            la mascota y sus chispas llegan después de `load`. */}
+        <section className="relative overflow-hidden border-b border-linea bg-[linear-gradient(135deg,var(--rosa-suave)_0%,var(--crema)_55%,var(--beige)_130%)]">
+          <FondoRespira />
+          <div className="relative mx-auto flex min-h-[430px] max-w-[1180px] flex-col items-center gap-10 px-7 py-[30px] text-center md:flex-row md:text-left">
             <div className="md:flex-[1.05]">
-              {/* Guiño tierno de marca (Camino A) */}
-              <span className="mb-3 inline-block italic text-rosa-vivo">
-                hecho con cariño ♥
-              </span>
+              {/* rosa-osc, no rosa-vivo: el rosa-vivo da 3.8:1 sobre el degradado del héroe (< 4.5:1 para texto normal). */}
+              <span className="mb-3 inline-block italic text-rosa-osc">hecho con cariño ♥</span>
               <div className="mb-4 font-sans text-xs uppercase tracking-[0.3em] text-dorado-osc">
                 Coleccionables japoneses · Acapulco
               </div>
               <h1 className="mb-[18px] font-serif text-[38px] font-semibold leading-[1.12] md:text-[52px]">
-                Piezas que se{" "}
-                <em className="italic text-rosa-palo">atesoran</em>,
+                Piezas que se <em className="italic text-rosa-palo">atesoran</em>,
                 <br />
                 elegidas con cariño.
               </h1>
               <p className="mx-auto mb-7 max-w-[430px] text-base text-gris md:mx-0">
-                Figuras, blind box, peluches y más, directo de Japón a tu
-                colección. Preventas, envíos a todo México y atención de verdad.
+                Figuras, blind box, peluches y más para tu colección. Preventas, envíos a todo México y
+                atención de verdad.
               </p>
-              <Boton href="/catalogo" variante="solido">
+              {/* La estrella de la pantalla: el único CTA que late. */}
+              <Boton href="/catalogo" variante="solido" className="sk-late">
                 Ver catálogo
               </Boton>
             </div>
 
-            {/* Marco destacado */}
             <div className="flex justify-center md:flex-[0.95]">
-              <div className="relative flex h-[360px] w-[330px] items-center justify-center border border-dorado bg-white/45 before:absolute before:inset-[10px] before:border before:border-[rgba(201,168,106,0.4)] before:content-['']">
-                <span className="text-[120px] [filter:saturate(.9)]">🎎</span>
-                {/* Mascota decorativa que asoma en la esquina para dar vida al
-                    marco (decorativa: aria-hidden, sin valor semántico). */}
-                <Image
-                  src={stickerPorClave("hero")}
-                  alt=""
-                  aria-hidden
-                  width={96}
-                  height={96}
-                  className="pointer-events-none absolute -right-5 -top-6 h-24 w-24 rotate-6 object-contain drop-shadow-[0_6px_14px_rgba(228,132,168,0.35)]"
-                />
-                <span className="absolute -bottom-px -left-px -right-px bg-tinta px-2 py-[7px] text-center text-[11px] uppercase tracking-[0.2em] text-[#F4ECE0]">
-                  Colección destacada
-                </span>
-              </div>
+              <figure className="relative m-0 h-[360px] w-[330px] border border-dorado bg-white p-[14px] shadow-[0_8px_20px_rgba(194,72,122,0.14)]">
+                {heroe?.producto.imagen ? (
+                  <Link
+                    prefetch={false}
+                    href={heroe.producto.href ?? "/catalogo"}
+                    aria-label={`Ver ${heroe.producto.nombre}`}
+                    className="relative block h-[302px] w-full"
+                  >
+                    <Image
+                      src={heroe.producto.imagen}
+                      alt={heroe.producto.nombre}
+                      fill
+                      sizes="302px"
+                      loading="eager"
+                      fetchPriority="high"
+                      className="object-contain"
+                    />
+                  </Link>
+                ) : (
+                  <span className="block h-[302px]">
+                    <FotoEnCamino />
+                  </span>
+                )}
+                <MascotaTrasCarga momento="saluda" tamano={96} className="-right-6 -top-8 h-24 w-24" />
+                <figcaption className="absolute -bottom-px -left-px -right-px bg-tinta px-2 py-[7px] text-center text-[11px] uppercase tracking-[0.2em] text-[#F4ECE0]">
+                  {heroe?.serie ?? "Colección destacada"}
+                </figcaption>
+              </figure>
             </div>
           </div>
         </section>
 
         {/* NOVEDADES */}
         {novedades.length > 0 && (
-          <section className="py-16">
+          <section className="sk-aparece py-16">
             <div className="mx-auto max-w-[1180px] px-7">
               <EncabezadoSeccion kicker="Recién llegado" titulo="Novedades" />
               <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
@@ -134,7 +152,7 @@ export default async function Home() {
 
         {/* POR CATEGORÍA */}
         {categorias.length > 0 && (
-          <section className="bg-rosa-suave py-16">
+          <section className="sk-aparece bg-rosa-suave py-16">
             <div className="mx-auto max-w-[1180px] px-7">
               <EncabezadoSeccion kicker="Explora" titulo="Por categoría" />
               <div className="grid grid-cols-2 gap-[18px] md:grid-cols-4">
@@ -160,7 +178,7 @@ export default async function Home() {
 
         {/* EN PREVENTA */}
         {preventas.length > 0 && (
-          <section className="py-16">
+          <section className="sk-aparece py-16">
             <div className="mx-auto max-w-[1180px] px-7">
               <EncabezadoSeccion kicker="Aparta la tuya" titulo="En preventa" />
               <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">

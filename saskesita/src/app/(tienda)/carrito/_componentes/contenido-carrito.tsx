@@ -7,8 +7,10 @@ import { pesos } from "@/lib/formato";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
 import { llegadaEstimada } from "@/lib/checkout/entrega";
 import { avisoMixto } from "@/lib/legales/textos-checkout";
-import { stickerPorClave } from "@/lib/stickers";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import Boton from "@/components/ui/Boton";
+import FotoEnCamino from "@/components/tienda/FotoEnCamino";
+import Icono from "@/components/ui/Icono";
 
 /**
  * Contenido interactivo del carrito: renglones con control de cantidad,
@@ -45,16 +47,13 @@ export default function ContenidoCarrito({
   if (articulos.length === 0) {
     return (
       <div className="mx-auto max-w-[520px] py-20 text-center">
-        <Image
-          src={stickerPorClave("carrito")}
-          alt=""
-          width={120}
-          height={120}
-          className="mx-auto h-[120px] w-[120px] object-contain"
-        />
+        <span className="relative mx-auto block h-[120px] w-[120px]">
+          <MascotaTrasCarga momento="se_asoma" tamano={120} chispas={false} className="inset-0" />
+        </span>
         <h2 className="mt-3 font-serif text-[22px]">Tu carrito está vacío</h2>
+        {/* Sección 3 §5. Sin «directo de Japón»: el origen lo dice cada ficha (A.6). */}
         <p className="mt-2 text-[14px] text-gris">
-          Descubre figuras, blind box, peluches y más, directo de Japón. 🎀
+          Tu carrito espera algo bonito: figuras, blind box, peluches y más.
         </p>
         <Boton href="/catalogo" className="mt-6">
           Ver catálogo
@@ -73,12 +72,17 @@ export default function ContenidoCarrito({
               key={a.varianteId}
               className="grid grid-cols-[80px_1fr] items-center gap-5 border-b border-linea p-5 last:border-b-0 sm:grid-cols-[96px_1fr_auto]"
             >
-              {/* Imagen marcador */}
+              {/* Foto real (Sección 3 §6) o «Foto en camino». */}
               <Link
                 href={`/producto/${a.slug}`}
-                className="flex h-[80px] w-[80px] items-center justify-center rounded-[12px] border border-linea bg-gradient-to-b from-crema to-beige text-[40px] sm:h-[96px] sm:w-[96px]"
+                aria-label={`Ver ${a.nombre}`}
+                className="relative block h-[80px] w-[80px] overflow-hidden rounded-[12px] border border-linea bg-crema sm:h-[96px] sm:w-[96px]"
               >
-                {a.emoji}
+                {a.imagen ? (
+                  <Image src={a.imagen} alt="" fill sizes="96px" className="object-contain p-1" />
+                ) : (
+                  <FotoEnCamino compacta />
+                )}
               </Link>
 
               <div>
@@ -190,7 +194,7 @@ export default function ContenidoCarrito({
                   </>
                 ) : (
                   <>
-                    <b className="text-rosa-osc">¡Tu envío es gratis!</b> 🌸
+                    <b className="text-rosa-osc">¡Tu envío es gratis!</b>
                   </>
                 )}
               </p>
@@ -258,7 +262,7 @@ export default function ContenidoCarrito({
         {/* El cupón se aplica en el checkout (donde sí funciona): aquí solo
             avisamos, sin campos deshabilitados que confundan. */}
         <p className="mt-[18px] text-center text-[12px] text-gris">
-          🎟️ ¿Tienes un cupón? Podrás aplicarlo en el paso de pago.
+          <Icono nombre="cupon" /> ¿Tienes un cupón? Podrás aplicarlo en el paso de pago.
         </p>
       </div>
     </div>

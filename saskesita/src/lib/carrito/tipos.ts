@@ -10,8 +10,10 @@ export interface ArticuloCarrito {
   slug: string;
   nombre: string;
   categoria: string;
-  /** Emoji marcador mientras no hay foto real. */
-  emoji: string;
+  /** Foto principal del producto (Sección 3 §6); null si no tiene. */
+  imagen?: string | null;
+  /** @deprecated Carritos guardados antes de la fase 4: ya no se pinta. */
+  emoji?: string;
   /** Descripción de la variante, ej. "M · Rojo" (o null si el producto no tiene). */
   varianteDesc: string | null;
   /** Precio unitario mostrado (informativo; el cobro se calcula en el servidor). */

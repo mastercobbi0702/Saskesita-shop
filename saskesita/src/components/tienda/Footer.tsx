@@ -6,6 +6,7 @@ import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { FormularioBoletin } from "@/components/tienda/FormularioBoletin";
 import SellosPago from "@/components/tienda/SellosPago";
 import { QuienTeVende } from "@/components/legal/QuienTeVende";
+import Icono from "@/components/ui/Icono";
 
 /** Columnas de enlaces del footer, replicando las maquetas. */
 const COLUMNAS: {
@@ -199,7 +200,7 @@ export default async function Footer() {
           <span>© 2026 Saskesita · Acapulco, México</span>
           {/* Sellos de pago (mismos SVG que el checkout, heredan este gris). */}
           <span className="flex items-center gap-2">
-            <span aria-hidden="true">💳</span>
+            <Icono nombre="tarjeta" />
             <SellosPago mpActivo={mercadoPagoActivo(config)} />
           </span>
         </div>

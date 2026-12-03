@@ -1,5 +1,9 @@
 import { requiereRol } from "@/lib/auth/roles";
-import { listarInventario, UMBRAL_STOCK_BAJO } from "@/lib/datos/admin";
+import {
+  listarDemandaAvisame,
+  listarInventario,
+  UMBRAL_STOCK_BAJO,
+} from "@/lib/datos/admin";
 import { pesos } from "@/lib/formato";
 import Paginacion from "@/components/ui/Paginacion";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
@@ -32,10 +36,10 @@ export default async function PaginaInventario({
   const sp = await searchParams;
   const pagina = Math.max(0, Number(sp.pagina ?? 0));
 
-  const { filas, total, bajosTotal } = await listarInventario(
-    pagina,
-    POR_PAGINA,
-  );
+  const [{ filas, total, bajosTotal }, demanda] = await Promise.all([
+    listarInventario(pagina, POR_PAGINA),
+    listarDemandaAvisame(),
+  ]);
 
   return (
     <div>
@@ -43,6 +47,44 @@ export default async function PaginaInventario({
         titulo="Inventario"
         subtitulo="Inventario único (web + bazares) · cada cambio queda registrado"
       />
+
+      {/* «Avísame» (fase 4): qué pide la gente que no puede comprar. */}
+      {demanda.length > 0 ? (
+        <section
+          aria-labelledby="titulo-demanda-avisame"
+          className="mb-6 rounded-md border border-dorado/40 bg-[#fdf8ee] p-5"
+        >
+          <h2 id="titulo-demanda-avisame" className="mb-1 font-serif text-[17px] text-tinta">
+            Gente esperando con «Avísame»
+          </h2>
+          <p className="mb-3 text-xs text-gris">
+            Personas que pidieron aviso de algo agotado o lleno. Primero lo que tiene más gente sin avisar.
+          </p>
+          <ul className="flex flex-col gap-2">
+            {demanda.map((d) => (
+              <li
+                key={`${d.tipo}-${d.objetivoId}`}
+                className="flex flex-wrap items-baseline justify-between gap-3 border-b border-linea pb-2 last:border-0 last:pb-0"
+              >
+                <span className="text-sm text-tinta">
+                  {d.producto}
+                  {d.varianteDesc ? <span className="text-gris"> · {d.varianteDesc}</span> : null}
+                  {d.tipo !== "reposicion" ? <span className="text-gris"> · preventa</span> : null}
+                </span>
+                <span className="text-xs text-gris">
+                  <b className="font-serif text-[15px] text-dorado-osc">{d.enEspera}</b> esperando
+                  {d.sinAvisar > 0 ? ` · ${d.sinAvisar} sin avisar` : ""}
+                  {d.tipo === "reposicion"
+                    ? d.disponible > 0
+                      ? ` · ya hay ${d.disponible} disponibles`
+                      : " · agotado"
+                    : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {bajosTotal > 0 ? (
         <p className="mb-5 rounded-sm border border-rojo/40 bg-[#fbedec] px-4 py-2 text-sm text-rojo">

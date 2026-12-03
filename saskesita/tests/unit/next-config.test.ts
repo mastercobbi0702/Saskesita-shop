@@ -22,4 +22,12 @@ describe("next.config headers()", () => {
       });
     }
   });
+
+  it("los adornos se sirven con caché inmutable de un año (Sección 6 E9)", async () => {
+    const reglas = await config.headers!();
+    const regla = reglas.find((r) => r.source === "/adornos/:path*");
+    expect(regla?.headers).toEqual([
+      { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+    ]);
+  });
 });

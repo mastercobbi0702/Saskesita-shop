@@ -1,0 +1,334 @@
+/**
+ * Fase 4 · «Avísame» en la BD (Sección 3 §7): alta solo de servidor, disparo
+ * cuando el disponible pasa de ≤ 0 a > 0, un aviso vivo por persona, 48 h,
+ * premisa «sigue comprable» (en preventas, con cierre y cupo de la fase 5 solo
+ * si existen), render con el correo de la clienta, «avisada» al salir el
+ * correo, baja con token y demanda para el panel. Lo global va en
+ * transacciones que se deshacen; la siembra lleva la MARCA.
+ */
+import type { Client } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
+import { credencialesPresentes, MARCA } from "../helpers/entorno";
+import {
+  comoPostgres,
+  comoServicio,
+  comoUsuario,
+  consultaPg,
+  crearPedidoPrueba,
+  enTransaccion,
+  errorSql,
+} from "../helpers/pedido-confiable";
+import { crearVariante, limpiarTodo } from "../helpers/siembra";
+
+const correo = (n: string) => `${MARCA}-avisame-${n}@saskesita.test`;
+
+async function suscribir(c: Client, tipo: string, objetivo: string, email: string): Promise<string> {
+  await comoServicio(c);
+  const r = await c.query<{ r: string }>("select public.suscribir_avisame($1, $2::uuid, $3) as r", [
+    tipo,
+    objetivo,
+    email,
+  ]);
+  await comoPostgres(c);
+  return r.rows[0].r;
+}
+
+/** Enciende o apaga la fase 3 dentro de la transacción (se deshace al final). */
+async function fijarActivo(c: Client, activo: boolean): Promise<void> {
+  await c.query(
+    "update public.configuracion set valor = jsonb_set(valor, '{activo}', to_jsonb($1::boolean)) where clave = 'pedido_confiable'",
+    [activo],
+  );
+}
+
+async function idDe(c: Client, email: string): Promise<string> {
+  return (await c.query<{ id: string }>("select id from public.avisame where email = $1", [email])).rows[0].id;
+}
+
+interface Aviso {
+  id: string;
+  clave_idem: string;
+  caduca_en: Date;
+  descartado_en: Date | null;
+  ultimo_error: string | null;
+  datos: Record<string, unknown>;
+}
+async function avisosDe(c: Client, avisameId: string): Promise<Aviso[]> {
+  return (
+    await c.query<Aviso>(
+      `select id, clave_idem, caduca_en, descartado_en, ultimo_error, datos from public.avisos
+        where tipo = 'avisame_disponible' and datos->>'avisame_id' = $1 order by id`,
+      [avisameId],
+    )
+  ).rows;
+}
+
+const ponerStock = (c: Client, varianteId: string, n: number) =>
+  c.query("update public.inventario set stock_actual = $2 where variante_id = $1", [varianteId, n]);
+
+describe.skipIf(!credencialesPresentes())("Integración · Avísame (0039)", () => {
+  let agotada = "";
+  let conPiezas = "";
+  let preventa = "";
+  let contado = "";
+  /** ¿Ya está en la base local la migración de la fase 5 (cierre y cupo de las preventas)? */
+  let conFase5 = false;
+
+  beforeAll(async () => {
+    conFase5 = (
+      await consultaPg<{ r: boolean }>("select to_regprocedure('public.preventa_resumen(uuid[])') is not null as r")
+    )[0].r;
+    const a = await crearVariante({ precio: 300, stock: 0 });
+    agotada = a.varianteId;
+    contado = a.productoId;
+    conPiezas = (await crearVariante({ precio: 300, stock: 4 })).varianteId;
+    preventa = (await crearVariante({ precio: 900, esPreventa: true })).productoId;
+  });
+  afterAll(async () => {
+    await limpiarTodo();
+  });
+
+  it("alta: valida correo, objetivo y tipo; no duplica y responde igual", async () => {
+    await enTransaccion(async (c) => {
+      expect(await suscribir(c, "reposicion", agotada, "no-es-correo")).toBe("invalido");
+      expect(await suscribir(c, "reposicion", "00000000-0000-4000-8000-000000000000", correo("a"))).toBe(
+        "no_disponible",
+      );
+      expect(await suscribir(c, "inventado", agotada, correo("a"))).toBe("tipo_invalido");
+      expect(await suscribir(c, "reposicion", agotada, `  ${correo("a").toUpperCase()} `)).toBe("ok");
+      expect(await suscribir(c, "reposicion", agotada, correo("a"))).toBe("ok");
+      const filas = await c.query("select email from public.avisame where email = $1", [correo("a")]);
+      expect(filas.rowCount).toBe(1);
+    });
+  });
+
+  it("con piezas responde «disponible» y no apunta a nadie", async () => {
+    await enTransaccion(async (c) => {
+      expect(await suscribir(c, "reposicion", conPiezas, correo("b"))).toBe("disponible");
+      expect((await c.query("select 1 from public.avisame where email = $1", [correo("b")])).rowCount).toBe(0);
+    });
+  });
+
+  it("preventa: lugar y reapertura solo en productos de preventa", async () => {
+    await enTransaccion(async (c) => {
+      expect(await suscribir(c, "preventa_lugar", preventa, correo("c"))).toBe("ok");
+      expect(await suscribir(c, "preventa_reabre", preventa, correo("c"))).toBe("ok");
+      expect(await suscribir(c, "preventa_lugar", contado, correo("c"))).toBe("no_disponible");
+      expect(await suscribir(c, "reposicion", preventa, correo("c"))).toBe("no_disponible");
+    });
+  });
+
+  it("preventa sin la fase 5: no hay cierre ni cupo que revisar, así que no se manda nada (S22)", async (ctx) => {
+    if (conFase5) ctx.skip();
+    await enTransaccion(async (c) => {
+      await fijarActivo(c, true);
+      await suscribir(c, "preventa_lugar", preventa, correo("c2"));
+      const id = await idDe(c, correo("c2"));
+      const disparo = await c.query<{ n: number }>("select public._disparar_avisame_preventa($1::uuid) as n", [
+        preventa,
+      ]);
+      expect(disparo.rows[0].n).toBe(0);
+      expect(await avisosDe(c, id)).toEqual([]);
+    });
+  });
+
+  // Se activa sola cuando la migración de la fase 5 está en la base local (la fase 5 corre este archivo).
+  it("con la fase 5: avisa una vez si la preventa sigue abierta y nada si ya cerró (contrato con la fase 5)", async (ctx) => {
+    if (!conFase5) ctx.skip();
+    await enTransaccion(async (c) => {
+      await fijarActivo(c, true);
+      await suscribir(c, "preventa_lugar", preventa, correo("c3"));
+      await suscribir(c, "preventa_reabre", preventa, correo("c4"));
+      const lugar = await idDe(c, correo("c3"));
+      const reabre = await idDe(c, correo("c4"));
+      const disparo = () => c.query("select public._disparar_avisame_preventa($1::uuid)", [preventa]);
+      // El trigger de la fase 5 ya dispara el gancho al mover el cierre; el disparo explícito no debe duplicar.
+      const cierre = (cuando: Date) =>
+        c.query("update public.productos set preventa_cierre_en = $2::timestamptz where id = $1", [
+          preventa,
+          cuando.toISOString(),
+        ]);
+
+      // Cerrada (también «cierra antes»): ni «lugar» ni «reabre» reciben nada.
+      await cierre(new Date(Date.now() - 3_600_000));
+      await disparo();
+      expect(await avisosDe(c, lugar)).toEqual([]);
+      expect(await avisosDe(c, reabre)).toEqual([]);
+
+      // Abierta: un aviso por persona, y disparar otra vez no lo duplica.
+      await cierre(new Date(Date.now() + 86_400_000));
+      await disparo();
+      await disparo();
+      expect(await avisosDe(c, lugar)).toHaveLength(1);
+      expect(await avisosDe(c, reabre)).toHaveLength(1);
+    });
+  });
+
+  it("el disponible sube de 0: un aviso por persona, que caduca a las 48 h", async () => {
+    await enTransaccion(async (c) => {
+      await fijarActivo(c, true);
+      await suscribir(c, "reposicion", agotada, correo("d"));
+      const id = await idDe(c, correo("d"));
+      await ponerStock(c, agotada, 2);
+      const [aviso, ...otros] = await avisosDe(c, id);
+      expect(otros).toEqual([]);
+      expect(aviso.descartado_en).toBeNull();
+      expect(aviso.datos).toEqual({ avisame_id: id });
+      expect(aviso.clave_idem).toMatch(new RegExp(`^avisame:${id}:\\d+$`));
+      const horas = (aviso.caduca_en.getTime() - Date.now()) / 3_600_000;
+      expect(horas).toBeGreaterThan(47.9);
+      expect(horas).toBeLessThanOrEqual(48);
+      // Sube otra vez sin pasar por 0, o baja a 0 y vuelve a subir con el aviso vivo: no duplica.
+      await ponerStock(c, agotada, 5);
+      await ponerStock(c, agotada, 0);
+      await ponerStock(c, agotada, 1);
+      expect(await avisosDe(c, id)).toHaveLength(1);
+    });
+  });
+
+  it("si la tienda se apaga después del alta, el aviso nace descartado y se reintenta en la siguiente subida", async () => {
+    await enTransaccion(async (c) => {
+      await fijarActivo(c, true);
+      await suscribir(c, "reposicion", agotada, correo("e"));
+      const id = await idDe(c, correo("e"));
+      await fijarActivo(c, false);
+      await ponerStock(c, agotada, 1);
+      expect((await avisosDe(c, id))[0].ultimo_error).toBe("inactivo");
+      await ponerStock(c, agotada, 0);
+      // Un aviso descartado no cuenta como encolado (lo usa _disparar_avisame_preventa para contar).
+      const directo = await c.query<{ r: string | null }>("select public._avisame_encolar($1::uuid) as r", [id]);
+      expect(directo.rows[0].r).toBeNull();
+      expect(await avisosDe(c, id)).toHaveLength(2);
+      // Encendida otra vez, la siguiente subida crea un aviso vivo nuevo (clave distinta en la misma transacción).
+      await fijarActivo(c, true);
+      await ponerStock(c, agotada, 1);
+      const avisos = await avisosDe(c, id);
+      expect(avisos).toHaveLength(3);
+      expect(new Set(avisos.map((a) => a.clave_idem)).size).toBe(3);
+      expect(avisos[2].descartado_en).toBeNull();
+    });
+  });
+
+  it("premisa y render: sigue comprable, correo de la clienta y sin datos personales en `datos`", async () => {
+    await enTransaccion(async (c) => {
+      await fijarActivo(c, true);
+      await suscribir(c, "reposicion", agotada, correo("f"));
+      const id = await idDe(c, correo("f"));
+      await ponerStock(c, agotada, 3);
+      const [aviso] = await avisosDe(c, id);
+      const r = await c.query<{
+        premisa: boolean;
+        render: {
+          para: string[];
+          tienda: { whatsapp: string | null };
+          pedido: unknown;
+          datos: Record<string, string>;
+        };
+      }>(
+        "select public._premisa_aviso(a) as premisa, public._render_aviso(a) as render from public.avisos a where a.id = $1",
+        [aviso.id],
+      );
+      expect(r.rows[0].premisa).toBe(true);
+      const render = r.rows[0].render;
+      expect(render.para).toEqual([correo("f")]);
+      expect(render.tienda.whatsapp).toBeNull();
+      expect(render.pedido).toBeNull();
+      expect(render.datos).toMatchObject({ avisame_id: id, tipo_avisame: "reposicion", variante: "U · Rosa" });
+      expect(render.datos.producto).toContain(MARCA);
+      expect(render.datos.slug).toMatch(new RegExp(`^${MARCA}-p`));
+      expect(render.datos.baja_token).toMatch(/^[0-9a-f-]{36}$/);
+      expect(JSON.stringify(aviso.datos)).not.toContain("@");
+      // Se vendió antes de salir el correo: la premisa se rompe.
+      await ponerStock(c, agotada, 0);
+      const despues = await c.query<{ premisa: boolean }>(
+        "select public._premisa_aviso(a) as premisa from public.avisos a where a.id = $1",
+        [aviso.id],
+      );
+      expect(despues.rows[0].premisa).toBe(false);
+    });
+  });
+
+  it("al salir el correo queda avisada y ya no se le vuelve a escribir", async () => {
+    await enTransaccion(async (c) => {
+      await fijarActivo(c, true);
+      await suscribir(c, "reposicion", agotada, correo("g"));
+      const id = await idDe(c, correo("g"));
+      await ponerStock(c, agotada, 1);
+      const [aviso] = await avisosDe(c, id);
+      await comoServicio(c);
+      await c.query("select public.marcar_aviso($1, 'ok')", [aviso.id]);
+      await comoPostgres(c);
+      const fila = await c.query<{ avisado_en: Date | null }>("select avisado_en from public.avisame where id = $1", [id]);
+      expect(fila.rows[0].avisado_en).not.toBeNull();
+      await ponerStock(c, agotada, 0);
+      await ponerStock(c, agotada, 2);
+      expect(await avisosDe(c, id)).toHaveLength(1);
+      // Ya avisada, puede volver a apuntarse (otra fila pendiente).
+      expect(await suscribir(c, "reposicion", agotada, correo("g"))).toBe("disponible");
+    });
+  });
+
+  it("baja: borra la suscripción con su token; un token desconocido no hace nada", async () => {
+    await enTransaccion(async (c) => {
+      await suscribir(c, "reposicion", agotada, correo("h"));
+      const token = (
+        await c.query<{ baja_token: string }>("select baja_token from public.avisame where email = $1", [correo("h")])
+      ).rows[0].baja_token;
+      await comoServicio(c);
+      expect((await c.query<{ r: boolean }>("select public.baja_avisame($1::uuid) as r", [token])).rows[0].r).toBe(true);
+      expect((await c.query<{ r: boolean }>("select public.baja_avisame($1::uuid) as r", [token])).rows[0].r).toBe(false);
+      await comoPostgres(c);
+      expect((await c.query("select 1 from public.avisame where email = $1", [correo("h")])).rowCount).toBe(0);
+    });
+  });
+
+  describe("demanda para el panel", () => {
+    let almacen: UsuarioPrueba;
+    let auxiliar: UsuarioPrueba;
+    let clienta: UsuarioPrueba;
+    beforeAll(async () => {
+      almacen = await crearAdmin("almacen");
+      auxiliar = await crearAdmin("auxiliar");
+      clienta = await crearUsuario();
+    });
+
+    it("la ve el personal de inventario, con cuántas esperan y cuántas faltan de avisar", async () => {
+      await enTransaccion(async (c) => {
+        await suscribir(c, "reposicion", agotada, correo("i1"));
+        await suscribir(c, "reposicion", agotada, correo("i2"));
+        await comoUsuario(c, almacen.userId);
+        const r = await c.query<{ objetivo_id: string; en_espera: string; sin_avisar: string; disponible: number }>(
+          "select * from public.demanda_avisame() where objetivo_id = $1",
+          [agotada],
+        );
+        expect(r.rows[0]).toMatchObject({ en_espera: "2", sin_avisar: "2", disponible: 0 });
+      });
+    });
+
+    it("la auxiliar y la clienta no", async () => {
+      await enTransaccion(async (c) => {
+        for (const u of [auxiliar, clienta]) {
+          await comoUsuario(c, u.userId);
+          expect(await errorSql(c, "select * from public.demanda_avisame()")).toMatch(/ROL_INSUFICIENTE/);
+          await comoPostgres(c);
+        }
+      });
+    });
+  });
+
+  it("los avisos de pedidos siguen igual (envoltorios de premisa y render)", async () => {
+    const p = await crearPedidoPrueba();
+    await enTransaccion(async (c) => {
+      const r = await c.query<{ premisa: boolean; para: string[]; numero: string }>(
+        `select public._premisa_aviso(a) as premisa, public._render_aviso(a)->'para' as para,
+                public._render_aviso(a)->'pedido'->>'numero' as numero
+           from public.avisos a where a.pedido_id = $1 and a.tipo = 'pedido_recibido'`,
+        [p.id],
+      );
+      expect(r.rows[0].premisa).toBe(true);
+      expect(r.rows[0].numero).toBe(p.numero);
+      expect(r.rows[0].para).toHaveLength(1);
+    });
+  });
+});

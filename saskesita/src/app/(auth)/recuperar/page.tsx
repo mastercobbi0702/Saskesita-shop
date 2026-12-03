@@ -25,7 +25,7 @@ export default async function PaginaRecuperar({
         Recuperar contraseña
       </h1>
       <p className="mb-6 text-sm text-gris">
-        Te enviaremos un enlace para crear una nueva contraseña 🌸
+        Te enviaremos un enlace para crear una nueva contraseña
       </p>
 
       {enviado === "1" ? (

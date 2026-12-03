@@ -6,6 +6,7 @@ import { log } from "@/lib/log";
 import { REVALIDATE_CATALOGO_S, REVALIDATE_ESTABLE_S } from "@/lib/constantes";
 import type { Producto } from "@/components/tienda/TarjetaProducto";
 import type { AtributoFicha } from "@/types/database";
+import type { MotivoNoComprable } from "@/lib/tienda/avisame";
 
 // Re-exportado para los consumidores que ya importan `formatearPrecio` desde
 // este módulo (p. ej. la página de detalle de producto). La implementación
@@ -46,18 +47,6 @@ function leerAtributos(v: unknown): AtributoFicha[] {
       valor: typeof a.valor === "string" ? a.valor.trim() : "",
     }))
     .filter((a) => a.etiqueta !== "" || a.valor !== "");
-}
-
-const EMOJIS_CATEGORIA: Record<string, string> = {
-  figuras: "🎎",
-  peluches: "🧸",
-  accesorios: "🎁",
-  mangas: "📚",
-};
-
-/** Emoji marcador según la categoría (mientras no haya fotos reales). */
-export function emojiPorCategoria(slug?: string | null): string {
-  return (slug && EMOJIS_CATEGORIA[slug]) || "🎀";
 }
 
 // ---- Tipos crudos de las filas que regresa Supabase ----
@@ -148,33 +137,37 @@ function precioDesde(row: RowProducto): number {
   return precios.length ? Math.min(...precios) : row.precio_base;
 }
 
-/** Convierte una fila de producto en los datos de su tarjeta. */
-function aTarjeta(row: RowProducto): Producto {
+/** Convierte una fila de producto en los datos de su tarjeta (Sección 3 §6). */
+export function aTarjeta(row: RowProducto): Producto {
   const cat = uno(row.categorias);
+  const disponible = stockTotal(row);
+  // Agotado solo aplica a contado; las preventas se apartan sin stock físico.
+  // M3 (fase 7b) y la fase 5 agregan «preventa_cerrada» y «cupo_lleno».
+  const motivo: MotivoNoComprable | null = !row.es_preventa && disponible <= 0 ? "agotado" : null;
   return {
     id: row.id,
-    emoji: cat?.icono ?? emojiPorCategoria(cat?.slug),
     categoria: cat?.nombre ?? "Producto",
     marca: row.marca ?? null,
     nombre: row.nombre,
     precio: formatearPrecio(precioDesde(row)),
     preventa: row.es_preventa,
-    // Agotado solo aplica a contado; las preventas se reservan aunque aún no
-    // haya stock físico.
-    agotado: !row.es_preventa && stockTotal(row) <= 0,
-    // Alimenta el badge "¡Últimas piezas!" de la tarjeta (urgencia real).
-    stockTotal: stockTotal(row),
+    agotado: motivo === "agotado",
+    motivoNoComprable: motivo,
+    // Alimenta «¡Últimas N piezas!» (urgencia real).
+    stockTotal: disponible,
     anticipo:
       row.es_preventa && row.anticipo_pct
         ? `anticipo ${row.anticipo_pct}%`
         : undefined,
     href: `/producto/${row.slug}`,
     imagen: row.imagenes?.[0] ?? null,
+    imagen2: row.imagenes?.[1] ?? null,
+    fechaEstimada: row.es_preventa ? (row.fecha_estimada_llegada ?? null) : null,
   };
 }
 
 const SELECT_TARJETA =
-  "id,nombre,slug,marca,precio_base,es_preventa,anticipo_pct,imagenes,categorias(nombre,slug,icono),variantes(precio_override,activo,inventario(stock_actual,stock_reservado))";
+  "id,nombre,slug,marca,precio_base,es_preventa,anticipo_pct,fecha_estimada_llegada,imagenes,categorias(nombre,slug,icono),variantes(precio_override,activo,inventario(stock_actual,stock_reservado))";
 
 export interface FiltrosCatalogo {
   categoria?: string; // slug
@@ -355,6 +348,37 @@ export async function listarPreventas(limite = 4): Promise<Producto[]> {
   return productos.slice(0, limite);
 }
 
+type FilaDestacado = RowProducto & {
+  franquicia?: { nombre: string } | { nombre: string }[] | null;
+};
+
+/** Producto del héroe (sin caché, uso interno). */
+async function obtenerDestacadoPortadaImpl(): Promise<{ producto: Producto; serie: string | null } | null> {
+  const supabase = crearClientePublico();
+  if (!supabase) return null;
+  const { data } = await supabase
+    .from("productos")
+    .select(`${SELECT_TARJETA},franquicia:franquicias(nombre)`)
+    .eq("estado", "activo")
+    .eq("destacado_portada", true)
+    .maybeSingle();
+  const row = data as unknown as FilaDestacado | null;
+  // Sin foto no hay héroe destacado (el panel de la fase 6 solo deja destacar con foto).
+  if (!row?.imagenes?.length) return null;
+  return { producto: aTarjeta(row), serie: uno(row.franquicia)?.nombre ?? null };
+}
+
+/**
+ * Producto del héroe de la portada (`productos.destacado_portada`, M1 de la
+ * 7a), con su serie como etiqueta. Cacheado 60 s; la fase 6 invalida
+ * `portada` al elegir otro.
+ */
+export const obtenerDestacadoPortada = unstable_cache(
+  obtenerDestacadoPortadaImpl,
+  ["destacado-portada"],
+  { tags: ["catalogo", "productos", "portada"], revalidate: REVALIDATE_CATALOGO_S },
+);
+
 // ---- Detalle de producto ----
 export interface VarianteDetalle {
   id: string;
@@ -387,7 +411,6 @@ export interface ProductoDetalle {
   fechaEstimada: string | null;
   categoriaNombre: string;
   categoriaSlug: string | null;
-  emoji: string;
   imagenes: string[];
   variantes: VarianteDetalle[];
   stockTotal: number;
@@ -479,7 +502,6 @@ async function obtenerProductoPorSlugImpl(
     fechaEstimada: row.fecha_estimada_llegada ?? null,
     categoriaNombre: cat?.nombre ?? "Producto",
     categoriaSlug: cat?.slug ?? null,
-    emoji: cat?.icono ?? emojiPorCategoria(cat?.slug),
     imagenes: row.imagenes ?? [],
     variantes,
     stockTotal: variantes.reduce((s, v) => s + v.stock, 0),

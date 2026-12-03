@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { OG_BASE } from "@/lib/seo";
 import Link from "next/link";
 import TarjetaProducto from "@/components/tienda/TarjetaProducto";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { SIZES_REJILLA_CATALOGO } from "@/components/tienda/rejillas";
 import {
   listarProductosPaginado,
@@ -178,11 +179,23 @@ export default async function CatalogoPage({
               </div>
 
               {productos.length === 0 ? (
-                <p className="py-20 text-center text-gris">
-                  {consulta
-                    ? `No encontramos productos para «${consulta}».`
-                    : "No hay productos que coincidan con estos filtros."}
-                </p>
+                <div className="py-16 text-center text-gris">
+                  {/* Sección 3 §5: «Leyendo» si buscó algo; «Se asoma» si los filtros no dejan nada. La 7b lo reemplaza por su EstadoVacio. */}
+                  <span className="relative mx-auto mb-3 block h-[110px] w-[110px]">
+                    <MascotaTrasCarga
+                      momento={consulta ? "leyendo" : "se_asoma"}
+                      tamano={110}
+                      chispas={false}
+                      className="inset-0"
+                    />
+                  </span>
+                  <p>
+                    {consulta
+                      ? `No encontramos productos para «${consulta}».`
+                      : "No hay productos que coincidan con estos filtros."}
+                  </p>
+                  {consulta ? <p className="mt-1 text-[14px]">¿Probamos otra palabra?</p> : null}
+                </div>
               ) : (
                 <div className="grid grid-cols-2 gap-[26px] lg:grid-cols-3">
                   {productos.map((producto, i) => (
@@ -190,6 +203,7 @@ export default async function CatalogoPage({
                       key={producto.id}
                       producto={producto}
                       prioridad={i < 2}
+                      aparece={i > 1}
                       sizes={SIZES_REJILLA_CATALOGO}
                     />
                   ))}
