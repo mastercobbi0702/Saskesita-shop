@@ -1,0 +1,93 @@
+import type { Producto } from "@/components/tienda/TarjetaProducto";
+import { FILTROS_VACIOS, parsearFiltros } from "@/lib/catalogo/filtros";
+import type { FacetaSerie } from "@/lib/catalogo/resultado";
+import { buscarCatalogo, type ResultadoTienda } from "@/lib/datos/catalogo";
+import { capturarError } from "@/lib/observabilidad";
+
+/**
+ * Portada (Sección 6 §2.7): varias lecturas de buscar_catalogo SIN q (cada una
+ * cacheada 60 s con su clave canónica), en paralelo. Si una sección falla, se
+ * oculta y se registra: la portada nunca cae entera. Ya no baja el catálogo
+ * entero dos veces, como hacían listarNovedades y listarPreventas.
+ */
+
+export interface HeroePortada {
+  producto: Producto;
+  /** Nombre de la serie: «Colección destacada · {serie}». */
+  serie: string | null;
+}
+
+export interface Portada {
+  heroe: HeroePortada | null;
+  /** «Lo más nuevo» (4). */
+  nuevos: Producto[];
+  /** «Últimas piezas»: contado con 1 a 3 piezas (4). */
+  ultimas: Producto[];
+  /** «En preventa», por llegada (4). */
+  preventas: Producto[];
+  /** «Colecciones por serie»; vacía = se muestra «Por categoría». */
+  colecciones: FacetaSerie[];
+}
+
+const PREVENTAS = parsearFiltros({ preventa: "1" });
+
+const LECTURAS = {
+  destacado: () => buscarCatalogo(FILTROS_VACIOS, { destacado: true, porPagina: 1 }),
+  // 12: de aquí sale también el héroe de respaldo (Supuesto 5 del plan).
+  nuevos: () => buscarCatalogo(FILTROS_VACIOS, { orden: "nuevos", porPagina: 12 }),
+  ultimas: () => buscarCatalogo(FILTROS_VACIOS, { orden: "ultimas", stockMax: 3, porPagina: 4 }),
+  preventas: () => buscarCatalogo(PREVENTAS, { porPagina: 4 }),
+  colecciones: () => buscarCatalogo(FILTROS_VACIOS, { porPagina: 0, facetas: true }),
+} satisfies Record<string, () => Promise<ResultadoTienda>>;
+
+type Seccion = keyof typeof LECTURAS;
+
+/** Solo fotos del Storage de Supabase: la CSP (img-src) y next/image no aceptan otro origen. */
+function imagenPermitida(url: string | null): string | null {
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  return url && base && url.startsWith(`${base}/storage/v1/object/public/`) ? url : null;
+}
+
+/**
+ * Series de la portada (§2.7): con menos de 2 series con piezas, ninguna (se
+ * muestra «Por categoría»); si no, las marcadas «en portada» por su orden y,
+ * sin marcadas, las 6 con más piezas.
+ */
+export function elegirColecciones(series: FacetaSerie[]): FacetaSerie[] {
+  if (series.length < 2) return [];
+  const marcadas = series.filter((s) => s.enPortada);
+  const elegidas =
+    marcadas.length > 0
+      ? [...marcadas].sort((a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre, "es"))
+      : [...series].sort((a, b) => b.n - a.n || a.nombre.localeCompare(b.nombre, "es")).slice(0, 6);
+  return elegidas.map((s) => ({ ...s, imagen: imagenPermitida(s.imagen) }));
+}
+
+/** El primer producto comprable con foto de una lectura, con su serie. */
+function primeroConFoto(r: ResultadoTienda | undefined): HeroePortada | null {
+  const i = r ? r.items.findIndex((it) => it.comprable && it.imagen) : -1;
+  return r && i >= 0 ? { producto: r.productos[i], serie: r.items[i].franquicia?.nombre ?? null } : null;
+}
+
+export async function obtenerPortada(): Promise<Portada> {
+  const secciones = Object.keys(LECTURAS) as Seccion[];
+  const resultados = await Promise.allSettled(secciones.map((s) => LECTURAS[s]()));
+  const r: Partial<Record<Seccion, ResultadoTienda>> = {};
+  resultados.forEach((res, i) => {
+    if (res.status === "fulfilled") r[secciones[i]] = res.value;
+    else capturarError("portada.seccion_fallida", res.reason, { seccion: secciones[i] });
+  });
+
+  const destacado = r.destacado?.items[0];
+  return {
+    // El destacado si es visible y tiene foto; si no, el comprable más nuevo con foto.
+    heroe:
+      destacado?.imagen && r.destacado
+        ? { producto: r.destacado.productos[0], serie: destacado.franquicia?.nombre ?? null }
+        : primeroConFoto(r.nuevos),
+    nuevos: r.nuevos?.productos.slice(0, 4) ?? [],
+    ultimas: r.ultimas?.productos ?? [],
+    preventas: r.preventas?.productos ?? [],
+    colecciones: elegirColecciones(r.colecciones?.facetas?.franquicias ?? []),
+  };
+}
