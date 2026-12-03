@@ -67,7 +67,7 @@ function SeccionProductos({
         <EncabezadoSeccion kicker={kicker} titulo={titulo} />
         <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
           {productos.map((p) => (
-            <div key={p.id}>
+            <div key={p.id} className="flex flex-col [&>:first-child]:flex-1">
               <TarjetaProducto producto={p} />
               {cierre && p.cierreEn && (
                 <p className="mt-2 text-center text-[12.5px] text-tinta">{textoCierre(p.cierreEn)}</p>

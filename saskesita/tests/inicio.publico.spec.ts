@@ -79,6 +79,21 @@ test.describe("Inicio público (/)", () => {
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   });
 
+  test("las tarjetas de una misma fila de la portada miden lo mismo", async ({ page }) => {
+    // Cada tarjeta va en un envoltorio (por el «Cierra el …»); no debe dejarla más baja que su vecina.
+    const filas = await page.locator("section div.group").evaluateAll((els) => {
+      const porFila = new Map<number, number[]>();
+      for (const el of els) {
+        const r = el.getBoundingClientRect();
+        const top = Math.round(r.top + window.scrollY);
+        porFila.set(top, [...(porFila.get(top) ?? []), Math.round(r.height)]);
+      }
+      return [...porFila.values()];
+    });
+    expect(filas.some((f) => f.length > 1)).toBe(true);
+    for (const alturas of filas) expect(new Set(alturas).size).toBe(1);
+  });
+
   test("los enlaces para explorar apuntan a una serie o a una categoría", async ({ page }) => {
     const seccion = page.locator("section", {
       has: page.getByRole("heading", { name: /^(Colecciones por serie|Por categoría)$/ }),
