@@ -2,7 +2,9 @@ import Link from "next/link";
 import type { Tarjeta } from "@/lib/hoy/tareas";
 
 const BORDE = { normal: "border-l-rosa-suave", ambar: "border-l-dorado", rojo: "border-l-rojo" } as const;
+// Etiqueta visible: el color del borde solo no basta (WCAG 1.4.1 y 1.4.11; border-l-dorado da ~2.3:1 sobre blanco).
 const LEIDO = { normal: "", ambar: " (atención)", rojo: " (urgente)" } as const;
+const TONO = { normal: "", ambar: "text-dorado-osc", rojo: "text-[#9a4a4a]" } as const;
 
 /** Una tarea de «Hoy» (spec panel-hoy §1): título, cuántas hay, el caso más viejo y su botón. */
 export function TarjetaHoy({ tarjeta: t }: { tarjeta: Tarjeta }) {
@@ -14,7 +16,7 @@ export function TarjetaHoy({ tarjeta: t }: { tarjeta: Tarjeta }) {
     >
       <h2 className="font-serif text-base text-tinta">
         {t.titulo}
-        <span className="sr-only">{LEIDO[t.semaforo]}</span>
+        {LEIDO[t.semaforo] ? <span className={`text-sm ${TONO[t.semaforo]}`}>{LEIDO[t.semaforo]}</span> : null}
       </h2>
       <p className="row-span-2 text-right font-serif text-2xl leading-none text-tinta">
         {t.total}

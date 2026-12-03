@@ -26,7 +26,7 @@ export default async function PaginaHoy() {
       </header>
 
       {!lectura.ok ? (
-        <p role="alert" className="rounded-md border border-rojo bg-[#fbedec] px-4 py-3 text-sm text-rojo">
+        <p role="alert" className="rounded-md border border-rojo bg-[#fbedec] px-4 py-3 text-sm text-[#9a4a4a]">
           No se pudieron cargar las tareas de hoy. Recarga la página.
         </p>
       ) : tarjetas.length === 0 ? (

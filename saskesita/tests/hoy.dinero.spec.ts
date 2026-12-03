@@ -80,6 +80,8 @@ test.describe("E2E · Hoy", () => {
     await page.goto("/panel");
     const dinero = page.getByRole("main").locator('[data-tarjeta="dinero"]');
     await expect(dinero).toHaveAttribute("data-semaforo", "rojo");
+    // El semáforo no se entiende solo por el color del borde: «(urgente)» se ve (no es sr-only de 1 px).
+    expect((await dinero.getByText("(urgente)").boundingBox())?.width ?? 0).toBeGreaterThan(1);
     await expect(dinero.getByRole("link", { name: "Transferir: Reembolsos por transferir" })).toHaveAttribute(
       "href",
       "/panel/reembolsos?pestana=por-transferir",
