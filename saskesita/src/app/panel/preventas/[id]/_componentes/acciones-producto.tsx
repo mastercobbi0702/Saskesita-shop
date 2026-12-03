@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
+import { pedirConfirmacion } from "@/app/panel/_componentes/confirmacion";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
 import {
   cambiarFechaEstimadaAction,
@@ -181,12 +182,19 @@ export function RegistrarLlegada({
               className={`${CLASES.primario} ${TACTIL} mt-3`}
               disabled={pendiente}
               onClick={() =>
-                ejecutar(() =>
-                  registrarLlegadaProductoAction({
-                    varianteId: previa.variante_id,
-                    piezas: previa.piezas_llegaron,
-                    nota,
-                  }),
+                ejecutar(
+                  () =>
+                    registrarLlegadaProductoAction({
+                      varianteId: previa.variante_id,
+                      piezas: previa.piezas_llegaron,
+                      nota,
+                    }),
+                  {
+                    texto:
+                      `Se registran ${previa.piezas_llegaron} pieza(s) y se reparten en el orden de compra entre ${previa.reparto.length} renglón(es). ` +
+                      `A ${previa.reparto.filter((x) => x.estado === "lista").length} pedido(s) que quedan completos les llega el aviso «¡Llegó!».`,
+                    boton: "Sí, registrar la llegada",
+                  },
                 )
               }
             >
@@ -223,7 +231,6 @@ export function AccionesProducto({
   const [fecha, setFecha] = useState(producto.fecha_estimada ?? "");
   const [notaFecha, setNotaFecha] = useState("");
   const [motivo, setMotivo] = useState("");
-  const [nombreEscrito, setNombreEscrito] = useState("");
   const manana = new Date(Date.parse(`${hoyEnTienda()}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   const vigente = producto.estado !== "cancelada" && producto.estado !== "terminada";
   // No depende del estado derivado: «llegando» gana a «abierta» y a «cupo lleno», y con llegadas la tienda sigue apartando.
@@ -234,8 +241,18 @@ export function AccionesProducto({
    * bien, y `cancelar_preventa_producto` responde ok aunque haya pedidos que revisar (comprobante en
    * revisión; no se tocaron) o que fallaron (siguen en la fila sin aviso). Con algo pendiente se
    * muestra la lista y la dueña recarga cuando la leyó (spec §5: «revísalos primero»).
+   * Por eso la confirmación (con el nombre escrito) va aquí dentro y no como segundo argumento de `ejecutar`.
    */
-  function cancelarATodas() {
+  async function cancelarATodas() {
+    const ok = await pedirConfirmacion({
+      titulo: `¿Cancelar la preventa «${producto.nombre}»?`,
+      texto:
+        `El proveedor canceló. Se cancelan las ${producto.abiertos} pieza(s) abiertas y a cada clienta con el anticipo verificado le llega su opción de compensación. ` +
+        "Los pedidos con un comprobante en revisión se quedan fuera hasta que lo revises. El producto deja de mostrarse en la tienda web.",
+      escribir: producto.nombre,
+      boton: "Cancelar preventa",
+    });
+    if (!ok) return;
     avisar(null);
     setInforme(null);
     iniciarCancelacion(async () => {
@@ -360,22 +377,10 @@ export function AccionesProducto({
             disabled={pendiente}
             className={`${CLASES.campo} ${TACTIL} mb-3`}
           />
-          <label htmlFor="cancelar-nombre" className={CLASES.etiqueta}>
-            Para confirmar, escribe el nombre del producto: {producto.nombre}
-          </label>
-          <input
-            id="cancelar-nombre"
-            type="text"
-            autoComplete="off"
-            value={nombreEscrito}
-            onChange={(e) => setNombreEscrito(e.target.value)}
-            disabled={pendiente}
-            className={`${CLASES.campo} ${TACTIL}`}
-          />
           <button
             type="button"
             className={`${CLASES.peligro} ${TACTIL} mt-3`}
-            disabled={pendiente || cancelando || nombreEscrito.trim() !== producto.nombre.trim() || motivo.trim().length < 5}
+            disabled={pendiente || cancelando || motivo.trim().length < 5}
             onClick={cancelarATodas}
           >
             Cancelar la preventa a todas

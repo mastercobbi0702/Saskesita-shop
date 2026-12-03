@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { BannerAlertas } from "./_componentes/banner-alertas";
 import { BarraInferior } from "./_componentes/barra-inferior";
 import { BotonCerrarSesion } from "./_componentes/boton-cerrar-sesion";
+import { ConfirmacionesPanel } from "./_componentes/confirmacion";
 import { NavPanel } from "./_componentes/nav-panel";
 import { RefrescarAlVolver } from "./_componentes/refrescar-al-volver";
 
@@ -84,6 +85,7 @@ export default async function LayoutPanel({ children }: { children: React.ReactN
 
       <BarraInferior barra={menu.barra} mas={menu.mas} />
       <RefrescarAlVolver />
+      <ConfirmacionesPanel />
     </div>
   );
 }

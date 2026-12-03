@@ -12,6 +12,7 @@ import {
   registrarBonificacionAction,
   registrarEleccionAction,
 } from "@/lib/datos/acciones-compensaciones";
+import { pesos } from "@/lib/formato";
 import { ETIQUETA_OPCION, MOTIVOS_DESCARTE_RETRASO, type OpcionCompensacion } from "@/lib/reembolsos/presentacion";
 import { createClient } from "@/lib/supabase/client";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
@@ -183,6 +184,10 @@ export function MarcarTransferido({
         ruta = prep.datos.ruta;
       }
       return marcarTransferidaAction({ compensacionId, pedidoId, referencia, ruta, medio });
+    }, {
+      titulo: medio === "mercadopago" ? "¿Marcar como devuelto?" : "¿Marcar como transferido?",
+      texto: `Se registra la referencia ${referencia.trim()} del pedido ${numero} y a la clienta le llega un correo con ella.`,
+      boton: medio === "mercadopago" ? "Sí, ya lo devolví" : "Sí, ya transferí",
     });
   }
 
@@ -383,7 +388,10 @@ export function Bonificacion({ compensacionId, pedidoId }: Ids) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          ejecutar(() => registrarBonificacionAction({ compensacionId, pedidoId, monto: Number(monto), nota }));
+          ejecutar(() => registrarBonificacionAction({ compensacionId, pedidoId, monto: Number(monto), nota }), {
+            texto: `Se suma una bonificación de ${pesos(Number(monto))} al dinero que se le debe a la clienta, fuera de lo que pagó. Queda por transferir.`,
+            boton: "Sí, registrar",
+          });
         }}
         className="mt-3 space-y-3"
       >

@@ -7,6 +7,7 @@ import "./helpers/setup-ws";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./fixtures";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
+import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { credencialesPresentes } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN, PNG_1X1 } from "./helpers/panel-cobro";
 import { sql } from "./helpers/pedido-y-pago";
@@ -111,6 +112,7 @@ test.describe("E2E · Reembolsos y créditos", () => {
       .getByLabel("Comprobante de la transferencia (opcional)")
       .setInputFiles({ name: "spei.png", mimeType: "image/png", buffer: PNG_1X1 });
     await porTransferir.getByRole("button", { name: "Marcar transferido" }).click();
+    await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
     await expect(porTransferir).toHaveCount(0);
 
     await page.goto(`/panel/reembolsos?pestana=historial&pedido=${p.id}`);
@@ -151,7 +153,7 @@ test.describe("E2E · Reembolsos y créditos", () => {
   });
 
   test("una propuesta de retraso confirmada pasa a Esperando elección", async ({ page }) => {
-    page.on("dialog", (d) => d.accept());
+    await aceptarConfirmaciones(page);
     const { p } = await propuestaRetraso(jefa);
     await page.goto(`/panel/reembolsos?pestana=propuestas&pedido=${p.id}`);
     const tarjeta = page.getByRole("article", { name: `Pedido #${p.numero}` });
@@ -165,7 +167,7 @@ test.describe("E2E · Reembolsos y créditos", () => {
   });
 
   test("el sistema anterior se confirma con «Ya lo reembolsé por fuera»", async ({ page }) => {
-    page.on("dialog", (d) => d.accept());
+    await aceptarConfirmaciones(page);
     const p = await pedidoEntregado(jefa, 333);
     // creado_en antiguo: la lista va por antigüedad y la prueba no depende de lo que haya en la base.
     await sql("update public.pedidos set requiere_reembolso = true, creado_en = '2000-01-01' where id = $1", [p.id]);

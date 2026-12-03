@@ -10,6 +10,7 @@ import {
 } from "@/lib/datos/acciones-cupones";
 import type { CuponAdmin } from "@/lib/datos/cupones-admin";
 import { pesos } from "@/lib/formato";
+import { pedirConfirmacion } from "../../_componentes/confirmacion";
 
 /**
  * Gestor de cupones (Client Component): formulario de alta/edición + tabla.
@@ -103,8 +104,13 @@ export function GestorCupones({ cupones }: { cupones: CuponAdmin[] }) {
     });
   }
 
-  function eliminar(c: CuponAdmin) {
-    if (!window.confirm(`¿Borrar el cupón "${c.codigo}"?`)) return;
+  async function eliminar(c: CuponAdmin) {
+    if (
+      !(await pedirConfirmacion({
+        texto: `¿Borrar el cupón "${c.codigo}"? Quien ya lo usó conserva su descuento; nadie más podrá usarlo.`,
+      }))
+    )
+      return;
     setError(null);
     startTransition(async () => {
       const res = await eliminarCuponAction(c.id);

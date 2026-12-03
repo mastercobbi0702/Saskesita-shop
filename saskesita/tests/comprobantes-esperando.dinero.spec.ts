@@ -6,6 +6,7 @@
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
+import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { credencialesPresentes } from "./helpers/entorno";
 import { aprobarPorRpc, ESTADO_SESION, HAY_SESION_ADMIN, PDF_MINIMO, tarjetaDe } from "./helpers/panel-cobro";
 import { comprobantesDe, pagoDe, pedidoDe, pedir, sql } from "./helpers/pedido-y-pago";
@@ -42,6 +43,10 @@ test.describe("E2E · Comprobantes (Esperando pago)", () => {
     await tarjeta.getByLabel("Horas (1 a 168)").fill("24");
     await tarjeta.getByLabel("Motivo del plazo").fill("Su banco estuvo caído");
     await tarjeta.getByRole("button", { name: "Confirmar extensión" }).click();
+    // Ampliar el plazo avisa a la clienta: el diálogo del panel dice qué va a pasar.
+    const dialogo = page.locator("dialog[data-confirmacion][open]");
+    await expect(dialogo).toContainText("a la clienta le llega un correo con su nuevo plazo");
+    await dialogo.locator("[data-confirmar]").click();
 
     await expect
       .poll(async () => Date.parse((await pagoDe(p.pagoId)).vence_en as string))
@@ -107,7 +112,7 @@ test.describe("E2E · Comprobantes (Esperando pago)", () => {
     );
     expect(saldo, "el saldo nace esperando aviso").toBeTruthy();
 
-    page.on("dialog", (d) => void d.accept());
+    await aceptarConfirmaciones(page);
     await page.goto(`/panel/validacion-pagos?pestana=esperando&pedido=${p.id}`);
     const tarjeta = tarjetaDe(page, p.numero);
     await expect(tarjeta.getByText(/Esperando aviso/)).toBeVisible();
@@ -124,7 +129,7 @@ test.describe("E2E · Comprobantes (Esperando pago)", () => {
     const v = await crearVariante({ precio: 650, stock: 4 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }], { metodo: "contra_entrega", cp: "39300" });
 
-    page.on("dialog", (d) => void d.accept());
+    await aceptarConfirmaciones(page);
     await page.goto(`/panel/validacion-pagos?pestana=esperando&pedido=${p.id}`);
     const tarjeta = tarjetaDe(page, p.numero);
     await expect(tarjeta.getByRole("button", { name: "✓ Pagado" })).toBeVisible();

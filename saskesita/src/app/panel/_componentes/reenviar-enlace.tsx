@@ -18,7 +18,14 @@ export function ReenviarEnlace({ pedidoId }: { pedidoId: string }) {
         type="button"
         disabled={pendiente}
         className={CLASES.secundario}
-        onClick={() => ejecutar(() => reenviarEnlaceAction(pedidoId, revocar))}
+        onClick={() =>
+          ejecutar(() => reenviarEnlaceAction(pedidoId, revocar), {
+            texto: revocar
+              ? "A la clienta le llega un correo con un enlace nuevo y los enlaces anteriores dejan de funcionar."
+              : "A la clienta le llega un correo con un enlace nuevo; los anteriores siguen funcionando.",
+            boton: "Sí, reenviar",
+          })
+        }
       >
         Reenviar enlace
       </button>

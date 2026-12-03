@@ -10,6 +10,7 @@ import "./helpers/setup-ws";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
+import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { adjuntarArchivo, aprobarPorRpc, ESTADO_SESION, HAY_SESION_ADMIN, PNG_1X1 } from "./helpers/panel-cobro";
 import { conComprobante } from "./helpers/pedido-confiable";
@@ -103,6 +104,7 @@ test.describe("E2E · Detalle del pedido", () => {
 
   test("rondas y accesos; reenviar invalidando los anteriores y corregir el correo", async ({ page }) => {
     test.setTimeout(90_000);
+    await aceptarConfirmaciones(page);
     const v = await crearVariante({ precio: 590, stock: 4 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     await adjuntarArchivo(jefa, p, PNG_1X1, "image/png", "png");
@@ -155,7 +157,6 @@ test.describe("E2E · Detalle del pedido", () => {
     page,
   }) => {
     test.setTimeout(120_000);
-    page.on("dialog", (d) => void d.accept());
     const v = await crearVariante({ precio: 610, stock: 6 });
 
     // 1. Con una ronda en revisión no se puede cancelar (COMPROBANTE_POR_REVISAR).
@@ -174,6 +175,7 @@ test.describe("E2E · Detalle del pedido", () => {
     await expect(zona.getByLabel("Qué pasa con su dinero")).toHaveCount(0);
     await zona.getByLabel("Motivo de la cancelación").fill("Se agotó con el proveedor");
     await zona.getByRole("button", { name: "✕ Confirmar cancelación" }).click();
+    await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
     await expect.poll(async () => (await pedidoDe(sinPago.id)).estado).toBe("cancelado");
     expect((await pedidoDe(sinPago.id)).cancelado_origen).toBe("panel");
 
@@ -189,12 +191,12 @@ test.describe("E2E · Detalle del pedido", () => {
     await zona2.getByLabel("El teléfono del mensaje coincide con el del pedido").check();
     await zona2.getByLabel("Qué te dijo (copia su mensaje)").fill("Prefiero saldo a favor, gracias");
     await zona2.getByRole("button", { name: "✕ Confirmar cancelación" }).click();
+    await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
     await expect.poll(async () => (await pedidoDe(pagado.id)).estado).toBe("cancelado");
     expect((await compensacionesDe(pagado.id)).length).toBeGreaterThanOrEqual(1);
   });
 
   test("«La clienta canceló» por WhatsApp deja el origen clienta", async ({ page }) => {
-    page.on("dialog", (d) => void d.accept());
     const v = await crearVariante({ precio: 630, stock: 4 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     await aprobarPorRpc(jefa, p);
@@ -206,12 +208,12 @@ test.describe("E2E · Detalle del pedido", () => {
     await zona.getByLabel("El teléfono del mensaje coincide con el del pedido").check();
     await zona.getByLabel("Qué dijo la clienta (copia su mensaje)").fill("Quiero cancelar mi compra");
     await zona.getByRole("button", { name: "Registrar cancelación de la clienta" }).click();
+    await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
     await expect.poll(async () => (await pedidoDe(p.id)).cancelado_origen).toBe("clienta");
   });
 
   test("preventa: registrar la llegada de un renglón y cancelar otro por el proveedor", async ({ page }) => {
     test.setTimeout(90_000);
-    page.on("dialog", (d) => void d.accept());
     const a = await crearVariante({ precio: 900, stock: 3, esPreventa: true });
     const b = await crearVariante({ precio: 800, stock: 3, esPreventa: true });
     const p = await pedir(
@@ -235,12 +237,19 @@ test.describe("E2E · Detalle del pedido", () => {
     await page.goto(`/panel/pedidos/${p.id}`);
     const zona = region(page, "Preventa");
     const caja = (id: string) => zona.locator(`input[type="checkbox"][value="${id}"]`);
+    const aceptar = page.locator("dialog[data-confirmacion][open] [data-confirmar]");
     await expect(async () => {
       if (!(await llegadaDe(ra))) {
-        // setChecked(false) y luego (true): si se marcó antes de hidratar, el estado de React se alinea.
-        await caja(ra).setChecked(false);
-        await caja(ra).setChecked(true);
-        await zona.getByRole("button", { name: "Registrar llegada de lo marcado" }).click({ timeout: 2_000 });
+        // Con el diálogo ya abierto (el clic se atendió tarde, al terminar de hidratar) solo falta aceptarlo.
+        if (!(await aceptar.isVisible())) {
+          // setChecked(false) y luego (true): si se marcó antes de hidratar, el estado de React se alinea.
+          await caja(ra).setChecked(false);
+          await caja(ra).setChecked(true);
+          await zona.getByRole("button", { name: "Registrar llegada de lo marcado" }).click({ timeout: 2_000 });
+        }
+        await aceptar.click({ timeout: 5_000 });
+        // Esperar el efecto antes de reintentar: otro intento con la acción en curso la repetiría.
+        await expect.poll(() => llegadaDe(ra), { timeout: 10_000 }).not.toBeNull();
       }
       expect(await llegadaDe(ra)).not.toBeNull();
     }).toPass({ timeout: 30_000 });
@@ -253,6 +262,7 @@ test.describe("E2E · Detalle del pedido", () => {
     await zona.getByLabel("Por qué se cancela").selectOption("proveedor");
     await zona.getByLabel("Motivo de la cancelación de preventa").fill("El proveedor lo descontinuó");
     await zona.getByRole("button", { name: "Confirmar cancelación de preventa" }).click();
+    await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
     await expect
       .poll(() => columna<string>("select cancelacion_causa as v from public.pedido_items where id = $1", rb))
       .toBe("proveedor");
@@ -260,6 +270,7 @@ test.describe("E2E · Detalle del pedido", () => {
 
   test("lo de existencia: la clienta lo pide, paga el envío extra y sale con su guía", async ({ page }) => {
     test.setTimeout(120_000);
+    await aceptarConfirmaciones(page);
     const e = await crearVariante({ precio: 300, stock: 3 });
     const pv = await crearVariante({ precio: 1000, stock: 3, esPreventa: true });
     const p = await pedir(
