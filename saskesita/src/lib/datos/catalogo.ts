@@ -7,6 +7,20 @@ import { REVALIDATE_CATALOGO_S, REVALIDATE_ESTABLE_S } from "@/lib/constantes";
 import type { Producto } from "@/components/tienda/TarjetaProducto";
 import type { AtributoFicha } from "@/types/database";
 import type { MotivoNoComprable } from "@/lib/tienda/avisame";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
+import {
+  aRpc,
+  parsearFiltros,
+  POR_PAGINA,
+  type ExtrasRpc,
+  type Filtros,
+} from "@/lib/catalogo/filtros";
+import {
+  leerResultadoCatalogo,
+  RESULTADO_VACIO,
+  type ItemCatalogo,
+  type ResultadoCatalogo,
+} from "@/lib/catalogo/resultado";
 
 // Re-exportado para los consumidores que ya importan `formatearPrecio` desde
 // este módulo (p. ej. la página de detalle de producto). La implementación
@@ -175,6 +189,8 @@ export interface FiltrosCatalogo {
   preventa?: boolean;
   disponibles?: boolean;
   q?: string; // texto de búsqueda por nombre
+  /** Interruptor «Mostrar agotados» (Anexo A.4); por omisión, el de la configuración. */
+  incluirAgotados?: boolean;
 }
 
 /** Lista las categorías para los menús/filtros (sin caché, uso interno). */
@@ -199,9 +215,6 @@ export const obtenerCategorias = cache(
     revalidate: REVALIDATE_ESTABLE_S,
   }),
 );
-
-/** Productos por página en el catálogo público (C-035: paginación). */
-export const CATALOGO_POR_PAGINA = 24;
 
 /**
  * Escapa los comodines de LIKE para tratar el texto de búsqueda de forma
@@ -287,65 +300,182 @@ async function listarProductosImpl(
   );
 }
 
+// ---- Búsqueda: M2 · buscar_catalogo (Sección 6 §1.7) ----
+
+/** Resultado de la RPC con las tarjetas listas para pintar. */
+export interface ResultadoTienda extends ResultadoCatalogo {
+  productos: Producto[];
+}
+
+/** Datos de la tarjeta a partir de un renglón de la RPC (Anexo A.4: comprable y motivo). */
+export function tarjetaDeItem(it: ItemCatalogo): Producto {
+  return {
+    id: it.id,
+    categoria: it.categoria?.nombre ?? "Producto",
+    marca: it.fabricante?.nombre ?? null,
+    nombre: it.nombre,
+    precio: formatearPrecio(it.precioDesde),
+    preventa: it.esPreventa,
+    agotado: !it.comprable,
+    comprable: it.comprable,
+    motivoNoComprable: it.motivoNoComprable,
+    stockTotal: it.stock,
+    // «Apártala con $X» (spec §1.7): el monto mínimo, no el porcentaje.
+    anticipo:
+      it.esPreventa && it.anticipoDesde != null
+        ? `Apártala con $${formatearPrecio(it.anticipoDesde)}`
+        : undefined,
+    llegada: it.llegada,
+    cierreEn: it.cierreEn,
+    href: `/producto/${it.slug}`,
+    imagen: it.imagen,
+    imagen2: it.imagen2, // la tarjeta de la fase 4 muestra la segunda foto al pasar el cursor
+    fechaEstimada: it.esPreventa ? it.llegada : null, // y pinta la fecha con este campo
+  };
+}
+
 /**
- * C-035: variante PAGINADA para el catálogo público, que acota la consulta con
- * `.range()` en vez de traer TODO el catálogo. `hayMas` se estima sobre-leyendo
- * una fila: como los agotados se filtran en memoria, una página puede mostrar
- * ligeramente menos de `CATALOGO_POR_PAGINA` (aceptable en una boutique).
+ * Consulta ANTERIOR (lista completa y filtro en memoria). Solo la usa la
+ * versión de compatibilidad mientras M2 no esté aplicada; la Tarea 20 la quita.
  */
-async function listarProductosPaginadoImpl(
+const listarLegado = unstable_cache(listarProductosImpl, ["listar-productos"], {
+  tags: ["catalogo", "productos"],
+  revalidate: REVALIDATE_CATALOGO_S,
+});
+
+/** Llama a la RPC con el payload canónico. El código de error viaja en el mensaje. */
+async function rpcBuscarImpl(payload: string): Promise<unknown> {
+  const supabase = crearClientePublico();
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc("buscar_catalogo", {
+    p_filtros: JSON.parse(payload),
+  });
+  if (error) {
+    throw new Error(`buscar_catalogo: ${error.code || "SIN_CODIGO"} ${error.message}`);
+  }
+  return data;
+}
+
+/** Sin q: 60 s en la caché de datos con la clave canónica. Con q no se cachea (spec §0, choque 10). */
+const rpcBuscarCacheada = unstable_cache(rpcBuscarImpl, ["buscar-catalogo"], {
+  tags: ["catalogo", "productos"],
+  revalidate: REVALIDATE_CATALOGO_S,
+});
+
+/** Una sola lectura por request (generateMetadata y la página): la clave es el JSON. */
+const rpcBuscar = cache(
+  (payload: string, conQ: boolean): Promise<unknown> =>
+    conQ ? rpcBuscarImpl(payload) : rpcBuscarCacheada(payload),
+);
+
+const SIN_RPC = new Set(["PGRST202", "42883"]);
+const ENTRADA_INVALIDA = new Set(["22P05", "22P02"]);
+
+/**
+ * Catálogo, búsqueda, facetas y sugerencias en una ida (M2). Lee el
+ * interruptor «Mostrar agotados» (Anexo A.4) de la configuración pública:
+ * entra en el payload y por eso también en la clave de caché.
+ * - Sin la RPC (PGRST202/42883): cae a la consulta anterior y lo registra
+ *   (versión de compatibilidad, spec §5).
+ * - Entrada que la base rechaza (22P05/22P02): resultado vacío.
+ * - Cualquier otro error LANZA: nunca se pinta una página vacía con noindex.
+ */
+export async function buscarCatalogo(
+  f: Filtros,
+  extras: ExtrasRpc = {},
+  opciones: { incluirAgotados?: boolean } = {},
+): Promise<ResultadoTienda> {
+  const incluir =
+    opciones.incluirAgotados ?? (await obtenerConfigCheckout()).mostrarAgotados;
+  const payload = JSON.stringify(aRpc(f, extras, incluir));
+  try {
+    const r = leerResultadoCatalogo(await rpcBuscar(payload, f.q !== ""));
+    return { ...r, productos: r.items.map(tarjetaDeItem) };
+  } catch (e) {
+    const codigo =
+      e instanceof Error ? (/^buscar_catalogo: (\S+)/.exec(e.message)?.[1] ?? "") : "";
+    if (ENTRADA_INVALIDA.has(codigo)) {
+      return { ...RESULTADO_VACIO, porPagina: extras.porPagina ?? POR_PAGINA, productos: [] };
+    }
+    if (!SIN_RPC.has(codigo)) throw e;
+    log("error", "catalogo.migracion_faltante", { codigo, consulta: "buscar_catalogo" });
+    return buscarLegado(f, extras);
+  }
+}
+
+/** Versión de compatibilidad: la consulta de antes, paginada en memoria. */
+async function buscarLegado(f: Filtros, extras: ExtrasRpc): Promise<ResultadoTienda> {
+  const orden = extras.orden ?? f.orden;
+  const todos = await listarLegado({
+    q: f.q || undefined,
+    categoria: f.categoria ?? undefined,
+    preventa: f.tipo === "preventa",
+    disponibles: f.tipo === "existencia",
+    orden: orden === "precio_asc" || orden === "precio_desc" ? orden : "nuevos",
+  });
+  const porPagina = Math.min(Math.max(extras.porPagina ?? POR_PAGINA, 0), 48);
+  const desde = (f.pagina - 1) * porPagina;
+  return {
+    ...RESULTADO_VACIO,
+    total: todos.length,
+    pagina: f.pagina,
+    porPagina,
+    productos: todos.slice(desde, desde + porPagina),
+  };
+}
+
+/** Filtros de antes (sitemap, pruebas) al contrato de URL nuevo. */
+function desdeLegado(f: FiltrosCatalogo): Filtros {
+  return parsearFiltros({
+    q: f.q,
+    categoria: f.categoria,
+    orden: f.orden,
+    preventa: f.preventa ? "1" : undefined,
+    disponibles: f.disponibles ? "1" : undefined,
+  });
+}
+
+/** Contrato que se conserva (spec §1.7): una página con su total. */
+export async function listarProductosPaginado(
   filtros: FiltrosCatalogo,
   pagina: number,
-  porPagina: number = CATALOGO_POR_PAGINA,
-): Promise<{ productos: Producto[]; hayMas: boolean }> {
-  const supabase = crearClientePublico();
-  if (!supabase) return { productos: [], hayMas: false };
-  const consulta = await construirConsultaCatalogo(supabase, filtros);
-  if (!consulta) return { productos: [], hayMas: false };
-  const { q } = consulta;
-
-  const desde = (Math.max(1, pagina) - 1) * porPagina;
-  // Sobre-lee 1 fila (rango de tamaño +1) para saber si hay página siguiente.
-  const { data, error } = await q.range(desde, desde + porPagina);
-  if (error || !data) return { productos: [], hayMas: false };
-
-  const rows = data as RowProducto[];
-  const hayMas = rows.length > porPagina;
-  const productos = filtrarDisponibles(
-    rows.slice(0, porPagina),
-    !!filtros.disponibles,
-  ).map(aTarjeta);
-  return { productos, hayMas };
+  porPagina: number = POR_PAGINA,
+): Promise<{ productos: Producto[]; hayMas: boolean; total: number; totalPaginas: number }> {
+  const r = await buscarCatalogo(
+    { ...desdeLegado(filtros), pagina },
+    { porPagina },
+    { incluirAgotados: filtros.incluirAgotados },
+  );
+  const totalPaginas = Math.max(1, Math.ceil(r.total / Math.max(1, r.porPagina)));
+  return { productos: r.productos, hayMas: pagina < totalPaginas, total: r.total, totalPaginas };
 }
 
 /**
- * Lista productos activos del catálogo, con filtros opcionales (cacheada 60 s).
- * `unstable_cache` incluye los argumentos en la clave, así que cada combinación
- * de filtros (categoría, orden, búsqueda, etc.) se cachea por separado.
+ * TODOS los productos que cumplen los filtros, en páginas de 48 hasta llegar
+ * al total (tope: 100 páginas). Lo usan el sitemap y las pruebas.
  */
-export const listarProductos = unstable_cache(
-  listarProductosImpl,
-  ["listar-productos"],
-  { tags: ["catalogo", "productos"], revalidate: REVALIDATE_CATALOGO_S },
-);
-
-/** Catálogo PAGINADO (C-035). Cada (filtros, página) se cachea por separado. */
-export const listarProductosPaginado = unstable_cache(
-  listarProductosPaginadoImpl,
-  ["listar-productos-paginado"],
-  { tags: ["catalogo", "productos"], revalidate: REVALIDATE_CATALOGO_S },
-);
-
-/** Productos más recientes (para la sección "Novedades" del inicio). */
-export async function listarNovedades(limite = 4): Promise<Producto[]> {
-  const productos = await listarProductos({ orden: "nuevos" });
-  return productos.slice(0, limite);
+export async function listarProductos(filtros: FiltrosCatalogo = {}): Promise<Producto[]> {
+  const base = desdeLegado(filtros);
+  const todos: Producto[] = [];
+  for (let pagina = 1; pagina <= 100; pagina++) {
+    const r = await buscarCatalogo(
+      { ...base, pagina },
+      { porPagina: 48 },
+      { incluirAgotados: filtros.incluirAgotados },
+    );
+    todos.push(...r.productos);
+    if (r.productos.length === 0 || todos.length >= r.total) break;
+  }
+  return todos;
 }
 
-/** Productos en preventa (para la sección "En preventa" del inicio). */
+/** Portada de antes, ya sobre la RPC. La Tarea 14 las cambia por obtenerPortada(). */
+export async function listarNovedades(limite = 4): Promise<Producto[]> {
+  return (await buscarCatalogo(parsearFiltros({}), { porPagina: limite, orden: "nuevos" })).productos;
+}
+
 export async function listarPreventas(limite = 4): Promise<Producto[]> {
-  const productos = await listarProductos({ preventa: true });
-  return productos.slice(0, limite);
+  return (await buscarCatalogo(parsearFiltros({ preventa: "1" }), { porPagina: limite })).productos;
 }
 
 type FilaDestacado = RowProducto & {
@@ -377,6 +507,36 @@ export const obtenerDestacadoPortada = unstable_cache(
   obtenerDestacadoPortadaImpl,
   ["destacado-portada"],
   { tags: ["catalogo", "productos", "portada"], revalidate: REVALIDATE_CATALOGO_S },
+);
+
+export interface SerieRow {
+  slug: string;
+  nombre: string;
+}
+
+async function obtenerFranquiciasImpl(): Promise<SerieRow[]> {
+  const supabase = crearClientePublico();
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from("franquicias")
+    .select("slug,nombre")
+    .eq("activo", true)
+    .order("orden")
+    .order("nombre");
+  if (error) throw new Error(`obtenerFranquicias: ${error.code} ${error.message}`);
+  return data ?? [];
+}
+
+/**
+ * Series activas, para saber si un aterrizaje ?franquicia= existe (SEO, spec
+ * §2.5). 1 h de caché; el gestor de Series (7a) revalida `franquicias`.
+ * LANZA ante un error: quien la usa decide (la metadata lo toma como «válido»).
+ */
+export const obtenerFranquicias = cache(
+  unstable_cache(obtenerFranquiciasImpl, ["franquicias"], {
+    tags: ["catalogo", "franquicias"],
+    revalidate: REVALIDATE_ESTABLE_S,
+  }),
 );
 
 // ---- Detalle de producto ----

@@ -32,14 +32,16 @@ describe.skipIf(!HAY_DB)("Integración · catálogo paginado (C-035)", () => {
     await limpiarTodo();
   });
 
-  it("página 1 con porPagina=2 devuelve 2 productos y hayMas=true", async () => {
-    const { productos, hayMas } = await listarProductosPaginado(
+  it("página 1 con porPagina=2 devuelve 2 productos, hayMas=true y el total (3, «de 2»)", async () => {
+    const { productos, hayMas, total, totalPaginas } = await listarProductosPaginado(
       { q: MARCA },
       1,
       2,
     );
     expect(productos.length).toBe(2);
     expect(hayMas).toBe(true);
+    expect(total).toBe(3);
+    expect(totalPaginas).toBe(2);
   });
 
   it("página 2 devuelve el resto y hayMas=false", async () => {

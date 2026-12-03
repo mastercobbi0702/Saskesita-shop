@@ -38,6 +38,12 @@ export interface Producto {
   imagen2?: string | null;
   /** Fecha estimada de llegada de la preventa (YYYY-MM-DD). */
   fechaEstimada?: string | null;
+  /** Anexo A.4: false = no se puede comprar (se lista marcado y al final). */
+  comprable?: boolean;
+  /** Llegada estimada de la preventa (YYYY-MM-DD), para agrupar por mes. */
+  llegada?: string | null;
+  /** Cierre de la preventa (ISO, M3): «Cierra el …» en la portada. */
+  cierreEn?: string | null;
 }
 
 interface PropsTarjetaProducto {
