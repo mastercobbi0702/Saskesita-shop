@@ -105,6 +105,62 @@ describe("obtenerPortada", () => {
   });
 });
 
+describe("obtenerPortada · M3", () => {
+  beforeEach(() => {
+    estado.respuestas = {};
+    estado.fallar = new Set();
+    estado.capturar.mockReset();
+  });
+
+  /** Una lectura de «Preventas por cerrar»: de cada tarjeta solo importan el id y su cierre. */
+  const DIA = 86_400_000;
+  const cierraEn = (dias: number) => new Date(Date.now() + dias * DIA).toISOString();
+  const conCierre = (xs: { id: string; cierreEn: string | null }[]) => ({
+    items: [],
+    productos: xs.map((x) => ({ id: x.id, nombre: `Producto ${x.id}`, cierreEn: x.cierreEn })),
+    facetas: null,
+  });
+
+  it("«Preventas por cerrar» sale de su propia lectura (cierre_dias) y no pisa «En preventa»", async () => {
+    estado.respuestas.porCerrar = conCierre([{ id: "c1", cierreEn: cierraEn(2) }]);
+    estado.respuestas.preventas = lectura([{ id: "pv" }]);
+    const p = await obtenerPortada();
+    expect(p.porCerrar.map((x) => x.id)).toEqual(["c1"]);
+    expect(p.preventas.map((x) => x.id)).toEqual(["pv"]);
+  });
+
+  it("guarda: solo entran las que SÍ cierran en los próximos 7 días (no las lejanas, ni las ya cerradas)", async () => {
+    estado.respuestas.porCerrar = conCierre([
+      { id: "lejos", cierreEn: cierraEn(30) },
+      { id: "cerrada", cierreEn: cierraEn(-1) },
+      { id: "sin", cierreEn: null },
+      { id: "ok", cierreEn: cierraEn(3) },
+    ]);
+    expect((await obtenerPortada()).porCerrar.map((x) => x.id)).toEqual(["ok"]);
+  });
+
+  it("guarda con M2 sin M3: preventas que llegan sin cierre_en no se anuncian como «por cerrar»", async () => {
+    // M2 ignora cierre_dias y orden «cierre»: trae 4 preventas cualesquiera, sin cierre_en.
+    estado.respuestas.porCerrar = conCierre([
+      { id: "a", cierreEn: null },
+      { id: "b", cierreEn: null },
+    ]);
+    estado.respuestas.preventas = lectura([{ id: "pv" }]);
+    const p = await obtenerPortada();
+    expect(p.porCerrar).toEqual([]); // la portada vuelve a «En preventa», sin urgencia falsa (LFPC art. 32)
+    expect(p.preventas.map((x) => x.id)).toEqual(["pv"]);
+  });
+
+  it("si «Preventas por cerrar» falla, queda vacía y se registra", async () => {
+    estado.fallar.add("porCerrar");
+    const p = await obtenerPortada();
+    expect(p.porCerrar).toEqual([]);
+    expect(estado.capturar).toHaveBeenCalledWith("portada.seccion_fallida", expect.any(Error), {
+      seccion: "porCerrar",
+    });
+  });
+});
+
 describe("elegirColecciones", () => {
   it("con menos de 2 series con piezas, ninguna (se muestra «Por categoría»)", () => {
     expect(elegirColecciones([serie("a", 3)])).toEqual([]);

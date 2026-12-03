@@ -78,12 +78,16 @@ describe("parsearFiltros y serializarFiltros", () => {
       "precio_asc",
       "precio_desc",
       "llegada",
+      "cierre",
     ]);
     expect(ordenesDisponibles("todo", false)[1].etiqueta).toBe("Precio: menor a mayor");
     expect(parsearFiltros({ orden: "nuevos" }).orden).toBeNull();
     expect(parsearFiltros({ preventa: "1", orden: "llegada" }).orden).toBeNull();
     expect(parsearFiltros({ orden: "relevancia" }).orden).toBeNull();
     expect(parsearFiltros({ orden: "llegada" }).orden).toBeNull();
+    // M3: «Cierra pronto» solo en Preventas.
+    expect(parsearFiltros({ preventa: "1", orden: "cierre" }).orden).toBe("cierre");
+    expect(parsearFiltros({ orden: "cierre" }).orden).toBeNull();
     expect(serializarFiltros(FILTROS_VACIOS)).toBe("/catalogo");
   });
 

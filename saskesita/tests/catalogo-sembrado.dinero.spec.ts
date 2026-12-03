@@ -11,6 +11,8 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { apartar } from "./helpers/fila";
+import { consultaPg } from "./helpers/pedido-confiable";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
 test.describe.configure({ mode: "serial" });
@@ -154,5 +156,63 @@ test.describe("Ficha: «Más de {serie}» y enlaces de Especificaciones", () => 
     await expect(page).toHaveURL(new RegExp(`/catalogo\\?franquicia=${slugSerie}$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(SERIE);
     await expect(page.locator(`main a[href="/producto/${slugDos}"]`)).toBeVisible();
+  });
+});
+
+test.describe("M3: preventa con cupo lleno, «Cierra pronto» y JSON-LD de la ficha", () => {
+  let slugLlena = "";
+  let slugAbierta = "";
+
+  test.beforeAll(async () => {
+    const llena = await crearVariante({ nombre: `${MARCA} Cupo Llena`, precio: 1000, stock: 0, esPreventa: true });
+    const abierta = await crearVariante({ nombre: `${MARCA} Cupo Abierta`, precio: 1000, stock: 0, esPreventa: true });
+    await consultaPg(
+      "update public.productos set preventa_cupo = 1, preventa_cierre_en = now() + interval '3 days' where id = $1",
+      [llena.productoId],
+    );
+    await consultaPg("update public.productos set preventa_cierre_en = now() + interval '2 days' where id = $1", [
+      abierta.productoId,
+    ]);
+    await apartar(llena.varianteId, 1); // ocupa el único lugar
+    const filas = await consultaPg<{ id: string; slug: string }>(
+      "select id, slug from public.productos where id = any($1::uuid[])",
+      [[llena.productoId, abierta.productoId]],
+    );
+    slugLlena = filas.find((f) => f.id === llena.productoId)!.slug;
+    slugAbierta = filas.find((f) => f.id === abierta.productoId)!.slug;
+  });
+
+  /** `offers.availability` del JSON-LD de tipo Product de la ficha. */
+  async function disponibilidad(page: Page, slug: string): Promise<string | undefined> {
+    await page.goto(`/producto/${slug}`);
+    const bloques = (await page.locator('script[type="application/ld+json"]').allTextContents()).map(
+      (t) => JSON.parse(t) as { "@type"?: string; offers?: { availability?: string } },
+    );
+    return bloques.find((b) => b["@type"] === "Product")?.offers?.availability;
+  }
+
+  test("la preventa con el cupo lleno se lista al final, marcada", async ({ page }) => {
+    await page.goto(buscar("cupo", "&preventa=1"));
+    await expect(nombres(page)).toHaveText([`${MARCA} Cupo Abierta`, `${MARCA} Cupo Llena`]);
+    await expect(page.locator('main a[href^="/producto/"]').last()).toContainText(/cupo lleno/i);
+  });
+
+  test("«Cierra pronto» se ofrece en Preventas y ordena por cierre", async ({ page }) => {
+    await page.goto(buscar("cupo", "&preventa=1"));
+    await page.locator("aside").getByRole("link", { name: "Cierra pronto" }).click();
+    await expect(page).toHaveURL(/orden=cierre/);
+    await expect(page.locator("aside").getByRole("link", { name: "Cierra pronto" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await expect(nombres(page)).toHaveText([`${MARCA} Cupo Abierta`, `${MARCA} Cupo Llena`]);
+  });
+
+  test("la ficha de la preventa con el cupo lleno declara OutOfStock en el JSON-LD (Anexo A.4)", async ({ page }) => {
+    expect(await disponibilidad(page, slugLlena)).toBe("https://schema.org/OutOfStock");
+  });
+
+  test("la ficha de una preventa abierta sigue declarando PreOrder", async ({ page }) => {
+    expect(await disponibilidad(page, slugAbierta)).toBe("https://schema.org/PreOrder");
   });
 });

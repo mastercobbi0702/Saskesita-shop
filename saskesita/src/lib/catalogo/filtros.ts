@@ -95,7 +95,8 @@ export function ordenesDisponibles(
   const claves: Orden[] = [];
   if (hayQ) claves.push("relevancia");
   claves.push("nuevos", "precio_asc", "precio_desc");
-  if (tipo === "preventa") claves.push("llegada");
+  // «Cierra pronto» (M3) solo tiene sentido en Preventas.
+  if (tipo === "preventa") claves.push("llegada", "cierre");
   return claves.map((clave) => ({ clave, etiqueta: ETIQUETAS[clave] }));
 }
 

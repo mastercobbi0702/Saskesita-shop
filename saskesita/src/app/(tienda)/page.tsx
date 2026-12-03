@@ -11,6 +11,7 @@ import FotoEnCamino from "@/components/tienda/FotoEnCamino";
 import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
 import { obtenerPortada } from "@/lib/datos/portada";
+import { textoCierre } from "@/lib/preventas/estado";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 
@@ -50,11 +51,14 @@ function SeccionProductos({
   titulo,
   productos,
   verTodo,
+  cierre = false,
 }: {
   kicker: string;
   titulo: string;
   productos: Producto[];
   verTodo?: string;
+  /** «Cierra el …» debajo de cada tarjeta: texto fijo, sin tictac (Sección 6 §2.4, WCAG 2.2.2). */
+  cierre?: boolean;
 }) {
   if (productos.length === 0) return null;
   return (
@@ -63,7 +67,12 @@ function SeccionProductos({
         <EncabezadoSeccion kicker={kicker} titulo={titulo} />
         <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
           {productos.map((p) => (
-            <TarjetaProducto key={p.id} producto={p} />
+            <div key={p.id}>
+              <TarjetaProducto producto={p} />
+              {cierre && p.cierreEn && (
+                <p className="mt-2 text-center text-[12.5px] text-tinta">{textoCierre(p.cierreEn)}</p>
+              )}
+            </div>
           ))}
         </div>
         {verTodo && (
@@ -197,13 +206,23 @@ export default async function Home() {
         />
         <SeccionProductos kicker="Quedan pocas" titulo="Últimas piezas" productos={portada.ultimas} />
 
-        {/* PREVENTAS */}
-        <SeccionProductos
-          kicker="Aparta la tuya"
-          titulo="En preventa"
-          productos={portada.preventas}
-          verTodo="/catalogo?preventa=1"
-        />
+        {/* PREVENTAS: «Preventas por cerrar» (M3, 7 días, solo abiertas); si no hay, «En preventa». */}
+        {portada.porCerrar.length > 0 ? (
+          <SeccionProductos
+            kicker="Últimos días para apartar"
+            titulo="Preventas por cerrar"
+            productos={portada.porCerrar}
+            verTodo="/catalogo?preventa=1&orden=cierre"
+            cierre
+          />
+        ) : (
+          <SeccionProductos
+            kicker="Aparta la tuya"
+            titulo="En preventa"
+            productos={portada.preventas}
+            verTodo="/catalogo?preventa=1"
+          />
+        )}
 
         {/* COLECCIONES POR SERIE; con menos de 2 series con piezas, POR CATEGORÍA (como antes) */}
         {portada.colecciones.length > 0 ? (

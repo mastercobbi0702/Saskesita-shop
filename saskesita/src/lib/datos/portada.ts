@@ -25,6 +25,8 @@ export interface Portada {
   ultimas: Producto[];
   /** «En preventa», por llegada (4). */
   preventas: Producto[];
+  /** «Preventas por cerrar» (M3): abiertas que cierran en 7 días, la más próxima primero (4). */
+  porCerrar: Producto[];
   /** «Colecciones por serie»; vacía = se muestra «Por categoría». */
   colecciones: FacetaSerie[];
 }
@@ -37,6 +39,8 @@ const LECTURAS = {
   nuevos: () => buscarCatalogo(FILTROS_VACIOS, { orden: "nuevos", porPagina: 12 }),
   ultimas: () => buscarCatalogo(FILTROS_VACIOS, { orden: "ultimas", stockMax: 3, porPagina: 4 }),
   preventas: () => buscarCatalogo(PREVENTAS, { porPagina: 4 }),
+  // 7 días, como fija la Sección 4; M3 solo devuelve las abiertas.
+  porCerrar: () => buscarCatalogo(PREVENTAS, { orden: "cierre", cierreDias: 7, porPagina: 4 }),
   colecciones: () => buscarCatalogo(FILTROS_VACIOS, { porPagina: 0, facetas: true }),
 } satisfies Record<string, () => Promise<ResultadoTienda>>;
 
@@ -69,6 +73,25 @@ function primeroConFoto(r: ResultadoTienda | undefined): HeroePortada | null {
   return r && i >= 0 ? { producto: r.productos[i], serie: r.items[i].franquicia?.nombre ?? null } : null;
 }
 
+const DIA_MS = 86_400_000;
+
+/**
+ * «Preventas por cerrar» (M3): solo las que SÍ cierran en los próximos 7 días.
+ * Es la guarda contra una base con M2 y sin M3: M2 ignora `cierre_dias` y
+ * convierte `orden: "cierre"` en «llegada», así que traería 4 preventas
+ * cualesquiera, sin `cierre_en`, y la portada diría «Últimos días para apartar»
+ * de piezas que no cierran pronto (una urgencia falsa; LFPC art. 32). Sin
+ * `cierreEn` no hay prueba de que cierre, así que se descarta; si no queda
+ * ninguna, la portada vuelve a «En preventa». También descarta las lejanas y
+ * las que cerraron en los últimos 60 s de caché de la lectura.
+ */
+export function cierranEnSieteDias(productos: Producto[], ahora: number = Date.now()): Producto[] {
+  return productos.filter((p) => {
+    const t = p.cierreEn ? Date.parse(p.cierreEn) : NaN;
+    return Number.isFinite(t) && t > ahora && t <= ahora + 7 * DIA_MS;
+  });
+}
+
 export async function obtenerPortada(): Promise<Portada> {
   const secciones = Object.keys(LECTURAS) as Seccion[];
   const resultados = await Promise.allSettled(secciones.map((s) => LECTURAS[s]()));
@@ -88,6 +111,8 @@ export async function obtenerPortada(): Promise<Portada> {
     nuevos: r.nuevos?.productos.slice(0, 4) ?? [],
     ultimas: r.ultimas?.productos ?? [],
     preventas: r.preventas?.productos ?? [],
+    // La guarda importa con M2 sin M3 (ver cierranEnSieteDias): nunca una urgencia falsa.
+    porCerrar: cierranEnSieteDias(r.porCerrar?.productos ?? []),
     colecciones: elegirColecciones(r.colecciones?.facetas?.franquicias ?? []),
   };
 }
