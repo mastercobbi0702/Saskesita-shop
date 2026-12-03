@@ -127,3 +127,23 @@ describe("destacarProductoAction", () => {
     expect(cambios).toEqual([[{ destacado_portada: false }, "destacado_portada", true]]);
   });
 });
+
+describe("guardarConfigAction · mostrar_agotados", () => {
+  it("guarda sí o no e invalida la configuración y las listas del catálogo", async () => {
+    const upsert = sesionConfig();
+    expect(await guardarConfigAction("mostrar_agotados", false)).toEqual({ ok: true });
+    expect(upsert).toHaveBeenCalledWith({ clave: "mostrar_agotados", valor: false }, { onConflict: "clave" });
+    for (const etiqueta of ["config", "productos", "catalogo"]) {
+      expect(m.revalidateTag).toHaveBeenCalledWith(etiqueta, "max");
+    }
+  });
+
+  it("no acepta otra cosa que sí o no", async () => {
+    const upsert = sesionConfig();
+    expect(await guardarConfigAction("mostrar_agotados", "no")).toEqual({
+      ok: false,
+      error: "«Mostrar agotados» debe ser sí o no.",
+    });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+});

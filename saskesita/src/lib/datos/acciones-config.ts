@@ -43,8 +43,9 @@ const CLAVES_PERMITIDAS = new Set<string>([
   ...CLAVES_LEGALES,
   // Fase 3 (mapa §3.4). `pedido_confiable` no: la escribe el encendido (3k).
   ...CLAVES_FASE3,
-  // Fase 6: marquesina de la portada (spec panel-hoy §5).
+  // Fase 6: marquesina de la portada (spec panel-hoy §5) e interruptor S6-4 (lo lee la 7b).
   "portada",
+  "mostrar_agotados",
 ]);
 
 /** Paqueterías válidas para las tarifas de envío (deben coincidir con `Paqueteria`). */
@@ -208,6 +209,11 @@ function validarValorConfig(
     case "portada":
       return validarPortada(valor);
 
+    case "mostrar_agotados":
+      return typeof valor === "boolean"
+        ? { ok: true, valor }
+        : { ok: false, error: "«Mostrar agotados» debe ser sí o no." };
+
     default:
       return validarClaveFase3(clave, valor) ?? { ok: false, error: "Clave de configuración no válida." };
   }
@@ -283,6 +289,11 @@ async function escribirClave(supabase: Cliente, clave: string, valor: unknown): 
   if (clave.startsWith("legal_")) revalidateTag("legales", "max");
   // Fase 6: la marquesina se cachea aparte (obtenerMarquesina).
   if (clave === "portada") revalidateTag("portada", "max");
+  // S6-4: cambia qué listan el catálogo y la búsqueda (fase 7b).
+  if (clave === "mostrar_agotados") {
+    revalidateTag("productos", "max");
+    revalidateTag("catalogo", "max");
+  }
   return { ok: true };
 }
 
