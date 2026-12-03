@@ -84,6 +84,11 @@ describe("armarTarjetas", () => {
     expect(t.href).toBe("/panel/inventario");
   });
 
+  it("«Revisar» abre la revisión rápida", () => {
+    const [t] = armarTarjetas([cola("comprobantes", 1)], "auxiliar", AHORA);
+    expect(t.href).toBe("/panel/validacion-pagos/rapida");
+  });
+
   it("respeta el orden fijo aunque la base mande otro, y el rojo gana", () => {
     const t = armarTarjetas([cola("stock_bajo", 1), cola("comprobantes", 1, { rojos: 1, ambar: 2 })], "administradora", AHORA);
     expect(t.map((x) => x.clave)).toEqual(["comprobantes", "catalogo"]);

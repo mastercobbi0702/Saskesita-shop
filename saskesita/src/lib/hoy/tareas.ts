@@ -78,7 +78,7 @@ export const COLAS: Record<ClaveCola, DefCola> = {
   comprobantes: {
     seccion: "validacion_pagos",
     parte: (n) => pl(n, "ronda por revisar", "rondas por revisar"),
-    href: "/panel/validacion-pagos",
+    href: "/panel/validacion-pagos/rapida",
     caso: "pedido",
   },
   pagos_tardios: {

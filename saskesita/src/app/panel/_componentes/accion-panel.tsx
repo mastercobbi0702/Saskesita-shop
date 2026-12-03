@@ -4,6 +4,17 @@ import { useState, useTransition } from "react";
 import { conFallo } from "@/lib/errores/codigos";
 import { pedirConfirmacion, type Confirmacion } from "./confirmacion";
 
+/** Lo que se anuncia después de la recarga dura (revisión rápida, spec panel-hoy §3). */
+export const CLAVE_AVISO = "sk-panel-aviso";
+
+function guardarAviso(texto: string) {
+  try {
+    sessionStorage.setItem(CLAVE_AVISO, texto);
+  } catch {
+    // Sin almacenamiento (modo privado estricto): la acción se hizo; solo no se anuncia.
+  }
+}
+
 /**
  * Patrón común de los botones del panel: confirma con el diálogo del panel (opcional), corre la Server
  * Action, muestra su error o hace la recarga DURA. La recarga es el workaround
@@ -17,6 +28,7 @@ export function useAccionPanel() {
   function ejecutar(
     accion: () => Promise<{ ok: boolean; error?: string }>,
     confirmar?: string | Confirmacion,
+    aviso?: string,
   ) {
     setError(null);
     void (async () => {
@@ -29,6 +41,7 @@ export function useAccionPanel() {
           setError(r.error ?? "No se pudo completar la acción.");
           return;
         }
+        if (aviso) guardarAviso(aviso);
         window.location.reload();
       });
     })();

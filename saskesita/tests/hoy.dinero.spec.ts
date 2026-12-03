@@ -45,7 +45,7 @@ test.describe("E2E · Hoy", () => {
     await expect(comprobantes).toContainText(/el más viejo: (SK-|#)\d+, hace/);
     await expect(comprobantes.getByRole("link", { name: "Revisar: Comprobantes por revisar" })).toHaveAttribute(
       "href",
-      "/panel/validacion-pagos",
+      "/panel/validacion-pagos/rapida",
     );
 
     const catalogo = main.locator('[data-tarjeta="catalogo"]');
