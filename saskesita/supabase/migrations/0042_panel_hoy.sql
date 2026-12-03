@@ -338,6 +338,58 @@ grant execute on function public.tareas_hoy() to authenticated;
 
 
 -- >>> §2 ventas_por_mes (Tarea 6)
+-- Reportes (spec panel-hoy §1, «Métricas»): cuenta como venta el pedido que pasó a
+-- pagado, con la fecha de ese paso en la bitácora, sin los cancelados. Si el
+-- pedido saltó «pagado» (contra entrega entregado de una vez), cuenta el primer
+-- estado pagado al que entró. Monto = renglones no cancelados (sin envío ni
+-- descuentos), separados en existencia y preventa.
+create or replace function public.ventas_por_mes(p_meses int default 12)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_meses int := greatest(least(coalesce(p_meses, 12), 36), 1);
+  v_desde timestamptz := (date_trunc('month', now() at time zone 'America/Mexico_City')
+                          - make_interval(months => v_meses - 1)) at time zone 'America/Mexico_City';
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  return coalesce((
+    with pasos as (
+      select a.registro_id as pedido_id, min(a.creado_en) as en
+        from public.auditoria_pedidos a
+       where a.tabla = 'pedidos'
+         and a.datos_despues ->> 'estado' in ('pagado', 'en_preparacion', 'enviado', 'en_reparto', 'entregado')
+         and coalesce(a.datos_antes ->> 'estado', '') not in
+             ('pagado', 'en_preparacion', 'enviado', 'en_reparto', 'entregado')
+       group by a.registro_id
+    ),
+    ventas as (
+      select to_char(p.en at time zone 'America/Mexico_City', 'YYYY-MM') as mes,
+             case when pi.es_preventa then 'preventa' else 'existencia' end as tipo,
+             pi.pedido_id, pi.cantidad, pi.precio_unitario * pi.cantidad as monto
+        from pasos p
+        join public.pedidos pe on pe.id = p.pedido_id and pe.estado <> 'cancelado'
+        join public.pedido_items pi on pi.pedido_id = pe.id and pi.cancelado_en is null
+       where p.en >= v_desde
+    )
+    select jsonb_agg(jsonb_build_object('mes', x.mes, 'tipo', x.tipo, 'pedidos', x.pedidos,
+                                        'piezas', x.piezas, 'monto', x.monto)
+                     order by x.mes desc, x.tipo)
+      from (select mes, tipo, count(distinct pedido_id)::int as pedidos, sum(cantidad)::int as piezas,
+                   sum(monto) as monto
+              from ventas group by mes, tipo) x
+  ), '[]'::jsonb);
+end;
+$$;
+comment on function public.ventas_por_mes(int) is
+  'Reportes (fase 6): ventas por mes y por tipo según el paso a pagado de la bitácora, sin cancelados.';
+revoke all on function public.ventas_por_mes(int) from public, anon, authenticated;
+grant execute on function public.ventas_por_mes(int) to authenticated;
 -- <<< §2
 
 
