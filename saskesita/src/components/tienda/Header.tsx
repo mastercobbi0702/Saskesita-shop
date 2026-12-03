@@ -3,6 +3,7 @@ import Image from "next/image";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { obtenerMarquesina } from "@/lib/datos/marquesina";
+import { capturarError } from "@/lib/observabilidad";
 import { UMBRAL_ENVIO_GRATIS_DEFECTO } from "@/lib/constantes";
 import { pesos } from "@/lib/formato";
 import IconoCarrito from "@/components/tienda/IconoCarrito";
@@ -28,7 +29,10 @@ export default async function Header() {
   // Categorías y configuración pública en paralelo (ambas cacheadas). Si la
   // config falla, la barra cae al umbral por defecto sin romper el header.
   const [categorias, config, marquesina] = await Promise.all([
-    obtenerCategorias(),
+    obtenerCategorias().catch((e: unknown) => {
+      capturarError("encabezado.categorias", e);
+      return [];
+    }),
     obtenerConfigCheckout().catch(() => null),
     obtenerMarquesina().catch(() => null),
   ]);

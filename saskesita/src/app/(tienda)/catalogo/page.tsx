@@ -69,9 +69,11 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const f = parsearFiltros(await searchParams);
   const [categorias, series] = await Promise.all([
-    // obtenerCategorias no lanza: [] significa «no se pudo leer» y el slug
-    // cuenta como válido (un error nunca da noindex).
-    obtenerCategorias().then((c) => (c.length > 0 ? c : null)),
+    // Sin categorías (o si la lectura falla) el slug cuenta como válido: un
+    // error nunca da noindex. El encabezado ya registra el error en este request.
+    obtenerCategorias()
+      .then((c) => (c.length > 0 ? c : null))
+      .catch(() => null),
     obtenerFranquicias().catch(() => null),
   ]);
   const seo = politicaSeo(f, {

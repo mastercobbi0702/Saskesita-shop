@@ -197,17 +197,21 @@ export interface FiltrosCatalogo {
 async function obtenerCategoriasImpl(): Promise<CategoriaRow[]> {
   const supabase = crearClientePublico();
   if (!supabase) return [];
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("categorias")
     .select("id,nombre,slug,orden,icono")
     .eq("activo", true)
     .order("orden");
+  // Lanza: un `[]` por error quedaría 1 h en la caché y la tienda web sin categorías.
+  if (error) throw new Error(`obtenerCategorias: ${error.code} ${error.message}`);
   return (data as CategoriaRow[] | null) ?? [];
 }
 
 /**
  * Lista las categorías para los menús/filtros: cacheada 1 h (se invalida al
  * editarlas en el panel) y deduplicada dentro del request (Header y Footer).
+ * LANZA ante un error, que así no se guarda en la caché: quien la usa lo
+ * registra y pinta vacío solo en ese render.
  */
 export const obtenerCategorias = cache(
   unstable_cache(obtenerCategoriasImpl, ["categorias"], {

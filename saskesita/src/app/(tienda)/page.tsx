@@ -14,6 +14,7 @@ import { obtenerPortada } from "@/lib/datos/portada";
 import { textoCierre } from "@/lib/preventas/estado";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
+import { capturarError } from "@/lib/observabilidad";
 
 /**
  * Bloques de la franja de confianza. El texto de "Pagos seguros" depende de si
@@ -114,7 +115,10 @@ export const metadata: Metadata = {
 export default async function Home() {
   const [portada, categorias, config] = await Promise.all([
     obtenerPortada(),
-    obtenerCategorias(),
+    obtenerCategorias().catch((e: unknown) => {
+      capturarError("portada.categorias", e);
+      return [];
+    }),
     obtenerConfigCheckout(),
   ]);
   const heroe = portada.heroe;
