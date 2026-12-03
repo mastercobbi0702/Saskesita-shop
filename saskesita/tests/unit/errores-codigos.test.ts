@@ -41,6 +41,9 @@ const DEL_CONTRATO = [
   "PREVENTA_NO_LISTA", "SIN_PAGO", "SIN_SALDO_PENDIENTE",
   // 3i T7: «Pagado» pasa por registrar_pago_efectivo (0033), que lanza este y no estaba en la 0036.
   "PEDIDO_CANCELADO",
+  // Fase 5 (preventas).
+  "PREVENTA_CERRADA", "PREVENTA_SIN_CUPO", "PREVENTA_LIMITE_PERSONA", "FUERA_DE_TURNO",
+  "PIEZAS_INVALIDAS", "NO_ES_PREVENTA", "FECHA_INVALIDA", "NO_ESTA_EN_FILA",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

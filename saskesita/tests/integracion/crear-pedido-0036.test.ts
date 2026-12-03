@@ -456,10 +456,11 @@ describe.skipIf(!HAY_DB)("3b · crear_pedido (0036)", () => {
       expect(s).toEqual({ a: "100.00", s: "0.00" });
     });
 
-    it("una preventa sin fecha estimada no se vende: PREVENTA_SIN_FECHA (A.5, RL-14)", async () => {
-      const pv = await crearVariante({ precio: 900, stock: 0, esPreventa: true, fechaEstimada: null });
-      await expect(pedir([{ variante_id: pv.varianteId, cantidad: 1 }])).rejects.toThrow(
-        /PREVENTA_SIN_FECHA/,
+    it("una preventa sin fecha estimada ya no puede existir (A.5, RL-14; desde la fase 5, el CHECK)", async () => {
+      // Fase 5 (spec preventas §1): chk_productos_preventa_fecha la rechaza al guardar,
+      // antes de que crear_pedido tenga que responder PREVENTA_SIN_FECHA.
+      await expect(crearVariante({ precio: 900, stock: 0, esPreventa: true, fechaEstimada: null })).rejects.toThrow(
+        /chk_productos_preventa_fecha/,
       );
     });
   });

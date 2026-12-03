@@ -20,6 +20,7 @@ const ENLACES: { seccion: Seccion; etiqueta: string; href: string }[] = [
   { seccion: "envios", etiqueta: "Envíos", href: "/panel/envios" },
   { seccion: "reembolsos", etiqueta: "Reembolsos y créditos", href: "/panel/reembolsos" },
   { seccion: "productos", etiqueta: "Productos", href: "/panel/productos" },
+  { seccion: "preventas", etiqueta: "Preventas", href: "/panel/preventas" },
   { seccion: "categorias", etiqueta: "Categorías", href: "/panel/categorias" },
   // Sección 6 §2.9: mismo permiso que Categorías (solo administradora).
   { seccion: "categorias", etiqueta: "Series", href: "/panel/series" },

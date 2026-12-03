@@ -10,6 +10,7 @@ import { ESQUEMA_MINIMO, versionEsquema } from "@/lib/datos/version-esquema";
 import { mercadoPagoActivo, crearPreferencia } from "@/lib/pagos/mercadopago";
 import { fijarCookieAcceso } from "@/lib/acceso/cookie";
 import { codigoDe, mensajeDeError } from "@/lib/errores/codigos";
+import { errorDePreventa, type AjustePreventa } from "@/lib/preventas/estado";
 import { dentroDelLimite, ipDeCabeceras, limitePorIp } from "@/lib/seguridad/rate-limit";
 import { capturarError } from "@/lib/observabilidad";
 import { esPuntoEntregaValido } from "@/lib/constantes";
@@ -61,7 +62,8 @@ export interface EntradaPedido {
 
 export type ResultadoPedido =
   | { ok: true; numero: string; urlPago: string | null }
-  | { ok: false; error: string };
+  // Fase 5: con cierre, cupo o límite, el checkout ofrece ajustar el carrito.
+  | { ok: false; error: string; ajuste?: AjustePreventa };
 
 const MANTENIMIENTO =
   "La tienda está en mantenimiento. Inténtalo de nuevo en unos minutos.";
@@ -171,6 +173,9 @@ export async function crearPedidoAction(
     const candidato =
       (!error.code || error.code === "P0001") && /^[A-Z][A-Z0-9_]{3,}$/.test(texto) ? texto : "";
     const codigo = codigoDe(candidato);
+    // Fase 5 (spec preventas §2): los números van en error.details.
+    const preventa = codigo ? errorDePreventa(codigo, error.details) : null;
+    if (preventa) return { ok: false, error: preventa.mensaje, ajuste: preventa.ajuste };
     // C-004/C-024: un error INESPERADO deja traza y alerta; los de negocio son normales.
     if (!codigo) {
       capturarError("pedido.crear.fallo_inesperado", error, { codigo: candidato || (error.code ?? "") });
