@@ -3,11 +3,14 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import Avisame from "@/components/tienda/Avisame";
+import EtiquetaEstado from "@/components/tienda/EtiquetaEstado";
+import Mascota from "@/components/tienda/Mascota";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
 import { TOPE_CANTIDAD_PREVENTA, UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 import type { VarianteDetalle } from "@/lib/datos/catalogo";
+import { estadoTarjeta } from "@/lib/tienda/estado-tarjeta";
 
 /**
  * Bloque interactivo de la ficha de producto: elegir variante (talla/color),
@@ -130,11 +133,12 @@ export default function SeleccionProducto({
       {/* Precio */}
       <div className="mb-[6px] mt-[22px] flex items-center gap-3">
         <span className="font-serif text-[32px]">{pesos(precio)}</span>
-        {esPreventa && (
-          <span className="rounded-full bg-rosa-vivo px-3 py-1 text-[11px] uppercase tracking-[0.1em] text-white">
-            Preventa
-          </span>
-        )}
+        {/* Etiqueta con punto (Sección 3 §8): palpita en preventa; fija y verde en existencia. */}
+        {esPreventa ? (
+          <EtiquetaEstado estado={estadoTarjeta({ preventa: true, fechaEstimada })} />
+        ) : !faltaElegir && !agotado ? (
+          <EtiquetaEstado estado={{ tipo: "existencia" }} largo />
+        ) : null}
       </div>
 
       <div className="my-[22px] h-px bg-linea" />
@@ -202,7 +206,7 @@ export default function SeleccionProducto({
           // Urgencia real: con poco stock lo decimos con texto (no solo color)
           // en el rosa de marca, sin alarmismo. Con stock holgado, tono neutro.
           <b className="text-rosa-osc">
-            {stock === 1 ? "¡Solo queda 1 pieza!" : `¡Solo quedan ${stock} piezas!`}
+            {stock === 1 ? "¡Última pieza!" : `¡Últimas ${stock} piezas!`}
           </b>
         ) : (
           // verde-osc: AA sobre el fondo rosa de la página (C-040/SC 1.4.3).
@@ -285,13 +289,15 @@ export default function SeleccionProducto({
             type="button"
             onClick={onAgregar}
             disabled={!puedeAgregar}
-            className="flex-1 cursor-pointer rounded-full border border-rosa-vivo bg-rosa-vivo px-6 py-[14px] text-center text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="sk-late flex-1 cursor-pointer rounded-full border border-rosa-vivo bg-rosa-vivo px-6 py-[14px] text-center text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {faltaElegir
-              ? "Elige una opción"
-              : esPreventa
-                ? "Reservar con anticipo"
-                : "Agregar al carrito"}
+            {agregado
+              ? "✓ ¡Agregado!"
+              : faltaElegir
+                ? "Elige una opción"
+                : esPreventa
+                  ? `Apartar con ${pesos(anticipoMinimo({ precio, cantidad, anticipoPct, anticipoMinimoMonto }))}`
+                  : "Agregar al carrito"}
           </button>
         </div>
       )}
@@ -302,9 +308,13 @@ export default function SeleccionProducto({
         <div
           role="status"
           aria-live="polite"
-          className="mb-2 flex items-center justify-between gap-3 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave px-4 py-[10px] text-[13.5px] text-tinta"
+          className="sk-aviso mb-2 flex items-center justify-between gap-3 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave px-4 py-[10px] text-[13.5px] text-tinta"
         >
-          <span>¡Agregado al carrito! 🎀</span>
+          {/* Pieza 9: la mascota emocionada acompaña el aviso; el mensaje va en texto. */}
+          <Mascota momento="emocionada" tamano={40} className="h-10 w-10 shrink-0" />
+          <span className="flex-1">
+            ¡Agregado al carrito! <b className="font-semibold">¡Excelente elección!</b>
+          </span>
           <Link
             href="/carrito"
             className="font-semibold text-rosa-vivo underline"

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { pesos } from "@/lib/formato";
-import { mesAnio, type TiemposEntrega } from "@/lib/checkout/entrega";
+import { mesAnio, rangoEntrega, type TiemposEntrega } from "@/lib/checkout/entrega";
 import { importantePreventa, type PenaTope, type ReglaNoLiquidada } from "@/lib/legales/textos-checkout";
 
 /**
@@ -34,10 +34,8 @@ export default function PreventaFicha({
   correo: string;
 }) {
   const llegada = fechaEstimada ? mesAnio(fechaEstimada) : null;
-  const rangos = Object.values(tiempos.paqueteria).filter((r): r is { min: number; max: number } => !!r);
-  const rango = rangos.length
-    ? `de ${Math.min(...rangos.map((r) => r.min))} a ${Math.max(...rangos.map((r) => r.max))} días hábiles más`
-    : null;
+  const r = rangoEntrega(tiempos);
+  const rango = r ? `de ${r.min} a ${r.max} días hábiles más` : null;
 
   return (
     <section
@@ -45,7 +43,7 @@ export default function PreventaFicha({
       className="my-[18px] rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[16px_18px] text-sm text-[#4a463f]"
     >
       <h2 id="preventa-ficha" className="mb-2 font-serif text-[16px] text-tinta">
-        🎎 Preventa
+        Preventa
       </h2>
       <ul className="flex flex-col gap-1">
         {llegada && (
@@ -92,11 +90,24 @@ export default function PreventaFicha({
         <li>{importantePreventa({ regla, penaTope, minimo: anticipoMinimo })}</li>
       </ul>
 
-      <p className="mt-3 text-[12.5px]">
-        Apartas con tu anticipo → Verificamos tu anticipo: pieza apartada → Llega a la tienda
-        {llegada ? ` (aprox. ${llegada})` : ""} y te avisamos → Pagas tu saldo en {liquidarDias} días (+{graciaDias} de
-        gracia) o cancelas y recuperas lo que pagaste → Te la enviamos.
-      </p>
+      {/* Línea de tiempo (docs/legal §3.3; Sección 3 §8): la misma copia, en pasos. */}
+      <ol aria-label="Cómo funciona tu preventa" className="mt-3 flex flex-col gap-2 text-[12.5px]">
+        {[
+          "Apartas con tu anticipo",
+          "Verificamos tu anticipo: pieza apartada",
+          `Llega a la tienda${llegada ? ` (aprox. ${llegada})` : ""} y te avisamos`,
+          `Pagas tu saldo en ${liquidarDias} días (+${graciaDias} de gracia) o cancelas y recuperas lo que pagaste`,
+          "Te la enviamos.",
+        ].map((paso, i, pasos) => (
+          <li key={paso} className="flex items-start gap-2">
+            <span aria-hidden className="sk-punto mt-[5px]" />
+            <span>
+              {paso}
+              {i < pasos.length - 1 ? <span aria-hidden> →</span> : null}
+            </span>
+          </li>
+        ))}
+      </ol>
       <Link href="/legal/terminos" className="mt-2 inline-block text-[13px] text-rosa-osc underline">
         Así funcionan las preventas
       </Link>

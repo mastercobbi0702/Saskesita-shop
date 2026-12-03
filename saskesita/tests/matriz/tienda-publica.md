@@ -30,7 +30,7 @@ Slugs reales usados en las fichas de producto (datos de QA en Supabase):
 | Producto (simple)                 | Nombre/precio/disp./CTA  | Ficha completa         | Heading nombre; precio `$d,ddd.dd`; "Disponibilidad:"; CTA "Agregar al carrito" habilitado; link WhatsApp `wa.me` |
 | Producto (simple)                 | Miga de categoría        | Clic                   | Navega a `/catalogo?categoria=…`                                                                                  |
 | Producto (variantes)              | Selección de variante    | Elegir color           | Antes: CTA "Elige una opción" deshabilitado. Después: CTA "Agregar al carrito" habilitado y muestra "N piezas"    |
-| Producto (preventa)               | CTA + términos           | Ficha de preventa      | Distintivo "Preventa"; CTA "Reservar con anticipo" habilitado; texto de "anticipo"                                |
+| Producto (preventa)               | CTA + términos           | Ficha de preventa      | Distintivo "Preventa"; CTA "Apartar con $X" habilitado; texto de "anticipo"                                |
 | Producto (simple)                 | Galería                  | Imagen/emoji           | Si hay `<img>`, visible y carga de verdad                                                                         |
 | Producto (simple)                 | Control de cantidad      | Incrementar            | "−" deshabilitado en 1; tras "+" se habilita                                                                      |
 | Login (`/login`)                  | Título + campos          | Carga                  | Heading "Iniciar sesión"; campos Correo y Contraseña; botón "Iniciar sesión"                                      |
