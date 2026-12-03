@@ -316,6 +316,7 @@ export default async function ProductoPage({
                 anticipoPct={producto.anticipoPct}
                 anticipoMinimoMonto={producto.anticipoMinimoMonto}
                 bloqueoPreventa={bloqueoPreventa}
+                productoId={producto.id}
                 fechaEstimada={producto.fechaEstimada}
                 precioBase={producto.precioBase}
                 variantes={producto.variantes}

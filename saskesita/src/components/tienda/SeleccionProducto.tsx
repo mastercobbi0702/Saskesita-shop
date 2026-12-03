@@ -33,6 +33,8 @@ interface Props {
   esPreventa: boolean;
   /** Fase 5 (spec preventas §7): «Cupo lleno» o «Preventa cerrada»; null = se puede apartar. */
   bloqueoPreventa?: "cupo_lleno" | "cerrada" | null;
+  /** Para «Avísame» de la preventa (el objetivo es el producto, no la variante). */
+  productoId: string;
   anticipoPct: number | null;
   anticipoMinimoMonto: number | null;
   fechaEstimada: string | null;
@@ -49,6 +51,7 @@ export default function SeleccionProducto({
   categoria,
   esPreventa,
   bloqueoPreventa = null,
+  productoId,
   anticipoPct,
   anticipoMinimoMonto,
   fechaEstimada,
@@ -240,7 +243,14 @@ export default function SeleccionProducto({
 
       {/* Sin piezas (Sección 3 §7): con la tienda encendida el CTA es «Avísame»; apagada, el «Agotado» de
           siempre (S21: no se recogen correos sin aviso de privacidad). Si no, cantidad + agregar. */}
-      {agotado && variante ? (
+      {bloqueoPreventa && avisoPrivacidadActivo ? (
+        <Avisame
+          motivo={bloqueoPreventa === "cerrada" ? "preventa_cerrada" : "cupo_lleno"}
+          objetivoId={productoId}
+          nombre={nombre}
+          avisoActivo={avisoPrivacidadActivo}
+        />
+      ) : agotado && variante ? (
         <div className="mb-[14px] mt-5 flex items-start gap-3">
           {/* «Triste» (Sección 3 §5: agotado): decorativa; reserva su lugar y llega después de cargar (S20). */}
           <span className="relative block h-[72px] w-[72px] shrink-0">
