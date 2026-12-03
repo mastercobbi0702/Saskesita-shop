@@ -63,4 +63,17 @@ test.describe("E2E · «Mi pedido» con vida", () => {
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(esperado);
     }
   });
+
+  test("a 320 px los botones «Copiar» no se salen de la tarjeta (WCAG 1.4.10)", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    const p = await pedidoConToken();
+    await page.goto(`/p/${p.token}`);
+    await expect(page).toHaveURL(new RegExp(`/pedido/${p.numero}$`));
+    const dl = page.locator("dl").filter({ has: page.getByText("CLABE", { exact: true }) });
+    const caja = (await dl.boundingBox())!;
+    for (const que of ["CLABE", "Monto", "Concepto"]) {
+      const b = (await dl.getByRole("button", { name: `Copiar ${que}` }).boundingBox())!;
+      expect(b.x + b.width, que).toBeLessThanOrEqual(caja.x + caja.width + 0.5);
+    }
+  });
 });

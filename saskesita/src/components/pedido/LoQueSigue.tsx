@@ -70,7 +70,7 @@ function DatosBancarios({
       {filas.map(({ k, v, copia, listo }) => (
         <div key={k} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <dt className="text-gris">{k}</dt>
-          <dd className="flex items-center gap-2">
+          <dd className="flex flex-wrap items-center gap-2">
             <span className={k === "CLABE" ? "font-mono tracking-[0.06em]" : ""}>{v ?? "—"}</span>
             {copia ? <BotonCopiar valor={copia} que={k} listo={listo} /> : null}
           </dd>
