@@ -69,4 +69,20 @@ describe("especificacionesFicha (Sección 6 §2.8)", () => {
   it("sin datos no hay filas", () => {
     expect(especificacionesFicha({ ...VACIA, marca: "   " })).toEqual([]);
   });
+
+  it("Fabricante y Serie con slug enlazan a su filtro del catálogo (fase 7b)", () => {
+    const filas = especificacionesFicha({
+      ...VACIA,
+      fabricante: { nombre: "Good Smile Company", slug: "good-smile-company" },
+      franquicia: { nombre: "Kimetsu no Yaiba", slug: "kimetsu-no-yaiba" },
+    });
+    expect(filas).toEqual([
+      { etiqueta: "Fabricante", valor: "Good Smile Company", href: "/catalogo?fabricante=good-smile-company" },
+      { etiqueta: "Serie", valor: "Kimetsu no Yaiba", href: "/catalogo?franquicia=kimetsu-no-yaiba" },
+    ]);
+  });
+
+  it("la marca heredada no enlaza: no tiene slug", () => {
+    expect(especificacionesFicha({ ...VACIA, marca: "Bandai" })[0]).not.toHaveProperty("href");
+  });
 });

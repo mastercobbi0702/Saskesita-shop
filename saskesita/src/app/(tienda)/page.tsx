@@ -2,21 +2,19 @@ import type { Metadata } from "next";
 import { OG_BASE } from "@/lib/seo";
 import Link from "next/link";
 import Image from "next/image";
-import TarjetaProducto from "@/components/tienda/TarjetaProducto";
+import TarjetaProducto, { type Producto } from "@/components/tienda/TarjetaProducto";
 import EncabezadoSeccion from "@/components/ui/EncabezadoSeccion";
 import Boton from "@/components/ui/Boton";
 import IconoCategoria from "@/components/tienda/IconoCategoria";
 import FondoRespira from "@/components/tienda/FondoRespira";
 import FotoEnCamino from "@/components/tienda/FotoEnCamino";
 import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
-import {
-  listarNovedades,
-  listarPreventas,
-  obtenerCategorias,
-  obtenerDestacadoPortada,
-} from "@/lib/datos/catalogo";
+import { obtenerCategorias } from "@/lib/datos/catalogo";
+import { obtenerPortada } from "@/lib/datos/portada";
+import { textoCierre } from "@/lib/preventas/estado";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
+import { capturarError } from "@/lib/observabilidad";
 
 /**
  * Bloques de la franja de confianza. El texto de "Pagos seguros" depende de si
@@ -42,6 +40,60 @@ function confianza(mpActivo: boolean): { titulo: string; texto: string }[] {
   ];
 }
 
+/** Dos puertas (Sección 6 §2.7); prefetch «auto», como «Ver catálogo». */
+const PUERTAS = [
+  { href: "/catalogo?disponibles=1", titulo: "En existencia", texto: "Listo para enviar hoy" },
+  { href: "/catalogo?preventa=1", titulo: "Preventas", texto: "Aparta con poquito" },
+] as const;
+
+/** Sección de 4 tarjetas. Sin productos no se pinta: una lectura que falló se oculta. */
+function SeccionProductos({
+  kicker,
+  titulo,
+  productos,
+  verTodo,
+  cierre = false,
+  avisoPrivacidadActivo,
+}: {
+  kicker: string;
+  titulo: string;
+  productos: Producto[];
+  verTodo?: string;
+  avisoPrivacidadActivo: boolean;
+  /** «Cierra el …» debajo de cada tarjeta: texto fijo, sin tictac (Sección 6 §2.4, WCAG 2.2.2). */
+  cierre?: boolean;
+}) {
+  if (productos.length === 0) return null;
+  return (
+    <section className="sk-aparece py-16">
+      <div className="mx-auto max-w-[1180px] px-7">
+        <EncabezadoSeccion kicker={kicker} titulo={titulo} />
+        <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
+          {productos.map((p) => (
+            <div key={p.id} className="flex flex-col [&>:first-child]:flex-1">
+              <TarjetaProducto producto={p} avisoPrivacidadActivo={avisoPrivacidadActivo} />
+              {cierre && p.cierreEn && (
+                <p className="mt-2 text-center text-[12.5px] text-tinta">{textoCierre(p.cierreEn)}</p>
+              )}
+            </div>
+          ))}
+        </div>
+        {verTodo && (
+          <p className="mt-8 text-center">
+            <Link
+              href={verTodo}
+              aria-label={`Ver todo: ${titulo}`}
+              className="text-[13px] font-semibold uppercase tracking-[0.12em] text-rosa-osc underline"
+            >
+              Ver todo
+            </Link>
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export const metadata: Metadata = {
   title: "Inicio · Saskesita",
   description:
@@ -63,16 +115,15 @@ export const metadata: Metadata = {
 };
 
 export default async function Home() {
-  const [novedades, preventas, categorias, config, destacado] = await Promise.all([
-    listarNovedades(4),
-    listarPreventas(4),
-    obtenerCategorias(),
+  const [portada, categorias, config] = await Promise.all([
+    obtenerPortada(),
+    obtenerCategorias().catch((e: unknown) => {
+      capturarError("portada.categorias", e);
+      return [];
+    }),
     obtenerConfigCheckout(),
-    obtenerDestacadoPortada(),
   ]);
-  // Panel «Hoy» §5: sin destacado con foto, el producto comprable más nuevo con foto.
-  const conFoto = novedades.find((p) => p.imagen);
-  const heroe = destacado ?? (conFoto ? { producto: conFoto, serie: null } : null);
+  const heroe = portada.heroe;
   const bloquesConfianza = confianza(mercadoPagoActivo(config));
 
   return (
@@ -129,65 +180,118 @@ export default async function Home() {
                 )}
                 <MascotaTrasCarga momento="saluda" tamano={96} className="-right-6 -top-8 h-24 w-24" />
                 <figcaption className="absolute -bottom-px -left-px -right-px bg-tinta px-2 py-[7px] text-center text-[11px] uppercase tracking-[0.2em] text-[#F4ECE0]">
-                  {heroe?.serie ?? "Colección destacada"}
+                  {heroe?.serie ? `Colección destacada · ${heroe.serie}` : "Colección destacada"}
                 </figcaption>
               </figure>
             </div>
           </div>
         </section>
 
-        {/* NOVEDADES */}
-        {novedades.length > 0 && (
-          <section className="sk-aparece py-16">
-            <div className="mx-auto max-w-[1180px] px-7">
-              <EncabezadoSeccion kicker="Recién llegado" titulo="Novedades" />
-              <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
-                {novedades.map((producto) => (
-                  <TarjetaProducto key={producto.id} producto={producto} />
-                ))}
-              </div>
-            </div>
-          </section>
+        {/* DOS PUERTAS */}
+        <nav
+          aria-label="Comprar por tipo"
+          className="mx-auto grid max-w-[1180px] grid-cols-1 gap-4 px-7 pt-12 md:grid-cols-2"
+        >
+          {PUERTAS.map((p) => (
+            <Link
+              key={p.href}
+              href={p.href}
+              className="flex min-h-[72px] flex-col justify-center rounded-[18px] border border-linea bg-crema px-6 py-5 text-center transition-colors duration-200 hover:bg-white md:text-left"
+            >
+              <span className="font-serif text-[20px] text-tinta">{p.titulo}</span>
+              <span className="text-[13px] text-gris">{p.texto}</span>
+            </Link>
+          ))}
+        </nav>
+
+        <SeccionProductos
+          kicker="Recién llegado"
+          titulo="Lo más nuevo"
+          productos={portada.nuevos}
+          verTodo="/catalogo"
+          avisoPrivacidadActivo={config.pedidoConfiableActivo}
+        />
+        <SeccionProductos
+          kicker="Quedan pocas"
+          titulo="Últimas piezas"
+          productos={portada.ultimas}
+          avisoPrivacidadActivo={config.pedidoConfiableActivo}
+        />
+
+        {/* PREVENTAS: «Preventas por cerrar» (M3, 7 días, solo abiertas); si no hay, «En preventa». */}
+        {portada.porCerrar.length > 0 ? (
+          <SeccionProductos
+            kicker="Últimos días para apartar"
+            titulo="Preventas por cerrar"
+            productos={portada.porCerrar}
+            verTodo="/catalogo?preventa=1&orden=cierre"
+            cierre
+            avisoPrivacidadActivo={config.pedidoConfiableActivo}
+          />
+        ) : (
+          <SeccionProductos
+            kicker="Aparta la tuya"
+            titulo="En preventa"
+            productos={portada.preventas}
+            verTodo="/catalogo?preventa=1"
+            avisoPrivacidadActivo={config.pedidoConfiableActivo}
+          />
         )}
 
-        {/* POR CATEGORÍA */}
-        {categorias.length > 0 && (
+        {/* COLECCIONES POR SERIE; con menos de 2 series con piezas, POR CATEGORÍA (como antes) */}
+        {portada.colecciones.length > 0 ? (
           <section className="sk-aparece bg-rosa-suave py-16">
             <div className="mx-auto max-w-[1180px] px-7">
-              <EncabezadoSeccion kicker="Explora" titulo="Por categoría" />
-              <div className="grid grid-cols-2 gap-[18px] md:grid-cols-4">
-                {categorias.slice(0, 4).map((categoria) => (
-                  <Link
-                    key={categoria.id}
-                    href={`/catalogo?categoria=${categoria.slug}`}
-                    className="rounded-[18px] border border-linea bg-crema px-[18px] py-[34px] text-center transition-colors duration-200 hover:bg-white"
-                  >
-                    <IconoCategoria
-                      slug={categoria.slug}
-                      className="mx-auto h-11 w-11 text-rosa-vivo"
-                    />
-                    <div className="mt-3 font-serif text-[18px]">
-                      {categoria.nombre}
-                    </div>
-                  </Link>
+              <EncabezadoSeccion kicker="Explora" titulo="Colecciones por serie" />
+              <ul className="grid grid-cols-2 gap-[18px] md:grid-cols-3">
+                {portada.colecciones.map((s) => (
+                  <li key={s.slug}>
+                    <Link
+                      prefetch={false}
+                      href={`/catalogo?franquicia=${s.slug}`}
+                      className="block overflow-hidden rounded-[18px] border border-linea bg-crema transition-colors duration-200 hover:bg-white"
+                    >
+                      {s.imagen && (
+                        <span className="relative block aspect-[4/3]">
+                          <Image
+                            src={s.imagen}
+                            alt=""
+                            fill
+                            sizes="(min-width: 1180px) 368px, (min-width: 768px) 33vw, calc(50vw - 41px)"
+                            className="object-cover"
+                          />
+                        </span>
+                      )}
+                      <span className="block px-[18px] pt-4 text-center font-serif text-[18px]">{s.nombre}</span>
+                      <span className="block pb-4 text-center text-[12.5px] text-gris">
+                        {s.n} {s.n === 1 ? "pieza" : "piezas"}
+                      </span>
+                    </Link>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
           </section>
-        )}
-
-        {/* EN PREVENTA */}
-        {preventas.length > 0 && (
-          <section className="sk-aparece py-16">
-            <div className="mx-auto max-w-[1180px] px-7">
-              <EncabezadoSeccion kicker="Aparta la tuya" titulo="En preventa" />
-              <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
-                {preventas.map((producto) => (
-                  <TarjetaProducto key={producto.id} producto={producto} />
-                ))}
+        ) : (
+          categorias.length > 0 && (
+            <section className="sk-aparece bg-rosa-suave py-16">
+              <div className="mx-auto max-w-[1180px] px-7">
+                <EncabezadoSeccion kicker="Explora" titulo="Por categoría" />
+                <div className="grid grid-cols-2 gap-[18px] md:grid-cols-4">
+                  {categorias.slice(0, 4).map((categoria) => (
+                    <Link
+                      key={categoria.id}
+                      href={`/catalogo?categoria=${categoria.slug}`}
+                      className="rounded-[18px] border border-linea bg-crema px-[18px] py-[34px] text-center transition-colors duration-200 hover:bg-white"
+                    >
+                      <IconoCategoria slug={categoria.slug} className="mx-auto h-11 w-11 text-rosa-vivo" />
+                      <div className="mt-3 font-serif text-[18px]">{categoria.nombre}</div>
+                    </Link>
+                  ))}
+                </div>
               </div>
-            </div>
-          </section>
+            </section>
+          )
         )}
 
         {/* FRANJA DE CONFIANZA */}

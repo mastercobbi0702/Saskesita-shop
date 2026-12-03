@@ -38,6 +38,12 @@ export interface Producto {
   imagen2?: string | null;
   /** Fecha estimada de llegada de la preventa (YYYY-MM-DD). */
   fechaEstimada?: string | null;
+  /** Anexo A.4: false = no se puede comprar (se lista marcado y al final). */
+  comprable?: boolean;
+  /** Llegada estimada de la preventa (YYYY-MM-DD), para agrupar por mes. */
+  llegada?: string | null;
+  /** Cierre de la preventa (ISO, M3): «Cierra el …» en la portada. */
+  cierreEn?: string | null;
 }
 
 interface PropsTarjetaProducto {
@@ -48,6 +54,8 @@ interface PropsTarjetaProducto {
   sizes?: string;
   /** Aparece al desplazar (pieza 12). Nunca en las que están sobre el pliegue. */
   aparece?: boolean;
+  /** Tienda encendida (`pedidoConfiableActivo`): solo así existe «Avísame» (S21). Sin el dato, «Agotado». */
+  avisoPrivacidadActivo?: boolean;
 }
 
 /**
@@ -60,11 +68,19 @@ export default function TarjetaProducto({
   prioridad = false,
   sizes = SIZES_REJILLA_4,
   aparece = false,
+  avisoPrivacidadActivo = false,
 }: PropsTarjetaProducto) {
   const { categoria, marca, nombre, precio, preventa = false, anticipo, href = "#", imagen, imagen2 } = producto;
   const estado = estadoTarjeta(producto);
   const motivo = estado.tipo === "no_comprable" ? estado.motivo : null;
-  const cta = motivo ? TEXTO_AVISAME[motivo] : preventa ? "Reservar" : "Ver producto";
+  // Apagada no se piden correos (sin aviso de privacidad): el «Agotado» de siempre, como la ficha.
+  const cta = motivo
+    ? avisoPrivacidadActivo
+      ? TEXTO_AVISAME[motivo]
+      : "Agotado"
+    : preventa
+      ? "Reservar"
+      : "Ver producto";
   // El enlace lleva aria-label: el motivo va en él para que el lector lo diga.
   const etiquetaEnlace = `${preventa ? "Ver preventa" : "Ver producto"}: ${nombre}${motivo ? ` (${TEXTO_MOTIVO[motivo]})` : ""}`;
 

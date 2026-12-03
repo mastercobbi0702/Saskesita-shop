@@ -1,17 +1,20 @@
 import type { MetadataRoute } from "next";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
 import { listarProductos } from "@/lib/datos/catalogo";
 
 /**
  * Mapa del sitio (sitemap.xml).
  *
  * Combina las rutas estáticas públicas con una entrada por cada producto
- * activo. Si la lectura de datos falla, se degrada con elegancia devolviendo
- * únicamente las rutas estáticas.
+ * activo (`listarProductos` recorre todas las páginas de la búsqueda).
+ *
+ * Errores (Sección 6 §2.5): en tiempo de ejecución un error de datos LANZA y
+ * el ISR conserva el sitemap anterior; nunca se publica uno sin productos.
+ * Solo durante `next build` se atrapa, para no bloquear el despliegue.
  *
  * A propósito NO se incluyen URLs con querystring (p. ej.
- * `/catalogo?categoria=…`): son vistas filtradas de la misma página y
- * canonicalizan hacia `/catalogo`, así que listarlas en el sitemap solo
- * genera señales contradictorias (duplicados) para los buscadores.
+ * `/catalogo?categoria=…`): el sitemap se queda con rutas limpias (la prueba
+ * de SEO lo fija); los aterrizajes se descubren por los enlaces de la tienda.
  */
 
 const base =
@@ -44,9 +47,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: r.prioridad,
   }));
 
-  // Fichas de producto (rutas limpias `/producto/[slug]`); cualquier fallo se
-  // ignora de forma controlada para no romper la generación del sitemap.
-  const productos = await listarProductos().catch(() => []);
+  // Fichas de producto (rutas limpias `/producto/[slug]`).
+  const productos = await listarProductos().catch((e: unknown) => {
+    if (process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD) return [];
+    throw e;
+  });
 
   const dinamicas: MetadataRoute.Sitemap = productos.map((producto) => ({
     url: `${base}${producto.href ?? "/"}`,

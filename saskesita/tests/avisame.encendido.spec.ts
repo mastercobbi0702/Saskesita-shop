@@ -67,6 +67,15 @@ test.describe("E2E · «Avísame» con la tienda encendida", () => {
     expect(avisos).toHaveLength(1);
   });
 
+  test("la tarjeta agotada de favoritos ofrece «Avísame cuando vuelva»", async ({ page }) => {
+    await page.addInitScript((f) => window.localStorage.setItem("saskesita_favoritos_v1", JSON.stringify(f)), [
+      { id: "qa-agotado", categoria: "Figura", nombre: "Pieza QA agotada", precio: "300.00", agotado: true, href: "/catalogo" },
+    ]);
+    await page.goto("/favoritos");
+    const tarjeta = page.getByRole("link", { name: /Ver producto: Pieza QA agotada/ });
+    await expect(tarjeta.locator(".border-dorado")).toHaveText("Avísame cuando vuelva");
+  });
+
   test("dos variantes agotadas: al cambiar de talla el formulario vuelve vacío, sin el «¡Listo!» de la otra", async ({
     page,
   }) => {
