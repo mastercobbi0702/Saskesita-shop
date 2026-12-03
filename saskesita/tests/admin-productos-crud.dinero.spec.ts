@@ -67,7 +67,7 @@ test.describe("E2E · CRUD de productos por el panel (crea/edita/desactiva de ve
     await page.getByLabel("Slug (URL)").fill(slug);
 
     // Categoría real: la primera opción después de "Sin categoría".
-    const categoria = page.getByLabel("Categoría");
+    const categoria = page.getByLabel("Categoría", { exact: true });
     const nombreCategoria =
       (await categoria.locator("option").nth(1).textContent())?.trim() ?? "";
     await categoria.selectOption({ index: 1 });
