@@ -13,9 +13,9 @@ import { EncabezadoPanel, etiquetaEstado } from "../_componentes/etiquetas";
 import type { EstadoPedido } from "@/types/database";
 
 /**
- * Reportes: cuatro bloques con datos reales (ventas, productos/inventario,
- * pedidos/envíos y clientes). Solo números y listas, sin gráficas. Cada bloque
- * se alimenta de una consulta de agregación en `reportes-admin.ts`.
+ * Reportes: cinco bloques con datos reales (ventas, ventas por mes y por tipo,
+ * productos/inventario, pedidos/envíos y clientes). Solo números y tablas, sin
+ * gráficas. Cada bloque se alimenta de una consulta de agregación en `reportes-admin.ts`.
  */
 
 /** Tarjeta con una métrica grande (etiqueta + valor + pie opcional). */
