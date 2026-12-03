@@ -34,7 +34,8 @@
     },
     "instrumentacionKB": 0.7,
     "proxyKB": 450.6,
-    "cssBrotliKB": 12.3
+    "cssBrotliKB": 12.3,
+    "zoomBrotliKB": 4
   },
   "sinZod": [
     "/",

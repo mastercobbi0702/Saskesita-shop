@@ -3,13 +3,12 @@ import type { Metadata } from "next";
 import { OG_BASE } from "@/lib/seo";
 import { descripcionDeRespaldo } from "@/lib/productos/descripcion-ficha";
 import Link from "next/link";
-import Image from "next/image";
 import { notFound } from "next/navigation";
 import TarjetaProducto, {
   type Producto,
 } from "@/components/tienda/TarjetaProducto";
 import SeleccionProducto from "@/components/tienda/SeleccionProducto";
-import FotoEnCamino from "@/components/tienda/FotoEnCamino";
+import GaleriaProducto from "@/components/tienda/GaleriaProducto";
 import PreventaFicha from "@/components/tienda/PreventaFicha";
 import BotonFavorito from "@/components/tienda/BotonFavorito";
 import CompartirProducto from "@/components/tienda/CompartirProducto";
@@ -252,50 +251,13 @@ export default async function ProductoPage({
 
           {/* Producto */}
           <div className="grid grid-cols-1 gap-[54px] pb-[70px] md:grid-cols-[1.05fr_0.95fr]">
-            {/* Galería: fotos reales si existen; si no, «Foto en camino». */}
-            <div>
-              {producto.imagenes.length > 0 ? (
-                <>
-                  <div className="relative aspect-square overflow-hidden rounded-[12px] border border-linea">
-                    <Image
-                      src={producto.imagenes[0]}
-                      alt={producto.nombre}
-                      fill
-                      sizes="(min-width: 1180px) 576px, (min-width: 768px) 50vw, calc(100vw - 56px)"
-                      // LCP (Sección 6 · E6): eager + fetchPriority y no
-                      // `preload`, porque con streaming el <link rel=preload>
-                      // llegaba tarde (byte ~58 000) y la guía de next/image
-                      // recomienda eager/fetchPriority.
-                      loading="eager"
-                      fetchPriority="high"
-                      className="object-cover"
-                    />
-                  </div>
-                  {producto.imagenes.length > 1 && (
-                    <div className="mt-3 flex flex-wrap gap-3">
-                      {producto.imagenes.slice(1).map((url, i) => (
-                        <div
-                          key={url}
-                          className="relative h-[72px] w-[72px] overflow-hidden rounded-[8px] border border-linea"
-                        >
-                          <Image
-                            src={url}
-                            alt={`${producto.nombre} · imagen ${i + 2}`}
-                            fill
-                            sizes="72px"
-                            className="object-cover"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="relative aspect-square overflow-hidden rounded-[12px] border border-linea">
-                  <FotoEnCamino />
-                </div>
-              )}
-            </div>
+            {/* Galería (Sección 3 §8): deslizar, puntos, miniaturas y zoom; sin foto, «Foto en camino». */}
+            <GaleriaProducto
+              fotos={producto.imagenes}
+              nombre={producto.nombre}
+              agotado={agotado}
+              conMascota={producto.esPreventa}
+            />
 
             {/* Información */}
             <div>

@@ -15,7 +15,8 @@
  *  - el peso de arranque de instrumentation y del proxy;
  *  - la regex REAL del matcher del proxy contra dos listas de rutas;
  *  - images.minimumCacheTTL y deviceSizes;
- *  - el CSS global en brotli.
+ *  - el CSS global en brotli;
+ *  - el fragmento diferido del zoom de la ficha (marca `data-zoom-foto`) en brotli.
  * PRESUPUESTO=<ruta.json> usa otro archivo (para la autoprueba).
  */
 /* eslint-disable no-console -- herramienta de línea de comandos */
@@ -124,6 +125,20 @@ for (const f of fs.readdirSync(path.join(RAIZ, "public"), { recursive: true }))
   if (String(f).toLowerCase().endsWith(".gif"))
     fallas.push(`public/${f}: nada de GIF (usa AVIF o WebM)`);
 
+// 4d. Fragmento del zoom (Sección 6 §3.12): un chunk aparte, ≤ 4 KB br, que la ficha no carga al abrir.
+const conZoom = fs
+  .readdirSync(dirChunks, { recursive: true })
+  .map(String)
+  .filter((f) => f.endsWith(".js") && fs.readFileSync(path.join(dirChunks, f), "utf8").includes("data-zoom-foto"));
+if (conZoom.length !== 1) {
+  fallas.push(`zoom: se esperaba un chunk con data-zoom-foto y hay ${conZoom.length}`);
+} else {
+  medido.zoomBrotliKB = kb(brotli(fs.readFileSync(path.join(dirChunks, conZoom[0]))));
+  const ficha = stats.find((r) => r.route === "/producto/[slug]");
+  if (ficha?.firstLoadChunkPaths.some((c) => c.endsWith(path.basename(conZoom[0]))))
+    fallas.push("zoom: el fragmento se carga con la ficha; debe ir diferido con import()");
+}
+
 // 5. Matcher real del proxy.
 const funcion = leerJson("server/functions-config-manifest.json").functions["/_middleware"];
 const regex = new RegExp(funcion.matchers[0].regexp);
@@ -161,6 +176,7 @@ if (LINEA_BASE) {
   comparar("instrumentation", medido.instrumentacionKB, max.instrumentacionKB);
   comparar("proxy", medido.proxyKB, max.proxyKB);
   comparar("CSS global (br)", medido.cssBrotliKB, max.cssBrotliKB);
+  if (max.zoomBrotliKB) comparar("fragmento del zoom (br)", medido.zoomBrotliKB ?? 0, max.zoomBrotliKB);
 }
 
 if (fallas.length) {
