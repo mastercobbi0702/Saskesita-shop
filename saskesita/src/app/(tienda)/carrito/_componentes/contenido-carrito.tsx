@@ -7,7 +7,7 @@ import { pesos } from "@/lib/formato";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
 import { llegadaEstimada } from "@/lib/checkout/entrega";
 import { avisoMixto } from "@/lib/legales/textos-checkout";
-import { stickerPorClave } from "@/lib/stickers";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import Boton from "@/components/ui/Boton";
 import FotoEnCamino from "@/components/tienda/FotoEnCamino";
 
@@ -46,16 +46,13 @@ export default function ContenidoCarrito({
   if (articulos.length === 0) {
     return (
       <div className="mx-auto max-w-[520px] py-20 text-center">
-        <Image
-          src={stickerPorClave("carrito")}
-          alt=""
-          width={120}
-          height={120}
-          className="mx-auto h-[120px] w-[120px] object-contain"
-        />
+        <span className="relative mx-auto block h-[120px] w-[120px]">
+          <MascotaTrasCarga momento="se_asoma" tamano={120} chispas={false} className="inset-0" />
+        </span>
         <h2 className="mt-3 font-serif text-[22px]">Tu carrito está vacío</h2>
+        {/* Sección 3 §5. Sin «directo de Japón»: el origen lo dice cada ficha (A.6). */}
         <p className="mt-2 text-[14px] text-gris">
-          Descubre figuras, blind box, peluches y más, directo de Japón. 🎀
+          Tu carrito espera algo bonito: figuras, blind box, peluches y más.
         </p>
         <Boton href="/catalogo" className="mt-6">
           Ver catálogo

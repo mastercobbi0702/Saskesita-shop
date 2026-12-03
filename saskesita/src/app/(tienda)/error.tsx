@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 
 /**
  * Límite de error de la tienda: vive dentro del layout (tienda), así que el
@@ -25,9 +26,9 @@ export default function ErrorTienda({
   return (
     <div className="flex flex-1 items-center justify-center bg-fondo px-7 py-24">
       <div className="max-w-[460px] text-center">
-        <div className="mb-4 text-[72px] leading-none" aria-hidden>
-          🌸
-        </div>
+        <span className="relative mx-auto mb-4 block h-[120px] w-[120px]">
+          <MascotaTrasCarga momento="triste" tamano={120} chispas={false} className="inset-0" />
+        </span>
         <p className="font-serif text-[15px] uppercase tracking-[0.18em] text-rosa-vivo">
           Algo salió mal
         </p>

@@ -5,6 +5,7 @@ import Link from "next/link";
 import Avisame from "@/components/tienda/Avisame";
 import EtiquetaEstado from "@/components/tienda/EtiquetaEstado";
 import Mascota from "@/components/tienda/Mascota";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
@@ -233,10 +234,13 @@ export default function SeleccionProducto({
       )}
 
       {/* Sin piezas (Sección 3 §7): con la tienda encendida el CTA es «Avísame»; apagada, el «Agotado» de
-          siempre (S21: no se recogen correos sin aviso de privacidad). Si no, cantidad + agregar.
-          El contenedor `flex` es donde la Tarea 13 pone la mascota «Triste». */}
+          siempre (S21: no se recogen correos sin aviso de privacidad). Si no, cantidad + agregar. */}
       {agotado && variante ? (
         <div className="mb-[14px] mt-5 flex items-start gap-3">
+          {/* «Triste» (Sección 3 §5: agotado): decorativa; reserva su lugar y llega después de cargar (S20). */}
+          <span className="relative block h-[72px] w-[72px] shrink-0">
+            <MascotaTrasCarga momento="triste" tamano={72} chispas={false} className="inset-0" />
+          </span>
           <div className="min-w-0 flex-1">
             {avisoPrivacidadActivo ? (
               <Avisame

@@ -15,7 +15,7 @@ import type { ConfigCheckout } from "@/lib/datos/pedidos";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 import Boton from "@/components/ui/Boton";
 import FotoEnCamino from "@/components/tienda/FotoEnCamino";
-import { stickerPorClave } from "@/lib/stickers";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { calcularEnvio } from "@/lib/envio/tarifa";
 import { anticipoParaEnviar, calcularResumen } from "@/lib/checkout/resumen";
 import { NOMBRE_PAQUETERIA } from "@/lib/checkout/entrega";
@@ -172,16 +172,12 @@ export default function FormularioCheckout({
   if (articulos.length === 0) {
     return (
       <div className="mx-auto max-w-[520px] py-20 text-center">
-        <Image
-          src={stickerPorClave("checkout-vacio")}
-          alt=""
-          width={120}
-          height={120}
-          className="mx-auto h-[120px] w-[120px] object-contain"
-        />
+        <span className="relative mx-auto block h-[120px] w-[120px]">
+          <MascotaTrasCarga momento="se_asoma" tamano={120} chispas={false} className="inset-0" />
+        </span>
         <h2 className="mt-3 font-serif text-[22px]">Tu carrito está vacío</h2>
         <p className="mt-2 text-[14px] text-gris">
-          Agrega algo lindo antes de pagar. 🎀
+          Tu carrito espera algo bonito. Agrega algo antes de pagar.
         </p>
         <Boton href="/catalogo" className="mt-6">
           Ver catálogo

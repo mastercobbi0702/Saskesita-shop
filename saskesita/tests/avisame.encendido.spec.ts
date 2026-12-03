@@ -44,6 +44,9 @@ test.describe("E2E · «Avísame» con la tienda encendida", () => {
     await expect(page.getByRole("button", { name: "Agregar al carrito" })).toHaveCount(0);
     const form = page.getByRole("form", { name: "Avísame cuando vuelva" });
     await expect(form).toBeVisible();
+    // La misma «Triste», junto al formulario (una sola mascota en la pantalla).
+    await expect(page.locator('img[src="/adornos/mascota/saskesita-02.v1.avif"]')).toBeVisible();
+    await expect(page.locator('img[src^="/adornos/mascota/"]')).toHaveCount(1);
     const axe = await new AxeBuilder({ page })
       .include('form[aria-label="Avísame cuando vuelva"]')
       .withTags(["wcag2a", "wcag2aa", "wcag22aa"])

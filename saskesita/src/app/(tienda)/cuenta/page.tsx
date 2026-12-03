@@ -6,6 +6,7 @@ import { listarMisPedidosResumen, POR_PAGINA_CUENTA } from "@/lib/datos/cuenta";
 import Paginacion from "@/components/ui/Paginacion";
 import { pesos } from "@/lib/formato";
 import { stickerPorClave } from "@/lib/stickers";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { presentacionEstado } from "@/lib/mi-pedido/estado-pedido";
 import { fechaCorta } from "@/lib/fecha-corta";
 
@@ -45,15 +46,10 @@ export default async function MisPedidosPage({
 
       {pedidos.length === 0 ? (
         <div className="rounded-[16px] border border-linea bg-white px-7 py-12 text-center">
-          {/* Estado vacío con la mascota: momento de "respiro" más cálido. */}
-          <Image
-            src={stickerPorClave("sin-pedidos")}
-            alt=""
-            aria-hidden
-            width={96}
-            height={96}
-            className="mx-auto mb-3 h-24 w-24 object-contain drop-shadow-[0_3px_8px_rgba(228,132,168,0.25)]"
-          />
+          {/* «Se asoma» (Sección 3 §5): reserva su lugar y llega después de cargar (S20). */}
+          <span className="relative mx-auto mb-3 block h-24 w-24">
+            <MascotaTrasCarga momento="se_asoma" tamano={96} chispas={false} className="inset-0" />
+          </span>
           <h2 className="font-serif text-[20px] text-tinta">
             Aún no tienes pedidos
           </h2>

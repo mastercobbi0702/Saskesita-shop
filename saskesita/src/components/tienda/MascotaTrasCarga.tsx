@@ -14,10 +14,13 @@ export default function MascotaTrasCarga({
   momento,
   tamano,
   className = "",
+  chispas = true,
 }: {
   momento: MomentoMascota;
   tamano: number;
   className?: string;
+  /** Las chispas acompañan a la mascota; los estados vacíos y tristes van sin ellas. */
+  chispas?: boolean;
 }) {
   const [lista, setLista] = useState(false);
   useEffect(() => {
@@ -33,7 +36,7 @@ export default function MascotaTrasCarga({
   return (
     <span className={`pointer-events-none absolute ${className}`.trim()}>
       <Mascota momento={momento} tamano={tamano} balanceo className="relative" />
-      <Chispas />
+      {chispas ? <Chispas /> : null}
     </span>
   );
 }

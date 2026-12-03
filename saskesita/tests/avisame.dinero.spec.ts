@@ -29,6 +29,12 @@ test.describe("E2E · «Avísame» con la tienda apagada", () => {
     await expect(page.getByRole("button", { name: "Agregar al carrito" })).toHaveCount(0);
     await expect(page.getByRole("form", { name: "Avísame cuando vuelva" })).toHaveCount(0);
     await expect(page.getByLabel("Avísame cuando vuelva")).toHaveCount(0);
+    // «Triste» (Sección 3 §5: agotado): decorativa; el mensaje va en texto («Agotado»).
+    const triste = page.locator('img[src="/adornos/mascota/saskesita-02.v1.avif"]');
+    await expect(triste).toBeVisible();
+    await expect(triste).toHaveAttribute("alt", "");
+    await expect(triste).toHaveAttribute("aria-hidden", "true");
+    await expect(page.locator('img[src^="/adornos/mascota/"]')).toHaveCount(1);
   });
 
   test("darse de baja pide confirmar y borra la suscripción", async ({ page }) => {
