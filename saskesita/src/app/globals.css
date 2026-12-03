@@ -143,6 +143,8 @@ h3,
 
 /* 3 · Mascota que se balancea: gira desde los pies. */
 .sk-balanceo { transform-origin: 50% 100%; }
+/* Cuadrada como su caja (tamano × tamano): las poses no lo son y el preflight pone `height: auto`. */
+img[src*="/adornos/mascota/"] { aspect-ratio: 1; }
 
 /* 4 · Botón que late: anillo ::after; se pausa (y se oculta) con :hover y :focus-visible. */
 .sk-late { position: relative; }

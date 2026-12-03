@@ -26,6 +26,15 @@ test.describe("La mascota en cada momento (Sección 3 §5)", () => {
       await expect(mascota).toBeVisible();
       await expect(mascota).toHaveAttribute("alt", "");
       await expect(mascota).toHaveAttribute("aria-hidden", "true");
+      // Cabe en la caja que se le reserva: las poses no son cuadradas y el preflight pone `height: auto`.
+      const [alto, ancho, cajaAlto, cajaAncho] = await mascota.evaluate((img: HTMLElement) => [
+        img.offsetHeight,
+        img.offsetWidth,
+        img.parentElement!.offsetHeight,
+        img.parentElement!.offsetWidth,
+      ]);
+      expect(alto).toBeLessThanOrEqual(cajaAlto);
+      expect(ancho).toBeLessThanOrEqual(cajaAncho);
       await expect(page.locator('img[src^="/stickers/"]')).toHaveCount(0);
     });
   }
