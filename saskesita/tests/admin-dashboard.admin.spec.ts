@@ -31,6 +31,7 @@ const GRUPOS: { grupo: string; enlaces: { etiqueta: string | RegExp; href: strin
   {
     grupo: "Tienda",
     enlaces: [
+      { etiqueta: "Portada", href: "/panel/portada" },
       { etiqueta: "Cupones", href: "/panel/cupones" },
       { etiqueta: "Boletín", href: "/panel/boletin" },
     ],

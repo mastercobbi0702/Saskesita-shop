@@ -84,7 +84,7 @@ describe.skipIf(!HAY_DB)("RLS · lectura pública de textos legales (C-033)", ()
     expect(error).toBeNull();
     const claves = (data ?? []).map((r) => String(r.clave));
     expect(claves.length).toBeGreaterThan(0); // al menos legal_terminos
-    // Ninguna clave no-legal debe filtrarse.
-    expect(claves.every((c) => c.startsWith("legal_"))).toBe(true);
+    // Ninguna clave no-legal debe filtrarse (salvo la marquesina de la portada, fase 6).
+    expect(claves.every((c) => c.startsWith("legal_") || c === "portada")).toBe(true);
   });
 });

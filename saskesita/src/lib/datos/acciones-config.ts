@@ -14,6 +14,7 @@ import {
 import { CLAVES_LEGALES } from "@/lib/legales/documentos";
 import { LONGITUD_MAX_CONTENIDO_LEGAL } from "@/lib/legales/formato";
 import { capturarError } from "@/lib/observabilidad";
+import { validarPortada } from "@/lib/portada/marquesina";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { esClabeValida, normalizarClabe } from "@/lib/validacion";
 import type { Json } from "@/types/supabase";
@@ -42,6 +43,8 @@ const CLAVES_PERMITIDAS = new Set<string>([
   ...CLAVES_LEGALES,
   // Fase 3 (mapa §3.4). `pedido_confiable` no: la escribe el encendido (3k).
   ...CLAVES_FASE3,
+  // Fase 6: marquesina de la portada (spec panel-hoy §5).
+  "portada",
 ]);
 
 /** Paqueterías válidas para las tarifas de envío (deben coincidir con `Paqueteria`). */
@@ -202,6 +205,9 @@ function validarValorConfig(
       return { ok: true, valor: { contenido } };
     }
 
+    case "portada":
+      return validarPortada(valor);
+
     default:
       return validarClaveFase3(clave, valor) ?? { ok: false, error: "Clave de configuración no válida." };
   }
@@ -275,6 +281,8 @@ async function escribirClave(supabase: Cliente, clave: string, valor: unknown): 
   // el tag "config"; los documentos legales, con "legales".
   revalidateTag("config", "max");
   if (clave.startsWith("legal_")) revalidateTag("legales", "max");
+  // Fase 6: la marquesina se cachea aparte (obtenerMarquesina).
+  if (clave === "portada") revalidateTag("portada", "max");
   return { ok: true };
 }
 

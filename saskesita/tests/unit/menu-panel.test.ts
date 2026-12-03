@@ -15,7 +15,7 @@ describe("menú del panel", () => {
     expect(nombres(m.grupos[0].enlaces)).toEqual(["Hoy"]);
     expect(nombres(m.grupos[1].enlaces)).toEqual(["Pedidos", "Comprobantes", "Envíos", "Reembolsos y créditos", "Clientes"]);
     expect(nombres(m.grupos[2].enlaces)).toEqual(["Productos", "Preventas", "Inventario", "Categorías", "Series", "Fabricantes"]);
-    expect(nombres(m.grupos[3].enlaces)).toEqual(["Cupones", "Boletín"]);
+    expect(nombres(m.grupos[3].enlaces)).toEqual(["Portada", "Cupones", "Boletín"]);
     expect(nombres(m.grupos[4].enlaces)).toEqual(["Configuración", "Textos legales", "Seguridad", "Reportes"]);
   });
 

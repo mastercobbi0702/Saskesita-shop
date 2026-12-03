@@ -61,6 +61,7 @@ export const ENLACES_PANEL: DefEnlace[] = [
   // Sección 6 §2.9 (7a): mismo permiso que Categorías.
   { seccion: "categorias", etiqueta: "Series", href: "/panel/series", icono: "✨", grupo: "Catálogo" },
   { seccion: "categorias", etiqueta: "Fabricantes", href: "/panel/fabricantes", icono: "🏭", grupo: "Catálogo" },
+  { seccion: "portada", etiqueta: "Portada", href: "/panel/portada", icono: "🖼", grupo: "Tienda" },
   { seccion: "cupones", etiqueta: "Cupones", href: "/panel/cupones", icono: "🎟", grupo: "Tienda" },
   { seccion: "boletin", etiqueta: "Boletín", href: "/panel/boletin", icono: "💌", grupo: "Tienda" },
   { seccion: "configuracion", etiqueta: "Configuración", href: "/panel/configuracion", icono: "⚙", grupo: "Ajustes" },

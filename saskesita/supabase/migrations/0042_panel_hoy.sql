@@ -397,6 +397,15 @@ grant execute on function public.ventas_por_mes(int) to authenticated;
 
 
 -- >>> §3 portada (Tarea 9)
+-- Portada (spec panel-hoy §5): la marquesina vive en configuracion.clave = 'portada'
+-- ({"marquesina": [{texto, inicio_en, fin_en}]}; la forma la valida el panel).
+-- No se siembra: sin fila, la tienda deja sus avisos de siempre. La tienda la lee
+-- como anónima, igual que los legales (0030). Escribe solo la administradora
+-- (configuracion_escribe_administradora, 0036): esta policy es solo de lectura.
+drop policy if exists configuracion_select_portada_publica on public.configuracion;
+create policy configuracion_select_portada_publica on public.configuracion
+  for select to anon, authenticated
+  using (clave = 'portada');
 -- <<< §3
 
 commit;
