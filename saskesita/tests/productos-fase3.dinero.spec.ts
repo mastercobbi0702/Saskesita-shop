@@ -10,6 +10,7 @@ import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { pedir, sql } from "./helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
+import { borrarFotosDeMarca, subirFotoDePrueba } from "./helpers/editor-producto";
 
 test.use({ storageState: ESTADO_SESION });
 
@@ -23,6 +24,7 @@ test.describe("E2E · Productos de la fase 3", () => {
     await asegurarConfig();
   });
   test.afterAll(async () => {
+    await borrarFotosDeMarca(MARCA);
     await limpiarTodo();
   });
 
@@ -33,6 +35,8 @@ test.describe("E2E · Productos de la fase 3", () => {
     await page.getByLabel("Precio base").fill("900");
     await page.getByLabel("Estado", { exact: true }).selectOption("activo");
     await page.getByLabel("País de origen").fill("Japón");
+    // Fase 6 (spec panel-hoy §6): publicar pide foto.
+    await subirFotoDePrueba(page);
     await page.getByRole("checkbox", { name: /^Es preventa/ }).check();
     await page.getByLabel("Fecha estimada de llegada").fill(fecha);
   }
