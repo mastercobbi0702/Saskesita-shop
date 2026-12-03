@@ -1,0 +1,332 @@
+import { PERMISOS_POR_SECCION, type Rol, type Seccion } from "@/lib/auth/permisos";
+import { fechaHoraPanel, whatsappDe, type Semaforo } from "@/lib/comprobantes/revision";
+import { formatearInstante } from "@/lib/fechas";
+
+/**
+ * «Hoy» (spec panel-hoy §1 y Anexo A). `tareas_hoy()` devuelve una fila por cola
+ * (conteo, rojos, ámbar y el caso más viejo), ya filtradas por rol. Aquí se
+ * juntan en las tarjetas de la maqueta, en orden fijo; las de 0 no se muestran.
+ */
+
+export type ClaveCola =
+  | "comprobantes"
+  | "pagos_tardios"
+  | "cancelaciones_clienta"
+  | "contra_entrega"
+  | "por_preparar"
+  | "sin_guia"
+  | "pagos_de_mas"
+  | "reembolsos"
+  | "reclamaciones"
+  | "devoluciones"
+  | "retrasos"
+  | "esperando_eleccion"
+  | "cierres_hoy"
+  | "liquidaciones"
+  | "preventas_atrasadas"
+  | "avisos_sin_entregar"
+  | "esperando_hoy"
+  | "enviados_sin_entregar"
+  | "sin_foto"
+  | "sin_pais"
+  | "preventas_sin_fecha"
+  | "stock_bajo"
+  | "avisame";
+
+export interface CasoCola {
+  id: string | null;
+  etiqueta: string | null;
+  desde: string | null;
+  vence: string | null;
+  telefono: string | null;
+}
+
+export interface Cola {
+  clave: ClaveCola;
+  total: number;
+  rojos: number;
+  ambar: number;
+  caso: CasoCola | null;
+}
+
+export interface ResumenHoy {
+  pedidos_nuevos: number;
+  comprobantes_aprobados: number;
+  envios: number;
+}
+
+export interface TareasHoy {
+  colas: Cola[];
+  resumen: ResumenHoy | null;
+}
+
+interface DefCola {
+  seccion: Seccion;
+  /** Su pedazo del detalle de la tarjeta: «3 sin foto». */
+  parte: (n: number) => string;
+  href: string;
+  /** A qué apunta el caso más viejo. */
+  caso: "pedido" | "producto";
+  /** Cómo se lee `caso.vence`; sin esto el caso dice su antigüedad. */
+  vence?: string;
+}
+
+const pl = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
+
+/** Mismo orden que la tabla `permisos` de `tareas_hoy()` (0042_panel_hoy.sql §1). */
+export const COLAS: Record<ClaveCola, DefCola> = {
+  comprobantes: {
+    seccion: "validacion_pagos",
+    parte: (n) => pl(n, "ronda por revisar", "rondas por revisar"),
+    href: "/panel/validacion-pagos",
+    caso: "pedido",
+  },
+  pagos_tardios: {
+    seccion: "validacion_pagos",
+    parte: (n) => pl(n, "pago tardío", "pagos tardíos"),
+    href: "/panel/validacion-pagos?pestana=tardios",
+    caso: "pedido",
+  },
+  cancelaciones_clienta: {
+    seccion: "pedidos",
+    parte: (n) => pl(n, "cancelado por la clienta hoy", "cancelados por la clienta hoy"),
+    href: "/panel/pedidos?estado=cancelado",
+    caso: "pedido",
+  },
+  contra_entrega: {
+    seccion: "envios",
+    parte: (n) => `${n} hoy o mañana`,
+    href: "/panel/envios",
+    caso: "pedido",
+    vence: "apartado hasta el",
+  },
+  por_preparar: {
+    seccion: "envios",
+    parte: (n) => pl(n, "pagado sin preparar", "pagados sin preparar"),
+    href: "/panel/envios",
+    caso: "pedido",
+  },
+  sin_guia: { seccion: "envios", parte: (n) => `${n} sin guía`, href: "/panel/envios", caso: "pedido" },
+  pagos_de_mas: {
+    seccion: "reembolsos",
+    parte: (n) => pl(n, "pago de más", "pagos de más"),
+    href: "/panel/reembolsos?pestana=por-transferir",
+    caso: "pedido",
+    vence: "transferir antes del",
+  },
+  reembolsos: {
+    seccion: "reembolsos",
+    parte: (n) => pl(n, "reembolso", "reembolsos"),
+    href: "/panel/reembolsos?pestana=por-transferir",
+    caso: "pedido",
+    vence: "transferir antes del",
+  },
+  reclamaciones: {
+    seccion: "reembolsos",
+    parte: (n) => pl(n, "reclamación", "reclamaciones"),
+    href: "/panel/reembolsos?pestana=devoluciones",
+    caso: "pedido",
+    vence: "responder antes del",
+  },
+  devoluciones: {
+    seccion: "reembolsos",
+    parte: (n) => pl(n, "devolución por recibir", "devoluciones por recibir"),
+    href: "/panel/reembolsos?pestana=devoluciones",
+    caso: "pedido",
+  },
+  retrasos: {
+    seccion: "reembolsos",
+    parte: (n) => pl(n, "propuesta", "propuestas"),
+    href: "/panel/reembolsos?pestana=propuestas",
+    caso: "pedido",
+    vence: "sale sola el",
+  },
+  esperando_eleccion: {
+    seccion: "reembolsos",
+    parte: (n) => `${n} con más de 7 días`,
+    href: "/panel/reembolsos?pestana=esperando-eleccion",
+    caso: "pedido",
+  },
+  cierres_hoy: {
+    seccion: "preventas",
+    parte: (n) => pl(n, "cierra hoy", "cierran hoy"),
+    href: "/panel/preventas",
+    caso: "producto",
+    vence: "cierra el",
+  },
+  liquidaciones: {
+    seccion: "pedidos",
+    parte: (n) => pl(n, "liquidación hoy o en gracia", "liquidaciones hoy o en gracia"),
+    href: "/panel/pedidos?estado=preventa_anticipo",
+    caso: "pedido",
+    vence: "vence",
+  },
+  preventas_atrasadas: {
+    seccion: "preventas",
+    parte: (n) => pl(n, "clienta espera piezas atrasadas", "clientas esperan piezas atrasadas"),
+    href: "/panel/preventas",
+    caso: "pedido",
+  },
+  avisos_sin_entregar: {
+    seccion: "configuracion",
+    parte: (n) => pl(n, "aviso de liquidación sin entregar", "avisos de liquidación sin entregar"),
+    href: "/panel/configuracion#correos",
+    caso: "pedido",
+  },
+  esperando_hoy: {
+    seccion: "validacion_pagos",
+    parte: (n) => pl(n, "pago vence hoy", "pagos vencen hoy"),
+    href: "/panel/validacion-pagos?pestana=esperando",
+    caso: "pedido",
+    vence: "vence",
+  },
+  enviados_sin_entregar: {
+    seccion: "envios",
+    parte: (n) => `${n} con más de 20 días hábiles`,
+    href: "/panel/envios",
+    caso: "pedido",
+  },
+  sin_foto: { seccion: "productos", parte: (n) => `${n} sin foto`, href: "/panel/productos", caso: "producto" },
+  sin_pais: { seccion: "productos", parte: (n) => `${n} sin país de origen`, href: "/panel/productos", caso: "producto" },
+  preventas_sin_fecha: {
+    seccion: "productos",
+    parte: (n) => pl(n, "preventa sin fecha estimada", "preventas sin fecha estimada"),
+    href: "/panel/productos",
+    caso: "producto",
+  },
+  stock_bajo: { seccion: "inventario", parte: (n) => `${n} con stock bajo`, href: "/panel/inventario", caso: "producto" },
+  avisame: {
+    seccion: "inventario",
+    parte: (n) => pl(n, "«Avísame» por atender", "«Avísame» por atender"),
+    href: "/panel/inventario",
+    caso: "producto",
+  },
+};
+
+export interface DefTarjeta {
+  clave: string;
+  titulo: string;
+  accion: string;
+  colas: ClaveCola[];
+}
+
+/** Orden fijo de la maqueta (spec §1; Anexo A agrega cancelaciones, devoluciones, reclamaciones y enviados). */
+export const TARJETAS: DefTarjeta[] = [
+  { clave: "comprobantes", titulo: "Comprobantes por revisar", accion: "Revisar", colas: ["comprobantes"] },
+  { clave: "pagos_tardios", titulo: "Pagos tardíos por decidir", accion: "Decidir", colas: ["pagos_tardios"] },
+  { clave: "cancelaciones", titulo: "La clienta canceló: no enviar", accion: "Ver", colas: ["cancelaciones_clienta"] },
+  { clave: "contra_entrega", titulo: "Contra entregas por coordinar", accion: "Ver", colas: ["contra_entrega"] },
+  { clave: "envios", titulo: "Por preparar y por enviar", accion: "Ver", colas: ["por_preparar", "sin_guia"] },
+  { clave: "dinero", titulo: "Reembolsos por transferir", accion: "Transferir", colas: ["pagos_de_mas", "reembolsos"] },
+  { clave: "devoluciones", titulo: "Devoluciones y reclamaciones", accion: "Ver", colas: ["reclamaciones", "devoluciones"] },
+  { clave: "retrasos", titulo: "Propuestas de retraso por confirmar", accion: "Confirmar", colas: ["retrasos"] },
+  { clave: "esperando_eleccion", titulo: "Compensaciones esperando elección", accion: "Ver", colas: ["esperando_eleccion"] },
+  {
+    clave: "preventas",
+    titulo: "Preventas",
+    accion: "Ver",
+    colas: ["cierres_hoy", "liquidaciones", "preventas_atrasadas", "avisos_sin_entregar"],
+  },
+  { clave: "esperando_hoy", titulo: "Esperando pago que vence hoy", accion: "Extender", colas: ["esperando_hoy"] },
+  { clave: "enviados", titulo: "Enviados sin entregar", accion: "Ver", colas: ["enviados_sin_entregar"] },
+  {
+    clave: "catalogo",
+    titulo: "Catálogo",
+    accion: "Ver",
+    colas: ["sin_foto", "sin_pais", "preventas_sin_fecha", "stock_bajo", "avisame"],
+  },
+];
+
+export interface Tarjeta {
+  clave: string;
+  titulo: string;
+  accion: string;
+  href: string;
+  total: number;
+  semaforo: Semaforo;
+  detalle: string;
+  caso: { texto: string; href: string | null; whatsapp: string | null } | null;
+}
+
+/** Las colas que `tareas_hoy()` le devuelve a cada rol (la prueba de integración compara). */
+export function colasVisibles(rol: Rol): ClaveCola[] {
+  return (Object.keys(COLAS) as ClaveCola[]).filter((k) => PERMISOS_POR_SECCION[COLAS[k].seccion].includes(rol));
+}
+
+export function antiguedad(desdeIso: string, ahora: number = Date.now()): string {
+  const min = Math.max(0, Math.floor((ahora - Date.parse(desdeIso)) / 60_000));
+  if (min < 60) return `hace ${min} min`;
+  const horas = Math.floor(min / 60);
+  if (horas < 24) return `hace ${horas} h`;
+  const dias = Math.floor(horas / 24);
+  return dias === 1 ? "hace 1 día" : `hace ${dias} días`;
+}
+
+/** wa.me con el mensaje listo (spec §7: sin costo; no hay WhatsApp automático). */
+export function enlaceWhatsAppPago(telefono: string | null, numero: string): string | null {
+  const base = whatsappDe(telefono);
+  if (!base) return null;
+  const texto =
+    `Hola, te escribo de Saskesita por tu pedido ${numero}: hoy vence el plazo para subir tu comprobante. ` +
+    "Si necesitas más tiempo, dime y te lo amplío.";
+  return `${base}?text=${encodeURIComponent(texto)}`;
+}
+
+function textoCaso(clave: ClaveCola, caso: CasoCola, rol: Rol, ahora: number): NonNullable<Tarjeta["caso"]> {
+  const def = COLAS[clave];
+  const quien = caso.etiqueta ?? "";
+  const texto =
+    caso.vence && def.vence
+      ? `${quien} · ${def.vence} ${fechaHoraPanel(caso.vence)}`
+      : caso.desde
+        ? `el más viejo: ${quien}, ${antiguedad(caso.desde, ahora)}`
+        : quien;
+  const puedeAbrir = PERMISOS_POR_SECCION[def.caso === "pedido" ? "pedidos" : "productos"].includes(rol);
+  const href =
+    caso.id && puedeAbrir
+      ? def.caso === "pedido"
+        ? `/panel/pedidos/${caso.id}`
+        : `/panel/productos/${caso.id}/editar`
+      : null;
+  return { texto, href, whatsapp: clave === "esperando_hoy" ? enlaceWhatsAppPago(caso.telefono, quien) : null };
+}
+
+export function armarTarjetas(colas: Cola[], rol: Rol, ahora: number = Date.now()): Tarjeta[] {
+  const porClave = new Map(colas.map((c) => [c.clave, c]));
+  return TARJETAS.flatMap((t) => {
+    const suyas = t.colas.map((k) => porClave.get(k)).filter((c): c is Cola => !!c && c.total > 0);
+    if (suyas.length === 0) return [];
+    const primera = suyas[0];
+    const semaforo: Semaforo = suyas.some((c) => c.rojos > 0)
+      ? "rojo"
+      : suyas.some((c) => c.ambar > 0)
+        ? "ambar"
+        : "normal";
+    return [
+      {
+        clave: t.clave,
+        titulo: t.titulo,
+        accion: t.accion,
+        href: COLAS[primera.clave].href,
+        total: suyas.reduce((s, c) => s + c.total, 0),
+        semaforo,
+        detalle: suyas.map((c) => COLAS[c.clave].parte(c.total)).join(" · "),
+        caso: primera.caso ? textoCaso(primera.clave, primera.caso, rol, ahora) : null,
+      },
+    ];
+  });
+}
+
+export function textoResumen(r: ResumenHoy | null): string {
+  if (!r) return "No tienes pendientes.";
+  return (
+    `No tienes pendientes. Hoy: ${pl(r.pedidos_nuevos, "pedido nuevo", "pedidos nuevos")}, ` +
+    `${pl(r.comprobantes_aprobados, "comprobante aprobado", "comprobantes aprobados")} y ` +
+    `${pl(r.envios, "paquete enviado", "paquetes enviados")}.`
+  );
+}
+
+/** «viernes, 28 de noviembre» en hora del Centro. */
+export function fechaDeHoy(ahora: number = Date.now()): string {
+  return formatearInstante(new Date(ahora).toISOString(), { weekday: "long", day: "numeric", month: "long" });
+}
