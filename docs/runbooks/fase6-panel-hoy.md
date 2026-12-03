@@ -14,7 +14,7 @@ select public.version_esquema() as esquema,
        to_regclass('public.avisame') is not null as avisame;
 ```
 
-Esperado: `esquema` 36 o más, `m1` true, `preventas` true y `validar_pago_abierto` false. Si algo no cuadra, **detente**: falta una fase anterior. `avisame` (la tabla de la fase 4) **no** bloquea: con `false`, «Hoy» simplemente no muestra la cola «Avísame» en «Catálogo» hasta que la fase 4 llegue (la función la agrega sola cuando la tabla existe, sin volver a aplicar nada).
+Esperado: `esquema` 36 o más, `m1` true, `preventas` true y `validar_pago_abierto` false. Si algo no cuadra, **detente**: falta una fase anterior. `avisame` (la tabla de la 0039, fase 4) debe salir `true`, porque la 0039 se aplica antes que la 0040. Si sale `false`, falta la fase 4: no bloquea esta guía (con `false`, «Hoy» solo no muestra la cola «Avísame» en «Catálogo», y la función la agrega sola cuando la tabla existe, sin volver a aplicar nada), pero avísale al usuario.
 
 **Orden:** primero el SQL en producción, después el merge del PR. Si el merge llegara antes, «Hoy» y «Reportes» muestran un aviso de error (falta la función) y la tienda web sigue igual.
 
