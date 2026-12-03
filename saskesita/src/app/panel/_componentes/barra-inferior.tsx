@@ -5,8 +5,6 @@ import { usePathname } from "next/navigation";
 import { esActivo, type EnlacePanel, type GrupoMenu } from "@/lib/panel/menu";
 import { EnlaceMenu } from "./nav-panel";
 
-const COLUMNAS = ["", "grid-cols-1", "grid-cols-2", "grid-cols-3", "grid-cols-4", "grid-cols-5"];
-
 /**
  * Celular (spec panel-hoy §2): barra fija abajo con hasta 5 botones de 44 px,
  * sobre la zona segura del iPhone, y «Más» con el resto en un `<dialog>` modal:
@@ -30,14 +28,14 @@ export function BarraInferior({ barra, mas }: { barra: EnlacePanel[]; mas: Grupo
         aria-label="Barra del panel"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-linea bg-white pb-[env(safe-area-inset-bottom)] md:hidden"
       >
-        <ul className={`grid ${COLUMNAS[barra.length + (hayMas ? 1 : 0)]}`}>
+        <ul className="flex">
           {barra.map((e) => (
-            <li key={e.href}>
+            <li key={e.href} className="min-w-0 flex-1">
               <EnlaceMenu enlace={e} activo={esActivo(e.href, pathname)} compacto />
             </li>
           ))}
           {hayMas ? (
-            <li>
+            <li className="min-w-0 flex-1">
               <button
                 ref={botonMas}
                 type="button"

@@ -77,7 +77,7 @@ export function ConfirmacionesPanel() {
         setActual(null);
         origen.current?.focus();
       }}
-      className="m-auto w-[min(92vw,28rem)] rounded-xl border border-linea bg-white p-0 text-tinta backdrop:bg-tinta/40"
+      className="m-auto w-[min(92vw,28rem)] rounded-[10px] border border-linea bg-white p-0 text-tinta backdrop:bg-tinta/40"
     >
       {actual ? (
         <form

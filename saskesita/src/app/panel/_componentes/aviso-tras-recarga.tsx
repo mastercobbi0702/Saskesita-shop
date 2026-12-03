@@ -22,7 +22,7 @@ export function AvisoTrasRecarga({ sufijo }: { sufijo?: string }) {
     document.querySelector<HTMLElement>("main h1")?.focus();
   }, [sufijo]);
   return (
-    <p role="status" data-aviso-recarga className="mt-1 min-h-5 text-sm text-verde">
+    <p role="status" data-aviso-recarga className="mt-1 min-h-6 text-sm text-verde">
       {texto}
     </p>
   );

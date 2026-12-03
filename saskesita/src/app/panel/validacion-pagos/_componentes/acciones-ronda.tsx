@@ -216,7 +216,7 @@ export function AccionesRonda({
                   requestAnimationFrame(() => document.getElementById(`falta-${fila.pago_id}`)?.focus());
                 }
               }}
-              className="min-h-11 rounded-full border border-linea bg-white px-3 text-xs text-tinta aria-pressed:border-rosa-vivo aria-pressed:bg-rosa-suave"
+              className={`min-h-11 rounded-full border px-3 text-xs text-tinta ${motivo === m.texto ? "border-rosa-vivo bg-rosa-suave" : "border-linea bg-white"}`}
             >
               {m.chip}
             </button>

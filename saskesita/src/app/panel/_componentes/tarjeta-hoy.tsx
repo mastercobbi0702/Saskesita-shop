@@ -12,7 +12,7 @@ export function TarjetaHoy({ tarjeta: t }: { tarjeta: Tarjeta }) {
     <li
       data-tarjeta={t.clave}
       data-semaforo={t.semaforo}
-      className={`grid grid-cols-[1fr_auto] items-start gap-x-3 gap-y-1 rounded-xl border border-l-4 border-linea bg-white p-4 ${BORDE[t.semaforo]}`}
+      className={`grid grid-cols-[1fr_auto] items-start gap-x-4 gap-y-1 rounded-[10px] border border-l-4 border-linea bg-white p-4 ${BORDE[t.semaforo]}`}
     >
       <h2 className="font-serif text-base text-tinta">
         {t.titulo}

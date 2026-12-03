@@ -47,7 +47,7 @@ export function EnlaceMenu({
           aria-hidden="true"
           className={
             compacto
-              ? "absolute right-1 top-1 min-w-4 rounded-full bg-rosa-vivo px-1 text-center text-[10px] leading-4 text-white"
+              ? "absolute right-1 top-1 min-w-6 rounded-full bg-rosa-vivo px-1 py-0.5 text-center text-[10px] leading-none text-white"
               : "ml-auto rounded-full bg-rosa-vivo px-2 py-0.5 text-xs text-white"
           }
         >

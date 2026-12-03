@@ -18,11 +18,11 @@ export function VistaPreviaProducto({
       <h2 id="vista-previa-titulo" className="font-serif text-lg text-tinta">
         Así se verá en la tienda
       </h2>
-      <div className="mt-4 grid gap-6 sm:grid-cols-[240px_1fr]">
+      <div className="mt-4 grid gap-6 sm:grid-cols-3">
         <div inert className="max-w-[240px]">
           <TarjetaProducto producto={producto} sizes="240px" />
         </div>
-        <div>
+        <div className="sm:col-span-2">
           <h3 className="mb-2 text-xs uppercase tracking-wider text-gris">Especificaciones</h3>
           {especificaciones.length > 0 ? (
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

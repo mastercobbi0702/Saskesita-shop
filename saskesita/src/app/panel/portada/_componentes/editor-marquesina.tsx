@@ -118,7 +118,7 @@ export function EditorMarquesina({ inicial }: { inicial: AvisoMarquesina[] }) {
           {vista.length > 0 ? (
             <ul
               aria-label="Vista previa de la marquesina"
-              className="flex flex-wrap gap-x-8 gap-y-1 bg-tinta px-4 py-2 text-[12.5px] uppercase tracking-[0.08em] text-[#f4ece0]"
+              className="flex flex-wrap gap-x-6 gap-y-1 bg-tinta px-4 py-2 text-[12.5px] uppercase tracking-[0.08em] text-crema"
             >
               {vista.map((t, i) => (
                 <li key={i}>{t}</li>

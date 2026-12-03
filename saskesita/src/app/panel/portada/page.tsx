@@ -31,7 +31,7 @@ export default async function PaginaPortada() {
   const enPortada = series.filter((s) => s.activo && s.enPortada);
 
   return (
-    <div className="max-w-3xl">
+    <div className="max-w-4xl">
       <EncabezadoPanel
         titulo="Portada"
         subtitulo="Lo primero que ven las clientas: avisos, producto destacado y series."

@@ -6,7 +6,7 @@ export function TodoAlDia({ resumen }: { resumen: ResumenHoy | null }) {
   return (
     <section
       aria-labelledby="todo-al-dia"
-      className="flex flex-col items-center rounded-xl border border-linea bg-white p-8 text-center"
+      className="flex flex-col items-center rounded-[10px] border border-linea bg-white p-8 text-center"
     >
       <Image src="/stickers/saskesita-05.png" alt="" width={120} height={120} />
       <h2 id="todo-al-dia" className="mt-3 font-serif text-xl text-tinta">
