@@ -19,6 +19,7 @@ const UMBRAL_BAJO = 3;
 // pinta <li> dentro de <main> y saldría primero.
 const renglones = (page: Page) =>
   page
+    .getByRole("main")
     .getByRole("listitem")
     .filter({ has: page.getByText("Stock", { exact: true }) });
 
