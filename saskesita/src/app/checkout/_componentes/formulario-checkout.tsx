@@ -25,6 +25,7 @@ import {
   PUNTOS_ENTREGA_ACAPULCO,
   esPuntoEntregaValido,
 } from "@/lib/constantes";
+import Icono from "@/components/ui/Icono";
 
 // Copia legal de la fase 3 (A.5): módulo aparte y perezoso, solo con la tienda
 // encendida (la «tienda apagada» no paga su peso; H1 del preflight). `lazy` y no
@@ -520,7 +521,7 @@ export default function FormularioCheckout({
             </div>
             {envioGratis && (
               <p className="mt-2 text-[12px] text-verde">
-                🎉 ¡Tu compra supera {pesos(config.umbralEnvioGratis)}: envío
+                <Icono nombre="regalo" /> ¡Tu compra supera {pesos(config.umbralEnvioGratis)}: envío
                 gratis!
               </p>
             )}
@@ -780,7 +781,7 @@ export default function FormularioCheckout({
                 Usar mi saldo a favor (
                 <b className="text-dorado-osc">{pesos(saldoDisponible)}</b>)
                 <span className="block text-[11.5px] text-gris">
-                  Se descuenta de lo que pagas hoy. 💖
+                  Se descuenta de lo que pagas hoy.
                 </span>
               </span>
             </label>

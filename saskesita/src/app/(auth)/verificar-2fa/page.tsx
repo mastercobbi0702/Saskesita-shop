@@ -38,7 +38,7 @@ export default async function PaginaVerificar2FA({
         Verificación en dos pasos
       </h1>
       <p className="mb-6 text-sm text-gris">
-        Introduce el código de tu aplicación de autenticación 🌸
+        Introduce el código de tu aplicación de autenticación
       </p>
 
       <FormularioVerificar2FA destino={destino} />

@@ -10,6 +10,7 @@ import { avisoMixto } from "@/lib/legales/textos-checkout";
 import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import Boton from "@/components/ui/Boton";
 import FotoEnCamino from "@/components/tienda/FotoEnCamino";
+import Icono from "@/components/ui/Icono";
 
 /**
  * Contenido interactivo del carrito: renglones con control de cantidad,
@@ -193,7 +194,7 @@ export default function ContenidoCarrito({
                   </>
                 ) : (
                   <>
-                    <b className="text-rosa-osc">¡Tu envío es gratis!</b> 🌸
+                    <b className="text-rosa-osc">¡Tu envío es gratis!</b>
                   </>
                 )}
               </p>
@@ -261,7 +262,7 @@ export default function ContenidoCarrito({
         {/* El cupón se aplica en el checkout (donde sí funciona): aquí solo
             avisamos, sin campos deshabilitados que confundan. */}
         <p className="mt-[18px] text-center text-[12px] text-gris">
-          🎟️ ¿Tienes un cupón? Podrás aplicarlo en el paso de pago.
+          <Icono nombre="cupon" /> ¿Tienes un cupón? Podrás aplicarlo en el paso de pago.
         </p>
       </div>
     </div>

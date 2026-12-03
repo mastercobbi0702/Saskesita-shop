@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import Icono from "@/components/ui/Icono";
 
 /**
  * Buscador del header (Client Component). Es un formulario GET real a
@@ -67,7 +68,7 @@ export default function BuscadorHeader() {
           aria-label="Buscar"
           className="leading-none transition-opacity hover:opacity-70"
         >
-          <span aria-hidden="true">🔍</span>
+          <Icono nombre="lupa" />
         </button>
       </form>
 
@@ -80,7 +81,7 @@ export default function BuscadorHeader() {
           aria-expanded={abiertoMovil}
           className="text-[19px] leading-none text-tinta transition-colors hover:text-dorado"
         >
-          <span aria-hidden="true">🔍</span>
+          <Icono nombre="lupa" />
         </button>
 
         {abiertoMovil ? (
@@ -108,7 +109,7 @@ export default function BuscadorHeader() {
               aria-label="Buscar"
               className="leading-none transition-opacity hover:opacity-70"
             >
-              <span aria-hidden="true">🔍</span>
+              <Icono nombre="lupa" />
             </button>
           </form>
         ) : null}

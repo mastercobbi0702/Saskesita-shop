@@ -9,22 +9,11 @@ import { stickerPorClave } from "@/lib/stickers";
 import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { presentacionEstado } from "@/lib/mi-pedido/estado-pedido";
 import { fechaCorta } from "@/lib/fecha-corta";
+import Icono from "@/components/ui/Icono";
 
 export const metadata: Metadata = {
   title: "Mis pedidos · Saskesita",
 };
-
-/** Emoji ilustrativo según el nombre del producto (decorativo, sin imágenes). */
-function emojiProducto(nombre: string): string {
-  const n = nombre.toLowerCase();
-  if (n.includes("peluche") || n.includes("plush")) return "🧸";
-  if (n.includes("blind") || n.includes("box") || n.includes("sonny"))
-    return "🎁";
-  if (n.includes("manga") || n.includes("libro")) return "📚";
-  if (n.includes("figura") || n.includes("goku") || n.includes("dragon"))
-    return "🎎";
-  return "🌸";
-}
 
 export default async function MisPedidosPage({
   searchParams,
@@ -141,9 +130,9 @@ export default async function MisPedidosPage({
                     <div
                       key={it.id}
                       title={it.producto_nombre}
-                      className="flex h-[62px] w-[62px] items-center justify-center border border-linea bg-gradient-to-b from-crema to-beige text-[30px]"
+                      className="flex h-[62px] w-[62px] items-center justify-center border border-linea bg-gradient-to-b from-crema to-beige text-dorado-osc"
                     >
-                      {emojiProducto(it.producto_nombre)}
+                      <Icono nombre="caja" className="h-7 w-7 text-dorado-osc" />
                     </div>
                   ))}
                   <span className="text-[13px] text-gris">

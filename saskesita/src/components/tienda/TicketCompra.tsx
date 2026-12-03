@@ -148,7 +148,7 @@ export function TicketCompra({ mi, config }: { mi: MiPedido; config: ConfigCheck
 
         <div className="mt-5 border-t border-linea pt-3 text-center text-[12px]">
           <div style={{ fontFamily: FUENTE_TITULO }} className="text-[15px] font-semibold text-rosa-vivo">
-            ¡Gracias por tu compra! 🎀
+            ¡Gracias por tu compra!
           </div>
           <div className="mt-1 text-gris">
             saskesitashop.com.mx

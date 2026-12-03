@@ -11,6 +11,7 @@ import IconoCategoria from "@/components/tienda/IconoCategoria";
 import BuscadorHeader from "@/components/tienda/BuscadorHeader";
 import MenuMovil from "@/components/tienda/MenuMovil";
 import ReiniciarAlNavegar from "@/components/tienda/ReiniciarAlNavegar";
+import Icono from "@/components/ui/Icono";
 
 /** Clase compartida de cada enlace del menú (ícono + texto en una fila). */
 const ENLACE_NAV =
@@ -81,7 +82,7 @@ export default async function Header() {
                  la alineación de la fila de iconos. */
               className="inline-flex min-h-6 min-w-6 items-center justify-center transition-colors hover:text-dorado"
             >
-              <span aria-hidden="true">👤</span>
+              <Icono nombre="persona" />
             </Link>
             <IconoCarrito />
           </div>

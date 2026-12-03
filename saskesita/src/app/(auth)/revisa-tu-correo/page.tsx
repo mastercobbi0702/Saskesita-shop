@@ -17,7 +17,7 @@ export default function PaginaRevisaTuCorreo() {
     <div className="rounded-md border border-linea bg-white p-8 shadow-sm">
       <h1 className="mb-1 font-serif text-2xl text-tinta">Revisa tu correo</h1>
       <p className="mb-6 text-sm text-gris">
-        Casi listo: confirma tu cuenta para empezar 🌸
+        Casi listo: confirma tu cuenta para empezar
       </p>
 
       <p

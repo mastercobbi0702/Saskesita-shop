@@ -15,7 +15,7 @@ export default function PaginaRegistro() {
     <div className="rounded-md border border-linea bg-white p-8 shadow-sm">
       <h1 className="mb-1 font-serif text-2xl text-tinta">Crear cuenta</h1>
       <p className="mb-6 text-sm text-gris">
-        Únete a Saskesita y empieza tu colección 🌸
+        Únete a Saskesita y empieza tu colección
       </p>
 
       <BotonesSociales />
