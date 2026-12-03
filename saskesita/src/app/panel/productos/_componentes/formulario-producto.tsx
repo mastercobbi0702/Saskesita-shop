@@ -350,7 +350,6 @@ export function FormularioProducto({
   });
   const vistaPrevia: Producto = {
     id: producto?.id ?? "nuevo",
-    emoji: "🧸",
     categoria: categorias.find((c) => c.id === categoriaId)?.nombre ?? "",
     // Sin nombre aún no repite el rótulo del campo: el aria-label de la tarjeta («Ver producto: …»)
     // haría que `getByLabel("Nombre del producto")` resolviera a dos elementos.
