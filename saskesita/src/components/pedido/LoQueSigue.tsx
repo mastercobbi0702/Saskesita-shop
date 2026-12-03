@@ -7,6 +7,7 @@ import type { MiPedido, PagoMiPedido, PasoMiPedido } from "@/lib/mi-pedido/tipos
 import { haVencido, ofreceMixto } from "@/lib/mi-pedido/reglas";
 import { fechaHoraCentro, masDias } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
+import BotonCopiar from "./BotonCopiar";
 import { CancelarCompra } from "./CancelarCompra";
 import { EleccionCompensacion } from "./EleccionCompensacion";
 import { MixtoAtrasado } from "./MixtoAtrasado";
@@ -47,18 +48,32 @@ const CAJA = "mt-4 rounded-[12px] border border-linea bg-crema p-5";
 const TITULO = "mb-2 font-serif text-[16px] text-tinta";
 const TEXTO = "text-[13.5px] text-gris";
 
-function DatosBancarios({ d }: { d: NonNullable<MiPedido["datos_bancarios"]> }) {
-  const filas: [string, string | null][] = [
-    ["Banco", d.banco],
-    ["CLABE", d.clabe],
-    ["Titular", d.titular],
+/** Datos para transferir; CLABE, monto y concepto se copian con un toque (pieza 10, S8). */
+function DatosBancarios({
+  d,
+  monto,
+  concepto,
+}: {
+  d: NonNullable<MiPedido["datos_bancarios"]>;
+  monto: number;
+  concepto: string;
+}) {
+  const filas: { k: string; v: string | null; copia?: string; listo?: string }[] = [
+    { k: "Banco", v: d.banco },
+    { k: "CLABE", v: d.clabe, copia: d.clabe ?? undefined, listo: "¡Copiada!" },
+    { k: "Titular", v: d.titular },
+    { k: "Monto", v: pesos(monto), copia: monto.toFixed(2) },
+    { k: "Concepto", v: concepto, copia: concepto },
   ];
   return (
     <dl className="my-3 flex flex-col gap-2 text-[14px] text-tinta">
-      {filas.map(([k, v]) => (
-        <div key={k} className="flex justify-between gap-3">
+      {filas.map(({ k, v, copia, listo }) => (
+        <div key={k} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <dt className="text-gris">{k}</dt>
-          <dd className={k === "CLABE" ? "font-mono tracking-[0.06em]" : ""}>{v ?? "—"}</dd>
+          <dd className="flex items-center gap-2">
+            <span className={k === "CLABE" ? "font-mono tracking-[0.06em]" : ""}>{v ?? "—"}</span>
+            {copia ? <BotonCopiar valor={copia} que={k} listo={listo} /> : null}
+          </dd>
         </div>
       ))}
     </dl>
@@ -196,7 +211,7 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
             <p className={TEXTO}>Este pago es solo por transferencia.</p>
           ) : null}
           {mi.datos_bancarios ? (
-            <DatosBancarios d={mi.datos_bancarios} />
+            <DatosBancarios d={mi.datos_bancarios} monto={pago.monto} concepto={mi.numero} />
           ) : (
             <p className={TEXTO}>Pídenos los datos bancarios por WhatsApp para completar tu pago.</p>
           )}
@@ -213,6 +228,7 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
         <SubirComprobante
           numero={mi.numero}
           etiqueta={enRevision ? "Agregar otro comprobante" : "Subir comprobante"}
+          late={!enRevision}
         />
       ) : null}
       {pago.puede_reemplazar

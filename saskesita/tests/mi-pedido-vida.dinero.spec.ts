@@ -1,0 +1,66 @@
+/**
+ * Sección 3 §3 y §5 · «Mi pedido» con vida: encabezado con fondo que respira
+ * y la mascota «Anotando», el paso en curso palpita, «Subir comprobante» late
+ * y la CLABE, el monto y el concepto se copian con un toque. Cambia
+ * `datos_bancarios` de la base local y lo regresa al final.
+ */
+import "./helpers/setup-ws";
+import { test, expect } from "./fixtures";
+import { credencialesPresentes } from "./helpers/entorno";
+import { consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
+import { limpiarTodo } from "./helpers/siembra";
+
+// Marcador de prueba (el mismo de los planes de 3g); no es una cuenta real.
+const CLABE_PRUEBA = "012180001234567890";
+
+test.describe("E2E · «Mi pedido» con vida", () => {
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  let previo: unknown = null;
+
+  test.beforeAll(async () => {
+    previo =
+      (await consultaPg<{ valor: unknown }>("select valor from public.configuracion where clave = 'datos_bancarios'"))[0]
+        ?.valor ?? null;
+    await consultaPg(
+      `insert into public.configuracion (clave, valor) values ('datos_bancarios', $1::jsonb)
+       on conflict (clave) do update set valor = excluded.valor`,
+      [JSON.stringify({ banco: "Banco de prueba", clabe: CLABE_PRUEBA, titular: "Titular de prueba" })],
+    );
+  });
+  test.afterAll(async () => {
+    if (previo === null) await consultaPg("delete from public.configuracion where clave = 'datos_bancarios'");
+    else
+      await consultaPg("update public.configuracion set valor = $1::jsonb where clave = 'datos_bancarios'", [
+        JSON.stringify(previo),
+      ]);
+    await limpiarTodo();
+  });
+
+  test("esperando el pago: mascota, punto que palpita, CTA que late y copiar", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const p = await pedidoConToken();
+    const [{ monto }] = await consultaPg<{ monto: string }>("select monto from public.pagos where id = $1", [p.pagoId]);
+    await page.goto(`/p/${p.token}`);
+    await expect(page).toHaveURL(new RegExp(`/pedido/${p.numero}$`));
+
+    await expect(page.locator(".sk-respira")).toHaveCount(1);
+    const mascota = page.locator('img[src="/adornos/mascota/saskesita-01.v1.avif"]');
+    await expect(mascota).toBeVisible();
+    await expect(mascota).toHaveAttribute("aria-hidden", "true");
+    await expect(mascota).toHaveClass(/sk-balanceo/);
+    await expect(page.locator('li[aria-current="step"] .sk-punto--vivo')).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Subir comprobante" })).toHaveClass(/sk-late/);
+
+    for (const [que, esperado, listo] of [
+      ["CLABE", CLABE_PRUEBA, "¡Copiada!"],
+      ["Monto", Number(monto).toFixed(2), "¡Copiado!"],
+      ["Concepto", p.numero, "¡Copiado!"],
+    ] as const) {
+      const fila = page.locator("dl > div").filter({ has: page.getByText(que, { exact: true }) });
+      await fila.getByRole("button", { name: `Copiar ${que}` }).click();
+      await expect(fila.getByRole("button")).toContainText(listo);
+      await expect(fila.locator(".sk-palomita")).toHaveCount(1);
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(esperado);
+    }
+  });
+});
