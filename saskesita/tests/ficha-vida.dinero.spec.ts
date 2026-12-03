@@ -80,5 +80,10 @@ test.describe("E2E · ficha con vida", () => {
     const etiqueta = page.getByText("Preventa · llega marzo de 2027").first();
     await expect(etiqueta.locator(".sk-punto--vivo")).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Apartar con $300.00" })).toHaveClass(/sk-late/);
+    await expect(page.getByText("30% = $300.00", { exact: true })).toBeVisible();
+    // La línea del anticipo y el botón dicen lo mismo con la cantidad elegida.
+    await page.getByRole("button", { name: "Agregar una unidad" }).click();
+    await expect(page.getByRole("button", { name: "Apartar con $600.00" })).toBeVisible();
+    await expect(page.getByText("30% = $600.00", { exact: true })).toBeVisible();
   });
 });

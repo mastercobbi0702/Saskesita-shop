@@ -95,7 +95,7 @@ export default function SeleccionProducto({
 
   // Mismo mínimo que crear_pedido: porcentaje o monto por pieza (§9.1).
   const anticipoMonto = esPreventa
-    ? anticipoMinimo({ precio, cantidad: 1, anticipoPct, anticipoMinimoMonto })
+    ? anticipoMinimo({ precio, cantidad, anticipoPct, anticipoMinimoMonto })
     : 0;
 
   function onAgregar() {
@@ -300,7 +300,7 @@ export default function SeleccionProducto({
               : faltaElegir
                 ? "Elige una opción"
                 : esPreventa
-                  ? `Apartar con ${pesos(anticipoMinimo({ precio, cantidad, anticipoPct, anticipoMinimoMonto }))}`
+                  ? `Apartar con ${pesos(anticipoMonto)}`
                   : "Agregar al carrito"}
           </button>
         </div>
