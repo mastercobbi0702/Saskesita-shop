@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { colasVisibles, type Cola, type ResumenHoy } from "@/lib/hoy/tareas";
 import { anonimo, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
-import { comoPostgres, comoUsuario, consultaPg, enTransaccion, errorSql } from "../helpers/pedido-confiable";
+import { comoPostgres, comoUsuario, enTransaccion, errorSql } from "../helpers/pedido-confiable";
 import { crearPedidoSql } from "../helpers/pedido-y-pago";
 import { crearVariante, limpiarTodo, payloadPedido, type Variante } from "../helpers/siembra";
 
@@ -109,9 +109,7 @@ describe.skipIf(!HAY_DB)("tareas_hoy() (fase 6)", () => {
     async (rol) => {
       const u = { administradora: jefa, auxiliar: aux, almacen }[rol];
       const t = await enTransaccion((c) => tareas(c, u.userId));
-      // «Avísame» solo viene si la base ya trae la tabla `avisame` (fase 4).
-      const claves = t.colas.map((x) => x.clave).filter((k) => k !== "avisame");
-      expect(claves).toEqual(colasVisibles(rol).filter((k) => k !== "avisame"));
+      expect(t.colas.map((x) => x.clave)).toEqual(colasVisibles(rol));
       for (const x of t.colas) {
         expect(x.total, x.clave).toBeGreaterThanOrEqual(x.rojos + x.ambar);
         if (x.total === 0) expect(x.caso, x.clave).toBeNull();
@@ -322,9 +320,7 @@ describe.skipIf(!HAY_DB)("tareas_hoy() (fase 6)", () => {
     });
   }, 90_000);
 
-  it("«Avísame»: cuenta a quien espera algo que ya es comprable (fase 4)", async (ctx) => {
-    const [{ hay }] = await consultaPg<{ hay: boolean }>("select to_regclass('public.avisame') is not null as hay");
-    if (!hay) return ctx.skip();
+  it("«Avísame»: cuenta a quien espera algo que ya es comprable (fase 4)", async () => {
     const conStock = await crearVariante({ precio: 150, stock: 4 });
     const sinStock = await crearVariante({ precio: 150, stock: 0 });
     await enTransaccion(async (c) => {
