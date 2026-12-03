@@ -24,13 +24,13 @@ export default function MascotaTrasCarga({
 }) {
   const [lista, setLista] = useState(false);
   useEffect(() => {
-    if (document.readyState === "complete") {
-      setLista(true);
-      return;
+    // `load` puede llegar antes del primer pintado (CPU lenta) y el LCP aún no existe: dos cuadros después ya hay uno.
+    const alCargar = () => requestAnimationFrame(() => requestAnimationFrame(() => setLista(true)));
+    if (document.readyState === "complete") alCargar();
+    else {
+      window.addEventListener("load", alCargar, { once: true });
+      return () => window.removeEventListener("load", alCargar);
     }
-    const alCargar = () => setLista(true);
-    window.addEventListener("load", alCargar, { once: true });
-    return () => window.removeEventListener("load", alCargar);
   }, []);
   if (!lista) return null;
   return (
