@@ -77,7 +77,11 @@ export default function TarjetaProducto({
 
       {/* El enlace solo NAVEGA a la ficha; el CTA visible dice esa misma acción. */}
       <Link prefetch={false} href={href} className="block" aria-label={etiquetaEnlace}>
-        <EtiquetaEstado estado={estado} className="absolute left-[12px] top-[12px] z-[2]" />
+        {/* Tope de ancho: deja libre el ♡ (right 14 + ~24 de ancho) y el texto envuelve. */}
+        <EtiquetaEstado
+          estado={estado}
+          className="absolute left-[12px] top-[12px] z-[2] max-w-[calc(100%-56px)] [overflow-wrap:anywhere]"
+        />
         <div
           className={`relative aspect-square overflow-hidden rounded-t-[12px] border-b border-linea bg-crema${motivo ? " sk-agotado" : ""}`}
         >

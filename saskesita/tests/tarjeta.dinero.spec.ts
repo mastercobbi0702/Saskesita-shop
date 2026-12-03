@@ -59,6 +59,34 @@ test.describe("E2E · tarjeta viva", () => {
     });
   });
 
+  // La etiqueta larga («Preventa · llega marzo de 2027») no puede tapar el ♡ en
+  // la rejilla de 2 columnas (tarjeta de ~154 px a 390, ~139 a 360).
+  for (const ancho of [390, 360]) {
+    test.describe(`etiqueta y corazón a ${ancho} px`, () => {
+      test.use({ viewport: { width: ancho, height: 844 }, hasTouch: true, isMobile: true });
+
+      test("la etiqueta no se superpone al corazón y el clic marca el favorito", async ({ page }) => {
+        const pre = await crearVariante({ precio: 900, esPreventa: true, fechaEstimada: "2027-03-15" });
+        const nombre = await nombreDe(pre.productoId);
+        await page.goto(`/catalogo?q=${encodeURIComponent(nombre)}`);
+        const enlace = page.getByRole("link", { name: `Ver preventa: ${nombre}` });
+        const tarjeta = page.locator("div.group", { has: enlace });
+        const etiqueta = await tarjeta.getByText("Preventa · llega marzo de 2027").boundingBox();
+        const corazon = tarjeta.getByRole("button", { name: "Agregar a favoritos" });
+        const caja = await corazon.boundingBox();
+        const marco = await tarjeta.boundingBox();
+        expect(etiqueta && caja && marco).toBeTruthy();
+        // Sin traslape horizontal (la etiqueta queda a la izquierda del ♡) y sin salirse de la tarjeta.
+        expect(etiqueta!.x + etiqueta!.width).toBeLessThanOrEqual(caja!.x);
+        expect(etiqueta!.x + etiqueta!.width).toBeLessThanOrEqual(marco!.x + marco!.width);
+        const url = page.url();
+        await corazon.click();
+        await expect(page.getByRole("button", { name: "Quitar de favoritos" })).toHaveAttribute("aria-pressed", "true");
+        expect(page.url()).toBe(url);
+      });
+    });
+  }
+
   test("preventa con mes y año y punto que palpita; últimas N piezas", async ({ page }) => {
     const pre = await crearVariante({ precio: 900, esPreventa: true, fechaEstimada: "2027-03-15" });
     const pocas = await crearVariante({ precio: 300, stock: 2 });
