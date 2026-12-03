@@ -499,7 +499,7 @@ export function FormularioProducto({
             ))}
           </datalist>
           <p id="pais-origen-ayuda" className="mt-1.5 text-xs text-gris">
-            Copia lo que dice la caja. La ficha dirá «País de origen: …»; si lo dejas vacío, no dice nada.
+            Copia lo que dice la caja. La ficha dirá «País de origen: …». Obligatorio para publicar; si lo dejas vacío, solo puedes guardarlo como borrador.
           </p>
         </div>
 
