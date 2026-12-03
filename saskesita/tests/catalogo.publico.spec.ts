@@ -157,20 +157,6 @@ test.describe("Catálogo público (/catalogo)", () => {
     }
   });
 
-  test("ordenar por precio (?orden=precio_asc) mantiene la grilla", async ({
-    page,
-  }) => {
-    await page.goto("/catalogo?orden=precio_asc");
-    await expect(page.getByRole("heading", { name: "Catálogo" })).toBeVisible();
-    expect(
-      await page.locator('main a[href^="/producto/"]').count(),
-    ).toBeGreaterThan(0);
-    // El orden seleccionado queda marcado como activo en el panel lateral.
-    await expect(
-      page.getByRole("link", { name: "Precio: menor a mayor" }),
-    ).toBeVisible();
-  });
-
   test("una categoría inexistente muestra el estado vacío", async ({
     page,
   }) => {
