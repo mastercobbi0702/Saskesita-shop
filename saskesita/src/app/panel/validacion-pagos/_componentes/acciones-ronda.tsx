@@ -10,7 +10,7 @@ import {
   type MotivoCierre,
 } from "@/lib/datos/acciones-revision";
 import type { FilaRonda } from "@/lib/datos/comprobantes-admin";
-import { MOTIVOS_RECHAZO, textoCuadre } from "@/lib/comprobantes/revision-rapida";
+import { MOTIVOS_RECHAZO, avisoAprobacion, textoCuadre } from "@/lib/comprobantes/revision-rapida";
 import { pesos } from "@/lib/formato";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 import { useAhoraLocal } from "../../_componentes/ahora-local";
@@ -42,7 +42,7 @@ export function AccionesRonda({
   tardio: boolean;
   esAdministradora: boolean;
   motivoNoReactivable: string | null;
-  /** Revisión rápida: después de recargar se anuncia «Aprobado SK-…» (spec panel-hoy §3). */
+  /** Revisión rápida: después de recargar se anuncia «Aprobado SK-…» o «Pago registrado y compensado SK-…» (spec panel-hoy §3). */
   avisoTrasRecarga?: boolean;
 }) {
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
@@ -91,7 +91,7 @@ export function AccionesRonda({
         }),
       // Con el pedido abierto, compensar es una caída total (_caida_total): se cancela y se libera lo apartado.
       modo === "registrar_y_compensar" && !tardio ? `¿Registrar el pago y compensar? ${TEXTO_CAIDA}` : undefined,
-      avisoTrasRecarga ? `Aprobado ${fila.numero}` : undefined,
+      avisoTrasRecarga ? avisoAprobacion(modo, fila.numero) : undefined,
     );
   }
 

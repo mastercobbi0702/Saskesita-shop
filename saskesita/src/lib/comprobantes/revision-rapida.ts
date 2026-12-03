@@ -1,3 +1,4 @@
+import type { ModoAprobacion } from "@/lib/datos/acciones-revision";
 import { pesos } from "@/lib/formato";
 
 /**
@@ -30,4 +31,9 @@ export function textoCuadre(esperado: number, recibido: number): string | null {
   return dif < 0
     ? `No cuadra: faltan ${pesos(-dif)}.`
     : `No cuadra: sobran ${pesos(dif)} (se le ofrece como pago de más).`;
+}
+
+/** El role="status" tras la recarga: compensar cancela el pedido y nace una compensación, no se aprueba. */
+export function avisoAprobacion(modo: ModoAprobacion, numero: string): string {
+  return modo === "registrar_y_compensar" ? `Pago registrado y compensado ${numero}` : `Aprobado ${numero}`;
 }
