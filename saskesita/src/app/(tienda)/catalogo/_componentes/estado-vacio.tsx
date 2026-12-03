@@ -1,6 +1,5 @@
-import Image from "next/image";
 import Link from "next/link";
-import { STICKERS } from "@/lib/stickers";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import {
   conDimension,
   FILTROS_VACIOS,
@@ -8,14 +7,6 @@ import {
   type Filtros,
 } from "@/lib/catalogo/filtros";
 import type { ResultadoCatalogo } from "@/lib/catalogo/resultado";
-
-/**
- * Mascotas del mapa de poses (Sección 3 §5), siempre decorativas: el mensaje
- * va en texto. Cuando la fase 4 entregue los AVIF (stickerPorMomento), se
- * cambian aquí.
- */
-const LEYENDO = STICKERS[9]; // saskesita-10: búsqueda sin resultados
-const SE_ASOMA = STICKERS[2]; // saskesita-03: filtros sin resultados
 
 const BOTON =
   "inline-flex min-h-[44px] items-center rounded-full border border-linea px-5 text-[14px] font-semibold text-tinta transition-colors hover:border-dorado";
@@ -33,14 +24,10 @@ export default function EstadoVacio({
   if (!f.q) {
     return (
       <div className="flex flex-col items-center py-16 text-center">
-        <Image
-          src={SE_ASOMA}
-          alt=""
-          aria-hidden
-          width={96}
-          height={96}
-          className="mb-4 h-24 w-24 object-contain"
-        />
+        {/* «Se asoma» (Sección 3 §5): una caja de su tamaño reserva el lugar (sin CLS) y la mascota llega después de `load` (S20). */}
+        <span className="relative mb-4 block h-24 w-24">
+          <MascotaTrasCarga momento="se_asoma" tamano={96} chispas={false} className="inset-0" />
+        </span>
         <p className="text-gris">No hay productos que coincidan con estos filtros.</p>
       </div>
     );
@@ -49,14 +36,9 @@ export default function EstadoVacio({
   const buscado = f.exacto ? `"${f.q}"` : f.q;
   return (
     <div className="flex flex-col items-center py-12 text-center">
-      <Image
-        src={LEYENDO}
-        alt=""
-        aria-hidden
-        width={96}
-        height={96}
-        className="mb-4 h-24 w-24 object-contain"
-      />
+      <span className="relative mb-4 block h-24 w-24">
+        <MascotaTrasCarga momento="leyendo" tamano={96} chispas={false} className="inset-0" />
+      </span>
       <p className="mb-4 font-serif text-[20px] text-tinta">
         No encontramos productos para «{buscado}».
       </p>
@@ -92,7 +74,7 @@ export default function EstadoVacio({
         </nav>
       )}
 
-      <p className="mb-5 text-[14px] text-gris">Consejo: prueba con menos palabras.</p>
+      <p className="mb-5 text-[14px] text-gris">¿Probamos otra palabra? Prueba con menos palabras.</p>
       <div className="flex flex-wrap justify-center gap-3">
         <Link href="/catalogo" className={BOTON}>
           Ver todo el catálogo
