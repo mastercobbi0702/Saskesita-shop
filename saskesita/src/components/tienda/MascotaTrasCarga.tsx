@@ -1,0 +1,39 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Chispas from "@/components/tienda/Chispas";
+import Mascota from "@/components/tienda/Mascota";
+import type { MomentoMascota } from "@/lib/stickers";
+
+/**
+ * Mascota del héroe (Sección 3 §6): se monta después del evento `load`, así
+ * ningún adorno compite con la foto del LCP (0 KB de adornos antes del LCP,
+ * Sección 6 E9). Se mece una vez y trae sus chispas.
+ */
+export default function MascotaTrasCarga({
+  momento,
+  tamano,
+  className = "",
+}: {
+  momento: MomentoMascota;
+  tamano: number;
+  className?: string;
+}) {
+  const [lista, setLista] = useState(false);
+  useEffect(() => {
+    if (document.readyState === "complete") {
+      setLista(true);
+      return;
+    }
+    const alCargar = () => setLista(true);
+    window.addEventListener("load", alCargar, { once: true });
+    return () => window.removeEventListener("load", alCargar);
+  }, []);
+  if (!lista) return null;
+  return (
+    <span className={`pointer-events-none absolute ${className}`.trim()}>
+      <Mascota momento={momento} tamano={tamano} balanceo className="relative" />
+      <Chispas />
+    </span>
+  );
+}

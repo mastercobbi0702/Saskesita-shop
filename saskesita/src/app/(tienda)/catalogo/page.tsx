@@ -190,6 +190,7 @@ export default async function CatalogoPage({
                       key={producto.id}
                       producto={producto}
                       prioridad={i < 2}
+                      aparece={i > 1}
                       sizes={SIZES_REJILLA_CATALOGO}
                     />
                   ))}

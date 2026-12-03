@@ -348,6 +348,37 @@ export async function listarPreventas(limite = 4): Promise<Producto[]> {
   return productos.slice(0, limite);
 }
 
+type FilaDestacado = RowProducto & {
+  franquicia?: { nombre: string } | { nombre: string }[] | null;
+};
+
+/** Producto del héroe (sin caché, uso interno). */
+async function obtenerDestacadoPortadaImpl(): Promise<{ producto: Producto; serie: string | null } | null> {
+  const supabase = crearClientePublico();
+  if (!supabase) return null;
+  const { data } = await supabase
+    .from("productos")
+    .select(`${SELECT_TARJETA},franquicia:franquicias(nombre)`)
+    .eq("estado", "activo")
+    .eq("destacado_portada", true)
+    .maybeSingle();
+  const row = data as unknown as FilaDestacado | null;
+  // Sin foto no hay héroe destacado (el panel de la fase 6 solo deja destacar con foto).
+  if (!row?.imagenes?.length) return null;
+  return { producto: aTarjeta(row), serie: uno(row.franquicia)?.nombre ?? null };
+}
+
+/**
+ * Producto del héroe de la portada (`productos.destacado_portada`, M1 de la
+ * 7a), con su serie como etiqueta. Cacheado 60 s; la fase 6 invalida
+ * `portada` al elegir otro.
+ */
+export const obtenerDestacadoPortada = unstable_cache(
+  obtenerDestacadoPortadaImpl,
+  ["destacado-portada"],
+  { tags: ["catalogo", "productos", "portada"], revalidate: REVALIDATE_CATALOGO_S },
+);
+
 // ---- Detalle de producto ----
 export interface VarianteDetalle {
   id: string;
