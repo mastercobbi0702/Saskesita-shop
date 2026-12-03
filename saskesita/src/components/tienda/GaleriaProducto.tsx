@@ -69,7 +69,7 @@ export default function GaleriaProducto({
                 aria-label={`Foto ${i + 1} de ${fotos.length}`}
                 className="inline-flex h-6 w-6 items-center justify-center"
               >
-                <span aria-hidden className="h-2 w-2 rounded-full bg-rosa-palo" />
+                <span aria-hidden className="h-2 w-2 rounded-full bg-rosa-osc" />
               </a>
             ))}
           </nav>

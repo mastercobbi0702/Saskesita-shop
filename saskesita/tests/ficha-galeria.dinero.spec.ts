@@ -77,6 +77,23 @@ test.describe("E2E · galería de la ficha (Sección 3 §8)", () => {
       await expect(page).toHaveURL(/#foto-3$/);
       await expect(page.locator("#foto-3")).toBeInViewport();
     });
+
+    test("los puntos contrastan 3:1 con el fondo de página (WCAG 1.4.11)", async ({ page }) => {
+      const { slug } = await fichaConFotos(FOTOS);
+      await page.goto(`/producto/${slug}`);
+      const ratio = await page.evaluate(() => {
+        const rgb = (c: string) => (c.match(/\d+(\.\d+)?/g) ?? []).slice(0, 3).map(Number);
+        const lum = ([r, g, b]: number[]) => {
+          const [R, G, B] = [r, g, b].map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * R + 0.7152 * G + 0.0722 * B;
+        };
+        const punto = document.querySelector('nav[aria-label="Elegir foto"] a > span')!;
+        const a = lum(rgb(getComputedStyle(punto).backgroundColor));
+        const b = lum(rgb(getComputedStyle(document.body).backgroundColor));
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      });
+      expect(ratio).toBeGreaterThanOrEqual(3);
+    });
   });
 
   test("agotado: la foto va en gris con la banda decorativa", async ({ page }) => {
