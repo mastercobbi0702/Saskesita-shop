@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidateTag } from "next/cache";
+import { errorAlPublicar } from "@/lib/productos/publicar";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
@@ -205,6 +206,12 @@ export async function crearProductoAction(
 
   const errorValidacion = validarProducto(datos);
   if (errorValidacion) return { ok: false, error: errorValidacion };
+  // Spec panel-hoy §6: no se crea activo sin foto ni país de origen.
+  const errorPublicacion = errorAlPublicar(
+    { estado: datos.estado, imagenes: datos.imagenes ?? [], paisOrigen: datos.paisOrigen },
+    null,
+  );
+  if (errorPublicacion) return { ok: false, error: errorPublicacion };
 
   const clasificacion = prepararClasificacion(datos.clasificacion);
   if (!clasificacion.ok) return { ok: false, error: clasificacion.error };
@@ -355,6 +362,20 @@ export async function actualizarProductoAction(
     clasificacion.valor.fabricante_id,
   );
   if (!espejo.ok) return { ok: false, error: espejo.error };
+
+  // Spec panel-hoy §6: no pasa a activo sin foto ni país de origen. Si ya estaba
+  // activo se deja editar (sale en «Hoy» hasta que se complete).
+  const { data: previo, error: errPrevio } = await supabase
+    .from("productos")
+    .select("estado")
+    .eq("id", id)
+    .maybeSingle<{ estado: EstadoProducto }>();
+  if (errPrevio) return { ok: false, error: "No se pudo leer el producto." };
+  const errorPublicacion = errorAlPublicar(
+    { estado: datos.estado, imagenes: datos.imagenes ?? [], paisOrigen: datos.paisOrigen },
+    previo?.estado ?? null,
+  );
+  if (errorPublicacion) return { ok: false, error: errorPublicacion };
 
   // §8.6: no pasa a contado un producto con preventas abiertas.
   if (!datos.esPreventa) {

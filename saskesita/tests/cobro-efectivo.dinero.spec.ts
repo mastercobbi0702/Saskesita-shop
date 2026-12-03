@@ -15,6 +15,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { test, expect } from "./fixtures";
 import { admin, anonimo } from "./helpers/clientes";
+import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { credencialesPresentes } from "./helpers/entorno";
 import {
   asegurarConfig,
@@ -72,7 +73,7 @@ test.describe("E2E · cobro en efectivo contra entrega (botón Pagado)", () => {
     });
 
     // El botón pide confirmación: se acepta.
-    page.on("dialog", (d) => void d.accept());
+    await aceptarConfirmaciones(page);
 
     await page.goto(`/panel/pedidos/${p.id}`);
     await expect(

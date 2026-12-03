@@ -26,6 +26,8 @@ const RUTAS_PANEL = [
   "/panel/series",
   "/panel/fabricantes",
   "/panel/seguridad/2fa",
+  "/panel/validacion-pagos/rapida",
+  "/panel/portada",
   "/panel/legales",
   "/panel/reembolsos",
   "/panel/preventas",

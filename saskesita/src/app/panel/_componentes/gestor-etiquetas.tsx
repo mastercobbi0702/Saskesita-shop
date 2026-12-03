@@ -13,6 +13,7 @@ import {
   type EtiquetaInput,
   type TipoEtiqueta,
 } from "@/lib/datos/etiquetas-catalogo";
+import { pedirConfirmacion } from "./confirmacion";
 
 /**
  * Gestor de Series o Fabricantes (Sección 6 §2.9) con el patrón del gestor de
@@ -77,7 +78,7 @@ export function GestorEtiquetas({
     setError(null);
   }
 
-  function guardar() {
+  async function guardar() {
     setError(null);
     if (!form.nombre.trim()) {
       setError("El nombre es obligatorio.");
@@ -90,9 +91,9 @@ export function GestorEtiquetas({
       editando &&
       editando.numProductos > 0 &&
       generarSlug(form.slug.trim() || form.nombre) !== editando.slug &&
-      !window.confirm(
+      !(await pedirConfirmacion(
         `«${editando.nombre}» tiene ${editando.numProductos} producto(s): el enlace anterior dejará de mostrar productos. ¿Continuar?`,
-      )
+      ))
     ) {
       return;
     }
@@ -107,13 +108,13 @@ export function GestorEtiquetas({
     });
   }
 
-  function eliminar(e: EtiquetaAdmin) {
+  async function eliminar(e: EtiquetaAdmin) {
     const extra = tipo === "fabricantes" ? " y se borrará su marca" : "";
     const msg =
       e.numProductos > 0
         ? `Si borras «${e.nombre}», se quitará de ${e.numProductos} producto(s)${extra}. Los productos no se borran. ¿Continuar?`
         : `¿Borrar «${e.nombre}»?`;
-    if (!window.confirm(msg)) return;
+    if (!(await pedirConfirmacion(msg))) return;
     setError(null);
     startTransition(async () => {
       const res = await eliminarEtiquetaAction(tipo, e.id);

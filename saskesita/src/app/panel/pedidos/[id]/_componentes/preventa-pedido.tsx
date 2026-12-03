@@ -142,7 +142,16 @@ export function PreventaPedido({
                 type="button"
                 disabled={pendiente}
                 className={CLASES.primario}
-                onClick={() => conMarcados(() => ejecutar(() => registrarLlegadaAction(pedidoId, marcados)))}
+                onClick={() =>
+                  conMarcados(() =>
+                    ejecutar(() => registrarLlegadaAction(pedidoId, marcados), {
+                      texto:
+                        `Se aparta del inventario lo que llegó de ${marcados.length} renglón(es) de este pedido. ` +
+                        "Todavía no arranca el plazo de la clienta: eso es «Ya le avisé».",
+                      boton: "Sí, registrar llegada",
+                    }),
+                  )
+                }
               >
                 Registrar llegada de lo marcado
               </button>
@@ -256,7 +265,10 @@ export function PreventaPedido({
                     avisar("Captura la guía (mínimo 5 caracteres).");
                     return;
                   }
-                  ejecutar(() => enviarLoDeExistenciaAction({ pedidoId, paqueteria: paq, guia }));
+                  ejecutar(() => enviarLoDeExistenciaAction({ pedidoId, paqueteria: paq, guia }), {
+                    texto: `Se manda lo de existencia por ${paq} con la guía ${guia.trim()} y a la clienta le llega el correo con ella. Lo de preventa sigue esperando.`,
+                    boton: "Sí, enviar",
+                  });
                 }}
               >
                 Enviar lo de existencia

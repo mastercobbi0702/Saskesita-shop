@@ -2,8 +2,8 @@ import type { Semaforo } from "@/lib/comprobantes/revision";
 import { diasHabilesEntre, finDelDiaHabil, type Inhabiles } from "@/lib/plazos/dias-habiles";
 
 /**
- * Reglas de presentación de «Reembolsos y créditos» y del tablero (spec pedido
- * confiable §8.2, §8.3; A.2, A.5). Sin servidor ni BD: los semáforos reciben los
+ * Reglas de presentación de «Reembolsos y créditos» (spec pedido confiable
+ * §8.2, §8.3; A.2, A.5). Sin servidor ni BD: los semáforos reciben los
  * días inhábiles ya cargados. Los valores de los tipos son los CHECK de 0036.
  */
 

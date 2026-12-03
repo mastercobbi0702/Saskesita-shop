@@ -5,6 +5,7 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { borrarFotosDeMarca, subirFotoDePrueba } from "./helpers/editor-producto";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { sql } from "./helpers/pedido-y-pago";
@@ -23,6 +24,7 @@ test.describe("E2E · editor con cierre, cupo y límite (fase 5)", () => {
     await asegurarConfig();
   });
   test.afterAll(async () => {
+    await borrarFotosDeMarca(MARCA);
     await limpiarTodo();
   });
 
@@ -40,6 +42,8 @@ test.describe("E2E · editor con cierre, cupo y límite (fase 5)", () => {
   test("guarda cierre, cupo y límite; el aviso del cierre tardío no bloquea", async ({ page }) => {
     const slug = `${MARCA}-e2e-cupo`;
     await llenarPreventa(page, slug, "activo");
+    // Fase 6 (spec panel-hoy §6): publicar pide foto.
+    await subirFotoDePrueba(page);
     await page.getByLabel("Fecha estimada de llegada").fill(enDias(30));
     const cierre = page.getByLabel("Cierre de la preventa (hora del Centro)");
     await cierre.fill(`${enDias(40)}T18:00`);

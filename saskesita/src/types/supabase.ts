@@ -3115,6 +3115,7 @@ export type Database = {
         Returns: string
       }
       suscribir_boletin: { Args: { p_email: string }; Returns: string }
+      tareas_hoy: { Args: never; Returns: Json }
       tomar_avisos: {
         Args: { p_limite: number; p_pedido_id?: string }
         Returns: {
@@ -3151,6 +3152,7 @@ export type Database = {
         Returns: Json
       }
       vencer_anticipos_preventa: { Args: never; Returns: number }
+      ventas_por_mes: { Args: { p_meses?: number }; Returns: Json }
       version_esquema: { Args: never; Returns: number }
       vista_previa_llegada_producto: {
         Args: { p_piezas_llegaron: number; p_variante_id: string }

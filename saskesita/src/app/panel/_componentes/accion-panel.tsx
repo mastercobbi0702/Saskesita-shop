@@ -2,9 +2,21 @@
 
 import { useState, useTransition } from "react";
 import { conFallo } from "@/lib/errores/codigos";
+import { pedirConfirmacion, type Confirmacion } from "./confirmacion";
+
+/** Lo que se anuncia después de la recarga dura (revisión rápida, spec panel-hoy §3). */
+export const CLAVE_AVISO = "sk-panel-aviso";
+
+function guardarAviso(texto: string) {
+  try {
+    sessionStorage.setItem(CLAVE_AVISO, texto);
+  } catch {
+    // Sin almacenamiento (modo privado estricto): la acción se hizo; solo no se anuncia.
+  }
+}
 
 /**
- * Patrón común de los botones del panel: confirma (opcional), corre la Server
+ * Patrón común de los botones del panel: confirma con el diálogo del panel (opcional), corre la Server
  * Action, muestra su error o hace la recarga DURA. La recarga es el workaround
  * del bug vercel/next.js#86055: `router.refresh()` dentro de la transición de
  * un Server Action puede no commitear nunca y el botón se queda en «Procesando…».
@@ -15,19 +27,24 @@ export function useAccionPanel() {
 
   function ejecutar(
     accion: () => Promise<{ ok: boolean; error?: string }>,
-    confirmar?: string,
+    confirmar?: string | Confirmacion,
+    aviso?: string,
   ) {
     setError(null);
-    if (confirmar && !window.confirm(confirmar)) return;
-    iniciar(async () => {
-      // conFallo: un origen ajeno o una red caída no deben mandar el panel al error.tsx.
-      const r = await conFallo(accion());
-      if (!r.ok) {
-        setError(r.error ?? "No se pudo completar la acción.");
-        return;
-      }
-      window.location.reload();
-    });
+    void (async () => {
+      // Spec panel-hoy §4: el diálogo del panel dice qué va a pasar (nunca el confirm del navegador).
+      if (confirmar && !(await pedirConfirmacion(confirmar))) return;
+      iniciar(async () => {
+        // conFallo: un origen ajeno o una red caída no deben mandar el panel al error.tsx.
+        const r = await conFallo(accion());
+        if (!r.ok) {
+          setError(r.error ?? "No se pudo completar la acción.");
+          return;
+        }
+        if (aviso) guardarAviso(aviso);
+        window.location.reload();
+      });
+    })();
   }
 
   return { pendiente, error, ejecutar, avisar: setError };
