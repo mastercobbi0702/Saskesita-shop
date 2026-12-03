@@ -9,6 +9,7 @@
 import "./helpers/setup-ws";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
@@ -101,5 +102,57 @@ test.describe("Catálogo sembrado", () => {
     ]);
     await expect(meses.first().locator("h3")).toHaveText([`${MARCA} Mes Cerca`]);
     await expect(meses.last().locator("h3")).toHaveText([`${MARCA} Mes Lejos`]);
+  });
+});
+
+test.describe("Ficha: «Más de {serie}» y enlaces de Especificaciones", () => {
+  const SERIE = `${MARCA} Ficha Serie`;
+  const FABRICANTE = `${MARCA} Ficha Fabricante`;
+  const slugSerie = `${MARCA}-ficha-serie`;
+  const slugFabricante = `${MARCA}-ficha-fab`;
+  let slugUno = "";
+  let slugDos = "";
+
+  test.beforeAll(async () => {
+    const a = admin();
+    const fab = await a.from("fabricantes").insert({ nombre: FABRICANTE, slug: slugFabricante }).select("id").single();
+    const serie = await a.from("franquicias").insert({ nombre: SERIE, slug: slugSerie }).select("id").single();
+    if (fab.error || !fab.data || serie.error || !serie.data) {
+      throw new Error(`siembra: ${fab.error?.message ?? serie.error?.message}`);
+    }
+    const uno = await crearVariante({
+      nombre: `${MARCA} Ficha Uno`,
+      precio: 700,
+      fabricanteId: fab.data.id,
+      franquiciaId: serie.data.id,
+    });
+    const dos = await crearVariante({ nombre: `${MARCA} Ficha Dos`, precio: 700, franquiciaId: serie.data.id });
+    const { data, error } = await a.from("productos").select("id,slug").in("id", [uno.productoId, dos.productoId]);
+    if (error || !data) throw new Error(`slugs: ${error?.message}`);
+    const filas = data as { id: string; slug: string }[];
+    slugUno = filas.find((p) => p.id === uno.productoId)!.slug;
+    slugDos = filas.find((p) => p.id === dos.productoId)!.slug;
+  });
+
+  test("la ficha ofrece «Más de {serie}» sin repetirse a sí misma", async ({ page }) => {
+    await page.goto(`/producto/${slugUno}`);
+    const mas = page.getByRole("region", { name: `Más de ${SERIE}` });
+    await expect(mas.locator(`a[href="/producto/${slugDos}"]`)).toBeVisible();
+    await expect(mas.locator(`a[href="/producto/${slugUno}"]`)).toHaveCount(0);
+  });
+
+  test("Fabricante y Serie enlazan a su filtro del catálogo", async ({ page }) => {
+    await page.goto(`/producto/${slugUno}`);
+    const espec = page.getByRole("region", { name: "Especificaciones" });
+    await expect(espec.getByRole("link", { name: FABRICANTE })).toHaveAttribute(
+      "href",
+      `/catalogo?fabricante=${slugFabricante}`,
+    );
+    const serie = espec.getByRole("link", { name: SERIE });
+    await expect(serie).toHaveAttribute("href", `/catalogo?franquicia=${slugSerie}`);
+    await serie.click();
+    await expect(page).toHaveURL(new RegExp(`/catalogo\\?franquicia=${slugSerie}$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(SERIE);
+    await expect(page.locator(`main a[href="/producto/${slugDos}"]`)).toBeVisible();
   });
 });
