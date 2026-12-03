@@ -12,7 +12,7 @@ import { anticipoMinimo } from "@/lib/checkout/resumen";
 import { TOPE_CANTIDAD_PREVENTA, UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 import type { VarianteDetalle } from "@/lib/datos/catalogo";
 import { estadoTarjeta } from "@/lib/tienda/estado-tarjeta";
-import { TEXTO_ESTADO } from "@/lib/preventas/estado";
+import { TEXTO_ESTADO } from "@/lib/preventas/texto-estado";
 
 /**
  * Bloque interactivo de la ficha de producto: elegir variante (talla/color),

@@ -11,14 +11,7 @@ export { ajustarCarrito, type AjustePreventa } from "./ajuste";
 export type EstadoPreventa = "abierta" | "cupo_lleno" | "cerrada";
 export type EstadoPanel = EstadoPreventa | "llegando" | "cancelada" | "terminada";
 
-export const TEXTO_ESTADO: Record<EstadoPanel, string> = {
-  abierta: "Abierta",
-  cupo_lleno: "Cupo lleno",
-  cerrada: "Preventa cerrada",
-  llegando: "Llegando",
-  cancelada: "Cancelada por el proveedor",
-  terminada: "Terminada",
-};
+export { TEXTO_ESTADO } from "./texto-estado";
 
 /** Estado de la ficha (spec §1). Cerrada gana a cupo lleno; `now() >= cierre` es cerrada. */
 export function estadoPreventa(
