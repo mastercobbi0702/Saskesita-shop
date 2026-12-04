@@ -42,7 +42,7 @@ jobs:
           cache-dependency-path: saskesita/package-lock.json
 
       - name: Instalar Supabase CLI
-        uses: supabase/setup-cli@v1
+        uses: supabase/setup-cli@v3
         with:
           # Fija la CLI: la v3 ya no acepta [inbucket] en config.toml; igual que backup-db.yml
           version: 2.105.0
