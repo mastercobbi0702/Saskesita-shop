@@ -1,0 +1,97 @@
+{
+  "maximos": {
+    "jsClienteKB": {
+      "/": 133,
+      "/catalogo": 133,
+      "/producto/[slug]": 135,
+      "/carrito": 135.2,
+      "/favoritos": 134.9,
+      "/ayuda": 132.6,
+      "/contacto": 132.6,
+      "/legal/terminos": 132.6,
+      "/checkout": 134,
+      "/cuenta": 133.4,
+      "/confirmacion/[numero]": 133.7,
+      "/login": 125.7,
+      "/panel": 129.6
+    },
+    "servidorKB": {
+      "/": 759.8,
+      "/catalogo": 760.8,
+      "/producto/[slug]": 775.5,
+      "/carrito": 752.4,
+      "/favoritos": 752.3,
+      "/ayuda": 756.7,
+      "/contacto": 753.6,
+      "/legal/terminos": 762.7,
+      "/checkout": 1156.5,
+      "/cuenta": 1192.6,
+      "/confirmacion/[numero]": 1195.6,
+      "/login": 1063.7,
+      "/panel": 1083.6
+    },
+    "instrumentacionKB": 0.8,
+    "proxyKB": 450.6,
+    "cssBrotliKB": 9.6
+  },
+  "sinZod": [
+    "/",
+    "/catalogo",
+    "/producto/[slug]",
+    "/carrito",
+    "/favoritos",
+    "/ayuda",
+    "/contacto",
+    "/legal/terminos",
+    "/legal/aviso-privacidad",
+    "/legal/devoluciones"
+  ],
+  "sinSentry": [
+    "/checkout",
+    "/login",
+    "/cuenta",
+    "/panel",
+    "/confirmacion/[numero]"
+  ],
+  "matcher": {
+    "pasan": [
+      "/",
+      "/catalogo",
+      "/producto/figura-nendoroid-sakura",
+      "/checkout",
+      "/panel",
+      "/panel/pedidos",
+      "/cuenta/pedidos/1001",
+      "/login",
+      "/legal/terminos",
+      "/ruta-que-no-existe",
+      "/auth/callback"
+    ],
+    "noPasan": [
+      "/robots.txt",
+      "/sitemap.xml",
+      "/manifest.webmanifest",
+      "/opengraph-image",
+      "/api/health",
+      "/api/cron/stock-bajo",
+      "/api/mercadopago/webhook",
+      "/_next/static/chunks/a.js",
+      "/_next/image",
+      "/_vercel/insights/script.js",
+      "/favicon.ico",
+      "/logo.png",
+      "/apple-icon.png",
+      "/stickers/saludo.webp",
+      "/adornos/nube.avif",
+      "/adornos/brillo.webm",
+      "/adornos/intro.mp4",
+      "/fuentes/quicksand.woff2"
+    ]
+  },
+  "imagenes": {
+    "minimumCacheTTL": 2678400,
+    "deviceSizesIncluye": [
+      480
+    ]
+  }
+}

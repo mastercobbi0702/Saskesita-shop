@@ -36,6 +36,15 @@ export const TARIFAS_ENVIO_DEFECTO = {
 export const REVALIDATE_CATALOGO_S = 60;
 
 /**
+ * Caché de lo que casi no cambia y ya se invalida por etiqueta al editarlo en
+ * el panel: configuración, categorías y textos legales (Sección 6 · E1). El
+ * aviso automático externo pide páginas cada pocos minutos; con 60 s cada
+ * visita reescribía esas entradas. Tras un cambio hecho por SQL en
+ * `configuracion`, guarda de nuevo la Configuración en el panel.
+ */
+export const REVALIDATE_ESTABLE_S = 3600;
+
+/**
  * Puntos de entrega personal en Acapulco para el pago CONTRA ENTREGA.
  * Nombres EXACTOS a los publicados en los T&C (sección "E) Entregas
  * personales", `/legal/terminos`): si cambian ahí, deben cambiar aquí.

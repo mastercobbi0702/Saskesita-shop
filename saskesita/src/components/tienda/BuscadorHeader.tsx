@@ -1,20 +1,26 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 /**
- * Buscador del header (Client Component): al enviar el formulario navega a
- * `/catalogo?q=<texto>` para que el catálogo filtre por nombre de producto.
- * Conserva el estilo visual del buscador original del header.
+ * Buscador del header (Client Component). Es un formulario GET real a
+ * `/catalogo` con el campo `q`: sin JavaScript funciona en escritorio. Con JS
+ * navega con el router (sin recargar) y omite la `q` vacía.
  *
- * En escritorio (`md+`) se muestra el campo en línea, como en la maqueta.
- * En móvil (`<md`) se muestra un icono de lupa que despliega un panel con el
- * campo de búsqueda, para que también se pueda buscar desde el teléfono.
+ * En `/catalogo` el campo muestra lo que se buscó. `ReiniciarAlNavegar` lo
+ * vuelve a montar en cada navegación: así el valor se actualiza y el panel
+ * móvil se cierra solo.
+ *
+ * En escritorio (`md+`) el campo va en línea; en móvil (`<md`) una lupa
+ * despliega un panel con el campo (la lupa necesita JS, igual que el menú).
  */
 export default function BuscadorHeader() {
   const router = useRouter();
-  const [texto, setTexto] = useState("");
+  const ruta = usePathname();
+  const parametros = useSearchParams();
+  const consultaActual =
+    ruta === "/catalogo" ? (parametros.get("q") ?? "") : "";
   const [abiertoMovil, setAbiertoMovil] = useState(false);
   const inputMovilRef = useRef<HTMLInputElement>(null);
 
@@ -25,7 +31,9 @@ export default function BuscadorHeader() {
 
   function manejarEnvio(evento: React.FormEvent<HTMLFormElement>) {
     evento.preventDefault();
-    const consulta = texto.trim();
+    const consulta = String(
+      new FormData(evento.currentTarget).get("q") ?? "",
+    ).trim();
     setAbiertoMovil(false);
     // Si no hay texto, llevamos al catálogo completo.
     router.push(
@@ -37,14 +45,19 @@ export default function BuscadorHeader() {
     <>
       {/* ── Escritorio: campo en línea (md+) ── */}
       <form
+        action="/catalogo"
+        method="get"
         onSubmit={manejarEnvio}
         role="search"
         className="hidden flex-1 items-center gap-2 rounded-[2px] border border-linea bg-white px-[14px] py-[10px] text-gris md:flex"
       >
         <input
           type="text"
-          value={texto}
-          onChange={(evento) => setTexto(evento.target.value)}
+          name="q"
+          defaultValue={consultaActual}
+          maxLength={80}
+          enterKeyHint="search"
+          autoComplete="off"
           placeholder="Buscar figuras, peluches, blind box…"
           className="flex-1 border-0 bg-transparent font-sans text-sm text-tinta outline-none placeholder:text-gris"
           aria-label="Buscar productos"
@@ -72,6 +85,8 @@ export default function BuscadorHeader() {
 
         {abiertoMovil ? (
           <form
+            action="/catalogo"
+            method="get"
             onSubmit={manejarEnvio}
             role="search"
             className="absolute right-0 top-[calc(100%+10px)] z-20 flex w-[min(78vw,320px)] items-center gap-2 rounded-[6px] border border-linea bg-white px-[14px] py-[10px] text-gris shadow-[0_8px_24px_rgba(58,47,51,0.12)]"
@@ -79,8 +94,11 @@ export default function BuscadorHeader() {
             <input
               ref={inputMovilRef}
               type="text"
-              value={texto}
-              onChange={(evento) => setTexto(evento.target.value)}
+              name="q"
+              defaultValue={consultaActual}
+              maxLength={80}
+              enterKeyHint="search"
+              autoComplete="off"
               placeholder="Buscar figuras, peluches…"
               className="flex-1 border-0 bg-transparent font-sans text-sm text-tinta outline-none placeholder:text-gris"
               aria-label="Buscar productos"

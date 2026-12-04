@@ -3,6 +3,7 @@ import Image from "next/image";
 import Etiqueta from "@/components/ui/Etiqueta";
 import BotonFavorito from "@/components/tienda/BotonFavorito";
 import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
+import { SIZES_REJILLA_4 } from "@/components/tienda/rejillas";
 
 /**
  * Datos de un producto tal como se muestran en las tarjetas.
@@ -41,6 +42,8 @@ interface PropsTarjetaProducto {
   /** Si la tarjeta está sobre el pliegue (candidata a LCP): carga la imagen de
    *  inmediato (`eager` + `fetchPriority=high`) en vez de diferirla. */
   prioridad?: boolean;
+  /** `sizes` de la foto según la rejilla (ver `rejillas.ts`). */
+  sizes?: string;
 }
 
 /**
@@ -51,6 +54,7 @@ interface PropsTarjetaProducto {
 export default function TarjetaProducto({
   producto,
   prioridad = false,
+  sizes = SIZES_REJILLA_4,
 }: PropsTarjetaProducto) {
   const {
     emoji,
@@ -87,6 +91,7 @@ export default function TarjetaProducto({
           visible del CTA ("Ver producto"/"Reservar") y el aria-label describen
           esa misma acción para no engañar a nadie, con o sin lector de pantalla. */}
       <Link
+        prefetch={false}
         href={href}
         className="block"
         aria-label={
@@ -115,7 +120,7 @@ export default function TarjetaProducto({
               src={imagen}
               alt={nombre}
               fill
-              sizes="(max-width:768px) 50vw, 25vw"
+              sizes={sizes}
               className="object-cover"
               loading={prioridad ? "eager" : undefined}
               fetchPriority={prioridad ? "high" : undefined}

@@ -37,6 +37,14 @@ const nextConfig: NextConfig = {
     // según su cabecera Accept y, si no soporta ninguno, cae al formato original
     // (PERF-04). El orden importa: AVIF se prefiere sobre WebP.
     formats: ["image/avif", "image/webp"],
+    // 31 días: las fotos se suben con nombre UUID y `upsert: false`, así que una
+    // URL nunca cambia de contenido (Sección 6 · E4). Para retirar una foto ya
+    // publicada hay que purgarla a mano en Vercel.
+    minimumCacheTTL: 2678400,
+    // 480 para que un celular DPR 3 pida 480w para una tarjeta de 154 px en vez
+    // de 640w. Va aquí y no en imageSizes: imageSizes debe ser menor que el
+    // menor deviceSizes (guía de next/image).
+    deviceSizes: [480, 640, 750, 828, 1080, 1200, 1920, 2048, 3840],
     // Permite servir las imágenes de producto guardadas en Supabase Storage.
     remotePatterns: [
       {

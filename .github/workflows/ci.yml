@@ -59,6 +59,11 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Trinquete de rendimiento (Sección 6 · E0): falla si el JS, el arranque
+      # del servidor, el matcher o la caché de imágenes empeoran.
+      - name: Presupuesto de rendimiento
+        run: npm run perf:presupuesto
+
       # NOTA: las pruebas E2E (npm run test:e2e) NO se ejecutan aquí todavía.
       # Golpean Supabase real y necesitan una base de datos con datos sembrados;
       # se activarán cuando exista un entorno de staging dedicado.

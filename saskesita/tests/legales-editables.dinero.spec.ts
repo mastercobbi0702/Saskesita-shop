@@ -7,10 +7,11 @@
  * negritas y viñeta) → LIMPIA borrando la fila de `configuracion` con
  * service_role → verifica que la página vuelve al TEXTO OFICIAL (fallback).
  *
- * La lectura pública se cachea 60 s (tag "legales"); al guardar desde el panel
+ * La lectura pública se cachea 1 h (tag "legales"); al guardar desde el panel
  * el tag se invalida, pero el borrado directo por service_role NO invalida
- * nada, así que la vuelta al fallback se verifica con reintentos hasta que
- * venza la caché.
+ * nada. Por eso, tras borrar la fila, la prueba guarda OTRO documento legal
+ * desde el panel: eso invalida el tag y la vuelta al fallback se ve de
+ * inmediato, sin esperar a que venza la caché.
  *
  * Corre en el proyecto Playwright `dinero` (sin `storageState` propio): la
  * sesión de admin se carga aquí desde `tests/.auth/admin.json`, igual que en
@@ -32,6 +33,11 @@ test.use({
 });
 
 const CLAVE = "legal_devoluciones";
+// Otro documento: guardarlo desde el panel invalida el tag "legales" (el
+// borrado por SQL de `CLAVE` no lo hace y la caché dura 1 h).
+const CLAVE_OTRA = "legal_aviso_privacidad";
+const TITULO_OTRA = "Aviso de Privacidad";
+const CLAVES = [CLAVE, CLAVE_OTRA];
 
 // Contenido de prueba en el mini-formato, marcado con la MARCA de la corrida.
 const SUBTITULO = `Política de prueba ${MARCA}`;
@@ -53,38 +59,43 @@ test.describe("E2E · Documento legal editable (guardar → público → fallbac
     "Sin sesión admin (tests/.auth/admin.json): se omite.",
   );
 
-  // Si la clave ya existía (edición manual previa en la BD local), se guarda
+  // Si una clave ya existía (edición manual previa en la BD local), se guarda
   // su valor para restaurarlo al final; si no existía, se borra al terminar.
-  let valorPrevio: unknown = null;
-  let habiaFila = false;
+  const previos = new Map<string, unknown>();
 
   test.beforeAll(async () => {
-    const { data } = await admin()
-      .from("configuracion")
-      .select("valor")
-      .eq("clave", CLAVE)
-      .maybeSingle();
-    habiaFila = Boolean(data);
-    valorPrevio = data?.valor ?? null;
+    for (const clave of CLAVES) {
+      const { data } = await admin()
+        .from("configuracion")
+        .select("valor")
+        .eq("clave", clave)
+        .maybeSingle();
+      if (data) previos.set(clave, data.valor);
+    }
   });
 
   test.afterAll(async () => {
     if (!credencialesPresentes()) return;
     const sb = admin();
-    if (habiaFila) {
-      await sb
-        .from("configuracion")
-        .upsert({ clave: CLAVE, valor: valorPrevio }, { onConflict: "clave" });
-    } else {
-      await sb.from("configuracion").delete().eq("clave", CLAVE);
+    for (const clave of CLAVES) {
+      if (previos.has(clave)) {
+        await sb
+          .from("configuracion")
+          .upsert(
+            { clave, valor: previos.get(clave) },
+            { onConflict: "clave" },
+          );
+      } else {
+        await sb.from("configuracion").delete().eq("clave", clave);
+      }
     }
   });
 
   test("guarda contenido con MARCA, se publica en /legal/devoluciones y al borrar la clave vuelve el texto oficial", async ({
     page,
   }) => {
-    // Guardado + página pública + vencimiento de caché (60 s) tras el borrado.
-    test.setTimeout(300_000);
+    // Guardado + página pública + guardado de otro documento tras el borrado.
+    test.setTimeout(180_000);
 
     // ——— 1) GUARDAR desde el panel ———
     await page.goto("/panel/legales");
@@ -146,15 +157,48 @@ test.describe("E2E · Documento legal editable (guardar → público → fallbac
       .eq("clave", CLAVE);
     expect(errBorrado).toBeNull();
 
-    // Sin invalidación de tag, hay que esperar a que venza la caché (60 s).
+    // El borrado por SQL no invalida la caché (1 h): guardar OTRO documento
+    // desde el panel sí invalida el tag "legales" y la página relee la BD.
+    await page.goto("/panel/legales");
+    await page
+      .getByRole("main")
+      .getByLabel(`Contenido de ${TITULO_OTRA}`)
+      .fill(`Texto de prueba ${MARCA}`);
+    await Promise.all([
+      page.waitForEvent("load", { timeout: 60_000 }),
+      page
+        .locator("form")
+        .filter({ hasText: TITULO_OTRA })
+        .getByRole("button", { name: "Guardar documento" })
+        .click(),
+    ]);
+
+    // Guardar OTRA dejó vencido el tag, pero el servidor sirve lo viejo y relee
+    // en segundo plano: se borran por SQL AMBAS filas antes del primer sondeo
+    // para que esa relectura vea la BD limpia y la caché (1 h) no quede con la
+    // MARCA para las demás pruebas.
+    const { error: errLimpieza } = await admin()
+      .from("configuracion")
+      .delete()
+      .in("clave", CLAVES);
+    expect(errLimpieza).toBeNull();
+
     await expect(async () => {
       await page.goto("/legal/devoluciones");
       await expect(
         page.getByRole("heading", { name: H2_FALLBACK }),
       ).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 150_000, intervals: [5_000] });
+    }).toPass({ timeout: 45_000 });
 
     // El contenido marcado ya no aparece por ningún lado.
+    await expect(page.getByText(MARCA)).toHaveCount(0);
+
+    // La caché compartida (1 h) quedó limpia también para el aviso de
+    // privacidad: texto oficial, sin la MARCA.
+    await page.goto("/legal/aviso-privacidad");
+    await expect(
+      page.getByRole("heading", { name: "Derechos ARCO" }),
+    ).toBeVisible();
     await expect(page.getByText(MARCA)).toHaveCount(0);
   });
 });

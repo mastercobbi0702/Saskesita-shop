@@ -211,14 +211,24 @@ export default function MenuMovil({
           </p>
           <ul className="mt-1 flex flex-col gap-0.5">
             <li>
-              <Link href="/favoritos" onClick={cerrar} className={ENLACE_MENU}>
+              <Link
+                prefetch={false}
+                href="/favoritos"
+                onClick={cerrar}
+                className={ENLACE_MENU}
+              >
                 {/* Sin slug, IconoCategoria dibuja el corazón por defecto. */}
                 <IconoCategoria className={ICONO_MENU} />
                 Favoritos
               </Link>
             </li>
             <li>
-              <Link href="/cuenta" onClick={cerrar} className={ENLACE_MENU}>
+              <Link
+                prefetch={false}
+                href="/cuenta"
+                onClick={cerrar}
+                className={ENLACE_MENU}
+              >
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -236,7 +246,12 @@ export default function MenuMovil({
               </Link>
             </li>
             <li>
-              <Link href="/ayuda" onClick={cerrar} className={ENLACE_MENU}>
+              <Link
+                prefetch={false}
+                href="/ayuda"
+                onClick={cerrar}
+                className={ENLACE_MENU}
+              >
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
