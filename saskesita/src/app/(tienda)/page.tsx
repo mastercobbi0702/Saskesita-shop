@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { OG_BASE } from "@/lib/seo";
 import Link from "next/link";
 import Image from "next/image";
 import TarjetaProducto from "@/components/tienda/TarjetaProducto";
@@ -46,8 +47,11 @@ export const metadata: Metadata = {
   // parametrizada. Se resuelve a absoluto con el metadataBase del layout raíz.
   alternates: { canonical: "/" },
   // og:title propio (no el genérico del layout) para que al compartir la home
-  // muestre su título descriptivo.
+  // muestre su título descriptivo. `openGraph` reemplaza al del layout (no se
+  // fusiona): OG_BASE conserva siteName/locale/type.
   openGraph: {
+    ...OG_BASE,
+    url: "/",
     title: "Saskesita · Coleccionables japoneses de Japón",
     description:
       "Figuras, blind box, peluches y más, directo de Japón a tu colección. Preventas y envíos a todo México.",

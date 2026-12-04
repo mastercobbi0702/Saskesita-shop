@@ -28,12 +28,6 @@ export interface Contacto {
   instagram: string;
 }
 
-export interface TextosLegales {
-  aviso_privacidad: string;
-  terminos: string;
-  politica_preventa: string;
-}
-
 function esObjeto(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -77,14 +71,5 @@ export function leerContacto(v: unknown): Contacto {
     ciudad: aTexto(o.ciudad),
     facebook: aTexto(o.facebook),
     instagram: aTexto(o.instagram),
-  };
-}
-
-export function leerTextosLegales(v: unknown): TextosLegales {
-  const o = esObjeto(v) ? v : {};
-  return {
-    aviso_privacidad: aTexto(o.aviso_privacidad),
-    terminos: aTexto(o.terminos),
-    politica_preventa: aTexto(o.politica_preventa),
   };
 }

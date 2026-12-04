@@ -1,3 +1,4 @@
+import { formatearInstante } from "@/lib/fechas";
 import { pesos } from "@/lib/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
 
@@ -76,7 +77,7 @@ export function TicketCompra({
   direccion?: DireccionTicket;
   negocio: { nombre: string; sitio: string; whatsapp?: string };
 }) {
-  const fecha = new Date(fechaISO).toLocaleDateString("es-MX", {
+  const fecha = formatearInstante(fechaISO, {
     day: "numeric",
     month: "long",
     year: "numeric",

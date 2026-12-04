@@ -1,3 +1,4 @@
+import { formatearInstante } from "@/lib/fechas";
 import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarPedidos } from "@/lib/datos/admin";
@@ -35,7 +36,7 @@ const ESTADOS_VALIDOS = new Set<EstadoPedido>(
 );
 
 function formatearFecha(iso: string): string {
-  return new Date(iso).toLocaleDateString("es-MX", {
+  return formatearInstante(iso, {
     day: "numeric",
     month: "short",
     year: "numeric",
