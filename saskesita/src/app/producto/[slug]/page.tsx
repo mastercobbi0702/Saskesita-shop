@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { OG_BASE } from "@/lib/seo";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
@@ -62,10 +63,15 @@ export async function generateMetadata({
     // Canonical absoluto: evita contenido duplicado si la ficha se sirve con
     // parámetros de query (utm, etc.).
     alternates: { canonical: `${SITIO}/producto/${producto.slug}` },
+    // `openGraph` reemplaza al del layout (no se fusiona): OG_BASE conserva
+    // siteName/locale/type. Sin foto, se usa la imagen de marca — antes la
+    // ficha se compartía SIN vista previa.
     openGraph: {
+      ...OG_BASE,
+      url: `${SITIO}/producto/${producto.slug}`,
       title: `${producto.nombre} · Saskesita`,
       description: descripcion,
-      images: imagen ? [imagen] : undefined,
+      images: imagen ? [{ url: imagen, alt: producto.nombre }] : OG_BASE.images,
     },
   };
 }
