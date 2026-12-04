@@ -25,7 +25,6 @@ const CLAVES_PERMITIDAS = new Set<string>([
   "umbral_envio_gratis",
   "datos_bancarios",
   "contacto",
-  "textos_legales",
   // Documentos legales editables (/panel/legales): legal_terminos,
   // legal_aviso_privacidad y legal_devoluciones, con valor { contenido }.
   ...CLAVES_LEGALES,
@@ -154,29 +153,6 @@ function validarValorConfig(
           ciudad: valor.ciudad,
           facebook: typeof valor.facebook === "string" ? valor.facebook : "",
           instagram: typeof valor.instagram === "string" ? valor.instagram : "",
-        },
-      };
-    }
-
-    case "textos_legales": {
-      if (
-        !esObjetoPlano(valor) ||
-        typeof valor.aviso_privacidad !== "string" ||
-        typeof valor.terminos !== "string" ||
-        typeof valor.politica_preventa !== "string"
-      ) {
-        return {
-          ok: false,
-          error:
-            "Los textos legales requieren aviso, términos y política en texto.",
-        };
-      }
-      return {
-        ok: true,
-        valor: {
-          aviso_privacidad: valor.aviso_privacidad,
-          terminos: valor.terminos,
-          politica_preventa: valor.politica_preventa,
         },
       };
     }

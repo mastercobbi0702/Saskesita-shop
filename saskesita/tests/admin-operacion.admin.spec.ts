@@ -264,18 +264,30 @@ test.describe("Panel · Configuración (/panel/configuracion)", () => {
     ).toBeVisible();
   });
 
-  test("muestra los 5 formularios de configuración", async ({ page }) => {
+  test("muestra los 4 formularios de configuración", async ({ page }) => {
     for (const titulo of [
       "Tarifas de envío",
       "Envío gratis",
       "Datos bancarios",
       "Contacto",
-      "Textos legales",
     ]) {
       await expect(
         page.getByRole("heading", { name: titulo, exact: true }),
       ).toBeVisible();
     }
+  });
+
+  test("los textos legales se editan en Legales, donde sí se publican", async ({
+    page,
+  }) => {
+    // Antes había aquí un formulario "Textos legales" que guardaba en una clave
+    // que la tienda no lee: decía "Guardado" y no publicaba nada.
+    await expect(
+      page.getByRole("heading", { name: "Textos legales", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: /Editar textos legales/ }),
+    ).toHaveAttribute("href", "/panel/legales");
   });
 
   test("el formulario de tarifas de envío tiene sus 3 campos", async ({
@@ -312,11 +324,11 @@ test.describe("Panel · Configuración (/panel/configuracion)", () => {
   test("cada formulario tiene un botón 'Guardar cambios' habilitado (sin guardar)", async ({
     page,
   }) => {
-    // Hay un botón de guardar por formulario (5 en total). Se verifica que estén
+    // Hay un botón de guardar por formulario (4 en total). Se verifica que estén
     // habilitados; NO se hace clic en ninguno para no mutar la configuración.
     const guardar = page.getByRole("button", { name: "Guardar cambios" });
     const n = await guardar.count();
-    expect(n).toBeGreaterThanOrEqual(5);
+    expect(n).toBe(4);
     for (let i = 0; i < n; i++) {
       await expect(guardar.nth(i)).toBeEnabled();
     }

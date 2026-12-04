@@ -38,6 +38,12 @@ interface FilaVariante {
   sku: string;
   precioOverride: string;
   stock: string;
+  /**
+   * Stock que tenía la variante al abrir el editor (`null` si la fila es
+   * nueva). El servidor aplica solo la diferencia, para no pisar ventas
+   * aprobadas mientras el formulario estaba abierto.
+   */
+  stockOriginal: number | null;
 }
 
 /** Estado de una fila de atributo (ficha técnica) en el formulario. */
@@ -88,6 +94,7 @@ function filaVacia(): FilaVariante {
     sku: "",
     precioOverride: "",
     stock: "0",
+    stockOriginal: null,
   };
 }
 
@@ -140,6 +147,7 @@ export function FormularioProducto({
         precioOverride:
           v.precioOverride != null ? String(v.precioOverride) : "",
         stock: String(v.stock),
+        stockOriginal: v.stock,
       }));
     }
     return [filaVacia()];
@@ -207,6 +215,7 @@ export function FormularioProducto({
       precioOverride:
         f.precioOverride.trim() === "" ? null : Number(f.precioOverride),
       stock: f.stock.trim() === "" ? 0 : Math.trunc(Number(f.stock)),
+      stockOriginal: f.stockOriginal,
     }));
 
     const atributosInput = atributos
