@@ -217,7 +217,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     expect((await pedido(p.numero)).estado).toBe("pendiente_pago");
   }, 120_000);
 
-  it("contra entrega aparta 7 días; las transferencias siguen venciendo a las 24 h", async () => {
+  it("contra entrega aparta 72 h; las transferencias vencen a las 48 h", async () => {
     const aDosDias = await pedirContraEntrega(null, { stock: 5 });
     const aOchoDias = await pedirContraEntrega(null, { stock: 5 });
     const v = await crearVariante({ precio: 850, stock: 5 });
@@ -228,7 +228,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
 
     await envejecer(aDosDias.id, 2);
     await envejecer(aOchoDias.id, 8);
-    await envejecer(transferencia.id, 2);
+    await envejecer(transferencia.id, 3);
 
     const lib = await DB.rpc("liberar_reservas_vencidas");
     expect(lib.error, lib.error?.message).toBeNull();
