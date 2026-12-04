@@ -1,0 +1,197 @@
+/**
+ * Editor de productos del panel: guardar NO debe pisar las ventas ocurridas
+ * mientras el formulario estaba abierto.
+ *
+ * El editor enviaba el stock ABSOLUTO que leyó al abrirse y el servidor lo
+ * escribía tal cual. Si entre abrir y guardar se aprobaba una venta (stock
+ * 10 → 9), al guardar —aunque solo se cambiara el nombre— el stock volvía a 10:
+ * una pieza fantasma que otra clienta podía comprar (sobreventa).
+ *
+ * Ejercita la Server Action REAL contra la Supabase local con una sesión real
+ * de administradora; solo se sustituye lo que exige el runtime de Next (el
+ * cliente con cookies → cliente ya autenticado, `revalidateTag`, `server-only`).
+ * Se SALTA sin Supabase local.
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+const sesion = vi.hoisted(() => ({ cliente: null as unknown }));
+vi.mock("server-only", () => ({}));
+vi.mock("next/cache", () => ({ revalidateTag: vi.fn() }));
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => sesion.cliente,
+}));
+
+import {
+  actualizarProductoAction,
+  type ProductoInput,
+} from "@/lib/datos/acciones-productos";
+import { admin, anonimo, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
+import { credencialesPresentes, entorno } from "../helpers/entorno";
+import {
+  asegurarConfig,
+  crearVariante,
+  inventarioDe,
+  limpiarTodo,
+  pagoDePedido,
+  payloadPedido,
+  type Variante,
+} from "../helpers/siembra";
+
+const HAY_DB = credencialesPresentes();
+const DB = admin();
+
+describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedias", () => {
+  let jefa: UsuarioPrueba;
+
+  beforeAll(async () => {
+    // `obtenerUsuario` exige estas variables en process.env (las pruebas las
+    // leen de .env.local sin exportarlas).
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", entorno.url);
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", entorno.anonKey);
+    await asegurarConfig();
+    jefa = await crearAdmin();
+    sesion.cliente = jefa.sb;
+  }, 120_000);
+
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await limpiarTodo();
+  }, 120_000);
+
+  /** Lo que el editor tenía cargado al abrirse (como lo arma la página de edición). */
+  async function formularioAlAbrir(v: Variante): Promise<{
+    datos: ProductoInput;
+    stockAlAbrir: number;
+  }> {
+    const { data: p } = await DB.from("productos")
+      .select("nombre, slug, precio_base, estado, es_preventa, anticipo_pct")
+      .eq("id", v.productoId)
+      .single();
+    const { data: va } = await DB.from("variantes")
+      .select("talla, color, sku, precio_override")
+      .eq("id", v.varianteId)
+      .single();
+    const { stock_actual } = await inventarioDe(v.varianteId);
+    return {
+      stockAlAbrir: stock_actual,
+      datos: {
+        nombre: p!.nombre,
+        slug: p!.slug,
+        descripcion: null,
+        marca: null,
+        atributos: [],
+        categoriaId: null,
+        precioBase: Number(p!.precio_base),
+        estado: p!.estado,
+        esPreventa: p!.es_preventa,
+        anticipoPct: p!.anticipo_pct,
+        fechaEstimadaLlegada: null,
+        imagenes: [],
+        variantes: [
+          {
+            id: v.varianteId,
+            talla: va!.talla,
+            color: va!.color,
+            sku: va!.sku,
+            precioOverride: va!.precio_override,
+            stock: stock_actual,
+            stockOriginal: stock_actual,
+          },
+        ],
+      },
+    };
+  }
+
+  /** Una venta REAL: la clienta pide 1 pieza y la dueña aprueba su transferencia. */
+  async function venderUna(v: Variante): Promise<void> {
+    const r = await anonimo().rpc("crear_pedido", {
+      payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]),
+    });
+    expect(r.error, r.error?.message).toBeNull();
+    const pago = await pagoDePedido((r.data as { numero: string }).numero);
+    const ok = await jefa.sb.rpc("validar_pago", { p_pago_id: pago!.id, aprobar: true });
+    expect(ok.error, ok.error?.message).toBeNull();
+  }
+
+  it("guardar sin tocar el stock no revive una venta hecha con el editor abierto", async () => {
+    const v = await crearVariante({ precio: 300, stock: 10 });
+    const { datos } = await formularioAlAbrir(v); // la dueña abre el editor: 10 piezas
+    await venderUna(v); // mientras tanto se vende una: quedan 9
+
+    const r = await actualizarProductoAction(v.productoId, {
+      ...datos,
+      nombre: `${datos.nombre} (editado)`, // solo cambia el nombre
+    });
+
+    expect(r).toEqual({ ok: true });
+    expect((await inventarioDe(v.varianteId)).stock_actual).toBe(9);
+  });
+
+  it("subir el stock en el editor suma sobre lo vendido y queda en la bitácora a su nombre", async () => {
+    const v = await crearVariante({ precio: 300, stock: 10 });
+    const { datos } = await formularioAlAbrir(v); // abre con 10
+    await venderUna(v); // se vende una: quedan 9
+
+    // Llegaron 5 piezas: la dueña escribe 15 sobre el 10 que veía.
+    const r = await actualizarProductoAction(v.productoId, {
+      ...datos,
+      variantes: [{ ...datos.variantes[0], stock: 15 }],
+    });
+
+    expect(r).toEqual({ ok: true });
+    expect((await inventarioDe(v.varianteId)).stock_actual).toBe(14);
+
+    const { data: ajustes } = await DB.from("movimientos_inventario")
+      .select("delta, motivo, usuario_admin_id")
+      .eq("variante_id", v.varianteId)
+      .eq("motivo", "ajuste");
+    const { data: adminRow } = await DB.from("usuarios_admin")
+      .select("id")
+      .eq("auth_user_id", jefa.userId)
+      .single();
+    expect(ajustes).toEqual([
+      { delta: 5, motivo: "ajuste", usuario_admin_id: adminRow!.id },
+    ]);
+  });
+
+  it("un editor abierto antes del despliegue (sin stock original) no escribe nada a medias", async () => {
+    const v = await crearVariante({ precio: 300, stock: 10 });
+    const { datos } = await formularioAlAbrir(v);
+    const { stockOriginal: _omitido, ...varianteVieja } = datos.variantes[0];
+
+    const r = await actualizarProductoAction(v.productoId, {
+      ...datos,
+      nombre: `${datos.nombre} (editado)`,
+      variantes: [{ ...varianteVieja, stock: 12 }],
+    });
+
+    expect(r.ok).toBe(false);
+    const { data: p } = await DB.from("productos")
+      .select("nombre")
+      .eq("id", v.productoId)
+      .single();
+    expect(p!.nombre).toBe(datos.nombre); // ni el nombre se guardó
+    expect((await inventarioDe(v.varianteId)).stock_actual).toBe(10);
+  });
+
+  it("bajar el stock por debajo de lo apartado se rechaza sin tocar el inventario", async () => {
+    const v = await crearVariante({ precio: 300, stock: 3 });
+    // Una clienta aparta 2 (pedido por transferencia aún sin aprobar).
+    const r0 = await anonimo().rpc("crear_pedido", {
+      payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 2 }]),
+    });
+    expect(r0.error, r0.error?.message).toBeNull();
+    const { datos } = await formularioAlAbrir(v); // abre con 3 (2 apartadas)
+
+    const r = await actualizarProductoAction(v.productoId, {
+      ...datos,
+      variantes: [{ ...datos.variantes[0], stock: 1 }],
+    });
+
+    expect(r.ok).toBe(false);
+    expect(await inventarioDe(v.varianteId)).toEqual({
+      stock_actual: 3,
+      stock_reservado: 2,
+    });
+  });
+});

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { OG_BASE } from "@/lib/seo";
 import Link from "next/link";
 import Header from "@/components/tienda/Header";
 import Footer from "@/components/tienda/Footer";
@@ -39,8 +40,12 @@ export const metadata: Metadata = {
   // (?categoria=, ?orden=, ?q=…) son la misma página y canonicalizan a la
   // base. Se resuelve a URL absoluta con el metadataBase del layout raíz.
   alternates: { canonical: "/catalogo" },
-  // og:title propio del catálogo (en vez del genérico del layout).
+  // og:title propio del catálogo (en vez del genérico del layout). `openGraph`
+  // reemplaza al del layout (no se fusiona): OG_BASE trae la imagen de marca,
+  // siteName y locale, que antes se perdían al compartir /catalogo.
   openGraph: {
+    ...OG_BASE,
+    url: "/catalogo",
     title: "Catálogo · Saskesita",
     description:
       "Explora el catálogo de coleccionables japoneses: figuras, blind box, peluches y más.",

@@ -32,6 +32,13 @@ export interface VarianteInput {
   sku: string | null;
   precioOverride: number | null;
   stock: number;
+  /**
+   * Stock que la variante tenía cuando se ABRIÓ el editor (solo variantes
+   * existentes). Al guardar se aplica la DIFERENCIA `stock − stockOriginal`
+   * sobre el stock actual: así una venta aprobada mientras el editor estaba
+   * abierto no se pierde.
+   */
+  stockOriginal?: number | null;
 }
 
 /** Datos completos del producto que envía el formulario. */
@@ -80,6 +87,8 @@ export async function generarSlug(texto: string): Promise<string> {
 
 /** Código Postgres de violación de UNIQUE. */
 const ERR_UNIQUE = "23505";
+/** check_violation: p. ej. dejar menos stock que lo apartado (0017). */
+const ERR_CHECK = "23514";
 
 /** Valida y normaliza la entrada del producto. */
 function validarProducto(datos: ProductoInput): string | null {
@@ -96,6 +105,14 @@ function validarProducto(datos: ProductoInput): string | null {
   for (const v of datos.variantes) {
     if (!Number.isInteger(v.stock) || v.stock < 0) {
       return "El stock de cada variante debe ser un entero mayor o igual a 0.";
+    }
+    if (
+      v.id &&
+      (typeof v.stockOriginal !== "number" ||
+        !Number.isInteger(v.stockOriginal) ||
+        v.stockOriginal < 0)
+    ) {
+      return "Recarga la página para editar el stock: falta el stock con el que se abrió el editor.";
     }
     if (
       v.precioOverride != null &&
@@ -426,38 +443,28 @@ export async function actualizarProductoAction(
         return { ok: false, error: "No se pudo actualizar una variante." };
       }
 
-      // C-034: ajustar stock DEJANDO TRAZA. Antes se sobrescribía stock_actual
-      // con un valor absoluto sin registrar el movimiento, rompiendo la
-      // auditoría append-only (0017). Leemos el stock actual, calculamos el
-      // delta y, si cambió, registramos un movimiento 'ajuste'.
-      const { data: invPrev } = await supabase
-        .from("inventario")
-        .select("stock_actual")
-        .eq("variante_id", v.id)
-        .maybeSingle();
-      const stockPrevio = invPrev?.stock_actual ?? 0;
-      const delta = v.stock - stockPrevio;
-
-      const { error: errInv } = await supabase.from("inventario").upsert(
-        {
-          variante_id: v.id,
-          stock_actual: v.stock,
-          actualizado_en: new Date().toISOString(),
-        },
-        { onConflict: "variante_id" },
-      );
-      if (errInv) {
-        return { ok: false, error: "No se pudo actualizar el inventario." };
-      }
+      // Stock: se aplica SOLO la diferencia que hizo la dueña (lo que escribió
+      // menos lo que veía al abrir el editor), de forma atómica y con bitácora a
+      // su nombre (RPC `ajustar_inventario`). Antes se escribía el valor
+      // ABSOLUTO del formulario: una venta aprobada mientras el editor estaba
+      // abierto "revivía" al guardar (pieza fantasma → sobreventa).
+      const delta = v.stock - (v.stockOriginal as number);
       if (delta !== 0) {
-        // El movimiento es la bitácora, no la fuente de verdad del stock: un
-        // fallo aquí no debe abortar la edición ya aplicada (best-effort).
-        await supabase.from("movimientos_inventario").insert({
-          variante_id: v.id,
-          delta,
-          motivo: "ajuste",
-          nota: "ajuste_manual_editor",
+        const { error: errInv } = await supabase.rpc("ajustar_inventario", {
+          p_variante_id: v.id,
+          p_delta: delta,
+          p_motivo: "ajuste",
+          p_nota: "ajuste_manual_editor",
         });
+        if (errInv) {
+          return {
+            ok: false,
+            error:
+              errInv.code === ERR_CHECK
+                ? "No puedes dejar menos piezas de las que ya están apartadas en pedidos abiertos."
+                : "No se pudo actualizar el inventario.",
+          };
+        }
       }
     } else {
       // Crear variante nueva + inventario.

@@ -1,3 +1,4 @@
+import { formatearInstante } from "@/lib/fechas";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarSuscriptores } from "@/lib/datos/boletin-admin";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
@@ -51,7 +52,7 @@ export default async function PaginaBoletin() {
                       )}
                     </td>
                     <td className="px-2 py-2 text-gris">
-                      {new Date(s.creado_en).toLocaleDateString("es-MX", {
+                      {formatearInstante(s.creado_en, {
                         day: "numeric",
                         month: "long",
                         year: "numeric",

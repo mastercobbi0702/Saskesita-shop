@@ -1,3 +1,4 @@
+import { formatearInstante } from "@/lib/fechas";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarClientes } from "@/lib/datos/reportes-admin";
 import Paginacion from "@/components/ui/Paginacion";
@@ -12,7 +13,7 @@ const POR_PAGINA = 25;
  */
 
 function formatearFecha(iso: string): string {
-  return new Date(iso).toLocaleDateString("es-MX", {
+  return formatearInstante(iso, {
     day: "numeric",
     month: "short",
     year: "numeric",
