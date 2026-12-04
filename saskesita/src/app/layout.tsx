@@ -4,6 +4,7 @@ import { Quicksand, Nunito } from "next/font/google";
 import { CarritoProvider } from "@/lib/carrito/contexto";
 import { FavoritosProvider } from "@/lib/favoritos/contexto";
 import BannerCookies from "@/components/BannerCookies";
+import { OG_BASE } from "@/lib/seo";
 import AnalyticsConsentido from "@/components/AnalyticsConsentido";
 import GoogleAnalytics from "@/components/GoogleAnalytics";
 import "./globals.css";
@@ -72,9 +73,7 @@ export const metadata: Metadata = {
     "Figuras, blind box, peluches y más, directo de Japón a tu colección. Preventas y envíos a todo México.",
   icons: { icon: "/logo.png", apple: "/logo.png" },
   openGraph: {
-    type: "website",
-    siteName: "Saskesita",
-    locale: "es_MX",
+    ...OG_BASE,
     url: SITIO,
     title: "Saskesita · Coleccionables japoneses",
     description:

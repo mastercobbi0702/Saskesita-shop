@@ -1,3 +1,4 @@
+import { formatearInstante } from "@/lib/fechas";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requiereRol } from "@/lib/auth/roles";
@@ -20,7 +21,7 @@ const ESTADO_PAGO: Record<EstadoPago, string> = {
 };
 
 function formatearFechaHora(iso: string): string {
-  return new Date(iso).toLocaleString("es-MX", {
+  return formatearInstante(iso, {
     day: "numeric",
     month: "short",
     year: "numeric",

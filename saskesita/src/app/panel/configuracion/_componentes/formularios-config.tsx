@@ -8,7 +8,6 @@ import type {
   UmbralEnvioGratis,
   DatosBancarios,
   Contacto,
-  TextosLegales,
 } from "./lectura-config";
 
 /**
@@ -349,62 +348,6 @@ export function FormContacto({ inicial }: { inicial: Contacto }) {
               value={v.instagram}
               onChange={txt("instagram")}
               placeholder="https://www.instagram.com/saskesiita/"
-              className={CLASE_INPUT}
-            />
-          </Campo>
-        </div>
-        <BarraGuardar pendiente={pendiente} ok={ok} error={error} />
-      </Tarjeta>
-    </form>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// 5) Textos legales
-// ---------------------------------------------------------------------------
-
-export function FormTextosLegales({ inicial }: { inicial: TextosLegales }) {
-  const [v, setV] = useState(inicial);
-  const { guardar, pendiente, error, ok } = useGuardar("textos_legales");
-
-  function txt(campo: keyof TextosLegales) {
-    return (e: React.ChangeEvent<HTMLTextAreaElement>) =>
-      setV({ ...v, [campo]: e.target.value });
-  }
-
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        guardar(v);
-      }}
-    >
-      <Tarjeta
-        titulo="Textos legales"
-        descripcion="Documentos visibles en el pie de la tienda. Edítalos cuando cambien tus políticas."
-      >
-        <div className="space-y-4">
-          <Campo etiqueta="Aviso de privacidad">
-            <textarea
-              rows={5}
-              value={v.aviso_privacidad}
-              onChange={txt("aviso_privacidad")}
-              className={CLASE_INPUT}
-            />
-          </Campo>
-          <Campo etiqueta="Términos y condiciones">
-            <textarea
-              rows={5}
-              value={v.terminos}
-              onChange={txt("terminos")}
-              className={CLASE_INPUT}
-            />
-          </Campo>
-          <Campo etiqueta="Política de preventa">
-            <textarea
-              rows={5}
-              value={v.politica_preventa}
-              onChange={txt("politica_preventa")}
               className={CLASE_INPUT}
             />
           </Campo>
