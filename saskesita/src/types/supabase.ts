@@ -67,6 +67,86 @@ export type Database = {
         }
         Relationships: []
       }
+      avisos: {
+        Row: {
+          caduca_en: string
+          clave_idem: string | null
+          creado_en: string
+          datos: Json
+          descartado_en: string | null
+          enviado_en: string | null
+          enviar_desde: string
+          id: number
+          intentos: number
+          para: string
+          pedido_id: string | null
+          rebotado_en: string | null
+          render: Json | null
+          tipo: string
+          tomado_en: string | null
+          ultimo_error: string | null
+        }
+        Insert: {
+          caduca_en: string
+          clave_idem?: string | null
+          creado_en?: string
+          datos?: Json
+          descartado_en?: string | null
+          enviado_en?: string | null
+          enviar_desde?: string
+          id?: never
+          intentos?: number
+          para: string
+          pedido_id?: string | null
+          rebotado_en?: string | null
+          render?: Json | null
+          tipo: string
+          tomado_en?: string | null
+          ultimo_error?: string | null
+        }
+        Update: {
+          caduca_en?: string
+          clave_idem?: string | null
+          creado_en?: string
+          datos?: Json
+          descartado_en?: string | null
+          enviado_en?: string | null
+          enviar_desde?: string
+          id?: never
+          intentos?: number
+          para?: string
+          pedido_id?: string | null
+          rebotado_en?: string | null
+          render?: Json | null
+          tipo?: string
+          tomado_en?: string | null
+          ultimo_error?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "avisos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      avisos_disparos: {
+        Row: {
+          creado_en: string
+          request_id: number
+        }
+        Insert: {
+          creado_en?: string
+          request_id: number
+        }
+        Update: {
+          creado_en?: string
+          request_id?: number
+        }
+        Relationships: []
+      }
       categorias: {
         Row: {
           activo: boolean
@@ -127,24 +207,336 @@ export type Database = {
         }
         Relationships: []
       }
-      comprobantes: {
+      codigos_acceso: {
         Row: {
-          archivo_url: string
+          codigo_hash: string
+          contexto_hash: string | null
+          creado_en: string
+          envio_fallido_en: string | null
+          expira_en: string
           id: string
-          pago_id: string
-          subido_en: string
+          intentos: number
+          invalidado_en: string | null
+          pedido_id: string
+          proposito: string
+          usado_en: string | null
         }
         Insert: {
-          archivo_url: string
+          codigo_hash: string
+          contexto_hash?: string | null
+          creado_en?: string
+          envio_fallido_en?: string | null
+          expira_en: string
           id?: string
-          pago_id: string
-          subido_en?: string
+          intentos?: number
+          invalidado_en?: string | null
+          pedido_id: string
+          proposito: string
+          usado_en?: string | null
         }
         Update: {
-          archivo_url?: string
+          codigo_hash?: string
+          contexto_hash?: string | null
+          creado_en?: string
+          envio_fallido_en?: string | null
+          expira_en?: string
           id?: string
-          pago_id?: string
+          intentos?: number
+          invalidado_en?: string | null
+          pedido_id?: string
+          proposito?: string
+          usado_en?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "codigos_acceso_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      compensacion_cuentas: {
+        Row: {
+          banco: string | null
+          clabe: string | null
+          clabe_ultimos4: string | null
+          compensacion_id: string
+          purgada_en: string | null
+          titular: string | null
+        }
+        Insert: {
+          banco?: string | null
+          clabe?: string | null
+          clabe_ultimos4?: string | null
+          compensacion_id: string
+          purgada_en?: string | null
+          titular?: string | null
+        }
+        Update: {
+          banco?: string | null
+          clabe?: string | null
+          clabe_ultimos4?: string | null
+          compensacion_id?: string
+          purgada_en?: string | null
+          titular?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "compensacion_cuentas_compensacion_id_fkey"
+            columns: ["compensacion_id"]
+            isOneToOne: true
+            referencedRelation: "compensaciones"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      compensacion_renglones: {
+        Row: {
+          compensacion_id: string
+          pedido_item_id: string
+        }
+        Insert: {
+          compensacion_id: string
+          pedido_item_id: string
+        }
+        Update: {
+          compensacion_id?: string
+          pedido_item_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "compensacion_renglones_compensacion_id_fkey"
+            columns: ["compensacion_id"]
+            isOneToOne: false
+            referencedRelation: "compensaciones"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "compensacion_renglones_pedido_item_id_fkey"
+            columns: ["pedido_item_id"]
+            isOneToOne: true
+            referencedRelation: "pedido_items"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      compensaciones: {
+        Row: {
+          actualizado_en: string
+          bono_pct: number
+          causa: string
+          constancia: Json | null
+          creado_en: string
+          creado_por: string | null
+          descarte_motivo: string | null
+          devolucion_id: string | null
+          devuelta_en: string | null
+          disponible_desde: string | null
+          elegido_en: string | null
+          elegido_por: string | null
+          entregado_efectivo_en: string | null
+          estado: string
+          id: string
+          medio_devolucion: string | null
+          monto_base: number | null
+          monto_bonificacion: number
+          monto_credito: number | null
+          monto_de_pago: number
+          monto_de_saldo: number
+          monto_transferir: number | null
+          motivo_devolucion: string | null
+          nota: string | null
+          opcion_elegida: string | null
+          opciones: string[]
+          pago_id: string | null
+          pedido_id: string
+          pedido_item_ids: string[] | null
+          propuesta_en: string | null
+          punto_entrega: string | null
+          reclamado_en: string | null
+          referencia: string | null
+          ruta_comprobante_transferencia: string | null
+          saldo_id: string | null
+          sin_caducidad: boolean
+          transferido_en: string | null
+          transferido_por: string | null
+          transferir_antes_de: string | null
+        }
+        Insert: {
+          actualizado_en?: string
+          bono_pct?: number
+          causa: string
+          constancia?: Json | null
+          creado_en?: string
+          creado_por?: string | null
+          descarte_motivo?: string | null
+          devolucion_id?: string | null
+          devuelta_en?: string | null
+          disponible_desde?: string | null
+          elegido_en?: string | null
+          elegido_por?: string | null
+          entregado_efectivo_en?: string | null
+          estado?: string
+          id?: string
+          medio_devolucion?: string | null
+          monto_base?: number | null
+          monto_bonificacion?: number
+          monto_credito?: number | null
+          monto_de_pago?: number
+          monto_de_saldo?: number
+          monto_transferir?: number | null
+          motivo_devolucion?: string | null
+          nota?: string | null
+          opcion_elegida?: string | null
+          opciones: string[]
+          pago_id?: string | null
+          pedido_id: string
+          pedido_item_ids?: string[] | null
+          propuesta_en?: string | null
+          punto_entrega?: string | null
+          reclamado_en?: string | null
+          referencia?: string | null
+          ruta_comprobante_transferencia?: string | null
+          saldo_id?: string | null
+          sin_caducidad?: boolean
+          transferido_en?: string | null
+          transferido_por?: string | null
+          transferir_antes_de?: string | null
+        }
+        Update: {
+          actualizado_en?: string
+          bono_pct?: number
+          causa?: string
+          constancia?: Json | null
+          creado_en?: string
+          creado_por?: string | null
+          descarte_motivo?: string | null
+          devolucion_id?: string | null
+          devuelta_en?: string | null
+          disponible_desde?: string | null
+          elegido_en?: string | null
+          elegido_por?: string | null
+          entregado_efectivo_en?: string | null
+          estado?: string
+          id?: string
+          medio_devolucion?: string | null
+          monto_base?: number | null
+          monto_bonificacion?: number
+          monto_credito?: number | null
+          monto_de_pago?: number
+          monto_de_saldo?: number
+          monto_transferir?: number | null
+          motivo_devolucion?: string | null
+          nota?: string | null
+          opcion_elegida?: string | null
+          opciones?: string[]
+          pago_id?: string | null
+          pedido_id?: string
+          pedido_item_ids?: string[] | null
+          propuesta_en?: string | null
+          punto_entrega?: string | null
+          reclamado_en?: string | null
+          referencia?: string | null
+          ruta_comprobante_transferencia?: string | null
+          saldo_id?: string | null
+          sin_caducidad?: boolean
+          transferido_en?: string | null
+          transferido_por?: string | null
+          transferir_antes_de?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "compensaciones_devolucion_id_fkey"
+            columns: ["devolucion_id"]
+            isOneToOne: false
+            referencedRelation: "devoluciones"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "pagos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "compensaciones_saldo_id_fkey"
+            columns: ["saldo_id"]
+            isOneToOne: false
+            referencedRelation: "saldos_a_favor"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      comprobantes: {
+        Row: {
+          acceso_id: string | null
+          archivo_url: string | null
+          estado_revision: string
+          faltante: number | null
+          id: string
+          mime: string | null
+          motivo_rechazo: string | null
+          nota: string | null
+          origen: string
+          pago_id: string
+          revisado_en: string | null
+          revisado_por: string | null
+          ronda: number
+          sha256: string | null
+          subido_en: string
+          subido_por: string | null
+          tamano_bytes: number | null
+          tipo_rechazo: string | null
+        }
+        Insert: {
+          acceso_id?: string | null
+          archivo_url?: string | null
+          estado_revision?: string
+          faltante?: number | null
+          id?: string
+          mime?: string | null
+          motivo_rechazo?: string | null
+          nota?: string | null
+          origen?: string
+          pago_id: string
+          revisado_en?: string | null
+          revisado_por?: string | null
+          ronda?: number
+          sha256?: string | null
           subido_en?: string
+          subido_por?: string | null
+          tamano_bytes?: number | null
+          tipo_rechazo?: string | null
+        }
+        Update: {
+          acceso_id?: string | null
+          archivo_url?: string | null
+          estado_revision?: string
+          faltante?: number | null
+          id?: string
+          mime?: string | null
+          motivo_rechazo?: string | null
+          nota?: string | null
+          origen?: string
+          pago_id?: string
+          revisado_en?: string | null
+          revisado_por?: string | null
+          ronda?: number
+          sha256?: string | null
+          subido_en?: string
+          subido_por?: string | null
+          tamano_bytes?: number | null
+          tipo_rechazo?: string | null
         }
         Relationships: [
           {
@@ -152,6 +544,13 @@ export type Database = {
             columns: ["pago_id"]
             isOneToOne: false
             referencedRelation: "pagos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "fk_comprobantes_acceso"
+            columns: ["acceso_id"]
+            isOneToOne: false
+            referencedRelation: "pedido_accesos"
             referencedColumns: ["id"]
           },
         ]
@@ -233,6 +632,111 @@ export type Database = {
           usos_actuales?: number
           usos_maximos?: number | null
           valor?: number | null
+        }
+        Relationships: []
+      }
+      devoluciones: {
+        Row: {
+          avisado_en: string
+          compensacion_id: string | null
+          creado_por: string | null
+          enviado_en: string | null
+          estado: string
+          evidencias: string | null
+          guia_regreso: string | null
+          id: string
+          medio_regreso: string | null
+          motivo_rechazo: string | null
+          nota: string | null
+          origen_aviso: string
+          pedido_id: string
+          pedido_item_ids: string[] | null
+          punto_entrega: string | null
+          recibida_en: string | null
+          responder_antes_de: string | null
+          solicitada_en: string
+          tipo: string
+        }
+        Insert: {
+          avisado_en: string
+          compensacion_id?: string | null
+          creado_por?: string | null
+          enviado_en?: string | null
+          estado?: string
+          evidencias?: string | null
+          guia_regreso?: string | null
+          id?: string
+          medio_regreso?: string | null
+          motivo_rechazo?: string | null
+          nota?: string | null
+          origen_aviso: string
+          pedido_id: string
+          pedido_item_ids?: string[] | null
+          punto_entrega?: string | null
+          recibida_en?: string | null
+          responder_antes_de?: string | null
+          solicitada_en?: string
+          tipo: string
+        }
+        Update: {
+          avisado_en?: string
+          compensacion_id?: string | null
+          creado_por?: string | null
+          enviado_en?: string | null
+          estado?: string
+          evidencias?: string | null
+          guia_regreso?: string | null
+          id?: string
+          medio_regreso?: string | null
+          motivo_rechazo?: string | null
+          nota?: string | null
+          origen_aviso?: string
+          pedido_id?: string
+          pedido_item_ids?: string[] | null
+          punto_entrega?: string | null
+          recibida_en?: string | null
+          responder_antes_de?: string | null
+          solicitada_en?: string
+          tipo?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "devoluciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "fk_devoluciones_compensacion"
+            columns: ["compensacion_id"]
+            isOneToOne: false
+            referencedRelation: "compensaciones"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      dias_inhabiles: {
+        Row: {
+          creado_en: string
+          creado_por: string | null
+          fecha: string
+          fijo: boolean
+          motivo: string
+        }
+        Insert: {
+          creado_en?: string
+          creado_por?: string | null
+          fecha: string
+          fijo?: boolean
+          motivo: string
+        }
+        Update: {
+          creado_en?: string
+          creado_por?: string | null
+          fecha?: string
+          fijo?: boolean
+          motivo?: string
         }
         Relationships: []
       }
@@ -482,37 +986,55 @@ export type Database = {
       }
       pagos: {
         Row: {
+          cerrado_en: string | null
+          cerrado_motivo: string | null
           concepto: string
           creado_en: string
           estado: Database["public"]["Enums"]["estado_pago"]
+          fecha_transferencia: string | null
           id: string
           monto: number
+          monto_recibido: number | null
           mp_payment_id: string | null
           pedido_id: string
+          recordatorio_en: string | null
           referencia_externa: string | null
           tipo: Database["public"]["Enums"]["metodo_pago"]
+          vence_en: string | null
         }
         Insert: {
+          cerrado_en?: string | null
+          cerrado_motivo?: string | null
           concepto?: string
           creado_en?: string
           estado?: Database["public"]["Enums"]["estado_pago"]
+          fecha_transferencia?: string | null
           id?: string
           monto: number
+          monto_recibido?: number | null
           mp_payment_id?: string | null
           pedido_id: string
+          recordatorio_en?: string | null
           referencia_externa?: string | null
           tipo: Database["public"]["Enums"]["metodo_pago"]
+          vence_en?: string | null
         }
         Update: {
+          cerrado_en?: string | null
+          cerrado_motivo?: string | null
           concepto?: string
           creado_en?: string
           estado?: Database["public"]["Enums"]["estado_pago"]
+          fecha_transferencia?: string | null
           id?: string
           monto?: number
+          monto_recibido?: number | null
           mp_payment_id?: string | null
           pedido_id?: string
+          recordatorio_en?: string | null
           referencia_externa?: string | null
           tipo?: Database["public"]["Enums"]["metodo_pago"]
+          vence_en?: string | null
         }
         Relationships: [
           {
@@ -524,39 +1046,110 @@ export type Database = {
           },
         ]
       }
+      pedido_accesos: {
+        Row: {
+          aviso_id: number | null
+          creado_en: string
+          expira_en: string
+          id: string
+          origen: string
+          pedido_id: string
+          revocado_en: string | null
+          token_hash: string
+          ultimo_uso_en: string | null
+        }
+        Insert: {
+          aviso_id?: number | null
+          creado_en?: string
+          expira_en: string
+          id?: string
+          origen: string
+          pedido_id: string
+          revocado_en?: string | null
+          token_hash: string
+          ultimo_uso_en?: string | null
+        }
+        Update: {
+          aviso_id?: number | null
+          creado_en?: string
+          expira_en?: string
+          id?: string
+          origen?: string
+          pedido_id?: string
+          revocado_en?: string | null
+          token_hash?: string
+          ultimo_uso_en?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pedido_accesos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pedido_items: {
         Row: {
+          anticipo_minimo: number | null
           anticipo_monto: number
+          cancelacion_causa: string | null
+          cancelado_en: string | null
           cantidad: number
+          detalles_empaque: string | null
           es_preventa: boolean
+          espera_elegida_en: string | null
           id: string
+          llegada_prometida: string | null
+          llegada_registrada_en: string | null
           pedido_id: string
+          piezas_apartadas: number
           precio_unitario: number
           producto_nombre: string
+          retraso_ofrecido_en: string | null
           saldo_monto: number
           variante_desc: string | null
           variante_id: string | null
         }
         Insert: {
+          anticipo_minimo?: number | null
           anticipo_monto?: number
+          cancelacion_causa?: string | null
+          cancelado_en?: string | null
           cantidad?: number
+          detalles_empaque?: string | null
           es_preventa?: boolean
+          espera_elegida_en?: string | null
           id?: string
+          llegada_prometida?: string | null
+          llegada_registrada_en?: string | null
           pedido_id: string
+          piezas_apartadas?: number
           precio_unitario: number
           producto_nombre: string
+          retraso_ofrecido_en?: string | null
           saldo_monto?: number
           variante_desc?: string | null
           variante_id?: string | null
         }
         Update: {
+          anticipo_minimo?: number | null
           anticipo_monto?: number
+          cancelacion_causa?: string | null
+          cancelado_en?: string | null
           cantidad?: number
+          detalles_empaque?: string | null
           es_preventa?: boolean
+          espera_elegida_en?: string | null
           id?: string
+          llegada_prometida?: string | null
+          llegada_registrada_en?: string | null
           pedido_id?: string
+          piezas_apartadas?: number
           precio_unitario?: number
           producto_nombre?: string
+          retraso_ofrecido_en?: string | null
           saldo_monto?: number
           variante_desc?: string | null
           variante_id?: string | null
@@ -580,7 +1173,10 @@ export type Database = {
       }
       pedidos: {
         Row: {
+          acepto_pena_preventa_en: string | null
+          acepto_terminos_en: string | null
           cancelado_en: string | null
+          cancelado_origen: string | null
           cancelado_por: string | null
           cliente_id: string | null
           creado_en: string
@@ -590,24 +1186,34 @@ export type Database = {
           direccion_envio: Json | null
           eliminado_en: string | null
           email: string
+          entregado_en: string | null
           envio_costo: number
           es_invitado: boolean
           estado: Database["public"]["Enums"]["estado_pedido"]
+          existencia_enviada_en: string | null
+          existencia_lista_envio_en: string | null
+          guia_existencia: string | null
           guia_tracking: string | null
           id: string
           metodo_pago: Database["public"]["Enums"]["metodo_pago"] | null
           motivo_cancelacion: string | null
           numero: string
           paqueteria: Database["public"]["Enums"]["paqueteria"] | null
+          pena_tope: string | null
           preventa_lista_en: string | null
+          regla_no_liquidada: string | null
           requiere_reembolso: boolean
           saldo_aplicado: number
           subtotal: number
           telefono: string | null
           total: number
+          version_terminos: string | null
         }
         Insert: {
+          acepto_pena_preventa_en?: string | null
+          acepto_terminos_en?: string | null
           cancelado_en?: string | null
+          cancelado_origen?: string | null
           cancelado_por?: string | null
           cliente_id?: string | null
           creado_en?: string
@@ -617,24 +1223,34 @@ export type Database = {
           direccion_envio?: Json | null
           eliminado_en?: string | null
           email: string
+          entregado_en?: string | null
           envio_costo?: number
           es_invitado?: boolean
           estado?: Database["public"]["Enums"]["estado_pedido"]
+          existencia_enviada_en?: string | null
+          existencia_lista_envio_en?: string | null
+          guia_existencia?: string | null
           guia_tracking?: string | null
           id?: string
           metodo_pago?: Database["public"]["Enums"]["metodo_pago"] | null
           motivo_cancelacion?: string | null
           numero: string
           paqueteria?: Database["public"]["Enums"]["paqueteria"] | null
+          pena_tope?: string | null
           preventa_lista_en?: string | null
+          regla_no_liquidada?: string | null
           requiere_reembolso?: boolean
           saldo_aplicado?: number
           subtotal?: number
           telefono?: string | null
           total?: number
+          version_terminos?: string | null
         }
         Update: {
+          acepto_pena_preventa_en?: string | null
+          acepto_terminos_en?: string | null
           cancelado_en?: string | null
+          cancelado_origen?: string | null
           cancelado_por?: string | null
           cliente_id?: string | null
           creado_en?: string
@@ -644,23 +1260,37 @@ export type Database = {
           direccion_envio?: Json | null
           eliminado_en?: string | null
           email?: string
+          entregado_en?: string | null
           envio_costo?: number
           es_invitado?: boolean
           estado?: Database["public"]["Enums"]["estado_pedido"]
+          existencia_enviada_en?: string | null
+          existencia_lista_envio_en?: string | null
+          guia_existencia?: string | null
           guia_tracking?: string | null
           id?: string
           metodo_pago?: Database["public"]["Enums"]["metodo_pago"] | null
           motivo_cancelacion?: string | null
           numero?: string
           paqueteria?: Database["public"]["Enums"]["paqueteria"] | null
+          pena_tope?: string | null
           preventa_lista_en?: string | null
+          regla_no_liquidada?: string | null
           requiere_reembolso?: boolean
           saldo_aplicado?: number
           subtotal?: number
           telefono?: string | null
           total?: number
+          version_terminos?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "fk_pedidos_version_terminos"
+            columns: ["version_terminos"]
+            isOneToOne: false
+            referencedRelation: "terminos_versiones"
+            referencedColumns: ["version"]
+          },
           {
             foreignKeyName: "pedidos_cliente_id_fkey"
             columns: ["cliente_id"]
@@ -677,8 +1307,41 @@ export type Database = {
           },
         ]
       }
+      procesos_incidencias: {
+        Row: {
+          creado_en: string
+          error: string | null
+          id: number
+          pedido_id: string | null
+          proceso: string
+        }
+        Insert: {
+          creado_en?: string
+          error?: string | null
+          id?: never
+          pedido_id?: string | null
+          proceso: string
+        }
+        Update: {
+          creado_en?: string
+          error?: string | null
+          id?: never
+          pedido_id?: string | null
+          proceso?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "procesos_incidencias_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       productos: {
         Row: {
+          anticipo_minimo_monto: number | null
           anticipo_pct: number | null
           atributos: Json
           categoria_id: string | null
@@ -691,10 +1354,13 @@ export type Database = {
           imagenes: string[]
           marca: string | null
           nombre: string
+          pais_origen: string | null
           precio_base: number
+          preventa_cancelada_en: string | null
           slug: string
         }
         Insert: {
+          anticipo_minimo_monto?: number | null
           anticipo_pct?: number | null
           atributos?: Json
           categoria_id?: string | null
@@ -707,10 +1373,13 @@ export type Database = {
           imagenes?: string[]
           marca?: string | null
           nombre: string
+          pais_origen?: string | null
           precio_base?: number
+          preventa_cancelada_en?: string | null
           slug: string
         }
         Update: {
+          anticipo_minimo_monto?: number | null
           anticipo_pct?: number | null
           atributos?: Json
           categoria_id?: string | null
@@ -723,7 +1392,9 @@ export type Database = {
           imagenes?: string[]
           marca?: string | null
           nombre?: string
+          pais_origen?: string | null
           precio_base?: number
+          preventa_cancelada_en?: string | null
           slug?: string
         }
         Relationships: [
@@ -816,6 +1487,7 @@ export type Database = {
           expira_en: string | null
           id: string
           monto: number
+          monto_original: number | null
           origen: Database["public"]["Enums"]["origen_saldo"]
           pedido_origen_id: string | null
         }
@@ -826,6 +1498,7 @@ export type Database = {
           expira_en?: string | null
           id?: string
           monto: number
+          monto_original?: number | null
           origen?: Database["public"]["Enums"]["origen_saldo"]
           pedido_origen_id?: string | null
         }
@@ -836,6 +1509,7 @@ export type Database = {
           expira_en?: string | null
           id?: string
           monto?: number
+          monto_original?: number | null
           origen?: Database["public"]["Enums"]["origen_saldo"]
           pedido_origen_id?: string | null
         }
@@ -877,6 +1551,33 @@ export type Database = {
         }
         Relationships: []
       }
+      terminos_versiones: {
+        Row: {
+          incluye_pena_l2: boolean
+          publicado_en: string
+          publicado_por: string | null
+          sha256: string
+          texto: string
+          version: string
+        }
+        Insert: {
+          incluye_pena_l2: boolean
+          publicado_en?: string
+          publicado_por?: string | null
+          sha256: string
+          texto: string
+          version: string
+        }
+        Update: {
+          incluye_pena_l2?: boolean
+          publicado_en?: string
+          publicado_por?: string | null
+          sha256?: string
+          texto?: string
+          version?: string
+        }
+        Relationships: []
+      }
       usuarios_admin: {
         Row: {
           activo: boolean
@@ -912,6 +1613,7 @@ export type Database = {
           activo: boolean
           color: string | null
           creado_en: string
+          detalles_empaque: string | null
           id: string
           precio_override: number | null
           producto_id: string
@@ -922,6 +1624,7 @@ export type Database = {
           activo?: boolean
           color?: string | null
           creado_en?: string
+          detalles_empaque?: string | null
           id?: string
           precio_override?: number | null
           producto_id: string
@@ -932,6 +1635,7 @@ export type Database = {
           activo?: boolean
           color?: string | null
           creado_en?: string
+          detalles_empaque?: string | null
           id?: string
           precio_override?: number | null
           producto_id?: string
@@ -953,6 +1657,103 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      _acceso_pedido: {
+        Args: { p_auth_uid: string; p_numero: string; p_token: string }
+        Returns: {
+          acceso_id: string
+          pedido_id: string
+          por_sesion: boolean
+        }[]
+      }
+      _aprobar_pago_sin_monto: {
+        Args: { p_pago_id: string }
+        Returns: undefined
+      }
+      _bolsa: {
+        Args: { p_pedido_id: string }
+        Returns: {
+          bp: number
+          bs: number
+          kp: number
+          ks: number
+          r: number
+          s: number
+          sr: number
+        }[]
+      }
+      _clabe_valida: { Args: { p_clabe: string }; Returns: boolean }
+      _config: { Args: { p_clave: string }; Returns: Json }
+      _crear_compensacion: {
+        Args: {
+          p_causa: string
+          p_estado?: string
+          p_item_ids?: string[]
+          p_monto_de_pago: number
+          p_monto_de_saldo: number
+          p_nota?: string
+          p_opciones: string[]
+          p_pago_id?: string
+          p_pedido_id: string
+        }
+        Returns: string
+      }
+      _descuadre_reservas: {
+        Args: { p_variantes?: string[] }
+        Returns: {
+          esperado: number
+          reservado: number
+          variante_id: string
+        }[]
+      }
+      _emitir_acceso: {
+        Args: { p_origen: string; p_pedido_id: string }
+        Returns: string
+      }
+      _emitir_credito: { Args: { p_compensacion_id: string }; Returns: string }
+      _encolar_aviso: {
+        Args: {
+          p_caduca_en: string
+          p_clave_idem: string
+          p_datos: Json
+          p_enviar_desde?: string
+          p_para: string
+          p_pedido_id: string
+          p_tipo: string
+        }
+        Returns: number
+      }
+      _fin_de_dia: { Args: { p_t: string }; Returns: string }
+      _fin_de_mes: { Args: { p_d: string }; Returns: string }
+      _hash: { Args: { p_texto: string }; Returns: string }
+      _informe_0036: {
+        Args: { p_relleno?: Json }
+        Returns: {
+          chequeo: string
+          orden: number
+          valor: string
+        }[]
+      }
+      _mas_dias_habiles: {
+        Args: { p_desde: string; p_n: number; p_solo_fijos?: boolean }
+        Returns: string
+      }
+      _nuevo_token: { Args: never; Returns: string }
+      _plazo: { Args: { p_clave: string }; Returns: number }
+      _proveedor_completo: { Args: { p_valor: Json }; Returns: boolean }
+      _relleno_0036: { Args: { p_pedidos?: string[] }; Returns: Json }
+      _solo_servidor: { Args: never; Returns: undefined }
+      _tarifa_envio: {
+        Args: {
+          p_paqueteria: Database["public"]["Enums"]["paqueteria"]
+          p_piezas: number
+        }
+        Returns: number
+      }
+      _vence_contra_entrega: { Args: { p_t: string }; Returns: string }
+      agregar_dia_inhabil: {
+        Args: { p_fecha: string; p_motivo: string }
+        Returns: undefined
+      }
       ajustar_inventario: {
         Args: {
           p_delta: number
@@ -980,8 +1781,16 @@ export type Database = {
         Returns: Json
       }
       crear_pedido: { Args: { payload: Json }; Returns: Json }
+      dias_habiles_entre: {
+        Args: { p_desde: string; p_hasta: string; p_solo_fijos?: boolean }
+        Returns: number
+      }
       es_admin: { Args: never; Returns: boolean }
       es_administradora: { Args: never; Returns: boolean }
+      es_personal: {
+        Args: { p_roles: Database["public"]["Enums"]["rol_admin"][] }
+        Returns: boolean
+      }
       liberar_reservas_vencidas: { Args: never; Returns: number }
       marcar_preventa_lista: { Args: { p_pedido_id: string }; Returns: Json }
       obtener_config_publica: { Args: never; Returns: Json }
@@ -989,6 +1798,7 @@ export type Database = {
         Args: { p_email: string; p_numero: string }
         Returns: Json
       }
+      obtener_terminos: { Args: { p_version?: string }; Returns: Json }
       pagos_mp_sin_confirmar: {
         Args: never
         Returns: {
@@ -1018,6 +1828,10 @@ export type Database = {
           variante: string
         }[]
       }
+      publicar_terminos: {
+        Args: { p_incluye_pena_l2: boolean; p_texto: string; p_version: string }
+        Returns: Json
+      }
       registrar_pago_efectivo: { Args: { p_pedido_id: string }; Returns: Json }
       reponer_credito_pedido: {
         Args: { p_pedido_id: string }
@@ -1039,6 +1853,7 @@ export type Database = {
         Returns: Json
       }
       vencer_anticipos_preventa: { Args: never; Returns: number }
+      version_esquema: { Args: never; Returns: number }
     }
     Enums: {
       estado_pago: "pendiente" | "aprobado" | "rechazado"

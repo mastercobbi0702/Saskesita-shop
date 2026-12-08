@@ -28,6 +28,7 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
+import { conComprobante } from "../helpers/pedido-confiable";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -294,6 +295,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
       .select("id")
       .eq("pedido_id", p1.id)
       .single();
+    await conComprobante(pago1!.id);
     await jefa.sb.rpc("validar_pago", { p_pago_id: pago1!.id, aprobar: true });
 
     // Anticipo NUNCA cobrado: una preventa por Mercado Pago que no se pagó nace

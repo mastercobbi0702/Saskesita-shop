@@ -32,6 +32,11 @@ const MENSAJES_VALIDAR_PAGO: Record<string, string> = {
   PAGO_APROBADO_NO_RECHAZABLE:
     "Este pago ya fue aprobado; para devolverlo usa el reembolso, no el rechazo.",
   SIN_STOCK: "Ya no hay inventario suficiente para surtir este pedido.",
+  // 0036 (trg_pagos_guarda): mientras llega el panel nuevo de comprobantes (3i).
+  PAGO_SIN_COMPROBANTE:
+    "Este pago todavía no tiene comprobante. Pídele a la clienta que lo suba desde su pedido y vuelve a intentarlo.",
+  RECHAZO_SOLO_POR_COMPROBANTE:
+    "Por ahora no se puede rechazar desde aquí: el pedido sigue en revisión. Escríbele a la clienta; el rechazo con motivo llega con la nueva pantalla de comprobantes.",
 };
 
 /**

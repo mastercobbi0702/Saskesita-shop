@@ -80,8 +80,25 @@ export async function limpiarPorMarca(): Promise<void> {
   // Orden hijos → padres. Cada sentencia se intenta de forma independiente para
   // tolerar esquemas donde 0017 (auditoria_pedidos) aún no esté aplicada.
   const sentencias = [
-    `delete from public.auditoria_pedidos where registro_id in ${pe} or registro_id in ${pa}`,
+    // La bitácora primero: sus subconsultas leen renglones, comprobantes,
+    // compensaciones y devoluciones que se borran después.
+    `delete from public.auditoria_pedidos where registro_id in ${pe} or registro_id in ${pa}
+        or registro_id in (select id from public.pedido_items where pedido_id in ${pe})
+        or registro_id in (select id from public.comprobantes where pago_id in ${pa})
+        or registro_id in (select id from public.compensaciones where pedido_id in ${pe})
+        or registro_id in (select id from public.devoluciones where pedido_id in ${pe})
+        or (tabla = 'dias_inhabiles' and coalesce(datos_despues, datos_antes) ->> 'motivo' like $1)`,
+    // 0036 (fase 3): tablas nuevas que cuelgan del pedido.
+    `delete from public.compensacion_cuentas where compensacion_id in (select id from public.compensaciones where pedido_id in ${pe})`,
+    `delete from public.compensacion_renglones where compensacion_id in (select id from public.compensaciones where pedido_id in ${pe})`,
+    `delete from public.compensaciones where pedido_id in ${pe}`,
+    `delete from public.devoluciones where pedido_id in ${pe}`,
+    `delete from public.avisos where pedido_id in ${pe}`,
+    `delete from public.codigos_acceso where pedido_id in ${pe}`,
+    `delete from public.procesos_incidencias where pedido_id in ${pe}`,
+    `delete from public.dias_inhabiles where motivo like $1 and not fijo`,
     `delete from public.comprobantes where pago_id in ${pa}`,
+    `delete from public.pedido_accesos where pedido_id in ${pe}`,
     `delete from public.movimientos_inventario where pedido_id in ${pe} or variante_id in ${va}`,
     `delete from public.movimientos_puntos where cliente_id in ${cl} or pedido_id in ${pe}`,
     `delete from public.cuenta_puntos where cliente_id in ${cl}`,
