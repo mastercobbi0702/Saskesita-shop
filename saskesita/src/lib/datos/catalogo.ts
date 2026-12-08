@@ -1,7 +1,8 @@
+import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { crearClientePublico } from "@/lib/supabase/publico";
 import { formatearPrecio } from "@/lib/formato";
-import { REVALIDATE_CATALOGO_S } from "@/lib/constantes";
+import { REVALIDATE_CATALOGO_S, REVALIDATE_ESTABLE_S } from "@/lib/constantes";
 import type { Producto } from "@/components/tienda/TarjetaProducto";
 import type { AtributoFicha } from "@/types/database";
 
@@ -181,11 +182,15 @@ async function obtenerCategoriasImpl(): Promise<CategoriaRow[]> {
   return (data as CategoriaRow[] | null) ?? [];
 }
 
-/** Lista las categorías para los menús/filtros (cacheada 60 s). */
-export const obtenerCategorias = unstable_cache(
-  obtenerCategoriasImpl,
-  ["categorias"],
-  { tags: ["catalogo", "categorias"], revalidate: REVALIDATE_CATALOGO_S },
+/**
+ * Lista las categorías para los menús/filtros: cacheada 1 h (se invalida al
+ * editarlas en el panel) y deduplicada dentro del request (Header y Footer).
+ */
+export const obtenerCategorias = cache(
+  unstable_cache(obtenerCategoriasImpl, ["categorias"], {
+    tags: ["catalogo", "categorias"],
+    revalidate: REVALIDATE_ESTABLE_S,
+  }),
 );
 
 /** Productos por página en el catálogo público (C-035: paginación). */

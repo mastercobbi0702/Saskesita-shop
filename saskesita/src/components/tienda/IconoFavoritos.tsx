@@ -13,6 +13,7 @@ export default function IconoFavoritos() {
 
   return (
     <Link
+      prefetch={false}
       href="/favoritos"
       title="Favoritos"
       aria-label={conteo > 0 ? `Favoritos (${conteo})` : "Favoritos"}

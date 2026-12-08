@@ -1,10 +1,5 @@
-import { unstable_cache } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { crearClientePublico } from "@/lib/supabase/publico";
-import {
-  TARIFAS_ENVIO_DEFECTO,
-  UMBRAL_ENVIO_GRATIS_DEFECTO,
-} from "@/lib/constantes";
+import { tieneCookieDeSesion } from "@/lib/auth/cookie-sesion";
 import type { EstadoPedido, MetodoPago, Paqueteria } from "@/types/database";
 
 /**
@@ -12,64 +7,15 @@ import type { EstadoPedido, MetodoPago, Paqueteria } from "@/types/database";
  * Las escrituras viven en `acciones-pedido.ts` (Server Action) y usan las
  * funciones SECURITY DEFINER `crear_pedido` / `obtener_pedido_publico`.
  *
- * Solo `obtenerConfigCheckout` se cachea: su RPC `obtener_config_publica` es
- * pública (security definer) e idéntica para todos. Las lecturas de saldo y de
- * pedido dependen del usuario (RLS / email-secreto) y NO se cachean.
+ * La configuración pública vive en `config-publica.ts` (sin zod, para las
+ * rutas públicas) y se reexporta aquí para no cambiar a sus importadores.
+ * Las lecturas de saldo y de pedido dependen del usuario (RLS / email-secreto)
+ * y NO se cachean.
  */
-
-export interface ConfigCheckout {
-  /** Tarifa por paquetería, ej. { estafeta: 250, fedex: 300, correos: 100 }. */
-  tarifas: Record<Paqueteria, number>;
-  /** Monto a partir del cual el envío es gratis. */
-  umbralEnvioGratis: number;
-  datosBancarios: { banco: string; clabe: string; titular: string } | null;
-  contacto: {
-    whatsapp?: string;
-    email?: string;
-    ciudad?: string;
-    facebook?: string;
-    instagram?: string;
-  } | null;
-}
-
-/** Configuración pública del checkout (sin caché, uso interno). */
-async function obtenerConfigCheckoutImpl(): Promise<ConfigCheckout> {
-  // Cliente sin cookies: lo exige `unstable_cache` (no puede leer datos de
-  // request) y la RPC `obtener_config_publica` es accesible para `anon`.
-  const supabase = crearClientePublico();
-  if (!supabase) {
-    // Sin env (build sin secretos): valores por defecto, sin reventar el build.
-    return {
-      tarifas: { ...TARIFAS_ENVIO_DEFECTO },
-      umbralEnvioGratis: UMBRAL_ENVIO_GRATIS_DEFECTO,
-      datosBancarios: null,
-      contacto: null,
-    };
-  }
-  const { data } = await supabase.rpc("obtener_config_publica");
-  const c = (data ?? {}) as Record<string, unknown>;
-
-  const tarifas =
-    (c.tarifas_envio as Record<Paqueteria, number>) ?? TARIFAS_ENVIO_DEFECTO;
-  const umbral =
-    (c.umbral_envio_gratis as { monto?: number } | undefined)?.monto ??
-    UMBRAL_ENVIO_GRATIS_DEFECTO;
-
-  return {
-    tarifas: { ...TARIFAS_ENVIO_DEFECTO, ...tarifas },
-    umbralEnvioGratis: umbral,
-    datosBancarios:
-      (c.datos_bancarios as ConfigCheckout["datosBancarios"]) ?? null,
-    contacto: (c.contacto as ConfigCheckout["contacto"]) ?? null,
-  };
-}
-
-/** Configuración pública para el checkout (tarifas, umbral, datos bancarios). Cacheada 60 s. */
-export const obtenerConfigCheckout = unstable_cache(
-  obtenerConfigCheckoutImpl,
-  ["config-checkout"],
-  { tags: ["config", "config-checkout"], revalidate: 60 },
-);
+export {
+  obtenerConfigCheckout,
+  type ConfigCheckout,
+} from "@/lib/datos/config-publica";
 
 export interface PedidoPublicoItem {
   producto_nombre: string;
@@ -109,9 +55,11 @@ export interface PedidoPublico {
 
 /**
  * Suma el saldo a favor disponible del cliente con sesión (0 si no hay sesión
- * o no tiene saldo). El RLS limita la lectura a los saldos propios.
+ * o no tiene saldo). El RLS limita la lectura a los saldos propios. Sin cookie
+ * de sesión no se crea cliente ni se consulta la base (Sección 6 · E2).
  */
 export async function obtenerMiSaldoDisponible(): Promise<number> {
+  if (!(await tieneCookieDeSesion())) return 0;
   const supabase = await createClient();
   const { data } = await supabase
     .from("saldos_a_favor")

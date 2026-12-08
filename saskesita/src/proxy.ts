@@ -127,20 +127,26 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   /*
-   * Se ejecuta en todas las rutas EXCEPTO archivos estáticos, optimización de
-   * imágenes, favicon e imágenes comunes. Se mantiene amplio para refrescar la
-   * sesión también en páginas públicas (carrito, checkout, etc.).
+   * Lista NEGATIVA (Sección 6 · E3): el proxy corre en TODA ruta salvo las que
+   * se excluyen aquí, así que cualquier página HTML nueva conserva la CSP por
+   * nonce y el refresco de sesión sin acordarse de nada.
+   *
+   * Se excluyen, porque no son HTML ni necesitan sesión, y el CDN los sirve sin
+   * esperar el arranque en frío del proxy (1.2–1.6 s medidos):
+   *  - `/api/` (cron con CRON_SECRET, salud y webhook firmado; no usan cookies
+   *    de sesión) y `_vercel` (Analytics);
+   *  - robots.txt, sitemap.xml, manifest.webmanifest y opengraph-image;
+   *  - estáticos de Next y archivos de `public/` (imágenes, video y fuentes).
    *
    * Además, siguiendo la guía oficial de CSP, se OMITEN los prefetches de
    * `next/link` (cabeceras `next-router-prefetch` / `purpose: prefetch`): su
    * respuesta es payload RSC, no un documento HTML, así que no necesita nonce
-   * ni CSP, y saltarse el proxy les ahorra el refresco de sesión. La
-   * navegación real (sin esas cabeceras) sí pasa por aquí.
+   * ni CSP. La navegación real (sin esas cabeceras) sí pasa por aquí.
    */
   matcher: [
     {
       source:
-        "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+        "/((?!api/|_next/static|_next/image|_vercel|favicon\\.ico|robots\\.txt|sitemap\\.xml|manifest\\.webmanifest|opengraph-image|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|mp4|webm|woff2?)$).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },

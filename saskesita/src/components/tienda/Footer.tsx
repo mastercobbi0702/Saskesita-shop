@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
@@ -44,7 +44,12 @@ function enlaceWeb(url?: string): string | null {
  * Server Component: lee los datos de contacto/redes reales de la configuración.
  */
 export default async function Footer() {
-  const config = await obtenerConfigCheckout();
+  // Configuración y categorías en paralelo (las dos cacheadas y deduplicadas
+  // con cache() en el mismo request que el Header).
+  const [config, categorias] = await Promise.all([
+    obtenerConfigCheckout(),
+    obtenerCategorias(),
+  ]);
   // null cuando el número no está configurado o es el marcador del seed: en ese
   // caso NO renderizamos el enlace (evitamos un wa.me muerto).
   const whatsappHref = enlaceWhatsApp(config.contacto?.whatsapp);
@@ -53,7 +58,6 @@ export default async function Footer() {
   const instagramHref = enlaceWeb(config.contacto?.instagram);
 
   // Columna "Tienda" dinámica: primeras categorías activas + Preventas.
-  const categorias = await obtenerCategorias();
   const columnas = [
     {
       titulo: "Tienda",
@@ -109,6 +113,7 @@ export default async function Footer() {
                         permanente (con leve separación) para ser perceptibles
                         sin depender del contraste de color. */}
                     <Link
+                      prefetch={false}
                       href={enlace.href}
                       className="underline underline-offset-2 transition-colors hover:text-dorado"
                     >
