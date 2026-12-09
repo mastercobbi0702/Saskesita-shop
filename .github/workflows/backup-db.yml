@@ -42,15 +42,17 @@ jobs:
           # Versión FIJA (no `latest`): con `latest`, setup-cli consulta la API de
           # GitHub para resolver la última release y choca con su rate limit
           # ("Failed to resolve latest Supabase CLI release: rate limit exceeded").
-          # Fijar la versión evita esa llamada.
-          version: 2.105.0
+          # Fijar la versión evita esa llamada. Misma versión que pruebas-bd.yml.
+          version: 3.5.0
 
       - name: Generar dump lógico
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           test -n "$SUPABASE_DB_URL" || { echo "Falta el secret SUPABASE_DB_URL"; exit 1; }
-          supabase db dump --db-url "$SUPABASE_DB_URL" -f "backup-$(date +%F).sql"
+          # CLI v3: `--remote=<url>` sustituye a `--db-url` (obsoleto); sin
+          # destino, `db dump` volcaría la base LOCAL.
+          supabase db dump --remote="$SUPABASE_DB_URL" -f "backup-$(date +%F).sql"
 
       - name: Cifrar con GPG
         env:
