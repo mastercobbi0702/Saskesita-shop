@@ -75,6 +75,7 @@ interface RowVariante {
   sku?: string | null;
   precio_override: number | null;
   activo?: boolean;
+  detalles_empaque?: string | null;
   inventario: RowInventario | RowInventario[] | null;
 }
 interface RowCategoria {
@@ -92,6 +93,8 @@ interface RowProducto {
   precio_base: number;
   es_preventa: boolean;
   anticipo_pct: number | null;
+  anticipo_minimo_monto?: number | null;
+  pais_origen?: string | null;
   fecha_estimada_llegada?: string | null;
   imagenes?: string[] | null;
   categorias: RowCategoria | RowCategoria[] | null;
@@ -349,6 +352,8 @@ export interface VarianteDetalle {
   sku: string | null;
   precio: number;
   stock: number;
+  /** Detalles del empaque (A.5, RL-13). */
+  detallesEmpaque: string | null;
 }
 export interface ProductoDetalle {
   id: string;
@@ -360,6 +365,9 @@ export interface ProductoDetalle {
   precioBase: number;
   esPreventa: boolean;
   anticipoPct: number | null;
+  anticipoMinimoMonto: number | null;
+  /** País de origen (LFPC 33); null si la dueña no lo capturó. */
+  paisOrigen: string | null;
   fechaEstimada: string | null;
   categoriaNombre: string;
   categoriaSlug: string | null;
@@ -378,7 +386,7 @@ async function obtenerProductoPorSlugImpl(
   const { data } = await supabase
     .from("productos")
     .select(
-      "id,nombre,slug,descripcion,marca,atributos,precio_base,es_preventa,anticipo_pct,fecha_estimada_llegada,imagenes,categorias(nombre,slug,icono),variantes(id,talla,color,sku,precio_override,activo,inventario(stock_actual,stock_reservado))",
+      "id,nombre,slug,descripcion,marca,atributos,precio_base,es_preventa,anticipo_pct,anticipo_minimo_monto,pais_origen,fecha_estimada_llegada,imagenes,categorias(nombre,slug,icono),variantes(id,talla,color,sku,precio_override,activo,detalles_empaque,inventario(stock_actual,stock_reservado))",
     )
     .eq("slug", slug)
     .eq("estado", "activo")
@@ -397,6 +405,7 @@ async function obtenerProductoPorSlugImpl(
       sku: v.sku ?? null,
       precio: v.precio_override ?? row.precio_base,
       stock: stockDeVariante(v),
+      detallesEmpaque: v.detalles_empaque?.trim() || null,
     }));
 
   return {
@@ -409,6 +418,8 @@ async function obtenerProductoPorSlugImpl(
     precioBase: row.precio_base,
     esPreventa: row.es_preventa,
     anticipoPct: row.anticipo_pct,
+    anticipoMinimoMonto: row.anticipo_minimo_monto ?? null,
+    paisOrigen: row.pais_origen?.trim() || null,
     fechaEstimada: row.fecha_estimada_llegada ?? null,
     categoriaNombre: cat?.nombre ?? "Producto",
     categoriaSlug: cat?.slug ?? null,

@@ -15,6 +15,7 @@ vi.mock("@/lib/datos/acciones-mi-pedido", () => ({
   olvidarDispositivoAction: vi.fn(),
 }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/datos/acciones-pedido", () => ({ iniciarPagoMercadoPagoAction: vi.fn() }));
 
 import { VistaMiPedido } from "@/components/pedido/VistaMiPedido";
 import type { ConfigCheckout } from "@/lib/datos/config-publica";
@@ -24,6 +25,7 @@ const config: ConfigCheckout = {
   tarifas: { estafeta: 200, fedex: 250, correos: 100 }, umbralEnvioGratis: 3000, datosBancarios: null,
   contacto: null, proveedor: null, tiemposEntrega: null, tarifasDesde4: {}, horario: null,
   mercadoPagoActivo: false, pedidoConfiableActivo: true, plazosPublicos: null, terminosVersionVigente: "1.0",
+  preventaNoLiquidada: "saldo_a_favor", penaTope: "todo_lo_adelantado", legado: "saldo_a_favor",
 };
 
 const pago = (extra: Partial<PagoMiPedido> = {}): PagoMiPedido => ({
@@ -80,6 +82,22 @@ describe("«Por pagar ahora» (F12)", () => {
       pago: pago({ tipo: "contra_entrega", puede_subir: false, motivo_no_subir: "PAGO_NO_ACEPTA_COMPROBANTE" }),
     } as MiPedido;
     expect(html(contraEntrega)).not.toContain("Por pagar ahora");
+  });
+});
+
+describe("«Pagar ahora» de Mercado Pago (3h, C-005)", () => {
+  const mp = (extra: Partial<MiPedido> = {}) =>
+    ({ ...base, metodo_pago: "mercadopago", pago: pago({ tipo: "mercadopago", puede_subir: false, motivo_no_subir: "PAGO_NO_ACEPTA_COMPROBANTE" }), ...extra }) as MiPedido;
+
+  it("va dentro del único «Completa tu pago» mientras el pedido espera el pago inicial", () => {
+    const t = html(mp());
+    expect(t.split("Completa tu pago").length - 1).toBe(1);
+    expect(t).toContain("Pagar ahora");
+  });
+
+  it("no aparece con transferencia ni con un pedido que ya no espera el pago", () => {
+    expect(html(base)).not.toContain("Pagar ahora");
+    expect(html(mp({ estado: "cancelado", paso: "cancelado" }))).not.toContain("Pagar ahora");
   });
 });
 

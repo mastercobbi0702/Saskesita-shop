@@ -58,6 +58,20 @@ const MENSAJES = {
   VARIANTE_INEXISTENTE: "Una pieza de tu carrito ya no existe. Quítala e inténtalo de nuevo.",
   INVENTARIO_INEXISTENTE:
     "No encontramos el inventario de una de las piezas. Escríbenos por WhatsApp.",
+  // De `crear_pedido` (0036); 3h los saca de la tabla local de `crearPedidoAction`.
+  NOMBRE_REQUERIDO: "Falta tu nombre.",
+  CARRITO_VACIO: "Tu carrito está vacío.",
+  PAQUETERIA_INVALIDA: "Selecciona una paquetería válida.",
+  METODO_INVALIDO: "Selecciona un método de pago válido.",
+  DIRECCION_REQUERIDA: "Completa tu dirección de envío.",
+  PRODUCTO_NO_DISPONIBLE: "Uno de los productos ya no está disponible.",
+  CANTIDAD_EXCEDIDA: "Puedes pedir hasta 99 piezas de cada producto.",
+  LIMITE_PIEZAS_EXCEDIDO: "Puedes pedir hasta 20 piezas por pedido.",
+  CONTRA_ENTREGA_FUERA_ZONA: "El pago contra entrega solo está disponible en Acapulco.",
+  CUPON_INVALIDO: "El cupón no es válido.",
+  CUPON_EXPIRADO: "El cupón ya expiró.",
+  CUPON_AGOTADO: "El cupón llegó a su límite de usos.",
+  CUPON_MINIMO_NO_ALCANZADO: "Tu compra no alcanza el mínimo del cupón.",
   // 3c
   SIN_ACCESO:
     "No pudimos abrir este pedido. Abre el enlace de tu correo o recupéralo con tu correo.",

@@ -1,0 +1,231 @@
+/**
+ * 3h · Contrato de `crearPedidoAction` (spec §3.8, mapa §1 «3h»):
+ *  - compuerta `version_esquema() ≥ 36` y service role, o «mantenimiento»;
+ *  - Mercado Pago solo con token y bandera (METODO_NO_DISPONIBLE);
+ *  - con la tienda encendida, exige la casilla de privacidad (la BD no la guarda);
+ *  - llama `crear_pedido` con service role y el `auth_uid` de `auth.getUser()`;
+ *  - el anticipo viaja solo si se eligió (y con 2 decimales);
+ *  - fija `sk_token` con la vida que da `abrir_acceso`;
+ *  - `after(procesarAvisos({pedidoId}))` y NINGÚN correo directo;
+ *  - con Mercado Pago, devuelve el enlace de pago;
+ *  - los códigos de negocio se traducen con el `mensajeDeError` REAL (residual 3 de 3g).
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+const m = vi.hoisted(() => ({
+  after: vi.fn(),
+  versionEsquema: vi.fn(),
+  crearClienteAdmin: vi.fn(),
+  getUser: vi.fn(),
+  obtenerConfigCheckout: vi.fn(),
+  crearPreferencia: vi.fn(),
+  fijarCookieAcceso: vi.fn(),
+  procesarAvisos: vi.fn(),
+  dentroDelLimite: vi.fn(),
+  capturarError: vi.fn(),
+  enviarCorreo: vi.fn(),
+}));
+
+vi.mock("next/server", () => ({ after: m.after }));
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ origin: "https://tienda.test" }),
+  cookies: async () => ({ get: () => undefined, set: vi.fn() }),
+}));
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { getUser: m.getUser } }) }));
+vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: m.crearClienteAdmin }));
+vi.mock("@/lib/datos/pedidos", () => ({ obtenerConfigCheckout: m.obtenerConfigCheckout, obtenerPedidoPublico: vi.fn() }));
+vi.mock("@/lib/datos/version-esquema", () => ({ versionEsquema: m.versionEsquema, ESQUEMA_MINIMO: 36 }));
+vi.mock("@/lib/pagos/mercadopago", () => ({
+  mercadoPagoActivo: (c: { mercadoPagoActivo: boolean }) => c.mercadoPagoActivo,
+  crearPreferencia: m.crearPreferencia,
+}));
+vi.mock("@/lib/acceso/cookie", () => ({ fijarCookieAcceso: m.fijarCookieAcceso, leerTokenPedido: vi.fn(), olvidarCookie: vi.fn() }));
+vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: m.procesarAvisos }));
+vi.mock("@/lib/seguridad/rate-limit", () => ({ dentroDelLimite: m.dentroDelLimite, ipDeCabeceras: async () => "1.2.3.4" }));
+vi.mock("@/lib/observabilidad", () => ({ capturarError: m.capturarError }));
+vi.mock("@/lib/correo/resend", () => ({ correoActivo: () => true, enviarCorreo: m.enviarCorreo }));
+
+import { crearPedidoAction, type EntradaPedido } from "@/lib/datos/acciones-pedido";
+import { mensajeDeError } from "@/lib/errores/codigos";
+
+const MANTENIMIENTO = "La tienda está en mantenimiento. Inténtalo de nuevo en unos minutos.";
+const RESPUESTA = { numero: "SK-01023", token: "skp_abc", a_pagar_hoy: 1050, pago_vence_en: "2026-12-02T18:00:00Z" };
+const ENTRADA: EntradaPedido = {
+  email: "ana@ejemplo.com",
+  nombre: "Ana",
+  direccion: { calle: "Calle 1", ciudad: "Acapulco", estado: "Guerrero", cp: "39300" },
+  paqueteria: "estafeta",
+  metodoPago: "transferencia_manual",
+  items: [
+    { varianteId: "v1", cantidad: 1 },
+    { varianteId: "v2", cantidad: 1, anticipo: 450.556 },
+  ],
+};
+
+function fakeAdmin(rpcs: Record<string, { data: unknown; error: unknown }>) {
+  const rpc = vi.fn(async (nombre: string, ..._args: unknown[]) => rpcs[nombre] ?? { data: null, error: null });
+  const single = vi.fn(async () => ({ data: { id: "pedido-uuid" }, error: null }));
+  const from = vi.fn(() => ({ select: () => ({ eq: () => ({ single }) }) }));
+  return { rpc, from };
+}
+
+let admin: ReturnType<typeof fakeAdmin>;
+beforeEach(() => {
+  for (const f of Object.values(m)) f.mockReset();
+  m.versionEsquema.mockResolvedValue(36);
+  admin = fakeAdmin({
+    crear_pedido: { data: RESPUESTA, error: null },
+    abrir_acceso: { data: { numero: "SK-01023", expira_en: "2026-12-28T00:00:00Z" }, error: null },
+  });
+  m.crearClienteAdmin.mockReturnValue(admin);
+  m.getUser.mockResolvedValue({ data: { user: null } });
+  m.obtenerConfigCheckout.mockResolvedValue({ pedidoConfiableActivo: false, mercadoPagoActivo: false });
+  m.dentroDelLimite.mockResolvedValue(true);
+});
+
+describe("3h · crearPedidoAction", () => {
+  it("con un esquema anterior a 0036 responde mantenimiento y alerta", async () => {
+    m.versionEsquema.mockResolvedValue(35);
+    expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: MANTENIMIENTO });
+    expect(m.capturarError).toHaveBeenCalledWith("pedido.crear.esquema_viejo", expect.anything());
+    expect(m.crearClienteAdmin).not.toHaveBeenCalled();
+    // Sin la función (antes de la 0036) o con la BD caída, versionEsquema lanza: también mantenimiento.
+    m.versionEsquema.mockRejectedValue(new Error("version_esquema: no existe"));
+    expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: MANTENIMIENTO });
+    expect(m.crearClienteAdmin).not.toHaveBeenCalled();
+  });
+
+  it("sin service role responde mantenimiento", async () => {
+    m.crearClienteAdmin.mockReturnValue(null);
+    expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: MANTENIMIENTO });
+  });
+
+  it("Mercado Pago apagado: METODO_NO_DISPONIBLE sin llamar a la BD", async () => {
+    expect(await crearPedidoAction({ ...ENTRADA, metodoPago: "mercadopago" })).toEqual({
+      ok: false,
+      error: mensajeDeError("METODO_NO_DISPONIBLE"),
+    });
+    expect(admin.rpc).not.toHaveBeenCalledWith("crear_pedido", expect.anything());
+  });
+
+  it("tienda encendida sin la casilla de privacidad: no crea el pedido", async () => {
+    m.obtenerConfigCheckout.mockResolvedValue({ pedidoConfiableActivo: true, mercadoPagoActivo: false });
+    const r = await crearPedidoAction({ ...ENTRADA, aceptaTerminos: true });
+    expect(r).toEqual({ ok: false, error: "Para continuar, confirma que leíste el Aviso de privacidad." });
+    expect(admin.rpc).not.toHaveBeenCalledWith("crear_pedido", expect.anything());
+  });
+
+  it("camino feliz: service role, auth_uid, casillas, anticipo, cookie, avisos y sin correo directo", async () => {
+    m.getUser.mockResolvedValue({ data: { user: { id: "u-1" } } });
+    const r = await crearPedidoAction({ ...ENTRADA, aceptaTerminos: true, aceptaPrivacidad: true, aceptaPenaPreventa: true });
+    expect(r).toEqual({ ok: true, numero: "SK-01023", urlPago: null });
+    expect(m.dentroDelLimite).toHaveBeenCalledWith(admin, "checkout:1.2.3.4", 20, 60);
+    const [, args] = admin.rpc.mock.calls.find(([n]) => n === "crear_pedido")!;
+    const payload = (args as { payload: Record<string, unknown> }).payload;
+    expect(payload).toMatchObject({ auth_uid: "u-1", acepta_terminos: true, acepta_privacidad: true, acepta_pena_preventa: true });
+    expect(payload.items).toEqual([
+      { variante_id: "v1", cantidad: 1 },
+      { variante_id: "v2", cantidad: 1, anticipo: 450.56 },
+    ]);
+    expect(admin.rpc).toHaveBeenCalledWith("abrir_acceso", { p_token: "skp_abc" });
+    expect(m.fijarCookieAcceso).toHaveBeenCalledWith("SK-01023", "skp_abc", "2026-12-28T00:00:00Z");
+    expect(m.after).toHaveBeenCalledTimes(1);
+    await (m.after.mock.calls[0][0] as () => Promise<void>)();
+    expect(m.procesarAvisos).toHaveBeenCalledWith({ pedidoId: "pedido-uuid" });
+    expect(m.enviarCorreo).not.toHaveBeenCalled();
+    expect(m.crearPreferencia).not.toHaveBeenCalled();
+  });
+
+  it("Mercado Pago encendido: crea la preferencia con el monto y el plazo del servidor", async () => {
+    m.obtenerConfigCheckout.mockResolvedValue({ pedidoConfiableActivo: false, mercadoPagoActivo: true });
+    m.crearPreferencia.mockResolvedValue({ url: "https://mp/pago" });
+    const r = await crearPedidoAction({ ...ENTRADA, metodoPago: "mercadopago" });
+    expect(r).toEqual({ ok: true, numero: "SK-01023", urlPago: "https://mp/pago" });
+    expect(m.crearPreferencia).toHaveBeenCalledWith({
+      numero: "SK-01023",
+      descripcion: "Pedido SK-01023 · Saskesita",
+      monto: 1050,
+      email: "ana@ejemplo.com",
+      baseUrl: "https://tienda.test",
+      venceEn: "2026-12-02T18:00:00Z",
+    });
+  });
+
+  it("Mercado Pago lanza (corte de red): el pedido ya existe, responde ok sin enlace y alerta", async () => {
+    m.obtenerConfigCheckout.mockResolvedValue({ pedidoConfiableActivo: false, mercadoPagoActivo: true });
+    const corte = new TypeError("fetch failed");
+    m.crearPreferencia.mockRejectedValue(corte);
+    const r = await crearPedidoAction({ ...ENTRADA, metodoPago: "mercadopago" });
+    expect(r).toEqual({ ok: true, numero: "SK-01023", urlPago: null });
+    expect(m.capturarError).toHaveBeenCalledWith("pago.mp.iniciar_fallo", corte, { numero: "SK-01023" });
+  });
+
+  it("errores: los de negocio se traducen sin alertar; los inesperados alertan", async () => {
+    admin.rpc.mockImplementation(async (n: string) =>
+      n === "crear_pedido" ? { data: null, error: { message: "FALTA_ACEPTAR_TERMINOS" } } : { data: null, error: null },
+    );
+    expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: mensajeDeError("FALTA_ACEPTAR_TERMINOS") });
+    expect(m.capturarError).not.toHaveBeenCalled();
+
+    admin.rpc.mockImplementation(async (n: string) =>
+      n === "crear_pedido" ? { data: null, error: { message: "algo raro" } } : { data: null, error: null },
+    );
+    expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: "No se pudo crear el pedido. Inténtalo de nuevo." });
+    expect(m.capturarError).toHaveBeenCalledWith("pedido.crear.fallo_inesperado", expect.anything(), { codigo: "" });
+  });
+
+  it("un interbloqueo (40P01) se reintenta UNA vez; si se repite, mensaje genérico con alerta", async () => {
+    let llamadas = 0;
+    admin.rpc.mockImplementation(async (n: string) => {
+      if (n === "abrir_acceso") return { data: { numero: "SK-01023", expira_en: "2026-12-28T00:00:00Z" }, error: null };
+      if (n !== "crear_pedido") return { data: null, error: null };
+      llamadas += 1;
+      return llamadas === 1
+        ? { data: null, error: { code: "40P01", message: "deadlock detected" } }
+        : { data: RESPUESTA, error: null };
+    });
+    expect(await crearPedidoAction(ENTRADA)).toMatchObject({ ok: true, numero: "SK-01023" });
+    expect(llamadas).toBe(2);
+
+    llamadas = 0;
+    admin.rpc.mockImplementation(async (n: string) => {
+      if (n !== "crear_pedido") return { data: null, error: null };
+      llamadas += 1;
+      return { data: null, error: { code: "40P01", message: "deadlock detected" } };
+    });
+    expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: "No se pudo crear el pedido. Inténtalo de nuevo." });
+    expect(llamadas).toBe(2);
+    expect(m.capturarError).toHaveBeenCalledWith("pedido.crear.fallo_inesperado", expect.anything(), { codigo: "40P01" });
+  });
+
+  it("un error de Postgres que no es de negocio (22P02) da el mensaje genérico aunque cite un código", async () => {
+    admin.rpc.mockImplementation(async (n: string) =>
+      n === "crear_pedido"
+        ? { data: null, error: { code: "22P02", message: 'invalid input syntax for type integer: "SIN_STOCK"' } }
+        : { data: null, error: null },
+    );
+    expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: "No se pudo crear el pedido. Inténtalo de nuevo." });
+    expect(m.capturarError).toHaveBeenCalledWith("pedido.crear.fallo_inesperado", expect.anything(), { codigo: "22P02" });
+  });
+
+  // Residual 3 de 3g: antes cada código de `crear_pedido` caía a una tabla local de la acción.
+  it.each([
+    "CANTIDAD_EXCEDIDA", "CARRITO_VACIO", "CONTRA_ENTREGA_FUERA_ZONA", "CUPON_AGOTADO", "CUPON_EXPIRADO",
+    "CUPON_INVALIDO", "CUPON_MINIMO_NO_ALCANZADO", "DIRECCION_REQUERIDA", "LIMITE_PIEZAS_EXCEDIDO",
+    "METODO_INVALIDO", "NOMBRE_REQUERIDO", "PAQUETERIA_INVALIDA", "PRODUCTO_NO_DISPONIBLE",
+    "EMAIL_INVALIDO", "VARIANTE_INEXISTENTE", "VARIANTE_DUPLICADA", "SIN_STOCK", "DEMASIADOS_INTENTOS",
+    "PREVENTA_SIN_CONTRA_ENTREGA", "CUPON_NO_APLICA_PREVENTA", "ANTICIPO_INVALIDO", "ANTICIPO_FUERA_DE_RANGO",
+    "PREVENTA_SIN_FECHA", "DEMASIADOS_PEDIDOS_SIN_PAGO", "DEMASIADOS_PEDIDOS_ABIERTOS", "METODO_NO_DISPONIBLE",
+    "FALTA_ACEPTAR_TERMINOS", "FALTA_ACEPTAR_PENA_PREVENTA",
+  ])("el código %s de crear_pedido se traduce a su mensaje propio, sin alertar", async (codigo) => {
+    admin.rpc.mockImplementation(async (n: string) =>
+      n === "crear_pedido" ? { data: null, error: { code: "P0001", message: codigo } } : { data: null, error: null },
+    );
+    const r = await crearPedidoAction(ENTRADA);
+    expect(r).toEqual({ ok: false, error: mensajeDeError(codigo) });
+    expect(mensajeDeError(codigo)).not.toBe(mensajeDeError("NO_EXISTE_ESTE_CODIGO"));
+    expect(m.capturarError).not.toHaveBeenCalled();
+  });
+});

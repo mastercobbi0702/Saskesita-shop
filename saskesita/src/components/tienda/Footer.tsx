@@ -200,7 +200,7 @@ export default async function Footer() {
           {/* Sellos de pago (mismos SVG que el checkout, heredan este gris). */}
           <span className="flex items-center gap-2">
             <span aria-hidden="true">💳</span>
-            <SellosPago mpActivo={mercadoPagoActivo()} />
+            <SellosPago mpActivo={mercadoPagoActivo(config)} />
           </span>
         </div>
       </div>

@@ -144,7 +144,7 @@ test.describe("Checkout", () => {
     // se OCULTA para no crear pedidos sin cobro. Reaparece sola al definir el
     // token. SPEI sigue oculto (sin flujo de conciliación).
     await expect(
-      page.getByText("Tarjeta / Meses sin intereses / OXXO"),
+      page.getByText("Tarjeta o meses sin intereses"),
     ).toHaveCount(0);
     await expect(
       page.getByText("Transferencia manual", { exact: true }),

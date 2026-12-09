@@ -1,11 +1,18 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
 import { ContenidoLegal } from "@/components/legales/contenido-legal";
+import { QuienTeVende } from "@/components/legal/QuienTeVende";
 import { obtenerContenidoLegal } from "@/lib/datos/legales";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
+import { obtenerTerminos } from "@/lib/datos/terminos";
+import { resolverTerminos } from "@/lib/legales/pagina-terminos";
+import { formatearInstante } from "@/lib/fechas";
 
 export const metadata: Metadata = {
   title: "Términos y Condiciones · Saskesita",
   description:
-    "Términos y Condiciones de Saskesita Shop: preventas, mercancía en stock, envíos, garantía, entregas personales, almacenamiento y horarios de atención.",
+    "Términos y condiciones de compra en la tienda web de Saskesita: preventas, pagos, envíos, cancelaciones y contacto.",
   alternates: { canonical: "/legal/terminos" },
 };
 
@@ -13,12 +20,49 @@ const H2 = "mt-10 font-serif text-[22px] font-medium text-tinta";
 const UL = "mt-3 list-disc space-y-2 pl-6";
 
 /**
- * Términos y Condiciones. Si la administradora guardó un contenido en
- * `configuracion.legal_terminos` (/panel/legales) se renderiza ese texto con
- * el mini-formato; si la clave no existe, se muestra el TEXTO OFICIAL
- * hardcodeado de abajo (fallback: el documento original nunca desaparece).
+ * Términos y Condiciones.
+ * - Con la tienda encendida (fase 3): la versión publicada en
+ *   `terminos_versiones`; `?v=<version>` muestra la que aceptó la clienta
+ *   (A.3; la enlazan los correos de 3f). Versión mala o inexistente → 404.
+ * - Sin ella: el texto editable `legal_terminos` (/panel/legales) o, si no
+ *   existe, el TEXTO OFICIAL hardcodeado de abajo (el documento original nunca
+ *   desaparece).
  */
-export default async function TerminosPage() {
+export default async function TerminosPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ v?: string | string[] }>;
+}) {
+  const [{ v }, config] = await Promise.all([searchParams, obtenerConfigCheckout()]);
+  const pagina = await resolverTerminos({ activo: config.pedidoConfiableActivo, pedida: v, leer: obtenerTerminos });
+  if (pagina.tipo === "no_existe") notFound();
+
+  if (pagina.tipo === "version") {
+    const { terminos, vigente } = pagina;
+    return (
+      <article className="mx-auto max-w-[820px] px-7 py-12 text-[#4a463f] leading-relaxed">
+        <p className="mb-2 text-[12px] uppercase tracking-[0.3em] text-dorado-osc">Legal</p>
+        <h1 className="font-serif text-[34px] font-medium text-tinta">Términos y condiciones</h1>
+        <div className="mt-5">
+          <QuienTeVende config={config} />
+        </div>
+        {vigente && vigente !== terminos.version && (
+          <p role="note" className="mt-5 rounded-[12px] border border-linea bg-crema p-4 text-[13px]">
+            Estás viendo la versión {terminos.version}, publicada el{" "}
+            {formatearInstante(terminos.publicado_en, { day: "numeric", month: "long", year: "numeric" })}.{" "}
+            <Link href="/legal/terminos" className="text-rosa-osc underline">
+              Ver la versión vigente
+            </Link>
+            .
+          </p>
+        )}
+        <div className="mt-5">
+          <ContenidoLegal contenido={terminos.texto} />
+        </div>
+      </article>
+    );
+  }
+
   const contenido = await obtenerContenidoLegal("legal_terminos");
 
   return (
