@@ -9353,6 +9353,183 @@ select cron.schedule('mantenimiento-saskesita', '30 10 * * *',
 
 
 
+-- >>> 0036 §G panel de cobro (3i)
+
+-- ── G1 · rechazar_revision: el cargo de envío extra huérfano (3d n.º 21) ───────────
+-- Misma firma y mismos permisos que en §B; esta definición va después y gana.
+create or replace function public.rechazar_revision(
+  p_pago_id uuid,
+  p_comprobante_ids uuid[],
+  p_motivo text,
+  p_tipo text default 'otro',
+  p_faltante numeric default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pago      record;
+  v_estado    public.estado_pedido;
+  v_lista     timestamptz;
+  v_ronda     uuid[];
+  v_num       smallint;
+  v_motivo    text := btrim(coalesce(p_motivo, ''));
+  v_faltante  numeric := case when p_tipo = 'monto_incompleto' then round(p_faltante, 2) end;
+  v_vence     timestamptz;
+  v_restantes int;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  if char_length(v_motivo) not between 5 and 500
+     or p_tipo is null or p_tipo not in ('otro', 'monto_incompleto')
+     or (p_tipo = 'monto_incompleto' and coalesce(p_faltante, 0) <= 0) then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+
+  -- Locks (§3.1): pago → pedido → comprobantes.
+  select id, pedido_id, tipo, concepto, estado, vence_en into v_pago
+    from public.pagos where id = p_pago_id for update;
+  if not found then raise exception 'PAGO_INEXISTENTE'; end if;
+  if v_pago.tipo <> 'transferencia_manual' then raise exception 'METODO_NO_VALIDABLE_MANUALMENTE'; end if;
+  select estado, preventa_lista_en into v_estado, v_lista from public.pedidos where id = v_pago.pedido_id for update;
+  select coalesce(array_agg(c.id order by c.id), '{}') into v_ronda
+    from (select id from public.comprobantes
+           where pago_id = p_pago_id and estado_revision = 'en_revision'
+           order by id for update) c;
+
+  if cardinality(v_ronda) = 0 or v_pago.estado <> 'pendiente' then
+    return jsonb_build_object('ok', false, 'ya_revisado', true);
+  end if;
+  if v_ronda is distinct from (select coalesce(array_agg(distinct x order by x), '{}')
+                                 from unnest(p_comprobante_ids) x) then
+    raise exception 'REVISION_CAMBIO';
+  end if;
+
+  select max(ronda) into v_num from public.comprobantes where id = any(v_ronda);
+  update public.comprobantes
+     set estado_revision = 'rechazado', motivo_rechazo = v_motivo, tipo_rechazo = p_tipo,
+         faltante = v_faltante, revisado_por = auth.uid(), revisado_en = now()
+   where id = any(v_ronda);
+
+  -- 3i · Un cargo de envío extra que ya no se puede pagar se cierra en vez de pedir otro
+  -- comprobante: la preventa ya llegó (el saldo toma su lugar; MIXTO_NO_ATRASADO) o el pedido
+  -- salió de preventa_anticipo. Sin plazo nuevo, sin aviso «comprobante_rechazado» y sin tocar
+  -- el estado del pedido; deja libre uq_pagos_envio_extra_pendiente.
+  if v_pago.concepto = 'envio_extra' and (v_lista is not null or v_estado <> 'preventa_anticipo') then
+    update public.pagos set cerrado_en = now(), cerrado_motivo = 'sistema' where id = p_pago_id;
+    return jsonb_build_object('ok', true, 'vence_en', null, 'cerrado', true);
+  end if;
+
+  v_vence := v_pago.vence_en;
+  if v_estado <> 'cancelado' then
+    -- Plazo nuevo de al menos 48 h (§6); el recordatorio se rearma solo si
+    -- queda ventana para él más 12 h.
+    v_vence := greatest(coalesce(v_pago.vence_en, now()),
+                        now() + make_interval(hours => public._plazo('reintento_horas')::int));
+    update public.pagos
+       set vence_en = v_vence,
+           recordatorio_en = case
+             when v_vence - now() > make_interval(hours => public._plazo('recordatorio_horas_antes')::int + 12)
+               then null else recordatorio_en end
+     where id = p_pago_id;
+    if v_estado = 'por_validar' then
+      perform set_config('saskesita.aviso_especifico', 'on', true);
+      update public.pedidos
+         set estado = case when v_pago.concepto = 'saldo' then 'preventa_anticipo'::public.estado_pedido
+                           else 'pendiente_pago'::public.estado_pedido end
+       where id = v_pago.pedido_id;
+      perform set_config('saskesita.aviso_especifico', 'off', true);
+    end if;
+  end if;
+
+  -- Tope de 3 rondas rechazadas; las de monto incompleto no cuentan (A.5).
+  select greatest(0, public._plazo('max_rechazos')::int - count(distinct ronda)::int) into v_restantes
+    from public.comprobantes
+   where pago_id = p_pago_id and estado_revision = 'rechazado'
+     and coalesce(tipo_rechazo, 'otro') <> 'monto_incompleto';
+
+  perform public._encolar_aviso(v_pago.pedido_id, 'comprobante_rechazado', 'clienta',
+    jsonb_strip_nulls(jsonb_build_object('pago_id', p_pago_id, 'motivo', v_motivo, 'vence_en', v_vence,
+                                         'intentos_restantes', v_restantes, 'faltante', v_faltante)),
+    'rech:' || p_pago_id || ':' || v_num, now() + interval '48 hours');
+
+  return jsonb_build_object('ok', true, 'vence_en', v_vence, 'intentos_restantes', v_restantes);
+end;
+$$;
+revoke all on function public.rechazar_revision(uuid, uuid[], text, text, numeric) from public, anon, authenticated;
+grant execute on function public.rechazar_revision(uuid, uuid[], text, text, numeric) to authenticated;
+
+-- ── G2 · cerrar_revision_sin_aviso: no bajar el pedido por un envío extra ────────────
+-- Misma firma y permisos que en §B; esta definición va después y gana. Hermana de G1.
+create or replace function public.cerrar_revision_sin_aviso(p_pago_id uuid, p_motivo text, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pago   record;
+  v_estado public.estado_pedido;
+  v_lista  timestamptz;
+  v_ronda  uuid[];
+  v_nota   text := btrim(coalesce(p_nota, ''));
+begin
+  if not public.es_personal('{administradora}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  if p_motivo is null
+     or p_motivo not in ('no_corresponde', 'duplicado', 'sin_deposito_en_estado_de_cuenta')
+     or char_length(v_nota) not between 5 and 500 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+
+  select id, pedido_id, tipo, concepto, estado into v_pago
+    from public.pagos where id = p_pago_id for update;
+  if not found then raise exception 'PAGO_INEXISTENTE'; end if;
+  if v_pago.tipo <> 'transferencia_manual' then raise exception 'METODO_NO_VALIDABLE_MANUALMENTE'; end if;
+  select estado, preventa_lista_en into v_estado, v_lista from public.pedidos where id = v_pago.pedido_id for update;
+  select coalesce(array_agg(c.id order by c.id), '{}') into v_ronda
+    from (select id from public.comprobantes
+           where pago_id = p_pago_id and estado_revision = 'en_revision'
+           order by id for update) c;
+  if cardinality(v_ronda) = 0 or v_pago.estado <> 'pendiente' then
+    return jsonb_build_object('ok', false, 'ya_revisado', true);
+  end if;
+
+  -- La bitácora de comprobantes (3a) guarda quién y cuándo; el motivo queda en la fila.
+  update public.comprobantes
+     set estado_revision = 'archivado', motivo_rechazo = p_motivo || ' · ' || v_nota,
+         revisado_por = auth.uid(), revisado_en = now()
+   where id = any(v_ronda);
+
+  -- I1: sin ronda abierta, el pedido deja de estar en por_validar. El cargo envio_extra nunca lo
+  -- movió a por_validar (_comprobantes_despues_insertar), así que cerrarlo no lo devuelve: con la
+  -- ronda del saldo aún en revisión, bajarlo a pendiente_pago dejaría el saldo sin aprobar.
+  if v_estado = 'por_validar' and v_pago.concepto <> 'envio_extra' then
+    perform set_config('saskesita.aviso_especifico', 'on', true);
+    update public.pedidos
+       set estado = case when v_pago.concepto = 'saldo' then 'preventa_anticipo'::public.estado_pedido
+                         else 'pendiente_pago'::public.estado_pedido end
+     where id = v_pago.pedido_id;
+    perform set_config('saskesita.aviso_especifico', 'off', true);
+  end if;
+
+  -- Mismo criterio que G1: un cargo de envío extra que ya no se puede pagar se cierra; si no,
+  -- queda pendiente y vivo en v_pagos_esperando (_cerrar_envio_extra ya corrió en la llegada).
+  if v_pago.concepto = 'envio_extra' and (v_lista is not null or v_estado <> 'preventa_anticipo') then
+    update public.pagos set cerrado_en = now(), cerrado_motivo = 'sistema' where id = p_pago_id;
+  end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.cerrar_revision_sin_aviso(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.cerrar_revision_sin_aviso(uuid, text, text) to authenticated;
+
+-- <<< 0036 §G
+
+
+
+
+
+
 -- >>> 0036 §R relleno, triggers de comprobantes e informe (3a)
 
 -- ── R1 · relleno B1–B12 (Tarea 11) ──────────────────────────────────────────

@@ -1,0 +1,79 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { conFallo } from "@/lib/errores/codigos";
+
+/**
+ * Patrón común de los botones del panel: confirma (opcional), corre la Server
+ * Action, muestra su error o hace la recarga DURA. La recarga es el workaround
+ * del bug vercel/next.js#86055: `router.refresh()` dentro de la transición de
+ * un Server Action puede no commitear nunca y el botón se queda en «Procesando…».
+ */
+export function useAccionPanel() {
+  const [pendiente, iniciar] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+
+  function ejecutar(
+    accion: () => Promise<{ ok: boolean; error?: string }>,
+    confirmar?: string,
+  ) {
+    setError(null);
+    if (confirmar && !window.confirm(confirmar)) return;
+    iniciar(async () => {
+      // conFallo: un origen ajeno o una red caída no deben mandar el panel al error.tsx.
+      const r = await conFallo(accion());
+      if (!r.ok) {
+        setError(r.error ?? "No se pudo completar la acción.");
+        return;
+      }
+      window.location.reload();
+    });
+  }
+
+  return { pendiente, error, ejecutar, avisar: setError };
+}
+
+export function MensajesAccion({
+  pendiente,
+  error,
+}: {
+  pendiente: boolean;
+  error: string | null;
+}) {
+  return (
+    <>
+      {pendiente ? (
+        <p role="status" className="mt-2 text-xs text-gris">
+          Procesando…
+        </p>
+      ) : null}
+      {error ? (
+        // #9a4a4a y no text-rojo: AA también sobre #fbedec, el fondo del semáforo rojo de una tarjeta.
+        <p role="alert" className="mt-2 text-xs text-[#9a4a4a]">
+          {error}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Clases de los controles del panel (las mismas que ya usaba cada pantalla).
+ * `campo` NO lleva `outline-none`: el anillo rosa global de `globals.css`
+ * (`:focus-visible`, especificidad 0) es el indicador de foco AA; el borde
+ * dorado solo (2.26:1 sobre blanco) no alcanza los 3:1.
+ */
+export const CLASES = {
+  primario:
+    "rounded-full border border-rosa-vivo bg-rosa-vivo px-4 py-2 text-sm text-white transition-colors hover:bg-rosa-vivo/90 disabled:opacity-60",
+  aprobar:
+    "rounded-sm border border-verde bg-verde px-4 py-2 text-sm text-white transition-colors hover:bg-verde/90 disabled:opacity-60",
+  secundario:
+    "rounded-full border border-dorado bg-white px-4 py-1.5 text-xs text-dorado-osc transition-colors hover:bg-[#fdf6ea] disabled:opacity-60",
+  peligro:
+    "rounded-full border border-rojo bg-white px-4 py-2 text-sm text-rojo transition-colors hover:bg-[#fbedec] disabled:opacity-60",
+  campo:
+    "w-full rounded-[10px] border border-linea bg-white px-3 py-2 text-sm text-tinta placeholder:text-gris/70 focus:border-rosa-vivo disabled:opacity-60",
+  etiqueta: "mb-1 block text-xs text-gris",
+  titulo: "mb-2 text-xs uppercase tracking-wider text-gris",
+} as const;

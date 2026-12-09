@@ -1,0 +1,331 @@
+"use client";
+
+import { useId, useState } from "react";
+import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
+import { fechaHoraPanel } from "@/lib/comprobantes/revision";
+import type { MedioConstancia } from "@/lib/datos/acciones-cancelacion";
+import {
+  cancelarPreventaAction,
+  enviarLoDeExistenciaAction,
+  registrarLlegadaAction,
+  registrarPedidoExistenciaAction,
+} from "@/lib/datos/acciones-preventa";
+import type { RenglonDetalle, ResumenPreventa } from "@/lib/datos/pedido-detalle-admin";
+import { PAQUETERIAS } from "@/lib/envios";
+import type { EstadoPedido, Paqueteria } from "@/types/database";
+import { ahoraLocal } from "./cancelar-pedido";
+
+// Los cuatro valores de pedido_items.cancelacion_causa (mapa §3.1.1).
+const CAUSA: Record<string, string> = {
+  proveedor: "el proveedor la canceló",
+  retraso: "retraso de más de 90 días",
+  no_liquidado: "no se liquidó el saldo a tiempo",
+  revocacion: "la clienta la canceló",
+};
+
+const PAQUETERIA: Record<Paqueteria, string> = { estafeta: "Estafeta", fedex: "FedEx", correos: "Correos de México" };
+
+/** Fecha «AAAA-MM-DD» legible; zona fija para que el servidor y el navegador pinten lo mismo. */
+function fechaCorta(d: string): string {
+  return new Date(`${d}T12:00:00Z`).toLocaleDateString("es-MX", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function estadoRenglon(r: RenglonDetalle): string {
+  if (r.cancelado_en) return `Cancelado · ${CAUSA[r.cancelacion_causa ?? ""] ?? r.cancelacion_causa ?? "sin causa"}`;
+  if (r.llegada_registrada_en) return `Llegó el ${fechaHoraPanel(r.llegada_registrada_en)}`;
+  return r.llegada_prometida ? `Llega aprox. el ${fechaCorta(r.llegada_prometida)}` : "Sin fecha de llegada";
+}
+
+/**
+ * Preventa del pedido (spec §8.4, §9; A.1.1): llegada por renglón (también con
+ * saldo 0, solo en preventa_anticipo), «Cancelar preventa (proveedor / retraso)»
+ * (solo administradora) y lo de existencia de un carrito mixto atrasado: la
+ * clienta lo pide, paga el envío extra (decisión 7) y sale con su guía.
+ */
+export function PreventaPedido({
+  pedidoId,
+  estado,
+  esAdministradora,
+  resumen,
+  existencia,
+  paqueteria,
+}: {
+  pedidoId: string;
+  estado: EstadoPedido;
+  esAdministradora: boolean;
+  resumen: ResumenPreventa;
+  existencia: { listaEn: string | null; enviadaEn: string | null; guia: string | null; cargoPendiente: boolean };
+  paqueteria: Paqueteria | null;
+}) {
+  const id = useId();
+  const { pendiente, error, ejecutar, avisar } = useAccionPanel();
+  const [marcados, setMarcados] = useState<string[]>([]);
+  const [cancelando, setCancelando] = useState(false);
+  const [causa, setCausa] = useState<"proveedor" | "retraso">("proveedor");
+  const [motivo, setMotivo] = useState("");
+  const [medio, setMedio] = useState<MedioConstancia>("whatsapp");
+  const [cuando, setCuando] = useState("");
+  const [nota, setNota] = useState("");
+  const [paq, setPaq] = useState<Paqueteria>(paqueteria ?? "estafeta");
+  const [guia, setGuia] = useState("");
+
+  const abierto = estado !== "cancelado" && estado !== "entregado";
+  const porLlegar = new Set(resumen.porLlegar.map((r) => r.id));
+  const campo = (sufijo: string) => `${id}-${sufijo}`;
+
+  function marcar(renglon: string, si: boolean) {
+    // Con `checked` (no un toggle): si la casilla se marcó antes de hidratar, el estado se alinea.
+    setMarcados((m) => (si ? [...m.filter((x) => x !== renglon), renglon] : m.filter((x) => x !== renglon)));
+  }
+
+  function conMarcados(accion: () => void) {
+    if (marcados.length === 0) {
+      avisar("Marca al menos un renglón.");
+      return;
+    }
+    accion();
+  }
+
+  return (
+    <section aria-labelledby={campo("titulo")} className="rounded-md border border-linea bg-white p-6">
+      <h2 id={campo("titulo")} className="mb-4 font-serif text-lg text-tinta">
+        Preventa
+      </h2>
+
+      <ul className="divide-y divide-linea text-sm">
+        {resumen.preventa.map((r) => (
+          <li key={r.id} className="flex items-start gap-3 py-2">
+            {abierto && porLlegar.has(r.id) ? (
+              <input
+                id={campo(r.id)}
+                type="checkbox"
+                value={r.id}
+                checked={marcados.includes(r.id)}
+                onChange={(e) => marcar(r.id, e.target.checked)}
+                className="mt-1"
+              />
+            ) : null}
+            <div className="flex-1">
+              <label htmlFor={campo(r.id)} className="text-tinta">
+                {r.producto_nombre}
+                {r.variante_desc ? ` · ${r.variante_desc}` : ""} ×{r.cantidad}
+              </label>
+              <p className="text-xs text-gris">
+                {estadoRenglon(r)}
+                {r.saldo_monto === 0 ? " · pagado al 100 %" : ""}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {abierto && resumen.porLlegar.length > 0 ? (
+        <div className="mt-4 space-y-3 border-t border-linea pt-4">
+          <div className="flex flex-wrap gap-2">
+            {estado === "preventa_anticipo" ? (
+              <button
+                type="button"
+                disabled={pendiente}
+                className={CLASES.primario}
+                onClick={() => conMarcados(() => ejecutar(() => registrarLlegadaAction(pedidoId, marcados)))}
+              >
+                Registrar llegada de lo marcado
+              </button>
+            ) : null}
+            {esAdministradora && !cancelando ? (
+              <button type="button" className={CLASES.peligro} onClick={() => setCancelando(true)}>
+                Cancelar lo marcado…
+              </button>
+            ) : null}
+          </div>
+          {estado === "preventa_anticipo" ? (
+            <p className="text-xs text-gris">
+              Se apartan las piezas. Cuando llegue todo, el saldo espera tu aviso («Ya le avisé» en Comprobantes).
+            </p>
+          ) : null}
+          {esAdministradora && cancelando ? (
+            <div className="space-y-2">
+              <div>
+                <label htmlFor={campo("causa")} className={CLASES.etiqueta}>
+                  Por qué se cancela
+                </label>
+                <select
+                  id={campo("causa")}
+                  className={CLASES.campo}
+                  value={causa}
+                  onChange={(e) => setCausa(e.target.value as "proveedor" | "retraso")}
+                >
+                  <option value="proveedor">El proveedor la canceló</option>
+                  <option value="retraso">Retraso de más de 90 días</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor={campo("motivo")} className={CLASES.etiqueta}>
+                  Motivo de la cancelación de preventa
+                </label>
+                <input
+                  id={campo("motivo")}
+                  className={CLASES.campo}
+                  value={motivo}
+                  onChange={(e) => setMotivo(e.target.value)}
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={pendiente}
+                  className={CLASES.peligro}
+                  onClick={() =>
+                    conMarcados(() => {
+                      if (motivo.trim().length < 5) {
+                        avisar("Escribe el motivo (mínimo 5 letras).");
+                        return;
+                      }
+                      ejecutar(
+                        () => cancelarPreventaAction({ pedidoId, itemIds: marcados, causa, motivo }),
+                        "¿Cancelar los renglones marcados? Se le compensa lo que pagó por ellos.",
+                      );
+                    })
+                  }
+                >
+                  Confirmar cancelación de preventa
+                </button>
+                <button type="button" disabled={pendiente} className={CLASES.secundario} onClick={() => setCancelando(false)}>
+                  Volver
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* También con lo de existencia ya salido: el pedido pudo llegar a enviado por T14 o volver por T21. */}
+      {(resumen.mixto && estado === "preventa_anticipo") || existencia.enviadaEn ? (
+        <div className="mt-4 space-y-2 border-t border-linea pt-4 text-sm">
+          <p className={CLASES.titulo}>Lo de existencia</p>
+          {existencia.enviadaEn ? (
+            <p className="text-tinta">
+              Lo de existencia salió el {fechaHoraPanel(existencia.enviadaEn)} · guía {existencia.guia}
+            </p>
+          ) : existencia.listaEn ? (
+            <>
+              <div>
+                <label htmlFor={campo("paq")} className={CLASES.etiqueta}>
+                  Paquetería de lo de existencia
+                </label>
+                <select
+                  id={campo("paq")}
+                  className={CLASES.campo}
+                  value={paq}
+                  onChange={(e) => setPaq(e.target.value as Paqueteria)}
+                >
+                  {PAQUETERIAS.map((p) => (
+                    <option key={p} value={p}>
+                      {PAQUETERIA[p]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor={campo("guia")} className={CLASES.etiqueta}>
+                  Guía de lo de existencia
+                </label>
+                <input id={campo("guia")} className={CLASES.campo} value={guia} onChange={(e) => setGuia(e.target.value)} />
+              </div>
+              <button
+                type="button"
+                disabled={pendiente}
+                className={CLASES.primario}
+                onClick={() => {
+                  if (guia.trim().length < 5) {
+                    avisar("Captura la guía (mínimo 5 caracteres).");
+                    return;
+                  }
+                  ejecutar(() => enviarLoDeExistenciaAction({ pedidoId, paqueteria: paq, guia }));
+                }}
+              >
+                Enviar lo de existencia
+              </button>
+            </>
+          ) : existencia.cargoPendiente ? (
+            <p className="text-gris">
+              La clienta pidió que le mandemos lo de existencia. Falta que pague el envío extra: lo revisas en
+              Comprobantes.
+            </p>
+          ) : resumen.atrasado ? (
+            <>
+              <p className="text-xs text-gris">
+                Si la clienta pidió que le mandemos ya lo de existencia, regístralo: ella paga el envío extra y sale
+                cuando se apruebe ese pago.
+              </p>
+              <div>
+                <label htmlFor={campo("medio")} className={CLASES.etiqueta}>
+                  ¿Por dónde lo pidió?
+                </label>
+                <select
+                  id={campo("medio")}
+                  className={CLASES.campo}
+                  value={medio}
+                  onChange={(e) => setMedio(e.target.value as MedioConstancia)}
+                >
+                  <option value="whatsapp">Por WhatsApp</option>
+                  <option value="correo">Por correo</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor={campo("cuando")} className={CLASES.etiqueta}>
+                  Cuándo lo pidió (vacío = ahora)
+                </label>
+                <input
+                  id={campo("cuando")}
+                  type="datetime-local"
+                  className={CLASES.campo}
+                  value={cuando}
+                  onChange={(e) => setCuando(e.target.value)}
+                />
+              </div>
+              <div>
+                <label htmlFor={campo("nota")} className={CLASES.etiqueta}>
+                  Qué dijo (copia su mensaje)
+                </label>
+                <input id={campo("nota")} className={CLASES.campo} value={nota} onChange={(e) => setNota(e.target.value)} />
+              </div>
+              <button
+                type="button"
+                disabled={pendiente}
+                className={CLASES.secundario}
+                onClick={() => {
+                  if (nota.trim().length < 5) {
+                    avisar("Copia lo que dijo la clienta (mínimo 5 letras).");
+                    return;
+                  }
+                  ejecutar(() =>
+                    registrarPedidoExistenciaAction({
+                      pedidoId,
+                      origen: medio,
+                      avisadoEn: new Date(cuando || ahoraLocal()).toISOString(),
+                      nota,
+                    }),
+                  );
+                }}
+              >
+                Registrar lo que pidió
+              </button>
+            </>
+          ) : (
+            <p className="text-xs text-gris">
+              Si la preventa se atrasa, aquí registras que la clienta pidió que le mandemos ya lo de existencia.
+            </p>
+          )}
+        </div>
+      ) : null}
+
+      <MensajesAccion pendiente={pendiente} error={error} />
+    </section>
+  );
+}

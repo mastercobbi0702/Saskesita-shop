@@ -54,6 +54,8 @@ const MENSAJES = {
   CUPON_NO_APLICA_PREVENTA: "Los cupones no aplican a pedidos con preventa.",
   // De 0004–0033, que la fila 3b del mapa conserva.
   METODO_NO_ES_EFECTIVO: "Este pedido no es de pago contra entrega.",
+  // «Pagado» pasa por registrar_pago_efectivo (0033), que lanza este código.
+  PEDIDO_CANCELADO: "Este pedido ya estaba cancelado; no se puede cobrar.",
   EMAIL_INVALIDO: "El correo no es válido.",
   VARIANTE_INEXISTENTE: "Una pieza de tu carrito ya no existe. Quítala e inténtalo de nuevo.",
   INVENTARIO_INEXISTENTE:
@@ -119,6 +121,19 @@ const MENSAJES = {
   OFERTA_NO_DESCARTABLE: "Esa propuesta ya no se puede descartar.",
   AVISO_NO_ENVIADO: "Ese correo todavía no se ha enviado.",
   RESULTADO_INVALIDO: "No pudimos registrar el resultado del correo.",
+  // 3i: los de las RPC del panel y del saldo de preventa (0036) que caían al genérico.
+  NO_AUTENTICADO: "Inicia sesión para continuar.",
+  NO_AUTORIZADO: "Tu usuario no tiene permiso para hacer esto.",
+  PAGO_APROBADO_NO_RECHAZABLE: "Este pago ya está aprobado y no se puede rechazar.",
+  PAGO_RECHAZADO_NO_APROBABLE:
+    "Este pago ya se rechazó; la clienta tiene que subir otro comprobante.",
+  PAGO_NO_ES_SALDO: "Este pago no es el saldo de una preventa.",
+  PEDIDO_CONFIABLE_INACTIVO: "Esta función todavía no está activa en la tienda web.",
+  PEDIDO_NO_LIQUIDABLE: "Este pedido no se puede liquidar ahora.",
+  PEDIDO_NO_PROPIO: "No encontramos ese pedido.",
+  PREVENTA_NO_LISTA: "La preventa todavía no está lista para liquidar.",
+  SIN_PAGO: "No encontramos un pago para esto.",
+  SIN_SALDO_PENDIENTE: "Este pedido no tiene saldo pendiente.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

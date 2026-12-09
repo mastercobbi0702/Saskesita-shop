@@ -1,0 +1,138 @@
+/**
+ * 3i · Resultado común de las Server Actions del panel (resultado-panel.ts).
+ * Sin BD: se mockean `after`, el trabajador de correos y Sentry.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+const m = vi.hoisted(() => ({
+  after: vi.fn(),
+  procesarAvisos: vi.fn(),
+  capturarError: vi.fn(),
+}));
+vi.mock("next/server", () => ({ after: m.after }));
+vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: m.procesarAvisos }));
+vi.mock("@/lib/observabilidad", () => ({ capturarError: m.capturarError }));
+
+import { mensajeDeError } from "@/lib/errores/codigos";
+import {
+  avisarDespues,
+  codigoDeError,
+  esPersonal,
+  fallo,
+  resolverRpc,
+} from "@/lib/datos/resultado-panel";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("codigoDeError", () => {
+  it("toma el código estable del mensaje de Postgres", () => {
+    expect(codigoDeError("REVISION_CAMBIO")).toBe("REVISION_CAMBIO");
+    expect(codigoDeError("falló: SIN_STOCK")).toBe("SIN_STOCK");
+  });
+
+  it("sin código devuelve ERROR_DESCONOCIDO", () => {
+    expect(codigoDeError("")).toBe("ERROR_DESCONOCIDO");
+    expect(codigoDeError(null)).toBe("ERROR_DESCONOCIDO");
+    expect(codigoDeError("permission denied for view")).toBe("ERROR_DESCONOCIDO");
+  });
+});
+
+describe("resolverRpc", () => {
+  it("un error de la RPC se traduce con mensajeDeError", () => {
+    expect(
+      resolverRpc({ data: null, error: { message: "MONTO_INSUFICIENTE" } }),
+    ).toEqual({
+      ok: false,
+      codigo: "MONTO_INSUFICIENTE",
+      error: mensajeDeError("MONTO_INSUFICIENTE"),
+    });
+  });
+
+  it("{ok:false, error} de la RPC también es un fallo", () => {
+    expect(
+      resolverRpc({ data: { ok: false, error: "CORREO_INVALIDO" }, error: null }),
+    ).toEqual(fallo("CORREO_INVALIDO"));
+  });
+
+  it("TOPE_AMPLIACION dice cuántas horas quedan (la BD las manda como JSON en `details`)", () => {
+    const con = (details?: string | null) =>
+      resolverRpc({ data: null, error: { message: "TOPE_AMPLIACION", details } });
+    // Forma real de 0036 (`jsonb_build_object('horas_restantes', n)::text`).
+    expect(con('{"horas_restantes":68}')).toMatchObject({ ok: false, codigo: "TOPE_AMPLIACION" });
+    // «ampliar 68 h más», no solo «68 h»: el texto general trae «168 h» y daría falso verde.
+    expect(con('{"horas_restantes":68}')).toMatchObject({
+      error: expect.stringContaining("ampliar 68 h más"),
+    });
+    expect(con('{"horas_restantes":0}')).toMatchObject({
+      error: expect.stringContaining("ya llegó al tope"),
+    });
+    // Un entero suelto también se entiende.
+    expect(con("68")).toMatchObject({ error: expect.stringContaining("ampliar 68 h más") });
+    // Sin número no se inventa uno: cae al texto general de 3g.
+    expect(con(null)).toEqual(fallo("TOPE_AMPLIACION"));
+    expect(con("basura")).toEqual(fallo("TOPE_AMPLIACION"));
+    expect(con('{"horas_restantes":-3}')).toEqual(fallo("TOPE_AMPLIACION"));
+  });
+
+  it("COMPROBANTE_EN_REVISION se traduce con el texto de 3g", () => {
+    expect(
+      resolverRpc({ data: null, error: { message: "COMPROBANTE_EN_REVISION" } }),
+    ).toEqual(fallo("COMPROBANTE_EN_REVISION"));
+  });
+
+  it("ya_revisado no es un fallo: la recarga muestra la ronda ya resuelta", () => {
+    expect(
+      resolverRpc({ data: { ok: false, ya_revisado: true }, error: null }).ok,
+    ).toBe(true);
+  });
+
+  it("devuelve los datos tal cual, también si son un número", () => {
+    expect(resolverRpc({ data: { ok: true, vence_en: "x" }, error: null })).toEqual({
+      ok: true,
+      datos: { ok: true, vence_en: "x" },
+    });
+    expect(resolverRpc({ data: 3, error: null })).toEqual({ ok: true, datos: 3 });
+  });
+});
+
+describe("esPersonal", () => {
+  it("solo es true si la RPC devuelve true", async () => {
+    const rpc = vi
+      .fn()
+      .mockResolvedValueOnce({ data: true, error: null })
+      .mockResolvedValueOnce({ data: false, error: null })
+      .mockResolvedValueOnce({ data: null, error: { message: "x" } });
+    const sb = { rpc } as never;
+    expect(await esPersonal(sb)).toBe(true);
+    expect(await esPersonal(sb)).toBe(false);
+    expect(await esPersonal(sb)).toBe(false);
+    expect(rpc).toHaveBeenCalledWith("es_personal", {
+      p_roles: ["administradora", "auxiliar"],
+    });
+  });
+});
+
+describe("avisarDespues", () => {
+  it("deja el trabajador de correos para después de responder, acotado al pedido", async () => {
+    m.procesarAvisos.mockResolvedValue({ enviados: 1, fallidos: 0 });
+    avisarDespues("ped-1");
+    expect(m.after).toHaveBeenCalledTimes(1);
+    expect(m.procesarAvisos).not.toHaveBeenCalled();
+    await m.after.mock.calls[0][0]();
+    expect(m.procesarAvisos).toHaveBeenCalledWith({ pedidoId: "ped-1" });
+  });
+
+  it("un fallo del trabajador se registra y no revienta", async () => {
+    m.procesarAvisos.mockRejectedValue(new Error("caído"));
+    avisarDespues("ped-2");
+    await m.after.mock.calls[0][0]();
+    expect(m.capturarError).toHaveBeenCalledWith(
+      "panel.avisos.fallo",
+      expect.any(Error),
+      { pedidoId: "ped-2" },
+    );
+  });
+});

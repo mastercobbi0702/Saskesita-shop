@@ -1,0 +1,234 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { ConceptoPago, EstadoPedido, MetodoPago } from "@/types/database";
+import { paginaSegura } from "./paginacion";
+
+/**
+ * Cargadores de «Comprobantes» (spec pedido confiable §8.1). Reciben el cliente
+ * con la sesión de quien mira: las vistas de 3b filtran por rol, así que
+ * almacén y las clientas ven 0 filas (Archivados no: ver cargarArchivados). Distinguen ERROR (`{ok:false}`) de VACÍO
+ * (`{ok:true, filas:[]}`): el panel viejo devolvía [] ante un error (admin.ts:294).
+ */
+
+export const POR_PAGINA_COMPROBANTES = 20;
+
+export type Pestana = "por-revisar" | "tardios" | "esperando" | "archivados";
+
+export const PESTANAS: { clave: Pestana; etiqueta: string }[] = [
+  { clave: "por-revisar", etiqueta: "Por revisar" },
+  { clave: "tardios", etiqueta: "Pagos tardíos" },
+  { clave: "esperando", etiqueta: "Esperando pago" },
+  { clave: "archivados", etiqueta: "Archivados" },
+];
+
+export function pestanaDe(valor?: string): Pestana {
+  return PESTANAS.find((p) => p.clave === valor)?.clave ?? "por-revisar";
+}
+
+export interface ComprobanteRonda {
+  id: string;
+  subido_en: string;
+  origen: string;
+  mime: string | null;
+  archivo_url: string | null;
+  nota: string | null;
+}
+
+export interface RondaPrevia {
+  ronda: number;
+  motivo_rechazo: string | null;
+  tipo_rechazo: string | null;
+  revisado_en: string | null;
+}
+
+/** Lo común a las tarjetas de Por revisar, Pagos tardíos y Esperando pago. */
+export interface ContactoFila {
+  pago_id: string;
+  pedido_id: string;
+  numero: string;
+  email: string;
+  telefono: string | null;
+  destinatario: string | null;
+  es_invitado: boolean;
+  pedido_estado: EstadoPedido;
+  total: number;
+  concepto: ConceptoPago;
+  monto: number;
+  vence_en: string | null;
+  rondas_rechazadas: number;
+  previas: RondaPrevia[];
+}
+
+export interface FilaRonda extends ContactoFila {
+  cancelado_origen: string | null;
+  cancelado_en: string | null;
+  motivo_cancelacion: string | null;
+  cerrado_en: string | null;
+  ronda: number;
+  comprobantes: ComprobanteRonda[];
+  ronda_desde: string;
+  adjunto_panel: boolean;
+  mismo_sha_otro_pedido: boolean;
+  la_clienta_cancelo: boolean;
+  /** Solo en Pagos tardíos (3b): pasó `tardio_dias` desde la cancelación. null si falta la clave. */
+  fuera_de_ventana: boolean | null;
+}
+
+export interface FilaEsperando extends ContactoFila {
+  metodo_pago: MetodoPago | null;
+  tipo: MetodoPago;
+  recordatorio_en: string | null;
+  esperando_aviso: boolean;
+  ultimo_rechazo: string | null;
+}
+
+export interface FilaArchivada {
+  id: string;
+  pago_id: string;
+  ronda: number;
+  estado_revision: "aceptado" | "rechazado" | "archivado" | "sustituido";
+  motivo_rechazo: string | null;
+  revisado_en: string | null;
+  subido_en: string;
+  origen: string;
+  mime: string | null;
+  archivo_url: string | null;
+  nota: string | null;
+  pagos: { concepto: ConceptoPago; monto: number; pedido_id: string; pedidos: { numero: string } };
+}
+
+export type Carga<T> = { ok: true; filas: T[]; total: number } | { ok: false };
+
+const COLUMNAS_RONDA =
+  "pago_id, pedido_id, numero, email, telefono, destinatario, es_invitado, pedido_estado, total, " +
+  "cancelado_origen, cancelado_en, motivo_cancelacion, concepto, monto, vence_en, cerrado_en, ronda, " +
+  "comprobantes, ronda_desde, adjunto_panel, rondas_rechazadas, mismo_sha_otro_pedido";
+
+const COLUMNAS_ESPERANDO =
+  "pago_id, pedido_id, numero, email, telefono, destinatario, es_invitado, pedido_estado, total, " +
+  "metodo_pago, tipo, concepto, monto, vence_en, recordatorio_en, esperando_aviso, ultimo_rechazo, rondas_rechazadas";
+
+function rango(pagina: number): [number, number] {
+  const desde = paginaSegura(pagina) * POR_PAGINA_COMPROBANTES;
+  return [desde, desde + POR_PAGINA_COMPROBANTES - 1];
+}
+
+/** Rondas rechazadas de cada pago (el «historial con motivos» de la tarjeta). */
+async function rondasPrevias(
+  sb: SupabaseClient,
+  pagoIds: string[],
+): Promise<Map<string, RondaPrevia[]> | null> {
+  const mapa = new Map<string, RondaPrevia[]>();
+  if (pagoIds.length === 0) return mapa;
+  const { data, error } = await sb
+    .from("comprobantes")
+    .select("pago_id, ronda, motivo_rechazo, tipo_rechazo, revisado_en")
+    .in("pago_id", pagoIds)
+    .eq("estado_revision", "rechazado")
+    .order("ronda");
+  if (error || !data) return null;
+  for (const c of data as (RondaPrevia & { pago_id: string })[]) {
+    const lista = mapa.get(c.pago_id) ?? [];
+    if (!lista.some((p) => p.ronda === c.ronda)) {
+      lista.push({
+        ronda: c.ronda,
+        motivo_rechazo: c.motivo_rechazo,
+        tipo_rechazo: c.tipo_rechazo,
+        revisado_en: c.revisado_en,
+      });
+    }
+    mapa.set(c.pago_id, lista);
+  }
+  return mapa;
+}
+
+/** Por revisar (de la ronda más vieja a la más nueva) o Pagos tardíos. */
+export async function cargarRondas(
+  sb: SupabaseClient,
+  pestana: "por-revisar" | "tardios",
+  pagina = 0,
+  pedidoId?: string,
+): Promise<Carga<FilaRonda>> {
+  const tardios = pestana === "tardios";
+  const [desde, hasta] = rango(pagina);
+  let consulta = sb
+    .from(tardios ? "v_pagos_tardios" : "v_revisiones_por_revisar")
+    .select(tardios ? `${COLUMNAS_RONDA}, la_clienta_cancelo, fuera_de_ventana` : COLUMNAS_RONDA, {
+      count: "exact",
+    })
+    .order("ronda_desde", { ascending: true })
+    .order("pago_id")
+    .range(desde, hasta);
+  if (pedidoId) consulta = consulta.eq("pedido_id", pedidoId);
+  const { data, error, count } = await consulta;
+  if (error || !data) return { ok: false };
+  const filas = data as unknown as (Omit<FilaRonda, "previas" | "la_clienta_cancelo" | "fuera_de_ventana"> & {
+    la_clienta_cancelo?: boolean;
+    fuera_de_ventana?: boolean | null;
+  })[];
+  const previas = await rondasPrevias(sb, filas.map((f) => f.pago_id));
+  if (!previas) return { ok: false };
+  return {
+    ok: true,
+    total: count ?? 0,
+    filas: filas.map((f) => ({
+      ...f,
+      la_clienta_cancelo: f.la_clienta_cancelo ?? false,
+      fuera_de_ventana: f.fuera_de_ventana ?? null,
+      previas: previas.get(f.pago_id) ?? [],
+    })),
+  };
+}
+
+/** Esperando pago: primero lo que espera aviso (sin plazo) y luego lo que vence antes. */
+export async function cargarEsperando(
+  sb: SupabaseClient,
+  pagina = 0,
+  pedidoId?: string,
+): Promise<Carga<FilaEsperando>> {
+  const [desde, hasta] = rango(pagina);
+  let consulta = sb
+    .from("v_pagos_esperando")
+    .select(COLUMNAS_ESPERANDO, { count: "exact" })
+    .order("vence_en", { ascending: true, nullsFirst: true })
+    .order("pago_id")
+    .range(desde, hasta);
+  if (pedidoId) consulta = consulta.eq("pedido_id", pedidoId);
+  const { data, error, count } = await consulta;
+  if (error || !data) return { ok: false };
+  const filas = data as unknown as Omit<FilaEsperando, "previas">[];
+  const previas = await rondasPrevias(sb, filas.map((f) => f.pago_id));
+  if (!previas) return { ok: false };
+  return {
+    ok: true,
+    total: count ?? 0,
+    filas: filas.map((f) => ({ ...f, previas: previas.get(f.pago_id) ?? [] })),
+  };
+}
+
+/**
+ * Archivados: todo comprobante ya revisado (aceptado, rechazado, archivado o sustituido).
+ * Lee `comprobantes` directo, cuya RLS deja ver a todo el personal (almacén incluido) y a
+ * cada clienta lo suyo: quien llama debe exigir el rol administradora o auxiliar.
+ */
+export async function cargarArchivados(
+  sb: SupabaseClient,
+  pagina = 0,
+  pedidoId?: string,
+): Promise<Carga<FilaArchivada>> {
+  const [desde, hasta] = rango(pagina);
+  let consulta = sb
+    .from("comprobantes")
+    .select(
+      "id, pago_id, ronda, estado_revision, motivo_rechazo, revisado_en, subido_en, origen, mime, archivo_url, nota, " +
+        "pagos!inner(concepto, monto, pedido_id, pedidos!inner(numero))",
+      { count: "exact" },
+    )
+    .neq("estado_revision", "en_revision")
+    .order("revisado_en", { ascending: false, nullsFirst: false })
+    .order("id")
+    .range(desde, hasta);
+  if (pedidoId) consulta = consulta.eq("pagos.pedido_id", pedidoId);
+  const { data, error, count } = await consulta;
+  if (error || !data) return { ok: false };
+  return { ok: true, total: count ?? 0, filas: data as unknown as FilaArchivada[] };
+}
