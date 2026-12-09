@@ -183,6 +183,10 @@ describe("notaGuiaExistencia", () => {
     expect(notaGuiaExistencia("en_reparto", "G-EXIST", "G-EXIST")).not.toBeNull();
   });
 
+  it("T14: avisa que cambiar el número impide revertir la penalización del saldo (T21)", () => {
+    expect(notaGuiaExistencia("enviado", "G-EXIST", "G-EXIST")).toMatch(/cambias el número.*revertir/);
+  });
+
   it("T21 o mixto liquidado: lo de existencia ya salió y la guía de aquí es la de la preventa", () => {
     for (const estado of ["pagado", "en_preparacion"] as const) {
       expect(notaGuiaExistencia(estado, null, "G-EXIST")).toMatch(/G-EXIST.*preventa/);

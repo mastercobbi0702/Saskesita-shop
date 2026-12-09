@@ -9,7 +9,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
-import { conComprobante, consultaPg, crearPedidoPrueba, type PedidoPrueba } from "../helpers/pedido-confiable";
+import {
+  conComprobante,
+  consultaPg,
+  crearPedidoPrueba,
+  rpcComoPersonal,
+  type PedidoPrueba,
+} from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
@@ -32,7 +38,7 @@ describe.skipIf(!HAY_DB)("3a · escritura directa (TRANSICION_SOLO_POR_RPC)", ()
     abierto = await crearPedidoPrueba({ cliente: clienta });
     pagado = await crearPedidoPrueba();
     await conComprobante(pagado.pagoId);
-    expect((await jefa.sb.rpc("validar_pago", { p_pago_id: pagado.pagoId, aprobar: true })).error).toBeNull();
+    expect((await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: pagado.pagoId, aprobar: true })).error).toBeNull();
   }, 120_000);
 
   afterAll(async () => {
@@ -68,21 +74,27 @@ describe.skipIf(!HAY_DB)("3a · escritura directa (TRANSICION_SOLO_POR_RPC)", ()
     );
     const pv = await crearPedidoPrueba({ preventa: true, precio: 1000 });
     await conComprobante(pv.pagoId);
-    expect((await jefa.sb.rpc("validar_pago", { p_pago_id: pv.pagoId, aprobar: true })).error).toBeNull();
+    expect((await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: pv.pagoId, aprobar: true })).error).toBeNull();
     expect(await estado(pv.id)).toBe("preventa_anticipo");
     const r = await aux.sb.from("pedidos").update({ estado: "en_preparacion" }).eq("id", pv.id);
     expect(r.error?.message ?? "").toMatch(NO);
   });
 
-  it("la matriz del panel viejo sigue: preparar, enviar con guía, en reparto, de regreso a enviado y entregar", async () => {
+  it("la matriz de logística: preparar, enviar con guía, en reparto y entregar (sin regresar a enviado desde la 0037)", async () => {
+    const atras = { estado: "enviado", guia_tracking: "GUIA-2" };
     const pasos: Record<string, unknown>[] = [
       { estado: "en_preparacion" },
       { estado: "enviado", paqueteria: "estafeta", guia_tracking: "GUIA-1" },
       { estado: "en_reparto" },
-      { estado: "enviado", guia_tracking: "GUIA-2" }, // formulario viejo de guía (compatibilidad, activo = false)
       { estado: "entregado" },
     ];
+    // La 0037 quitó la rama del formulario viejo de guía (en_reparto → enviado).
+    const desdeReparto = async () => {
+      const r = await aux.sb.from("pedidos").update(atras).eq("id", pagado.id);
+      expect(r.error?.message ?? "").toMatch(NO);
+    };
     for (const paso of pasos) {
+      if (paso.estado === "entregado") await desdeReparto();
       const r = await aux.sb.from("pedidos").update(paso).eq("id", pagado.id);
       expect(r.error, `${JSON.stringify(paso)}: ${r.error?.message}`).toBeNull();
     }

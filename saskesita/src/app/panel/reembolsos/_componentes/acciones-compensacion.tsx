@@ -15,7 +15,7 @@ import {
 import { ETIQUETA_OPCION, MOTIVOS_DESCARTE_RETRASO, type OpcionCompensacion } from "@/lib/reembolsos/presentacion";
 import { createClient } from "@/lib/supabase/client";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
-import { useAhoraLocal } from "./registrar-compensacion";
+import { useAhoraLocal } from "../../_componentes/ahora-local";
 
 /**
  * Botones de una compensación en «Reembolsos y créditos» (spec §8.2; A.4, A.5).

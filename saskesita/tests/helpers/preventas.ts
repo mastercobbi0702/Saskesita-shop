@@ -11,7 +11,7 @@ import { Client } from "pg";
 import { expect } from "vitest";
 import type { UsuarioPrueba } from "./clientes";
 import { DB_URL } from "./limpieza";
-import { conComprobante } from "./pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "./pedido-confiable";
 import { pedir, sql, type Fila, type PedidoCreado } from "./pedido-y-pago";
 import { crearVariante } from "./siembra";
 
@@ -87,7 +87,7 @@ export async function crearPreventa(
 /** La dueña verifica el pago inicial: comprobante en revisión (3a) y validar_pago. */
 export async function verificarAnticipo(jefa: UsuarioPrueba, p: PedidoPreventa): Promise<void> {
   await conComprobante(p.pagoId);
-  const r = await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true });
+  const r = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true });
   expect(r.error, r.error?.message).toBeNull();
 }
 

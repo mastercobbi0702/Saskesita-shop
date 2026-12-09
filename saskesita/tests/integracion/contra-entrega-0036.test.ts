@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { DB_URL } from "../helpers/limpieza";
-import { comoUsuario } from "../helpers/pedido-confiable";
+import { comoUsuario, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { avisosDePedido, envejecerPedido, pagoDe, pedidoDe, pedir, sql } from "../helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "../helpers/siembra";
 
@@ -164,7 +164,7 @@ describe.skipIf(!HAY_DB)("3b · contra entrega desde el panel (0036)", () => {
 
   it("un cancelado por el panel no se entrega (NO_REACTIVABLE)", async () => {
     const p = await contraEntrega();
-    await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: p.id, p_motivo: "No se presentó" });
+    await rpcComoPersonal(jefa, "cancelar_pedido", { p_pedido_id: p.id, p_motivo: "No se presentó" });
     expect((await entregar(aux, p.id)).error?.message ?? "").toContain("NO_REACTIVABLE");
   }, 120_000);
 

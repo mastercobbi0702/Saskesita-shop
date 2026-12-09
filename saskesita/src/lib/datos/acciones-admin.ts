@@ -62,6 +62,7 @@ export async function ajustarInventarioAction(
   motivo: MotivoAjuste = "ajuste",
   nota?: string,
 ): Promise<ResultadoAjuste> {
+  await exigirMismoOrigen();
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("ajustar_inventario", {
     p_variante_id: varianteId,

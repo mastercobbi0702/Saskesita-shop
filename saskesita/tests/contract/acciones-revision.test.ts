@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   firmaCoincide: vi.fn(),
   revalidateTag: vi.fn(),
   after: vi.fn(),
+  capturarError: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
 vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: m.crearClienteAdmin }));
@@ -25,7 +26,7 @@ vi.mock("@/lib/archivos/firma-archivo", async (original) => ({
 vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
-vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
+vi.mock("@/lib/observabilidad", () => ({ capturarError: m.capturarError }));
 
 import {
   aprobarRevisionAction,
@@ -43,6 +44,7 @@ const PAGO = "11111111-1111-4111-8111-111111111111";
 const PEDIDO = "22222222-2222-4222-8222-222222222222";
 const OTRO = "33333333-3333-4333-8333-333333333333";
 const CONCEPTO_PAGO = { pagos: { pedido_id: PEDIDO } };
+const ARCHIVO = "44444444-4444-4444-8444-444444444444";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -194,6 +196,14 @@ describe("prepararAdjuntoPanelAction", () => {
     expect(r.datos.token).toBe("tok");
     expect(s.bucket.createSignedUploadUrl).toHaveBeenCalledWith(r.datos.ruta);
   });
+
+  it("si Storage no firma, registra el error y responde ERROR_DESCONOCIDO", async () => {
+    m.createClient.mockResolvedValue(clienteFalso({}, CONCEPTO_PAGO));
+    m.crearClienteAdmin.mockReturnValue(servicioFalso(undefined, { firma: true }).cliente);
+    const r = await prepararAdjuntoPanelAction({ pagoId: PAGO, mime: "image/png", tamano: 100 });
+    expect(r).toMatchObject({ ok: false, codigo: "ERROR_DESCONOCIDO" });
+    expect(m.capturarError).toHaveBeenCalledWith("panel.adjunto.firma", expect.anything(), expect.any(Object));
+  });
 });
 
 describe("confirmarAdjuntoPanelAction", () => {
@@ -205,7 +215,7 @@ describe("confirmarAdjuntoPanelAction", () => {
     m.crearClienteAdmin.mockReturnValue(s.cliente);
     const r = await confirmarAdjuntoPanelAction({
       pagoId: PAGO,
-      ruta: `pedidos/${OTRO}/${PAGO}/a.pdf`,
+      ruta: `pedidos/${OTRO}/${PAGO}/${ARCHIVO}.pdf`,
       nota: "",
       fechaTransferencia: null,
     });
@@ -219,11 +229,58 @@ describe("confirmarAdjuntoPanelAction", () => {
     const s = servicioFalso(BYTES);
     m.crearClienteAdmin.mockReturnValue(s.cliente);
     m.firmaCoincide.mockReturnValue(false);
-    const ruta = `pedidos/${PEDIDO}/${PAGO}/a.pdf`;
+    const ruta = `pedidos/${PEDIDO}/${PAGO}/${ARCHIVO}.pdf`;
     const r = await confirmarAdjuntoPanelAction({ pagoId: PAGO, ruta, nota: "", fechaTransferencia: null });
     expect(r).toMatchObject({ ok: false, codigo: "ARCHIVO_INVALIDO" });
     expect(s.bucket.remove).toHaveBeenCalledWith([ruta]);
     expect(sb.rpc).not.toHaveBeenCalledWith("adjuntar_comprobante_panel", expect.anything());
+  });
+
+  it.each([
+    ["nombre que no es un UUID", `a.pdf`],
+    ["extensión heredada del prototipo", `${ARCHIVO}.constructor`],
+    ["extensión que no es de comprobante", `${ARCHIVO}.html`],
+    ["subcarpeta", `x/${ARCHIVO}.pdf`],
+    ["salida de la carpeta", `../${ARCHIVO}.pdf`],
+  ])("la ruta con %s no se descarga", async (_caso, nombre) => {
+    m.createClient.mockResolvedValue(clienteFalso({}, CONCEPTO_PAGO));
+    const s = servicioFalso(BYTES);
+    m.crearClienteAdmin.mockReturnValue(s.cliente);
+    const r = await confirmarAdjuntoPanelAction({
+      pagoId: PAGO,
+      ruta: `pedidos/${PEDIDO}/${PAGO}/${nombre}`,
+      nota: "",
+      fechaTransferencia: null,
+    });
+    expect(r).toMatchObject({ ok: false, codigo: "RUTA_INVALIDA" });
+    expect(s.bucket.download).not.toHaveBeenCalled();
+  });
+
+  it("si Storage no descarga, registra el error y responde ARCHIVO_INVALIDO", async () => {
+    m.createClient.mockResolvedValue(clienteFalso({}, CONCEPTO_PAGO));
+    m.crearClienteAdmin.mockReturnValue(servicioFalso(BYTES, { descarga: true }).cliente);
+    const r = await confirmarAdjuntoPanelAction({
+      pagoId: PAGO,
+      ruta: `pedidos/${PEDIDO}/${PAGO}/${ARCHIVO}.pdf`,
+      nota: "",
+      fechaTransferencia: null,
+    });
+    expect(r).toMatchObject({ ok: false, codigo: "ARCHIVO_INVALIDO" });
+    expect(m.capturarError).toHaveBeenCalledWith("panel.adjunto.descarga", expect.anything(), expect.any(Object));
+  });
+
+  it("si Storage no borra el archivo inválido, lo registra y sigue respondiendo ARCHIVO_INVALIDO", async () => {
+    m.createClient.mockResolvedValue(clienteFalso({}, CONCEPTO_PAGO));
+    m.crearClienteAdmin.mockReturnValue(servicioFalso(BYTES, { borrado: true }).cliente);
+    m.firmaCoincide.mockReturnValue(false);
+    const r = await confirmarAdjuntoPanelAction({
+      pagoId: PAGO,
+      ruta: `pedidos/${PEDIDO}/${PAGO}/${ARCHIVO}.pdf`,
+      nota: "",
+      fechaTransferencia: null,
+    });
+    expect(r).toMatchObject({ ok: false, codigo: "ARCHIVO_INVALIDO" });
+    expect(m.capturarError).toHaveBeenCalledWith("panel.adjunto.borrado", expect.anything(), expect.any(Object));
   });
 
   it("con bytes válidos registra el adjunto con su SHA-256", async () => {
@@ -231,7 +288,7 @@ describe("confirmarAdjuntoPanelAction", () => {
     m.createClient.mockResolvedValue(sb);
     m.crearClienteAdmin.mockReturnValue(servicioFalso(BYTES).cliente);
     m.firmaCoincide.mockReturnValue(true);
-    const ruta = `pedidos/${PEDIDO}/${PAGO}/a.pdf`;
+    const ruta = `pedidos/${PEDIDO}/${PAGO}/${ARCHIVO}.pdf`;
     const r = await confirmarAdjuntoPanelAction({
       pagoId: PAGO,
       ruta,

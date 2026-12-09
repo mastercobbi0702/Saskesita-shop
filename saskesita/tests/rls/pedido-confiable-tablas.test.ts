@@ -21,6 +21,7 @@ import {
   conComprobante,
   consultaPg,
   crearPedidoPrueba,
+  rpcComoPersonal,
   type PedidoPrueba,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
@@ -49,7 +50,7 @@ describe.skipIf(!HAY_DB)("3a · RLS de las tablas de 0036", () => {
     clienta = await crearUsuario();
     pedido = await crearPedidoPrueba({ cliente: clienta });
     await conComprobante(pedido.pagoId);
-    const v = await jefa.sb.rpc("validar_pago", { p_pago_id: pedido.pagoId, aprobar: true });
+    const v = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: pedido.pagoId, aprobar: true });
     expect(v.error, v.error?.message).toBeNull();
 
     const a = await admin()

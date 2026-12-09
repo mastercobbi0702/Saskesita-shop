@@ -1,6 +1,7 @@
 import { cache, Suspense } from "react";
 import type { Metadata } from "next";
 import { OG_BASE } from "@/lib/seo";
+import { descripcionDeRespaldo } from "@/lib/productos/descripcion-ficha";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
@@ -63,7 +64,7 @@ export async function generateMetadata({
 
   const descripcion =
     producto.descripcion?.trim() ||
-    `${producto.nombre} · Coleccionable original importado de Japón en Saskesita.`;
+    descripcionDeRespaldo(producto.nombre, producto.paisOrigen);
   const imagen = producto.imagenes[0];
 
   return {
@@ -151,7 +152,7 @@ export default async function ProductoPage({
     name: producto.nombre,
     description:
       producto.descripcion?.trim() ||
-      `${producto.nombre} · Coleccionable original importado de Japón en Saskesita.`,
+      descripcionDeRespaldo(producto.nombre, producto.paisOrigen),
     image: producto.imagenes.length ? producto.imagenes : undefined,
     category: producto.categoriaNombre,
     // Google recomienda `brand` para los rich results de producto.

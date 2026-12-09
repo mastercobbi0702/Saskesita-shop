@@ -430,3 +430,38 @@ export async function borrarSubidasDePrueba(): Promise<void> {
     await admin().storage.from("comprobantes").remove(rutas.slice(i, i + 100));
   }
 }
+
+/**
+ * Llama una RPC como la sesión de `usuario`, pero desde `postgres` y con sus claims.
+ * Desde la 0037, authenticated ya no ejecuta validar_pago, validar_pago_saldo,
+ * cancelar_pedido ni registrar_pago_efectivo: el panel llega a ellas por sus
+ * envoltorios con rol. Las pruebas que revisan su lógica interna las llaman así;
+ * adentro, es_admin() sigue mirando auth.uid(). Devuelve la forma de `sb.rpc`.
+ */
+export async function rpcComoPersonal(
+  usuario: { userId: string },
+  fn: string,
+  args: Record<string, unknown>,
+): Promise<{ data: unknown; error: { message: string } | null }> {
+  const nombres = Object.keys(args);
+  for (const n of [fn, ...nombres]) {
+    if (!/^[a-z_][a-z0-9_]*$/.test(n)) throw new Error(`rpcComoPersonal: nombre inválido «${n}»`);
+  }
+  const c = new Client({ connectionString: DB_URL });
+  await c.connect();
+  try {
+    await c.query("select set_config('request.jwt.claims', $1, false)", [
+      JSON.stringify({ sub: usuario.userId, role: "authenticated", aal: "aal1" }),
+    ]);
+    const lista = nombres.map((n, i) => `${n} => $${i + 1}`).join(", ");
+    const r = await c.query<{ r: unknown }>(
+      `select public.${fn}(${lista}) as r`,
+      nombres.map((n) => args[n]),
+    );
+    return { data: r.rows[0].r, error: null };
+  } catch (e) {
+    return { data: null, error: { message: (e as Error).message } };
+  } finally {
+    await c.end();
+  }
+}

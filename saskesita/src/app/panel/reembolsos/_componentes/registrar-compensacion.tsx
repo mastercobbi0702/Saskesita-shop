@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import {
   confirmarReembolsoLegadoAction,
   registrarCompensacionManualAction,
   type CausaManual,
 } from "@/lib/datos/acciones-compensaciones";
 import { ETIQUETA_CAUSA, ETIQUETA_OPCION, type OpcionCompensacion } from "@/lib/reembolsos/presentacion";
+import { aLocal, useAhoraLocal } from "../../_componentes/ahora-local";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 
 const RESUMEN = `${CLASES.secundario} inline-block cursor-pointer list-none`;
@@ -14,23 +15,6 @@ const RESUMEN = `${CLASES.secundario} inline-block cursor-pointer list-none`;
 /** Convierte el valor de un datetime-local (hora de quien mira) a ISO. */
 function aIso(valor: string): string | null {
   return valor ? new Date(valor).toISOString() : null;
-}
-
-/** Un instante ISO como valor de datetime-local, en la hora de quien mira. */
-function aLocal(iso: string): string {
-  const d = new Date(iso);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-const sinSuscripcion = () => () => {};
-
-/**
- * Ahora, como `max` de un datetime-local (fechas que ya pasaron; pendiente 3i n.º 3). En el
- * servidor no hay hora de quien mira: devuelve `undefined` y así la hidratación no se desajusta.
- */
-export function useAhoraLocal(): string | undefined {
-  return useSyncExternalStore(sinSuscripcion, () => aLocal(new Date().toISOString()), () => undefined);
 }
 
 /** «Registrar compensación» para Por atender, el sistema anterior y las reclamaciones (A.2). */

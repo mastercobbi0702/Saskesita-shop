@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { conComprobante, reservasCuadran } from "../helpers/pedido-confiable";
+import { conComprobante, reservasCuadran, rpcComoPersonal } from "../helpers/pedido-confiable";
 import {
   avisosDePedido, compensacionesDe, crearPedidoMercadoPago, idsDe, pedidoDe, pedir, revertido, sql,
 } from "../helpers/pedido-y-pago";
@@ -62,7 +62,7 @@ describe.skipIf(!HAY_DB)("3b · cancelar_pedido_panel y _caida_total", () => {
     const v = await crearVariante({ precio, stock: 5 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }], opts);
     await conComprobante(p.pagoId);
-    const r = await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true });
+    const r = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true });
     expect(r.error, r.error?.message).toBeNull();
     return { ...p, varianteId: v.varianteId };
   }
@@ -207,7 +207,7 @@ describe.skipIf(!HAY_DB)("3b · cancelar_pedido_panel y _caida_total", () => {
   it("una contra entrega cobrada en efectivo agrega la opción efectivo (COH-13)", async () => {
     const v = await crearVariante({ precio: 300, stock: 5 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }], { metodo: "contra_entrega", cp: "39300" });
-    const cobro = await jefa.sb.rpc("registrar_pago_efectivo", { p_pedido_id: p.id });
+    const cobro = await rpcComoPersonal(jefa, "registrar_pago_efectivo", { p_pedido_id: p.id });
     expect(cobro.error, cobro.error?.message).toBeNull();
 
     expect((await cancelar(jefa, p.id)).error).toBeNull();
@@ -295,7 +295,7 @@ describe.skipIf(!HAY_DB)("3b · cancelar_pedido_panel y _caida_total", () => {
       opts,
     );
     await conComprobante(p.pagoId);
-    const r = await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true });
+    const r = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true });
     expect(r.error, r.error?.message).toBeNull();
     expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
     const [item] = await sql<{ id: string }>(
@@ -389,7 +389,7 @@ describe.skipIf(!HAY_DB)("3b · cancelar_pedido_panel y _caida_total", () => {
     const pv = await crearVariante({ precio: 1000, stock: 0, esPreventa: true, anticipoPct: 50 });
     const p = await pedir([{ variante_id: pv.varianteId, cantidad: 1 }]);
     await conComprobante(p.pagoId);
-    expect((await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true })).error).toBeNull();
+    expect((await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true })).error).toBeNull();
     // Llegó la pieza y se apartó (lo hará registrar_llegada de 3d).
     await sql("update public.inventario set stock_actual = 1, stock_reservado = 1 where variante_id = $1", [pv.varianteId]);
     await sql("update public.pedido_items set piezas_apartadas = 1 where pedido_id = $1", [p.id]);

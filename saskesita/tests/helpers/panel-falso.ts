@@ -28,15 +28,25 @@ export function clienteFalso(
   return { rpc, from };
 }
 
-/** Cliente de servicio con el bucket `comprobantes` falso. */
-export function servicioFalso(bytes: Uint8Array<ArrayBuffer> = new Uint8Array()) {
+/**
+ * Cliente de servicio con el bucket `comprobantes` falso. `errores` hace fallar
+ * una operación de Storage (firma de subida, descarga o borrado).
+ */
+export function servicioFalso(
+  bytes: Uint8Array<ArrayBuffer> = new Uint8Array(),
+  errores: { firma?: boolean; descarga?: boolean; borrado?: boolean } = {},
+) {
+  const caida = { message: "Storage caído" };
   const bucket = {
-    createSignedUploadUrl: vi.fn(async (ruta: string) => ({
-      data: { token: "tok", path: ruta, signedUrl: `https://x/${ruta}` },
-      error: null,
-    })),
-    download: vi.fn(async () => ({ data: new Blob([bytes]), error: null })),
-    remove: vi.fn(async () => ({ data: [], error: null })),
+    createSignedUploadUrl: vi.fn(async (ruta: string) =>
+      errores.firma
+        ? { data: null, error: caida }
+        : { data: { token: "tok", path: ruta, signedUrl: `https://x/${ruta}` }, error: null },
+    ),
+    download: vi.fn(async () =>
+      errores.descarga ? { data: null, error: caida } : { data: new Blob([bytes]), error: null },
+    ),
+    remove: vi.fn(async () => (errores.borrado ? { data: null, error: caida } : { data: [], error: null })),
   };
   return { cliente: { storage: { from: vi.fn(() => bucket) } }, bucket };
 }

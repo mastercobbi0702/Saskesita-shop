@@ -14,6 +14,7 @@ import {
   enTransaccion,
   errorSql,
   reservasCuadran,
+  rpcComoPersonal,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
 
@@ -33,12 +34,12 @@ describe.skipIf(!HAY_DB)("3a · defensas de pagos, pedidos y bitácora", () => {
 
   it("validar_pago sin comprobante → PAGO_SIN_COMPROBANTE; con comprobante aprueba y acepta la ronda", async () => {
     const p = await crearPedidoPrueba();
-    const sin = await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true });
+    const sin = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true });
     expect(sin.error?.message ?? "").toContain("PAGO_SIN_COMPROBANTE");
     expect(await inventarioDe(p.varianteId), "nada cambió").toEqual({ stock_actual: 5, stock_reservado: 1 });
 
     const comp = await conComprobante(p.pagoId);
-    const con = await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true });
+    const con = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true });
     expect(con.error, con.error?.message).toBeNull();
     const [c] = await consultaPg<{ estado_revision: string; revisado_por: string; revisado: boolean }>(
       "select estado_revision, revisado_por, revisado_en is not null as revisado from public.comprobantes where id = $1",
@@ -51,7 +52,7 @@ describe.skipIf(!HAY_DB)("3a · defensas de pagos, pedidos y bitácora", () => {
   it("rechazar una transferencia ya no es posible (RECHAZO_SOLO_POR_COMPROBANTE) y la reserva sigue", async () => {
     const p = await crearPedidoPrueba();
     await conComprobante(p.pagoId);
-    const r = await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: false });
+    const r = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: false });
     expect(r.error?.message ?? "").toContain("RECHAZO_SOLO_POR_COMPROBANTE");
     const [g] = await consultaPg<{ estado: string }>("select estado from public.pagos where id = $1", [p.pagoId]);
     expect(g.estado).toBe("pendiente");
@@ -61,7 +62,7 @@ describe.skipIf(!HAY_DB)("3a · defensas de pagos, pedidos y bitácora", () => {
   it("un pago de transferencia aprobado no regresa; los de otros métodos no pasan por la guarda", async () => {
     const p = await crearPedidoPrueba();
     await conComprobante(p.pagoId);
-    expect((await jefa.sb.rpc("validar_pago", { p_pago_id: p.pagoId, aprobar: true })).error).toBeNull();
+    expect((await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: p.pagoId, aprobar: true })).error).toBeNull();
     const ce = await crearPedidoPrueba({ metodo: "contra_entrega" });
     await enTransaccion(async (c) => {
       expect(await errorSql(c, "update public.pagos set estado = 'pendiente' where id = $1", [p.pagoId])).toMatch(
@@ -69,13 +70,13 @@ describe.skipIf(!HAY_DB)("3a · defensas de pagos, pedidos y bitácora", () => {
       );
       expect(await errorSql(c, "update public.pagos set estado = 'rechazado' where id = $1", [ce.pagoId])).toBeNull();
     });
-    const efectivo = await jefa.sb.rpc("registrar_pago_efectivo", { p_pedido_id: ce.id });
+    const efectivo = await rpcComoPersonal(jefa, "registrar_pago_efectivo", { p_pedido_id: ce.id });
     expect(efectivo.error, efectivo.error?.message).toBeNull();
   });
 
   it("al cancelar: origen 'panel' desde el panel, 'sistema' sin sesión, y el explícito se respeta", async () => {
     const porPanel = await crearPedidoPrueba();
-    const c = await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: porPanel.id, p_motivo: "Prueba" });
+    const c = await rpcComoPersonal(jefa, "cancelar_pedido", { p_pedido_id: porPanel.id, p_motivo: "Prueba" });
     expect(c.error, c.error?.message).toBeNull();
     const porSistema = await crearPedidoPrueba();
     const explicito = await crearPedidoPrueba();
@@ -176,7 +177,7 @@ describe.skipIf(!HAY_DB)("3a · defensas de pagos, pedidos y bitácora", () => {
 
   it("la tienda web vieja sigue cobrando contra entrega y el service role no pasa por la matriz", async () => {
     const ce = await crearPedidoPrueba({ metodo: "contra_entrega" });
-    const r = await jefa.sb.rpc("registrar_pago_efectivo", { p_pedido_id: ce.id });
+    const r = await rpcComoPersonal(jefa, "registrar_pago_efectivo", { p_pedido_id: ce.id });
     expect(r.error, r.error?.message).toBeNull();
     // El correo nuevo conserva la MARCA para que limpiarTodo() lo encuentre.
     const u = await admin()

@@ -106,7 +106,7 @@ export function notaGuiaExistencia(
 ): string | null {
   if (!guiaExistencia) return null;
   if (guiaActual === guiaExistencia) {
-    return "Esta guía es la de lo de existencia: confirma que la paquetería sea la que lo llevó.";
+    return "Esta guía es la de lo de existencia: confirma que la paquetería sea la que lo llevó. Si cambias el número, ya no se podrá revertir la penalización de un saldo vencido que la clienta pague a tiempo.";
   }
   if (estado === "pagado" || estado === "en_preparacion") {
     return `Lo de existencia ya salió con la guía ${guiaExistencia}; aquí captura la guía de la preventa.`;

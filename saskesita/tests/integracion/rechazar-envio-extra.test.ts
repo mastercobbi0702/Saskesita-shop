@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { avisosDePedido, pedidoDe, revertido, rondaDe, type Fila } from "../helpers/pedido-y-pago";
 import { atrasar, datos, pagoSaldo, pagosDe, preventaVerificada, type PedidoPreventa } from "../helpers/preventas";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
@@ -111,7 +111,7 @@ describe.skipIf(!HAY_DB)("3i · rechazar_revision sobre el cargo de envío extra
     // El cargo nunca movió el pedido a por_validar: cerrarlo no lo devuelve a pendiente_pago.
     expect((await pedidoDe(p.id)).estado).toBe("por_validar");
     // Y el saldo se puede aprobar (si no, PEDIDO_ESTADO_NO_VALIDABLE).
-    datos(await jefa.sb.rpc("validar_pago_saldo", { p_pago_id: saldo, aprobar: true }));
+    datos(await rpcComoPersonal(jefa, "validar_pago_saldo", { p_pago_id: saldo, aprobar: true }));
     expect((await pedidoDe(p.id)).estado).toBe("pagado");
   });
 

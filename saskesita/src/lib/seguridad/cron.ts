@@ -1,4 +1,5 @@
 import "server-only";
+import { timingSafeEqual } from "node:crypto";
 
 /**
  * Autoriza una petición de un cron (Vercel Cron) por el header
@@ -19,7 +20,10 @@ export function autorizarCron(req: Request): Response | null {
       { status: 503 },
     );
   }
-  if (req.headers.get("authorization") !== `Bearer ${secret}`) {
+  // timingSafeEqual lanza con largos distintos: el largo distinto se rechaza antes.
+  const esperado = Buffer.from(`Bearer ${secret}`);
+  const recibido = Buffer.from(req.headers.get("authorization") ?? "");
+  if (recibido.length !== esperado.length || !timingSafeEqual(recibido, esperado)) {
     return Response.json({ error: "no autorizado" }, { status: 401 });
   }
   return null;

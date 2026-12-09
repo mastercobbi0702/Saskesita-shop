@@ -20,10 +20,15 @@ vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
 
 import { cancelarPedidoAction, registrarCancelacionClientaAction } from "@/lib/datos/acciones-cancelacion";
-import { corregirCorreoAction, marcarAvisoRebotadoAction } from "@/lib/datos/acciones-enlaces-panel";
+import {
+  corregirCorreoAction,
+  marcarAvisoRebotadoAction,
+  reenviarEnlaceAction,
+} from "@/lib/datos/acciones-enlaces-panel";
 import {
   cancelarPreventaAction,
   enviarLoDeExistenciaAction,
+  iniciarPlazoLiquidacionAction,
   registrarLlegadaAction,
   registrarPedidoExistenciaAction,
 } from "@/lib/datos/acciones-preventa";
@@ -167,5 +172,39 @@ describe("correo y avisos", () => {
     expect(r.ok).toBe(true);
     expect(sb.rpc).toHaveBeenCalledWith("marcar_aviso_rebotado", { p_aviso_id: 42, p_nota: "El buzón no existe" });
     expect(m.after).not.toHaveBeenCalled();
+  });
+});
+
+/** 3k · Tarea 17 (3i n.º 6): toda acción del detalle exige el mismo origen ANTES de tocar la BD. */
+describe("exigirMismoOrigen", () => {
+  const llamadas: [string, () => Promise<unknown>][] = [
+    ["cancelarPedidoAction", () => cancelarPedidoAction({ pedidoId: PEDIDO, motivo: "Ya no lo quiere", destino: "ofrecer_eleccion", constancia: null })],
+    [
+      "registrarCancelacionClientaAction",
+      () => registrarCancelacionClientaAction({ pedidoId: PEDIDO, origen: "whatsapp", avisadoEn: AVISADO, telefonoCoincide: true, nota: "Escribió que ya no lo quiere", itemIds: null }),
+    ],
+    ["registrarLlegadaAction", () => registrarLlegadaAction(PEDIDO, [R1])],
+    ["iniciarPlazoLiquidacionAction", () => iniciarPlazoLiquidacionAction("66666666-6666-4666-8666-666666666666", PEDIDO)],
+    ["cancelarPreventaAction", () => cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "proveedor", motivo: "Descontinuado" })],
+    ["registrarPedidoExistenciaAction", () => registrarPedidoExistenciaAction({ pedidoId: PEDIDO, origen: "correo", avisadoEn: AVISADO, nota: "Lo pidió por correo" })],
+    ["enviarLoDeExistenciaAction", () => enviarLoDeExistenciaAction({ pedidoId: PEDIDO, paqueteria: "estafeta", guia: "EST123" })],
+    ["reenviarEnlaceAction", () => reenviarEnlaceAction(PEDIDO, false)],
+    ["corregirCorreoAction", () => corregirCorreoAction(PEDIDO, "bien@ejemplo.mx", "Se equivocó")],
+    ["marcarAvisoRebotadoAction", () => marcarAvisoRebotadoAction(42, "El buzón no existe")],
+  ];
+
+  it.each(llamadas)("%s: con un origen ajeno rechaza y no llama a ninguna RPC", async (_nombre, llamar) => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    m.exigirMismoOrigen.mockRejectedValueOnce(new Error("Origen no permitido"));
+    await expect(llamar()).rejects.toThrow("Origen no permitido");
+    expect(sb.rpc).not.toHaveBeenCalled();
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it.each(llamadas)("%s: con el mismo origen lo comprueba una vez y sigue", async (_nombre, llamar) => {
+    m.createClient.mockResolvedValue(clienteFalso());
+    await llamar();
+    expect(m.exigirMismoOrigen).toHaveBeenCalledOnce();
   });
 });

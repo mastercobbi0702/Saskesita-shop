@@ -10,7 +10,7 @@ import { ESQUEMA_MINIMO, versionEsquema } from "@/lib/datos/version-esquema";
 import { mercadoPagoActivo, crearPreferencia } from "@/lib/pagos/mercadopago";
 import { fijarCookieAcceso } from "@/lib/acceso/cookie";
 import { codigoDe, mensajeDeError } from "@/lib/errores/codigos";
-import { dentroDelLimite, ipDeCabeceras } from "@/lib/seguridad/rate-limit";
+import { dentroDelLimite, ipDeCabeceras, limitePorIp } from "@/lib/seguridad/rate-limit";
 import { capturarError } from "@/lib/observabilidad";
 import { esPuntoEntregaValido } from "@/lib/constantes";
 import type { MetodoPago, Paqueteria } from "@/types/database";
@@ -316,8 +316,7 @@ export async function previsualizarCuponAction(
   // C-020: la previsualización revela si un código existe; sin freno se puede
   // ENUMERAR cupones. Límite por IP (más holgado que el checkout: se prueba al
   // teclear, pero acota el barrido masivo).
-  const ip = await ipDeCabeceras();
-  if (!(await dentroDelLimite(supabase, `cupon:${ip}`, 30, 60))) {
+  if (!(await limitePorIp("cupon", 30, 60))) {
     return { ok: false, motivo: "Demasiados intentos. Espera un momento." };
   }
 

@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { guardarConfigAction } from "@/lib/datos/acciones-config";
+import { conFallo } from "@/lib/errores/codigos";
 import type { ClaveLegal } from "@/lib/legales/documentos";
 import { LONGITUD_MAX_CONTENIDO_LEGAL } from "@/lib/legales/formato";
 
@@ -39,7 +40,8 @@ export function EditorLegal({
     setError(null);
     setOk(false);
     startTransition(async () => {
-      const res = await guardarConfigAction(clave, { contenido });
+      // conFallo: una red caída no manda el panel al error.tsx ni pierde lo capturado.
+      const res = await conFallo(guardarConfigAction(clave, { contenido }));
       if (!res.ok) {
         setError(res.error);
         return;

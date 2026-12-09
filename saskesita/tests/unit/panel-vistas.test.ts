@@ -1,0 +1,332 @@
+/**
+ * 3k · Tarea 17 · Pendientes del panel (3i n.º 3, 4, 5 y 8): confirmación de
+ * «Registrar el pago y compensar», topes de los campos, estado que no sobrevive
+ * a «Volver», foco al cambiar de vista y un label sin control. Sin renderer:
+ * los componentes corren con el arnés de hooks de `_arnes-react.ts`.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("react", async (o) => ({ ...(await o<typeof import("react")>()), ...(await import("./_arnes-react")).hooks }));
+const acciones = vi.hoisted(() => ({
+  aprobarRevisionAction: vi.fn(async () => ({ ok: true })),
+  cerrarRevisionSinAvisoAction: vi.fn(async () => ({ ok: true })),
+  rechazarRevisionAction: vi.fn(async () => ({ ok: true })),
+  extenderPlazoAction: vi.fn(async () => ({ ok: true })),
+  prepararAdjuntoPanelAction: vi.fn(async () => ({ ok: false, error: "no" })),
+  confirmarAdjuntoPanelAction: vi.fn(async () => ({ ok: true })),
+  loViEnMiBancoAction: vi.fn(async () => ({ ok: true })),
+}));
+vi.mock("@/lib/datos/acciones-revision", () => acciones);
+vi.mock("@/lib/datos/acciones-cancelacion", () => ({
+  cancelarPedidoAction: vi.fn(async () => ({ ok: true })),
+  registrarCancelacionClientaAction: vi.fn(async () => ({ ok: true })),
+}));
+vi.mock("@/lib/datos/acciones-preventa", () => ({
+  cancelarPreventaAction: vi.fn(),
+  enviarLoDeExistenciaAction: vi.fn(),
+  registrarLlegadaAction: vi.fn(),
+  registrarPedidoExistenciaAction: vi.fn(),
+  iniciarPlazoLiquidacionAction: vi.fn(),
+}));
+vi.mock("@/lib/datos/acciones-devoluciones", () => ({
+  marcarDevolucionEnviadaAction: vi.fn(),
+  marcarDevolucionRecibidaAction: vi.fn(async () => ({ ok: true })),
+  rechazarDevolucionAction: vi.fn(),
+}));
+vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
+vi.mock("next/link", () => ({ default: () => null }));
+vi.mock("@/app/panel/_componentes/botones-contra-entrega", () => ({ BotonesContraEntrega: () => null }));
+vi.mock("@/app/panel/_componentes/reenviar-enlace", () => ({ ReenviarEnlace: () => null }));
+
+import { AccionesEsperando } from "@/app/panel/validacion-pagos/_componentes/acciones-esperando";
+import { AccionesRonda } from "@/app/panel/validacion-pagos/_componentes/acciones-ronda";
+import { AdjuntarComprobante } from "@/app/panel/validacion-pagos/_componentes/adjuntar-comprobante";
+import { ExtenderEnBloque } from "@/app/panel/validacion-pagos/_componentes/extender-en-bloque";
+import { VisorComprobante } from "@/app/panel/validacion-pagos/_componentes/visor-comprobante";
+import { MarcarRecibida } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
+import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
+import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
+import { MensajesAccion } from "@/app/panel/_componentes/accion-panel";
+import { buscar, correrEfectos, esperar, montar, pulsar, reiniciar, texto } from "./_arnes-react";
+
+type Props = Record<string, unknown>;
+const props = (n: { props?: Props } | undefined) => n!.props!;
+const campos = (arbol: unknown, tipo: string, extra: (p: Props) => boolean = () => true) =>
+  buscar(arbol, (n) => n.type === tipo && extra(props(n)));
+const error = (arbol: unknown) => props(buscar(arbol, (n) => n.type === MensajesAccion)[0]).error;
+const escribir = (n: { props?: Props } | undefined, valor: string) =>
+  (props(n).onChange as (e: unknown) => void)({ target: { value: valor, checked: false } });
+
+const confirmar = vi.fn(() => true);
+const recarga = vi.fn();
+vi.stubGlobal("window", { confirm: confirmar, alert: vi.fn(), location: { reload: recarga } });
+
+beforeEach(() => {
+  reiniciar();
+  confirmar.mockClear();
+  recarga.mockClear();
+  Object.values(acciones).forEach((f) => f.mockClear());
+});
+afterEach(() => esperar());
+
+const HOY = () => {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+
+describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abierto (3i n.º 3)", () => {
+  const fila = { pago_id: "pg", pedido_id: "pd", monto: 500, comprobantes: [] } as never;
+  const ronda = (tardio: boolean) => montar(AccionesRonda, { fila, tardio, esAdministradora: true, motivoNoReactivable: null });
+
+  it("dice que el pedido se cancela y se libera lo apartado, y pide confirmación", async () => {
+    let a = ronda(false);
+    pulsar(a, "Registrar el pago y compensar");
+    a = ronda(false);
+    expect(texto(a)).toMatch(/se cancela/);
+    expect(texto(a)).toMatch(/libera lo apartado/);
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    expect(confirmar).toHaveBeenCalledOnce();
+    expect(String(confirmar.mock.calls[0])).toMatch(/cancela.*libera lo apartado/);
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledOnce();
+  });
+
+  it("en un pago tardío (el pedido ya estaba cancelado) no vuelve a decirlo ni pregunta", async () => {
+    let a = ronda(true);
+    pulsar(a, "Registrar el pago y compensar");
+    a = ronda(true);
+    expect(texto(a)).not.toMatch(/se cancela/);
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    expect(confirmar).not.toHaveBeenCalled();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledOnce();
+  });
+
+  it("aprobar un pedido abierto («Aprobar») no pregunta", async () => {
+    let a = ronda(false);
+    pulsar(a, "✓ Aprobar");
+    a = ronda(false);
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    expect(confirmar).not.toHaveBeenCalled();
+  });
+
+  it("topes: clave de rastreo 120, nota 500, motivo 500 y fecha que no pasa de hoy", () => {
+    let a = ronda(true);
+    pulsar(a, "Registrar el pago y compensar");
+    a = ronda(true);
+    const textos = campos(a, "input", (p) => p.type === undefined);
+    expect(props(textos[0]).maxLength).toBe(120);
+    expect(props(campos(a, "input", (p) => p.type === "date")[0]).max).toBe(HOY());
+
+    pulsar(a, "Volver");
+    a = ronda(true);
+    pulsar(a, "Cerrar sin aviso");
+    a = ronda(true);
+    expect(props(campos(a, "textarea")[0]).maxLength).toBe(500);
+
+    pulsar(a, "Volver");
+    a = ronda(true);
+    pulsar(a, "✕ Rechazar");
+    a = ronda(true);
+    expect(props(campos(a, "textarea")[0]).maxLength).toBe(500);
+  });
+
+  it("el foco pasa a la vista nueva (no a <body>) al abrir y al volver, pero no al montar", () => {
+    let a = ronda(false);
+    const ref = props(a as never).ref as { current: { focus: () => void } | null };
+    const foco = vi.fn();
+    ref.current = { focus: foco };
+    correrEfectos();
+    expect(foco).not.toHaveBeenCalled();
+
+    pulsar(a, "✕ Rechazar");
+    a = ronda(false);
+    expect(props(a as never).tabIndex).toBe(-1);
+    (props(a as never).ref as typeof ref).current = { focus: foco };
+    correrEfectos();
+    expect(foco).toHaveBeenCalledOnce();
+
+    pulsar(a, "Volver");
+    a = ronda(false);
+    (props(a as never).ref as typeof ref).current = { focus: foco };
+    correrEfectos();
+    expect(foco).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("campos de texto con tope (3i n.º 3)", () => {
+  it("AccionesEsperando: motivo del plazo con 500", () => {
+    const fila = { pago_id: "pg", pedido_id: "pd", tipo: "transferencia_manual", esperando_aviso: false, pedido_estado: "pendiente_pago" } as never;
+    let a = montar(AccionesEsperando, { fila });
+    pulsar(a, "Extender plazo");
+    a = montar(AccionesEsperando, { fila });
+    const motivo = campos(a, "input", (p) => p.type === undefined);
+    expect(props(motivo[0]).maxLength).toBe(500);
+  });
+
+  it("ExtenderEnBloque: motivo con 500", () => {
+    let a = montar(ExtenderEnBloque, {});
+    pulsar(a, "Extender en bloque");
+    a = montar(ExtenderEnBloque, {});
+    expect(props(campos(a, "input", (p) => p.type === undefined)[0]).maxLength).toBe(500);
+  });
+
+  it("AdjuntarComprobante: nota 500 en las dos vistas y fecha con max de hoy", () => {
+    const m = () => montar(AdjuntarComprobante, { pagoId: "pg", pedidoId: "pd" });
+    let a = m();
+    pulsar(a, "Adjuntar comprobante de WhatsApp");
+    a = m();
+    expect(props(campos(a, "input", (p) => p.type === undefined)[0]).maxLength).toBe(500);
+    expect(props(campos(a, "input", (p) => p.type === "date")[0]).max).toBe(HOY());
+    pulsar(a, "Volver");
+    a = m();
+    pulsar(a, "Lo vi en mi banco");
+    a = m();
+    expect(props(campos(a, "textarea")[0]).maxLength).toBe(500);
+  });
+});
+
+describe("estado que no sobrevive a «Volver» (3i n.º 4)", () => {
+  it("AdjuntarComprobante: al reabrir, archivo y nota vuelven vacíos", async () => {
+    const m = () => montar(AdjuntarComprobante, { pagoId: "pg", pedidoId: "pd" });
+    let a = m();
+    pulsar(a, "Adjuntar comprobante de WhatsApp");
+    a = m();
+    (props(campos(a, "input", (p) => p.type === "file")[0]).onChange as (e: unknown) => void)({
+      target: { files: [{ type: "image/png", size: 10 }] },
+    });
+    escribir(campos(a, "input", (p) => p.type === undefined)[0], "una nota");
+    pulsar(a, "Volver");
+    a = m();
+    pulsar(a, "Lo vi en mi banco");
+    a = m();
+    expect(props(campos(a, "textarea")[0]).value).toBe("");
+    pulsar(a, "Volver");
+    a = m();
+    pulsar(a, "Adjuntar comprobante de WhatsApp");
+    a = m();
+    expect(props(campos(a, "input", (p) => p.type === undefined)[0]).value).toBe("");
+    pulsar(a, "Adjuntar");
+    await esperar();
+    expect(error(m())).toBe("Elige el archivo.");
+    expect(acciones.prepararAdjuntoPanelAction).not.toHaveBeenCalled();
+  });
+
+  it("CancelarPedido: la fecha-hora de «La clienta canceló» no se arrastra al date de la constancia", () => {
+    const m = () =>
+      montar(CancelarPedido, {
+        pedidoId: "pd", rondaEnRevision: false, conPagoAprobado: true, esAdministradora: true, preventaIds: [],
+      });
+    let a = m();
+    pulsar(a, "La clienta canceló…");
+    a = m();
+    escribir(campos(a, "input", (p) => p.type === "datetime-local")[0], "2026-12-01T10:30");
+    pulsar(a, "Volver");
+    a = m();
+    pulsar(a, "✕ Cancelar pedido");
+    a = m();
+    (props(campos(a, "select", (p) => p.value === "ofrecer_eleccion")[0]).onChange as (e: unknown) => void)({
+      target: { value: "credito" },
+    });
+    a = m();
+    expect(props(campos(a, "input", (p) => p.type === "date")[0]).value).toBe("");
+    // y al revés: la fecha de la constancia no llena el datetime-local
+    escribir(campos(a, "input", (p) => p.type === "date")[0], "2026-11-30");
+    pulsar(a, "Volver");
+    a = m();
+    pulsar(a, "La clienta canceló…");
+    a = m();
+    expect(props(campos(a, "input", (p) => p.type === "datetime-local")[0]).value).toBe("2026-12-01T10:30");
+  });
+
+  it("CancelarPedido: los campos de fecha no pasan de hoy", () => {
+    const m = () =>
+      montar(CancelarPedido, {
+        pedidoId: "pd", rondaEnRevision: false, conPagoAprobado: true, esAdministradora: true, preventaIds: [],
+      });
+    let a = m();
+    pulsar(a, "La clienta canceló…");
+    a = m();
+    expect(String(props(campos(a, "input", (p) => p.type === "datetime-local")[0]).max)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  });
+});
+
+describe("textos del panel (3i n.º 9)", () => {
+  const base = { pedidoId: "pd", rondaEnRevision: false, conPagoAprobado: false, esAdministradora: true, preventaIds: [] };
+
+  it("cancelar un pedido que ya salió no promete que el inventario vuelve solo", () => {
+    let a = montar(CancelarPedido, { ...base, enCamino: true });
+    pulsar(a, "✕ Cancelar pedido");
+    a = montar(CancelarPedido, { ...base, enCamino: true });
+    expect(texto(a)).toMatch(/paquete ya salió/);
+    escribir(campos(a, "textarea")[0], "Se arrepintió de la compra");
+    a = montar(CancelarPedido, { ...base, enCamino: true });
+    pulsar(a, "✕ Confirmar cancelación");
+    expect(String(confirmar.mock.calls.at(-1))).toMatch(/paquete ya salió/);
+  });
+
+  it("cancelar un pedido sin enviar sigue diciendo que se repone el inventario", () => {
+    let a = montar(CancelarPedido, base);
+    pulsar(a, "✕ Cancelar pedido");
+    a = montar(CancelarPedido, base);
+    expect(texto(a)).toMatch(/se repone el inventario/);
+    expect(texto(a)).not.toMatch(/paquete ya salió/);
+  });
+
+  it("PreventaPedido: sin casilla (pedido cerrado) el renglón no lleva un label sin control", () => {
+    const renglon = {
+      id: "r1", producto_nombre: "Pluma", variante_desc: null, cantidad: 1, es_preventa: true, saldo_monto: 10,
+      llegada_prometida: null, llegada_registrada_en: null, cancelado_en: null, cancelacion_causa: null,
+    };
+    const resumen = { preventa: [renglon], porLlegar: [renglon], mixto: false, atrasado: false };
+    const existencia = { listaEn: null, enviadaEn: null, guia: null, cargoPendiente: false };
+    for (const estado of ["entregado", "cancelado", "preventa_anticipo"]) {
+      reiniciar();
+      const a = montar(PreventaPedido, {
+        pedidoId: "pd", estado, esAdministradora: true, resumen, existencia, paqueteria: null,
+      } as never);
+      const ids = new Set(buscar(a, (n) => props(n).id !== undefined).map((n) => props(n).id));
+      for (const l of buscar(a, (n) => n.type === "label")) {
+        expect(ids.has(props(l).htmlFor), `${estado}: label para ${String(props(l).htmlFor)}`).toBe(true);
+      }
+    }
+  });
+});
+
+describe("MarcarRecibida · el texto sigue a la regla de la BD (3j hallazgo 6)", () => {
+  const enviar = (cancela: boolean, esRevocacion = true) => {
+    const a = montar(MarcarRecibida, { devolucionId: "d", pedidoId: "p", esRevocacion, cancela });
+    const form = campos(a, "form")[0];
+    // los campos de la recepción son «required»; la prueba solo mira el texto de la confirmación
+    (props(form).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+    return String(confirmar.mock.calls.at(-1) ?? "");
+  };
+
+  it("cancela: avisa que se cancela el pedido y nace el reembolso de lo pagado", () => {
+    expect(enviar(true)).toMatch(/se cancela el pedido/);
+  });
+
+  it("no cancela (parcial, o todas las piezas con espera de preventa): habla solo de esas piezas", () => {
+    const texto = enviar(false);
+    expect(texto).toMatch(/Esas piezas regresan al inventario/);
+    expect(texto).not.toMatch(/se cancela el pedido/);
+  });
+
+  it("una reclamación (no revocación) no pregunta", () => {
+    confirmar.mockClear();
+    enviar(false, false);
+    expect(confirmar).not.toHaveBeenCalled();
+  });
+});
+
+describe("VisorComprobante (3i n.º 8)", () => {
+  it("el botón de zoom cambia de rótulo: no puede además llevar aria-pressed", () => {
+    const c = { id: "c1", archivo_url: "x", mime: "image/png", nota: null } as never;
+    const a = montar(VisorComprobante, { comprobante: c });
+    const b = buscar(a, (n) => n.type === "button")[0];
+    expect(props(b)["aria-label"]).toBe("Ampliar comprobante");
+    expect(props(b)).not.toHaveProperty("aria-pressed");
+  });
+});
