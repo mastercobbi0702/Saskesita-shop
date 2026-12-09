@@ -44,7 +44,9 @@ jobs:
       - name: Instalar Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Versión FIJA, la misma que backup-db.yml. La v3 exige [local_smtp]
+          # (antes [inbucket]) en config.toml y aplica funciones `BEGIN ATOMIC`.
+          version: 3.5.0
 
       - name: Levantar Supabase local (aplica migraciones + seed)
         run: supabase start
