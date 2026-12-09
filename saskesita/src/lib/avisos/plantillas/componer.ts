@@ -117,6 +117,8 @@ export interface Contenido {
   filas?: [string, string][];
   /** Ruta del botón cuando no hay enlace privado (panel o cuenta). */
   ruta?: string;
+  /** Texto del botón de `ruta` cuando no hay enlace privado (por omisión, «Abrir mi cuenta»). */
+  boton?: string;
   /** Líneas extra del pie (constancia de la compra). */
   pie?: string[];
 }
@@ -190,7 +192,7 @@ export function componer(c: Contenido, r: Render, ctx: Contexto): Correo {
   const destino = ctx.paraTienda
     ? c.ruta ? { texto: "Abrir en el panel", href: `${ctx.sitio}${c.ruta}` } : null
     : ctx.enlace ? { texto: "Ver mi pedido", href: ctx.enlace }
-    : c.ruta ? { texto: "Abrir mi cuenta", href: `${ctx.sitio}${c.ruta}` }
+    : c.ruta ? { texto: c.boton ?? "Abrir mi cuenta", href: `${ctx.sitio}${c.ruta}` }
     : numero ? { texto: "Recuperar mi pedido", href: `${ctx.sitio}/pedido/recuperar` }
     : null;
   const wa = enlaceWhatsApp(r.tienda.whatsapp);

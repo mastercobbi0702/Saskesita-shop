@@ -1,13 +1,9 @@
-/**
- * Bloques de carga. Solo animan opacidad y solo con «movimiento permitido»
- * (presupuesto de animación: transform u opacity). La Sección 3 les dará el
- * brillo definitivo hecho con transform.
- */
+/** Bloques de carga con brillo (Sección 3 §3, pieza 11): el brillo se mueve con transform y solo con «movimiento permitido»; con reducir movimiento queda gris fijo. */
 export function Esqueleto({ className = "" }: { className?: string }) {
   return (
     <div
       aria-hidden
-      className={`rounded-[8px] bg-linea/60 motion-safe:animate-pulse ${className}`}
+      className={`sk-brillo rounded-[8px] ${className}`}
     />
   );
 }
@@ -21,7 +17,7 @@ export function EsqueletoRejilla({ cantidad }: { cantidad: number }) {
           key={i}
           className="overflow-hidden rounded-[12px] border border-linea bg-white"
         >
-          <div className="aspect-square bg-linea/40 motion-safe:animate-pulse" />
+          <div className="sk-brillo aspect-square" />
           <div className="space-y-3 px-5 pb-6 pt-5">
             <Esqueleto className="mx-auto h-3 w-1/3" />
             <Esqueleto className="mx-auto h-5 w-3/4" />

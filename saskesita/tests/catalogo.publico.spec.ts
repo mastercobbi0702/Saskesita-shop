@@ -50,7 +50,7 @@ test.describe("Catálogo público (/catalogo)", () => {
     }
   });
 
-  test('las tarjetas con poco stock muestran el badge "¡Últimas piezas!"', async ({
+  test('las tarjetas con poco stock muestran «¡Últimas N piezas!»', async ({
     page,
   }) => {
     await page.goto("/catalogo");
@@ -59,7 +59,7 @@ test.describe("Catálogo público (/catalogo)", () => {
     // Peluche Totoro con 2 piezas y Figura Scale Rem con 3), así que al menos
     // una tarjeta debe llevar el badge de urgencia.
     const conBadge = page.locator('main a[href^="/producto/"]', {
-      hasText: "¡Últimas piezas!",
+      hasText: /¡Últimas \d+ piezas!|¡Última pieza!/,
     });
     await expect(conBadge.first()).toBeVisible();
 

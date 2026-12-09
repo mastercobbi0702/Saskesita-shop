@@ -4,9 +4,9 @@
  *
  * Siembra productos de contado con stock 2, 1 y 10 (marcados con la MARCA) y
  * verifica los quick wins de urgencia honesta:
- *  - Catálogo: badge "¡Últimas piezas!" en la tarjeta cuando 0 < stock ≤ 3
+ *  - Catálogo: badge "¡Últimas N piezas!" en la tarjeta cuando 0 < stock ≤ 3
  *    (y NO en la de stock holgado).
- *  - Ficha: "¡Solo quedan N piezas!" con stock ≤ 3, en singular con stock 1,
+ *  - Ficha: "¡Últimas N piezas!" con stock ≤ 3, en singular con stock 1,
  *    y el conteo verde "N piezas" cuando el stock es holgado (≥ 4).
  *
  * Va en el proyecto `dinero` porque SIEMBRA datos en la BD local (no crea
@@ -56,7 +56,7 @@ test.describe("E2E · urgencia de stock en catálogo y ficha (siembra datos)", (
     await limpiarTodo();
   });
 
-  test('catálogo: la tarjeta con stock ≤ 3 muestra "¡Últimas piezas!" y la holgada no', async ({
+  test('catálogo: la tarjeta con stock ≤ 3 muestra "¡Últimas N piezas!" y la holgada no', async ({
     page,
   }) => {
     await page.goto(`/catalogo?q=${encodeURIComponent(MARCA)}`);
@@ -66,7 +66,7 @@ test.describe("E2E · urgencia de stock en catálogo y ficha (siembra datos)", (
       name: `Ver producto: ${conStock2.nombre}`,
     });
     await expect(tarjetaBaja).toBeVisible();
-    await expect(tarjetaBaja.getByText("¡Últimas piezas!")).toBeVisible();
+    await expect(tarjetaBaja.getByText("¡Últimas 2 piezas!")).toBeVisible();
     await expect(
       tarjetaBaja.getByText("Ver producto", { exact: true }),
     ).toBeVisible();
@@ -76,10 +76,10 @@ test.describe("E2E · urgencia de stock en catálogo y ficha (siembra datos)", (
       name: `Ver producto: ${conStock10.nombre}`,
     });
     await expect(tarjetaHolgada).toBeVisible();
-    await expect(tarjetaHolgada.getByText("¡Últimas piezas!")).toHaveCount(0);
+    await expect(tarjetaHolgada.getByText(/¡Últimas \d+ piezas!|¡Última pieza!/)).toHaveCount(0);
   });
 
-  test('ficha: con stock 2 la disponibilidad avisa "¡Solo quedan 2 piezas!"', async ({
+  test('ficha: con stock 2 la disponibilidad avisa "¡Últimas 2 piezas!"', async ({
     page,
   }) => {
     await page.goto(`/producto/${conStock2.slug}`);
@@ -87,7 +87,7 @@ test.describe("E2E · urgencia de stock en catálogo y ficha (siembra datos)", (
     await expect(
       page.getByRole("heading", { name: conStock2.nombre }),
     ).toBeVisible();
-    await expect(page.getByText("¡Solo quedan 2 piezas!")).toBeVisible();
+    await expect(page.getByText(/^Disponibilidad:/)).toContainText("¡Últimas 2 piezas!");
     // El aviso sustituye al conteo verde de stock holgado.
     await expect(page.getByText("2 piezas", { exact: true })).toHaveCount(0);
   });
@@ -97,11 +97,11 @@ test.describe("E2E · urgencia de stock en catálogo y ficha (siembra datos)", (
   }) => {
     // Stock 1 → singular.
     await page.goto(`/producto/${conStock1.slug}`);
-    await expect(page.getByText("¡Solo queda 1 pieza!")).toBeVisible();
+    await expect(page.getByText(/^Disponibilidad:/)).toContainText("¡Última pieza!");
 
     // Stock 10 (≥ 4) → conteo neutro "10 piezas", sin aviso de urgencia.
     await page.goto(`/producto/${conStock10.slug}`);
     await expect(page.getByText("10 piezas", { exact: true })).toBeVisible();
-    await expect(page.getByText(/¡Solo qued/)).toHaveCount(0);
+    await expect(page.getByText(/^Disponibilidad:/)).not.toContainText("Últim");
   });
 });

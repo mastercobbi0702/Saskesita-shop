@@ -67,6 +67,54 @@ export type Database = {
         }
         Relationships: []
       }
+      avisame: {
+        Row: {
+          avisado_en: string | null
+          baja_token: string
+          creado_en: string
+          email: string
+          id: string
+          producto_id: string | null
+          tipo: string
+          variante_id: string | null
+        }
+        Insert: {
+          avisado_en?: string | null
+          baja_token?: string
+          creado_en?: string
+          email: string
+          id?: string
+          producto_id?: string | null
+          tipo: string
+          variante_id?: string | null
+        }
+        Update: {
+          avisado_en?: string | null
+          baja_token?: string
+          creado_en?: string
+          email?: string
+          id?: string
+          producto_id?: string | null
+          tipo?: string
+          variante_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "avisame_producto_id_fkey"
+            columns: ["producto_id"]
+            isOneToOne: false
+            referencedRelation: "productos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "avisame_variante_id_fkey"
+            columns: ["variante_id"]
+            isOneToOne: false
+            referencedRelation: "variantes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       avisos: {
         Row: {
           caduca_en: string
@@ -2249,6 +2297,11 @@ export type Database = {
         Returns: undefined
       }
       _aprobar_saldo_preventa: { Args: { p_pago_id: string }; Returns: Json }
+      _avisame_comprable: {
+        Args: { p_a: Database["public"]["Tables"]["avisame"]["Row"] }
+        Returns: boolean
+      }
+      _avisame_encolar: { Args: { p_avisame_id: string }; Returns: number }
       _aviso_seguridad: {
         Args: { p_datos?: Json; p_pedido_id: string; p_tipo: string }
         Returns: number
@@ -2415,6 +2468,10 @@ export type Database = {
         }[]
       }
       _devolver_hasta: { Args: { p_entregado_en: string }; Returns: string }
+      _disparar_avisame_preventa: {
+        Args: { p_producto_id: string }
+        Returns: number
+      }
       _eleccion_ya_hecha: {
         Args: { p_clabe: string; p_comp_id: string; p_opcion: string }
         Returns: Json
@@ -2499,6 +2556,10 @@ export type Database = {
         Args: { p_aviso: Database["public"]["Tables"]["avisos"]["Row"] }
         Returns: boolean
       }
+      _premisa_aviso_pedido: {
+        Args: { p_aviso: Database["public"]["Tables"]["avisos"]["Row"] }
+        Returns: boolean
+      }
       _proveedor_completo: { Args: { p_valor: Json }; Returns: boolean }
       _registrar_llegada: {
         Args: { p_item_ids: string[]; p_pedido_id: string }
@@ -2510,6 +2571,10 @@ export type Database = {
       }
       _relleno_0036: { Args: { p_pedidos?: string[] }; Returns: Json }
       _render_aviso: {
+        Args: { p_aviso: Database["public"]["Tables"]["avisos"]["Row"] }
+        Returns: Json
+      }
+      _render_aviso_pedido: {
         Args: { p_aviso: Database["public"]["Tables"]["avisos"]["Row"] }
         Returns: Json
       }
@@ -2587,6 +2652,7 @@ export type Database = {
         }
         Returns: Json
       }
+      baja_avisame: { Args: { p_token: string }; Returns: boolean }
       cancelar_compensacion: {
         Args: { p_id: string; p_nota: string }
         Returns: Json
@@ -2669,6 +2735,18 @@ export type Database = {
         Returns: Json
       }
       crear_pedido: { Args: { payload: Json }; Returns: Json }
+      demanda_avisame: {
+        Args: never
+        Returns: {
+          disponible: number
+          en_espera: number
+          objetivo_id: string
+          producto: string
+          sin_avisar: number
+          tipo: string
+          variante_desc: string
+        }[]
+      }
       descartar_oferta_retraso: {
         Args: { p_id: string; p_motivo: string; p_nota: string }
         Returns: Json
@@ -2963,6 +3041,10 @@ export type Database = {
       subidas_huerfanas: {
         Args: { p_dias?: number; p_tope?: number }
         Returns: Json
+      }
+      suscribir_avisame: {
+        Args: { p_email: string; p_objetivo: string; p_tipo: string }
+        Returns: string
       }
       suscribir_boletin: { Args: { p_email: string }; Returns: string }
       tomar_avisos: {

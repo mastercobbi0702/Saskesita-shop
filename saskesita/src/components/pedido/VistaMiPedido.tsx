@@ -1,4 +1,6 @@
 import { BotonImprimirTicket } from "@/components/tienda/BotonImprimirTicket";
+import FondoRespira from "@/components/tienda/FondoRespira";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { PortalImpresion } from "@/components/tienda/PortalImpresion";
 import { TicketCompra } from "@/components/tienda/TicketCompra";
 import type { ConfigCheckout } from "@/lib/datos/config-publica";
@@ -6,6 +8,7 @@ import { formatearInstante } from "@/lib/fechas";
 import { pesos } from "@/lib/formato";
 import { presentacionEstado } from "@/lib/mi-pedido/estado-pedido";
 import { lineaDeTiempo } from "@/lib/mi-pedido/linea-tiempo";
+import { momentoDePaso } from "@/lib/mi-pedido/momento";
 import type { MiPedido } from "@/lib/mi-pedido/tipos";
 import { fechaDia, mesAnio } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
@@ -41,6 +44,7 @@ export function VistaMiPedido({
   pago?: React.ReactNode;
 }) {
   const estado = presentacionEstado(mi.estado, mi.paso);
+  const momento = momentoDePaso(mi);
   const t = mi.totales;
   const e = mi.envio;
   const saldoPreventa = mi.renglones
@@ -65,17 +69,35 @@ export function VistaMiPedido({
 
   return (
     <div className={contexto === "enlace" ? "mx-auto max-w-[820px] px-4 py-10 sm:px-7" : ""}>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-serif text-[30px] font-medium italic text-tinta">Pedido #{mi.numero}</h1>
-          <p className="mt-0.5 text-sm text-gris">
-            Realizado el {formatearInstante(mi.creado_en, { day: "numeric", month: "long", year: "numeric" })}
-          </p>
+      {/* Encabezado con fondo que respira y la mascota del paso (Sección 3 §3 y §5).
+          Superficie rosa-suave: las manchas son luces (blancas, ver globals.css) y sobre el
+          crema casi no se verían; el contraste del texto de encima lo vigila movimiento-css.test.ts. */}
+      <div className="relative mb-6 overflow-hidden rounded-[16px] border border-linea bg-rosa-suave px-5 py-4">
+        <FondoRespira />
+        <div className="relative flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            {momento ? (
+              <span className="relative block h-[72px] w-[72px] shrink-0">
+                <MascotaTrasCarga
+                  momento={momento}
+                  tamano={72}
+                  chispas={momento === "celebrando"}
+                  className="inset-0"
+                />
+              </span>
+            ) : null}
+            <div>
+              <h1 className="font-serif text-[30px] font-medium italic text-tinta">Pedido #{mi.numero}</h1>
+              <p className="mt-0.5 text-sm text-gris">
+                Realizado el {formatearInstante(mi.creado_en, { day: "numeric", month: "long", year: "numeric" })}
+              </p>
+            </div>
+          </div>
+          <span className={`inline-flex items-center gap-[6px] rounded-full border px-[14px] py-[7px] text-[11.5px] uppercase tracking-[0.08em] ${estado.clases}`}>
+            <span className="h-[7px] w-[7px] rounded-full bg-current" aria-hidden />
+            {estado.etiqueta}
+          </span>
         </div>
-        <span className={`inline-flex items-center gap-[6px] rounded-full border px-[14px] py-[7px] text-[11.5px] uppercase tracking-[0.08em] ${estado.clases}`}>
-          <span className="h-[7px] w-[7px] rounded-full bg-current" aria-hidden />
-          {estado.etiqueta}
-        </span>
       </div>
 
       <div className="mb-[22px] flex justify-end">
