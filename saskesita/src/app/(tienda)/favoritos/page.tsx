@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import ListaFavoritos from "./_componentes/lista-favoritos";
 
 export const metadata: Metadata = {
@@ -8,7 +9,9 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function FavoritosPage() {
+export default async function FavoritosPage() {
+  // La misma lectura cacheada del encabezado (cache() la deduplica en el request).
+  const { pedidoConfiableActivo } = await obtenerConfigCheckout();
   return (
     <>
         <div className="mx-auto max-w-[1180px] px-7 py-10">
@@ -16,7 +19,7 @@ export default function FavoritosPage() {
           <p className="mb-8 text-sm text-gris">
             Los coleccionables que guardaste con ♡.
           </p>
-          <ListaFavoritos />
+          <ListaFavoritos avisoPrivacidadActivo={pedidoConfiableActivo} />
         </div>
     </>
   );

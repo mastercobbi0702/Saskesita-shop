@@ -246,6 +246,27 @@ img[src*="/adornos/mascota/"] { aspect-ratio: 1; }
   @keyframes sk-aparece { from { opacity: 0; transform: translateY(14px) scale(0.96); } to { opacity: 1; transform: none; } }
 }
 
+/* ── Catálogo: mientras un filtro navega, su lista no acepta otro toque ──
+   (Sección 6 §2.2). EnlaceFiltro pone [data-pendiente] dentro del enlace. */
+[data-lista-filtros]:has([data-pendiente]) a {
+  pointer-events: none;
+  opacity: 0.6;
+}
+
+/* El punto de «navegando» palpita 2 veces (4 s) y se queda fijo: las animaciones
+   se detienen solas en 5 s o menos (decisión 14). Solo opacidad (E9) y solo con
+   «movimiento permitido». */
+@keyframes punto-pendiente {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-pendiente] {
+    animation: punto-pendiente 2s ease-in-out 2;
+  }
+}
+
 /* ── Móvil: evitar el zoom automático de iOS en los formularios (MOB-01) ──
    Safari en iOS hace zoom al enfocar un campo cuya fuente mide < 16px, lo que
    descoloca el checkout. Forzamos 16px en los campos de texto SOLO en pantallas

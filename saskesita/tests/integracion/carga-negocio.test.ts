@@ -617,7 +617,7 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de la fase 3", ()
   });
 
   it("el catálogo oculta los agotados de contado y muestra las preventas", async () => {
-    const listados = await listarProductos({ q: MARCA });
+    const listados = await listarProductos({ q: MARCA, incluirAgotados: false });
     const ids = new Set(listados.map((p) => p.id));
 
     let agotadosOcultos = 0;
@@ -640,7 +640,7 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de la fase 3", ()
   }, 300_000);
 
   it("marca '¡Últimas piezas!' exactamente cuando quedan ≤3 disponibles", async () => {
-    const listados = await listarProductos({ q: MARCA });
+    const listados = await listarProductos({ q: MARCA, incluirAgotados: false });
     let conBadge = 0;
     for (const prod of listados) {
       const p = productos.find((x) => x.productoId === prod.id);

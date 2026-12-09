@@ -198,7 +198,11 @@ test.describe("E2E · CRUD de productos por el panel (crea/edita/desactiva de ve
         page.getByRole("link", { name: `Ver producto: ${nombre}` }),
       ).toHaveCount(0, { timeout: 3_000 });
     }).toPass({ timeout: 30_000 });
-    await expect(page.getByText(/No encontramos productos para/)).toBeVisible();
+    // Acotado a `main`: tras el `reload` React aún deja la copia OCULTA del
+    // streaming (`#S:0`, fuera de `main`) y un selector global resuelve a dos.
+    await expect(
+      page.locator("main").getByText(/No encontramos productos para/),
+    ).toBeVisible();
 
     // BD: quedó inactivo (no borrado).
     const { data: prodFinal } = await admin()
