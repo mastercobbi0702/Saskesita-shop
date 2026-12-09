@@ -26,7 +26,8 @@ export type Seccion =
   | "cupones"
   | "reportes"
   | "configuracion"
-  | "legales";
+  | "legales"
+  | "reembolsos";
 
 /**
  * Datos del usuario administrativo (subconjunto de `usuarios_admin`).
@@ -60,6 +61,8 @@ export const PERMISOS_POR_SECCION: Record<Seccion, Rol[]> = {
   reportes: ["administradora"],
   configuracion: ["administradora"],
   legales: ["administradora"],
+  // Dinero de las clientas (CLABE incluida): solo la administradora (spec §8.2).
+  reembolsos: ["administradora"],
 };
 
 /**

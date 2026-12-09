@@ -18,6 +18,7 @@ const ENLACES: { seccion: Seccion; etiqueta: string; href: string }[] = [
   { seccion: "pedidos", etiqueta: "Pedidos", href: "/panel/pedidos" },
   { seccion: "validacion_pagos", etiqueta: "Comprobantes", href: "/panel/validacion-pagos" },
   { seccion: "envios", etiqueta: "Envíos", href: "/panel/envios" },
+  { seccion: "reembolsos", etiqueta: "Reembolsos y créditos", href: "/panel/reembolsos" },
   { seccion: "productos", etiqueta: "Productos", href: "/panel/productos" },
   { seccion: "categorias", etiqueta: "Categorías", href: "/panel/categorias" },
   { seccion: "clientes", etiqueta: "Clientes", href: "/panel/clientes" },

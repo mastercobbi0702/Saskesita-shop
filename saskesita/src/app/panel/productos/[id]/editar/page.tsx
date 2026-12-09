@@ -45,7 +45,9 @@ export default async function PaginaEditarProducto({
     estado: producto.estado,
     esPreventa: producto.esPreventa,
     anticipoPct: producto.anticipoPct,
+    anticipoMinimoMonto: producto.anticipoMinimoMonto,
     fechaEstimadaLlegada: producto.fechaEstimadaLlegada,
+    paisOrigen: producto.paisOrigen,
     imagenes: producto.imagenes,
     variantes: producto.variantes,
   };

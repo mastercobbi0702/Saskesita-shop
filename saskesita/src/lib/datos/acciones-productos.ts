@@ -3,6 +3,9 @@
 import { revalidateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
+import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { validarProducto as validarDatosProducto } from "@/lib/productos/validar";
+import { contarPreventasAbiertas } from "./productos-admin";
 import type {
   AnticipoPct,
   AtributoFicha,
@@ -39,6 +42,8 @@ export interface VarianteInput {
    * abierto no se pierde.
    */
   stockOriginal?: number | null;
+  /** RL-13: texto libre de 3 a 300 caracteres, o null. */
+  detallesEmpaque: string | null;
 }
 
 /** Datos completos del producto que envía el formulario. */
@@ -53,7 +58,11 @@ export interface ProductoInput {
   estado: EstadoProducto;
   esPreventa: boolean;
   anticipoPct: AnticipoPct | null;
+  /** Monto fijo por pieza; excluye `anticipoPct` (chk_preventa_anticipo, 0036). */
+  anticipoMinimoMonto: number | null;
   fechaEstimadaLlegada: string | null;
+  /** LFPC 33 (COH-05): «País de origen: {país}» en la ficha. */
+  paisOrigen: string | null;
   /** URLs públicas de las imágenes (bucket `productos`). Vacío si no hay. */
   imagenes: string[];
   variantes: VarianteInput[];
@@ -90,22 +99,15 @@ const ERR_UNIQUE = "23505";
 /** check_violation: p. ej. dejar menos stock que lo apartado (0017). */
 const ERR_CHECK = "23514";
 
-/** Valida y normaliza la entrada del producto. */
+/**
+ * Valida la entrada del producto con las reglas de la fase 3
+ * (src/lib/productos/validar.ts) y, aparte, que cada variante existente traiga
+ * el stock con el que se abrió el editor (el stock se guarda como diferencia).
+ */
 function validarProducto(datos: ProductoInput): string | null {
-  if (!datos.nombre.trim()) return "El nombre del producto es obligatorio.";
-  if (!Number.isFinite(datos.precioBase) || datos.precioBase < 0) {
-    return "El precio base debe ser un número mayor o igual a 0.";
-  }
-  if (datos.esPreventa && datos.anticipoPct == null) {
-    return "Una preventa necesita un porcentaje de anticipo (30, 50 o 100).";
-  }
-  if (datos.variantes.length === 0) {
-    return "El producto necesita al menos una variante.";
-  }
+  const error = validarDatosProducto(datos, hoyEnTienda());
+  if (error) return error;
   for (const v of datos.variantes) {
-    if (!Number.isInteger(v.stock) || v.stock < 0) {
-      return "El stock de cada variante debe ser un entero mayor o igual a 0.";
-    }
     if (
       v.id &&
       (typeof v.stockOriginal !== "number" ||
@@ -114,19 +116,6 @@ function validarProducto(datos: ProductoInput): string | null {
     ) {
       return "Recarga la página para editar el stock: falta el stock con el que se abrió el editor.";
     }
-    if (
-      v.precioOverride != null &&
-      (!Number.isFinite(v.precioOverride) || v.precioOverride < 0)
-    ) {
-      return "El precio de cada variante debe ser un número mayor o igual a 0.";
-    }
-  }
-  // SKUs duplicados dentro del mismo formulario (la BD también lo rechaza).
-  const skus = datos.variantes
-    .map((v) => v.sku?.trim())
-    .filter((s): s is string => !!s);
-  if (new Set(skus).size !== skus.length) {
-    return "Hay SKUs repetidos entre las variantes; cada SKU debe ser único.";
   }
   return null;
 }
@@ -198,6 +187,7 @@ export async function crearProductoAction(
   }
 
   const anticipoPct = datos.esPreventa ? datos.anticipoPct : null;
+  const anticipoMonto = datos.esPreventa ? datos.anticipoMinimoMonto : null;
   const fechaLlegada = datos.esPreventa ? datos.fechaEstimadaLlegada : null;
 
   // 1) Insertar producto.
@@ -212,7 +202,9 @@ export async function crearProductoAction(
       estado: datos.estado,
       es_preventa: datos.esPreventa,
       anticipo_pct: anticipoPct,
+      anticipo_minimo_monto: anticipoMonto,
       fecha_estimada_llegada: fechaLlegada,
+      pais_origen: textoOpcional(datos.paisOrigen),
       imagenes: datos.imagenes ?? [],
       marca: textoOpcional(datos.marca),
       atributos: sanearAtributos(datos.atributos),
@@ -242,6 +234,7 @@ export async function crearProductoAction(
         color: textoOpcional(v.color),
         sku: textoOpcional(v.sku),
         precio_override: v.precioOverride,
+        detalles_empaque: textoOpcional(v.detallesEmpaque),
         activo: true,
       })
       .select("id")
@@ -309,6 +302,20 @@ export async function actualizarProductoAction(
 
   const supabase = await createClient();
 
+  // §8.6: no pasa a contado un producto con preventas abiertas.
+  if (!datos.esPreventa) {
+    const abiertas = await contarPreventasAbiertas(supabase, id);
+    if (abiertas === null) {
+      return { ok: false, error: "No se pudo revisar si el producto tiene preventas abiertas." };
+    }
+    if (abiertas > 0) {
+      return {
+        ok: false,
+        error: `Este producto tiene ${abiertas} pieza(s) en preventa sin entregar: no puede pasar a contado hasta que lleguen o se cancelen.`,
+      };
+    }
+  }
+
   const slug = datos.slug.trim()
     ? await generarSlug(datos.slug)
     : await generarSlug(datos.nombre);
@@ -320,6 +327,7 @@ export async function actualizarProductoAction(
   }
 
   const anticipoPct = datos.esPreventa ? datos.anticipoPct : null;
+  const anticipoMonto = datos.esPreventa ? datos.anticipoMinimoMonto : null;
   const fechaLlegada = datos.esPreventa ? datos.fechaEstimadaLlegada : null;
 
   // 1) Actualizar producto.
@@ -334,7 +342,9 @@ export async function actualizarProductoAction(
       estado: datos.estado,
       es_preventa: datos.esPreventa,
       anticipo_pct: anticipoPct,
+      anticipo_minimo_monto: anticipoMonto,
       fecha_estimada_llegada: fechaLlegada,
+      pais_origen: textoOpcional(datos.paisOrigen),
       imagenes: datos.imagenes ?? [],
       marca: textoOpcional(datos.marca),
       atributos: sanearAtributos(datos.atributos),
@@ -430,6 +440,7 @@ export async function actualizarProductoAction(
           color: textoOpcional(v.color),
           sku: textoOpcional(v.sku),
           precio_override: v.precioOverride,
+          detalles_empaque: textoOpcional(v.detallesEmpaque),
         })
         .eq("id", v.id);
 
@@ -476,6 +487,7 @@ export async function actualizarProductoAction(
           color: textoOpcional(v.color),
           sku: textoOpcional(v.sku),
           precio_override: v.precioOverride,
+          detalles_empaque: textoOpcional(v.detallesEmpaque),
           activo: true,
         })
         .select("id")
