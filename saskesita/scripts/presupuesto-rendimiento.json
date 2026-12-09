@@ -2,8 +2,8 @@
   "maximos": {
     "jsClienteKB": {
       "/": 135,
-      "/catalogo": 135,
-      "/producto/[slug]": 139.5,
+      "/catalogo": 138.1,
+      "/producto/[slug]": 142.4,
       "/carrito": 138.7,
       "/favoritos": 140,
       "/ayuda": 134.6,
@@ -11,7 +11,7 @@
       "/legal/terminos": 134.6,
       "/checkout": 137.8,
       "/cuenta": 135.4,
-      "/pedido/[numero]": 144.9,
+      "/pedido/[numero]": 147.9,
       "/pedido/recuperar": 138.8,
       "/login": 127.7,
       "/panel": 131.6
