@@ -29,6 +29,8 @@ Nada de esto bloquea el código; bloquea el encendido (`0036_activar.sql` aborta
 
 ### 0.1 Respaldo (obligatorio; el plan Free no guarda respaldos)
 
+> **Mientras el repositorio sea público, la Opción A no sirve:** el respaldo automático solo guarda el esquema (sin datos ni archivos), para no publicar datos de la tienda como artefactos (decisión del 2026-12-08). Usa la **Opción B**. Al volver privado el repositorio, se restauran `.github/workflows/backup-db.yml` y `saskesita/tests/unit/respaldo-workflow.test.ts` desde el commit `f99085b` y la Opción A vuelve a valer.
+
 **Opción A · GitHub Actions.** En Actions → «Backup BD» → la corrida más reciente, verde y de hoy: debe traer el artefacto `backup-db-<n>` (BD, con `backup-AAAA-MM-DD-data.sql.gpg` de más de 2 KB) y `backup-archivos-<n>` (comprobantes y reembolsos). Descárgalos y guárdalos fuera de GitHub.
 
 **Opción B · Manual, desde tu computadora** (mientras Actions no corra). En una carpeta **fuera** del repositorio:
