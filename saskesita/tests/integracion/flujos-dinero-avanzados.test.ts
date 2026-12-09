@@ -30,6 +30,7 @@ import {
   payloadPedido,
 } from "../helpers/siembra";
 import { conComprobante } from "../helpers/pedido-confiable";
+import { envejecerPedido } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -197,11 +198,13 @@ describe.skipIf(!HAY_DB)("Flujos de dinero avanzados", () => {
 
     expect((await inventarioDe(v.varianteId)).stock_reservado).toBe(2);
 
-    // Envejecemos el pedido 49 h para cruzar la ventana de 48 h.
-    const { error: eUp } = await DB.from("pedidos")
-      .update({ creado_en: new Date(Date.now() - 49 * 3600_000).toISOString() })
-      .eq("numero", numero);
+    // 0036: el plazo vive en el pago; se envejecen 49 h el pedido y su pago.
+    const { data: ped, error: eUp } = await DB.from("pedidos")
+      .select("id")
+      .eq("numero", numero)
+      .single();
     expect(eUp, eUp?.message).toBeNull();
+    await envejecerPedido(ped!.id as string, 49);
 
     const { error } = await DB.rpc("liberar_reservas_vencidas");
     expect(error, error?.message).toBeNull();

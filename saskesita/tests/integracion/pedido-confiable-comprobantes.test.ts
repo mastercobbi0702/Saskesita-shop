@@ -21,6 +21,8 @@ import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
 const PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+/** Avisos que `crear_pedido` encola al crear (3b); no son parte de lo que estas pruebas miden. */
+const CREACION = ["pedido_recibido", "tienda_pedido_nuevo"];
 
 describe.skipIf(!HAY_DB)("3a · triggers de comprobantes y vía vieja", () => {
   let jefa: UsuarioPrueba;
@@ -94,7 +96,8 @@ describe.skipIf(!HAY_DB)("3a · triggers de comprobantes y vía vieja", () => {
     expect(ped.estado).toBe("por_validar");
 
     expect((await subirVieja(u, p)).data?.ronda, "misma ronda").toBe(1);
-    const avisos = await avisosDe(p.id);
+    // 3b: crear_pedido ya encola sus dos avisos de creación; aquí solo cuentan los del comprobante.
+    const avisos = (await avisosDe(p.id)).filter((a) => !CREACION.includes(String(a.tipo)));
     expect(avisos.map((a) => [a.tipo, a.para, a.clave_idem, a.ultimo_error])).toEqual([
       ["comprobante_recibido", "clienta", `comp:${p.pagoId}:1`, "inactivo"],
       ["tienda_comprobante", "tienda", `tienda_comp:${p.pagoId}:1`, "inactivo"],
@@ -187,7 +190,7 @@ describe.skipIf(!HAY_DB)("3a · triggers de comprobantes y vía vieja", () => {
     const proveedor = await crearCancelado("proveedor", 1);
 
     expect((await subirVieja(u, plazo)).error).toBeNull();
-    expect((await avisosDe(plazo.id)).map((a) => a.clave_idem)).toEqual([
+    expect((await avisosDe(plazo.id)).filter((a) => !CREACION.includes(String(a.tipo))).map((a) => a.clave_idem)).toEqual([
       `tardio:${plazo.pagoId}:1`,
       `tienda_comp:${plazo.pagoId}:1`,
     ]);

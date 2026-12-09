@@ -130,6 +130,34 @@ export type Database = {
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "avisos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "avisos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "avisos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "avisos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
         ]
       }
       avisos_disparos: {
@@ -254,6 +282,34 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "codigos_acceso_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "codigos_acceso_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "codigos_acceso_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "codigos_acceso_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
           },
         ]
       }
@@ -462,11 +518,67 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "compensaciones_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pago_id"]
+          },
+          {
             foreignKeyName: "compensaciones_pedido_id_fkey"
             columns: ["pedido_id"]
             isOneToOne: false
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
           },
           {
             foreignKeyName: "compensaciones_saldo_id_fkey"
@@ -545,6 +657,34 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "pagos"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "comprobantes_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "comprobantes_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "comprobantes_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "comprobantes_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pago_id"]
           },
           {
             foreignKeyName: "fk_comprobantes_acceso"
@@ -706,6 +846,34 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "devoluciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "devoluciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "devoluciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "devoluciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
           },
           {
             foreignKeyName: "fk_devoluciones_compensacion"
@@ -894,6 +1062,34 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "movimientos_inventario_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "movimientos_inventario_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "movimientos_inventario_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "movimientos_inventario_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
+          {
             foreignKeyName: "movimientos_inventario_usuario_admin_id_fkey"
             columns: ["usuario_admin_id"]
             isOneToOne: false
@@ -948,6 +1144,34 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "movimientos_puntos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "movimientos_puntos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "movimientos_puntos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "movimientos_puntos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
           },
         ]
       }
@@ -1044,6 +1268,34 @@ export type Database = {
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "pagos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pagos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pagos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pagos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
         ]
       }
       pedido_accesos: {
@@ -1087,6 +1339,34 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pedido_accesos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pedido_accesos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pedido_accesos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pedido_accesos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
           },
         ]
       }
@@ -1161,6 +1441,34 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pedido_items_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pedido_items_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pedido_items_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pedido_items_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
           },
           {
             foreignKeyName: "pedido_items_variante_id_fkey"
@@ -1336,6 +1644,34 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "procesos_incidencias_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "procesos_incidencias_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "procesos_incidencias_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "procesos_incidencias_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
           },
         ]
       }
@@ -1528,6 +1864,34 @@ export type Database = {
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "saldos_a_favor_pedido_origen_id_fkey"
+            columns: ["pedido_origen_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "saldos_a_favor_pedido_origen_id_fkey"
+            columns: ["pedido_origen_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "saldos_a_favor_pedido_origen_id_fkey"
+            columns: ["pedido_origen_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "saldos_a_favor_pedido_origen_id_fkey"
+            columns: ["pedido_origen_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
         ]
       }
       suscriptores: {
@@ -1654,7 +2018,115 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      v_pagos_esperando: {
+        Row: {
+          concepto: string | null
+          destinatario: string | null
+          email: string | null
+          es_invitado: boolean | null
+          esperando_aviso: boolean | null
+          metodo_pago: Database["public"]["Enums"]["metodo_pago"] | null
+          monto: number | null
+          numero: string | null
+          pago_id: string | null
+          pedido_estado: Database["public"]["Enums"]["estado_pedido"] | null
+          pedido_id: string | null
+          recordatorio_en: string | null
+          rondas_rechazadas: number | null
+          telefono: string | null
+          tipo: Database["public"]["Enums"]["metodo_pago"] | null
+          total: number | null
+          ultimo_rechazo: string | null
+          vence_en: string | null
+        }
+        Relationships: []
+      }
+      v_pagos_tardios: {
+        Row: {
+          adjunto_panel: boolean | null
+          antiguedad: string | null
+          cancelado_en: string | null
+          cancelado_origen: string | null
+          cerrado_en: string | null
+          comprobantes: Json | null
+          concepto: string | null
+          destinatario: string | null
+          email: string | null
+          es_invitado: boolean | null
+          fuera_de_ventana: boolean | null
+          la_clienta_cancelo: boolean | null
+          mismo_sha_otro_pedido: boolean | null
+          monto: number | null
+          motivo_cancelacion: string | null
+          numero: string | null
+          pago_id: string | null
+          pedido_estado: Database["public"]["Enums"]["estado_pedido"] | null
+          pedido_id: string | null
+          ronda: number | null
+          ronda_desde: string | null
+          rondas_rechazadas: number | null
+          telefono: string | null
+          total: number | null
+          vence_en: string | null
+        }
+        Relationships: []
+      }
+      v_revisiones_por_revisar: {
+        Row: {
+          adjunto_panel: boolean | null
+          antiguedad: string | null
+          cancelado_en: string | null
+          cancelado_origen: string | null
+          cerrado_en: string | null
+          comprobantes: Json | null
+          concepto: string | null
+          destinatario: string | null
+          email: string | null
+          es_invitado: boolean | null
+          mismo_sha_otro_pedido: boolean | null
+          monto: number | null
+          motivo_cancelacion: string | null
+          numero: string | null
+          pago_id: string | null
+          pedido_estado: Database["public"]["Enums"]["estado_pedido"] | null
+          pedido_id: string | null
+          ronda: number | null
+          ronda_desde: string | null
+          rondas_rechazadas: number | null
+          telefono: string | null
+          total: number | null
+          vence_en: string | null
+        }
+        Relationships: []
+      }
+      v_rondas_abiertas: {
+        Row: {
+          adjunto_panel: boolean | null
+          antiguedad: string | null
+          cancelado_en: string | null
+          cancelado_origen: string | null
+          cerrado_en: string | null
+          comprobantes: Json | null
+          concepto: string | null
+          destinatario: string | null
+          email: string | null
+          es_invitado: boolean | null
+          mismo_sha_otro_pedido: boolean | null
+          monto: number | null
+          motivo_cancelacion: string | null
+          numero: string | null
+          pago_id: string | null
+          pedido_estado: Database["public"]["Enums"]["estado_pedido"] | null
+          pedido_id: string | null
+          ronda: number | null
+          ronda_desde: string | null
+          rondas_rechazadas: number | null
+          telefono: string | null
+          total: number | null
+          vence_en: string | null
+        }
+        Relationships: []
+      }
     }
     Functions: {
       _acceso_pedido: {
@@ -1680,6 +2152,20 @@ export type Database = {
           s: number
           sr: number
         }[]
+      }
+      _bolsa_caida: {
+        Args: { p_pedido_id: string }
+        Returns: {
+          bp: number
+          bs: number
+          ks: number
+          r: number
+          rs: number
+        }[]
+      }
+      _caida_total: {
+        Args: { p_motivo: string; p_origen: string; p_pedido_id: string }
+        Returns: undefined
       }
       _clabe_valida: { Args: { p_clabe: string }; Returns: boolean }
       _config: { Args: { p_clave: string }; Returns: Json }
@@ -1738,9 +2224,17 @@ export type Database = {
         Returns: string
       }
       _nuevo_token: { Args: never; Returns: string }
+      _ofertas_retraso_sin_efecto: {
+        Args: { p_item_ids: string[]; p_motivo?: string }
+        Returns: number
+      }
       _plazo: { Args: { p_clave: string }; Returns: number }
       _proveedor_completo: { Args: { p_valor: Json }; Returns: boolean }
       _relleno_0036: { Args: { p_pedidos?: string[] }; Returns: Json }
+      _revertir_pena_preventa: {
+        Args: { p_fecha_transferencia: string; p_pago_id: string }
+        Returns: Json
+      }
       _solo_servidor: { Args: never; Returns: undefined }
       _tarifa_envio: {
         Args: {
@@ -1750,6 +2244,16 @@ export type Database = {
         Returns: number
       }
       _vence_contra_entrega: { Args: { p_t: string }; Returns: string }
+      adjuntar_comprobante_panel: {
+        Args: {
+          p_fecha_transferencia: string
+          p_nota: string
+          p_pago_id: string
+          p_ruta: string
+          p_sha256: string
+        }
+        Returns: Json
+      }
       agregar_dia_inhabil: {
         Args: { p_fecha: string; p_motivo: string }
         Returns: undefined
@@ -1763,11 +2267,35 @@ export type Database = {
         }
         Returns: Json
       }
+      aprobar_revision: {
+        Args: {
+          p_comprobante_ids: string[]
+          p_fecha_transferencia?: string
+          p_modo?: string
+          p_monto_recibido: number
+          p_pago_id: string
+          p_referencia: string
+        }
+        Returns: Json
+      }
       cancelar_pedido: {
         Args: { p_motivo: string; p_pedido_id: string }
         Returns: Json
       }
+      cancelar_pedido_panel: {
+        Args: {
+          p_constancia?: Json
+          p_destino?: string
+          p_motivo: string
+          p_pedido_id: string
+        }
+        Returns: Json
+      }
       canjear_puntos: { Args: { p_puntos: number }; Returns: Json }
+      cerrar_revision_sin_aviso: {
+        Args: { p_motivo: string; p_nota: string; p_pago_id: string }
+        Returns: Json
+      }
       confirmar_pago_externo: {
         Args: { p_numero: string; p_referencia?: string }
         Returns: Json
@@ -1785,11 +2313,20 @@ export type Database = {
         Args: { p_desde: string; p_hasta: string; p_solo_fijos?: boolean }
         Returns: number
       }
+      entregar_contra_entrega: { Args: { p_pedido_id: string }; Returns: Json }
       es_admin: { Args: never; Returns: boolean }
       es_administradora: { Args: never; Returns: boolean }
       es_personal: {
         Args: { p_roles: Database["public"]["Enums"]["rol_admin"][] }
         Returns: boolean
+      }
+      extender_plazo_pago: {
+        Args: { p_horas: number; p_motivo: string; p_pago_id: string }
+        Returns: Json
+      }
+      extender_plazos_masivo: {
+        Args: { p_horas: number; p_motivo: string }
+        Returns: number
       }
       liberar_reservas_vencidas: { Args: never; Returns: number }
       marcar_preventa_lista: { Args: { p_pedido_id: string }; Returns: Json }
@@ -1830,6 +2367,24 @@ export type Database = {
       }
       publicar_terminos: {
         Args: { p_incluye_pena_l2: boolean; p_texto: string; p_version: string }
+        Returns: Json
+      }
+      rechazar_revision: {
+        Args: {
+          p_comprobante_ids: string[]
+          p_faltante?: number
+          p_motivo: string
+          p_pago_id: string
+          p_tipo?: string
+        }
+        Returns: Json
+      }
+      reembolso_por: {
+        Args: { p: Database["public"]["Tables"]["pedidos"]["Row"] }
+        Returns: string
+      }
+      registrar_pago_contra_entrega: {
+        Args: { p_pedido_id: string }
         Returns: Json
       }
       registrar_pago_efectivo: { Args: { p_pedido_id: string }; Returns: Json }

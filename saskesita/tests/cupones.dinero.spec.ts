@@ -134,7 +134,7 @@ test.describe("E2E · cupones en el checkout (crea pedido real)", () => {
       .eq("numero", numero)
       .single();
     expect(pedido).not.toBeNull();
-    expect(pedido!.estado).toBe("por_validar"); // transferencia → por validar
+    expect(pedido!.estado).toBe("pendiente_pago"); // 0036: espera su comprobante
     expect(Number(pedido!.subtotal)).toBe(850);
     expect(Number(pedido!.descuento)).toBe(100);
     expect(pedido!.cupon_id).toBe(cuponId);

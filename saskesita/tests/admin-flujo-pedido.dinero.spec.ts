@@ -172,11 +172,12 @@ test.describe("E2E · operación admin del pedido (aprueba/rechaza y envía)", (
       email: `${MARCA}-flujo@saskesita.test`,
     });
 
-    // BD: el pedido nace en la bandeja de validación con la unidad RESERVADA
-    // (aún no vendida: el stock real no baja hasta aprobar el pago).
+    // BD: el pedido nace esperando su comprobante (0036) con la unidad
+    // RESERVADA (aún no vendida: el stock real no baja hasta aprobar el pago).
+    // El conComprobante de 3a, más abajo, lo pasa a por_validar antes del panel.
     const antes = await pedidoPorNumero(numero);
     expect(antes).not.toBeNull();
-    expect(antes!.estado).toBe("por_validar");
+    expect(antes!.estado).toBe("pendiente_pago");
     const invAntes = await inventarioDe(v.varianteId);
     expect(invAntes.stock_actual).toBe(10);
     expect(invAntes.stock_reservado).toBe(1);

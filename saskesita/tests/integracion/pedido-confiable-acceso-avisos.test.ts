@@ -51,7 +51,7 @@ describe.skipIf(!HAY_DB)("3a · acceso al pedido y bandeja de avisos", () => {
       const fila = await c.query(
         `select origen, token_hash = public._hash($2) as mismo_hash,
                 extract(epoch from (expira_en - now())) / 86400 as dias
-           from public.pedido_accesos where pedido_id = $1`,
+           from public.pedido_accesos where pedido_id = $1 and token_hash = public._hash($2)`,
         [suyo.id, token],
       );
       expect(fila.rows).toHaveLength(1);
