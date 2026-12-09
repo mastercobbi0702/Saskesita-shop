@@ -2141,6 +2141,10 @@ export type Database = {
         Args: { p_pago_id: string }
         Returns: undefined
       }
+      _aviso_seguridad: {
+        Args: { p_datos?: Json; p_pedido_id: string; p_tipo: string }
+        Returns: number
+      }
       _bolsa: {
         Args: { p_pedido_id: string }
         Returns: {
@@ -2168,7 +2172,25 @@ export type Database = {
         Returns: undefined
       }
       _clabe_valida: { Args: { p_clabe: string }; Returns: boolean }
+      _comprobante_propio: {
+        Args: {
+          p_acceso_id: string
+          p_auth_uid: string
+          p_comprobante_id: string
+          p_por_sesion: boolean
+        }
+        Returns: boolean
+      }
       _config: { Args: { p_clave: string }; Returns: Json }
+      _consumir_codigo: {
+        Args: {
+          p_codigo: string
+          p_contexto_hash?: string
+          p_pedido_id: string
+          p_proposito: string
+        }
+        Returns: string
+      }
       _crear_compensacion: {
         Args: {
           p_causa: string
@@ -2195,6 +2217,14 @@ export type Database = {
         Args: { p_origen: string; p_pedido_id: string }
         Returns: string
       }
+      _emitir_codigo: {
+        Args: {
+          p_contexto_hash?: string
+          p_pedido_id: string
+          p_proposito: string
+        }
+        Returns: Json
+      }
       _emitir_credito: { Args: { p_compensacion_id: string }; Returns: string }
       _encolar_aviso: {
         Args: {
@@ -2208,6 +2238,7 @@ export type Database = {
         }
         Returns: number
       }
+      _enmascarar_correo: { Args: { p_email: string }; Returns: string }
       _fin_de_dia: { Args: { p_t: string }; Returns: string }
       _fin_de_mes: { Args: { p_d: string }; Returns: string }
       _hash: { Args: { p_texto: string }; Returns: string }
@@ -2223,11 +2254,26 @@ export type Database = {
         Args: { p_desde: string; p_n: number; p_solo_fijos?: boolean }
         Returns: string
       }
+      _mi_pedido_cancelacion: { Args: { p_pedido_id: string }; Returns: Json }
+      _mi_pedido_compensaciones: {
+        Args: { p_pedido_id: string; p_por_sesion: boolean }
+        Returns: Json
+      }
+      _mi_pedido_mixto: { Args: { p_pedido_id: string }; Returns: Json }
       _nuevo_token: { Args: never; Returns: string }
       _ofertas_retraso_sin_efecto: {
         Args: { p_item_ids: string[]; p_motivo?: string }
         Returns: number
       }
+      _pago_subible: {
+        Args: { p_pedido_id: string }
+        Returns: {
+          motivo: string
+          pago_id: string
+        }[]
+      }
+      _pago_vigente: { Args: { p_pedido_id: string }; Returns: string }
+      _pedido_por_numero: { Args: { p_numero: string }; Returns: string }
       _plazo: { Args: { p_clave: string }; Returns: number }
       _proveedor_completo: { Args: { p_valor: Json }; Returns: boolean }
       _relleno_0036: { Args: { p_pedidos?: string[] }; Returns: Json }
@@ -2244,6 +2290,7 @@ export type Database = {
         Returns: number
       }
       _vence_contra_entrega: { Args: { p_t: string }; Returns: string }
+      abrir_acceso: { Args: { p_token: string }; Returns: Json }
       adjuntar_comprobante_panel: {
         Args: {
           p_fecha_transferencia: string
@@ -2267,6 +2314,10 @@ export type Database = {
         }
         Returns: Json
       }
+      anunciar_enlaces_pedidos_abiertos: {
+        Args: { p_desde: string }
+        Returns: number
+      }
       aprobar_revision: {
         Args: {
           p_comprobante_ids: string[]
@@ -2275,6 +2326,18 @@ export type Database = {
           p_monto_recibido: number
           p_pago_id: string
           p_referencia: string
+        }
+        Returns: Json
+      }
+      autorizar_subida_comprobante: {
+        Args: {
+          p_auth_uid: string
+          p_mime: string
+          p_modo: string
+          p_numero: string
+          p_reemplaza_id?: string
+          p_tamano: number
+          p_token: string
         }
         Returns: Json
       }
@@ -2291,6 +2354,10 @@ export type Database = {
         }
         Returns: Json
       }
+      canjear_codigo: {
+        Args: { p_codigo: string; p_numero: string }
+        Returns: Json
+      }
       canjear_puntos: { Args: { p_puntos: number }; Returns: Json }
       cerrar_revision_sin_aviso: {
         Args: { p_motivo: string; p_nota: string; p_pago_id: string }
@@ -2303,6 +2370,14 @@ export type Database = {
       consumir_rate_limit: {
         Args: { p_clave: string; p_max: number; p_ventana_seg: number }
         Returns: boolean
+      }
+      contexto_subida: {
+        Args: { p_auth_uid: string; p_numero: string; p_token: string }
+        Returns: Json
+      }
+      corregir_correo_pedido: {
+        Args: { p_email: string; p_motivo: string; p_pedido_id: string }
+        Returns: Json
       }
       crear_pago_saldo_preventa: {
         Args: { p_pedido_id: string }
@@ -2329,7 +2404,15 @@ export type Database = {
         Returns: number
       }
       liberar_reservas_vencidas: { Args: never; Returns: number }
+      marcar_envio_codigo: {
+        Args: { p_codigo_id: string; p_ok: boolean }
+        Returns: undefined
+      }
       marcar_preventa_lista: { Args: { p_pedido_id: string }; Returns: Json }
+      mi_pedido: {
+        Args: { p_auth_uid: string; p_numero: string; p_token: string }
+        Returns: Json
+      }
       obtener_config_publica: { Args: never; Returns: Json }
       obtener_pedido_publico: {
         Args: { p_email: string; p_numero: string }
@@ -2383,6 +2466,27 @@ export type Database = {
         Args: { p: Database["public"]["Tables"]["pedidos"]["Row"] }
         Returns: string
       }
+      reenviar_enlace_pedido: {
+        Args: { p_pedido_id: string; p_revocar: boolean }
+        Returns: Json
+      }
+      reenviar_enlace_vencido: { Args: { p_token: string }; Returns: Json }
+      registrar_acceso_aviso: {
+        Args: { p_aviso_id: number; p_token_hash: string }
+        Returns: Json
+      }
+      registrar_comprobante: {
+        Args: {
+          p_auth_uid: string
+          p_modo: string
+          p_numero: string
+          p_reemplaza_id?: string
+          p_ruta: string
+          p_sha256: string
+          p_token: string
+        }
+        Returns: Json
+      }
       registrar_pago_contra_entrega: {
         Args: { p_pedido_id: string }
         Returns: Json
@@ -2396,8 +2500,21 @@ export type Database = {
         Args: { p_numero: string; p_referencia?: string }
         Returns: Json
       }
+      revocar_acceso: { Args: { p_token: string }; Returns: undefined }
+      rotar_accesos: {
+        Args: { p_auth_uid: string; p_numero: string; p_token: string }
+        Returns: Json
+      }
       show_limit: { Args: never; Returns: number }
       show_trgm: { Args: { "": string }; Returns: string[] }
+      solicitar_codigo: {
+        Args: { p_email: string; p_numero: string }
+        Returns: Json
+      }
+      subidas_huerfanas: {
+        Args: { p_dias?: number; p_tope?: number }
+        Returns: Json
+      }
       suscribir_boletin: { Args: { p_email: string }; Returns: string }
       validar_pago: {
         Args: { aprobar: boolean; p_pago_id: string }
