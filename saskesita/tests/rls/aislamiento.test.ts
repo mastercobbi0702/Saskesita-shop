@@ -190,7 +190,8 @@ describe.skipIf(!HAY_DB)("RLS · aislamiento entre clientes", () => {
     const { error } = await A.sb.rpc("marcar_preventa_lista", {
       p_pedido_id: UUID_CUALQUIERA,
     });
-    expect(error?.message ?? "").toContain("NO_AUTORIZADO");
+    // 0036 (3d): la revisa es_personal('{administradora,auxiliar}').
+    expect(error?.message ?? "").toContain("ROL_INSUFICIENTE");
   });
 
   it("un cliente no puede ejecutar ajustar_inventario", async () => {
