@@ -68,12 +68,13 @@ test.describe("Panel · Seguridad 2FA (/panel/seguridad/2fa)", () => {
     page,
   }) => {
     // `requiereRol` dejó pasar a la administradora y el layout del panel
-    // renderiza su navegación (la sección Seguridad no tiene enlace propio
-    // en el menú, se llega por URL directa).
+    // renderiza su navegación; Seguridad ya tiene su enlace en «Ajustes».
     const nav = page.getByRole("navigation", { name: "Secciones del panel" });
     await expect(nav).toBeVisible();
-    await expect(
-      nav.getByRole("link", { name: "Dashboard", exact: true }),
-    ).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Hoy", exact: true })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Seguridad", exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 });

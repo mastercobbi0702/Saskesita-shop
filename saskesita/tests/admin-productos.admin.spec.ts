@@ -83,7 +83,7 @@ test.describe("Panel · Nuevo producto (/panel/productos/nuevo)", () => {
     await expect(page.getByLabel("Slug (URL)")).toBeVisible();
 
     // Categoría: selector con opciones reales (incluye "Sin categoría" + ≥1 real).
-    const categoria = page.getByLabel("Categoría");
+    const categoria = page.getByLabel("Categoría", { exact: true });
     await expect(categoria).toBeVisible();
     const opciones = categoria.locator("option");
     expect(await opciones.count()).toBeGreaterThanOrEqual(2);

@@ -3,8 +3,8 @@
  * nativa con role="switch" (WCAG 2.2.2) y el cursor encima también pausa. El
  * lector de pantalla la lee una sola vez: la copia que cierra el bucle lleva
  * aria-hidden. Con «reducir movimiento», los avisos quedan fijos y apilados.
- * Solo se pinta si hay avisos. Los textos los edita el panel en la fase 6
- * (`portada.marquesina`); mientras tanto, el encabezado le pasa los de hoy.
+ * Solo se pinta si hay avisos. Los textos los edita el panel en «Portada»
+ * (fase 6, `portada.marquesina`); sin configurar, el encabezado le pasa los de siempre.
  */
 export default function Marquesina({ avisos }: { avisos: string[] }) {
   if (avisos.length === 0) return null;

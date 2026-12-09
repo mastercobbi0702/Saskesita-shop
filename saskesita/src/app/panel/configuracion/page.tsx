@@ -28,6 +28,7 @@ import {
   FormTiemposEntrega,
   TablaPlazos,
 } from "./_componentes/formularios-fase3";
+import { InterruptorAgotados } from "./_componentes/interruptor-agotados";
 import {
   leerAvisos,
   leerContacto,
@@ -79,6 +80,8 @@ export default async function PaginaConfiguracion() {
       <FormDiasInhabiles dias={dias} />
       <TablaPlazos plazos={leerPlazos(config.plazos)} />
       <FormInterruptores inicial={leerInterruptores(config.compensaciones_preventa)} />
+      {/* S6-4: encendido salvo que se haya guardado `false`. */}
+      <InterruptorAgotados inicial={config.mostrar_agotados !== false} />
       <FormProveedor inicial={leerProveedor(config.proveedor)} />
       <FormReglasLegales inicial={leerReglasLegales(config)} />
       {/* Los textos legales viven en /panel/legales (claves legal_*), que es lo

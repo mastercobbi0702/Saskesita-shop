@@ -1,39 +1,21 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import Image from "next/image";
 import { redirect } from "next/navigation";
-import { obtenerUsuarioAdmin, seccionesPermitidas, type Seccion } from "@/lib/auth/roles";
+import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import { leerAlertasPanel } from "@/lib/datos/alertas-panel";
+import { menuPara } from "@/lib/panel/menu";
+import { createClient } from "@/lib/supabase/server";
 import { BannerAlertas } from "./_componentes/banner-alertas";
+import { BarraInferior } from "./_componentes/barra-inferior";
 import { BotonCerrarSesion } from "./_componentes/boton-cerrar-sesion";
+import { ConfirmacionesPanel } from "./_componentes/confirmacion";
 import { NavPanel } from "./_componentes/nav-panel";
+import { RefrescarAlVolver } from "./_componentes/refrescar-al-volver";
 
-/**
- * Enlaces del menú lateral del panel, asociados a su sección para poder
- * filtrarlos según el rol del usuario. «Comprobantes» va en el 4.º lugar, el que
- * se ve sin desplazar en el menú móvil (spec §8).
- */
-const ENLACES: { seccion: Seccion; etiqueta: string; href: string }[] = [
-  { seccion: "dashboard", etiqueta: "Dashboard", href: "/panel" },
-  { seccion: "inventario", etiqueta: "Inventario", href: "/panel/inventario" },
-  { seccion: "pedidos", etiqueta: "Pedidos", href: "/panel/pedidos" },
-  { seccion: "validacion_pagos", etiqueta: "Comprobantes", href: "/panel/validacion-pagos" },
-  { seccion: "envios", etiqueta: "Envíos", href: "/panel/envios" },
-  { seccion: "reembolsos", etiqueta: "Reembolsos y créditos", href: "/panel/reembolsos" },
-  { seccion: "productos", etiqueta: "Productos", href: "/panel/productos" },
-  { seccion: "preventas", etiqueta: "Preventas", href: "/panel/preventas" },
-  { seccion: "categorias", etiqueta: "Categorías", href: "/panel/categorias" },
-  // Sección 6 §2.9: mismo permiso que Categorías (solo administradora).
-  { seccion: "categorias", etiqueta: "Series", href: "/panel/series" },
-  { seccion: "categorias", etiqueta: "Fabricantes", href: "/panel/fabricantes" },
-  { seccion: "clientes", etiqueta: "Clientes", href: "/panel/clientes" },
-  { seccion: "boletin", etiqueta: "Boletín", href: "/panel/boletin" },
-  { seccion: "cupones", etiqueta: "Cupones", href: "/panel/cupones" },
-  { seccion: "reportes", etiqueta: "Reportes", href: "/panel/reportes" },
-  { seccion: "configuracion", etiqueta: "Configuración", href: "/panel/configuracion" },
-  { seccion: "legales", etiqueta: "Legales", href: "/panel/legales" },
-];
+/** `env(safe-area-inset-bottom)` solo vale algo con `viewport-fit=cover` (iPhone). */
+export const viewport: Viewport = { themeColor: "#fbeaf0", viewportFit: "cover" };
 
-/** El contador «Por revisar» también va en el título de la pestaña (spec §8). */
+/** El contador «Por revisar» también va en el título de la pestaña (3i). */
 export async function generateMetadata(): Promise<Metadata> {
   const admin = await obtenerUsuarioAdmin();
   const lectura = admin?.activo && admin.rol !== "almacen" ? await leerAlertasPanel() : null;
@@ -41,15 +23,21 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: n > 0 ? `(${n}) Panel · Saskesita` : "Panel · Saskesita" };
 }
 
+/** Reembolsos y pagos de más por transferir: el contador del menú de la administradora. */
+async function contarPorTransferir(): Promise<number> {
+  const supabase = await createClient();
+  const { count } = await supabase
+    .from("compensaciones")
+    .select("id", { count: "exact", head: true })
+    .eq("estado", "por_transferir");
+  return count ?? 0;
+}
+
 /**
- * Shell protegido del panel de administración.
- *
- * Verifica que haya sesión y que el usuario pertenezca a `usuarios_admin` y
- * esté activo. El middleware ya bloquea el acceso sin sesión; aquí se comprueba
- * además el rol/estado (defensa en capas). A un usuario autenticado que NO es
- * staff lo enviamos a su área de cuenta (`/cuenta`), NUNCA a `/login`: el
- * middleware regresaría al panel a cualquier autenticado que visite /login, y
- * se formaría un bucle infinito de redirecciones.
+ * Shell protegido del panel. A un usuario autenticado que NO es personal se le
+ * manda a `/cuenta`, nunca a `/login` (el middleware lo regresaría al panel y se
+ * formaría un bucle). Menú en 5 grupos en la computadora; en el celular, barra
+ * inferior y «Más» (spec panel-hoy §2).
  */
 export default async function LayoutPanel({ children }: { children: React.ReactNode }) {
   const admin = await obtenerUsuarioAdmin();
@@ -59,34 +47,30 @@ export default async function LayoutPanel({ children }: { children: React.ReactN
   }
 
   // Almacén no revisa cobros: alertas_panel le respondería ROL_INSUFICIENTE.
-  const alertas = admin.rol === "almacen" ? null : await leerAlertasPanel();
-  const porRevisar = alertas?.ok ? alertas.porRevisar : 0;
-
-  const permitidas = seccionesPermitidas(admin.rol);
-  // Solo etiquetas, destinos y contador viajan al Client Component de la nav.
-  const enlacesNav = ENLACES.filter((e) => permitidas.includes(e.seccion)).map((e) => ({
-    etiqueta: e.etiqueta,
-    href: e.href,
-    contador: e.seccion === "validacion_pagos" ? porRevisar : undefined,
-  }));
+  const [alertas, porTransferir] = await Promise.all([
+    admin.rol === "almacen" ? Promise.resolve(null) : leerAlertasPanel(),
+    admin.rol === "administradora" ? contarPorTransferir() : Promise.resolve(0),
+  ]);
+  const menu = menuPara(admin.rol, { porRevisar: alertas?.ok ? alertas.porRevisar : 0, porTransferir });
 
   return (
-    // En móvil se apila (barra superior + contenido); en md+ es sidebar lateral.
     <div className="flex min-h-screen flex-col bg-crema md:flex-row">
       <aside className="flex flex-col border-b border-linea bg-white md:w-60 md:border-b-0 md:border-r">
         <div className="flex items-center gap-3 border-b border-linea px-5 py-4 md:py-5">
           <Image src="/logo.png" alt="Saskesita" width={42} height={42} className="h-[42px] w-[42px] rounded-full" />
           <p className="text-xs text-gris">Panel de administración</p>
-          {/* En móvil, nombre/rol y cerrar sesión a la derecha de la cabecera. */}
+          {/* En el celular, rol y cerrar sesión a la derecha de la cabecera. */}
           <div className="ml-auto flex items-center gap-3 md:hidden">
             <span className="text-xs capitalize text-dorado-osc">{admin.rol}</span>
             <BotonCerrarSesion />
           </div>
         </div>
 
-        <NavPanel enlaces={enlacesNav} />
+        {/* En el celular el menú vive en la barra inferior y en «Más». */}
+        <div className="hidden md:flex md:flex-1 md:flex-col">
+          <NavPanel grupos={menu.grupos} />
+        </div>
 
-        {/* Pie del sidebar: solo en escritorio (en móvil va en la cabecera). */}
         <div className="hidden border-t border-linea px-4 py-4 md:block">
           <p className="mb-1 text-sm text-tinta">{admin.nombre}</p>
           <p className="mb-3 text-xs capitalize text-dorado-osc">{admin.rol}</p>
@@ -94,10 +78,14 @@ export default async function LayoutPanel({ children }: { children: React.ReactN
         </div>
       </aside>
 
-      <main id="contenido" tabIndex={-1} className="flex-1 px-5 py-6 md:px-8 md:py-8">
+      <main id="contenido" tabIndex={-1} className="flex-1 px-5 pb-28 pt-6 md:px-8 md:py-8">
         {alertas ? <BannerAlertas lectura={alertas} /> : null}
         {children}
       </main>
+
+      <BarraInferior barra={menu.barra} mas={menu.mas} />
+      <RefrescarAlVolver />
+      <ConfirmacionesPanel />
     </div>
   );
 }

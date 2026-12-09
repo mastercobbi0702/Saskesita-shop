@@ -10,6 +10,7 @@ import {
   type MotivoCierre,
 } from "@/lib/datos/acciones-revision";
 import type { FilaRonda } from "@/lib/datos/comprobantes-admin";
+import { MOTIVOS_RECHAZO, avisoAprobacion, textoCuadre } from "@/lib/comprobantes/revision-rapida";
 import { pesos } from "@/lib/formato";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 import { useAhoraLocal } from "../../_componentes/ahora-local";
@@ -35,11 +36,14 @@ export function AccionesRonda({
   tardio,
   esAdministradora,
   motivoNoReactivable,
+  avisoTrasRecarga = false,
 }: {
   fila: FilaRonda;
   tardio: boolean;
   esAdministradora: boolean;
   motivoNoReactivable: string | null;
+  /** Revisión rápida: después de recargar se anuncia «Aprobado SK-…» o «Pago registrado y compensado SK-…» (spec panel-hoy §3). */
+  avisoTrasRecarga?: boolean;
 }) {
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
   const [abierto, setAbierto] = useState<Abierto>(null);
@@ -87,6 +91,7 @@ export function AccionesRonda({
         }),
       // Con el pedido abierto, compensar es una caída total (_caida_total): se cancela y se libera lo apartado.
       modo === "registrar_y_compensar" && !tardio ? `¿Registrar el pago y compensar? ${TEXTO_CAIDA}` : undefined,
+      avisoTrasRecarga ? avisoAprobacion(modo, fila.numero) : undefined,
     );
   }
 
@@ -94,13 +99,16 @@ export function AccionesRonda({
     const falta = Number(faltante);
     if (motivo.trim().length < 5) return avisar("Escribe el motivo (5 caracteres o más).");
     if (incompleto && !(falta > 0)) return avisar("Escribe cuánto falta.");
-    ejecutar(() =>
-      rechazarRevisionAction({
-        ...base,
-        motivo,
-        montoIncompleto: incompleto,
-        faltante: incompleto ? falta : null,
-      }),
+    ejecutar(
+      () =>
+        rechazarRevisionAction({
+          ...base,
+          motivo,
+          montoIncompleto: incompleto,
+          faltante: incompleto ? falta : null,
+        }),
+      undefined,
+      avisoTrasRecarga ? `Rechazado ${fila.numero}` : undefined,
     );
   }
 
@@ -139,6 +147,11 @@ export function AccionesRonda({
               className={CLASES.campo}
             />
           </label>
+        ) : null}
+        {!coincide && textoCuadre(fila.monto, Number(recibido)) ? (
+          <p role="status" className="text-xs text-gris">
+            {textoCuadre(fila.monto, Number(recibido))}
+          </p>
         ) : null}
         <label className="block">
           <span className={CLASES.etiqueta}>Clave de rastreo (opcional)</span>
@@ -188,9 +201,41 @@ export function AccionesRonda({
     return (
       <div ref={vista} tabIndex={-1} className="mt-4 space-y-3 border-t border-linea pt-4">
         <p className={CLASES.titulo}>Rechazar la ronda</p>
+        <div role="group" aria-label="Motivos frecuentes" className="flex flex-wrap gap-2">
+          {MOTIVOS_RECHAZO.map((m) => (
+            <button
+              key={m.chip}
+              type="button"
+              aria-pressed={motivo === m.texto}
+              onClick={() => {
+                setMotivo(m.texto);
+                // «El monto no coincide» es un pago de menos: se rechaza como `monto_incompleto`
+                // (no gasta un intento de la clienta) y falta decir cuánto falta.
+                if (m.incompleto) {
+                  setIncompleto(true);
+                  requestAnimationFrame(() => document.getElementById(`falta-${fila.pago_id}`)?.focus());
+                }
+              }}
+              className={`min-h-11 rounded-full border px-3 text-xs text-tinta ${motivo === m.texto ? "border-rosa-vivo bg-rosa-suave" : "border-linea bg-white"}`}
+            >
+              {m.chip}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              setMotivo("");
+              document.getElementById(`motivo-${fila.pago_id}`)?.focus();
+            }}
+            className="min-h-11 rounded-full border border-linea bg-white px-3 text-xs text-tinta"
+          >
+            Otro…
+          </button>
+        </div>
         <label className="block">
           <span className={CLASES.etiqueta}>Motivo (lo verá la clienta)</span>
           <textarea
+            id={`motivo-${fila.pago_id}`}
             rows={2}
             maxLength={500}
             value={motivo}
@@ -206,6 +251,7 @@ export function AccionesRonda({
           <label className="block">
             <span className={CLASES.etiqueta}>Cuánto falta</span>
             <input
+              id={`falta-${fila.pago_id}`}
               type="number"
               inputMode="decimal"
               min={0}

@@ -54,6 +54,7 @@ test.describe("E2E · panel «Preventas» (fase 5)", () => {
     expect(await disponible(p.varianteId)).toBe(0);
 
     await previa.getByRole("button", { name: "Confirmar llegada" }).click();
+    await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
     await expect.poll(async () => (await renglonDe(a.id, p.varianteId)).llegada, { timeout: 15_000 }).toBe(true);
     expect(await renglonDe(b.id, p.varianteId)).toMatchObject({ llegada: false, piezas_apartadas: 0 });
     await expect(fila.getByRole("row").filter({ hasText: b.numero })).toContainText("En fila");
@@ -71,8 +72,10 @@ test.describe("E2E · panel «Preventas» (fase 5)", () => {
 
     await page.goto(`/panel/preventas/${p.productoId}`);
     await page.getByLabel("Motivo (queda en la bitácora)").fill("El fabricante canceló la producción");
-    await page.getByLabel(`Para confirmar, escribe el nombre del producto: ${nombre}`).fill(nombre);
     await page.getByRole("button", { name: "Cancelar la preventa a todas" }).click();
+    const dialogo = page.locator("dialog[data-confirmacion][open]");
+    await dialogo.getByLabel(`Escribe «${nombre}» para confirmar`).fill(nombre);
+    await dialogo.locator("[data-confirmar]").click();
 
     const informe = page.getByRole("region", { name: "Resultado de la cancelación" });
     await expect(informe).toContainText("Revísalos primero");
@@ -98,8 +101,10 @@ test.describe("E2E · panel «Preventas» (fase 5)", () => {
     await expect(page.getByRole("heading", { name: nombre })).toBeVisible();
 
     await page.getByLabel("Motivo (queda en la bitácora)").fill("El fabricante canceló la producción");
-    await page.getByLabel(`Para confirmar, escribe el nombre del producto: ${nombre}`).fill(nombre);
     await page.getByRole("button", { name: "Cancelar la preventa a todas" }).click();
+    const dialogo = page.locator("dialog[data-confirmacion][open]");
+    await dialogo.getByLabel(`Escribe «${nombre}» para confirmar`).fill(nombre);
+    await dialogo.locator("[data-confirmar]").click();
     await expect(aviso.nth(1)).toBeVisible();
     await expect(page.getByRole("heading", { name: nombre })).toBeVisible();
   });
@@ -118,8 +123,8 @@ test.describe("E2E · panel «Preventas» (fase 5)", () => {
 
     await page.goto(`/panel/preventas/${p.productoId}`);
     await expect(page.getByText("Llegando · llega en")).toBeVisible();
-    page.once("dialog", (d) => d.accept());
     await page.getByRole("button", { name: "Cerrar ahora" }).click();
+    await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
     await expect
       .poll(
         async () =>

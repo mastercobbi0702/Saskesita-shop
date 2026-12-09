@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { paginaSegura } from "@/lib/datos/paginacion";
 import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
+import { agruparVentasPorMes, type FilaVentasMes, type MesVentas } from "@/lib/reportes/ventas";
 import type { EstadoPedido, EstadoProducto } from "@/types/database";
 
 /**
@@ -366,4 +367,16 @@ export async function obtenerConfiguracion(): Promise<MapaConfig> {
     mapa[fila.clave] = fila.valor;
   }
   return mapa;
+}
+
+// ---------------------------------------------------------------------------
+// 5) Ventas por mes y por tipo (fase 6, spec panel-hoy §1 «Métricas»)
+// ---------------------------------------------------------------------------
+
+/** `null` = no se pudo leer (la página lo dice; no lo confunde con «sin ventas»). */
+export async function ventasPorMes(): Promise<MesVentas[] | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("ventas_por_mes", { p_meses: 12 });
+  if (error || !data) return null;
+  return agruparVentasPorMes(data as unknown as FilaVentasMes[]);
 }

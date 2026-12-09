@@ -10,6 +10,7 @@ import {
 } from "@/lib/datos/acciones-categorias";
 import type { CategoriaAdmin } from "@/lib/datos/categorias-admin";
 import { generarSlug } from "@/lib/datos/etiquetas-catalogo";
+import { pedirConfirmacion } from "../../_componentes/confirmacion";
 
 /**
  * Gestor de categorías (Client Component): formulario de alta/edición arriba y
@@ -66,7 +67,7 @@ export function GestorCategorias({
     setError(null);
   }
 
-  function guardar() {
+  async function guardar() {
     setError(null);
     if (!form.nombre.trim()) {
       setError("El nombre de la categoría es obligatorio.");
@@ -79,9 +80,9 @@ export function GestorCategorias({
       original &&
       original.numProductos > 0 &&
       generarSlug(form.slug.trim() || form.nombre) !== original.slug &&
-      !window.confirm(
+      !(await pedirConfirmacion(
         `«${original.nombre}» tiene ${original.numProductos} producto(s): el enlace anterior dejará de mostrar productos. ¿Continuar?`,
-      )
+      ))
     ) {
       return;
     }
@@ -98,12 +99,12 @@ export function GestorCategorias({
     });
   }
 
-  function eliminar(c: CategoriaAdmin) {
+  async function eliminar(c: CategoriaAdmin) {
     const msg =
       c.numProductos > 0
         ? `"${c.nombre}" tiene ${c.numProductos} producto(s). Si la borras, esos productos quedarán SIN categoría (no se eliminan). ¿Continuar?`
         : `¿Borrar la categoría "${c.nombre}"?`;
-    if (!window.confirm(msg)) return;
+    if (!(await pedirConfirmacion(msg))) return;
     setError(null);
     startTransition(async () => {
       const res = await eliminarCategoriaAction(c.id);

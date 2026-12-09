@@ -5,6 +5,7 @@ import {
   ajustarInventarioAction,
   type MotivoAjuste,
 } from "@/lib/datos/acciones-admin";
+import { pedirConfirmacion } from "../../_componentes/confirmacion";
 
 /**
  * Ajuste rápido de stock de una variante: stepper +/- (delta acumulado) y
@@ -38,8 +39,17 @@ export function AjusteStock({
   const previa = Math.max(0, stock + delta);
   const bajo = previa <= UMBRAL_BAJO;
 
-  function guardar() {
+  async function guardar() {
     if (delta === 0) return;
+    const etiqueta = MOTIVOS.find((m) => m.valor === motivo)?.etiqueta ?? motivo;
+    // Spec panel-hoy §4: mover inventario dice qué va a pasar antes de hacerlo.
+    const seguir = await pedirConfirmacion({
+      texto:
+        `El inventario de esta variante pasa de ${stock} a ${previa} pieza(s) (${delta > 0 ? `+${delta}` : delta}, motivo: ${etiqueta.toLowerCase()}). ` +
+        "Queda registrado como movimiento.",
+      boton: "Sí, ajustar",
+    });
+    if (!seguir) return;
     setError(null);
     setOk(false);
     startTransition(async () => {
