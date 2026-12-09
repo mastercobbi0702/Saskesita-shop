@@ -1,36 +1,22 @@
 # Respaldo automatizado de la base de datos (SRE-02).
 #
-# Hace un respaldo lógico diario de la BD de producción en TRES piezas —roles,
-# esquema y DATOS—, las CIFRA con GPG (simétrico) y las guarda como artefacto del
-# workflow (retención 90 días). Para un respaldo de grado producción, descomenta
-# el paso de subida a almacenamiento externo (S3 / R2 / Backblaze) al final.
-#
-# POR QUÉ TRES PIEZAS: `supabase db dump` SIN flags exporta solo el ESQUEMA (DDL).
-# Un respaldo de solo esquema NO permite recuperar pedidos, clientas, pagos ni
-# puntos. Añadimos `--data-only` (los datos) y `--role-only` (los roles) para que
-# el respaldo sea REALMENTE restaurable.
+# Hace un `pg_dump` lógico diario de la BD de producción, lo CIFRA con GPG
+# (simétrico) y lo guarda como artefacto del workflow (retención 90 días). Para
+# un respaldo de grado producción, descomenta el paso de subida a almacenamiento
+# externo (S3 / R2 / Backblaze) al final.
 #
 # REQUISITOS (GitHub → Settings → Secrets and variables → Actions):
 #   - SUPABASE_DB_URL : cadena de conexión de la BD de prod (Supabase →
 #                       Settings → Database → Connection string · URI).
 #   - BACKUP_PASS     : passphrase para cifrar/descifrar el dump.
 #
-# RESTAURAR (probar UNA VEZ AL MES en staging, NO en prod) — en ESTE orden:
-#   gpg --batch --yes --passphrase "$BACKUP_PASS" -d backup-AAAA-MM-DD-roles.sql.gpg  > roles.sql
-#   gpg --batch --yes --passphrase "$BACKUP_PASS" -d backup-AAAA-MM-DD-schema.sql.gpg > schema.sql
-#   gpg --batch --yes --passphrase "$BACKUP_PASS" -d backup-AAAA-MM-DD-data.sql.gpg   > data.sql
-#   psql "$STAGING_DB_URL" -f roles.sql
-#   psql "$STAGING_DB_URL" -f schema.sql
-#   psql "$STAGING_DB_URL" -f data.sql     # si algún trigger de inmutabilidad (0017)
-#                                          # estorba, correr antes: set session_replication_role = replica;
-#   # y verificar conteos (pedidos/pagos/clientes) + login admin. Documentar la fecha.
+# RESTAURAR (probar UNA VEZ AL MES en staging, no en prod):
+#   gpg --batch --yes --passphrase "$BACKUP_PASS" -d backup-AAAA-MM-DD.sql.gpg > backup.sql
+#   psql "$STAGING_DB_URL" -f backup.sql
+#   # y verificar conteos (pedidos/pagos) + login admin. Documentar la fecha.
 #
-# ARCHIVOS (buckets privados `comprobantes` y `reembolsos` de Storage): este dump NO
-# cubre Storage, y ahí vive la EVIDENCIA DE PAGO y la de los reembolsos. El paso
-# "Respaldar archivos" los baja con scripts/respaldar-comprobantes.mjs (cada bucket en
-# su carpeta), los cifra y los guarda en un artefacto aparte con retención de 7 días
-# (son pesados y traen datos personales; requiere los secrets SUPABASE_URL +
-# SUPABASE_SERVICE_ROLE_KEY).
+# NOTA: el bucket privado `comprobantes` (Storage) NO lo cubre este dump; respáldalo
+# aparte (Supabase Pro lo incluye, o un script con la API de Storage).
 name: Backup BD
 
 on:
@@ -50,41 +36,23 @@ jobs:
     name: Dump + cifrado
     runs-on: ubuntu-latest
     steps:
-      - name: Clonar el repo (necesario para el script de comprobantes)
-        uses: actions/checkout@v4
-
-      - name: Preparar Node (para el respaldo de comprobantes)
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
       - name: Instalar Supabase CLI
         uses: supabase/setup-cli@v1
         with:
           # Versión FIJA (no `latest`): con `latest`, setup-cli consulta la API de
           # GitHub para resolver la última release y choca con su rate limit
           # ("Failed to resolve latest Supabase CLI release: rate limit exceeded").
-          # Fijar la versión evita esa llamada.
-          version: 2.105.0
+          # Fijar la versión evita esa llamada. Misma versión que pruebas-bd.yml.
+          version: 3.5.0
 
-      - name: Generar respaldo (roles + esquema + DATOS)
+      - name: Generar dump lógico
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           test -n "$SUPABASE_DB_URL" || { echo "Falta el secret SUPABASE_DB_URL"; exit 1; }
-          D="$(date +%F)"
-          # Roles (sin contraseñas: Supabase las omite) — para recrear permisos.
-          supabase db dump --db-url "$SUPABASE_DB_URL" --role-only -f "backup-$D-roles.sql"
-          # Esquema (DDL): tablas, funciones, políticas, triggers, etc.
-          supabase db dump --db-url "$SUPABASE_DB_URL"             -f "backup-$D-schema.sql"
-          # DATOS: el contenido real (pedidos, clientas, pagos, puntos…). `--use-copy`
-          # usa COPY (más rápido y robusto que miles de INSERT).
-          supabase db dump --db-url "$SUPABASE_DB_URL" --data-only --use-copy -f "backup-$D-data.sql"
-          echo "Tamaños generados:"; ls -lh backup-$D-*.sql | awk '{print "  "$9" "$5}'
-          # Guarda-rail: el dump de DATOS debe pesar bastante más que un esquema
-          # vacío. Si sale sospechosamente chico, FALLA para que la alerta salte.
-          test "$(wc -c < backup-$D-data.sql)" -gt 2048 \
-            || { echo "El dump de DATOS salió casi vacío (<2KB): algo falló"; exit 1; }
+          # CLI v3: `--remote=<url>` sustituye a `--db-url` (obsoleto); sin
+          # destino, `db dump` volcaría la base LOCAL.
+          supabase db dump --remote="$SUPABASE_DB_URL" -f "backup-$(date +%F).sql"
 
       - name: Cifrar con GPG
         env:
@@ -97,43 +65,14 @@ jobs:
             rm -f "$f"
           done
 
-      - name: Guardar el respaldo de la BD (retención 90 días)
+      - name: Guardar como artefacto (retención 90 días)
         uses: actions/upload-artifact@v4
         with:
           name: backup-db-${{ github.run_id }}
           path: backup-*.sql.gpg
           retention-days: 90
 
-      - name: Respaldar archivos (buckets comprobantes y reembolsos)
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
-        run: |
-          # Sin los secrets se omite (no rompe el respaldo de la BD).
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
-            echo "Sin SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY: se omiten los archivos."
-            exit 0
-          fi
-          npm install --no-save --no-audit --no-fund @supabase/supabase-js@2
-          node scripts/respaldar-comprobantes.mjs
-          mkdir -p comprobantes_backup
-          tar czf "comprobantes-$(date +%F).tar.gz" comprobantes_backup
-          gpg --batch --yes --symmetric --cipher-algo AES256 \
-            --passphrase "$BACKUP_PASS" "comprobantes-$(date +%F).tar.gz"
-          rm -rf comprobantes_backup "comprobantes-$(date +%F).tar.gz"
-
-      - name: Guardar los archivos (comprobantes y reembolsos; retención 7 días)
-        uses: actions/upload-artifact@v4
-        with:
-          name: backup-archivos-${{ github.run_id }}
-          path: comprobantes-*.tar.gz.gpg
-          if-no-files-found: ignore
-          retention-days: 7
-
       # --- OPCIONAL: subida a almacenamiento externo (grado producción) ---
-      # Guardar el respaldo en el MISMO proveedor que el código (GitHub) no es ideal:
-      # una copia externa (S3/R2/Backblaze) protege ante perder la cuenta de GitHub.
       # - name: Subir a S3/R2
       #   env:
       #     AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_KEY }}

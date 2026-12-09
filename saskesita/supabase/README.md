@@ -43,10 +43,12 @@ supabase login
 supabase link --project-ref TU_PROJECT_REF
 
 # 2. Aplica las migraciones de la carpeta supabase/migrations
-supabase db push
+supabase db push --remote
 ```
 
-> `supabase db push` aplica los archivos de `migrations/` en orden alfabético,
+> Desde la CLI v3, `supabase db push` sin `--remote` apunta a la base LOCAL;
+> `--remote` es el proyecto enlazado (pide confirmación antes de aplicar).
+> `supabase db push --remote` aplica los archivos de `migrations/` en orden alfabético,
 > de ahí la numeración `0001_`, `0002_`, `0003_`.
 > Para desarrollo 100% local con Docker: `supabase start` + `supabase db reset`
 > (esto reaplica todas las migraciones, incluido el seed).
