@@ -21,7 +21,7 @@ const SITIO =
  * interpolar valores dinámicos (nombres de producto, direcciones, guías, etc.)
  * en el HTML del correo. Debe aplicarse a TODO valor que venga de datos.
  */
-function escaparHtml(valor: unknown): string {
+export function escaparHtml(valor: unknown): string {
   return String(valor ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -31,7 +31,7 @@ function escaparHtml(valor: unknown): string {
 }
 
 /** Envoltura común: encabezado de marca + tarjeta + pie. */
-function envolver(contenido: string): string {
+export function envolver(contenido: string): string {
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"></head><body style="margin:0;padding:0;background:${FONDO};font-family:'Segoe UI',Helvetica,Arial,sans-serif;color:${TINTA};">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${FONDO};padding:28px 12px;">
     <tr><td align="center">
@@ -53,14 +53,14 @@ function envolver(contenido: string): string {
 </body></html>`;
 }
 
-function boton(texto: string, href: string): string {
+export function boton(texto: string, href: string): string {
   // `href` se escapa para no romper el atributo si la URL trae caracteres raros.
   return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0;"><tr><td style="background:${ROSA};border-radius:30px;">
     <a href="${escaparHtml(href)}" style="display:inline-block;padding:13px 28px;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;">${texto}</a>
   </td></tr></table>`;
 }
 
-function fila(etiqueta: string, valor: string, fuerte = false): string {
+export function fila(etiqueta: string, valor: string, fuerte = false): string {
   return `<tr>
     <td style="padding:6px 0;color:${GRIS};font-size:14px;">${etiqueta}</td>
     <td align="right" style="padding:6px 0;font-size:${fuerte ? "18px" : "14px"};font-weight:${fuerte ? "700" : "400"};color:${TINTA};">${valor}</td>

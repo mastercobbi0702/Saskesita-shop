@@ -22,17 +22,19 @@ const SERVIDOR_3C = [
   "mi_pedido", "contexto_subida", "autorizar_subida_comprobante", "registrar_comprobante",
   "subidas_huerfanas", "anunciar_enlaces_pedidos_abiertos",
 ];
-/** Las de servidor de 3d, 3e y 3f (mapa §3.3): se revisan en cuanto existan. */
+/** Las de servidor de 3d y 3e (mapa §3.3): se revisan en cuanto existan. */
 const SERVIDOR_OTROS = [
   "pedir_envio_existencia", "solicitar_codigo_confirmacion", "elegir_compensacion",
   "reclamar_credito_pendiente", "solicitar_codigo_cancelacion", "cancelar_por_clienta",
-  "solicitar_devolucion", "confirmar_recibido", "tomar_avisos", "marcar_aviso",
+  "solicitar_devolucion", "confirmar_recibido",
 ];
 /** Las 7 de servidor de 3e (mapa §3.3); si una tarea posterior suma una [S], va aquí y en compensaciones-roles.test.ts. */
 const SERVIDOR_3E = [
   "solicitar_codigo_cancelacion", "cancelar_por_clienta", "solicitar_devolucion", "confirmar_recibido",
   "solicitar_codigo_confirmacion", "elegir_compensacion", "reclamar_credito_pendiente",
 ];
+/** Las 3 de servidor de 3f (mapa §3.3); programar_recordatorios es [C] pero conserva service_role (enmienda 2). */
+const SERVIDOR_3F = ["tomar_avisos", "marcar_aviso", "programar_recordatorios"];
 const PANEL_3C = ["reenviar_enlace_pedido", "corregir_correo_pedido"];
 /** previsualizar_cupon(p_codigo, …) es pública por diseño (0025): su p_codigo es un cupón, no un código de acceso. */
 const PUBLICAS_CON_P_CODIGO = ["previsualizar_cupon"];
@@ -72,7 +74,7 @@ describe.skipIf(!HAY_DB)("RLS · catálogo de funciones de servidor (fase 3c)", 
     expect(rows.map((r) => r.proname).sort()).toEqual([...SERVIDOR_3C].sort());
   });
 
-  // El conteo de abajo cubre 3c, 3d y 3e; tomar_avisos y marcar_aviso (3f) se validarán cuando existan.
+  // El conteo de abajo cubre 3c, 3d, 3e y 3f.
   it("existe la de servidor de 3d (pedir_envio_existencia) con ese nombre", async () => {
     const { rows } = await c.query<{ proname: string }>(
       "select proname from pg_proc where pronamespace = 'public'::regnamespace and proname = 'pedir_envio_existencia'",
@@ -88,12 +90,20 @@ describe.skipIf(!HAY_DB)("RLS · catálogo de funciones de servidor (fase 3c)", 
     expect(rows.map((r) => r.proname).sort()).toEqual([...SERVIDOR_3E].sort());
   });
 
+  it("existen las 3 de servidor de 3f con ese nombre", async () => {
+    const { rows } = await c.query<{ proname: string }>(
+      "select distinct proname from pg_proc where pronamespace = 'public'::regnamespace and proname = any($1)",
+      [SERVIDOR_3F],
+    );
+    expect(rows.map((r) => r.proname).sort()).toEqual([...SERVIDOR_3F].sort());
+  });
+
   it("las de servidor: ni anon ni authenticated; service_role sí", async () => {
     const { rows } = await c.query<Fila>(`${PRIVILEGIOS} and p.proname = any($1)`, [
-      [...SERVIDOR_3C, ...SERVIDOR_OTROS],
+      [...SERVIDOR_3C, ...SERVIDOR_OTROS, ...SERVIDOR_3F],
     ]);
-    // 14 de 3c + pedir_envio_existencia (3d) + 7 de 3e: un nombre mal escrito en SERVIDOR_OTROS baja la cuenta.
-    expect(rows.length).toBeGreaterThanOrEqual(SERVIDOR_3C.length + 1 + SERVIDOR_3E.length);
+    // 14 de 3c + pedir_envio_existencia (3d) + 7 de 3e + 3 de 3f = 25: un nombre mal escrito baja la cuenta.
+    expect(rows.length).toBeGreaterThanOrEqual(SERVIDOR_3C.length + 1 + SERVIDOR_3E.length + SERVIDOR_3F.length);
     expect(rows.filter((r) => r.anon || r.autenticada || !r.servidor)).toEqual([]);
   });
 

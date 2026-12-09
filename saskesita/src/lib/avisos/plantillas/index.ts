@@ -1,0 +1,34 @@
+import type { Plantilla } from "./componer";
+import * as dinero from "./dinero";
+import * as estado from "./estado";
+import * as pago from "./pago";
+import * as preventa from "./preventa";
+import * as seguridad from "./seguridad";
+import * as tienda from "./tienda";
+
+/** Los tipos de `avisos.tipo` (§3.6 del mapa de la fase 3). */
+export const TIPOS_AVISO = [
+  "pedido_recibido", "recordatorio_pago", "comprobante_recibido", "comprobante_tardio_recibido",
+  "comprobante_rechazado", "pago_de_mas", "plazo_extendido", "entregado_contra_entrega", "cancelado_plazo",
+  "apartado", "pago_verificado", "preventa_liquidada", "pago_recibido_contra_entrega", "pedido_reactivado",
+  "preparando", "enviado", "guia_actualizada", "en_camino", "entregado", "cancelado",
+  "enlace_pedido", "acceso_recuperado", "enlaces_revocados", "correo_corregido",
+  "preventa_llego", "preventa_llego_pagada", "preventa_vencida", "preventa_vencida_envio",
+  "envio_extra_pendiente", "existencia_enviada", "compensacion_ofrecida",
+  "cancelaste_tu_compra", "devolucion_solicitada", "devolucion_recibida",
+  "reembolso_registrado", "reembolso_transferido", "reembolso_devuelto", "credito_emitido",
+  "compensacion_recordatorio", "recordatorio_liquidar", "gracia_liquidar", "mixto_atrasado", "saldo_por_vencer",
+  "tienda_pedido_nuevo", "tienda_comprobante", "tienda_pago_tardio", "tienda_reembolso_por_transferir",
+  "tienda_cancelacion_clienta", "tienda_resumen", "prueba",
+] as const;
+export type TipoAviso = (typeof TIPOS_AVISO)[number];
+
+/** Una plantilla por tipo: `satisfies` falla en tsc si falta alguna. */
+export const PLANTILLAS = {
+  ...pago,
+  ...estado,
+  ...preventa,
+  ...dinero,
+  ...seguridad,
+  ...tienda,
+} satisfies Record<TipoAviso, Plantilla>;

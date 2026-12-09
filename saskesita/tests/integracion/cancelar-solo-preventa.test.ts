@@ -96,8 +96,10 @@ describe.skipIf(!HAY_DB)("Cancelar solo la preventa (0036 §E4)", () => {
     // n.º 20: se compensa el anticipo de la preventa y el envío ORIGINAL (no se prestó, lo de existencia
     // salió con el envío extra); el envío extra, que sí se prestó, no entra en ninguna compensación.
     const comps = await compensacionesDe(p.id);
-    expect(comps.map((c) => c.causa)).toEqual(["revocacion", "envio_no_prestado"]);
-    const [rev, env] = comps;
+    // Las dos nacen en la misma transacción (mismo creado_en): el orden no está definido.
+    expect(comps.map((c) => c.causa).sort()).toEqual(["envio_no_prestado", "revocacion"]);
+    const rev = comps.find((c) => c.causa === "revocacion")!;
+    const env = comps.find((c) => c.causa === "envio_no_prestado")!;
     expect(rev).toMatchObject({ monto_de_pago: 500, pedido_item_ids: [p.itemIds[1]] });
     expect(env).toMatchObject({ monto_de_pago: 200, monto_de_saldo: 0, pago_id: null, pedido_item_ids: null });
     expect(rev.bono_pct ?? 0).toBe(0);
