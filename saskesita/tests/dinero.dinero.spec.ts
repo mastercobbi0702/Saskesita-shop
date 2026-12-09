@@ -73,7 +73,7 @@ test.describe("E2E · flujo de dinero (crea pedido real)", () => {
 
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
     expect(numero).toMatch(/^SK-\d+$/);
 
@@ -130,7 +130,7 @@ test.describe("E2E · flujo de dinero (crea pedido real)", () => {
       .check({ force: true });
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
 
     const { data: pedido } = await admin()

@@ -151,7 +151,7 @@ test.describe("E2E · puntos de entrega personal (contra entrega)", () => {
       .getByLabel("Punto de entrega")
       .selectOption("Zócalo de Acapulco");
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
     expect(numero).toMatch(/^SK-\d+$/);
 
@@ -196,7 +196,7 @@ test.describe("E2E · puntos de entrega personal (contra entrega)", () => {
     await expect(page.getByLabel("Punto de entrega")).toHaveCount(0);
 
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
 
     const { data: pedido } = await admin()

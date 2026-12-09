@@ -2,10 +2,8 @@ import { createClient } from "@/lib/supabase/server";
 import { paginaSegura } from "@/lib/datos/paginacion";
 import type {
   ClienteRow,
-  ComprobanteRow,
   DireccionRow,
   MovimientoPuntosRow,
-  PagoRow,
   PedidoItemRow,
   PedidoRow,
   SaldoAFavorRow,
@@ -14,35 +12,14 @@ import type {
 /**
  * Lectura de datos del área de cuenta del cliente (lado servidor, sesión).
  * Las políticas RLS garantizan que cada consulta devuelve SOLO lo del cliente
- * autenticado, por eso no filtramos por id aquí.
+ * autenticado, por eso no filtramos por id aquí. El detalle de un pedido ya no
+ * se lee aquí: es «Mi pedido» (`src/lib/mi-pedido/leer.ts`, fase 3).
  *
  * Todas las funciones manejan el error devolviendo valores vacíos / null
  * (no lanzan), para que las páginas rendericen un estado vacío amable.
  */
 
-/** Pago con sus comprobantes embebidos (un pago puede tener 0..N comprobantes). */
-export type PagoConComprobante = PagoRow & {
-  comprobantes: ComprobanteRow[];
-};
-
-/**
- * Pedido con sus renglones y pagos embebidos.
- *
- * `PedidoRow` ya incluye `preventa_lista_en` (0014): la UI de `/cuenta/preventas`
- * sabe si la preventa está lista para liquidar cuando es `!= null`. Cada pago
- * trae su `concepto` (`'saldo'` = liquidación) y sus `comprobantes`, para saber
- * si hay un pago de saldo pendiente/aprobado y si ya se subió comprobante.
- */
-export type PedidoConDetalle = PedidoRow & {
-  pedido_items: PedidoItemRow[];
-  pagos: PagoConComprobante[];
-};
-
-/**
- * Pedido con renglones pero SIN pagos ni comprobantes: para la lista de
- * historial, que no los muestra. Traer el subárbol `pagos(*, comprobantes(*))`
- * de cada fila era over-fetch (ver `listarMisPedidosResumen`).
- */
+/** Pedido con renglones, sin pagos ni comprobantes: para las listas. */
 export type PedidoResumen = PedidoRow & {
   pedido_items: PedidoItemRow[];
 };
@@ -76,28 +53,7 @@ export async function obtenerMiCliente(): Promise<ClienteRow | null> {
   return (data as ClienteRow | null) ?? null;
 }
 
-// Select reutilizable: pedido + renglones + pagos (con su concepto) + el
-// comprobante embebido de cada pago. El RLS limita todo a lo del cliente.
-const SELECT_PEDIDO_DETALLE = "*, pedido_items(*), pagos(*, comprobantes(*))";
-
-/** Historial de pedidos del cliente, con renglones y pagos, más reciente primero. */
-export async function listarMisPedidos(
-  pagina = 0,
-): Promise<Pagina<PedidoConDetalle>> {
-  const supabase = await createClient();
-  const { desde, hasta } = rango(pagina);
-  const { data, error, count } = await supabase
-    .from("pedidos")
-    .select(SELECT_PEDIDO_DETALLE, { count: "exact" })
-    .order("creado_en", { ascending: false })
-    .range(desde, hasta);
-  if (error || !data) return { filas: [], total: 0 };
-  return { filas: data as unknown as PedidoConDetalle[], total: count ?? 0 };
-}
-
-// Select LIGERO para la lista de historial: pedido + renglones, SIN el subárbol
-// pagos(*, comprobantes(*)). Evita traer los pagos de hasta 20 pedidos por
-// página cuando la lista no los muestra (los pagos solo los usa /cuenta/preventas).
+// Select LIGERO para las listas: pedido + renglones, SIN pagos ni comprobantes.
 const SELECT_PEDIDO_RESUMEN = "*, pedido_items(*)";
 
 /** Historial de pedidos del cliente SIN pagos (para la lista), reciente primero. */
@@ -113,21 +69,6 @@ export async function listarMisPedidosResumen(
     .range(desde, hasta);
   if (error || !data) return { filas: [], total: 0 };
   return { filas: data as unknown as PedidoResumen[], total: count ?? 0 };
-}
-
-/** Un pedido del cliente por su número, con renglones y pagos (o null). */
-export async function obtenerMiPedido(
-  numero: string,
-): Promise<PedidoConDetalle | null> {
-  const supabase = await createClient();
-  // El RLS (pedidos_select_propios) limita el resultado al pedido del cliente
-  // autenticado; si no es suyo o no existe, `data` viene null.
-  const { data } = await supabase
-    .from("pedidos")
-    .select(SELECT_PEDIDO_DETALLE)
-    .eq("numero", numero)
-    .maybeSingle();
-  return (data as unknown as PedidoConDetalle | null) ?? null;
 }
 
 /** Saldo de puntos del cliente (0 si no hay fila). */
@@ -156,7 +97,7 @@ export async function listarMovimientosPuntos(
   return { filas: data as MovimientoPuntosRow[], total: count ?? 0 };
 }
 
-/** Saldos a favor del cliente, más reciente primero. */
+/** Saldos a favor del cliente, más reciente primero (vigentes y vencidos). */
 export async function listarMisSaldos(): Promise<SaldoAFavorRow[]> {
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -173,51 +114,4 @@ export async function listarMisDirecciones(): Promise<DireccionRow[]> {
   const { data, error } = await supabase.from("direcciones").select("*");
   if (error || !data) return [];
   return data as DireccionRow[];
-}
-
-/**
- * Estado de liquidación de una preventa, derivado para la UI a partir de un
- * `PedidoConDetalle`. Evita que la página recalcule la lógica de negocio.
- */
-export interface EstadoLiquidacionPreventa {
-  /** Saldo total pendiente de los renglones de preventa del pedido. */
-  saldoPendiente: number;
-  /** ¿El admin marcó la preventa lista para liquidar? (`preventa_lista_en != null`). */
-  listaParaLiquidar: boolean;
-  /** El pago de saldo más reciente (concepto='saldo'), o null si aún no se generó. */
-  pagoSaldo: PagoConComprobante | null;
-  /** ¿Hay un pago de saldo en estado 'pendiente'? */
-  saldoPagoPendiente: boolean;
-  /** ¿El pago de saldo ya fue 'aprobado'? (preventa liquidada). */
-  saldoPagoAprobado: boolean;
-  /** ¿El pago de saldo pendiente ya tiene comprobante subido? */
-  tieneComprobante: boolean;
-}
-
-/**
- * Deriva el estado de liquidación de la preventa de un pedido. La UI de
- * `/cuenta/preventas` lo usa para decidir qué botón mostrar (liquidar / subir
- * comprobante / en revisión / liquidada).
- */
-export function estadoLiquidacionPreventa(
-  pedido: PedidoConDetalle,
-): EstadoLiquidacionPreventa {
-  const saldoPendiente = (pedido.pedido_items ?? [])
-    .filter((it) => it.es_preventa)
-    .reduce((acc, it) => acc + (it.saldo_monto ?? 0), 0);
-
-  // Pago de saldo más reciente (puede no existir aún).
-  const pagosSaldo = (pedido.pagos ?? [])
-    .filter((p) => p.concepto === "saldo")
-    .sort((a, b) => (a.creado_en < b.creado_en ? 1 : -1));
-  const pagoSaldo = pagosSaldo[0] ?? null;
-
-  return {
-    saldoPendiente,
-    listaParaLiquidar: pedido.preventa_lista_en != null,
-    pagoSaldo,
-    saldoPagoPendiente: pagoSaldo?.estado === "pendiente",
-    saldoPagoAprobado: pagoSaldo?.estado === "aprobado",
-    tieneComprobante: (pagoSaldo?.comprobantes?.length ?? 0) > 0,
-  };
 }

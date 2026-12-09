@@ -2,6 +2,7 @@
 
 import { cookies, headers } from "next/headers";
 import { after } from "next/server";
+import { fijarCookieAcceso } from "@/lib/acceso/cookie";
 import { createClient } from "@/lib/supabase/server";
 import {
   obtenerPedidoPublico,
@@ -159,6 +160,14 @@ export async function crearPedidoAction(
 
   const numero = (data as { numero?: string } | null)?.numero;
   if (!numero) return { ok: false, error: "No se pudo crear el pedido." };
+
+  // Puente de 3g: con la 0036, crear_pedido devuelve el token del enlace y la
+  // confirmación redirige a «Mi pedido», que se abre con esta cookie.
+  // shortcut: Max-Age fijo de 30 días (= plazos.enlace_dias); 3h reescribe la acción con la vida restante del acceso.
+  const token = (data as { token?: string }).token;
+  if (token) {
+    await fijarCookieAcceso(numero, token, new Date(Date.now() + 30 * 86_400_000).toISOString());
+  }
 
   // Cookie para que la página de confirmación pueda leer el pedido del invitado
   // (el correo es el secreto que autoriza la lectura).

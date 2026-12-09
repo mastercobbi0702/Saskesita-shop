@@ -124,7 +124,7 @@ test.describe("E2E · cupones en el checkout (crea pedido real)", () => {
       .check({ force: true });
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
 
     // BD: snapshot del cupón en el pedido y totales con el descuento aplicado.
@@ -188,7 +188,7 @@ test.describe("E2E · cupones en el checkout (crea pedido real)", () => {
       .check({ force: true });
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
 
     const { data: pedido } = await admin()

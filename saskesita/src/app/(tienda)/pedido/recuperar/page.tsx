@@ -1,0 +1,42 @@
+import type { Metadata } from "next";
+import { FormularioRecuperar } from "@/components/pedido/FormularioRecuperar";
+import { leerTokenViejo } from "@/lib/acceso/cookie";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
+
+export const metadata: Metadata = {
+  title: "Recupera tu pedido · Saskesita",
+  robots: { index: false, follow: false },
+};
+
+/**
+ * Recuperación del enlace de «Mi pedido» (spec §4). Llega aquí `/p/<token>`
+ * con un token vencido (`?motivo=vencido`, con la cookie corta) o la clienta
+ * desde «Recuperar mi enlace».
+ */
+export default async function RecuperarPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ motivo?: string; numero?: string }>;
+}) {
+  const sp = await searchParams;
+  const [config, viejo] = await Promise.all([obtenerConfigCheckout(), leerTokenViejo()]);
+  return (
+    <div className="mx-auto max-w-[560px] px-4 py-10 sm:px-7">
+      <h1 className="font-serif text-[30px] font-medium italic text-tinta">Recupera tu pedido</h1>
+      {sp.motivo === "vencido" ? (
+        <p className="mt-3 text-[14px] text-tinta">
+          Tu enlace ya no funciona: venció o lo reemplazaste por uno nuevo.
+        </p>
+      ) : null}
+      <p className="mb-6 mt-3 text-[14px] text-gris">
+        Escribe tu número de pedido y el correo con el que compraste. Te enviamos un código para abrirlo.
+      </p>
+      <FormularioRecuperar
+        numeroInicial={sp.numero ?? ""}
+        enlaceVencido={Boolean(viejo)}
+        activo={config.pedidoConfiableActivo}
+        whatsapp={config.contacto?.whatsapp ?? null}
+      />
+    </div>
+  );
+}

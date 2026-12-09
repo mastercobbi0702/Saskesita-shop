@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/supabase";
 import { capturarError } from "@/lib/observabilidad";
+import { crearClienteAdmin } from "@/lib/supabase/admin";
 
 /**
  * Rate limiting de aplicación apoyado en la BD (SEC-6.7).
@@ -74,4 +75,26 @@ export async function ipDeCabeceras(): Promise<string> {
   }
 
   return "desconocido";
+}
+
+/**
+ * Límite por IP de las rutas y acciones de la fase 3 (spec §3.8): usa service
+ * role (no depende de los grants de anon) y FALLA CERRADO si no hay clave o si
+ * la RPC falla. Clave: `<prefijo>:<ip>`.
+ */
+export async function limitePorIp(
+  prefijo: string,
+  max: number,
+  ventanaSeg: number,
+): Promise<boolean> {
+  const admin = crearClienteAdmin();
+  if (!admin) {
+    capturarError(
+      "seguridad.rate_limit.sin_clave",
+      new Error("falta SUPABASE_SERVICE_ROLE_KEY"),
+      { prefijo },
+    );
+    return false;
+  }
+  return dentroDelLimite(admin, `${prefijo}:${await ipDeCabeceras()}`, max, ventanaSeg);
 }

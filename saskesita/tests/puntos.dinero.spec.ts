@@ -112,7 +112,7 @@ async function comprarPorUI(page: Page, emailPedido: string): Promise<string> {
     .getByRole("radio", { name: /Transferencia manual/ })
     .check({ force: true });
   await page.getByRole("button", { name: /Confirmar pedido/ }).click();
-  await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+  await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
   return page.url().split("/").pop()!;
 }
 

@@ -214,6 +214,8 @@ export interface PedidoItemRow {
   es_preventa: boolean;
   anticipo_monto: number;
   saldo_monto: number;
+  /** Renglón cancelado por separado (preventa revocada, 0036): ya no está activo. */
+  cancelado_en?: string | null;
 }
 
 /** Pago asociado a un pedido. */

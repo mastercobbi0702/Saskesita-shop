@@ -116,7 +116,7 @@ async function crearPedidoPublico(
       .check({ force: true });
 
     await pagina.getByRole("button", { name: /Confirmar pedido/ }).click();
-    await pagina.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await pagina.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
 
     const numero = pagina.url().split("/").pop()!;
     expect(numero).toMatch(/^SK-\d+$/);
