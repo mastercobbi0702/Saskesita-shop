@@ -1497,6 +1497,7 @@ export type Database = {
           producto_nombre: string
           retraso_ofrecido_en: string | null
           saldo_monto: number
+          saltado_en: string | null
           variante_desc: string | null
           variante_id: string | null
         }
@@ -1518,6 +1519,7 @@ export type Database = {
           producto_nombre: string
           retraso_ofrecido_en?: string | null
           saldo_monto?: number
+          saltado_en?: string | null
           variante_desc?: string | null
           variante_id?: string | null
         }
@@ -1539,6 +1541,7 @@ export type Database = {
           producto_nombre?: string
           retraso_ofrecido_en?: string | null
           saldo_monto?: number
+          saltado_en?: string | null
           variante_desc?: string | null
           variante_id?: string | null
         }
@@ -1808,6 +1811,9 @@ export type Database = {
           pais_origen: string | null
           precio_base: number
           preventa_cancelada_en: string | null
+          preventa_cierre_en: string | null
+          preventa_cupo: number | null
+          preventa_limite_por_persona: number | null
           slug: string
         }
         Insert: {
@@ -1834,6 +1840,9 @@ export type Database = {
           pais_origen?: string | null
           precio_base?: number
           preventa_cancelada_en?: string | null
+          preventa_cierre_en?: string | null
+          preventa_cupo?: number | null
+          preventa_limite_por_persona?: number | null
           slug: string
         }
         Update: {
@@ -1860,6 +1869,9 @@ export type Database = {
           pais_origen?: string | null
           precio_base?: number
           preventa_cancelada_en?: string | null
+          preventa_cierre_en?: string | null
+          preventa_cupo?: number | null
+          preventa_limite_por_persona?: number | null
           slug?: string
         }
         Relationships: [
@@ -2280,6 +2292,14 @@ export type Database = {
           por_sesion: boolean
         }[]
       }
+      _apartadas_preventa: {
+        Args: { p_email?: string; p_producto_id: string; p_telefono?: string }
+        Returns: number
+      }
+      _apartar_preventas: {
+        Args: { p_email: string; p_items: Json; p_telefono: string }
+        Returns: undefined
+      }
       _aplicar_eleccion: {
         Args: {
           p_banco: string
@@ -2510,6 +2530,10 @@ export type Database = {
         Returns: number
       }
       _enmascarar_correo: { Args: { p_email: string }; Returns: string }
+      _fila_preventa: {
+        Args: { p_con_saltadas?: boolean; p_variante_id: string }
+        Returns: string[]
+      }
       _fin_de_dia: { Args: { p_t: string }; Returns: string }
       _fin_de_mes: { Args: { p_d: string }; Returns: string }
       _hash: { Args: { p_texto: string }; Returns: string }
@@ -2577,6 +2601,10 @@ export type Database = {
       _render_aviso_pedido: {
         Args: { p_aviso: Database["public"]["Tables"]["avisos"]["Row"] }
         Returns: Json
+      }
+      _repartir_sin_esperar: {
+        Args: { p_variante_id: string }
+        Returns: undefined
       }
       _revertir_pena_preventa: {
         Args: { p_fecha_transferencia: string; p_pago_id: string }
@@ -2653,6 +2681,10 @@ export type Database = {
         Returns: Json
       }
       baja_avisame: { Args: { p_token: string }; Returns: boolean }
+      cambiar_fecha_estimada: {
+        Args: { p_fecha: string; p_nota?: string; p_producto_id: string }
+        Returns: Json
+      }
       cancelar_compensacion: {
         Args: { p_id: string; p_nota: string }
         Returns: Json
@@ -2689,6 +2721,10 @@ export type Database = {
           p_pedido_id: string
           p_telefono_coincide: boolean
         }
+        Returns: Json
+      }
+      cancelar_preventa_producto: {
+        Args: { p_nota: string; p_producto_id: string }
         Returns: Json
       }
       cancelar_preventa_renglones: {
@@ -2868,9 +2904,20 @@ export type Database = {
           referencia_externa: string
         }[]
       }
+      panel_fila_preventa: { Args: { p_producto_id: string }; Returns: Json }
+      panel_preventas: { Args: { p_producto_id?: string }; Returns: Json }
       pedir_envio_existencia: {
         Args: { p_auth_uid: string; p_numero: string; p_token: string }
         Returns: Json
+      }
+      preventa_resumen: {
+        Args: { p_producto_ids: string[] }
+        Returns: {
+          cupo: number
+          lugares_restantes: number
+          piezas_apartadas: number
+          producto_id: string
+        }[]
       }
       previsualizar_cupon: {
         Args: {
@@ -2987,11 +3034,28 @@ export type Database = {
         Args: { p_item_ids?: string[]; p_pedido_id: string }
         Returns: Json
       }
+      registrar_llegada_producto: {
+        Args: {
+          p_nota?: string
+          p_piezas_llegaron: number
+          p_variante_id: string
+        }
+        Returns: Json
+      }
       registrar_pago_contra_entrega: {
         Args: { p_pedido_id: string }
         Returns: Json
       }
       registrar_pago_efectivo: { Args: { p_pedido_id: string }; Returns: Json }
+      repartir_fila: {
+        Args: {
+          p_esperar?: boolean
+          p_llegaron?: number
+          p_nota?: string
+          p_variante_id: string
+        }
+        Returns: Json
+      }
       reponer_credito_pedido: {
         Args: { p_pedido_id: string }
         Returns: undefined
@@ -3004,6 +3068,10 @@ export type Database = {
       revocar_acceso: { Args: { p_token: string }; Returns: undefined }
       rotar_accesos: {
         Args: { p_auth_uid: string; p_numero: string; p_token: string }
+        Returns: Json
+      }
+      saltar_en_fila: {
+        Args: { p_item_id: string; p_motivo: string }
         Returns: Json
       }
       salud_procesos: { Args: never; Returns: Json }
@@ -3084,6 +3152,10 @@ export type Database = {
       }
       vencer_anticipos_preventa: { Args: never; Returns: number }
       version_esquema: { Args: never; Returns: number }
+      vista_previa_llegada_producto: {
+        Args: { p_piezas_llegaron: number; p_variante_id: string }
+        Returns: Json
+      }
     }
     Enums: {
       estado_pago: "pendiente" | "aprobado" | "rechazado"
