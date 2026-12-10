@@ -82,8 +82,15 @@ test.describe("Panel · Series y Fabricantes", () => {
     await page.getByLabel("Nombre", { exact: true }).fill(nombre.toUpperCase());
     await page.getByLabel("Slug (URL)").fill(`${MARCA}-jujutsu-2`);
     await page.getByRole("button", { name: "Crear serie" }).click();
-    // Acotado a <main>: el anunciador de rutas de Next también tiene role=alert.
-    await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+    // Acotado al formulario: en <main> también vive el banner rojo del panel
+    // (role=alert), que sale con cualquier alerta de alertas_panel(), p. ej. una
+    // corrida fallida de pg_cron en las últimas 24 h; y fuera de <main> está el
+    // anunciador de rutas de Next, que también tiene role=alert.
+    const formulario = page
+      .getByRole("main")
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Nueva serie", exact: true }) });
+    await expect(formulario.getByRole("alert")).toHaveText(
       "Ya existe una serie con ese nombre o ese slug.",
     );
   });

@@ -2,7 +2,6 @@
  * Siembra y limpieza de datos para las pruebas de integración / RLS.
  * Todo lo creado lleva la `MARCA` de la corrida para poder borrarlo después.
  */
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { admin } from "./clientes";
 import { MARCA } from "./entorno";
 import { limpiarPorMarca } from "./limpieza";
@@ -210,6 +209,3 @@ export async function pagoDePedido(numero: string): Promise<{
 export async function limpiarTodo(_userIds: string[] = []): Promise<void> {
   await limpiarPorMarca();
 }
-
-/** Espera un import de tipo para los consumidores. */
-export type { SupabaseClient };

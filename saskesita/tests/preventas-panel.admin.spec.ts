@@ -93,11 +93,16 @@ test.describe("E2E · panel «Preventas» (fase 5)", () => {
     await page.goto(`/panel/preventas/${p.productoId}`);
     // Solo las Server Actions (POST a la página) se caen: la lectura de la pantalla ya cargó.
     await page.route(`**/panel/preventas/${p.productoId}`, (r) => (r.request().method() === "POST" ? r.abort() : r.continue()));
-    const aviso = page.getByRole("alert").filter({ hasText: /\S/ });
+    // Cada aviso se busca en su sección: en <main> también vive el banner rojo del
+    // panel (role=alert), que sale con cualquier alerta de alertas_panel(), p. ej.
+    // una corrida fallida de pg_cron en las últimas 24 h; y fuera de <main> está el
+    // anunciador de rutas de Next, que también tiene role=alert.
+    const avisoLlegada = page.getByRole("region", { name: "Registrar llegada" }).getByRole("alert");
+    const avisoAcciones = page.getByRole("region", { name: "Acciones del producto" }).getByRole("alert");
 
     await page.getByLabel("Piezas que llegaron").fill("1");
     await page.getByRole("button", { name: "Ver reparto" }).click();
-    await expect(aviso).toBeVisible();
+    await expect(avisoLlegada).toBeVisible();
     await expect(page.getByRole("heading", { name: nombre })).toBeVisible();
 
     await page.getByLabel("Motivo (queda en la bitácora)").fill("El fabricante canceló la producción");
@@ -105,7 +110,7 @@ test.describe("E2E · panel «Preventas» (fase 5)", () => {
     const dialogo = page.locator("dialog[data-confirmacion][open]");
     await dialogo.getByLabel(`Escribe «${nombre}» para confirmar`).fill(nombre);
     await dialogo.locator("[data-confirmar]").click();
-    await expect(aviso.nth(1)).toBeVisible();
+    await expect(avisoAcciones).toBeVisible();
     await expect(page.getByRole("heading", { name: nombre })).toBeVisible();
   });
 

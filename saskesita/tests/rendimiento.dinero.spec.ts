@@ -6,12 +6,13 @@ import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
 /**
  * Rendimiento con foto real en el HTML (Sección 6 · E4/E6). Los productos del
- * seed no tienen foto, así que se siembra uno. La URL usa el patrón permitido
- * en next.config (remotePatterns); la foto no necesita existir: se mira el
- * HTML, el srcset y el ancho que elige el navegador.
+ * seed no tienen foto, así que se siembra uno. La foto es un sticker de
+ * `public/`: la sirve el mismo servidor local y /_next/image la optimiza sin
+ * salir a internet. Antes apuntaba al Storage público de producción, y el
+ * optimizador pedía allá una foto que no existe (400). Se mira el HTML y,
+ * en el celular, qué anchos de la foto descarga el navegador.
  */
-const FOTO =
-  "https://hnhregqfoosabkworvgt.supabase.co/storage/v1/object/public/productos/qa-rendimiento.jpg";
+const FOTO = "/stickers/saskesita-04.png";
 
 test.describe("Rendimiento · ficha y tarjetas con foto (siembra)", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
@@ -43,7 +44,7 @@ test.describe("Rendimiento · ficha y tarjetas con foto (siembra)", () => {
     // y además precarga la foto con un <link> en el <head>: se busca el <img>.
     const foto = /<img\b[^>]*fetchpriority="high"[^>]*>/i.exec(html);
     expect(foto, "no hay <img> con fetchPriority=high").not.toBeNull();
-    expect(foto![0]).toContain("qa-rendimiento.jpg");
+    expect(foto![0]).toContain("saskesita-04.png");
     expect(foto!.index).toBeLessThan(40_000);
   });
 
@@ -54,23 +55,44 @@ test.describe("Rendimiento · ficha y tarjetas con foto (siembra)", () => {
     test.describe(`celular con DPR ${dpr}`, () => {
       test.use({
         viewport: { width: 390, height: 844 },
+        // El screen también es el del celular. Sin esto se hereda el 1920x1080 de
+        // «Desktop Chrome», y el escáner de precarga de Chromium resuelve
+        // `width=device-width` con el screen (1920) y no con el viewport (390):
+        // a veces pide antes el candidato de escritorio (268px → 640w con DPR 2,
+        // 828w con DPR 3) y la <img> se queda con él. Medido en frío, con un
+        // proceso nuevo por corrida: con screen 1100 el ancho extra pasa a 750w
+        // (la rama 33vw), o sea que lo decide el screen; con screen 390 no salió
+        // nunca. En un celular real screen y device-width miden lo mismo: es un
+        // artefacto de la emulación, no de la tienda web.
+        screen: { width: 390, height: 844 },
         deviceScaleFactor: dpr,
         isMobile: true,
       });
 
-      test(`la primera tarjeta del catálogo pide ${ancho}w`, async ({ page }) => {
+      test(`la primera tarjeta del catálogo descarga solo ${ancho}w`, async ({ page }) => {
+        // Se cuenta lo que el navegador descarga de verdad: una segunda descarga
+        // de la foto (p. ej. una precarga con otro ancho) también hace fallar.
+        const pedidas: string[] = [];
+        page.on("request", (pedido) => {
+          const url = new URL(pedido.url());
+          if (url.pathname === "/_next/image" && url.searchParams.get("url") === FOTO) {
+            pedidas.push(url.searchParams.get("w") ?? "?");
+          }
+        });
         await page.goto(`/catalogo?q=${MARCA}`);
         const foto = page
           .getByRole("main")
           .locator('img[src*="/_next/image"]')
           .first();
+        await expect(foto).toBeVisible();
         await expect
           .poll(() =>
             foto.evaluate((img: HTMLImageElement) =>
-              new URL(img.currentSrc, location.href).searchParams.get("w"),
+              img.complete ? new URL(img.currentSrc, location.href).searchParams.get("w") : null,
             ),
           )
           .toBe(ancho);
+        expect(pedidas).toEqual([ancho]);
       });
     });
   }
