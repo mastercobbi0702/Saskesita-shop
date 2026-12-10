@@ -1,10 +1,13 @@
 // ============================================================================
 // Saskesita · Tipos de la base de datos (escritos a mano)
 // ----------------------------------------------------------------------------
-// Reflejan el esquema de supabase/migrations/0001_schema.sql.
-// Los enums de Postgres se modelan como "union types" de cadenas.
-// Cada tabla tiene un type *Row con sus columnas.
-// Mantener sincronizado con las migraciones SQL.
+// Solo quedan los enums de Postgres (como "union types" de cadenas) y los pocos
+// tipos de fila que todavía importa el código: CategoriaRow y AtributoFicha
+// (catálogo y panel de productos), DireccionSnapshot (panel), los de
+// src/lib/datos/cuenta.ts y UsuarioAdminRow (src/lib/auth/roles.ts).
+// NO agregues aquí *Row nuevos: para tablas nuevas usa Tables<"…"> de
+// @/types/supabase (tipos generados). Si cambias un enum en una migración,
+// cámbialo también aquí.
 // ============================================================================
 
 import type { Tables } from "@/types/supabase";
@@ -187,11 +190,7 @@ export interface UsuarioAdminRow {
   creado_en: string;
 }
 
-// ----------------------------------------------------------------------------
-// TABLAS PREPARADAS, INACTIVAS EN EL MVP
-// ----------------------------------------------------------------------------
-
-/** preparada, inactiva en MVP. */
+/** Movimiento de puntos de un cliente (lo lee src/lib/datos/cuenta.ts). */
 export interface MovimientoPuntosRow {
   id: string;
   cliente_id: string;
