@@ -17,7 +17,21 @@ const SCRIPT = fileURLToPath(new URL("../../../scripts/respaldar-comprobantes.mj
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PDF = Buffer.from("%PDF-1.4\n%prueba de respaldo\n");
 
-describe.skipIf(!credencialesPresentes())("scripts/respaldar-comprobantes.mjs", () => {
+// El script exige Node 22 o más reciente (WebSocket nativo para supabase-js) y con
+// Node 20 sale con código 1 a propósito. CI corre esta suite con Node 22.
+const NODE_MAYOR = Number(process.versions.node.split(".")[0]);
+const SIN_NODE_22 = NODE_MAYOR < 22;
+if (SIN_NODE_22 && credencialesPresentes()) {
+  console.warn(
+    `[respaldo-buckets] Se omite: scripts/respaldar-comprobantes.mjs necesita Node 22 o más reciente y esta corrida usa ${process.version}. Córrela con Node 22 (CI ya lo usa).`,
+  );
+}
+
+const TITULO = SIN_NODE_22
+  ? `scripts/respaldar-comprobantes.mjs (se omite: necesita Node 22, corre con ${process.version})`
+  : "scripts/respaldar-comprobantes.mjs";
+
+describe.skipIf(!credencialesPresentes() || SIN_NODE_22)(TITULO, () => {
   const rutas = { comprobantes: `${MARCA}/respaldo/c.png`, reembolsos: `${MARCA}/respaldo/r.pdf` };
   let trabajo = "";
 
