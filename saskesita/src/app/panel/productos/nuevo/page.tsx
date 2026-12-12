@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarCategorias } from "@/lib/datos/productos-admin";
+import { listarOpcionesEtiqueta } from "@/lib/datos/etiquetas-admin";
 import { EncabezadoPanel } from "../../_componentes/etiquetas";
 import { FormularioProducto } from "../_componentes/formulario-producto";
 
@@ -11,7 +12,11 @@ import { FormularioProducto } from "../_componentes/formulario-producto";
 export default async function PaginaNuevoProducto() {
   await requiereRol(["administradora"]);
 
-  const categorias = await listarCategorias();
+  const [categorias, fabricantes, series] = await Promise.all([
+    listarCategorias(),
+    listarOpcionesEtiqueta("fabricantes"),
+    listarOpcionesEtiqueta("franquicias"),
+  ]);
 
   return (
     <div>
@@ -28,7 +33,11 @@ export default async function PaginaNuevoProducto() {
         subtitulo="Crea un producto del catálogo con sus variantes y stock inicial."
       />
 
-      <FormularioProducto categorias={categorias} />
+      <FormularioProducto
+        categorias={categorias}
+        fabricantes={fabricantes}
+        series={series}
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   crearProductoAction,
@@ -13,6 +14,11 @@ import { conFallo } from "@/lib/errores/codigos";
 import { validarProducto } from "@/lib/productos/validar";
 import type { AnticipoPct, EstadoProducto } from "@/types/database";
 import type { CategoriaOpcion } from "@/lib/datos/productos-admin";
+import type { OpcionEtiqueta } from "@/lib/datos/etiquetas-admin";
+import {
+  prepararClasificacion,
+  type ClasificacionInput,
+} from "@/lib/datos/clasificacion-producto";
 import { SubirImagenes } from "./subir-imagenes";
 
 /**
@@ -64,7 +70,9 @@ export interface ProductoInicial {
   nombre: string;
   slug: string;
   descripcion: string | null;
+  /** Marca heredada: solo se muestra como texto si no hay fabricante. */
   marca: string | null;
+  clasificacion: ClasificacionInput;
   atributos: { etiqueta: string; valor: string }[];
   categoriaId: string | null;
   precioBase: number;
@@ -115,11 +123,19 @@ const ESTADOS: { valor: EstadoProducto; etiqueta: string }[] = [
   { valor: "inactivo", etiqueta: "Inactivo" },
 ];
 
+/** Sugerencias del editor (Sección 6 §2.9); se puede escribir cualquier otro valor. */
+const ESCALAS = ["1/4", "1/6", "1/7", "1/8"];
+const MATERIALES = ["PVC", "ABS", "PVC y ABS", "Resina", "Acrílico", "Felpa"];
+
 export function FormularioProducto({
   categorias,
+  fabricantes,
+  series,
   producto,
 }: {
   categorias: CategoriaOpcion[];
+  fabricantes: OpcionEtiqueta[];
+  series: OpcionEtiqueta[];
   producto?: ProductoInicial;
 }) {
   const router = useRouter();
@@ -129,7 +145,14 @@ export function FormularioProducto({
   const [slug, setSlug] = useState(producto?.slug ?? "");
   const [descripcion, setDescripcion] = useState(producto?.descripcion ?? "");
   const [categoriaId, setCategoriaId] = useState(producto?.categoriaId ?? "");
-  const [marca, setMarca] = useState(producto?.marca ?? "");
+  const inicial = producto?.clasificacion;
+  const [fabricanteId, setFabricanteId] = useState(inicial?.fabricanteId ?? "");
+  const [franquiciaId, setFranquiciaId] = useState(inicial?.franquiciaId ?? "");
+  const [escala, setEscala] = useState(inicial?.escala ?? "");
+  const [altura, setAltura] = useState(
+    inicial?.alturaCm != null ? String(inicial.alturaCm) : "",
+  );
+  const [material, setMaterial] = useState(inicial?.material ?? "");
   const [precioBase, setPrecioBase] = useState(
     producto ? String(producto.precioBase) : "",
   );
@@ -245,7 +268,13 @@ export function FormularioProducto({
       nombre,
       slug,
       descripcion: descripcion.trim() === "" ? null : descripcion,
-      marca: marca.trim() === "" ? null : marca.trim(),
+      clasificacion: {
+        fabricanteId: fabricanteId === "" ? null : fabricanteId,
+        franquiciaId: franquiciaId === "" ? null : franquiciaId,
+        escala: escala.trim() === "" ? null : escala,
+        alturaCm: altura.trim() === "" ? null : Number(altura),
+        material: material.trim() === "" ? null : material,
+      },
       atributos: atributosInput,
       categoriaId: categoriaId === "" ? null : categoriaId,
       precioBase: precioBase.trim() === "" ? 0 : Number(precioBase),
@@ -264,7 +293,10 @@ export function FormularioProducto({
 
   /** Las mismas reglas que el servidor (src/lib/productos/validar.ts). */
   function validarCliente(payload: ProductoInput): string | null {
-    return validarProducto(payload, hoyEnTienda());
+    const error = validarProducto(payload, hoyEnTienda());
+    if (error) return error;
+    const clasificacion = prepararClasificacion(payload.clasificacion);
+    return clasificacion.ok ? null : clasificacion.error;
   }
 
   function guardar() {
@@ -381,21 +413,6 @@ export function FormularioProducto({
               Cada variante puede ajustar su propio precio.
             </p>
           </div>
-        </div>
-
-        <div className="mb-4">
-          <label className={CLASE_LABEL} htmlFor="marca">
-            Marca
-          </label>
-          <input
-            id="marca"
-            type="text"
-            value={marca}
-            onChange={(e) => setMarca(e.target.value)}
-            disabled={pendiente}
-            className={`${CLASE_INPUT} max-w-xs`}
-            placeholder="Ej. Bandai, Sanrio, Good Smile…"
-          />
         </div>
 
         <div className="mb-4">
@@ -715,6 +732,142 @@ export function FormularioProducto({
         >
           + Agregar variante
         </button>
+      </section>
+
+      {/* Fabricante, serie y especificaciones (Sección 6 · M1), antes de la ficha técnica */}
+      <section className="mb-5 rounded-md border border-linea bg-white p-6">
+        <h2 className="font-serif text-lg text-tinta">
+          Fabricante, serie y especificaciones
+        </h2>
+        <p className="mb-5 text-sm text-gris">
+          Se muestran en «Especificaciones» de la ficha. La marca del producto
+          se toma del fabricante.
+        </p>
+
+        <div className="mb-4 grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className={CLASE_LABEL} htmlFor="fabricante">
+              Fabricante
+            </label>
+            <select
+              id="fabricante"
+              value={fabricanteId}
+              onChange={(e) => setFabricanteId(e.target.value)}
+              disabled={pendiente}
+              className={CLASE_INPUT}
+            >
+              <option value="">Sin fabricante</option>
+              {fabricantes.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.nombre}
+                </option>
+              ))}
+            </select>
+            {!fabricanteId && producto?.marca ? (
+              <p className="mt-1.5 text-xs text-gris">
+                Marca heredada:{" "}
+                <span className="font-medium text-tinta">{producto.marca}</span>.
+                Elige un fabricante para reemplazarla.
+              </p>
+            ) : null}
+            <Link
+              href="/panel/fabricantes"
+              target="_blank"
+              className="mt-1.5 inline-block text-xs text-rosa-osc underline"
+            >
+              Administrar fabricantes (abre otra pestaña)
+            </Link>
+          </div>
+          <div>
+            <label className={CLASE_LABEL} htmlFor="serie">
+              Serie
+            </label>
+            <select
+              id="serie"
+              value={franquiciaId}
+              onChange={(e) => setFranquiciaId(e.target.value)}
+              disabled={pendiente}
+              className={CLASE_INPUT}
+            >
+              <option value="">Sin serie</option>
+              {series.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.nombre}
+                </option>
+              ))}
+            </select>
+            <Link
+              href="/panel/series"
+              target="_blank"
+              className="mt-1.5 inline-block text-xs text-rosa-osc underline"
+            >
+              Administrar series (abre otra pestaña)
+            </Link>
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className={CLASE_LABEL} htmlFor="escala">
+              Escala
+            </label>
+            <input
+              id="escala"
+              type="text"
+              list="escalas"
+              value={escala}
+              onChange={(e) => setEscala(e.target.value)}
+              disabled={pendiente}
+              maxLength={20}
+              className={CLASE_INPUT}
+              placeholder="Ej. 1/7"
+            />
+            <datalist id="escalas">
+              {ESCALAS.map((v) => (
+                <option key={v} value={v} />
+              ))}
+            </datalist>
+          </div>
+          <div>
+            <label className={CLASE_LABEL} htmlFor="altura">
+              Altura (cm)
+            </label>
+            <input
+              id="altura"
+              type="number"
+              min="0.1"
+              max="999.9"
+              step="0.1"
+              inputMode="decimal"
+              value={altura}
+              onChange={(e) => setAltura(e.target.value)}
+              disabled={pendiente}
+              className={CLASE_INPUT}
+              placeholder="Ej. 25.5"
+            />
+          </div>
+          <div>
+            <label className={CLASE_LABEL} htmlFor="material">
+              Material
+            </label>
+            <input
+              id="material"
+              type="text"
+              list="materiales"
+              value={material}
+              onChange={(e) => setMaterial(e.target.value)}
+              disabled={pendiente}
+              maxLength={80}
+              className={CLASE_INPUT}
+              placeholder="Ej. PVC y ABS"
+            />
+            <datalist id="materiales">
+              {MATERIALES.map((v) => (
+                <option key={v} value={v} />
+              ))}
+            </datalist>
+          </div>
+        </div>
       </section>
 
       {/* Ficha técnica (atributos por tipo: medidas/materiales, ingredientes…) */}

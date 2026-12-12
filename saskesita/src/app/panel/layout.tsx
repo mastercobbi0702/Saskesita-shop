@@ -21,6 +21,9 @@ const ENLACES: { seccion: Seccion; etiqueta: string; href: string }[] = [
   { seccion: "reembolsos", etiqueta: "Reembolsos y créditos", href: "/panel/reembolsos" },
   { seccion: "productos", etiqueta: "Productos", href: "/panel/productos" },
   { seccion: "categorias", etiqueta: "Categorías", href: "/panel/categorias" },
+  // Sección 6 §2.9: mismo permiso que Categorías (solo administradora).
+  { seccion: "categorias", etiqueta: "Series", href: "/panel/series" },
+  { seccion: "categorias", etiqueta: "Fabricantes", href: "/panel/fabricantes" },
   { seccion: "clientes", etiqueta: "Clientes", href: "/panel/clientes" },
   { seccion: "boletin", etiqueta: "Boletín", href: "/panel/boletin" },
   { seccion: "cupones", etiqueta: "Cupones", href: "/panel/cupones" },

@@ -7,6 +7,7 @@
  * OJO: mientras está encendida, crear_pedido exige las casillas en TODO pedido.
  * Por eso el proyecto corre solo (`--workers 1`) y nunca junto a otras suites.
  */
+import { test } from "@playwright/test";
 import { Client } from "pg";
 import { DB_URL } from "./limpieza";
 
@@ -48,15 +49,18 @@ async function conPg<T>(fn: (c: Client) => Promise<T>): Promise<T> {
   }
 }
 
+/** El servidor de la suite (`use.baseURL` del proyecto), que no siempre es :3000. */
+const servidor = () => test.info().project.use.baseURL ?? "http://localhost:3000";
+
 async function revalidarConfig(): Promise<void> {
-  const r = await fetch("http://localhost:3000/api/cron/revalidar-config", {
+  const r = await fetch(`${servidor()}/api/cron/revalidar-config`, {
     headers: { authorization: `Bearer ${process.env.CRON_SECRET}` },
   });
   if (!r.ok) throw new Error(`revalidar-config respondió ${r.status}`);
   // `revalidateTag` solo marca la caché en memoria: la copia en disco
   // (.next/cache/fetch-cache) sigue vigente y un servidor nuevo la serviría
   // (tienda encendida para las demás suites). Una lectura la regraba al día.
-  await fetch("http://localhost:3000/checkout");
+  await fetch(`${servidor()}/checkout`);
 }
 
 export async function encenderTienda(): Promise<void> {
