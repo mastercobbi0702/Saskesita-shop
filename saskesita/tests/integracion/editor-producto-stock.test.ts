@@ -26,7 +26,8 @@ import {
   type ProductoInput,
 } from "@/lib/datos/acciones-productos";
 import { admin, anonimo, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
-import { credencialesPresentes, entorno } from "../helpers/entorno";
+import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
+import { pedir, sql } from "../helpers/pedido-y-pago";
 import {
   asegurarConfig,
   crearVariante,
@@ -36,6 +37,7 @@ import {
   payloadPedido,
   type Variante,
 } from "../helpers/siembra";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -85,7 +87,9 @@ describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedi
         estado: p!.estado,
         esPreventa: p!.es_preventa,
         anticipoPct: p!.anticipo_pct,
+        anticipoMinimoMonto: null,
         fechaEstimadaLlegada: null,
+        paisOrigen: null,
         imagenes: [],
         variantes: [
           {
@@ -96,6 +100,7 @@ describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedi
             precioOverride: va!.precio_override,
             stock: stock_actual,
             stockOriginal: stock_actual,
+            detallesEmpaque: null,
           },
         ],
       },
@@ -109,7 +114,8 @@ describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedi
     });
     expect(r.error, r.error?.message).toBeNull();
     const pago = await pagoDePedido((r.data as { numero: string }).numero);
-    const ok = await jefa.sb.rpc("validar_pago", { p_pago_id: pago!.id, aprobar: true });
+    await conComprobante(pago!.id);
+    const ok = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: pago!.id, aprobar: true });
     expect(ok.error, ok.error?.message).toBeNull();
   }
 
@@ -193,5 +199,67 @@ describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedi
       stock_actual: 3,
       stock_reservado: 2,
     });
+  });
+  /** Preventa con fecha futura (la RL-14 exige una en las activas). */
+  const FECHA = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
+
+  it("guarda el anticipo por monto, el país de origen y los detalles del empaque (3j)", async () => {
+    const v = await crearVariante({ precio: 800, stock: 5, esPreventa: true, fechaEstimada: FECHA });
+    const { datos } = await formularioAlAbrir(v);
+
+    const r = await actualizarProductoAction(v.productoId, {
+      ...datos,
+      anticipoPct: null,
+      anticipoMinimoMonto: 250,
+      fechaEstimadaLlegada: FECHA,
+      paisOrigen: "Japón",
+      variantes: [{ ...datos.variantes[0], detallesEmpaque: "Caja con esquina golpeada" }],
+    });
+
+    expect(r).toEqual({ ok: true });
+    const { data: p } = await DB.from("productos")
+      .select("anticipo_pct, anticipo_minimo_monto, pais_origen")
+      .eq("id", v.productoId)
+      .single();
+    expect(p).toEqual({ anticipo_pct: null, anticipo_minimo_monto: 250, pais_origen: "Japón" });
+    const { data: va } = await DB.from("variantes").select("detalles_empaque").eq("id", v.varianteId).single();
+    expect(va!.detalles_empaque).toBe("Caja con esquina golpeada");
+  });
+
+  it("una preventa con un pedido abierto no pasa a contado; al cancelar el pedido sí (3j, §8.6)", async () => {
+    const v = await crearVariante({ precio: 800, stock: 5, esPreventa: true, anticipoPct: 30, fechaEstimada: FECHA });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }], {
+      email: `${MARCA}-contado3j@saskesita.test`,
+      cp: "39300",
+    });
+    const { datos } = await formularioAlAbrir(v);
+    const acontado = { ...datos, esPreventa: false, anticipoPct: null };
+
+    const r = await actualizarProductoAction(v.productoId, acontado);
+    expect(r.ok).toBe(false);
+    expect(r.ok === false && r.error).toMatch(/no puede pasar a contado/);
+    const { data: antes } = await DB.from("productos").select("es_preventa").eq("id", v.productoId).single();
+    expect(antes!.es_preventa).toBe(true);
+
+    await sql(
+      `update public.pedidos set estado = 'cancelado', cancelado_origen = 'panel', cancelado_en = now()
+        where id = $1`,
+      [p.id],
+    );
+    expect(await actualizarProductoAction(v.productoId, acontado)).toEqual({ ok: true });
+    const { data: despues } = await DB.from("productos")
+      .select("es_preventa, anticipo_pct, anticipo_minimo_monto")
+      .eq("id", v.productoId)
+      .single();
+    expect(despues).toEqual({ es_preventa: false, anticipo_pct: null, anticipo_minimo_monto: null });
+  });
+
+  it("una preventa activa sin fecha futura se rechaza en el servidor (3j, RL-14)", async () => {
+    const v = await crearVariante({ precio: 800, stock: 5, esPreventa: true, fechaEstimada: FECHA });
+    const { datos } = await formularioAlAbrir(v);
+
+    const r = await actualizarProductoAction(v.productoId, { ...datos, fechaEstimadaLlegada: null });
+    expect(r.ok).toBe(false);
+    expect(r.ok === false && r.error).toMatch(/fecha estimada de llegada futura/);
   });
 });

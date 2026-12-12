@@ -124,7 +124,7 @@ test.describe("E2E · cupones en el checkout (crea pedido real)", () => {
       .check({ force: true });
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
 
     // BD: snapshot del cupón en el pedido y totales con el descuento aplicado.
@@ -134,7 +134,7 @@ test.describe("E2E · cupones en el checkout (crea pedido real)", () => {
       .eq("numero", numero)
       .single();
     expect(pedido).not.toBeNull();
-    expect(pedido!.estado).toBe("por_validar"); // transferencia → por validar
+    expect(pedido!.estado).toBe("pendiente_pago"); // 0036: espera su comprobante
     expect(Number(pedido!.subtotal)).toBe(850);
     expect(Number(pedido!.descuento)).toBe(100);
     expect(pedido!.cupon_id).toBe(cuponId);
@@ -188,7 +188,7 @@ test.describe("E2E · cupones en el checkout (crea pedido real)", () => {
       .check({ force: true });
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
 
     const { data: pedido } = await admin()

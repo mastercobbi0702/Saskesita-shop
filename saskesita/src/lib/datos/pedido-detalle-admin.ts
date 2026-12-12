@@ -1,0 +1,200 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { nombrePaqueteria } from "@/lib/rastreo";
+
+/**
+ * Lo que el detalle del pedido agrega en la fase 3 (spec §8.4): rondas, avisos
+ * (también los descartados y su motivo), bitácora, compensaciones y accesos.
+ * Recibe el cliente con la sesión de quien mira; `null` = error de lectura.
+ */
+
+export interface ComprobanteDetalle {
+  id: string;
+  pago_id: string;
+  ronda: number;
+  estado_revision: string;
+  motivo_rechazo: string | null;
+  tipo_rechazo: string | null;
+  faltante: number | null;
+  revisado_en: string | null;
+  subido_en: string;
+  origen: string;
+  mime: string | null;
+  archivo_url: string | null;
+  nota: string | null;
+}
+
+export interface AvisoDetalle {
+  id: number;
+  tipo: string;
+  para: "clienta" | "tienda";
+  creado_en: string;
+  enviado_en: string | null;
+  descartado_en: string | null;
+  ultimo_error: string | null;
+  rebotado_en: string | null;
+  intentos: number;
+}
+
+export interface EntradaBitacora {
+  id: number;
+  tabla: string;
+  accion: string;
+  creado_en: string;
+  datos_antes: Record<string, unknown> | null;
+  datos_despues: Record<string, unknown> | null;
+}
+
+export interface CompensacionDetalle {
+  id: string;
+  causa: string;
+  estado: string;
+  monto_de_pago: number;
+  monto_de_saldo: number;
+  creado_en: string;
+}
+
+export interface ExtrasPedido {
+  comprobantes: ComprobanteDetalle[];
+  avisos: AvisoDetalle[];
+  bitacora: EntradaBitacora[];
+  compensaciones: CompensacionDetalle[];
+}
+
+export interface ResumenAccesos {
+  total: number;
+  vigentes: number;
+  ultimoUsoEn: string | null;
+}
+
+// Un uuid que nunca existe: evita un `.in()` vacío cuando el pedido no tiene pagos.
+const NINGUNO = "00000000-0000-0000-0000-000000000000";
+
+export async function cargarExtrasPedido(
+  sb: SupabaseClient,
+  pedidoId: string,
+  pagoIds: string[],
+): Promise<ExtrasPedido | null> {
+  const pagos = pagoIds.length > 0 ? pagoIds : [NINGUNO];
+  const [comprobantes, avisos, bitacora, compensaciones] = await Promise.all([
+    sb
+      .from("comprobantes")
+      .select("id, pago_id, ronda, estado_revision, motivo_rechazo, tipo_rechazo, faltante, revisado_en, subido_en, origen, mime, archivo_url, nota")
+      .in("pago_id", pagos)
+      .order("ronda")
+      .order("subido_en"),
+    sb
+      .from("avisos")
+      .select("id, tipo, para, creado_en, enviado_en, descartado_en, ultimo_error, rebotado_en, intentos")
+      .eq("pedido_id", pedidoId)
+      .order("creado_en", { ascending: false })
+      .limit(50),
+    sb
+      .from("auditoria_pedidos")
+      .select("id, tabla, accion, creado_en, datos_antes, datos_despues")
+      .in("registro_id", [pedidoId, ...pagoIds])
+      .order("creado_en", { ascending: false })
+      .limit(50),
+    sb
+      .from("compensaciones")
+      .select("id, causa, estado, monto_de_pago, monto_de_saldo, creado_en")
+      .eq("pedido_id", pedidoId)
+      .order("creado_en"),
+  ]);
+  if (comprobantes.error || avisos.error || bitacora.error || compensaciones.error) return null;
+  return {
+    comprobantes: (comprobantes.data ?? []) as ComprobanteDetalle[],
+    avisos: (avisos.data ?? []) as AvisoDetalle[],
+    bitacora: (bitacora.data ?? []) as EntradaBitacora[],
+    compensaciones: (compensaciones.data ?? []) as CompensacionDetalle[],
+  };
+}
+
+/**
+ * Cuántos enlaces privados tiene el pedido y su último uso. `pedido_accesos` no
+ * tiene SELECT para authenticated (3a): se lee con service role DESPUÉS de
+ * `requiereRol`, y solo fechas, nunca `token_hash`.
+ */
+export async function resumirAccesos(
+  sbServicio: SupabaseClient | null,
+  pedidoId: string,
+  ahora: number = Date.now(),
+): Promise<ResumenAccesos | null> {
+  if (!sbServicio) return null;
+  const { data, error } = await sbServicio
+    .from("pedido_accesos")
+    .select("expira_en, ultimo_uso_en, revocado_en")
+    .eq("pedido_id", pedidoId);
+  if (error || !data) return null;
+  const filas = data as { expira_en: string; ultimo_uso_en: string | null; revocado_en: string | null }[];
+  const usos = filas.map((f) => f.ultimo_uso_en).filter((u): u is string => !!u).sort();
+  return {
+    total: filas.length,
+    vigentes: filas.filter((f) => !f.revocado_en && Date.parse(f.expira_en) > ahora).length,
+    ultimoUsoEn: usos.at(-1) ?? null,
+  };
+}
+
+export function estadoAviso(a: AvisoDetalle): string {
+  if (a.rebotado_en) return "Rebotó";
+  if (a.enviado_en) return "Enviado";
+  if (a.descartado_en) return `Descartado · ${a.ultimo_error ?? "sin motivo"}`;
+  return a.intentos > 0 ? `Pendiente · ${a.intentos} intento(s)` : "Pendiente";
+}
+
+export function resumenBitacora(e: EntradaBitacora): string {
+  if (e.accion === "CORREGIR_CORREO") return "Se corrigió el correo";
+  if (e.tabla === "pedidos" && e.accion === "INSERT") return "Pedido creado";
+  if (e.accion === "PEDIR_ENVIO_EXISTENCIA") return "La clienta pidió el envío de lo de existencia";
+  // `pedidos` no tiene columna para la paquetería de lo de existencia: solo queda aquí (3d n.º 8).
+  if (e.accion === "ENVIAR_EXISTENCIA") {
+    return `Lo de existencia salió por ${nombrePaqueteria(e.datos_despues?.paqueteria as string | undefined)} · guía ${e.datos_despues?.guia ?? "—"}`;
+  }
+  const antes = e.datos_antes?.estado;
+  const despues = e.datos_despues?.estado;
+  if (typeof antes === "string" && typeof despues === "string" && antes !== despues) {
+    return `${e.tabla === "pagos" ? "Pago" : "Pedido"}: ${antes} → ${despues}`;
+  }
+  return `${e.tabla} · ${e.accion}`;
+}
+
+/** Un renglón tal como lo trae `obtenerPedido` (columnas de la 0036, Tarea 8). */
+export interface RenglonDetalle {
+  id: string;
+  producto_nombre: string;
+  variante_desc: string | null;
+  cantidad: number;
+  es_preventa: boolean;
+  saldo_monto: number;
+  llegada_prometida: string | null;
+  llegada_registrada_en: string | null;
+  cancelado_en: string | null;
+  cancelacion_causa: string | null;
+}
+
+export interface ResumenPreventa {
+  /** Renglones de preventa, en el orden del pedido. */
+  preventa: RenglonDetalle[];
+  /** Vivos y sin llegada: los que se registran o cancelan (también con saldo 0, spec §8.4). */
+  porLlegar: RenglonDetalle[];
+  /** Tiene existencia activa y preventa activa. */
+  mixto: boolean;
+  /** Alguno por llegar pasó su llegada prometida: la misma regla que MIXTO_NO_ATRASADO (3d). */
+  atrasado: boolean;
+}
+
+export function resumirPreventa(items: RenglonDetalle[], hoy: string): ResumenPreventa {
+  const preventa = items.filter((i) => i.es_preventa);
+  const porLlegar = preventa.filter((i) => !i.cancelado_en && !i.llegada_registrada_en);
+  return {
+    preventa,
+    porLlegar,
+    mixto: items.some((i) => !i.es_preventa && !i.cancelado_en) && preventa.some((i) => !i.cancelado_en),
+    atrasado: porLlegar.some((i) => !!i.llegada_prometida && i.llegada_prometida < hoy),
+  };
+}
+
+/** «AAAA-MM-DD» de hoy en la hora del Centro (la que usa `_crear_cargo_envio_extra`). */
+export function hoyCentro(ahora: Date = new Date()): string {
+  return hoyEnTienda(ahora);
+}

@@ -80,6 +80,15 @@ export default defineConfig({
       dependencies: ["setup"],
     },
 
+    // Safari de iPhone (WebKit): el visor del panel abre el PDF de un comprobante
+    // en otra pestaña (spec pedido confiable §12). Como "dinero", carga la sesión
+    // de admin dentro del spec y se omite si no existe.
+    {
+      name: "movil",
+      use: { ...devices["iPhone 13"] },
+      testMatch: /.*\.movil\.spec\.ts/,
+    },
+
     // Accesibilidad automatizada (sin sesión): recorre las rutas públicas y las
     // analiza con axe-core. Corre contra el webServer (build de producción), igual
     // que "publico"/"dinero". Ver `tests/a11y.publico.spec.ts`.
@@ -87,6 +96,15 @@ export default defineConfig({
       name: "a11y",
       use: { ...devices["Desktop Chrome"] },
       testMatch: /.*\.a11y\.spec\.ts/,
+    },
+
+    // Fase 3 encendida (3h): enciende `pedido_confiable` en la base LOCAL y la
+    // regresa al terminar. Corre SOLA y solo con la variable:
+    //   PRUEBA_ENCENDIDO=1 npx playwright test --project=encendido --workers 1
+    {
+      name: "encendido",
+      use: { ...devices["Desktop Chrome"] },
+      testMatch: /.*\.encendido\.spec\.ts/,
     },
   ],
 

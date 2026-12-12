@@ -6,8 +6,8 @@
  *   crear_pedido (anticipo) → validar_pago (anticipo) → marcar_preventa_lista →
  *   crear_pago_saldo_preventa → validar_pago_saldo (liquidación) → pagado.
  *
- *   vencer_anticipos_preventa()  — preventa lista no liquidada a tiempo → cancelada
- *                                  + saldo a favor del anticipo.
+ *   vencer_anticipos_preventa()  — saldo no liquidado a tiempo (0036: vence_en del
+ *                                  pago + 3 de gracia) → cancelada + saldo a favor.
  *   liberar_reservas_vencidas()  — pedido sin pagar > 48 h → reserva liberada.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -26,6 +26,8 @@ import {
   pagoDePedido,
   payloadPedido,
 } from "../helpers/siembra";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
+import { envejecerPedido } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
 const usuarios: string[] = [];
@@ -85,7 +87,7 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
       anticipoPct: 50,
     });
 
-    // 1) El cliente crea la preventa (transferencia → entra a por_validar).
+    // 1) El cliente crea la preventa (0036: nace en pendiente_pago, esperando su anticipo).
     const r = await cliente.sb.rpc("crear_pedido", {
       payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
         email: cliente.email,
@@ -95,7 +97,8 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
 
     // 2) El admin valida el ANTICIPO → el pedido pasa a 'preventa_anticipo'.
     const anticipo = await pagoDePedido(r.data.numero);
-    await adminUser.sb.rpc("validar_pago", {
+    await conComprobante(anticipo!.id);
+    await rpcComoPersonal(adminUser, "validar_pago", {
       p_pago_id: anticipo!.id,
       aprobar: true,
     });
@@ -117,7 +120,8 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     expect(Number(saldo.data.monto)).toBe(500);
 
     // 5) El admin valida el saldo → liquidado: estado 'pagado' y stock descontado.
-    const val = await adminUser.sb.rpc("validar_pago_saldo", {
+    await conComprobante(saldo.data.pago_id);
+    const val = await rpcComoPersonal(adminUser, "validar_pago_saldo", {
       p_pago_id: saldo.data.pago_id,
       aprobar: true,
     });
@@ -143,7 +147,8 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     });
     const pedido = await pedidoPorNumero(r.data.numero);
     const anticipo = await pagoDePedido(r.data.numero);
-    await adminUser.sb.rpc("validar_pago", {
+    await conComprobante(anticipo!.id);
+    await rpcComoPersonal(adminUser, "validar_pago", {
       p_pago_id: anticipo!.id,
       aprobar: true,
     });
@@ -154,7 +159,7 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     expect(saldo.error?.message ?? "").toContain("PREVENTA_NO_LISTA");
   });
 
-  it("vencer_anticipos_preventa cancela una preventa lista no liquidada y abona el anticipo como saldo a favor", async () => {
+  it("vencer_anticipos_preventa cancela una preventa no liquidada y abona lo pagado como saldo a favor que no caduca", async () => {
     const cliente = await crearUsuario();
     usuarios.push(cliente.userId);
     const v = await crearVariante({
@@ -170,44 +175,49 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     });
     const pedido = await pedidoPorNumero(r.data.numero);
     const anticipo = await pagoDePedido(r.data.numero);
-    await adminUser.sb.rpc("validar_pago", {
+    await conComprobante(anticipo!.id);
+    await rpcComoPersonal(adminUser, "validar_pago", {
       p_pago_id: anticipo!.id,
       aprobar: true,
     });
-    await adminUser.sb.rpc("marcar_preventa_lista", { p_pedido_id: pedido.id });
+    const lista = await adminUser.sb.rpc("marcar_preventa_lista", { p_pedido_id: pedido.id });
+    expect(lista.error, lista.error?.message).toBeNull();
 
-    // Antigüedad: la marcamos lista hace 10 días (el corte es 7 días).
-    const hace10dias = new Date(Date.now() - 10 * 86_400_000).toISOString();
-    await admin()
-      .from("pedidos")
-      .update({ preventa_lista_en: hace10dias })
-      .eq("id", pedido.id);
+    // 0036: el plazo vive en el pago de saldo. Lo vencemos hace 10 días (más que los 3 de gracia).
+    const { error: ev } = await admin()
+      .from("pagos")
+      .update({ vence_en: new Date(Date.now() - 10 * 86_400_000).toISOString() })
+      .eq("pedido_id", pedido.id)
+      .eq("concepto", "saldo");
+    expect(ev, ev?.message).toBeNull();
 
     const venc = await admin().rpc("vencer_anticipos_preventa");
     expect(venc.error).toBeNull();
     expect((await pedidoPorNumero(r.data.numero)).estado).toBe("cancelado");
 
-    const { data: saldos } = await admin()
-      .from("saldos_a_favor")
-      .select("monto, origen, estado")
-      .eq("cliente_id", cliente.clienteId);
-    // 0034: se abona como saldo TODO lo pagado (anticipo + envío si lo hubo),
-    // no un monto fijo. Lo comparamos contra lo realmente cobrado.
     const pagado = (
-      (await admin().from("pagos").select("monto, estado").eq("pedido_id", pedido.id))
-        .data ?? []
+      (await admin().from("pagos").select("monto, estado").eq("pedido_id", pedido.id)).data ?? []
     )
       .filter((p) => p.estado === "aprobado")
       .reduce((a, p) => a + Number(p.monto), 0);
-    expect(
-      (saldos ?? []).some(
-        (s) =>
-          Number(s.monto) === pagado &&
-          s.origen === "anticipo_no_liquidado" &&
-          s.estado === "disponible",
-      ),
-      `se abona lo pagado (${pagado}) como saldo a favor`,
-    ).toBe(true);
+    // Regla 'saldo_a_favor' (la de omisión): compensación no_liquidado emitida como
+    // saldo a favor que no caduca, por todo lo pagado (anticipo + envío).
+    const { data: comp, error: ec } = await admin()
+      .from("compensaciones")
+      .select("estado, saldo_id, sin_caducidad, monto_de_pago, monto_de_saldo")
+      .eq("pedido_id", pedido.id)
+      .eq("causa", "no_liquidado")
+      .single();
+    expect(ec, ec?.message).toBeNull();
+    expect(comp).toMatchObject({ estado: "credito_emitido", sin_caducidad: true });
+    expect(Number(comp!.monto_de_pago) + Number(comp!.monto_de_saldo)).toBe(pagado);
+    const { data: saldo } = await admin()
+      .from("saldos_a_favor")
+      .select("monto, estado, expira_en")
+      .eq("id", comp!.saldo_id)
+      .single();
+    expect(saldo).toMatchObject({ estado: "disponible", expira_en: null });
+    expect(Number(saldo!.monto), `se abona lo pagado (${pagado})`).toBe(pagado);
   });
 
   it("liberar_reservas_vencidas libera la reserva de un pedido sin pagar de más de 48 h", async () => {
@@ -219,11 +229,8 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     expect((await inventarioDe(v.varianteId)).stock_reservado).toBe(3);
 
     const pedido = await pedidoPorNumero(r.data.numero);
-    const hace3dias = new Date(Date.now() - 3 * 86_400_000).toISOString();
-    await admin()
-      .from("pedidos")
-      .update({ creado_en: hace3dias })
-      .eq("id", pedido.id);
+    // 0036: el plazo vive en el pago; se envejecen 3 días el pedido y su pago.
+    await envejecerPedido(pedido.id, 72);
 
     const lib = await admin().rpc("liberar_reservas_vencidas");
     expect(lib.error).toBeNull();

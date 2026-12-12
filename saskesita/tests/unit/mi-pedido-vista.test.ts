@@ -1,0 +1,143 @@
+/**
+ * Fase 3g · pantalla «Mi pedido» (spec §4): «Por pagar ahora» solo mientras
+ * falta pagar (F12) y la guía de lo de existencia no inventa su paquetería (F14).
+ * Sin jsdom: HTML estático, con los módulos de cliente y de servidor simulados.
+ */
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
+vi.mock("@/lib/datos/acciones-mi-pedido", () => ({
+  prepararSubidaAction: vi.fn(),
+  confirmarSubidaAction: vi.fn(),
+  rotarEnlaceAction: vi.fn(),
+  olvidarDispositivoAction: vi.fn(),
+}));
+vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/datos/acciones-pedido", () => ({ iniciarPagoMercadoPagoAction: vi.fn() }));
+
+import { VistaMiPedido } from "@/components/pedido/VistaMiPedido";
+import type { ConfigCheckout } from "@/lib/datos/config-publica";
+import type { MiPedido, PagoMiPedido } from "@/lib/mi-pedido/tipos";
+
+const config: ConfigCheckout = {
+  tarifas: { estafeta: 200, fedex: 250, correos: 100 }, umbralEnvioGratis: 3000, datosBancarios: null,
+  contacto: null, proveedor: null, tiemposEntrega: null, tarifasDesde4: {}, horario: null,
+  mercadoPagoActivo: false, pedidoConfiableActivo: true, plazosPublicos: null, terminosVersionVigente: "1.0",
+  preventaNoLiquidada: "saldo_a_favor", penaTope: "todo_lo_adelantado", legado: "saldo_a_favor",
+};
+
+const pago = (extra: Partial<PagoMiPedido> = {}): PagoMiPedido => ({
+  concepto: "completo", tipo: "transferencia_manual", monto: 1050, vence_en: "2026-12-05T18:00:00Z",
+  puede_subir: true, motivo_no_subir: null, puede_reemplazar: false, intentos_restantes: 3,
+  ronda: [], rondas_previas: [], ...extra,
+});
+
+const base = {
+  numero: "SK-01023", estado: "pendiente_pago", paso: "esperando_pago", tipo: "contado",
+  metodo_pago: "transferencia_manual", creado_en: "2026-11-28T18:00:00Z", linea: [],
+  renglones: [{
+    id: "r1", producto_nombre: "Figura Sakura", variante_desc: null, cantidad: 1, precio_unitario: 850,
+    es_preventa: false, anticipo_monto: 0, saldo_monto: 0, llegada_prometida: null, llegada_registrada_en: null,
+    cancelado_en: null, cancelacion_causa: null, detalles_empaque: null,
+  }],
+  totales: { subtotal: 850, descuento: 0, envio: 200, total: 1050, saldo_aplicado: 0, pagado: 0, por_pagar_ahora: 1050 },
+  pago: pago(), datos_bancarios: null,
+  envio: { destinatario: "QA", calle: null, colonia: "Centro", ciudad: "Acapulco", cp: "39300",
+           punto_entrega: null, paqueteria: "estafeta", guia: null, guia_existencia: null },
+  cancelacion: null, compensaciones: [],
+  cancelar: { puede_cancelar: false, solo_preventa: false, cancelar_hasta: null, devolucion: null },
+  mixto_atrasado: null, terminos: { version: "1.0", aceptados_en: "2026-11-28T18:00:00Z" },
+  contacto: { correo_enmascarado: "qa***@ejemplo.test", telefono_ultimos4: "0001", horario: null },
+  por_sesion: false,
+} as MiPedido;
+
+const html = (mi: MiPedido) =>
+  renderToStaticMarkup(createElement(VistaMiPedido, { mi, config, contexto: "enlace", haySesion: false }));
+
+describe("«Por pagar ahora» (F12)", () => {
+  it("se muestra mientras falta pagar", () => {
+    expect(html(base)).toContain("Por pagar ahora");
+  });
+
+  it("se muestra con Mercado Pago sin pagar y con el tope de comprobantes alcanzado (todavía falta pagar)", () => {
+    const mp = { ...base, pago: pago({ tipo: "mercadopago", puede_subir: false, motivo_no_subir: "PAGO_NO_ACEPTA_COMPROBANTE" }) } as MiPedido;
+    expect(html(mp)).toContain("Por pagar ahora");
+    const tope = { ...base, pago: pago({ puede_subir: false, motivo_no_subir: "LIMITE_COMPROBANTES" }) } as MiPedido;
+    expect(html(tope)).toContain("Por pagar ahora");
+  });
+
+  it("se oculta con el comprobante en revisión: la clienta ya pagó", () => {
+    const enRevision = {
+      ...base, estado: "por_validar", paso: "comprobante_recibido",
+      pago: pago({ puede_subir: true, ronda: [{ id: null, subido_en: "2026-11-29T10:00:00Z", estado: "en_revision", propio: true }] }),
+    } as MiPedido;
+    expect(html(enRevision)).not.toContain("Por pagar ahora");
+  });
+
+  it("se oculta en contra entrega: se paga al recibir", () => {
+    const contraEntrega = {
+      ...base, paso: "pagas_al_recibir", metodo_pago: "contra_entrega",
+      pago: pago({ tipo: "contra_entrega", puede_subir: false, motivo_no_subir: "PAGO_NO_ACEPTA_COMPROBANTE" }),
+    } as MiPedido;
+    expect(html(contraEntrega)).not.toContain("Por pagar ahora");
+  });
+});
+
+describe("«Pagar ahora» de Mercado Pago (3h, C-005)", () => {
+  const mp = (extra: Partial<MiPedido> = {}) =>
+    ({ ...base, metodo_pago: "mercadopago", pago: pago({ tipo: "mercadopago", puede_subir: false, motivo_no_subir: "PAGO_NO_ACEPTA_COMPROBANTE" }), ...extra }) as MiPedido;
+
+  it("va dentro del único «Completa tu pago» mientras el pedido espera el pago inicial", () => {
+    const t = html(mp());
+    expect(t.split("Completa tu pago").length - 1).toBe(1);
+    expect(t).toContain("Pagar ahora");
+  });
+
+  it("no aparece con transferencia ni con un pedido que ya no espera el pago", () => {
+    expect(html(base)).not.toContain("Pagar ahora");
+    expect(html(mp({ estado: "cancelado", paso: "cancelado" }))).not.toContain("Pagar ahora");
+  });
+});
+
+describe("guías de envío (F14)", () => {
+  const enviado = (guia: string | null, guiaExistencia: string | null) =>
+    ({ ...base, estado: "enviado", paso: "enviado", pago: null,
+       envio: { ...base.envio, paqueteria: "estafeta", guia, guia_existencia: guiaExistencia } }) as MiPedido;
+
+  it("la guía principal lleva su paquetería y su botón de rastreo", () => {
+    const t = html(enviado("G-PRINCIPAL-1", null));
+    expect(t).toContain("Rastreo de tu envío");
+    expect(t).toContain("Estafeta · Guía");
+    expect(t).toContain("G-PRINCIPAL-1");
+    expect(t).toContain("Rastrear en Estafeta");
+  });
+
+  it("la guía de lo de existencia no se atribuye a la paquetería del pedido: sin nombre ni botón", () => {
+    const t = html(enviado(null, "G-EXISTENCIA-2"));
+    expect(t).toContain("Rastreo de tus piezas en existencia");
+    expect(t).toContain("G-EXISTENCIA-2");
+    expect(t).not.toContain("Estafeta · Guía");
+    expect(t).not.toContain("Rastrear en");
+  });
+
+  it("si la guía de existencia ya es la principal (envío completo con una sola guía) se muestra una vez", () => {
+    const t = html(enviado("G-UNICA-3", "G-UNICA-3"));
+    expect(t.split("G-UNICA-3").length - 1).toBe(1);
+    expect(t).not.toContain("Rastreo de tus piezas en existencia");
+  });
+});
+
+describe("contra entrega con punto de entrega", () => {
+  it("el punto se nombra una sola vez, en «Dirección de envío» (no se repite en «Pagas al recibir»)", () => {
+    const mi = {
+      ...base, paso: "pagas_al_recibir", metodo_pago: "contra_entrega",
+      pago: pago({ tipo: "contra_entrega", puede_subir: false, motivo_no_subir: "PAGO_NO_ACEPTA_COMPROBANTE" }),
+      envio: { ...base.envio, punto_entrega: "Zócalo de Acapulco" },
+    } as MiPedido;
+    const t = html(mi);
+    expect(t).toContain("Pagas al recibir");
+    expect(t.split("Zócalo de Acapulco").length - 1).toBe(1);
+  });
+});

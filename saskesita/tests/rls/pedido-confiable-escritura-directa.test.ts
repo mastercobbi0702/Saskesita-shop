@@ -1,0 +1,136 @@
+/**
+ * 3a · Escritura directa del personal y de la clienta (spec pedido confiable
+ * §1.7 y §12 «Escritura directa»). Como auxiliar o almacén, cambiar el estado
+ * fuera de la matriz, el correo, la clienta, el saldo aplicado, los pagos, el
+ * stock reservado o la identidad de la cuenta → error. Lo que usa el panel viejo
+ * (estado en la matriz, paquetería y guía; stock real) sigue funcionando.
+ * Se SALTA sin Supabase local.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
+import { credencialesPresentes, MARCA } from "../helpers/entorno";
+import {
+  conComprobante,
+  consultaPg,
+  crearPedidoPrueba,
+  rpcComoPersonal,
+  type PedidoPrueba,
+} from "../helpers/pedido-confiable";
+import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
+
+const HAY_DB = credencialesPresentes();
+const NO = /TRANSICION_SOLO_POR_RPC/;
+
+describe.skipIf(!HAY_DB)("3a · escritura directa (TRANSICION_SOLO_POR_RPC)", () => {
+  let jefa: UsuarioPrueba;
+  let aux: UsuarioPrueba;
+  let almacen: UsuarioPrueba;
+  let clienta: UsuarioPrueba;
+  let abierto: PedidoPrueba;
+  let pagado: PedidoPrueba;
+
+  beforeAll(async () => {
+    await asegurarConfig();
+    jefa = await crearAdmin();
+    aux = await crearAdmin("auxiliar");
+    almacen = await crearAdmin("almacen");
+    clienta = await crearUsuario();
+    abierto = await crearPedidoPrueba({ cliente: clienta });
+    pagado = await crearPedidoPrueba();
+    await conComprobante(pagado.pagoId);
+    expect((await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: pagado.pagoId, aprobar: true })).error).toBeNull();
+  }, 120_000);
+
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  const estado = async (id: string) =>
+    (await consultaPg<{ estado: string }>("select estado from public.pedidos where id = $1", [id]))[0].estado;
+
+  it.each([
+    ["auxiliar", () => aux],
+    ["almacén", () => almacen],
+  ])("como %s: columnas fuera de estado, paquetería y guía → error", async (_rol, quien) => {
+    const sb = quien().sb;
+    for (const cambio of [
+      // Con la MARCA: si la defensa fallara (fase roja), limpiarTodo() aún lo encuentra.
+      { email: `${MARCA}-otra@saskesita.test` },
+      { cliente_id: null },
+      { saldo_aplicado: 1 },
+      { telefono: "7440000000" },
+      { motivo_cancelacion: "x" },
+      { preventa_lista_en: new Date().toISOString() },
+    ]) {
+      const r = await sb.from("pedidos").update(cambio).eq("id", abierto.id);
+      expect(r.error?.message ?? "", JSON.stringify(cambio)).toMatch(NO);
+    }
+  });
+
+  it("estado fuera de la matriz → error (incluye cancelar directo y preventa_anticipo → en_preparacion)", async () => {
+    expect((await aux.sb.from("pedidos").update({ estado: "pagado" }).eq("id", abierto.id)).error?.message).toMatch(NO);
+    expect((await aux.sb.from("pedidos").update({ estado: "cancelado" }).eq("id", abierto.id)).error?.message).toMatch(
+      NO,
+    );
+    const pv = await crearPedidoPrueba({ preventa: true, precio: 1000 });
+    await conComprobante(pv.pagoId);
+    expect((await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: pv.pagoId, aprobar: true })).error).toBeNull();
+    expect(await estado(pv.id)).toBe("preventa_anticipo");
+    const r = await aux.sb.from("pedidos").update({ estado: "en_preparacion" }).eq("id", pv.id);
+    expect(r.error?.message ?? "").toMatch(NO);
+  });
+
+  it("la matriz de logística: preparar, enviar con guía, en reparto y entregar (sin regresar a enviado desde la 0037)", async () => {
+    const atras = { estado: "enviado", guia_tracking: "GUIA-2" };
+    const pasos: Record<string, unknown>[] = [
+      { estado: "en_preparacion" },
+      { estado: "enviado", paqueteria: "estafeta", guia_tracking: "GUIA-1" },
+      { estado: "en_reparto" },
+      { estado: "entregado" },
+    ];
+    // La 0037 quitó la rama del formulario viejo de guía (en_reparto → enviado).
+    const desdeReparto = async () => {
+      const r = await aux.sb.from("pedidos").update(atras).eq("id", pagado.id);
+      expect(r.error?.message ?? "").toMatch(NO);
+    };
+    for (const paso of pasos) {
+      if (paso.estado === "entregado") await desdeReparto();
+      const r = await aux.sb.from("pedidos").update(paso).eq("id", pagado.id);
+      expect(r.error, `${JSON.stringify(paso)}: ${r.error?.message}`).toBeNull();
+    }
+    const [p] = await consultaPg<{ estado: string; entregado: boolean }>(
+      "select estado, entregado_en is not null as entregado from public.pedidos where id = $1",
+      [pagado.id],
+    );
+    expect(p).toEqual({ estado: "entregado", entregado: true });
+  });
+
+  it("pagos y renglones: el personal ya no los cambia directo", async () => {
+    const g = await jefa.sb.from("pagos").update({ estado: "aprobado" }).eq("id", abierto.pagoId).select("id");
+    expect(g.data ?? []).toEqual([]);
+    expect(await estado(abierto.id)).not.toBe("pagado");
+  });
+
+  it("inventario: stock_reservado no se toca directo; stock_actual sí (editor de productos)", async () => {
+    const r = await jefa.sb.from("inventario").update({ stock_reservado: 0 }).eq("variante_id", abierto.varianteId);
+    expect(r.error?.message ?? "").toMatch(NO);
+    const ok = await jefa.sb
+      .from("inventario")
+      .upsert({ variante_id: abierto.varianteId, stock_actual: 6, actualizado_en: new Date().toISOString() }, {
+        onConflict: "variante_id",
+      });
+    expect(ok.error, ok.error?.message).toBeNull();
+    await admin().from("inventario").update({ stock_actual: 5 }).eq("variante_id", abierto.varianteId);
+  });
+
+  it("clientes: la clienta edita nombre y teléfono, nunca su correo ni su cuenta", async () => {
+    const id = clienta.clienteId!;
+    expect((await clienta.sb.from("clientes").update({ nombre: "Nombre Nuevo", telefono: "7441112233" }).eq("id", id)).error).toBeNull();
+    expect(
+      (await clienta.sb.from("clientes").update({ email: `${MARCA}-otro@saskesita.test` }).eq("id", id)).error?.message,
+    ).toMatch(NO);
+    expect(
+      (await clienta.sb.from("clientes").update({ auth_user_id: aux.userId }).eq("id", id)).error?.message,
+    ).toMatch(NO);
+  });
+});

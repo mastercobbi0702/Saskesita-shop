@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { guardarConfigAction } from "@/lib/datos/acciones-config";
+import { conFallo } from "@/lib/errores/codigos";
 import type {
   TarifasEnvio,
   UmbralEnvioGratis,
@@ -110,7 +111,8 @@ function useGuardar(clave: string) {
     setError(null);
     setOk(false);
     startTransition(async () => {
-      const res = await guardarConfigAction(clave, valor);
+      // conFallo: una red caída no manda el panel al error.tsx ni pierde lo capturado.
+      const res = await conFallo(guardarConfigAction(clave, valor));
       if (!res.ok) {
         setError(res.error);
         return;

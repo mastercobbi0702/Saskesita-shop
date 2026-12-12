@@ -1,32 +1,32 @@
 import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
-import { listarPedidosEnvio, ESTADOS_ENVIO } from "@/lib/datos/envios-admin";
+import { FILTROS_ENVIO, listarPedidosEnvio, type FiltroEnvio } from "@/lib/datos/envios-admin";
 import { pesos } from "@/lib/formato";
 import Paginacion from "@/components/ui/Paginacion";
 import { BadgeEstado, EncabezadoPanel } from "../_componentes/etiquetas";
 import { PanelAccionesPedido } from "../pedidos/[id]/_componentes/panel-acciones-pedido";
-import type { EstadoPedido } from "@/types/database";
 
 // Filas por página en la bandeja de envíos.
 const POR_PAGINA = 25;
 
 /**
- * Bandeja de envíos: pedidos en estados `pagado` / `en_preparacion` /
- * `enviado` / `en_reparto`, filtrables por estado. Cada tarjeta muestra
- * cliente, destino, total, paquetería y guía, con acciones rápidas para
- * capturar la guía y avanzar el estado (mismo Client Component que el detalle).
+ * Bandeja de envíos (spec §8.5): pedidos en `pagado` / `en_preparacion` /
+ * `enviado` / `en_reparto`, más los filtros «Esperando pago» (para no enviar lo
+ * que no se ha cobrado) y «Contra entrega por cobrar». Cada tarjeta usa el mismo
+ * Client Component de acciones que el detalle.
  */
 
-// Filtros rápidos (etiqueta + estado de envío o "todos").
-const FILTROS: { etiqueta: string; estado?: EstadoPedido }[] = [
+const FILTROS: { etiqueta: string; valor?: FiltroEnvio }[] = [
   { etiqueta: "Todos" },
-  { etiqueta: "Pagado", estado: "pagado" },
-  { etiqueta: "En preparación", estado: "en_preparacion" },
-  { etiqueta: "Enviado", estado: "enviado" },
-  { etiqueta: "En reparto", estado: "en_reparto" },
+  { etiqueta: "Pagado", valor: "pagado" },
+  { etiqueta: "En preparación", valor: "en_preparacion" },
+  { etiqueta: "Enviado", valor: "enviado" },
+  { etiqueta: "En reparto", valor: "en_reparto" },
+  { etiqueta: "Esperando pago", valor: "esperando_pago" },
+  { etiqueta: "Contra entrega por cobrar", valor: "contra_entrega" },
 ];
 
-const ESTADOS_VALIDOS = new Set<EstadoPedido>(ESTADOS_ENVIO);
+const VALIDOS = new Set<string>(FILTROS_ENVIO);
 
 const PAQUETERIA_TEXTO: Record<string, string> = {
   estafeta: "Estafeta",
@@ -42,35 +42,22 @@ export default async function PaginaEnvios({
   await requiereRol(["administradora", "auxiliar"]);
 
   const sp = await searchParams;
-  const estado = sp.estado;
-  const filtro =
-    estado && ESTADOS_VALIDOS.has(estado as EstadoPedido)
-      ? (estado as EstadoPedido)
-      : undefined;
+  const filtro = sp.estado && VALIDOS.has(sp.estado) ? (sp.estado as FiltroEnvio) : undefined;
   const pagina = Math.max(0, Number(sp.pagina ?? 0));
 
-  const { filas: pedidos, total } = await listarPedidosEnvio(
-    filtro,
-    pagina,
-    POR_PAGINA,
-  );
+  const { filas: pedidos, total } = await listarPedidosEnvio(filtro, pagina, POR_PAGINA);
 
   return (
     <div>
       <EncabezadoPanel
         titulo="Envíos"
-        subtitulo={`${total} ${
-          filtro ? "pedido(s) con este estado" : "pedido(s) en la bandeja"
-        }`}
+        subtitulo={`${total} ${filtro ? "pedido(s) con este filtro" : "pedido(s) en la bandeja"}`}
       />
 
-      {/* Chips de filtro */}
       <nav className="mb-5 flex flex-wrap gap-2">
         {FILTROS.map((f) => {
-          const activo = f.estado === filtro || (!f.estado && !filtro);
-          const href = f.estado
-            ? `/panel/envios?estado=${f.estado}`
-            : "/panel/envios";
+          const activo = f.valor === filtro || (!f.valor && !filtro);
+          const href = f.valor ? `/panel/envios?estado=${f.valor}` : "/panel/envios";
           return (
             <Link
               key={f.etiqueta}
@@ -98,21 +85,15 @@ export default async function PaginaEnvios({
               key={p.id}
               className="grid grid-cols-1 gap-5 rounded-md border border-linea bg-white p-5 lg:grid-cols-2"
             >
-              {/* Resumen del pedido */}
               <div>
                 <div className="mb-2 flex items-start justify-between gap-3">
                   <div>
-                    <Link
-                      href={`/panel/pedidos/${p.id}`}
-                      className="font-serif text-lg text-tinta hover:underline"
-                    >
+                    <Link href={`/panel/pedidos/${p.id}`} className="font-serif text-lg text-tinta hover:underline">
                       Pedido #{p.numero}
                     </Link>
                     <p className="text-xs text-gris">
                       {p.destinatario ?? (p.esInvitado ? "Invitado" : p.email)}
-                      {p.ciudad
-                        ? ` · ${p.ciudad}${p.estadoEnvio ? `, ${p.estadoEnvio}` : ""}`
-                        : ""}
+                      {p.ciudad ? ` · ${p.ciudad}${p.estadoEnvio ? `, ${p.estadoEnvio}` : ""}` : ""}
                     </p>
                   </div>
                   <BadgeEstado estado={p.estado} />
@@ -130,27 +111,25 @@ export default async function PaginaEnvios({
                   <div className="flex justify-between">
                     <dt className="text-gris">Paquetería</dt>
                     <dd className="text-tinta">
-                      {p.paqueteria
-                        ? (PAQUETERIA_TEXTO[p.paqueteria] ?? p.paqueteria)
-                        : "—"}
+                      {p.paqueteria ? (PAQUETERIA_TEXTO[p.paqueteria] ?? p.paqueteria) : "—"}
                     </dd>
                   </div>
                   <div className="flex justify-between gap-3">
                     <dt className="text-gris">Guía</dt>
-                    <dd className="break-all text-right font-mono text-tinta">
-                      {p.guiaTracking ?? "—"}
-                    </dd>
+                    <dd className="break-all text-right font-mono text-tinta">{p.guiaTracking ?? "—"}</dd>
                   </div>
                 </dl>
               </div>
 
-              {/* Acciones rápidas (mismo componente que el detalle) */}
               <div className="lg:border-l lg:border-linea lg:pl-5">
                 <PanelAccionesPedido
                   pedidoId={p.id}
                   estadoActual={p.estado}
+                  metodoPago={p.metodoPago}
                   paqueteriaActual={p.paqueteria}
                   guiaActual={p.guiaTracking}
+                  guiaExistencia={p.guiaExistencia}
+                  cobroContraEntregaPendiente={p.cobroPendiente}
                   compacto
                 />
               </div>

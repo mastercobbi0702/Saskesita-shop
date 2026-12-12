@@ -1,30 +1,33 @@
 "use server";
 
-import { cookies, headers } from "next/headers";
+import { headers } from "next/headers";
 import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import {
-  obtenerPedidoPublico,
-  obtenerConfigCheckout,
-} from "@/lib/datos/pedidos";
+import { crearClienteAdmin } from "@/lib/supabase/admin";
+import { obtenerConfigCheckout } from "@/lib/datos/pedidos";
+import { leerMiPedido } from "@/lib/mi-pedido/leer";
+import { ESQUEMA_MINIMO, versionEsquema } from "@/lib/datos/version-esquema";
 import { mercadoPagoActivo, crearPreferencia } from "@/lib/pagos/mercadopago";
-import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
-import { correoConfirmacionPedido } from "@/lib/correo/plantillas";
-import { dentroDelLimite, ipDeCabeceras } from "@/lib/seguridad/rate-limit";
+import { fijarCookieAcceso } from "@/lib/acceso/cookie";
+import { codigoDe, mensajeDeError } from "@/lib/errores/codigos";
+import { dentroDelLimite, ipDeCabeceras, limitePorIp } from "@/lib/seguridad/rate-limit";
 import { capturarError } from "@/lib/observabilidad";
 import { esPuntoEntregaValido } from "@/lib/constantes";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 
 /**
- * Server Action para crear un pedido (compra de invitado).
- * Llama a la función SECURITY DEFINER `crear_pedido`, que valida precios,
- * stock y tarifas en el servidor. Aquí NO se confía en ningún importe del
- * cliente: solo se envían variante + cantidad.
+ * Server Action para crear un pedido (spec pedido confiable §3.8). Llama a
+ * `crear_pedido` (0036) con service role y el uid verificado con
+ * `auth.getUser()`: la BD valida precios, stock, tarifas, anticipos y casillas.
+ * No se confía en ningún importe del cliente: solo variante, cantidad y el
+ * anticipo elegido, que la BD acota entre el mínimo y el total.
  */
 
 export interface ItemPedido {
   varianteId: string;
   cantidad: number;
+  /** Anticipo elegido en pesos; solo si supera el mínimo (§3.8). null = el mínimo. */
+  anticipo?: number | null;
 }
 
 export interface EntradaPedido {
@@ -48,63 +51,65 @@ export interface EntradaPedido {
   usarSaldo?: boolean;
   /** Código de cupón a aplicar (opcional; lo valida `crear_pedido`). */
   cupon?: string;
+  /** Casilla 1 (A.3, COH-24): Términos y Política de cancelaciones. */
+  aceptaTerminos?: boolean;
+  /** Aviso de privacidad: se valida aquí; la BD no lo guarda (mapa §3.3). */
+  aceptaPrivacidad?: boolean;
+  /** Casilla 2 (A.3): condiciones de la preventa con saldo por pagar. */
+  aceptaPenaPreventa?: boolean;
 }
 
 export type ResultadoPedido =
-  | { ok: true; numero: string }
+  | { ok: true; numero: string; urlPago: string | null }
   | { ok: false; error: string };
 
-/** Traduce los códigos de error de la función SQL a mensajes para la clienta. */
-const MENSAJES: Record<string, string> = {
-  EMAIL_INVALIDO: "El correo no es válido.",
-  NOMBRE_REQUERIDO: "Falta tu nombre.",
-  CARRITO_VACIO: "Tu carrito está vacío.",
-  PAQUETERIA_INVALIDA: "Selecciona una paquetería válida.",
-  METODO_INVALIDO: "Selecciona un método de pago válido.",
-  DIRECCION_REQUERIDA: "Completa tu dirección de envío.",
-  VARIANTE_INEXISTENTE: "Uno de los productos ya no está disponible.",
-  PRODUCTO_NO_DISPONIBLE: "Uno de los productos ya no está disponible.",
-  SIN_STOCK: "No hay suficiente inventario de alguno de los productos.",
-  CANTIDAD_EXCEDIDA: "Puedes pedir hasta 99 piezas de cada producto.",
-  LIMITE_PIEZAS_EXCEDIDO: "Puedes pedir hasta 20 piezas por pedido.",
-  DEMASIADOS_PEDIDOS_ABIERTOS:
-    "Tienes varios pedidos sin pagar. Termínalos o espera a que venzan antes de crear otro.",
-  DEMASIADOS_INTENTOS:
-    "Demasiados pedidos seguidos. Espera un momento e inténtalo de nuevo.",
-  PREVENTA_SIN_CONTRA_ENTREGA:
-    "Las preventas se pagan por transferencia: tu anticipo aparta la pieza.",
-  CONTRA_ENTREGA_FUERA_ZONA:
-    "El pago contra entrega solo está disponible en Acapulco.",
-  CUPON_INVALIDO: "El cupón no es válido.",
-  CUPON_EXPIRADO: "El cupón ya expiró.",
-  CUPON_AGOTADO: "El cupón llegó a su límite de usos.",
-  CUPON_MINIMO_NO_ALCANZADO: "Tu compra no alcanza el mínimo del cupón.",
-  CUPON_NO_APLICA_PREVENTA: "Los cupones no aplican a pedidos con preventa.",
-};
+const MANTENIMIENTO =
+  "La tienda está en mantenimiento. Inténtalo de nuevo en unos minutos.";
+
+/** Origen del sitio para los enlaces de retorno de Mercado Pago. */
+async function baseDelSitio(): Promise<string> {
+  const h = await headers();
+  return h.get("origin") ?? process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+}
 
 export async function crearPedidoAction(
   entrada: EntradaPedido,
 ): Promise<ResultadoPedido> {
   if (!entrada || !Array.isArray(entrada.items) || entrada.items.length === 0) {
-    return { ok: false, error: "Tu carrito está vacío." };
+    return { ok: false, error: mensajeDeError("CARRITO_VACIO") };
   }
 
-  const supabase = await createClient();
+  // §3.8: la tienda nueva solo crea pedidos sobre la 0036 (caché de 60 s).
+  if ((await versionEsquema().catch(() => 0)) < ESQUEMA_MINIMO) {
+    capturarError("pedido.crear.esquema_viejo", new Error(`version_esquema < ${ESQUEMA_MINIMO}`));
+    return { ok: false, error: MANTENIMIENTO };
+  }
+  const admin = crearClienteAdmin();
+  if (!admin) {
+    capturarError("pedido.crear.sin_service_role", new Error("Falta SUPABASE_SERVICE_ROLE_KEY"));
+    return { ok: false, error: MANTENIMIENTO };
+  }
 
-  // Rate limit por IP (SEC-6.7): freno al abuso de creación de pedidos antes de
-  // invocar la RPC `crear_pedido`. 20 pedidos por minuto y por IP.
+  // Rate limit por IP (SEC-6.7), con service role: falla cerrado.
   const ip = await ipDeCabeceras();
-  if (!(await dentroDelLimite(supabase, `checkout:${ip}`, 20, 60))) {
+  if (!(await dentroDelLimite(admin, `checkout:${ip}`, 20, 60))) {
     return {
       ok: false,
       error: "Demasiados intentos. Espera un minuto e inténtalo de nuevo.",
     };
   }
 
+  const config = await obtenerConfigCheckout();
+  if (entrada.metodoPago === "mercadopago" && !mercadoPagoActivo(config)) {
+    return { ok: false, error: mensajeDeError("METODO_NO_DISPONIBLE") };
+  }
+  if (config.pedidoConfiableActivo && entrada.aceptaPrivacidad !== true) {
+    return { ok: false, error: "Para continuar, confirma que leíste el Aviso de privacidad." };
+  }
+
   // Punto de entrega personal (T&C sección E): con contra entrega es
   // OBLIGATORIO y debe ser uno de los 4 puntos oficiales de Acapulco; con
   // cualquier otro método se ignora (no viaja en la dirección del pedido).
-  // No se confía en la UI: se revalida aquí antes de invocar la RPC.
   const puntoEntrega =
     entrada.metodoPago === "contra_entrega"
       ? (entrada.direccion?.puntoEntrega ?? "").trim()
@@ -114,6 +119,13 @@ export async function crearPedidoAction(
       return { ok: false, error: "Elige un punto de entrega en Acapulco." };
     }
   }
+
+  // El uid lo verifica Supabase Auth; con service role, crear_pedido solo
+  // respeta `auth_uid` del payload (0036 §B1 b).
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
   const payload = {
     email: entrada.email,
@@ -127,72 +139,100 @@ export async function crearPedidoAction(
       estado: entrada.direccion.estado,
       cp: entrada.direccion.cp,
       telefono: entrada.direccion.telefono ?? entrada.telefono ?? null,
-      // Se persiste dentro del jsonb `direccion_envio` del pedido (la RPC
-      // `crear_pedido` guarda la dirección tal cual, sin recortar campos).
       ...(puntoEntrega ? { punto_entrega: puntoEntrega } : {}),
     },
     paqueteria: entrada.paqueteria,
     metodo_pago: entrada.metodoPago,
     usar_saldo: entrada.usarSaldo ?? false,
     cupon: entrada.cupon ?? null,
+    auth_uid: user?.id ?? null,
+    acepta_terminos: entrada.aceptaTerminos === true,
+    acepta_privacidad: entrada.aceptaPrivacidad === true,
+    acepta_pena_preventa: entrada.aceptaPenaPreventa === true,
     items: entrada.items.map((i) => ({
       variante_id: i.varianteId,
       cantidad: Math.max(1, Math.floor(i.cantidad)),
+      // crear_pedido rechaza más de 2 decimales (ANTICIPO_INVALIDO): se redondea aquí.
+      ...(typeof i.anticipo === "number" && Number.isFinite(i.anticipo)
+        ? { anticipo: Math.round(i.anticipo * 100) / 100 }
+        : {}),
     })),
   };
 
-  const { data, error } = await supabase.rpc("crear_pedido", { payload });
+  // Spec §3.1: un interbloqueo (40P01) aborta la transacción entera; se reintenta UNA vez.
+  let { data, error } = await admin.rpc("crear_pedido", { payload });
+  if (error?.code === "40P01") ({ data, error } = await admin.rpc("crear_pedido", { payload }));
 
   if (error) {
-    const codigo = (error.message ?? "").match(/[A-Z_]{4,}/)?.[0] ?? "";
-    // C-004/C-024: un error INESPERADO (no un rechazo de negocio conocido como
-    // SIN_STOCK) deja traza y alerta; los rechazos conocidos son normales.
-    if (!MENSAJES[codigo]) {
-      capturarError("pedido.crear.fallo_inesperado", error, { codigo });
+    // Solo un `raise exception '<CODIGO>'` (P0001, mensaje = código) es de negocio. Cualquier
+    // otro error de Postgres (22P02, 23505, un 40P01 repetido…) es inesperado aunque su texto
+    // traiga mayúsculas: mensaje genérico y alerta.
+    const texto = (error.message ?? "").trim();
+    const candidato =
+      (!error.code || error.code === "P0001") && /^[A-Z][A-Z0-9_]{3,}$/.test(texto) ? texto : "";
+    const codigo = codigoDe(candidato);
+    // C-004/C-024: un error INESPERADO deja traza y alerta; los de negocio son normales.
+    if (!codigo) {
+      capturarError("pedido.crear.fallo_inesperado", error, { codigo: candidato || (error.code ?? "") });
+      return { ok: false, error: "No se pudo crear el pedido. Inténtalo de nuevo." };
     }
-    return {
-      ok: false,
-      error:
-        MENSAJES[codigo] ?? "No se pudo crear el pedido. Inténtalo de nuevo.",
-    };
+    return { ok: false, error: mensajeDeError(codigo) };
   }
 
-  const numero = (data as { numero?: string } | null)?.numero;
-  if (!numero) return { ok: false, error: "No se pudo crear el pedido." };
+  const r = (data ?? null) as {
+    numero?: string;
+    token?: string;
+    a_pagar_hoy?: number;
+    pago_vence_en?: string | null;
+  } | null;
+  if (!r?.numero) return { ok: false, error: "No se pudo crear el pedido." };
+  const numero = r.numero;
 
-  // Cookie para que la página de confirmación pueda leer el pedido del invitado
-  // (el correo es el secreto que autoriza la lectura).
-  const cookieStore = await cookies();
-  cookieStore.set(
-    "saskesita_pedido",
-    JSON.stringify({ numero, email: entrada.email }),
-    {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 6, // 6 horas
-    },
-  );
+  // Enlace privado (§4): la cookie dura lo mismo que el acceso que abrió crear_pedido.
+  if (r.token) {
+    const { data: acceso } = await admin.rpc("abrir_acceso", { p_token: r.token });
+    const expira = (acceso as { expira_en?: string } | null)?.expira_en;
+    if (expira) await fijarCookieAcceso(numero, r.token, expira);
+    else capturarError("pedido.crear.sin_acceso", new Error("abrir_acceso no devolvió expira_en"), { numero });
+  } else {
+    capturarError("pedido.crear.sin_token", new Error("crear_pedido no devolvió token"), { numero });
+  }
 
-  // Correo de confirmación (best-effort). Se envía DESPUÉS de responder con
-  // `after()`: el pedido ya está creado y la clienta no debe esperar a Resend
-  // (si tarda, antes veía el spinner hasta el timeout y podía reenviar el form).
+  // Los correos salen de la bandeja (pedido_recibido y tienda_pedido_nuevo, 3b):
+  // nada de correo directo. El envío inmediato va después de responder.
   after(async () => {
     try {
-      if (correoActivo()) {
-        const pedido = await obtenerPedidoPublico(numero, entrada.email);
-        if (pedido) {
-          const config = await obtenerConfigCheckout();
-          const { asunto, html } = correoConfirmacionPedido(pedido, config);
-          await enviarCorreo({ para: entrada.email, asunto, html });
-        }
-      }
-    } catch {
-      /* el correo es opcional */
+      const { data: fila } = await admin.from("pedidos").select("id").eq("numero", numero).single();
+      // Carga perezosa: la bandeja de avisos pesa ~37 KB en el arranque de /checkout (trinquete de rendimiento).
+      if (fila?.id) await (await import("@/lib/avisos/procesar")).procesarAvisos({ pedidoId: fila.id });
+    } catch (e) {
+      capturarError("pedido.crear.avisos_fallo", e, { numero });
     }
   });
 
-  return { ok: true, numero };
+  // Mercado Pago: la preferencia se crea aquí porque la cookie del enlace
+  // (Path=/pedido/<numero>) no llega a /checkout. Si falla —incluso si `fetch` lanza por un
+  // corte de red— el pedido ya existe: se responde ok sin enlace y «Mi pedido» ofrece
+  // «Pagar ahora» (C-005). Rechazar aquí haría reintentar a la clienta y duplicaría el pedido.
+  let urlPago: string | null = null;
+  if (entrada.metodoPago === "mercadopago" && Number(r.a_pagar_hoy ?? 0) > 0) {
+    try {
+      const pref = await crearPreferencia({
+        numero,
+        descripcion: `Pedido ${numero} · Saskesita`,
+        monto: Number(r.a_pagar_hoy),
+        email: entrada.email,
+        baseUrl: await baseDelSitio(),
+        venceEn: r.pago_vence_en ?? null,
+      });
+      if ("url" in pref) urlPago = pref.url;
+      else capturarError("pago.mp.iniciar_fallo", pref.error, { numero });
+    } catch (e) {
+      capturarError("pago.mp.iniciar_fallo", e, { numero });
+    }
+  }
+
+  return { ok: true, numero, urlPago };
 }
 
 export type ResultadoPagoMP =
@@ -201,47 +241,58 @@ export type ResultadoPagoMP =
   | { estado: "error"; error: string };
 
 /**
- * Crea la preferencia de Mercado Pago para un pedido ya creado y devuelve el
- * enlace de pago. El importe se relee del servidor (no del cliente). Si Mercado
- * Pago no está configurado, devuelve `no_configurado` y el checkout sigue su
- * flujo normal (instrucciones de pago).
+ * Crea la preferencia de Mercado Pago de un pedido que ya existe («Pagar
+ * ahora» en «Mi pedido», C-005). Autoriza con la cookie del enlace o con la
+ * sesión de la dueña del pedido a través de `mi_pedido` (que usa
+ * `_acceso_pedido`), nunca con el correo. El monto y el plazo se releen del
+ * servidor. Solo el pago inicial va por Mercado Pago (mapa §2.3, D1).
  */
 export async function iniciarPagoMercadoPagoAction(
   numero: string,
-  email: string,
 ): Promise<ResultadoPagoMP> {
-  if (!mercadoPagoActivo()) return { estado: "no_configurado" };
+  if (!mercadoPagoActivo(await obtenerConfigCheckout())) return { estado: "no_configurado" };
 
-  const supabase = await createClient();
+  const admin = crearClienteAdmin();
+  if (!admin) {
+    capturarError("pago.mp.sin_service_role", new Error("Falta SUPABASE_SERVICE_ROLE_KEY"), { numero });
+    return { estado: "error", error: MANTENIMIENTO };
+  }
   // C-020: freno al abuso de generación de enlaces de pago por IP.
   const ip = await ipDeCabeceras();
-  if (!(await dentroDelLimite(supabase, `pago-mp:${ip}`, 15, 60))) {
+  if (!(await dentroDelLimite(admin, `pago-mp:${ip}`, 15, 60))) {
     return { estado: "error", error: "Demasiados intentos. Espera un momento." };
   }
 
-  const pedido = await obtenerPedidoPublico(numero, email);
-  if (!pedido) return { estado: "error", error: "No se encontró el pedido." };
+  // La misma lectura autorizada que pinta «Mi pedido»: cookie del enlace o sesión.
+  const { mi: pedido } = await leerMiPedido(numero);
+  if (!pedido) return { estado: "error", error: mensajeDeError("SIN_ACCESO") };
+  if (pedido.estado !== "pendiente_pago" || pedido.pago?.tipo !== "mercadopago") {
+    return { estado: "error", error: "Este pedido ya no tiene un pago pendiente con Mercado Pago." };
+  }
 
-  const headerList = await headers();
-  const origin =
-    headerList.get("origin") ??
-    process.env.NEXT_PUBLIC_SITE_URL ??
-    "http://localhost:3000";
-
-  const pref = await crearPreferencia({
-    numero,
-    descripcion: `Pedido ${numero} · Saskesita`,
-    monto: pedido.a_pagar_hoy,
-    email,
-    baseUrl: origin,
-  });
-
-  if ("error" in pref) {
+  const { data: fila } = await admin
+    .from("pedidos")
+    .select("email")
+    .eq("numero", pedido.numero)
+    .single();
+  try {
+    const pref = await crearPreferencia({
+      numero: pedido.numero,
+      descripcion: `Pedido ${pedido.numero} · Saskesita`,
+      monto: Number(pedido.pago.monto),
+      email: (fila as { email?: string } | null)?.email ?? null,
+      baseUrl: await baseDelSitio(),
+      venceEn: pedido.pago.vence_en,
+    });
+    if ("url" in pref) return { estado: "ok", url: pref.url };
     // C-004: no poder iniciar el pago con tarjeta es pérdida de venta directa.
     capturarError("pago.mp.iniciar_fallo", pref.error, { numero });
     return { estado: "error", error: pref.error };
+  } catch (e) {
+    // Un corte de red hace lanzar a `fetch`: respuesta visible en el botón, no un 500.
+    capturarError("pago.mp.iniciar_fallo", e, { numero });
+    return { estado: "error", error: "No pudimos abrir Mercado Pago. Inténtalo de nuevo en un momento." };
   }
-  return { estado: "ok", url: pref.url };
 }
 
 export type ResultadoCupon =
@@ -265,8 +316,7 @@ export async function previsualizarCuponAction(
   // C-020: la previsualización revela si un código existe; sin freno se puede
   // ENUMERAR cupones. Límite por IP (más holgado que el checkout: se prueba al
   // teclear, pero acota el barrido masivo).
-  const ip = await ipDeCabeceras();
-  if (!(await dentroDelLimite(supabase, `cupon:${ip}`, 30, 60))) {
+  if (!(await limitePorIp("cupon", 30, 60))) {
     return { ok: false, motivo: "Demasiados intentos. Espera un momento." };
   }
 

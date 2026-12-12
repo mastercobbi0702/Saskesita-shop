@@ -1,0 +1,256 @@
+/**
+ * Contrato del trabajador de avisos y de /api/avisos/procesar (§12 Contract):
+ * 503/401, reintento con el mismo cuerpo e Idempotency-Key, 409 (solo invalid_idempotent_request = enviado),
+ * caducidad, sin token para la tienda ni para correo_corregido, y nunca se
+ * registra el HTML ni el token. No toca la BD: simula el cliente admin y Resend.
+ */
+import { createHash, createHmac } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderCompleto } from "../fixtures/render-aviso";
+
+vi.mock("server-only", () => ({}));
+const { crearClienteAdminMock, capturarErrorMock } = vi.hoisted(() => ({
+  crearClienteAdminMock: vi.fn(),
+  capturarErrorMock: vi.fn(),
+}));
+vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: crearClienteAdminMock }));
+vi.mock("@/lib/observabilidad", () => ({ capturarError: capturarErrorMock }));
+
+import { procesarAvisos } from "@/lib/avisos/procesar";
+import { GET, POST } from "@/app/api/avisos/procesar/route";
+
+const SECRETO = "secreto-enlaces-de-prueba";
+const SITIO = "https://saskesitashop.com.mx";
+const TOKEN_41 = `skp_${createHmac("sha256", SECRETO).update("aviso:41").digest("base64url")}`;
+
+function aviso(cambios: Record<string, unknown> = {}) {
+  const tipo = (cambios.tipo as string) ?? "pago_verificado";
+  return {
+    id: 41,
+    pedido_id: "00000000-0000-0000-0000-000000000001",
+    tipo,
+    para: "clienta",
+    datos: {},
+    render: renderCompleto({ tipo }),
+    clave_idem: "estado:x:pagado:1",
+    creado_en: new Date().toISOString(),
+    caduca_en: new Date(Date.now() + 3600e3).toISOString(),
+    enviar_desde: new Date().toISOString(),
+    tomado_en: new Date().toISOString(),
+    enviado_en: null,
+    intentos: 1,
+    ultimo_error: null,
+    descartado_en: null,
+    rebotado_en: null,
+    ...cambios,
+  };
+}
+
+function fakeAdmin(avisos: unknown[]) {
+  return {
+    // `_args` tipa el 2.º argumento de mock.calls (tsc revisa también tests/).
+    rpc: vi.fn(async (fn: string, _args?: Record<string, unknown>) =>
+      fn === "tomar_avisos" ? { data: avisos, error: null } : { data: { ok: true }, error: null },
+    ),
+  };
+}
+const llamadas = (sb: ReturnType<typeof fakeAdmin>, fn: string) =>
+  sb.rpc.mock.calls.filter((c) => c[0] === fn).map((c) => c[1] as Record<string, unknown>);
+
+function resend(...estados: (number | [number, string])[]) {
+  const f = vi.fn(async () => {
+    const e = estados.shift() ?? 200;
+    const [status, nombre] = typeof e === "number" ? [e, null] : e;
+    // Los errores de Resend traen su código en `name` (409: invalid_idempotent_request, concurrent_idempotent_requests).
+    const cuerpo = nombre ? { statusCode: status, name: nombre, message: "x" } : { id: "re_1" };
+    return new Response(JSON.stringify(cuerpo), { status });
+  });
+  vi.stubGlobal("fetch", f);
+  return f;
+}
+const pedir = (auth?: string) =>
+  new Request("http://localhost/api/avisos/procesar", { headers: auth ? { authorization: auth } : {} });
+
+beforeEach(() => {
+  vi.stubEnv("RESEND_API_KEY", "re_prueba");
+  vi.stubEnv("SK_SECRETO_ENLACES", SECRETO);
+  vi.stubEnv("CRON_SECRET", "cron-secreto");
+  vi.stubEnv("NEXT_PUBLIC_SITE_URL", SITIO);
+  crearClienteAdminMock.mockReset();
+  capturarErrorMock.mockReset();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("/api/avisos/procesar · contrato", () => {
+  it("sin CRON_SECRET queda cerrado (503)", async () => {
+    vi.stubEnv("CRON_SECRET", "");
+    expect((await GET(pedir("Bearer cron-secreto"))).status).toBe(503);
+  });
+  it("Bearer inválido → 401", async () => {
+    expect((await POST(pedir("Bearer otro"))).status).toBe(401);
+  });
+  it("GET y POST autorizados → 200 con el conteo", async () => {
+    crearClienteAdminMock.mockReturnValue(fakeAdmin([]));
+    for (const h of [GET, POST]) {
+      const res = await h(pedir("Bearer cron-secreto"));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, enviados: 0, fallidos: 0 });
+    }
+  });
+});
+
+describe("procesarAvisos · contrato", () => {
+  it("sin SK_SECRETO_ENLACES (o sin Resend) no toma avisos", async () => {
+    const sb = fakeAdmin([aviso()]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    vi.stubEnv("SK_SECRETO_ENLACES", "");
+    expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 0 });
+    vi.stubEnv("SK_SECRETO_ENLACES", SECRETO);
+    vi.stubEnv("RESEND_API_KEY", "");
+    expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 0 });
+    expect(sb.rpc).not.toHaveBeenCalled();
+  });
+
+  it("envía con Idempotency-Key, registra el hash del token y marca ok", async () => {
+    const sb = fakeAdmin([aviso()]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    expect(await procesarAvisos({ limite: 5, pedidoId: "p" })).toEqual({ enviados: 1, fallidos: 0 });
+    expect(llamadas(sb, "tomar_avisos")[0]).toEqual({ p_limite: 5, p_pedido_id: "p" });
+    expect(llamadas(sb, "registrar_acceso_aviso")[0]).toEqual({
+      p_aviso_id: 41,
+      p_token_hash: `\\x${createHash("sha256").update(TOKEN_41).digest("hex")}`,
+    });
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["Idempotency-Key"]).toBe("aviso-41");
+    const cuerpo = JSON.parse(String(init.body));
+    expect(cuerpo.to).toEqual(["ana@ejemplo.test"]);
+    expect(cuerpo.subject).not.toContain("skp_");
+    expect(cuerpo.html).toContain(`${SITIO}/p/${TOKEN_41}`);
+    expect(cuerpo.text).toContain(`${SITIO}/p/${TOKEN_41}`);
+    expect(cuerpo.reply_to).toBe("hola@ejemplo.test");
+    expect(llamadas(sb, "marcar_aviso")[0]).toEqual({ p_id: 41, p_resultado: "ok", p_error: undefined });
+  });
+
+  it("el reintento lleva exactamente el mismo cuerpo y la misma llave", async () => {
+    crearClienteAdminMock.mockReturnValue(fakeAdmin([aviso()]));
+    const f = resend(500, 200);
+    expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 1 });
+    expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
+    const [a, b] = f.mock.calls as unknown as [string, RequestInit][];
+    expect(b[1].body).toBe(a[1].body);
+    expect((b[1].headers as Record<string, string>)["Idempotency-Key"]).toBe(
+      (a[1].headers as Record<string, string>)["Idempotency-Key"],
+    );
+  });
+
+  it("409 invalid_idempotent_request (misma llave, otro contenido: ya se aceptó antes) cuenta como enviado", async () => {
+    const sb = fakeAdmin([aviso()]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    resend([409, "invalid_idempotent_request"]);
+    expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
+    expect(llamadas(sb, "marcar_aviso")[0].p_resultado).toBe("ok");
+  });
+
+  it("409 concurrent_idempotent_requests queda para reintento: ni enviado ni fallo definitivo", async () => {
+    const sb = fakeAdmin([aviso()]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    resend([409, "concurrent_idempotent_requests"]);
+    expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 0 });
+    // 'error' reprograma con espera (marcar_aviso); 'descartar' lo daría por perdido.
+    expect(llamadas(sb, "marcar_aviso")).toEqual([
+      { p_id: 41, p_resultado: "error", p_error: "http_409_concurrent_idempotent_requests" },
+    ]);
+  });
+
+  it("cualquier otro 409 (otro código o sin código) ya no cuenta como enviado: se reintenta", async () => {
+    for (const e of [[409, "otro_conflicto"], 409] as const) {
+      const sb = fakeAdmin([aviso()]);
+      crearClienteAdminMock.mockReturnValue(sb);
+      resend(e as number | [number, string]);
+      expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 1 });
+      expect(llamadas(sb, "marcar_aviso")[0]).toMatchObject({ p_resultado: "error", p_error: "http_409" });
+    }
+  });
+
+  it("un 500 marca error sin el token ni el HTML, y nada de eso llega a los logs", async () => {
+    const espias = (["log", "warn", "error"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
+    const sb = fakeAdmin([aviso()]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    resend(500);
+    await procesarAvisos();
+    const error = String(llamadas(sb, "marcar_aviso")[0].p_error);
+    expect(error).toBe("http_500");
+    const todo = espias.flatMap((e) => e.mock.calls.flat().map(String)).join("\n");
+    expect(todo).not.toContain("skp_");
+    expect(todo).not.toMatch(/<!DOCTYPE|<html|<table/i);
+  });
+
+  it("lo caducado se descarta sin enviarse", async () => {
+    const sb = fakeAdmin([aviso({ caduca_en: new Date(Date.now() - 1000).toISOString() })]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    await procesarAvisos();
+    expect(f).not.toHaveBeenCalled();
+    expect(llamadas(sb, "marcar_aviso")[0]).toMatchObject({ p_resultado: "descartar", p_error: "caducado" });
+  });
+
+  it("un tipo sin plantilla o sin destinatarios se descarta", async () => {
+    const sb = fakeAdmin([
+      aviso({ id: 50, tipo: "desconocido" }),
+      aviso({ id: 51, render: renderCompleto({ para: [] }) }),
+    ]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    resend(200);
+    await procesarAvisos();
+    expect(llamadas(sb, "marcar_aviso")).toEqual([
+      { p_id: 50, p_resultado: "descartar", p_error: "sin_plantilla" },
+      { p_id: 51, p_resultado: "descartar", p_error: "sin_destinatario" },
+    ]);
+  });
+
+  it("a la tienda y en correo_corregido no se emite token", async () => {
+    const sb = fakeAdmin([
+      aviso({ id: 60, tipo: "tienda_comprobante", para: "tienda" }),
+      aviso({ id: 61, tipo: "correo_corregido" }),
+    ]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200, 200);
+    await procesarAvisos();
+    expect(llamadas(sb, "registrar_acceso_aviso")).toHaveLength(0);
+    for (const [, init] of f.mock.calls as unknown as [string, RequestInit][]) {
+      expect(String(init.body)).not.toContain("skp_");
+    }
+  });
+
+  it("si registrar_acceso_aviso responde {ok:false}, no envía un enlace muerto", async () => {
+    const sb = {
+      rpc: vi.fn(async (fn: string, _args?: Record<string, unknown>) =>
+        fn === "tomar_avisos"
+          ? { data: [aviso()], error: null }
+          : fn === "registrar_acceso_aviso"
+            ? { data: { ok: false, error: "SIN_ACCESO" }, error: null }
+            : { data: null, error: null },
+      ),
+    };
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 1 });
+    expect(f).not.toHaveBeenCalled();
+    const marca = sb.rpc.mock.calls.find((c) => c[0] === "marcar_aviso")?.[1] as Record<string, unknown>;
+    expect(marca).toMatchObject({ p_resultado: "error", p_error: "registrar_acceso_aviso sin_acceso" });
+  });
+
+  it("una plantilla incompleta marca error (reintenta) y no envía", async () => {
+    const sb = fakeAdmin([aviso({ tipo: "pedido_recibido", render: renderCompleto({ proveedor: {} }) })]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 1 });
+    expect(f).not.toHaveBeenCalled();
+    expect(llamadas(sb, "marcar_aviso")[0].p_resultado).toBe("error");
+  });
+});

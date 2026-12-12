@@ -29,6 +29,8 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
+import { envejecerPedido } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -196,11 +198,13 @@ describe.skipIf(!HAY_DB)("Flujos de dinero avanzados", () => {
 
     expect((await inventarioDe(v.varianteId)).stock_reservado).toBe(2);
 
-    // Envejecemos el pedido 49 h para cruzar la ventana de 48 h.
-    const { error: eUp } = await DB.from("pedidos")
-      .update({ creado_en: new Date(Date.now() - 49 * 3600_000).toISOString() })
-      .eq("numero", numero);
+    // 0036: el plazo vive en el pago; se envejecen 49 h el pedido y su pago.
+    const { data: ped, error: eUp } = await DB.from("pedidos")
+      .select("id")
+      .eq("numero", numero)
+      .single();
     expect(eUp, eUp?.message).toBeNull();
+    await envejecerPedido(ped!.id as string, 49);
 
     const { error } = await DB.rpc("liberar_reservas_vencidas");
     expect(error, error?.message).toBeNull();
@@ -258,7 +262,8 @@ describe.skipIf(!HAY_DB)("Flujos de dinero avanzados", () => {
       .eq("pedido_id", pedidoId)
       .limit(1)
       .single();
-    const cobro = await jefa.sb.rpc("validar_pago", {
+    await conComprobante(pago!.id as string);
+    const cobro = await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: pago!.id as string,
       aprobar: true,
     });
@@ -272,6 +277,12 @@ describe.skipIf(!HAY_DB)("Flujos de dinero avanzados", () => {
       tras?.estado,
       "con el anticipo cobrado el pedido queda en preventa_anticipo",
     ).toBe("preventa_anticipo");
+
+    // 0036: la llegada aparta la pieza contra el inventario, así que primero entra.
+    const repone = await DB.from("inventario")
+      .update({ stock_actual: 1 })
+      .eq("variante_id", v.varianteId);
+    expect(repone.error, repone.error?.message).toBeNull();
 
     // La admin marca la preventa como lista…
     const lista = await jefa.sb.rpc("marcar_preventa_lista", {

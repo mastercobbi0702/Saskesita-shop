@@ -1,0 +1,275 @@
+/**
+ * Fase 3g · «Lo que sigue» con elegir compensación, cancelar o devolver y mixto
+ * atrasado (spec §4, A.1.1, A.2). Cubre los residuales de 3e que le tocan a
+ * «Mi pedido»: «Solo la preventa» según `existencia_enviada` (1), el código del
+ * reembolso sin fiarse de `requiere_codigo` (2), explicar por qué no hay botón
+ * (5) y el cargo vencido del envío extra (F13, 3d). Sin jsdom: HTML estático,
+ * con los módulos de cliente y de servidor simulados.
+ */
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
+vi.mock("@/lib/datos/acciones-mi-pedido", () => ({
+  prepararSubidaAction: vi.fn(),
+  confirmarSubidaAction: vi.fn(),
+  pedirCodigoConfirmacionAction: vi.fn(),
+  elegirCompensacionAction: vi.fn(),
+  reclamarCreditoAction: vi.fn(),
+  solicitarCodigoCancelacionAction: vi.fn(),
+  cancelarCompraAction: vi.fn(),
+  solicitarDevolucionAction: vi.fn(),
+  confirmarRecibidoAction: vi.fn(),
+  pedirEnvioExistenciaAction: vi.fn(),
+}));
+vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/datos/acciones-pedido", () => ({ iniciarPagoMercadoPagoAction: vi.fn() }));
+
+import { CancelarCompra } from "@/components/pedido/CancelarCompra";
+import { EleccionCompensacion } from "@/components/pedido/EleccionCompensacion";
+import { LoQueSigue, type ContextoMiPedido } from "@/components/pedido/LoQueSigue";
+import { necesitaCodigo } from "@/lib/mi-pedido/reglas";
+import type {
+  CancelarMiPedido,
+  CompensacionMiPedido,
+  EstadoPedido,
+  MiPedido,
+  OpcionCompensacion,
+  PagoMiPedido,
+} from "@/lib/mi-pedido/tipos";
+
+const WA = "+52 744 000 1234";
+const SOLO_PREVENTA = "Solo la preventa (lo de existencia te lo enviamos)";
+const YA_SALIO = "Lo de existencia ya te lo enviamos";
+
+const cancelar = (extra: Partial<CancelarMiPedido> = {}): CancelarMiPedido => ({
+  puede_cancelar: true, solo_preventa: false, cancelar_hasta: null, devolucion: null, ...extra,
+});
+
+const tarjeta = (p: Partial<Parameters<typeof CancelarCompra>[0]> = {}) =>
+  renderToStaticMarkup(
+    createElement(CancelarCompra, {
+      numero: "SK-01023", estado: "preventa_anticipo" as EstadoPedido, cancelar: cancelar(),
+      preventaIds: ["r-preventa"], porSesion: false, activo: true, whatsapp: WA, ...p,
+    }),
+  );
+
+describe("necesitaCodigo (residual 2): el espejo de elegir_compensacion", () => {
+  const casos: [OpcionCompensacion, boolean, boolean][] = [
+    // [opción, por sesión, ¿pide código?]
+    ["reembolso", true, true], // el reembolso lo pide siempre, también con sesión
+    ["reembolso", false, true],
+    ["credito", true, false],
+    ["credito", false, true],
+    ["efectivo", true, false],
+    ["efectivo", false, true],
+    ["abonar_saldo", true, false],
+    ["abonar_saldo", false, true],
+    ["esperar", true, false], // «esperar» nunca
+    ["esperar", false, false],
+  ];
+  it.each(casos)("%s con porSesion=%s -> pide código: %s", (opcion, porSesion, pide) => {
+    expect(necesitaCodigo(opcion, porSesion)).toBe(pide);
+  });
+});
+
+describe("CancelarCompra · «Solo la preventa» según lo que ya salió (residual 1)", () => {
+  it("con lo de existencia ya enviado no ofrece «Solo la preventa» aunque solo_preventa sea true", () => {
+    const h = tarjeta({ cancelar: cancelar({ solo_preventa: true, existencia_enviada: true }) });
+    expect(h).not.toContain(SOLO_PREVENTA);
+    expect(h).not.toContain("¿Qué quieres cancelar?");
+    expect(h).toContain(YA_SALIO);
+  });
+
+  it("sin lo de existencia enviado y con solo_preventa, sí deja elegir entre todo y solo la preventa", () => {
+    const h = tarjeta({ cancelar: cancelar({ solo_preventa: true, existencia_enviada: false }) });
+    expect(h).toContain("¿Qué quieres cancelar?");
+    expect(h).toContain(SOLO_PREVENTA);
+    expect(h).not.toContain(YA_SALIO);
+  });
+
+  it("no promete «Quiero devolverlo» donde esa tarjeta no lo ofrece: manda a WhatsApp", () => {
+    const h = tarjeta({ cancelar: cancelar({ existencia_enviada: true }) });
+    expect(h).not.toContain("Quiero devolverlo");
+    expect(h).toContain("https://wa.me/527440001234?text=");
+    expect(h).toContain("WhatsApp");
+  });
+});
+
+describe("CancelarCompra · por qué no hay botón (residual 5)", () => {
+  const sinBoton = (estado: EstadoPedido, p: Partial<Parameters<typeof CancelarCompra>[0]> = {}) =>
+    tarjeta({ estado, cancelar: cancelar({ puede_cancelar: false, existencia_enviada: true }), ...p });
+
+  it.each(["por_validar", "preventa_anticipo", "pagado", "en_preparacion"] as EstadoPedido[])(
+    "en %s con lo de existencia enviado explica que no se cancela en línea y ofrece WhatsApp",
+    (estado) => {
+      const h = sinBoton(estado);
+      expect(h).toContain("Lo de existencia ya salió");
+      expect(h).toContain("no se puede cancelar en línea");
+      expect(h).toContain(`https://wa.me/527440001234?text=${encodeURIComponent("Hola, necesito cancelar mi pedido SK-01023.")}`);
+      expect(h).not.toContain("<button");
+      expect(h).not.toContain("Cancelar mi compra");
+    },
+  );
+
+  it("sin un WhatsApp real igual lo explica, sin enlace muerto", () => {
+    const h = sinBoton("por_validar", { whatsapp: null });
+    expect(h).toContain("no se puede cancelar en línea");
+    expect(h).not.toContain("wa.me");
+  });
+
+  it("sin lo de existencia enviado y sin plazo, la tarjeta no pinta nada (la regla de la BD no cambia)", () => {
+    const h = tarjeta({ estado: "por_validar", cancelar: cancelar({ puede_cancelar: false }) });
+    expect(h).toBe("");
+  });
+
+  it("ya enviado, «Ya lo recibí» sigue saliendo aunque no se pueda devolver", () => {
+    const h = tarjeta({ estado: "enviado", cancelar: cancelar({ puede_cancelar: false, existencia_enviada: true }) });
+    expect(h).toContain("Ya lo recibí");
+  });
+});
+
+const pago = (extra: Partial<PagoMiPedido> = {}): PagoMiPedido => ({
+  concepto: "envio_extra", tipo: "transferencia_manual", monto: 200, vence_en: "2099-01-01T18:00:00Z",
+  puede_subir: true, motivo_no_subir: null, puede_reemplazar: false, intentos_restantes: 3,
+  ronda: [], rondas_previas: [], ...extra,
+});
+
+const mixto = (cargo: NonNullable<MiPedido["mixto_atrasado"]>["cargo"]) =>
+  ({ costo_envio_extra: 200, cargo }) as MiPedido["mixto_atrasado"];
+
+const base = {
+  numero: "SK-01023", estado: "preventa_anticipo", paso: "apartado", tipo: "mixto",
+  metodo_pago: "transferencia_manual", creado_en: "2026-11-28T18:00:00Z", linea: [],
+  renglones: [
+    { id: "r-existencia", producto_nombre: "Figura A", variante_desc: null, cantidad: 1, precio_unitario: 300,
+      es_preventa: false, anticipo_monto: 0, saldo_monto: 0, llegada_prometida: null, llegada_registrada_en: null,
+      cancelado_en: null, cancelacion_causa: null, detalles_empaque: null },
+    { id: "r-preventa", producto_nombre: "Figura B", variante_desc: null, cantidad: 1, precio_unitario: 400,
+      es_preventa: true, anticipo_monto: 100, saldo_monto: 300, llegada_prometida: "2026-01-01",
+      llegada_registrada_en: null, cancelado_en: null, cancelacion_causa: null, detalles_empaque: null },
+  ],
+  totales: { subtotal: 700, descuento: 0, envio: 0, total: 700, saldo_aplicado: 0, pagado: 400, por_pagar_ahora: 0 },
+  pago: null, datos_bancarios: null,
+  envio: { destinatario: "QA", calle: null, colonia: "Centro", ciudad: "Acapulco", cp: "39300",
+           punto_entrega: null, paqueteria: "estafeta", guia: null, guia_existencia: null },
+  cancelacion: null, compensaciones: [], cancelar: cancelar(), mixto_atrasado: null,
+  terminos: { version: "1.0", aceptados_en: "2026-11-28T18:00:00Z" },
+  contacto: { correo_enmascarado: "qa***@ejemplo.test", telefono_ultimos4: "0001", horario: null },
+  por_sesion: false,
+} as MiPedido;
+
+const ctx: ContextoMiPedido = { activo: true, whatsapp: WA, graciaDias: 3, haySesion: false };
+const html = (mi: Partial<MiPedido>) => renderToStaticMarkup(createElement(LoQueSigue, { mi: { ...base, ...mi }, ctx }));
+
+const ESPERAR = "Esperar y recibir todo junto";
+const ENVIAR_YA = "Enviarme ya lo de existencia ($200.00)";
+
+describe("«Lo que sigue» · mixto atrasado y cargo del envío extra (A.1.1, F13)", () => {
+  it("sin cargo ofrece esperar o enviar ya, con el costo", () => {
+    const h = html({ mixto_atrasado: mixto(null) });
+    expect(h).toContain(ESPERAR);
+    expect(h).toContain(ENVIAR_YA);
+  });
+
+  it("con el cargo pendiente y vigente oculta la tarjeta: el pago vigente es ese cargo", () => {
+    const vigente = mixto({ monto: 200, vence_en: "2099-01-01T18:00:00Z", estado: "pendiente" });
+    const h = html({ mixto_atrasado: vigente, pago: pago() });
+    expect(h).not.toContain(ESPERAR);
+    expect(h).toContain("Paga el envío de tus piezas en existencia");
+  });
+
+  it("con el cargo vencido que el cron aún no cierra vuelve a ofrecer las dos opciones y no pide pagarlo", () => {
+    const vencido = mixto({ monto: 200, vence_en: "2020-01-01T18:00:00Z", estado: "pendiente" });
+    const h = html({ mixto_atrasado: vencido, pago: pago({ vence_en: "2020-01-01T18:00:00Z" }) });
+    expect(h).toContain(ESPERAR);
+    expect(h).toContain(ENVIAR_YA);
+    expect(h).not.toContain("Paga el envío de tus piezas en existencia");
+  });
+
+  it("un cargo vencido con comprobante en revisión sigue mostrando la revisión", () => {
+    const vencido = mixto({ monto: 200, vence_en: "2020-01-01T18:00:00Z", estado: "pendiente" });
+    const enRevision = pago({
+      vence_en: "2020-01-01T18:00:00Z",
+      ronda: [{ id: null, subido_en: "2026-11-29T10:00:00Z", estado: "en_revision", propio: true }],
+    });
+    expect(html({ mixto_atrasado: vencido, pago: enRevision })).toContain("Comprobante en revisión");
+  });
+
+  it("con el cargo aprobado solo confirma que se enviará", () => {
+    const h = html({ mixto_atrasado: mixto({ monto: 200, vence_en: null, estado: "aprobado" }) });
+    expect(h).not.toContain(ESPERAR);
+    expect(h).toContain("Recibimos el pago del envío de tus piezas en existencia");
+  });
+
+  it("sin mixto atrasado no pinta la tarjeta", () => {
+    expect(html({ mixto_atrasado: null })).not.toContain(ESPERAR);
+  });
+});
+
+describe("EleccionCompensacion · saldo a favor por reclamar", () => {
+  const comp = (extra: Partial<CompensacionMiPedido> = {}): CompensacionMiPedido => ({
+    id: "c1", causa: "excedente", monto_de_pago: 100, monto_de_saldo: 0, bono_pct: 0,
+    opciones: ["reembolso", "credito"], estado: "credito_pendiente_cuenta", requiere_codigo: true,
+    requiere_sesion: true, sin_caducidad: false, reembolso_por: "transferencia", ...extra,
+  });
+  const eleccion = (haySesion: boolean) =>
+    renderToStaticMarkup(
+      createElement(EleccionCompensacion, {
+        numero: "SK-01023", c: comp(), porSesion: false, haySesion, activo: true,
+      }),
+    );
+
+  it("la invitada ve cómo usarlo: crear cuenta o iniciar sesión con el correo del pedido", () => {
+    const h = eleccion(false);
+    expect(h).toContain("Tienes $100.00 de saldo a favor");
+    expect(h).toContain("crea una cuenta o inicia sesión con el correo de este pedido");
+    expect(h).toContain("Crear mi cuenta");
+  });
+
+  it("con sesión ofrece pasarlo a su cuenta", () => {
+    expect(eleccion(true)).toContain("Pasar el saldo a favor a mi cuenta");
+  });
+
+  it("al elegir (esperando_eleccion) ofrece cada opción con su texto, y la de Mercado Pago sin CLABE", () => {
+    const e = (c: Partial<CompensacionMiPedido>) =>
+      renderToStaticMarkup(
+        createElement(EleccionCompensacion, {
+          numero: "SK-01023",
+          c: comp({ estado: "esperando_eleccion", opciones: ["reembolso", "credito", "esperar"], ...c }),
+          porSesion: false, haySesion: false, activo: true,
+        }),
+      );
+    const transferencia = e({});
+    expect(transferencia).toContain("Reembolso a mi cuenta bancaria");
+    expect(transferencia).toContain("Saldo a favor en la tienda");
+    expect(transferencia).toContain("Prefiero esperar");
+    const mp = e({ reembolso_por: "mercadopago" });
+    expect(mp).toContain("Reembolso a mi cuenta de Mercado Pago");
+    expect(mp).not.toContain("Reembolso a mi cuenta bancaria");
+  });
+});
+
+describe("CancelarCompra · devolución compensada (revisión final 3g)", () => {
+  const devolucion = { id: "d1", estado: "compensada" as const, devolver_hasta: null, enviar_antes_de: null };
+  const comp = (estado: CompensacionMiPedido["estado"]): CompensacionMiPedido => ({
+    id: "c1", causa: "revocacion", monto_de_pago: 300, monto_de_saldo: 0, bono_pct: 0,
+    opciones: ["reembolso", "credito"], estado, requiere_codigo: true, requiere_sesion: false,
+    sin_caducidad: false, reembolso_por: "transferencia",
+  });
+  const enDevolucion = (compensaciones: CompensacionMiPedido[]) =>
+    html({ estado: "entregado", paso: "entregado", cancelar: cancelar({ puede_cancelar: false, devolucion }), compensaciones });
+
+  it("con la compensación por elegir, manda a elegir arriba", () => {
+    expect(enDevolucion([comp("esperando_eleccion")])).toContain("elige arriba cómo recibir tu dinero");
+  });
+
+  it("ya elegida, no da una instrucción que ya no aplica: dice que el reembolso está en proceso", () => {
+    for (const estado of ["por_transferir", "transferido", "credito_emitido"] as const) {
+      const h = enDevolucion([comp(estado)]);
+      expect(h, estado).not.toContain("elige arriba");
+      expect(h, estado).toContain("Tu reembolso está en proceso");
+    }
+  });
+});

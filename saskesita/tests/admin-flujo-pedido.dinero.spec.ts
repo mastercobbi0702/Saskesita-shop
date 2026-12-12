@@ -31,6 +31,8 @@ import {
   inventarioDe,
   limpiarTodo,
 } from "./helpers/siembra";
+import { conComprobante } from "./helpers/pedido-confiable";
+import { aprobarEnTarjeta, rechazarEnTarjeta, tarjetaDe } from "./helpers/panel-cobro";
 
 const CLAVE_CARRITO = "saskesita_carrito_v1";
 const CLAVE_COOKIES = "saskesita_cookies_v1";
@@ -115,7 +117,7 @@ async function crearPedidoPublico(
       .check({ force: true });
 
     await pagina.getByRole("button", { name: /Confirmar pedido/ }).click();
-    await pagina.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await pagina.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
 
     const numero = pagina.url().split("/").pop()!;
     expect(numero).toMatch(/^SK-\d+$/);
@@ -171,33 +173,22 @@ test.describe("E2E · operación admin del pedido (aprueba/rechaza y envía)", (
       email: `${MARCA}-flujo@saskesita.test`,
     });
 
-    // BD: el pedido nace en la bandeja de validación con la unidad RESERVADA
-    // (aún no vendida: el stock real no baja hasta aprobar el pago).
+    // BD: el pedido nace esperando su comprobante (0036) con la unidad
+    // RESERVADA (aún no vendida: el stock real no baja hasta aprobar el pago).
+    // El conComprobante de 3a, más abajo, lo pasa a por_validar antes del panel.
     const antes = await pedidoPorNumero(numero);
     expect(antes).not.toBeNull();
-    expect(antes!.estado).toBe("por_validar");
+    expect(antes!.estado).toBe("pendiente_pago");
     const invAntes = await inventarioDe(v.varianteId);
     expect(invAntes.stock_actual).toBe(10);
     expect(invAntes.stock_reservado).toBe(1);
+    // 0036: el «Aprobar» viejo exige un comprobante en revisión (trg_pagos_guarda).
+    const { data: pagoFlujo } = await admin().from("pagos").select("id").eq("pedido_id", antes!.id).single();
+    await conComprobante(pagoFlujo!.id as string);
 
-    // Bandeja de validación de pagos: aprobar la transferencia del pedido.
-    await page.goto("/panel/validacion-pagos");
-    const tarjeta = page
-      .getByRole("listitem")
-      .filter({ hasText: `Pedido #${numero}` });
-    await expect(tarjeta).toBeVisible();
-    // El click puede caer ANTES de que el panel hidrate (el onClick aún no
-    // existe) y se pierde sin efecto. Reintenta hasta que la acción surta
-    // efecto; `validar_pago` es idempotente, un doble click es inocuo.
-    await expect(async () => {
-      if ((await tarjeta.count()) > 0) {
-        await tarjeta
-          .getByRole("button", { name: /Aprobar/ })
-          .click({ timeout: 2_000 });
-      }
-      // Al aprobar, la tarjeta sale de la bandeja (router.refresh).
-      await expect(tarjeta).toHaveCount(0, { timeout: 5_000 });
-    }).toPass({ timeout: 30_000 });
+    // «Comprobantes»: aprobar la ronda con el monto que coincide.
+    await page.goto(`/panel/validacion-pagos?pedido=${antes!.id}`);
+    await aprobarEnTarjeta(tarjetaDe(page, numero));
 
     // BD: pedido pagado, pago aprobado y la reserva MATERIALIZADA (10→9, 1→0).
     const pagado = await pedidoPorNumero(numero);
@@ -270,7 +261,7 @@ test.describe("E2E · operación admin del pedido (aprueba/rechaza y envía)", (
     expect(enviado!.guia_tracking).toBe(guia);
   });
 
-  test("rechazar la transferencia libera la reserva y regresa el pedido a pendiente de pago", async ({
+  test("rechazar la ronda conserva el pago y la reserva y le da 48 h más", async ({
     page,
     browser,
   }) => {
@@ -285,40 +276,27 @@ test.describe("E2E · operación admin del pedido (aprueba/rechaza y envía)", (
       cantidad: 2,
       email: `${MARCA}-rechazo@saskesita.test`,
     });
-
-    // BD: dos unidades reservadas al crear el pedido.
-    const invAntes = await inventarioDe(v.varianteId);
-    expect(invAntes.stock_actual).toBe(8);
-    expect(invAntes.stock_reservado).toBe(2);
-
-    // Bandeja de validación: rechazar el pago del pedido.
-    await page.goto("/panel/validacion-pagos");
-    const tarjeta = page
-      .getByRole("listitem")
-      .filter({ hasText: `Pedido #${numero}` });
-    await expect(tarjeta).toBeVisible();
-    // Mismo patrón anti-carrera de hidratación que en "Aprobar".
-    await expect(async () => {
-      if ((await tarjeta.count()) > 0) {
-        await tarjeta
-          .getByRole("button", { name: /Rechazar/ })
-          .click({ timeout: 2_000 });
-      }
-      await expect(tarjeta).toHaveCount(0, { timeout: 5_000 });
-    }).toPass({ timeout: 30_000 });
-
-    // BD: pago rechazado, pedido de vuelta a pendiente_pago y la reserva
-    // LIBERADA sin tocar el stock real (8 se conserva, reservado 2→0).
-    const pedido = await pedidoPorNumero(numero);
-    expect(pedido!.estado).toBe("pendiente_pago");
+    const ped = await pedidoPorNumero(numero);
     const { data: pago } = await admin()
       .from("pagos")
-      .select("estado")
-      .eq("pedido_id", pedido!.id)
+      .select("id")
+      .eq("pedido_id", ped!.id)
       .single();
-    expect(pago!.estado).toBe("rechazado");
-    const invDespues = await inventarioDe(v.varianteId);
-    expect(invDespues.stock_actual).toBe(8);
-    expect(invDespues.stock_reservado).toBe(0);
+    await conComprobante(pago!.id as string);
+
+    await page.goto(`/panel/validacion-pagos?pedido=${ped!.id}`);
+    await rechazarEnTarjeta(tarjetaDe(page, numero), "No se ve el monto en la imagen");
+
+    expect((await pedidoPorNumero(numero))!.estado).toBe("pendiente_pago");
+    const { data: despues } = await admin()
+      .from("pagos")
+      .select("estado, vence_en")
+      .eq("id", pago!.id)
+      .single();
+    expect(despues!.estado).toBe("pendiente");
+    expect(Date.parse(despues!.vence_en as string)).toBeGreaterThanOrEqual(
+      Date.now() + 47 * 3_600_000,
+    );
+    expect(await inventarioDe(v.varianteId)).toEqual({ stock_actual: 8, stock_reservado: 2 });
   });
 });

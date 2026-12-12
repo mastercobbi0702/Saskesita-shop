@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-/** Un enlace de la navegación del panel (etiqueta + destino). */
-export type EnlacePanel = { etiqueta: string; href: string };
+/** Un enlace de la navegación del panel (etiqueta + destino + contador opcional). */
+export type EnlacePanel = { etiqueta: string; href: string; contador?: number };
 
 /**
  * Navegación del panel de administración con resaltado del item activo
@@ -29,21 +29,26 @@ export function NavPanel({ enlaces }: { enlaces: EnlacePanel[] }) {
         const activo =
           enlace.href === "/panel"
             ? pathname === "/panel"
-            : pathname === enlace.href ||
-              pathname.startsWith(`${enlace.href}/`);
+            : pathname === enlace.href || pathname.startsWith(`${enlace.href}/`);
         return (
           <Link
             prefetch={false}
             key={enlace.href}
             href={enlace.href}
             aria-current={activo ? "page" : undefined}
+            // El nombre accesible lleva el contador entero; un <span class="sr-only"> daría
+            // «Comprobantes , 2 por revisar» (Chromium separa con espacio lo posicionado).
+            aria-label={enlace.contador ? `${enlace.etiqueta}, ${enlace.contador} por revisar` : undefined}
             className={`whitespace-nowrap rounded-sm px-3 py-2 text-sm transition-colors ${
-              activo
-                ? "bg-rosa-suave font-medium text-tinta"
-                : "text-gris hover:bg-rosa-suave hover:text-tinta"
+              activo ? "bg-rosa-suave font-medium text-tinta" : "text-gris hover:bg-rosa-suave hover:text-tinta"
             }`}
           >
             {enlace.etiqueta}
+            {enlace.contador ? (
+              <span aria-hidden="true" className="ml-2 rounded-full bg-rosa-vivo px-2 py-0.5 text-xs text-white">
+                {enlace.contador}
+              </span>
+            ) : null}
           </Link>
         );
       })}

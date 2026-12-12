@@ -1,0 +1,172 @@
+import { describe, expect, it } from "vitest";
+import {
+  estadoAviso,
+  hoyCentro,
+  resumenBitacora,
+  resumirAccesos,
+  resumirPreventa,
+  type AvisoDetalle,
+  type RenglonDetalle,
+} from "@/lib/datos/pedido-detalle-admin";
+
+const aviso = (cambios: Partial<AvisoDetalle> = {}): AvisoDetalle => ({
+  id: 1,
+  tipo: "pedido_recibido",
+  para: "clienta",
+  creado_en: "2026-11-28T10:00:00Z",
+  enviado_en: null,
+  descartado_en: null,
+  ultimo_error: null,
+  rebotado_en: null,
+  intentos: 0,
+  ...cambios,
+});
+
+describe("estadoAviso", () => {
+  it("distingue enviado, rebotado, descartado con su motivo y pendiente", () => {
+    expect(estadoAviso(aviso({ enviado_en: "x" }))).toBe("Enviado");
+    expect(estadoAviso(aviso({ enviado_en: "x", rebotado_en: "y" }))).toBe("Rebotó");
+    expect(estadoAviso(aviso({ descartado_en: "x", ultimo_error: "inactivo" }))).toBe("Descartado · inactivo");
+    expect(estadoAviso(aviso())).toBe("Pendiente");
+    expect(estadoAviso(aviso({ intentos: 2 }))).toBe("Pendiente · 2 intento(s)");
+  });
+});
+
+describe("resumenBitacora", () => {
+  const e = { id: 1, creado_en: "2026-11-28T10:00:00Z", datos_antes: null, datos_despues: null };
+  it("resume la creación, los cambios de estado y la corrección del correo", () => {
+    expect(resumenBitacora({ ...e, tabla: "pedidos", accion: "INSERT" })).toBe("Pedido creado");
+    expect(
+      resumenBitacora({ ...e, tabla: "pedidos", accion: "UPDATE", datos_antes: { estado: "pagado" }, datos_despues: { estado: "enviado" } }),
+    ).toBe("Pedido: pagado → enviado");
+    expect(
+      resumenBitacora({ ...e, tabla: "pagos", accion: "UPDATE", datos_antes: { estado: "pendiente" }, datos_despues: { estado: "aprobado" } }),
+    ).toBe("Pago: pendiente → aprobado");
+    expect(resumenBitacora({ ...e, tabla: "pedidos", accion: "CORREGIR_CORREO" })).toBe("Se corrigió el correo");
+    expect(resumenBitacora({ ...e, tabla: "pagos", accion: "UPDATE" })).toBe("pagos · UPDATE");
+  });
+});
+
+const renglon = (cambios: Partial<RenglonDetalle> = {}): RenglonDetalle => ({
+  id: "r",
+  producto_nombre: "Figura",
+  variante_desc: null,
+  cantidad: 1,
+  es_preventa: true,
+  saldo_monto: 500,
+  llegada_prometida: "2026-11-20",
+  llegada_registrada_en: null,
+  cancelado_en: null,
+  cancelacion_causa: null,
+  ...cambios,
+});
+
+describe("resumirPreventa", () => {
+  it("separa lo que falta por llegar (también con saldo 0) de lo que llegó o se canceló", () => {
+    const r = resumirPreventa(
+      [
+        renglon({ id: "a" }),
+        renglon({ id: "b", saldo_monto: 0 }),
+        renglon({ id: "c", llegada_registrada_en: "2026-11-25T10:00:00Z" }),
+        renglon({ id: "d", cancelado_en: "2026-11-26T10:00:00Z", cancelacion_causa: "proveedor" }),
+        renglon({ id: "e", es_preventa: false, llegada_prometida: null }),
+      ],
+      "2026-11-28",
+    );
+    expect(r.preventa.map((x) => x.id)).toEqual(["a", "b", "c", "d"]);
+    expect(r.porLlegar.map((x) => x.id)).toEqual(["a", "b"]);
+    expect(r.mixto).toBe(true);
+    expect(r.atrasado).toBe(true);
+  });
+
+  it("no está atrasado el mismo día de la llegada prometida, ni es mixto sin existencia activa", () => {
+    const r = resumirPreventa(
+      [
+        renglon({ llegada_prometida: "2026-11-28" }),
+        renglon({ id: "e", es_preventa: false, llegada_prometida: null, cancelado_en: "2026-11-27T10:00:00Z" }),
+      ],
+      "2026-11-28",
+    );
+    expect(r.atrasado).toBe(false);
+    expect(r.mixto).toBe(false);
+  });
+});
+
+describe("hoyCentro", () => {
+  it("usa la fecha del Centro, no la de UTC", () => {
+    // 03:00 UTC del 29 son las 21:00 del 28 en la Ciudad de México (UTC-6).
+    expect(hoyCentro(new Date("2026-11-29T03:00:00Z"))).toBe("2026-11-28");
+  });
+});
+
+describe("resumenBitacora · lo de existencia (residual 3d n.º 8)", () => {
+  it("dice por qué paquetería y con qué guía salió, que no tiene columna propia", () => {
+    expect(
+      resumenBitacora({
+        id: 2,
+        creado_en: "2026-11-28T10:00:00Z",
+        tabla: "pedidos",
+        accion: "ENVIAR_EXISTENCIA",
+        datos_antes: null,
+        datos_despues: { paqueteria: "estafeta", guia: "EST123456" },
+      }),
+    ).toBe("Lo de existencia salió por Estafeta · guía EST123456");
+  });
+});
+
+describe("resumenBitacora · la clienta pidió lo de existencia (3i n.º 9)", () => {
+  it("PEDIR_ENVIO_EXISTENCIA sale con su etiqueta, no en crudo", () => {
+    const e = {
+      id: 3, creado_en: "2026-11-28T10:00:00Z", tabla: "pedidos", accion: "PEDIR_ENVIO_EXISTENCIA",
+      datos_antes: null, datos_despues: { origen: "whatsapp", nota: "Lo quiero ya" },
+    };
+    const texto = resumenBitacora(e);
+    expect(texto).not.toMatch(/PEDIR_ENVIO_EXISTENCIA/);
+    expect(texto).toMatch(/pidió el envío de lo de existencia/);
+  });
+});
+
+/** 3k · Tarea 17 (3i n.º 6): resumirAccesos cuenta solo enlaces vigentes (no vencidos ni revocados). */
+describe("resumirAccesos", () => {
+  const AHORA = Date.parse("2026-11-28T18:00:00Z");
+  const MAS = "2026-12-28T18:00:00Z";
+  const MENOS = "2026-10-28T18:00:00Z";
+  const falso = (data: unknown, error: unknown = null) =>
+    ({ from: () => ({ select: () => ({ eq: async () => ({ data, error }) }) }) }) as never;
+  const fila = (extra: Record<string, unknown> = {}) => ({ expira_en: MAS, ultimo_uso_en: null, revocado_en: null, ...extra });
+
+  it("sin cliente de servicio o con error de lectura devuelve null (no un resumen vacío)", async () => {
+    expect(await resumirAccesos(null, "p", AHORA)).toBeNull();
+    expect(await resumirAccesos(falso(null, { message: "x" }), "p", AHORA)).toBeNull();
+    expect(await resumirAccesos(falso(null), "p", AHORA)).toBeNull();
+  });
+
+  it("vigente: sin vencer ni revocar", async () => {
+    expect(await resumirAccesos(falso([fila()]), "p", AHORA)).toEqual({ total: 1, vigentes: 1, ultimoUsoEn: null });
+  });
+
+  it("vencido: expira_en en el pasado no es vigente", async () => {
+    expect(await resumirAccesos(falso([fila({ expira_en: MENOS })]), "p", AHORA)).toMatchObject({ total: 1, vigentes: 0 });
+  });
+
+  it("revocado: aunque no haya vencido, no es vigente", async () => {
+    expect(await resumirAccesos(falso([fila({ revocado_en: MENOS })]), "p", AHORA)).toMatchObject({ total: 1, vigentes: 0 });
+  });
+
+  it("usado: el último uso es el más reciente de todos, y un enlace usado puede seguir vigente", async () => {
+    const filas = [
+      fila({ ultimo_uso_en: "2026-11-01T10:00:00Z" }),
+      fila({ ultimo_uso_en: "2026-11-20T10:00:00Z", expira_en: MENOS }),
+      fila(),
+    ];
+    expect(await resumirAccesos(falso(filas), "p", AHORA)).toEqual({
+      total: 3,
+      vigentes: 2,
+      ultimoUsoEn: "2026-11-20T10:00:00Z",
+    });
+  });
+
+  it("sin accesos: total 0", async () => {
+    expect(await resumirAccesos(falso([]), "p", AHORA)).toEqual({ total: 0, vigentes: 0, ultimoUsoEn: null });
+  });
+});

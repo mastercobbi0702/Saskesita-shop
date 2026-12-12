@@ -12,6 +12,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, anonimo } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
+import { crearPedidoMercadoPago } from "../helpers/pedido-y-pago";
 import {
   asegurarConfig,
   crearVariante,
@@ -56,11 +57,7 @@ describe.skipIf(!HAY_DB)("Integración · reembolso MP (0028 · C-008)", () => {
     const v = await crearVariante({ precio: 850, stock: 10 });
 
     // Compra con Mercado Pago (queda 'pendiente_pago', reserva 1 unidad).
-    const { data } = await anonimo().rpc("crear_pedido", {
-      payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
-        metodo: "mercadopago",
-      }),
-    });
+    const data = await crearPedidoMercadoPago(payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]));
     const numero = (data as { numero: string }).numero;
 
     // El webhook confirma el pago: la reserva pasa a VENTA (stock 10 → 9).
@@ -90,11 +87,7 @@ describe.skipIf(!HAY_DB)("Integración · reembolso MP (0028 · C-008)", () => {
 
   it("es idempotente: una segunda reversión no repone stock de más", async () => {
     const v = await crearVariante({ precio: 850, stock: 10 });
-    const { data } = await anonimo().rpc("crear_pedido", {
-      payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 2 }], {
-        metodo: "mercadopago",
-      }),
-    });
+    const data = await crearPedidoMercadoPago(payloadPedido([{ variante_id: v.varianteId, cantidad: 2 }]));
     const numero = (data as { numero: string }).numero;
     await admin().rpc("confirmar_pago_externo", {
       p_numero: numero,

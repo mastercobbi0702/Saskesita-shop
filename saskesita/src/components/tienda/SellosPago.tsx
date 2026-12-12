@@ -7,9 +7,10 @@ import type { ReactNode } from "react";
  * externos ni de las marcas oficiales a color. Componente presentacional puro.
  *
  * `mpActivo` decide QUÉ sellos se muestran, para no prometer métodos que no se
- * ofrecen: con Mercado Pago activo se muestran Visa/Mastercard/OXXO/Mercado
- * Pago; sin él, solo Transferencia y Contra entrega (lo que realmente acepta la
- * tienda). Quien lo renderiza pasa el flag (`mercadoPagoActivo()` en servidor).
+ * ofrecen: con Mercado Pago activo se agregan Visa/Mastercard/Mercado Pago a
+ * Transferencia y Contra entrega; sin él, solo esos dos (lo que realmente
+ * acepta la tienda). Quien lo renderiza pasa el flag (`mercadoPagoActivo(config)`
+ * en servidor).
  */
 
 /** Pill base de cada sello: marco redondeado + contenido centrado. */
@@ -93,7 +94,7 @@ export default function SellosPago({
     <span
       className={`inline-flex flex-wrap items-center gap-[6px] ${className ?? ""}`.trim()}
     >
-      {mpActivo ? (
+      {mpActivo && (
         <>
           <Sello ancho={38} nombre="Visa">
             <TextoSello ancho={38} texto="VISA" largo={22} cursiva />
@@ -115,28 +116,22 @@ export default function SellosPago({
               fillOpacity="0.3"
             />
           </Sello>
-          <Sello ancho={40} nombre="OXXO">
-            <TextoSello ancho={40} texto="OXXO" largo={24} />
-          </Sello>
           <Sello ancho={72} nombre="Mercado Pago">
             <TextoSello ancho={72} texto="MERCADO PAGO" largo={58} tamano={7} />
           </Sello>
         </>
-      ) : (
-        <>
-          <Sello ancho={80} nombre="Transferencia bancaria">
-            <TextoSello ancho={80} texto="TRANSFERENCIA" largo={64} tamano={7} />
-          </Sello>
-          <Sello ancho={84} nombre="Pago contra entrega">
-            <TextoSello
-              ancho={84}
-              texto="CONTRA ENTREGA"
-              largo={68}
-              tamano={7}
-            />
-          </Sello>
-        </>
       )}
+      <Sello ancho={80} nombre="Transferencia bancaria">
+        <TextoSello ancho={80} texto="TRANSFERENCIA" largo={64} tamano={7} />
+      </Sello>
+      <Sello ancho={84} nombre="Pago contra entrega">
+        <TextoSello
+          ancho={84}
+          texto="CONTRA ENTREGA"
+          largo={68}
+          tamano={7}
+        />
+      </Sello>
     </span>
   );
 }

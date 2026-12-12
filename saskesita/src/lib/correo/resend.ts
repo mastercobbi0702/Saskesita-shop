@@ -24,20 +24,30 @@ function remitente(): string {
 }
 
 interface OpcionesCorreo {
-  para: string;
+  para: string | string[];
   asunto: string;
   html: string;
+  /** Versión de texto plano (los avisos de la bandeja la llevan siempre). */
+  texto?: string;
+  /** Dirección para responder (el correo de contacto de la tienda). */
+  responderA?: string;
+  /** `Idempotency-Key` de Resend: el mismo aviso nunca sale dos veces. */
+  llaveIdempotencia?: string;
 }
 
 /**
- * Envía un correo. Devuelve `{ ok }`. Nunca lanza: un fallo de correo no debe
- * tumbar el flujo de negocio (el pedido ya se creó, etc.).
+ * Envía un correo. Devuelve `{ ok, status, codigo }` (`codigo` = el `name` del error de
+ * Resend, p. ej. `concurrent_idempotent_requests`). Nunca lanza: un fallo de correo
+ * no debe tumbar el flujo de negocio (el pedido ya se creó, etc.).
  */
 export async function enviarCorreo({
   para,
   asunto,
   html,
-}: OpcionesCorreo): Promise<{ ok: boolean }> {
+  texto,
+  responderA,
+  llaveIdempotencia,
+}: OpcionesCorreo): Promise<{ ok: boolean; status?: number; codigo?: string }> {
   const clave = process.env.RESEND_API_KEY;
   if (!clave) return { ok: false }; // correo desactivado
 
@@ -47,17 +57,21 @@ export async function enviarCorreo({
       headers: {
         Authorization: `Bearer ${clave}`,
         "Content-Type": "application/json",
+        ...(llaveIdempotencia ? { "Idempotency-Key": llaveIdempotencia } : {}),
       },
       body: JSON.stringify({
         from: remitente(),
         to: para,
         subject: asunto,
         html,
+        ...(texto ? { text: texto } : {}),
+        ...(responderA ? { reply_to: responderA } : {}),
       }),
       // Timeout duro: si Resend no responde en 8 s, abortamos en vez de colgar
       // la petición (el correo es best-effort y el flujo no debe esperarlo).
       signal: AbortSignal.timeout(8000),
     });
+    let codigo: string | undefined;
     if (!res.ok) {
       // Registramos el fallo para poder diagnosticarlo (p. ej. dominio del
       // remitente sin verificar en Resend). Sigue siendo best-effort: no rompe.
@@ -67,8 +81,14 @@ export async function enviarCorreo({
         asunto,
         detalle: detalle.slice(0, 500),
       });
+      try {
+        const nombre = (JSON.parse(detalle) as { name?: unknown }).name;
+        if (typeof nombre === "string") codigo = nombre;
+      } catch {
+        // el cuerpo no era JSON: sin código
+      }
     }
-    return { ok: res.ok };
+    return { ok: res.ok, status: res.status, ...(codigo ? { codigo } : {}) };
   } catch (e) {
     log("warn", "correo.envio_excepcion", {
       asunto,

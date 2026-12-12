@@ -1,0 +1,305 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { avisoDelRechazo } from "@/lib/comprobantes/revision";
+import {
+  aprobarRevisionAction,
+  cerrarRevisionSinAvisoAction,
+  rechazarRevisionAction,
+  type ModoAprobacion,
+  type MotivoCierre,
+} from "@/lib/datos/acciones-revision";
+import type { FilaRonda } from "@/lib/datos/comprobantes-admin";
+import { pesos } from "@/lib/formato";
+import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
+import { useAhoraLocal } from "../../_componentes/ahora-local";
+
+type Abierto = null | "aprobar" | "compensar" | "rechazar" | "cerrar";
+
+const TEXTO_CAIDA = "El pedido se cancela y se libera lo apartado: se registra el pago y nace una compensación para la clienta.";
+
+const MOTIVOS_CIERRE: { valor: MotivoCierre; texto: string }[] = [
+  { valor: "no_corresponde", texto: "No corresponde a este pedido" },
+  { valor: "duplicado", texto: "Está duplicado" },
+  { valor: "sin_deposito_en_estado_de_cuenta", texto: "No aparece en mi estado de cuenta" },
+];
+
+/**
+ * Acciones de una ronda (spec §8.1 «Botones», §3.6). «Registrar el pago y
+ * compensar» sobre un pedido abierto y «Cerrar sin aviso» son de la
+ * administradora; en un tardío las dos opciones de cobro las ve también la
+ * auxiliar. La BD vuelve a revisar el rol de cada una.
+ */
+export function AccionesRonda({
+  fila,
+  tardio,
+  esAdministradora,
+  motivoNoReactivable,
+}: {
+  fila: FilaRonda;
+  tardio: boolean;
+  esAdministradora: boolean;
+  motivoNoReactivable: string | null;
+}) {
+  const { pendiente, error, ejecutar, avisar } = useAccionPanel();
+  const [abierto, setAbierto] = useState<Abierto>(null);
+  const [coincide, setCoincide] = useState(true);
+  const [recibido, setRecibido] = useState("");
+  const [referencia, setReferencia] = useState("");
+  const [fechaTransferencia, setFechaTransferencia] = useState("");
+  const [motivo, setMotivo] = useState("");
+  const [incompleto, setIncompleto] = useState(false);
+  const [faltante, setFaltante] = useState("");
+  const [motivoCierre, setMotivoCierre] = useState<MotivoCierre>("no_corresponde");
+  const [nota, setNota] = useState("");
+  const ahora = useAhoraLocal();
+  // El botón que se pulsó desaparece al cambiar de vista: el foco pasa a la vista nueva (no a <body>).
+  const vista = useRef<HTMLDivElement>(null);
+  const vistaPrevia = useRef(abierto);
+  useEffect(() => {
+    if (vistaPrevia.current === abierto) return;
+    vistaPrevia.current = abierto;
+    vista.current?.focus();
+  }, [abierto]);
+
+  const base = {
+    pagoId: fila.pago_id,
+    pedidoId: fila.pedido_id,
+    comprobanteIds: fila.comprobantes.map((c) => c.id),
+  };
+
+  function abrir(cual: Abierto) {
+    avisar(null);
+    setAbierto(cual);
+  }
+
+  function aprobar(modo: ModoAprobacion) {
+    const monto = coincide ? fila.monto : Number(recibido);
+    if (!Number.isFinite(monto) || monto <= 0) return avisar("Escribe el monto que recibiste.");
+    ejecutar(
+      () =>
+        aprobarRevisionAction({
+          ...base,
+          montoRecibido: monto,
+          referencia,
+          modo,
+          fechaTransferencia: fechaTransferencia || null,
+        }),
+      // Con el pedido abierto, compensar es una caída total (_caida_total): se cancela y se libera lo apartado.
+      modo === "registrar_y_compensar" && !tardio ? `¿Registrar el pago y compensar? ${TEXTO_CAIDA}` : undefined,
+    );
+  }
+
+  function rechazar() {
+    const falta = Number(faltante);
+    if (motivo.trim().length < 5) return avisar("Escribe el motivo (5 caracteres o más).");
+    if (incompleto && !(falta > 0)) return avisar("Escribe cuánto falta.");
+    ejecutar(() =>
+      rechazarRevisionAction({
+        ...base,
+        motivo,
+        montoIncompleto: incompleto,
+        faltante: incompleto ? falta : null,
+      }),
+    );
+  }
+
+  function cerrar() {
+    if (nota.trim().length < 5) return avisar("Escribe una nota (5 caracteres o más).");
+    ejecutar(() => cerrarRevisionSinAvisoAction({ pagoId: fila.pago_id, motivo: motivoCierre, nota }));
+  }
+
+  const volver = (
+    <button type="button" className={CLASES.secundario} disabled={pendiente} onClick={() => abrir(null)}>
+      Volver
+    </button>
+  );
+
+  if (abierto === "aprobar" || abierto === "compensar") {
+    const compensar = abierto === "compensar";
+    return (
+      <div ref={vista} tabIndex={-1} className="mt-4 space-y-3 border-t border-linea pt-4">
+        <p className={CLASES.titulo}>
+          {compensar ? "Registrar el pago y compensar" : tardio ? "Reactivar" : "Aprobar"}
+        </p>
+        <label className="flex items-center gap-2 text-sm text-tinta">
+          <input type="checkbox" checked={coincide} onChange={(e) => setCoincide(e.target.checked)} />
+          ¿El monto coincide? Se esperaban {pesos(fila.monto)}
+        </label>
+        {!coincide ? (
+          <label className="block">
+            <span className={CLASES.etiqueta}>Monto recibido</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="0.01"
+              value={recibido}
+              onChange={(e) => setRecibido(e.target.value)}
+              className={CLASES.campo}
+            />
+          </label>
+        ) : null}
+        <label className="block">
+          <span className={CLASES.etiqueta}>Clave de rastreo (opcional)</span>
+          <input
+            value={referencia}
+            maxLength={120}
+            onChange={(e) => setReferencia(e.target.value)}
+            className={CLASES.campo}
+          />
+        </label>
+        {tardio || compensar ? (
+          <label className="block">
+            <span className={CLASES.etiqueta}>Fecha de la transferencia (de tu estado de cuenta)</span>
+            <input
+              type="date"
+              max={ahora?.slice(0, 10)}
+              value={fechaTransferencia}
+              onChange={(e) => setFechaTransferencia(e.target.value)}
+              className={CLASES.campo}
+            />
+          </label>
+        ) : null}
+        {compensar ? (
+          <p className="text-xs text-gris">
+            {tardio
+              ? "El pedido no se surte: se registra el pago y nace una compensación para la clienta."
+              : TEXTO_CAIDA}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={CLASES.aprobar}
+            disabled={pendiente}
+            onClick={() => aprobar(compensar ? "registrar_y_compensar" : "surtir")}
+          >
+            Confirmar aprobación
+          </button>
+          {volver}
+        </div>
+        <MensajesAccion pendiente={pendiente} error={error} />
+      </div>
+    );
+  }
+
+  if (abierto === "rechazar") {
+    return (
+      <div ref={vista} tabIndex={-1} className="mt-4 space-y-3 border-t border-linea pt-4">
+        <p className={CLASES.titulo}>Rechazar la ronda</p>
+        <label className="block">
+          <span className={CLASES.etiqueta}>Motivo (lo verá la clienta)</span>
+          <textarea
+            rows={2}
+            maxLength={500}
+            value={motivo}
+            onChange={(e) => setMotivo(e.target.value)}
+            className={CLASES.campo}
+          />
+        </label>
+        <label className="flex items-center gap-2 text-sm text-tinta">
+          <input type="checkbox" checked={incompleto} onChange={(e) => setIncompleto(e.target.checked)} />
+          Falta dinero (no gasta un intento)
+        </label>
+        {incompleto ? (
+          <label className="block">
+            <span className={CLASES.etiqueta}>Cuánto falta</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="0.01"
+              value={faltante}
+              onChange={(e) => setFaltante(e.target.value)}
+              className={CLASES.campo}
+            />
+          </label>
+        ) : null}
+        <p className="text-xs text-gris">{avisoDelRechazo(fila, tardio)}</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={CLASES.peligro} disabled={pendiente} onClick={rechazar}>
+            Confirmar rechazo
+          </button>
+          {volver}
+        </div>
+        <MensajesAccion pendiente={pendiente} error={error} />
+      </div>
+    );
+  }
+
+  if (abierto === "cerrar") {
+    return (
+      <div ref={vista} tabIndex={-1} className="mt-4 space-y-3 border-t border-linea pt-4">
+        <p className={CLASES.titulo}>Cerrar sin aviso</p>
+        <label className="block">
+          <span className={CLASES.etiqueta}>Motivo del cierre</span>
+          <select
+            value={motivoCierre}
+            onChange={(e) => setMotivoCierre(e.target.value as MotivoCierre)}
+            className={CLASES.campo}
+          >
+            {MOTIVOS_CIERRE.map((mo) => (
+              <option key={mo.valor} value={mo.valor}>
+                {mo.texto}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className={CLASES.etiqueta}>Nota interna</span>
+          <textarea
+            rows={2}
+            maxLength={500}
+            value={nota}
+            onChange={(e) => setNota(e.target.value)}
+            className={CLASES.campo}
+          />
+        </label>
+        <p className="text-xs text-gris">
+          No se manda correo a la clienta. Úsalo solo si no entró dinero; si entró, registra el pago y compensa.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={CLASES.peligro} disabled={pendiente} onClick={cerrar}>
+            Confirmar cierre
+          </button>
+          {volver}
+        </div>
+        <MensajesAccion pendiente={pendiente} error={error} />
+      </div>
+    );
+  }
+
+  const bloqueada = tardio && motivoNoReactivable !== null;
+  return (
+    <div ref={vista} tabIndex={-1} className="mt-4 border-t border-linea pt-4">
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={CLASES.aprobar}
+          disabled={pendiente || bloqueada}
+          onClick={() => abrir("aprobar")}
+        >
+          {tardio ? "✓ Reactivar" : "✓ Aprobar"}
+        </button>
+        <button type="button" className={CLASES.peligro} disabled={pendiente} onClick={() => abrir("rechazar")}>
+          ✕ Rechazar
+        </button>
+      </div>
+      {bloqueada ? <p className="mt-2 text-xs text-gris">{motivoNoReactivable}</p> : null}
+      {tardio || esAdministradora ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" className={CLASES.secundario} disabled={pendiente} onClick={() => abrir("compensar")}>
+            Registrar el pago y compensar
+          </button>
+          {esAdministradora ? (
+            <button type="button" className={CLASES.secundario} disabled={pendiente} onClick={() => abrir("cerrar")}>
+              Cerrar sin aviso
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <MensajesAccion pendiente={pendiente} error={error} />
+    </div>
+  );
+}

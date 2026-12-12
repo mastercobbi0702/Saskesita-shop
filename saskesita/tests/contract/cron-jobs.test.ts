@@ -14,15 +14,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // de test: lo neutralizamos, igual que en rate-limit/webhook.
 vi.mock("server-only", () => ({}));
 
-const { crearClienteAdminMock, capturarErrorMock } = vi.hoisted(() => ({
+const { crearClienteAdminMock, capturarErrorMock, procesarAvisosMock } = vi.hoisted(() => ({
   crearClienteAdminMock: vi.fn(),
   capturarErrorMock: vi.fn(),
+  procesarAvisosMock: vi.fn(async () => ({ enviados: 0, fallidos: 0 })),
 }));
 
 vi.mock("@/lib/supabase/admin", () => ({
   crearClienteAdmin: crearClienteAdminMock,
 }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: capturarErrorMock }));
+vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: procesarAvisosMock }));
 
 import { GET as liberarReservas } from "@/app/api/cron/liberar-reservas/route";
 import { GET as vencerAnticipos } from "@/app/api/cron/vencer-anticipos/route";
@@ -103,3 +105,29 @@ for (const job of JOBS) {
     });
   });
 }
+
+describe("cron liberar-reservas · pasos de la fase 3f", () => {
+  it("además programa recordatorios y procesa la bandeja (huérfanos apagados)", async () => {
+    const admin = fakeAdmin({ data: 3, error: null });
+    crearClienteAdminMock.mockReturnValue(admin);
+    procesarAvisosMock.mockClear();
+    const res = await liberarReservas(pedir("/api/cron/liberar-reservas", `Bearer ${SECRETO}`));
+    expect(res.status).toBe(200);
+    expect(admin.rpc).toHaveBeenCalledWith("programar_recordatorios");
+    expect(admin.rpc).not.toHaveBeenCalledWith("subidas_huerfanas", expect.anything());
+    expect(procesarAvisosMock).toHaveBeenCalledWith({ limite: 20 });
+    expect(await res.json()).toMatchObject({ ok: true, avisos: { enviados: 0, fallidos: 0 }, huerfanos: null });
+  });
+
+  it("si programar_recordatorios falla, alerta pero no tumba la corrida", async () => {
+    const admin = {
+      rpc: vi.fn(async (fn: string) =>
+        fn === "programar_recordatorios" ? { data: null, error: { message: "boom" } } : { data: 1, error: null },
+      ),
+    };
+    crearClienteAdminMock.mockReturnValue(admin);
+    const res = await liberarReservas(pedir("/api/cron/liberar-reservas", `Bearer ${SECRETO}`));
+    expect(res.status).toBe(200);
+    expect(capturarErrorMock).toHaveBeenCalledWith("cron.programar_recordatorios.fallo", expect.anything());
+  });
+});

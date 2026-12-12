@@ -6,7 +6,7 @@
  * verifica que el checkout cobre HOY solo el anticipo (más el envío) dejando el
  * saldo posterior visible; después comprueba en la BD el reparto exacto
  * (`pedido_items.anticipo_monto` / `saldo_monto`, `pagos.monto`) y el estado
- * del pedido según el método de pago (transferencia → `por_validar`;
+ * del pedido según el método de pago (0036: transferencia → `pendiente_pago`;
  * contra entrega → `preventa_anticipo`).
  *
  * Proyecto Playwright `dinero` (sin sesión). Limpia por MARCA al terminar.
@@ -84,7 +84,8 @@ test.describe("E2E · compra de preventa con anticipo (crea pedido real)", () =>
     // (calculado del anticipo, sin depender de la tarifa de envío en caché).
     await expect(page.getByText("Preventa").first()).toBeVisible();
     await expect(page.getByText(/Llevas preventa/)).toBeVisible();
-    await expect(page.getByText("$500.00")).toBeVisible(); // saldo posterior
+    // exact: «mínimo $500.00 · hasta $1,000.00» (ControlAnticipo) también lo contiene.
+    await expect(page.getByText("$500.00", { exact: true })).toBeVisible(); // saldo posterior
     await expect(page.getByText("A pagar hoy")).toBeVisible();
 
     const email = `${MARCA}-prev1@saskesita.test`;
@@ -94,7 +95,7 @@ test.describe("E2E · compra de preventa con anticipo (crea pedido real)", () =>
       .check({ force: true });
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
-    await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
 
     // La confirmación explica la preventa y el saldo posterior (acotado a
@@ -113,7 +114,7 @@ test.describe("E2E · compra de preventa con anticipo (crea pedido real)", () =>
       .select("id, estado, subtotal, envio_costo, total")
       .eq("numero", numero)
       .single();
-    expect(pedido!.estado).toBe("por_validar"); // transferencia manda sobre preventa
+    expect(pedido!.estado).toBe("pendiente_pago"); // 0036: espera su anticipo
     expect(Number(pedido!.subtotal)).toBe(1000);
     expect(Number(pedido!.envio_costo)).toBe(200);
     expect(Number(pedido!.total)).toBe(1200);

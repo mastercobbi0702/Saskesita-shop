@@ -1,0 +1,404 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Carga } from "@/lib/datos/comprobantes-admin";
+import { paginaSegura } from "@/lib/datos/paginacion";
+import {
+  bpDe,
+  opcionesDevolucion,
+  recibirCancelaElPedido,
+  type CausaCompensacion,
+  type EstadoCompensacion,
+  type OpcionCompensacion,
+  type TipoDevolucion,
+} from "@/lib/reembolsos/presentacion";
+import type { DireccionSnapshot, EstadoPedido, MetodoPago } from "@/types/database";
+
+/**
+ * Cargadores de «Reembolsos y créditos» (spec pedido confiable §8.2). Reciben el
+ * cliente con la sesión de quien mira: la RLS de 0036 deja las compensaciones y
+ * las CLABE solo a la administradora. Distinguen ERROR (`{ok:false}`) de VACÍO.
+ * La CLABE completa nunca sale de aquí: solo sus últimos 4 dígitos.
+ */
+
+export const POR_PAGINA_REEMBOLSOS = 20;
+
+export type PestanaReembolsos =
+  | "por-transferir" | "esperando-eleccion" | "propuestas" | "creditos-pendientes"
+  | "por-atender" | "sistema-anterior" | "devoluciones" | "historial";
+
+export type PestanaCompensaciones = Extract<
+  PestanaReembolsos,
+  "por-transferir" | "esperando-eleccion" | "propuestas" | "creditos-pendientes" | "historial"
+>;
+
+export const PESTANAS_REEMBOLSOS: { clave: PestanaReembolsos; etiqueta: string }[] = [
+  { clave: "por-transferir", etiqueta: "Por transferir" },
+  { clave: "esperando-eleccion", etiqueta: "Esperando elección" },
+  { clave: "propuestas", etiqueta: "Propuestas de retraso" },
+  { clave: "creditos-pendientes", etiqueta: "Saldo a favor pendiente de cuenta" },
+  { clave: "por-atender", etiqueta: "Por atender" },
+  { clave: "sistema-anterior", etiqueta: "Por confirmar (sistema anterior)" },
+  { clave: "devoluciones", etiqueta: "Devoluciones" },
+  { clave: "historial", etiqueta: "Historial" },
+];
+
+export function pestanaReembolsosDe(valor?: string): PestanaReembolsos {
+  return PESTANAS_REEMBOLSOS.find((p) => p.clave === valor)?.clave ?? "por-transferir";
+}
+
+export interface PedidoResumen {
+  id: string;
+  numero: string;
+  email: string;
+  telefono: string | null;
+  nombre: string | null;
+  metodo_pago: MetodoPago | null;
+  estado: EstadoPedido;
+  /** D12: campo calculado de 3b; con "mercadopago" el panel propone devolver por Mercado Pago, sin CLABE. */
+  reembolso_por: "transferencia" | "mercadopago";
+}
+
+interface PedidoCrudo {
+  id: string;
+  numero: string;
+  email: string;
+  telefono: string | null;
+  direccion_envio: DireccionSnapshot | null;
+  metodo_pago: MetodoPago | null;
+  estado: EstadoPedido;
+  reembolso_por?: "transferencia" | "mercadopago" | null;
+}
+
+// reembolso_por: campo calculado de PostgREST (3b, D12).
+const PEDIDO = "id, numero, email, telefono, direccion_envio, metodo_pago, estado, reembolso_por";
+
+function pedidoDe(p: PedidoCrudo): PedidoResumen {
+  return {
+    id: p.id,
+    numero: p.numero,
+    email: p.email,
+    telefono: p.telefono ?? p.direccion_envio?.telefono ?? null,
+    nombre: p.direccion_envio?.nombre_destinatario ?? null,
+    metodo_pago: p.metodo_pago,
+    estado: p.estado,
+    reembolso_por: p.reembolso_por === "mercadopago" ? "mercadopago" : "transferencia",
+  };
+}
+
+/** PostgREST devuelve un 1:1 como objeto o como arreglo según detecte la relación. */
+function uno<T>(v: T | T[] | null | undefined): T | null {
+  return Array.isArray(v) ? (v[0] ?? null) : (v ?? null);
+}
+
+const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+
+export interface FilaCompensacion {
+  id: string;
+  pedido: PedidoResumen;
+  causa: CausaCompensacion;
+  estado: EstadoCompensacion;
+  opciones: OpcionCompensacion[];
+  opcion_elegida: OpcionCompensacion | null;
+  medio_devolucion: "transferencia" | "efectivo" | "mercadopago" | null;
+  monto_de_pago: number;
+  monto_de_saldo: number;
+  monto_bonificacion: number;
+  monto_transferir: number | null;
+  monto_credito: number | null;
+  bono_pct: number;
+  elegido_en: string | null;
+  elegido_por: string | null;
+  disponible_desde: string | null;
+  transferir_antes_de: string | null;
+  transferido_en: string | null;
+  referencia: string | null;
+  tiene_comprobante: boolean;
+  propuesta_en: string | null;
+  reclamado_en: string | null;
+  punto_entrega: string | null;
+  entregado_efectivo_en: string | null;
+  nota: string | null;
+  creado_en: string;
+  cuenta: { clabe_ultimos4: string | null; titular: string | null; banco: string | null } | null;
+}
+
+interface CompensacionCruda {
+  id: string;
+  causa: CausaCompensacion;
+  estado: EstadoCompensacion;
+  opciones: OpcionCompensacion[];
+  opcion_elegida: OpcionCompensacion | null;
+  medio_devolucion: "transferencia" | "efectivo" | "mercadopago" | null;
+  monto_de_pago: number | string;
+  monto_de_saldo: number | string;
+  monto_bonificacion: number | string;
+  monto_transferir: number | string | null;
+  monto_credito: number | string | null;
+  bono_pct: number | string;
+  elegido_en: string | null;
+  elegido_por: string | null;
+  disponible_desde: string | null;
+  transferir_antes_de: string | null;
+  transferido_en: string | null;
+  referencia: string | null;
+  ruta_comprobante_transferencia: string | null;
+  propuesta_en: string | null;
+  reclamado_en: string | null;
+  punto_entrega: string | null;
+  entregado_efectivo_en: string | null;
+  nota: string | null;
+  creado_en: string;
+  pedidos: PedidoCrudo | PedidoCrudo[];
+  compensacion_cuentas:
+    | { clabe_ultimos4: string | null; titular: string | null; banco: string | null }
+    | { clabe_ultimos4: string | null; titular: string | null; banco: string | null }[]
+    | null;
+}
+
+// Sin `clabe`: la CLABE completa solo la pide «Mostrar» (acciones-compensaciones.ts).
+const COLUMNAS_COMPENSACION =
+  "id, causa, estado, opciones, opcion_elegida, medio_devolucion, monto_de_pago, monto_de_saldo, " +
+  "monto_bonificacion, monto_transferir, monto_credito, bono_pct, elegido_en, elegido_por, disponible_desde, " +
+  "transferir_antes_de, transferido_en, referencia, ruta_comprobante_transferencia, propuesta_en, reclamado_en, " +
+  `punto_entrega, entregado_efectivo_en, nota, creado_en, pedidos(${PEDIDO}), ` +
+  "compensacion_cuentas(clabe_ultimos4, titular, banco)";
+
+const ESTADOS_DE: Record<PestanaCompensaciones, EstadoCompensacion[]> = {
+  "por-transferir": ["por_transferir"],
+  "esperando-eleccion": ["esperando_eleccion"],
+  propuestas: ["propuesta"],
+  "creditos-pendientes": ["credito_pendiente_cuenta"],
+  historial: ["transferido", "credito_emitido", "sin_efecto", "cancelada"],
+};
+
+const ORDEN_DE: Record<PestanaCompensaciones, { columna: string; asc: boolean }> = {
+  "por-transferir": { columna: "transferir_antes_de", asc: true },
+  "esperando-eleccion": { columna: "creado_en", asc: true },
+  propuestas: { columna: "propuesta_en", asc: true },
+  "creditos-pendientes": { columna: "creado_en", asc: true },
+  historial: { columna: "actualizado_en", asc: false },
+};
+
+function compensacionDe(c: CompensacionCruda): FilaCompensacion {
+  const cuenta = uno(c.compensacion_cuentas);
+  return {
+    id: c.id,
+    pedido: pedidoDe(uno(c.pedidos) as PedidoCrudo),
+    causa: c.causa,
+    estado: c.estado,
+    opciones: c.opciones,
+    opcion_elegida: c.opcion_elegida,
+    medio_devolucion: c.medio_devolucion,
+    monto_de_pago: Number(c.monto_de_pago),
+    monto_de_saldo: Number(c.monto_de_saldo),
+    monto_bonificacion: Number(c.monto_bonificacion),
+    monto_transferir: num(c.monto_transferir),
+    monto_credito: num(c.monto_credito),
+    bono_pct: Number(c.bono_pct),
+    elegido_en: c.elegido_en,
+    elegido_por: c.elegido_por,
+    disponible_desde: c.disponible_desde,
+    transferir_antes_de: c.transferir_antes_de,
+    transferido_en: c.transferido_en,
+    referencia: c.referencia,
+    tiene_comprobante: Boolean(c.ruta_comprobante_transferencia),
+    propuesta_en: c.propuesta_en,
+    reclamado_en: c.reclamado_en,
+    punto_entrega: c.punto_entrega,
+    entregado_efectivo_en: c.entregado_efectivo_en,
+    nota: c.nota,
+    creado_en: c.creado_en,
+    cuenta: cuenta
+      ? { clabe_ultimos4: cuenta.clabe_ultimos4, titular: cuenta.titular, banco: cuenta.banco }
+      : null,
+  };
+}
+
+export async function cargarCompensaciones(
+  sb: SupabaseClient,
+  pestana: PestanaCompensaciones,
+  pagina = 0,
+  pedidoId?: string,
+): Promise<Carga<FilaCompensacion>> {
+  const desde = paginaSegura(pagina) * POR_PAGINA_REEMBOLSOS;
+  let q = sb
+    .from("compensaciones")
+    .select(COLUMNAS_COMPENSACION, { count: "exact" })
+    .in("estado", ESTADOS_DE[pestana]);
+  if (pedidoId) q = q.eq("pedido_id", pedidoId);
+  const orden = ORDEN_DE[pestana];
+  const { data, error, count } = await q
+    .order(orden.columna, { ascending: orden.asc, nullsFirst: false })
+    .order("id")
+    .range(desde, desde + POR_PAGINA_REEMBOLSOS - 1);
+  if (error || !data) return { ok: false };
+  return {
+    ok: true,
+    total: count ?? data.length,
+    filas: (data as unknown as CompensacionCruda[]).map(compensacionDe),
+  };
+}
+
+export interface FilaPorAtender {
+  pedido: PedidoResumen;
+  cancelado_en: string | null;
+  cancelado_origen: string | null;
+  motivo: string | null;
+  bp: number;
+  opciones: OpcionCompensacion[];
+}
+
+interface PedidoConDinero extends PedidoCrudo {
+  cancelado_en: string | null;
+  cancelado_origen: string | null;
+  motivo_cancelacion: string | null;
+  pagos: { estado: string; monto: number | string; monto_recibido: number | string | null }[];
+  compensaciones: { estado: string; monto_de_pago: number | string }[];
+}
+
+const COLUMNAS_DINERO =
+  `${PEDIDO}, cancelado_en, cancelado_origen, motivo_cancelacion, ` +
+  "pagos(estado, monto, monto_recibido), compensaciones(estado, monto_de_pago)";
+
+const ABIERTAS = new Set(["propuesta", "esperando_eleccion", "por_transferir", "credito_pendiente_cuenta"]);
+const LIMITE_PEDIDOS = 500;
+
+function porAtenderDe(p: PedidoConDinero): FilaPorAtender {
+  return {
+    pedido: pedidoDe(p),
+    cancelado_en: p.cancelado_en,
+    cancelado_origen: p.cancelado_origen,
+    motivo: p.motivo_cancelacion,
+    bp: bpDe(p.pagos ?? [], p.compensaciones ?? []),
+    opciones: opcionesDevolucion(p.metodo_pago),
+  };
+}
+
+function pagina<T>(filas: T[], n: number): Carga<T> {
+  const desde = paginaSegura(n) * POR_PAGINA_REEMBOLSOS;
+  return { ok: true, total: filas.length, filas: filas.slice(desde, desde + POR_PAGINA_REEMBOLSOS) };
+}
+
+/** §8.2: cancelados desde la activación con Bp > 0 y sin compensación abierta. */
+export async function cargarPorAtender(
+  sb: SupabaseClient,
+  desde: string | null,
+  n = 0,
+): Promise<Carga<FilaPorAtender>> {
+  if (!desde) return { ok: true, filas: [], total: 0 };
+  // shortcut: filtra Bp aquí sobre los últimos 500 cancelados desde la activación; si crecen, una vista (Cambios propuestos, C2).
+  const { data, error } = await sb
+    .from("pedidos")
+    .select(COLUMNAS_DINERO)
+    .eq("estado", "cancelado")
+    .gte("cancelado_en", desde)
+    .order("cancelado_en", { ascending: false })
+    .limit(LIMITE_PEDIDOS);
+  if (error || !data) return { ok: false };
+  const filas = (data as unknown as PedidoConDinero[])
+    .filter((p) => !(p.compensaciones ?? []).some((c) => ABIERTAS.has(c.estado)))
+    .map(porAtenderDe)
+    .filter((f) => f.bp > 0);
+  return pagina(filas, n);
+}
+
+/** §8.2: los `requiere_reembolso` de legado que no tienen ninguna compensación (3b, nota 8). */
+export async function cargarSistemaAnterior(sb: SupabaseClient, n = 0): Promise<Carga<FilaPorAtender>> {
+  const { data, error } = await sb
+    .from("pedidos")
+    .select(COLUMNAS_DINERO)
+    .eq("requiere_reembolso", true)
+    .order("creado_en")
+    .limit(LIMITE_PEDIDOS);
+  if (error || !data) return { ok: false };
+  const filas = (data as unknown as PedidoConDinero[])
+    .filter((p) => (p.compensaciones ?? []).every((c) => c.estado === "cancelada" || c.estado === "sin_efecto"))
+    .map(porAtenderDe);
+  return pagina(filas, n);
+}
+
+export interface RenglonDevolucion {
+  id: string;
+  producto_nombre: string;
+  variante_desc: string | null;
+  cantidad: number;
+  cancelado_en: string | null;
+  es_preventa: boolean;
+}
+
+export interface FilaDevolucion {
+  id: string;
+  pedido: PedidoResumen;
+  renglones: RenglonDevolucion[];
+  tipo: TipoDevolucion;
+  estado: "solicitada" | "recibida";
+  pedido_item_ids: string[] | null;
+  solicitada_en: string;
+  avisado_en: string;
+  origen_aviso: "mi_pedido" | "correo" | "whatsapp";
+  enviado_en: string | null;
+  guia_regreso: string | null;
+  medio_regreso: "paqueteria" | "en_persona" | null;
+  punto_entrega: string | null;
+  responder_antes_de: string | null;
+  recibida_en: string | null;
+  evidencias: string | null;
+  nota: string | null;
+  /** Lo pagado que falta compensar: el tope de una compensación manual (A.2). */
+  bp: number;
+  /** «Marcar recibida» (revocación) cancela el pedido: la regla de `marcar_devolucion_recibida`, calculada aquí. */
+  cancela_al_recibir: boolean;
+}
+
+type PedidoDeDevolucion = PedidoConDinero & {
+  existencia_enviada_en: string | null;
+  pedido_items: RenglonDevolucion[];
+};
+
+interface DevolucionCruda extends Omit<FilaDevolucion, "pedido" | "renglones" | "bp" | "cancela_al_recibir"> {
+  pedidos: PedidoDeDevolucion | PedidoDeDevolucion[];
+}
+
+const COLUMNAS_DEVOLUCION =
+  "id, tipo, estado, pedido_item_ids, solicitada_en, avisado_en, origen_aviso, enviado_en, guia_regreso, " +
+  "medio_regreso, punto_entrega, responder_antes_de, recibida_en, evidencias, nota, " +
+  `pedidos(${COLUMNAS_DINERO}, existencia_enviada_en, ` +
+  "pedido_items(id, producto_nombre, variante_desc, cantidad, cancelado_en, es_preventa))";
+
+export async function cargarDevoluciones(
+  sb: SupabaseClient,
+  n = 0,
+  pedidoId?: string,
+): Promise<Carga<FilaDevolucion>> {
+  const desde = paginaSegura(n) * POR_PAGINA_REEMBOLSOS;
+  let q = sb
+    .from("devoluciones")
+    .select(COLUMNAS_DEVOLUCION, { count: "exact" })
+    .in("estado", ["solicitada", "recibida"]);
+  if (pedidoId) q = q.eq("pedido_id", pedidoId);
+  const { data, error, count } = await q
+    .order("solicitada_en")
+    .order("id")
+    .range(desde, desde + POR_PAGINA_REEMBOLSOS - 1);
+  if (error || !data) return { ok: false };
+  return {
+    ok: true,
+    total: count ?? data.length,
+    filas: (data as unknown as DevolucionCruda[]).map((d) => {
+      const { pedidos, ...resto } = d;
+      const p = uno(pedidos) as PedidoDeDevolucion;
+      const renglones = (p.pedido_items ?? []).map((r) => ({ ...r, cantidad: Number(r.cantidad) }));
+      return {
+        ...resto,
+        pedido: pedidoDe(p),
+        renglones,
+        bp: bpDe(p.pagos ?? [], p.compensaciones ?? []),
+        cancela_al_recibir: recibirCancelaElPedido({
+          pedido_item_ids: resto.pedido_item_ids,
+          estado: p.estado,
+          existencia_enviada_en: p.existencia_enviada_en,
+          renglones,
+        }),
+      };
+    }),
+  };
+}

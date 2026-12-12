@@ -30,6 +30,7 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "./helpers/siembra";
+import { conComprobante, rpcComoPersonal } from "./helpers/pedido-confiable";
 import type { Page } from "@playwright/test";
 
 const CLAVE_CARRITO = "saskesita_carrito_v1";
@@ -111,7 +112,7 @@ async function comprarPorUI(page: Page, emailPedido: string): Promise<string> {
     .getByRole("radio", { name: /Transferencia manual/ })
     .check({ force: true });
   await page.getByRole("button", { name: /Confirmar pedido/ }).click();
-  await page.waitForURL(/\/confirmacion\/SK-\d+/, { timeout: 20_000 });
+  await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
   return page.url().split("/").pop()!;
 }
 
@@ -125,7 +126,8 @@ async function validarPagoDe(jefa: UsuarioPrueba, pedidoId: string) {
     .order("creado_en", { ascending: false })
     .limit(1)
     .single();
-  const { error } = await jefa.sb.rpc("validar_pago", {
+  await conComprobante(pago!.id as string);
+  const { error } = await rpcComoPersonal(jefa, "validar_pago", {
     p_pago_id: pago!.id,
     aprobar: true,
   });

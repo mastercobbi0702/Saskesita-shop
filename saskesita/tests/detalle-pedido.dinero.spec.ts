@@ -1,0 +1,371 @@
+/**
+ * E2E · Detalle del pedido (3i, spec pedido confiable §8.4): historial con avisos
+ * y «marcar rebotado», rondas, accesos, reenviar y corregir el correo, cancelar
+ * con destino y constancia, «la clienta canceló», llegada por renglón, cancelar
+ * preventa y enviar lo de existencia. Verifica en la UI y en la BD LOCAL; siembra
+ * con las RPC de la 0036 y limpia por MARCA. Se salta sin Supabase local o sin
+ * la sesión de admin.
+ */
+import "./helpers/setup-ws";
+import type { Locator, Page } from "@playwright/test";
+import { test, expect } from "./fixtures";
+import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { adjuntarArchivo, aprobarPorRpc, ESTADO_SESION, HAY_SESION_ADMIN, PNG_1X1 } from "./helpers/panel-cobro";
+import { conComprobante } from "./helpers/pedido-confiable";
+import { compensacionesDe, pedidoDe, pedir, rondaDe, sql } from "./helpers/pedido-y-pago";
+import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
+
+test.use({ storageState: ESTADO_SESION });
+
+const ACEPTA_PREVENTA = { acepta_terminos: true, acepta_privacidad: true, acepta_pena_preventa: true };
+
+const region = (page: Page, nombre: string) => page.getByRole("region", { name: nombre });
+
+/** Abre un formulario: reintenta el clic si cae antes de hidratar (el campo solo aparece ya hidratado). */
+async function abrir(zona: Locator, boton: string, campo: string): Promise<void> {
+  await expect(async () => {
+    if (!(await zona.getByLabel(campo).isVisible())) {
+      await zona.getByRole("button", { name: boton }).click({ timeout: 2_000 });
+    }
+    await expect(zona.getByLabel(campo)).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+}
+
+/**
+ * Toda acción del panel recarga la página sola al terminar (bug de Next #86055);
+ * una recarga o un `goto` del test justo encima da ERR_ABORTED o «interrupted by
+ * another navigation»: se reintenta hasta que la recarga propia ya pasó.
+ */
+async function recargar(page: Page): Promise<void> {
+  await expect(async () => {
+    await page.reload();
+  }).toPass({ timeout: 15_000 });
+}
+
+async function irA(page: Page, ruta: string): Promise<void> {
+  await expect(async () => {
+    await page.goto(ruta);
+  }).toPass({ timeout: 15_000 });
+}
+
+async function columna<T>(sqlTexto: string, id: string): Promise<T | null> {
+  const [f] = await sql<{ v: T | null }>(sqlTexto, [id]);
+  return f?.v ?? null;
+}
+
+test.describe("E2E · Detalle del pedido", () => {
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  test.skip(!HAY_SESION_ADMIN, "Sin sesión de admin (auth.setup): se omite.");
+
+  let jefa: UsuarioPrueba;
+  test.beforeAll(async () => {
+    await asegurarConfig();
+    jefa = await crearAdmin("administradora");
+  });
+  test.afterAll(async () => {
+    await limpiarTodo();
+  });
+
+  test("historial: el aviso descartado muestra su motivo y uno enviado se marca rebotado", async ({ page }) => {
+    const v = await crearVariante({ precio: 560, stock: 4 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+
+    await page.goto(`/panel/pedidos/${p.id}`);
+    const fila = () =>
+      region(page, "Historial")
+        .getByRole("list", { name: "Avisos" })
+        .getByRole("listitem")
+        .filter({ hasText: "pedido recibido" });
+    // Con la tienda nueva apagada los avisos nacen descartados (3a, _encolar_aviso).
+    await expect(fila()).toContainText("Descartado · inactivo");
+
+    const [aviso] = await sql<{ id: number }>(
+      `update public.avisos set enviado_en = now(), descartado_en = null, ultimo_error = null
+        where id = (select id from public.avisos
+                     where pedido_id = $1 and tipo = 'pedido_recibido' and para = 'clienta'
+                     order by id limit 1)
+        returning id`,
+      [p.id],
+    );
+    expect(aviso, "crear_pedido encola pedido_recibido").toBeTruthy();
+
+    await recargar(page);
+    await abrir(fila(), "Marcar rebotado", "Qué pasó con el correo");
+    await fila().getByLabel("Qué pasó con el correo").fill("El buzón no existe");
+    await fila().getByRole("button", { name: "Confirmar rebote" }).click();
+    await expect
+      .poll(() => columna<string>("select rebotado_en::text as v from public.avisos where id = $1", String(aviso.id)))
+      .not.toBeNull();
+    await recargar(page);
+    await expect(fila()).toContainText("Rebotó");
+  });
+
+  test("rondas y accesos; reenviar invalidando los anteriores y corregir el correo", async ({ page }) => {
+    test.setTimeout(90_000);
+    const v = await crearVariante({ precio: 590, stock: 4 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await adjuntarArchivo(jefa, p, PNG_1X1, "image/png", "png");
+
+    await page.goto(`/panel/pedidos/${p.id}`);
+    const rondas = region(page, "Rondas de comprobantes");
+    await expect(rondas.getByText("Ronda 1 · En revisión")).toBeVisible();
+    await expect(rondas.getByRole("img", { name: "Comprobante de pago" })).toBeVisible();
+
+    const cliente = region(page, "Cliente");
+    await expect(cliente.getByText(/^1 enlace\(s\) · 1 vigente\(s\)/)).toBeVisible();
+
+    const vigentes = async () =>
+      (
+        await sql<{ n: number }>(
+          "select count(*)::int as n from public.pedido_accesos where pedido_id = $1 and revocado_en is null",
+          [p.id],
+        )
+      )[0].n;
+    await expect(async () => {
+      if ((await vigentes()) > 0) {
+        const casilla = cliente.getByLabel("Invalidar los enlaces anteriores");
+        await casilla.setChecked(false);
+        await casilla.setChecked(true);
+        await cliente.getByRole("button", { name: "Reenviar enlace" }).click({ timeout: 2_000 });
+      }
+      expect(await vigentes()).toBe(0);
+    }).toPass({ timeout: 30_000 });
+
+    await recargar(page);
+    await expect(cliente.getByText(/^1 enlace\(s\) · 0 vigente\(s\)/)).toBeVisible();
+    await expect(
+      region(page, "Historial").getByRole("list", { name: "Avisos" }).getByText(/enlace pedido/).first(),
+    ).toBeVisible();
+
+    const nuevo = `${MARCA}-corregido@saskesita.test`;
+    await abrir(cliente, "Corregir correo", "Correo correcto");
+    await cliente.getByLabel("Correo correcto").fill(nuevo);
+    await cliente.getByLabel("Motivo de la corrección").fill("Se equivocó al escribirlo");
+    await cliente.getByRole("button", { name: "Guardar correo" }).click();
+    await expect.poll(async () => (await pedidoDe(p.id)).email).toBe(nuevo);
+
+    await recargar(page);
+    await expect(
+      region(page, "Historial").getByRole("list", { name: "Bitácora" }).getByText("Se corrigió el correo"),
+    ).toBeVisible();
+  });
+
+  test("cancelar: se bloquea con una ronda; sin pagos ofrece elegir; con pago, saldo a favor con constancia", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    page.on("dialog", (d) => void d.accept());
+    const v = await crearVariante({ precio: 610, stock: 6 });
+
+    // 1. Con una ronda en revisión no se puede cancelar (COMPROBANTE_POR_REVISAR).
+    const conRonda = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await adjuntarArchivo(jefa, conRonda, PNG_1X1, "image/png", "png");
+    await page.goto(`/panel/pedidos/${conRonda.id}`);
+    const bloqueado = region(page, "Cancelar pedido");
+    await expect(bloqueado.getByText(/Hay un comprobante por revisar/)).toBeVisible();
+    await expect(bloqueado.getByRole("button", { name: "✕ Cancelar pedido" })).toHaveCount(0);
+
+    // 2. Sin pagos aprobados: no se pregunta el destino.
+    const sinPago = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await page.goto(`/panel/pedidos/${sinPago.id}`);
+    const zona = region(page, "Cancelar pedido");
+    await abrir(zona, "✕ Cancelar pedido", "Motivo de la cancelación");
+    await expect(zona.getByLabel("Qué pasa con su dinero")).toHaveCount(0);
+    await zona.getByLabel("Motivo de la cancelación").fill("Se agotó con el proveedor");
+    await zona.getByRole("button", { name: "✕ Confirmar cancelación" }).click();
+    await expect.poll(async () => (await pedidoDe(sinPago.id)).estado).toBe("cancelado");
+    expect((await pedidoDe(sinPago.id)).cancelado_origen).toBe("panel");
+
+    // 3. Con el pago aprobado: saldo a favor con la constancia de lo que eligió.
+    const pagado = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await aprobarPorRpc(jefa, pagado);
+    await irA(page, `/panel/pedidos/${pagado.id}`);
+    const zona2 = region(page, "Cancelar pedido");
+    await abrir(zona2, "✕ Cancelar pedido", "Motivo de la cancelación");
+    await zona2.getByLabel("Motivo de la cancelación").fill("Ya no lo quiere");
+    await zona2.getByLabel("Qué pasa con su dinero").selectOption("credito");
+    await zona2.getByLabel("¿Por dónde lo eligió?").selectOption("whatsapp");
+    await zona2.getByLabel("El teléfono del mensaje coincide con el del pedido").check();
+    await zona2.getByLabel("Qué te dijo (copia su mensaje)").fill("Prefiero saldo a favor, gracias");
+    await zona2.getByRole("button", { name: "✕ Confirmar cancelación" }).click();
+    await expect.poll(async () => (await pedidoDe(pagado.id)).estado).toBe("cancelado");
+    expect((await compensacionesDe(pagado.id)).length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("«La clienta canceló» por WhatsApp deja el origen clienta", async ({ page }) => {
+    page.on("dialog", (d) => void d.accept());
+    const v = await crearVariante({ precio: 630, stock: 4 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await aprobarPorRpc(jefa, p);
+
+    await page.goto(`/panel/pedidos/${p.id}`);
+    const zona = region(page, "Cancelar pedido");
+    await abrir(zona, "La clienta canceló…", "Qué dijo la clienta (copia su mensaje)");
+    await zona.getByLabel("¿Por dónde avisó?").selectOption("whatsapp");
+    await zona.getByLabel("El teléfono del mensaje coincide con el del pedido").check();
+    await zona.getByLabel("Qué dijo la clienta (copia su mensaje)").fill("Quiero cancelar mi compra");
+    await zona.getByRole("button", { name: "Registrar cancelación de la clienta" }).click();
+    await expect.poll(async () => (await pedidoDe(p.id)).cancelado_origen).toBe("clienta");
+  });
+
+  test("preventa: registrar la llegada de un renglón y cancelar otro por el proveedor", async ({ page }) => {
+    test.setTimeout(90_000);
+    page.on("dialog", (d) => void d.accept());
+    const a = await crearVariante({ precio: 900, stock: 3, esPreventa: true });
+    const b = await crearVariante({ precio: 800, stock: 3, esPreventa: true });
+    const p = await pedir(
+      [
+        { variante_id: a.varianteId, cantidad: 1 },
+        { variante_id: b.varianteId, cantidad: 1 },
+      ],
+      { extra: ACEPTA_PREVENTA },
+    );
+    await aprobarPorRpc(jefa, p);
+    expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
+    const items = await sql<{ id: string; variante_id: string }>(
+      "select id, variante_id from public.pedido_items where pedido_id = $1",
+      [p.id],
+    );
+    const ra = items.find((i) => i.variante_id === a.varianteId)!.id;
+    const rb = items.find((i) => i.variante_id === b.varianteId)!.id;
+    const llegadaDe = (id: string) =>
+      columna<string>("select llegada_registrada_en::text as v from public.pedido_items where id = $1", id);
+
+    await page.goto(`/panel/pedidos/${p.id}`);
+    const zona = region(page, "Preventa");
+    const caja = (id: string) => zona.locator(`input[type="checkbox"][value="${id}"]`);
+    await expect(async () => {
+      if (!(await llegadaDe(ra))) {
+        // setChecked(false) y luego (true): si se marcó antes de hidratar, el estado de React se alinea.
+        await caja(ra).setChecked(false);
+        await caja(ra).setChecked(true);
+        await zona.getByRole("button", { name: "Registrar llegada de lo marcado" }).click({ timeout: 2_000 });
+      }
+      expect(await llegadaDe(ra)).not.toBeNull();
+    }).toPass({ timeout: 30_000 });
+    expect(await llegadaDe(rb)).toBeNull();
+
+    await recargar(page);
+    await expect(zona.getByText(/^Llegó el /)).toBeVisible();
+    await abrir(zona, "Cancelar lo marcado…", "Por qué se cancela");
+    await caja(rb).check();
+    await zona.getByLabel("Por qué se cancela").selectOption("proveedor");
+    await zona.getByLabel("Motivo de la cancelación de preventa").fill("El proveedor lo descontinuó");
+    await zona.getByRole("button", { name: "Confirmar cancelación de preventa" }).click();
+    await expect
+      .poll(() => columna<string>("select cancelacion_causa as v from public.pedido_items where id = $1", rb))
+      .toBe("proveedor");
+  });
+
+  test("lo de existencia: la clienta lo pide, paga el envío extra y sale con su guía", async ({ page }) => {
+    test.setTimeout(120_000);
+    const e = await crearVariante({ precio: 300, stock: 3 });
+    const pv = await crearVariante({ precio: 1000, stock: 3, esPreventa: true });
+    const p = await pedir(
+      [
+        { variante_id: e.varianteId, cantidad: 1 },
+        { variante_id: pv.varianteId, cantidad: 1 },
+      ],
+      { extra: ACEPTA_PREVENTA },
+    );
+    await aprobarPorRpc(jefa, p);
+    // La preventa ya pasó su llegada prometida (la regla de MIXTO_NO_ATRASADO).
+    await sql(
+      `update public.pedido_items
+          set llegada_prometida = (now() at time zone 'America/Mexico_City')::date - 1
+        where pedido_id = $1 and es_preventa`,
+      [p.id],
+    );
+    const cargo = async () =>
+      (
+        await sql<{ id: string; monto: string; estado: string }>(
+          "select id, monto::text as monto, estado::text as estado from public.pagos where pedido_id = $1 and concepto = 'envio_extra'",
+          [p.id],
+        )
+      )[0];
+
+    await page.goto(`/panel/pedidos/${p.id}`);
+    const zona = region(page, "Preventa");
+    await expect(async () => {
+      if (!(await cargo())) {
+        await zona.getByLabel("Qué dijo (copia su mensaje)").fill("Mándame ya lo que sí tienes, porfa");
+        await zona.getByRole("button", { name: "Registrar lo que pidió" }).click({ timeout: 2_000 });
+      }
+      expect(await cargo()).toBeTruthy();
+    }).toPass({ timeout: 30_000 });
+
+    // La clienta paga el envío extra y la dueña lo aprueba (3b); con monto 0 ya nace aprobado.
+    const extra = await cargo();
+    if (extra.estado === "pendiente") {
+      await conComprobante(extra.id);
+      const r = await jefa.sb.rpc("aprobar_revision", {
+        p_pago_id: extra.id,
+        p_comprobante_ids: await rondaDe(extra.id),
+        p_monto_recibido: Number(extra.monto),
+        p_referencia: null,
+      });
+      expect(r.error, r.error?.message).toBeNull();
+    }
+    await expect.poll(async () => (await pedidoDe(p.id)).existencia_lista_envio_en).not.toBeNull();
+
+    await recargar(page);
+    await expect(async () => {
+      if (!(await pedidoDe(p.id)).existencia_enviada_en) {
+        await zona.getByLabel("Paquetería de lo de existencia").selectOption("estafeta");
+        await zona.getByLabel("Guía de lo de existencia").fill("EST123456");
+        await zona.getByRole("button", { name: "Enviar lo de existencia" }).click({ timeout: 2_000 });
+      }
+      expect((await pedidoDe(p.id)).existencia_enviada_en).not.toBeNull();
+    }).toPass({ timeout: 30_000 });
+    expect((await pedidoDe(p.id)).guia_existencia).toBe("EST123456");
+    await recargar(page);
+    await expect(zona.getByText(/Lo de existencia salió el .* · guía EST123456/)).toBeVisible();
+  });
+
+  test("T14, T20 y T21: el detalle explica la guía de lo de existencia y no ofrece acciones inválidas", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const e = await crearVariante({ precio: 320, stock: 3 });
+    const pv = await crearVariante({ precio: 950, stock: 3, esPreventa: true });
+    const p = await pedir(
+      [
+        { variante_id: e.varianteId, cantidad: 1 },
+        { variante_id: pv.varianteId, cantidad: 1 },
+      ],
+      { extra: ACEPTA_PREVENTA },
+    );
+    await aprobarPorRpc(jefa, p);
+    const guia = `${MARCA}-GEX`;
+    const zona = region(page, "Preventa");
+    const salio = new RegExp(`Lo de existencia salió el .* · guía ${guia}`);
+
+    // T21: la reversa de la pena lo dejó en preventa_anticipo, sin guía propia y con lo de existencia ya salido.
+    await sql("update public.pedidos set guia_existencia = $2, existencia_enviada_en = now() where id = $1", [p.id, guia]);
+    await page.goto(`/panel/pedidos/${p.id}`);
+    await expect(zona.getByText(salio)).toBeVisible();
+
+    // T14: el vencimiento canceló la preventa y lo mandó a enviado con esa guía, sin pasar por el panel.
+    await sql(
+      "update public.pedido_items set cancelado_en = now(), cancelacion_causa = 'no_liquidado', saldo_monto = 0 where pedido_id = $1 and es_preventa",
+      [p.id],
+    );
+    await sql("update public.pedidos set estado = 'enviado', guia_tracking = $2 where id = $1", [p.id, guia]);
+    await page.goto(`/panel/pedidos/${p.id}`);
+    await expect(zona.getByText(salio)).toBeVisible();
+    await expect(zona.getByText(/Cancelado · no se liquidó el saldo a tiempo/)).toBeVisible();
+    await expect(zona.getByRole("button", { name: "Registrar llegada de lo marcado" })).toHaveCount(0);
+    await expect(zona.getByRole("button", { name: "Cancelar lo marcado…" })).toHaveCount(0);
+
+    // T20: devolución recibida → cancelado; ya no hay nada que cancelar ni que enviar.
+    await sql(
+      "update public.pedidos set estado = 'cancelado', cancelado_en = now(), cancelado_origen = 'clienta', motivo_cancelacion = 'Devolución recibida' where id = $1",
+      [p.id],
+    );
+    await page.goto(`/panel/pedidos/${p.id}`);
+    await expect(page.getByText(/Se canceló .* · la clienta canceló · Devolución recibida/)).toBeVisible();
+    await expect(region(page, "Cancelar pedido")).toHaveCount(0);
+    await expect(zona.getByText(salio)).toBeVisible();
+  });
+});

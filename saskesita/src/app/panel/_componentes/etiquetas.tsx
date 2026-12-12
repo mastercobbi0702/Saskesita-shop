@@ -85,14 +85,15 @@ export function etiquetaMetodo(metodo: MetodoPago | null): string {
 }
 
 const ESTADO_PRODUCTO: Record<EstadoProducto, EstiloEstado> = {
+  // Texto AA sobre su fondo (≥ 4.5:1): verde-osc 5.54, #9a4a4a 5.34, rosa-osc 5.10. `verde` y `rojo` daban 4.34 y 4.14.
   activo: {
     etiqueta: "Activo",
-    clases: "bg-[#e6f2e8] text-verde border-verde/40",
+    clases: "bg-[#e6f2e8] text-verde-osc border-verde/40",
   },
   borrador: { etiqueta: "Borrador", clases: "bg-crema text-gris border-linea" },
   inactivo: {
     etiqueta: "Inactivo",
-    clases: "bg-[#fbedec] text-rojo border-rojo/40",
+    clases: "bg-[#fbedec] text-[#9a4a4a] border-rojo/40",
   },
 };
 
@@ -106,7 +107,7 @@ export function BadgeEstadoProducto({
 }) {
   if (esPreventa) {
     return (
-      <span className="inline-block rounded-full border border-rosa-palo bg-rosa-suave px-3 py-1 text-xs tracking-wide text-rosa-vivo">
+      <span className="inline-block rounded-full border border-rosa-palo bg-rosa-suave px-3 py-1 text-xs tracking-wide text-rosa-osc">
         Preventa
       </span>
     );

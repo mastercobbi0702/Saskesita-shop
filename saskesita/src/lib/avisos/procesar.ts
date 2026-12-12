@@ -1,0 +1,125 @@
+import "server-only";
+import { createHash } from "node:crypto";
+
+import { PLANTILLAS, type TipoAviso } from "@/lib/avisos/plantillas";
+import { componer, type Render } from "@/lib/avisos/plantillas/componer";
+import { tokenDeAviso } from "@/lib/avisos/token-aviso";
+import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
+import { log } from "@/lib/log";
+import { capturarError } from "@/lib/observabilidad";
+import { crearClienteAdmin } from "@/lib/supabase/admin";
+import type { Database } from "@/types/supabase";
+
+/**
+ * Trabajador de la bandeja `avisos` (§3.8). Toma con service role, arma el
+ * correo desde el `render` congelado (el mismo cuerpo en cada reintento) y lo
+ * manda con `Idempotency-Key: aviso-<id>`. Nunca registra el HTML ni el token.
+ */
+type Aviso = Database["public"]["Tables"]["avisos"]["Row"];
+type Cliente = NonNullable<ReturnType<typeof crearClienteAdmin>>;
+type Resultado = "ok" | "error" | "descartado" | "reintento";
+
+const CORTE_MS = 45_000;
+// Va al correo ANTERIOR (3c): un enlace ahí abriría el pedido a quien ya no es su dueña.
+const SIN_ENLACE = new Set(["correo_corregido"]);
+
+const sitio = () => process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesitashop.com.mx";
+
+async function marcar(
+  sb: Cliente,
+  id: number,
+  resultado: "ok" | "error" | "descartar",
+  error?: string,
+): Promise<void> {
+  const { error: e } = await sb.rpc("marcar_aviso", { p_id: id, p_resultado: resultado, p_error: error });
+  if (e) capturarError("avisos.marcar.fallo", e, { aviso: id });
+}
+
+async function enviarUno(sb: Cliente, aviso: Aviso): Promise<Resultado> {
+  const plantilla = PLANTILLAS[aviso.tipo as TipoAviso];
+  const render = aviso.render as unknown as Render | null;
+  if (new Date(aviso.caduca_en).getTime() <= Date.now()) {
+    await marcar(sb, aviso.id, "descartar", "caducado");
+    return "descartado";
+  }
+  if (!plantilla || !render) {
+    await marcar(sb, aviso.id, "descartar", "sin_plantilla");
+    return "descartado";
+  }
+  if (!render.para?.length) {
+    await marcar(sb, aviso.id, "descartar", "sin_destinatario");
+    return "descartado";
+  }
+  try {
+    let enlace: string | null = null;
+    if (aviso.para === "clienta" && aviso.pedido_id && !SIN_ENLACE.has(aviso.tipo)) {
+      const token = tokenDeAviso(aviso.id);
+      const hash = createHash("sha256").update(token).digest("hex");
+      const { data: acceso, error } = await sb.rpc("registrar_acceso_aviso", {
+        p_aviso_id: aviso.id,
+        p_token_hash: `\\x${hash}`,
+      });
+      // {ok:false} (SIN_ACCESO, 3c): un enlace sin fila en pedido_accesos no abriría nada.
+      if (error || (acceso as { ok?: boolean } | null)?.ok === false)
+        throw new Error(`registrar_acceso_aviso ${error?.code ?? "sin_acceso"}`);
+      enlace = `${sitio()}/p/${token}`;
+    }
+    const correo = componer(plantilla(render, sitio()), render, {
+      enlace,
+      sitio: sitio(),
+      paraTienda: aviso.para === "tienda",
+    });
+    const r = await enviarCorreo({
+      para: render.para,
+      asunto: correo.asunto,
+      html: correo.html,
+      texto: correo.texto,
+      responderA: aviso.para === "clienta" ? (render.tienda.correo ?? undefined) : undefined,
+      llaveIdempotencia: `aviso-${aviso.id}`,
+    });
+    // 409 (§13 riesgo 16) se distingue por el código de Resend: `invalid_idempotent_request` = esta
+    // llave ya se aceptó antes con otro contenido → enviado; `concurrent_idempotent_requests` = el
+    // primer envío sigue en curso → se reintenta sin contarlo como fallo; cualquier otro 409 es error.
+    if (r.ok || (r.status === 409 && r.codigo === "invalid_idempotent_request")) {
+      await marcar(sb, aviso.id, "ok");
+      return "ok";
+    }
+    if (r.status === 409 && r.codigo === "concurrent_idempotent_requests") {
+      await marcar(sb, aviso.id, "error", `http_409_${r.codigo}`);
+      return "reintento";
+    }
+    await marcar(sb, aviso.id, "error", `http_${r.status ?? "red"}`);
+    return "error";
+  } catch (e) {
+    const mensaje = (e instanceof Error ? e.message : String(e)).replace(/skp_[A-Za-z0-9_-]+/g, "skp_[oculto]");
+    await marcar(sb, aviso.id, "error", mensaje.slice(0, 200));
+    log("warn", "avisos.envio_fallido", { aviso: aviso.id, tipo: aviso.tipo });
+    return "error";
+  }
+}
+
+export async function procesarAvisos({
+  limite = 20,
+  pedidoId,
+}: { limite?: number; pedidoId?: string } = {}): Promise<{ enviados: number; fallidos: number }> {
+  const resultado = { enviados: 0, fallidos: 0 };
+  // Sin Resend o sin secreto no se toma nada: los avisos esperan (y el banner lo marca).
+  if (!correoActivo() || !process.env.SK_SECRETO_ENLACES) return resultado;
+  const sb = crearClienteAdmin();
+  if (!sb) return resultado;
+
+  const inicio = Date.now();
+  const { data, error } = await sb.rpc("tomar_avisos", { p_limite: limite, p_pedido_id: pedidoId });
+  if (error) {
+    capturarError("avisos.tomar.fallo", error);
+    return resultado;
+  }
+  for (const aviso of (data ?? []) as Aviso[]) {
+    // shortcut: los que no alcanzan a salir siguen tomados hasta que vence su arriendo (10 min).
+    if (Date.now() - inicio > CORTE_MS) break;
+    const r = await enviarUno(sb, aviso);
+    if (r === "ok") resultado.enviados++;
+    if (r === "error") resultado.fallidos++;
+  }
+  return resultado;
+}

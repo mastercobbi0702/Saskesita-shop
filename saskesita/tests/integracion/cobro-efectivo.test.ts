@@ -28,6 +28,8 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
+import { crearPedidoMercadoPago, envejecerPedido } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -55,13 +57,9 @@ async function puntosDe(clienteId: string): Promise<number> {
   return Number(data?.puntos ?? 0);
 }
 
-/** Envejece un pedido para probar los vencimientos. */
+/** Envejece un pedido y su pago (0036: el plazo vive en el pago). */
 async function envejecer(pedidoId: string, dias: number) {
-  const hace = new Date(Date.now() - dias * 24 * 3600 * 1000).toISOString();
-  const { error } = await DB.from("pedidos")
-    .update({ creado_en: hace })
-    .eq("id", pedidoId);
-  expect(error, error?.message).toBeNull();
+  await envejecerPedido(pedidoId, dias * 24);
 }
 
 describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
@@ -102,7 +100,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
       stock_reservado: 2,
     });
 
-    const r = await jefa.sb.rpc("registrar_pago_efectivo", {
+    const r = await rpcComoPersonal(jefa, "registrar_pago_efectivo", {
       p_pedido_id: p.id,
     });
     expect(r.error, r.error?.message).toBeNull();
@@ -127,7 +125,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     const p = await pedirContraEntrega(clienta, { precio: 850 });
     expect(await puntosDe(clienta.clienteId!), "sin cobrar no hay puntos").toBe(0);
 
-    await jefa.sb.rpc("registrar_pago_efectivo", { p_pedido_id: p.id });
+    await rpcComoPersonal(jefa, "registrar_pago_efectivo", { p_pedido_id: p.id });
     expect(await puntosDe(clienta.clienteId!), "floor(850 / 100)").toBe(8);
   }, 120_000);
 
@@ -135,8 +133,8 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     const clienta = await crearUsuario();
     const p = await pedirContraEntrega(clienta, { precio: 850, stock: 5 });
 
-    await jefa.sb.rpc("registrar_pago_efectivo", { p_pedido_id: p.id });
-    const segunda = await jefa.sb.rpc("registrar_pago_efectivo", {
+    await rpcComoPersonal(jefa, "registrar_pago_efectivo", { p_pedido_id: p.id });
+    const segunda = await rpcComoPersonal(jefa, "registrar_pago_efectivo", {
       p_pedido_id: p.id,
     });
     expect(segunda.error, segunda.error?.message).toBeNull();
@@ -152,7 +150,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
   it("tras 'Pagado' siguen los flujos normales hasta entregado, sin más cobros", async () => {
     const clienta = await crearUsuario();
     const p = await pedirContraEntrega(clienta, { precio: 850, stock: 5 });
-    await jefa.sb.rpc("registrar_pago_efectivo", { p_pedido_id: p.id });
+    await rpcComoPersonal(jefa, "registrar_pago_efectivo", { p_pedido_id: p.id });
 
     // El panel avanza el pedido con un update directo (ver acciones-envios).
     for (const estado of ["en_preparacion", "enviado", "entregado"]) {
@@ -169,13 +167,13 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
 
   it("un pedido cancelado NO se revive con 'Pagado'", async () => {
     const p = await pedirContraEntrega(null, { stock: 5 });
-    const c = await jefa.sb.rpc("cancelar_pedido", {
+    const c = await rpcComoPersonal(jefa, "cancelar_pedido", {
       p_pedido_id: p.id,
       p_motivo: "La clienta no se presentó",
     });
     expect(c.error, c.error?.message).toBeNull();
 
-    const r = await jefa.sb.rpc("registrar_pago_efectivo", {
+    const r = await rpcComoPersonal(jefa, "registrar_pago_efectivo", {
       p_pedido_id: p.id,
     });
     expect(r.error?.message ?? "").toContain("PEDIDO_CANCELADO");
@@ -193,18 +191,18 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     });
     const p = await pedido((r.data as { numero: string }).numero);
 
-    const cobro = await jefa.sb.rpc("registrar_pago_efectivo", {
+    const cobro = await rpcComoPersonal(jefa, "registrar_pago_efectivo", {
       p_pedido_id: p.id,
     });
     expect(cobro.error?.message ?? "").toContain("METODO_NO_ES_EFECTIVO");
-    expect((await pedido(p.numero)).estado).toBe("por_validar");
+    expect((await pedido(p.numero)).estado).toBe("pendiente_pago");
   }, 120_000);
 
   it("solo el personal puede registrar un cobro", async () => {
     const p = await pedirContraEntrega(null);
     const clienta = await crearUsuario();
 
-    const deClienta = await clienta.sb.rpc("registrar_pago_efectivo", {
+    const deClienta = await rpcComoPersonal(clienta, "registrar_pago_efectivo", {
       p_pedido_id: p.id,
     });
     expect(deClienta.error?.message ?? "").toContain("NO_AUTORIZADO");
@@ -283,7 +281,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
       anticipoPct: 50,
     });
 
-    // Anticipo COBRADO: transferencia validada por la dueña.
+    // Anticipo COBRADO: transferencia con comprobante, validada por la dueña.
     const r1 = await pagada.sb.rpc("crear_pedido", {
       payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
         email: pagada.email,
@@ -294,32 +292,35 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
       .select("id")
       .eq("pedido_id", p1.id)
       .single();
-    await jefa.sb.rpc("validar_pago", { p_pago_id: pago1!.id, aprobar: true });
+    await conComprobante(pago1!.id as string);
+    await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: pago1!.id, aprobar: true });
 
-    // Anticipo NUNCA cobrado: una preventa por Mercado Pago que no se pagó nace
-    // igual en preventa_anticipo.
-    const r2 = await sinPagar.sb.rpc("crear_pedido", {
-      payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
+    // Anticipo NUNCA cobrado: desde la 0036 una preventa por Mercado Pago nace
+    // en pendiente_pago con 24 h para pagar (mapa §2.3), ya no en
+    // preventa_anticipo, así que vencer_anticipos nunca la ve.
+    const r2 = await crearPedidoMercadoPago(
+      payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
         email: sinPagar.email,
-        metodo: "mercadopago",
       }),
-    });
-    const p2 = await pedido((r2.data as { numero: string }).numero);
-    expect(p2.estado, "nace como si el anticipo estuviera pagado").toBe(
-      "preventa_anticipo",
+      sinPagar.userId,
     );
+    const p2 = await pedido(r2.numero);
+    expect(p2.estado, "espera su pago como cualquier compra").toBe("pendiente_pago");
 
-    // Ambas se marcan listas hace 8 días y nadie liquida.
-    for (const id of [p1.id, p2.id]) {
-      await jefa.sb.rpc("marcar_preventa_lista", { p_pedido_id: id });
-      const hace = new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString();
-      await DB.from("pedidos").update({ preventa_lista_en: hace }).eq("id", id);
-    }
+    // La pieza llega (0036: la llegada aparta contra el inventario), se marca lista
+    // y la clienta no liquida: su plazo de saldo venció hace 8 días.
+    await DB.from("inventario").update({ stock_actual: 1 }).eq("variante_id", v.varianteId);
+    const lista = await jefa.sb.rpc("marcar_preventa_lista", { p_pedido_id: p1.id });
+    expect(lista.error, lista.error?.message).toBeNull();
+    const hace = new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString();
+    await DB.from("pagos").update({ vence_en: hace }).eq("pedido_id", p1.id).eq("concepto", "saldo");
     const venc = await DB.rpc("vencer_anticipos_preventa");
     expect(venc.error, venc.error?.message).toBeNull();
 
     expect((await pedido(p1.numero)).estado).toBe("cancelado");
-    expect((await pedido(p2.numero)).estado).toBe("cancelado");
+    expect((await pedido(p2.numero)).estado, "vencer no toca una compra sin pago").toBe(
+      "pendiente_pago",
+    );
 
     const saldo = async (pedidoId: string) =>
       (
@@ -327,8 +328,6 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
           .select("monto")
           .eq("pedido_origen_id", pedidoId)
       ).data ?? [];
-    // 0034: al vencer se abona como saldo TODO lo que la clienta pagó (no solo
-    // el anticipo): se le devuelve lo que puso. p2 nunca pagó → nada que abonar.
     const pagadoP1 = (
       (await DB.from("pagos").select("monto, estado").eq("pedido_id", p1.id))
         .data ?? []
@@ -336,10 +335,15 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
       .filter((p) => p.estado === "aprobado")
       .reduce((a, p) => a + Number(p.monto), 0);
     expect(pagadoP1, "el anticipo se cobró").toBeGreaterThan(0);
+    // 0036: lo cobrado vuelve por la compensación no_liquidado (saldo a favor que no caduca).
+    const comps = async (pedidoId: string) =>
+      (await DB.from("compensaciones").select("monto_de_pago, monto_de_saldo").eq("pedido_id", pedidoId))
+        .data ?? [];
     expect(
-      (await saldo(p1.id)).map((s) => Number(s.monto)),
+      (await comps(p1.id)).map((c) => Number(c.monto_de_pago) + Number(c.monto_de_saldo)),
       "lo cobrado se abona completo como saldo",
     ).toEqual([pagadoP1]);
-    expect(await saldo(p2.id), "el que nunca se cobró NO se regala").toHaveLength(0);
+    expect(await comps(p2.id), "el que nunca se cobró NO se regala").toHaveLength(0);
+    expect(await saldo(p2.id)).toHaveLength(0);
   }, 180_000);
 });

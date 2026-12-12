@@ -35,8 +35,8 @@ const ARTICULO_CONTADO = {
  * Sellos de pago esperados, por su nombre accesible (aria-label del SVG).
  * Dependen de la configuración: SIN Mercado Pago (MVP actual, sin
  * MERCADOPAGO_ACCESS_TOKEN) la tienda solo acepta transferencia y contra
- * entrega, así que esos son los sellos. Si se reactiva MP, pasan a ser
- * Visa/Mastercard/OXXO/Mercado Pago (ver `SellosPago.tsx`).
+ * entrega, así que esos son los sellos. Con MP activo se agregan
+ * Visa/Mastercard/Mercado Pago (ver `SellosPago.tsx`); OXXO nunca (decisión 9).
  */
 const SELLOS = ["Transferencia bancaria", "Pago contra entrega"] as const;
 

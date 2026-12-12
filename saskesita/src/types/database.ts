@@ -7,6 +7,8 @@
 // Mantener sincronizado con las migraciones SQL.
 // ============================================================================
 
+import type { Tables } from "@/types/supabase";
+
 // ----------------------------------------------------------------------------
 // ENUMS (deben coincidir con los enums de Postgres)
 // ----------------------------------------------------------------------------
@@ -47,8 +49,11 @@ export type Paqueteria = "estafeta" | "fedex" | "correos";
 /** Estado de un pago individual. */
 export type EstadoPago = "pendiente" | "aprobado" | "rechazado";
 
-/** Concepto de un pago: distingue el saldo de preventa del pago normal (0014). */
-export type ConceptoPago = "completo" | "anticipo" | "saldo";
+/**
+ * Concepto de un pago: distingue el saldo de preventa del pago normal (0014) y,
+ * desde la 0036, el envío extra de lo de existencia de un carrito mixto (A.1.1).
+ */
+export type ConceptoPago = "completo" | "anticipo" | "saldo" | "envio_extra";
 
 /** Origen de un saldo a favor. */
 export type OrigenSaldo = "anticipo_no_liquidado" | "otro";
@@ -59,8 +64,11 @@ export type EstadoSaldo = "disponible" | "usado" | "expirado";
 /** Rol de un usuario del panel administrativo (RBAC). */
 export type Rol = "administradora" | "auxiliar" | "almacen";
 
-/** Porcentaje de anticipo permitido en preventas. */
-export type AnticipoPct = 30 | 50 | 100;
+/**
+ * Porcentaje de anticipo de una preventa: un entero de 1 a 100 desde la 0036
+ * (`chk_anticipo_pct`). La alternativa es `anticipo_minimo_monto` (monto por pieza).
+ */
+export type AnticipoPct = number;
 
 // ----------------------------------------------------------------------------
 // FILAS (Row) por tabla
@@ -202,19 +210,25 @@ export interface PedidoRow {
   creado_en: string;
 }
 
-/** Renglón de un pedido (con snapshots). */
-export interface PedidoItemRow {
-  id: string;
-  pedido_id: string;
-  variante_id: string | null;
-  producto_nombre: string;
-  variante_desc: string | null;
-  precio_unitario: number;
-  cantidad: number;
-  es_preventa: boolean;
-  anticipo_monto: number;
-  saldo_monto: number;
-}
+/**
+ * Renglón de un pedido (con snapshots): sale de los tipos generados. Es un `Pick` porque las
+ * consultas de la tienda no traen las columnas de la preventa; `cancelado_en` es opcional
+ * (renglón cancelado por separado, 0036: ya no está activo).
+ */
+export type PedidoItemRow = Pick<
+  Tables<"pedido_items">,
+  | "id"
+  | "pedido_id"
+  | "variante_id"
+  | "producto_nombre"
+  | "variante_desc"
+  | "precio_unitario"
+  | "cantidad"
+  | "es_preventa"
+  | "anticipo_monto"
+  | "saldo_monto"
+> &
+  Partial<Pick<Tables<"pedido_items">, "cancelado_en">>;
 
 /** Pago asociado a un pedido. */
 export interface PagoRow {

@@ -1,26 +1,34 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition } from "react";
-import type { HTMLAttributes } from "react";
+import { lazy, Suspense, useMemo, useRef, useState, useTransition } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
 import { esCorreoValido } from "@/lib/validacion";
 import {
   crearPedidoAction,
-  iniciarPagoMercadoPagoAction,
   previsualizarCuponAction,
 } from "@/lib/datos/acciones-pedido";
 import type { ConfigCheckout } from "@/lib/datos/pedidos";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 import Boton from "@/components/ui/Boton";
 import { stickerPorClave } from "@/lib/stickers";
+import { calcularEnvio } from "@/lib/envio/tarifa";
+import { anticipoParaEnviar, calcularResumen } from "@/lib/checkout/resumen";
+import { NOMBRE_PAQUETERIA } from "@/lib/checkout/entrega";
+import { ControlAnticipo } from "./control-anticipo";
+import type { ErroresCasillas } from "./casillas-legales";
 import {
   PUNTOS_ENTREGA_ACAPULCO,
   esPuntoEntregaValido,
 } from "@/lib/constantes";
+
+// Copia legal de la fase 3 (A.5): módulo aparte y perezoso, solo con la tienda
+// encendida (la «tienda apagada» no paga su peso; H1 del preflight). `lazy` y no
+// `next/dynamic`: ahorra su envoltorio y el formulario no se pinta en el servidor.
+const BloqueLegal = lazy(() => import("./bloque-legal"));
 
 const PAQUETERIAS: { id: Paqueteria; nombre: string; dias: string }[] = [
   { id: "estafeta", nombre: "Estafeta", dias: "5–10 días hábiles" },
@@ -37,9 +45,10 @@ const METODOS: {
 }[] = [
   {
     id: "mercadopago",
-    titulo: "Tarjeta / Meses sin intereses / OXXO",
+    titulo: "Tarjeta o meses sin intereses",
     etiqueta: "Mercado Pago",
-    desc: "Paga con débito, crédito, MSI o en efectivo en OXXO.",
+    // docs/legal §4.1.
+    desc: "Al confirmar te llevamos a Mercado Pago para pagar. Tienes 24 horas para completar el pago; no tienes que subir comprobante.",
   },
   // SPEI: oculto hasta tener flujo de conciliación
   {
@@ -66,14 +75,18 @@ export default function FormularioCheckout({
   config,
   saldoDisponible,
   mercadoPagoActivo,
+  quienTeVende,
+  avisoPrivacidad,
 }: {
   config: ConfigCheckout;
   saldoDisponible: number;
   mercadoPagoActivo: boolean;
+  /** «Quién te vende» (3g); lo pinta el servidor. */
+  quienTeVende: ReactNode;
+  /** Aviso de privacidad simplificado (3g); lo pinta el servidor. */
+  avisoPrivacidad: ReactNode;
 }) {
-  const router = useRouter();
-  const { articulos, cargado, subtotal, anticipoHoy, saldoPosterior, vaciar } =
-    useCarrito();
+  const { articulos, cargado, vaciar } = useCarrito();
   const [pendiente, startTransition] = useTransition();
 
   const [nombre, setNombre] = useState("");
@@ -92,6 +105,13 @@ export default function FormularioCheckout({
   // Punto de entrega personal (T&C sección E): solo aplica a contra entrega.
   const [puntoEntrega, setPuntoEntrega] = useState("");
   const [usarSaldo, setUsarSaldo] = useState(false);
+  // Anticipo elegido por renglón de preventa (§9.1); si falta, el mínimo.
+  const [anticipos, setAnticipos] = useState<Record<string, number>>({});
+  // Casillas de aceptación (A.3; docs/legal §4.4): nacen sin marcar.
+  const [aceptaTerminos, setAceptaTerminos] = useState(false);
+  const [aceptaPena, setAceptaPena] = useState(false);
+  const [aceptaPrivacidad, setAceptaPrivacidad] = useState(false);
+  const [erroresCasillas, setErroresCasillas] = useState<ErroresCasillas>({});
   // Cupón (solo aplica a pedidos de contado, sin preventa).
   const [cuponInput, setCuponInput] = useState("");
   const [cupon, setCupon] = useState<{
@@ -106,17 +126,41 @@ export default function FormularioCheckout({
   const yaEnviado = useRef(false);
 
   const acapulco = esCpAcapulco(cp);
-  const tienePreventa = articulos.some((a) => a.esPreventa);
+  // Mismo cálculo que crear_pedido (0036 §B1): lo que se cobra es lo que se
+  // muestra (LFPC 7 Bis). Tarifa por piezas, anticipo elegido y cupón solo de contado.
+  const resumen = calcularResumen({
+    articulos,
+    anticipos,
+    tarifas: config.tarifas,
+    tarifasDesde4: config.tarifasDesde4,
+    umbral: config.umbralEnvioGratis,
+    paqueteria,
+    metodo: metodoPago,
+    descuentoCupon: cupon?.descuento ?? 0,
+    saldoDisponible,
+    usarSaldo,
+  });
+  const { subtotal, envio, descuento, total, saldoPosterior, saldoAplicado, tienePreventa } =
+    resumen;
+  const aPagarFinal = resumen.aPagar;
   const envioGratis = subtotal >= config.umbralEnvioGratis;
-  const envio = envioGratis ? 0 : (config.tarifas[paqueteria] ?? 0);
-  // El cupón (solo contado) descuenta del subtotal; si hay preventa, no aplica.
-  const descuento =
-    cupon && !tienePreventa ? Math.min(cupon.descuento, subtotal) : 0;
-  const total = subtotal - descuento + envio;
-  const aPagarHoy = Math.max(0, anticipoHoy + envio - descuento);
-  // Saldo a favor aplicable hoy (no puede exceder lo que se paga hoy).
-  const saldoAplicado = usarSaldo ? Math.min(saldoDisponible, aPagarHoy) : 0;
-  const aPagarFinal = aPagarHoy - saldoAplicado;
+  // Copia legal de la fase 3: solo con la tienda encendida (mapa §7).
+  const legal = config.pedidoConfiableActivo;
+  const pidePena = legal && saldoPosterior > 0;
+  // La casilla de la pena vale para el anticipo y el saldo que leyó: si cambian,
+  // se desmarca y se limpia su error (ajuste de estado durante el render).
+  const cifrasPena = `${resumen.preventa.reduce((s, r) => s + r.elegido, 0)}|${saldoPosterior}`;
+  const [cifrasLeidas, setCifrasLeidas] = useState(cifrasPena);
+  if (cifrasLeidas !== cifrasPena) {
+    setCifrasLeidas(cifrasPena);
+    setAceptaPena(false);
+    setErroresCasillas((e) => ({ ...e, pena: undefined }));
+  }
+  // AA: al cambiar una casilla se limpia su error, sin esperar otro envío.
+  const alCambiar = (clave: keyof ErroresCasillas, fijar: (v: boolean) => void) => (v: boolean) => {
+    fijar(v);
+    setErroresCasillas((e) => ({ ...e, [clave]: undefined }));
+  };
 
   const itemsResumen = useMemo(() => articulos, [articulos]);
 
@@ -170,6 +214,20 @@ export default function FormularioCheckout({
     if (metodoPago === "contra_entrega" && !esPuntoEntregaValido(puntoEntrega))
       return setError("Elige un punto de entrega en Acapulco.");
 
+    if (legal) {
+      const faltan: ErroresCasillas = {
+        terminos: aceptaTerminos ? undefined : "Para continuar, acepta los Términos y la Política de cancelaciones.",
+        pena: !pidePena || aceptaPena ? undefined : "Para apartar tu preventa, acepta sus condiciones.",
+        privacidad: aceptaPrivacidad ? undefined : "Para continuar, confirma que leíste el Aviso de privacidad.",
+      };
+      setErroresCasillas(faltan);
+      const primera = (["terminos", "pena", "privacidad"] as const).find((k) => faltan[k]);
+      if (primera) {
+        document.getElementById(`acepta-${primera}`)?.focus();
+        return;
+      }
+    }
+
     // A partir de aquí el envío es válido: marcamos para impedir reenvíos.
     yaEnviado.current = true;
 
@@ -193,36 +251,29 @@ export default function FormularioCheckout({
           metodoPago,
           usarSaldo,
           cupon: cupon?.codigo,
-          items: articulos.map((a) => ({
-            varianteId: a.varianteId,
-            cantidad: a.cantidad,
-          })),
+          aceptaTerminos,
+          aceptaPrivacidad,
+          aceptaPenaPreventa: pidePena && aceptaPena,
+          items: articulos.map((a) => {
+            const r = resumen.preventa.find((p) => p.varianteId === a.varianteId);
+            return {
+              varianteId: a.varianteId,
+              cantidad: a.cantidad,
+              // Solo si supera el mínimo (§3.8); null = el mínimo que calcula la BD.
+              anticipo: r ? anticipoParaEnviar(r) : null,
+            };
+          }),
         });
 
         if (resultado.ok) {
-          const numero = resultado.numero;
-          // C-005: el pedido YA existe. Para Mercado Pago intentamos iniciar el
-          // pago y, pase lo que pase, terminamos en la confirmación —que ofrece
-          // "Pagar ahora" si el pago no arrancó—, NUNCA de vuelta al checkout
-          // (que crearía un pedido duplicado). El carrito se vacía solo cuando
-          // ya decidimos a dónde vamos, no antes de saber si el pago inició.
-          if (metodoPago === "mercadopago" && mercadoPagoActivo) {
-            try {
-              const pago = await iniciarPagoMercadoPagoAction(
-                numero,
-                emailNormalizado,
-              );
-              if (pago.estado === "ok") {
-                vaciar();
-                window.location.href = pago.url;
-                return;
-              }
-            } catch {
-              /* El pedido existe; caemos a la confirmación con "Pagar ahora". */
-            }
-          }
+          // C-005: el pedido YA existe. Pase lo que pase terminamos fuera del
+          // checkout (nunca se reenvía: crearía un duplicado). Recarga dura a
+          // «Mi pedido», que ya lee la cookie del enlace (§3.8); con Mercado
+          // Pago, a su página de pago, que regresa a «Mi pedido».
           vaciar();
-          router.push(`/confirmacion/${numero}`);
+          window.location.assign(
+            resultado.urlPago ?? `/pedido/${encodeURIComponent(resultado.numero)}`,
+          );
         } else {
           // Fallo lógico devuelto por la acción: liberamos el bloqueo para reintentar.
           yaEnviado.current = false;
@@ -267,8 +318,24 @@ export default function FormularioCheckout({
     setCuponError(null);
   }
 
-  const tarifaTexto = (id: Paqueteria) =>
-    envioGratis ? "Gratis" : pesos(config.tarifas[id] ?? 0);
+  const tarifaTexto = (id: Paqueteria) => {
+    const monto = calcularEnvio({
+      tarifas: config.tarifas,
+      tarifasDesde4: config.tarifasDesde4,
+      umbral: config.umbralEnvioGratis,
+      paqueteria: id,
+      piezas: resumen.piezas,
+      subtotal,
+      metodo: metodoPago,
+    });
+    return monto === 0 ? "Gratis" : pesos(monto);
+  };
+  // Días de cada paquetería: los de Configuración (A.5). Mientras la dueña
+  // no los capture, los de siempre.
+  const diasDe = (p: (typeof PAQUETERIAS)[number]) => {
+    const r = config.tiemposEntrega?.paqueteria[p.id];
+    return r ? `${r.min}–${r.max} días hábiles` : p.dias;
+  };
 
   return (
     // C-037: el checkout es un <form> real → Enter envía y los lectores de
@@ -445,7 +512,7 @@ export default function FormularioCheckout({
                   <span className="flex-1">
                     <b className="text-[14.5px]">{p.nombre}</b>
                     <span className="block text-[12.5px] text-gris">
-                      Entrega estimada {p.dias}
+                      Entrega estimada {diasDe(p)}
                     </span>
                   </span>
                   <span className="font-serif text-[15px]">
@@ -563,7 +630,10 @@ export default function FormularioCheckout({
         </div>
 
         {/* Resumen */}
-        <div className="min-w-0 rounded-[16px] border border-linea bg-white p-6 md:sticky md:top-5">
+        <div
+          // Con la copia legal el resumen es más alto que la pantalla: fijo no se alcanzaría el botón.
+          className={`min-w-0 rounded-[16px] border border-linea bg-white p-6 ${legal ? "" : "md:sticky md:top-5"}`}
+        >
           <h2 className="mb-[14px] font-serif text-[20px]">Tu pedido</h2>
 
           {itemsResumen.map((a) => (
@@ -597,8 +667,11 @@ export default function FormularioCheckout({
             <span>{pesos(subtotal)}</span>
           </div>
           <div className="mb-[10px] flex justify-between text-[14px] text-[#4a463f]">
-            <span>Envío {envioGratis ? "(gratis)" : ""}</span>
-            <span>{pesos(envio)}</span>
+            <span>
+              Envío ({resumen.piezas} {resumen.piezas === 1 ? "pieza" : "piezas"},{" "}
+              {NOMBRE_PAQUETERIA[paqueteria]})
+            </span>
+            <span>{envio === 0 ? "Gratis" : pesos(envio)}</span>
           </div>
           <div className="my-[14px] h-px bg-linea" />
 
@@ -666,6 +739,23 @@ export default function FormularioCheckout({
             </div>
           )}
 
+          {resumen.preventa.map((r) => (
+            <ControlAnticipo
+              key={r.varianteId}
+              renglon={r}
+              nombre={articulos.find((a) => a.varianteId === r.varianteId)?.nombre ?? ""}
+              valor={anticipos[r.varianteId]}
+              onCambiar={(v) =>
+                setAnticipos((prev) => {
+                  const siguiente = { ...prev };
+                  if (v === undefined) delete siguiente[r.varianteId];
+                  else siguiente[r.varianteId] = v;
+                  return siguiente;
+                })
+              }
+            />
+          ))}
+
           {saldoPosterior > 0 && (
             <div className="my-[8px] rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[12px_14px] text-[12.5px] text-[#5a4750]">
               Llevas preventa · hoy pagas el{" "}
@@ -712,6 +802,28 @@ export default function FormularioCheckout({
             </div>
           )}
 
+          {legal && (
+            <Suspense fallback={null}>
+              <BloqueLegal
+                config={config}
+                articulos={articulos}
+                resumen={resumen}
+                metodo={metodoPago}
+                paqueteria={paqueteria}
+                aceptaTerminos={aceptaTerminos}
+                onTerminos={alCambiar("terminos", setAceptaTerminos)}
+                aceptaPena={aceptaPena}
+                onPena={alCambiar("pena", setAceptaPena)}
+                aceptaPrivacidad={aceptaPrivacidad}
+                onPrivacidad={alCambiar("privacidad", setAceptaPrivacidad)}
+                pidePena={pidePena}
+                errores={erroresCasillas}
+                avisoPrivacidad={avisoPrivacidad}
+                quienTeVende={quienTeVende}
+              />
+            </Suspense>
+          )}
+
           {/* Mensaje de error anunciado por lectores de pantalla (aria-live). */}
           {error && (
             <div
@@ -727,31 +839,42 @@ export default function FormularioCheckout({
             disabled={pendiente}
             className="mt-4 block w-full py-[15px] tracking-[0.1em] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {pendiente ? "Procesando…" : "Confirmar pedido →"}
+            {pendiente ? "Procesando…" : "Confirmar pedido"}
           </Boton>
           {/* Aviso legal: la compradora entrega datos personales aquí, así que
               debe ver y poder abrir el aviso de privacidad y los términos antes
               de confirmar (LFPDPPP). Abren en pestaña nueva para no perder el
               formulario a medio llenar. */}
-          <p className="mt-3 text-center text-[12px] leading-relaxed text-gris">
-            Al confirmar tu pedido aceptas nuestros{" "}
-            <Link
-              href="/legal/terminos"
-              target="_blank"
-              className="underline hover:text-tinta"
-            >
-              Términos y condiciones
-            </Link>{" "}
-            y el{" "}
-            <Link
-              href="/legal/aviso-privacidad"
-              target="_blank"
-              className="underline hover:text-tinta"
-            >
-              Aviso de privacidad
-            </Link>
-            .
-          </p>
+          {!legal && (
+            <p className="mt-3 text-center text-[12px] leading-relaxed text-gris">
+              Al confirmar tu pedido aceptas nuestros{" "}
+              <Link
+                href="/legal/terminos"
+                target="_blank"
+                className="underline hover:text-tinta"
+              >
+                Términos y condiciones
+              </Link>{" "}
+              y el{" "}
+              <Link
+                href="/legal/aviso-privacidad"
+                target="_blank"
+                className="underline hover:text-tinta"
+              >
+                Aviso de privacidad
+              </Link>
+              .
+            </p>
+          )}
+          {legal && (
+            <p className="mt-2 text-center text-[12px] text-gris">
+              {metodoPago === "contra_entrega"
+                ? "Al confirmar, apartamos tu pedido 72 horas."
+                : metodoPago === "mercadopago"
+                  ? "Al confirmar, te llevamos a Mercado Pago."
+                  : "Al confirmar, apartamos tus piezas y te damos los datos para pagar."}
+            </p>
+          )}
           <Link
             href="/carrito"
             className="mt-3 block text-center text-[12.5px] text-gris underline hover:text-tinta"

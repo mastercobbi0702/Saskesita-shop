@@ -1,0 +1,170 @@
+/**
+ * Mensajes de los códigos de error estables de la fase 3 (mapa §3.7, más
+ * MODO_INVALIDO y PEDIDO_INEXISTENTE de 3c). La BD devuelve el código
+ * (`raise exception 'X'` o `{ok:false, error:'X'}`) y aquí se traduce.
+ * Ningún mensaje revela si un pedido o un correo existen. Lo usan 3g, 3h, 3i y 3j.
+ */
+const MENSAJES = {
+  // 3a
+  SOLO_SERVIDOR: "Esta acción solo se puede hacer desde la tienda web.",
+  ROL_INSUFICIENTE: "Tu usuario no tiene permiso para hacer esto.",
+  TRANSICION_SOLO_POR_RPC: "Ese cambio de estado se hace con su botón propio.",
+  RECHAZO_SOLO_POR_COMPROBANTE: "Para rechazar un pago, rechaza su comprobante.",
+  PAGO_NO_ACEPTA_COMPROBANTE: "Este pago no se paga con comprobante.",
+  PEDIDO_CERRADO: "Este pedido ya no permite este cambio.",
+  LIMITE_COMPROBANTES:
+    "Ya no puedes subir más comprobantes desde el sitio. Escríbenos por WhatsApp.",
+  BOLSA_EXCEDIDA: "El monto supera lo que se puede devolver de este pedido.",
+  DIA_FIJO_INMUTABLE: "Los días inhábiles oficiales no se pueden cambiar.",
+  TERMINOS_INMUTABLES: "Una versión publicada de los términos no se puede cambiar.",
+  VERSION_INVALIDA: "La versión debe tener la forma 1.0.",
+  // 3b
+  ANTICIPO_INVALIDO: "El anticipo no es válido.",
+  ANTICIPO_FUERA_DE_RANGO:
+    "El anticipo debe estar entre el mínimo y el precio de la pieza.",
+  PREVENTA_SIN_FECHA:
+    "Esta preventa todavía no tiene fecha estimada; por ahora no se puede apartar.",
+  DEMASIADOS_PEDIDOS_SIN_PAGO:
+    "Tienes pedidos sin pagar. Termínalos o espera a que venzan antes de crear otro.",
+  DEMASIADOS_PEDIDOS_ABIERTOS:
+    "Tienes varios pedidos abiertos. Termínalos antes de crear otro.",
+  METODO_NO_DISPONIBLE: "Esa forma de pago no está disponible por ahora.",
+  FALTA_ACEPTAR_TERMINOS:
+    "Para continuar, acepta los Términos y la Política de cancelaciones.",
+  FALTA_ACEPTAR_PENA_PREVENTA: "Para apartar tu preventa, acepta sus condiciones.",
+  REVISION_CAMBIO:
+    "El comprobante cambió mientras lo revisabas. Vuelve a cargar la página.",
+  MONTO_INSUFICIENTE: "El monto no alcanza.",
+  REFERENCIA_REPETIDA: "Esa referencia ya se registró en otro pago.",
+  NO_REACTIVABLE: "Este pedido ya no se puede reactivar.",
+  SIN_STOCK: "No hay suficiente inventario de alguno de los productos.",
+  SIN_STOCK_TARDIO: "Las piezas de este pedido ya no están disponibles.",
+  // Sirve a dos casos opuestos: el cobro del panel (no hay pago que cobrar) y «Ya lo recibí» (sí queda uno).
+  ESTADO_NO_COBRABLE:
+    "El pedido no está en un estado en que se pueda hacer esto; revisa si queda un pago pendiente.",
+  COMPROBANTE_POR_REVISAR: "Hay un comprobante por revisar en este pedido.",
+  CONSTANCIA_REQUERIDA: "Falta la constancia: medio, fecha y una nota.",
+  MOTIVO_INVALIDO: "Elige un motivo de la lista.",
+  HORAS_FUERA_DE_RANGO: "Las horas están fuera del rango permitido.",
+  // Ampliar plazos (decisiones D-A y D-C del usuario, 2026-11-30; 3i agrega las horas que quedan).
+  TOPE_AMPLIACION: "Este pago ya no admite más ampliación: el tope es de 7 días (168 h) en total.",
+  COMPROBANTE_EN_REVISION: "Este pago tiene un comprobante en revisión; primero apruébalo o recházalo.",
+  PREVENTA_SIN_CONTRA_ENTREGA:
+    "Las preventas se pagan por transferencia: tu anticipo aparta la pieza.",
+  CUPON_NO_APLICA_PREVENTA: "Los cupones no aplican a pedidos con preventa.",
+  // De 0004–0033, que la fila 3b del mapa conserva.
+  METODO_NO_ES_EFECTIVO: "Este pedido no es de pago contra entrega.",
+  // «Pagado» pasa por registrar_pago_efectivo (0033), que lanza este código.
+  PEDIDO_CANCELADO: "Este pedido ya estaba cancelado; no se puede cobrar.",
+  EMAIL_INVALIDO: "El correo no es válido.",
+  VARIANTE_INEXISTENTE: "Una pieza de tu carrito ya no existe. Quítala e inténtalo de nuevo.",
+  INVENTARIO_INEXISTENTE:
+    "No encontramos el inventario de una de las piezas. Escríbenos por WhatsApp.",
+  // De `crear_pedido` (0036); 3h los saca de la tabla local de `crearPedidoAction`.
+  NOMBRE_REQUERIDO: "Falta tu nombre.",
+  CARRITO_VACIO: "Tu carrito está vacío.",
+  PAQUETERIA_INVALIDA: "Selecciona una paquetería válida.",
+  METODO_INVALIDO: "Selecciona un método de pago válido.",
+  DIRECCION_REQUERIDA: "Completa tu dirección de envío.",
+  PRODUCTO_NO_DISPONIBLE: "Uno de los productos ya no está disponible.",
+  CANTIDAD_EXCEDIDA: "Puedes pedir hasta 99 piezas de cada producto.",
+  LIMITE_PIEZAS_EXCEDIDO: "Puedes pedir hasta 20 piezas por pedido.",
+  CONTRA_ENTREGA_FUERA_ZONA: "El pago contra entrega solo está disponible en Acapulco.",
+  CUPON_INVALIDO: "El cupón no es válido.",
+  CUPON_EXPIRADO: "El cupón ya expiró.",
+  CUPON_AGOTADO: "El cupón llegó a su límite de usos.",
+  CUPON_MINIMO_NO_ALCANZADO: "Tu compra no alcanza el mínimo del cupón.",
+  // 3c
+  SIN_ACCESO:
+    "No pudimos abrir este pedido. Abre el enlace de tu correo o recupéralo con tu correo.",
+  PAGO_NO_PENDIENTE: "Este pago ya no espera comprobante.",
+  ARCHIVO_INVALIDO:
+    "No pudimos leer ese archivo. Sube una foto (JPG, PNG o WEBP) o un PDF de máximo 5 MB.",
+  DEMASIADOS_INTENTOS: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
+  CUOTA_DIARIA:
+    "Por ahora no podemos recibir archivos; envíanos tu comprobante por WhatsApp.",
+  CODIGO_INVALIDO: "El código no es válido o ya venció.",
+  RUTA_INVALIDA: "No pudimos registrar ese archivo. Vuelve a subirlo.",
+  REEMPLAZO_AJENO: "Solo puedes reemplazar un comprobante que subiste tú.",
+  CORREO_INVALIDO: "El correo no es válido.",
+  MODO_INVALIDO: "No pudimos registrar ese archivo. Vuelve a intentarlo.",
+  PEDIDO_INEXISTENTE: "No encontramos ese pedido.",
+  // 3d
+  ANTICIPO_NO_VERIFICADO: "El anticipo de esta preventa aún no está verificado.",
+  SIN_STOCK_PREVENTA: "No hay piezas de esta preventa para apartar.",
+  HAY_COMPROBANTE_EN_REVISION:
+    "Hay un comprobante en revisión; espera a que lo revisemos.",
+  RENGLON_YA_LLEGO: "Esa pieza ya se registró como llegada.",
+  // También sale con la preventa ya lista o sin preventa atrasada (0036 §D): el texto no afirma ninguna de las dos.
+  MIXTO_NO_ATRASADO: "Por ahora no se puede pedir el envío de lo de existencia por separado.",
+  EXISTENCIA_NO_LISTA: "El envío de lo de existencia aún no está pagado.",
+  FECHA_NO_MOVIDA: "Para descartarla así, primero cambia la fecha estimada.",
+  // 3e
+  SOLO_PREVENTA_CANCELABLE:
+    "En línea puedes cancelar todo el pedido o solo la preventa. Para otras piezas, escríbenos por WhatsApp.",
+  FUERA_DE_PLAZO: "El plazo para hacer esto ya terminó. Escríbenos por WhatsApp.",
+  AVISO_FUTURO: "La fecha del aviso no puede ser futura.",
+  CLABE_INVALIDA: "La CLABE no es válida. Revisa sus 18 dígitos.",
+  OPCION_NO_DISPONIBLE: "Esa opción ya no está disponible.",
+  TELEFONO_NO_COINCIDE: "El teléfono debe coincidir con el del pedido.",
+  DISPONIBLE_DESDE_FUTURO: "Este reembolso todavía no se puede transferir.",
+  DEVOLUCION_NO_RECIBIBLE: "Esta devolución ya no se puede marcar así.",
+  PUNTO_INVALIDO: "Elige uno de los puntos de entrega de Acapulco.",
+  // Enmiendas de 3a, 3b, 3d y 3f (mapa §9)
+  PAGO_SIN_COMPROBANTE: "Para aprobar este pago primero tiene que haber un comprobante en revisión.",
+  PAGO_APROBADO_INMUTABLE: "Este pago ya está aprobado y no se puede cambiar.",
+  PEDIDO_ESTADO_NO_VALIDABLE: "En el estado actual del pedido no se puede hacer esto.",
+  PAGO_INEXISTENTE: "No encontramos ese pago.",
+  METODO_NO_VALIDABLE_MANUALMENTE: "Este pago se confirma solo, desde su forma de pago.",
+  VARIANTE_DUPLICADA: "Una pieza aparece dos veces en tu carrito. Revísalo e inténtalo de nuevo.",
+  RENGLON_INVALIDO: "Esa pieza no se puede elegir para esta acción.",
+  OFERTA_NO_DESCARTABLE: "Esa propuesta ya no se puede descartar.",
+  AVISO_NO_ENVIADO: "Ese correo todavía no se ha enviado.",
+  RESULTADO_INVALIDO: "No pudimos registrar el resultado del correo.",
+  // 3i: los de las RPC del panel y del saldo de preventa (0036) que caían al genérico.
+  NO_AUTENTICADO: "Inicia sesión para continuar.",
+  NO_AUTORIZADO: "Tu usuario no tiene permiso para hacer esto.",
+  PAGO_APROBADO_NO_RECHAZABLE: "Este pago ya está aprobado y no se puede rechazar.",
+  PAGO_RECHAZADO_NO_APROBABLE:
+    "Este pago ya se rechazó; la clienta tiene que subir otro comprobante.",
+  PAGO_NO_ES_SALDO: "Este pago no es el saldo de una preventa.",
+  PEDIDO_CONFIABLE_INACTIVO: "Esta función todavía no está activa en la tienda web.",
+  PEDIDO_NO_LIQUIDABLE: "Este pedido no se puede liquidar ahora.",
+  PEDIDO_NO_PROPIO: "No encontramos ese pedido.",
+  PREVENTA_NO_LISTA: "La preventa todavía no está lista para liquidar.",
+  SIN_PAGO: "No encontramos un pago para esto.",
+  SIN_SALDO_PENDIENTE: "Este pedido no tiene saldo pendiente.",
+} as const satisfies Record<string, string>;
+
+export type CodigoError = keyof typeof MENSAJES;
+export const CODIGOS_ERROR = Object.keys(MENSAJES) as CodigoError[];
+
+const GENERICO = "No pudimos completar la acción. Inténtalo de nuevo.";
+
+/** Mensaje para la clienta (o el panel) de un código; genérico si no lo conoce. */
+export function mensajeDeError(codigo: string | null | undefined): string {
+  return (codigo && (MENSAJES as Record<string, string>)[codigo]) || GENERICO;
+}
+
+/** Primer código conocido dentro de un mensaje de Postgres, o null. */
+export function codigoDe(mensaje: string | null | undefined): CodigoError | null {
+  for (const m of (mensaje ?? "").matchAll(/[A-Z][A-Z0-9_]{3,}/g)) {
+    if (m[0] in MENSAJES) return m[0] as CodigoError;
+  }
+  return null;
+}
+
+/**
+ * Espera una Server Action desde un componente: si la promesa rechaza (red
+ * caída u origen ajeno) devuelve el mensaje genérico en vez de dejar el botón
+ * en «Subiendo…» o mandar la pantalla al `error.tsx`.
+ */
+export async function conFallo<T extends { ok: boolean }>(
+  accion: Promise<T>,
+): Promise<T | { ok: false; error: string }> {
+  try {
+    return await accion;
+  } catch {
+    return { ok: false, error: mensajeDeError(null) };
+  }
+}

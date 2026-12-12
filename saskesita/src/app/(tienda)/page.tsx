@@ -13,10 +13,11 @@ import {
   obtenerCategorias,
 } from "@/lib/datos/catalogo";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 
 /**
  * Bloques de la franja de confianza. El texto de "Pagos seguros" depende de si
- * Mercado Pago está activo, para no prometer tarjeta/OXXO/MSI cuando la tienda
+ * Mercado Pago está activo, para no prometer tarjeta y MSI cuando la tienda
  * solo acepta transferencia y contra entrega.
  */
 function confianza(mpActivo: boolean): { titulo: string; texto: string }[] {
@@ -28,7 +29,7 @@ function confianza(mpActivo: boolean): { titulo: string; texto: string }[] {
     {
       titulo: "Pagos seguros",
       texto: mpActivo
-        ? "Tarjeta, MSI, OXXO y transferencia"
+        ? "Tarjeta, MSI y transferencia"
         : "Transferencia y pago contra entrega",
     },
     {
@@ -59,12 +60,13 @@ export const metadata: Metadata = {
 };
 
 export default async function Home() {
-  const [novedades, preventas, categorias] = await Promise.all([
+  const [novedades, preventas, categorias, config] = await Promise.all([
     listarNovedades(4),
     listarPreventas(4),
     obtenerCategorias(),
+    obtenerConfigCheckout(),
   ]);
-  const bloquesConfianza = confianza(mercadoPagoActivo());
+  const bloquesConfianza = confianza(mercadoPagoActivo(config));
 
   return (
     <>

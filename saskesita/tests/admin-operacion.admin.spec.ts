@@ -14,43 +14,41 @@ import { test, expect } from "./fixtures";
  */
 
 // ---------------------------------------------------------------------------
-// Validación de pagos (/panel/validacion-pagos)
+// Comprobantes (/panel/validacion-pagos)
 // ---------------------------------------------------------------------------
 
-test.describe("Panel · Validación de pagos (/panel/validacion-pagos)", () => {
+test.describe("Panel · Comprobantes (/panel/validacion-pagos)", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/panel/validacion-pagos");
   });
 
-  test("muestra el encabezado 'Validación de pagos'", async ({ page }) => {
+  test("muestra el encabezado 'Comprobantes' y sus cuatro pestañas", async ({ page }) => {
     const main = page.getByRole("main");
     await expect(
-      main.getByRole("heading", { name: "Validación de pagos", level: 1 }),
+      main.getByRole("heading", { name: "Comprobantes", level: 1 }),
     ).toBeVisible();
-    await expect(main.getByText(/comprobante\(s\) por revisar/)).toBeVisible();
+    await expect(main.getByText(/ronda\(s\) por revisar/)).toBeVisible();
+    const pestanas = main.getByRole("navigation", { name: "Pestañas de comprobantes" });
+    for (const nombre of ["Por revisar", "Pagos tardíos", "Esperando pago", "Archivados"]) {
+      await expect(pestanas.getByRole("link", { name: nombre, exact: true })).toBeVisible();
+    }
   });
 
   test("muestra la bandeja: tarjetas con Aprobar/Rechazar o el estado vacío", async ({
     page,
   }) => {
-    const aprobar = page.getByRole("button", { name: /Aprobar/ });
-    const numTarjetas = await aprobar.count();
-
-    if (numTarjetas === 0) {
-      // Estado vacío válido: no hay pagos pendientes.
-      await expect(
-        page.getByText(/No hay pagos pendientes de validación/),
-      ).toBeVisible();
-    } else {
-      // Hay pagos por validar: cada tarjeta tiene Aprobar y Rechazar habilitados.
-      // NO se hace clic en ellos para no mutar la base de datos.
-      const rechazar = page.getByRole("button", { name: /Rechazar/ });
-      expect(await rechazar.count()).toBe(numTarjetas);
-
-      for (let i = 0; i < numTarjetas; i++) {
-        await expect(aprobar.nth(i)).toBeEnabled();
-        await expect(rechazar.nth(i)).toBeEnabled();
-      }
+    const aprobar = page.getByRole("button", { name: "✓ Aprobar" });
+    const n = await aprobar.count();
+    if (n === 0) {
+      await expect(page.getByText(/No hay comprobantes por revisar/)).toBeVisible();
+      return;
+    }
+    // NO se hace clic: esta suite no muta datos.
+    const rechazar = page.getByRole("button", { name: "✕ Rechazar" });
+    expect(await rechazar.count()).toBe(n);
+    for (let i = 0; i < n; i++) {
+      await expect(aprobar.nth(i)).toBeEnabled();
+      await expect(rechazar.nth(i)).toBeEnabled();
     }
   });
 });
@@ -78,6 +76,8 @@ test.describe("Panel · Envíos (/panel/envios)", () => {
       "En preparación",
       "Enviado",
       "En reparto",
+      "Esperando pago",
+      "Contra entrega por cobrar",
     ]) {
       await expect(
         nav.getByRole("link", { name: etiqueta, exact: true }),

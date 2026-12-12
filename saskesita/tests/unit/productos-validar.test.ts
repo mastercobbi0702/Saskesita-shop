@@ -1,0 +1,77 @@
+/**
+ * 3j · Validación del producto en el panel (spec §8.6; A.5 RL-13, RL-14 y país
+ * de origen). `hoy` = 2026-11-28 en hora del Centro.
+ */
+import { describe, expect, it } from "vitest";
+import { validarProducto, type DatosProductoValidar } from "@/lib/productos/validar";
+
+const HOY = "2026-11-28";
+const BASE: DatosProductoValidar = {
+  nombre: "Figura Kuromi",
+  precioBase: 900,
+  estado: "activo",
+  esPreventa: false,
+  anticipoPct: null,
+  anticipoMinimoMonto: null,
+  fechaEstimadaLlegada: null,
+  paisOrigen: "Japón",
+  variantes: [{ stock: 3, precioOverride: null, sku: "KUR-1", detallesEmpaque: null }],
+};
+const PREVENTA: DatosProductoValidar = {
+  ...BASE,
+  esPreventa: true,
+  anticipoPct: 30,
+  fechaEstimadaLlegada: "2027-02-15",
+};
+
+describe("validarProducto", () => {
+  it("un producto de contado completo y una preventa con porcentaje pasan", () => {
+    expect(validarProducto(BASE, HOY)).toBeNull();
+    expect(validarProducto(PREVENTA, HOY)).toBeNull();
+  });
+
+  it("el anticipo es un porcentaje de 1 a 100 o un monto por pieza, solo uno", () => {
+    expect(validarProducto({ ...PREVENTA, anticipoPct: 1 }, HOY)).toBeNull();
+    expect(validarProducto({ ...PREVENTA, anticipoPct: 100 }, HOY)).toBeNull();
+    expect(validarProducto({ ...PREVENTA, anticipoPct: 0 }, HOY)).toMatch(/entero de 1 a 100/);
+    expect(validarProducto({ ...PREVENTA, anticipoPct: 33.5 }, HOY)).toMatch(/entero de 1 a 100/);
+    expect(validarProducto({ ...PREVENTA, anticipoPct: null, anticipoMinimoMonto: 250 }, HOY)).toBeNull();
+    expect(validarProducto({ ...PREVENTA, anticipoMinimoMonto: 250 }, HOY)).toMatch(/solo uno/);
+    expect(validarProducto({ ...PREVENTA, anticipoPct: null }, HOY)).toMatch(/solo uno/);
+  });
+
+  it("el monto por pieza es mayor que 0 y no mayor que el precio", () => {
+    expect(validarProducto({ ...PREVENTA, anticipoPct: null, anticipoMinimoMonto: 0 }, HOY)).toMatch(/mayor que 0/);
+    expect(validarProducto({ ...PREVENTA, anticipoPct: null, anticipoMinimoMonto: 901 }, HOY)).toMatch(/mayor que el precio/);
+  });
+
+  it("una preventa activa exige fecha futura (RL-14); en borrador puede esperar", () => {
+    expect(validarProducto({ ...PREVENTA, fechaEstimadaLlegada: null }, HOY)).toMatch(/fecha estimada de llegada futura/);
+    expect(validarProducto({ ...PREVENTA, fechaEstimadaLlegada: HOY }, HOY)).toMatch(/futura/);
+    expect(validarProducto({ ...PREVENTA, fechaEstimadaLlegada: "2026-11-29" }, HOY)).toBeNull();
+    expect(validarProducto({ ...PREVENTA, estado: "borrador", fechaEstimadaLlegada: null }, HOY)).toBeNull();
+  });
+
+  it("país de origen de 2 a 60 caracteres o vacío", () => {
+    expect(validarProducto({ ...BASE, paisOrigen: null }, HOY)).toBeNull();
+    expect(validarProducto({ ...BASE, paisOrigen: "J" }, HOY)).toMatch(/país de origen/);
+    expect(validarProducto({ ...BASE, paisOrigen: "x".repeat(61) }, HOY)).toMatch(/país de origen/);
+  });
+
+  it("detalles del empaque de 3 a 300 caracteres o vacíos (RL-13)", () => {
+    const con = (detallesEmpaque: string | null) => ({ ...BASE, variantes: [{ ...BASE.variantes[0], detallesEmpaque }] });
+    expect(validarProducto(con("Caja con esquina golpeada"), HOY)).toBeNull();
+    expect(validarProducto(con("ab"), HOY)).toMatch(/detalles del empaque/);
+    expect(validarProducto(con("x".repeat(301)), HOY)).toMatch(/detalles del empaque/);
+  });
+
+  it("conserva las reglas de antes: nombre, precio, variantes, stock y SKU", () => {
+    expect(validarProducto({ ...BASE, nombre: " " }, HOY)).toMatch(/nombre/);
+    expect(validarProducto({ ...BASE, precioBase: -1 }, HOY)).toMatch(/precio base/);
+    expect(validarProducto({ ...BASE, variantes: [] }, HOY)).toMatch(/al menos una variante/);
+    expect(validarProducto({ ...BASE, variantes: [{ ...BASE.variantes[0], stock: 1.5 }] }, HOY)).toMatch(/stock/);
+    expect(
+      validarProducto({ ...BASE, variantes: [BASE.variantes[0], { ...BASE.variantes[0] }] }, HOY),
+    ).toMatch(/SKUs repetidos/);
+  });
+});

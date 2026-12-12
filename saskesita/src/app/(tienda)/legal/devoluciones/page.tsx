@@ -1,26 +1,59 @@
 import type { Metadata } from "next";
 import { ContenidoLegal } from "@/components/legales/contenido-legal";
+import { QuienTeVende } from "@/components/legal/QuienTeVende";
 import { obtenerContenidoLegal } from "@/lib/datos/legales";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
+import { obtenerTerminos } from "@/lib/datos/terminos";
 import { enlaceWhatsApp } from "@/lib/contacto";
+import { datosLegales } from "@/lib/legales/datos-legales";
 
-export const metadata: Metadata = {
-  title: "Devoluciones y Garantía · Saskesita",
-  description:
-    "Política de devoluciones y garantía de Saskesita Shop: preventas y saldo a favor, artículos sellados, defectos visibles y daños de paquetería.",
-  alternates: { canonical: "/legal/devoluciones" },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const config = await obtenerConfigCheckout();
+  return config.pedidoConfiableActivo
+    ? {
+        title: "Cancelaciones, devoluciones y reembolsos · Saskesita",
+        description: "Cómo cancelar tu compra, devolver una pieza y recibir tu reembolso en la tienda web de Saskesita.",
+        alternates: { canonical: "/legal/devoluciones" },
+      }
+    : {
+        title: "Devoluciones y Garantía · Saskesita",
+        description:
+          "Política de devoluciones y garantía de Saskesita Shop: preventas y saldo a favor, artículos sellados, defectos visibles y daños de paquetería.",
+        alternates: { canonical: "/legal/devoluciones" },
+      };
+}
 
 const H2 = "mt-10 font-serif text-[22px] font-medium text-tinta";
 
 /**
- * Política de devoluciones y garantía. Si la administradora guardó un
- * contenido en `configuracion.legal_devoluciones` (/panel/legales) se
- * renderiza ese texto con el mini-formato; si la clave no existe, se muestra
- * el texto oficial hardcodeado de abajo (alineado con los Términos y
- * Condiciones), que lee WhatsApp y correo de la configuración.
+ * Política de cancelaciones, devoluciones y reembolsos.
+ * - Con la tienda encendida (fase 3): «versión fase 3» de docs/legal §2 con los
+ *   datos de la dueña y «Quién te vende» arriba (A.5). El texto editable viejo
+ *   no se usa: promete «no cuentan con garantía» (cambio 16 del borrador).
+ * - Sin ella: el texto editable `legal_devoluciones` o el oficial de hoy.
  */
 export default async function DevolucionesPage() {
+  const config = await obtenerConfigCheckout();
+
+  if (config.pedidoConfiableActivo) {
+    const vigente = await obtenerTerminos(null);
+    // Carga perezosa: el texto de docs/legal pesa y solo lo usa la tienda encendida (presupuesto de rendimiento).
+    const { politicaFase3 } = await import("@/lib/legales/politica-fase3");
+    const texto = politicaFase3(datosLegales(config, vigente?.publicado_en ?? null));
+    return (
+      <article className="mx-auto max-w-[820px] px-7 py-12 text-[#4a463f] leading-relaxed">
+        <p className="mb-2 text-[12px] uppercase tracking-[0.3em] text-dorado-osc">Legal</p>
+        <h1 className="font-serif text-[34px] font-medium text-tinta">Cancelaciones, devoluciones y reembolsos</h1>
+        <div className="mt-5">
+          <QuienTeVende config={config} />
+        </div>
+        <div className="mt-5">
+          <ContenidoLegal contenido={texto} />
+        </div>
+      </article>
+    );
+  }
+
   const contenido = await obtenerContenidoLegal("legal_devoluciones");
 
   return (

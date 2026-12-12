@@ -1,62 +1,89 @@
-import { formatearInstante } from "@/lib/fechas";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requiereRol } from "@/lib/auth/roles";
+import { etiquetaConcepto, fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { obtenerPedido } from "@/lib/datos/admin";
+import { cargarExtrasPedido, hoyCentro, resumirAccesos, resumirPreventa } from "@/lib/datos/pedido-detalle-admin";
+import { cobroContraEntregaPendiente } from "@/lib/envios";
 import { pesos } from "@/lib/formato";
-import { BadgeEstado, etiquetaMetodo } from "../../_componentes/etiquetas";
-import { PanelAccionesPedido } from "./_componentes/panel-acciones-pedido";
+import { crearClienteAdmin } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
 import type { EstadoPago, Paqueteria } from "@/types/database";
+import { BadgeEstado, etiquetaMetodo } from "../../_componentes/etiquetas";
+import { CancelarPedido } from "./_componentes/cancelar-pedido";
+import { EnlaceYCorreo } from "./_componentes/enlace-y-correo";
+import { HistorialPedido } from "./_componentes/historial-pedido";
+import { PanelAccionesPedido } from "./_componentes/panel-acciones-pedido";
+import { PreventaPedido } from "./_componentes/preventa-pedido";
+import { RondasPedido } from "./_componentes/rondas-pedido";
 
 /**
- * Detalle de un pedido: artículos, totales, pagos, dirección y datos del
- * cliente, con un panel de acciones para cambiar el estado y registrar la guía
- * de envío.
+ * Detalle de un pedido (spec pedido confiable §8.4): artículos, preventa,
+ * rondas, historial (avisos y bitácora), pagos con su plazo, cliente con sus
+ * enlaces, acciones de logística y cancelación. Las acciones solo de la
+ * administradora se ocultan a la auxiliar; la BD es la que decide.
  */
 
 const ESTADO_PAGO: Record<EstadoPago, string> = {
-  pendiente: "Por validar",
+  pendiente: "Pendiente",
   aprobado: "Aprobado",
   rechazado: "Rechazado",
 };
 
-function formatearFechaHora(iso: string): string {
-  return formatearInstante(iso, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+const ORIGEN_CANCELACION: Record<string, string> = {
+  panel: "desde el panel",
+  plazo: "venció el plazo de pago",
+  preventa_vencida: "preventa no liquidada",
+  proveedor: "el proveedor canceló",
+  retraso: "retraso de la preventa",
+  sistema: "el sistema",
+  sistema_anterior: "el sistema anterior",
+  clienta: "la clienta canceló",
+};
+
+const SECCION = "rounded-md border border-linea bg-white p-6";
+const TITULO = "mb-4 font-serif text-lg text-tinta";
+// #9a4a4a y no text-rojo: AA sobre #fbedec (5.34 contra 4.14).
+const ALERTA = "rounded-sm border border-rojo/40 bg-[#fbedec] px-3 py-2 text-xs text-[#9a4a4a]";
+
+function plazoDe(pg: { estado: EstadoPago; vence_en: string | null; cerrado_en: string | null }): string | null {
+  if (pg.cerrado_en) return `Cerrado el ${fechaHoraPanel(pg.cerrado_en)}`;
+  if (pg.estado !== "pendiente") return null;
+  return pg.vence_en ? `Vence el ${fechaHoraPanel(pg.vence_en)}` : "Esperando aviso (sin plazo todavía)";
 }
 
-export default async function PaginaPedidoDetalle({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  await requiereRol(["administradora", "auxiliar"]);
+export default async function PaginaPedidoDetalle({ params }: { params: Promise<{ id: string }> }) {
+  const personal = await requiereRol(["administradora", "auxiliar"]);
+  const esAdministradora = personal.rol === "administradora";
 
   const { id } = await params;
   const pedido = await obtenerPedido(id);
   if (!pedido) notFound();
 
+  const supabase = await createClient();
+  // pedido_accesos no tiene SELECT para authenticated (3a): service role DESPUÉS de requiereRol, solo agregados.
+  const [extras, accesos] = await Promise.all([
+    cargarExtrasPedido(supabase, pedido.id, pedido.pagos.map((p) => p.id)),
+    resumirAccesos(crearClienteAdmin(), pedido.id),
+  ]);
+
+  const numero = pedido.numero.replace(/^#+/, "");
   const dir = pedido.direccion_envio;
   const tienePreventa = pedido.pedido_items.some((i) => i.es_preventa);
-
-  // Hay saldo de preventa pendiente si algún renglón de preventa lo conserva.
-  const tienePreventaPorLiquidar = pedido.pedido_items.some(
-    (i) => i.es_preventa && i.saldo_monto > 0,
+  const preventa = resumirPreventa(pedido.pedido_items, hoyCentro());
+  const pendientes = new Set(pedido.pagos.filter((p) => p.estado === "pendiente").map((p) => p.id));
+  // La misma condición que COMPROBANTE_POR_REVISAR en cancelar_pedido_panel (3b).
+  const rondaEnRevision = (extras?.comprobantes ?? []).some(
+    (c) => c.estado_revision === "en_revision" && pendientes.has(c.pago_id),
   );
-  // El pedido admite cancelación mientras no esté ya entregado o cancelado.
-  const pedidoCancelable =
-    pedido.estado !== "entregado" && pedido.estado !== "cancelado";
-  // Contra entrega de contado todavía sin cobrar: la dueña registra el pago en
-  // efectivo con el botón "Pagado" (las preventas se pagan por transferencia).
-  const cobroEfectivoPendiente =
-    pedido.metodo_pago === "contra_entrega" &&
-    pedido.estado === "pendiente_pago" &&
-    !tienePreventa;
+  const pagoAbierto = pedido.pagos.some((p) => p.estado === "pendiente" && !p.cerrado_en);
+  const cargoExtraPendiente = pedido.pagos.some(
+    (p) => p.concepto === "envio_extra" && p.estado === "pendiente" && !p.cerrado_en,
+  );
+  const conPagoAprobado = pedido.pagos.some((p) => p.estado === "aprobado");
+  const pedidoCancelable = pedido.estado !== "entregado" && pedido.estado !== "cancelado";
+  // Contra entrega con su cobro pendiente (también el tardío de T17).
+  const cobroCE = cobroContraEntregaPendiente(pedido);
 
   return (
     <div>
@@ -65,49 +92,42 @@ export default async function PaginaPedidoDetalle({
           <Link href="/panel/pedidos" className="hover:underline">
             Pedidos
           </Link>{" "}
-          / #{pedido.numero.replace(/^#+/, "")}
+          / #{numero}
         </div>
         <div className="flex items-center justify-between gap-4">
-          <h1 className="font-serif text-2xl text-tinta">
-            Pedido #{pedido.numero.replace(/^#+/, "")}
-          </h1>
+          <h1 className="font-serif text-2xl text-tinta">Pedido #{numero}</h1>
           <BadgeEstado estado={pedido.estado} />
         </div>
       </header>
 
+      {pedido.estado === "cancelado" ? (
+        <p className="mb-6 rounded-sm border border-linea bg-white px-4 py-3 text-sm text-gris">
+          Se canceló{pedido.cancelado_en ? ` el ${fechaHoraPanel(pedido.cancelado_en)}` : ""}
+          {pedido.cancelado_origen ? ` · ${ORIGEN_CANCELACION[pedido.cancelado_origen] ?? pedido.cancelado_origen}` : ""}
+          {pedido.motivo_cancelacion ? ` · ${pedido.motivo_cancelacion}` : ""}
+        </p>
+      ) : null}
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Columna izquierda: artículos + dirección */}
         <div className="space-y-6 lg:col-span-2">
-          <section className="rounded-md border border-linea bg-white p-6">
+          <section className={SECCION}>
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="font-serif text-lg text-tinta">
-                Artículos del pedido
-              </h2>
-              <span className="text-xs text-gris">
-                {pedido.pedido_items.length} producto(s)
-              </span>
+              <h2 className="font-serif text-lg text-tinta">Artículos del pedido</h2>
+              <span className="text-xs text-gris">{pedido.pedido_items.length} producto(s)</span>
             </div>
 
             <ul className="divide-y divide-linea">
               {pedido.pedido_items.map((it) => (
-                <li
-                  key={it.id}
-                  className="flex items-center justify-between gap-4 py-3"
-                >
+                <li key={it.id} className="flex items-center justify-between gap-4 py-3">
                   <div>
                     <p className="text-tinta">{it.producto_nombre}</p>
-                    {it.variante_desc ? (
-                      <p className="text-xs text-gris">{it.variante_desc}</p>
-                    ) : null}
-                    {it.es_preventa ? (
-                      <p className="text-xs text-rosa-vivo">Preventa</p>
-                    ) : null}
+                    {it.variante_desc ? <p className="text-xs text-gris">{it.variante_desc}</p> : null}
+                    {it.es_preventa ? <p className="text-xs text-rosa-vivo">Preventa</p> : null}
+                    {it.cancelado_en ? <p className="text-xs text-rojo">Renglón cancelado</p> : null}
                   </div>
                   <div className="flex items-center gap-6">
                     <span className="text-sm text-gris">×{it.cantidad}</span>
-                    <span className="font-mono text-tinta">
-                      {pesos(it.precio_unitario * it.cantidad)}
-                    </span>
+                    <span className="font-mono text-tinta">{pesos(it.precio_unitario * it.cantidad)}</span>
                   </div>
                 </li>
               ))}
@@ -119,52 +139,76 @@ export default async function PaginaPedidoDetalle({
                 <span className="font-mono">{pesos(pedido.subtotal)}</span>
               </div>
               <div className="flex justify-between text-gris">
-                <span>
-                  Envío{pedido.paqueteria ? ` · ${pedido.paqueteria}` : ""}
-                </span>
+                <span>Envío{pedido.paqueteria ? ` · ${pedido.paqueteria}` : ""}</span>
                 <span className="font-mono">{pesos(pedido.envio_costo)}</span>
               </div>
               <div className="flex justify-between border-t border-linea pt-2 text-tinta">
                 <span>Total</span>
-                <span className="font-mono font-semibold">
-                  {pesos(pedido.total)}
-                </span>
+                <span className="font-mono font-semibold">{pesos(pedido.total)}</span>
               </div>
             </div>
 
             {tienePreventa ? (
               <div className="mt-4 rounded-sm border border-rosa-palo bg-rosa-suave/50 p-4 text-sm">
-                <p className="mb-2 text-rosa-vivo">🌸 Pedido en preventa</p>
+                <p className="mb-2 text-rosa-osc">🌸 Pedido en preventa</p>
                 <div className="flex justify-between text-gris">
-                  <span>Anticipo pagado</span>
+                  <span>Anticipo</span>
                   <span className="font-mono">
-                    {pesos(
-                      pedido.pedido_items.reduce(
-                        (s, i) => s + i.anticipo_monto,
-                        0,
-                      ),
-                    )}
+                    {pesos(pedido.pedido_items.reduce((s, i) => s + i.anticipo_monto, 0))}
                   </span>
                 </div>
                 <div className="flex justify-between text-gris">
                   <span>Saldo pendiente</span>
-                  <span className="font-mono">
-                    {pesos(
-                      pedido.pedido_items.reduce(
-                        (s, i) => s + i.saldo_monto,
-                        0,
-                      ),
-                    )}
-                  </span>
+                  <span className="font-mono">{pesos(pedido.pedido_items.reduce((s, i) => s + i.saldo_monto, 0))}</span>
                 </div>
               </div>
             ) : null}
           </section>
 
-          <section className="rounded-md border border-linea bg-white p-6">
-            <h2 className="mb-4 font-serif text-lg text-tinta">
-              Dirección de envío
+          {preventa.preventa.length > 0 ? (
+            <PreventaPedido
+              pedidoId={pedido.id}
+              estado={pedido.estado}
+              esAdministradora={esAdministradora}
+              resumen={preventa}
+              existencia={{
+                listaEn: pedido.existencia_lista_envio_en,
+                enviadaEn: pedido.existencia_enviada_en,
+                guia: pedido.guia_existencia,
+                cargoPendiente: cargoExtraPendiente,
+              }}
+              paqueteria={pedido.paqueteria as Paqueteria | null}
+            />
+          ) : null}
+
+          <section aria-labelledby="titulo-rondas" className={SECCION}>
+            <h2 id="titulo-rondas" className={TITULO}>
+              Rondas de comprobantes
             </h2>
+            {extras ? (
+              <RondasPedido comprobantes={extras.comprobantes} pagos={pedido.pagos} />
+            ) : (
+              <p role="alert" className={ALERTA}>
+                No se pudieron cargar los comprobantes. Recarga la página.
+              </p>
+            )}
+          </section>
+
+          <section aria-labelledby="titulo-historial" className={SECCION}>
+            <h2 id="titulo-historial" className={TITULO}>
+              Historial
+            </h2>
+            {extras ? (
+              <HistorialPedido avisos={extras.avisos} bitacora={extras.bitacora} />
+            ) : (
+              <p role="alert" className={ALERTA}>
+                No se pudo cargar el historial. Recarga la página.
+              </p>
+            )}
+          </section>
+
+          <section className={SECCION}>
+            <h2 className={TITULO}>Dirección de envío</h2>
             {dir ? (
               <address className="not-italic text-sm leading-relaxed text-gris">
                 <span className="text-tinta">{dir.nombre_destinatario}</span>
@@ -183,8 +227,7 @@ export default async function PaginaPedidoDetalle({
                 {dir.punto_entrega ? (
                   <>
                     <br />
-                    Punto de entrega:{" "}
-                    <span className="text-tinta">{dir.punto_entrega}</span>
+                    Punto de entrega: <span className="text-tinta">{dir.punto_entrega}</span>
                   </>
                 ) : null}
               </address>
@@ -194,95 +237,119 @@ export default async function PaginaPedidoDetalle({
           </section>
         </div>
 
-        {/* Columna derecha: pagos + cliente + acciones */}
         <div className="space-y-6">
-          <section className="rounded-md border border-linea bg-white p-6">
-            <h2 className="mb-4 font-serif text-lg text-tinta">Pagos</h2>
+          <section className={SECCION}>
+            <h2 className={TITULO}>Pagos</h2>
             {pedido.pagos.length === 0 ? (
               <p className="text-sm text-gris">Sin pagos registrados.</p>
             ) : (
               <ul className="space-y-3">
-                {pedido.pagos.map((pg) => (
-                  <li
-                    key={pg.id}
-                    className="rounded-sm border border-linea bg-crema p-3 text-sm"
-                  >
-                    <div className="flex justify-between">
-                      <span className="text-gris">
-                        {etiquetaMetodo(pg.tipo)}
-                      </span>
-                      <span className="font-mono text-tinta">
-                        {pesos(pg.monto)}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex justify-between text-xs">
-                      <span className="text-gris">
-                        {formatearFechaHora(pg.creado_en)}
-                      </span>
-                      <span className="text-dorado-osc">
-                        {ESTADO_PAGO[pg.estado]}
-                      </span>
-                    </div>
-                    {pg.concepto === "saldo" ? (
-                      <p className="mt-1 text-xs text-rosa-vivo">
-                        Saldo de preventa
-                      </p>
-                    ) : null}
-                  </li>
-                ))}
+                {pedido.pagos.map((pg) => {
+                  const plazo = plazoDe(pg);
+                  return (
+                    <li key={pg.id} className="rounded-sm border border-linea bg-crema p-3 text-sm">
+                      <div className="flex justify-between">
+                        <span className="text-gris">{etiquetaMetodo(pg.tipo)}</span>
+                        <span className="font-mono text-tinta">{pesos(pg.monto)}</span>
+                      </div>
+                      <div className="mt-1 flex justify-between text-xs">
+                        <span className="text-gris">{etiquetaConcepto(pg.concepto)}</span>
+                        <span className="text-dorado-osc">{ESTADO_PAGO[pg.estado]}</span>
+                      </div>
+                      <p className="mt-1 text-xs text-gris">Creado el {fechaHoraPanel(pg.creado_en)}</p>
+                      {plazo ? <p className="text-xs text-gris">{plazo}</p> : null}
+                      {pg.monto_recibido != null && pg.monto_recibido !== pg.monto ? (
+                        <p className="text-xs text-gris">Recibido: {pesos(pg.monto_recibido)}</p>
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
             )}
-            {pedido.pagos.some((p) => p.estado === "pendiente") ? (
+            {pagoAbierto ? (
               <Link
-                href="/panel/validacion-pagos"
+                href={`/panel/validacion-pagos?${rondaEnRevision ? "" : "pestana=esperando&"}pedido=${pedido.id}`}
                 className="mt-3 inline-block text-xs text-dorado-osc hover:underline"
               >
-                Validar en la bandeja de pagos →
+                Ver en Comprobantes →
               </Link>
             ) : null}
           </section>
 
-          <section className="rounded-md border border-linea bg-white p-6">
-            <h2 className="mb-4 font-serif text-lg text-tinta">Cliente</h2>
-            <dl className="space-y-3 text-sm">
+          <section aria-labelledby="titulo-cliente" className={SECCION}>
+            <h2 id="titulo-cliente" className={TITULO}>
+              Cliente
+            </h2>
+            <dl className="mb-4 space-y-3 text-sm">
               <div>
-                <dt className="text-xs uppercase tracking-wider text-gris">
-                  Correo
-                </dt>
-                <dd className="text-tinta">{pedido.email}</dd>
+                <dt className="text-xs uppercase tracking-wider text-gris">Correo</dt>
+                <dd className="break-all text-tinta">{pedido.email}</dd>
               </div>
               <div>
-                <dt className="text-xs uppercase tracking-wider text-gris">
-                  Teléfono
-                </dt>
+                <dt className="text-xs uppercase tracking-wider text-gris">Teléfono</dt>
                 <dd className="text-tinta">{pedido.telefono ?? "—"}</dd>
               </div>
               <div>
-                <dt className="text-xs uppercase tracking-wider text-gris">
-                  Tipo
-                </dt>
-                <dd className="text-tinta">
-                  {pedido.es_invitado
-                    ? "Compró como invitado"
-                    : "Cliente registrado"}
-                </dd>
+                <dt className="text-xs uppercase tracking-wider text-gris">Tipo</dt>
+                <dd className="text-tinta">{pedido.es_invitado ? "Compró como invitado" : "Cliente registrado"}</dd>
               </div>
             </dl>
+            <EnlaceYCorreo
+              pedidoId={pedido.id}
+              email={pedido.email}
+              accesos={accesos}
+              esAdministradora={esAdministradora}
+            />
           </section>
 
-          <section className="rounded-md border border-linea bg-white p-6">
-            <h2 className="mb-4 font-serif text-lg text-tinta">Acciones</h2>
+          <section className={SECCION}>
+            <h2 className={TITULO}>Acciones</h2>
             <PanelAccionesPedido
               pedidoId={pedido.id}
               estadoActual={pedido.estado}
+              metodoPago={pedido.metodo_pago}
               paqueteriaActual={pedido.paqueteria as Paqueteria | null}
               guiaActual={pedido.guia_tracking}
-              tienePreventaPorLiquidar={tienePreventaPorLiquidar}
-              preventaListaEn={pedido.preventa_lista_en}
-              pedidoCancelable={pedidoCancelable}
-              cobroEfectivoPendiente={cobroEfectivoPendiente}
+              guiaExistencia={pedido.guia_existencia}
+              cobroContraEntregaPendiente={cobroCE}
             />
           </section>
+
+          {pedidoCancelable ? (
+            <section id="cancelar" aria-labelledby="titulo-cancelar" className={SECCION}>
+              <h2 id="titulo-cancelar" className={TITULO}>
+                Cancelar pedido
+              </h2>
+              <CancelarPedido
+                pedidoId={pedido.id}
+                rondaEnRevision={rondaEnRevision}
+                conPagoAprobado={conPagoAprobado}
+                esAdministradora={esAdministradora}
+                preventaIds={preventa.mixto ? preventa.preventa.filter((i) => !i.cancelado_en).map((i) => i.id) : []}
+                reembolsoPor={pedido.reembolso_por}
+                enCamino={pedido.estado === "enviado" || pedido.estado === "en_reparto"}
+              />
+            </section>
+          ) : null}
+
+          {esAdministradora && extras && extras.compensaciones.length > 0 ? (
+            <section className={SECCION}>
+              <h2 className={TITULO}>Compensaciones</h2>
+              <ul className="space-y-2 text-sm">
+                {extras.compensaciones.map((c) => (
+                  <li key={c.id} className="rounded-sm border border-linea bg-crema p-3">
+                    <p className="text-tinta">
+                      {c.causa.replaceAll("_", " ")} · {c.estado.replaceAll("_", " ")}
+                    </p>
+                    <p className="text-xs text-gris">
+                      De su pago: {pesos(c.monto_de_pago)} · De saldo a favor: {pesos(c.monto_de_saldo)} ·{" "}
+                      {fechaHoraPanel(c.creado_en)}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
         </div>
       </div>
     </div>

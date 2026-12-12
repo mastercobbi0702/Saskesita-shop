@@ -1,0 +1,210 @@
+/**
+ * 3i · Contrato de las acciones del detalle del pedido: cancelar con destino y
+ * constancia, «la clienta canceló», llegada por renglón, cancelar preventa, lo
+ * de existencia, corregir correo y marcar un aviso como rebotado.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+const m = vi.hoisted(() => ({
+  createClient: vi.fn(),
+  exigirMismoOrigen: vi.fn(),
+  revalidateTag: vi.fn(),
+  after: vi.fn(),
+}));
+vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
+vi.mock("@/lib/seguridad/origen", () => ({ exigirMismoOrigen: m.exigirMismoOrigen }));
+vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
+vi.mock("next/server", () => ({ after: m.after }));
+vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
+vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
+
+import { cancelarPedidoAction, registrarCancelacionClientaAction } from "@/lib/datos/acciones-cancelacion";
+import {
+  corregirCorreoAction,
+  marcarAvisoRebotadoAction,
+  reenviarEnlaceAction,
+} from "@/lib/datos/acciones-enlaces-panel";
+import {
+  cancelarPreventaAction,
+  enviarLoDeExistenciaAction,
+  iniciarPlazoLiquidacionAction,
+  registrarLlegadaAction,
+  registrarPedidoExistenciaAction,
+} from "@/lib/datos/acciones-preventa";
+import { clienteFalso } from "../helpers/panel-falso";
+
+const PEDIDO = "22222222-2222-4222-8222-222222222222";
+const R1 = "55555555-5555-4555-8555-555555555555";
+const AVISADO = "2026-11-28T16:00:00.000Z";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("cancelarPedidoAction", () => {
+  it("sin constancia ofrece la elección y repone el catálogo", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    const r = await cancelarPedidoAction({
+      pedidoId: PEDIDO,
+      motivo: "  Se agotó con el proveedor  ",
+      destino: "ofrecer_eleccion",
+      constancia: null,
+    });
+    expect(r.ok).toBe(true);
+    expect(sb.rpc).toHaveBeenCalledWith("cancelar_pedido_panel", {
+      p_pedido_id: PEDIDO,
+      p_motivo: "Se agotó con el proveedor",
+      p_destino: "ofrecer_eleccion",
+      p_constancia: undefined,
+    });
+    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.after).toHaveBeenCalledTimes(1);
+  });
+
+  it("con destino crédito manda la constancia y traduce CONSTANCIA_REQUERIDA", async () => {
+    const sb = clienteFalso({
+      cancelar_pedido_panel: { data: null, error: { message: "CONSTANCIA_REQUERIDA" } },
+    });
+    m.createClient.mockResolvedValue(sb);
+    const constancia = { medio: "whatsapp" as const, fecha: AVISADO, telefono_coincide: true, nota: "" };
+    const r = await cancelarPedidoAction({ pedidoId: PEDIDO, motivo: "Ya no lo quiere", destino: "credito", constancia });
+    expect(sb.rpc).toHaveBeenCalledWith(
+      "cancelar_pedido_panel",
+      expect.objectContaining({ p_destino: "credito", p_constancia: constancia }),
+    );
+    expect(r).toMatchObject({ ok: false, codigo: "CONSTANCIA_REQUERIDA" });
+    expect(m.after).not.toHaveBeenCalled();
+  });
+});
+
+describe("registrarCancelacionClientaAction", () => {
+  it("todo el pedido no manda renglones; solo la preventa, sí", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    const base = { pedidoId: PEDIDO, origen: "whatsapp" as const, avisadoEn: AVISADO, telefonoCoincide: true, nota: "Escribió que ya no lo quiere" };
+    await registrarCancelacionClientaAction({ ...base, itemIds: null });
+    await registrarCancelacionClientaAction({ ...base, itemIds: [R1] });
+    expect(sb.rpc).toHaveBeenNthCalledWith(1, "cancelar_por_clienta_panel", {
+      p_pedido_id: PEDIDO,
+      p_origen: "whatsapp",
+      p_avisado_en: AVISADO,
+      p_telefono_coincide: true,
+      p_nota: "Escribió que ya no lo quiere",
+      p_item_ids: undefined,
+    });
+    expect(sb.rpc).toHaveBeenNthCalledWith(
+      2,
+      "cancelar_por_clienta_panel",
+      expect.objectContaining({ p_item_ids: [R1] }),
+    );
+  });
+});
+
+describe("preventa", () => {
+  it("registra la llegada de los renglones marcados", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await registrarLlegadaAction(PEDIDO, [R1]);
+    expect(sb.rpc).toHaveBeenCalledWith("registrar_llegada", { p_pedido_id: PEDIDO, p_item_ids: [R1] });
+    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+  });
+
+  it("sin disponible para apartar vuelve SIN_STOCK_PREVENTA", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ registrar_llegada: { data: { ok: false, error: "SIN_STOCK_PREVENTA" }, error: null } }),
+    );
+    expect(await registrarLlegadaAction(PEDIDO, [R1])).toMatchObject({ ok: false, codigo: "SIN_STOCK_PREVENTA" });
+  });
+
+  it("cancela renglones de preventa por proveedor", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "proveedor", motivo: "Descontinuado" });
+    expect(sb.rpc).toHaveBeenCalledWith("cancelar_preventa_renglones", {
+      p_pedido_id: PEDIDO,
+      p_item_ids: [R1],
+      p_causa: "proveedor",
+      p_motivo: "Descontinuado",
+    });
+  });
+
+  it("registra que la clienta pidió lo de existencia y luego lo envía con guía", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await registrarPedidoExistenciaAction({ pedidoId: PEDIDO, origen: "correo", avisadoEn: AVISADO, nota: "Lo pidió por correo" });
+    await enviarLoDeExistenciaAction({ pedidoId: PEDIDO, paqueteria: "estafeta", guia: "  EST123  " });
+    expect(sb.rpc).toHaveBeenCalledWith("enviar_existencia_mixto", {
+      p_pedido_id: PEDIDO,
+      p_origen: "correo",
+      p_avisado_en: AVISADO,
+      p_nota: "Lo pidió por correo",
+    });
+    expect(sb.rpc).toHaveBeenCalledWith("enviar_lo_de_existencia", {
+      p_pedido_id: PEDIDO,
+      p_paqueteria: "estafeta",
+      p_guia: "EST123",
+    });
+    expect(m.after).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("correo y avisos", () => {
+  it("corrige el correo y traduce CORREO_INVALIDO", async () => {
+    const sb = clienteFalso({
+      corregir_correo_pedido: { data: { ok: false, error: "CORREO_INVALIDO" }, error: null },
+    });
+    m.createClient.mockResolvedValue(sb);
+    const r = await corregirCorreoAction(PEDIDO, "  mal@  ", "  Se equivocó  ");
+    expect(sb.rpc).toHaveBeenCalledWith("corregir_correo_pedido", {
+      p_pedido_id: PEDIDO,
+      p_email: "mal@",
+      p_motivo: "Se equivocó",
+    });
+    expect(r).toMatchObject({ ok: false, codigo: "CORREO_INVALIDO" });
+  });
+
+  it("marca un aviso como rebotado sin disparar correos", async () => {
+    const sb = clienteFalso({ marcar_aviso_rebotado: { data: null, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    const r = await marcarAvisoRebotadoAction(42, "El buzón no existe");
+    expect(r.ok).toBe(true);
+    expect(sb.rpc).toHaveBeenCalledWith("marcar_aviso_rebotado", { p_aviso_id: 42, p_nota: "El buzón no existe" });
+    expect(m.after).not.toHaveBeenCalled();
+  });
+});
+
+/** 3k · Tarea 17 (3i n.º 6): toda acción del detalle exige el mismo origen ANTES de tocar la BD. */
+describe("exigirMismoOrigen", () => {
+  const llamadas: [string, () => Promise<unknown>][] = [
+    ["cancelarPedidoAction", () => cancelarPedidoAction({ pedidoId: PEDIDO, motivo: "Ya no lo quiere", destino: "ofrecer_eleccion", constancia: null })],
+    [
+      "registrarCancelacionClientaAction",
+      () => registrarCancelacionClientaAction({ pedidoId: PEDIDO, origen: "whatsapp", avisadoEn: AVISADO, telefonoCoincide: true, nota: "Escribió que ya no lo quiere", itemIds: null }),
+    ],
+    ["registrarLlegadaAction", () => registrarLlegadaAction(PEDIDO, [R1])],
+    ["iniciarPlazoLiquidacionAction", () => iniciarPlazoLiquidacionAction("66666666-6666-4666-8666-666666666666", PEDIDO)],
+    ["cancelarPreventaAction", () => cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "proveedor", motivo: "Descontinuado" })],
+    ["registrarPedidoExistenciaAction", () => registrarPedidoExistenciaAction({ pedidoId: PEDIDO, origen: "correo", avisadoEn: AVISADO, nota: "Lo pidió por correo" })],
+    ["enviarLoDeExistenciaAction", () => enviarLoDeExistenciaAction({ pedidoId: PEDIDO, paqueteria: "estafeta", guia: "EST123" })],
+    ["reenviarEnlaceAction", () => reenviarEnlaceAction(PEDIDO, false)],
+    ["corregirCorreoAction", () => corregirCorreoAction(PEDIDO, "bien@ejemplo.mx", "Se equivocó")],
+    ["marcarAvisoRebotadoAction", () => marcarAvisoRebotadoAction(42, "El buzón no existe")],
+  ];
+
+  it.each(llamadas)("%s: con un origen ajeno rechaza y no llama a ninguna RPC", async (_nombre, llamar) => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    m.exigirMismoOrigen.mockRejectedValueOnce(new Error("Origen no permitido"));
+    await expect(llamar()).rejects.toThrow("Origen no permitido");
+    expect(sb.rpc).not.toHaveBeenCalled();
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it.each(llamadas)("%s: con el mismo origen lo comprueba una vez y sigue", async (_nombre, llamar) => {
+    m.createClient.mockResolvedValue(clienteFalso());
+    await llamar();
+    expect(m.exigirMismoOrigen).toHaveBeenCalledOnce();
+  });
+});

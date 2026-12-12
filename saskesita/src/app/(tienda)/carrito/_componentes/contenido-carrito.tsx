@@ -4,6 +4,9 @@ import Link from "next/link";
 import Image from "next/image";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { pesos } from "@/lib/formato";
+import { anticipoMinimo } from "@/lib/checkout/resumen";
+import { llegadaEstimada } from "@/lib/checkout/entrega";
+import { avisoMixto } from "@/lib/legales/textos-checkout";
 import { stickerPorClave } from "@/lib/stickers";
 import Boton from "@/components/ui/Boton";
 
@@ -16,8 +19,10 @@ import Boton from "@/components/ui/Boton";
  */
 export default function ContenidoCarrito({
   umbralEnvioGratis,
+  pedidoConfiableActivo,
 }: {
   umbralEnvioGratis: number;
+  pedidoConfiableActivo: boolean;
 }) {
   const {
     articulos,
@@ -91,9 +96,12 @@ export default function ContenidoCarrito({
                 {a.varianteDesc && (
                   <div className="text-[13px] text-gris">{a.varianteDesc}</div>
                 )}
+                {a.detallesEmpaque && (
+                  <div className="text-[12.5px] text-gris">Detalles del empaque: {a.detallesEmpaque}</div>
+                )}
                 {a.esPreventa && (
                   <span className="mt-2 inline-block rounded-full bg-rosa-vivo px-[10px] py-[3px] text-[11px] uppercase tracking-[0.08em] text-white">
-                    Preventa · anticipo {a.anticipoPct}%
+                    Preventa · aparta con {pesos(anticipoMinimo(a))}
                   </span>
                 )}
               </div>
@@ -212,15 +220,33 @@ export default function ContenidoCarrito({
 
         {saldoPosterior > 0 && (
           <div className="my-4 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[14px_16px] text-[13px] text-[#5a4750]">
-            Llevas productos en preventa.
-            <br />
-            Hoy pagas el anticipo:{" "}
-            <b className="text-dorado-osc">{pesos(anticipoHoy)}</b>
-            <br />
-            Saldo a liquidar después:{" "}
-            <b className="text-dorado-osc">{pesos(saldoPosterior)}</b>
+            {pedidoConfiableActivo ? (
+              // docs/legal §3.4; el envío aún no se conoce aquí (se calcula en el pago).
+              <>
+                Hoy pagas <b className="text-dorado-osc">{pesos(anticipoHoy)}</b> (anticipos y piezas en
+                existencia; el envío se suma en el pago). Cuando llegue la preventa pagarás{" "}
+                <b className="text-dorado-osc">{pesos(saldoPosterior)}</b>.
+              </>
+            ) : (
+              <>
+                Llevas productos en preventa.
+                <br />
+                Hoy pagas el anticipo:{" "}
+                <b className="text-dorado-osc">{pesos(anticipoHoy)}</b>
+                <br />
+                Saldo a liquidar después:{" "}
+                <b className="text-dorado-osc">{pesos(saldoPosterior)}</b>
+              </>
+            )}
           </div>
         )}
+        {pedidoConfiableActivo &&
+          articulos.some((a) => a.esPreventa) &&
+          articulos.some((a) => !a.esPreventa) && (
+            <p role="note" className="my-4 rounded-[12px] border border-linea bg-crema p-[14px_16px] text-[13px] text-[#4a463f]">
+              {avisoMixto(llegadaEstimada(articulos) ?? "la fecha estimada de su ficha")}
+            </p>
+          )}
 
         <Boton
           href="/checkout"

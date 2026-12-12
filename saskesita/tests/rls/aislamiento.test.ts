@@ -175,7 +175,7 @@ describe.skipIf(!HAY_DB)("RLS · aislamiento entre clientes", () => {
       p_pago_id: UUID_CUALQUIERA,
       aprobar: true,
     });
-    expect(error?.message ?? "").toContain("NO_AUTORIZADO");
+    expect(error?.message ?? "").toMatch(/permission denied for function|NO_AUTORIZADO/);
   });
 
   it("un cliente no puede ejecutar cancelar_pedido", async () => {
@@ -183,14 +183,15 @@ describe.skipIf(!HAY_DB)("RLS · aislamiento entre clientes", () => {
       p_pedido_id: UUID_CUALQUIERA,
       p_motivo: "x",
     });
-    expect(error?.message ?? "").toContain("NO_AUTORIZADO");
+    expect(error?.message ?? "").toMatch(/permission denied for function|NO_AUTORIZADO/);
   });
 
   it("un cliente no puede ejecutar marcar_preventa_lista", async () => {
     const { error } = await A.sb.rpc("marcar_preventa_lista", {
       p_pedido_id: UUID_CUALQUIERA,
     });
-    expect(error?.message ?? "").toContain("NO_AUTORIZADO");
+    // 0036 (3d): la revisa es_personal('{administradora,auxiliar}').
+    expect(error?.message ?? "").toContain("ROL_INSUFICIENTE");
   });
 
   it("un cliente no puede ejecutar ajustar_inventario", async () => {

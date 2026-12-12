@@ -24,6 +24,7 @@ import {
   pagoDePedido,
   payloadPedido,
 } from "../helpers/siembra";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -121,7 +122,7 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
       resultados.push(r.error?.message);
     }
     expect(resultados.slice(0, 3).every((e) => !e)).toBe(true); // 3 pasan
-    expect(resultados[3]).toMatch(/DEMASIADOS_PEDIDOS_ABIERTOS/); // el 4º no
+    expect(resultados[3]).toMatch(/DEMASIADOS_PEDIDOS_SIN_PAGO/); // 0036: el 4.º sin pagar no (COH-39)
   }, 120_000);
 
   it("F-05 · validar un pago sobre un pedido CANCELADO con stock lo reactiva, sin comerse reserva ajena", async () => {
@@ -136,9 +137,10 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
     const numA = (A.data as { numero: string }).numero;
     const pagoA = await pagoDePedido(numA);
     const pedA = await pedidoPorNumero(numA);
-    await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: pedA.id, p_motivo: "vencido" });
+    await rpcComoPersonal(jefa, "cancelar_pedido", { p_pedido_id: pedA.id, p_motivo: "vencido" });
     // Hay stock de sobra (3). La transferencia llega tarde y se valida.
-    const r = await jefa.sb.rpc("validar_pago", { p_pago_id: pagoA!.id, aprobar: true });
+    await conComprobante(pagoA!.id);
+    const r = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: pagoA!.id, aprobar: true });
     expect(r.error, r.error?.message).toBeNull();
     const estA = (await pedidoPorNumero(numA)).estado;
     expect(estA).toBe("pagado"); // reactivado
@@ -158,7 +160,7 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
     const numA = (A.data as { numero: string }).numero;
     const pagoA = await pagoDePedido(numA);
     const pedA = await pedidoPorNumero(numA);
-    await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: pedA.id, p_motivo: "vencido" });
+    await rpcComoPersonal(jefa, "cancelar_pedido", { p_pedido_id: pedA.id, p_motivo: "vencido" });
     // Otra clienta se lleva la última pieza.
     const B = await anonimo().rpc("crear_pedido", {
       payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
@@ -166,7 +168,8 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
       }),
     });
     expect(B.error, B.error?.message).toBeNull();
-    const r = await jefa.sb.rpc("validar_pago", { p_pago_id: pagoA!.id, aprobar: true });
+    await conComprobante(pagoA!.id);
+    const r = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: pagoA!.id, aprobar: true });
     const ped = await pedidoPorNumero(numA);
     expect(ped.estado).toBe("cancelado"); // no revivió
     expect(ped.requiere_reembolso).toBe(true);
@@ -193,7 +196,7 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
     const d = r.data as { numero: string; saldo_aplicado: number };
     expect(d.saldo_aplicado).toBe(200);
     const ped = await pedidoPorNumero(d.numero);
-    await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: ped.id, p_motivo: "prueba" });
+    await rpcComoPersonal(jefa, "cancelar_pedido", { p_pedido_id: ped.id, p_motivo: "prueba" });
     expect(await saldoDisponible(comprador.clienteId!)).toBe(200); // devuelto
   }, 90_000);
 
@@ -219,11 +222,12 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
     const ped = await pedidoPorNumero(d.numero);
     const pago = await pagoDePedido(d.numero);
     // Admin cancela (el cron también lo haría a las 24h): devuelve los $500.
-    await jefa.sb.rpc("cancelar_pedido", { p_pedido_id: ped.id, p_motivo: "vencido" });
+    await rpcComoPersonal(jefa, "cancelar_pedido", { p_pedido_id: ped.id, p_motivo: "vencido" });
     expect(await saldoDisponible(comprador.clienteId!)).toBe(500);
     // Llega la transferencia de $300 y la admin la valida. NO debe reactivar:
     // regalaría el pedido de $800 por $300 + los $500 ya devueltos.
-    const val = await jefa.sb.rpc("validar_pago", { p_pago_id: pago!.id, aprobar: true });
+    await conComprobante(pago!.id);
+    const val = await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: pago!.id, aprobar: true });
     const after = await pedidoPorNumero(d.numero);
     expect(after.estado).toBe("cancelado"); // no reactivado
     expect(after.requiere_reembolso).toBe(true);
@@ -249,15 +253,18 @@ describe.skipIf(!HAY_DB)("Endurecimiento 0034 (auditoría)", () => {
     const num = (r.data as { numero: string }).numero;
     const ped = await pedidoPorNumero(num);
     const anticipo = await pagoDePedido(num);
-    await jefa.sb.rpc("validar_pago", { p_pago_id: anticipo!.id, aprobar: true });
+    await conComprobante(anticipo!.id);
+    await rpcComoPersonal(jefa, "validar_pago", { p_pago_id: anticipo!.id, aprobar: true });
     expect((await pedidoPorNumero(num)).estado).toBe("preventa_anticipo");
-    // Envejecemos el pedido 20 días y la clienta pide liquidar el saldo
-    // (crear_pago_saldo_preventa lo pone en por_validar con creado_en viejo).
+    // Envejecemos el pedido 20 días y la clienta liquida el saldo: desde 0036
+    // lo pone en por_validar su comprobante (crear_pago_saldo_preventa ya no).
     await DB.from("pedidos")
       .update({ creado_en: new Date(Date.now() - 20 * 86_400_000).toISOString() })
       .eq("id", ped.id);
     await jefa.sb.rpc("marcar_preventa_lista", { p_pedido_id: ped.id });
-    await comprador.sb.rpc("crear_pago_saldo_preventa", { p_pedido_id: ped.id });
+    const saldo = await comprador.sb.rpc("crear_pago_saldo_preventa", { p_pedido_id: ped.id });
+    expect(saldo.error, saldo.error?.message).toBeNull();
+    await conComprobante((saldo.data as { pago_id: string }).pago_id);
     expect((await pedidoPorNumero(num)).estado).toBe("por_validar");
     // El cron de 24h NO debe cancelarlo: tiene un pago aprobado (el anticipo).
     const venc = await DB.rpc("liberar_reservas_vencidas");

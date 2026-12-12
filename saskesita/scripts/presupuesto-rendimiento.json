@@ -4,15 +4,16 @@
       "/": 133,
       "/catalogo": 133,
       "/producto/[slug]": 135,
-      "/carrito": 135.2,
+      "/carrito": 139,
       "/favoritos": 134.9,
       "/ayuda": 132.6,
       "/contacto": 132.6,
       "/legal/terminos": 132.6,
-      "/checkout": 134,
+      "/checkout": 137,
       "/cuenta": 133.4,
-      "/confirmacion/[numero]": 133.7,
-      "/login": 125.7,
+      "/pedido/[numero]": 145.7,
+      "/pedido/recuperar": 139.5,
+      "/login": 128.4,
       "/panel": 129.6
     },
     "servidorKB": {
@@ -26,7 +27,8 @@
       "/legal/terminos": 762.7,
       "/checkout": 1156.5,
       "/cuenta": 1192.6,
-      "/confirmacion/[numero]": 1195.6,
+      "/pedido/[numero]": 1257.4,
+      "/pedido/recuperar": 1226.4,
       "/login": 1063.7,
       "/panel": 1083.6
     },
@@ -51,7 +53,9 @@
     "/login",
     "/cuenta",
     "/panel",
-    "/confirmacion/[numero]"
+    "/confirmacion/[numero]",
+    "/pedido/[numero]",
+    "/pedido/recuperar"
   ],
   "matcher": {
     "pasan": [

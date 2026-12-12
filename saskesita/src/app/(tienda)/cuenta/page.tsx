@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
+import { Fragment } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { listarMisPedidosResumen, POR_PAGINA_CUENTA } from "@/lib/datos/cuenta";
 import Paginacion from "@/components/ui/Paginacion";
 import { pesos } from "@/lib/formato";
 import { stickerPorClave } from "@/lib/stickers";
-import { presentacionEstado } from "./_componentes/estado-pedido";
+import { presentacionEstado } from "@/lib/mi-pedido/estado-pedido";
 import { fechaCorta } from "@/lib/fecha-corta";
 
 export const metadata: Metadata = {
@@ -67,7 +68,13 @@ export default async function MisPedidosPage({
           </Link>
         </div>
       ) : (
-        pedidos.map((pedido) => {
+        [
+          ...pedidos.filter((p) => p.estado !== "cancelado"),
+          ...pedidos.filter((p) => p.estado === "cancelado"),
+        ].map((pedido, i, lista) => {
+          // Los cancelados van en una sección aparte, al final (spec §4).
+          const primerCancelado =
+            pedido.estado === "cancelado" && lista[i - 1]?.estado !== "cancelado";
           const estado = presentacionEstado(pedido.estado);
           const items = pedido.pedido_items ?? [];
           const totalArticulos = items.reduce(
@@ -77,8 +84,13 @@ export default async function MisPedidosPage({
           const thumbs = items.slice(0, 3);
 
           return (
+            <Fragment key={pedido.id}>
+            {primerCancelado ? (
+              <h2 className="mb-4 mt-8 font-serif text-[20px] font-medium italic text-tinta">
+                Cancelados
+              </h2>
+            ) : null}
             <article
-              key={pedido.id}
               className="mb-[22px] overflow-hidden rounded-[16px] border border-linea bg-white"
             >
               {/* Cabecera del pedido */}
@@ -169,6 +181,7 @@ export default async function MisPedidosPage({
                 </div>
               </div>
             </article>
+            </Fragment>
           );
         })
       )}

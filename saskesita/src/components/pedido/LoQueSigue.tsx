@@ -1,0 +1,308 @@
+import { BotonPagarMP } from "@/app/(tienda)/pedido/[numero]/_componentes/boton-pagar-mp";
+import BotonRastreo from "@/components/tienda/BotonRastreo";
+import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
+import { enlaceWhatsApp } from "@/lib/contacto";
+import { pesos } from "@/lib/formato";
+import type { MiPedido, PagoMiPedido, PasoMiPedido } from "@/lib/mi-pedido/tipos";
+import { haVencido, ofreceMixto } from "@/lib/mi-pedido/reglas";
+import { fechaHoraCentro, masDias } from "@/lib/plazos/formato";
+import { nombrePaqueteria } from "@/lib/rastreo";
+import { CancelarCompra } from "./CancelarCompra";
+import { EleccionCompensacion } from "./EleccionCompensacion";
+import { MixtoAtrasado } from "./MixtoAtrasado";
+import { SubirComprobante } from "./SubirComprobante";
+
+/**
+ * Tarjeta «Lo que sigue» (spec §4): una frase con el paso y, según el caso,
+ * los datos para pagar y la subida, el comprobante en revisión, el rechazo, la
+ * guía, la elección de compensación, cancelar o devolver y el mixto atrasado.
+ * Server Component: solo las piezas interactivas son de cliente.
+ */
+export interface ContextoMiPedido {
+  activo: boolean;
+  whatsapp: string | null;
+  graciaDias: number;
+  haySesion: boolean;
+  /** Casilla de consentimiento expreso de la CLABE (bandera legal; false por omisión). */
+  consentimientoClabe?: boolean;
+}
+
+const TEXTO_PASO: Record<PasoMiPedido, string> = {
+  esperando_pago: "Esperamos tu pago para apartar tus piezas.",
+  pago_no_aceptado: "No pudimos aceptar tu pago. Escríbenos por WhatsApp y lo resolvemos contigo.",
+  comprobante_recibido: "Recibimos tu comprobante y lo estamos revisando.",
+  pago_verificado: "Verificamos tu pago. Pronto preparamos tu pedido.",
+  preparando: "Estamos preparando tu pedido.",
+  enviado: "Tu pedido va en camino.",
+  entregado: "Tu pedido fue entregado. ¡Gracias por tu compra!",
+  apartado: "Tu pieza está apartada. Te avisamos por correo cuando llegue.",
+  llego: "¡Llegó tu preventa! Liquida tu saldo para que la enviemos.",
+  liquidar: "¡Llegó tu preventa! Liquida tu saldo para que la enviemos.",
+  liquidar_vencido: "Tu plazo para liquidar venció.",
+  pagas_al_recibir: "Pagas al recibir, en efectivo.",
+  cancelado: "Tu pedido está cancelado.",
+};
+
+const CAJA = "mt-4 rounded-[12px] border border-linea bg-crema p-5";
+const TITULO = "mb-2 font-serif text-[16px] text-tinta";
+const TEXTO = "text-[13.5px] text-gris";
+
+function DatosBancarios({ d }: { d: NonNullable<MiPedido["datos_bancarios"]> }) {
+  const filas: [string, string | null][] = [
+    ["Banco", d.banco],
+    ["CLABE", d.clabe],
+    ["Titular", d.titular],
+  ];
+  return (
+    <dl className="my-3 flex flex-col gap-2 text-[14px] text-tinta">
+      {filas.map(([k, v]) => (
+        <div key={k} className="flex justify-between gap-3">
+          <dt className="text-gris">{k}</dt>
+          <dd className={k === "CLABE" ? "font-mono tracking-[0.06em]" : ""}>{v ?? "—"}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Guia({
+  titulo,
+  paqueteria,
+  guia,
+}: {
+  titulo: string;
+  paqueteria: MiPedido["envio"]["paqueteria"];
+  guia: string;
+}) {
+  return (
+    <div className={`${CAJA} flex flex-wrap items-center justify-between gap-3`}>
+      <div>
+        <h3 className={TITULO}>{titulo}</h3>
+        <p className={TEXTO}>
+          {paqueteria ? `${nombrePaqueteria(paqueteria)} · ` : ""}Guía{" "}
+          <span className="font-mono text-tinta">{guia}</span>
+        </p>
+      </div>
+      <BotonRastreo paqueteria={paqueteria} guia={guia} />
+    </div>
+  );
+}
+
+function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: ContextoMiPedido }) {
+  const ayudaWa = enlaceWhatsApp(ctx.whatsapp, `Hola, necesito ayuda con mi pedido ${mi.numero}.`);
+
+  if (pago.tipo === "mercadopago") {
+    return (
+      <div className={CAJA}>
+        <h3 className={TITULO}>Completa tu pago</h3>
+        <p className={TEXTO}>
+          Paga <b className="text-tinta">{pesos(pago.monto)}</b> con Mercado Pago para confirmar tu pedido.
+          {pago.vence_en ? ` Tu pedido está apartado hasta el ${fechaHoraCentro(pago.vence_en)}.` : ""}
+        </p>
+        {/* 3h (C-005): si el pago no arrancó en el checkout, aquí se reintenta. Solo el pago inicial (mapa §2.3, D1). */}
+        {mi.estado === "pendiente_pago" ? (
+          <div className="mt-3">
+            <BotonPagarMP numero={mi.numero} />
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (mi.paso === "pagas_al_recibir") {
+    return (
+      <div className={CAJA}>
+        <h3 className={TITULO}>Pagas al recibir</h3>
+        <p className={TEXTO}>
+          {pago.vence_en ? `Apartado hasta el ${fechaHoraCentro(pago.vence_en)}` : "Apartado"} · Pagas{" "}
+          <b className="text-tinta">{pesos(pago.monto)}</b> al recibir, en efectivo. Te escribimos por
+          WhatsApp para acordar la entrega.
+        </p>
+      </div>
+    );
+  }
+
+  const enRevision = pago.ronda.length > 0;
+  // F13 (3d): el cargo del envío extra venció y el cron aún no lo cierra; lo atiende la tarjeta del mixto.
+  if (!enRevision && pago.concepto === "envio_extra" && haVencido(pago.vence_en)) return null;
+  const ultima = pago.rondas_previas.at(-1);
+  const limite = !pago.puede_subir && pago.motivo_no_subir === "LIMITE_COMPROBANTES";
+  if (!enRevision && !pago.puede_subir && !limite) return null;
+
+  const titulo = enRevision
+    ? "Comprobante en revisión"
+    : mi.estado === "cancelado"
+      ? "¿Ya habías transferido?"
+      : pago.concepto === "saldo"
+        ? `¡Llegó! Liquida ${pesos(pago.monto)}`
+        : pago.concepto === "envio_extra"
+          ? "Paga el envío de tus piezas en existencia"
+          : "Completa tu transferencia";
+  const hasta =
+    mi.estado === "cancelado" ? (mi.cancelacion?.tardio_hasta ?? null) : pago.vence_en;
+  const avisoWa = enlaceWhatsApp(ctx.whatsapp, `Hola, ya subí mi comprobante del pedido ${mi.numero}.`);
+
+  return (
+    <div className={CAJA}>
+      <h3 className={TITULO}>{titulo}</h3>
+
+      {enRevision ? (
+        <>
+          <p className={TEXTO}>
+            En revisión desde el {fechaHoraCentro(pago.ronda[0].subido_en)} · tu pedido ya no vence
+            {mi.contacto.horario ? ` · revisamos ${mi.contacto.horario}` : ""}.
+          </p>
+          {avisoWa ? (
+            <a
+              href={avisoWa}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3 inline-block rounded-full border border-rosa-vivo px-5 py-2 text-[13px] font-semibold text-rosa-vivo hover:bg-rosa-suave"
+            >
+              Avísale a la tienda por WhatsApp que ya lo subiste
+            </a>
+          ) : null}
+        </>
+      ) : null}
+
+      {!enRevision && ultima?.estado === "rechazado" ? (
+        <p className="mb-2 rounded-[10px] border border-[#E2C5C5] bg-[#F6E7E7] px-3 py-2 text-[13px] text-tinta">
+          No pudimos aceptar tu comprobante{ultima.motivo_rechazo ? `: ${ultima.motivo_rechazo}` : ""}.
+          {pago.vence_en ? ` Sube otro antes del ${fechaHoraCentro(pago.vence_en)}.` : ""} Te quedan{" "}
+          {pago.intentos_restantes} intentos.
+        </p>
+      ) : null}
+
+      {pago.puede_subir && !enRevision && mi.estado === "cancelado" ? (
+        // Pedido cancelado que aún acepta un comprobante tardío (legal §4.6): no se
+        // le pide transferir ni se le muestran los datos bancarios, solo subir lo que ya pagó.
+        <p className={TEXTO}>
+          Si ya nos habías transferido {pesos(pago.monto)}, sube tu comprobante
+          {hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}
+          {mi.cancelacion?.origen === "plazo"
+            ? ": si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor."
+            : ": te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor."}
+        </p>
+      ) : null}
+
+      {pago.puede_subir && !enRevision && mi.estado !== "cancelado" ? (
+        <>
+          <p className={TEXTO}>
+            Transfiere <b className="text-tinta">{pesos(pago.monto)}</b>
+            {hasta ? ` y sube tu comprobante antes del ${fechaHoraCentro(hasta)}.` : " y sube tu comprobante aquí."}
+          </p>
+          {pago.concepto === "saldo" || pago.concepto === "envio_extra" ? (
+            // D1 (decisión del usuario, 2026-11-29): Mercado Pago solo sirve para el primer pago.
+            <p className={TEXTO}>Este pago es solo por transferencia.</p>
+          ) : null}
+          {mi.datos_bancarios ? (
+            <DatosBancarios d={mi.datos_bancarios} />
+          ) : (
+            <p className={TEXTO}>Pídenos los datos bancarios por WhatsApp para completar tu pago.</p>
+          )}
+          {ctx.activo ? (
+            <p className="text-[12.5px] text-gris">
+              Paga solo a esta cuenta: nunca te pediremos que pagues a otra. ¿Pagaste en partes? Sube
+              todos tus comprobantes y los sumamos.
+            </p>
+          ) : null}
+        </>
+      ) : null}
+
+      {pago.puede_subir ? (
+        <SubirComprobante
+          numero={mi.numero}
+          etiqueta={enRevision ? "Agregar otro comprobante" : "Subir comprobante"}
+        />
+      ) : null}
+      {pago.puede_reemplazar
+        ? pago.ronda
+            .filter((c) => c.propio && c.id)
+            .map((c) => (
+              <SubirComprobante
+                key={c.id}
+                numero={mi.numero}
+                modo="reemplazar"
+                reemplazaId={c.id}
+                etiqueta="Reemplazar el que subí"
+              />
+            ))
+        : null}
+      {pago.puede_subir ? (
+        <AvisoSimplificado contexto="comprobante" activo={ctx.activo} className="mt-2 text-[12px] text-gris" />
+      ) : null}
+
+      {limite ? (
+        <p className={TEXTO}>
+          Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp
+          {pago.vence_en ? ` antes del ${fechaHoraCentro(pago.vence_en)}` : ""}; si nos escribes a tiempo,
+          tu pedido no se cancela hasta que lo resolvamos contigo.{" "}
+          {ayudaWa ? (
+            <a href={ayudaWa} target="_blank" rel="noopener noreferrer" className="underline">
+              Escribir por WhatsApp
+            </a>
+          ) : null}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido }) {
+  const finGracia =
+    mi.paso === "liquidar_vencido" && mi.pago?.vence_en ? masDias(mi.pago.vence_en, ctx.graciaDias) : null;
+  // Cuando lo de existencia sale con la misma guía que el pedido (`guia_tracking` la hereda), no se repite.
+  const guiaExistencia =
+    mi.envio.guia_existencia && mi.envio.guia_existencia !== mi.envio.guia ? mi.envio.guia_existencia : null;
+  return (
+    <section aria-labelledby="lo-que-sigue" className="mb-[22px] rounded-[16px] border border-linea bg-white px-6 py-5">
+      <h2 id="lo-que-sigue" className="mb-2 font-serif text-[18px] text-tinta">
+        Lo que sigue
+      </h2>
+      <p className="text-[14px] text-tinta">
+        {finGracia
+          ? `Tu plazo venció; liquida o cancela antes del ${fechaHoraCentro(finGracia)}${
+              mi.regla_no_liquidada === "retener" ? ", o pierdes tu anticipo" : ""
+            }.`
+          : TEXTO_PASO[mi.paso]}
+      </p>
+      {mi.compensaciones
+        .filter((c) => c.estado === "esperando_eleccion" || c.estado === "credito_pendiente_cuenta")
+        .map((c) => (
+          <EleccionCompensacion
+            key={c.id}
+            numero={mi.numero}
+            c={c}
+            porSesion={mi.por_sesion}
+            haySesion={ctx.haySesion}
+            activo={ctx.activo}
+            consentimientoClabe={ctx.consentimientoClabe}
+          />
+        ))}
+      {ofreceMixto(mi.mixto_atrasado) ? (
+        <MixtoAtrasado numero={mi.numero} costo={mi.mixto_atrasado.costo_envio_extra} activo={ctx.activo} />
+      ) : null}
+      {mi.mixto_atrasado?.cargo?.estado === "aprobado" ? (
+        <p className="mt-4 text-[13.5px] text-tinta">
+          Recibimos el pago del envío de tus piezas en existencia: te las enviamos pronto.
+        </p>
+      ) : null}
+      {mi.pago ? <BloquePago mi={mi} pago={mi.pago} ctx={ctx} /> : null}
+      {mi.envio.guia ? <Guia titulo="Rastreo de tu envío" paqueteria={mi.envio.paqueteria} guia={mi.envio.guia} /> : null}
+      {guiaExistencia ? (
+        // No hay `paqueteria_existencia`: sin nombre ni botón de rastreo, para no atribuirla a la paquetería del pedido.
+        <Guia titulo="Rastreo de tus piezas en existencia" paqueteria={null} guia={guiaExistencia} />
+      ) : null}
+      <CancelarCompra
+        numero={mi.numero}
+        estado={mi.estado}
+        cancelar={mi.cancelar}
+        preventaIds={mi.renglones.filter((r) => r.es_preventa && !r.cancelado_en).map((r) => r.id)}
+        porSesion={mi.por_sesion}
+        activo={ctx.activo}
+        whatsapp={ctx.whatsapp}
+        porElegir={mi.compensaciones.some((c) => c.estado === "esperando_eleccion")}
+      />
+    </section>
+  );
+}

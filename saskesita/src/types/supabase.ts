@@ -67,6 +67,114 @@ export type Database = {
         }
         Relationships: []
       }
+      avisos: {
+        Row: {
+          caduca_en: string
+          clave_idem: string | null
+          creado_en: string
+          datos: Json
+          descartado_en: string | null
+          enviado_en: string | null
+          enviar_desde: string
+          id: number
+          intentos: number
+          para: string
+          pedido_id: string | null
+          rebotado_en: string | null
+          render: Json | null
+          tipo: string
+          tomado_en: string | null
+          ultimo_error: string | null
+        }
+        Insert: {
+          caduca_en: string
+          clave_idem?: string | null
+          creado_en?: string
+          datos?: Json
+          descartado_en?: string | null
+          enviado_en?: string | null
+          enviar_desde?: string
+          id?: never
+          intentos?: number
+          para: string
+          pedido_id?: string | null
+          rebotado_en?: string | null
+          render?: Json | null
+          tipo: string
+          tomado_en?: string | null
+          ultimo_error?: string | null
+        }
+        Update: {
+          caduca_en?: string
+          clave_idem?: string | null
+          creado_en?: string
+          datos?: Json
+          descartado_en?: string | null
+          enviado_en?: string | null
+          enviar_desde?: string
+          id?: never
+          intentos?: number
+          para?: string
+          pedido_id?: string | null
+          rebotado_en?: string | null
+          render?: Json | null
+          tipo?: string
+          tomado_en?: string | null
+          ultimo_error?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "avisos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "avisos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "avisos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "avisos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "avisos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
+        ]
+      }
+      avisos_disparos: {
+        Row: {
+          creado_en: string
+          request_id: number
+        }
+        Insert: {
+          creado_en?: string
+          request_id: number
+        }
+        Update: {
+          creado_en?: string
+          request_id?: number
+        }
+        Relationships: []
+      }
       categorias: {
         Row: {
           activo: boolean
@@ -127,24 +235,420 @@ export type Database = {
         }
         Relationships: []
       }
-      comprobantes: {
+      codigos_acceso: {
         Row: {
-          archivo_url: string
+          codigo_hash: string
+          contexto_hash: string | null
+          creado_en: string
+          envio_fallido_en: string | null
+          expira_en: string
           id: string
-          pago_id: string
-          subido_en: string
+          intentos: number
+          invalidado_en: string | null
+          pedido_id: string
+          proposito: string
+          usado_en: string | null
         }
         Insert: {
-          archivo_url: string
+          codigo_hash: string
+          contexto_hash?: string | null
+          creado_en?: string
+          envio_fallido_en?: string | null
+          expira_en: string
           id?: string
-          pago_id: string
-          subido_en?: string
+          intentos?: number
+          invalidado_en?: string | null
+          pedido_id: string
+          proposito: string
+          usado_en?: string | null
         }
         Update: {
-          archivo_url?: string
+          codigo_hash?: string
+          contexto_hash?: string | null
+          creado_en?: string
+          envio_fallido_en?: string | null
+          expira_en?: string
           id?: string
-          pago_id?: string
+          intentos?: number
+          invalidado_en?: string | null
+          pedido_id?: string
+          proposito?: string
+          usado_en?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "codigos_acceso_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "codigos_acceso_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "codigos_acceso_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "codigos_acceso_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "codigos_acceso_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
+        ]
+      }
+      compensacion_cuentas: {
+        Row: {
+          banco: string | null
+          clabe: string | null
+          clabe_ultimos4: string | null
+          compensacion_id: string
+          purgada_en: string | null
+          titular: string | null
+        }
+        Insert: {
+          banco?: string | null
+          clabe?: string | null
+          clabe_ultimos4?: string | null
+          compensacion_id: string
+          purgada_en?: string | null
+          titular?: string | null
+        }
+        Update: {
+          banco?: string | null
+          clabe?: string | null
+          clabe_ultimos4?: string | null
+          compensacion_id?: string
+          purgada_en?: string | null
+          titular?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "compensacion_cuentas_compensacion_id_fkey"
+            columns: ["compensacion_id"]
+            isOneToOne: true
+            referencedRelation: "compensaciones"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      compensacion_renglones: {
+        Row: {
+          compensacion_id: string
+          pedido_item_id: string
+        }
+        Insert: {
+          compensacion_id: string
+          pedido_item_id: string
+        }
+        Update: {
+          compensacion_id?: string
+          pedido_item_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "compensacion_renglones_compensacion_id_fkey"
+            columns: ["compensacion_id"]
+            isOneToOne: false
+            referencedRelation: "compensaciones"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "compensacion_renglones_pedido_item_id_fkey"
+            columns: ["pedido_item_id"]
+            isOneToOne: true
+            referencedRelation: "pedido_items"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      compensaciones: {
+        Row: {
+          actualizado_en: string
+          bono_pct: number
+          causa: string
+          constancia: Json | null
+          creado_en: string
+          creado_por: string | null
+          descarte_motivo: string | null
+          devolucion_id: string | null
+          devuelta_en: string | null
+          disponible_desde: string | null
+          elegido_en: string | null
+          elegido_por: string | null
+          entregado_efectivo_en: string | null
+          estado: string
+          id: string
+          medio_devolucion: string | null
+          monto_base: number | null
+          monto_bonificacion: number
+          monto_credito: number | null
+          monto_de_pago: number
+          monto_de_saldo: number
+          monto_transferir: number | null
+          motivo_devolucion: string | null
+          nota: string | null
+          opcion_elegida: string | null
+          opciones: string[]
+          pago_id: string | null
+          pedido_id: string
+          pedido_item_ids: string[] | null
+          propuesta_en: string | null
+          punto_entrega: string | null
+          reclamado_en: string | null
+          referencia: string | null
+          ruta_comprobante_transferencia: string | null
+          saldo_id: string | null
+          sin_caducidad: boolean
+          transferido_en: string | null
+          transferido_por: string | null
+          transferir_antes_de: string | null
+        }
+        Insert: {
+          actualizado_en?: string
+          bono_pct?: number
+          causa: string
+          constancia?: Json | null
+          creado_en?: string
+          creado_por?: string | null
+          descarte_motivo?: string | null
+          devolucion_id?: string | null
+          devuelta_en?: string | null
+          disponible_desde?: string | null
+          elegido_en?: string | null
+          elegido_por?: string | null
+          entregado_efectivo_en?: string | null
+          estado?: string
+          id?: string
+          medio_devolucion?: string | null
+          monto_base?: number | null
+          monto_bonificacion?: number
+          monto_credito?: number | null
+          monto_de_pago?: number
+          monto_de_saldo?: number
+          monto_transferir?: number | null
+          motivo_devolucion?: string | null
+          nota?: string | null
+          opcion_elegida?: string | null
+          opciones: string[]
+          pago_id?: string | null
+          pedido_id: string
+          pedido_item_ids?: string[] | null
+          propuesta_en?: string | null
+          punto_entrega?: string | null
+          reclamado_en?: string | null
+          referencia?: string | null
+          ruta_comprobante_transferencia?: string | null
+          saldo_id?: string | null
+          sin_caducidad?: boolean
+          transferido_en?: string | null
+          transferido_por?: string | null
+          transferir_antes_de?: string | null
+        }
+        Update: {
+          actualizado_en?: string
+          bono_pct?: number
+          causa?: string
+          constancia?: Json | null
+          creado_en?: string
+          creado_por?: string | null
+          descarte_motivo?: string | null
+          devolucion_id?: string | null
+          devuelta_en?: string | null
+          disponible_desde?: string | null
+          elegido_en?: string | null
+          elegido_por?: string | null
+          entregado_efectivo_en?: string | null
+          estado?: string
+          id?: string
+          medio_devolucion?: string | null
+          monto_base?: number | null
+          monto_bonificacion?: number
+          monto_credito?: number | null
+          monto_de_pago?: number
+          monto_de_saldo?: number
+          monto_transferir?: number | null
+          motivo_devolucion?: string | null
+          nota?: string | null
+          opcion_elegida?: string | null
+          opciones?: string[]
+          pago_id?: string | null
+          pedido_id?: string
+          pedido_item_ids?: string[] | null
+          propuesta_en?: string | null
+          punto_entrega?: string | null
+          reclamado_en?: string | null
+          referencia?: string | null
+          ruta_comprobante_transferencia?: string | null
+          saldo_id?: string | null
+          sin_caducidad?: boolean
+          transferido_en?: string | null
+          transferido_por?: string | null
+          transferir_antes_de?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "compensaciones_devolucion_id_fkey"
+            columns: ["devolucion_id"]
+            isOneToOne: false
+            referencedRelation: "devoluciones"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "pagos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "compensaciones_saldo_id_fkey"
+            columns: ["saldo_id"]
+            isOneToOne: false
+            referencedRelation: "saldos_a_favor"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      comprobantes: {
+        Row: {
+          acceso_id: string | null
+          archivo_url: string | null
+          estado_revision: string
+          faltante: number | null
+          id: string
+          mime: string | null
+          motivo_rechazo: string | null
+          nota: string | null
+          origen: string
+          pago_id: string
+          revisado_en: string | null
+          revisado_por: string | null
+          ronda: number
+          sha256: string | null
+          subido_en: string
+          subido_por: string | null
+          tamano_bytes: number | null
+          tipo_rechazo: string | null
+        }
+        Insert: {
+          acceso_id?: string | null
+          archivo_url?: string | null
+          estado_revision?: string
+          faltante?: number | null
+          id?: string
+          mime?: string | null
+          motivo_rechazo?: string | null
+          nota?: string | null
+          origen?: string
+          pago_id: string
+          revisado_en?: string | null
+          revisado_por?: string | null
+          ronda?: number
+          sha256?: string | null
           subido_en?: string
+          subido_por?: string | null
+          tamano_bytes?: number | null
+          tipo_rechazo?: string | null
+        }
+        Update: {
+          acceso_id?: string | null
+          archivo_url?: string | null
+          estado_revision?: string
+          faltante?: number | null
+          id?: string
+          mime?: string | null
+          motivo_rechazo?: string | null
+          nota?: string | null
+          origen?: string
+          pago_id?: string
+          revisado_en?: string | null
+          revisado_por?: string | null
+          ronda?: number
+          sha256?: string | null
+          subido_en?: string
+          subido_por?: string | null
+          tamano_bytes?: number | null
+          tipo_rechazo?: string | null
         }
         Relationships: [
           {
@@ -152,6 +656,41 @@ export type Database = {
             columns: ["pago_id"]
             isOneToOne: false
             referencedRelation: "pagos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "comprobantes_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "comprobantes_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "comprobantes_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "comprobantes_pago_id_fkey"
+            columns: ["pago_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pago_id"]
+          },
+          {
+            foreignKeyName: "fk_comprobantes_acceso"
+            columns: ["acceso_id"]
+            isOneToOne: false
+            referencedRelation: "pedido_accesos"
             referencedColumns: ["id"]
           },
         ]
@@ -233,6 +772,139 @@ export type Database = {
           usos_actuales?: number
           usos_maximos?: number | null
           valor?: number | null
+        }
+        Relationships: []
+      }
+      devoluciones: {
+        Row: {
+          avisado_en: string
+          compensacion_id: string | null
+          creado_por: string | null
+          enviado_en: string | null
+          estado: string
+          evidencias: string | null
+          guia_regreso: string | null
+          id: string
+          medio_regreso: string | null
+          motivo_rechazo: string | null
+          nota: string | null
+          origen_aviso: string
+          pedido_id: string
+          pedido_item_ids: string[] | null
+          punto_entrega: string | null
+          recibida_en: string | null
+          responder_antes_de: string | null
+          solicitada_en: string
+          tipo: string
+        }
+        Insert: {
+          avisado_en: string
+          compensacion_id?: string | null
+          creado_por?: string | null
+          enviado_en?: string | null
+          estado?: string
+          evidencias?: string | null
+          guia_regreso?: string | null
+          id?: string
+          medio_regreso?: string | null
+          motivo_rechazo?: string | null
+          nota?: string | null
+          origen_aviso: string
+          pedido_id: string
+          pedido_item_ids?: string[] | null
+          punto_entrega?: string | null
+          recibida_en?: string | null
+          responder_antes_de?: string | null
+          solicitada_en?: string
+          tipo: string
+        }
+        Update: {
+          avisado_en?: string
+          compensacion_id?: string | null
+          creado_por?: string | null
+          enviado_en?: string | null
+          estado?: string
+          evidencias?: string | null
+          guia_regreso?: string | null
+          id?: string
+          medio_regreso?: string | null
+          motivo_rechazo?: string | null
+          nota?: string | null
+          origen_aviso?: string
+          pedido_id?: string
+          pedido_item_ids?: string[] | null
+          punto_entrega?: string | null
+          recibida_en?: string | null
+          responder_antes_de?: string | null
+          solicitada_en?: string
+          tipo?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "devoluciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "devoluciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "devoluciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "devoluciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "devoluciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "fk_devoluciones_compensacion"
+            columns: ["compensacion_id"]
+            isOneToOne: false
+            referencedRelation: "compensaciones"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      dias_inhabiles: {
+        Row: {
+          creado_en: string
+          creado_por: string | null
+          fecha: string
+          fijo: boolean
+          motivo: string
+        }
+        Insert: {
+          creado_en?: string
+          creado_por?: string | null
+          fecha: string
+          fijo?: boolean
+          motivo: string
+        }
+        Update: {
+          creado_en?: string
+          creado_por?: string | null
+          fecha?: string
+          fijo?: boolean
+          motivo?: string
         }
         Relationships: []
       }
@@ -390,6 +1062,34 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "movimientos_inventario_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "movimientos_inventario_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "movimientos_inventario_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "movimientos_inventario_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
+          {
             foreignKeyName: "movimientos_inventario_usuario_admin_id_fkey"
             columns: ["usuario_admin_id"]
             isOneToOne: false
@@ -445,6 +1145,34 @@ export type Database = {
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "movimientos_puntos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "movimientos_puntos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "movimientos_puntos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "movimientos_puntos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
         ]
       }
       mp_eventos_webhook: {
@@ -482,37 +1210,55 @@ export type Database = {
       }
       pagos: {
         Row: {
+          cerrado_en: string | null
+          cerrado_motivo: string | null
           concepto: string
           creado_en: string
           estado: Database["public"]["Enums"]["estado_pago"]
+          fecha_transferencia: string | null
           id: string
           monto: number
+          monto_recibido: number | null
           mp_payment_id: string | null
           pedido_id: string
+          recordatorio_en: string | null
           referencia_externa: string | null
           tipo: Database["public"]["Enums"]["metodo_pago"]
+          vence_en: string | null
         }
         Insert: {
+          cerrado_en?: string | null
+          cerrado_motivo?: string | null
           concepto?: string
           creado_en?: string
           estado?: Database["public"]["Enums"]["estado_pago"]
+          fecha_transferencia?: string | null
           id?: string
           monto: number
+          monto_recibido?: number | null
           mp_payment_id?: string | null
           pedido_id: string
+          recordatorio_en?: string | null
           referencia_externa?: string | null
           tipo: Database["public"]["Enums"]["metodo_pago"]
+          vence_en?: string | null
         }
         Update: {
+          cerrado_en?: string | null
+          cerrado_motivo?: string | null
           concepto?: string
           creado_en?: string
           estado?: Database["public"]["Enums"]["estado_pago"]
+          fecha_transferencia?: string | null
           id?: string
           monto?: number
+          monto_recibido?: number | null
           mp_payment_id?: string | null
           pedido_id?: string
+          recordatorio_en?: string | null
           referencia_externa?: string | null
           tipo?: Database["public"]["Enums"]["metodo_pago"]
+          vence_en?: string | null
         }
         Relationships: [
           {
@@ -522,41 +1268,168 @@ export type Database = {
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "pagos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pagos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pagos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pagos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
+        ]
+      }
+      pedido_accesos: {
+        Row: {
+          aviso_id: number | null
+          creado_en: string
+          expira_en: string
+          id: string
+          origen: string
+          pedido_id: string
+          revocado_en: string | null
+          token_hash: string
+          ultimo_uso_en: string | null
+        }
+        Insert: {
+          aviso_id?: number | null
+          creado_en?: string
+          expira_en: string
+          id?: string
+          origen: string
+          pedido_id: string
+          revocado_en?: string | null
+          token_hash: string
+          ultimo_uso_en?: string | null
+        }
+        Update: {
+          aviso_id?: number | null
+          creado_en?: string
+          expira_en?: string
+          id?: string
+          origen?: string
+          pedido_id?: string
+          revocado_en?: string | null
+          token_hash?: string
+          ultimo_uso_en?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pedido_accesos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pedido_accesos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pedido_accesos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pedido_accesos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pedido_accesos_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
         ]
       }
       pedido_items: {
         Row: {
+          anticipo_minimo: number | null
           anticipo_monto: number
+          cancelacion_causa: string | null
+          cancelado_en: string | null
           cantidad: number
+          detalles_empaque: string | null
           es_preventa: boolean
+          espera_elegida_en: string | null
           id: string
+          llegada_prometida: string | null
+          llegada_registrada_en: string | null
           pedido_id: string
+          piezas_apartadas: number
           precio_unitario: number
           producto_nombre: string
+          retraso_ofrecido_en: string | null
           saldo_monto: number
           variante_desc: string | null
           variante_id: string | null
         }
         Insert: {
+          anticipo_minimo?: number | null
           anticipo_monto?: number
+          cancelacion_causa?: string | null
+          cancelado_en?: string | null
           cantidad?: number
+          detalles_empaque?: string | null
           es_preventa?: boolean
+          espera_elegida_en?: string | null
           id?: string
+          llegada_prometida?: string | null
+          llegada_registrada_en?: string | null
           pedido_id: string
+          piezas_apartadas?: number
           precio_unitario: number
           producto_nombre: string
+          retraso_ofrecido_en?: string | null
           saldo_monto?: number
           variante_desc?: string | null
           variante_id?: string | null
         }
         Update: {
+          anticipo_minimo?: number | null
           anticipo_monto?: number
+          cancelacion_causa?: string | null
+          cancelado_en?: string | null
           cantidad?: number
+          detalles_empaque?: string | null
           es_preventa?: boolean
+          espera_elegida_en?: string | null
           id?: string
+          llegada_prometida?: string | null
+          llegada_registrada_en?: string | null
           pedido_id?: string
+          piezas_apartadas?: number
           precio_unitario?: number
           producto_nombre?: string
+          retraso_ofrecido_en?: string | null
           saldo_monto?: number
           variante_desc?: string | null
           variante_id?: string | null
@@ -570,6 +1443,34 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "pedido_items_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pedido_items_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pedido_items_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "pedido_items_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
+          {
             foreignKeyName: "pedido_items_variante_id_fkey"
             columns: ["variante_id"]
             isOneToOne: false
@@ -580,7 +1481,10 @@ export type Database = {
       }
       pedidos: {
         Row: {
+          acepto_pena_preventa_en: string | null
+          acepto_terminos_en: string | null
           cancelado_en: string | null
+          cancelado_origen: string | null
           cancelado_por: string | null
           cliente_id: string | null
           creado_en: string
@@ -590,24 +1494,34 @@ export type Database = {
           direccion_envio: Json | null
           eliminado_en: string | null
           email: string
+          entregado_en: string | null
           envio_costo: number
           es_invitado: boolean
           estado: Database["public"]["Enums"]["estado_pedido"]
+          existencia_enviada_en: string | null
+          existencia_lista_envio_en: string | null
+          guia_existencia: string | null
           guia_tracking: string | null
           id: string
           metodo_pago: Database["public"]["Enums"]["metodo_pago"] | null
           motivo_cancelacion: string | null
           numero: string
           paqueteria: Database["public"]["Enums"]["paqueteria"] | null
+          pena_tope: string | null
           preventa_lista_en: string | null
+          regla_no_liquidada: string | null
           requiere_reembolso: boolean
           saldo_aplicado: number
           subtotal: number
           telefono: string | null
           total: number
+          version_terminos: string | null
         }
         Insert: {
+          acepto_pena_preventa_en?: string | null
+          acepto_terminos_en?: string | null
           cancelado_en?: string | null
+          cancelado_origen?: string | null
           cancelado_por?: string | null
           cliente_id?: string | null
           creado_en?: string
@@ -617,24 +1531,34 @@ export type Database = {
           direccion_envio?: Json | null
           eliminado_en?: string | null
           email: string
+          entregado_en?: string | null
           envio_costo?: number
           es_invitado?: boolean
           estado?: Database["public"]["Enums"]["estado_pedido"]
+          existencia_enviada_en?: string | null
+          existencia_lista_envio_en?: string | null
+          guia_existencia?: string | null
           guia_tracking?: string | null
           id?: string
           metodo_pago?: Database["public"]["Enums"]["metodo_pago"] | null
           motivo_cancelacion?: string | null
           numero: string
           paqueteria?: Database["public"]["Enums"]["paqueteria"] | null
+          pena_tope?: string | null
           preventa_lista_en?: string | null
+          regla_no_liquidada?: string | null
           requiere_reembolso?: boolean
           saldo_aplicado?: number
           subtotal?: number
           telefono?: string | null
           total?: number
+          version_terminos?: string | null
         }
         Update: {
+          acepto_pena_preventa_en?: string | null
+          acepto_terminos_en?: string | null
           cancelado_en?: string | null
+          cancelado_origen?: string | null
           cancelado_por?: string | null
           cliente_id?: string | null
           creado_en?: string
@@ -644,23 +1568,37 @@ export type Database = {
           direccion_envio?: Json | null
           eliminado_en?: string | null
           email?: string
+          entregado_en?: string | null
           envio_costo?: number
           es_invitado?: boolean
           estado?: Database["public"]["Enums"]["estado_pedido"]
+          existencia_enviada_en?: string | null
+          existencia_lista_envio_en?: string | null
+          guia_existencia?: string | null
           guia_tracking?: string | null
           id?: string
           metodo_pago?: Database["public"]["Enums"]["metodo_pago"] | null
           motivo_cancelacion?: string | null
           numero?: string
           paqueteria?: Database["public"]["Enums"]["paqueteria"] | null
+          pena_tope?: string | null
           preventa_lista_en?: string | null
+          regla_no_liquidada?: string | null
           requiere_reembolso?: boolean
           saldo_aplicado?: number
           subtotal?: number
           telefono?: string | null
           total?: number
+          version_terminos?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "fk_pedidos_version_terminos"
+            columns: ["version_terminos"]
+            isOneToOne: false
+            referencedRelation: "terminos_versiones"
+            referencedColumns: ["version"]
+          },
           {
             foreignKeyName: "pedidos_cliente_id_fkey"
             columns: ["cliente_id"]
@@ -677,8 +1615,69 @@ export type Database = {
           },
         ]
       }
+      procesos_incidencias: {
+        Row: {
+          creado_en: string
+          error: string | null
+          id: number
+          pedido_id: string | null
+          proceso: string
+        }
+        Insert: {
+          creado_en?: string
+          error?: string | null
+          id?: never
+          pedido_id?: string | null
+          proceso: string
+        }
+        Update: {
+          creado_en?: string
+          error?: string | null
+          id?: never
+          pedido_id?: string | null
+          proceso?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "procesos_incidencias_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "procesos_incidencias_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "procesos_incidencias_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "procesos_incidencias_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "procesos_incidencias_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
+        ]
+      }
       productos: {
         Row: {
+          anticipo_minimo_monto: number | null
           anticipo_pct: number | null
           atributos: Json
           categoria_id: string | null
@@ -691,10 +1690,13 @@ export type Database = {
           imagenes: string[]
           marca: string | null
           nombre: string
+          pais_origen: string | null
           precio_base: number
+          preventa_cancelada_en: string | null
           slug: string
         }
         Insert: {
+          anticipo_minimo_monto?: number | null
           anticipo_pct?: number | null
           atributos?: Json
           categoria_id?: string | null
@@ -707,10 +1709,13 @@ export type Database = {
           imagenes?: string[]
           marca?: string | null
           nombre: string
+          pais_origen?: string | null
           precio_base?: number
+          preventa_cancelada_en?: string | null
           slug: string
         }
         Update: {
+          anticipo_minimo_monto?: number | null
           anticipo_pct?: number | null
           atributos?: Json
           categoria_id?: string | null
@@ -723,7 +1728,9 @@ export type Database = {
           imagenes?: string[]
           marca?: string | null
           nombre?: string
+          pais_origen?: string | null
           precio_base?: number
+          preventa_cancelada_en?: string | null
           slug?: string
         }
         Relationships: [
@@ -816,6 +1823,7 @@ export type Database = {
           expira_en: string | null
           id: string
           monto: number
+          monto_original: number | null
           origen: Database["public"]["Enums"]["origen_saldo"]
           pedido_origen_id: string | null
         }
@@ -826,6 +1834,7 @@ export type Database = {
           expira_en?: string | null
           id?: string
           monto: number
+          monto_original?: number | null
           origen?: Database["public"]["Enums"]["origen_saldo"]
           pedido_origen_id?: string | null
         }
@@ -836,6 +1845,7 @@ export type Database = {
           expira_en?: string | null
           id?: string
           monto?: number
+          monto_original?: number | null
           origen?: Database["public"]["Enums"]["origen_saldo"]
           pedido_origen_id?: string | null
         }
@@ -853,6 +1863,34 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "pedidos"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "saldos_a_favor_pedido_origen_id_fkey"
+            columns: ["pedido_origen_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "saldos_a_favor_pedido_origen_id_fkey"
+            columns: ["pedido_origen_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "saldos_a_favor_pedido_origen_id_fkey"
+            columns: ["pedido_origen_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "saldos_a_favor_pedido_origen_id_fkey"
+            columns: ["pedido_origen_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
           },
         ]
       }
@@ -874,6 +1912,33 @@ export type Database = {
           creado_en?: string
           email?: string
           id?: string
+        }
+        Relationships: []
+      }
+      terminos_versiones: {
+        Row: {
+          incluye_pena_l2: boolean
+          publicado_en: string
+          publicado_por: string | null
+          sha256: string
+          texto: string
+          version: string
+        }
+        Insert: {
+          incluye_pena_l2: boolean
+          publicado_en?: string
+          publicado_por?: string | null
+          sha256: string
+          texto: string
+          version: string
+        }
+        Update: {
+          incluye_pena_l2?: boolean
+          publicado_en?: string
+          publicado_por?: string | null
+          sha256?: string
+          texto?: string
+          version?: string
         }
         Relationships: []
       }
@@ -912,6 +1977,7 @@ export type Database = {
           activo: boolean
           color: string | null
           creado_en: string
+          detalles_empaque: string | null
           id: string
           precio_override: number | null
           producto_id: string
@@ -922,6 +1988,7 @@ export type Database = {
           activo?: boolean
           color?: string | null
           creado_en?: string
+          detalles_empaque?: string | null
           id?: string
           precio_override?: number | null
           producto_id: string
@@ -932,6 +1999,7 @@ export type Database = {
           activo?: boolean
           color?: string | null
           creado_en?: string
+          detalles_empaque?: string | null
           id?: string
           precio_override?: number | null
           producto_id?: string
@@ -950,9 +2018,443 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      v_pagos_esperando: {
+        Row: {
+          concepto: string | null
+          destinatario: string | null
+          email: string | null
+          es_invitado: boolean | null
+          esperando_aviso: boolean | null
+          metodo_pago: Database["public"]["Enums"]["metodo_pago"] | null
+          monto: number | null
+          numero: string | null
+          pago_id: string | null
+          pedido_estado: Database["public"]["Enums"]["estado_pedido"] | null
+          pedido_id: string | null
+          recordatorio_en: string | null
+          rondas_rechazadas: number | null
+          telefono: string | null
+          tipo: Database["public"]["Enums"]["metodo_pago"] | null
+          total: number | null
+          ultimo_rechazo: string | null
+          vence_en: string | null
+        }
+        Relationships: []
+      }
+      v_pagos_tardios: {
+        Row: {
+          adjunto_panel: boolean | null
+          antiguedad: string | null
+          cancelado_en: string | null
+          cancelado_origen: string | null
+          cerrado_en: string | null
+          comprobantes: Json | null
+          concepto: string | null
+          destinatario: string | null
+          email: string | null
+          es_invitado: boolean | null
+          fuera_de_ventana: boolean | null
+          la_clienta_cancelo: boolean | null
+          mismo_sha_otro_pedido: boolean | null
+          monto: number | null
+          motivo_cancelacion: string | null
+          numero: string | null
+          pago_id: string | null
+          pedido_estado: Database["public"]["Enums"]["estado_pedido"] | null
+          pedido_id: string | null
+          ronda: number | null
+          ronda_desde: string | null
+          rondas_rechazadas: number | null
+          telefono: string | null
+          total: number | null
+          vence_en: string | null
+        }
+        Relationships: []
+      }
+      v_revisiones_por_revisar: {
+        Row: {
+          adjunto_panel: boolean | null
+          antiguedad: string | null
+          cancelado_en: string | null
+          cancelado_origen: string | null
+          cerrado_en: string | null
+          comprobantes: Json | null
+          concepto: string | null
+          destinatario: string | null
+          email: string | null
+          es_invitado: boolean | null
+          mismo_sha_otro_pedido: boolean | null
+          monto: number | null
+          motivo_cancelacion: string | null
+          numero: string | null
+          pago_id: string | null
+          pedido_estado: Database["public"]["Enums"]["estado_pedido"] | null
+          pedido_id: string | null
+          ronda: number | null
+          ronda_desde: string | null
+          rondas_rechazadas: number | null
+          telefono: string | null
+          total: number | null
+          vence_en: string | null
+        }
+        Relationships: []
+      }
+      v_rondas_abiertas: {
+        Row: {
+          adjunto_panel: boolean | null
+          antiguedad: string | null
+          cancelado_en: string | null
+          cancelado_origen: string | null
+          cerrado_en: string | null
+          comprobantes: Json | null
+          concepto: string | null
+          destinatario: string | null
+          email: string | null
+          es_invitado: boolean | null
+          mismo_sha_otro_pedido: boolean | null
+          monto: number | null
+          motivo_cancelacion: string | null
+          numero: string | null
+          pago_id: string | null
+          pedido_estado: Database["public"]["Enums"]["estado_pedido"] | null
+          pedido_id: string | null
+          ronda: number | null
+          ronda_desde: string | null
+          rondas_rechazadas: number | null
+          telefono: string | null
+          total: number | null
+          vence_en: string | null
+        }
+        Relationships: []
+      }
     }
     Functions: {
+      _acceso_pedido: {
+        Args: { p_auth_uid: string; p_numero: string; p_token: string }
+        Returns: {
+          acceso_id: string
+          pedido_id: string
+          por_sesion: boolean
+        }[]
+      }
+      _aplicar_eleccion: {
+        Args: {
+          p_banco: string
+          p_clabe: string
+          p_comp_id: string
+          p_disponible_desde: string
+          p_elegido_por: string
+          p_opcion: string
+          p_titular: string
+        }
+        Returns: Json
+      }
+      _aprobar_pago_sin_monto: {
+        Args: { p_pago_id: string }
+        Returns: undefined
+      }
+      _aprobar_saldo_preventa: { Args: { p_pago_id: string }; Returns: Json }
+      _aviso_seguridad: {
+        Args: { p_datos?: Json; p_pedido_id: string; p_tipo: string }
+        Returns: number
+      }
+      _bloquear_pedido: {
+        Args: { p_pedido_id: string }
+        Returns: {
+          acepto_pena_preventa_en: string | null
+          acepto_terminos_en: string | null
+          cancelado_en: string | null
+          cancelado_origen: string | null
+          cancelado_por: string | null
+          cliente_id: string | null
+          creado_en: string
+          credito_devuelto: boolean
+          cupon_id: string | null
+          descuento: number
+          direccion_envio: Json | null
+          eliminado_en: string | null
+          email: string
+          entregado_en: string | null
+          envio_costo: number
+          es_invitado: boolean
+          estado: Database["public"]["Enums"]["estado_pedido"]
+          existencia_enviada_en: string | null
+          existencia_lista_envio_en: string | null
+          guia_existencia: string | null
+          guia_tracking: string | null
+          id: string
+          metodo_pago: Database["public"]["Enums"]["metodo_pago"] | null
+          motivo_cancelacion: string | null
+          numero: string
+          paqueteria: Database["public"]["Enums"]["paqueteria"] | null
+          pena_tope: string | null
+          preventa_lista_en: string | null
+          regla_no_liquidada: string | null
+          requiere_reembolso: boolean
+          saldo_aplicado: number
+          subtotal: number
+          telefono: string | null
+          total: number
+          version_terminos: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "pedidos"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      _bolsa: {
+        Args: { p_pedido_id: string }
+        Returns: {
+          bp: number
+          bs: number
+          kp: number
+          ks: number
+          r: number
+          s: number
+          sr: number
+        }[]
+      }
+      _bolsa_caida: {
+        Args: { p_pedido_id: string }
+        Returns: {
+          bp: number
+          bs: number
+          ks: number
+          r: number
+          rs: number
+        }[]
+      }
+      _caida_total: {
+        Args: { p_motivo: string; p_origen: string; p_pedido_id: string }
+        Returns: undefined
+      }
+      _cancelacion_clienta: {
+        Args: {
+          p_avisado_en: string
+          p_constancia: Json
+          p_item_ids: string[]
+          p_pedido_id: string
+        }
+        Returns: Json
+      }
+      _cancelacion_clienta_parcial: {
+        Args: { p_item_ids: string[]; p_pedido_id: string }
+        Returns: Json
+      }
+      _cancelacion_ya_hecha: {
+        Args: { p_item_ids: string[]; p_pedido_id: string }
+        Returns: Json
+      }
+      _cancelar_pedido_interno: {
+        Args: { p_motivo: string; p_origen: string; p_pedido_id: string }
+        Returns: undefined
+      }
+      _cancelar_renglones_preventa: {
+        Args: {
+          p_causa: string
+          p_item_ids: string[]
+          p_motivo: string
+          p_pedido_id: string
+        }
+        Returns: Json
+      }
+      _canjear_codigo_pedido: {
+        Args: {
+          p_codigo: string
+          p_contexto_hash: string
+          p_pedido_id: string
+          p_proposito: string
+        }
+        Returns: string
+      }
+      _cerrar_envio_extra: { Args: { p_pedido_id: string }; Returns: string[] }
+      _clabe_valida: { Args: { p_clabe: string }; Returns: boolean }
+      _comprobante_propio: {
+        Args: {
+          p_acceso_id: string
+          p_auth_uid: string
+          p_comprobante_id: string
+          p_por_sesion: boolean
+        }
+        Returns: boolean
+      }
+      _config: { Args: { p_clave: string }; Returns: Json }
+      _consumir_codigo: {
+        Args: {
+          p_codigo: string
+          p_contexto_hash?: string
+          p_pedido_id: string
+          p_proposito: string
+        }
+        Returns: string
+      }
+      _contexto_eleccion: {
+        Args: { p_clabe: string; p_comp_id: string; p_opcion: string }
+        Returns: string
+      }
+      _crear_cargo_envio_extra: { Args: { p_pedido_id: string }; Returns: Json }
+      _crear_compensacion: {
+        Args: {
+          p_causa: string
+          p_estado?: string
+          p_item_ids?: string[]
+          p_monto_de_pago: number
+          p_monto_de_saldo: number
+          p_nota?: string
+          p_opciones: string[]
+          p_pago_id?: string
+          p_pedido_id: string
+        }
+        Returns: string
+      }
+      _credito_de: { Args: { p_comp_id: string }; Returns: number }
+      _cuota_subidas: { Args: never; Returns: Json }
+      _descuadre_reservas: {
+        Args: { p_variantes?: string[] }
+        Returns: {
+          esperado: number
+          reservado: number
+          variante_id: string
+        }[]
+      }
+      _devolver_hasta: { Args: { p_entregado_en: string }; Returns: string }
+      _eleccion_ya_hecha: {
+        Args: { p_clabe: string; p_comp_id: string; p_opcion: string }
+        Returns: Json
+      }
+      _emitir_acceso: {
+        Args: { p_origen: string; p_pedido_id: string }
+        Returns: string
+      }
+      _emitir_codigo: {
+        Args: {
+          p_contexto_hash?: string
+          p_pedido_id: string
+          p_proposito: string
+        }
+        Returns: Json
+      }
+      _emitir_codigo_pedido: {
+        Args: {
+          p_contexto_hash: string
+          p_pedido_id: string
+          p_proposito: string
+        }
+        Returns: Json
+      }
+      _emitir_credito: { Args: { p_compensacion_id: string }; Returns: string }
+      _encolar_aviso: {
+        Args: {
+          p_caduca_en: string
+          p_clave_idem: string
+          p_datos: Json
+          p_enviar_desde?: string
+          p_para: string
+          p_pedido_id: string
+          p_tipo: string
+        }
+        Returns: number
+      }
+      _enmascarar_correo: { Args: { p_email: string }; Returns: string }
+      _fin_de_dia: { Args: { p_t: string }; Returns: string }
+      _fin_de_mes: { Args: { p_d: string }; Returns: string }
+      _hash: { Args: { p_texto: string }; Returns: string }
+      _informe_0036: {
+        Args: { p_relleno?: Json }
+        Returns: {
+          chequeo: string
+          orden: number
+          valor: string
+        }[]
+      }
+      _mas_dias_habiles: {
+        Args: { p_desde: string; p_n: number; p_solo_fijos?: boolean }
+        Returns: string
+      }
+      _mi_pedido_cancelacion: { Args: { p_pedido_id: string }; Returns: Json }
+      _mi_pedido_compensaciones: {
+        Args: { p_pedido_id: string; p_por_sesion: boolean }
+        Returns: Json
+      }
+      _mi_pedido_mixto: { Args: { p_pedido_id: string }; Returns: Json }
+      _nuevo_token: { Args: never; Returns: string }
+      _ofertas_retraso_sin_efecto: {
+        Args: { p_item_ids: string[]; p_motivo?: string }
+        Returns: number
+      }
+      _opciones_devolucion: { Args: { p_pedido_id: string }; Returns: string[] }
+      _pago_subible: {
+        Args: { p_pedido_id: string }
+        Returns: {
+          motivo: string
+          pago_id: string
+        }[]
+      }
+      _pago_vigente: { Args: { p_pedido_id: string }; Returns: string }
+      _paso_lista: { Args: { p_pedido_id: string }; Returns: undefined }
+      _pedido_por_numero: { Args: { p_numero: string }; Returns: string }
+      _pena_preventa: {
+        Args: { p_pago_id: string; p_pedido_id: string }
+        Returns: Json
+      }
+      _plazo: { Args: { p_clave: string }; Returns: number }
+      _premisa_aviso: {
+        Args: { p_aviso: Database["public"]["Tables"]["avisos"]["Row"] }
+        Returns: boolean
+      }
+      _proveedor_completo: { Args: { p_valor: Json }; Returns: boolean }
+      _registrar_llegada: {
+        Args: { p_item_ids: string[]; p_pedido_id: string }
+        Returns: Json
+      }
+      _regla_no_liquidada_efectiva: {
+        Args: { p_pedido_id: string }
+        Returns: string
+      }
+      _relleno_0036: { Args: { p_pedidos?: string[] }; Returns: Json }
+      _render_aviso: {
+        Args: { p_aviso: Database["public"]["Tables"]["avisos"]["Row"] }
+        Returns: Json
+      }
+      _revertir_pena_preventa: {
+        Args: { p_fecha_transferencia: string; p_pago_id: string }
+        Returns: Json
+      }
+      _solo_servidor: { Args: never; Returns: undefined }
+      _soltar_apartados: { Args: { p_item_ids: string[] }; Returns: undefined }
+      _tarifa_envio: {
+        Args: {
+          p_paqueteria: Database["public"]["Enums"]["paqueteria"]
+          p_piezas: number
+        }
+        Returns: number
+      }
+      _validar_eleccion: {
+        Args: { p_clabe: string; p_comp_id: string; p_opcion: string }
+        Returns: string
+      }
+      _vence_contra_entrega: { Args: { p_t: string }; Returns: string }
+      _vencer_preventa: {
+        Args: { p_pago_id: string; p_pedido_id: string }
+        Returns: string
+      }
+      abrir_acceso: { Args: { p_token: string }; Returns: Json }
+      adjuntar_comprobante_panel: {
+        Args: {
+          p_fecha_transferencia: string
+          p_nota: string
+          p_pago_id: string
+          p_ruta: string
+          p_sha256: string
+        }
+        Returns: Json
+      }
+      agregar_dia_inhabil: {
+        Args: { p_fecha: string; p_motivo: string }
+        Returns: undefined
+      }
       ajustar_inventario: {
         Args: {
           p_delta: number
@@ -962,33 +2464,223 @@ export type Database = {
         }
         Returns: Json
       }
+      alertas_panel: { Args: never; Returns: Json }
+      anunciar_enlaces_pedidos_abiertos: {
+        Args: { p_desde: string }
+        Returns: number
+      }
+      aprobar_revision: {
+        Args: {
+          p_comprobante_ids: string[]
+          p_fecha_transferencia?: string
+          p_modo?: string
+          p_monto_recibido: number
+          p_pago_id: string
+          p_referencia: string
+        }
+        Returns: Json
+      }
+      autorizar_subida_comprobante: {
+        Args: {
+          p_auth_uid: string
+          p_mime: string
+          p_modo: string
+          p_numero: string
+          p_reemplaza_id?: string
+          p_tamano: number
+          p_token: string
+        }
+        Returns: Json
+      }
+      cancelar_compensacion: {
+        Args: { p_id: string; p_nota: string }
+        Returns: Json
+      }
       cancelar_pedido: {
         Args: { p_motivo: string; p_pedido_id: string }
         Returns: Json
       }
+      cancelar_pedido_panel: {
+        Args: {
+          p_constancia?: Json
+          p_destino?: string
+          p_motivo: string
+          p_pedido_id: string
+        }
+        Returns: Json
+      }
+      cancelar_por_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_codigo: string
+          p_item_ids?: string[]
+          p_numero: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      cancelar_por_clienta_panel: {
+        Args: {
+          p_avisado_en: string
+          p_item_ids?: string[]
+          p_nota: string
+          p_origen: string
+          p_pedido_id: string
+          p_telefono_coincide: boolean
+        }
+        Returns: Json
+      }
+      cancelar_preventa_renglones: {
+        Args: {
+          p_causa: string
+          p_item_ids: string[]
+          p_motivo: string
+          p_pedido_id: string
+        }
+        Returns: Json
+      }
+      canjear_codigo: {
+        Args: { p_codigo: string; p_numero: string }
+        Returns: Json
+      }
       canjear_puntos: { Args: { p_puntos: number }; Returns: Json }
+      cerrar_revision_sin_aviso: {
+        Args: { p_motivo: string; p_nota: string; p_pago_id: string }
+        Returns: Json
+      }
+      confirmar_ofertas_retraso: { Args: { p_ids: string[] }; Returns: number }
       confirmar_pago_externo: {
         Args: { p_numero: string; p_referencia?: string }
+        Returns: Json
+      }
+      confirmar_recibido: {
+        Args: { p_auth_uid: string; p_numero: string; p_token: string }
         Returns: Json
       }
       consumir_rate_limit: {
         Args: { p_clave: string; p_max: number; p_ventana_seg: number }
         Returns: boolean
       }
+      contexto_subida: {
+        Args: { p_auth_uid: string; p_numero: string; p_token: string }
+        Returns: Json
+      }
+      corregir_correo_pedido: {
+        Args: { p_email: string; p_motivo: string; p_pedido_id: string }
+        Returns: Json
+      }
       crear_pago_saldo_preventa: {
         Args: { p_pedido_id: string }
         Returns: Json
       }
       crear_pedido: { Args: { payload: Json }; Returns: Json }
+      descartar_oferta_retraso: {
+        Args: { p_id: string; p_motivo: string; p_nota: string }
+        Returns: Json
+      }
+      detectar_preventas_retrasadas: { Args: never; Returns: number }
+      dias_habiles_entre: {
+        Args: { p_desde: string; p_hasta: string; p_solo_fijos?: boolean }
+        Returns: number
+      }
+      disparar_avisos: { Args: never; Returns: number }
+      elegir_compensacion: {
+        Args: {
+          p_auth_uid: string
+          p_banco: string
+          p_clabe: string
+          p_codigo: string
+          p_compensacion_id: string
+          p_numero: string
+          p_opcion: string
+          p_titular: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      entregar_contra_entrega: { Args: { p_pedido_id: string }; Returns: Json }
+      enviar_aviso_prueba: { Args: { p_programado: boolean }; Returns: number }
+      enviar_existencia_mixto: {
+        Args: {
+          p_avisado_en: string
+          p_nota: string
+          p_origen: string
+          p_pedido_id: string
+        }
+        Returns: Json
+      }
+      enviar_lo_de_existencia: {
+        Args: {
+          p_guia: string
+          p_paqueteria: Database["public"]["Enums"]["paqueteria"]
+          p_pedido_id: string
+        }
+        Returns: Json
+      }
       es_admin: { Args: never; Returns: boolean }
       es_administradora: { Args: never; Returns: boolean }
+      es_personal: {
+        Args: { p_roles: Database["public"]["Enums"]["rol_admin"][] }
+        Returns: boolean
+      }
+      extender_plazo_pago: {
+        Args: { p_horas: number; p_motivo: string; p_pago_id: string }
+        Returns: Json
+      }
+      extender_plazos_masivo: {
+        Args: { p_horas: number; p_motivo: string }
+        Returns: number
+      }
+      iniciar_plazo_liquidacion: { Args: { p_pago_id: string }; Returns: Json }
       liberar_reservas_vencidas: { Args: never; Returns: number }
+      mantenimiento_diario: { Args: never; Returns: Json }
+      marcar_aviso: {
+        Args: { p_error?: string; p_id: number; p_resultado: string }
+        Returns: undefined
+      }
+      marcar_aviso_rebotado: {
+        Args: { p_aviso_id: number; p_nota: string }
+        Returns: undefined
+      }
+      marcar_compensacion_transferida: {
+        Args: {
+          p_entregado_en?: string
+          p_id: string
+          p_medio?: string
+          p_nota?: string
+          p_punto_entrega?: string
+          p_referencia: string
+          p_ruta: string
+        }
+        Returns: Json
+      }
+      marcar_devolucion_enviada: {
+        Args: { p_devolucion_id: string; p_enviado_en: string; p_guia: string }
+        Returns: Json
+      }
+      marcar_devolucion_recibida: {
+        Args: {
+          p_devolucion_id: string
+          p_nota: string
+          p_punto_entrega?: string
+        }
+        Returns: Json
+      }
+      marcar_envio_codigo: {
+        Args: { p_codigo_id: string; p_ok: boolean }
+        Returns: undefined
+      }
       marcar_preventa_lista: { Args: { p_pedido_id: string }; Returns: Json }
+      mi_pedido: {
+        Args: { p_auth_uid: string; p_numero: string; p_token: string }
+        Returns: Json
+      }
       obtener_config_publica: { Args: never; Returns: Json }
       obtener_pedido_publico: {
         Args: { p_email: string; p_numero: string }
         Returns: Json
       }
+      obtener_terminos: { Args: { p_version?: string }; Returns: Json }
       pagos_mp_sin_confirmar: {
         Args: never
         Returns: {
@@ -1001,6 +2693,10 @@ export type Database = {
           pedido_id: string
           referencia_externa: string
         }[]
+      }
+      pedir_envio_existencia: {
+        Args: { p_auth_uid: string; p_numero: string; p_token: string }
+        Returns: Json
       }
       previsualizar_cupon: {
         Args: {
@@ -1018,18 +2714,188 @@ export type Database = {
           variante: string
         }[]
       }
+      programar_recordatorios: { Args: never; Returns: number }
+      publicar_terminos: {
+        Args: { p_incluye_pena_l2: boolean; p_texto: string; p_version: string }
+        Returns: Json
+      }
+      reabrir_compensacion: {
+        Args: { p_id: string; p_motivo: string }
+        Returns: Json
+      }
+      rechazar_devolucion: {
+        Args: { p_devolucion_id: string; p_motivo: string; p_nota: string }
+        Returns: Json
+      }
+      rechazar_revision: {
+        Args: {
+          p_comprobante_ids: string[]
+          p_faltante?: number
+          p_motivo: string
+          p_pago_id: string
+          p_tipo?: string
+        }
+        Returns: Json
+      }
+      reclamar_credito_pendiente: {
+        Args: {
+          p_auth_uid: string
+          p_codigo: string
+          p_compensacion_id: string
+        }
+        Returns: Json
+      }
+      reembolso_por: {
+        Args: { p: Database["public"]["Tables"]["pedidos"]["Row"] }
+        Returns: string
+      }
+      reenviar_enlace_pedido: {
+        Args: { p_pedido_id: string; p_revocar: boolean }
+        Returns: Json
+      }
+      reenviar_enlace_vencido: { Args: { p_token: string }; Returns: Json }
+      registrar_acceso_aviso: {
+        Args: { p_aviso_id: number; p_token_hash: string }
+        Returns: Json
+      }
+      registrar_bonificacion: {
+        Args: { p_compensacion_id: string; p_monto: number; p_nota: string }
+        Returns: Json
+      }
+      registrar_compensacion_manual: {
+        Args: {
+          p_causa: string
+          p_devolucion_id?: string
+          p_monto_de_pago: number
+          p_nota: string
+          p_opciones: string[]
+          p_pedido_id: string
+          p_reclamado_en?: string
+        }
+        Returns: string
+      }
+      registrar_comprobante: {
+        Args: {
+          p_auth_uid: string
+          p_modo: string
+          p_numero: string
+          p_reemplaza_id?: string
+          p_ruta: string
+          p_sha256: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      registrar_devolucion_panel: {
+        Args: {
+          p_avisado_en: string
+          p_item_ids: string[]
+          p_nota: string
+          p_origen: string
+          p_pedido_id: string
+          p_tipo: string
+        }
+        Returns: string
+      }
+      registrar_eleccion_compensacion: {
+        Args: {
+          p_banco: string
+          p_clabe: string
+          p_id: string
+          p_nota: string
+          p_opcion: string
+          p_telefono_coincide: boolean
+          p_titular: string
+        }
+        Returns: Json
+      }
+      registrar_llegada: {
+        Args: { p_item_ids?: string[]; p_pedido_id: string }
+        Returns: Json
+      }
+      registrar_pago_contra_entrega: {
+        Args: { p_pedido_id: string }
+        Returns: Json
+      }
       registrar_pago_efectivo: { Args: { p_pedido_id: string }; Returns: Json }
       reponer_credito_pedido: {
         Args: { p_pedido_id: string }
         Returns: undefined
       }
+      resumen_diario_tienda: { Args: never; Returns: number }
       revertir_pago_externo: {
         Args: { p_numero: string; p_referencia?: string }
         Returns: Json
       }
+      revocar_acceso: { Args: { p_token: string }; Returns: undefined }
+      rotar_accesos: {
+        Args: { p_auth_uid: string; p_numero: string; p_token: string }
+        Returns: Json
+      }
+      salud_procesos: { Args: never; Returns: Json }
       show_limit: { Args: never; Returns: number }
       show_trgm: { Args: { "": string }; Returns: string[] }
+      solicitar_codigo: {
+        Args: { p_email: string; p_numero: string }
+        Returns: Json
+      }
+      solicitar_codigo_cancelacion: {
+        Args: { p_auth_uid: string; p_numero: string; p_token: string }
+        Returns: Json
+      }
+      solicitar_codigo_confirmacion: {
+        Args: {
+          p_auth_uid: string
+          p_clabe: string
+          p_compensacion_id: string
+          p_numero: string
+          p_opcion: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      solicitar_devolucion: {
+        Args: {
+          p_auth_uid: string
+          p_codigo: string
+          p_item_ids?: string[]
+          p_numero: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      subidas_huerfanas: {
+        Args: { p_dias?: number; p_tope?: number }
+        Returns: Json
+      }
       suscribir_boletin: { Args: { p_email: string }; Returns: string }
+      tomar_avisos: {
+        Args: { p_limite: number; p_pedido_id?: string }
+        Returns: {
+          caduca_en: string
+          clave_idem: string | null
+          creado_en: string
+          datos: Json
+          descartado_en: string | null
+          enviado_en: string | null
+          enviar_desde: string
+          id: number
+          intentos: number
+          para: string
+          pedido_id: string | null
+          rebotado_en: string | null
+          render: Json | null
+          tipo: string
+          tomado_en: string | null
+          ultimo_error: string | null
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "avisos"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       validar_pago: {
         Args: { aprobar: boolean; p_pago_id: string }
         Returns: Json
@@ -1039,6 +2905,7 @@ export type Database = {
         Returns: Json
       }
       vencer_anticipos_preventa: { Args: never; Returns: number }
+      version_esquema: { Args: never; Returns: number }
     }
     Enums: {
       estado_pago: "pendiente" | "aprobado" | "rechazado"

@@ -1,6 +1,14 @@
 import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
+import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { compuertasMercadoPago } from "@/lib/config/fase3";
+import {
+  cargarDiasInhabiles,
+  cargarPruebasCorreo,
+  leerCompuertasMercadoPago,
+} from "@/lib/datos/configuracion-fase3";
 import { obtenerConfiguracion } from "@/lib/datos/reportes-admin";
+import { createClient } from "@/lib/supabase/server";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
 import {
   FormTarifasEnvio,
@@ -9,39 +17,72 @@ import {
   FormContacto,
 } from "./_componentes/formularios-config";
 import {
-  leerTarifasEnvio,
-  leerUmbral,
-  leerDatosBancarios,
+  FormCorreosTienda,
+  FormDiasInhabiles,
+  FormHorario,
+  FormInterruptores,
+  FormMercadoPago,
+  FormProveedor,
+  FormReglasLegales,
+  FormTarifasDesde4,
+  FormTiemposEntrega,
+  TablaPlazos,
+} from "./_componentes/formularios-fase3";
+import {
+  leerAvisos,
   leerContacto,
+  leerDatosBancarios,
+  leerHorario,
+  leerInterruptores,
+  leerMercadoPago,
+  leerPlazos,
+  leerProveedor,
+  leerReglasLegales,
+  leerTarifasDesde4,
+  leerTarifasEnvio,
+  leerTiempos,
+  leerUmbral,
 } from "./_componentes/lectura-config";
 
 /**
- * Configuración: edición de la tabla `configuracion` (clave/valor jsonb).
- * Lee todas las claves del servidor y entrega cada valor (validado a su forma)
- * al formulario correspondiente, que guarda con `guardarConfigAction`.
+ * Configuración: edición de la tabla `configuracion` (clave/valor jsonb), con
+ * las claves de la fase 3 (spec pedido confiable §8.7; mapa §3.4). Lee todas
+ * las claves del servidor y entrega cada valor, ya en su forma, a su formulario.
  */
 export default async function PaginaConfiguracion() {
   await requiereRol(["administradora"]);
 
-  const config = await obtenerConfiguracion();
+  const supabase = await createClient();
+  const [config, dias, pruebas, compuertas] = await Promise.all([
+    obtenerConfiguracion(),
+    cargarDiasInhabiles(supabase, hoyEnTienda()),
+    cargarPruebasCorreo(supabase),
+    leerCompuertasMercadoPago(supabase),
+  ]);
 
   return (
     <div>
       <EncabezadoPanel
         titulo="Configuración"
-        subtitulo="Tarifas de envío, datos bancarios y contacto."
+        subtitulo="Envíos, cobro, avisos, días inhábiles, proveedor y reglas de la tienda."
       />
 
       <FormTarifasEnvio inicial={leerTarifasEnvio(config.tarifas_envio)} />
+      <FormTarifasDesde4 inicial={leerTarifasDesde4(config.tarifas_envio_desde_4)} />
       <FormUmbralEnvio inicial={leerUmbral(config.umbral_envio_gratis)} />
-      <FormDatosBancarios
-        inicial={leerDatosBancarios(config.datos_bancarios)}
-      />
+      <FormTiemposEntrega inicial={leerTiempos(config.tiempos_entrega)} />
+      <FormDatosBancarios inicial={leerDatosBancarios(config.datos_bancarios)} />
+      <FormMercadoPago activo={leerMercadoPago(config.mercadopago).activo} compuertas={compuertasMercadoPago(compuertas)} />
       <FormContacto inicial={leerContacto(config.contacto)} />
+      <FormHorario inicial={leerHorario(config.horario_atencion)} />
+      <FormCorreosTienda inicial={leerAvisos(config.avisos)} pruebas={pruebas} />
+      <FormDiasInhabiles dias={dias} />
+      <TablaPlazos plazos={leerPlazos(config.plazos)} />
+      <FormInterruptores inicial={leerInterruptores(config.compensaciones_preventa)} />
+      <FormProveedor inicial={leerProveedor(config.proveedor)} />
+      <FormReglasLegales inicial={leerReglasLegales(config)} />
       {/* Los textos legales viven en /panel/legales (claves legal_*), que es lo
-          que la tienda publica. Aquí había un formulario que guardaba en
-          `textos_legales`, una clave que nadie lee: decía "Guardado" y no
-          publicaba nada. */}
+          que la tienda publica; aquí solo el enlace. */}
       <section className="mb-6 rounded-md border border-linea bg-white p-6">
         <h2 className="font-serif text-lg text-tinta">Documentos legales</h2>
         <p className="mb-4 mt-1 text-xs text-gris">

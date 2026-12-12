@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarProductosAdmin } from "@/lib/datos/admin";
+import { preventasConFechaVencida } from "@/lib/datos/productos-admin";
 import { pesos } from "@/lib/formato";
 import Paginacion from "@/components/ui/Paginacion";
 import {
@@ -25,10 +26,10 @@ export default async function PaginaProductos({
   const sp = await searchParams;
   const pagina = Math.max(0, Number(sp.pagina ?? 0));
 
-  const { filas: productos, total } = await listarProductosAdmin(
-    pagina,
-    POR_PAGINA,
-  );
+  const [{ filas: productos, total }, vencidas] = await Promise.all([
+    listarProductosAdmin(pagina, POR_PAGINA),
+    preventasConFechaVencida(),
+  ]);
 
   return (
     <div>
@@ -44,6 +45,29 @@ export default async function PaginaProductos({
           + Nuevo producto
         </Link>
       </div>
+
+      {vencidas.length > 0 ? (
+        <section
+          role="alert"
+          aria-label="Preventas sin fecha futura"
+          className="mb-5 rounded-md border border-dorado bg-[#fdf6ea] px-5 py-4 text-sm text-tinta"
+        >
+          <p className="mb-2">
+            Estas preventas activas no tienen una fecha estimada futura. Muévela o desactívalas: sin fecha no se
+            pueden vender.
+          </p>
+          <ul className="list-disc pl-5">
+            {vencidas.map((p) => (
+              <li key={p.id}>
+                <Link href={`/panel/productos/${p.id}/editar`} className="text-rosa-osc underline">
+                  {p.nombre}
+                </Link>
+                {p.fecha ? ` · ${p.fecha}` : " · sin fecha"}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <div className="overflow-hidden rounded-md border border-linea bg-white">
         {productos.length === 0 ? (

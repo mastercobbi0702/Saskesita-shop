@@ -27,6 +27,8 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
+import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
+import { rondaDe } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -99,7 +101,7 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     const cliente = await crearUsuario();
     const p = await apartar(cliente);
 
-    expect(p.estado).toBe("por_validar");
+    expect(p.estado).toBe("pendiente_pago");
     expect(await puntosDe(cliente.clienteId!), "sin pago no hay puntos").toBe(0);
     expect(await movimientosDe(p.id)).toHaveLength(0);
   }, 120_000);
@@ -116,7 +118,8 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     const cliente = await crearUsuario();
     const p = await apartar(cliente, 850);
 
-    const r = await jefa.sb.rpc("validar_pago", {
+    await conComprobante(await pagoPendiente(p.id));
+    const r = await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: true,
     });
@@ -136,13 +139,31 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     expect(movs[0]).toEqual({ delta: 8, motivo: `Compra ${p.numero}` });
   }, 120_000);
 
-  it("rechazar el comprobante no da puntos", async () => {
+  it("rechazar el comprobante no da puntos (0036: el panel viejo ya no rechaza transferencias)", async () => {
     const cliente = await crearUsuario();
     const p = await apartar(cliente);
+    await conComprobante(await pagoPendiente(p.id));
 
-    const r = await jefa.sb.rpc("validar_pago", {
+    const r = await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: false,
+    });
+    expect(r.error?.message ?? "").toContain("RECHAZO_SOLO_POR_COMPROBANTE");
+    expect((await pedido(p.numero)).estado).toBe("por_validar");
+    expect(await puntosDe(cliente.clienteId!)).toBe(0);
+  }, 120_000);
+
+  it("rechazar la ronda (0036) tampoco da puntos", async () => {
+    const cliente = await crearUsuario();
+    const p = await apartar(cliente);
+    const pagoId = await pagoPendiente(p.id);
+    await conComprobante(pagoId);
+
+    // 0036: el rechazo es de la ronda; el pago sigue pendiente.
+    const r = await jefa.sb.rpc("rechazar_revision", {
+      p_pago_id: pagoId,
+      p_comprobante_ids: await rondaDe(pagoId),
+      p_motivo: "No se ve la referencia",
     });
     expect(r.error, r.error?.message).toBeNull();
     expect((await pedido(p.numero)).estado).toBe("pendiente_pago");
@@ -152,13 +173,14 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
   it("cancelar un pedido ya pagado revierte sus puntos", async () => {
     const cliente = await crearUsuario();
     const p = await apartar(cliente, 850);
-    await jefa.sb.rpc("validar_pago", {
+    await conComprobante(await pagoPendiente(p.id));
+    await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: true,
     });
     expect(await puntosDe(cliente.clienteId!)).toBe(8);
 
-    const c = await jefa.sb.rpc("cancelar_pedido", {
+    const c = await rpcComoPersonal(jefa, "cancelar_pedido", {
       p_pedido_id: p.id,
       p_motivo: "Prueba de reversión de puntos",
     });
@@ -174,7 +196,7 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     const cliente = await crearUsuario();
     const p = await apartar(cliente);
 
-    await jefa.sb.rpc("cancelar_pedido", {
+    await rpcComoPersonal(jefa, "cancelar_pedido", {
       p_pedido_id: p.id,
       p_motivo: "Nunca pagó",
     });
@@ -185,7 +207,8 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
   it("si ya canjeó los puntos y el pedido se cancela, queda en deuda y no puede volver a canjear", async () => {
     const cliente = await crearUsuario();
     const p = await apartar(cliente, 850);
-    await jefa.sb.rpc("validar_pago", {
+    await conComprobante(await pagoPendiente(p.id));
+    await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: true,
     });
@@ -194,7 +217,7 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     expect(canje.error, canje.error?.message).toBeNull();
     expect(await puntosDe(cliente.clienteId!)).toBe(0);
 
-    await jefa.sb.rpc("cancelar_pedido", {
+    await rpcComoPersonal(jefa, "cancelar_pedido", {
       p_pedido_id: p.id,
       p_motivo: "Canjeó y luego canceló",
     });
@@ -224,7 +247,8 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     const p = await pedido((r.data as { numero: string }).numero);
 
     // Se cobra el anticipo: el pedido queda en preventa_anticipo, SIN puntos.
-    await jefa.sb.rpc("validar_pago", {
+    await conComprobante(await pagoPendiente(p.id));
+    await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: true,
     });
@@ -247,7 +271,8 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
       (await cliente.sb.rpc("crear_pago_saldo_preventa", { p_pedido_id: p.id }))
         .error,
     ).toBeNull();
-    const s = await jefa.sb.rpc("validar_pago_saldo", {
+    await conComprobante(await pagoPendiente(p.id));
+    const s = await rpcComoPersonal(jefa, "validar_pago_saldo", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: true,
     });
@@ -306,7 +331,8 @@ describe.skipIf(!HAY_DB)("Puntos: se ganan al pagar, no al pedir (0031)", () => 
     expect(r.error, r.error?.message).toBeNull();
     const p = await pedido((r.data as { numero: string }).numero);
 
-    await jefa.sb.rpc("validar_pago", {
+    await conComprobante(await pagoPendiente(p.id));
+    await rpcComoPersonal(jefa, "validar_pago", {
       p_pago_id: await pagoPendiente(p.id),
       aprobar: true,
     });

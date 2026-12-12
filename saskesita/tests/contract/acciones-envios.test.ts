@@ -1,0 +1,236 @@
+/**
+ * 3i · Contrato de las acciones de Envíos (spec §8.5): la matriz de logística, la
+ * guía obligatoria para «Enviado», «solo guía» en enviado y en reparto, y ningún
+ * correo directo (el trigger de avisos encola y `after()` dispara la bandeja).
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+const m = vi.hoisted(() => ({
+  createClient: vi.fn(),
+  obtenerUsuarioAdmin: vi.fn(),
+  exigirMismoOrigen: vi.fn(),
+  after: vi.fn(),
+  enviarCorreo: vi.fn(),
+}));
+vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
+vi.mock("@/lib/auth/roles", () => ({ obtenerUsuarioAdmin: m.obtenerUsuarioAdmin }));
+vi.mock("@/lib/seguridad/origen", () => ({ exigirMismoOrigen: m.exigirMismoOrigen }));
+vi.mock("next/server", () => ({ after: m.after }));
+vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
+vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
+// Con el correo «activo», cualquier envío directo se notaría en `enviarCorreo`.
+vi.mock("@/lib/correo/resend", () => ({ correoActivo: () => true, enviarCorreo: m.enviarCorreo }));
+
+import { cambiarEstadoPedidoAction, guardarEnvioAction } from "@/lib/datos/acciones-envios";
+import type { EstadoPedido, MetodoPago } from "@/types/database";
+
+const PEDIDO = "22222222-2222-4222-8222-222222222222";
+
+/** Cliente falso: lee el pedido, dice si hay saldo de preventa y apunta los UPDATE y sus `.in()`. */
+function cliente(opciones: {
+  estado: EstadoPedido;
+  metodo?: MetodoPago | null;
+  saldoPendiente?: boolean;
+  errorUpdate?: { message: string } | null;
+  /** Filas que toca el UPDATE (0 = el pedido cambió de estado entre la lectura y la escritura). */
+  filas?: number;
+}) {
+  const cambios: Record<string, unknown>[] = [];
+  const condiciones: { columna: string; valores: unknown[] }[] = [];
+  const from = vi.fn((tabla: string) => {
+    if (tabla === "pedido_items") {
+      const q = {
+        select: () => q,
+        eq: () => q,
+        gt: () => q,
+        limit: async () => ({ data: opciones.saldoPendiente ? [{ id: "i1" }] : [], error: null }),
+      };
+      return q;
+    }
+    return {
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({
+            data: { estado: opciones.estado, metodo_pago: opciones.metodo ?? "transferencia_manual" },
+            error: null,
+          }),
+        }),
+      }),
+      update: (c: Record<string, unknown>) => {
+        cambios.push(c);
+        // Como el builder de PostgREST: `.eq()` se puede esperar directo o seguir con `.in()` y `.select()`.
+        const resultado = {
+          data: Array.from({ length: opciones.filas ?? 1 }, () => ({ id: PEDIDO })),
+          error: opciones.errorUpdate ?? null,
+        };
+        const q = {
+          in: (columna: string, valores: unknown[]) => {
+            condiciones.push({ columna, valores });
+            return q;
+          },
+          select: () => q,
+          then: (ok: (r: typeof resultado) => unknown, ko?: (e: unknown) => unknown) =>
+            Promise.resolve(resultado).then(ok, ko),
+        };
+        return { eq: () => q };
+      },
+    };
+  });
+  return { from, cambios, condiciones };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.obtenerUsuarioAdmin.mockResolvedValue({ nombre: "Jefa", rol: "auxiliar", activo: true });
+});
+
+describe("cambiarEstadoPedidoAction", () => {
+  it("avanza dentro de la matriz, avisa después y no manda correo directo", async () => {
+    const sb = cliente({ estado: "pagado" });
+    m.createClient.mockResolvedValue(sb);
+    expect(await cambiarEstadoPedidoAction(PEDIDO, "en_preparacion")).toEqual({ ok: true });
+    expect(sb.cambios).toEqual([{ estado: "en_preparacion" }]);
+    expect(m.exigirMismoOrigen).toHaveBeenCalledTimes(1);
+    expect(m.after).toHaveBeenCalledTimes(1);
+    expect(m.enviarCorreo).not.toHaveBeenCalled();
+  });
+
+  it("«Enviado» no es un botón suelto: exige la guía", async () => {
+    const sb = cliente({ estado: "pagado" });
+    m.createClient.mockResolvedValue(sb);
+    expect(await cambiarEstadoPedidoAction(PEDIDO, "enviado")).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("guía"),
+    });
+    expect(sb.cambios).toEqual([]);
+  });
+
+  it("fuera de la matriz no escribe (cancelar y cobrar van por RPC)", async () => {
+    for (const [estado, hacia] of [
+      ["pagado", "cancelado"],
+      ["en_reparto", "enviado"],
+      ["pendiente_pago", "pagado"],
+      ["entregado", "preventa_anticipo"],
+    ] as const) {
+      const sb = cliente({ estado });
+      m.createClient.mockResolvedValue(sb);
+      expect(await cambiarEstadoPedidoAction(PEDIDO, hacia)).toMatchObject({ ok: false });
+      expect(sb.cambios).toEqual([]);
+    }
+  });
+
+  it("pagado → entregado solo con contra entrega", async () => {
+    const transferencia = cliente({ estado: "pagado" });
+    m.createClient.mockResolvedValue(transferencia);
+    expect(await cambiarEstadoPedidoAction(PEDIDO, "entregado")).toMatchObject({ ok: false });
+    expect(transferencia.cambios).toEqual([]);
+
+    const ce = cliente({ estado: "pagado", metodo: "contra_entrega" });
+    m.createClient.mockResolvedValue(ce);
+    expect(await cambiarEstadoPedidoAction(PEDIDO, "entregado")).toEqual({ ok: true });
+    expect(ce.cambios).toEqual([{ estado: "entregado" }]);
+  });
+
+  it("no prepara un pedido con saldo de preventa sin liquidar", async () => {
+    const sb = cliente({ estado: "pagado", saldoPendiente: true });
+    m.createClient.mockResolvedValue(sb);
+    expect(await cambiarEstadoPedidoAction(PEDIDO, "en_preparacion")).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("saldo de preventa"),
+    });
+    expect(sb.cambios).toEqual([]);
+  });
+
+  it("un rechazo de la BD vuelve con el mensaje de su código", async () => {
+    m.createClient.mockResolvedValue(cliente({ estado: "pagado", errorUpdate: { message: "TRANSICION_SOLO_POR_RPC" } }));
+    expect(await cambiarEstadoPedidoAction(PEDIDO, "en_preparacion")).toEqual({
+      ok: false,
+      error: "Ese cambio de estado se hace con su botón propio.",
+    });
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("sin personal activo no lee ni escribe", async () => {
+    m.obtenerUsuarioAdmin.mockResolvedValue({ nombre: "Almacén", rol: "almacen", activo: true });
+    const sb = cliente({ estado: "pagado" });
+    m.createClient.mockResolvedValue(sb);
+    expect(await cambiarEstadoPedidoAction(PEDIDO, "en_preparacion")).toEqual({ ok: false, error: "No autorizado." });
+    expect(sb.from).not.toHaveBeenCalled();
+  });
+});
+
+describe("guardarEnvioAction", () => {
+  it("en pagado o en preparación guarda la guía y marca enviado", async () => {
+    for (const estado of ["pagado", "en_preparacion"] as const) {
+      const sb = cliente({ estado });
+      m.createClient.mockResolvedValue(sb);
+      expect(await guardarEnvioAction(PEDIDO, "estafeta", "  G-1  ")).toEqual({ ok: true });
+      expect(sb.cambios).toEqual([{ paqueteria: "estafeta", guia_tracking: "G-1", estado: "enviado" }]);
+      expect(sb.condiciones).toEqual([]); // marcar enviado no lleva condición de estado
+    }
+    expect(m.enviarCorreo).not.toHaveBeenCalled();
+    expect(m.after).toHaveBeenCalledTimes(2);
+  });
+
+  it("en enviado o en reparto solo corrige paquetería y guía (el estado no se mueve)", async () => {
+    for (const estado of ["enviado", "en_reparto"] as const) {
+      const sb = cliente({ estado });
+      m.createClient.mockResolvedValue(sb);
+      expect(await guardarEnvioAction(PEDIDO, "fedex", "G-2")).toEqual({ ok: true });
+      expect(sb.cambios).toEqual([{ paqueteria: "fedex", guia_tracking: "G-2" }]);
+    }
+  });
+
+  it("solo corregir la guía queda condicionado al estado: no pisa un pedido que ya salió de enviado o en reparto (pendiente 3i n.º 5)", async () => {
+    for (const estado of ["enviado", "en_reparto"] as const) {
+      const sb = cliente({ estado });
+      m.createClient.mockResolvedValue(sb);
+      await guardarEnvioAction(PEDIDO, "fedex", "G-2");
+      expect(sb.condiciones).toEqual([{ columna: "estado", valores: ["enviado", "en_reparto"] }]);
+    }
+  });
+
+  it("si el pedido cambió de estado antes de escribir, no dice éxito ni avisa (el UPDATE no tocó filas)", async () => {
+    const sb = cliente({ estado: "enviado", filas: 0 });
+    m.createClient.mockResolvedValue(sb);
+    expect(await guardarEnvioAction(PEDIDO, "fedex", "G-2")).toEqual({
+      ok: false,
+      error: "El pedido cambió de estado; recarga la página.",
+    });
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("en otros estados no se envía nada", async () => {
+    for (const estado of ["pendiente_pago", "por_validar", "preventa_anticipo", "entregado", "cancelado"] as const) {
+      const sb = cliente({ estado });
+      m.createClient.mockResolvedValue(sb);
+      expect(await guardarEnvioAction(PEDIDO, "correos", "G-3")).toEqual({
+        ok: false,
+        error: "Este pedido todavía no se puede enviar.",
+      });
+      expect(sb.cambios).toEqual([]);
+    }
+  });
+
+  it("exige guía, paquetería válida y saldo liquidado", async () => {
+    const sb = cliente({ estado: "pagado" });
+    m.createClient.mockResolvedValue(sb);
+    expect(await guardarEnvioAction(PEDIDO, "estafeta", "   ")).toMatchObject({ ok: false, error: "Captura el número de guía." });
+    expect(await guardarEnvioAction(PEDIDO, "dhl" as never, "G-4")).toMatchObject({ ok: false, error: "Paquetería no válida." });
+    const conSaldo = cliente({ estado: "pagado", saldoPendiente: true });
+    m.createClient.mockResolvedValue(conSaldo);
+    expect(await guardarEnvioAction(PEDIDO, "estafeta", "G-4")).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("saldo de preventa"),
+    });
+    expect(sb.cambios).toEqual([]);
+    expect(conSaldo.cambios).toEqual([]);
+  });
+
+  it("corregir la guía de un enviado no exige saldo liquidado (T14 con la preventa ya cancelada)", async () => {
+    const sb = cliente({ estado: "enviado", saldoPendiente: true });
+    m.createClient.mockResolvedValue(sb);
+    expect(await guardarEnvioAction(PEDIDO, "estafeta", "G-5")).toEqual({ ok: true });
+  });
+});

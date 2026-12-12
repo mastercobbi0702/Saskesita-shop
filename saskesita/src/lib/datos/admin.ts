@@ -37,6 +37,11 @@ interface PedidoItemEmbed {
   es_preventa: boolean;
   anticipo_monto: number;
   saldo_monto: number;
+  llegada_prometida: string | null;
+  llegada_registrada_en: string | null;
+  cancelado_en: string | null;
+  cancelacion_causa: string | null;
+  piezas_apartadas: number;
 }
 
 interface PagoEmbed {
@@ -48,6 +53,9 @@ interface PagoEmbed {
   referencia_externa: string | null;
   mp_payment_id: string | null;
   creado_en: string;
+  vence_en: string | null;
+  cerrado_en: string | null;
+  monto_recibido: number | null;
 }
 
 /** Pedido con sus renglones y pagos embebidos (para listados y detalle). */
@@ -68,6 +76,16 @@ export interface PedidoConRelaciones {
   direccion_envio: DireccionSnapshot | null;
   /** Marca de tiempo en que el admin declaró la preventa lista para liquidar (0014). */
   preventa_lista_en: string | null;
+  cancelado_origen: string | null;
+  cancelado_en: string | null;
+  motivo_cancelacion: string | null;
+  credito_devuelto: boolean;
+  entregado_en: string | null;
+  existencia_lista_envio_en: string | null;
+  existencia_enviada_en: string | null;
+  guia_existencia: string | null;
+  /** D12: campo calculado `reembolso_por` (3b); con "mercadopago" el reembolso no pide CLABE. */
+  reembolso_por?: "transferencia" | "mercadopago";
   creado_en: string;
   pedido_items: PedidoItemEmbed[];
   pagos: PagoEmbed[];
@@ -82,8 +100,6 @@ export interface MetricasDashboard {
   pedidosPorEstado: Record<EstadoPedido, number>;
   /** Total de pedidos. */
   totalPedidos: number;
-  /** Pedidos pendientes de validación (estado `por_validar`). */
-  porValidar: number;
   /** Productos en estado `activo`. */
   productosActivos: number;
   /** Variantes con stock bajo (≤ umbral). */
@@ -136,7 +152,6 @@ export async function metricasDashboard(): Promise<MetricasDashboard> {
   return {
     pedidosPorEstado,
     totalPedidos,
-    porValidar: pedidosPorEstado.por_validar,
     productosActivos,
     stockBajo,
     piezasTotales,
@@ -160,8 +175,9 @@ function estadosPedidoVacio(): Record<EstadoPedido, number> {
 
 const SELECT_PEDIDO =
   "id, numero, cliente_id, es_invitado, email, telefono, estado, subtotal, envio_costo, total, metodo_pago, paqueteria, guia_tracking, direccion_envio, preventa_lista_en, creado_en, " +
-  "pedido_items(id, producto_nombre, variante_desc, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto), " +
-  "pagos(id, tipo, monto, estado, concepto, referencia_externa, mp_payment_id, creado_en)";
+  "cancelado_origen, cancelado_en, motivo_cancelacion, credito_devuelto, entregado_en, existencia_lista_envio_en, existencia_enviada_en, guia_existencia, reembolso_por, " +
+  "pedido_items(id, producto_nombre, variante_desc, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto, llegada_prometida, llegada_registrada_en, cancelado_en, cancelacion_causa, piezas_apartadas), " +
+  "pagos(id, tipo, monto, estado, concepto, referencia_externa, mp_payment_id, creado_en, vence_en, cerrado_en, monto_recibido)";
 
 /**
  * Lista de pedidos (más recientes primero), opcionalmente filtrada por estado.
@@ -209,108 +225,13 @@ export async function obtenerPedido(
     .eq("id", id)
     .maybeSingle();
 
-  if (error || !data) return null;
+  // Un error de lectura no es «no existe»: que lo muestre la página de error, no un 404.
+  // Un id mal escrito en la URL (uuid inválido, 22P02) tampoco existe.
+  if (error?.code === "22P02") return null;
+  if (error) throw new Error(`obtenerPedido: ${error.message}`);
+  if (!data) return null;
 
   return data as unknown as PedidoConRelaciones;
-}
-
-// ---------------------------------------------------------------------------
-// Validación de pagos
-// ---------------------------------------------------------------------------
-
-/** Pago pendiente de validar, con datos del pedido al que pertenece. */
-export interface PagoPorValidar {
-  id: string;
-  monto: number;
-  tipo: MetodoPago;
-  /** completo | anticipo | saldo. 'saldo' = liquidación de una preventa (0014). */
-  concepto: ConceptoPago;
-  creado_en: string;
-  /** URL/ruta del comprobante subido por el cliente (en el bucket privado), o null. */
-  comprobanteUrl: string | null;
-  pedido: {
-    id: string;
-    numero: string;
-    email: string;
-    es_invitado: boolean;
-    total: number;
-    estado: EstadoPedido;
-  } | null;
-}
-
-interface PagoPorValidarRow {
-  id: string;
-  monto: number;
-  tipo: MetodoPago;
-  estado: EstadoPago;
-  concepto: ConceptoPago;
-  creado_en: string;
-  comprobantes: { archivo_url: string; subido_en: string }[] | null;
-  pedidos: {
-    id: string;
-    numero: string;
-    email: string;
-    es_invitado: boolean;
-    total: number;
-    estado: EstadoPedido;
-  } | null;
-}
-
-/**
- * Bandeja de pagos por validar: pagos con `estado='pendiente'`, ordenados del
- * más reciente al más antiguo, con un resumen de su pedido.
- *
- * SOLO incluye transferencias manuales (`tipo='transferencia_manual'`): son las
- * únicas que un humano aprueba revisando el comprobante. Los pagos de Mercado
- * Pago los confirma el webhook (`confirmar_pago_externo`) y los de contra
- * entrega se confirman al entregar; no deben aprobarse desde esta bandeja para
- * no descontar stock antes de cobrar.
- */
-/** Pagos por validar mostrados por página en la bandeja. */
-export const PAGOS_POR_VALIDAR_POR_PAGINA = 20;
-
-/**
- * C-035: bandeja de validación PAGINADA. Antes traía TODOS los pagos pendientes
- * y generaba una URL firmada por cada comprobante — con muchos pendientes la
- * página se hacía lenta. Ahora acota con `.range()` y devuelve si hay más.
- */
-export async function listarPagosPorValidar(
-  pagina = 1,
-): Promise<{ pagos: PagoPorValidar[]; hayMas: boolean }> {
-  const supabase = await createClient();
-  const desde = (Math.max(1, pagina) - 1) * PAGOS_POR_VALIDAR_POR_PAGINA;
-
-  const { data, error } = await supabase
-    .from("pagos")
-    .select(
-      "id, monto, tipo, estado, concepto, creado_en, comprobantes(archivo_url, subido_en), pedidos(id, numero, email, es_invitado, total, estado)",
-    )
-    .eq("estado", "pendiente")
-    .eq("tipo", "transferencia_manual")
-    .order("creado_en", { ascending: false })
-    // Sobre-lee 1 fila para saber si hay página siguiente.
-    .range(desde, desde + PAGOS_POR_VALIDAR_POR_PAGINA);
-
-  if (error || !data) return { pagos: [], hayMas: false };
-
-  const rows = data as unknown as PagoPorValidarRow[];
-  const hayMas = rows.length > PAGOS_POR_VALIDAR_POR_PAGINA;
-  const pagos = rows.slice(0, PAGOS_POR_VALIDAR_POR_PAGINA).map((p) => {
-    // El comprobante más reciente del pago (el cliente puede resubir).
-    const comprobante = (p.comprobantes ?? [])
-      .slice()
-      .sort((a, b) => (a.subido_en < b.subido_en ? 1 : -1))[0];
-    return {
-      id: p.id,
-      monto: p.monto,
-      tipo: p.tipo,
-      concepto: p.concepto,
-      creado_en: p.creado_en,
-      comprobanteUrl: comprobante?.archivo_url ?? null,
-      pedido: p.pedidos,
-    };
-  });
-  return { pagos, hayMas };
 }
 
 // ---------------------------------------------------------------------------

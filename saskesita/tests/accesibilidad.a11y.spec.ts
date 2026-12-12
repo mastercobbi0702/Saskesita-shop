@@ -36,6 +36,8 @@ const RUTAS_PUBLICAS = [
   "/legal/terminos",
   "/legal/aviso-privacidad",
   "/legal/devoluciones",
+  // Fase 3g: recuperar el enlace de «Mi pedido» (pública, sin datos).
+  "/pedido/recuperar",
 ] as const;
 
 // Conjunto de reglas: WCAG 2.0 nivel A, nivel AA y las nuevas de WCAG 2.2 AA.

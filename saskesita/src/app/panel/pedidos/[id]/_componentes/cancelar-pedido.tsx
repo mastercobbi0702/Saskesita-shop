@@ -1,0 +1,372 @@
+"use client";
+
+import Link from "next/link";
+import { useId, useState } from "react";
+import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
+import { useAhoraLocal } from "@/app/panel/_componentes/ahora-local";
+import {
+  cancelarPedidoAction,
+  registrarCancelacionClientaAction,
+  type Constancia,
+  type DestinoCancelacion,
+  type MedioConstancia,
+} from "@/lib/datos/acciones-cancelacion";
+
+const DESTINOS: { valor: DestinoCancelacion; texto: string }[] = [
+  { valor: "ofrecer_eleccion", texto: "Ofrecerle elegir (le llega un correo para escoger)" },
+  { valor: "credito", texto: "Saldo a favor (ya lo eligió)" },
+  { valor: "reembolso", texto: "Reembolso a su cuenta (ya lo eligió)" },
+  { valor: "fuera_del_sitio", texto: "Ya se resolvió fuera de la tienda web" },
+];
+
+const SE_REPONE = "Se libera lo apartado y se repone el inventario.";
+// cancelar_pedido repone siempre lo vendido, aunque la pieza todavía no haya vuelto.
+const SE_REPONE_EN_CAMINO =
+  "Se libera lo apartado. El paquete ya salió: el sistema repone el inventario igual, pero la pieza no ha vuelto; revisa que regrese antes de venderla.";
+
+/** «AAAA-MM-DDThh:mm» de este minuto en la hora del navegador (para un `datetime-local`). */
+export function ahoraLocal(): string {
+  const d = new Date();
+  d.setSeconds(0, 0);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+/**
+ * Cancelar desde el panel (spec §8.4, A.2 y A.5 COH-21).
+ * - «Cancelar pedido»: motivo y, con pagos aprobados, el destino del dinero.
+ *   «Saldo a favor» y «Reembolso» exigen la constancia de lo que eligió la
+ *   clienta (LFPC 92); sin ella solo queda «Ofrecerle elegir».
+ * - «La clienta canceló»: avisó por WhatsApp o correo («Cancelar mi compra», L1).
+ * Las dos se bloquean con una ronda en revisión (COMPROBANTE_POR_REVISAR).
+ */
+export function CancelarPedido({
+  pedidoId,
+  rondaEnRevision,
+  conPagoAprobado,
+  esAdministradora,
+  preventaIds,
+  reembolsoPor = "transferencia",
+  enCamino = false,
+}: {
+  pedidoId: string;
+  rondaEnRevision: boolean;
+  conPagoAprobado: boolean;
+  /** D12: con "mercadopago" (todo se cobró por Mercado Pago) el reembolso sale por Mercado Pago y no pide CLABE. */
+  reembolsoPor?: "transferencia" | "mercadopago";
+  esAdministradora: boolean;
+  /** Renglones de preventa vivos de un carrito mixto («Solo lo de preventa»); vacío si no aplica. */
+  preventaIds: string[];
+  /** Enviado o en reparto: el paquete ya salió y nadie lo ha recibido de vuelta. */
+  enCamino?: boolean;
+}) {
+  const id = useId();
+  const { pendiente, error, ejecutar, avisar } = useAccionPanel();
+  const [modo, setModo] = useState<null | "tienda" | "clienta">(null);
+  const [motivo, setMotivo] = useState("");
+  const [destino, setDestino] = useState<DestinoCancelacion>("ofrecer_eleccion");
+  const [medio, setMedio] = useState<MedioConstancia>("whatsapp");
+  // Dos estados: «AAAA-MM-DD» (constancia) y «AAAA-MM-DDThh:mm» (avisó la clienta) no se mezclan al volver.
+  const [fecha, setFecha] = useState("");
+  const [fechaHora, setFechaHora] = useState("");
+  const ahora = useAhoraLocal();
+  const [coincide, setCoincide] = useState(false);
+  const [nota, setNota] = useState("");
+  const [clabe, setClabe] = useState("");
+  const [titular, setTitular] = useState("");
+  const [banco, setBanco] = useState("");
+  const [referencia, setReferencia] = useState("");
+  const [soloPreventa, setSoloPreventa] = useState(false);
+
+  if (rondaEnRevision) {
+    return (
+      <p className="rounded-[10px] border border-dashed border-linea bg-crema p-3 text-xs text-gris">
+        Hay un comprobante por revisar: apruébalo o recházalo en{" "}
+        <Link href={`/panel/validacion-pagos?pedido=${pedidoId}`} className="text-dorado-osc underline">
+          Comprobantes
+        </Link>{" "}
+        antes de cancelar.
+      </p>
+    );
+  }
+
+  const tiendaPuede = !conPagoAprobado || esAdministradora;
+  const pideConstancia = conPagoAprobado && destino !== "ofrecer_eleccion";
+  const campo = (sufijo: string) => `${id}-${sufijo}`;
+
+  function abrir(m: "tienda" | "clienta") {
+    setModo(m);
+    avisar(null);
+  }
+
+  function cancelarTienda() {
+    if (motivo.trim().length < 5) {
+      avisar("Escribe el motivo (mínimo 5 letras).");
+      return;
+    }
+    const constancia: Constancia | null = pideConstancia
+      ? {
+          medio,
+          fecha: fecha || ahoraLocal().slice(0, 10),
+          telefono_coincide: coincide,
+          nota: nota.trim(),
+          ...(destino === "reembolso" && reembolsoPor !== "mercadopago"
+            ? { clabe: clabe.replace(/\D/g, ""), titular: titular.trim(), banco: banco.trim() }
+            : {}),
+          ...(destino === "fuera_del_sitio" ? { referencia: referencia.trim() } : {}),
+        }
+      : null;
+    ejecutar(
+      () => cancelarPedidoAction({ pedidoId, motivo, destino: conPagoAprobado ? destino : "ofrecer_eleccion", constancia }),
+      `¿Cancelar este pedido? ${enCamino ? SE_REPONE_EN_CAMINO : SE_REPONE}`,
+    );
+  }
+
+  function cancelarClienta() {
+    if (nota.trim().length < 5) {
+      avisar("Copia lo que dijo la clienta (mínimo 5 letras).");
+      return;
+    }
+    if (!coincide) {
+      avisar("Confirma que el teléfono del mensaje coincide con el del pedido.");
+      return;
+    }
+    ejecutar(
+      () =>
+        registrarCancelacionClientaAction({
+          pedidoId,
+          origen: medio,
+          avisadoEn: new Date(fechaHora || ahoraLocal()).toISOString(),
+          telefonoCoincide: coincide,
+          nota,
+          itemIds: soloPreventa ? preventaIds : null,
+        }),
+      "¿Registrar que la clienta canceló? Ella elegirá qué hacer con su dinero.",
+    );
+  }
+
+  if (modo === null) {
+    return (
+      <div className="space-y-2">
+        {tiendaPuede ? (
+          <button type="button" className={`w-full ${CLASES.peligro}`} onClick={() => abrir("tienda")}>
+            ✕ Cancelar pedido
+          </button>
+        ) : (
+          <p className="text-xs text-gris">Este pedido tiene pagos aprobados: solo la administradora puede cancelarlo.</p>
+        )}
+        <button type="button" className={`w-full ${CLASES.secundario}`} onClick={() => abrir("clienta")}>
+          La clienta canceló…
+        </button>
+      </div>
+    );
+  }
+
+  const selectorMedio = (etiqueta: string) => (
+    <div>
+      <label htmlFor={campo("medio")} className={CLASES.etiqueta}>
+        {etiqueta}
+      </label>
+      <select
+        id={campo("medio")}
+        className={CLASES.campo}
+        value={medio}
+        onChange={(e) => setMedio(e.target.value as MedioConstancia)}
+      >
+        <option value="whatsapp">Por WhatsApp</option>
+        <option value="correo">Por correo</option>
+      </select>
+    </div>
+  );
+  const casillaTelefono = (
+    <label className="flex items-center gap-2 text-xs text-gris">
+      <input type="checkbox" checked={coincide} onChange={(e) => setCoincide(e.target.checked)} />
+      El teléfono del mensaje coincide con el del pedido
+    </label>
+  );
+
+  return (
+    <div className="space-y-3">
+      {modo === "tienda" ? (
+        <>
+          <div>
+            <label htmlFor={campo("motivo")} className={CLASES.etiqueta}>
+              Motivo de la cancelación
+            </label>
+            <textarea
+              id={campo("motivo")}
+              rows={2}
+              className={CLASES.campo}
+              value={motivo}
+              onChange={(e) => setMotivo(e.target.value)}
+            />
+          </div>
+          {conPagoAprobado ? (
+            <div>
+              <label htmlFor={campo("destino")} className={CLASES.etiqueta}>
+                Qué pasa con su dinero
+              </label>
+              <select
+                id={campo("destino")}
+                className={CLASES.campo}
+                value={destino}
+                onChange={(e) => setDestino(e.target.value as DestinoCancelacion)}
+              >
+                {DESTINOS.map((d) => (
+                  <option key={d.valor} value={d.valor}>
+                    {d.texto}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          {pideConstancia && destino !== "fuera_del_sitio" ? (
+            <>
+              {selectorMedio("¿Por dónde lo eligió?")}
+              <div>
+                <label htmlFor={campo("fecha")} className={CLASES.etiqueta}>
+                  Fecha del mensaje (vacío = hoy)
+                </label>
+                <input
+                  id={campo("fecha")}
+                  type="date"
+                  max={ahora?.slice(0, 10)}
+                  className={CLASES.campo}
+                  value={fecha}
+                  onChange={(e) => setFecha(e.target.value)}
+                />
+              </div>
+              {casillaTelefono}
+            </>
+          ) : null}
+          {pideConstancia ? (
+            <div>
+              <label htmlFor={campo("nota")} className={CLASES.etiqueta}>
+                {destino === "fuera_del_sitio" ? "Cómo se resolvió" : "Qué te dijo (copia su mensaje)"}
+              </label>
+              <textarea
+                id={campo("nota")}
+                rows={2}
+                className={CLASES.campo}
+                value={nota}
+                onChange={(e) => setNota(e.target.value)}
+              />
+            </div>
+          ) : null}
+          {pideConstancia && destino === "reembolso" && reembolsoPor === "mercadopago" ? (
+            <p className="text-xs text-gris">
+              Lo cobrado entró por Mercado Pago: devuélvelo desde tu cuenta de Mercado Pago y, al marcarlo, anota el
+              folio del pago. No hace falta la CLABE de la clienta.
+            </p>
+          ) : null}
+          {pideConstancia && destino === "reembolso" && reembolsoPor !== "mercadopago" ? (
+            <>
+              <div>
+                <label htmlFor={campo("clabe")} className={CLASES.etiqueta}>
+                  CLABE (18 dígitos)
+                </label>
+                <input
+                  id={campo("clabe")}
+                  inputMode="numeric"
+                  className={CLASES.campo}
+                  value={clabe}
+                  onChange={(e) => setClabe(e.target.value)}
+                />
+              </div>
+              <div>
+                <label htmlFor={campo("titular")} className={CLASES.etiqueta}>
+                  Titular de la cuenta
+                </label>
+                <input
+                  id={campo("titular")}
+                  className={CLASES.campo}
+                  value={titular}
+                  onChange={(e) => setTitular(e.target.value)}
+                />
+              </div>
+              <div>
+                <label htmlFor={campo("banco")} className={CLASES.etiqueta}>
+                  Banco
+                </label>
+                <input id={campo("banco")} className={CLASES.campo} value={banco} onChange={(e) => setBanco(e.target.value)} />
+              </div>
+            </>
+          ) : null}
+          {pideConstancia && destino === "fuera_del_sitio" ? (
+            <div>
+              <label htmlFor={campo("referencia")} className={CLASES.etiqueta}>
+                Referencia (folio, recibo…)
+              </label>
+              <input
+                id={campo("referencia")}
+                className={CLASES.campo}
+                value={referencia}
+                onChange={(e) => setReferencia(e.target.value)}
+              />
+            </div>
+          ) : null}
+          <p className="text-xs text-gris">{enCamino ? SE_REPONE_EN_CAMINO : SE_REPONE}</p>
+          <div className="flex gap-2">
+            <button type="button" disabled={pendiente} className={`flex-1 ${CLASES.peligro}`} onClick={cancelarTienda}>
+              ✕ Confirmar cancelación
+            </button>
+            <button type="button" disabled={pendiente} className={CLASES.secundario} onClick={() => setModo(null)}>
+              Volver
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          {selectorMedio("¿Por dónde avisó?")}
+          <div>
+            <label htmlFor={campo("cuando")} className={CLASES.etiqueta}>
+              Cuándo avisó (vacío = ahora)
+            </label>
+            <input
+              id={campo("cuando")}
+              type="datetime-local"
+              max={ahora}
+              className={CLASES.campo}
+              value={fechaHora}
+              onChange={(e) => setFechaHora(e.target.value)}
+            />
+          </div>
+          {casillaTelefono}
+          <div>
+            <label htmlFor={campo("dijo")} className={CLASES.etiqueta}>
+              Qué dijo la clienta (copia su mensaje)
+            </label>
+            <textarea
+              id={campo("dijo")}
+              rows={2}
+              className={CLASES.campo}
+              value={nota}
+              onChange={(e) => setNota(e.target.value)}
+            />
+          </div>
+          {preventaIds.length > 0 ? (
+            <fieldset className="space-y-1 text-xs text-gris">
+              <legend className={CLASES.etiqueta}>Qué cancela</legend>
+              <label className="flex items-center gap-2">
+                <input type="radio" name={campo("alcance")} checked={!soloPreventa} onChange={() => setSoloPreventa(false)} />
+                Todo el pedido
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" name={campo("alcance")} checked={soloPreventa} onChange={() => setSoloPreventa(true)} />
+                Solo lo de preventa
+              </label>
+            </fieldset>
+          ) : null}
+          <div className="flex gap-2">
+            <button type="button" disabled={pendiente} className={`flex-1 ${CLASES.peligro}`} onClick={cancelarClienta}>
+              Registrar cancelación de la clienta
+            </button>
+            <button type="button" disabled={pendiente} className={CLASES.secundario} onClick={() => setModo(null)}>
+              Volver
+            </button>
+          </div>
+        </>
+      )}
+      <MensajesAccion pendiente={pendiente} error={error} />
+    </div>
+  );
+}
