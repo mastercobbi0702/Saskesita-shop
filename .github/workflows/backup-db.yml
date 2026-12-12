@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Instalar Supabase CLI
-        uses: supabase/setup-cli@v1
+        uses: supabase/setup-cli@v3
         with:
           # Versión FIJA (no `latest`): con `latest`, setup-cli consulta la API de
           # GitHub para resolver la última release y choca con su rate limit
