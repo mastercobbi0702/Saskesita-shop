@@ -9,7 +9,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const arnes = vi.hoisted(() => ({
   error: null as string | null,
   trabajo: Promise.resolve() as Promise<unknown>,
+  pedir: vi.fn<(c: unknown) => Promise<boolean>>(),
+  confirmNativo: vi.fn(() => true),
 }));
+// El diálogo es un componente de React: aquí solo importa lo que `ejecutar` hace con su respuesta.
+vi.mock("@/app/panel/_componentes/confirmacion", () => ({ pedirConfirmacion: arnes.pedir }));
 vi.mock("react", () => ({
   useState: (v: string | null) => [
     arnes.error ?? v,
@@ -42,10 +46,11 @@ describe("CLASES del panel", () => {
 
 describe("useAccionPanel.ejecutar", () => {
   const reload = vi.fn();
-  vi.stubGlobal("window", { confirm: () => true, location: { reload } });
+  vi.stubGlobal("window", { confirm: arnes.confirmNativo, location: { reload } });
   afterEach(() => {
     arnes.error = null;
     reload.mockClear();
+    arnes.pedir.mockReset();
   });
 
   it("si la Server Action rechaza (origen ajeno o red caída) muestra el mensaje y no lanza", async () => {
@@ -64,5 +69,23 @@ describe("useAccionPanel.ejecutar", () => {
     ejecutar(async () => ({ ok: true }));
     await arnes.trabajo;
     expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("con confirmación (texto u objeto): si vuelve no corre la acción; si acepta, sí, y nunca usa el confirm del navegador", async () => {
+    const { ejecutar } = useAccionPanel();
+    const accion = vi.fn(async () => ({ ok: true }));
+    arnes.pedir.mockResolvedValueOnce(false);
+    ejecutar(accion, { texto: "A la clienta le llega un correo." });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(accion).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    arnes.pedir.mockResolvedValueOnce(true);
+    ejecutar(accion, "¿Seguro?");
+    await vi.waitFor(() => expect(accion).toHaveBeenCalledOnce());
+    await arnes.trabajo;
+    expect(reload).toHaveBeenCalledOnce();
+    expect(arnes.pedir).toHaveBeenLastCalledWith("¿Seguro?");
+    expect(arnes.confirmNativo).not.toHaveBeenCalled();
   });
 });

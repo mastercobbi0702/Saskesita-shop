@@ -2,56 +2,91 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-
-/** Un enlace de la navegación del panel (etiqueta + destino + contador opcional). */
-export type EnlacePanel = { etiqueta: string; href: string; contador?: number };
+import { esActivo, type EnlacePanel, type GrupoMenu } from "@/lib/panel/menu";
 
 /**
- * Navegación del panel de administración con resaltado del item activo
- * (`aria-current="page"`) según la ruta actual. Mismo patrón que la nav de la
- * cuenta (`cuenta/_componentes/nav-lateral.tsx`).
- *
- * Es responsive: en escritorio (`md+`) se apila en columna dentro del sidebar;
- * en móvil (`<md`) se vuelve una barra horizontal con scroll, ya que la dueña
- * también usa el panel desde el teléfono.
+ * Un enlace del menú. Con contador, el nombre accesible es
+ * «Comprobantes, 3 por revisar» (3i): va en `aria-label` para que no dependa de
+ * cómo el navegador junta los textos de un enlace flex.
  */
-export function NavPanel({ enlaces }: { enlaces: EnlacePanel[] }) {
-  const pathname = usePathname();
-
+export function EnlaceMenu({
+  enlace,
+  activo,
+  compacto = false,
+  alElegir,
+}: {
+  enlace: EnlacePanel;
+  activo: boolean;
+  compacto?: boolean;
+  alElegir?: () => void;
+}) {
+  const nombre = enlace.contador ? `${enlace.etiqueta}, ${enlace.contador} ${enlace.leyenda}` : enlace.etiqueta;
   return (
-    <nav
-      aria-label="Secciones del panel"
-      className="flex flex-row gap-1 overflow-x-auto px-3 py-2 md:flex-1 md:flex-col md:overflow-visible md:py-4"
-    >
-      {enlaces.map((enlace) => {
-        // El Dashboard (/panel) solo se marca en la ruta exacta; el resto
-        // también con sus subrutas (p. ej. /panel/pedidos/123).
-        const activo =
-          enlace.href === "/panel"
-            ? pathname === "/panel"
-            : pathname === enlace.href || pathname.startsWith(`${enlace.href}/`);
-        return (
-          <Link
-            prefetch={false}
-            key={enlace.href}
-            href={enlace.href}
-            aria-current={activo ? "page" : undefined}
-            // El nombre accesible lleva el contador entero; un <span class="sr-only"> daría
-            // «Comprobantes , 2 por revisar» (Chromium separa con espacio lo posicionado).
-            aria-label={enlace.contador ? `${enlace.etiqueta}, ${enlace.contador} por revisar` : undefined}
-            className={`whitespace-nowrap rounded-sm px-3 py-2 text-sm transition-colors ${
+    <Link
+      prefetch={false}
+      href={enlace.href}
+      aria-label={nombre}
+      aria-current={activo ? "page" : undefined}
+      onClick={alElegir}
+      className={
+        compacto
+          ? `relative flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-semibold ${
+              activo ? "text-rosa-osc" : "text-gris"
+            }`
+          : `flex min-h-11 items-center gap-2 rounded-sm px-3 py-2 text-sm transition-colors ${
               activo ? "bg-rosa-suave font-medium text-tinta" : "text-gris hover:bg-rosa-suave hover:text-tinta"
-            }`}
-          >
-            {enlace.etiqueta}
-            {enlace.contador ? (
-              <span aria-hidden="true" className="ml-2 rounded-full bg-rosa-vivo px-2 py-0.5 text-xs text-white">
-                {enlace.contador}
-              </span>
-            ) : null}
-          </Link>
-        );
-      })}
+            }`
+      }
+    >
+      <span aria-hidden="true" className={compacto ? "text-lg leading-none" : "w-5 text-center"}>
+        {enlace.icono}
+      </span>
+      <span>{enlace.etiqueta}</span>
+      {enlace.contador ? (
+        <span
+          aria-hidden="true"
+          className={
+            compacto
+              ? "absolute right-1 top-1 min-w-6 rounded-full bg-rosa-vivo px-1 py-0.5 text-center text-[10px] leading-none text-white"
+              : "ml-auto rounded-full bg-rosa-vivo px-2 py-0.5 text-xs text-white"
+          }
+        >
+          {enlace.contador}
+        </span>
+      ) : null}
+    </Link>
+  );
+}
+
+/** Menú de la computadora (spec panel-hoy §2): «Hoy» arriba y 4 grupos plegables. */
+export function NavPanel({ grupos }: { grupos: GrupoMenu[] }) {
+  const pathname = usePathname();
+  return (
+    <nav aria-label="Secciones del panel" className="flex-1 px-3 py-4">
+      {grupos.map((g) =>
+        g.titulo === "Hoy" ? (
+          <ul key={g.titulo} className="mb-2">
+            {g.enlaces.map((e) => (
+              <li key={e.href}>
+                <EnlaceMenu enlace={e} activo={esActivo(e.href, pathname)} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <details key={g.titulo} open className="mb-2">
+            <summary className="flex min-h-11 cursor-pointer items-center px-3 text-[11px] font-bold uppercase tracking-wider text-dorado-osc">
+              {g.titulo}
+            </summary>
+            <ul>
+              {g.enlaces.map((e) => (
+                <li key={e.href}>
+                  <EnlaceMenu enlace={e} activo={esActivo(e.href, pathname)} />
+                </li>
+              ))}
+            </ul>
+          </details>
+        ),
+      )}
     </nav>
   );
 }

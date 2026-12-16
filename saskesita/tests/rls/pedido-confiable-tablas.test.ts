@@ -154,7 +154,8 @@ describe.skipIf(!HAY_DB)("3a · RLS de las tablas de 0036", () => {
     const conf = await consultaPg<{ policyname: string; cmd: string; qual: string }>(
       `select policyname, cmd, qual from pg_policies where schemaname = 'public'
         and tablename = 'configuracion' and policyname like 'configuracion_%a%'
-        and policyname <> 'configuracion_select_legales_publicos' order by policyname`,
+        and policyname not in ('configuracion_select_legales_publicos', 'configuracion_select_portada_publica')
+        order by policyname`,
     );
     expect(conf.map((p) => [p.policyname, p.cmd])).toEqual([
       ["configuracion_admin_all", "SELECT"],

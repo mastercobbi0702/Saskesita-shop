@@ -14,7 +14,16 @@ const ESTILO = {
 const AVISO = { normal: "", ambar: " · Más de 24 h esperando", rojo: " · Más de 48 h esperando" } as const;
 
 /** Tarjeta de una ronda en Por revisar o Pagos tardíos; las acciones llegan como hijos. */
-export function TarjetaRonda({ fila, children }: { fila: FilaRonda; children?: ReactNode }) {
+export function TarjetaRonda({
+  fila,
+  children,
+  numerosMismoArchivo = [],
+}: {
+  fila: FilaRonda;
+  children?: ReactNode;
+  /** Revisión rápida: los pedidos con el mismo archivo (spec panel-hoy §3, «mismo archivo que SK-…»). */
+  numerosMismoArchivo?: string[];
+}) {
   const semaforo = semaforoRonda(fila.ronda_desde);
   return (
     <li data-semaforo={semaforo} className={`rounded-md border p-5 ${ESTILO[semaforo]}`}>
@@ -35,7 +44,9 @@ export function TarjetaRonda({ fila, children }: { fila: FilaRonda; children?: R
         {AVISO[semaforo]}
       </p>
       {fila.mismo_sha_otro_pedido ? (
-        <p className="mt-1 text-xs font-medium text-[#9a4a4a]">⚠ Mismo archivo que otro pedido</p>
+        <p className="mt-1 text-xs font-medium text-[#9a4a4a]">
+          ⚠ Mismo archivo que {numerosMismoArchivo.length > 0 ? numerosMismoArchivo.join(", ") : "otro pedido"}
+        </p>
       ) : null}
       <HistorialRondas previas={fila.previas} />
       <ul className="mt-3 flex flex-wrap gap-3">

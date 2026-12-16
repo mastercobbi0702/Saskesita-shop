@@ -33,6 +33,9 @@ vi.mock("@/lib/datos/acciones-devoluciones", () => ({
   marcarDevolucionRecibidaAction: vi.fn(async () => ({ ok: true })),
   rechazarDevolucionAction: vi.fn(),
 }));
+// Fase 6: el diálogo del panel reemplazó a window.confirm; aquí se mira lo que `ejecutar` le pide.
+const confirmar = vi.hoisted(() => vi.fn(async (_c: string | { texto: string }) => true));
+vi.mock("@/app/panel/_componentes/confirmacion", () => ({ pedirConfirmacion: confirmar }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 vi.mock("next/link", () => ({ default: () => null }));
 vi.mock("@/app/panel/_componentes/botones-contra-entrega", () => ({ BotonesContraEntrega: () => null }));
@@ -57,9 +60,13 @@ const error = (arbol: unknown) => props(buscar(arbol, (n) => n.type === Mensajes
 const escribir = (n: { props?: Props } | undefined, valor: string) =>
   (props(n).onChange as (e: unknown) => void)({ target: { value: valor, checked: false } });
 
-const confirmar = vi.fn(() => true);
 const recarga = vi.fn();
-vi.stubGlobal("window", { confirm: confirmar, alert: vi.fn(), location: { reload: recarga } });
+vi.stubGlobal("window", { alert: vi.fn(), location: { reload: recarga } });
+/** Texto de la confirmación pedida al diálogo del panel (texto suelto u objeto con `texto`). */
+const pedido = (i = -1) => {
+  const c = confirmar.mock.calls.at(i)?.[0];
+  return typeof c === "string" ? c : (c?.texto ?? "");
+};
 
 beforeEach(() => {
   reiniciar();
@@ -88,7 +95,7 @@ describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abier
     pulsar(a, "Confirmar aprobación");
     await esperar();
     expect(confirmar).toHaveBeenCalledOnce();
-    expect(String(confirmar.mock.calls[0])).toMatch(/cancela.*libera lo apartado/);
+    expect(pedido(0)).toMatch(/cancela.*libera lo apartado/);
     expect(acciones.aprobarRevisionAction).toHaveBeenCalledOnce();
   });
 
@@ -264,7 +271,7 @@ describe("textos del panel (3i n.º 9)", () => {
     escribir(campos(a, "textarea")[0], "Se arrepintió de la compra");
     a = montar(CancelarPedido, { ...base, enCamino: true });
     pulsar(a, "✕ Confirmar cancelación");
-    expect(String(confirmar.mock.calls.at(-1))).toMatch(/paquete ya salió/);
+    expect(pedido()).toMatch(/paquete ya salió/);
   });
 
   it("cancelar un pedido sin enviar sigue diciendo que se repone el inventario", () => {
@@ -301,7 +308,7 @@ describe("MarcarRecibida · el texto sigue a la regla de la BD (3j hallazgo 6)",
     const form = campos(a, "form")[0];
     // los campos de la recepción son «required»; la prueba solo mira el texto de la confirmación
     (props(form).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
-    return String(confirmar.mock.calls.at(-1) ?? "");
+    return pedido();
   };
 
   it("cancela: avisa que se cancela el pedido y nace el reembolso de lo pagado", () => {

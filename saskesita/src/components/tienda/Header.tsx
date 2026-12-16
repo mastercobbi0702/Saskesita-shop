@@ -2,6 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
+import { obtenerMarquesina } from "@/lib/datos/marquesina";
 import { UMBRAL_ENVIO_GRATIS_DEFECTO } from "@/lib/constantes";
 import { pesos } from "@/lib/formato";
 import IconoCarrito from "@/components/tienda/IconoCarrito";
@@ -26,23 +27,26 @@ const ICONO_NAV = "h-[18px] w-[18px] shrink-0 text-rosa-vivo";
 export default async function Header() {
   // Categorías y configuración pública en paralelo (ambas cacheadas). Si la
   // config falla, la barra cae al umbral por defecto sin romper el header.
-  const [categorias, config] = await Promise.all([
+  const [categorias, config, marquesina] = await Promise.all([
     obtenerCategorias(),
     obtenerConfigCheckout().catch(() => null),
+    obtenerMarquesina().catch(() => null),
   ]);
   const umbralEnvioGratis =
     config?.umbralEnvioGratis ?? UMBRAL_ENVIO_GRATIS_DEFECTO;
 
   return (
     <header className="sticky top-0 z-10">
-      {/* Marquesina (Sección 3, pieza 6). El umbral sale de la misma
-          configuración que cobra el checkout. La fase 6 la alimenta con
-          `portada.marquesina`. */}
+      {/* Marquesina (Sección 3, pieza 6): lo que la dueña guardó en «Portada»
+          (fase 6). Sin configurar, los avisos de siempre; el umbral sale de la
+          misma configuración que cobra el checkout. */}
       <Marquesina
-        avisos={[
-          `Envío gratis en compras desde ${pesos(umbralEnvioGratis)}`,
-          "Preventas abiertas cada mes",
-        ]}
+        avisos={
+          marquesina ?? [
+            `Envío gratis en compras desde ${pesos(umbralEnvioGratis)}`,
+            "Preventas abiertas cada mes",
+          ]
+        }
       />
 
       {/* Header principal */}

@@ -5,15 +5,17 @@ import {
   reportePedidos,
   reporteClientes,
   UMBRAL_STOCK_BAJO,
+  ventasPorMes,
 } from "@/lib/datos/reportes-admin";
+import { nombreMes } from "@/lib/reportes/ventas";
 import { pesos } from "@/lib/formato";
 import { EncabezadoPanel, etiquetaEstado } from "../_componentes/etiquetas";
 import type { EstadoPedido } from "@/types/database";
 
 /**
- * Reportes: cuatro bloques con datos reales (ventas, productos/inventario,
- * pedidos/envíos y clientes). Solo números y listas, sin gráficas. Cada bloque
- * se alimenta de una consulta de agregación en `reportes-admin.ts`.
+ * Reportes: cinco bloques con datos reales (ventas, ventas por mes y por tipo,
+ * productos/inventario, pedidos/envíos y clientes). Solo números y tablas, sin
+ * gráficas. Cada bloque se alimenta de una consulta de agregación en `reportes-admin.ts`.
  */
 
 /** Tarjeta con una métrica grande (etiqueta + valor + pie opcional). */
@@ -69,11 +71,12 @@ function BloqueReporte({
 export default async function PaginaReportes() {
   await requiereRol(["administradora"]);
 
-  const [ventas, productos, pedidos, clientes] = await Promise.all([
+  const [ventas, productos, pedidos, clientes, porMes] = await Promise.all([
     reporteVentas(),
     reporteProductos(),
     reportePedidos(),
     reporteClientes(),
+    ventasPorMes(),
   ]);
 
   // Desglose de pedidos por estado (solo estados con al menos uno).
@@ -112,6 +115,52 @@ export default async function PaginaReportes() {
             pie="Por pedido pagado"
           />
         </div>
+      </BloqueReporte>
+
+      {/* 1b) Ventas por mes y por tipo (las métricas que salieron de «Hoy») */}
+      <BloqueReporte
+        titulo="Ventas por mes"
+        subtitulo="Cuenta el pedido desde que se pagó, sin los cancelados. Montos de los productos, sin envío ni descuentos."
+      >
+        {porMes === null ? (
+          <p role="alert" className="text-sm text-rojo">
+            No se pudieron cargar las ventas por mes. Recarga la página.
+          </p>
+        ) : porMes.length === 0 ? (
+          <p className="text-sm text-gris">Todavía no hay ventas.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-md border border-linea bg-white">
+            <table className="w-full text-sm">
+              <caption className="sr-only">Ventas por mes y por tipo</caption>
+              <thead>
+                <tr className="border-b border-linea text-left text-xs uppercase tracking-wider text-gris">
+                  <th scope="col" className="px-4 py-2">Mes</th>
+                  <th scope="col" className="px-4 py-2">Existencia</th>
+                  <th scope="col" className="px-4 py-2">Preventa</th>
+                  <th scope="col" className="px-4 py-2">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {porMes.map((m) => (
+                  <tr key={m.mes} className="border-b border-linea last:border-0">
+                    <th scope="row" className="px-4 py-2 text-left font-normal capitalize text-tinta">
+                      {nombreMes(m.mes)}
+                    </th>
+                    <td className="px-4 py-2 text-tinta">
+                      {pesos(m.existencia.monto)}{" "}
+                      <span className="text-xs text-gris">· {m.existencia.pedidos} ped.</span>
+                    </td>
+                    <td className="px-4 py-2 text-tinta">
+                      {pesos(m.preventa.monto)}{" "}
+                      <span className="text-xs text-gris">· {m.preventa.pedidos} ped.</span>
+                    </td>
+                    <td className="px-4 py-2 font-serif text-tinta">{pesos(m.total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </BloqueReporte>
 
       {/* 2) Productos / inventario */}

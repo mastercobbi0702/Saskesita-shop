@@ -41,7 +41,11 @@ export function AccionesEsperando({ fila }: { fila: FilaEsperando }) {
     const h = Number(horas);
     if (!Number.isInteger(h) || h < 1 || h > 168) return avisar("Elige entre 1 y 168 horas.");
     if (motivo.trim().length < 5) return avisar("Escribe el motivo (5 caracteres o más).");
-    ejecutar(() => extenderPlazoAction({ pagoId: fila.pago_id, pedidoId: fila.pedido_id, horas: h, motivo }));
+    ejecutar(() => extenderPlazoAction({ pagoId: fila.pago_id, pedidoId: fila.pedido_id, horas: h, motivo }), {
+      titulo: "¿Ampliar el plazo?",
+      texto: `Se amplía ${h} h el plazo de este pago y a la clienta le llega un correo con su nuevo plazo.`,
+      boton: "Sí, ampliar",
+    });
   }
 
   return (

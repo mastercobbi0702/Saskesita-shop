@@ -21,6 +21,11 @@ import {
   type ClasificacionInput,
 } from "@/lib/datos/clasificacion-producto";
 import { SubirImagenes } from "./subir-imagenes";
+import { VistaPreviaProducto } from "./vista-previa-producto";
+import type { Producto } from "@/components/tienda/TarjetaProducto";
+import { especificacionesFicha } from "@/lib/catalogo/especificaciones";
+import { formatearPrecio } from "@/lib/formato";
+import { faltaParaPublicar, textoFaltantes } from "@/lib/productos/publicar";
 
 /**
  * Formulario de alta y edición de productos (Client Component).
@@ -327,6 +332,34 @@ export function FormularioProducto({
     return clasificacion.ok ? null : clasificacion.error;
   }
 
+  // Spec panel-hoy §6: qué le falta para publicarse y la vista previa de la tienda.
+  const faltan = faltaParaPublicar({ imagenes, paisOrigen });
+  const yaPublicado = producto?.estado === "activo";
+  const fabricante = fabricantes.find((f) => f.id === fabricanteId) ?? null;
+  const especificaciones = especificacionesFicha({
+    fabricante,
+    marca: producto?.marca ?? null,
+    franquicia: series.find((s) => s.id === franquiciaId) ?? null,
+    escala: escala.trim() || null,
+    alturaCm: altura.trim() !== "" && Number.isFinite(Number(altura)) ? Number(altura) : null,
+    material: material.trim() || null,
+    paisOrigen: paisOrigen.trim() || null,
+    atributos: atributos
+      .map((a) => ({ etiqueta: a.etiqueta.trim(), valor: a.valor.trim() }))
+      .filter((a) => a.etiqueta !== "" && a.valor !== ""),
+  });
+  const vistaPrevia: Producto = {
+    id: producto?.id ?? "nuevo",
+    categoria: categorias.find((c) => c.id === categoriaId)?.nombre ?? "",
+    // Sin nombre aún no repite el rótulo del campo: el aria-label de la tarjeta («Ver producto: …»)
+    // haría que `getByLabel("Nombre del producto")` resolviera a dos elementos.
+    nombre: nombre.trim() || "Sin nombre todavía",
+    precio: formatearPrecio(Number(precioBase) || 0),
+    marca: fabricante?.nombre ?? producto?.marca ?? null,
+    preventa: esPreventa,
+    imagen: imagenes[0] ?? null,
+  };
+
   function guardar() {
     setError(null);
     const payload = construirPayload();
@@ -465,7 +498,7 @@ export function FormularioProducto({
             ))}
           </datalist>
           <p id="pais-origen-ayuda" className="mt-1.5 text-xs text-gris">
-            Copia lo que dice la caja. La ficha dirá «País de origen: …»; si lo dejas vacío, no dice nada.
+            Copia lo que dice la caja. La ficha dirá «País de origen: …». Obligatorio para publicar; si lo dejas vacío, solo puedes guardarlo como borrador.
           </p>
         </div>
 
@@ -1023,6 +1056,25 @@ export function FormularioProducto({
           + Agregar atributo
         </button>
       </section>
+
+      {/* La región viva existe siempre: así el lector anuncia cuando cambia lo que falta. */}
+      <p
+        role="status"
+        data-aviso-publicar
+        className={
+          faltan.length > 0
+            ? "mb-4 rounded-[10px] border border-dorado/60 bg-[#fdf6ea] px-4 py-3 text-sm text-tinta"
+            : "sr-only"
+        }
+      >
+        {faltan.length === 0
+          ? ""
+          : yaPublicado
+            ? `Le falta ${textoFaltantes(faltan)}. Ya está publicado: complétalo pronto (sale en «Hoy» hasta entonces).`
+            : `Le falta ${textoFaltantes(faltan)}: puedes guardarlo como borrador, pero no publicarlo.`}
+      </p>
+
+      <VistaPreviaProducto producto={vistaPrevia} especificaciones={especificaciones} />
 
       {error ? (
         <p className="mb-4 rounded-[10px] border border-rojo/40 bg-[#fbedec] px-4 py-3 text-sm text-rojo">

@@ -1,122 +1,88 @@
 import { test, expect } from "./fixtures";
 
 /**
- * Pruebas E2E del Dashboard del panel (`/panel`) con sesión de administradora.
- *
- * Corren en el proyecto `admin` (ver playwright.config.ts), que reutiliza la
- * sesión guardada por `auth.setup.ts`. NO hay que loguearse: `page.goto("/panel")`
- * ya entra autenticado como administradora.
- *
- * Estas pruebas son de SOLO LECTURA: navegan y verifican estructura. No mutan
- * datos. Las aserciones de conteo son relativas (≥ 0 / ≥ 1) para no romperse si
- * cambian los datos semilla.
+ * Menú del panel en la computadora (spec panel-hoy §2): «Hoy» arriba y 4 grupos
+ * plegables. Proyecto `admin` (sesión de administradora de auth.setup). Solo
+ * lectura: navega y revisa estructura.
  */
 
-/** Enlaces del menú lateral visibles para una administradora (ver layout.tsx). */
-const ENLACES_SIDEBAR: { etiqueta: string | RegExp; href: string }[] = [
-  { etiqueta: "Dashboard", href: "/panel" },
-  { etiqueta: "Inventario", href: "/panel/inventario" },
-  { etiqueta: "Pedidos", href: "/panel/pedidos" },
-  // Con rondas por revisar el nombre accesible es «Comprobantes, N por revisar».
-  { etiqueta: /^Comprobantes(, \d+ por revisar)?$/, href: "/panel/validacion-pagos" },
-  { etiqueta: "Envíos", href: "/panel/envios" },
-  { etiqueta: "Reembolsos y créditos", href: "/panel/reembolsos" },
-  { etiqueta: "Productos", href: "/panel/productos" },
-  { etiqueta: "Preventas", href: "/panel/preventas" },
-  { etiqueta: "Clientes", href: "/panel/clientes" },
-  { etiqueta: "Reportes", href: "/panel/reportes" },
-  { etiqueta: "Configuración", href: "/panel/configuracion" },
-  { etiqueta: "Legales", href: "/panel/legales" },
+const GRUPOS: { grupo: string; enlaces: { etiqueta: string | RegExp; href: string }[] }[] = [
+  {
+    grupo: "Ventas",
+    enlaces: [
+      { etiqueta: "Pedidos", href: "/panel/pedidos" },
+      { etiqueta: /^Comprobantes(, \d+ por revisar)?$/, href: "/panel/validacion-pagos" },
+      { etiqueta: "Envíos", href: "/panel/envios" },
+      { etiqueta: /^Reembolsos y créditos(, \d+ por transferir)?$/, href: "/panel/reembolsos" },
+      { etiqueta: "Clientes", href: "/panel/clientes" },
+    ],
+  },
+  {
+    grupo: "Catálogo",
+    enlaces: [
+      { etiqueta: "Productos", href: "/panel/productos" },
+      { etiqueta: "Preventas", href: "/panel/preventas" },
+      { etiqueta: "Inventario", href: "/panel/inventario" },
+      { etiqueta: "Categorías", href: "/panel/categorias" },
+      { etiqueta: "Series", href: "/panel/series" },
+      { etiqueta: "Fabricantes", href: "/panel/fabricantes" },
+    ],
+  },
+  {
+    grupo: "Tienda",
+    enlaces: [
+      { etiqueta: "Portada", href: "/panel/portada" },
+      { etiqueta: "Cupones", href: "/panel/cupones" },
+      { etiqueta: "Boletín", href: "/panel/boletin" },
+    ],
+  },
+  {
+    grupo: "Ajustes",
+    enlaces: [
+      { etiqueta: "Configuración", href: "/panel/configuracion" },
+      { etiqueta: "Textos legales", href: "/panel/legales" },
+      { etiqueta: "Seguridad", href: "/panel/seguridad/2fa" },
+      { etiqueta: "Reportes", href: "/panel/reportes" },
+    ],
+  },
 ];
 
-test.describe("Panel · Dashboard (/panel)", () => {
+const exacto = (e: string | RegExp) => ({ name: e, exact: typeof e === "string" });
+
+test.describe("Panel · menú en 5 grupos", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/panel");
   });
 
-  test("muestra el saludo 'Hola, …' y el subtítulo de resumen", async ({
-    page,
-  }) => {
-    // Acotamos a `main`: en servidores lentos React deja copias OCULTAS del
-    // contenido mientras revela el streaming (Suspense), y un selector global
-    // chocaría con ellas (strict mode). `main` toma solo la copia visible.
-    const main = page.getByRole("main");
-    await expect(
-      main.getByRole("heading", { level: 1, name: /^Hola,/ }),
-    ).toBeVisible();
-    await expect(
-      main.getByText(/Este es el resumen de tu tienda/),
-    ).toBeVisible();
+  test("«Hoy» va primero y es la página actual en /panel", async ({ page }) => {
+    const hoy = page.getByRole("complementary").getByRole("link", { name: "Hoy", exact: true });
+    await expect(hoy).toHaveAttribute("href", "/panel");
+    await expect(hoy).toHaveAttribute("aria-current", "page");
   });
 
-  test("el sidebar muestra los enlaces del panel con sus rutas", async ({
-    page,
-  }) => {
-    const sidebar = page.getByRole("complementary");
-
-    for (const { etiqueta, href } of ENLACES_SIDEBAR) {
-      await expect(
-        sidebar.getByRole("link", { name: etiqueta, exact: typeof etiqueta === "string" }),
-      ).toHaveAttribute("href", href);
+  test("cada grupo trae sus enlaces y se puede plegar", async ({ page }) => {
+    const aside = page.getByRole("complementary");
+    for (const g of GRUPOS) {
+      const grupo = aside.locator("details").filter({ has: page.locator("summary", { hasText: g.grupo }) });
+      for (const e of g.enlaces) {
+        await expect(grupo.getByRole("link", exacto(e.etiqueta))).toHaveAttribute("href", e.href);
+      }
     }
+    const ventas = aside.locator("details").filter({ has: page.locator("summary", { hasText: "Ventas" }) });
+    await ventas.locator("summary").click();
+    await expect(ventas.getByRole("link", { name: "Pedidos", exact: true })).toBeHidden();
   });
 
-  test("cada enlace del sidebar navega a su ruta", async ({ page }) => {
-    // Recorre TODO el panel en un solo test (~8 navegaciones): con la suite
-    // completa en paralelo los 30s por defecto quedan cortos y daba flaky.
-    test.setTimeout(90_000);
-    // Rutas distintas a /panel para comprobar la navegación real.
-    const navegables = ENLACES_SIDEBAR.filter((e) => e.href !== "/panel");
-
-    for (const { etiqueta, href } of navegables) {
-      await page.goto("/panel");
-      const sidebar = page.getByRole("complementary");
-      await sidebar.getByRole("link", { name: etiqueta, exact: typeof etiqueta === "string" }).click();
-      await page.waitForURL(`**${href}`);
-      expect(new URL(page.url()).pathname).toBe(href);
+  test("cada enlace navega a su ruta", async ({ page }) => {
+    // ~17 navegaciones: con la suite en paralelo los 30 s por defecto quedan cortos.
+    test.setTimeout(150_000);
+    for (const g of GRUPOS) {
+      for (const e of g.enlaces) {
+        await page.goto("/panel");
+        await page.getByRole("complementary").getByRole("link", exacto(e.etiqueta)).click();
+        await page.waitForURL(`**${e.href}`);
+        expect(new URL(page.url()).pathname).toBe(e.href);
+      }
     }
-  });
-
-  test("las 4 tarjetas de métricas muestran números y enlazan a su sección", async ({
-    page,
-  }) => {
-    const tarjetas: { etiqueta: string; href: string }[] = [
-      { etiqueta: "Comprobantes por revisar", href: "/panel/validacion-pagos" },
-      { etiqueta: "Pedidos totales", href: "/panel/pedidos" },
-      { etiqueta: "Productos activos", href: "/panel/productos" },
-      { etiqueta: "Variantes con stock bajo", href: "/panel/inventario" },
-    ];
-
-    for (const { etiqueta, href } of tarjetas) {
-      // Cada tarjeta es un <Link> que contiene la etiqueta de la métrica.
-      // Acotado a `main` para evitar las copias ocultas del streaming.
-      const tarjeta = page
-        .getByRole("main")
-        .locator("a", { hasText: etiqueta })
-        .first();
-      await expect(tarjeta).toHaveAttribute("href", href);
-      // Debe contener un valor numérico (la métrica).
-      await expect(tarjeta).toContainText(/\d+/);
-    }
-  });
-
-  test("una tarjeta de métrica navega a su sección al hacer clic", async ({
-    page,
-  }) => {
-    await page
-      .getByRole("main")
-      .locator("a", { hasText: "Productos activos" })
-      .click();
-    await page.waitForURL("**/panel/productos");
-    expect(new URL(page.url()).pathname).toBe("/panel/productos");
-  });
-
-  test("muestra la sección 'Pedidos por estado'", async ({ page }) => {
-    const main = page.getByRole("main");
-    await expect(
-      main.getByRole("heading", { name: "Pedidos por estado" }),
-    ).toBeVisible();
-    // Texto de soporte con el total de piezas en inventario.
-    await expect(main.getByText(/piezas en inventario en total/)).toBeVisible();
   });
 });

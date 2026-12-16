@@ -23,6 +23,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
+import { borrarFotosDeMarca, subirFotoDePrueba } from "./helpers/editor-producto";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
@@ -48,6 +49,7 @@ test.describe("E2E · CRUD de productos por el panel (crea/edita/desactiva de ve
   );
 
   test.afterAll(async () => {
+    await borrarFotosDeMarca(MARCA);
     await limpiarTodo();
   });
 
@@ -67,13 +69,16 @@ test.describe("E2E · CRUD de productos por el panel (crea/edita/desactiva de ve
     await page.getByLabel("Slug (URL)").fill(slug);
 
     // Categoría real: la primera opción después de "Sin categoría".
-    const categoria = page.getByLabel("Categoría");
+    const categoria = page.getByLabel("Categoría", { exact: true });
     const nombreCategoria =
       (await categoria.locator("option").nth(1).textContent())?.trim() ?? "";
     await categoria.selectOption({ index: 1 });
 
     await page.getByLabel("Precio base").fill("450");
     await page.getByLabel("Estado").selectOption("activo");
+    // Fase 6 (spec panel-hoy §6): publicar pide foto y país de origen.
+    await page.getByLabel("País de origen").fill("Japón");
+    await subirFotoDePrueba(page);
 
     // Variante única: talla U (primer input con placeholder "—"), SKU marcado
     // y stock 5 (primer input numérico de la fila; el segundo es el precio).

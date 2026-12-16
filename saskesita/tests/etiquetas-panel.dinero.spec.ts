@@ -117,13 +117,11 @@ test.describe("Panel · Series y Fabricantes", () => {
       .getByRole("button", { name: "Editar" })
       .click();
     await page.getByLabel("Slug (URL)").fill(`${MARCA}-sanrio-nuevo`);
-    let aviso = "";
-    page.once("dialog", (d) => {
-      aviso = d.message();
-      void d.dismiss();
-    });
     await page.getByRole("button", { name: "Guardar cambios" }).click();
-    await expect.poll(() => aviso).toContain("el enlace anterior dejará de mostrar productos");
+    const dialogo = page.locator("dialog[data-confirmacion][open]");
+    await expect(dialogo).toContainText("el enlace anterior dejará de mostrar productos");
+    await dialogo.getByRole("button", { name: "No, volver" }).click();
+    await expect(dialogo).toHaveCount(0);
     const { data } = await admin().from("franquicias").select("slug").eq("id", serieId).single();
     expect(data!.slug).toBe(`${MARCA}-sanrio`);
   });
@@ -141,14 +139,11 @@ test.describe("Panel · Series y Fabricantes", () => {
     const fila = page
       .getByRole("row")
       .filter({ has: page.getByRole("cell", { name: nombre, exact: true }) });
-    let aviso = "";
-    page.once("dialog", (d) => {
-      aviso = d.message();
-      void d.accept();
-    });
     await fila.getByRole("button", { name: "Borrar" }).click();
+    const dialogo = page.locator("dialog[data-confirmacion][open]");
+    await expect(dialogo).toContainText("se quitará de 1 producto(s) y se borrará su marca");
+    await dialogo.locator("[data-confirmar]").click();
     await expect(fila).toHaveCount(0);
-    expect(aviso).toContain("se quitará de 1 producto(s) y se borrará su marca");
     const { data } = await admin()
       .from("productos")
       .select("fabricante_id, marca")

@@ -3,33 +3,15 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuario } from "@/lib/auth/session";
 import type { UsuarioAdminRow } from "@/types/database";
+import type { Rol } from "./permisos";
 
-/**
- * Roles del personal administrativo de Saskesita.
- * Coincide con la columna `rol` de la tabla `usuarios_admin` (creada por otro
- * agente; aquí solo la consumimos).
- */
-export type Rol = "administradora" | "auxiliar" | "almacen";
-
-/**
- * Secciones del panel de administración sobre las que se controla el acceso.
- */
-export type Seccion =
-  | "dashboard"
-  | "inventario"
-  | "pedidos"
-  | "validacion_pagos"
-  | "envios"
-  | "productos"
-  | "categorias"
-  | "clientes"
-  | "boletin"
-  | "cupones"
-  | "reportes"
-  | "configuracion"
-  | "legales"
-  | "reembolsos"
-  | "preventas";
+export {
+  PERMISOS_POR_SECCION,
+  puedeAcceder,
+  seccionesPermitidas,
+  type Rol,
+  type Seccion,
+} from "./permisos";
 
 /**
  * Datos del usuario administrativo (subconjunto de `usuarios_admin`).
@@ -38,53 +20,6 @@ export interface UsuarioAdmin {
   nombre: string;
   rol: Rol;
   activo: boolean;
-}
-
-/**
- * Matriz de permisos: qué roles pueden ver/usar cada sección del panel.
- *
- * - administradora → todo
- * - auxiliar → pedidos, envíos y validación de pagos
- * - almacén → inventario
- *
- * El dashboard es visible para todos los roles (es la pantalla de inicio).
- */
-export const PERMISOS_POR_SECCION: Record<Seccion, Rol[]> = {
-  dashboard: ["administradora", "auxiliar", "almacen"],
-  inventario: ["administradora", "almacen"],
-  pedidos: ["administradora", "auxiliar"],
-  validacion_pagos: ["administradora", "auxiliar"],
-  envios: ["administradora", "auxiliar"],
-  productos: ["administradora"],
-  categorias: ["administradora"],
-  clientes: ["administradora"],
-  boletin: ["administradora"],
-  cupones: ["administradora"],
-  reportes: ["administradora"],
-  configuracion: ["administradora"],
-  legales: ["administradora"],
-  // Dinero de las clientas (CLABE incluida): solo la administradora (spec §8.2).
-  reembolsos: ["administradora"],
-  // Fase 5 (spec preventas §6): la llegada la registran administradora y auxiliar;
-  // saltar, fecha, cierre, cancelación y existencia los revisa la BD (solo administradora).
-  preventas: ["administradora", "auxiliar"],
-};
-
-/**
- * Indica si un rol tiene acceso a una sección concreta del panel.
- */
-export function puedeAcceder(rol: Rol, seccion: Seccion): boolean {
-  return PERMISOS_POR_SECCION[seccion].includes(rol);
-}
-
-/**
- * Devuelve las secciones a las que un rol tiene acceso (útil para construir
- * el menú lateral según el rol).
- */
-export function seccionesPermitidas(rol: Rol): Seccion[] {
-  return (Object.keys(PERMISOS_POR_SECCION) as Seccion[]).filter((seccion) =>
-    puedeAcceder(rol, seccion),
-  );
 }
 
 /**

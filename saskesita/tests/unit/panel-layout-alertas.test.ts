@@ -11,14 +11,17 @@ const m = vi.hoisted(() => ({
   obtenerUsuarioAdmin: vi.fn(),
   leerAlertasPanel: vi.fn(),
 }));
-vi.mock("@/lib/auth/roles", () => ({
-  obtenerUsuarioAdmin: m.obtenerUsuarioAdmin,
-  seccionesPermitidas: () => ["dashboard", "validacion_pagos"],
+vi.mock("@/lib/auth/roles", () => ({ obtenerUsuarioAdmin: m.obtenerUsuarioAdmin }));
+// El contador de reembolsos por transferir (solo la administradora) lee `compensaciones`.
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => ({ from: () => ({ select: () => ({ eq: async () => ({ count: 0 }) }) }) }),
 }));
 vi.mock("@/lib/datos/alertas-panel", () => ({ leerAlertasPanel: m.leerAlertasPanel }));
 vi.mock("next/image", () => ({ default: () => null }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 vi.mock("@/app/panel/_componentes/nav-panel", () => ({ NavPanel: () => null }));
+vi.mock("@/app/panel/_componentes/barra-inferior", () => ({ BarraInferior: () => null }));
+vi.mock("@/app/panel/_componentes/refrescar-al-volver", () => ({ RefrescarAlVolver: () => null }));
 vi.mock("@/app/panel/_componentes/boton-cerrar-sesion", () => ({ BotonCerrarSesion: () => null }));
 
 import LayoutPanel, { generateMetadata } from "@/app/panel/layout";

@@ -19,6 +19,7 @@ const UMBRAL_BAJO = 3;
 // pinta <li> dentro de <main> y saldría primero.
 const renglones = (page: Page) =>
   page
+    .getByRole("main")
     .getByRole("listitem")
     .filter({ has: page.getByText("Stock", { exact: true }) });
 
@@ -105,5 +106,24 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
       // Sin aviso → no hay stock bajo en ningún lado → 0 insignias en esta página.
       expect(await page.getByText("Bajo", { exact: true }).count()).toBe(0);
     }
+  });
+
+  test("Guardar pide confirmación en el diálogo del panel; «No, volver» no guarda nada", async ({ page }) => {
+    const primera = renglones(page).first();
+    await primera.getByRole("button", { name: "Sumar uno" }).click();
+    const guardar = primera.getByRole("button", { name: "Guardar" });
+    await guardar.click();
+
+    const dialogo = page.getByRole("dialog");
+    await expect(dialogo).toBeVisible();
+    await expect(dialogo).toContainText("El inventario de esta variante pasa de");
+    await expect(dialogo.getByRole("button", { name: "No, volver" })).toBeFocused();
+    await dialogo.getByRole("button", { name: "No, volver" }).click();
+
+    await expect(dialogo).toBeHidden();
+    await expect(guardar).toBeFocused();
+    // Nada se guardó: el cambio sigue pendiente y no hay «✓ Guardado».
+    await expect(primera.getByText("(+1)")).toBeVisible();
+    await expect(primera.getByText("✓ Guardado")).toHaveCount(0);
   });
 });

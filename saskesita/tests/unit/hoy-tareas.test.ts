@@ -1,0 +1,167 @@
+/**
+ * Fase 6 · módulo puro de «Hoy» (spec panel-hoy §1): colas por rol, tarjetas en
+ * orden fijo, las de 0 no se muestran (estado vacío), peor semáforo, caso más
+ * viejo con su antigüedad, enlaces según el rol y WhatsApp con el mensaje listo.
+ */
+import { describe, expect, it } from "vitest";
+import { PERMISOS_POR_SECCION } from "@/lib/auth/permisos";
+import {
+  antiguedad,
+  armarTarjetas,
+  COLAS,
+  colasVisibles,
+  enlaceWhatsAppPago,
+  TARJETAS,
+  textoResumen,
+  type ClaveCola,
+  type Cola,
+} from "@/lib/hoy/tareas";
+
+const AHORA = Date.parse("2026-11-28T18:00:00Z");
+const hace = (horas: number) => new Date(AHORA - horas * 3_600_000).toISOString();
+const cola = (clave: ClaveCola, total: number, extra: Partial<Cola> = {}): Cola => ({
+  clave,
+  total,
+  rojos: 0,
+  ambar: 0,
+  caso: null,
+  ...extra,
+});
+const TODAS = Object.keys(COLAS) as ClaveCola[];
+
+describe("colas, tarjetas y roles", () => {
+  it("cada cola va en una sola tarjeta, en el mismo orden que COLAS (el de tareas_hoy)", () => {
+    expect(TARJETAS.flatMap((t) => t.colas)).toEqual(TODAS);
+  });
+
+  it("cada cola pertenece a una sección con permisos", () => {
+    for (const k of TODAS) expect(PERMISOS_POR_SECCION[COLAS[k].seccion], k).toBeDefined();
+  });
+
+  it("colasVisibles sigue PERMISOS_POR_SECCION (Preventas: administradora y auxiliar, como la fase 5)", () => {
+    expect(colasVisibles("administradora")).toEqual(TODAS);
+    expect(colasVisibles("auxiliar")).toEqual([
+      "comprobantes",
+      "pagos_tardios",
+      "cancelaciones_clienta",
+      "contra_entrega",
+      "por_preparar",
+      "sin_guia",
+      "cierres_hoy",
+      "liquidaciones",
+      "preventas_atrasadas",
+      "esperando_hoy",
+      "enviados_sin_entregar",
+    ]);
+    // El almacén no entra a Preventas mientras el usuario no lo decida: solo su inventario.
+    expect(colasVisibles("almacen")).toEqual(["stock_bajo", "avisame"]);
+  });
+});
+
+describe("armarTarjetas", () => {
+  it("sin pendientes no hay tarjetas: es el estado vacío", () => {
+    expect(armarTarjetas(TODAS.map((k) => cola(k, 0)), "administradora", AHORA)).toEqual([]);
+  });
+
+  it("suma las colas de una tarjeta, toma el peor semáforo y arma el detalle", () => {
+    const [t] = armarTarjetas(
+      [cola("sin_foto", 2), cola("sin_pais", 0), cola("stock_bajo", 3, { ambar: 1 })],
+      "administradora",
+      AHORA,
+    );
+    expect(t).toMatchObject({
+      clave: "catalogo",
+      titulo: "Catálogo",
+      total: 5,
+      semaforo: "ambar",
+      detalle: "2 sin foto · 3 con stock bajo",
+      href: "/panel/productos",
+    });
+  });
+
+  it("el botón lleva a la primera cola con pendientes", () => {
+    const [t] = armarTarjetas([cola("sin_foto", 0), cola("stock_bajo", 1)], "administradora", AHORA);
+    expect(t.href).toBe("/panel/inventario");
+  });
+
+  it("«Revisar» abre la revisión rápida", () => {
+    const [t] = armarTarjetas([cola("comprobantes", 1)], "auxiliar", AHORA);
+    expect(t.href).toBe("/panel/validacion-pagos/rapida");
+  });
+
+  it("respeta el orden fijo aunque la base mande otro, y el rojo gana", () => {
+    const t = armarTarjetas([cola("stock_bajo", 1), cola("comprobantes", 1, { rojos: 1, ambar: 2 })], "administradora", AHORA);
+    expect(t.map((x) => x.clave)).toEqual(["comprobantes", "catalogo"]);
+    expect(t[0].semaforo).toBe("rojo");
+  });
+
+  it("el caso más viejo dice su antigüedad y enlaza al pedido", () => {
+    const [t] = armarTarjetas(
+      [cola("comprobantes", 3, { caso: { id: "p1", etiqueta: "SK-01019", desde: hace(49), vence: null, telefono: null } })],
+      "auxiliar",
+      AHORA,
+    );
+    expect(t.caso).toEqual({ texto: "el más viejo: SK-01019, hace 2 días", href: "/panel/pedidos/p1", whatsapp: null });
+  });
+
+  it("con fecha límite dice hasta cuándo", () => {
+    const [t] = armarTarjetas(
+      [cola("retrasos", 1, { caso: { id: "p2", etiqueta: "SK-00998", desde: hace(30), vence: "2026-12-02T05:59:59Z", telefono: null } })],
+      "administradora",
+      AHORA,
+    );
+    expect(t.caso?.texto).toMatch(/^SK-00998 · sale sola el /);
+  });
+
+  it("no enlaza a pantallas que el rol no puede abrir", () => {
+    // La auxiliar abre pedidos, pero no el editor de productos; el almacén no abre ni uno ni otro.
+    const [cierre] = armarTarjetas(
+      [cola("cierres_hoy", 1, { caso: { id: "p3", etiqueta: "Figura", desde: null, vence: "2026-11-28T23:59:59Z", telefono: null } })],
+      "auxiliar",
+      AHORA,
+    );
+    expect(cierre.caso?.href).toBeNull();
+    const [bajo] = armarTarjetas(
+      [cola("stock_bajo", 1, { caso: { id: "x1", etiqueta: "Figura", desde: null, vence: null, telefono: null } })],
+      "almacen",
+      AHORA,
+    );
+    expect(bajo.caso).toEqual({ texto: "Figura", href: null, whatsapp: null });
+    const [pedido] = armarTarjetas(
+      [cola("comprobantes", 1, { caso: { id: "p5", etiqueta: "SK-00555", desde: hace(3), vence: null, telefono: null } })],
+      "auxiliar",
+      AHORA,
+    );
+    expect(pedido.caso?.href).toBe("/panel/pedidos/p5");
+  });
+
+  it("«Esperando pago que vence hoy» ofrece WhatsApp con el mensaje listo", () => {
+    const [t] = armarTarjetas(
+      [cola("esperando_hoy", 1, { caso: { id: "p4", etiqueta: "SK-01030", desde: null, vence: hace(-2), telefono: "744 123 4567" } })],
+      "auxiliar",
+      AHORA,
+    );
+    expect(t.caso?.whatsapp).toMatch(/^https:\/\/wa\.me\/527441234567\?text=Hola%2C%20te%20escribo%20de%20Saskesita/);
+  });
+});
+
+describe("textos", () => {
+  it("antiguedad", () => {
+    expect(antiguedad(hace(0.5), AHORA)).toBe("hace 30 min");
+    expect(antiguedad(hace(5), AHORA)).toBe("hace 5 h");
+    expect(antiguedad(hace(24), AHORA)).toBe("hace 1 día");
+    expect(antiguedad(hace(72), AHORA)).toBe("hace 3 días");
+  });
+
+  it("sin teléfono o con el marcador del seed no arma enlace de WhatsApp", () => {
+    expect(enlaceWhatsAppPago(null, "SK-00001")).toBeNull();
+    expect(enlaceWhatsAppPago("527440000000", "SK-00001")).toBeNull();
+  });
+
+  it("resumen del día del estado vacío", () => {
+    expect(textoResumen({ pedidos_nuevos: 4, comprobantes_aprobados: 1, envios: 5 })).toBe(
+      "No tienes pendientes. Hoy: 4 pedidos nuevos, 1 comprobante aprobado y 5 paquetes enviados.",
+    );
+    expect(textoResumen(null)).toBe("No tienes pendientes.");
+  });
+});

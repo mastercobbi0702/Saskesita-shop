@@ -83,11 +83,11 @@ test.describe("Panel · Legales (/panel/legales)", () => {
     // NO se guarda: la prueba es no-mutante (no se pulsa "Guardar documento").
   });
 
-  test('el sidebar del panel incluye el enlace "Legales"', async ({ page }) => {
+  test('el sidebar del panel incluye el enlace "Textos legales"', async ({ page }) => {
     await expect(
       page
         .getByRole("complementary")
-        .getByRole("link", { name: "Legales", exact: true }),
+        .getByRole("link", { name: "Textos legales", exact: true }),
     ).toHaveAttribute("href", "/panel/legales");
   });
 });
