@@ -16,7 +16,7 @@ import { avisarDespues, codigoDeError } from "./resultado-panel";
 /**
  * Server Actions de gestión de envíos / estado de pedidos (spec §8.5).
  *
- * El personal escribe directo sobre `pedidos` (política `pedidos_admin_all`) y
+ * El personal escribe directo sobre `pedidos` (política `pedidos_update_personal`) y
  * la BD revisa la matriz (trg_pedidos_escritura_directa). Aquí se valida antes
  * para dar un error amable. Sin correos directos: el trigger 7 (3f) encola
  * `enviado`, `guia_actualizada`, etc., y `avisarDespues` los manda.

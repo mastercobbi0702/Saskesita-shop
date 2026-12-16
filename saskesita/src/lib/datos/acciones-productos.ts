@@ -21,7 +21,7 @@ import {
 /**
  * Server Actions del alta y edición de productos (catálogo del panel).
  *
- * El admin autenticado escribe gracias a las políticas RLS `*_admin_all`
+ * La administradora escribe gracias a las políticas RLS `*_escribe_administradora`
  * (no se usa service_role). Aun así, cada acción valida primero que quien la
  * invoca sea personal administrativo, y traduce los errores de la base a
  * mensajes claros para el cliente.

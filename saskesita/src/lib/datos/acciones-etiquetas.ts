@@ -13,7 +13,7 @@ import {
 
 /**
  * Server Actions de Series y Fabricantes (Sección 6 §2.9), con el patrón de
- * acciones-categorias.ts: la RLS `*_admin_all` de M1 autoriza la escritura y
+ * acciones-categorias.ts: la RLS `*_escribe_administradora` (0045) autoriza la escritura y
  * cada acción comprueba antes que sea la administradora activa.
  */
 
