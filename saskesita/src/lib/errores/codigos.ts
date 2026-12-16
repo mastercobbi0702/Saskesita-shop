@@ -134,6 +134,17 @@ const MENSAJES = {
   PREVENTA_NO_LISTA: "La preventa todavía no está lista para liquidar.",
   SIN_PAGO: "No encontramos un pago para esto.",
   SIN_SALDO_PENDIENTE: "Este pedido no tiene saldo pendiente.",
+  // Fase 5 (preventas). El checkout arma el mensaje con números desde error.details
+  // (src/lib/preventas/estado.ts, errorDePreventa); estos son los de respaldo.
+  PREVENTA_CERRADA: "Esta preventa ya cerró.",
+  PREVENTA_SIN_CUPO: "Ya no quedan lugares en esta preventa.",
+  PREVENTA_LIMITE_PERSONA: "Llegaste al límite de piezas por persona de esta preventa.",
+  FUERA_DE_TURNO:
+    "Hay un pedido más antiguo esperando esta pieza. Registra la llegada desde «Preventas» para respetar el orden.",
+  PIEZAS_INVALIDAS: "Escribe cuántas piezas llegaron, de 0 a 999.",
+  NO_ES_PREVENTA: "Este producto no está en preventa.",
+  FECHA_INVALIDA: "La fecha estimada tiene que ser posterior a hoy.",
+  NO_ESTA_EN_FILA: "Ese pedido ya no está esperando esta pieza en la fila.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

@@ -18,8 +18,10 @@ import {
   formatearPrecio,
 } from "@/lib/datos/catalogo";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
+import { obtenerCamposPreventa, obtenerResumenPreventas } from "@/lib/datos/preventa-ficha";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
+import { estadoPreventa } from "@/lib/preventas/estado";
 import { listaTarifas } from "@/lib/legales/textos-checkout";
 import { GRACIA_DIAS, LIQUIDAR_DIAS } from "@/lib/legales/datos-legales";
 import { pesos } from "@/lib/formato";
@@ -113,6 +115,14 @@ export default async function ProductoPage({
   const precios = producto.variantes.map((v) => v.precio);
   const precioMin = precios.length ? Math.min(...precios) : producto.precioBase;
 
+  // Fase 5 (spec preventas §7): cierre, cupo y límite. Informativo: la verdad la decide crear_pedido.
+  const [campos, resumenes] = producto.esPreventa
+    ? await Promise.all([obtenerCamposPreventa(producto.id), obtenerResumenPreventas([producto.id])])
+    : [null, null];
+  const lugaresRestantes = resumenes?.[0]?.lugaresRestantes ?? null;
+  const estadoPv = estadoPreventa({ cierreEn: campos?.cierreEn ?? null, lugaresRestantes }, new Date());
+  const bloqueoPreventa = producto.esPreventa && estadoPv !== "abierta" ? estadoPv : null;
+
   // Mismo mínimo que crear_pedido: porcentaje o monto por pieza (§9.1).
   const anticipoMonto = producto.esPreventa
     ? anticipoMinimo({
@@ -178,8 +188,9 @@ export default async function ProductoPage({
       price: precioMin.toFixed(2),
       priceCurrency: "MXN",
       // C-026: coherente con el stock real. Un contado AGOTADO no debe
-      // declararse InStock (Google penaliza los datos estructurados incoherentes).
-      availability: agotado
+      // declararse InStock, ni una preventa cerrada o con el cupo lleno PreOrder
+      // (Google penaliza los datos estructurados incoherentes).
+      availability: agotado || bloqueoPreventa
         ? "https://schema.org/OutOfStock"
         : producto.esPreventa
           ? "https://schema.org/PreOrder"
@@ -304,6 +315,8 @@ export default async function ProductoPage({
                 esPreventa={producto.esPreventa}
                 anticipoPct={producto.anticipoPct}
                 anticipoMinimoMonto={producto.anticipoMinimoMonto}
+                bloqueoPreventa={bloqueoPreventa}
+                productoId={producto.id}
                 fechaEstimada={producto.fechaEstimada}
                 precioBase={producto.precioBase}
                 variantes={producto.variantes}
@@ -359,6 +372,10 @@ export default async function ProductoPage({
                   liquidarDias={config.plazosPublicos?.liquidar_dias ?? LIQUIDAR_DIAS}
                   graciaDias={config.plazosPublicos?.gracia_liquidar_dias ?? GRACIA_DIAS}
                   correo={config.proveedor?.correo ?? ""}
+                  cierreEn={campos?.cierreEn ?? null}
+                  lugaresRestantes={lugaresRestantes}
+                  limitePorPersona={campos?.limitePorPersona ?? null}
+                  estado={estadoPv}
                 />
               )}
 

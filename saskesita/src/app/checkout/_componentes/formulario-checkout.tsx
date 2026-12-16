@@ -19,6 +19,7 @@ import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { calcularEnvio } from "@/lib/envio/tarifa";
 import { anticipoParaEnviar, calcularResumen } from "@/lib/checkout/resumen";
 import { NOMBRE_PAQUETERIA } from "@/lib/checkout/entrega";
+import { ajustarCarrito, type AjustePreventa } from "@/lib/preventas/ajuste";
 import { ControlAnticipo } from "./control-anticipo";
 import type { ErroresCasillas } from "./casillas-legales";
 import {
@@ -88,7 +89,7 @@ export default function FormularioCheckout({
   /** Aviso de privacidad simplificado (3g); lo pinta el servidor. */
   avisoPrivacidad: ReactNode;
 }) {
-  const { articulos, cargado, vaciar } = useCarrito();
+  const { articulos, cargado, vaciar, cambiarCantidad, quitar } = useCarrito();
   const [pendiente, startTransition] = useTransition();
 
   const [nombre, setNombre] = useState("");
@@ -123,6 +124,8 @@ export default function FormularioCheckout({
   const [cuponError, setCuponError] = useState<string | null>(null);
   const [cuponPendiente, setCuponPendiente] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Fase 5 (spec preventas §2): cierre, cupo o límite → el carrito ofrece ajustar la cantidad.
+  const [ajuste, setAjuste] = useState<AjustePreventa | null>(null);
   // Guarda contra doble pedido: se pone `true` al primer envío válido y bloquea
   // reenvíos aunque la UI alcance a re-renderizar. Solo se libera si falla.
   const yaEnviado = useRef(false);
@@ -189,6 +192,7 @@ export default function FormularioCheckout({
 
   function enviar() {
     setError(null);
+    setAjuste(null);
 
     // Bloqueo síncrono contra doble pedido: si ya se disparó un envío válido,
     // no permitimos un segundo (cubre dobles clics más rápido que el re-render).
@@ -276,6 +280,7 @@ export default function FormularioCheckout({
           // Fallo lógico devuelto por la acción: liberamos el bloqueo para reintentar.
           yaEnviado.current = false;
           setError(resultado.error);
+          setAjuste(resultado.ajuste ?? null);
         }
       } catch {
         // La promesa RECHAZÓ (red caída, error de servidor, etc.): liberamos el
@@ -284,6 +289,16 @@ export default function FormularioCheckout({
         setError("No pudimos crear tu pedido, intenta de nuevo.");
       }
     });
+  }
+
+  function aplicarAjuste() {
+    if (!ajuste) return;
+    for (const x of ajustarCarrito(articulos, ajuste)) {
+      if (x.cantidad > 0) cambiarCantidad(x.varianteId, x.cantidad);
+      else quitar(x.varianteId);
+    }
+    setAjuste(null);
+    setError(null);
   }
 
   async function aplicarCupon() {
@@ -833,6 +848,15 @@ export default function FormularioCheckout({
               className="mt-4 rounded-[12px] border border-[#E6B0B0] bg-[#FBEDED] p-[12px_14px] text-[13px] text-rojo"
             >
               {error}
+              {ajuste && (
+                <button
+                  type="button"
+                  onClick={aplicarAjuste}
+                  className="mt-2 block min-h-[44px] rounded-full border border-rojo bg-white px-4 text-[12.5px] font-semibold text-rojo"
+                >
+                  {ajuste.maximo > 0 ? `Ajustar mi carrito a ${ajuste.maximo}` : "Quitar esta preventa de mi carrito"}
+                </button>
+              )}
             </div>
           )}
 

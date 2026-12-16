@@ -22,6 +22,7 @@ const ENLACES_SIDEBAR: { etiqueta: string | RegExp; href: string }[] = [
   { etiqueta: "Envíos", href: "/panel/envios" },
   { etiqueta: "Reembolsos y créditos", href: "/panel/reembolsos" },
   { etiqueta: "Productos", href: "/panel/productos" },
+  { etiqueta: "Preventas", href: "/panel/preventas" },
   { etiqueta: "Clientes", href: "/panel/clientes" },
   { etiqueta: "Reportes", href: "/panel/reportes" },
   { etiqueta: "Configuración", href: "/panel/configuracion" },

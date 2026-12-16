@@ -39,6 +39,8 @@ export function renderCompleto(cambios: Partial<Render> = {}): Render {
       slug: "figura-rosa",
       variante: null,
       baja_token: "00000000-0000-4000-8000-0000000000aa",
+      // Fase 5 · preventa_nueva_fecha (su prueba pone el producto del renglón).
+      fecha_estimada: "2027-05-15",
     },
     pedido: {
       id: "00000000-0000-0000-0000-000000000001",

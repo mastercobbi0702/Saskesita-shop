@@ -28,6 +28,7 @@ const RUTAS_PANEL = [
   "/panel/seguridad/2fa",
   "/panel/legales",
   "/panel/reembolsos",
+  "/panel/preventas",
 ];
 
 const RUTAS_CUENTA = [

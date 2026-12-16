@@ -27,6 +27,8 @@ const MAPA = [
   "tienda_pedido_nuevo", "tienda_comprobante", "tienda_pago_tardio", "tienda_reembolso_por_transferir",
   "tienda_cancelacion_clienta", "tienda_resumen", "prueba",
   "avisame_disponible",
+  // Fase 5
+  "preventa_nueva_fecha",
 ];
 
 describe("plantillas de avisos", () => {
@@ -190,5 +192,22 @@ describe("plantillas de avisos", () => {
       "Se liberó un lugar en la preventa de Figura <b>Rosa</b>",
     );
     expect(() => PLANTILLAS.avisame_disponible({ ...r, datos: {} }, SITIO)).toThrow(PlantillaIncompleta);
+  });
+});
+
+describe("fase 5 · preventa_nueva_fecha (docs/legal §3.7)", () => {
+  it("dice la fecha nueva, que los 90 días siguen desde la promesa y que puede cancelar", () => {
+    const base = renderCompleto({ tipo: "preventa_nueva_fecha" });
+    // El producto del aviso es el del renglón de preventa (la promesa sale de ahí).
+    const r = { ...base, datos: { ...base.datos, producto: "Peluche gigante" } };
+    const texto = PLANTILLAS.preventa_nueva_fecha(r, SITIO).parrafos.join(" ");
+    expect(texto).toContain("Nueva fecha estimada para tu Peluche gigante: mayo de 2027.");
+    expect(texto).toContain("se siguen contando desde la fecha que viste al comprar (28 de febrero de 2027)");
+    expect(texto).toContain("puedes cancelar en «Mi pedido» y te devolvemos el 100 %");
+  });
+
+  it("sin producto o sin fecha no se manda", () => {
+    const r = renderCompleto({ tipo: "preventa_nueva_fecha", datos: {} });
+    expect(() => PLANTILLAS.preventa_nueva_fecha(r, SITIO)).toThrow(PlantillaIncompleta);
   });
 });

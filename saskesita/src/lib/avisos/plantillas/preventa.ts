@@ -1,6 +1,7 @@
 import {
   PlantillaIncompleta,
   datosParaPagar,
+  dia,
   fecha,
   mesAnio,
   num,
@@ -146,5 +147,27 @@ export const mixto_atrasado: Plantilla = (r) => {
         : "Elige en «Mi pedido»: esperar y recibir todo junto, o que te enviemos ya lo de existencia, sin costo extra.",
       "Lo de preventa te llega después con el envío que ya pagaste.",
     ],
+  };
+};
+
+// Copia: borrador legal §3.7 (correo de cambio de fecha; fase 5, cambiar_fecha_estimada).
+// La promesa es la llegada_prometida del renglón: el último día del mes que vio al
+// comprar, o el día de su compra si ese mes ya había pasado (T&C 6.12).
+export const preventa_nueva_fecha: Plantilla = (r) => {
+  const producto = typeof r.datos.producto === "string" ? r.datos.producto : null;
+  const nueva = typeof r.datos.fecha_estimada === "string" ? r.datos.fecha_estimada : null;
+  if (!producto || !nueva) throw new PlantillaIncompleta("preventa_nueva_fecha: faltan el producto o la fecha");
+  const promesa = r.renglones.find(
+    (x) => x.es_preventa && !x.cancelado_en && x.producto_nombre === producto,
+  )?.llegada_prometida;
+  return {
+    asunto: `Nueva fecha estimada para tu ${producto}`,
+    titulo: "Nueva fecha estimada",
+    parrafos: sinVacios([
+      `Nueva fecha estimada para tu ${producto}: ${mesAnio(nueva)}.`,
+      promesa &&
+        `Los 90 días para ofrecerte opciones se siguen contando desde la fecha que viste al comprar (${dia(promesa)}).`,
+      "Si ya no quieres esperar, puedes cancelar en «Mi pedido» y te devolvemos el 100 %.",
+    ]),
   };
 };

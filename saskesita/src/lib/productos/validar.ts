@@ -17,6 +17,10 @@ export interface DatosProductoValidar {
   fechaEstimadaLlegada: string | null;
   paisOrigen: string | null;
   variantes: { stock: number; precioOverride: number | null; sku: string | null; detallesEmpaque: string | null }[];
+  /** Fase 5 (spec preventas §1): opcionales; null o ausente = sin cierre, sin cupo, sin límite. */
+  preventaCierreEn?: string | null;
+  preventaCupo?: number | null;
+  preventaLimitePorPersona?: number | null;
 }
 
 /** `hoy` = YYYY-MM-DD en hora del Centro. Devuelve el primer error o null. */
@@ -45,6 +49,18 @@ export function validarProducto(d: DatosProductoValidar, hoy: string): string | 
     // RL-14: ninguna preventa activa sin fecha, y la fecha es futura.
     if (d.estado === "activo" && (!d.fechaEstimadaLlegada || d.fechaEstimadaLlegada <= hoy)) {
       return "Una preventa activa necesita una fecha estimada de llegada futura.";
+    }
+    // Fase 5 (spec preventas §1): toda preventa lleva fecha (chk_productos_preventa_fecha), también en borrador.
+    if (!d.fechaEstimadaLlegada) {
+      return "Una preventa necesita su fecha estimada de llegada, aunque esté en borrador.";
+    }
+    const enteroPositivo = (n: number | null | undefined) => n == null || (Number.isInteger(n) && n > 0);
+    if (!enteroPositivo(d.preventaCupo)) return "El cupo debe ser un número entero de piezas mayor que 0.";
+    if (!enteroPositivo(d.preventaLimitePorPersona)) {
+      return "El límite por persona debe ser un número entero de piezas mayor que 0.";
+    }
+    if (d.preventaCierreEn && Number.isNaN(Date.parse(d.preventaCierreEn))) {
+      return "La fecha y hora de cierre no son válidas.";
     }
   }
   if (d.paisOrigen != null) {

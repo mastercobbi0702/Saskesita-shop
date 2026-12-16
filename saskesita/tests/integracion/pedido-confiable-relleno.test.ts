@@ -325,7 +325,14 @@ describe.skipIf(!HAY_DB)("3a · relleno B1–B12 e informe", () => {
     const vencida = await crearPedidoPrueba({ preventa: true, precio: 1000 });
     await enTransaccion(async (c) => {
       await c.query("update public.productos set fecha_estimada_llegada = '2027-03-10' where id = $1", [conFecha.productoId]);
-      await c.query("update public.productos set fecha_estimada_llegada = null where id = $1", [sinFecha.productoId]);
+      // Fase 5: una preventa ya no puede quedar sin fecha (chk_productos_preventa_fecha).
+      // El legado se simula con el producto ya de contado: B6 solo mira el renglón.
+      await c.query(
+        `update public.productos
+            set es_preventa = false, anticipo_pct = null, anticipo_minimo_monto = null, fecha_estimada_llegada = null
+          where id = $1`,
+        [sinFecha.productoId],
+      );
       // Spec §10 caso 29: con la fecha estimada ya vencida, la llegada prometida es la fecha de compra.
       await c.query("update public.productos set fecha_estimada_llegada = '2026-01-15' where id = $1", [vencida.productoId]);
       // Desde 3b crear_pedido llena estas dos columnas al crear; aquí se simula el legado.

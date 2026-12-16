@@ -12,6 +12,7 @@ import { anticipoMinimo } from "@/lib/checkout/resumen";
 import { TOPE_CANTIDAD_PREVENTA, UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 import type { VarianteDetalle } from "@/lib/datos/catalogo";
 import { estadoTarjeta } from "@/lib/tienda/estado-tarjeta";
+import { TEXTO_ESTADO } from "@/lib/preventas/texto-estado";
 
 /**
  * Bloque interactivo de la ficha de producto: elegir variante (talla/color),
@@ -30,6 +31,10 @@ interface Props {
   imagen: string | null;
   categoria: string;
   esPreventa: boolean;
+  /** Fase 5 (spec preventas §7): «Cupo lleno» o «Preventa cerrada»; null = se puede apartar. */
+  bloqueoPreventa?: "cupo_lleno" | "cerrada" | null;
+  /** Para «Avísame» de la preventa (el objetivo es el producto, no la variante). */
+  productoId: string;
   anticipoPct: number | null;
   anticipoMinimoMonto: number | null;
   fechaEstimada: string | null;
@@ -45,6 +50,8 @@ export default function SeleccionProducto({
   imagen,
   categoria,
   esPreventa,
+  bloqueoPreventa = null,
+  productoId,
   anticipoPct,
   anticipoMinimoMonto,
   fechaEstimada,
@@ -91,6 +98,7 @@ export default function SeleccionProducto({
     (tallas.length > 0 && !talla) || (colores.length > 0 && !color);
   const agotado = !esPreventa && variante != null && stock <= 0;
   const puedeAgregar =
+    !bloqueoPreventa &&
     variante != null && !faltaElegir && (esPreventa || stock > 0);
 
   // Mismo mínimo que crear_pedido: porcentaje o monto por pieza (§9.1).
@@ -235,7 +243,14 @@ export default function SeleccionProducto({
 
       {/* Sin piezas (Sección 3 §7): con la tienda encendida el CTA es «Avísame»; apagada, el «Agotado» de
           siempre (S21: no se recogen correos sin aviso de privacidad). Si no, cantidad + agregar. */}
-      {agotado && variante ? (
+      {bloqueoPreventa && avisoPrivacidadActivo ? (
+        <Avisame
+          motivo={bloqueoPreventa === "cerrada" ? "preventa_cerrada" : "cupo_lleno"}
+          objetivoId={productoId}
+          nombre={nombre}
+          avisoActivo={avisoPrivacidadActivo}
+        />
+      ) : agotado && variante ? (
         <div className="mb-[14px] mt-5 flex items-start gap-3">
           {/* «Triste» (Sección 3 §5: agotado): decorativa; reserva su lugar y llega después de cargar (S20). */}
           <span className="relative block h-[72px] w-[72px] shrink-0">
@@ -295,7 +310,9 @@ export default function SeleccionProducto({
             disabled={!puedeAgregar}
             className="sk-late flex-1 cursor-pointer rounded-full border border-rosa-vivo bg-rosa-vivo px-6 py-[14px] text-center text-[13.5px] font-semibold uppercase tracking-[0.08em] text-white transition-all duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {agregado
+            {bloqueoPreventa
+              ? TEXTO_ESTADO[bloqueoPreventa]
+              : agregado
               ? "✓ ¡Agregado!"
               : faltaElegir
                 ? "Elige una opción"

@@ -2,11 +2,13 @@ import Link from "next/link";
 import { pesos } from "@/lib/formato";
 import { mesAnio, rangoEntrega, type TiemposEntrega } from "@/lib/checkout/entrega";
 import { importantePreventa, type PenaTope, type ReglaNoLiquidada } from "@/lib/legales/textos-checkout";
+import ContadorCierre from "./ContadorCierre";
+import { TEXTO_ESTADO, textoCierre, textoCupo, textoLimite, type EstadoPreventa } from "@/lib/preventas/estado";
 
 /**
  * Bloque de preventa de la ficha, «versión fase 3» (docs/legal §3.1–3.3):
  * llegada en mes y año, entrega, anticipo mínimo, plazo, forma de pago,
- * derechos y línea de tiempo. Sin cierre, cupo ni límite (llegan con la fase 5).
+ * derechos y línea de tiempo. Cierre, cupo y límite (fase 5) solo si existen.
  */
 export default function PreventaFicha({
   fechaEstimada,
@@ -20,6 +22,10 @@ export default function PreventaFicha({
   liquidarDias,
   graciaDias,
   correo,
+  cierreEn = null,
+  lugaresRestantes = null,
+  limitePorPersona = null,
+  estado = "abierta",
 }: {
   fechaEstimada: string | null;
   anticipoPct: number | null;
@@ -32,6 +38,11 @@ export default function PreventaFicha({
   liquidarDias: number;
   graciaDias: number;
   correo: string;
+  /** Fase 5 (docs/legal §3.1, «Solo si existen»). */
+  cierreEn?: string | null;
+  lugaresRestantes?: number | null;
+  limitePorPersona?: number | null;
+  estado?: EstadoPreventa;
 }) {
   const llegada = fechaEstimada ? mesAnio(fechaEstimada) : null;
   const r = rangoEntrega(tiempos);
@@ -59,6 +70,20 @@ export default function PreventaFicha({
           Puedes adelantar más o pagarla completa.
         </li>
         <li>Precio total: {pesos(precio)}. El envío se paga con tu primer pago.</li>
+        {/* Fase 5: cierre, cupo y límite, solo si existen (docs/legal §3.1). */}
+        {estado !== "abierta" && (
+          <li>
+            <b>{TEXTO_ESTADO[estado]}</b>
+          </li>
+        )}
+        {cierreEn && estado !== "cerrada" && (
+          <li>
+            {textoCierre(cierreEn)}
+            <ContadorCierre cierreEn={cierreEn} />
+          </li>
+        )}
+        {estado === "abierta" && textoCupo(lugaresRestantes) && <li>{textoCupo(lugaresRestantes)}</li>}
+        {textoLimite(limitePorPersona) && <li>{textoLimite(limitePorPersona)}</li>}
         <li>
           Cuando llegue, tienes {liquidarDias} días desde nuestro aviso para pagar el resto, más {graciaDias} días de
           gracia. Si la pagas completa, te la enviamos en cuanto llegue.

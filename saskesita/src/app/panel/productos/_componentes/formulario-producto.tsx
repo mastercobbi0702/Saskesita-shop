@@ -11,6 +11,7 @@ import {
 } from "@/lib/datos/acciones-productos";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
 import { conFallo } from "@/lib/errores/codigos";
+import { avisoCierreTardio, cierreACampo, cierreDesdeCampo } from "@/lib/preventas/estado";
 import { validarProducto } from "@/lib/productos/validar";
 import type { AnticipoPct, EstadoProducto } from "@/types/database";
 import type { CategoriaOpcion } from "@/lib/datos/productos-admin";
@@ -82,6 +83,10 @@ export interface ProductoInicial {
   anticipoMinimoMonto: number | null;
   fechaEstimadaLlegada: string | null;
   paisOrigen: string | null;
+  /** Fase 5 (spec preventas §6). */
+  preventaCierreEn?: string | null;
+  preventaCupo?: number | null;
+  preventaLimitePorPersona?: number | null;
   imagenes: string[];
   variantes: {
     id: string;
@@ -174,6 +179,21 @@ export function FormularioProducto({
   const [fechaLlegada, setFechaLlegada] = useState(
     producto?.fechaEstimadaLlegada ?? "",
   );
+  // Fase 5 (spec preventas §6): cierre en hora del Centro, cupo y límite; opcionales.
+  const [cierre, setCierre] = useState(
+    producto?.preventaCierreEn ? cierreACampo(producto.preventaCierreEn) : "",
+  );
+  const [cupo, setCupo] = useState(
+    producto?.preventaCupo != null ? String(producto.preventaCupo) : "",
+  );
+  const [limite, setLimite] = useState(
+    producto?.preventaLimitePorPersona != null
+      ? String(producto.preventaLimitePorPersona)
+      : "",
+  );
+  const avisoCierre = esPreventa
+    ? avisoCierreTardio(cierreDesdeCampo(cierre), fechaLlegada || null)
+    : null;
   const [imagenes, setImagenes] = useState<string[]>(producto?.imagenes ?? []);
 
   const [variantes, setVariantes] = useState<FilaVariante[]>(() => {
@@ -286,6 +306,10 @@ export function FormularioProducto({
       paisOrigen: paisOrigen.trim() || null,
       fechaEstimadaLlegada:
         esPreventa && fechaLlegada.trim() !== "" ? fechaLlegada : null,
+      preventaCierreEn: esPreventa ? cierreDesdeCampo(cierre) : null,
+      preventaCupo: esPreventa && cupo.trim() !== "" ? Number(cupo) : null,
+      preventaLimitePorPersona:
+        esPreventa && limite.trim() !== "" ? Number(limite) : null,
       imagenes,
       variantes: variantesInput,
     };
@@ -293,6 +317,10 @@ export function FormularioProducto({
 
   /** Las mismas reglas que el servidor (src/lib/productos/validar.ts). */
   function validarCliente(payload: ProductoInput): string | null {
+    // Fase 5: null de cierreDesdeCampo = vacío o ilegible; un ilegible no puede guardarse como «sin cierre».
+    if (esPreventa && cierre !== "" && cierreDesdeCampo(cierre) === null) {
+      return "La fecha y hora de cierre no son válidas.";
+    }
     const error = validarProducto(payload, hoyEnTienda());
     if (error) return error;
     const clasificacion = prepararClasificacion(payload.clasificacion);
@@ -594,6 +622,73 @@ export function FormularioProducto({
                 </p>
               </div>
             </div>
+            <fieldset>
+              <legend className={CLASE_LABEL}>Cierre, cupo y límite (opcionales)</legend>
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <label className={CLASE_LABEL} htmlFor="cierre">
+                    Cierre de la preventa (hora del Centro)
+                  </label>
+                  <input
+                    id="cierre"
+                    type="datetime-local"
+                    value={cierre}
+                    onChange={(e) => setCierre(e.target.value)}
+                    disabled={pendiente}
+                    className={CLASE_INPUT}
+                    aria-describedby="cierre-ayuda"
+                  />
+                  <p id="cierre-ayuda" className="mt-1.5 text-xs text-gris">
+                    Después de esta hora ya no se aparta. Vacío = sin cierre.
+                  </p>
+                </div>
+                <div>
+                  <label className={CLASE_LABEL} htmlFor="cupo">
+                    Cupo (piezas)
+                  </label>
+                  <input
+                    id="cupo"
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputMode="numeric"
+                    value={cupo}
+                    onChange={(e) => setCupo(e.target.value)}
+                    disabled={pendiente}
+                    className={CLASE_INPUT}
+                    aria-describedby="cupo-ayuda"
+                  />
+                  <p id="cupo-ayuda" className="mt-1.5 text-xs text-gris">
+                    Vacío = sin límite. La ficha dice «Quedan N lugares» con 10 o menos.
+                  </p>
+                </div>
+                <div>
+                  <label className={CLASE_LABEL} htmlFor="limite">
+                    Límite por persona
+                  </label>
+                  <input
+                    id="limite"
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputMode="numeric"
+                    value={limite}
+                    onChange={(e) => setLimite(e.target.value)}
+                    disabled={pendiente}
+                    className={CLASE_INPUT}
+                    aria-describedby="limite-ayuda"
+                  />
+                  <p id="limite-ayuda" className="mt-1.5 text-xs text-gris">
+                    Piezas por clienta (mismo correo o teléfono), sumando sus pedidos.
+                  </p>
+                </div>
+              </div>
+              {avisoCierre ? (
+                <p role="status" className="mt-2 text-xs text-dorado-osc">
+                  {avisoCierre}
+                </p>
+              ) : null}
+            </fieldset>
           </div>
         ) : null}
       </section>

@@ -22,6 +22,8 @@ export const TIPOS_AVISO = [
   "tienda_pedido_nuevo", "tienda_comprobante", "tienda_pago_tardio", "tienda_reembolso_por_transferir",
   "tienda_cancelacion_clienta", "tienda_resumen", "prueba",
   "avisame_disponible",
+  // Fase 5 (cambiar_fecha_estimada)
+  "preventa_nueva_fecha",
 ] as const;
 export type TipoAviso = (typeof TIPOS_AVISO)[number];
 

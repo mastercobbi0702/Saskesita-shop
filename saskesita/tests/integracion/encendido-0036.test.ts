@@ -145,6 +145,9 @@ describe.skipIf(!ACTIVA)("0036_activar.sql", () => {
   it("sin fecha estimada en una preventa no enciende (preventas_sin_fecha)", async () => {
     await enTransaccion(async (c) => {
       await prepararCompuertas(c);
+      // En producción el encendido va antes de la 0040, cuyo CHECK ya no deja una preventa sin fecha;
+      // aquí se quita dentro de la transacción (se deshace) para probar la compuerta.
+      await c.query("alter table public.productos drop constraint if exists chk_productos_preventa_fecha");
       await c.query("update public.productos set fecha_estimada_llegada = null where id = $1", [preventa.productoId]);
       const error = await errorSql(c, ACTIVAR);
       expect(error ?? "").toMatch(/^ENCENDIDO_BLOQUEADO: preventas_sin_fecha: 1 /);

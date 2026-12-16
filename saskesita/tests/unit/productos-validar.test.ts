@@ -45,11 +45,15 @@ describe("validarProducto", () => {
     expect(validarProducto({ ...PREVENTA, anticipoPct: null, anticipoMinimoMonto: 901 }, HOY)).toMatch(/mayor que el precio/);
   });
 
-  it("una preventa activa exige fecha futura (RL-14); en borrador puede esperar", () => {
+  it("una preventa activa exige fecha futura (RL-14); en borrador también lleva fecha (fase 5)", () => {
     expect(validarProducto({ ...PREVENTA, fechaEstimadaLlegada: null }, HOY)).toMatch(/fecha estimada de llegada futura/);
     expect(validarProducto({ ...PREVENTA, fechaEstimadaLlegada: HOY }, HOY)).toMatch(/futura/);
     expect(validarProducto({ ...PREVENTA, fechaEstimadaLlegada: "2026-11-29" }, HOY)).toBeNull();
-    expect(validarProducto({ ...PREVENTA, estado: "borrador", fechaEstimadaLlegada: null }, HOY)).toBeNull();
+    // Fase 5 (spec preventas §1): chk_productos_preventa_fecha vale también para borradores.
+    expect(validarProducto({ ...PREVENTA, estado: "borrador", fechaEstimadaLlegada: null }, HOY)).toMatch(
+      /aunque esté en borrador/,
+    );
+    expect(validarProducto({ ...PREVENTA, estado: "borrador", fechaEstimadaLlegada: "2026-01-10" }, HOY)).toBeNull();
   });
 
   it("país de origen de 2 a 60 caracteres o vacío", () => {
@@ -73,5 +77,26 @@ describe("validarProducto", () => {
     expect(
       validarProducto({ ...BASE, variantes: [BASE.variantes[0], { ...BASE.variantes[0] }] }, HOY),
     ).toMatch(/SKUs repetidos/);
+  });
+});
+
+describe("fase 5 · cierre, cupo y límite por persona (spec preventas §1 y §6)", () => {
+  it("son opcionales; si vienen, cupo y límite son enteros mayores que 0", () => {
+    expect(
+      validarProducto({ ...PREVENTA, preventaCierreEn: null, preventaCupo: null, preventaLimitePorPersona: null }, HOY),
+    ).toBeNull();
+    expect(validarProducto({ ...PREVENTA, preventaCupo: 20, preventaLimitePorPersona: 2 }, HOY)).toBeNull();
+    expect(validarProducto({ ...PREVENTA, preventaCupo: 0 }, HOY)).toMatch(/cupo/);
+    expect(validarProducto({ ...PREVENTA, preventaCupo: 2.5 }, HOY)).toMatch(/cupo/);
+    expect(validarProducto({ ...PREVENTA, preventaLimitePorPersona: 0 }, HOY)).toMatch(/límite por persona/);
+  });
+
+  it("el cierre es un instante válido", () => {
+    expect(validarProducto({ ...PREVENTA, preventaCierreEn: "2026-12-15T23:30:00.000Z" }, HOY)).toBeNull();
+    expect(validarProducto({ ...PREVENTA, preventaCierreEn: "mañana" }, HOY)).toMatch(/cierre/);
+  });
+
+  it("en un producto de contado no se revisan", () => {
+    expect(validarProducto({ ...BASE, preventaCupo: 0, preventaCierreEn: "x" }, HOY)).toBeNull();
   });
 });

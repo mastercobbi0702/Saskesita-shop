@@ -5,7 +5,8 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidateTag } from "next/cache";
 import type { Paqueteria } from "@/types/database";
 import type { MedioConstancia } from "./acciones-cancelacion";
-import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-panel";
+import { contarPreventasAbiertas } from "./productos-admin";
+import { avisarDespues, esPersonal, fallo, resolverRpc, type ResultadoPanel } from "./resultado-panel";
 
 /**
  * Server Actions de las preventas del panel. Envuelven RPC de 3d que revisan el
@@ -112,4 +113,166 @@ export async function enviarLoDeExistenciaAction(e: {
   );
   if (r.ok) avisarDespues(e.pedidoId);
   return r;
+}
+
+// ---------------------------------------------------------------------------
+// Fase 5 · pantalla «Preventas» (spec preventas §3 a §6). El rol lo revisa la BD
+// en cada RPC; «Cerrar ahora» y «Pasar a existencia» escriben en productos con la
+// sesión (RLS, como el editor de 3j) y revisan el rol aquí.
+// ---------------------------------------------------------------------------
+
+/** Respuesta de la llegada por producto y de su vista previa (Tarea 3 de la fase 5). */
+export interface ResultadoLlegada {
+  variante_id: string;
+  piezas_llegaron: number;
+  reparto: {
+    pedido_id: string;
+    numero: string;
+    item_id: string;
+    piezas: number;
+    estado: "guardadas" | "completa" | "lista";
+  }[];
+  disponible: number;
+  revisar_primero: string[];
+  vista_previa?: boolean;
+}
+
+/** Vista previa del reparto: corre el reparto real y lo deshace (no deja cambios). */
+export async function vistaPreviaLlegadaAction(e: {
+  varianteId: string;
+  piezas: number;
+}): Promise<ResultadoPanel<ResultadoLlegada>> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  return resolverRpc<ResultadoLlegada>(
+    await supabase.rpc("vista_previa_llegada_producto", {
+      p_variante_id: e.varianteId,
+      p_piezas_llegaron: e.piezas,
+    }),
+  );
+}
+
+/**
+ * «Registrar llegada» por producto (spec §3): suma las piezas y las reparte en
+ * orden de compra (D6). Con 0 piezas es «Repartir» lo que ya estaba disponible.
+ */
+export async function registrarLlegadaProductoAction(e: {
+  varianteId: string;
+  piezas: number;
+  nota: string;
+}): Promise<ResultadoPanel<ResultadoLlegada>> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  const r = resolverRpc<ResultadoLlegada>(
+    await supabase.rpc("registrar_llegada_producto", {
+      p_variante_id: e.varianteId,
+      p_piezas_llegaron: e.piezas,
+      p_nota: e.nota.trim() || undefined,
+    }),
+  );
+  if (r.ok) {
+    revalidateTag("productos", "max");
+    avisarDespues();
+  }
+  return r;
+}
+
+/** «Saltar» en la fila (D6; solo administradora): lo guardado pasa a la siguiente. */
+export async function saltarEnFilaAction(e: { itemId: string; motivo: string }): Promise<ResultadoPanel> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  const r = resolverRpc(await supabase.rpc("saltar_en_fila", { p_item_id: e.itemId, p_motivo: e.motivo.trim() }));
+  if (r.ok) avisarDespues();
+  return r;
+}
+
+/** «Cambiar fecha» (spec §4): encola «Nueva fecha estimada»; no mueve la llegada prometida. */
+export async function cambiarFechaEstimadaAction(e: {
+  productoId: string;
+  fecha: string;
+  nota: string;
+}): Promise<ResultadoPanel> {
+  await exigirMismoOrigen();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(e.fecha)) return fallo("FECHA_INVALIDA");
+  const supabase = await createClient();
+  const r = resolverRpc(
+    await supabase.rpc("cambiar_fecha_estimada", {
+      p_producto_id: e.productoId,
+      p_fecha: e.fecha,
+      p_nota: e.nota.trim() || undefined,
+    }),
+  );
+  if (r.ok) {
+    revalidateTag("productos", "max");
+    avisarDespues();
+  }
+  return r;
+}
+
+/** «Cancelar por el proveedor» (spec §5): a todas las clientas; salta los comprobantes en revisión. */
+export async function cancelarPreventaProductoAction(e: {
+  productoId: string;
+  nota: string;
+}): Promise<ResultadoPanel<{ cancelados: number; revisar_primero: string[]; errores: { numero: string; error: string }[] }>> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  const r = resolverRpc<{ cancelados: number; revisar_primero: string[]; errores: { numero: string; error: string }[] }>(
+    await supabase.rpc("cancelar_preventa_producto", { p_producto_id: e.productoId, p_nota: e.nota.trim() }),
+  );
+  if (r.ok) {
+    revalidateTag("productos", "max");
+    avisarDespues();
+  }
+  return r;
+}
+
+/** «Cerrar ahora» (spec §5): desde este instante ya no se aparta (el cierre queda 2 s atrás, supuesto 20). */
+export async function cerrarPreventaAhoraAction(productoId: string): Promise<ResultadoPanel> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  if (!(await esPersonal(supabase, ["administradora"]))) return fallo("ROL_INSUFICIENTE");
+  const { error } = await supabase
+    .from("productos")
+    // 2 s atrás: ver el supuesto 20 (un reloj adelantado dejaría el cierre en el futuro y «Avísame» avisaría «se abrió»).
+    .update({ preventa_cierre_en: new Date(Date.now() - 2_000).toISOString() })
+    .eq("id", productoId)
+    .eq("es_preventa", true);
+  if (error) return fallo("ERROR_DESCONOCIDO");
+  revalidateTag("productos", "max");
+  return { ok: true, datos: {} };
+}
+
+/**
+ * «Pasar a existencia» (spec §6; pedido confiable §8.6): solo sin renglones de
+ * preventa abiertos. Deja el producto de contado y limpia lo de preventa (los CHECK
+ * de la 0036 exigen contado sin anticipo).
+ */
+export async function pasarAExistenciaAction(productoId: string): Promise<ResultadoPanel> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  if (!(await esPersonal(supabase, ["administradora"]))) return fallo("ROL_INSUFICIENTE");
+  const abiertas = await contarPreventasAbiertas(supabase, productoId);
+  if (abiertas === null) return fallo("ERROR_DESCONOCIDO");
+  if (abiertas > 0) {
+    return {
+      ok: false,
+      codigo: "PREVENTAS_ABIERTAS",
+      error: `Todavía hay ${abiertas} renglón(es) de preventa sin llegar ni cancelar. Pásala a existencia cuando lleguen o se cancelen.`,
+    };
+  }
+  const { error } = await supabase
+    .from("productos")
+    .update({
+      es_preventa: false,
+      anticipo_pct: null,
+      anticipo_minimo_monto: null,
+      fecha_estimada_llegada: null,
+      preventa_cierre_en: null,
+      preventa_cupo: null,
+      preventa_limite_por_persona: null,
+    })
+    .eq("id", productoId);
+  if (error) return fallo("ERROR_DESCONOCIDO");
+  revalidateTag("productos", "max");
+  return { ok: true, datos: {} };
 }

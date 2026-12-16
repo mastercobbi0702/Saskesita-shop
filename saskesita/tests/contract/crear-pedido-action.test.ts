@@ -229,3 +229,35 @@ describe("3h · crearPedidoAction", () => {
     expect(m.capturarError).not.toHaveBeenCalled();
   });
 });
+
+describe("fase 5 · crearPedidoAction con cierre, cupo y límite", () => {
+  const err = (message: string, details: object) => ({
+    data: null,
+    error: { code: "P0001", message, details: JSON.stringify(details) },
+  });
+
+  it("cupo: mensaje con los lugares y el ajuste del carrito, sin alertar", async () => {
+    admin.rpc.mockImplementation(async (n: string) =>
+      n === "crear_pedido"
+        ? err("PREVENTA_SIN_CUPO", { producto: "Figura", variantes: ["v2"], lugares: 1 })
+        : { data: null, error: null },
+    );
+    expect(await crearPedidoAction(ENTRADA)).toEqual({
+      ok: false,
+      error: "Solo queda 1 lugar en esta preventa (Figura).",
+      ajuste: { varianteIds: ["v2"], maximo: 1 },
+    });
+    expect(m.capturarError).not.toHaveBeenCalled();
+  });
+
+  it("límite por persona y cierre", async () => {
+    admin.rpc.mockImplementation(async () => err("PREVENTA_LIMITE_PERSONA", { producto: "Figura", variantes: ["v2"], limite: 2, ya: 2 }));
+    expect(await crearPedidoAction(ENTRADA)).toMatchObject({
+      ok: false,
+      error: "Puedes apartar hasta 2 piezas de este producto (Figura); ya tienes 2.",
+      ajuste: { maximo: 0 },
+    });
+    admin.rpc.mockImplementation(async () => err("PREVENTA_CERRADA", { producto: "Figura", variantes: ["v2"] }));
+    expect(await crearPedidoAction(ENTRADA)).toMatchObject({ ok: false, error: "Esta preventa ya cerró (Figura)." });
+  });
+});
