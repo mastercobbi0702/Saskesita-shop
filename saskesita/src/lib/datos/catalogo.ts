@@ -2,6 +2,7 @@ import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { crearClientePublico } from "@/lib/supabase/publico";
 import { formatearPrecio } from "@/lib/formato";
+import { log } from "@/lib/log";
 import { REVALIDATE_CATALOGO_S, REVALIDATE_ESTABLE_S } from "@/lib/constantes";
 import type { Producto } from "@/components/tienda/TarjetaProducto";
 import type { AtributoFicha } from "@/types/database";
@@ -83,6 +84,10 @@ interface RowCategoria {
   slug: string;
   icono?: string | null;
 }
+interface RowEtiqueta {
+  nombre: string;
+  slug: string;
+}
 interface RowProducto {
   id: string;
   nombre: string;
@@ -99,6 +104,12 @@ interface RowProducto {
   imagenes?: string[] | null;
   categorias: RowCategoria | RowCategoria[] | null;
   variantes: RowVariante[] | null;
+  // M1 (fase 7a): solo en la ficha; ausentes en la versión de compatibilidad.
+  escala?: string | null;
+  altura_cm?: number | null;
+  material?: string | null;
+  fabricante?: RowEtiqueta | RowEtiqueta[] | null;
+  franquicia?: RowEtiqueta | RowEtiqueta[] | null;
 }
 
 /** Normaliza un embed que puede venir como objeto o arreglo (Supabase). */
@@ -355,6 +366,11 @@ export interface VarianteDetalle {
   /** Detalles del empaque (A.5, RL-13). */
   detallesEmpaque: string | null;
 }
+/** Fabricante o serie de un producto, como lo muestra la ficha. */
+export interface EtiquetaFicha {
+  nombre: string;
+  slug: string;
+}
 export interface ProductoDetalle {
   id: string;
   nombre: string;
@@ -375,6 +391,37 @@ export interface ProductoDetalle {
   imagenes: string[];
   variantes: VarianteDetalle[];
   stockTotal: number;
+  /** M1 (Sección 6 §1.2). null si no hay dato o si la base aún no tiene M1. */
+  fabricante: EtiquetaFicha | null;
+  franquicia: EtiquetaFicha | null;
+  escala: string | null;
+  alturaCm: number | null;
+  material: string | null;
+}
+
+/** Lo que la ficha leía antes de M1: la versión de compatibilidad cae aquí. */
+const SELECT_FICHA_ANTERIOR =
+  "id,nombre,slug,descripcion,marca,atributos,precio_base,es_preventa,anticipo_pct,anticipo_minimo_monto,pais_origen,fecha_estimada_llegada,imagenes,categorias(nombre,slug,icono),variantes(id,talla,color,sku,precio_override,activo,detalles_empaque,inventario(stock_actual,stock_reservado))";
+
+/** Ficha con el modelo de M1: especificaciones, fabricante y serie. */
+const SELECT_FICHA = `${SELECT_FICHA_ANTERIOR},escala,altura_cm,material,fabricante:fabricantes(nombre,slug),franquicia:franquicias(nombre,slug)`;
+
+/** ¿La base todavía no tiene M1? 42703: columna inexistente; PGRST200: relación (embed) inexistente. */
+function esEsquemaFaltante(error: { code?: string } | null): boolean {
+  return error?.code === "42703" || error?.code === "PGRST200";
+}
+
+function leerFicha(
+  supabase: NonNullable<ReturnType<typeof crearClientePublico>>,
+  slug: string,
+  columnas: string,
+) {
+  return supabase
+    .from("productos")
+    .select(columnas)
+    .eq("slug", slug)
+    .eq("estado", "activo")
+    .maybeSingle();
 }
 
 /** Detalle de producto por slug (sin caché, uso interno). */
@@ -383,17 +430,26 @@ async function obtenerProductoPorSlugImpl(
 ): Promise<ProductoDetalle | null> {
   const supabase = crearClientePublico();
   if (!supabase) return null;
-  const { data } = await supabase
-    .from("productos")
-    .select(
-      "id,nombre,slug,descripcion,marca,atributos,precio_base,es_preventa,anticipo_pct,anticipo_minimo_monto,pais_origen,fecha_estimada_llegada,imagenes,categorias(nombre,slug,icono),variantes(id,talla,color,sku,precio_override,activo,detalles_empaque,inventario(stock_actual,stock_reservado))",
-    )
-    .eq("slug", slug)
-    .eq("estado", "activo")
-    .maybeSingle();
 
+  let { data, error } = await leerFicha(supabase, slug, SELECT_FICHA);
+  // shortcut: versión de compatibilidad de M1 (Sección 6 §1.7); se quita en un PR
+  // aparte cuando /api/health lleve días en verde con M1 aplicada en producción.
+  if (error && esEsquemaFaltante(error)) {
+    log("error", "catalogo.migracion_faltante", {
+      codigo: error.code,
+      consulta: "ficha",
+    });
+    ({ data, error } = await leerFicha(supabase, slug, SELECT_FICHA_ANTERIOR));
+  }
+  // Un error NO se vuelve null: unstable_cache guardaría ese null 60 s y la
+  // ficha daría 404 aunque el producto exista. Lanzar deja que actúe error.tsx.
+  if (error) {
+    throw new Error(
+      `obtenerProductoPorSlug(${slug}): ${error.code ?? ""} ${error.message}`,
+    );
+  }
   if (!data) return null;
-  const row = data as RowProducto;
+  const row = data as unknown as RowProducto;
   const cat = uno(row.categorias);
 
   const variantes: VarianteDetalle[] = (row.variantes ?? [])
@@ -427,12 +483,18 @@ async function obtenerProductoPorSlugImpl(
     imagenes: row.imagenes ?? [],
     variantes,
     stockTotal: variantes.reduce((s, v) => s + v.stock, 0),
+    fabricante: uno(row.fabricante),
+    franquicia: uno(row.franquicia),
+    escala: row.escala ?? null,
+    alturaCm: row.altura_cm ?? null,
+    material: row.material ?? null,
   };
 }
 
 /**
- * Obtiene un producto activo por su slug, con variantes e inventario
- * (cacheada 60 s). El slug entra en la clave (vía argumentos) y en los tags,
+ * Obtiene un producto activo por su slug, con variantes, inventario y el modelo
+ * de M1 (cacheada 60 s). Devuelve null solo si no existe; un error de la base
+ * LANZA (no se cachea). El slug entra en la clave (vía argumentos) y en los tags,
  * por si más adelante se quiere invalidar un producto puntual con
  * `revalidateTag(["producto", slug])`.
  */

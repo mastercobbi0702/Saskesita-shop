@@ -64,6 +64,7 @@ vi.stubGlobal("window", { location: { reload: recarga, assign: asigna, search: "
 
 const PRODUCTO = {
   id: "p1", nombre: "Pluma", slug: "pluma", descripcion: null, marca: null, atributos: [],
+  clasificacion: { fabricanteId: null, franquiciaId: null, escala: null, alturaCm: null, material: null },
   categoriaId: null, precioBase: 50, estado: "borrador" as const, esPreventa: false,
   anticipoPct: null, anticipoMinimoMonto: null, fechaEstimadaLlegada: null, paisOrigen: null,
   imagenes: [], variantes: [],
@@ -92,7 +93,7 @@ const CASOS: [string, () => () => void][] = [
     "FormularioProducto (edición)",
     () => {
       const botones = buscar(
-        FormularioProducto({ categorias: [], producto: PRODUCTO }),
+        FormularioProducto({ categorias: [], fabricantes: [], series: [], producto: PRODUCTO }),
         (n) => n.type === "button" && typeof n.props?.onClick === "function",
       );
       return () => (botones.at(-1)!.props!.onClick as () => void)(); // el último es «Guardar cambios»
@@ -102,7 +103,7 @@ const CASOS: [string, () => () => void][] = [
     "FormularioProducto (alta)",
     () => {
       const botones = buscar(
-        FormularioProducto({ categorias: [] }),
+        FormularioProducto({ categorias: [], fabricantes: [], series: [] }),
         (n) => n.type === "button" && typeof n.props?.onClick === "function",
       );
       return () => (botones.at(-1)!.props!.onClick as () => void)();

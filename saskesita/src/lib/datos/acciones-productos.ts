@@ -12,6 +12,10 @@ import type {
   EstadoProducto,
 } from "@/types/database";
 import type { Json } from "@/types/supabase";
+import {
+  prepararClasificacion,
+  type ClasificacionInput,
+} from "@/lib/datos/clasificacion-producto";
 
 /**
  * Server Actions del alta y edición de productos (catálogo del panel).
@@ -51,7 +55,11 @@ export interface ProductoInput {
   nombre: string;
   slug: string;
   descripcion: string | null;
-  marca: string | null;
+  /**
+   * Fabricante, serie y especificaciones (M1). La marca ya no se escribe a
+   * mano: solo se copia del fabricante al elegirlo (Sección 6 §2.9).
+   */
+  clasificacion: ClasificacionInput;
   atributos: AtributoFicha[];
   categoriaId: string | null;
   precioBase: number;
@@ -161,6 +169,26 @@ function sanearAtributos(atributos: AtributoFicha[] | undefined): Json {
   return limpios as unknown as Json;
 }
 
+/**
+ * Marca espejo (Sección 6 §2.9): solo se escribe `marca` cuando se elige un
+ * fabricante; sin fabricante, la marca heredada no se toca.
+ */
+async function marcaDeFabricante(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  fabricanteId: string | null,
+): Promise<{ ok: true; marca?: string } | { ok: false; error: string }> {
+  if (!fabricanteId) return { ok: true };
+  const { data } = await supabase
+    .from("fabricantes")
+    .select("nombre")
+    .eq("id", fabricanteId)
+    .maybeSingle();
+  if (!data) {
+    return { ok: false, error: "El fabricante elegido ya no existe. Recarga la página." };
+  }
+  return { ok: true, marca: data.nombre };
+}
+
 export async function crearProductoAction(
   datos: ProductoInput,
 ): Promise<ResultadoCrear> {
@@ -174,7 +202,15 @@ export async function crearProductoAction(
   const errorValidacion = validarProducto(datos);
   if (errorValidacion) return { ok: false, error: errorValidacion };
 
+  const clasificacion = prepararClasificacion(datos.clasificacion);
+  if (!clasificacion.ok) return { ok: false, error: clasificacion.error };
+
   const supabase = await createClient();
+  const espejo = await marcaDeFabricante(
+    supabase,
+    clasificacion.valor.fabricante_id,
+  );
+  if (!espejo.ok) return { ok: false, error: espejo.error };
 
   const slug = datos.slug.trim()
     ? await generarSlug(datos.slug)
@@ -206,8 +242,10 @@ export async function crearProductoAction(
       fecha_estimada_llegada: fechaLlegada,
       pais_origen: textoOpcional(datos.paisOrigen),
       imagenes: datos.imagenes ?? [],
-      marca: textoOpcional(datos.marca),
       atributos: sanearAtributos(datos.atributos),
+      ...clasificacion.valor,
+      // Sin fabricante, `marca` no va en el insert/update (§2.9).
+      ...(espejo.marca ? { marca: espejo.marca } : {}),
     })
     .select("id")
     .single<{ id: string }>();
@@ -300,7 +338,15 @@ export async function actualizarProductoAction(
   const errorValidacion = validarProducto(datos);
   if (errorValidacion) return { ok: false, error: errorValidacion };
 
+  const clasificacion = prepararClasificacion(datos.clasificacion);
+  if (!clasificacion.ok) return { ok: false, error: clasificacion.error };
+
   const supabase = await createClient();
+  const espejo = await marcaDeFabricante(
+    supabase,
+    clasificacion.valor.fabricante_id,
+  );
+  if (!espejo.ok) return { ok: false, error: espejo.error };
 
   // §8.6: no pasa a contado un producto con preventas abiertas.
   if (!datos.esPreventa) {
@@ -346,8 +392,10 @@ export async function actualizarProductoAction(
       fecha_estimada_llegada: fechaLlegada,
       pais_origen: textoOpcional(datos.paisOrigen),
       imagenes: datos.imagenes ?? [],
-      marca: textoOpcional(datos.marca),
       atributos: sanearAtributos(datos.atributos),
+      ...clasificacion.valor,
+      // Sin fabricante, `marca` no va en el insert/update (§2.9).
+      ...(espejo.marca ? { marca: espejo.marca } : {}),
     })
     .eq("id", id);
 

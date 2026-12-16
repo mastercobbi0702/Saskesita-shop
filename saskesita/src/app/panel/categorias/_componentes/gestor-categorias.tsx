@@ -9,6 +9,7 @@ import {
   type CategoriaInput,
 } from "@/lib/datos/acciones-categorias";
 import type { CategoriaAdmin } from "@/lib/datos/categorias-admin";
+import { generarSlug } from "@/lib/datos/etiquetas-catalogo";
 
 /**
  * Gestor de categorías (Client Component): formulario de alta/edición arriba y
@@ -69,6 +70,19 @@ export function GestorCategorias({
     setError(null);
     if (!form.nombre.trim()) {
       setError("El nombre de la categoría es obligatorio.");
+      return;
+    }
+    // Cambiar el slug de una categoría con productos rompe los enlaces que ya
+    // se compartieron (Sección 6 §2.9).
+    const original = categorias.find((c) => c.id === editId);
+    if (
+      original &&
+      original.numProductos > 0 &&
+      generarSlug(form.slug.trim() || form.nombre) !== original.slug &&
+      !window.confirm(
+        `«${original.nombre}» tiene ${original.numProductos} producto(s): el enlace anterior dejará de mostrar productos. ¿Continuar?`,
+      )
+    ) {
       return;
     }
     startTransition(async () => {

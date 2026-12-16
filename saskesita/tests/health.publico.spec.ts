@@ -4,8 +4,9 @@ import { test, expect } from "./fixtures";
  * Endpoint de salud (`GET /api/health`, SRE-04 · C-042), sin sesión.
  *
  * Con la Supabase local ARRIBA debe responder 200 verificando el CAMINO DEL
- * DINERO —no solo la BD—: `db`, `checkout` (RPC de config) y `catalogo` en
- * "ok", más `pagos` (informativo). Sin filtrar detalles internos. Solo lectura.
+ * DINERO —no solo la BD—: `db`, `checkout` (RPC de config), `catalogo` y
+ * `modelo_catalogo` (M1 leído como anónimo) en "ok", más `pagos`
+ * (informativo). Sin filtrar detalles internos. Solo lectura.
  */
 
 test.describe("Salud (/api/health)", () => {
@@ -21,6 +22,7 @@ test.describe("Salud (/api/health)", () => {
         db: string;
         checkout: string;
         catalogo: string;
+        modelo_catalogo: string;
         pagos: string;
       };
       ts: string;
@@ -30,6 +32,8 @@ test.describe("Salud (/api/health)", () => {
     // C-042: el health verifica que la ruta de cobro y el catálogo respondan.
     expect(cuerpo.checks.checkout).toBe("ok");
     expect(cuerpo.checks.catalogo).toBe("ok");
+    // Fase 7a: el modelo de M1 visible como anónimo (sin él, 503).
+    expect(cuerpo.checks.modelo_catalogo).toBe("ok");
     // `pagos` es informativo: "ok" o "sin_configurar" (ambos válidos).
     expect(["ok", "sin_configurar"]).toContain(cuerpo.checks.pagos);
 
@@ -57,6 +61,6 @@ test.describe("Salud (/api/health)", () => {
     expect(typeof cuerpo.activo).toBe("boolean");
     expect(
       Object.keys(cuerpo.checks as Record<string, unknown>).sort(),
-    ).toEqual(["catalogo", "checkout", "db", "pagos"]);
+    ).toEqual(["catalogo", "checkout", "db", "modelo_catalogo", "pagos"]);
   });
 });

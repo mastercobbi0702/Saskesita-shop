@@ -109,6 +109,12 @@ export async function limpiarPorMarca(): Promise<void> {
     `delete from public.inventario where variante_id in ${va}`,
     `delete from public.variantes where producto_id in (select id from public.productos where slug like $1)`,
     `delete from public.productos where slug like $1`,
+    // M1: fabricantes y series de prueba. Con session_replication_role=replica
+    // las FK no actúan, así que primero se sueltan las referencias que queden.
+    `update public.productos set fabricante_id = null where fabricante_id in (select id from public.fabricantes where slug like $1)`,
+    `update public.productos set franquicia_id = null where franquicia_id in (select id from public.franquicias where slug like $1)`,
+    `delete from public.fabricantes where slug like $1`,
+    `delete from public.franquicias where slug like $1`,
     `delete from public.direcciones where cliente_id in ${cl}`,
     `delete from public.usuarios_admin where email like $1`,
     `delete from public.clientes where email like $1`,

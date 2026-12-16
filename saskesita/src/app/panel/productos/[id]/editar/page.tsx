@@ -5,6 +5,7 @@ import {
   listarCategorias,
   obtenerProductoParaEditar,
 } from "@/lib/datos/productos-admin";
+import { listarOpcionesEtiqueta } from "@/lib/datos/etiquetas-admin";
 import { EncabezadoPanel } from "../../../_componentes/etiquetas";
 import {
   FormularioProducto,
@@ -24,9 +25,11 @@ export default async function PaginaEditarProducto({
 
   const { id } = await params;
 
-  const [categorias, producto] = await Promise.all([
+  const [categorias, producto, fabricantes, series] = await Promise.all([
     listarCategorias(),
     obtenerProductoParaEditar(id),
+    listarOpcionesEtiqueta("fabricantes"),
+    listarOpcionesEtiqueta("franquicias"),
   ]);
 
   if (!producto) {
@@ -50,6 +53,7 @@ export default async function PaginaEditarProducto({
     paisOrigen: producto.paisOrigen,
     imagenes: producto.imagenes,
     variantes: producto.variantes,
+    clasificacion: producto.clasificacion,
   };
 
   return (
@@ -64,7 +68,12 @@ export default async function PaginaEditarProducto({
 
       <EncabezadoPanel titulo="Editar producto" subtitulo={producto.nombre} />
 
-      <FormularioProducto categorias={categorias} producto={inicial} />
+      <FormularioProducto
+        categorias={categorias}
+        fabricantes={fabricantes}
+        series={series}
+        producto={inicial}
+      />
     </div>
   );
 }

@@ -38,7 +38,7 @@ test.describe("E2E · Configuración de la fase 3", () => {
     await sql("delete from public.avisos where tipo = 'prueba' and creado_en >= $1", [inicio]);
     // La config está cacheada con el tag «config»: se refresca si el entorno trae CRON_SECRET (3f).
     if (process.env.CRON_SECRET) {
-      await fetch("http://localhost:3000/api/cron/revalidar-config", {
+      await fetch(`${test.info().project.use.baseURL ?? "http://localhost:3000"}/api/cron/revalidar-config`, {
         headers: { authorization: `Bearer ${process.env.CRON_SECRET}` },
       }).catch(() => undefined);
     }
