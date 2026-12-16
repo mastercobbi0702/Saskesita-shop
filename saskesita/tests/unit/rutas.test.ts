@@ -72,6 +72,34 @@ describe("rutaInternaSegura · valores rechazados (caen al por defecto)", () => 
   });
 });
 
+// B1 T4 (H-B1-N2): /verificar-2fa usa el `redirect` de la dirección. Todo lo
+// que el navegador podría convertir en otro dominio cae al valor por omisión.
+describe("rutaInternaSegura · redirección abierta (B1 T4)", () => {
+  it.each([
+    ["tabulador", "/\t/evil.com"],
+    ["salto de línea", "/\n/evil.com"],
+    ["espacio", "/ /evil.com"],
+    ["barra invertida al inicio", "/\\evil.com"],
+    ["barra invertida en medio", "/panel\\..\\x"],
+    ["más de 2048 caracteres", `/${"a".repeat(2048)}`],
+    ["cadena vacía", ""],
+  ])("rechaza %s y cae al por defecto", (_caso, valor) => {
+    expect(rutaInternaSegura(valor, "/panel")).toBe("/panel");
+  });
+
+  it("acepta /%5C%5Cevil.com: es una ruta del mismo origen", () => {
+    expect(rutaInternaSegura("/%5C%5Cevil.com", "/panel")).toBe(
+      "/%5C%5Cevil.com",
+    );
+  });
+
+  it("conserva la consulta tal cual", () => {
+    expect(rutaInternaSegura("/panel/pedidos?estado=pagado", "/cuenta")).toBe(
+      "/panel/pedidos?estado=pagado",
+    );
+  });
+});
+
 describe("rutaInternaSegura · destino por defecto personalizado", () => {
   it("usa el porDefecto indicado cuando el valor es inseguro", () => {
     expect(rutaInternaSegura("https://evil.com", "/panel")).toBe("/panel");

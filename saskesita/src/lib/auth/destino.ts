@@ -39,3 +39,33 @@ export async function resolverDestino(
   const seguro = nextCrudo ? rutaInternaSegura(nextCrudo, "") : "";
   return seguro || destinoTrasEntrar(supabase);
 }
+
+/**
+ * Destino al entrar con correo y contraseña, ya con la verificación en dos
+ * pasos en cuenta (B1 T4): si el destino es del panel y la sesión recién
+ * creada es aal1 con un factor verificado, primero va a `/verificar-2fa`, con
+ * el destino en `redirect`.
+ *
+ * El proxy ya pide el código en `/panel`, pero si la Server Action redirige a
+ * `/panel`, Next pide esa ruta por dentro, sigue la redirección del proxy y
+ * deja la dirección en `/panel` con la pantalla del código. Si no se puede
+ * leer el nivel, se deja el destino: el proxy sigue pidiendo el código.
+ * `jwt` es el `access_token` de la sesión nueva.
+ */
+export async function destinoConSegundoPaso(
+  supabase: SupabaseClient<Database>,
+  destino: string,
+  jwt: string | undefined,
+): Promise<string> {
+  if (!destino.startsWith("/panel")) return destino;
+  try {
+    const { data, error } =
+      await supabase.auth.mfa.getAuthenticatorAssuranceLevel(jwt);
+    if (!error && data?.currentLevel === "aal1" && data.nextLevel === "aal2") {
+      return `/verificar-2fa?redirect=${encodeURIComponent(destino)}`;
+    }
+  } catch {
+    /* el proxy pide el código de todos modos */
+  }
+  return destino;
+}

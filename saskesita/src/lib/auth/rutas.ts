@@ -1,11 +1,18 @@
+/** Largo máximo aceptado para un destino; más largo no es una ruta nuestra. */
+const LARGO_MAXIMO = 2048;
+/** Origen ficticio para resolver la ruta sin depender del dominio real. */
+const BASE = "http://interno.invalid";
+
 /**
  * Devuelve una ruta interna segura para redirigir tras autenticación.
  *
  * Acepta SOLO rutas relativas del mismo origen: deben empezar con "/" pero no
- * con "//" ni "/\" (que el navegador interpretaría como protocolo-relativas y
- * permitirían saltar a un dominio externo). Tampoco acepta caracteres de
- * control: el navegador borra el tabulador y los saltos de línea, y "/\t/x.com"
- * terminaría siendo "//x.com". Cualquier valor que no cumpla regresa a
+ * con "//" (que el navegador interpretaría como protocolo-relativa y permitiría
+ * saltar a un dominio externo). Rechaza en cualquier posición los caracteres
+ * de control, el espacio y la barra invertida: el navegador borra el tabulador
+ * y los saltos de línea, y trata "\" como "/", así que "/\t/x.com" o "/\x.com"
+ * terminarían siendo "//x.com". Al final resuelve la ruta contra un origen
+ * ficticio y exige que no salga de él. Cualquier valor que no cumpla regresa a
  * `porDefecto`. Previene vulnerabilidades de Open Redirect.
  *
  * Por defecto cae a `/cuenta` porque la mayoría de usuarios son clientes; el
@@ -17,13 +24,25 @@ export function rutaInternaSegura(
   porDefecto = "/cuenta",
 ): string {
   if (
-    typeof valor === "string" &&
-    valor.startsWith("/") &&
-    !valor.startsWith("//") &&
-    !valor.startsWith("/\\") &&
-    !/[\u0000-\u001f\u007f]/.test(valor)
+    typeof valor !== "string" ||
+    valor.length === 0 ||
+    valor.length > LARGO_MAXIMO
   ) {
-    return valor;
+    return porDefecto;
   }
-  return porDefecto;
+  if (
+    !valor.startsWith("/") ||
+    valor.startsWith("//") ||
+    /[\u0000- \u007f\\]/.test(valor)
+  ) {
+    return porDefecto;
+  }
+  try {
+    const url = new URL(valor, BASE);
+    return url.origin === BASE
+      ? url.pathname + url.search + url.hash
+      : porDefecto;
+  } catch {
+    return porDefecto;
+  }
 }

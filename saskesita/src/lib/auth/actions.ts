@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { Provider } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
-import { destinoTrasEntrar } from "@/lib/auth/destino";
+import { destinoConSegundoPaso, destinoTrasEntrar } from "@/lib/auth/destino";
 import { rutaInternaSegura } from "@/lib/auth/rutas";
 import { ipDeCabeceras, limitePorIp } from "@/lib/seguridad/rate-limit";
 import { normalizarCorreo } from "@/lib/validacion";
@@ -90,7 +90,16 @@ export async function iniciarSesion(
   // la tienda web, decide por rol: el personal va al panel (también con 2FA
   // pendiente; ahí se le pide el código) y las clientas, a su cuenta.
   const seguro = redirectCrudo ? rutaInternaSegura(redirectCrudo, "") : "";
-  redirect(seguro || (await destinoTrasEntrar(supabase)));
+  const destino = seguro || (await destinoTrasEntrar(supabase));
+  // Con el código pendiente, directo a /verificar-2fa (B1 T4): así la
+  // dirección del navegador no se queda en /panel.
+  redirect(
+    await destinoConSegundoPaso(
+      supabase,
+      destino,
+      datosLogin.session?.access_token,
+    ),
+  );
 }
 
 /**
