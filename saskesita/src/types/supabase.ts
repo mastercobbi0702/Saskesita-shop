@@ -3107,6 +3107,7 @@ export type Database = {
         }
         Returns: Json
       }
+      soy_personal: { Args: never; Returns: boolean }
       subidas_huerfanas: {
         Args: { p_dias?: number; p_tope?: number }
         Returns: Json

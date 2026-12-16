@@ -5,6 +5,7 @@
 --   dejó la 0009. Borra las `*_escribe_administradora` del catálogo,
 --   `pedidos_update_personal` y las dos de `suscriptores`, y regresa los
 --   permisos de `suscriptores` a anon y authenticated.
+-- - §2: borra soy_personal() (no existía antes de la 0045).
 -- Primero se revierte el código y después esta reversa. Re-ejecutable.
 -- Guía: docs/runbooks/antes-de-encender.md §0045
 begin;
@@ -73,6 +74,9 @@ create policy "productos_img_admin_update" on storage.objects
 drop policy if exists "productos_img_admin_delete" on storage.objects;
 create policy "productos_img_admin_delete" on storage.objects
   for delete to authenticated using (bucket_id = 'productos' and public.es_admin());
+
+-- §2 · soy_personal() es nueva de la 0045.
+drop function if exists public.soy_personal();
 
 notify pgrst, 'reload schema';
 commit;

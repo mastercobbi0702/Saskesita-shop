@@ -45,6 +45,15 @@ describe("rutaInternaSegura · valores rechazados (caen al por defecto)", () => 
     expect(rutaInternaSegura("/\\evil.com")).toBe("/cuenta");
   });
 
+  // El navegador borra el tabulador y los saltos de línea de una URL:
+  // "/\t/evil.com" termina siendo "//evil.com" (B1 T3).
+  it("rechaza caracteres de control, que el navegador quitaría (/\\t/evil.com)", () => {
+    expect(rutaInternaSegura("/\t/evil.com")).toBe("/cuenta");
+    expect(rutaInternaSegura("/\n/evil.com")).toBe("/cuenta");
+    expect(rutaInternaSegura("/\r/evil.com")).toBe("/cuenta");
+    expect(rutaInternaSegura("/cuenta\u0000")).toBe("/cuenta");
+  });
+
   it("rechaza un esquema javascript:", () => {
     expect(rutaInternaSegura("javascript:alert(1)")).toBe("/cuenta");
   });

@@ -21,7 +21,11 @@
 --       acota a estado en la matriz, paquetería y guía. Sin INSERT ni DELETE.
 --   §1e Fotos del catálogo: sube, cambia y borra solo la administradora.
 -- Se conservan los nombres `T_admin_all` (las pruebas los buscan por nombre).
--- No se redefine ninguna función; version_esquema() sigue en 36.
+-- §2 · soy_personal() (F2/9): ¿la sesión es del personal activo? Decide a
+-- dónde va alguien al entrar (/panel o /cuenta) sin mirar el nivel aal; antes
+-- se leía usuarios_admin con RLS es_admin(), que en aal1 con factor da falso y
+-- mandaba al personal con 2FA a /cuenta. Nunca da permisos.
+-- No se redefine ninguna función existente; version_esquema() sigue en 36.
 --
 -- Reversa: supabase/reversa/reversa-0045.sql
 -- Guía: docs/runbooks/antes-de-encender.md §0045
@@ -128,6 +132,17 @@ create policy "productos_img_admin_update" on storage.objects for update to auth
 drop policy if exists "productos_img_admin_delete" on storage.objects;
 create policy "productos_img_admin_delete" on storage.objects for delete to authenticated
   using (bucket_id = 'productos' and (select public.es_administradora()));
+
+-- §2 · ¿La sesión es de alguien del personal activo? Sin mirar el nivel aal:
+--      sirve para decidir a dónde mandar a alguien al entrar, nunca para dar
+--      permisos. Las políticas siguen con es_admin/es_personal, que sí exigen
+--      aal2 cuando hay factor.
+create or replace function public.soy_personal()
+returns boolean language sql stable security definer set search_path = ''
+as $$ select exists (select 1 from public.usuarios_admin ua
+                     where ua.auth_user_id = (select auth.uid()) and ua.activo) $$;
+revoke all on function public.soy_personal() from public, anon, authenticated, service_role;
+grant execute on function public.soy_personal() to authenticated, service_role;
 
 notify pgrst, 'reload schema';
 commit;

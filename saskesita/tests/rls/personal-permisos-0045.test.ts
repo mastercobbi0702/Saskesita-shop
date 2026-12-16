@@ -9,6 +9,8 @@
  *   nadie del personal los escribe directo (van por RPC y triggers).
  * - Pedidos y revisión de pagos: administradora y auxiliar; el almacén no.
  * - Fotos del catálogo (Storage `productos`): solo la administradora.
+ * - §2 (B1 T3, F2/9): `soy_personal()` dice si la sesión es del personal
+ *   activo, también en aal1 con factor; decide el destino al entrar.
  *
  * Cada caso usa la sesión de la persona y la llave pública, y se comprueba
  * también en la BD con service role. Se SALTA sin Supabase local.
@@ -23,9 +25,11 @@ import {
 } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import {
+  comoUsuario,
   conComprobante,
   consultaPg,
   crearPedidoPrueba,
+  enTransaccion,
   type PedidoPrueba,
 } from "../helpers/pedido-confiable";
 import {
@@ -345,5 +349,61 @@ describe.skipIf(!HAY_DB)("0045 §1 · cada rol del personal lee y escribe solo l
               has_table_privilege('authenticated', 'public.suscriptores', 'DELETE') as borra`,
     );
     expect(p).toEqual({ anon: false, escribe: false, lee: true, borra: true });
+  });
+
+  // ───────────────────────── §2 · soy_personal() (F2/9) ─────────────────────────
+  // Decide a dónde va alguien al entrar; no da permisos. A diferencia de
+  // es_admin(), no mira el nivel aal: el personal con 2FA que entra en aal1
+  // debe ir a /panel (ahí se le pide el código), no a /cuenta.
+
+  describe("§2 · soy_personal() dice si la sesión es del personal activo", () => {
+    it("la auxiliar recibe true y la clienta false", async () => {
+      const aux = await yo("auxiliar").sb.rpc("soy_personal");
+      expect(aux.error, aux.error?.message).toBeNull();
+      expect(aux.data).toBe(true);
+      const clienta = await amiga.sb.rpc("soy_personal");
+      expect(clienta.error, clienta.error?.message).toBeNull();
+      expect(clienta.data).toBe(false);
+    });
+
+    it("anon no la puede ejecutar", async () => {
+      const r = await anonimo().rpc("soy_personal");
+      expect(r.error?.message ?? "").toMatch(/permission denied/i);
+      const [p] = await consultaPg<Record<string, boolean>>(
+        `select has_function_privilege('anon', 'public.soy_personal()', 'execute') as anon,
+                has_function_privilege('authenticated', 'public.soy_personal()', 'execute') as auth`,
+      );
+      expect(p).toEqual({ anon: false, auth: true });
+    });
+
+    it("dada de baja (activo = false), la auxiliar recibe false", async () => {
+      const baja = await crearAdmin("auxiliar");
+      expect((await baja.sb.rpc("soy_personal")).data).toBe(true);
+      const { error } = await admin()
+        .from("usuarios_admin")
+        .update({ activo: false })
+        .eq("auth_user_id", baja.userId);
+      expect(error, error?.message).toBeNull();
+      const r = await baja.sb.rpc("soy_personal");
+      expect(r.error, r.error?.message).toBeNull();
+      expect(r.data).toBe(false);
+    });
+
+    it("con un factor verificado y la sesión en aal1: soy_personal sí, es_admin no", async () => {
+      const jefa = yo("administradora");
+      const fila = await enTransaccion(async (c) => {
+        await c.query(
+          `insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at)
+           values (gen_random_uuid(), $1, $2, 'totp', 'verified', now(), now())`,
+          [jefa.userId, `${MARCA}-0045`],
+        );
+        await comoUsuario(c, jefa.userId);
+        const { rows } = await c.query(
+          "select public.soy_personal() as soy_personal, public.es_admin() as es_admin",
+        );
+        return rows[0];
+      });
+      expect(fila).toEqual({ soy_personal: true, es_admin: false });
+    });
   });
 });

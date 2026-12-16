@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { Provider } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+import { destinoTrasEntrar } from "@/lib/auth/destino";
 import { rutaInternaSegura } from "@/lib/auth/rutas";
 import { ipDeCabeceras, limitePorIp } from "@/lib/seguridad/rate-limit";
 import { normalizarCorreo } from "@/lib/validacion";
@@ -39,7 +40,7 @@ async function obtenerOrigen(): Promise<string> {
 
 /**
  * Inicio de sesión con correo y contraseña. Tras éxito redirige al destino
- * indicado (`redirect`) o al panel.
+ * indicado (`redirect`) o, si no hay uno seguro, por rol (`destinoTrasEntrar`).
  */
 export async function iniciarSesion(
   _prev: ResultadoAuth,
@@ -85,27 +86,11 @@ export async function iniciarSesion(
 
   log("info", "auth.login.ok", { userId: datosLogin.user?.id });
 
-  // Si vino un destino explícito (y seguro), respétalo. Si no, decide por rol:
-  // el personal administrativo va al panel; los clientes, a su cuenta.
-  if (redirectCrudo) {
-    redirect(rutaInternaSegura(redirectCrudo));
-  }
-
-  let destino = "/cuenta";
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (user) {
-    const { data: admin } = await supabase
-      .from("usuarios_admin")
-      .select("id")
-      .eq("auth_user_id", user.id)
-      .eq("activo", true)
-      .maybeSingle();
-    if (admin) destino = "/panel";
-  }
-
-  redirect(destino);
+  // Si vino un destino explícito (y seguro), respétalo. Si no, o si saldría de
+  // la tienda web, decide por rol: el personal va al panel (también con 2FA
+  // pendiente; ahí se le pide el código) y las clientas, a su cuenta.
+  const seguro = redirectCrudo ? rutaInternaSegura(redirectCrudo, "") : "";
+  redirect(seguro || (await destinoTrasEntrar(supabase)));
 }
 
 /**
