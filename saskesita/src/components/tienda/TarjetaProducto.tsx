@@ -5,6 +5,7 @@ import EtiquetaEstado from "@/components/tienda/EtiquetaEstado";
 import FotoEnCamino from "@/components/tienda/FotoEnCamino";
 import SegundaFoto from "@/components/tienda/SegundaFoto";
 import { SIZES_REJILLA_4 } from "@/components/tienda/rejillas";
+import IndicadorPendiente from "@/components/ui/IndicadorPendiente";
 import { TEXTO_AVISAME, TEXTO_MOTIVO, type MotivoNoComprable } from "@/lib/tienda/avisame";
 import { estadoTarjeta } from "@/lib/tienda/estado-tarjeta";
 
@@ -134,6 +135,7 @@ export default function TarjetaProducto({
           </div>
           <span className="inline-block border-b border-dorado pb-[3px] text-xs uppercase tracking-[0.12em] text-dorado-osc transition-colors group-hover:border-tinta group-hover:text-tinta">
             {cta}
+            <IndicadorPendiente />
           </span>
         </div>
       </Link>

@@ -9,6 +9,7 @@ import { llegadaEstimada } from "@/lib/checkout/entrega";
 import { avisoMixto } from "@/lib/legales/textos-checkout";
 import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import Boton from "@/components/ui/Boton";
+import IndicadorPendiente from "@/components/ui/IndicadorPendiente";
 import FotoEnCamino from "@/components/tienda/FotoEnCamino";
 import Icono from "@/components/ui/Icono";
 
@@ -257,6 +258,7 @@ export default function ContenidoCarrito({
           className="mt-2 block py-[15px] tracking-[0.1em]"
         >
           Ir a pagar →
+          <IndicadorPendiente />
         </Boton>
 
         {/* El cupón se aplica en el checkout (donde sí funciona): aquí solo
