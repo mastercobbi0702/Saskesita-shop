@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import Icono, { type NombreIcono } from "@/components/ui/Icono";
 
 /** Items de navegación del área de cuenta. */
-const ITEMS: { href: string; icono: string; texto: string }[] = [
-  { href: "/cuenta", icono: "📦", texto: "Mis pedidos" },
-  { href: "/cuenta/preventas", icono: "⏳", texto: "Mis preventas y saldo" },
-  { href: "/cuenta/puntos", icono: "⭐", texto: "Mis puntos" },
-  { href: "/cuenta/datos", icono: "👤", texto: "Mis datos" },
+const ITEMS: { href: string; icono: NombreIcono; texto: string }[] = [
+  { href: "/cuenta", icono: "caja", texto: "Mis pedidos" },
+  { href: "/cuenta/preventas", icono: "reloj", texto: "Mis preventas y saldo" },
+  { href: "/cuenta/puntos", icono: "estrella", texto: "Mis puntos" },
+  { href: "/cuenta/datos", icono: "persona", texto: "Mis datos" },
 ];
 
 /**
@@ -37,9 +38,7 @@ export function NavLateral() {
                 : "border-transparent text-[#4a463f] hover:bg-crema"
             }`}
           >
-            <span className="text-base" aria-hidden>
-              {item.icono}
-            </span>
+            <Icono nombre={item.icono} />
             {item.texto}
           </Link>
         );

@@ -71,6 +71,11 @@ const nextConfig: NextConfig = {
       { source: "/:path*", headers: cabecerasSeguridad },
       { source: "/pedido/:path*", headers: cabecerasPrivadas },
       { source: "/p/:path*", headers: cabecerasPrivadas },
+      // Sección 6 E9: los adornos llevan versión en el nombre; se cachean un año.
+      {
+        source: "/adornos/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
     ];
   },
 };

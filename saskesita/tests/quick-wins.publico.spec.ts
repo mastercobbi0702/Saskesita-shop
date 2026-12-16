@@ -127,12 +127,11 @@ test.describe("Quick wins · header", () => {
   }) => {
     await page.goto("/");
     const header = page.getByRole("banner");
-
-    await expect(
-      header.getByText(/Envío gratis en compras desde/),
-    ).toBeVisible();
+    // La barra es la marquesina: el aviso se lee una vez (la copia es aria-hidden).
     // `pesos(5000)` → "$5,000.00" (el viejo "$5,000" sin decimales ya no).
-    await expect(header.getByText("$5,000.00", { exact: true })).toBeVisible();
+    await expect(
+      header.getByRole("listitem").filter({ hasText: "Envío gratis en compras desde $5,000.00" }),
+    ).toHaveCount(1);
   });
 });
 

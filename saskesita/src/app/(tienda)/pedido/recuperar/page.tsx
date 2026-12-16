@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { FormularioRecuperar } from "@/components/pedido/FormularioRecuperar";
 import { leerTokenViejo } from "@/lib/acceso/cookie";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 
 export const metadata: Metadata = {
   title: "Recupera tu pedido · Saskesita",
@@ -22,7 +23,13 @@ export default async function RecuperarPage({
   const [config, viejo] = await Promise.all([obtenerConfigCheckout(), leerTokenViejo()]);
   return (
     <div className="mx-auto max-w-[560px] px-4 py-10 sm:px-7">
-      <h1 className="font-serif text-[30px] font-medium italic text-tinta">Recupera tu pedido</h1>
+      {/* «Al teléfono» (Sección 3 §5): consultar el pedido. */}
+      <div className="flex items-center gap-4">
+        <span className="relative block h-[72px] w-[72px] shrink-0">
+          <MascotaTrasCarga momento="telefono" tamano={72} chispas={false} className="inset-0" />
+        </span>
+        <h1 className="font-serif text-[30px] font-medium italic text-tinta">Recupera tu pedido</h1>
+      </div>
       {sp.motivo === "vencido" ? (
         <p className="mt-3 text-[14px] text-tinta">
           Tu enlace ya no funciona: venció o lo reemplazaste por uno nuevo.

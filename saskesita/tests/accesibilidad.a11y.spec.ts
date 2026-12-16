@@ -44,6 +44,12 @@ const RUTAS_PUBLICAS = [
 const TAGS_WCAG = ["wcag2a", "wcag2aa", "wcag22aa"];
 
 test.describe("Accesibilidad pública (axe / WCAG)", () => {
+  // La aparición al desplazar (`sk-aparece`, Sección 3 pieza 12) deja las secciones
+  // bajo el pliegue a media opacidad y encogidas hasta que entran en pantalla; axe
+  // no puede evaluar contraste ni tamaño de objetivo en ese estado intermedio.
+  // Se analiza la pose de reposo, la misma que ve quien pide reducir el movimiento.
+  test.use({ reducedMotion: "reduce" });
+
   for (const ruta of RUTAS_PUBLICAS) {
     test(`sin violaciones críticas de a11y en ${ruta}`, async ({ page }) => {
       await page.goto(ruta);

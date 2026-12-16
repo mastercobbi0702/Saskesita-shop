@@ -25,7 +25,7 @@ test.describe("E2E · ficha fase 3: país, empaque y anticipo por monto (3h)", (
     await admin().from("productos").update({ pais_origen: "China" }).eq("id", v.productoId);
 
     await page.goto(`/producto/${await slugDe(v.productoId)}`);
-    await expect(page.getByText("✦ País de origen: China")).toBeVisible();
+    await expect(page.getByText("Fabricado en China")).toBeVisible();
     await expect(page.getByText(/importada de Japón/)).toHaveCount(0);
     await expect(page.getByText("Caja con esquina golpeada")).toBeVisible();
 
@@ -44,7 +44,7 @@ test.describe("E2E · ficha fase 3: país, empaque y anticipo por monto (3h)", (
     const v = await crearVariante({ precio: 1000, stock: 0, esPreventa: true, anticipoMinimoMonto: 250 });
     await page.goto(`/producto/${await slugDe(v.productoId)}`);
     await expect(page.getByText(/Hoy pagas el anticipo\s+mínimo de \$250\.00/)).toBeVisible();
-    await page.getByRole("button", { name: "Reservar con anticipo" }).click();
+    await page.getByRole("button", { name: "Apartar con $250.00" }).click();
     await page.goto("/carrito");
     await expect(page.getByText("Preventa · aparta con $250.00")).toBeVisible();
   });

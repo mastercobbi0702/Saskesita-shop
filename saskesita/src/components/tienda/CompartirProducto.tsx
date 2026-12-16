@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Icono from "@/components/ui/Icono";
 
 /**
  * Botón "Compartir" de la ficha de producto. Si el navegador soporta la Web
@@ -67,7 +68,7 @@ export default function CompartirProducto({
             : "Compartir este producto"
         }
       >
-        🔗 Compartir
+        <Icono nombre="enlace" /> Compartir
       </button>
 
       {/* Sin Web Share API ofrecemos WhatsApp como canal directo. */}
@@ -78,7 +79,7 @@ export default function CompartirProducto({
           rel="noopener noreferrer"
           className={estiloBoton}
         >
-          💬 WhatsApp
+          <Icono nombre="mensaje" /> WhatsApp
         </a>
       )}
 

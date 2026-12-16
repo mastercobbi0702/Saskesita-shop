@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { obtenerTerminos } from "@/lib/datos/terminos";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
@@ -6,6 +7,7 @@ import { pesos } from "@/lib/formato";
 import { NOMBRE_PAQUETERIA } from "@/lib/checkout/entrega";
 import { datosLegales, GRACIA_DIAS, LIQUIDAR_DIAS } from "@/lib/legales/datos-legales";
 import type { Paqueteria } from "@/types/database";
+import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 
 export const metadata: Metadata = {
   title: "Ayuda · Saskesita",
@@ -50,6 +52,19 @@ export default async function AyudaPage() {
           <p className="mt-3 text-gris">
             Todo lo que necesitas saber para comprar con confianza en Saskesita.
           </p>
+          {/* «Al teléfono» (Sección 3 §5). */}
+          <div className="mt-6 flex items-center gap-4 rounded-[16px] border border-linea bg-white p-4">
+            <span className="relative block h-[72px] w-[72px] shrink-0">
+              <MascotaTrasCarga momento="telefono" tamano={72} chispas={false} className="inset-0" />
+            </span>
+            <p className="text-[15px] text-tinta">
+              ¿Dudas? Escríbenos por WhatsApp: el número está en{" "}
+              <Link href="/contacto" className="text-rosa-osc underline">
+                Contacto
+              </Link>
+              .
+            </p>
+          </div>
 
           {/* ── Cómo comprar ── */}
           <h2 className={H2}>Cómo comprar</h2>

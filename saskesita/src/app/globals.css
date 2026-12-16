@@ -112,6 +112,140 @@ h3,
   }
 }
 
+/* ══ Kawaii vivo (Sección 3 · look & feel) ══════════════════════════════════
+   Catálogo de movimiento con prefijo `sk-`. Aquí va lo ESTÁTICO; toda animación
+   vive en el bloque `prefers-reduced-motion: no-preference` de más abajo, así que
+   con «reducir movimiento» no se crea ninguna. Solo transform y opacity (filter
+   solo estático). Lo decorativo termina solo en ≤ 5 s en su pose de reposo
+   (decisión 14, WCAG 2.2.2); solo la marquesina (tiene pausa) y el brillo de
+   carga se repiten. Una estrella por pantalla: un `sk-late` y un `sk-balanceo`.
+   Lo vigilan tests/unit/movimiento-css.test.ts y tests/movimiento.publico.spec.ts. */
+
+/* 1 · Fondo que respira: manchas con blur estático detrás del contenido. Son LUCES
+   (más claras que las superficies donde viven: rosa-suave, crema y beige), no
+   sombras: así el texto pequeño que queda encima nunca pierde contraste AA, ni en
+   su pose de reposo ni a mitad del recorrido. axe no lo ve con `filter: blur`;
+   lo comprueba tests/unit/movimiento-css.test.ts con los colores mezclados. */
+.sk-respira { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.sk-respira__mancha { position: absolute; border-radius: 9999px; filter: blur(28px); opacity: 0.7; }
+.sk-respira__mancha:nth-child(1) { left: -60px; top: -80px; width: 260px; height: 260px; background: #ffffff; }
+.sk-respira__mancha:nth-child(2) { right: -50px; bottom: -70px; width: 220px; height: 220px; background: #fff1d6; }
+.sk-respira__mancha:nth-child(3) { left: 45%; top: 30%; width: 160px; height: 160px; background: #ffe9f0; }
+
+/* 2 · Chispas ✦ (decorativas): fijas con reducir movimiento. */
+.sk-chispas { position: absolute; inset: 0; pointer-events: none; }
+.sk-chispa { position: absolute; font-size: 14px; line-height: 1; color: var(--dorado); }
+.sk-chispa:nth-child(1) { left: 4%; top: 64%; }
+.sk-chispa:nth-child(2) { left: 28%; top: 88%; font-size: 10px; color: var(--rosa-vivo); }
+.sk-chispa:nth-child(3) { left: 66%; top: 72%; }
+.sk-chispa:nth-child(4) { left: 90%; top: 36%; font-size: 11px; color: #e48aac; }
+.sk-chispa:nth-child(5) { left: 50%; top: 2%; font-size: 9px; }
+
+/* 3 · Mascota que se balancea: gira desde los pies. */
+.sk-balanceo { transform-origin: 50% 100%; }
+/* Cuadrada como su caja (tamano × tamano): las poses no lo son y el preflight pone `height: auto`. */
+img[src*="/adornos/mascota/"] { aspect-ratio: 1; }
+
+/* 4 · Botón que late: anillo ::after; se pausa (y se oculta) con :hover y :focus-visible. */
+.sk-late { position: relative; }
+.sk-late::after { content: ""; position: absolute; inset: -4px; border: 2px solid var(--rosa-vivo); border-radius: inherit; opacity: 0; pointer-events: none; }
+
+/* 5 · Punto de estado: fijo; `--vivo` palpita (preventa y paso en curso). */
+.sk-punto { position: relative; display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 9999px; background: var(--rosa-vivo); }
+.sk-punto--verde { background: var(--verde); }
+.sk-punto--vivo::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: inherit; opacity: 0; }
+
+/* 6 · Marquesina de avisos. La pausa es una casilla nativa (role=switch). */
+.sk-marquesina { display: flex; align-items: stretch; overflow: hidden; background: var(--tinta); color: #f4ece0; font-size: 12.5px; letter-spacing: 0.08em; text-transform: uppercase; }
+.sk-marquesina__ventana { flex: 1; min-width: 0; overflow: hidden; }
+.sk-marquesina__cinta { display: flex; width: max-content; }
+.sk-marquesina__pista { display: flex; flex-shrink: 0; justify-content: space-around; gap: 2.5rem; min-width: 100vw; margin: 0; padding: 9px 1.25rem; list-style: none; }
+.sk-marquesina__pista li { white-space: nowrap; }
+.sk-marquesina__pista li::before { content: "✦ "; color: var(--dorado); }
+.sk-marquesina__pausa { order: 2; display: flex; align-items: center; padding: 0 0.9rem; background: var(--tinta); box-shadow: -14px 0 12px var(--tinta); font-size: 11px; cursor: pointer; }
+.sk-marquesina__control:checked + .sk-marquesina__pausa { color: var(--dorado); }
+.sk-marquesina__control:focus-visible + .sk-marquesina__pausa { outline: 2px solid var(--dorado); outline-offset: -3px; }
+
+/* 8 · Corazón de favorito: 6 mini corazones que estallan al marcar. */
+.sk-corazones { position: absolute; inset: 0; pointer-events: none; }
+.sk-corazon { position: absolute; left: 50%; top: 50%; font-size: 10px; line-height: 1; color: var(--rosa-vivo); opacity: 0; }
+.sk-corazon:nth-child(1) { --x: -34px; --y: -26px; }
+.sk-corazon:nth-child(2) { --x: 32px; --y: -28px; }
+.sk-corazon:nth-child(3) { --x: -30px; --y: 26px; }
+.sk-corazon:nth-child(4) { --x: 34px; --y: 22px; }
+.sk-corazon:nth-child(5) { --x: 0px; --y: -40px; }
+.sk-corazon:nth-child(6) { --x: 2px; --y: 38px; }
+
+/* 11 · Esqueleto con brillo: gris fijo con reducir movimiento. */
+.sk-brillo { position: relative; overflow: hidden; background: #f6e8ee; }
+.sk-brillo::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.7), transparent); transform: translateX(-100%); }
+
+/* Agotados visibles (S6-4): foto en gris y banda diagonal decorativa (≥ 4.5:1). */
+.sk-agotado img { filter: grayscale(0.85); opacity: 0.55; }
+.sk-banda { position: absolute; left: -15%; right: -15%; top: 44%; z-index: 1; padding: 6px 0; transform: rotate(-12deg); background: var(--tinta); color: #fff; font-size: 13px; font-weight: 800; letter-spacing: 0.3em; text-align: center; text-transform: uppercase; pointer-events: none; }
+
+/* Segunda foto de la tarjeta: fundido de 0.35 s al pasar el cursor. */
+.sk-foto-b { opacity: 0; transition: opacity 0.35s ease; }
+.group:hover .sk-foto-b { opacity: 1; }
+
+/* Galería de la ficha: deslizar con scroll-snap, sin JS. */
+.sk-galeria { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.sk-galeria::-webkit-scrollbar { display: none; }
+.sk-galeria > * { flex: 0 0 100%; scroll-snap-align: center; scroll-margin-top: 170px; }
+
+/* Con reducir movimiento la marquesina queda fija: todos los avisos, apilados. */
+@media (prefers-reduced-motion: reduce) {
+  .sk-marquesina__copia,
+  .sk-marquesina__control,
+  .sk-marquesina__pausa { display: none; }
+  .sk-marquesina__cinta { width: auto; }
+  .sk-marquesina__pista { flex-wrap: wrap; justify-content: center; gap: 0.25rem 1.5rem; width: 100%; min-width: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sk-respira__mancha:nth-child(1) { animation: sk-respira 4.8s ease-in-out 1; }
+  .sk-respira__mancha:nth-child(2) { animation: sk-respira-b 4.8s ease-in-out 1; }
+  .sk-respira__mancha:nth-child(3) { animation: sk-respira 4.2s ease-in-out 0.4s 1; }
+  .sk-chispa:nth-child(1) { animation: sk-chispa 1.6s ease-out 2 both; }
+  .sk-chispa:nth-child(2) { animation: sk-chispa 1.6s ease-out 0.3s 2 both; }
+  .sk-chispa:nth-child(3) { animation: sk-chispa 1.6s ease-out 0.6s 2 both; }
+  .sk-chispa:nth-child(4) { animation: sk-chispa 1.6s ease-out 0.9s 2 both; }
+  .sk-chispa:nth-child(5) { animation: sk-chispa 1.6s ease-out 1.2s 2 both; }
+  .sk-balanceo { animation: sk-balanceo 3.4s ease-in-out 1; }
+  .sk-late::after { animation: sk-late 2.4s ease-out 0.2s 2; }
+  /* En pausa, no `animation: none`: al quitar el cursor se crearía otra animación de 5 s y volvería a latir. */
+  .sk-late:hover::after,
+  .sk-late:focus-visible::after { animation-play-state: paused; visibility: hidden; }
+  .sk-punto--vivo::after { animation: sk-palpita 1.8s ease-out 2; }
+  .sk-marquesina__cinta { animation: sk-marquesina 16s linear infinite; }
+  .sk-marquesina:hover .sk-marquesina__cinta,
+  .sk-marquesina__control:checked ~ .sk-marquesina__ventana .sk-marquesina__cinta { animation-play-state: paused; }
+  .sk-pop { animation: sk-pop 0.45s ease-out 1; }
+  .sk-corazones--estalla .sk-corazon { animation: sk-estalla 0.7s ease-out 1 forwards; }
+  .sk-brinca { animation: sk-brinca 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) 1; }
+  .sk-palomita { animation: sk-palomita 0.35s ease-out 1 both; }
+  .sk-aviso { animation: sk-aviso 0.35s cubic-bezier(0.3, 1.4, 0.5, 1) 1 both; }
+  .sk-brillo::after { animation: sk-brillo 1.4s ease-in-out infinite; }
+  @supports (animation-timeline: view()) {
+    .sk-aparece { animation: sk-aparece linear both; animation-timeline: view(); animation-range: entry 0% entry 90%; }
+  }
+
+  @keyframes sk-respira { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(60px, 30px) scale(1.25); } }
+  @keyframes sk-respira-b { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-70px, -20px) scale(0.9); } }
+  @keyframes sk-chispa { 0% { opacity: 0; transform: translateY(10px) scale(0.5) rotate(0deg); } 60% { opacity: 1; transform: translateY(-8px) scale(1.15) rotate(150deg); } 100% { opacity: 1; transform: none; } }
+  @keyframes sk-balanceo { 0%, 100% { transform: none; } 25% { transform: translateY(-4px) rotate(-3deg); } 75% { transform: translateY(-7px) rotate(3deg); } }
+  @keyframes sk-late { 0% { opacity: 0.6; transform: scale(0.96); } 70%, 100% { opacity: 0; transform: scale(1.2); } }
+  @keyframes sk-palpita { 0% { opacity: 0.7; transform: scale(1); } 100% { opacity: 0; transform: scale(3); } }
+  @keyframes sk-marquesina { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+  @keyframes sk-pop { 0%, 100% { transform: scale(1); } 40% { transform: scale(1.28); } }
+  @keyframes sk-estalla { 0% { opacity: 1; transform: translate(-50%, -50%) scale(0.4); } 100% { opacity: 0; transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) scale(1.1); } }
+  @keyframes sk-brinca { 0%, 100% { transform: none; } 40% { transform: translateY(-9px) scale(1.2); } }
+  @keyframes sk-palomita { 0% { opacity: 0; transform: scale(0.3); } 100% { opacity: 1; transform: none; } }
+  @keyframes sk-aviso { 0% { opacity: 0; transform: translateY(12px); } 100% { opacity: 1; transform: none; } }
+  @keyframes sk-brillo { to { transform: translateX(100%); } }
+  @keyframes sk-aparece { from { opacity: 0; transform: translateY(14px) scale(0.96); } to { opacity: 1; transform: none; } }
+}
+
 /* ── Móvil: evitar el zoom automático de iOS en los formularios (MOB-01) ──
    Safari en iOS hace zoom al enfocar un campo cuya fuente mide < 16px, lo que
    descoloca el checkout. Forzamos 16px en los campos de texto SOLO en pantallas

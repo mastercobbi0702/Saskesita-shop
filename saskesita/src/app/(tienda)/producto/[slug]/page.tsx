@@ -3,12 +3,12 @@ import type { Metadata } from "next";
 import { OG_BASE } from "@/lib/seo";
 import { descripcionDeRespaldo } from "@/lib/productos/descripcion-ficha";
 import Link from "next/link";
-import Image from "next/image";
 import { notFound } from "next/navigation";
 import TarjetaProducto, {
   type Producto,
 } from "@/components/tienda/TarjetaProducto";
 import SeleccionProducto from "@/components/tienda/SeleccionProducto";
+import GaleriaProducto from "@/components/tienda/GaleriaProducto";
 import PreventaFicha from "@/components/tienda/PreventaFicha";
 import BotonFavorito from "@/components/tienda/BotonFavorito";
 import CompartirProducto from "@/components/tienda/CompartirProducto";
@@ -25,6 +25,8 @@ import { GRACIA_DIAS, LIQUIDAR_DIAS } from "@/lib/legales/datos-legales";
 import { pesos } from "@/lib/formato";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { especificacionesFicha } from "@/lib/catalogo/especificaciones";
+import Icono from "@/components/ui/Icono";
+import { rangoEntrega } from "@/lib/checkout/entrega";
 
 /*
  * NOTA (antes PERF-03): esta ficha tenía ISR (`revalidate = 60`) y
@@ -37,6 +39,9 @@ import { especificacionesFicha } from "@/lib/catalogo/especificaciones";
 /** Base absoluta del sitio: canonical, JSON-LD y botón de compartir. */
 const SITIO =
   process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesitashop.com.mx";
+
+/** Chip de la ficha (Sección 3 §8): serie, categoría y origen. */
+const CHIP = "inline-flex rounded-full border border-linea bg-white px-3 py-[5px] text-[12px] text-tinta";
 
 /**
  * Lectura del producto compartida por generateMetadata y la página dentro del
@@ -123,6 +128,8 @@ export default async function ProductoPage({
 
   // Contado sin stock: agotado (las preventas se reservan aunque no haya stock).
   const agotado = !producto.esPreventa && producto.stockTotal <= 0;
+  // Sección 3 §8: N–M de paquetería salen de `tiempos_entrega`, nunca fijos.
+  const rango = rangoEntrega(config.tiemposEntrega);
   // Métodos de pago anunciados: se ajustan según haya o no Mercado Pago.
   const mpActivo = mercadoPagoActivo(config);
   // Especificaciones tipadas (M1) y atributos libres que no las repiten.
@@ -134,7 +141,6 @@ export default async function ProductoPage({
   // mismos campos que usa `TarjetaProducto` en el listado y en /favoritos).
   const productoTarjeta: Producto = {
     id: producto.id,
-    emoji: producto.emoji,
     categoria: producto.categoriaNombre,
     nombre: producto.nombre,
     precio: formatearPrecio(precioMin),
@@ -147,6 +153,9 @@ export default async function ProductoPage({
         : undefined,
     href: `/producto/${producto.slug}`,
     imagen: producto.imagenes[0] ?? null,
+    imagen2: producto.imagenes[1] ?? null,
+    fechaEstimada: producto.esPreventa ? producto.fechaEstimada : null,
+    motivoNoComprable: agotado ? "agotado" : null,
   };
 
   // Datos estructurados (JSON-LD) para que Google entienda el producto, su
@@ -249,51 +258,13 @@ export default async function ProductoPage({
 
           {/* Producto */}
           <div className="grid grid-cols-1 gap-[54px] pb-[70px] md:grid-cols-[1.05fr_0.95fr]">
-            {/* Galería: fotos reales si existen, si no el emoji en marco */}
-            <div>
-              {producto.imagenes.length > 0 ? (
-                <>
-                  <div className="relative aspect-square overflow-hidden rounded-[12px] border border-linea">
-                    <Image
-                      src={producto.imagenes[0]}
-                      alt={producto.nombre}
-                      fill
-                      sizes="(min-width: 1180px) 576px, (min-width: 768px) 50vw, calc(100vw - 56px)"
-                      // LCP (Sección 6 · E6): eager + fetchPriority y no
-                      // `preload`, porque con streaming el <link rel=preload>
-                      // llegaba tarde (byte ~58 000) y la guía de next/image
-                      // recomienda eager/fetchPriority.
-                      loading="eager"
-                      fetchPriority="high"
-                      className="object-cover"
-                    />
-                  </div>
-                  {producto.imagenes.length > 1 && (
-                    <div className="mt-3 flex flex-wrap gap-3">
-                      {producto.imagenes.slice(1).map((url, i) => (
-                        <div
-                          key={url}
-                          className="relative h-[72px] w-[72px] overflow-hidden rounded-[8px] border border-linea"
-                        >
-                          <Image
-                            src={url}
-                            alt={`${producto.nombre} · imagen ${i + 2}`}
-                            fill
-                            sizes="72px"
-                            className="object-cover"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="relative flex aspect-square items-center justify-center rounded-[12px] border border-linea bg-gradient-to-b from-crema to-beige text-[170px]">
-                  <span className="absolute inset-[18px] rounded-[8px] border border-[rgba(201,168,106,0.5)]" />
-                  {producto.emoji}
-                </div>
-              )}
-            </div>
+            {/* Galería (Sección 3 §8): deslizar, puntos, miniaturas y zoom; sin foto, «Foto en camino». */}
+            <GaleriaProducto
+              fotos={producto.imagenes}
+              nombre={producto.nombre}
+              agotado={agotado}
+              conMascota={producto.esPreventa}
+            />
 
             {/* Información */}
             <div>
@@ -303,6 +274,13 @@ export default async function ProductoPage({
               <h1 className="mb-3 mt-[10px] font-serif text-[38px] font-semibold leading-[1.15]">
                 {producto.nombre}
               </h1>
+
+              {/* Chips de serie, categoría y origen (Sección 3 §8; A.6: «Fabricado en {país}», S15). */}
+              <ul aria-label="Serie, categoría y origen" className="mb-2 flex flex-wrap gap-2">
+                {producto.franquicia ? <li className={CHIP}>{producto.franquicia.nombre}</li> : null}
+                <li className={CHIP}>{producto.categoriaNombre}</li>
+                {producto.paisOrigen ? <li className={CHIP}>Fabricado en {producto.paisOrigen}</li> : null}
+              </ul>
 
               {/* Favorito (lista de deseos) y compartir, junto al título. El
                   ♡ va dentro de un círculo con borde para darle el mismo peso
@@ -321,7 +299,7 @@ export default async function ProductoPage({
               <SeleccionProducto
                 slug={producto.slug}
                 nombre={producto.nombre}
-                emoji={producto.emoji}
+                imagen={producto.imagenes[0] ?? null}
                 categoria={producto.categoriaNombre}
                 esPreventa={producto.esPreventa}
                 anticipoPct={producto.anticipoPct}
@@ -329,13 +307,14 @@ export default async function ProductoPage({
                 fechaEstimada={producto.fechaEstimada}
                 precioBase={producto.precioBase}
                 variantes={producto.variantes}
+                avisoPrivacidadActivo={config.pedidoConfiableActivo}
               />
 
               {/* Bloque de preventa (términos) */}
               {producto.esPreventa && !config.pedidoConfiableActivo && (
                 <div className="my-[18px] rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[16px_18px] text-sm">
                   <div className="mb-1 font-serif text-[16px]">
-                    🎎 Producto en preventa
+                    Producto en preventa
                   </div>
                   {producto.fechaEstimada && (
                     <>
@@ -391,9 +370,24 @@ export default async function ProductoPage({
                 aria-label="Costos de envío"
                 className="my-[18px] rounded-[12px] border border-linea bg-crema p-[16px_18px] text-sm"
               >
-                <div className="mb-2 font-serif text-[16px]">
-                  🚚 Envíos a todo México
+                <div className="mb-2 flex items-center gap-2 font-serif text-[16px]">
+                  <Icono nombre="camion" className="h-5 w-5 text-dorado-osc" />
+                  Envíos a todo México
                 </div>
+                {/* Entrega de lo que está en existencia (Sección 3 §8). La preventa la explica su bloque. */}
+                {!producto.esPreventa ? (
+                  <ul aria-label="Entrega" className="mb-3 flex flex-col gap-1 border-b border-linea pb-3 text-tinta">
+                    {rango ? (
+                      <li>
+                        Paquetería: llega en {rango.min}–{rango.max} días hábiles
+                      </li>
+                    ) : null}
+                    <li>
+                      Acapulco: entrega personal
+                      {config.tiemposEntrega?.acapulco?.trim() ? ` (${config.tiemposEntrega.acapulco.trim()})` : ""}
+                    </li>
+                  </ul>
+                ) : null}
                 <ul className="flex flex-col gap-1 text-gris">
                   <li className="flex justify-between gap-4">
                     <span>Estafeta</span>
@@ -465,14 +459,14 @@ export default async function ProductoPage({
                   rel="noopener noreferrer"
                   className="inline-block border-b border-dorado pb-[3px] text-[13px] tracking-[0.08em] text-dorado-osc hover:border-tinta hover:text-tinta"
                 >
-                  💬 Preguntar por WhatsApp
+                  <Icono nombre="mensaje" /> Preguntar por WhatsApp
                 </a>
               ) : (
                 <Link
                   href="/contacto"
                   className="inline-block border-b border-dorado pb-[3px] text-[13px] tracking-[0.08em] text-dorado-osc hover:border-tinta hover:text-tinta"
                 >
-                  💬 Preguntar por WhatsApp
+                  <Icono nombre="mensaje" /> Preguntar por WhatsApp
                 </Link>
               )}
 
@@ -485,8 +479,6 @@ export default async function ProductoPage({
                     ? "tarjeta, MSI o transferencia"
                     : "transferencia o pago contra entrega"}
                 </span>
-                {/* LFPC 33 (COH-05): el país que dice la caja; sin dato, no se promete un origen. */}
-                {producto.paisOrigen && <span>✦ País de origen: {producto.paisOrigen}</span>}
               </div>
             </div>
           </div>

@@ -8,6 +8,7 @@ import Paginacion from "@/components/ui/Paginacion";
 import { pesos } from "@/lib/formato";
 import { CanjePuntos } from "../_componentes/canje-puntos";
 import { fechaCorta } from "@/lib/fecha-corta";
+import Icono from "@/components/ui/Icono";
 
 export const metadata: Metadata = {
   title: "Mis puntos · Saskesita",
@@ -32,7 +33,7 @@ export default async function PuntosPage({
         Mis puntos
       </h1>
       <p className="mb-6 mt-1 text-sm text-gris">
-        Acumula puntos en cada compra y canjéalos por saldo a favor. 💖
+        Acumula puntos en cada compra y canjéalos por saldo a favor.
       </p>
 
       {/* Saldo de puntos */}
@@ -48,9 +49,7 @@ export default async function PuntosPage({
             ≈ {pesos(puntos)} para tu próxima compra
           </div>
         </div>
-        <span className="text-[60px] opacity-90" aria-hidden>
-          ⭐
-        </span>
+        <Icono nombre="estrella" className="h-14 w-14 opacity-90" />
       </div>
 
       {/* Cómo funcionan */}

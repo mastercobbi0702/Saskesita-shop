@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { enlaceWhatsApp } from "@/lib/contacto";
+import Icono from "@/components/ui/Icono";
 
 export const metadata: Metadata = {
   title: "Contacto · Saskesita",
@@ -48,7 +49,7 @@ export default async function ContactoPage() {
                   rel="noopener noreferrer"
                   className="mt-3 inline-block rounded-[2px] bg-dorado px-[18px] py-[9px] text-[13px] tracking-[0.04em] text-tinta transition-colors hover:bg-dorado-osc hover:text-white"
                 >
-                  💬 Escríbenos por WhatsApp
+                  <Icono nombre="mensaje" /> Escríbenos por WhatsApp
                 </a>
               </div>
             )}

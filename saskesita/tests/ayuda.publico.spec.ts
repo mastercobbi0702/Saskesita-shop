@@ -176,10 +176,12 @@ test.describe("Ayuda (/ayuda)", () => {
     await expect(page.getByText("Pago contra entrega:")).toBeVisible();
     await expect(page.getByText("solo en Acapulco")).toBeVisible();
 
-    // El cierre de la página enlaza a la página de contacto.
+    // El cierre de la página enlaza a la página de contacto (la apertura, con la
+    // mascota «Al teléfono», trae otro enlace igual: por eso `.last()`).
     const contacto = page
       .getByRole("main")
-      .getByRole("link", { name: "Contacto" });
+      .getByRole("link", { name: "Contacto" })
+      .last();
     await expect(contacto).toHaveAttribute("href", "/contacto");
   });
 });

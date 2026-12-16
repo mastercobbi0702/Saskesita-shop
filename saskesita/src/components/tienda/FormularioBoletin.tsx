@@ -22,7 +22,7 @@ export function FormularioBoletin() {
   if (estado.ok) {
     return (
       <p className="text-[13px] text-[#F4ECE0]" role="status">
-        ¡Gracias! Te avisaremos de novedades, preventas y ofertas. 🎀
+        ¡Gracias! Te avisaremos de novedades, preventas y ofertas.
       </p>
     );
   }

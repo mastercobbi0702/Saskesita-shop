@@ -15,16 +15,17 @@ export function LineaTiempo({ pasos, nota }: { pasos: PasoLinea[]; nota?: string
             aria-current={p.estado === "actual" ? "step" : undefined}
             className="flex items-start gap-3 text-[14px]"
           >
-            <span
-              aria-hidden
-              className={`mt-[5px] h-[10px] w-[10px] shrink-0 rounded-full border ${
-                p.estado === "pendiente"
-                  ? "border-linea bg-white"
-                  : p.estado === "actual"
-                    ? "border-rosa-vivo bg-rosa-vivo"
-                    : "border-verde bg-verde"
-              }`}
-            />
+            {p.estado === "actual" ? (
+              // Paso en curso: el punto palpita (Sección 3 §3, pieza 5).
+              <span aria-hidden className="sk-punto sk-punto--vivo mx-px mt-[6px]" />
+            ) : (
+              <span
+                aria-hidden
+                className={`mt-[5px] h-[10px] w-[10px] shrink-0 rounded-full border ${
+                  p.estado === "pendiente" ? "border-linea bg-white" : "border-verde bg-verde"
+                }`}
+              />
+            )}
             <span className={p.estado === "pendiente" ? "text-gris" : "font-medium text-tinta"}>
               {p.etiqueta}
               {p.fecha ? (

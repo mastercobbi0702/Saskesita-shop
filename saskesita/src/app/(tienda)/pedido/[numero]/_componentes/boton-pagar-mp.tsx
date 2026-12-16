@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { iniciarPagoMercadoPagoAction } from "@/lib/datos/acciones-pedido";
 import Boton from "@/components/ui/Boton";
+import Icono from "@/components/ui/Icono";
 
 /**
  * «Pagar ahora» de un pedido de Mercado Pago que aún no se paga (C-005): si el
@@ -38,7 +39,7 @@ export function BotonPagarMP({ numero }: { numero: string }) {
         disabled={pendiente}
         className="block w-full py-[13px] disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {pendiente ? "Abriendo Mercado Pago…" : "💳 Pagar ahora"}
+        {pendiente ? "Abriendo Mercado Pago…" : <><Icono nombre="tarjeta" /> Pagar ahora</>}
       </Boton>
       {error ? (
         <p role="alert" className="mt-2 text-sm text-rojo">

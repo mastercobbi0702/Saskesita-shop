@@ -4,11 +4,11 @@
  * sin porcentaje. Cada preventa pasa al porcentaje permitido inmediato superior.
  * Corre dentro de una transacción que se deshace.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { credencialesPresentes } from "../helpers/entorno";
 import { enTransaccion } from "../helpers/pedido-confiable";
 import { leerSql } from "../helpers/encendido-bd";
-import { crearVariante } from "../helpers/siembra";
+import { crearVariante, limpiarTodo } from "../helpers/siembra";
 
 const CASOS = [
   { nombre: "monto de 120 sobre 300 (40 %) → 50", precio: 300, pct: null, monto: 120, esperado: 50 },
@@ -25,6 +25,11 @@ describe.skipIf(!credencialesPresentes())("normalizar_anticipo_monto_fijo.sql", 
   beforeAll(async () => {
     for (const caso of CASOS) ids.push((await crearVariante({ precio: caso.precio, stock: 0, esPreventa: true })).productoId);
   });
+
+  // Sin esto las 5 preventas de prueba quedaban en el catálogo y desplazaban a las de la semilla en las e2e.
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
 
   it("deja cada preventa en 30, 50 o 100 % y sin monto fijo; reporta solo lo que cambió", async () => {
     await enTransaccion(async (c) => {

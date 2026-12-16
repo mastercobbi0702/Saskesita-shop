@@ -42,11 +42,14 @@ export function SubirComprobante({
   modo = "agregar",
   reemplazaId = null,
   etiqueta = "Subir comprobante",
+  late = false,
 }: {
   numero: string;
   modo?: "agregar" | "reemplazar";
   reemplazaId?: string | null;
   etiqueta?: string;
+  /** El CTA principal de la pantalla late (Sección 3 §3, pieza 4). */
+  late?: boolean;
 }) {
   const router = useRouter();
   const entrada = useRef<HTMLInputElement>(null);
@@ -100,7 +103,7 @@ export function SubirComprobante({
         type="button"
         onClick={() => entrada.current?.click()}
         disabled={ocupado}
-        className="inline-flex items-center gap-2 rounded-full border border-rosa-vivo bg-rosa-vivo px-[26px] py-[12px] text-[13px] font-semibold uppercase tracking-[0.08em] text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+        className={`${late ? "sk-late " : ""}inline-flex items-center gap-2 rounded-full border border-rosa-vivo bg-rosa-vivo px-[26px] py-[12px] text-[13px] font-semibold uppercase tracking-[0.08em] text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60`}
       >
         {ocupado ? "Subiendo…" : etiqueta}
       </button>

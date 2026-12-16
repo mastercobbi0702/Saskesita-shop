@@ -402,7 +402,8 @@ test.describe("E2E · elegir y cancelar desde «Mi pedido» (3g)", () => {
 
     // La salida: un código nuevo, sin recargar la página.
     await principal.getByRole("button", { name: "Pedir otro código" }).click();
-    await expect(principal.getByRole("status")).toContainText("Te enviamos otro código");
+    // Con filter: «Mi pedido» trae también las regiones de estado de los botones de copiar (T14).
+    await expect(principal.getByRole("status").filter({ hasText: "Te enviamos otro código" })).toBeVisible();
     await expect(principal.getByLabel("Código de 6 dígitos")).toHaveValue("");
     await expect
       .poll(async () =>

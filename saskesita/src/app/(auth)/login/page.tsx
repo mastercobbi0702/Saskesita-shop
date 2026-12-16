@@ -30,7 +30,7 @@ export default async function PaginaLogin({
     <div className="rounded-md border border-linea bg-white p-8 shadow-sm">
       <h1 className="mb-1 font-serif text-2xl text-tinta">Iniciar sesión</h1>
       <p className="mb-6 text-sm text-gris">
-        Entra a tu cuenta de Saskesita 🌸
+        Entra a tu cuenta de Saskesita
       </p>
 
       {registro === "ok" ? (

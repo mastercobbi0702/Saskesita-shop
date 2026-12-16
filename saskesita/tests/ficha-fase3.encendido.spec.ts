@@ -36,6 +36,7 @@ test.describe("E2E · ficha y carrito con la tienda encendida (3h)", () => {
     await expect(bloque.getByText("Apártala con mínimo el 30 % ($300.00).", { exact: false })).toBeVisible();
     await expect(bloque.getByText(/se apartan por transferencia \(no aplica pago contra entrega\)/)).toBeVisible();
     await expect(bloque.getByText(PROVEEDOR_PRUEBA.correo, { exact: false })).toBeVisible();
+    await expect(bloque.getByRole("list", { name: "Cómo funciona tu preventa" }).getByRole("listitem")).toHaveCount(5);
     await expect(page.getByText(/Producto en preventa/)).toHaveCount(0);
     // AA (contraste y estructura) del bloque nuevo.
     const axe = await new AxeBuilder({ page })

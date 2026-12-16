@@ -10,6 +10,7 @@ import SellosPago from "@/components/tienda/SellosPago";
 import { QuienTeVende } from "@/components/legal/QuienTeVende";
 import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
 import FormularioCheckout from "./_componentes/formulario-checkout";
+import Icono from "@/components/ui/Icono";
 
 export const metadata: Metadata = {
   title: "Pago · Saskesita",
@@ -43,7 +44,7 @@ export default async function CheckoutPage() {
           </Link>
           <div className="flex flex-col items-end gap-[6px]">
             <span className="text-[12.5px] text-gris">
-              🔒 Pago <b className="text-dorado-osc">seguro</b>
+              <Icono nombre="candado" /> Pago <b className="text-dorado-osc">seguro</b>
             </span>
             {/* Sellos de método de pago: refuerzo de confianza discreto. */}
             <SellosPago mpActivo={mpActivo} className="text-gris" />

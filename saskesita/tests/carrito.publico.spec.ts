@@ -65,7 +65,7 @@ test.describe("Carrito", () => {
     // Se BUSCA el producto del seed en vez de tomar el primero de la rejilla:
     // el catálogo ordena por más reciente, así que los productos que siembran
     // en paralelo los specs del proyecto `dinero` quedaban de primeros y el
-    // test aterrizaba en una preventa, cuyo botón dice "Reservar con anticipo".
+    // test aterrizaba en una preventa, cuyo botón dice "Apartar con $X".
     // Sakura es de contado, con variante única sin talla ni color, así que el
     // botón siempre es "Agregar al carrito".
     await page.goto("/catalogo?q=Sakura");
@@ -187,8 +187,8 @@ test.describe("Carrito", () => {
   }) => {
     await page.goto(`/producto/${SLUG_PREMIUM}`);
 
-    // En preventa el CTA es "Reservar con anticipo".
-    await page.getByRole("button", { name: "Reservar con anticipo" }).click();
+    // En preventa el CTA es "Apartar con $X".
+    await page.getByRole("button", { name: /^Apartar con \$/ }).click();
     await expect(page.getByText("¡Agregado al carrito!")).toBeVisible();
 
     await page.goto("/carrito");

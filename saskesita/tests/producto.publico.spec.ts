@@ -11,7 +11,7 @@ import { test, expect } from "./fixtures";
  * Slugs reales sembrados en la base de QA:
  *  - figura-nendoroid-sakura          → simple, disponible (CTA "Agregar al carrito")
  *  - peluche-totoro-mediano           → con variantes talla + color
- *  - figura-premium-edicion-limitada  → en preventa (CTA "Reservar con anticipo")
+ *  - figura-premium-edicion-limitada  → en preventa (CTA "Apartar con $X")
  */
 const SLUG_SIMPLE = "figura-nendoroid-sakura";
 const SLUG_VARIANTES = "peluche-totoro-mediano";
@@ -95,26 +95,25 @@ test.describe("Ficha de producto (/producto/[slug])", () => {
 
     // Elegimos un color (la talla M ya viene preseleccionada por ser única).
     // Los chips de talla/color son radios accesibles: <input type="radio"> oculto
-    // (sr-only) dentro de un <label>. Se selecciona con check({ force }) porque el
-    // input no es "visible" para un click directo (lo intercepta su label); el
-    // usuario real hace clic en el label, equivalente funcional.
+    // (sr-only) dentro de un <label>. Se hace clic en el label, como el usuario
+    // real: con la ficha más alta (chips, etiqueta de estado) el input de 1 px
+    // queda bajo el aviso de cookies y un check({ force }) le pegaría a ese aviso.
     await page
-      .getByRole("radio", { name: "gris", exact: true })
-      .check({ force: true });
+      .locator("label")
+      .filter({ has: page.getByRole("radio", { name: "gris", exact: true }) })
+      .click();
 
     // Ahora el CTA pasa a "Agregar al carrito", habilitado, y aparece el stock.
     // El texto depende del nivel de existencias: con stock ≤ 3 la ficha muestra
-    // la urgencia "¡Solo quedan N piezas!" (o el singular "¡Solo queda 1
+    // la urgencia "¡Últimas N piezas!" (o el singular "¡Última
     // pieza!"); con stock ≥ 4, el conteo neutro "N piezas".
     const cta = page.getByRole("button", { name: "Agregar al carrito" });
     await expect(cta).toBeVisible();
     await expect(cta).toBeEnabled();
-    await expect(
-      page.getByText(/¡Solo qued(?:a|an) \d+ piezas?!|\d+\s+piezas/),
-    ).toBeVisible();
+    await expect(page.getByText(/^Disponibilidad:/)).toContainText(/¡Última pieza!|¡Últimas \d+ piezas!|\d+\s+piezas/);
   });
 
-  test("variante con stock bajo: muestra la urgencia '¡Solo quedan N piezas!'", async ({
+  test("variante con stock bajo: muestra la urgencia '¡Últimas N piezas!'", async ({
     page,
   }) => {
     // El Totoro gris tiene 2 piezas en el seed (≤ umbral de stock bajo), así
@@ -123,12 +122,11 @@ test.describe("Ficha de producto (/producto/[slug])", () => {
     // valor sembrado.
     await page.goto(`/producto/${SLUG_VARIANTES}`);
     await page
-      .getByRole("radio", { name: "gris", exact: true })
-      .check({ force: true });
+      .locator("label")
+      .filter({ has: page.getByRole("radio", { name: "gris", exact: true }) })
+      .click();
 
-    await expect(
-      page.getByText(/¡Solo qued(?:a|an) \d+ piezas?!/),
-    ).toBeVisible();
+    await expect(page.getByText(/^Disponibilidad:/)).toContainText(/¡Última pieza!|¡Últimas \d+ piezas!/);
     // Con urgencia, sigue siendo comprable.
     await expect(
       page.getByRole("button", { name: "Agregar al carrito" }),
@@ -139,7 +137,7 @@ test.describe("Ficha de producto (/producto/[slug])", () => {
     page,
   }) => {
     // La Sakura tiene 12 piezas en el seed (≥ 4): nada de urgencia, solo el
-    // conteo. El ancla ^…$ garantiza que NO es la variante "¡Solo quedan…!".
+    // conteo. El ancla ^…$ garantiza que NO es la variante "¡Últimas…!".
     await page.goto(`/producto/${SLUG_SIMPLE}`);
     await expect(page.getByText(/^\d+ piezas$/)).toBeVisible();
   });
@@ -211,7 +209,7 @@ test.describe("Ficha de producto (/producto/[slug])", () => {
     });
   });
 
-  test("producto en preventa: CTA 'Reservar con anticipo' y términos de preventa", async ({
+  test("producto en preventa: CTA 'Apartar con $X' y términos de preventa", async ({
     page,
   }) => {
     await page.goto(`/producto/${SLUG_PREVENTA}`);
@@ -220,7 +218,7 @@ test.describe("Ficha de producto (/producto/[slug])", () => {
     // Distintivo de preventa junto al precio.
     await expect(page.getByText("Preventa").first()).toBeVisible();
     // CTA de reserva con anticipo, habilitado.
-    const cta = page.getByRole("button", { name: "Reservar con anticipo" });
+    const cta = page.getByRole("button", { name: /^Apartar con \$/ });
     await expect(cta).toBeVisible();
     await expect(cta).toBeEnabled();
     // Bloque informativo de anticipo.

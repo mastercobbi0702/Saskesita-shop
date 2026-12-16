@@ -17,7 +17,7 @@ export default function PaginaRestablecer() {
     <div className="rounded-md border border-linea bg-white p-8 shadow-sm">
       <h1 className="mb-1 font-serif text-2xl text-tinta">Nueva contraseña</h1>
       <p className="mb-6 text-sm text-gris">
-        Elige una contraseña nueva para tu cuenta 🌸
+        Elige una contraseña nueva para tu cuenta
       </p>
 
       <FormularioRestablecer />

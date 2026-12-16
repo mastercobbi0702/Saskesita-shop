@@ -33,6 +33,12 @@ export function renderCompleto(cambios: Partial<Render> = {}): Render {
       secciones: [{ clave: "vencen_hoy", titulo: "Pagos que vencen hoy", elementos: ["SK-01023"] }],
       programado: false,
       expira_en: "2027-01-15",
+      // Fase 4 · avisame_disponible (Tarea 5): lo arma el render de la BD.
+      tipo_avisame: "reposicion",
+      producto: "Figura <b>Rosa</b>",
+      slug: "figura-rosa",
+      variante: null,
+      baja_token: "00000000-0000-4000-8000-0000000000aa",
     },
     pedido: {
       id: "00000000-0000-0000-0000-000000000001",

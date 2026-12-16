@@ -84,3 +84,16 @@ export function entregaEstimada(e: {
   }
   return `Tus piezas de existencia se envían junto con la preventa: entrega estimada ${llegada} más paquetería.`;
 }
+
+/**
+ * Rango de días hábiles de paquetería para la ficha (Sección 3 §8): el menor
+ * mínimo y el mayor máximo de las paqueterías capturadas; null si no hay.
+ */
+export function rangoEntrega(tiempos: TiemposEntrega | null): { min: number; max: number } | null {
+  const rangos = Object.values(tiempos?.paqueteria ?? {}).filter(
+    (r): r is { min: number; max: number } => !!r,
+  );
+  return rangos.length
+    ? { min: Math.min(...rangos.map((r) => r.min)), max: Math.max(...rangos.map((r) => r.max)) }
+    : null;
+}

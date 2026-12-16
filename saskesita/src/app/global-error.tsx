@@ -40,7 +40,7 @@ export default function GlobalError({
       >
         <div style={{ maxWidth: 460, textAlign: "center" }}>
           <div style={{ fontSize: 72, lineHeight: 1 }} aria-hidden>
-            🌸
+            ✦
           </div>
           <p
             style={{

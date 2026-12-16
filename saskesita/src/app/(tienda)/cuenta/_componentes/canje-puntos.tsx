@@ -4,12 +4,13 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { canjearPuntosAction } from "@/lib/datos/acciones-puntos";
 import { pesos } from "@/lib/formato";
+import Icono, { type NombreIcono } from "@/components/ui/Icono";
 
 /** Opciones de canje disponibles (puntos → saldo, 1 punto = $1). */
 const OPCIONES = [
-  { puntos: 50, emoji: "🎟️" },
-  { puntos: 100, emoji: "🎟️" },
-  { puntos: 200, emoji: "🎁" },
+  { puntos: 50, icono: "cupon" as NombreIcono },
+  { puntos: 100, icono: "cupon" as NombreIcono },
+  { puntos: 200, icono: "regalo" as NombreIcono },
 ];
 
 /** Estado del mensaje de retroalimentación tras un canje. */
@@ -63,7 +64,7 @@ export function CanjePuntos({
       ) : null}
 
       <div className="grid gap-[18px] md:grid-cols-3">
-        {OPCIONES.map(({ puntos, emoji }) => {
+        {OPCIONES.map(({ puntos, icono }) => {
           const alcanza = puntosDisponibles >= puntos;
           const cargando = pendiente && enCurso === puntos;
           return (
@@ -71,9 +72,7 @@ export function CanjePuntos({
               key={puntos}
               className="rounded-[16px] border border-linea bg-white p-[22px] text-center"
             >
-              <div className="text-[34px]" aria-hidden>
-                {emoji}
-              </div>
+              <Icono nombre={icono} className="mx-auto h-9 w-9 text-rosa-vivo" />
               <h3 className="my-1 font-serif text-base text-tinta">
                 {pesos(puntos)} de saldo
               </h3>
