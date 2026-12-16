@@ -197,7 +197,7 @@ test.describe("Canonical del catálogo", () => {
     await expect(canonical).toHaveAttribute("href", /\/catalogo$/);
   });
 
-  test("las vistas filtradas (?categoria=…) conservan el canonical /catalogo", async ({
+  test("un aterrizaje de categoría tiene canonical propio; con otro orden lleva noindex y sin canonical", async ({
     page,
   }) => {
     // Toma una categoría REAL de la navegación para no inventar slugs.
@@ -206,15 +206,25 @@ test.describe("Canonical del catálogo", () => {
       .getByRole("navigation", { name: "Categorías" })
       .locator('a[href^="/catalogo?categoria="]')
       .first();
-    const href = await enlace.getAttribute("href");
+    const href = (await enlace.getAttribute("href"))!;
     expect(href).toMatch(/^\/catalogo\?categoria=.+/);
 
-    await page.goto(`${href}&orden=precio_asc`);
+    await page.goto(href);
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+      "href",
+      new RegExp(`${href.replace("?", "\\?")}$`),
+    );
+    await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
 
-    const canonical = page.locator('link[rel="canonical"]');
-    const url = await canonical.getAttribute("href");
-    expect(url).toMatch(/\/catalogo$/);
-    expect(url).not.toContain("?");
+    await page.goto(`${href}&orden=precio_asc`);
+    await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+  });
+
+  test("una búsqueda lleva noindex, follow y no lleva canonical", async ({ page }) => {
+    await page.goto("/catalogo?q=sakura");
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, follow");
+    await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
   });
 });
 

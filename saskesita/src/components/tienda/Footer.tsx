@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { obtenerCategorias } from "@/lib/datos/catalogo";
+import { capturarError } from "@/lib/observabilidad";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { FormularioBoletin } from "@/components/tienda/FormularioBoletin";
@@ -50,7 +51,10 @@ export default async function Footer() {
   // con cache() en el mismo request que el Header).
   const [config, categorias] = await Promise.all([
     obtenerConfigCheckout(),
-    obtenerCategorias(),
+    obtenerCategorias().catch((e: unknown) => {
+      capturarError("pie.categorias", e);
+      return [];
+    }),
   ]);
   // null cuando el número no está configurado o es el marcador del seed: en ese
   // caso NO renderizamos el enlace (evitamos un wa.me muerto).

@@ -2,9 +2,10 @@
  * Pruebas de INTEGRACIÓN de la capa de datos del catálogo
  * (`src/lib/datos/catalogo.ts`) contra la Supabase LOCAL.
  *
- * Regla de negocio bajo prueba (requisito del cliente): `listarProductos`
- * OCULTA los productos de CONTADO sin stock disponible, pero MUESTRA las
- * PREVENTAS aunque no tengan stock físico (se reservan). El stock disponible
+ * Regla de negocio bajo prueba (Anexo A.4 de la Sección 6): `listarProductos`
+ * LISTA al final, marcados como no comprables, los productos de CONTADO sin
+ * stock disponible, salvo con el interruptor apagado (`incluirAgotados:
+ * false`); las PREVENTAS se listan aunque no tengan stock físico. El stock disponible
  * descuenta la reserva (stock_actual − stock_reservado) y alimenta el badge
  * "¡Últimas piezas!" de la tarjeta vía `stockTotal`.
  *
@@ -69,11 +70,26 @@ describe.skipIf(!HAY_DB)("Integración · listarProductos (catálogo)", () => {
     return listarProductos({ q: MARCA, ...extra });
   }
 
-  it("oculta los agotados de contado pero muestra las preventas sin stock", async () => {
-    const ids = (await listaMarcada()).map((p) => p.id);
+  it("lista los agotados de contado al final, marcados como no comprables (Anexo A.4)", async () => {
+    const lista = await listaMarcada();
+    const ids = lista.map((p) => p.id);
     expect(ids).toContain(contadoConStock.productoId);
     expect(ids).toContain(preventaSinStock.productoId); // preventa: visible sin stock
-    expect(ids).not.toContain(contadoAgotado.productoId); // contado agotado: NUNCA se lista
+    expect(lista.find((p) => p.id === contadoAgotado.productoId)).toMatchObject({
+      agotado: true,
+      comprable: false,
+      motivoNoComprable: "agotado",
+    });
+    // Ningún comprable va después del primer no comprable.
+    const primero = lista.findIndex((p) => p.comprable === false);
+    expect(lista.slice(primero).every((p) => p.comprable === false)).toBe(true);
+  });
+
+  it("con el interruptor apagado (incluirAgotados=false) no lista los agotados de contado", async () => {
+    const ids = (await listaMarcada({ incluirAgotados: false })).map((p) => p.id);
+    expect(ids).toContain(preventaSinStock.productoId);
+    expect(ids).not.toContain(contadoAgotado.productoId);
+    expect(ids).not.toContain(contadoTodoReservado.productoId);
   });
 
   it("la preventa sin stock sale marcada como preventa, no como agotada, con su anticipo", async () => {
@@ -84,7 +100,8 @@ describe.skipIf(!HAY_DB)("Integración · listarProductos (catálogo)", () => {
     expect(preventa!.preventa).toBe(true);
     expect(preventa!.agotado).toBe(false); // agotado solo aplica a contado
     expect(preventa!.stockTotal).toBe(0);
-    expect(preventa!.anticipo).toBe("anticipo 50%");
+    // El monto para apartar, no el porcentaje (Sección 6 §1.7): 50 % de 900.
+    expect(preventa!.anticipo).toBe("Apártala con $450.00");
   });
 
   it("el stock visible descuenta la reserva: 3 físicas − 1 reservada = stockTotal 2", async () => {
@@ -97,9 +114,9 @@ describe.skipIf(!HAY_DB)("Integración · listarProductos (catálogo)", () => {
     expect(poco!.agotado).toBe(false);
   });
 
-  it("un contado con TODO el stock reservado cuenta como agotado y se oculta", async () => {
-    const ids = (await listaMarcada()).map((p) => p.id);
-    expect(ids).not.toContain(contadoTodoReservado.productoId);
+  it("un contado con TODO el stock reservado cuenta como agotado (no comprable)", async () => {
+    const todo = (await listaMarcada()).find((p) => p.id === contadoTodoReservado.productoId);
+    expect(todo).toMatchObject({ comprable: false, stockTotal: 0 });
   });
 
   it("el filtro `disponibles` además oculta las preventas sin existencias", async () => {

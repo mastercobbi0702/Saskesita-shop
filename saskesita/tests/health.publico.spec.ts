@@ -23,6 +23,7 @@ test.describe("Salud (/api/health)", () => {
         checkout: string;
         catalogo: string;
         modelo_catalogo: string;
+        busqueda_catalogo: string;
         pagos: string;
       };
       ts: string;
@@ -34,6 +35,8 @@ test.describe("Salud (/api/health)", () => {
     expect(cuerpo.checks.catalogo).toBe("ok");
     // Fase 7a: el modelo de M1 visible como anónimo (sin él, 503).
     expect(cuerpo.checks.modelo_catalogo).toBe("ok");
+    // Fase 7b: buscar_catalogo ejecutable como anónimo (sin ella, 503).
+    expect(cuerpo.checks.busqueda_catalogo).toBe("ok");
     // `pagos` es informativo: "ok" o "sin_configurar" (ambos válidos).
     expect(["ok", "sin_configurar"]).toContain(cuerpo.checks.pagos);
 
@@ -61,6 +64,13 @@ test.describe("Salud (/api/health)", () => {
     expect(typeof cuerpo.activo).toBe("boolean");
     expect(
       Object.keys(cuerpo.checks as Record<string, unknown>).sort(),
-    ).toEqual(["catalogo", "checkout", "db", "modelo_catalogo", "pagos"]);
+    ).toEqual([
+      "busqueda_catalogo",
+      "catalogo",
+      "checkout",
+      "db",
+      "modelo_catalogo",
+      "pagos",
+    ]);
   });
 });

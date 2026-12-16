@@ -36,6 +36,17 @@ export async function crearVariante(opts: {
   anticipoMinimoMonto?: number;
   /** Detalles del empaque de la variante (A.5, RL-13). */
   detallesEmpaque?: string;
+  /**
+   * Nombre del producto. Debe EMPEZAR con la MARCA (aislamiento de la
+   * búsqueda, Sección 6 §4.3). Por omisión: `${MARCA} Producto N`.
+   */
+  nombre?: string;
+  /** Categoría, fabricante y serie (fase 7b). */
+  categoriaId?: string | null;
+  fabricanteId?: string | null;
+  franquiciaId?: string | null;
+  /** Precio de la variante (`precio_override`); null = el `precio_base`. */
+  precioOverride?: number | null;
 }): Promise<Variante> {
   const a = admin();
   const n = nProd++;
@@ -44,7 +55,10 @@ export async function crearVariante(opts: {
   const { data: prod, error: ep } = await a
     .from("productos")
     .insert({
-      nombre: `${MARCA} Producto ${n}`,
+      nombre: opts.nombre ?? `${MARCA} Producto ${n}`,
+      categoria_id: opts.categoriaId ?? null,
+      fabricante_id: opts.fabricanteId ?? null,
+      franquicia_id: opts.franquiciaId ?? null,
       slug,
       precio_base: opts.precio,
       estado: opts.estado ?? "activo",
@@ -74,6 +88,7 @@ export async function crearVariante(opts: {
       sku: `${slug}-sku`,
       activo: opts.activo ?? true,
       detalles_empaque: opts.detallesEmpaque ?? null,
+      precio_override: opts.precioOverride ?? null,
     })
     .select("id")
     .single();

@@ -6,8 +6,8 @@ import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accio
 
 /**
  * «Mostrar agotados en la tienda» (Anexo A de panel-hoy; S6-4), encendido por
- * omisión. Lo aplican las listas del catálogo nuevo (fase 7b, M2); hasta
- * entonces solo se guarda.
+ * omisión. Lo aplican las listas de buscar_catalogo (fase 7b, M2): catálogo,
+ * búsqueda, portada y relacionados.
  */
 export function InterruptorAgotados({ inicial }: { inicial: boolean }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
@@ -20,8 +20,7 @@ export function InterruptorAgotados({ inicial }: { inicial: boolean }) {
       </h2>
       <p className="mb-4 mt-1 text-xs text-gris">
         Encendido: lo que no se puede comprar sale en las listas, marcado y al final. Apagado: las listas solo
-        muestran lo que se puede comprar (la ficha de cada producto sigue abierta). Empieza a notarse con el
-        catálogo nuevo.
+        muestran lo que se puede comprar (la ficha de cada producto sigue abierta).
       </p>
       <form
         onSubmit={(e) => {

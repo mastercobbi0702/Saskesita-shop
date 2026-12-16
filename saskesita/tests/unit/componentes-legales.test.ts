@@ -19,7 +19,7 @@ const proveedor = {
   telefono: "7440000001", correo: "hola@ejemplo.test",
 };
 const config = (activo: boolean): ConfigCheckout => ({
-  tarifas: { estafeta: 200, fedex: 250, correos: 100 }, umbralEnvioGratis: 3000, datosBancarios: null,
+  tarifas: { estafeta: 200, fedex: 250, correos: 100 }, umbralEnvioGratis: 3000, mostrarAgotados: true, datosBancarios: null,
   contacto: null, proveedor, tiemposEntrega: null, tarifasDesde4: {},
   horario: "lunes a viernes de 11:00 a 17:00 (hora del Centro)", mercadoPagoActivo: false,
   pedidoConfiableActivo: activo, plazosPublicos: null, terminosVersionVigente: "1.0",

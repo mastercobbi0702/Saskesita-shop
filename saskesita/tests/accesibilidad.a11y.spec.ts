@@ -23,6 +23,10 @@ import { test, expect } from "./fixtures";
 const RUTAS_PUBLICAS = [
   "/",
   "/catalogo",
+  // Sección 6 §2.4: búsqueda con resultados, búsqueda sin resultados y Preventas.
+  "/catalogo?q=pokemon",
+  "/catalogo?q=zzzzqx",
+  "/catalogo?preventa=1",
   // C-040: la ficha de producto (página de dinero dinámica) también entra al
   // gate de axe. Usa el slug del seed.
   "/producto/figura-nendoroid-sakura",
@@ -84,4 +88,18 @@ test.describe("Accesibilidad pública (axe / WCAG)", () => {
       expect(graves, JSON.stringify(graves.map((v) => v.id))).toEqual([]);
     });
   }
+});
+
+test.describe("Accesibilidad del catálogo en el celular (Sección 6 §2.4)", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("sin violaciones serious ni critical con «Filtros» abierto", async ({ page }) => {
+    await page.goto("/catalogo");
+    await page.locator("summary", { hasText: "Filtros" }).click();
+    const r = await new AxeBuilder({ page }).withTags(TAGS_WCAG).analyze();
+    const graves = r.violations.filter(
+      (v) => v.impact === "critical" || v.impact === "serious",
+    );
+    expect(graves, JSON.stringify(graves.map((v) => v.id))).toEqual([]);
+  });
 });

@@ -13,9 +13,10 @@ Slugs reales usados en las fichas de producto (datos de QA en Supabase):
 | Inicio (`/`)                      | Hero `<h1>`              | Carga de la página     | Encabezado visible; contiene "atesoran" y "cariño"                                                                |
 | Inicio (`/`)                      | Logo (imagen)            | Imagen real            | `complete && naturalWidth > 0` (carga de verdad)                                                                  |
 | Inicio (`/`)                      | CTA "Ver catálogo"       | href + clic            | `href="/catalogo"`; navega a `/catalogo` y muestra heading "Catálogo"                                             |
-| Inicio (`/`)                      | Secciones                | Presencia              | Headings "Novedades", "Por categoría" y "En preventa" visibles                                                    |
-| Inicio (`/`)                      | Tarjeta de Novedades     | href + clic            | href `^/producto/…`; navega a la ficha y muestra su `<h1>`                                                        |
-| Inicio (`/`)                      | Enlaces "Por categoría"  | href + clic            | Cada uno `^/catalogo?categoria=…`; el primero navega correctamente                                                |
+| Inicio (`/`)                      | Secciones                | Presencia              | «Lo más nuevo», «Colecciones por serie» o «Por categoría» y «Preventas por cerrar» o «En preventa» visibles      |
+| Inicio (`/`)                      | Dos puertas              | href                   | `/catalogo?disponibles=1` («En existencia») y `/catalogo?preventa=1` («Preventas»)                                |
+| Inicio (`/`)                      | Tarjeta de Lo más nuevo  | href + clic            | href `^/producto/…`; navega a la ficha y muestra su `<h1>`                                                        |
+| Inicio (`/`)                      | Enlaces para explorar    | href + clic            | Cada uno `^/catalogo?categoria=…` o `^/catalogo?franquicia=…`; el primero navega correctamente                                   |
 | Inicio (`/`)                      | Franja de confianza      | Presencia              | "Envío a todo México", "Pagos seguros", "Atención cercana" visibles                                               |
 | Catálogo (`/catalogo`)            | Encabezado + grilla      | Carga                  | Heading "Catálogo"; ≥1 tarjeta `^/producto/…`                                                                     |
 | Catálogo (`/catalogo`)            | Miga "Inicio"            | href + clic            | `href="/"`; navega al inicio                                                                                      |

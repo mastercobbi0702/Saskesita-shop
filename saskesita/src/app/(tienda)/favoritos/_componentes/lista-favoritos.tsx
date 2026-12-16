@@ -9,7 +9,7 @@ import Boton from "@/components/ui/Boton";
  * Lista los productos favoritos (leídos de localStorage vía el contexto).
  * Muestra un estado vacío amable cuando todavía no hay ninguno.
  */
-export default function ListaFavoritos() {
+export default function ListaFavoritos({ avisoPrivacidadActivo }: { avisoPrivacidadActivo: boolean }) {
   const { favoritos, cargado } = useFavoritos();
 
   if (!cargado) {
@@ -37,7 +37,7 @@ export default function ListaFavoritos() {
   return (
     <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
       {favoritos.map((producto) => (
-        <TarjetaProducto key={producto.id} producto={producto} />
+        <TarjetaProducto key={producto.id} producto={producto} avisoPrivacidadActivo={avisoPrivacidadActivo} />
       ))}
     </div>
   );

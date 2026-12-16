@@ -14,8 +14,9 @@ import BotonFavorito from "@/components/tienda/BotonFavorito";
 import CompartirProducto from "@/components/tienda/CompartirProducto";
 import {
   obtenerProductoPorSlug,
-  listarProductos,
+  buscarCatalogo,
   formatearPrecio,
+  type EtiquetaFicha,
 } from "@/lib/datos/catalogo";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { obtenerCamposPreventa, obtenerResumenPreventas } from "@/lib/datos/preventa-ficha";
@@ -29,6 +30,9 @@ import { enlaceWhatsApp } from "@/lib/contacto";
 import { especificacionesFicha } from "@/lib/catalogo/especificaciones";
 import Icono from "@/components/ui/Icono";
 import { rangoEntrega } from "@/lib/checkout/entrega";
+import { FILTROS_VACIOS } from "@/lib/catalogo/filtros";
+import { EsqueletoRejilla } from "@/components/ui/Esqueleto";
+import { capturarError } from "@/lib/observabilidad";
 
 /*
  * NOTA (antes PERF-03): esta ficha tenía ISR (`revalidate = 60`) y
@@ -462,7 +466,19 @@ export default async function ProductoPage({
                         <dt className="w-1/3 shrink-0 font-medium text-gris">
                           {a.etiqueta}
                         </dt>
-                        <dd className="flex-1 text-tinta">{a.valor}</dd>
+                        <dd className="flex-1 text-tinta">
+                          {a.href ? (
+                            <Link
+                              prefetch={false}
+                              href={a.href}
+                              className="underline decoration-dorado underline-offset-2 hover:text-rosa-osc"
+                            >
+                              {a.valor}
+                            </Link>
+                          ) : (
+                            a.valor
+                          )}
+                        </dd>
                       </div>
                     ))}
                   </dl>
@@ -511,12 +527,20 @@ export default async function ProductoPage({
           )}
         </div>
 
-        {/* Relacionados: no frenan el primer envío (H1, precio y foto). */}
-        {producto.categoriaSlug && (
-          <Suspense fallback={null}>
+        {/* Relacionados (Sección 6 §2.8): no frenan el primer envío (H1, precio y foto). */}
+        {(producto.franquicia || producto.categoriaSlug) && (
+          <Suspense
+            fallback={
+              <div className="mx-auto max-w-[1180px] px-7 pb-20 pt-6">
+                <EsqueletoRejilla cantidad={4} />
+              </div>
+            }
+          >
             <Relacionados
+              id={producto.id}
+              serie={producto.franquicia}
               categoriaSlug={producto.categoriaSlug}
-              slugActual={slug}
+              avisoPrivacidadActivo={config.pedidoConfiableActivo}
             />
           </Suspense>
         )}
@@ -525,37 +549,60 @@ export default async function ProductoPage({
 }
 
 /**
- * Relacionados de la misma categoría (excluye el actual). Va en Suspense: si
- * tarda, la ficha ya se pintó; si la lectura falla, `listarProductos` devuelve
- * vacío y la sección no se muestra.
+ * Relacionados (Sección 6 §2.8): primero «Más de {serie}» y, si faltan, de la
+ * misma categoría. Dos lecturas sin q en paralelo (cacheadas 60 s), ya sin el
+ * producto actual (excluir_id). Un error oculta SOLO esta sección.
  */
 async function Relacionados({
+  id,
+  serie,
   categoriaSlug,
-  slugActual,
+  avisoPrivacidadActivo,
 }: {
-  categoriaSlug: string;
-  slugActual: string;
+  id: string;
+  serie: EtiquetaFicha | null;
+  categoriaSlug: string | null;
+  avisoPrivacidadActivo: boolean;
 }) {
-  const relacionados = (await listarProductos({ categoria: categoriaSlug }))
-    .filter((p) => p.href !== `/producto/${slugActual}`)
-    .slice(0, 4);
+  let deSerie: Producto[] = [];
+  let deCategoria: Producto[] = [];
+  try {
+    [deSerie, deCategoria] = await Promise.all([
+      serie
+        ? buscarCatalogo({ ...FILTROS_VACIOS, franquicia: serie.slug }, { porPagina: 4, excluirId: id }).then(
+            (r) => r.productos,
+          )
+        : [],
+      categoriaSlug
+        ? buscarCatalogo({ ...FILTROS_VACIOS, categoria: categoriaSlug }, { porPagina: 4, excluirId: id }).then(
+            (r) => r.productos,
+          )
+        : [],
+    ]);
+  } catch (e) {
+    capturarError("ficha.relacionados", e, { id });
+    return null;
+  }
+  const deLaSerie = new Set(deSerie.map((p) => p.id));
+  const relacionados = [...deSerie, ...deCategoria.filter((p) => !deLaSerie.has(p.id))].slice(0, 4);
   if (relacionados.length === 0) return null;
+  const titulo = serie && deSerie.length > 0 ? `Más de ${serie.nombre}` : "Productos relacionados";
   return (
-    <div className="mx-auto max-w-[1180px] px-7 pb-20 pt-6">
+    <section aria-labelledby="relacionados" className="mx-auto max-w-[1180px] px-7 pb-20 pt-6">
       <div className="mb-9 text-center">
         <div className="text-[12px] uppercase tracking-[0.3em] text-dorado-osc">
           También te puede gustar
         </div>
-        <h2 className="mt-2 font-serif text-[30px] font-medium italic">
-          Productos relacionados
+        <h2 id="relacionados" className="mt-2 font-serif text-[30px] font-medium italic">
+          {titulo}
         </h2>
         <div className="mx-auto mt-[14px] h-px w-[54px] bg-dorado" />
       </div>
       <div className="grid grid-cols-2 gap-[26px] md:grid-cols-4">
         {relacionados.map((p) => (
-          <TarjetaProducto key={p.id} producto={p} />
+          <TarjetaProducto key={p.id} producto={p} avisoPrivacidadActivo={avisoPrivacidadActivo} />
         ))}
       </div>
-    </div>
+    </section>
   );
 }

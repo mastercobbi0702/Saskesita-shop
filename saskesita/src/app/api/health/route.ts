@@ -16,6 +16,9 @@ import { crearClientePublico } from "@/lib/supabase/publico";
  *                 fabricantes y series). Si falta la migración o un permiso,
  *                 la ficha cae a su versión de compatibilidad y este check lo
  *                 delata.
+ *  - `busqueda_catalogo`: buscar_catalogo (M2, fase 7b) se ejecuta COMO
+ *                 ANÓNIMO; si falta la migración o el grant, el catálogo cae a
+ *                 su versión de compatibilidad y este check lo delata.
  *  - `pagos`    : Mercado Pago configurado ("ok") o no ("sin_configurar").
  *
  * Fase 3 (spec §3.8): `esquema` (`version_esquema()`, null si aún no existe)
@@ -23,8 +26,9 @@ import { crearClientePublico } from "@/lib/supabase/publico";
  * versión; el runbook espera `esquema: 36`. `commit` solo sale con el Bearer
  * del cron, para no anunciar la versión desplegada.
  *
- * `degraded` (503) si falla db, checkout, catalogo o modelo_catalogo. NO expone
- * detalles del error: solo `ok`/`fail`. Ninguna consulta MUTA.
+ * `degraded` (503) si falla db, checkout, catalogo, modelo_catalogo o
+ * busqueda_catalogo. NO expone detalles del error: solo `ok`/`fail`. Ninguna
+ * consulta MUTA.
  */
 export const dynamic = "force-dynamic";
 
@@ -37,12 +41,14 @@ export async function GET(req: Request) {
     checkout: Estado;
     catalogo: Estado;
     modelo_catalogo: Estado;
+    busqueda_catalogo: Estado;
     pagos: "ok" | "sin_configurar";
   } = {
     db: "fail",
     checkout: "fail",
     catalogo: "fail",
     modelo_catalogo: "fail",
+    busqueda_catalogo: "fail",
     pagos: "sin_configurar",
   };
   let esquema: number | null = null;
@@ -93,6 +99,14 @@ export async function GET(req: Request) {
       : null;
     checks.modelo_catalogo = modelo && !modelo.error ? "ok" : "fail";
 
+    // Búsqueda (M2, fase 7b) como ANÓNIMO, igual que la tienda: delata la
+    // migración faltante, un grant de más o de menos y la caché de esquema
+    // vieja de PostgREST (PGRST202). por_pagina 0: solo cuenta, no trae filas.
+    const busqueda = anon
+      ? await anon.rpc("buscar_catalogo", { p_filtros: { por_pagina: 0 } })
+      : null;
+    checks.busqueda_catalogo = busqueda && !busqueda.error ? "ok" : "fail";
+
     // 6) Pagos: Mercado Pago configurado (informativo, no degrada).
     checks.pagos =
       process.env.MERCADOPAGO_ACCESS_TOKEN &&
@@ -111,7 +125,8 @@ export async function GET(req: Request) {
     checks.db === "ok" &&
     checks.checkout === "ok" &&
     checks.catalogo === "ok" &&
-    checks.modelo_catalogo === "ok";
+    checks.modelo_catalogo === "ok" &&
+    checks.busqueda_catalogo === "ok";
   if (!sano) {
     log("error", "health.degradado", { checks });
     return responder("degraded", 503);

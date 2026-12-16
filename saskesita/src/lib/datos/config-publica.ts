@@ -59,6 +59,8 @@ export interface ConfigCheckout {
   tarifas: Record<Paqueteria, number>;
   /** Monto a partir del cual el envío es gratis. */
   umbralEnvioGratis: number;
+  /** Anexo A.4 (Sección 6): listar lo que no se puede comprar, marcado. */
+  mostrarAgotados: boolean;
   datosBancarios: { banco: string; clabe: string; titular: string } | null;
   contacto: {
     whatsapp?: string;
@@ -100,6 +102,7 @@ async function obtenerConfigCheckoutImpl(): Promise<ConfigCheckout> {
     return {
       tarifas: { ...TARIFAS_ENVIO_DEFECTO },
       umbralEnvioGratis: UMBRAL_ENVIO_GRATIS_DEFECTO,
+      mostrarAgotados: true,
       datosBancarios: null,
       contacto: null,
       proveedor: null,
@@ -129,6 +132,8 @@ async function obtenerConfigCheckoutImpl(): Promise<ConfigCheckout> {
   return {
     tarifas: { ...TARIFAS_ENVIO_DEFECTO, ...tarifas },
     umbralEnvioGratis: umbral,
+    // Por omisión true (Anexo A.4); solo `false` explícito lo apaga.
+    mostrarAgotados: c.mostrar_agotados !== false,
     datosBancarios:
       (c.datos_bancarios as ConfigCheckout["datosBancarios"]) ?? null,
     contacto: (c.contacto as ConfigCheckout["contacto"]) ?? null,

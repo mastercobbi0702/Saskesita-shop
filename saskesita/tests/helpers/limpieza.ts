@@ -121,6 +121,8 @@ export async function limpiarPorMarca(): Promise<void> {
     `update public.productos set franquicia_id = null where franquicia_id in (select id from public.franquicias where slug like $1)`,
     `delete from public.fabricantes where slug like $1`,
     `delete from public.franquicias where slug like $1`,
+    // Fase 7b: categorías de prueba (las facetas de categorías inactivas).
+    `delete from public.categorias where slug like $1`,
     `delete from public.direcciones where cliente_id in ${cl}`,
     `delete from public.usuarios_admin where email like $1`,
     `delete from public.clientes where email like $1`,

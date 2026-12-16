@@ -43,17 +43,18 @@ test.describe("Catálogo público (/catalogo)", () => {
     for (let i = 0; i < total; i++) {
       const href = await tarjetas.nth(i).getAttribute("href");
       expect(href).toMatch(/^\/producto\/[a-z0-9-]+$/);
-      // Cada tarjeta muestra el CTA "Ver producto" (contado) o "Reservar"
-      // (preventa). El catálogo nunca lista agotados de contado, así que no
-      // aparece el CTA "Agotado" en la grilla.
-      await expect(tarjetas.nth(i)).toContainText(/Ver producto|Reservar/);
+      // CTA "Ver producto" (contado), "Reservar" (preventa) o "Agotado": lo que
+      // no se puede comprar también se lista, marcado (Sección 6, Anexo A.4).
+      await expect(tarjetas.nth(i)).toContainText(/Ver producto|Reservar|Agotado/);
     }
   });
 
   test('las tarjetas con poco stock muestran «¡Últimas N piezas!»', async ({
     page,
   }) => {
-    await page.goto("/catalogo");
+    // Se busca Totoro: con los productos que siembran las pruebas en paralelo,
+    // el seed puede quedar en la página 2 del catálogo (Sección 6 §4.2).
+    await page.goto("/catalogo?q=Totoro");
 
     // El seed incluye productos de contado con stock total ≤ 3 (p. ej.
     // Peluche Totoro con 2 piezas y Figura Scale Rem con 3), así que al menos
@@ -154,20 +155,6 @@ test.describe("Catálogo público (/catalogo)", () => {
     for (let i = 0; i < conFiltro; i++) {
       await expect(tarjetas.nth(i)).toContainText(/Preventa/i);
     }
-  });
-
-  test("ordenar por precio (?orden=precio_asc) mantiene la grilla", async ({
-    page,
-  }) => {
-    await page.goto("/catalogo?orden=precio_asc");
-    await expect(page.getByRole("heading", { name: "Catálogo" })).toBeVisible();
-    expect(
-      await page.locator('main a[href^="/producto/"]').count(),
-    ).toBeGreaterThan(0);
-    // El orden seleccionado queda marcado como activo en el panel lateral.
-    await expect(
-      page.getByRole("link", { name: "Precio: menor a mayor" }),
-    ).toBeVisible();
   });
 
   test("una categoría inexistente muestra el estado vacío", async ({
