@@ -23,6 +23,11 @@
  *  - con éxito cierra TODAS las sesiones (`scope: "global"`) y luego va a
  *    /login?reset=ok;
  *  - /recuperar tiene su límite por IP.
+ *
+ * B1 T11 · Contrato de `cerrarSesion` (F9/1-2, PANT-CUENTA/1):
+ *  - cierra solo la sesión de este aparato (`scope: "local"`): salir en el
+ *    celular ya no saca a la clienta de la computadora;
+ *  - luego va a /login.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -68,6 +73,7 @@ vi.mock("@/lib/log", () => ({ log: vi.fn() }));
 
 import {
   actualizarContrasena,
+  cerrarSesion,
   iniciarSesion,
   registrarse,
   solicitarRecuperacion,
@@ -442,5 +448,17 @@ describe("solicitarRecuperacion · límite por IP (F4/8, T10)", () => {
     expect(m.limitePorIp).toHaveBeenCalledWith("recuperar", 5, 300);
     expect(m.resetPasswordForEmail).not.toHaveBeenCalled();
     expect(m.redirect).not.toHaveBeenCalled();
+  });
+});
+
+describe("cerrarSesion · solo en este aparato (F9/1-2, T11)", () => {
+  it("cierra la sesión con scope local y luego va a /login", async () => {
+    await expect(cerrarSesion()).rejects.toThrow("REDIRECT:/login");
+    expect(m.signOut).toHaveBeenCalledTimes(1);
+    expect(m.signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(m.signOut.mock.invocationCallOrder[0]).toBeLessThan(
+      m.redirect.mock.invocationCallOrder[0],
+    );
+    expect(m.redirect).toHaveBeenCalledWith("/login");
   });
 });

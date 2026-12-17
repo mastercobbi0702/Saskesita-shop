@@ -21,6 +21,11 @@
  * luego deja cambiar la contraseña. Una caracterización con supabase-js
  * comprueba que GoTrue tampoco lo deja cambiar en aal1 (`insufficient_aal`).
  *
+ * T11 (F9/2): «Cerrar sesión» del panel cierra solo la sesión de ese aparato:
+ * el de la barra lateral en la computadora y el de la cabecera en el celular.
+ * Cada uno termina en /login y el panel vuelve a pedir el inicio de sesión;
+ * salir en la computadora no saca al celular.
+ *
  * Cada prueba crea su propia administradora con `crearAdmin()` (nunca se
  * enrola un factor en la sesión compartida de tests/.auth/admin.json), entra
  * por la pantalla con su propia IP (`nuevoContexto`) y `limpiarTodo` borra
@@ -506,6 +511,52 @@ test.describe("E2E · Acceso del personal", () => {
       await expect(pg).toHaveURL(`${origen}/cuenta`);
     } finally {
       await ctx.close();
+    }
+  });
+
+  test("cerrar sesión en el panel: barra lateral en la computadora y cabecera en el celular, solo en ese aparato (F9/2, T11)", async ({
+    browser,
+    baseURL,
+  }) => {
+    const origen = new URL(baseURL!).origin;
+    const jefa = await crearAdmin();
+
+    const compu = await nuevoContexto(browser);
+    const celular = await nuevoContexto(browser);
+    try {
+      // 1. Sesión en la computadora y en el celular.
+      const pc = await compu.newPage();
+      await entrarPorPantalla(pc, jefa.email, jefa.password);
+      await expect(pc).toHaveURL(`${origen}/panel`);
+
+      const pm = await celular.newPage();
+      await pm.setViewportSize({ width: 390, height: 844 });
+      await entrarPorPantalla(pm, jefa.email, jefa.password);
+      await expect(pm).toHaveURL(`${origen}/panel`);
+
+      // 2. Computadora: «Cerrar sesión» de la barra lateral (el de la
+      //    cabecera está oculto en pantallas anchas).
+      const salirCompu = pc.getByRole("button", { name: "Cerrar sesión" });
+      await expect(salirCompu).toHaveCount(1);
+      await salirCompu.click();
+      await expect(pc).toHaveURL(`${origen}/login`, { timeout: 15_000 });
+      await pc.goto("/panel");
+      await expect(pc).toHaveURL(/\/login\?redirect=%2Fpanel$/);
+
+      // 3. El celular sigue en el panel: salir en la computadora no lo sacó.
+      await pm.reload();
+      await expect(pm).toHaveURL(`${origen}/panel`);
+
+      // 4. Celular: el botón de la cabecera (la barra lateral no se ve).
+      const salirCelular = pm.getByRole("button", { name: "Cerrar sesión" });
+      await expect(salirCelular).toHaveCount(1);
+      await salirCelular.click();
+      await expect(pm).toHaveURL(`${origen}/login`, { timeout: 15_000 });
+      await pm.goto("/panel");
+      await expect(pm).toHaveURL(/\/login\?redirect=%2Fpanel$/);
+    } finally {
+      await compu.close();
+      await celular.close();
     }
   });
 

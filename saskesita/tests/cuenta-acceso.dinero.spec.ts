@@ -26,6 +26,10 @@
  * enlace en uno, llega a /login?reset=ok y el otro aparato pierde la sesión
  * (cierre global). La contraseña vieja ya no entra; la nueva, sí.
  *
+ * T11 (F9/1, PANT-CUENTA/1): «Cerrar sesión» del menú lateral de Mi cuenta
+ * cierra solo la sesión de ese aparato. Con sesión en dos aparatos, el que
+ * sale llega a /login y /cuenta le pide entrar; el otro sigue en /cuenta.
+ *
  * Cada prueba crea sus propias cuentas (MARCA), entra por la pantalla con su
  * propia IP (`nuevoContexto`) y `limpiarTodo` borra todo al final.
  */
@@ -377,6 +381,40 @@ test.describe("E2E · Acceso a Mi cuenta", () => {
       ).toHaveText("Correo o contraseña incorrectos.");
       await entrarPorPantalla(pa, clienta.email, nueva);
       await expect(pa).toHaveURL(/\/cuenta$/);
+    } finally {
+      await a.close();
+      await b.close();
+    }
+  });
+
+  test("Cerrar sesión en un aparato no cierra el otro (F9/1, PANT-CUENTA/1, T11)", async ({ browser }) => {
+    const clienta = await crearUsuario();
+
+    const a = await nuevoContexto(browser);
+    const b = await nuevoContexto(browser);
+    try {
+      // 1. La clienta tiene sesión en dos aparatos (A y B).
+      const pa = await a.newPage();
+      await entrarPorPantalla(pa, clienta.email, clienta.password);
+      await expect(pa).toHaveURL(/\/cuenta$/);
+      const pb = await b.newPage();
+      await entrarPorPantalla(pb, clienta.email, clienta.password);
+      await expect(pb).toHaveURL(/\/cuenta$/);
+
+      // 2. En A pulsa «Cerrar sesión» del menú lateral: llega a /login y
+      //    /cuenta le vuelve a pedir que entre.
+      await pa
+        .getByRole("complementary")
+        .getByRole("button", { name: "Cerrar sesión" })
+        .click();
+      await expect(pa).toHaveURL(/\/login$/, { timeout: 15_000 });
+      await pa.goto("/cuenta");
+      await expect(pa).toHaveURL(/\/login\?redirect=%2Fcuenta$/);
+
+      // 3. B recarga /cuenta y sigue con su sesión.
+      await pb.reload();
+      await expect(pb).toHaveURL(/\/cuenta$/);
+      await expect(pb.getByRole("button", { name: "Cerrar sesión" })).toBeVisible();
     } finally {
       await a.close();
       await b.close();

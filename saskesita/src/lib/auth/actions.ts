@@ -342,11 +342,14 @@ export async function iniciarSesionSocial(
 }
 
 /**
- * Cierra la sesión y regresa al inicio de sesión.
+ * Cierra la sesión SOLO en este aparato y regresa al inicio de sesión.
+ * `scope: "local"`: el valor por omisión de auth-js es `"global"`, que sacaba
+ * también de la computadora al salir en el celular (B1 T11, F9/1-2). El cierre
+ * global queda solo para el cambio de contraseña (`actualizarContrasena`).
  */
 export async function cerrarSesion(): Promise<void> {
   const supabase = await createClient();
-  await supabase.auth.signOut();
+  await supabase.auth.signOut({ scope: "local" });
   log("info", "auth.logout", {});
   redirect("/login");
 }
