@@ -50,6 +50,8 @@ const DEL_CONTRATO = [
   "PAGO_CON_INTENTOS", "ESCRIBIO_FUERA_DE_PLAZO", "ESCRIBIO_ANTES_DEL_PEDIDO",
   // B3 «antes de encender» (0047): «Cerrar sin aviso» solo en tardíos.
   "SOLO_TARDIOS",
+  // B3 «antes de encender» (0047): fecha de la transferencia al reactivar o compensar.
+  "FALTA_FECHA_TRANSFERENCIA", "FECHA_TRANSFERENCIA_INVALIDA",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

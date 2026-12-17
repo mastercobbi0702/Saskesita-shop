@@ -157,6 +157,9 @@ const MENSAJES = {
   // B3 (0047): «Cerrar sin aviso» solo en pagos tardíos (solo el panel lo ve).
   SOLO_TARDIOS:
     "«Cerrar sin aviso» solo se usa en pagos tardíos. En un pedido abierto, rechaza el comprobante: la clienta recibe el motivo y 48 horas más.",
+  // B3 (0047): fecha de la transferencia al reactivar o compensar (solo el panel lo ve).
+  FALTA_FECHA_TRANSFERENCIA: "Escribe la fecha de la transferencia (la de tu estado de cuenta).",
+  FECHA_TRANSFERENCIA_INVALIDA: "La fecha de la transferencia no puede ser anterior al pedido ni posterior a hoy.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

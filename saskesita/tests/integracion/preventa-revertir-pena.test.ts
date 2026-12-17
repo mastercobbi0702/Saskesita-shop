@@ -115,6 +115,9 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
     expect(codigoDe(await rpcComoPersonal(jefa, "validar_pago_saldo", { p_pago_id: x.pago, aprobar: true }))).toBe(
       "SIN_STOCK",
     );
+    // B3 T7 (0047): la fecha de la transferencia no puede ser anterior al pedido. En la
+    // prueba el pedido nace hoy y su saldo venció hace 4 días; en la vida real es de antes.
+    await sql("update public.pedidos set creado_en = now() - interval '30 days' where id = $1", [x.p.id]);
     datos(
       await jefa.sb.rpc("aprobar_revision", {
         p_pago_id: x.pago,

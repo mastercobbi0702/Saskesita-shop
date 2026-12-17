@@ -32,6 +32,9 @@ import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "./help
 
 test.use({ storageState: ESTADO_SESION });
 
+/** Hoy en hora del Centro, `AAAA-MM-DD` (los helpers que ya la tienen importan vitest). */
+const hoyCentro = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date());
+
 test.describe("E2E · Comprobantes (acciones de ronda)", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
   test.skip(!HAY_SESION_ADMIN, "Sin sesión de admin (auth.setup): se omite.");
@@ -143,10 +146,11 @@ test.describe("E2E · Comprobantes (acciones de ronda)", () => {
     await adjuntarArchivo(jefa, p, PNG_1X1, "image/png", "png");
 
     await page.goto(`/panel/validacion-pagos?pestana=tardios&pedido=${p.id}`);
-    await aprobarEnTarjeta(tarjetaDe(page, p.numero));
+    // B3 T7 (0047): reactivar un tardío pide la fecha de la transferencia.
+    await aprobarEnTarjeta(tarjetaDe(page, p.numero), hoyCentro());
 
     expect(await pedidoDe(p.id)).toMatchObject({ estado: "pagado", cancelado_origen: null });
-    expect((await pagoDe(p.pagoId)).estado).toBe("aprobado");
+    expect(await pagoDe(p.pagoId)).toMatchObject({ estado: "aprobado", fecha_transferencia: hoyCentro() });
     expect(await inventarioDe(v.varianteId)).toEqual({ stock_actual: 3, stock_reservado: 0 });
   });
 

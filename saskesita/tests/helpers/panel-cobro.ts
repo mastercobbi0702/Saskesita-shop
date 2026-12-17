@@ -89,13 +89,19 @@ export function tarjetaDe(page: Page, numero: string): Locator {
   });
 }
 
-/** Aprueba con el monto que coincide; reintenta si el clic cae antes de hidratar. */
-export async function aprobarEnTarjeta(tarjeta: Locator): Promise<void> {
+/**
+ * Aprueba con el monto que coincide; reintenta si el clic cae antes de hidratar.
+ * Con `fecha` (AAAA-MM-DD) llena «Fecha de la transferencia», que la 0047 pide
+ * para reactivar o compensar un tardío (B3 T7).
+ */
+export async function aprobarEnTarjeta(tarjeta: Locator, fecha?: string): Promise<void> {
   await expect(async () => {
     if ((await tarjeta.count()) > 0) {
       const confirmar = tarjeta.getByRole("button", { name: "Confirmar aprobación" });
-      if (await confirmar.isVisible()) await confirmar.click({ timeout: 2_000 });
-      else await tarjeta.getByRole("button", { name: /^✓ (Aprobar|Reactivar)$/ }).click({ timeout: 2_000 });
+      if (await confirmar.isVisible()) {
+        if (fecha) await tarjeta.getByLabel("Fecha de la transferencia (de tu estado de cuenta)").fill(fecha);
+        await confirmar.click({ timeout: 2_000 });
+      } else await tarjeta.getByRole("button", { name: /^✓ (Aprobar|Reactivar)$/ }).click({ timeout: 2_000 });
     }
     await expect(tarjeta).toHaveCount(0, { timeout: 5_000 });
   }).toPass({ timeout: 30_000 });
