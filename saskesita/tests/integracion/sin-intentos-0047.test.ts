@@ -17,6 +17,11 @@
  * comprobantes) y escribió después de hacer su pedido y antes de su plazo. Solo la
  * administradora o la auxiliar; queda en la bitácora y no manda correo.
  *
+ * B3 T4 · `liberar_reservas_vencidas` respeta la marca (nunca cancela solo) y,
+ * si la clienta ya no puede subir, espera 72 h tras el plazo (D2). El aviso
+ * cancelado_plazo dice cuántas rondas se rechazaron y si se quedó sin intentos
+ * (A/H2), para que el correo no diga «no recibimos tu comprobante» si sí lo subió.
+ *
  * Siembra con pedidos reales y rechaza como la auxiliar. Se SALTA sin Supabase
  * local.
  */
@@ -29,6 +34,7 @@ import {
   conComprobante,
   pedidoConToken,
   rpcServidor,
+  vencerPago,
   type PedidoConToken,
 } from "../helpers/pedido-confiable";
 import {
@@ -41,7 +47,7 @@ import {
   sql,
 } from "../helpers/pedido-y-pago";
 import { apartarPorSql, preventaVerificada } from "../helpers/preventas";
-import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
+import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
 
@@ -345,5 +351,96 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
 
     expect(await pagoDe(p.pagoId)).toHaveProperty("clienta_escribio_en", null);
     expect(await pagoDe(saldo)).toHaveProperty("clienta_escribio_en", null);
+  }, 60_000);
+
+  // ── T4 · el proceso automático respeta la marca y la espera de 72 h (D2, D3) ──
+
+  const liberar = () => sql("select public.liberar_reservas_vencidas()");
+
+  /**
+   * Corre el proceso hasta que el pedido quede cancelado (~3 s): otras suites lo
+   * corren en paralelo y, si tienen bloqueado el pedido, la nuestra lo salta.
+   */
+  async function liberarHastaCancelar(pedidoId: string) {
+    for (let i = 0; i < 15; i++) {
+      await liberar();
+      if ((await pedidoDe(pedidoId)).estado === "cancelado") break;
+      await new Promise((ok) => setTimeout(ok, 200));
+    }
+    return pedidoDe(pedidoId);
+  }
+
+  /** Pedido de transferencia de 1 pieza; devuelve también su variante, para mirar la reserva. */
+  async function pedidoConReserva() {
+    const v = await crearVariante({ precio: 400, stock: 5 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    return { ...p, varianteId: v.varianteId };
+  }
+
+  /** `datos` del aviso cancelado_plazo del pedido (falla si no se encoló). */
+  async function datosCancelado(pedidoId: string) {
+    const aviso = (await avisosDe(pedidoId)).find((a) => a.tipo === "cancelado_plazo");
+    expect(aviso, "se encola cancelado_plazo").toBeDefined();
+    return aviso!.datos;
+  }
+
+  it("3 rechazos y vencido hace 1 h, sin marca: no se cancela todavía y la reserva sigue", async () => {
+    const p = await pedidoConReserva();
+    for (let i = 0; i < 3; i++) await rondaRechazada(p.pagoId, "otro");
+    await vencerPago(p.pagoId, 1);
+    const reserva = await inventarioDe(p.varianteId);
+    expect(reserva).toEqual({ stock_actual: 5, stock_reservado: 1 });
+
+    await liberar();
+
+    expect(await pedidoDe(p.id), "espera 72 h tras el plazo").toHaveProperty("estado", "pendiente_pago");
+    expect(await inventarioDe(p.varianteId)).toEqual(reserva);
+  }, 60_000);
+
+  it("3 rechazos y vencido hace 73 h, sin marca: se cancela, libera y avisa que se quedó sin intentos", async () => {
+    const p = await pedidoConReserva();
+    for (let i = 0; i < 3; i++) await rondaRechazada(p.pagoId, "otro");
+    await vencerPago(p.pagoId, 73);
+
+    expect(await liberarHastaCancelar(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "plazo" });
+    expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 5, stock_reservado: 0 });
+    expect(await datosCancelado(p.id)).toEqual({
+      tardio_hasta: expect.any(String),
+      rondas_rechazadas: 3,
+      sin_intentos: true,
+    });
+  }, 60_000);
+
+  it("3 rechazos con la marca «Me escribió a tiempo»: vencido hace 200 h, no se cancela", async () => {
+    const p = await pedidoConReserva();
+    for (let i = 0; i < 3; i++) await rondaRechazada(p.pagoId, "otro");
+    // Primero la marca, con el plazo vivo; después vence. El proceso solo mira que
+    // la marca exista, no su hora.
+    const escribio = new Date(new Date((await pedidoDe(p.id)).creado_en as string).getTime() + 1_000);
+    const r = await marcar(aux, p.pagoId, escribio);
+    expect(r.error, r.error?.message).toBeNull();
+    await vencerPago(p.pagoId, 200);
+
+    await liberar();
+
+    expect(await pedidoDe(p.id), "con la marca nunca vence solo").toHaveProperty("estado", "pendiente_pago");
+    expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 5, stock_reservado: 1 });
+  }, 60_000);
+
+  it("1 rechazo y vencido hace 1 h: se cancela al vencer, con rondas_rechazadas = 1 y sin sin_intentos", async () => {
+    const p = await pedidoConReserva();
+    await rondaRechazada(p.pagoId, "otro");
+    await vencerPago(p.pagoId, 1);
+
+    expect(await liberarHastaCancelar(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "plazo" });
+    expect(await datosCancelado(p.id)).toEqual({ tardio_hasta: expect.any(String), rondas_rechazadas: 1 });
+  }, 60_000);
+
+  it("sin rechazos: cancelado_plazo lleva solo tardio_hasta, como antes", async () => {
+    const p = await pedidoConReserva();
+    await vencerPago(p.pagoId, 1);
+
+    expect(await liberarHastaCancelar(p.id)).toHaveProperty("estado", "cancelado");
+    expect(await datosCancelado(p.id)).toEqual({ tardio_hasta: expect.any(String) });
   }, 60_000);
 });
