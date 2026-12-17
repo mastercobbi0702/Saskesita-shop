@@ -337,7 +337,7 @@ Cada tramo vuelve en una fila nueva de saldo. La tabla tiene RLS sin políticas:
 
 **Cupón (inv F5/8 y F11/4).** El uso del cupón ya volvía al cancelar o vencer el pedido. Ahora vuelve una sola vez: si el crédito del pedido ya se devolvió, una cancelación posterior no regresa otra vez el uso ni el saldo.
 
-**Saldo vencido y limpieza (FX-02 y E/P-12).** `mantenimiento_diario` (el cron de las 04:30, hora del Centro, que existe desde que se enciende la tienda) además:
+**Saldo vencido y limpieza (FX-02 y E/P-12).** `mantenimiento_diario` es lo que corre el cron diario de las 04:30, hora del Centro (`mantenimiento-saskesita`, `30 10 * * *` en UTC). Ese cron ya corre en producción desde la 0036, con la tienda apagada, y la función no revisa si la tienda está encendida. Por eso, desde su primera corrida después de aplicar la 0046 (las 04:30 siguientes), aunque la tienda siga apagada, además:
 
 - pasa a `'expirado'` el saldo disponible cuya fecha ya pasó (vale hasta el final del día de `expira_en`);
 - borra los «Avísame» ya avisados hace más de 90 días o pendientes desde hace más de 12 meses;
@@ -394,7 +394,7 @@ select to_regclass('public.saldo_consumos') is null as sin_saldo_consumos,
 - Si sale `false | false | false | 0046`, la 0046 ya está aplicada: pasa a la verificación.
 - Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
 
-**c) Informativos.** No detienen nada. `activos_sin_pais` son los productos que la dueña debe completar antes de encender (Panel → Productos; «Hoy» también los lista). `saldos_por_expirar` es el saldo vencido que la primera corrida del mantenimiento, después de encender, pasará a `'expirado'`.
+**c) Informativos.** No detienen nada. `activos_sin_pais` son los productos que la dueña debe completar antes de encender (Panel → Productos; «Hoy» también los lista). `saldos_por_expirar` es el saldo vencido que la primera corrida del mantenimiento después de aplicar la 0046 pasará a `'expirado'`, aunque la tienda siga apagada.
 
 ```sql
 select (select count(*) from public.productos
@@ -500,7 +500,7 @@ select public.version_esquema();
 
 - El cambio a `saskesita/supabase/snippets/0036_activar.sql` (la compuerta `productos_sin_pais`) obliga a volver a fijar su copia en `.superpowers/prod/0036/` y su sha256; lo hace B7.
 - Antes de encender, la dueña captura el país de origen de todos los productos activos (Panel → Productos; «Hoy» los lista). Si falta alguno, el encendido se detiene con `productos_sin_pais`.
-- Desde que se enciende, el WhatsApp con contra entrega y el país de origen se exigen también en la base, y el cron de mantenimiento pasa a `'expirado'` el saldo vencido.
+- Desde que se enciende, el WhatsApp con contra entrega y el país de origen se exigen también en la base.
 
 ### Reversa
 
@@ -514,7 +514,9 @@ select public.version_esquema();
   - sin `saldo_consumos`, el saldo de un pedido que se cae vuelve como antes de la 0046, a un año.
 - Es re-ejecutable.
 
-**Verificación tras la reversa.** Esperado: `true | true | true | true`.
+**Verificación tras la reversa.** Dos consultas.
+
+**i) Lo nuevo ya no está.** Esperado: `true | true | true | true`.
 
 ```sql
 select to_regclass('public.saldo_consumos') is null as sin_saldo_consumos,
@@ -524,6 +526,33 @@ select to_regclass('public.saldo_consumos') is null as sin_saldo_consumos,
          and to_regprocedure('public._productos_pais_activo()') is null as sin_funciones_nuevas,
        position('PRECIO_CAMBIO' in (select prosrc from pg_proc
                                      where oid = 'public.crear_pedido(jsonb)'::regprocedure)) = 0 as crear_pedido_de_antes;
+```
+
+**ii) Cada función, como antes de la 0046.** Las 7 que la reversa regresa, función por función: el md5 del cuerpo es el de su definición vigente antes de la 0046 (la 0040, la 0034 y la 0036), el mismo que da `reversa-0046.sql`. Los permisos, como en la 3: nadie de fuera las ejecuta y el servidor solo ejecuta `reponer_credito_pedido`. Los de `crear_pedido` los revisa la 4, que da lo mismo que antes de la reversa. Esperado: **ninguna fila**. Cada fila dice qué función no volvió o qué permiso sobra o falta; con la 0046 todavía aplicada, salen las 7 con `otra definición`.
+
+```sql
+with esperadas(firma, md5, servidor) as (values
+  ('public.crear_pedido(jsonb)', '330ba9c90ac12099c12678ae16cdd2e0', null),
+  ('public.reponer_credito_pedido(uuid)', 'f63f59fe5b220f00dc744f88b917fce8', true),
+  ('public._caida_total(uuid,text,text)', '7d2e03ac33f3fd75fc19c03acb0b8c29', false),
+  ('public._cancelar_pedido_interno(uuid,text,text)', '86cdb49ded3efc116fcd2e0e049269b4', false),
+  ('public._emitir_credito(uuid)', '577f4e0ab8725926b7ba6765419706b7', false),
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)', '70e9d862c9678e91fe351f0e4ced2b25', false),
+  ('public.mantenimiento_diario()', '421d1781d56c6a23e12f9e44a85f33b0', false)
+)
+select e.firma, x.problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when md5(p.prosrc) <> e.md5 then 'otra definición' end),
+    (case when e.servidor is not null and has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when e.servidor is not null and has_function_privilege('authenticated', p.oid, 'execute') then 'authenticated la ejecuta' end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
 ```
 
 ### Ensayo en local
@@ -536,10 +565,12 @@ Pila local desde cero con `supabase db reset` (0001 a 0046):
   - quita lo nuevo;
   - la 0046 vuelve a dejar todo igual;
   - la reversa no corre si la 0047 está aplicada.
-- `tests/integracion/runbook-0046.test.ts` corre en esa pila las previas a, b y c, la verificación 1 a 6 y la verificación tras la reversa tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | 0046`, porque la 0046 ya estaba aplicada. Además, la prueba revisa que:
+- `tests/integracion/runbook-0046.test.ts` corre en esa pila las previas a, b y c, la verificación 1 a 6 y la verificación tras la reversa (i y ii) tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | 0046`, porque la 0046 ya estaba aplicada. Además, la prueba revisa que:
   - la previa a ve lo que falta;
-  - la 3 ve un permiso de más o de menos;
+  - la previa b da `0045` si la última registrada es la 0045, como en producción antes de aplicar;
+  - la 3 y la ii ven un permiso de más o de menos;
   - la 5 ve una función con otra definición;
-  - los md5 de la 5 son los del archivo de la 0046.
+  - los md5 de la 5 son los del archivo de la 0046, y los de la ii, los de la definición vigente antes de la 0046;
+  - el cron `mantenimiento-saskesita` está activo con la tienda apagada y pasa a `'expirado'` el saldo vencido.
 - La 7 da las 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
 - La regresión completa del cierre del bloque quedó en verde: unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida, la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.
