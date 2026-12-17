@@ -1,0 +1,234 @@
+/**
+ * B2 T14 · Las previas y la verificación del runbook §0046
+ * (docs/runbooks/antes-de-encender.md) dan lo esperado en la pila con la 0046 y
+ * ven lo que se sale de lo esperado: un permiso de más o una función con otra
+ * definición. La huella por función (md5 del cuerpo) es la del archivo de la
+ * 0046. La verificación tras la reversa da lo esperado después de correr
+ * reversa-0046.sql. Corre el SQL tal como está escrito en el runbook; lo que
+ * cambia el esquema va en una transacción que se deshace. El caso que corre la
+ * reversa toma candados fuertes y solo corre con PRUEBA_ENCENDIDO=1, solo:
+ *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/runbook-0046.test.ts
+ */
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { credencialesPresentes } from "../helpers/entorno";
+import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
+import {
+  consultaPg,
+  enTransaccion,
+  errorSql,
+} from "../helpers/pedido-confiable";
+
+const RUNBOOK = readFileSync(
+  fileURLToPath(
+    new URL("../../../docs/runbooks/antes-de-encender.md", import.meta.url),
+  ),
+  "utf8",
+);
+
+/** El bloque ```sql que sigue a `marca` dentro de la sección §0046. */
+function consulta(marca: string): string {
+  if (!RUNBOOK.includes("## §0046"))
+    throw new Error("El runbook no tiene la sección §0046");
+  const desde = RUNBOOK.slice(RUNBOOK.indexOf("## §0046"));
+  const fin = desde.indexOf("\n## ", 1);
+  const seccion = fin < 0 ? desde : desde.slice(0, fin);
+  const i = seccion.indexOf(marca);
+  if (i < 0) throw new Error(`El runbook §0046 no tiene «${marca}»`);
+  const bloque = /```sql\n([\s\S]*?)```/.exec(seccion.slice(i));
+  if (!bloque) throw new Error(`«${marca}» no trae su consulta`);
+  return bloque[1];
+}
+
+const MIGRACIONES = fileURLToPath(
+  new URL("../../supabase/migrations/", import.meta.url),
+);
+const definicion = (nombre: string) =>
+  new RegExp(`create (or replace )?function public\\.${nombre}\\(`, "g");
+
+/** md5 del cuerpo (prosrc) de la última definición de `nombre` en la 0046. */
+function md5En0046(nombre: string): string {
+  const sql = leerSql("supabase/migrations/0046_checkout_precios_saldo.sql");
+  const todas = [...sql.matchAll(definicion(nombre))];
+  if (todas.length === 0) throw new Error(`La 0046 no define ${nombre}`);
+  const desde = sql.indexOf("$$", todas[todas.length - 1].index) + 2;
+  return createHash("md5")
+    .update(sql.slice(desde, sql.indexOf("$$", desde)))
+    .digest("hex");
+}
+
+/** Las firmas de la huella que una migración posterior a la 0046 vuelve a definir. */
+function redefinidasDespues(firmas: string[]): string[] {
+  const despues = readdirSync(MIGRACIONES)
+    .filter((f) => /^\d{4}_.*\.sql$/.test(f) && f.slice(0, 4) > "0046")
+    .map((f) => readFileSync(MIGRACIONES + f, "utf8"));
+  return firmas
+    .filter((f) => despues.some((sql) => definicion(nombreDe(f)).test(sql)))
+    .sort();
+}
+
+const nombreDe = (firma: string) =>
+  firma.slice("public.".length, firma.indexOf("("));
+
+const PREVIA_A = "**a) Lo que la 0046 necesita.**";
+const PREVIA_B = "**b) Todavía no se aplicó.**";
+const PREVIA_C = "**c) Informativos.**";
+const TABLA = "**1. La tabla `saldo_consumos`.**";
+const TRIGGER = "**2. El trigger del país.**";
+const PERMISOS = "**3. Permisos de las funciones.**";
+const CREAR_PEDIDO = "**4. Permisos de `crear_pedido`.**";
+const HUELLA = "**5. Huella por función.**";
+const VERSION = "**6. Nada se encendió.**";
+const TRAS_REVERSA = "**Verificación tras la reversa.**";
+
+describe.skipIf(!credencialesPresentes())(
+  "Runbook §0046 · previas y verificación",
+  () => {
+    it("previas a, b y c: con la 0046 ya aplicada", async () => {
+      expect(await consultaPg(consulta(PREVIA_A))).toEqual([]);
+      expect(await consultaPg(consulta(PREVIA_B))).toMatchObject([
+        {
+          sin_saldo_consumos: false,
+          sin_trigger: false,
+          tienda_encendida: false,
+        },
+      ]);
+      const [c] = await consultaPg<Record<string, string>>(consulta(PREVIA_C));
+      expect(Object.keys(c)).toEqual([
+        "activos_sin_pais",
+        "saldos_por_expirar",
+      ]);
+    });
+
+    it("previa a: ve lo que falta", async () => {
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        await c.query("drop function public.soy_personal()");
+        expect((await c.query(consulta(PREVIA_A))).rows).toEqual([
+          { falta: "public.soy_personal()" },
+        ]);
+      });
+    });
+
+    it("1 y 2 · la tabla y el trigger", async () => {
+      expect(await consultaPg(consulta(TABLA))).toEqual([
+        {
+          existe: true,
+          rls: true,
+          politicas: "0",
+          anon_lee: false,
+          clienta_lee: false,
+          servidor_lee: true,
+          servidor_escribe: false,
+        },
+      ]);
+      expect(await consultaPg(consulta(TRIGGER))).toEqual([
+        { tgname: "trg_productos_pais_activo", tgenabled: "O" },
+      ]);
+    });
+
+    it("3 · permisos de las funciones: nada de más, y ve un permiso de más", async () => {
+      expect(await consultaPg(consulta(PERMISOS))).toEqual([]);
+      await enTransaccion(async (c) => {
+        await c.query(
+          "grant execute on function public._reponer_saldo_usado(uuid, uuid, numeric) to authenticated",
+        );
+        await c.query(
+          "revoke execute on function public.reponer_credito_pedido(uuid) from service_role",
+        );
+        expect((await c.query(consulta(PERMISOS))).rows).toEqual([
+          {
+            firma: "public._reponer_saldo_usado(uuid,uuid,numeric)",
+            problema: "authenticated la ejecuta",
+          },
+          {
+            firma: "public.reponer_credito_pedido(uuid)",
+            problema: "service_role ya no la ejecuta",
+          },
+        ]);
+      });
+    });
+
+    it("4 y 6 · crear_pedido conserva sus permisos (tienda apagada) y version_esquema sigue en 36", async () => {
+      expect(await consultaPg(consulta(CREAR_PEDIDO))).toEqual([
+        { anon: true, authenticated: true, servidor: true },
+      ]);
+      expect(await consultaPg(consulta(VERSION))).toEqual([
+        { version_esquema: 36 },
+      ]);
+    });
+
+    it("5 · la huella por función es la del archivo de la 0046 y ve una definición distinta", async () => {
+      const sql = consulta(HUELLA);
+      const esperadas = [
+        ...sql.matchAll(/\('(public\.[^']+)', '([0-9a-f]{32})'\)/g),
+      ].map((m) => [m[1], m[2]]);
+      expect(esperadas.map(([f]) => f).sort()).toEqual([
+        "public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)",
+        "public._asignar_saldo_usado(uuid,numeric)",
+        "public._caida_total(uuid,text,text)",
+        "public._cancelar_pedido_interno(uuid,text,text)",
+        "public._emitir_credito(uuid)",
+        "public._productos_pais_activo()",
+        "public._reponer_saldo_usado(uuid,uuid,numeric)",
+        "public.crear_pedido(jsonb)",
+        "public.mantenimiento_diario()",
+        "public.reponer_credito_pedido(uuid)",
+      ]);
+      for (const [firma, md5] of esperadas)
+        expect(md5, firma).toBe(md5En0046(nombreDe(firma)));
+
+      // En la pila, lo que ninguna migración posterior redefine cuadra con la 0046.
+      const despues = redefinidasDespues(esperadas.map(([f]) => f));
+      expect(
+        (await consultaPg<{ firma: string }>(sql)).map((r) => r.firma),
+      ).toEqual(despues);
+      await enTransaccion(async (c) => {
+        await c.query(
+          `create or replace function public._productos_pais_activo() returns trigger
+           language plpgsql security definer set search_path = '' as $$ begin return new; end $$`,
+        );
+        expect((await c.query(sql)).rows).toContainEqual({
+          firma: "public._productos_pais_activo()",
+          problema: "otra definición",
+        });
+      });
+    });
+
+    it("tras la reversa: con la 0046 aplicada, todo en false", async () => {
+      expect(await consultaPg(consulta(TRAS_REVERSA))).toEqual([
+        {
+          sin_saldo_consumos: false,
+          sin_trigger: false,
+          sin_funciones_nuevas: false,
+          crear_pedido_de_antes: false,
+        },
+      ]);
+    });
+
+    // La reversa toma candados fuertes (pedidos, productos y saldos): corre sola, como reversa-0046.test.ts.
+    it.skipIf(process.env.PRUEBA_ENCENDIDO !== "1")(
+      "tras la reversa: sin lo nuevo y crear_pedido de antes",
+      async () => {
+        await enTransaccion(async (c) => {
+          expect(
+            await errorSql(
+              c,
+              sinTransaccion(leerSql("supabase/reversa/reversa-0046.sql")),
+            ),
+          ).toBeNull();
+          expect((await c.query(consulta(TRAS_REVERSA))).rows).toEqual([
+            {
+              sin_saldo_consumos: true,
+              sin_trigger: true,
+              sin_funciones_nuevas: true,
+              crear_pedido_de_antes: true,
+            },
+          ]);
+        });
+      },
+    );
+  },
+);

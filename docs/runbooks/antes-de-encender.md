@@ -311,3 +311,235 @@ Pila local desde cero con `supabase db reset` (0001 a 0045):
 - Las previas a y b (con la 0045 ya aplicada, la b da `false | false | 0045`) y la verificación 5 se corrieron a mano y dieron lo esperado. La c, que es informativa, da las 4 cuentas de prueba del personal. La 6 da las 2 filas I4 de los pedidos de ejemplo descritas arriba.
 - Las consultas del teléfono perdido, el alta y la baja se corrieron en esa pila con una cuenta de prueba, dentro de una transacción que se deshizo, y dieron lo esperado.
 - La regresión completa del cierre del bloque (unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida, la compilación y el presupuesto de rendimiento) quedó en verde. Las cifras están en el PR.
+
+---
+
+## §0046 · Checkout, precios y saldo
+
+Archivos: `saskesita/supabase/migrations/0046_checkout_precios_saldo.sql` y su reversa, `saskesita/supabase/reversa/reversa-0046.sql`.
+
+### Qué hace
+
+**Precio (A/H1).** `crear_pedido` compara al centavo, sin tolerancia, el precio, el anticipo mínimo de preventa y los totales que vio la clienta contra los de la base. Si algo cambió, no crea el pedido y responde `PRECIO_CAMBIO` con la lista de productos que cambiaron (T&C 3.2: el precio que aceptas «no cambia»). La fecha estimada y el empaque no se comparan: la fecha es estimada y no es precio.
+
+**WhatsApp con contra entrega (A/H5).** Con la tienda encendida, un pedido con pago contra entrega exige un WhatsApp de México de 10 dígitos (acepta `+52` o `521` al frente) y, si falta, responde `TELEFONO_REQUERIDO`. Con la tienda apagada no se exige.
+
+**País de origen (A/H13).** El trigger nuevo `trg_productos_pais_activo` no deja guardar un producto activo sin país de origen, ni al crearlo, ni al publicarlo, ni al borrarle el país: responde `PAIS_ORIGEN_REQUERIDO` (T&C 3.5). Solo actúa con la tienda encendida; pasar un producto a inactivo o a borrador nunca se traba. El encendido (`saskesita/supabase/snippets/0036_activar.sql`) ahora se detiene con la compuerta `productos_sin_pais` si queda algún producto activo sin país.
+
+**Saldo a favor (D/H03).** La tabla nueva `saldo_consumos` anota qué saldo usó cada pedido y con qué caducidad. Cuando el pedido se cancela, vence o se compensa con crédito, el saldo vuelve con su condición:
+
+- el que no caducaba sigue sin caducar;
+- el que tenía fecha la conserva, con un piso de hoy + 30 días para no devolverlo vencido;
+- si vuelve solo una parte, primero lo más favorable para la clienta: lo que no caduca y luego la fecha más lejana;
+- un pedido de antes de la 0046, que no tiene consumos anotados, repone como hasta hoy: a un año.
+
+Cada tramo vuelve en una fila nueva de saldo. La tabla tiene RLS sin políticas: solo la escriben y leen las funciones de la base, y el servidor (`service_role`) solo la lee. La tienda web no la consulta.
+
+**Cupón (inv F5/8 y F11/4).** El uso del cupón ya volvía al cancelar o vencer el pedido. Ahora vuelve una sola vez: si el crédito del pedido ya se devolvió, una cancelación posterior no regresa otra vez el uso ni el saldo.
+
+**Saldo vencido y limpieza (FX-02 y E/P-12).** `mantenimiento_diario` (el cron de las 04:30, hora del Centro, que existe desde que se enciende la tienda) además:
+
+- pasa a `'expirado'` el saldo disponible cuya fecha ya pasó (vale hasta el final del día de `expira_en`);
+- borra los «Avísame» ya avisados hace más de 90 días o pendientes desde hace más de 12 meses;
+- borra las ventanas de `rate_limits` de más de un día.
+
+**Funciones.** Redefine, cada una copiada completa desde su definición vigente: `crear_pedido` (0040), `reponer_credito_pedido` (0034), `_caida_total`, `_cancelar_pedido_interno`, `_emitir_credito`, `_aplicar_eleccion` y `mantenimiento_diario` (0036). Crea tres internas: `_reponer_saldo_usado`, `_asignar_saldo_usado` y `_productos_pais_activo` (la del trigger). Ninguna recibe permisos nuevos; `crear_pedido` conserva los suyos (los quita el encendido) y `version_esquema()` sigue en 36.
+
+**Los dos órdenes funcionan.** El código viejo con el SQL nuevo funciona: el precio, el anticipo y los totales que manda la tienda son opcionales para `crear_pedido`, y el teléfono y el país solo se exigen con la tienda encendida. El código nuevo con el SQL viejo también: la base ignora los datos de más y nunca responde `PRECIO_CAMBIO`. Aun así, el SQL va primero.
+
+**Lo que cambia en la tienda web con el código de este bloque:**
+
+- `/carrito` y `/checkout` ponen el carrito al día al abrirse: precio, anticipo, fecha, piezas que quedan y productos que ya no se venden, con un aviso de cada cambio. Si aun así cambia algo al confirmar, sale el mensaje de `PRECIO_CAMBIO` y el resumen se actualiza.
+- El carrito no deja juntar más de 20 piezas ni más de las que hay.
+- Con contra entrega, el WhatsApp es obligatorio. Las formas de pago y el resumen antes de confirmar usan los textos de §4.1 y §4.2 de los textos del checkout (`docs/legal/2026-12-16-textos-legales-para-abogado.md`).
+- El checkout ya no ofrece el saldo vencido.
+- En el panel, un producto publicado no se guarda sin país de origen.
+- El ticket de «Mi pedido» enlaza la versión de los términos que la clienta aceptó.
+- La ficha de una preventa ya no promete pago contra entrega.
+- Favoritos se pone al día con el precio y el estado del catálogo, y quita lo que ya no se vende.
+- Comprar, cancelar y editar productos ponen al día el catálogo al instante (antes tardaba hasta 60 segundos).
+- El héroe de la portada solo muestra un producto que se puede comprar y tiene foto.
+
+### Previas (solo lectura)
+
+**a) Lo que la 0046 necesita.** Esperado: **ninguna fila**. Cada fila dice qué falta; si sale alguna, **detente**: falta una migración anterior.
+
+```sql
+select falta from (
+  select f as falta from unnest(array[
+    'public.crear_pedido(jsonb)', 'public._apartar_preventas(jsonb,text,text)',
+    'public.reponer_credito_pedido(uuid)', 'public._caida_total(uuid,text,text)',
+    'public._cancelar_pedido_interno(uuid,text,text)', 'public._emitir_credito(uuid)',
+    'public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)',
+    'public.mantenimiento_diario()', 'public._config(text)', 'public.soy_personal()'
+  ]) as f where to_regprocedure(f) is null
+  union all
+  select t from unnest(array['public.avisame', 'public.rate_limits']) as t where to_regclass(t) is null
+  union all
+  select 'public.productos.pais_origen' where not exists (
+    select 1 from pg_attribute
+     where attrelid = 'public.productos'::regclass and attname = 'pais_origen' and not attisdropped)
+) x order by 1;
+```
+
+**b) Todavía no se aplicó.** Esperado: `true | true | false | 0045`.
+
+```sql
+select to_regclass('public.saldo_consumos') is null as sin_saldo_consumos,
+       not exists (select 1 from pg_trigger where tgname = 'trg_productos_pais_activo') as sin_trigger,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+```
+
+- Si sale `false | false | false | 0046`, la 0046 ya está aplicada: pasa a la verificación.
+- Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
+
+**c) Informativos.** No detienen nada. `activos_sin_pais` son los productos que la dueña debe completar antes de encender (Panel → Productos; «Hoy» también los lista). `saldos_por_expirar` es el saldo vencido que la primera corrida del mantenimiento, después de encender, pasará a `'expirado'`.
+
+```sql
+select (select count(*) from public.productos
+         where estado = 'activo' and coalesce(btrim(pais_origen), '') = '') as activos_sin_pais,
+       (select count(*) from public.saldos_a_favor
+         where estado = 'disponible'
+           and expira_en < (now() at time zone 'America/Mexico_City')::date) as saldos_por_expirar;
+```
+
+### Aplicar
+
+Lo hace `antes-de-encender.sh`: respaldo del día, previas y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada de la 0046. Registra la versión `0046` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable: si se corre dos veces, el resultado es el mismo. No se corre `mantenimiento_diario()` a mano: lo corre el cron.
+
+### Verificación (solo lectura)
+
+**1. La tabla `saldo_consumos`.** Existe, con RLS y sin políticas; ni la visitante ni la clienta la leen, y el servidor solo la lee. Esperado: `true | true | 0 | false | false | true | false`.
+
+```sql
+select to_regclass('public.saldo_consumos') is not null as existe,
+       (select relrowsecurity from pg_class where oid = 'public.saldo_consumos'::regclass) as rls,
+       (select count(*) from pg_policies
+         where schemaname = 'public' and tablename = 'saldo_consumos') as politicas,
+       has_table_privilege('anon', 'public.saldo_consumos', 'select') as anon_lee,
+       has_table_privilege('authenticated', 'public.saldo_consumos', 'select') as clienta_lee,
+       has_table_privilege('service_role', 'public.saldo_consumos', 'select') as servidor_lee,
+       has_table_privilege('service_role', 'public.saldo_consumos', 'insert, update, delete') as servidor_escribe;
+```
+
+**2. El trigger del país.** Esperado: una fila, `trg_productos_pais_activo | O`.
+
+```sql
+select tgname, tgenabled from pg_trigger
+ where tgrelid = 'public.productos'::regclass and tgname = 'trg_productos_pais_activo';
+```
+
+**3. Permisos de las funciones.** Las nuevas y las redefinidas, salvo `crear_pedido` (la 4). Nadie de fuera las ejecuta; el servidor solo ejecuta `reponer_credito_pedido`, como desde la 0034. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+
+```sql
+with esperadas(firma, servidor) as (values
+  ('public._reponer_saldo_usado(uuid,uuid,numeric)', false),
+  ('public._asignar_saldo_usado(uuid,numeric)', false),
+  ('public._productos_pais_activo()', false),
+  ('public._caida_total(uuid,text,text)', false),
+  ('public._cancelar_pedido_interno(uuid,text,text)', false),
+  ('public._emitir_credito(uuid)', false),
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)', false),
+  ('public.mantenimiento_diario()', false),
+  ('public.reponer_credito_pedido(uuid)', true)
+)
+select e.firma, x.problema
+  from esperadas e
+  cross join lateral (select to_regprocedure(e.firma) as oid) p
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') then 'authenticated la ejecuta' end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+**4. Permisos de `crear_pedido`.** Quedan igual que antes de la 0046. Con la tienda apagada, esperado: `true | true | true`. Después de encender, el activar les quita el permiso a `anon` y `authenticated`: `false | false | true`.
+
+```sql
+select has_function_privilege('anon', 'public.crear_pedido(jsonb)', 'execute') as anon,
+       has_function_privilege('authenticated', 'public.crear_pedido(jsonb)', 'execute') as authenticated,
+       has_function_privilege('service_role', 'public.crear_pedido(jsonb)', 'execute') as servidor;
+```
+
+**5. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0046. Se compara función por función, no con la huella de todo `public`, porque en producción el formato de otras funciones difiere. Vale justo después de la 0046: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public.crear_pedido(jsonb)', 'c6dadb27da5dd245fe548d0900113209'),
+  ('public.reponer_credito_pedido(uuid)', '42113fd3ce8f587cd6af4a141a4590bb'),
+  ('public._caida_total(uuid,text,text)', '813ccdf722387c45bd394e30d893b3c7'),
+  ('public._cancelar_pedido_interno(uuid,text,text)', '2e60521a2f0dbbfa731dedd90b7f8708'),
+  ('public._emitir_credito(uuid)', '74297c9377c2b7dcba2529af8a71baba'),
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)', 'ad5aee895d2acfa071afd51f14f156ca'),
+  ('public.mantenimiento_diario()', '8ba4aedf95b9f474779bd391948f4d3c'),
+  ('public._reponer_saldo_usado(uuid,uuid,numeric)', '3832300b586321abd010e9abb6d94471'),
+  ('public._asignar_saldo_usado(uuid,numeric)', 'b3fe5ef327fabc9870dd27ef29f04d59'),
+  ('public._productos_pais_activo()', 'a7082cd08a320aa8f1962efc5208f8f5')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(p.prosrc) <> e.md5
+ order by 1;
+```
+
+**6. Nada se encendió.** Esperado: `36`.
+
+```sql
+select public.version_esquema();
+```
+
+**7. Invariantes del dinero (pedido confiable).** Va aquí porque la 0046 cambia cómo vuelve el saldo. Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**. En la pila local salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
+
+### Etapa B (al encender)
+
+- El cambio a `saskesita/supabase/snippets/0036_activar.sql` (la compuerta `productos_sin_pais`) obliga a volver a fijar su copia en `.superpowers/prod/0036/` y su sha256; lo hace B7.
+- Antes de encender, la dueña captura el país de origen de todos los productos activos (Panel → Productos; «Hoy» los lista). Si falta alguno, el encendido se detiene con `productos_sin_pais`.
+- Desde que se enciende, el WhatsApp con contra entrega y el país de origen se exigen también en la base, y el cron de mantenimiento pasa a `'expirado'` el saldo vencido.
+
+### Reversa
+
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Los dos órdenes funcionan (ver «Qué hace»).
+
+- La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 hacia atrás. `reversa-0046.sql` no corre si la 0047 sigue aplicada, porque la 0047 usa `saldo_consumos`.
+- Regresa las 7 funciones redefinidas a su definición de antes, copiada literal de la 0040, la 0034 y la 0036, con los mismos permisos.
+- Borra el trigger del país y su función, `_reponer_saldo_usado`, `_asignar_saldo_usado` y la tabla `saldo_consumos`.
+- Los datos:
+  - el saldo que el mantenimiento ya pasó a `'expirado'` se queda así, porque ya estaba vencido;
+  - sin `saldo_consumos`, el saldo de un pedido que se cae vuelve como antes de la 0046, a un año.
+- Es re-ejecutable.
+
+**Verificación tras la reversa.** Esperado: `true | true | true | true`.
+
+```sql
+select to_regclass('public.saldo_consumos') is null as sin_saldo_consumos,
+       not exists (select 1 from pg_trigger where tgname = 'trg_productos_pais_activo') as sin_trigger,
+       to_regprocedure('public._reponer_saldo_usado(uuid,uuid,numeric)') is null
+         and to_regprocedure('public._asignar_saldo_usado(uuid,numeric)') is null
+         and to_regprocedure('public._productos_pais_activo()') is null as sin_funciones_nuevas,
+       position('PRECIO_CAMBIO' in (select prosrc from pg_proc
+                                     where oid = 'public.crear_pedido(jsonb)'::regprocedure)) = 0 as crear_pedido_de_antes;
+```
+
+### Ensayo en local
+
+Pila local desde cero con `supabase db reset` (0001 a 0046):
+
+- La 0046 se aplicó dos veces más con `psql -v ON_ERROR_STOP=1`, después la reversa dos veces y después otras dos veces la 0046. El ACL de `crear_pedido` quedó igual.
+- `tests/integracion/reversa-0046.test.ts` prueba, en una transacción que se deshace, que:
+  - la reversa regresa cada una de las 7 funciones al cuerpo exacto de su definición vigente (0040, 0034 y 0036), con los mismos permisos;
+  - quita lo nuevo;
+  - la 0046 vuelve a dejar todo igual;
+  - la reversa no corre si la 0047 está aplicada.
+- `tests/integracion/runbook-0046.test.ts` corre en esa pila las previas a, b y c, la verificación 1 a 6 y la verificación tras la reversa tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | 0046`, porque la 0046 ya estaba aplicada. Además, la prueba revisa que:
+  - la previa a ve lo que falta;
+  - la 3 ve un permiso de más o de menos;
+  - la 5 ve una función con otra definición;
+  - los md5 de la 5 son los del archivo de la 0046.
+- La 7 da las 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
+- La regresión completa del cierre del bloque quedó en verde: unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida, la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.
