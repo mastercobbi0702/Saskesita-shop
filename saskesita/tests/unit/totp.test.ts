@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { codigoTotp, esperarVentanaNueva } from "../helpers/totp";
 
 // "12345678901234567890" en base32: el secreto de los vectores del RFC 6238.
-const SECRETO_RFC = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+const SECRETO_RFC = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"; // gitleaks:allow
 
 describe("codigoTotp", () => {
   it("da los códigos de los vectores del RFC 6238", () => {
