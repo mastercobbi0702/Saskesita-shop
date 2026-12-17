@@ -183,7 +183,8 @@ revoke all on function public._comprobantes_antes_insertar() from public, anon, 
 -- marca el pedido no se cancela solo. Solo el pago inicial (contado o anticipo);
 -- el saldo de preventa queda fuera. Sin correo: «Mi pedido» lo dice. pagos es de
 -- solo lectura para el personal (0036): la marca solo entra por aquí. Lo que se
--- repite no cambia la hora ni deja otra fila en la bitácora.
+-- repite no cambia la hora ni deja otra fila en la bitácora. La marca no se
+-- quita: una hora anterior al pedido (error de captura) se rechaza.
 create or replace function public.registrar_clienta_escribio(p_pago_id uuid, p_escribio_en timestamptz, p_nota text)
 returns jsonb
 language plpgsql
@@ -193,6 +194,7 @@ as $$
 declare
   v_pago   record;
   v_estado public.estado_pedido;
+  v_creado timestamptz;
   v_nota   text := btrim(coalesce(p_nota, ''));
 begin
   if not public.es_personal('{administradora,auxiliar}') then
@@ -207,7 +209,7 @@ begin
   if not found then
     raise exception 'PAGO_INEXISTENTE';
   end if;
-  select estado into v_estado from public.pedidos where id = v_pago.pedido_id for update;
+  select estado, creado_en into v_estado, v_creado from public.pedidos where id = v_pago.pedido_id for update;
   if v_estado = 'cancelado' then
     raise exception 'PEDIDO_CERRADO';
   end if;
@@ -225,6 +227,10 @@ begin
   -- La hora del mensaje: antes del plazo y no en el futuro (5 min de holgura de reloj).
   if p_escribio_en > now() + interval '5 minutes' or p_escribio_en > v_pago.vence_en then
     raise exception 'ESCRIBIO_FUERA_DE_PLAZO';
+  end if;
+  -- …y no antes del pedido (misma holgura): 2025 por 2026 no deja una marca que no se quita.
+  if p_escribio_en < v_creado - interval '5 minutes' then
+    raise exception 'ESCRIBIO_ANTES_DEL_PEDIDO';
   end if;
   update public.pagos set clienta_escribio_en = p_escribio_en where id = p_pago_id;
   -- actor_auth_uid toma auth.uid() por omisión (0017).

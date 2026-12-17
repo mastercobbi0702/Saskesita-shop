@@ -13,9 +13,9 @@
  * hablar con ella (T&C 4.5; V4). El tope de 3 en revisión sigue para todos.
  *
  * B3 T3 · «Me escribió a tiempo» (D3): `registrar_clienta_escribio` deja la marca
- * en el pago inicial cuando la clienta ya no puede subir (3 rechazos) y escribió
- * antes de su plazo. Solo la administradora o la auxiliar; queda en la bitácora y
- * no manda correo.
+ * en el pago inicial cuando la clienta ya no puede subir (3 rechazos u 8
+ * comprobantes) y escribió después de hacer su pedido y antes de su plazo. Solo la
+ * administradora o la auxiliar; queda en la bitácora y no manda correo.
  *
  * Siembra con pedidos reales y rechaza como la auxiliar. Se SALTA sin Supabase
  * local.
@@ -31,7 +31,16 @@ import {
   rpcServidor,
   type PedidoConToken,
 } from "../helpers/pedido-confiable";
-import { cancelarComo, pagoDe, pedidoDe, pedir, rondaDe, sql } from "../helpers/pedido-y-pago";
+import {
+  cancelarComo,
+  envejecerPedido,
+  pagoDe,
+  pedidoDe,
+  pedir,
+  rondaDe,
+  sql,
+} from "../helpers/pedido-y-pago";
+import { apartarPorSql, preventaVerificada } from "../helpers/preventas";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
@@ -225,6 +234,7 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
   it("con 3 rechazos: valida la hora y la nota, guarda la marca y la bitácora, y no avisa", async () => {
     const p = await nuevoPedido();
     for (let i = 0; i < 3; i++) await rondaRechazada(p.pagoId, "otro");
+    await envejecerPedido(p.id, 24); // el pedido es de ayer
 
     // El 3.er rechazo dio 48 h: una hora en el futuro no puede ser la hora del mensaje.
     let r = await marcar(aux, p.pagoId, new Date(Date.now() + 3_600_000));
@@ -238,6 +248,15 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
     );
     r = await marcar(aux, p.pagoId, new Date(vence.getTime() + 60_000));
     expect(r.error?.message ?? "", "después del plazo").toContain("ESCRIBIO_FUERA_DE_PLAZO");
+
+    // Antes del pedido no pudo escribir por él: un error de captura (2025 por 2026,
+    // o un día de más) no deja la marca, que ya no se puede quitar.
+    const creado = new Date((await pedidoDe(p.id)).creado_en as string);
+    const unAnio = 365 * 24 * 3_600_000;
+    r = await marcar(aux, p.pagoId, new Date(creado.getTime() - unAnio));
+    expect(r.error?.message ?? "", "un año antes del pedido").toContain("ESCRIBIO_ANTES_DEL_PEDIDO");
+    r = await marcar(aux, p.pagoId, new Date(creado.getTime() - 10 * 60_000));
+    expect(r.error?.message ?? "", "10 min antes del pedido").toContain("ESCRIBIO_ANTES_DEL_PEDIDO");
 
     const escribio = new Date(vence.getTime() - 3_600_000);
     r = await marcar(aux, p.pagoId, escribio, "  hola  ");
@@ -289,5 +308,42 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
     expect(r.error?.message ?? "", "contra entrega").toContain("PAGO_NO_PENDIENTE");
     expect(await pagoDe(p.pagoId)).toHaveProperty("clienta_escribio_en", null);
     expect(await pagoDe(ce.pagoId)).toHaveProperty("clienta_escribio_en", null);
+  }, 60_000);
+
+  it("con 8 comprobantes (sin 3 rechazos) la clienta tampoco puede subir: también se marca", async () => {
+    const p = await nuevoPedido();
+    await rondaRechazada(p.pagoId, "monto_incompleto", 3);
+    await rondaRechazada(p.pagoId, "monto_incompleto", 3);
+    await rondaRechazada(p.pagoId, "monto_incompleto", 2);
+    expect(await sinSubida(p.pagoId), "8 comprobantes").toBe(true);
+
+    // Un segundo después del pedido (reloj de la BD): dentro del plazo y sin
+    // depender del desfase entre la Mac y el contenedor.
+    const escribio = new Date(new Date((await pedidoDe(p.id)).creado_en as string).getTime() + 1_000);
+    const r = await marcar(aux, p.pagoId, escribio);
+    expect(r.error, r.error?.message).toBeNull();
+    expect(r.data).toMatchObject({ ok: true });
+    expect(new Date((await pagoDe(p.pagoId)).clienta_escribio_en as string).getTime()).toBe(escribio.getTime());
+  }, 60_000);
+
+  it("PAGO_NO_PENDIENTE con una ronda del panel por validar y en el saldo de preventa", async () => {
+    // Tras 3 rechazos el panel adjuntó el comprobante bueno: el pedido queda por
+    // validar y ya no hay nada que marcar.
+    const p = await pedidoConToken();
+    for (let i = 0; i < 3; i++) await rondaRechazada(p.pagoId, "otro");
+    await adjuntarDelPanel(p);
+    expect(await pedidoDe(p.id)).toHaveProperty("estado", "por_validar");
+    let r = await marcar(aux, p.pagoId, haceDiezMinutos());
+    expect(r.error?.message ?? "", "por validar").toContain("PAGO_NO_PENDIENTE");
+
+    // D3: la marca es solo del pago inicial; el saldo de preventa queda fuera.
+    const jefa = await crearAdmin();
+    const pv = await preventaVerificada(jefa, [{ precio: 400, preventa: true }]);
+    const saldo = await apartarPorSql(pv);
+    r = await marcar(aux, saldo, haceDiezMinutos());
+    expect(r.error?.message ?? "", "saldo de preventa").toContain("PAGO_NO_PENDIENTE");
+
+    expect(await pagoDe(p.pagoId)).toHaveProperty("clienta_escribio_en", null);
+    expect(await pagoDe(saldo)).toHaveProperty("clienta_escribio_en", null);
   }, 60_000);
 });

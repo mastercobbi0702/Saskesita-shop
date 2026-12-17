@@ -47,7 +47,7 @@ const DEL_CONTRATO = [
   // B2 «antes de encender» (0046): checkout, contra entrega y catálogo.
   "PRECIO_CAMBIO", "TELEFONO_REQUERIDO", "PAIS_ORIGEN_REQUERIDO",
   // B3 «antes de encender» (0047): la marca «Me escribió a tiempo».
-  "PAGO_CON_INTENTOS", "ESCRIBIO_FUERA_DE_PLAZO",
+  "PAGO_CON_INTENTOS", "ESCRIBIO_FUERA_DE_PLAZO", "ESCRIBIO_ANTES_DEL_PEDIDO",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

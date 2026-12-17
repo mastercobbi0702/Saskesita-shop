@@ -13,6 +13,8 @@
  *   activo, también en aal1 con factor; decide el destino al entrar.
  * - B1 T6 (F12/2, F12/3): nadie se da de alta ni se asciende solo en
  *   `usuarios_admin`, y una baja surte efecto en la siguiente consulta.
+ * - B3 (0047, D3): la marca «Me escribió a tiempo» la ponen la administradora y
+ *   la auxiliar; el almacén y anon no.
  *
  * Cada caso usa la sesión de la persona y la llave pública, y se comprueba
  * también en la BD con service role. Se SALTA sin Supabase local.
@@ -320,6 +322,27 @@ describe.skipIf(!HAY_DB)("0045 §1 · cada rol del personal lee y escribe solo l
       [ruta],
     );
     expect(o.n).toBe(1);
+  });
+
+  // ───────────────────────── Revisión de pagos (B3, D3) ─────────────────────────
+  // «Me escribió a tiempo» (0047): la administradora y la auxiliar sí la ponen;
+  // el almacén no, y anon ni la invoca. Con un pago que no existe, quien pasa la
+  // regla de rol llega a PAGO_INEXISTENTE.
+
+  it("registrar_clienta_escribio: administradora y auxiliar sí; almacén y anon no", async () => {
+    const args = {
+      p_pago_id: "00000000-0000-0000-0000-000000000000",
+      p_escribio_en: "2026-01-01T00:00:00Z",
+      p_nota: "Prueba de permisos",
+    };
+    for (const rol of PEDIDOS) {
+      const r = await yo(rol).sb.rpc("registrar_clienta_escribio", args);
+      expect(r.error?.message ?? "", rol).toContain("PAGO_INEXISTENTE");
+    }
+    const almacen = await yo("almacen").sb.rpc("registrar_clienta_escribio", args);
+    expect(almacen.error?.message ?? "", "almacen").toContain("ROL_INSUFICIENTE");
+    const anon = await anonimo().rpc("registrar_clienta_escribio", args);
+    expect(anon.error?.message ?? "", "anon").toMatch(/permission denied/i);
   });
 
   // ───────────────────────── Boletín (§1b) ─────────────────────────
