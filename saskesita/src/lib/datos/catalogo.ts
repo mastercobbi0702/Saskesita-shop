@@ -8,6 +8,9 @@ import type { Producto } from "@/components/tienda/TarjetaProducto";
 import type { AtributoFicha } from "@/types/database";
 import type { MotivoNoComprable } from "@/lib/tienda/avisame";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
+import { anticipoMinimo } from "@/lib/checkout/resumen";
+import { MAX_IDS_FAVORITOS } from "@/lib/favoritos/refresco";
+import { estadoPreventa, type EstadoPreventa } from "@/lib/preventas/estado";
 import {
   aRpc,
   parsearFiltros,
@@ -113,6 +116,9 @@ interface RowProducto {
   material?: string | null;
   fabricante?: RowEtiqueta | RowEtiqueta[] | null;
   franquicia?: RowEtiqueta | RowEtiqueta[] | null;
+  // Fase 5: solo en la lectura de favoritos (`tarjetasPorIds`).
+  preventa_cierre_en?: string | null;
+  preventa_cupo?: number | null;
 }
 
 /** Normaliza un embed que puede venir como objeto o arreglo (Supabase). */
@@ -185,26 +191,97 @@ const SELECT_TARJETA =
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Lo que además lee la lista de favoritos para dar la misma tarjeta que buscar_catalogo (0044). */
+const SELECT_FAVORITOS = `${SELECT_TARJETA},anticipo_minimo_monto,preventa_cierre_en,preventa_cupo,fabricante:fabricantes(nombre,slug)`;
+
+const MOTIVO_PREVENTA: Record<EstadoPreventa, MotivoNoComprable | null> = {
+  abierta: null,
+  cerrada: "preventa_cerrada",
+  cupo_lleno: "cupo_lleno",
+};
+
+/**
+ * Una fila de `productos` como un renglón de buscar_catalogo (0044: base0,
+ * base1 e items), para que `tarjetaDeItem` dé la MISMA tarjeta que el catálogo:
+ * agotado (contado), preventa cerrada o con el cupo lleno, y «Apártala con $X»
+ * con el anticipo que cobra `crear_pedido`.
+ */
+function itemDeFila(row: RowProducto, lugaresRestantes: number | null, ahora: Date): ItemCatalogo {
+  const precio = precioDesde(row);
+  const stock = stockTotal(row);
+  const cierreEn = row.preventa_cierre_en ?? null;
+  const motivo: MotivoNoComprable | null = row.es_preventa
+    ? MOTIVO_PREVENTA[estadoPreventa({ cierreEn, lugaresRestantes }, ahora)]
+    : stock <= 0
+      ? "agotado"
+      : null;
+  const cat = uno(row.categorias);
+  const fab = uno(row.fabricante);
+  const marca = row.marca?.trim();
+  return {
+    id: row.id,
+    slug: row.slug,
+    nombre: row.nombre,
+    imagen: row.imagenes?.[0] ?? null,
+    imagen2: row.imagenes?.[1] ?? null,
+    precioDesde: precio,
+    esPreventa: row.es_preventa,
+    anticipoPct: row.anticipo_pct,
+    anticipoDesde: row.es_preventa
+      ? anticipoMinimo({
+          precio,
+          cantidad: 1,
+          anticipoPct: row.anticipo_pct,
+          anticipoMinimoMonto: row.anticipo_minimo_monto == null ? null : Number(row.anticipo_minimo_monto),
+        })
+      : null,
+    stock,
+    comprable: motivo === null,
+    motivoNoComprable: motivo,
+    llegada: row.fecha_estimada_llegada ?? null,
+    categoria: cat ? { nombre: cat.nombre, slug: cat.slug, icono: cat.icono ?? null } : null,
+    fabricante: fab ? { nombre: fab.nombre, slug: fab.slug } : marca ? { nombre: marca, slug: null } : null,
+    franquicia: null, // la tarjeta no la usa
+    cierreEn,
+    lugaresRestantes,
+  };
+}
+
 /**
  * B2 T12 · CAT-08/6 · Las tarjetas de HOY de los productos de una lista de
  * favoritos, SIN caché (la de 60 s del catálogo es justo lo que no sirve aquí).
+ * Son las mismas que da el catálogo (`tarjetaDeItem`), con los motivos de
+ * buscar_catalogo: agotado, preventa cerrada y cupo lleno (lugares de
+ * `preventa_resumen`, que no responde con más de 100 ids).
  * Solo vuelven los activos: los desactivados y los que no existen no, y la
- * lista los quita. Como mucho 100 ids (lanza con más); los que no son UUID
- * (favoritos guardados a mano o muy viejos) no pueden existir y se omiten.
+ * lista los quita. Como mucho `MAX_IDS_FAVORITOS` ids (lanza con más); los que
+ * no son UUID (favoritos guardados a mano o muy viejos) no pueden existir y se omiten.
  */
 export async function tarjetasPorIds(ids: string[]): Promise<Producto[]> {
-  if (ids.length > 100) throw new Error("tarjetasPorIds: más de 100 ids");
+  if (ids.length > MAX_IDS_FAVORITOS) throw new Error(`tarjetasPorIds: más de ${MAX_IDS_FAVORITOS} ids`);
   const validos = [...new Set(ids.filter((id) => UUID.test(id)))];
   if (validos.length === 0) return [];
   const supabase = crearClientePublico();
   if (!supabase) throw new Error("tarjetasPorIds: sin Supabase");
   const { data, error } = await supabase
     .from("productos")
-    .select(SELECT_TARJETA)
+    .select(SELECT_FAVORITOS)
     .in("id", validos)
     .eq("estado", "activo");
   if (error) throw new Error(`tarjetasPorIds: ${error.code ?? ""} ${error.message}`);
-  return ((data ?? []) as RowProducto[]).map(aTarjeta);
+  const filas = (data ?? []) as unknown as RowProducto[];
+
+  // Lugares que quedan, solo de las preventas con cupo (como `cupos` de 0044).
+  const conCupo = filas.filter((r) => r.es_preventa && r.preventa_cupo != null).map((r) => r.id);
+  const lugares = new Map<string, number | null>();
+  if (conCupo.length > 0) {
+    const { data: resumen, error: e } = await supabase.rpc("preventa_resumen", { p_producto_ids: conCupo });
+    if (e) throw new Error(`tarjetasPorIds: preventa_resumen ${e.code ?? ""} ${e.message}`);
+    for (const r of resumen ?? []) lugares.set(r.producto_id, r.lugares_restantes);
+  }
+
+  const ahora = new Date();
+  return filas.map((r) => tarjetaDeItem(itemDeFila(r, lugares.get(r.id) ?? null, ahora)));
 }
 
 export interface FiltrosCatalogo {

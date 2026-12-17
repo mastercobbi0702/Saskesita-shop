@@ -11,6 +11,7 @@ import { test, expect } from "./fixtures";
 import { ipDePrueba } from "./helpers/acceso";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes } from "./helpers/entorno";
+import { crearPreventaProducto } from "./helpers/fila";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
 const CLAVE_FAVORITOS = "saskesita_favoritos_v1";
@@ -38,6 +39,29 @@ async function sembrarUnaVez(page: Page, favoritos: unknown[]) {
   );
 }
 
+/**
+ * Anota si el precio viejo llegó a pintarse en <main> en CUALQUIER momento (no
+ * solo al final): un observador revisa cada cambio del DOM desde que carga la página.
+ */
+async function vigilarPrecioViejo(page: Page, precio: string) {
+  await page.addInitScript((p) => {
+    const w = window as unknown as { __precioViejo?: boolean };
+    w.__precioViejo = false;
+    new MutationObserver(() => {
+      if (document.querySelector("main")?.textContent?.includes(p)) w.__precioViejo = true;
+    }).observe(document, { childList: true, subtree: true, characterData: true });
+  }, precio);
+}
+
+/** La lectura de la BD (la Server Action que /favoritos manda por POST) falla o no contesta. */
+async function romperLectura(page: Page, como: "falla" | "cuelga") {
+  await page.route("**/favoritos", (route) => {
+    const req = route.request();
+    if (req.method() !== "POST" || !req.headers()["next-action"]) return route.fallback();
+    return como === "falla" ? route.abort("failed") : new Promise<void>(() => {});
+  });
+}
+
 test.describe("E2E · favoritos con precio y estado al día (B2 T12)", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
   test.beforeEach(async ({ page }) => {
@@ -59,6 +83,7 @@ test.describe("E2E · favoritos con precio y estado al día (B2 T12)", () => {
       foto(desactivado.productoId, nDesactivado, "300.00"),
       foto(agotado.productoId, nAgotado, "350.00"),
     ]);
+    await vigilarPrecioViejo(page, "$400.00");
 
     await page.goto("/favoritos");
     await expect(page.getByRole("status").filter({ hasText: AVISO })).toBeVisible();
@@ -66,6 +91,8 @@ test.describe("E2E · favoritos con precio y estado al día (B2 T12)", () => {
     const tVigente = page.getByRole("link", { name: `Ver producto: ${nVigente}` });
     await expect(tVigente).toContainText("$500.00");
     await expect(tVigente).not.toContainText("$400.00");
+    // «Cargando…» tapa la lista hasta ponerse al día: el precio viejo nunca se pintó.
+    expect(await page.evaluate(() => (window as unknown as { __precioViejo?: boolean }).__precioViejo)).toBe(false);
     const tAgotado = page.getByRole("link", { name: `Ver producto: ${nAgotado} (Agotado · sin piezas)` });
     await expect(tAgotado).toContainText("Agotado · sin piezas");
     await expect(page.getByText(nDesactivado, { exact: true })).toHaveCount(0);
@@ -90,6 +117,46 @@ test.describe("E2E · favoritos con precio y estado al día (B2 T12)", () => {
     await page.waitForLoadState("networkidle");
     await expect(tVigente).toContainText("$500.00");
     await expect(page.getByText(AVISO)).toHaveCount(0);
+  });
+
+  test("una preventa que cerró después de guardarse sale «Agotado · preventa cerrada», sin «Reservar»", async ({ page }) => {
+    const cerrada = await crearPreventaProducto({ precio: 1000, cierreEn: new Date(Date.now() - 3_600_000).toISOString() });
+    const nombre = await nombreDe(cerrada.productoId);
+    // La foto se guardó cuando la preventa seguía abierta.
+    await sembrarUnaVez(page, [
+      foto(cerrada.productoId, nombre, "1000.00", { preventa: true, motivoNoComprable: null, anticipo: "Apártala con $500.00" }),
+    ]);
+
+    await page.goto("/favoritos");
+    const tarjeta = page.getByRole("link", { name: `Ver preventa: ${nombre} (Agotado · preventa cerrada)` });
+    await expect(tarjeta).toContainText("Agotado · preventa cerrada");
+    await expect(tarjeta).not.toContainText("Reservar");
+  });
+
+  test("si la lectura falla, muestra lo guardado y no se queda en «Cargando…»", async ({ page }) => {
+    const vigente = await crearVariante({ precio: 500, stock: 5 });
+    const nombre = await nombreDe(vigente.productoId);
+    await sembrarUnaVez(page, [foto(vigente.productoId, nombre, "400.00")]);
+    await romperLectura(page, "falla");
+
+    await page.goto("/favoritos");
+    await expect(page.getByRole("link", { name: `Ver producto: ${nombre}` })).toContainText("$400.00");
+    await expect(page.getByText("Cargando…")).toHaveCount(0);
+    await expect(page.getByText(AVISO)).toHaveCount(0);
+  });
+
+  test("si la lectura no contesta, a los pocos segundos muestra lo guardado", async ({ page }) => {
+    const vigente = await crearVariante({ precio: 500, stock: 5 });
+    const nombre = await nombreDe(vigente.productoId);
+    await sembrarUnaVez(page, [foto(vigente.productoId, nombre, "400.00")]);
+    await romperLectura(page, "cuelga");
+
+    // Sin «Cargando…» tras el goto: con la ruta colgada, Playwright tarda ~10 s en
+    // devolver el goto, después del límite de 8 s. Sin el límite nunca sale la lista.
+    await page.goto("/favoritos");
+    await expect(page.getByRole("link", { name: `Ver producto: ${nombre}` })).toContainText("$400.00", { timeout: 20_000 });
+    await expect(page.getByText("Cargando…")).toHaveCount(0);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
   });
 
   test("si todos ya no están, queda la lista vacía con el aviso", async ({ page }) => {

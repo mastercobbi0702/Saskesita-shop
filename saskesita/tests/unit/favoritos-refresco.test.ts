@@ -74,6 +74,18 @@ describe("fusionarFavoritos (B2 T12)", () => {
     const r = fusionarFavoritos([tarjeta("a")], []);
     expect(r).toEqual({ favoritos: [], quitados: 1 });
   });
+
+  it("uno que entró mientras se leía la BD (no se pidió) se queda tal cual y no cuenta como quitado", () => {
+    // Se pidieron a y b; mientras tanto la clienta tocó ♡ en «nuevo» desde el catálogo.
+    const actuales = [tarjeta("nuevo", { precio: "999.00" }), tarjeta("a"), tarjeta("b")];
+    const frescos = [tarjeta("a", { precio: "500.00" })];
+    const r = fusionarFavoritos(actuales, frescos, ["a", "b"]);
+    expect(r.favoritos.map((p) => [p.id, p.precio])).toEqual([
+      ["nuevo", "999.00"],
+      ["a", "500.00"],
+    ]);
+    expect(r.quitados).toBe(1); // solo b, que sí se pidió y ya no está
+  });
 });
 
 describe("avisoFavoritosQuitados (B2 T12)", () => {

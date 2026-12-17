@@ -29,7 +29,10 @@ import { listarProductos, tarjetasPorIds } from "@/lib/datos/catalogo";
 import { refrescarFavoritosAction } from "@/lib/datos/acciones-refresco";
 import { admin } from "../helpers/clientes";
 import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
+import { apartar, crearPreventaProducto } from "../helpers/fila";
 import { crearVariante, limpiarTodo, type Variante } from "../helpers/siembra";
+
+const enHoras = (n: number) => new Date(Date.now() + n * 3_600_000).toISOString();
 
 // `crearClientePublico` (usado por el catálogo) lee estas variables de entorno.
 process.env.NEXT_PUBLIC_SUPABASE_URL = entorno.url;
@@ -166,6 +169,53 @@ describe.skipIf(!HAY_DB)("Integración · tarjetasPorIds (favoritos al día, B2 
     const agotado = await crearVariante({ precio: 350, stock: 0 });
     const [t] = await tarjetasPorIds([agotado.productoId]);
     expect(t).toMatchObject({ id: agotado.productoId, agotado: true, motivoNoComprable: "agotado", stockTotal: 0 });
+  });
+
+  // Corrección de la revisión: mismas reglas que buscar_catalogo (0044:178-180), no el `aTarjeta` viejo.
+  it("una preventa con el cierre ya pasado vuelve como «preventa_cerrada», no comprable", async () => {
+    const cerrada = await crearPreventaProducto({ precio: 1000, cierreEn: enHoras(-24) });
+    const [t] = await tarjetasPorIds([cerrada.productoId]);
+    expect(t).toMatchObject({
+      id: cerrada.productoId,
+      preventa: true,
+      agotado: true,
+      comprable: false,
+      motivoNoComprable: "preventa_cerrada",
+    });
+  });
+
+  it("una preventa con cupo 1 y una pieza apartada vuelve como «cupo_lleno», no comprable", async () => {
+    const llena = await crearPreventaProducto({ precio: 1000, cupo: 1, cierreEn: enHoras(72) });
+    await apartar(llena.varianteId, 1); // ocupa el único lugar
+    const [t] = await tarjetasPorIds([llena.productoId]);
+    expect(t).toMatchObject({ agotado: true, comprable: false, motivoNoComprable: "cupo_lleno" });
+  });
+
+  it("una preventa abierta: comprable, «Apártala con $X», cierre y llegada como en el catálogo", async () => {
+    const cierre = enHoras(72);
+    const abierta = await crearPreventaProducto({ precio: 900, cupo: 5, cierreEn: cierre });
+    const [t] = await tarjetasPorIds([abierta.productoId]);
+    expect(t).toMatchObject({
+      preventa: true,
+      agotado: false,
+      comprable: true,
+      motivoNoComprable: null,
+      anticipo: "Apártala con $450.00", // 50 % de 900, el monto y no el porcentaje
+    });
+    expect(Date.parse(t.cierreEn!)).toBe(Date.parse(cierre));
+    expect(t.llegada).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(t.fechaEstimada).toBe(t.llegada);
+  });
+
+  it("la tarjeta es la misma que da el catálogo (buscar_catalogo) para esos productos", async () => {
+    const contado = await crearVariante({ precio: 420, stock: 2 });
+    const cerrada = await crearPreventaProducto({ precio: 800, cierreEn: enHoras(-2) });
+    const minimo = await crearVariante({ precio: 700, stock: 0, esPreventa: true, anticipoMinimoMonto: 150 });
+    const ids = [contado.productoId, cerrada.productoId, minimo.productoId];
+    const delCatalogo = (await listarProductos({ q: MARCA })).filter((p) => ids.includes(p.id));
+    expect(delCatalogo).toHaveLength(3);
+    const frescas = await tarjetasPorIds(ids);
+    for (const p of delCatalogo) expect(frescas.find((f) => f.id === p.id)).toEqual(p);
   });
 
   it("los ids que no son UUID (favoritos viejos) se omiten sin error; más de 100 ids, error", async () => {

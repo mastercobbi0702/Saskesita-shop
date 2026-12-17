@@ -16,17 +16,27 @@ export interface RefrescoFavoritos {
 
 /**
  * Conserva el orden de la clienta y cambia cada tarjeta por la de hoy entera
- * (precio, agotado, motivo, foto, fecha, nombre, piezas…). Las que la BD ya no
- * trae (desactivadas o borradas) se quitan y se cuentan.
+ * (precio, agotado, motivo, foto, fecha, nombre, piezas…). Las que se pidieron
+ * (`consultados`, por omisión todas) y la BD ya no trae (desactivadas o
+ * borradas) se quitan y se cuentan. Las que no se pidieron (entraron mientras
+ * se leía la BD) se quedan tal cual.
  */
-export function fusionarFavoritos(guardados: Producto[], frescos: Producto[]): RefrescoFavoritos {
+export function fusionarFavoritos(
+  guardados: Producto[],
+  frescos: Producto[],
+  consultados: readonly string[] = guardados.map((p) => p.id),
+): RefrescoFavoritos {
   const porId = new Map(frescos.map((p) => [p.id, p]));
+  const pedidos = new Set(consultados);
   const favoritos: Producto[] = [];
+  let quitados = 0;
   for (const g of guardados) {
     const f = porId.get(g.id);
     if (f) favoritos.push(f);
+    else if (pedidos.has(g.id)) quitados++;
+    else favoritos.push(g);
   }
-  return { favoritos, quitados: guardados.length - favoritos.length };
+  return { favoritos, quitados };
 }
 
 /** El aviso a la clienta cuando se quitaron favoritos; null si no se quitó ninguno. */

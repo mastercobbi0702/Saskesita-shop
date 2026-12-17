@@ -8,6 +8,12 @@ import TarjetaProducto, { type Producto } from "@/components/tienda/TarjetaProdu
 import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import Boton from "@/components/ui/Boton";
 
+/**
+ * Si la BD no contesta en este tiempo, se muestra lo guardado (supabase-js no
+ * tiene tiempo límite). Si la respuesta llega después, igual pone la lista al día.
+ */
+const ESPERA_MAX_MS = 8_000;
+
 /** Las tarjetas de hoy de esos productos, de 100 en 100; null si alguna lectura falla. */
 async function leerFrescos(ids: string[]): Promise<Producto[] | null> {
   const frescos: Producto[] = [];
@@ -23,7 +29,9 @@ async function leerFrescos(ids: string[]): Promise<Producto[] | null> {
  * Lista los productos favoritos (leídos de localStorage vía el contexto).
  * B2 T12 · CAT-08/6: al abrirse se pone al día con la BD (precio, agotado,
  * foto, fecha) antes de mostrarse, y los que ya no están se quitan con un
- * aviso. Si la lectura falla, muestra lo guardado: la ficha dice lo cierto.
+ * aviso. Si la lectura falla o tarda más de `ESPERA_MAX_MS`, muestra lo
+ * guardado: la ficha dice lo cierto. Solo se tocan los que se pidieron: uno que
+ * entre mientras se lee (♡ en otra página) se queda como está.
  * Muestra un estado vacío amable cuando todavía no hay ninguno.
  */
 export default function ListaFavoritos({ avisoPrivacidadActivo }: { avisoPrivacidadActivo: boolean }) {
@@ -37,14 +45,21 @@ export default function ListaFavoritos({ avisoPrivacidadActivo }: { avisoPrivaci
     yaCorrio.current = true;
     const ids = favoritos.map((p) => p.id);
     if (ids.length === 0) return;
+    // Sin limpieza al desmontar a propósito: `yaCorrio` impide repetir la lectura
+    // y en modo estricto la limpieza borraría el único límite de tiempo.
+    const limite = setTimeout(() => setTerminado(true), ESPERA_MAX_MS);
     void leerFrescos(ids)
       .then((frescos) => {
-        if (frescos) setAviso(avisoFavoritosQuitados(sincronizar((actuales) => fusionarFavoritos(actuales, frescos))));
+        if (frescos)
+          setAviso(avisoFavoritosQuitados(sincronizar((actuales) => fusionarFavoritos(actuales, frescos, ids))));
       })
       .catch(() => {
         /* sin red o error del servidor: se muestra lo guardado */
       })
-      .finally(() => setTerminado(true));
+      .finally(() => {
+        clearTimeout(limite);
+        setTerminado(true);
+      });
   }, [cargado, favoritos, sincronizar]);
 
   // Región viva (WCAG 4.1.3): la lista cambia sin que la clienta lo pida.

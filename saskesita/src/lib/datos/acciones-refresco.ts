@@ -3,6 +3,7 @@
 import { leerVariantesFrescas, sonIdsDeCarrito } from "@/lib/datos/carrito-fresco";
 import { tarjetasPorIds } from "@/lib/datos/catalogo";
 import { capturarError } from "@/lib/observabilidad";
+import { MAX_IDS_FAVORITOS } from "@/lib/favoritos/refresco";
 import type { VarianteFresca } from "@/lib/carrito/refresco";
 import type { Producto } from "@/components/tienda/TarjetaProducto";
 
@@ -28,11 +29,14 @@ export async function refrescarCarritoAction(ids: string[]): Promise<ResultadoRe
 /**
  * B2 T12 · CAT-08/6 · La lista de favoritos pide las tarjetas de hoy de sus
  * productos (precio, stock, foto, fecha). Pública: solo datos de catálogo. Si no
- * es una lista de hasta 100 textos: `ok:false`. Si falla, la lista se queda como
- * estaba (la ficha y `crear_pedido` siguen diciendo lo cierto). No invalida caché.
+ * es una lista de hasta `MAX_IDS_FAVORITOS` textos: `ok:false`. Si falla, la
+ * lista se queda como estaba (la ficha y `crear_pedido` siguen diciendo lo
+ * cierto). No invalida caché.
  */
 export async function refrescarFavoritosAction(ids: string[]): Promise<ResultadoFavoritos> {
-  if (!Array.isArray(ids) || ids.length > 100 || !ids.every((id) => typeof id === "string")) return { ok: false };
+  if (!Array.isArray(ids) || ids.length > MAX_IDS_FAVORITOS || !ids.every((id) => typeof id === "string")) {
+    return { ok: false };
+  }
   try {
     return { ok: true, frescos: await tarjetasPorIds(ids) };
   } catch (e) {
