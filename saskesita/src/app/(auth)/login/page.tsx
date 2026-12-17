@@ -14,6 +14,8 @@ export const metadata: Metadata = {
  * - `redirect`: destino al que volver tras autenticarse.
  * - `registro=ok`: aviso de cuenta creada con éxito.
  * - `reset=ok`: aviso de contraseña cambiada con éxito.
+ * - `error=auth`: el enlace del correo (confirmación o recuperación) venció o
+ *   ya se usó; lo manda `/auth/callback` (B1 T7).
  */
 export default async function PaginaLogin({
   searchParams,
@@ -22,9 +24,10 @@ export default async function PaginaLogin({
     redirect?: string;
     registro?: string;
     reset?: string;
+    error?: string;
   }>;
 }) {
-  const { redirect, registro, reset } = await searchParams;
+  const { redirect, registro, reset, error } = await searchParams;
 
   return (
     <div className="rounded-md border border-linea bg-white p-8 shadow-sm">
@@ -40,6 +43,20 @@ export default async function PaginaLogin({
         >
           ¡Cuenta creada! Si te pedimos confirmar tu correo, revisa tu bandeja
           antes de entrar.
+        </p>
+      ) : null}
+
+      {error === "auth" ? (
+        <p
+          className="mb-5 rounded-sm border border-rojo/40 bg-[#fbedec] px-3 py-2 text-sm text-[#9a4a4a]"
+          role="alert"
+        >
+          El enlace que abriste ya no sirve: venció o ya se usó. Pide uno nuevo
+          en «
+          <Link href="/recuperar" className="font-medium underline underline-offset-2">
+            ¿Olvidaste tu contraseña?
+          </Link>
+          » o inicia sesión.
         </p>
       ) : null}
 

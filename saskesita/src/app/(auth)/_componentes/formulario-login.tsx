@@ -30,6 +30,9 @@ export function FormularioLogin({ destino }: { destino?: string }) {
         <input
           type="email"
           name="correo"
+          // React 19 reinicia el formulario tras la acción: con esto el
+          // correo escrito vuelve al campo cuando hay un error (B1 T7).
+          defaultValue={estado.correo}
           required
           autoComplete="email"
           className="rounded-sm border border-linea bg-white px-3 py-2.5 text-sm text-tinta outline-none transition-colors focus:border-dorado"

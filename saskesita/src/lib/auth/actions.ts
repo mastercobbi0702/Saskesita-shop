@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import type { Provider } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { destinoConSegundoPaso, destinoTrasEntrar } from "@/lib/auth/destino";
+import { mensajeErrorLogin } from "@/lib/auth/mensajes";
 import { rutaInternaSegura } from "@/lib/auth/rutas";
 import { ipDeCabeceras, limitePorIp } from "@/lib/seguridad/rate-limit";
 import { normalizarCorreo } from "@/lib/validacion";
@@ -21,9 +22,13 @@ const ERROR_CONTRASENA_CORTA = `La contraseña debe tener al menos ${LONGITUD_MI
 /**
  * Resultado uniforme de las Server Actions de formularios de autenticación.
  * `error` lleva un mensaje en español listo para mostrar al usuario.
+ * `correo` y `nombre` regresan lo que se escribió: React 19 reinicia el
+ * formulario tras la acción y el campo los toma como `defaultValue` (B1 T7).
  */
 export interface ResultadoAuth {
   error?: string;
+  correo?: string;
+  nombre?: string;
 }
 
 /**
@@ -57,19 +62,21 @@ export async function iniciarSesion(
   // tocar Supabase Auth. 10 intentos por minuto y por IP.
   const supabase = await createClient();
   const ip = await ipDeCabeceras();
+  // Cada error regresa el correo tal como se escribió: React 19 reinicia el
+  // formulario tras la acción y sin esto el campo se vaciaba (B1 T7).
   if (!(await limitePorIp("login", 10, 60))) {
     log("warn", "auth.login.rate_limit", { ip });
-    return { error: ERROR_RATE_LIMIT };
+    return { error: ERROR_RATE_LIMIT, correo: correoCrudo };
   }
 
   if (!correoCrudo || !contrasena) {
-    return { error: "Escribe tu correo y tu contraseña." };
+    return { error: "Escribe tu correo y tu contraseña.", correo: correoCrudo };
   }
 
   // Normaliza (trim + minúsculas) y valida el formato del correo.
   const correo = normalizarCorreo(correoCrudo);
   if (!correo) {
-    return { error: "Escribe un correo electrónico válido." };
+    return { error: "Escribe un correo electrónico válido.", correo: correoCrudo };
   }
 
   const { data: datosLogin, error } = await supabase.auth.signInWithPassword({
@@ -80,8 +87,10 @@ export async function iniciarSesion(
 
   if (error) {
     // Sin correo (PII): basta la IP para detectar fuerza bruta.
-    log("warn", "auth.login.fallo", { ip });
-    return { error: "Correo o contraseña incorrectos." };
+    log("warn", "auth.login.fallo", { ip, codigo: error.code, status: error.status });
+    // Mensaje por código (correo sin confirmar, 429…); lo desconocido sigue
+    // siendo «Correo o contraseña incorrectos.», sin revelar si la cuenta existe.
+    return { error: mensajeErrorLogin(error), correo: correoCrudo };
   }
 
   log("info", "auth.login.ok", { userId: datosLogin.user?.id });

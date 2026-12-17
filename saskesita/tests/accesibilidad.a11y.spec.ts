@@ -34,6 +34,8 @@ const RUTAS_PUBLICAS = [
   "/checkout",
   "/contacto",
   "/login",
+  // B1 T7: el aviso de enlace vencido también pasa el gate.
+  "/login?error=auth",
   "/registro",
   // Contenido informativo/legal: también debe pasar el gate de axe.
   "/ayuda",

@@ -86,4 +86,46 @@ test.describe("E2E · Acceso a Mi cuenta", () => {
       await contexto.close();
     }
   });
+
+  test("Contraseña equivocada: mensaje claro y el correo no se borra (F2/4, T7)", async ({ browser }) => {
+    const clienta = await crearUsuario();
+    const contexto = await nuevoContexto(browser);
+    const page = await contexto.newPage();
+    try {
+      await page.goto("/login");
+      const correo = page.getByRole("textbox", { name: "Correo" });
+      await correo.fill(clienta.email);
+      await page.getByRole("textbox", { name: "Contraseña" }).fill("NoEsLaBuena9!");
+      await page.getByRole("button", { name: "Iniciar sesión" }).click();
+
+      await expect(
+        page.getByRole("main").getByRole("alert").filter({ hasText: /\S/ }),
+      ).toHaveText("Correo o contraseña incorrectos.");
+      await expect(correo).toHaveValue(clienta.email);
+      await expect(page).toHaveURL(/\/login$/);
+    } finally {
+      await contexto.close();
+    }
+  });
+
+  test("Enlace vencido o ya usado: /login lo explica y lleva a /recuperar (F1/7, F3/4, T7)", async ({ browser }) => {
+    const contexto = await nuevoContexto(browser);
+    const page = await contexto.newPage();
+    try {
+      // Un enlace de recuperación que ya no sirve: el callback manda a /login?error=auth.
+      await page.goto("/auth/callback?token_hash=vencido-o-usado&type=recovery");
+      await expect(page).toHaveURL(/\/login\?error=auth$/);
+
+      const aviso = page.getByRole("main").getByRole("alert").filter({ hasText: /\S/ });
+      await expect(aviso).toHaveText(
+        "El enlace que abriste ya no sirve: venció o ya se usó. Pide uno nuevo en «¿Olvidaste tu contraseña?» o inicia sesión.",
+      );
+      await expect(aviso.getByRole("link", { name: "¿Olvidaste tu contraseña?" })).toHaveAttribute(
+        "href",
+        "/recuperar",
+      );
+    } finally {
+      await contexto.close();
+    }
+  });
 });
