@@ -69,10 +69,17 @@ describe.skipIf(!HAY_DB)("0045 §1 · cada rol del personal lee y escribe solo l
 
   /**
    * Quién del personal ve la fila AJENA (de la clienta o del catálogo en
-   * borrador, que no es público) de cada tabla. Para ampliarla basta otra fila:
-   * B2 agrega `saldo_consumos` con `lee: []`.
+   * borrador, que no es público) de cada tabla. Para ampliarla basta otra fila.
+   * `sinPrivilegio`: la tabla no da ni SELECT a authenticated (la leen solo las
+   * funciones definer), así que la consulta debe fallar con 42501.
    */
-  const MATRIZ: { tabla: string; columna: string; valor: () => string; lee: Rol[] }[] = [
+  const MATRIZ: {
+    tabla: string;
+    columna: string;
+    valor: () => string;
+    lee: Rol[];
+    sinPrivilegio?: true;
+  }[] = [
     { tabla: "productos", columna: "id", valor: () => borrador.productoId, lee: TODOS },
     { tabla: "variantes", columna: "id", valor: () => borrador.varianteId, lee: TODOS },
     { tabla: "inventario", columna: "variante_id", valor: () => borrador.varianteId, lee: TODOS },
@@ -88,6 +95,8 @@ describe.skipIf(!HAY_DB)("0045 §1 · cada rol del personal lee y escribe solo l
     { tabla: "saldos_a_favor", columna: "cliente_id", valor: () => amiga.clienteId!, lee: JEFA },
     { tabla: "cupones", columna: "id", valor: () => cuponId, lee: JEFA },
     { tabla: "suscriptores", columna: "email", valor: () => BOLETIN, lee: JEFA },
+    // B2 (0046, D/H03): ningún rol del personal la lee.
+    { tabla: "saldo_consumos", columna: "pedido_id", valor: () => pedido.id, lee: [], sinPrivilegio: true },
   ];
 
   const yo = (rol: Rol) => quien[rol]!;
@@ -152,6 +161,7 @@ describe.skipIf(!HAY_DB)("0045 §1 · cada rol del personal lee y escribe solo l
       [pedido.id],
     );
     auditoriaId = aud.id;
+    await consultaPg("insert into public.saldo_consumos (pedido_id, monto) values ($1, 1)", [pedido.id]);
   }, 120_000);
 
   afterAll(async () => {
@@ -198,7 +208,8 @@ describe.skipIf(!HAY_DB)("0045 §1 · cada rol del personal lee y escribe solo l
     const esperado: Record<string, boolean> = {};
     for (const fila of MATRIZ) {
       const r = await yo(rol).sb.from(fila.tabla).select(fila.columna).eq(fila.columna, fila.valor());
-      expect(r.error, `${fila.tabla}: ${r.error?.message}`).toBeNull();
+      if (fila.sinPrivilegio) expect(r.error?.code, `${fila.tabla}: ${r.error?.message}`).toBe("42501");
+      else expect(r.error, `${fila.tabla}: ${r.error?.message}`).toBeNull();
       visto[fila.tabla] = (r.data ?? []).length > 0;
       esperado[fila.tabla] = fila.lee.includes(rol);
     }

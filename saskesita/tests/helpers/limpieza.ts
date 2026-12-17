@@ -103,6 +103,8 @@ export async function limpiarPorMarca(): Promise<void> {
     `delete from public.movimientos_inventario where pedido_id in ${pe} or variante_id in ${va}`,
     `delete from public.movimientos_puntos where cliente_id in ${cl} or pedido_id in ${pe}`,
     `delete from public.cuenta_puntos where cliente_id in ${cl}`,
+    // 0046 (B2): en modo `replica` el ON DELETE CASCADE de pedidos no actúa.
+    `delete from public.saldo_consumos where pedido_id in ${pe}`,
     `delete from public.saldos_a_favor where cliente_id in ${cl} or pedido_origen_id in ${pe}`,
     `delete from public.pagos where pedido_id in ${pe}`,
     `delete from public.pedido_items where pedido_id in ${pe}`,
