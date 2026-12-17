@@ -4,6 +4,8 @@
  * - RLS encendida y sin políticas: solo la escriben y leen las funciones
  *   definer (crear_pedido y, desde T3, la reposición).
  * - anon y authenticated no tienen ningún privilegio; service_role solo lee.
+ * - T3: los ayudantes de la reposición (`_reponer_saldo_usado` y
+ *   `_asignar_saldo_usado`) no los ejecuta ningún rol de la API.
  *
  * Se SALTA sin Supabase local.
  */
@@ -67,6 +69,22 @@ describe.skipIf(!HAY_DB)(
         .filter((f) => f.tiene)
         .map((f) => `${f.rol}:${f.priv}`);
       expect(tiene).toEqual(["service_role:select"]);
+    });
+
+    it("los ayudantes de la reposición no los ejecuta anon, authenticated ni service_role", async () => {
+      const filas = await consultaPg<{
+        fn: string;
+        rol: string;
+        puede: boolean;
+      }>(
+        `select f.fn, r.rol, has_function_privilege(r.rol, f.fn, 'execute') as puede
+           from unnest(array['public._reponer_saldo_usado(uuid,uuid,numeric)',
+                             'public._asignar_saldo_usado(uuid,numeric)']) as f(fn)
+          cross join unnest(array['anon','authenticated','service_role']) as r(rol)
+          order by 1, 2`,
+      );
+      expect(filas).toHaveLength(6);
+      expect(filas.filter((f) => f.puede)).toEqual([]);
     });
 
     it("por la API, anon y la clienta reciben error de permiso; el servidor sí ve la fila", async () => {
