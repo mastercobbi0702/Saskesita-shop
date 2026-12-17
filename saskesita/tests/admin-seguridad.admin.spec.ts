@@ -30,7 +30,7 @@ test.describe("Panel · Seguridad 2FA (/panel/seguridad/2fa)", () => {
       }),
     ).toBeVisible();
     await expect(
-      page.getByText(/Protege tu cuenta de administradora/),
+      page.getByText(/Protege tu cuenta del panel/),
     ).toBeVisible();
     // El paso inicial sugiere apps autenticadoras concretas.
     await expect(page.getByText(/Google Authenticator/)).toBeVisible();

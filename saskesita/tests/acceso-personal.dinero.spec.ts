@@ -6,6 +6,11 @@
  * español, lleva al destino solo si es una ruta interna (nunca a otro dominio)
  * y deja cerrar la sesión a quien no tiene el código a la mano.
  *
+ * T5 (F13/1, F13/2, F13/5, P-14): la página de Seguridad la abren también la
+ * auxiliar y el almacén (antes los regresaba a /panel y, con ENFORCE_2FA, eso
+ * era un bucle), muestra si la verificación ya está activa y no junta
+ * factores sin verificar.
+ *
  * Cada prueba crea su propia administradora con `crearAdmin()` (nunca se
  * enrola un factor en la sesión compartida de tests/.auth/admin.json), entra
  * por la pantalla con su propia IP (`nuevoContexto`) y `limpiarTodo` borra
@@ -13,6 +18,7 @@
  */
 import "./helpers/setup-ws";
 import type { BrowserContext, Page } from "@playwright/test";
+import { Client } from "pg";
 import { test, expect } from "./fixtures";
 import { crearAdmin, crearUsuario } from "./helpers/clientes";
 import { credencialesPresentes } from "./helpers/entorno";
@@ -21,6 +27,7 @@ import {
   entrarPorPantalla,
   nuevoContexto,
 } from "./helpers/acceso";
+import { DB_URL } from "./helpers/limpieza";
 import { limpiarTodo } from "./helpers/siembra";
 import { codigoTotp, esperarVentanaNueva } from "./helpers/totp";
 
@@ -46,6 +53,21 @@ async function soloLaTiendaWeb(
 
 /** Destino con segmentos de punto: al resolverlos queda «//evil.com». */
 const CON_PUNTOS = encodeURIComponent("/.//evil.com");
+
+/** Factores sin verificar de una usuaria, leídos directo de la base local. */
+async function factoresSinVerificar(userId: string): Promise<number> {
+  const c = new Client({ connectionString: DB_URL });
+  await c.connect();
+  try {
+    const { rows } = await c.query<{ n: number }>(
+      "select count(*)::int as n from auth.mfa_factors where user_id = $1 and status = 'unverified'",
+      [userId],
+    );
+    return rows[0].n;
+  } finally {
+    await c.end();
+  }
+}
 
 async function escribirCodigo(page: Page, codigo: string): Promise<void> {
   await page
@@ -157,6 +179,73 @@ test.describe("E2E · Acceso del personal", () => {
       await expect(pd).toHaveURL(`${origen}/cuenta`);
     } finally {
       await d.close();
+    }
+  });
+
+  test("Seguridad abre para la auxiliar y el almacén, sin rebote a /panel (F13/5)", async ({
+    browser,
+    baseURL,
+  }) => {
+    const origen = new URL(baseURL!).origin;
+    for (const rol of ["auxiliar", "almacen"]) {
+      const integrante = await crearAdmin(rol);
+      const ctx = await nuevoContexto(browser);
+      const p = await ctx.newPage();
+      try {
+        await entrarPorPantalla(p, integrante.email, integrante.password);
+        await p.goto("/panel/seguridad/2fa");
+        await expect(p).toHaveURL(`${origen}/panel/seguridad/2fa`);
+        await expect(
+          p.getByRole("heading", { name: "Verificación en dos pasos", level: 1 }),
+        ).toBeVisible();
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
+
+  test("la administradora activa la 2FA desde Seguridad y la pantalla lo muestra (F13/1-2, P-14)", async ({
+    browser,
+    baseURL,
+  }) => {
+    const origen = new URL(baseURL!).origin;
+    const jefa = await crearAdmin();
+    const ctx = await nuevoContexto(browser);
+    const p = await ctx.newPage();
+    try {
+      await entrarPorPantalla(p, jefa.email, jefa.password);
+      await p.goto("/panel/seguridad/2fa");
+      await expect(p).toHaveURL(`${origen}/panel/seguridad/2fa`);
+      await expect(
+        p.getByText(
+          "Protege tu cuenta del panel con un código temporal de tu aplicación de autenticación.",
+        ),
+      ).toBeVisible();
+
+      // 1. «Activar» dos veces, recargando entre una y otra: no se juntan
+      //    factores sin verificar.
+      const activar = p.getByRole("button", { name: "Activar verificación en dos pasos" });
+      await activar.click();
+      await expect(p.locator("code")).toBeVisible();
+      await p.reload();
+      await activar.click();
+      const secreto = (await p.locator("code").textContent())?.trim() ?? "";
+      expect(secreto).not.toBe("");
+      expect(await factoresSinVerificar(jefa.userId)).toBeLessThanOrEqual(1);
+
+      // 2. Con el código de la aplicación de autenticación queda activada.
+      await p.getByPlaceholder("000000").fill(codigoTotp(secreto));
+      await p.getByRole("button", { name: "Verificar y activar" }).click();
+      await expect(p.getByText(/quedó activada/)).toBeVisible();
+      expect(await factoresSinVerificar(jefa.userId)).toBe(0);
+
+      // 3. Al recargar, la pantalla dice que ya está activa y no ofrece «Activar».
+      await p.reload();
+      await expect(p).toHaveURL(`${origen}/panel/seguridad/2fa`);
+      await expect(p.getByText("Tu verificación en dos pasos está activa")).toBeVisible();
+      await expect(activar).toHaveCount(0);
+    } finally {
+      await ctx.close();
     }
   });
 });
