@@ -24,6 +24,14 @@ describe("B2 T8 · telefonoMx", () => {
     expect(telefonoMx("5212345678")).toBe("5212345678");
   });
 
+  it("en México ningún número de 10 dígitos empieza con 0 o 1 → null (fix ronda 1)", () => {
+    expect(telefonoMx("044 123 4567")).toBeNull();
+    expect(telefonoMx("144 123 4567")).toBeNull();
+    // Le falta un dígito: con «52» al frente parecería «1744123456», un WhatsApp equivocado.
+    expect(telefonoMx("52 1 744 123 456")).toBeNull();
+    expect(telefonoMx("+52 044 123 4567")).toBeNull();
+  });
+
   it("incompleto, de más o vacío → null", () => {
     expect(telefonoMx("12345")).toBeNull();
     expect(telefonoMx("744")).toBeNull();

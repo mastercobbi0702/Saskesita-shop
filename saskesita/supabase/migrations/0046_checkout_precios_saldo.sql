@@ -100,10 +100,12 @@ revoke all on table public.saldo_consumos from public, anon, authenticated, serv
 grant select on table public.saldo_consumos to service_role;
 
 -- Copia COMPLETA de crear_pedido de la 0040 (0040:193-455). Cambios marcados
--- con «0046»: el ciclo de saldo anota cada consumo (T2) y se compara al
--- centavo lo que vio la clienta (T6, A/H1). Sin revoke ni grant para
--- anon o authenticated: create or replace conserva el ACL (desde el activar de
--- la 0036, solo service_role). El grant a service_role es idempotente.
+-- con «0046»: el ciclo de saldo anota cada consumo (T2), se compara al
+-- centavo lo que vio la clienta (T6, A/H1) y, con la tienda encendida, la
+-- contra entrega exige un WhatsApp de México (T8, A/H5: TELEFONO_REQUERIDO).
+-- Sin revoke ni grant para anon o authenticated: create or replace conserva el
+-- ACL (desde el activar de la 0036, solo service_role). El grant a
+-- service_role es idempotente.
 create or replace function public.crear_pedido(payload jsonb)
 returns jsonb
 language plpgsql
@@ -185,10 +187,11 @@ begin
   end if;
   -- 0046 (T8, A/H5; T&C 5.3): con la tienda encendida, la contra entrega se
   -- coordina por WhatsApp: 10 dígitos de México, con o sin +52 o 521 (el mismo
-  -- criterio que telefonoMx de src/lib/validacion.ts). Con la tienda apagada no
-  -- se exige (compatibilidad); la tienda web lo exige siempre.
+  -- criterio que telefonoMx de src/lib/validacion.ts). Ningún número de 10
+  -- dígitos empieza con 0 o 1 en México. Con la tienda apagada no se exige
+  -- (compatibilidad); la tienda web lo exige siempre.
   if v_activo and v_metodo = 'contra_entrega'
-     and regexp_replace(coalesce(v_telefono, ''), '\D', '', 'g') !~ '^(521?)?[0-9]{10}$' then
+     and regexp_replace(coalesce(v_telefono, ''), '\D', '', 'g') !~ '^(521?)?[2-9][0-9]{9}$' then
     raise exception 'TELEFONO_REQUERIDO';
   end if;
 

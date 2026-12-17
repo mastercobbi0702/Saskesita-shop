@@ -307,6 +307,17 @@ describe("B2 T8 · crearPedidoAction con contra entrega y WhatsApp (A/H5)", () =
     expect((payload.direccion as { telefono: string }).telefono).toBe("7441234567");
   });
 
+  it("un teléfono que no es texto (llamada a mano) no truena: contra entrega pide el WhatsApp; transferencia lo ignora", async () => {
+    const numero = 7441234567 as unknown as string;
+    expect(await crearPedidoAction({ ...CONTRA_ENTREGA, telefono: numero })).toEqual({
+      ok: false,
+      error: "Para pago contra entrega necesitamos tu WhatsApp (10 dígitos).",
+    });
+    expect(admin.rpc).not.toHaveBeenCalledWith("crear_pedido", expect.anything());
+    expect(await crearPedidoAction({ ...ENTRADA, telefono: numero })).toMatchObject({ ok: true });
+    expect(payloadEnviado().telefono).toBeNull();
+  });
+
   it("con transferencia el teléfono sigue siendo opcional; si viene completo, también se normaliza", async () => {
     expect(await crearPedidoAction(ENTRADA)).toMatchObject({ ok: true });
     expect(payloadEnviado().telefono).toBeNull();

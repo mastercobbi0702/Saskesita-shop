@@ -32,6 +32,9 @@ export function AntesDeConfirmar({
   const suma = (k: "minimo" | "maximo" | "elegido") => resumen.preventa.reduce((s, r) => s + r[k], 0);
   const enlace = "text-rosa-osc underline hover:text-tinta";
   const cubre = saldoCubreTodo(resumen);
+  // Hoy no hay nada que pagar (el saldo a favor cubre todo o el anticipo de la
+  // preventa): no aplica ningún plazo para pagar hoy.
+  const nadaHoy = resumen.aPagar === 0;
   return (
     <section
       aria-labelledby="antes-de-confirmar"
@@ -61,19 +64,21 @@ export function AntesDeConfirmar({
         <li>
           {metodo === "contra_entrega" ? "Pagas al recibir, en efectivo" : "Hoy pagas"}: {pesos(resumen.aPagar)}.
         </li>
-        {/* Si el saldo a favor cubre todo, el pedido queda pagado: no hay plazo de pago ni apartado. */}
+        {/* Si el saldo a favor cubre todo, el pedido queda pagado: no hay plazo de pago ni apartado.
+            Si solo cubre el anticipo de una preventa, tampoco hay plazo hoy, pero el pedido no queda
+            pagado (falta el saldo) y §4.2 no trae texto para ese caso: no se dice nada más. */}
         {cubre && <li>Tu saldo a favor cubre todo: tu pedido queda pagado al confirmarlo.</li>}
-        {!cubre && metodo === "transferencia_manual" && (
+        {!nadaHoy && metodo === "transferencia_manual" && (
           <li>
             Tendrás {plazos.transferenciaHoras} horas desde que confirmes para pagar y subir tu comprobante; te lo
             recordamos 24 horas antes. En cuanto lo subes, tu pedido ya no vence mientras lo revisamos. Si no podemos
             aceptarlo, te decimos por qué y puedes subir otro (hasta 3 intentos).
           </li>
         )}
-        {!cubre && metodo === "contra_entrega" && (
+        {!nadaHoy && metodo === "contra_entrega" && (
           <li>Tu pedido quedará apartado {plazos.contraEntregaHoras} horas corridas.</li>
         )}
-        {!cubre && metodo === "mercadopago" && (
+        {!nadaHoy && metodo === "mercadopago" && (
           <li>
             Al confirmar te llevamos a Mercado Pago para pagar. Tienes 24 horas para completar el pago; no tienes que
             subir comprobante.

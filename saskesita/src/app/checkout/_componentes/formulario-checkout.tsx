@@ -19,7 +19,7 @@ import Boton from "@/components/ui/Boton";
 import FotoEnCamino from "@/components/tienda/FotoEnCamino";
 import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { calcularEnvio } from "@/lib/envio/tarifa";
-import { calcularResumen, saldoCubreTodo } from "@/lib/checkout/resumen";
+import { calcularResumen, textoBajoBoton } from "@/lib/checkout/resumen";
 import { armarPedido } from "@/lib/checkout/payload";
 import { NOMBRE_PAQUETERIA } from "@/lib/checkout/entrega";
 import { ajustarCarrito, type AjustePreventa } from "@/lib/preventas/ajuste";
@@ -993,14 +993,8 @@ export default function FormularioCheckout({
           )}
           {legal && (
             <p className="mt-2 text-center text-[12px] text-gris">
-              {/* docs/legal §4.5: si el saldo a favor cubre todo, no hay pago que esperar. */}
-              {saldoCubreTodo(resumen)
-                ? "Al confirmar, apartamos tus piezas."
-                : metodoPago === "contra_entrega"
-                  ? `Al confirmar, apartamos tu pedido ${horasPago.contraEntrega} horas.`
-                  : metodoPago === "mercadopago"
-                    ? "Al confirmar, te llevamos a Mercado Pago."
-                    : "Al confirmar, apartamos tus piezas y te damos los datos para pagar."}
+              {/* docs/legal §4.5. */}
+              {textoBajoBoton(resumen, metodoPago, horasPago.contraEntrega)}
             </p>
           )}
           <Link

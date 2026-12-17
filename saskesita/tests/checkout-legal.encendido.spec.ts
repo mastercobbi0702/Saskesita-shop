@@ -134,6 +134,10 @@ test.describe("E2E · checkout legal con la tienda encendida (3h)", () => {
     const pena = page.getByRole("checkbox", { name: /Acepto las condiciones de mi preventa/ });
     await expect(pena).toBeVisible();
     await expect(pena).not.toBeChecked();
+    // B2 T8 (A/H10; docs/legal §4.1): con preventa y CP de Acapulco, la contra
+    // entrega queda bloqueada con el texto legal (sin Mercado Pago en fase 1).
+    await expect(page.getByRole("radio", { name: /Pago contra entrega/ })).toBeDisabled();
+    await expect(page.getByText("Las preventas se apartan con anticipo por transferencia.", { exact: true })).toBeVisible();
     // H3 (preflight): el control del anticipo y la casilla de la pena también pasan axe.
     await sinCriticos(page);
 

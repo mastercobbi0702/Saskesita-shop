@@ -28,12 +28,16 @@ export function normalizarCorreo(crudo: string): string | null {
 
 /**
  * Teléfono de México para el WhatsApp de la contra entrega (A/H5): 10 dígitos,
- * con o sin lada de país (+52 o 521) y con cualquier separador. Devuelve los
- * 10 dígitos o `null`. Es el mismo criterio que `crear_pedido` (0046):
- * `'^(521?)?[0-9]{10}$'` sobre los dígitos.
+ * con o sin lada de país (+52 o 521) y con cualquier separador. En México
+ * ningún número de 10 dígitos empieza con 0 o 1, así que «52 1 744 123 456»
+ * (le falta un dígito) no pasa como «1744123456». Devuelve los 10 dígitos o
+ * `null` (también si no es texto: una Server Action se puede llamar a mano).
+ * Es el mismo criterio que `crear_pedido` (0046): `'^(521?)?[2-9][0-9]{9}$'`
+ * sobre los dígitos.
  */
-export function telefonoMx(crudo: string): string | null {
-  const m = /^(?:521?)?(\d{10})$/.exec(crudo.replace(/\D/g, ""));
+export function telefonoMx(crudo: unknown): string | null {
+  if (typeof crudo !== "string") return null;
+  const m = /^(?:521?)?([2-9]\d{9})$/.exec(crudo.replace(/\D/g, ""));
   return m ? m[1] : null;
 }
 

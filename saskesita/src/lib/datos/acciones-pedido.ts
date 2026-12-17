@@ -133,13 +133,16 @@ export async function crearPedidoAction(
     }
     // B2 T8 (A/H5; T&C 5.3): la entrega se coordina por WhatsApp. Desde la
     // tienda web se exige siempre; crear_pedido, solo con la tienda encendida.
-    if (!telefonoMx(entrada.telefono ?? "")) {
+    if (!telefonoMx(entrada.telefono)) {
       return { ok: false, error: mensajeDeError("TELEFONO_REQUERIDO") };
     }
   }
   // El teléfono viaja en 10 dígitos si es de México (así cuenta igual en el
   // tope por teléfono y el enlace de WhatsApp del panel); si no, como vino.
-  const telefono = telefonoMx(entrada.telefono ?? "") ?? (entrada.telefono?.trim() || null);
+  // Si no es texto (la acción se puede llamar a mano), no viaja.
+  const telefono =
+    telefonoMx(entrada.telefono) ??
+    (typeof entrada.telefono === "string" ? entrada.telefono.trim() || null : null);
 
   // El uid lo verifica Supabase Auth; con service role, crear_pedido solo
   // respeta `auth_uid` del payload (0036 §B1 b).

@@ -115,12 +115,32 @@ export function calcularResumen(e: EntradaResumen): Resumen {
 }
 
 /**
- * El saldo a favor cubre todo lo de hoy: el pedido queda pagado al confirmarlo
- * (crear_pedido lo aprueba sin monto) y no aplica ningún plazo de pago (docs/legal
- * §4.2 y §4.5; B2 T8, A/H10).
+ * El saldo a favor cubre TODO el pedido: el pedido queda pagado al confirmarlo
+ * (crear_pedido lo aprueba sin monto) y no queda saldo de preventa (docs/legal
+ * §4.2: «si el saldo a favor cubre todo el pedido»; B2 T8, A/H10). Si solo
+ * cubre el anticipo de una preventa, hoy no se paga nada pero el pedido no
+ * queda pagado: falta el saldo cuando llegue.
  */
-export function saldoCubreTodo(r: Pick<Resumen, "aPagar" | "saldoAplicado">): boolean {
-  return r.aPagar === 0 && r.saldoAplicado > 0;
+export function saldoCubreTodo(r: Pick<Resumen, "aPagar" | "saldoAplicado" | "saldoPosterior">): boolean {
+  return r.aPagar === 0 && r.saldoAplicado > 0 && r.saldoPosterior === 0;
+}
+
+/**
+ * Texto debajo del botón (docs/legal §4.5; B2 T8). Vive aquí y no en
+ * `antes-de-confirmar.tsx` porque ese módulo se carga perezoso con la copia
+ * legal y el botón está en el formulario. Si hoy no hay nada que pagar (el
+ * saldo a favor cubre todo el pedido, o el anticipo de una preventa, que queda
+ * apartada al confirmar), no hay datos para pagar ni plazo de apartado.
+ */
+export function textoBajoBoton(
+  resumen: Pick<Resumen, "aPagar">,
+  metodo: MetodoPago,
+  horasContraEntrega: number,
+): string {
+  if (resumen.aPagar === 0) return "Al confirmar, apartamos tus piezas.";
+  if (metodo === "contra_entrega") return `Al confirmar, apartamos tu pedido ${horasContraEntrega} horas.`;
+  if (metodo === "mercadopago") return "Al confirmar, te llevamos a Mercado Pago.";
+  return "Al confirmar, apartamos tus piezas y te damos los datos para pagar.";
 }
 
 /** `items[].anticipo` del payload: solo viaja si supera el mínimo (§3.8); null = el mínimo. */

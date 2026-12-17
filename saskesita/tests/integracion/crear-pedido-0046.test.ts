@@ -372,10 +372,12 @@ describe.skipIf(!HAY_DB)("B2 T8 · contra entrega pide WhatsApp con la tienda en
     acepta_terminos: true,
   });
 
-  it("1 · encendida, contra entrega sin teléfono o con «744»: TELEFONO_REQUERIDO y no queda pedido", async () => {
+  it("1 · encendida, contra entrega sin teléfono, con «744» o con uno que no existe en México: TELEFONO_REQUERIDO y no queda pedido", async () => {
     await revertido(async (c) => {
       await encender(c);
-      for (const tel of [null, "", "744", "744 123 456"]) {
+      // Fix ronda 1: en México ningún número de 10 dígitos empieza con 0 o 1
+      // («52 1 744 123 456» no debe quedar como «1744123456»).
+      for (const tel of [null, "", "744", "744 123 456", "044 123 4567", "52 1 744 123 456"]) {
         const p = contraEntrega(tel);
         expect(await intentar(c, p), String(tel)).toMatchObject({ ok: false, codigo: "TELEFONO_REQUERIDO" });
         const { rows } = await c.query("select count(*)::int as n from public.pedidos where email = $1", [p.email]);
