@@ -42,15 +42,18 @@ export default function ContenidoCarrito({
   const { avisos } = useRefrescoCarrito();
   const mensajes = avisoTope ? [...avisos, avisoTope] : avisos;
   // Región viva (WCAG 4.1.3): precio, stock o tope cambian sin que la clienta lo pida.
+  // El role va en un <div> que envuelve la lista: en el <ul> le quitaría su rol de lista (WCAG 1.3.1).
   const avisosCarrito = mensajes.length > 0 && (
-    <ul
+    <div
       role="status"
-      className="mb-5 space-y-1 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave px-4 py-3 text-left text-[13.5px] text-[#5a4750]"
+      className="mb-5 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave px-4 py-3 text-left text-[13.5px] text-[#5a4750]"
     >
-      {mensajes.map((m) => (
-        <li key={m}>{m}</li>
-      ))}
-    </ul>
+      <ul className="space-y-1">
+        {mensajes.map((m, i) => (
+          <li key={i}>{m}</li>
+        ))}
+      </ul>
+    </div>
   );
 
   // Mientras se lee localStorage, evita parpadeo de "carrito vacío".

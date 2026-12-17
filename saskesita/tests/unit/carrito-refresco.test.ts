@@ -138,6 +138,22 @@ describe("aplicarRefresco", () => {
     ]);
   });
 
+  it("dos variantes del mismo producto: cada aviso dice de cuál se trata", () => {
+    const r = aplicarRefresco(
+      [
+        articulo({ varianteId: "v1", varianteDesc: "S", precio: 400 }),
+        articulo({ varianteId: "v2", varianteDesc: "M", precio: 400, cantidad: 3 }),
+      ],
+      [fresca({ varianteId: "v1", precio: 500 }), fresca({ varianteId: "v2", precio: 500, stock: 1 })],
+    );
+    expect(r.avisos).toEqual([
+      "El precio de Figura Kiki (S) cambió de $400.00 a $500.00.",
+      "El precio de Figura Kiki (M) cambió de $400.00 a $500.00.",
+      "Solo queda 1 pieza de Figura Kiki (M); ajustamos tu carrito.",
+    ]);
+    expect(new Set(r.avisos).size).toBe(r.avisos.length);
+  });
+
   it("sin cambios: el mismo arreglo y cero avisos", () => {
     const articulos = [articulo(), articulo({ varianteId: "v2", ...PREVENTA })];
     const r = aplicarRefresco(articulos, [fresca(), fresca({ varianteId: "v2", ...PREVENTA, stock: 0 })]);

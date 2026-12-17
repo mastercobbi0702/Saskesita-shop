@@ -32,6 +32,9 @@ export interface Refresco {
 
 const centavos = (n: number | null | undefined) => (n == null ? null : Math.round(Number(n) * 100));
 
+/** Cómo se nombra la pieza en el aviso: con su variante, para distinguir talla S de talla M. */
+const nombreDe = (a: ArticuloCarrito) => (a.varianteDesc ? `${a.nombre} (${a.varianteDesc})` : a.nombre);
+
 /**
  * Pone el carrito al día. Sin cambios devuelve el MISMO arreglo (y cero avisos)
  * para que el contexto no vuelva a renderizar.
@@ -44,13 +47,14 @@ export function aplicarRefresco(articulos: ArticuloCarrito[], frescos: VarianteF
 
   for (const a of articulos) {
     const f = porId.get(a.varianteId);
+    const nombre = nombreDe(a);
     if (!f || !f.disponible) {
-      avisos.push(`${a.nombre} ya no está disponible y la quitamos de tu carrito.`);
+      avisos.push(`${nombre} ya no está disponible y la quitamos de tu carrito.`);
       cambio = true;
       continue;
     }
     if (!f.esPreventa && f.stock <= 0) {
-      avisos.push(`${a.nombre} se agotó y la quitamos de tu carrito.`);
+      avisos.push(`${nombre} se agotó y la quitamos de tu carrito.`);
       cambio = true;
       continue;
     }
@@ -68,7 +72,7 @@ export function aplicarRefresco(articulos: ArticuloCarrito[], frescos: VarianteF
 
     const precioCambio = centavos(a.precio) !== centavos(f.precio);
     if (precioCambio) {
-      avisos.push(`El precio de ${a.nombre} cambió de ${pesos(a.precio)} a ${pesos(f.precio)}.`);
+      avisos.push(`El precio de ${nombre} cambió de ${pesos(a.precio)} a ${pesos(f.precio)}.`);
     } else {
       nuevo.precio = a.precio;
     }
@@ -77,18 +81,18 @@ export function aplicarRefresco(articulos: ArticuloCarrito[], frescos: VarianteF
       (centavos(a.anticipoPct) !== centavos(f.anticipoPct) ||
         centavos(a.anticipoMinimoMonto) !== centavos(f.anticipoMinimoMonto))
     ) {
-      avisos.push(`El anticipo de ${a.nombre} cambió.`);
+      avisos.push(`El anticipo de ${nombre} cambió.`);
     }
     // Se avisa si cambia lo que la clienta ve (mes y año); el día se ajusta en silencio.
     if (f.esPreventa && a.fechaEstimada && f.fechaEstimada && mesAnio(a.fechaEstimada) !== mesAnio(f.fechaEstimada)) {
-      avisos.push(`La fecha estimada de ${a.nombre} cambió a ${mesAnio(f.fechaEstimada)}.`);
+      avisos.push(`La fecha estimada de ${nombre} cambió a ${mesAnio(f.fechaEstimada)}.`);
     }
     if (!f.esPreventa && a.cantidad > f.stock) {
       nuevo.cantidad = f.stock;
       avisos.push(
         f.stock === 1
-          ? `Solo queda 1 pieza de ${a.nombre}; ajustamos tu carrito.`
-          : `Solo quedan ${f.stock} piezas de ${a.nombre}; ajustamos tu carrito.`,
+          ? `Solo queda 1 pieza de ${nombre}; ajustamos tu carrito.`
+          : `Solo quedan ${f.stock} piezas de ${nombre}; ajustamos tu carrito.`,
       );
     } else if (nuevo.cantidad > nuevo.stockMax) {
       nuevo.cantidad = nuevo.stockMax;

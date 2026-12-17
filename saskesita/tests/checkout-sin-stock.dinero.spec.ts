@@ -67,6 +67,20 @@ async function pedidosDe(email: string): Promise<number> {
   return count ?? 0;
 }
 
+async function slugDe(productoId: string): Promise<string> {
+  const { data } = await admin().from("productos").select("slug").eq("id", productoId).single();
+  return (data as { slug: string }).slug;
+}
+
+/** «Agregar al carrito» en la ficha ya hidratada (un clic antes de hidratar se pierde; ver carrito.publico). */
+async function agregarEnFicha(page: Page) {
+  const boton = page.getByRole("button", { name: "Agregar al carrito" });
+  await expect
+    .poll(() => boton.evaluate((el) => Object.keys(el).some((k) => k.startsWith("__reactProps$"))), { timeout: 20_000 })
+    .toBe(true);
+  await boton.click();
+}
+
 const carritoGuardado = (page: Page) =>
   page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "[]") as { cantidad: number }[], CLAVE_CARRITO);
 
@@ -159,5 +173,34 @@ test.describe("E2E · SIN_STOCK, PRODUCTO_NO_DISPONIBLE y tope de 20 piezas en p
     await expect(page.getByText(mensajeDeError("LIMITE_PIEZAS_EXCEDIDO"))).toBeVisible();
     expect(forzada).toBe(true);
     expect(await pedidosDe(email)).toBe(0);
+  });
+
+  test("ficha con el pedido ya en 20 piezas: aviso del tope y sin «¡Agregado!»", async ({ page }) => {
+    const lleno = await crearVariante({ precio: 100, stock: 30 });
+    const otra = await crearVariante({ precio: 200, stock: 5 });
+    await sembrarUnaVez(page, [articulo(lleno.varianteId, 100, { cantidad: 20, stockMax: 30 })]);
+    await page.goto(`/producto/${await slugDe(otra.productoId)}`);
+    await agregarEnFicha(page);
+
+    await expect(page.getByRole("status").filter({ hasText: "Cada pedido puede llevar hasta 20 piezas." })).toBeVisible();
+    await expect(page.getByText("¡Agregado al carrito!")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /¡Agregado!/ })).toHaveCount(0);
+    const guardado = await carritoGuardado(page);
+    expect(guardado).toHaveLength(1);
+    expect(guardado[0].cantidad).toBe(20);
+  });
+
+  test("ficha con todas las piezas en existencia ya en el carrito: lo dice y no «¡Agregado!»", async ({ page }) => {
+    const v = await crearVariante({ precio: 300, stock: 1 });
+    await sembrarUnaVez(page, [articulo(v.varianteId, 300, { stockMax: 1 })]);
+    await page.goto(`/producto/${await slugDe(v.productoId)}`);
+    await agregarEnFicha(page);
+
+    await expect(
+      page.getByRole("status").filter({ hasText: "Ya tienes en tu carrito todas las piezas disponibles." }),
+    ).toBeVisible();
+    await expect(page.getByText("¡Agregado al carrito!")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /¡Agregado!/ })).toHaveCount(0);
+    expect((await carritoGuardado(page))[0].cantidad).toBe(1);
   });
 });

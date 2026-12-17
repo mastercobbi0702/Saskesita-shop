@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useMemo, useRef, useState, useTransition } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import type { HTMLAttributes, ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -122,11 +122,13 @@ export default function FormularioCheckout({
   const [aceptaPena, setAceptaPena] = useState(false);
   const [aceptaPrivacidad, setAceptaPrivacidad] = useState(false);
   const [erroresCasillas, setErroresCasillas] = useState<ErroresCasillas>({});
-  // Cupón (solo aplica a pedidos de contado, sin preventa).
+  // Cupón (solo aplica a pedidos de contado, sin preventa). El descuento vale
+  // para el subtotal con que se calculó (`clave`); null = hay que volver a pedirlo.
   const [cuponInput, setCuponInput] = useState("");
   const [cupon, setCupon] = useState<{
     codigo: string;
     descuento: number;
+    clave: string | null;
   } | null>(null);
   const [cuponError, setCuponError] = useState<string | null>(null);
   const [cuponPendiente, setCuponPendiente] = useState(false);
@@ -155,6 +157,36 @@ export default function FormularioCheckout({
   const { subtotal, envio, descuento, total, saldoPosterior, saldoAplicado, tienePreventa } =
     resumen;
   const aPagarFinal = resumen.aPagar;
+  // B2 T7 (A/H1): el descuento del cupón se guarda en pesos. Si el subtotal
+  // cambia (precio al día, stock que baja la cantidad) o la BD respondió
+  // PRECIO_CAMBIO, se vuelve a pedir con el subtotal de ahora: crear_pedido lo
+  // recalcula y, con el viejo, cada «Confirmar pedido» daría PRECIO_CAMBIO.
+  const claveCupon = `${subtotal}|${tienePreventa}`;
+  const cuponPorRevisar = cupon !== null && cupon.clave !== claveCupon;
+  useEffect(() => {
+    if (!cupon || cupon.clave === claveCupon) return;
+    let vigente = true;
+    previsualizarCuponAction(cupon.codigo, subtotal, tienePreventa)
+      .then((res) => {
+        if (!vigente) return;
+        if (res.ok) {
+          setCupon({ codigo: res.codigo, descuento: res.descuento, clave: claveCupon });
+        } else {
+          setCupon(null);
+          setCuponError(res.motivo);
+        }
+      })
+      .catch(() => {
+        if (!vigente) return;
+        setCupon(null);
+        setCuponError("Tu subtotal cambió; vuelve a aplicar tu cupón.");
+      });
+    return () => {
+      vigente = false;
+    };
+  }, [cupon, claveCupon, subtotal, tienePreventa]);
+  // «Confirmar pedido» espera a que el carrito y el cupón estén al día.
+  const alDia = listo && !cuponPorRevisar;
   const envioGratis = subtotal >= config.umbralEnvioGratis;
   // Copia legal de la fase 3: solo con la tienda encendida (mapa §7).
   const legal = config.pedidoConfiableActivo;
@@ -177,15 +209,18 @@ export default function FormularioCheckout({
   const itemsResumen = useMemo(() => articulos, [articulos]);
 
   // Región viva (WCAG 4.1.3): qué cambió en el carrito desde que lo armó.
+  // El role va en un <div> que envuelve la lista: en el <ul> le quitaría su rol de lista (WCAG 1.3.1).
   const avisosCarrito = mensajesCarrito.length > 0 && (
-    <ul
+    <div
       role="status"
-      className="mb-[14px] space-y-1 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[12px_14px] text-left text-[12.5px] text-[#5a4750]"
+      className="mb-[14px] rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[12px_14px] text-left text-[12.5px] text-[#5a4750]"
     >
-      {mensajesCarrito.map((m) => (
-        <li key={m}>{m}</li>
-      ))}
-    </ul>
+      <ul className="space-y-1">
+        {mensajesCarrito.map((m, i) => (
+          <li key={i}>{m}</li>
+        ))}
+      </ul>
+    </div>
   );
 
   if (!cargado) {
@@ -223,8 +258,8 @@ export default function FormularioCheckout({
     // Bloqueo síncrono contra doble pedido: si ya se disparó un envío válido,
     // no permitimos un segundo (cubre dobles clics más rápido que el re-render).
     if (yaEnviado.current) return;
-    // Sin el carrito al día no se confirma (el botón ya está deshabilitado).
-    if (!listo) return;
+    // Sin el carrito y el cupón al día no se confirma (el botón ya está deshabilitado).
+    if (!alDia) return;
 
     if (!nombre.trim()) return setError("Escribe tu nombre.");
     // Correo normalizado a minúsculas y validado con una regex real.
@@ -305,7 +340,12 @@ export default function FormularioCheckout({
           // stock, producto apagado): el carrito se pone al día antes del mensaje,
           // y con PRECIO_CAMBIO también lo que pinta el servidor (envío, saldo).
           await refrescar();
-          if (resultado.precioCambio) router.refresh();
+          if (resultado.precioCambio) {
+            router.refresh();
+            // El cupón también se vuelve a pedir, aunque el subtotal no cambie
+            // (lo que cambió pudo ser el propio cupón).
+            setCupon((c) => (c ? { ...c, clave: null } : c));
+          }
           setError(resultado.error);
           setAjuste(resultado.ajuste ?? null);
         }
@@ -331,6 +371,8 @@ export default function FormularioCheckout({
   async function aplicarCupon() {
     const codigo = cuponInput.trim();
     if (!codigo) return;
+    // El subtotal con que se pide; si cambia mientras tanto, se vuelve a pedir.
+    const clave = claveCupon;
     setCuponError(null);
     setCuponPendiente(true);
     try {
@@ -340,7 +382,7 @@ export default function FormularioCheckout({
         tienePreventa,
       );
       if (res.ok) {
-        setCupon({ codigo: res.codigo, descuento: res.descuento });
+        setCupon({ codigo: res.codigo, descuento: res.descuento, clave });
       } else {
         setCupon(null);
         setCuponError(res.motivo);
@@ -890,10 +932,10 @@ export default function FormularioCheckout({
 
           <Boton
             type="submit"
-            disabled={pendiente || !listo}
+            disabled={pendiente || !alDia}
             className="mt-4 block w-full py-[15px] tracking-[0.1em] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {pendiente ? "Procesando…" : listo ? "Confirmar pedido" : "Actualizando precios…"}
+            {pendiente ? "Procesando…" : alDia ? "Confirmar pedido" : "Actualizando precios…"}
           </Boton>
           {/* Aviso legal: la compradora entrega datos personales aquí, así que
               debe ver y poder abrir el aviso de privacidad y los términos antes
