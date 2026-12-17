@@ -18,6 +18,16 @@ export const MOTIVOS_RECHAZO: { chip: string; texto: string; incompleto?: boolea
     incompleto: true,
   },
   { chip: "No es de esta cuenta", texto: "La transferencia no se hizo a la cuenta de Saskesita." },
+  // B3 T10 (A/H2): lo que antes se cerraba sin aviso ahora se rechaza y la clienta lee el motivo.
+  {
+    chip: "No aparece en mi cuenta",
+    texto:
+      "La transferencia no aparece en nuestra cuenta. Revisa con tu banco que se haya completado y sube el comprobante de nuevo.",
+  },
+  {
+    chip: "Es de otro pedido",
+    texto: "Este comprobante ya lo usamos para otro pedido. Sube el de la transferencia de este pedido.",
+  },
 ];
 
 /**

@@ -1,8 +1,9 @@
 /**
  * E2E · acciones de una ronda en «Comprobantes» (3i): aprobar (monto que
- * coincide, de menos y de más), rechazar con motivo, cerrar sin aviso y la
- * reactivación de un tardío por plazo y la bloqueada cuando la clienta canceló.
- * Verifica en la UI y en la BD.
+ * coincide, de menos y de más), rechazar con motivo (también «No aparece en mi
+ * cuenta», que antes se cerraba sin aviso), cerrar sin aviso (solo en un
+ * tardío, B3 T10) y la reactivación de un tardío por plazo y la bloqueada
+ * cuando la clienta canceló. Verifica en la UI y en la BD.
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
@@ -34,6 +35,10 @@ test.use({ storageState: ESTADO_SESION });
 
 /** Hoy en hora del Centro, `AAAA-MM-DD` (los helpers que ya la tienen importan vitest). */
 const hoyCentro = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date());
+
+/** Texto del chip «No aparece en mi cuenta» (revision-rapida.ts), el que lee la clienta. */
+const NO_APARECE =
+  "La transferencia no aparece en nuestra cuenta. Revisa con tu banco que se haya completado y sube el comprobante de nuevo.";
 
 test.describe("E2E · Comprobantes (acciones de ronda)", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
@@ -109,8 +114,43 @@ test.describe("E2E · Comprobantes (acciones de ronda)", () => {
     ).toBeVisible();
   });
 
-  test("En Pagos tardíos, la administradora cierra sin aviso una ronda duplicada", async ({ page }) => {
+  test("«✕ Rechazar» con «No aparece en mi cuenta» avisa a la clienta y le da 48 h (B3 T10, A/H2)", async ({ page }) => {
     test.setTimeout(90_000);
+    const v = await crearVariante({ precio: 575, stock: 4 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await adjuntarArchivo(jefa, p, PNG_1X1, "image/png", "png");
+
+    await page.goto(`/panel/validacion-pagos?pedido=${p.id}`);
+    const tarjeta = tarjetaDe(page, p.numero);
+    await expect(async () => {
+      await tarjeta.getByRole("button", { name: "✕ Rechazar" }).click({ timeout: 2_000 });
+      await expect(tarjeta.getByRole("button", { name: "No aparece en mi cuenta" })).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+    await tarjeta.getByRole("button", { name: "No aparece en mi cuenta" }).click();
+    await expect(tarjeta.getByLabel("Motivo (lo verá la clienta)")).toHaveValue(NO_APARECE);
+    const antes = Date.now();
+    await tarjeta.getByRole("button", { name: "Confirmar rechazo" }).click();
+    await expect(tarjeta).toHaveCount(0, { timeout: 15_000 });
+
+    const [c] = await comprobantesDe(p.pagoId);
+    expect(c).toMatchObject({ estado_revision: "rechazado", motivo_rechazo: NO_APARECE });
+    // greatest(vence_en, now() + reintento_horas): el pedido recién creado vence antes de 48 h.
+    const horas = (Date.parse(String((await pagoDe(p.pagoId)).vence_en)) - antes) / 3_600_000;
+    expect(horas).toBeGreaterThan(47.5);
+    expect(horas).toBeLessThan(48.5);
+    expect((await avisosDePedido(p.id)).map((a) => a.tipo)).toContain("comprobante_rechazado");
+  });
+
+  test("Con el pedido abierto no hay «Cerrar sin aviso»; en Pagos tardíos la administradora cierra una ronda duplicada", async ({ page }) => {
+    test.setTimeout(90_000);
+    const abierto = await pedir([{ variante_id: (await crearVariante({ precio: 585, stock: 4 })).varianteId, cantidad: 1 }]);
+    await adjuntarArchivo(jefa, abierto, PNG_1X1, "image/png", "png");
+    await page.goto(`/panel/validacion-pagos?pedido=${abierto.id}`);
+    const enRevision = tarjetaDe(page, abierto.numero);
+    await expect(enRevision.getByRole("button", { name: "✕ Rechazar" })).toBeVisible();
+    await expect(enRevision.getByRole("button", { name: "Registrar el pago y compensar" })).toBeVisible();
+    await expect(enRevision.getByRole("button", { name: "Cerrar sin aviso" })).toHaveCount(0);
+
     const v = await crearVariante({ precio: 590, stock: 4 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     // B3 T5 (0047): «Cerrar sin aviso» solo en tardíos (SOLO_TARDIOS en un pedido abierto).

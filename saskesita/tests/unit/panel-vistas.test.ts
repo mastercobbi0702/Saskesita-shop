@@ -50,7 +50,7 @@ import { MarcarRecibida } from "@/app/panel/reembolsos/_componentes/acciones-dev
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
 import { MensajesAccion } from "@/app/panel/_componentes/accion-panel";
-import { buscar, correrEfectos, esperar, montar, pulsar, reiniciar, texto } from "./_arnes-react";
+import { boton, buscar, correrEfectos, esperar, montar, pulsar, reiniciar, texto } from "./_arnes-react";
 
 type Props = Record<string, unknown>;
 const props = (n: { props?: Props } | undefined) => n!.props!;
@@ -138,6 +138,28 @@ describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abier
     pulsar(a, "✕ Rechazar");
     a = ronda(true);
     expect(props(campos(a, "textarea")[0]).maxLength).toBe(500);
+  });
+
+  it("«Cerrar sin aviso» no aparece con el pedido abierto, ni para la administradora (B3 T10, A/H2)", () => {
+    expect(boton(ronda(false), "Cerrar sin aviso")).toBeUndefined();
+  });
+
+  it("en un tardío la administradora sí lo ve, solo con «No corresponde» y «Está duplicado»", () => {
+    let a = ronda(true);
+    pulsar(a, "Cerrar sin aviso");
+    a = ronda(true);
+    const opciones = buscar(a, (n) => n.type === "option").map((o) => texto(o));
+    expect(opciones).toEqual(["No corresponde a este pedido", "Está duplicado"]);
+    expect(texto(a)).toContain(
+      "No se manda correo a la clienta. Úsalo solo si el comprobante está repetido o no es de este pedido. " +
+        "Si no aparece en tu cuenta, recházalo: la clienta recibe el motivo.",
+    );
+  });
+
+  it("en un tardío la auxiliar no lo ve", () => {
+    const a = montar(AccionesRonda, { fila, tardio: true, esAdministradora: false, motivoNoReactivable: null });
+    expect(boton(a, "Registrar el pago y compensar")).toBeDefined();
+    expect(boton(a, "Cerrar sin aviso")).toBeUndefined();
   });
 
   it("el foco pasa a la vista nueva (no a <body>) al abrir y al volver, pero no al montar", () => {

@@ -95,10 +95,10 @@ describe("avisoDelRechazo", () => {
   const vence = hace(1);
   const nuevoPlazo = /^Tendrá hasta el .+ para subir otro\.$/;
 
-  it("un cobro normal dice el plazo nuevo y un tardío solo avisa", () => {
+  it("un cobro normal dice el plazo nuevo; un tardío, lo que la clienta todavía puede hacer (B3 T10, V3)", () => {
     expect(avisoDelRechazo({ concepto: "completo", vence_en: vence }, false, AHORA)).toMatch(nuevoPlazo);
     expect(avisoDelRechazo({ concepto: "completo", vence_en: vence }, true, AHORA)).toBe(
-      "En un pago tardío solo se le avisa a la clienta.",
+      "La clienta recibe el motivo. Si sigue en su plazo de 7 días y le quedan intentos, puede subir otro.",
     );
   });
 

@@ -29,7 +29,8 @@ import {
  */
 
 export type ModoAprobacion = "surtir" | "registrar_y_compensar";
-export type MotivoCierre = "no_corresponde" | "duplicado" | "sin_deposito_en_estado_de_cuenta";
+/** B3 T10 (0047 §5): «No aparece en mi estado de cuenta» ya no se cierra; se rechaza con aviso. */
+export type MotivoCierre = "no_corresponde" | "duplicado";
 
 const NOTA_ADJUNTO = "Comprobante de WhatsApp";
 // Estas RPC aceptan null en el parámetro; el tipo generado no lo refleja.

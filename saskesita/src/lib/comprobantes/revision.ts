@@ -72,6 +72,8 @@ export function plazoTrasRechazo(venceEn: string | null, ahora: number = Date.no
  * Lo que la dueña lee antes de confirmar un rechazo. Un cargo de «envío de lo de
  * existencia» se cierra sin aviso si la preventa ya llegó o el pedido está
  * cancelado (0036 §G, 3d n.º 21): la BD decide; aquí solo se explica.
+ * En un tardío, la 0047 §5 le manda a la clienta el motivo con su ventana de
+ * `tardio_dias` (D8): puede subir otro si sigue en ella y le quedan intentos.
  */
 export function avisoDelRechazo(
   f: { concepto: ConceptoPago; vence_en: string | null },
@@ -80,7 +82,9 @@ export function avisoDelRechazo(
 ): string {
   const extra = f.concepto === "envio_extra";
   if (tardio) {
-    return extra ? "Este cargo se cierra y la clienta no recibe aviso." : "En un pago tardío solo se le avisa a la clienta.";
+    return extra
+      ? "Este cargo se cierra y la clienta no recibe aviso."
+      : "La clienta recibe el motivo. Si sigue en su plazo de 7 días y le quedan intentos, puede subir otro.";
   }
   const plazo = fechaHoraPanel(plazoTrasRechazo(f.vence_en, ahora).toISOString());
   return extra

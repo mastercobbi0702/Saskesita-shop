@@ -22,14 +22,15 @@ const TEXTO_CAIDA = "El pedido se cancela y se libera lo apartado: se registra e
 const MOTIVOS_CIERRE: { valor: MotivoCierre; texto: string }[] = [
   { valor: "no_corresponde", texto: "No corresponde a este pedido" },
   { valor: "duplicado", texto: "Está duplicado" },
-  { valor: "sin_deposito_en_estado_de_cuenta", texto: "No aparece en mi estado de cuenta" },
 ];
 
 /**
  * Acciones de una ronda (spec §8.1 «Botones», §3.6). «Registrar el pago y
- * compensar» sobre un pedido abierto y «Cerrar sin aviso» son de la
- * administradora; en un tardío las dos opciones de cobro las ve también la
- * auxiliar. La BD vuelve a revisar el rol de cada una.
+ * compensar» sobre un pedido abierto es de la administradora; en un tardío las
+ * dos opciones de cobro las ve también la auxiliar. «Cerrar sin aviso» es solo
+ * de la administradora y solo en un tardío (0047 §5, SOLO_TARDIOS): con el
+ * pedido abierto, lo que no cuadra se rechaza y la clienta recibe el motivo
+ * (B3 T10, A/H2). La BD vuelve a revisar el rol de cada una.
  */
 export function AccionesRonda({
   fila,
@@ -303,7 +304,8 @@ export function AccionesRonda({
           />
         </label>
         <p className="text-xs text-gris">
-          No se manda correo a la clienta. Úsalo solo si no entró dinero; si entró, registra el pago y compensa.
+          No se manda correo a la clienta. Úsalo solo si el comprobante está repetido o no es de este pedido. Si no
+          aparece en tu cuenta, recházalo: la clienta recibe el motivo.
         </p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={CLASES.peligro} disabled={pendiente} onClick={cerrar}>
@@ -338,7 +340,7 @@ export function AccionesRonda({
           <button type="button" className={CLASES.secundario} disabled={pendiente} onClick={() => abrir("compensar")}>
             Registrar el pago y compensar
           </button>
-          {esAdministradora ? (
+          {esAdministradora && tardio ? (
             <button type="button" className={CLASES.secundario} disabled={pendiente} onClick={() => abrir("cerrar")}>
               Cerrar sin aviso
             </button>

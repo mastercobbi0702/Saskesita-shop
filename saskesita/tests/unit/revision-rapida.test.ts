@@ -8,8 +8,20 @@ describe("revisión rápida", () => {
       "No se ve la referencia",
       "El monto no coincide",
       "No es de esta cuenta",
+      "No aparece en mi cuenta",
+      "Es de otro pedido",
     ]);
     for (const m of MOTIVOS_RECHAZO) expect(m.texto.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("lo que antes se cerraba sin aviso ahora se rechaza con un motivo que la clienta lee (B3 T10, A/H2)", () => {
+    const texto = (chip: string) => MOTIVOS_RECHAZO.find((m) => m.chip === chip)?.texto;
+    expect(texto("No aparece en mi cuenta")).toBe(
+      "La transferencia no aparece en nuestra cuenta. Revisa con tu banco que se haya completado y sube el comprobante de nuevo.",
+    );
+    expect(texto("Es de otro pedido")).toBe(
+      "Este comprobante ya lo usamos para otro pedido. Sube el de la transferencia de este pedido.",
+    );
   });
 
   it("«El monto no coincide» marca «Falta dinero» (A.5, COH-19): un pago de menos no gasta un intento de la clienta", () => {
