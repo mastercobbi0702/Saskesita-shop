@@ -13,6 +13,10 @@
 --   saldo_consumos; al cancelar, vencer o compensar vuelve con la caducidad
 --   de cada fila que se usó (el que no caducaba sigue sin caducar; el que tenía
 --   fecha la conserva, con piso de hoy + 30 días), en filas nuevas.
+-- - Cupón (inv F5/8, F11/4): el uso ya vuelve al cancelar o vencer (0034 y
+--   0036). _caida_total ahora mira credito_devuelto, como ya lo hacía
+--   _cancelar_pedido_interno: si el crédito ya se devolvió, no regresa otra vez
+--   el uso del cupón ni el saldo.
 -- - FX-02 · mantenimiento_diario pasa a 'expirado' el saldo vencido.
 -- - E/P-12 · mantenimiento_diario también purga «Avísame» (avisado hace más
 --   de 90 días o pendiente desde hace más de 12 meses) y las ventanas de
@@ -512,8 +516,9 @@ end;
 $$;
 revoke all on function public.reponer_credito_pedido(uuid) from public, anon, authenticated;
 
--- Copia COMPLETA de _caida_total de la 0036 (0036:2472-2514). Cambio marcado
--- con «0046»: bs vuelve con _reponer_saldo_usado. El cupón lo ve T5.
+-- Copia COMPLETA de _caida_total de la 0036 (0036:2472-2514). Cambios marcados
+-- con «0046»: bs vuelve con _reponer_saldo_usado (T3) y la rama parcial no
+-- corre si el crédito ya se había devuelto (T5, como _cancelar_pedido_interno).
 create or replace function public._caida_total(p_pedido_id uuid, p_origen text, p_motivo text)
 returns void
 language plpgsql
@@ -521,12 +526,15 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_estado  public.estado_pedido;
-  v_cliente uuid;
-  v_cupon   uuid;
-  v_b       record;
+  v_estado   public.estado_pedido;
+  v_cliente  uuid;
+  v_cupon    uuid;
+  v_devuelto boolean;  -- 0046 (T5)
+  v_parcial  boolean;  -- 0046 (T5)
+  v_b        record;
 begin
-  select estado, cliente_id, cupon_id into v_estado, v_cliente, v_cupon
+  select estado, cliente_id, cupon_id, credito_devuelto  -- 0046 (T5): credito_devuelto
+    into v_estado, v_cliente, v_cupon, v_devuelto
     from public.pedidos where id = p_pedido_id for update;
   if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
   if v_estado = 'cancelado' then return; end if;
@@ -535,7 +543,10 @@ begin
   -- Con saldo ya comprometido en compensaciones (Ks > 0) o retenido por L2 (rs > 0),
   -- reponer_credito_pedido no debe devolver S completo: se marca antes y aquí se
   -- repone lo que toca.
-  if v_b.ks > 0 or v_b.rs > 0 then
+  -- 0046 (T5): si el crédito ya se había devuelto, ni el uso del cupón ni el
+  -- saldo vuelven otra vez (antes el cupón se regresaba dos veces).
+  v_parcial := (v_b.ks > 0 or v_b.rs > 0) and not coalesce(v_devuelto, false);
+  if v_parcial then  -- 0046 (T5)
     update public.pedidos set credito_devuelto = true where id = p_pedido_id;
   end if;
   perform public.cancelar_pedido(p_pedido_id, p_motivo);
@@ -544,7 +555,7 @@ begin
   -- deja 'panel'. Se fija después, sin tocar estado (el trigger no se repite).
   update public.pedidos set cancelado_origen = p_origen
    where id = p_pedido_id and cancelado_origen is distinct from p_origen;
-  if v_b.ks > 0 or v_b.rs > 0 then
+  if v_parcial then  -- 0046 (T5)
     -- Lo que reponer_credito_pedido ya no hizo: el uso del cupón y S − Ks − Sr − retenido.
     if v_cupon is not null then
       update public.cupones set usos_actuales = greatest(0, usos_actuales - 1) where id = v_cupon;

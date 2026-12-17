@@ -80,6 +80,8 @@ export async function pedir(
     metodo?: "transferencia_manual" | "contra_entrega";
     clienta?: UsuarioPrueba;
     usarSaldo?: boolean;
+    /** Código de cupón (crear_pedido consume un uso). */
+    cupon?: string;
   } = {},
 ): Promise<PedidoPrueba> {
   const varianteIds: string[] = [];
@@ -109,6 +111,7 @@ export async function pedir(
       },
     ),
     auth_uid: opts.clienta?.userId ?? null,
+    ...(opts.cupon ? { cupon: opts.cupon } : {}),
   };
   const d = datos<{ numero: string; token: string }>(await DB.rpc("crear_pedido", { payload }));
   const { data: p, error: ep } = await DB.from("pedidos").select("id").eq("numero", d.numero).single();
