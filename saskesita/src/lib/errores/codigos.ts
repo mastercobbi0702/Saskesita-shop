@@ -145,6 +145,10 @@ const MENSAJES = {
   NO_ES_PREVENTA: "Este producto no está en preventa.",
   FECHA_INVALIDA: "La fecha estimada tiene que ser posterior a hoy.",
   NO_ESTA_EN_FILA: "Ese pedido ya no está esperando esta pieza en la fila.",
+  // B2 «antes de encender» (0046): checkout, contra entrega y catálogo.
+  PRECIO_CAMBIO: "El total de tu pedido cambió; revisa tu resumen antes de confirmar.",
+  TELEFONO_REQUERIDO: "Para pago contra entrega necesitamos tu WhatsApp (10 dígitos).",
+  PAIS_ORIGEN_REQUERIDO: "Para publicar el producto, escribe su país de origen.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

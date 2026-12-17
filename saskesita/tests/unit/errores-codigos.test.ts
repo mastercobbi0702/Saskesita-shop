@@ -44,6 +44,8 @@ const DEL_CONTRATO = [
   // Fase 5 (preventas).
   "PREVENTA_CERRADA", "PREVENTA_SIN_CUPO", "PREVENTA_LIMITE_PERSONA", "FUERA_DE_TURNO",
   "PIEZAS_INVALIDAS", "NO_ES_PREVENTA", "FECHA_INVALIDA", "NO_ESTA_EN_FILA",
+  // B2 «antes de encender» (0046): checkout, contra entrega y catálogo.
+  "PRECIO_CAMBIO", "TELEFONO_REQUERIDO", "PAIS_ORIGEN_REQUERIDO",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 
