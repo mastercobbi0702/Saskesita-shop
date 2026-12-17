@@ -92,6 +92,9 @@ describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abier
     a = ronda(false);
     expect(texto(a)).toMatch(/se cancela/);
     expect(texto(a)).toMatch(/libera lo apartado/);
+    // B3 T11: compensar pide la fecha de la transferencia.
+    escribir(campos(a, "input", (p) => p.type === "date")[0], HOY());
+    a = ronda(false);
     pulsar(a, "Confirmar aprobación");
     await esperar();
     expect(confirmar).toHaveBeenCalledOnce();
@@ -104,6 +107,8 @@ describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abier
     pulsar(a, "Registrar el pago y compensar");
     a = ronda(true);
     expect(texto(a)).not.toMatch(/se cancela/);
+    escribir(campos(a, "input", (p) => p.type === "date")[0], HOY());
+    a = ronda(true);
     pulsar(a, "Confirmar aprobación");
     await esperar();
     expect(confirmar).not.toHaveBeenCalled();
@@ -182,6 +187,81 @@ describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abier
     (props(a as never).ref as typeof ref).current = { focus: foco };
     correrEfectos();
     expect(foco).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("AccionesRonda · fecha obligatoria al reactivar o compensar (B3 T11, A/H12)", () => {
+  const fila = { pago_id: "pg", pedido_id: "pd", monto: 500, comprobantes: [] } as never;
+  const ronda = (tardio: boolean) => montar(AccionesRonda, { fila, tardio, esAdministradora: true, motivoNoReactivable: null });
+  const fecha = (a: unknown) => campos(a, "input", (p) => p.type === "date")[0];
+  const FALTA = "Escribe la fecha de la transferencia (la de tu estado de cuenta).";
+
+  it("en un tardío, «Confirmar aprobación» sin fecha avisa y no llama a la acción; con fecha, la manda", async () => {
+    let a = ronda(true);
+    pulsar(a, "✓ Reactivar");
+    a = ronda(true);
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    a = ronda(true);
+    expect(error(a)).toBe(FALTA);
+    expect(acciones.aprobarRevisionAction).not.toHaveBeenCalled();
+
+    escribir(fecha(a), HOY());
+    a = ronda(true);
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledOnce();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ modo: "surtir", fechaTransferencia: HOY() }),
+    );
+  });
+
+  it("igual en «Registrar el pago y compensar» con el pedido abierto", async () => {
+    let a = ronda(false);
+    pulsar(a, "Registrar el pago y compensar");
+    a = ronda(false);
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    a = ronda(false);
+    expect(error(a)).toBe(FALTA);
+    expect(confirmar).not.toHaveBeenCalled();
+    expect(acciones.aprobarRevisionAction).not.toHaveBeenCalled();
+
+    escribir(fecha(a), HOY());
+    a = ronda(false);
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledOnce();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ modo: "registrar_y_compensar", fechaTransferencia: HOY() }),
+    );
+  });
+
+  it("el campo de fecha es obligatorio (required y aria-required) en los dos casos", () => {
+    let a = ronda(true);
+    pulsar(a, "✓ Reactivar");
+    a = ronda(true);
+    expect(props(fecha(a))).toMatchObject({ required: true, "aria-required": true });
+
+    pulsar(a, "Volver");
+    a = ronda(false);
+    pulsar(a, "Registrar el pago y compensar");
+    a = ronda(false);
+    expect(props(fecha(a))).toMatchObject({ required: true, "aria-required": true });
+  });
+
+  it("«✓ Aprobar» con el pedido abierto no pide fecha", async () => {
+    let a = ronda(false);
+    pulsar(a, "✓ Aprobar");
+    a = ronda(false);
+    expect(fecha(a)).toBeUndefined();
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    a = ronda(false);
+    expect(error(a)).toBeNull();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ modo: "surtir", fechaTransferencia: null }),
+    );
   });
 });
 

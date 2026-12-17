@@ -2,8 +2,9 @@
  * E2E · acciones de una ronda en «Comprobantes» (3i): aprobar (monto que
  * coincide, de menos y de más), rechazar con motivo (también «No aparece en mi
  * cuenta», que antes se cerraba sin aviso), cerrar sin aviso (solo en un
- * tardío, B3 T10) y la reactivación de un tardío por plazo y la bloqueada
- * cuando la clienta canceló. Verifica en la UI y en la BD.
+ * tardío, B3 T10) y la reactivación de un tardío por plazo (con la fecha de la
+ * transferencia obligatoria, B3 T11) y la bloqueada cuando la clienta canceló.
+ * Verifica en la UI y en la BD.
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
@@ -186,8 +187,26 @@ test.describe("E2E · Comprobantes (acciones de ronda)", () => {
     await adjuntarArchivo(jefa, p, PNG_1X1, "image/png", "png");
 
     await page.goto(`/panel/validacion-pagos?pestana=tardios&pedido=${p.id}`);
-    // B3 T7 (0047): reactivar un tardío pide la fecha de la transferencia.
-    await aprobarEnTarjeta(tarjetaDe(page, p.numero), hoyCentro());
+    const tarjeta = tarjetaDe(page, p.numero);
+    await expect(async () => {
+      await tarjeta.getByRole("button", { name: "✓ Reactivar" }).click({ timeout: 2_000 });
+      await expect(tarjeta.getByRole("button", { name: "Confirmar aprobación" })).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+
+    // B3 T11 (A/H12): sin fecha el panel avisa y no llama a la base; la fecha es obligatoria.
+    const fecha = tarjeta.getByLabel("Fecha de la transferencia (de tu estado de cuenta)");
+    await expect(fecha).toHaveAttribute("required", "");
+    await expect(fecha).toHaveAttribute("aria-required", "true");
+    const antes = [await pedidoDe(p.id), await pagoDe(p.pagoId), await comprobantesDe(p.pagoId)];
+    await tarjeta.getByRole("button", { name: "Confirmar aprobación" }).click();
+    await expect(tarjeta.getByRole("alert")).toHaveText(
+      "Escribe la fecha de la transferencia (la de tu estado de cuenta).",
+    );
+    expect([await pedidoDe(p.id), await pagoDe(p.pagoId), await comprobantesDe(p.pagoId)]).toEqual(antes);
+    expect(antes[0]).toMatchObject({ estado: "cancelado", cancelado_origen: "plazo" });
+
+    // B3 T7 (0047): con la fecha, el pedido se reactiva.
+    await aprobarEnTarjeta(tarjeta, hoyCentro());
 
     expect(await pedidoDe(p.id)).toMatchObject({ estado: "pagado", cancelado_origen: null });
     expect(await pagoDe(p.pagoId)).toMatchObject({ estado: "aprobado", fecha_transferencia: hoyCentro() });

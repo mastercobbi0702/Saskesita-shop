@@ -92,7 +92,8 @@ export function tarjetaDe(page: Page, numero: string): Locator {
 /**
  * Aprueba con el monto que coincide; reintenta si el clic cae antes de hidratar.
  * Con `fecha` (AAAA-MM-DD) llena «Fecha de la transferencia», que la 0047 pide
- * para reactivar o compensar un tardío (B3 T7).
+ * para reactivar o compensar un tardío (B3 T7) y el panel para reactivar o
+ * compensar (B3 T11): sin ella, «Confirmar aprobación» solo avisa.
  */
 export async function aprobarEnTarjeta(tarjeta: Locator, fecha?: string): Promise<void> {
   await expect(async () => {

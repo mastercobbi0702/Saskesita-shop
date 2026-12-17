@@ -11,6 +11,7 @@ import {
 } from "@/lib/datos/acciones-revision";
 import type { FilaRonda } from "@/lib/datos/comprobantes-admin";
 import { MOTIVOS_RECHAZO, avisoAprobacion, textoCuadre } from "@/lib/comprobantes/revision-rapida";
+import { mensajeDeError } from "@/lib/errores/codigos";
 import { pesos } from "@/lib/formato";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 import { useAhoraLocal } from "../../_componentes/ahora-local";
@@ -30,7 +31,8 @@ const MOTIVOS_CIERRE: { valor: MotivoCierre; texto: string }[] = [
  * dos opciones de cobro las ve también la auxiliar. «Cerrar sin aviso» es solo
  * de la administradora y solo en un tardío (0047 §5, SOLO_TARDIOS): con el
  * pedido abierto, lo que no cuadra se rechaza y la clienta recibe el motivo
- * (B3 T10, A/H2). La BD vuelve a revisar el rol de cada una.
+ * (B3 T10, A/H2). Reactivar o compensar pide la fecha de la transferencia
+ * (B3 T11, A/H12). La BD vuelve a revisar el rol de cada una.
  */
 export function AccionesRonda({
   fila,
@@ -81,6 +83,9 @@ export function AccionesRonda({
   function aprobar(modo: ModoAprobacion) {
     const monto = coincide ? fila.monto : Number(recibido);
     if (!Number.isFinite(monto) || monto <= 0) return avisar("Escribe el monto que recibiste.");
+    // B3 T11 (A/H12): reactivar o compensar pide la fecha; la BD también la exige (0047 §7).
+    if ((tardio || modo === "registrar_y_compensar") && !fechaTransferencia)
+      return avisar(mensajeDeError("FALTA_FECHA_TRANSFERENCIA"));
     ejecutar(
       () =>
         aprobarRevisionAction({
@@ -168,6 +173,8 @@ export function AccionesRonda({
             <span className={CLASES.etiqueta}>Fecha de la transferencia (de tu estado de cuenta)</span>
             <input
               type="date"
+              required
+              aria-required
               max={ahora?.slice(0, 10)}
               value={fechaTransferencia}
               onChange={(e) => setFechaTransferencia(e.target.value)}
