@@ -6,11 +6,20 @@
  *    que no revela si la cuenta existe;
  *  - el 429 de Auth y el límite por IP dan «Demasiados intentos…»;
  *  - con éxito y sin destino, el personal va a /panel.
+ *
+ * B1 T8 · Contrato de `registrarse` (F1/2, F1/4, F1/5, F1/8):
+ *  - las revisiones del servidor (aviso, correo, contraseña corta) y cada
+ *    error de Auth regresan el nombre y el correo tal como se escribieron;
+ *  - cada código de Auth tiene su mensaje (`mensajeErrorRegistro`); el correo
+ *    repetido da la pista de Google, venga como error o con `identities=[]`;
+ *  - con sesión va a /cuenta y sin sesión (confirmación por correo) a
+ *    /revisa-tu-correo.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
   signInWithPassword: vi.fn(),
+  signUp: vi.fn(),
   getAuthenticatorAssuranceLevel: vi.fn(),
   rpc: vi.fn(),
   limitePorIp: vi.fn(),
@@ -28,6 +37,7 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     auth: {
       signInWithPassword: m.signInWithPassword,
+      signUp: m.signUp,
       mfa: { getAuthenticatorAssuranceLevel: m.getAuthenticatorAssuranceLevel },
     },
     rpc: m.rpc,
@@ -39,7 +49,7 @@ vi.mock("@/lib/seguridad/rate-limit", () => ({
 }));
 vi.mock("@/lib/log", () => ({ log: vi.fn() }));
 
-import { iniciarSesion } from "@/lib/auth/actions";
+import { iniciarSesion, registrarse } from "@/lib/auth/actions";
 
 const CORREO = "ana@correo.mx";
 const DEMASIADOS = /^Demasiados intentos\. Espera/;
@@ -60,6 +70,7 @@ function fallaCon(error: { code?: string; status?: number; message?: string }) {
 beforeEach(() => {
   for (const f of Object.values(m)) f.mockClear();
   m.signInWithPassword.mockReset();
+  m.signUp.mockReset();
   m.getAuthenticatorAssuranceLevel.mockReset();
   m.rpc.mockReset();
   m.limitePorIp.mockReset();
@@ -141,5 +152,177 @@ describe("iniciarSesion · éxito", () => {
     await expect(
       iniciarSesion({}, formulario({ correo: CORREO, contrasena: "buena1234" })),
     ).rejects.toThrow("REDIRECT:/cuenta");
+  });
+});
+
+describe("registrarse · revisiones del servidor (F1/2) sin borrar lo escrito", () => {
+  const NOMBRE = "Ana Prueba";
+  const valido = {
+    nombre: NOMBRE,
+    correo: CORREO,
+    contrasena: "Segura1234",
+    acepta_aviso: "si",
+  };
+
+  it("sin aceptar el aviso: lo pide y devuelve nombre y correo", async () => {
+    const { acepta_aviso: _sin, ...resto } = valido;
+    const r = await registrarse({}, formulario(resto));
+    expect(r).toEqual({
+      error: "Debes aceptar el Aviso de Privacidad para crear tu cuenta.",
+      nombre: NOMBRE,
+      correo: CORREO,
+    });
+    expect(m.signUp).not.toHaveBeenCalled();
+  });
+
+  it("correo inválido: lo devuelve tal cual para corregirlo", async () => {
+    const r = await registrarse({}, formulario({ ...valido, correo: "ana@" }));
+    expect(r).toEqual({
+      error: "Escribe un correo electrónico válido.",
+      nombre: NOMBRE,
+      correo: "ana@",
+    });
+    expect(m.signUp).not.toHaveBeenCalled();
+  });
+
+  it("contraseña de 7 caracteres: pide 8 y conserva nombre y correo", async () => {
+    const r = await registrarse({}, formulario({ ...valido, contrasena: "Abc1234" }));
+    expect(r).toEqual({
+      error: "La contraseña debe tener al menos 8 caracteres.",
+      nombre: NOMBRE,
+      correo: CORREO,
+    });
+    expect(m.signUp).not.toHaveBeenCalled();
+  });
+
+  it("límite por IP agotado (F1/8): «Demasiados intentos…» sin tocar Auth", async () => {
+    m.limitePorIp.mockResolvedValue(false);
+    const r = await registrarse({}, formulario(valido));
+    expect(r.error).toMatch(DEMASIADOS);
+    expect(r.nombre).toBe(NOMBRE);
+    expect(r.correo).toBe(CORREO);
+    expect(m.limitePorIp).toHaveBeenCalledWith("registro", 5, 60);
+    expect(m.signUp).not.toHaveBeenCalled();
+  });
+});
+
+describe("registrarse · errores de Auth por código (F1/4)", () => {
+  const NOMBRE = "Ana Prueba";
+  const valido = {
+    nombre: NOMBRE,
+    correo: CORREO,
+    contrasena: "Segura1234",
+    acepta_aviso: "si",
+  };
+  const YA_REGISTRADO =
+    "Ese correo ya está registrado. Inicia sesión o recupera tu contraseña. Si te registraste con Google, usa «Continuar con Google».";
+
+  function registroFallaCon(error: { code?: string; status?: number }) {
+    m.signUp.mockResolvedValue({
+      data: { user: null, session: null },
+      error: { message: "Auth", ...error },
+    });
+  }
+
+  it.each([
+    ["user_already_exists", 422],
+    ["email_exists", 422],
+  ])("%s: correo ya registrado, con la pista de Google", async (code, status) => {
+    registroFallaCon({ code, status });
+    const r = await registrarse({}, formulario(valido));
+    expect(r).toEqual({ error: YA_REGISTRADO, nombre: NOMBRE, correo: CORREO });
+  });
+
+  it("identities=[] (correo repetido con confirmación encendida): el mismo mensaje", async () => {
+    m.signUp.mockResolvedValue({
+      data: { user: { id: "fantasma", identities: [] }, session: null },
+      error: null,
+    });
+    const r = await registrarse({}, formulario(valido));
+    expect(r).toEqual({ error: YA_REGISTRADO, nombre: NOMBRE, correo: CORREO });
+    expect(m.redirect).not.toHaveBeenCalled();
+  });
+
+  it("weak_password: explica cómo hacerla más segura", async () => {
+    registroFallaCon({ code: "weak_password", status: 422 });
+    const r = await registrarse({}, formulario(valido));
+    expect(r).toEqual({
+      error:
+        "Esa contraseña es fácil de adivinar. Usa al menos 8 caracteres y mezcla letras y números.",
+      nombre: NOMBRE,
+      correo: CORREO,
+    });
+  });
+
+  it.each([
+    ["over_email_send_rate_limit", 429],
+    ["over_request_rate_limit", 429],
+  ])("%s (429): «Demasiados intentos…»", async (code, status) => {
+    registroFallaCon({ code, status });
+    const r = await registrarse({}, formulario(valido));
+    expect(r.error).toMatch(DEMASIADOS);
+    expect(r.nombre).toBe(NOMBRE);
+    expect(r.correo).toBe(CORREO);
+  });
+
+  it("signup_disabled: no hay cuentas nuevas, pero se puede comprar sin cuenta", async () => {
+    registroFallaCon({ code: "signup_disabled", status: 422 });
+    const r = await registrarse({}, formulario(valido));
+    expect(r).toEqual({
+      error: "Por ahora no estamos abriendo cuentas nuevas. Puedes comprar sin cuenta.",
+      nombre: NOMBRE,
+      correo: CORREO,
+    });
+  });
+
+  it("captcha_failed: pide recargar la página", async () => {
+    registroFallaCon({ code: "captcha_failed", status: 400 });
+    const r = await registrarse({}, formulario(valido));
+    expect(r).toEqual({
+      error:
+        "No pudimos comprobar que eres una persona. Recarga la página e inténtalo otra vez.",
+      nombre: NOMBRE,
+      correo: CORREO,
+    });
+  });
+});
+
+describe("registrarse · éxito", () => {
+  const valido = {
+    nombre: "Ana Prueba",
+    correo: CORREO,
+    contrasena: "Segura1234",
+    acepta_aviso: "si",
+  };
+
+  it("con sesión (sin confirmación por correo): redirect(\"/cuenta\")", async () => {
+    m.signUp.mockResolvedValue({
+      data: {
+        user: { id: "u2", identities: [{ id: "i1" }] },
+        session: { access_token: "jwt" },
+      },
+      error: null,
+    });
+    await expect(registrarse({}, formulario(valido))).rejects.toThrow("REDIRECT:/cuenta");
+    expect(m.signUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: CORREO,
+        password: "Segura1234",
+        options: expect.objectContaining({
+          data: { nombre: "Ana Prueba" },
+          emailRedirectTo: "https://tienda.test/auth/callback",
+        }),
+      }),
+    );
+  });
+
+  it("sin sesión (hay que confirmar el correo, F1/5): redirect(\"/revisa-tu-correo\")", async () => {
+    m.signUp.mockResolvedValue({
+      data: { user: { id: "u3", identities: [{ id: "i1" }] }, session: null },
+      error: null,
+    });
+    await expect(registrarse({}, formulario(valido))).rejects.toThrow(
+      "REDIRECT:/revisa-tu-correo",
+    );
   });
 });

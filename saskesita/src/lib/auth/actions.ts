@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import type { Provider } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { destinoConSegundoPaso, destinoTrasEntrar } from "@/lib/auth/destino";
-import { mensajeErrorLogin } from "@/lib/auth/mensajes";
+import { mensajeErrorLogin, mensajeErrorRegistro } from "@/lib/auth/mensajes";
 import { rutaInternaSegura } from "@/lib/auth/rutas";
 import { ipDeCabeceras, limitePorIp } from "@/lib/seguridad/rate-limit";
 import { normalizarCorreo } from "@/lib/validacion";
@@ -119,12 +119,16 @@ export async function registrarse(
   _prev: ResultadoAuth,
   formData: FormData,
 ): Promise<ResultadoAuth> {
-  const nombre = String(formData.get("nombre") ?? "").trim();
+  const nombreCrudo = String(formData.get("nombre") ?? "");
+  const nombre = nombreCrudo.trim();
   const correoCrudo = String(formData.get("correo") ?? "");
   const contrasena = String(formData.get("contrasena") ?? "");
   // Token de Turnstile (opcional). Si el captcha está apagado nunca llega y el
   // comportamiento es idéntico al de siempre. Supabase lo verifica server-side.
   const captchaToken = String(formData.get("captchaToken") ?? "").trim();
+  // Cada error regresa el nombre y el correo tal como se escribieron: React 19
+  // reinicia el formulario tras la acción y sin esto se borraban (B1 T8).
+  const escrito = { nombre: nombreCrudo, correo: correoCrudo };
 
   // Rate limit por IP (SEC-6.7): freno a la creación masiva de cuentas antes de
   // tocar Supabase Auth. 5 registros por minuto y por IP.
@@ -132,19 +136,19 @@ export async function registrarse(
   const ip = await ipDeCabeceras();
   if (!(await limitePorIp("registro", 5, 60))) {
     log("warn", "auth.registro.rate_limit", { ip });
-    return { error: ERROR_RATE_LIMIT };
+    return { error: ERROR_RATE_LIMIT, ...escrito };
   }
 
   if (!correoCrudo || !contrasena) {
-    return { error: "Escribe tu correo y una contraseña." };
+    return { error: "Escribe tu correo y una contraseña.", ...escrito };
   }
   // Normaliza (trim + minúsculas) y valida el formato del correo.
   const correo = normalizarCorreo(correoCrudo);
   if (!correo) {
-    return { error: "Escribe un correo electrónico válido." };
+    return { error: "Escribe un correo electrónico válido.", ...escrito };
   }
   if (contrasena.length < LONGITUD_MIN_CONTRASENA) {
-    return { error: ERROR_CONTRASENA_CORTA };
+    return { error: ERROR_CONTRASENA_CORTA, ...escrito };
   }
   // Consentimiento del Aviso de Privacidad (LFPDPPP, PRIV-01): obligatorio. El
   // checkbox `required` lo exige en el cliente; lo reforzamos en el servidor por
@@ -154,6 +158,7 @@ export async function registrarse(
   if (formData.get("acepta_aviso") !== "si") {
     return {
       error: "Debes aceptar el Aviso de Privacidad para crear tu cuenta.",
+      ...escrito,
     };
   }
 
@@ -172,15 +177,24 @@ export async function registrarse(
   });
 
   if (error) {
-    return { error: "No se pudo crear la cuenta. Intenta de nuevo." };
+    // Sin correo (PII): basta la IP y el código.
+    log("warn", "auth.registro.fallo", { ip, codigo: error.code, status: error.status });
+    // Mensaje por código: correo repetido (con la pista de Google), contraseña
+    // débil, 429, registro apagado, captcha… Lo desconocido sigue genérico.
+    return { error: mensajeErrorRegistro(error), ...escrito };
   }
 
-  // Anti-enumeración: cuando el correo YA existe, Supabase no falla; devuelve un
-  // usuario fantasma con `identities` vacío. Lo detectamos para no fingir éxito.
+  // Con la confirmación por correo encendida, el correo repetido no da error:
+  // Supabase devuelve un usuario fantasma con `identities` vacío. Lo
+  // detectamos para no fingir éxito y damos el mismo mensaje que con
+  // `user_already_exists` (sin confirmación, como en local).
   if (data.user?.identities?.length === 0) {
     // Sin correo: no registramos qué correos ya existen (anti-enumeración).
     log("info", "auth.registro.duplicado", { ip });
-    return { error: "Ese correo ya está registrado. Inicia sesión." };
+    return {
+      error: mensajeErrorRegistro({ code: "user_already_exists" }),
+      ...escrito,
+    };
   }
 
   // Flujo ADAPTATIVO según si `signUp` ya creó sesión:

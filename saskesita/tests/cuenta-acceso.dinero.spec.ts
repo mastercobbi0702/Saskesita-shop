@@ -9,6 +9,10 @@
  * en /cuenta al crear después la cuenta con el mismo correo; ese pedido se
  * maneja por su enlace.
  *
+ * T8 (F1/3, F1/4, PANT-AUTH/1): el registro por la pantalla llega a /cuenta
+ * con la ficha de clienta; con un correo ya registrado sale el mensaje con la
+ * pista de Google y el nombre y el correo no se borran.
+ *
  * Cada prueba crea sus propias cuentas (MARCA), entra por la pantalla con su
  * propia IP (`nuevoContexto`) y `limpiarTodo` borra todo al final.
  */
@@ -124,6 +128,60 @@ test.describe("E2E · Acceso a Mi cuenta", () => {
         "href",
         "/recuperar",
       );
+    } finally {
+      await contexto.close();
+    }
+  });
+
+  test("Registro por la pantalla: llega a /cuenta con su ficha de clienta (F1/3, PANT-AUTH/1, T8)", async ({ browser }) => {
+    const correo = `${MARCA}-reg-${Date.now().toString(36)}@saskesita.test`;
+    const contexto = await nuevoContexto(browser);
+    const page = await contexto.newPage();
+    try {
+      await page.goto("/registro");
+      await page.getByRole("textbox", { name: "Nombre" }).fill("Ana Prueba");
+      await page.getByRole("textbox", { name: "Correo" }).fill(correo);
+      await page.getByRole("textbox", { name: "Contraseña" }).fill("Prueba1234!");
+      await page.getByRole("checkbox", { name: /He leído y acepto/ }).check();
+      await page.getByRole("button", { name: "Crear cuenta" }).click();
+
+      await expect(page).toHaveURL(/\/cuenta$/);
+      await expect(page.getByText("Hola, Ana")).toBeVisible();
+
+      const { data, error } = await admin()
+        .from("clientes")
+        .select("nombre, proveedor_login")
+        .eq("email", correo)
+        .single();
+      expect(error).toBeNull();
+      expect(data).toEqual({ nombre: "Ana Prueba", proveedor_login: "email" });
+    } finally {
+      await contexto.close();
+    }
+  });
+
+  test("Correo ya registrado: mensaje con la pista de Google y no se borra lo escrito (F1/4, T8)", async ({ browser }) => {
+    const yaExiste = await crearUsuario();
+    const contexto = await nuevoContexto(browser);
+    const page = await contexto.newPage();
+    try {
+      await page.goto("/registro");
+      const nombre = page.getByRole("textbox", { name: "Nombre" });
+      const correo = page.getByRole("textbox", { name: "Correo" });
+      await nombre.fill("Ana Prueba");
+      await correo.fill(yaExiste.email);
+      await page.getByRole("textbox", { name: "Contraseña" }).fill("Prueba1234!");
+      await page.getByRole("checkbox", { name: /He leído y acepto/ }).check();
+      await page.getByRole("button", { name: "Crear cuenta" }).click();
+
+      await expect(
+        page.getByRole("main").getByRole("alert").filter({ hasText: /\S/ }),
+      ).toHaveText(
+        "Ese correo ya está registrado. Inicia sesión o recupera tu contraseña. Si te registraste con Google, usa «Continuar con Google».",
+      );
+      await expect(nombre).toHaveValue("Ana Prueba");
+      await expect(correo).toHaveValue(yaExiste.email);
+      await expect(page).toHaveURL(/\/registro$/);
     } finally {
       await contexto.close();
     }
