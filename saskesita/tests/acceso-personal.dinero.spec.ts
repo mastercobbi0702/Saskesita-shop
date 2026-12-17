@@ -11,6 +11,11 @@
  * era un bucle), muestra si la verificación ya está activa y no junta
  * factores sin verificar.
  *
+ * T6 (F2/3, F2/6, F10/3, F10/8, F11/2, F11/3, F12/3): cada rol cae en /panel
+ * con su menú, lo que no es suyo lo regresa a /panel, la auxiliar envía y el
+ * almacén ajusta existencias con su propia sesión, el login vuelve al destino
+ * exacto (y nunca a otro dominio) y una baja surte efecto al recargar.
+ *
  * Cada prueba crea su propia administradora con `crearAdmin()` (nunca se
  * enrola un factor en la sesión compartida de tests/.auth/admin.json), entra
  * por la pantalla con su propia IP (`nuevoContexto`) y `limpiarTodo` borra
@@ -20,15 +25,22 @@ import "./helpers/setup-ws";
 import type { BrowserContext, Page } from "@playwright/test";
 import { Client } from "pg";
 import { test, expect } from "./fixtures";
-import { crearAdmin, crearUsuario } from "./helpers/clientes";
-import { credencialesPresentes } from "./helpers/entorno";
+import { admin, crearAdmin, crearUsuario } from "./helpers/clientes";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import {
   enrolarTotp,
   entrarPorPantalla,
   nuevoContexto,
 } from "./helpers/acceso";
 import { DB_URL } from "./helpers/limpieza";
-import { limpiarTodo } from "./helpers/siembra";
+import { aprobarPorRpc } from "./helpers/panel-cobro";
+import { pedidoDe, pedir, sql } from "./helpers/pedido-y-pago";
+import {
+  asegurarConfig,
+  crearVariante,
+  inventarioDe,
+  limpiarTodo,
+} from "./helpers/siembra";
 import { codigoTotp, esperarVentanaNueva } from "./helpers/totp";
 
 /**
@@ -67,6 +79,49 @@ async function factoresSinVerificar(userId: string): Promise<number> {
   } finally {
     await c.end();
   }
+}
+
+/** Llena el formulario de /login que ya está abierto y lo envía. */
+async function llenarLogin(
+  page: Page,
+  email: string,
+  contrasena: string,
+): Promise<void> {
+  await page.getByRole("textbox", { name: "Correo" }).fill(email);
+  await page.getByRole("textbox", { name: "Contraseña" }).fill(contrasena);
+  await page.getByRole("button", { name: "Iniciar sesión" }).click();
+}
+
+/** Las secciones del menú del panel (computadora), en orden alfabético. */
+async function menuDelPanel(page: Page): Promise<string[]> {
+  const nav = page.getByRole("navigation", { name: "Secciones del panel" });
+  await expect(nav).toBeVisible();
+  const nombres = await nav.locator("a > span:nth-child(2)").allTextContents();
+  return nombres.map((n) => n.trim()).sort();
+}
+
+/** Cada dirección que no es del rol lo regresa a /panel (F10/3). */
+async function regresanAlPanel(
+  page: Page,
+  origen: string,
+  rutas: string[],
+): Promise<void> {
+  for (const ruta of rutas) {
+    await page.goto(ruta);
+    await expect(page, `${ruta} debe regresar a /panel`).toHaveURL(
+      `${origen}/panel`,
+    );
+  }
+}
+
+/** Página de /panel/inventario donde sale la variante (orden por creado_en). */
+async function paginaDeInventario(varianteId: string): Promise<number> {
+  const [f] = await sql<{ antes: number }>(
+    `select count(*)::int as antes from public.variantes
+      where creado_en < (select creado_en from public.variantes where id = $1)`,
+    [varianteId],
+  );
+  return Math.floor(f.antes / 25);
 }
 
 async function escribirCodigo(page: Page, codigo: string): Promise<void> {
@@ -244,6 +299,201 @@ test.describe("E2E · Acceso del personal", () => {
       await expect(p).toHaveURL(`${origen}/panel/seguridad/2fa`);
       await expect(p.getByText("Tu verificación en dos pasos está activa")).toBeVisible();
       await expect(activar).toHaveCount(0);
+    } finally {
+      await ctx.close();
+    }
+  });
+  test("la auxiliar: su menú, lo que no es suyo y el envío con su sesión (F2/3, F10/3, F11/2)", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const origen = new URL(baseURL!).origin;
+    await asegurarConfig();
+    const aux = await crearAdmin("auxiliar");
+    const v = await crearVariante({ precio: 610, stock: 3 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await aprobarPorRpc(aux, p);
+    expect((await pedidoDe(p.id)).estado).toBe("pagado");
+
+    const ctx = await nuevoContexto(browser);
+    const pg = await ctx.newPage();
+    try {
+      // 1. Entra por la pantalla y cae en /panel con su menú.
+      await entrarPorPantalla(pg, aux.email, aux.password);
+      await expect(pg).toHaveURL(`${origen}/panel`);
+      expect(await menuDelPanel(pg)).toEqual(
+        ["Hoy", "Comprobantes", "Pedidos", "Envíos", "Preventas"].sort(),
+      );
+
+      // 2. Catálogo, clientas, configuración y reembolsos no son suyos.
+      await regresanAlPanel(pg, origen, [
+        "/panel/productos",
+        "/panel/clientes",
+        "/panel/configuracion",
+        "/panel/reembolsos",
+      ]);
+
+      // 5. Marca el pedido pagado como enviado con guía: escribe con su
+      //    sesión por `pedidos_update_personal`.
+      const guia = `${MARCA}-AUX`;
+      await pg.goto("/panel/envios?estado=pagado");
+      const tarjeta = pg
+        .locator("article")
+        .filter({ hasText: `Pedido #${p.numero}` });
+      await expect(async () => {
+        if ((await pedidoDe(p.id)).estado !== "enviado") {
+          await tarjeta
+            .getByRole("button", { name: /Estafeta/ })
+            .click({ timeout: 2_000 });
+          await tarjeta
+            .getByPlaceholder(/Número de guía/)
+            .fill(guia, { timeout: 2_000 });
+          await tarjeta
+            .getByRole("button", { name: /Marcar como enviado/ })
+            .click({ timeout: 2_000 });
+        }
+        expect((await pedidoDe(p.id)).estado).toBe("enviado");
+      }).toPass({ timeout: 30_000 });
+      const enviado = await pedidoDe(p.id);
+      expect(enviado.guia_tracking).toBe(guia);
+      expect(enviado.paqueteria).toBe("estafeta");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test("el almacén: su menú, lo que no es suyo y el ajuste de existencias por RPC (F2/3, F10/3, F11/3)", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const origen = new URL(baseURL!).origin;
+    const almacen = await crearAdmin("almacen");
+    const nombre = `${MARCA} Existencias del almacén`;
+    const v = await crearVariante({ precio: 320, stock: 4, nombre });
+
+    const ctx = await nuevoContexto(browser);
+    const pg = await ctx.newPage();
+    try {
+      // 1. Entra por la pantalla y cae en /panel con «Hoy · Inventario».
+      await entrarPorPantalla(pg, almacen.email, almacen.password);
+      await expect(pg).toHaveURL(`${origen}/panel`);
+      expect(await menuDelPanel(pg)).toEqual(["Hoy", "Inventario"].sort());
+
+      // 2. Pedidos, comprobantes, envíos y preventas no son suyos.
+      await regresanAlPanel(pg, origen, [
+        "/panel/pedidos",
+        "/panel/validacion-pagos",
+        "/panel/envios",
+        "/panel/preventas",
+      ]);
+
+      // 6. Ajusta las existencias de su variante en /panel/inventario.
+      const renglon = pg
+        .getByRole("main")
+        .getByRole("listitem")
+        .filter({ hasText: nombre });
+      await expect(async () => {
+        await pg.goto(
+          `/panel/inventario?pagina=${await paginaDeInventario(v.varianteId)}`,
+        );
+        await expect(renglon).toHaveCount(1, { timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
+      await pg.waitForLoadState("networkidle");
+      await renglon.getByRole("button", { name: "Sumar uno" }).click();
+      await expect(renglon.getByText("(+1)")).toBeVisible();
+      await renglon.getByRole("button", { name: "Guardar" }).click();
+      await pg
+        .getByRole("dialog")
+        .getByRole("button", { name: "Sí, ajustar" })
+        .click();
+      await expect(renglon.getByText("✓ Guardado")).toBeVisible();
+
+      // En la BD: el stock nuevo y el movimiento a su nombre (fue por la RPC).
+      expect((await inventarioDe(v.varianteId)).stock_actual).toBe(5);
+      const movimientos = await sql<{ delta: number; quien: string | null }>(
+        `select m.delta, ua.auth_user_id::text as quien
+           from public.movimientos_inventario m
+           left join public.usuarios_admin ua on ua.id = m.usuario_admin_id
+          where m.variante_id = $1`,
+        [v.varianteId],
+      );
+      expect(movimientos).toEqual([{ delta: 1, quien: almacen.userId }]);
+
+      // Al recargar, el renglón muestra el stock nuevo.
+      await pg.reload();
+      await expect(
+        renglon
+          .getByText("Stock", { exact: true })
+          .locator("xpath=following-sibling::span[1]"),
+      ).toHaveText("5");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test("al entrar vuelve al destino exacto y nunca a otro dominio (F2/6)", async ({
+    browser,
+    baseURL,
+  }) => {
+    const origen = new URL(baseURL!).origin;
+    const jefa = await crearAdmin();
+    const destino = "/panel/pedidos?estado=pagado";
+
+    // Sin sesión, el panel la manda al login con el destino completo y, al
+    // entrar, vuelve exactamente ahí (con la búsqueda).
+    const a = await nuevoContexto(browser);
+    await soloLaTiendaWeb(a, origen);
+    const pa = await a.newPage();
+    try {
+      await pa.goto(destino);
+      await expect(pa).toHaveURL(
+        `${origen}/login?redirect=${encodeURIComponent(destino)}`,
+      );
+      await llenarLogin(pa, jefa.email, jefa.password);
+      await expect(pa).toHaveURL(`${origen}${destino}`, { timeout: 15_000 });
+    } finally {
+      await a.close();
+    }
+
+    // Un destino que el navegador convertiría en «//evil.com» se ignora: al
+    // entrar termina en /panel de la tienda web.
+    const b = await nuevoContexto(browser);
+    await soloLaTiendaWeb(b, origen);
+    const pb = await b.newPage();
+    try {
+      await pb.goto("/login?redirect=/%09/evil.com");
+      await llenarLogin(pb, jefa.email, jefa.password);
+      await expect(pb).toHaveURL(`${origen}/panel`, { timeout: 15_000 });
+    } finally {
+      await b.close();
+    }
+  });
+
+  test("una baja surte efecto al recargar: la auxiliar termina en /cuenta (F10/8, F12/3)", async ({
+    browser,
+    baseURL,
+  }) => {
+    const origen = new URL(baseURL!).origin;
+    const aux = await crearAdmin("auxiliar");
+    const ctx = await nuevoContexto(browser);
+    const pg = await ctx.newPage();
+    try {
+      await entrarPorPantalla(pg, aux.email, aux.password);
+      await expect(pg).toHaveURL(`${origen}/panel`);
+
+      const { error } = await admin()
+        .from("usuarios_admin")
+        .update({ activo: false })
+        .eq("auth_user_id", aux.userId);
+      expect(error, error?.message).toBeNull();
+
+      await pg.reload();
+      await expect(pg).toHaveURL(`${origen}/cuenta`);
+      // Tampoco entra por otra dirección del panel.
+      await pg.goto("/panel/pedidos");
+      await expect(pg).toHaveURL(`${origen}/cuenta`);
     } finally {
       await ctx.close();
     }

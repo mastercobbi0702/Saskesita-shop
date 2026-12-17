@@ -11,6 +11,8 @@
  * - Fotos del catálogo (Storage `productos`): solo la administradora.
  * - §2 (B1 T3, F2/9): `soy_personal()` dice si la sesión es del personal
  *   activo, también en aal1 con factor; decide el destino al entrar.
+ * - B1 T6 (F12/2, F12/3): nadie se da de alta ni se asciende solo en
+ *   `usuarios_admin`, y una baja surte efecto en la siguiente consulta.
  *
  * Cada caso usa la sesión de la persona y la llave pública, y se comprueba
  * también en la BD con service role. Se SALTA sin Supabase local.
@@ -349,6 +351,62 @@ describe.skipIf(!HAY_DB)("0045 §1 · cada rol del personal lee y escribe solo l
               has_table_privilege('authenticated', 'public.suscriptores', 'DELETE') as borra`,
     );
     expect(p).toEqual({ anon: false, escribe: false, lee: true, borra: true });
+  });
+
+  // ───────────────────────── usuarios_admin (F12/2, F12/3) ─────────────────────────
+  // Altas, bajas y cambios de rol del personal son solo por SQL (runbook): nadie
+  // del personal ni ninguna clienta se los hace con su sesión.
+
+  describe("usuarios_admin: nadie se asciende ni se da de alta solo", () => {
+    it.each(["auxiliar", "almacen"] as const)("%s no se cambia el rol a administradora", async (rol) => {
+      const u = yo(rol);
+      const r = await u.sb
+        .from("usuarios_admin")
+        .update({ rol: "administradora" })
+        .eq("auth_user_id", u.userId)
+        .select();
+      expect(r.error, r.error?.message).toBeNull();
+      expect(r.data).toEqual([]);
+      const fila = await admin().from("usuarios_admin").select("rol").eq("auth_user_id", u.userId).single();
+      expect(fila.data!.rol).toBe(rol);
+    });
+
+    it("una clienta no se da de alta como administradora", async () => {
+      const r = await amiga.sb.from("usuarios_admin").insert({
+        auth_user_id: amiga.userId,
+        nombre: "Amiga de Prueba",
+        email: amiga.email,
+        rol: "administradora",
+        activo: true,
+      });
+      expect(r.error?.message ?? "").toMatch(RLS);
+      expect((await admin().from("usuarios_admin").select("id").eq("auth_user_id", amiga.userId)).data).toEqual([]);
+    });
+
+    it("dada de baja, la auxiliar deja de ver pedidos al instante y no se reactiva sola", async () => {
+      const baja = await crearAdmin("auxiliar");
+      expect((await baja.sb.from("pedidos").select("id").eq("id", pedido.id)).data).toHaveLength(1);
+
+      const { error } = await admin()
+        .from("usuarios_admin")
+        .update({ activo: false })
+        .eq("auth_user_id", baja.userId);
+      expect(error, error?.message).toBeNull();
+
+      // Misma sesión, sin volver a entrar: la siguiente consulta ya no ve nada.
+      const r = await baja.sb.from("pedidos").select("id").eq("id", pedido.id);
+      expect(r.error, r.error?.message).toBeNull();
+      expect(r.data).toEqual([]);
+
+      const reactiva = await baja.sb
+        .from("usuarios_admin")
+        .update({ activo: true })
+        .eq("auth_user_id", baja.userId)
+        .select();
+      expect(reactiva.data ?? []).toEqual([]);
+      const fila = await admin().from("usuarios_admin").select("activo").eq("auth_user_id", baja.userId).single();
+      expect(fila.data!.activo).toBe(false);
+    });
   });
 
   // ───────────────────────── §2 · soy_personal() (F2/9) ─────────────────────────
