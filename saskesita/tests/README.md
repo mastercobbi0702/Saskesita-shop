@@ -31,6 +31,7 @@ Se ejecutan contra una **Supabase local** (Docker), nunca contra producción.
 
 1. Docker corriendo.
 2. `supabase start` (en `saskesita/`) — levanta el stack y aplica las migraciones `0001`–`0018` + seed.
+   Con la base ya creada, cada `supabase start` quita `pg_net` (CLI v3) y las pruebas de avisos fallan con «schema "net" does not exist». Se repone con `npx supabase db reset` (corre `supabase/roles.sql`) o con `create extension if not exists pg_net schema extensions;` en la base local.
 3. `.env.local` con las claves locales (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`). Alternativamente, variables `SUPABASE_TEST_URL` / `SUPABASE_TEST_ANON_KEY` / `SUPABASE_TEST_SERVICE_ROLE_KEY`.
 
 Si no hay credenciales, esas suites se **saltan** de forma elegante (el CI rápido sin Docker sigue en verde). El workflow `.github/workflows/pruebas-bd.yml` las corre en su propio job levantando Supabase en el runner.
