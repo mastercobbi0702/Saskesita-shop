@@ -55,8 +55,11 @@ function urlMailpit(): string {
   return `http://127.0.0.1:${puerto}`;
 }
 
-/** Primer enlace al callback del último correo que recibió `correo` en Mailpit. */
-async function enlaceDelCorreo(correo: string): Promise<string> {
+/**
+ * Asunto y primer enlace al callback del último correo que recibió `correo`
+ * en Mailpit.
+ */
+async function enlaceDelCorreo(correo: string): Promise<{ asunto: string; enlace: string }> {
   const base = urlMailpit();
   let id = "";
   await expect
@@ -67,13 +70,19 @@ async function enlaceDelCorreo(correo: string): Promise<string> {
         id = messages[0]?.ID ?? "";
         return id;
       },
-      { timeout: 15_000 },
+      {
+        timeout: 15_000,
+        // La pila local deja salir 2 correos de Auth por hora (email_sent = 2
+        // en config.toml); pasado eso GoTrue no manda nada y la acción
+        // responde igual de genérico.
+        message: "No llegó el correo a Mailpit (¿se agotó email_sent = 2 por hora de la pila?)",
+      },
     )
     .not.toBe("");
   const r = await fetch(`${base}/api/v1/message/${id}`);
-  const { HTML } = (await r.json()) as { HTML: string };
+  const { HTML, Subject } = (await r.json()) as { HTML: string; Subject: string };
   const href = HTML.match(/href="([^"]*\/auth\/callback[^"]*)"/)?.[1] ?? "";
-  return href.replaceAll("&amp;", "&");
+  return { asunto: Subject, enlace: href.replaceAll("&amp;", "&") };
 }
 
 test.describe("E2E · Acceso a Mi cuenta", () => {
@@ -295,12 +304,10 @@ test.describe("E2E · Acceso a Mi cuenta", () => {
     }
   });
 
-  // PENDIENTE (B1 T9): falta declarar las plantillas en supabase/config.toml
-  // ([auth.email.template.confirmation] y [auth.email.template.recovery]) y
-  // reiniciar la pila. Sin eso GoTrue manda su plantilla en inglés con
-  // `/auth/v1/verify?token=…` y esta prueba falla (comprobado). Al agregarlas,
-  // quitar el `fixme`.
-  test.fixme("Correo real de recuperación: el enlace lleva token_hash y abre /restablecer en otro aparato (F4/2, T9)", async ({ browser, baseURL }) => {
+  // Usa la plantilla declarada en supabase/config.toml
+  // ([auth.email.template.recovery]). Sin ella GoTrue manda la suya en inglés
+  // con `/auth/v1/verify?token=…` y esta prueba falla (comprobado en 116c3a2).
+  test("Correo real de recuperación: el enlace lleva token_hash y abre /restablecer en otro aparato (F4/2, T9)", async ({ browser, baseURL }) => {
     const clienta = await crearUsuario();
 
     const pide = await nuevoContexto(browser);
@@ -312,7 +319,8 @@ test.describe("E2E · Acceso a Mi cuenta", () => {
       await page.getByRole("button", { name: "Enviar enlace" }).click();
       await expect(page).toHaveURL(/\/recuperar\?enviado=1$/);
 
-      const enlace = await enlaceDelCorreo(clienta.email);
+      const { asunto, enlace } = await enlaceDelCorreo(clienta.email);
+      expect(asunto).toBe("Cambia tu contraseña de Saskesita");
       expect(enlace).toContain("/auth/callback?token_hash=");
       expect(enlace).toContain("type=recovery");
 

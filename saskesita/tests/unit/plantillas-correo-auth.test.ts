@@ -9,7 +9,7 @@
  * Las plantillas son las que se pegan en Supabase → Authentication → Emails →
  * Templates en producción («Confirm signup» y «Reset password»).
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const leer = (ruta: string) => readFileSync(ruta, "utf8");
@@ -70,4 +70,25 @@ describe("plantillas de correo de Auth con token_hash (B1 T9)", () => {
     const config = leer("supabase/config.toml");
     expect(config).toMatch(/^otp_expiry\s*=\s*3600\s*$/m);
   });
+
+  // Sin estas secciones GoTrue local manda su plantilla en inglés con
+  // `/auth/v1/verify?token=…` y la pila no prueba lo que va a producción.
+  for (const [seccion, asunto, archivo] of [
+    ["confirmation", "Confirma tu cuenta en Saskesita", "confirmacion.html"],
+    ["recovery", "Cambia tu contraseña de Saskesita", "recuperacion.html"],
+  ] as const) {
+    it(`config.toml declara [auth.email.template.${seccion}] con su asunto y su plantilla`, () => {
+      const config = leer("supabase/config.toml");
+      const cuerpo =
+        config
+          .split(new RegExp(`^\\[auth\\.email\\.template\\.${seccion}\\]\\s*$`, "m"))[1]
+          ?.split(/^\[/m)[0] ?? "";
+      expect(cuerpo, `falta [auth.email.template.${seccion}]`).not.toBe("");
+      expect(cuerpo).toMatch(new RegExp(`^subject\\s*=\\s*"${asunto}"\\s*$`, "m"));
+      expect(cuerpo).toMatch(
+        new RegExp(`^content_path\\s*=\\s*"\\./supabase/templates/${archivo.replace(".", "\\.")}"\\s*$`, "m"),
+      );
+      expect(existsSync(`supabase/templates/${archivo}`)).toBe(true);
+    });
+  }
 });
