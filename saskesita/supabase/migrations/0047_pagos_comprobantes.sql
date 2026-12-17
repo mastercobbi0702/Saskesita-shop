@@ -26,6 +26,9 @@
 -- - §7 · A/H12 (V8, D5): aprobar_revision pide la fecha de la transferencia
 --   para reactivar o compensar un tardío y para compensar un pedido abierto;
 --   vale la del panel o la guardada al adjuntar, del día del pedido a hoy.
+-- - §8 · A/H3: la vista «Esperando pago» (v_pagos_esperando) lleva la marca
+--   clienta_escribio_en y sin_subida, para que el panel señale los pagos sin
+--   intentos. Sigue con security_invoker.
 -- version_esquema() sigue en 36.
 --
 -- Reversa: supabase/reversa/reversa-0047.sql
@@ -958,6 +961,57 @@ $$;
 revoke all on function public.aprobar_revision(uuid, uuid[], numeric, text, text, date) from public, anon, authenticated;
 grant execute on function public.aprobar_revision(uuid, uuid[], numeric, text, text, date) to authenticated;
 -- <<< 0047 §7
+
+-- >>> 0047 §8 · «Esperando pago» lleva la marca y el «sin intentos» (A/H3)
+-- Copia de v_pagos_esperando (0036:2002-2026; permisos en 2028-2033): mismas
+-- columnas en el mismo orden, mismo FROM y WHERE; dos columnas nuevas al final.
+-- security_invoker = on: sin él la vista correría con los permisos del dueño y
+-- se saltaría la RLS (almacén y las clientas deben ver 0 filas).
+-- sin_subida repite en línea a _pago_sin_subida (§1): esa función no tiene
+-- permiso de ejecución para nadie, y en una vista security_invoker la llamaría
+-- con los de quien lee.
+create or replace view public.v_pagos_esperando with (security_invoker = on) as
+select pg.id as pago_id,
+       pe.id as pedido_id, pe.numero, pe.email, pe.telefono,
+       pe.direccion_envio->>'nombre_destinatario' as destinatario,
+       pe.es_invitado, pe.estado as pedido_estado, pe.total, pe.metodo_pago,
+       pg.tipo, pg.concepto, pg.monto, pg.vence_en, pg.recordatorio_en,
+       (pg.vence_en is null) as esperando_aviso,
+       (select c.motivo_rechazo
+          from public.comprobantes c
+         where c.pago_id = pg.id and c.estado_revision = 'rechazado'
+         order by c.revisado_en desc nulls last
+         limit 1) as ultimo_rechazo,
+       (select count(distinct c2.ronda)::int
+          from public.comprobantes c2
+         where c2.pago_id = pg.id and c2.estado_revision = 'rechazado'
+           and coalesce(c2.tipo_rechazo, 'otro') <> 'monto_incompleto') as rondas_rechazadas,
+       -- 0047: la marca «Me escribió a tiempo» (D3).
+       pg.clienta_escribio_en,
+       -- 0047: la clienta ya no puede subir (3 rondas rechazadas que no son «monto
+       -- incompleto», u 8 comprobantes). Sin la clave en plazos da false, como
+       -- _pago_sin_subida.
+       coalesce(
+         (select count(distinct c3.ronda) from public.comprobantes c3
+           where c3.pago_id = pg.id and c3.estado_revision = 'rechazado'
+             and coalesce(c3.tipo_rechazo, 'otro') <> 'monto_incompleto')
+           >= (select (cf.valor->>'max_rechazos')::int from public.configuracion cf where cf.clave = 'plazos')
+         or (select count(*) from public.comprobantes c4 where c4.pago_id = pg.id)
+           >= (select (cf.valor->>'max_comprobantes')::int from public.configuracion cf where cf.clave = 'plazos'),
+         false) as sin_subida
+  from public.pagos pg
+  join public.pedidos pe on pe.id = pg.pedido_id
+ where pg.estado = 'pendiente'
+   and pg.cerrado_en is null
+   and ((pe.estado = 'pendiente_pago' and pg.concepto in ('completo', 'anticipo'))
+        or (pe.estado = 'preventa_anticipo' and pg.concepto in ('saldo', 'envio_extra')))
+   and not exists (select 1 from public.comprobantes c
+                    where c.pago_id = pg.id and c.estado_revision = 'en_revision')
+   and public.es_personal('{administradora,auxiliar}');
+
+revoke all on public.v_pagos_esperando from public, anon, authenticated;
+grant select on public.v_pagos_esperando to authenticated;
+-- <<< 0047 §8
 
 notify pgrst, 'reload schema';
 commit;

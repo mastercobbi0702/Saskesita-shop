@@ -79,6 +79,10 @@ export interface FilaEsperando extends ContactoFila {
   recordatorio_en: string | null;
   esperando_aviso: boolean;
   ultimo_rechazo: string | null;
+  /** La marca «Me escribió a tiempo» (0047, D3): hora del mensaje de la clienta. null sin marca. */
+  clienta_escribio_en: string | null;
+  /** La clienta ya no puede subir otro comprobante: 3 rondas rechazadas u 8 comprobantes (0047). */
+  sin_subida: boolean;
 }
 
 export interface FilaArchivada {
@@ -105,7 +109,8 @@ const COLUMNAS_RONDA =
 
 const COLUMNAS_ESPERANDO =
   "pago_id, pedido_id, numero, email, telefono, destinatario, es_invitado, pedido_estado, total, " +
-  "metodo_pago, tipo, concepto, monto, vence_en, recordatorio_en, esperando_aviso, ultimo_rechazo, rondas_rechazadas";
+  "metodo_pago, tipo, concepto, monto, vence_en, recordatorio_en, esperando_aviso, ultimo_rechazo, rondas_rechazadas, " +
+  "clienta_escribio_en, sin_subida";
 
 function rango(pagina: number): [number, number] {
   const desde = paginaSegura(pagina) * POR_PAGINA_COMPROBANTES;

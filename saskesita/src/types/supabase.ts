@@ -2178,6 +2178,7 @@ export type Database = {
     Views: {
       v_pagos_esperando: {
         Row: {
+          clienta_escribio_en: string | null
           concepto: string | null
           destinatario: string | null
           email: string | null
@@ -2191,6 +2192,7 @@ export type Database = {
           pedido_id: string | null
           recordatorio_en: string | null
           rondas_rechazadas: number | null
+          sin_subida: boolean | null
           telefono: string | null
           tipo: Database["public"]["Enums"]["metodo_pago"] | null
           total: number | null

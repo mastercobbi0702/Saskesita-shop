@@ -22,6 +22,10 @@
  * cancelado_plazo dice cuántas rondas se rechazaron y si se quedó sin intentos
  * (A/H2), para que el correo no diga «no recibimos tu comprobante» si sí lo subió.
  *
+ * B3 T8 · La vista «Esperando pago» (`v_pagos_esperando`) lleva la marca
+ * (`clienta_escribio_en`) y `sin_subida` (A/H3), para que el panel señale los
+ * pagos sin intentos. Sigue con `security_invoker`: almacén ve 0 filas.
+ *
  * Siembra con pedidos reales y rechaza como la auxiliar. Se SALTA sin Supabase
  * local.
  */
@@ -443,4 +447,74 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
     expect(await liberarHastaCancelar(p.id)).toHaveProperty("estado", "cancelado");
     expect(await datosCancelado(p.id)).toEqual({ tardio_hasta: expect.any(String) });
   }, 60_000);
+
+  // ── T8 · «Esperando pago» lleva la marca y el «sin intentos» (A/H3) ──
+
+  /** La fila del pago en «Esperando pago», leída como `u` (por PostgREST, con su sesión). */
+  async function esperando(pagoId: string, u: UsuarioPrueba = aux) {
+    const { data, error } = await u.sb
+      .from("v_pagos_esperando")
+      .select("pago_id, sin_subida, clienta_escribio_en")
+      .eq("pago_id", pagoId);
+    expect(error, error?.message).toBeNull();
+    return (data ?? []) as { pago_id: string; sin_subida: boolean; clienta_escribio_en: string | null }[];
+  }
+
+  it("Esperando pago: sin_subida false con 2 rechazos y true con el 3.º; tras marcar sale la hora", async () => {
+    const p = await nuevoPedido();
+    await rondaRechazada(p.pagoId, "otro");
+    await rondaRechazada(p.pagoId, "otro");
+    expect(await esperando(p.pagoId), "2 rechazos").toEqual([
+      { pago_id: p.pagoId, sin_subida: false, clienta_escribio_en: null },
+    ]);
+
+    await rondaRechazada(p.pagoId, "otro");
+    expect(await esperando(p.pagoId), "3 rechazos").toEqual([
+      { pago_id: p.pagoId, sin_subida: true, clienta_escribio_en: null },
+    ]);
+
+    // Un segundo después del pedido (reloj de la BD): dentro del plazo.
+    const escribio = new Date(new Date((await pedidoDe(p.id)).creado_en as string).getTime() + 1_000);
+    const r = await marcar(aux, p.pagoId, escribio);
+    expect(r.error, r.error?.message).toBeNull();
+    const filas = await esperando(p.pagoId);
+    expect(filas, "sigue esperando pago, ya con la marca").toEqual([
+      { pago_id: p.pagoId, sin_subida: true, clienta_escribio_en: expect.any(String) },
+    ]);
+    expect(new Date(filas[0].clienta_escribio_en as string).getTime(), "la hora del mensaje").toBe(
+      escribio.getTime(),
+    );
+  }, 60_000);
+
+  it("Esperando pago: 3 rondas de «monto incompleto» no dejan sin intentos; 8 comprobantes sí", async () => {
+    const p = await nuevoPedido();
+    await rondaRechazada(p.pagoId, "monto_incompleto", 3);
+    await rondaRechazada(p.pagoId, "monto_incompleto", 3);
+    await rondaRechazada(p.pagoId, "monto_incompleto", 1);
+    expect(await esperando(p.pagoId), "7 comprobantes en 3 rondas de monto incompleto").toEqual([
+      { pago_id: p.pagoId, sin_subida: false, clienta_escribio_en: null },
+    ]);
+
+    await rondaRechazada(p.pagoId, "monto_incompleto", 1);
+    expect(await esperando(p.pagoId), "8 comprobantes").toEqual([
+      { pago_id: p.pagoId, sin_subida: true, clienta_escribio_en: null },
+    ]);
+  }, 60_000);
+
+  it("Esperando pago: almacén ve 0 filas; la auxiliar sí ve el pago", async () => {
+    const almacen = await crearAdmin("almacen");
+    const p = await nuevoPedido();
+    expect(await esperando(p.pagoId, almacen), "almacén").toEqual([]);
+    expect(await esperando(p.pagoId), "auxiliar").toEqual([
+      { pago_id: p.pagoId, sin_subida: false, clienta_escribio_en: null },
+    ]);
+  }, 60_000);
+
+  it("v_pagos_esperando corre con los permisos de quien la lee (security_invoker=on)", async () => {
+    const [r] = await sql<{ opciones: string[] | null }>(
+      `select c.reloptions as opciones from pg_class c
+        where c.relname = 'v_pagos_esperando' and c.relnamespace = 'public'::regnamespace`,
+    );
+    expect(r.opciones ?? []).toContain("security_invoker=on");
+  });
 });
