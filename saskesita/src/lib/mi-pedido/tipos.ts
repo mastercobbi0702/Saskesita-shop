@@ -217,7 +217,11 @@ export interface MiPedido {
   compensaciones: CompensacionMiPedido[];
   cancelar: CancelarMiPedido;
   mixto_atrasado: MixtoAtrasado | null;
-  terminos: { version: string | null; aceptados_en: string | null };
+  /**
+   * `publicado_en` no viene de `mi_pedido`: lo agrega `leerMiPedido` con
+   * `obtenerTerminos(version)` (B2 T10, A/H14). Opcional para los literales de prueba.
+   */
+  terminos: { version: string | null; aceptados_en: string | null; publicado_en?: string | null };
   /** Regla que se aplicaría si no liquida (A.3; misma lógica que `_regla_no_liquidada_efectiva` de 3f). «Mi pedido» dice «o pierdes tu anticipo» solo con 'retener'. Opcional para los literales de prueba. */
   regla_no_liquidada?: "retener" | "saldo_a_favor";
   contacto: {

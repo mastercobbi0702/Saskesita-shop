@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { leerTokenPedido } from "@/lib/acceso/cookie";
 import { obtenerUsuario } from "@/lib/auth/session";
+import { obtenerTerminos } from "@/lib/datos/terminos";
 import { capturarError } from "@/lib/observabilidad";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import type { MiPedido } from "./tipos";
@@ -31,5 +32,12 @@ export async function leerMiPedido(
     capturarError("mi_pedido.leer", error, {});
     return { mi: null, haySesion };
   }
-  return { mi: (data as MiPedido | null) ?? null, haySesion };
+  const mi = (data as MiPedido | null) ?? null;
+  // B2 T10 (A/H14): la fecha de publicación de la versión aceptada, para que el
+  // ticket diga lo mismo que el correo. `mi_pedido` no la trae; va en caché («legales»).
+  if (mi?.terminos?.version) {
+    const t = await obtenerTerminos(mi.terminos.version);
+    mi.terminos.publicado_en = t?.publicado_en ?? null;
+  }
+  return { mi, haySesion };
 }

@@ -228,6 +228,27 @@ test.describe("E2E · checkout legal con la tienda encendida (3h)", () => {
     expect(data!.acepto_terminos_en).not.toBeNull();
   });
 
+  test("B2 T10 (A/H14; inv F6/4): el ticket de «Mi pedido» enlaza la versión aceptada de los Términos y dice cuándo se aceptaron", async ({ page }) => {
+    const v = await crearVariante({ precio: 500, stock: 5 });
+    await alCheckout(page, [articulo(v.varianteId, 500)], `${MARCA}-legal-ticket@saskesita.test`);
+    await page.getByRole("checkbox", { name: /Leí y acepto los Términos/ }).check();
+    await page.getByRole("checkbox", { name: /Leí el Aviso de privacidad/ }).check();
+    await page.getByRole("button", { name: /Confirmar pedido/ }).click();
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
+    const numero = decodeURIComponent(page.url().split("/").pop()!.split("?")[0]);
+    const { data } = await admin().from("pedidos").select("version_terminos").eq("numero", numero).single();
+    const version = data!.version_terminos as string;
+    expect(version).toBeTruthy();
+
+    // El ticket va oculto en pantalla (solo se imprime): se revisa su contenido, no su visibilidad.
+    const ticket = page.locator("#ticket-imprimible");
+    const enlace = ticket.locator(`a[href$="/legal/terminos?v=${encodeURIComponent(version)}"]`);
+    await expect(enlace).toHaveCount(1);
+    await expect(enlace).toContainText(`/legal/terminos?v=${encodeURIComponent(version)}`);
+    await expect(ticket).toContainText(`Términos aceptados: versión ${version} del `);
+    await expect(ticket).toContainText("aceptados el");
+  });
+
   test("B2 T7 (A/H1): el anticipo cambia antes de confirmar → aviso, casilla 2 desmarcada y sin pedido; al volver a marcarla se crea con el anticipo nuevo", async ({ page }) => {
     // Modo «retener»: sin la casilla 2, crear_pedido no aparta la preventa.
     const [previa] = await sql<{ valor: unknown }>("select valor from public.configuracion where clave = 'preventa_no_liquidada'");
