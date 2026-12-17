@@ -12,7 +12,9 @@ const BASE = "http://interno.invalid";
  * de control, el espacio y la barra invertida: el navegador borra el tabulador
  * y los saltos de línea, y trata "\" como "/", así que "/\t/x.com" o "/\x.com"
  * terminarían siendo "//x.com". Al final resuelve la ruta contra un origen
- * ficticio y exige que no salga de él. Cualquier valor que no cumpla regresa a
+ * ficticio, exige que no salga de él y que la ruta ya resuelta tampoco empiece
+ * con "//" (los segmentos con punto: "/.//x.com" o "/panel/..//x.com" quedan
+ * en "//x.com"). Devuelve la ruta resuelta. Cualquier valor que no cumpla regresa a
  * `porDefecto`. Previene vulnerabilidades de Open Redirect.
  *
  * Por defecto cae a `/cuenta` porque la mayoría de usuarios son clientes; el
@@ -39,9 +41,10 @@ export function rutaInternaSegura(
   }
   try {
     const url = new URL(valor, BASE);
-    return url.origin === BASE
-      ? url.pathname + url.search + url.hash
-      : porDefecto;
+    const ruta = url.pathname + url.search + url.hash;
+    // Al resolver los segmentos con punto, "/.//x.com" o "/%2e%2e//x.com"
+    // quedan en "//x.com": se revisa otra vez ya resuelta.
+    return url.origin === BASE && !ruta.startsWith("//") ? ruta : porDefecto;
   } catch {
     return porDefecto;
   }

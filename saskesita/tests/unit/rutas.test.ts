@@ -5,8 +5,9 @@ import { rutaInternaSegura } from "@/lib/auth/rutas";
  * Pruebas unitarias puras de `rutaInternaSegura` (anti Open Redirect).
  *
  * Contrato real: acepta SOLO cadenas que empiezan con "/" pero no con "//" ni
- * "/\" (protocolo-relativas); cualquier otro valor cae a `porDefecto`
- * ("/cuenta" salvo que se pase otro).
+ * "/\" (protocolo-relativas), ni antes ni después de resolver los segmentos con
+ * punto; cualquier otro valor cae a `porDefecto` ("/cuenta" salvo que se pase
+ * otro).
  */
 describe("rutaInternaSegura · rutas internas aceptadas", () => {
   it("acepta una ruta interna simple como /cuenta", () => {
@@ -83,6 +84,12 @@ describe("rutaInternaSegura · redirección abierta (B1 T4)", () => {
     ["barra invertida en medio", "/panel\\..\\x"],
     ["más de 2048 caracteres", `/${"a".repeat(2048)}`],
     ["cadena vacía", ""],
+    // Segmentos con punto: al resolverlos, la ruta queda en «//evil.com».
+    ["punto y doble barra", "/.//evil.com"],
+    ["dos puntos y doble barra", "/..//evil.com"],
+    ["subir desde /panel", "/panel/..//evil.com"],
+    ["punto codificado", "/%2e//evil.com"],
+    ["dos puntos codificados", "/%2E%2E//evil.com"],
   ])("rechaza %s y cae al por defecto", (_caso, valor) => {
     expect(rutaInternaSegura(valor, "/panel")).toBe("/panel");
   });
@@ -91,6 +98,13 @@ describe("rutaInternaSegura · redirección abierta (B1 T4)", () => {
     expect(rutaInternaSegura("/%5C%5Cevil.com", "/panel")).toBe(
       "/%5C%5Cevil.com",
     );
+  });
+
+  it("resuelve los segmentos con punto que se quedan en la tienda web", () => {
+    expect(rutaInternaSegura("/panel/./pedidos", "/cuenta")).toBe(
+      "/panel/pedidos",
+    );
+    expect(rutaInternaSegura("/panel/../cuenta", "/panel")).toBe("/cuenta");
   });
 
   it("conserva la consulta tal cual", () => {

@@ -12,7 +12,7 @@
  * todo al final, factores y sesiones incluidos.
  */
 import "./helpers/setup-ws";
-import type { Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { crearAdmin, crearUsuario } from "./helpers/clientes";
 import { credencialesPresentes } from "./helpers/entorno";
@@ -23,6 +23,29 @@ import {
 } from "./helpers/acceso";
 import { limpiarTodo } from "./helpers/siembra";
 import { codigoTotp, esperarVentanaNueva } from "./helpers/totp";
+
+/**
+ * Cualquier petición fuera de la tienda web se contesta aquí mismo con una
+ * página falsa: si algo redirige mal, la prueba lo ve en la dirección sin que
+ * el navegador salga a internet.
+ */
+async function soloLaTiendaWeb(
+  contexto: BrowserContext,
+  origen: string,
+): Promise<void> {
+  await contexto.route(
+    (url) => url.origin !== origen,
+    (ruta) =>
+      ruta.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: "<p>fuera de la tienda web</p>",
+      }),
+  );
+}
+
+/** Destino con segmentos de punto: al resolverlos queda «//evil.com». */
+const CON_PUNTOS = encodeURIComponent("/.//evil.com");
 
 async function escribirCodigo(page: Page, codigo: string): Promise<void> {
   await page
@@ -68,6 +91,14 @@ test.describe("E2E · Acceso del personal", () => {
       await esperarVentanaNueva();
       await escribirCodigo(pa, codigoTotp(secreto));
       await expect(pa).toHaveURL(`${origen}/panel`, { timeout: 15_000 });
+
+      // 5b. Ya en aal2, /verificar-2fa no pide nada: directo al destino, y un
+      //     destino con segmentos de punto no sale del mismo origen.
+      await soloLaTiendaWeb(a, origen);
+      await pa.goto("/verificar-2fa?redirect=%2Fpanel%2Fpedidos");
+      await expect(pa).toHaveURL(`${origen}/panel/pedidos`);
+      await pa.goto(`/verificar-2fa?redirect=${CON_PUNTOS}`);
+      await expect(pa).toHaveURL(`${origen}/panel`);
     } finally {
       await a.close();
     }
@@ -104,13 +135,25 @@ test.describe("E2E · Acceso del personal", () => {
       await c.close();
     }
 
-    // 8. Una clienta sin factor no se queda en /verificar-2fa.
+    // 8. Una clienta sin factor no se queda en /verificar-2fa. Ni al entrar
+    //    por /login ni en /verificar-2fa un destino con segmentos de punto la
+    //    saca de la tienda web.
     const clienta = await crearUsuario();
     const d = await nuevoContexto(browser);
+    await soloLaTiendaWeb(d, origen);
     const pd = await d.newPage();
     try {
-      await entrarPorPantalla(pd, clienta.email, clienta.password);
+      await pd.goto(`/login?redirect=${CON_PUNTOS}`);
+      await pd.getByRole("textbox", { name: "Correo" }).fill(clienta.email);
+      await pd
+        .getByRole("textbox", { name: "Contraseña" })
+        .fill(clienta.password);
+      await pd.getByRole("button", { name: "Iniciar sesión" }).click();
+      await expect(pd).toHaveURL(`${origen}/cuenta`, { timeout: 15_000 });
+
       await pd.goto("/verificar-2fa");
+      await expect(pd).toHaveURL(`${origen}/cuenta`);
+      await pd.goto(`/verificar-2fa?redirect=${CON_PUNTOS}`);
       await expect(pd).toHaveURL(`${origen}/cuenta`);
     } finally {
       await d.close();
