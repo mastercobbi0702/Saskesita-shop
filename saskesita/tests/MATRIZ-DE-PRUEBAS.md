@@ -3,7 +3,11 @@
 Suite de pruebas **end-to-end con Playwright** que verifica que cada botón,
 enlace, imagen, formulario y elemento de la tienda **funcione como debe**.
 
-- **Total: 428 pruebas · 100% en verde** ✅ (280 E2E Playwright ~4 min + 148 Vitest unit/contract/integración/RLS ~3s).
+- **Total al cerrar el bloque B1 «Acceso y seguridad» (16-12-2026, migración 0045): 2,905 pruebas en verde** ✅
+  - Vitest, 2,328: unit 851 · contract 356 · integración 939 · RLS 182. Se saltan 37 de integración, las que corren solas con `PRUEBA_ENCENDIDO`, `PRUEBA_ENSAYO` o `PRUEBA_CARGA` (ver `tests/README.md`).
+  - Playwright, 577: setup 2 · publico 244 · dinero 177 · cliente 21 · admin 92 · movil 9 · a11y 18 · encendido 14. La tienda encendida corre aparte, con `PRUEBA_ENCENDIDO=1 … --project encendido --workers 1`.
+  - Antes (jul 2026): 428 (280 E2E + 148 Vitest).
+- Lo nuevo de B1: permisos por rol del personal (`rls/personal-permisos-0045`), 2FA de punta a punta, roles por dirección, bajas y cierre de sesión (`acceso-personal.dinero`), registro, enlaces con `token_hash`, cambio de contraseña, Mis datos (`cuenta-acceso.dinero`), Mis direcciones (`mis-direcciones.encendido`, `integracion/direcciones-0045`) y mensajes de acceso (`contract/acciones-auth`, `unit/guardia-sesion`, `unit/destino-auth`).
 - Cobertura ampliada (jul 2026): cupones, boletín, stock bajo, confirmación, preventa/puntos por UI, operación admin que MUTA (aprobar/rechazar pago, estados, CRUD de productos), login social, recuperación, SEO/JSON-LD, legales, salud y quick wins de urgencia/confianza.
 - Tecnología: `@playwright/test` (navegador Chromium real contra la app en
   `http://localhost:3000`).
@@ -25,15 +29,16 @@ npm run test:e2e:report    # abre el reporte HTML del último run
 
 ## Resumen por área
 
-| Área                                                                                         | Archivo(s) de prueba                                                                  | Casos | Estado |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | :---: | :----: |
-| **Tienda pública** (inicio, catálogo, ficha, login/registro, header/footer)                  | `inicio` · `catalogo` · `producto` · `auth-paginas` · `navegacion` `.publico.spec.ts` |  40   |   ✅   |
-| **Carrito y checkout** (agregar, cantidades, quitar, envío, pago, validación)                | `carrito` · `checkout` `.publico.spec.ts`                                             |  20   |   ✅   |
-| **Mi cuenta del cliente** (pedidos, preventas/saldo, puntos, datos)                          | `cuenta.cliente.spec.ts`                                                              |  18   |   ✅   |
-| **Panel admin — catálogo** (dashboard, productos, alta, inventario)                          | `admin-dashboard` · `admin-productos` · `admin-inventario` `.admin.spec.ts`           |  24   |   ✅   |
-| **Panel admin — operación** (pedidos, validación, envíos, clientes, reportes, configuración) | `admin-pedidos` · `admin-operacion` `.admin.spec.ts`                                  |  31   |   ✅   |
-| **Guardias de acceso** (rutas protegidas → login)                                            | `guardias.publico.spec.ts`                                                            |  14   |   ✅   |
-| **Setup** (login de cliente y admin de prueba)                                               | `auth.setup.ts`                                                                       |   2   |   ✅   |
+| Área                                                                                         | Archivo(s) de prueba                                                                        | Casos | Estado |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | :---: | :----: |
+| **Tienda pública** (inicio, catálogo, ficha, login/registro, header/footer)                  | `inicio` · `catalogo` · `producto` · `auth-paginas` · `navegacion` `.publico.spec.ts`       |  40   |   ✅   |
+| **Carrito y checkout** (agregar, cantidades, quitar, envío, pago, validación)                | `carrito` · `checkout` `.publico.spec.ts`                                                   |  20   |   ✅   |
+| **Mi cuenta del cliente** (pedidos, preventas/saldo, puntos, datos)                          | `cuenta.cliente.spec.ts`                                                                    |  18   |   ✅   |
+| **Panel admin — catálogo** (dashboard, productos, alta, inventario)                          | `admin-dashboard` · `admin-productos` · `admin-inventario` `.admin.spec.ts`                 |  24   |   ✅   |
+| **Panel admin — operación** (pedidos, validación, envíos, clientes, reportes, configuración) | `admin-pedidos` · `admin-operacion` `.admin.spec.ts`                                        |  31   |   ✅   |
+| **Guardias de acceso** (rutas protegidas → login con el destino exacto)                      | `guardias.publico.spec.ts`                                                                  |  32   |   ✅   |
+| **Acceso y seguridad** (B1: 2FA, roles del personal, bajas, registro, contraseña, Mis datos) | `acceso-personal` · `cuenta-acceso` `.dinero.spec.ts` · `mis-direcciones.encendido.spec.ts` |  26   |   ✅   |
+| **Setup** (login de cliente y admin de prueba)                                               | `auth.setup.ts`                                                                             |   2   |   ✅   |
 
 ## Qué se verifica en cada elemento
 
