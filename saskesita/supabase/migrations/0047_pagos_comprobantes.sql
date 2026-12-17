@@ -20,6 +20,9 @@
 -- - §5 · A/H2 (V3, V6): «Cerrar sin aviso» solo en tardíos y con «duplicado» o
 --   «no_corresponde»; el rechazo de un tardío avisa con su ventana de 7 días, no
 --   con el plazo vencido, y el 3.er rechazo encola el recordatorio «escríbenos».
+-- - §6 · A/H3 (V6, D6): la premisa de los avisos de pedido no deja salir el
+--   «súbelo» ni «Te dimos más tiempo» a quien ya no puede subir (salvo el plazo
+--   nuevo de preventa, datos.plazo_nuevo), ni recordatorio con la marca.
 -- version_esquema() sigue en 36.
 --
 -- Reversa: supabase/reversa/reversa-0047.sql
@@ -635,6 +638,116 @@ $$;
 revoke all on function public.cerrar_revision_sin_aviso(uuid, text, text) from public, anon, authenticated;
 grant execute on function public.cerrar_revision_sin_aviso(uuid, text, text) to authenticated;
 -- <<< 0047 §5
+
+-- >>> 0047 §6 · La premisa no manda «súbelo» a quien ya no puede subir (A/H3, V6, D6)
+-- Copia completa de la 0036 (F, «Premisa al enviar»), con el nombre que le dio la
+-- 0039 (_premisa_aviso_pedido; _premisa_aviso la envuelve). Los cambios van
+-- marcados con `-- 0047:`. B3 es la única dueña de esta función (§1.3-2).
+-- - recordatorio_pago: con la marca no sale; el «súbelo» normal solo con
+--   intentos y el «escríbenos» (datos.sin_subida) solo sin ellos.
+-- - plazo_extendido: no sale sin intentos, salvo datos.plazo_nuevo = true.
+create or replace function public._premisa_aviso_pedido(p_aviso public.avisos)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_estado public.estado_pedido;
+  v_pg     public.pagos;
+  v_hoy    date := (now() at time zone 'America/Mexico_City')::date;
+begin
+  if p_aviso.pedido_id is not null then
+    select pe.estado into v_estado from public.pedidos pe where pe.id = p_aviso.pedido_id;
+    if v_estado is null then return false; end if;
+    if p_aviso.tipo = 'cancelado' and v_estado <> 'cancelado' then return false; end if;
+    -- Pedido cancelado: no salen los avisos que no son de cancelación.
+    if v_estado = 'cancelado' and p_aviso.tipo = any (array[
+         'pedido_recibido','tienda_pedido_nuevo','recordatorio_pago','comprobante_recibido',
+         'tienda_comprobante','plazo_extendido','apartado','pago_verificado','preventa_liquidada',
+         'pago_recibido_contra_entrega','pedido_reactivado','preparando','enviado','guia_actualizada',
+         'en_camino','entregado','entregado_contra_entrega','preventa_llego','preventa_llego_pagada',
+         'recordatorio_liquidar','gracia_liquidar','envio_extra_pendiente','existencia_enviada',
+         'mixto_atrasado','preventa_vencida_envio']) then
+      return false;
+    end if;
+    -- Reversa de la pena (n.º 23): el pedido volvió a preventa_anticipo antes de que saliera el
+    -- aviso de vencimiento; decirle «venció» a quien ya la recuperó sería falso.
+    if p_aviso.tipo in ('preventa_vencida', 'preventa_vencida_envio') and v_estado = 'preventa_anticipo' then
+      return false;
+    end if;
+  end if;
+
+  -- registrar_acceso_aviso (3c) valida el hash solo en el primer registro: si el enlace propio de
+  -- este aviso ya se revocó (rotación o corrección de correo), el reintento llevaría un enlace muerto.
+  if exists (select 1 from public.pedido_accesos pa
+              where pa.aviso_id = p_aviso.id and pa.revocado_en is not null) then
+    return false;
+  end if;
+
+  if p_aviso.tipo in ('recordatorio_pago', 'recordatorio_liquidar', 'gracia_liquidar') then
+    select * into v_pg from public.pagos where id = (p_aviso.datos->>'pago_id')::uuid;
+    if v_pg.id is null or v_pg.estado <> 'pendiente' or v_pg.cerrado_en is not null
+       or v_pg.vence_en is null
+       or exists (select 1 from public.comprobantes c
+                   where c.pago_id = v_pg.id and c.estado_revision = 'en_revision') then
+      return false;
+    end if;
+    -- 0047 (V6, D6): el recordatorio del pago inicial dice la verdad. Con la marca «Me escribió a
+    -- tiempo» no sale ninguno; sin intentos solo sale el «escríbenos» (datos.sin_subida, que encola
+    -- rechazar_revision en el 3.er rechazo) y con intentos solo el «súbelo» normal.
+    if p_aviso.tipo = 'recordatorio_pago' then
+      if v_pg.clienta_escribio_en is not null then return false; end if;
+      if public._pago_sin_subida(v_pg.id) is distinct from coalesce((p_aviso.datos->>'sin_subida')::boolean, false) then
+        return false;
+      end if;
+    end if;
+    if p_aviso.tipo = 'gracia_liquidar' then
+      return now() < v_pg.vence_en + make_interval(days => public._plazo('gracia_liquidar_dias')::int);
+    end if;
+    -- El recordatorio es del plazo con el que se encoló (rec:<pago>:<epoch>).
+    return v_pg.vence_en > now()
+       and extract(epoch from v_pg.vence_en)::bigint::text = split_part(p_aviso.clave_idem, ':', 3);
+  elsif p_aviso.tipo = 'mixto_atrasado' then
+    return exists (select 1 from public.pedidos pe
+                    where pe.id = p_aviso.pedido_id and pe.estado = 'preventa_anticipo'
+                      and pe.existencia_lista_envio_en is null and pe.existencia_enviada_en is null);
+  elsif p_aviso.tipo in ('compensacion_ofrecida', 'compensacion_recordatorio') then
+    return exists (select 1 from public.compensaciones c
+                    where c.id = (p_aviso.datos->>'compensacion_id')::uuid
+                      and c.estado = 'esperando_eleccion')
+       -- Lo de existencia ya enviado + revocación: la oferta del envío que no se prestó nace en la
+       -- misma transacción que cancelaste_tu_compra y ese correo ya lleva las dos compensaciones.
+       and not (p_aviso.tipo = 'compensacion_ofrecida'
+                and exists (select 1 from public.compensaciones c
+                             where c.id = (p_aviso.datos->>'compensacion_id')::uuid
+                               and c.causa = 'envio_no_prestado')
+                and exists (select 1 from public.avisos o
+                             where o.pedido_id = p_aviso.pedido_id and o.tipo = 'cancelaste_tu_compra'
+                               and o.creado_en = p_aviso.creado_en and o.descartado_en is null));
+  elsif p_aviso.tipo = 'preventa_llego' then
+    -- «Ya le avisé» (3d) encola llego:<pago>:wa<epoch> aunque llego:<pago> siga en cola: sale un
+    -- solo «¡Llegó!». El recorrido llego:<pago>:r<n> pasa cuando el anterior rebotó o se descartó.
+    return not exists (select 1 from public.avisos o
+                        where o.tipo = 'preventa_llego' and o.id < p_aviso.id
+                          and o.datos->>'pago_id' = p_aviso.datos->>'pago_id'
+                          and o.descartado_en is null and o.rebotado_en is null);
+  elsif p_aviso.tipo = 'saldo_por_vencer' then
+    return exists (select 1 from public.saldos_a_favor s
+                    where s.id = (p_aviso.datos->>'saldo_id')::uuid
+                      and s.monto > 0 and s.estado = 'disponible' and s.expira_en >= v_hoy);
+  -- 0047 (V6, D6): «Ahora puedes subir…» no sale a quien ya no puede subir (3 rechazos u 8
+  -- comprobantes), salvo el plazo nuevo del saldo de preventa (datos.plazo_nuevo, B5 T7; §1.3-2).
+  elsif p_aviso.tipo = 'plazo_extendido' then
+    return coalesce((p_aviso.datos->>'plazo_nuevo')::boolean, false)
+        or not coalesce(public._pago_sin_subida((p_aviso.datos->>'pago_id')::uuid), false);
+  end if;
+  return true;
+end;
+$$;
+revoke all on function public._premisa_aviso_pedido(public.avisos) from public, anon, authenticated, service_role;
+-- <<< 0047 §6
 
 notify pgrst, 'reload schema';
 commit;

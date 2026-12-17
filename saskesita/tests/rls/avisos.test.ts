@@ -28,6 +28,8 @@ const INTERNAS = [
   "public._aviso_por_cambio()",
   "public._render_aviso(public.avisos)",
   "public._premisa_aviso(public.avisos)",
+  // El cuerpo de 3f, renombrado por la 0039 y redefinido por la 0047 (B3 T6).
+  "public._premisa_aviso_pedido(public.avisos)",
   "public._regla_no_liquidada_efectiva(uuid)",
   "public._cuota_subidas()",
 ];
