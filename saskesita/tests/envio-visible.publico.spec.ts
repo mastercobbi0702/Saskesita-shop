@@ -20,8 +20,11 @@ const SLUG = "figura-nendoroid-sakura";
 const VARIANTE = "c1000000-0000-0000-0000-000000000001";
 const CLAVE_CARRITO = "saskesita_carrito_v1";
 
-/** Artículo de carrito con el precio que se le indique (forma de `ArticuloCarrito`). */
-function articulo(precio: number) {
+/**
+ * Artículo de carrito (forma de `ArticuloCarrito`). El precio debe ser el real
+ * de la semilla ($850): desde B2 T7 el carrito se pone al día con la BD.
+ */
+function articulo(precio: number, cantidad = 1) {
   return {
     varianteId: VARIANTE,
     slug: SLUG,
@@ -32,7 +35,7 @@ function articulo(precio: number) {
     precio,
     esPreventa: false,
     anticipoPct: null,
-    cantidad: 1,
+    cantidad,
     stockMax: 50,
   };
 }
@@ -41,6 +44,7 @@ function articulo(precio: number) {
 async function conCarrito(
   page: import("@playwright/test").Page,
   precio: number,
+  cantidad = 1,
 ) {
   await page.addInitScript(() => {
     try {
@@ -52,7 +56,7 @@ async function conCarrito(
   await page.addInitScript(
     ([clave, art]) =>
       window.localStorage.setItem(clave as string, JSON.stringify([art])),
-    [CLAVE_CARRITO, articulo(precio)] as const,
+    [CLAVE_CARRITO, articulo(precio, cantidad)] as const,
   );
 }
 
@@ -134,8 +138,9 @@ test.describe("Barra de envío gratis en el carrito", () => {
   test("al alcanzar el umbral anuncia que el envío ya es gratis", async ({
     page,
   }) => {
-    // Precio muy por encima de cualquier umbral configurable razonable.
-    await conCarrito(page, 99_000);
+    // 12 piezas de $850 ($10,200, todo el stock de la semilla): sobre el umbral
+    // de la semilla ($5,000). El precio es el real: el carrito se pone al día (B2 T7).
+    await conCarrito(page, 850, 12);
     await page.goto("/carrito");
 
     await expect(page.getByText("¡Tu envío es gratis!")).toBeVisible();

@@ -7,6 +7,7 @@ import EtiquetaEstado from "@/components/tienda/EtiquetaEstado";
 import Mascota from "@/components/tienda/Mascota";
 import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { useCarrito } from "@/lib/carrito/contexto";
+import { AVISO_TOPE_PIEZAS } from "@/lib/carrito/tope";
 import { pesos } from "@/lib/formato";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
 import { TOPE_CANTIDAD_PREVENTA, UMBRAL_STOCK_BAJO } from "@/lib/constantes";
@@ -78,6 +79,8 @@ export default function SeleccionProducto({
   );
   const [cantidad, setCantidad] = useState(1);
   const [agregado, setAgregado] = useState(false);
+  // B2 T7: el pedido ya llegó a 20 piezas (T&C 3.7) y no entró todo.
+  const [topado, setTopado] = useState(false);
 
   const variante = useMemo(
     () =>
@@ -108,7 +111,7 @@ export default function SeleccionProducto({
 
   function onAgregar() {
     if (!variante || !puedeAgregar) return;
-    agregar(
+    const r = agregar(
       {
         varianteId: variante.id,
         slug,
@@ -127,6 +130,9 @@ export default function SeleccionProducto({
       },
       cantidad,
     );
+    setTopado(r.topado);
+    // Con el pedido lleno no entró nada: solo el aviso del tope, sin «¡Agregado!».
+    if (r.topado && r.agregadas === 0) return;
     setAgregado(true);
     window.setTimeout(() => setAgregado(false), 3000);
   }
@@ -321,6 +327,12 @@ export default function SeleccionProducto({
                   : "Agregar al carrito"}
           </button>
         </div>
+      )}
+
+      {topado && (
+        <p role="status" className="mb-2 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave px-4 py-[10px] text-[13.5px] text-tinta">
+          {AVISO_TOPE_PIEZAS}
+        </p>
       )}
 
       {/* Confirmación de agregado. role=status + aria-live para que los

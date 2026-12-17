@@ -4,7 +4,9 @@ import { lazy, Suspense, useMemo, useRef, useState, useTransition } from "react"
 import type { HTMLAttributes, ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useCarrito } from "@/lib/carrito/contexto";
+import { useRefrescoCarrito } from "@/lib/carrito/usar-refresco";
 import { pesos } from "@/lib/formato";
 import { esCorreoValido } from "@/lib/validacion";
 import {
@@ -90,8 +92,12 @@ export default function FormularioCheckout({
   /** Aviso de privacidad simplificado (3g); lo pinta el servidor. */
   avisoPrivacidad: ReactNode;
 }) {
-  const { articulos, cargado, vaciar, cambiarCantidad, quitar } = useCarrito();
+  const { articulos, cargado, vaciar, cambiarCantidad, quitar, avisoTope } = useCarrito();
   const [pendiente, startTransition] = useTransition();
+  const router = useRouter();
+  // B2 T7 (A/H1): antes de confirmar, el carrito se pone al día con la BD.
+  const { listo, avisos, refrescar } = useRefrescoCarrito();
+  const mensajesCarrito = avisoTope ? [...avisos, avisoTope] : avisos;
 
   const [nombre, setNombre] = useState("");
   const [telefono, setTelefono] = useState("");
@@ -170,6 +176,18 @@ export default function FormularioCheckout({
 
   const itemsResumen = useMemo(() => articulos, [articulos]);
 
+  // Región viva (WCAG 4.1.3): qué cambió en el carrito desde que lo armó.
+  const avisosCarrito = mensajesCarrito.length > 0 && (
+    <ul
+      role="status"
+      className="mb-[14px] space-y-1 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave p-[12px_14px] text-left text-[12.5px] text-[#5a4750]"
+    >
+      {mensajesCarrito.map((m) => (
+        <li key={m}>{m}</li>
+      ))}
+    </ul>
+  );
+
   if (!cargado) {
     return <div className="py-24 text-center text-gris">Cargando…</div>;
   }
@@ -177,6 +195,13 @@ export default function FormularioCheckout({
   if (articulos.length === 0) {
     return (
       <div className="mx-auto max-w-[520px] py-20 text-center">
+        {/* Si el carrito se vació al confirmar (SIN_STOCK, producto apagado), aquí se dice por qué. */}
+        {error && (
+          <p role="alert" className="mb-[14px] rounded-[12px] border border-[#E6B0B0] bg-[#FBEDED] p-[12px_14px] text-[13px] text-rojo">
+            {error}
+          </p>
+        )}
+        {avisosCarrito}
         <span className="relative mx-auto block h-[120px] w-[120px]">
           <MascotaTrasCarga momento="se_asoma" tamano={120} chispas={false} className="inset-0" />
         </span>
@@ -198,6 +223,8 @@ export default function FormularioCheckout({
     // Bloqueo síncrono contra doble pedido: si ya se disparó un envío válido,
     // no permitimos un segundo (cubre dobles clics más rápido que el re-render).
     if (yaEnviado.current) return;
+    // Sin el carrito al día no se confirma (el botón ya está deshabilitado).
+    if (!listo) return;
 
     if (!nombre.trim()) return setError("Escribe tu nombre.");
     // Correo normalizado a minúsculas y validado con una regex real.
@@ -274,6 +301,11 @@ export default function FormularioCheckout({
         } else {
           // Fallo lógico devuelto por la acción: liberamos el bloqueo para reintentar.
           yaEnviado.current = false;
+          // B2 T7 (A/H1): la BD rechazó lo que vio la clienta (precio, anticipo,
+          // stock, producto apagado): el carrito se pone al día antes del mensaje,
+          // y con PRECIO_CAMBIO también lo que pinta el servidor (envío, saldo).
+          await refrescar();
+          if (resultado.precioCambio) router.refresh();
           setError(resultado.error);
           setAjuste(resultado.ajuste ?? null);
         }
@@ -643,6 +675,7 @@ export default function FormularioCheckout({
           className={`min-w-0 rounded-[16px] border border-linea bg-white p-6 ${legal ? "" : "md:sticky md:top-5"}`}
         >
           <h2 className="mb-[14px] font-serif text-[20px]">Tu pedido</h2>
+          {avisosCarrito}
 
           {itemsResumen.map((a) => (
             <div
@@ -857,10 +890,10 @@ export default function FormularioCheckout({
 
           <Boton
             type="submit"
-            disabled={pendiente}
+            disabled={pendiente || !listo}
             className="mt-4 block w-full py-[15px] tracking-[0.1em] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {pendiente ? "Procesando…" : "Confirmar pedido"}
+            {pendiente ? "Procesando…" : listo ? "Confirmar pedido" : "Actualizando precios…"}
           </Boton>
           {/* Aviso legal: la compradora entrega datos personales aquí, así que
               debe ver y poder abrir el aviso de privacidad y los términos antes

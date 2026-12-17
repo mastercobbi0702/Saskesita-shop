@@ -52,7 +52,8 @@ async function conPg<T>(fn: (c: Client) => Promise<T>): Promise<T> {
 /** El servidor de la suite (`use.baseURL` del proyecto), que no siempre es :3000. */
 const servidor = () => test.info().project.use.baseURL ?? "http://localhost:3000";
 
-async function revalidarConfig(): Promise<void> {
+/** Invalida la etiqueta `config` del servidor de la suite (tras tocar `configuracion` por SQL). */
+export async function revalidarConfig(): Promise<void> {
   const r = await fetch(`${servidor()}/api/cron/revalidar-config`, {
     headers: { authorization: `Bearer ${process.env.CRON_SECRET}` },
   });
