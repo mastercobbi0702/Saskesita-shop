@@ -1,5 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { tieneCookieDeSesion } from "@/lib/auth/cookie-sesion";
+import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { sumarSaldoVigente, type FilaSaldo } from "@/lib/checkout/saldo";
 import { miClienteId } from "@/lib/datos/cuenta";
 import type { EstadoPedido, MetodoPago, Paqueteria } from "@/types/database";
 
@@ -55,21 +57,26 @@ export interface PedidoPublico {
 }
 
 /**
- * Suma el saldo a favor disponible de la clienta con sesión (0 si no hay
- * sesión, ficha ni saldo). Filtra por su ficha (`miClienteId`): la RLS deja al
- * personal leer los saldos de todas (0045 §1). Sin cookie de sesión no se crea
- * cliente ni se consulta la base (Sección 6 · E2).
+ * Suma el saldo a favor VIGENTE de la clienta con sesión (0 si no hay sesión,
+ * ficha ni saldo): el mismo que aplicaría `crear_pedido` (FX-02; el vencido no
+ * se ofrece aunque el cron de las 04:30 aún no lo marque 'expirado'). Filtra
+ * por su ficha (`miClienteId`): la RLS deja al personal leer los saldos de
+ * todas (0045 §1). Sin cookie de sesión no se crea cliente ni se consulta la
+ * base (Sección 6 · E2).
  */
 export async function obtenerMiSaldoDisponible(): Promise<number> {
   if (!(await tieneCookieDeSesion())) return 0;
   const id = await miClienteId();
   if (!id) return 0;
+  const hoy = hoyEnTienda();
   const supabase = await createClient();
   const { data } = await supabase
     .from("saldos_a_favor")
-    .select("monto")
+    .select("monto, estado, expira_en")
     .eq("cliente_id", id)
-    .eq("estado", "disponible");
+    .eq("estado", "disponible")
+    .gt("monto", 0)
+    .or(`expira_en.is.null,expira_en.gte.${hoy}`);
   if (!data) return 0;
-  return (data as { monto: number }[]).reduce((s, r) => s + Number(r.monto), 0);
+  return sumarSaldoVigente(data as FilaSaldo[], hoy);
 }

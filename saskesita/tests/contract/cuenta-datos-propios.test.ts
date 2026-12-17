@@ -9,8 +9,12 @@
  * B1 T12 (F8/5, PANT-CUENTA/5): «Quitar» en Mis direcciones
  * (`quitarMiDireccion`) borra solo una dirección de la propia clienta.
  *
+ * B2 T4 (FX-02): el saldo del checkout es solo el vigente: además pide
+ * `monto > 0` y `expira_en` nulo o desde hoy (hora del Centro).
+ *
  * Cliente de Supabase falso: `getUser` → u1, `clientes … auth_user_id = u1` →
- * c1; anota cada `.from(tabla)`, cada `.eq(columna, valor)` y si borra. Sin BD.
+ * c1; anota cada `.from(tabla)`, cada `.eq(columna, valor)`, los demás filtros
+ * (`.gt`, `.or`) y si borra. Sin BD.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -30,11 +34,13 @@ import {
   obtenerMisPuntos,
 } from "@/lib/datos/cuenta";
 import { obtenerMiSaldoDisponible } from "@/lib/datos/pedidos";
+import { hoyEnTienda } from "@/lib/checkout/entrega";
 import { quitarMiDireccion } from "@/app/(tienda)/cuenta/_componentes/acciones-datos";
 
 interface Consulta {
   tabla: string;
   eq: [string, unknown][];
+  filtros: string[];
   borra?: boolean;
 }
 
@@ -53,7 +59,7 @@ function sesion({
       getUser: async () => ({ data: { user: usuario ? { id: usuario } : null }, error: null }),
     },
     from(tabla: string) {
-      const c: Consulta = { tabla, eq: [] };
+      const c: Consulta = { tabla, eq: [], filtros: [] };
       consultas.push(c);
       const deClientes = () => {
         const propia = c.eq.some(([col, val]) => col === "auth_user_id" && val === usuario);
@@ -69,6 +75,14 @@ function sesion({
           c.eq.push([columna, valor]);
           return q;
         },
+        gt: (columna: string, valor: unknown) => {
+          c.filtros.push(`${columna}.gt.${valor}`);
+          return q;
+        },
+        or: (expresion: string) => {
+          c.filtros.push(`or(${expresion})`);
+          return q;
+        },
         order: () => q,
         range: () => q,
         maybeSingle: async () =>
@@ -77,7 +91,7 @@ function sesion({
           Promise.resolve(
             c.borra && errorAlBorrar
               ? { data: null, error: { code: "42501", message: "permission denied" }, count: null }
-              : { data: [{ monto: 5 }], error: null, count: 1 },
+              : { data: [{ monto: 5, estado: "disponible", expira_en: null }], error: null, count: 1 },
           ).then(ok, ko),
       };
       return q;
@@ -110,12 +124,16 @@ describe("Mi cuenta · cada lectura filtra por la propia clienta", () => {
     expect(filtroDe(consultas, tabla)).toContainEqual(["cliente_id", "c1"]);
   });
 
-  it("obtenerMiSaldoDisponible sigue contando solo el saldo disponible", async () => {
+  it("obtenerMiSaldoDisponible cuenta solo el saldo vigente (disponible, con monto y sin vencer)", async () => {
     const consultas = sesion();
     expect(await obtenerMiSaldoDisponible()).toBe(5);
     expect(filtroDe(consultas, "saldos_a_favor")).toEqual([
       ["cliente_id", "c1"],
       ["estado", "disponible"],
+    ]);
+    expect(consultas.find((c) => c.tabla === "saldos_a_favor")?.filtros).toEqual([
+      "monto.gt.0",
+      `or(expira_en.is.null,expira_en.gte.${hoyEnTienda()})`,
     ]);
   });
 

@@ -14,6 +14,9 @@
 --   de cada fila que se usó (el que no caducaba sigue sin caducar; el que tenía
 --   fecha la conserva, con piso de hoy + 30 días), en filas nuevas.
 -- - FX-02 · mantenimiento_diario pasa a 'expirado' el saldo vencido.
+-- - E/P-12 · mantenimiento_diario también purga «Avísame» (avisado hace más
+--   de 90 días o pendiente desde hace más de 12 meses) y las ventanas de
+--   rate_limits de más de 1 día.
 -- Redefine (desde su definición vigente, copiada completa): crear_pedido
 -- (0040), reponer_credito_pedido (0034), _caida_total, _cancelar_pedido_interno,
 -- _emitir_credito, _aplicar_eleccion y mantenimiento_diario (0036).
@@ -55,6 +58,13 @@ do $$ begin
   end if;
   if to_regprocedure('public._config(text)') is null then
     raise exception 'Falta _config (0036): aplícala antes';
+  end if;
+  -- Las tablas que purga mantenimiento_diario (T4).
+  if to_regclass('public.avisame') is null then
+    raise exception 'Falta la tabla avisame (0039): aplícala antes';
+  end if;
+  if to_regclass('public.rate_limits') is null then
+    raise exception 'Falta la tabla rate_limits (0020): aplícala antes';
   end if;
   -- Guarda de cadena (R2): lo que dejó la 0045.
   if to_regprocedure('public.soy_personal()') is null then
@@ -940,6 +950,78 @@ $$;
 revoke all on function public._aplicar_eleccion(uuid, text, text, text, text, text, timestamptz)
   from public, anon, authenticated, service_role;
 -- <<< T3
+
+-- >>> T4 · Saldo vencido y purgas de mantenimiento_diario (FX-02, E/P-12)
+-- Copiada completa de 0036:9094-9138. El saldo vale hasta el final del día de
+-- expira_en, hora del Centro (D11): el cron de las 04:30 CDMX pasa a 'expirado'
+-- el disponible ya vencido. Además purga «Avísame» y rate_limits, que crecían
+-- sin acotar.
+create or replace function public.mantenimiento_diario()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_codigos int; v_accesos int; v_avisos int; v_disparos int; v_clabes int; v_cron int;
+  v_saldos int; v_avisame int; v_rate int;  -- 0046
+begin
+  delete from public.codigos_acceso where creado_en < now() - interval '30 days';
+  get diagnostics v_codigos = row_count;
+
+  -- Los accesos con comprobantes que los citan se quedan (fk de comprobantes.acceso_id).
+  delete from public.pedido_accesos a
+   where a.expira_en < now() - interval '180 days'
+     and not exists (select 1 from public.comprobantes c where c.acceso_id = a.id);
+  get diagnostics v_accesos = row_count;
+
+  delete from public.avisos av
+   where (av.enviado_en < now() - interval '180 days' or av.descartado_en < now() - interval '180 days')
+     and not exists (select 1 from public.pedido_accesos a where a.aviso_id = av.id);
+  get diagnostics v_avisos = row_count;
+
+  delete from public.avisos_disparos where creado_en < now() - interval '7 days';
+  get diagnostics v_disparos = row_count;
+
+  -- CLABE: 60 días después de transferir, salvo que se haya reabierto (ya no estaría en 'transferido').
+  update public.compensacion_cuentas cc set clabe = null, purgada_en = now()
+    from public.compensaciones c
+   where c.id = cc.compensacion_id and cc.purgada_en is null
+     and c.estado = 'transferido' and c.transferido_en < now() - interval '60 days';
+  get diagnostics v_clabes = row_count;
+
+  -- pg_cron no limpia su historial y la base Free es de 500 MB.
+  delete from cron.job_run_details where end_time < now() - interval '14 days';
+  get diagnostics v_cron = row_count;
+
+  -- 0046 (FX-02): el saldo vencido deja de estar 'disponible'. Vence al final
+  -- del día de expira_en en hora del Centro (D11); crear_pedido ya no lo toma.
+  update public.saldos_a_favor set estado = 'expirado'
+   where estado = 'disponible' and expira_en is not null
+     and expira_en < (now() at time zone 'America/Mexico_City')::date;
+  get diagnostics v_saldos = row_count;
+
+  -- 0046 (E/P-12): «Avísame» avisado hace más de 90 días, o pendiente desde hace más de 12 meses.
+  delete from public.avisame
+   where avisado_en < now() - interval '90 days'
+      or (avisado_en is null and creado_en < now() - interval '12 months');
+  get diagnostics v_avisame = row_count;
+
+  -- 0046 (E/P-12): ventanas de rate_limits de más de 1 día (la más larga en uso es de 1 día).
+  delete from public.rate_limits where ventana_inicio < now() - interval '1 day';
+  get diagnostics v_rate = row_count;
+
+  -- shortcut: comprobantes y comprobantes de reembolso no se purgan; se agrega cuando el abogado
+  -- y el contador fijen la conservación (§3.7, p. ej. 10 años por el art. 49 del Código de Comercio).
+  return jsonb_build_object('codigos', v_codigos, 'accesos', v_accesos, 'avisos', v_avisos,
+           'disparos', v_disparos, 'clabes', v_clabes, 'cron_detalles', v_cron,
+           'saldos_expirados', v_saldos,                                      -- 0046
+           'avisame_borrados', v_avisame, 'rate_limits_borrados', v_rate,     -- 0046
+           'tamano_cron_detalles', pg_size_pretty(pg_total_relation_size('cron.job_run_details')));
+end;
+$$;
+revoke all on function public.mantenimiento_diario() from public, anon, authenticated, service_role;
+-- <<< T4
 
 notify pgrst, 'reload schema';
 commit;
