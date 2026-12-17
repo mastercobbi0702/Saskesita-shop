@@ -183,6 +183,30 @@ export function aTarjeta(row: RowProducto): Producto {
 const SELECT_TARJETA =
   "id,nombre,slug,marca,precio_base,es_preventa,anticipo_pct,fecha_estimada_llegada,imagenes,categorias(nombre,slug,icono),variantes(precio_override,activo,inventario(stock_actual,stock_reservado))";
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * B2 T12 · CAT-08/6 · Las tarjetas de HOY de los productos de una lista de
+ * favoritos, SIN caché (la de 60 s del catálogo es justo lo que no sirve aquí).
+ * Solo vuelven los activos: los desactivados y los que no existen no, y la
+ * lista los quita. Como mucho 100 ids (lanza con más); los que no son UUID
+ * (favoritos guardados a mano o muy viejos) no pueden existir y se omiten.
+ */
+export async function tarjetasPorIds(ids: string[]): Promise<Producto[]> {
+  if (ids.length > 100) throw new Error("tarjetasPorIds: más de 100 ids");
+  const validos = [...new Set(ids.filter((id) => UUID.test(id)))];
+  if (validos.length === 0) return [];
+  const supabase = crearClientePublico();
+  if (!supabase) throw new Error("tarjetasPorIds: sin Supabase");
+  const { data, error } = await supabase
+    .from("productos")
+    .select(SELECT_TARJETA)
+    .in("id", validos)
+    .eq("estado", "activo");
+  if (error) throw new Error(`tarjetasPorIds: ${error.code ?? ""} ${error.message}`);
+  return ((data ?? []) as RowProducto[]).map(aTarjeta);
+}
+
 export interface FiltrosCatalogo {
   categoria?: string; // slug
   orden?: "nuevos" | "precio_asc" | "precio_desc";

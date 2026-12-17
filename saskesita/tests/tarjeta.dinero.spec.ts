@@ -102,9 +102,12 @@ test.describe("E2E · tarjeta viva", () => {
   // Tienda apagada (la de esta suite): sin aviso de privacidad no hay «Avísame» (S21).
   // La CTA «Avísame cuando vuelva» con la tienda encendida está en avisame.encendido.
   test("favorito agotado: foto en gris, banda decorativa y «Agotado» sin «Avísame»", async ({ page }) => {
+    // Un producto real: /favoritos se pone al día con la BD y quita los ids que no existen (B2 T12).
+    const v = await crearVariante({ precio: 300, stock: 0, nombre: `${MARCA} Pieza QA agotada` });
+    await conFotos(v.productoId, ["/stickers/saskesita-02.png"]);
     await page.addInitScript((f) => window.localStorage.setItem("saskesita_favoritos_v1", JSON.stringify(f)), [
       {
-        id: "qa-agotado",
+        id: v.productoId,
         categoria: "Figura",
         nombre: "Pieza QA agotada",
         precio: "300.00",
@@ -114,7 +117,7 @@ test.describe("E2E · tarjeta viva", () => {
       },
     ]);
     await page.goto("/favoritos");
-    const tarjeta = page.getByRole("link", { name: /Ver producto: Pieza QA agotada/ });
+    const tarjeta = page.getByRole("link", { name: /Ver producto: .*Pieza QA agotada/ });
     await expect(tarjeta).toContainText("Agotado · sin piezas");
     await expect(tarjeta.locator(".border-dorado")).toHaveText("Agotado");
     await expect(tarjeta).not.toContainText("Avísame");

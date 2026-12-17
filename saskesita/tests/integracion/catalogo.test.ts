@@ -22,8 +22,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("next/cache", () => ({
   unstable_cache: <T extends (...args: never[]) => unknown>(fn: T) => fn,
 }));
+// La acción de refresco importa módulos `server-only`.
+vi.mock("server-only", () => ({}));
 
-import { listarProductos } from "@/lib/datos/catalogo";
+import { listarProductos, tarjetasPorIds } from "@/lib/datos/catalogo";
+import { refrescarFavoritosAction } from "@/lib/datos/acciones-refresco";
 import { admin } from "../helpers/clientes";
 import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
 import { crearVariante, limpiarTodo, type Variante } from "../helpers/siembra";
@@ -132,5 +135,53 @@ describe.skipIf(!HAY_DB)("Integración · listarProductos (catálogo)", () => {
     expect(ids).toContain(preventaSinStock.productoId);
     expect(ids).not.toContain(contadoConStock.productoId);
     expect(lista.every((p) => p.preventa)).toBe(true);
+  });
+});
+
+/**
+ * B2 T12 · CAT-08/6 · `tarjetasPorIds(ids)`: lo que hoy dice la BD de los
+ * productos de una lista de favoritos, sin caché. Solo los activos; los
+ * desactivados y los que no existen no vuelven (la lista los quita).
+ */
+describe.skipIf(!HAY_DB)("Integración · tarjetasPorIds (favoritos al día, B2 T12)", () => {
+  const NO_EXISTE = "00000000-0000-4000-8000-000000000000";
+
+  afterAll(async () => {
+    await limpiarTodo();
+  });
+
+  it("devuelve solo el activo, con su precio y su stock de hoy", async () => {
+    const activo = await crearVariante({ precio: 400, stock: 5 });
+    const inactivo = await crearVariante({ precio: 300, stock: 5, estado: "inactivo" });
+    // Cambian después de guardarse en favoritos: precio 400 → 500 y 2 piezas reservadas.
+    await admin().from("productos").update({ precio_base: 500 }).eq("id", activo.productoId);
+    await admin().from("inventario").update({ stock_reservado: 2 }).eq("variante_id", activo.varianteId);
+
+    const tarjetas = await tarjetasPorIds([activo.productoId, inactivo.productoId, NO_EXISTE]);
+    expect(tarjetas.map((t) => t.id)).toEqual([activo.productoId]);
+    expect(tarjetas[0]).toMatchObject({ precio: "500.00", stockTotal: 3, agotado: false, motivoNoComprable: null });
+  });
+
+  it("un contado sin piezas vuelve marcado como agotado", async () => {
+    const agotado = await crearVariante({ precio: 350, stock: 0 });
+    const [t] = await tarjetasPorIds([agotado.productoId]);
+    expect(t).toMatchObject({ id: agotado.productoId, agotado: true, motivoNoComprable: "agotado", stockTotal: 0 });
+  });
+
+  it("los ids que no son UUID (favoritos viejos) se omiten sin error; más de 100 ids, error", async () => {
+    const activo = await crearVariante({ precio: 250, stock: 1 });
+    expect((await tarjetasPorIds(["qa-agotado", activo.productoId])).map((t) => t.id)).toEqual([activo.productoId]);
+    expect(await tarjetasPorIds([])).toEqual([]);
+    await expect(tarjetasPorIds(Array.from({ length: 101 }, () => NO_EXISTE))).rejects.toThrow();
+  });
+
+  it("refrescarFavoritosAction: ok con las tarjetas de hoy; ok:false si no es una lista de hasta 100 textos", async () => {
+    const activo = await crearVariante({ precio: 610, stock: 4 });
+    const r = await refrescarFavoritosAction([activo.productoId, NO_EXISTE]);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.frescos.map((t) => t.id)).toEqual([activo.productoId]);
+    expect(await refrescarFavoritosAction(Array.from({ length: 101 }, () => NO_EXISTE))).toEqual({ ok: false });
+    expect(await refrescarFavoritosAction("x" as unknown as string[])).toEqual({ ok: false });
+    expect(await refrescarFavoritosAction([1] as unknown as string[])).toEqual({ ok: false });
   });
 });

@@ -6,16 +6,18 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import type { Producto } from "@/components/tienda/TarjetaProducto";
+import type { RefrescoFavoritos } from "./refresco";
 
 /**
  * Lista de deseos (favoritos) del cliente. Igual que el carrito, vive en el
  * navegador y persiste en localStorage (sin sesión ni backend). Guardamos una
- * "foto" del producto (los datos que muestra la tarjeta) para poder renderizar
- * la página /favoritos sin volver a consultar la base.
+ * "foto" del producto (los datos que muestra la tarjeta); al abrir /favoritos
+ * se pone al día con la BD (`sincronizar`, B2 T12).
  */
 
 const CLAVE_STORAGE = "saskesita_favoritos_v1";
@@ -33,6 +35,13 @@ interface FavoritosValor {
   alternar: (producto: Producto) => void;
   /** Quita un producto de favoritos. */
   quitar: (id: string) => void;
+  /**
+   * B2 T12 · CAT-08/6 · Pone la lista al día con la BD y devuelve cuántos quitó.
+   * Recibe el cálculo (`fusionarFavoritos` con las tarjetas de hoy) en vez de
+   * importarlo: así `refresco.ts` solo pesa en /favoritos, no en todas las
+   * páginas que montan este contexto.
+   */
+  sincronizar: (aplicar: (actuales: Producto[]) => RefrescoFavoritos) => number;
 }
 
 const FavoritosContext = createContext<FavoritosValor | null>(null);
@@ -40,6 +49,13 @@ const FavoritosContext = createContext<FavoritosValor | null>(null);
 export function FavoritosProvider({ children }: { children: ReactNode }) {
   const [favoritos, setFavoritos] = useState<Producto[]>([]);
   const [cargado, setCargado] = useState(false);
+  // Copia síncrona de `favoritos`: `sincronizar` calcula la lista nueva fuera del
+  // updater de React y puede devolver cuántos quitó.
+  const actual = useRef<Producto[]>([]);
+  const fijar = useCallback((siguiente: Producto[]) => {
+    actual.current = siguiente;
+    setFavoritos(siguiente);
+  }, []);
 
   // Cargar de localStorage al montar.
   useEffect(() => {
@@ -47,13 +63,13 @@ export function FavoritosProvider({ children }: { children: ReactNode }) {
       const crudo = localStorage.getItem(CLAVE_STORAGE);
       if (crudo) {
         const datos = JSON.parse(crudo);
-        if (Array.isArray(datos)) setFavoritos(datos as Producto[]);
+        if (Array.isArray(datos)) fijar(datos as Producto[]);
       }
     } catch {
       /* JSON inválido o storage no disponible: arranca vacío */
     }
     setCargado(true);
-  }, []);
+  }, [fijar]);
 
   // Guardar en cada cambio (solo después de haber cargado).
   useEffect(() => {
@@ -70,17 +86,31 @@ export function FavoritosProvider({ children }: { children: ReactNode }) {
     [favoritos],
   );
 
-  const alternar = useCallback<FavoritosValor["alternar"]>((producto) => {
-    setFavoritos((prev) =>
-      prev.some((p) => p.id === producto.id)
-        ? prev.filter((p) => p.id !== producto.id)
-        : [producto, ...prev],
-    );
-  }, []);
+  const alternar = useCallback<FavoritosValor["alternar"]>(
+    (producto) => {
+      const prev = actual.current;
+      fijar(
+        prev.some((p) => p.id === producto.id)
+          ? prev.filter((p) => p.id !== producto.id)
+          : [producto, ...prev],
+      );
+    },
+    [fijar],
+  );
 
-  const quitar = useCallback<FavoritosValor["quitar"]>((id) => {
-    setFavoritos((prev) => prev.filter((p) => p.id !== id));
-  }, []);
+  const quitar = useCallback<FavoritosValor["quitar"]>(
+    (id) => fijar(actual.current.filter((p) => p.id !== id)),
+    [fijar],
+  );
+
+  const sincronizar = useCallback<FavoritosValor["sincronizar"]>(
+    (aplicar) => {
+      const r = aplicar(actual.current);
+      fijar(r.favoritos);
+      return r.quitados;
+    },
+    [fijar],
+  );
 
   const valor = useMemo<FavoritosValor>(
     () => ({
@@ -90,8 +120,9 @@ export function FavoritosProvider({ children }: { children: ReactNode }) {
       esFavorito,
       alternar,
       quitar,
+      sincronizar,
     }),
-    [favoritos, cargado, esFavorito, alternar, quitar],
+    [favoritos, cargado, esFavorito, alternar, quitar, sincronizar],
   );
 
   return (
