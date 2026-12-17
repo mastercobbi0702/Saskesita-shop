@@ -35,6 +35,9 @@ const PANEL: [string, string, Record<string, unknown>][] = [
   ["registrar_pago_contra_entrega(uuid)", "registrar_pago_contra_entrega", { p_pedido_id: CERO }],
   ["entregar_contra_entrega(uuid)", "entregar_contra_entrega", { p_pedido_id: CERO }],
   ["cancelar_pedido_panel(uuid,text,text,jsonb)", "cancelar_pedido_panel", { p_pedido_id: CERO, p_motivo: MOTIVO }],
+  // B3 T3 (0047): la marca «Me escribió a tiempo» (D3).
+  ["registrar_clienta_escribio(uuid,timestamptz,text)", "registrar_clienta_escribio",
+    { p_pago_id: CERO, p_escribio_en: "2026-01-01T00:00:00Z", p_nota: MOTIVO }],
 ];
 const INTERNAS = [
   "liberar_reservas_vencidas()",

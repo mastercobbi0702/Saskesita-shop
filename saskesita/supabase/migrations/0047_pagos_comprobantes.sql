@@ -12,6 +12,8 @@
 -- - §2 · A/H3 (V4): tras 3 rechazos u 8 comprobantes la clienta ya no puede
 --   subir, pero la administradora adjunta desde el panel el comprobante bueno
 --   (T&C 4.5). El tope de 3 en revisión sigue para todos.
+-- - §3 · A/H3 (D3): registrar_clienta_escribio, la RPC del panel que pone la
+--   marca «Me escribió a tiempo» en el pago inicial sin intentos.
 -- version_esquema() sigue en 36.
 --
 -- Reversa: supabase/reversa/reversa-0047.sql
@@ -174,6 +176,67 @@ end;
 $$;
 revoke all on function public._comprobantes_antes_insertar() from public, anon, authenticated, service_role;
 -- <<< 0047 §2
+
+-- >>> 0047 §3 · «Me escribió a tiempo»: registrar_clienta_escribio (A/H3, D3)
+-- La administradora o la auxiliar marca que la clienta, ya sin intentos (3
+-- rechazos u 8 comprobantes), le escribió antes de que venciera su plazo. Con la
+-- marca el pedido no se cancela solo. Solo el pago inicial (contado o anticipo);
+-- el saldo de preventa queda fuera. Sin correo: «Mi pedido» lo dice. pagos es de
+-- solo lectura para el personal (0036): la marca solo entra por aquí. Lo que se
+-- repite no cambia la hora ni deja otra fila en la bitácora.
+create or replace function public.registrar_clienta_escribio(p_pago_id uuid, p_escribio_en timestamptz, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pago   record;
+  v_estado public.estado_pedido;
+  v_nota   text := btrim(coalesce(p_nota, ''));
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_escribio_en is null or char_length(v_nota) not between 5 and 500 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  -- §3.1: orden de locks pago → pedido.
+  select id, pedido_id, tipo, concepto, estado, vence_en, cerrado_en, clienta_escribio_en into v_pago
+    from public.pagos where id = p_pago_id for update;
+  if not found then
+    raise exception 'PAGO_INEXISTENTE';
+  end if;
+  select estado into v_estado from public.pedidos where id = v_pago.pedido_id for update;
+  if v_estado = 'cancelado' then
+    raise exception 'PEDIDO_CERRADO';
+  end if;
+  if v_pago.tipo <> 'transferencia_manual' or v_pago.estado <> 'pendiente' or v_pago.cerrado_en is not null
+     or v_pago.vence_en is null or v_pago.concepto not in ('completo','anticipo') or v_estado <> 'pendiente_pago' then
+    raise exception 'PAGO_NO_PENDIENTE';
+  end if;
+  if v_pago.clienta_escribio_en is not null then
+    return jsonb_build_object('ok', true, 'ya_marcado', true, 'clienta_escribio_en', v_pago.clienta_escribio_en);
+  end if;
+  -- Con intentos, la clienta sube su comprobante desde el sitio.
+  if not public._pago_sin_subida(p_pago_id) then
+    raise exception 'PAGO_CON_INTENTOS';
+  end if;
+  -- La hora del mensaje: antes del plazo y no en el futuro (5 min de holgura de reloj).
+  if p_escribio_en > now() + interval '5 minutes' or p_escribio_en > v_pago.vence_en then
+    raise exception 'ESCRIBIO_FUERA_DE_PLAZO';
+  end if;
+  update public.pagos set clienta_escribio_en = p_escribio_en where id = p_pago_id;
+  -- actor_auth_uid toma auth.uid() por omisión (0017).
+  insert into public.auditoria_pedidos(tabla, registro_id, accion, datos_antes, datos_despues)
+  values ('pagos', p_pago_id, 'CLIENTA_ESCRIBIO', null,
+          jsonb_build_object('escribio_en', p_escribio_en, 'nota', v_nota));
+  return jsonb_build_object('ok', true, 'clienta_escribio_en', p_escribio_en);
+end;
+$$;
+revoke all on function public.registrar_clienta_escribio(uuid, timestamptz, text) from public, anon, authenticated;
+grant execute on function public.registrar_clienta_escribio(uuid, timestamptz, text) to authenticated;
+-- <<< 0047 §3
 
 notify pgrst, 'reload schema';
 commit;

@@ -12,6 +12,11 @@
  * la administradora adjunta desde el panel el comprobante bueno que le llegó tras
  * hablar con ella (T&C 4.5; V4). El tope de 3 en revisión sigue para todos.
  *
+ * B3 T3 · «Me escribió a tiempo» (D3): `registrar_clienta_escribio` deja la marca
+ * en el pago inicial cuando la clienta ya no puede subir (3 rechazos) y escribió
+ * antes de su plazo. Solo la administradora o la auxiliar; queda en la bitácora y
+ * no manda correo.
+ *
  * Siembra con pedidos reales y rechaza como la auxiliar. Se SALTA sin Supabase
  * local.
  */
@@ -19,8 +24,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { adjuntarArchivo, PNG_1X1 } from "../helpers/panel-cobro";
-import { conComprobante, pedidoConToken, rpcServidor, type PedidoConToken } from "../helpers/pedido-confiable";
-import { pagoDe, pedidoDe, pedir, rondaDe, sql } from "../helpers/pedido-y-pago";
+import {
+  avisosDe,
+  conComprobante,
+  pedidoConToken,
+  rpcServidor,
+  type PedidoConToken,
+} from "../helpers/pedido-confiable";
+import { cancelarComo, pagoDe, pedidoDe, pedir, rondaDe, sql } from "../helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
@@ -175,4 +186,108 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
       /LIMITE_COMPROBANTES/,
     );
   });
+
+  // ── T3 · «Me escribió a tiempo»: registrar_clienta_escribio (D3) ──
+
+  const NOTA = "Nos escribió por WhatsApp antes del plazo";
+
+  /** Pone la marca «Me escribió a tiempo» como `u` (por PostgREST, con su sesión). */
+  async function marcar(u: UsuarioPrueba, pagoId: string, escribioEn: Date, nota = NOTA) {
+    return u.sb.rpc("registrar_clienta_escribio", {
+      p_pago_id: pagoId,
+      p_escribio_en: escribioEn.toISOString(),
+      p_nota: nota,
+    });
+  }
+
+  /** Filas de la bitácora de un pago, en orden. */
+  async function bitacoraDe(pagoId: string) {
+    return sql<{ accion: string; nota: string | null; escribio_en: string | null; actor: string | null }>(
+      `select accion, datos_despues->>'nota' as nota, datos_despues->>'escribio_en' as escribio_en,
+              actor_auth_uid::text as actor
+         from public.auditoria_pedidos where tabla = 'pagos' and registro_id = $1 order by id`,
+      [pagoId],
+    );
+  }
+
+  const haceDiezMinutos = () => new Date(Date.now() - 10 * 60_000);
+
+  it("con 2 rechazos la clienta todavía puede subir: PAGO_CON_INTENTOS y no marca", async () => {
+    const p = await nuevoPedido();
+    await rondaRechazada(p.pagoId, "otro");
+    await rondaRechazada(p.pagoId, "otro");
+
+    const r = await marcar(aux, p.pagoId, haceDiezMinutos());
+    expect(r.error?.message ?? "").toContain("PAGO_CON_INTENTOS");
+    expect(await pagoDe(p.pagoId)).toHaveProperty("clienta_escribio_en", null);
+  });
+
+  it("con 3 rechazos: valida la hora y la nota, guarda la marca y la bitácora, y no avisa", async () => {
+    const p = await nuevoPedido();
+    for (let i = 0; i < 3; i++) await rondaRechazada(p.pagoId, "otro");
+
+    // El 3.er rechazo dio 48 h: una hora en el futuro no puede ser la hora del mensaje.
+    let r = await marcar(aux, p.pagoId, new Date(Date.now() + 3_600_000));
+    expect(r.error?.message ?? "", "una hora en el futuro").toContain("ESCRIBIO_FUERA_DE_PLAZO");
+
+    // Plazo a 2 min (reloj de la BD): un mensaje 1 min después del plazo no está en
+    // el futuro (tolerancia de 5 min), pero sí fuera del plazo.
+    const [{ vence_en: vence }] = await sql<{ vence_en: Date }>(
+      "update public.pagos set vence_en = now() + interval '2 minutes' where id = $1 returning vence_en",
+      [p.pagoId],
+    );
+    r = await marcar(aux, p.pagoId, new Date(vence.getTime() + 60_000));
+    expect(r.error?.message ?? "", "después del plazo").toContain("ESCRIBIO_FUERA_DE_PLAZO");
+
+    const escribio = new Date(vence.getTime() - 3_600_000);
+    r = await marcar(aux, p.pagoId, escribio, "  hola  ");
+    expect(r.error?.message ?? "", "nota de 4 caracteres").toContain("MOTIVO_INVALIDO");
+    expect(await pagoDe(p.pagoId), "nada se marcó con error").toHaveProperty("clienta_escribio_en", null);
+
+    const avisosAntes = await avisosDe(p.id);
+    r = await marcar(aux, p.pagoId, escribio);
+    expect(r.error, r.error?.message).toBeNull();
+    expect(r.data).toMatchObject({ ok: true });
+    expect(r.data).not.toHaveProperty("ya_marcado");
+    const marca = (await pagoDe(p.pagoId)).clienta_escribio_en as string;
+    expect(new Date(marca).getTime(), "guarda la hora dada").toBe(escribio.getTime());
+
+    const marcas = (await bitacoraDe(p.pagoId)).filter((b) => b.accion === "CLIENTA_ESCRIBIO");
+    expect(marcas).toEqual([
+      { accion: "CLIENTA_ESCRIBIO", nota: NOTA, escribio_en: expect.any(String), actor: aux.userId },
+    ]);
+    expect(new Date(marcas[0].escribio_en as string).getTime()).toBe(escribio.getTime());
+    expect(await avisosDe(p.id), "no encola ningún aviso").toEqual(avisosAntes);
+
+    // Repetir la marca: ya estaba, no cambia la hora ni deja otra fila de bitácora.
+    const bitacoraAntes = await bitacoraDe(p.pagoId);
+    r = await marcar(aux, p.pagoId, new Date(escribio.getTime() - 3_600_000), "Otra nota, otra hora");
+    expect(r.error, r.error?.message).toBeNull();
+    expect(r.data).toMatchObject({ ok: true, ya_marcado: true });
+    expect(new Date((r.data as { clienta_escribio_en: string }).clienta_escribio_en).getTime()).toBe(
+      escribio.getTime(),
+    );
+    expect(new Date((await pagoDe(p.pagoId)).clienta_escribio_en as string).getTime()).toBe(escribio.getTime());
+    expect(await bitacoraDe(p.pagoId), "sin otra fila de bitácora").toEqual(bitacoraAntes);
+  });
+
+  it("errores de rol y de pedido: almacén, pedido cancelado y contra entrega", async () => {
+    const almacen = await crearAdmin("almacen");
+    const p = await nuevoPedido();
+    for (let i = 0; i < 3; i++) await rondaRechazada(p.pagoId, "otro");
+
+    let r = await marcar(almacen, p.pagoId, haceDiezMinutos());
+    expect(r.error?.message ?? "", "almacén").toContain("ROL_INSUFICIENTE");
+
+    await cancelarComo(p.id, "plazo");
+    r = await marcar(aux, p.pagoId, haceDiezMinutos());
+    expect(r.error?.message ?? "", "pedido cancelado").toContain("PEDIDO_CERRADO");
+
+    const v = await crearVariante({ precio: 400, stock: 5 });
+    const ce = await pedir([{ variante_id: v.varianteId, cantidad: 1 }], { metodo: "contra_entrega", cp: "39300" });
+    r = await marcar(aux, ce.pagoId, haceDiezMinutos());
+    expect(r.error?.message ?? "", "contra entrega").toContain("PAGO_NO_PENDIENTE");
+    expect(await pagoDe(p.pagoId)).toHaveProperty("clienta_escribio_en", null);
+    expect(await pagoDe(ce.pagoId)).toHaveProperty("clienta_escribio_en", null);
+  }, 60_000);
 });

@@ -2987,6 +2987,10 @@ export type Database = {
         Args: { p_compensacion_id: string; p_monto: number; p_nota: string }
         Returns: Json
       }
+      registrar_clienta_escribio: {
+        Args: { p_escribio_en: string; p_nota: string; p_pago_id: string }
+        Returns: Json
+      }
       registrar_compensacion_manual: {
         Args: {
           p_causa: string

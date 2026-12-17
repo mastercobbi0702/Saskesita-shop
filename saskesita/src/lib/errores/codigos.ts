@@ -149,6 +149,10 @@ const MENSAJES = {
   PRECIO_CAMBIO: "El total de tu pedido cambió; revisa tu resumen antes de confirmar.",
   TELEFONO_REQUERIDO: "Para pago contra entrega necesitamos tu WhatsApp (10 dígitos).",
   PAIS_ORIGEN_REQUERIDO: "Para publicar el producto, escribe su país de origen.",
+  // B3 «antes de encender» (0047): la marca «Me escribió a tiempo» (solo el panel la ve).
+  PAGO_CON_INTENTOS:
+    "La clienta todavía puede subir comprobantes desde el sitio; esto solo se marca después de 3 rechazos.",
+  ESCRIBIO_FUERA_DE_PLAZO: "Solo se marca si te escribió antes de que venciera su plazo.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;
