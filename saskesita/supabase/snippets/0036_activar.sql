@@ -99,6 +99,14 @@ begin
     v_faltan := array_append(v_faltan, 'preventas_sin_fecha: ' || v_n || ' (Productos → fecha estimada de llegada)');
   end if;
 
+  -- A/H13 (T&C 3.5, «Cada ficha indica el país de origen del producto»): con la tienda
+  -- encendida la 0046 ya no deja un producto activo sin país; los que ya existen se completan antes.
+  select count(*) into v_n from public.productos
+   where estado = 'activo' and coalesce(btrim(pais_origen), '') = '';
+  if v_n > 0 then
+    v_faltan := array_append(v_faltan, 'productos_sin_pais: ' || v_n || ' (Productos → país de origen)');
+  end if;
+
   select t.texto into v_texto
     from public.terminos_versiones t
    order by t.publicado_en desc, string_to_array(t.version, '.')::int[] desc

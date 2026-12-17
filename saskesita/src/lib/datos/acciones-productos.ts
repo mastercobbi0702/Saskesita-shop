@@ -364,7 +364,8 @@ export async function actualizarProductoAction(
   if (!espejo.ok) return { ok: false, error: espejo.error };
 
   // Spec panel-hoy §6: no pasa a activo sin foto ni país de origen. Si ya estaba
-  // activo se deja editar (sale en «Hoy» hasta que se complete).
+  // activo se deja editar sin foto (sale en «Hoy» hasta que se complete), pero no
+  // sin país (A/H13; con la tienda encendida la BD también lo exige, 0046).
   const { data: previo, error: errPrevio } = await supabase
     .from("productos")
     .select("estado")

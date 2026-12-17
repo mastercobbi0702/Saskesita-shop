@@ -84,6 +84,9 @@ describe.skipIf(!ACTIVA)("0036_activar.sql", () => {
     ["tarifas_envio_desde_4", "update public.configuracion set valor = valor - 'fedex' where clave = 'tarifas_envio_desde_4'"],
     ["tiempos_entrega", "update public.configuracion set valor = jsonb_set(valor, '{acapulco}', '\"\"') where clave = 'tiempos_entrega'"],
     ["datos_bancarios", "update public.configuracion set valor = jsonb_set(valor, '{clabe}', '\"012180001234567890\"') where clave = 'datos_bancarios'"],
+    // B2 T9 (A/H13): un producto activo sin país de origen (con la tienda apagada sí se puede).
+    ["productos_sin_pais", `insert into public.productos (nombre, slug, precio_base, estado)
+                            values ('QA encendido sin país', 'qa-encendido-sin-pais', 100, 'activo')`],
     ["terminos", `insert into public.terminos_versiones (version, texto, sha256, incluye_pena_l2, publicado_en)
                   values ('999.1', 'Vigentes desde el [FECHA DE PUBLICACIÓN]', encode(extensions.digest('x', 'sha256'), 'hex'),
                           true, now() + interval '1 second')`],
@@ -151,6 +154,16 @@ describe.skipIf(!ACTIVA)("0036_activar.sql", () => {
       await c.query("update public.productos set fecha_estimada_llegada = null where id = $1", [preventa.productoId]);
       const error = await errorSql(c, ACTIVAR);
       expect(error ?? "").toMatch(/^ENCENDIDO_BLOQUEADO: preventas_sin_fecha: 1 /);
+      expect(await estaActiva(c)).toBe(false);
+    });
+  });
+
+  it("productos activos sin país no encienden (productos_sin_pais, A/H13)", async () => {
+    await enTransaccion(async (c) => {
+      await prepararCompuertas(c);
+      await c.query("update public.productos set pais_origen = null where id = $1", [preventa.productoId]);
+      const error = await errorSql(c, ACTIVAR);
+      expect(error ?? "").toMatch(/^ENCENDIDO_BLOQUEADO: .*productos_sin_pais: 1 /);
       expect(await estaActiva(c)).toBe(false);
     });
   });

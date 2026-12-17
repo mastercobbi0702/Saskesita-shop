@@ -2,7 +2,8 @@
  * E2E · editor de producto (spec panel-hoy §6): sin foto ni país se guarda como
  * borrador pero no se publica; con los dos, sí. El aviso dice qué falta y la
  * vista previa muestra la tarjeta y las especificaciones. Uno que ya estaba
- * activo sin foto se sigue editando (supuesto 7).
+ * activo sin foto se sigue editando (supuesto 7), pero sin país no se guarda
+ * hasta escribirlo (B2 T9, A/H13: T&C 3.5).
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
@@ -92,12 +93,43 @@ test.describe("E2E · Publicar desde el editor de producto", () => {
   test("uno que ya estaba activo sin foto se sigue editando", async ({ page }) => {
     const v = await crearVariante({ precio: 200 });
     await page.goto(`/panel/productos/${v.productoId}/editar`);
-    await expect(page.locator("[data-aviso-publicar]")).toContainText("Le falta una foto y el país de origen. Ya está publicado");
+    await expect(page.locator("[data-aviso-publicar]")).toHaveText(
+      "Le falta una foto. Ya está publicado: complétalo pronto (sale en «Hoy» hasta entonces).",
+    );
     await page.getByLabel("Precio base").fill("250");
     await page.getByRole("button", { name: "Guardar cambios" }).click();
     await page.waitForURL("**/panel/productos", { timeout: 20_000 });
     const { data } = await admin().from("productos").select("estado, precio_base").eq("id", v.productoId).single();
     expect(data!.estado).toBe("activo");
+    expect(Number(data!.precio_base)).toBe(250);
+  });
+
+  test("uno que ya estaba activo sin país no se guarda hasta escribirlo (A/H13)", async ({ page }) => {
+    const v = await crearVariante({ precio: 200, paisOrigen: null });
+    await page.goto(`/panel/productos/${v.productoId}/editar`);
+    await expect(page.locator("[data-aviso-publicar]")).toHaveText(
+      "Le falta una foto y el país de origen. Ya está publicado: para guardar cambios escribe su país de origen.",
+    );
+    await page.getByLabel("Precio base").fill("250");
+    await page.getByRole("button", { name: "Guardar cambios" }).click();
+    await expect(page.getByText("Para publicar el producto, escribe su país de origen.")).toBeVisible({
+      timeout: 15_000,
+    });
+    const { data: sigue } = await admin().from("productos").select("precio_base").eq("id", v.productoId).single();
+    expect(Number(sigue!.precio_base)).toBe(200);
+
+    await page.getByLabel("País de origen").fill("Japón");
+    await expect(page.locator("[data-aviso-publicar]")).toHaveText(
+      "Le falta una foto. Ya está publicado: complétalo pronto (sale en «Hoy» hasta entonces).",
+    );
+    await page.getByRole("button", { name: "Guardar cambios" }).click();
+    await page.waitForURL("**/panel/productos", { timeout: 20_000 });
+    const { data } = await admin()
+      .from("productos")
+      .select("estado, precio_base, pais_origen")
+      .eq("id", v.productoId)
+      .single();
+    expect(data).toMatchObject({ estado: "activo", pais_origen: "Japón" });
     expect(Number(data!.precio_base)).toBe(250);
   });
 });

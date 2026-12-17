@@ -66,7 +66,7 @@ describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedi
     stockAlAbrir: number;
   }> {
     const { data: p } = await DB.from("productos")
-      .select("nombre, slug, precio_base, estado, es_preventa, anticipo_pct")
+      .select("nombre, slug, precio_base, estado, es_preventa, anticipo_pct, pais_origen")
       .eq("id", v.productoId)
       .single();
     const { data: va } = await DB.from("variantes")
@@ -95,7 +95,8 @@ describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedi
         anticipoPct: p!.anticipo_pct,
         anticipoMinimoMonto: null,
         fechaEstimadaLlegada: null,
-        paisOrigen: null,
+        // Como la página de edición: el país que ya tiene (uno activo no se guarda sin país, A/H13).
+        paisOrigen: p!.pais_origen,
         imagenes: [],
         variantes: [
           {
@@ -210,7 +211,7 @@ describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedi
   const FECHA = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
 
   it("guarda el anticipo por monto, el país de origen y los detalles del empaque (3j)", async () => {
-    const v = await crearVariante({ precio: 800, stock: 5, esPreventa: true, fechaEstimada: FECHA });
+    const v = await crearVariante({ precio: 800, stock: 5, esPreventa: true, fechaEstimada: FECHA, paisOrigen: null });
     const { datos } = await formularioAlAbrir(v);
 
     const r = await actualizarProductoAction(v.productoId, {

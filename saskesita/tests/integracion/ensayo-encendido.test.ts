@@ -41,6 +41,8 @@ interface Respaldo {
   huella: Huella;
   config: { clave: string; valor: unknown }[];
   productosSinFecha: string[];
+  /** Activos sin país que prepararCompuertas completa (B2 T9); el apagado los regresa a null. */
+  productosSinPais?: string[];
   jobsInactivos: string[];
   jobAvisosCreado: boolean;
 }
@@ -70,6 +72,11 @@ describe.skipIf(!credencialesPresentes() || FASE !== "activar")("Ensayo · encen
         productosSinFecha: (
           await c.query<{ id: string }>(
             "select id from public.productos where es_preventa and fecha_estimada_llegada is null",
+          )
+        ).rows.map((r) => r.id),
+        productosSinPais: (
+          await c.query<{ id: string }>(
+            "select id from public.productos where estado = 'activo' and coalesce(btrim(pais_origen), '') = ''",
           )
         ).rows.map((r) => r.id),
         jobsInactivos: (
@@ -120,6 +127,9 @@ describe.skipIf(!credencialesPresentes() || FASE !== "desactivar")("Ensayo · ap
       }
       await c.query("update public.productos set fecha_estimada_llegada = null where id = any($1::uuid[])", [
         r.productosSinFecha,
+      ]);
+      await c.query("update public.productos set pais_origen = null where id = any($1::uuid[])", [
+        r.productosSinPais ?? [],
       ]);
       // Con replica tampoco se revisan las llaves foráneas: primero se sueltan los pedidos que
       // los e2e crearon con la versión del ensayo, para no dejar referencias rotas.

@@ -70,6 +70,11 @@ do $$ begin
   if to_regclass('public.rate_limits') is null then
     raise exception 'Falta la tabla rate_limits (0020): aplícala antes';
   end if;
+  -- La columna que vigila trg_productos_pais_activo (T9).
+  if not exists (select 1 from pg_attribute
+                  where attrelid = 'public.productos'::regclass and attname = 'pais_origen' and not attisdropped) then
+    raise exception 'Falta productos.pais_origen (0036): aplícala antes';
+  end if;
   -- Guarda de cadena (R2): lo que dejó la 0045.
   if to_regprocedure('public.soy_personal()') is null then
     raise exception 'Falta la 0045 (soy_personal): aplícala antes';
@@ -1084,6 +1089,31 @@ end;
 $$;
 revoke all on function public.mantenimiento_diario() from public, anon, authenticated, service_role;
 -- <<< T4
+
+-- >>> T9 · País de origen obligatorio en productos activos (A/H13)
+-- T&C 3.5: «Cada ficha indica el país de origen del producto». Con la tienda
+-- encendida no puede existir un producto activo sin país: ni al crearlo, ni al
+-- pasarlo a activo, ni al borrarle el país. El trigger va antes que el CHECK de
+-- longitud de pais_origen, así que un país en blanco también da este código.
+-- Con la tienda apagada no se exige (los productos de hoy); el encendido
+-- (snippets/0036_activar.sql) se bloquea con productos_sin_pais si queda alguno.
+-- Pasar un producto a inactivo o a borrador (cancelar_preventa_producto, 0040)
+-- no se traba, y una actualización que no toca estado ni pais_origen tampoco.
+create or replace function public._productos_pais_activo() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    raise exception 'PAIS_ORIGEN_REQUERIDO';
+  end if;
+  return new;
+end $$;
+revoke all on function public._productos_pais_activo() from public, anon, authenticated, service_role;
+drop trigger if exists trg_productos_pais_activo on public.productos;
+create trigger trg_productos_pais_activo
+  before insert or update of estado, pais_origen on public.productos
+  for each row when (new.estado = 'activo' and coalesce(btrim(new.pais_origen), '') = '')
+  execute function public._productos_pais_activo();
+-- <<< T9
 
 notify pgrst, 'reload schema';
 commit;

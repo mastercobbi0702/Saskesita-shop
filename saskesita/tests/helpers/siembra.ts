@@ -24,7 +24,7 @@ export interface Variante {
 
 /**
  * Crea un producto activo con una variante e inventario. Devuelve los ids.
- * Por defecto: producto de contado, activo, con stock 10.
+ * Por defecto: producto de contado, activo, con stock 10 y país «Japón».
  */
 export async function crearVariante(opts: {
   precio: number;
@@ -53,6 +53,11 @@ export async function crearVariante(opts: {
   franquiciaId?: string | null;
   /** Precio de la variante (`precio_override`); null = el `precio_base`. */
   precioOverride?: number | null;
+  /**
+   * País de origen; por omisión «Japón». Con la tienda encendida la 0046 no deja
+   * un producto activo sin país (A/H13). `null` = sin país (solo con la tienda apagada).
+   */
+  paisOrigen?: string | null;
 }): Promise<Variante> {
   const a = admin();
   const n = nProd++;
@@ -74,6 +79,7 @@ export async function crearVariante(opts: {
           ? null
           : (opts.anticipoPct ?? (opts.esPreventa ? 50 : null)),
       anticipo_minimo_monto: opts.anticipoMinimoMonto ?? null,
+      pais_origen: opts.paisOrigen !== undefined ? opts.paisOrigen : "Japón",
       fecha_estimada_llegada:
         opts.fechaEstimada !== undefined
           ? opts.fechaEstimada

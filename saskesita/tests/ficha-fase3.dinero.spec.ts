@@ -35,7 +35,7 @@ test.describe("E2E · ficha fase 3: país, empaque y anticipo por monto (3h)", (
   });
 
   test("sin país capturado no se promete un origen", async ({ page }) => {
-    const v = await crearVariante({ precio: 500, stock: 5 });
+    const v = await crearVariante({ precio: 500, stock: 5, paisOrigen: null });
     await page.goto(`/producto/${await slugDe(v.productoId)}`);
     await expect(page.getByText(/País de origen|importada de Japón/)).toHaveCount(0);
   });
