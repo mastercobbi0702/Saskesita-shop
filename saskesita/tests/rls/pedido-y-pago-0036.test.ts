@@ -43,6 +43,8 @@ const INTERNAS = [
   "_ofertas_retraso_sin_efecto(uuid[],text)",
   "_revertir_pena_preventa(uuid,date)",
   "puntos_segun_estado_pedido()",
+  // B3 T1 (0047): ¿la clienta ya no puede subir comprobante a ese pago?
+  "_pago_sin_subida(uuid)",
 ];
 
 async function permisos(firma: string) {

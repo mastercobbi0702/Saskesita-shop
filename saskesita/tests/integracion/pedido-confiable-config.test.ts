@@ -39,6 +39,8 @@ const PLAZOS = {
   retraso_oferta_dias_habiles: 3,
   pena_preventa_tope: "todo_lo_adelantado",
   envio_extra_lo_paga_clienta: true,
+  // 0047 (B3 T1, D2): espera tras el último rechazo antes de cancelar sola.
+  sin_intentos_espera_horas: 72,
 };
 
 const CLAVES: Record<string, unknown> = {

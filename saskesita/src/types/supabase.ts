@@ -1320,6 +1320,7 @@ export type Database = {
         Row: {
           cerrado_en: string | null
           cerrado_motivo: string | null
+          clienta_escribio_en: string | null
           concepto: string
           creado_en: string
           estado: Database["public"]["Enums"]["estado_pago"]
@@ -1337,6 +1338,7 @@ export type Database = {
         Insert: {
           cerrado_en?: string | null
           cerrado_motivo?: string | null
+          clienta_escribio_en?: string | null
           concepto?: string
           creado_en?: string
           estado?: Database["public"]["Enums"]["estado_pago"]
@@ -1354,6 +1356,7 @@ export type Database = {
         Update: {
           cerrado_en?: string | null
           cerrado_motivo?: string | null
+          clienta_escribio_en?: string | null
           concepto?: string
           creado_en?: string
           estado?: Database["public"]["Enums"]["estado_pago"]
