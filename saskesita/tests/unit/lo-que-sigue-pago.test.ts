@@ -27,8 +27,8 @@ vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/datos/acciones-pedido", () => ({ iniciarPagoMercadoPagoAction: vi.fn() }));
 
 import { LoQueSigue, type ContextoMiPedido } from "@/components/pedido/LoQueSigue";
-import type { MiPedido, OrigenCancelacion, PagoMiPedido, RondaPrevia } from "@/lib/mi-pedido/tipos";
-import { fechaHoraCentro } from "@/lib/plazos/formato";
+import type { ComprobanteDeRonda, MiPedido, OrigenCancelacion, PagoMiPedido, RondaPrevia } from "@/lib/mi-pedido/tipos";
+import { fechaHoraCentro, masDias } from "@/lib/plazos/formato";
 
 const WA = "+52 744 000 1234";
 /** Chip del panel: ya trae su punto final. */
@@ -36,6 +36,8 @@ const MOTIVO = "El monto del comprobante no coincide con el de tu pedido.";
 const VENCE = "2099-01-01T18:00:00Z";
 const VENCIO = "2020-01-01T18:00:00Z";
 const TARDIO = "2099-01-08T18:00:00Z";
+/** Vencido hace un día: el saldo de preventa sigue en sus días de gracia. */
+const AYER = new Date(Date.now() - 86_400_000).toISOString();
 const TERCER_RECHAZO = (cuando: string) =>
   `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${cuando}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
 
@@ -120,6 +122,9 @@ describe("«Mi pedido» · pedido abierto con el comprobante rechazado (V11)", (
     expect(h).not.toContain("Escríbenos por WhatsApp antes del");
     expect(h).not.toContain("Te quedan");
     expect(h).not.toContain("Subir comprobante");
+    // Su plazo para escribirnos ya pasó: no se le ofrece el enlace para escribir.
+    expect(h).not.toContain("Escribir por WhatsApp");
+    expect(h).not.toContain("https://wa.me/");
   });
 
   it("con el tope de 8 comprobantes (rechazos por monto incompleto) tampoco le pide subir otro", () => {
@@ -129,6 +134,59 @@ describe("«Mi pedido» · pedido abierto con el comprobante rechazado (V11)", (
     expect(h).not.toContain("Sube otro");
     expect(h).not.toContain("Te quedan");
     expect(h).toContain(TERCER_RECHAZO(fechaHoraCentro(VENCE)));
+  });
+});
+
+describe("«Mi pedido» · 3 comprobantes en revisión (pagó en partes)", () => {
+  const enRevision: ComprobanteDeRonda[] = [1, 2, 3].map((i) => ({
+    id: null, subido_en: `2026-12-0${i}T18:00:00Z`, estado: "en_revision", propio: false,
+  }));
+
+  // mi_pedido da LIMITE_COMPROBANTES por el tope de 3 en revisión, no por falta de intentos.
+  it.each([
+    ["antes de vencer", VENCE],
+    ["con la revisión después de vencer", VENCIO],
+  ])("%s: solo «en revisión», sin el texto de tope ni el de plazo vencido", (_, vence) => {
+    const h = html({
+      estado: "por_validar", paso: "comprobante_recibido",
+      pago: pago(3, { vence_en: vence, puede_subir: false, motivo_no_subir: "LIMITE_COMPROBANTES", ronda: enRevision }),
+    });
+    expect(h).toContain("tu pedido ya no vence");
+    expect(h).not.toContain("plazo para escribirnos");
+    expect(h).not.toContain("Ya no puedes subir comprobantes");
+    expect(h).not.toContain("Escribir por WhatsApp");
+  });
+});
+
+describe("«Mi pedido» · saldo de preventa sin intentos y vencido (días de gracia)", () => {
+  it("no promete que no se cancela ni da un plazo para escribir ya vencido", () => {
+    const h = html({
+      estado: "preventa_anticipo", paso: "liquidar_vencido", tipo: "preventa",
+      pago: pago(0, { concepto: "saldo", monto: 600, vence_en: AYER }),
+    });
+    expect(h).toContain(`Tu plazo venció; liquida o cancela antes del ${fechaHoraCentro(masDias(AYER, 3))}`);
+    expect(h).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
+    expect(h).toContain("Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp.");
+    expect(h).toContain("https://wa.me/527440001234?text=");
+    // D3: la marca «Me escribió a tiempo» solo protege el pago inicial.
+    expect(h).not.toContain("plazo para escribirnos");
+    expect(h).not.toContain("no se cancela hasta que lo resolvamos contigo");
+    expect(h).not.toContain(fechaHoraCentro(AYER));
+    expect(h).not.toContain("Subir comprobante");
+  });
+});
+
+describe("«Mi pedido» · pedido cancelado por plazo sin comprobante rechazado (F8/12)", () => {
+  it("«¿Ya habías transferido?»: sube tu comprobante antes del fin del tardío, sin datos para transferir", () => {
+    const h = cancelado("plazo", pago(3, { vence_en: VENCIO }));
+    expect(h).toContain("¿Ya habías transferido?");
+    expect(h).toContain(
+      `Si ya nos habías transferido $1,050.00, sube tu comprobante antes del ${fechaHoraCentro(TARDIO)}: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+    );
+    expect(h).toContain("Subir comprobante");
+    expect(h).not.toContain("No pudimos aceptar tu comprobante");
+    expect(h).not.toContain("Transfiere");
+    expect(h).not.toContain(fechaHoraCentro(VENCIO));
   });
 });
 

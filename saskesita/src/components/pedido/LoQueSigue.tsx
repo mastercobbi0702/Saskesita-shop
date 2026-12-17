@@ -150,7 +150,8 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
   // F13 (3d): el cargo del envío extra venció y el cron aún no lo cierra; lo atiende la tarjeta del mixto.
   if (!enRevision && pago.concepto === "envio_extra" && haVencido(pago.vence_en)) return null;
   const ultima = pago.rondas_previas.at(-1);
-  const limite = !pago.puede_subir && pago.motivo_no_subir === "LIMITE_COMPROBANTES";
+  // Con comprobantes en revisión el tope es el de 3 en revisión (pagó en partes), no falta de intentos.
+  const limite = !enRevision && !pago.puede_subir && pago.motivo_no_subir === "LIMITE_COMPROBANTES";
   if (!enRevision && !pago.puede_subir && !limite) return null;
 
   const titulo = enRevision
@@ -177,15 +178,19 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
   ]
     .filter(Boolean)
     .join(" ");
-  // Pedido abierto sin intentos y ya vencido: la tienda espera antes de cancelar (0047, D2 y D3).
-  const escribirVencido = mi.estado !== "cancelado" && haVencido(pago.vence_en);
+  const vencido = mi.estado !== "cancelado" && haVencido(pago.vence_en);
+  // Pago inicial abierto sin intentos y ya vencido: la tienda espera antes de cancelar (0047, D2 y D3).
+  // La marca «Me escribió a tiempo» solo protege el pago inicial (D3); el saldo vencido sigue su gracia.
+  const escribirVencido = vencido && (pago.concepto === "completo" || pago.concepto === "anticipo");
   const sinSubida =
     mi.estado === "cancelado"
       ? `Si ya nos habías transferido, escríbenos por WhatsApp${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""} con tu comprobante: ${queSigue}`
       : escribirVencido && pago.vence_en
         ? `Tu plazo para escribirnos venció el ${fechaHoraCentro(pago.vence_en)}. Si nos escribiste antes, tu pedido no se cancela hasta que lo resolvamos contigo.`
-        : // Borrador legal §4.6, «Tercer rechazo» (T&C 4.5).
-          `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
+        : vencido
+          ? "Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp."
+          : // Borrador legal §4.6, «Tercer rechazo» (T&C 4.5).
+            `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
   const avisoWa = enlaceWhatsApp(ctx.whatsapp, `Hola, ya subí mi comprobante del pedido ${mi.numero}.`);
 
   return (
