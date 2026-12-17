@@ -14,12 +14,25 @@
  *    repetido da la pista de Google, venga como error o con `identities=[]`;
  *  - con sesión va a /cuenta y sin sesión (confirmación por correo) a
  *    /revisa-tu-correo.
+ *
+ * B1 T10 · Contrato de `actualizarContrasena` y `solicitarRecuperacion`
+ * (F4/4, F4/6, F4/8, F9/3):
+ *  - cada error de Auth al cambiar la contraseña trae su mensaje por código
+ *    (`mensajeErrorContrasena`), también el de la 2FA pendiente;
+ *  - la contraseña corta se revisa en el servidor, sin tocar Auth;
+ *  - con éxito cierra TODAS las sesiones (`scope: "global"`) y luego va a
+ *    /login?reset=ok;
+ *  - /recuperar tiene su límite por IP.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
   signInWithPassword: vi.fn(),
   signUp: vi.fn(),
+  getUser: vi.fn(),
+  updateUser: vi.fn(),
+  signOut: vi.fn(),
+  resetPasswordForEmail: vi.fn(),
   getAuthenticatorAssuranceLevel: vi.fn(),
   rpc: vi.fn(),
   limitePorIp: vi.fn(),
@@ -38,6 +51,10 @@ vi.mock("@/lib/supabase/server", () => ({
     auth: {
       signInWithPassword: m.signInWithPassword,
       signUp: m.signUp,
+      getUser: m.getUser,
+      updateUser: m.updateUser,
+      signOut: m.signOut,
+      resetPasswordForEmail: m.resetPasswordForEmail,
       mfa: { getAuthenticatorAssuranceLevel: m.getAuthenticatorAssuranceLevel },
     },
     rpc: m.rpc,
@@ -49,7 +66,12 @@ vi.mock("@/lib/seguridad/rate-limit", () => ({
 }));
 vi.mock("@/lib/log", () => ({ log: vi.fn() }));
 
-import { iniciarSesion, registrarse } from "@/lib/auth/actions";
+import {
+  actualizarContrasena,
+  iniciarSesion,
+  registrarse,
+  solicitarRecuperacion,
+} from "@/lib/auth/actions";
 
 const CORREO = "ana@correo.mx";
 const DEMASIADOS = /^Demasiados intentos\. Espera/;
@@ -71,6 +93,11 @@ beforeEach(() => {
   for (const f of Object.values(m)) f.mockClear();
   m.signInWithPassword.mockReset();
   m.signUp.mockReset();
+  m.getUser.mockReset();
+  m.updateUser.mockReset();
+  m.signOut.mockReset();
+  m.signOut.mockResolvedValue({ error: null });
+  m.resetPasswordForEmail.mockReset();
   m.getAuthenticatorAssuranceLevel.mockReset();
   m.rpc.mockReset();
   m.limitePorIp.mockReset();
@@ -324,5 +351,96 @@ describe("registrarse · éxito", () => {
     await expect(registrarse({}, formulario(valido))).rejects.toThrow(
       "REDIRECT:/revisa-tu-correo",
     );
+  });
+});
+
+describe("actualizarContrasena · errores de Auth por código (T10)", () => {
+  const NUEVA = "OtraClave5678!";
+  const dosVeces = { contrasena: NUEVA, confirmar: NUEVA };
+
+  function cambioFallaCon(error: { code?: string; status?: number }) {
+    m.getUser.mockResolvedValue({ data: { user: { id: "u1" } }, error: null });
+    m.updateUser.mockResolvedValue({
+      data: { user: null },
+      error: { message: "Auth", ...error },
+    });
+  }
+
+  it("same_password: la nueva debe ser distinta de la anterior", async () => {
+    cambioFallaCon({ code: "same_password", status: 422 });
+    const r = await actualizarContrasena({}, formulario(dosVeces));
+    expect(r).toEqual({ error: "La contraseña nueva debe ser distinta de la anterior." });
+    expect(m.updateUser).toHaveBeenCalledWith({ password: NUEVA });
+    expect(m.signOut).not.toHaveBeenCalled();
+  });
+
+  it("weak_password: el mismo mensaje que en el registro", async () => {
+    cambioFallaCon({ code: "weak_password", status: 422 });
+    const r = await actualizarContrasena({}, formulario(dosVeces));
+    expect(r).toEqual({
+      error:
+        "Esa contraseña es fácil de adivinar. Usa al menos 8 caracteres y mezcla letras y números.",
+    });
+  });
+
+  it("insufficient_aal (2FA pendiente): pide el código de la aplicación de autenticación", async () => {
+    cambioFallaCon({ code: "insufficient_aal", status: 403 });
+    const r = await actualizarContrasena({}, formulario(dosVeces));
+    expect(r).toEqual({
+      error: "Antes de cambiarla, escribe el código de tu aplicación de autenticación.",
+    });
+    expect(m.signOut).not.toHaveBeenCalled();
+  });
+
+  it("reauthentication_needed: pide un enlace nuevo", async () => {
+    cambioFallaCon({ code: "reauthentication_needed", status: 400 });
+    const r = await actualizarContrasena({}, formulario(dosVeces));
+    expect(r).toEqual({
+      error: "Por seguridad, pide un enlace nuevo para cambiar tu contraseña.",
+    });
+  });
+
+  it("status 429 de Auth: «Demasiados intentos…»", async () => {
+    cambioFallaCon({ code: "over_request_rate_limit", status: 429 });
+    const r = await actualizarContrasena({}, formulario(dosVeces));
+    expect(r.error).toMatch(DEMASIADOS);
+  });
+});
+
+describe("actualizarContrasena · revisiones del servidor y éxito (T10)", () => {
+  it("7 caracteres (F4/4): pide 8 sin tocar Auth", async () => {
+    const r = await actualizarContrasena(
+      {},
+      formulario({ contrasena: "Abc1234", confirmar: "Abc1234" }),
+    );
+    expect(r).toEqual({ error: "La contraseña debe tener al menos 8 caracteres." });
+    expect(m.getUser).not.toHaveBeenCalled();
+    expect(m.updateUser).not.toHaveBeenCalled();
+  });
+
+  it("éxito (F9/3): cierra todas las sesiones y luego va a /login?reset=ok", async () => {
+    m.getUser.mockResolvedValue({ data: { user: { id: "u1" } }, error: null });
+    m.updateUser.mockResolvedValue({ data: { user: { id: "u1" } }, error: null });
+    await expect(
+      actualizarContrasena(
+        {},
+        formulario({ contrasena: "OtraClave5678!", confirmar: "OtraClave5678!" }),
+      ),
+    ).rejects.toThrow("REDIRECT:/login?reset=ok");
+    expect(m.signOut).toHaveBeenCalledWith({ scope: "global" });
+    expect(m.signOut.mock.invocationCallOrder[0]).toBeLessThan(
+      m.redirect.mock.invocationCallOrder[0],
+    );
+  });
+});
+
+describe("solicitarRecuperacion · límite por IP (F4/8, T10)", () => {
+  it("límite agotado: «Demasiados intentos…» sin mandar correo", async () => {
+    m.limitePorIp.mockResolvedValue(false);
+    const r = await solicitarRecuperacion({}, formulario({ correo: CORREO }));
+    expect(r.error).toMatch(DEMASIADOS);
+    expect(m.limitePorIp).toHaveBeenCalledWith("recuperar", 5, 300);
+    expect(m.resetPasswordForEmail).not.toHaveBeenCalled();
+    expect(m.redirect).not.toHaveBeenCalled();
   });
 });

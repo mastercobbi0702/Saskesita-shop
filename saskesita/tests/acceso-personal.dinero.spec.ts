@@ -16,6 +16,11 @@
  * almacén ajusta existencias con su propia sesión, el login vuelve al destino
  * exacto (y nunca a otro dominio) y una baja surte efecto al recargar.
  *
+ * T10 (F4/6, PANT-AUTH/6): con 2FA, la sesión que deja el enlace de
+ * recuperación es aal1. /restablecer pide antes el código (regla nuestra) y
+ * luego deja cambiar la contraseña. Una caracterización con supabase-js
+ * comprueba que GoTrue tampoco lo deja cambiar en aal1 (`insufficient_aal`).
+ *
  * Cada prueba crea su propia administradora con `crearAdmin()` (nunca se
  * enrola un factor en la sesión compartida de tests/.auth/admin.json), entra
  * por la pantalla con su propia IP (`nuevoContexto`) y `limpiarTodo` borra
@@ -25,7 +30,12 @@ import "./helpers/setup-ws";
 import type { BrowserContext, Page } from "@playwright/test";
 import { Client } from "pg";
 import { test, expect } from "./fixtures";
-import { admin, crearAdmin, crearUsuario } from "./helpers/clientes";
+import {
+  admin,
+  anonimo,
+  crearAdmin,
+  crearUsuario,
+} from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import {
   enrolarTotp,
@@ -497,5 +507,76 @@ test.describe("E2E · Acceso del personal", () => {
     } finally {
       await ctx.close();
     }
+  });
+
+  test("con 2FA, cambiar la contraseña desde el enlace pide antes el código (F4/6, T10)", async ({
+    browser,
+    baseURL,
+  }) => {
+    // Una espera de ventana nueva de hasta 30 s.
+    test.setTimeout(90_000);
+    const origen = new URL(baseURL!).origin;
+    const jefa = await crearAdmin();
+    const { secreto } = await enrolarTotp(jefa);
+    const nueva = "OtraClave5678!";
+
+    const { data, error } = await admin().auth.admin.generateLink({
+      type: "recovery",
+      email: jefa.email,
+    });
+    expect(error).toBeNull();
+    const h = data.properties?.hashed_token ?? "";
+    expect(h).not.toBe("");
+
+    const ctx = await nuevoContexto(browser);
+    const p = await ctx.newPage();
+    try {
+      // 1. El enlace deja una sesión aal1: /restablecer la manda al código.
+      await p.goto(`/auth/callback?token_hash=${h}&type=recovery`);
+      await expect(p).toHaveURL(
+        `${origen}/verificar-2fa?redirect=%2Frestablecer`,
+      );
+
+      // 2. Escribe el código y vuelve a /restablecer.
+      await esperarVentanaNueva();
+      await escribirCodigo(p, codigoTotp(secreto));
+      await expect(p).toHaveURL(`${origen}/restablecer`, { timeout: 15_000 });
+
+      // 3. Cambia la contraseña y llega a /login?reset=ok.
+      await p.getByLabel("Contraseña", { exact: true }).fill(nueva);
+      await p.getByLabel("Confirmar contraseña").fill(nueva);
+      await p.getByRole("button", { name: "Guardar contraseña" }).click();
+      await expect(p).toHaveURL(`${origen}/login?reset=ok`, {
+        timeout: 15_000,
+      });
+      await expect(p.getByText(/¡Contraseña actualizada!/)).toBeVisible();
+    } finally {
+      await ctx.close();
+    }
+
+    // La nueva contraseña entra.
+    const { error: errNueva } = await anonimo().auth.signInWithPassword({
+      email: jefa.email,
+      password: nueva,
+    });
+    expect(errNueva).toBeNull();
+  });
+
+  test("caracterización: GoTrue no deja cambiar la contraseña en aal1 con factor (T10)", async () => {
+    const jefa = await crearAdmin();
+    await enrolarTotp(jefa);
+
+    // Sesión nueva solo con contraseña: aal1, con el código pendiente.
+    const sb = anonimo();
+    const { error: errEntrar } = await sb.auth.signInWithPassword({
+      email: jefa.email,
+      password: jefa.password,
+    });
+    expect(errEntrar).toBeNull();
+    const { data: aal } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    expect(aal).toMatchObject({ currentLevel: "aal1", nextLevel: "aal2" });
+
+    const { error } = await sb.auth.updateUser({ password: "OtraClave5678!" });
+    expect(error?.code).toBe("insufficient_aal");
   });
 });

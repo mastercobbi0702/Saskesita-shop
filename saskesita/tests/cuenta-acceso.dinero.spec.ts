@@ -21,6 +21,11 @@
  * muestra «Conectado con Google». El botón real de Google no se puede pulsar
  * en local (no hay proveedor): queda fuera.
  *
+ * T10 (F4/6, F9/3, PANT-AUTH/6): el camino feliz de la recuperación. Con
+ * sesión abierta en dos aparatos, la clienta cambia la contraseña desde el
+ * enlace en uno, llega a /login?reset=ok y el otro aparato pierde la sesión
+ * (cierre global). La contraseña vieja ya no entra; la nueva, sí.
+ *
  * Cada prueba crea sus propias cuentas (MARCA), entra por la pantalla con su
  * propia IP (`nuevoContexto`) y `limpiarTodo` borra todo al final.
  */
@@ -332,6 +337,49 @@ test.describe("E2E · Acceso a Mi cuenta", () => {
     } finally {
       await pide.close();
       await abre.close();
+    }
+  });
+
+  test("Cambiar la contraseña con el enlace: cierra la sesión en todos los aparatos y solo entra la nueva (F4/6, F9/3, T10)", async ({ browser }) => {
+    const clienta = await crearUsuario();
+    const nueva = "OtraClave5678!";
+
+    const a = await nuevoContexto(browser);
+    const b = await nuevoContexto(browser);
+    try {
+      // 1. La clienta tiene sesión en dos aparatos (A y B).
+      const pa = await a.newPage();
+      await entrarPorPantalla(pa, clienta.email, clienta.password);
+      const pb = await b.newPage();
+      await entrarPorPantalla(pb, clienta.email, clienta.password);
+      await expect(pb).toHaveURL(/\/cuenta$/);
+
+      // 2. En A abre el enlace de recuperación y escribe la nueva dos veces.
+      const h = await hashDeEnlace("recovery", clienta.email);
+      await pa.goto(`/auth/callback?token_hash=${h}&type=recovery`);
+      await expect(pa).toHaveURL(/\/restablecer$/);
+      await pa.getByLabel("Contraseña", { exact: true }).fill(nueva);
+      await pa.getByLabel("Confirmar contraseña").fill(nueva);
+      await pa.getByRole("button", { name: "Guardar contraseña" }).click();
+      await expect(pa).toHaveURL(/\/login\?reset=ok$/, { timeout: 15_000 });
+      await expect(pa.getByText(/¡Contraseña actualizada!/)).toBeVisible();
+
+      // 3. B recarga /cuenta y ya no tiene sesión: termina en /login.
+      await pb.reload();
+      await expect(pb).toHaveURL(/\/login\?redirect=%2Fcuenta$/);
+
+      // 4. La contraseña vieja ya no entra; la nueva, sí.
+      await pa.getByRole("textbox", { name: "Correo" }).fill(clienta.email);
+      await pa.getByRole("textbox", { name: "Contraseña" }).fill(clienta.password);
+      await pa.getByRole("button", { name: "Iniciar sesión" }).click();
+      await expect(
+        pa.getByRole("main").getByRole("alert").filter({ hasText: /\S/ }),
+      ).toHaveText("Correo o contraseña incorrectos.");
+      await entrarPorPantalla(pa, clienta.email, nueva);
+      await expect(pa).toHaveURL(/\/cuenta$/);
+    } finally {
+      await a.close();
+      await b.close();
     }
   });
 

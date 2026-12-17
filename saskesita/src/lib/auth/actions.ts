@@ -5,7 +5,11 @@ import { redirect } from "next/navigation";
 import type { Provider } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { destinoConSegundoPaso, destinoTrasEntrar } from "@/lib/auth/destino";
-import { mensajeErrorLogin, mensajeErrorRegistro } from "@/lib/auth/mensajes";
+import {
+  mensajeErrorContrasena,
+  mensajeErrorLogin,
+  mensajeErrorRegistro,
+} from "@/lib/auth/mensajes";
 import { rutaInternaSegura } from "@/lib/auth/rutas";
 import { ipDeCabeceras, limitePorIp } from "@/lib/seguridad/rate-limit";
 import { normalizarCorreo } from "@/lib/validacion";
@@ -288,7 +292,14 @@ export async function actualizarContrasena(
 
   const { error } = await supabase.auth.updateUser({ password: contrasena });
   if (error) {
-    return { error: "No se pudo cambiar la contraseña. Intenta de nuevo." };
+    log("warn", "auth.password.fallo", {
+      userId: user.id,
+      codigo: error.code,
+      status: error.status,
+    });
+    // Mensaje por código (B1 T10): igual a la anterior, débil, 2FA pendiente
+    // (`insufficient_aal`), enlace viejo, 429… Lo desconocido sigue genérico.
+    return { error: mensajeErrorContrasena(error) };
   }
 
   log("info", "auth.password.actualizada", { userId: user.id });
