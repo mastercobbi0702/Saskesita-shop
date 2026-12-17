@@ -114,6 +114,15 @@ export function calcularResumen(e: EntradaResumen): Resumen {
   };
 }
 
+/**
+ * El saldo a favor cubre todo lo de hoy: el pedido queda pagado al confirmarlo
+ * (crear_pedido lo aprueba sin monto) y no aplica ningún plazo de pago (docs/legal
+ * §4.2 y §4.5; B2 T8, A/H10).
+ */
+export function saldoCubreTodo(r: Pick<Resumen, "aPagar" | "saldoAplicado">): boolean {
+  return r.aPagar === 0 && r.saldoAplicado > 0;
+}
+
 /** `items[].anticipo` del payload: solo viaja si supera el mínimo (§3.8); null = el mínimo. */
 export function anticipoParaEnviar(r: RenglonPreventa): number | null {
   return r.elegido > r.minimo ? r.elegido : null;

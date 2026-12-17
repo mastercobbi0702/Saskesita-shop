@@ -27,6 +27,17 @@ export function normalizarCorreo(crudo: string): string | null {
 }
 
 /**
+ * Teléfono de México para el WhatsApp de la contra entrega (A/H5): 10 dígitos,
+ * con o sin lada de país (+52 o 521) y con cualquier separador. Devuelve los
+ * 10 dígitos o `null`. Es el mismo criterio que `crear_pedido` (0046):
+ * `'^(521?)?[0-9]{10}$'` sobre los dígitos.
+ */
+export function telefonoMx(crudo: string): string | null {
+  const m = /^(?:521?)?(\d{10})$/.exec(crudo.replace(/\D/g, ""));
+  return m ? m[1] : null;
+}
+
+/**
  * CLABE interbancaria: 18 dígitos (3 de banco, 3 de plaza, 11 de cuenta y 1
  * verificador). El verificador sigue el algoritmo de Banxico: cada uno de los
  * 17 primeros dígitos se multiplica por los pesos 3, 7, 1 (cíclicos), se suma

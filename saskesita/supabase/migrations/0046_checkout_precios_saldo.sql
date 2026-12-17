@@ -183,6 +183,14 @@ begin
   if v_metodo = 'contra_entrega' and v_cp !~ '^39[3-9]\d{2}$' then
     raise exception 'CONTRA_ENTREGA_FUERA_ZONA';
   end if;
+  -- 0046 (T8, A/H5; T&C 5.3): con la tienda encendida, la contra entrega se
+  -- coordina por WhatsApp: 10 dígitos de México, con o sin +52 o 521 (el mismo
+  -- criterio que telefonoMx de src/lib/validacion.ts). Con la tienda apagada no
+  -- se exige (compatibilidad); la tienda web lo exige siempre.
+  if v_activo and v_metodo = 'contra_entrega'
+     and regexp_replace(coalesce(v_telefono, ''), '\D', '', 'g') !~ '^(521?)?[0-9]{10}$' then
+    raise exception 'TELEFONO_REQUERIDO';
+  end if;
 
   if v_uid is not null then select id into v_cliente_id from clientes where auth_user_id = v_uid limit 1; end if;
 

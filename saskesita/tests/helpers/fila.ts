@@ -105,8 +105,5 @@ export async function disponible(varianteId: string): Promise<number> {
   return r.d;
 }
 
-let nTel = 0;
-/** Teléfono de prueba único por corrida (10 dígitos, empieza con 5; no es de nadie). */
-export function telefonoPrueba(): string {
-  return `5${String(Date.now()).slice(-7)}${String(nTel++ % 100).padStart(2, "0")}`;
-}
+/** Vive en `siembra.ts` (B2 T8: `payloadPedido` lo usa con contra entrega); se reexporta aquí. */
+export { telefonoPrueba } from "./siembra";

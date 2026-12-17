@@ -3,7 +3,8 @@
  *  - «Antes de confirmar», la entrega estimada y «Quién te vende» van ANTES del botón;
  *  - las casillas nacen sin marcar, el error va junto a cada una y pasan axe;
  *  - con preventa y saldo aparece la casilla de la pena; con todo aceptado se
- *    crea el pedido y guarda las aceptaciones.
+ *    crea el pedido y guarda las aceptaciones;
+ *  - B2 T8: contra entrega con punto y WhatsApp, con los textos de §4.1 y §4.2.
  * Corre solo con PRUEBA_ENCENDIDO=1 (ver playwright.config.ts).
  */
 import "./helpers/setup-ws";
@@ -15,7 +16,7 @@ import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { apagarTienda, encenderTienda, PROVEEDOR_PRUEBA, revalidarConfig } from "./helpers/encendido";
 import { DB_URL } from "./helpers/limpieza";
-import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
+import { asegurarConfig, crearVariante, limpiarTodo, telefonoPrueba } from "./helpers/siembra";
 
 async function sql<T = Record<string, unknown>>(texto: string, valores: unknown[] = []): Promise<T[]> {
   const c = new Client({ connectionString: DB_URL });
@@ -174,6 +175,53 @@ test.describe("E2E · checkout legal con la tienda encendida (3h)", () => {
       .single();
     expect(data?.acepto_terminos_en).not.toBeNull();
     expect(data?.acepto_pena_preventa_en).not.toBeNull();
+  });
+
+  test("B2 T8 (A/H5, A/H10; F6/5): contra entrega con punto y WhatsApp — textos de §4.1 y §4.2 y el pedido se crea", async ({ page }) => {
+    const v = await crearVariante({ precio: 650, stock: 5 });
+    const email = `${MARCA}-legal-contra-entrega@saskesita.test`;
+    await alCheckout(page, [articulo(v.varianteId, 650)], email);
+
+    // §4.1: los textos de las formas de pago, con la tienda encendida.
+    await expect(
+      page.getByText(
+        "Al confirmar te damos los datos de la cuenta. Tienes 48 horas para pagar y subir tu comprobante en «Mi pedido»; te lo recordamos 24 horas antes de que venza. Nosotros no cobramos comisión; tu banco podría cobrarte la suya.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "Apartamos tu pedido 72 horas corridas, fines de semana incluidos. Coordinamos por WhatsApp y pagas al recibir, solo en efectivo.",
+      ),
+    ).toBeVisible();
+    await expect(page.getByText("Hoy pagas: $850.00.")).toBeVisible();
+
+    await page.getByRole("radio", { name: /Pago contra entrega/ }).check({ force: true });
+    await page.getByLabel("Punto de entrega").selectOption("Galerías Diana");
+    await expect(
+      page.getByText("Te escribimos por WhatsApp para acordar día y hora dentro de las 72 horas de tu apartado."),
+    ).toBeVisible();
+    // §4.2: con contra entrega no se paga hoy, sino al recibir, en efectivo (sin envío: $650).
+    await expect(page.getByText("Pagas al recibir, en efectivo: $650.00.")).toBeVisible();
+    await expect(page.getByText(/^Hoy pagas/)).toHaveCount(0);
+    await expect(page.getByText("A pagar hoy", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Pagas al recibir, en efectivo:", { exact: true })).toBeVisible();
+    await expect(page.getByText("Tu pedido quedará apartado 72 horas corridas.")).toBeVisible();
+
+    await page.getByRole("checkbox", { name: /Leí y acepto los Términos/ }).check();
+    await page.getByRole("checkbox", { name: /Leí el Aviso de privacidad/ }).check();
+    const tel = telefonoPrueba();
+    await page.getByRole("textbox", { name: "Teléfono (WhatsApp)" }).fill(`+52 ${tel}`);
+    await page.getByRole("button", { name: /Confirmar pedido/ }).click();
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
+    const numero = decodeURIComponent(page.url().split("/").pop()!.split("?")[0]);
+    const { data } = await admin()
+      .from("pedidos")
+      .select("metodo_pago, telefono, total, direccion_envio, acepto_terminos_en")
+      .eq("numero", numero)
+      .single();
+    expect(data).toMatchObject({ metodo_pago: "contra_entrega", telefono: tel, total: 650 });
+    expect((data!.direccion_envio as { punto_entrega?: string }).punto_entrega).toBe("Galerías Diana");
+    expect(data!.acepto_terminos_en).not.toBeNull();
   });
 
   test("B2 T7 (A/H1): el anticipo cambia antes de confirmar → aviso, casilla 2 desmarcada y sin pedido; al volver a marcarla se crea con el anticipo nuevo", async ({ page }) => {

@@ -16,6 +16,7 @@ import { errorDePrecio } from "@/lib/checkout/precio-cambio";
 import { dentroDelLimite, ipDeCabeceras, limitePorIp } from "@/lib/seguridad/rate-limit";
 import { capturarError } from "@/lib/observabilidad";
 import { esPuntoEntregaValido } from "@/lib/constantes";
+import { telefonoMx } from "@/lib/validacion";
 import type { MetodoPago, Paqueteria } from "@/types/database";
 
 /**
@@ -130,7 +131,15 @@ export async function crearPedidoAction(
     if (!esPuntoEntregaValido(puntoEntrega)) {
       return { ok: false, error: "Elige un punto de entrega en Acapulco." };
     }
+    // B2 T8 (A/H5; T&C 5.3): la entrega se coordina por WhatsApp. Desde la
+    // tienda web se exige siempre; crear_pedido, solo con la tienda encendida.
+    if (!telefonoMx(entrada.telefono ?? "")) {
+      return { ok: false, error: mensajeDeError("TELEFONO_REQUERIDO") };
+    }
   }
+  // El teléfono viaja en 10 dígitos si es de México (así cuenta igual en el
+  // tope por teléfono y el enlace de WhatsApp del panel); si no, como vino.
+  const telefono = telefonoMx(entrada.telefono ?? "") ?? (entrada.telefono?.trim() || null);
 
   // El uid lo verifica Supabase Auth; con service role, crear_pedido solo
   // respeta `auth_uid` del payload (0036 §B1 b).
@@ -142,7 +151,7 @@ export async function crearPedidoAction(
   const payload = {
     email: entrada.email,
     nombre: entrada.nombre,
-    telefono: entrada.telefono ?? null,
+    telefono,
     direccion: {
       nombre_destinatario:
         entrada.direccion.nombreDestinatario ?? entrada.nombre,
@@ -150,7 +159,7 @@ export async function crearPedidoAction(
       ciudad: entrada.direccion.ciudad,
       estado: entrada.direccion.estado,
       cp: entrada.direccion.cp,
-      telefono: entrada.direccion.telefono ?? entrada.telefono ?? null,
+      telefono: entrada.direccion.telefono ?? telefono,
       ...(puntoEntrega ? { punto_entrega: puntoEntrega } : {}),
     },
     paqueteria: entrada.paqueteria,

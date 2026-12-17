@@ -27,6 +27,7 @@ import {
   crearVariante,
   limpiarTodo,
   payloadPedido,
+  telefonoPrueba,
   type Variante,
 } from "../helpers/siembra";
 import type { ArticuloCarrito } from "@/lib/carrito/tipos";
@@ -348,6 +349,66 @@ describe.skipIf(!HAY_DB)("B2 T6 · crear_pedido compara lo que vio la clienta (A
           es_principal: true,
         },
       ]);
+    });
+  });
+});
+
+describe.skipIf(!HAY_DB)("B2 T8 · contra entrega pide WhatsApp con la tienda encendida (A/H5)", () => {
+  let figura: Variante;
+
+  beforeAll(async () => {
+    await asegurarConfig();
+    figura = await crearVariante({ precio: 650, stock: 5, nombre: `${MARCA} Figura T8` });
+  }, 120_000);
+
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  /** Contra entrega en Acapulco (CP 39300), con el teléfono que se pida; sin `esperado` ni casillas de más. */
+  const contraEntrega = (telefono: string | null, metodo = "contra_entrega"): Fila => ({
+    ...payloadPedido([{ variante_id: figura.varianteId, cantidad: 1 }], { metodo }),
+    telefono,
+    acepta_terminos: true,
+  });
+
+  it("1 · encendida, contra entrega sin teléfono o con «744»: TELEFONO_REQUERIDO y no queda pedido", async () => {
+    await revertido(async (c) => {
+      await encender(c);
+      for (const tel of [null, "", "744", "744 123 456"]) {
+        const p = contraEntrega(tel);
+        expect(await intentar(c, p), String(tel)).toMatchObject({ ok: false, codigo: "TELEFONO_REQUERIDO" });
+        const { rows } = await c.query("select count(*)::int as n from public.pedidos where email = $1", [p.email]);
+        expect(rows[0].n).toBe(0);
+      }
+    });
+  });
+
+  it("2 · encendida, contra entrega con «+52 744 123 4567» (o 521, o 10 dígitos): se crea", async () => {
+    await revertido(async (c) => {
+      await encender(c);
+      // Números únicos (el tope por teléfono no choca con otras corridas), en los tres formatos.
+      const t = () => telefonoPrueba().replace(/^(\d{3})(\d{3})(\d{4})$/, "$1 $2 $3");
+      for (const tel of [`+52 ${t()}`, `521 ${t()}`, telefonoPrueba()]) {
+        expect(await intentar(c, contraEntrega(tel)), tel).toMatchObject({ ok: true, r: { metodo_pago: "contra_entrega" } });
+      }
+    });
+  });
+
+  it("3 · apagada, contra entrega sin teléfono: se crea (compatibilidad)", async () => {
+    await revertido(async (c) => {
+      await apagar(c);
+      expect(await intentar(c, contraEntrega(null))).toMatchObject({ ok: true, r: { metodo_pago: "contra_entrega" } });
+    });
+  });
+
+  it("4 · encendida, transferencia sin teléfono: se crea", async () => {
+    await revertido(async (c) => {
+      await encender(c);
+      expect(await intentar(c, contraEntrega(null, "transferencia_manual"))).toMatchObject({
+        ok: true,
+        r: { metodo_pago: "transferencia_manual" },
+      });
     });
   });
 });

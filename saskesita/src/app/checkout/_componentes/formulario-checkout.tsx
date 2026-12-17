@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { useCarrito } from "@/lib/carrito/contexto";
 import { useRefrescoCarrito } from "@/lib/carrito/usar-refresco";
 import { pesos } from "@/lib/formato";
-import { esCorreoValido } from "@/lib/validacion";
+import { esCorreoValido, telefonoMx } from "@/lib/validacion";
 import {
   crearPedidoAction,
   previsualizarCuponAction,
@@ -19,7 +19,7 @@ import Boton from "@/components/ui/Boton";
 import FotoEnCamino from "@/components/tienda/FotoEnCamino";
 import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { calcularEnvio } from "@/lib/envio/tarifa";
-import { calcularResumen } from "@/lib/checkout/resumen";
+import { calcularResumen, saldoCubreTodo } from "@/lib/checkout/resumen";
 import { armarPedido } from "@/lib/checkout/payload";
 import { NOMBRE_PAQUETERIA } from "@/lib/checkout/entrega";
 import { ajustarCarrito, type AjustePreventa } from "@/lib/preventas/ajuste";
@@ -42,11 +42,16 @@ const PAQUETERIAS: { id: Paqueteria; nombre: string; dias: string }[] = [
   { id: "correos", nombre: "Correos de México", dias: "10–20 días hábiles" },
 ];
 
+/** Plazos que citan los textos de las formas de pago (los de Configuración). */
+type HorasPago = { transferencia: number; contraEntrega: number };
+
 const METODOS: {
   id: MetodoPago;
   titulo: string;
   etiqueta?: string;
   desc: string;
+  /** B2 T8 (A/H10): con la tienda encendida, el texto de docs/legal §4.1. */
+  descLegal?: (h: HorasPago) => string;
   soloAcapulco?: boolean;
 }[] = [
   {
@@ -61,12 +66,16 @@ const METODOS: {
     id: "transferencia_manual",
     titulo: "Transferencia manual",
     desc: "Te mostramos la CLABE y nos envías tu comprobante. Sin comisión.",
+    descLegal: (h) =>
+      `Al confirmar te damos los datos de la cuenta. Tienes ${h.transferencia} horas para pagar y subir tu comprobante en «Mi pedido»; te lo recordamos 24 horas antes de que venza. Nosotros no cobramos comisión; tu banco podría cobrarte la suya.`,
   },
   {
     id: "contra_entrega",
     titulo: "Pago contra entrega",
     etiqueta: "Solo Acapulco",
     desc: "Pagas al recibir tu pedido.",
+    descLegal: (h) =>
+      `Apartamos tu pedido ${h.contraEntrega} horas corridas, fines de semana incluidos. Coordinamos por WhatsApp y pagas al recibir, solo en efectivo.`,
     soloAcapulco: true,
   },
 ];
@@ -190,6 +199,10 @@ export default function FormularioCheckout({
   const envioGratis = subtotal >= config.umbralEnvioGratis;
   // Copia legal de la fase 3: solo con la tienda encendida (mapa §7).
   const legal = config.pedidoConfiableActivo;
+  const horasPago: HorasPago = {
+    transferencia: config.plazosPublicos?.transferencia_horas ?? 48,
+    contraEntrega: config.plazosPublicos?.contra_entrega_horas ?? 72,
+  };
   const pidePena = legal && saldoPosterior > 0;
   // La casilla de la pena vale para el anticipo y el saldo que leyó: si cambian,
   // se desmarca y se limpia su error (ajuste de estado durante el render).
@@ -278,6 +291,12 @@ export default function FormularioCheckout({
       );
     if (metodoPago === "contra_entrega" && !esPuntoEntregaValido(puntoEntrega))
       return setError("Elige un punto de entrega en Acapulco.");
+    // B2 T8 (A/H5; T&C 5.3): la entrega se coordina por WhatsApp.
+    if (metodoPago === "contra_entrega" && !telefonoMx(telefono)) {
+      setError("Para pago contra entrega necesitamos tu WhatsApp (10 dígitos).");
+      document.getElementById("telefono")?.focus();
+      return;
+    }
 
     if (legal) {
       const faltan: ErroresCasillas = {
@@ -493,14 +512,17 @@ export default function FormularioCheckout({
                 autoComplete="name"
               />
               <Campo
-                etiqueta="Teléfono"
+                etiqueta="Teléfono (WhatsApp)"
                 valor={telefono}
                 onChange={setTelefono}
                 placeholder="744 000 0000"
                 tipo="tel"
                 name="telefono"
+                id="telefono"
                 autoComplete="tel"
                 inputMode="tel"
+                // B2 T8 (A/H5): con contra entrega es obligatorio.
+                requerido={metodoPago === "contra_entrega"}
               />
             </div>
             <Campo
@@ -663,10 +685,15 @@ export default function FormularioCheckout({
                       </span>
                       <span className="block text-[12.5px] text-gris">
                         {bloqueadoPorPreventa
-                          ? "Las preventas se pagan por transferencia: tu anticipo aparta la pieza."
+                          ? legal
+                            ? // docs/legal §4.1 (con Mercado Pago, su variante).
+                              `Las preventas se apartan con anticipo por transferencia${mercadoPagoActivo ? " o con Mercado Pago" : ""}.`
+                            : "Las preventas se pagan por transferencia: tu anticipo aparta la pieza."
                           : deshabilitado
                             ? "Disponible solo si tu CP es de Acapulco."
-                            : m.desc}
+                            : legal && m.descLegal
+                              ? m.descLegal(horasPago)
+                              : m.desc}
                       </span>
                     </span>
                   </label>
@@ -702,9 +729,10 @@ export default function FormularioCheckout({
                     </option>
                   ))}
                 </select>
+                {/* docs/legal §4.1 «Debajo del punto de entrega» (B2 T8, A/H5). */}
                 <p className="mt-1 text-[12px] text-gris">
-                  Los horarios y días de entrega se coordinan contigo al
-                  confirmar el pedido.
+                  Te escribimos por WhatsApp para acordar día y hora dentro de
+                  las {horasPago.contraEntrega} horas de tu apartado.
                 </p>
               </div>
             )}
@@ -880,7 +908,8 @@ export default function FormularioCheckout({
           )}
 
           <div className="mt-1 flex justify-between text-[16px] text-tinta">
-            <span>A pagar hoy</span>
+            {/* B2 T8 (A/H10; docs/legal §4.2): con contra entrega se paga al recibir. */}
+            <span>{legal && metodoPago === "contra_entrega" ? "Pagas al recibir, en efectivo:" : "A pagar hoy"}</span>
             <b className="font-serif text-[20px]">{pesos(aPagarFinal)}</b>
           </div>
           {saldoPosterior === 0 && (
@@ -964,11 +993,14 @@ export default function FormularioCheckout({
           )}
           {legal && (
             <p className="mt-2 text-center text-[12px] text-gris">
-              {metodoPago === "contra_entrega"
-                ? "Al confirmar, apartamos tu pedido 72 horas."
-                : metodoPago === "mercadopago"
-                  ? "Al confirmar, te llevamos a Mercado Pago."
-                  : "Al confirmar, apartamos tus piezas y te damos los datos para pagar."}
+              {/* docs/legal §4.5: si el saldo a favor cubre todo, no hay pago que esperar. */}
+              {saldoCubreTodo(resumen)
+                ? "Al confirmar, apartamos tus piezas."
+                : metodoPago === "contra_entrega"
+                  ? `Al confirmar, apartamos tu pedido ${horasPago.contraEntrega} horas.`
+                  : metodoPago === "mercadopago"
+                    ? "Al confirmar, te llevamos a Mercado Pago."
+                    : "Al confirmar, apartamos tus piezas y te damos los datos para pagar."}
             </p>
           )}
           <Link
@@ -992,6 +1024,8 @@ function Campo({
   name,
   autoComplete,
   inputMode,
+  id,
+  requerido,
 }: {
   etiqueta: string;
   valor: string;
@@ -1004,6 +1038,10 @@ function Campo({
   autoComplete?: string;
   /** Teclado virtual sugerido en móvil (tel, numeric…). */
   inputMode?: HTMLAttributes<HTMLInputElement>["inputMode"];
+  /** Para llevar el foco al campo cuando falta (p. ej. el WhatsApp). */
+  id?: string;
+  /** Obligatorio según lo elegido: se anuncia con `aria-required`. */
+  requerido?: boolean;
 }) {
   return (
     <label className="mb-[14px] block">
@@ -1013,6 +1051,8 @@ function Campo({
       <input
         type={tipo}
         name={name}
+        id={id}
+        aria-required={requerido || undefined}
         autoComplete={autoComplete}
         inputMode={inputMode}
         value={valor}

@@ -224,7 +224,7 @@ describe("3h · crearPedidoAction", () => {
     "EMAIL_INVALIDO", "VARIANTE_INEXISTENTE", "VARIANTE_DUPLICADA", "SIN_STOCK", "DEMASIADOS_INTENTOS",
     "PREVENTA_SIN_CONTRA_ENTREGA", "CUPON_NO_APLICA_PREVENTA", "ANTICIPO_INVALIDO", "ANTICIPO_FUERA_DE_RANGO",
     "PREVENTA_SIN_FECHA", "DEMASIADOS_PEDIDOS_SIN_PAGO", "DEMASIADOS_PEDIDOS_ABIERTOS", "METODO_NO_DISPONIBLE",
-    "FALTA_ACEPTAR_TERMINOS", "FALTA_ACEPTAR_PENA_PREVENTA",
+    "FALTA_ACEPTAR_TERMINOS", "FALTA_ACEPTAR_PENA_PREVENTA", "TELEFONO_REQUERIDO",
   ])("el código %s de crear_pedido se traduce a su mensaje propio, sin alertar", async (codigo) => {
     admin.rpc.mockImplementation(async (n: string) =>
       n === "crear_pedido" ? { data: null, error: { code: "P0001", message: codigo } } : { data: null, error: null },
@@ -273,6 +273,46 @@ describe("B2 T6 · crearPedidoAction con PRECIO_CAMBIO (A/H1)", () => {
       precioCambio: true,
     });
     expect(m.capturarError).not.toHaveBeenCalled();
+  });
+});
+
+describe("B2 T8 · crearPedidoAction con contra entrega y WhatsApp (A/H5)", () => {
+  const CONTRA_ENTREGA: EntradaPedido = {
+    ...ENTRADA,
+    metodoPago: "contra_entrega",
+    direccion: { ...ENTRADA.direccion, puntoEntrega: "Zócalo de Acapulco" },
+  };
+  const payloadEnviado = () => {
+    const [, args] = admin.rpc.mock.calls.find(([n]) => n === "crear_pedido")!;
+    return (args as { payload: Record<string, unknown> }).payload;
+  };
+
+  it.each([
+    ["sin teléfono", undefined],
+    ["con un teléfono incompleto", "744"],
+  ])("%s: el mensaje del WhatsApp y la RPC no se llama (tienda apagada o encendida)", async (_caso, telefono) => {
+    for (const activo of [false, true]) {
+      m.obtenerConfigCheckout.mockResolvedValue({ pedidoConfiableActivo: activo, mercadoPagoActivo: false });
+      const r = await crearPedidoAction({ ...CONTRA_ENTREGA, telefono, aceptaTerminos: true, aceptaPrivacidad: true });
+      expect(r).toEqual({ ok: false, error: "Para pago contra entrega necesitamos tu WhatsApp (10 dígitos)." });
+    }
+    expect(admin.rpc).not.toHaveBeenCalledWith("crear_pedido", expect.anything());
+  });
+
+  it("con «+52 744 123 4567» viaja en 10 dígitos, también en la dirección", async () => {
+    const r = await crearPedidoAction({ ...CONTRA_ENTREGA, telefono: "+52 744 123 4567" });
+    expect(r).toMatchObject({ ok: true });
+    const payload = payloadEnviado();
+    expect(payload.telefono).toBe("7441234567");
+    expect((payload.direccion as { telefono: string }).telefono).toBe("7441234567");
+  });
+
+  it("con transferencia el teléfono sigue siendo opcional; si viene completo, también se normaliza", async () => {
+    expect(await crearPedidoAction(ENTRADA)).toMatchObject({ ok: true });
+    expect(payloadEnviado().telefono).toBeNull();
+    admin.rpc.mockClear();
+    expect(await crearPedidoAction({ ...ENTRADA, telefono: "744 123 4567" })).toMatchObject({ ok: true });
+    expect(payloadEnviado().telefono).toBe("7441234567");
   });
 });
 
