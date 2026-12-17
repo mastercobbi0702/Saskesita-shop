@@ -15,6 +15,7 @@ const acciones = vi.hoisted(() => ({
   prepararAdjuntoPanelAction: vi.fn(async () => ({ ok: false, error: "no" })),
   confirmarAdjuntoPanelAction: vi.fn(async () => ({ ok: true })),
   loViEnMiBancoAction: vi.fn(async () => ({ ok: true })),
+  registrarClientaEscribioAction: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock("@/lib/datos/acciones-revision", () => acciones);
 vi.mock("@/lib/datos/acciones-cancelacion", () => ({
@@ -45,11 +46,13 @@ import { AccionesEsperando } from "@/app/panel/validacion-pagos/_componentes/acc
 import { AccionesRonda } from "@/app/panel/validacion-pagos/_componentes/acciones-ronda";
 import { AdjuntarComprobante } from "@/app/panel/validacion-pagos/_componentes/adjuntar-comprobante";
 import { ExtenderEnBloque } from "@/app/panel/validacion-pagos/_componentes/extender-en-bloque";
+import { TarjetaEsperando } from "@/app/panel/validacion-pagos/_componentes/tarjeta-esperando";
 import { VisorComprobante } from "@/app/panel/validacion-pagos/_componentes/visor-comprobante";
 import { MarcarRecibida } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
 import { MensajesAccion } from "@/app/panel/_componentes/accion-panel";
+import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { boton, buscar, correrEfectos, esperar, montar, pulsar, reiniciar, texto } from "./_arnes-react";
 
 type Props = Record<string, unknown>;
@@ -262,6 +265,107 @@ describe("AccionesRonda · fecha obligatoria al reactivar o compensar (B3 T11, A
     expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(
       expect.objectContaining({ modo: "surtir", fechaTransferencia: null }),
     );
+  });
+});
+
+describe("Esperando pago · sin intentos y «Me escribió a tiempo» (B3 T12, A/H3)", () => {
+  const VENCE = "2026-12-20T18:00:00Z";
+  const ESCRIBIO = "2026-12-19T16:30:00Z";
+  const base = {
+    pago_id: "pg", pedido_id: "pd", numero: "SK-01000", tipo: "transferencia_manual", concepto: "completo",
+    monto: 500, esperando_aviso: false, pedido_estado: "pendiente_pago", vence_en: VENCE, rondas_rechazadas: 3,
+    ultimo_rechazo: "No se lee", previas: [], sin_subida: true, clienta_escribio_en: null,
+  };
+  const fila = (extra: Record<string, unknown> = {}) => ({ ...base, ...extra }) as never;
+  const SIN_INTENTOS =
+    `Sin intentos: ya no puede subir comprobantes desde el sitio. Si te escribe antes del ${fechaHoraPanel(VENCE)}, ` +
+    "márcalo y adjunta su comprobante. Si no te escribe, el pedido se cancela solo 72 h después de vencer.";
+  const CON_MARCA =
+    `Te escribió el ${fechaHoraPanel(ESCRIBIO)} y el pedido ya no se cancela solo: ` +
+    "adjunta su comprobante o cancélalo cuando lo resuelvas.";
+  const acciones_ = (f: never) => montar(AccionesEsperando, { fila: f });
+  const hora = (a: unknown) => campos(a, "input", (p) => p.type === "datetime-local")[0];
+  const nota = (a: unknown) => campos(a, "textarea")[0];
+
+  it("TarjetaEsperando sin intentos: lo dice y explica la marca y la espera de 72 h", () => {
+    const t = texto(montar(TarjetaEsperando, { fila: fila() }));
+    expect(t).toContain("Sin intentos · último motivo: No se lee");
+    expect(t).toContain(SIN_INTENTOS);
+    expect(t).not.toContain("Te escribió");
+  });
+
+  it("TarjetaEsperando con la marca: dice cuándo escribió y que ya no se cancela solo", () => {
+    const t = texto(montar(TarjetaEsperando, { fila: fila({ clienta_escribio_en: ESCRIBIO }) }));
+    expect(t).toContain(CON_MARCA);
+    expect(t).not.toContain(SIN_INTENTOS);
+  });
+
+  it("TarjetaEsperando con intentos no habla de la marca", () => {
+    const t = texto(montar(TarjetaEsperando, { fila: fila({ rondas_rechazadas: 2, sin_subida: false }) }));
+    expect(t).toContain("Intento 3 de 3 · último motivo: No se lee");
+    expect(t).not.toContain("Sin intentos");
+  });
+
+  it("AccionesEsperando sin intentos: «Me escribió a tiempo» en lugar de «Extender plazo»", () => {
+    const a = acciones_(fila());
+    expect(boton(a, "Me escribió a tiempo")).toBeDefined();
+    expect(boton(a, "Extender plazo")).toBeUndefined();
+    // Con intentos, como antes: se extiende y no hay marca.
+    reiniciar();
+    const b = acciones_(fila({ sin_subida: false, rondas_rechazadas: 2 }));
+    expect(boton(b, "Extender plazo")).toBeDefined();
+    expect(boton(b, "Me escribió a tiempo")).toBeUndefined();
+  });
+
+  it("el formulario pide la hora y una nota de 5 caracteres o más, y manda la hora en ISO", async () => {
+    const f = fila();
+    let a = acciones_(f);
+    pulsar(a, "Me escribió a tiempo");
+    a = acciones_(f);
+    expect(props(hora(a)).max).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+    expect(props(nota(a)).maxLength).toBe(500);
+
+    pulsar(a, "Guardar la marca");
+    await esperar();
+    a = acciones_(f);
+    expect(error(a)).toBe("Escribe la fecha y la hora de su mensaje.");
+
+    escribir(hora(a), "2026-12-19T10:30");
+    escribir(nota(a), "ok");
+    a = acciones_(f);
+    pulsar(a, "Guardar la marca");
+    await esperar();
+    a = acciones_(f);
+    expect(error(a)).toBe("Escribe una nota (5 caracteres o más).");
+    expect(acciones.registrarClientaEscribioAction).not.toHaveBeenCalled();
+
+    escribir(nota(a), "Me mandó su comprobante por WhatsApp");
+    a = acciones_(f);
+    pulsar(a, "Guardar la marca");
+    await esperar();
+    expect(confirmar).toHaveBeenCalledOnce();
+    expect(pedido()).toMatch(/ya no se cancela solo/);
+    expect(acciones.registrarClientaEscribioAction).toHaveBeenCalledWith({
+      pagoId: "pg",
+      escribioEn: new Date("2026-12-19T10:30").toISOString(),
+      nota: "Me mandó su comprobante por WhatsApp",
+    });
+  });
+
+  it("con la marca ya puesta no la ofrece otra vez ni ofrece extender", () => {
+    const a = acciones_(fila({ clienta_escribio_en: ESCRIBIO }));
+    expect(boton(a, "Me escribió a tiempo")).toBeUndefined();
+    expect(boton(a, "Extender plazo")).toBeUndefined();
+    // Adjuntar sigue: es como se resuelve el pedido marcado.
+    expect(buscar(a, (n) => n.type === AdjuntarComprobante)).toHaveLength(1);
+  });
+
+  it("la marca es solo del pago inicial (D3): el saldo de una preventa sin intentos no la ofrece", () => {
+    const f = fila({ concepto: "saldo", pedido_estado: "preventa_anticipo" });
+    expect(boton(acciones_(f), "Me escribió a tiempo")).toBeUndefined();
+    const t = texto(montar(TarjetaEsperando, { fila: f }));
+    expect(t).toContain("Sin intentos · último motivo");
+    expect(t).not.toContain("márcalo");
   });
 });
 

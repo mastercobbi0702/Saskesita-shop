@@ -29,9 +29,21 @@ export function etiquetaConcepto(concepto: ConceptoPago): string {
   return CONCEPTO[concepto];
 }
 
-/** «Intento n de 3» (las rondas por monto incompleto no cuentan; lo resuelve la vista). */
+/**
+ * «Intento n de 3», y «Sin intentos» desde el 3.er rechazo: la clienta ya no puede
+ * subir (B3 T12, V10). Las rondas por monto incompleto no cuentan; lo resuelve la vista.
+ */
 export function intentoDe(rondasRechazadas: number): string {
-  return `Intento ${Math.min(rondasRechazadas + 1, 3)} de 3`;
+  return rondasRechazadas >= 3 ? "Sin intentos" : `Intento ${rondasRechazadas + 1} de 3`;
+}
+
+/**
+ * Pago inicial (contado o anticipo) sin intentos: el único que lleva la marca «Me
+ * escribió a tiempo» y la espera de 72 h tras el plazo (0047, D2 y D3). El saldo
+ * de una preventa lo vence otro proceso.
+ */
+export function inicialSinIntentos(f: { sin_subida: boolean; concepto: ConceptoPago }): boolean {
+  return f.sin_subida && (f.concepto === "completo" || f.concepto === "anticipo");
 }
 
 /** Los comprobantes de legado no tienen `mime`: se mira la extensión. */

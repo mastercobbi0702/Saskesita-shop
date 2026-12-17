@@ -37,7 +37,9 @@ import {
   loViEnMiBancoAction,
   prepararAdjuntoPanelAction,
   rechazarRevisionAction,
+  registrarClientaEscribioAction,
 } from "@/lib/datos/acciones-revision";
+import { mensajeDeError } from "@/lib/errores/codigos";
 import { clienteFalso, servicioFalso } from "../helpers/panel-falso";
 
 const PAGO = "11111111-1111-4111-8111-111111111111";
@@ -152,6 +154,40 @@ describe("cerrarRevisionSinAvisoAction", () => {
       p_nota: "Ya lo aprobé en el SK-01020",
     });
     expect(m.after).not.toHaveBeenCalled();
+  });
+});
+
+describe("registrarClientaEscribioAction (B3 T12, A/H3)", () => {
+  it("llama registrar_clienta_escribio con la hora y la nota, sin disparar avisos", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    const r = await registrarClientaEscribioAction({
+      pagoId: PAGO,
+      escribioEn: "2026-12-19T16:30:00.000Z",
+      nota: "  Me mandó su comprobante por WhatsApp  ",
+    });
+    expect(r.ok).toBe(true);
+    expect(m.exigirMismoOrigen).toHaveBeenCalledTimes(1);
+    expect(sb.rpc).toHaveBeenCalledWith("registrar_clienta_escribio", {
+      p_pago_id: PAGO,
+      p_escribio_en: "2026-12-19T16:30:00.000Z",
+      p_nota: "Me mandó su comprobante por WhatsApp",
+    });
+    // Sin correo (D3): «Mi pedido» lo dice.
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("traduce PAGO_CON_INTENTOS", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ registrar_clienta_escribio: { data: null, error: { message: "PAGO_CON_INTENTOS" } } }),
+    );
+    const r = await registrarClientaEscribioAction({
+      pagoId: PAGO,
+      escribioEn: "2026-12-19T16:30:00.000Z",
+      nota: "Me escribió por WhatsApp",
+    });
+    expect(r).toEqual({ ok: false, codigo: "PAGO_CON_INTENTOS", error: mensajeDeError("PAGO_CON_INTENTOS") });
+    expect(r.ok ? "" : r.error).toMatch(/después de 3 rechazos/);
   });
 });
 

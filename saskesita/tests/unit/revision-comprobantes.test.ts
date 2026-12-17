@@ -40,10 +40,11 @@ describe("textos de la tarjeta", () => {
     expect(etiquetaConcepto("saldo")).toBe("Saldo de preventa");
     expect(etiquetaConcepto("envio_extra")).toBe("Envío de lo de existencia");
   });
-  it("el intento cuenta las rondas rechazadas y no pasa de 3", () => {
+  it("el intento cuenta las rondas rechazadas; con 3 o más ya no hay intentos (B3 T12, V10)", () => {
     expect(intentoDe(0)).toBe("Intento 1 de 3");
     expect(intentoDe(2)).toBe("Intento 3 de 3");
-    expect(intentoDe(5)).toBe("Intento 3 de 3");
+    expect(intentoDe(3)).toBe("Sin intentos");
+    expect(intentoDe(5)).toBe("Sin intentos");
   });
   it("reconoce un PDF por su MIME o, en legado, por la extensión", () => {
     expect(esPdf({ mime: "application/pdf", archivo_url: "x" })).toBe(true);

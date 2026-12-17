@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { AdjuntarComprobante } from "@/app/panel/validacion-pagos/_componentes/adjuntar-comprobante";
 import { requiereRol } from "@/lib/auth/roles";
 import { etiquetaConcepto, fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { obtenerPedido } from "@/lib/datos/admin";
@@ -77,6 +78,12 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
     (c) => c.estado_revision === "en_revision" && pendientes.has(c.pago_id),
   );
   const pagoAbierto = pedido.pagos.some((p) => p.estado === "pendiente" && !p.cerrado_en);
+  // B3 T12 (V9; T&C 4.7 y 4.8): «Esperando pago» no muestra pedidos cancelados; el
+  // comprobante que llegó por WhatsApp se adjunta aquí y pasa a «Pagos tardíos».
+  const pagoTardio =
+    pedido.estado === "cancelado" && !rondaEnRevision
+      ? pedido.pagos.find((p) => p.tipo === "transferencia_manual" && p.estado === "pendiente" && !p.cerrado_en)
+      : undefined;
   const cargoExtraPendiente = pedido.pagos.some(
     (p) => p.concepto === "envio_extra" && p.estado === "pendiente" && !p.cerrado_en,
   );
@@ -238,8 +245,10 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
         </div>
 
         <div className="space-y-6">
-          <section className={SECCION}>
-            <h2 className={TITULO}>Pagos</h2>
+          <section aria-labelledby="titulo-pagos" className={SECCION}>
+            <h2 id="titulo-pagos" className={TITULO}>
+              Pagos
+            </h2>
             {pedido.pagos.length === 0 ? (
               <p className="text-sm text-gris">Sin pagos registrados.</p>
             ) : (
@@ -266,9 +275,19 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
                 })}
               </ul>
             )}
+            {pagoTardio ? (
+              <div className="mt-4 space-y-2 border-t border-linea pt-4">
+                <p className="text-xs text-gris">
+                  ¿Te mandó su comprobante por WhatsApp? Adjúntalo: aparece en «Pagos tardíos» para reactivar o compensar.
+                </p>
+                <AdjuntarComprobante pagoId={pagoTardio.id} pedidoId={pedido.id} />
+              </div>
+            ) : null}
             {pagoAbierto ? (
               <Link
-                href={`/panel/validacion-pagos?${rondaEnRevision ? "" : "pestana=esperando&"}pedido=${pedido.id}`}
+                href={`/panel/validacion-pagos?${
+                  pedido.estado === "cancelado" ? "pestana=tardios&" : rondaEnRevision ? "" : "pestana=esperando&"
+                }pedido=${pedido.id}`}
                 className="mt-3 inline-block text-xs text-dorado-osc hover:underline"
               >
                 Ver en Comprobantes →

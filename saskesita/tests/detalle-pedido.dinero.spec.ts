@@ -2,7 +2,8 @@
  * E2E · Detalle del pedido (3i, spec pedido confiable §8.4): historial con avisos
  * y «marcar rebotado», rondas, accesos, reenviar y corregir el correo, cancelar
  * con destino y constancia, «la clienta canceló», llegada por renglón, cancelar
- * preventa y enviar lo de existencia. Verifica en la UI y en la BD LOCAL; siembra
+ * preventa, enviar lo de existencia y adjuntar el comprobante de WhatsApp de un
+ * pedido cancelado (B3 T12). Verifica en la UI y en la BD LOCAL; siembra
  * con las RPC de la 0036 y limpia por MARCA. Se salta sin Supabase local o sin
  * la sesión de admin.
  */
@@ -12,9 +13,16 @@ import { test, expect } from "./fixtures";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
-import { adjuntarArchivo, aprobarPorRpc, ESTADO_SESION, HAY_SESION_ADMIN, PNG_1X1 } from "./helpers/panel-cobro";
-import { conComprobante } from "./helpers/pedido-confiable";
-import { compensacionesDe, pedidoDe, pedir, rondaDe, sql } from "./helpers/pedido-y-pago";
+import {
+  adjuntarArchivo,
+  aprobarPorRpc,
+  ESTADO_SESION,
+  HAY_SESION_ADMIN,
+  PNG_1X1,
+  tarjetaDe,
+} from "./helpers/panel-cobro";
+import { conComprobante, vencerPago } from "./helpers/pedido-confiable";
+import { comprobantesDe, compensacionesDe, pedidoDe, pedir, rondaDe, sql } from "./helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
 
 test.use({ storageState: ESTADO_SESION });
@@ -378,5 +386,43 @@ test.describe("E2E · Detalle del pedido", () => {
     await expect(page.getByText(/Se canceló .* · la clienta canceló · Devolución recibida/)).toBeVisible();
     await expect(region(page, "Cancelar pedido")).toHaveCount(0);
     await expect(zona.getByText(salio)).toBeVisible();
+  });
+
+  test("un pedido cancelado por plazo recibe en «Pagos» el comprobante de WhatsApp y pasa a Pagos tardíos (B3 T12, V9)", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const v = await crearVariante({ precio: 545, stock: 4 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    // El camino real: el plazo vence y el proceso lo cancela con origen «plazo».
+    await vencerPago(p.pagoId);
+    await sql("select public.liberar_reservas_vencidas()");
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "plazo" });
+
+    await irA(page, `/panel/pedidos/${p.id}`);
+    const pagos = region(page, "Pagos");
+    await expect(
+      pagos.getByText(
+        "¿Te mandó su comprobante por WhatsApp? Adjúntalo: aparece en «Pagos tardíos» para reactivar o compensar.",
+      ),
+    ).toBeVisible();
+    await abrir(pagos, "Adjuntar comprobante de WhatsApp", "Archivo del comprobante");
+    await pagos
+      .getByLabel("Archivo del comprobante")
+      .setInputFiles({ name: "comprobante.png", mimeType: "image/png", buffer: PNG_1X1 });
+    await pagos.getByRole("button", { name: "Adjuntar" }).click();
+    await expect.poll(async () => (await rondaDe(p.pagoId)).length, { timeout: 20_000 }).toBe(1);
+    expect((await comprobantesDe(p.pagoId))[0]).toMatchObject({ origen: "panel", estado_revision: "en_revision" });
+    expect((await pedidoDe(p.id)).estado).toBe("cancelado");
+
+    // Con la ronda abierta ya no se ofrece adjuntar, y «Ver en Comprobantes» lleva a Pagos tardíos.
+    await recargar(page);
+    await expect(pagos.getByRole("button", { name: "Adjuntar comprobante de WhatsApp" })).toHaveCount(0);
+    await expect(async () => {
+      await pagos.getByRole("link", { name: "Ver en Comprobantes →" }).click({ timeout: 2_000 });
+      await expect(page).toHaveURL(/pestana=tardios/, { timeout: 5_000 });
+    }).toPass({ timeout: 30_000 });
+    await expect(tarjetaDe(page, p.numero)).toBeVisible();
+    await expect(tarjetaDe(page, p.numero).getByRole("button", { name: "✓ Reactivar" })).toBeVisible();
   });
 });

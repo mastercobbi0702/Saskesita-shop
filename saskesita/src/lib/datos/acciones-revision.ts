@@ -119,6 +119,27 @@ export async function cerrarRevisionSinAvisoAction(e: {
 }
 
 /**
+ * «Me escribió a tiempo» (B3 T12; 0047 §3, D3): la clienta sin intentos escribió
+ * antes de su plazo y el pedido ya no se cancela solo. La BD revisa el rol, la
+ * hora y la nota. Sin correo: «Mi pedido» lo dice.
+ */
+export async function registrarClientaEscribioAction(e: {
+  pagoId: string;
+  escribioEn: string;
+  nota: string;
+}): Promise<ResultadoPanel> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  return resolverRpc(
+    await supabase.rpc("registrar_clienta_escribio", {
+      p_pago_id: e.pagoId,
+      p_escribio_en: e.escribioEn,
+      p_nota: e.nota.trim(),
+    }),
+  );
+}
+
+/**
  * Paso 1 de «Adjuntar comprobante de WhatsApp» (spec §5): URL firmada de subida
  * con service role. El navegador sube directo (sin el límite de 1 MB de las
  * Server Actions) y luego llama a confirmarAdjuntoPanelAction.
