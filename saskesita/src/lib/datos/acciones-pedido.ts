@@ -11,6 +11,8 @@ import { mercadoPagoActivo, crearPreferencia } from "@/lib/pagos/mercadopago";
 import { fijarCookieAcceso } from "@/lib/acceso/cookie";
 import { codigoDe, mensajeDeError } from "@/lib/errores/codigos";
 import { errorDePreventa, type AjustePreventa } from "@/lib/preventas/estado";
+import { paraCrearPedido } from "@/lib/checkout/payload";
+import { errorDePrecio } from "@/lib/checkout/precio-cambio";
 import { dentroDelLimite, ipDeCabeceras, limitePorIp } from "@/lib/seguridad/rate-limit";
 import { capturarError } from "@/lib/observabilidad";
 import { esPuntoEntregaValido } from "@/lib/constantes";
@@ -20,15 +22,20 @@ import type { MetodoPago, Paqueteria } from "@/types/database";
  * Server Action para crear un pedido (spec pedido confiable §3.8). Llama a
  * `crear_pedido` (0036) con service role y el uid verificado con
  * `auth.getUser()`: la BD valida precios, stock, tarifas, anticipos y casillas.
- * No se confía en ningún importe del cliente: solo variante, cantidad y el
- * anticipo elegido, que la BD acota entre el mínimo y el total.
+ * No se confía en ningún importe del cliente para cobrar: la BD cobra lo suyo.
+ * Lo que vio la clienta (precio, anticipo mínimo y cifras) solo se compara: si
+ * no coincide al centavo, PRECIO_CAMBIO y no se crea el pedido (B2 T6, A/H1).
  */
 
 export interface ItemPedido {
   varianteId: string;
   cantidad: number;
+  /** Precio unitario que vio la clienta; crear_pedido lo compara al centavo (A/H1). */
+  precio: number;
   /** Anticipo elegido en pesos; solo si supera el mínimo (§3.8). null = el mínimo. */
   anticipo?: number | null;
+  /** Anticipo mínimo del renglón que vio la clienta (solo preventa). */
+  anticipoMinimo?: number | null;
 }
 
 export interface EntradaPedido {
@@ -48,6 +55,8 @@ export interface EntradaPedido {
   paqueteria: Paqueteria;
   metodoPago: MetodoPago;
   items: ItemPedido[];
+  /** Las cifras del resumen que aceptó (A/H1): total, lo de hoy antes del saldo y lo que paga hoy. */
+  esperado: { total: number; hoy: number; aPagar: number };
   /** Si el cliente con sesión quiere aplicar su saldo a favor al pago de hoy. */
   usarSaldo?: boolean;
   /** Código de cupón a aplicar (opcional; lo valida `crear_pedido`). */
@@ -63,7 +72,8 @@ export interface EntradaPedido {
 export type ResultadoPedido =
   | { ok: true; numero: string; urlPago: string | null }
   // Fase 5: con cierre, cupo o límite, el checkout ofrece ajustar el carrito.
-  | { ok: false; error: string; ajuste?: AjustePreventa };
+  // B2 T6: `precioCambio` cuando cambió un precio, un anticipo o el total (A/H1).
+  | { ok: false; error: string; ajuste?: AjustePreventa; precioCambio?: true };
 
 const MANTENIMIENTO =
   "La tienda está en mantenimiento. Inténtalo de nuevo en unos minutos.";
@@ -151,14 +161,10 @@ export async function crearPedidoAction(
     acepta_terminos: entrada.aceptaTerminos === true,
     acepta_privacidad: entrada.aceptaPrivacidad === true,
     acepta_pena_preventa: entrada.aceptaPenaPreventa === true,
-    items: entrada.items.map((i) => ({
-      variante_id: i.varianteId,
-      cantidad: Math.max(1, Math.floor(i.cantidad)),
-      // crear_pedido rechaza más de 2 decimales (ANTICIPO_INVALIDO): se redondea aquí.
-      ...(typeof i.anticipo === "number" && Number.isFinite(i.anticipo)
-        ? { anticipo: Math.round(i.anticipo * 100) / 100 }
-        : {}),
-    })),
+    // items (con precio, anticipo y anticipo mínimo) y esperado, redondeados a
+    // centavos: crear_pedido rechaza más de 2 decimales en el anticipo
+    // (ANTICIPO_INVALIDO) y compara lo demás al centavo (PRECIO_CAMBIO).
+    ...paraCrearPedido(entrada),
   };
 
   // Spec §3.1: un interbloqueo (40P01) aborta la transacción entera; se reintenta UNA vez.
@@ -173,6 +179,9 @@ export async function crearPedidoAction(
     const candidato =
       (!error.code || error.code === "P0001") && /^[A-Z][A-Z0-9_]{3,}$/.test(texto) ? texto : "";
     const codigo = codigoDe(candidato);
+    // B2 T6 (A/H1): qué cambió va en error.details; el checkout lo muestra (T7).
+    const precio = codigo ? errorDePrecio(codigo, error.details) : null;
+    if (precio) return { ok: false, error: precio, precioCambio: true };
     // Fase 5 (spec preventas §2): los números van en error.details.
     const preventa = codigo ? errorDePreventa(codigo, error.details) : null;
     if (preventa) return { ok: false, error: preventa.mensaje, ajuste: preventa.ajuste };

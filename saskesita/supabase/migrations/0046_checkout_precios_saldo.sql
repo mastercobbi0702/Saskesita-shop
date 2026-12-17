@@ -100,7 +100,8 @@ revoke all on table public.saldo_consumos from public, anon, authenticated, serv
 grant select on table public.saldo_consumos to service_role;
 
 -- Copia COMPLETA de crear_pedido de la 0040 (0040:193-455). Cambios marcados
--- con «0046»: el ciclo de saldo anota cada consumo. Sin revoke ni grant para
+-- con «0046»: el ciclo de saldo anota cada consumo (T2) y se compara al
+-- centavo lo que vio la clienta (T6, A/H1). Sin revoke ni grant para
 -- anon o authenticated: create or replace conserva el ACL (desde el activar de
 -- la 0036, solo service_role). El grant a service_role es idempotente.
 create or replace function public.crear_pedido(payload jsonb)
@@ -144,6 +145,10 @@ declare
   v_acepta_terminos boolean := coalesce((payload->>'acepta_terminos')::boolean, false);
   v_acepta_pena boolean := coalesce((payload->>'acepta_pena_preventa')::boolean, false);
   v_pago_id uuid; v_vence timestamptz; v_token text;
+  -- 0046 (T6, A/H1): lo que vio la clienta. Opcional: sin él no se compara.
+  v_esperado jsonb := payload->'esperado';
+  v_cambios jsonb := '[]';
+  v_hoy_monto numeric;
 begin
   -- 0036 (j): los avisos de creación son específicos; el genérico por cambio
   -- de estado (3f) no se dispara en esta transacción.
@@ -224,6 +229,12 @@ begin
     if not found then raise exception 'VARIANTE_INEXISTENTE'; end if;
     if v_prod.estado <> 'activo' then raise exception 'PRODUCTO_NO_DISPONIBLE'; end if;
     v_precio := coalesce(v_prod.precio_override, v_prod.precio_base);
+    -- 0046 (T6, A/H1; T&C 3.2): el precio que vio la clienta, al centavo (D8).
+    -- Se juntan todos los renglones que cambiaron y se avisa al final del ciclo.
+    if jsonb_typeof(v_item->'precio') = 'number' and round((v_item->>'precio')::numeric, 2) <> v_precio then
+      v_cambios := v_cambios || jsonb_build_object('producto', v_prod.nombre, 'variante_id', v_variante_id, 'campo', 'precio');
+      continue;
+    end if;
 
     if not v_prod.es_preventa then
       select stock_actual, stock_reservado
@@ -245,6 +256,13 @@ begin
       v_minimo := case when v_prod.anticipo_minimo_monto is not null
                        then least(round(v_prod.anticipo_minimo_monto * v_cantidad, 2), v_item_total)
                        else round(v_item_total * coalesce(v_prod.anticipo_pct, 100) / 100.0, 2) end;
+      -- 0046 (T6, A/H1): el anticipo mínimo que vio, antes de validar el anticipo
+      -- (si subió el mínimo, PRECIO_CAMBIO y no ANTICIPO_FUERA_DE_RANGO).
+      if jsonb_typeof(v_item->'anticipo_minimo') = 'number'
+         and round((v_item->>'anticipo_minimo')::numeric, 2) <> v_minimo then
+        v_cambios := v_cambios || jsonb_build_object('producto', v_prod.nombre, 'variante_id', v_variante_id, 'campo', 'anticipo');
+        continue;
+      end if;
       -- 0036 (d): el anticipo viaja en pesos con centavos; null = el mínimo (§9.1).
       if jsonb_typeof(coalesce(v_item->'anticipo', 'null'::jsonb)) = 'null' then
         v_anticipo := v_minimo;
@@ -265,6 +283,12 @@ begin
             v_minimo, v_prod.detalles_empaque,
             case when v_prod.es_preventa then greatest(public._fin_de_mes(v_prod.fecha_estimada_llegada), v_hoy) end);
   end loop;
+
+  -- 0046 (T6, A/H1): algún precio o anticipo mínimo cambió. La excepción deshace
+  -- el pedido y las reservas de este ciclo.
+  if jsonb_array_length(v_cambios) > 0 then
+    raise exception 'PRECIO_CAMBIO' using detail = jsonb_build_object('productos', v_cambios)::text;
+  end if;
 
   if v_tiene_preventa and v_metodo = 'contra_entrega' then
     raise exception 'PREVENTA_SIN_CONTRA_ENTREGA';
@@ -329,6 +353,22 @@ begin
       v_saldo_aplicado := v_saldo_aplicado + v_tomado;  -- 0046
     end loop;
     v_a_pagar := v_a_pagar - v_saldo_aplicado;
+  end if;
+
+  -- 0046 (T6, A/H1): las cifras que vio la clienta (total, lo de hoy antes del
+  -- saldo a favor y lo que paga hoy), al centavo (D8). Si otra cosa cambió (la
+  -- tarifa, el saldo que ya gastó otro pedido…), PRECIO_CAMBIO con las cifras
+  -- reales; la excepción deshace la reserva, el cupón, el saldo y sus consumos.
+  v_hoy_monto := v_total - v_saldo_total;
+  if jsonb_typeof(v_esperado) = 'object'
+     and ((jsonb_typeof(v_esperado->'total') = 'number'
+           and round((v_esperado->>'total')::numeric, 2) <> round(v_total, 2))
+       or (jsonb_typeof(v_esperado->'hoy') = 'number'
+           and round((v_esperado->>'hoy')::numeric, 2) <> round(v_hoy_monto, 2))
+       or (jsonb_typeof(v_esperado->'a_pagar') = 'number'
+           and round((v_esperado->>'a_pagar')::numeric, 2) <> round(v_a_pagar, 2))) then
+    raise exception 'PRECIO_CAMBIO' using detail = jsonb_build_object(
+      'productos', '[]'::jsonb, 'total', v_total, 'hoy', v_hoy_monto, 'a_pagar', v_a_pagar, 'envio', v_envio)::text;
   end if;
 
   update pedidos set subtotal = v_subtotal, envio_costo = v_envio, total = v_total, estado = v_estado,

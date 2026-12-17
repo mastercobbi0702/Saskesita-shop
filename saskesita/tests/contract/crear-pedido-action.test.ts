@@ -8,7 +8,10 @@
  *  - fija `sk_token` con la vida que da `abrir_acceso`;
  *  - `after(procesarAvisos({pedidoId}))` y NINGÚN correo directo;
  *  - con Mercado Pago, devuelve el enlace de pago;
- *  - los códigos de negocio se traducen con el `mensajeDeError` REAL (residual 3 de 3g).
+ *  - los códigos de negocio se traducen con el `mensajeDeError` REAL (residual 3 de 3g);
+ *  - B2 T6 (A/H1): manda el precio de cada renglón, el anticipo mínimo de la
+ *    preventa y las cifras que vio la clienta (`esperado`); con PRECIO_CAMBIO
+ *    devuelve el mensaje del producto y `precioCambio: true`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -59,9 +62,10 @@ const ENTRADA: EntradaPedido = {
   paqueteria: "estafeta",
   metodoPago: "transferencia_manual",
   items: [
-    { varianteId: "v1", cantidad: 1 },
-    { varianteId: "v2", cantidad: 1, anticipo: 450.556 },
+    { varianteId: "v1", cantidad: 1, precio: 600, anticipo: null },
+    { varianteId: "v2", cantidad: 1, precio: 999.999, anticipo: 450.556, anticipoMinimo: 300.004 },
   ],
+  esperado: { total: 1800, hoy: 1250.556, aPagar: 1250.556 },
 };
 
 function fakeAdmin(rpcs: Record<string, { data: unknown; error: unknown }>) {
@@ -126,9 +130,11 @@ describe("3h · crearPedidoAction", () => {
     const payload = (args as { payload: Record<string, unknown> }).payload;
     expect(payload).toMatchObject({ auth_uid: "u-1", acepta_terminos: true, acepta_privacidad: true, acepta_pena_preventa: true });
     expect(payload.items).toEqual([
-      { variante_id: "v1", cantidad: 1 },
-      { variante_id: "v2", cantidad: 1, anticipo: 450.56 },
+      { variante_id: "v1", cantidad: 1, precio: 600 },
+      { variante_id: "v2", cantidad: 1, precio: 1000, anticipo: 450.56, anticipo_minimo: 300 },
     ]);
+    // B2 T6: lo que vio la clienta, en centavos; crear_pedido lo compara al centavo.
+    expect(payload.esperado).toEqual({ total: 1800, hoy: 1250.56, a_pagar: 1250.56 });
     expect(admin.rpc).toHaveBeenCalledWith("abrir_acceso", { p_token: "skp_abc" });
     expect(m.fijarCookieAcceso).toHaveBeenCalledWith("SK-01023", "skp_abc", "2026-12-28T00:00:00Z");
     expect(m.after).toHaveBeenCalledTimes(1);
@@ -226,6 +232,46 @@ describe("3h · crearPedidoAction", () => {
     const r = await crearPedidoAction(ENTRADA);
     expect(r).toEqual({ ok: false, error: mensajeDeError(codigo) });
     expect(mensajeDeError(codigo)).not.toBe(mensajeDeError("NO_EXISTE_ESTE_CODIGO"));
+    expect(m.capturarError).not.toHaveBeenCalled();
+  });
+});
+
+describe("B2 T6 · crearPedidoAction con PRECIO_CAMBIO (A/H1)", () => {
+  const err = (details?: object) => ({
+    data: null,
+    error: { code: "P0001", message: "PRECIO_CAMBIO", ...(details ? { details: JSON.stringify(details) } : {}) },
+  });
+
+  it("con el producto en el detalle: su mensaje y precioCambio, sin alertar", async () => {
+    admin.rpc.mockImplementation(async (n: string) =>
+      n === "crear_pedido"
+        ? err({ productos: [{ producto: "Figura", variante_id: "v1", campo: "precio" }] })
+        : { data: null, error: null },
+    );
+    expect(await crearPedidoAction(ENTRADA)).toEqual({
+      ok: false,
+      error: "El precio de Figura cambió; revisa tu resumen antes de confirmar.",
+      precioCambio: true,
+    });
+    expect(m.capturarError).not.toHaveBeenCalled();
+    expect(admin.rpc).not.toHaveBeenCalledWith("abrir_acceso", expect.anything());
+  });
+
+  it("cambió el total (envío o saldo) o no hay detalle: el mensaje general y precioCambio", async () => {
+    admin.rpc.mockImplementation(async (n: string) =>
+      n === "crear_pedido" ? err({ productos: [], total: 900, hoy: 900, a_pagar: 900, envio: 250 }) : { data: null, error: null },
+    );
+    expect(await crearPedidoAction(ENTRADA)).toEqual({
+      ok: false,
+      error: mensajeDeError("PRECIO_CAMBIO"),
+      precioCambio: true,
+    });
+    admin.rpc.mockImplementation(async (n: string) => (n === "crear_pedido" ? err() : { data: null, error: null }));
+    expect(await crearPedidoAction(ENTRADA)).toEqual({
+      ok: false,
+      error: mensajeDeError("PRECIO_CAMBIO"),
+      precioCambio: true,
+    });
     expect(m.capturarError).not.toHaveBeenCalled();
   });
 });

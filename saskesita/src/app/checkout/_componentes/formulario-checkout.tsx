@@ -17,7 +17,8 @@ import Boton from "@/components/ui/Boton";
 import FotoEnCamino from "@/components/tienda/FotoEnCamino";
 import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { calcularEnvio } from "@/lib/envio/tarifa";
-import { anticipoParaEnviar, calcularResumen } from "@/lib/checkout/resumen";
+import { calcularResumen } from "@/lib/checkout/resumen";
+import { armarPedido } from "@/lib/checkout/payload";
 import { NOMBRE_PAQUETERIA } from "@/lib/checkout/entrega";
 import { ajustarCarrito, type AjustePreventa } from "@/lib/preventas/ajuste";
 import { ControlAnticipo } from "./control-anticipo";
@@ -256,15 +257,9 @@ export default function FormularioCheckout({
           aceptaTerminos,
           aceptaPrivacidad,
           aceptaPenaPreventa: pidePena && aceptaPena,
-          items: articulos.map((a) => {
-            const r = resumen.preventa.find((p) => p.varianteId === a.varianteId);
-            return {
-              varianteId: a.varianteId,
-              cantidad: a.cantidad,
-              // Solo si supera el mínimo (§3.8); null = el mínimo que calcula la BD.
-              anticipo: r ? anticipoParaEnviar(r) : null,
-            };
-          }),
+          // Renglones con el precio y el anticipo que vio, y las cifras del
+          // resumen: crear_pedido los compara al centavo (B2 T6, A/H1).
+          ...armarPedido(resumen, articulos),
         });
 
         if (resultado.ok) {
