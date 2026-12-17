@@ -4,7 +4,7 @@
  * pedido_recibido exige proveedor y versión de términos.
  */
 import { describe, expect, it } from "vitest";
-import { componer, PlantillaIncompleta } from "@/lib/avisos/plantillas/componer";
+import { componer, fechaHora, PlantillaIncompleta } from "@/lib/avisos/plantillas/componer";
 import { PLANTILLAS, TIPOS_AVISO } from "@/lib/avisos/plantillas";
 import { renderCompleto } from "../fixtures/render-aviso";
 
@@ -192,6 +192,67 @@ describe("plantillas de avisos", () => {
       "Se liberó un lugar en la preventa de Figura <b>Rosa</b>",
     );
     expect(() => PLANTILLAS.avisame_disponible({ ...r, datos: {} }, SITIO)).toThrow(PlantillaIncompleta);
+  });
+});
+
+// B3 T9 · A/H4 (T&C 5.5): en contra entrega «otra fecha» es para entregar, no para subir
+// un comprobante; y si se le pasó el apartado, puede escribir dentro de los 7 días.
+describe("B3 · plazo_extendido y cancelado_plazo de contra entrega (T&C 5.5)", () => {
+  const VENCE = "2026-12-04T18:00:00Z";
+  const TARDIO = "2026-12-11T18:00:00Z";
+  const base = renderCompleto();
+  const contraEntrega = (tipo: string, datos: Record<string, unknown>) =>
+    renderCompleto({
+      tipo,
+      datos,
+      pedido: { ...base.pedido!, metodo_pago: "contra_entrega", punto_entrega: "Zócalo de Acapulco", es_mixto: false },
+      pago: { ...base.pago!, tipo: "contra_entrega", monto: 300 },
+      renglones: [base.renglones[0]],
+      preventa: null,
+    });
+  const textoCompleto = (tipo: "plazo_extendido" | "cancelado_plazo", r: ReturnType<typeof renderCompleto>) =>
+    componer(PLANTILLAS[tipo](r, SITIO), r, { enlace: ENLACE, sitio: SITIO, paraTienda: false }).texto;
+
+  it("plazo_extendido de contra entrega: «Te dimos otra fecha», el apartado y el punto, sin CLABE", () => {
+    const r = contraEntrega("plazo_extendido", { pago_id: "p1", vence_en: VENCE });
+    const c = PLANTILLAS.plazo_extendido(r, SITIO);
+    expect(c.asunto).toBe("Te dimos otra fecha · SK-01023");
+    expect(c.parrafos.join(" ")).toContain(
+      `Tu pedido queda apartado hasta el ${fechaHora(VENCE)} · Punto: Zócalo de Acapulco. Te escribimos por WhatsApp para acordar la entrega.`,
+    );
+    expect(c.parrafos.join(" ")).not.toContain("comprobante");
+    expect(textoCompleto("plazo_extendido", r)).not.toContain("CLABE");
+  });
+
+  it("plazo_extendido de transferencia no cambia", () => {
+    const r = renderCompleto({ tipo: "plazo_extendido", datos: { pago_id: "p1", vence_en: VENCE } });
+    const c = PLANTILLAS.plazo_extendido(r, SITIO);
+    expect(c.asunto).toBe("Te dimos más tiempo para pagar · SK-01023");
+    expect(c.parrafos.join(" ")).toContain(`Ahora puedes subir tu comprobante hasta el ${fechaHora(VENCE)}.`);
+    expect(c.parrafos.join(" ")).toContain("CLABE");
+  });
+
+  it("cancelado_plazo de contra entrega: con tardio_hasta agrega «Si se te pasó, escríbenos…»", () => {
+    const r = contraEntrega("cancelado_plazo", { tardio_hasta: TARDIO });
+    const texto = PLANTILLAS.cancelado_plazo(r, SITIO).parrafos.join(" ");
+    expect(texto).toContain(
+      "Cancelamos tu pedido porque venció el apartado de 72 horas del pago contra entrega. Tus piezas vuelven a la venta.",
+    );
+    expect(texto).toContain(
+      `Si se te pasó, escríbenos por WhatsApp antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles, coordinamos la entrega.`,
+    );
+    expect(texto).not.toMatch(/comprobante|transferiste/);
+    expect(textoCompleto("cancelado_plazo", r)).not.toContain("CLABE");
+    // Sin tardio_hasta no promete una fecha que no hay.
+    const sin = PLANTILLAS.cancelado_plazo(contraEntrega("cancelado_plazo", {}), SITIO).parrafos.join(" ");
+    expect(sin).not.toContain("Si se te pasó");
+  });
+
+  it("cancelado_plazo de transferencia no lleva la frase de contra entrega", () => {
+    const r = renderCompleto({ tipo: "cancelado_plazo", datos: { tardio_hasta: TARDIO } });
+    const texto = PLANTILLAS.cancelado_plazo(r, SITIO).parrafos.join(" ");
+    expect(texto).toContain("no recibimos tu comprobante");
+    expect(texto).not.toMatch(/Si se te pasó|coordinamos la entrega/);
   });
 });
 

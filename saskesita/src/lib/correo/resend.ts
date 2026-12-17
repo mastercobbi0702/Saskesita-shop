@@ -36,9 +36,10 @@ interface OpcionesCorreo {
 }
 
 /**
- * Envía un correo. Devuelve `{ ok, status, codigo }` (`codigo` = el `name` del error de
- * Resend, p. ej. `concurrent_idempotent_requests`). Nunca lanza: un fallo de correo
- * no debe tumbar el flujo de negocio (el pedido ya se creó, etc.).
+ * Envía un correo. Devuelve `{ ok, status, codigo, id }` (`codigo` = el `name` del error de
+ * Resend, p. ej. `concurrent_idempotent_requests`; `id` = el del correo que Resend aceptó,
+ * para comprobar después su entrega). Nunca lanza: un fallo de correo no debe tumbar el
+ * flujo de negocio (el pedido ya se creó, etc.).
  */
 export async function enviarCorreo({
   para,
@@ -47,7 +48,7 @@ export async function enviarCorreo({
   texto,
   responderA,
   llaveIdempotencia,
-}: OpcionesCorreo): Promise<{ ok: boolean; status?: number; codigo?: string }> {
+}: OpcionesCorreo): Promise<{ ok: boolean; status?: number; codigo?: string; id?: string }> {
   const clave = process.env.RESEND_API_KEY;
   if (!clave) return { ok: false }; // correo desactivado
 
@@ -72,7 +73,15 @@ export async function enviarCorreo({
       signal: AbortSignal.timeout(8000),
     });
     let codigo: string | undefined;
-    if (!res.ok) {
+    let id: string | undefined;
+    if (res.ok) {
+      try {
+        const leido = (JSON.parse(await res.text()) as { id?: unknown }).id;
+        if (typeof leido === "string") id = leido;
+      } catch {
+        // el cuerpo no era JSON: sin id
+      }
+    } else {
       // Registramos el fallo para poder diagnosticarlo (p. ej. dominio del
       // remitente sin verificar en Resend). Sigue siendo best-effort: no rompe.
       const detalle = await res.text().catch(() => "");
@@ -88,7 +97,7 @@ export async function enviarCorreo({
         // el cuerpo no era JSON: sin código
       }
     }
-    return { ok: res.ok, status: res.status, ...(codigo ? { codigo } : {}) };
+    return { ok: res.ok, status: res.status, ...(codigo ? { codigo } : {}), ...(id ? { id } : {}) };
   } catch (e) {
     log("warn", "correo.envio_excepcion", {
       asunto,

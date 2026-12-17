@@ -43,6 +43,18 @@ describe("enviarCorreo (§3.8)", () => {
     simularFetch(500, "<html>no es JSON</html>");
     expect(await enviarCorreo(op)).toEqual({ ok: false, status: 500 });
     simularFetch(200, '{"id":"re_1","name":"no es un error"}');
+    expect(await enviarCorreo(op)).toEqual({ ok: true, status: 200, id: "re_1" });
+  });
+
+  // B3 T9 (base de inv:compra-pago/F13/6): con el id de Resend se puede comprobar la entrega.
+  it("en éxito devuelve el id de Resend; sin id o sin JSON, no inventa uno", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_de_prueba");
+    const op = { para: "a@ejemplo.test", asunto: "x", html: "x" };
+    simularFetch(200, '{"id":"re_123"}');
+    expect(await enviarCorreo(op)).toEqual({ ok: true, status: 200, id: "re_123" });
+    simularFetch(200, "no es JSON");
+    expect(await enviarCorreo(op)).toEqual({ ok: true, status: 200 });
+    simularFetch(200, '{"id":123}');
     expect(await enviarCorreo(op)).toEqual({ ok: true, status: 200 });
   });
 
