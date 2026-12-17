@@ -2,7 +2,7 @@
 
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { createClient } from "@/lib/supabase/server";
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import type { Paqueteria } from "@/types/database";
 import type { MedioConstancia } from "./acciones-cancelacion";
 import { contarPreventasAbiertas } from "./productos-admin";
@@ -42,7 +42,7 @@ export async function registrarLlegadaAction(pedidoId: string, itemIds: string[]
     await supabase.rpc("registrar_llegada", { p_pedido_id: pedidoId, p_item_ids: itemIds }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(pedidoId);
   }
   return r;
@@ -66,7 +66,7 @@ export async function cancelarPreventaAction(e: {
     }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(e.pedidoId);
   }
   return r;
@@ -171,7 +171,7 @@ export async function registrarLlegadaProductoAction(e: {
     }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues();
   }
   return r;
@@ -203,7 +203,7 @@ export async function cambiarFechaEstimadaAction(e: {
     }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues();
   }
   return r;
@@ -220,7 +220,7 @@ export async function cancelarPreventaProductoAction(e: {
     await supabase.rpc("cancelar_preventa_producto", { p_producto_id: e.productoId, p_nota: e.nota.trim() }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues();
   }
   return r;
@@ -238,7 +238,7 @@ export async function cerrarPreventaAhoraAction(productoId: string): Promise<Res
     .eq("id", productoId)
     .eq("es_preventa", true);
   if (error) return fallo("ERROR_DESCONOCIDO");
-  revalidateTag("productos", "max");
+  updateTag("productos");
   return { ok: true, datos: {} };
 }
 
@@ -273,6 +273,6 @@ export async function pasarAExistenciaAction(productoId: string): Promise<Result
     })
     .eq("id", productoId);
   if (error) return fallo("ERROR_DESCONOCIDO");
-  revalidateTag("productos", "max");
+  updateTag("productos");
   return { ok: true, datos: {} };
 }

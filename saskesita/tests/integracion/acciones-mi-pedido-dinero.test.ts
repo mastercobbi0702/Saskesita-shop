@@ -20,6 +20,7 @@ vi.mock("next/server", async (original) => ({
   ...(await original<typeof import("next/server")>()),
   after: (await import("../helpers/acciones-servidor")).after,
 }));
+vi.mock("next/cache", async () => (await import("../helpers/acciones-servidor")).moduloCache);
 vi.mock("@/lib/supabase/admin", async () => (await import("../helpers/acciones-servidor")).moduloAdmin);
 vi.mock("@/lib/auth/session", async () => (await import("../helpers/acciones-servidor")).moduloSesion);
 vi.mock("@/lib/avisos/procesar", async () => (await import("../helpers/acciones-servidor")).moduloProcesar);
@@ -51,12 +52,15 @@ describe.skipIf(!credencialesPresentes())("acciones de dinero y cancelación (3g
     expect(await cancelarCompraAction(p.numero, null, null)).toEqual({
       ok: false, error: "El código no es válido o ya venció.",
     });
+    expect(estado.etiquetas).toEqual([]);
     expect(await solicitarCodigoCancelacionAction(p.numero)).toEqual({ ok: true });
     await correrAfter();
     expect(estado.correos.at(-1)?.para).toBe(p.email);
     const r = await cancelarCompraAction(p.numero, ultimoCodigo(), null);
     expect(r.ok).toBe(true);
     expect(await pedidoDe(p.id)).toEqual({ estado: "cancelado", cancelado_origen: "clienta" });
+    // B2 T13: las piezas vuelven al inventario; la ficha se lee fresca ya.
+    expect(estado.etiquetas).toEqual(["productos"]);
     await correrAfter();
     expect(estado.procesados.length).toBeGreaterThan(0);
   });

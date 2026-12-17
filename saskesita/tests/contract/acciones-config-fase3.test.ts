@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
   crearClienteAdmin: vi.fn(),
   exigirMismoOrigen: vi.fn(),
   obtenerUsuarioAdmin: vi.fn(),
-  revalidateTag: vi.fn(),
+  updateTag: vi.fn(),
   after: vi.fn(),
   capturarError: vi.fn(),
 }));
@@ -19,7 +19,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
 vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: m.crearClienteAdmin }));
 vi.mock("@/lib/seguridad/origen", () => ({ exigirMismoOrigen: m.exigirMismoOrigen }));
 vi.mock("@/lib/auth/roles", () => ({ obtenerUsuarioAdmin: m.obtenerUsuarioAdmin }));
-vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: m.capturarError }));
@@ -118,7 +118,7 @@ describe("guardarConfigAction", () => {
       datos_despues: { clave: "proveedor", valor: normal },
       actor_auth_uid: "uid-jefa",
     });
-    expect(m.revalidateTag).toHaveBeenCalledWith("config", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("config");
   });
 
   it("de plazos mezcla solo las dos sub-claves legales con el valor actual", async () => {
@@ -276,8 +276,8 @@ describe("publicarTerminosAction (A.3: versiones inmutables)", () => {
       p_texto: "## 1. Quién te vende\nSaskesita.",
       p_incluye_pena_l2: true,
     });
-    expect(m.revalidateTag).toHaveBeenCalledWith("legales", "max");
-    expect(m.revalidateTag).toHaveBeenCalledWith("config", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("legales");
+    expect(m.updateTag).toHaveBeenCalledWith("config");
   });
 
   it("una versión que no es mayor que la vigente vuelve como VERSION_INVALIDA", async () => {
@@ -285,6 +285,6 @@ describe("publicarTerminosAction (A.3: versiones inmutables)", () => {
     expect(
       await publicarTerminosAction({ version: "1.0", texto: "## Términos\nTexto.", incluyePenaL2: false }),
     ).toMatchObject({ ok: false, codigo: "VERSION_INVALIDA" });
-    expect(m.revalidateTag).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
   });
 });

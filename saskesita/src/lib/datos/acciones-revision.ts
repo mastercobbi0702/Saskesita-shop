@@ -1,7 +1,7 @@
 "use server";
 
 import { createHash, randomUUID } from "node:crypto";
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import {
   EXTENSION_POR_MIME,
   esMimeComprobante,
@@ -71,7 +71,7 @@ export async function aprobarRevisionAction(e: {
   );
   if (r.ok) {
     // Surtir o reactivar descuenta inventario.
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(e.pedidoId);
   }
   return r;

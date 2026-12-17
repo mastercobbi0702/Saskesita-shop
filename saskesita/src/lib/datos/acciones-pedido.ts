@@ -1,5 +1,6 @@
 "use server";
 
+import { updateTag } from "next/cache";
 import { headers } from "next/headers";
 import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
@@ -213,6 +214,9 @@ export async function crearPedidoAction(
   } | null;
   if (!r?.numero) return { ok: false, error: "No se pudo crear el pedido." };
   const numero = r.numero;
+  // B2 T13 (CAT-06/8): el pedido ya apartó sus piezas. La ficha y el catálogo
+  // dejan de ofrecerlas al momento, no en hasta 60 s (R10: updateTag, no "max").
+  updateTag("productos");
 
   // Enlace privado (§4): la cookie dura lo mismo que el acceso que abrió crear_pedido.
   if (r.token) {

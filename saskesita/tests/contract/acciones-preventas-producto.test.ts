@@ -10,13 +10,13 @@ vi.mock("server-only", () => ({}));
 const m = vi.hoisted(() => ({
   createClient: vi.fn(),
   exigirMismoOrigen: vi.fn(),
-  revalidateTag: vi.fn(),
+  updateTag: vi.fn(),
   after: vi.fn(),
   contarPreventasAbiertas: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
 vi.mock("@/lib/seguridad/origen", () => ({ exigirMismoOrigen: m.exigirMismoOrigen }));
-vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
@@ -62,7 +62,7 @@ describe("llegada por producto", () => {
     const r = await vistaPreviaLlegadaAction({ varianteId: VARIANTE, piezas: 2 });
     expect(r).toMatchObject({ ok: true, datos: { disponible: 2, vista_previa: true } });
     expect(sb.rpc).toHaveBeenCalledWith("vista_previa_llegada_producto", { p_variante_id: VARIANTE, p_piezas_llegaron: 2 });
-    expect(m.revalidateTag).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
     expect(m.after).not.toHaveBeenCalled();
   });
 
@@ -75,7 +75,7 @@ describe("llegada por producto", () => {
       p_piezas_llegaron: 3,
       p_nota: "Caja 1 de 2",
     });
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
     expect(m.after).toHaveBeenCalledTimes(1);
   });
 
@@ -116,7 +116,7 @@ describe("fila y producto", () => {
       p_fecha: "2027-05-15",
       p_nota: undefined,
     });
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
     expect(m.after).toHaveBeenCalledTimes(1);
 
     const otro = clienteFalso();
@@ -136,7 +136,7 @@ describe("fila y producto", () => {
     const r = await cancelarPreventaProductoAction({ productoId: PRODUCTO, nota: " El fabricante canceló " });
     expect(r).toMatchObject({ ok: true, datos: { cancelados: 2, revisar_primero: ["SK-00001"] } });
     expect(sb.rpc).toHaveBeenCalledWith("cancelar_preventa_producto", { p_producto_id: PRODUCTO, p_nota: "El fabricante canceló" });
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
     expect(m.after).toHaveBeenCalledTimes(1);
   });
 });
@@ -156,7 +156,7 @@ describe("cerrar ahora y pasar a existencia (sesión de la administradora)", () 
     expect(atras).toBeLessThan(5_000);
     expect(sb.cadena.eq).toHaveBeenCalledWith("id", PRODUCTO);
     expect(sb.cadena.eq).toHaveBeenCalledWith("es_preventa", true);
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
   });
 
   it("la auxiliar no cierra ni pasa a existencia: ROL_INSUFICIENTE sin tocar productos", async () => {
@@ -194,6 +194,6 @@ describe("cerrar ahora y pasar a existencia (sesión de la administradora)", () 
       preventa_limite_por_persona: null,
     });
     expect(sb.cadena.eq).toHaveBeenCalledWith("id", PRODUCTO);
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
   });
 });

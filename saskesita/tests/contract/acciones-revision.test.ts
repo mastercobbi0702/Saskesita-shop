@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
   crearClienteAdmin: vi.fn(),
   exigirMismoOrigen: vi.fn(),
   firmaCoincide: vi.fn(),
-  revalidateTag: vi.fn(),
+  updateTag: vi.fn(),
   after: vi.fn(),
   capturarError: vi.fn(),
 }));
@@ -23,7 +23,7 @@ vi.mock("@/lib/archivos/firma-archivo", async (original) => ({
   ...(await original<typeof import("@/lib/archivos/firma-archivo")>()),
   firmaCoincide: m.firmaCoincide,
 }));
-vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: m.capturarError }));
@@ -73,7 +73,7 @@ describe("aprobarRevisionAction", () => {
       p_modo: "surtir",
       p_fecha_transferencia: undefined,
     });
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
     expect(m.after).toHaveBeenCalledTimes(1);
   });
 
@@ -92,7 +92,7 @@ describe("aprobarRevisionAction", () => {
     });
     expect(r).toMatchObject({ ok: false, codigo: "REVISION_CAMBIO" });
     expect(m.after).not.toHaveBeenCalled();
-    expect(m.revalidateTag).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
   });
 });
 

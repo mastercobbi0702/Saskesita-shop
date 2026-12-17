@@ -9,12 +9,12 @@ vi.mock("server-only", () => ({}));
 const m = vi.hoisted(() => ({
   createClient: vi.fn(),
   exigirMismoOrigen: vi.fn(),
-  revalidateTag: vi.fn(),
+  updateTag: vi.fn(),
   after: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
 vi.mock("@/lib/seguridad/origen", () => ({ exigirMismoOrigen: m.exigirMismoOrigen }));
-vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
@@ -128,7 +128,7 @@ describe("registrar, enviada, recibida y rechazar", () => {
       p_nota: "Llegó completa",
       p_punto_entrega: "Zócalo de Acapulco",
     });
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
     expect(m.after).toHaveBeenCalledTimes(1);
   });
 
@@ -138,7 +138,7 @@ describe("registrar, enviada, recibida y rechazar", () => {
     );
     const r = await marcarDevolucionRecibidaAction({ devolucionId: DEV, pedidoId: PEDIDO, nota: "x", puntoEntrega: null });
     expect(r).toMatchObject({ ok: false, codigo: "DEVOLUCION_NO_RECIBIBLE" });
-    expect(m.revalidateTag).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
     expect(m.after).not.toHaveBeenCalled();
   });
 

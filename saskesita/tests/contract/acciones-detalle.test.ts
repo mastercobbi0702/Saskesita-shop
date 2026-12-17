@@ -9,12 +9,12 @@ vi.mock("server-only", () => ({}));
 const m = vi.hoisted(() => ({
   createClient: vi.fn(),
   exigirMismoOrigen: vi.fn(),
-  revalidateTag: vi.fn(),
+  updateTag: vi.fn(),
   after: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
 vi.mock("@/lib/seguridad/origen", () => ({ exigirMismoOrigen: m.exigirMismoOrigen }));
-vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
@@ -59,7 +59,7 @@ describe("cancelarPedidoAction", () => {
       p_destino: "ofrecer_eleccion",
       p_constancia: undefined,
     });
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
     expect(m.after).toHaveBeenCalledTimes(1);
   });
 
@@ -108,7 +108,7 @@ describe("preventa", () => {
     m.createClient.mockResolvedValue(sb);
     await registrarLlegadaAction(PEDIDO, [R1]);
     expect(sb.rpc).toHaveBeenCalledWith("registrar_llegada", { p_pedido_id: PEDIDO, p_item_ids: [R1] });
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
   });
 
   it("sin disponible para apartar vuelve SIN_STOCK_PREVENTA", async () => {

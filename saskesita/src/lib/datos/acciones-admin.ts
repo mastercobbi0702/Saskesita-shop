@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { createClient } from "@/lib/supabase/server";
 import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-panel";
@@ -31,7 +31,7 @@ export async function registrarPagoEfectivoAction(pedidoId: string): Promise<Res
     await supabase.rpc("registrar_pago_contra_entrega", { p_pedido_id: pedidoId }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(pedidoId);
   }
   return r;
@@ -46,7 +46,7 @@ export async function entregarContraEntregaAction(pedidoId: string): Promise<Res
   const supabase = await createClient();
   const r = resolverRpc(await supabase.rpc("entregar_contra_entrega", { p_pedido_id: pedidoId }));
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(pedidoId);
   }
   return r;
@@ -74,6 +74,6 @@ export async function ajustarInventarioAction(
     return { ok: false, error: "No se pudo ajustar el inventario." };
   }
   // El ajuste cambia el stock visible en la tienda; invalidamos su caché.
-  revalidateTag("productos", "max");
+  updateTag("productos");
   return { ok: true, stock: (data as { stock_actual: number }).stock_actual };
 }

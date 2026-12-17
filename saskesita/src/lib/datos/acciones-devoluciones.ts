@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import { normalizarNumeroPedido, type TipoDevolucion } from "@/lib/reembolsos/presentacion";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { createClient } from "@/lib/supabase/server";
@@ -127,7 +127,7 @@ export async function marcarDevolucionRecibidaAction(e: {
   );
   if (r.ok) {
     // La revocación reingresa la pieza al inventario.
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(e.pedidoId);
   }
   return r;

@@ -13,6 +13,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { updateTag } from "next/cache";
 import { after } from "next/server";
 import {
   fijarCookieAcceso,
@@ -373,6 +374,8 @@ export async function cancelarCompraAction(
     p_item_ids: itemIds?.length ? itemIds : null,
   });
   if (!r.ok) return r;
+  // B2 T13 (CAT-10/2): las piezas vuelven al inventario; el catálogo las ofrece ya.
+  updateTag("productos");
   avisar();
   return { ok: true, total: r.d.total === true };
 }

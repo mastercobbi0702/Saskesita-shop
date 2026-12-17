@@ -9,14 +9,14 @@
  *
  * Ejercita la Server Action REAL contra la Supabase local con una sesión real
  * de administradora; solo se sustituye lo que exige el runtime de Next (el
- * cliente con cookies → cliente ya autenticado, `revalidateTag`, `server-only`).
+ * cliente con cookies → cliente ya autenticado, `updateTag`, `server-only`).
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const sesion = vi.hoisted(() => ({ cliente: null as unknown }));
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ revalidateTag: vi.fn() }));
+vi.mock("next/cache", () => ({ updateTag: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => sesion.cliente,
 }));

@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { createClient } from "@/lib/supabase/server";
 import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-panel";
@@ -47,7 +47,7 @@ export async function cancelarPedidoAction(e: {
   );
   if (r.ok) {
     // La cancelación libera stock → refrescamos la disponibilidad del catálogo.
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(e.pedidoId);
   }
   return r;
@@ -74,7 +74,7 @@ export async function registrarCancelacionClientaAction(e: {
     }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(e.pedidoId);
   }
   return r;

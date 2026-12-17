@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
@@ -35,9 +35,9 @@ async function cliente(): Promise<SupabaseClient> {
 }
 
 function refrescar(): void {
-  revalidateTag("productos", "max");
-  revalidateTag("franquicias", "max");
-  revalidateTag("fabricantes", "max");
+  updateTag("productos");
+  updateTag("franquicias");
+  updateTag("fabricantes");
 }
 
 export async function guardarEtiquetaAction(

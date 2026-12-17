@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
@@ -285,14 +285,14 @@ async function escribirClave(supabase: Cliente, clave: string, valor: unknown): 
 
   // La config (envío, datos bancarios, contacto, proveedor…) está cacheada con
   // el tag "config"; los documentos legales, con "legales".
-  revalidateTag("config", "max");
-  if (clave.startsWith("legal_")) revalidateTag("legales", "max");
+  updateTag("config");
+  if (clave.startsWith("legal_")) updateTag("legales");
   // Fase 6: la marquesina se cachea aparte (obtenerMarquesina).
-  if (clave === "portada") revalidateTag("portada", "max");
+  if (clave === "portada") updateTag("portada");
   // S6-4: cambia qué listan el catálogo y la búsqueda (fase 7b).
   if (clave === "mostrar_agotados") {
-    revalidateTag("productos", "max");
-    revalidateTag("catalogo", "max");
+    updateTag("productos");
+    updateTag("catalogo");
   }
   return { ok: true };
 }
@@ -413,8 +413,8 @@ export async function publicarTerminosAction(e: {
   );
   if (r.ok) {
     // /legal/terminos (3h) y la versión vigente de obtener_config_publica.
-    revalidateTag("legales", "max");
-    revalidateTag("config", "max");
+    updateTag("legales");
+    updateTag("config");
   }
   return r;
 }

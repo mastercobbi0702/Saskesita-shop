@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
   crearClienteAdmin: vi.fn(),
   exigirMismoOrigen: vi.fn(),
   obtenerUsuarioAdmin: vi.fn(),
-  revalidateTag: vi.fn(),
+  updateTag: vi.fn(),
   after: vi.fn(),
   capturarError: vi.fn(),
 }));
@@ -19,7 +19,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
 vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: m.crearClienteAdmin }));
 vi.mock("@/lib/seguridad/origen", () => ({ exigirMismoOrigen: m.exigirMismoOrigen }));
 vi.mock("@/lib/auth/roles", () => ({ obtenerUsuarioAdmin: m.obtenerUsuarioAdmin }));
-vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: m.capturarError }));
@@ -75,7 +75,7 @@ describe("guardarConfigAction · portada", () => {
       { clave: "portada", valor: { marquesina: [{ texto: "Envío gratis", inicio_en: null, fin_en: null }] } },
       { onConflict: "clave" },
     );
-    expect(m.revalidateTag).toHaveBeenCalledWith("portada", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("portada");
   });
 
   it("no guarda más de 4 avisos", async () => {
@@ -117,7 +117,7 @@ describe("destacarProductoAction", () => {
       [{ destacado_portada: true }, "id", "p1"],
     ]);
     for (const etiqueta of ["productos", "catalogo", "portada"]) {
-      expect(m.revalidateTag).toHaveBeenCalledWith(etiqueta, "max");
+      expect(m.updateTag).toHaveBeenCalledWith(etiqueta);
     }
   });
 
@@ -134,7 +134,7 @@ describe("guardarConfigAction · mostrar_agotados", () => {
     expect(await guardarConfigAction("mostrar_agotados", false)).toEqual({ ok: true });
     expect(upsert).toHaveBeenCalledWith({ clave: "mostrar_agotados", valor: false }, { onConflict: "clave" });
     for (const etiqueta of ["config", "productos", "catalogo"]) {
-      expect(m.revalidateTag).toHaveBeenCalledWith(etiqueta, "max");
+      expect(m.updateTag).toHaveBeenCalledWith(etiqueta);
     }
   });
 

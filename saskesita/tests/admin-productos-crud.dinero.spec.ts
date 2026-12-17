@@ -127,9 +127,8 @@ test.describe("E2E · CRUD de productos por el panel (crea/edita/desactiva de ve
     expect(inv!.stock_actual).toBe(5);
 
     // Catálogo PÚBLICO: buscando por su nombre aparece la tarjeta con el CTA
-    // accesible "Ver producto: …". La invalidación usa stale-while-revalidate
-    // (revalidateTag "max"): la PRIMERA visita puede servir la caché vieja y
-    // disparar el refresco en segundo plano → recargamos hasta ver lo fresco.
+    // accesible "Ver producto: …". Desde B2 T13 la acción invalida con
+    // `updateTag` (expira al momento, R10); la recarga queda solo como margen.
     await page.goto(`/catalogo?q=${encodeURIComponent(nombre)}`);
     await expect(async () => {
       await page.reload();

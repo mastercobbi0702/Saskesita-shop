@@ -11,7 +11,9 @@
  *  - los códigos de negocio se traducen con el `mensajeDeError` REAL (residual 3 de 3g);
  *  - B2 T6 (A/H1): manda el precio de cada renglón, el anticipo mínimo de la
  *    preventa y las cifras que vio la clienta (`esperado`); con PRECIO_CAMBIO
- *    devuelve el mensaje del producto y `precioCambio: true`.
+ *    devuelve el mensaje del producto y `precioCambio: true`;
+ *  - B2 T13 (CAT-06/8): con el pedido creado invalida `productos` con
+ *    `updateTag` (la ficha deja de vender la pieza al momento); con error, nada.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -29,9 +31,11 @@ const m = vi.hoisted(() => ({
   dentroDelLimite: vi.fn(),
   capturarError: vi.fn(),
   enviarCorreo: vi.fn(),
+  updateTag: vi.fn(),
 }));
 
 vi.mock("next/server", () => ({ after: m.after }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag, revalidateTag: vi.fn(), unstable_cache: <T,>(f: T) => f }));
 vi.mock("next/headers", () => ({
   headers: async () => new Headers({ origin: "https://tienda.test" }),
   cookies: async () => ({ get: () => undefined, set: vi.fn() }),
@@ -99,6 +103,7 @@ describe("3h · crearPedidoAction", () => {
     m.versionEsquema.mockRejectedValue(new Error("version_esquema: no existe"));
     expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: MANTENIMIENTO });
     expect(m.crearClienteAdmin).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
   });
 
   it("sin service role responde mantenimiento", async () => {
@@ -142,6 +147,9 @@ describe("3h · crearPedidoAction", () => {
     expect(m.procesarAvisos).toHaveBeenCalledWith({ pedidoId: "pedido-uuid" });
     expect(m.enviarCorreo).not.toHaveBeenCalled();
     expect(m.crearPreferencia).not.toHaveBeenCalled();
+    // B2 T13: el pedido apartó piezas; la ficha y el catálogo se leen frescos ya.
+    expect(m.updateTag).toHaveBeenCalledTimes(1);
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
   });
 
   it("Mercado Pago encendido: crea la preferencia con el monto y el plazo del servidor", async () => {
@@ -166,6 +174,8 @@ describe("3h · crearPedidoAction", () => {
     const r = await crearPedidoAction({ ...ENTRADA, metodoPago: "mercadopago" });
     expect(r).toEqual({ ok: true, numero: "SK-01023", urlPago: null });
     expect(m.capturarError).toHaveBeenCalledWith("pago.mp.iniciar_fallo", corte, { numero: "SK-01023" });
+    // El pedido existe aunque falle Mercado Pago: también invalida.
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
   });
 
   it("errores: los de negocio se traducen sin alertar; los inesperados alertan", async () => {
@@ -174,12 +184,14 @@ describe("3h · crearPedidoAction", () => {
     );
     expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: mensajeDeError("FALTA_ACEPTAR_TERMINOS") });
     expect(m.capturarError).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
 
     admin.rpc.mockImplementation(async (n: string) =>
       n === "crear_pedido" ? { data: null, error: { message: "algo raro" } } : { data: null, error: null },
     );
     expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: "No se pudo crear el pedido. Inténtalo de nuevo." });
     expect(m.capturarError).toHaveBeenCalledWith("pedido.crear.fallo_inesperado", expect.anything(), { codigo: "" });
+    expect(m.updateTag).not.toHaveBeenCalled();
   });
 
   it("un interbloqueo (40P01) se reintenta UNA vez; si se repite, mensaje genérico con alerta", async () => {
@@ -233,6 +245,7 @@ describe("3h · crearPedidoAction", () => {
     expect(r).toEqual({ ok: false, error: mensajeDeError(codigo) });
     expect(mensajeDeError(codigo)).not.toBe(mensajeDeError("NO_EXISTE_ESTE_CODIGO"));
     expect(m.capturarError).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
   });
 });
 
@@ -255,6 +268,7 @@ describe("B2 T6 · crearPedidoAction con PRECIO_CAMBIO (A/H1)", () => {
     });
     expect(m.capturarError).not.toHaveBeenCalled();
     expect(admin.rpc).not.toHaveBeenCalledWith("abrir_acceso", expect.anything());
+    expect(m.updateTag).not.toHaveBeenCalled();
   });
 
   it("cambió el total (envío o saldo) o no hay detalle: el mensaje general y precioCambio", async () => {
