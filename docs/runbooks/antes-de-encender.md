@@ -26,7 +26,8 @@ Archivos: `saskesita/supabase/migrations/0045_acceso_y_seguridad.sql` y su rever
 | Eventos de Mercado Pago | lee | — | — |
 | Fotos del catálogo (Storage `productos`) | sube, cambia y borra | — | — |
 
-- Nadie del personal escribe directo en el dinero ni en los datos personales de las clientas: eso va por las funciones de la base, que revisan el rol. Las existencias se ajustan solo con `ajustar_inventario` (pantalla Inventario).
+- Nadie del personal escribe directo en el dinero ni en los datos personales de las clientas: eso va por las funciones de la base, que revisan el rol.
+- Existencias: la auxiliar y el almacén no las escriben directo; las ajustan con `ajustar_inventario` (pantalla Inventario), que revisa que sean del personal. La administradora además las escribe directo, como el resto del catálogo (por ejemplo, al crear un producto).
 - «Cambia pedidos» es la política nueva `pedidos_update_personal` (UPDATE). La 0037 (`_pedidos_escritura_directa`) la limita a mover el estado según la matriz, la paquetería y la guía. No hay INSERT ni DELETE.
 - Boletín: el alta va solo por la función `suscribir_boletin`. `anon` pierde todo permiso sobre la tabla y `authenticated` pierde INSERT y UPDATE.
 - Cada integrante del personal sigue viendo su propia ficha y sus propias direcciones, como cualquier clienta.
@@ -98,22 +99,28 @@ Lo hace `antes-de-encender.sh`: respaldo del día, previas y `psql --single-tran
 
 ### Verificación (solo lectura)
 
-**1. Políticas.** Compara las políticas de las tablas que tocó la 0045 con la lista esperada. Esperado: **ninguna fila**. Cada fila dice qué política falta, sobra o tiene otro comando.
+**1. Políticas.** Compara **todas** las políticas de las 22 tablas que tocó la 0045, y las de Storage que nombran el depósito `productos` (las fotos del catálogo), con la lista esperada, sin importar cómo se llamen. Esperado: **ninguna fila**. Cada fila dice qué política falta, sobra o tiene otro comando. Una que sobra puede ser una creada a mano en el panel de Supabase: revísala antes de seguir. La lista vale justo después de la 0045; si una migración posterior de la cadena agrega políticas a estas tablas, su sección lo dice.
 
 ```sql
 with esperadas(tabla, politica, cmd) as (values
   ('categorias', 'categorias_admin_all', 'SELECT'),
   ('categorias', 'categorias_escribe_administradora', 'ALL'),
+  ('categorias', 'categorias_select_publico', 'SELECT'),
   ('productos', 'productos_admin_all', 'SELECT'),
   ('productos', 'productos_escribe_administradora', 'ALL'),
+  ('productos', 'productos_select_activos', 'SELECT'),
   ('variantes', 'variantes_admin_all', 'SELECT'),
   ('variantes', 'variantes_escribe_administradora', 'ALL'),
+  ('variantes', 'variantes_select_de_productos_activos', 'SELECT'),
   ('inventario', 'inventario_admin_all', 'SELECT'),
   ('inventario', 'inventario_escribe_administradora', 'ALL'),
+  ('inventario', 'inventario_select_de_productos_activos', 'SELECT'),
   ('fabricantes', 'fabricantes_admin_all', 'SELECT'),
   ('fabricantes', 'fabricantes_escribe_administradora', 'ALL'),
+  ('fabricantes', 'fabricantes_select_publico', 'SELECT'),
   ('franquicias', 'franquicias_admin_all', 'SELECT'),
   ('franquicias', 'franquicias_escribe_administradora', 'ALL'),
+  ('franquicias', 'franquicias_select_publico', 'SELECT'),
   ('cupones', 'cupones_admin_all', 'ALL'),
   ('promociones', 'promociones_admin_all', 'ALL'),
   ('reglas_descuento', 'reglas_descuento_admin_all', 'ALL'),
@@ -121,15 +128,30 @@ with esperadas(tabla, politica, cmd) as (values
   ('suscriptores', 'suscriptores_lee_administradora', 'SELECT'),
   ('suscriptores', 'suscriptores_borra_administradora', 'DELETE'),
   ('clientes', 'clientes_admin_all', 'SELECT'),
+  ('clientes', 'clientes_select_propio', 'SELECT'),
+  ('clientes', 'clientes_insert_propio', 'INSERT'),
+  ('clientes', 'clientes_update_propio', 'UPDATE'),
   ('direcciones', 'direcciones_admin_all', 'SELECT'),
+  ('direcciones', 'direcciones_select_propias', 'SELECT'),
+  ('direcciones', 'direcciones_insert_propias', 'INSERT'),
+  ('direcciones', 'direcciones_update_propias', 'UPDATE'),
+  ('direcciones', 'direcciones_delete_propias', 'DELETE'),
   ('cuenta_puntos', 'cuenta_puntos_admin_all', 'SELECT'),
+  ('cuenta_puntos', 'cuenta_puntos_select_propia', 'SELECT'),
   ('movimientos_puntos', 'movimientos_puntos_admin_all', 'SELECT'),
+  ('movimientos_puntos', 'movimientos_puntos_select_propios', 'SELECT'),
   ('saldos_a_favor', 'saldos_a_favor_admin_all', 'SELECT'),
+  ('saldos_a_favor', 'saldos_select_propios', 'SELECT'),
   ('pedidos', 'pedidos_admin_all', 'SELECT'),
   ('pedidos', 'pedidos_update_personal', 'UPDATE'),
+  ('pedidos', 'pedidos_select_propios', 'SELECT'),
   ('pagos', 'pagos_admin_all', 'SELECT'),
+  ('pagos', 'pagos_select_propios', 'SELECT'),
   ('pedido_items', 'pedido_items_admin_all', 'SELECT'),
+  ('pedido_items', 'pedido_items_select_propios', 'SELECT'),
   ('comprobantes', 'comprobantes_admin_all', 'SELECT'),
+  ('comprobantes', 'comprobantes_select_propios', 'SELECT'),
+  ('comprobantes', 'comprobantes_insert_propios', 'INSERT'),
   ('auditoria_pedidos', 'auditoria_pedidos_select_admin', 'SELECT'),
   ('mp_eventos_webhook', 'mp_eventos_webhook_select_admin', 'SELECT'),
   ('objects', 'productos_img_admin_insert', 'INSERT'),
@@ -139,15 +161,9 @@ with esperadas(tabla, politica, cmd) as (values
   select tablename::text as tabla, policyname::text as politica, cmd::text as cmd
     from pg_policies
    where (schemaname = 'public'
-          and tablename in ('categorias', 'productos', 'variantes', 'inventario', 'fabricantes',
-                            'franquicias', 'cupones', 'promociones', 'reglas_descuento', 'membresias',
-                            'suscriptores', 'clientes', 'direcciones', 'cuenta_puntos',
-                            'movimientos_puntos', 'saldos_a_favor', 'pedidos', 'pagos',
-                            'pedido_items', 'comprobantes', 'auditoria_pedidos', 'mp_eventos_webhook')
-          and (policyname like '%\_admin\_all' or policyname like '%\_escribe\_administradora'
-               or policyname like 'suscriptores\_%' or policyname like '%\_select\_admin'
-               or policyname = 'pedidos_update_personal'))
-      or (schemaname = 'storage' and tablename = 'objects' and policyname like 'productos\_img\_admin\_%')
+          and tablename in (select e.tabla from esperadas e where e.tabla <> 'objects'))
+      or (schemaname = 'storage' and tablename = 'objects'
+          and coalesce(qual, '') || ' ' || coalesce(with_check, '') ~ '''productos''')
 )
 select coalesce(e.tabla, r.tabla) as tabla, coalesce(e.politica, r.politica) as politica,
        case when r.politica is null then 'falta'
@@ -157,6 +173,16 @@ select coalesce(e.tabla, r.tabla) as tabla, coalesce(e.politica, r.politica) as 
   full join reales r on r.tabla = e.tabla and r.politica = e.politica
  where e.politica is null or r.politica is null or e.cmd <> r.cmd
  order by 1, 2;
+```
+
+**1b. Invariante: nadie del personal escribe con `es_admin()`.** Es el invariante de seguridad de la 0045. `es_admin()` acepta a cualquier integrante activo del personal, así que ninguna política de escritura (todo lo que no es SELECT) de `public` ni de Storage debe usarla. Revisa las condiciones, no los nombres: ve también una política creada a mano con cualquier nombre. Esperado: **ninguna fila**.
+
+```sql
+select schemaname, tablename, policyname, cmd
+  from pg_policies
+ where schemaname in ('public', 'storage') and cmd <> 'SELECT'
+   and (coalesce(qual, '') ~ 'es_admin\(\)' or coalesce(with_check, '') ~ 'es_admin\(\)')
+ order by 1, 2, 3;
 ```
 
 **2. Funciones nuevas y sus permisos.** Esperado: `true | false | true | false`.
@@ -186,7 +212,9 @@ select has_table_privilege('anon', 'public.suscriptores', 'select') as anon_lee,
 
 **5. Nada se encendió.** `select public.version_esquema();` da `36`.
 
-**6. Invariantes.** `saskesita/supabase/snippets/invariantes_pedido_confiable.sql` sale vacío.
+**6. Invariantes del dinero (pedido confiable).** No es el invariante de la 0045 (ese es el 1b): revisa que pedidos, pagos y existencias apartadas cuadren (I1 a I9, runbook 0036). Va aquí porque la 0045 agrega un trigger a `pedidos`. Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**.
+
+En la pila local salen 2 filas I4 que vienen de antes de la 0045 y que la 0045 no cambia: las variantes `c1000000-0000-0000-0000-000000000002` y `c1000000-0000-0000-0000-000000000008`, con «reservado 0, esperado 1». Son de los pedidos de ejemplo #1002 y #1005 de `0003_seed.sql`.
 
 ### Después del SQL: Supabase y Vercel (lo hace el usuario)
 
@@ -208,14 +236,22 @@ Claude pasa en el chat las direcciones exactas de cada pantalla.
 No hay pantalla para esto (decisión 4 del bloque). Se hace a mano en Supabase, con una de estas dos opciones:
 
 - **En la pantalla de Supabase:** Authentication → Users → la usuaria → quitar su factor de verificación en dos pasos («Remove MFA factor»; el nombre exacto del botón puede cambiar).
-- **En el SQL Editor** (esto sí escribe). Cambia `<correo>` por el de la dueña:
+- **En el SQL Editor** (esto sí escribe). Cambia `<correo>` por el de la dueña; da igual si lo escribes con mayúsculas.
 
-  ```sql
-  -- Cierra todas sus sesiones (también la que haya quedado abierta en el teléfono perdido)
-  -- y quita su factor. Sus datos no se tocan.
-  delete from auth.sessions where user_id = (select id from auth.users where email = '<correo>');
-  delete from auth.mfa_factors where user_id = (select id from auth.users where email = '<correo>');
-  ```
+  1. Confirma que es su cuenta. Esperado: una fila, con su correo.
+
+     ```sql
+     select id, email from auth.users where lower(email) = lower('<correo>');
+     ```
+  2. Cierra todas sus sesiones (también la que haya quedado abierta en el teléfono perdido) y quita su factor. Sus datos no se tocan. Esperado: una fila, `sesiones_cerradas | factores_quitados`, con `factores_quitados` en 1 o más. Las sesiones pueden ser 0 si no tenía ninguna abierta. Si `factores_quitados` sale en 0, ya no tenía factor o el correo no es el del paso 1.
+
+     ```sql
+     with cuenta as (select id from auth.users where lower(email) = lower('<correo>')),
+          sesiones as (delete from auth.sessions where user_id in (select id from cuenta) returning 1),
+          factores as (delete from auth.mfa_factors where user_id in (select id from cuenta) returning 1)
+     select (select count(*) from sesiones) as sesiones_cerradas,
+            (select count(*) from factores) as factores_quitados;
+     ```
 
 Después entra con su contraseña en el teléfono nuevo. Con `ENFORCE_2FA=1`, el panel la lleva a Seguridad para activar el factor otra vez. Si cree que alguien más vio su contraseña, la cambia en «¿Olvidaste tu contraseña?».
 
@@ -226,19 +262,21 @@ No hay pantalla para esto (decisión 5 del bloque). Se hace con SQL en el SQL Ed
 **Alta:**
 
 1. La persona se crea su cuenta en `https://saskesitashop.com.mx/registro` con su correo y confirma el correo.
-2. Se le da su rol: `'auxiliar'` o `'almacen'`, porque `'administradora'` es solo para la dueña. Esperado: `INSERT 0 1`. Si sale `INSERT 0 0`, la cuenta todavía no existe. Si sale «duplicate key», ya es del personal: usa el cambio de rol de abajo.
+2. Se le da su rol: `'auxiliar'` o `'almacen'`, porque `'administradora'` es solo para la dueña. El correo se compara sin mayúsculas. Esperado: una fila con su nombre, su correo, el rol y `activo` en `true`. Si no sale ninguna fila (en psql, `INSERT 0 0`), no hay una cuenta con ese correo: revisa que ya se haya registrado y que el correo esté bien escrito. Si sale «duplicate key», ya es del personal: usa el cambio de rol de abajo.
 
    ```sql
    insert into public.usuarios_admin (auth_user_id, nombre, email, rol, activo)
-   select id, '<Nombre>', email, 'auxiliar', true from auth.users where email = '<correo>';
+   select id, '<Nombre>', email, 'auxiliar', true from auth.users where lower(email) = lower('<correo>')
+   returning nombre, email, rol, activo;
    ```
 3. Cierra sesión y vuelve a entrar: cae en el panel con su menú. Con `ENFORCE_2FA=1`, primero la lleva a Seguridad para activar su verificación en dos pasos.
 
-**Baja** (esperado: `UPDATE 1`):
+**Baja.** Esperado: una fila con su correo, su rol y `activo` en `false`. Si no sale ninguna fila (en psql, `UPDATE 0`), ese correo no es del personal o está mal escrito.
 
 ```sql
 update public.usuarios_admin set activo = false
- where auth_user_id = (select id from auth.users where email = '<correo>');
+ where auth_user_id = (select id from auth.users where lower(email) = lower('<correo>'))
+returning email, rol, activo;
 ```
 
 Para reactivarla se usa la misma consulta con `activo = true`. Para cambiarle el rol se usa `set rol = 'almacen'` (o `'auxiliar'`). Su cuenta de clienta sigue existiendo: con la baja solo deja de ser del personal.
@@ -269,5 +307,7 @@ select to_regprocedure('public.soy_personal()') is null as sin_soy_personal,
 Pila local desde cero con `supabase db reset` (0001 a 0045):
 
 - La 0045 se aplicó dos veces seguidas, después la reversa y después otras dos veces. `tests/integracion/reversa-0045.test.ts` prueba que la reversa regresa las políticas de antes y que la 0045 las deja igual otra vez.
-- Las consultas de esta sección se corrieron en esa pila y dieron lo esperado.
+- `tests/integracion/runbook-0045.test.ts` corre en esa pila las consultas 1 a 4 de la verificación tal como están escritas aquí. Dan lo esperado, y la 1 y la 1b ven una política de más con cualquier nombre (la prueba la crea en una transacción que se deshace).
+- Las previas a y b (con la 0045 ya aplicada, la b da `false | false | 0045`) y la verificación 5 se corrieron a mano y dieron lo esperado. La c, que es informativa, da las 4 cuentas de prueba del personal. La 6 da las 2 filas I4 de los pedidos de ejemplo descritas arriba.
+- Las consultas del teléfono perdido, el alta y la baja se corrieron en esa pila con una cuenta de prueba, dentro de una transacción que se deshizo, y dieron lo esperado.
 - La regresión completa del cierre del bloque (unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida, la compilación y el presupuesto de rendimiento) quedó en verde. Las cifras están en el PR.

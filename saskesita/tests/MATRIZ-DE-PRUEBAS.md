@@ -3,11 +3,12 @@
 Suite de pruebas **end-to-end con Playwright** que verifica que cada botón,
 enlace, imagen, formulario y elemento de la tienda **funcione como debe**.
 
-- **Total al cerrar el bloque B1 «Acceso y seguridad» (16-12-2026, migración 0045): 2,905 pruebas en verde** ✅
-  - Vitest, 2,328: unit 851 · contract 356 · integración 939 · RLS 182. Se saltan 37 de integración, las que corren solas con `PRUEBA_ENCENDIDO`, `PRUEBA_ENSAYO` o `PRUEBA_CARGA` (ver `tests/README.md`).
+- **Total al cerrar el bloque B1 «Acceso y seguridad» (16-12-2026, migración 0045): 2,910 pruebas en verde** ✅
+  - Vitest, 2,333: unit 851 · contract 356 · integración 944 · RLS 182. Se saltan 37 de integración, las que corren solas con `PRUEBA_ENCENDIDO`, `PRUEBA_ENSAYO` o `PRUEBA_CARGA` (ver `tests/README.md`).
   - Playwright, 577: setup 2 · publico 244 · dinero 177 · cliente 21 · admin 92 · movil 9 · a11y 18 · encendido 14. La tienda encendida corre aparte, con `PRUEBA_ENCENDIDO=1 … --project encendido --workers 1`.
+  - Contra la línea base de la Tarea 0 de B1 (commit `317b94e`): unit 752 → 851 · contract 299 → 356 · integración 929 → 944 (se saltan 36 → 37) · RLS 158 → 182 · Playwright 542 → 577 (publico 236 → 244 · dinero 152 → 177 · a11y 17 → 18 · encendido 13 → 14; setup, cliente, admin y movil igual). Integración y RLS salen de la corrida de la Tarea 0; lo demás se contó en ese commit con `vitest list` y `playwright test --list`. No se quitó ninguna prueba. Dos cambiaron de nombre porque la 0045 cambió lo que revisan: `rls/etiquetas-catalogo` (ahora seis políticas) y `rls/pedido-confiable-escritura-directa` (el almacén ya no ve el pedido). La que se suma a las saltadas es `integracion/reversa-0045`, que corre sola con `PRUEBA_ENCENDIDO=1`.
   - Antes (jul 2026): 428 (280 E2E + 148 Vitest).
-- Lo nuevo de B1: permisos por rol del personal (`rls/personal-permisos-0045`), 2FA de punta a punta, roles por dirección, bajas y cierre de sesión (`acceso-personal.dinero`), registro, enlaces con `token_hash`, cambio de contraseña, Mis datos (`cuenta-acceso.dinero`), Mis direcciones (`mis-direcciones.encendido`, `integracion/direcciones-0045`) y mensajes de acceso (`contract/acciones-auth`, `unit/guardia-sesion`, `unit/destino-auth`).
+- Lo nuevo de B1: permisos por rol del personal (`rls/personal-permisos-0045`), 2FA de punta a punta, roles por dirección, bajas y cierre de sesión (`acceso-personal.dinero`), registro, enlaces con `token_hash`, cambio de contraseña, Mis datos (`cuenta-acceso.dinero`), Mis direcciones (`mis-direcciones.encendido`, `integracion/direcciones-0045`), la verificación del runbook de la 0045 (`integracion/runbook-0045`) y mensajes de acceso (`contract/acciones-auth`, `unit/guardia-sesion`, `unit/destino-auth`).
 - Cobertura ampliada (jul 2026): cupones, boletín, stock bajo, confirmación, preventa/puntos por UI, operación admin que MUTA (aprobar/rechazar pago, estados, CRUD de productos), login social, recuperación, SEO/JSON-LD, legales, salud y quick wins de urgencia/confianza.
 - Tecnología: `@playwright/test` (navegador Chromium real contra la app en
   `http://localhost:3000`).
