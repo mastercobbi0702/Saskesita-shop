@@ -106,6 +106,15 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
       testMatch: /.*\.encendido\.spec\.ts/,
     },
+
+    // B3 T14: subir el comprobante desde Safari de iPhone con la tienda encendida.
+    // Como "encendido", corre SOLA y solo con la variable (necesita webkit):
+    //   PRUEBA_ENCENDIDO=1 npx playwright test --project=encendido-movil --workers 1
+    {
+      name: "encendido-movil",
+      use: { ...devices["iPhone 13"] },
+      testMatch: /.*\.encendido-movil\.spec\.ts/,
+    },
   ],
 
   // Corremos contra el BUILD DE PRODUCCIÓN (no `next dev`): sin Fast Refresh ni
