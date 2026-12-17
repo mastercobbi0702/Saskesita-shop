@@ -1,0 +1,166 @@
+/**
+ * B3 T13 · «Mi pedido»: lo que ve la clienta después de cada rechazo (V11, A/H3).
+ * El aviso de rechazo dice cuántos intentos quedan (en singular con 1) y, sin
+ * intentos, solo el motivo y el texto legal del tercer rechazo (§4.6), o que su
+ * plazo para escribirnos ya venció. En un pedido cancelado manda la ventana del
+ * tardío (`cancelacion.tardio_hasta`), nunca el `vence_en` ya pasado.
+ * Sin jsdom: HTML estático, con los módulos de cliente y de servidor simulados.
+ */
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
+vi.mock("@/lib/datos/acciones-mi-pedido", () => ({
+  prepararSubidaAction: vi.fn(),
+  confirmarSubidaAction: vi.fn(),
+  pedirCodigoConfirmacionAction: vi.fn(),
+  elegirCompensacionAction: vi.fn(),
+  reclamarCreditoAction: vi.fn(),
+  solicitarCodigoCancelacionAction: vi.fn(),
+  cancelarCompraAction: vi.fn(),
+  solicitarDevolucionAction: vi.fn(),
+  confirmarRecibidoAction: vi.fn(),
+  pedirEnvioExistenciaAction: vi.fn(),
+}));
+vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/datos/acciones-pedido", () => ({ iniciarPagoMercadoPagoAction: vi.fn() }));
+
+import { LoQueSigue, type ContextoMiPedido } from "@/components/pedido/LoQueSigue";
+import type { MiPedido, OrigenCancelacion, PagoMiPedido, RondaPrevia } from "@/lib/mi-pedido/tipos";
+import { fechaHoraCentro } from "@/lib/plazos/formato";
+
+const WA = "+52 744 000 1234";
+/** Chip del panel: ya trae su punto final. */
+const MOTIVO = "El monto del comprobante no coincide con el de tu pedido.";
+const VENCE = "2099-01-01T18:00:00Z";
+const VENCIO = "2020-01-01T18:00:00Z";
+const TARDIO = "2099-01-08T18:00:00Z";
+const TERCER_RECHAZO = (cuando: string) =>
+  `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${cuando}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
+
+const rechazos = (n: number, motivo: string | null = MOTIVO): RondaPrevia[] =>
+  Array.from({ length: n }, (_, i) => ({
+    ronda: i + 1, estado: "rechazado", motivo_rechazo: motivo, revisado_en: "2026-12-01T18:00:00Z",
+  }));
+
+/** Pago inicial rechazado `3 - restantes` veces; sin intentos, la BD ya no deja subir. */
+const pago = (restantes: number, extra: Partial<PagoMiPedido> = {}): PagoMiPedido => ({
+  concepto: "completo", tipo: "transferencia_manual", monto: 1050, vence_en: VENCE,
+  puede_subir: restantes > 0, motivo_no_subir: restantes > 0 ? null : "LIMITE_COMPROBANTES",
+  puede_reemplazar: false, intentos_restantes: restantes,
+  ronda: [], rondas_previas: rechazos(3 - restantes), ...extra,
+});
+
+const base = {
+  numero: "SK-01023", estado: "pendiente_pago", paso: "esperando_pago", tipo: "contado",
+  metodo_pago: "transferencia_manual", creado_en: "2026-11-28T18:00:00Z", linea: [],
+  renglones: [{
+    id: "r1", producto_nombre: "Figura Sakura", variante_desc: null, cantidad: 1, precio_unitario: 850,
+    es_preventa: false, anticipo_monto: 0, saldo_monto: 0, llegada_prometida: null, llegada_registrada_en: null,
+    cancelado_en: null, cancelacion_causa: null, detalles_empaque: null,
+  }],
+  totales: { subtotal: 850, descuento: 0, envio: 200, total: 1050, saldo_aplicado: 0, pagado: 0, por_pagar_ahora: 1050 },
+  pago: pago(3), datos_bancarios: null,
+  envio: { destinatario: "QA", calle: null, colonia: "Centro", ciudad: "Acapulco", cp: "39300",
+           punto_entrega: null, paqueteria: "estafeta", guia: null, guia_existencia: null },
+  cancelacion: null, compensaciones: [],
+  cancelar: { puede_cancelar: false, solo_preventa: false, cancelar_hasta: null, devolucion: null },
+  mixto_atrasado: null, terminos: { version: "1.0", aceptados_en: "2026-11-28T18:00:00Z" },
+  contacto: { correo_enmascarado: "qa***@ejemplo.test", telefono_ultimos4: "0001", horario: null },
+  por_sesion: false,
+} as MiPedido;
+
+const ctx: ContextoMiPedido = { activo: true, whatsapp: WA, graciaDias: 3, haySesion: false };
+const html = (mi: Partial<MiPedido>) => renderToStaticMarkup(createElement(LoQueSigue, { mi: { ...base, ...mi }, ctx }));
+
+const cancelado = (origen: OrigenCancelacion, p: PagoMiPedido) =>
+  html({
+    estado: "cancelado", paso: "cancelado", pago: p,
+    cancelacion: { motivo: null, cancelado_en: "2099-01-01T18:30:00Z", origen, tardio_hasta: TARDIO },
+  });
+
+describe("«Mi pedido» · pedido abierto con el comprobante rechazado (V11)", () => {
+  it("con 2 intentos: el motivo, la fecha para subir otro y los intentos, sin doble punto", () => {
+    const h = html({ pago: pago(2) });
+    expect(h).toContain(
+      `No pudimos aceptar tu comprobante: ${MOTIVO} Sube otro antes del ${fechaHoraCentro(VENCE)}. Te quedan 2 intentos.`,
+    );
+    expect(h).not.toContain("..");
+    expect(h).toContain("Subir comprobante");
+  });
+
+  it("un motivo escrito a mano sin punto se cierra con punto", () => {
+    const h = html({ pago: pago(2, { rondas_previas: rechazos(1, "No se lee el monto") }) });
+    expect(h).toContain(`No pudimos aceptar tu comprobante: No se lee el monto. Sube otro antes del ${fechaHoraCentro(VENCE)}.`);
+  });
+
+  it("con 1 intento: «Te queda 1 intento.» (nunca «Te quedan 1 intentos»)", () => {
+    const h = html({ pago: pago(1) });
+    expect(h).toContain(`Sube otro antes del ${fechaHoraCentro(VENCE)}. Te queda 1 intento.`);
+    expect(h).not.toContain("Te quedan 1 intentos");
+  });
+
+  it("sin intentos y antes de vencer: solo el motivo, y luego el texto legal del tercer rechazo con WhatsApp", () => {
+    const h = html({ pago: pago(0) });
+    expect(h).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
+    expect(h).not.toContain("Sube otro");
+    expect(h).not.toContain("Te quedan");
+    expect(h).toContain(TERCER_RECHAZO(fechaHoraCentro(VENCE)));
+    expect(h).toContain("https://wa.me/527440001234?text=");
+    expect(h).not.toContain("Subir comprobante");
+  });
+
+  it("sin intentos y ya vencido: dice que su plazo para escribirnos venció, sin pedirle escribir antes de una fecha pasada", () => {
+    const h = html({ pago: pago(0, { vence_en: VENCIO }) });
+    expect(h).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
+    expect(h).toContain(
+      `Tu plazo para escribirnos venció el ${fechaHoraCentro(VENCIO)}. Si nos escribiste antes, tu pedido no se cancela hasta que lo resolvamos contigo.`,
+    );
+    expect(h).not.toContain("Escríbenos por WhatsApp antes del");
+    expect(h).not.toContain("Te quedan");
+    expect(h).not.toContain("Subir comprobante");
+  });
+
+  it("con el tope de 8 comprobantes (rechazos por monto incompleto) tampoco le pide subir otro", () => {
+    const h = html({
+      pago: pago(3, { puede_subir: false, motivo_no_subir: "LIMITE_COMPROBANTES", rondas_previas: rechazos(1) }),
+    });
+    expect(h).not.toContain("Sube otro");
+    expect(h).not.toContain("Te quedan");
+    expect(h).toContain(TERCER_RECHAZO(fechaHoraCentro(VENCE)));
+  });
+});
+
+describe("«Mi pedido» · pedido cancelado con el comprobante rechazado (tardío)", () => {
+  it("cancelado por plazo y con intentos: la fecha es la del tardío, no el vence_en ya pasado", () => {
+    const h = cancelado("plazo", pago(2, { vence_en: VENCIO }));
+    expect(h).toContain(
+      `No pudimos aceptar tu comprobante: ${MOTIVO} Sube otro antes del ${fechaHoraCentro(TARDIO)}. Te quedan 2 intentos.`,
+    );
+    expect(h).not.toContain(fechaHoraCentro(VENCIO));
+    expect(h).toContain("Subir comprobante");
+  });
+
+  it("cancelado por plazo y sin intentos: escríbenos antes del fin del tardío; reactivamos o eliges, sin botón de subir", () => {
+    const h = cancelado("plazo", pago(0, { vence_en: VENCIO }));
+    expect(h).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
+    expect(h).toContain(
+      `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHoraCentro(TARDIO)} con tu comprobante: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+    );
+    expect(h).toContain("https://wa.me/527440001234?text=");
+    expect(h).not.toContain(fechaHoraCentro(VENCIO));
+    expect(h).not.toContain("Ya no puedes subir comprobantes desde el sitio");
+    expect(h).not.toContain("Te quedan");
+    expect(h).not.toContain("Subir comprobante");
+  });
+
+  it("si la clienta canceló y ya no tiene intentos, le devolvemos ese dinero o queda como saldo a favor", () => {
+    const h = cancelado("clienta", pago(0, { vence_en: VENCIO }));
+    expect(h).toContain(
+      `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHoraCentro(TARDIO)} con tu comprobante: te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.`,
+    );
+    expect(h).not.toContain("reactivamos tu pedido");
+    expect(h).not.toContain("Subir comprobante");
+  });
+});

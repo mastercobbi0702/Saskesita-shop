@@ -44,6 +44,15 @@ const TEXTO_PASO: Record<PasoMiPedido, string> = {
   cancelado: "Tu pedido está cancelado.",
 };
 
+/** «Te queda 1 intento.» / «Te quedan {n} intentos.» (D7: nunca «Te quedan 1 intentos»). */
+const intentos = (n: number) => (n === 1 ? "Te queda 1 intento." : `Te quedan ${n} intentos.`);
+
+/** «No pudimos aceptar tu comprobante: {motivo}.» Los chips del panel ya traen su punto. */
+function noAceptado(motivo: string | null): string {
+  const m = (motivo ?? "").trim();
+  return `No pudimos aceptar tu comprobante${m ? `: ${m}${/[.!?]$/.test(m) ? "" : "."}` : "."}`;
+}
+
 const CAJA = "mt-4 rounded-[12px] border border-linea bg-crema p-5";
 const TITULO = "mb-2 font-serif text-[16px] text-tinta";
 const TEXTO = "text-[13.5px] text-gris";
@@ -153,8 +162,30 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
         : pago.concepto === "envio_extra"
           ? "Paga el envío de tus piezas en existencia"
           : "Completa tu transferencia";
+  // En un cancelado manda la ventana del tardío, no el vence_en que ya pasó (V11).
   const hasta =
     mi.estado === "cancelado" ? (mi.cancelacion?.tardio_hasta ?? null) : pago.vence_en;
+  const queSigue =
+    mi.cancelacion?.origen === "plazo"
+      ? "si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor."
+      : "te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.";
+  // Sin intentos (3 rechazos u 8 comprobantes) ya no se le pide subir otro (A/H3).
+  const rechazo = [
+    noAceptado(ultima?.motivo_rechazo ?? null),
+    !limite && hasta && `Sube otro antes del ${fechaHoraCentro(hasta)}.`,
+    !limite && intentos(pago.intentos_restantes),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  // Pedido abierto sin intentos y ya vencido: la tienda espera antes de cancelar (0047, D2 y D3).
+  const escribirVencido = mi.estado !== "cancelado" && haVencido(pago.vence_en);
+  const sinSubida =
+    mi.estado === "cancelado"
+      ? `Si ya nos habías transferido, escríbenos por WhatsApp${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""} con tu comprobante: ${queSigue}`
+      : escribirVencido && pago.vence_en
+        ? `Tu plazo para escribirnos venció el ${fechaHoraCentro(pago.vence_en)}. Si nos escribiste antes, tu pedido no se cancela hasta que lo resolvamos contigo.`
+        : // Borrador legal §4.6, «Tercer rechazo» (T&C 4.5).
+          `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
   const avisoWa = enlaceWhatsApp(ctx.whatsapp, `Hola, ya subí mi comprobante del pedido ${mi.numero}.`);
 
   return (
@@ -182,9 +213,7 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
 
       {!enRevision && ultima?.estado === "rechazado" ? (
         <p className="mb-2 rounded-[10px] border border-[#E2C5C5] bg-[#F6E7E7] px-3 py-2 text-[13px] text-tinta">
-          No pudimos aceptar tu comprobante{ultima.motivo_rechazo ? `: ${ultima.motivo_rechazo}` : ""}.
-          {pago.vence_en ? ` Sube otro antes del ${fechaHoraCentro(pago.vence_en)}.` : ""} Te quedan{" "}
-          {pago.intentos_restantes} intentos.
+          {rechazo}
         </p>
       ) : null}
 
@@ -193,10 +222,7 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
         // le pide transferir ni se le muestran los datos bancarios, solo subir lo que ya pagó.
         <p className={TEXTO}>
           Si ya nos habías transferido {pesos(pago.monto)}, sube tu comprobante
-          {hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}
-          {mi.cancelacion?.origen === "plazo"
-            ? ": si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor."
-            : ": te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor."}
+          {hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}: {queSigue}
         </p>
       ) : null}
 
@@ -250,10 +276,8 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
 
       {limite ? (
         <p className={TEXTO}>
-          Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp
-          {pago.vence_en ? ` antes del ${fechaHoraCentro(pago.vence_en)}` : ""}; si nos escribes a tiempo,
-          tu pedido no se cancela hasta que lo resolvamos contigo.{" "}
-          {ayudaWa ? (
+          {sinSubida}{" "}
+          {ayudaWa && !escribirVencido ? (
             <a href={ayudaWa} target="_blank" rel="noopener noreferrer" className="underline">
               Escribir por WhatsApp
             </a>
