@@ -4,14 +4,20 @@
  *
  * El rechazo es de la revisión, no del pago: el pago sigue pendiente, conserva
  * su reserva y recibe 48 h más. «monto_incompleto» dice cuánto falta y no gasta
- * intento. «Cerrar sin aviso» solo es para casos sin dinero recibido.
+ * intento.
+ *
+ * B3 T5 (0047; A/H2, D1, D8): «Cerrar sin aviso» solo en pagos tardíos (pedido
+ * ya cancelado) y solo con «Está duplicado» o «No corresponde a este pedido». En
+ * un pedido abierto todo comprobante malo se rechaza: la clienta recibe el motivo
+ * y 48 h más (T&C 4.5). El rechazo de un tardío avisa con la ventana de 7 días,
+ * no con el plazo ya vencido. El 3.er rechazo encola el recordatorio «escríbenos».
  *
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, vencerPago } from "../helpers/pedido-confiable";
 import {
   avisosDePedido,
   cancelarComo,
@@ -172,27 +178,178 @@ describe.skipIf(!HAY_DB)("3b · rechazar_revision y cerrar_revision_sin_aviso", 
     expect(r.error?.message ?? "").toContain("ROL_INSUFICIENTE");
   });
 
-  it("cerrar sin aviso: solo la administradora, con motivo de lista; archiva la ronda sin correo", async () => {
+  // ── B3 T5 (0047): «Cerrar sin aviso» solo en tardíos; el rechazo dice la verdad ──
+
+  /** Texto del chip «No aparece en mi cuenta» (B3 T10). */
+  const NO_APARECE =
+    "La transferencia no aparece en nuestra cuenta. Revisa con tu banco que se haya completado y sube el comprobante de nuevo.";
+
+  const cerrar = (quien: UsuarioPrueba, pagoId: string, motivo: string) =>
+    quien.sb.rpc("cerrar_revision_sin_aviso", {
+      p_pago_id: pagoId,
+      p_motivo: motivo,
+      p_nota: "Es el mismo comprobante del pedido anterior",
+    });
+
+  /** Pedido abierto con su comprobante en revisión (por_validar). */
+  async function abiertoEnRevision() {
     const v = await crearVariante({ precio: 400, stock: 5 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     await conComprobante(p.pagoId);
-    const cerrar = (quien: UsuarioPrueba, motivo: string) =>
-      quien.sb.rpc("cerrar_revision_sin_aviso", {
-        p_pago_id: p.pagoId,
-        p_motivo: motivo,
-        p_nota: "Es el mismo comprobante del pedido anterior",
-      });
+    expect((await pedidoDe(p.id)).estado).toBe("por_validar");
+    return p;
+  }
 
-    expect((await cerrar(aux, "duplicado")).error?.message ?? "").toContain("ROL_INSUFICIENTE");
-    expect((await cerrar(jefa, "otro")).error?.message ?? "").toContain("MOTIVO_INVALIDO");
-    const ok = await cerrar(jefa, "duplicado");
+  /**
+   * Tardío por el camino real: vence el plazo, el proceso cancela el pedido
+   * (origen «plazo») y luego llega el comprobante. Reintenta el proceso porque
+   * otras suites lo corren en paralelo y pueden tener tomado el pedido.
+   */
+  async function tardioEnRevision() {
+    const v = await crearVariante({ precio: 400, stock: 5 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await vencerPago(p.pagoId);
+    for (let i = 0; i < 15 && (await pedidoDe(p.id)).estado !== "cancelado"; i++) {
+      await sql("select public.liberar_reservas_vencidas()");
+      await new Promise((ok) => setTimeout(ok, 200));
+    }
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "plazo" });
+    await conComprobante(p.pagoId);
+    return p;
+  }
+
+  it("cerrar sin aviso en un pedido abierto da SOLO_TARDIOS: la ronda y el pedido siguen igual, sin avisos", async () => {
+    const p = await abiertoEnRevision();
+    const antes = (await avisosDePedido(p.id)).length;
+
+    expect((await cerrar(jefa, p.pagoId, "duplicado")).error?.message ?? "").toContain("SOLO_TARDIOS");
+
+    expect((await comprobantesDe(p.pagoId)).map((c) => c.estado_revision)).toEqual(["en_revision"]);
+    expect((await pedidoDe(p.id)).estado).toBe("por_validar");
+    expect((await avisosDePedido(p.id)).length, "no hay avisos nuevos").toBe(antes);
+  });
+
+  it("«No aparece en mi estado de cuenta» ya no es motivo de cierre, tampoco en un tardío", async () => {
+    const abierto = await abiertoEnRevision();
+    const tardio = await tardioEnRevision();
+
+    for (const p of [abierto, tardio]) {
+      for (const motivo of ["sin_deposito_en_estado_de_cuenta", "otro"]) {
+        const r = await cerrar(jefa, p.pagoId, motivo);
+        expect(r.error?.message ?? "", motivo).toContain("MOTIVO_INVALIDO");
+      }
+    }
+    expect((await comprobantesDe(tardio.pagoId)).map((c) => c.estado_revision)).toEqual(["en_revision"]);
+  }, 60_000);
+
+  it("en un tardío: solo la administradora cierra sin aviso; archiva la ronda sin correo y es idempotente", async () => {
+    const p = await tardioEnRevision();
+
+    expect((await cerrar(aux, p.pagoId, "duplicado")).error?.message ?? "").toContain("ROL_INSUFICIENTE");
+    const ok = await cerrar(jefa, p.pagoId, "duplicado");
     expect(ok.error, ok.error?.message).toBeNull();
+    expect(ok.data).toEqual({ ok: true });
 
     const [c] = await comprobantesDe(p.pagoId);
     expect(c.estado_revision).toBe("archivado");
     expect(String(c.motivo_rechazo)).toContain("duplicado");
-    expect((await pedidoDe(p.id)).estado).toBe("pendiente_pago");
+    expect((await pedidoDe(p.id)).estado).toBe("cancelado");
     expect((await avisosDePedido(p.id)).some((a) => a.tipo === "comprobante_rechazado")).toBe(false);
-    expect((await cerrar(jefa, "duplicado")).data).toEqual({ ok: false, ya_revisado: true });
+    expect((await cerrar(jefa, p.pagoId, "duplicado")).data).toEqual({ ok: false, ya_revisado: true });
+  }, 60_000);
+
+  it("rechazar un tardío avisa con la ventana de 7 días y sin el plazo vencido; vence_en no cambia", async () => {
+    const p = await tardioEnRevision();
+    const antes = (await pagoDe(p.pagoId)).vence_en;
+
+    const r = await rechazar(aux, p.pagoId);
+    expect(r.error, r.error?.message).toBeNull();
+
+    expect((await pedidoDe(p.id)).estado).toBe("cancelado");
+    expect((await pagoDe(p.pagoId)).vence_en, "pagos.vence_en no cambia").toBe(antes);
+    const aviso = (await avisosDePedido(p.id)).find((a) => a.tipo === "comprobante_rechazado");
+    expect(aviso?.datos).toEqual({
+      pago_id: p.pagoId,
+      motivo: "El monto no coincide con el pedido",
+      tardio: true,
+      tardio_hasta: expect.any(String),
+      intentos_restantes: 2,
+    });
+    const [ventana] = await sql<{ ok: boolean }>(
+      `select (a.datos->>'tardio_hasta')::timestamptz = pe.cancelado_en + interval '7 days' as ok
+         from public.avisos a join public.pedidos pe on pe.id = a.pedido_id
+        where a.pedido_id = $1 and a.tipo = 'comprobante_rechazado'`,
+      [p.id],
+    );
+    expect(ventana.ok, "tardio_hasta = cancelado_en + 7 días").toBe(true);
+  }, 60_000);
+
+  it("rechazar en un pedido cancelado fuera de la ventana: el aviso no lleva el plazo vencido ni la ventana", async () => {
+    const v = await crearVariante({ precio: 400, stock: 5 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await cancelarComo(p.id, "plazo");
+    await conComprobante(p.pagoId);
+    // La ronda se abrió dentro de la ventana; se revisa ya pasados los 7 días.
+    await sql("update public.pedidos set cancelado_en = now() - interval '8 days' where id = $1", [p.id]);
+
+    expect((await rechazar(aux, p.pagoId)).error).toBeNull();
+
+    const aviso = (await avisosDePedido(p.id)).find((a) => a.tipo === "comprobante_rechazado");
+    expect(aviso?.datos).toEqual({
+      pago_id: p.pagoId,
+      motivo: "El monto no coincide con el pedido",
+      intentos_restantes: 2,
+    });
   });
+
+  it("en un pedido abierto todo rechazo avisa y da 48 h: «No aparece en mi cuenta»", async () => {
+    const p = await abiertoEnRevision();
+
+    const r = await rechazar(aux, p.pagoId, { p_motivo: NO_APARECE });
+    expect(r.error, r.error?.message).toBeNull();
+    expect(r.data).toMatchObject({ ok: true, intentos_restantes: 2 });
+
+    const pago = await pagoDe(p.pagoId);
+    expect((Date.parse(String(pago.vence_en)) - Date.now()) / HORA).toBeGreaterThan(47.5);
+    expect((await pedidoDe(p.id)).estado).toBe("pendiente_pago");
+    const aviso = (await avisosDePedido(p.id)).find((a) => a.tipo === "comprobante_rechazado");
+    expect(aviso?.datos).toMatchObject({ motivo: NO_APARECE, intentos_restantes: 2, vence_en: expect.any(String) });
+    expect(aviso?.datos).not.toHaveProperty("tardio");
+  });
+
+  it("el 3.er rechazo encola «escríbenos»: recordatorio_pago con sin_subida, clave rec:<pago>:<epoch> y 24 h antes", async () => {
+    const v = await crearVariante({ precio: 400, stock: 5 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    const recordatorios = async () =>
+      sql<{ para: string; datos: Record<string, unknown>; clave_ok: boolean; desde_ok: boolean; caduca_ok: boolean }>(
+        `select a.para, a.datos,
+                a.clave_idem = 'rec:' || pg.id || ':' || extract(epoch from pg.vence_en)::bigint as clave_ok,
+                a.enviar_desde = pg.vence_en - interval '24 hours' as desde_ok,
+                a.caduca_en = pg.vence_en as caduca_ok
+           from public.avisos a join public.pagos pg on pg.id = $2
+          where a.pedido_id = $1 and a.tipo = 'recordatorio_pago'`,
+        [p.id, p.pagoId],
+      );
+
+    for (let i = 0; i < 2; i++) {
+      await conComprobante(p.pagoId);
+      expect((await rechazar(aux, p.pagoId)).error).toBeNull();
+    }
+    expect(await recordatorios(), "con intentos no se encola «escríbenos»").toEqual([]);
+
+    await conComprobante(p.pagoId);
+    const r = await rechazar(aux, p.pagoId);
+    expect(r.error, r.error?.message).toBeNull();
+    expect(r.data).toMatchObject({ ok: true, intentos_restantes: 0 });
+
+    expect(await recordatorios()).toEqual([
+      {
+        para: "clienta",
+        datos: { pago_id: p.pagoId, sin_subida: true },
+        clave_ok: true,
+        desde_ok: true,
+        caduca_ok: true,
+      },
+    ]);
+  }, 60_000);
 });

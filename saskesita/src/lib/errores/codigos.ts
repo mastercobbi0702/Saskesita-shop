@@ -154,6 +154,9 @@ const MENSAJES = {
     "La clienta todavía puede subir comprobantes desde el sitio; esto solo se marca después de 3 rechazos.",
   ESCRIBIO_FUERA_DE_PLAZO: "Solo se marca si te escribió antes de que venciera su plazo.",
   ESCRIBIO_ANTES_DEL_PEDIDO: "La hora del mensaje es anterior al pedido; revisa la fecha y la hora.",
+  // B3 (0047): «Cerrar sin aviso» solo en pagos tardíos (solo el panel lo ve).
+  SOLO_TARDIOS:
+    "«Cerrar sin aviso» solo se usa en pagos tardíos. En un pedido abierto, rechaza el comprobante: la clienta recibe el motivo y 48 horas más.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

@@ -106,13 +106,17 @@ test.describe("E2E · Comprobantes (acciones de ronda)", () => {
     ).toBeVisible();
   });
 
-  test("La administradora cierra sin aviso una ronda duplicada", async ({ page }) => {
+  test("En Pagos tardíos, la administradora cierra sin aviso una ronda duplicada", async ({ page }) => {
     test.setTimeout(90_000);
     const v = await crearVariante({ precio: 590, stock: 4 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    // B3 T5 (0047): «Cerrar sin aviso» solo en tardíos (SOLO_TARDIOS en un pedido abierto).
+    await vencerPago(p.pagoId);
+    await sql("select public.liberar_reservas_vencidas()");
+    expect((await pedidoDe(p.id)).cancelado_origen).toBe("plazo");
     await adjuntarArchivo(jefa, p, PNG_1X1, "image/png", "png");
 
-    await page.goto(`/panel/validacion-pagos?pedido=${p.id}`);
+    await page.goto(`/panel/validacion-pagos?pestana=tardios&pedido=${p.id}`);
     const tarjeta = tarjetaDe(page, p.numero);
     await expect(async () => {
       await tarjeta.getByRole("button", { name: "Cerrar sin aviso" }).click({ timeout: 2_000 });
@@ -124,6 +128,7 @@ test.describe("E2E · Comprobantes (acciones de ronda)", () => {
     await expect(tarjeta).toHaveCount(0, { timeout: 15_000 });
 
     expect((await comprobantesDe(p.pagoId)).map((c) => c.estado_revision)).toEqual(["archivado"]);
+    expect((await pedidoDe(p.id)).estado).toBe("cancelado");
     expect((await avisosDePedido(p.id)).map((a) => a.tipo)).not.toContain("comprobante_rechazado");
   });
 

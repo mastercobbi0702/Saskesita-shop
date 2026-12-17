@@ -17,6 +17,9 @@
 -- - §4 · A/H3 y A/H2: liberar_reservas_vencidas no cancela un pedido con la
 --   marca, espera 72 h tras el plazo si la clienta ya no puede subir, y
 --   cancelado_plazo dice cuántas rondas se rechazaron y si se quedó sin intentos.
+-- - §5 · A/H2 (V3, V6): «Cerrar sin aviso» solo en tardíos y con «duplicado» o
+--   «no_corresponde»; el rechazo de un tardío avisa con su ventana de 7 días, no
+--   con el plazo vencido, y el 3.er rechazo encola el recordatorio «escríbenos».
 -- version_esquema() sigue en 36.
 --
 -- Reversa: supabase/reversa/reversa-0047.sql
@@ -431,6 +434,207 @@ end;
 $$;
 revoke all on function public.liberar_reservas_vencidas() from public, anon, authenticated;
 -- <<< 0047 §4
+
+-- >>> 0047 §5 · «Cerrar sin aviso» solo en tardíos; el rechazo dice la verdad (A/H2, V3, V6)
+-- Copias completas de la 0036 §G (G1 y G2); los cambios van marcados con `-- 0047:`.
+-- - rechazar_revision: en un tardío el aviso lleva la ventana de 7 días
+--   (tardio, tardio_hasta) y no el plazo ya vencido (D8); en un pedido cancelado
+--   nunca lleva vence_en. Si con este rechazo la clienta se queda sin intentos,
+--   encola el recordatorio «escríbenos» (datos.sin_subida) 24 h antes del plazo.
+-- - cerrar_revision_sin_aviso: solo en un pedido ya cancelado (SOLO_TARDIOS) y
+--   solo con «duplicado» o «no_corresponde» (D1). «No aparece en mi estado de
+--   cuenta» se rechaza: la clienta recibe el motivo y 48 h más (T&C 4.5).
+create or replace function public.rechazar_revision(
+  p_pago_id uuid,
+  p_comprobante_ids uuid[],
+  p_motivo text,
+  p_tipo text default 'otro',
+  p_faltante numeric default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pago      record;
+  v_estado    public.estado_pedido;
+  v_lista     timestamptz;
+  v_ronda     uuid[];
+  v_num       smallint;
+  v_motivo    text := btrim(coalesce(p_motivo, ''));
+  v_faltante  numeric := case when p_tipo = 'monto_incompleto' then round(p_faltante, 2) end;
+  v_vence     timestamptz;
+  v_restantes int;
+  -- 0047: el tardío se avisa con su ventana de 7 días, no con el plazo vencido.
+  v_origen       text;
+  v_cancelado_en timestamptz;
+  v_tardio_hasta timestamptz;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  if char_length(v_motivo) not between 5 and 500
+     or p_tipo is null or p_tipo not in ('otro', 'monto_incompleto')
+     or (p_tipo = 'monto_incompleto' and coalesce(p_faltante, 0) <= 0) then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+
+  -- Locks (§3.1): pago → pedido → comprobantes.
+  select id, pedido_id, tipo, concepto, estado, vence_en into v_pago
+    from public.pagos where id = p_pago_id for update;
+  if not found then raise exception 'PAGO_INEXISTENTE'; end if;
+  if v_pago.tipo <> 'transferencia_manual' then raise exception 'METODO_NO_VALIDABLE_MANUALMENTE'; end if;
+  -- 0047: también el origen y la hora de la cancelación (ventana del tardío).
+  select estado, preventa_lista_en, cancelado_origen, cancelado_en
+    into v_estado, v_lista, v_origen, v_cancelado_en
+    from public.pedidos where id = v_pago.pedido_id for update;
+  select coalesce(array_agg(c.id order by c.id), '{}') into v_ronda
+    from (select id from public.comprobantes
+           where pago_id = p_pago_id and estado_revision = 'en_revision'
+           order by id for update) c;
+
+  if cardinality(v_ronda) = 0 or v_pago.estado <> 'pendiente' then
+    return jsonb_build_object('ok', false, 'ya_revisado', true);
+  end if;
+  if v_ronda is distinct from (select coalesce(array_agg(distinct x order by x), '{}')
+                                 from unnest(p_comprobante_ids) x) then
+    raise exception 'REVISION_CAMBIO';
+  end if;
+
+  select max(ronda) into v_num from public.comprobantes where id = any(v_ronda);
+  update public.comprobantes
+     set estado_revision = 'rechazado', motivo_rechazo = v_motivo, tipo_rechazo = p_tipo,
+         faltante = v_faltante, revisado_por = auth.uid(), revisado_en = now()
+   where id = any(v_ronda);
+
+  -- 3i · Un cargo de envío extra que ya no se puede pagar se cierra en vez de pedir otro
+  -- comprobante: la preventa ya llegó (el saldo toma su lugar; MIXTO_NO_ATRASADO) o el pedido
+  -- salió de preventa_anticipo. Sin plazo nuevo, sin aviso «comprobante_rechazado» y sin tocar
+  -- el estado del pedido; deja libre uq_pagos_envio_extra_pendiente.
+  if v_pago.concepto = 'envio_extra' and (v_lista is not null or v_estado <> 'preventa_anticipo') then
+    update public.pagos set cerrado_en = now(), cerrado_motivo = 'sistema' where id = p_pago_id;
+    return jsonb_build_object('ok', true, 'vence_en', null, 'cerrado', true);
+  end if;
+
+  v_vence := v_pago.vence_en;
+  if v_estado <> 'cancelado' then
+    -- Plazo nuevo de al menos 48 h (§6); el recordatorio se rearma solo si
+    -- queda ventana para él más 12 h.
+    v_vence := greatest(coalesce(v_pago.vence_en, now()),
+                        now() + make_interval(hours => public._plazo('reintento_horas')::int));
+    update public.pagos
+       set vence_en = v_vence,
+           recordatorio_en = case
+             when v_vence - now() > make_interval(hours => public._plazo('recordatorio_horas_antes')::int + 12)
+               then null else recordatorio_en end
+     where id = p_pago_id;
+    if v_estado = 'por_validar' then
+      perform set_config('saskesita.aviso_especifico', 'on', true);
+      update public.pedidos
+         set estado = case when v_pago.concepto = 'saldo' then 'preventa_anticipo'::public.estado_pedido
+                           else 'pendiente_pago'::public.estado_pedido end
+       where id = v_pago.pedido_id;
+      perform set_config('saskesita.aviso_especifico', 'off', true);
+    end if;
+  -- 0047: tardío (las mismas condiciones de _pago_subible, 0036): la clienta puede
+  -- subir otro hasta cancelado_en + tardio_dias.
+  elsif v_origen in ('plazo', 'proveedor', 'clienta')
+        and v_cancelado_en is not null
+        and v_cancelado_en >= now() - make_interval(days => public._plazo('tardio_dias')::int)
+        and v_pago.concepto in ('completo', 'anticipo')
+        and not exists (select 1 from public.pagos a
+                         where a.pedido_id = v_pago.pedido_id and a.estado = 'aprobado') then
+    v_tardio_hasta := v_cancelado_en + make_interval(days => public._plazo('tardio_dias')::int);
+  end if;
+
+  -- Tope de 3 rondas rechazadas; las de monto incompleto no cuentan (A.5).
+  select greatest(0, public._plazo('max_rechazos')::int - count(distinct ronda)::int) into v_restantes
+    from public.comprobantes
+   where pago_id = p_pago_id and estado_revision = 'rechazado'
+     and coalesce(tipo_rechazo, 'otro') <> 'monto_incompleto';
+
+  -- 0047: en un pedido cancelado el aviso no lleva vence_en (ya venció); si es
+  -- tardío lleva la ventana (tardio, tardio_hasta) para subir otro.
+  perform public._encolar_aviso(v_pago.pedido_id, 'comprobante_rechazado', 'clienta',
+    jsonb_strip_nulls(jsonb_build_object('pago_id', p_pago_id, 'motivo', v_motivo,
+                                         'vence_en', case when v_estado <> 'cancelado' then v_vence end,
+                                         'intentos_restantes', v_restantes, 'faltante', v_faltante,
+                                         'tardio', case when v_tardio_hasta is not null then true end,
+                                         'tardio_hasta', v_tardio_hasta)),
+    'rech:' || p_pago_id || ':' || v_num, now() + interval '48 hours');
+
+  -- 0047 (V6): con este rechazo la clienta ya no puede subir (3 rechazos u 8
+  -- comprobantes): el recordatorio de 24 h dice «escríbenos» en vez de «súbelo».
+  -- Misma clave que programar_recordatorios: ese ya no encola otro para este plazo.
+  if v_estado <> 'cancelado' and v_pago.concepto in ('completo', 'anticipo')
+     and public._pago_sin_subida(p_pago_id) then
+    perform public._encolar_aviso(v_pago.pedido_id, 'recordatorio_pago', 'clienta',
+      jsonb_build_object('pago_id', p_pago_id, 'sin_subida', true),
+      'rec:' || p_pago_id || ':' || extract(epoch from v_vence)::bigint, v_vence,
+      v_vence - make_interval(hours => public._plazo('recordatorio_horas_antes')::int));
+  end if;
+
+  return jsonb_build_object('ok', true, 'vence_en', v_vence, 'intentos_restantes', v_restantes);
+end;
+$$;
+revoke all on function public.rechazar_revision(uuid, uuid[], text, text, numeric) from public, anon, authenticated;
+grant execute on function public.rechazar_revision(uuid, uuid[], text, text, numeric) to authenticated;
+
+create or replace function public.cerrar_revision_sin_aviso(p_pago_id uuid, p_motivo text, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pago   record;
+  v_estado public.estado_pedido;
+  v_lista  timestamptz;
+  v_ronda  uuid[];
+  v_nota   text := btrim(coalesce(p_nota, ''));
+begin
+  if not public.es_personal('{administradora}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  -- 0047 (D1): sin «sin_deposito_en_estado_de_cuenta»; eso se rechaza con aviso.
+  if p_motivo is null
+     or p_motivo not in ('no_corresponde', 'duplicado')
+     or char_length(v_nota) not between 5 and 500 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+
+  select id, pedido_id, tipo, concepto, estado into v_pago
+    from public.pagos where id = p_pago_id for update;
+  if not found then raise exception 'PAGO_INEXISTENTE'; end if;
+  if v_pago.tipo <> 'transferencia_manual' then raise exception 'METODO_NO_VALIDABLE_MANUALMENTE'; end if;
+  select estado, preventa_lista_en into v_estado, v_lista from public.pedidos where id = v_pago.pedido_id for update;
+  select coalesce(array_agg(c.id order by c.id), '{}') into v_ronda
+    from (select id from public.comprobantes
+           where pago_id = p_pago_id and estado_revision = 'en_revision'
+           order by id for update) c;
+  if cardinality(v_ronda) = 0 or v_pago.estado <> 'pendiente' then
+    return jsonb_build_object('ok', false, 'ya_revisado', true);
+  end if;
+  -- 0047 (A/H2, D1): solo en pagos tardíos. En un pedido abierto se rechaza: la
+  -- clienta recibe el motivo y 48 h más (T&C 4.5).
+  if v_estado <> 'cancelado' then raise exception 'SOLO_TARDIOS'; end if;
+
+  -- La bitácora de comprobantes (3a) guarda quién y cuándo; el motivo queda en la fila.
+  update public.comprobantes
+     set estado_revision = 'archivado', motivo_rechazo = p_motivo || ' · ' || v_nota,
+         revisado_por = auth.uid(), revisado_en = now()
+   where id = any(v_ronda);
+
+  -- 0047: se quitó el regreso de por_validar a pendiente_pago (I1): con el pedido
+  -- cancelado ya no aplica.
+
+  -- Mismo criterio que G1: un cargo de envío extra que ya no se puede pagar se cierra; si no,
+  -- queda pendiente y vivo en v_pagos_esperando (_cerrar_envio_extra ya corrió en la llegada).
+  if v_pago.concepto = 'envio_extra' and (v_lista is not null or v_estado <> 'preventa_anticipo') then
+    update public.pagos set cerrado_en = now(), cerrado_motivo = 'sistema' where id = p_pago_id;
+  end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.cerrar_revision_sin_aviso(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.cerrar_revision_sin_aviso(uuid, text, text) to authenticated;
+-- <<< 0047 §5
 
 notify pgrst, 'reload schema';
 commit;

@@ -48,6 +48,8 @@ const DEL_CONTRATO = [
   "PRECIO_CAMBIO", "TELEFONO_REQUERIDO", "PAIS_ORIGEN_REQUERIDO",
   // B3 «antes de encender» (0047): la marca «Me escribió a tiempo».
   "PAGO_CON_INTENTOS", "ESCRIBIO_FUERA_DE_PLAZO", "ESCRIBIO_ANTES_DEL_PEDIDO",
+  // B3 «antes de encender» (0047): «Cerrar sin aviso» solo en tardíos.
+  "SOLO_TARDIOS",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 
