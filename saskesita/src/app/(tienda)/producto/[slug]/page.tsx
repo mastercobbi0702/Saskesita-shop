@@ -21,6 +21,7 @@ import {
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { obtenerCamposPreventa, obtenerResumenPreventas } from "@/lib/datos/preventa-ficha";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
+import { muestraContraEntrega, textoPagoSeguro } from "@/lib/tienda/ficha-textos";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
 import { estadoPreventa } from "@/lib/preventas/estado";
 import { listaTarifas } from "@/lib/legales/textos-checkout";
@@ -437,12 +438,18 @@ export default async function ProductoPage({
                 )}
                 <p className="mt-2 border-t border-linea pt-2 text-[13px] text-gris">
                   <b className="text-rosa-osc">Envío gratis</b> en compras desde{" "}
-                  {pesos(config.umbralEnvioGratis)}. En Acapulco también puedes
-                  pagar contra entrega en uno de nuestros{" "}
-                  <Link href="/legal/terminos" className="text-rosa-osc underline">
-                    puntos de entrega
-                  </Link>
-                  .
+                  {pesos(config.umbralEnvioGratis)}.
+                  {/* D/H12: la preventa no se paga contra entrega (la BD lo rechaza). */}
+                  {muestraContraEntrega(producto.esPreventa) && (
+                    <>
+                      {" "}En Acapulco también puedes pagar contra entrega en uno de
+                      nuestros{" "}
+                      <Link href="/legal/terminos" className="text-rosa-osc underline">
+                        puntos de entrega
+                      </Link>
+                      .
+                    </>
+                  )}
                 </p>
               </section>
 
@@ -508,9 +515,7 @@ export default async function ProductoPage({
                 <span>✦ Envío a todo México (Estafeta, FedEx, Correos)</span>
                 <span>
                   ✦ Pago seguro:{" "}
-                  {mpActivo
-                    ? "tarjeta, MSI o transferencia"
-                    : "transferencia o pago contra entrega"}
+                  {textoPagoSeguro({ esPreventa: producto.esPreventa, mpActivo })}
                 </span>
               </div>
             </div>

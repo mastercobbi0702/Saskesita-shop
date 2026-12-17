@@ -28,6 +28,9 @@ test.describe("E2E · ficha fase 3: país, empaque y anticipo por monto (3h)", (
     await expect(page.getByText("Fabricado en China")).toBeVisible();
     await expect(page.getByText(/importada de Japón/)).toHaveCount(0);
     await expect(page.getByText("Caja con esquina golpeada")).toBeVisible();
+    // D/H12: la de contado sí ofrece contra entrega (sin Mercado Pago en pruebas).
+    await expect(page.getByText("En Acapulco también puedes pagar contra entrega")).toBeVisible();
+    await expect(page.getByText("Pago seguro: transferencia o pago contra entrega")).toBeVisible();
 
     await page.getByRole("button", { name: "Agregar al carrito" }).click();
     await page.goto("/carrito");
