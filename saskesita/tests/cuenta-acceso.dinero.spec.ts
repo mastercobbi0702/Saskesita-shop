@@ -30,6 +30,10 @@
  * cierra solo la sesión de ese aparato. Con sesión en dos aparatos, el que
  * sale llega a /login y /cuenta le pide entrar; el otro sigue en /cuenta.
  *
+ * T12 (F8/2, F8/3): en Mis datos, «Guardar cambios» guarda el nombre y el
+ * teléfono (siguen tras recargar); el nombre vacío no se guarda y «Cancelar»
+ * regresa los valores.
+ *
  * Cada prueba crea sus propias cuentas (MARCA), entra por la pantalla con su
  * propia IP (`nuevoContexto`) y `limpiarTodo` borra todo al final.
  */
@@ -452,6 +456,71 @@ test.describe("E2E · Acceso a Mi cuenta", () => {
       await page.goto("/cuenta/datos");
       await expect(page.getByText("Conectado con Google")).toBeVisible();
       await expect(page.getByText("Gestionado por Google.")).toBeVisible();
+    } finally {
+      await contexto.close();
+    }
+  });
+
+  test("Mis datos: «Guardar cambios» guarda nombre y teléfono y siguen tras recargar (F8/2, T12)", async ({ browser }) => {
+    const clienta = await crearUsuario();
+    const contexto = await nuevoContexto(browser);
+    const page = await contexto.newPage();
+    try {
+      await entrarPorPantalla(page, clienta.email, clienta.password);
+      await page.goto("/cuenta/datos");
+      const nombre = page.getByRole("textbox", { name: "Nombre" });
+      const telefono = page.getByRole("textbox", { name: "Teléfono (WhatsApp)" });
+      await nombre.fill("Lupita Prueba");
+      await telefono.fill("7445550101");
+      await page.getByRole("button", { name: "Guardar cambios" }).click();
+      await expect(page.getByText("Datos guardados.")).toBeVisible();
+
+      await page.reload();
+      await expect(nombre).toHaveValue("Lupita Prueba");
+      await expect(telefono).toHaveValue("7445550101");
+      const { data } = await admin()
+        .from("clientes")
+        .select("nombre, telefono")
+        .eq("id", clienta.clienteId!)
+        .single();
+      expect(data).toEqual({ nombre: "Lupita Prueba", telefono: "7445550101" });
+    } finally {
+      await contexto.close();
+    }
+  });
+
+  test("Mis datos: el nombre vacío no se guarda y «Cancelar» regresa los valores (F8/3, T12)", async ({ browser }) => {
+    const clienta = await crearUsuario();
+    const ficha = await admin()
+      .from("clientes")
+      .update({ nombre: "Ana Original", telefono: "7440000001" })
+      .eq("id", clienta.clienteId!);
+    expect(ficha.error).toBeNull();
+
+    const contexto = await nuevoContexto(browser);
+    const page = await contexto.newPage();
+    try {
+      await entrarPorPantalla(page, clienta.email, clienta.password);
+      await page.goto("/cuenta/datos");
+      const nombre = page.getByRole("textbox", { name: "Nombre" });
+      const telefono = page.getByRole("textbox", { name: "Teléfono (WhatsApp)" });
+      await expect(nombre).toHaveValue("Ana Original");
+      await nombre.fill("");
+      await telefono.fill("7449999999");
+      await page.getByRole("button", { name: "Guardar cambios" }).click();
+      const aviso = page.getByRole("alert").filter({ hasText: "El nombre no puede quedar vacío." });
+      await expect(aviso).toBeVisible();
+
+      await page.getByRole("button", { name: "Cancelar" }).click();
+      await expect(nombre).toHaveValue("Ana Original");
+      await expect(telefono).toHaveValue("7440000001");
+      await expect(aviso).toHaveCount(0);
+      const { data } = await admin()
+        .from("clientes")
+        .select("nombre, telefono")
+        .eq("id", clienta.clienteId!)
+        .single();
+      expect(data).toEqual({ nombre: "Ana Original", telefono: "7440000001" });
     } finally {
       await contexto.close();
     }

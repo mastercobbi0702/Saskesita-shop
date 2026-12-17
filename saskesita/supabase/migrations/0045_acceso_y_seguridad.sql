@@ -25,6 +25,11 @@
 -- dónde va alguien al entrar (/panel o /cuenta) sin mirar el nivel aal; antes
 -- se leía usuarios_admin con RLS es_admin(), que en aal1 con factor da falso y
 -- mandaba al personal con 2FA a /cuenta. Nunca da permisos.
+-- §3 · «Mis direcciones» (FX-12/1-2, F8/5, PANT-CUENTA/5): «Mis datos» decía
+-- «Se guardarán al usarlas en tu próxima compra», pero nada escribía en
+-- `direcciones`. El trigger trg_pedidos_guardar_direccion guarda el domicilio
+-- de cada compra con cuenta (no los puntos de entrega), sin duplicados y hasta
+-- 10; la clienta lo quita con «Quitar» (RLS direcciones_delete_propias, 0002).
 -- No se redefine ninguna función existente; version_esquema() sigue en 36.
 --
 -- Reversa: supabase/reversa/reversa-0045.sql
@@ -143,6 +148,57 @@ as $$ select exists (select 1 from public.usuarios_admin ua
                      where ua.auth_user_id = (select auth.uid()) and ua.activo) $$;
 revoke all on function public.soy_personal() from public, anon, authenticated, service_role;
 grant execute on function public.soy_personal() to authenticated, service_role;
+
+-- §3 · «Mis direcciones»: una compra con cuenta guarda su domicilio (no los
+--      puntos de entrega). Sin duplicados (calle sin mayúsculas ni espacios de
+--      sobra, y cp), máximo 10, la primera queda como principal. Nunca tumba una
+--      compra: si falta un dato, no guarda (los NOT NULL de `direcciones`,
+--      0001:160-171, quedan cubiertos; no tiene CHECK). No toca crear_pedido y
+--      no rellena pedidos viejos. Dos compras simultáneas de la misma clienta
+--      pueden dejar un duplicado: es inofensivo y se acepta.
+--      Llaves de `pedidos.direccion_envio` que lee, tal como las arma
+--      crear_pedido (vigente en 0040: `payload->'direccion'` en la línea 203;
+--      exige calle, ciudad y cp y rellena nombre_destinatario en 261-262) con
+--      lo que manda crearPedidoAction (src/lib/datos/acciones-pedido.ts):
+--        nombre_destinatario, calle, ciudad, estado, cp, telefono y punto_entrega.
+--      Si un bloque posterior (B2) cambia esas llaves, debe redefinir esta
+--      función en su migración, partiendo de esta definición.
+create or replace function public._pedidos_guardar_direccion()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  d jsonb := new.direccion_envio;
+  v_calle  text := btrim(coalesce(d->>'calle', ''));
+  v_ciudad text := btrim(coalesce(d->>'ciudad', ''));
+  v_estado text := btrim(coalesce(d->>'estado', ''));
+  v_cp     text := btrim(coalesce(d->>'cp', ''));
+  v_nombre text := btrim(coalesce(d->>'nombre_destinatario', ''));
+  v_total  int;
+begin
+  if jsonb_typeof(d) is distinct from 'object' or btrim(coalesce(d->>'punto_entrega', '')) <> ''
+     or v_calle = '' or v_ciudad = '' or v_estado = '' or v_cp = '' or v_nombre = '' then
+    return null;
+  end if;
+  if exists (select 1 from public.direcciones x
+              where x.cliente_id = new.cliente_id
+                and lower(btrim(x.calle)) = lower(v_calle) and btrim(x.cp) = v_cp) then
+    return null;
+  end if;
+  select count(*) into v_total from public.direcciones x where x.cliente_id = new.cliente_id;
+  if v_total >= 10 then
+    return null;
+  end if;
+  insert into public.direcciones (cliente_id, nombre_destinatario, calle, ciudad, estado, cp, telefono, es_principal)
+  values (new.cliente_id, v_nombre, v_calle, v_ciudad, v_estado, v_cp,
+          nullif(btrim(coalesce(d->>'telefono', '')), ''), v_total = 0);
+  return null;
+end;
+$$;
+revoke all on function public._pedidos_guardar_direccion() from public, anon, authenticated, service_role;
+drop trigger if exists trg_pedidos_guardar_direccion on public.pedidos;
+create trigger trg_pedidos_guardar_direccion after insert on public.pedidos
+  for each row when (new.cliente_id is not null and new.direccion_envio is not null)
+  execute function public._pedidos_guardar_direccion();
 
 notify pgrst, 'reload schema';
 commit;

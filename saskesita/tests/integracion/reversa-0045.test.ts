@@ -1,6 +1,7 @@
 /**
- * B1 T1 · reversa-0045.sql regresa las políticas de antes de la 0045, y la 0045
- * se puede volver a aplicar (dos veces) y deja todo igual. Corre la reversa y la
+ * B1 T1 y T12 · reversa-0045.sql regresa las políticas de antes de la 0045 y
+ * quita el trigger de «Mis direcciones» (§3); la 0045 se puede volver a aplicar
+ * (dos veces) y deja todo igual. Corre la reversa y la
  * migración DENTRO de una transacción que se deshace. Toma candados fuertes
  * (políticas de unas 25 tablas y de storage.objects), así que corre SOLA:
  *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0045.test.ts
@@ -51,14 +52,24 @@ async function huella(c: Client) {
   ).rows;
   const permisos = (await c.query(`select relacl::text from pg_class where oid = 'public.suscriptores'::regclass`))
     .rows[0].relacl as string;
-  return { politicas, permisos };
+  return { politicas, permisos, direcciones: await guardaDirecciones(c) };
+}
+
+/** §3: ¿existen la función y el trigger que guardan el domicilio de cada compra con cuenta? */
+async function guardaDirecciones(c: Client) {
+  const { rows } = await c.query<{ funcion: boolean; trigger: boolean }>(
+    `select to_regprocedure('public._pedidos_guardar_direccion()') is not null as funcion,
+            exists (select 1 from pg_trigger where tgrelid = 'public.pedidos'::regclass
+                      and tgname = 'trg_pedidos_guardar_direccion' and not tgisinternal) as trigger`,
+  );
+  return rows[0];
 }
 
 async function nombres(c: Client, sql: string): Promise<string[]> {
   return (await c.query<{ policyname: string }>(sql)).rows.map((r) => r.policyname);
 }
 
-describe.skipIf(!ACTIVA)("0045 §1 y reversa-0045.sql", () => {
+describe.skipIf(!ACTIVA)("0045 §1 y §3 y reversa-0045.sql", () => {
   const MIGRACION = sinTransaccion(leerSql("supabase/migrations/0045_acceso_y_seguridad.sql"));
   const REVERSA = sinTransaccion(leerSql("supabase/reversa/reversa-0045.sql"));
 
@@ -66,6 +77,7 @@ describe.skipIf(!ACTIVA)("0045 §1 y reversa-0045.sql", () => {
     await enTransaccion(async (c) => {
       const con0045 = await huella(c);
       expect(await nombres(c, INVARIANTE)).toEqual([]);
+      expect(con0045.direcciones).toEqual({ funcion: true, trigger: true });
 
       expect(await errorSql(c, REVERSA)).toBeNull();
       const sin0045 = await huella(c);
@@ -81,6 +93,7 @@ describe.skipIf(!ACTIVA)("0045 §1 y reversa-0045.sql", () => {
       ).toEqual(["suscriptores_admin_all"]);
       expect(sin0045.permisos).toContain("anon=arwdDxtm/postgres");
       expect(sin0045.permisos).toContain("authenticated=arwdDxtm/postgres");
+      expect(sin0045.direcciones).toEqual({ funcion: false, trigger: false });
 
       expect(await errorSql(c, MIGRACION)).toBeNull();
       expect(await errorSql(c, MIGRACION)).toBeNull();

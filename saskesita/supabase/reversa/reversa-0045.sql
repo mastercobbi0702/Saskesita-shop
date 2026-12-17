@@ -6,6 +6,8 @@
 --   `pedidos_update_personal` y las dos de `suscriptores`, y regresa los
 --   permisos de `suscriptores` a anon y authenticated.
 -- - §2: borra soy_personal() (no existía antes de la 0045).
+-- - §3: borra el trigger trg_pedidos_guardar_direccion y su función. Las
+--   direcciones ya guardadas se quedan: son datos de la clienta.
 -- Primero se revierte el código y después esta reversa. Re-ejecutable.
 -- Guía: docs/runbooks/antes-de-encender.md §0045
 begin;
@@ -77,6 +79,10 @@ create policy "productos_img_admin_delete" on storage.objects
 
 -- §2 · soy_personal() es nueva de la 0045.
 drop function if exists public.soy_personal();
+
+-- §3 · «Mis direcciones» es nueva de la 0045 (las filas guardadas se quedan).
+drop trigger if exists trg_pedidos_guardar_direccion on public.pedidos;
+drop function if exists public._pedidos_guardar_direccion();
 
 notify pgrst, 'reload schema';
 commit;

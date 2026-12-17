@@ -6,8 +6,11 @@
  * clientas. Cada lectura de `cuenta.ts` y el saldo del checkout
  * (`obtenerMiSaldoDisponible`) filtran por la ficha de la usuaria con sesión.
  *
+ * B1 T12 (F8/5, PANT-CUENTA/5): «Quitar» en Mis direcciones
+ * (`quitarMiDireccion`) borra solo una dirección de la propia clienta.
+ *
  * Cliente de Supabase falso: `getUser` → u1, `clientes … auth_user_id = u1` →
- * c1; anota cada `.from(tabla)` y cada `.eq(columna, valor)`. Sin BD.
+ * c1; anota cada `.from(tabla)`, cada `.eq(columna, valor)` y si borra. Sin BD.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,14 +30,23 @@ import {
   obtenerMisPuntos,
 } from "@/lib/datos/cuenta";
 import { obtenerMiSaldoDisponible } from "@/lib/datos/pedidos";
+import { quitarMiDireccion } from "@/app/(tienda)/cuenta/_componentes/acciones-datos";
 
 interface Consulta {
   tabla: string;
   eq: [string, unknown][];
+  borra?: boolean;
 }
 
-/** Cliente falso. `usuario`/`ficha` en null simulan «sin sesión» y «sin ficha». */
-function sesion({ usuario = "u1", ficha = "c1" }: { usuario?: string | null; ficha?: string | null } = {}) {
+/**
+ * Cliente falso. `usuario`/`ficha` en null simulan «sin sesión» y «sin ficha»;
+ * `errorAlBorrar` simula que la BD rechaza el DELETE.
+ */
+function sesion({
+  usuario = "u1",
+  ficha = "c1",
+  errorAlBorrar = false,
+}: { usuario?: string | null; ficha?: string | null; errorAlBorrar?: boolean } = {}) {
   const consultas: Consulta[] = [];
   m.createClient.mockImplementation(async () => ({
     auth: {
@@ -49,6 +61,10 @@ function sesion({ usuario = "u1", ficha = "c1" }: { usuario?: string | null; fic
       };
       const q = {
         select: () => q,
+        delete: () => {
+          c.borra = true;
+          return q;
+        },
         eq: (columna: string, valor: unknown) => {
           c.eq.push([columna, valor]);
           return q;
@@ -58,7 +74,11 @@ function sesion({ usuario = "u1", ficha = "c1" }: { usuario?: string | null; fic
         maybeSingle: async () =>
           tabla === "clientes" ? deClientes() : { data: { puntos: 7 }, error: null },
         then: (ok: (r: unknown) => unknown, ko?: (e: unknown) => unknown) =>
-          Promise.resolve({ data: [{ monto: 5 }], error: null, count: 1 }).then(ok, ko),
+          Promise.resolve(
+            c.borra && errorAlBorrar
+              ? { data: null, error: { code: "42501", message: "permission denied" }, count: null }
+              : { data: [{ monto: 5 }], error: null, count: 1 },
+          ).then(ok, ko),
       };
       return q;
     },
@@ -126,5 +146,44 @@ describe("Mi cuenta · sin sesión o sin ficha no se consulta nada ajeno", () =>
     const consultas = sesion({ usuario: null });
     expect(await obtenerMiCliente()).toBeNull();
     expect(consultas).toEqual([]);
+  });
+});
+
+describe("quitarMiDireccion · «Quitar» borra solo una dirección propia (F8/5)", () => {
+  it("borra por id y por la ficha de la usuaria con sesión", async () => {
+    const consultas = sesion();
+    expect(await quitarMiDireccion("d1")).toEqual({ ok: true });
+    const borrado = consultas.find((c) => c.tabla === "direcciones");
+    expect(borrado?.borra).toBe(true);
+    expect(borrado?.eq).toEqual([
+      ["id", "d1"],
+      ["cliente_id", "c1"],
+    ]);
+  });
+
+  it.each([
+    { caso: "sin sesión", opciones: { usuario: null } },
+    { caso: "sin ficha de clienta", opciones: { ficha: null } },
+  ])("$caso pide iniciar sesión y no borra nada", async ({ opciones }) => {
+    const consultas = sesion(opciones);
+    expect(await quitarMiDireccion("d1")).toEqual({ ok: false, error: "Inicia sesión para continuar." });
+    expect(tablas(consultas)).not.toContain("direcciones");
+  });
+
+  it("un id que no es texto no llega a la base", async () => {
+    const consultas = sesion();
+    expect(await quitarMiDireccion(42 as unknown as string)).toEqual({
+      ok: false,
+      error: "No se pudo quitar la dirección. Inténtalo de nuevo.",
+    });
+    expect(tablas(consultas)).not.toContain("direcciones");
+  });
+
+  it("si la base rechaza el borrado, lo dice", async () => {
+    sesion({ errorAlBorrar: true });
+    expect(await quitarMiDireccion("d1")).toEqual({
+      ok: false,
+      error: "No se pudo quitar la dirección. Inténtalo de nuevo.",
+    });
   });
 });

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { listarMisDirecciones, obtenerMiCliente } from "@/lib/datos/cuenta";
 import { obtenerUsuario } from "@/lib/auth/session";
 import { FormDatos } from "../_componentes/form-datos";
+import { BotonQuitarDireccion } from "../_componentes/boton-quitar-direccion";
 
 export const metadata: Metadata = {
   title: "Mis datos · Saskesita",
@@ -70,8 +71,8 @@ export default async function DatosPage() {
         </h2>
         <p className="mb-[22px] text-[13px] text-gris">
           {ordenadas.length > 0
-            ? "Estas son las direcciones que has usado en tus envíos."
-            : "Aún no tienes direcciones guardadas. Se guardarán al usarlas en tu próxima compra."}
+            ? "Estas son las direcciones que has usado en tus envíos (guardamos hasta 10)."
+            : "Aún no tienes direcciones guardadas. Cuando compres con tu cuenta, guardamos la dirección de envío (hasta 10)."}
         </p>
 
         {ordenadas.length > 0 ? (
@@ -105,6 +106,7 @@ export default async function DatosPage() {
                 {dir.telefono ? (
                   <p className="text-[13.5px] text-gris">Tel. {dir.telefono}</p>
                 ) : null}
+                <BotonQuitarDireccion id={dir.id} calle={dir.calle} />
               </div>
             ))}
           </div>
