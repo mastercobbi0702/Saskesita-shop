@@ -7,7 +7,7 @@ import { fechaHoraPanel, inicialSinIntentos } from "@/lib/comprobantes/revision"
 import { extenderPlazoAction, registrarClientaEscribioAction } from "@/lib/datos/acciones-revision";
 import type { FilaEsperando } from "@/lib/datos/comprobantes-admin";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
-import { useAhoraLocal } from "../../_componentes/ahora-local";
+import { aLocal, useAhoraLocal } from "../../_componentes/ahora-local";
 import { BotonesContraEntrega } from "../../_componentes/botones-contra-entrega";
 import { ReenviarEnlace } from "../../_componentes/reenviar-enlace";
 import { AdjuntarComprobante } from "./adjuntar-comprobante";
@@ -28,6 +28,9 @@ export function AccionesEsperando({ fila }: { fila: FilaEsperando }) {
   const [escribioEn, setEscribioEn] = useState("");
   const [nota, setNota] = useState("");
   const ahora = useAhoraLocal();
+  // La hora del mensaje no pasa de ahora ni del fin del plazo (AAAA-MM-DDTHH:mm se compara como texto).
+  const venceLocal = fila.vence_en ? aLocal(fila.vence_en) : undefined;
+  const maxEscribio = ahora && venceLocal && venceLocal < ahora ? venceLocal : ahora;
   const cancelar = (
     <Link href={`/panel/pedidos/${fila.pedido_id}#cancelar`} className="inline-block text-xs text-rojo hover:underline">
       Cancelar el pedido…
@@ -101,7 +104,7 @@ export function AccionesEsperando({ fila }: { fila: FilaEsperando }) {
               <span className={CLASES.etiqueta}>Fecha y hora de su mensaje</span>
               <input
                 type="datetime-local"
-                max={ahora}
+                max={maxEscribio}
                 value={escribioEn}
                 onChange={(e) => setEscribioEn(e.target.value)}
                 className={CLASES.campo}
@@ -132,7 +135,7 @@ export function AccionesEsperando({ fila }: { fila: FilaEsperando }) {
             </div>
           </div>
         ) : (
-          <button type="button" className={CLASES.secundario} onClick={() => setMarcar(true)}>
+          <button type="button" disabled={pendiente} className={CLASES.secundario} onClick={() => setMarcar(true)}>
             Me escribió a tiempo
           </button>
         )

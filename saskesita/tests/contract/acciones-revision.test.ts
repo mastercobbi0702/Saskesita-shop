@@ -187,7 +187,28 @@ describe("registrarClientaEscribioAction (B3 T12, A/H3)", () => {
       nota: "Me escribió por WhatsApp",
     });
     expect(r).toEqual({ ok: false, codigo: "PAGO_CON_INTENTOS", error: mensajeDeError("PAGO_CON_INTENTOS") });
-    expect(r.ok ? "" : r.error).toMatch(/después de 3 rechazos/);
+    // B3-bis T20 (c): la RPC también deja marcar con 8 comprobantes, no solo tras 3 rechazos.
+    expect(r.ok ? "" : r.error).toBe(
+      "La clienta todavía puede subir comprobantes desde el sitio; esto solo se marca cuando ya no puede subir más (3 rechazos u 8 comprobantes).",
+    );
+  });
+
+  it("MOTIVO_INVALIDO dice qué falta en este formulario (la hora y la nota), no «Elige un motivo de la lista.»", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ registrar_clienta_escribio: { data: null, error: { message: "MOTIVO_INVALIDO" } } }),
+    );
+    const r = await registrarClientaEscribioAction({
+      pagoId: PAGO,
+      escribioEn: "2026-12-19T16:30:00.000Z",
+      nota: "hola",
+    });
+    expect(r).toEqual({
+      ok: false,
+      codigo: "MOTIVO_INVALIDO",
+      error: "Escribe la hora del mensaje y una nota de al menos 5 letras.",
+    });
+    // El texto global no cambia: los formularios con lista lo siguen usando.
+    expect(mensajeDeError("MOTIVO_INVALIDO")).toBe("Elige un motivo de la lista.");
   });
 });
 

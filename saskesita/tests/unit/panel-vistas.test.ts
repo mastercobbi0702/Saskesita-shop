@@ -52,8 +52,19 @@ import { MarcarRecibida } from "@/app/panel/reembolsos/_componentes/acciones-dev
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
 import { MensajesAccion } from "@/app/panel/_componentes/accion-panel";
+import { aLocal } from "@/app/panel/_componentes/ahora-local";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
-import { boton, buscar, correrEfectos, esperar, montar, pulsar, reiniciar, texto } from "./_arnes-react";
+import {
+  boton,
+  buscar,
+  correrEfectos,
+  esperar,
+  montar,
+  pulsar,
+  reiniciar,
+  simularPendiente,
+  texto,
+} from "./_arnes-react";
 
 type Props = Record<string, unknown>;
 const props = (n: { props?: Props } | undefined) => n!.props!;
@@ -358,6 +369,48 @@ describe("Esperando pago · sin intentos y «Me escribió a tiempo» (B3 T12, A/
     expect(boton(a, "Extender plazo")).toBeUndefined();
     // Adjuntar sigue: es como se resuelve el pedido marcado.
     expect(buscar(a, (n) => n.type === AdjuntarComprobante)).toHaveLength(1);
+  });
+
+  // ── B3-bis T20 (a) y (b) · detalles de la revisión de B3 ──
+
+  it("TarjetaEsperando con 8 comprobantes y menos de 3 rechazos dice «Sin intentos», no «Intento n de 3»", () => {
+    const t = texto(montar(TarjetaEsperando, { fila: fila({ rondas_rechazadas: 1 }) }));
+    expect(t).toContain("Sin intentos · último motivo: No se lee");
+    expect(t).not.toMatch(/Intento \d de 3/);
+  });
+
+  it("TarjetaEsperando sin intentos y 0 rondas rechazadas (8 de «monto incompleto») pinta la línea", () => {
+    const f = fila({ rondas_rechazadas: 0, ultimo_rechazo: "Llegaron $300 de $400" });
+    const t = texto(montar(TarjetaEsperando, { fila: f }));
+    expect(t).toContain("Sin intentos · último motivo: Llegaron $300 de $400");
+    expect(t).not.toMatch(/Intento \d de 3/);
+  });
+
+  it("«Me escribió a tiempo» se apaga mientras hay una acción en curso, como los demás botones", () => {
+    simularPendiente();
+    const a = acciones_(fila());
+    expect(props(boton(a, "Me escribió a tiempo")).disabled).toBe(true);
+  });
+
+  it("la hora del mensaje no pasa de ahora ni del fin del plazo: max es la menor de las dos", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-19T18:00:00Z"));
+    try {
+      const maxCon = (venceEn: string | null) => {
+        reiniciar();
+        const f = fila({ vence_en: venceEn });
+        pulsar(acciones_(f), "Me escribió a tiempo");
+        return props(hora(acciones_(f))).max;
+      };
+      const ahora = aLocal("2026-12-19T18:00:00Z");
+      // Plazo ya vencido: no puede haber escrito después de él.
+      expect(maxCon("2026-12-18T10:00:00Z")).toBe(aLocal("2026-12-18T10:00:00Z"));
+      // Plazo por vencer: tampoco en el futuro.
+      expect(maxCon(VENCE)).toBe(ahora);
+      expect(maxCon(null)).toBe(ahora);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("la marca es solo del pago inicial (D3): el saldo de una preventa sin intentos no la ofrece", () => {

@@ -130,13 +130,17 @@ export async function registrarClientaEscribioAction(e: {
 }): Promise<ResultadoPanel> {
   await exigirMismoOrigen();
   const supabase = await createClient();
-  return resolverRpc(
+  const r = resolverRpc(
     await supabase.rpc("registrar_clienta_escribio", {
       p_pago_id: e.pagoId,
       p_escribio_en: e.escribioEn,
       p_nota: e.nota.trim(),
     }),
   );
+  // Aquí MOTIVO_INVALIDO es la hora o la nota: este formulario no tiene lista de motivos.
+  return !r.ok && r.codigo === "MOTIVO_INVALIDO"
+    ? { ...r, error: "Escribe la hora del mensaje y una nota de al menos 5 letras." }
+    : r;
 }
 
 /**

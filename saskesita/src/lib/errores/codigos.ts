@@ -151,7 +151,7 @@ const MENSAJES = {
   PAIS_ORIGEN_REQUERIDO: "Para publicar el producto, escribe su país de origen.",
   // B3 «antes de encender» (0047): la marca «Me escribió a tiempo» (solo el panel la ve).
   PAGO_CON_INTENTOS:
-    "La clienta todavía puede subir comprobantes desde el sitio; esto solo se marca después de 3 rechazos.",
+    "La clienta todavía puede subir comprobantes desde el sitio; esto solo se marca cuando ya no puede subir más (3 rechazos u 8 comprobantes).",
   ESCRIBIO_FUERA_DE_PLAZO: "Solo se marca si te escribió antes de que venciera su plazo.",
   ESCRIBIO_ANTES_DEL_PEDIDO: "La hora del mensaje es anterior al pedido; revisa la fecha y la hora.",
   // B3 (0047): «Cerrar sin aviso» solo en pagos tardíos (solo el panel lo ve).

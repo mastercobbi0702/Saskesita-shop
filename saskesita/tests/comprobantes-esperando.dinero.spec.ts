@@ -96,9 +96,13 @@ test.describe("E2E · Comprobantes (Esperando pago)", () => {
     await tarjeta
       .getByLabel("Archivo del comprobante")
       .setInputFiles({ name: "comprobante.pdf", mimeType: "application/pdf", buffer: PDF_MINIMO });
+    // Tras adjuntar, la acción recarga la página sola (bug de Next #86055): se espera a
+    // que esa recarga termine para que no choque con el page.goto de abajo.
+    const recarga = page.waitForEvent("load", { timeout: 30_000 });
     await tarjeta.getByRole("button", { name: "Adjuntar" }).click();
 
     await expect.poll(async () => (await comprobantesDe(p.pagoId)).length, { timeout: 20_000 }).toBe(1);
+    await recarga;
     const [c] = await comprobantesDe(p.pagoId);
     expect(c).toMatchObject({ origen: "panel", estado_revision: "en_revision" });
     expect(c.archivo_url as string).toMatch(new RegExp(`^pedidos/${p.id}/${p.pagoId}/.+\\.pdf$`));
@@ -182,10 +186,13 @@ test.describe("E2E · Comprobantes (Esperando pago)", () => {
       await expect(tarjeta.getByLabel("Fecha y hora de su mensaje")).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 30_000 });
     // Hace un minuto, en la hora del navegador (el datetime-local no lleva zona).
-    const haceUnMinuto = await page.evaluate(() => {
+    const { haceUnMinuto, instante } = await page.evaluate(() => {
       const d = new Date(Date.now() - 60_000);
       const n = (x: number) => String(x).padStart(2, "0");
-      return `${d.getFullYear()}-${n(d.getMonth() + 1)}-${n(d.getDate())}T${n(d.getHours())}:${n(d.getMinutes())}`;
+      return {
+        haceUnMinuto: `${d.getFullYear()}-${n(d.getMonth() + 1)}-${n(d.getDate())}T${n(d.getHours())}:${n(d.getMinutes())}`,
+        instante: d.getTime(),
+      };
     });
     await tarjeta.getByLabel("Fecha y hora de su mensaje").fill(haceUnMinuto);
     await tarjeta.getByLabel("Nota (qué te escribió y por dónde)").fill("Me mandó su comprobante por WhatsApp");
@@ -196,6 +203,10 @@ test.describe("E2E · Comprobantes (Esperando pago)", () => {
     await expect(dialogo).toContainText("La marca no se quita");
     await dialogo.locator("[data-confirmar]").click();
     await expect.poll(async () => (await pagoDe(p.pagoId)).clienta_escribio_en, { timeout: 20_000 }).not.toBeNull();
+    // Se guarda el mismo instante que se escribió (el campo corta los segundos): un error
+    // de zona horaria lo movería horas.
+    const guardada = new Date((await pagoDe(p.pagoId)).clienta_escribio_en as string).getTime();
+    expect(Math.abs(guardada - instante), "la hora guardada es la que se escribió").toBeLessThan(60_000);
 
     // Con la marca, el proceso no lo cancela aunque el plazo venció hace 100 h (D3).
     await vencerPago(p.pagoId, 100);

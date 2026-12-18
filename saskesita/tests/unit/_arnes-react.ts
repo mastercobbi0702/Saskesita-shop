@@ -14,6 +14,8 @@ let cursor = 0;
 let efectos: { slot: number; cb: () => void; deps?: unknown[] }[] = [];
 const depsPrevias = new Map<number, unknown[] | undefined>();
 export const trabajos: Promise<unknown>[] = [];
+/** Lo que devuelve `useTransition` como `pendiente` (ver `simularPendiente`). */
+let enCurso = false;
 
 const sig = () => cursor++;
 
@@ -29,7 +31,7 @@ export const hooks = {
     ];
   },
   useTransition: () => [
-    false,
+    enCurso,
     (fn: () => Promise<void>) => {
       trabajos.push(fn());
     },
@@ -53,6 +55,12 @@ export function reiniciar() {
   efectos = [];
   depsPrevias.clear();
   trabajos.length = 0;
+  enCurso = false;
+}
+
+/** Simula una acción en curso: `useTransition` da `pendiente = true` hasta el próximo `reiniciar`. */
+export function simularPendiente() {
+  enCurso = true;
 }
 
 /** Ejecuta el componente con el estado actual y devuelve su árbol. */

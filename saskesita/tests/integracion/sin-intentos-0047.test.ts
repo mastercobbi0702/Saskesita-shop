@@ -52,6 +52,7 @@ import {
   pagoDe,
   pedidoDe,
   pedir,
+  revertido,
   rondaDe,
   sql,
 } from "../helpers/pedido-y-pago";
@@ -137,6 +138,29 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
     await conComprobante(p.pagoId);
     expect(await sinSubida(p.pagoId), "8 comprobantes").toBe(true);
   });
+
+  // B3-bis T20 (e): cuenta rondas distintas, no comprobantes; y sin las claves da false, no null.
+  it("_pago_sin_subida: false con 2 rondas «otro» de 2 comprobantes cada una (cuenta rondas, no comprobantes)", async () => {
+    const p = await nuevoPedido();
+    await rondaRechazada(p.pagoId, "otro", 2);
+    await rondaRechazada(p.pagoId, "otro", 2);
+    expect(await sinSubida(p.pagoId), "4 comprobantes rechazados en 2 rondas").toBe(false);
+  });
+
+  it("_pago_sin_subida: false, no null, sin max_rechazos ni max_comprobantes en plazos", async () => {
+    const p = await nuevoPedido();
+    for (let i = 0; i < 3; i++) await rondaRechazada(p.pagoId, "otro");
+    expect(await sinSubida(p.pagoId), "con las claves, 3 rechazos").toBe(true);
+    // En una transacción que se deshace: las suites en paralelo no ven la config sin las claves.
+    const s = await revertido(async (c) => {
+      await c.query(
+        "update public.configuracion set valor = valor - 'max_rechazos' - 'max_comprobantes' where clave = 'plazos'",
+      );
+      const { rows } = await c.query<{ s: boolean | null }>("select public._pago_sin_subida($1) as s", [p.pagoId]);
+      return rows[0].s;
+    });
+    expect(s).toBe(false);
+  }, 60_000);
 
   // ── T2 · tras 3 rechazos, la administradora adjunta desde el panel (V4) ──
 

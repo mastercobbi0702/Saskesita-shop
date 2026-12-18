@@ -22,9 +22,11 @@ export function TarjetaEsperando({ fila, children }: { fila: FilaEsperando; chil
             ? `Vence el ${fechaHoraPanel(fila.vence_en)}`
             : "Sin plazo"}
       </p>
-      {fila.rondas_rechazadas > 0 ? (
+      {/* sin_subida también cuenta los 8 comprobantes: con menos de 3 rechazos no se lee «Intento n de 3». */}
+      {fila.rondas_rechazadas > 0 || fila.sin_subida ? (
         <p className="mt-1 text-xs text-gris">
-          {intentoDe(fila.rondas_rechazadas)} · último motivo: {fila.ultimo_rechazo ?? "—"}
+          {fila.sin_subida ? "Sin intentos" : intentoDe(fila.rondas_rechazadas)} · último motivo:{" "}
+          {fila.ultimo_rechazo ?? "—"}
         </p>
       ) : null}
       {inicialSinIntentos(fila) ? (

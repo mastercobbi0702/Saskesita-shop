@@ -406,6 +406,8 @@ test.describe("E2E · Detalle del pedido", () => {
         "¿Te mandó su comprobante por WhatsApp? Adjúntalo: aparece en «Pagos tardíos» para reactivar o compensar.",
       ),
     ).toBeVisible();
+    // B3-bis T20 (d): cancelado y sin ronda en revisión, «Pagos tardíos» no lo muestra; lo útil es adjuntar aquí.
+    await expect(pagos.getByRole("link", { name: "Ver en Comprobantes →" })).toHaveCount(0);
     await abrir(pagos, "Adjuntar comprobante de WhatsApp", "Archivo del comprobante");
     await pagos
       .getByLabel("Archivo del comprobante")

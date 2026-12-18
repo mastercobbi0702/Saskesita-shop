@@ -84,6 +84,8 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
     pedido.estado === "cancelado" && !rondaEnRevision
       ? pedido.pagos.find((p) => p.tipo === "transferencia_manual" && p.estado === "pendiente" && !p.cerrado_en)
       : undefined;
+  // Cancelado y sin ronda en revisión, Comprobantes no lo muestra: lo útil es «Adjuntar» en «Pagos» (B3-bis T20).
+  const verEnComprobantes = pagoAbierto && (pedido.estado !== "cancelado" || rondaEnRevision);
   const cargoExtraPendiente = pedido.pagos.some(
     (p) => p.concepto === "envio_extra" && p.estado === "pendiente" && !p.cerrado_en,
   );
@@ -283,7 +285,7 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
                 <AdjuntarComprobante pagoId={pagoTardio.id} pedidoId={pedido.id} />
               </div>
             ) : null}
-            {pagoAbierto ? (
+            {verEnComprobantes ? (
               <Link
                 href={`/panel/validacion-pagos?${
                   pedido.estado === "cancelado" ? "pestana=tardios&" : rondaEnRevision ? "" : "pestana=esperando&"
