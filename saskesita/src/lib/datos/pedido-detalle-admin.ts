@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
 import { pesos } from "@/lib/formato";
-import { faltanteVigente } from "@/lib/mi-pedido/reglas";
+import { recibidoVigente } from "@/lib/mi-pedido/reglas";
 import { nombrePaqueteria } from "@/lib/rastreo";
 
 /**
@@ -18,6 +18,8 @@ export interface ComprobanteDetalle {
   motivo_rechazo: string | null;
   tipo_rechazo: string | null;
   faltante: number | null;
+  /** B4 T14 (0048 §10.0): lo que llegó en una ronda de «monto incompleto», fijado al rechazarla. */
+  recibido: number | null;
   revisado_en: string | null;
   subido_en: string;
   origen: string;
@@ -83,7 +85,7 @@ export async function cargarExtrasPedido(
   const [comprobantes, avisos, bitacora, compensaciones] = await Promise.all([
     sb
       .from("comprobantes")
-      .select("id, pago_id, ronda, estado_revision, motivo_rechazo, tipo_rechazo, faltante, revisado_en, subido_en, origen, mime, archivo_url, nota")
+      .select("id, pago_id, ronda, estado_revision, motivo_rechazo, tipo_rechazo, faltante, recibido, revisado_en, subido_en, origen, mime, archivo_url, nota")
       .in("pago_id", pagos)
       .order("ronda")
       .order("subido_en"),
@@ -237,24 +239,30 @@ export function resumirPreventa(items: RenglonDetalle[], hoy: string): ResumenPr
 
 /**
  * Lo que la clienta ya transfirió en pagos sin aprobar cuya ronda se rechazó por «monto
- * incompleto». Por pago, monto − lo que falta según la regla única (`faltanteVigente`).
- * Espejo de `_recibido_sin_registrar` (0048 §10.1): B4 T14 lo suma a R en `_bolsa`, así que
- * cualquier cancelación lo devuelve; `cancelar_pedido_panel` (0048 §3) con esto solo deja
+ * incompleto». Por pago, lo que llegó en la ronda vigente de la regla única (`recibidoVigente`:
+ * `comprobantes.recibido`, fijado al rechazar; no depende del monto vigente, que una revocación
+ * baja). Espejo de `_recibido_sin_registrar` (0048 §10.1): B4 T14 lo suma a R en `_bolsa`, así
+ * que cualquier cancelación lo devuelve; `cancelar_pedido_panel` (0048 §3) con esto solo deja
  * cancelar a la administradora.
  */
 export function recibidoSinRegistrar(
   pagos: readonly { id: string; monto: number; estado: string }[],
-  comprobantes: readonly { pago_id: string; ronda: number; estado_revision: string; faltante: number | null }[],
+  comprobantes: readonly {
+    pago_id: string;
+    ronda: number;
+    estado_revision: string;
+    faltante: number | null;
+    recibido?: number | null;
+  }[],
 ): number {
   let total = 0;
   for (const pg of pagos) {
     if (pg.estado === "aprobado") continue;
-    const falta = faltanteVigente(
+    total += recibidoVigente(
       comprobantes
         .filter((c) => c.pago_id === pg.id)
-        .map((c) => ({ ronda: c.ronda, estado: c.estado_revision, faltante: c.faltante })),
+        .map((c) => ({ ronda: c.ronda, estado: c.estado_revision, faltante: c.faltante, recibido: c.recibido })),
     );
-    if (falta > 0) total += Number(pg.monto) - falta;
   }
   return Math.round(total * 100) / 100;
 }

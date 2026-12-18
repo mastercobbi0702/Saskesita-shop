@@ -7,6 +7,7 @@ import {
   recibirCancelaElPedido,
   valorPiezasDevueltas,
   type CausaCompensacion,
+  type RondaDePago,
   type EstadoCompensacion,
   type OpcionCompensacion,
   type TipoDevolucion,
@@ -252,7 +253,13 @@ interface PedidoConDinero extends PedidoCrudo {
   cancelado_en: string | null;
   cancelado_origen: string | null;
   motivo_cancelacion: string | null;
-  pagos: { estado: string; monto: number | string; monto_recibido: number | string | null }[];
+  /** B4 T14: con sus rondas, para contar lo que llegó de un pago incompleto (`bpDe`, 0048 §10.1). */
+  pagos: {
+    estado: string;
+    monto: number | string;
+    monto_recibido: number | string | null;
+    comprobantes: RondaDePago[] | null;
+  }[];
   /** La bonificación (B4 T9) va aparte: no cuenta en Bp ni como compensación de lo pagado. */
   compensaciones: { estado: string; monto_de_pago: number | string; causa: string }[];
   /** Lo retenido por un descuento por daño cuenta en Kp (0048 §5.1, C/H3). */
@@ -261,7 +268,8 @@ interface PedidoConDinero extends PedidoCrudo {
 
 const COLUMNAS_DINERO =
   `${PEDIDO}, cancelado_en, cancelado_origen, motivo_cancelacion, ` +
-  "pagos(estado, monto, monto_recibido), compensaciones(estado, monto_de_pago, causa), " +
+  "pagos(estado, monto, monto_recibido, comprobantes(ronda, estado_revision, faltante, recibido)), " +
+  "compensaciones(estado, monto_de_pago, causa), " +
   "devoluciones(estado, descuento_retenido_pago)";
 
 const ABIERTAS = new Set(["propuesta", "esperando_eleccion", "por_transferir", "credito_pendiente_cuenta"]);

@@ -1,4 +1,5 @@
 import type { Semaforo } from "@/lib/comprobantes/revision";
+import { recibidoVigente } from "@/lib/mi-pedido/reglas";
 import { diasHabilesEntre, finDelDiaHabil, type Inhabiles } from "@/lib/plazos/dias-habiles";
 
 /**
@@ -32,7 +33,7 @@ export const ETIQUETA_CAUSA: Record<CausaCompensacion, string> = {
   paqueteria: "Paquete dañado o perdido",
   envio_no_prestado: "Envío que ya no se hizo",
   bonificacion: "Bonificación",
-  pago_incompleto: "Pago incompleto (venció el plazo)",
+  pago_incompleto: "Lo recibido de un pago incompleto",
 };
 
 /**
@@ -248,19 +249,46 @@ const FUERA_DE_LA_BOLSA = new Set(["cancelada", "sin_efecto", "propuesta"]);
 
 const RECIBIDAS = new Set(["recibida", "compensada"]);
 
+/** Una ronda de comprobantes del pago, con lo que llegó si fue de «monto incompleto» (0048 §10.0). */
+export interface RondaDePago {
+  ronda: number;
+  estado_revision: string;
+  faltante: number | string | null;
+  recibido: number | string | null;
+}
+
 /**
  * El `bp` de `_bolsa` (0036 §A): R − Kp. Kp suma lo que retuvo un descuento por
  * daño en las devoluciones recibidas (0048 §5.1, C/H3): eso ya no se devuelve.
  * La bonificación no cuenta en Kp: es un pago aparte (0048 §5.1, C/H5).
+ * B4 T14 (0048 §10.1): R también cuenta lo que llegó en la ronda vigente de «monto incompleto»
+ * de cada pago sin aprobar (`recibidoVigente`), si el pago trae sus `comprobantes`.
  */
 export function bpDe(
-  pagos: { estado: string; monto: number | string; monto_recibido: number | string | null }[],
+  pagos: {
+    estado: string;
+    monto: number | string;
+    monto_recibido: number | string | null;
+    comprobantes?: readonly RondaDePago[] | null;
+  }[],
   comps: { estado: string; monto_de_pago: number | string; causa?: string }[],
   devoluciones: { estado: string; descuento_retenido_pago: number | string | null }[] = [],
 ): number {
-  const r = pagos
-    .filter((p) => p.estado === "aprobado")
-    .reduce((s, p) => s + Number(p.monto_recibido ?? p.monto), 0);
+  const r = pagos.reduce(
+    (s, p) =>
+      s +
+      (p.estado === "aprobado"
+        ? Number(p.monto_recibido ?? p.monto)
+        : recibidoVigente(
+            (p.comprobantes ?? []).map((c) => ({
+              ronda: Number(c.ronda),
+              estado: c.estado_revision,
+              faltante: c.faltante === null ? null : Number(c.faltante),
+              recibido: c.recibido === null ? null : Number(c.recibido),
+            })),
+          )),
+    0,
+  );
   const kp =
     comps
       .filter((c) => !FUERA_DE_LA_BOLSA.has(c.estado) && c.causa !== "bonificacion")

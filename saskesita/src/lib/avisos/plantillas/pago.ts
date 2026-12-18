@@ -1,3 +1,4 @@
+import { ELEGIR_CIERRA_REACTIVAR } from "@/lib/mi-pedido/reglas";
 import { nombrePaqueteria } from "@/lib/rastreo";
 import {
   CODIGO_REEMBOLSO,
@@ -273,14 +274,12 @@ export const cancelado_plazo: Plantilla = (r) => {
   const vence = r.pago?.vence_en ? fechaHora(r.pago.vence_en) : "plazo";
   // B4 T14 (0048 §10.2; T&C 8.3): si ya había llegado parte de un pago incompleto, nace una
   // compensación «pago_incompleto» con lo recibido: el correo dice cuánto y sus opciones, como
-  // «compensacion_ofrecida». Subir el resto aún reactiva, pero solo mientras no se le haya
-  // devuelto lo recibido (aprobar_revision, RECIBIDO_YA_DEVUELTO).
+  // «compensacion_ofrecida», y que elegir saca ese dinero del pago (para reactivar tendría que
+  // transferir el total; aprobar_revision, RECIBIDO_YA_DEVUELTO). El párrafo del borrador legal
+  // §4.6 va tal cual (R12); la advertencia es texto nuevo, pendiente del abogado.
   const recibido = d.compensacion_id ? r.compensaciones.find((c) => c.causa === "pago_incompleto") : null;
   if (d.compensacion_id && !recibido) throw new PlantillaIncompleta("cancelado_plazo: falta la compensación");
-  const siguen = recibido
-    ? "si las piezas siguen disponibles y todavía no te hemos devuelto lo que ya nos transferiste, reactivamos tu pedido; si no, eliges reembolso o saldo a favor."
-    : queSigueTardio("plazo");
-  const transferiste = recibido ? "¿Ya habías transferido el resto?" : "¿Ya habías transferido?";
+  const siguen = queSigueTardio("plazo");
   return {
     asunto: `Cancelamos tu pedido ${num(r)}`,
     titulo: "Venció el plazo para pagar",
@@ -294,11 +293,12 @@ export const cancelado_plazo: Plantilla = (r) => {
         `Ya nos habías transferido ${pesos(recibido.monto_de_pago)}: te los devolvemos. Elige en «Mi pedido» una de estas opciones:`,
       ...(recibido ? recibido.opciones.map((o) => `• ${opcion(o, recibido)}`) : []),
       recibido?.opciones.includes("reembolso") && CODIGO_REEMBOLSO,
+      recibido && tardio && ELEGIR_CIERRA_REACTIVAR,
       // Borrador legal §4.6, «Cancelado por plazo»; sin intentos ya no puede subir (A/H3, D7).
       tardio &&
         (d.sin_intentos === true
-          ? `${transferiste} Escríbenos por WhatsApp con tu comprobante antes del ${fechaHora(tardio)}: ${siguen}`
-          : `${transferiste} Súbelo antes del ${fechaHora(tardio)}: ${siguen}`),
+          ? `¿Ya habías transferido? Escríbenos por WhatsApp con tu comprobante antes del ${fechaHora(tardio)}: ${siguen}`
+          : `¿Ya habías transferido? Súbelo antes del ${fechaHora(tardio)}: ${siguen}`),
       "Si pasan esos 7 días y sí nos transferiste, escríbenos: te devolvemos tu dinero.",
     ]),
   };

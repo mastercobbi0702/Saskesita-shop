@@ -509,9 +509,23 @@ describe("«Mi pedido» · cancelado por plazo con lo recibido de un pago incomp
   it("sin pagar: le ofrece lo recibido y todavía puede subir el resto para reactivar", () => {
     const h = plazo(comp("esperando_eleccion"));
     expect(h).toContain("Tienes $950.00 a tu favor por lo que recibimos de tu pago incompleto");
+    // Revisión de T14 (T&C 4.7): antes de elegir se le dice que elegir cierra la reactivación.
+    expect(h).toContain(
+      "Si todavía quieres tu pedido, no elijas: si eliges, ese dinero ya no cuenta para reactivarlo y tendrías que transferirnos el total.",
+    );
     expect(h).toContain(
       `Si ya nos habías transferido $100.00, sube tu comprobante antes del ${fechaHoraCentro(TARDIO)}: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
     );
+  });
+
+  it("la advertencia solo va en la de un cancelado por plazo, no en otras causas", () => {
+    const h = html({
+      estado: "cancelado", paso: "cancelado",
+      pago: pago(3, { rondas_previas: rechazos(1, MOTIVO, 100), vence_en: VENCIO }),
+      cancelacion: { motivo: null, cancelado_en: "2099-01-01T18:30:00Z", origen: "clienta", tardio_hasta: TARDIO },
+      compensaciones: [{ ...comp("esperando_eleccion"), causa: "revocacion" }],
+    });
+    expect(h).not.toContain("no elijas");
   });
 
   it("ya se le devolvió: no promete reactivar; lo que suba se le devuelve", () => {

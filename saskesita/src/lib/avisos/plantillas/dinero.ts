@@ -35,8 +35,9 @@ const CAUSA: Record<string, string> = {
   defecto: "Tu pieza llegó con un defecto, incompleta o distinta.",
   paqueteria: "Tu paquete llegó dañado o se perdió en el camino.",
   envio_no_prestado: "Ya no hace falta el envío que pagaste.",
-  // B4 T14 (0048 §10.2; T&C 8.3): venció el plazo con lo recibido de un pago incompleto.
-  pago_incompleto: "Venció el plazo para completar tu pago y ya nos habías transferido una parte.",
+  // B4 T14 (0048 §10; T&C 8.3): lo que llegó de un pago que quedó incompleto (venció el plazo, la
+  // preventa venció o ya no hace falta cobrarlo).
+  pago_incompleto: "Te devolvemos lo que ya nos habías transferido de un pago que quedó incompleto.",
 };
 /**
  * B4 T9 (C/H5; T&C 9.4 y 13.2, D8): por qué se da la bonificación (`datos.supuesto`, 0048 §5.3). El

@@ -37,9 +37,10 @@ const MENSAJES = {
   MONTO_INSUFICIENTE: "El monto no alcanza.",
   REFERENCIA_REPETIDA: "Esa referencia ya se registró en otro pago.",
   NO_REACTIVABLE: "Este pedido ya no se puede reactivar.",
-  // B4 T14 (0048 §10.3; T&C 4.7): ya se le devolvió lo que llegó de un pago incompleto.
+  // B4 T14 (0048 §10.3; T&C 4.7): ya se le devolvió lo que llegó de un pago incompleto; para
+  // reactivar, lo recibido en total menos lo devuelto debe cubrir el pago.
   RECIBIDO_YA_DEVUELTO:
-    "Ya se le devolvió lo que transfirió antes de cancelar: este pedido ya no se reactiva. Usa «Registrar el pago y compensar» para devolverle este pago.",
+    "Ya se le devolvió lo que transfirió antes de cancelar. Para reactivar, el monto recibido debe ser todo lo que llegó de este pago y, sin lo devuelto, cubrirlo; si no alcanza, usa «Registrar el pago y compensar».",
   SIN_STOCK: "No hay suficiente inventario de alguno de los productos.",
   SIN_STOCK_TARDIO: "Las piezas de este pedido ya no están disponibles.",
   // Sirve a dos casos opuestos: el cobro del panel (no hay pago que cobrar) y «Ya lo recibí» (sí queda uno).

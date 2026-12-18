@@ -358,7 +358,7 @@ describe("cancelado_plazo (transferencia)", () => {
         datos: { tardio_hasta: TARDIO, subio: true, compensacion_id: "k1", recibido: 350, ...datos },
       });
 
-    it("dice cuánto le devolvemos, sus opciones y cómo subir el resto", () => {
+    it("dice cuánto le devolvemos, sus opciones, que elegir cierra la reactivación y el texto legal tal cual", () => {
       const { texto } = conRecibido({});
       expect(texto).toBe(
         [
@@ -367,7 +367,9 @@ describe("cancelado_plazo (transferencia)", () => {
           "• Reembolso por transferencia de $350.00",
           "• Saldo a favor de $350.00",
           "Por seguridad, para un reembolso te enviamos un código a este correo. Te lo transferimos a más tardar 5 días hábiles después de que confirmes tu cuenta.",
-          `¿Ya habías transferido el resto? Súbelo antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles y todavía no te hemos devuelto lo que ya nos transferiste, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+          "Si todavía quieres tu pedido, no elijas: si eliges, ese dinero ya no cuenta para reactivarlo y tendrías que transferirnos el total.",
+          // Borrador legal §4.6, «Cancelado por plazo», tal cual (R12): la revisión de T14 pidió no parafrasearlo.
+          `¿Ya habías transferido? Súbelo antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
           SIEMPRE,
         ].join(" "),
       );
@@ -377,7 +379,7 @@ describe("cancelado_plazo (transferencia)", () => {
       const { texto } = conRecibido({ sin_intentos: true });
       expect(texto).not.toMatch(/súbelo/i);
       expect(texto).toContain(
-        `¿Ya habías transferido el resto? Escríbenos por WhatsApp con tu comprobante antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles`,
+        `¿Ya habías transferido? Escríbenos por WhatsApp con tu comprobante antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
       );
       expect(texto).toContain("• Saldo a favor de $350.00");
     });
@@ -392,7 +394,7 @@ describe("cancelado_plazo (transferencia)", () => {
 
     it("el recordatorio de los 7 y 21 días nombra la causa", () => {
       const { texto } = correo("compensacion_recordatorio", { compensaciones: [incompleta], datos: { compensacion_id: "k1" } });
-      expect(texto).toContain("Venció el plazo para completar tu pago y ya nos habías transferido una parte.");
+      expect(texto).toContain("Te devolvemos lo que ya nos habías transferido de un pago que quedó incompleto.");
       expect(texto).toContain("• Reembolso por transferencia de $350.00");
     });
   });

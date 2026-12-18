@@ -110,6 +110,15 @@ describe("plantillas de avisos", () => {
     expect(texto).not.toContain("no se devuelve");
   });
 
+  it("preventa_vencida con lo que llegó del saldo incompleto: se le devuelve aparte de la pena (B4 T14)", () => {
+    const base = renderCompleto({ tipo: "preventa_vencida" });
+    const inc = { ...base.compensaciones[0], causa: "pago_incompleto", monto_base: 400, monto_de_pago: 400, monto_de_saldo: 0 };
+    const texto = PLANTILLAS.preventa_vencida({ ...base, compensaciones: [inc] }, SITIO).parrafos.join(" ");
+    expect(texto).toContain("no se devuelve");
+    expect(texto).toContain("Ya nos habías transferido $400.00 de tu saldo: te los devolvemos; elige cómo en «Mi pedido».");
+    expect(PLANTILLAS.preventa_vencida(base, SITIO).parrafos.join(" ")).not.toContain("de tu saldo: te los devolvemos");
+  });
+
   it("D11 y D12: el reembolso por Mercado Pago no habla de CLABE y el pago tardío de MP va a Reembolsos", () => {
     const base = renderCompleto({ tipo: "reembolso_transferido" });
     const mp = { ...base, compensaciones: [{ ...base.compensaciones[0], medio_devolucion: "mercadopago", clabe_ultimos4: null }] };

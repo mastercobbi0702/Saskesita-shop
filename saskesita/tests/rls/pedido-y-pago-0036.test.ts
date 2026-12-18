@@ -60,6 +60,13 @@ const INTERNAS = [
   "_pago_sin_subida(uuid)",
   // B4 T4 (0048 §4.1): el cuerpo común de recibir una devolución, con o sin descuento.
   "_recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)",
+  // B4 T14 (0048 §10): lo recibido en un pago incompleto (fijado al rechazar) y su compensación.
+  "_comprobantes_recibido()",
+  "_recibido_de_pago(uuid)",
+  "_recibido_sin_registrar(uuid)",
+  "_compensar_recibido(uuid,uuid,text,boolean)",
+  "_vencer_preventa(uuid,uuid)",
+  "_pagos_guarda()",
 ];
 
 async function permisos(firma: string) {

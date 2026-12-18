@@ -11,7 +11,7 @@ import {
 } from "@/lib/datos/acciones-mi-pedido";
 import { conFallo, mensajeDeError } from "@/lib/errores/codigos";
 import { pesos } from "@/lib/formato";
-import { necesitaCodigo } from "@/lib/mi-pedido/reglas";
+import { ELEGIR_CIERRA_REACTIVAR, necesitaCodigo } from "@/lib/mi-pedido/reglas";
 import type {
   CausaCompensacion,
   CompensacionMiPedido,
@@ -67,6 +67,7 @@ export function EleccionCompensacion({
   haySesion,
   activo,
   consentimientoClabe = false,
+  cierraReactivar = false,
 }: {
   numero: string;
   c: CompensacionMiPedido;
@@ -74,6 +75,8 @@ export function EleccionCompensacion({
   haySesion: boolean;
   activo: boolean;
   consentimientoClabe?: boolean;
+  /** B4 T14 (T&C 4.7): elegir saca lo recibido del pago; para reactivar tendría que transferir el total. */
+  cierraReactivar?: boolean;
 }) {
   const router = useRouter();
   const monto = c.monto_de_pago + c.monto_de_saldo;
@@ -191,6 +194,9 @@ export function EleccionCompensacion({
       <h3 className="mb-2 font-serif text-[16px] text-tinta">
         Tienes {pesos(monto)} a tu favor por {CAUSA[c.causa]}
       </h3>
+      {cierraReactivar && fase !== "listo" ? (
+        <p className="mb-2 text-[13.5px] text-tinta">{ELEGIR_CIERRA_REACTIVAR}</p>
+      ) : null}
       {fase === "listo" ? (
         <p role="status" className="text-[13.5px] text-verde-osc">
           Listo, registramos tu elección.

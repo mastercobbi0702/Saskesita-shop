@@ -89,28 +89,34 @@ describe("resumenBitacora", () => {
   });
 });
 
-describe("recibidoSinRegistrar (B4 T3)", () => {
+describe("recibidoSinRegistrar (B4 T3; T14: lo guardado al rechazar)", () => {
   const pago = (id: string, monto: number, estado = "pendiente") => ({ id, monto, estado });
-  const ronda = (pago_id: string, ronda: number, estado_revision: string, faltante: number | null) => ({
-    pago_id,
-    ronda,
-    estado_revision,
-    faltante,
-  });
+  const ronda = (
+    pago_id: string,
+    ronda: number,
+    estado_revision: string,
+    faltante: number | null,
+    recibido: number | null = null,
+  ) => ({ pago_id, ronda, estado_revision, faltante, recibido });
 
-  it("suma monto − faltante de la ronda de «monto incompleto» más reciente de cada pago sin aprobar", () => {
+  it("suma lo recibido de la ronda de «monto incompleto» más reciente de cada pago sin aprobar", () => {
     expect(
       recibidoSinRegistrar(
         [pago("a", 500), pago("b", 200, "aprobado"), pago("c", 300)],
         [
-          ronda("a", 1, "rechazado", 200),
-          ronda("a", 2, "rechazado", 50), // pagó 150 más: ya llegaron 450
-          ronda("a", 3, "rechazado", null), // otro motivo: no cambia lo que falta
-          ronda("b", 1, "rechazado", 100), // ya aprobado: está en lo pagado
+          ronda("a", 1, "rechazado", 200, 300),
+          ronda("a", 2, "rechazado", 50, 450), // pagó 150 más: ya llegaron 450
+          ronda("a", 3, "rechazado", null), // otro motivo: no cambia lo que llegó
+          ronda("b", 1, "rechazado", 100, 100), // ya aprobado: está en lo pagado
           ronda("c", 1, "en_revision", null),
         ],
       ),
     ).toBe(450);
+  });
+
+  it("no depende del monto vigente: si el saldo bajó después del rechazo, lo que llegó es lo mismo", () => {
+    // Corrección de la revisión de T14: con monto − faltante salía 300 − 400 = −100.
+    expect(recibidoSinRegistrar([pago("s", 300)], [ronda("s", 1, "rechazado", 400, 600)])).toBe(600);
   });
 
   it("sin rondas de «monto incompleto» es 0", () => {
@@ -118,6 +124,7 @@ describe("recibidoSinRegistrar (B4 T3)", () => {
     expect(recibidoSinRegistrar([], [])).toBe(0);
   });
 });
+
 
 const renglon = (cambios: Partial<RenglonDetalle> = {}): RenglonDetalle => ({
   id: "r",

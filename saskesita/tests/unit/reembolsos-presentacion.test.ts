@@ -117,6 +117,41 @@ describe("bpDe (§9.6: lo pagado que falta compensar)", () => {
   });
 });
 
+// B4 T14 (0048 §10.1; corrección de la revisión): R de _bolsa también cuenta lo que llegó en rondas de
+// «monto incompleto» de pagos sin aprobar (comprobantes.recibido de la ronda vigente). Sin esto,
+// «Por atender» no veía los cancelados con ese dinero y con una «pago_incompleto» viva daba negativo.
+describe("bpDe con lo recibido de un pago incompleto (B4 T14)", () => {
+  const ronda = (n: number, estado_revision: string, faltante: number | null, recibido: number | null) => ({
+    ronda: n,
+    estado_revision,
+    faltante,
+    recibido,
+  });
+  const pagos = [
+    { estado: "aprobado", monto: 500, monto_recibido: null, comprobantes: [ronda(1, "rechazado", 100, 400)] },
+    // El saldo bajó a 300 después del rechazo: lo que llegó (200) no depende del monto vigente.
+    {
+      estado: "pendiente",
+      monto: 300,
+      monto_recibido: null,
+      comprobantes: [ronda(1, "rechazado", 600, 200), ronda(2, "rechazado", null, null)],
+    },
+    { estado: "pendiente", monto: 150, monto_recibido: null, comprobantes: [ronda(1, "en_revision", null, null)] },
+  ];
+
+  it("suma lo recibido de la ronda vigente de cada pago sin aprobar (no el monto − faltante)", () => {
+    expect(bpDe(pagos, [])).toBe(700);
+  });
+
+  it("con la compensación «pago_incompleto» ya transferida no queda negativo", () => {
+    expect(bpDe(pagos, [{ estado: "transferido", monto_de_pago: 200, causa: "pago_incompleto" }])).toBe(500);
+  });
+
+  it("sin comprobantes en el pago se porta como antes", () => {
+    expect(bpDe([{ estado: "pendiente", monto: 300, monto_recibido: null }], [])).toBe(0);
+  });
+});
+
 // B4 T9 (C/H5; 0048 §5.1): la bonificación es un pago aparte; no cuenta en Kp (espejo de _bolsa).
 describe("bpDe sin la bonificación (B4 T9)", () => {
   it("una bonificación viva no baja lo que falta compensar", () => {

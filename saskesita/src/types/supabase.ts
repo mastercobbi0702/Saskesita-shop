@@ -652,6 +652,7 @@ export type Database = {
           nota: string | null
           origen: string
           pago_id: string
+          recibido: number | null
           revisado_en: string | null
           revisado_por: string | null
           ronda: number
@@ -672,6 +673,7 @@ export type Database = {
           nota?: string | null
           origen?: string
           pago_id: string
+          recibido?: number | null
           revisado_en?: string | null
           revisado_por?: string | null
           ronda?: number
@@ -692,6 +694,7 @@ export type Database = {
           nota?: string | null
           origen?: string
           pago_id?: string
+          recibido?: number | null
           revisado_en?: string | null
           revisado_por?: string | null
           ronda?: number

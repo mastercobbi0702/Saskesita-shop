@@ -100,6 +100,11 @@ function vencida(r: Render, extra: string | null): Contenido {
   const p = preventaDe(r);
   const envio = r.compensaciones.find((c) => c.causa === "envio_no_prestado");
   const noLiq = r.compensaciones.find((c) => c.causa === "no_liquidado");
+  // B4 T14 (0048 §10.5; T&C 8.3): lo que ya llegó del saldo en rondas de «monto incompleto» se le
+  // devuelve aparte de la pena (texto nuevo, pendiente del abogado: ¿la pena de la 6.9 lo incluye?).
+  const delSaldo = r.compensaciones
+    .filter((c) => c.causa === "pago_incompleto")
+    .reduce((s, c) => s + c.monto_de_pago, 0);
   // La regla que 3d APLICÓ (datos.regla): sin los tres avisos entregados no hay pena
   // aunque el pedido diga «retener» (cláusula 6.9).
   const aplicada = (r.datos as { regla?: string }).regla ?? r.pedido?.regla;
@@ -122,6 +127,7 @@ function vencida(r: Render, extra: string | null): Contenido {
       `Cancelamos tu preventa de ${productos(r)} porque no recibimos tu saldo ni tu cancelación antes del ${fin(r.pago?.gracia_hasta)}.`,
       regla,
       envio && aplicada === "retener" && `Te devolvemos ${pesos(envio.monto_base)} del envío; elige cómo en «Mi pedido».`,
+      delSaldo > 0 && `Ya nos habías transferido ${pesos(delSaldo)} de tu saldo: te los devolvemos; elige cómo en «Mi pedido».`,
       extra,
       `Si no pudiste pagar o cancelar por una falla nuestra (por ejemplo, el sitio no te dejó subir tu comprobante o no te llegaron nuestros avisos), escríbenos: no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9). Si ya habías transferido tu saldo antes del ${fin(r.pago?.gracia_hasta)} y no subiste el comprobante, escríbenos con él y lo revisamos.`,
     ]),

@@ -34,6 +34,12 @@ export interface RondaRevisada {
   /** Solo cuentan las rechazadas; sin estado (el historial del panel solo trae rechazadas), también. */
   estado?: string;
   faltante: number | null;
+  /**
+   * B4 T14 (0048 §10.0): lo que llegó en esa ronda de «monto incompleto», fijado al rechazarla
+   * (`comprobantes.recibido`). No depende del monto vigente del pago, que una revocación baja.
+   * Las rondas de `mi_pedido` no lo traen.
+   */
+  recibido?: number | null;
 }
 
 /**
@@ -57,6 +63,14 @@ export function faltanteVigente(rondas: readonly RondaRevisada[]): number {
   return Number(rondaConFaltante(rondas)?.faltante ?? 0);
 }
 
+/**
+ * Lo que ya llegó de un pago sin aprobar según la regla única (B4 T14): el `recibido` de la
+ * ronda vigente de «monto incompleto»; 0 sin ella. Espejo de `_recibido_de_pago` (0048 §10.1).
+ */
+export function recibidoVigente(rondas: readonly RondaRevisada[]): number {
+  return Math.max(0, Number(rondaConFaltante(rondas)?.recibido ?? 0));
+}
+
 /** Lo que falta del pago vigente de «Mi pedido» (0047 §9 y la regla única de B3-bis T23). */
 export function faltanteDe(pago: PagoMiPedido): number {
   return faltanteVigente(pago.rondas_previas);
@@ -69,4 +83,31 @@ export function faltanteDe(pago: PagoMiPedido): number {
 export function porPagarAhora(pago: PagoMiPedido): number {
   const f = faltanteDe(pago);
   return f > 0 ? f : pago.monto;
+}
+
+/**
+ * B4 T14 (revisión; T&C 4.7): con lo recibido de un pago incompleto ya ofrecido, elegir cómo
+ * recibirlo (reembolso o saldo a favor) saca ese dinero del pago: para reactivar el pedido
+ * tendría que transferir el total (aprobar_revision, 0048 §10.3). Se le dice antes de elegir, en
+ * el correo cancelado_plazo y en «Mi pedido». Texto nuevo, no del documento legal: queda como
+ * pregunta para el abogado.
+ */
+export const ELEGIR_CIERRA_REACTIVAR =
+  "Si todavía quieres tu pedido, no elijas: si eliges, ese dinero ya no cuenta para reactivarlo y tendrías que transferirnos el total.";
+
+/**
+ * ¿Esta compensación lleva la advertencia de `ELEGIR_CIERRA_REACTIVAR`? Solo la de lo recibido
+ * («pago_incompleto») de un pedido cancelado por plazo mientras sigue la ventana del tardío.
+ */
+export function elegirCierraReactivar(
+  causa: string,
+  cancelacion: { origen: string | null; tardio_hasta: string | null } | null,
+  ahora: number = Date.now(),
+): boolean {
+  return (
+    causa === "pago_incompleto" &&
+    cancelacion?.origen === "plazo" &&
+    cancelacion.tardio_hasta !== null &&
+    !haVencido(cancelacion.tardio_hasta, ahora)
+  );
 }
