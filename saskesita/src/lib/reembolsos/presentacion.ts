@@ -111,6 +111,21 @@ export function semaforoReembolso(
   return "normal";
 }
 
+/**
+ * B4 T7 (C/H4; T&C 10.7 y 11.1, D7): un reembolso (o el efectivo por entregar) se cambia a saldo a
+ * favor mientras no se haya transferido, si «saldo a favor» está entre sus opciones. Espejo de
+ * `_validar_eleccion` (0036) en `por_transferir`; de saldo a favor ya no se vuelve a transferencia.
+ * Excepción: un retraso que canceló el pedido entero. Hoy `_aplicar_eleccion` (0046) lo rechaza
+ * con OPCION_NO_DISPONIBLE, así que no se ofrece un botón que fallaría (pendiente para su dueño).
+ */
+export function puedeCambiarASaldo(
+  c: { estado: string; opciones: readonly string[]; causa: string },
+  estadoPedido: string,
+): boolean {
+  if (c.estado !== "por_transferir" || !c.opciones.includes("credito")) return false;
+  return !(c.causa === "retraso" && estadoPedido === "cancelado");
+}
+
 /** Por WhatsApp el reembolso espera 24 h antes de poder transferirse (§3.6). */
 export function puedeTransferirYa(c: { disponible_desde: string | null }, ahora: Date = new Date()): boolean {
   return !c.disponible_desde || Date.parse(c.disponible_desde) <= ahora.getTime();

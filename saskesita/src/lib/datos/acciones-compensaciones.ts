@@ -41,6 +41,25 @@ async function borrarComprobante(bucket: Bucket, ruta: string, compensacionId: s
   if (error) capturarError("panel.reembolso.comprobante.borrar", error, { compensacionId });
 }
 
+/**
+ * B4 T7 (C/H4; T&C 10.7): con el panel abierto, la clienta pudo cambiar a saldo a favor. La RPC solo
+ * dice OPCION_NO_DISPONIBLE (sin SQL nuevo); si la compensación ya es saldo a favor, se dice claro
+ * que no se transfiera ni se entregue el efectivo.
+ */
+async function siCambioASaldo(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  compensacionId: string,
+  r: ResultadoPanel,
+): Promise<ResultadoPanel> {
+  if (r.ok || r.codigo !== "OPCION_NO_DISPONIBLE") return r;
+  const { data } = await supabase
+    .from("compensaciones")
+    .select("estado")
+    .eq("id", compensacionId)
+    .maybeSingle<{ estado: string }>();
+  return data?.estado === "credito_emitido" || data?.estado === "credito_pendiente_cuenta" ? fallo("CAMBIO_A_SALDO") : r;
+}
+
 export async function verClabeAction(
   compensacionId: string,
 ): Promise<ResultadoPanel<{ clabe: string; titular: string | null; banco: string | null }>> {
@@ -152,13 +171,17 @@ export async function marcarTransferidaAction(e: {
       return fallo("ARCHIVO_INVALIDO");
     }
   }
-  const r = resolverRpc(
-    await supabase.rpc("marcar_compensacion_transferida", {
-      p_id: e.compensacionId,
-      p_referencia: e.referencia.trim(),
-      p_ruta: e.ruta ?? NULO,
-      p_medio: e.medio ?? "transferencia",
-    }),
+  const r = await siCambioASaldo(
+    supabase,
+    e.compensacionId,
+    resolverRpc(
+      await supabase.rpc("marcar_compensacion_transferida", {
+        p_id: e.compensacionId,
+        p_referencia: e.referencia.trim(),
+        p_ruta: e.ruta ?? NULO,
+        p_medio: e.medio ?? "transferencia",
+      }),
+    ),
   );
   // Que no quede un comprobante huérfano si la BD no aceptó la transferencia.
   if (!r.ok && e.ruta && bucket) await borrarComprobante(bucket, e.ruta, e.compensacionId);
@@ -176,16 +199,20 @@ export async function marcarEfectivoAction(e: {
 }): Promise<ResultadoPanel> {
   await exigirMismoOrigen();
   const supabase = await createClient();
-  const r = resolverRpc(
-    await supabase.rpc("marcar_compensacion_transferida", {
-      p_id: e.compensacionId,
-      p_referencia: NULO,
-      p_ruta: NULO,
-      p_medio: "efectivo",
-      p_entregado_en: e.entregadoEn,
-      p_punto_entrega: e.puntoEntrega,
-      p_nota: e.nota.trim(),
-    }),
+  const r = await siCambioASaldo(
+    supabase,
+    e.compensacionId,
+    resolverRpc(
+      await supabase.rpc("marcar_compensacion_transferida", {
+        p_id: e.compensacionId,
+        p_referencia: NULO,
+        p_ruta: NULO,
+        p_medio: "efectivo",
+        p_entregado_en: e.entregadoEn,
+        p_punto_entrega: e.puntoEntrega,
+        p_nota: e.nota.trim(),
+      }),
+    ),
   );
   if (r.ok) avisarDespues(e.pedidoId);
   return r;

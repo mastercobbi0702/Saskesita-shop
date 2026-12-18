@@ -39,6 +39,20 @@ vi.mock("@/lib/datos/acciones-devoluciones", () => ({
   marcarDevolucionRecibidaAction: vi.fn(async () => ({ ok: true })),
   rechazarDevolucionAction: rechazo,
 }));
+// B4 T7: «Cambiar a saldo a favor», «Reabrir» y «Marcar transferido» en «Por transferir».
+const compensa = vi.hoisted(() => ({
+  registrarEleccionAction: vi.fn(async (_i: unknown) => ({ ok: true }) as { ok: boolean; error?: string }),
+  marcarTransferidaAction: vi.fn(async (_i: unknown) => ({ ok: true }) as { ok: boolean; error?: string }),
+}));
+vi.mock("@/lib/datos/acciones-compensaciones", () => ({
+  ...compensa,
+  cancelarCompensacionAction: vi.fn(),
+  descartarOfertaRetrasoAction: vi.fn(),
+  marcarEfectivoAction: vi.fn(),
+  prepararComprobanteReembolsoAction: vi.fn(),
+  reabrirCompensacionAction: vi.fn(),
+  registrarBonificacionAction: vi.fn(),
+}));
 // Fase 6: el diálogo del panel reemplazó a window.confirm; aquí se mira lo que `ejecutar` le pide.
 const confirmar = vi.hoisted(() => vi.fn(async (_c: string | { texto: string }) => true));
 vi.mock("@/app/panel/_componentes/confirmacion", () => ({ pedirConfirmacion: confirmar }));
@@ -56,6 +70,12 @@ import { TarjetaRonda } from "@/app/panel/validacion-pagos/_componentes/tarjeta-
 import { HistorialRondas } from "@/app/panel/validacion-pagos/_componentes/historial-rondas";
 import { VisorComprobante } from "@/app/panel/validacion-pagos/_componentes/visor-comprobante";
 import { MarcarRecibida, RechazarDevolucion } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
+import {
+  MarcarEfectivo,
+  MarcarTransferido,
+  Reabrir,
+  RegistrarEleccion,
+} from "@/app/panel/reembolsos/_componentes/acciones-compensacion";
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
 import { cancelarPedidoAction } from "@/lib/datos/acciones-cancelacion";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
@@ -97,6 +117,7 @@ beforeEach(() => {
   recarga.mockClear();
   regreso.mockClear();
   Object.values(acciones).forEach((f) => f.mockClear());
+  Object.values(compensa).forEach((f) => f.mockClear());
 });
 afterEach(() => esperar());
 
@@ -976,6 +997,75 @@ describe("RechazarDevolucion · motivos por tipo y el regreso a cargo de la tien
       motivo: "no_procede",
       nota: "El rayón no viene de fábrica",
     });
+  });
+});
+
+// B4 T7 (C/H4; T&C 10.7, D7): en «Por transferir», la administradora registra el cambio a saldo a
+// favor que la clienta pidió por WhatsApp, sin «Reabrir» (que le manda el correo de un rechazo
+// bancario que no pasó); si la clienta cambió mientras tanto, «Marcar transferido» lo dice.
+describe("Por transferir · cambiar a saldo a favor (B4 T7)", () => {
+  const ids = { compensacionId: "c1", pedidoId: "p1" };
+
+  it("RegistrarEleccion en por_transferir solo ofrece «Saldo a favor», sin CLABE, y lo registra", async () => {
+    let a = montar(RegistrarEleccion, { ...ids, opciones: ["credito"], telefono: "744 000 1234", cambioASaldo: true });
+    expect(texto(a)).toContain("Cambiar a saldo a favor (lo pidió por WhatsApp)");
+    expect(texto(a)).toMatch(/se borra la CLABE y ya no se transfiere/);
+    const opciones = campos(a, "option");
+    expect(opciones.map((o) => props(o).value)).toEqual(["credito"]);
+    expect(texto(opciones[0])).toBe("Saldo a favor");
+    expect(texto(a)).not.toContain("CLABE (18 dígitos)");
+    (props(campos(a, "input", (p) => p.type === "checkbox")[0]).onChange as (e: unknown) => void)({
+      target: { checked: true },
+    });
+    a = montar(RegistrarEleccion, { ...ids, opciones: ["credito"], telefono: "744 000 1234", cambioASaldo: true });
+    escribir(campos(a, "textarea")[0], "Me pidió saldo a favor por WhatsApp");
+    a = montar(RegistrarEleccion, { ...ids, opciones: ["credito"], telefono: "744 000 1234", cambioASaldo: true });
+    (props(campos(a, "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+    await esperar();
+    expect(compensa.registrarEleccionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ compensacionId: "c1", opcion: "credito", telefonoCoincide: true, clabe: "" }),
+    );
+  });
+
+  it("«Marcar entregado en efectivo» también pide marcarlo en cuanto se entregue", () => {
+    const MARCALO = "Márcalo en cuanto se lo entregues: mientras no lo marques, la clienta puede cambiar a saldo a favor.";
+    expect(texto(montar(MarcarEfectivo, { ...ids, puedeCambiarASaldo: true }))).toContain(MARCALO);
+    reiniciar();
+    expect(texto(montar(MarcarEfectivo, ids))).not.toContain(MARCALO);
+  });
+
+  it("sin cambioASaldo sigue siendo «Registrar lo que eligió por WhatsApp»", () => {
+    const a = montar(RegistrarEleccion, { ...ids, opciones: ["reembolso", "credito"], telefono: null });
+    expect(texto(a)).toContain("Registrar lo que eligió por WhatsApp");
+    expect(texto(a)).not.toContain("ya no se transfiere");
+  });
+
+  it("«Reabrir» dice que es solo si el banco rechazó la transferencia", () => {
+    const envoltura = montar(Reabrir, ids) as { type: (p: unknown) => unknown; props: Props };
+    const a = montar(envoltura.type, envoltura.props);
+    expect(texto(a)).toContain("Solo si el banco rechazó la transferencia");
+  });
+
+  it("«Marcar transferido» pide marcarlo en cuanto se transfiera y avisa si la clienta ya cambió", async () => {
+    const MARCALO = "Márcalo en cuanto transfieras: mientras no lo marques, la clienta puede cambiar a saldo a favor.";
+    // Sin «saldo a favor» entre las opciones no puede cambiar: no se dice.
+    expect(texto(montar(MarcarTransferido, { ...ids, disponible: true, numero: "SK-01023" }))).not.toContain(MARCALO);
+    reiniciar();
+    const a = () =>
+      montar(MarcarTransferido, {
+        ...ids, disponible: true, numero: "SK-01023", medioPropuesto: "transferencia" as const, puedeCambiarASaldo: true,
+      });
+    expect(texto(a())).toContain(MARCALO);
+    compensa.marcarTransferidaAction.mockResolvedValueOnce({
+      ok: false,
+      error: "La clienta cambió a saldo a favor; no transfieras ni entregues el efectivo. Si ya se lo diste, escríbele por WhatsApp para resolverlo.",
+    });
+    escribir(campos(a(), "input", (p) => p.minLength === 4)[0], "BNET01234567");
+    (props(campos(a(), "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+    await esperar();
+    await esperar();
+    expect(compensa.marcarTransferidaAction).toHaveBeenCalledOnce();
+    expect(error(a())).toMatch(/^La clienta cambió a saldo a favor; no transfieras/);
   });
 });
 

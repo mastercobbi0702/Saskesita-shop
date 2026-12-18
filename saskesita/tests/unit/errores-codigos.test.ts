@@ -60,6 +60,8 @@ const DEL_CONTRATO = [
   "DESCUENTO_INVALIDO", "MOTIVO_DANO_INVALIDO",
   // B4 T6 (0048 §4.4): la explicación que lee la clienta cuando su reclamación no procede.
   "EXPLICACION_INVALIDA",
+  // B4 T7 (C/H4): lo arma la acción del panel, no la BD: la clienta ya cambió a saldo a favor.
+  "CAMBIO_A_SALDO",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

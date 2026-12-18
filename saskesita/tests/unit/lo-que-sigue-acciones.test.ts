@@ -374,3 +374,47 @@ describe("CancelarCompra · devolución rechazada con su motivo (B4 T6)", () => 
     }
   });
 });
+
+// B4 T7 (C/H4; T&C 10.7 y 11.1, D7): un reembolso por transferir se cambia a saldo a favor sin
+// pasar por «Reabrir». La tarjeta sale solo mientras no se haya transferido y si «saldo a favor»
+// está entre sus opciones; la elección original (EleccionCompensacion) ya no se repite.
+describe("«Lo que sigue» · ¿Prefieres saldo a favor? (B4 T7)", () => {
+  const TITULO = "¿Prefieres saldo a favor?";
+  const TEXTO_10_7 =
+    "Si eliges reembolso, puedes cambiar a saldo a favor mientras no te lo hayamos transferido. Si eliges saldo a favor, ya no se cambia a transferencia.";
+  const comp = (extra: Partial<CompensacionMiPedido> = {}): CompensacionMiPedido => ({
+    id: "c1", causa: "cancelacion_con_pago", monto_de_pago: 410, monto_de_saldo: 0, bono_pct: 0,
+    opciones: ["reembolso", "credito"], estado: "por_transferir", requiere_codigo: true,
+    requiere_sesion: false, sin_caducidad: false, reembolso_por: "transferencia", ...extra,
+  });
+  const cancelado = (compensaciones: CompensacionMiPedido[], extra: Partial<MiPedido> = {}) =>
+    html({ estado: "cancelado", paso: "cancelado", cancelar: cancelar({ puede_cancelar: false }), compensaciones, ...extra });
+
+  it("por transferir y con saldo a favor entre las opciones: ofrece cambiar, con el texto de 10.7", () => {
+    const h = cancelado([comp()]);
+    expect(h).toContain(TITULO);
+    expect(h).toContain(TEXTO_10_7);
+    expect(h).toContain("Prefiero saldo a favor");
+    // No vuelve a pedir la elección completa (ni la CLABE).
+    expect(h).not.toContain("¿Cómo quieres recibirlo?");
+  });
+
+  it("también si se iba a entregar en efectivo o a devolver por Mercado Pago", () => {
+    expect(cancelado([comp({ opciones: ["efectivo", "reembolso", "credito"] })])).toContain(TITULO);
+    expect(cancelado([comp({ reembolso_por: "mercadopago" })])).toContain(TITULO);
+  });
+
+  it("ya transferido, sin saldo a favor entre las opciones o ya en saldo a favor: no aparece", () => {
+    expect(cancelado([comp({ estado: "transferido" })])).not.toContain(TITULO);
+    expect(cancelado([comp({ opciones: ["reembolso"] })])).not.toContain(TITULO);
+    expect(cancelado([comp({ estado: "credito_emitido" })])).not.toContain(TITULO);
+    expect(cancelado([comp({ estado: "esperando_eleccion" })])).not.toContain(TITULO);
+  });
+
+  it("un retraso que canceló el pedido entero no la ofrece (la base aún no lo permite)", () => {
+    const retraso = comp({ causa: "retraso", opciones: ["reembolso", "credito", "esperar"] });
+    expect(cancelado([retraso])).not.toContain(TITULO);
+    // Con el pedido vivo (el retraso solo canceló su renglón), sí.
+    expect(html({ compensaciones: [retraso] })).toContain(TITULO);
+  });
+});

@@ -22,6 +22,7 @@ import { leerInhabiles, type Inhabiles } from "@/lib/plazos/dias-habiles";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import {
   opcionesDevolucion,
+  puedeCambiarASaldo,
   puedeRechazarDevolucion,
   puedeTransferirYa,
   saleSolaEl,
@@ -174,11 +175,13 @@ function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos
           <CancelarCompensacion {...ids} />
         </div>
       );
-    case "por_transferir":
+    case "por_transferir": {
+      // B4 T7 (C/H4; T&C 10.7, D7): mientras no se transfiera, la clienta puede cambiar a saldo a favor.
+      const aSaldo = puedeCambiarASaldo(fila, fila.pedido.estado);
       return (
         <div className="space-y-3">
           {fila.medio_devolucion === "efectivo" ? (
-            <MarcarEfectivo {...ids} />
+            <MarcarEfectivo {...ids} puedeCambiarASaldo={aSaldo} />
           ) : (
             <>
               {fila.cuenta ? <ClabeRevelable compensacionId={fila.id} ultimos4={fila.cuenta.clabe_ultimos4} /> : null}
@@ -187,14 +190,25 @@ function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos
                 disponible={puedeTransferirYa(fila)}
                 numero={fila.pedido.numero}
                 medioPropuesto={fila.medio_devolucion === "mercadopago" ? "mercadopago" : "transferencia"}
+                puedeCambiarASaldo={aSaldo}
               />
             </>
           )}
+          {aSaldo ? (
+            <RegistrarEleccion
+              {...ids}
+              opciones={["credito"]}
+              telefono={fila.pedido.telefono}
+              reembolsoPor={fila.pedido.reembolso_por}
+              cambioASaldo
+            />
+          ) : null}
           <Bonificacion {...ids} />
           <Reabrir {...ids} />
           <CancelarCompensacion {...ids} />
         </div>
       );
+    }
     case "transferido":
       return (
         <div className="space-y-3">

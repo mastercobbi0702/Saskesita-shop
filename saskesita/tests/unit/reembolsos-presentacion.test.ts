@@ -10,6 +10,7 @@ import {
   inicioPlazoReembolso,
   normalizarNumeroPedido,
   opcionesDevolucion,
+  puedeCambiarASaldo,
   puedeRechazarDevolucion,
   puedeTransferirYa,
   recibirCancelaElPedido,
@@ -245,5 +246,30 @@ describe("puedeRechazarDevolucion (espejo de rechazar_devolucion)", () => {
       expect(puedeRechazarDevolucion({ tipo, estado: "solicitada" }), tipo).toBe(true);
       expect(puedeRechazarDevolucion({ tipo, estado: "recibida" }), tipo).toBe(true);
     }
+  });
+});
+
+// B4 T7 (C/H4; T&C 10.7 y 11.1, D7): espejo de `_validar_eleccion` (0036) para «Mi pedido» y el panel.
+describe("puedeCambiarASaldo (espejo de _validar_eleccion en por_transferir)", () => {
+  const c = (extra: Partial<Parameters<typeof puedeCambiarASaldo>[0]> = {}) => ({
+    estado: "por_transferir", opciones: ["reembolso", "credito"], causa: "cancelacion_con_pago", ...extra,
+  });
+
+  it("por transferir (transferencia, efectivo o Mercado Pago) con saldo a favor entre las opciones", () => {
+    expect(puedeCambiarASaldo(c(), "cancelado")).toBe(true);
+    expect(puedeCambiarASaldo(c({ opciones: ["efectivo", "reembolso", "credito"] }), "cancelado")).toBe(true);
+  });
+
+  it("no: sin saldo a favor entre las opciones, o en otro estado", () => {
+    expect(puedeCambiarASaldo(c({ opciones: ["reembolso"] }), "cancelado")).toBe(false);
+    for (const estado of ["esperando_eleccion", "transferido", "credito_emitido", "credito_pendiente_cuenta", "cancelada"]) {
+      expect(puedeCambiarASaldo(c({ estado }), "cancelado"), estado).toBe(false);
+    }
+  });
+
+  it("retraso: solo con el pedido vivo (si canceló el pedido entero, la base aún lo rechaza)", () => {
+    const retraso = c({ causa: "retraso", opciones: ["reembolso", "credito", "esperar"] });
+    expect(puedeCambiarASaldo(retraso, "pagado")).toBe(true);
+    expect(puedeCambiarASaldo(retraso, "cancelado")).toBe(false);
   });
 });

@@ -35,11 +35,14 @@ export function RegistrarEleccion({
   opciones,
   telefono,
   reembolsoPor = "transferencia",
+  cambioASaldo = false,
 }: Ids & {
   opciones: OpcionCompensacion[];
   telefono: string | null;
   /** D12: con "mercadopago" la BD devuelve por Mercado Pago y no guarda CLABE aunque llegue (3e). */
   reembolsoPor?: "transferencia" | "mercadopago";
+  /** B4 T7 (T&C 10.7): en «Por transferir», la clienta pidió por WhatsApp cambiar a saldo a favor. */
+  cambioASaldo?: boolean;
 }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
   const [opcion, setOpcion] = useState<OpcionCompensacion>(opciones[0]);
@@ -68,8 +71,16 @@ export function RegistrarEleccion({
 
   return (
     <details>
-      <summary className={RESUMEN}>Registrar lo que eligió por WhatsApp</summary>
+      <summary className={RESUMEN}>
+        {cambioASaldo ? "Cambiar a saldo a favor (lo pidió por WhatsApp)" : "Registrar lo que eligió por WhatsApp"}
+      </summary>
       <form onSubmit={enviar} className="mt-3 space-y-3">
+        {cambioASaldo ? (
+          <p className="text-xs text-gris">
+            Mientras no le hayas transferido, la clienta puede cambiar su reembolso a saldo a favor (Términos, cláusula
+            10.7): se borra la CLABE y ya no se transfiere. De saldo a favor ya no se regresa a transferencia.
+          </p>
+        ) : null}
         <label className="block">
           <span className={CLASES.etiqueta}>Lo que eligió</span>
           <select
@@ -158,11 +169,14 @@ export function MarcarTransferido({
   disponible,
   medioPropuesto = "transferencia",
   numero,
+  puedeCambiarASaldo = false,
 }: Ids & {
   disponible: boolean;
   /** D12: el medio guardado; con "mercadopago" se propone devolver desde la cuenta de Mercado Pago. */
   medioPropuesto?: "transferencia" | "mercadopago";
   numero: string;
+  /** B4 T7 (T&C 10.7): mientras no se marque, la clienta puede cambiar a saldo a favor. */
+  puedeCambiarASaldo?: boolean;
 }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
   const [medio, setMedio] = useState<"transferencia" | "mercadopago">(medioPropuesto);
@@ -240,12 +254,25 @@ export function MarcarTransferido({
       {!disponible ? (
         <p className="text-xs text-gris">Se eligió por WhatsApp: espera a la hora de «Se puede transferir desde».</p>
       ) : null}
+      {puedeCambiarASaldo ? (
+        <p className="text-xs text-gris">
+          {medio === "mercadopago" ? "Márcalo en cuanto lo devuelvas" : "Márcalo en cuanto transfieras"}: mientras no lo
+          marques, la clienta puede cambiar a saldo a favor.
+        </p>
+      ) : null}
       <MensajesAccion pendiente={pendiente} error={error} />
     </form>
   );
 }
 
-export function MarcarEfectivo({ compensacionId, pedidoId }: Ids) {
+export function MarcarEfectivo({
+  compensacionId,
+  pedidoId,
+  puedeCambiarASaldo = false,
+}: Ids & {
+  /** B4 T7 (T&C 10.7): mientras no se marque, la clienta puede cambiar a saldo a favor. */
+  puedeCambiarASaldo?: boolean;
+}) {
   const { pendiente, error, ejecutar } = useAccionPanel();
   const ahora = useAhoraLocal();
   const [entregadoEn, setEntregadoEn] = useState("");
@@ -303,6 +330,11 @@ export function MarcarEfectivo({ compensacionId, pedidoId }: Ids) {
       <button type="submit" disabled={pendiente} className={CLASES.aprobar}>
         Marcar entregado en efectivo
       </button>
+      {puedeCambiarASaldo ? (
+        <p className="text-xs text-gris">
+          Márcalo en cuanto se lo entregues: mientras no lo marques, la clienta puede cambiar a saldo a favor.
+        </p>
+      ) : null}
       <MensajesAccion pendiente={pendiente} error={error} />
     </form>
   );
@@ -313,12 +345,15 @@ function FormularioDeNota({
   etiqueta,
   boton,
   confirmar,
+  ayuda,
   accion,
 }: {
   titulo: string;
   etiqueta: string;
   boton: string;
   confirmar?: string;
+  /** Cuándo usar este botón (B4 T7: «Reabrir» solo si el banco rechazó la transferencia). */
+  ayuda?: string;
   accion: (nota: string) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
@@ -333,6 +368,7 @@ function FormularioDeNota({
         }}
         className="mt-3 space-y-3"
       >
+        {ayuda ? <p className="text-xs text-gris">{ayuda}</p> : null}
         <label className="block">
           <span className={CLASES.etiqueta}>{etiqueta}</span>
           <textarea
@@ -359,6 +395,9 @@ export function Reabrir({ compensacionId, pedidoId }: Ids) {
     <FormularioDeNota
       titulo="Reabrir (rebotó)"
       etiqueta="Qué pasó con la transferencia"
+      // B4 T7 (C/H4): a la clienta le llega «Tu banco rechazó la transferencia»; para cambiar a saldo a
+      // favor está «Cambiar a saldo a favor», que no manda ese correo.
+      ayuda="Solo si el banco rechazó la transferencia: a la clienta le llega un correo que dice que su banco la rechazó y vuelve a elegir."
       boton="Reabrir"
       confirmar="La compensación vuelve a esperar la elección de la clienta y se borra la CLABE. ¿Seguir?"
       accion={(motivo) => reabrirCompensacionAction({ compensacionId, pedidoId, motivo })}

@@ -7,7 +7,9 @@ import type { MiPedido, PagoMiPedido, PasoMiPedido } from "@/lib/mi-pedido/tipos
 import { faltanteDe, haVencido, ofreceMixto, porPagarAhora } from "@/lib/mi-pedido/reglas";
 import { fechaHoraCentro, masDias } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
+import { puedeCambiarASaldo } from "@/lib/reembolsos/presentacion";
 import BotonCopiar from "./BotonCopiar";
+import { CambiarASaldo } from "./CambiarASaldo";
 import { CancelarCompra } from "./CancelarCompra";
 import { EleccionCompensacion } from "./EleccionCompensacion";
 import { MixtoAtrasado } from "./MixtoAtrasado";
@@ -16,7 +18,8 @@ import { SubirComprobante } from "./SubirComprobante";
 /**
  * Tarjeta «Lo que sigue» (spec §4): una frase con el paso y, según el caso,
  * los datos para pagar y la subida, el comprobante en revisión, el rechazo, la
- * guía, la elección de compensación, cancelar o devolver y el mixto atrasado.
+ * guía, la elección de compensación, cambiar un reembolso por transferir a saldo a favor (B4 T7),
+ * cancelar o devolver y el mixto atrasado.
  * Server Component: solo las piezas interactivas son de cliente.
  */
 export interface ContextoMiPedido {
@@ -334,6 +337,11 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
             activo={ctx.activo}
             consentimientoClabe={ctx.consentimientoClabe}
           />
+        ))}
+      {mi.compensaciones
+        .filter((c) => puedeCambiarASaldo(c, mi.estado))
+        .map((c) => (
+          <CambiarASaldo key={`a-saldo-${c.id}`} numero={mi.numero} c={c} porSesion={mi.por_sesion} />
         ))}
       {ofreceMixto(mi.mixto_atrasado) ? (
         <MixtoAtrasado numero={mi.numero} costo={mi.mixto_atrasado.costo_envio_extra} activo={ctx.activo} />

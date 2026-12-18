@@ -379,6 +379,52 @@ describe("marcarTransferidaAction", () => {
   });
 });
 
+// B4 T7 (C/H4; T&C 10.7, D7): la clienta pudo cambiar a saldo a favor con el panel abierto. La RPC
+// responde OPCION_NO_DISPONIBLE (sin SQL nuevo); la acción mira el estado y lo dice claro.
+describe("marcar transferido o entregado después de que la clienta cambió a saldo a favor (B4 T7)", () => {
+  const NO_DISPONIBLE = { data: { ok: false, error: "OPCION_NO_DISPONIBLE" }, error: null };
+  const AVISO = /^La clienta cambió a saldo a favor; no transfieras ni entregues el efectivo\./;
+
+  it.each(["credito_emitido", "credito_pendiente_cuenta"])("transferencia con la compensación en %s: CAMBIO_A_SALDO", async (estado) => {
+    const sb = clienteFalso({ marcar_compensacion_transferida: NO_DISPONIBLE }, { compensaciones: { estado } });
+    m.createClient.mockResolvedValue(sb);
+    const r = await marcarTransferidaAction({ compensacionId: COMP, pedidoId: PEDIDO, referencia: "BNET0001", ruta: null });
+    expect(r).toMatchObject({ ok: false, codigo: "CAMBIO_A_SALDO", error: expect.stringMatching(AVISO) });
+    expect(sb.from).toHaveBeenCalledWith("compensaciones");
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("efectivo con la compensación ya en saldo a favor: CAMBIO_A_SALDO", async () => {
+    const sb = clienteFalso({ marcar_compensacion_transferida: NO_DISPONIBLE }, { compensaciones: { estado: "credito_emitido" } });
+    m.createClient.mockResolvedValue(sb);
+    const r = await marcarEfectivoAction({
+      compensacionId: COMP, pedidoId: PEDIDO, entregadoEn: "2026-11-27T18:00:00.000Z",
+      puntoEntrega: "Galerías Diana", nota: "Se lo entregué en mano",
+    });
+    expect(r).toMatchObject({ ok: false, codigo: "CAMBIO_A_SALDO" });
+  });
+
+  it("otro estado (cancelada o reabierta) sigue siendo OPCION_NO_DISPONIBLE", async () => {
+    for (const estado of ["cancelada", "esperando_eleccion"]) {
+      m.createClient.mockResolvedValue(
+        clienteFalso({ marcar_compensacion_transferida: NO_DISPONIBLE }, { compensaciones: { estado } }),
+      );
+      const r = await marcarTransferidaAction({ compensacionId: COMP, pedidoId: PEDIDO, referencia: "BNET0001", ruta: null });
+      expect(r, estado).toMatchObject({ ok: false, codigo: "OPCION_NO_DISPONIBLE" });
+    }
+  });
+
+  it("con otro error no consulta el estado", async () => {
+    const sb = clienteFalso({
+      marcar_compensacion_transferida: { data: { ok: false, error: "DISPONIBLE_DESDE_FUTURO" }, error: null },
+    });
+    m.createClient.mockResolvedValue(sb);
+    const r = await marcarTransferidaAction({ compensacionId: COMP, pedidoId: PEDIDO, referencia: "BNET0001", ruta: null });
+    expect(r).toMatchObject({ ok: false, codigo: "DISPONIBLE_DESDE_FUTURO" });
+    expect(sb.from).not.toHaveBeenCalled();
+  });
+});
+
 describe("efectivo, cancelar, bonificación, manual y propuestas", () => {
   it("efectivo manda medio, fecha, punto y nota sin referencia", async () => {
     const sb = clienteFalso();
