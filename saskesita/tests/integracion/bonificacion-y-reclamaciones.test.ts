@@ -354,7 +354,7 @@ describe.skipIf(!HAY_DB)("Bonificación y compensación manual (0036 §E11)", ()
     const revocacion_ = await devolucion(p, "revocacion", 1);
     const ajena = await devolucion(otro, "defecto", 2);
     const rechazada = await devolucion(p, "defecto", 3);
-    datos(await jefa.sb.rpc("rechazar_devolucion", { p_devolucion_id: rechazada, p_motivo: "pieza_usada", p_nota: "Venía usada (prueba)" }));
+    datos(await jefa.sb.rpc("rechazar_devolucion", { p_devolucion_id: rechazada, p_motivo: "no_procede", p_nota: "Venía usada (prueba)" }));
     const buena = await devolucion(p, "faltante", 4);
 
     expect(codigoDe(await manual(p, { devolucion: revocacion_ }))).toBe("OPCION_NO_DISPONIBLE");

@@ -4,7 +4,11 @@ import { randomUUID } from "node:crypto";
 import { updateTag } from "next/cache";
 import { EXTENSION_POR_MIME, firmaCoincide, MIME_POR_EXTENSION } from "@/lib/archivos/firma-archivo";
 import { capturarError } from "@/lib/observabilidad";
-import { normalizarNumeroPedido, type TipoDevolucion } from "@/lib/reembolsos/presentacion";
+import {
+  normalizarNumeroPedido,
+  type MotivoRechazoDevolucion,
+  type TipoDevolucion,
+} from "@/lib/reembolsos/presentacion";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -137,10 +141,14 @@ export async function marcarDevolucionRecibidaAction(e: {
   return r;
 }
 
+/**
+ * B4 T6 (C/H3): la RPC valida el motivo contra el tipo (revocación: incompleta o sin empaque;
+ * reclamación: no procede, con la explicación que lee la clienta) y encola el correo con el motivo.
+ */
 export async function rechazarDevolucionAction(e: {
   devolucionId: string;
   pedidoId: string;
-  motivo: "pieza_usada" | "incompleta" | "sin_empaque";
+  motivo: MotivoRechazoDevolucion;
   nota: string;
 }): Promise<ResultadoPanel> {
   await exigirMismoOrigen();

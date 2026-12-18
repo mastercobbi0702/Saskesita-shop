@@ -25,6 +25,8 @@ const MAPA = [
   "preventa_llego", "preventa_llego_pagada", "preventa_vencida", "preventa_vencida_envio",
   "envio_extra_pendiente", "existencia_enviada", "compensacion_ofrecida",
   "cancelaste_tu_compra", "devolucion_solicitada", "devolucion_recibida",
+  // B4 T6 (C/H3): el correo al rechazar una devolución o una reclamación.
+  "devolucion_rechazada",
   "reembolso_registrado", "reembolso_transferido", "reembolso_devuelto", "credito_emitido",
   "compensacion_recordatorio", "recordatorio_liquidar", "gracia_liquidar", "mixto_atrasado", "saldo_por_vencer",
   "tienda_pedido_nuevo", "tienda_comprobante", "tienda_pago_tardio", "tienda_reembolso_por_transferir",
@@ -40,9 +42,15 @@ describe("plantillas de avisos", () => {
     expect(Object.keys(PLANTILLAS).sort()).toEqual([...MAPA].sort());
   });
 
+  /** Los `datos` que su RPC siempre manda y que el fixture común no trae (su `motivo` es el de un comprobante). */
+  const DATOS_DEL_TIPO: Record<string, Record<string, unknown>> = {
+    devolucion_rechazada: { motivo: "incompleta" },
+  };
+
   for (const tipo of MAPA) {
     it(`${tipo}: escapa, sin token en el asunto, con su botón y texto plano`, () => {
-      const r = renderCompleto({ tipo });
+      const base = renderCompleto({ tipo });
+      const r = { ...base, datos: { ...base.datos, ...DATOS_DEL_TIPO[tipo] } };
       const tienda = esTienda(tipo);
       const correo = componer(PLANTILLAS[tipo as keyof typeof PLANTILLAS](r, SITIO), r, {
         enlace: tienda ? null : ENLACE,
@@ -430,5 +438,66 @@ describe("B4 T5 · devolucion_recibida con descuento por daño (C/H3; T&C 8.5)",
     const { texto } = recibida({});
     expect(texto).not.toContain("Profeco: Teléfono");
     expect(texto).not.toContain("Descontamos");
+  });
+});
+
+describe("B4 T6 · devolucion_rechazada: el motivo, el regreso sin costo y Profeco (C/H3; T&C 8.4, D2, D3)", () => {
+  const PROFECO =
+    "Si no estás de acuerdo, puedes acudir a Profeco: Teléfono del Consumidor 55 5568 8722 o 800 468 8722.";
+  const REGRESO = "Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.";
+  const rechazada = (datos: Record<string, unknown>) => {
+    const base = renderCompleto({ tipo: "devolucion_rechazada" });
+    const r = { ...base, datos: { devolucion_id: "d1", ...datos } };
+    return componer(PLANTILLAS.devolucion_rechazada(r, SITIO), r, { enlace: ENLACE, sitio: SITIO, paraTienda: false });
+  };
+
+  it("incompleta: dice por qué, que le regresamos sus piezas sin costo y la línea de Profeco", () => {
+    const { asunto, texto } = rechazada({ motivo: "incompleta" });
+    expect(asunto).toBe("No pudimos aceptar tu devolución · SK-01023");
+    expect(texto).toContain("No pudimos aceptar tu devolución porque las piezas llegaron incompletas.");
+    expect(texto).toContain(REGRESO);
+    expect(texto).toContain(PROFECO);
+    expect(texto).not.toMatch(/a tu costo/i);
+  });
+
+  it("sin_empaque: «…llegaron sin su empaque original»", () => {
+    const { texto } = rechazada({ motivo: "sin_empaque" });
+    expect(texto).toContain("No pudimos aceptar tu devolución porque las piezas llegaron sin su empaque original.");
+    expect(texto).toContain(REGRESO);
+    expect(texto).toContain(PROFECO);
+    expect(texto).not.toMatch(/a tu costo/i);
+  });
+
+  it("no_procede (reclamación): la explicación de la tienda, escapada, y Profeco", () => {
+    const { asunto, texto, html } = rechazada({
+      motivo: "no_procede",
+      explicacion: "El rayón <b>no</b> viene de fábrica.",
+    });
+    expect(asunto).toBe("Revisamos tu reclamación · SK-01023");
+    expect(texto).toContain("Tu reclamación no procede: El rayón <b>no</b> viene de fábrica.");
+    expect(texto).toContain("Si ya nos mandaste tus piezas, te escribimos por WhatsApp para regresártelas sin costo para ti.");
+    expect(texto).toContain(PROFECO);
+    expect(html).not.toContain("<b>no</b>");
+    expect(texto).not.toMatch(/a tu costo/i);
+  });
+
+  it("no sale (se reintenta) sin un motivo conocido ni, en no_procede, sin la explicación", () => {
+    const base = renderCompleto({ tipo: "devolucion_rechazada" });
+    for (const datos of [{}, { motivo: "pieza_usada" }, { motivo: "no_procede" }, { motivo: "no_procede", explicacion: "  " }]) {
+      expect(() => PLANTILLAS.devolucion_rechazada({ ...base, datos }, SITIO), JSON.stringify(datos)).toThrow(
+        PlantillaIncompleta,
+      );
+    }
+  });
+});
+
+// B4 T6 (revisión de T5): si la devolución no dejó nada por devolver, el correo no promete un reembolso.
+describe("B4 T6 · devolucion_recibida sin compensación", () => {
+  it("sin descuento ni compensación: «no queda nada por devolverte», sin «Te devolvemos»", () => {
+    const base = renderCompleto({ tipo: "devolucion_recibida" });
+    const r = { ...base, compensaciones: [] };
+    const { texto } = componer(PLANTILLAS.devolucion_recibida(r, SITIO), r, { enlace: ENLACE, sitio: SITIO, paraTienda: false });
+    expect(texto).toContain("No queda nada por devolverte de esas piezas.");
+    expect(texto).not.toContain("Te devolvemos");
   });
 });

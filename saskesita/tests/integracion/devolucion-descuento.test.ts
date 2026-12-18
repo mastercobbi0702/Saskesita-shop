@@ -534,5 +534,109 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
       descuento_dano: 50,
       descuento_motivo: MOTIVO,
     });
+    // B4 T6: repetida (dos pestañas o un reenvío), «ya recibida» también dice cuánto queda por devolver.
+    expect(datos(await conDescuento(jefa, dev, 50, [await foto(dev)]))).toMatchObject({
+      ya_recibida: true,
+      monto_compensacion: 200,
+    });
+  });
+
+  // B4 T6 (revisión de T4 y T5): manda lo que DE VERDAD se retuvo. Con la bolsa corta (otra
+  // compensación viva ya comprometió casi todo), el correo y «Mi pedido» no dicen más de lo
+  // retenido, y rechazar después no devuelve lo retenido a la bolsa (T&C 8.5: recibirla es aceptarla).
+  describe("con la bolsa corta: lo retenido de verdad (revisión de T4 y T5)", () => {
+    /** 2 × $250 entregado; otra compensación viva deja solo `queda` por devolver. */
+    async function conBolsa(queda: number): Promise<PedidoPrueba> {
+      const p = await entregado();
+      const { total } = await pedidoDe(p.id);
+      await sql(
+        `insert into public.compensaciones (pedido_id, causa, opciones, monto_de_pago)
+         values ($1, 'defecto', array['reembolso'], $2)`,
+        [p.id, total - queda],
+      );
+      return p;
+    }
+    const avisoRecibida = async (pedidoId: string) =>
+      (
+        await sql<{ datos: Record<string, unknown> }>(
+          "select datos from public.avisos where pedido_id = $1 and tipo = 'devolucion_recibida'",
+          [pedidoId],
+        )
+      ).map((a) => a.datos);
+    const miPedido = async (pedidoId: string) =>
+      (await sql<{ c: { devolucion: Record<string, unknown> } }>("select public._mi_pedido_cancelacion($1) as c", [pedidoId]))[0]
+        .c.devolucion;
+    const retenido = async (id: string) =>
+      (
+        await sql<{ pago: number; saldo: number }>(
+          `select descuento_retenido_pago::float8 as pago, descuento_retenido_saldo::float8 as saldo
+             from public.devoluciones where id = $1`,
+          [id],
+        )
+      )[0];
+
+    it("descuento de $50 con $20 por devolver: retiene $20; correo y «Mi pedido» dicen $20; ya no se rechaza", async () => {
+      const p = await conBolsa(20);
+      const dev = await solicitada(p);
+      const f = await foto(dev);
+
+      const r = datos(await conDescuento(jefa, dev, 50, [f]));
+
+      expect(r).toMatchObject({ ok: true, estado: "recibida", compensacion_id: null, monto_compensacion: 0 });
+      expect(await retenido(dev)).toEqual({ pago: 20, saldo: 0 });
+      expect(await avisoRecibida(p.id)).toEqual([
+        { devolucion_id: dev, descuento_dano: 20, motivo_dano: MOTIVO, fotos: [f] },
+      ]);
+      expect(await miPedido(p.id)).toMatchObject({ estado: "recibida", descuento_dano: 20, descuento_motivo: MOTIVO });
+      // Repetida: «ya recibida» con lo que queda por devolver (nada), no un monto vacío.
+      expect(datos(await conDescuento(jefa, dev, 50, [f]))).toMatchObject({ ya_recibida: true, monto_compensacion: 0 });
+
+      expect(
+        codigoDe(
+          await jefa.sb.rpc("rechazar_devolucion", { p_devolucion_id: dev, p_motivo: "incompleta", p_nota: "Tarde" }),
+        ),
+      ).toBe("DEVOLUCION_NO_RECIBIBLE");
+      const [b] = await sql<{ bp: string }>("select bp from public._bolsa($1)", [p.id]);
+      expect(Number(b.bp), "lo retenido sigue fuera de la bolsa").toBe(0);
+      expect(await i7Rotos()).toEqual([]);
+    });
+
+    it("si no quedaba nada por devolver, no retiene nada: el correo y «Mi pedido» no hablan de descuento", async () => {
+      const p = await conBolsa(0);
+      const dev = await solicitada(p);
+      const f = await foto(dev);
+
+      expect(datos(await conDescuento(jefa, dev, 50, [f]))).toMatchObject({ estado: "recibida", monto_compensacion: 0 });
+
+      expect(await retenido(dev)).toEqual({ pago: 0, saldo: 0 });
+      expect(await avisoRecibida(p.id)).toEqual([{ devolucion_id: dev }]);
+      expect(await miPedido(p.id)).toMatchObject({ estado: "recibida", descuento_dano: null, descuento_motivo: null });
+    });
+  });
+
+  // B4 T6 (revisión de T5): el panel (leerTopeDescuento) y la BD leen el % igual.
+  it("el % del tope se lee como en el panel: −5 es el 20 %, «30» y 30.00000 son el 30 %", async () => {
+    const [{ valor }] = await sql<{ valor: Record<string, unknown> }>(
+      "select valor from public.configuracion where clave = 'devoluciones'",
+    );
+    const ponerTexto = (json: string) =>
+      sql("update public.configuracion set valor = $1::jsonb where clave = 'devoluciones'", [json]);
+    const [p, q, w] = [await entregado(), await entregado(), await entregado()];
+    const [dp, dq, dw] = [await solicitada(p), await solicitada(q), await solicitada(w)];
+    const [fp, fq, fw] = [await foto(dp), await foto(dq), await foto(dw)];
+
+    try {
+      await ponerTexto('{"descuento_dano_tope_pct": -5}');
+      expect(codigoDe(await conDescuento(jefa, dp, 50.01, [fp]))).toBe("DESCUENTO_EXCEDE_TOPE");
+      datos(await conDescuento(jefa, dp, 50, [fp]));
+      await ponerTexto('{"descuento_dano_tope_pct": "30"}');
+      // 30 % de $250 = $75.
+      expect(codigoDe(await conDescuento(jefa, dq, 75.01, [fq]))).toBe("DESCUENTO_EXCEDE_TOPE");
+      datos(await conDescuento(jefa, dq, 75, [fq]));
+      await ponerTexto('{"descuento_dano_tope_pct": 30.00000}');
+      datos(await conDescuento(jefa, dw, 75, [fw]));
+    } finally {
+      await ponerTexto(JSON.stringify(valor));
+    }
   });
 });

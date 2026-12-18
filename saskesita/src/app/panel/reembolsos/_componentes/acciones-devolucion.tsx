@@ -11,13 +11,16 @@ import {
 } from "@/lib/datos/acciones-devoluciones";
 import { mensajeDeError } from "@/lib/errores/codigos";
 import { pesos } from "@/lib/formato";
-import { MOTIVOS_RECHAZO_DEVOLUCION, topeDescuentoDano } from "@/lib/reembolsos/presentacion";
+import {
+  MOTIVOS_RECHAZO_DEVOLUCION,
+  topeDescuentoDano,
+  type MotivoRechazoDevolucion,
+} from "@/lib/reembolsos/presentacion";
 import { createClient } from "@/lib/supabase/client";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 import { useAhoraLocal } from "../../_componentes/ahora-local";
 
 type Ids = { devolucionId: string; pedidoId: string };
-type MotivoRechazo = (typeof MOTIVOS_RECHAZO_DEVOLUCION)[number]["valor"];
 
 const RESUMEN = `${CLASES.secundario} inline-block cursor-pointer list-none`;
 
@@ -276,9 +279,15 @@ export function RecibirConDescuento({
   );
 }
 
-export function RechazarDevolucion({ devolucionId, pedidoId }: Ids) {
+/**
+ * B4 T6 (C/H3; T&C 8.4, D2, D3): una revocación se rechaza solo si llegó incompleta o sin su
+ * empaque (la pieza usada va por «Recibir con descuento por daño»); una reclamación, solo «no
+ * procede», con la explicación que la clienta lee en el correo. Regresar las piezas lo paga la tienda.
+ */
+export function RechazarDevolucion({ devolucionId, pedidoId, esRevocacion }: Ids & { esRevocacion: boolean }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
-  const [motivo, setMotivo] = useState<MotivoRechazo>(MOTIVOS_RECHAZO_DEVOLUCION[0].valor);
+  const motivos = MOTIVOS_RECHAZO_DEVOLUCION[esRevocacion ? "revocacion" : "reclamacion"];
+  const [motivo, setMotivo] = useState<MotivoRechazoDevolucion>(motivos[0].valor);
   const [nota, setNota] = useState("");
   return (
     <details>
@@ -288,15 +297,21 @@ export function RechazarDevolucion({ devolucionId, pedidoId }: Ids) {
           e.preventDefault();
           ejecutar(
             () => rechazarDevolucionAction({ devolucionId, pedidoId, motivo, nota }),
-            "La pieza se le regresa a la clienta a su costo. ¿Rechazar la devolución?",
+            esRevocacion
+              ? "A la clienta le llega un correo con el motivo. Le escribes por WhatsApp para regresarle sus piezas; la tienda paga ese envío. ¿Rechazar la devolución?"
+              : "A la clienta le llega un correo con tu explicación. Si ya mandó sus piezas, le escribes por WhatsApp para regresárselas; la tienda paga ese envío. ¿Rechazar la reclamación?",
           );
         }}
         className="mt-3 space-y-3"
       >
         <label className="block">
           <span className={CLASES.etiqueta}>Motivo del rechazo</span>
-          <select value={motivo} onChange={(e) => setMotivo(e.target.value as MotivoRechazo)} className={CLASES.campo}>
-            {MOTIVOS_RECHAZO_DEVOLUCION.map((m) => (
+          <select
+            value={motivo}
+            onChange={(e) => setMotivo(e.target.value as MotivoRechazoDevolucion)}
+            className={CLASES.campo}
+          >
+            {motivos.map((m) => (
               <option key={m.valor} value={m.valor}>
                 {m.etiqueta}
               </option>
@@ -304,14 +319,16 @@ export function RechazarDevolucion({ devolucionId, pedidoId }: Ids) {
           </select>
         </label>
         <label className="block">
-          <span className={CLASES.etiqueta}>Nota del rechazo</span>
+          <span className={CLASES.etiqueta}>
+            {esRevocacion ? "Nota del rechazo" : "Por qué no procede (la lee la clienta en el correo)"}
+          </span>
           <textarea
             value={nota}
             onChange={(e) => setNota(e.target.value)}
             rows={2}
             required
-            minLength={5}
-            maxLength={500}
+            minLength={esRevocacion ? 5 : 10}
+            maxLength={esRevocacion ? 500 : 300}
             className={CLASES.campo}
           />
         </label>

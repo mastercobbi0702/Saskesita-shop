@@ -45,6 +45,18 @@ export interface DatosLegales {
 export const PROFECO_DESACUERDO =
   "Si no estás de acuerdo, puedes acudir a Profeco: Teléfono del Consumidor 55 5568 8722 o 800 468 8722.";
 
+/**
+ * B4 T6 (C/H3; T&C 8.4, D2): por qué no se aceptó una devolución (revocación), como lo leen el
+ * correo `devolucion_rechazada` y «Mi pedido». 8.4 pide las piezas «sin usar y con todo lo que
+ * traían (caja, empaques y accesorios)»; la pieza usada ya no se rechaza: va por descuento con fotos.
+ */
+export const RECHAZO_DEVOLUCION: Readonly<Record<string, string>> = {
+  incompleta: "No pudimos aceptar tu devolución porque las piezas llegaron incompletas.",
+  sin_empaque: "No pudimos aceptar tu devolución porque las piezas llegaron sin su empaque original.",
+};
+/** B4 T6 (D3): regresar las piezas de una devolución rechazada lo paga la tienda. */
+export const REGRESO_SIN_COSTO = "Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.";
+
 export function listaTarifas(t: Partial<Record<Paqueteria, number>>): string {
   const partes = (Object.keys(NOMBRE_PAQUETERIA) as Paqueteria[])
     .filter((p) => typeof t[p] === "number")

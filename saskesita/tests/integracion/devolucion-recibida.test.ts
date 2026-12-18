@@ -213,18 +213,91 @@ describe.skipIf(!HAY_DB)("marcar_devolucion_recibida y rechazar_devolucion (0036
     expect(await compensacionesDe(p.id)).toHaveLength(1);
   });
 
-  it("rechazo con motivo de lista cerrada; después ya no se puede recibir", async () => {
+  /** Los avisos «devolucion_rechazada» del pedido (nacen descartados con la tienda apagada; se encolan igual). */
+  const avisosRechazo = (pedidoId: string) =>
+    sql<{ datos: Record<string, unknown>; clave_idem: string; para: string }>(
+      "select datos, clave_idem, para from public.avisos where pedido_id = $1 and tipo = 'devolucion_rechazada'",
+      [pedidoId],
+    );
+
+  // B4 T6 (C/H3; T&C 8.4, D2): «pieza usada» ya no es rechazo total (va por descuento con fotos); el
+  // rechazo encola el correo con el motivo, una sola vez.
+  it("rechazo con motivo de lista cerrada y su correo; después ya no se puede recibir", async () => {
     const p = await entregado();
     const id = await solicitada(p);
     const rechazar = (quien: UsuarioPrueba, motivo: string) =>
-      quien.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: motivo, p_nota: "La caja llegó usada" });
+      quien.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: motivo, p_nota: "Faltó la caja" });
 
-    expect(codigoDe(await rechazar(auxiliar, "pieza_usada"))).toBe("ROL_INSUFICIENTE");
+    expect(codigoDe(await rechazar(auxiliar, "incompleta"))).toBe("ROL_INSUFICIENTE");
     expect(codigoDe(await rechazar(jefa, "no_me_gusto"))).toBe("MOTIVO_INVALIDO");
-    datos(await rechazar(jefa, "pieza_usada"));
-    expect(datos<{ ya_rechazada: boolean }>(await rechazar(jefa, "pieza_usada")).ya_rechazada).toBe(true);
+    expect(codigoDe(await rechazar(jefa, "pieza_usada"))).toBe("MOTIVO_INVALIDO");
+    // «No procede» es de las reclamaciones, no de una revocación.
+    expect(codigoDe(await rechazar(jefa, "no_procede"))).toBe("MOTIVO_INVALIDO");
+    expect(await avisosRechazo(p.id)).toEqual([]);
+
+    datos(await rechazar(jefa, "incompleta"));
+    expect(await avisosRechazo(p.id)).toEqual([
+      { datos: { devolucion_id: id, motivo: "incompleta" }, clave_idem: `devolucion_rechazada:${id}`, para: "clienta" },
+    ]);
+    const [d] = await sql<{ estado: string; motivo_rechazo: string }>(
+      "select estado, motivo_rechazo from public.devoluciones where id = $1",
+      [id],
+    );
+    expect(d).toEqual({ estado: "rechazada", motivo_rechazo: "incompleta" });
+
+    expect(datos<{ ya_rechazada: boolean }>(await rechazar(jefa, "sin_empaque")).ya_rechazada).toBe(true);
+    expect(await avisosRechazo(p.id)).toHaveLength(1);
     expect(codigoDe(await recibir(jefa, id))).toBe("DEVOLUCION_NO_RECIBIBLE");
     expect((await pedidoDe(p.id)).estado).toBe("entregado");
+  });
+
+  it("sin_empaque también rechaza una revocación", async () => {
+    const p = await entregado();
+    const id = await solicitada(p);
+    datos(await jefa.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: "sin_empaque", p_nota: "Sin su caja" }));
+    expect((await avisosRechazo(p.id)).map((a) => a.datos)).toEqual([{ devolucion_id: id, motivo: "sin_empaque" }]);
+  });
+
+  it("una reclamación solo «no procede», con una explicación de 10 a 300 caracteres que viaja en el correo", async () => {
+    const p = await entregado();
+    const id = await solicitada(p, { tipo: "defecto" });
+    const rechazar = (motivo: string, nota: string | null) =>
+      jefa.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: motivo, p_nota: nota as string });
+
+    expect(codigoDe(await rechazar("incompleta", "Faltó la caja de la figura"))).toBe("MOTIVO_INVALIDO");
+    expect(codigoDe(await rechazar("sin_empaque", "Faltó la caja de la figura"))).toBe("MOTIVO_INVALIDO");
+    for (const corta of [null, "", "  corta   ", "x".repeat(301)]) {
+      expect(codigoDe(await rechazar("no_procede", corta)), String(corta)).toBe("EXPLICACION_INVALIDA");
+    }
+    expect(await avisosRechazo(p.id)).toEqual([]);
+
+    // Recibida (la tienda ya revisó la pieza), la reclamación todavía se puede rechazar.
+    datos(await recibir(jefa, id));
+    datos(await rechazar("no_procede", "  El rayón no viene de fábrica.  "));
+    expect(await avisosRechazo(p.id)).toEqual([
+      {
+        datos: { devolucion_id: id, motivo: "no_procede", explicacion: "El rayón no viene de fábrica." },
+        clave_idem: `devolucion_rechazada:${id}`,
+        para: "clienta",
+      },
+    ]);
+    const [d] = await sql<{ estado: string; motivo_rechazo: string }>(
+      "select estado, motivo_rechazo from public.devoluciones where id = $1",
+      [id],
+    );
+    expect(d).toEqual({ estado: "rechazada", motivo_rechazo: "no_procede" });
+  });
+
+  // B4 T6 (T&C 8.5 «Al recibirlas, las revisamos y te devolvemos lo que pagaste por ellas»): recibir
+  // una revocación es aceptarla (reingresa, cancela piezas y compensa); el rechazo va en su lugar.
+  it("una revocación ya recibida no se rechaza después", async () => {
+    const p = await entregado();
+    const id = await solicitada(p);
+    datos(await recibir(jefa, id));
+    expect(
+      codigoDe(await jefa.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: "incompleta", p_nota: "Tarde" })),
+    ).toBe("DEVOLUCION_NO_RECIBIBLE");
+    expect(await avisosRechazo(p.id)).toEqual([]);
   });
 
   it("contra entrega pagada en efectivo: la revocación ofrece efectivo", async () => {

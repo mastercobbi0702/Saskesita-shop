@@ -1,5 +1,5 @@
 import { ETIQUETA_CANCELACION_PANEL } from "@/lib/avisos/cancelacion-panel";
-import { PROFECO_DESACUERDO } from "@/lib/legales/textos-checkout";
+import { PROFECO_DESACUERDO, RECHAZO_DEVOLUCION, REGRESO_SIN_COSTO } from "@/lib/legales/textos-checkout";
 import {
   PlantillaIncompleta,
   dia,
@@ -153,10 +153,13 @@ export const devolucion_recibida: Plantilla = (r) => {
     return {
       asunto: `Recibimos tu devolución · ${num(r)}`,
       titulo: "Recibimos tu devolución",
-      parrafos: [
-        "Te devolvemos lo que pagaste por esas piezas; elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor.",
-        "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
-      ],
+      // B4 T6: sin compensación (lo pagado ya estaba comprometido) no promete un reembolso.
+      parrafos: r.compensaciones[0]
+        ? [
+            "Te devolvemos lo que pagaste por esas piezas; elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor.",
+            "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
+          ]
+        : ["No queda nada por devolverte de esas piezas."],
     };
   }
   const motivo = typeof d.motivo_dano === "string" ? d.motivo_dano.trim() : "";
@@ -174,6 +177,37 @@ export const devolucion_recibida: Plantilla = (r) => {
       c && "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
       PROFECO_DESACUERDO,
     ]),
+  };
+};
+
+/**
+ * B4 T6 (C/H3; T&C 8.4, D2, D3): el rechazo de una devolución (`datos.motivo` de
+ * rechazar_devolucion, 0048 §4.4) dice por qué, que la tienda le regresa sus piezas sin costo y
+ * a dónde acudir. En una reclamación («no_procede») va la explicación de la tienda. Sin un motivo
+ * conocido no sale (se reintenta): no se rechaza sin explicar.
+ */
+export const devolucion_rechazada: Plantilla = (r) => {
+  const d = r.datos as { motivo?: unknown; explicacion?: unknown };
+  const motivo = typeof d.motivo === "string" ? d.motivo : "";
+  if (motivo === "no_procede") {
+    const explicacion = typeof d.explicacion === "string" ? d.explicacion.trim() : "";
+    if (!explicacion) throw new PlantillaIncompleta("devolucion_rechazada: falta la explicación");
+    return {
+      asunto: `Revisamos tu reclamación · ${num(r)}`,
+      titulo: "Revisamos tu reclamación",
+      parrafos: [
+        `Tu reclamación no procede: ${explicacion.replace(/[.\s]+$/, "")}.`,
+        "Si ya nos mandaste tus piezas, te escribimos por WhatsApp para regresártelas sin costo para ti.",
+        PROFECO_DESACUERDO,
+      ],
+    };
+  }
+  const razon = Object.hasOwn(RECHAZO_DEVOLUCION, motivo) ? RECHAZO_DEVOLUCION[motivo] : null;
+  if (!razon) throw new PlantillaIncompleta(`devolucion_rechazada: motivo desconocido «${motivo}»`);
+  return {
+    asunto: `No pudimos aceptar tu devolución · ${num(r)}`,
+    titulo: "No pudimos aceptar tu devolución",
+    parrafos: [razon, REGRESO_SIN_COSTO, PROFECO_DESACUERDO],
   };
 };
 

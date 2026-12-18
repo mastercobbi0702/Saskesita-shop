@@ -209,4 +209,29 @@ describe("tope del descuento por daño (B4 T5, D1)", () => {
       expect(leerTopeDescuento(v), JSON.stringify(v)).toBe(20);
     }
   });
+
+  // B4 T6 (revisión de T5): la misma regla que _recibir_devolucion (0048 §4.1), también con negativos
+  // y con texto: vale el número escrito como 1 a 3 enteros y hasta 4 decimales (JSON número o texto),
+  // acotado a 1–50; cualquier otra cosa (negativo, texto, desmesurado) es el 20 % de omisión.
+  it("se lee igual que la BD con negativos, texto y valores desmesurados", () => {
+    const casos: [unknown, number][] = [
+      [-5, 20],
+      ["-5", 20],
+      ["30", 30],
+      ["12.5", 12.5],
+      ["0", 1],
+      ["veinte", 20],
+      [" 30", 20],
+      ["", 20],
+      [1000, 20],
+      ["1000", 20],
+      [999, 50],
+      [12.1234, 12.1234],
+      [12.12345, 20],
+      [true, 20],
+    ];
+    for (const [pct, esperado] of casos) {
+      expect(leerTopeDescuento({ descuento_dano_tope_pct: pct }), JSON.stringify(pct)).toBe(esperado);
+    }
+  });
 });

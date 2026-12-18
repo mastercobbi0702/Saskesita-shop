@@ -32,10 +32,12 @@ vi.mock("@/lib/datos/acciones-preventa", () => ({
 // B4 T2: «Paquete por volver» (registrar_regreso_paquete).
 const regreso = vi.hoisted(() => vi.fn(async (_i: unknown) => ({ ok: true })));
 vi.mock("@/lib/datos/acciones-envios", () => ({ registrarRegresoPaqueteAction: regreso }));
+// B4 T6: «Rechazar» una devolución o una reclamación.
+const rechazo = vi.hoisted(() => vi.fn(async (_i: unknown) => ({ ok: true })));
 vi.mock("@/lib/datos/acciones-devoluciones", () => ({
   marcarDevolucionEnviadaAction: vi.fn(),
   marcarDevolucionRecibidaAction: vi.fn(async () => ({ ok: true })),
-  rechazarDevolucionAction: vi.fn(),
+  rechazarDevolucionAction: rechazo,
 }));
 // Fase 6: el diálogo del panel reemplazó a window.confirm; aquí se mira lo que `ejecutar` le pide.
 const confirmar = vi.hoisted(() => vi.fn(async (_c: string | { texto: string }) => true));
@@ -53,7 +55,7 @@ import { TarjetaEsperando } from "@/app/panel/validacion-pagos/_componentes/tarj
 import { TarjetaRonda } from "@/app/panel/validacion-pagos/_componentes/tarjeta-ronda";
 import { HistorialRondas } from "@/app/panel/validacion-pagos/_componentes/historial-rondas";
 import { VisorComprobante } from "@/app/panel/validacion-pagos/_componentes/visor-comprobante";
-import { MarcarRecibida } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
+import { MarcarRecibida, RechazarDevolucion } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
 import { cancelarPedidoAction } from "@/lib/datos/acciones-cancelacion";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
@@ -927,6 +929,50 @@ describe("MarcarRecibida · el texto sigue a la regla de la BD (3j hallazgo 6)",
     confirmar.mockClear();
     enviar(false, false);
     expect(confirmar).not.toHaveBeenCalled();
+  });
+});
+
+// B4 T6 (C/H3; T&C 8.4, D2, D3): una revocación se rechaza solo si llegó incompleta o sin empaque (la
+// pieza usada va por descuento con fotos) y la tienda paga regresar las piezas; una reclamación solo
+// «no procede», con la explicación que lee la clienta.
+describe("RechazarDevolucion · motivos por tipo y el regreso a cargo de la tienda (B4 T6)", () => {
+  const valores = (a: unknown) => campos(a, "option").map((o) => props(o).value);
+  const enviar = async (a: unknown) => {
+    (props(campos(a, "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+    await esperar();
+  };
+
+  it("revocación: solo «incompleta» y «sin empaque»; la confirmación dice que la tienda paga el envío", async () => {
+    rechazo.mockClear();
+    const props_ = { devolucionId: "d", pedidoId: "p", esRevocacion: true };
+    let a = montar(RechazarDevolucion, props_);
+    expect(valores(a)).toEqual(["incompleta", "sin_empaque"]);
+    escribir(campos(a, "textarea")[0], "Faltó la caja");
+    a = montar(RechazarDevolucion, props_);
+    await enviar(a);
+    expect(pedido()).toContain("Le escribes por WhatsApp para regresarle sus piezas; la tienda paga ese envío.");
+    expect(pedido()).not.toMatch(/a su costo/);
+    expect(rechazo).toHaveBeenCalledWith({ devolucionId: "d", pedidoId: "p", motivo: "incompleta", nota: "Faltó la caja" });
+  });
+
+  it("reclamación: solo «no procede», con una explicación de 10 a 300 caracteres que lee la clienta", async () => {
+    rechazo.mockClear();
+    const props_ = { devolucionId: "d", pedidoId: "p", esRevocacion: false };
+    let a = montar(RechazarDevolucion, props_);
+    expect(valores(a)).toEqual(["no_procede"]);
+    const nota = campos(a, "textarea")[0];
+    expect(props(nota)).toMatchObject({ required: true, minLength: 10, maxLength: 300 });
+    expect(texto(a)).toContain("la lee la clienta");
+    escribir(nota, "El rayón no viene de fábrica");
+    a = montar(RechazarDevolucion, props_);
+    await enviar(a);
+    expect(pedido()).toContain("la tienda paga ese envío");
+    expect(rechazo).toHaveBeenCalledWith({
+      devolucionId: "d",
+      pedidoId: "p",
+      motivo: "no_procede",
+      nota: "El rayón no viene de fábrica",
+    });
   });
 });
 

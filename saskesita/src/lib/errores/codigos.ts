@@ -169,6 +169,8 @@ const MENSAJES = {
   DESCUENTO_EXCEDE_TOPE: "El descuento pasa del tope permitido para esas piezas.",
   DESCUENTO_INVALIDO: "Escribe un descuento mayor que cero.",
   MOTIVO_DANO_INVALIDO: "Describe el daño con 10 a 300 caracteres.",
+  // B4 T6 (0048 §4.4): la explicación de una reclamación que no procede (la lee la clienta).
+  EXPLICACION_INVALIDA: "Explica por qué no procede con 10 a 300 caracteres; la clienta lo lee en su correo.",
   FOTOS_REQUERIDAS: "Sube de 1 a 4 fotos del daño (PNG, JPG o WEBP de hasta 4 MB).",
   CAUSA_NO_APLICA: "Esa causa no aplica en el estado actual del pedido.",
   BONIFICACION_FUERA_DE_RANGO:

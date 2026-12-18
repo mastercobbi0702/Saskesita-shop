@@ -361,7 +361,13 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
 
     const r = (await leer(p, u)).cancelar;
     expect(r.puede_cancelar).toBe(true);
-    expect(r.devolucion).toMatchObject({ id: sol.devolucion_id, estado: "rechazada", enviar_antes_de: null });
+    // B4 T6 (C/H3): «Mi pedido» muestra por qué no se aceptó.
+    expect(r.devolucion).toMatchObject({
+      id: sol.devolucion_id,
+      estado: "rechazada",
+      enviar_antes_de: null,
+      motivo_rechazo: "incompleta",
+    });
   });
 
   it("los dos helpers siguen siendo STABLE y nadie los llama por la API", async () => {

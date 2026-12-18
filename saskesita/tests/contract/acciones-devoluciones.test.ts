@@ -149,12 +149,34 @@ describe("registrar, enviada, recibida y rechazar", () => {
   it("rechazar manda el motivo de la lista cerrada", async () => {
     const sb = clienteFalso();
     m.createClient.mockResolvedValue(sb);
-    await rechazarDevolucionAction({ devolucionId: DEV, pedidoId: PEDIDO, motivo: "pieza_usada", nota: "Tiene marcas de uso" });
+    await rechazarDevolucionAction({ devolucionId: DEV, pedidoId: PEDIDO, motivo: "incompleta", nota: "Faltó la caja " });
     expect(sb.rpc).toHaveBeenCalledWith("rechazar_devolucion", {
       p_devolucion_id: DEV,
-      p_motivo: "pieza_usada",
-      p_nota: "Tiene marcas de uso",
+      p_motivo: "incompleta",
+      p_nota: "Faltó la caja",
     });
+  });
+
+  // B4 T6 (C/H3; D2): «pieza usada» ya no rechaza (va por descuento con fotos); una reclamación
+  // que no procede lleva la explicación que lee la clienta.
+  it("rechazar una reclamación manda «no_procede» con la explicación", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await rechazarDevolucionAction({
+      devolucionId: DEV,
+      pedidoId: PEDIDO,
+      motivo: "no_procede",
+      nota: "El rayón no viene de fábrica",
+    });
+    expect(sb.rpc).toHaveBeenCalledWith("rechazar_devolucion", {
+      p_devolucion_id: DEV,
+      p_motivo: "no_procede",
+      p_nota: "El rayón no viene de fábrica",
+    });
+    type Motivo = Parameters<typeof rechazarDevolucionAction>[0]["motivo"];
+    // @ts-expect-error «pieza_usada» ya no es un motivo de rechazo (D2): tsc lo rechaza.
+    const usada: Motivo = "pieza_usada";
+    expect(usada).toBe("pieza_usada");
   });
 });
 

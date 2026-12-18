@@ -253,7 +253,7 @@ function accionesDevolucion(fila: FilaDevolucion, topeDescuentoPct: number): Rea
           reclamadoEnInicial={fila.avisado_en}
         />
       ) : null}
-      {solicitada ? <RechazarDevolucion {...ids} /> : null}
+      {solicitada ? <RechazarDevolucion {...ids} esRevocacion={fila.tipo === "revocacion"} /> : null}
     </div>
   );
 }

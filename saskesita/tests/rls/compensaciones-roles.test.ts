@@ -37,7 +37,7 @@ const SOLO_ADMINISTRADORA: Record<string, () => Record<string, unknown>> = {
     p_pedido_id: NADA, p_causa: "cancelacion_con_pago", p_monto_de_pago: 10,
     p_opciones: ["reembolso"], p_nota: "Prueba de roles 3e",
   }),
-  rechazar_devolucion: () => ({ p_devolucion_id: NADA, p_motivo: "pieza_usada", p_nota: "Prueba de roles 3e" }),
+  rechazar_devolucion: () => ({ p_devolucion_id: NADA, p_motivo: "incompleta", p_nota: "Prueba de roles 3e" }),
 };
 
 const PERSONAL: Record<string, () => Record<string, unknown>> = {

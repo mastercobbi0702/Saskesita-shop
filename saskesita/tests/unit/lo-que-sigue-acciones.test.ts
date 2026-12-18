@@ -304,3 +304,40 @@ describe("CancelarCompra · devolución recibida con descuento por daño (B4 T5)
     }
   });
 });
+
+// B4 T6 (C/H3; T&C 8.4, D3): «Mi pedido» ya no promete «te escribimos con el motivo»: lo dice, dice
+// que la tienda le regresa sus piezas sin costo y a dónde acudir si no está de acuerdo.
+describe("CancelarCompra · devolución rechazada con su motivo (B4 T6)", () => {
+  const PROFECO =
+    "Si no estás de acuerdo, puedes acudir a Profeco: Teléfono del Consumidor 55 5568 8722 o 800 468 8722.";
+  const rechazada = (motivo_rechazo: NonNullable<CancelarMiPedido["devolucion"]>["motivo_rechazo"]) =>
+    tarjeta({
+      estado: "entregado",
+      cancelar: cancelar({
+        devolucion: { id: "d1", estado: "rechazada", devolver_hasta: null, enviar_antes_de: null, motivo_rechazo },
+      }),
+    });
+
+  it("incompleta: el motivo, el regreso sin costo y Profeco", () => {
+    const h = rechazada("incompleta");
+    expect(h).toContain("No pudimos aceptar tu devolución porque las piezas llegaron incompletas.");
+    expect(h).toContain("Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.");
+    expect(h).toContain(PROFECO);
+    expect(h).not.toContain("te escribimos con el motivo");
+  });
+
+  it("sin_empaque: «…llegaron sin su empaque original»", () => {
+    expect(rechazada("sin_empaque")).toContain(
+      "No pudimos aceptar tu devolución porque las piezas llegaron sin su empaque original.",
+    );
+  });
+
+  it("un rechazo viejo sin motivo de la lista nueva no inventa uno", () => {
+    for (const m of ["pieza_usada", null, undefined] as const) {
+      const h = rechazada(m);
+      expect(h, String(m)).toContain("No pudimos aceptar tu devolución.");
+      expect(h, String(m)).not.toContain("porque");
+      expect(h, String(m)).toContain(PROFECO);
+    }
+  });
+});

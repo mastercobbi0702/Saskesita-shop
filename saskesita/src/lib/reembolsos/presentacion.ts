@@ -56,12 +56,21 @@ export const ETIQUETA_TIPO_DEVOLUCION: Record<TipoDevolucion, string> = {
   paquete_perdido: "Paquete perdido",
 };
 
-/** Lista cerrada de A.2 (NMX 5.2.1.4, a validar por el abogado). */
-export const MOTIVOS_RECHAZO_DEVOLUCION = [
-  { valor: "pieza_usada", etiqueta: "La pieza está usada" },
-  { valor: "incompleta", etiqueta: "Llegó incompleta" },
-  { valor: "sin_empaque", etiqueta: "Llegó sin su empaque" },
-] as const;
+/**
+ * Lista cerrada de A.2 (NMX 5.2.1.4, a validar por el abogado: pregunta 10), por tipo
+ * (B4 T6, 0048 §4.4). Una revocación se rechaza si llegó incompleta o sin su empaque (T&C 8.4);
+ * la pieza usada ya no: va por «Recibir con descuento por daño» (D2). Una reclamación, solo
+ * «no procede», con la explicación que lee la clienta.
+ */
+export const MOTIVOS_RECHAZO_DEVOLUCION = {
+  revocacion: [
+    { valor: "incompleta", etiqueta: "Llegó incompleta" },
+    { valor: "sin_empaque", etiqueta: "Llegó sin su empaque" },
+  ],
+  reclamacion: [{ valor: "no_procede", etiqueta: "No procede" }],
+} as const;
+export type MotivoRechazoDevolucion =
+  (typeof MOTIVOS_RECHAZO_DEVOLUCION)[keyof typeof MOTIVOS_RECHAZO_DEVOLUCION][number]["valor"];
 
 /** COH-15: la dueña solo descarta una propuesta con uno de estos motivos. */
 export const MOTIVOS_DESCARTE_RETRASO = [

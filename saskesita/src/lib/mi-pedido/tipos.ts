@@ -192,7 +192,7 @@ export interface CancelarMiPedido {
     estado: "solicitada" | "recibida" | "compensada" | "rechazada";
     devolver_hasta: string | null;
     enviar_antes_de: string | null;
-    /** B4 T5 (C/H3; T&C 8.5): lo que se descontó por un daño demostrable con fotos, y por qué. */
+    /** B4 T5 (C/H3; T&C 8.5): lo que de verdad se retuvo por un daño demostrable con fotos (T6), y por qué. */
     descuento_dano?: number | null;
     descuento_motivo?: string | null;
     /** B4 T6: por qué no se aceptó la devolución (la llena `_mi_pedido_cancelacion` desde la Tarea 6). */

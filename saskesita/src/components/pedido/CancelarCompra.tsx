@@ -11,7 +11,7 @@ import {
 } from "@/lib/datos/acciones-mi-pedido";
 import { conFallo } from "@/lib/errores/codigos";
 import { pesos } from "@/lib/formato";
-import { PROFECO_DESACUERDO } from "@/lib/legales/textos-checkout";
+import { PROFECO_DESACUERDO, RECHAZO_DEVOLUCION, REGRESO_SIN_COSTO } from "@/lib/legales/textos-checkout";
 import type { CancelarMiPedido, EstadoPedido } from "@/lib/mi-pedido/tipos";
 import { fechaHoraCentro } from "@/lib/plazos/formato";
 import { ConfirmarConCodigo } from "./ConfirmarConCodigo";
@@ -31,7 +31,8 @@ const DEVOLUCION = {
   recibida: "Recibimos tu pieza; estamos preparando tu reembolso.",
   // «compensada» ya no cambia: «elige arriba» solo mientras haya una compensación por elegir.
   compensada: "Recibimos tu pieza. Tu reembolso está en proceso.",
-  rechazada: "No pudimos aceptar tu devolución; te escribimos con el motivo.",
+  // B4 T6 (C/H3): con un motivo de la lista se dice por qué (RECHAZO_DEVOLUCION); sin él, solo esto.
+  rechazada: "No pudimos aceptar tu devolución.",
 } as const;
 const ANTES_DEL_ENVIO: EstadoPedido[] = ["pendiente_pago", "por_validar", "preventa_anticipo", "pagado", "en_preparacion"];
 const CAJA = "mt-4 rounded-[12px] border border-linea bg-crema p-5";
@@ -74,17 +75,25 @@ export function CancelarCompra({
 
   if (cancelar.devolucion) {
     const d = cancelar.devolucion;
+    const rechazada = d.estado === "rechazada";
+    // B4 T6 (C/H3; T&C 8.4, D3): por qué no se aceptó y que la tienda le regresa sus piezas.
+    const razon =
+      rechazada && d.motivo_rechazo && Object.hasOwn(RECHAZO_DEVOLUCION, d.motivo_rechazo)
+        ? RECHAZO_DEVOLUCION[d.motivo_rechazo]
+        : null;
     return (
       <div className={CAJA}>
         <h3 className="mb-2 font-serif text-[16px] text-tinta">Tu devolución</h3>
         <p className="text-[13.5px] text-tinta">
           {d.estado === "compensada" && porElegir
             ? "Tu devolución está lista: elige arriba cómo recibir tu dinero."
-            : DEVOLUCION[d.estado]}
+            : (razon ?? DEVOLUCION[d.estado])}
           {d.estado === "solicitada" && d.enviar_antes_de
             ? ` Envía o entrega la pieza antes del ${fechaHoraCentro(d.enviar_antes_de)}.`
             : ""}
+          {rechazada ? ` ${REGRESO_SIN_COSTO}` : ""}
         </p>
+        {rechazada ? <p className="mt-2 text-[13px] text-gris">{PROFECO_DESACUERDO}</p> : null}
         {d.descuento_dano ? (
           // B4 T5 (C/H3; T&C 8.5): el descuento por daño, su motivo y a dónde acudir si no está de acuerdo.
           <>

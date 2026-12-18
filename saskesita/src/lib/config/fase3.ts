@@ -238,11 +238,15 @@ export const CLAVES_PARCIALES = new Set<string>(["plazos", "compensaciones_preve
 
 /**
  * B4 T5 (D1; T&C 8.5 «A DEFINIR CON EL ABOGADO»): % del tope del descuento por daño, leído
- * como lo lee `_recibir_devolucion` (0048 §4.1): 20 si falta o no es número; acotado a 1–50.
+ * EXACTAMENTE como lo lee `_recibir_devolucion` (0048 §4.1; B4 T6): el número de la clave (JSON
+ * número o texto) escrito con 1 a 3 enteros y hasta 4 decimales, acotado a 1–50. Lo demás
+ * (negativo, texto, vacío, desmesurado) es el 20 % de omisión.
  */
+const PCT_TOPE = /^[0-9]{1,3}(\.[0-9]{1,4})?$/;
 export function leerTopeDescuento(v: unknown): number {
   const pct = obj(v).descuento_dano_tope_pct;
-  return typeof pct === "number" && Number.isFinite(pct) ? Math.min(Math.max(pct, 1), 50) : 20;
+  const texto = typeof pct === "number" ? String(pct) : typeof pct === "string" ? pct : "";
+  return PCT_TOPE.test(texto) ? Math.min(Math.max(Number(texto), 1), 50) : 20;
 }
 
 const REGLAS = ["retener", "saldo_a_favor"];

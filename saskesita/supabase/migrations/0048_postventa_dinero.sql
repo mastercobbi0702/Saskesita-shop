@@ -138,6 +138,14 @@ alter table public.devoluciones add constraint chk_devoluciones_descuento_comple
          and (descuento_dano is null) = (descuento_retenido_saldo is null)
          and descuento_retenido_pago + descuento_retenido_saldo <= descuento_dano);
 
+-- T6 (C/H3; D2): una reclamación que no procede se rechaza con «no_procede» y la
+-- explicación que lee la clienta. «pieza_usada» se queda solo para los datos
+-- históricos: rechazar_devolucion (§4.4) ya no la acepta (va por descuento con
+-- fotos, §4.1). Nombre real confirmado con \d public.devoluciones (0036:301).
+alter table public.devoluciones drop constraint if exists devoluciones_motivo_rechazo_check;
+alter table public.devoluciones add constraint devoluciones_motivo_rechazo_check
+  check (motivo_rechazo in ('pieza_usada', 'incompleta', 'sin_empaque', 'no_procede'));
+
 -- D1: tope del descuento por daño, en % del valor pagado de las piezas devueltas
 -- (T&C 8.5 «A DEFINIR CON EL ABOGADO»: por eso es configurable, de 1 a 50). Clave
 -- aparte: banderas_legales la sobrescribe guardarReglasLegalesAction con 2 llaves.
@@ -764,7 +772,13 @@ grant execute on function public.cancelar_pedido_panel(uuid, text, text, jsonb, 
 --          cancelación posterior lo netea) y un −c de merma, sin tocar
 --          inventario: neto 0 y «Avísame» no despierta;
 --        - el aviso devolucion_recibida lleva el descuento, el motivo y las
---          fotos (el correo las adjunta, D4).
+--          fotos (el correo las adjunta, D4);
+--        - T6: el aviso dice lo que DE VERDAD se retuvo (con la bolsa corta es
+--          menos que lo pedido; sin nada retenido no habla de descuento), y
+--          «ya recibida» también responde monto_compensacion;
+--        - T6: el % del tope se lee como en el panel (leerTopeDescuento): el
+--          número de la clave (JSON número, sin ceros de más, o texto) de 1 a 3
+--          enteros y hasta 4 decimales, acotado a 1–50; si no, el 20 %.
 create or replace function public._recibir_devolucion(
   p_devolucion_id uuid, p_nota text, p_punto_entrega text,
   p_descuento numeric, p_motivo text, p_fotos text[], p_reingresar boolean)
@@ -797,6 +811,7 @@ declare
   v_dp0       numeric;
   v_ds0       numeric;
   v_admin     uuid;
+  v_retenido  numeric;  -- 0048 (T6)
 begin
   -- 0048: sin chequeo de rol; lo hacen marcar_devolucion_recibida y recibir_devolucion_con_descuento.
   if p_punto_entrega is not null and p_punto_entrega not in (
@@ -818,7 +833,11 @@ begin
       return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
     end if;
     return jsonb_build_object('ok', true, 'ya_recibida', true, 'estado', d.estado,
-                              'compensacion_id', d.compensacion_id);
+                              'compensacion_id', d.compensacion_id,
+                              -- 0048 (T6): lo que el panel anuncia también al repetir (dos pestañas, reenvío).
+                              'monto_compensacion', coalesce((select k.monto_de_pago + k.monto_de_saldo
+                                                                from public.compensaciones k
+                                                               where k.id = d.compensacion_id), 0));
   end if;
   -- H5 (n.º 3, T21): la reversa de la pena regresa el pedido a esperar la preventa
   -- (preventa_anticipo y, con el comprobante a tiempo, por_validar; después pagado o
@@ -869,7 +888,12 @@ begin
     end if;
     -- D1: de 1 a 50 % (20 por omisión, también si la clave no trae un número: sin error
     --     crudo). Sin piezas que recibir el tope es 0.
-    v_pct := public._config('devoluciones') ->> 'descuento_dano_tope_pct';
+    -- 0048 (T6): igual que leerTopeDescuento (src/lib/config/fase3.ts): un JSON número se lee
+    --       sin ceros de más (30.00000 es 30, como en JavaScript); un texto, tal cual.
+    v_pct := case jsonb_typeof(public._config('devoluciones') -> 'descuento_dano_tope_pct')
+               when 'number' then trim_scale((public._config('devoluciones') -> 'descuento_dano_tope_pct')::numeric)::text
+               when 'string' then public._config('devoluciones') ->> 'descuento_dano_tope_pct'
+             end;
     v_tope := round(coalesce(v_valor, 0)
                     * case when v_pct ~ '^[0-9]{1,3}([.][0-9]{1,4})?$'
                            then least(greatest(v_pct::numeric, 1), 50)
@@ -998,12 +1022,15 @@ begin
     update public.devoluciones set estado = 'compensada', compensacion_id = v_comp where id = d.id;
   end if;
 
+  -- 0048 (T6): lo que DE VERDAD se retuvo (con la bolsa corta es menos que lo pedido). Sin nada
+  --       retenido el correo no habla de descuento.
+  v_retenido := nullif(coalesce(v_dp0 - v_dp, 0) + coalesce(v_ds0 - v_ds, 0), 0);
   perform public._encolar_aviso(v.id, 'devolucion_recibida', 'clienta',
     jsonb_strip_nulls(jsonb_build_object('devolucion_id', d.id, 'compensacion_id', v_comp,
       -- 0048: cuánto se descontó, por qué y las fotos que adjunta el correo (D4).
-      'descuento_dano', v_desc,
-      'motivo_dano', case when v_desc is not null then v_motivo end,
-      'fotos', case when v_desc is not null then to_jsonb(p_fotos) end)),
+      'descuento_dano', v_retenido,
+      'motivo_dano', case when v_retenido is not null then v_motivo end,
+      'fotos', case when v_retenido is not null then to_jsonb(p_fotos) end)),
     'devolucion_recibida:' || d.id, now() + interval '7 days');
 
   return jsonb_build_object('ok', true, 'estado', case when v_comp is null then 'recibida' else 'compensada' end,
@@ -1065,12 +1092,88 @@ revoke all on function public.recibir_devolucion_con_descuento(uuid, numeric, te
 grant execute on function public.recibir_devolucion_con_descuento(uuid, numeric, text, text[], text, text, boolean)
   to authenticated;
 
+-- §4.4 · rechazar_devolucion: copia COMPLETA de la 0036 (0036:7183-7222), con
+--        los cambios marcados «-- 0048:» (T6; C/H3; T&C 8.4 y 8.5; D2, D3).
+--        Antes no avisaba a nadie y «Mi pedido» prometía «te escribimos con el
+--        motivo».
+--        - Revocación: solo «incompleta» o «sin_empaque» (8.4: sin usar y con
+--          todo lo que traían). «pieza_usada» ya no: el daño demostrable va por
+--          descuento con fotos (§4.1, D2).
+--        - Reclamación (defecto, faltante, distinto, paquete perdido): solo
+--          «no_procede», con la explicación que lee la clienta (10 a 300).
+--        - Una revocación ya recibida no se rechaza: recibirla es aceptarla
+--          (8.5: «Al recibirlas, las revisamos y te devolvemos lo que pagaste»;
+--          ya reingresó, canceló piezas, compensó o retuvo un daño). Así lo
+--          retenido por un daño sin compensación (bolsa corta) no vuelve a la
+--          bolsa: la devolución se queda «recibida».
+--        - Encola el correo devolucion_rechazada con el motivo (una vez por
+--          devolución). Regresar las piezas lo paga la tienda (D3).
+--        Mismo rol ({administradora}), misma firma y mismos permisos
+--        (0036:7221-7222).
+create or replace function public.rechazar_devolucion(p_devolucion_id uuid, p_motivo text, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid  uuid;
+  d      public.devoluciones;
+  v_nota text := nullif(btrim(coalesce(p_nota, '')), '');  -- 0048
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  -- 0048: sin «pieza_usada» (D2); con «no_procede» para las reclamaciones.
+  if p_motivo is null or p_motivo not in ('incompleta', 'sin_empaque', 'no_procede') then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  select pedido_id into v_pid from public.devoluciones where id = p_devolucion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+  perform public._bloquear_pedido(v_pid);
+  select * into d from public.devoluciones where id = p_devolucion_id for update;
+  if d.estado = 'rechazada' then
+    return jsonb_build_object('ok', true, 'ya_rechazada', true);
+  end if;
+  -- 0048: el motivo va con el tipo: revocación, incompleta o sin empaque; reclamación, no procede.
+  if (d.tipo = 'revocacion') <> (p_motivo in ('incompleta', 'sin_empaque')) then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  -- 0048: la explicación de «no procede» la lee la clienta en el correo.
+  if p_motivo = 'no_procede' and (v_nota is null or char_length(v_nota) not between 10 and 300) then
+    return jsonb_build_object('ok', false, 'error', 'EXPLICACION_INVALIDA');
+  end if;
+  -- 0048: una revocación solo se rechaza mientras está solicitada (recibirla es aceptarla, 8.5).
+  if d.estado not in ('solicitada', 'recibida')
+     or (d.tipo = 'revocacion' and d.estado <> 'solicitada') then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+
+  update public.devoluciones
+     set estado = 'rechazada',
+         motivo_rechazo = p_motivo,
+         nota = concat_ws(' · ', nota, v_nota)
+   where id = d.id;
+  -- 0048 (C/H3): el correo con el motivo; la explicación solo en «no procede».
+  perform public._encolar_aviso(v_pid, 'devolucion_rechazada', 'clienta',
+    jsonb_strip_nulls(jsonb_build_object('devolucion_id', d.id, 'motivo', p_motivo,
+      'explicacion', case when p_motivo = 'no_procede' then v_nota end)),
+    'devolucion_rechazada:' || d.id, now() + interval '7 days');
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.rechazar_devolucion(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.rechazar_devolucion(uuid, text, text) to authenticated;
+
 -- §4.9 · _mi_pedido_cancelacion (0036:8161-8224; la de 0036:4227 es solo el
 --        esbozo): copia completa. Cambios marcados «-- 0048:» (T5, C/H3; T&C
---        8.5): el objeto `devolucion` lleva el descuento por daño y su motivo,
---        que «Mi pedido» muestra con la línea de Profeco. La Tarea 6 le agrega
---        motivo_rechazo y la Tarea 10 la devolución de la existencia. Mismos
---        permisos (0036:8225): interna, la llama mi_pedido.
+--        8.5): el objeto `devolucion` lleva el descuento por daño (lo que de
+--        verdad se retuvo, T6) y su motivo, que «Mi pedido» muestra con la línea
+--        de Profeco; la Tarea 6 le agrega motivo_rechazo, y la Tarea 10 la
+--        devolución de la existencia. Mismos permisos (0036:8225): interna, la
+--        llama mi_pedido.
 create or replace function public._mi_pedido_cancelacion(p_pedido_id uuid)
 returns jsonb
 language plpgsql
@@ -1133,8 +1236,13 @@ begin
                                      coalesce(public._plazo('devolucion_envio_dias_habiles'), 10)::int)
                          end,
       -- 0048 (T5, C/H3): el descuento por daño y su motivo (los dos o ninguno).
-      'descuento_dano', d.descuento_dano,
-      'descuento_motivo', d.descuento_motivo)
+      -- 0048 (T6): lo que DE VERDAD se retuvo (con la bolsa corta, menos que lo pedido); sin
+      --       nada retenido, sin descuento.
+      'descuento_dano', nullif(coalesce(d.descuento_retenido_pago, 0) + coalesce(d.descuento_retenido_saldo, 0), 0),
+      'descuento_motivo', case when coalesce(d.descuento_retenido_pago, 0) + coalesce(d.descuento_retenido_saldo, 0) > 0
+                               then d.descuento_motivo end,
+      -- 0048 (T6, C/H3): por qué no se aceptó; «Mi pedido» lo muestra.
+      'motivo_rechazo', d.motivo_rechazo)
     end);
 end;
 $$;
