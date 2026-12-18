@@ -253,11 +253,14 @@ interface PedidoConDinero extends PedidoCrudo {
   motivo_cancelacion: string | null;
   pagos: { estado: string; monto: number | string; monto_recibido: number | string | null }[];
   compensaciones: { estado: string; monto_de_pago: number | string }[];
+  /** Lo retenido por un descuento por daño cuenta en Kp (0048 §5.1, C/H3). */
+  devoluciones: { estado: string; descuento_retenido_pago: number | string | null }[];
 }
 
 const COLUMNAS_DINERO =
   `${PEDIDO}, cancelado_en, cancelado_origen, motivo_cancelacion, ` +
-  "pagos(estado, monto, monto_recibido), compensaciones(estado, monto_de_pago)";
+  "pagos(estado, monto, monto_recibido), compensaciones(estado, monto_de_pago), " +
+  "devoluciones(estado, descuento_retenido_pago)";
 
 const ABIERTAS = new Set(["propuesta", "esperando_eleccion", "por_transferir", "credito_pendiente_cuenta"]);
 const LIMITE_PEDIDOS = 500;
@@ -268,7 +271,7 @@ function porAtenderDe(p: PedidoConDinero): FilaPorAtender {
     cancelado_en: p.cancelado_en,
     cancelado_origen: p.cancelado_origen,
     motivo: p.motivo_cancelacion,
-    bp: bpDe(p.pagos ?? [], p.compensaciones ?? []),
+    bp: bpDe(p.pagos ?? [], p.compensaciones ?? [], p.devoluciones ?? []),
     opciones: opcionesDevolucion(p.metodo_pago),
   };
 }
@@ -391,7 +394,7 @@ export async function cargarDevoluciones(
         ...resto,
         pedido: pedidoDe(p),
         renglones,
-        bp: bpDe(p.pagos ?? [], p.compensaciones ?? []),
+        bp: bpDe(p.pagos ?? [], p.compensaciones ?? [], p.devoluciones ?? []),
         cancela_al_recibir: recibirCancelaElPedido({
           pedido_item_ids: resto.pedido_item_ids,
           estado: p.estado,

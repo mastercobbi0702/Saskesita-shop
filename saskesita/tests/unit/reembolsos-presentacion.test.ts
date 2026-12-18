@@ -93,6 +93,19 @@ describe("bpDe (§9.6: lo pagado que falta compensar)", () => {
       ]),
     ).toBe(520);
   });
+
+  it("resta lo que retuvo un descuento por daño de las devoluciones recibidas (0048, C/H3)", () => {
+    const pagos = [{ estado: "aprobado", monto: 700, monto_recibido: null }];
+    const comps = [{ estado: "transferido", monto_de_pago: 200 }];
+    expect(
+      bpDe(pagos, comps, [
+        { estado: "compensada", descuento_retenido_pago: "50.00" },
+        { estado: "recibida", descuento_retenido_pago: 10 },
+        { estado: "solicitada", descuento_retenido_pago: null },
+        { estado: "rechazada", descuento_retenido_pago: 99 },
+      ]),
+    ).toBe(440);
+  });
 });
 
 describe("opcionesDevolucion, titularCoincide y normalizarNumeroPedido", () => {

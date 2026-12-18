@@ -140,17 +140,25 @@ export function devolucionSinGuia(
 
 const FUERA_DE_LA_BOLSA = new Set(["cancelada", "sin_efecto", "propuesta"]);
 
-/** El `bp` de `_bolsa` (0036 §A): R − Kp. */
+const RECIBIDAS = new Set(["recibida", "compensada"]);
+
+/**
+ * El `bp` de `_bolsa` (0036 §A): R − Kp. Kp suma lo que retuvo un descuento por
+ * daño en las devoluciones recibidas (0048 §5.1, C/H3): eso ya no se devuelve.
+ */
 export function bpDe(
   pagos: { estado: string; monto: number | string; monto_recibido: number | string | null }[],
   comps: { estado: string; monto_de_pago: number | string }[],
+  devoluciones: { estado: string; descuento_retenido_pago: number | string | null }[] = [],
 ): number {
   const r = pagos
     .filter((p) => p.estado === "aprobado")
     .reduce((s, p) => s + Number(p.monto_recibido ?? p.monto), 0);
-  const kp = comps
-    .filter((c) => !FUERA_DE_LA_BOLSA.has(c.estado))
-    .reduce((s, c) => s + Number(c.monto_de_pago), 0);
+  const kp =
+    comps.filter((c) => !FUERA_DE_LA_BOLSA.has(c.estado)).reduce((s, c) => s + Number(c.monto_de_pago), 0) +
+    devoluciones
+      .filter((d) => RECIBIDAS.has(d.estado))
+      .reduce((s, d) => s + Number(d.descuento_retenido_pago ?? 0), 0);
   return Math.round((r - kp) * 100) / 100;
 }
 

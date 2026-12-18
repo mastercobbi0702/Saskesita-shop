@@ -167,6 +167,8 @@ const MENSAJES = {
   STOCK_INSUFICIENTE: "No hay tantas piezas para quitar; recarga y revisa el inventario.",
   DELTA_INVALIDO: "Escribe una cantidad distinta de cero y con el signo que corresponde al motivo.",
   DESCUENTO_EXCEDE_TOPE: "El descuento pasa del tope permitido para esas piezas.",
+  DESCUENTO_INVALIDO: "Escribe un descuento mayor que cero.",
+  MOTIVO_DANO_INVALIDO: "Describe el daño con 10 a 300 caracteres.",
   FOTOS_REQUERIDAS: "Sube de 1 a 4 fotos del daño (PNG, JPG o WEBP).",
   CAUSA_NO_APLICA: "Esa causa no aplica en el estado actual del pedido.",
   BONIFICACION_FUERA_DE_RANGO:

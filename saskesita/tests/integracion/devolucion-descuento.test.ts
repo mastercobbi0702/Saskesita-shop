@@ -84,9 +84,11 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
     return r.devolucion_id;
   }
 
-  /** Sube una foto del daño con el cliente de servicio a devoluciones/<dev>/<uuid>.jpg. */
-  async function foto(devolucionId: string): Promise<string> {
-    const ruta = `${devolucionId}/${randomUUID()}.jpg`;
+  /**
+   * Sube una foto del daño con el cliente de servicio a devoluciones/<dev>/<uuid>.jpg
+   * (o a `ruta`, para que la foto SÍ exista en el bucket y solo la ruta la rechace).
+   */
+  async function foto(devolucionId: string, ruta = `${devolucionId}/${randomUUID()}.jpg`): Promise<string> {
     const { error } = await DB.storage.from("devoluciones").upload(ruta, JPG, { contentType: "image/jpeg" });
     expect(error, error?.message).toBeNull();
     subidas.push(ruta);
@@ -210,6 +212,10 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
     const ajena = await foto(await solicitada(otro));
     const e0 = await inventarioDe(p.varianteIds[0]);
     const cinco = [await foto(dev), await foto(dev), await foto(dev), await foto(dev), await foto(dev)];
+    // Estas SÍ existen en el bucket (el tipo de contenido es imagen): solo la ruta las rechaza.
+    const pdf = await foto(dev, `${dev}/${randomUUID()}.pdf`);
+    const fuera = await foto(dev, `otra/${dev}/${randomUUID()}.jpg`);
+    const sinUuid = await foto(dev, `${dev}/foto-del-dano.jpg`);
 
     const casos: [string, string[] | null][] = [
       ["sin fotos (null)", null],
@@ -217,8 +223,9 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
       ["5 fotos", cinco],
       ["la ruta de otra devolución", [ajena]],
       ["una ruta que no existe", [`${dev}/${randomUUID()}.jpg`]],
-      ["extensión .pdf", [`${dev}/${randomUUID()}.pdf`]],
-      ["fuera de la carpeta", [`otra/${dev}/${randomUUID()}.jpg`]],
+      ["extensión .pdf", [pdf]],
+      ["fuera de la carpeta", [fuera]],
+      ["nombre que no es un uuid", [sinUuid]],
       ["la misma foto dos veces", [cinco[0], cinco[0]]],
     ];
     for (const [caso, fotos] of casos) {
@@ -231,20 +238,20 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
     expect((await devolucionDe(dev)).fotos_dano).toEqual(cinco.slice(0, 4));
   });
 
-  it("motivo de menos de 10 o más de 300 caracteres → MOTIVO_INVALIDO", async () => {
+  it("motivo de menos de 10 o más de 300 caracteres → MOTIVO_DANO_INVALIDO", async () => {
     const p = await entregado();
     const dev = await solicitada(p);
     const f = await foto(dev);
     const e0 = await inventarioDe(p.varianteIds[0]);
 
     for (const motivo of ["Rayón", "   rayado    ", "x".repeat(301)]) {
-      expect(codigoDe(await conDescuento(jefa, dev, 10, [f], { motivo })), motivo).toBe("MOTIVO_INVALIDO");
+      expect(codigoDe(await conDescuento(jefa, dev, 10, [f], { motivo })), motivo).toBe("MOTIVO_DANO_INVALIDO");
     }
 
     await sinCambios(p, dev, e0);
   });
 
-  it("solo la administradora (ROL_INSUFICIENTE); descuento ≤ 0 → DELTA_INVALIDO; una reclamación por defecto → DEVOLUCION_NO_RECIBIBLE", async () => {
+  it("solo la administradora (ROL_INSUFICIENTE); descuento ≤ 0 → DESCUENTO_INVALIDO; una reclamación por defecto → DEVOLUCION_NO_RECIBIBLE", async () => {
     const p = await entregado();
     const dev = await solicitada(p);
     const f = await foto(dev);
@@ -252,7 +259,7 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
 
     expect(codigoDe(await conDescuento(auxiliar, dev, 10, [f]))).toBe("ROL_INSUFICIENTE");
     for (const d of [0, -5, null]) {
-      expect(codigoDe(await conDescuento(jefa, dev, d, [f])), String(d)).toBe("DELTA_INVALIDO");
+      expect(codigoDe(await conDescuento(jefa, dev, d, [f])), String(d)).toBe("DESCUENTO_INVALIDO");
     }
     await sinCambios(p, dev, e0);
 
@@ -270,6 +277,27 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
     const fd = await foto(defecto);
     expect(codigoDe(await conDescuento(jefa, defecto, 10, [fd]))).toBe("DEVOLUCION_NO_RECIBIBLE");
     expect((await devolucionDe(defecto)).estado).toBe("solicitada");
+  });
+
+  it("ya recibida SIN descuento: el descuento posterior no responde «ok» sin aplicarse (DEVOLUCION_NO_RECIBIBLE)", async () => {
+    const p = await entregado();
+    const dev = await solicitada(p);
+    const f = await foto(dev);
+    datos(await auxiliar.sb.rpc("marcar_devolucion_recibida", { p_devolucion_id: dev, p_nota: "Llegó (prueba B4)" }));
+    const antes = await compensacionesDe(p.id);
+    expect(antes).toHaveLength(1);
+
+    expect(codigoDe(await conDescuento(jefa, dev, 10, [f]))).toBe("DEVOLUCION_NO_RECIBIBLE");
+
+    expect((await devolucionDe(dev)).descuento_dano).toBeNull();
+    expect(await compensacionesDe(p.id)).toEqual(antes);
+    // Con descuento, OTRO monto tampoco pasa por «ya recibida».
+    const q = await entregado();
+    const dq = await solicitada(q);
+    const fq = await foto(dq);
+    datos(await conDescuento(jefa, dq, 20, [fq]));
+    expect(codigoDe(await conDescuento(jefa, dq, 30, [fq]))).toBe("DEVOLUCION_NO_RECIBIBLE");
+    expect((await devolucionDe(dq)).descuento_dano).toBe(20);
   });
 
   it("sin reingresar (por omisión): el stock no cambia y la bitácora deja +1 reposición y −1 merma; con reingresar, sube 1", async () => {
@@ -318,6 +346,126 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
     }
 
     expect((await compensacionesDe(p.id))[0]).toMatchObject({ causa: "revocacion", monto_de_pago: 225 });
+  });
+
+  it("el tope va de 1 a 50 %: con 0 queda en 1 % y con un valor que no es número, en el 20 % de omisión", async () => {
+    const [{ valor }] = await sql<{ valor: Record<string, unknown> }>(
+      "select valor from public.configuracion where clave = 'devoluciones'",
+    );
+    const poner = (v: unknown) =>
+      sql("update public.configuracion set valor = $1::jsonb where clave = 'devoluciones'", [JSON.stringify(v)]);
+    const [p, q] = [await entregado(), await entregado()];
+    const [dp, dq] = [await solicitada(p), await solicitada(q)];
+    const [fp, fq] = [await foto(dp), await foto(dq)];
+
+    try {
+      await poner({ ...valor, descuento_dano_tope_pct: 0 });
+      // 1 % de $250 = $2.50.
+      expect(codigoDe(await conDescuento(jefa, dp, 2.51, [fp]))).toBe("DESCUENTO_EXCEDE_TOPE");
+      datos(await conDescuento(jefa, dp, 2.5, [fp]));
+      await poner({ ...valor, descuento_dano_tope_pct: "veinte" });
+      // Sin error crudo de Postgres: el 20 % de omisión ($50).
+      expect(codigoDe(await conDescuento(jefa, dq, 50.01, [fq]))).toBe("DESCUENTO_EXCEDE_TOPE");
+      datos(await conDescuento(jefa, dq, 50, [fq]));
+    } finally {
+      await poner(valor);
+    }
+  });
+
+  describe("lo retenido por el daño no se devuelve después (I7)", () => {
+    const retenidoDe = async (id: string) =>
+      (
+        await sql<{ pago: number; saldo: number }>(
+          `select descuento_retenido_pago::float8 as pago, descuento_retenido_saldo::float8 as saldo
+             from public.devoluciones where id = $1`,
+          [id],
+        )
+      )[0];
+
+    it("parcial con descuento de $50 y luego la devolución del resto: la segunda compensa sin esos $50", async () => {
+      const p = await entregado();
+      const { total } = await pedidoDe(p.id);
+      const d1 = await solicitada(p);
+      datos(await conDescuento(jefa, d1, 50, [await foto(d1)]));
+      expect(await retenidoDe(d1)).toEqual({ pago: 50, saldo: 0 });
+      const [b1] = await sql<{ kp: string; bp: string }>("select kp, bp from public._bolsa($1)", [p.id]);
+      // Kp: la compensación (200) más lo retenido (50).
+      expect([Number(b1.kp), Number(b1.bp)]).toEqual([250, total - 250]);
+      // El trigger del tope tampoco deja devolver lo retenido por otro camino.
+      await expect(
+        sql(
+          `insert into public.compensaciones (pedido_id, causa, opciones, monto_de_pago)
+           values ($1, 'defecto', array['reembolso'], $2)`,
+          [p.id, total - 200],
+        ),
+      ).rejects.toThrow(/BOLSA_EXCEDIDA/);
+
+      const d2 = await solicitada(p, null);
+      const r = datos<{ ok: boolean; total: boolean }>(
+        await jefa.sb.rpc("marcar_devolucion_recibida", { p_devolucion_id: d2, p_nota: "El resto (prueba B4)" }),
+      );
+
+      expect(r).toMatchObject({ ok: true, total: true });
+      const comps = await compensacionesDe(p.id);
+      expect(comps.map((c) => c.monto_de_pago)).toEqual([200, total - 250]);
+      expect(comps.reduce((s, c) => s + c.monto_de_pago, 0), "se devolvió todo menos el descuento").toBe(total - 50);
+      const [b2] = await sql<{ bp: string; bs: string }>("select bp, bs from public._bolsa($1)", [p.id]);
+      expect([Number(b2.bp), Number(b2.bs)]).toEqual([0, 0]);
+      expect(await i7Rotos()).toEqual([]);
+    });
+
+    it("pedido mixto: el descuento salió del saldo y luego cancela todo: el saldo vuelve sin lo retenido", async () => {
+      const u = await crearUsuario();
+      await darSaldo(u.clienteId!, 450);
+      const p = await pedir([{ precio: 300 }, { precio: 400, preventa: true }], { clienta: u, usarSaldo: true });
+      await pagar(jefa, p.pagoId);
+      // Lo de existencia ya salió y la preventa sigue esperando (v_espera, como T21).
+      await sql(
+        "update public.pedidos set estado = 'enviado', existencia_enviada_en = now(), guia_existencia = 'GUIA-B4', guia_tracking = 'GUIA-B4' where id = $1",
+        [p.id],
+      );
+      const dev = datos<string>(
+        await jefa.sb.rpc("registrar_devolucion_panel", {
+          p_pedido_id: p.id,
+          p_tipo: "revocacion",
+          p_origen: "whatsapp",
+          p_avisado_en: new Date(Date.now() - 60_000).toISOString(),
+          p_item_ids: [p.itemIds[0]],
+          p_nota: "Devuelve lo de existencia (prueba B4)",
+        }),
+      );
+      await sql("update public.pedidos set estado = 'preventa_anticipo', guia_tracking = null where id = $1", [p.id]);
+      const [b0] = await sql<{ r: string; s: string }>("select r, s from public._bolsa($1)", [p.id]);
+      const [r0, s0] = [Number(b0.r), Number(b0.s)];
+      // La pieza de $300 vale más que lo pagado en dinero: una parte sale del saldo.
+      expect(r0, "la prueba necesita que el dinero no alcance para la pieza").toBeLessThan(300);
+      const delSaldo = 300 - r0;
+
+      datos(await conDescuento(jefa, dev, delSaldo, [await foto(dev)]));
+
+      expect(await retenidoDe(dev)).toEqual({ pago: 0, saldo: delSaldo });
+      expect((await compensacionesDe(p.id)).map((c) => [c.monto_de_pago, c.monto_de_saldo])).toEqual([[r0, 0]]);
+
+      const { codigo } = await codigoCancelacion(p);
+      datos(
+        await DB.rpc("cancelar_por_clienta", {
+          p_numero: p.numero,
+          p_token: p.token,
+          p_auth_uid: null,
+          p_codigo: codigo,
+          p_item_ids: null,
+        }),
+      );
+
+      expect((await pedidoDe(p.id)).estado).toBe("cancelado");
+      const [{ t }] = await sql<{ t: string }>(
+        `select coalesce(sum(coalesce(monto_original, monto)), 0) as t
+           from public.saldos_a_favor where pedido_origen_id = $1 and origen = 'otro'`,
+        [p.id],
+      );
+      expect(Number(t), "el saldo vuelve sin lo retenido por el daño").toBe(s0 - delSaldo);
+      expect(await i7Rotos()).toEqual([]);
+    });
   });
 
   describe("D5: el descuento sale primero de la parte pagada con saldo", () => {

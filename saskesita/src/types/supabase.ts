@@ -830,6 +830,8 @@ export type Database = {
           creado_por: string | null
           descuento_dano: number | null
           descuento_motivo: string | null
+          descuento_retenido_pago: number | null
+          descuento_retenido_saldo: number | null
           enviado_en: string | null
           estado: string
           evidencias: string | null
@@ -854,6 +856,8 @@ export type Database = {
           creado_por?: string | null
           descuento_dano?: number | null
           descuento_motivo?: string | null
+          descuento_retenido_pago?: number | null
+          descuento_retenido_saldo?: number | null
           enviado_en?: string | null
           estado?: string
           evidencias?: string | null
@@ -878,6 +882,8 @@ export type Database = {
           creado_por?: string | null
           descuento_dano?: number | null
           descuento_motivo?: string | null
+          descuento_retenido_pago?: number | null
+          descuento_retenido_saldo?: number | null
           enviado_en?: string | null
           estado?: string
           evidencias?: string | null

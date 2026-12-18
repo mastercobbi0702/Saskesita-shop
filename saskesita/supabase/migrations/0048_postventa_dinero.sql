@@ -5,7 +5,8 @@
 -- una sola redefinición de cada función, marcada con `-- 0048:`):
 -- - §1 · Objetos nuevos: columnas pedidos.regreso_pendiente_desde y
 --   pedidos.existencia_entregada_en; descuento por daño en devoluciones
---   (descuento_dano, descuento_motivo, fotos_dano); bonificación aparte en
+--   (descuento_dano, descuento_motivo, fotos_dano y lo que de verdad retuvo:
+--   descuento_retenido_pago y descuento_retenido_saldo); bonificación aparte en
 --   compensaciones (causa «bonificacion», bonificacion_supuesto); motivo de
 --   rechazo «no_procede»; clave de configuración «devoluciones» (tope del
 --   descuento, D1) y bucket privado «devoluciones» para las fotos del daño.
@@ -21,7 +22,9 @@
 --   regreso de las piezas a cargo de la tienda (D3); devolver la existencia
 --   de un pedido mixto atrasado (existencia_entregada_en, D12, D13).
 -- - §5 · C/H5: la bonificación es un pago aparte, fuera de la bolsa, de al
---   menos el 20 % y como máximo el 100 % de lo pagado (D8).
+--   menos el 20 % y como máximo el 100 % de lo pagado (D8). La bolsa y su tope
+--   cuentan además lo retenido por un descuento por daño (C/H3): no se devuelve
+--   después.
 -- - §9 · C/H9 y C/H10: los correos de cancelación dicen el saldo devuelto y
 --   hasta cuándo vale (_render_aviso_pedido, saldos_devueltos).
 -- Redefine (desde su definición vigente, copiada completa): ajustar_inventario
@@ -119,10 +122,21 @@ alter table public.devoluciones
     check (char_length(btrim(descuento_motivo)) between 10 and 300);
 alter table public.devoluciones
   add column if not exists fotos_dano text[] check (cardinality(fotos_dano) between 1 and 4);
+-- Lo que el descuento DE VERDAD retuvo y de dónde salió (D5: primero del saldo).
+-- Puede ser menos que descuento_dano si la bolsa ya no alcanzaba. _bolsa (§5.1)
+-- lo cuenta como comprometido: una devolución posterior del resto o una caída
+-- del pedido no lo vuelven a devolver (I7).
+alter table public.devoluciones
+  add column if not exists descuento_retenido_pago numeric(10,2) check (descuento_retenido_pago >= 0);
+alter table public.devoluciones
+  add column if not exists descuento_retenido_saldo numeric(10,2) check (descuento_retenido_saldo >= 0);
 alter table public.devoluciones drop constraint if exists chk_devoluciones_descuento_completo;
 alter table public.devoluciones add constraint chk_devoluciones_descuento_completo
   check ((descuento_dano is null) = (descuento_motivo is null)
-         and (descuento_dano is null) = (fotos_dano is null));
+         and (descuento_dano is null) = (fotos_dano is null)
+         and (descuento_dano is null) = (descuento_retenido_pago is null)
+         and (descuento_dano is null) = (descuento_retenido_saldo is null)
+         and descuento_retenido_pago + descuento_retenido_saldo <= descuento_dano);
 
 -- D1: tope del descuento por daño, en % del valor pagado de las piezas devueltas
 -- (T&C 8.5 «A DEFINIR CON EL ABOGADO»: por eso es configurable, de 1 a 50). Clave
@@ -742,6 +756,10 @@ grant execute on function public.cancelar_pedido_panel(uuid, text, text, jsonb, 
 --          bajo la carpeta de ESTA devolución; motivo de 10 a 300; y el
 --          descuento no pasa del tope (D1) sobre el valor pagado de las piezas;
 --        - el descuento sale primero de la parte en saldo y luego del dinero (D5);
+--          lo que de verdad se retuvo de cada parte queda en la devolución
+--          (descuento_retenido_pago/_saldo) y _bolsa (§5.1) ya no lo devuelve;
+--        - con descuento, una devolución ya recibida solo responde «ya
+--          recibida» si tiene ESE descuento: no se aplica en silencio;
 --        - sin reingresar (D6), la bitácora deja el +c de siempre (una
 --          cancelación posterior lo netea) y un −c de merma, sin tocar
 --          inventario: neto 0 y «Avísame» no despierta;
@@ -774,7 +792,10 @@ declare
   v_motivo    text := nullif(btrim(coalesce(p_motivo, '')), '');
   v_reingresa boolean := coalesce(p_reingresar, true);
   v_tope      numeric;
+  v_pct       text;
   v_ds2       numeric;
+  v_dp0       numeric;
+  v_ds0       numeric;
   v_admin     uuid;
 begin
   -- 0048: sin chequeo de rol; lo hacen marcar_devolucion_recibida y recibir_devolucion_con_descuento.
@@ -791,6 +812,11 @@ begin
   select * into d from public.devoluciones where id = p_devolucion_id for update;
   -- 'recibida' también en revocación: una pieza con Bp + Bs = 0 no genera compensación.
   if d.estado in ('compensada', 'recibida') then
+    -- 0048: con descuento, «ya recibida» solo si ya tiene ESE descuento (la misma llamada
+    --       repetida). Recibida sin él (o con otro), el descuento no se aplica en silencio.
+    if v_desc is not null and d.descuento_dano is distinct from v_desc then
+      return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+    end if;
     return jsonb_build_object('ok', true, 'ya_recibida', true, 'estado', d.estado,
                               'compensacion_id', d.compensacion_id);
   end if;
@@ -827,7 +853,7 @@ begin
       raise exception 'DEVOLUCION_NO_RECIBIBLE';
     end if;
     if v_desc <= 0 then
-      raise exception 'DELTA_INVALIDO';
+      raise exception 'DESCUENTO_INVALIDO';
     end if;
     if p_fotos is null or cardinality(p_fotos) not between 1 and 4
        or (select count(distinct f) from unnest(p_fotos) f) <> cardinality(p_fotos)
@@ -839,12 +865,15 @@ begin
       raise exception 'FOTOS_REQUERIDAS';
     end if;
     if v_motivo is null or char_length(v_motivo) not between 10 and 300 then
-      raise exception 'MOTIVO_INVALIDO';
+      raise exception 'MOTIVO_DANO_INVALIDO';
     end if;
-    -- D1: de 1 a 50 % (20 por omisión). Sin piezas que recibir el tope es 0.
+    -- D1: de 1 a 50 % (20 por omisión, también si la clave no trae un número: sin error
+    --     crudo). Sin piezas que recibir el tope es 0.
+    v_pct := public._config('devoluciones') ->> 'descuento_dano_tope_pct';
     v_tope := round(coalesce(v_valor, 0)
-                    * least(greatest(coalesce(
-                        (public._config('devoluciones') ->> 'descuento_dano_tope_pct')::numeric, 20), 0), 50)
+                    * case when v_pct ~ '^[0-9]{1,3}([.][0-9]{1,4})?$'
+                           then least(greatest(v_pct::numeric, 1), 50)
+                           else 20 end
                     / 100, 2);
     if v_desc > v_tope then
       raise exception 'DESCUENTO_EXCEDE_TOPE';
@@ -859,11 +888,7 @@ begin
          medio_regreso = case when p_punto_entrega is not null then 'en_persona'
                               else coalesce(medio_regreso, 'paqueteria') end,
          punto_entrega = coalesce(p_punto_entrega, punto_entrega),
-         nota = concat_ws(' · ', nota, nullif(btrim(coalesce(p_nota, '')), '')),
-         -- 0048: el descuento con su motivo y sus fotos (los tres o ninguno).
-         descuento_dano = coalesce(v_desc, descuento_dano),
-         descuento_motivo = case when v_desc is not null then v_motivo else descuento_motivo end,
-         fotos_dano = case when v_desc is not null then p_fotos else fotos_dano end
+         nota = concat_ws(' · ', nota, nullif(btrim(coalesce(p_nota, '')), ''))
    where id = d.id;
 
   if d.tipo <> 'revocacion' then
@@ -949,10 +974,21 @@ begin
   end if;
 
   -- 0048 (D5): el descuento sale primero de la parte en saldo y, si no alcanza, del dinero.
+  --       Se guarda con su motivo, sus fotos (los tres o ninguno) y lo que DE VERDAD retuvo
+  --       de cada parte: _bolsa (§5.1) lo cuenta en Kp/Ks y ya no lo devuelve después.
   if v_desc is not null then
+    v_dp0 := v_dp;
+    v_ds0 := v_ds;
     v_ds2 := greatest(v_ds - v_desc, 0);
     v_dp  := greatest(v_dp - (v_desc - (v_ds - v_ds2)), 0);
     v_ds  := v_ds2;
+    update public.devoluciones
+       set descuento_dano = v_desc,
+           descuento_motivo = v_motivo,
+           fotos_dano = p_fotos,
+           descuento_retenido_pago = v_dp0 - v_dp,
+           descuento_retenido_saldo = v_ds0 - v_ds
+     where id = d.id;
   end if;
 
   if v_dp + v_ds > 0 then
@@ -1014,8 +1050,9 @@ begin
   if not public.es_personal('{administradora}') then
     raise exception 'ROL_INSUFICIENTE';
   end if;
+  -- Código propio (no DELTA_INVALIDO, que habla del signo de un ajuste de inventario).
   if p_descuento is null or round(p_descuento, 2) <= 0 then
-    raise exception 'DELTA_INVALIDO';
+    raise exception 'DESCUENTO_INVALIDO';
   end if;
   return public._recibir_devolucion(p_devolucion_id, p_nota, p_punto_entrega,
                                     p_descuento, p_motivo, p_fotos, coalesce(p_reingresar, false));
@@ -1029,6 +1066,107 @@ grant execute on function public.recibir_devolucion_con_descuento(uuid, numeric,
 -- <<< 0048 §4
 
 -- >>> 0048 §5 · La bonificación como pago aparte (C/H5, D8)
+
+-- §5.1 · _bolsa: copia COMPLETA de la 0036 (0036:1181-1207), con los cambios
+--        marcados «-- 0048:». Una sola definición en el bloque: T4 (C/H3) suma a
+--        Kp/Ks lo que retuvo un descuento por daño, y T8 (C/H5) saca de ellas la
+--        bonificación. Así lo heredan sin redefinirse _bolsa_caida (y con ella
+--        _caida_total y _cancelar_pedido_interno, que con Ks > 0 ya no devuelven
+--        S completo), las compensaciones manuales e I7.
+-- §9.6. R = lo aprobado; S = saldo aplicado; Kp/Ks = compensaciones vivas
+-- (0048: más lo que retuvo un descuento por daño, de las devoluciones recibidas);
+-- Sr = saldo 'otro' devuelto por reponer_credito_pedido (sin compensación).
+create or replace function public._bolsa(p_pedido_id uuid)
+returns table (r numeric, s numeric, kp numeric, ks numeric, sr numeric, bp numeric, bs numeric)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with v as (
+    select
+      coalesce((select sum(coalesce(g.monto_recibido, g.monto)) from public.pagos g
+                 where g.pedido_id = p_pedido_id and g.estado = 'aprobado'), 0) as r,
+      coalesce((select pe.saldo_aplicado from public.pedidos pe where pe.id = p_pedido_id), 0) as s,
+      coalesce((select sum(k.monto_de_pago) from public.compensaciones k
+                 where k.pedido_id = p_pedido_id
+                   and k.estado not in ('cancelada','sin_efecto','propuesta')), 0)
+        -- 0048 (C/H3): lo retenido del dinero por un daño ya no se puede devolver.
+        + coalesce((select sum(d.descuento_retenido_pago) from public.devoluciones d
+                     where d.pedido_id = p_pedido_id and d.estado in ('recibida','compensada')), 0) as kp,
+      coalesce((select sum(k.monto_de_saldo) from public.compensaciones k
+                 where k.pedido_id = p_pedido_id
+                   and k.estado not in ('cancelada','sin_efecto','propuesta')), 0)
+        -- 0048 (C/H3): ni lo retenido del saldo.
+        + coalesce((select sum(d.descuento_retenido_saldo) from public.devoluciones d
+                     where d.pedido_id = p_pedido_id and d.estado in ('recibida','compensada')), 0) as ks,
+      coalesce((select sum(coalesce(sf.monto_original, sf.monto)) from public.saldos_a_favor sf
+                 where sf.pedido_origen_id = p_pedido_id and sf.origen = 'otro'
+                   and not exists (select 1 from public.compensaciones k where k.saldo_id = sf.id)), 0) as sr
+  )
+  select v.r, v.s, v.kp, v.ks, v.sr, v.r - v.kp, v.s - v.ks - v.sr from v;
+$$;
+revoke all on function public._bolsa(uuid) from public, anon, authenticated, service_role;
+
+-- §5.2 · _compensaciones_tope (función del trigger trg_compensaciones_tope, que
+--        no cambia): copia COMPLETA de la 0036 (0036:1209-1253), con los cambios
+--        marcados «-- 0048:». T4 (C/H3): el tope cuenta lo retenido por un daño,
+--        igual que _bolsa, así ningún camino lo devuelve. T8 (C/H5) la amplía.
+-- §2.1 trigger 11 e I7, con la bonificación fuera de la bolsa (A.4). Bloquea el
+-- pedido antes de contar, así dos compensaciones simultáneas no se pasan.
+-- Orden de locks (§3): en un UPDATE la fila de la compensación ya está tomada
+-- cuando corre este trigger, así que quien actualice una compensación DEBE
+-- bloquear antes el pedido (como _emitir_credito); si no, choca con ella.
+create or replace function public._compensaciones_tope()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_viva   boolean := new.estado not in ('cancelada','sin_efecto','propuesta');
+  v_r      numeric;
+  v_s      numeric;
+  v_kp     numeric;
+  v_ks     numeric;
+  v_transf numeric;
+  v_sr     numeric;
+  v_dp     numeric;  -- 0048 (C/H3)
+  v_dsr    numeric;  -- 0048 (C/H3)
+begin
+  perform 1 from public.pedidos where id = new.pedido_id for update;
+  select coalesce(sum(coalesce(g.monto_recibido, g.monto)), 0) into v_r
+    from public.pagos g where g.pedido_id = new.pedido_id and g.estado = 'aprobado';
+  select coalesce(pe.saldo_aplicado, 0) into v_s from public.pedidos pe where pe.id = new.pedido_id;
+  select coalesce(sum(k.monto_de_pago), 0) + case when v_viva then new.monto_de_pago else 0 end,
+         coalesce(sum(k.monto_de_saldo), 0) + case when v_viva then new.monto_de_saldo else 0 end,
+         coalesce(sum(k.monto_transferir - k.monto_bonificacion) filter (where k.estado = 'transferido'), 0)
+           + case when new.estado = 'transferido'
+                  then coalesce(new.monto_transferir, 0) - new.monto_bonificacion else 0 end
+    into v_kp, v_ks, v_transf
+    from public.compensaciones k
+   where k.pedido_id = new.pedido_id and k.id <> new.id
+     and k.estado not in ('cancelada','sin_efecto','propuesta');
+  select coalesce(sum(coalesce(sf.monto_original, sf.monto)), 0) into v_sr
+    from public.saldos_a_favor sf
+   where sf.pedido_origen_id = new.pedido_id and sf.origen = 'otro'
+     and sf.id is distinct from new.saldo_id
+     and not exists (select 1 from public.compensaciones k where k.saldo_id = sf.id and k.id <> new.id);
+  -- 0048 (C/H3): lo retenido por un daño (como en _bolsa, §5.1).
+  select coalesce(sum(d.descuento_retenido_pago), 0), coalesce(sum(d.descuento_retenido_saldo), 0)
+    into v_dp, v_dsr
+    from public.devoluciones d
+   where d.pedido_id = new.pedido_id and d.estado in ('recibida','compensada');
+  -- 0048: v_kp + v_dp y v_ks + v_dsr (antes sin lo retenido); transferido se mide contra
+  --       las compensaciones, sin lo retenido.
+  if v_kp + v_dp > v_r or v_ks + v_dsr + v_sr > v_s or v_transf > v_kp then
+    raise exception 'BOLSA_EXCEDIDA';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._compensaciones_tope() from public, anon, authenticated, service_role;
+
 -- <<< 0048 §5
 
 -- >>> 0048 §9 · Saldo devuelto en los correos de cancelación (C/H9, C/H10)
