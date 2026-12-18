@@ -878,3 +878,436 @@ Pila local desde cero con `supabase db reset` (0001 a 0047), con `pg_net`:
 - La 7 da las 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
 - Las pruebas de las reversas de la 0046 corren antes `reversa-0047.sql` en su transacción, como el script de la cadena, que revierte de la 0050 hacia atrás.
 - La regresión completa del cierre del bloque quedó en verde: unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.
+
+---
+
+## §0048 · Postventa y dinero
+
+Archivos: `saskesita/supabase/migrations/0048_postventa_dinero.sql` y su reversa, `saskesita/supabase/reversa/reversa-0048.sql`.
+
+### Qué hace
+
+Ordena lo que pasa después de la venta (cancelar, devolver, compensar) para que la tienda web haga lo que dicen los Términos y Condiciones (7.3, 7.4, 8.1 a 8.6, 9.1 a 9.4, 10.7 y 11.1) y la Política de devoluciones de `docs/legal/2026-12-16-textos-legales-para-abogado.md`.
+
+- **Inventario sin recorte (FX-06, D14).** `ajustar_inventario` ya no recorta a 0 en silencio: si el ajuste deja el inventario debajo de 0 responde `STOCK_INSUFICIENTE`, y si lo deja debajo de lo apartado, `STOCK_APARTADO`. La bitácora guarda lo que de verdad se aplicó. La pantalla de inventario es solo de la administradora y el almacén; la función sigue abierta a todo el personal, porque la llegada de una preventa la usa la auxiliar.
+- **Cancelar en camino (C/H17, D9, D10 y D11).** El panel cancela con una causa de una lista cerrada (antes del envío: «se dañó o se perdió antes de enviarla» o «error de inventario»; en camino, solo la administradora: «paquete perdido» con la constancia de lo que eligió la clienta, o «paquete que regresó»). A la clienta solo le llega una etiqueta fija; la nota interna se queda en la bitácora. Cancelar en camino ya no repone la pieza: el pedido queda en «Paquete por volver» (columna nueva `pedidos.regreso_pendiente_desde`, función `paquetes_por_volver`) hasta que alguien registra «Ya volvió» o «No volvió» (`registrar_regreso_paquete`).
+- **Devolución con descuento por daño (C/H3, D1, D2, D4, D5 y D6).** «Solo podemos descontar el daño que podamos demostrar»: la administradora recibe la devolución con un descuento, su motivo y de 1 a 4 fotos (`recibir_devolucion_con_descuento`). El descuento tiene tope (`configuracion.devoluciones`, `{"descuento_dano_tope_pct": 20}`; se cambia en el panel cuando el abogado decida) y sale primero de lo pagado con saldo. Las fotos van al bucket privado nuevo `devoluciones` (4 MB, PNG, JPEG o WEBP; solo la administradora las ve) y se adjuntan al correo. La pieza dañada no vuelve al inventario salvo que se marque «Se puede volver a vender». `marcar_devolucion_recibida` sigue igual para quien recibe sin descuento.
+- **Rechazar una devolución (C/H3, D2 y D3).** Una revocación se rechaza solo por «incompleta» o «sin empaque»; una reclamación, por «no procede», con la explicación que lee la clienta (`EXPLICACION_INVALIDA` si falta). «Pieza usada» queda solo en los datos de antes. El correo dice que la tienda le regresa sus piezas sin costo.
+- **Cambiar a saldo a favor (C/H4, D7).** Mientras la transferencia no se haya hecho, la clienta puede pasar a saldo a favor desde «Mi pedido». No cambia el SQL.
+- **La bonificación, aparte (C/H5, D8).** `registrar_bonificacion_pedido` registra una compensación propia (causa nueva «bonificacion», con su supuesto: entrega tardía, cancelación de la tienda, paquetería o defecto), de al menos el 20 % y como máximo el 100 % de lo pagado, en dinero, fuera de la bolsa: no se descuenta de lo que se devuelve. La misma bonificación no se registra dos veces (índice `uq_compensaciones_bonificacion`). Se borra `registrar_bonificacion`, la de antes, que la metía dentro de otra compensación.
+- **La existencia de un mixto atrasado (C/H8, D12 y D13).** Lo de existencia que ya se envió de un pedido que espera la preventa se puede devolver sin esperar la preventa, con 5 días hábiles desde que la clienta lo recibió (columna nueva `pedidos.existencia_entregada_en`, que fija «Ya las recibí» o el panel con `marcar_existencia_entregada`).
+- **Los correos de cancelación (C/H9, C/H10 y C/H15).** «Cancelaste tu compra», «Cancelamos tu pedido» y «Recibimos tu devolución» dicen el saldo a favor que se devolvió y hasta cuándo vale, y listan las opciones reales de cada compensación (también «en efectivo»). Las preventas que cancela el panel llevan causa cerrada y etiqueta fija.
+- **Lo recibido de un pago incompleto (T14; T&C 8.3, 4.7 y 9.2).** Lo que llegó en una ronda rechazada por «monto incompleto» se guarda al rechazarla (columna nueva `comprobantes.recibido`, que llena un trigger) y cuenta en la bolsa y en su tope (`_recibido_sin_registrar`), así que toda cancelación lo devuelve. Al vencer el plazo nace la compensación «pago_incompleto» (causa nueva); si el pedido se reactiva, se anula. Por eso la 0048 toma `liberar_reservas_vencidas` y `aprobar_revision` de la 0047: la huella 3 de la §0047 las ve con «otra definición» después de la 0048.
+
+**Funciones.** Redefine 17, cada una copiada completa desde su definición vigente: `ajustar_inventario` (0005), `cancelar_pedido` (0034), `_bolsa`, `_compensaciones_tope`, `_pagos_guarda`, `_vencer_preventa`, `_cancelar_renglones_preventa`, `cancelar_preventa_renglones`, `solicitar_devolucion`, `confirmar_recibido`, `registrar_devolucion_panel`, `marcar_devolucion_recibida`, `rechazar_devolucion`, `_mi_pedido_cancelacion`, `_render_aviso_pedido` (0036; la 0039 renombró la última), `liberar_reservas_vencidas` y `aprobar_revision` (0047). `cancelar_pedido_panel` cambia de firma (gana `p_nota_interna`) y `registrar_bonificacion` se borra. Crea 11: las 5 del panel (`registrar_regreso_paquete`, `paquetes_por_volver`, `recibir_devolucion_con_descuento`, `marcar_existencia_entregada` y `registrar_bonificacion_pedido`) y 6 internas que nadie de fuera ejecuta. `ajustar_inventario` pasa de `search_path = public` a `''`. Los permisos de las redefinidas no cambian. `version_esquema()` sigue en 36.
+
+**Los dos órdenes.**
+
+- Con el código nuevo y el SQL viejo, fallan las acciones nuevas del panel («Ya volvió», «Recibir con descuento», «Bonificación», «Ya las recibió») y cancelar, que ya manda la nota interna: piden funciones que todavía no existen. Por eso el SQL va primero.
+- Con el SQL nuevo y el código viejo, fallan 3 acciones del panel: cancelar con texto libre (responde `MOTIVO_INVALIDO`), «Bonificación» (`registrar_bonificacion` ya no existe) y rechazar una devolución por «pieza usada» (`MOTIVO_INVALIDO`). Sin clientas y con la tienda apagada es aceptable (M17); el PR se fusiona al final de la cadena.
+
+### Previas (solo lectura)
+
+**a) Lo que la 0048 necesita.** Esperado: **ninguna fila**. Cada fila dice qué falta; si sale alguna, **detente**: falta una migración anterior.
+
+```sql
+select falta from (
+  select f as falta from unnest(array[
+    'public._render_aviso_pedido(public.avisos)', 'public.repartir_fila(uuid,boolean,integer,text)',
+    'public.ajustar_inventario(uuid,integer,text,text)', 'public.cancelar_pedido(uuid,text)',
+    'public._bolsa(uuid)', 'public._compensaciones_tope()',
+    'public.solicitar_devolucion(text,text,uuid,text,uuid[])', 'public.confirmar_recibido(text,text,uuid)',
+    'public.registrar_devolucion_panel(uuid,text,text,timestamp with time zone,uuid[],text)',
+    'public.marcar_devolucion_recibida(uuid,text,text)', 'public.rechazar_devolucion(uuid,text,text)',
+    'public._mi_pedido_cancelacion(uuid)', 'public._cancelar_renglones_preventa(uuid,uuid[],text,text)',
+    'public.liberar_reservas_vencidas()', 'public.aprobar_revision(uuid,uuid[],numeric,text,text,date)',
+    'public._vencer_preventa(uuid,uuid)', 'public._pagos_guarda()',
+    'public.cancelar_preventa_renglones(uuid,uuid[],text,text)',
+    'public.reponer_credito_pedido(uuid)', 'public._caida_total(uuid,text,text)',
+    'public._pago_sin_subida(uuid)'
+  ]) as f where to_regprocedure(f) is null
+  union all
+  select 'public.cancelar_pedido_panel(uuid,text,text,jsonb)'
+   where to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb)') is null
+     and to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)') is null
+  union all
+  select 'version_esquema() >= 36' where public.version_esquema() < 36
+) x order by 1;
+```
+
+**b) Todavía no se aplicó.** Esperado: `true | true | true | false | 0047`.
+
+```sql
+select to_regprocedure('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])') is null
+         as sin_bonificacion_aparte,
+       not exists (select 1 from pg_attribute
+                    where attrelid = 'public.pedidos'::regclass and attname = 'regreso_pendiente_desde'
+                      and not attisdropped) as sin_regreso,
+       not exists (select 1 from storage.buckets where id = 'devoluciones') as sin_bucket,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+```
+
+- Si sale `false | false | false | false | 0048`, la 0048 ya está aplicada: pasa a la verificación.
+- Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
+
+**c) Lo que la 0048 cambia de sentido.** Esperado: `0 | 0 | 0`. Producción no tiene clientas; si alguno no es 0, **detente** y revísalo antes:
+
+- `en_camino`: un pedido enviado o en reparto se cancelaría con las reglas nuevas (solo la administradora, con causa cerrada y sin reponer hasta registrar que volvió);
+- `bonificacion_vieja`: la bonificación de antes iba dentro de otra compensación; la 0048 la saca de la bolsa y borra `registrar_bonificacion`;
+- `rechazos_pieza_usada`: «pieza usada» ya no es motivo de rechazo; las filas viejas siguen siendo válidas, pero conviene saber si hay.
+
+```sql
+select (select count(*) from public.pedidos where estado in ('enviado', 'en_reparto')) as en_camino,
+       (select count(*) from public.compensaciones where monto_bonificacion > 0) as bonificacion_vieja,
+       (select count(*) from public.devoluciones
+         where estado = 'rechazada' and motivo_rechazo = 'pieza_usada') as rechazos_pieza_usada;
+```
+
+**d) Los nombres de los CHECKs.** La 0048 cambia dos CHECKs por su nombre. Esperado: **dos filas**, `compensaciones | compensaciones_causa_check` y `devoluciones | devoluciones_motivo_rechazo_check`; antes de aplicar, con las 10 causas y los 3 motivos de la 0036. Si falta alguna, **detente**: el CHECK tiene otro nombre y la 0048 dejaría el viejo.
+
+```sql
+select conrelid::regclass::text as tabla, conname, pg_get_constraintdef(oid) as definicion
+  from pg_constraint
+ where connamespace = 'public'::regnamespace
+   and conname in ('compensaciones_causa_check', 'devoluciones_motivo_rechazo_check')
+ order by 1, 2;
+```
+
+### Aplicar
+
+Lo hace `antes-de-encender.sh`: respaldo del día, previas y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada de la 0048. Registra la versión `0048` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable: si se corre dos veces, el resultado es el mismo. Espera hasta 5 segundos por cada candado; si el proceso de cada hora (al minuto :00) o los recordatorios (al minuto :15) tienen tomada una fila, la migración se cae sin dejar nada a medias y se vuelve a correr.
+
+### Verificación (solo lectura)
+
+**1. Los objetos nuevos.** Las 9 columnas, los CHECKs, el índice, la clave del tope, el bucket con su política y los 2 triggers de comprobantes. Esperado: **ninguna fila**; cada fila dice qué falta. La clave vale 20 justo después de aplicar; si la administradora ya cambió el tope en el panel, esa fila no es un problema.
+
+```sql
+select falta from (
+  select c as falta from unnest(array[
+    'pedidos.regreso_pendiente_desde', 'pedidos.existencia_entregada_en',
+    'devoluciones.descuento_dano', 'devoluciones.descuento_motivo', 'devoluciones.fotos_dano',
+    'devoluciones.descuento_retenido_pago', 'devoluciones.descuento_retenido_saldo',
+    'compensaciones.bonificacion_supuesto', 'comprobantes.recibido'
+  ]) as c
+   where not exists (select 1 from pg_attribute a
+                      where a.attrelid = ('public.' || split_part(c, '.', 1))::regclass
+                        and a.attname = split_part(c, '.', 2) and not a.attisdropped)
+  union all
+  select k from unnest(array['chk_devoluciones_descuento_completo', 'chk_compensaciones_bonificacion']) as k
+   where not exists (select 1 from pg_constraint where connamespace = 'public'::regnamespace and conname = k)
+  union all
+  select 'compensaciones_causa_check con bonificacion y pago_incompleto'
+   where not exists (select 1 from pg_constraint
+                      where connamespace = 'public'::regnamespace and conname = 'compensaciones_causa_check'
+                        and pg_get_constraintdef(oid) like '%''bonificacion''%'
+                        and pg_get_constraintdef(oid) like '%''pago_incompleto''%')
+  union all
+  select 'devoluciones_motivo_rechazo_check con no_procede'
+   where not exists (select 1 from pg_constraint
+                      where connamespace = 'public'::regnamespace and conname = 'devoluciones_motivo_rechazo_check'
+                        and pg_get_constraintdef(oid) like '%''no_procede''%')
+  union all
+  select 'índice uq_compensaciones_bonificacion'
+   where to_regclass('public.uq_compensaciones_bonificacion') is null
+  union all
+  select 'configuracion.devoluciones = {"descuento_dano_tope_pct": 20}'
+   where public._config('devoluciones') is distinct from '{"descuento_dano_tope_pct": 20}'::jsonb
+  union all
+  select 'bucket devoluciones privado, de 4 MB y solo PNG, JPEG y WEBP'
+   where not exists (select 1 from storage.buckets
+                      where id = 'devoluciones' and not public and file_size_limit = 4194304
+                        and allowed_mime_types @> array['image/png', 'image/jpeg', 'image/webp']
+                        and cardinality(allowed_mime_types) = 3)
+  union all
+  select 'política devoluciones_select_administradora'
+   where not exists (select 1 from pg_policies
+                      where schemaname = 'storage' and tablename = 'objects'
+                        and policyname = 'devoluciones_select_administradora')
+  union all
+  select 'trigger ' || t from unnest(array['trg_comprobantes_recibido', 'trg_comprobantes_recibido_cancelado']) as t
+   where not exists (select 1 from pg_trigger where tgrelid = 'public.comprobantes'::regclass and tgname = t)
+) x order by 1;
+```
+
+**2. Permisos de las funciones.** Las nuevas, las redefinidas y la de firma nueva. Nadie de fuera (`anon`) ejecuta ninguna. El panel (`authenticated`) ejecuta las 12 que llama (cada una revisa adentro el rol del personal) y el servidor (`service_role`), esas mismas y las 4 que llama la tienda web o el proceso de cada hora. Las internas no las ejecuta nadie. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+
+```sql
+with esperadas(firma, panel, servidor) as (values
+  ('public._bolsa(uuid)', false, false),
+  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', false, false),
+  ('public._compensaciones_tope()', false, false),
+  ('public._compensar_recibido(uuid,uuid,text,boolean)', false, false),
+  ('public._comprobantes_recibido()', false, false),
+  ('public._comprobantes_recibido_cancelado()', false, false),
+  ('public._mi_pedido_cancelacion(uuid)', false, false),
+  ('public._pagos_guarda()', false, false),
+  ('public._recibido_de_pago(uuid)', false, false),
+  ('public._recibido_sin_registrar(uuid)', false, false),
+  ('public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)', false, false),
+  ('public._render_aviso_pedido(public.avisos)', false, false),
+  ('public._vencer_preventa(uuid,uuid)', false, false),
+  ('public.cancelar_pedido(uuid,text)', false, true),
+  ('public.confirmar_recibido(text,text,uuid)', false, true),
+  ('public.liberar_reservas_vencidas()', false, true),
+  ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', false, true),
+  ('public.ajustar_inventario(uuid,integer,text,text)', true, true),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', true, true),
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', true, true),
+  ('public.cancelar_preventa_renglones(uuid,uuid[],text,text)', true, true),
+  ('public.marcar_devolucion_recibida(uuid,text,text)', true, true),
+  ('public.marcar_existencia_entregada(uuid)', true, true),
+  ('public.paquetes_por_volver()', true, true),
+  ('public.rechazar_devolucion(uuid,text,text)', true, true),
+  ('public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)', true, true),
+  ('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])', true, true),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', true, true),
+  ('public.registrar_regreso_paquete(uuid,boolean,text)', true, true)
+)
+select e.firma, x.problema
+  from esperadas e
+  cross join lateral (select to_regprocedure(e.firma) as oid) p
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') <> e.panel
+          then case when e.panel then 'authenticated ya no la ejecuta' else 'authenticated la ejecuta' end end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0048. Vale justo después de la 0048: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public._bolsa(uuid)', 'e2cb9c11ac18a48c621f113ad7ab6fe8'),
+  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', 'a72d03b1b27a502a8bd5cafc252dca20'),
+  ('public._compensaciones_tope()', '7bc4bc447bf1dc3254233c40cf04e269'),
+  ('public._compensar_recibido(uuid,uuid,text,boolean)', '24d7763d2e91afd398223d08af6590c9'),
+  ('public._comprobantes_recibido()', 'f8c6baa2214fd5f112e53967a4d40b32'),
+  ('public._comprobantes_recibido_cancelado()', 'd540d9b2b82af442bad763e2e1baf50a'),
+  ('public._mi_pedido_cancelacion(uuid)', '367342e4384a2675b82d6887d25278f1'),
+  ('public._pagos_guarda()', 'ccbaac47699e8397dcb1d042d07f10a9'),
+  ('public._recibido_de_pago(uuid)', 'e7083e576f40be15535e4e226951dccd'),
+  ('public._recibido_sin_registrar(uuid)', '777d8ecc81afdee338b7a7782b2abbc8'),
+  ('public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)', 'f8da4bd291dec8c70e2765925ac21241'),
+  ('public._render_aviso_pedido(public.avisos)', 'df3bb8dadca82e0ff8bfb1a4fb61fd9c'),
+  ('public._vencer_preventa(uuid,uuid)', '4db8926b85c69e1fad7a3e890378627c'),
+  ('public.ajustar_inventario(uuid,integer,text,text)', '67ee1ad917819e80478f7480570d8cdd'),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '053fef19e544724aafd9fa9a8bbc1155'),
+  ('public.cancelar_pedido(uuid,text)', '58172a9c0e170efcc3cd89efafe0eb48'),
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', 'f13ab36d389e90d5539e1da6c64307fa'),
+  ('public.cancelar_preventa_renglones(uuid,uuid[],text,text)', '2a823bf6a55f590d81187baaf95633f0'),
+  ('public.confirmar_recibido(text,text,uuid)', '92f0ae13c59e60bb25a88c0faf1d7c97'),
+  ('public.liberar_reservas_vencidas()', 'a6042dbb4c2c43506ed6aeeccfddf5d5'),
+  ('public.marcar_devolucion_recibida(uuid,text,text)', '17c885b41f100dd7607f41526a207ca5'),
+  ('public.marcar_existencia_entregada(uuid)', '62883f98d918838ce6a53218e44753d0'),
+  ('public.paquetes_por_volver()', '386db12e34809463fa6c609c29bf3bb3'),
+  ('public.rechazar_devolucion(uuid,text,text)', '9c51dbb9b0be6c5742cab8e10c3ea966'),
+  ('public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)', '11e75976445dd5f78bf9a2bf089be917'),
+  ('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])', '0221b4e972150dd35a0303dd20986aaf'),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '4df9c5924faa09fd91724858dc38b812'),
+  ('public.registrar_regreso_paquete(uuid,boolean,text)', '238ff66165dbc63cb2116167c119fc78'),
+  ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', 'b24dcc1b2364c12d10e77d11ac4f0aac')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(p.prosrc) <> e.md5
+ order by 1;
+```
+
+**4. Lo que se fue.** La bonificación de antes y `cancelar_pedido_panel` de 4 argumentos ya no existen. Esperado: `true | true`.
+
+```sql
+select to_regprocedure('public.registrar_bonificacion(uuid,numeric,text)') is null as sin_bonificacion_vieja,
+       to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb)') is null as sin_cancelar_de_4;
+```
+
+**5. Nada se encendió.** Esperado: `36 | false`.
+
+```sql
+select public.version_esquema() as version_esquema,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida;
+```
+
+**6. Invariantes del dinero (pedido confiable).** Va aquí porque la 0048 cambia la bolsa de cada pedido (la bonificación fuera, lo retenido por daño y lo recibido de un pago incompleto dentro). Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**. En la pila local salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
+
+**7. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok` (lo revisa el script).
+
+### Etapa B (al encender)
+
+- Los textos nuevos de los correos (devolución recibida con descuento, rechazo de una devolución o de una reclamación, la bonificación, las cancelaciones con el saldo devuelto y el aviso de seguridad de los códigos) van al abogado junto con los demás; las líneas de la bonificación copian la 9.4 y la Política 3.3.
+- El tope del descuento por daño (D1, T&C 8.5 «a definir con el abogado») se cambia en «Configuración» cuando el abogado decida; la verificación 1 dejará de dar 20.
+- El plazo de 3 días hábiles para responder una bonificación es un proceso de la dueña: la tienda web no lo vigila.
+- La prueba de un correo real con las fotos adjuntas solo se corre si el usuario la pide, desde su computadora y con su llave de Resend.
+
+### Reversa
+
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Si solo se revierte la base con el código nuevo publicado, fallan «Paquete por volver», «Recibir con descuento», «Bonificación», «Ya las recibió» y cancelar desde el panel.
+
+- La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 hacia atrás. `reversa-0048.sql` no corre si la 0049 sigue aplicada.
+- **No corre con datos que las funciones de antes contarían mal.** No hay reversa con dinero de la 0048: si alguna de estas consultas da filas, se arregla hacia adelante (con una migración nueva), no con la reversa. Producción no tiene clientas: se esperan vacías.
+
+  **Paquetes por volver.** Sin la 0048, nadie registraría que volvieron y la pieza no se repondría. Primero «Ya volvió» o «No volvió» en el panel.
+
+  ```sql
+  select numero, cancelado_en, regreso_pendiente_desde
+    from public.pedidos
+   where regreso_pendiente_desde is not null
+   order by regreso_pendiente_desde;
+  ```
+
+  **Dinero de la 0048.** Una bonificación o un «pago incompleto» que no estén cancelados ni sin efecto (la bolsa de antes contaría la bonificación dentro de lo devuelto), o una devolución con descuento por daño (la bolsa de antes no conoce lo retenido y lo volvería a devolver).
+
+  ```sql
+  select pe.numero, 'compensación ' || k.causa || ' (' || k.estado || ')' as que
+    from public.compensaciones k join public.pedidos pe on pe.id = k.pedido_id
+   where k.causa in ('bonificacion', 'pago_incompleto') and k.estado not in ('cancelada', 'sin_efecto')
+  union all
+  select pe.numero, 'devolución con descuento por daño de ' || d.descuento_dano
+    from public.devoluciones d join public.pedidos pe on pe.id = d.pedido_id
+   where d.descuento_dano is not null
+   order by 1, 2;
+  ```
+
+  **Bolsas que quedarían negativas.** La bolsa de cada pedido con la fórmula de antes de la 0048 (`_bolsa` de la 0036): lo aprobado menos lo comprometido, sin lo recibido de un pago incompleto. Sale negativa si ese dinero ya se ofreció en una cancelación.
+
+  ```sql
+  select p.numero, b.bp, b.bs
+    from public.pedidos p
+    cross join lateral (
+      select coalesce((select sum(coalesce(g.monto_recibido, g.monto)) from public.pagos g
+                        where g.pedido_id = p.id and g.estado = 'aprobado'), 0)
+           - coalesce((select sum(k.monto_de_pago) from public.compensaciones k
+                        where k.pedido_id = p.id
+                          and k.estado not in ('cancelada', 'sin_efecto', 'propuesta')), 0) as bp,
+             coalesce(p.saldo_aplicado, 0)
+           - coalesce((select sum(k.monto_de_saldo) from public.compensaciones k
+                        where k.pedido_id = p.id
+                          and k.estado not in ('cancelada', 'sin_efecto', 'propuesta')), 0)
+           - coalesce((select sum(coalesce(sf.monto_original, sf.monto)) from public.saldos_a_favor sf
+                        where sf.pedido_origen_id = p.id and sf.origen = 'otro'
+                          and not exists (select 1 from public.compensaciones k where k.saldo_id = sf.id)), 0) as bs
+    ) b
+   where b.bp < 0 or b.bs < 0
+   order by 1;
+  ```
+
+- Regresa las 17 funciones redefinidas a su definición de antes, copiada literal, con los mismos permisos: `ajustar_inventario` de la 0005 (con el recorte a 0 y `search_path = public`), `cancelar_pedido` de la 0034, 13 de la 0036 (`_render_aviso_pedido` vuelve al cuerpo de `_render_aviso` que la 0039 renombró) y `liberar_reservas_vencidas` y `aprobar_revision` de la 0047.
+- Borra `cancelar_pedido_panel` de 5 argumentos y vuelve a crear la de 4 (texto libre) y `registrar_bonificacion`, como en la 0036 y con sus permisos.
+- Borra las 11 funciones nuevas, los 2 triggers de comprobantes y la clave `devoluciones`.
+- **Lo que tiene datos se queda**, porque las funciones de antes no lo leen: `pedidos.existencia_entregada_en`, `comprobantes.recibido` y `compensaciones.bonificacion_supuesto` (con su CHECK y su índice) se quitan solo si están vacías; los dos CHECKs vuelven a los de la 0036 solo si ninguna fila usa «bonificacion», «pago_incompleto» o «no_procede»; el bucket `devoluciones` y su política se quitan solo si no tienen fotos. `regreso_pendiente_desde` y las columnas del descuento siempre se quitan: la guarda ya exigió que estén vacías.
+- Los datos: los avisos ya encolados, los movimientos de inventario y la bitácora se quedan. Los pedidos cancelados en camino que ya se registraron siguen con su stock repuesto o dado de baja.
+- Es re-ejecutable.
+
+**Verificación tras la reversa.** Tres consultas.
+
+**i) Lo nuevo ya no está.** Esperado: `true | true | true | true | true`.
+
+```sql
+select (select bool_and(to_regprocedure(f) is null) from unnest(array[
+          'public.registrar_regreso_paquete(uuid,boolean,text)', 'public.paquetes_por_volver()',
+          'public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)',
+          'public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)',
+          'public.marcar_existencia_entregada(uuid)',
+          'public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])',
+          'public._recibido_de_pago(uuid)', 'public._recibido_sin_registrar(uuid)',
+          'public._compensar_recibido(uuid,uuid,text,boolean)', 'public._comprobantes_recibido()',
+          'public._comprobantes_recibido_cancelado()']) as f) as sin_funciones_nuevas,
+       to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)') is null
+         and to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb)') is not null
+         and to_regprocedure('public.registrar_bonificacion(uuid,numeric,text)') is not null as firmas_de_antes,
+       not exists (select 1 from pg_attribute a
+                    where not a.attisdropped
+                      and ((a.attrelid = 'public.pedidos'::regclass and a.attname = 'regreso_pendiente_desde')
+                        or (a.attrelid = 'public.devoluciones'::regclass
+                            and a.attname in ('descuento_dano', 'descuento_motivo', 'fotos_dano',
+                                              'descuento_retenido_pago', 'descuento_retenido_saldo')))) as sin_columnas,
+       not exists (select 1 from pg_trigger
+                    where tgrelid = 'public.comprobantes'::regclass
+                      and tgname in ('trg_comprobantes_recibido', 'trg_comprobantes_recibido_cancelado')) as sin_triggers,
+       not exists (select 1 from public.configuracion where clave = 'devoluciones') as sin_clave;
+```
+
+**ii) Lo que se quedó porque tiene datos.** Informativo. Sin clientas se espera todo en `false`; cada `true` dice qué se quedó porque tiene datos (las funciones de antes no lo leen y se puede quitar a mano más tarde).
+
+```sql
+select exists (select 1 from pg_attribute where attrelid = 'public.pedidos'::regclass
+                and attname = 'existencia_entregada_en' and not attisdropped) as existencia_entregada_en,
+       exists (select 1 from pg_attribute where attrelid = 'public.comprobantes'::regclass
+                and attname = 'recibido' and not attisdropped) as recibido,
+       exists (select 1 from pg_attribute where attrelid = 'public.compensaciones'::regclass
+                and attname = 'bonificacion_supuesto' and not attisdropped) as bonificacion_supuesto,
+       exists (select 1 from pg_constraint where connamespace = 'public'::regnamespace
+                and conname = 'compensaciones_causa_check'
+                and pg_get_constraintdef(oid) like '%''bonificacion''%') as causas_nuevas,
+       exists (select 1 from pg_constraint where connamespace = 'public'::regnamespace
+                and conname = 'devoluciones_motivo_rechazo_check'
+                and pg_get_constraintdef(oid) like '%''no_procede''%') as no_procede,
+       exists (select 1 from storage.buckets where id = 'devoluciones') as bucket;
+```
+
+**iii) Cada función, como antes de la 0048.** Las 17 que la reversa regresa y las 2 que vuelve a crear, función por función: el md5 del cuerpo es el de su definición de antes (0005, 0034, 0036 y 0047), el mismo que da `reversa-0048.sql`. Los permisos, como en la 2 (las 2 de la 0036, como `cancelar_pedido_panel` de hoy). Esperado: **ninguna fila**. Cada fila dice qué función no volvió o qué permiso sobra o falta; con la 0048 todavía aplicada, salen las 17 con `otra definición` y las 2 con `falta`.
+
+```sql
+with esperadas(firma, md5, panel, servidor) as (values
+  ('public._bolsa(uuid)', 'd7ce400219058b6e4c8a3fd9d3eece2d', false, false),
+  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', '43bb305bbbd507c057f2317a6f767b99', false, false),
+  ('public._compensaciones_tope()', 'a851e64c3fbd69d8400648dee2000a75', false, false),
+  ('public._mi_pedido_cancelacion(uuid)', 'de75a973120e8ad39c8659868bdf2a8c', false, false),
+  ('public._pagos_guarda()', 'cbd4255f6c58a6e27d09b0bf3db9176c', false, false),
+  ('public._render_aviso_pedido(public.avisos)', '4c85ce854e2628850fb8818474c55669', false, false),
+  ('public._vencer_preventa(uuid,uuid)', 'e89fb9ecd8a2e1dad51c8eb74e6fd555', false, false),
+  ('public.cancelar_pedido(uuid,text)', 'f4fad3b83661796f02fe6253c0b7fe88', false, true),
+  ('public.confirmar_recibido(text,text,uuid)', '979b04c8ea818a9586d26b1645d95e0b', false, true),
+  ('public.liberar_reservas_vencidas()', '3c97d39ece3db64779f4603fb0ca40ad', false, true),
+  ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', '12ff9e8df57e0d6927c4c2805a23ff29', false, true),
+  ('public.ajustar_inventario(uuid,integer,text,text)', '006aed69150361c57b1f2741d71bad97', true, true),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', 'b4985e92fc0ae7aef8401caabad123dd', true, true),
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb)', 'be28e941f1c0e280b5b2b3e3b28d971e', true, true),
+  ('public.cancelar_preventa_renglones(uuid,uuid[],text,text)', 'b6f68a6ae13c7c4eceeb7ac45a832499', true, true),
+  ('public.marcar_devolucion_recibida(uuid,text,text)', 'a6a1489f1225dce7acf073544e6471ea', true, true),
+  ('public.rechazar_devolucion(uuid,text,text)', '80efc37dc0f410643369f7a06351f06d', true, true),
+  ('public.registrar_bonificacion(uuid,numeric,text)', '72828313132b7101f50256ce70de2321', true, true),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '88a0664ce6a3daf95f237d22660a3afb', true, true)
+)
+select e.firma, x.problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when md5(p.prosrc) <> e.md5 then 'otra definición' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') <> e.panel
+          then case when e.panel then 'authenticated ya no la ejecuta' else 'authenticated la ejecuta' end end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+### Ensayo en local
+
+Pila local desde cero con `supabase db reset` (0001 a 0048), con `pg_net`:
+
+- La 0048 se aplicó dos veces más con `psql -v ON_ERROR_STOP=1`, después la reversa dos veces y después otras dos veces la 0048. Las funciones (cuerpo y permisos), las columnas, el bucket y la clave quedaron con la misma huella que dejó el `db reset`, y tras la reversa con las de antes.
+- `tests/integracion/reversa-0048.test.ts` prueba, en una transacción que se deshace, que:
+  - la definición vigente de cada función antes de la 0048 es la que copia la reversa (0005, 0034, 0036 y 0047; `_render_aviso_pedido` nació del rename de la 0039);
+  - con la huella (md5 de `pg_get_functiondef` y permisos de las funciones, las columnas, los CHECKs, el índice, la clave, el bucket, la política y los triggers): la reversa da H0, otra vez H0, la 0048 da H1, otra vez H1 y la reversa vuelve a H0;
+  - tras la reversa cada función tiene el cuerpo exacto de su definición de antes con los mismos permisos (`ajustar_inventario`, con `search_path = public`), y los dos CHECKs son los de la 0036;
+  - lo que tiene datos se queda (una columna con valores, un CHECK que una fila necesita, el bucket con una foto) y la 0048 se vuelve a aplicar encima;
+  - la reversa no corre con un paquete por volver, con una bonificación viva o ya transferida, con una devolución con descuento, con una bolsa que quedaría negativa ni con la 0049 aplicada.
+- `tests/integracion/runbook-0048.test.ts` corre en esa pila las previas a, b, c y d, la verificación 1 a 5, las consultas de lo que detiene la reversa y la verificación tras la reversa (i, ii y iii) tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | false | 0048`, porque la 0048 ya estaba aplicada. Además, la prueba revisa que:
+  - la previa a ve lo que falta, la b da `0047` si la última registrada es la 0047, como en producción antes de aplicar, y la c cuenta un pedido en camino;
+  - la 1 ve un trigger que falta, una clave distinta y un bucket público;
+  - la 2 y la iii ven un permiso de más o de menos, y la 3 una función con otra definición;
+  - los md5 de la 3 son los del archivo de la 0048, y los de la iii, los de la definición de antes;
+  - las consultas de lo que detiene la reversa listan un paquete por volver, una bonificación viva y una bolsa negativa.
+- La 6 da las 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
+- Las pruebas de las reversas de la 0047 y la 0046 corren antes `reversa-0048.sql` en su transacción, como el script de la cadena, que revierte de la 0050 hacia atrás; antes dejan resueltos los datos que la detendrían (`tests/helpers/reversas.ts`).
+- La regresión completa del cierre del bloque quedó en verde: unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.

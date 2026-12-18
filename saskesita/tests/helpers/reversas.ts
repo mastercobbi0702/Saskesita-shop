@@ -12,10 +12,43 @@ import { errorSql } from "./pedido-confiable";
 const REVERSA_0048 = new URL("../../supabase/reversa/reversa-0048.sql", import.meta.url);
 
 /**
+ * reversa-0048.sql no corre con datos que las funciones de antes contarían mal:
+ * un paquete por volver, dinero registrado con la 0048 (bonificación o «pago
+ * incompleto» vivos, una devolución con descuento por daño) o un pedido cuya
+ * bolsa quedaría negativa. Las pruebas que solo necesitan quitar la 0048 (las de
+ * las reversas anteriores y la de la propia 0048 cuando prueba el ciclo) dejan
+ * esos datos resueltos dentro de su transacción, que se deshace: así no dependen
+ * de lo que hayan dejado otras corridas en la base local. Sin la 0048, no hace nada.
+ */
+export async function sinDatosDe0048(c: Client): Promise<void> {
+  const { rows } = await c.query<{ con0048: boolean }>(
+    `select exists (select 1 from pg_attribute
+                     where attrelid = 'public.pedidos'::regclass and attname = 'regreso_pendiente_desde'
+                       and not attisdropped) as con0048`,
+  );
+  if (!rows[0].con0048) return;
+  await c.query("set local session_replication_role = replica");
+  await c.query(
+    "update public.pedidos set regreso_pendiente_desde = null where regreso_pendiente_desde is not null",
+  );
+  await c.query(
+    `update public.devoluciones
+        set descuento_dano = null, descuento_motivo = null, fotos_dano = null,
+            descuento_retenido_pago = null, descuento_retenido_saldo = null
+      where descuento_dano is not null`,
+  );
+  await c.query(
+    "update public.compensaciones set estado = 'cancelada' where estado not in ('cancelada', 'sin_efecto', 'propuesta')",
+  );
+  await c.query("set local session_replication_role = origin");
+}
+
+/**
  * Si la 0048 está aplicada (existe registrar_bonificacion_pedido, la marca que
- * mira la guarda de reversa-0047.sql), la quita: con reversa-0048.sql, que
- * escribe B4 T12; mientras no exista, basta con borrar esa marca (todo se
- * deshace con la transacción).
+ * mira la guarda de reversa-0047.sql), la quita con reversa-0048.sql (B4 T12),
+ * después de dejar resueltos los datos que la detendrían (sinDatosDe0048).
+ * Mientras no exista, basta con borrar esa marca (todo se deshace con la
+ * transacción).
  */
 export async function sin0048(c: Client): Promise<void> {
   const { rows } = await c.query<{ con0048: boolean }>(
@@ -24,6 +57,7 @@ export async function sin0048(c: Client): Promise<void> {
   );
   if (!rows[0].con0048) return;
   if (existsSync(REVERSA_0048)) {
+    await sinDatosDe0048(c);
     const error = await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0048.sql")));
     if (error) throw new Error(`reversa-0048.sql falló: ${error}`);
     return;

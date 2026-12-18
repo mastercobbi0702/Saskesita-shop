@@ -1,0 +1,506 @@
+/**
+ * B4 T12 · Las previas y la verificación del runbook §0048
+ * (docs/runbooks/antes-de-encender.md) dan lo esperado en la pila con la 0048 y
+ * ven lo que se sale de lo esperado: algo que falta, un permiso de más o de
+ * menos, una función con otra definición. La huella por función (md5 del
+ * cuerpo) es la del archivo de la 0048. Las consultas de lo que detiene la
+ * reversa listan lo que la detendría. La verificación tras la reversa da lo
+ * esperado después de correr reversa-0048.sql: cada función con el md5 de su
+ * definición de antes (0005, 0034, 0036 y 0047) y sus permisos. La previa b ve
+ * la última migración registrada. Corre el SQL tal como está escrito en el
+ * runbook; lo que cambia el esquema va en una transacción que se deshace. El
+ * caso que corre la reversa toma candados fuertes y solo corre con
+ * PRUEBA_ENCENDIDO=1, solo:
+ *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/runbook-0048.test.ts
+ */
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { sembrarPedido } from "../helpers/avisos-sql";
+import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
+import { credencialesPresentes } from "../helpers/entorno";
+import {
+  consultaPg,
+  enTransaccion,
+  errorSql,
+} from "../helpers/pedido-confiable";
+import { sinDatosDe0048 } from "../helpers/reversas";
+
+const RUNBOOK = readFileSync(
+  fileURLToPath(
+    new URL("../../../docs/runbooks/antes-de-encender.md", import.meta.url),
+  ),
+  "utf8",
+);
+
+/** La sección §0048 del runbook. */
+function seccion0048(): string {
+  if (!RUNBOOK.includes("## §0048"))
+    throw new Error("El runbook no tiene la sección §0048");
+  const desde = RUNBOOK.slice(RUNBOOK.indexOf("## §0048"));
+  const fin = desde.indexOf("\n## ", 1);
+  return fin < 0 ? desde : desde.slice(0, fin);
+}
+
+/** El texto de §0048 desde `marca` hasta donde termina (`hasta`, o el final de la sección). */
+function texto(marca: string, hasta = "\n### "): string {
+  const seccion = seccion0048();
+  const i = seccion.indexOf(marca);
+  if (i < 0) throw new Error(`El runbook §0048 no tiene «${marca}»`);
+  const fin = seccion.indexOf(hasta, i + marca.length);
+  return seccion.slice(i, fin < 0 ? undefined : fin);
+}
+
+/** El bloque ```sql que sigue a `marca` dentro de la sección §0048. */
+function consulta(marca: string): string {
+  const bloque = /```sql\n([\s\S]*?)```/.exec(texto(marca, "\n## "));
+  if (!bloque) throw new Error(`«${marca}» no trae su consulta`);
+  return bloque[1];
+}
+
+const MIGRACIONES = fileURLToPath(
+  new URL("../../supabase/migrations/", import.meta.url),
+);
+const definicion = (nombre: string) =>
+  new RegExp(`create (or replace )?function public\\.${nombre}\\(`, "g");
+
+/** md5 del cuerpo (prosrc) de la última definición de `nombre` en `archivo`. */
+function md5Cuerpo(archivo: string, nombre: string): string {
+  const sql = leerSql(`supabase/migrations/${archivo}`);
+  const todas = [...sql.matchAll(definicion(nombre))];
+  if (todas.length === 0) throw new Error(`${archivo} no define ${nombre}`);
+  const desde = sql.indexOf("$$", todas[todas.length - 1].index) + 2;
+  return createHash("md5")
+    .update(sql.slice(desde, sql.indexOf("$$", desde)))
+    .digest("hex");
+}
+
+const md5En0048 = (nombre: string) =>
+  md5Cuerpo("0048_postventa_dinero.sql", nombre);
+
+/** Dónde estaba la definición vigente antes de la 0048 (R1); _render_aviso_pedido es _render_aviso de la 0036. */
+const ANTES: Record<string, string> = {
+  ajustar_inventario: "0005_admin_cuenta_puntos.sql",
+  cancelar_pedido: "0034_endurecimiento_auditoria.sql",
+  aprobar_revision: "0047_pagos_comprobantes.sql",
+  liberar_reservas_vencidas: "0047_pagos_comprobantes.sql",
+};
+const md5AntesDe0048 = (nombre: string) =>
+  md5Cuerpo(
+    ANTES[nombre] ?? "0036_pedido_confiable.sql",
+    nombre === "_render_aviso_pedido" ? "_render_aviso" : nombre,
+  );
+
+const nombreDe = (firma: string) =>
+  firma.slice("public.".length, firma.indexOf("("));
+
+/** Las firmas de la huella que una migración posterior a la 0048 vuelve a definir. */
+function redefinidasDespues(firmas: string[]): string[] {
+  const despues = readdirSync(MIGRACIONES)
+    .filter((f) => /^\d{4}_.*\.sql$/.test(f) && f.slice(0, 4) > "0048")
+    .map((f) => readFileSync(MIGRACIONES + f, "utf8"));
+  return firmas
+    .filter((f) => despues.some((sql) => definicion(nombreDe(f)).test(sql)))
+    .sort();
+}
+
+const PREVIA_A = "**a) Lo que la 0048 necesita.**";
+const PREVIA_B = "**b) Todavía no se aplicó.**";
+const PREVIA_C = "**c) Lo que la 0048 cambia de sentido.**";
+const PREVIA_D = "**d) Los nombres de los CHECKs.**";
+const OBJETOS = "**1. Los objetos nuevos.**";
+const PERMISOS = "**2. Permisos de las funciones.**";
+const HUELLA = "**3. Huella por función.**";
+const SE_FUERON = "**4. Lo que se fue.**";
+const VERSION = "**5. Nada se encendió.**";
+const PAQUETES = "**Paquetes por volver.**";
+const DINERO = "**Dinero de la 0048.**";
+const BOLSA = "**Bolsas que quedarían negativas.**";
+const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
+const SE_QUEDA = "**ii) Lo que se quedó porque tiene datos.**";
+const TRAS_REVERSA_FUNCIONES = "**iii) Cada función, como antes de la 0048.**";
+
+/** Las 17 que la 0048 redefine con la misma firma. */
+const REDEFINIDAS = [
+  "public._bolsa(uuid)",
+  "public._cancelar_renglones_preventa(uuid,uuid[],text,text)",
+  "public._compensaciones_tope()",
+  "public._mi_pedido_cancelacion(uuid)",
+  "public._pagos_guarda()",
+  "public._render_aviso_pedido(public.avisos)",
+  "public._vencer_preventa(uuid,uuid)",
+  "public.ajustar_inventario(uuid,integer,text,text)",
+  "public.aprobar_revision(uuid,uuid[],numeric,text,text,date)",
+  "public.cancelar_pedido(uuid,text)",
+  "public.cancelar_preventa_renglones(uuid,uuid[],text,text)",
+  "public.confirmar_recibido(text,text,uuid)",
+  "public.liberar_reservas_vencidas()",
+  "public.marcar_devolucion_recibida(uuid,text,text)",
+  "public.rechazar_devolucion(uuid,text,text)",
+  "public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)",
+  "public.solicitar_devolucion(text,text,uuid,text,uuid[])",
+];
+const PANEL_5 = "public.cancelar_pedido_panel(uuid,text,text,jsonb,text)";
+/** Las que la reversa vuelve a crear como en la 0036. */
+const DE_ANTES = [
+  "public.cancelar_pedido_panel(uuid,text,text,jsonb)",
+  "public.registrar_bonificacion(uuid,numeric,text)",
+];
+const NUEVAS = [
+  "public._compensar_recibido(uuid,uuid,text,boolean)",
+  "public._comprobantes_recibido()",
+  "public._comprobantes_recibido_cancelado()",
+  "public._recibido_de_pago(uuid)",
+  "public._recibido_sin_registrar(uuid)",
+  "public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)",
+  "public.marcar_existencia_entregada(uuid)",
+  "public.paquetes_por_volver()",
+  "public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)",
+  "public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])",
+  "public.registrar_regreso_paquete(uuid,boolean,text)",
+];
+
+/** Los pares (firma, md5) de una consulta de huella del runbook. */
+const huellas = (sql: string) =>
+  [...sql.matchAll(/\('(public\.[^']+)', '([0-9a-f]{32})'/g)].map((m) => [
+    m[1],
+    m[2],
+  ]);
+const porFirma = <T extends { firma: string }>(filas: T[]) =>
+  [...filas].sort((a, b) => (a.firma < b.firma ? -1 : 1));
+
+describe.skipIf(!credencialesPresentes())(
+  "Runbook §0048 · previas y verificación",
+  () => {
+    it("previas a, b, c y d: con la 0048 ya aplicada", async () => {
+      expect(await consultaPg(consulta(PREVIA_A))).toEqual([]);
+      const [b] = await consultaPg<{ ultima: string }>(consulta(PREVIA_B));
+      expect(b).toMatchObject({
+        sin_bonificacion_aparte: false,
+        sin_regreso: false,
+        sin_bucket: false,
+        tienda_encendida: false,
+      });
+      // db reset registró la 0048 (o una posterior, cuando la cadena siga).
+      expect(b.ultima).toMatch(/^\d{4}$/);
+      expect(b.ultima >= "0048", b.ultima).toBe(true);
+      // Producción antes de la 0048: la última registrada es la 0047.
+      await enTransaccion(async (t) => {
+        await t.query(
+          "delete from supabase_migrations.schema_migrations where version > '0047'",
+        );
+        expect((await t.query(consulta(PREVIA_B))).rows[0].ultima).toBe("0047");
+      });
+      const [c] = await consultaPg<Record<string, string>>(consulta(PREVIA_C));
+      expect(Object.keys(c)).toEqual([
+        "en_camino",
+        "bonificacion_vieja",
+        "rechazos_pieza_usada",
+      ]);
+      // La c ve lo que cuenta: un pedido en camino de más.
+      await enTransaccion(async (t) => {
+        const antes = Number(
+          (await t.query(consulta(PREVIA_C))).rows[0].en_camino,
+        );
+        await sembrarPedido(t, {
+          estado: "enviado",
+          pagos: [{ estado: "aprobado" }],
+        });
+        expect(
+          Number((await t.query(consulta(PREVIA_C))).rows[0].en_camino),
+        ).toBe(antes + 1);
+      });
+      const d = await consultaPg<{
+        tabla: string;
+        conname: string;
+        definicion: string;
+      }>(consulta(PREVIA_D));
+      expect(d.map((r) => [r.tabla, r.conname])).toEqual([
+        ["compensaciones", "compensaciones_causa_check"],
+        ["devoluciones", "devoluciones_motivo_rechazo_check"],
+      ]);
+    });
+
+    it("previa a: ve lo que falta", async () => {
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        await c.query(
+          "alter function public._pago_sin_subida(uuid) rename to _pago_sin_subida_x",
+        );
+        await c.query(
+          "alter function public.repartir_fila(uuid, boolean, integer, text) rename to repartir_fila_x",
+        );
+        expect((await c.query(consulta(PREVIA_A))).rows).toEqual([
+          { falta: "public._pago_sin_subida(uuid)" },
+          { falta: "public.repartir_fila(uuid,boolean,integer,text)" },
+        ]);
+      });
+    });
+
+    it("1 · los objetos nuevos están, y ve lo que falta", async () => {
+      expect(await consultaPg(consulta(OBJETOS))).toEqual([]);
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        await c.query(
+          "drop trigger trg_comprobantes_recibido_cancelado on public.comprobantes",
+        );
+        await c.query(
+          `update public.configuracion set valor = '{"descuento_dano_tope_pct": 30}' where clave = 'devoluciones'`,
+        );
+        await c.query(
+          "update storage.buckets set public = true where id = 'devoluciones'",
+        );
+        expect((await c.query(consulta(OBJETOS))).rows).toEqual([
+          {
+            falta:
+              "bucket devoluciones privado, de 4 MB y solo PNG, JPEG y WEBP",
+          },
+          {
+            falta:
+              'configuracion.devoluciones = {"descuento_dano_tope_pct": 20}',
+          },
+          { falta: "trigger trg_comprobantes_recibido_cancelado" },
+        ]);
+      });
+    });
+
+    it("2 · permisos de las funciones: nada de más, y ve un permiso de más o de menos", async () => {
+      expect(await consultaPg(consulta(PERMISOS))).toEqual([]);
+      await enTransaccion(async (c) => {
+        await c.query(
+          "grant execute on function public._recibido_sin_registrar(uuid) to authenticated",
+        );
+        await c.query(
+          "revoke execute on function public.registrar_bonificacion_pedido(uuid, text, numeric, timestamptz, text, uuid[]) from authenticated",
+        );
+        await c.query(
+          "grant execute on function public.cancelar_pedido(uuid, text) to anon",
+        );
+        expect((await c.query(consulta(PERMISOS))).rows).toEqual([
+          {
+            firma: "public._recibido_sin_registrar(uuid)",
+            problema: "authenticated la ejecuta",
+          },
+          {
+            firma: "public.cancelar_pedido(uuid,text)",
+            problema: "anon la ejecuta",
+          },
+          {
+            firma:
+              "public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])",
+            problema: "authenticated ya no la ejecuta",
+          },
+        ]);
+      });
+    });
+
+    it("3 · la huella por función es la del archivo de la 0048 y ve una definición distinta", async () => {
+      const sql = consulta(HUELLA);
+      const esperadas = huellas(sql);
+      expect(esperadas.map(([f]) => f).sort()).toEqual(
+        [...REDEFINIDAS, PANEL_5, ...NUEVAS].sort(),
+      );
+      for (const [firma, md5] of esperadas)
+        expect(md5, firma).toBe(md5En0048(nombreDe(firma)));
+
+      // En la pila, lo que ninguna migración posterior redefine cuadra con la 0048.
+      const despues = redefinidasDespues(esperadas.map(([f]) => f));
+      expect(
+        (await consultaPg<{ firma: string }>(sql)).map((r) => r.firma),
+      ).toEqual(despues);
+      await enTransaccion(async (c) => {
+        await c.query(
+          `create or replace function public._recibido_de_pago(p_pago_id uuid) returns numeric
+         language sql stable security definer set search_path = '' as $$ select 0::numeric $$`,
+        );
+        expect((await c.query(sql)).rows).toContainEqual({
+          firma: "public._recibido_de_pago(uuid)",
+          problema: "otra definición",
+        });
+      });
+    });
+
+    it("4 y 5 · lo que se fue ya no está, y version_esquema sigue en 36 con la tienda apagada", async () => {
+      expect(await consultaPg(consulta(SE_FUERON))).toEqual([
+        { sin_bonificacion_vieja: true, sin_cancelar_de_4: true },
+      ]);
+      expect(await consultaPg(consulta(VERSION))).toEqual([
+        { version_esquema: 36, tienda_encendida: false },
+      ]);
+    });
+
+    it("reversa: las consultas de lo que la detiene listan el paquete por volver, el dinero de la 0048 y la bolsa negativa", async () => {
+      await enTransaccion(async (c) => {
+        await sinDatosDe0048(c);
+        expect((await c.query(consulta(PAQUETES))).rows).toEqual([]);
+        expect((await c.query(consulta(DINERO))).rows).toEqual([]);
+        expect((await c.query(consulta(BOLSA))).rows).toEqual([]);
+
+        const regreso = await sembrarPedido(c, {
+          estado: "cancelado",
+          pagos: [],
+        });
+        await c.query(
+          "update public.pedidos set regreso_pendiente_desde = now() where id = $1",
+          [regreso.id],
+        );
+        const bonif = await sembrarPedido(c, {
+          estado: "entregado",
+          pagos: [{ estado: "aprobado" }],
+        });
+        await c.query(
+          `insert into public.compensaciones (pedido_id, causa, bonificacion_supuesto, opciones, monto_de_pago,
+                                            estado, reclamado_en)
+         values ($1, 'bonificacion', 'entrega_tardia', '{reembolso}', 120, 'esperando_eleccion', now())`,
+          [bonif.id],
+        );
+        const negativa = await sembrarPedido(c, {
+          estado: "cancelado",
+          pagos: [{ estado: "aprobado" }],
+        });
+        await c.query("set local session_replication_role = replica");
+        await c.query(
+          `insert into public.compensaciones (pedido_id, causa, opciones, monto_de_pago, estado)
+         values ($1, 'cancelacion_con_pago', '{reembolso,credito}', 700, 'esperando_eleccion')`,
+          [negativa.id],
+        );
+        await c.query("set local session_replication_role = origin");
+
+        expect(
+          (await c.query(consulta(PAQUETES))).rows.map((r) => r.numero),
+        ).toEqual([regreso.numero]);
+        expect(
+          (await c.query(consulta(DINERO))).rows.map((r) => [r.numero, r.que]),
+        ).toEqual([
+          [bonif.numero, "compensación bonificacion (esperando_eleccion)"],
+        ]);
+        expect(
+          (await c.query(consulta(BOLSA))).rows.map((r) => [
+            r.numero,
+            Number(r.bp),
+            Number(r.bs),
+          ]),
+        ).toEqual([[negativa.numero, -100, 0]]);
+      });
+    });
+
+    it("tras la reversa: con la 0048 aplicada, i en false, ii en true y las funciones con otra definición o sin crear", async () => {
+      expect(await consultaPg(consulta(TRAS_REVERSA))).toEqual([
+        {
+          sin_funciones_nuevas: false,
+          firmas_de_antes: false,
+          sin_columnas: false,
+          sin_triggers: false,
+          sin_clave: false,
+        },
+      ]);
+      expect(await consultaPg(consulta(SE_QUEDA))).toEqual([
+        {
+          existencia_entregada_en: true,
+          recibido: true,
+          bonificacion_supuesto: true,
+          causas_nuevas: true,
+          no_procede: true,
+          bucket: true,
+        },
+      ]);
+      // iii: los md5 son los de la definición vigente antes de la 0048 (lo que copia la reversa).
+      const sql = consulta(TRAS_REVERSA_FUNCIONES);
+      const esperadas = huellas(sql);
+      expect(esperadas.map(([f]) => f).sort()).toEqual(
+        [...REDEFINIDAS, ...DE_ANTES].sort(),
+      );
+      for (const [firma, md5] of esperadas)
+        expect(md5, firma).toBe(md5AntesDe0048(nombreDe(firma)));
+      // Con la 0048 aplicada, las 17 tienen otra definición, las 2 de antes faltan y ningún permiso se movió.
+      expect(
+        porFirma(await consultaPg<{ firma: string; problema: string }>(sql)),
+      ).toEqual(
+        porFirma([
+          ...REDEFINIDAS.map((firma) => ({
+            firma,
+            problema: "otra definición",
+          })),
+          ...DE_ANTES.map((firma) => ({ firma, problema: "falta" })),
+        ]),
+      );
+    });
+
+    // La reversa toma candados fuertes: corre sola, como reversa-0048.test.ts.
+    it.skipIf(process.env.PRUEBA_ENCENDIDO !== "1")(
+      "tras la reversa: sin lo nuevo, nada se quedó y cada función con su cuerpo y sus permisos de antes",
+      async () => {
+        await enTransaccion(async (c) => {
+          await sinDatosDe0048(c);
+          // Lo que dejan otras corridas (fotos, una reclamación que no procedió…) se queda: aquí se
+          // prueba la base sin esos datos, como producción sin clientas.
+          await c.query("set local session_replication_role = replica");
+          await c.query(
+            "update public.pedidos set existencia_entregada_en = null where existencia_entregada_en is not null",
+          );
+          await c.query(
+            "update public.comprobantes set recibido = null where recibido is not null",
+          );
+          await c.query(
+            "update public.devoluciones set motivo_rechazo = 'incompleta' where motivo_rechazo = 'no_procede'",
+          );
+          await c.query(
+            "update public.compensaciones set causa = 'cancelacion_con_pago', bonificacion_supuesto = null where causa in ('bonificacion', 'pago_incompleto')",
+          );
+          await c.query("set local session_replication_role = origin");
+          await c.query("set local storage.allow_delete_query = 'true'");
+          await c.query(
+            "delete from storage.objects where bucket_id = 'devoluciones'",
+          );
+          await c.query("set local storage.allow_delete_query = 'false'");
+
+          expect(
+            await errorSql(
+              c,
+              sinTransaccion(leerSql("supabase/reversa/reversa-0048.sql")),
+            ),
+          ).toBeNull();
+          expect((await c.query(consulta(TRAS_REVERSA))).rows).toEqual([
+            {
+              sin_funciones_nuevas: true,
+              firmas_de_antes: true,
+              sin_columnas: true,
+              sin_triggers: true,
+              sin_clave: true,
+            },
+          ]);
+          expect((await c.query(consulta(SE_QUEDA))).rows).toEqual([
+            {
+              existencia_entregada_en: false,
+              recibido: false,
+              bonificacion_supuesto: false,
+              causas_nuevas: false,
+              no_procede: false,
+              bucket: false,
+            },
+          ]);
+          const funciones = consulta(TRAS_REVERSA_FUNCIONES);
+          expect((await c.query(funciones)).rows).toEqual([]);
+          // iii ve un permiso de más o de menos.
+          await c.query(
+            "grant execute on function public._bolsa(uuid) to service_role",
+          );
+          await c.query(
+            "revoke execute on function public.registrar_bonificacion(uuid, numeric, text) from authenticated",
+          );
+          expect(porFirma((await c.query(funciones)).rows)).toEqual([
+            {
+              firma: "public._bolsa(uuid)",
+              problema: "service_role la ejecuta",
+            },
+            {
+              firma: "public.registrar_bonificacion(uuid,numeric,text)",
+              problema: "authenticated ya no la ejecuta",
+            },
+          ]);
+        });
+      },
+    );
+  },
+);
