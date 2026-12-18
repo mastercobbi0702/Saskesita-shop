@@ -85,6 +85,8 @@ export interface RondaPrevia {
   estado: "rechazado" | "archivado" | "aceptado";
   motivo_rechazo: string | null;
   revisado_en: string | null;
+  /** 0047 (B3-bis T21): lo que faltó en un rechazo de «monto incompleto»; null en los demás. */
+  faltante: number | null;
 }
 
 export interface PagoMiPedido {

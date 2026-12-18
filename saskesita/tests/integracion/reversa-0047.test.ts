@@ -1,11 +1,11 @@
 /**
- * B3 T18 · reversa-0047.sql regresa las 6 funciones que la 0047 redefine a su
+ * B3 T18 · reversa-0047.sql regresa las 7 funciones que la 0047 redefine a su
  * definición vigente de antes (copia literal de la 0036, con los mismos
  * permisos; _premisa_aviso_pedido es el cuerpo de _premisa_aviso de la 0036,
  * que la 0039 renombró) y la vista v_pagos_esperando a la de la 0036. Quita lo
  * que la 0047 creó: _pago_sin_subida, registrar_clienta_escribio, la columna
  * pagos.clienta_escribio_en y la clave plazos.sin_intentos_espera_horas.
- * Huella: md5 de pg_get_functiondef de las 8 funciones (y sus permisos),
+ * Huella: md5 de pg_get_functiondef de las 9 funciones (y sus permisos),
  * pg_get_viewdef de la vista, la columna y la clave. Reversa → H0; 0047 → H1;
  * 0047 otra vez → H1; reversa → H0. La reversa no corre si hay un pago
  * pendiente con la marca «Me escribió a tiempo» ni si la 0048 sigue aplicada.
@@ -26,7 +26,7 @@ const ACTIVA = credencialesPresentes() && process.env.PRUEBA_ENCENDIDO === "1";
 const ARCHIVO_0036 = "0036_pedido_confiable.sql";
 
 /**
- * Las 6 que la 0047 redefine. Todas tienen su definición vigente en la 0036
+ * Las 7 que la 0047 redefine. Todas tienen su definición vigente en la 0036
  * (R1); `enArchivo` es el nombre con que la 0036 la define: la 0039 renombró
  * _premisa_aviso a _premisa_aviso_pedido sin tocar su cuerpo.
  */
@@ -48,6 +48,8 @@ const REDEFINIDAS = [
     firma: "liberar_reservas_vencidas()",
     enArchivo: "liberar_reservas_vencidas",
   },
+  // B3-bis T21: rondas_previas lleva faltante («Mi pedido» dice cuánto falta).
+  { firma: "mi_pedido(text,text,uuid)", enArchivo: "mi_pedido" },
   {
     firma: "rechazar_revision(uuid,uuid[],text,text,numeric)",
     enArchivo: "rechazar_revision",

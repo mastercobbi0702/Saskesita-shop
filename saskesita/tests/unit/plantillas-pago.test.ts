@@ -181,12 +181,62 @@ describe("comprobante_rechazado", () => {
     expect(texto).not.toContain("Te quedan");
   });
 
-  it("con 8 comprobantes (sin_subida) y faltante: no le pide subir el comprobante del resto", () => {
-    const { texto } = abierto({ intentos_restantes: 3, faltante: 100, sin_subida: true });
-    expect(texto).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
-    expect(texto).toContain("Ya no puedes subir comprobantes desde el sitio.");
+  // B3-bis T21 (a, b): ya no puede subir: sin datos bancarios (no la invitamos a transferir otra
+  // vez) y con cuánto le falta en lugar del motivo genérico, como «Mi pedido».
+  it("con 8 comprobantes (sin_subida) y faltante: cuánto falta y el texto de «Tercer rechazo», sin CLABE ni «sube»", () => {
+    const { texto, completo, r } = abierto({ intentos_restantes: 3, faltante: 100, sin_subida: true });
+    expect(texto).toBe(
+      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
+    );
+    expect(texto).not.toContain("No pudimos aceptar");
     expect(texto).not.toMatch(/sube/i);
-    expect(texto).toContain(`Paga ${pesos(100)} a:`);
+    expect(completo).not.toContain("CLABE");
+  });
+
+  it.each([
+    ["0 intentos", { intentos_restantes: 0 }],
+    ["8 comprobantes (sin_subida)", { intentos_restantes: 2, sin_subida: true }],
+  ])("sin poder subir (%s): sin datos bancarios", (_, datos) => {
+    const { completo } = abierto(datos);
+    expect(completo).not.toContain("CLABE");
+    expect(completo).not.toMatch(/Paga \$/);
+  });
+
+  // B3-bis T21 (c): sin poder subir, el asunto no le pide otro comprobante; es el título del correo.
+  it.each([
+    ["0 intentos", { intentos_restantes: 0 }],
+    ["8 comprobantes (sin_subida)", { intentos_restantes: 2, sin_subida: true }],
+    ["faltante y sin_subida", { intentos_restantes: 3, faltante: 100, sin_subida: true }],
+  ])("sin poder subir (%s): asunto «Revisamos tu comprobante»", (_, datos) => {
+    expect(abierto(datos).asunto).toBe("Revisamos tu comprobante · SK-01023");
+  });
+
+  it("tardío sin intentos: asunto «Revisamos tu comprobante»", () => {
+    const { asunto } = correo("comprobante_rechazado", {
+      pedido: cancelado,
+      datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 0, tardio: true, tardio_hasta: TARDIO },
+    });
+    expect(asunto).toBe("Revisamos tu comprobante · SK-01023");
+  });
+
+  it("con intentos (también con faltante o en un tardío): el asunto sigue siendo «Necesitamos otro comprobante»", () => {
+    expect(abierto({ intentos_restantes: 3, faltante: 100 }).asunto).toBe("Necesitamos otro comprobante · SK-01023");
+    const { asunto } = correo("comprobante_rechazado", {
+      pedido: cancelado,
+      datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 2, tardio: true, tardio_hasta: TARDIO },
+    });
+    expect(asunto).toBe("Necesitamos otro comprobante · SK-01023");
+  });
+
+  it("tardío sin intentos y con faltante: cuánto falta y «escríbenos antes del fin del tardío»", () => {
+    const { texto, completo, r } = correo("comprobante_rechazado", {
+      pedido: cancelado,
+      datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 0, faltante: 100, tardio: true, tardio_hasta: TARDIO },
+    });
+    expect(texto).toBe(
+      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHora(TARDIO)} con tu comprobante: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+    );
+    expect(completo).not.toContain("CLABE");
   });
 
   // B3-bis T19 (a): los chips ya no ordenan subir; la frase de alrededor dice si puede o no.

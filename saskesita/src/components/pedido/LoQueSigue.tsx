@@ -171,13 +171,18 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
       ? "si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor."
       : "te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.";
   // Sin intentos (3 rechazos u 8 comprobantes) ya no se le pide subir otro (A/H3).
-  const rechazo = [
-    noAceptado(ultima?.motivo_rechazo ?? null),
-    !limite && hasta && `Sube otro antes del ${fechaHoraCentro(hasta)}.`,
-    !limite && intentos(pago.intentos_restantes),
-  ]
-    .filter(Boolean)
-    .join(" ");
+  // B3-bis T21: y si el último rechazo fue de «monto incompleto», dice cuánto falta (§4.6), como el correo.
+  const faltante = Number(ultima?.faltante ?? 0);
+  const rechazo =
+    limite && faltante > 0
+      ? `Recibimos ${pesos(pago.monto - faltante)}; faltan ${pesos(faltante)}.`
+      : [
+          noAceptado(ultima?.motivo_rechazo ?? null),
+          !limite && hasta && `Sube otro antes del ${fechaHoraCentro(hasta)}.`,
+          !limite && intentos(pago.intentos_restantes),
+        ]
+          .filter(Boolean)
+          .join(" ");
   const vencido = mi.estado !== "cancelado" && haVencido(pago.vence_en);
   // Pago inicial abierto sin intentos y ya vencido: la tienda espera antes de cancelar (0047, D2 y D3).
   // La marca «Me escribió a tiempo» solo protege el pago inicial (D3); el saldo vencido sigue su gracia.

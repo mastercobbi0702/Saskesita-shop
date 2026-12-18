@@ -602,7 +602,9 @@ Ordena lo que pasa con un pago por transferencia cuando un comprobante no se ace
 
 **«Esperando pago».** La vista `v_pagos_esperando` lleva al final dos columnas nuevas, `clienta_escribio_en` y `sin_subida`, para que el panel señale los pagos sin intentos. Sigue con `security_invoker`: el almacén y las clientas ven 0 filas.
 
-**Funciones.** Redefine, cada una copiada completa desde su definición vigente en la 0036: `rechazar_revision`, `cerrar_revision_sin_aviso`, `aprobar_revision`, `_comprobantes_antes_insertar`, `liberar_reservas_vencidas` y `_premisa_aviso_pedido` (la 0039 la renombró). Crea `_pago_sin_subida`, que nadie de fuera ejecuta, y `registrar_clienta_escribio`, para el panel. Los permisos de las redefinidas no cambian. `version_esquema()` sigue en 36.
+**«Mi pedido» dice cuánto falta.** `mi_pedido` lleva en cada ronda previa el `faltante` de un rechazo de «monto incompleto» (null en los demás). Así, cuando la clienta ya no puede subir, «Mi pedido» dice «Recibimos $X; faltan $Y.» igual que el correo del rechazo (§4.6, «Monto incompleto»).
+
+**Funciones.** Redefine, cada una copiada completa desde su definición vigente en la 0036: `rechazar_revision`, `cerrar_revision_sin_aviso`, `aprobar_revision`, `_comprobantes_antes_insertar`, `liberar_reservas_vencidas`, `_premisa_aviso_pedido` (la 0039 la renombró) y `mi_pedido`. Crea `_pago_sin_subida`, que nadie de fuera ejecuta, y `registrar_clienta_escribio`, para el panel. Los permisos de las redefinidas no cambian. `version_esquema()` sigue en 36.
 
 **Los dos órdenes.**
 
@@ -615,11 +617,11 @@ Ordena lo que pasa con un pago por transferencia cuando un comprobante no se ace
 
 **Lo que cambia en la tienda web con el código de este bloque:**
 
-- Correos de pago: «Te queda 1 intento» en singular. Sin intentos, el recordatorio, el rechazo y la cancelación dicen «escríbenos por WhatsApp» en lugar de «súbelo». El rechazo de un tardío usa su ventana de 7 días y no lleva los datos bancarios; sin intentos dice lo mismo que «Mi pedido»: escríbenos antes del fin de la ventana y, si se canceló por plazo, reactivamos o eliges reembolso o saldo a favor. Con contra entrega, «Te dimos otra fecha» y «Si se te pasó, escríbenos por WhatsApp antes del …» (A/H4). Los textos son los de §4.6 y T&C 5.5.
+- Correos de pago: «Te queda 1 intento» en singular. Sin intentos, el recordatorio, el rechazo y la cancelación dicen «escríbenos por WhatsApp» en lugar de «súbelo». El rechazo de un tardío usa su ventana de 7 días y no lleva los datos bancarios; sin intentos dice lo mismo que «Mi pedido»: escríbenos antes del fin de la ventana y, si se canceló por plazo, reactivamos o eliges reembolso o saldo a favor. Cuando la clienta ya no puede subir, el rechazo tampoco lleva los datos bancarios, su asunto es «Revisamos tu comprobante» y, si faltó dinero, dice «Recibimos $X; faltan $Y.» en lugar del motivo. Con contra entrega, «Te dimos otra fecha» y «Si se te pasó, escríbenos por WhatsApp antes del …» (A/H4). Los textos son los de §4.6 y T&C 5.5.
 - Panel, «Comprobantes»: «Cerrar sin aviso» solo en tardíos y solo para la administradora, con «No corresponde a este pedido» y «Está duplicado». Los chips nuevos de rechazo son «No aparece en mi cuenta» y «Es de otro pedido»; ningún motivo le ordena a la clienta subir otro, porque eso lo dice la frase de alrededor según le queden intentos. La fecha de la transferencia es obligatoria al reactivar o compensar.
 - Panel, «Esperando pago»: la tarjeta dice «Sin intentos» desde el 3.er rechazo y explica hasta cuándo se cancela sola. En «Configuración», la clave se llama «Espera después de vencer el plazo, cuando ya no le quedan intentos (horas)». Ofrece «Me escribió a tiempo» en el pago inicial y ya no ofrece «Extender plazo» sin intentos.
 - Panel, detalle de un pedido cancelado: «Pagos» deja adjuntar el comprobante que llegó por WhatsApp, que pasa a «Pagos tardíos» (T&C 4.7 y 4.8).
-- «Mi pedido»: después de cada rechazo dice lo que la clienta sí puede hacer: subir otro con los intentos que le quedan, escribir por WhatsApp si ya no tiene intentos o, en un pedido cancelado, escribir antes del fin de su ventana de 7 días.
+- «Mi pedido»: después de cada rechazo dice lo que la clienta sí puede hacer: subir otro con los intentos que le quedan, escribir por WhatsApp si ya no tiene intentos o, en un pedido cancelado, escribir antes del fin de su ventana de 7 días. Si ya no puede subir y el último rechazo fue de «monto incompleto», dice cuánto falta, como el correo.
 
 ### Previas (solo lectura)
 
@@ -635,7 +637,7 @@ select falta from (
     'public.cerrar_revision_sin_aviso(uuid,text,text)',
     'public.aprobar_revision(uuid,uuid[],numeric,text,text,date)',
     'public._comprobantes_antes_insertar()', 'public.liberar_reservas_vencidas()',
-    'public.reponer_credito_pedido(uuid)'
+    'public.reponer_credito_pedido(uuid)', 'public.mi_pedido(text,text,uuid)'
   ]) as f where to_regprocedure(f) is null
   union all
   select t from unnest(array['public.saldo_consumos', 'public.v_pagos_esperando']) as t
@@ -688,7 +690,7 @@ select a.attname is not null as marca,
                           and a.attname = 'clienta_escribio_en' and not a.attisdropped;
 ```
 
-**2. Permisos de las funciones.** Las nuevas y las redefinidas. Nadie de fuera (`anon`) ejecuta ninguna. El panel (`authenticated`) ejecuta `registrar_clienta_escribio`, `rechazar_revision`, `cerrar_revision_sin_aviso` y `aprobar_revision`; cada una revisa adentro el rol del personal. El servidor (`service_role`) ejecuta esas cuatro y `liberar_reservas_vencidas`, como desde la 0036. Las internas (`_pago_sin_subida`, `_comprobantes_antes_insertar` y `_premisa_aviso_pedido`) no las ejecuta nadie. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+**2. Permisos de las funciones.** Las nuevas y las redefinidas. Nadie de fuera (`anon`) ejecuta ninguna. El panel (`authenticated`) ejecuta `registrar_clienta_escribio`, `rechazar_revision`, `cerrar_revision_sin_aviso` y `aprobar_revision`; cada una revisa adentro el rol del personal. El servidor (`service_role`) ejecuta esas cuatro, `liberar_reservas_vencidas` y `mi_pedido` (que el panel no ejecuta), como desde la 0036. Las internas (`_pago_sin_subida`, `_comprobantes_antes_insertar` y `_premisa_aviso_pedido`) no las ejecuta nadie. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
 
 ```sql
 with esperadas(firma, panel, servidor) as (values
@@ -696,6 +698,7 @@ with esperadas(firma, panel, servidor) as (values
   ('public._comprobantes_antes_insertar()', false, false),
   ('public._premisa_aviso_pedido(public.avisos)', false, false),
   ('public.liberar_reservas_vencidas()', false, true),
+  ('public.mi_pedido(text,text,uuid)', false, true),
   ('public.registrar_clienta_escribio(uuid,timestamptz,text)', true, true),
   ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', true, true),
   ('public.cerrar_revision_sin_aviso(uuid,text,text)', true, true),
@@ -724,6 +727,7 @@ with esperadas(firma, md5) as (values
   ('public._comprobantes_antes_insertar()', 'ed291d1a0ccc1fc40a9698eaf11487bd'),
   ('public.registrar_clienta_escribio(uuid,timestamptz,text)', '547c34b3134088336516749c2f0dbb20'),
   ('public.liberar_reservas_vencidas()', '3c97d39ece3db64779f4603fb0ca40ad'),
+  ('public.mi_pedido(text,text,uuid)', '9b069a141632051f88c25bb803fec17b'),
   ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', '614742d514fedb308926fadcd4ff7890'),
   ('public.cerrar_revision_sin_aviso(uuid,text,text)', '1859e31fe8ca81342d37f6edec2587db'),
   ('public._premisa_aviso_pedido(public.avisos)', '6e0db4c3e9b7d3fe569d864882c115de'),
@@ -799,7 +803,7 @@ select j.jobname, d.status, d.start_time
    order by g.vence_en;
   ```
 
-- Regresa las 6 funciones redefinidas a su definición de la 0036, copiada literal, con los mismos permisos. `_premisa_aviso_pedido` vuelve al cuerpo de `_premisa_aviso` de la 0036, que la 0039 renombró.
+- Regresa las 7 funciones redefinidas a su definición de la 0036, copiada literal, con los mismos permisos. `_premisa_aviso_pedido` vuelve al cuerpo de `_premisa_aviso` de la 0036, que la 0039 renombró.
 - Vuelve a crear la vista `v_pagos_esperando` como la dejó la 0036, con sus permisos (drop y create, porque `create or replace` no quita columnas).
 - Borra `registrar_clienta_escribio`, `_pago_sin_subida`, la columna `pagos.clienta_escribio_en` y la clave `plazos.sin_intentos_espera_horas`.
 - Los datos: los comprobantes que el panel adjuntó tras los topes y los pedidos ya cancelados se quedan; la auditoría de cada marca sigue en `auditoria_pedidos`. Con la 0036, un pedido sin intentos cuyo plazo ya venció se cancela en la siguiente corrida del proceso de cada hora, sin la espera de 72 horas.
@@ -820,13 +824,14 @@ select not exists (select 1 from pg_attribute
          where attrelid = 'public.v_pagos_esperando'::regclass and attnum > 0 and not attisdropped) = 18 as vista_de_antes;
 ```
 
-**ii) Cada función, como antes de la 0047.** Las 6 que la reversa regresa, función por función: el md5 del cuerpo es el de su definición en la 0036, el mismo que da `reversa-0047.sql`. Los permisos, como en la 2. Esperado: **ninguna fila**. Cada fila dice qué función no volvió o qué permiso sobra o falta; con la 0047 todavía aplicada, salen las 6 con `otra definición`.
+**ii) Cada función, como antes de la 0047.** Las 7 que la reversa regresa, función por función: el md5 del cuerpo es el de su definición en la 0036, el mismo que da `reversa-0047.sql`. Los permisos, como en la 2. Esperado: **ninguna fila**. Cada fila dice qué función no volvió o qué permiso sobra o falta; con la 0047 todavía aplicada, salen las 7 con `otra definición`.
 
 ```sql
 with esperadas(firma, md5, panel, servidor) as (values
   ('public._comprobantes_antes_insertar()', 'b260ada64f6d62dd66cc309613b177d3', false, false),
   ('public._premisa_aviso_pedido(public.avisos)', '28e620c7a1dcc722c554968c0a531180', false, false),
   ('public.liberar_reservas_vencidas()', 'a08e652240177c783aef01550ccfc8b4', false, true),
+  ('public.mi_pedido(text,text,uuid)', 'b006770bd248bca6c3274ed8b4603e81', false, true),
   ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', '3a17dcf6ebd645434bdfe8b13424adf4', true, true),
   ('public.cerrar_revision_sin_aviso(uuid,text,text)', '72c9800918dabfd1c3a3477e73d94645', true, true),
   ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '606203e935ce9cf92c5ee4220795a77e', true, true)
@@ -851,10 +856,10 @@ select e.firma, x.problema
 
 Pila local desde cero con `supabase db reset` (0001 a 0047), con `pg_net`:
 
-- La 0047 se aplicó dos veces más con `psql -v ON_ERROR_STOP=1`, después la reversa dos veces y después otras dos veces la 0047. Las 8 funciones, la vista y la clave quedaron con la misma huella que dejó el `db reset`, y tras la reversa sin la clave y con las 6 funciones y la vista de antes.
+- La 0047 se aplicó dos veces más con `psql -v ON_ERROR_STOP=1`, después la reversa dos veces y después otras dos veces la 0047. Las 9 funciones, la vista y la clave quedaron con la misma huella que dejó el `db reset`, y tras la reversa sin la clave y con las 7 funciones y la vista de antes.
 - `tests/integracion/reversa-0047.test.ts` prueba, en una transacción que se deshace, que:
   - la definición vigente de cada función antes de la 0047 es la de la 0036 (`_premisa_aviso_pedido` nació del rename de la 0039) y ninguna migración intermedia redefine la vista;
-  - con la huella (md5 de `pg_get_functiondef` y permisos de las 8 funciones, `pg_get_viewdef` de la vista, la columna y la clave): la reversa da H0, la 0047 da H1, la 0047 otra vez da H1 y la reversa vuelve a H0;
+  - con la huella (md5 de `pg_get_functiondef` y permisos de las 9 funciones, `pg_get_viewdef` de la vista, la columna y la clave): la reversa da H0, la 0047 da H1, la 0047 otra vez da H1 y la reversa vuelve a H0;
   - tras la reversa cada función tiene el cuerpo exacto de la 0036 con los mismos permisos, y la vista es la de la 0036, con sus permisos y `security_invoker`;
   - la reversa no corre con un pago pendiente con la marca (un pago aprobado con la marca no la detiene) ni con la 0048 aplicada.
 - `tests/integracion/runbook-0047.test.ts` corre en esa pila las previas a, b y c, la verificación 1 a 6 y la verificación tras la reversa (i y ii) tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | 0047`, porque la 0047 ya estaba aplicada. Además, la prueba revisa que:

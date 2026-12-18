@@ -155,8 +155,13 @@ export const comprobante_rechazado: Plantilla = (r) => {
   // Ya no puede subir: 3 rechazos, u 8 comprobantes aunque le queden intentos (0047, datos.sin_subida).
   // Entonces nada le pide subir otro ni el resto (B3-bis T19), como en «Mi pedido».
   const sinSubida = restantes === 0 || d.sin_subida === true;
-  const asunto = `Necesitamos otro comprobante · ${num(r)}`;
   const titulo = "Revisamos tu comprobante";
+  // B3-bis T21: sin poder subir, el asunto no le pide otro comprobante (es el título del correo).
+  const asunto = `${sinSubida ? titulo : "Necesitamos otro comprobante"} · ${num(r)}`;
+  // §4.6 «Monto incompleto»: con dinero de menos dice cuánto falta, no el motivo genérico.
+  const recibido = `Recibimos ${pesos((r.pago?.monto ?? 0) - faltante)}; faltan ${pesos(faltante)}.`;
+  // Sin poder subir: cuánto falta (B3-bis T21) o el motivo, igual que el aviso de «Mi pedido».
+  const queFallo = faltante > 0 ? recibido : noAceptado(d.motivo);
   // 0047 (V3, D8): el pedido ya estaba cancelado (tardío). La BD no manda vence_en (ya venció)
   // y, si la ventana de 7 días sigue abierta, manda tardio y tardio_hasta. Sin datos bancarios.
   if (d.tardio === true || (!d.vence_en && r.pedido?.estado === "cancelado")) {
@@ -169,11 +174,11 @@ export const comprobante_rechazado: Plantilla = (r) => {
         : sinSubida
           ? // B3-bis T19: lo mismo que «Mi pedido» en ese estado (D4/D7/D9, T&C 4.7).
             [
-              noAceptado(d.motivo),
+              queFallo,
               `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${hasta} con tu comprobante: ${queSigueTardio(r.pedido?.cancelado_origen)}`,
             ]
           : faltante > 0
-            ? [`Recibimos ${pesos((r.pago?.monto ?? 0) - faltante)}; faltan ${pesos(faltante)}. Sube el comprobante del resto antes del ${hasta}.`]
+            ? [`${recibido} Sube el comprobante del resto antes del ${hasta}.`]
             : [
                 noAceptado(d.motivo),
                 `Si ya nos habías transferido, sube otro en «Mi pedido» antes del ${hasta}.${restantes == null ? "" : ` ${intentos(restantes)}`}`,
@@ -182,10 +187,12 @@ export const comprobante_rechazado: Plantilla = (r) => {
   }
   const vence = d.vence_en ?? r.pago?.vence_en ?? null;
   const cuando = vence ? fechaHora(vence) : "la fecha que ves en «Mi pedido»";
-  const parrafos = sinSubida
-    ? [noAceptado(d.motivo), tercerRechazo(cuando)]
-    : faltante > 0
-      ? [`Recibimos ${pesos((r.pago?.monto ?? 0) - faltante)}; faltan ${pesos(faltante)}. Sube el comprobante del resto antes del ${cuando}.`]
+  // B3-bis T21: sin poder subir no lleva datos bancarios (no la invitamos a transferir otra vez),
+  // como «Mi pedido» y el recordatorio «escríbenos».
+  if (sinSubida) return { asunto, titulo, parrafos: [queFallo, tercerRechazo(cuando)] };
+  const parrafos =
+    faltante > 0
+      ? [`${recibido} Sube el comprobante del resto antes del ${cuando}.`]
       : [noAceptado(d.motivo), `Sube otro antes del ${cuando}.${restantes == null ? "" : ` ${intentos(restantes)}`}`];
   return {
     asunto,

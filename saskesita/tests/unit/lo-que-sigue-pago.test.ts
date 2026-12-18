@@ -44,9 +44,9 @@ const AYER = new Date(Date.now() - 86_400_000).toISOString();
 const TERCER_RECHAZO = (cuando: string) =>
   `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${cuando}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
 
-const rechazos = (n: number, motivo: string | null = MOTIVO): RondaPrevia[] =>
+const rechazos = (n: number, motivo: string | null = MOTIVO, faltante: number | null = null): RondaPrevia[] =>
   Array.from({ length: n }, (_, i) => ({
-    ronda: i + 1, estado: "rechazado", motivo_rechazo: motivo, revisado_en: "2026-12-01T18:00:00Z",
+    ronda: i + 1, estado: "rechazado", motivo_rechazo: motivo, revisado_en: "2026-12-01T18:00:00Z", faltante,
   }));
 
 /** Pago inicial rechazado `3 - restantes` veces; sin intentos, la BD ya no deja subir. */
@@ -274,4 +274,56 @@ describe("el correo del rechazo dice lo mismo que «Mi pedido» (B3-bis T19)", (
       expect(correo).toEqual([`No pudimos aceptar tu comprobante: ${MOTIVO}`, mi]);
     },
   );
+});
+
+/** Lo que «Mi pedido» le dice sin poder subir en un pedido abierto (el texto de «Tercer rechazo»). */
+const tercerRechazoMiPedido = (h: string) =>
+  /(Ya no puedes subir comprobantes desde el sitio\.[^<]*?)\s*<a /.exec(h)?.[1] ?? "";
+
+// B3-bis T21 (b): sin poder subir y con dinero de menos, «Mi pedido» dice cuánto falta (§4.6,
+// «Monto incompleto») en lugar del motivo genérico; con intentos no cambia.
+describe("«Mi pedido» · sin poder subir y con monto incompleto (B3-bis T21)", () => {
+  /** 8 comprobantes: el último rechazo fue de «monto incompleto» por $100 y ya no puede subir. */
+  const sinSubidaConFaltante = (extra: Partial<PagoMiPedido> = {}) =>
+    pago(3, {
+      puede_subir: false, motivo_no_subir: "LIMITE_COMPROBANTES", rondas_previas: rechazos(3, MOTIVO, 100), ...extra,
+    });
+
+  it("pedido abierto: «Recibimos $X; faltan $Y.» y el texto legal del tercer rechazo, sin «sube»", () => {
+    const h = html({ pago: sinSubidaConFaltante() });
+    expect(avisoRechazo(h)).toBe("Recibimos $950.00; faltan $100.00.");
+    expect(h).toContain(TERCER_RECHAZO(fechaHoraCentro(VENCE)));
+    expect(h).not.toContain("No pudimos aceptar");
+    expect(h).not.toMatch(/sube/i);
+    expect(h).not.toContain("CLABE");
+  });
+
+  it("pedido cancelado por plazo: cuánto falta y «escríbenos antes del fin del tardío»", () => {
+    const h = cancelado("plazo", sinSubidaConFaltante({ vence_en: VENCIO }));
+    expect(avisoRechazo(h)).toBe("Recibimos $950.00; faltan $100.00.");
+    expect(h).toContain(
+      `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHoraCentro(TARDIO)} con tu comprobante:`,
+    );
+  });
+
+  it("con intentos y monto incompleto: sigue el motivo con «Sube otro» (no cambia)", () => {
+    const h = html({ pago: pago(3, { rondas_previas: rechazos(1, MOTIVO, 100) }) });
+    expect(avisoRechazo(h)).toBe(
+      `No pudimos aceptar tu comprobante: ${MOTIVO} Sube otro antes del ${fechaHoraCentro(VENCE)}. Te quedan 3 intentos.`,
+    );
+  });
+
+  it("el correo del rechazo dice lo mismo que «Mi pedido»: cuánto falta y el texto del tercer rechazo", () => {
+    const h = html({ pago: sinSubidaConFaltante() });
+    const mi = [avisoRechazo(h), tercerRechazoMiPedido(h)];
+    expect(mi[1]).toBe(TERCER_RECHAZO(fechaHoraCentro(VENCE)));
+
+    const r = renderCompleto({
+      tipo: "comprobante_rechazado",
+      pago: { ...renderCompleto().pago!, monto: 1050, vence_en: VENCE },
+      datos: { pago_id: "p1", motivo: MOTIVO, vence_en: VENCE, intentos_restantes: 3, faltante: 100, sin_subida: true },
+    });
+    const correo = PLANTILLAS.comprobante_rechazado(r, "https://saskesitashop.com.mx").parrafos;
+    expect(correo).toEqual(mi);
+  });
 });

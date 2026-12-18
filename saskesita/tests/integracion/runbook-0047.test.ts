@@ -116,13 +116,14 @@ const MARCAS_VIVAS =
 const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
 const TRAS_REVERSA_FUNCIONES = "**ii) Cada función, como antes de la 0047.**";
 
-/** Las 6 que la 0047 redefine: la reversa las regresa a su definición de la 0036. */
+/** Las 7 que la 0047 redefine: la reversa las regresa a su definición de la 0036. */
 const REDEFINIDAS = [
   "public._comprobantes_antes_insertar()",
   "public._premisa_aviso_pedido(public.avisos)",
   "public.aprobar_revision(uuid,uuid[],numeric,text,text,date)",
   "public.cerrar_revision_sin_aviso(uuid,text,text)",
   "public.liberar_reservas_vencidas()",
+  "public.mi_pedido(text,text,uuid)",
   "public.rechazar_revision(uuid,uuid[],text,text,numeric)",
 ];
 const NUEVAS = [
@@ -303,7 +304,7 @@ describe.skipIf(!credencialesPresentes())(
       });
     });
 
-    it("tras la reversa: con la 0047 aplicada, todo en false y las 6 con otra definición", async () => {
+    it("tras la reversa: con la 0047 aplicada, todo en false y las 7 con otra definición", async () => {
       expect(await consultaPg(consulta(TRAS_REVERSA))).toEqual([
         {
           sin_marca: false,
@@ -318,7 +319,7 @@ describe.skipIf(!credencialesPresentes())(
       expect(esperadas.map(([f]) => f).sort()).toEqual(REDEFINIDAS);
       for (const [firma, md5] of esperadas)
         expect(md5, firma).toBe(md5AntesDe0047(nombreDe(firma)));
-      // Con la 0047 aplicada, las 6 tienen otra definición y ningún permiso se movió.
+      // Con la 0047 aplicada, las 7 tienen otra definición y ningún permiso se movió.
       const filas = await consultaPg<{ firma: string }>(sql);
       expect(filas.sort((a, b) => (a.firma < b.firma ? -1 : 1))).toEqual(
         REDEFINIDAS.map((firma) => ({ firma, problema: "otra definición" })),

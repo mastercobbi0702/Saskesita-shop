@@ -27,6 +27,10 @@
  * archivaron), y el aviso comprobante_rechazado lleva `sin_subida` si con ese
  * rechazo la clienta ya no puede subir aunque le queden intentos (8 comprobantes).
  *
+ * B3-bis T21 · 8 comprobantes de «monto incompleto» también esperan 72 h y el
+ * aviso de cancelación lleva sin_intentos y subio, sin rondas_rechazadas; y
+ * mi_pedido (0047 §9) lleva el faltante de cada ronda previa.
+ *
  * B3 T8 · La vista «Esperando pago» (`v_pagos_esperando`) lleva la marca
  * (`clienta_escribio_en`) y `sin_subida` (A/H3), para que el panel señale los
  * pagos sin intentos. Sigue con `security_invoker`: almacén ve 0 filas.
@@ -524,6 +528,38 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
     await rondaRechazada(p.pagoId, "otro", 2);
     const ultimo = (await rechazos()).at(-1);
     expect(ultimo).toMatchObject({ intentos_restantes: 2, sin_subida: true });
+  }, 60_000);
+
+  // ── B3-bis T21 · 8 comprobantes de «monto incompleto» y lo que «Mi pedido» lee ──
+
+  it("3+3+2 comprobantes de «monto incompleto» y vencido hace 73 h: se cancela; datos es tardio_hasta, sin_intentos y subio", async () => {
+    const p = await pedidoConReserva();
+    await rondaRechazada(p.pagoId, "monto_incompleto", 3);
+    await rondaRechazada(p.pagoId, "monto_incompleto", 3);
+    await rondaRechazada(p.pagoId, "monto_incompleto", 2);
+    expect(await sinSubida(p.pagoId), "8 comprobantes").toBe(true);
+    await vencerPago(p.pagoId, 73);
+
+    expect(await liberarHastaCancelar(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "plazo" });
+    const datos = await datosCancelado(p.id);
+    expect(datos).toEqual({ tardio_hasta: expect.any(String), sin_intentos: true, subio: true });
+    expect(typeof datos.tardio_hasta).toBe("string");
+    expect(datos).not.toHaveProperty("rondas_rechazadas");
+  }, 60_000);
+
+  it("mi_pedido: cada ronda previa lleva faltante (el de «monto incompleto»; null en las demás)", async () => {
+    const p = await pedidoConToken();
+    await rondaRechazada(p.pagoId, "monto_incompleto");
+    await rondaRechazada(p.pagoId, "otro");
+    const m = await rpcServidor<{ pago: { rondas_previas: Record<string, unknown>[] } } | null>("mi_pedido", {
+      p_numero: p.numero,
+      p_token: p.token,
+      p_auth_uid: null,
+    });
+    expect(m!.pago.rondas_previas).toEqual([
+      expect.objectContaining({ ronda: 1, estado: "rechazado", faltante: 100 }),
+      expect.objectContaining({ ronda: 2, estado: "rechazado", faltante: null }),
+    ]);
   }, 60_000);
 
   // ── T8 · «Esperando pago» lleva la marca y el «sin intentos» (A/H3) ──
