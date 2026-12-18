@@ -828,9 +828,12 @@ export type Database = {
           avisado_en: string
           compensacion_id: string | null
           creado_por: string | null
+          descuento_dano: number | null
+          descuento_motivo: string | null
           enviado_en: string | null
           estado: string
           evidencias: string | null
+          fotos_dano: string[] | null
           guia_regreso: string | null
           id: string
           medio_regreso: string | null
@@ -849,9 +852,12 @@ export type Database = {
           avisado_en: string
           compensacion_id?: string | null
           creado_por?: string | null
+          descuento_dano?: number | null
+          descuento_motivo?: string | null
           enviado_en?: string | null
           estado?: string
           evidencias?: string | null
+          fotos_dano?: string[] | null
           guia_regreso?: string | null
           id?: string
           medio_regreso?: string | null
@@ -870,9 +876,12 @@ export type Database = {
           avisado_en?: string
           compensacion_id?: string | null
           creado_por?: string | null
+          descuento_dano?: number | null
+          descuento_motivo?: string | null
           enviado_en?: string | null
           estado?: string
           evidencias?: string | null
+          fotos_dano?: string[] | null
           guia_regreso?: string | null
           id?: string
           medio_regreso?: string | null
@@ -2977,6 +2986,18 @@ export type Database = {
           p_motivo: string
           p_pago_id: string
           p_tipo?: string
+        }
+        Returns: Json
+      }
+      recibir_devolucion_con_descuento: {
+        Args: {
+          p_descuento: number
+          p_devolucion_id: string
+          p_fotos: string[]
+          p_motivo: string
+          p_nota: string
+          p_punto_entrega?: string
+          p_reingresar?: boolean
         }
         Returns: Json
       }

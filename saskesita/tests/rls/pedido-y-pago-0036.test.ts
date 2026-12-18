@@ -41,6 +41,9 @@ const PANEL: [string, string, Record<string, unknown>][] = [
   // B3 T3 (0047): la marca «Me escribió a tiempo» (D3).
   ["registrar_clienta_escribio(uuid,timestamptz,text)", "registrar_clienta_escribio",
     { p_pago_id: CERO, p_escribio_en: "2026-01-01T00:00:00Z", p_nota: MOTIVO }],
+  // B4 T4 (0048 §4.3): recibir una devolución con descuento por daño (C/H3).
+  ["recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)", "recibir_devolucion_con_descuento",
+    { p_devolucion_id: CERO, p_descuento: 10, p_motivo: MOTIVO, p_fotos: [], p_nota: MOTIVO }],
 ];
 const INTERNAS = [
   "liberar_reservas_vencidas()",
@@ -51,6 +54,8 @@ const INTERNAS = [
   "puntos_segun_estado_pedido()",
   // B3 T1 (0047): ¿la clienta ya no puede subir comprobante a ese pago?
   "_pago_sin_subida(uuid)",
+  // B4 T4 (0048 §4.1): el cuerpo común de recibir una devolución, con o sin descuento.
+  "_recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)",
 ];
 
 async function permisos(firma: string) {

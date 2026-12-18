@@ -198,4 +198,56 @@ describe.skipIf(!HAY_DB)("RLS · roles de compensaciones y devoluciones (3e)", (
       }
     }, 60_000);
   });
+
+  // B4 T4 (0048 §4.1–§4.3, C/H3): el descuento por daño es dinero: solo la administradora.
+  // El cuerpo común (_recibir_devolucion) no lo ejecuta nadie desde fuera.
+  describe("B4 T4 · descuento por daño: solo la administradora; _recibir_devolucion de nadie", () => {
+    const conDescuento = () => ({
+      p_devolucion_id: NADA, p_descuento: 10, p_motivo: "Rayón profundo (prueba de roles B4)",
+      p_fotos: [`${NADA}/${NADA}.jpg`], p_nota: "Prueba de roles B4",
+    });
+
+    it("recibir_devolucion_con_descuento: authenticated sí, anon no; _recibir_devolucion: nadie", async () => {
+      const { rows } = await c.query<{ proname: string; anon: boolean; aut: boolean; srv: boolean }>(
+        `select p.proname,
+                has_function_privilege('anon', p.oid, 'execute') as anon,
+                has_function_privilege('authenticated', p.oid, 'execute') as aut,
+                has_function_privilege('service_role', p.oid, 'execute') as srv
+           from pg_proc p
+          where p.pronamespace = 'public'::regnamespace
+            and p.proname in ('recibir_devolucion_con_descuento', '_recibir_devolucion')
+          order by p.proname`,
+      );
+      // Como las demás del panel (R3), la pública conserva el execute de service_role; adentro
+      // sin sesión de panel da ROL_INSUFICIENTE.
+      expect(rows).toMatchObject([
+        { proname: "_recibir_devolucion", anon: false, aut: false, srv: false },
+        { proname: "recibir_devolucion_con_descuento", anon: false, aut: true },
+      ]);
+    });
+
+    it("anon no la ejecuta; la clienta, almacén y la auxiliar reciben ROL_INSUFICIENTE; la administradora pasa", async () => {
+      expect((await anonimo().rpc("recibir_devolucion_con_descuento", conDescuento())).error?.message ?? "").toMatch(
+        /permission denied/i,
+      );
+      for (const quien of [clienta, almacen, auxiliar]) {
+        expect(codigoDe(await quien.sb.rpc("recibir_devolucion_con_descuento", conDescuento()))).toBe(
+          "ROL_INSUFICIENTE",
+        );
+      }
+      expect(codigoDe(await jefa.sb.rpc("recibir_devolucion_con_descuento", conDescuento()))).toBe(
+        "DEVOLUCION_NO_RECIBIBLE",
+      );
+    }, 60_000);
+
+    it("_recibir_devolucion no se llama por la API, ni con la llave de servicio", async () => {
+      const args = {
+        p_devolucion_id: NADA, p_nota: "Prueba de roles B4", p_punto_entrega: null, p_descuento: null,
+        p_motivo: null, p_fotos: null, p_reingresar: true,
+      };
+      for (const sb of [jefa.sb, admin()]) {
+        expect((await sb.rpc("_recibir_devolucion", args)).error?.message ?? "").toMatch(/permission denied/i);
+      }
+    });
+  });
 });

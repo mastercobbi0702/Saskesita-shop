@@ -109,6 +109,42 @@ end $$;
 -- _pedidos_escritura_directa, 0037).
 alter table public.pedidos add column if not exists regreso_pendiente_desde timestamptz;
 
+-- T4 (C/H3; T&C 8.4 y 8.5): «solo podemos descontar el daño que podamos
+-- demostrar». El descuento de una devolución va con su motivo y de 1 a 4 fotos
+-- (D4): los tres o ninguno. Lo escribe solo _recibir_devolucion (§4.1).
+alter table public.devoluciones
+  add column if not exists descuento_dano numeric(10,2) check (descuento_dano > 0);
+alter table public.devoluciones
+  add column if not exists descuento_motivo text
+    check (char_length(btrim(descuento_motivo)) between 10 and 300);
+alter table public.devoluciones
+  add column if not exists fotos_dano text[] check (cardinality(fotos_dano) between 1 and 4);
+alter table public.devoluciones drop constraint if exists chk_devoluciones_descuento_completo;
+alter table public.devoluciones add constraint chk_devoluciones_descuento_completo
+  check ((descuento_dano is null) = (descuento_motivo is null)
+         and (descuento_dano is null) = (fotos_dano is null));
+
+-- D1: tope del descuento por daño, en % del valor pagado de las piezas devueltas
+-- (T&C 8.5 «A DEFINIR CON EL ABOGADO»: por eso es configurable, de 1 a 50). Clave
+-- aparte: banderas_legales la sobrescribe guardarReglasLegalesAction con 2 llaves.
+insert into public.configuracion (clave, valor)
+values ('devoluciones', '{"descuento_dano_tope_pct": 20}')
+on conflict (clave) do nothing;
+
+-- D4: bucket privado de las fotos del daño, mismo patrón que «reembolsos»
+-- (0036). Solo la administradora lee; nadie sube directo: el servidor firma la
+-- subida. Ruta: <devolución>/<uuid>.<png|jpg|jpeg|webp>.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('devoluciones', 'devoluciones', false, 4194304,
+        array['image/png','image/jpeg','image/webp'])
+on conflict (id) do update
+  set public = false,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+drop policy if exists devoluciones_select_administradora on storage.objects;
+create policy devoluciones_select_administradora on storage.objects
+  for select to authenticated using (bucket_id = 'devoluciones' and public.es_administradora());
+
 -- <<< 0048 §1
 
 -- >>> 0048 §2 · Inventario sin recorte y regreso del paquete (FX-06, D11, D14)
@@ -696,6 +732,300 @@ grant execute on function public.cancelar_pedido_panel(uuid, text, text, jsonb, 
 -- <<< 0048 §3
 
 -- >>> 0048 §4 · Devoluciones: descuento por daño, rechazo y existencia (C/H3, C/H8)
+
+-- §4.1 · _recibir_devolucion (nueva, interna): el cuerpo COMPLETO de
+--        marcar_devolucion_recibida (0036:7019-7181) movido aquí SIN el chequeo
+--        de rol (lo hace cada envoltorio: §4.2 y §4.3). Cambios marcados
+--        «-- 0048:» (C/H3; T&C 8.4 y 8.5):
+--        - con p_descuento, ANTES de la primera escritura se valida todo: solo
+--          revocación; de 1 a 4 fotos que existan en el bucket «devoluciones»
+--          bajo la carpeta de ESTA devolución; motivo de 10 a 300; y el
+--          descuento no pasa del tope (D1) sobre el valor pagado de las piezas;
+--        - el descuento sale primero de la parte en saldo y luego del dinero (D5);
+--        - sin reingresar (D6), la bitácora deja el +c de siempre (una
+--          cancelación posterior lo netea) y un −c de merma, sin tocar
+--          inventario: neto 0 y «Avísame» no despierta;
+--        - el aviso devolucion_recibida lleva el descuento, el motivo y las
+--          fotos (el correo las adjunta, D4).
+create or replace function public._recibir_devolucion(
+  p_devolucion_id uuid, p_nota text, p_punto_entrega text,
+  p_descuento numeric, p_motivo text, p_fotos text[], p_reingresar boolean)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid    uuid;
+  v        public.pedidos;
+  d        public.devoluciones;
+  v_items  uuid[];
+  v_full   boolean;
+  v_espera boolean;
+  v_valor  numeric;
+  v_dp     numeric;
+  v_ds     numeric;
+  v_extra  numeric := 0;
+  v_comp   uuid;
+  b        record;
+  r        record;
+  -- 0048: descuento por daño (C/H3).
+  v_desc      numeric := round(p_descuento, 2);
+  v_motivo    text := nullif(btrim(coalesce(p_motivo, '')), '');
+  v_reingresa boolean := coalesce(p_reingresar, true);
+  v_tope      numeric;
+  v_ds2       numeric;
+  v_admin     uuid;
+begin
+  -- 0048: sin chequeo de rol; lo hacen marcar_devolucion_recibida y recibir_devolucion_con_descuento.
+  if p_punto_entrega is not null and p_punto_entrega not in (
+       'Walmart Las Palmas Diamante (Colosio)', 'Zócalo de Acapulco', 'Galerías Acapulco', 'Galerías Diana') then
+    return jsonb_build_object('ok', false, 'error', 'PUNTO_INVALIDO');
+  end if;
+  select pedido_id into v_pid from public.devoluciones where id = p_devolucion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+
+  v := public._bloquear_pedido(v_pid);
+  select * into d from public.devoluciones where id = p_devolucion_id for update;
+  -- 'recibida' también en revocación: una pieza con Bp + Bs = 0 no genera compensación.
+  if d.estado in ('compensada', 'recibida') then
+    return jsonb_build_object('ok', true, 'ya_recibida', true, 'estado', d.estado,
+                              'compensacion_id', d.compensacion_id);
+  end if;
+  -- H5 (n.º 3, T21): la reversa de la pena regresa el pedido a esperar la preventa
+  -- (preventa_anticipo y, con el comprobante a tiempo, por_validar; después pagado o
+  -- en_preparacion) con lo de existencia ya enviado. Una devolución abierta de esas piezas
+  -- se recibe igual (A.3 sin excepción); la preventa, que no ha salido, queda fuera.
+  v_espera := v.existencia_enviada_en is not null
+              and v.estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion');
+  if d.estado <> 'solicitada'
+     or (d.tipo = 'revocacion'
+         and not (v.estado in ('enviado', 'en_reparto', 'entregado') or v_espera)) then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+
+  -- 0048: los renglones (antes se calculaban después del update) y su valor pagado (antes solo
+  --       en la parcial; COH-06: sin envío, con el descuento del pedido prorrateado) se miden
+  --       ANTES de la primera escritura: el tope del descuento se mide sobre ellos.
+  select coalesce(array_agg(i.id order by i.id), '{}') into v_items
+    from public.pedido_items i
+   where i.pedido_id = v.id and i.cancelado_en is null
+     and (d.pedido_item_ids is null or i.id = any (d.pedido_item_ids))
+     and (not v_espera or not i.es_preventa);
+  select round(sum(i.precio_unitario * i.cantidad)
+               * coalesce(1 - coalesce(v.descuento, 0) / nullif(v.subtotal, 0), 1), 2)
+    into v_valor
+    from public.pedido_items i
+   where i.id = any (v_items);
+
+  -- 0048: con descuento, todo se valida aquí (todo o nada; T&C 8.4 «solo podemos descontar el
+  --       daño que podamos demostrar» y 8.5 «te mandamos fotos»).
+  if v_desc is not null then
+    if d.tipo <> 'revocacion' then
+      raise exception 'DEVOLUCION_NO_RECIBIBLE';
+    end if;
+    if v_desc <= 0 then
+      raise exception 'DELTA_INVALIDO';
+    end if;
+    if p_fotos is null or cardinality(p_fotos) not between 1 and 4
+       or (select count(distinct f) from unnest(p_fotos) f) <> cardinality(p_fotos)
+       or exists (select 1 from unnest(p_fotos) f
+                   where f is null
+                      or f !~ ('^' || d.id::text || '/[0-9a-f-]{36}[.](png|jpg|jpeg|webp)$')
+                      or not exists (select 1 from storage.objects o
+                                      where o.bucket_id = 'devoluciones' and o.name = f)) then
+      raise exception 'FOTOS_REQUERIDAS';
+    end if;
+    if v_motivo is null or char_length(v_motivo) not between 10 and 300 then
+      raise exception 'MOTIVO_INVALIDO';
+    end if;
+    -- D1: de 1 a 50 % (20 por omisión). Sin piezas que recibir el tope es 0.
+    v_tope := round(coalesce(v_valor, 0)
+                    * least(greatest(coalesce(
+                        (public._config('devoluciones') ->> 'descuento_dano_tope_pct')::numeric, 20), 0), 50)
+                    / 100, 2);
+    if v_desc > v_tope then
+      raise exception 'DESCUENTO_EXCEDE_TOPE';
+    end if;
+  end if;
+
+  -- COH-09: si no avisó de la guía, cuenta el día en que la entregó.
+  update public.devoluciones
+     set estado = 'recibida',
+         recibida_en = now(),
+         enviado_en = coalesce(enviado_en, now()),
+         medio_regreso = case when p_punto_entrega is not null then 'en_persona'
+                              else coalesce(medio_regreso, 'paqueteria') end,
+         punto_entrega = coalesce(p_punto_entrega, punto_entrega),
+         nota = concat_ws(' · ', nota, nullif(btrim(coalesce(p_nota, '')), '')),
+         -- 0048: el descuento con su motivo y sus fotos (los tres o ninguno).
+         descuento_dano = coalesce(v_desc, descuento_dano),
+         descuento_motivo = case when v_desc is not null then v_motivo else descuento_motivo end,
+         fotos_dano = case when v_desc is not null then p_fotos else fotos_dano end
+   where id = d.id;
+
+  if d.tipo <> 'revocacion' then
+    return jsonb_build_object('ok', true, 'estado', 'recibida', 'compensacion_id', null, 'total', false);
+  end if;
+
+  -- 0048: v_items ya se calculó antes del update.
+  -- Nada que reingresar (los renglones ya se habían cancelado): queda recibida, sin T20.
+  if cardinality(v_items) = 0 then
+    return jsonb_build_object('ok', true, 'estado', 'recibida', 'compensacion_id', null, 'total', false);
+  end if;
+  v_full := not v_espera
+            and not exists (select 1 from public.pedido_items i
+                             where i.pedido_id = v.id and i.cancelado_en is null
+                               and not (i.id = any (v_items)));
+
+  -- Reingreso de lo que volvió, en el libro del pedido con la nota de las cancelaciones:
+  -- así una cancelación posterior (T21: la reversa de la pena deja el pedido vivo) netea
+  -- esta pieza y no la repone dos veces (mismo criterio que el ajuste de §D al vencer).
+  -- 0048: quién lo registró, una vez (sirve al +c y a la merma).
+  v_admin := (select ua.id from public.usuarios_admin ua where ua.auth_user_id = auth.uid() limit 1);
+  for r in select variante_id, sum(cantidad)::int as c
+             from public.pedido_items
+            where id = any (v_items) and variante_id is not null
+            group by variante_id
+            order by variante_id
+  loop
+    -- 0048 (D6): la pieza dañada no vuelve a la venta salvo «Se puede volver a vender».
+    if v_reingresa then
+      perform 1 from public.inventario where variante_id = r.variante_id for update;
+      update public.inventario
+         set stock_actual = stock_actual + r.c, actualizado_en = now()
+       where variante_id = r.variante_id;
+    end if;
+    insert into public.movimientos_inventario (variante_id, delta, motivo, pedido_id, usuario_admin_id, nota)
+    values (r.variante_id, r.c, 'ajuste', v.id, v_admin, 'reposicion_cancelacion');
+    -- 0048 (D6): sin reingreso, la merma deja el neto en 0 sin tocar inventario.
+    if not v_reingresa then
+      insert into public.movimientos_inventario (variante_id, delta, motivo, pedido_id, usuario_admin_id, nota)
+      values (r.variante_id, -r.c, 'merma', v.id, v_admin, 'devolucion_con_dano');
+    end if;
+  end loop;
+
+  if v_full then
+    -- Cancelación total (3b, mapa §3.2): sin lo que retuvo L2; se mide antes de cancelar.
+    select * into b from public._bolsa_caida(v.id);
+    -- L1 del maestro: el 100 % de lo pagado, envío de ida incluido (salvo la bandera del abogado).
+    v_dp := greatest(b.bp, 0);
+    -- A.1.1 (L1): el envío extra que sí se prestó no se devuelve (mismo criterio que _cancelacion_clienta).
+    if v.existencia_enviada_en is not null then
+      select coalesce(sum(coalesce(g.monto_recibido, g.monto)), 0) into v_extra
+        from public.pagos g
+       where g.pedido_id = v.id and g.concepto = 'envio_extra' and g.estado = 'aprobado';
+      v_dp := greatest(v_dp - v_extra, 0);
+    end if;
+    if coalesce((public._config('banderas_legales') ->> 'revocacion_descuenta_envio')::boolean, false) then
+      -- Solo el envío que sigue dentro de Bp: el original ya compensado (envio_no_prestado) no se descuenta dos veces.
+      v_dp := greatest(v_dp - greatest(v.envio_costo - coalesce(
+                (select sum(k.monto_de_pago) from public.compensaciones k
+                  where k.pedido_id = v.id and k.causa = 'envio_no_prestado' and k.pago_id is null
+                    and k.estado not in ('cancelada', 'sin_efecto', 'propuesta')), 0), 0), 0);
+    end if;
+    v_ds := greatest(b.bs, 0);
+    perform set_config('saskesita.aviso_especifico', 'on', true);
+    -- T20. También desde enviado/en_reparto: la pieza volvió aunque nadie marcó la entrega.
+    update public.pedidos
+       set estado = 'cancelado',
+           cancelado_origen = 'clienta',
+           cancelado_en = now(),
+           cancelado_por = auth.uid(),
+           credito_devuelto = true,
+           motivo_cancelacion = 'Devolución recibida: la clienta canceló su compra'
+     where id = v.id;
+  else
+    -- COH-06: parcial = solo esas piezas, sin envío, con el descuento del pedido prorrateado.
+    -- 0048: v_valor ya se calculó antes del update, con la misma fórmula.
+    select * into b from public._bolsa(v.id);
+    v_dp := least(v_valor, greatest(b.bp, 0));
+    v_ds := least(v_valor - v_dp, greatest(b.bs, 0));
+    update public.pedido_items
+       set cancelado_en = now(), cancelacion_causa = 'revocacion'
+     where id = any (v_items);
+  end if;
+
+  -- 0048 (D5): el descuento sale primero de la parte en saldo y, si no alcanza, del dinero.
+  if v_desc is not null then
+    v_ds2 := greatest(v_ds - v_desc, 0);
+    v_dp  := greatest(v_dp - (v_desc - (v_ds - v_ds2)), 0);
+    v_ds  := v_ds2;
+  end if;
+
+  if v_dp + v_ds > 0 then
+    v_comp := public._crear_compensacion(v.id, 'revocacion', public._opciones_devolucion(v.id), v_dp, v_ds,
+                                         null, case when v_full then null else v_items end);
+    update public.compensaciones set devolucion_id = d.id where id = v_comp;
+    update public.devoluciones set estado = 'compensada', compensacion_id = v_comp where id = d.id;
+  end if;
+
+  perform public._encolar_aviso(v.id, 'devolucion_recibida', 'clienta',
+    jsonb_strip_nulls(jsonb_build_object('devolucion_id', d.id, 'compensacion_id', v_comp,
+      -- 0048: cuánto se descontó, por qué y las fotos que adjunta el correo (D4).
+      'descuento_dano', v_desc,
+      'motivo_dano', case when v_desc is not null then v_motivo end,
+      'fotos', case when v_desc is not null then to_jsonb(p_fotos) end)),
+    'devolucion_recibida:' || d.id, now() + interval '7 days');
+
+  return jsonb_build_object('ok', true, 'estado', case when v_comp is null then 'recibida' else 'compensada' end,
+                            'compensacion_id', v_comp, 'total', v_full);
+end;
+$$;
+-- 0048: interna; solo la llaman los envoltorios (como postgres).
+revoke all on function public._recibir_devolucion(uuid, text, text, numeric, text, text[], boolean)
+  from public, anon, authenticated, service_role;
+
+-- §4.2 · marcar_devolucion_recibida (0036:7019): ahora es un envoltorio. Mismo
+--        rol ({administradora,auxiliar}), misma firma y mismos permisos
+--        (0036:7180-7181); recibe sin descuento y reingresa como siempre.
+create or replace function public.marcar_devolucion_recibida(
+  p_devolucion_id uuid, p_nota text, p_punto_entrega text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  -- 0048: el cuerpo vive en _recibir_devolucion (§4.1).
+  return public._recibir_devolucion(p_devolucion_id, p_nota, p_punto_entrega, null, null, null, true);
+end;
+$$;
+revoke all on function public.marcar_devolucion_recibida(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.marcar_devolucion_recibida(uuid, text, text) to authenticated;
+
+-- §4.3 · recibir_devolucion_con_descuento (nueva, C/H3): el descuento es
+--        dinero, así que solo la administradora. Por omisión la pieza dañada no
+--        vuelve al inventario (D6). Delega en _recibir_devolucion (§4.1).
+create or replace function public.recibir_devolucion_con_descuento(
+  p_devolucion_id uuid, p_descuento numeric, p_motivo text, p_fotos text[], p_nota text,
+  p_punto_entrega text default null, p_reingresar boolean default false)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_descuento is null or round(p_descuento, 2) <= 0 then
+    raise exception 'DELTA_INVALIDO';
+  end if;
+  return public._recibir_devolucion(p_devolucion_id, p_nota, p_punto_entrega,
+                                    p_descuento, p_motivo, p_fotos, coalesce(p_reingresar, false));
+end;
+$$;
+revoke all on function public.recibir_devolucion_con_descuento(uuid, numeric, text, text[], text, text, boolean)
+  from public, anon, authenticated;
+grant execute on function public.recibir_devolucion_con_descuento(uuid, numeric, text, text[], text, text, boolean)
+  to authenticated;
+
 -- <<< 0048 §4
 
 -- >>> 0048 §5 · La bonificación como pago aparte (C/H5, D8)
