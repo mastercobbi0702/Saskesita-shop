@@ -174,6 +174,15 @@ export function resumenBitacora(e: EntradaBitacora): string {
       .filter(Boolean)
       .join(" · ");
   }
+  // B4 T2 (0048 §2.3): «Paquete por volver», registrado por quien recibió (o no) el paquete.
+  if (e.accion === "REGRESO_PAQUETE") {
+    const d = e.datos_despues ?? {};
+    const que =
+      d.volvio === true
+        ? `El paquete volvió a la tienda: ${Number(d.piezas ?? 0)} pieza(s) regresaron al inventario`
+        : "El paquete no volvió: el inventario no cambió";
+    return typeof d.nota === "string" && d.nota ? `${que} · «${d.nota}»` : que;
+  }
   if (e.tabla === "pedidos" && e.accion === "INSERT") return "Pedido creado";
   if (e.accion === "PEDIR_ENVIO_EXISTENCIA") return "La clienta pidió el envío de lo de existencia";
   // `pedidos` no tiene columna para la paquetería de lo de existencia: solo queda aquí (3d n.º 8).

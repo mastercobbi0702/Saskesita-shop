@@ -35,12 +35,12 @@ const DESTINOS: { valor: DestinoCancelacion; texto: string }[] = [
 ];
 
 const SE_REPONE = "Se libera lo apartado y se repone el inventario.";
-// cancelar_pedido repone siempre lo vendido, aunque la pieza todavía no haya vuelto.
+// B4 T2 (D11): en camino cancelar_pedido ya no repone; se repone al registrar que el paquete volvió.
 const SE_REPONE_EN_CAMINO =
-  "Se libera lo apartado. El paquete ya salió: el sistema repone el inventario igual, pero la pieza no ha vuelto; revisa que regrese antes de venderla.";
+  "El paquete ya salió: el inventario se repone cuando la pieza vuelva y lo registres en «Paquete por volver».";
 // B4 T3 (T2 §3): contra entrega en camino sin cobro: cancelar_pedido_panel da de baja lo que salió.
 const BAJA_EN_CAMINO =
-  "Se libera lo apartado. El paquete ya salió: la pieza deja de contar en el inventario; cuando regrese, súmala con un ajuste en Inventario.";
+  "Se libera lo apartado. El paquete ya salió: la pieza deja de contar en el inventario; cuando vuelva, regístralo en «Paquete por volver».";
 
 /** «AAAA-MM-DDThh:mm» de este minuto en la hora del navegador (para un `datetime-local`). */
 export function ahoraLocal(): string {

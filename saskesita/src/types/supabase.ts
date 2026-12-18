@@ -1624,6 +1624,7 @@ export type Database = {
           pena_tope: string | null
           preventa_lista_en: string | null
           regla_no_liquidada: string | null
+          regreso_pendiente_desde: string | null
           requiere_reembolso: boolean
           saldo_aplicado: number
           subtotal: number
@@ -1661,6 +1662,7 @@ export type Database = {
           pena_tope?: string | null
           preventa_lista_en?: string | null
           regla_no_liquidada?: string | null
+          regreso_pendiente_desde?: string | null
           requiere_reembolso?: boolean
           saldo_aplicado?: number
           subtotal?: number
@@ -1698,6 +1700,7 @@ export type Database = {
           pena_tope?: string | null
           preventa_lista_en?: string | null
           regla_no_liquidada?: string | null
+          regreso_pendiente_desde?: string | null
           requiere_reembolso?: boolean
           saldo_aplicado?: number
           subtotal?: number
@@ -2363,6 +2366,7 @@ export type Database = {
           pena_tope: string | null
           preventa_lista_en: string | null
           regla_no_liquidada: string | null
+          regreso_pendiente_desde: string | null
           requiere_reembolso: boolean
           saldo_aplicado: number
           subtotal: number
@@ -2913,6 +2917,17 @@ export type Database = {
       }
       panel_fila_preventa: { Args: { p_producto_id: string }; Returns: Json }
       panel_preventas: { Args: { p_producto_id?: string }; Returns: Json }
+      paquetes_por_volver: {
+        Args: never
+        Returns: {
+          cancelado_en: string
+          guia: string
+          numero: string
+          pedido_id: string
+          piezas: number
+          regreso_pendiente_desde: string
+        }[]
+      }
       pedir_envio_existencia: {
         Args: { p_auth_uid: string; p_numero: string; p_token: string }
         Returns: Json
@@ -3058,6 +3073,10 @@ export type Database = {
         Returns: Json
       }
       registrar_pago_efectivo: { Args: { p_pedido_id: string }; Returns: Json }
+      registrar_regreso_paquete: {
+        Args: { p_nota: string; p_pedido_id: string; p_volvio: boolean }
+        Returns: Json
+      }
       repartir_fila: {
         Args: {
           p_esperar?: boolean

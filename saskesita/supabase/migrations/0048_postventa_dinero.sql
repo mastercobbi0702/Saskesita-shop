@@ -102,6 +102,13 @@ do $$ begin
 end $$;
 
 -- >>> 0048 §1 · Columnas, CHECKs, índice, configuración y bucket
+
+-- T2 (D11): el pedido se canceló con el paquete en camino; la pieza sigue fuera
+-- hasta que alguien registre si volvió (registrar_regreso_paquete, §2.3). La
+-- escritura directa del personal no la toca (lista blanca de
+-- _pedidos_escritura_directa, 0037).
+alter table public.pedidos add column if not exists regreso_pendiente_desde timestamptz;
+
 -- <<< 0048 §1
 
 -- >>> 0048 §2 · Inventario sin recorte y regreso del paquete (FX-06, D11, D14)
@@ -179,6 +186,213 @@ end;
 $$;
 revoke all on function public.ajustar_inventario(uuid, int, text, text) from public, anon, authenticated;
 grant execute on function public.ajustar_inventario(uuid, int, text, text) to authenticated;
+
+-- §2.2 · cancelar_pedido: copia COMPLETA de la 0034 (0034:565-635), con los
+--        cambios marcados «-- 0048:». Antes reponía SIEMPRE lo vendido, también
+--        con el paquete en camino: la pieza volvía a venderse (y «Avísame»
+--        avisaba) mientras seguía en la paquetería. En enviado o en reparto ya
+--        no repone: deja la marca regreso_pendiente_desde y se repone al
+--        registrar que el paquete volvió (§2.3; D11). Solo la llama _caida_total
+--        (0046), y en camino solo llega desde cancelar_pedido_panel (§3).
+--        _cancelar_pedido_interno (0046) no se toca: sus llamadores (la clienta
+--        antes del envío y el retraso de preventa) nunca ven estados en camino.
+create or replace function public.cancelar_pedido(p_pedido_id uuid, p_motivo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_estado    public.estado_pedido;
+  v_sostiene  boolean;
+  v_en_camino boolean;  -- 0048
+  v_cliente   uuid;
+  v_saldo_ap  numeric;
+  v_cupon     uuid;
+  r           record;
+begin
+  if not public.es_admin() then raise exception 'NO_AUTORIZADO'; end if;
+
+  select estado, cliente_id, saldo_aplicado, cupon_id
+    into v_estado, v_cliente, v_saldo_ap, v_cupon
+    from public.pedidos where id = p_pedido_id for update;
+  if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
+
+  if v_estado = 'cancelado' then
+    return jsonb_build_object('ok', true, 'ya_cancelado', true);
+  end if;
+
+  -- 0048: con el paquete en camino la pieza está fuera; se repone cuando vuelva.
+  v_en_camino := v_estado in ('enviado', 'en_reparto');
+
+  v_sostiene := v_estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo')
+    and not exists (select 1 from public.pagos
+                     where pedido_id = p_pedido_id
+                       and estado in ('aprobado', 'rechazado'));
+  if v_sostiene then
+    for r in select variante_id, cantidad from public.pedido_items
+             where pedido_id = p_pedido_id and es_preventa = false and variante_id is not null
+    loop
+      perform 1 from public.inventario where variante_id = r.variante_id for update;
+      update public.inventario
+        set stock_reservado = greatest(0, stock_reservado - r.cantidad), actualizado_en = now()
+        where variante_id = r.variante_id;
+    end loop;
+  end if;
+
+  -- Repone lo vendido (neto venta_web menos reposiciones previas).
+  -- 0048: ya no SIEMPRE: en camino lo hace registrar_regreso_paquete (§2.3).
+  if not v_en_camino then
+    for r in
+      select mi.variante_id,
+             -sum(mi.delta) filter (where mi.motivo = 'venta_web')
+               - coalesce(sum(mi.delta) filter (where mi.motivo = 'ajuste'
+                   and mi.nota = 'reposicion_cancelacion'), 0) as a_reponer
+        from public.movimientos_inventario mi
+        where mi.pedido_id = p_pedido_id and mi.variante_id is not null
+        group by mi.variante_id
+    loop
+      if coalesce(r.a_reponer, 0) > 0 then
+        perform 1 from public.inventario where variante_id = r.variante_id for update;
+        update public.inventario
+          set stock_actual = stock_actual + r.a_reponer, actualizado_en = now()
+          where variante_id = r.variante_id;
+        insert into public.movimientos_inventario(variante_id, delta, motivo, pedido_id, nota)
+          values (r.variante_id, r.a_reponer, 'ajuste', p_pedido_id, 'reposicion_cancelacion');
+      end if;
+    end loop;
+  end if;  -- 0048
+
+  -- 0034: DEVOLVER el crédito que la clienta puso al crear el pedido (idempotente).
+  perform public.reponer_credito_pedido(p_pedido_id);
+
+  update public.pedidos
+     set estado = 'cancelado',
+         motivo_cancelacion = nullif(btrim(coalesce(p_motivo, '')), ''),
+         cancelado_por = auth.uid(),
+         cancelado_en = now(),
+         -- 0048: el paquete por volver (en el mismo update que cancela).
+         regreso_pendiente_desde = case when v_en_camino then now() else regreso_pendiente_desde end
+   where id = p_pedido_id;
+
+  return jsonb_build_object('ok', true);
+end;
+$$;
+-- Igual que 0037:40: solo la llaman las funciones del servidor (como postgres).
+revoke all on function public.cancelar_pedido(uuid, text) from public, anon, authenticated;
+grant execute on function public.cancelar_pedido(uuid, text) to service_role;
+
+-- §2.3 · registrar_regreso_paquete (nueva, D11): el personal que recibe el
+--        paquete (administradora, auxiliar o almacén) registra si volvió.
+--        - Volvió: por variante repone lo que salió con este pedido y no ha
+--          vuelto: −(venta_web + baja «en_camino_cancelado» de contra entrega)
+--          − lo ya repuesto («reposicion_cancelacion»). Movimiento «ajuste» con
+--          quién lo registró; si el disponible pasa de 0, «Avísame» avisa
+--          (trigger de la 0039).
+--        - No volvió: no toca el inventario (si la pieza le llegó a la clienta,
+--          el cobro va por fuera y la nota lo documenta).
+--        En los dos casos borra la marca y deja REGRESO_PAQUETE en la bitácora.
+--        Repetirlo responde ya_registrado sin reponer otra vez.
+create or replace function public.registrar_regreso_paquete(p_pedido_id uuid, p_volvio boolean, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_nota   text := btrim(coalesce(p_nota, ''));
+  v_ped    public.pedidos;
+  v_admin  uuid;
+  v_piezas int := 0;
+  r        record;
+begin
+  if not public.es_personal('{administradora,auxiliar,almacen}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  if p_volvio is null or char_length(v_nota) not between 5 and 300 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+
+  v_ped := public._bloquear_pedido(p_pedido_id);
+  if v_ped.id is null then raise exception 'PEDIDO_INEXISTENTE'; end if;
+  if v_ped.regreso_pendiente_desde is null then
+    if exists (select 1 from public.auditoria_pedidos a
+                where a.tabla = 'pedidos' and a.registro_id = p_pedido_id and a.accion = 'REGRESO_PAQUETE') then
+      return jsonb_build_object('ok', true, 'ya_registrado', true);
+    end if;
+    raise exception 'REGRESO_NO_PENDIENTE';
+  end if;
+
+  if p_volvio then
+    select ua.id into v_admin
+      from public.usuarios_admin ua
+     where ua.auth_user_id = (select auth.uid())
+     limit 1;
+    -- La misma cuenta que paquetes_por_volver (§2.4).
+    for r in
+      select mi.variante_id,
+             (- coalesce(sum(mi.delta) filter (where mi.motivo = 'venta_web'
+                   or (mi.motivo = 'ajuste' and mi.nota = 'en_camino_cancelado')), 0)
+              - coalesce(sum(mi.delta) filter (where mi.motivo = 'ajuste'
+                   and mi.nota = 'reposicion_cancelacion'), 0))::int as a_reponer
+        from public.movimientos_inventario mi
+       where mi.pedido_id = p_pedido_id and mi.variante_id is not null
+       group by mi.variante_id
+       order by mi.variante_id
+    loop
+      continue when r.a_reponer <= 0;
+      perform 1 from public.inventario where variante_id = r.variante_id for update;
+      continue when not found;
+      update public.inventario
+         set stock_actual = stock_actual + r.a_reponer, actualizado_en = now()
+       where variante_id = r.variante_id;
+      insert into public.movimientos_inventario(variante_id, delta, motivo, usuario_admin_id, pedido_id, nota)
+      values (r.variante_id, r.a_reponer, 'ajuste', v_admin, p_pedido_id, 'reposicion_cancelacion');
+      v_piezas := v_piezas + r.a_reponer;
+    end loop;
+  end if;
+
+  update public.pedidos set regreso_pendiente_desde = null where id = p_pedido_id;
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+  values ('pedidos', p_pedido_id, 'REGRESO_PAQUETE',
+          jsonb_build_object('regreso_pendiente_desde', v_ped.regreso_pendiente_desde),
+          jsonb_build_object('volvio', p_volvio, 'nota', v_nota, 'piezas', v_piezas));
+
+  return jsonb_build_object('ok', true, 'ya_registrado', false, 'volvio', p_volvio, 'piezas', v_piezas);
+end;
+$$;
+revoke all on function public.registrar_regreso_paquete(uuid, boolean, text) from public, anon, authenticated;
+grant execute on function public.registrar_regreso_paquete(uuid, boolean, text) to authenticated;
+
+-- §2.4 · paquetes_por_volver (nueva): los pedidos cancelados en camino cuyo
+--        regreso falta registrar, del más viejo al más nuevo. `piezas` es lo
+--        que «Ya volvió» devolvería al inventario (la cuenta de §2.3).
+create or replace function public.paquetes_por_volver()
+returns table(pedido_id uuid, numero text, cancelado_en timestamptz,
+              regreso_pendiente_desde timestamptz, guia text, piezas int)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.es_personal('{administradora,auxiliar,almacen}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  return query
+    select p.id, p.numero, p.cancelado_en, p.regreso_pendiente_desde, p.guia_tracking,
+           coalesce((select sum(x.a_reponer)
+                       from (select (- coalesce(sum(mi.delta) filter (where mi.motivo = 'venta_web'
+                                         or (mi.motivo = 'ajuste' and mi.nota = 'en_camino_cancelado')), 0)
+                                     - coalesce(sum(mi.delta) filter (where mi.motivo = 'ajuste'
+                                         and mi.nota = 'reposicion_cancelacion'), 0)) as a_reponer
+                               from public.movimientos_inventario mi
+                              where mi.pedido_id = p.id and mi.variante_id is not null
+                              group by mi.variante_id) x
+                      where x.a_reponer > 0), 0)::int
+      from public.pedidos p
+     where p.regreso_pendiente_desde is not null
+     order by p.regreso_pendiente_desde, p.id;
+end;
+$$;
+revoke all on function public.paquetes_por_volver() from public, anon, authenticated;
+grant execute on function public.paquetes_por_volver() to authenticated;
 
 -- <<< 0048 §2
 

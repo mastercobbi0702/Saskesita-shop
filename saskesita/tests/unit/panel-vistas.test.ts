@@ -29,6 +29,9 @@ vi.mock("@/lib/datos/acciones-preventa", () => ({
   registrarPedidoExistenciaAction: vi.fn(),
   iniciarPlazoLiquidacionAction: vi.fn(),
 }));
+// B4 T2: «Paquete por volver» (registrar_regreso_paquete).
+const regreso = vi.hoisted(() => vi.fn(async (_i: unknown) => ({ ok: true })));
+vi.mock("@/lib/datos/acciones-envios", () => ({ registrarRegresoPaqueteAction: regreso }));
 vi.mock("@/lib/datos/acciones-devoluciones", () => ({
   marcarDevolucionEnviadaAction: vi.fn(),
   marcarDevolucionRecibidaAction: vi.fn(async () => ({ ok: true })),
@@ -54,6 +57,7 @@ import { MarcarRecibida } from "@/app/panel/reembolsos/_componentes/acciones-dev
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
 import { cancelarPedidoAction } from "@/lib/datos/acciones-cancelacion";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
+import { PaquetePorVolver } from "@/app/panel/pedidos/[id]/_componentes/paquete-por-volver";
 import { MensajesAccion } from "@/app/panel/_componentes/accion-panel";
 import { aLocal } from "@/app/panel/_componentes/ahora-local";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
@@ -89,6 +93,7 @@ beforeEach(() => {
   reiniciar();
   confirmar.mockClear();
   recarga.mockClear();
+  regreso.mockClear();
   Object.values(acciones).forEach((f) => f.mockClear());
 });
 afterEach(() => esperar());
@@ -809,6 +814,17 @@ describe("textos del panel (3i n.º 9)", () => {
     expect(pedido()).toMatch(/paquete ya salió/);
   });
 
+  it("pagado en camino: el inventario se repone cuando la pieza vuelva y se registre (B4 T2, D11)", () => {
+    const p = { ...base, enCamino: true, conPagoAprobado: true };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Cancelar pedido");
+    a = montar(CancelarPedido, p);
+    expect(texto(a)).toContain(
+      "El paquete ya salió: el inventario se repone cuando la pieza vuelva y lo registres en «Paquete por volver».",
+    );
+    expect(texto(a)).not.toMatch(/el sistema repone el inventario igual/);
+  });
+
   it("contra entrega en camino sin cobro: la pieza deja de contar, no se repone (B4 T3)", () => {
     const p = { ...base, enCamino: true, contraEntregaSinCobro: true };
     let a = montar(CancelarPedido, p);
@@ -817,6 +833,9 @@ describe("textos del panel (3i n.º 9)", () => {
     expect(texto(a)).toMatch(/paquete ya salió/);
     expect(texto(a)).toContain("la pieza deja de contar en el inventario");
     expect(texto(a)).not.toMatch(/repone el inventario/);
+    // B4 T2: ya no se suma a mano; se registra en «Paquete por volver».
+    expect(texto(a)).toContain("cuando vuelva, regístralo en «Paquete por volver»");
+    expect(texto(a)).not.toMatch(/ajuste en Inventario/);
   });
 
   it("cancelar un pedido sin enviar sigue diciendo que se repone el inventario", () => {
@@ -844,6 +863,44 @@ describe("textos del panel (3i n.º 9)", () => {
         expect(ids.has(props(l).htmlFor), `${estado}: label para ${String(props(l).htmlFor)}`).toBe(true);
       }
     }
+  });
+});
+
+describe("PaquetePorVolver · «Ya volvió» y «No volvió» (B4 T2, D11)", () => {
+  const base = { pedidoId: "pd" };
+  const nota = (a: unknown) => campos(a, "textarea")[0];
+
+  it("sin nota (5 letras o más) no registra nada y lo dice", async () => {
+    let a = montar(PaquetePorVolver, base);
+    escribir(nota(a), "  ok ");
+    a = montar(PaquetePorVolver, base);
+    pulsar(a, "Ya volvió");
+    await esperar();
+    a = montar(PaquetePorVolver, base);
+    expect(error(a)).toBe("Escribe qué pasó con el paquete (de 5 a 300 letras).");
+    expect(confirmar).not.toHaveBeenCalled();
+    expect(regreso).not.toHaveBeenCalled();
+  });
+
+  it("«Ya volvió» confirma que las piezas vuelven al inventario y manda la nota", async () => {
+    let a = montar(PaquetePorVolver, base);
+    expect(props(nota(a)).maxLength).toBe(300);
+    escribir(nota(a), "Llegó por Estafeta, caja completa");
+    a = montar(PaquetePorVolver, base);
+    pulsar(a, "Ya volvió");
+    await esperar();
+    expect(pedido()).toMatch(/vuelven al inventario/);
+    expect(regreso).toHaveBeenCalledWith({ pedidoId: "pd", volvio: true, nota: "Llegó por Estafeta, caja completa" });
+  });
+
+  it("«No volvió» confirma que el inventario no cambia", async () => {
+    let a = montar(PaquetePorVolver, base);
+    escribir(nota(a), "La paquetería lo dio por perdido");
+    a = montar(PaquetePorVolver, base);
+    pulsar(a, "No volvió");
+    await esperar();
+    expect(pedido()).toMatch(/inventario no cambia/);
+    expect(regreso).toHaveBeenCalledWith({ pedidoId: "pd", volvio: false, nota: "La paquetería lo dio por perdido" });
   });
 });
 

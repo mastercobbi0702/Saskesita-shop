@@ -1,5 +1,6 @@
 "use server";
 
+import { updateTag } from "next/cache";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import {
   ESTADOS_CON_FORMULARIO,
@@ -11,7 +12,14 @@ import { mensajeDeError } from "@/lib/errores/codigos";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { createClient } from "@/lib/supabase/server";
 import type { EstadoPedido, MetodoPago, Paqueteria } from "@/types/database";
-import { avisarDespues, codigoDeError } from "./resultado-panel";
+import {
+  avisarDespues,
+  codigoDeError,
+  esPersonal,
+  fallo,
+  resolverRpc,
+  type ResultadoPanel,
+} from "./resultado-panel";
 
 /**
  * Server Actions de gestión de envíos / estado de pedidos (spec §8.5).
@@ -128,4 +136,41 @@ export async function guardarEnvioAction(
 
   avisarDespues(pedidoId);
   return { ok: true };
+}
+
+/** Lo que responde `registrar_regreso_paquete` (0048 §2.3). */
+export type RegresoPaquete = { ok: true; ya_registrado: boolean; volvio?: boolean; piezas?: number };
+
+/** Mismo texto que el formulario de «Paquete por volver». */
+const NOTA_REGRESO_INVALIDA = "Escribe qué pasó con el paquete (de 5 a 300 letras).";
+
+/**
+ * «Paquete por volver» (B4 T2, D11): un pedido cancelado con el paquete en
+ * camino no repone el inventario hasta que alguien registra si volvió. Lo
+ * registra quien recibe el paquete: administradora, auxiliar o almacén. Solo si
+ * volvieron piezas cambia el stock visible: entonces se invalida la caché (R10).
+ */
+export async function registrarRegresoPaqueteAction(entrada: {
+  pedidoId: string;
+  volvio: boolean;
+  nota: string;
+}): Promise<ResultadoPanel<RegresoPaquete>> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  if (!(await esPersonal(supabase, ["administradora", "auxiliar", "almacen"]))) return fallo("ROL_INSUFICIENTE");
+  const nota = (entrada.nota ?? "").trim();
+  // Como char_length de la BD: cuenta caracteres, no unidades UTF-16.
+  const largo = [...nota].length;
+  if (typeof entrada.volvio !== "boolean" || largo < 5 || largo > 300) {
+    return { ok: false, codigo: "MOTIVO_INVALIDO", error: NOTA_REGRESO_INVALIDA };
+  }
+  const r = resolverRpc<RegresoPaquete>(
+    await supabase.rpc("registrar_regreso_paquete", {
+      p_pedido_id: entrada.pedidoId,
+      p_volvio: entrada.volvio,
+      p_nota: nota,
+    }),
+  );
+  if (r.ok && (r.datos.piezas ?? 0) > 0) updateTag("productos");
+  return r;
 }

@@ -75,6 +75,17 @@ describe("resumenBitacora", () => {
       "Se canceló desde el panel: error de inventario · Ya había transferido $250.00 de un pago incompleto (no se le devolvió desde la tienda web)",
     );
   });
+
+  it("B4 T2: el regreso del paquete dice si volvió, cuántas piezas se repusieron y la nota", () => {
+    const regreso = (datos_despues: Record<string, unknown>) =>
+      resumenBitacora({ ...e, tabla: "pedidos", accion: "REGRESO_PAQUETE", datos_despues });
+    expect(regreso({ volvio: true, nota: "Volvió por Estafeta", piezas: 2 })).toBe(
+      "El paquete volvió a la tienda: 2 pieza(s) regresaron al inventario · «Volvió por Estafeta»",
+    );
+    expect(regreso({ volvio: false, nota: "La paquetería lo dio por perdido", piezas: 0 })).toBe(
+      "El paquete no volvió: el inventario no cambió · «La paquetería lo dio por perdido»",
+    );
+  });
 });
 
 describe("recibidoSinRegistrar (B4 T3)", () => {

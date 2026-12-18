@@ -4,12 +4,14 @@ import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import {
   listarDemandaAvisame,
   listarInventario,
+  listarPaquetesPorVolver,
   UMBRAL_STOCK_BAJO,
   type MovimientoInventario,
 } from "@/lib/datos/admin";
 import { pesos } from "@/lib/formato";
 import Paginacion from "@/components/ui/Paginacion";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
+import { PaquetePorVolver } from "../pedidos/[id]/_componentes/paquete-por-volver";
 import { AjusteStock } from "./_componentes/ajuste-stock";
 
 // Filas por página en el listado de inventario.
@@ -19,7 +21,9 @@ const POR_PAGINA = 25;
  * Inventario: lista de variantes con su stock actual y ajuste rápido (+/-).
  * Resalta las variantes con stock bajo (≤ umbral). Inventario único: cada
  * cambio queda registrado como movimiento, y cada variante muestra sus últimos
- * movimientos (B4 T1). `?q=` busca por nombre del producto o SKU.
+ * movimientos (B4 T1). `?q=` busca por nombre del producto o SKU. Arriba,
+ * los paquetes de pedidos cancelados en camino que faltan por volver (B4 T2):
+ * el almacén registra ahí si volvieron.
  */
 
 const MOTIVOS: Record<string, string> = {
@@ -43,15 +47,16 @@ export default async function PaginaInventario({
 }: {
   searchParams: Promise<{ pagina?: string; q?: string }>;
 }) {
-  await requiereRol(["administradora", "almacen"]);
+  const personal = await requiereRol(["administradora", "almacen"]);
 
   const sp = await searchParams;
   const pagina = Math.max(0, Number(sp.pagina ?? 0));
   const q = (sp.q ?? "").trim();
 
-  const [{ filas, total, bajosTotal }, demanda] = await Promise.all([
+  const [{ filas, total, bajosTotal }, demanda, paquetes] = await Promise.all([
     listarInventario(pagina, POR_PAGINA, q),
     listarDemandaAvisame(),
+    listarPaquetesPorVolver(),
   ]);
 
   return (
@@ -60,6 +65,43 @@ export default async function PaginaInventario({
         titulo="Inventario"
         subtitulo="Inventario único (web + bazares) · cada cambio queda registrado"
       />
+
+      {/* B4 T2 (D11): cancelados en camino; el inventario se repone cuando el paquete vuelve. */}
+      {paquetes.length > 0 ? (
+        <section
+          aria-labelledby="titulo-paquetes-por-volver"
+          className="mb-6 rounded-md border border-linea bg-white p-5"
+        >
+          <h2 id="titulo-paquetes-por-volver" className="mb-1 font-serif text-[17px] text-tinta">
+            Paquetes por volver
+          </h2>
+          <p className="mb-3 text-xs text-gris">
+            Pedidos que se cancelaron con el paquete en camino. Sus piezas no se sumaron al inventario: cuando
+            el paquete regrese, marca «Ya volvió» y vuelven a la venta.
+          </p>
+          <ul aria-label="Paquetes por volver" className="flex flex-col gap-4">
+            {paquetes.map((p) => (
+              <li key={p.pedidoId} className="border-b border-linea pb-4 last:border-0 last:pb-0">
+                <p className="mb-2 text-sm text-tinta">
+                  {personal.rol === "administradora" ? (
+                    <Link href={`/panel/pedidos/${p.pedidoId}`} className="underline">
+                      Pedido #{p.numero.replace(/^#+/, "")}
+                    </Link>
+                  ) : (
+                    <>Pedido #{p.numero.replace(/^#+/, "")}</>
+                  )}
+                  <span className="text-xs text-gris">
+                    {p.guia ? ` · guía ${p.guia}` : ""}
+                    {` · cancelado el ${fechaHoraPanel(p.canceladoEn ?? p.desde)}`}
+                    {` · ${p.piezas} pieza(s) vuelven al inventario si regresa`}
+                  </span>
+                </p>
+                <PaquetePorVolver pedidoId={p.pedidoId} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {/* «Avísame» (fase 4): qué pide la gente que no puede comprar. */}
       {demanda.length > 0 ? (

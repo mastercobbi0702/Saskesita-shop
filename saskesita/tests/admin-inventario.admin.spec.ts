@@ -2,8 +2,10 @@ import "./helpers/setup-ws";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { ipDePrueba } from "./helpers/acceso";
-import { credencialesPresentes } from "./helpers/entorno";
-import { sql } from "./helpers/pedido-y-pago";
+import { crearAdmin } from "./helpers/clientes";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { aprobarPorRpc } from "./helpers/panel-cobro";
+import { pedir, sql } from "./helpers/pedido-y-pago";
 import { crearVariante, inventarioDe, limpiarTodo } from "./helpers/siembra";
 
 /**
@@ -195,5 +197,71 @@ test.describe("Panel · Inventario · guardar (B4 T1, 0048 §2)", () => {
     await expect(ultimos.getByRole("listitem")).toContainText("+3");
     await expect(ultimos.getByRole("listitem")).toContainText("Reabasto");
     await expect(ultimos.getByRole("listitem")).toContainText("Llegó caja");
+  });
+});
+
+test.describe("Panel · Inventario · Paquetes por volver (B4 T2, 0048 §2.3, D11)", () => {
+  test.skip(!credencialesPresentes(), "Necesita Supabase local.");
+  test.afterAll(async () => {
+    await limpiarTodo();
+  });
+
+  test("un pedido cancelado en camino se registra como «Ya volvió» y la pieza vuelve al inventario", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
+    // Pedido pagado, enviado y cancelado en camino («El paquete regresó…», 7.4) por la RPC del panel.
+    const jefa = await crearAdmin();
+    const v = await crearVariante({ precio: 300, stock: 3 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }], {
+      email: `${MARCA}-b4t2-paquete@saskesita.test`,
+      cp: "39300",
+    });
+    await aprobarPorRpc(jefa, p);
+    await sql("update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-B4T2' where id = $1", [p.id]);
+    const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+    const c = await jefa.sb.rpc("cancelar_pedido_panel", {
+      p_pedido_id: p.id,
+      p_motivo: "paquete_regreso",
+      p_destino: "ofrecer_eleccion",
+      p_constancia: { medio: "whatsapp", fecha: hoy, telefono_coincide: true, nota: "Ya no quiere el paquete" },
+    });
+    expect(c.error, c.error?.message).toBeNull();
+    expect(await inventarioDe(v.varianteId), "cancelar en camino no repone").toEqual({
+      stock_actual: 2,
+      stock_reservado: 0,
+    });
+
+    // 1. Sale en la lista de Inventario con su guía y lo que vuelve.
+    await page.goto("/panel/inventario");
+    const lista = page.getByRole("list", { name: "Paquetes por volver" });
+    const numero = p.numero.replace(/^#+/, "");
+    const paquete = lista.getByRole("listitem").filter({ hasText: `Pedido #${numero}` });
+    await expect(paquete).toHaveCount(1);
+    await expect(paquete).toContainText("guía GUIA-B4T2");
+    await expect(paquete).toContainText("1 pieza(s)");
+    await page.waitForLoadState("networkidle");
+
+    // 2. Sin nota no registra nada.
+    await paquete.getByRole("button", { name: "Ya volvió" }).click();
+    await expect(paquete.getByRole("alert")).toHaveText("Escribe qué pasó con el paquete (de 5 a 300 letras).");
+    expect((await inventarioDe(v.varianteId)).stock_actual).toBe(2);
+
+    // 3. Con la nota y la confirmación, la pieza vuelve y el paquete sale de la lista.
+    await paquete.getByLabel(/Qué pasó con el paquete/).fill("Volvió por Estafeta, caja completa");
+    await paquete.getByRole("button", { name: "Ya volvió" }).click();
+    const dialogo = page.getByRole("dialog");
+    await expect(dialogo).toContainText("vuelven al inventario");
+    await dialogo.getByRole("button", { name: "Sí, continuar" }).click();
+    await expect(page.getByRole("listitem").filter({ hasText: `Pedido #${numero}` })).toHaveCount(0);
+
+    expect(await inventarioDe(v.varianteId)).toEqual({ stock_actual: 3, stock_reservado: 0 });
+    const [b] = await sql<{ datos_despues: Record<string, unknown> }>(
+      `select datos_despues from public.auditoria_pedidos
+        where tabla = 'pedidos' and registro_id = $1 and accion = 'REGRESO_PAQUETE'`,
+      [p.id],
+    );
+    expect(b.datos_despues).toEqual({ volvio: true, nota: "Volvió por Estafeta, caja completa", piezas: 1 });
   });
 });

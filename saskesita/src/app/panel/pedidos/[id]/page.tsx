@@ -21,6 +21,7 @@ import { CancelarPedido } from "./_componentes/cancelar-pedido";
 import { EnlaceYCorreo } from "./_componentes/enlace-y-correo";
 import { HistorialPedido } from "./_componentes/historial-pedido";
 import { PanelAccionesPedido } from "./_componentes/panel-acciones-pedido";
+import { PaquetePorVolver } from "./_componentes/paquete-por-volver";
 import { PreventaPedido } from "./_componentes/preventa-pedido";
 import { RondasPedido } from "./_componentes/rondas-pedido";
 
@@ -346,6 +347,20 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
               cobroContraEntregaPendiente={cobroCE}
             />
           </section>
+
+          {pedido.regreso_pendiente_desde ? (
+            <section aria-labelledby="titulo-paquete-por-volver" className={SECCION}>
+              <h2 id="titulo-paquete-por-volver" className={TITULO}>
+                Paquete por volver
+              </h2>
+              <p className="mb-3 text-sm text-gris">
+                Se canceló con el paquete en camino ({fechaHoraPanel(pedido.regreso_pendiente_desde)}). El
+                inventario no se repuso: cuando el paquete regrese a la tienda, marca «Ya volvió» y las piezas
+                vuelven a la venta. Si no regresa, marca «No volvió».
+              </p>
+              <PaquetePorVolver pedidoId={pedido.id} />
+            </section>
+          ) : null}
 
           {pedidoCancelable ? (
             <section id="cancelar" aria-labelledby="titulo-cancelar" className={SECCION}>

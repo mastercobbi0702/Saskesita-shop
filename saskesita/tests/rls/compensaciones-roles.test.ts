@@ -157,4 +157,45 @@ describe.skipIf(!HAY_DB)("RLS · roles de compensaciones y devoluciones (3e)", (
       expect(await filas(quien, "devoluciones", "id", dev)).toBe(0);
     }
   }, 120_000);
+
+  // B4 T2 (0048 §2.3–§2.4, D11): el paquete por volver lo registra quien lo recibe, también almacén.
+  describe("B4 T2 · «Paquete por volver»: administradora, auxiliar y almacén", () => {
+    const REGRESO: Record<string, () => Record<string, unknown>> = {
+      registrar_regreso_paquete: () => ({ p_pedido_id: NADA, p_volvio: true, p_nota: "Prueba de roles B4" }),
+      paquetes_por_volver: () => ({}),
+    };
+
+    it("existen; authenticated sí, anon no", async () => {
+      const { rows } = await c.query<{ proname: string; anon: boolean; aut: boolean }>(
+        `select p.proname,
+                has_function_privilege('anon', p.oid, 'execute') as anon,
+                has_function_privilege('authenticated', p.oid, 'execute') as aut
+           from pg_proc p
+          where p.pronamespace = 'public'::regnamespace and p.proname = any($1)`,
+        [Object.keys(REGRESO)],
+      );
+      expect(rows.map((r) => r.proname).sort()).toEqual(Object.keys(REGRESO).sort());
+      expect(rows.filter((r) => r.anon || !r.aut)).toEqual([]);
+    });
+
+    it("anon no las ejecuta y la clienta recibe ROL_INSUFICIENTE", async () => {
+      for (const [fn, args] of Object.entries(REGRESO)) {
+        expect((await anonimo().rpc(fn, args())).error?.message ?? "", fn).toMatch(/permission denied/i);
+        expect(codigoDe(await clienta.sb.rpc(fn, args())), fn).toBe("ROL_INSUFICIENTE");
+      }
+    });
+
+    it("administradora, auxiliar y almacén sí pasan el rol", async () => {
+      for (const quien of [jefa, auxiliar, almacen]) {
+        for (const [fn, args] of Object.entries(REGRESO)) {
+          const r = await quien.sb.rpc(fn, args());
+          expect(codigoDe(r), fn).not.toBe("ROL_INSUFICIENTE");
+          expect(r.error?.message ?? "", fn).not.toMatch(/permission denied|schema cache/i);
+        }
+        expect(codigoDe(await quien.sb.rpc("registrar_regreso_paquete", REGRESO.registrar_regreso_paquete()))).toBe(
+          "PEDIDO_INEXISTENTE",
+        );
+      }
+    }, 60_000);
+  });
 });
