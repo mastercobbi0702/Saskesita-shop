@@ -25,6 +25,7 @@ import {
   actualizarProductoAction,
   type ProductoInput,
 } from "@/lib/datos/acciones-productos";
+import { mensajeDeError } from "@/lib/errores/codigos";
 import { admin, anonimo, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
 import { pedir, sql } from "../helpers/pedido-y-pago";
@@ -202,10 +203,33 @@ describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedi
     });
 
     expect(r.ok).toBe(false);
+    // B4 T1: el error es el de lo apartado (0048 lanza STOCK_APARTADO, ya no un CHECK).
+    expect(r.ok === false && r.error).toBe(mensajeDeError("STOCK_APARTADO"));
     expect(await inventarioDe(v.varianteId)).toEqual({
       stock_actual: 3,
       stock_reservado: 2,
     });
+  });
+
+  it("si se vendió con el editor abierto y la resta ya no cabe, avisa en vez de recortar a 0 (B4 T1)", async () => {
+    const v = await crearVariante({ precio: 300, stock: 3 });
+    const { datos } = await formularioAlAbrir(v); // abre con 3
+    // Mientras tanto salen 2 piezas (venta en bazar registrada desde otra pantalla).
+    const venta = await jefa.sb.rpc("ajustar_inventario", {
+      p_variante_id: v.varianteId,
+      p_delta: -2,
+      p_motivo: "venta_bazar",
+    });
+    expect(venta.error, venta.error?.message).toBeNull();
+
+    // La dueña escribe 0: para el editor son −3, pero ya solo queda 1.
+    const r = await actualizarProductoAction(v.productoId, {
+      ...datos,
+      variantes: [{ ...datos.variantes[0], stock: 0 }],
+    });
+
+    expect(r.ok === false && r.error).toBe(mensajeDeError("STOCK_INSUFICIENTE"));
+    expect(await inventarioDe(v.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 0 });
   });
   /** Preventa con fecha futura (la RL-14 exige una en las activas). */
   const FECHA = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);

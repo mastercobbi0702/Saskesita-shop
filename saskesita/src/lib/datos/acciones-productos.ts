@@ -3,6 +3,7 @@
 import { updateTag } from "next/cache";
 import { errorAlPublicar } from "@/lib/productos/publicar";
 import { createClient } from "@/lib/supabase/server";
+import { codigoDe, mensajeDeError } from "@/lib/errores/codigos";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
 import { validarProducto as validarDatosProducto } from "@/lib/productos/validar";
@@ -109,8 +110,6 @@ export async function generarSlug(texto: string): Promise<string> {
 
 /** Código Postgres de violación de UNIQUE. */
 const ERR_UNIQUE = "23505";
-/** check_violation: p. ej. dejar menos stock que lo apartado (0017). */
-const ERR_CHECK = "23514";
 
 /**
  * Valida la entrada del producto con las reglas de la fase 3
@@ -550,11 +549,14 @@ export async function actualizarProductoAction(
           p_nota: "ajuste_manual_editor",
         });
         if (errInv) {
+          // La 0048 ya no recorta a 0: si la resta no cabe (se vendió con el
+          // editor abierto) o deja menos de lo apartado, avisa con su código.
+          const codigo = codigoDe(errInv.message);
           return {
             ok: false,
             error:
-              errInv.code === ERR_CHECK
-                ? "No puedes dejar menos piezas de las que ya están apartadas en pedidos abiertos."
+              codigo === "STOCK_APARTADO" || codigo === "STOCK_INSUFICIENTE"
+                ? mensajeDeError(codigo)
                 : "No se pudo actualizar el inventario.",
           };
         }

@@ -160,7 +160,18 @@ export async function obtenerPedido(
 // Inventario
 // ---------------------------------------------------------------------------
 
-/** Fila de inventario: una variante con su producto y stock actual. */
+/** Un movimiento de la bitácora de inventario (`movimientos_inventario`). */
+export interface MovimientoInventario {
+  id: string;
+  delta: number;
+  motivo: string;
+  nota: string | null;
+  creadoEn: string;
+  /** Nombre de quien lo hizo; null si fue automático (cobro, cancelación…). */
+  quien: string | null;
+}
+
+/** Fila de inventario: una variante con su producto, su stock y sus últimos movimientos. */
 export interface FilaInventario {
   varianteId: string;
   talla: string | null;
@@ -171,7 +182,14 @@ export interface FilaInventario {
   precio: number;
   esPreventa: boolean;
   stockActual: number;
+  /** Piezas apartadas en pedidos abiertos: el ajuste no puede dejar menos (0048). */
+  stockReservado: number;
+  /** Los últimos `ULTIMOS_MOVIMIENTOS`, del más nuevo al más viejo. */
+  movimientos: MovimientoInventario[];
 }
+
+/** Cuántos movimientos recientes se muestran por variante en el inventario. */
+export const ULTIMOS_MOVIMIENTOS = 5;
 
 interface VarianteInventarioRow {
   id: string;
@@ -186,31 +204,69 @@ interface VarianteInventarioRow {
     estado: EstadoProducto;
     es_preventa: boolean;
   } | null;
-  inventario: { stock_actual: number } | null;
+  inventario: { stock_actual: number; stock_reservado: number } | null;
+  movimientos_inventario:
+    | {
+        id: string;
+        delta: number;
+        motivo: string;
+        nota: string | null;
+        creado_en: string;
+        usuarios_admin: { nombre: string } | null;
+      }[]
+    | null;
+}
+
+/**
+ * Texto de búsqueda listo para un filtro `ilike` entre comillas de PostgREST:
+ * sin comillas, diagonales inversas ni comodines (`%`, `*`), y de 60 como máximo.
+ */
+function terminoInventario(q: string | null | undefined): string {
+  return (q ?? "").replace(/["\\%*]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
 }
 
 /**
  * Lista de variantes con su stock para el ajuste rápido del inventario.
- * Paginada vía `pagina` (0-indexada) y `porPagina`. Devuelve las filas de la
- * página y el total de variantes (count exact) para la paginación.
+ * Paginada vía `pagina` (0-indexada) y `porPagina`; `q` filtra por nombre del
+ * producto o SKU. Devuelve las filas de la página y el total (count exact)
+ * para la paginación. Los movimientos se leen con la sesión del personal (RLS
+ * `movimientos_inventario_admin_all`).
  */
 export async function listarInventario(
   pagina = 0,
   porPagina = 25,
+  q?: string,
 ): Promise<{ filas: FilaInventario[]; total: number; bajosTotal: number }> {
   const supabase = await createClient();
 
   const desde = paginaSegura(pagina) * porPagina;
   const hasta = desde + porPagina - 1;
 
-  const { data, error, count } = await supabase
+  let consulta = supabase
     .from("variantes")
     .select(
-      "id, talla, color, sku, precio_override, activo, productos(nombre, precio_base, estado, es_preventa), inventario(stock_actual)",
+      "id, talla, color, sku, precio_override, activo, productos(nombre, precio_base, estado, es_preventa), inventario(stock_actual, stock_reservado), movimientos_inventario(id, delta, motivo, nota, creado_en, usuarios_admin(nombre))",
       { count: "exact" },
     )
     .order("creado_en", { ascending: true })
-    .range(desde, hasta);
+    .order("creado_en", { referencedTable: "movimientos_inventario", ascending: false })
+    .limit(ULTIMOS_MOVIMIENTOS, { referencedTable: "movimientos_inventario" });
+
+  const termino = terminoInventario(q);
+  if (termino) {
+    // Por nombre del producto o por SKU: primero los productos que coinciden.
+    const { data: productos } = await supabase
+      .from("productos")
+      .select("id")
+      .ilike("nombre", `%${termino}%`)
+      .limit(200);
+    const ids = (productos ?? []).map((p) => p.id);
+    const filtros = [`sku.ilike."%${termino}%"`];
+    if (ids.length > 0) filtros.push(`producto_id.in.(${ids.join(",")})`);
+    consulta = consulta.or(filtros.join(","));
+  }
+
+  const { data, error, count } = await consulta.range(desde, hasta);
 
   if (error || !data) return { filas: [], total: 0, bajosTotal: 0 };
 
@@ -224,6 +280,15 @@ export async function listarInventario(
     precio: v.precio_override ?? v.productos?.precio_base ?? 0,
     esPreventa: v.productos?.es_preventa ?? false,
     stockActual: v.inventario?.stock_actual ?? 0,
+    stockReservado: v.inventario?.stock_reservado ?? 0,
+    movimientos: (v.movimientos_inventario ?? []).map((m) => ({
+      id: m.id,
+      delta: m.delta,
+      motivo: m.motivo,
+      nota: m.nota,
+      creadoEn: m.creado_en,
+      quien: m.usuarios_admin?.nombre ?? null,
+    })),
   }));
 
   // Conteo GLOBAL de variantes con stock bajo (no solo las de esta página), para

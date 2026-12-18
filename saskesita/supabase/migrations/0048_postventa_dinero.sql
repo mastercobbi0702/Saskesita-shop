@@ -105,6 +105,81 @@ end $$;
 -- <<< 0048 §1
 
 -- >>> 0048 §2 · Inventario sin recorte y regreso del paquete (FX-06, D11, D14)
+
+-- §2.1 · Ajuste de inventario (vigente en 0005:328). Antes recortaba con
+--        greatest(0, …) y la bitácora guardaba el delta PEDIDO, no el aplicado;
+--        bajar de lo apartado chocaba con chk_inventario_reservado_lte_actual
+--        (0017) y daba un error genérico. Ahora no recorta: rechaza con un
+--        código claro y la bitácora guarda exactamente lo que se aplicó.
+--        Sigue abierta a todo el personal (es_admin): la llegada de preventas
+--        la llama como auxiliar (registrar_llegada_producto → repartir_fila,
+--        0040:527). La pantalla y su acción son solo de administradora y
+--        almacén (D14).
+create or replace function public.ajustar_inventario(
+  p_variante_id uuid, p_delta int, p_motivo text default 'ajuste', p_nota text default null)
+returns jsonb
+language plpgsql
+security definer
+-- 0048: search_path vacío y nombres calificados (era `public`).
+set search_path = ''
+as $$
+declare
+  v_actual    int;
+  v_reservado int;
+  v_nuevo     int;
+  v_admin     uuid;
+  v_mov       uuid;
+begin
+  if not public.es_admin() then raise exception 'NO_AUTORIZADO'; end if;
+
+  -- 0048: motivos manuales cerrados; venta_web solo la mueve el cobro.
+  if p_motivo is null or p_motivo not in ('ajuste', 'reabasto', 'merma', 'venta_bazar') then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  -- 0048: distinto de cero, con tope, y el signo va con el motivo.
+  if p_delta is null or p_delta = 0 or p_delta not between -9999 and 9999
+     or (p_motivo = 'reabasto' and p_delta < 0)
+     or (p_motivo in ('merma', 'venta_bazar') and p_delta > 0) then
+    raise exception 'DELTA_INVALIDO';
+  end if;
+
+  -- 0048: se lee y se bloquea la fila antes de decidir (era un update directo).
+  select i.stock_actual, i.stock_reservado into v_actual, v_reservado
+    from public.inventario i
+   where i.variante_id = p_variante_id
+     for update;
+  if not found then raise exception 'VARIANTE_INEXISTENTE'; end if;
+
+  -- 0048: sin recorte silencioso (era greatest(0, stock_actual + p_delta)).
+  v_nuevo := v_actual + p_delta;
+  if v_nuevo < 0 then raise exception 'STOCK_INSUFICIENTE'; end if;
+  if v_nuevo < v_reservado then raise exception 'STOCK_APARTADO'; end if;
+
+  update public.inventario
+     set stock_actual = v_nuevo, actualizado_en = now()
+   where variante_id = p_variante_id;
+
+  select ua.id into v_admin
+    from public.usuarios_admin ua
+   where ua.auth_user_id = (select auth.uid())
+   limit 1;
+  -- 0048: la bitácora guarda el delta APLICADO y la nota limpia, de 300 como máximo.
+  insert into public.movimientos_inventario (variante_id, delta, motivo, usuario_admin_id, nota)
+  values (p_variante_id, p_delta, p_motivo::public.motivo_movimiento, v_admin,
+          left(nullif(btrim(p_nota), ''), 300))
+  returning id into v_mov;
+
+  -- 0048: se conserva la llave stock_actual; se agregan ok, stock_reservado y movimiento_id.
+  return jsonb_build_object(
+    'ok', true,
+    'stock_actual', v_nuevo,
+    'stock_reservado', v_reservado,
+    'movimiento_id', v_mov);
+end;
+$$;
+revoke all on function public.ajustar_inventario(uuid, int, text, text) from public, anon, authenticated;
+grant execute on function public.ajustar_inventario(uuid, int, text, text) to authenticated;
+
 -- <<< 0048 §2
 
 -- >>> 0048 §3 · Cancelar desde el panel con causas cerradas (C/H17, D9, D10)

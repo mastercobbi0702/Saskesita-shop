@@ -1,16 +1,22 @@
+import "./helpers/setup-ws";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { ipDePrueba } from "./helpers/acceso";
+import { credencialesPresentes } from "./helpers/entorno";
+import { sql } from "./helpers/pedido-y-pago";
+import { crearVariante, inventarioDe, limpiarTodo } from "./helpers/siembra";
 
 /**
  * Pruebas E2E de Inventario del panel (`/panel/inventario`) con sesión de
  * administradora. Corren en el proyecto `admin` (reutiliza la sesión de
  * `auth.setup.ts`).
  *
- * REGLA DE ORO: NO MUTAR la base de datos. NO se guarda ningún ajuste de stock.
- * Se verifica la estructura de la lista, la presencia de los controles de ajuste
- * rápido y el resaltado de stock bajo. El stepper +/− y el selector de motivo
- * son estado LOCAL del componente; manipularlos no toca la BD mientras no se
- * pulse "Guardar" (cosa que estas pruebas NO hacen).
+ * REGLA DE ORO: las pruebas de estructura NO MUTAN la base de datos. Verifican
+ * la lista, los controles de ajuste rápido y el resaltado de stock bajo; el
+ * stepper +/−, el motivo y la nota son estado LOCAL del componente y no tocan
+ * la BD mientras no se pulse «Guardar». La única que guarda («guarda un
+ * ajuste», B4 T1) lo hace sobre una variante que siembra ella misma y que
+ * `limpiarTodo()` borra al final.
  */
 
 const UMBRAL_BAJO = 3;
@@ -125,5 +131,69 @@ test.describe("Panel · Inventario (/panel/inventario)", () => {
     // Nada se guardó: el cambio sigue pendiente y no hay «✓ Guardado».
     await expect(primera.getByText("(+1)")).toBeVisible();
     await expect(primera.getByText("✓ Guardado")).toHaveCount(0);
+  });
+});
+
+test.describe("Panel · Inventario · guardar (B4 T1, 0048 §2)", () => {
+  test.skip(!credencialesPresentes(), "Necesita Supabase local.");
+  test.afterAll(async () => {
+    await limpiarTodo();
+  });
+
+  test("guarda un ajuste", async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
+    const v = await crearVariante({ precio: 300, stock: 2 });
+    const [{ sku }] = await sql<{ sku: string }>("select sku from public.variantes where id = $1", [
+      v.varianteId,
+    ]);
+
+    // 1. La busca por SKU: sale solo ella.
+    await page.goto(`/panel/inventario?q=${encodeURIComponent(sku)}`);
+    const renglon = renglones(page);
+    await expect(renglon).toHaveCount(1);
+    await expect(renglon).toContainText(sku);
+    await page.waitForLoadState("networkidle");
+
+    // 2. +3 por reabasto con la nota «Llegó caja».
+    for (let i = 0; i < 3; i++) await renglon.getByRole("button", { name: "Sumar uno" }).click();
+    await renglon.getByLabel("Motivo").selectOption("reabasto");
+    await renglon.getByLabel("Nota").fill("Llegó caja");
+    await expect(renglon.getByRole("status", { name: "Stock resultante" })).toHaveText("5");
+    await renglon.getByRole("button", { name: "Guardar" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Sí, ajustar" }).click();
+
+    // 3. En pantalla dice 5.
+    await expect(renglon.getByText("✓ Guardado")).toBeVisible();
+    await expect(renglon.getByRole("status", { name: "Stock resultante" })).toHaveText("5");
+
+    // 4. En la base: el stock y un movimiento con delta 3, el motivo y la nota.
+    expect(await inventarioDe(v.varianteId)).toEqual({ stock_actual: 5, stock_reservado: 0 });
+    expect(
+      await sql<{ delta: number; motivo: string; nota: string | null }>(
+        `select delta, motivo::text as motivo, nota from public.movimientos_inventario
+          where variante_id = $1`,
+        [v.varianteId],
+      ),
+    ).toEqual([{ delta: 3, motivo: "reabasto", nota: "Llegó caja" }]);
+
+    // 5. −10 por merma: no hay tantas piezas, Guardar se deshabilita y no se toca nada.
+    await renglon.getByLabel("Motivo").selectOption("merma");
+    for (let i = 0; i < 10; i++) await renglon.getByRole("button", { name: "Restar uno" }).click();
+    await expect(renglon.getByRole("alert")).toContainText("No hay tantas piezas");
+    await expect(renglon.getByRole("button", { name: "Guardar" })).toBeDisabled();
+    expect((await inventarioDe(v.varianteId)).stock_actual).toBe(5);
+
+    // Al recargar: el stock en 5 y el movimiento en «Últimos movimientos».
+    await page.reload();
+    await expect(
+      renglon.getByText("Stock", { exact: true }).locator("xpath=following-sibling::span[1]"),
+    ).toHaveText("5");
+    await renglon.getByText("Últimos movimientos").click();
+    const ultimos = renglon.getByRole("list", { name: "Últimos movimientos" });
+    await expect(ultimos.getByRole("listitem")).toHaveCount(1);
+    await expect(ultimos.getByRole("listitem")).toContainText("+3");
+    await expect(ultimos.getByRole("listitem")).toContainText("Reabasto");
+    await expect(ultimos.getByRole("listitem")).toContainText("Llegó caja");
   });
 });
