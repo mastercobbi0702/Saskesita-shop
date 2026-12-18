@@ -54,6 +54,30 @@ describe.skipIf(!credencialesPresentes())("Invariantes I1–I9 (supabase/snippet
     });
   });
 
+  it("I3 · el comprobante que el panel adjunta tras 8 de la clienta no es violación (0047 §2: el panel no tiene el tope de 8)", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("set local lock_timeout = '5s'");
+      await c.query("set local session_replication_role = replica");
+      // 8 de la clienta en 3 rondas de «monto incompleto» y el 9.º, del panel, en revisión.
+      await c.query(
+        `insert into public.comprobantes (pago_id, archivo_url, origen, estado_revision, ronda,
+                                          tipo_rechazo, motivo_rechazo)
+         select $1, $2 || g, 'cuenta', 'rechazado', (g + 2) / 3, 'monto_incompleto', 'Falta una parte del monto.'
+           from generate_series(1, 8) g`,
+        [p.i3.pagoId, `${MARCA}/i3panel/${p.i3.pagoId}-`],
+      );
+      await c.query(
+        `insert into public.comprobantes (pago_id, archivo_url, origen, estado_revision, ronda)
+         values ($1, $2, 'panel', 'en_revision', 4)`,
+        [p.i3.pagoId, `${MARCA}/i3panel/${p.i3.pagoId}-panel`],
+      );
+      // Lo que haría el trigger con el comprobante en revisión (I1).
+      await c.query("update public.pedidos set estado = 'por_validar' where id = $1", [p.i3.id]);
+      const v = await violacionesInvariantes(inicio, c);
+      expect(v.filter((x) => x.clave === p.i3.numero)).toEqual([]);
+    });
+  });
+
   const CASOS: [string, string, (c: Client) => Promise<string>][] = [
     ["I1", "por_validar sin comprobante", async (c) => {
       await c.query("update public.pedidos set estado = 'por_validar' where id = $1", [p.i1a.id]);
@@ -77,6 +101,16 @@ describe.skipIf(!credencialesPresentes())("Invariantes I1–I9 (supabase/snippet
         `insert into public.comprobantes (pago_id, archivo_url, origen, estado_revision, ronda)
          select $1, $2 || g, 'panel', 'en_revision', 1 from generate_series(1, 4) g`,
         [p.i3.pagoId, `${MARCA}/i3/${p.i3.pagoId}-`],
+      );
+      return p.i3.numero;
+    }],
+    ["I3", "nueve comprobantes de la clienta", async (c) => {
+      await c.query(
+        `insert into public.comprobantes (pago_id, archivo_url, origen, estado_revision, ronda,
+                                          tipo_rechazo, motivo_rechazo)
+         select $1, $2 || g, 'cuenta', 'rechazado', (g + 2) / 3, 'monto_incompleto', 'Falta una parte del monto.'
+           from generate_series(1, 9) g`,
+        [p.i3.pagoId, `${MARCA}/i3cuenta/${p.i3.pagoId}-`],
       );
       return p.i3.numero;
     }],

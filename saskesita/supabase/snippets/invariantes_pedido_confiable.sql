@@ -39,14 +39,17 @@ select 'I2', pe.numero, count(*) || ' pagos ' || x.grupo || ' pendientes'
  group by pe.numero, x.grupo
 having count(*) > 1
 union all
--- I3: a lo sumo 3 comprobantes en revisión y 8 en total por pago.
+-- I3: a lo sumo 3 comprobantes en revisión y 8 de la clienta por pago. Desde la 0047 (§2) el
+--     panel adjunta sin el tope de 8: los de origen 'panel' no cuentan para ese tope.
 select 'I3', pe.numero, 'pago ' || left(g.id::text, 8) || ': '
-       || count(*) filter (where co.estado_revision = 'en_revision') || ' en revisión y ' || count(*) || ' en total'
+       || count(*) filter (where co.estado_revision = 'en_revision') || ' en revisión y '
+       || count(*) filter (where co.origen is distinct from 'panel') || ' de la clienta'
   from public.comprobantes co
   join public.pagos g on g.id = co.pago_id
   join public.pedidos pe on pe.id = g.pedido_id
  group by pe.numero, g.id
-having count(*) filter (where co.estado_revision = 'en_revision') > 3 or count(*) > 8
+having count(*) filter (where co.estado_revision = 'en_revision') > 3
+    or count(*) filter (where co.origen is distinct from 'panel') > 8
 union all
 -- I4: stock_reservado = lo que sostienen los pedidos + las piezas apartadas.
 select 'I4', d.variante_id::text, 'reservado ' || d.reservado || ', esperado ' || d.esperado
