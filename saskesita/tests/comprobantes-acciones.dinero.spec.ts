@@ -39,7 +39,7 @@ const hoyCentro = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Me
 
 /** Texto del chip «No aparece en mi cuenta» (revision-rapida.ts), el que lee la clienta. */
 const NO_APARECE =
-  "La transferencia no aparece en nuestra cuenta. Revisa con tu banco que se haya completado y sube el comprobante de nuevo.";
+  "La transferencia no aparece en nuestra cuenta. Revisa con tu banco que se haya completado.";
 
 test.describe("E2E · Comprobantes (acciones de ronda)", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");

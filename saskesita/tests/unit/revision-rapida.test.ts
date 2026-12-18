@@ -17,11 +17,13 @@ describe("revisión rápida", () => {
   it("lo que antes se cerraba sin aviso ahora se rechaza con un motivo que la clienta lee (B3 T10, A/H2)", () => {
     const texto = (chip: string) => MOTIVOS_RECHAZO.find((m) => m.chip === chip)?.texto;
     expect(texto("No aparece en mi cuenta")).toBe(
-      "La transferencia no aparece en nuestra cuenta. Revisa con tu banco que se haya completado y sube el comprobante de nuevo.",
+      "La transferencia no aparece en nuestra cuenta. Revisa con tu banco que se haya completado.",
     );
-    expect(texto("Es de otro pedido")).toBe(
-      "Este comprobante ya lo usamos para otro pedido. Sube el de la transferencia de este pedido.",
-    );
+    expect(texto("Es de otro pedido")).toBe("Este comprobante ya lo usamos para otro pedido.");
+  });
+
+  it("ningún motivo le ordena subir otro: eso lo dice la frase de alrededor, según le queden intentos (B3-bis T19)", () => {
+    for (const m of MOTIVOS_RECHAZO) expect(m.texto, m.chip).not.toMatch(/\bs[uú]b/i);
   });
 
   it("«El monto no coincide» marca «Falta dinero» (A.5, COH-19): un pago de menos no gasta un intento de la clienta", () => {

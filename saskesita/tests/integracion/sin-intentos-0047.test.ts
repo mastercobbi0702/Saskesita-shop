@@ -2,8 +2,8 @@
  * B3 T1 · Cimientos de «sin intentos» (A/H3; T&C 4.5): la 0047 §1.
  *
  * - `pagos.clienta_escribio_en`: la marca «Me escribió a tiempo» (D3). Nace null.
- * - `plazos.sin_intentos_espera_horas = 72`: tras el último rechazo, la tienda
- *   espera 72 h más antes de cancelar sola (D2).
+ * - `plazos.sin_intentos_espera_horas = 72`: cuando la clienta ya no puede subir,
+ *   la tienda espera 72 h después de vencer el plazo antes de cancelar sola (D2).
  * - `_pago_sin_subida(pago)`: la clienta ya no puede subir otro comprobante a ese
  *   pago (espejo del LIMITE_COMPROBANTES de `_pago_subible`): 3 rondas rechazadas
  *   que no son «monto incompleto», u 8 comprobantes en total.
@@ -21,6 +21,11 @@
  * si la clienta ya no puede subir, espera 72 h tras el plazo (D2). El aviso
  * cancelado_plazo dice cuántas rondas se rechazaron y si se quedó sin intentos
  * (A/H2), para que el correo no diga «no recibimos tu comprobante» si sí lo subió.
+ *
+ * B3-bis T19 · cancelado_plazo lleva además `subio` si el pago inicial tiene algún
+ * comprobante (también si todas sus rondas fueron de «monto incompleto» o se
+ * archivaron), y el aviso comprobante_rechazado lleva `sin_subida` si con ese
+ * rechazo la clienta ya no puede subir aunque le queden intentos (8 comprobantes).
  *
  * B3 T8 · La vista «Esperando pago» (`v_pagos_esperando`) lleva la marca
  * (`clienta_escribio_en`) y `sin_subida` (A/H3), para que el panel señale los
@@ -412,6 +417,7 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
       tardio_hasta: expect.any(String),
       rondas_rechazadas: 3,
       sin_intentos: true,
+      subio: true,
     });
   }, 60_000);
 
@@ -437,15 +443,63 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
     await vencerPago(p.pagoId, 1);
 
     expect(await liberarHastaCancelar(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "plazo" });
-    expect(await datosCancelado(p.id)).toEqual({ tardio_hasta: expect.any(String), rondas_rechazadas: 1 });
+    expect(await datosCancelado(p.id)).toEqual({ tardio_hasta: expect.any(String), rondas_rechazadas: 1, subio: true });
   }, 60_000);
 
-  it("sin rechazos: cancelado_plazo lleva solo tardio_hasta, como antes", async () => {
+  it("nunca subió nada: cancelado_plazo lleva solo tardio_hasta, como antes (sin subio)", async () => {
     const p = await pedidoConReserva();
     await vencerPago(p.pagoId, 1);
 
     expect(await liberarHastaCancelar(p.id)).toHaveProperty("estado", "cancelado");
-    expect(await datosCancelado(p.id)).toEqual({ tardio_hasta: expect.any(String) });
+    const datos = await datosCancelado(p.id);
+    expect(datos).toEqual({ tardio_hasta: expect.any(String) });
+    expect(datos).not.toHaveProperty("subio");
+  }, 60_000);
+
+  // ── B3-bis T19 (c) · el correo no dice «no recibimos tu comprobante» si sí lo subió ──
+
+  it("3 rondas de «monto incompleto» y vencido hace 1 h: se cancela al vencer, sin espera; datos trae subio y no rondas_rechazadas", async () => {
+    const p = await pedidoConReserva();
+    for (let i = 0; i < 3; i++) await rondaRechazada(p.pagoId, "monto_incompleto");
+    expect(await sinSubida(p.pagoId), "3 comprobantes de monto incompleto no la dejan sin intentos").toBe(false);
+    await vencerPago(p.pagoId, 1);
+
+    expect(await liberarHastaCancelar(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "plazo" });
+    const datos = await datosCancelado(p.id);
+    expect(datos).toEqual({ tardio_hasta: expect.any(String), subio: true });
+    expect(datos).not.toHaveProperty("rondas_rechazadas");
+    expect(datos).not.toHaveProperty("sin_intentos");
+  }, 60_000);
+
+  it("8 comprobantes sin 3 rechazos y vencido hace 1 h: sigue pendiente_pago (espera de 72 h)", async () => {
+    const p = await pedidoConReserva();
+    await rondaRechazada(p.pagoId, "monto_incompleto", 3);
+    await rondaRechazada(p.pagoId, "monto_incompleto", 3);
+    await rondaRechazada(p.pagoId, "monto_incompleto", 2);
+    expect(await sinSubida(p.pagoId), "8 comprobantes").toBe(true);
+    await vencerPago(p.pagoId, 1);
+
+    await liberar();
+
+    expect(await pedidoDe(p.id), "espera 72 h tras el plazo").toHaveProperty("estado", "pendiente_pago");
+    expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 5, stock_reservado: 1 });
+    expect((await avisosDe(p.id)).map((a) => a.tipo)).not.toContain("cancelado_plazo");
+  }, 60_000);
+
+  it("comprobante_rechazado lleva sin_subida cuando el rechazo llega a 8 comprobantes aunque le queden intentos", async () => {
+    const p = await nuevoPedido();
+    await rondaRechazada(p.pagoId, "monto_incompleto", 3);
+    await rondaRechazada(p.pagoId, "monto_incompleto", 3);
+    const rechazos = async () =>
+      (await avisosDe(p.id)).filter((a) => a.tipo === "comprobante_rechazado").map((a) => a.datos);
+    expect((await rechazos()).map((d) => d.sin_subida), "6 comprobantes: todavía puede subir").toEqual([
+      undefined,
+      undefined,
+    ]);
+
+    await rondaRechazada(p.pagoId, "otro", 2);
+    const ultimo = (await rechazos()).at(-1);
+    expect(ultimo).toMatchObject({ intentos_restantes: 2, sin_subida: true });
   }, 60_000);
 
   // ── T8 · «Esperando pago» lleva la marca y el «sin intentos» (A/H3) ──

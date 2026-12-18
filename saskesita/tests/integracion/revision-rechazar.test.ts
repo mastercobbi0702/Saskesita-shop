@@ -182,7 +182,7 @@ describe.skipIf(!HAY_DB)("3b · rechazar_revision y cerrar_revision_sin_aviso", 
 
   /** Texto del chip «No aparece en mi cuenta» (B3 T10). */
   const NO_APARECE =
-    "La transferencia no aparece en nuestra cuenta. Revisa con tu banco que se haya completado y sube el comprobante de nuevo.";
+    "La transferencia no aparece en nuestra cuenta. Revisa con tu banco que se haya completado.";
 
   const cerrar = (quien: UsuarioPrueba, pagoId: string, motivo: string) =>
     quien.sb.rpc("cerrar_revision_sin_aviso", {

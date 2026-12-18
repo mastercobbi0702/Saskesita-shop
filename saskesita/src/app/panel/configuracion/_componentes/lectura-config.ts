@@ -148,7 +148,8 @@ const ETIQUETA_PLAZO: Record<string, string> = {
   retraso_dias: "Retraso que abre la compensación (días)",
   enlace_dias: "Vigencia del enlace de «Mi pedido» (días)",
   max_rechazos: "Rechazos de comprobante permitidos",
-  sin_intentos_espera_horas: "Espera tras el último rechazo antes de cancelar (horas)",
+  // Cuenta desde que vence el plazo (vence_en + 72 h, 0047 §4), no desde el último rechazo.
+  sin_intentos_espera_horas: "Espera después de vencer el plazo, cuando ya no le quedan intentos (horas)",
   devolucion_envio_dias_habiles: "Para mandar una devolución (días hábiles)",
   reembolso_dias_habiles: "Para transferir un reembolso (días hábiles)",
   retraso_oferta_dias_habiles: "La propuesta de retraso sale sola (días hábiles)",

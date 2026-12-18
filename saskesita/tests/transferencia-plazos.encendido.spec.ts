@@ -194,7 +194,7 @@ test.describe("E2E · plazos de la transferencia con la tienda encendida (B3 T15
       const avisos = await avisosDe(p.id, ["cancelado_plazo"]);
       expect(avisos).toHaveLength(1);
       expect(avisos[0]).toMatchObject({ clave_idem: `cancel_plazo:${p.id}`, descartado_en: null });
-      expect(avisos[0].datos).toEqual({ tardio_hasta: expect.any(String), rondas_rechazadas: 1 });
+      expect(avisos[0].datos).toEqual({ tardio_hasta: expect.any(String), rondas_rechazadas: 1, subio: true });
       const tardioHasta = avisos[0].datos.tardio_hasta as string;
 
       await page.reload();

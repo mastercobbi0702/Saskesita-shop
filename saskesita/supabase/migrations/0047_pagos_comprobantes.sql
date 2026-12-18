@@ -5,21 +5,23 @@
 -- Qué cambia y por qué (cada tarea del bloque amplía este mismo archivo; hay
 -- una sola redefinición de cada función, marcada con `-- 0047:`):
 -- - §1 · A/H3 (cimientos de «sin intentos», T&C 4.5): la marca «Me escribió a
---   tiempo» (pagos.clienta_escribio_en, D3), la espera tras el último rechazo
---   antes de cancelar sola (plazos.sin_intentos_espera_horas = 72, D2) y
---   _pago_sin_subida, que dice si la clienta ya no puede subir otro
---   comprobante a ese pago.
+--   tiempo» (pagos.clienta_escribio_en, D3), la espera después de vencer el
+--   plazo, cuando ya no le quedan intentos, antes de cancelar sola
+--   (plazos.sin_intentos_espera_horas = 72, D2) y _pago_sin_subida, que dice
+--   si la clienta ya no puede subir otro comprobante a ese pago.
 -- - §2 · A/H3 (V4): tras 3 rechazos u 8 comprobantes la clienta ya no puede
 --   subir, pero la administradora adjunta desde el panel el comprobante bueno
 --   (T&C 4.5). El tope de 3 en revisión sigue para todos.
 -- - §3 · A/H3 (D3): registrar_clienta_escribio, la RPC del panel que pone la
 --   marca «Me escribió a tiempo» en el pago inicial sin intentos.
 -- - §4 · A/H3 y A/H2: liberar_reservas_vencidas no cancela un pedido con la
---   marca, espera 72 h tras el plazo si la clienta ya no puede subir, y
---   cancelado_plazo dice cuántas rondas se rechazaron y si se quedó sin intentos.
+--   marca, espera 72 h después de vencer el plazo si la clienta ya no puede
+--   subir, y cancelado_plazo dice cuántas rondas se rechazaron, si se quedó sin
+--   intentos y si subió algún comprobante.
 -- - §5 · A/H2 (V3, V6): «Cerrar sin aviso» solo en tardíos y con «duplicado» o
 --   «no_corresponde»; el rechazo de un tardío avisa con su ventana de 7 días, no
---   con el plazo vencido, y el 3.er rechazo encola el recordatorio «escríbenos».
+--   con el plazo vencido, dice si la clienta ya no puede subir (sin_subida) y
+--   el rechazo que la deja sin intentos encola el recordatorio «escríbenos».
 -- - §6 · A/H3 (V6, D6): la premisa de los avisos de pedido no deja salir el
 --   «súbelo» ni «Te dimos más tiempo» a quien ya no puede subir (salvo el plazo
 --   nuevo de preventa, datos.plazo_nuevo), ni recordatorio con la marca.
@@ -63,9 +65,10 @@ alter table public.pagos add column if not exists clienta_escribio_en timestampt
 comment on column public.pagos.clienta_escribio_en is
   'Marca «Me escribió a tiempo» (0047, D3): hora en que la clienta escribió antes del plazo; con ella no se cancela sola.';
 
--- D2: tras el último rechazo la tienda espera 72 h más antes de cancelar sola.
--- No pisa un valor ya ajustado. Todo uso lleva coalesce(…, 72): _plazo da null
--- si falta la clave.
+-- D2: cuando la clienta ya no puede subir, la tienda espera 72 h después de
+-- vencer el plazo (vence_en + 72 h, §4) antes de cancelar sola; no cuenta desde
+-- el último rechazo. No pisa un valor ya ajustado. Todo uso lleva
+-- coalesce(…, 72): _plazo da null si falta la clave.
 update public.configuracion
    set valor = valor || '{"sin_intentos_espera_horas": 72}'::jsonb
  where clave = 'plazos' and not (valor ? 'sin_intentos_espera_horas');
@@ -263,9 +266,12 @@ grant execute on function public.registrar_clienta_escribio(uuid, timestamptz, t
 -- Copia completa de la 0036 (B4); los cambios van marcados con `-- 0047:`.
 -- - Con la marca «Me escribió a tiempo» el pedido nunca se cancela solo (D3).
 -- - Si la clienta ya no puede subir (3 rechazos u 8 comprobantes), espera
---   plazos.sin_intentos_espera_horas (72 h) tras el plazo antes de cancelar (D2).
--- - cancelado_plazo dice cuántas rondas se rechazaron y si se quedó sin intentos
---   (A/H2): sin rechazos, datos sigue siendo solo {tardio_hasta}.
+--   plazos.sin_intentos_espera_horas (72 h) después de vencer el plazo antes de
+--   cancelar (D2).
+-- - cancelado_plazo dice cuántas rondas se rechazaron, si se quedó sin intentos
+--   y si subió algún comprobante (subio; B3-bis T19), para que el correo no
+--   diga «no recibimos tu comprobante» (A/H2). Si nunca subió nada, datos
+--   sigue siendo solo {tardio_hasta}.
 create or replace function public.liberar_reservas_vencidas()
 returns int
 language plpgsql
@@ -280,11 +286,13 @@ declare
   v_bloq    int;
   v_horas_t int := public._plazo('transferencia_horas')::int;
   v_horas_m int := public._plazo('mercadopago_horas')::int;
-  -- 0047: espera tras el plazo cuando la clienta ya no puede subir (D2), y lo
-  -- que el aviso cuenta del pago inicial.
+  -- 0047: espera después de vencer el plazo cuando la clienta ya no puede subir
+  -- (D2), y lo que el aviso cuenta del pago inicial.
   v_espera   int := coalesce(public._plazo('sin_intentos_espera_horas'), 72)::int;
   v_pago_ini uuid;
   v_rech     int;
+  v_sin      boolean;
+  v_subio    boolean;
 begin
   for r_pedido in
     select p.id, p.metodo_pago
@@ -370,7 +378,8 @@ begin
 
       -- 0047: (A/H2) lo que cuenta el aviso, del pago inicial de transferencia
       -- (contado o anticipo, el más reciente): sus rondas rechazadas que gastan
-      -- intento (no «monto incompleto»). Se toma antes de cancelar.
+      -- intento (no «monto incompleto»), si se quedó sin intentos y si subió
+      -- algún comprobante, de cualquier estado (B3-bis T19). Se toma antes de cancelar.
       select g.id into v_pago_ini
         from public.pagos g
        where g.pedido_id = r_pedido.id and g.estado = 'pendiente'
@@ -382,6 +391,8 @@ begin
         from public.comprobantes c
        where c.pago_id = v_pago_ini and c.estado_revision = 'rechazado'
          and coalesce(c.tipo_rechazo, 'otro') <> 'monto_incompleto';
+      v_sin := v_pago_ini is not null and public._pago_sin_subida(v_pago_ini);
+      v_subio := exists (select 1 from public.comprobantes c where c.pago_id = v_pago_ini);
 
       -- Libera la reserva de contado solo si el pedido aún la sostiene (0033),
       -- en orden de variante_id (§3.1).
@@ -420,14 +431,15 @@ begin
       perform set_config('saskesita.aviso_especifico', 'off', true);
 
       -- Mercado Pago no tiene pago tardío por comprobante: sin tardio_hasta.
-      -- 0047: (A/H2) más rondas_rechazadas y sin_intentos; sin rechazos, solo
-      -- {tardio_hasta}, como antes.
+      -- 0047: (A/H2) más rondas_rechazadas, sin_intentos y subio; si nunca subió
+      -- nada, solo {tardio_hasta}, como antes.
       perform public._encolar_aviso(r_pedido.id, 'cancelado_plazo', 'clienta',
         jsonb_strip_nulls(jsonb_build_object(
           'tardio_hasta', case when r_pedido.metodo_pago <> 'mercadopago'
                                then now() + make_interval(days => public._plazo('tardio_dias')::int) end,
           'rondas_rechazadas', nullif(v_rech, 0),
-          'sin_intentos', case when v_pago_ini is not null and public._pago_sin_subida(v_pago_ini) then true end)),
+          'sin_intentos', case when v_sin then true end,
+          'subio', case when v_subio then true end)),
         'cancel_plazo:' || r_pedido.id, now() + interval '48 hours');
 
       v_cont := v_cont + 1;
@@ -448,7 +460,8 @@ revoke all on function public.liberar_reservas_vencidas() from public, anon, aut
 -- Copias completas de la 0036 §G (G1 y G2); los cambios van marcados con `-- 0047:`.
 -- - rechazar_revision: en un tardío el aviso lleva la ventana de 7 días
 --   (tardio, tardio_hasta) y no el plazo ya vencido (D8); en un pedido cancelado
---   nunca lleva vence_en. Si con este rechazo la clienta se queda sin intentos,
+--   nunca lleva vence_en. Si con este rechazo la clienta ya no puede subir (3
+--   rechazos u 8 comprobantes), el aviso lo dice (sin_subida; B3-bis T19) y se
 --   encola el recordatorio «escríbenos» (datos.sin_subida) 24 h antes del plazo.
 -- - cerrar_revision_sin_aviso: solo en un pedido ya cancelado (SOLO_TARDIOS) y
 --   solo con «duplicado» o «no_corresponde» (D1). «No aparece en mi estado de
@@ -561,13 +574,16 @@ begin
      and coalesce(tipo_rechazo, 'otro') <> 'monto_incompleto';
 
   -- 0047: en un pedido cancelado el aviso no lleva vence_en (ya venció); si es
-  -- tardío lleva la ventana (tardio, tardio_hasta) para subir otro.
+  -- tardío lleva la ventana (tardio, tardio_hasta) para subir otro. sin_subida:
+  -- ya no puede subir aunque le queden intentos (8 comprobantes); el correo no le
+  -- pide subir otro (B3-bis T19).
   perform public._encolar_aviso(v_pago.pedido_id, 'comprobante_rechazado', 'clienta',
     jsonb_strip_nulls(jsonb_build_object('pago_id', p_pago_id, 'motivo', v_motivo,
                                          'vence_en', case when v_estado <> 'cancelado' then v_vence end,
                                          'intentos_restantes', v_restantes, 'faltante', v_faltante,
                                          'tardio', case when v_tardio_hasta is not null then true end,
-                                         'tardio_hasta', v_tardio_hasta)),
+                                         'tardio_hasta', v_tardio_hasta,
+                                         'sin_subida', case when public._pago_sin_subida(p_pago_id) then true end)),
     'rech:' || p_pago_id || ':' || v_num, now() + interval '48 hours');
 
   -- 0047 (V6): con este rechazo la clienta ya no puede subir (3 rechazos u 8

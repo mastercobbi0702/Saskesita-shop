@@ -88,6 +88,15 @@ const intentos = (n: number) => (n === 1 ? "Te queda 1 intento." : `Te quedan ${
 const tercerRechazo = (cuando: string) =>
   `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${cuando}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
 
+/**
+ * Lo que sigue si ya había transferido, igual que «Mi pedido» (LoQueSigue, `queSigue`):
+ * cancelado por plazo, reactivamos si hay piezas (T&C 4.7); si no, devolvemos o saldo a favor.
+ */
+const queSigueTardio = (origen: string | null | undefined) =>
+  origen === "plazo"
+    ? "si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor."
+    : "te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.";
+
 /** «No pudimos aceptar tu comprobante: {motivo}.» El motivo libre del panel puede venir sin punto. */
 const noAceptado = (motivo: string | undefined) => {
   const m = (motivo ?? "").trim();
@@ -139,9 +148,13 @@ export const comprobante_rechazado: Plantilla = (r) => {
     faltante?: number;
     tardio?: boolean;
     tardio_hasta?: string;
+    sin_subida?: boolean;
   };
   const faltante = Number(d.faltante ?? 0);
   const restantes = d.intentos_restantes;
+  // Ya no puede subir: 3 rechazos, u 8 comprobantes aunque le queden intentos (0047, datos.sin_subida).
+  // Entonces nada le pide subir otro ni el resto (B3-bis T19), como en «Mi pedido».
+  const sinSubida = restantes === 0 || d.sin_subida === true;
   const asunto = `Necesitamos otro comprobante · ${num(r)}`;
   const titulo = "Revisamos tu comprobante";
   // 0047 (V3, D8): el pedido ya estaba cancelado (tardío). La BD no manda vence_en (ya venció)
@@ -151,25 +164,29 @@ export const comprobante_rechazado: Plantilla = (r) => {
     return {
       asunto,
       titulo,
-      parrafos:
-        hasta && faltante > 0
-          ? [`Recibimos ${pesos((r.pago?.monto ?? 0) - faltante)}; faltan ${pesos(faltante)}. Sube el comprobante del resto antes del ${hasta}.`]
-          : hasta && restantes !== 0
-            ? [
+      parrafos: !hasta
+        ? [noAceptado(d.motivo), "Si sí nos transferiste, escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero."]
+        : sinSubida
+          ? // B3-bis T19: lo mismo que «Mi pedido» en ese estado (D4/D7/D9, T&C 4.7).
+            [
+              noAceptado(d.motivo),
+              `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${hasta} con tu comprobante: ${queSigueTardio(r.pedido?.cancelado_origen)}`,
+            ]
+          : faltante > 0
+            ? [`Recibimos ${pesos((r.pago?.monto ?? 0) - faltante)}; faltan ${pesos(faltante)}. Sube el comprobante del resto antes del ${hasta}.`]
+            : [
                 noAceptado(d.motivo),
                 `Si ya nos habías transferido, sube otro en «Mi pedido» antes del ${hasta}.${restantes == null ? "" : ` ${intentos(restantes)}`}`,
-              ]
-            : [noAceptado(d.motivo), "Si sí nos transferiste, escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero."],
+              ],
     };
   }
   const vence = d.vence_en ?? r.pago?.vence_en ?? null;
   const cuando = vence ? fechaHora(vence) : "la fecha que ves en «Mi pedido»";
-  const parrafos =
-    faltante > 0
+  const parrafos = sinSubida
+    ? [noAceptado(d.motivo), tercerRechazo(cuando)]
+    : faltante > 0
       ? [`Recibimos ${pesos((r.pago?.monto ?? 0) - faltante)}; faltan ${pesos(faltante)}. Sube el comprobante del resto antes del ${cuando}.`]
-      : restantes === 0
-        ? [noAceptado(d.motivo), tercerRechazo(cuando)]
-        : [noAceptado(d.motivo), `Sube otro antes del ${cuando}.${restantes == null ? "" : ` ${intentos(restantes)}`}`];
+      : [noAceptado(d.motivo), `Sube otro antes del ${cuando}.${restantes == null ? "" : ` ${intentos(restantes)}`}`];
   return {
     asunto,
     titulo,
@@ -214,7 +231,7 @@ export const plazo_extendido: Plantilla = (r) => {
 };
 
 export const cancelado_plazo: Plantilla = (r) => {
-  const d = r.datos as { tardio_hasta?: string; rondas_rechazadas?: number; sin_intentos?: boolean };
+  const d = r.datos as { tardio_hasta?: string; rondas_rechazadas?: number; sin_intentos?: boolean; subio?: boolean };
   const tardio = d.tardio_hasta;
   if (r.pedido?.metodo_pago === "contra_entrega")
     return {
@@ -228,13 +245,14 @@ export const cancelado_plazo: Plantilla = (r) => {
       ]),
     };
   const vence = r.pago?.vence_en ? fechaHora(r.pago.vence_en) : "plazo";
-  const siguen = "si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.";
+  const siguen = queSigueTardio("plazo");
   return {
     asunto: `Cancelamos tu pedido ${num(r)}`,
     titulo: "Venció el plazo para pagar",
     parrafos: sinVacios([
-      // 0047 (A/H2): si subió comprobantes y se rechazaron, no decimos «no recibimos tu comprobante».
-      Number(d.rondas_rechazadas ?? 0) > 0
+      // 0047 (A/H2): si subió comprobantes, no decimos «no recibimos tu comprobante». B3-bis T19:
+      // tampoco si todas sus rondas fueron de «monto incompleto» o se archivaron (datos.subio).
+      Number(d.rondas_rechazadas ?? 0) > 0 || d.subio === true
         ? `Cancelamos tu pedido porque venció tu plazo del ${vence} sin un comprobante que pudiéramos aceptar.`
         : `Cancelamos tu pedido porque no recibimos tu comprobante antes del ${vence}.`,
       // Borrador legal §4.6, «Cancelado por plazo»; sin intentos ya no puede subir (A/H3, D7).

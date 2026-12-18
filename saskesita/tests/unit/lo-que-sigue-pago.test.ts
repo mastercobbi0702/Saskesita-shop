@@ -27,8 +27,11 @@ vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/datos/acciones-pedido", () => ({ iniciarPagoMercadoPagoAction: vi.fn() }));
 
 import { LoQueSigue, type ContextoMiPedido } from "@/components/pedido/LoQueSigue";
+import { PLANTILLAS } from "@/lib/avisos/plantillas";
+import { MOTIVOS_RECHAZO } from "@/lib/comprobantes/revision-rapida";
 import type { ComprobanteDeRonda, MiPedido, OrigenCancelacion, PagoMiPedido, RondaPrevia } from "@/lib/mi-pedido/tipos";
 import { fechaHoraCentro, masDias } from "@/lib/plazos/formato";
+import { renderCompleto } from "../fixtures/render-aviso";
 
 const WA = "+52 744 000 1234";
 /** Chip del panel: ya trae su punto final. */
@@ -221,4 +224,54 @@ describe("«Mi pedido» · pedido cancelado con el comprobante rechazado (tardí
     expect(h).not.toContain("reactivamos tu pedido");
     expect(h).not.toContain("Subir comprobante");
   });
+});
+
+/** Texto de un chip de rechazo del panel (revision-rapida.ts), el que lee la clienta. */
+const chip = (nombre: string) => MOTIVOS_RECHAZO.find((m) => m.chip === nombre)!.texto;
+/** El aviso de rechazo de «Mi pedido» (la caja rosa), sin etiquetas. */
+const avisoRechazo = (h: string) => /<p class="mb-2 rounded-\[10px\][^"]*">([^<]*)<\/p>/.exec(h)?.[1] ?? "";
+
+describe("«Mi pedido» · los chips de rechazo no ordenan subir otro (B3-bis T19)", () => {
+  it.each(["No aparece en mi cuenta", "Es de otro pedido"])(
+    "«%s» sin intentos: el motivo y luego el texto legal del tercer rechazo, sin «sube»",
+    (nombre) => {
+      const h = html({ pago: pago(0, { rondas_previas: rechazos(3, chip(nombre)) }) });
+      expect(avisoRechazo(h)).toBe(`No pudimos aceptar tu comprobante: ${chip(nombre)}`);
+      expect(h).toContain(TERCER_RECHAZO(fechaHoraCentro(VENCE)));
+      expect(h).not.toMatch(/sube/i);
+    },
+  );
+
+  it.each(["No aparece en mi cuenta", "Es de otro pedido"])(
+    "«%s» con intentos: la orden de subir sale una sola vez",
+    (nombre) => {
+      const h = html({ pago: pago(2, { rondas_previas: rechazos(1, chip(nombre)) }) });
+      expect(avisoRechazo(h)).toBe(
+        `No pudimos aceptar tu comprobante: ${chip(nombre)} Sube otro antes del ${fechaHoraCentro(VENCE)}. Te quedan 2 intentos.`,
+      );
+      expect(avisoRechazo(h).match(/sube/gi)).toHaveLength(1);
+    },
+  );
+});
+
+describe("el correo del rechazo dice lo mismo que «Mi pedido» (B3-bis T19)", () => {
+  /** Lo que «Mi pedido» le dice a la clienta sin intentos en un pedido cancelado (la caja de WhatsApp). */
+  const escribeMiPedido = (h: string) =>
+    /(Si ya nos habías transferido, escríbenos por WhatsApp[^<]*?)\s*<a /.exec(h)?.[1] ?? "";
+
+  it.each([["plazo"], ["clienta"], ["proveedor"]] as [OrigenCancelacion][])(
+    "tardío sin intentos, cancelado por «%s»: el correo trae la misma frase que «Mi pedido»",
+    (origen) => {
+      const mi = escribeMiPedido(cancelado(origen, pago(0, { vence_en: VENCIO })));
+      expect(mi).toContain(`antes del ${fechaHoraCentro(TARDIO)}`);
+
+      const r = renderCompleto({
+        tipo: "comprobante_rechazado",
+        pedido: { ...renderCompleto().pedido!, estado: "cancelado", cancelado_origen: origen },
+        datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 0, tardio: true, tardio_hasta: TARDIO },
+      });
+      const correo = PLANTILLAS.comprobante_rechazado(r, "https://saskesitashop.com.mx").parrafos;
+      expect(correo).toEqual([`No pudimos aceptar tu comprobante: ${MOTIVO}`, mi]);
+    },
+  );
 });
