@@ -335,6 +335,67 @@ describe("cancelado_plazo (transferencia)", () => {
     expect(texto).toContain("sin un comprobante que pudiéramos aceptar");
     expect(texto).toContain(SIEMPRE);
   });
+
+  // B4 T14 (0048 §10.2; T&C 8.3): venció el plazo con un pago incompleto. Lo que ya llegó se le
+  // devuelve con una compensación «pago_incompleto» (datos.compensacion_id); el correo dice cuánto
+  // y le da las opciones reales, igual que «compensacion_ofrecida».
+  describe("con lo recibido de un pago incompleto (B4 T14)", () => {
+    const incompleta = {
+      ...base.compensaciones[0],
+      causa: "pago_incompleto",
+      monto_base: 350,
+      monto_de_pago: 350,
+      monto_de_saldo: 0,
+      bono_pct: 0,
+      opciones: ["reembolso", "credito"],
+      estado: "esperando_eleccion",
+      opcion_elegida: null,
+    };
+    const conRecibido = (datos: Record<string, unknown>) =>
+      correo("cancelado_plazo", {
+        pedido: cancelado,
+        compensaciones: [incompleta],
+        datos: { tardio_hasta: TARDIO, subio: true, compensacion_id: "k1", recibido: 350, ...datos },
+      });
+
+    it("dice cuánto le devolvemos, sus opciones y cómo subir el resto", () => {
+      const { texto } = conRecibido({});
+      expect(texto).toBe(
+        [
+          `Cancelamos tu pedido porque venció tu plazo del ${fechaHora(VENCIO)} sin un comprobante que pudiéramos aceptar.`,
+          "Ya nos habías transferido $350.00: te los devolvemos. Elige en «Mi pedido» una de estas opciones:",
+          "• Reembolso por transferencia de $350.00",
+          "• Saldo a favor de $350.00",
+          "Por seguridad, para un reembolso te enviamos un código a este correo. Te lo transferimos a más tardar 5 días hábiles después de que confirmes tu cuenta.",
+          `¿Ya habías transferido el resto? Súbelo antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles y todavía no te hemos devuelto lo que ya nos transferiste, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+          SIEMPRE,
+        ].join(" "),
+      );
+    });
+
+    it("sin intentos: el resto por WhatsApp, no «Súbelo»", () => {
+      const { texto } = conRecibido({ sin_intentos: true });
+      expect(texto).not.toMatch(/súbelo/i);
+      expect(texto).toContain(
+        `¿Ya habías transferido el resto? Escríbenos por WhatsApp con tu comprobante antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles`,
+      );
+      expect(texto).toContain("• Saldo a favor de $350.00");
+    });
+
+    it("sin la compensación en el render no inventa el monto: plantilla incompleta", () => {
+      expect(() => correo("cancelado_plazo", {
+        pedido: cancelado,
+        compensaciones: [],
+        datos: { tardio_hasta: TARDIO, compensacion_id: "k1", recibido: 350 },
+      })).toThrow(/compensación/);
+    });
+
+    it("el recordatorio de los 7 y 21 días nombra la causa", () => {
+      const { texto } = correo("compensacion_recordatorio", { compensaciones: [incompleta], datos: { compensacion_id: "k1" } });
+      expect(texto).toContain("Venció el plazo para completar tu pago y ya nos habías transferido una parte.");
+      expect(texto).toContain("• Reembolso por transferencia de $350.00");
+    });
+  });
 });
 
 describe("pedido_recibido de contra entrega", () => {

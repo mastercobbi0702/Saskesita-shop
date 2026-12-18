@@ -175,8 +175,13 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
   // En un cancelado manda la ventana del tardío, no el vence_en que ya pasó (V11).
   const hasta =
     mi.estado === "cancelado" ? (mi.cancelacion?.tardio_hasta ?? null) : pago.vence_en;
+  // B4 T14 (0048 §10.3; T&C 4.7): si ya se le devolvió lo que llegó de un pago incompleto, el
+  // pedido ya no se reactiva (RECIBIDO_YA_DEVUELTO): lo que suba se le devuelve.
+  const yaDevuelto = mi.compensaciones.some(
+    (c) => c.causa === "pago_incompleto" && (c.estado === "transferido" || c.estado === "credito_emitido"),
+  );
   const queSigue =
-    mi.cancelacion?.origen === "plazo"
+    mi.cancelacion?.origen === "plazo" && !yaDevuelto
       ? "si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor."
       : "te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.";
   // Sin intentos (3 rechazos u 8 comprobantes) ya no se le pide subir otro (A/H3).

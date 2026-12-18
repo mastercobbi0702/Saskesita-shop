@@ -7,11 +7,13 @@ import {
   REGRESO_SIN_COSTO,
 } from "@/lib/legales/textos-checkout";
 import {
+  CODIGO_REEMBOLSO,
   PlantillaIncompleta,
   dia,
   domicilioTexto,
   fecha,
   num,
+  opcion,
   pesos,
   sinVacios,
   type Compensacion,
@@ -33,6 +35,8 @@ const CAUSA: Record<string, string> = {
   defecto: "Tu pieza llegó con un defecto, incompleta o distinta.",
   paqueteria: "Tu paquete llegó dañado o se perdió en el camino.",
   envio_no_prestado: "Ya no hace falta el envío que pagaste.",
+  // B4 T14 (0048 §10.2; T&C 8.3): venció el plazo con lo recibido de un pago incompleto.
+  pago_incompleto: "Venció el plazo para completar tu pago y ya nos habías transferido una parte.",
 };
 /**
  * B4 T9 (C/H5; T&C 9.4 y 13.2, D8): por qué se da la bonificación (`datos.supuesto`, 0048 §5.3). El
@@ -80,25 +84,6 @@ function conBonificacion(r: Render, c: Compensacion): boolean {
   return typeof causa === "string" && CON_BONIFICACION.has(causa);
 }
 
-function opcion(o: string, c: Compensacion): string {
-  switch (o) {
-    case "reembolso":
-      // La bonificación no es un reembolso: es un pago aparte (B4 T9).
-      if (c.causa === "bonificacion") return `Transferencia de ${pesos(c.monto_de_pago)} a tu cuenta bancaria`;
-      return `Reembolso por transferencia de ${pesos(c.monto_de_pago)}${c.monto_de_saldo > 0 ? ` (y ${pesos(c.monto_de_saldo)} vuelven a tu saldo a favor)` : ""}`;
-    case "credito":
-      return `Saldo a favor de ${pesos(c.monto_base)}${c.bono_pct ? `, más ${c.bono_pct} % extra sobre lo que pagaste por la pieza` : ""}`;
-    case "esperar":
-      return "Seguir esperando tu pieza";
-    case "efectivo":
-      return `Efectivo de ${pesos(c.monto_de_pago)}`;
-    case "abonar_saldo":
-      return `Abonar ${pesos(c.monto_base)} a tu saldo pendiente`;
-    default:
-      return o;
-  }
-}
-
 function primera(r: Render): Compensacion {
   const c = r.compensaciones[0];
   if (!c) throw new PlantillaIncompleta(`${r.tipo}: falta la compensación`);
@@ -144,8 +129,7 @@ function ofrecer(r: Render, recordatorio: boolean): Contenido {
       CAUSA[c.causa],
       "Elige en «Mi pedido» una de estas opciones:",
       ...c.opciones.map((o) => `• ${opcion(o, c)}`),
-      c.opciones.includes("reembolso") &&
-        "Por seguridad, para un reembolso te enviamos un código a este correo. Te lo transferimos a más tardar 5 días hábiles después de que confirmes tu cuenta.",
+      c.opciones.includes("reembolso") && CODIGO_REEMBOLSO,
       bonificacion ? BONIFICACION_94 : LFPC,
     ]),
   };

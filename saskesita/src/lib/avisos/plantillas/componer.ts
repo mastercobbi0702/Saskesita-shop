@@ -168,6 +168,34 @@ export function sinVacios(xs: (string | null | undefined | false | 0)[]): string
 
 export const num = (r: Render) => r.pedido?.numero ?? "";
 
+/**
+ * Una opción de compensación como renglón del correo. Vive aquí, no en dinero.ts ni en pago.ts,
+ * porque index.ts reparte como plantilla todo lo que exportan esos archivos (B4 T14 la usa en
+ * `cancelado_plazo`).
+ */
+export function opcion(o: string, c: Compensacion): string {
+  switch (o) {
+    case "reembolso":
+      // La bonificación no es un reembolso: es un pago aparte (B4 T9).
+      if (c.causa === "bonificacion") return `Transferencia de ${pesos(c.monto_de_pago)} a tu cuenta bancaria`;
+      return `Reembolso por transferencia de ${pesos(c.monto_de_pago)}${c.monto_de_saldo > 0 ? ` (y ${pesos(c.monto_de_saldo)} vuelven a tu saldo a favor)` : ""}`;
+    case "credito":
+      return `Saldo a favor de ${pesos(c.monto_base)}${c.bono_pct ? `, más ${c.bono_pct} % extra sobre lo que pagaste por la pieza` : ""}`;
+    case "esperar":
+      return "Seguir esperando tu pieza";
+    case "efectivo":
+      return `Efectivo de ${pesos(c.monto_de_pago)}`;
+    case "abonar_saldo":
+      return `Abonar ${pesos(c.monto_base)} a tu saldo pendiente`;
+    default:
+      return o;
+  }
+}
+
+/** Con «reembolso» entre las opciones: el código por correo y el plazo para transferir. */
+export const CODIGO_REEMBOLSO =
+  "Por seguridad, para un reembolso te enviamos un código a este correo. Te lo transferimos a más tardar 5 días hábiles después de que confirmes tu cuenta.";
+
 /** Borrador legal §4.6, «Datos». */
 export function datosParaPagar(r: Render, monto = r.pago?.monto ?? 0): string | null {
   const b = r.datos_bancarios;

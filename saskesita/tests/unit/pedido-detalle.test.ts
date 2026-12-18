@@ -71,8 +71,9 @@ describe("resumenBitacora", () => {
     ).toBe(
       "Se canceló desde el panel: el paquete regresó y la clienta eligió cancelar · Lo eligió por WhatsApp el 2026-12-17: «Que se cancele»",
     );
+    // B4 T14: lo recibido ya va en la compensación que se le ofrece en la tienda web.
     expect(cancelar({ causa: "error_inventario", nota_interna: null, recibido_sin_registrar: 250 })).toBe(
-      "Se canceló desde el panel: error de inventario · Ya había transferido $250.00 de un pago incompleto (no se le devolvió desde la tienda web)",
+      "Se canceló desde el panel: error de inventario · Ya había transferido $250.00 de un pago incompleto (se le ofreció devolverlo en la tienda web)",
     );
   });
 

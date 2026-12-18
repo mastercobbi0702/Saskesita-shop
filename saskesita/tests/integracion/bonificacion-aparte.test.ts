@@ -332,7 +332,8 @@ describe.skipIf(!HAY_DB)("registrar_bonificacion_pedido (0048 §5, C/H5)", () =>
       p_tipo: "monto_incompleto", p_faltante: 100,
     }));
     datos(await jefa.sb.rpc("cancelar_pedido_panel", { p_pedido_id: p.id, p_motivo: "error_inventario" }));
-    expect((await bolsa(p.id)).r).toBe(0);
+    // B4 T14 (0048 §5.1): lo que llegó ya cuenta en R de la bolsa (y se le devuelve); la base no lo suma dos veces.
+    expect((await bolsa(p.id)).r).toBe(llego);
 
     expect(codigoDe(await bonificar(p, { supuesto: "cancelacion_tienda", monto: dosDecimales(llego + 0.01) }))).toBe(
       "BONIFICACION_FUERA_DE_RANGO",

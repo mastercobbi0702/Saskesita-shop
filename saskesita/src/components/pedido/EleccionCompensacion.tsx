@@ -39,6 +39,7 @@ const CAUSA: Record<CausaCompensacion, string> = {
   paqueteria: "un problema con la paquetería",
   envio_no_prestado: "un envío que ya no hizo falta",
   bonificacion: "una bonificación",
+  pago_incompleto: "lo que recibimos de tu pago incompleto",
 };
 const OPCION: Record<OpcionCompensacion, string> = {
   reembolso: "Reembolso a mi cuenta bancaria",

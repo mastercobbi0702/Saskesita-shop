@@ -11,7 +11,9 @@ export type CausaCompensacion =
   | "proveedor" | "retraso" | "no_liquidado" | "pago_tardio" | "cancelacion_con_pago"
   | "excedente" | "revocacion" | "defecto" | "paqueteria" | "envio_no_prestado"
   // B4 T9 (C/H5; 0048 §1): la bonificación de la LFPC, un pago aparte de la bolsa.
-  | "bonificacion";
+  | "bonificacion"
+  // B4 T14 (0048 §1 y §10.2): lo recibido de un pago incompleto al vencer el plazo.
+  | "pago_incompleto";
 export type OpcionCompensacion = "reembolso" | "credito" | "esperar" | "efectivo" | "abonar_saldo";
 export type EstadoCompensacion =
   | "propuesta" | "esperando_eleccion" | "por_transferir" | "transferido"
@@ -30,6 +32,7 @@ export const ETIQUETA_CAUSA: Record<CausaCompensacion, string> = {
   paqueteria: "Paquete dañado o perdido",
   envio_no_prestado: "Envío que ya no se hizo",
   bonificacion: "Bonificación",
+  pago_incompleto: "Pago incompleto (venció el plazo)",
 };
 
 /**
@@ -74,8 +77,10 @@ export interface DatosBonificacion {
 const centavos = (n: number | string) => Math.round(Number(n) * 100);
 
 /**
- * Base de la bonificación (0048 §5.3): R + S de `_bolsa` (aunque ya se esté devolviendo) más lo que
- * llegó en un pago incompleto. Con piezas, a lo más su valor con el descuento del pedido prorrateado.
+ * Base de la bonificación (0048 §5.3): R + S de `_bolsa` (aunque ya se esté devolviendo). Desde B4 T14
+ * R de `_bolsa` ya incluye lo que llegó en un pago incompleto (`_recibido_sin_registrar`): aquí R son
+ * los pagos aprobados y `recibidoParcial` va aparte, misma suma. Con piezas, a lo más su valor con el
+ * descuento del pedido prorrateado.
  */
 export function baseBonificacion(d: DatosBonificacion, itemIds: readonly string[] | null): number {
   const r = d.pagos

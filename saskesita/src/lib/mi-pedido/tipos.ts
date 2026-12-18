@@ -152,7 +152,9 @@ export type CausaCompensacion =
   | "paqueteria"
   | "envio_no_prestado"
   // B4 T9 (C/H5): la bonificación de la LFPC, un pago aparte (0048 §5.3).
-  | "bonificacion";
+  | "bonificacion"
+  // B4 T14 (0048 §10.2; T&C 8.3): venció el plazo con lo recibido de un pago incompleto.
+  | "pago_incompleto";
 
 export type OpcionCompensacion = "reembolso" | "credito" | "esperar" | "efectivo" | "abonar_saldo";
 

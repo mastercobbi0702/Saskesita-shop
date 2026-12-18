@@ -64,6 +64,8 @@ const DEL_CONTRATO = [
   "EXPLICACION_INVALIDA",
   // B4 T7 (C/H4): lo arma la acción del panel, no la BD: la clienta ya cambió a saldo a favor.
   "CAMBIO_A_SALDO",
+  // B4 T14 (0048 §10.3): reactivar un pedido cuyo pago incompleto ya se le devolvió.
+  "RECIBIDO_YA_DEVUELTO",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

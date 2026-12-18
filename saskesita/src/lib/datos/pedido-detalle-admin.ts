@@ -170,7 +170,7 @@ export function resumenBitacora(e: EntradaBitacora): string {
       // Lo que eligió la clienta (D10), con la constancia que se capturó al cancelar.
       c ? `Lo eligió por ${MEDIO_CONSTANCIA[c.medio ?? ""] ?? c.medio} el ${c.fecha}: «${c.nota}»` : null,
       recibido > 0
-        ? `Ya había transferido ${pesos(recibido)} de un pago incompleto (no se le devolvió desde la tienda web)`
+        ? `Ya había transferido ${pesos(recibido)} de un pago incompleto (se le ofreció devolverlo en la tienda web)`
         : null,
     ]
       .filter(Boolean)
@@ -237,9 +237,10 @@ export function resumirPreventa(items: RenglonDetalle[], hoy: string): ResumenPr
 
 /**
  * Lo que la clienta ya transfirió en pagos sin aprobar cuya ronda se rechazó por «monto
- * incompleto»: no cuenta como pagado (R), así que cancelar no se lo devuelve. Por pago,
- * monto − lo que falta según la regla única (`faltanteVigente`). Misma cuenta que
- * `cancelar_pedido_panel` (0048 §3), que con esto solo deja cancelar a la administradora.
+ * incompleto». Por pago, monto − lo que falta según la regla única (`faltanteVigente`).
+ * Espejo de `_recibido_sin_registrar` (0048 §10.1): B4 T14 lo suma a R en `_bolsa`, así que
+ * cualquier cancelación lo devuelve; `cancelar_pedido_panel` (0048 §3) con esto solo deja
+ * cancelar a la administradora.
  */
 export function recibidoSinRegistrar(
   pagos: readonly { id: string; monto: number; estado: string }[],

@@ -494,7 +494,13 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
 
     expect(await liberarHastaCancelar(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "plazo" });
     const datos = await datosCancelado(p.id);
-    expect(datos).toEqual({ tardio_hasta: expect.any(String), subio: true });
+    // B4 T14 (0048 §10.2): lo que llegó (monto − $100 de faltante) se le devuelve con una compensación.
+    expect(datos).toEqual({
+      tardio_hasta: expect.any(String),
+      subio: true,
+      compensacion_id: expect.any(String),
+      recibido: Number((await pagoDe(p.pagoId)).monto) - 100,
+    });
     expect(datos).not.toHaveProperty("rondas_rechazadas");
     expect(datos).not.toHaveProperty("sin_intentos");
   }, 60_000);
@@ -542,7 +548,14 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
 
     expect(await liberarHastaCancelar(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "plazo" });
     const datos = await datosCancelado(p.id);
-    expect(datos).toEqual({ tardio_hasta: expect.any(String), sin_intentos: true, subio: true });
+    // B4 T14 (0048 §10.2): lo que llegó (monto − $100 de faltante) se le devuelve con una compensación.
+    expect(datos).toEqual({
+      tardio_hasta: expect.any(String),
+      sin_intentos: true,
+      subio: true,
+      compensacion_id: expect.any(String),
+      recibido: Number((await pagoDe(p.pagoId)).monto) - 100,
+    });
     expect(typeof datos.tardio_hasta).toBe("string");
     expect(datos).not.toHaveProperty("rondas_rechazadas");
   }, 60_000);

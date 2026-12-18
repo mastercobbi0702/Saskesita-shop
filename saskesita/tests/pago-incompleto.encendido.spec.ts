@@ -10,6 +10,11 @@
  *  7. la clienta sube otro;
  *  8. el panel muestra «Se esperan $100 (el resto…)» y lo aprueba;
  *  9. el pedido queda pagado y «Mi pedido» lo dice.
+ * B4 T14 · lo recibido de un pago incompleto se devuelve al cancelar (T&C 8.3):
+ *  1. pago incompleto (faltan $100);
+ *  2. la clienta cancela en «Mi pedido» con el código del correo;
+ *  3. «Mi pedido» le dice cuánto le devolvemos y la deja elegir;
+ *  4. el panel lo muestra en «Reembolsos y créditos», esperando su elección.
  * La bandeja de avisos queda en pausa (encenderTienda): no se manda ningún correo.
  *   PRUEBA_ENCENDIDO=1 CRON_SECRET=<desechable> RESEND_API_KEY= \
  *     npx playwright test -c playwright.fase7a.config.ts --project=encendido --workers 1 \
@@ -30,7 +35,7 @@ import {
   rechazarEnTarjeta,
   tarjetaDe,
 } from "./helpers/panel-cobro";
-import { borrarSubidasDePrueba, consultaPg } from "./helpers/pedido-confiable";
+import { borrarSubidasDePrueba, consultaPg, rpcServidor } from "./helpers/pedido-confiable";
 import { asegurarConfig, crearVariante, limpiarTodo, payloadPedido } from "./helpers/siembra";
 
 test.describe.configure({ mode: "serial" });
@@ -225,6 +230,83 @@ test.describe("E2E · el pago incompleto de punta a punta (B3-bis T23)", () => {
       await clienta.reload();
       await expect(loQueSigue).toContainText("Verificamos tu pago. Pronto preparamos tu pedido.");
       await expect(loQueSigue).not.toContainText("faltan");
+    });
+
+    await contexto.close();
+  });
+
+  test("B4 T14: cancela con un pago incompleto y «Mi pedido» le devuelve lo que llegó", async ({ page, browser }) => {
+    test.setTimeout(240_000);
+    await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
+    const contexto = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": ipDePrueba() } });
+    const clienta = await contexto.newPage();
+    const principal = clienta.getByRole("main");
+
+    const v = await crearVariante({ precio: 400, stock: 5 });
+    const r = await anonimo().rpc("crear_pedido", {
+      payload: { ...payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]), acepta_terminos: true },
+    });
+    expect(r.error).toBeNull();
+    const { numero, token } = r.data as { numero: string; token: string };
+    const [p] = await consultaPg<{ id: string; pago_id: string }>(
+      `select p.id, g.id as pago_id from public.pedidos p join public.pagos g on g.pedido_id = p.id
+        where p.numero = $1`,
+      [numero],
+    );
+    pagos.push(p.pago_id);
+    const llego = Number((await pagoDe(p.pago_id)).monto) - FALTA;
+    const tarjeta = tarjetaDe(page, numero);
+
+    await test.step("1. Pago incompleto: faltan $100", async () => {
+      await clienta.goto(`/p/${token}`);
+      await expect(clienta).toHaveURL(new RegExp(`/pedido/${numero}$`));
+      await subir(clienta, "comprobante.png");
+      await page.goto(`/panel/validacion-pagos?pedido=${p.id}`);
+      await rechazarPorMontoIncompleto(tarjeta, FALTA);
+    });
+
+    await test.step("2. La clienta cancela en «Mi pedido» con el código del correo", async () => {
+      await clienta.reload();
+      await principal.getByRole("button", { name: "Cancelar mi compra" }).click();
+      await expect(principal.getByLabel("Código de 6 dígitos")).toBeVisible();
+      // La acción emite el código en after(); luego se pide uno fresco en claro (como mi-pedido.dinero).
+      await expect
+        .poll(async () =>
+          (await consultaPg<{ n: number }>(
+            "select count(*)::int n from public.codigos_acceso where pedido_id = $1 and proposito = 'cancelar_compra'",
+            [p.id],
+          ))[0].n,
+        )
+        .toBeGreaterThan(0);
+      const { codigo } = await rpcServidor<{ codigo: string }>("solicitar_codigo_cancelacion", {
+        p_numero: numero,
+        p_token: token,
+        p_auth_uid: null,
+      });
+      await principal.getByLabel("Código de 6 dígitos").fill(codigo);
+      await principal.getByRole("button", { name: "Confirmar la cancelación" }).click();
+      await expect(principal.locator('[aria-current="step"]')).toContainText("Cancelado", { timeout: 15_000 });
+    });
+
+    await test.step("3. «Mi pedido» le dice cuánto le devolvemos y la deja elegir", async () => {
+      await clienta.reload();
+      await expect(principal).toContainText(`Tienes ${mxn(llego)} a tu favor por tu cancelación`);
+      await expect(principal.getByRole("radio", { name: "Reembolso a mi cuenta bancaria" })).toBeVisible();
+      await expect(principal.getByRole("radio", { name: "Saldo a favor en la tienda" })).toBeVisible();
+      const comps = await consultaPg<{ causa: string; estado: string; monto_de_pago: string }>(
+        "select causa, estado, monto_de_pago from public.compensaciones where pedido_id = $1",
+        [p.id],
+      );
+      expect(comps.map((c) => ({ ...c, monto_de_pago: Number(c.monto_de_pago) }))).toEqual([
+        { causa: "revocacion", estado: "esperando_eleccion", monto_de_pago: llego },
+      ]);
+    });
+
+    await test.step("4. El panel lo muestra en «Reembolsos y créditos», esperando su elección", async () => {
+      await page.goto(`/panel/reembolsos?pestana=esperando-eleccion&pedido=${p.id}`);
+      const fila = page.getByRole("article", { name: `Pedido #${numero}` });
+      await expect(fila).toContainText("La clienta canceló o devolvió");
+      await expect(fila).toContainText(mxn(llego));
     });
 
     await contexto.close();

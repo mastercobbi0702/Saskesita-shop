@@ -37,7 +37,14 @@ vi.mock("@/components/pedido/BotonCopiar", async () => {
 import { LoQueSigue, type ContextoMiPedido } from "@/components/pedido/LoQueSigue";
 import { PLANTILLAS } from "@/lib/avisos/plantillas";
 import { MOTIVOS_RECHAZO } from "@/lib/comprobantes/revision-rapida";
-import type { ComprobanteDeRonda, MiPedido, OrigenCancelacion, PagoMiPedido, RondaPrevia } from "@/lib/mi-pedido/tipos";
+import type {
+  CompensacionMiPedido,
+  ComprobanteDeRonda,
+  MiPedido,
+  OrigenCancelacion,
+  PagoMiPedido,
+  RondaPrevia,
+} from "@/lib/mi-pedido/tipos";
 import { fechaHoraCentro, masDias } from "@/lib/plazos/formato";
 import { renderCompleto } from "../fixtures/render-aviso";
 
@@ -479,5 +486,39 @@ describe("«Mi pedido» · monto incompleto y luego otro rechazo (B3-bis T23)", 
       { pedido: { ...renderCompleto().pedido!, estado: "cancelado", cancelado_origen: "plazo" } },
     );
     expect(c.parrafos.join(" ")).toBe(avisoRechazo(h));
+  });
+});
+
+// B4 T14 (0048 §10; T&C 4.7 y 9.2): cancelado por plazo con lo recibido de un pago incompleto.
+// Mientras su compensación «pago_incompleto» no se paga, puede elegir cómo recibirlo o subir el
+// resto para reactivar; si ya se le devolvió, el pedido ya no se reactiva: lo que suba se le devuelve.
+describe("«Mi pedido» · cancelado por plazo con lo recibido de un pago incompleto (B4 T14)", () => {
+  const comp = (estado: CompensacionMiPedido["estado"]): CompensacionMiPedido => ({
+    id: "k1", causa: "pago_incompleto", monto_de_pago: 950, monto_de_saldo: 0, bono_pct: 0,
+    opciones: ["reembolso", "credito"], estado, requiere_codigo: true, requiere_sesion: false,
+    sin_caducidad: false, reembolso_por: "transferencia",
+  });
+  const plazo = (c: CompensacionMiPedido) =>
+    html({
+      estado: "cancelado", paso: "cancelado",
+      pago: pago(3, { rondas_previas: rechazos(1, MOTIVO, 100), vence_en: VENCIO }),
+      cancelacion: { motivo: null, cancelado_en: "2099-01-01T18:30:00Z", origen: "plazo", tardio_hasta: TARDIO },
+      compensaciones: [c],
+    });
+
+  it("sin pagar: le ofrece lo recibido y todavía puede subir el resto para reactivar", () => {
+    const h = plazo(comp("esperando_eleccion"));
+    expect(h).toContain("Tienes $950.00 a tu favor por lo que recibimos de tu pago incompleto");
+    expect(h).toContain(
+      `Si ya nos habías transferido $100.00, sube tu comprobante antes del ${fechaHoraCentro(TARDIO)}: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+    );
+  });
+
+  it("ya se le devolvió: no promete reactivar; lo que suba se le devuelve", () => {
+    const h = plazo(comp("transferido"));
+    expect(h).toContain(
+      `Si ya nos habías transferido $100.00, sube tu comprobante antes del ${fechaHoraCentro(TARDIO)}: te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.`,
+    );
+    expect(h).not.toContain("reactivamos tu pedido");
   });
 });
