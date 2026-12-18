@@ -305,6 +305,39 @@ describe("CancelarCompra · devolución recibida con descuento por daño (B4 T5)
   });
 });
 
+// B4 T6, corrección (C/H3): en una revocación «recibida» no hay compensación (_recibir_devolucion
+// solo la deja así sin nada que devolver; con el descuento que se come el resto, también). «Mi
+// pedido» dice lo mismo que el correo devolucion_recibida y no promete un reembolso que no existe.
+describe("CancelarCompra · devolución recibida sin nada que devolver (B4 T6)", () => {
+  const recibida = (extra: Partial<NonNullable<CancelarMiPedido["devolucion"]>> = {}) =>
+    tarjeta({
+      estado: "entregado",
+      cancelar: cancelar({
+        puede_cancelar: false,
+        devolucion: { id: "d1", estado: "recibida", devolver_hasta: null, enviar_antes_de: null, ...extra },
+      }),
+    });
+
+  it("sin descuento: «No queda nada por devolverte de esas piezas.», sin reembolso", () => {
+    for (const extra of [{}, { descuento_dano: null, descuento_motivo: null }]) {
+      const h = recibida(extra);
+      expect(h).toContain("Recibimos tu pieza. No queda nada por devolverte de esas piezas.");
+      expect(h).not.toMatch(/reembolso/i);
+      expect(h).not.toContain("preparando");
+      expect(h).not.toContain("Descontamos");
+    }
+  });
+
+  it("con el descuento que se come lo que quedaba: lo dice, sin reembolso", () => {
+    const h = recibida({ descuento_dano: 20, descuento_motivo: "Rayón profundo en el frente" });
+    expect(h).toContain("Recibimos tu pieza. Con el descuento no queda nada por devolverte.");
+    expect(h).toContain("Descontamos $20.00 por daño: Rayón profundo en el frente.");
+    expect(h).not.toMatch(/reembolso/i);
+    expect(h).not.toContain("preparando");
+    expect(h).not.toContain("No queda nada por devolverte de esas piezas.");
+  });
+});
+
 // B4 T6 (C/H3; T&C 8.4, D3): «Mi pedido» ya no promete «te escribimos con el motivo»: lo dice, dice
 // que la tienda le regresa sus piezas sin costo y a dónde acudir si no está de acuerdo.
 describe("CancelarCompra · devolución rechazada con su motivo (B4 T6)", () => {

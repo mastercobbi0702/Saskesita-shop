@@ -10,6 +10,7 @@ import {
   inicioPlazoReembolso,
   normalizarNumeroPedido,
   opcionesDevolucion,
+  puedeRechazarDevolucion,
   puedeTransferirYa,
   recibirCancelaElPedido,
   saleSolaEl,
@@ -227,5 +228,22 @@ describe("tope del descuento por daño (espejo de _recibir_devolucion)", () => {
     expect(topeDescuentoDano(250, 80)).toBe(125);
     expect(topeDescuentoDano(250, 0)).toBe(2.5);
     expect(topeDescuentoDano(250, Number.NaN)).toBe(50);
+  });
+});
+
+// B4 T6 (C/H3): espejo de la guarda de rechazar_devolucion (0048 §4.4). Una revocación solo se
+// rechaza mientras está solicitada (recibirla es aceptarla, T&C 8.5); una reclamación, también ya
+// recibida (la tienda revisó la pieza y no procede).
+describe("puedeRechazarDevolucion (espejo de rechazar_devolucion)", () => {
+  it("revocación: solo solicitada", () => {
+    expect(puedeRechazarDevolucion({ tipo: "revocacion", estado: "solicitada" })).toBe(true);
+    expect(puedeRechazarDevolucion({ tipo: "revocacion", estado: "recibida" })).toBe(false);
+  });
+
+  it("reclamación: solicitada o ya recibida", () => {
+    for (const tipo of ["defecto", "faltante", "distinto", "paquete_perdido"] as const) {
+      expect(puedeRechazarDevolucion({ tipo, estado: "solicitada" }), tipo).toBe(true);
+      expect(puedeRechazarDevolucion({ tipo, estado: "recibida" }), tipo).toBe(true);
+    }
   });
 });

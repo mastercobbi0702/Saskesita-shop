@@ -57,6 +57,14 @@ export const RECHAZO_DEVOLUCION: Readonly<Record<string, string>> = {
 /** B4 T6 (D3): regresar las piezas de una devolución rechazada lo paga la tienda. */
 export const REGRESO_SIN_COSTO = "Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.";
 
+/**
+ * B4 T6 (C/H3): una devolución recibida sin compensación (lo pagado por esas piezas ya estaba
+ * comprometido, o el descuento por daño se comió lo que quedaba). Lo leen el correo
+ * `devolucion_recibida` y «Mi pedido», para que digan lo mismo y ninguno prometa un reembolso.
+ */
+export const NADA_POR_DEVOLVER = "No queda nada por devolverte de esas piezas.";
+export const NADA_POR_DEVOLVER_CON_DESCUENTO = "Con el descuento no queda nada por devolverte.";
+
 export function listaTarifas(t: Partial<Record<Paqueteria, number>>): string {
   const partes = (Object.keys(NOMBRE_PAQUETERIA) as Paqueteria[])
     .filter((p) => typeof t[p] === "number")

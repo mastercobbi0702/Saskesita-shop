@@ -11,7 +11,13 @@ import {
 } from "@/lib/datos/acciones-mi-pedido";
 import { conFallo } from "@/lib/errores/codigos";
 import { pesos } from "@/lib/formato";
-import { PROFECO_DESACUERDO, RECHAZO_DEVOLUCION, REGRESO_SIN_COSTO } from "@/lib/legales/textos-checkout";
+import {
+  NADA_POR_DEVOLVER,
+  NADA_POR_DEVOLVER_CON_DESCUENTO,
+  PROFECO_DESACUERDO,
+  RECHAZO_DEVOLUCION,
+  REGRESO_SIN_COSTO,
+} from "@/lib/legales/textos-checkout";
 import type { CancelarMiPedido, EstadoPedido } from "@/lib/mi-pedido/tipos";
 import { fechaHoraCentro } from "@/lib/plazos/formato";
 import { ConfirmarConCodigo } from "./ConfirmarConCodigo";
@@ -28,7 +34,10 @@ import { ConfirmarConCodigo } from "./ConfirmarConCodigo";
  */
 const DEVOLUCION = {
   solicitada: "Recibimos tu solicitud de devolución.",
-  recibida: "Recibimos tu pieza; estamos preparando tu reembolso.",
+  // B4 T6 (C/H3): en una revocación «recibida» no hay compensación (_recibir_devolucion solo la
+  // deja así sin nada que devolver): lo mismo que el correo devolucion_recibida, sin prometer un
+  // reembolso. Con el descuento por daño que se comió lo que quedaba, NADA_POR_DEVOLVER_CON_DESCUENTO.
+  recibida: `Recibimos tu pieza. ${NADA_POR_DEVOLVER}`,
   // «compensada» ya no cambia: «elige arriba» solo mientras haya una compensación por elegir.
   compensada: "Recibimos tu pieza. Tu reembolso está en proceso.",
   // B4 T6 (C/H3): con un motivo de la lista se dice por qué (RECHAZO_DEVOLUCION); sin él, solo esto.
@@ -87,7 +96,9 @@ export function CancelarCompra({
         <p className="text-[13.5px] text-tinta">
           {d.estado === "compensada" && porElegir
             ? "Tu devolución está lista: elige arriba cómo recibir tu dinero."
-            : (razon ?? DEVOLUCION[d.estado])}
+            : d.estado === "recibida" && d.descuento_dano
+              ? `Recibimos tu pieza. ${NADA_POR_DEVOLVER_CON_DESCUENTO}`
+              : (razon ?? DEVOLUCION[d.estado])}
           {d.estado === "solicitada" && d.enviar_antes_de
             ? ` Envía o entrega la pieza antes del ${fechaHoraCentro(d.enviar_antes_de)}.`
             : ""}

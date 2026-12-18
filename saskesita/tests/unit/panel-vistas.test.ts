@@ -947,6 +947,9 @@ describe("RechazarDevolucion · motivos por tipo y el regreso a cargo de la tien
     const props_ = { devolucionId: "d", pedidoId: "p", esRevocacion: true };
     let a = montar(RechazarDevolucion, props_);
     expect(valores(a)).toEqual(["incompleta", "sin_empaque"]);
+    // La nota no viaja en el correo (solo el motivo de la lista): que no parezca que la lee la clienta.
+    expect(texto(a)).toContain("Nota interna (la clienta no la ve)");
+    expect(texto(a)).not.toContain("la lee la clienta");
     escribir(campos(a, "textarea")[0], "Faltó la caja");
     a = montar(RechazarDevolucion, props_);
     await enviar(a);

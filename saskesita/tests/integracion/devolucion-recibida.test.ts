@@ -288,6 +288,27 @@ describe.skipIf(!HAY_DB)("marcar_devolucion_recibida y rechazar_devolucion (0036
     expect(d).toEqual({ estado: "rechazada", motivo_rechazo: "no_procede" });
   });
 
+  // B4 T6: los bordes válidos de la explicación (10 y 300 caracteres; los espacios alrededor se
+  // recortan antes de medir) y el de 9, que ya no alcanza.
+  it("la explicación de «no procede» acepta 10 y 300 caracteres, también 300 con espacios alrededor", async () => {
+    const casos: [string, string][] = [
+      ["x".repeat(10), "x".repeat(10)],
+      ["y".repeat(300), "y".repeat(300)],
+      [`   ${"z".repeat(300)}  `, "z".repeat(300)],
+    ];
+    for (const [nota, explicacion] of casos) {
+      const p = await entregado();
+      const id = await solicitada(p, { tipo: "defecto" });
+      const rechazar = (n: string) =>
+        jefa.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: "no_procede", p_nota: n });
+      expect(codigoDe(await rechazar("x".repeat(9)))).toBe("EXPLICACION_INVALIDA");
+      datos(await rechazar(nota));
+      expect((await avisosRechazo(p.id)).map((a) => a.datos), `${nota.length}`).toEqual([
+        { devolucion_id: id, motivo: "no_procede", explicacion },
+      ]);
+    }
+  });
+
   // B4 T6 (T&C 8.5 «Al recibirlas, las revisamos y te devolvemos lo que pagaste por ellas»): recibir
   // una revocación es aceptarla (reingresa, cancela piezas y compensa); el rechazo va en su lugar.
   it("una revocación ya recibida no se rechaza después", async () => {

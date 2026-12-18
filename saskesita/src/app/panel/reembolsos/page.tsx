@@ -22,6 +22,7 @@ import { leerInhabiles, type Inhabiles } from "@/lib/plazos/dias-habiles";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import {
   opcionesDevolucion,
+  puedeRechazarDevolucion,
   puedeTransferirYa,
   saleSolaEl,
   semaforoPropuesta,
@@ -253,7 +254,10 @@ function accionesDevolucion(fila: FilaDevolucion, topeDescuentoPct: number): Rea
           reclamadoEnInicial={fila.avisado_en}
         />
       ) : null}
-      {solicitada ? <RechazarDevolucion {...ids} esRevocacion={fila.tipo === "revocacion"} /> : null}
+      {puedeRechazarDevolucion(fila) ? (
+        // B4 T6: una reclamación también se rechaza ya recibida (no procede); una revocación, no.
+        <RechazarDevolucion {...ids} esRevocacion={fila.tipo === "revocacion"} />
+      ) : null}
     </div>
   );
 }

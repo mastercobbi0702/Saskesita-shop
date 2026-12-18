@@ -320,7 +320,8 @@ export function RechazarDevolucion({ devolucionId, pedidoId, esRevocacion }: Ids
         </label>
         <label className="block">
           <span className={CLASES.etiqueta}>
-            {esRevocacion ? "Nota del rechazo" : "Por qué no procede (la lee la clienta en el correo)"}
+            {/* B4 T6: en una revocación el correo lleva solo el motivo de la lista, no esta nota. */}
+            {esRevocacion ? "Nota interna (la clienta no la ve)" : "Por qué no procede (la lee la clienta en el correo)"}
           </span>
           <textarea
             value={nota}

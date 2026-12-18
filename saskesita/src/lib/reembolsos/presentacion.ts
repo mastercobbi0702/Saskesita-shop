@@ -72,6 +72,15 @@ export const MOTIVOS_RECHAZO_DEVOLUCION = {
 export type MotivoRechazoDevolucion =
   (typeof MOTIVOS_RECHAZO_DEVOLUCION)[keyof typeof MOTIVOS_RECHAZO_DEVOLUCION][number]["valor"];
 
+/**
+ * B4 T6 (C/H3): espejo de la guarda de rechazar_devolucion (0048 §4.4). Una revocación solo se
+ * rechaza mientras está solicitada (recibirla es aceptarla, T&C 8.5); una reclamación, también ya
+ * recibida (la tienda revisó la pieza y no procede).
+ */
+export function puedeRechazarDevolucion(d: { tipo: TipoDevolucion; estado: string }): boolean {
+  return d.estado === "solicitada" || (d.estado === "recibida" && d.tipo !== "revocacion");
+}
+
 /** COH-15: la dueña solo descarta una propuesta con uno de estos motivos. */
 export const MOTIVOS_DESCARTE_RETRASO = [
   { valor: "ya_llego", etiqueta: "Ya llegó" },

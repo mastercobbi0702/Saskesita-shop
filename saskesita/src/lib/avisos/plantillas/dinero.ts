@@ -1,5 +1,11 @@
 import { ETIQUETA_CANCELACION_PANEL } from "@/lib/avisos/cancelacion-panel";
-import { PROFECO_DESACUERDO, RECHAZO_DEVOLUCION, REGRESO_SIN_COSTO } from "@/lib/legales/textos-checkout";
+import {
+  NADA_POR_DEVOLVER,
+  NADA_POR_DEVOLVER_CON_DESCUENTO,
+  PROFECO_DESACUERDO,
+  RECHAZO_DEVOLUCION,
+  REGRESO_SIN_COSTO,
+} from "@/lib/legales/textos-checkout";
 import {
   PlantillaIncompleta,
   dia,
@@ -159,7 +165,7 @@ export const devolucion_recibida: Plantilla = (r) => {
             "Te devolvemos lo que pagaste por esas piezas; elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor.",
             "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
           ]
-        : ["No queda nada por devolverte de esas piezas."],
+        : [NADA_POR_DEVOLVER],
     };
   }
   const motivo = typeof d.motivo_dano === "string" ? d.motivo_dano.trim() : "";
@@ -173,7 +179,7 @@ export const devolucion_recibida: Plantilla = (r) => {
       "Te adjuntamos las fotos del daño.",
       c
         ? `Te devolvemos ${pesos(c.monto_base)}; elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor.`
-        : "Con el descuento no queda nada por devolverte.",
+        : NADA_POR_DEVOLVER_CON_DESCUENTO,
       c && "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
       PROFECO_DESACUERDO,
     ]),
