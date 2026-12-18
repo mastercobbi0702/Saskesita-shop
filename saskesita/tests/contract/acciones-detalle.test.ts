@@ -43,24 +43,42 @@ beforeEach(() => {
 });
 
 describe("cancelarPedidoAction", () => {
-  it("sin constancia ofrece la elección y repone el catálogo", async () => {
+  it("sin constancia ofrece la elección y repone el catálogo; la causa va como código y la nota interna aparte", async () => {
     const sb = clienteFalso();
     m.createClient.mockResolvedValue(sb);
     const r = await cancelarPedidoAction({
       pedidoId: PEDIDO,
-      motivo: "  Se agotó con el proveedor  ",
+      causa: "error_inventario",
+      notaInterna: "  Se vendió en el bazar y no se descontó  ",
       destino: "ofrecer_eleccion",
       constancia: null,
     });
     expect(r.ok).toBe(true);
     expect(sb.rpc).toHaveBeenCalledWith("cancelar_pedido_panel", {
       p_pedido_id: PEDIDO,
-      p_motivo: "Se agotó con el proveedor",
+      p_motivo: "error_inventario",
       p_destino: "ofrecer_eleccion",
       p_constancia: undefined,
+      p_nota_interna: "Se vendió en el bazar y no se descontó",
     });
     expect(m.updateTag).toHaveBeenCalledWith("productos");
     expect(m.after).toHaveBeenCalledTimes(1);
+  });
+
+  it("sin nota interna no manda texto vacío (B4 T3)", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await cancelarPedidoAction({
+      pedidoId: PEDIDO,
+      causa: "danada_antes_envio",
+      notaInterna: "   ",
+      destino: "ofrecer_eleccion",
+      constancia: null,
+    });
+    expect(sb.rpc).toHaveBeenCalledWith(
+      "cancelar_pedido_panel",
+      expect.objectContaining({ p_motivo: "danada_antes_envio", p_nota_interna: undefined }),
+    );
   });
 
   it("con destino crédito manda la constancia y traduce CONSTANCIA_REQUERIDA", async () => {
@@ -69,13 +87,27 @@ describe("cancelarPedidoAction", () => {
     });
     m.createClient.mockResolvedValue(sb);
     const constancia = { medio: "whatsapp" as const, fecha: AVISADO, telefono_coincide: true, nota: "" };
-    const r = await cancelarPedidoAction({ pedidoId: PEDIDO, motivo: "Ya no lo quiere", destino: "credito", constancia });
+    const r = await cancelarPedidoAction({ pedidoId: PEDIDO, causa: "paquete_perdido", destino: "credito", constancia });
     expect(sb.rpc).toHaveBeenCalledWith(
       "cancelar_pedido_panel",
-      expect.objectContaining({ p_destino: "credito", p_constancia: constancia }),
+      expect.objectContaining({ p_motivo: "paquete_perdido", p_destino: "credito", p_constancia: constancia }),
     );
     expect(r).toMatchObject({ ok: false, codigo: "CONSTANCIA_REQUERIDA" });
     expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("traduce CAUSA_NO_APLICA", async () => {
+    const sb = clienteFalso({
+      cancelar_pedido_panel: { data: null, error: { message: "CAUSA_NO_APLICA" } },
+    });
+    m.createClient.mockResolvedValue(sb);
+    const r = await cancelarPedidoAction({
+      pedidoId: PEDIDO,
+      causa: "paquete_regreso",
+      destino: "ofrecer_eleccion",
+      constancia: null,
+    });
+    expect(r).toMatchObject({ ok: false, codigo: "CAUSA_NO_APLICA" });
   });
 });
 
@@ -178,7 +210,7 @@ describe("correo y avisos", () => {
 /** 3k · Tarea 17 (3i n.º 6): toda acción del detalle exige el mismo origen ANTES de tocar la BD. */
 describe("exigirMismoOrigen", () => {
   const llamadas: [string, () => Promise<unknown>][] = [
-    ["cancelarPedidoAction", () => cancelarPedidoAction({ pedidoId: PEDIDO, motivo: "Ya no lo quiere", destino: "ofrecer_eleccion", constancia: null })],
+    ["cancelarPedidoAction", () => cancelarPedidoAction({ pedidoId: PEDIDO, causa: "error_inventario", destino: "ofrecer_eleccion", constancia: null })],
     [
       "registrarCancelacionClientaAction",
       () => registrarCancelacionClientaAction({ pedidoId: PEDIDO, origen: "whatsapp", avisadoEn: AVISADO, telefonoCoincide: true, nota: "Escribió que ya no lo quiere", itemIds: null }),

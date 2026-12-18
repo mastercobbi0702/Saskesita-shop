@@ -2704,6 +2704,7 @@ export type Database = {
           p_constancia?: Json
           p_destino?: string
           p_motivo: string
+          p_nota_interna?: string
           p_pedido_id: string
         }
         Returns: Json

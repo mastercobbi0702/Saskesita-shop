@@ -45,6 +45,18 @@ describe("resumenBitacora", () => {
     expect(resumenBitacora({ ...e, tabla: "pedidos", accion: "CORREGIR_CORREO" })).toBe("Se corrigió el correo");
     expect(resumenBitacora({ ...e, tabla: "pagos", accion: "UPDATE" })).toBe("pagos · UPDATE");
   });
+
+  it("B4 T3: la cancelación desde el panel muestra la causa y la nota interna (que no le llega a la clienta)", () => {
+    const cancelar = (datos_despues: Record<string, unknown>) =>
+      resumenBitacora({ ...e, tabla: "pedidos", accion: "CANCELAR_PANEL", datos_antes: { estado: "pagado" }, datos_despues });
+    expect(cancelar({ causa: "error_inventario", nota_interna: "Se vendió en el bazar" })).toBe(
+      "Se canceló desde el panel: error de inventario · Nota interna: Se vendió en el bazar",
+    );
+    expect(cancelar({ causa: "paquete_regreso", nota_interna: null })).toBe(
+      "Se canceló desde el panel: el paquete regresó y la clienta eligió cancelar",
+    );
+    expect(cancelar({ causa: "otra" })).toBe("Se canceló desde el panel: otra");
+  });
 });
 
 const renglon = (cambios: Partial<RenglonDetalle> = {}): RenglonDetalle => ({

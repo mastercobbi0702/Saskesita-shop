@@ -24,6 +24,7 @@ import {
   type UsuarioPrueba,
 } from "../helpers/clientes";
 import {
+  CAUSA_PRUEBA,
   darSaldo,
   datos,
   entregar,
@@ -180,7 +181,7 @@ describe.skipIf(!HAY_DB)("T5 · cupón: la devolución del uso", () => {
 
     const r = await jefa.sb.rpc("cancelar_pedido_panel", {
       p_pedido_id: p.id,
-      p_motivo: "La clienta pidió cancelar por WhatsApp",
+      p_motivo: CAUSA_PRUEBA,
     });
     expect(r.error, r.error?.message).toBeNull();
 

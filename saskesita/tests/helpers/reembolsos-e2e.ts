@@ -31,7 +31,8 @@ export async function compensacionEsperando(
   const p = await pagado(jefa, precio);
   const r = await jefa.sb.rpc("cancelar_pedido_panel", {
     p_pedido_id: p.id,
-    p_motivo: "Se dañó en bodega (e2e 3j)",
+    // CAUSA_PRUEBA de compensaciones.ts (B4 T3); aquí no se importa porque ese archivo trae vitest.
+    p_motivo: "danada_antes_envio",
     p_destino: "ofrecer_eleccion",
   });
   const id = (r.data as { compensacion_id?: string } | null)?.compensacion_id;

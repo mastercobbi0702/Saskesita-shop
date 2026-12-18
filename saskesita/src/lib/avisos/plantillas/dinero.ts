@@ -27,6 +27,17 @@ const CAUSA: Record<string, string> = {
   envio_no_prestado: "Ya no hace falta el envío que pagaste.",
 };
 const LFPC = "Además, conservas la bonificación y los derechos que te da la Ley Federal de Protección al Consumidor.";
+/**
+ * B4 T3 (C/H17, D9): si la tienda canceló por una causa suya (T&C 9.1 a y b) o
+ * la paquetería perdió el paquete (7.3), el correo dice cómo pedir la
+ * bonificación. Texto de T&C 9.4, sin parafrasear (R12). Con «paquete_regreso»
+ * (7.4) la clienta eligió cancelar: no aplica.
+ */
+const CON_BONIFICACION = new Set(["danada_antes_envio", "error_inventario", "paquete_perdido"]);
+const BONIFICACION_94 =
+  "Además de las opciones anteriores, puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero, " +
+  "conforme a los artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor. " +
+  "Pídela por correo o por WhatsApp: te respondemos en 3 días hábiles y la resolvemos en un máximo de 15 días.";
 
 function opcion(o: string, c: Compensacion): string {
   switch (o) {
@@ -53,6 +64,8 @@ function primera(r: Render): Compensacion {
 
 function ofrecer(r: Render, recordatorio: boolean): Contenido {
   const c = primera(r);
+  const causa = r.datos?.causa_cancelacion;
+  const bonificacion = typeof causa === "string" && CON_BONIFICACION.has(causa);
   return {
     asunto: recordatorio ? `Todavía no eliges cómo recibir tu dinero · ${num(r)}` : `Elige cómo recibir tu dinero · ${num(r)}`,
     titulo: recordatorio ? "Te esperamos para elegir" : "Elige cómo recibir tu dinero",
@@ -62,7 +75,7 @@ function ofrecer(r: Render, recordatorio: boolean): Contenido {
       ...c.opciones.map((o) => `• ${opcion(o, c)}`),
       c.opciones.includes("reembolso") &&
         "Por seguridad, para un reembolso te enviamos un código a este correo. Te lo transferimos a más tardar 5 días hábiles después de que confirmes tu cuenta.",
-      LFPC,
+      bonificacion ? BONIFICACION_94 : LFPC,
     ]),
   };
 }

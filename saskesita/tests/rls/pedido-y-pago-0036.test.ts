@@ -12,6 +12,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { anonimo, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
+import { CAUSA_PRUEBA } from "../helpers/compensaciones";
 import { sql } from "../helpers/pedido-y-pago";
 import { limpiarTodo } from "../helpers/siembra";
 
@@ -34,7 +35,9 @@ const PANEL: [string, string, Record<string, unknown>][] = [
   ["extender_plazos_masivo(integer,text)", "extender_plazos_masivo", { p_horas: 1, p_motivo: MOTIVO }],
   ["registrar_pago_contra_entrega(uuid)", "registrar_pago_contra_entrega", { p_pedido_id: CERO }],
   ["entregar_contra_entrega(uuid)", "entregar_contra_entrega", { p_pedido_id: CERO }],
-  ["cancelar_pedido_panel(uuid,text,text,jsonb)", "cancelar_pedido_panel", { p_pedido_id: CERO, p_motivo: MOTIVO }],
+  // B4 T3 (0048): gana p_nota_interna y p_motivo es una causa cerrada.
+  ["cancelar_pedido_panel(uuid,text,text,jsonb,text)", "cancelar_pedido_panel",
+    { p_pedido_id: CERO, p_motivo: CAUSA_PRUEBA, p_nota_interna: MOTIVO }],
   // B3 T3 (0047): la marca «Me escribió a tiempo» (D3).
   ["registrar_clienta_escribio(uuid,timestamptz,text)", "registrar_clienta_escribio",
     { p_pago_id: CERO, p_escribio_en: "2026-01-01T00:00:00Z", p_nota: MOTIVO }],

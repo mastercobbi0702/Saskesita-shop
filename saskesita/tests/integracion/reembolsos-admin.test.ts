@@ -40,7 +40,7 @@ describe.skipIf(!HAY_DB)("cargadores de «Reembolsos y créditos» (3j)", () => 
     const r = datos<{ ok: boolean; compensacion_id: string }>(
       await jefa.sb.rpc("cancelar_pedido_panel", {
         p_pedido_id: p.id,
-        p_motivo: "Se dañó en bodega (prueba 3j)",
+        p_motivo: "danada_antes_envio",
         p_destino: "ofrecer_eleccion",
       }),
     );

@@ -94,7 +94,8 @@ export function PreventaPedido({
   }
 
   return (
-    <section aria-labelledby={campo("titulo")} className="rounded-md border border-linea bg-white p-6">
+    // id="preventa": «Cancelar pedido» enlaza aquí cuando el proveedor canceló (B4 T3).
+    <section id="preventa" aria-labelledby={campo("titulo")} className="rounded-md border border-linea bg-white p-6">
       <h2 id={campo("titulo")} className="mb-4 font-serif text-lg text-tinta">
         Preventa
       </h2>

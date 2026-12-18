@@ -179,21 +179,26 @@ test.describe("E2E · Detalle del pedido", () => {
     const sinPago = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     await page.goto(`/panel/pedidos/${sinPago.id}`);
     const zona = region(page, "Cancelar pedido");
-    await abrir(zona, "✕ Cancelar pedido", "Motivo de la cancelación");
+    await abrir(zona, "✕ Cancelar pedido", "Causa de la cancelación");
     await expect(zona.getByLabel("Qué pasa con su dinero")).toHaveCount(0);
-    await zona.getByLabel("Motivo de la cancelación").fill("Se agotó con el proveedor");
+    // B4 T3 (C/H17): causa cerrada; la nota interna no le llega a la clienta.
+    await zona.getByLabel("Causa de la cancelación").selectOption("error_inventario");
+    await zona.getByLabel("Nota interna (no le llega a la clienta)").fill("Se vendió en el bazar y no se descontó");
     await zona.getByRole("button", { name: "✕ Confirmar cancelación" }).click();
     await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
     await expect.poll(async () => (await pedidoDe(sinPago.id)).estado).toBe("cancelado");
-    expect((await pedidoDe(sinPago.id)).cancelado_origen).toBe("panel");
+    expect(await pedidoDe(sinPago.id)).toMatchObject({
+      cancelado_origen: "panel",
+      motivo_cancelacion: "Tuvimos un error de inventario: la pieza ya no estaba disponible.",
+    });
 
     // 3. Con el pago aprobado: saldo a favor con la constancia de lo que eligió.
     const pagado = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     await aprobarPorRpc(jefa, pagado);
     await irA(page, `/panel/pedidos/${pagado.id}`);
     const zona2 = region(page, "Cancelar pedido");
-    await abrir(zona2, "✕ Cancelar pedido", "Motivo de la cancelación");
-    await zona2.getByLabel("Motivo de la cancelación").fill("Ya no lo quiere");
+    await abrir(zona2, "✕ Cancelar pedido", "Causa de la cancelación");
+    await zona2.getByLabel("Causa de la cancelación").selectOption("danada_antes_envio");
     await zona2.getByLabel("Qué pasa con su dinero").selectOption("credito");
     await zona2.getByLabel("¿Por dónde lo eligió?").selectOption("whatsapp");
     await zona2.getByLabel("El teléfono del mensaje coincide con el del pedido").check();

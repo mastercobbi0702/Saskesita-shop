@@ -142,8 +142,23 @@ export function estadoAviso(a: AvisoDetalle): string {
   return a.intentos > 0 ? `Pendiente · ${a.intentos} intento(s)` : "Pendiente";
 }
 
+/** Causas cerradas de `cancelar_pedido_panel` (B4 T3, 0048 §3), como las lee la bitácora. */
+const CAUSA_CANCELACION_PANEL: Record<string, string> = {
+  danada_antes_envio: "se dañó o se perdió antes de enviarla",
+  error_inventario: "error de inventario",
+  paquete_perdido: "la paquetería perdió o dañó el paquete y la clienta eligió el reembolso",
+  paquete_regreso: "el paquete regresó y la clienta eligió cancelar",
+};
+
 export function resumenBitacora(e: EntradaBitacora): string {
   if (e.accion === "CORREGIR_CORREO") return "Se corrigió el correo";
+  if (e.accion === "CANCELAR_PANEL") {
+    const causa = String(e.datos_despues?.causa ?? "");
+    const nota = e.datos_despues?.nota_interna;
+    return `Se canceló desde el panel: ${CAUSA_CANCELACION_PANEL[causa] ?? causa}${
+      typeof nota === "string" && nota ? ` · Nota interna: ${nota}` : ""
+    }`;
+  }
   if (e.tabla === "pedidos" && e.accion === "INSERT") return "Pedido creado";
   if (e.accion === "PEDIR_ENVIO_EXISTENCIA") return "La clienta pidió el envío de lo de existencia";
   // `pedidos` no tiene columna para la paquetería de lo de existencia: solo queda aquí (3d n.º 8).

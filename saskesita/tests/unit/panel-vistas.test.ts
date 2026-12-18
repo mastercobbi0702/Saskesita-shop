@@ -52,6 +52,7 @@ import { HistorialRondas } from "@/app/panel/validacion-pagos/_componentes/histo
 import { VisorComprobante } from "@/app/panel/validacion-pagos/_componentes/visor-comprobante";
 import { MarcarRecibida } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
+import { cancelarPedidoAction } from "@/lib/datos/acciones-cancelacion";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
 import { MensajesAccion } from "@/app/panel/_componentes/accion-panel";
 import { aLocal } from "@/app/panel/_componentes/ahora-local";
@@ -637,16 +638,152 @@ describe("estado que no sobrevive a «Volver» (3i n.º 4)", () => {
   });
 });
 
+/** B4 T3: el select de causas y la casilla del teléfono de «Cancelar pedido». */
+const campoPorId = (arbol: unknown, tipo: string, id: string) => campos(arbol, tipo, (p) => p.id === id)[0];
+const elegirCausa = (arbol: unknown, causa: string) =>
+  (props(campoPorId(arbol, "select", "id-causa")).onChange as (e: unknown) => void)({ target: { value: causa } });
+const marcarTelefono = (arbol: unknown) =>
+  (props(campos(arbol, "input", (p) => p.type === "checkbox")[0]).onChange as (e: unknown) => void)({
+    target: { checked: true },
+  });
+
+describe("CancelarPedido · causas cerradas (B4 T3, C/H17 y D9)", () => {
+  const base = { pedidoId: "pd", rondaEnRevision: false, conPagoAprobado: false, esAdministradora: true, preventaIds: [] };
+  const cancelar = vi.mocked(cancelarPedidoAction);
+  beforeEach(() => cancelar.mockClear());
+
+  function abrirTienda(p: Props) {
+    const a = montar(CancelarPedido, p as Parameters<typeof CancelarPedido>[0]);
+    pulsar(a, "✕ Cancelar pedido");
+    return montar(CancelarPedido, p as Parameters<typeof CancelarPedido>[0]);
+  }
+  const causas = (arbol: unknown) =>
+    buscar(campoPorId(arbol, "select", "id-causa"), (n) => n.type === "option" && props(n).value !== "").map(
+      (n) => props(n).value,
+    );
+
+  it("antes del envío: un select con las 2 causas de 9.1 a) y b); la única caja de texto es la nota interna", () => {
+    const a = abrirTienda(base);
+    expect(causas(a)).toEqual(["danada_antes_envio", "error_inventario"]);
+    const cajas = campos(a, "textarea");
+    expect(cajas.map((c) => props(c).id)).toEqual(["id-nota-interna"]);
+    expect(props(cajas[0]).maxLength).toBe(500);
+    expect(texto(a)).toContain("Nota interna (no le llega a la clienta)");
+    expect(texto(a)).not.toContain("Motivo de la cancelación");
+  });
+
+  it("en camino: las 2 causas de 7.3 y 7.4", () => {
+    const a = abrirTienda({ ...base, enCamino: true });
+    expect(causas(a)).toEqual(["paquete_perdido", "paquete_regreso"]);
+  });
+
+  it("en camino la auxiliar no ve el botón (ni «La clienta canceló…»)", () => {
+    const a = montar(CancelarPedido, { ...base, esAdministradora: false, enCamino: true });
+    expect(boton(a, "✕ Cancelar pedido")).toBeUndefined();
+    expect(boton(a, "La clienta canceló…")).toBeUndefined();
+  });
+
+  it("en camino la administradora no ve «La clienta canceló…»: se le dice que registre una devolución", () => {
+    const a = montar(CancelarPedido, { ...base, enCamino: true });
+    expect(boton(a, "✕ Cancelar pedido")).toBeDefined();
+    expect(boton(a, "La clienta canceló…")).toBeUndefined();
+    expect(texto(a)).toContain("Si la clienta ya no quiere el paquete en camino, registra una devolución");
+  });
+
+  it("antes del envío la auxiliar sigue viendo los dos botones si no hay pagos", () => {
+    const a = montar(CancelarPedido, { ...base, esAdministradora: false });
+    expect(boton(a, "✕ Cancelar pedido")).toBeDefined();
+    expect(boton(a, "La clienta canceló…")).toBeDefined();
+  });
+
+  it("con preventa, enlaza a Preventa para cuando el proveedor canceló (9.1 c)", () => {
+    const a = abrirTienda({ ...base, conPreventa: true });
+    expect(buscar(a, (n) => n.type === "a" && props(n).href === "#preventa")).toHaveLength(1);
+    expect(texto(a)).toContain("Si el proveedor canceló la preventa");
+    expect(texto(a)).toContain("«Cancelar lo marcado…»");
+  });
+
+  it("sin preventa no muestra ese enlace", () => {
+    const a = abrirTienda(base);
+    expect(buscar(a, (n) => n.type === "a" && props(n).href === "#preventa")).toHaveLength(0);
+  });
+
+  it("sin causa no manda nada; con causa manda el código y la nota interna", async () => {
+    let a = abrirTienda(base);
+    pulsar(a, "✕ Confirmar cancelación");
+    await esperar();
+    a = montar(CancelarPedido, base);
+    expect(error(a)).toBe("Elige la causa de la cancelación.");
+    expect(confirmar).not.toHaveBeenCalled();
+
+    elegirCausa(a, "error_inventario");
+    a = montar(CancelarPedido, base);
+    escribir(campoPorId(a, "textarea", "id-nota-interna"), "Se vendió en el bazar y no se descontó");
+    a = montar(CancelarPedido, base);
+    pulsar(a, "✕ Confirmar cancelación");
+    await esperar();
+    expect(cancelar).toHaveBeenCalledWith({
+      pedidoId: "pd",
+      causa: "error_inventario",
+      notaInterna: "Se vendió en el bazar y no se descontó",
+      destino: "ofrecer_eleccion",
+      constancia: null,
+    });
+  });
+
+  it("en camino pide la constancia de lo que eligió la clienta, aunque no haya pagos", async () => {
+    const p = { ...base, enCamino: true };
+    let a = abrirTienda(p);
+    elegirCausa(a, "paquete_regreso");
+    a = montar(CancelarPedido, p);
+    expect(campoPorId(a, "select", "id-medio")).toBeDefined();
+    pulsar(a, "✕ Confirmar cancelación");
+    await esperar();
+    a = montar(CancelarPedido, p);
+    expect(error(a)).toBe("Copia lo que eligió la clienta (mínimo 5 letras).");
+
+    escribir(campoPorId(a, "textarea", "id-nota"), "Que mejor se cancele, no voy a estar");
+    a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Confirmar cancelación");
+    await esperar();
+    a = montar(CancelarPedido, p);
+    expect(error(a)).toBe("Confirma que el teléfono del mensaje coincide con el del pedido.");
+    expect(cancelar).not.toHaveBeenCalled();
+
+    marcarTelefono(a);
+    a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Confirmar cancelación");
+    await esperar();
+    expect(cancelar).toHaveBeenCalledWith({
+      pedidoId: "pd",
+      causa: "paquete_regreso",
+      notaInterna: "",
+      destino: "ofrecer_eleccion",
+      constancia: {
+        medio: "whatsapp",
+        fecha: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        telefono_coincide: true,
+        nota: "Que mejor se cancele, no voy a estar",
+      },
+    });
+  });
+});
+
 describe("textos del panel (3i n.º 9)", () => {
   const base = { pedidoId: "pd", rondaEnRevision: false, conPagoAprobado: false, esAdministradora: true, preventaIds: [] };
 
   it("cancelar un pedido que ya salió no promete que el inventario vuelve solo", () => {
-    let a = montar(CancelarPedido, { ...base, enCamino: true });
+    const p = { ...base, enCamino: true };
+    let a = montar(CancelarPedido, p);
     pulsar(a, "✕ Cancelar pedido");
-    a = montar(CancelarPedido, { ...base, enCamino: true });
+    a = montar(CancelarPedido, p);
     expect(texto(a)).toMatch(/paquete ya salió/);
-    escribir(campos(a, "textarea")[0], "Se arrepintió de la compra");
-    a = montar(CancelarPedido, { ...base, enCamino: true });
+    // B4 T3: en camino hace falta la causa y la constancia de lo que eligió la clienta.
+    elegirCausa(a, "paquete_regreso");
+    a = montar(CancelarPedido, p);
+    escribir(campoPorId(a, "textarea", "id-nota"), "Que mejor se cancele, no voy a estar");
+    marcarTelefono(a);
+    a = montar(CancelarPedido, p);
     pulsar(a, "✕ Confirmar cancelación");
     expect(pedido()).toMatch(/paquete ya salió/);
   });

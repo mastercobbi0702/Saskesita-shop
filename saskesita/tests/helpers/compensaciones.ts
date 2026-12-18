@@ -17,6 +17,12 @@ import { crearVariante, payloadPedido } from "./siembra";
 const DB = admin();
 let nRef = 0;
 
+/**
+ * B4 T3 (C/H17, D9): `cancelar_pedido_panel` ya no acepta texto libre, solo una
+ * causa cerrada. Las pruebas que cancelan un pedido antes del envío usan esta.
+ */
+export const CAUSA_PRUEBA = "error_inventario";
+
 type Respuesta = { data: unknown; error: { message: string } | null };
 
 /** Datos de una RPC que debe salir bien (sin excepción). */

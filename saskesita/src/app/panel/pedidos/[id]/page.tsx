@@ -90,7 +90,10 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
     (p) => p.concepto === "envio_extra" && p.estado === "pendiente" && !p.cerrado_en,
   );
   const conPagoAprobado = pedido.pagos.some((p) => p.estado === "aprobado");
-  const pedidoCancelable = pedido.estado !== "entregado" && pedido.estado !== "cancelado";
+  // B4 T3 (C/H17): en camino solo cancela la administradora (7.3 o 7.4); a la auxiliar no se le muestra.
+  const enCamino = pedido.estado === "enviado" || pedido.estado === "en_reparto";
+  const pedidoCancelable =
+    pedido.estado !== "entregado" && pedido.estado !== "cancelado" && (!enCamino || esAdministradora);
   // Contra entrega con su cobro pendiente (también el tardío de T17).
   const cobroCE = cobroContraEntregaPendiente(pedido);
 
@@ -348,7 +351,8 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
                 esAdministradora={esAdministradora}
                 preventaIds={preventa.mixto ? preventa.preventa.filter((i) => !i.cancelado_en).map((i) => i.id) : []}
                 reembolsoPor={pedido.reembolso_por}
-                enCamino={pedido.estado === "enviado" || pedido.estado === "en_reparto"}
+                enCamino={enCamino}
+                conPreventa={preventa.porLlegar.length > 0}
               />
             </section>
           ) : null}

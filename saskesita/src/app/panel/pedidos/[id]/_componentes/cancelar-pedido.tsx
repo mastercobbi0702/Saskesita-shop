@@ -7,10 +7,24 @@ import { useAhoraLocal } from "@/app/panel/_componentes/ahora-local";
 import {
   cancelarPedidoAction,
   registrarCancelacionClientaAction,
+  type CausaCancelacion,
   type Constancia,
   type DestinoCancelacion,
   type MedioConstancia,
 } from "@/lib/datos/acciones-cancelacion";
+
+/**
+ * Causas cerradas (B4 T3, C/H17 y D9; T&C 9.1, 7.3 y 7.4). A la clienta le
+ * llega una etiqueta fija por causa, nunca lo que se escriba aquí.
+ */
+const CAUSAS_ANTES_DEL_ENVIO: { valor: CausaCancelacion; texto: string }[] = [
+  { valor: "danada_antes_envio", texto: "La pieza se dañó o se perdió antes de enviarla" },
+  { valor: "error_inventario", texto: "Error de inventario: la pieza ya no estaba disponible" },
+];
+const CAUSAS_EN_CAMINO: { valor: CausaCancelacion; texto: string }[] = [
+  { valor: "paquete_perdido", texto: "La paquetería perdió o dañó el paquete y la clienta eligió el reembolso" },
+  { valor: "paquete_regreso", texto: "El paquete regresó a la tienda y la clienta eligió cancelar" },
+];
 
 const DESTINOS: { valor: DestinoCancelacion; texto: string }[] = [
   { valor: "ofrecer_eleccion", texto: "Ofrecerle elegir (le llega un correo para escoger)" },
@@ -33,9 +47,12 @@ export function ahoraLocal(): string {
 
 /**
  * Cancelar desde el panel (spec §8.4, A.2 y A.5 COH-21).
- * - «Cancelar pedido»: motivo y, con pagos aprobados, el destino del dinero.
- *   «Saldo a favor» y «Reembolso» exigen la constancia de lo que eligió la
- *   clienta (LFPC 92); sin ella solo queda «Ofrecerle elegir».
+ * - «Cancelar pedido»: causa cerrada (B4 T3), nota interna opcional y, con
+ *   pagos aprobados, el destino del dinero. «Saldo a favor» y «Reembolso»
+ *   exigen la constancia de lo que eligió la clienta (LFPC 92); sin ella solo
+ *   queda «Ofrecerle elegir».
+ * - En camino (enviado o en reparto) solo la administradora, con causa 7.3 o
+ *   7.4 y siempre con la constancia; «La clienta canceló» no aplica.
  * - «La clienta canceló»: avisó por WhatsApp o correo («Cancelar mi compra», L1).
  * Las dos se bloquean con una ronda en revisión (COMPROBANTE_POR_REVISAR).
  */
@@ -47,6 +64,7 @@ export function CancelarPedido({
   preventaIds,
   reembolsoPor = "transferencia",
   enCamino = false,
+  conPreventa = false,
 }: {
   pedidoId: string;
   rondaEnRevision: boolean;
@@ -58,11 +76,14 @@ export function CancelarPedido({
   preventaIds: string[];
   /** Enviado o en reparto: el paquete ya salió y nadie lo ha recibido de vuelta. */
   enCamino?: boolean;
+  /** Hay renglones de preventa por llegar: si el proveedor la canceló, se cancela desde la sección Preventa. */
+  conPreventa?: boolean;
 }) {
   const id = useId();
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
   const [modo, setModo] = useState<null | "tienda" | "clienta">(null);
-  const [motivo, setMotivo] = useState("");
+  const [causa, setCausa] = useState<CausaCancelacion | "">("");
+  const [notaInterna, setNotaInterna] = useState("");
   const [destino, setDestino] = useState<DestinoCancelacion>("ofrecer_eleccion");
   const [medio, setMedio] = useState<MedioConstancia>("whatsapp");
   // Dos estados: «AAAA-MM-DD» (constancia) y «AAAA-MM-DDThh:mm» (avisó la clienta) no se mezclan al volver.
@@ -89,8 +110,15 @@ export function CancelarPedido({
     );
   }
 
+  // En camino solo la administradora (B4 T3): a la auxiliar no se le muestra nada.
+  if (enCamino && !esAdministradora) return null;
+
   const tiendaPuede = !conPagoAprobado || esAdministradora;
   const pideConstancia = conPagoAprobado && destino !== "ofrecer_eleccion";
+  // En camino siempre hace falta lo que eligió la clienta (7.3 o 7.4), aunque no haya pagos.
+  const pideEleccion = enCamino || (pideConstancia && destino !== "fuera_del_sitio");
+  const pideNota = enCamino || pideConstancia;
+  const causas = enCamino ? CAUSAS_EN_CAMINO : CAUSAS_ANTES_DEL_ENVIO;
   const campo = (sufijo: string) => `${id}-${sufijo}`;
 
   function abrir(m: "tienda" | "clienta") {
@@ -99,11 +127,19 @@ export function CancelarPedido({
   }
 
   function cancelarTienda() {
-    if (motivo.trim().length < 5) {
-      avisar("Escribe el motivo (mínimo 5 letras).");
+    if (!causa) {
+      avisar("Elige la causa de la cancelación.");
       return;
     }
-    const constancia: Constancia | null = pideConstancia
+    if (enCamino && nota.trim().length < 5) {
+      avisar("Copia lo que eligió la clienta (mínimo 5 letras).");
+      return;
+    }
+    if (enCamino && !coincide) {
+      avisar("Confirma que el teléfono del mensaje coincide con el del pedido.");
+      return;
+    }
+    const constancia: Constancia | null = pideNota
       ? {
           medio,
           fecha: fecha || ahoraLocal().slice(0, 10),
@@ -116,7 +152,14 @@ export function CancelarPedido({
         }
       : null;
     ejecutar(
-      () => cancelarPedidoAction({ pedidoId, motivo, destino: conPagoAprobado ? destino : "ofrecer_eleccion", constancia }),
+      () =>
+        cancelarPedidoAction({
+          pedidoId,
+          causa,
+          notaInterna: notaInterna.trim(),
+          destino: conPagoAprobado ? destino : "ofrecer_eleccion",
+          constancia,
+        }),
       `¿Cancelar este pedido? ${enCamino ? SE_REPONE_EN_CAMINO : SE_REPONE}`,
     );
   }
@@ -154,9 +197,19 @@ export function CancelarPedido({
         ) : (
           <p className="text-xs text-gris">Este pedido tiene pagos aprobados: solo la administradora puede cancelarlo.</p>
         )}
-        <button type="button" className={`w-full ${CLASES.secundario}`} onClick={() => abrir("clienta")}>
-          La clienta canceló…
-        </button>
+        {enCamino ? (
+          <p className="text-xs text-gris">
+            Si la clienta ya no quiere el paquete en camino, registra una devolución en{" "}
+            <Link href="/panel/reembolsos?pestana=devoluciones" className="text-dorado-osc underline">
+              Reembolsos
+            </Link>
+            .
+          </p>
+        ) : (
+          <button type="button" className={`w-full ${CLASES.secundario}`} onClick={() => abrir("clienta")}>
+            La clienta canceló…
+          </button>
+        )}
       </div>
     );
   }
@@ -189,15 +242,45 @@ export function CancelarPedido({
       {modo === "tienda" ? (
         <>
           <div>
-            <label htmlFor={campo("motivo")} className={CLASES.etiqueta}>
-              Motivo de la cancelación
+            <label htmlFor={campo("causa")} className={CLASES.etiqueta}>
+              Causa de la cancelación
+            </label>
+            <select
+              id={campo("causa")}
+              className={CLASES.campo}
+              value={causa}
+              onChange={(e) => setCausa(e.target.value as CausaCancelacion | "")}
+            >
+              <option value="" disabled>
+                Elige la causa
+              </option>
+              {causas.map((c) => (
+                <option key={c.valor} value={c.valor}>
+                  {c.texto}
+                </option>
+              ))}
+            </select>
+          </div>
+          {conPreventa ? (
+            <p className="text-xs text-gris">
+              Si el proveedor canceló la preventa, no la canceles aquí: usa «Cancelar lo marcado…» en{" "}
+              <a href="#preventa" className="text-dorado-osc underline">
+                Preventa
+              </a>
+              .
+            </p>
+          ) : null}
+          <div>
+            <label htmlFor={campo("nota-interna")} className={CLASES.etiqueta}>
+              Nota interna (no le llega a la clienta)
             </label>
             <textarea
-              id={campo("motivo")}
+              id={campo("nota-interna")}
               rows={2}
+              maxLength={500}
               className={CLASES.campo}
-              value={motivo}
-              onChange={(e) => setMotivo(e.target.value)}
+              value={notaInterna}
+              onChange={(e) => setNotaInterna(e.target.value)}
             />
           </div>
           {conPagoAprobado ? (
@@ -219,7 +302,7 @@ export function CancelarPedido({
               </select>
             </div>
           ) : null}
-          {pideConstancia && destino !== "fuera_del_sitio" ? (
+          {pideEleccion ? (
             <>
               {selectorMedio("¿Por dónde lo eligió?")}
               <div>
@@ -238,10 +321,10 @@ export function CancelarPedido({
               {casillaTelefono}
             </>
           ) : null}
-          {pideConstancia ? (
+          {pideNota ? (
             <div>
               <label htmlFor={campo("nota")} className={CLASES.etiqueta}>
-                {destino === "fuera_del_sitio" ? "Cómo se resolvió" : "Qué te dijo (copia su mensaje)"}
+                {destino === "fuera_del_sitio" && !enCamino ? "Cómo se resolvió" : "Qué te dijo (copia su mensaje)"}
               </label>
               <textarea
                 id={campo("nota")}

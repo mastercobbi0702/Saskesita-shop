@@ -30,6 +30,7 @@ import {
   type RenglonPrueba,
 } from "../helpers/preventas";
 import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
+import { CAUSA_PRUEBA } from "../helpers/compensaciones";
 
 const HAY_DB = credencialesPresentes();
 const MIXTO: RenglonPrueba[] = [{ precio: 300 }, { precio: 1000, preventa: true, stock: 1 }];
@@ -214,7 +215,7 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
     datos(
       await jefa.sb.rpc("cancelar_pedido_panel", {
         p_pedido_id: x.p.id,
-        p_motivo: "La clienta ya no la quiere",
+        p_motivo: CAUSA_PRUEBA,
         p_destino: "ofrecer_eleccion",
         p_constancia: null,
       }),

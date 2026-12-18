@@ -20,6 +20,7 @@ import {
   subirComprobanteDePrueba,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
+import { CAUSA_PRUEBA } from "../helpers/compensaciones";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -80,7 +81,7 @@ describe.skipIf(!HAY_DB)("Mantenimiento: huÃ©rfanos y anuncio de enlaces (0036 Â
     const cancelado = await pedidoConToken();
     const c0 = await jefa.sb.rpc("cancelar_pedido_panel", {
       p_pedido_id: cancelado.id,
-      p_motivo: "Prueba del anuncio de enlaces",
+      p_motivo: CAUSA_PRUEBA,
     });
     expect(c0.error, c0.error?.message).toBeNull();
     const { data: ped } = await DB.from("pedidos").select("creado_en").eq("id", abierto.id).single();

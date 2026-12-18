@@ -272,3 +272,40 @@ describe("fase 5 · preventa_nueva_fecha (docs/legal §3.7)", () => {
     expect(() => PLANTILLAS.preventa_nueva_fecha(r, SITIO)).toThrow(PlantillaIncompleta);
   });
 });
+
+describe("B4 T3 · bonificación de la cláusula 9.4 al cancelar la tienda (C/H17, D9)", () => {
+  // T&C 9.4, copiada del texto legal (R12): «al menos el 20 %», en dinero, LFPC 92 y 92 Ter.
+  const LINEA_94 =
+    "Además de las opciones anteriores, puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero, " +
+    "conforme a los artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor. " +
+    "Pídela por correo o por WhatsApp: te respondemos en 3 días hábiles y la resolvemos en un máximo de 15 días.";
+  const oferta = (causa?: string) => {
+    const base = renderCompleto({ tipo: "compensacion_ofrecida" });
+    const r = {
+      ...base,
+      datos: { ...base.datos, ...(causa ? { causa_cancelacion: causa } : {}) },
+      compensaciones: [{ ...base.compensaciones[0], causa: "cancelacion_con_pago", bono_pct: null }],
+    };
+    return PLANTILLAS.compensacion_ofrecida(r, SITIO).parrafos.join("\n");
+  };
+
+  for (const causa of ["danada_antes_envio", "error_inventario", "paquete_perdido"]) {
+    it(`${causa}: incluye la línea de la bonificación (9.4) en lugar de la genérica`, () => {
+      const texto = oferta(causa);
+      expect(texto).toContain(LINEA_94);
+      expect(texto).not.toContain("Además, conservas la bonificación");
+    });
+  }
+
+  it("paquete_regreso (7.4: ella eligió cancelar) no la incluye", () => {
+    const texto = oferta("paquete_regreso");
+    expect(texto).not.toContain("al menos el 20 %");
+    expect(texto).toContain("Además, conservas la bonificación y los derechos");
+  });
+
+  it("sin causa de cancelación (otras compensaciones) sigue la línea genérica", () => {
+    const texto = oferta();
+    expect(texto).not.toContain("al menos el 20 %");
+    expect(texto).toContain("Además, conservas la bonificación y los derechos");
+  });
+});
