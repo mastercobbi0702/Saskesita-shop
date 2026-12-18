@@ -19,6 +19,8 @@ export const TIPOS_AVISO = [
   "cancelaste_tu_compra", "devolucion_solicitada", "devolucion_recibida",
   // B4 T6 (C/H3): el rechazo de una devolución o reclamación, con su motivo (0048 §4.4).
   "devolucion_rechazada",
+  // B4-bis T18 (T&C 7.3): la pieza que se repone por una reclamación (0048 §13).
+  "reposicion_enviada",
   "reembolso_registrado", "reembolso_transferido", "reembolso_devuelto", "credito_emitido",
   "compensacion_recordatorio", "recordatorio_liquidar", "gracia_liquidar", "mixto_atrasado", "saldo_por_vencer",
   "tienda_pedido_nuevo", "tienda_comprobante", "tienda_pago_tardio", "tienda_reembolso_por_transferir",

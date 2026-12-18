@@ -12,7 +12,7 @@ import {
   type OpcionCompensacion,
   type TipoDevolucion,
 } from "@/lib/reembolsos/presentacion";
-import type { DireccionSnapshot, EstadoPedido, MetodoPago } from "@/types/database";
+import type { DireccionSnapshot, EstadoPedido, MetodoPago, Paqueteria } from "@/types/database";
 
 /**
  * Cargadores de «Reembolsos y créditos» (spec pedido confiable §8.2). Reciben el
@@ -344,7 +344,8 @@ export interface FilaDevolucion {
   pedido: PedidoResumen;
   renglones: RenglonDevolucion[];
   tipo: TipoDevolucion;
-  estado: "solicitada" | "recibida";
+  /** B4-bis T18: «repuesta» solo mientras le falta la guía de la pieza nueva (para agregarla). */
+  estado: "solicitada" | "recibida" | "repuesta";
   pedido_item_ids: string[] | null;
   solicitada_en: string;
   avisado_en: string;
@@ -357,6 +358,11 @@ export interface FilaDevolucion {
   recibida_en: string | null;
   evidencias: string | null;
   nota: string | null;
+  /** B4-bis T18 (0048 §13; T&C 7.3): la pieza que se repuso, sus renglones y la guía de la nueva. */
+  repuesta_en: string | null;
+  reposicion_piezas: { item_id: string; variante_id: string; cantidad: number }[] | null;
+  reposicion_guia: string | null;
+  reposicion_paqueteria: Paqueteria | null;
   /** Lo pagado que falta compensar: el tope de una compensación manual (A.2). */
   bp: number;
   /** «Marcar recibida» (revocación) cancela el pedido: la regla de `marcar_devolucion_recibida`, calculada aquí. */
@@ -380,6 +386,7 @@ interface DevolucionCruda
 const COLUMNAS_DEVOLUCION =
   "id, tipo, estado, pedido_item_ids, solicitada_en, avisado_en, origen_aviso, enviado_en, guia_regreso, " +
   "medio_regreso, punto_entrega, responder_antes_de, recibida_en, evidencias, nota, " +
+  "repuesta_en, reposicion_piezas, reposicion_guia, reposicion_paqueteria, " +
   `pedidos(${COLUMNAS_DINERO}, existencia_enviada_en, subtotal, descuento, ` +
   "pedido_items(id, producto_nombre, variante_desc, cantidad, cancelado_en, es_preventa, precio_unitario))";
 
@@ -392,7 +399,8 @@ export async function cargarDevoluciones(
   let q = sb
     .from("devoluciones")
     .select(COLUMNAS_DEVOLUCION, { count: "exact" })
-    .in("estado", ["solicitada", "recibida"]);
+    // B4-bis T18: una reclamación repuesta sigue aquí hasta que tenga la guía de la pieza nueva.
+    .or("estado.in.(solicitada,recibida),and(estado.eq.repuesta,reposicion_guia.is.null)");
   if (pedidoId) q = q.eq("pedido_id", pedidoId);
   const { data, error, count } = await q
     .order("solicitada_en")

@@ -1,6 +1,9 @@
 import { ETIQUETA_CANCELACION_PANEL } from "@/lib/avisos/cancelacion-panel";
 import { cerrarFrase } from "@/lib/formato";
+import { nombrePaqueteria, rastreadorDe } from "@/lib/rastreo";
+import type { Paqueteria } from "@/types/database";
 import {
+  ENVIOS_DEL_CAMBIO,
   NADA_POR_DEVOLVER,
   NADA_POR_DEVOLVER_CON_DESCUENTO,
   PROFECO_DESACUERDO,
@@ -265,6 +268,56 @@ export const devolucion_rechazada: Plantilla = (r) => {
     asunto: `No pudimos aceptar tu devolución · ${num(r)}`,
     titulo: "No pudimos aceptar tu devolución",
     parrafos: [razon, REGRESO_SIN_COSTO, PROFECO_DESACUERDO],
+  };
+};
+
+/**
+ * B4-bis T18 (T&C 7.3, Política 5.1 y la Ayuda): la tienda le manda otra pieza por su reclamación
+ * (reponer_pieza, 0048 §13). Dice qué piezas van, la guía si ya la hay (con `solo_guia`, el aviso
+ * de la guía que llegó después), que el envío lo paga la tienda y que la bonificación de la 9.4
+ * sigue a su alcance («además de la bonificación»). Sin piezas no sale: no se avisa a medias.
+ */
+export const reposicion_enviada: Plantilla = (r) => {
+  const d = r.datos as {
+    piezas?: { producto_nombre?: unknown; variante_desc?: unknown; cantidad?: unknown }[];
+    guia?: unknown;
+    paqueteria?: unknown;
+    solo_guia?: unknown;
+  };
+  const piezas = (Array.isArray(d.piezas) ? d.piezas : [])
+    .filter((x) => typeof x?.producto_nombre === "string" && Number(x.cantidad) > 0)
+    .map(
+      (x) =>
+        `${Number(x.cantidad)} × ${String(x.producto_nombre)}${typeof x.variante_desc === "string" && x.variante_desc ? ` · ${x.variante_desc}` : ""}`,
+    );
+  if (!piezas.length) throw new PlantillaIncompleta("reposicion_enviada: faltan las piezas");
+  const guia = typeof d.guia === "string" && d.guia.trim() ? d.guia.trim() : null;
+  const paqueteria = typeof d.paqueteria === "string" && d.paqueteria ? d.paqueteria : null;
+  const rastreo = guia ? rastreadorDe(paqueteria as Paqueteria | null) : null;
+  const soloGuia = d.solo_guia === true && guia !== null;
+  return {
+    asunto: soloGuia
+      ? `La guía de la pieza que te enviamos · ${num(r)}`
+      : `Te enviamos otra pieza · ${num(r)}`,
+    titulo: soloGuia ? "La guía de tu pieza nueva" : "Te enviamos otra pieza",
+    parrafos: sinVacios([
+      soloGuia
+        ? "Ya salió la pieza que te enviamos por tu reclamación:"
+        : "Por tu reclamación, te enviamos sin costo:",
+      ...piezas,
+      guia
+        ? paqueteria
+          ? `Va por ${nombrePaqueteria(paqueteria)} con la guía ${guia}.`
+          : `Su guía de rastreo es ${guia}.`
+        : "Te mandamos la guía de rastreo en cuanto salga.",
+      ENVIOS_DEL_CAMBIO,
+      BONIFICACION_33,
+    ]),
+    filas: [
+      ...(guia && paqueteria ? ([["Paquetería", nombrePaqueteria(paqueteria)]] as [string, string][]) : []),
+      ...(guia ? ([["Guía", guia]] as [string, string][]) : []),
+      ...(rastreo && guia ? ([["Rastreo", rastreo.url(guia)]] as [string, string][]) : []),
+    ],
   };
 };
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { enviarCorreo } from "@/lib/correo/resend";
+import { correoActivo, enviarCorreo } from "@/lib/correo/resend";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -105,8 +105,59 @@ describe("enviarCorreo (§3.8)", () => {
 
   it("sin RESEND_API_KEY no llama a Resend", async () => {
     vi.stubEnv("RESEND_API_KEY", "");
+    vi.stubEnv("CORREO_PRUEBA_MAILPIT", "");
     const fetchMock = simularFetch(200);
     expect(await enviarCorreo({ para: "a@ejemplo.test", asunto: "x", html: "x" })).toEqual({ ok: false });
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(correoActivo()).toBe(false);
+  });
+});
+
+// B4-bis T18: las pruebas E2E con la tienda encendida leen los avisos en el Mailpit de la pila
+// local. Sin clave de Resend y con CORREO_PRUEBA_MAILPIT en una dirección local, el correo va ahí.
+describe("enviarCorreo · Mailpit de la pila local (solo pruebas)", () => {
+  it("sin clave de Resend y con Mailpit local, manda a su API con el remitente separado", async () => {
+    vi.stubEnv("RESEND_API_KEY", "");
+    vi.stubEnv("CORREO_PRUEBA_MAILPIT", "http://127.0.0.1:54334");
+    vi.stubEnv("EMAIL_FROM", "Saskesita <hola@ejemplo.test>");
+    const fetchMock = simularFetch(200, '{"ID":"mp_1"}');
+    expect(correoActivo()).toBe(true);
+    const r = await enviarCorreo({
+      para: ["a@ejemplo.test", "b@ejemplo.test"],
+      asunto: "Hola",
+      html: "<p>Hola</p>",
+      texto: "Hola",
+      responderA: "tienda@ejemplo.test",
+      llaveIdempotencia: "aviso-7",
+    });
+    expect(r).toEqual({ ok: true, status: 200, id: "mp_1" });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("http://127.0.0.1:54334/api/v1/send");
+    expect(init.headers).not.toHaveProperty("Authorization");
+    expect(JSON.parse(init.body)).toEqual({
+      From: { Email: "hola@ejemplo.test", Name: "Saskesita" },
+      To: [{ Email: "a@ejemplo.test" }, { Email: "b@ejemplo.test" }],
+      ReplyTo: [{ Email: "tienda@ejemplo.test" }],
+      Subject: "Hola",
+      HTML: "<p>Hola</p>",
+      Text: "Hola",
+      Headers: { "X-Aviso-Llave": "aviso-7" },
+    });
+  });
+
+  it("nunca a una dirección que no sea local, ni con clave de Resend", async () => {
+    vi.stubEnv("RESEND_API_KEY", "");
+    for (const url of ["https://mailpit.ejemplo.test", "http://10.0.0.5:54334", "http://127.0.0.1.ejemplo.test:1"]) {
+      vi.stubEnv("CORREO_PRUEBA_MAILPIT", url);
+      const fetchMock = simularFetch(200);
+      expect(await enviarCorreo({ para: "a@ejemplo.test", asunto: "x", html: "x" }), url).toEqual({ ok: false });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(correoActivo(), url).toBe(false);
+    }
+    vi.stubEnv("RESEND_API_KEY", "re_de_prueba");
+    vi.stubEnv("CORREO_PRUEBA_MAILPIT", "http://127.0.0.1:54334");
+    const fetchMock = simularFetch(200, '{"id":"re_2"}');
+    await enviarCorreo({ para: "a@ejemplo.test", asunto: "x", html: "x" });
+    expect(fetchMock.mock.calls[0][0]).toBe("https://api.resend.com/emails");
   });
 });

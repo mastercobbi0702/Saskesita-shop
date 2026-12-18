@@ -76,6 +76,12 @@
 --   etiqueta del retraso de _cancelar_renglones_preventa es neutral (T&C 6.11); el render de los
 --   avisos lleva el supuesto de la bonificación (su recordatorio dice el motivo); y la nota de
 --   más de 500 de registrar_bonificacion_pedido da NOTA_LARGA.
+-- - §13 · B4-bis T18 (T&C 7.3, Política 5.1 y la Ayuda): reponer la pieza de una reclamación
+--   (reponer_pieza, nueva; estado «repuesta» y columnas repuesta_en, reposicion_piezas,
+--   reposicion_guia y reposicion_paqueteria en devoluciones). Saca la pieza del inventario con un
+--   movimiento ligado al pedido, avisa a la clienta («reposicion_enviada») y no mueve dinero. En
+--   las secciones donde viven: «Mi pedido» la muestra (_mi_pedido_cancelacion, §4.9) y una
+--   reclamación repuesta ya no se compensa a mano (registrar_compensacion_manual, §10.9).
 -- Redefine (desde su definición vigente, copiada completa): ajustar_inventario
 -- (0005), cancelar_pedido (0034), _bolsa, _compensaciones_tope,
 -- solicitar_devolucion, confirmar_recibido, registrar_devolucion_panel,
@@ -1681,6 +1687,7 @@ grant execute on function public.marcar_existencia_entregada(uuid) to authentica
 --        `devolucion.devolver_hasta` contado desde existencia_entregada_en en
 --        ese caso. B4-bis T15: `reactivable` (_pedido_reactivable, §10.8), la misma
 --        regla del correo para «Si todavía quieres tu pedido, no elijas».
+--        B4-bis T18: `reposiciones` (§13), solo si hay reclamaciones repuestas.
 --        Mismos permisos (0036:8225): interna, la llama mi_pedido.
 create or replace function public._mi_pedido_cancelacion(p_pedido_id uuid)
 returns jsonb
@@ -1777,7 +1784,24 @@ begin
       'devolver_hasta', public._devolver_hasta(v.existencia_entregada_en),
       'entregada_en', v.existencia_entregada_en,
       'item_ids', to_jsonb(v_exist))
-    end);
+    end)
+    -- 0048 (T18; T&C 7.3): «Te enviamos otra pieza» por cada reclamación repuesta (§13), con sus
+    --       piezas y la guía si ya la hay. Sin reposiciones, la llave no va.
+    || coalesce((select jsonb_build_object('reposiciones', jsonb_agg(jsonb_build_object(
+           'id', dr.id,
+           'tipo', dr.tipo,
+           'repuesta_en', dr.repuesta_en,
+           'guia', dr.reposicion_guia,
+           'paqueteria', dr.reposicion_paqueteria,
+           'piezas', (select coalesce(jsonb_agg(jsonb_build_object(
+                               'producto_nombre', i.producto_nombre, 'variante_desc', i.variante_desc,
+                               'cantidad', (x->>'cantidad')::int) order by i.producto_nombre, i.id), '[]'::jsonb)
+                        from jsonb_array_elements(dr.reposicion_piezas) x
+                        join public.pedido_items i on i.id = (x->>'item_id')::uuid))
+           order by dr.repuesta_en, dr.id))
+         from public.devoluciones dr
+        where dr.pedido_id = p_pedido_id and dr.estado = 'repuesta'
+       having count(*) > 0), '{}'::jsonb);
 end;
 $$;
 revoke all on function public._mi_pedido_cancelacion(uuid) from public, anon, authenticated, service_role;
@@ -3234,7 +3258,8 @@ revoke all on function public._pedido_reactivable(uuid, uuid) from public, anon,
 --         tope es Bp menos ese dinero, sin lo que ya se le ofreció de ese pago. Lo de un pago cerrado no
 --         se resta: ya nació como «pago_incompleto» (§10.7, _vencer_preventa), ya está en Kp y fuera de
 --         Bp; restarlo otra vez bloquearía un reclamo legítimo (revisión de T15). Con el pedido
---         cancelado, Bp como antes (lo recibido ya es de ella). Mismos permisos.
+--         cancelado, Bp como antes (lo recibido ya es de ella). B4-bis T18: una reclamación ya
+--         repuesta (§13) no se compensa (T&C 7.3: reposición o reembolso). Mismos permisos.
 create or replace function public.registrar_compensacion_manual(
   p_pedido_id uuid, p_causa text, p_monto_de_pago numeric, p_opciones text[], p_nota text,
   p_reclamado_en timestamptz default null, p_devolucion_id uuid default null)
@@ -3276,7 +3301,8 @@ begin
   end if;
   if p_devolucion_id is not null then
     select * into d from public.devoluciones where id = p_devolucion_id and pedido_id = v.id for update;
-    if not found or d.tipo = 'revocacion' or d.estado in ('compensada', 'rechazada') then
+    -- 0048 (T18): ya repuesta, tampoco (T&C 7.3: reposición o reembolso).
+    if not found or d.tipo = 'revocacion' or d.estado in ('compensada', 'rechazada', 'repuesta') then
       raise exception 'OPCION_NO_DISPONIBLE';
     end if;
   end if;
@@ -4167,6 +4193,187 @@ $$;
 revoke all on function public._mi_pedido_compensaciones(uuid, boolean) from public, anon, authenticated, service_role;
 
 -- <<< 0048 §12
+
+-- >>> 0048 §13 · Reponer la pieza de una reclamación (B4-bis T18; T&C 7.3, Política 5.1 y la Ayuda)
+-- T&C 7.3: «tú eliges: reposición de la pieza, si la hay, o reembolso por transferencia, además de
+-- la bonificación de la cláusula 9.4». La Ayuda: «eliges cambio o reembolso […] Los envíos de ese
+-- cambio los pagamos nosotros». El reembolso ya tenía camino (registrar_compensacion_manual, §10.9);
+-- la reposición no. reponer_pieza (§13.2) registra que la tienda manda otra pieza por una
+-- reclamación (defecto, faltante, pieza distinta o paquete perdido): saca la pieza del inventario con
+-- un movimiento ligado al pedido (ajuste, nota «reposicion_pieza»; cancelar_pedido y el regreso del
+-- paquete no lo cuentan como venta), deja la reclamación «repuesta» y avisa a la clienta («Te
+-- enviamos otra pieza», con la guía si ya la hay; la guía se agrega después con la misma función).
+-- No mueve dinero: la bonificación de la 9.4 sigue su propio camino (registrar_bonificacion_pedido)
+-- y el envío lo paga la tienda. Un paquete perdido con reposición no se cancela (D10). Ya repuesta,
+-- la reclamación no se compensa ni se rechaza (§10.9 y rechazar_devolucion, §4.4): es una u otra.
+
+-- §13.1 · Lo que se repuso: cuándo, qué piezas (renglón, variante y cuántas) y la guía de la pieza
+--         nueva con su paquetería. Las escribe solo reponer_pieza; la bitácora (trg_audit_devoluciones)
+--         guarda el cambio.
+alter table public.devoluciones add column if not exists repuesta_en timestamptz;
+alter table public.devoluciones add column if not exists reposicion_piezas jsonb;
+alter table public.devoluciones add column if not exists reposicion_guia text
+  check (char_length(reposicion_guia) between 3 and 60);
+alter table public.devoluciones add column if not exists reposicion_paqueteria public.paqueteria;
+-- El estado «repuesta» (nombre real confirmado con \d public.devoluciones, 0036:299).
+alter table public.devoluciones drop constraint if exists devoluciones_estado_check;
+alter table public.devoluciones add constraint devoluciones_estado_check
+  check (estado in ('solicitada', 'recibida', 'compensada', 'rechazada', 'repuesta'));
+-- Repuesta = con fecha y piezas; la guía y la paquetería, solo de una reposición; nunca una revocación.
+alter table public.devoluciones drop constraint if exists chk_devoluciones_reposicion;
+alter table public.devoluciones add constraint chk_devoluciones_reposicion
+  check ((estado = 'repuesta') = (repuesta_en is not null)
+         and (repuesta_en is null) = (reposicion_piezas is null)
+         and (repuesta_en is not null or (reposicion_guia is null and reposicion_paqueteria is null))
+         and (repuesta_en is null or tipo <> 'revocacion'));
+
+-- §13.2 · reponer_pieza (nueva). p_piezas = [{item_id, cantidad}]: renglones vivos del pedido y de
+--         la reclamación (si la reclamación nombra piezas), sin repetir y de 1 a las que compró. Cada
+--         una saca del inventario su variante (la misma del renglón) sin tocar lo apartado para otras
+--         clientas; si alguna no alcanza, STOCK_INSUFICIENTE y nada cambia (el panel dice «no hay pieza
+--         para reponer: ofrece el reembolso»). Ya repuesta: no vuelve a sacar nada (idempotente) y, si
+--         trae guía y aún no tenía, la agrega y avisa con ella. Roles: los del envío (§2.4).
+create or replace function public.reponer_pieza(
+  p_devolucion_id uuid, p_piezas jsonb default null, p_guia text default null, p_paqueteria text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v        public.pedidos;
+  d        public.devoluciones;
+  v_pid    uuid;
+  v_guia   text := nullif(btrim(coalesce(p_guia, '')), '');
+  v_paq    public.paqueteria;
+  v_espera boolean;
+  v_admin  uuid;
+  v_piezas jsonb;
+  v_n      int;
+  v_malas  int;
+  r        record;
+begin
+  if not public.es_personal('{administradora,auxiliar,almacen}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if v_guia is not null and char_length(v_guia) not between 3 and 60 then
+    raise exception 'GUIA_INVALIDA';
+  end if;
+  begin
+    v_paq := nullif(btrim(coalesce(p_paqueteria, '')), '')::public.paqueteria;
+  exception when invalid_text_representation then
+    raise exception 'PAQUETERIA_INVALIDA';
+  end;
+
+  select pedido_id into v_pid from public.devoluciones where id = p_devolucion_id;
+  if not found then
+    raise exception 'REPOSICION_NO_APLICA';
+  end if;
+  v := public._bloquear_pedido(v_pid);
+  select * into d from public.devoluciones where id = p_devolucion_id for update;
+
+  -- Ya repuesta: idempotente; solo agrega la guía que faltaba (y avisa con ella).
+  if d.estado = 'repuesta' then
+    if v_guia is not null and d.reposicion_guia is null then
+      update public.devoluciones
+         set reposicion_guia = v_guia,
+             reposicion_paqueteria = coalesce(v_paq, d.reposicion_paqueteria)
+       where id = d.id;
+      perform public._encolar_aviso(v.id, 'reposicion_enviada', 'clienta',
+        jsonb_strip_nulls(jsonb_build_object(
+          'devolucion_id', d.id,
+          'piezas', (select jsonb_agg(jsonb_build_object(
+                              'producto_nombre', i.producto_nombre, 'variante_desc', i.variante_desc,
+                              'cantidad', (x->>'cantidad')::int) order by i.producto_nombre, i.id)
+                       from jsonb_array_elements(d.reposicion_piezas) x
+                       join public.pedido_items i on i.id = (x->>'item_id')::uuid),
+          'guia', v_guia,
+          'paqueteria', coalesce(v_paq, d.reposicion_paqueteria),
+          'solo_guia', true)),
+        'reposicion:' || d.id || ':guia', now() + interval '7 days');
+      return jsonb_build_object('ok', true, 'ya_repuesta', true, 'guia_agregada', true);
+    end if;
+    return jsonb_build_object('ok', true, 'ya_repuesta', true, 'guia_agregada', false);
+  end if;
+
+  -- Solo una reclamación abierta (no una revocación: esa se devuelve y se reembolsa, 8.1) de un
+  -- pedido que salió y sigue vivo (o lo de existencia de un mixto que espera la preventa, §4.5).
+  v_espera := v.existencia_enviada_en is not null
+              and v.estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion');
+  if d.tipo = 'revocacion' or d.estado not in ('solicitada', 'recibida')
+     or not (v.estado in ('enviado', 'en_reparto', 'entregado') or v_espera) then
+    raise exception 'REPOSICION_NO_APLICA';
+  end if;
+
+  -- Las piezas: renglones vivos del pedido con su variante, de la reclamación, sin repetir.
+  begin
+    select jsonb_agg(jsonb_build_object('item_id', x.item_id, 'variante_id', i.variante_id,
+                                        'cantidad', x.cantidad) order by x.item_id),
+           count(*),
+           count(*) filter (where i.id is null or i.cancelado_en is not null or i.variante_id is null
+                                  or x.cantidad is null or x.cantidad < 1 or x.cantidad > i.cantidad
+                                  or (d.pedido_item_ids is not null and not (x.item_id = any (d.pedido_item_ids)))
+                                  or (v_espera and i.es_preventa))
+      into v_piezas, v_n, v_malas
+      from jsonb_to_recordset(p_piezas) as x(item_id uuid, cantidad int)
+      left join public.pedido_items i on i.id = x.item_id and i.pedido_id = v.id;
+  exception when others then
+    raise exception 'PIEZAS_REPOSICION_INVALIDAS';
+  end;
+  if coalesce(v_n, 0) = 0 or v_malas > 0
+     or (select count(distinct e->>'item_id') from jsonb_array_elements(v_piezas) e) <> v_n then
+    raise exception 'PIEZAS_REPOSICION_INVALIDAS';
+  end if;
+
+  select ua.id into v_admin
+    from public.usuarios_admin ua
+   where ua.auth_user_id = (select auth.uid())
+   limit 1;
+  -- Por variante, en orden (sin abrazos mortales): lo disponible es lo que no está apartado.
+  for r in
+    select (e->>'variante_id')::uuid as variante_id, sum((e->>'cantidad')::int)::int as cantidad
+      from jsonb_array_elements(v_piezas) e
+     group by 1
+     order by 1
+  loop
+    perform 1 from public.inventario i
+      where i.variante_id = r.variante_id and i.stock_actual - i.stock_reservado >= r.cantidad
+      for update;
+    if not found then
+      raise exception 'STOCK_INSUFICIENTE';
+    end if;
+    update public.inventario
+       set stock_actual = stock_actual - r.cantidad, actualizado_en = now()
+     where variante_id = r.variante_id;
+    insert into public.movimientos_inventario (variante_id, delta, motivo, usuario_admin_id, pedido_id, nota)
+    values (r.variante_id, -r.cantidad, 'ajuste', v_admin, v.id, 'reposicion_pieza');
+  end loop;
+
+  update public.devoluciones
+     set estado = 'repuesta',
+         repuesta_en = now(),
+         reposicion_piezas = v_piezas,
+         reposicion_guia = v_guia,
+         reposicion_paqueteria = v_paq
+   where id = d.id;
+  perform public._encolar_aviso(v.id, 'reposicion_enviada', 'clienta',
+    jsonb_strip_nulls(jsonb_build_object(
+      'devolucion_id', d.id,
+      'piezas', (select jsonb_agg(jsonb_build_object(
+                          'producto_nombre', i.producto_nombre, 'variante_desc', i.variante_desc,
+                          'cantidad', (x->>'cantidad')::int) order by i.producto_nombre, i.id)
+                   from jsonb_array_elements(v_piezas) x
+                   join public.pedido_items i on i.id = (x->>'item_id')::uuid),
+      'guia', v_guia,
+      'paqueteria', v_paq)),
+    'reposicion:' || d.id, now() + interval '7 days');
+  return jsonb_build_object('ok', true, 'ya_repuesta', false, 'guia_agregada', false);
+end;
+$$;
+revoke all on function public.reponer_pieza(uuid, jsonb, text, text) from public, anon, authenticated;
+grant execute on function public.reponer_pieza(uuid, jsonb, text, text) to authenticated;
+
+-- <<< 0048 §13
 
 notify pgrst, 'reload schema';
 commit;

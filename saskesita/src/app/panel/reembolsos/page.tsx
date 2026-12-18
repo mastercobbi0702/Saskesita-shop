@@ -47,10 +47,12 @@ import { TarjetaPorAtender } from "./_componentes/fila-por-atender";
 import { ConfirmarPropuestas } from "./_componentes/propuestas-retraso";
 import { ReembolsoFuera, RegistrarCompensacion } from "./_componentes/registrar-compensacion";
 import {
+  GuiaReposicion,
   MarcarEnviada,
   MarcarRecibida,
   RechazarDevolucion,
   RecibirConDescuento,
+  ReponerPieza,
 } from "./_componentes/acciones-devolucion";
 import { RegistrarDevolucion } from "./_componentes/registrar-devolucion";
 import { TarjetaCompensacion } from "./_componentes/tarjeta-compensacion";
@@ -253,7 +255,17 @@ function accionesPorAtender(fila: FilaPorAtender, legado: boolean): ReactNode {
 
 function accionesDevolucion(fila: FilaDevolucion, topeDescuentoPct: number): ReactNode {
   const ids = { devolucionId: fila.id, pedidoId: fila.pedido.id };
+  // B4-bis T18: ya repuesta (reposición o reembolso, T&C 7.3), solo falta la guía de la pieza nueva.
+  if (fila.estado === "repuesta") return <GuiaReposicion {...ids} />;
   const solicitada = fila.estado === "solicitada";
+  // Las piezas que se pueden reponer: las vivas de la reclamación (todo el pedido si no nombra piezas).
+  const aReponer = fila.renglones
+    .filter((r) => !r.cancelado_en && (!fila.pedido_item_ids || fila.pedido_item_ids.includes(r.id)))
+    .map((r) => ({
+      id: r.id,
+      descripcion: [r.producto_nombre, r.variante_desc].filter(Boolean).join(" · "),
+      cantidad: r.cantidad,
+    }));
   return (
     <div className="space-y-3">
       {solicitada && !fila.enviado_en ? <MarcarEnviada {...ids} /> : null}
@@ -272,6 +284,10 @@ function accionesDevolucion(fila: FilaDevolucion, topeDescuentoPct: number): Rea
           devolucionId={fila.id}
           reclamadoEnInicial={fila.avisado_en}
         />
+      ) : null}
+      {fila.tipo !== "revocacion" && aReponer.length > 0 ? (
+        // B4-bis T18 (T&C 7.3): o el reembolso (arriba) o la pieza nueva, a elección de la clienta.
+        <ReponerPieza {...ids} renglones={aReponer} />
       ) : null}
       {puedeRechazarDevolucion(fila) ? (
         // B4 T6: una reclamación también se rechaza ya recibida (no procede); una revocación, no.

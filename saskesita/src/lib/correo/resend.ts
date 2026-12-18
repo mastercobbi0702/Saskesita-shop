@@ -9,18 +9,70 @@
  *   EMAIL_FROM       — remitente, ej. "Saskesita <hola@saskesita.shop>".
  *                      Sin dominio verificado, Resend solo entrega al correo
  *                      de la cuenta dueña (modo prueba con onboarding@resend.dev).
+ *   CORREO_PRUEBA_MAILPIT — SOLO pruebas (B4-bis T18): sin RESEND_API_KEY y con la
+ *                      dirección LOCAL del Mailpit de la pila (http://127.0.0.1:PUERTO),
+ *                      el correo va a su API. Las E2E con la tienda encendida leen ahí
+ *                      los avisos. Cualquier otra dirección se ignora.
  */
 import { log } from "@/lib/log";
 
 const RESEND_URL = "https://api.resend.com/emails";
 
+/** El Mailpit de la pila local, solo sin Resend y solo en una dirección de esta máquina. */
+function mailpitDePrueba(): string | null {
+  if (process.env.RESEND_API_KEY) return null;
+  const url = process.env.CORREO_PRUEBA_MAILPIT ?? "";
+  return /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(url) ? url : null;
+}
+
 /** ¿Está configurado el envío de correos? */
 export function correoActivo(): boolean {
-  return Boolean(process.env.RESEND_API_KEY);
+  return Boolean(process.env.RESEND_API_KEY) || mailpitDePrueba() !== null;
 }
 
 function remitente(): string {
   return process.env.EMAIL_FROM ?? "Saskesita <onboarding@resend.dev>";
+}
+
+/** «Nombre <correo>» → { Name, Email } (lo que pide la API de Mailpit). */
+function remitenteMailpit(): { Email: string; Name?: string } {
+  const r = remitente();
+  const m = r.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+  return m ? { Email: m[2], ...(m[1] ? { Name: m[1] } : {}) } : { Email: r.trim() };
+}
+
+/** Envío al Mailpit local (pruebas): mismo contrato que Resend, sin adjuntos ni idempotencia real. */
+async function enviarAMailpit(
+  base: string,
+  { para, asunto, html, texto, responderA, llaveIdempotencia }: OpcionesCorreo,
+): Promise<{ ok: boolean; status?: number; id?: string }> {
+  try {
+    const res = await fetch(`${base}/api/v1/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        From: remitenteMailpit(),
+        To: (Array.isArray(para) ? para : [para]).map((Email) => ({ Email })),
+        ...(responderA ? { ReplyTo: [{ Email: responderA }] } : {}),
+        Subject: asunto,
+        HTML: html,
+        ...(texto ? { Text: texto } : {}),
+        ...(llaveIdempotencia ? { Headers: { "X-Aviso-Llave": llaveIdempotencia } } : {}),
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    let id: string | undefined;
+    try {
+      const leido = (JSON.parse(await res.text()) as { ID?: unknown }).ID;
+      if (typeof leido === "string") id = leido;
+    } catch {
+      // el cuerpo no era JSON: sin id
+    }
+    return { ok: res.ok, status: res.status, ...(id ? { id } : {}) };
+  } catch (e) {
+    log("warn", "correo.mailpit_excepcion", { asunto, error: e instanceof Error ? e.message : String(e) });
+    return { ok: false };
+  }
 }
 
 interface OpcionesCorreo {
@@ -56,7 +108,13 @@ export async function enviarCorreo({
   adjuntos,
 }: OpcionesCorreo): Promise<{ ok: boolean; status?: number; codigo?: string; id?: string }> {
   const clave = process.env.RESEND_API_KEY;
-  if (!clave) return { ok: false }; // correo desactivado
+  if (!clave) {
+    const mailpit = mailpitDePrueba();
+    // Sin Resend: solo el Mailpit local de las pruebas; si no, correo desactivado.
+    return mailpit
+      ? enviarAMailpit(mailpit, { para, asunto, html, texto, responderA, llaveIdempotencia })
+      : { ok: false };
+  }
 
   try {
     const res = await fetch(RESEND_URL, {

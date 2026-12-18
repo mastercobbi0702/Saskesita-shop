@@ -304,3 +304,39 @@ export async function recibirConDescuentoAction(e: {
   avisarDespues(e.pedidoId);
   return r;
 }
+
+// ── B4-bis T18 · Reponer la pieza de una reclamación (T&C 7.3, Política 5.1 y la Ayuda) ──────
+
+/**
+ * «Reponer la pieza»: la tienda manda otra pieza por la reclamación (0048 §13). La RPC revisa los
+ * roles (los del envío), saca la pieza del inventario con un movimiento ligado al pedido, deja la
+ * reclamación «repuesta» y encola «Te enviamos otra pieza»; no mueve dinero. Repetirla no saca otra
+ * pieza; con la reclamación ya repuesta, solo agrega la guía que faltaba. Sin pieza disponible,
+ * el panel lo dice como tal: «no hay pieza para reponer: ofrece el reembolso».
+ */
+export async function reponerPiezaAction(e: {
+  devolucionId: string;
+  pedidoId: string;
+  /** Vacío al agregar solo la guía de una reposición ya registrada. */
+  piezas: { itemId: string; cantidad: number }[];
+  guia: string;
+  paqueteria: string | null;
+}): Promise<ResultadoPanel<{ ya_repuesta: boolean; guia_agregada: boolean }>> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  const r = resolverRpc<{ ya_repuesta: boolean; guia_agregada: boolean }>(
+    await supabase.rpc("reponer_pieza", {
+      p_devolucion_id: e.devolucionId,
+      p_piezas: e.piezas.length
+        ? e.piezas.map((p) => ({ item_id: p.itemId, cantidad: p.cantidad }))
+        : NULO,
+      p_guia: e.guia.trim() || NULO,
+      p_paqueteria: e.paqueteria || NULO,
+    }),
+  );
+  if (!r.ok) return r.codigo === "STOCK_INSUFICIENTE" ? fallo("SIN_PIEZA_PARA_REPONER") : r;
+  // La pieza sale del inventario: la tienda web deja de ofrecer lo que ya no hay.
+  if (!r.datos.ya_repuesta) updateTag("productos");
+  avisarDespues(e.pedidoId);
+  return r;
+}

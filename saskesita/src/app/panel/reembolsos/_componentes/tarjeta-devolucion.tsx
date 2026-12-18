@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { fechaHoraPanel, whatsappDe } from "@/lib/comprobantes/revision";
 import type { FilaDevolucion } from "@/lib/datos/reembolsos-admin";
 import { pesos } from "@/lib/formato";
+import { nombrePaqueteria } from "@/lib/rastreo";
 import type { Inhabiles } from "@/lib/plazos/dias-habiles";
 import {
   devolucionSinGuia,
@@ -32,7 +33,9 @@ export function TarjetaDevolucion({
   children?: ReactNode;
 }) {
   const reclamacion = fila.tipo !== "revocacion";
-  const plazo = reclamacion
+  // B4-bis T18: ya repuesta, la reclamación está resuelta (solo falta la guía de la pieza nueva).
+  const repuesta = fila.estado === "repuesta";
+  const plazo = reclamacion && !repuesta
     ? semaforoReclamacion({ desde: fila.solicitada_en, responderAntesDe: fila.responder_antes_de })
     : "normal";
   const sinGuia = devolucionSinGuia(fila, diasEnvio, inhabiles);
@@ -55,7 +58,8 @@ export function TarjetaDevolucion({
           </Link>
         </h3>
         <span className="text-xs text-gris">
-          {ETIQUETA_TIPO_DEVOLUCION[fila.tipo]} · {fila.estado === "recibida" ? "Recibida" : "Solicitada"}
+          {ETIQUETA_TIPO_DEVOLUCION[fila.tipo]} ·{" "}
+          {repuesta ? "Repuesta, falta la guía" : fila.estado === "recibida" ? "Recibida" : "Solicitada"}
         </span>
       </header>
       {sinGuia ? (
@@ -111,6 +115,24 @@ export function TarjetaDevolucion({
             <dd>
               {fechaHoraPanel(fila.recibida_en)}
               {fila.medio_regreso === "en_persona" && fila.punto_entrega ? ` · en persona en ${fila.punto_entrega}` : ""}
+            </dd>
+          </>
+        ) : null}
+        {fila.repuesta_en ? (
+          <>
+            <dt className={ETIQUETA}>Repuesta</dt>
+            <dd>
+              {fechaHoraPanel(fila.repuesta_en)}
+              {" · "}
+              {(fila.reposicion_piezas ?? [])
+                .map((x) => {
+                  const r = fila.renglones.find((y) => y.id === x.item_id);
+                  return `${x.cantidad} × ${r?.producto_nombre ?? "pieza"}${r?.variante_desc ? ` (${r.variante_desc})` : ""}`;
+                })
+                .join(" · ")}
+              {fila.reposicion_guia
+                ? ` · guía ${fila.reposicion_guia}${fila.reposicion_paqueteria ? ` (${nombrePaqueteria(fila.reposicion_paqueteria)})` : ""}`
+                : " · sin guía todavía"}
             </dd>
           </>
         ) : null}

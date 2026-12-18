@@ -899,14 +899,15 @@ Ordena lo que pasa después de la venta (cancelar, devolver, compensar) para que
 - **Los correos de cancelación (C/H9, C/H10 y C/H15).** «Cancelaste tu compra», «Cancelamos tu pedido» y «Recibimos tu devolución» dicen el saldo a favor que se devolvió y hasta cuándo vale, y listan las opciones reales de cada compensación (también «en efectivo»). Las preventas que cancela el panel llevan causa cerrada y etiqueta fija.
 - **Lo recibido de un pago incompleto (T14; T&C 8.3, 4.7 y 9.2).** Lo que llegó en una ronda rechazada por «monto incompleto» se guarda al rechazarla (columna nueva `comprobantes.recibido`, que llena un trigger) y cuenta en la bolsa y en su tope (`_recibido_sin_registrar`), así que toda cancelación lo devuelve. Al vencer el plazo nace la compensación «pago_incompleto» (causa nueva); si el pedido se reactiva, se anula. Por eso la 0048 toma `liberar_reservas_vencidas` y `aprobar_revision` de la 0047: la huella 3 de la §0047 las ve con «otra definición» después de la 0048.
 - **Lo que dicen los correos y «Mi pedido» (B4-bis T17).** La preventa que el panel cancela por retraso dice «Tu preventa se retrasó más de 90 días de la fecha estimada.», sin afirmar que el proveedor no la surtió (T&C 6.11); el render de los avisos lleva el supuesto de la bonificación, para que su recordatorio de los 7 y 21 días diga el motivo; una nota de bonificación de más de 500 caracteres da `NOTA_LARGA` en lugar de `CONSTANCIA_REQUERIDA`; y «Mi pedido» dice de cuánto sería el saldo a favor antes de cambiar (`_mi_pedido_compensaciones` lleva `credito`, el mismo monto que pide el código).
+- **Reponer la pieza (B4-bis T18; T&C 7.3, Política 5.1 y la Ayuda).** «Tú eliges: reposición de la pieza, si la hay, o reembolso». En una reclamación (defecto, faltante, pieza distinta o paquete perdido), el panel registra «Reponer la pieza» (`reponer_pieza`, nueva; administradora, auxiliar y almacén, los roles del envío). Saca la pieza del inventario con un movimiento ligado al pedido (`ajuste`, nota `reposicion_pieza`, que `cancelar_pedido` y el regreso del paquete no cuentan como venta); sin pieza disponible responde `STOCK_INSUFICIENTE` y el panel dice «No hay pieza para reponer: ofrece el reembolso». La reclamación queda «repuesta» (estado nuevo; columnas nuevas `devoluciones.repuesta_en`, `reposicion_piezas`, `reposicion_guia` y `reposicion_paqueteria`, con el CHECK `chk_devoluciones_reposicion`) y ya no se compensa ni se rechaza (`registrar_compensacion_manual` responde `OPCION_NO_DISPONIBLE`). A la clienta le llega «Te enviamos otra pieza» (aviso `reposicion_enviada`), con la guía si ya la hay; la guía se agrega después con la misma función, y sale otro aviso con ella. «Mi pedido» lo muestra (`_mi_pedido_cancelacion` lleva `reposiciones`). No mueve dinero: la bonificación de la 9.4 va por su camino y el envío lo paga la tienda. Un paquete perdido con reposición no se cancela (D10). Es idempotente.
 - **Registrar el pago y compensar (B4-bis T16; T&C 8.3).** Con el pedido abierto es una caída total que devuelve todo. Si lo de existencia ya salió o se entregó (o el pedido va en camino), `aprobar_revision` responde `PEDIDO_ESTADO_NO_VALIDABLE`, la misma guarda de cancelar desde el panel: la clienta conserva esas piezas. El pago se aprueba normal y la preventa se cancela por la zona Preventa.
 - **Sus candados (B4-bis T15).** Lo que llegó de un cargo de envío aparte que se cierra sin cobrarse también se ofrece (trigger nuevo `trg_pagos_cerrado_recibido` en `pagos`, con `_pagos_cerrado_recibido`), y el correo dice que es el envío aparte que ya no se cobra (si el cargo venció y la clienta volvió a pedir el envío aparte, dice que hay un cargo nuevo: `_render_aviso_pedido` lleva `pago_cerrado_motivo`). Al reactivar, lo anulado queda en la bitácora (`ANULAR_RECIBIDO`) y, si ya estaba «por transferir», la tienda recibe «no lo transfieras»; la tarjeta del panel lo advierte antes de aprobar. «Si todavía quieres tu pedido, no elijas» solo sale si el pedido de verdad se reactiva (`_pedido_reactivable`, nueva: la misma guarda de `aprobar_revision`). Una ronda posterior no puede bajar lo recibido ya ofrecido (`FALTANTE_INVALIDO`), y `registrar_compensacion_manual` (0036) ya no toma lo recibido sin registrar de un pedido vivo en un pago que sigue abierto (lo de un pago cerrado ya se ofreció y no se resta dos veces). Con el pedido ya cancelado, lo que se ofrece se topa con Bp menos lo que la tienda se quedó al cancelar (lo retenido por la pena L2 y, en la revocación total con lo de existencia ya enviado, el envío aparte que sí se prestó): la compensación de la cancelación ya incluyó lo recibido hasta ese momento y no se ofrece dos veces. En la revocación de la clienta, lo que llegó del saldo o del cargo va solo en «Cancelaste tu compra», sin otro correo por el mismo dinero.
 
-**Funciones.** Redefine 20, cada una copiada completa desde su definición vigente: `ajustar_inventario` (0005), `cancelar_pedido` (0034), `_aplicar_eleccion` (0046; B4-bis T16: la huella 5 de la §0046 la ve con «otra definición» después de la 0048), `_mi_pedido_compensaciones` (0036; B4-bis T17), `_bolsa`, `_compensaciones_tope`, `_pagos_guarda`, `_vencer_preventa`, `_cancelar_renglones_preventa`, `cancelar_preventa_renglones`, `solicitar_devolucion`, `confirmar_recibido`, `registrar_devolucion_panel`, `marcar_devolucion_recibida`, `rechazar_devolucion`, `registrar_compensacion_manual`, `_mi_pedido_cancelacion`, `_render_aviso_pedido` (0036; la 0039 renombró la última), `liberar_reservas_vencidas` y `aprobar_revision` (0047). `cancelar_pedido_panel` cambia de firma (gana `p_nota_interna`) y `registrar_bonificacion` se borra. Crea 13: las 5 del panel (`registrar_regreso_paquete`, `paquetes_por_volver`, `recibir_devolucion_con_descuento`, `marcar_existencia_entregada` y `registrar_bonificacion_pedido`) y 8 internas que nadie de fuera ejecuta. `ajustar_inventario` pasa de `search_path = public` a `''`. Los permisos de las redefinidas no cambian. `version_esquema()` sigue en 36.
+**Funciones.** Redefine 20, cada una copiada completa desde su definición vigente: `ajustar_inventario` (0005), `cancelar_pedido` (0034), `_aplicar_eleccion` (0046; B4-bis T16: la huella 5 de la §0046 la ve con «otra definición» después de la 0048), `_mi_pedido_compensaciones` (0036; B4-bis T17), `_bolsa`, `_compensaciones_tope`, `_pagos_guarda`, `_vencer_preventa`, `_cancelar_renglones_preventa`, `cancelar_preventa_renglones`, `solicitar_devolucion`, `confirmar_recibido`, `registrar_devolucion_panel`, `marcar_devolucion_recibida`, `rechazar_devolucion`, `registrar_compensacion_manual`, `_mi_pedido_cancelacion`, `_render_aviso_pedido` (0036; la 0039 renombró la última), `liberar_reservas_vencidas` y `aprobar_revision` (0047). `cancelar_pedido_panel` cambia de firma (gana `p_nota_interna`) y `registrar_bonificacion` se borra. Crea 14: las 6 del panel (`registrar_regreso_paquete`, `paquetes_por_volver`, `recibir_devolucion_con_descuento`, `marcar_existencia_entregada`, `registrar_bonificacion_pedido` y `reponer_pieza`) y 8 internas que nadie de fuera ejecuta. `ajustar_inventario` pasa de `search_path = public` a `''`. Los permisos de las redefinidas no cambian. `version_esquema()` sigue en 36.
 
 **Los dos órdenes.**
 
-- Con el código nuevo y el SQL viejo, fallan las acciones nuevas del panel («Ya volvió», «Recibir con descuento», «Bonificación», «Ya las recibió») y cancelar, que ya manda la nota interna: piden funciones que todavía no existen. Por eso el SQL va primero.
+- Con el código nuevo y el SQL viejo, fallan las acciones nuevas del panel («Ya volvió», «Recibir con descuento», «Bonificación», «Ya las recibió», «Reponer la pieza») y cancelar, que ya manda la nota interna: piden funciones que todavía no existen. Por eso el SQL va primero.
 - Con el SQL nuevo y el código viejo, fallan 3 acciones del panel: cancelar con texto libre (responde `MOTIVO_INVALIDO`), «Bonificación» (`registrar_bonificacion` ya no existe) y rechazar una devolución por «pieza usada» (`MOTIVO_INVALIDO`). Sin clientas y con la tienda apagada es aceptable (M17); el PR se fusiona al final de la cadena.
 
 ### Previas (solo lectura)
@@ -970,13 +971,13 @@ select (select count(*) from public.pedidos where estado in ('enviado', 'en_repa
          where estado = 'rechazada' and motivo_rechazo = 'pieza_usada') as rechazos_pieza_usada;
 ```
 
-**d) Los nombres de los CHECKs.** La 0048 cambia dos CHECKs por su nombre. Esperado: **dos filas**, `compensaciones | compensaciones_causa_check` y `devoluciones | devoluciones_motivo_rechazo_check`; antes de aplicar, con las 10 causas y los 3 motivos de la 0036. Si falta alguna, **detente**: el CHECK tiene otro nombre y la 0048 dejaría el viejo.
+**d) Los nombres de los CHECKs.** La 0048 cambia tres CHECKs por su nombre. Esperado: **tres filas**, `compensaciones | compensaciones_causa_check`, `devoluciones | devoluciones_estado_check` y `devoluciones | devoluciones_motivo_rechazo_check`; antes de aplicar, con las 10 causas, los 4 estados y los 3 motivos de la 0036. Si falta alguna, **detente**: el CHECK tiene otro nombre y la 0048 dejaría el viejo.
 
 ```sql
 select conrelid::regclass::text as tabla, conname, pg_get_constraintdef(oid) as definicion
   from pg_constraint
  where connamespace = 'public'::regnamespace
-   and conname in ('compensaciones_causa_check', 'devoluciones_motivo_rechazo_check')
+   and conname in ('compensaciones_causa_check', 'devoluciones_estado_check', 'devoluciones_motivo_rechazo_check')
  order by 1, 2;
 ```
 
@@ -986,7 +987,7 @@ Lo hace `antes-de-encender.sh`: respaldo del día, previas y `psql --single-tran
 
 ### Verificación (solo lectura)
 
-**1. Los objetos nuevos.** Las 9 columnas, los CHECKs, el índice, la clave del tope, el bucket con su política, los 2 triggers de comprobantes y el de pagos. Esperado: **ninguna fila**; cada fila dice qué falta. La clave vale 20 justo después de aplicar; si la administradora ya cambió el tope en el panel, esa fila no es un problema.
+**1. Los objetos nuevos.** Las 13 columnas, los CHECKs, el índice, la clave del tope, el bucket con su política, los 2 triggers de comprobantes y el de pagos. Esperado: **ninguna fila**; cada fila dice qué falta. La clave vale 20 justo después de aplicar; si la administradora ya cambió el tope en el panel, esa fila no es un problema.
 
 ```sql
 select falta from (
@@ -994,14 +995,22 @@ select falta from (
     'pedidos.regreso_pendiente_desde', 'pedidos.existencia_entregada_en',
     'devoluciones.descuento_dano', 'devoluciones.descuento_motivo', 'devoluciones.fotos_dano',
     'devoluciones.descuento_retenido_pago', 'devoluciones.descuento_retenido_saldo',
-    'compensaciones.bonificacion_supuesto', 'comprobantes.recibido'
+    'compensaciones.bonificacion_supuesto', 'comprobantes.recibido',
+    'devoluciones.repuesta_en', 'devoluciones.reposicion_piezas', 'devoluciones.reposicion_guia',
+    'devoluciones.reposicion_paqueteria'
   ]) as c
    where not exists (select 1 from pg_attribute a
                       where a.attrelid = ('public.' || split_part(c, '.', 1))::regclass
                         and a.attname = split_part(c, '.', 2) and not a.attisdropped)
   union all
-  select k from unnest(array['chk_devoluciones_descuento_completo', 'chk_compensaciones_bonificacion']) as k
+  select k from unnest(array['chk_devoluciones_descuento_completo', 'chk_compensaciones_bonificacion',
+                             'chk_devoluciones_reposicion']) as k
    where not exists (select 1 from pg_constraint where connamespace = 'public'::regnamespace and conname = k)
+  union all
+  select 'devoluciones_estado_check con repuesta'
+   where not exists (select 1 from pg_constraint
+                      where connamespace = 'public'::regnamespace and conname = 'devoluciones_estado_check'
+                        and pg_get_constraintdef(oid) like '%''repuesta''%')
   union all
   select 'compensaciones_causa_check con bonificacion y pago_incompleto'
    where not exists (select 1 from pg_constraint
@@ -1040,7 +1049,7 @@ select falta from (
 ) x order by 1;
 ```
 
-**2. Permisos de las funciones.** Las nuevas, las redefinidas y la de firma nueva. Nadie de fuera (`anon`) ejecuta ninguna. El panel (`authenticated`) ejecuta las 13 que llama (cada una revisa adentro el rol del personal) y el servidor (`service_role`), esas mismas y las 4 que llama la tienda web o el proceso de cada hora. Las internas no las ejecuta nadie. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+**2. Permisos de las funciones.** Las nuevas, las redefinidas y la de firma nueva. Nadie de fuera (`anon`) ejecuta ninguna. El panel (`authenticated`) ejecuta las 14 que llama (cada una revisa adentro el rol del personal) y el servidor (`service_role`), esas mismas y las 4 que llama la tienda web o el proceso de cada hora. Las internas no las ejecuta nadie. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
 
 ```sql
 with esperadas(firma, panel, servidor) as (values
@@ -1077,7 +1086,8 @@ with esperadas(firma, panel, servidor) as (values
   ('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])', true, true),
   ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', true, true),
   ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', true, true),
-  ('public.registrar_regreso_paquete(uuid,boolean,text)', true, true)
+  ('public.registrar_regreso_paquete(uuid,boolean,text)', true, true),
+  ('public.reponer_pieza(uuid,jsonb,text,text)', true, true)
 )
 select e.firma, x.problema
   from esperadas e
@@ -1105,7 +1115,7 @@ with esperadas(firma, md5) as (values
   ('public._compensar_recibido(uuid,uuid,text,boolean)', 'b2c1e0f615a297ff0047e4cada5a116e'),
   ('public._comprobantes_recibido()', '4d8eac2984c41d9b0c743fdae5e8913a'),
   ('public._comprobantes_recibido_cancelado()', 'd540d9b2b82af442bad763e2e1baf50a'),
-  ('public._mi_pedido_cancelacion(uuid)', '472f62e25e6637aad9d1a9f7b979b711'),
+  ('public._mi_pedido_cancelacion(uuid)', 'ef20ac920645d8ba589aca40eedbd25c'),
   ('public._mi_pedido_compensaciones(uuid,boolean)', '2e827147b2421b17de3cb6ce932ec532'),
   ('public._pagos_cerrado_recibido()', 'a09dee427c616a2f8f5b12744dc0c963'),
   ('public._pagos_guarda()', 'ccbaac47699e8397dcb1d042d07f10a9'),
@@ -1128,9 +1138,10 @@ with esperadas(firma, md5) as (values
   ('public.rechazar_devolucion(uuid,text,text)', '9c51dbb9b0be6c5742cab8e10c3ea966'),
   ('public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)', '11e75976445dd5f78bf9a2bf089be917'),
   ('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])', 'cd98707ec80edfd02296fb99f89d6421'),
-  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', '5163a62aa66a2b7e58708aab0cf5a801'),
+  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', '67ea943c6e19d4c6c7d348f6a850206b'),
   ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '4df9c5924faa09fd91724858dc38b812'),
   ('public.registrar_regreso_paquete(uuid,boolean,text)', '238ff66165dbc63cb2116167c119fc78'),
+  ('public.reponer_pieza(uuid,jsonb,text,text)', '5b72dbc41d90285baf8f7977b1128b69'),
   ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', 'b24dcc1b2364c12d10e77d11ac4f0aac')
 )
 select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
@@ -1167,7 +1178,7 @@ select public.version_esquema() as version_esquema,
 
 ### Reversa
 
-**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Con el código se revierte también la I9 de `saskesita/supabase/snippets/invariantes_pedido_confiable.sql` (la de la 0048 lee `comprobantes.recibido`, que la reversa quita si está vacía). Si solo se revierte la base con el código nuevo publicado, fallan «Paquete por volver», «Recibir con descuento», «Bonificación», «Ya las recibió» y cancelar desde el panel.
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Con el código se revierte también la I9 de `saskesita/supabase/snippets/invariantes_pedido_confiable.sql` (la de la 0048 lee `comprobantes.recibido`, que la reversa quita si está vacía). Si solo se revierte la base con el código nuevo publicado, fallan «Paquete por volver», «Recibir con descuento», «Bonificación», «Ya las recibió», «Reponer la pieza» y cancelar desde el panel.
 
 - La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 hacia atrás. `reversa-0048.sql` no corre si la 0049 sigue aplicada.
 - **No corre con datos que las funciones de antes contarían mal.** No hay reversa con dinero de la 0048: si alguna de estas consultas da filas, se arregla hacia adelante (con una migración nueva), no con la reversa. Producción no tiene clientas: se esperan vacías.
@@ -1225,8 +1236,8 @@ select public.version_esquema() as version_esquema,
 
 - Regresa las 20 funciones redefinidas a su definición de antes, copiada literal, con los mismos permisos: `ajustar_inventario` de la 0005 (con el recorte a 0 y `search_path = public`), `cancelar_pedido` de la 0034, 15 de la 0036 (`_render_aviso_pedido` vuelve al cuerpo de `_render_aviso` que la 0039 renombró), `_aplicar_eleccion` de la 0046 y `liberar_reservas_vencidas` y `aprobar_revision` de la 0047.
 - Borra `cancelar_pedido_panel` de 5 argumentos y vuelve a crear la de 4 (texto libre) y `registrar_bonificacion`, como en la 0036 y con sus permisos.
-- Borra las 13 funciones nuevas, los 2 triggers de comprobantes, el de pagos y la clave `devoluciones`.
-- **Lo que tiene datos se queda**, porque las funciones de antes no lo leen: `pedidos.existencia_entregada_en`, `comprobantes.recibido` y `compensaciones.bonificacion_supuesto` (con su CHECK y su índice) se quitan solo si están vacías; los dos CHECKs vuelven a los de la 0036 solo si ninguna fila usa «bonificacion», «pago_incompleto» o «no_procede»; el bucket `devoluciones` y su política se quitan solo si no tienen fotos. `regreso_pendiente_desde` y las columnas del descuento siempre se quitan: la guarda ya exigió que estén vacías.
+- Borra las 14 funciones nuevas, los 2 triggers de comprobantes, el de pagos y la clave `devoluciones`.
+- **Lo que tiene datos se queda**, porque las funciones de antes no lo leen: `pedidos.existencia_entregada_en`, `comprobantes.recibido` y `compensaciones.bonificacion_supuesto` (con su CHECK y su índice) se quitan solo si están vacías; los dos CHECKs vuelven a los de la 0036 solo si ninguna fila usa «bonificacion», «pago_incompleto» o «no_procede»; el bucket `devoluciones` y su política se quitan solo si no tienen fotos; lo de la reposición (B4-bis T18: las 4 columnas `repuesta_en`, `reposicion_piezas`, `reposicion_guia` y `reposicion_paqueteria` con `chk_devoluciones_reposicion`) se quita, y `devoluciones_estado_check` vuelve al de la 0036, solo si ninguna reclamación quedó «repuesta». La reposición no movió dinero, así que no detiene la reversa; si alguna se queda, su CHECK impide que las funciones de antes la compensen o la rechacen además. `regreso_pendiente_desde` y las columnas del descuento siempre se quitan: la guarda ya exigió que estén vacías.
 - Los datos: los avisos ya encolados, los movimientos de inventario y la bitácora se quedan. Los pedidos cancelados en camino que ya se registraron siguen con su stock repuesto o dado de baja.
 - Es re-ejecutable.
 
@@ -1244,7 +1255,8 @@ select (select bool_and(to_regprocedure(f) is null) from unnest(array[
           'public._recibido_de_pago(uuid)', 'public._recibido_sin_registrar(uuid)',
           'public._compensar_recibido(uuid,uuid,text,boolean)', 'public._comprobantes_recibido()',
           'public._comprobantes_recibido_cancelado()', 'public._pagos_cerrado_recibido()',
-          'public._pedido_reactivable(uuid,uuid)']) as f) as sin_funciones_nuevas,
+          'public._pedido_reactivable(uuid,uuid)', 'public.reponer_pieza(uuid,jsonb,text,text)']) as f)
+         as sin_funciones_nuevas,
        to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)') is null
          and to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb)') is not null
          and to_regprocedure('public.registrar_bonificacion(uuid,numeric,text)') is not null as firmas_de_antes,
@@ -1276,7 +1288,9 @@ select exists (select 1 from pg_attribute where attrelid = 'public.pedidos'::reg
        exists (select 1 from pg_constraint where connamespace = 'public'::regnamespace
                 and conname = 'devoluciones_motivo_rechazo_check'
                 and pg_get_constraintdef(oid) like '%''no_procede''%') as no_procede,
-       exists (select 1 from storage.buckets where id = 'devoluciones') as bucket;
+       exists (select 1 from storage.buckets where id = 'devoluciones') as bucket,
+       exists (select 1 from pg_attribute where attrelid = 'public.devoluciones'::regclass
+                and attname = 'repuesta_en' and not attisdropped) as reposicion;
 ```
 
 **iii) Cada función, como antes de la 0048.** Las 20 que la reversa regresa y las 2 que vuelve a crear, función por función: el md5 del cuerpo es el de su definición de antes (0005, 0034, 0036, 0046 y 0047), el mismo que da `reversa-0048.sql`. Los permisos, como en la 2 (las 2 de la 0036, como `cancelar_pedido_panel` de hoy). Esperado: **ninguna fila**. Cada fila dice qué función no volvió o qué permiso sobra o falta; con la 0048 todavía aplicada, salen las 20 con `otra definición` y las 2 con `falta`.
@@ -1330,8 +1344,8 @@ Pila local desde cero con `supabase db reset` (0001 a 0048), con `pg_net`:
 - `tests/integracion/reversa-0048.test.ts` prueba, en una transacción que se deshace, que:
   - la definición vigente de cada función antes de la 0048 es la que copia la reversa (0005, 0034, 0036 y 0047; `_render_aviso_pedido` nació del rename de la 0039);
   - con la huella (md5 de `pg_get_functiondef` y permisos de las funciones, las columnas, los CHECKs, el índice, la clave, el bucket, la política y los triggers): la reversa da H0, otra vez H0, la 0048 da H1, otra vez H1 y la reversa vuelve a H0;
-  - tras la reversa cada función tiene el cuerpo exacto de su definición de antes con los mismos permisos (`ajustar_inventario`, con `search_path = public`), y los dos CHECKs son los de la 0036;
-  - lo que tiene datos se queda (una columna con valores, un CHECK que una fila necesita, el bucket con una foto) y la 0048 se vuelve a aplicar encima;
+  - tras la reversa cada función tiene el cuerpo exacto de su definición de antes con los mismos permisos (`ajustar_inventario`, con `search_path = public`), y los tres CHECKs son los de la 0036;
+  - lo que tiene datos se queda (una columna con valores, un CHECK que una fila necesita, el bucket con una foto, lo de una reclamación repuesta) y la 0048 se vuelve a aplicar encima;
   - la reversa no corre con un paquete por volver, con una bonificación viva o ya transferida, con una devolución con descuento, con lo recibido de un pago incompleto en un pedido sin cancelar, con una bolsa que quedaría negativa ni con la 0049 aplicada.
 - `tests/integracion/runbook-0048.test.ts` corre en esa pila las previas a, b, c y d, la verificación 1 a 5, las consultas de lo que detiene la reversa y la verificación tras la reversa (i, ii y iii) tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | false | 0048`, porque la 0048 ya estaba aplicada. Además, la prueba revisa que:
   - la previa a ve lo que falta, la b da `0047` si la última registrada es la 0047, como en producción antes de aplicar, y la c cuenta un pedido en camino;

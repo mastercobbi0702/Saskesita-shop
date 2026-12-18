@@ -221,6 +221,20 @@ export interface CancelarMiPedido {
    * (`_pedido_reactivable` de la 0048, la guarda de aprobar_revision). Opcional para los literales.
    */
   reactivable?: boolean;
+  /**
+   * B4-bis T18 (T&C 7.3; 0048 §13): las piezas que la tienda le volvió a mandar por una reclamación
+   * («Te enviamos otra pieza»), con la guía si ya la hay. Omitido sin reposiciones.
+   */
+  reposiciones?: ReposicionMiPedido[];
+}
+
+export interface ReposicionMiPedido {
+  id: string;
+  tipo: "defecto" | "faltante" | "distinto" | "paquete_perdido";
+  repuesta_en: string;
+  guia: string | null;
+  paqueteria: Enums["paqueteria"] | null;
+  piezas: { producto_nombre: string; variante_desc: string | null; cantidad: number }[];
 }
 
 export interface DevolverExistenciaMiPedido {

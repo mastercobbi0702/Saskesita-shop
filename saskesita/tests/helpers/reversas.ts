@@ -47,6 +47,20 @@ export async function sinDatosDe0048(c: Client): Promise<void> {
        from public.pagos g join public.pedidos p on p.id = g.pedido_id
       where g.id = c.pago_id and c.recibido is not null and g.estado <> 'aprobado' and p.estado <> 'cancelado'`,
   );
+  // B4-bis T18: las reclamaciones repuestas (con alguna, la reversa deja sus columnas y su CHECK).
+  const { rows: conReposicion } = await c.query<{ si: boolean }>(
+    `select exists (select 1 from pg_attribute
+                     where attrelid = 'public.devoluciones'::regclass and attname = 'repuesta_en'
+                       and not attisdropped) as si`,
+  );
+  if (conReposicion[0].si) {
+    await c.query(
+      `update public.devoluciones
+          set estado = 'solicitada', repuesta_en = null, reposicion_piezas = null,
+              reposicion_guia = null, reposicion_paqueteria = null
+        where repuesta_en is not null or estado = 'repuesta'`,
+    );
+  }
   await c.query("set local session_replication_role = origin");
 }
 

@@ -194,6 +194,13 @@ const MENSAJES = {
   // B4 T7 (C/H4; T&C 10.7): lo arma la acción del panel, no la BD (solo el panel lo ve).
   CAMBIO_A_SALDO:
     "La clienta cambió a saldo a favor; no transfieras ni entregues el efectivo. Si ya se lo diste, escríbele por WhatsApp para resolverlo.",
+  // B4-bis T18 (0048 §13; T&C 7.3): reponer la pieza de una reclamación (solo el panel lo ve).
+  REPOSICION_NO_APLICA:
+    "Solo se repone la pieza de una reclamación abierta (defecto, faltante, pieza distinta o paquete perdido) de un pedido enviado o entregado y sin cancelar.",
+  PIEZAS_REPOSICION_INVALIDAS: "Elige qué piezas de la reclamación repones y cuántas (de 1 a las que compró).",
+  GUIA_INVALIDA: "La guía debe tener de 3 a 60 caracteres.",
+  // Lo arma la acción del panel con el STOCK_INSUFICIENTE de reponer_pieza.
+  SIN_PIEZA_PARA_REPONER: "No hay pieza para reponer: ofrece el reembolso.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

@@ -8,7 +8,9 @@ import {
   prepararFotoDevolucionAction,
   recibirConDescuentoAction,
   rechazarDevolucionAction,
+  reponerPiezaAction,
 } from "@/lib/datos/acciones-devoluciones";
+import { PAQUETERIAS } from "@/lib/envios";
 import { mensajeDeError } from "@/lib/errores/codigos";
 import { pesos } from "@/lib/formato";
 import {
@@ -16,6 +18,7 @@ import {
   topeDescuentoDano,
   type MotivoRechazoDevolucion,
 } from "@/lib/reembolsos/presentacion";
+import { nombrePaqueteria } from "@/lib/rastreo";
 import { createClient } from "@/lib/supabase/client";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 import { useAhoraLocal } from "../../_componentes/ahora-local";
@@ -336,6 +339,157 @@ export function RechazarDevolucion({ devolucionId, pedidoId, esRevocacion }: Ids
         <button type="submit" disabled={pendiente} className={CLASES.peligro}>
           {/* B4-bis T17: una reclamación no es una devolución. */}
           {esRevocacion ? "Rechazar devolución" : "Rechazar reclamación"}
+        </button>
+        <MensajesAccion pendiente={pendiente} error={error} />
+      </form>
+    </details>
+  );
+}
+
+/** Paquetería y guía de la pieza nueva: opcionales al reponer, obligatorias al agregarlas después. */
+function CamposGuia({
+  paqueteria,
+  setPaqueteria,
+  guia,
+  setGuia,
+  requerida,
+}: {
+  paqueteria: string;
+  setPaqueteria: (v: string) => void;
+  guia: string;
+  setGuia: (v: string) => void;
+  requerida: boolean;
+}) {
+  return (
+    <>
+      <label className="block">
+        <span className={CLASES.etiqueta}>Paquetería{requerida ? "" : " (opcional)"}</span>
+        <select
+          value={paqueteria}
+          onChange={(e) => setPaqueteria(e.target.value)}
+          required={requerida}
+          className={CLASES.campo}
+        >
+          <option value="">{requerida ? "Elige la paquetería" : "Todavía no sale"}</option>
+          {PAQUETERIAS.map((p) => (
+            <option key={p} value={p}>
+              {nombrePaqueteria(p)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block">
+        <span className={CLASES.etiqueta}>Guía de la pieza nueva{requerida ? "" : " (opcional; puedes agregarla después)"}</span>
+        <input
+          value={guia}
+          onChange={(e) => setGuia(e.target.value)}
+          required={requerida}
+          minLength={3}
+          maxLength={60}
+          className={`${CLASES.campo} font-mono`}
+        />
+      </label>
+    </>
+  );
+}
+
+/**
+ * B4-bis T18 (T&C 7.3, Política 5.1 y la Ayuda): en vez del reembolso, la tienda le manda otra
+ * pieza. Sale del inventario (la misma variante de cada renglón), no se mueve dinero, el envío lo
+ * paga la tienda y a la clienta le llega «Te enviamos otra pieza». La bonificación de la 9.4 sigue
+ * aparte. Sin pieza disponible, el panel lo dice: hay que ofrecer el reembolso.
+ */
+export function ReponerPieza({
+  devolucionId,
+  pedidoId,
+  renglones,
+}: Ids & { renglones: { id: string; descripcion: string; cantidad: number }[] }) {
+  const { pendiente, error, ejecutar, avisar } = useAccionPanel();
+  const [cantidades, setCantidades] = useState<Record<string, number>>(() =>
+    Object.fromEntries(renglones.map((r) => [r.id, r.cantidad])),
+  );
+  const [paqueteria, setPaqueteria] = useState("");
+  const [guia, setGuia] = useState("");
+  const piezas = renglones
+    .map((r) => ({ itemId: r.id, cantidad: cantidades[r.id] ?? 0 }))
+    .filter((p) => p.cantidad > 0);
+  const total = piezas.reduce((s, p) => s + p.cantidad, 0);
+  return (
+    <details>
+      <summary className={RESUMEN}>Reponer la pieza</summary>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (total === 0) {
+            avisar(mensajeDeError("PIEZAS_REPOSICION_INVALIDAS"));
+            return;
+          }
+          ejecutar(
+            () => reponerPiezaAction({ devolucionId, pedidoId, piezas, guia, paqueteria: paqueteria || null }),
+            `Sale${total === 1 ? "" : "n"} del inventario ${total} pieza${total === 1 ? "" : "s"} para mandársela${total === 1 ? "" : "s"} a la clienta. No se mueve dinero y el envío lo paga la tienda. Le llega el correo «Te enviamos otra pieza». ¿Seguir?`,
+            "Registramos la reposición: la pieza salió del inventario y la clienta recibe el aviso.",
+          );
+        }}
+        className="mt-3 space-y-3"
+      >
+        <fieldset className="space-y-2">
+          <legend className={CLASES.etiqueta}>Piezas que le mandas</legend>
+          {renglones.map((r) => (
+            <label key={r.id} className="flex items-center justify-between gap-3 text-sm text-tinta">
+              <span>
+                {r.descripcion} <span className="text-gris">(compró {r.cantidad})</span>
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={r.cantidad}
+                step={1}
+                value={cantidades[r.id] ?? 0}
+                onChange={(e) => setCantidades((c) => ({ ...c, [r.id]: Number(e.target.value) }))}
+                aria-label={`Piezas de ${r.descripcion}`}
+                className={`${CLASES.campo} w-20`}
+              />
+            </label>
+          ))}
+        </fieldset>
+        <CamposGuia
+          paqueteria={paqueteria}
+          setPaqueteria={setPaqueteria}
+          guia={guia}
+          setGuia={setGuia}
+          requerida={false}
+        />
+        <button type="submit" disabled={pendiente} className={CLASES.primario}>
+          Registrar la reposición
+        </button>
+        <MensajesAccion pendiente={pendiente} error={error} />
+      </form>
+    </details>
+  );
+}
+
+/** B4-bis T18: la guía de una reposición que salió sin ella; a la clienta le llega con la guía. */
+export function GuiaReposicion({ devolucionId, pedidoId }: Ids) {
+  const { pendiente, error, ejecutar } = useAccionPanel();
+  const [paqueteria, setPaqueteria] = useState("");
+  const [guia, setGuia] = useState("");
+  return (
+    <details>
+      <summary className={RESUMEN}>Agregar la guía de la reposición</summary>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          ejecutar(
+            () => reponerPiezaAction({ devolucionId, pedidoId, piezas: [], guia, paqueteria: paqueteria || null }),
+            undefined,
+            "Guardamos la guía: a la clienta le llega con su rastreo.",
+          );
+        }}
+        className="mt-3 space-y-3"
+      >
+        <CamposGuia paqueteria={paqueteria} setPaqueteria={setPaqueteria} guia={guia} setGuia={setGuia} requerida />
+        <button type="submit" disabled={pendiente} className={CLASES.primario}>
+          Guardar la guía
         </button>
         <MensajesAccion pendiente={pendiente} error={error} />
       </form>

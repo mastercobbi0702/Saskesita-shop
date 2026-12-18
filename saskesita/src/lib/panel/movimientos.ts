@@ -10,6 +10,8 @@ export const NOTAS_MOVIMIENTO: Record<string, string> = {
   reposicion_reembolso: "Volvió al inventario por un pago reembolsado",
   en_camino_cancelado: "Pedido cancelado en camino: no cuenta hasta que el paquete vuelva",
   devolucion_con_dano: "Devolución con daño: no vuelve a la venta",
+  // B4-bis T18 (0048 §13): la pieza nueva de una reclamación (T&C 7.3).
+  reposicion_pieza: "Salió para reponer la pieza de una reclamación",
 };
 
 /** El texto de la nota para el panel; null sin nota. */

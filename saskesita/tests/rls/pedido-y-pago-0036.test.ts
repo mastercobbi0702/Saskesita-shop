@@ -48,6 +48,9 @@ const PANEL: [string, string, Record<string, unknown>][] = [
   ["registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])", "registrar_bonificacion_pedido",
     { p_pedido_id: CERO, p_supuesto: "entrega_tardia", p_monto: 10, p_reclamado_en: "2026-01-01T00:00:00Z",
       p_nota: MOTIVO }],
+  // B4-bis T18 (0048 §13): reponer la pieza de una reclamación (T&C 7.3).
+  ["reponer_pieza(uuid,jsonb,text,text)", "reponer_pieza",
+    { p_devolucion_id: CERO, p_piezas: [{ item_id: CERO, cantidad: 1 }], p_guia: null, p_paqueteria: null }],
 ];
 const INTERNAS = [
   "liberar_reservas_vencidas()",

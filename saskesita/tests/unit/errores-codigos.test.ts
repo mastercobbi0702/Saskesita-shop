@@ -71,6 +71,9 @@ const DEL_CONTRATO = [
   "NOTA_REGRESO_INVALIDA", "NOTA_INTERNA_LARGA",
   // B4-bis T17 (0048 §5.3): la nota de la bonificación de más de 500 dice eso, no «falta la constancia».
   "NOTA_LARGA",
+  // B4-bis T18 (0048 §13): reponer la pieza de una reclamación; SIN_PIEZA_PARA_REPONER lo arma la
+  // acción del panel con el STOCK_INSUFICIENTE de reponer_pieza.
+  "REPOSICION_NO_APLICA", "PIEZAS_REPOSICION_INVALIDAS", "GUIA_INVALIDA", "SIN_PIEZA_PARA_REPONER",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

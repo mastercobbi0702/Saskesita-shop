@@ -1,10 +1,20 @@
 import { defineConfig, devices } from "@playwright/test";
+import { urlMailpit } from "./tests/helpers/mailpit";
 
 // Carga las credenciales de las cuentas de prueba (no están en el repo).
 try {
   process.loadEnvFile?.(".env.test.local");
 } catch {
   /* sin archivo: los specs con sesión se omiten */
+}
+
+// B4-bis T18: con la tienda encendida y sin Resend (`RESEND_API_KEY=`), los avisos salen al Mailpit
+// de la pila local (src/lib/correo/resend.ts), donde las E2E los leen. La bandeja sigue en pausa
+// (encenderTienda); solo la spec que la quita manda algo. El secreto de los enlaces es desechable:
+// solo firma los enlaces de esos correos de prueba. El servidor de prueba hereda este entorno.
+if (process.env.PRUEBA_ENCENDIDO === "1" && !process.env.RESEND_API_KEY) {
+  process.env.CORREO_PRUEBA_MAILPIT ??= urlMailpit();
+  process.env.SK_SECRETO_ENLACES ??= "secreto-desechable-de-las-e2e";
 }
 
 /**

@@ -12,7 +12,8 @@
 --   confirmar_recibido (6862-6899), registrar_devolucion_panel (6904-6972),
 --   marcar_devolucion_recibida (7019-7179) y rechazar_devolucion (7184-7220);
 --   registrar_compensacion_manual (8051-8114; B4-bis T15, sin el tope de lo
---   recibido sin registrar); _mi_pedido_cancelacion (8161-8224);
+--   recibido sin registrar; B4-bis T18, sin «repuesta»); _mi_pedido_cancelacion
+--   (8161-8224; B4-bis T18, sin las reposiciones);
 --   _mi_pedido_compensaciones (8128-8158; B4-bis T17, sin credito);
 --   _render_aviso_pedido: el cuerpo de
 --   _render_aviso (8441-8616), que la 0039 renombró sin tocarlo.
@@ -27,10 +28,10 @@
 -- _recibir_devolucion, recibir_devolucion_con_descuento,
 -- marcar_existencia_entregada, registrar_bonificacion_pedido,
 -- _recibido_de_pago, _recibido_sin_registrar, _compensar_recibido,
--- _pedido_reactivable, los triggers de comprobantes con sus funciones
--- (_comprobantes_recibido y _comprobantes_recibido_cancelado) y el de pagos con
--- la suya (_pagos_cerrado_recibido, B4-bis T15); la clave de configuración
--- «devoluciones».
+-- _pedido_reactivable, reponer_pieza (B4-bis T18), los triggers de comprobantes
+-- con sus funciones (_comprobantes_recibido y _comprobantes_recibido_cancelado)
+-- y el de pagos con la suya (_pagos_cerrado_recibido, B4-bis T15); la clave de
+-- configuración «devoluciones».
 -- Lo que tiene datos se queda (las funciones de antes no lo leen):
 -- - las columnas nuevas se quitan solo si están vacías (pedidos.
 --   existencia_entregada_en, comprobantes.recibido y compensaciones.
@@ -39,7 +40,13 @@
 -- - compensaciones_causa_check y devoluciones_motivo_rechazo_check vuelven a
 --   los de la 0036 solo si ninguna fila usa «bonificacion», «pago_incompleto»
 --   o «no_procede»;
--- - el bucket «devoluciones» y su política se quitan solo si no tiene fotos.
+-- - el bucket «devoluciones» y su política se quitan solo si no tiene fotos;
+-- - lo de la reposición (B4-bis T18: devoluciones.repuesta_en,
+--   reposicion_piezas, reposicion_guia, reposicion_paqueteria y
+--   chk_devoluciones_reposicion) se quita, y devoluciones_estado_check vuelve
+--   al de la 0036, solo si ninguna reclamación quedó «repuesta». Si alguna
+--   quedó, se queda todo eso: la reposición no movió dinero y su CHECK impide
+--   que las funciones de antes la compensen o la rechacen además.
 -- No corre:
 -- - si la 0049 sigue aplicada (la cadena se revierte de la 0050 hacia atrás);
 -- - con un paquete por volver: cancelar_pedido de antes ya habría repuesto la
@@ -2407,6 +2414,7 @@ drop function if exists public._recibir_devolucion(uuid, text, text, numeric, te
 drop function if exists public.marcar_existencia_entregada(uuid);
 drop function if exists public.paquetes_por_volver();
 drop function if exists public.registrar_regreso_paquete(uuid, boolean, text);
+drop function if exists public.reponer_pieza(uuid, jsonb, text, text);
 delete from public.configuracion where clave = 'devoluciones';
 
 -- >>> Columnas, CHECKs, índice y bucket: se quitan solo si están vacíos; lo que tiene datos se queda.
@@ -2464,6 +2472,27 @@ begin
       drop constraint if exists devoluciones_motivo_rechazo_check,
       add constraint devoluciones_motivo_rechazo_check
         check (motivo_rechazo in ('pieza_usada','incompleta','sin_empaque'));
+  end if;
+
+  -- B4-bis T18: la reposición de una reclamación. Sin ninguna «repuesta», todo vuelve a la 0036
+  -- (0036:290); con alguna, se queda (no movió dinero; su CHECK la protege de las funciones de antes).
+  if exists (select 1 from pg_attribute
+              where attrelid = 'public.devoluciones'::regclass and attname = 'repuesta_en'
+                and not attisdropped) then
+    execute 'select exists (select 1 from public.devoluciones where repuesta_en is not null or estado = ''repuesta'')'
+       into v_hay;
+    if not v_hay then
+      alter table public.devoluciones drop constraint if exists chk_devoluciones_reposicion;
+      alter table public.devoluciones
+        drop column repuesta_en,
+        drop column if exists reposicion_piezas,
+        drop column if exists reposicion_guia,
+        drop column if exists reposicion_paqueteria;
+      alter table public.devoluciones
+        drop constraint if exists devoluciones_estado_check,
+        add constraint devoluciones_estado_check
+          check (estado in ('solicitada','recibida','compensada','rechazada'));
+    end if;
   end if;
 
   -- Las fotos del daño son la prueba: el bucket se queda si tiene alguna.

@@ -27,6 +27,8 @@ const MAPA = [
   "cancelaste_tu_compra", "devolucion_solicitada", "devolucion_recibida",
   // B4 T6 (C/H3): el correo al rechazar una devolución o una reclamación.
   "devolucion_rechazada",
+  // B4-bis T18 (T&C 7.3): la pieza que se repone por una reclamación.
+  "reposicion_enviada",
   "reembolso_registrado", "reembolso_transferido", "reembolso_devuelto", "credito_emitido",
   "compensacion_recordatorio", "recordatorio_liquidar", "gracia_liquidar", "mixto_atrasado", "saldo_por_vencer",
   "tienda_pedido_nuevo", "tienda_comprobante", "tienda_pago_tardio", "tienda_reembolso_por_transferir",
@@ -45,6 +47,11 @@ describe("plantillas de avisos", () => {
   /** Los `datos` que su RPC siempre manda y que el fixture común no trae (su `motivo` es el de un comprobante). */
   const DATOS_DEL_TIPO: Record<string, Record<string, unknown>> = {
     devolucion_rechazada: { motivo: "incompleta" },
+    reposicion_enviada: {
+      piezas: [{ producto_nombre: "<script>alert(1)</script>", variante_desc: null, cantidad: 1 }],
+      guia: "GUIA-<b>1</b>",
+      paqueteria: "fedex",
+    },
   };
 
   for (const tipo of MAPA) {
@@ -529,6 +536,61 @@ describe("B4 T6 · devolucion_rechazada: el motivo, el regreso sin costo y Profe
     const base = renderCompleto({ tipo: "devolucion_rechazada" });
     for (const datos of [{}, { motivo: "pieza_usada" }, { motivo: "no_procede" }, { motivo: "no_procede", explicacion: "  " }]) {
       expect(() => PLANTILLAS.devolucion_rechazada({ ...base, datos }, SITIO), JSON.stringify(datos)).toThrow(
+        PlantillaIncompleta,
+      );
+    }
+  });
+});
+
+describe("B4-bis T18 · reposicion_enviada: qué pieza va, la guía, el envío lo pagamos y la bonificación (T&C 7.3)", () => {
+  const ENVIOS = "Los envíos de ese cambio los pagamos nosotros.";
+  const BONIFICACION =
+    "Además puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero " +
+    "(artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor). " +
+    "Pídela por correo o por WhatsApp: te respondemos en 3 días hábiles y la resolvemos en un máximo de 15 días.";
+  const repuesta = (datos: Record<string, unknown>) => {
+    const base = renderCompleto({ tipo: "reposicion_enviada" });
+    const r = { ...base, datos: { devolucion_id: "d1", ...datos } };
+    return componer(PLANTILLAS.reposicion_enviada(r, SITIO), r, { enlace: ENLACE, sitio: SITIO, paraTienda: false });
+  };
+  const PIEZAS = [
+    { producto_nombre: "Collar Luna", variante_desc: "Dorado", cantidad: 1 },
+    { producto_nombre: "Aretes Sol", cantidad: 2 },
+  ];
+
+  it("con guía: las piezas, la paquetería con su guía y rastreo, el envío a cargo de la tienda y la 9.4", () => {
+    const { asunto, texto } = repuesta({ piezas: PIEZAS, guia: "7701234", paqueteria: "fedex" });
+    expect(asunto).toBe("Te enviamos otra pieza · SK-01023");
+    expect(texto).toContain("Por tu reclamación, te enviamos sin costo:");
+    expect(texto).toContain("1 × Collar Luna · Dorado");
+    expect(texto).toContain("2 × Aretes Sol");
+    expect(texto).toContain("Va por FedEx con la guía 7701234.");
+    expect(texto).toContain("https://www.fedex.com/fedextrack/?trknbr=7701234");
+    expect(texto).toContain(ENVIOS);
+    expect(texto).toContain(BONIFICACION);
+    expect(texto).not.toMatch(/reembolso|crédito|a tu costo/i);
+  });
+
+  it("sin guía todavía: promete mandarla; la que llega después se anuncia como la guía", () => {
+    const sin = repuesta({ piezas: PIEZAS });
+    expect(sin.texto).toContain("Te mandamos la guía de rastreo en cuanto salga.");
+    expect(sin.texto).not.toContain("Guía:");
+    const despues = repuesta({ piezas: PIEZAS, guia: "EST-55", paqueteria: "estafeta", solo_guia: true });
+    expect(despues.asunto).toBe("La guía de la pieza que te enviamos · SK-01023");
+    expect(despues.texto).toContain("Ya salió la pieza que te enviamos por tu reclamación:");
+    expect(despues.texto).toContain("Va por Estafeta con la guía EST-55.");
+    expect(despues.texto).toContain(ENVIOS);
+    // Guía sin paquetería: solo la guía.
+    expect(repuesta({ piezas: PIEZAS, guia: "X-123" }).texto).toContain("Su guía de rastreo es X-123.");
+  });
+
+  it("escapa lo que viene del pedido y no sale (se reintenta) sin piezas", () => {
+    const { html } = repuesta({ piezas: [{ producto_nombre: "Pin <b>raro</b>", cantidad: 1 }], guia: "G<i>1</i>" });
+    expect(html).not.toContain("<b>raro</b>");
+    expect(html).not.toContain("<i>1</i>");
+    const base = renderCompleto({ tipo: "reposicion_enviada" });
+    for (const datos of [{}, { piezas: [] }, { piezas: [{ producto_nombre: "X", cantidad: 0 }] }]) {
+      expect(() => PLANTILLAS.reposicion_enviada({ ...base, datos }, SITIO), JSON.stringify(datos)).toThrow(
         PlantillaIncompleta,
       );
     }

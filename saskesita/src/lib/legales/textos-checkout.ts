@@ -58,6 +58,13 @@ export const RECHAZO_DEVOLUCION: Readonly<Record<string, string>> = {
 export const REGRESO_SIN_COSTO = "Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.";
 
 /**
+ * B4-bis T18 (T&C 7.3): la pieza que se repone por una reclamación viaja a cargo de la tienda. La
+ * Ayuda («¿Qué pasa si mi pieza llegó mal?»), sin parafrasear. Lo usan el correo
+ * `reposicion_enviada` y «Mi pedido».
+ */
+export const ENVIOS_DEL_CAMBIO = "Los envíos de ese cambio los pagamos nosotros.";
+
+/**
  * B4 T6 (C/H3): una devolución recibida sin compensación (lo pagado por esas piezas ya estaba
  * comprometido, o el descuento por daño se comió lo que quedaba). Lo leen el correo
  * `devolucion_recibida` y «Mi pedido», para que digan lo mismo y ninguno prometa un reembolso.

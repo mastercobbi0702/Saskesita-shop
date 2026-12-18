@@ -4,10 +4,11 @@
  * 0046 y la 0047, con los mismos permisos; _render_aviso_pedido es el cuerpo de
  * _render_aviso de la 0036, que la 0039 renombró), vuelve a crear
  * cancelar_pedido_panel de 4 argumentos y registrar_bonificacion, y quita lo
- * que la 0048 creó: las 13 funciones nuevas, los 3 triggers (2 de comprobantes y 1 de pagos),
+ * que la 0048 creó: las 14 funciones nuevas, los 3 triggers (2 de comprobantes y 1 de pagos),
  * las columnas, los CHECKs, el índice, la clave «devoluciones» y el bucket de
  * las fotos con su política. Lo que tiene datos se queda (una columna con
- * valores, un CHECK que una fila necesita, el bucket con fotos).
+ * valores, un CHECK que una fila necesita, el bucket con fotos, lo de una
+ * reclamación repuesta, B4-bis T18).
  * Huella: md5 de pg_get_functiondef de las funciones (y sus permisos), las
  * columnas, los CHECKs, el índice, la clave, el bucket, la política y los
  * triggers. Reversa → H0; reversa otra vez → H0; 0048 → H1; 0048 otra vez → H1;
@@ -115,6 +116,8 @@ const NUEVAS = [
   "recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)",
   "registrar_bonificacion_pedido(uuid,text,numeric,timestamp with time zone,text,uuid[])",
   "registrar_regreso_paquete(uuid,boolean,text)",
+  // B4-bis T18: reponer la pieza de una reclamación (T&C 7.3).
+  "reponer_pieza(uuid,jsonb,text,text)",
 ];
 const nombreDe = (firma: string) => firma.slice(0, firma.indexOf("("));
 const NOMBRES = [
@@ -132,6 +135,11 @@ const COLUMNAS = [
   "devoluciones.descuento_retenido_pago",
   "devoluciones.descuento_retenido_saldo",
   "devoluciones.fotos_dano",
+  // B4-bis T18: la reposición de una reclamación.
+  "devoluciones.reposicion_guia",
+  "devoluciones.reposicion_paqueteria",
+  "devoluciones.reposicion_piezas",
+  "devoluciones.repuesta_en",
   "pedidos.existencia_entregada_en",
   "pedidos.regreso_pendiente_desde",
 ];
@@ -139,16 +147,21 @@ const COLUMNAS = [
 const CHECKS = [
   "chk_compensaciones_bonificacion",
   "chk_devoluciones_descuento_completo",
+  // B4-bis T18: la reposición y el estado «repuesta».
+  "chk_devoluciones_reposicion",
   "compensaciones_causa_check",
+  "devoluciones_estado_check",
   "devoluciones_motivo_rechazo_check",
 ];
-/** Los dos CHECKs como los dejó la 0036 (0036:314-316 y 0036:301). */
+/** Los tres CHECKs como los dejó la 0036 (0036:314-316, 0036:301 y 0036:290). */
 const CAUSA_0036 =
   "CHECK ((causa = ANY (ARRAY['proveedor'::text, 'retraso'::text, 'no_liquidado'::text, 'pago_tardio'::text, " +
   "'cancelacion_con_pago'::text, 'excedente'::text, 'revocacion'::text, 'defecto'::text, 'paqueteria'::text, " +
   "'envio_no_prestado'::text])))";
 const MOTIVO_0036 =
   "CHECK ((motivo_rechazo = ANY (ARRAY['pieza_usada'::text, 'incompleta'::text, 'sin_empaque'::text])))";
+const ESTADO_0036 =
+  "CHECK ((estado = ANY (ARRAY['solicitada'::text, 'recibida'::text, 'compensada'::text, 'rechazada'::text])))";
 
 const definicion = (nombre: string) =>
   new RegExp(`create (or replace )?function public\\.${nombre}\\(`, "g");
@@ -297,6 +310,7 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
         columnas: [],
         checks: {
           compensaciones_causa_check: CAUSA_0036,
+          devoluciones_estado_check: ESTADO_0036,
           devoluciones_motivo_rechazo_check: MOTIVO_0036,
         },
         indice: false,
@@ -308,6 +322,7 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
       });
       expect(Object.keys(h0.checks).sort()).toEqual([
         "compensaciones_causa_check",
+        "devoluciones_estado_check",
         "devoluciones_motivo_rechazo_check",
       ]);
       expect(h0.funciones.map((f) => f.firma).sort()).toEqual(
@@ -369,7 +384,8 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
     await enTransaccion(async (c) => {
       await sinDatosDe0048(c);
       // Un mixto cuya existencia ya recibió la clienta, una reclamación que no procedió, una
-      // bonificación cancelada (con su supuesto) y una foto en el bucket.
+      // bonificación cancelada (con su supuesto), una foto en el bucket y una reclamación repuesta
+      // (B4-bis T18).
       const p = await sembrarPedido(c, {
         estado: "pagado",
         pagos: [{ estado: "aprobado" }],
@@ -393,18 +409,31 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
         "insert into storage.objects (bucket_id, name) values ('devoluciones', $1)",
         [`${randomUUID()}/${randomUUID()}.jpg`],
       );
+      await c.query(
+        `insert into public.devoluciones (pedido_id, tipo, estado, avisado_en, origen_aviso, repuesta_en,
+                                          reposicion_piezas, reposicion_guia, reposicion_paqueteria)
+         values ($1, 'distinto', 'repuesta', now(), 'whatsapp', now(), '[]', 'GUIA-REVERSA', 'fedex')`,
+        [p.id],
+      );
 
       expect(await errorSql(c, REVERSA)).toBeNull();
       const h = await huella(c);
       expect(h.columnas).toEqual([
         "compensaciones.bonificacion_supuesto",
+        "devoluciones.reposicion_guia",
+        "devoluciones.reposicion_paqueteria",
+        "devoluciones.reposicion_piezas",
+        "devoluciones.repuesta_en",
         "pedidos.existencia_entregada_en",
       ]);
       expect(Object.keys(h.checks).sort()).toEqual([
         "chk_compensaciones_bonificacion",
+        "chk_devoluciones_reposicion",
         "compensaciones_causa_check",
+        "devoluciones_estado_check",
         "devoluciones_motivo_rechazo_check",
       ]);
+      expect(h.checks.devoluciones_estado_check).toContain("'repuesta'::text");
       expect(h.checks.compensaciones_causa_check).toContain(
         "'bonificacion'::text",
       );

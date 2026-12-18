@@ -624,3 +624,40 @@ describe("B4-bis T17 · «Mi pedido» dice de cuánto sería el saldo a favor y 
     expect(h("Rayón profundo.")).toContain("Descontamos $50.00 por daño: Rayón profundo. Te mandamos");
   });
 });
+
+// B4-bis T18 (T&C 7.3; la Ayuda): la pieza que la tienda le volvió a mandar por su reclamación.
+describe("«Lo que sigue» · Te enviamos otra pieza (T&C 7.3)", () => {
+  const ENVIOS = "Los envíos de ese cambio los pagamos nosotros.";
+  const entregado = (reposiciones: CancelarMiPedido["reposiciones"]) =>
+    html({ estado: "entregado", paso: "entregado", cancelar: cancelar({ puede_cancelar: false, reposiciones }) });
+
+  it("con guía: las piezas, la paquetería con su guía, el rastreo y que el envío lo paga la tienda", () => {
+    const h = entregado([
+      {
+        id: "d1", tipo: "distinto", repuesta_en: "2026-12-10T18:00:00Z", guia: "7701234", paqueteria: "fedex",
+        piezas: [{ producto_nombre: "Figura A", variante_desc: "Azul", cantidad: 1 }],
+      },
+    ]);
+    expect(h).toContain("Te enviamos otra pieza");
+    expect(h).toContain("Por tu reclamación te enviamos sin costo: 1 × Figura A · Azul.");
+    expect(h).toContain("FedEx · Guía");
+    expect(h).toContain("7701234");
+    expect(h).toContain("https://www.fedex.com/fedextrack/?trknbr=7701234");
+    expect(h).toContain(ENVIOS);
+  });
+
+  it("sin guía todavía: promete mandarla; sin reposiciones no hay tarjeta", () => {
+    const h = entregado([
+      {
+        id: "d1", tipo: "paquete_perdido", repuesta_en: "2026-12-10T18:00:00Z", guia: null, paqueteria: null,
+        piezas: [
+          { producto_nombre: "Figura A", variante_desc: null, cantidad: 2 },
+          { producto_nombre: "Figura B", variante_desc: null, cantidad: 1 },
+        ],
+      },
+    ]);
+    expect(h).toContain("Por tu reclamación te enviamos sin costo: 2 × Figura A, 1 × Figura B.");
+    expect(h).toContain("Te mandamos la guía de rastreo en cuanto salga.");
+    expect(entregado(undefined)).not.toContain("Te enviamos otra pieza");
+  });
+});

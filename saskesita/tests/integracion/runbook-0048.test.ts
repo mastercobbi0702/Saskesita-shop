@@ -168,6 +168,8 @@ const NUEVAS = [
   "public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)",
   "public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])",
   "public.registrar_regreso_paquete(uuid,boolean,text)",
+  // B4-bis T18: reponer la pieza de una reclamación (T&C 7.3).
+  "public.reponer_pieza(uuid,jsonb,text,text)",
 ];
 
 /** Los pares (firma, md5) de una consulta de huella del runbook. */
@@ -227,6 +229,8 @@ describe.skipIf(!credencialesPresentes())(
       }>(consulta(PREVIA_D));
       expect(d.map((r) => [r.tabla, r.conname])).toEqual([
         ["compensaciones", "compensaciones_causa_check"],
+        // B4-bis T18: el estado «repuesta».
+        ["devoluciones", "devoluciones_estado_check"],
         ["devoluciones", "devoluciones_motivo_rechazo_check"],
       ]);
     });
@@ -430,6 +434,7 @@ describe.skipIf(!credencialesPresentes())(
           causas_nuevas: true,
           no_procede: true,
           bucket: true,
+          reposicion: true,
         },
       ]);
       // iii: los md5 son los de la definición vigente antes de la 0048 (lo que copia la reversa).
@@ -505,6 +510,7 @@ describe.skipIf(!credencialesPresentes())(
               causas_nuevas: false,
               no_procede: false,
               bucket: false,
+              reposicion: false,
             },
           ]);
           const funciones = consulta(TRAS_REVERSA_FUNCIONES);

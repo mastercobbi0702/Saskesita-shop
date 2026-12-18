@@ -3,7 +3,8 @@ import BotonRastreo from "@/components/tienda/BotonRastreo";
 import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { pesos } from "@/lib/formato";
-import type { MiPedido, PagoMiPedido, PasoMiPedido } from "@/lib/mi-pedido/tipos";
+import { ENVIOS_DEL_CAMBIO } from "@/lib/legales/textos-checkout";
+import type { MiPedido, PagoMiPedido, PasoMiPedido, ReposicionMiPedido } from "@/lib/mi-pedido/tipos";
 import { elegirCierraReactivar, faltanteDe, haVencido, ofreceMixto, porPagarAhora } from "@/lib/mi-pedido/reglas";
 import { fechaHoraCentro, masDias } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
@@ -111,6 +112,34 @@ function Guia({
         </p>
       </div>
       <BotonRastreo paqueteria={paqueteria} guia={guia} />
+    </div>
+  );
+}
+
+/**
+ * B4-bis T18 (T&C 7.3; la Ayuda): la pieza que la tienda le volvió a mandar por su reclamación
+ * (0048 §13), con su guía y rastreo si ya la hay. La bonificación de la 9.4 va en su correo.
+ */
+function Reposicion({ r }: { r: ReposicionMiPedido }) {
+  const piezas = r.piezas
+    .map((p) => `${p.cantidad} × ${p.producto_nombre}${p.variante_desc ? ` · ${p.variante_desc}` : ""}`)
+    .join(", ");
+  return (
+    <div className={CAJA} data-reposicion={r.id}>
+      <h3 className={TITULO}>Te enviamos otra pieza</h3>
+      <p className={TEXTO}>Por tu reclamación te enviamos sin costo: {piezas}.</p>
+      {r.guia ? (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+          <p className={TEXTO}>
+            {r.paqueteria ? `${nombrePaqueteria(r.paqueteria)} · ` : ""}Guía{" "}
+            <span className="font-mono text-tinta">{r.guia}</span>
+          </p>
+          <BotonRastreo paqueteria={r.paqueteria} guia={r.guia} />
+        </div>
+      ) : (
+        <p className={`${TEXTO} mt-2`}>Te mandamos la guía de rastreo en cuanto salga.</p>
+      )}
+      <p className={`${TEXTO} mt-2`}>{ENVIOS_DEL_CAMBIO}</p>
     </div>
   );
 }
@@ -370,6 +399,9 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
         // No hay `paqueteria_existencia`: sin nombre ni botón de rastreo, para no atribuirla a la paquetería del pedido.
         <Guia titulo="Rastreo de tus piezas en existencia" paqueteria={null} guia={guiaExistencia} />
       ) : null}
+      {(mi.cancelar.reposiciones ?? []).map((r) => (
+        <Reposicion key={r.id} r={r} />
+      ))}
       <CancelarCompra
         numero={mi.numero}
         estado={mi.estado}

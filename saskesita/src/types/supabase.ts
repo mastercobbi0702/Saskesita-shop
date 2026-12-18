@@ -852,6 +852,10 @@ export type Database = {
           pedido_item_ids: string[] | null
           punto_entrega: string | null
           recibida_en: string | null
+          reposicion_guia: string | null
+          reposicion_paqueteria: Database["public"]["Enums"]["paqueteria"] | null
+          reposicion_piezas: Json | null
+          repuesta_en: string | null
           responder_antes_de: string | null
           solicitada_en: string
           tipo: string
@@ -878,6 +882,10 @@ export type Database = {
           pedido_item_ids?: string[] | null
           punto_entrega?: string | null
           recibida_en?: string | null
+          reposicion_guia?: string | null
+          reposicion_paqueteria?: Database["public"]["Enums"]["paqueteria"] | null
+          reposicion_piezas?: Json | null
+          repuesta_en?: string | null
           responder_antes_de?: string | null
           solicitada_en?: string
           tipo: string
@@ -904,6 +912,10 @@ export type Database = {
           pedido_item_ids?: string[] | null
           punto_entrega?: string | null
           recibida_en?: string | null
+          reposicion_guia?: string | null
+          reposicion_paqueteria?: Database["public"]["Enums"]["paqueteria"] | null
+          reposicion_piezas?: Json | null
+          repuesta_en?: string | null
           responder_antes_de?: string | null
           solicitada_en?: string
           tipo?: string
@@ -3137,6 +3149,15 @@ export type Database = {
       reponer_credito_pedido: {
         Args: { p_pedido_id: string }
         Returns: undefined
+      }
+      reponer_pieza: {
+        Args: {
+          p_devolucion_id: string
+          p_guia?: string
+          p_paqueteria?: string
+          p_piezas?: Json
+        }
+        Returns: Json
       }
       resumen_diario_tienda: { Args: never; Returns: number }
       revertir_pago_externo: {
