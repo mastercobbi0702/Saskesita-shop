@@ -253,14 +253,15 @@ interface PedidoConDinero extends PedidoCrudo {
   cancelado_origen: string | null;
   motivo_cancelacion: string | null;
   pagos: { estado: string; monto: number | string; monto_recibido: number | string | null }[];
-  compensaciones: { estado: string; monto_de_pago: number | string }[];
+  /** La bonificación (B4 T9) va aparte: no cuenta en Bp ni como compensación de lo pagado. */
+  compensaciones: { estado: string; monto_de_pago: number | string; causa: string }[];
   /** Lo retenido por un descuento por daño cuenta en Kp (0048 §5.1, C/H3). */
   devoluciones: { estado: string; descuento_retenido_pago: number | string | null }[];
 }
 
 const COLUMNAS_DINERO =
   `${PEDIDO}, cancelado_en, cancelado_origen, motivo_cancelacion, ` +
-  "pagos(estado, monto, monto_recibido), compensaciones(estado, monto_de_pago), " +
+  "pagos(estado, monto, monto_recibido), compensaciones(estado, monto_de_pago, causa), " +
   "devoluciones(estado, descuento_retenido_pago)";
 
 const ABIERTAS = new Set(["propuesta", "esperando_eleccion", "por_transferir", "credito_pendiente_cuenta"]);
@@ -299,7 +300,7 @@ export async function cargarPorAtender(
     .limit(LIMITE_PEDIDOS);
   if (error || !data) return { ok: false };
   const filas = (data as unknown as PedidoConDinero[])
-    .filter((p) => !(p.compensaciones ?? []).some((c) => ABIERTAS.has(c.estado)))
+    .filter((p) => !(p.compensaciones ?? []).some((c) => ABIERTAS.has(c.estado) && c.causa !== "bonificacion"))
     .map(porAtenderDe)
     .filter((f) => f.bp > 0);
   return pagina(filas, n);

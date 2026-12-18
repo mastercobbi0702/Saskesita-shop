@@ -9,7 +9,7 @@ import {
   type MimeComprobante,
 } from "@/lib/archivos/firma-archivo";
 import { capturarError } from "@/lib/observabilidad";
-import type { OpcionCompensacion } from "@/lib/reembolsos/presentacion";
+import type { OpcionCompensacion, SupuestoBonificacion } from "@/lib/reembolsos/presentacion";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -247,21 +247,34 @@ export async function cancelarCompensacionAction(e: {
   return r;
 }
 
-/** A.4: bonificación adicional, fuera de la bolsa. */
-export async function registrarBonificacionAction(e: {
-  compensacionId: string;
+/**
+ * B4 T9 (C/H5; T&C 9.4 y 13.2, LFPC 92 y 92 Ter, D8): la bonificación que la clienta pidió, como un
+ * pago aparte (0048 §5.3). La BD revisa el rol (administradora), el supuesto, el rango (20 % a 100 %
+ * de lo pagado o de las piezas) y la fecha; aquí solo se descarta lo que no puede ser. Sin caché que
+ * invalidar (R10): no toca el catálogo.
+ */
+export async function registrarBonificacionPedidoAction(e: {
   pedidoId: string;
+  supuesto: SupuestoBonificacion;
   monto: number;
+  /** Cuándo la pidió la clienta (ISO): desde ahí corren los 3 días hábiles y los 15 días. */
+  reclamadoEn: string;
   nota: string;
-}): Promise<ResultadoPanel> {
+  /** Vacío: todo el pedido. */
+  itemIds: string[];
+}): Promise<ResultadoPanel<{ ok: true; ya_registrada: boolean; compensacion_id: string }>> {
   await exigirMismoOrigen();
-  if (!Number.isFinite(e.monto) || e.monto <= 0) return fallo("MONTO_INSUFICIENTE");
+  if (!Number.isFinite(e.monto) || e.monto <= 0) return fallo("BONIFICACION_FUERA_DE_RANGO");
+  if (!e.reclamadoEn || Number.isNaN(Date.parse(e.reclamadoEn))) return fallo("CONSTANCIA_REQUERIDA");
   const supabase = await createClient();
-  const r = resolverRpc(
-    await supabase.rpc("registrar_bonificacion", {
-      p_compensacion_id: e.compensacionId,
+  const r = resolverRpc<{ ok: true; ya_registrada: boolean; compensacion_id: string }>(
+    await supabase.rpc("registrar_bonificacion_pedido", {
+      p_pedido_id: e.pedidoId,
+      p_supuesto: e.supuesto,
       p_monto: Math.round(e.monto * 100) / 100,
+      p_reclamado_en: e.reclamadoEn,
       p_nota: e.nota.trim(),
+      p_item_ids: e.itemIds.length > 0 ? [...new Set(e.itemIds)] : (null as unknown as string[]),
     }),
   );
   if (r.ok) avisarDespues(e.pedidoId);

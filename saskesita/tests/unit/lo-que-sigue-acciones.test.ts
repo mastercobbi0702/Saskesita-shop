@@ -251,6 +251,35 @@ describe("EleccionCompensacion · saldo a favor por reclamar", () => {
   });
 });
 
+// B4 T9 (C/H5; T&C 9.4, D8): la bonificación se elige igual que una compensación, pero no es un reembolso.
+describe("EleccionCompensacion · bonificación (B4 T9)", () => {
+  const bonif = (extra: Partial<CompensacionMiPedido> = {}) =>
+    renderToStaticMarkup(
+      createElement(EleccionCompensacion, {
+        numero: "SK-01023",
+        c: {
+          id: "c1", causa: "bonificacion", monto_de_pago: 100, monto_de_saldo: 0, bono_pct: 0,
+          opciones: ["reembolso", "credito"], estado: "esperando_eleccion", requiere_codigo: true,
+          requiere_sesion: false, sin_caducidad: false, reembolso_por: "transferencia", ...extra,
+        },
+        porSesion: false, haySesion: false, activo: true,
+      }),
+    );
+
+  it("«Tienes $… a tu favor por una bonificación», en dinero o, si ella quiere, saldo a favor", () => {
+    const h = bonif();
+    expect(h).toContain("Tienes $100.00 a tu favor por una bonificación");
+    expect(h).toContain("Transferencia a mi cuenta bancaria");
+    expect(h).toContain("Saldo a favor en la tienda");
+    expect(h).not.toContain("Reembolso a mi cuenta");
+    expect(bonif({ reembolso_por: "mercadopago" })).toContain("A mi cuenta de Mercado Pago");
+  });
+
+  it("no repite que conserva la bonificación (ya es la bonificación)", () => {
+    expect(bonif()).not.toContain("conservas la bonificación");
+  });
+});
+
 describe("CancelarCompra · devolución compensada (revisión final 3g)", () => {
   const devolucion = { id: "d1", estado: "compensada" as const, devolver_hasta: null, enviar_antes_de: null };
   const comp = (estado: CompensacionMiPedido["estado"]): CompensacionMiPedido => ({
@@ -271,6 +300,14 @@ describe("CancelarCompra · devolución compensada (revisión final 3g)", () => 
       expect(h, estado).not.toContain("elige arriba");
       expect(h, estado).toContain("Tu reembolso está en proceso");
     }
+  });
+
+  it("una bonificación por elegir (B4 T9) no es el dinero de la devolución: no manda a elegirlo arriba", () => {
+    const bonificacion = { ...comp("esperando_eleccion"), id: "c2", causa: "bonificacion" as const, monto_de_pago: 60 };
+    const h = enDevolucion([comp("por_transferir"), bonificacion]);
+    expect(h).toContain("Tienes $60.00 a tu favor por una bonificación");
+    expect(h).not.toContain("elige arriba");
+    expect(h).toContain("Tu reembolso está en proceso");
   });
 });
 

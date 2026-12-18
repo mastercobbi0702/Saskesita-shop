@@ -9,7 +9,9 @@ import { diasHabilesEntre, finDelDiaHabil, type Inhabiles } from "@/lib/plazos/d
 
 export type CausaCompensacion =
   | "proveedor" | "retraso" | "no_liquidado" | "pago_tardio" | "cancelacion_con_pago"
-  | "excedente" | "revocacion" | "defecto" | "paqueteria" | "envio_no_prestado";
+  | "excedente" | "revocacion" | "defecto" | "paqueteria" | "envio_no_prestado"
+  // B4 T9 (C/H5; 0048 §1): la bonificación de la LFPC, un pago aparte de la bolsa.
+  | "bonificacion";
 export type OpcionCompensacion = "reembolso" | "credito" | "esperar" | "efectivo" | "abonar_saldo";
 export type EstadoCompensacion =
   | "propuesta" | "esperando_eleccion" | "por_transferir" | "transferido"
@@ -27,7 +29,73 @@ export const ETIQUETA_CAUSA: Record<CausaCompensacion, string> = {
   defecto: "Pieza dañada, incompleta o distinta",
   paqueteria: "Paquete dañado o perdido",
   envio_no_prestado: "Envío que ya no se hizo",
+  bonificacion: "Bonificación",
 };
+
+/**
+ * B4 T9 (C/H5; T&C 9.4 y 13.2, LFPC 92 y 92 Ter, D8): supuestos cerrados de la bonificación, los
+ * del CHECK `bonificacion_supuesto` (0048 §1). La registra la administradora cuando la clienta la pide.
+ */
+export type SupuestoBonificacion = "entrega_tardia" | "cancelacion_tienda" | "paqueteria" | "defecto";
+export const SUPUESTOS_BONIFICACION: readonly { valor: SupuestoBonificacion; etiqueta: string }[] = [
+  { valor: "entrega_tardia", etiqueta: "Entrega tardía" },
+  { valor: "cancelacion_tienda", etiqueta: "Cancelamos su compra" },
+  { valor: "paqueteria", etiqueta: "Paquete perdido o dañado" },
+  { valor: "defecto", etiqueta: "Pieza con defecto, incompleta o distinta" },
+];
+export const esSupuestoBonificacion = (v: unknown): v is SupuestoBonificacion =>
+  SUPUESTOS_BONIFICACION.some((s) => s.valor === v);
+
+const SUPUESTO_DE_CAUSA: Partial<Record<string, SupuestoBonificacion>> = {
+  retraso: "entrega_tardia",
+  proveedor: "cancelacion_tienda",
+  cancelacion_con_pago: "cancelacion_tienda",
+  paqueteria: "paqueteria",
+  defecto: "defecto",
+};
+
+/** El supuesto que el enlace de «Reembolsos y créditos» preselecciona según la causa (null: ninguno). */
+export function supuestoDeCausa(causa: string): SupuestoBonificacion | null {
+  return Object.hasOwn(SUPUESTO_DE_CAUSA, causa) ? (SUPUESTO_DE_CAUSA[causa] ?? null) : null;
+}
+
+/** Lo que hace falta del pedido para la base de la bonificación (espejo de registrar_bonificacion_pedido). */
+export interface DatosBonificacion {
+  pagos: readonly { estado: string; monto: number | string; monto_recibido: number | string | null }[];
+  /** `pedidos.saldo_aplicado` (S de `_bolsa`). */
+  saldoAplicado: number;
+  /** Lo que llegó en rondas rechazadas por «monto incompleto» (`recibidoSinRegistrar`). */
+  recibidoParcial: number;
+  subtotal: number;
+  descuento: number;
+  renglones: readonly { id: string; precio_unitario: number; cantidad: number }[];
+}
+
+const centavos = (n: number | string) => Math.round(Number(n) * 100);
+
+/**
+ * Base de la bonificación (0048 §5.3): R + S de `_bolsa` (aunque ya se esté devolviendo) más lo que
+ * llegó en un pago incompleto. Con piezas, a lo más su valor con el descuento del pedido prorrateado.
+ */
+export function baseBonificacion(d: DatosBonificacion, itemIds: readonly string[] | null): number {
+  const r = d.pagos
+    .filter((p) => p.estado === "aprobado")
+    .reduce((s, p) => s + centavos(p.monto_recibido ?? p.monto), 0);
+  let base = r + centavos(d.saldoAplicado) + centavos(d.recibidoParcial);
+  if (itemIds && itemIds.length > 0) {
+    const suma = d.renglones
+      .filter((i) => itemIds.includes(i.id))
+      .reduce((s, i) => s + centavos(Number(i.precio_unitario) * Number(i.cantidad)), 0);
+    const factor = Number(d.subtotal) ? 1 - Number(d.descuento ?? 0) / Number(d.subtotal) : 1;
+    base = Math.min(base, Math.round(suma * factor));
+  }
+  return base / 100;
+}
+
+/** El 20 % de la base, redondeado a centavos como `round(0.20 * v_base, 2)` (nunca hay empate: centavos / 5). */
+export function minimoBonificacion(base: number): number {
+  return Math.round(centavos(base) / 5) / 100;
+}
 
 export const ETIQUETA_OPCION: Record<OpcionCompensacion, string> = {
   reembolso: "Reembolso por transferencia",
@@ -178,17 +246,20 @@ const RECIBIDAS = new Set(["recibida", "compensada"]);
 /**
  * El `bp` de `_bolsa` (0036 §A): R − Kp. Kp suma lo que retuvo un descuento por
  * daño en las devoluciones recibidas (0048 §5.1, C/H3): eso ya no se devuelve.
+ * La bonificación no cuenta en Kp: es un pago aparte (0048 §5.1, C/H5).
  */
 export function bpDe(
   pagos: { estado: string; monto: number | string; monto_recibido: number | string | null }[],
-  comps: { estado: string; monto_de_pago: number | string }[],
+  comps: { estado: string; monto_de_pago: number | string; causa?: string }[],
   devoluciones: { estado: string; descuento_retenido_pago: number | string | null }[] = [],
 ): number {
   const r = pagos
     .filter((p) => p.estado === "aprobado")
     .reduce((s, p) => s + Number(p.monto_recibido ?? p.monto), 0);
   const kp =
-    comps.filter((c) => !FUERA_DE_LA_BOLSA.has(c.estado)).reduce((s, c) => s + Number(c.monto_de_pago), 0) +
+    comps
+      .filter((c) => !FUERA_DE_LA_BOLSA.has(c.estado) && c.causa !== "bonificacion")
+      .reduce((s, c) => s + Number(c.monto_de_pago), 0) +
     devoluciones
       .filter((d) => RECIBIDAS.has(d.estado))
       .reduce((s, d) => s + Number(d.descuento_retenido_pago ?? 0), 0);

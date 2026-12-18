@@ -501,3 +501,91 @@ describe("B4 T6 · devolucion_recibida sin compensación", () => {
     expect(texto).not.toContain("Te devolvemos");
   });
 });
+
+// B4 T9 (C/H5; T&C 9.4, LFPC 92 y 92 Ter, D8): la bonificación es un pago aparte (0048 §5.3). Su
+// oferta dice por qué se da (el supuesto viaja en `datos.supuesto`), que no se descuenta de lo que se
+// devuelve, que va en dinero y que el saldo a favor es solo si ella lo elige. No repite la línea de la
+// LFPC («conservas la bonificación») ni la de 9.4 («puedes pedir una bonificación»): ya la tiene.
+describe("B4 T9 · compensacion_ofrecida de una bonificación (C/H5; T&C 9.4, D8)", () => {
+  const LEY = "(artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor)";
+  const bonificacion = (
+    tipo: "compensacion_ofrecida" | "compensacion_recordatorio",
+    supuesto?: string,
+    opciones = ["reembolso", "credito"],
+  ) => {
+    const base = renderCompleto({ tipo });
+    const r = {
+      ...base,
+      datos: supuesto ? { ...base.datos, supuesto } : base.datos,
+      compensaciones: [
+        {
+          ...base.compensaciones[0],
+          causa: "bonificacion",
+          monto_base: 140,
+          monto_de_pago: 140,
+          monto_de_saldo: 0,
+          bono_pct: null,
+          opciones,
+        },
+      ],
+    };
+    const c = PLANTILLAS[tipo](r, SITIO);
+    return { ...c, texto: c.parrafos.join("\n") };
+  };
+
+  it.each([
+    ["entrega_tardia", "porque no te entregamos tu pieza en el plazo que te ofrecimos"],
+    ["cancelacion_tienda", "porque cancelamos tu compra"],
+    ["paqueteria", "porque tu paquete se perdió o llegó dañado"],
+    ["defecto", "porque tu pieza llegó con un defecto, incompleta o distinta"],
+  ])("%s: «una bonificación de $… porque …», con la ley", (supuesto, porque) => {
+    const { texto } = bonificacion("compensacion_ofrecida", supuesto);
+    expect(texto).toContain(`Te damos una bonificación de $140.00 ${porque} ${LEY}.`);
+  });
+
+  it("es aparte de lo que se devuelve, va en dinero y el saldo a favor solo si ella lo elige", () => {
+    const c = bonificacion("compensacion_ofrecida", "entrega_tardia");
+    expect(c.asunto).toBe("Elige cómo recibir tu bonificación · SK-01023");
+    expect(c.titulo).toBe("Elige cómo recibir tu bonificación");
+    expect(c.texto).toContain("Es aparte de cualquier reembolso: no se descuenta de lo que te devolvemos.");
+    expect(c.texto).toContain("Te la pagamos en dinero; solo te la damos como saldo a favor si tú lo eliges.");
+    // Transferencia primero; el saldo a favor, como la otra opción (sin el 10 % extra de una preventa).
+    const transferencia = c.parrafos.indexOf("• Transferencia de $140.00 a tu cuenta bancaria");
+    const saldo = c.parrafos.indexOf("• Saldo a favor de $140.00");
+    expect(transferencia).toBeGreaterThan(-1);
+    expect(saldo).toBeGreaterThan(transferencia);
+    expect(c.texto).not.toContain("Reembolso por transferencia");
+    expect(c.texto).toContain(
+      "Por seguridad, para la transferencia te enviamos un código a este correo. Te la transferimos a más tardar 5 días hábiles después de que confirmes tu cuenta.",
+    );
+  });
+
+  it("no repite la línea de la LFPC ni la de 9.4 («puedes pedir una bonificación»)", () => {
+    const { texto } = bonificacion("compensacion_ofrecida", "cancelacion_tienda");
+    expect(texto).not.toContain("conservas la bonificación");
+    expect(texto).not.toContain("puedes pedir una bonificación");
+    expect(texto).not.toContain("Cancelamos tu pedido y ya habías pagado.");
+  });
+
+  it("contra entrega también ofrece el efectivo", () => {
+    const { parrafos } = bonificacion("compensacion_ofrecida", "defecto", ["efectivo", "reembolso", "credito"]);
+    expect(parrafos).toContain("• Efectivo de $140.00");
+  });
+
+  it("el recordatorio (solo trae compensacion_id) la nombra sin el supuesto", () => {
+    const c = bonificacion("compensacion_recordatorio");
+    expect(c.asunto).toBe("Todavía no eliges cómo recibir tu bonificación · SK-01023");
+    expect(c.texto).toContain(`Te damos una bonificación de $140.00 ${LEY}.`);
+    expect(c.texto).not.toContain("conservas la bonificación");
+    // Un supuesto desconocido tampoco inventa un motivo.
+    expect(bonificacion("compensacion_ofrecida", "otro").texto).toContain(`Te damos una bonificación de $140.00 ${LEY}.`);
+  });
+
+  it("las demás compensaciones siguen igual (la línea de la LFPC y «Reembolso por transferencia»)", () => {
+    const base = renderCompleto({ tipo: "compensacion_ofrecida" });
+    const c = PLANTILLAS.compensacion_ofrecida(base, SITIO);
+    expect(c.asunto).toBe("Elige cómo recibir tu dinero · SK-01023");
+    expect(c.parrafos.join("\n")).toContain("Reembolso por transferencia de $100.00");
+    expect(c.parrafos.join("\n")).toContain("Además, conservas la bonificación y los derechos");
+  });
+});

@@ -171,7 +171,7 @@ function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos
             telefono={fila.pedido.telefono}
             reembolsoPor={fila.pedido.reembolso_por}
           />
-          <Bonificacion {...ids} />
+          <Bonificacion {...ids} causa={fila.causa} />
           <CancelarCompensacion {...ids} />
         </div>
       );
@@ -203,7 +203,7 @@ function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos
               cambioASaldo
             />
           ) : null}
-          <Bonificacion {...ids} />
+          <Bonificacion {...ids} causa={fila.causa} />
           <Reabrir {...ids} />
           <CancelarCompensacion {...ids} />
         </div>
@@ -212,14 +212,14 @@ function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos
     case "transferido":
       return (
         <div className="space-y-3">
-          <Bonificacion {...ids} />
+          <Bonificacion {...ids} causa={fila.causa} />
           <Reabrir {...ids} />
         </div>
       );
     case "credito_pendiente_cuenta":
       return (
         <div className="space-y-3">
-          <Bonificacion {...ids} />
+          <Bonificacion {...ids} causa={fila.causa} />
           <CancelarCompensacion {...ids} />
         </div>
       );

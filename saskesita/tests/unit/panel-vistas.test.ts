@@ -43,6 +43,8 @@ vi.mock("@/lib/datos/acciones-devoluciones", () => ({
 const compensa = vi.hoisted(() => ({
   registrarEleccionAction: vi.fn(async (_i: unknown) => ({ ok: true }) as { ok: boolean; error?: string }),
   marcarTransferidaAction: vi.fn(async (_i: unknown) => ({ ok: true }) as { ok: boolean; error?: string }),
+  // B4 T9: «Registrar bonificación» en el detalle del pedido.
+  registrarBonificacionPedidoAction: vi.fn(async (_i: unknown) => ({ ok: true }) as { ok: boolean; error?: string }),
 }));
 vi.mock("@/lib/datos/acciones-compensaciones", () => ({
   ...compensa,
@@ -51,7 +53,6 @@ vi.mock("@/lib/datos/acciones-compensaciones", () => ({
   marcarEfectivoAction: vi.fn(),
   prepararComprobanteReembolsoAction: vi.fn(),
   reabrirCompensacionAction: vi.fn(),
-  registrarBonificacionAction: vi.fn(),
 }));
 // Fase 6: el diálogo del panel reemplazó a window.confirm; aquí se mira lo que `ejecutar` le pide.
 const confirmar = vi.hoisted(() => vi.fn(async (_c: string | { texto: string }) => true));
@@ -71,11 +72,13 @@ import { HistorialRondas } from "@/app/panel/validacion-pagos/_componentes/histo
 import { VisorComprobante } from "@/app/panel/validacion-pagos/_componentes/visor-comprobante";
 import { MarcarRecibida, RechazarDevolucion } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
 import {
+  Bonificacion,
   MarcarEfectivo,
   MarcarTransferido,
   Reabrir,
   RegistrarEleccion,
 } from "@/app/panel/reembolsos/_componentes/acciones-compensacion";
+import { RegistrarBonificacion } from "@/app/panel/pedidos/[id]/_componentes/registrar-bonificacion";
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
 import { cancelarPedidoAction } from "@/lib/datos/acciones-cancelacion";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
@@ -1066,6 +1069,107 @@ describe("Por transferir · cambiar a saldo a favor (B4 T7)", () => {
     await esperar();
     expect(compensa.marcarTransferidaAction).toHaveBeenCalledOnce();
     expect(error(a())).toMatch(/^La clienta cambió a saldo a favor; no transfieras/);
+  });
+});
+
+// B4 T9 (C/H5; T&C 9.4, D8): la bonificación se registra en el detalle del pedido, aparte de la bolsa.
+describe("RegistrarBonificacion · supuesto, 20 % prellenado, piezas y diálogo (B4 T9)", () => {
+  const datos = {
+    pagos: [{ estado: "aprobado", monto: 450, monto_recibido: null }],
+    saldoAplicado: 50,
+    recibidoParcial: 0,
+    subtotal: 500,
+    descuento: 0,
+    renglones: [
+      { id: "r1", nombre: "Figura Rosa", precio_unitario: 300, cantidad: 1, cancelado_en: null },
+      { id: "r2", nombre: "Peluche", precio_unitario: 100, cantidad: 2, cancelado_en: null },
+    ],
+  };
+  const base = { pedidoId: "p1", numero: "SK-01023", datos, supuestoInicial: null };
+  const monto = (a: unknown) => campos(a, "input", (p) => p.type === "number")[0];
+  const enviar = (a: unknown) => (props(campos(a, "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+
+  it("cerrado y sin supuesto si no viene del enlace; abierto y preseleccionado si viene", () => {
+    let a = montar(RegistrarBonificacion, base);
+    expect(props(campos(a, "details")[0]).open).toBe(false);
+    expect(props(campos(a, "select")[0]).value).toBe("");
+    reiniciar();
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "entrega_tardia" });
+    expect(props(campos(a, "details")[0]).open).toBe(true);
+    expect(props(campos(a, "select")[0]).value).toBe("entrega_tardia");
+    expect(campos(a, "option").map((o) => texto(o))).toEqual([
+      "Elige el supuesto",
+      "Entrega tardía",
+      "Cancelamos su compra",
+      "Paquete perdido o dañado",
+      "Pieza con defecto, incompleta o distinta",
+    ]);
+  });
+
+  it("prellena el 20 % de lo pagado y dice el rango; con piezas lo recalcula", () => {
+    let a = montar(RegistrarBonificacion, base);
+    expect(props(monto(a)).value).toBe("100.00");
+    expect(texto(a)).toContain("De $100.00 (el 20 %) a $500.00 (lo pagado).");
+    expect(texto(a)).toMatch(/no se descuenta/);
+    expect(texto(a)).toMatch(/3 días hábiles.*15 días/);
+    const casilla = campos(a, "input", (p) => p.type === "checkbox" && p.value === "r1")[0];
+    (props(casilla).onChange as () => void)();
+    a = montar(RegistrarBonificacion, base);
+    expect(props(monto(a)).value).toBe("60.00");
+    expect(texto(a)).toContain("De $60.00 (el 20 %) a $300.00 (lo pagado por esas piezas).");
+  });
+
+  it("manda supuesto, monto, fecha, nota y piezas tras el diálogo del panel", async () => {
+    let a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    (props(campos(a, "input", (p) => p.type === "checkbox" && p.value === "r2")[0]).onChange as () => void)();
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    escribir(monto(a), "45.5");
+    escribir(campos(a, "input", (p) => p.type === "datetime-local")[0], "2026-11-20T09:30");
+    escribir(campos(a, "textarea")[0], "La caja llegó rota; la pidió por WhatsApp");
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    expect(props(campos(a, "textarea")[0]).maxLength).toBe(500);
+    enviar(a);
+    await esperar();
+    expect(pedido()).toMatch(/bonificación de \$45\.50 en el pedido SK-01023/);
+    expect(pedido()).toMatch(/No se descuenta de lo que se le devuelve/);
+    expect(compensa.registrarBonificacionPedidoAction).toHaveBeenCalledWith({
+      pedidoId: "p1",
+      supuesto: "defecto",
+      monto: 45.5,
+      reclamadoEn: new Date("2026-11-20T09:30").toISOString(),
+      nota: "La caja llegó rota; la pidió por WhatsApp",
+      itemIds: ["r2"],
+    });
+  });
+
+  it("sin supuesto no manda nada y lo dice", async () => {
+    const a = montar(RegistrarBonificacion, base);
+    enviar(a);
+    await esperar();
+    expect(error(montar(RegistrarBonificacion, base))).toBe("Elige el supuesto de la bonificación.");
+    expect(compensa.registrarBonificacionPedidoAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("Bonificacion en «Reembolsos y créditos» · enlace al pedido (B4 T9)", () => {
+  const enlace = (causa: string) =>
+    buscar(montar(Bonificacion, { compensacionId: "c1", pedidoId: "p1", causa }), (n) => typeof n.props?.href === "string")[0];
+
+  it.each([
+    ["retraso", "entrega_tardia"],
+    ["proveedor", "cancelacion_tienda"],
+    ["cancelacion_con_pago", "cancelacion_tienda"],
+    ["paqueteria", "paqueteria"],
+    ["defecto", "defecto"],
+  ])("%s preselecciona %s", (causa, supuesto) => {
+    const e = enlace(causa);
+    expect(props(e).href).toBe(`/panel/pedidos/p1?supuesto=${supuesto}#bonificacion`);
+    expect(texto(e)).toBe("Registrar bonificación");
+  });
+
+  it("otra causa enlaza sin supuesto; una bonificación no enlaza a otra", () => {
+    expect(props(enlace("revocacion")).href).toBe("/panel/pedidos/p1#bonificacion");
+    expect(montar(Bonificacion, { compensacionId: "c1", pedidoId: "p1", causa: "bonificacion" })).toBeNull();
   });
 });
 

@@ -13,6 +13,15 @@ import {
 } from "@/lib/datos/pedido-detalle-admin";
 import { cobroContraEntregaPendiente } from "@/lib/envios";
 import { pesos } from "@/lib/formato";
+import {
+  baseBonificacion,
+  esSupuestoBonificacion,
+  ETIQUETA_CAUSA,
+  ETIQUETA_ESTADO_COMPENSACION,
+  SUPUESTOS_BONIFICACION,
+  type CausaCompensacion,
+  type EstadoCompensacion,
+} from "@/lib/reembolsos/presentacion";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { EstadoPago, Paqueteria } from "@/types/database";
@@ -23,6 +32,7 @@ import { HistorialPedido } from "./_componentes/historial-pedido";
 import { PanelAccionesPedido } from "./_componentes/panel-acciones-pedido";
 import { PaquetePorVolver } from "./_componentes/paquete-por-volver";
 import { PreventaPedido } from "./_componentes/preventa-pedido";
+import { RegistrarBonificacion } from "./_componentes/registrar-bonificacion";
 import { RondasPedido } from "./_componentes/rondas-pedido";
 
 /**
@@ -60,11 +70,30 @@ function plazoDe(pg: { estado: EstadoPago; vence_en: string | null; cerrado_en: 
   return pg.vence_en ? `Vence el ${fechaHoraPanel(pg.vence_en)}` : "Esperando aviso (sin plazo todavía)";
 }
 
-export default async function PaginaPedidoDetalle({ params }: { params: Promise<{ id: string }> }) {
+/** Cómo se lee una compensación en el detalle (B4 T9: con las etiquetas de «Reembolsos y créditos»). */
+function resumenCompensacion(c: { causa: string; estado: string; monto_de_pago: number; bonificacion_supuesto: string | null }) {
+  const causa = Object.hasOwn(ETIQUETA_CAUSA, c.causa) ? ETIQUETA_CAUSA[c.causa as CausaCompensacion] : c.causa;
+  const estado = Object.hasOwn(ETIQUETA_ESTADO_COMPENSACION, c.estado)
+    ? ETIQUETA_ESTADO_COMPENSACION[c.estado as EstadoCompensacion].toLowerCase()
+    : c.estado.replaceAll("_", " ");
+  if (c.causa !== "bonificacion") return `${causa} · ${estado}`;
+  const supuesto = SUPUESTOS_BONIFICACION.find((s) => s.valor === c.bonificacion_supuesto)?.etiqueta;
+  return `${causa} ${pesos(c.monto_de_pago)} · ${estado}${supuesto ? ` · ${supuesto}` : ""}`;
+}
+
+export default async function PaginaPedidoDetalle({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ supuesto?: string }>;
+}) {
   const personal = await requiereRol(["administradora", "auxiliar"]);
   const esAdministradora = personal.rol === "administradora";
 
   const { id } = await params;
+  // B4 T9: desde «Reembolsos y créditos» se llega con el supuesto de la bonificación preseleccionado.
+  const { supuesto } = await searchParams;
   const pedido = await obtenerPedido(id);
   if (!pedido) notFound();
 
@@ -105,6 +134,23 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
   const recibidoParcial = recibidoSinRegistrar(pedido.pagos, extras?.comprobantes ?? []);
   // Contra entrega con su cobro pendiente (también el tardío de T17).
   const cobroCE = cobroContraEntregaPendiente(pedido);
+  // B4 T9 (C/H5; T&C 9.4, D8): la bonificación, en cualquier estado con algo pagado (0048 §5.3).
+  const datosBonificacion = {
+    // Al componente de cliente solo va lo que hace falta para la cuenta.
+    pagos: pedido.pagos.map((pg) => ({ estado: pg.estado, monto: pg.monto, monto_recibido: pg.monto_recibido })),
+    saldoAplicado: Number(pedido.saldo_aplicado ?? 0),
+    recibidoParcial,
+    subtotal: Number(pedido.subtotal),
+    descuento: Number(pedido.descuento ?? 0),
+    renglones: pedido.pedido_items.map((i) => ({
+      id: i.id,
+      nombre: i.variante_desc ? `${i.producto_nombre} (${i.variante_desc})` : i.producto_nombre,
+      precio_unitario: Number(i.precio_unitario),
+      cantidad: Number(i.cantidad),
+      cancelado_en: i.cancelado_en,
+    })),
+  };
+  const conBonificacion = esAdministradora && extras !== null && baseBonificacion(datosBonificacion, null) > 0;
 
   return (
     <div>
@@ -388,9 +434,7 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
               <ul className="space-y-2 text-sm">
                 {extras.compensaciones.map((c) => (
                   <li key={c.id} className="rounded-sm border border-linea bg-crema p-3">
-                    <p className="text-tinta">
-                      {c.causa.replaceAll("_", " ")} · {c.estado.replaceAll("_", " ")}
-                    </p>
+                    <p className="text-tinta">{resumenCompensacion(c)}</p>
                     <p className="text-xs text-gris">
                       De su pago: {pesos(c.monto_de_pago)} · De saldo a favor: {pesos(c.monto_de_saldo)} ·{" "}
                       {fechaHoraPanel(c.creado_en)}
@@ -398,6 +442,20 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
                   </li>
                 ))}
               </ul>
+            </section>
+          ) : null}
+
+          {conBonificacion ? (
+            <section id="bonificacion" aria-labelledby="titulo-bonificacion" className={SECCION}>
+              <h2 id="titulo-bonificacion" className={TITULO}>
+                Bonificación
+              </h2>
+              <RegistrarBonificacion
+                pedidoId={pedido.id}
+                numero={pedido.numero}
+                datos={datosBonificacion}
+                supuestoInicial={esSupuestoBonificacion(supuesto) ? supuesto : null}
+              />
             </section>
           ) : null}
         </div>

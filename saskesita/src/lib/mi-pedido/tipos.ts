@@ -150,7 +150,9 @@ export type CausaCompensacion =
   | "revocacion"
   | "defecto"
   | "paqueteria"
-  | "envio_no_prestado";
+  | "envio_no_prestado"
+  // B4 T9 (C/H5): la bonificación de la LFPC, un pago aparte (0048 §5.3).
+  | "bonificacion";
 
 export type OpcionCompensacion = "reembolso" | "credito" | "esperar" | "efectivo" | "abonar_saldo";
 

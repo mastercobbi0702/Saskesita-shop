@@ -3031,10 +3031,6 @@ export type Database = {
         Args: { p_aviso_id: number; p_token_hash: string }
         Returns: Json
       }
-      registrar_bonificacion: {
-        Args: { p_compensacion_id: string; p_monto: number; p_nota: string }
-        Returns: Json
-      }
       registrar_bonificacion_pedido: {
         Args: {
           p_item_ids?: string[]

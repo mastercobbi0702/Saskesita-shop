@@ -132,6 +132,31 @@ describe.skipIf(!HAY_DB)("cargadores de «Reembolsos y créditos» (3j)", () => 
     expect(await cargarPorAtender(jefa.sb, null)).toEqual({ ok: true, filas: [], total: 0 });
   });
 
+  // B4 T9 (C/H5; 0048 §5.1): la bonificación es un pago aparte; no tapa el dinero sin compensar.
+  it("Por atender: una bonificación abierta no saca al pedido ni baja su Bp", async () => {
+    const desde = new Date(Date.now() - 3_600_000).toISOString();
+    const { p, compensacionId } = await cancelarPagado(440);
+    datos(
+      await jefa.sb.rpc("cancelar_compensacion", { p_id: compensacionId, p_nota: "Se registrará a mano (B4 T9)" }),
+    );
+    const antes = (await cargarPorAtender(jefa.sb, desde)) as { ok: true; filas: { pedido: { id: string }; bp: number }[] };
+    const bp = antes.filas.find((f) => f.pedido.id === p.id)?.bp;
+    expect(bp).toBeGreaterThan(0);
+    datos(
+      await jefa.sb.rpc("registrar_bonificacion_pedido", {
+        p_pedido_id: p.id,
+        p_supuesto: "cancelacion_tienda",
+        p_monto: Math.round(bp! * 20) / 100,
+        p_reclamado_en: new Date(Date.now() - 3_600_000).toISOString(),
+        p_nota: "La pidió por WhatsApp (B4 T9)",
+      }),
+    );
+    const c = await cargarPorAtender(jefa.sb, desde);
+    expect(c.ok).toBe(true);
+    if (!c.ok) return;
+    expect(c.filas.find((f) => f.pedido.id === p.id)?.bp).toBe(bp);
+  });
+
   it("Por confirmar (sistema anterior): requiere_reembolso sin compensación", async () => {
     const p = await pedir([{ precio: 300 }]);
     await pagar(jefa, p.pagoId);

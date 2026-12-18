@@ -38,6 +38,7 @@ const CAUSA: Record<CausaCompensacion, string> = {
   defecto: "una pieza con defecto",
   paqueteria: "un problema con la paquetería",
   envio_no_prestado: "un envío que ya no hizo falta",
+  bonificacion: "una bonificación",
 };
 const OPCION: Record<OpcionCompensacion, string> = {
   reembolso: "Reembolso a mi cuenta bancaria",
@@ -46,6 +47,12 @@ const OPCION: Record<OpcionCompensacion, string> = {
   esperar: "Prefiero esperar",
   abonar_saldo: "Abonarlo al saldo de mi preventa",
 };
+/** La bonificación no es un reembolso (B4 T9): «Transferencia a mi cuenta bancaria». */
+function etiquetaOpcion(o: OpcionCompensacion, causa: CausaCompensacion, porMp: boolean): string {
+  if (o !== "reembolso") return OPCION[o];
+  if (causa === "bonificacion") return porMp ? "A mi cuenta de Mercado Pago" : "Transferencia a mi cuenta bancaria";
+  return porMp ? "Reembolso a mi cuenta de Mercado Pago" : OPCION[o];
+}
 const CAJA = "mt-4 rounded-[12px] border border-linea bg-crema p-5";
 const CAMPO = "mt-1 block w-full rounded-[10px] border border-linea bg-white px-3 py-2 text-[15px]";
 const BOTON =
@@ -195,7 +202,7 @@ export function EleccionCompensacion({
               {c.opciones.map((o) => (
                 <label key={o} className="mt-2 flex items-center gap-2 text-[14px] text-tinta">
                   <input type="radio" name={`opcion-${c.id}`} value={o} checked={opcion === o} onChange={() => setOpcion(o)} />
-                  {o === "reembolso" && porMp ? "Reembolso a mi cuenta de Mercado Pago" : OPCION[o]}
+                  {etiquetaOpcion(o, c.causa, porMp)}
                   {o === "credito" && c.bono_pct > 0 ? ` (con ${c.bono_pct} % extra)` : ""}
                 </label>
               ))}
@@ -265,7 +272,8 @@ export function EleccionCompensacion({
           ) : null}
         </form>
       )}
-      {activo ? (
+      {/* B4 T9: en la bonificación misma no se repite que la conserva. */}
+      {activo && c.causa !== "bonificacion" ? (
         <p className="mt-3 text-[12px] text-gris">
           Además, conservas la bonificación y los derechos que te da la Ley Federal de Protección al Consumidor.
         </p>

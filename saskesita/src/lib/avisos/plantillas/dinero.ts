@@ -34,6 +34,17 @@ const CAUSA: Record<string, string> = {
   paqueteria: "Tu paquete llegó dañado o se perdió en el camino.",
   envio_no_prestado: "Ya no hace falta el envío que pagaste.",
 };
+/**
+ * B4 T9 (C/H5; T&C 9.4 y 13.2, D8): por qué se da la bonificación (`datos.supuesto`, 0048 §5.3). El
+ * recordatorio de los 7 y 21 días solo trae `compensacion_id`: ahí se nombra sin el supuesto.
+ */
+const SUPUESTO_BONIFICACION: Record<string, string> = {
+  entrega_tardia: "porque no te entregamos tu pieza en el plazo que te ofrecimos",
+  cancelacion_tienda: "porque cancelamos tu compra",
+  paqueteria: "porque tu paquete se perdió o llegó dañado",
+  defecto: "porque tu pieza llegó con un defecto, incompleta o distinta",
+};
+const LEY_BONIFICACION = "(artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor)";
 const LFPC = "Además, conservas la bonificación y los derechos que te da la Ley Federal de Protección al Consumidor.";
 /**
  * B4 T3 (C/H17, D9): si la tienda canceló por una causa suya (T&C 9.1 a y b) o
@@ -72,6 +83,8 @@ function conBonificacion(r: Render, c: Compensacion): boolean {
 function opcion(o: string, c: Compensacion): string {
   switch (o) {
     case "reembolso":
+      // La bonificación no es un reembolso: es un pago aparte (B4 T9).
+      if (c.causa === "bonificacion") return `Transferencia de ${pesos(c.monto_de_pago)} a tu cuenta bancaria`;
       return `Reembolso por transferencia de ${pesos(c.monto_de_pago)}${c.monto_de_saldo > 0 ? ` (y ${pesos(c.monto_de_saldo)} vuelven a tu saldo a favor)` : ""}`;
     case "credito":
       return `Saldo a favor de ${pesos(c.monto_base)}${c.bono_pct ? `, más ${c.bono_pct} % extra sobre lo que pagaste por la pieza` : ""}`;
@@ -92,8 +105,37 @@ function primera(r: Render): Compensacion {
   return c;
 }
 
+/**
+ * B4 T9: la oferta de una bonificación (causa «bonificacion», 0048 §5.3). Dice por qué y cuánto, que
+ * es aparte de lo que se devuelve y que va en dinero (saldo a favor solo si ella lo elige). Sin la
+ * línea de la LFPC ni la de 9.4: esta ya es la bonificación.
+ */
+function ofrecerBonificacion(r: Render, c: Compensacion, recordatorio: boolean): Contenido {
+  const supuesto = r.datos?.supuesto;
+  const porque =
+    typeof supuesto === "string" && Object.hasOwn(SUPUESTO_BONIFICACION, supuesto)
+      ? ` ${SUPUESTO_BONIFICACION[supuesto]}`
+      : "";
+  return {
+    asunto: recordatorio
+      ? `Todavía no eliges cómo recibir tu bonificación · ${num(r)}`
+      : `Elige cómo recibir tu bonificación · ${num(r)}`,
+    titulo: recordatorio ? "Te esperamos para elegir" : "Elige cómo recibir tu bonificación",
+    parrafos: sinVacios([
+      `Te damos una bonificación de ${pesos(c.monto_de_pago)}${porque} ${LEY_BONIFICACION}.`,
+      "Es aparte de cualquier reembolso: no se descuenta de lo que te devolvemos.",
+      "Te la pagamos en dinero; solo te la damos como saldo a favor si tú lo eliges.",
+      "Elige en «Mi pedido» una de estas opciones:",
+      ...c.opciones.map((o) => `• ${opcion(o, c)}`),
+      c.opciones.includes("reembolso") &&
+        "Por seguridad, para la transferencia te enviamos un código a este correo. Te la transferimos a más tardar 5 días hábiles después de que confirmes tu cuenta.",
+    ]),
+  };
+}
+
 function ofrecer(r: Render, recordatorio: boolean): Contenido {
   const c = primera(r);
+  if (c.causa === "bonificacion") return ofrecerBonificacion(r, c, recordatorio);
   const bonificacion = conBonificacion(r, c);
   return {
     asunto: recordatorio ? `Todavía no eliges cómo recibir tu dinero · ${num(r)}` : `Elige cómo recibir tu dinero · ${num(r)}`,

@@ -365,7 +365,8 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
         porSesion={mi.por_sesion}
         activo={ctx.activo}
         whatsapp={ctx.whatsapp}
-        porElegir={mi.compensaciones.some((c) => c.estado === "esperando_eleccion")}
+        // B4 T9: una bonificación por elegir no es el dinero de la devolución.
+        porElegir={mi.compensaciones.some((c) => c.estado === "esperando_eleccion" && c.causa !== "bonificacion")}
       />
     </section>
   );

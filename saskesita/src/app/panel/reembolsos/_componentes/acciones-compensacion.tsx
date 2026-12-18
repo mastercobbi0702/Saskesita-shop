@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { PUNTOS_ENTREGA_ACAPULCO } from "@/lib/constantes";
 import {
@@ -9,11 +10,14 @@ import {
   marcarTransferidaAction,
   prepararComprobanteReembolsoAction,
   reabrirCompensacionAction,
-  registrarBonificacionAction,
   registrarEleccionAction,
 } from "@/lib/datos/acciones-compensaciones";
-import { pesos } from "@/lib/formato";
-import { ETIQUETA_OPCION, MOTIVOS_DESCARTE_RETRASO, type OpcionCompensacion } from "@/lib/reembolsos/presentacion";
+import {
+  ETIQUETA_OPCION,
+  MOTIVOS_DESCARTE_RETRASO,
+  supuestoDeCausa,
+  type OpcionCompensacion,
+} from "@/lib/reembolsos/presentacion";
 import { createClient } from "@/lib/supabase/client";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 import { useAhoraLocal } from "../../_componentes/ahora-local";
@@ -417,55 +421,21 @@ export function CancelarCompensacion({ compensacionId, pedidoId }: Ids) {
   );
 }
 
-export function Bonificacion({ compensacionId, pedidoId }: Ids) {
-  const { pendiente, error, ejecutar } = useAccionPanel();
-  const [monto, setMonto] = useState("");
-  const [nota, setNota] = useState("");
+/**
+ * B4 T9 (C/H5; T&C 9.4, D8): la bonificación ya no cuelga de una compensación; es un pago aparte que se
+ * registra en el detalle del pedido. Este enlace lleva allá con el supuesto preseleccionado según la
+ * causa (si la causa no corresponde a ninguno, sin preseleccionar). Una bonificación no enlaza a otra.
+ */
+export function Bonificacion({ pedidoId, causa }: Ids & { causa: string }) {
+  if (causa === "bonificacion") return null;
+  const supuesto = supuestoDeCausa(causa);
   return (
-    <details>
-      <summary className={RESUMEN}>Registrar bonificación</summary>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          ejecutar(() => registrarBonificacionAction({ compensacionId, pedidoId, monto: Number(monto), nota }), {
-            texto: `Se suma una bonificación de ${pesos(Number(monto))} al dinero que se le debe a la clienta, fuera de lo que pagó. Queda por transferir.`,
-            boton: "Sí, registrar",
-          });
-        }}
-        className="mt-3 space-y-3"
-      >
-        <p className="text-xs text-gris">Solo si la clienta la reclama (LFPC). No sale de lo que pagó.</p>
-        <label className="block">
-          <span className={CLASES.etiqueta}>Monto de la bonificación</span>
-          <input
-            type="number"
-            min="0.01"
-            step="0.01"
-            inputMode="decimal"
-            value={monto}
-            onChange={(e) => setMonto(e.target.value)}
-            required
-            className={`${CLASES.campo} font-mono`}
-          />
-        </label>
-        <label className="block">
-          <span className={CLASES.etiqueta}>Nota de la bonificación</span>
-          <textarea
-            value={nota}
-            onChange={(e) => setNota(e.target.value)}
-            rows={2}
-            required
-            minLength={5}
-            maxLength={500}
-            className={CLASES.campo}
-          />
-        </label>
-        <button type="submit" disabled={pendiente} className={CLASES.primario}>
-          Registrar bonificación
-        </button>
-        <MensajesAccion pendiente={pendiente} error={error} />
-      </form>
-    </details>
+    <Link
+      href={`/panel/pedidos/${pedidoId}${supuesto ? `?supuesto=${supuesto}` : ""}#bonificacion`}
+      className={`${CLASES.secundario} inline-block`}
+    >
+      Registrar bonificación
+    </Link>
   );
 }
 

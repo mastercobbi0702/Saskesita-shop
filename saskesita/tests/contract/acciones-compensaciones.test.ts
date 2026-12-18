@@ -34,7 +34,7 @@ import {
   marcarEfectivoAction,
   marcarTransferidaAction,
   prepararComprobanteReembolsoAction,
-  registrarBonificacionAction,
+  registrarBonificacionPedidoAction,
   registrarCompensacionManualAction,
   registrarEleccionAction,
   verClabeAction,
@@ -454,16 +454,6 @@ describe("efectivo, cancelar, bonificación, manual y propuestas", () => {
     expect(sb.rpc).toHaveBeenCalledWith("cancelar_compensacion", { p_id: COMP, p_nota: "Duplicada" });
   });
 
-  it("una bonificación de 0 o negativa no llega a la BD", async () => {
-    const sb = clienteFalso();
-    m.createClient.mockResolvedValue(sb);
-    for (const monto of [0, -5, Number.NaN]) {
-      expect(
-        await registrarBonificacionAction({ compensacionId: COMP, pedidoId: PEDIDO, monto, nota: "La reclamó" }),
-      ).toMatchObject({ ok: false, codigo: "MONTO_INSUFICIENTE" });
-    }
-    expect(sb.rpc).not.toHaveBeenCalled();
-  });
 
   it("la compensación manual devuelve el id y manda la fecha del reclamo", async () => {
     const sb = clienteFalso({ registrar_compensacion_manual: { data: OTRA, error: null } });
@@ -496,6 +486,86 @@ describe("efectivo, cancelar, bonificación, manual y propuestas", () => {
     expect(await confirmarOfertasRetrasoAction([])).toMatchObject({ ok: false, codigo: "OPCION_NO_DISPONIBLE" });
     // La RPC revisa el rol; con [] no se llama a nada.
     expect(sb.rpc).toHaveBeenCalledTimes(1);
+  });
+});
+
+// B4 T9 (C/H5; T&C 9.4, D8): la bonificación se registra desde el pedido (0048 §5.3), aparte de la bolsa.
+describe("registrarBonificacionPedidoAction (B4 T9)", () => {
+  const DATOS = {
+    pedidoId: PEDIDO,
+    supuesto: "entrega_tardia" as const,
+    monto: 100.004,
+    reclamadoEn: "2026-11-20T15:00:00.000Z",
+    nota: "  Llegó 10 días tarde; la pidió por WhatsApp  ",
+    itemIds: [] as string[],
+  };
+
+  it("llama a registrar_bonificacion_pedido con los parámetros exactos y deja los avisos para después", async () => {
+    const sb = clienteFalso({
+      registrar_bonificacion_pedido: {
+        data: { ok: true, ya_registrada: false, compensacion_id: COMP, monto: 100, base: 500 },
+        error: null,
+      },
+    });
+    m.createClient.mockResolvedValue(sb);
+    const r = await registrarBonificacionPedidoAction(DATOS);
+    expect(m.exigirMismoOrigen).toHaveBeenCalledTimes(1);
+    expect(r).toEqual({
+      ok: true,
+      datos: { ok: true, ya_registrada: false, compensacion_id: COMP, monto: 100, base: 500 },
+    });
+    expect(sb.rpc).toHaveBeenCalledTimes(1);
+    expect(sb.rpc).toHaveBeenCalledWith("registrar_bonificacion_pedido", {
+      p_pedido_id: PEDIDO,
+      p_supuesto: "entrega_tardia",
+      p_monto: 100,
+      p_reclamado_en: "2026-11-20T15:00:00.000Z",
+      p_nota: "Llegó 10 días tarde; la pidió por WhatsApp",
+      p_item_ids: null,
+    });
+    expect(m.after).toHaveBeenCalledTimes(1);
+  });
+
+  it("con piezas las manda sin repetir", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await registrarBonificacionPedidoAction({ ...DATOS, supuesto: "defecto", monto: 50, itemIds: [COMP, OTRA, COMP] });
+    expect(sb.rpc).toHaveBeenCalledWith(
+      "registrar_bonificacion_pedido",
+      expect.objectContaining({ p_supuesto: "defecto", p_monto: 50, p_item_ids: [COMP, OTRA] }),
+    );
+  });
+
+  it("un monto de 0, negativo o que no es número no llega a la BD (fuera de rango)", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    for (const monto of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(await registrarBonificacionPedidoAction({ ...DATOS, monto })).toMatchObject({
+        ok: false,
+        codigo: "BONIFICACION_FUERA_DE_RANGO",
+      });
+    }
+    expect(sb.rpc).not.toHaveBeenCalled();
+  });
+
+  it("sin fecha del reclamo no llega a la BD; el rango lo decide la BD y vuelve como código", async () => {
+    const sb = clienteFalso({ registrar_bonificacion_pedido: { data: null, error: { message: "BONIFICACION_FUERA_DE_RANGO" } } });
+    m.createClient.mockResolvedValue(sb);
+    // La fecha en que la pidió es parte de la constancia (LFPC 93: desde ahí corren los plazos).
+    for (const reclamadoEn of ["", "no es fecha"]) {
+      expect(await registrarBonificacionPedidoAction({ ...DATOS, reclamadoEn })).toMatchObject({
+        ok: false,
+        codigo: "CONSTANCIA_REQUERIDA",
+      });
+    }
+    expect(sb.rpc).not.toHaveBeenCalled();
+    const r = await registrarBonificacionPedidoAction({ ...DATOS, monto: 10 });
+    expect(r).toMatchObject({
+      ok: false,
+      codigo: "BONIFICACION_FUERA_DE_RANGO",
+      error: "La bonificación debe ser de al menos el 20 % de lo pagado y no más de lo pagado.",
+    });
+    expect(m.after).not.toHaveBeenCalled();
   });
 });
 

@@ -54,6 +54,8 @@ export interface CompensacionDetalle {
   monto_de_pago: number;
   monto_de_saldo: number;
   creado_en: string;
+  /** B4 T9 (0048 §1): solo en una bonificación. */
+  bonificacion_supuesto: string | null;
 }
 
 export interface ExtrasPedido {
@@ -99,7 +101,7 @@ export async function cargarExtrasPedido(
       .limit(50),
     sb
       .from("compensaciones")
-      .select("id, causa, estado, monto_de_pago, monto_de_saldo, creado_en")
+      .select("id, causa, estado, monto_de_pago, monto_de_saldo, creado_en, bonificacion_supuesto")
       .eq("pedido_id", pedidoId)
       .order("creado_en"),
   ]);

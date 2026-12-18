@@ -5,8 +5,11 @@
 import { describe, expect, it } from "vitest";
 import { indiceInhabiles } from "@/lib/plazos/dias-habiles";
 import {
+  baseBonificacion,
   bpDe,
   devolucionSinGuia,
+  ETIQUETA_CAUSA,
+  minimoBonificacion,
   inicioPlazoReembolso,
   normalizarNumeroPedido,
   opcionesDevolucion,
@@ -18,6 +21,8 @@ import {
   semaforoPropuesta,
   semaforoReclamacion,
   semaforoReembolso,
+  SUPUESTOS_BONIFICACION,
+  supuestoDeCausa,
   titularCoincide,
   topeDescuentoDano,
   valorPiezasDevueltas,
@@ -109,6 +114,81 @@ describe("bpDe (§9.6: lo pagado que falta compensar)", () => {
         { estado: "rechazada", descuento_retenido_pago: 99 },
       ]),
     ).toBe(440);
+  });
+});
+
+// B4 T9 (C/H5; 0048 §5.1): la bonificación es un pago aparte; no cuenta en Kp (espejo de _bolsa).
+describe("bpDe sin la bonificación (B4 T9)", () => {
+  it("una bonificación viva no baja lo que falta compensar", () => {
+    const pagos = [{ estado: "aprobado", monto: 500, monto_recibido: null }];
+    expect(
+      bpDe(pagos, [
+        { estado: "esperando_eleccion", monto_de_pago: 100, causa: "bonificacion" },
+        { estado: "transferido", monto_de_pago: 200, causa: "defecto" },
+      ]),
+    ).toBe(300);
+  });
+});
+
+// B4 T9 (C/H5; T&C 9.4, D8): espejo de registrar_bonificacion_pedido (0048 §5.3).
+describe("bonificación: supuestos, base y mínimo (espejo de registrar_bonificacion_pedido)", () => {
+  it("la etiqueta de la causa y los 4 supuestos cerrados", () => {
+    expect(ETIQUETA_CAUSA.bonificacion).toBe("Bonificación");
+    expect(SUPUESTOS_BONIFICACION.map((s) => s.valor)).toEqual([
+      "entrega_tardia",
+      "cancelacion_tienda",
+      "paqueteria",
+      "defecto",
+    ]);
+    expect(SUPUESTOS_BONIFICACION[0].etiqueta).toBe("Entrega tardía");
+  });
+
+  it("el supuesto que se preselecciona según la causa de la compensación", () => {
+    expect(supuestoDeCausa("retraso")).toBe("entrega_tardia");
+    expect(supuestoDeCausa("proveedor")).toBe("cancelacion_tienda");
+    expect(supuestoDeCausa("cancelacion_con_pago")).toBe("cancelacion_tienda");
+    expect(supuestoDeCausa("paqueteria")).toBe("paqueteria");
+    expect(supuestoDeCausa("defecto")).toBe("defecto");
+    for (const c of ["revocacion", "excedente", "no_liquidado", "pago_tardio", "envio_no_prestado", "bonificacion"]) {
+      expect(supuestoDeCausa(c), c).toBeNull();
+    }
+  });
+
+  const pedido = {
+    pagos: [
+      { estado: "aprobado", monto: 400, monto_recibido: "410.00" },
+      { estado: "pendiente", monto: 300, monto_recibido: null },
+    ],
+    saldoAplicado: 50,
+    recibidoParcial: 120,
+    subtotal: 500,
+    descuento: 100,
+    renglones: [
+      { id: "a", precio_unitario: 250, cantidad: 1 },
+      { id: "b", precio_unitario: 125, cantidad: 2 },
+    ],
+  };
+
+  it("base: lo aprobado (lo recibido si lo hay) + el saldo aplicado + lo que llegó en un pago incompleto", () => {
+    expect(baseBonificacion(pedido, null)).toBe(580);
+    expect(baseBonificacion(pedido, [])).toBe(580);
+  });
+
+  it("con piezas: a lo más su valor, con el descuento del pedido prorrateado", () => {
+    // 250 × (1 − 100/500) = 200.
+    expect(baseBonificacion(pedido, ["a"])).toBe(200);
+    expect(baseBonificacion(pedido, ["a", "b"])).toBe(400);
+    // Nunca más que lo pagado.
+    expect(baseBonificacion({ ...pedido, pagos: [], recibidoParcial: 0, saldoAplicado: 150 }, ["a", "b"])).toBe(150);
+    // Sin subtotal no hay descuento que prorratear.
+    expect(baseBonificacion({ ...pedido, subtotal: 0 }, ["a"])).toBe(250);
+  });
+
+  it("el mínimo es el 20 % redondeado a centavos, como la BD", () => {
+    expect(minimoBonificacion(500)).toBe(100);
+    expect(minimoBonificacion(123.47)).toBe(24.69);
+    expect(minimoBonificacion(0.1)).toBe(0.02);
+    expect(minimoBonificacion(0)).toBe(0);
   });
 });
 
