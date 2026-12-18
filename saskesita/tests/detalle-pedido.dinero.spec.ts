@@ -273,7 +273,9 @@ test.describe("E2E · Detalle del pedido", () => {
     await abrir(zona, "Cancelar lo marcado…", "Por qué se cancela");
     await caja(rb).check();
     await zona.getByLabel("Por qué se cancela").selectOption("proveedor");
-    await zona.getByLabel("Motivo de la cancelación de preventa").fill("El proveedor lo descontinuó");
+    // B4 T13: la clienta lee la etiqueta fija de la causa; la nota es interna (T&C 6.10 y 6.11).
+    await expect(zona.getByText("la clienta lee: «El proveedor canceló tu preventa.»")).toBeVisible();
+    await zona.getByLabel("Nota interna (no le llega a la clienta)").fill("El proveedor lo descontinuó");
     await zona.getByRole("button", { name: "Confirmar cancelación de preventa" }).click();
     await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
     await expect

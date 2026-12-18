@@ -48,12 +48,16 @@ export async function registrarLlegadaAction(pedidoId: string, itemIds: string[]
   return r;
 }
 
-/** «Cancelar preventa (proveedor / retraso)» (solo administradora; §9.5). */
+/**
+ * «Cancelar preventa (proveedor / retraso)» (solo administradora; §9.5). B4 T13: la clienta lee la
+ * etiqueta fija de la causa (T&C 6.10 y 6.11, 0048 §10.4); la nota es interna, opcional y de hasta
+ * 500 caracteres: queda en la bitácora (la RPC la recibe en p_motivo).
+ */
 export async function cancelarPreventaAction(e: {
   pedidoId: string;
   itemIds: string[];
   causa: "proveedor" | "retraso";
-  motivo: string;
+  notaInterna?: string;
 }): Promise<ResultadoPanel> {
   await exigirMismoOrigen();
   const supabase = await createClient();
@@ -62,7 +66,7 @@ export async function cancelarPreventaAction(e: {
       p_pedido_id: e.pedidoId,
       p_item_ids: e.itemIds,
       p_causa: e.causa,
-      p_motivo: e.motivo.trim(),
+      p_motivo: (e.notaInterna ?? "").trim(),
     }),
   );
   if (r.ok) {

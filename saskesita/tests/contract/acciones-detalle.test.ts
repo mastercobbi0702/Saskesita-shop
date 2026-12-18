@@ -151,15 +151,27 @@ describe("preventa", () => {
     expect(await registrarLlegadaAction(PEDIDO, [R1])).toMatchObject({ ok: false, codigo: "SIN_STOCK_PREVENTA" });
   });
 
-  it("cancela renglones de preventa por proveedor", async () => {
+  it("cancela renglones de preventa por proveedor; la nota interna viaja en p_motivo, sin espacios", async () => {
     const sb = clienteFalso();
     m.createClient.mockResolvedValue(sb);
-    await cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "proveedor", motivo: "Descontinuado" });
+    await cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "proveedor", notaInterna: "  Descontinuado  " });
     expect(sb.rpc).toHaveBeenCalledWith("cancelar_preventa_renglones", {
       p_pedido_id: PEDIDO,
       p_item_ids: [R1],
       p_causa: "proveedor",
       p_motivo: "Descontinuado",
+    });
+  });
+
+  it("B4 T13 · sin nota interna también cancela (la clienta lee la etiqueta fija de la causa)", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "retraso" });
+    expect(sb.rpc).toHaveBeenCalledWith("cancelar_preventa_renglones", {
+      p_pedido_id: PEDIDO,
+      p_item_ids: [R1],
+      p_causa: "retraso",
+      p_motivo: "",
     });
   });
 
@@ -227,7 +239,7 @@ describe("exigirMismoOrigen", () => {
     ],
     ["registrarLlegadaAction", () => registrarLlegadaAction(PEDIDO, [R1])],
     ["iniciarPlazoLiquidacionAction", () => iniciarPlazoLiquidacionAction("66666666-6666-4666-8666-666666666666", PEDIDO)],
-    ["cancelarPreventaAction", () => cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "proveedor", motivo: "Descontinuado" })],
+    ["cancelarPreventaAction", () => cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "proveedor", notaInterna: "Descontinuado" })],
     ["registrarPedidoExistenciaAction", () => registrarPedidoExistenciaAction({ pedidoId: PEDIDO, origen: "correo", avisadoEn: AVISADO, nota: "Lo pidió por correo" })],
     ["enviarLoDeExistenciaAction", () => enviarLoDeExistenciaAction({ pedidoId: PEDIDO, paqueteria: "estafeta", guia: "EST123" })],
     ["marcarExistenciaEntregadaAction", () => marcarExistenciaEntregadaAction(PEDIDO)],

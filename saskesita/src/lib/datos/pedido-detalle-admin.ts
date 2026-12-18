@@ -149,10 +149,14 @@ export function estadoAviso(a: AvisoDetalle): string {
 }
 
 /** Causas cerradas de `cancelar_pedido_panel` (B4 T3, 0048 §3), como las lee la bitácora. */
+const CAUSA_PREVENTA_PANEL: Record<string, string> = {
+  proveedor: "el proveedor la canceló",
+  retraso: "retraso de más de 90 días",
+};
 const CAUSA_CANCELACION_PANEL: Record<string, string> = {
   danada_antes_envio: "se dañó o se perdió antes de enviarla",
   error_inventario: "error de inventario",
-  paquete_perdido: "la paquetería perdió o dañó el paquete y la clienta eligió el reembolso",
+  paquete_perdido: "la paquetería perdió o dañó el paquete y la clienta eligió cancelar",
   paquete_regreso: "el paquete regresó y la clienta eligió cancelar",
 };
 
@@ -174,6 +178,21 @@ export function resumenBitacora(e: EntradaBitacora): string {
       recibido > 0
         ? `Ya había transferido ${pesos(recibido)} de un pago incompleto (se le ofreció devolverlo en la tienda web)`
         : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  // B4 T13 (0048 §9.2): la preventa cancelada desde el panel; la nota interna no le llega a la clienta.
+  if (e.accion === "CANCELAR_PREVENTA_PANEL") {
+    const d = e.datos_despues ?? {};
+    const causa = String(d.causa ?? "");
+    const nota = d.nota_interna;
+    const renglones = Array.isArray(d.renglones) ? d.renglones.length : 0;
+    return [
+      `Se canceló la preventa desde el panel: ${CAUSA_PREVENTA_PANEL[causa] ?? causa}`,
+      `${renglones} renglón(es)`,
+      d.total === true ? "se cayó el pedido entero" : null,
+      typeof nota === "string" && nota ? `Nota interna: ${nota}` : null,
     ]
       .filter(Boolean)
       .join(" · ");

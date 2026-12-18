@@ -223,10 +223,69 @@ describe.skipIf(!HAY_DB)("3d · cancelar renglones de preventa (0036 §D7)", () 
     expect(await vivas(p.id)).toHaveLength(1);
   });
 
-  it("solo la administradora, solo proveedor o retraso y con motivo", async () => {
+  it("solo la administradora, solo proveedor o retraso; la nota interna, de hasta 500", async () => {
     const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
     expect(codigoDe(await cancelar(auxiliar, p, p.itemIds))).toBe("ROL_INSUFICIENTE");
     expect(codigoDe(await cancelar(jefa, p, p.itemIds, "revocacion"))).toBe("MOTIVO_INVALIDO");
-    expect(codigoDe(await cancelar(jefa, p, p.itemIds, "proveedor", "ya"))).toBe("MOTIVO_INVALIDO");
+    // B4 T13: p_motivo ya no es lo que lee la clienta, es una nota interna; larga, su propio código.
+    expect(codigoDe(await cancelar(jefa, p, p.itemIds, "proveedor", "x".repeat(501)))).toBe("NOTA_INTERNA_LARGA");
+    expect((await vivas(p.id)).length).toBe(0);
+  });
+
+  // ── B4 T13 · causas fijas (T&C 6.10 y 6.11): la nota interna nunca llega a la clienta ──
+
+  const ETIQUETA = {
+    proveedor: "El proveedor canceló tu preventa.",
+    retraso: "Tu preventa se retrasó más de 90 días y el proveedor no la surtió.",
+  };
+  const NOTA = "Nos avisó el distribuidor por correo (nota interna B4 T13)";
+  const bitacora = async (pedidoId: string) =>
+    (
+      await sql<{ datos_despues: Fila }>(
+        `select datos_despues from public.auditoria_pedidos
+          where tabla = 'pedidos' and registro_id = $1 and accion = 'CANCELAR_PREVENTA_PANEL' order by id`,
+        [pedidoId],
+      )
+    ).map((f) => f.datos_despues);
+  const renders = async (pedidoId: string) =>
+    (
+      await sql<{ tipo: string; r: unknown }>(
+        "select a.tipo, public._render_aviso(a) as r from public.avisos a where a.pedido_id = $1 order by a.id",
+        [pedidoId],
+      )
+    ).map((x) => ({ tipo: x.tipo, texto: JSON.stringify(x.r) }));
+
+  for (const causa of ["proveedor", "retraso"] as const) {
+    it(`B4 T13 · ${causa}, caída total: «Cancelamos tu pedido» lleva la etiqueta fija y la nota solo va a la bitácora`, async () => {
+      const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
+      datos(await cancelar(jefa, p, p.itemIds, causa, `  ${NOTA}  `));
+
+      expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", motivo_cancelacion: ETIQUETA[causa] });
+      expect(await bitacora(p.id)).toEqual([
+        expect.objectContaining({ causa, nota_interna: NOTA, renglones: p.itemIds, total: true }),
+      ]);
+      const rs = await renders(p.id);
+      expect(rs.map((x) => x.tipo)).toContain("cancelado");
+      for (const x of rs) expect(x.texto, x.tipo).not.toContain("distribuidor");
+      expect(rs.find((x) => x.tipo === "cancelado")?.texto).toContain(ETIQUETA[causa]);
+    });
+  }
+
+  it("B4 T13 · sin anticipo verificado (pendiente_pago) también la etiqueta fija; sin nota, la bitácora no la inventa", async () => {
+    const p = await crearPreventa([{ precio: 1000, preventa: true }]);
+    datos(await cancelar(jefa, p, p.itemIds, "proveedor", "   "));
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", motivo_cancelacion: ETIQUETA.proveedor });
+    expect(await bitacora(p.id)).toEqual([expect.objectContaining({ causa: "proveedor", nota_interna: null })]);
+  });
+
+  it("B4 T13 · la cancelación del producto entero (0040) tampoco manda su nota a la clienta", async () => {
+    const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
+    const [{ producto_id }] = await sql<{ producto_id: string }>(
+      "select v.producto_id from public.pedido_items i join public.variantes v on v.id = i.variante_id where i.id = $1",
+      [p.itemIds[0]],
+    );
+    datos(await jefa.sb.rpc("cancelar_preventa_producto", { p_producto_id: producto_id, p_nota: NOTA }));
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", motivo_cancelacion: ETIQUETA.proveedor });
+    for (const x of await renders(p.id)) expect(x.texto, x.tipo).not.toContain("distribuidor");
   });
 });

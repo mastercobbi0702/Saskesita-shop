@@ -103,10 +103,10 @@ describe.skipIf(!HAY_DB)("3b · cancelar_pedido_panel y _caida_total", () => {
       (await cancelar(aux, q.id, { p_motivo: "La pieza llegó dañada del proveedor" })).error?.message ?? "",
     ).toContain("MOTIVO_INVALIDO");
     expect((await cancelar(aux, q.id, { p_destino: "otro" })).error?.message ?? "").toContain("MOTIVO_INVALIDO");
-    // La nota interna tiene tope de 500.
+    // La nota interna tiene tope de 500, con su propio código (B4 T13).
     expect(
       (await cancelar(aux, q.id, { p_nota_interna: "x".repeat(501) })).error?.message ?? "",
-    ).toContain("MOTIVO_INVALIDO");
+    ).toContain("NOTA_INTERNA_LARGA");
     expect((await pedidoDe(q.id)).estado).toBe("pendiente_pago");
   }, 120_000);
 
@@ -434,7 +434,8 @@ describe.skipIf(!HAY_DB)("3b · cancelar_pedido_panel y _caida_total", () => {
   const ETIQUETAS = {
     danada_antes_envio: "Tu pieza se dañó o se perdió antes de enviártela.",
     error_inventario: ETIQUETA,
-    paquete_perdido: "La paquetería perdió o dañó tu paquete y elegiste el reembolso.",
+    // B4 T13: sin «elegiste el reembolso» (con ofrecer_eleccion ella elige después; con R = 0 no pagó nada).
+    paquete_perdido: "La paquetería perdió o dañó tu paquete y elegiste cancelar.",
     paquete_regreso: "Tu paquete regresó a la tienda y elegiste cancelar.",
   };
   const codigo = (r: { error: { message: string } | null }) => r.error?.message ?? "";

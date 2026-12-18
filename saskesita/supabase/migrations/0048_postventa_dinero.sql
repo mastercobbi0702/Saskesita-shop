@@ -18,7 +18,7 @@
 --   repone al cancelar y «Paquete por volver» muestra su guía.
 -- - §3 · C/H17: cancelar_pedido_panel con causas cerradas (D9); en camino
 --   solo la administradora; la nota interna nunca llega al correo; paquete
---   perdido con reembolso (D10). Un mixto con lo de existencia ya enviado se
+--   perdido: ella elige cómo recibir su dinero (D10). Un mixto con lo de existencia ya enviado se
 --   cancela como en camino (C/H8) y, ya entregado eso, ya no se cancela.
 -- - §4 · C/H3 y C/H8: recibir una devolución con descuento por daño
 --   demostrable con fotos (D1, D2, D4, D5, D6); rechazo con «no_procede» y
@@ -31,7 +31,10 @@
 --   cuentan además lo retenido por un descuento por daño (C/H3): no se devuelve
 --   después.
 -- - §9 · C/H9 y C/H10: los correos de cancelación dicen el saldo devuelto y
---   hasta cuándo vale (_render_aviso_pedido, saldos_devueltos).
+--   hasta cuándo vale (_render_aviso_pedido, saldos_devueltos) y listan las
+--   compensaciones que nacieron con la cancelación, con sus opciones reales.
+--   Las preventas que cancela el panel (cancelar_preventa_renglones) llevan
+--   causa cerrada y etiqueta fija (T&C 6.10 y 6.11); su nota es interna.
 -- - §10 · T14 (T&C 8.3, 4.7 y 9.2): lo que llegó en una ronda rechazada por
 --   «monto incompleto» se guarda al rechazarla (comprobantes.recibido, columna
 --   nueva; no depende del monto vigente del pago, que una revocación parcial
@@ -55,7 +58,8 @@
 -- (0005), cancelar_pedido (0034), _bolsa, _compensaciones_tope,
 -- solicitar_devolucion, confirmar_recibido, registrar_devolucion_panel,
 -- marcar_devolucion_recibida, rechazar_devolucion, _mi_pedido_cancelacion,
--- _cancelar_renglones_preventa, _vencer_preventa, _pagos_guarda (0036), _render_aviso_pedido
+-- _cancelar_renglones_preventa, _vencer_preventa, _pagos_guarda,
+-- cancelar_preventa_renglones (0036), _render_aviso_pedido
 -- (0036, renombrada en la 0039), liberar_reservas_vencidas y aprobar_revision
 -- (0047; dueña B3 en la §1.1 del plan: T14 las toma y la reversa-0048 las
 -- restaura desde la 0047).
@@ -128,6 +132,9 @@ do $$ begin
   end if;
   if to_regprocedure('public._pagos_guarda()') is null then
     raise exception 'Falta _pagos_guarda (0036): aplícala antes';
+  end if;
+  if to_regprocedure('public.cancelar_preventa_renglones(uuid,uuid[],text,text)') is null then
+    raise exception 'Falta cancelar_preventa_renglones (0036): aplícala antes';
   end if;
   -- cancelar_pedido_panel cambia de firma en §3: vale la de 4 argumentos
   -- (0036) o la de 5 (esta misma migración, si se corre otra vez).
@@ -465,9 +472,9 @@ declare
   r        record;
 begin
   if not public.es_personal('{administradora,auxiliar,almacen}') then raise exception 'ROL_INSUFICIENTE'; end if;
-  if p_volvio is null or char_length(v_nota) not between 5 and 300 then
-    raise exception 'MOTIVO_INVALIDO';
-  end if;
+  if p_volvio is null then raise exception 'MOTIVO_INVALIDO'; end if;
+  -- 0048 (T13, C/H15): la nota mal escrita tiene su propio código, que dice qué falta.
+  if char_length(v_nota) not between 5 and 300 then raise exception 'NOTA_REGRESO_INVALIDA'; end if;
 
   v_ped := public._bloquear_pedido(p_pedido_id);
   if v_ped.id is null then raise exception 'PEDIDO_INEXISTENTE'; end if;
@@ -566,8 +573,8 @@ grant execute on function public.paquetes_por_volver() to authenticated;
 --          «Cancelamos tu pedido»): es una causa cerrada de T&C 9.1 o 7.3/7.4,
 --          y al pedido y al correo llega una etiqueta fija (D9).
 --        - Antes del envío: danada_antes_envio o error_inventario. En camino
---          (enviado, en_reparto): paquete_perdido (7.3, la clienta eligió el
---          reembolso; D10) o paquete_regreso (7.4). La causa del proveedor va
+--          (enviado, en_reparto): paquete_perdido (7.3, la clienta eligió
+--          cancelar; el reembolso lo elige con ofrecer_eleccion; D10) o paquete_regreso (7.4). La causa del proveedor va
 --          por la zona Preventa (cancelar_preventa_renglones).
 --        - En camino cancela solo la administradora, aunque no haya pagos
 --          (R = 0), y siempre con la constancia de lo que eligió la clienta.
@@ -638,16 +645,19 @@ begin
   v_etiqueta := case v_causa
     when 'danada_antes_envio' then 'Tu pieza se dañó o se perdió antes de enviártela.'
     when 'error_inventario'   then 'Tuvimos un error de inventario: la pieza ya no estaba disponible.'
-    when 'paquete_perdido'    then 'La paquetería perdió o dañó tu paquete y elegiste el reembolso.'
+    -- 0048 (T13): sin «elegiste el reembolso»; con ofrecer_eleccion ella elige después y
+    -- con R = 0 (contra entrega sin cobro) no hay nada que reembolsar.
+    when 'paquete_perdido'    then 'La paquetería perdió o dañó tu paquete y elegiste cancelar.'
     when 'paquete_regreso'    then 'Tu paquete regresó a la tienda y elegiste cancelar.'
   end;
   -- 0048: sustituye la regla de 5 a 500 caracteres del motivo libre; la nota interna, de 0 a 500.
   if v_etiqueta is null
-     or char_length(coalesce(v_nota_int, '')) > 500
      or p_destino is null
      or p_destino not in ('ofrecer_eleccion', 'reembolso', 'credito', 'fuera_del_sitio') then
     raise exception 'MOTIVO_INVALIDO';
   end if;
+  -- 0048 (T13): la nota larga tiene su propio código (antes salía como MOTIVO_INVALIDO).
+  if char_length(coalesce(v_nota_int, '')) > 500 then raise exception 'NOTA_INTERNA_LARGA'; end if;
 
   -- Locks (§3.6): los pagos pendientes y luego el pedido.
   perform 1 from public.pagos
@@ -2393,6 +2403,10 @@ grant execute on function public.aprobar_revision(uuid, uuid[], numeric, text, t
 --           que llegó no cambia (comprobantes.recibido) y lo que falta baja con el saldo; si lo
 --           que llegó ya cubre el saldo nuevo, el saldo se liquida con eso y lo de más es un
 --           excedente (como aprobar_revision, A.5).
+--         - «-- 0048 (T13)»: al pedido y al correo «Cancelamos tu pedido» llega una
+--           etiqueta fija por causa (proveedor y retraso, T&C 6.10 y 6.11), no p_motivo, que
+--           era texto libre del panel (cancelar_preventa_renglones y cancelar_preventa_producto
+--           de la 0040): ahora es la nota interna y solo queda en la compensación.
 --         La llaman cancelar_preventa_renglones, _cancelacion_clienta (revocación) y la
 --         cancelación por producto de la 0040; sin rol, como siempre.
 create or replace function public._cancelar_renglones_preventa(
@@ -2422,6 +2436,12 @@ declare
   v_exc   uuid;      -- 0048 (T14)
   v_cerr  uuid[];    -- 0048 (T14)
   v_sin_prev boolean;  -- 0048 (T14)
+  -- 0048 (T13): lo que lee la clienta en «Cancelamos tu pedido» es una etiqueta fija por causa
+  -- (T&C 6.10 y 6.11); p_motivo es la nota interna del panel y solo va a la compensación.
+  v_etiqueta text := case p_causa
+    when 'proveedor' then 'El proveedor canceló tu preventa.'
+    when 'retraso'   then 'Tu preventa se retrasó más de 90 días y el proveedor no la surtió.'
+    else p_motivo end;
 begin
   if p_causa is null or p_causa not in ('proveedor', 'retraso', 'revocacion') then
     return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
@@ -2469,7 +2489,7 @@ begin
     -- un comprobante tardío (≤ 7 días) se compensa después con esta causa.
     update public.pedido_items set cancelado_en = now(), cancelacion_causa = p_causa, saldo_monto = 0
      where id = any (v_ids);
-    perform public._caida_total(p_pedido_id, p_causa, p_motivo);
+    perform public._caida_total(p_pedido_id, p_causa, v_etiqueta);  -- 0048 (T13): la etiqueta, no la nota
     -- 0048 (T14; T&C 6.13 y 9.2): con lo recibido de un primer pago incompleto (R > 0 por
     -- _recibido_sin_registrar) se compensa como la caída total de abajo, sin renglones: sin el
     -- 10 % extra, igual que el comprobante tardío de este mismo caso (aprobar_revision).
@@ -2552,7 +2572,7 @@ begin
   if v_total then
     -- §9.5: no queda nada → caída total y compensación TOTAL que incluye el envío.
     -- pedido_item_ids = los renglones: el bono (si está activo) va solo sobre V (A.4).
-    perform public._caida_total(p_pedido_id, p_causa, p_motivo);
+    perform public._caida_total(p_pedido_id, p_causa, v_etiqueta);  -- 0048 (T13): la etiqueta, no la nota
     -- Bolsa de la caída total (3b, mapa §3.2): sin lo que retuvo L2. Después de _caida_total
     -- es idempotente (las ofertas de retraso ya quedaron sin efecto) y Bp no cambia.
     select * into b from public._bolsa_caida(p_pedido_id);
@@ -3231,6 +3251,256 @@ drop function if exists public.registrar_bonificacion(uuid, numeric, text);
 -- <<< 0048 §5
 
 -- >>> 0048 §9 · Saldo devuelto en los correos de cancelación (C/H9, C/H10)
+
+-- §9.1 · _render_aviso_pedido: copia COMPLETA de la 0036 (0036:8441-8616, la 0039 la renombró
+--        de _render_aviso), con los cambios marcados «-- 0048 (T13)»:
+--        - «Cancelaste tu compra», «Cancelamos tu pedido» y «Recibimos tu devolución» llevan
+--          saldos_devueltos: [{monto, expira_en}], el saldo a favor que volvió y hasta cuándo vale
+--          (C/H9; T&C 8.3 y 8.6). Los demás avisos no lo llevan.
+--        - «Cancelaste tu compra» y «Cancelamos tu pedido» listan las compensaciones que nacieron
+--          con la cancelación, con sus opciones reales, también «en efectivo» (C/H10).
+create or replace function public._render_aviso_pedido(p_aviso public.avisos)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_pe        public.pedidos;
+  v_para      text[];
+  v_pago_id   uuid := nullif(p_aviso.datos->>'pago_id', '')::uuid;
+  v_pago      jsonb;
+  v_bancarios jsonb;
+  v_preventa  jsonb;
+  v_comp_ids  uuid[];
+  v_gracia    int := public._plazo('gracia_liquidar_dias')::int;
+  v_proveedor jsonb := coalesce(public._config('proveedor'), '{}'::jsonb);
+  v_contacto  jsonb := coalesce(public._config('contacto'), '{}'::jsonb);
+begin
+  if p_aviso.pedido_id is not null then
+    select * into v_pe from public.pedidos where id = p_aviso.pedido_id;
+  end if;
+
+  -- Destinatarios
+  if p_aviso.para = 'tienda' then
+    select array_agg(e) into v_para
+      from jsonb_array_elements_text(coalesce(public._config('avisos')->'correos_tienda', '[]'::jsonb)) e;
+    if coalesce(cardinality(v_para), 0) = 0 then
+      -- Red de seguridad de §7: las administradoras activas.
+      select array_agg(ua.email order by ua.email) into v_para
+        from public.usuarios_admin ua
+       where ua.activo and ua.rol = 'administradora' and ua.email is not null;
+    end if;
+  elsif p_aviso.datos ? 'saldo_id' then
+    select array_remove(array[coalesce(cl.email, pe.email)], null) into v_para
+      from public.saldos_a_favor s
+      join public.clientes cl on cl.id = s.cliente_id
+      left join public.pedidos pe on pe.id = s.pedido_origen_id
+     where s.id = (p_aviso.datos->>'saldo_id')::uuid;
+  elsif p_aviso.tipo = 'correo_corregido' then
+    -- 3c: datos = {auditoria_id}; el correo ANTERIOR vive en la bitácora (avisos.datos
+    -- no lleva datos personales). Sin fila, sin destinatario: el trabajador lo descarta.
+    select array_remove(array[a.datos_antes->>'email'], null) into v_para
+      from public.auditoria_pedidos a
+     where a.id = nullif(p_aviso.datos->>'auditoria_id', '')::bigint
+       and a.accion = 'CORREGIR_CORREO' and a.registro_id = p_aviso.pedido_id;
+  else
+    v_para := array_remove(array[v_pe.email], null);
+  end if;
+  v_para := coalesce(v_para, '{}');
+
+  -- Pago: el del aviso o el pendiente más reciente (abierto primero).
+  if v_pago_id is null and v_pe.id is not null then
+    select pg.id into v_pago_id from public.pagos pg
+     where pg.pedido_id = v_pe.id and pg.estado = 'pendiente'
+     order by (pg.cerrado_en is null) desc, pg.creado_en desc
+     limit 1;
+  end if;
+  if v_pago_id is not null then
+    select jsonb_build_object(
+             'concepto', pg.concepto, 'tipo', pg.tipo, 'monto', pg.monto, 'estado', pg.estado,
+             'cerrado', pg.cerrado_en is not null,
+             -- preventa_llego: el plazo arranca con el correo (§6); marcar_aviso lo fija con este valor.
+             'vence_en', coalesce(pg.vence_en,
+                           case when p_aviso.tipo = 'preventa_llego'
+                                then public._fin_de_dia(now() + make_interval(days => public._plazo('liquidar_dias')::int)) end))
+      into v_pago
+      from public.pagos pg where pg.id = v_pago_id;
+    v_pago := v_pago || jsonb_build_object('gracia_hasta',
+                (v_pago->>'vence_en')::timestamptz + make_interval(days => v_gracia));
+    if v_pago->>'tipo' = 'transferencia_manual' and v_pago->>'estado' = 'pendiente'
+       and not (v_pago->>'cerrado')::boolean then
+      v_bancarios := public._config('datos_bancarios');
+    end if;
+  end if;
+
+  -- Preventa: lo adelantado cuenta los renglones activos y los vencidos por no liquidar.
+  -- Un renglón vencido ya tiene saldo_monto = 0 (_vencer_preventa): lo adelantado es su anticipo.
+  if v_pe.id is not null and exists (select 1 from public.pedido_items i
+                                      where i.pedido_id = v_pe.id and i.es_preventa) then
+    select jsonb_build_object(
+             'adelantado', coalesce(sum(case when i.cancelado_en is not null then i.anticipo_monto
+                                             else i.precio_unitario * i.cantidad - i.saldo_monto end), 0),
+             'saldo',      coalesce(sum(i.saldo_monto) filter (where i.cancelado_en is null), 0),
+             'minimo',     coalesce(sum(coalesce(i.anticipo_minimo, i.anticipo_monto)), 0))
+      into v_preventa
+      from public.pedido_items i
+     where i.pedido_id = v_pe.id and i.es_preventa
+       and (i.cancelado_en is null or i.cancelacion_causa = 'no_liquidado');
+    -- Lo que recibiría si cancela hoy: lo pagado por la preventa, más el envío si ya no
+    -- queda nada por enviarle (borrador legal §3.6).
+    v_preventa := v_preventa || jsonb_build_object('a_devolver',
+      (v_preventa->>'adelantado')::numeric
+      + case when exists (select 1 from public.pedido_items i
+                           where i.pedido_id = v_pe.id and not i.es_preventa and i.cancelado_en is null)
+             then 0 else v_pe.envio_costo end);
+  end if;
+
+  select array_agg(x::uuid) into v_comp_ids
+    from jsonb_array_elements_text(coalesce(p_aviso.datos->'compensacion_ids', '[]'::jsonb)) x;
+  if p_aviso.datos ? 'compensacion_id' then
+    v_comp_ids := coalesce(v_comp_ids, '{}') || (p_aviso.datos->>'compensacion_id')::uuid;
+  end if;
+  -- Un solo correo con las dos compensaciones (revocación + envío que no se prestó): _premisa_aviso
+  -- suprime la oferta suelta, que nace en la misma transacción (mismo creado_en).
+  -- 0048 (T13, C/H10): «Cancelaste tu compra» y «Cancelamos tu pedido» listan TODO lo que nació
+  -- con la cancelación (misma transacción, mismo creado_en): el envío que no se prestó, lo pagado
+  -- (cancelacion_con_pago, proveedor…) y lo recibido de un pago incompleto (pago_incompleto, T14).
+  -- La bonificación va en su propio correo; las propuestas aún no se ofrecen.
+  if p_aviso.tipo in ('cancelaste_tu_compra', 'cancelado') then
+    v_comp_ids := coalesce(v_comp_ids, '{}') || coalesce((
+      select array_agg(c.id order by c.creado_en, c.id) from public.compensaciones c
+       where c.pedido_id = p_aviso.pedido_id and c.creado_en = p_aviso.creado_en
+         and c.causa <> 'bonificacion'
+         and c.estado not in ('cancelada', 'sin_efecto', 'propuesta')), '{}'::uuid[]);
+  end if;
+
+  return jsonb_build_object(
+    'v', 1,
+    'tipo', p_aviso.tipo,
+    'para', to_jsonb(v_para),
+    'tienda', jsonb_build_object(
+       'nombre',   coalesce(v_proveedor->>'nombre_comercial', 'Saskesita'),
+       'horario',  public._config('horario_atencion')->>'texto',
+       'whatsapp', v_contacto->>'whatsapp',
+       'correo',   coalesce(v_proveedor->>'correo', v_contacto->>'email')),
+    'proveedor', v_proveedor,
+    'datos', p_aviso.datos,
+    'pedido', case when v_pe.id is null then null else jsonb_build_object(
+       'id', v_pe.id, 'numero', v_pe.numero, 'estado', v_pe.estado, 'metodo_pago', v_pe.metodo_pago,
+       'paqueteria', v_pe.paqueteria, 'guia', v_pe.guia_tracking, 'guia_existencia', v_pe.guia_existencia,
+       'subtotal', v_pe.subtotal, 'descuento', v_pe.descuento, 'envio', v_pe.envio_costo,
+       'total', v_pe.total, 'saldo_aplicado', v_pe.saldo_aplicado, 'creado_en', v_pe.creado_en,
+       'motivo_cancelacion', v_pe.motivo_cancelacion, 'cancelado_origen', v_pe.cancelado_origen,
+       'punto_entrega', v_pe.direccion_envio->>'punto_entrega',
+       'version_terminos', v_pe.version_terminos,
+       'terminos_publicado_en', (select tv.publicado_en from public.terminos_versiones tv
+                                  where tv.version = v_pe.version_terminos),
+       'regla', public._regla_no_liquidada_efectiva(v_pe.id),
+       'pena_tope', coalesce(v_pe.pena_tope, 'todo_lo_adelantado'),
+       'legado', not coalesce((select tv.incluye_pena_l2 from public.terminos_versiones tv
+                                where tv.version = v_pe.version_terminos), false),
+       'es_mixto', exists (select 1 from public.pedido_items i where i.pedido_id = v_pe.id and i.es_preventa)
+               and exists (select 1 from public.pedido_items i where i.pedido_id = v_pe.id and not i.es_preventa))
+     end,
+    'terminos_vigentes', (select jsonb_build_object('version', tv.version, 'publicado_en', tv.publicado_en)
+                            from public.terminos_versiones tv order by tv.publicado_en desc limit 1),
+    'renglones', coalesce((select jsonb_agg(jsonb_build_object(
+         'producto_nombre', i.producto_nombre, 'variante_desc', i.variante_desc, 'cantidad', i.cantidad,
+         'precio_unitario', i.precio_unitario, 'es_preventa', i.es_preventa,
+         'anticipo_monto', i.anticipo_monto, 'saldo_monto', i.saldo_monto,
+         'anticipo_minimo', i.anticipo_minimo, 'detalles_empaque', i.detalles_empaque,
+         'llegada_prometida', i.llegada_prometida, 'cancelado_en', i.cancelado_en,
+         'cancelacion_causa', i.cancelacion_causa) order by i.es_preventa, i.producto_nombre)
+       from public.pedido_items i where i.pedido_id = v_pe.id), '[]'::jsonb),
+    'pago', v_pago,
+    'datos_bancarios', v_bancarios,
+    'preventa', v_preventa,
+    'compensaciones', coalesce((select jsonb_agg(jsonb_build_object(
+         'causa', c.causa, 'monto_base', c.monto_base, 'monto_de_pago', c.monto_de_pago,
+         'monto_de_saldo', c.monto_de_saldo, 'bono_pct', c.bono_pct, 'opciones', to_jsonb(c.opciones),
+         'estado', c.estado, 'opcion_elegida', c.opcion_elegida, 'monto_transferir', c.monto_transferir,
+         'monto_credito', c.monto_credito, 'referencia', c.referencia,
+         'transferir_antes_de', c.transferir_antes_de, 'medio_devolucion', c.medio_devolucion,
+         'clabe_ultimos4', cc.clabe_ultimos4, 'motivo_devolucion', c.motivo_devolucion,
+         'saldo_expira_en', (select s.expira_en from public.saldos_a_favor s where s.id = c.saldo_id))
+         order by c.creado_en, c.causa = 'envio_no_prestado', c.id)
+       from public.compensaciones c
+       left join public.compensacion_cuentas cc on cc.compensacion_id = c.id
+      where c.id = any (v_comp_ids)), '[]'::jsonb),
+    'devolucion', (select jsonb_build_object(
+         'tipo', d.tipo, 'estado', d.estado, 'avisado_en', d.avisado_en,
+         'enviar_antes_de', public._mas_dias_habiles(d.avisado_en,
+                              public._plazo('devolucion_envio_dias_habiles')::int),
+         'recibida_en', d.recibida_en, 'medio_regreso', d.medio_regreso, 'punto_entrega', d.punto_entrega)
+       from public.devoluciones d where d.id = nullif(p_aviso.datos->>'devolucion_id', '')::uuid),
+    'saldo', (select jsonb_build_object('monto', s.monto, 'expira_en', s.expira_en)
+                from public.saldos_a_favor s where s.id = nullif(p_aviso.datos->>'saldo_id', '')::uuid),
+    'tiempos_entrega', public._config('tiempos_entrega'))
+    -- 0048 (T13, C/H9): el saldo a favor que se le regresó por este pedido (el que había usado al
+    -- comprar; lo repone _reponer_saldo_usado) con su vigencia: null = no caduca. Mismo criterio que
+    -- Sr de _bolsa: saldo «otro» del pedido sin compensación detrás (el de «saldo a favor» elegido
+    -- ya va en compensaciones). Monto original: lo que se regresó, aunque ya haya usado parte.
+    || case when p_aviso.tipo in ('cancelaste_tu_compra', 'cancelado', 'devolucion_recibida') then
+         jsonb_build_object('saldos_devueltos', coalesce((select jsonb_agg(jsonb_build_object(
+             'monto', coalesce(s.monto_original, s.monto), 'expira_en', s.expira_en)
+             order by s.expira_en nulls first, s.creado_en, s.id)
+           from public.saldos_a_favor s
+          where p_aviso.pedido_id is not null and s.pedido_origen_id = p_aviso.pedido_id
+            and s.origen = 'otro'
+            and not exists (select 1 from public.compensaciones k where k.saldo_id = s.id)), '[]'::jsonb))
+       else '{}'::jsonb end;
+end;
+$$;
+revoke all on function public._render_aviso_pedido(public.avisos) from public, anon, authenticated, service_role;
+
+-- §9.2 · cancelar_preventa_renglones: copia de la 0036 (0036:5829-5847), con los cambios
+--        marcados «-- 0048 (T13)». p_motivo era texto libre de 5 letras o más que llegaba tal cual
+--        al pedido (motivo_cancelacion) y al correo «Cancelamos tu pedido». Ahora la causa es
+--        cerrada (proveedor o retraso, T&C 6.10 y 6.11) y la clienta lee su etiqueta fija
+--        (_cancelar_renglones_preventa, §10.4); p_motivo es una nota interna opcional de hasta
+--        500 caracteres, que queda en la bitácora (CANCELAR_PREVENTA_PANEL) y en la compensación.
+--        Misma firma: la nota conserva el nombre p_motivo para no romper a quien la llama.
+create or replace function public.cancelar_preventa_renglones(
+  p_pedido_id uuid, p_item_ids uuid[], p_causa text, p_motivo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_nota text := nullif(btrim(coalesce(p_motivo, '')), '');  -- 0048 (T13): nota interna
+  v_res  jsonb;                                               -- 0048 (T13)
+  v_edo  text;                                                -- 0048 (T13)
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  -- 0048 (T13): sin el mínimo de 5 letras; la nota es opcional.
+  if p_causa is null or p_causa not in ('proveedor', 'retraso') then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  if char_length(coalesce(v_nota, '')) > 500 then raise exception 'NOTA_INTERNA_LARGA'; end if;
+  select estado into v_edo from public.pedidos where id = p_pedido_id;
+  v_res := public._cancelar_renglones_preventa(p_pedido_id, p_item_ids, p_causa, v_nota);
+  -- 0048 (T13): la causa y la nota interna quedan en la bitácora (la nota nunca llega a la clienta).
+  if coalesce((v_res->>'ok')::boolean, false) and not coalesce((v_res->>'ya_cancelado')::boolean, false) then
+    insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+    values ('pedidos', p_pedido_id, 'CANCELAR_PREVENTA_PANEL',
+            jsonb_build_object('estado', v_edo),
+            jsonb_build_object('causa', p_causa, 'nota_interna', v_nota,
+                               'renglones', (select to_jsonb(array_agg(distinct x order by x))
+                                               from unnest(p_item_ids) as x where x is not null),
+                               'total', coalesce((v_res->>'total')::boolean, false),
+                               'compensacion_id', v_res->'compensacion_id'));
+  end if;
+  return v_res;
+end;
+$$;
+revoke all on function public.cancelar_preventa_renglones(uuid, uuid[], text, text) from public, anon, authenticated;
+grant execute on function public.cancelar_preventa_renglones(uuid, uuid[], text, text) to authenticated;
+
 -- <<< 0048 §9
 
 notify pgrst, 'reload schema';

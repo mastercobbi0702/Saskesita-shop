@@ -3,8 +3,7 @@
 import { useId, useState } from "react";
 import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
 import { registrarRegresoPaqueteAction } from "@/lib/datos/acciones-envios";
-
-const NOTA_INVALIDA = "Escribe qué pasó con el paquete (de 5 a 300 letras).";
+import { mensajeDeError } from "@/lib/errores/codigos";
 
 /**
  * «Paquete por volver» (B4 T2, D11): el pedido se canceló con el paquete en
@@ -21,7 +20,7 @@ export function PaquetePorVolver({ pedidoId }: { pedidoId: string }) {
   function registrar(volvio: boolean) {
     const limpia = nota.trim();
     if ([...limpia].length < 5) {
-      avisar(NOTA_INVALIDA);
+      avisar(mensajeDeError("NOTA_REGRESO_INVALIDA"));
       return;
     }
     ejecutar(

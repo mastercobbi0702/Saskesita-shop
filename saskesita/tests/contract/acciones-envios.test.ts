@@ -297,9 +297,10 @@ describe("registrarRegresoPaqueteAction (B4 T2)", () => {
     for (const nota of ["", "  ok  ", "x".repeat(301)]) {
       const sb = clienteFalso();
       m.createClient.mockResolvedValue(sb);
+      // B4 T13: el código dice qué falló (la nota), no «Elige un motivo de la lista».
       expect(await registrarRegresoPaqueteAction({ ...ENTRADA, nota })).toEqual({
         ok: false,
-        codigo: "MOTIVO_INVALIDO",
+        codigo: "NOTA_REGRESO_INVALIDA",
         error: "Escribe qué pasó con el paquete (de 5 a 300 letras).",
       });
       expect(sb.rpc).not.toHaveBeenCalledWith("registrar_regreso_paquete", expect.anything());

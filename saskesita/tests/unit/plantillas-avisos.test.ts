@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { componer, fechaHora, PlantillaIncompleta } from "@/lib/avisos/plantillas/componer";
-import { ETIQUETA_CANCELACION_PANEL } from "@/lib/avisos/cancelacion-panel";
+import { ETIQUETA_CANCELACION_PANEL, ETIQUETA_CANCELACION_PREVENTA } from "@/lib/avisos/cancelacion-panel";
 import { PLANTILLAS, TIPOS_AVISO } from "@/lib/avisos/plantillas";
 import { renderCompleto } from "../fixtures/render-aviso";
 
@@ -412,7 +412,9 @@ describe("B4 T5 · devolucion_recibida con descuento por daño (C/H3; T&C 8.5)",
     expect(texto).toContain(`Descontamos $40.00 por daño: ${MOTIVO}.`);
     expect(texto).toContain("Te adjuntamos las fotos del daño.");
     expect(texto).toContain("Te devolvemos $210.00");
-    expect(texto).toContain("elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor");
+    // B4 T13 (C/H10): las opciones reales de la compensación, no una frase fija.
+    expect(texto).toContain("• Reembolso por transferencia de $210.00");
+    expect(texto).toContain("• Saldo a favor de $210.00, más 10 % extra sobre lo que pagaste por la pieza");
     expect(texto).toContain(PROFECO);
   });
 
@@ -435,12 +437,15 @@ describe("B4 T5 · devolucion_recibida con descuento por daño (C/H3; T&C 8.5)",
     expect(() => PLANTILLAS.devolucion_recibida(r, SITIO)).toThrow(PlantillaIncompleta);
   });
 
-  it("sin descuento queda como hoy", () => {
+  it("sin descuento queda como hoy (B4 T13: con las opciones reales de la compensación)", () => {
     expect(PLANTILLAS.devolucion_recibida(renderCompleto({ tipo: "devolucion_recibida" }), SITIO)).toEqual({
       asunto: "Recibimos tu devolución · SK-01023",
       titulo: "Recibimos tu devolución",
       parrafos: [
-        "Te devolvemos lo que pagaste por esas piezas; elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor.",
+        "Te devolvemos $100.00 de lo que pagaste.",
+        "Elige en «Mi pedido» una de estas opciones:",
+        "• Reembolso por transferencia de $100.00",
+        "• Saldo a favor de $100.00, más 10 % extra sobre lo que pagaste por la pieza",
         "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
       ],
     });
@@ -596,5 +601,142 @@ describe("B4 T9 · compensacion_ofrecida de una bonificación (C/H5; T&C 9.4, D8
     expect(c.asunto).toBe("Elige cómo recibir tu dinero · SK-01023");
     expect(c.parrafos.join("\n")).toContain("Reembolso por transferencia de $100.00");
     expect(c.parrafos.join("\n")).toContain("Además, conservas la bonificación y los derechos");
+  });
+});
+
+describe("B4 T13 · los correos de cancelación dicen lo que se devolvió (C/H9, C/H10; T&C 8.3 y 8.6)", () => {
+  type Tipo = "cancelaste_tu_compra" | "cancelado" | "devolucion_recibida";
+  const comp = (cambios: Record<string, unknown> = {}) => ({
+    ...renderCompleto().compensaciones[0],
+    causa: "revocacion",
+    monto_base: 100,
+    monto_de_pago: 100,
+    monto_de_saldo: 0,
+    bono_pct: null,
+    estado: "esperando_eleccion",
+    opcion_elegida: null,
+    ...cambios,
+  });
+  const correo = (tipo: Tipo, cambios: Partial<ReturnType<typeof renderCompleto>> = {}) => {
+    const base = renderCompleto({ tipo });
+    const r = { ...base, pedido: { ...base.pedido!, motivo_cancelacion: null }, ...cambios };
+    return PLANTILLAS[tipo](r, SITIO).parrafos.join("\n");
+  };
+
+  it("cancelaste_tu_compra dice cuánto saldo a favor volvió y hasta cuándo vale (o que no caduca)", () => {
+    const vence = correo("cancelaste_tu_compra", {
+      compensaciones: [],
+      saldos_devueltos: [{ monto: 250, expira_en: "2027-03-31" }],
+    });
+    expect(vence).toContain("Regresamos $250.00 a tu saldo a favor; vale hasta el 31 de marzo de 2027.");
+    const sinFecha = correo("cancelaste_tu_compra", {
+      compensaciones: [],
+      saldos_devueltos: [{ monto: 250, expira_en: null }],
+    });
+    expect(sinFecha).toContain("Regresamos $250.00 a tu saldo a favor; no caduca.");
+  });
+
+  it("«No habías pagado nada» sale solo si no hay saldo devuelto ni compensación", () => {
+    expect(correo("cancelaste_tu_compra", { compensaciones: [], saldos_devueltos: [] })).toContain(
+      "No habías pagado nada",
+    );
+    expect(
+      correo("cancelaste_tu_compra", { compensaciones: [], saldos_devueltos: [{ monto: 80, expira_en: null }] }),
+    ).not.toContain("No habías pagado nada");
+    expect(correo("cancelaste_tu_compra", { compensaciones: [comp()], saldos_devueltos: [] })).not.toContain(
+      "No habías pagado nada",
+    );
+  });
+
+  // C/H10 (Política 6.4): «si pagaste en efectivo contra entrega, te devolvemos en efectivo».
+  for (const tipo of ["cancelaste_tu_compra", "devolucion_recibida", "cancelado"] as const) {
+    it(`${tipo} lista las opciones reales de la compensación, también «en efectivo»`, () => {
+      const t = correo(tipo, { compensaciones: [comp({ opciones: ["efectivo", "reembolso", "credito"] })] });
+      expect(t).toContain("Te devolvemos $100.00");
+      expect(t).toContain("• Reembolso en efectivo de $100.00");
+      expect(t).toContain("• Reembolso por transferencia de $100.00");
+      expect(t).toContain("• Saldo a favor de $100.00");
+      // Ya no la frase fija que dejaba fuera el efectivo.
+      expect(t).not.toContain("por transferencia o como saldo a favor");
+    });
+  }
+
+  it("cancelaste_tu_compra nombra lo recibido de un pago incompleto y lo que se pagó de más (T14)", () => {
+    const t = correo("cancelaste_tu_compra", {
+      compensaciones: [
+        comp(),
+        comp({ causa: "pago_incompleto", monto_base: 300, monto_de_pago: 300 }),
+        comp({ causa: "envio_no_prestado", monto_base: 200, monto_de_pago: 200 }),
+      ],
+    });
+    expect(t).toContain(
+      "Te devolvemos $100.00 de lo que pagaste, $300.00 de lo que ya nos habías transferido de un pago que quedó incompleto y $200.00 del envío que ya no hace falta.",
+    );
+    expect(t).toContain("Por $300.00 de lo que ya nos habías transferido de un pago que quedó incompleto, elige en «Mi pedido»:");
+  });
+
+  it("cancelado: el motivo fijo, el saldo devuelto y lo pagado; sin nada, no inventa opciones", () => {
+    const motivo = ETIQUETA_CANCELACION_PANEL.error_inventario;
+    const base = renderCompleto({ tipo: "cancelado" });
+    const con = PLANTILLAS.cancelado(
+      {
+        ...base,
+        pedido: { ...base.pedido!, motivo_cancelacion: motivo },
+        saldos_devueltos: [{ monto: 40, expira_en: null }],
+        compensaciones: [comp({ causa: "cancelacion_con_pago" })],
+      },
+      SITIO,
+    ).parrafos.join("\n");
+    expect(con).toContain(`Motivo: ${motivo}`);
+    expect(con).toContain("Regresamos $40.00 a tu saldo a favor; no caduca.");
+    expect(con).toContain("• Reembolso por transferencia de $100.00");
+    expect(con).toContain("Una cancelación nuestra nunca te cuesta.");
+
+    const sin = correo("cancelado", { compensaciones: [], saldos_devueltos: [] });
+    expect(sin).not.toContain("• ");
+    expect(sin).not.toContain("reembolso por transferencia o saldo a favor");
+    // Por transferencia no sabemos si llegó dinero sin comprobante: T&C 8.3, sin parafrasear.
+    expect(sin).toContain(
+      "Si ya nos transferiste pero no habías subido tu comprobante, súbelo en «Mi pedido» o escríbenos, y te lo devolvemos.",
+    );
+    // Contra entrega sin compensación ni saldo: no pagó nada (T3 n.º 3: R = 0 no promete reembolso).
+    const ce = PLANTILLAS.cancelado(
+      { ...base, pedido: { ...base.pedido!, metodo_pago: "contra_entrega" }, compensaciones: [], saldos_devueltos: [] },
+      SITIO,
+    ).parrafos.join("\n");
+    expect(ce).toContain("No habías pagado nada");
+    expect(ce).not.toMatch(/reembolso/i);
+  });
+
+  it("cancelado con lo pagado ya resuelto: no vuelve a ofrecer opciones", () => {
+    const t = correo("cancelado", {
+      compensaciones: [
+        comp({ causa: "cancelacion_con_pago", estado: "transferido", monto_transferir: 100 }),
+        comp({ causa: "pago_incompleto", estado: "credito_emitido", monto_base: 50, monto_credito: 50 }),
+      ],
+    });
+    expect(t).toContain("Ya te devolvimos $100.00 de lo que pagaste.");
+    expect(t).not.toContain("• ");
+  });
+
+  it("devolucion_recibida con saldo repuesto lo dice, y sin compensación no dice «no queda nada»", () => {
+    const t = correo("devolucion_recibida", {
+      compensaciones: [],
+      saldos_devueltos: [{ monto: 60, expira_en: "2027-03-31" }],
+    });
+    expect(t).toContain("Regresamos $60.00 a tu saldo a favor; vale hasta el 31 de marzo de 2027.");
+    expect(t).not.toContain("No queda nada por devolverte");
+  });
+
+  it("paquete_perdido ya no dice «elegiste el reembolso» (D10: con ofrecer_eleccion ella elige después; R = 0 no paga)", () => {
+    expect(ETIQUETA_CANCELACION_PANEL.paquete_perdido).not.toMatch(/reembolso/i);
+  });
+
+  it("las etiquetas de la preventa cancelada son las mismas que fija la 0048 (_cancelar_renglones_preventa)", () => {
+    const sql = readFileSync(join(process.cwd(), "supabase/migrations/0048_postventa_dinero.sql"), "utf8");
+    expect(Object.keys(ETIQUETA_CANCELACION_PREVENTA).sort()).toEqual(["proveedor", "retraso"]);
+    for (const [causa, etiqueta] of Object.entries(ETIQUETA_CANCELACION_PREVENTA)) {
+      expect(sql, causa).toMatch(new RegExp(`when '${causa}' +then '${etiqueta.replace(/[.]/g, "[.]")}'`));
+    }
   });
 });

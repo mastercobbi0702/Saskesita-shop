@@ -66,6 +66,9 @@ const DEL_CONTRATO = [
   "CAMBIO_A_SALDO",
   // B4 T14 (0048 §10.3): reactivar un pedido cuyo pago incompleto ya se le devolvió.
   "RECIBIDO_YA_DEVUELTO",
+  // B4 T13 (0048 §2.3, §3.1 y §9.2): la nota de «Paquete por volver» y la nota interna al cancelar
+  // dicen qué falló (antes caían en MOTIVO_INVALIDO, «Elige un motivo de la lista»).
+  "NOTA_REGRESO_INVALIDA", "NOTA_INTERNA_LARGA",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

@@ -114,6 +114,15 @@ export interface Render {
    * enviar (`src/lib/avisos/faltante.ts`), solo en los correos que piden pagar. Sin él, no falta nada.
    */
   faltante_vigente?: number;
+  /**
+   * B4 T13 (0048 §9, C/H9): el saldo a favor que volvió por este pedido y hasta cuándo vale (null =
+   * no caduca). Solo en «Cancelaste tu compra», «Cancelamos tu pedido» y «Recibimos tu devolución».
+   */
+  saldos_devueltos?: SaldoDevuelto[];
+}
+export interface SaldoDevuelto {
+  monto: number;
+  expira_en: string | null;
 }
 
 export interface Contenido {
@@ -184,12 +193,75 @@ export function opcion(o: string, c: Compensacion): string {
     case "esperar":
       return "Seguir esperando tu pieza";
     case "efectivo":
-      return `Efectivo de ${pesos(c.monto_de_pago)}`;
+      // B4 T13 (C/H10; Política 6.4): contra entrega pagada en efectivo se devuelve en efectivo.
+      if (c.causa === "bonificacion") return `Efectivo de ${pesos(c.monto_de_pago)}`;
+      return `Reembolso en efectivo de ${pesos(c.monto_de_pago)}${c.monto_de_saldo > 0 ? ` (y ${pesos(c.monto_de_saldo)} vuelven a tu saldo a favor)` : ""}`;
     case "abonar_saldo":
       return `Abonar ${pesos(c.monto_base)} a tu saldo pendiente`;
     default:
       return o;
   }
+}
+
+/**
+ * B4 T13 (C/H9; T&C 8.6 y 11.3): una línea por vigencia del saldo a favor que se le regresó
+ * (`saldos_devueltos`, 0048 §9). Sin saldo devuelto, ninguna.
+ */
+export function lineasSaldoDevuelto(r: Render): string[] {
+  const porVigencia = new Map<string | null, number>();
+  for (const s of r.saldos_devueltos ?? []) {
+    const monto = Number(s.monto);
+    if (monto > 0) porVigencia.set(s.expira_en, (porVigencia.get(s.expira_en) ?? 0) + monto);
+  }
+  return [...porVigencia].map(
+    ([vence, monto]) =>
+      `Regresamos ${pesos(monto)} a tu saldo a favor; ${vence ? `vale hasta el ${dia(vence)}` : "no caduca"}.`,
+  );
+}
+
+// De qué es cada cantidad que se devuelve (la causa de la compensación).
+const DE_QUE: Record<string, string> = {
+  envio_no_prestado: "del envío que ya no hace falta",
+  pago_incompleto: "de lo que ya nos habías transferido de un pago que quedó incompleto",
+  excedente: "de lo que pagaste de más",
+};
+const deQue = (c: Compensacion) => DE_QUE[c.causa] ?? "de lo que pagaste";
+/** «a», «a y b», «a, b y c». */
+const unir = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} y ${xs.at(-1)}`);
+/** Plazo del reembolso (T&C 8.6), con «reembolso» entre las opciones. */
+const PLAZO_REEMBOLSO = "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.";
+
+/**
+ * B4 T13 (C/H10): lo que se devuelve con una cancelación o una devolución, con las opciones REALES
+ * de cada compensación (también «en efectivo», Política 6.4). Lo que ya está resuelto (la tienda
+ * registró lo que eligió) no vuelve a ofrecerse. Sin compensaciones, ninguna línea.
+ */
+export function lineasDevolucion(r: Render): string[] {
+  const cs = r.compensaciones;
+  const abiertas = cs.filter((c) => c.estado === "esperando_eleccion");
+  const lineas: string[] = [];
+  if (abiertas.length) {
+    lineas.push(`Te devolvemos ${unir(abiertas.map((c) => `${pesos(c.monto_base)} ${deQue(c)}`))}.`);
+    for (const c of abiertas) {
+      lineas.push(
+        abiertas.length > 1
+          ? `Por ${pesos(c.monto_base)} ${deQue(c)}, elige en «Mi pedido»:`
+          : "Elige en «Mi pedido» una de estas opciones:",
+        ...c.opciones.map((o) => `• ${opcion(o, c)}`),
+      );
+    }
+    if (abiertas.some((c) => c.opciones.includes("reembolso"))) lineas.push(PLAZO_REEMBOLSO);
+  }
+  for (const c of cs) {
+    if (c.estado === "transferido") {
+      lineas.push(`Ya te devolvimos ${pesos(c.monto_transferir ?? c.monto_de_pago)} ${deQue(c)}.`);
+    } else if (c.estado === "credito_emitido") {
+      lineas.push(`Ya te devolvimos ${pesos(c.monto_credito ?? c.monto_base)} ${deQue(c)} como saldo a favor.`);
+    } else if (c.estado === "por_transferir" || c.estado === "credito_pendiente_cuenta") {
+      lineas.push(`Ya registramos cómo quieres recibir ${pesos(c.monto_base)} ${deQue(c)}; te escribimos aparte con los detalles.`);
+    }
+  }
+  return lineas;
 }
 
 /** Con «reembolso» entre las opciones: el código por correo y el plazo para transferir. */

@@ -23,7 +23,7 @@ const CAUSAS_ANTES_DEL_ENVIO: { valor: CausaCancelacion; texto: string }[] = [
   { valor: "error_inventario", texto: "Error de inventario: la pieza ya no estaba disponible" },
 ];
 const CAUSAS_EN_CAMINO: { valor: CausaCancelacion; texto: string }[] = [
-  { valor: "paquete_perdido", texto: "La paquetería perdió o dañó el paquete y la clienta eligió el reembolso" },
+  { valor: "paquete_perdido", texto: "La paquetería perdió o dañó el paquete y la clienta eligió cancelar" },
   { valor: "paquete_regreso", texto: "El paquete regresó a la tienda y la clienta eligió cancelar" },
 ];
 

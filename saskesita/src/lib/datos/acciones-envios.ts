@@ -141,9 +141,6 @@ export async function guardarEnvioAction(
 /** Lo que responde `registrar_regreso_paquete` (0048 §2.3). */
 export type RegresoPaquete = { ok: true; ya_registrado: boolean; volvio?: boolean; piezas?: number };
 
-/** Mismo texto que el formulario de «Paquete por volver». */
-const NOTA_REGRESO_INVALIDA = "Escribe qué pasó con el paquete (de 5 a 300 letras).";
-
 /**
  * «Paquete por volver» (B4 T2, D11): un pedido cancelado con el paquete en
  * camino no repone el inventario hasta que alguien registra si volvió. Lo
@@ -161,9 +158,9 @@ export async function registrarRegresoPaqueteAction(entrada: {
   const nota = (entrada.nota ?? "").trim();
   // Como char_length de la BD: cuenta caracteres, no unidades UTF-16.
   const largo = [...nota].length;
-  if (typeof entrada.volvio !== "boolean" || largo < 5 || largo > 300) {
-    return { ok: false, codigo: "MOTIVO_INVALIDO", error: NOTA_REGRESO_INVALIDA };
-  }
+  if (typeof entrada.volvio !== "boolean") return fallo("MOTIVO_INVALIDO");
+  // B4 T13: el mismo código que la BD (0048 §2.3), con su mensaje de src/lib/errores/codigos.ts.
+  if (largo < 5 || largo > 300) return fallo("NOTA_REGRESO_INVALIDA");
   const r = resolverRpc<RegresoPaquete>(
     await supabase.rpc("registrar_regreso_paquete", {
       p_pedido_id: entrada.pedidoId,

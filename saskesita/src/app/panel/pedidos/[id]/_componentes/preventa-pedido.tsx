@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
 import { useAhoraLocal } from "@/app/panel/_componentes/ahora-local";
+import { ETIQUETA_CANCELACION_PREVENTA } from "@/lib/avisos/cancelacion-panel";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import type { MedioConstancia } from "@/lib/datos/acciones-cancelacion";
 import {
@@ -79,7 +80,7 @@ export function PreventaPedido({
   const [marcados, setMarcados] = useState<string[]>([]);
   const [cancelando, setCancelando] = useState(false);
   const [causa, setCausa] = useState<"proveedor" | "retraso">("proveedor");
-  const [motivo, setMotivo] = useState("");
+  const [notaInterna, setNotaInterna] = useState("");
   const [medio, setMedio] = useState<MedioConstancia>("whatsapp");
   const [cuando, setCuando] = useState("");
   const [nota, setNota] = useState("");
@@ -197,15 +198,21 @@ export function PreventaPedido({
                   <option value="retraso">Retraso de más de 90 días</option>
                 </select>
               </div>
+              {/* B4 T13: la clienta lee la etiqueta fija de la causa (T&C 6.10 y 6.11), no esta nota. */}
+              <p className="text-xs text-gris">
+                Si se cae todo el pedido, la clienta lee: «{ETIQUETA_CANCELACION_PREVENTA[causa]}»
+              </p>
               <div>
-                <label htmlFor={campo("motivo")} className={CLASES.etiqueta}>
-                  Motivo de la cancelación de preventa
+                <label htmlFor={campo("nota-interna")} className={CLASES.etiqueta}>
+                  Nota interna (no le llega a la clienta)
                 </label>
-                <input
-                  id={campo("motivo")}
+                <textarea
+                  id={campo("nota-interna")}
+                  rows={2}
+                  maxLength={500}
                   className={CLASES.campo}
-                  value={motivo}
-                  onChange={(e) => setMotivo(e.target.value)}
+                  value={notaInterna}
+                  onChange={(e) => setNotaInterna(e.target.value)}
                 />
               </div>
               <div className="flex gap-2">
@@ -214,16 +221,12 @@ export function PreventaPedido({
                   disabled={pendiente}
                   className={CLASES.peligro}
                   onClick={() =>
-                    conMarcados(() => {
-                      if (motivo.trim().length < 5) {
-                        avisar("Escribe el motivo (mínimo 5 letras).");
-                        return;
-                      }
+                    conMarcados(() =>
                       ejecutar(
-                        () => cancelarPreventaAction({ pedidoId, itemIds: marcados, causa, motivo }),
+                        () => cancelarPreventaAction({ pedidoId, itemIds: marcados, causa, notaInterna }),
                         "¿Cancelar los renglones marcados? Se le compensa lo que pagó por ellos.",
-                      );
-                    })
+                      ),
+                    )
                   }
                 >
                   Confirmar cancelación de preventa

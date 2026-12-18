@@ -12,6 +12,8 @@ import {
   dia,
   domicilioTexto,
   fecha,
+  lineasDevolucion,
+  lineasSaldoDevuelto,
   num,
   opcion,
   pesos,
@@ -139,20 +141,24 @@ function ofrecer(r: Render, recordatorio: boolean): Contenido {
 export const compensacion_ofrecida: Plantilla = (r) => ofrecer(r, false);
 export const compensacion_recordatorio: Plantilla = (r) => ofrecer(r, true);
 
+/**
+ * Un solo correo con todo lo que se devuelve: las compensaciones que nacieron con la cancelación
+ * (revocación, envío que ya no hace falta, lo recibido de un pago incompleto; _premisa_aviso suprime
+ * la oferta suelta) con sus opciones reales, y el saldo a favor que volvió con su vigencia (B4 T13,
+ * C/H9 y C/H10). «No habías pagado nada» solo si no hay ni lo uno ni lo otro.
+ */
 export const cancelaste_tu_compra: Plantilla = (r) => {
-  const cs = r.compensaciones;
-  // Un solo correo con todo lo que se devuelve (revocación + envío que ya no hace falta): _premisa_aviso suprime la oferta suelta.
-  const partes = cs.map((c) =>
-    c.causa === "envio_no_prestado" ? `${pesos(c.monto_base)} del envío que ya no hace falta` : `${pesos(c.monto_base)} de lo que pagaste`,
-  );
+  const dinero = [...lineasDevolucion(r), ...lineasSaldoDevuelto(r)];
   return {
     asunto: `Cancelaste tu compra ${num(r)}`,
     titulo: "Cancelaste tu compra",
     parrafos: sinVacios([
       `Recibimos tu cancelación del pedido ${num(r)}.`,
-      cs.length
-        ? `Te devolvemos ${partes.join(" y ")}. Elige en «Mi pedido»${cs.length > 1 ? ", para cada cantidad," : ""} si lo quieres por transferencia o como saldo a favor. Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.`
-        : "No habías pagado nada, así que no hay nada que devolver. Si ya nos habías transferido, sube tu comprobante en «Mi pedido» o escríbenos, y te lo devolvemos.",
+      ...(dinero.length
+        ? dinero
+        : [
+            "No habías pagado nada, así que no hay nada que devolver. Si ya nos habías transferido, sube tu comprobante en «Mi pedido» o escríbenos, y te lo devolvemos.",
+          ]),
     ]),
   };
 };
@@ -182,32 +188,25 @@ export const devolucion_solicitada: Plantilla = (r) => {
 export const devolucion_recibida: Plantilla = (r) => {
   const d = r.datos as { descuento_dano?: unknown; motivo_dano?: unknown };
   const descuento = Number(d.descuento_dano ?? 0);
+  // B4 T13 (C/H9, C/H10): lo que se devuelve, con sus opciones reales, y el saldo a favor repuesto.
+  const dinero = [...lineasDevolucion(r), ...lineasSaldoDevuelto(r)];
   if (!(descuento > 0)) {
     return {
       asunto: `Recibimos tu devolución · ${num(r)}`,
       titulo: "Recibimos tu devolución",
       // B4 T6: sin compensación (lo pagado ya estaba comprometido) no promete un reembolso.
-      parrafos: r.compensaciones[0]
-        ? [
-            "Te devolvemos lo que pagaste por esas piezas; elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor.",
-            "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
-          ]
-        : [NADA_POR_DEVOLVER],
+      parrafos: dinero.length ? dinero : [NADA_POR_DEVOLVER],
     };
   }
   const motivo = typeof d.motivo_dano === "string" ? d.motivo_dano.trim() : "";
   if (!motivo) throw new PlantillaIncompleta("devolucion_recibida: falta el motivo del descuento");
-  const c = r.compensaciones[0];
   return {
     asunto: `Recibimos tu devolución · ${num(r)}`,
     titulo: "Recibimos tu devolución",
     parrafos: sinVacios([
       `Descontamos ${pesos(descuento)} por daño: ${motivo.replace(/[.\s]+$/, "")}.`,
       "Te adjuntamos las fotos del daño.",
-      c
-        ? `Te devolvemos ${pesos(c.monto_base)}; elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor.`
-        : NADA_POR_DEVOLVER_CON_DESCUENTO,
-      c && "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
+      ...(dinero.length ? dinero : [NADA_POR_DEVOLVER_CON_DESCUENTO]),
       PROFECO_DESACUERDO,
     ]),
   };

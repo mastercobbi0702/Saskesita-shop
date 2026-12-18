@@ -175,7 +175,8 @@ describe.skipIf(!HAY_DB)("B4 T2 · cancelar en camino y «Paquete por volver»",
     const p = await pagadoEnCamino(5);
     expect((await cancelarEnCamino(p.id)).error).toBeNull();
     for (const nota of ["", "ok", "x".repeat(301)]) {
-      expect(codigoDe(await registrar(jefa, p.id, true, nota)), JSON.stringify(nota)).toBe("MOTIVO_INVALIDO");
+      // B4 T13: la nota tiene su propio código (antes MOTIVO_INVALIDO, «Elige un motivo de la lista»).
+      expect(codigoDe(await registrar(jefa, p.id, true, nota)), JSON.stringify(nota)).toBe("NOTA_REGRESO_INVALIDA");
     }
     const sinRespuesta = await jefa.sb.rpc("registrar_regreso_paquete", {
       p_pedido_id: p.id,

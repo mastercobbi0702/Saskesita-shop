@@ -26,4 +26,26 @@ describe("correoCodigo", () => {
     expect(c.html).toContain("&lt;b&gt;SK&lt;/b&gt;");
     expect(c.texto).not.toMatch(/\bapp\b|crédito/i);
   });
+
+  // B4 T13 (C/H15; T&C 10.2, Política 6.2): quien pide el código para mover dinero o cancelar tiene
+  // el enlace del pedido. El rótulo es el del botón de «Mi pedido» (SeguridadEnlace.tsx).
+  const SEGURIDAD =
+    "Si tú no lo pediste, no compartas este código y avísanos: alguien tiene el enlace de tu pedido. " +
+    "Entra a «Mi pedido» y toca «¿Compartiste este enlace? Genera uno nuevo».";
+
+  it.each(["confirmar_compensacion", "cancelar_compra"] as const)(
+    "%s lleva el aviso de seguridad del enlace, en el texto y en el HTML",
+    (proposito) => {
+      const c = correoCodigo({ proposito, numero: "SK-01023", codigo: "222333", monto: 500, clabeUltimos4: "1234" });
+      expect(c.texto).toContain(SEGURIDAD);
+      expect(c.html).toContain("Genera uno nuevo");
+      expect(c.texto).not.toContain("ignora este correo");
+    },
+  );
+
+  it("recuperar el enlace conserva su texto: sin el código nadie cambia nada", () => {
+    const c = correoCodigo({ proposito: "recuperar_enlace", numero: "SK-01023", codigo: "123456" });
+    expect(c.texto).not.toContain("alguien tiene el enlace de tu pedido");
+    expect(c.texto).toContain("Si tú no lo pediste, ignora este correo: sin el código nadie puede hacer cambios en tu pedido.");
+  });
 });

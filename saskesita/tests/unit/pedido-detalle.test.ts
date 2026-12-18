@@ -77,6 +77,17 @@ describe("resumenBitacora", () => {
     );
   });
 
+  it("B4 T13: la cancelación de preventa desde el panel muestra la causa, cuántos renglones y la nota interna", () => {
+    const cancelar = (datos_despues: Record<string, unknown>) =>
+      resumenBitacora({ ...e, tabla: "pedidos", accion: "CANCELAR_PREVENTA_PANEL", datos_antes: { estado: "preventa_anticipo" }, datos_despues });
+    expect(cancelar({ causa: "proveedor", nota_interna: "Lo dijo el distribuidor", renglones: ["a", "b"], total: true })).toBe(
+      "Se canceló la preventa desde el panel: el proveedor la canceló · 2 renglón(es) · se cayó el pedido entero · Nota interna: Lo dijo el distribuidor",
+    );
+    expect(cancelar({ causa: "retraso", nota_interna: null, renglones: ["a"], total: false })).toBe(
+      "Se canceló la preventa desde el panel: retraso de más de 90 días · 1 renglón(es)",
+    );
+  });
+
   it("B4 T2: el regreso del paquete dice si volvió, cuántas piezas se repusieron y la nota", () => {
     const regreso = (datos_despues: Record<string, unknown>) =>
       resumenBitacora({ ...e, tabla: "pedidos", accion: "REGRESO_PAQUETE", datos_despues });
