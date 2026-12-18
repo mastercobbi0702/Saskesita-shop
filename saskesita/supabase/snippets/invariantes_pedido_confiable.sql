@@ -72,6 +72,9 @@ select 'I6', pe.numero, 'cancelado por ' || pe.cancelado_origen || ' con un comp
                   and (co.revisado_en is null or co.revisado_en > pe.cancelado_en))
 union all
 -- I7: nada se devuelve dos veces (la bonificación va fuera de la bolsa).
+-- 0048 (C/H5): la bonificación es su propia compensación (causa 'bonificacion'),
+-- que _bolsa no cuenta; transferida suma igual en los dos lados (monto_transferir
+-- = monto_de_pago), así que la comparación de abajo queda cuadrada sin cambiarla.
 select 'I7', pe.numero, 'bolsa: bp ' || b.bp || ', bs ' || b.bs
   from public.pedidos pe
  cross join lateral public._bolsa(pe.id) b

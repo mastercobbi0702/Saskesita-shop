@@ -8,7 +8,8 @@
  * Huella: md5 de pg_get_functiondef de las 9 funciones (y sus permisos),
  * pg_get_viewdef de la vista, la columna y la clave. Reversa → H0; 0047 → H1;
  * 0047 otra vez → H1; reversa → H0. La reversa no corre si hay un pago
- * pendiente con la marca «Me escribió a tiempo» ni si la 0048 sigue aplicada.
+ * pendiente con la marca «Me escribió a tiempo» ni si la 0048 sigue aplicada
+ * (las demás pruebas la quitan antes con sin0048, en la misma transacción).
  * Corre la reversa y la migración DENTRO de una transacción que se deshace.
  * Toma candados fuertes (pagos, configuración y la vista), así que corre SOLA:
  *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0047.test.ts
@@ -20,6 +21,7 @@ import { sembrarPedido } from "../helpers/avisos-sql";
 import { credencialesPresentes } from "../helpers/entorno";
 import { enTransaccion, errorSql } from "../helpers/pedido-confiable";
 import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
+import { sin0048 } from "../helpers/reversas";
 
 const ACTIVA = credencialesPresentes() && process.env.PRUEBA_ENCENDIDO === "1";
 
@@ -177,6 +179,7 @@ describe.skipIf(!ACTIVA)("reversa-0047.sql", () => {
 
   it("reversa → H0; 0047 → H1; 0047 otra vez → H1; reversa → H0", async () => {
     await enTransaccion(async (c) => {
+      await sin0048(c); // la cadena se revierte de la 0050 hacia atrás
       const h1 = await huella(c);
       expect(h1.funciones.map((f) => f.firma).sort()).toEqual(
         [...REDEFINIDAS.map((r) => r.firma), ...NUEVAS].sort(),
@@ -237,6 +240,7 @@ describe.skipIf(!ACTIVA)("reversa-0047.sql", () => {
 
   it("no corre si hay un pago pendiente con la marca «Me escribió a tiempo»", async () => {
     await enTransaccion(async (c) => {
+      await sin0048(c);
       const marcar = (pagoId: string | null, id: string) =>
         c.query(
           "update public.pagos set clienta_escribio_en = $1 where id = $2",

@@ -1,0 +1,388 @@
+/**
+ * B4 T8 · C/H5 (T&C 9.4; LFPC 92 y 92 Ter; D8): la bonificación es un pago
+ * aparte, fuera de la bolsa (0048 §5). La registra la administradora con
+ * `registrar_bonificacion_pedido` cuando la clienta la pide, como compensación
+ * propia (causa «bonificacion», con su supuesto cerrado):
+ *   - de al menos el 20 % y como máximo el 100 % de lo pagado (del pedido o de
+ *     las piezas afectadas), en cualquier estado con algo pagado;
+ *   - en dinero, salvo que la clienta elija saldo a favor;
+ *   - no reduce lo que se devuelve después ni choca con el tope (_bolsa y
+ *     _compensaciones_tope no la cuentan), e I7 sigue cuadrada.
+ * Sustituye a las pruebas de `registrar_bonificacion` (borrada) de
+ * bonificacion-y-reclamaciones.test.ts.
+ * Se SALTA sin Supabase local.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
+import { credencialesPresentes } from "../helpers/entorno";
+import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
+import {
+  codigoCancelacion,
+  codigoDe,
+  compensacionesDe,
+  conRonda,
+  datos,
+  entregar,
+  enviar,
+  i7Rotos,
+  pagar,
+  pedidoDe,
+  pedir,
+  sql,
+  type PedidoPrueba,
+  type Renglon,
+} from "../helpers/compensaciones";
+
+const HAY_DB = credencialesPresentes();
+const DB = admin();
+const CLABE = "012180001234567899";
+const HORA = 3_600_000;
+/** Hace `n` horas (el reloj de la BD puede ir ~90 s atrás: nunca «ahora»). */
+const haceHoras = (n: number) => new Date(Date.now() - n * HORA).toISOString();
+const dosDecimales = (n: number) => Math.round(n * 100) / 100;
+
+interface Registro {
+  ok: boolean;
+  ya_registrada: boolean;
+  compensacion_id: string;
+  monto?: number;
+  base?: number;
+}
+
+interface Bolsa {
+  r: number;
+  s: number;
+  kp: number;
+  ks: number;
+  bp: number;
+  bs: number;
+}
+
+async function bolsa(pedidoId: string): Promise<Bolsa> {
+  const [b] = await sql<Record<keyof Bolsa, string>>("select r, s, kp, ks, bp, bs from public._bolsa($1)", [pedidoId]);
+  return {
+    r: Number(b.r),
+    s: Number(b.s),
+    kp: Number(b.kp),
+    ks: Number(b.ks),
+    bp: Number(b.bp),
+    bs: Number(b.bs),
+  };
+}
+
+describe.skipIf(!HAY_DB)("registrar_bonificacion_pedido (0048 §5, C/H5)", () => {
+  let jefa: UsuarioPrueba;
+  let auxiliar: UsuarioPrueba;
+
+  beforeAll(async () => {
+    await asegurarConfig();
+    jefa = await crearAdmin();
+    auxiliar = await crearAdmin("auxiliar");
+  }, 120_000);
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  /** Pedido pagado por transferencia, enviado y entregado. */
+  async function entregado(renglones: Renglon[] = [{ precio: 300 }], clienta?: UsuarioPrueba): Promise<PedidoPrueba> {
+    const p = await pedir(renglones, { clienta });
+    await pagar(jefa, p.pagoId);
+    await enviar(p.id);
+    await entregar(p.id);
+    return p;
+  }
+
+  const bonificar = (
+    p: Pick<PedidoPrueba, "id">,
+    o: {
+      monto: number | null;
+      supuesto?: string | null;
+      reclamado?: string | null;
+      nota?: string;
+      items?: string[] | null;
+      quien?: UsuarioPrueba;
+    },
+  ) =>
+    (o.quien ?? jefa).sb.rpc("registrar_bonificacion_pedido", {
+      p_pedido_id: p.id,
+      p_supuesto: o.supuesto === undefined ? "entrega_tardia" : o.supuesto,
+      p_monto: o.monto,
+      p_reclamado_en: o.reclamado === undefined ? haceHoras(2) : o.reclamado,
+      p_nota: o.nota ?? "Llegó 10 días tarde; la pidió por WhatsApp",
+      ...(o.items === undefined ? {} : { p_item_ids: o.items }),
+    });
+
+  const reembolsoPorWhatsApp = (id: string) =>
+    jefa.sb.rpc("registrar_eleccion_compensacion", {
+      p_id: id, p_opcion: "reembolso", p_clabe: CLABE, p_titular: "Ana Pérez López", p_banco: "BBVA",
+      p_telefono_coincide: true, p_nota: "Pidió reembolso por WhatsApp",
+    });
+
+  async function transferir(id: string): Promise<void> {
+    await sql("update public.compensaciones set disponible_desde = now() - interval '1 minute' where id = $1", [id]);
+    datos(await jefa.sb.rpc("marcar_compensacion_transferida", {
+      p_id: id, p_referencia: "SPEI-BONIF-1", p_ruta: null, p_medio: "transferencia",
+      p_entregado_en: null, p_punto_entrega: null, p_nota: null,
+    }));
+  }
+
+  async function bitacora(pedidoId: string): Promise<Record<string, unknown>[]> {
+    const filas = await sql<{ datos_despues: Record<string, unknown> }>(
+      `select datos_despues from public.auditoria_pedidos
+        where tabla = 'pedidos' and registro_id = $1 and accion = 'BONIFICACION' order by id`,
+      [pedidoId],
+    );
+    return filas.map((f) => f.datos_despues);
+  }
+
+  it("pedido entregado: nace una compensación «bonificacion» aparte, esperando elección, sin tocar la bolsa", async () => {
+    const p = await entregado();
+    const { r: R } = await bolsa(p.id);
+    const reclamado = haceHoras(2);
+
+    const res = datos<Registro>(await bonificar(p, { monto: 100, reclamado }));
+
+    expect(res).toMatchObject({ ok: true, ya_registrada: false });
+    const [c] = await compensacionesDe(p.id);
+    expect(c).toMatchObject({
+      id: res.compensacion_id,
+      causa: "bonificacion",
+      bonificacion_supuesto: "entrega_tardia",
+      estado: "esperando_eleccion",
+      monto_de_pago: 100,
+      monto_de_saldo: 0,
+      monto_bonificacion: 0,
+      bono_pct: 0,
+      opciones: ["reembolso", "credito"],
+      pedido_item_ids: null,
+      nota: "Llegó 10 días tarde; la pidió por WhatsApp",
+    });
+    expect(new Date(c.reclamado_en!).toISOString()).toBe(reclamado);
+    // Fuera de la bolsa: Kp no la cuenta y Bp sigue siendo todo lo pagado.
+    expect(await bolsa(p.id)).toMatchObject({ kp: 0, bp: R });
+
+    const avisos = await sql<{ datos: Record<string, unknown>; clave_idem: string }>(
+      "select datos, clave_idem from public.avisos where pedido_id = $1 and tipo = 'compensacion_ofrecida'",
+      [p.id],
+    );
+    expect(avisos).toEqual([
+      { datos: { compensacion_id: c.id, supuesto: "entrega_tardia" }, clave_idem: `bonif:${c.id}` },
+    ]);
+    expect(await bitacora(p.id)).toEqual([
+      expect.objectContaining({ compensacion_id: c.id, supuesto: "entrega_tardia", monto: 100, base: R, item_ids: null }),
+    ]);
+    expect((await pedidoDe(p.id)).estado).toBe("entregado");
+    expect(await i7Rotos()).toEqual([]);
+  });
+
+  it("rango: de al menos el 20 % a lo pagado; sin pagos no hay bonificación", async () => {
+    const p = await entregado();
+    const { r: R } = await bolsa(p.id);
+    const minimo = dosDecimales(R * 0.2);
+
+    expect(codigoDe(await bonificar(p, { monto: dosDecimales(minimo - 0.01) }))).toBe("BONIFICACION_FUERA_DE_RANGO");
+    expect(codigoDe(await bonificar(p, { monto: dosDecimales(R + 0.01) }))).toBe("BONIFICACION_FUERA_DE_RANGO");
+    expect(codigoDe(await bonificar(p, { monto: 0 }))).toBe("BONIFICACION_FUERA_DE_RANGO");
+    expect(codigoDe(await bonificar(p, { monto: null }))).toBe("BONIFICACION_FUERA_DE_RANGO");
+    expect(await compensacionesDe(p.id)).toEqual([]);
+
+    // Los dos extremos sí (cada uno es otro reclamo: otro supuesto).
+    datos(await bonificar(p, { monto: minimo, supuesto: "paqueteria" }));
+    datos(await bonificar(p, { monto: R, supuesto: "defecto" }));
+    expect((await compensacionesDe(p.id)).map((c) => c.monto_de_pago).sort((a, b) => a - b)).toEqual([minimo, R]);
+    expect(await bolsa(p.id)).toMatchObject({ kp: 0, bp: R });
+
+    const sinPagar = await pedir([{ precio: 300 }]);
+    expect(codigoDe(await bonificar(sinPagar, { monto: 100 }))).toBe("BONIFICACION_FUERA_DE_RANGO");
+    expect(await compensacionesDe(sinPagar.id)).toEqual([]);
+    expect(await i7Rotos()).toEqual([]);
+  });
+
+  it("la misma llamada (supuesto y fecha del reclamo) devuelve la misma bonificación, también a la vez", async () => {
+    const p = await entregado();
+    const reclamado = haceHoras(3);
+    const a = datos<Registro>(await bonificar(p, { monto: 100, reclamado }));
+    const b = datos<Registro>(await bonificar(p, { monto: 100, reclamado }));
+    expect(b).toMatchObject({ ok: true, ya_registrada: true, compensacion_id: a.compensacion_id });
+    expect(await compensacionesDe(p.id)).toHaveLength(1);
+
+    // Dos pestañas a la vez: una la crea y la otra la encuentra.
+    const q = await entregado();
+    const cuando = haceHoras(4);
+    const rs = await Promise.all([bonificar(q, { monto: 100, reclamado: cuando }), bonificar(q, { monto: 100, reclamado: cuando })]);
+    const ds = rs.map((r) => datos<Registro>(r));
+    expect(ds.map((d) => d.ya_registrada).sort()).toEqual([false, true]);
+    expect(new Set(ds.map((d) => d.compensacion_id)).size).toBe(1);
+    expect(await compensacionesDe(q.id)).toHaveLength(1);
+
+    // Cancelada, el mismo reclamo se puede volver a registrar.
+    datos(await jefa.sb.rpc("cancelar_compensacion", { p_id: a.compensacion_id, p_nota: "Monto equivocado (prueba)" }));
+    const c = datos<Registro>(await bonificar(p, { monto: 120, reclamado }));
+    expect(c).toMatchObject({ ok: true, ya_registrada: false });
+    expect(c.compensacion_id).not.toBe(a.compensacion_id);
+  });
+
+  it("validaciones: fecha del reclamo, supuesto, nota y rol; ninguna deja rastro", async () => {
+    const p = await entregado();
+    const manana = new Date(Date.now() + 24 * HORA).toISOString();
+
+    expect(codigoDe(await bonificar(p, { monto: 100, reclamado: manana }))).toBe("AVISO_FUTURO");
+    expect(codigoDe(await bonificar(p, { monto: 100, reclamado: null }))).toBe("AVISO_FUTURO");
+    expect(codigoDe(await bonificar(p, { monto: 100, supuesto: "otro" }))).toBe("MOTIVO_INVALIDO");
+    expect(codigoDe(await bonificar(p, { monto: 100, supuesto: null }))).toBe("MOTIVO_INVALIDO");
+    expect(codigoDe(await bonificar(p, { monto: 100, nota: "ok" }))).toBe("CONSTANCIA_REQUERIDA");
+    expect(codigoDe(await bonificar(p, { monto: 100, nota: "x".repeat(501) }))).toBe("CONSTANCIA_REQUERIDA");
+    expect(codigoDe(await bonificar(p, { monto: 100, quien: auxiliar }))).toBe("ROL_INSUFICIENTE");
+    expect(codigoDe(await bonificar({ id: "00000000-0000-0000-0000-000000000001" }, { monto: 100 }))).toBe(
+      "PEDIDO_INEXISTENTE",
+    );
+
+    expect(await compensacionesDe(p.id)).toEqual([]);
+    expect(await bitacora(p.id)).toEqual([]);
+    const [{ n }] = await sql<{ n: string }>(
+      "select count(*) as n from public.avisos where pedido_id = $1 and tipo = 'compensacion_ofrecida'",
+      [p.id],
+    );
+    expect(Number(n)).toBe(0);
+  });
+
+  it("transferida, no choca con el tope; la devolución total después devuelve TODO lo pagado e I7 sigue cuadrada", async () => {
+    const p = await entregado();
+    const { r: R } = await bolsa(p.id);
+    const { compensacion_id: id } = datos<Registro>(await bonificar(p, { monto: 100 }));
+
+    datos(await reembolsoPorWhatsApp(id));
+    expect((await compensacionesDe(p.id))[0]).toMatchObject({ estado: "por_transferir", monto_transferir: 100 });
+    await transferir(id);
+    expect((await compensacionesDe(p.id))[0]).toMatchObject({ estado: "transferido", monto_transferir: 100 });
+    expect(await i7Rotos()).toEqual([]);
+
+    // «Quiero devolverlo» de todo el pedido y la tienda lo recibe.
+    const { codigo } = await codigoCancelacion(p);
+    const dev = datos<{ ok: boolean; devolucion_id: string }>(await DB.rpc("solicitar_devolucion", {
+      p_numero: p.numero, p_token: p.token, p_auth_uid: null, p_codigo: codigo, p_item_ids: null,
+    })).devolucion_id;
+    datos(await jefa.sb.rpc("marcar_devolucion_recibida", {
+      p_devolucion_id: dev, p_nota: "Volvió completo (prueba B4 T8)", p_punto_entrega: null,
+    }));
+
+    const rev = (await compensacionesDe(p.id)).find((c) => c.causa === "revocacion");
+    // Todo lo pagado (no R − 100): la bonificación no se descuenta de lo que se devuelve.
+    expect(rev).toMatchObject({ monto_de_pago: R, monto_de_saldo: 0, estado: "esperando_eleccion" });
+    expect((await pedidoDe(p.id)).estado).toBe("cancelado");
+    expect(await bolsa(p.id)).toMatchObject({ kp: R, bp: 0 });
+    expect(await i7Rotos()).toEqual([]);
+  });
+
+  it("en saldo a favor solo si ella lo elige: con cuenta se emite por el monto; de invitada queda pendiente de su cuenta", async () => {
+    const u = await crearUsuario();
+    const p = await entregado([{ precio: 300 }], u);
+    const { r: R } = await bolsa(p.id);
+    const { compensacion_id: id } = datos<Registro>(await bonificar(p, { monto: 150 }));
+    datos(await DB.rpc("elegir_compensacion", {
+      p_numero: p.numero, p_token: null, p_auth_uid: u.userId, p_compensacion_id: id, p_opcion: "credito",
+      p_codigo: null, p_clabe: null, p_titular: null, p_banco: null,
+    }));
+    const [c] = await compensacionesDe(p.id);
+    expect(c).toMatchObject({ estado: "credito_emitido", monto_credito: 150 });
+    const [s] = await sql<{ monto: string; cliente_id: string }>(
+      "select monto, cliente_id from public.saldos_a_favor where id = $1",
+      [c.saldo_id],
+    );
+    expect({ monto: Number(s.monto), cliente_id: s.cliente_id }).toEqual({ monto: 150, cliente_id: u.clienteId });
+    // Ese saldo es de la bonificación: no cuenta como saldo devuelto del pedido.
+    expect(await bolsa(p.id)).toMatchObject({ kp: 0, ks: 0, bp: R, bs: 0 });
+
+    const inv = await entregado();
+    const { compensacion_id: idInv } = datos<Registro>(await bonificar(inv, { monto: 100 }));
+    const k = datos<{ codigo: string }>(await DB.rpc("solicitar_codigo_confirmacion", {
+      p_numero: inv.numero, p_token: inv.token, p_auth_uid: null, p_compensacion_id: idInv, p_opcion: "credito", p_clabe: null,
+    }));
+    datos(await DB.rpc("elegir_compensacion", {
+      p_numero: inv.numero, p_token: inv.token, p_auth_uid: null, p_compensacion_id: idInv, p_opcion: "credito",
+      p_codigo: k.codigo, p_clabe: null, p_titular: null, p_banco: null,
+    }));
+    expect((await compensacionesDe(inv.id))[0]).toMatchObject({ estado: "credito_pendiente_cuenta", monto_credito: 100 });
+    expect(await i7Rotos()).toEqual([]);
+  });
+
+  it("pedido cancelado por la tienda con algo pagado: cabe la bonificación por cancelación de la tienda", async () => {
+    const p = await pedir([{ precio: 300 }]);
+    await pagar(jefa, p.pagoId);
+    datos(await jefa.sb.rpc("cancelar_pedido_panel", { p_pedido_id: p.id, p_motivo: "error_inventario" }));
+    expect((await pedidoDe(p.id)).estado).toBe("cancelado");
+    const antes = await bolsa(p.id);
+    expect(antes.bp).toBe(0);
+
+    // La base es lo pagado (R + S), aunque ya se esté devolviendo todo.
+    const res = datos<Registro>(await bonificar(p, { supuesto: "cancelacion_tienda", monto: antes.r }));
+    const c = (await compensacionesDe(p.id)).find((x) => x.id === res.compensacion_id);
+    expect(c).toMatchObject({ causa: "bonificacion", bonificacion_supuesto: "cancelacion_tienda", monto_de_pago: antes.r });
+    expect(await bolsa(p.id)).toEqual(antes);
+    expect(await i7Rotos()).toEqual([]);
+  });
+
+  it("pedido cancelado con un pago incompleto: lo que llegó en la ronda rechazada también cuenta como pagado", async () => {
+    const p = await pedir([{ precio: 300 }]);
+    const [{ monto }] = await sql<{ monto: string }>("select monto from public.pagos where id = $1", [p.pagoId]);
+    const llego = Number(monto) - 100;
+    const ids = await conRonda(jefa, p.pagoId);
+    datos(await jefa.sb.rpc("rechazar_revision", {
+      p_pago_id: p.pagoId, p_comprobante_ids: ids, p_motivo: "Llegó solo una parte del monto",
+      p_tipo: "monto_incompleto", p_faltante: 100,
+    }));
+    datos(await jefa.sb.rpc("cancelar_pedido_panel", { p_pedido_id: p.id, p_motivo: "error_inventario" }));
+    expect((await bolsa(p.id)).r).toBe(0);
+
+    expect(codigoDe(await bonificar(p, { supuesto: "cancelacion_tienda", monto: dosDecimales(llego + 0.01) }))).toBe(
+      "BONIFICACION_FUERA_DE_RANGO",
+    );
+    const res = datos<Registro>(await bonificar(p, { supuesto: "cancelacion_tienda", monto: llego }));
+    expect(res).toMatchObject({ ok: true, base: llego });
+    expect(await i7Rotos()).toEqual([]);
+  });
+
+  it("con piezas: la base es el valor de esas piezas; piezas de otro pedido dan OPCION_NO_DISPONIBLE", async () => {
+    const p = await entregado([{ precio: 300 }, { precio: 200 }]);
+    const otro = await entregado([{ precio: 100 }]);
+
+    expect(codigoDe(await bonificar(p, { monto: 60, items: [otro.itemIds[0]] }))).toBe("OPCION_NO_DISPONIBLE");
+    expect(codigoDe(await bonificar(p, { monto: 60, items: [p.itemIds[1], otro.itemIds[0]] }))).toBe(
+      "OPCION_NO_DISPONIBLE",
+    );
+    expect(codigoDe(await bonificar(p, { monto: 60, items: [] }))).toBe("OPCION_NO_DISPONIBLE");
+    // La pieza de $200: de 40 a 200.
+    expect(codigoDe(await bonificar(p, { monto: 39.99, items: [p.itemIds[1]] }))).toBe("BONIFICACION_FUERA_DE_RANGO");
+    expect(codigoDe(await bonificar(p, { monto: 200.01, items: [p.itemIds[1]] }))).toBe("BONIFICACION_FUERA_DE_RANGO");
+    expect(await compensacionesDe(p.id)).toEqual([]);
+
+    const res = datos<Registro>(await bonificar(p, { supuesto: "defecto", monto: 200, items: [p.itemIds[1], p.itemIds[1]] }));
+    expect(res).toMatchObject({ ok: true, base: 200 });
+    expect(await bitacora(p.id)).toEqual([
+      expect.objectContaining({ compensacion_id: res.compensacion_id, base: 200, item_ids: [p.itemIds[1]] }),
+    ]);
+    // Las piezas solo van a la bitácora: la compensación no las aparta.
+    expect((await compensacionesDe(p.id))[0].pedido_item_ids).toBeNull();
+    const [{ n }] = await sql<{ n: string }>(
+      "select count(*) as n from public.compensacion_renglones where compensacion_id = $1",
+      [res.compensacion_id],
+    );
+    expect(Number(n)).toBe(0);
+  });
+
+  it("la tabla: una «bonificacion» nunca lleva saldo, y el supuesto va con la causa", async () => {
+    const p = await entregado();
+    const insertar = (causa: string, supuesto: string | null, saldo: number) =>
+      sql(
+        `insert into public.compensaciones (pedido_id, causa, bonificacion_supuesto, opciones,
+                                            monto_de_pago, monto_de_saldo, reclamado_en)
+         values ($1, $2, $3, array['reembolso'], 10, $4, now() - interval '1 hour')`,
+        [p.id, causa, supuesto, saldo],
+      );
+
+    await expect(insertar("bonificacion", "defecto", 5)).rejects.toThrow(/BOLSA_EXCEDIDA/);
+    await expect(insertar("bonificacion", null, 0)).rejects.toThrow(/chk_compensaciones_bonificacion/);
+    await expect(insertar("defecto", "defecto", 0)).rejects.toThrow(/chk_compensaciones_bonificacion/);
+    expect(await compensacionesDe(p.id)).toEqual([]);
+  });
+});

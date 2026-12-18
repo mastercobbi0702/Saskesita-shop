@@ -193,6 +193,8 @@ export async function codigoCancelacion(
 export interface Comp {
   id: string;
   causa: string;
+  /** B4 T8 (0048 §1): solo en las de causa «bonificacion». */
+  bonificacion_supuesto: string | null;
   estado: string;
   pago_id: string | null;
   monto_de_pago: number;

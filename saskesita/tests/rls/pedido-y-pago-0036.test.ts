@@ -44,6 +44,10 @@ const PANEL: [string, string, Record<string, unknown>][] = [
   // B4 T4 (0048 §4.3): recibir una devolución con descuento por daño (C/H3).
   ["recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)", "recibir_devolucion_con_descuento",
     { p_devolucion_id: CERO, p_descuento: 10, p_motivo: MOTIVO, p_fotos: [], p_nota: MOTIVO }],
+  // B4 T8 (0048 §5.3): la bonificación aparte, fuera de la bolsa (C/H5).
+  ["registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])", "registrar_bonificacion_pedido",
+    { p_pedido_id: CERO, p_supuesto: "entrega_tardia", p_monto: 10, p_reclamado_en: "2026-01-01T00:00:00Z",
+      p_nota: MOTIVO }],
 ];
 const INTERNAS = [
   "liberar_reservas_vencidas()",

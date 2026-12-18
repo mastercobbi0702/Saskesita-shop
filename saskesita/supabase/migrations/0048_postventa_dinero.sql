@@ -33,7 +33,8 @@
 -- marcar_devolucion_recibida, rechazar_devolucion, _mi_pedido_cancelacion
 -- (0036) y _render_aviso_pedido (0036, renombrada en la 0039).
 -- cancelar_pedido_panel cambia de firma (gana p_nota_interna) y
--- registrar_bonificacion se borra. version_esquema() sigue en 36.
+-- registrar_bonificacion se borra (la sustituye registrar_bonificacion_pedido,
+-- §5.3). version_esquema() sigue en 36.
 --
 -- Reversa: supabase/reversa/reversa-0048.sql
 -- Guía: docs/runbooks/antes-de-encender.md §0048
@@ -166,6 +167,29 @@ on conflict (id) do update
 drop policy if exists devoluciones_select_administradora on storage.objects;
 create policy devoluciones_select_administradora on storage.objects
   for select to authenticated using (bucket_id = 'devoluciones' and public.es_administradora());
+
+-- T8 (C/H5; T&C 9.4, LFPC 92 y 92 Ter; D8): la bonificación es una compensación
+-- propia, causa «bonificacion», con su supuesto cerrado. Va fuera de la bolsa
+-- (_bolsa y _compensaciones_tope, §5.1–§5.2) y solo la registra
+-- registrar_bonificacion_pedido (§5.3). Nombre real del CHECK confirmado con
+-- \d public.compensaciones (0036:314-316: las 10 causas de siempre).
+alter table public.compensaciones
+  drop constraint if exists compensaciones_causa_check,
+  add constraint compensaciones_causa_check
+    check (causa in ('proveedor','retraso','no_liquidado','pago_tardio','cancelacion_con_pago','excedente',
+                     'revocacion','defecto','paqueteria','envio_no_prestado','bonificacion'));
+alter table public.compensaciones
+  add column if not exists bonificacion_supuesto text
+    check (bonificacion_supuesto in ('entrega_tardia','cancelacion_tienda','paqueteria','defecto'));
+alter table public.compensaciones
+  drop constraint if exists chk_compensaciones_bonificacion,
+  add constraint chk_compensaciones_bonificacion
+    check ((causa = 'bonificacion') = (bonificacion_supuesto is not null));
+-- La misma bonificación (pedido, supuesto y fecha del reclamo) no se registra dos
+-- veces; cancelada, el mismo reclamo se puede volver a registrar.
+create unique index if not exists uq_compensaciones_bonificacion
+  on public.compensaciones (pedido_id, bonificacion_supuesto, reclamado_en)
+  where causa = 'bonificacion' and estado <> 'cancelada';
 
 -- <<< 0048 §1
 
@@ -1259,8 +1283,10 @@ revoke all on function public._mi_pedido_cancelacion(uuid) from public, anon, au
 --        _caida_total y _cancelar_pedido_interno, que con Ks > 0 ya no devuelven
 --        S completo), las compensaciones manuales e I7.
 -- §9.6. R = lo aprobado; S = saldo aplicado; Kp/Ks = compensaciones vivas
--- (0048: más lo que retuvo un descuento por daño, de las devoluciones recibidas);
--- Sr = saldo 'otro' devuelto por reponer_credito_pedido (sin compensación).
+-- (0048: más lo que retuvo un descuento por daño, de las devoluciones recibidas;
+-- sin las bonificaciones, que son un pago aparte);
+-- Sr = saldo 'otro' devuelto por reponer_credito_pedido (sin compensación). Suma
+-- todas las filas 'otro' del pedido (B2 T3 repone el saldo en varias).
 create or replace function public._bolsa(p_pedido_id uuid)
 returns table (r numeric, s numeric, kp numeric, ks numeric, sr numeric, bp numeric, bs numeric)
 language sql
@@ -1275,13 +1301,15 @@ as $$
       coalesce((select pe.saldo_aplicado from public.pedidos pe where pe.id = p_pedido_id), 0) as s,
       coalesce((select sum(k.monto_de_pago) from public.compensaciones k
                  where k.pedido_id = p_pedido_id
-                   and k.estado not in ('cancelada','sin_efecto','propuesta')), 0)
+                   and k.estado not in ('cancelada','sin_efecto','propuesta')
+                   and k.causa <> 'bonificacion'), 0)  -- 0048 (C/H5): la bonificación va aparte
         -- 0048 (C/H3): lo retenido del dinero por un daño ya no se puede devolver.
         + coalesce((select sum(d.descuento_retenido_pago) from public.devoluciones d
                      where d.pedido_id = p_pedido_id and d.estado in ('recibida','compensada')), 0) as kp,
       coalesce((select sum(k.monto_de_saldo) from public.compensaciones k
                  where k.pedido_id = p_pedido_id
-                   and k.estado not in ('cancelada','sin_efecto','propuesta')), 0)
+                   and k.estado not in ('cancelada','sin_efecto','propuesta')
+                   and k.causa <> 'bonificacion'), 0)  -- 0048 (C/H5)
         -- 0048 (C/H3): ni lo retenido del saldo.
         + coalesce((select sum(d.descuento_retenido_saldo) from public.devoluciones d
                      where d.pedido_id = p_pedido_id and d.estado in ('recibida','compensada')), 0) as ks,
@@ -1296,7 +1324,9 @@ revoke all on function public._bolsa(uuid) from public, anon, authenticated, ser
 -- §5.2 · _compensaciones_tope (función del trigger trg_compensaciones_tope, que
 --        no cambia): copia COMPLETA de la 0036 (0036:1209-1253), con los cambios
 --        marcados «-- 0048:». T4 (C/H3): el tope cuenta lo retenido por un daño,
---        igual que _bolsa, así ningún camino lo devuelve. T8 (C/H5) la amplía.
+--        igual que _bolsa, así ningún camino lo devuelve. T8 (C/H5): una
+--        bonificación no cuenta en el tope (es un pago aparte, como en _bolsa) ni
+--        lleva saldo; las demás se miden sin ella.
 -- §2.1 trigger 11 e I7, con la bonificación fuera de la bolsa (A.4). Bloquea el
 -- pedido antes de contar, así dos compensaciones simultáneas no se pasan.
 -- Orden de locks (§3): en un UPDATE la fila de la compensación ya está tomada
@@ -1319,6 +1349,16 @@ declare
   v_dp     numeric;  -- 0048 (C/H3)
   v_dsr    numeric;  -- 0048 (C/H3)
 begin
+  -- 0048 (C/H5): la bonificación va fuera de la bolsa. Se bloquea el pedido igual
+  --       (mismo orden de locks) y solo se exige que no lleve saldo: siempre es
+  --       dinero (o el saldo que ella elija después, que nace de monto_de_pago).
+  if new.causa = 'bonificacion' then
+    perform 1 from public.pedidos where id = new.pedido_id for update;
+    if new.monto_de_saldo <> 0 then
+      raise exception 'BOLSA_EXCEDIDA';
+    end if;
+    return new;
+  end if;
   perform 1 from public.pedidos where id = new.pedido_id for update;
   select coalesce(sum(coalesce(g.monto_recibido, g.monto)), 0) into v_r
     from public.pagos g where g.pedido_id = new.pedido_id and g.estado = 'aprobado';
@@ -1331,7 +1371,8 @@ begin
     into v_kp, v_ks, v_transf
     from public.compensaciones k
    where k.pedido_id = new.pedido_id and k.id <> new.id
-     and k.estado not in ('cancelada','sin_efecto','propuesta');
+     and k.estado not in ('cancelada','sin_efecto','propuesta')
+     and k.causa <> 'bonificacion';  -- 0048 (C/H5): ni en Kp/Ks ni en lo transferido
   select coalesce(sum(coalesce(sf.monto_original, sf.monto)), 0) into v_sr
     from public.saldos_a_favor sf
    where sf.pedido_origen_id = new.pedido_id and sf.origen = 'otro'
@@ -1351,6 +1392,145 @@ begin
 end;
 $$;
 revoke all on function public._compensaciones_tope() from public, anon, authenticated, service_role;
+
+-- §5.3 · registrar_bonificacion_pedido (nueva; C/H5, D8; T&C 9.4, LFPC 92 y 92 Ter).
+--        La administradora la registra cuando la clienta la pide (no de oficio),
+--        con el supuesto, el monto, la fecha en que la pidió y una nota. Es un pago
+--        aparte: no reduce lo que se devuelve ni choca con el tope (§5.1–§5.2).
+--        - Base: lo pagado (R + S de _bolsa, aunque ya se esté devolviendo) más lo
+--          que llegó en rondas rechazadas por «monto incompleto» (no queda como
+--          pagado: misma regla que cancelar_pedido_panel, §3, y que
+--          src/lib/mi-pedido/reglas.ts). Con piezas, a lo más el valor de esas
+--          piezas con el descuento del pedido prorrateado (COH-06, igual que el
+--          tope del descuento por daño, §4.1).
+--        - Monto: de al menos el 20 % de la base a la base completa.
+--        - En cualquier estado con algo pagado; se ofrece en dinero y el saldo a
+--          favor solo si ella lo elige (_opciones_devolucion).
+--        - Idempotente por (pedido, supuesto, reclamado_en): la misma llamada
+--          devuelve la misma (uq_compensaciones_bonificacion lo respalda).
+--        INSERT directo, no _crear_compensacion: sin bono de preventa y sin
+--        compensacion_renglones (su PK por renglón chocaría con otra compensación
+--        de la misma pieza). Las piezas y la base van a la bitácora (BONIFICACION).
+create or replace function public.registrar_bonificacion_pedido(
+  p_pedido_id uuid,
+  p_supuesto text,
+  p_monto numeric,
+  p_reclamado_en timestamptz,
+  p_nota text,
+  p_item_ids uuid[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v         public.pedidos;
+  b         record;
+  v_monto   numeric := round(p_monto, 2);
+  v_nota    text := btrim(coalesce(p_nota, ''));
+  v_parcial numeric;
+  v_base    numeric;
+  v_valor   numeric;
+  v_items   uuid[];
+  v_id      uuid;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_supuesto is null
+     or p_supuesto not in ('entrega_tardia', 'cancelacion_tienda', 'paqueteria', 'defecto') then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  if char_length(v_nota) not between 5 and 500 then
+    raise exception 'CONSTANCIA_REQUERIDA';
+  end if;
+  if p_reclamado_en is null or p_reclamado_en > now() then
+    raise exception 'AVISO_FUTURO';
+  end if;
+
+  v := public._bloquear_pedido(p_pedido_id);
+  if v.id is null then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+
+  -- La misma llamada (dos pestañas, un reenvío): la misma bonificación.
+  select k.id into v_id
+    from public.compensaciones k
+   where k.pedido_id = v.id and k.causa = 'bonificacion'
+     and k.bonificacion_supuesto = p_supuesto and k.reclamado_en = p_reclamado_en
+     and k.estado <> 'cancelada';
+  if v_id is not null then
+    return jsonb_build_object('ok', true, 'ya_registrada', true, 'compensacion_id', v_id);
+  end if;
+
+  -- Lo que llegó en un pago sin aprobar: por pago, la ronda rechazada más reciente
+  -- con faltante; llegó monto − faltante (la misma consulta que cancelar_pedido_panel).
+  select coalesce(sum(pg.monto - f.faltante), 0) into v_parcial
+    from public.pagos pg
+    cross join lateral (
+      select c.faltante from public.comprobantes c
+       where c.pago_id = pg.id and c.estado_revision = 'rechazado' and c.faltante > 0
+       order by c.ronda desc, c.id desc
+       limit 1) f
+   where pg.pedido_id = v.id and pg.estado <> 'aprobado';
+  select * into b from public._bolsa(v.id);
+  v_base := b.r + b.s + v_parcial;
+
+  if p_item_ids is not null then
+    select coalesce(array_agg(distinct u order by u), '{}') into v_items from unnest(p_item_ids) as u;
+    if cardinality(v_items) = 0
+       or exists (select 1 from unnest(v_items) as u
+                   where u is null
+                      or not exists (select 1 from public.pedido_items i
+                                      where i.id = u and i.pedido_id = v.id)) then
+      raise exception 'OPCION_NO_DISPONIBLE';
+    end if;
+    select round(sum(i.precio_unitario * i.cantidad)
+                 * coalesce(1 - coalesce(v.descuento, 0) / nullif(v.subtotal, 0), 1), 2)
+      into v_valor
+      from public.pedido_items i
+     where i.id = any (v_items);
+    v_base := least(v_base, coalesce(v_valor, 0));
+  end if;
+
+  if v_monto is null or v_monto <= 0
+     or v_monto < round(0.20 * v_base, 2) or v_monto > v_base then
+    raise exception 'BONIFICACION_FUERA_DE_RANGO';
+  end if;
+
+  insert into public.compensaciones (pedido_id, causa, bonificacion_supuesto, opciones,
+                                     monto_de_pago, monto_de_saldo, estado, reclamado_en,
+                                     nota, creado_por)
+  values (v.id, 'bonificacion', p_supuesto, public._opciones_devolucion(v.id),
+          v_monto, 0, 'esperando_eleccion', p_reclamado_en,
+          v_nota, auth.uid())
+  returning id into v_id;
+
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+  values ('pedidos', v.id, 'BONIFICACION', null,
+          jsonb_build_object('compensacion_id', v_id, 'supuesto', p_supuesto, 'monto', v_monto,
+                             'base', v_base, 'item_ids', to_jsonb(v_items),
+                             'reclamado_en', p_reclamado_en, 'nota', v_nota));
+
+  perform public._encolar_aviso(v.id, 'compensacion_ofrecida', 'clienta',
+    jsonb_build_object('compensacion_id', v_id, 'supuesto', p_supuesto),
+    'bonif:' || v_id, now() + interval '7 days');
+
+  return jsonb_build_object('ok', true, 'ya_registrada', false, 'compensacion_id', v_id,
+                            'monto', v_monto, 'base', v_base);
+end;
+$$;
+revoke all on function public.registrar_bonificacion_pedido(uuid, text, numeric, timestamptz, text, uuid[])
+  from public, anon, authenticated;
+grant execute on function public.registrar_bonificacion_pedido(uuid, text, numeric, timestamptz, text, uuid[])
+  to authenticated;
+
+-- §5.4 · registrar_bonificacion (0036:7999-8047) se borra: colgaba la bonificación
+--        de una compensación abierta (terminaba como saldo, se bloqueaba con
+--        credito_emitido y no servía para una entrega tardía). La columna
+--        monto_bonificacion se queda (en 0 de aquí en adelante); _credito_de y
+--        _aplicar_eleccion no cambian.
+drop function if exists public.registrar_bonificacion(uuid, numeric, text);
 
 -- <<< 0048 §5
 

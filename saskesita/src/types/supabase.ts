@@ -429,6 +429,7 @@ export type Database = {
       compensaciones: {
         Row: {
           actualizado_en: string
+          bonificacion_supuesto: string | null
           bono_pct: number
           causa: string
           constancia: Json | null
@@ -470,6 +471,7 @@ export type Database = {
         }
         Insert: {
           actualizado_en?: string
+          bonificacion_supuesto?: string | null
           bono_pct?: number
           causa: string
           constancia?: Json | null
@@ -511,6 +513,7 @@ export type Database = {
         }
         Update: {
           actualizado_en?: string
+          bonificacion_supuesto?: string | null
           bono_pct?: number
           causa?: string
           constancia?: Json | null
@@ -3030,6 +3033,17 @@ export type Database = {
       }
       registrar_bonificacion: {
         Args: { p_compensacion_id: string; p_monto: number; p_nota: string }
+        Returns: Json
+      }
+      registrar_bonificacion_pedido: {
+        Args: {
+          p_item_ids?: string[]
+          p_monto: number
+          p_nota: string
+          p_pedido_id: string
+          p_reclamado_en: string
+          p_supuesto: string
+        }
         Returns: Json
       }
       registrar_clienta_escribio: {

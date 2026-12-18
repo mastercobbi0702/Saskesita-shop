@@ -32,7 +32,11 @@ const SOLO_ADMINISTRADORA: Record<string, () => Record<string, unknown>> = {
   marcar_compensacion_transferida: () => ({ p_id: NADA, p_referencia: "SPEI-0000", p_ruta: null }),
   reabrir_compensacion: () => ({ p_id: NADA, p_motivo: "Prueba de roles 3e" }),
   cancelar_compensacion: () => ({ p_id: NADA, p_nota: "Prueba de roles 3e" }),
-  registrar_bonificacion: () => ({ p_compensacion_id: NADA, p_monto: 10, p_nota: "Prueba de roles 3e" }),
+  // B4 T8 (0048 §5.3, C/H5): la bonificación aparte sustituye a registrar_bonificacion (borrada).
+  registrar_bonificacion_pedido: () => ({
+    p_pedido_id: NADA, p_supuesto: "entrega_tardia", p_monto: 10,
+    p_reclamado_en: HACE_UN_MINUTO(), p_nota: "Prueba de roles B4",
+  }),
   registrar_compensacion_manual: () => ({
     p_pedido_id: NADA, p_causa: "cancelacion_con_pago", p_monto_de_pago: 10,
     p_opciones: ["reembolso"], p_nota: "Prueba de roles 3e",
