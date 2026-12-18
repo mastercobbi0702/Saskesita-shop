@@ -169,7 +169,7 @@ const MENSAJES = {
   DESCUENTO_EXCEDE_TOPE: "El descuento pasa del tope permitido para esas piezas.",
   DESCUENTO_INVALIDO: "Escribe un descuento mayor que cero.",
   MOTIVO_DANO_INVALIDO: "Describe el daño con 10 a 300 caracteres.",
-  FOTOS_REQUERIDAS: "Sube de 1 a 4 fotos del daño (PNG, JPG o WEBP).",
+  FOTOS_REQUERIDAS: "Sube de 1 a 4 fotos del daño (PNG, JPG o WEBP de hasta 4 MB).",
   CAUSA_NO_APLICA: "Esa causa no aplica en el estado actual del pedido.",
   BONIFICACION_FUERA_DE_RANGO:
     "La bonificación debe ser de al menos el 20 % de lo pagado y no más de lo pagado.",

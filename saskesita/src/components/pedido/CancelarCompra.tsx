@@ -10,6 +10,8 @@ import {
   solicitarDevolucionAction,
 } from "@/lib/datos/acciones-mi-pedido";
 import { conFallo } from "@/lib/errores/codigos";
+import { pesos } from "@/lib/formato";
+import { PROFECO_DESACUERDO } from "@/lib/legales/textos-checkout";
 import type { CancelarMiPedido, EstadoPedido } from "@/lib/mi-pedido/tipos";
 import { fechaHoraCentro } from "@/lib/plazos/formato";
 import { ConfirmarConCodigo } from "./ConfirmarConCodigo";
@@ -83,6 +85,15 @@ export function CancelarCompra({
             ? ` Envía o entrega la pieza antes del ${fechaHoraCentro(d.enviar_antes_de)}.`
             : ""}
         </p>
+        {d.descuento_dano ? (
+          // B4 T5 (C/H3; T&C 8.5): el descuento por daño, su motivo y a dónde acudir si no está de acuerdo.
+          <>
+            <p className="mt-2 text-[13.5px] text-tinta">
+              {`Descontamos ${pesos(d.descuento_dano)} por daño: ${(d.descuento_motivo ?? "").replace(/[.\s]+$/, "")}. Te mandamos las fotos por correo.`}
+            </p>
+            <p className="mt-2 text-[13px] text-gris">{PROFECO_DESACUERDO}</p>
+          </>
+        ) : null}
       </div>
     );
   }

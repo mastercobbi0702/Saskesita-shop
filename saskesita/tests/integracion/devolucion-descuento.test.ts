@@ -507,4 +507,32 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
       expect(await i7Rotos()).toEqual([]);
     });
   });
+
+  // B4 T5 (C/H3): el panel anuncia «Compensación por $…» con lo que responde la RPC, y
+  // «Mi pedido» (_mi_pedido_cancelacion, 0048 §4.9) muestra el descuento y su motivo.
+  it("responde el monto de la compensación y «Mi pedido» lee el descuento y su motivo", async () => {
+    const p = await entregado();
+    const dev = await solicitada(p);
+    const leerMiPedido = async () =>
+      (await sql<{ c: { devolucion: Record<string, unknown> } }>("select public._mi_pedido_cancelacion($1) as c", [p.id]))[0]
+        .c.devolucion;
+    // Solicitada: todavía sin descuento.
+    expect(await leerMiPedido()).toMatchObject({ id: dev, estado: "solicitada", descuento_dano: null, descuento_motivo: null });
+
+    const r = datos<{ compensacion_id: string; monto_compensacion: number }>(
+      await conDescuento(jefa, dev, 50, [await foto(dev)]),
+    );
+    const [c] = await sql<{ monto_base: number }>(
+      "select monto_base::float8 as monto_base from public.compensaciones where id = $1",
+      [r.compensacion_id],
+    );
+    expect(c.monto_base).toBe(200);
+    expect(r.monto_compensacion).toBe(200);
+    expect(await leerMiPedido()).toMatchObject({
+      id: dev,
+      estado: "compensada",
+      descuento_dano: 50,
+      descuento_motivo: MOTIVO,
+    });
+  });
 });

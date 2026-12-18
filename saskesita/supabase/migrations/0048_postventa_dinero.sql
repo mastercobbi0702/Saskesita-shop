@@ -1007,7 +1007,9 @@ begin
     'devolucion_recibida:' || d.id, now() + interval '7 days');
 
   return jsonb_build_object('ok', true, 'estado', case when v_comp is null then 'recibida' else 'compensada' end,
-                            'compensacion_id', v_comp, 'total', v_full);
+                            'compensacion_id', v_comp, 'total', v_full,
+                            -- 0048 (T5): lo que queda por devolver, para que el panel lo anuncie.
+                            'monto_compensacion', case when v_comp is null then 0 else v_dp + v_ds end);
 end;
 $$;
 -- 0048: interna; solo la llaman los envoltorios (como postgres).
@@ -1062,6 +1064,81 @@ revoke all on function public.recibir_devolucion_con_descuento(uuid, numeric, te
   from public, anon, authenticated;
 grant execute on function public.recibir_devolucion_con_descuento(uuid, numeric, text, text[], text, text, boolean)
   to authenticated;
+
+-- §4.9 · _mi_pedido_cancelacion (0036:8161-8224; la de 0036:4227 es solo el
+--        esbozo): copia completa. Cambios marcados «-- 0048:» (T5, C/H3; T&C
+--        8.5): el objeto `devolucion` lleva el descuento por daño y su motivo,
+--        que «Mi pedido» muestra con la línea de Profeco. La Tarea 6 le agrega
+--        motivo_rechazo y la Tarea 10 la devolución de la existencia. Mismos
+--        permisos (0036:8225): interna, la llama mi_pedido.
+create or replace function public._mi_pedido_cancelacion(p_pedido_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v       public.pedidos;
+  d       public.devoluciones;
+  v_hasta timestamptz;
+  v_puede boolean := false;
+begin
+  select * into v from public.pedidos where id = p_pedido_id;
+  select * into d
+    from public.devoluciones
+   where pedido_id = p_pedido_id and tipo = 'revocacion'
+   order by solicitada_en desc
+   limit 1;
+
+  if v.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado', 'en_preparacion') then
+    -- T&C 8.1: el mismo límite que _cancelacion_clienta (fin de la gracia del saldo de preventa).
+    select max(pg.vence_en + make_interval(days => coalesce(public._plazo('gracia_liquidar_dias'), 3)::int))
+      into v_hasta
+      from public.pagos pg
+     where pg.pedido_id = p_pedido_id and pg.concepto = 'saldo' and pg.estado = 'pendiente'
+       and pg.cerrado_en is null and pg.vence_en is not null;
+    v_puede := v_hasta is null or now() <= v_hasta;
+    -- Decisión 7 + guarda de la parcial: con lo de existencia ya enviado, cancelar_por_clienta solo
+    -- deja cancelar la preventa y solo en preventa_anticipo. Fuera de ahí (p. ej. por_validar con el
+    -- comprobante del saldo en revisión) rechaza el total y la parcial: no se ofrece lo que falla.
+    if v.existencia_enviada_en is not null and v.estado <> 'preventa_anticipo'
+       and exists (select 1 from public.pedido_items i
+                    where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa) then
+      v_puede := false;
+    end if;
+  elsif v.estado in ('enviado', 'en_reparto', 'entregado') then
+    -- «Quiero devolverlo»: sin entregado_en la ventana sigue abierta (COH-08).
+    v_hasta := public._devolver_hasta(v.entregado_en);
+    v_puede := (v_hasta is null or now() <= v_hasta)
+               and coalesce(d.estado not in ('solicitada', 'recibida'), true);
+  end if;
+
+  return jsonb_build_object(
+    'puede_cancelar', v_puede,
+    'solo_preventa', v_puede and v.estado = 'preventa_anticipo'
+      and exists (select 1 from public.pedido_items i
+                   where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelado_en is null)
+      and exists (select 1 from public.pedido_items i
+                   where i.pedido_id = p_pedido_id and not i.es_preventa and i.cancelado_en is null),
+    -- Decisión 7: con lo de existencia ya enviado, «Mi pedido» solo ofrece cancelar la preventa.
+    'existencia_enviada', v.existencia_enviada_en is not null,
+    'cancelar_hasta', v_hasta,
+    'devolucion', case when d.id is not null then jsonb_build_object(
+      'id', d.id,
+      'estado', d.estado,
+      'devolver_hasta', public._devolver_hasta(v.entregado_en),
+      'enviar_antes_de', case when d.estado = 'solicitada' and d.enviado_en is null
+                              then public._mas_dias_habiles(d.avisado_en,
+                                     coalesce(public._plazo('devolucion_envio_dias_habiles'), 10)::int)
+                         end,
+      -- 0048 (T5, C/H3): el descuento por daño y su motivo (los dos o ninguno).
+      'descuento_dano', d.descuento_dano,
+      'descuento_motivo', d.descuento_motivo)
+    end);
+end;
+$$;
+revoke all on function public._mi_pedido_cancelacion(uuid) from public, anon, authenticated, service_role;
 
 -- <<< 0048 §4
 

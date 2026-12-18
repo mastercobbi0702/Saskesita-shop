@@ -1,4 +1,5 @@
 import { ETIQUETA_CANCELACION_PANEL } from "@/lib/avisos/cancelacion-panel";
+import { PROFECO_DESACUERDO } from "@/lib/legales/textos-checkout";
 import {
   PlantillaIncompleta,
   dia,
@@ -139,14 +140,42 @@ export const devolucion_solicitada: Plantilla = (r) => {
   };
 };
 
-export const devolucion_recibida: Plantilla = (r) => ({
-  asunto: `Recibimos tu devolución · ${num(r)}`,
-  titulo: "Recibimos tu devolución",
-  parrafos: [
-    "Te devolvemos lo que pagaste por esas piezas; elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor.",
-    "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
-  ],
-});
+/**
+ * Sin descuento, como siempre. B4 T5 (C/H3; T&C 8.4 y 8.5): con un descuento por daño
+ * demostrable (`datos.descuento_dano`, `datos.motivo_dano`, de _recibir_devolucion) dice cuánto
+ * y por qué, que van las fotos (el trabajador las adjunta), lo que se devuelve y a dónde acudir
+ * si no está de acuerdo. Sin motivo no sale: no se descuenta sin explicar.
+ */
+export const devolucion_recibida: Plantilla = (r) => {
+  const d = r.datos as { descuento_dano?: unknown; motivo_dano?: unknown };
+  const descuento = Number(d.descuento_dano ?? 0);
+  if (!(descuento > 0)) {
+    return {
+      asunto: `Recibimos tu devolución · ${num(r)}`,
+      titulo: "Recibimos tu devolución",
+      parrafos: [
+        "Te devolvemos lo que pagaste por esas piezas; elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor.",
+        "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
+      ],
+    };
+  }
+  const motivo = typeof d.motivo_dano === "string" ? d.motivo_dano.trim() : "";
+  if (!motivo) throw new PlantillaIncompleta("devolucion_recibida: falta el motivo del descuento");
+  const c = r.compensaciones[0];
+  return {
+    asunto: `Recibimos tu devolución · ${num(r)}`,
+    titulo: "Recibimos tu devolución",
+    parrafos: sinVacios([
+      `Descontamos ${pesos(descuento)} por daño: ${motivo.replace(/[.\s]+$/, "")}.`,
+      "Te adjuntamos las fotos del daño.",
+      c
+        ? `Te devolvemos ${pesos(c.monto_base)}; elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor.`
+        : "Con el descuento no queda nada por devolverte.",
+      c && "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
+      PROFECO_DESACUERDO,
+    ]),
+  };
+};
 
 export const reembolso_registrado: Plantilla = (r) => {
   const c = primera(r);

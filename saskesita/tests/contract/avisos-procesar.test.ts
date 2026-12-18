@@ -268,6 +268,92 @@ describe("procesarAvisos · contrato", () => {
   });
 });
 
+// B4 T5 (C/H3, D4; T&C 8.5 «te mandamos fotos»): el correo de una devolución con descuento por
+// daño sale con las fotos adjuntas o no sale (se reintenta).
+describe("procesarAvisos · devolución con descuento: las fotos del daño van adjuntas (B4 T5)", () => {
+  const RUTAS = [
+    "44444444-4444-4444-8444-444444444444/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg",
+    "44444444-4444-4444-8444-444444444444/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.png",
+  ];
+  const recibida = (datos: Record<string, unknown>) =>
+    aviso({
+      tipo: "devolucion_recibida",
+      datos,
+      render: renderCompleto({ tipo: "devolucion_recibida", datos }),
+    });
+  const conDescuento = (fotos: unknown = RUTAS) =>
+    recibida({
+      devolucion_id: "44444444-4444-4444-8444-444444444444",
+      compensacion_id: "c1",
+      descuento_dano: 40,
+      motivo_dano: "Rayón profundo en el frente",
+      fotos,
+    });
+
+  /** El cliente falso con el bucket `devoluciones`; `falla` = la ruta cuya descarga falla. */
+  function conBucket(avisos: unknown[], falla?: string) {
+    const sb = fakeAdmin(avisos);
+    const download = vi.fn(async (ruta: string) =>
+      ruta === falla
+        ? { data: null, error: { message: "Object not found" } }
+        : { data: new Blob([Buffer.from(`bytes de ${ruta}`)]), error: null },
+    );
+    const desde = vi.fn((_bucket: string) => ({ download }));
+    return { sb: { ...sb, storage: { from: desde } }, llamadasRpc: sb, download, desde };
+  }
+  const base64 = (ruta: string) => Buffer.from(`bytes de ${ruta}`).toString("base64");
+
+  it("descarga cada foto del bucket «devoluciones» con el cliente de servicio y la adjunta", async () => {
+    const { sb, download, desde } = conBucket([conDescuento()]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
+    expect(desde).toHaveBeenCalledWith("devoluciones");
+    expect(download.mock.calls.map((c) => c[0])).toEqual(RUTAS);
+    const cuerpo = JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(cuerpo.attachments).toEqual([
+      { filename: "foto-del-dano-1.jpg", content: base64(RUTAS[0]) },
+      { filename: "foto-del-dano-2.png", content: base64(RUTAS[1]) },
+    ]);
+    expect(cuerpo.text).toContain("Te adjuntamos las fotos del daño.");
+  });
+
+  it("si una descarga falla, marca error (se reintenta) y NO llama a Resend ni registra el enlace", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { sb, llamadasRpc } = conBucket([conDescuento()], RUTAS[1]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 1 });
+    expect(f).not.toHaveBeenCalled();
+    expect(llamadas(llamadasRpc, "registrar_acceso_aviso")).toHaveLength(0);
+    expect(llamadas(llamadasRpc, "marcar_aviso")[0]).toMatchObject({ p_resultado: "error" });
+  });
+
+  it("una ruta que no es texto tampoco sale: se reintenta", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { sb, llamadasRpc } = conBucket([conDescuento([RUTAS[0], 7])]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 1 });
+    expect(f).not.toHaveBeenCalled();
+    expect(llamadas(llamadasRpc, "marcar_aviso")[0]).toMatchObject({ p_resultado: "error" });
+  });
+
+  it("sin fotos (recibida sin descuento) u otro tipo de aviso: no toca el almacenamiento ni adjunta", async () => {
+    const { sb, desde } = conBucket([
+      recibida({ devolucion_id: "d1", compensacion_id: "c1" }),
+      aviso({ id: 42, datos: { fotos: RUTAS }, render: renderCompleto({ datos: { fotos: RUTAS } }) }),
+    ]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200, 200);
+    expect(await procesarAvisos()).toEqual({ enviados: 2, fallidos: 0 });
+    expect(desde).not.toHaveBeenCalled();
+    for (const [, init] of f.mock.calls as unknown as [string, RequestInit][]) {
+      expect(JSON.parse(String(init.body))).not.toHaveProperty("attachments");
+    }
+  });
+});
+
 // B3-bis T23 (b): el `render` lo congela la BD sin el faltante vigente; el trabajador lo agrega al
 // enviar, leyendo los comprobantes del pago con la regla única de «Mi pedido» y del panel.
 describe("procesarAvisos · faltante vigente en los correos que piden pagar (B3-bis T23)", () => {

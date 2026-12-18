@@ -33,6 +33,11 @@ interface OpcionesCorreo {
   responderA?: string;
   /** `Idempotency-Key` de Resend: el mismo aviso nunca sale dos veces. */
   llaveIdempotencia?: string;
+  /**
+   * Archivos adjuntos (B4 T5: las fotos del daño de una devolución, D4). Resend
+   * acepta hasta 40 MB por correo; 4 fotos de 4 MB son unos 21 MB en base64.
+   */
+  adjuntos?: { nombre: string; contenidoBase64: string }[];
 }
 
 /**
@@ -48,6 +53,7 @@ export async function enviarCorreo({
   texto,
   responderA,
   llaveIdempotencia,
+  adjuntos,
 }: OpcionesCorreo): Promise<{ ok: boolean; status?: number; codigo?: string; id?: string }> {
   const clave = process.env.RESEND_API_KEY;
   if (!clave) return { ok: false }; // correo desactivado
@@ -67,10 +73,14 @@ export async function enviarCorreo({
         html,
         ...(texto ? { text: texto } : {}),
         ...(responderA ? { reply_to: responderA } : {}),
+        ...(adjuntos?.length
+          ? { attachments: adjuntos.map((a) => ({ filename: a.nombre, content: a.contenidoBase64 })) }
+          : {}),
       }),
       // Timeout duro: si Resend no responde en 8 s, abortamos en vez de colgar
       // la petición (el correo es best-effort y el flujo no debe esperarlo).
-      signal: AbortSignal.timeout(8000),
+      // Con adjuntos el cuerpo pesa hasta ~21 MB: 30 s (B4 T5).
+      signal: AbortSignal.timeout(adjuntos?.length ? 30_000 : 8000),
     });
     let codigo: string | undefined;
     let id: string | undefined;

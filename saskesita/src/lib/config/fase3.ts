@@ -229,10 +229,21 @@ export const CLAVES_FASE3 = [
   "compensaciones_preventa",
   "mercadopago",
   "plazos",
+  // B4 T5 (D1): el tope del descuento por daño de una devolución.
+  "devoluciones",
 ] as const;
 
 /** Claves de las que el panel cambia solo unas sub-claves: se mezclan con el valor actual. */
 export const CLAVES_PARCIALES = new Set<string>(["plazos", "compensaciones_preventa"]);
+
+/**
+ * B4 T5 (D1; T&C 8.5 «A DEFINIR CON EL ABOGADO»): % del tope del descuento por daño, leído
+ * como lo lee `_recibir_devolucion` (0048 §4.1): 20 si falta o no es número; acotado a 1–50.
+ */
+export function leerTopeDescuento(v: unknown): number {
+  const pct = obj(v).descuento_dano_tope_pct;
+  return typeof pct === "number" && Number.isFinite(pct) ? Math.min(Math.max(pct, 1), 50) : 20;
+}
 
 const REGLAS = ["retener", "saldo_a_favor"];
 const TOPES = ["todo_lo_adelantado", "anticipo_minimo"];
@@ -291,6 +302,12 @@ export function validarClaveFase3(clave: string, valor: unknown): Resultado | nu
       return esBool(o.activo)
         ? { ok: true, valor: { activo: o.activo } }
         : { ok: false, error: "Falta indicar si Mercado Pago está encendido." };
+    case "devoluciones": {
+      const pct = o.descuento_dano_tope_pct;
+      return typeof pct === "number" && Number.isInteger(pct) && pct >= 1 && pct <= 50
+        ? { ok: true, valor: { descuento_dano_tope_pct: pct } }
+        : { ok: false, error: "El tope del descuento por daño debe ser un entero de 1 a 50 %." };
+    }
     case "plazos":
       return TOPES.includes(o.pena_preventa_tope as string) && esBool(o.envio_extra_lo_paga_clienta)
         ? {

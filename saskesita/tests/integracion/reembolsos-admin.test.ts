@@ -182,6 +182,8 @@ describe.skipIf(!HAY_DB)("cargadores de «Reembolsos y créditos» (3j)", () => 
     expect(c.filas[0].responder_antes_de).not.toBeNull();
     expect(c.filas[0].renglones).toHaveLength(1);
     expect(c.filas[0].bp).toBeGreaterThan(0);
+    // B4 T5 (D1): el valor pagado de las piezas, sobre el que el panel calcula el tope del descuento.
+    expect(c.filas[0].valor_piezas).toBe(450);
 
     expect((await cargarDevoluciones(aux.sb, 0, p.id)).ok).toBe(true);
     expect(await cargarDevoluciones(anonimo(), 0, p.id)).toEqual({ ok: false });

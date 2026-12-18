@@ -185,6 +185,38 @@ export function recibirCancelaElPedido(f: {
 }
 
 /**
+ * B4 T5 (D1): valor pagado de las piezas que vuelven, sobre el que se mide el tope del descuento
+ * por daño. Espejo de `_recibir_devolucion` (0048 §4.1, COH-06): las piezas vivas de la
+ * devolución (sin la preventa que espera), sin envío y con el descuento del pedido prorrateado.
+ */
+export function valorPiezasDevueltas(f: {
+  pedido_item_ids: string[] | null;
+  estado: string;
+  existencia_enviada_en: string | null;
+  subtotal: number;
+  descuento: number;
+  renglones: { id: string; cancelado_en: string | null; es_preventa: boolean; precio_unitario: number; cantidad: number }[];
+}): number {
+  const espera = f.existencia_enviada_en !== null && ESPERA_DE_PREVENTA.has(f.estado);
+  const suma = f.renglones
+    .filter(
+      (r) =>
+        r.cancelado_en === null &&
+        (f.pedido_item_ids === null || f.pedido_item_ids.includes(r.id)) &&
+        (!espera || !r.es_preventa),
+    )
+    .reduce((s, r) => s + Number(r.precio_unitario) * Number(r.cantidad), 0);
+  const factor = Number(f.subtotal) ? 1 - Number(f.descuento ?? 0) / Number(f.subtotal) : 1;
+  return Math.round(suma * factor * 100) / 100;
+}
+
+/** El tope (D1): el % de la configuración, acotado de 1 a 50 como la BD (20 si no es número), en centavos. */
+export function topeDescuentoDano(valor: number, pct: number): number {
+  const p = Number.isFinite(pct) ? Math.min(Math.max(pct, 1), 50) : 20;
+  return Math.round(valor * p) / 100;
+}
+
+/**
  * Espejo de `_opciones_devolucion` (3e): efectivo solo en contra entrega (COH-13).
  * shortcut: la BD exige además un pago contra_entrega aprobado con monto > 0; aquí basta el método, porque se usa solo con Bp > 0 (donde coincide). Si se usara sin ese filtro, pasar el pedido.
  */

@@ -273,3 +273,34 @@ describe("CancelarCompra · devolución compensada (revisión final 3g)", () => 
     }
   });
 });
+
+// B4 T5 (C/H3; T&C 8.5): «Mi pedido» dice cuánto se descontó por un daño demostrable, por qué, y
+// a dónde acudir si no está de acuerdo (Profeco, con los teléfonos de 1.5).
+describe("CancelarCompra · devolución recibida con descuento por daño (B4 T5)", () => {
+  const PROFECO =
+    "Si no estás de acuerdo, puedes acudir a Profeco: Teléfono del Consumidor 55 5568 8722 o 800 468 8722.";
+  const devolucion = (extra: Partial<NonNullable<CancelarMiPedido["devolucion"]>> = {}) =>
+    cancelar({
+      puede_cancelar: false,
+      devolucion: { id: "d1", estado: "compensada", devolver_hasta: null, enviar_antes_de: null, ...extra },
+    });
+
+  it("muestra «Descontamos $50.00 por daño: …» y la línea de Profeco", () => {
+    const h = tarjeta({
+      estado: "entregado",
+      cancelar: devolucion({ descuento_dano: 50, descuento_motivo: "Rayón profundo en el frente" }),
+    });
+    expect(h).toContain("Descontamos $50.00 por daño: Rayón profundo en el frente.");
+    expect(h).toContain("Te mandamos las fotos por correo.");
+    expect(h).toContain(PROFECO);
+    expect(h).toContain("Tu reembolso está en proceso");
+  });
+
+  it("sin descuento no menciona ni descuento ni Profeco", () => {
+    for (const extra of [{}, { descuento_dano: null, descuento_motivo: null }]) {
+      const h = tarjeta({ estado: "entregado", cancelar: devolucion(extra) });
+      expect(h).not.toContain("Descontamos");
+      expect(h).not.toContain("Profeco");
+    }
+  });
+});

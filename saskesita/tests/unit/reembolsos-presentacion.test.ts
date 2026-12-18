@@ -17,6 +17,8 @@ import {
   semaforoReclamacion,
   semaforoReembolso,
   titularCoincide,
+  topeDescuentoDano,
+  valorPiezasDevueltas,
 } from "@/lib/reembolsos/presentacion";
 
 const INH = indiceInhabiles([{ fecha: "2026-09-16", fijo: true }]);
@@ -173,5 +175,57 @@ describe("recibirCancelaElPedido (regla de marcar_devolucion_recibida)", () => {
     expect(recibirCancelaElPedido({ ...base, pedido_item_ids: ["a"], renglones: [r("a", cancelado), r("b")] })).toBe(false);
     const espera = { ...base, estado: "pagado", existencia_enviada_en: "2026-09-10T00:00:00Z" };
     expect(recibirCancelaElPedido({ ...espera, renglones: [r("p", { es_preventa: true })] })).toBe(false);
+  });
+});
+
+// B4 T5 (D1): el panel muestra el tope con la misma regla de _recibir_devolucion (0048 §4.1):
+// valor pagado de las piezas (COH-06: sin envío, con el descuento del pedido prorrateado) × %.
+describe("tope del descuento por daño (espejo de _recibir_devolucion)", () => {
+  const r = (id: string, precio: number, o: { cantidad?: number; cancelado?: boolean; preventa?: boolean } = {}) => ({
+    id,
+    precio_unitario: precio,
+    cantidad: o.cantidad ?? 1,
+    cancelado_en: o.cancelado ? "2026-09-01T00:00:00Z" : null,
+    es_preventa: o.preventa ?? false,
+  });
+  const pedido = {
+    pedido_item_ids: null as string[] | null,
+    estado: "entregado",
+    existencia_enviada_en: null as string | null,
+    subtotal: 500,
+    descuento: 0,
+    renglones: [r("a", 250), r("b", 250)],
+  };
+
+  it("todo el pedido: las piezas vivas, sin envío", () => {
+    expect(valorPiezasDevueltas(pedido)).toBe(500);
+    expect(valorPiezasDevueltas({ ...pedido, renglones: [...pedido.renglones, r("c", 99, { cancelado: true })] })).toBe(500);
+  });
+
+  it("solo las piezas devueltas, con el descuento del pedido prorrateado (y cantidades)", () => {
+    expect(valorPiezasDevueltas({ ...pedido, pedido_item_ids: ["a"] })).toBe(250);
+    expect(valorPiezasDevueltas({ ...pedido, descuento: 50, pedido_item_ids: ["a"] })).toBe(225);
+    expect(valorPiezasDevueltas({ ...pedido, subtotal: 750, renglones: [r("a", 250, { cantidad: 3 })] })).toBe(750);
+    expect(valorPiezasDevueltas({ ...pedido, subtotal: 0, renglones: [] })).toBe(0);
+  });
+
+  it("con lo de existencia ya enviado y la preventa por llegar, la preventa no cuenta", () => {
+    const espera = {
+      ...pedido,
+      estado: "preventa_anticipo",
+      existencia_enviada_en: "2026-09-01T00:00:00Z",
+      subtotal: 650,
+      renglones: [r("a", 250), r("p", 400, { preventa: true })],
+    };
+    expect(valorPiezasDevueltas(espera)).toBe(250);
+    expect(valorPiezasDevueltas({ ...espera, estado: "entregado" })).toBe(650);
+  });
+
+  it("tope = % del valor, redondeado a centavos; el % se acota de 1 a 50 y vale 20 si no es número", () => {
+    expect(topeDescuentoDano(250, 20)).toBe(50);
+    expect(topeDescuentoDano(333.33, 20)).toBe(66.67);
+    expect(topeDescuentoDano(250, 80)).toBe(125);
+    expect(topeDescuentoDano(250, 0)).toBe(2.5);
+    expect(topeDescuentoDano(250, Number.NaN)).toBe(50);
   });
 });

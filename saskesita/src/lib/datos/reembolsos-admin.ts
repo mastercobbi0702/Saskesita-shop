@@ -5,6 +5,7 @@ import {
   bpDe,
   opcionesDevolucion,
   recibirCancelaElPedido,
+  valorPiezasDevueltas,
   type CausaCompensacion,
   type EstadoCompensacion,
   type OpcionCompensacion,
@@ -326,6 +327,7 @@ export interface RenglonDevolucion {
   cantidad: number;
   cancelado_en: string | null;
   es_preventa: boolean;
+  precio_unitario: number;
 }
 
 export interface FilaDevolucion {
@@ -350,22 +352,27 @@ export interface FilaDevolucion {
   bp: number;
   /** «Marcar recibida» (revocación) cancela el pedido: la regla de `marcar_devolucion_recibida`, calculada aquí. */
   cancela_al_recibir: boolean;
+  /** B4 T5 (D1): valor pagado de las piezas que vuelven; el tope del descuento por daño es un % de esto. */
+  valor_piezas: number;
 }
 
 type PedidoDeDevolucion = PedidoConDinero & {
   existencia_enviada_en: string | null;
+  subtotal: number | string;
+  descuento: number | string | null;
   pedido_items: RenglonDevolucion[];
 };
 
-interface DevolucionCruda extends Omit<FilaDevolucion, "pedido" | "renglones" | "bp" | "cancela_al_recibir"> {
+interface DevolucionCruda
+  extends Omit<FilaDevolucion, "pedido" | "renglones" | "bp" | "cancela_al_recibir" | "valor_piezas"> {
   pedidos: PedidoDeDevolucion | PedidoDeDevolucion[];
 }
 
 const COLUMNAS_DEVOLUCION =
   "id, tipo, estado, pedido_item_ids, solicitada_en, avisado_en, origen_aviso, enviado_en, guia_regreso, " +
   "medio_regreso, punto_entrega, responder_antes_de, recibida_en, evidencias, nota, " +
-  `pedidos(${COLUMNAS_DINERO}, existencia_enviada_en, ` +
-  "pedido_items(id, producto_nombre, variante_desc, cantidad, cancelado_en, es_preventa))";
+  `pedidos(${COLUMNAS_DINERO}, existencia_enviada_en, subtotal, descuento, ` +
+  "pedido_items(id, producto_nombre, variante_desc, cantidad, cancelado_en, es_preventa, precio_unitario))";
 
 export async function cargarDevoluciones(
   sb: SupabaseClient,
@@ -389,7 +396,11 @@ export async function cargarDevoluciones(
     filas: (data as unknown as DevolucionCruda[]).map((d) => {
       const { pedidos, ...resto } = d;
       const p = uno(pedidos) as PedidoDeDevolucion;
-      const renglones = (p.pedido_items ?? []).map((r) => ({ ...r, cantidad: Number(r.cantidad) }));
+      const renglones = (p.pedido_items ?? []).map((r) => ({
+        ...r,
+        cantidad: Number(r.cantidad),
+        precio_unitario: Number(r.precio_unitario),
+      }));
       return {
         ...resto,
         pedido: pedidoDe(p),
@@ -399,6 +410,14 @@ export async function cargarDevoluciones(
           pedido_item_ids: resto.pedido_item_ids,
           estado: p.estado,
           existencia_enviada_en: p.existencia_enviada_en,
+          renglones,
+        }),
+        valor_piezas: valorPiezasDevueltas({
+          pedido_item_ids: resto.pedido_item_ids,
+          estado: p.estado,
+          existencia_enviada_en: p.existencia_enviada_en,
+          subtotal: Number(p.subtotal),
+          descuento: Number(p.descuento ?? 0),
           renglones,
         }),
       };

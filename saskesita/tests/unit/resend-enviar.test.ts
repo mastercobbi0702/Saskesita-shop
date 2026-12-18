@@ -71,6 +71,38 @@ describe("enviarCorreo (§3.8)", () => {
     expect(cuerpo.to).toBe("a@ejemplo.test");
   });
 
+  // B4 T5 (C/H3, D4): el correo de una devolución con descuento lleva las fotos del daño.
+  it("manda los adjuntos como attachments y espera hasta 30 s; sin adjuntos, 8 s", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_de_prueba");
+    const espera = vi.spyOn(AbortSignal, "timeout");
+    try {
+      let fetchMock = simularFetch(200, '{"id":"re_9"}');
+      const op = { para: "a@ejemplo.test", asunto: "x", html: "x" };
+      const r = await enviarCorreo({
+        ...op,
+        adjuntos: [
+          { nombre: "foto-del-dano-1.jpg", contenidoBase64: "/9j/4AAQ" },
+          { nombre: "foto-del-dano-2.png", contenidoBase64: "iVBORw0K" },
+        ],
+      });
+      expect(r).toEqual({ ok: true, status: 200, id: "re_9" });
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).attachments).toEqual([
+        { filename: "foto-del-dano-1.jpg", content: "/9j/4AAQ" },
+        { filename: "foto-del-dano-2.png", content: "iVBORw0K" },
+      ]);
+      expect(espera).toHaveBeenLastCalledWith(30_000);
+
+      for (const extra of [{}, { adjuntos: [] }]) {
+        fetchMock = simularFetch(200);
+        await enviarCorreo({ ...op, ...extra });
+        expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty("attachments");
+        expect(espera).toHaveBeenLastCalledWith(8_000);
+      }
+    } finally {
+      espera.mockRestore();
+    }
+  });
+
   it("sin RESEND_API_KEY no llama a Resend", async () => {
     vi.stubEnv("RESEND_API_KEY", "");
     const fetchMock = simularFetch(200);

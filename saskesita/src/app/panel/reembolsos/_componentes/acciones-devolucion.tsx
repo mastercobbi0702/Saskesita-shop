@@ -1,13 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { PUNTOS_ENTREGA_ACAPULCO } from "@/lib/constantes";
 import {
   marcarDevolucionEnviadaAction,
   marcarDevolucionRecibidaAction,
+  prepararFotoDevolucionAction,
+  recibirConDescuentoAction,
   rechazarDevolucionAction,
 } from "@/lib/datos/acciones-devoluciones";
-import { MOTIVOS_RECHAZO_DEVOLUCION } from "@/lib/reembolsos/presentacion";
+import { mensajeDeError } from "@/lib/errores/codigos";
+import { pesos } from "@/lib/formato";
+import { MOTIVOS_RECHAZO_DEVOLUCION, topeDescuentoDano } from "@/lib/reembolsos/presentacion";
+import { createClient } from "@/lib/supabase/client";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 import { useAhoraLocal } from "../../_componentes/ahora-local";
 
@@ -119,6 +124,151 @@ export function MarcarRecibida({
         </label>
         <button type="submit" disabled={pendiente} className={CLASES.aprobar}>
           Marcar recibida
+        </button>
+        <MensajesAccion pendiente={pendiente} error={error} />
+      </form>
+    </details>
+  );
+}
+
+/** Lo que se anuncia tras la recarga: cuánto queda por devolver (la RPC lo responde). */
+function avisoCompensacion(r: { ok: boolean; datos?: unknown }): string {
+  const monto = Number((r.datos as { monto_compensacion?: unknown } | undefined)?.monto_compensacion);
+  return monto > 0
+    ? `Devolución recibida con el descuento. Compensación por ${pesos(monto)}.`
+    : "Devolución recibida con el descuento; no queda nada por devolver.";
+}
+
+/**
+ * B4 T5 (C/H3; T&C 8.4 y 8.5): «Recibir con descuento por daño». Solo la administradora (la
+ * página ya lo exige) y solo en una revocación. De 1 a 4 fotos (D4), el monto con su tope a la
+ * vista (D1: el % de la configuración sobre lo pagado por esas piezas), el motivo que lee la
+ * clienta y si la pieza se puede volver a vender (D6). La BD tiene la última palabra del tope.
+ */
+export function RecibirConDescuento({
+  devolucionId,
+  pedidoId,
+  valor,
+  pct,
+}: Ids & { valor: number; pct: number }) {
+  const { pendiente, error, ejecutar, avisar } = useAccionPanel();
+  const archivo = useRef<HTMLInputElement>(null);
+  const [monto, setMonto] = useState("");
+  const [motivo, setMotivo] = useState("");
+  const [reingresar, setReingresar] = useState(false);
+  const [punto, setPunto] = useState("");
+  const tope = topeDescuentoDano(valor, pct);
+  const ayuda = `tope-${devolucionId}`;
+
+  function enviar(e: React.FormEvent) {
+    e.preventDefault();
+    const fotos = Array.from(archivo.current?.files ?? []);
+    if (fotos.length < 1 || fotos.length > 4) return avisar(mensajeDeError("FOTOS_REQUERIDAS"));
+    const descuento = Number(monto);
+    ejecutar(
+      async () => {
+        const rutas: string[] = [];
+        // shortcut: si falla una subida a media lista, las fotos ya subidas quedan en el bucket privado
+        // (sin devolución que las use); la purga de evidencias va con B6.
+        for (const f of fotos) {
+          const prep = await prepararFotoDevolucionAction({ devolucionId, mime: f.type, tamano: f.size });
+          if (!prep.ok) return prep;
+          const subida = await createClient()
+            .storage.from("devoluciones")
+            .uploadToSignedUrl(prep.datos.ruta, prep.datos.token, f, { contentType: f.type });
+          if (subida.error) return { ok: false, error: "No se pudo subir una foto. Inténtalo de nuevo." };
+          rutas.push(prep.datos.ruta);
+        }
+        return recibirConDescuentoAction({
+          devolucionId,
+          pedidoId,
+          descuento,
+          motivo,
+          fotos: rutas,
+          puntoEntrega: punto || null,
+          reingresar,
+        });
+      },
+      {
+        titulo: "¿Recibir con descuento por daño?",
+        texto:
+          `Se descuentan ${pesos(descuento)} por daño y nace el reembolso del resto. A la clienta le llega un correo ` +
+          `con el motivo y las fotos. ${reingresar ? "La pieza vuelve al inventario." : "La pieza no vuelve al inventario: queda como merma."}`,
+        boton: "Sí, recibir con descuento",
+      },
+      avisoCompensacion,
+    );
+  }
+
+  return (
+    <details>
+      <summary className={RESUMEN}>Recibir con descuento por daño</summary>
+      <form onSubmit={enviar} className="mt-3 space-y-3">
+        <p className="text-xs text-gris">
+          Solo se descuenta el daño que se puede demostrar con fotos; la clienta las recibe por correo.
+        </p>
+        <label className="block">
+          <span className={CLASES.etiqueta}>Fotos del daño (de 1 a 4; PNG, JPG o WEBP de hasta 4 MB)</span>
+          <input
+            ref={archivo}
+            type="file"
+            multiple
+            required
+            accept="image/png,image/jpeg,image/webp"
+            className="block w-full text-xs text-gris"
+          />
+        </label>
+        <label className="block">
+          <span className={CLASES.etiqueta}>Descuento por el daño (pesos)</span>
+          <input
+            type="number"
+            min="0.01"
+            step="0.01"
+            inputMode="decimal"
+            value={monto}
+            onChange={(e) => setMonto(e.target.value)}
+            required
+            aria-describedby={ayuda}
+            className={`${CLASES.campo} font-mono`}
+          />
+          <span id={ayuda} className="mt-1 block text-xs text-gris">
+            Tope: {pesos(tope)} ({pct} % de {pesos(valor)}, lo pagado por esas piezas).
+          </span>
+        </label>
+        <label className="block">
+          <span className={CLASES.etiqueta}>Motivo del descuento (lo lee la clienta)</span>
+          <textarea
+            value={motivo}
+            onChange={(e) => setMotivo(e.target.value)}
+            rows={2}
+            required
+            minLength={10}
+            maxLength={300}
+            className={CLASES.campo}
+          />
+        </label>
+        <label className="flex items-start gap-2 text-sm text-tinta">
+          <input
+            type="checkbox"
+            checked={reingresar}
+            onChange={(e) => setReingresar(e.target.checked)}
+            className="mt-1 h-4 w-4 accent-rosa-vivo"
+          />
+          <span>La pieza se puede volver a vender</span>
+        </label>
+        <label className="block">
+          <span className={CLASES.etiqueta}>¿Cómo llegó?</span>
+          <select value={punto} onChange={(e) => setPunto(e.target.value)} className={CLASES.campo}>
+            <option value="">Por paquetería</option>
+            {PUNTOS_ENTREGA_ACAPULCO.map((p) => (
+              <option key={p} value={p}>
+                En persona en {p}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="submit" disabled={pendiente} className={CLASES.aprobar}>
+          Recibir con descuento
         </button>
         <MensajesAccion pendiente={pendiente} error={error} />
       </form>

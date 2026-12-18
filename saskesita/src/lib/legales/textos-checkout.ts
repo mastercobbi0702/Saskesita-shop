@@ -37,6 +37,14 @@ export interface DatosLegales {
   graciaDias: number;
 }
 
+/**
+ * B4 T5 (C/H3): el desacuerdo con un descuento por daño. T&C 8.5 («Si no estás de acuerdo,
+ * puedes acudir a Profeco.») con los teléfonos de T&C 1.5, sin parafrasear (R12). Lo usan el
+ * correo `devolucion_recibida` y «Mi pedido».
+ */
+export const PROFECO_DESACUERDO =
+  "Si no estás de acuerdo, puedes acudir a Profeco: Teléfono del Consumidor 55 5568 8722 o 800 468 8722.";
+
 export function listaTarifas(t: Partial<Record<Paqueteria, number>>): string {
   const partes = (Object.keys(NOMBRE_PAQUETERIA) as Paqueteria[])
     .filter((p) => typeof t[p] === "number")

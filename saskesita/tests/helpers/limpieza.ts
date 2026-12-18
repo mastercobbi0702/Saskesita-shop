@@ -19,6 +19,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Client } from "pg";
+import { admin } from "./clientes";
 import { MARCA } from "./entorno";
 
 /** Puerto de la base según `supabase/config.toml` (la fuente de verdad local). */
@@ -143,6 +144,24 @@ export async function limpiarPorMarca(): Promise<void> {
     `delete from auth.sessions where user_id in ${au}`,
     `delete from auth.users where email like $1`,
   ];
+
+  // B4 T5: las fotos del daño de las devoluciones de prueba (bucket `devoluciones`, carpeta = la
+  // devolución), antes de borrar las filas que dicen cuáles son. Como los comprobantes, por la
+  // API de Storage: el SQL directo sobre storage.objects está bloqueado. Sin la 0048, nada.
+  try {
+    const { rows } = await c.query<{ name: string }>(
+      `select o.name from storage.objects o
+        where o.bucket_id = 'devoluciones'
+          and split_part(o.name, '/', 1) in (select id::text from public.devoluciones where pedido_id in ${pe})`,
+      [m],
+    );
+    const rutas = rows.map((r) => r.name);
+    for (let i = 0; i < rutas.length; i += 100) {
+      await admin().storage.from("devoluciones").remove(rutas.slice(i, i + 100));
+    }
+  } catch {
+    /* sin bucket o sin Storage: no hay fotos que borrar */
+  }
 
   try {
     await c.query("set session_replication_role = 'replica'");

@@ -11,6 +11,7 @@ const m = vi.hoisted(() => ({
   exigirMismoOrigen: vi.fn(),
   updateTag: vi.fn(),
   after: vi.fn(),
+  crearClienteAdmin: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
 vi.mock("@/lib/seguridad/origen", () => ({ exigirMismoOrigen: m.exigirMismoOrigen }));
@@ -18,15 +19,18 @@ vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
+vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: m.crearClienteAdmin }));
 
 import {
   buscarPedidoDevolucionAction,
   marcarDevolucionEnviadaAction,
   marcarDevolucionRecibidaAction,
+  prepararFotoDevolucionAction,
+  recibirConDescuentoAction,
   rechazarDevolucionAction,
   registrarDevolucionAction,
 } from "@/lib/datos/acciones-devoluciones";
-import { clienteFalso } from "../helpers/panel-falso";
+import { clienteFalso, servicioFalso } from "../helpers/panel-falso";
 
 const PEDIDO = "22222222-2222-4222-8222-222222222222";
 const DEV = "44444444-4444-4444-8444-444444444444";
@@ -151,5 +155,202 @@ describe("registrar, enviada, recibida y rechazar", () => {
       p_motivo: "pieza_usada",
       p_nota: "Tiene marcas de uso",
     });
+  });
+});
+
+// B4 T5 (C/H3; T&C 8.4 y 8.5; D4): fotos del daño en el bucket privado «devoluciones» y
+// «Recibir con descuento por daño», solo la administradora.
+describe("prepararFotoDevolucionAction (B4 T5, D4)", () => {
+  it("solo PNG, JPG o WEBP de hasta 4 MB: lo demás no se firma ni consulta la BD", async () => {
+    const malos: [string, number][] = [
+      ["application/pdf", 100],
+      ["text/html", 100],
+      ["constructor", 100],
+      ["image/png", 0],
+      ["image/jpeg", 4 * 1024 * 1024 + 1],
+    ];
+    for (const [mime, tamano] of malos) {
+      expect(await prepararFotoDevolucionAction({ devolucionId: DEV, mime, tamano }), `${mime} ${tamano}`).toMatchObject({
+        ok: false,
+        codigo: "FOTOS_REQUERIDAS",
+        error: "Sube de 1 a 4 fotos del daño (PNG, JPG o WEBP de hasta 4 MB).",
+      });
+    }
+    expect(m.createClient).not.toHaveBeenCalled();
+    expect(m.crearClienteAdmin).not.toHaveBeenCalled();
+  });
+
+  it("una devolución que no es un uuid no arma ruta", async () => {
+    expect(
+      await prepararFotoDevolucionAction({ devolucionId: "../otra", mime: "image/png", tamano: 100 }),
+    ).toMatchObject({ ok: false, codigo: "RUTA_INVALIDA" });
+    expect(m.crearClienteAdmin).not.toHaveBeenCalled();
+  });
+
+  it("exige a la administradora antes de tocar el almacenamiento", async () => {
+    const sb = clienteFalso({ es_personal: { data: false, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    expect(await prepararFotoDevolucionAction({ devolucionId: DEV, mime: "image/png", tamano: 100 })).toMatchObject({
+      ok: false,
+      codigo: "ROL_INSUFICIENTE",
+    });
+    expect(sb.rpc).toHaveBeenCalledWith("es_personal", { p_roles: ["administradora"] });
+    expect(m.crearClienteAdmin).not.toHaveBeenCalled();
+  });
+
+  it("firma la subida en devoluciones/<devolución>/<uuid>.<ext>", async () => {
+    m.createClient.mockResolvedValue(clienteFalso());
+    for (const [mime, ext] of [["image/jpeg", "jpg"], ["image/png", "png"], ["image/webp", "webp"]] as const) {
+      const s = servicioFalso();
+      m.crearClienteAdmin.mockReturnValue(s.cliente);
+      const r = await prepararFotoDevolucionAction({ devolucionId: DEV, mime, tamano: 4 * 1024 * 1024 });
+      expect(r.ok, mime).toBe(true);
+      if (!r.ok) continue;
+      expect(r.datos.ruta).toMatch(new RegExp(`^${DEV}/[0-9a-f-]{36}\\.${ext}$`));
+      expect(r.datos.token).toBe("tok");
+      expect(s.cliente.storage.from).toHaveBeenCalledWith("devoluciones");
+      expect(s.bucket.createSignedUploadUrl).toHaveBeenCalledWith(r.datos.ruta);
+    }
+  });
+
+  it("si Storage no firma, error genérico", async () => {
+    m.createClient.mockResolvedValue(clienteFalso());
+    m.crearClienteAdmin.mockReturnValue(servicioFalso(undefined, { firma: true }).cliente);
+    expect(await prepararFotoDevolucionAction({ devolucionId: DEV, mime: "image/png", tamano: 10 })).toMatchObject({
+      ok: false,
+      codigo: "ERROR_DESCONOCIDO",
+    });
+  });
+});
+
+describe("recibirConDescuentoAction (B4 T5, C/H3)", () => {
+  const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+  const FOTO = `${DEV}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg`;
+  const FOTO2 = `${DEV}/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg`;
+  const base = {
+    devolucionId: DEV,
+    pedidoId: PEDIDO,
+    descuento: 40,
+    motivo: "  Rayón profundo en el frente  ",
+    fotos: [FOTO, FOTO2],
+    nota: "  Llegó rayada  ",
+    puntoEntrega: null,
+    reingresar: false,
+  };
+  const OK = { ok: true, estado: "compensada", compensacion_id: "c1", total: true, monto_compensacion: 210 };
+
+  it("revisa los bytes de cada foto ANTES de la RPC y la llama con los parámetros exactos", async () => {
+    const sb = clienteFalso({ recibir_devolucion_con_descuento: { data: OK, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    const s = servicioFalso(JPG);
+    m.crearClienteAdmin.mockReturnValue(s.cliente);
+    const r = await recibirConDescuentoAction(base);
+    expect(r).toEqual({ ok: true, datos: OK });
+    expect(s.cliente.storage.from).toHaveBeenCalledWith("devoluciones");
+    expect(s.bucket.download.mock.calls.map((c: unknown[]) => c[0])).toEqual([FOTO, FOTO2]);
+    const orden = sb.rpc.mock.invocationCallOrder.at(-1)!;
+    expect(Math.max(...s.bucket.download.mock.invocationCallOrder)).toBeLessThan(orden);
+    expect(sb.rpc).toHaveBeenLastCalledWith("recibir_devolucion_con_descuento", {
+      p_devolucion_id: DEV,
+      p_descuento: 40,
+      p_motivo: "Rayón profundo en el frente",
+      p_fotos: [FOTO, FOTO2],
+      p_nota: "Llegó rayada",
+      p_punto_entrega: undefined,
+      p_reingresar: false,
+    });
+    expect(s.bucket.remove).not.toHaveBeenCalled();
+    // D6: por omisión la pieza dañada no vuelve a la venta; el catálogo no cambia.
+    expect(m.updateTag).not.toHaveBeenCalled();
+    expect(m.after).toHaveBeenCalledTimes(1);
+  });
+
+  it("con «La pieza se puede volver a vender» y punto de entrega, invalida el catálogo", async () => {
+    const sb = clienteFalso({ recibir_devolucion_con_descuento: { data: OK, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    m.crearClienteAdmin.mockReturnValue(servicioFalso(JPG).cliente);
+    await recibirConDescuentoAction({ ...base, reingresar: true, puntoEntrega: "Zócalo de Acapulco" });
+    expect(sb.rpc).toHaveBeenLastCalledWith(
+      "recibir_devolucion_con_descuento",
+      expect.objectContaining({ p_punto_entrega: "Zócalo de Acapulco", p_reingresar: true }),
+    );
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
+  });
+
+  it("bytes que no son la imagen que dice su ruta: borra las fotos y no llama la RPC", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    const s = servicioFalso(new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+    m.crearClienteAdmin.mockReturnValue(s.cliente);
+    expect(await recibirConDescuentoAction(base)).toMatchObject({ ok: false, codigo: "FOTOS_REQUERIDAS" });
+    expect(s.bucket.remove).toHaveBeenCalledWith([FOTO, FOTO2]);
+    expect(sb.rpc).not.toHaveBeenCalledWith("recibir_devolucion_con_descuento", expect.anything());
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("si una foto no se puede descargar, no llama la RPC", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    m.crearClienteAdmin.mockReturnValue(servicioFalso(JPG, { descarga: true }).cliente);
+    expect(await recibirConDescuentoAction(base)).toMatchObject({ ok: false, codigo: "FOTOS_REQUERIDAS" });
+    expect(sb.rpc).not.toHaveBeenCalledWith("recibir_devolucion_con_descuento", expect.anything());
+  });
+
+  it("sin fotos, con más de 4 o repetidas: FOTOS_REQUERIDAS; una ruta de otra devolución: RUTA_INVALIDA", async () => {
+    m.createClient.mockResolvedValue(clienteFalso());
+    m.crearClienteAdmin.mockReturnValue(servicioFalso(JPG).cliente);
+    const cinco = [1, 2, 3, 4, 5].map((i) => `${DEV}/0000000${i}-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg`);
+    for (const fotos of [[], cinco, [FOTO, FOTO]]) {
+      expect(await recibirConDescuentoAction({ ...base, fotos }), String(fotos.length)).toMatchObject({
+        ok: false,
+        codigo: "FOTOS_REQUERIDAS",
+      });
+    }
+    const ajenas = [
+      `${PEDIDO}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg`,
+      `${DEV}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.pdf`,
+      `${DEV}/../aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg`,
+    ];
+    for (const ruta of ajenas) {
+      expect(await recibirConDescuentoAction({ ...base, fotos: [ruta] }), ruta).toMatchObject({
+        ok: false,
+        codigo: "RUTA_INVALIDA",
+      });
+    }
+    expect(m.crearClienteAdmin).not.toHaveBeenCalled();
+  });
+
+  it("sin ser administradora no toca el almacenamiento", async () => {
+    const sb = clienteFalso({ es_personal: { data: false, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    expect(await recibirConDescuentoAction(base)).toMatchObject({ ok: false, codigo: "ROL_INSUFICIENTE" });
+    expect(sb.rpc).toHaveBeenCalledWith("es_personal", { p_roles: ["administradora"] });
+    expect(m.crearClienteAdmin).not.toHaveBeenCalled();
+  });
+
+  it("si la BD lo rechaza (pasa del tope), borra las fotos y no invalida ni avisa nada", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ recibir_devolucion_con_descuento: { data: null, error: { message: "DESCUENTO_EXCEDE_TOPE" } } }),
+    );
+    const s = servicioFalso(JPG);
+    m.crearClienteAdmin.mockReturnValue(s.cliente);
+    expect(await recibirConDescuentoAction(base)).toMatchObject({
+      ok: false,
+      codigo: "DESCUENTO_EXCEDE_TOPE",
+      error: "El descuento pasa del tope permitido para esas piezas.",
+    });
+    expect(s.bucket.remove).toHaveBeenCalledWith([FOTO, FOTO2]);
+    expect(m.updateTag).not.toHaveBeenCalled();
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("con un error que no es un rechazo de la RPC (la red), no borra: la devolución pudo quedar con ellas", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ recibir_devolucion_con_descuento: { data: null, error: { message: "TypeError: fetch failed" } } }),
+    );
+    const s = servicioFalso(JPG);
+    m.crearClienteAdmin.mockReturnValue(s.cliente);
+    expect(await recibirConDescuentoAction(base)).toMatchObject({ ok: false });
+    expect(s.bucket.remove).not.toHaveBeenCalled();
   });
 });

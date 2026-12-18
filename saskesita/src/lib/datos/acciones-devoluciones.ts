@@ -1,8 +1,12 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { updateTag } from "next/cache";
+import { EXTENSION_POR_MIME, firmaCoincide, MIME_POR_EXTENSION } from "@/lib/archivos/firma-archivo";
+import { capturarError } from "@/lib/observabilidad";
 import { normalizarNumeroPedido, type TipoDevolucion } from "@/lib/reembolsos/presentacion";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
+import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { EstadoPedido } from "@/types/database";
 import { avisarDespues, esPersonal, fallo, resolverRpc, type ResultadoPanel } from "./resultado-panel";
@@ -149,5 +153,133 @@ export async function rechazarDevolucionAction(e: {
     }),
   );
   if (r.ok) avisarDespues(e.pedidoId);
+  return r;
+}
+
+// ── B4 T5 · Recibir con descuento por daño (C/H3; T&C 8.4 y 8.5; D1, D4, D6) ────────────────
+
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const ES_UUID = new RegExp(`^${UUID}$`);
+/** D4: PNG, JPG o WEBP de 4 MB como máximo, igual que el bucket `devoluciones` (0048 §1). */
+const MIME_FOTO = new Set(["image/png", "image/jpeg", "image/webp"]);
+const TAMANO_FOTO = 4 * 1024 * 1024;
+
+/**
+ * Lo que `recibir_devolucion_con_descuento` rechaza antes de su primera escritura. Sin
+ * DEVOLUCION_NO_RECIBIBLE: también responde eso a una devolución ya recibida, que pudo quedarse
+ * con estas mismas fotos.
+ */
+const RECHAZOS_SIN_ESCRITURA = new Set([
+  "ROL_INSUFICIENTE",
+  "PUNTO_INVALIDO",
+  "DESCUENTO_INVALIDO",
+  "FOTOS_REQUERIDAS",
+  "MOTIVO_DANO_INVALIDO",
+  "DESCUENTO_EXCEDE_TOPE",
+]);
+
+type Bucket = ReturnType<NonNullable<ReturnType<typeof crearClienteAdmin>>["storage"]["from"]>;
+
+/** Borra las fotos que no quedaron en una devolución; si Storage falla, queda en Sentry. */
+async function borrarFotos(bucket: Bucket, rutas: string[], devolucionId: string): Promise<void> {
+  const { error } = await bucket.remove(rutas);
+  if (error) capturarError("panel.devolucion.fotos.borrar", error, { devolucionId });
+}
+
+/**
+ * Paso 1 de cada foto del daño: URL firmada de subida al bucket privado `devoluciones` (nadie
+ * sube directo; patrón de prepararComprobanteReembolsoAction). Ruta `<devolución>/<uuid>.<ext>`,
+ * la que acepta `_recibir_devolucion`.
+ */
+export async function prepararFotoDevolucionAction(e: {
+  devolucionId: string;
+  mime: string;
+  tamano: number;
+}): Promise<ResultadoPanel<{ ruta: string; token: string }>> {
+  await exigirMismoOrigen();
+  if (!MIME_FOTO.has(e.mime) || !(e.tamano > 0) || e.tamano > TAMANO_FOTO) return fallo("FOTOS_REQUERIDAS");
+  if (!ES_UUID.test(e.devolucionId)) return fallo("RUTA_INVALIDA");
+  const supabase = await createClient();
+  if (!(await esPersonal(supabase, ["administradora"]))) return fallo("ROL_INSUFICIENTE");
+  const servicio = crearClienteAdmin();
+  if (!servicio) return fallo("SOLO_SERVIDOR");
+  const extension = EXTENSION_POR_MIME[e.mime as keyof typeof EXTENSION_POR_MIME];
+  const ruta = `${e.devolucionId}/${randomUUID()}.${extension}`;
+  const { data, error } = await servicio.storage.from("devoluciones").createSignedUploadUrl(ruta);
+  if (error || !data) {
+    capturarError("panel.devolucion.fotos.firmar", error ?? new Error("sin URL firmada"), {
+      devolucionId: e.devolucionId,
+    });
+    return fallo("ERROR_DESCONOCIDO");
+  }
+  return { ok: true, datos: { ruta, token: data.token } };
+}
+
+/**
+ * Paso 2: «Recibir con descuento por daño». Solo la administradora (el descuento es dinero).
+ * Revisa los bytes de cada foto antes de la RPC; si algo no se acepta, borra las fotos para que
+ * no queden huérfanas. La RPC valida el tope (D1), el motivo y que las fotos existan.
+ */
+export async function recibirConDescuentoAction(e: {
+  devolucionId: string;
+  pedidoId: string;
+  descuento: number;
+  motivo: string;
+  fotos: string[];
+  nota?: string;
+  puntoEntrega: string | null;
+  /** D6: «La pieza se puede volver a vender»; por omisión no vuelve al inventario. */
+  reingresar: boolean;
+}): Promise<ResultadoPanel> {
+  await exigirMismoOrigen();
+  if (e.fotos.length < 1 || e.fotos.length > 4 || new Set(e.fotos).size !== e.fotos.length) {
+    return fallo("FOTOS_REQUERIDAS");
+  }
+  const forma = ES_UUID.test(e.devolucionId)
+    ? new RegExp(`^${e.devolucionId}/${UUID}\\.(png|jpg|jpeg|webp)$`)
+    : null;
+  if (!forma || !e.fotos.every((r) => forma.test(r))) return fallo("RUTA_INVALIDA");
+  const supabase = await createClient();
+  // Antes de tocar Storage con service role: una Server Action no pasa por el layout del panel.
+  if (!(await esPersonal(supabase, ["administradora"]))) return fallo("ROL_INSUFICIENTE");
+  const servicio = crearClienteAdmin();
+  if (!servicio) return fallo("SOLO_SERVIDOR");
+  const bucket = servicio.storage.from("devoluciones");
+  for (const ruta of e.fotos) {
+    const { data: archivo, error } = await bucket.download(ruta);
+    if (error || !archivo) {
+      capturarError("panel.devolucion.fotos.descargar", error ?? new Error("sin archivo"), {
+        devolucionId: e.devolucionId,
+      });
+      return fallo("FOTOS_REQUERIDAS");
+    }
+    const bytes = new Uint8Array(await archivo.arrayBuffer());
+    const extension = ruta.slice(ruta.lastIndexOf(".") + 1);
+    const mime = MIME_POR_EXTENSION[extension === "jpeg" ? "jpg" : extension];
+    if (bytes.length > TAMANO_FOTO || !firmaCoincide(bytes, mime)) {
+      await borrarFotos(bucket, e.fotos, e.devolucionId);
+      return fallo("FOTOS_REQUERIDAS");
+    }
+  }
+  const r = resolverRpc(
+    await supabase.rpc("recibir_devolucion_con_descuento", {
+      p_devolucion_id: e.devolucionId,
+      p_descuento: e.descuento,
+      p_motivo: e.motivo.trim(),
+      p_fotos: e.fotos,
+      p_nota: (e.nota ?? "").trim(),
+      p_punto_entrega: e.puntoEntrega ?? undefined,
+      p_reingresar: e.reingresar,
+    }),
+  );
+  if (!r.ok) {
+    // Solo los rechazos de la RPC, que no escriben nada: con un error de red la devolución pudo
+    // quedar recibida con ESTAS fotos, y borrarlas dejaría el correo sin su evidencia.
+    if (RECHAZOS_SIN_ESCRITURA.has(r.codigo)) await borrarFotos(bucket, e.fotos, e.devolucionId);
+    return r;
+  }
+  // D6: solo si la pieza vuelve a la venta cambia lo que ofrece el catálogo (R10).
+  if (e.reingresar) updateTag("productos");
+  avisarDespues(e.pedidoId);
   return r;
 }

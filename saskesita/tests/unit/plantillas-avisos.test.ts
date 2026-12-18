@@ -372,3 +372,63 @@ describe("B4 T3 · bonificación de la cláusula 9.4 al cancelar la tienda (C/H1
     });
   }
 });
+
+describe("B4 T5 · devolucion_recibida con descuento por daño (C/H3; T&C 8.5)", () => {
+  // T&C 8.5 («Si no estás de acuerdo, puedes acudir a Profeco.») con los teléfonos de 1.5, sin parafrasear (R12).
+  const PROFECO =
+    "Si no estás de acuerdo, puedes acudir a Profeco: Teléfono del Consumidor 55 5568 8722 o 800 468 8722.";
+  const MOTIVO = "Rayón profundo en el frente";
+  const recibida = (datos: Record<string, unknown>, cambios: Partial<ReturnType<typeof renderCompleto>> = {}) => {
+    const base = renderCompleto({ tipo: "devolucion_recibida" });
+    const r = {
+      ...base,
+      datos: { ...base.datos, ...datos },
+      compensaciones: [{ ...base.compensaciones[0], causa: "revocacion", monto_base: 210, monto_de_pago: 210 }],
+      ...cambios,
+    };
+    return componer(PLANTILLAS.devolucion_recibida(r, SITIO), r, { enlace: ENLACE, sitio: SITIO, paraTienda: false });
+  };
+  const conDescuento = { descuento_dano: 40, motivo_dano: MOTIVO, fotos: ["d/1.jpg"] };
+
+  it("dice cuánto se descontó y por qué, que van las fotos, lo que se devuelve y la línea de Profeco", () => {
+    const { texto } = recibida(conDescuento);
+    expect(texto).toContain(`Descontamos $40.00 por daño: ${MOTIVO}.`);
+    expect(texto).toContain("Te adjuntamos las fotos del daño.");
+    expect(texto).toContain("Te devolvemos $210.00");
+    expect(texto).toContain("elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor");
+    expect(texto).toContain(PROFECO);
+  });
+
+  it("el motivo lo escribió el panel: se escapa en el HTML", () => {
+    const { html } = recibida({ ...conDescuento, motivo_dano: "Rayón <b>profundo</b> en el frente" });
+    expect(html).not.toContain("<b>profundo</b>");
+    expect(html).toContain("&lt;b&gt;profundo&lt;/b&gt;");
+  });
+
+  it("si el descuento se llevó todo, no promete un reembolso", () => {
+    const { texto } = recibida(conDescuento, { compensaciones: [] });
+    expect(texto).not.toContain("Te devolvemos");
+    expect(texto).toContain("no queda nada por devolverte");
+    expect(texto).toContain(PROFECO);
+  });
+
+  it("con descuento y sin motivo no sale (se reintenta): no se descuenta sin explicar", () => {
+    const base = renderCompleto({ tipo: "devolucion_recibida" });
+    const r = { ...base, datos: { ...base.datos, descuento_dano: 40 } };
+    expect(() => PLANTILLAS.devolucion_recibida(r, SITIO)).toThrow(PlantillaIncompleta);
+  });
+
+  it("sin descuento queda como hoy", () => {
+    expect(PLANTILLAS.devolucion_recibida(renderCompleto({ tipo: "devolucion_recibida" }), SITIO)).toEqual({
+      asunto: "Recibimos tu devolución · SK-01023",
+      titulo: "Recibimos tu devolución",
+      parrafos: [
+        "Te devolvemos lo que pagaste por esas piezas; elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor.",
+        "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
+      ],
+    });
+    const { texto } = recibida({});
+    expect(texto).not.toContain("Profeco: Teléfono");
+    expect(texto).not.toContain("Descontamos");
+  });
+});

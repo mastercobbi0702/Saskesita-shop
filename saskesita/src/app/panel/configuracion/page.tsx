@@ -26,6 +26,7 @@ import {
   FormReglasLegales,
   FormTarifasDesde4,
   FormTiemposEntrega,
+  FormTopeDescuento,
   TablaPlazos,
 } from "./_componentes/formularios-fase3";
 import { InterruptorAgotados } from "./_componentes/interruptor-agotados";
@@ -42,6 +43,7 @@ import {
   leerTarifasDesde4,
   leerTarifasEnvio,
   leerTiempos,
+  leerTopeDescuento,
   leerUmbral,
 } from "./_componentes/lectura-config";
 
@@ -84,6 +86,7 @@ export default async function PaginaConfiguracion() {
       <InterruptorAgotados inicial={config.mostrar_agotados !== false} />
       <FormProveedor inicial={leerProveedor(config.proveedor)} />
       <FormReglasLegales inicial={leerReglasLegales(config)} />
+      <FormTopeDescuento inicial={leerTopeDescuento(config.devoluciones)} />
       {/* Los textos legales viven en /panel/legales (claves legal_*), que es lo
           que la tienda publica; aquí solo el enlace. */}
       <section className="mb-6 rounded-md border border-linea bg-white p-6">

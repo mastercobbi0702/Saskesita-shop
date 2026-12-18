@@ -76,7 +76,7 @@ export function leerContacto(v: unknown): Contacto {
 
 // ── Fase 3 (spec pedido confiable §8.7; mapa §3.4) ────────────────────────────
 
-export { leerProveedor, leerTarifasDesde4, leerTiempos } from "@/lib/config/fase3";
+export { leerProveedor, leerTarifasDesde4, leerTiempos, leerTopeDescuento } from "@/lib/config/fase3";
 
 export interface AvisosConfig {
   pausado: boolean;
