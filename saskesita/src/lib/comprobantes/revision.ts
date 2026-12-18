@@ -1,5 +1,7 @@
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { formatearInstante } from "@/lib/fechas";
+import { pesos } from "@/lib/formato";
+import { rondaConFaltante, type RondaRevisada } from "@/lib/mi-pedido/reglas";
 import type { ConceptoPago } from "@/types/database";
 
 /**
@@ -44,6 +46,26 @@ export function intentoDe(rondasRechazadas: number): string {
  */
 export function inicialSinIntentos(f: { sin_subida: boolean; concepto: ConceptoPago }): boolean {
   return f.sin_subida && (f.concepto === "completo" || f.concepto === "anticipo");
+}
+
+/**
+ * B3-bis T23 · Lo que se espera de una ronda cuando un rechazo anterior fue de «monto incompleto»
+ * (regla única de «lo que falta», la de «Mi pedido» y los correos): el resto, no el total del
+ * pago. `null` si no falta dinero (se espera el monto del pago).
+ */
+export function restoDeRonda(f: {
+  monto: number;
+  previas?: RondaRevisada[];
+}): { monto: number; yaLlego: number; texto: string } | null {
+  const r = rondaConFaltante(f.previas ?? []);
+  if (!r) return null;
+  const falta = Number(r.faltante);
+  const yaLlego = Math.round((f.monto - falta) * 100) / 100;
+  return {
+    monto: falta,
+    yaLlego,
+    texto: `Se esperan ${pesos(falta)} (el resto; ya llegaron ${pesos(yaLlego)} en la ronda ${r.ronda})`,
+  };
 }
 
 /** Los comprobantes de legado no tienen `mime`: se mira la extensión. */

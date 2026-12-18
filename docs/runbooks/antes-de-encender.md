@@ -593,10 +593,13 @@ Ordena lo que pasa con un pago por transferencia cuando un comprobante no se ace
 - **El aviso de cancelación dice la verdad (A/H2).** `cancelado_plazo` lleva cuántas rondas se rechazaron, si la clienta se quedó sin intentos y si subió algún comprobante (`subio`, aunque todas sus rondas hayan sido de «monto incompleto» o se hayan archivado). Así el correo ya no dice «no recibimos tu comprobante» cuando sí lo recibimos y no lo pudimos aceptar.
 - **Los recordatorios (V6, D6).** La premisa de los avisos (`_premisa_aviso_pedido`) ya no deja salir el «súbelo» ni «Te dimos más tiempo» a quien ya no puede subir, salvo el aviso de plazo nuevo de preventa (`datos.plazo_nuevo`, B5). Con la marca no sale recordatorio. Cuando un rechazo deja a la clienta sin intentos, `rechazar_revision` encola el recordatorio de 24 h con el texto «escríbenos» en lugar de «súbelo».
 
+**Rechazos (cualquier pedido, abierto o tardío).**
+
+- Al rechazar por «monto incompleto», lo que falta (redondeado a centavos) debe ser mayor que cero y menor que el monto del pago; si no, `rechazar_revision` responde `FALTANTE_INVALIDO` y no toca la ronda. Un faltante vacío o de cero sigue respondiendo `MOTIVO_INVALIDO`, como antes.
+
 **Pagos tardíos (A/H2, V3).** Un tardío es un comprobante que llega después de que el pedido se canceló.
 
 - `rechazar_revision` avisa el rechazo de un tardío con su ventana de 7 días para subir otro (`tardio_hasta`), no con el plazo que ya venció. Si con ese rechazo la clienta ya no puede subir aunque le queden intentos (8 comprobantes), el aviso lleva `sin_subida` y el correo no le pide subir otro.
-- Al rechazar por «monto incompleto», lo que falta (redondeado a centavos) debe ser mayor que cero y menor que el monto del pago; si no, `rechazar_revision` responde `FALTANTE_INVALIDO` y no toca la ronda. Un faltante vacío o de cero sigue respondiendo `MOTIVO_INVALIDO`, como antes.
 - «Cerrar sin aviso» (`cerrar_revision_sin_aviso`, solo la administradora) solo funciona en tardíos y solo con «Está duplicado» o «No corresponde a este pedido». Con un pedido abierto responde `SOLO_TARDIOS`. «No aparece en mi estado de cuenta» ya no es un cierre sin aviso: se rechaza, y la clienta recibe el motivo y 48 horas más (T&C 4.5).
 
 **Fecha de la transferencia (A/H12).** `aprobar_revision` pide la fecha de la transferencia para reactivar o compensar un tardío y para «Registrar el pago y compensar» con el pedido abierto. Vale la que manda el panel o, si no manda ninguna, la que se guardó al adjuntar. Debe estar entre el día del pedido y hoy. Si falta responde `FALTA_FECHA_TRANSFERENCIA`, y si está fuera de ese rango, `FECHA_TRANSFERENCIA_INVALIDA`.
@@ -623,6 +626,7 @@ Ordena lo que pasa con un pago por transferencia cuando un comprobante no se ace
 - Panel, «Esperando pago»: la tarjeta dice «Sin intentos» desde el 3.er rechazo y explica hasta cuándo se cancela sola. En «Configuración», la clave se llama «Espera después de vencer el plazo, cuando ya no le quedan intentos (horas)». Ofrece «Me escribió a tiempo» en el pago inicial y ya no ofrece «Extender plazo» sin intentos.
 - Panel, detalle de un pedido cancelado: «Pagos» deja adjuntar el comprobante que llegó por WhatsApp, que pasa a «Pagos tardíos» (T&C 4.7 y 4.8).
 - «Mi pedido»: después de cada rechazo dice lo que la clienta sí puede hacer: subir otro con los intentos que le quedan, escribir por WhatsApp si ya no tiene intentos o, en un pedido cancelado, escribir antes del fin de su ventana de 7 días. Si ya no puede subir y el último rechazo fue de «monto incompleto», dice cuánto falta, como el correo.
+- El pago incompleto pide lo mismo en todos lados (B3-bis T23). «Lo que falta» es el faltante del rechazo de «monto incompleto» más reciente, aunque después haya otro rechazo por otro motivo. «Mi pedido» (aviso, «Transfiere», datos bancarios y resumen, con el renglón «Recibido, por confirmar»), el correo del rechazo, los recordatorios del pago y del saldo y el panel («Se esperan $Y (el resto; ya llegaron $X en la ronda n)» y «Faltaban $Y» en el historial) usan esa misma regla. Los correos la calculan al enviarse, leyendo los comprobantes del pago: no cambia el SQL.
 
 ### Previas (solo lectura)
 

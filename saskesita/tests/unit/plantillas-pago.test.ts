@@ -351,3 +351,71 @@ describe("pedido_recibido de contra entrega", () => {
     expect(completo).not.toContain("CLABE");
   });
 });
+
+// B3-bis T23 (b): tras un rechazo por «monto incompleto», los recordatorios piden solo lo que
+// falta (el faltante vigente, que el trabajador agrega al enviar) y los datos bancarios van por eso.
+describe("recordatorios con dinero de menos (B3-bis T23)", () => {
+  const saldo = { ...base.pago!, concepto: "saldo", monto: 500 };
+  const preventa = { adelantado: 500, saldo: 500, minimo: 300, a_devolver: 500 };
+
+  it("recordatorio_pago: «Recuerda transferir los $Y que faltan», CLABE por $Y y el resto antes del plazo", () => {
+    const { asunto, texto, r } = correo("recordatorio_pago", { datos: { pago_id: "p1" }, faltante_vigente: 100 });
+    expect(asunto).toBe("Recuerda subir tu comprobante · SK-01023");
+    expect(texto).toContain(`Recuerda transferir los ${pesos(100)} que faltan.`);
+    expect(texto).toContain(`Paga ${pesos(100)} a:`);
+    expect(texto).not.toContain(pesos(r.pago!.monto));
+    expect(texto).toContain(
+      `Sube el comprobante del resto en «Mi pedido» antes del ${fechaHora(r.pago!.vence_en!)}. Si no lo recibimos a tiempo, cancelamos tu pedido`,
+    );
+  });
+
+  it("recordatorio_pago sin faltante: igual que antes (el total)", () => {
+    const { texto, r } = correo("recordatorio_pago", { datos: { pago_id: "p1" } });
+    expect(texto).toContain(`Paga ${pesos(r.pago!.monto)} a:`);
+    expect(texto).not.toContain("que faltan");
+  });
+
+  it("recordatorio_pago sin poder subir: sigue siendo «escríbenos», sin CLABE, aunque falte dinero", () => {
+    const { completo, texto } = correo("recordatorio_pago", {
+      datos: { pago_id: "p1", sin_subida: true },
+      faltante_vigente: 100,
+    });
+    expect(texto).toContain("Ya no puedes subir comprobantes desde el sitio.");
+    expect(completo).not.toContain("CLABE");
+  });
+
+  it("recordatorio_liquidar: transferir los $Y que faltan de tu saldo, CLABE por $Y", () => {
+    const { texto, r } = correo("recordatorio_liquidar", { pago: saldo, preventa, faltante_vigente: 100 });
+    expect(texto).toContain(`Te quedan 2 días para transferir los ${pesos(100)} que faltan de tu saldo (vence el`);
+    expect(texto).toContain(`Paga ${pesos(100)} a:`);
+    expect(texto).not.toContain(`Paga ${pesos(r.pago!.monto)} a:`);
+  });
+
+  it("recordatorio_liquidar sin faltante: tu saldo completo", () => {
+    const { texto } = correo("recordatorio_liquidar", { pago: saldo, preventa });
+    expect(texto).toContain(`Te quedan 2 días para pagar tu saldo de ${pesos(500)} (vence el`);
+    expect(texto).toContain(`Paga ${pesos(500)} a:`);
+  });
+
+  it("gracia_liquidar: paga los $Y que faltan de tu saldo, CLABE por $Y", () => {
+    const { texto } = correo("gracia_liquidar", { pago: saldo, preventa, faltante_vigente: 100 });
+    expect(texto).toContain(`Paga los ${pesos(100)} que faltan de tu saldo o cancela y recupera lo que pagaste`);
+    expect(texto).toContain(`Paga ${pesos(100)} a:`);
+    expect(texto).not.toContain(`Paga ${pesos(500)}`);
+  });
+
+  it("gracia_liquidar sin faltante: tu saldo completo", () => {
+    const { texto } = correo("gracia_liquidar", { pago: saldo, preventa });
+    expect(texto).toContain(`Paga ${pesos(500)} o cancela y recupera lo que pagaste`);
+    expect(texto).toContain(`Paga ${pesos(500)} a:`);
+  });
+
+  it("comprobante_rechazado de «monto incompleto»: el faltante del aviso manda sobre el vigente", () => {
+    const { texto } = correo("comprobante_rechazado", {
+      datos: { pago_id: "p1", motivo: MOTIVO, vence_en: VENCE, intentos_restantes: 3, faltante: 40 },
+      faltante_vigente: 40,
+    });
+    expect(texto).toContain(`faltan ${pesos(40)}. Sube el comprobante del resto`);
+    expect(texto).not.toContain("No pudimos aceptar");
+  });
+});

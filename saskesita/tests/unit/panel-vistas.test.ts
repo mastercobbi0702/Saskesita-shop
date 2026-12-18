@@ -47,6 +47,8 @@ import { AccionesRonda } from "@/app/panel/validacion-pagos/_componentes/accione
 import { AdjuntarComprobante } from "@/app/panel/validacion-pagos/_componentes/adjuntar-comprobante";
 import { ExtenderEnBloque } from "@/app/panel/validacion-pagos/_componentes/extender-en-bloque";
 import { TarjetaEsperando } from "@/app/panel/validacion-pagos/_componentes/tarjeta-esperando";
+import { TarjetaRonda } from "@/app/panel/validacion-pagos/_componentes/tarjeta-ronda";
+import { HistorialRondas } from "@/app/panel/validacion-pagos/_componentes/historial-rondas";
 import { VisorComprobante } from "@/app/panel/validacion-pagos/_componentes/visor-comprobante";
 import { MarcarRecibida } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
@@ -322,6 +324,76 @@ describe("AccionesRonda · «Cuánto falta» mayor que 0 y menor que el total de
     expect(acciones.rechazarRevisionAction).toHaveBeenCalledWith(
       expect.objectContaining({ montoIncompleto: true, faltante: 100 }),
     );
+  });
+});
+
+// B3-bis T23 (c): cuando llega el comprobante del resto, el panel no espera el total otra vez
+// (la administradora podría rechazar un pago correcto): espera lo que falta según la regla única.
+describe("Por revisar · el comprobante del resto (B3-bis T23)", () => {
+  const previas = [
+    { ronda: 1, motivo_rechazo: "Llegaron $950.", tipo_rechazo: "monto_incompleto", revisado_en: "2026-12-01T18:00:00Z", faltante: 100 },
+    { ronda: 2, motivo_rechazo: "No se lee.", tipo_rechazo: "otro", revisado_en: "2026-12-02T18:00:00Z", faltante: null },
+  ];
+  const fila = (extra: Record<string, unknown> = {}) =>
+    ({
+      pago_id: "pg", pedido_id: "pd", numero: "SK-01000", concepto: "completo", monto: 1050, ronda: 3,
+      comprobantes: [], ronda_desde: new Date().toISOString(), rondas_rechazadas: 1, previas,
+      pedido_estado: "por_validar", la_clienta_cancelo: false, mismo_sha_otro_pedido: false, ...extra,
+    }) as never;
+  const RESTO = "Se esperan $100.00 (el resto; ya llegaron $950.00 en la ronda 1)";
+  const ronda = (f: never) => montar(AccionesRonda, { fila: f, tardio: false, esAdministradora: true, motivoNoReactivable: null });
+
+  it("TarjetaRonda: «Se esperan $Y (el resto; ya llegaron $X en la ronda n)», no el total", () => {
+    const t = texto(montar(TarjetaRonda, { fila: fila() }));
+    expect(t).toContain(`Pago de pedido · ${RESTO}`);
+    expect(t).not.toContain("$1,050.00");
+  });
+
+  it("TarjetaRonda sin faltante: sigue esperando el total", () => {
+    const t = texto(montar(TarjetaRonda, { fila: fila({ previas: [previas[1]] }) }));
+    expect(t).toContain("Pago de pedido · $1,050.00 esperado");
+    expect(t).not.toContain("Se esperan");
+  });
+
+  it("HistorialRondas: la ronda de «monto incompleto» dice cuánto faltaba", () => {
+    const t = texto(montar(HistorialRondas, { previas }));
+    expect(t).toMatch(/Ronda 1 .*monto incompleto \(no gasta intento\) · Faltaban \$100\.00: Llegaron \$950\./);
+    expect(t).not.toMatch(/Ronda 2 [^R]*Faltaban/);
+  });
+
+  it("AccionesRonda: «¿El monto coincide? Se esperan $Y (el resto…)» y aprueba con el total del pago", async () => {
+    let a = ronda(fila());
+    pulsar(a, "✓ Aprobar");
+    a = ronda(fila());
+    expect(texto(a)).toContain(`¿El monto coincide? ${RESTO}`);
+    expect(texto(a)).not.toContain("Se esperaban");
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(expect.objectContaining({ montoRecibido: 1050 }));
+  });
+
+  it("AccionesRonda: si no coincide, captura lo de esta ronda y le suma lo que ya llegó", async () => {
+    let a = ronda(fila());
+    pulsar(a, "✓ Aprobar");
+    a = ronda(fila());
+    (props(campos(a, "input", (p) => p.type === "checkbox")[0]).onChange as (e: unknown) => void)({
+      target: { checked: false },
+    });
+    a = ronda(fila());
+    expect(texto(a)).toContain("Monto recibido en esta ronda");
+    escribir(campos(a, "input", (p) => p.type === "number")[0], "100");
+    a = ronda(fila());
+    expect(texto(a)).toContain("✓ Cuadra con lo esperado.");
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(expect.objectContaining({ montoRecibido: 1050 }));
+  });
+
+  it("AccionesRonda sin faltante: «Se esperaban $total» y el monto recibido es el total", () => {
+    let a = ronda(fila({ previas: [] }));
+    pulsar(a, "✓ Aprobar");
+    a = ronda(fila({ previas: [] }));
+    expect(texto(a)).toContain("¿El monto coincide? Se esperaban $1,050.00");
   });
 });
 

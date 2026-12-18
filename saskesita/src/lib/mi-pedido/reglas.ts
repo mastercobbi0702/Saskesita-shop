@@ -28,13 +28,38 @@ export function ofreceMixto(m: MixtoAtrasado | null, ahora: number = Date.now())
   return !m.cargo || (m.cargo.estado === "pendiente" && haVencido(m.cargo.vence_en, ahora));
 }
 
+/** Una ronda ya revisada (o una fila de `comprobantes`): lo que la regla de «lo que falta» mira. */
+export interface RondaRevisada {
+  ronda: number;
+  /** Solo cuentan las rechazadas; sin estado (el historial del panel solo trae rechazadas), también. */
+  estado?: string;
+  faltante: number | null;
+}
+
 /**
- * Lo que faltó en el último comprobante, si se rechazó por «monto incompleto» (0047 §9,
- * B3-bis T21); 0 en cualquier otro caso.
+ * Regla única de «lo que falta» (B3-bis T23): la ronda rechazada más reciente que tenga
+ * `faltante` (de «monto incompleto»), aunque después haya rondas rechazadas por otro motivo;
+ * si una posterior también fue de «monto incompleto», manda la suya. Sin ninguna así, null.
+ * No depende del orden: sirve igual con las rondas de `mi_pedido` y con filas de comprobantes.
+ * La usan «Mi pedido», los correos de pago (al enviarse, `src/lib/avisos/faltante.ts`) y el panel.
  */
+export function rondaConFaltante<T extends RondaRevisada>(rondas: readonly T[]): T | null {
+  let vigente: T | null = null;
+  for (const r of rondas) {
+    if ((r.estado ?? "rechazado") !== "rechazado" || !(Number(r.faltante ?? 0) > 0)) continue;
+    if (!vigente || r.ronda > vigente.ronda) vigente = r;
+  }
+  return vigente;
+}
+
+/** Lo que falta del pago según la regla única (B3-bis T23); 0 si no falta nada. */
+export function faltanteVigente(rondas: readonly RondaRevisada[]): number {
+  return Number(rondaConFaltante(rondas)?.faltante ?? 0);
+}
+
+/** Lo que falta del pago vigente de «Mi pedido» (0047 §9 y la regla única de B3-bis T23). */
 export function faltanteDe(pago: PagoMiPedido): number {
-  const ultima = pago.rondas_previas.at(-1);
-  return ultima?.estado === "rechazado" ? Number(ultima.faltante ?? 0) : 0;
+  return faltanteVigente(pago.rondas_previas);
 }
 
 /**

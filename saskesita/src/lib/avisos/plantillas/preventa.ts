@@ -62,28 +62,36 @@ export const preventa_llego_pagada: Plantilla = (r) => ({
   parrafos: [`Tu ${productos(r)} ya está en la tienda y está pagada. Te la enviamos pronto.`],
 });
 
+/**
+ * B3-bis T23: si un comprobante del saldo se rechazó por «monto incompleto», lo que falta (regla
+ * única, como «Mi pedido»; lo agrega el trabajador al enviar). 0 si no falta nada.
+ */
+const faltaDelSaldo = (r: Render) => Number(r.faltante_vigente ?? 0);
+
 export const recordatorio_liquidar: Plantilla = (r) => {
   const p = preventaDe(r);
+  const falta = faltaDelSaldo(r);
   return {
     asunto: `Te quedan 2 días para pagar tu saldo · ${num(r)}`,
     titulo: "Tu saldo vence pronto",
     parrafos: sinVacios([
-      `Te quedan 2 días para pagar tu saldo de ${pesos(p.saldo)} (vence el ${fin(r.pago?.vence_en)}).`,
+      `Te quedan 2 días para ${falta > 0 ? `transferir los ${pesos(falta)} que faltan de tu saldo` : `pagar tu saldo de ${pesos(p.saldo)}`} (vence el ${fin(r.pago?.vence_en)}).`,
       `Si ya no la quieres, todavía puedes cancelar y recuperar lo que pagaste (${pesos(p.a_devolver)}).`,
-      datosParaPagar(r),
+      datosParaPagar(r, falta > 0 ? falta : undefined),
     ]),
   };
 };
 
 export const gracia_liquidar: Plantilla = (r) => {
   const p = preventaDe(r);
+  const falta = faltaDelSaldo(r);
   return {
     asunto: `Tu plazo venció: tienes 3 días de gracia · ${num(r)}`,
     titulo: "Empiezan tus días de gracia",
     parrafos: sinVacios([
-      `Tu plazo venció, pero tienes 3 días de gracia, hasta el ${fin(r.pago?.gracia_hasta)}. Paga ${pesos(p.saldo)} o cancela y recupera lo que pagaste (${pesos(p.a_devolver)}).`,
+      `Tu plazo venció, pero tienes 3 días de gracia, hasta el ${fin(r.pago?.gracia_hasta)}. Paga ${falta > 0 ? `los ${pesos(falta)} que faltan de tu saldo` : pesos(p.saldo)} o cancela y recupera lo que pagaste (${pesos(p.a_devolver)}).`,
       `Si no haces ninguna de las dos cosas, la preventa se cancela y ${pierdes(r)}.`,
-      datosParaPagar(r),
+      datosParaPagar(r, falta > 0 ? falta : undefined),
     ]),
   };
 };

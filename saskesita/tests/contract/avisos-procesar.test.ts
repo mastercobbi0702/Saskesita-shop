@@ -46,12 +46,25 @@ function aviso(cambios: Record<string, unknown> = {}) {
   };
 }
 
-function fakeAdmin(avisos: unknown[]) {
+/** Comprobantes del pago que lee el trabajador para el faltante vigente (B3-bis T23). */
+type FilaComprobante = { ronda: number; estado_revision: string; faltante: number | null };
+
+function fakeAdmin(avisos: unknown[], comprobantes: FilaComprobante[] = [], errorComprobantes: unknown = null) {
+  const lecturas: { tabla: string; columnas: string; filtro: [string, unknown] }[] = [];
   return {
     // `_args` tipa el 2.º argumento de mock.calls (tsc revisa también tests/).
     rpc: vi.fn(async (fn: string, _args?: Record<string, unknown>) =>
       fn === "tomar_avisos" ? { data: avisos, error: null } : { data: { ok: true }, error: null },
     ),
+    lecturas,
+    from: vi.fn((tabla: string) => ({
+      select: (columnas: string) => ({
+        eq: async (columna: string, valor: unknown) => {
+          lecturas.push({ tabla, columnas, filtro: [columna, valor] });
+          return errorComprobantes ? { data: null, error: errorComprobantes } : { data: comprobantes, error: null };
+        },
+      }),
+    })),
   };
 }
 const llamadas = (sb: ReturnType<typeof fakeAdmin>, fn: string) =>
@@ -252,5 +265,61 @@ describe("procesarAvisos · contrato", () => {
     expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 1 });
     expect(f).not.toHaveBeenCalled();
     expect(llamadas(sb, "marcar_aviso")[0].p_resultado).toBe("error");
+  });
+});
+
+// B3-bis T23 (b): el `render` lo congela la BD sin el faltante vigente; el trabajador lo agrega al
+// enviar, leyendo los comprobantes del pago con la regla única de «Mi pedido» y del panel.
+describe("procesarAvisos · faltante vigente en los correos que piden pagar (B3-bis T23)", () => {
+  const recordatorio = () =>
+    aviso({
+      tipo: "recordatorio_pago",
+      datos: { pago_id: "pg1" },
+      render: renderCompleto({ tipo: "recordatorio_pago", datos: { pago_id: "pg1" } }),
+    });
+  const incompletoYOtro: FilaComprobante[] = [
+    { ronda: 1, estado_revision: "rechazado", faltante: 100 },
+    { ronda: 2, estado_revision: "rechazado", faltante: null },
+  ];
+
+  it("recordatorio_pago tras un «monto incompleto» y otro rechazo: pide solo lo que falta", async () => {
+    const sb = fakeAdmin([recordatorio()], incompletoYOtro);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
+    expect(sb.lecturas).toEqual([
+      { tabla: "comprobantes", columnas: "ronda, estado_revision, faltante", filtro: ["pago_id", "pg1"] },
+    ]);
+    const cuerpo = JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(cuerpo.text).toContain("Recuerda transferir los $100.00 que faltan.");
+    expect(cuerpo.text).toContain("Paga $100.00 a:");
+    expect(cuerpo.text).not.toContain("Paga $600.00");
+  });
+
+  it("sin rechazos de «monto incompleto», el recordatorio pide el total", async () => {
+    crearClienteAdminMock.mockReturnValue(fakeAdmin([recordatorio()], [{ ronda: 1, estado_revision: "rechazado", faltante: null }]));
+    const f = resend(200);
+    await procesarAvisos();
+    const cuerpo = JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(cuerpo.text).toContain("Paga $600.00 a:");
+    expect(cuerpo.text).not.toContain("que faltan");
+  });
+
+  it("si no puede leer los comprobantes no manda el total: marca error y se reintenta", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const sb = fakeAdmin([recordatorio()], [], { code: "57014", message: "x" });
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 1 });
+    expect(f).not.toHaveBeenCalled();
+    expect(llamadas(sb, "marcar_aviso")[0]).toMatchObject({ p_resultado: "error" });
+  });
+
+  it("los avisos que no piden pagar no leen comprobantes", async () => {
+    const sb = fakeAdmin([aviso()], incompletoYOtro);
+    crearClienteAdminMock.mockReturnValue(sb);
+    resend(200);
+    await procesarAvisos();
+    expect(sb.from).not.toHaveBeenCalled();
   });
 });

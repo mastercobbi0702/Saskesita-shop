@@ -406,3 +406,78 @@ describe("«Mi pedido» · monto incompleto con intentos (B3-bis T22)", () => {
     expect(correo).toEqual([avisoRechazo(h)]);
   });
 });
+
+// B3-bis T23 (a): regla única de «lo que falta». Si la ronda 1 fue «faltan $100» y la ronda 2 (el
+// comprobante de esos $100) se rechazó por otro motivo, «Mi pedido» y el correo dicen el motivo y
+// siguen pidiendo solo los $100, no el total con la CLABE por $1,050.
+describe("«Mi pedido» · monto incompleto y luego otro rechazo (B3-bis T23)", () => {
+  const BANCO = { banco: "Banco de Prueba", clabe: "000000000000000000", titular: "Titular de Prueba" };
+  const NO_SE_LEE = "La imagen no se lee.";
+  /** Ronda 1: «monto incompleto» por $100; ronda 2: rechazada por otro motivo (gasta 1 intento). */
+  const incompletoYOtro = (restantes = 2, extra: Partial<PagoMiPedido> = {}) =>
+    pago(restantes, {
+      rondas_previas: [
+        ...rechazos(1, MOTIVO, 100),
+        { ronda: 2, estado: "rechazado", motivo_rechazo: NO_SE_LEE, revisado_en: "2026-12-02T18:00:00Z", faltante: null },
+      ],
+      ...extra,
+    });
+  const AVISO = (cuando: string, quedan = "Te quedan 2 intentos.") =>
+    `No pudimos aceptar tu comprobante: ${NO_SE_LEE} Recibimos $950.00; faltan $100.00. Sube el comprobante del resto antes del ${cuando}. ${quedan}`;
+  /** El correo del rechazo de la ronda 2: el aviso no trae faltante; el trabajador agrega el vigente. */
+  const correoRonda2 = (datos: Record<string, unknown>, extra: Partial<ReturnType<typeof renderCompleto>> = {}) =>
+    PLANTILLAS.comprobante_rechazado(
+      renderCompleto({
+        tipo: "comprobante_rechazado",
+        pago: { ...renderCompleto().pago!, monto: 1050, vence_en: VENCE },
+        datos: { pago_id: "p1", motivo: NO_SE_LEE, ...datos },
+        faltante_vigente: 100,
+        ...extra,
+      }),
+      "https://saskesitashop.com.mx",
+    );
+
+  it("pedido abierto: el motivo de la ronda 2 y que siguen faltando $100, con sus intentos", () => {
+    const h = html({ pago: incompletoYOtro(), datos_bancarios: BANCO });
+    expect(avisoRechazo(h)).toBe(AVISO(fechaHoraCentro(VENCE)));
+  });
+
+  it("pedido abierto: transfiere $100 y los datos bancarios van por $100, no por $1,050", () => {
+    const h = html({ pago: incompletoYOtro(), datos_bancarios: BANCO });
+    expect(h).toMatch(/Transfiere <b[^>]*>\$100\.00<\/b>/);
+    expect(h).toContain('data-que="Monto" data-copia="100.00"');
+    expect(h).not.toContain("$1,050.00");
+  });
+
+  it("el correo del rechazo de la ronda 2 dice lo mismo que «Mi pedido» y pide pagar $100", () => {
+    const h = html({ pago: incompletoYOtro(), datos_bancarios: BANCO });
+    const c = correoRonda2({ vence_en: VENCE, intentos_restantes: 2 });
+    expect(c.parrafos.slice(0, 2).join(" ")).toBe(avisoRechazo(h));
+    expect(c.parrafos[2]).toContain("Paga $100.00 a:");
+    expect(c.parrafos.join(" ")).not.toContain("$1,050.00");
+    expect(c.asunto).toBe("Necesitamos otro comprobante · SK-01023");
+  });
+
+  it("sin intentos (3 rechazos más): el motivo, cuánto falta y el tercer rechazo, igual en el correo y sin CLABE", () => {
+    const h = html({ pago: incompletoYOtro(0, { puede_subir: false, motivo_no_subir: "LIMITE_COMPROBANTES" }) });
+    expect(avisoRechazo(h)).toBe(`No pudimos aceptar tu comprobante: ${NO_SE_LEE} Recibimos $950.00; faltan $100.00.`);
+    const c = correoRonda2({ vence_en: VENCE, intentos_restantes: 0 });
+    expect(c.parrafos).toEqual([
+      `No pudimos aceptar tu comprobante: ${NO_SE_LEE}`,
+      "Recibimos $950.00; faltan $100.00.",
+      tercerRechazoMiPedido(h),
+    ]);
+    expect(c.parrafos.slice(0, 2).join(" ")).toBe(avisoRechazo(h));
+    expect(c.parrafos.join(" ")).not.toContain("CLABE");
+  });
+
+  it("tardío con intentos: lo mismo con la ventana del tardío, en «Mi pedido» y en el correo", () => {
+    const h = cancelado("plazo", incompletoYOtro(2, { vence_en: VENCIO }));
+    expect(avisoRechazo(h)).toBe(AVISO(fechaHoraCentro(TARDIO)));
+    const c = correoRonda2(
+      { intentos_restantes: 2, tardio: true, tardio_hasta: TARDIO },
+      { pedido: { ...renderCompleto().pedido!, estado: "cancelado", cancelado_origen: "plazo" } },
+    );
+    expect(c.parrafos.join(" ")).toBe(avisoRechazo(h));
+  });
+});

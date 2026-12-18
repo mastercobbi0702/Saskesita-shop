@@ -108,6 +108,12 @@ export interface Render {
   };
   saldo: { monto: number; expira_en: string } | null;
   tiempos_entrega: { paqueteria?: Record<string, { min: number; max: number }>; acapulco?: string } | null;
+  /**
+   * B3-bis T23: lo que falta del pago del aviso si un comprobante se rechazó por «monto incompleto»
+   * (regla única de `src/lib/mi-pedido/reglas.ts`). No lo congela la BD: lo agrega el trabajador al
+   * enviar (`src/lib/avisos/faltante.ts`), solo en los correos que piden pagar. Sin él, no falta nada.
+   */
+  faltante_vigente?: number;
 }
 
 export interface Contenido {

@@ -154,8 +154,9 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
   const limite = !enRevision && !pago.puede_subir && pago.motivo_no_subir === "LIMITE_COMPROBANTES";
   if (!enRevision && !pago.puede_subir && !limite) return null;
 
-  // Si el último rechazo fue de «monto incompleto», dice cuánto falta (§4.6), como el correo: sin
-  // poder subir, solo eso (B3-bis T21); con intentos, que suba el comprobante del resto (B3-bis T22).
+  // Si falta dinero (regla única de B3-bis T23: el «monto incompleto» más reciente, aunque después
+  // haya otro rechazo), dice cuánto falta (§4.6), como el correo: sin poder subir, solo eso (B3-bis
+  // T21); con intentos, que suba el comprobante del resto (B3-bis T22).
   const faltante = faltanteDe(pago);
   // B3-bis T22: con dinero de menos se le pide solo lo que falta, no el total otra vez.
   const porPagar = porPagarAhora(pago);
@@ -176,10 +177,11 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
       ? "si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor."
       : "te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.";
   // Sin intentos (3 rechazos u 8 comprobantes) ya no se le pide subir otro (A/H3).
+  // B3-bis T23: si el último rechazo fue por otro motivo, primero ese motivo y luego lo que sigue faltando.
+  const ultimaFalto = Number(ultima?.faltante ?? 0) > 0;
   const rechazo = [
-    faltante > 0
-      ? `Recibimos ${pesos(pago.monto - faltante)}; faltan ${pesos(faltante)}.`
-      : noAceptado(ultima?.motivo_rechazo ?? null),
+    !ultimaFalto && noAceptado(ultima?.motivo_rechazo ?? null),
+    faltante > 0 && `Recibimos ${pesos(pago.monto - faltante)}; faltan ${pesos(faltante)}.`,
     !limite &&
       hasta &&
       `${faltante > 0 ? "Sube el comprobante del resto" : "Sube otro"} antes del ${fechaHoraCentro(hasta)}.`,

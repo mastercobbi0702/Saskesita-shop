@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 
+import { conFaltante } from "@/lib/avisos/faltante";
 import { PLANTILLAS, type TipoAviso } from "@/lib/avisos/plantillas";
 import { componer, type Render } from "@/lib/avisos/plantillas/componer";
 import { tokenDeAviso } from "@/lib/avisos/token-aviso";
@@ -51,6 +52,9 @@ async function enviarUno(sb: Cliente, aviso: Aviso): Promise<Resultado> {
     return "descartado";
   }
   try {
+    // B3-bis T23: con dinero de menos, el rechazo y los recordatorios piden solo lo que falta.
+    // Antes de registrar el enlace: si no se puede leer, no queda nada a medias.
+    const conLoQueFalta = await conFaltante(sb, render);
     let enlace: string | null = null;
     if (aviso.para === "clienta" && aviso.pedido_id && !SIN_ENLACE.has(aviso.tipo)) {
       const token = tokenDeAviso(aviso.id);
@@ -64,7 +68,7 @@ async function enviarUno(sb: Cliente, aviso: Aviso): Promise<Resultado> {
         throw new Error(`registrar_acceso_aviso ${error?.code ?? "sin_acceso"}`);
       enlace = `${sitio()}/p/${token}`;
     }
-    const correo = componer(plantilla(render, sitio()), render, {
+    const correo = componer(plantilla(conLoQueFalta, sitio()), conLoQueFalta, {
       enlace,
       sitio: sitio(),
       paraTienda: aviso.para === "tienda",

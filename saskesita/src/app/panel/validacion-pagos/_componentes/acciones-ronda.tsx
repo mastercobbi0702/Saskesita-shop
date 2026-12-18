@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { avisoDelRechazo } from "@/lib/comprobantes/revision";
+import { avisoDelRechazo, restoDeRonda } from "@/lib/comprobantes/revision";
 import {
   aprobarRevisionAction,
   cerrarRevisionSinAvisoAction,
@@ -69,6 +69,10 @@ export function AccionesRonda({
     vista.current?.focus();
   }, [abierto]);
 
+  // B3-bis T23: tras un rechazo de «monto incompleto», esta ronda trae el resto: se espera eso y,
+  // si se captura lo recibido, es lo de esta ronda (se le suma lo que ya llegó: la BD pide el total).
+  const resto = restoDeRonda(fila);
+
   const base = {
     pagoId: fila.pago_id,
     pedidoId: fila.pedido_id,
@@ -81,8 +85,10 @@ export function AccionesRonda({
   }
 
   function aprobar(modo: ModoAprobacion) {
-    const monto = coincide ? fila.monto : Number(recibido);
-    if (!Number.isFinite(monto) || monto <= 0) return avisar("Escribe el monto que recibiste.");
+    const capturado = Number(recibido);
+    if (!coincide && (!Number.isFinite(capturado) || capturado <= 0)) return avisar("Escribe el monto que recibiste.");
+    // En centavos, como la BD (aprobar_revision rechaza un monto con más de 2 decimales).
+    const monto = coincide ? fila.monto : resto ? Math.round((resto.yaLlego + capturado) * 100) / 100 : capturado;
     // B3 T11 (A/H12): reactivar o compensar pide la fecha; la BD también la exige (0047 §7).
     if ((tardio || modo === "registrar_y_compensar") && !fechaTransferencia)
       return avisar(mensajeDeError("FALTA_FECHA_TRANSFERENCIA"));
@@ -142,11 +148,11 @@ export function AccionesRonda({
         </p>
         <label className="flex items-center gap-2 text-sm text-tinta">
           <input type="checkbox" checked={coincide} onChange={(e) => setCoincide(e.target.checked)} />
-          ¿El monto coincide? Se esperaban {pesos(fila.monto)}
+          ¿El monto coincide? {resto ? resto.texto : `Se esperaban ${pesos(fila.monto)}`}
         </label>
         {!coincide ? (
           <label className="block">
-            <span className={CLASES.etiqueta}>Monto recibido</span>
+            <span className={CLASES.etiqueta}>{resto ? "Monto recibido en esta ronda" : "Monto recibido"}</span>
             <input
               type="number"
               inputMode="decimal"
@@ -158,9 +164,9 @@ export function AccionesRonda({
             />
           </label>
         ) : null}
-        {!coincide && textoCuadre(fila.monto, Number(recibido)) ? (
+        {!coincide && textoCuadre(resto?.monto ?? fila.monto, Number(recibido)) ? (
           <p role="status" className="text-xs text-gris">
-            {textoCuadre(fila.monto, Number(recibido))}
+            {textoCuadre(resto?.monto ?? fila.monto, Number(recibido))}
           </p>
         ) : null}
         <label className="block">

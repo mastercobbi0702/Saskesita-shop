@@ -157,3 +157,78 @@ describe("contra entrega con punto de entrega", () => {
     expect(t.split("Zócalo de Acapulco").length - 1).toBe(1);
   });
 });
+
+// B3-bis T23 (d): con dinero de menos, el resumen cuadra. Total = Pagado + Recibido, por
+// confirmar + Por pagar ahora (+ Saldo posterior mientras la preventa aún no llega), y cada
+// renglón dice algo cierto: con el saldo ya por liquidar, no es «posterior».
+describe("el resumen cuadra con dinero de menos (B3-bis T23)", () => {
+  const cifra = (h: string, k: string) => {
+    const m = new RegExp(`<dt[^>]*>${k}</dt><dd[^>]*>\\$([\\d,.]+)</dd>`).exec(h);
+    return m ? Number(m[1].replace(/,/g, "")) : 0;
+  };
+  const saldoPosterior = (h: string) => {
+    const m = /<span>Saldo posterior<\/span><b>\$([\d,.]+)<\/b>/.exec(h);
+    return m ? Number(m[1].replace(/,/g, "")) : 0;
+  };
+  const suma = (h: string) =>
+    cifra(h, "Pagado") + cifra(h, "Recibido, por confirmar") + cifra(h, "Por pagar ahora") + saldoPosterior(h);
+  /** Ronda 1 de «monto incompleto» (faltan $100) y ronda 2 rechazada por otro motivo. */
+  const rondas = [
+    { ronda: 1, estado: "rechazado", motivo_rechazo: "Llegaron $950.", revisado_en: "2026-11-29T10:00:00Z", faltante: 100 },
+    { ronda: 2, estado: "rechazado", motivo_rechazo: "No se lee.", revisado_en: "2026-11-30T10:00:00Z", faltante: null },
+  ] as PagoMiPedido["rondas_previas"];
+  const renglonPreventa = {
+    ...base.renglones[0], es_preventa: true, precio_unitario: 1000, anticipo_monto: 500, saldo_monto: 500,
+  };
+
+  it("contado: Total = Pagado + Recibido, por confirmar ($950) + Por pagar ahora ($100)", () => {
+    const h = html({ ...base, pago: pago({ rondas_previas: rondas }) } as MiPedido);
+    expect(cifra(h, "Recibido, por confirmar")).toBe(950);
+    expect(cifra(h, "Por pagar ahora")).toBe(100);
+    expect(cifra(h, "Total")).toBe(1050);
+    expect(suma(h)).toBe(cifra(h, "Total"));
+  });
+
+  it("anticipo de preventa: la suma cuadra con el saldo posterior", () => {
+    const mi = {
+      ...base, tipo: "preventa", renglones: [renglonPreventa],
+      totales: { ...base.totales, subtotal: 1000, total: 1200, por_pagar_ahora: 700 },
+      pago: pago({ concepto: "anticipo", monto: 700, rondas_previas: rondas }),
+    } as MiPedido;
+    const h = html(mi);
+    expect(cifra(h, "Recibido, por confirmar")).toBe(600);
+    expect(cifra(h, "Por pagar ahora")).toBe(100);
+    expect(saldoPosterior(h)).toBe(500);
+    expect(suma(h)).toBe(1200);
+  });
+
+  it("saldo de preventa ya por liquidar: «Liquida $100», sin «Saldo posterior», y la suma cuadra", () => {
+    const mi = {
+      ...base, estado: "preventa_anticipo", paso: "liquidar", tipo: "preventa", renglones: [renglonPreventa],
+      totales: { ...base.totales, subtotal: 1000, total: 1200, pagado: 700, por_pagar_ahora: 500 },
+      pago: pago({ concepto: "saldo", monto: 500, rondas_previas: rondas }),
+    } as MiPedido;
+    const h = html(mi);
+    expect(h).toContain("¡Llegó! Liquida $100.00");
+    expect(h).not.toContain("Saldo posterior");
+    expect(cifra(h, "Recibido, por confirmar")).toBe(400);
+    expect(suma(h)).toBe(1200);
+  });
+
+  it("saldo de preventa sin faltante: tampoco lo llama «posterior», y la suma cuadra", () => {
+    const mi = {
+      ...base, estado: "preventa_anticipo", paso: "liquidar", tipo: "preventa", renglones: [renglonPreventa],
+      totales: { ...base.totales, subtotal: 1000, total: 1200, pagado: 700, por_pagar_ahora: 500 },
+      pago: pago({ concepto: "saldo", monto: 500 }),
+    } as MiPedido;
+    const h = html(mi);
+    expect(h).not.toContain("Saldo posterior");
+    expect(suma(h)).toBe(1200);
+  });
+
+  it("sin faltante no hay renglón «Recibido, por confirmar»", () => {
+    const h = html(base);
+    expect(h).not.toContain("Recibido, por confirmar");
+    expect(suma(h)).toBe(1050);
+  });
+});

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { etiquetaConcepto, fechaHoraPanel, intentoDe, semaforoRonda } from "@/lib/comprobantes/revision";
+import { etiquetaConcepto, fechaHoraPanel, intentoDe, restoDeRonda, semaforoRonda } from "@/lib/comprobantes/revision";
 import type { FilaRonda } from "@/lib/datos/comprobantes-admin";
 import { pesos } from "@/lib/formato";
 import { DatosClienta } from "./datos-clienta";
@@ -25,11 +25,20 @@ export function TarjetaRonda({
   numerosMismoArchivo?: string[];
 }) {
   const semaforo = semaforoRonda(fila.ronda_desde);
+  // B3-bis T23: tras un rechazo de «monto incompleto», esta ronda trae el resto, no el total.
+  const resto = restoDeRonda(fila);
   return (
     <li data-semaforo={semaforo} className={`rounded-md border p-5 ${ESTILO[semaforo]}`}>
       <DatosClienta fila={fila} />
       <p className="text-sm text-tinta">
-        {etiquetaConcepto(fila.concepto)} · <span className="font-mono">{pesos(fila.monto)}</span> esperado
+        {etiquetaConcepto(fila.concepto)} ·{" "}
+        {resto ? (
+          resto.texto
+        ) : (
+          <>
+            <span className="font-mono">{pesos(fila.monto)}</span> esperado
+          </>
+        )}
       </p>
       {/* Rojo AA también sobre el fondo del semáforo rojo (#fbedec); `text-rojo` no llega a 4.5:1. */}
       {fila.la_clienta_cancelo ? (

@@ -38,6 +38,8 @@ export interface RondaPrevia {
   motivo_rechazo: string | null;
   tipo_rechazo: string | null;
   revisado_en: string | null;
+  /** Lo que faltó en un rechazo de «monto incompleto» (null en los demás; B3-bis T23). */
+  faltante: number | null;
 }
 
 /** Lo común a las tarjetas de Por revisar, Pagos tardíos y Esperando pago. */
@@ -126,7 +128,7 @@ async function rondasPrevias(
   if (pagoIds.length === 0) return mapa;
   const { data, error } = await sb
     .from("comprobantes")
-    .select("pago_id, ronda, motivo_rechazo, tipo_rechazo, revisado_en")
+    .select("pago_id, ronda, motivo_rechazo, tipo_rechazo, revisado_en, faltante")
     .in("pago_id", pagoIds)
     .eq("estado_revision", "rechazado")
     .order("ronda");
@@ -139,6 +141,7 @@ async function rondasPrevias(
         motivo_rechazo: c.motivo_rechazo,
         tipo_rechazo: c.tipo_rechazo,
         revisado_en: c.revisado_en,
+        faltante: c.faltante,
       });
     }
     mapa.set(c.pago_id, lista);
