@@ -16,13 +16,15 @@
  * Además (nota del orquestador): cancelar desde el panel con lo de existencia
  * ya fuera ofrece solo las causas de en camino (7.3 y 7.4) y no repone esas
  * piezas al momento: siguen el camino de «Paquete por volver» (D11); ya
- * entregadas, el pedido no se cancela desde ahí (van por la devolución).
+ * entregadas, el pedido no se cancela desde ahí (van por la devolución). Con
+ * una devolución de esas piezas abierta tampoco (DEVOLUCION_ABIERTA): cancelado
+ * el pedido, nadie podría recibirla ni cerrarla.
  *
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
-import { credencialesPresentes } from "../helpers/entorno";
+import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import {
   codigoDe,
   compensacionesDe,
@@ -234,6 +236,14 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
 
   it("6 · recibida: compensación parcial por lo de existencia, la preventa sigue viva y el inventario sube 1", async () => {
     const p = await mixto();
+    // Un mixto nunca lleva descuento: los cupones no aplican con preventa (CUPON_NO_APLICA_PREVENTA,
+    // 0046 crear_pedido). El prorrateo de COH-06 aquí siempre es × 1; la prueba lo deja dicho.
+    const [ped] = await sql<{ descuento: string }>("select descuento::text from public.pedidos where id = $1", [p.id]);
+    expect(Number(ped.descuento)).toBe(0);
+    await expect(
+      pedir([{ precio: 300 }, { precio: 100, preventa: true }], { cupon: `${MARCA}-h8-no-aplica` }),
+      "un cupón con preventa se rechaza antes de buscarlo",
+    ).rejects.toThrow(/CUPON_NO_APLICA_PREVENTA/);
     const antes = await inventarioDe(p.varianteIds[0]);
     const { devolucion_id: id } = datos<{ devolucion_id: string }>(await solicitar(p));
 
@@ -248,7 +258,7 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
     expect(r).toMatchObject({ ok: true, estado: "compensada", total: false });
     expect(await estadoDe(p.id)).toBe("preventa_anticipo");
     const comps = (await compensacionesDe(p.id)).filter((c) => !["cancelada", "sin_efecto"].includes(c.estado));
-    // COH-06: solo esas piezas, sin envío y con el descuento del pedido prorrateado (aquí no hay descuento).
+    // COH-06: solo esas piezas y sin envío (el descuento prorrateado es 0, ver arriba).
     expect(comps.map((c) => `${c.causa}:${c.monto_de_pago}`)).toEqual(["revocacion:300"]);
     expect(comps[0].devolucion_id).toBe(id);
     const renglones = await sql<{ id: string; cancelado: boolean }>(
@@ -332,6 +342,24 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
     expect(r.ok).toBe(true);
     // Todo el pedido (pedido_item_ids null) y sin la ventana de lo de existencia: entregado_en aún no existe.
     expect(await devolucionDe(r.devolucion_id)).toEqual({ estado: "solicitada", tipo: "revocacion", pedido_item_ids: null });
+
+    // Y al revés: lo de existencia recién recibido no alarga la ventana; con entregado_en vencido, FUERA_DE_PLAZO.
+    const q = await mixto();
+    datos(await yaLasRecibi(q));
+    await sql(
+      `update public.pedidos set estado = 'entregado', guia_tracking = 'GUIA-H8-PV2',
+              entregado_en = now() - interval '15 days' where id = $1`,
+      [q.id],
+    );
+    const [{ cerrada }] = await sql<{ cerrada: boolean }>(
+      `select public._devolver_hasta(entregado_en) < now()
+              and public._devolver_hasta(existencia_entregada_en) > now() as cerrada
+         from public.pedidos where id = $1`,
+      [q.id],
+    );
+    expect(cerrada).toBe(true);
+    expect(codigoDe(await solicitar(q))).toBe("FUERA_DE_PLAZO");
+    expect(codigoDe(await registrar(q))).toBe("FUERA_DE_PLAZO");
   }, 120_000);
 
   describe("cancelar desde el panel con lo de existencia ya fuera (nota del orquestador)", () => {
@@ -386,6 +414,26 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
       expect(codigoDe(await cancelar(jefa, p, "paquete_regreso"))).toBe("PEDIDO_ESTADO_NO_VALIDABLE");
       expect(codigoDe(await cancelar(jefa, p, "error_inventario"))).toBe("PEDIDO_ESTADO_NO_VALIDABLE");
       expect(await estadoDe(p.id)).toBe("preventa_anticipo");
+    }, 120_000);
+
+    it("14 · con una devolución de lo de existencia abierta no se cancela: primero se recibe o se rechaza", async () => {
+      const p = await mixto();
+      const { devolucion_id: id } = datos<{ devolucion_id: string }>(await solicitar(p));
+
+      expect(codigoDe(await cancelar(jefa, p, "paquete_regreso"))).toBe("DEVOLUCION_ABIERTA");
+      expect(codigoDe(await cancelar(jefa, p, "paquete_perdido"))).toBe("DEVOLUCION_ABIERTA");
+      // Las reglas de antes van primero: la causa y el rol.
+      expect(codigoDe(await cancelar(jefa, p, "error_inventario"))).toBe("CAUSA_NO_APLICA");
+      expect(codigoDe(await cancelar(auxiliar, p, "paquete_regreso"))).toBe("ROL_INSUFICIENTE");
+      expect(await estadoDe(p.id)).toBe("preventa_anticipo");
+      expect((await devolucionDe(id)).estado).toBe("solicitada");
+
+      // Ya cerrada, no estorba.
+      datos(
+        await jefa.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: "sin_empaque", p_nota: null }),
+      );
+      datos(await cancelar(jefa, p, "paquete_regreso"));
+      expect(await estadoDe(p.id)).toBe("cancelado");
     }, 120_000);
 
     it("13 · sin lo de existencia enviado todo sigue igual: causas de antes del envío y se repone al momento", async () => {

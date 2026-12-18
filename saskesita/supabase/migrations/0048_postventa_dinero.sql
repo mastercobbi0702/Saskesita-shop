@@ -548,7 +548,10 @@ grant execute on function public.paquetes_por_volver() to authenticated;
 --          (§2.2) no las repone hasta que vuelvan. Ya entregadas
 --          (existencia_entregada_en), no se cancela desde aquí, igual que un
 --          entregado: esas piezas van por la devolución y la preventa por la
---          zona Preventa o por la cancelación de la clienta (T&C 8.2).
+--          zona Preventa o por la cancelación de la clienta (T&C 8.2). Con una
+--          revocación de esas piezas solicitada tampoco (DEVOLUCION_ABIERTA):
+--          cancelado el pedido, _recibir_devolucion ya no la recibe y quedaría
+--          abierta para siempre en Reembolsos; primero se recibe o se rechaza.
 drop function if exists public.cancelar_pedido_panel(uuid, text, text, jsonb);
 create or replace function public.cancelar_pedido_panel(
   p_pedido_id uuid,
@@ -637,6 +640,14 @@ begin
   -- 0048: en camino solo la administradora, aunque no haya nada pagado (R = 0).
   if v_en_camino and not public.es_personal('{administradora}') then
     raise exception 'ROL_INSUFICIENTE';
+  end if;
+  -- 0048 (T10): una revocación de lo de existencia solicitada se resuelve antes (recibirla
+  --       compensa esas piezas; cancelado el pedido ya no se podría recibir ni cerrar).
+  --       El candado del pedido (arriba) la serializa con solicitar_devolucion.
+  if v_ex_fuera and exists (select 1 from public.devoluciones dv
+                             where dv.pedido_id = p_pedido_id and dv.tipo = 'revocacion'
+                               and dv.estado = 'solicitada') then
+    raise exception 'DEVOLUCION_ABIERTA';
   end if;
 
   if exists (select 1

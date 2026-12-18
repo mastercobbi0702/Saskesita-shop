@@ -58,6 +58,8 @@ const DEL_CONTRATO = [
   "STOCK_APARTADO", "STOCK_INSUFICIENTE", "DELTA_INVALIDO", "DESCUENTO_EXCEDE_TOPE", "FOTOS_REQUERIDAS",
   "CAUSA_NO_APLICA", "BONIFICACION_FUERA_DE_RANGO", "REGRESO_NO_PENDIENTE", "EXISTENCIA_NO_ENVIADA",
   "DESCUENTO_INVALIDO", "MOTIVO_DANO_INVALIDO",
+  // B4 T10 (0048 §3.1): cancelar en camino con la devolución de lo de existencia abierta.
+  "DEVOLUCION_ABIERTA",
   // B4 T6 (0048 §4.4): la explicación que lee la clienta cuando su reclamación no procede.
   "EXPLICACION_INVALIDA",
   // B4 T7 (C/H4): lo arma la acción del panel, no la BD: la clienta ya cambió a saldo a favor.

@@ -177,6 +177,9 @@ const MENSAJES = {
     "La bonificación debe ser de al menos el 20 % de lo pagado y no más de lo pagado.",
   REGRESO_NO_PENDIENTE: "Este pedido no tiene un paquete pendiente de volver.",
   EXISTENCIA_NO_ENVIADA: "Las piezas de existencia todavía no salen.",
+  // B4 T10 (0048 §3.1): cancelar con lo de existencia fuera y su devolución abierta (solo el panel lo ve).
+  DEVOLUCION_ABIERTA:
+    "La clienta tiene una devolución abierta de este pedido. Márcala como recibida o recházala en Reembolsos antes de cancelar.",
   // B4 T7 (C/H4; T&C 10.7): lo arma la acción del panel, no la BD (solo el panel lo ve).
   CAMBIO_A_SALDO:
     "La clienta cambió a saldo a favor; no transfieras ni entregues el efectivo. Si ya se lo diste, escríbele por WhatsApp para resolverlo.",

@@ -81,6 +81,9 @@ describe("CancelarCompra · «Solo la preventa» según lo que ya salió (residu
     expect(h).not.toContain(SOLO_PREVENTA);
     expect(h).not.toContain("¿Qué quieres cancelar?");
     expect(h).toContain(YA_SALIO);
+    // B4 T10: ahí solo se cancela la preventa, y así lo dice el botón.
+    expect(h).toContain("Cancelar la preventa");
+    expect(h).not.toContain("Cancelar mi compra");
   });
 
   it("sin lo de existencia enviado y con solo_preventa, sí deja elegir entre todo y solo la preventa", () => {
@@ -88,6 +91,9 @@ describe("CancelarCompra · «Solo la preventa» según lo que ya salió (residu
     expect(h).toContain("¿Qué quieres cancelar?");
     expect(h).toContain(SOLO_PREVENTA);
     expect(h).not.toContain(YA_SALIO);
+    // Puede cancelar todo el pedido: el botón sigue siendo «Cancelar mi compra».
+    expect(h).toContain("Cancelar mi compra");
+    expect(h).not.toContain("Cancelar la preventa");
   });
 
   it("no promete «Quiero devolverlo» donde esa tarjeta no lo ofrece: manda a WhatsApp", () => {
@@ -111,6 +117,7 @@ describe("CancelarCompra · por qué no hay botón (residual 5)", () => {
       expect(h).toContain(`https://wa.me/527440001234?text=${encodeURIComponent("Hola, necesito cancelar mi pedido SK-01023.")}`);
       expect(h).not.toContain("<button");
       expect(h).not.toContain("Cancelar mi compra");
+      expect(h).not.toContain("Cancelar la preventa");
     },
   );
 
@@ -476,7 +483,8 @@ describe("CancelarCompra · «Tus piezas de existencia» de un mixto atrasado (B
     expect(h).toContain(TITULO);
     expect(h).toContain("Ya las recibí");
     expect(h).toContain("Quiero devolverlas");
-    expect(h).toContain("Cancelar mi compra");
+    expect(h).toContain("Cancelar la preventa");
+    expect(h).not.toContain("Cancelar mi compra");
     // Ya no manda a WhatsApp para devolverlas: el botón está ahí.
     expect(h).toContain("Si no quieres esas piezas, devuélvelas con «Quiero devolverlas».");
   });
@@ -509,7 +517,7 @@ describe("CancelarCompra · «Tus piezas de existencia» de un mixto atrasado (B
     });
     expect(h).toContain("Tu devolución");
     expect(h).toContain("Recibimos tu solicitud de devolución.");
-    expect(h).toContain("Cancelar mi compra");
+    expect(h).toContain("Cancelar la preventa");
     expect(h).toContain(YA_SALIO);
     // La devolución abierta ya está pedida: no la ofrece otra vez ni dice que terminó el plazo.
     expect(h).not.toContain("Quiero devolverlas");
@@ -532,5 +540,49 @@ describe("CancelarCompra · «Tus piezas de existencia» de un mixto atrasado (B
     const h = html({ cancelar: cancelar({ solo_preventa: true, existencia_enviada: true, devolver_existencia: existencia() }) });
     expect(h).toContain(TITULO);
     expect(h).toContain("Quiero devolverlas");
+  });
+
+  // Revisión de T10: devolvió lo de existencia (compensada) y luego salió la preventa. La
+  // devolución vieja sigue en `cancelar.devolucion`, pero ya no puede esconder lo que la BD
+  // ofrece para la preventa (T&C 8.1; D12): «Ya lo recibí» y «Quiero devolverlo».
+  describe("con lo de existencia ya devuelto y la preventa ya enviada", () => {
+    const compensada = { id: "d1", estado: "compensada" as const, devolver_hasta: null, enviar_antes_de: null };
+    const despues = (estado: EstadoPedido, extra: Partial<CancelarMiPedido> = {}) =>
+      tarjeta({
+        estado,
+        cancelar: cancelar({ existencia_enviada: true, devolucion: compensada, puede_cancelar: true, ...extra }),
+      });
+
+    it("en camino: la caja de la devolución, «Ya lo recibí» y «Quiero devolverlo»", () => {
+      const h = despues("enviado");
+      expect(h).toContain("Tu devolución");
+      expect(h).toContain("Recibimos tu pieza. Tu reembolso está en proceso.");
+      expect(h).toContain("Ya lo recibí");
+      expect(h).toContain("Quiero devolverlo");
+      expect(h).not.toContain(TITULO);
+    });
+
+    it("entregada: la caja de la devolución y «Quiero devolverlo»", () => {
+      const h = despues("entregado");
+      expect(h).toContain("Tu devolución");
+      expect(h).toContain("Quiero devolverlo");
+      expect(h).not.toContain("Ya lo recibí");
+    });
+
+    it("con la devolución de lo de existencia aún abierta y la preventa en camino, sigue «Ya lo recibí»", () => {
+      const h = despues("enviado", {
+        puede_cancelar: false,
+        devolucion: { ...compensada, estado: "solicitada" },
+      });
+      expect(h).toContain("Recibimos tu solicitud de devolución.");
+      expect(h).toContain("Ya lo recibí");
+      expect(h).not.toContain("Quiero devolverlo");
+    });
+
+    it("entregada y sin nada más que ofrecer, solo la caja (como antes)", () => {
+      const h = despues("entregado", { puede_cancelar: false });
+      expect(h).toContain("Tu devolución");
+      expect(h).not.toContain("<button");
+    });
   });
 });

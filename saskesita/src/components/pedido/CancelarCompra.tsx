@@ -36,6 +36,8 @@ import { DevolverExistencia } from "./DevolverExistencia";
  * B4 T10 (C/H8; T&C 8.1 y 8.2): mientras el pedido espera la preventa, sus piezas de
  * existencia se devuelven aquí mismo («Tus piezas de existencia», `DevolverExistencia`), y
  * una devolución abierta ya no esconde la cancelación de la preventa: salen las dos cajas.
+ * Tampoco esconde, cuando la preventa ya salió, «Ya lo recibí» ni «Quiero devolverlo» (D12):
+ * la caja de la devolución sale sola solo si no queda nada más que ofrecer.
  */
 const DEVOLUCION = {
   solicitada: "Recibimos tu solicitud de devolución.",
@@ -68,8 +70,12 @@ export function CancelarCompra(p: Props) {
   // B4 T10 (C/H8): lo de existencia ya salió y el pedido sigue esperando la preventa.
   const esperaPreventa = cancelar.existencia_enviada === true && ANTES_DEL_ENVIO.includes(estado);
   const caja = cancelar.devolucion ? <CajaDevolucion d={cancelar.devolucion} porElegir={p.porElegir ?? false} /> : null;
-  // Fuera de esa espera, una devolución es lo único que queda por decir.
-  if (caja && !esperaPreventa) return caja;
+  // La devolución es lo único que queda por decir solo sin nada más que ofrecer: ni la espera
+  // de la preventa, ni «Ya lo recibí» (en camino), ni lo que la BD deja (`puede_cancelar`, que
+  // ya excluye una revocación solicitada o recibida). Una devolución cerrada de lo de existencia
+  // no esconde lo de la preventa que salió después.
+  const enCamino = estado === "enviado" || estado === "en_reparto";
+  if (caja && !esperaPreventa && !cancelar.puede_cancelar && !enCamino) return caja;
   const estadoDevolucion = cancelar.devolucion?.estado;
   return (
     <>
@@ -171,6 +177,9 @@ function CancelarODevolver({
       router.refresh();
     });
   const hasta = cancelar.cancelar_hasta ? ` hasta el ${fechaHoraCentro(cancelar.cancelar_hasta)}` : "";
+  // B4 T10: con lo de existencia ya enviado aquí solo se cancela la preventa (decisión 7).
+  const soloLaPreventa = !enviado && existenciaEnviada && preventaIds.length > 0;
+  const accion = enviado ? "Quiero devolverlo" : soloLaPreventa ? "Cancelar la preventa" : "Cancelar mi compra";
 
   return (
     <div className={CAJA}>
@@ -186,14 +195,14 @@ function CancelarODevolver({
       ) : null}
       {cancelar.puede_cancelar ? (
         <>
-          <h3 className="mb-2 font-serif text-[16px] text-tinta">{enviado ? "Quiero devolverlo" : "Cancelar mi compra"}</h3>
+          <h3 className="mb-2 font-serif text-[16px] text-tinta">{accion}</h3>
           <p className="text-[13.5px] text-gris">
             {enviado
               ? `Puedes devolverlo${hasta}. Tú cubres el envío de regreso; en Acapulco también puedes entregarlo en un punto de entrega.`
               : `Puedes cancelarla${hasta}.`}
             {activo ? " Te devolvemos el 100 % de lo que pagaste, o saldo a favor si así lo eliges." : ""}
           </p>
-          {!enviado && existenciaEnviada && preventaIds.length > 0 ? (
+          {soloLaPreventa ? (
             <p className="mt-3 text-[13.5px] text-tinta">
               Lo de existencia ya te lo enviamos, así que aquí cancelas solo la preventa.
               {/* B4 T10 (C/H8): esas piezas ya se devuelven en «Tus piezas de existencia». */}
@@ -221,12 +230,14 @@ function CancelarODevolver({
           ) : null}
           <ConfirmarConCodigo
             porSesion={porSesion}
-            textoBoton={enviado ? "Quiero devolverlo" : "Cancelar mi compra"}
+            textoBoton={accion}
             textoConfirmar={enviado ? "Confirmar la devolución" : "Confirmar la cancelación"}
             listo={
               enviado
                 ? "Registramos tu solicitud de devolución. Te escribimos con las instrucciones."
-                : "Cancelaste tu compra. Te escribimos por correo."
+                : soloLaPreventa
+                  ? "Cancelaste la preventa. Te escribimos por correo."
+                  : "Cancelaste tu compra. Te escribimos por correo."
             }
             pedirCodigo={() => solicitarCodigoCancelacionAction(numero)}
             confirmar={(codigo) =>
