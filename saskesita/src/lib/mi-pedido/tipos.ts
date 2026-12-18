@@ -182,6 +182,12 @@ export interface CompensacionMiPedido {
   sin_caducidad: boolean;
   /** D12 (3b `reembolso_por`): con "mercadopago" el reembolso vuelve a la cuenta de Mercado Pago y no se pide CLABE. */
   reembolso_por: "transferencia" | "mercadopago";
+  /**
+   * B4-bis T17 (0048 §12): el saldo a favor que recibiría si lo elige, o el que ya se emitió (lo mismo
+   * que pide el código: `monto_credito` o `_credito_de`, con el 10 % extra si lo lleva). Opcional para
+   * los literales de prueba.
+   */
+  credito?: number;
 }
 
 /** La llena 3e (`_mi_pedido_cancelacion`). */

@@ -73,6 +73,19 @@ describe("verClabeAction", () => {
     m.createClient.mockResolvedValue(clienteFalso({}, { compensacion_cuentas: { clabe: null } }));
     expect(await verClabeAction(COMP)).toMatchObject({ ok: false, codigo: "CLABE_INVALIDA" });
   });
+
+  // B4-bis T17 (n.º 5): con el panel abierto la clienta cambió a saldo a favor y se borró la CLABE.
+  it.each(["credito_emitido", "credito_pendiente_cuenta"])(
+    "sin CLABE porque la clienta cambió a saldo a favor (%s): CAMBIO_A_SALDO, no «La CLABE no es válida»",
+    async (estado) => {
+      m.createClient.mockResolvedValue(clienteFalso({}, { compensacion_cuentas: null, compensaciones: { estado } }));
+      expect(await verClabeAction(COMP)).toMatchObject({
+        ok: false,
+        codigo: "CAMBIO_A_SALDO",
+        error: expect.stringMatching(/^La clienta cambió a saldo a favor/),
+      });
+    },
+  );
 });
 
 describe("registrarEleccionAction", () => {
@@ -574,6 +587,18 @@ describe("registrarBonificacionPedidoAction (B4 T9)", () => {
       error: "La bonificación debe ser de al menos el 20 % de lo pagado y no más de lo pagado.",
     });
     expect(m.after).not.toHaveBeenCalled();
+  });
+
+  // B4-bis T17 (n.º 6): AVISO_FUTURO se entiende en este formulario («Fecha y hora en que la pidió»).
+  it("AVISO_FUTURO habla de la fecha y hora en que la clienta la pidió", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ registrar_bonificacion_pedido: { data: null, error: { message: "AVISO_FUTURO" } } }),
+    );
+    expect(await registrarBonificacionPedidoAction(DATOS)).toMatchObject({
+      ok: false,
+      codigo: "AVISO_FUTURO",
+      error: "La fecha y hora en que la clienta pidió la bonificación no pueden ser posteriores a este momento.",
+    });
   });
 });
 

@@ -29,6 +29,8 @@ function idsDePiezas(renglones: readonly Renglon[], piezas: Record<string, numbe
  * y la fecha. Desde «Reembolsos y créditos» se llega con el supuesto ya elegido (`?supuesto=`).
  * B4-bis T16: en un renglón de varias piezas se elige cuántas (a la BD va un id por pieza); la fecha
  * del reclamo lleva segundos; y si ese reclamo ya estaba registrado lo dice con su monto.
+ * B4-bis T17: al registrarla, la recarga anuncia lo que se hizo (AvisoTrasRecarga del detalle) y
+ * vuelve al pedido sin `?supuesto=…#bonificacion`, para que el formulario no se abra otra vez.
  */
 export function RegistrarBonificacion({
   pedidoId,
@@ -94,12 +96,15 @@ export function RegistrarBonificacion({
             ok: false,
             error: `Ya estaba registrada una bonificación de ${pesos(Number(r.datos.monto ?? 0))} por ese reclamo (mismo supuesto, fecha y hora): no se registró otra.`,
           };
+        // B4-bis T17: la recarga que sigue (useAccionPanel) vuelve al pedido sin el supuesto ni el ancla.
+        if (r.ok) window.history.replaceState(null, "", window.location.pathname);
         return r;
       },
       {
         texto: `Se registra una bonificación de ${pesos(cantidad)} en el pedido ${numero} y a la clienta le llega un correo para que elija cómo recibirla. No se descuenta de lo que se le devuelve.`,
         boton: "Sí, registrar",
       },
+      `Se registró una bonificación de ${pesos(cantidad)} en el pedido ${numero}. A la clienta le llega un correo para que elija cómo recibirla.`,
     );
   }
 

@@ -24,6 +24,10 @@ import { avisarDespues, esPersonal, fallo, resolverRpc, type ResultadoPanel } fr
 
 export type CausaManual = "defecto" | "paqueteria" | "cancelacion_con_pago";
 
+/** B4-bis T17: AVISO_FUTURO dicho para «Registrar bonificación» (sin fecha o con una que no ha llegado). */
+const AVISO_FUTURO_BONIFICACION =
+  "La fecha y hora en que la clienta pidió la bonificación no pueden ser posteriores a este momento.";
+
 // <compensación>/<uuid>.<ext>: la forma que arma prepararComprobanteReembolsoAction y que
 // acepta la RPC (que además admite jpeg; el navegador solo genera jpg).
 const RUTA_COMPROBANTE = /^([0-9a-f-]{36})\/[0-9a-f-]{36}\.(png|jpg|webp|pdf)$/;
@@ -41,6 +45,16 @@ async function borrarComprobante(bucket: Bucket, ruta: string, compensacionId: s
   if (error) capturarError("panel.reembolso.comprobante.borrar", error, { compensacionId });
 }
 
+/** ¿La compensación ya es saldo a favor (la clienta cambió con el panel abierto)? */
+async function yaEsSaldo(supabase: Awaited<ReturnType<typeof createClient>>, compensacionId: string): Promise<boolean> {
+  const { data } = await supabase
+    .from("compensaciones")
+    .select("estado")
+    .eq("id", compensacionId)
+    .maybeSingle<{ estado: string }>();
+  return data?.estado === "credito_emitido" || data?.estado === "credito_pendiente_cuenta";
+}
+
 /**
  * B4 T7 (C/H4; T&C 10.7): con el panel abierto, la clienta pudo cambiar a saldo a favor. La RPC solo
  * dice OPCION_NO_DISPONIBLE (sin SQL nuevo); si la compensación ya es saldo a favor, se dice claro
@@ -52,12 +66,7 @@ async function siCambioASaldo(
   r: ResultadoPanel,
 ): Promise<ResultadoPanel> {
   if (r.ok || r.codigo !== "OPCION_NO_DISPONIBLE") return r;
-  const { data } = await supabase
-    .from("compensaciones")
-    .select("estado")
-    .eq("id", compensacionId)
-    .maybeSingle<{ estado: string }>();
-  return data?.estado === "credito_emitido" || data?.estado === "credito_pendiente_cuenta" ? fallo("CAMBIO_A_SALDO") : r;
+  return (await yaEsSaldo(supabase, compensacionId)) ? fallo("CAMBIO_A_SALDO") : r;
 }
 
 export async function verClabeAction(
@@ -72,8 +81,9 @@ export async function verClabeAction(
     .eq("compensacion_id", compensacionId)
     .maybeSingle<{ clabe: string | null; titular: string | null; banco: string | null }>();
   if (error) return fallo("ERROR_DESCONOCIDO");
-  // Sin fila o purgada (3f la borra 60 días después de transferir).
-  if (!data?.clabe) return fallo("CLABE_INVALIDA");
+  // Sin fila o purgada (3f la borra 60 días después de transferir). B4-bis T17: si la clienta cambió
+  // a saldo a favor con el panel abierto, la CLABE se borró por eso; se dice claro (CAMBIO_A_SALDO).
+  if (!data?.clabe) return fallo((await yaEsSaldo(supabase, compensacionId)) ? "CAMBIO_A_SALDO" : "CLABE_INVALIDA");
   return { ok: true, datos: { clabe: data.clabe, titular: data.titular, banco: data.banco } };
 }
 
@@ -290,6 +300,8 @@ export async function registrarBonificacionPedidoAction(e: {
     }),
   );
   if (r.ok) avisarDespues(e.pedidoId);
+  // B4-bis T17 (n.º 6): en este formulario la fecha es «Fecha y hora en que la pidió».
+  if (!r.ok && r.codigo === "AVISO_FUTURO") return { ...r, error: AVISO_FUTURO_BONIFICACION };
   return r;
 }
 

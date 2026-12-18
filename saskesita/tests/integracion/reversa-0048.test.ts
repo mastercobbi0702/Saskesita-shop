@@ -39,7 +39,7 @@ const A0046 = "0046_checkout_precios_saldo.sql";
 const A0047 = "0047_pagos_comprobantes.sql";
 
 /**
- * Las 19 que la 0048 redefine con la misma firma y la migración con su
+ * Las 20 que la 0048 redefine con la misma firma y la migración con su
  * definición vigente antes de la 0048 (R1). `enArchivo` es el nombre con que esa
  * migración la define: la 0039 renombró _render_aviso a _render_aviso_pedido sin
  * tocar su cuerpo.
@@ -57,6 +57,8 @@ const REDEFINIDAS: { firma: string; archivo: string; enArchivo?: string }[] = [
   },
   { firma: "_compensaciones_tope()", archivo: A0036 },
   { firma: "_mi_pedido_cancelacion(uuid)", archivo: A0036 },
+  // B4-bis T17: «Mi pedido» dice de cuánto sería el saldo a favor (credito).
+  { firma: "_mi_pedido_compensaciones(uuid,boolean)", archivo: A0036 },
   { firma: "_pagos_guarda()", archivo: A0036 },
   {
     firma: "_render_aviso_pedido(avisos)",

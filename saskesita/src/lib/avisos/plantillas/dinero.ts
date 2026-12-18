@@ -1,4 +1,5 @@
 import { ETIQUETA_CANCELACION_PANEL } from "@/lib/avisos/cancelacion-panel";
+import { cerrarFrase } from "@/lib/formato";
 import {
   NADA_POR_DEVOLVER,
   NADA_POR_DEVOLVER_CON_DESCUENTO,
@@ -60,7 +61,8 @@ const causa = (c: Compensacion) =>
     : CAUSA[c.causa];
 /**
  * B4 T9 (C/H5; T&C 9.4 y 13.2, D8): por qué se da la bonificación (`datos.supuesto`, 0048 §5.3). El
- * recordatorio de los 7 y 21 días solo trae `compensacion_id`: ahí se nombra sin el supuesto.
+ * recordatorio de los 7 y 21 días solo trae `compensacion_id`: B4-bis T17 lo toma del supuesto de la
+ * compensación (`bonificacion_supuesto`, que el render de la 0048 §9 ya trae).
  */
 const SUPUESTO_BONIFICACION: Record<string, string> = {
   entrega_tardia: "porque no te entregamos tu pieza en el plazo que te ofrecimos",
@@ -116,7 +118,7 @@ function primera(r: Render): Compensacion {
  * línea de la LFPC ni la de 9.4: esta ya es la bonificación.
  */
 function ofrecerBonificacion(r: Render, c: Compensacion, recordatorio: boolean): Contenido {
-  const supuesto = r.datos?.supuesto;
+  const supuesto = r.datos?.supuesto ?? c.bonificacion_supuesto;
   const porque =
     typeof supuesto === "string" && Object.hasOwn(SUPUESTO_BONIFICACION, supuesto)
       ? ` ${SUPUESTO_BONIFICACION[supuesto]}`
@@ -163,9 +165,12 @@ export const compensacion_recordatorio: Plantilla = (r) => ofrecer(r, true);
 
 /**
  * Un solo correo con todo lo que se devuelve: las compensaciones que nacieron con la cancelación
- * (revocación, envío que ya no hace falta, lo recibido de un pago incompleto; _premisa_aviso suprime
- * la oferta suelta) con sus opciones reales, y el saldo a favor que volvió con su vigencia (B4 T13,
- * C/H9 y C/H10). «No habías pagado nada» solo si no hay ni lo uno ni lo otro.
+ * (revocación, envío que ya no hace falta, lo recibido de un pago incompleto; el render de la 0048
+ * §9 las junta por su creado_en) con sus opciones reales, y el saldo a favor que volvió con su
+ * vigencia (B4 T13, C/H9 y C/H10). La oferta suelta del envío que ya no hace falta la suprime
+ * _premisa_aviso_pedido (0047); lo recibido de un pago incompleto que cierra la revocación nace sin
+ * correo propio (marca saskesita.recibido_sin_aviso, 0048 §10.7). «No habías pagado nada» solo si
+ * no hay ni lo uno ni lo otro.
  */
 export const cancelaste_tu_compra: Plantilla = (r) => {
   const dinero = [...lineasDevolucion(r), ...lineasSaldoDevuelto(r)];
@@ -224,7 +229,7 @@ export const devolucion_recibida: Plantilla = (r) => {
     asunto: `Recibimos tu devolución · ${num(r)}`,
     titulo: "Recibimos tu devolución",
     parrafos: sinVacios([
-      `Descontamos ${pesos(descuento)} por daño: ${motivo.replace(/[.\s]+$/, "")}.`,
+      `Descontamos ${pesos(descuento)} por daño: ${cerrarFrase(motivo)}`,
       "Te adjuntamos las fotos del daño.",
       ...(dinero.length ? dinero : [NADA_POR_DEVOLVER_CON_DESCUENTO]),
       PROFECO_DESACUERDO,
@@ -248,7 +253,7 @@ export const devolucion_rechazada: Plantilla = (r) => {
       asunto: `Revisamos tu reclamación · ${num(r)}`,
       titulo: "Revisamos tu reclamación",
       parrafos: [
-        `Tu reclamación no procede: ${explicacion.replace(/[.\s]+$/, "")}.`,
+        `Tu reclamación no procede: ${cerrarFrase(explicacion)}`,
         "Si ya nos mandaste tus piezas, te escribimos por WhatsApp para regresártelas sin costo para ti.",
         PROFECO_DESACUERDO,
       ],
@@ -263,12 +268,23 @@ export const devolucion_rechazada: Plantilla = (r) => {
   };
 };
 
+/**
+ * B4-bis T17 (n.º 1; T&C 9.4): la bonificación no es un reembolso. Su registro y su pago se nombran
+ * como bonificación; en efectivo, como una entrega.
+ */
+function tituloBonificacion(c: Compensacion, hecho: boolean): string {
+  const efectivo = c.medio_devolucion === "efectivo";
+  if (hecho) return efectivo ? "Te entregamos tu bonificación" : "Te transferimos tu bonificación";
+  return efectivo ? "Registramos la entrega de tu bonificación" : "Registramos la transferencia de tu bonificación";
+}
+
 export const reembolso_registrado: Plantilla = (r) => {
   const c = primera(r);
   const monto = pesos(c.monto_transferir ?? c.monto_de_pago);
+  const titulo = c.causa === "bonificacion" ? tituloBonificacion(c, false) : "Registramos tu reembolso";
   return {
-    asunto: `Registramos tu reembolso · ${num(r)}`,
-    titulo: "Registramos tu reembolso",
+    asunto: `${titulo} · ${num(r)}`,
+    titulo,
     parrafos: sinVacios([
       c.medio_devolucion === "efectivo"
         ? `Te entregaremos ${monto} en efectivo. Te escribimos por WhatsApp para acordar el punto y la hora.`
@@ -285,9 +301,10 @@ export const reembolso_registrado: Plantilla = (r) => {
 export const reembolso_transferido: Plantilla = (r) => {
   const c = primera(r);
   const monto = pesos(c.monto_transferir ?? c.monto_de_pago);
+  const titulo = c.causa === "bonificacion" ? tituloBonificacion(c, true) : "Te devolvimos tu dinero";
   return {
-    asunto: `Te devolvimos tu dinero · ${num(r)}`,
-    titulo: "Te devolvimos tu dinero",
+    asunto: `${titulo} · ${num(r)}`,
+    titulo,
     parrafos: sinVacios([
       c.medio_devolucion === "efectivo"
         ? `Te entregamos ${monto} en efectivo.`

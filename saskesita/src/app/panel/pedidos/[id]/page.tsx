@@ -25,6 +25,7 @@ import {
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { EstadoPago, Paqueteria } from "@/types/database";
+import { AvisoTrasRecarga } from "../../_componentes/aviso-tras-recarga";
 import { BadgeEstado, etiquetaMetodo } from "../../_componentes/etiquetas";
 import { CancelarPedido } from "./_componentes/cancelar-pedido";
 import { EnlaceYCorreo } from "./_componentes/enlace-y-correo";
@@ -183,6 +184,8 @@ export default async function PaginaPedidoDetalle({
           <h1 className="font-serif text-2xl text-tinta">Pedido #{numero}</h1>
           <BadgeEstado estado={pedido.estado} />
         </div>
+        {/* B4-bis T17: lo que deja una acción tras la recarga dura (p. ej. «Se registró una bonificación…»). */}
+        <AvisoTrasRecarga />
       </header>
 
       {pedido.estado === "cancelado" ? (

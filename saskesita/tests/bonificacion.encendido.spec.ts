@@ -139,6 +139,12 @@ test.describe("E2E · bonificación aparte desde el detalle del pedido (B4 T9, C
       await expect(compensaciones).toContainText(
         `Bonificación ${mxn(veinte)} · esperando su elección · Entrega tardía`,
       );
+      // B4-bis T17 (n.º 6): tras la recarga el panel dice lo que se hizo, sin `?supuesto=…#bonificacion`.
+      // (Mientras React mete lo que llega por streaming, el aviso puede estar dos veces; el vacío no cuenta.)
+      await expect(
+        page.locator("[data-aviso-recarga]", { hasText: `Se registró una bonificación de ${mxn(veinte)} en el pedido` }),
+      ).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`/panel/pedidos/${p.id}$`));
     });
 
     await test.step("4. En la base: compensación aparte y aviso vivo con el supuesto", async () => {

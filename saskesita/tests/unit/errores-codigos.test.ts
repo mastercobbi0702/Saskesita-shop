@@ -69,6 +69,8 @@ const DEL_CONTRATO = [
   // B4 T13 (0048 §2.3, §3.1 y §9.2): la nota de «Paquete por volver» y la nota interna al cancelar
   // dicen qué falló (antes caían en MOTIVO_INVALIDO, «Elige un motivo de la lista»).
   "NOTA_REGRESO_INVALIDA", "NOTA_INTERNA_LARGA",
+  // B4-bis T17 (0048 §5.3): la nota de la bonificación de más de 500 dice eso, no «falta la constancia».
+  "NOTA_LARGA",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

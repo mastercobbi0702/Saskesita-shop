@@ -169,6 +169,17 @@ describe.skipIf(!HAY_DB)("registrar_bonificacion_pedido (0048 §5, C/H5)", () =>
     expect(avisos).toEqual([
       { datos: { compensacion_id: c.id, supuesto: "entrega_tardia" }, clave_idem: `bonif:${c.id}` },
     ]);
+    // B4-bis T17 (n.º 6): el recordatorio de los 7 y 21 días solo trae compensacion_id; el render
+    // lleva el supuesto de la compensación para que el correo diga el motivo.
+    const [{ r }] = await sql<{ r: { compensaciones: Record<string, unknown>[] } }>(
+      `select public._render_aviso_pedido(jsonb_populate_record(a, jsonb_build_object(
+                'tipo', 'compensacion_recordatorio', 'datos', jsonb_build_object('compensacion_id', $2::uuid)))) as r
+         from public.avisos a where a.pedido_id = $1 and a.tipo = 'compensacion_ofrecida'`,
+      [p.id, c.id],
+    );
+    expect(r.compensaciones).toEqual([
+      expect.objectContaining({ causa: "bonificacion", bonificacion_supuesto: "entrega_tardia" }),
+    ]);
     expect(await bitacora(p.id)).toEqual([
       expect.objectContaining({ compensacion_id: c.id, supuesto: "entrega_tardia", monto: 100, base: R, item_ids: null }),
     ]);
@@ -232,7 +243,9 @@ describe.skipIf(!HAY_DB)("registrar_bonificacion_pedido (0048 §5, C/H5)", () =>
     expect(codigoDe(await bonificar(p, { monto: 100, supuesto: "otro" }))).toBe("MOTIVO_INVALIDO");
     expect(codigoDe(await bonificar(p, { monto: 100, supuesto: null }))).toBe("MOTIVO_INVALIDO");
     expect(codigoDe(await bonificar(p, { monto: 100, nota: "ok" }))).toBe("CONSTANCIA_REQUERIDA");
-    expect(codigoDe(await bonificar(p, { monto: 100, nota: "x".repeat(501) }))).toBe("CONSTANCIA_REQUERIDA");
+    // B4-bis T17 (n.º 7): de más de 500 dice que es larga, no que falta la constancia.
+    expect(codigoDe(await bonificar(p, { monto: 100, nota: "x".repeat(501) }))).toBe("NOTA_LARGA");
+    expect(codigoDe(await bonificar(p, { monto: 100, nota: "   " }))).toBe("CONSTANCIA_REQUERIDA");
     expect(codigoDe(await bonificar(p, { monto: 100, quien: auxiliar }))).toBe("ROL_INSUFICIENTE");
     expect(codigoDe(await bonificar({ id: "00000000-0000-0000-0000-000000000001" }, { monto: 100 }))).toBe(
       "PEDIDO_INEXISTENTE",

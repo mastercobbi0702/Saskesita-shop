@@ -28,7 +28,7 @@ const HAY_DB = credencialesPresentes();
 const DB = admin();
 
 const CLAVES_COMP = [
-  "bono_pct", "causa", "estado", "id", "monto_de_pago", "monto_de_saldo",
+  "bono_pct", "causa", "credito", "estado", "id", "monto_de_pago", "monto_de_saldo",
   "opciones", "reembolso_por", "requiere_codigo", "requiere_sesion", "sin_caducidad",
 ];
 
@@ -44,6 +44,8 @@ interface CompMiPedido {
   requiere_sesion: boolean;
   sin_caducidad: boolean;
   reembolso_por: string | null;
+  /** B4-bis T17 (0048 §12): de cuánto sería el saldo a favor (`_credito_de`). */
+  credito: number;
 }
 
 interface Cancelar {
@@ -102,7 +104,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     });
   });
 
-  it("pagado y cancelado: la revocación sale con sus 11 claves; pide código por enlace y no por sesión", async () => {
+  it("pagado y cancelado: la revocación sale con sus 12 claves; pide código por enlace y no por sesión", async () => {
     const u = await crearUsuario();
     const p = await pedir([{ precio: 400 }], { clienta: u });
     await pagar(jefa, p.pagoId);
@@ -125,6 +127,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
       requiere_sesion: false,
       sin_caducidad: false,
       reembolso_por: "transferencia",
+      credito: total,
     });
     expect(conSesion.cancelar).toEqual({
       puede_cancelar: false, solo_preventa: false, existencia_enviada: false, cancelar_hasta: null, devolucion: null,

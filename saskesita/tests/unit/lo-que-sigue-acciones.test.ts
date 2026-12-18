@@ -587,3 +587,40 @@ describe("CancelarCompra · «Tus piezas de existencia» de un mixto atrasado (B
     });
   });
 });
+
+// B4-bis T17 (n.º 5 y n.º 4): la tarjeta «¿Prefieres saldo a favor?» dice de cuánto sería (lo de
+// _credito_de, que «Mi pedido» trae como `credito`), y el motivo del daño no duplica su signo.
+describe("B4-bis T17 · «Mi pedido» dice de cuánto sería el saldo a favor y cierra bien el motivo", () => {
+  const comp = (extra: Partial<CompensacionMiPedido> = {}): CompensacionMiPedido => ({
+    id: "c1", causa: "retraso", monto_de_pago: 410, monto_de_saldo: 0, bono_pct: 10,
+    opciones: ["reembolso", "credito", "esperar"], estado: "por_transferir", requiere_codigo: true,
+    requiere_sesion: false, sin_caducidad: false, reembolso_por: "transferencia", ...extra,
+  });
+  const cancelado = (compensaciones: CompensacionMiPedido[]) =>
+    html({ estado: "cancelado", paso: "cancelado", cancelar: cancelar({ puede_cancelar: false }), compensaciones });
+
+  it("«¿Prefieres saldo a favor?» dice cuánto sería, con el 10 % extra si lo lleva", () => {
+    expect(cancelado([comp({ credito: 451 })])).toContain("Como saldo a favor recibirías $451.00.");
+  });
+
+  it("sin el dato (un render viejo) no inventa una cantidad", () => {
+    expect(cancelado([comp()])).not.toContain("Como saldo a favor recibirías");
+  });
+
+  it("el motivo del daño que ya termina en «!», «?» o «…» no lleva otro punto", () => {
+    const h = (descuento_motivo: string) =>
+      tarjeta({
+        estado: "entregado",
+        cancelar: cancelar({
+          puede_cancelar: false,
+          devolucion: {
+            id: "d1", estado: "compensada", devolver_hasta: null, enviar_antes_de: null,
+            descuento_dano: 50, descuento_motivo,
+          },
+        }),
+      });
+    expect(h("¡Llegó rayada!")).toContain("Descontamos $50.00 por daño: ¡Llegó rayada! Te mandamos las fotos por correo.");
+    expect(h("¿Rayón de fábrica?")).toContain("Descontamos $50.00 por daño: ¿Rayón de fábrica? Te mandamos");
+    expect(h("Rayón profundo.")).toContain("Descontamos $50.00 por daño: Rayón profundo. Te mandamos");
+  });
+});

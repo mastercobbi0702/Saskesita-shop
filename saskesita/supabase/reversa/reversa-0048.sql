@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Reversa de 0048_postventa_dinero.sql (plan «antes de encender», B4).
 -- Restaura la definición que era vigente ANTES de la 0048 (copia literal, con
--- los permisos que tenía) de las 19 funciones que la 0048 redefine:
+-- los permisos que tenía) de las 20 funciones que la 0048 redefine:
 -- - ajustar_inventario (0005:328-350): con el recorte a 0 y search_path public.
 -- - cancelar_pedido (0034:565-637): cancelar en camino repone en seguida.
 -- - De la 0036: _bolsa (1183-1206) y _compensaciones_tope (1214-1252), sin lo
@@ -13,6 +13,7 @@
 --   marcar_devolucion_recibida (7019-7179) y rechazar_devolucion (7184-7220);
 --   registrar_compensacion_manual (8051-8114; B4-bis T15, sin el tope de lo
 --   recibido sin registrar); _mi_pedido_cancelacion (8161-8224);
+--   _mi_pedido_compensaciones (8128-8158; B4-bis T17, sin credito);
 --   _render_aviso_pedido: el cuerpo de
 --   _render_aviso (8441-8616), que la 0039 renombró sin tocarlo.
 -- - De la 0046: _aplicar_eleccion (806-1018; B4-bis T16: el bloque del
@@ -1576,6 +1577,39 @@ begin
 end;
 $$;
 revoke all on function public._mi_pedido_cancelacion(uuid) from public, anon, authenticated, service_role;
+
+-- >>> _mi_pedido_compensaciones · copia literal de 0036_pedido_confiable.sql:8128-8158
+create or replace function public._mi_pedido_compensaciones(p_pedido_id uuid, p_por_sesion boolean)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', c.id,
+           'causa', c.causa,
+           'monto_de_pago', c.monto_de_pago,
+           'monto_de_saldo', c.monto_de_saldo,
+           'bono_pct', coalesce(c.bono_pct, 0),
+           'opciones', to_jsonb(c.opciones),
+           'estado', c.estado,
+           'requiere_codigo', case
+                                when c.estado = 'credito_pendiente_cuenta' then true
+                                when c.estado in ('esperando_eleccion', 'por_transferir')
+                                  then not coalesce(p_por_sesion, false)
+                                else false
+                              end,
+           'requiere_sesion', c.estado = 'credito_pendiente_cuenta',
+           'sin_caducidad', c.sin_caducidad,
+           -- D12: cómo llega el reembolso; con 'mercadopago' la pantalla no pide CLABE (3g).
+           'reembolso_por', (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id))
+           order by c.creado_en, c.id), '[]'::jsonb)
+    from public.compensaciones c
+   where c.pedido_id = p_pedido_id
+     and c.estado not in ('propuesta', 'cancelada', 'sin_efecto');
+$$;
+revoke all on function public._mi_pedido_compensaciones(uuid, boolean) from public, anon, authenticated, service_role;
 
 -- >>> _render_aviso_pedido · cuerpo literal de _render_aviso, 0036_pedido_confiable.sql:8441-8616
 -- (la 0039 la renombró a _render_aviso_pedido; solo cambia el nombre)

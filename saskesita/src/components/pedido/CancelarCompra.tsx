@@ -10,7 +10,7 @@ import {
   solicitarDevolucionAction,
 } from "@/lib/datos/acciones-mi-pedido";
 import { conFallo } from "@/lib/errores/codigos";
-import { pesos } from "@/lib/formato";
+import { cerrarFrase, pesos } from "@/lib/formato";
 import {
   NADA_POR_DEVOLVER,
   NADA_POR_DEVOLVER_CON_DESCUENTO,
@@ -121,7 +121,7 @@ function CajaDevolucion({ d, porElegir }: { d: NonNullable<CancelarMiPedido["dev
         // B4 T5 (C/H3; T&C 8.5): el descuento por daño, su motivo y a dónde acudir si no está de acuerdo.
         <>
           <p className="mt-2 text-[13.5px] text-tinta">
-            {`Descontamos ${pesos(d.descuento_dano)} por daño: ${(d.descuento_motivo ?? "").replace(/[.\s]+$/, "")}. Te mandamos las fotos por correo.`}
+            {`Descontamos ${pesos(d.descuento_dano)} por daño: ${cerrarFrase(d.descuento_motivo ?? "")} Te mandamos las fotos por correo.`}
           </p>
           <p className="mt-2 text-[13px] text-gris">{PROFECO_DESACUERDO}</p>
         </>

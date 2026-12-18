@@ -52,6 +52,8 @@ const MENSAJES = {
   // B4 T13 (0048 §2.3, §3.1 y §9.2): las notas dicen qué falló (antes caían en MOTIVO_INVALIDO).
   NOTA_REGRESO_INVALIDA: "Escribe qué pasó con el paquete (de 5 a 300 letras).",
   NOTA_INTERNA_LARGA: "La nota interna puede tener hasta 500 caracteres.",
+  // B4-bis T17 (0048 §5.3): la nota de la bonificación, de más de 500.
+  NOTA_LARGA: "La nota puede tener hasta 500 caracteres.",
   HORAS_FUERA_DE_RANGO: "Las horas están fuera del rango permitido.",
   // Ampliar plazos (decisiones D-A y D-C del usuario, 2026-11-30; 3i agrega las horas que quedan).
   TOPE_AMPLIACION: "Este pago ya no admite más ampliación: el tope es de 7 días (168 h) en total.",

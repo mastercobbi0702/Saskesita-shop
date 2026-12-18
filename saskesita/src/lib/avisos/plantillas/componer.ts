@@ -56,6 +56,11 @@ export interface Compensacion {
    * anterior del envío aparte venció y, al pedirlo otra vez, nació uno nuevo.
    */
   pago_cerrado_motivo?: string | null;
+  /**
+   * B4-bis T17: el supuesto de una bonificación (0048 §5.3). Lo trae el render de la 0048 §9 para el
+   * recordatorio de los 7 y 21 días, que solo lleva `compensacion_id`. Opcional en los renders viejos.
+   */
+  bonificacion_supuesto?: string | null;
 }
 export interface PedidoRender {
   id: string;
@@ -270,10 +275,13 @@ export function lineasDevolucion(r: Render): string[] {
     if (abiertas.some((c) => c.opciones.includes("reembolso"))) lineas.push(PLAZO_REEMBOLSO);
   }
   for (const c of cs) {
+    // B4-bis T17 (n.º 3): lo que volvió al saldo y hasta cuándo vale el saldo a favor (T&C 11.3).
     if (c.estado === "transferido") {
-      lineas.push(`Ya te devolvimos ${pesos(c.monto_transferir ?? c.monto_de_pago)} ${deQue(c)}.`);
+      const saldo = c.monto_de_saldo > 0 ? ` (y ${pesos(c.monto_de_saldo)} volvieron a tu saldo a favor)` : "";
+      lineas.push(`Ya te devolvimos ${pesos(c.monto_transferir ?? c.monto_de_pago)} ${deQue(c)}${saldo}.`);
     } else if (c.estado === "credito_emitido") {
-      lineas.push(`Ya te devolvimos ${pesos(c.monto_credito ?? c.monto_base)} ${deQue(c)} como saldo a favor.`);
+      const vale = c.saldo_expira_en ? `vale hasta el ${dia(c.saldo_expira_en)}` : "no caduca";
+      lineas.push(`Ya te devolvimos ${pesos(c.monto_credito ?? c.monto_base)} ${deQue(c)} como saldo a favor; ${vale}.`);
     } else if (c.estado === "por_transferir" || c.estado === "credito_pendiente_cuenta") {
       lineas.push(`Ya registramos cómo quieres recibir ${pesos(c.monto_base)} ${deQue(c)}; te escribimos aparte con los detalles.`);
     }

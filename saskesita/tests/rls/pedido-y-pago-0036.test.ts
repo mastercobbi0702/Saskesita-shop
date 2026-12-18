@@ -72,6 +72,8 @@ const INTERNAS = [
   "_pedido_reactivable(uuid,uuid)",
   // B4-bis T16 (0048 §11): la 0048 la redefine desde la 0046; sigue sin que nadie de fuera la ejecute.
   "_aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)",
+  // B4-bis T17 (0048 §12): la 0048 la redefine desde la 0036 (gana `credito`); solo la llama mi_pedido.
+  "_mi_pedido_compensaciones(uuid,boolean)",
   "_vencer_preventa(uuid,uuid)",
   "_pagos_guarda()",
 ];

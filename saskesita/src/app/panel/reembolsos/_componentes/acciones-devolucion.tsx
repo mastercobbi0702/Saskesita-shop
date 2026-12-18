@@ -334,7 +334,8 @@ export function RechazarDevolucion({ devolucionId, pedidoId, esRevocacion }: Ids
           />
         </label>
         <button type="submit" disabled={pendiente} className={CLASES.peligro}>
-          Rechazar devolución
+          {/* B4-bis T17: una reclamación no es una devolución. */}
+          {esRevocacion ? "Rechazar devolución" : "Rechazar reclamación"}
         </button>
         <MensajesAccion pendiente={pendiente} error={error} />
       </form>

@@ -122,7 +122,7 @@ const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
 const SE_QUEDA = "**ii) Lo que se quedó porque tiene datos.**";
 const TRAS_REVERSA_FUNCIONES = "**iii) Cada función, como antes de la 0048.**";
 
-/** Las 19 que la 0048 redefine con la misma firma. */
+/** Las 20 que la 0048 redefine con la misma firma. */
 const REDEFINIDAS = [
   // B4-bis T16: el bloque del retraso solo en la primera elección (cambiar a saldo a favor, T&C 10.7).
   "public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)",
@@ -130,6 +130,8 @@ const REDEFINIDAS = [
   "public._cancelar_renglones_preventa(uuid,uuid[],text,text)",
   "public._compensaciones_tope()",
   "public._mi_pedido_cancelacion(uuid)",
+  // B4-bis T17: «Mi pedido» dice de cuánto sería el saldo a favor (credito).
+  "public._mi_pedido_compensaciones(uuid,boolean)",
   "public._pagos_guarda()",
   "public._render_aviso_pedido(public.avisos)",
   "public._vencer_preventa(uuid,uuid)",
@@ -438,7 +440,7 @@ describe.skipIf(!credencialesPresentes())(
       );
       for (const [firma, md5] of esperadas)
         expect(md5, firma).toBe(md5AntesDe0048(nombreDe(firma)));
-      // Con la 0048 aplicada, las 19 tienen otra definición, las 2 de antes faltan y ningún permiso se movió.
+      // Con la 0048 aplicada, las 20 tienen otra definición, las 2 de antes faltan y ningún permiso se movió.
       expect(
         porFirma(await consultaPg<{ firma: string; problema: string }>(sql)),
       ).toEqual(

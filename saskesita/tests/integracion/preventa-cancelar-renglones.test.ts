@@ -236,7 +236,7 @@ describe.skipIf(!HAY_DB)("3d · cancelar renglones de preventa (0036 §D7)", () 
 
   const ETIQUETA = {
     proveedor: "El proveedor canceló tu preventa.",
-    retraso: "Tu preventa se retrasó más de 90 días y el proveedor no la surtió.",
+    retraso: "Tu preventa se retrasó más de 90 días de la fecha estimada.",
   };
   const NOTA = "Nos avisó el distribuidor por correo (nota interna B4 T13)";
   const bitacora = async (pedidoId: string) =>

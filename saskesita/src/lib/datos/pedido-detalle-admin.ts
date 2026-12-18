@@ -157,11 +157,12 @@ export function estadoAviso(a: AvisoDetalle): string {
   return a.intentos > 0 ? `Pendiente · ${a.intentos} intento(s)` : "Pendiente";
 }
 
-/** Causas cerradas de `cancelar_pedido_panel` (B4 T3, 0048 §3), como las lee la bitácora. */
+/** Causas cerradas de `cancelar_preventa_renglones` (B4 T13, 0048 §9.2), como las lee la bitácora. */
 const CAUSA_PREVENTA_PANEL: Record<string, string> = {
   proveedor: "el proveedor la canceló",
   retraso: "retraso de más de 90 días",
 };
+/** Causas cerradas de `cancelar_pedido_panel` (B4 T3, 0048 §3), como las lee la bitácora. */
 const CAUSA_CANCELACION_PANEL: Record<string, string> = {
   danada_antes_envio: "se dañó o se perdió antes de enviarla",
   error_inventario: "error de inventario",

@@ -33,6 +33,19 @@ type Ids = { compensacionId: string; pedidoId: string };
 
 const RESUMEN = `${CLASES.secundario} inline-block cursor-pointer list-none`;
 
+/**
+ * B4-bis T17 (T&C 10.7): qué pasa al cambiar a saldo a favor, según cómo se le iba a pagar. En
+ * efectivo no hay CLABE ni transferencia; por Mercado Pago no se guardó CLABE.
+ */
+const AYUDA_CAMBIO_A_SALDO: Record<"transferencia" | "efectivo" | "mercadopago", string> = {
+  transferencia:
+    "Mientras no le hayas transferido, la clienta puede cambiar su reembolso a saldo a favor (Términos, cláusula 10.7): se borra la CLABE y ya no se transfiere. De saldo a favor ya no se regresa a transferencia.",
+  efectivo:
+    "Mientras no se lo hayas entregado, la clienta puede cambiar su reembolso en efectivo a saldo a favor (Términos, cláusula 10.7): ya no se le entrega el efectivo. De saldo a favor ya no se regresa a efectivo.",
+  mercadopago:
+    "Mientras no se lo hayas devuelto por Mercado Pago, la clienta puede cambiar su reembolso a saldo a favor (Términos, cláusula 10.7): ya no se le devuelve por Mercado Pago. De saldo a favor ya no se regresa a Mercado Pago.",
+};
+
 export function RegistrarEleccion({
   compensacionId,
   pedidoId,
@@ -40,6 +53,7 @@ export function RegistrarEleccion({
   telefono,
   reembolsoPor = "transferencia",
   cambioASaldo = false,
+  medio = "transferencia",
 }: Ids & {
   opciones: OpcionCompensacion[];
   telefono: string | null;
@@ -47,6 +61,8 @@ export function RegistrarEleccion({
   reembolsoPor?: "transferencia" | "mercadopago";
   /** B4 T7 (T&C 10.7): en «Por transferir», la clienta pidió por WhatsApp cambiar a saldo a favor. */
   cambioASaldo?: boolean;
+  /** B4-bis T17: cómo se le iba a pagar (medio_devolucion); en efectivo no hay CLABE ni transferencia. */
+  medio?: "transferencia" | "efectivo" | "mercadopago";
 }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
   const [opcion, setOpcion] = useState<OpcionCompensacion>(opciones[0]);
@@ -80,10 +96,7 @@ export function RegistrarEleccion({
       </summary>
       <form onSubmit={enviar} className="mt-3 space-y-3">
         {cambioASaldo ? (
-          <p className="text-xs text-gris">
-            Mientras no le hayas transferido, la clienta puede cambiar su reembolso a saldo a favor (Términos, cláusula
-            10.7): se borra la CLABE y ya no se transfiere. De saldo a favor ya no se regresa a transferencia.
-          </p>
+          <p className="text-xs text-gris">{AYUDA_CAMBIO_A_SALDO[medio]}</p>
         ) : null}
         <label className="block">
           <span className={CLASES.etiqueta}>Lo que eligió</span>

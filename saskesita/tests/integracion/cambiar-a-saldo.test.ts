@@ -281,4 +281,33 @@ describe.skipIf(!HAY_DB)("Cambiar de transferencia a saldo a favor (B4 T7, C/H4)
     expect(await sql("select estado from public.pedidos where id = $1", [p.id])).toEqual([{ estado: "cancelado" }]);
     expect(await i7Rotos()).toEqual([]);
   });
+
+  // B4-bis T17 (n.º 5): la tarjeta «¿Prefieres saldo a favor?» dice de cuánto sería. «Mi pedido» lo
+  // trae como `credito` (_credito_de: con el 10 % extra del retraso), por enlace y con sesión.
+  it("«Mi pedido» trae de cuánto sería el saldo a favor: lo que pide el código y lo que se emite", async () => {
+    const { p, id } = await retrasoPorTransferir(true);
+    // El 10 % extra depende de la configuración (compensaciones_preventa.bono_activo, apagado en
+    // local): se fija en la compensación, como si hubiera nacido con él.
+    await sql("update public.compensaciones set bono_pct = 10 where id = $1", [id]);
+    const mi = datos<{ compensaciones: { id: string; credito: number }[] }>(
+      await DB.rpc("mi_pedido", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+    );
+    const credito = Number(mi.compensaciones.find((c) => c.id === id)?.credito);
+    const [{ esperado }] = await sql<{ esperado: string }>("select public._credito_de($1) as esperado", [id]);
+    expect(credito).toBe(Number(esperado));
+    // Con el 10 % extra sobre lo pagado por la pieza (anticipo de 500): más que lo que se iba a transferir.
+    expect(credito).toBe(550);
+    const k = datos<{ monto: number }>(
+      await pedirCodigo({ numero: p.numero, token: p.token, uid: null }, id, "credito"),
+    );
+    expect(Number(k.monto)).toBe(credito);
+    expect(datos<{ estado: string }>(await porWhatsApp(id, "credito")).estado).toBe("credito_emitido");
+    expect(Number((await comp(p.id, id)).monto_credito)).toBe(credito);
+    // Ya emitido, «Mi pedido» dice lo que se emitió.
+    const despues = datos<{ compensaciones: { id: string; credito: number }[] }>(
+      await DB.rpc("mi_pedido", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+    );
+    expect(Number(despues.compensaciones.find((c) => c.id === id)?.credito)).toBe(credito);
+    expect(await i7Rotos()).toEqual([]);
+  });
 });

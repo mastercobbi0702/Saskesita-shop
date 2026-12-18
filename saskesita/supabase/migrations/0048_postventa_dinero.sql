@@ -71,13 +71,18 @@
 -- - §11 · B4-bis T16 (T&C 10.7): cambiar de reembolso a saldo a favor ya no vuelve a correr el
 --   bloque del retraso de _aplicar_eleccion (con el pedido entero cancelado daba
 --   OPCION_NO_DISPONIBLE).
+-- - §12 · B4-bis T17 (T&C 10.7): «Mi pedido» dice de cuánto sería el saldo a favor antes de
+--   cambiar (_mi_pedido_compensaciones lleva credito). Además, en las secciones donde viven: la
+--   etiqueta del retraso de _cancelar_renglones_preventa es neutral (T&C 6.11); el render de los
+--   avisos lleva el supuesto de la bonificación (su recordatorio dice el motivo); y la nota de
+--   más de 500 de registrar_bonificacion_pedido da NOTA_LARGA.
 -- Redefine (desde su definición vigente, copiada completa): ajustar_inventario
 -- (0005), cancelar_pedido (0034), _bolsa, _compensaciones_tope,
 -- solicitar_devolucion, confirmar_recibido, registrar_devolucion_panel,
 -- marcar_devolucion_recibida, rechazar_devolucion, _mi_pedido_cancelacion,
 -- _cancelar_renglones_preventa, _vencer_preventa, _pagos_guarda,
 -- cancelar_preventa_renglones, registrar_compensacion_manual (0036; B4-bis T15),
--- _render_aviso_pedido
+-- _mi_pedido_compensaciones (0036; B4-bis T17), _render_aviso_pedido
 -- (0036, renombrada en la 0039), _aplicar_eleccion (0046; B4-bis T16),
 -- liberar_reservas_vencidas y aprobar_revision
 -- (0047; dueña B3 en la §1.1 del plan: T14 las toma y la reversa-0048 las
@@ -162,6 +167,10 @@ do $$ begin
   -- B4-bis T16 (§11.1).
   if to_regprocedure('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)') is null then
     raise exception 'Falta _aplicar_eleccion (0046): aplícala antes';
+  end if;
+  -- B4-bis T17 (§12.1).
+  if to_regprocedure('public._mi_pedido_compensaciones(uuid,boolean)') is null then
+    raise exception 'Falta _mi_pedido_compensaciones (0036): aplícala antes';
   end if;
   -- cancelar_pedido_panel cambia de firma en §3: vale la de 4 argumentos
   -- (0036) o la de 5 (esta misma migración, si se corre otra vez).
@@ -2578,9 +2587,10 @@ declare
   v_marca text;        -- 0048 (T15, ronda 2)
   -- 0048 (T13): lo que lee la clienta en «Cancelamos tu pedido» es una etiqueta fija por causa
   -- (T&C 6.10 y 6.11); p_motivo es la nota interna del panel y solo va a la compensación.
+  -- 0048 (T17): la del retraso es neutral; T&C 6.11 no dice que el proveedor no la surtió.
   v_etiqueta text := case p_causa
     when 'proveedor' then 'El proveedor canceló tu preventa.'
-    when 'retraso'   then 'Tu preventa se retrasó más de 90 días y el proveedor no la surtió.'
+    when 'retraso'   then 'Tu preventa se retrasó más de 90 días de la fecha estimada.'
     else p_motivo end;
 begin
   if p_causa is null or p_causa not in ('proveedor', 'retraso', 'revocacion') then
@@ -3465,6 +3475,8 @@ revoke all on function public._compensaciones_tope() from public, anon, authenti
 --          centavos enteros;
 --        - «ya registrada» trae el monto de la que ya estaba y su base (de su bitácora):
 --          el panel dice «Ya estaba registrada una bonificación de $X».
+--        B4-bis T17 (marcado «-- 0048 (T17)»): una nota de más de 500 caracteres da NOTA_LARGA, no
+--        CONSTANCIA_REQUERIDA («falta la constancia»), que queda para la de menos de 5.
 create or replace function public.registrar_bonificacion_pedido(
   p_pedido_id uuid,
   p_supuesto text,
@@ -3496,8 +3508,12 @@ begin
      or p_supuesto not in ('entrega_tardia', 'cancelacion_tienda', 'paqueteria', 'defecto') then
     raise exception 'MOTIVO_INVALIDO';
   end if;
-  if char_length(v_nota) not between 5 and 500 then
+  if char_length(v_nota) < 5 then
     raise exception 'CONSTANCIA_REQUERIDA';
+  end if;
+  -- 0048 (T17): de más de 500 dice eso, no «falta la constancia».
+  if char_length(v_nota) > 500 then
+    raise exception 'NOTA_LARGA';
   end if;
   if p_reclamado_en is null or p_reclamado_en > now() then
     raise exception 'AVISO_FUTURO';
@@ -3618,6 +3634,8 @@ drop function if exists public.registrar_bonificacion(uuid, numeric, text);
 --        ventana del tardío), y cada compensación el concepto de su pago (pago_concepto) y por qué se
 --        cerró (pago_cerrado_motivo: con «envio_extra_vencido» el cargo anterior venció y al pedir otra
 --        vez el envío aparte nació uno nuevo, así que el correo no dice «ya no se cobra»).
+--        Y el marcado «-- 0048 (T17)»: cada compensación lleva bonificacion_supuesto, para que el
+--        recordatorio de los 7 y 21 días de una bonificación (solo trae compensacion_id) diga el motivo.
 create or replace function public._render_aviso_pedido(p_aviso public.avisos)
 returns jsonb
 language plpgsql
@@ -3790,7 +3808,10 @@ begin
          -- 0048 (T15): de qué pago es (lo recibido del envío aparte se nombra así en el correo) y
          -- por qué se cerró (el cargo del envío aparte que venció ya tiene uno nuevo).
          'pago_concepto', (select pg.concepto from public.pagos pg where pg.id = c.pago_id),
-         'pago_cerrado_motivo', (select pg.cerrado_motivo from public.pagos pg where pg.id = c.pago_id))
+         'pago_cerrado_motivo', (select pg.cerrado_motivo from public.pagos pg where pg.id = c.pago_id),
+         -- 0048 (T17): el supuesto de una bonificación; el recordatorio de los 7 y 21 días solo
+         -- trae compensacion_id y su correo dice el motivo con esto.
+         'bonificacion_supuesto', c.bonificacion_supuesto)
          order by c.creado_en, c.causa = 'envio_no_prestado', c.id)
        from public.compensaciones c
        left join public.compensacion_cuentas cc on cc.compensacion_id = c.id
@@ -4095,6 +4116,53 @@ revoke all on function public._aplicar_eleccion(uuid, text, text, text, text, te
   from public, anon, authenticated, service_role;
 
 -- <<< 0048 §11
+
+-- >>> 0048 §12 · «Mi pedido» dice de cuánto sería el saldo a favor (B4-bis T17; T&C 10.7)
+
+-- §12.1 · _mi_pedido_compensaciones: copia COMPLETA de la 0036 (0036:8128-8158; la de 0036:4216 es el
+--         stub de 3c), con el cambio marcado «-- 0048 (T17)»: cada compensación lleva credito, el
+--         saldo a favor que recibiría si lo elige (o el que ya se emitió): lo mismo que
+--         solicitar_codigo_confirmacion responde para «credito» (monto_credito o _credito_de, con el
+--         10 % extra si lo lleva). La tarjeta «¿Prefieres saldo a favor?» lo dice antes de cambiar,
+--         por enlace y con sesión (con sesión no se pide código y antes no había de dónde sacarlo).
+-- requiere_codigo: por enlace, elegir cualquier opción salvo «esperar» pide código; con sesión,
+-- solo el reembolso (regla fija de §9.6 que la pantalla ya conoce). Reclamar un saldo a favor
+-- pendiente de cuenta pide siempre sesión y código.
+create or replace function public._mi_pedido_compensaciones(p_pedido_id uuid, p_por_sesion boolean)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', c.id,
+           'causa', c.causa,
+           'monto_de_pago', c.monto_de_pago,
+           'monto_de_saldo', c.monto_de_saldo,
+           'bono_pct', coalesce(c.bono_pct, 0),
+           'opciones', to_jsonb(c.opciones),
+           'estado', c.estado,
+           'requiere_codigo', case
+                                when c.estado = 'credito_pendiente_cuenta' then true
+                                when c.estado in ('esperando_eleccion', 'por_transferir')
+                                  then not coalesce(p_por_sesion, false)
+                                else false
+                              end,
+           'requiere_sesion', c.estado = 'credito_pendiente_cuenta',
+           'sin_caducidad', c.sin_caducidad,
+           -- D12: cómo llega el reembolso; con 'mercadopago' la pantalla no pide CLABE (3g).
+           'reembolso_por', (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id),
+           -- 0048 (T17): de cuánto sería el saldo a favor (el mismo monto que pide el código).
+           'credito', coalesce(c.monto_credito, public._credito_de(c.id)))
+           order by c.creado_en, c.id), '[]'::jsonb)
+    from public.compensaciones c
+   where c.pedido_id = p_pedido_id
+     and c.estado not in ('propuesta', 'cancelada', 'sin_efecto');
+$$;
+revoke all on function public._mi_pedido_compensaciones(uuid, boolean) from public, anon, authenticated, service_role;
+
+-- <<< 0048 §12
 
 notify pgrst, 'reload schema';
 commit;

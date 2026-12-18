@@ -5,6 +5,8 @@
  * los componentes corren con el arnés de hooks de `_arnes-react.ts`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 vi.mock("react", async (o) => ({ ...(await o<typeof import("react")>()), ...(await import("./_arnes-react")).hooks }));
 const acciones = vi.hoisted(() => ({
@@ -125,7 +127,12 @@ const escribir = (n: { props?: Props } | undefined, valor: string) =>
   (props(n).onChange as (e: unknown) => void)({ target: { value: valor, checked: false } });
 
 const recarga = vi.fn();
-vi.stubGlobal("window", { alert: vi.fn(), location: { reload: recarga } });
+// B4-bis T17: «Registrar bonificación» limpia la dirección (history.replaceState) antes de recargar.
+vi.stubGlobal("window", {
+  alert: vi.fn(),
+  location: { reload: recarga, pathname: "/panel" },
+  history: { replaceState: vi.fn() },
+});
 /** Texto de la confirmación pedida al diálogo del panel (texto suelto u objeto con `texto`). */
 const pedido = (i = -1) => {
   const c = confirmar.mock.calls.at(i)?.[0];
@@ -1447,5 +1454,88 @@ describe("RegistrarDevolucion · mixto que espera la preventa (B4 T10)", () => {
     const a = await buscarPedido(false);
     expect(casillas(a)).toHaveLength(2);
     expect(texto(a)).not.toContain("la preventa todavía no sale");
+  });
+});
+
+// B4-bis T17: textos del panel que decían algo falso o confuso.
+describe("B4-bis T17 · textos del panel de postventa", () => {
+  const ids = { compensacionId: "c1", pedidoId: "p1" };
+
+  it("n.º 4: el botón dice «Rechazar reclamación» si no es una revocación", () => {
+    expect(boton(montar(RechazarDevolucion, { devolucionId: "d", pedidoId: "p", esRevocacion: false }), "Rechazar reclamación")).toBeTruthy();
+    reiniciar();
+    const revocacion = montar(RechazarDevolucion, { devolucionId: "d", pedidoId: "p", esRevocacion: true });
+    expect(boton(revocacion, "Rechazar devolución")).toBeTruthy();
+    expect(boton(revocacion, "Rechazar reclamación")).toBeUndefined();
+  });
+
+  it("n.º 5: cambiar a saldo una compensación en efectivo no habla de CLABE ni de transferencia", () => {
+    const t = texto(
+      montar(RegistrarEleccion, { ...ids, opciones: ["credito"], telefono: null, cambioASaldo: true, medio: "efectivo" }),
+    );
+    expect(t).toContain("Cambiar a saldo a favor (lo pidió por WhatsApp)");
+    expect(t).toMatch(/Mientras no se lo hayas entregado/);
+    expect(t).toMatch(/ya no se le entrega el efectivo/);
+    expect(t).not.toMatch(/CLABE|transfer/i);
+    // Por transferencia sigue igual.
+    reiniciar();
+    expect(texto(montar(RegistrarEleccion, { ...ids, opciones: ["credito"], telefono: null, cambioASaldo: true }))).toMatch(
+      /se borra la CLABE y ya no se transfiere/,
+    );
+  });
+
+  describe("n.º 6: al registrar una bonificación", () => {
+    const datos = {
+      pagos: [{ estado: "aprobado", monto: 450, monto_recibido: null }],
+      saldoAplicado: 50,
+      recibidoParcial: 0,
+      subtotal: 500,
+      descuento: 0,
+      renglones: [{ id: "r1", nombre: "Figura Rosa", precio_unitario: 300, cantidad: 1, cancelado_en: null }],
+    };
+    const base = { pedidoId: "p1", numero: "SK-01023", datos, supuestoInicial: "defecto" as const };
+    const reemplazar = vi.fn();
+    const guardar = vi.fn();
+    beforeEach(() => {
+      reemplazar.mockClear();
+      guardar.mockClear();
+      Object.assign(window, { history: { replaceState: reemplazar } });
+      Object.assign(window.location, { pathname: "/panel/pedidos/p1" });
+      vi.stubGlobal("sessionStorage", { setItem: guardar, getItem: vi.fn(), removeItem: vi.fn() });
+    });
+
+    const registrar = async () => {
+      let a = montar(RegistrarBonificacion, base);
+      escribir(campos(a, "input", (p) => p.type === "datetime-local")[0], "2026-11-20T09:30:15");
+      escribir(campos(a, "textarea")[0], "La caja llegó rota; la pidió por WhatsApp");
+      a = montar(RegistrarBonificacion, base);
+      (props(campos(a, "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+      await esperar();
+      await esperar(); // el trabajo de la transición nace tras el diálogo
+    };
+
+    it("anuncia lo que se hizo tras la recarga y recarga sin ?supuesto=…#bonificacion", async () => {
+      await registrar();
+      expect(guardar).toHaveBeenCalledWith(
+        "sk-panel-aviso",
+        "Se registró una bonificación de $100.00 en el pedido SK-01023. A la clienta le llega un correo para que elija cómo recibirla.",
+      );
+      expect(reemplazar).toHaveBeenCalledWith(null, "", "/panel/pedidos/p1");
+      expect(recarga).toHaveBeenCalled();
+      // El detalle del pedido pinta el aviso guardado (AvisoTrasRecarga).
+      const pagina = readFileSync(join(process.cwd(), "src/app/panel/pedidos/[id]/page.tsx"), "utf8");
+      expect(pagina).toMatch(/<AvisoTrasRecarga\b/);
+    });
+
+    it("con «ya registrada» no limpia la dirección ni recarga: lo dice en el formulario", async () => {
+      compensa.registrarBonificacionPedidoAction.mockResolvedValueOnce({
+        ok: true,
+        datos: { ok: true, ya_registrada: true, compensacion_id: "c0", monto: 120 },
+      });
+      await registrar();
+      expect(reemplazar).not.toHaveBeenCalled();
+      expect(guardar).not.toHaveBeenCalled();
+      expect(recarga).not.toHaveBeenCalled();
+    });
   });
 });

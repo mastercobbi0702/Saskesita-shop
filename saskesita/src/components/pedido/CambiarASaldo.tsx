@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { elegirCompensacionAction, pedirCodigoConfirmacionAction } from "@/lib/datos/acciones-mi-pedido";
+import { pesos } from "@/lib/formato";
 import type { CompensacionMiPedido } from "@/lib/mi-pedido/tipos";
 import { ConfirmarConCodigo } from "./ConfirmarConCodigo";
 
@@ -18,6 +19,8 @@ const LISTO_SIN_CUENTA =
  * a favor sin «Reabrir». Mismas reglas que la elección (`elegir_compensacion`): por enlace pide el
  * código del correo; con sesión basta confirmar. No recarga al terminar: la tarjeta ya no saldría
  * en la recarga y la clienta perdería la confirmación.
+ * B4-bis T17: dice de cuánto sería el saldo a favor (`credito` de «Mi pedido», 0048 §12: el mismo
+ * monto que pide el código), por enlace y con sesión.
  */
 export function CambiarASaldo({
   numero,
@@ -33,6 +36,9 @@ export function CambiarASaldo({
     <div className="mt-4 rounded-[12px] border border-linea bg-crema p-5">
       <h3 className="mb-2 font-serif text-[16px] text-tinta">¿Prefieres saldo a favor?</h3>
       <p className="text-[13.5px] text-gris">{TEXTO_10_7}</p>
+      {c.credito !== undefined && c.credito > 0 ? (
+        <p className="mt-2 text-[13.5px] text-tinta">{`Como saldo a favor recibirías ${pesos(Number(c.credito))}.`}</p>
+      ) : null}
       <ConfirmarConCodigo
         porSesion={porSesion}
         textoBoton="Prefiero saldo a favor"

@@ -770,3 +770,116 @@ describe("B4 T13 · los correos de cancelación dicen lo que se devolvió (C/H9,
     }
   });
 });
+
+// B4-bis T17: correos que decían algo falso o confuso.
+describe("B4-bis T17 · correos de postventa que dicen lo que de verdad pasó", () => {
+  const comp = (cambios: Record<string, unknown> = {}) => ({
+    ...renderCompleto().compensaciones[0],
+    causa: "revocacion",
+    monto_base: 100,
+    monto_de_pago: 100,
+    monto_de_saldo: 0,
+    bono_pct: null,
+    estado: "esperando_eleccion",
+    opcion_elegida: null,
+    ...cambios,
+  });
+
+  // n.º 1 (T9): la bonificación no es un reembolso; su registro y su pago se nombran como bonificación.
+  it("reembolso_registrado y reembolso_transferido de una bonificación usan su propio asunto y título", () => {
+    const correo = (tipo: "reembolso_registrado" | "reembolso_transferido", medio: string) => {
+      const base = renderCompleto({ tipo });
+      return PLANTILLAS[tipo](
+        { ...base, compensaciones: [comp({ causa: "bonificacion", estado: "por_transferir", medio_devolucion: medio })] },
+        SITIO,
+      );
+    };
+    expect(correo("reembolso_registrado", "transferencia")).toMatchObject({
+      asunto: "Registramos la transferencia de tu bonificación · SK-01023",
+      titulo: "Registramos la transferencia de tu bonificación",
+    });
+    expect(correo("reembolso_transferido", "transferencia")).toMatchObject({
+      asunto: "Te transferimos tu bonificación · SK-01023",
+      titulo: "Te transferimos tu bonificación",
+    });
+    // En efectivo no es una transferencia.
+    expect(correo("reembolso_registrado", "efectivo")).toMatchObject({
+      asunto: "Registramos la entrega de tu bonificación · SK-01023",
+      titulo: "Registramos la entrega de tu bonificación",
+    });
+    expect(correo("reembolso_transferido", "efectivo")).toMatchObject({
+      asunto: "Te entregamos tu bonificación · SK-01023",
+      titulo: "Te entregamos tu bonificación",
+    });
+    for (const tipo of ["reembolso_registrado", "reembolso_transferido"] as const) {
+      expect(JSON.stringify(correo(tipo, "transferencia")), tipo).not.toMatch(/reembolso|devolvimos tu dinero/i);
+    }
+    // Lo demás sigue igual.
+    expect(PLANTILLAS.reembolso_registrado(renderCompleto({ tipo: "reembolso_registrado" }), SITIO).asunto).toBe(
+      "Registramos tu reembolso · SK-01023",
+    );
+    expect(PLANTILLAS.reembolso_transferido(renderCompleto({ tipo: "reembolso_transferido" }), SITIO).asunto).toBe(
+      "Te devolvimos tu dinero · SK-01023",
+    );
+  });
+
+  // n.º 2 (T13): «…y el proveedor no la surtió» no sale de T&C 6.11.
+  it("la etiqueta del retraso es neutral: no dice que el proveedor no la surtió", () => {
+    expect(ETIQUETA_CANCELACION_PREVENTA.retraso).toBe("Tu preventa se retrasó más de 90 días de la fecha estimada.");
+    expect(ETIQUETA_CANCELACION_PREVENTA.retraso).not.toMatch(/surti/);
+  });
+
+  // n.º 3 (T13): lo ya devuelto dice también lo que volvió al saldo y hasta cuándo vale el saldo a favor.
+  it("lineasDevolucion: lo transferido dice el saldo que volvió; el saldo a favor, su vigencia", () => {
+    const t = (c: Record<string, unknown>) =>
+      PLANTILLAS.cancelado(
+        { ...renderCompleto({ tipo: "cancelado" }), saldos_devueltos: [], compensaciones: [comp({ causa: "cancelacion_con_pago", ...c })] },
+        SITIO,
+      ).parrafos.join("\n");
+    expect(t({ estado: "transferido", monto_transferir: 100, monto_de_saldo: 50 })).toContain(
+      "Ya te devolvimos $100.00 de lo que pagaste (y $50.00 volvieron a tu saldo a favor).",
+    );
+    expect(t({ estado: "transferido", monto_transferir: 100, monto_de_saldo: 0 })).toContain(
+      "Ya te devolvimos $100.00 de lo que pagaste.",
+    );
+    expect(t({ estado: "credito_emitido", monto_credito: 110, saldo_expira_en: "2027-11-28" })).toContain(
+      "Ya te devolvimos $110.00 de lo que pagaste como saldo a favor; vale hasta el 28 de noviembre de 2027.",
+    );
+    expect(t({ estado: "credito_emitido", monto_credito: 110, saldo_expira_en: null })).toContain(
+      "Ya te devolvimos $110.00 de lo que pagaste como saldo a favor; no caduca.",
+    );
+  });
+
+  // n.º 4 (T6): una explicación que ya termina en «?», «!» o «…» no lleva otro punto.
+  it("no_procede y el motivo del daño no le agregan punto a «?», «!» ni «…»", () => {
+    const rechazo = (explicacion: string) => {
+      const base = renderCompleto({ tipo: "devolucion_rechazada" });
+      return PLANTILLAS.devolucion_rechazada({ ...base, datos: { motivo: "no_procede", explicacion } }, SITIO).parrafos[0];
+    };
+    expect(rechazo("¿De verdad llegó así?")).toBe("Tu reclamación no procede: ¿De verdad llegó así?");
+    expect(rechazo("Viene así de fábrica!")).toBe("Tu reclamación no procede: Viene así de fábrica!");
+    expect(rechazo("Así viene de fábrica…")).toBe("Tu reclamación no procede: Así viene de fábrica…");
+    expect(rechazo("Así viene de fábrica...")).toBe("Tu reclamación no procede: Así viene de fábrica...");
+    expect(rechazo("Así viene de fábrica. ")).toBe("Tu reclamación no procede: Así viene de fábrica.");
+    expect(rechazo("Así viene de fábrica")).toBe("Tu reclamación no procede: Así viene de fábrica.");
+    const recibida = (motivo_dano: string) => {
+      const base = renderCompleto({ tipo: "devolucion_recibida" });
+      return PLANTILLAS.devolucion_recibida({ ...base, datos: { descuento_dano: 40, motivo_dano } }, SITIO).parrafos[0];
+    };
+    expect(recibida("¡Llegó rayada!")).toBe("Descontamos $40.00 por daño: ¡Llegó rayada!");
+    expect(recibida("Rayón profundo.")).toBe("Descontamos $40.00 por daño: Rayón profundo.");
+  });
+
+  // n.º 6 (T9): el recordatorio de los 7 y 21 días solo trae compensacion_id; el motivo sale de la compensación.
+  it("el recordatorio de una bonificación dice el motivo con el supuesto de la compensación", () => {
+    const base = renderCompleto({ tipo: "compensacion_recordatorio" });
+    const r = {
+      ...base,
+      datos: { compensacion_id: "c1" },
+      compensaciones: [comp({ causa: "bonificacion", monto_base: 140, monto_de_pago: 140, bonificacion_supuesto: "defecto" })],
+    };
+    expect(PLANTILLAS.compensacion_recordatorio(r, SITIO).parrafos.join("\n")).toContain(
+      "Te damos una bonificación de $140.00 porque tu pieza llegó con un defecto, incompleta o distinta (artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor).",
+    );
+  });
+});

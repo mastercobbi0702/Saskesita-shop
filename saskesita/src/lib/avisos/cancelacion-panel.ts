@@ -15,9 +15,10 @@ export const ETIQUETA_CANCELACION_PANEL: Readonly<Record<string, string>> = {
 /**
  * B4 T13: etiqueta fija que `_cancelar_renglones_preventa` (0048 §10.4) deja en
  * `pedidos.motivo_cancelacion` cuando el panel cancela una preventa entera (T&C 6.10 y 6.11).
- * La nota del panel es interna: nunca llega a la clienta.
+ * La nota del panel es interna: nunca llega a la clienta. B4-bis T17: la del retraso es neutral
+ * (T&C 6.11 no dice que el proveedor no la surtió).
  */
 export const ETIQUETA_CANCELACION_PREVENTA: Readonly<Record<"proveedor" | "retraso", string>> = {
   proveedor: "El proveedor canceló tu preventa.",
-  retraso: "Tu preventa se retrasó más de 90 días y el proveedor no la surtió.",
+  retraso: "Tu preventa se retrasó más de 90 días de la fecha estimada.",
 };

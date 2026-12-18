@@ -201,6 +201,11 @@ function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos
               telefono={fila.pedido.telefono}
               reembolsoPor={fila.pedido.reembolso_por}
               cambioASaldo
+              medio={
+                fila.medio_devolucion === "efectivo" || fila.medio_devolucion === "mercadopago"
+                  ? fila.medio_devolucion
+                  : "transferencia"
+              }
             />
           ) : null}
           <Bonificacion {...ids} causa={fila.causa} />

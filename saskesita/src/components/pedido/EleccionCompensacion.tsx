@@ -120,6 +120,8 @@ export function EleccionCompensacion({
   // D12: lo cobrado por Mercado Pago vuelve a su cuenta de Mercado Pago; no se pide CLABE.
   const porMp = c.reembolso_por === "mercadopago";
   const conClabe = opcion === "reembolso" && !porMp;
+  // B4-bis T17 (T&C 9.4): la bonificación no es un reembolso; la CLABE es para enviar la bonificación.
+  const bonificacion = c.causa === "bonificacion";
 
   /** Pide el código de esta elección (en reembolso queda atado a la CLABE). `true` si salió. */
   async function pedirCodigo(o: OpcionCompensacion, cuenta: string, otro: boolean): Promise<boolean> {
@@ -149,7 +151,9 @@ export function EleccionCompensacion({
         );
       }
       if (conClabe && consentimientoClabe && !consiento) {
-        return setError("Para enviarte el reembolso necesitamos tu consentimiento para usar tu CLABE.");
+        return setError(
+          `Para enviarte ${bonificacion ? "tu bonificación" : "el reembolso"} necesitamos tu consentimiento para usar tu CLABE.`,
+        );
       }
       if (fase === "elegir" && necesitaCodigo(opcion, porSesion)) {
         if (await pedirCodigo(opcion, cuenta, false)) setFase("codigo");
@@ -236,7 +240,7 @@ export function EleccionCompensacion({
                   {consentimientoClabe ? (
                     <label className="mt-2 flex items-start gap-2 text-[13px] text-tinta">
                       <input type="checkbox" checked={consiento} onChange={(e) => setConsiento(e.target.checked)} required />
-                      Doy mi consentimiento expreso para que la tienda use mi CLABE, titular y banco solo para enviarme este reembolso.
+                      {`Doy mi consentimiento expreso para que la tienda use mi CLABE, titular y banco solo para enviarme ${bonificacion ? "esta bonificación" : "este reembolso"}.`}
                     </label>
                   ) : null}
                 </div>
