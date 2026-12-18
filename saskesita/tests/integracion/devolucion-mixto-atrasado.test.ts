@@ -28,6 +28,7 @@ import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import {
   codigoDe,
   compensacionesDe,
+  conRonda,
   datos,
   hoyCentro,
   i7Rotos,
@@ -36,7 +37,7 @@ import {
   sql,
   type PedidoPrueba,
 } from "../helpers/compensaciones";
-import { atrasar } from "../helpers/preventas";
+import { atrasar, pagoSaldo } from "../helpers/preventas";
 import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
@@ -271,6 +272,53 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
     expect(await i7Rotos()).toEqual([]);
   }, 120_000);
 
+  // B4-bis T16 (n.º 2; T&C 8.2 y 8.3): con la revocación de lo de existencia solicitada, la clienta
+  // cancela solo la preventa y después llega lo de existencia. Ya no queda nada: el pedido se cancela
+  // y se le devuelve todo lo pagado menos el envío aparte (ese servicio sí se prestó).
+  it("6b · revocación solicitada + «cancelar solo la preventa» + recibida: cancelado, todo menos el envío aparte", async () => {
+    const p = await mixto();
+    const { devolucion_id: id } = datos<{ devolucion_id: string }>(await solicitar(p));
+    const r = datos<{ ok: boolean; total: boolean }>(
+      await DB.rpc("cancelar_por_clienta", {
+        p_numero: p.numero,
+        p_token: null,
+        p_auth_uid: p.clienta.userId,
+        p_codigo: null,
+        p_item_ids: [p.preventa],
+      }),
+    );
+    expect(r).toMatchObject({ ok: true, total: false });
+    expect(await estadoDe(p.id)).not.toBe("cancelado");
+    expect((await devolucionDe(id)).estado).toBe("solicitada");
+
+    datos(
+      await auxiliar.sb.rpc("marcar_devolucion_recibida", {
+        p_devolucion_id: id,
+        p_nota: "Llegó sin usar y en su caja",
+        p_punto_entrega: null,
+      }),
+    );
+
+    expect(await estadoDe(p.id)).toBe("cancelado");
+    const [{ pagado, extra }] = await sql<{ pagado: string; extra: string }>(
+      `select coalesce(sum(coalesce(monto_recibido, monto)), 0)::text as pagado,
+              coalesce(sum(coalesce(monto_recibido, monto)) filter (where concepto = 'envio_extra'), 0)::text as extra
+         from public.pagos where pedido_id = $1 and estado = 'aprobado'`,
+      [p.id],
+    );
+    expect(Number(extra)).toBeGreaterThan(0);
+    const vivas = (await compensacionesDe(p.id)).filter((c) => !["cancelada", "sin_efecto", "propuesta"].includes(c.estado));
+    const suma = vivas.reduce((s, c) => s + Number(c.monto_de_pago) + Number(c.monto_de_saldo), 0);
+    expect(Math.round(suma * 100) / 100, vivas.map((c) => `${c.causa}:${c.monto_de_pago}`).join(", ")).toBe(
+      Math.round((Number(pagado) - Number(extra)) * 100) / 100,
+    );
+    // La bolsa no tiene una columna para lo que la tienda se queda: el envío aparte prestado sigue en
+    // Bp (igual que en devolucion-recibida «solo queda el envío extra que sí se prestó»); nada más.
+    const [b] = await sql<{ bp: string; bs: string }>("select bp::text, bs::text from public._bolsa($1)", [p.id]);
+    expect({ bp: Number(b.bp), bs: Number(b.bs) }).toEqual({ bp: Number(extra), bs: 0 });
+    expect(await i7Rotos()).toEqual([]);
+  }, 120_000);
+
   it("7 · el panel registra una reclamación por defecto en ese estado, de lo de existencia", async () => {
     const p = await mixto();
     const id = datos<string>(await registrar(p, { tipo: "defecto" }));
@@ -435,6 +483,50 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
       datos(await cancelar(jefa, p, "paquete_regreso"));
       expect(await estadoDe(p.id)).toBe("cancelado");
     }, 120_000);
+
+    // B4-bis T16 (n.º 1; T&C 8.3: el 100 % solo «si todavía no enviamos tu pedido»): «Registrar el
+    // pago y compensar» con el pedido abierto es una caída total (_caida_total). Con lo de existencia
+    // ya enviado o entregado devolvía todo (también esas piezas, que la clienta conserva) y dejaba el
+    // pedido en «Paquete por volver». Ahora la misma guarda que cancelar desde el panel.
+    it("15 · «Registrar el pago y compensar» del saldo con lo de existencia ya fuera: PEDIDO_ESTADO_NO_VALIDABLE", async () => {
+      for (const entregada of [false, true]) {
+        const p = await mixto();
+        if (entregada) datos(await yaLasRecibi(p));
+        datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: [p.preventa] }));
+        const saldo = (await pagoSaldo(p.id))!;
+        expect(saldo.estado).toBe("pendiente");
+        const ronda = await conRonda(jefa, saldo.id as string);
+        const antes = await estadoDe(p.id); // la ronda abierta lo deja en por_validar
+        const compensar = await jefa.sb.rpc("aprobar_revision", {
+          p_pago_id: saldo.id,
+          p_comprobante_ids: ronda,
+          p_monto_recibido: Number(saldo.monto),
+          p_referencia: null,
+          p_modo: "registrar_y_compensar",
+          p_fecha_transferencia: hoyCentro(),
+        });
+        expect(codigoDe(compensar), `entregada: ${entregada}`).toBe("PEDIDO_ESTADO_NO_VALIDABLE");
+        expect(await estadoDe(p.id)).toBe(antes);
+        const [m] = await sql<{ pendiente: boolean }>(
+          "select regreso_pendiente_desde is not null as pendiente from public.pedidos where id = $1",
+          [p.id],
+        );
+        expect(m.pendiente).toBe(false);
+        expect(await compensacionesDe(p.id)).toEqual([]);
+        // El pago se aprueba normal y el pedido sigue su camino.
+        const surtir = await jefa.sb.rpc("aprobar_revision", {
+          p_pago_id: saldo.id,
+          p_comprobante_ids: ronda,
+          p_monto_recibido: Number(saldo.monto),
+          p_referencia: null,
+          p_modo: "surtir",
+          p_fecha_transferencia: null,
+        });
+        expect(datos<{ ok: boolean }>(surtir).ok).toBe(true);
+        expect(await estadoDe(p.id)).not.toBe("cancelado");
+        expect(await i7Rotos()).toEqual([]);
+      }
+    }, 180_000);
 
     it("13 · sin lo de existencia enviado todo sigue igual: causas de antes del envío y se repone al momento", async () => {
       const p = await mixto(false);

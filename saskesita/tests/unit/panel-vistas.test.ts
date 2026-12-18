@@ -53,7 +53,15 @@ const compensa = vi.hoisted(() => ({
   registrarEleccionAction: vi.fn(async (_i: unknown) => ({ ok: true }) as { ok: boolean; error?: string }),
   marcarTransferidaAction: vi.fn(async (_i: unknown) => ({ ok: true }) as { ok: boolean; error?: string }),
   // B4 T9: «Registrar bonificación» en el detalle del pedido.
-  registrarBonificacionPedidoAction: vi.fn(async (_i: unknown) => ({ ok: true }) as { ok: boolean; error?: string }),
+  // B4-bis T16: responde como la RPC (con «ya_registrada» y, si ya estaba, su monto).
+  registrarBonificacionPedidoAction: vi.fn(
+    async (_i: unknown) =>
+      ({ ok: true, datos: { ok: true, ya_registrada: false, compensacion_id: "c1" } }) as {
+        ok: boolean;
+        error?: string;
+        datos?: { ok: true; ya_registrada: boolean; compensacion_id: string; monto?: number };
+      },
+  ),
 }));
 vi.mock("@/lib/datos/acciones-compensaciones", () => ({
   ...compensa,
@@ -1239,7 +1247,8 @@ describe("RegistrarBonificacion · supuesto, 20 % prellenado, piezas y diálogo 
     ],
   };
   const base = { pedidoId: "p1", numero: "SK-01023", datos, supuestoInicial: null };
-  const monto = (a: unknown) => campos(a, "input", (p) => p.type === "number")[0];
+  // B4-bis T16: el de «¿Cuántas?» de un renglón también es numérico (name «piezas-…»).
+  const monto = (a: unknown) => campos(a, "input", (p) => p.type === "number" && !p.name)[0];
   const enviar = (a: unknown) => (props(campos(a, "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
 
   it("cerrado y sin supuesto si no viene del enlace; abierto y preseleccionado si viene", () => {
@@ -1277,7 +1286,10 @@ describe("RegistrarBonificacion · supuesto, 20 % prellenado, piezas y diálogo 
     (props(campos(a, "input", (p) => p.type === "checkbox" && p.value === "r2")[0]).onChange as () => void)();
     a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
     escribir(monto(a), "45.5");
-    escribir(campos(a, "input", (p) => p.type === "datetime-local")[0], "2026-11-20T09:30");
+    // B4-bis T16 (n.º 5): la fecha y la hora completas, con segundos.
+    const fecha = campos(a, "input", (p) => p.type === "datetime-local")[0];
+    expect(props(fecha).step).toBe(1);
+    escribir(fecha, "2026-11-20T09:30:15");
     escribir(campos(a, "textarea")[0], "La caja llegó rota; la pidió por WhatsApp");
     a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
     expect(props(campos(a, "textarea")[0]).maxLength).toBe(500);
@@ -1289,10 +1301,54 @@ describe("RegistrarBonificacion · supuesto, 20 % prellenado, piezas y diálogo 
       pedidoId: "p1",
       supuesto: "defecto",
       monto: 45.5,
-      reclamadoEn: new Date("2026-11-20T09:30").toISOString(),
+      reclamadoEn: new Date("2026-11-20T09:30:15").toISOString(),
       nota: "La caja llegó rota; la pidió por WhatsApp",
-      itemIds: ["r2"],
+      // B4-bis T16 (n.º 4): cada id es una pieza; marcar el renglón elige todas (r2 trae 2).
+      itemIds: ["r2", "r2"],
     });
+    await esperar(); // el trabajo de la transición nace tras el diálogo
+    expect(recarga).toHaveBeenCalled();
+  });
+
+  // B4-bis T16 (n.º 4): en un renglón de varias piezas se elige cuántas; la base y el 20 % lo siguen.
+  it("renglón de varias piezas: marcarlo elige todas y se puede bajar a menos", async () => {
+    let a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    expect(campos(a, "input", (p) => p.name === "piezas-r2")).toHaveLength(0);
+    (props(campos(a, "input", (p) => p.type === "checkbox" && p.value === "r2")[0]).onChange as () => void)();
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    // La de una sola pieza no pide cuántas.
+    expect(campos(a, "input", (p) => p.name === "piezas-r1")).toHaveLength(0);
+    const cuantas = campos(a, "input", (p) => p.name === "piezas-r2")[0];
+    expect(props(cuantas)).toMatchObject({ type: "number", min: 1, max: 2, value: 2 });
+    expect(texto(a)).toContain("De $40.00 (el 20 %) a $200.00 (lo pagado por esas piezas).");
+    escribir(cuantas, "1");
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    expect(props(campos(a, "input", (p) => p.name === "piezas-r2")[0]).value).toBe(1);
+    expect(props(monto(a)).value).toBe("20.00");
+    expect(texto(a)).toContain("De $20.00 (el 20 %) a $100.00 (lo pagado por esas piezas).");
+    // Fuera de rango, se queda entre 1 y la cantidad del renglón.
+    escribir(campos(a, "input", (p) => p.name === "piezas-r2")[0], "9");
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    expect(props(campos(a, "input", (p) => p.name === "piezas-r2")[0]).value).toBe(2);
+  });
+
+  // B4-bis T16 (n.º 5): si ese reclamo ya estaba registrado, el panel lo dice con su monto (no un éxito sin más).
+  it("ya registrada: dice «Ya estaba registrada una bonificación de $X» y no recarga", async () => {
+    compensa.registrarBonificacionPedidoAction.mockResolvedValueOnce({
+      ok: true,
+      datos: { ok: true, ya_registrada: true, compensacion_id: "c0", monto: 120 },
+    });
+    let a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    escribir(campos(a, "input", (p) => p.type === "datetime-local")[0], "2026-11-20T09:30:15");
+    escribir(campos(a, "textarea")[0], "La caja llegó rota; la pidió por WhatsApp");
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    enviar(a);
+    await esperar();
+    await esperar(); // el trabajo de la transición nace tras el diálogo
+    expect(error(montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" }))).toMatch(
+      /^Ya estaba registrada una bonificación de \$120\.00/,
+    );
+    expect(recarga).not.toHaveBeenCalled();
   });
 
   it("sin supuesto no manda nada y lo dice", async () => {

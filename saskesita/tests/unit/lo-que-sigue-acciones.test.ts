@@ -456,10 +456,11 @@ describe("«Lo que sigue» · ¿Prefieres saldo a favor? (B4 T7)", () => {
     expect(cancelado([comp({ estado: "esperando_eleccion" })])).not.toContain(TITULO);
   });
 
-  it("un retraso que canceló el pedido entero no la ofrece (la base aún no lo permite)", () => {
+  // B4-bis T16 (n.º 3): la 0048 (§11) ya deja cambiar el retraso que canceló el pedido entero.
+  it("un retraso también la ofrece, aunque haya cancelado el pedido entero", () => {
     const retraso = comp({ causa: "retraso", opciones: ["reembolso", "credito", "esperar"] });
-    expect(cancelado([retraso])).not.toContain(TITULO);
-    // Con el pedido vivo (el retraso solo canceló su renglón), sí.
+    expect(cancelado([retraso])).toContain(TITULO);
+    // Con el pedido vivo (el retraso solo canceló su renglón), también.
     expect(html({ compensaciones: [retraso] })).toContain(TITULO);
   });
 });

@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Reversa de 0048_postventa_dinero.sql (plan «antes de encender», B4).
 -- Restaura la definición que era vigente ANTES de la 0048 (copia literal, con
--- los permisos que tenía) de las 18 funciones que la 0048 redefine:
+-- los permisos que tenía) de las 19 funciones que la 0048 redefine:
 -- - ajustar_inventario (0005:328-350): con el recorte a 0 y search_path public.
 -- - cancelar_pedido (0034:565-637): cancelar en camino repone en seguida.
 -- - De la 0036: _bolsa (1183-1206) y _compensaciones_tope (1214-1252), sin lo
@@ -15,6 +15,8 @@
 --   recibido sin registrar); _mi_pedido_cancelacion (8161-8224);
 --   _render_aviso_pedido: el cuerpo de
 --   _render_aviso (8441-8616), que la 0039 renombró sin tocarlo.
+-- - De la 0046: _aplicar_eleccion (806-1018; B4-bis T16: el bloque del
+--   retraso vuelve a correr también al cambiar de reembolso a saldo a favor).
 -- - De la 0047: liberar_reservas_vencidas (278-458) y aprobar_revision
 --   (792-987), que la 0048 tomó para T14.
 -- Vuelve a crear las dos que la 0048 borró: cancelar_pedido_panel de 4
@@ -1754,6 +1756,221 @@ begin
 end;
 $$;
 revoke all on function public._render_aviso_pedido(public.avisos) from public, anon, authenticated, service_role;
+
+-- >>> _aplicar_eleccion · copia literal de 0046_checkout_precios_saldo.sql:806-1018 (B4-bis T16)
+create or replace function public._aplicar_eleccion(
+  p_comp_id uuid, p_opcion text, p_clabe text, p_titular text, p_banco text,
+  p_elegido_por text, p_disponible_desde timestamptz)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  c             public.compensaciones;
+  v_cliente     uuid;
+  v_saldo       uuid;
+  v_credito     numeric;
+  v_resta       numeric;
+  v_d           numeric;
+  v_pago_saldo  uuid;
+  v_monto_saldo numeric;
+  r             record;
+  v_epoch       text := floor(extract(epoch from now()))::bigint::text;
+  v_r           jsonb;
+  v_medio       text;
+  v_caida_total boolean := false;
+  b             record;
+  v_env         uuid;
+  v_sc          boolean := false;  -- 0046: algún tramo del saldo usado no caducaba
+  v_exp         date;              -- 0046: la fecha más favorable del saldo usado
+  v_hoy         date := (now() at time zone 'America/Mexico_City')::date;  -- 0046
+begin
+  select * into c from public.compensaciones where id = p_comp_id for update;
+  select cliente_id into v_cliente from public.pedidos where id = c.pedido_id;
+
+  -- §9.7 / decisión 12 (verificación cruzada): elegir compensación por retraso cancela esos
+  -- renglones como §9.5. Parcial: el núcleo de 3d (convierte la oferta viva, no crea otra).
+  -- Total: _cancelar_pedido_interno (sin es_admin; _caida_total lo exigiría desde el servidor).
+  if c.causa = 'retraso' and p_opcion <> 'esperar' then
+    if exists (select 1 from public.pedido_items i
+                where i.pedido_id = c.pedido_id and i.cancelado_en is null
+                  and not (i.id = any (c.pedido_item_ids))) then
+      v_r := public._cancelar_renglones_preventa(c.pedido_id, c.pedido_item_ids, 'retraso',
+               'La clienta eligió compensación por el retraso');
+      if not coalesce((v_r ->> 'ok')::boolean, false) then
+        return v_r;
+      end if;
+    else
+      if (select estado from public.pedidos where id = c.pedido_id) <> 'preventa_anticipo' then
+        return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+      end if;
+      update public.pedido_items set cancelado_en = now(), cancelacion_causa = 'retraso', saldo_monto = 0
+       where id = any (c.pedido_item_ids) and cancelado_en is null;
+      perform public._soltar_apartados(c.pedido_item_ids);
+      -- R15 (re-revisión de 3b): _cancelar_pedido_interno mide con _bolsa_caida, que deja sin efecto
+      -- TODA oferta de retraso viva, también c. Se difiere hasta aplicar la elección (abajo): c sale
+      -- de esperando_eleccion y _bolsa ya la cuenta en Kp.
+      v_caida_total := true;
+    end if;
+    select * into c from public.compensaciones where id = p_comp_id;
+  end if;
+
+  if p_opcion in ('reembolso', 'efectivo') then
+    -- D12 (mapa §3.2): lo cobrado por Mercado Pago vuelve por Mercado Pago aunque llegue una CLABE
+    -- (no se guarda); la dueña lo pasa a transferencia al marcarlo, con la CLABE que ya tiene por WhatsApp.
+    v_medio := case when p_opcion = 'efectivo' then 'efectivo'
+                    when (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id) = 'mercadopago' then 'mercadopago'
+                    else 'transferencia' end;
+    if v_medio = 'transferencia' then
+      insert into public.compensacion_cuentas (compensacion_id, clabe, clabe_ultimos4, titular, banco, purgada_en)
+      values (c.id, p_clabe, right(p_clabe, 4), btrim(p_titular), nullif(btrim(coalesce(p_banco, '')), ''), null)
+      on conflict (compensacion_id) do update
+        set clabe = excluded.clabe, clabe_ultimos4 = excluded.clabe_ultimos4,
+            titular = excluded.titular, banco = excluded.banco, purgada_en = null;
+    end if;
+    -- §9.6: lo pagado con saldo a favor vuelve como saldo a favor, sin bono, en la misma transacción.
+    if c.monto_de_saldo > 0 and c.saldo_id is null and v_cliente is not null then
+      -- 0046 (D/H03, D4): esa parte vuelve con lo más favorable de lo que se usó.
+      select o_sin_caducidad, o_expira_en into v_sc, v_exp
+        from public._asignar_saldo_usado(c.pedido_id, c.monto_de_saldo);
+      if c.sin_caducidad or v_sc then  -- 0046: también si algún tramo no caducaba
+        perform set_config('saskesita.saldo_sin_caducidad', 'on', true);
+      end if;
+      insert into public.saldos_a_favor (cliente_id, monto, origen, estado, pedido_origen_id, expira_en)
+      values (v_cliente, c.monto_de_saldo, 'otro', 'disponible', c.pedido_id, v_exp)  -- 0046: expira_en
+      returning id into v_saldo;
+      perform set_config('saskesita.saldo_sin_caducidad', 'off', true);
+    end if;
+    update public.compensaciones
+       set estado = 'por_transferir',
+           opcion_elegida = p_opcion,
+           medio_devolucion = v_medio,
+           monto_transferir = c.monto_de_pago + c.monto_bonificacion,
+           saldo_id = coalesce(c.saldo_id, v_saldo),
+           monto_credito = case when coalesce(c.saldo_id, v_saldo) is not null then c.monto_de_saldo end,
+           elegido_en = now(),
+           elegido_por = p_elegido_por,
+           disponible_desde = p_disponible_desde,
+           -- A.5 (COH-14): plazo de la tienda, solo con los días inhábiles fijos.
+           transferir_antes_de = public._mas_dias_habiles(greatest(now(), p_disponible_desde),
+                                   coalesce(public._plazo('reembolso_dias_habiles'), 5)::int, true),
+           actualizado_en = now()
+     where id = c.id and estado = c.estado;
+    perform public._encolar_aviso(c.pedido_id, 'reembolso_registrado', 'clienta',
+      jsonb_build_object('compensacion_id', c.id), 'reembolso_registrado:' || c.id || ':' || v_epoch,
+      now() + interval '7 days');
+    perform public._encolar_aviso(c.pedido_id, 'tienda_reembolso_por_transferir', 'tienda',
+      jsonb_build_object('compensacion_id', c.id), 'tienda_reemb:' || c.id, now() + interval '7 days');
+
+  elsif p_opcion = 'credito' then
+    v_credito := public._credito_de(c.id);
+    delete from public.compensacion_cuentas where compensacion_id = c.id;
+    update public.compensaciones
+       set opcion_elegida = 'credito', monto_credito = v_credito, monto_transferir = null,
+           medio_devolucion = null, transferir_antes_de = null,
+           elegido_en = now(), elegido_por = p_elegido_por, actualizado_en = now()
+     where id = c.id;
+    if c.saldo_id is not null then
+      -- Ya había vuelto la parte pagada con saldo (un reembolso que cambia a saldo a favor):
+      -- se completa ese mismo saldo, porque saldo_id es único. Si la clienta ya lo usó
+      -- (crear_pedido lo deja 'usado' sin bajar monto) o caducó, solo la diferencia queda
+      -- disponible: nunca se revive lo ya gastado (I7).
+      update public.saldos_a_favor
+         set monto = case when estado = 'disponible' then monto else 0 end
+                     + (v_credito - coalesce(c.monto_credito, 0)),
+             monto_original = monto_original + (v_credito - coalesce(c.monto_credito, 0)),
+             estado = 'disponible',
+             -- 0046 (D/H03): lo que se completa no nace vencido. Lo que no caducaba sigue
+             -- sin caducar; con diferencia > 0, al menos un año desde hoy.
+             expira_en = case when expira_en is null or (v_credito - coalesce(c.monto_credito, 0)) <= 0
+                              then expira_en
+                              else greatest(expira_en, (v_hoy + interval '1 year')::date) end
+       where id = c.saldo_id;
+      update public.compensaciones set estado = 'credito_emitido' where id = c.id;
+    else
+      perform public._emitir_credito(c.id);
+    end if;
+    if (select estado from public.compensaciones where id = c.id) = 'credito_emitido' then
+      perform public._encolar_aviso(c.pedido_id, 'credito_emitido', 'clienta',
+        jsonb_build_object('compensacion_id', c.id), 'credito_emitido:' || c.id || ':' || v_epoch,
+        now() + interval '7 days');
+    end if;
+
+  elsif p_opcion = 'esperar' then
+    update public.compensaciones
+       set estado = 'sin_efecto', opcion_elegida = 'esperar', elegido_en = now(),
+           elegido_por = p_elegido_por, actualizado_en = now()
+     where id = c.id;
+    delete from public.compensacion_renglones where compensacion_id = c.id;
+    -- Decisión 12: quien eligió esperar ya no recibe otra oferta con bono.
+    update public.pedido_items
+       set espera_elegida_en = now()
+     where id = any (c.pedido_item_ids) and espera_elegida_en is null;
+
+  elsif p_opcion = 'abonar_saldo' then
+    select id, monto into v_pago_saldo, v_monto_saldo
+      from public.pagos
+     where pedido_id = c.pedido_id and concepto = 'saldo' and estado = 'pendiente' and cerrado_en is null;
+    if v_pago_saldo is not null and exists (select 1 from public.comprobantes
+                                             where pago_id = v_pago_saldo and estado_revision = 'en_revision') then
+      return jsonb_build_object('ok', false, 'error', 'HAY_COMPROBANTE_EN_REVISION');
+    end if;
+    -- shortcut: si el abono liquidaría un pago de saldo ya creado, se ofrece reembolso o saldo a favor;
+    -- liquidarlo aquí exigiría validar_pago_saldo (panel). Ampliar si la dueña lo pide.
+    if v_pago_saldo is not null and v_monto_saldo <= c.monto_de_pago then
+      return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+    end if;
+    v_resta := c.monto_de_pago;
+    for r in select id, saldo_monto
+               from public.pedido_items
+              where pedido_id = c.pedido_id and es_preventa and cancelado_en is null and saldo_monto > 0
+              order by id
+              for update
+    loop
+      v_d := least(v_resta, r.saldo_monto);
+      update public.pedido_items
+         set anticipo_monto = anticipo_monto + v_d, saldo_monto = saldo_monto - v_d
+       where id = r.id;
+      v_resta := v_resta - v_d;
+      exit when v_resta = 0;
+    end loop;
+    if v_resta > 0 then
+      raise exception 'OPCION_NO_DISPONIBLE';
+    end if;
+    if v_pago_saldo is not null then
+      update public.pagos set monto = monto - c.monto_de_pago where id = v_pago_saldo;
+    end if;
+    -- El dinero ya es parte del anticipo: deja de ser una devolución pendiente (sale de Kp).
+    update public.compensaciones
+       set estado = 'sin_efecto', opcion_elegida = 'abonar_saldo', elegido_en = now(),
+           elegido_por = p_elegido_por, actualizado_en = now()
+     where id = c.id;
+    delete from public.compensacion_renglones where compensacion_id = c.id;
+  end if;
+
+  if v_caida_total then
+    perform public._cancelar_pedido_interno(c.pedido_id, 'retraso',
+              'La clienta eligió compensación por el retraso');
+    -- fase 5: repartir_fila
+    -- §9.5: en la caída total el envío no prestado se devuelve siempre (lo que quede de Bp,
+    -- ya sin la oferta elegida).
+    select * into b from public._bolsa(c.pedido_id);
+    if b.bp > 0 then
+      v_env := public._crear_compensacion(c.pedido_id, 'envio_no_prestado', array['reembolso', 'credito'],
+                 b.bp, 0, null, null, 'esperando_eleccion',
+                 'Envío no prestado: la preventa no llegó a tiempo');
+      perform public._encolar_aviso(c.pedido_id, 'compensacion_ofrecida', 'clienta',
+                jsonb_build_object('compensacion_id', v_env), 'comp_of:' || v_env, now() + interval '7 days');
+    end if;
+  end if;
+
+  return jsonb_build_object('ok', true, 'compensacion_id', c.id,
+    'estado', (select estado from public.compensaciones where id = c.id));
+end;
+$$;
+revoke all on function public._aplicar_eleccion(uuid, text, text, text, text, text, timestamptz)
+  from public, anon, authenticated, service_role;
 
 -- >>> liberar_reservas_vencidas · copia literal de 0047_pagos_comprobantes.sql:278-458
 create or replace function public.liberar_reservas_vencidas()

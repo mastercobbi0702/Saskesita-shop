@@ -526,14 +526,22 @@ describe("registrarBonificacionPedidoAction (B4 T9)", () => {
     expect(m.after).toHaveBeenCalledTimes(1);
   });
 
-  it("con piezas las manda sin repetir", async () => {
+  // B4-bis T16 (n.º 4): cada id es UNA pieza; el repetido elige otra pieza del mismo renglón.
+  it("con piezas las manda tal cual: el id repetido es otra pieza", async () => {
     const sb = clienteFalso();
     m.createClient.mockResolvedValue(sb);
     await registrarBonificacionPedidoAction({ ...DATOS, supuesto: "defecto", monto: 50, itemIds: [COMP, OTRA, COMP] });
     expect(sb.rpc).toHaveBeenCalledWith(
       "registrar_bonificacion_pedido",
-      expect.objectContaining({ p_supuesto: "defecto", p_monto: 50, p_item_ids: [COMP, OTRA] }),
+      expect.objectContaining({ p_supuesto: "defecto", p_monto: 50, p_item_ids: [COMP, OTRA, COMP] }),
     );
+  });
+
+  // B4-bis T16 (n.º 5): «ya registrada» trae el monto y la base de la que ya estaba.
+  it("ya registrada: devuelve el monto y la base de la que ya estaba", async () => {
+    const datos = { ok: true, ya_registrada: true, compensacion_id: COMP, monto: 120, base: 600 };
+    m.createClient.mockResolvedValue(clienteFalso({ registrar_bonificacion_pedido: { data: datos, error: null } }));
+    expect(await registrarBonificacionPedidoAction(DATOS)).toEqual({ ok: true, datos });
   });
 
   it("un monto de 0, negativo o que no es número no llega a la BD (fuera de rango)", async () => {

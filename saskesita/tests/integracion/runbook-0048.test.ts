@@ -6,7 +6,7 @@
  * cuerpo) es la del archivo de la 0048. Las consultas de lo que detiene la
  * reversa listan lo que la detendría. La verificación tras la reversa da lo
  * esperado después de correr reversa-0048.sql: cada función con el md5 de su
- * definición de antes (0005, 0034, 0036 y 0047) y sus permisos. La previa b ve
+ * definición de antes (0005, 0034, 0036, 0046 y 0047) y sus permisos. La previa b ve
  * la última migración registrada. Corre el SQL tal como está escrito en el
  * runbook; lo que cambia el esquema va en una transacción que se deshace. El
  * caso que corre la reversa toma candados fuertes y solo corre con
@@ -81,6 +81,7 @@ const md5En0048 = (nombre: string) =>
 
 /** Dónde estaba la definición vigente antes de la 0048 (R1); _render_aviso_pedido es _render_aviso de la 0036. */
 const ANTES: Record<string, string> = {
+  _aplicar_eleccion: "0046_checkout_precios_saldo.sql",
   ajustar_inventario: "0005_admin_cuenta_puntos.sql",
   cancelar_pedido: "0034_endurecimiento_auditoria.sql",
   aprobar_revision: "0047_pagos_comprobantes.sql",
@@ -121,8 +122,10 @@ const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
 const SE_QUEDA = "**ii) Lo que se quedó porque tiene datos.**";
 const TRAS_REVERSA_FUNCIONES = "**iii) Cada función, como antes de la 0048.**";
 
-/** Las 18 que la 0048 redefine con la misma firma. */
+/** Las 19 que la 0048 redefine con la misma firma. */
 const REDEFINIDAS = [
+  // B4-bis T16: el bloque del retraso solo en la primera elección (cambiar a saldo a favor, T&C 10.7).
+  "public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)",
   "public._bolsa(uuid)",
   "public._cancelar_renglones_preventa(uuid,uuid[],text,text)",
   "public._compensaciones_tope()",
@@ -435,7 +438,7 @@ describe.skipIf(!credencialesPresentes())(
       );
       for (const [firma, md5] of esperadas)
         expect(md5, firma).toBe(md5AntesDe0048(nombreDe(firma)));
-      // Con la 0048 aplicada, las 18 tienen otra definición, las 2 de antes faltan y ningún permiso se movió.
+      // Con la 0048 aplicada, las 19 tienen otra definición, las 2 de antes faltan y ningún permiso se movió.
       expect(
         porFirma(await consultaPg<{ firma: string; problema: string }>(sql)),
       ).toEqual(

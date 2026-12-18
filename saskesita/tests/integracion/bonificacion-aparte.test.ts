@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
+import { baseBonificacion } from "@/lib/reembolsos/presentacion";
 import {
   codigoCancelacion,
   codigoDe,
@@ -369,6 +370,98 @@ describe.skipIf(!HAY_DB)("registrar_bonificacion_pedido (0048 §5, C/H5)", () =>
       [res.compensacion_id],
     );
     expect(Number(n)).toBe(0);
+  });
+
+  // B4-bis T16 (n.º 4; T&C 9.4 «al menos el 20 % de lo que pagaste»): de una preventa sin liquidar se
+  // pagó el anticipo; en un renglón de varias piezas se eligen cuántas (el id repetido es otra pieza).
+  it("mixto en preventa_anticipo: la base de la preventa es su anticipo, por pieza; la del panel cuadra", async () => {
+    // Existencia 300 + 2 × preventa 1,000 al 50 % (1,000 de anticipo) + envío.
+    const p = await pedir([{ precio: 300 }, { precio: 1000, preventa: true, cantidad: 2 }]);
+    await pagar(jefa, p.pagoId);
+    expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
+    const [ex, pv] = p.itemIds;
+
+    // Las dos piezas de la preventa: 1,000 de anticipo (antes, 2,000 de precio, topado en lo pagado).
+    expect(codigoDe(await bonificar(p, { monto: 1000.01, items: [pv, pv] }))).toBe("BONIFICACION_FUERA_DE_RANGO");
+    const dos = datos<Registro>(await bonificar(p, { supuesto: "entrega_tardia", monto: 200, items: [pv, pv] }));
+    expect(dos).toMatchObject({ ok: true, ya_registrada: false, base: 1000 });
+    // Una pieza: la mitad del anticipo. La existencia, su precio.
+    expect(codigoDe(await bonificar(p, { supuesto: "defecto", monto: 500.01, items: [pv] }))).toBe(
+      "BONIFICACION_FUERA_DE_RANGO",
+    );
+    const una = datos<Registro>(await bonificar(p, { supuesto: "defecto", monto: 100, items: [pv] }));
+    expect(una).toMatchObject({ ok: true, base: 500 });
+    const ambas = datos<Registro>(
+      await bonificar(p, { supuesto: "paqueteria", monto: 160, items: [ex, pv], reclamado: haceHoras(5) }),
+    );
+    expect(ambas).toMatchObject({ ok: true, base: 800 });
+    // Más piezas de las que trae el renglón no suben la base.
+    const de_mas = datos<Registro>(
+      await bonificar(p, { supuesto: "cancelacion_tienda", monto: 200, items: [pv, pv, pv] }),
+    );
+    expect(de_mas).toMatchObject({ ok: true, base: 1000 });
+    expect(await bitacora(p.id)).toContainEqual(
+      expect.objectContaining({ compensacion_id: una.compensacion_id, item_ids: [pv], piezas: { [pv]: 1 } }),
+    );
+
+    // El espejo del panel (baseBonificacion) da lo mismo que la BD con los datos reales del pedido.
+    const [ped] = await sql<{ subtotal: string; descuento: string; saldo_aplicado: string }>(
+      "select subtotal, descuento, saldo_aplicado from public.pedidos where id = $1",
+      [p.id],
+    );
+    const pagos = await sql<{ estado: string; monto: string; monto_recibido: string | null }>(
+      "select estado::text as estado, monto, monto_recibido from public.pagos where pedido_id = $1",
+      [p.id],
+    );
+    const renglones = await sql<{
+      id: string; precio_unitario: string; cantidad: number; es_preventa: boolean;
+      anticipo_monto: string; saldo_monto: string; cancelado_en: string | null;
+    }>(
+      `select id, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto, cancelado_en
+         from public.pedido_items where pedido_id = $1`,
+      [p.id],
+    );
+    const espejo = {
+      pagos,
+      saldoAplicado: Number(ped.saldo_aplicado),
+      recibidoParcial: 0,
+      subtotal: Number(ped.subtotal),
+      descuento: Number(ped.descuento),
+      renglones: renglones.map((i) => ({
+        ...i,
+        precio_unitario: Number(i.precio_unitario),
+        anticipo_monto: Number(i.anticipo_monto),
+        saldo_monto: Number(i.saldo_monto),
+      })),
+    };
+    expect(baseBonificacion(espejo, [pv, pv])).toBe(1000);
+    expect(baseBonificacion(espejo, [pv])).toBe(500);
+    expect(baseBonificacion(espejo, [ex, pv])).toBe(800);
+    expect(await i7Rotos()).toEqual([]);
+  });
+
+  it("renglón de varias piezas entregado: se eligen cuántas, cada una a su precio", async () => {
+    const p = await entregado([{ precio: 150, cantidad: 3 }]);
+    const [id] = p.itemIds;
+    const una = datos<Registro>(await bonificar(p, { supuesto: "defecto", monto: 30, items: [id] }));
+    expect(una).toMatchObject({ ok: true, base: 150 });
+    const dos = datos<Registro>(await bonificar(p, { supuesto: "paqueteria", monto: 60, items: [id, id] }));
+    expect(dos).toMatchObject({ ok: true, base: 300 });
+    expect(codigoDe(await bonificar(p, { supuesto: "entrega_tardia", monto: 150.01, items: [id], reclamado: haceHoras(6) }))).toBe(
+      "BONIFICACION_FUERA_DE_RANGO",
+    );
+  });
+
+  // B4-bis T16 (n.º 5): la idempotencia mira (pedido, supuesto, reclamado_en). Si ya estaba, la respuesta
+  // trae el monto y la base de la que ya estaba, para que el panel diga «Ya estaba registrada…».
+  it("ya registrada: devuelve el monto y la base de la que ya estaba, aunque se mande otro monto", async () => {
+    const p = await entregado();
+    const { r: R } = await bolsa(p.id);
+    const reclamado = haceHoras(7);
+    const a = datos<Registro>(await bonificar(p, { monto: 100, reclamado }));
+    const b = datos<Registro>(await bonificar(p, { monto: 150, reclamado }));
+    expect(b).toEqual({ ok: true, ya_registrada: true, compensacion_id: a.compensacion_id, monto: 100, base: R });
+    expect((await compensacionesDe(p.id)).map((c) => c.monto_de_pago)).toEqual([100]);
   });
 
   it("la tabla: una «bonificacion» nunca lleva saldo, y el supuesto va con la causa", async () => {

@@ -177,7 +177,7 @@ function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos
       );
     case "por_transferir": {
       // B4 T7 (C/H4; T&C 10.7, D7): mientras no se transfiera, la clienta puede cambiar a saldo a favor.
-      const aSaldo = puedeCambiarASaldo(fila, fila.pedido.estado);
+      const aSaldo = puedeCambiarASaldo(fila);
       return (
         <div className="space-y-3">
           {fila.medio_devolucion === "efectivo" ? (

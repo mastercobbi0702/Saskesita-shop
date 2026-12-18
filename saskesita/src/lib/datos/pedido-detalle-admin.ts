@@ -60,11 +60,18 @@ export interface CompensacionDetalle {
   bonificacion_supuesto: string | null;
 }
 
+/** B4-bis T16: las piezas de cada devolución, para la base de la bonificación (lo pagado por ellas). */
+export interface DevolucionDetalle {
+  estado: string;
+  pedido_item_ids: string[] | null;
+}
+
 export interface ExtrasPedido {
   comprobantes: ComprobanteDetalle[];
   avisos: AvisoDetalle[];
   bitacora: EntradaBitacora[];
   compensaciones: CompensacionDetalle[];
+  devoluciones: DevolucionDetalle[];
 }
 
 export interface ResumenAccesos {
@@ -82,7 +89,7 @@ export async function cargarExtrasPedido(
   pagoIds: string[],
 ): Promise<ExtrasPedido | null> {
   const pagos = pagoIds.length > 0 ? pagoIds : [NINGUNO];
-  const [comprobantes, avisos, bitacora, compensaciones] = await Promise.all([
+  const [comprobantes, avisos, bitacora, compensaciones, devoluciones] = await Promise.all([
     sb
       .from("comprobantes")
       .select("id, pago_id, ronda, estado_revision, motivo_rechazo, tipo_rechazo, faltante, recibido, revisado_en, subido_en, origen, mime, archivo_url, nota")
@@ -106,13 +113,15 @@ export async function cargarExtrasPedido(
       .select("id, causa, estado, monto_de_pago, monto_de_saldo, creado_en, bonificacion_supuesto")
       .eq("pedido_id", pedidoId)
       .order("creado_en"),
+    sb.from("devoluciones").select("estado, pedido_item_ids").eq("pedido_id", pedidoId),
   ]);
-  if (comprobantes.error || avisos.error || bitacora.error || compensaciones.error) return null;
+  if (comprobantes.error || avisos.error || bitacora.error || compensaciones.error || devoluciones.error) return null;
   return {
     comprobantes: (comprobantes.data ?? []) as ComprobanteDetalle[],
     avisos: (avisos.data ?? []) as AvisoDetalle[],
     bitacora: (bitacora.data ?? []) as EntradaBitacora[],
     compensaciones: (compensaciones.data ?? []) as CompensacionDetalle[],
+    devoluciones: (devoluciones.data ?? []) as DevolucionDetalle[],
   };
 }
 

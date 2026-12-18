@@ -262,14 +262,23 @@ describe.skipIf(!HAY_DB)("Cambiar de transferencia a saldo a favor (B4 T7, C/H4)
     expect(await i7Rotos()).toEqual([]);
   });
 
-  // HOY la base lo rechaza: al elegir el reembolso el pedido entero se canceló, y `_aplicar_eleccion`
-  // (0046, de B2; B4 no la redefine) vuelve a correr el bloque del retraso y exige `preventa_anticipo`.
-  // «Mi pedido» y el panel no ofrecen el cambio en ese caso (`puedeCambiarASaldo`). Pendiente para
-  // el dueño de `_aplicar_eleccion`: correr ese bloque solo desde `esperando_eleccion`.
-  it("retraso que canceló el pedido entero: hoy la base no deja cambiar a saldo a favor (pendiente)", async () => {
+  // B4-bis T16 (n.º 3; T&C 10.7): al elegir el reembolso el pedido entero se canceló. Antes
+  // `_aplicar_eleccion` (0046) volvía a correr el bloque del retraso al cambiar a saldo a favor y exigía
+  // `preventa_anticipo` (OPCION_NO_DISPONIBLE). La 0048 lo corre solo desde `esperando_eleccion`.
+  it("retraso que canceló el pedido entero: también cambia a saldo a favor, sin cancelar ni compensar otra vez", async () => {
     const { p, id } = await retrasoPorTransferir(false);
     expect(await sql("select estado from public.pedidos where id = $1", [p.id])).toEqual([{ estado: "cancelado" }]);
-    expect(codigoDe(await porWhatsApp(id, "credito"))).toBe("OPCION_NO_DISPONIBLE");
-    expect((await comp(p.id, id)).estado).toBe("por_transferir");
+    const antes = (await compensacionesDe(p.id)).map((c) => `${c.causa}:${c.monto_de_pago}`).sort();
+    expect(datos<{ estado: string }>(await porWhatsApp(id, "credito")).estado).toBe("credito_emitido");
+    expect(await comp(p.id, id)).toMatchObject({
+      estado: "credito_emitido",
+      opcion_elegida: "credito",
+      medio_devolucion: null,
+      monto_transferir: null,
+    });
+    // Ni otro «envío no prestado» ni otra cancelación: las mismas compensaciones de antes.
+    expect((await compensacionesDe(p.id)).map((c) => `${c.causa}:${c.monto_de_pago}`).sort()).toEqual(antes);
+    expect(await sql("select estado from public.pedidos where id = $1", [p.id])).toEqual([{ estado: "cancelado" }]);
+    expect(await i7Rotos()).toEqual([]);
   });
 });

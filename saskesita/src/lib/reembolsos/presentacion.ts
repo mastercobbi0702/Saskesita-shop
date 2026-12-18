@@ -72,16 +72,46 @@ export interface DatosBonificacion {
   recibidoParcial: number;
   subtotal: number;
   descuento: number;
-  renglones: readonly { id: string; precio_unitario: number; cantidad: number }[];
+  renglones: readonly RenglonBonificacion[];
+}
+
+/** Un renglón del pedido; sin `es_preventa` cuenta como existencia (precio × cantidad). */
+export interface RenglonBonificacion {
+  id: string;
+  precio_unitario: number;
+  cantidad: number;
+  es_preventa?: boolean;
+  anticipo_monto?: number;
+  saldo_monto?: number;
+  cancelado_en?: string | null;
+  /** B4-bis T16: está en una devolución recibida (se canceló ya liquidada; su saldo no se puso en 0). */
+  devuelta?: boolean;
 }
 
 const centavos = (n: number | string) => Math.round(Number(n) * 100);
 
 /**
+ * Lo pagado por un renglón, en centavos (0048 §5.3, B4-bis T16): la existencia, su precio; una
+ * preventa viva o devuelta, el precio menos el saldo que falta (sin liquidar, eso es el anticipo); una
+ * preventa cancelada de otro modo (vencida, del proveedor, por retraso o revocada antes de liquidar:
+ * la cancelación pone el saldo en 0), su anticipo.
+ */
+function pagadoDelRenglon(i: RenglonBonificacion): number {
+  const total = centavos(i.precio_unitario) * Number(i.cantidad);
+  if (!i.es_preventa) return total;
+  if (!i.cancelado_en || i.devuelta) return total - centavos(i.saldo_monto ?? 0);
+  return centavos(i.anticipo_monto ?? 0);
+}
+
+/**
  * Base de la bonificación (0048 §5.3): R + S de `_bolsa` (aunque ya se esté devolviendo). Desde B4 T14
  * R de `_bolsa` ya incluye lo que llegó en un pago incompleto (`_recibido_sin_registrar`): aquí R son
- * los pagos aprobados y `recibidoParcial` va aparte, misma suma. Con piezas, a lo más su valor con el
- * descuento del pedido prorrateado.
+ * los pagos aprobados y `recibidoParcial` va aparte, misma suma. Con piezas, a lo más lo pagado por
+ * ellas con el descuento del pedido prorrateado. B4-bis T16: cada id de `itemIds` es UNA pieza (el id
+ * repetido elige más piezas del mismo renglón, hasta su cantidad); de una preventa sin liquidar cuenta
+ * el anticipo; y la cuenta va en centavos enteros, con una sola división por renglón y otra para el
+ * descuento, redondeando como `round(…, 2)` de la BD (antes, en coma flotante, 1,500.50 × 0.21 daba
+ * 315.10 y la BD 315.11).
  */
 export function baseBonificacion(d: DatosBonificacion, itemIds: readonly string[] | null): number {
   const r = d.pagos
@@ -89,11 +119,16 @@ export function baseBonificacion(d: DatosBonificacion, itemIds: readonly string[
     .reduce((s, p) => s + centavos(p.monto_recibido ?? p.monto), 0);
   let base = r + centavos(d.saldoAplicado) + centavos(d.recibidoParcial);
   if (itemIds && itemIds.length > 0) {
-    const suma = d.renglones
-      .filter((i) => itemIds.includes(i.id))
-      .reduce((s, i) => s + centavos(Number(i.precio_unitario) * Number(i.cantidad)), 0);
-    const factor = Number(d.subtotal) ? 1 - Number(d.descuento ?? 0) / Number(d.subtotal) : 1;
-    base = Math.min(base, Math.round(suma * factor));
+    const piezas = new Map<string, number>();
+    for (const id of itemIds) piezas.set(id, (piezas.get(id) ?? 0) + 1);
+    const suma = d.renglones.reduce((s, i) => {
+      const cantidad = Number(i.cantidad);
+      const n = Math.min(piezas.get(i.id) ?? 0, cantidad);
+      return n > 0 ? s + Math.round((pagadoDelRenglon(i) * n) / cantidad) : s;
+    }, 0);
+    const subtotal = centavos(d.subtotal);
+    const valor = subtotal ? Math.round((suma * (subtotal - centavos(d.descuento ?? 0))) / subtotal) : suma;
+    base = Math.min(base, valor);
   }
   return base / 100;
 }
@@ -189,15 +224,11 @@ export function semaforoReembolso(
  * B4 T7 (C/H4; T&C 10.7 y 11.1, D7): un reembolso (o el efectivo por entregar) se cambia a saldo a
  * favor mientras no se haya transferido, si «saldo a favor» está entre sus opciones. Espejo de
  * `_validar_eleccion` (0036) en `por_transferir`; de saldo a favor ya no se vuelve a transferencia.
- * Excepción: un retraso que canceló el pedido entero. Hoy `_aplicar_eleccion` (0046) lo rechaza
- * con OPCION_NO_DISPONIBLE, así que no se ofrece un botón que fallaría (pendiente para su dueño).
+ * Sin excepciones: desde B4-bis T16 `_aplicar_eleccion` (0048 §11) ya no rechaza el cambio de un
+ * retraso que canceló el pedido entero.
  */
-export function puedeCambiarASaldo(
-  c: { estado: string; opciones: readonly string[]; causa: string },
-  estadoPedido: string,
-): boolean {
-  if (c.estado !== "por_transferir" || !c.opciones.includes("credito")) return false;
-  return !(c.causa === "retraso" && estadoPedido === "cancelado");
+export function puedeCambiarASaldo(c: { estado: string; opciones: readonly string[]; causa: string }): boolean {
+  return c.estado === "por_transferir" && c.opciones.includes("credito");
 }
 
 /** Por WhatsApp el reembolso espera 24 h antes de poder transferirse (§3.6). */

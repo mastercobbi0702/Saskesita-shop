@@ -152,12 +152,20 @@ export default async function PaginaPedidoDetalle({
     recibidoParcial,
     subtotal: Number(pedido.subtotal),
     descuento: Number(pedido.descuento ?? 0),
+    // B4-bis T16 (0048 §5.3): con piezas, la base es lo pagado por ellas (de una preventa sin
+    // liquidar, el anticipo; una devuelta ya liquidada, completa).
     renglones: pedido.pedido_items.map((i) => ({
       id: i.id,
       nombre: i.variante_desc ? `${i.producto_nombre} (${i.variante_desc})` : i.producto_nombre,
       precio_unitario: Number(i.precio_unitario),
       cantidad: Number(i.cantidad),
       cancelado_en: i.cancelado_en,
+      es_preventa: i.es_preventa,
+      anticipo_monto: Number(i.anticipo_monto),
+      saldo_monto: Number(i.saldo_monto),
+      devuelta: (extras?.devoluciones ?? []).some(
+        (d) => ["recibida", "compensada"].includes(d.estado) && (d.pedido_item_ids ?? []).includes(i.id),
+      ),
     })),
   };
   const conBonificacion = esAdministradora && extras !== null && baseBonificacion(datosBonificacion, null) > 0;

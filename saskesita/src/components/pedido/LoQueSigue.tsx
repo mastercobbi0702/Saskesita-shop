@@ -352,7 +352,7 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
           />
         ))}
       {mi.compensaciones
-        .filter((c) => puedeCambiarASaldo(c, mi.estado))
+        .filter((c) => puedeCambiarASaldo(c))
         .map((c) => (
           <CambiarASaldo key={`a-saldo-${c.id}`} numero={mi.numero} c={c} porSesion={mi.por_sesion} />
         ))}

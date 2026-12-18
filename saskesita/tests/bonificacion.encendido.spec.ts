@@ -70,7 +70,7 @@ test.describe("E2E · bonificación aparte desde el detalle del pedido (B4 T9, C
     await limpiarTodo();
   });
 
-  test("20 % prellenado, rango, tarjeta, base, aviso y «Mi pedido»", async ({ page, browser }) => {
+  test("20 % prellenado, rango, tarjeta, base, aviso, «Mi pedido» y el mismo reclamo otra vez", async ({ page, browser }) => {
     test.setTimeout(240_000);
     await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
     const contexto = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": ipDePrueba() } });
@@ -164,6 +164,19 @@ test.describe("E2E · bonificación aparte desde el detalle del pedido (B4 T9, C
       const principal = clienta.getByRole("main");
       await expect(principal).toContainText(`Tienes ${mxn(veinte)} a tu favor por una bonificación`);
       await expect(principal).toContainText("Transferencia a mi cuenta bancaria");
+    });
+
+    // B4-bis T16 (n.º 5): el mismo reclamo (supuesto, fecha y hora) no registra otra; el panel dice cuál había.
+    await test.step("6. El mismo reclamo otra vez: «Ya estaba registrada una bonificación de $…», sin otra", async () => {
+      await page.goto(`/panel/pedidos/${p.id}`);
+      await page.waitForLoadState("networkidle");
+      await seccion.locator("summary", { hasText: "Registrar bonificación" }).click();
+      await form.getByLabel("Supuesto").selectOption({ label: "Entrega tardía" });
+      await form.getByLabel("Fecha y hora en que la pidió").fill(ayerLocal());
+      await form.getByLabel("Nota: qué pasó y cómo la pidió").fill(NOTA);
+      await registrar(page, form, (veinte + 1).toFixed(2));
+      await expect(form.getByRole("alert")).toContainText(`Ya estaba registrada una bonificación de ${mxn(veinte)}`);
+      expect((await bonificaciones()).map((b) => b.monto_de_pago)).toEqual([veinte]);
     });
 
     await contexto.close();

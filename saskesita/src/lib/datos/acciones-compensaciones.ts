@@ -248,6 +248,18 @@ export async function cancelarCompensacionAction(e: {
 }
 
 /**
+ * Lo que responde registrar_bonificacion_pedido. Con `ya_registrada` (ese reclamo ya estaba:
+ * mismo supuesto, fecha y hora), `monto` y `base` son los de la que ya estaba (B4-bis T16).
+ */
+export interface BonificacionRegistrada {
+  ok: true;
+  ya_registrada: boolean;
+  compensacion_id: string;
+  monto?: number;
+  base?: number;
+}
+
+/**
  * B4 T9 (C/H5; T&C 9.4 y 13.2, LFPC 92 y 92 Ter, D8): la bonificación que la clienta pidió, como un
  * pago aparte (0048 §5.3). La BD revisa el rol (administradora), el supuesto, el rango (20 % a 100 %
  * de lo pagado o de las piezas) y la fecha; aquí solo se descarta lo que no puede ser. Sin caché que
@@ -260,21 +272,21 @@ export async function registrarBonificacionPedidoAction(e: {
   /** Cuándo la pidió la clienta (ISO): desde ahí corren los 3 días hábiles y los 15 días. */
   reclamadoEn: string;
   nota: string;
-  /** Vacío: todo el pedido. */
+  /** Vacío: todo el pedido. Un id por pieza: el repetido es otra pieza del mismo renglón (B4-bis T16). */
   itemIds: string[];
-}): Promise<ResultadoPanel<{ ok: true; ya_registrada: boolean; compensacion_id: string }>> {
+}): Promise<ResultadoPanel<BonificacionRegistrada>> {
   await exigirMismoOrigen();
   if (!Number.isFinite(e.monto) || e.monto <= 0) return fallo("BONIFICACION_FUERA_DE_RANGO");
   if (!e.reclamadoEn || Number.isNaN(Date.parse(e.reclamadoEn))) return fallo("CONSTANCIA_REQUERIDA");
   const supabase = await createClient();
-  const r = resolverRpc<{ ok: true; ya_registrada: boolean; compensacion_id: string }>(
+  const r = resolverRpc<BonificacionRegistrada>(
     await supabase.rpc("registrar_bonificacion_pedido", {
       p_pedido_id: e.pedidoId,
       p_supuesto: e.supuesto,
       p_monto: Math.round(e.monto * 100) / 100,
       p_reclamado_en: e.reclamadoEn,
       p_nota: e.nota.trim(),
-      p_item_ids: e.itemIds.length > 0 ? [...new Set(e.itemIds)] : (null as unknown as string[]),
+      p_item_ids: e.itemIds.length > 0 ? e.itemIds : (null as unknown as string[]),
     }),
   );
   if (r.ok) avisarDespues(e.pedidoId);

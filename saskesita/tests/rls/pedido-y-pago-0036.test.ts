@@ -70,6 +70,8 @@ const INTERNAS = [
   "_comprobantes_recibido_cancelado()",
   "_pagos_cerrado_recibido()",
   "_pedido_reactivable(uuid,uuid)",
+  // B4-bis T16 (0048 §11): la 0048 la redefine desde la 0046; sigue sin que nadie de fuera la ejecute.
+  "_aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)",
   "_vencer_preventa(uuid,uuid)",
   "_pagos_guarda()",
 ];
