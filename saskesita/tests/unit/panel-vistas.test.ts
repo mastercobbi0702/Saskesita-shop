@@ -279,6 +279,50 @@ describe("AccionesRonda · fecha obligatoria al reactivar o compensar (B3 T11, A
   });
 });
 
+describe("AccionesRonda · «Cuánto falta» mayor que 0 y menor que el total del pago (B3-bis T22)", () => {
+  const fila = { pago_id: "pg", pedido_id: "pd", monto: 500, comprobantes: [] } as never;
+  const ronda = () => montar(AccionesRonda, { fila, tardio: false, esAdministradora: true, motivoNoReactivable: null });
+  const MAYOR = "Lo que falta debe ser menor que el total del pago ($500.00).";
+
+  /** Abre «Rechazar», escribe el motivo, marca «Falta dinero» y escribe cuánto falta. */
+  async function rechazarConFaltante(falta: string) {
+    let a = ronda();
+    pulsar(a, "✕ Rechazar");
+    a = ronda();
+    escribir(campos(a, "textarea")[0], "Llegaron $400 de $500");
+    a = ronda();
+    (props(campos(a, "input", (p) => p.type === "checkbox")[0]).onChange as (e: unknown) => void)({
+      target: { checked: true },
+    });
+    a = ronda();
+    escribir(campos(a, "input", (p) => p.id === "falta-pg")[0], falta);
+    a = ronda();
+    pulsar(a, "Confirmar rechazo");
+    await esperar();
+    return ronda();
+  }
+
+  it.each(["500", "600"])("faltante de $%s (igual o mayor que el total): avisa y no rechaza", async (falta) => {
+    const a = await rechazarConFaltante(falta);
+    expect(error(a)).toBe(MAYOR);
+    expect(acciones.rechazarRevisionAction).not.toHaveBeenCalled();
+  });
+
+  it("faltante de 0: pide escribir cuánto falta y no rechaza", async () => {
+    const a = await rechazarConFaltante("0");
+    expect(error(a)).toBe("Escribe cuánto falta.");
+    expect(acciones.rechazarRevisionAction).not.toHaveBeenCalled();
+  });
+
+  it("faltante menor que el total: rechaza como monto incompleto con lo que falta", async () => {
+    const a = await rechazarConFaltante("100");
+    expect(error(a)).toBeNull();
+    expect(acciones.rechazarRevisionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ montoIncompleto: true, faltante: 100 }),
+    );
+  });
+});
+
 describe("Esperando pago · sin intentos y «Me escribió a tiempo» (B3 T12, A/H3)", () => {
   const VENCE = "2026-12-20T18:00:00Z";
   const ESCRIBIO = "2026-12-19T16:30:00Z";

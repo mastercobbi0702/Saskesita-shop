@@ -141,6 +141,37 @@ describe.skipIf(!HAY_DB)("3b · rechazar_revision y cerrar_revision_sin_aviso", 
     expect(aviso?.datos).toMatchObject({ faltante: 150, intentos_restantes: 3 });
   });
 
+  // B3-bis T22 (c): «Recibimos $X; faltan $Y» no tiene sentido si lo que falta es todo el pago o más.
+  it("monto_incompleto con un faltante igual o mayor que el monto del pago da FALTANTE_INVALIDO y no toca nada", async () => {
+    const v = await crearVariante({ precio: 400, stock: 5 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await conComprobante(p.pagoId);
+    const monto = Number((await pagoDe(p.pagoId)).monto);
+    const antes = (await pagoDe(p.pagoId)).vence_en;
+
+    for (const faltante of [monto, monto + 50]) {
+      const r = await rechazar(aux, p.pagoId, {
+        p_motivo: "Llegó menos de lo esperado",
+        p_tipo: "monto_incompleto",
+        p_faltante: faltante,
+      });
+      expect(r.error?.message ?? "", `faltante ${faltante} de ${monto}`).toContain("FALTANTE_INVALIDO");
+    }
+    expect((await comprobantesDe(p.pagoId)).map((c) => c.estado_revision)).toEqual(["en_revision"]);
+    expect((await pedidoDe(p.id)).estado).toBe("por_validar");
+    expect((await pagoDe(p.pagoId)).vence_en).toBe(antes);
+    expect((await avisosDePedido(p.id)).some((a) => a.tipo === "comprobante_rechazado")).toBe(false);
+
+    // Un centavo menos que el total sí vale.
+    const ok = await rechazar(aux, p.pagoId, {
+      p_motivo: "Llegó menos de lo esperado",
+      p_tipo: "monto_incompleto",
+      p_faltante: monto - 0.01,
+    });
+    expect(ok.error, ok.error?.message).toBeNull();
+    expect(Number((await comprobantesDe(p.pagoId))[0].faltante)).toBe(monto - 0.01);
+  });
+
   it("en un pago tardío solo rechaza y avisa: el pedido sigue cancelado y el plazo no cambia", async () => {
     const v = await crearVariante({ precio: 400, stock: 5 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);

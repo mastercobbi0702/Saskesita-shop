@@ -25,6 +25,14 @@ vi.mock("@/lib/datos/acciones-mi-pedido", () => ({
 }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/datos/acciones-pedido", () => ({ iniciarPagoMercadoPagoAction: vi.fn() }));
+// El botón de copiar no pinta lo que copia: aquí lo deja en un atributo para revisarlo (B3-bis T22).
+vi.mock("@/components/pedido/BotonCopiar", async () => {
+  const { createElement: el } = await import("react");
+  return {
+    default: ({ valor, que }: { valor: string; que: string }) =>
+      el("button", { type: "button", "data-que": que, "data-copia": valor }, "Copiar"),
+  };
+});
 
 import { LoQueSigue, type ContextoMiPedido } from "@/components/pedido/LoQueSigue";
 import { PLANTILLAS } from "@/lib/avisos/plantillas";
@@ -306,13 +314,6 @@ describe("«Mi pedido» · sin poder subir y con monto incompleto (B3-bis T21)",
     );
   });
 
-  it("con intentos y monto incompleto: sigue el motivo con «Sube otro» (no cambia)", () => {
-    const h = html({ pago: pago(3, { rondas_previas: rechazos(1, MOTIVO, 100) }) });
-    expect(avisoRechazo(h)).toBe(
-      `No pudimos aceptar tu comprobante: ${MOTIVO} Sube otro antes del ${fechaHoraCentro(VENCE)}. Te quedan 3 intentos.`,
-    );
-  });
-
   it("el correo del rechazo dice lo mismo que «Mi pedido»: cuánto falta y el texto del tercer rechazo", () => {
     const h = html({ pago: sinSubidaConFaltante() });
     const mi = [avisoRechazo(h), tercerRechazoMiPedido(h)];
@@ -325,5 +326,73 @@ describe("«Mi pedido» · sin poder subir y con monto incompleto (B3-bis T21)",
     });
     const correo = PLANTILLAS.comprobante_rechazado(r, "https://saskesitashop.com.mx").parrafos;
     expect(correo).toEqual(mi);
+  });
+});
+
+// B3-bis T22 (a): con intentos y el último rechazo de «monto incompleto», «Mi pedido» dice lo
+// mismo que el correo (§4.6 «Monto incompleto», más los intentos) y pide solo lo que falta:
+// el monto a transferir, los datos bancarios y el botón de copiar van por $Y, no por el total.
+describe("«Mi pedido» · monto incompleto con intentos (B3-bis T22)", () => {
+  const BANCO = { banco: "Banco de Prueba", clabe: "000000000000000000", titular: "Titular de Prueba" };
+  /** 1 rechazo de «monto incompleto» por $100 de $1,050: no gasta intento, le quedan 3. */
+  const conFaltante = (extra: Partial<PagoMiPedido> = {}) =>
+    pago(3, { rondas_previas: rechazos(1, MOTIVO, 100), ...extra });
+  const RESTO = (cuando: string) =>
+    `Recibimos $950.00; faltan $100.00. Sube el comprobante del resto antes del ${cuando}. Te quedan 3 intentos.`;
+
+  it("pedido abierto: «Recibimos $X; faltan $Y. Sube el comprobante del resto…» y los intentos, sin el motivo genérico", () => {
+    const h = html({ pago: conFaltante(), datos_bancarios: BANCO });
+    expect(avisoRechazo(h)).toBe(RESTO(fechaHoraCentro(VENCE)));
+    expect(h).not.toContain("No pudimos aceptar");
+    expect(h).toContain("Subir comprobante");
+  });
+
+  it("pedido abierto: transfiere $Y y los datos bancarios van por $Y; el botón copia $Y", () => {
+    const h = html({ pago: conFaltante(), datos_bancarios: BANCO });
+    expect(h).toMatch(/Transfiere <b[^>]*>\$100\.00<\/b>/);
+    expect(h).not.toContain("$1,050.00");
+    expect(h).toMatch(/<dt[^>]*>Monto<\/dt><dd[^>]*><span[^>]*>\$100\.00<\/span>/);
+    expect(h).toContain('data-que="Monto" data-copia="100.00"');
+    expect(h).toContain("CLABE");
+  });
+
+  it("sin faltante (rechazo común) sigue pidiendo el total", () => {
+    const h = html({ pago: pago(2), datos_bancarios: BANCO });
+    expect(h).toMatch(/Transfiere <b[^>]*>\$1,050\.00<\/b>/);
+    expect(h).toContain('data-que="Monto" data-copia="1050.00"');
+  });
+
+  it("pedido cancelado por plazo (tardío): cuánto falta, la ventana del tardío y «Si ya nos habías transferido $Y»", () => {
+    const h = cancelado("plazo", conFaltante({ vence_en: VENCIO }));
+    expect(avisoRechazo(h)).toBe(RESTO(fechaHoraCentro(TARDIO)));
+    expect(h).toContain(
+      `Si ya nos habías transferido $100.00, sube tu comprobante antes del ${fechaHoraCentro(TARDIO)}:`,
+    );
+    expect(h).not.toContain("$1,050.00");
+    expect(h).not.toContain("CLABE");
+  });
+
+  it("el correo del rechazo dice lo mismo que «Mi pedido» (pedido abierto) y pide pagar $Y", () => {
+    const h = html({ pago: conFaltante(), datos_bancarios: BANCO });
+    const r = renderCompleto({
+      tipo: "comprobante_rechazado",
+      pago: { ...renderCompleto().pago!, monto: 1050, vence_en: VENCE },
+      datos: { pago_id: "p1", motivo: MOTIVO, vence_en: VENCE, intentos_restantes: 3, faltante: 100 },
+    });
+    const correo = PLANTILLAS.comprobante_rechazado(r, "https://saskesitashop.com.mx").parrafos;
+    expect(correo[0]).toBe(avisoRechazo(h));
+    expect(correo[1]).toContain("Paga $100.00 a:");
+  });
+
+  it("el correo del rechazo dice lo mismo que «Mi pedido» (tardío con intentos)", () => {
+    const h = cancelado("plazo", conFaltante({ vence_en: VENCIO }));
+    const r = renderCompleto({
+      tipo: "comprobante_rechazado",
+      pedido: { ...renderCompleto().pedido!, estado: "cancelado", cancelado_origen: "plazo" },
+      pago: { ...renderCompleto().pago!, monto: 1050 },
+      datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 3, faltante: 100, tardio: true, tardio_hasta: TARDIO },
+    });
+    const correo = PLANTILLAS.comprobante_rechazado(r, "https://saskesitashop.com.mx").parrafos;
+    expect(correo).toEqual([avisoRechazo(h)]);
   });
 });

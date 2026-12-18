@@ -120,6 +120,27 @@ describe("rechazarRevisionAction", () => {
     expect(m.after).toHaveBeenCalledTimes(1);
   });
 
+  it("un faltante igual o mayor que el total vuelve como FALTANTE_INVALIDO, con su mensaje, y no dispara avisos (B3-bis T22)", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ rechazar_revision: { data: null, error: { message: "FALTANTE_INVALIDO" } } }),
+    );
+    const r = await rechazarRevisionAction({
+      pagoId: PAGO,
+      pedidoId: PEDIDO,
+      comprobanteIds: ["c1"],
+      motivo: "Faltan 900 pesos",
+      montoIncompleto: true,
+      faltante: 900,
+    });
+    expect(r).toEqual({
+      ok: false,
+      codigo: "FALTANTE_INVALIDO",
+      error: "Lo que falta debe ser mayor que cero y menor que el total del pago.",
+    });
+    expect(m.capturarError).not.toHaveBeenCalled();
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
   it("un rechazo común no manda faltante", async () => {
     const sb = clienteFalso();
     m.createClient.mockResolvedValue(sb);

@@ -105,6 +105,9 @@ export function AccionesRonda({
     const falta = Number(faltante);
     if (motivo.trim().length < 5) return avisar("Escribe el motivo (5 caracteres o más).");
     if (incompleto && !(falta > 0)) return avisar("Escribe cuánto falta.");
+    // B3-bis T22: si falta todo el pago o más, no es «monto incompleto» (la BD da FALTANTE_INVALIDO).
+    if (incompleto && falta >= fila.monto)
+      return avisar(`Lo que falta debe ser menor que el total del pago (${pesos(fila.monto)}).`);
     ejecutar(
       () =>
         rechazarRevisionAction({

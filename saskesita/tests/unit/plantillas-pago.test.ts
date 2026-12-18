@@ -90,12 +90,24 @@ describe("comprobante_rechazado", () => {
     expect(texto).not.toContain("Te quedan 0");
   });
 
-  it("con faltante: el texto literal de «Monto incompleto» y los datos para pagar lo que falta", () => {
+  it("con faltante: el texto literal de «Monto incompleto», los intentos y los datos para pagar lo que falta", () => {
     const { texto, r } = abierto({ intentos_restantes: 3, faltante: 100 });
+    // B3-bis T22: con los intentos, como «Mi pedido» (el monto incompleto no gasta intento).
     expect(texto).toContain(
-      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Sube el comprobante del resto antes del ${fechaHora(VENCE)}.`,
+      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Sube el comprobante del resto antes del ${fechaHora(VENCE)}. Te quedan 3 intentos.`,
     );
     expect(texto).toContain(`Paga ${pesos(100)} a:`);
+  });
+
+  it("tardío con faltante e intentos: cuánto falta, la ventana de 7 días y los intentos, sin CLABE (B3-bis T22)", () => {
+    const { texto, completo, r } = correo("comprobante_rechazado", {
+      pedido: cancelado,
+      datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 1, faltante: 100, tardio: true, tardio_hasta: TARDIO },
+    });
+    expect(texto).toBe(
+      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Sube el comprobante del resto antes del ${fechaHora(TARDIO)}. Te queda 1 intento.`,
+    );
+    expect(completo).not.toContain("CLABE");
   });
 
   it("tardío con intentos: la ventana de 7 días, sin el plazo vencido ni CLABE (D8)", () => {
@@ -209,6 +221,16 @@ describe("comprobante_rechazado", () => {
     ["faltante y sin_subida", { intentos_restantes: 3, faltante: 100, sin_subida: true }],
   ])("sin poder subir (%s): asunto «Revisamos tu comprobante»", (_, datos) => {
     expect(abierto(datos).asunto).toBe("Revisamos tu comprobante · SK-01023");
+  });
+
+  // B3-bis T22 (b): en toda rama que no le pide subir otro comprobante, el asunto es el título.
+  it("cancelado fuera de la ventana del tardío (escríbenos… te devolvemos), aun con intentos: asunto «Revisamos tu comprobante»", () => {
+    const { asunto, texto } = correo("comprobante_rechazado", {
+      pedido: cancelado,
+      datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 2 },
+    });
+    expect(texto).not.toMatch(/sube/i);
+    expect(asunto).toBe("Revisamos tu comprobante · SK-01023");
   });
 
   it("tardío sin intentos: asunto «Revisamos tu comprobante»", () => {

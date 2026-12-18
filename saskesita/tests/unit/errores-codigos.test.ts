@@ -52,6 +52,8 @@ const DEL_CONTRATO = [
   "SOLO_TARDIOS",
   // B3 «antes de encender» (0047): fecha de la transferencia al reactivar o compensar.
   "FALTA_FECHA_TRANSFERENCIA", "FECHA_TRANSFERENCIA_INVALIDA",
+  // B3-bis T22 (0047 §5): el faltante de «monto incompleto» va de más de 0 a menos que el total.
+  "FALTANTE_INVALIDO",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

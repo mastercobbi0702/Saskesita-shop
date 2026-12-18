@@ -596,13 +596,14 @@ Ordena lo que pasa con un pago por transferencia cuando un comprobante no se ace
 **Pagos tardíos (A/H2, V3).** Un tardío es un comprobante que llega después de que el pedido se canceló.
 
 - `rechazar_revision` avisa el rechazo de un tardío con su ventana de 7 días para subir otro (`tardio_hasta`), no con el plazo que ya venció. Si con ese rechazo la clienta ya no puede subir aunque le queden intentos (8 comprobantes), el aviso lleva `sin_subida` y el correo no le pide subir otro.
+- Al rechazar por «monto incompleto», lo que falta (redondeado a centavos) debe ser mayor que cero y menor que el monto del pago; si no, `rechazar_revision` responde `FALTANTE_INVALIDO` y no toca la ronda. Un faltante vacío o de cero sigue respondiendo `MOTIVO_INVALIDO`, como antes.
 - «Cerrar sin aviso» (`cerrar_revision_sin_aviso`, solo la administradora) solo funciona en tardíos y solo con «Está duplicado» o «No corresponde a este pedido». Con un pedido abierto responde `SOLO_TARDIOS`. «No aparece en mi estado de cuenta» ya no es un cierre sin aviso: se rechaza, y la clienta recibe el motivo y 48 horas más (T&C 4.5).
 
 **Fecha de la transferencia (A/H12).** `aprobar_revision` pide la fecha de la transferencia para reactivar o compensar un tardío y para «Registrar el pago y compensar» con el pedido abierto. Vale la que manda el panel o, si no manda ninguna, la que se guardó al adjuntar. Debe estar entre el día del pedido y hoy. Si falta responde `FALTA_FECHA_TRANSFERENCIA`, y si está fuera de ese rango, `FECHA_TRANSFERENCIA_INVALIDA`.
 
 **«Esperando pago».** La vista `v_pagos_esperando` lleva al final dos columnas nuevas, `clienta_escribio_en` y `sin_subida`, para que el panel señale los pagos sin intentos. Sigue con `security_invoker`: el almacén y las clientas ven 0 filas.
 
-**«Mi pedido» dice cuánto falta.** `mi_pedido` lleva en cada ronda previa el `faltante` de un rechazo de «monto incompleto» (null en los demás). Así, cuando la clienta ya no puede subir, «Mi pedido» dice «Recibimos $X; faltan $Y.» igual que el correo del rechazo (§4.6, «Monto incompleto»).
+**«Mi pedido» dice cuánto falta.** `mi_pedido` lleva en cada ronda previa el `faltante` de un rechazo de «monto incompleto» (null en los demás). Así «Mi pedido» dice «Recibimos $X; faltan $Y.» igual que el correo del rechazo (§4.6, «Monto incompleto»); si aún puede subir, le pide transferir solo lo que falta.
 
 **Funciones.** Redefine, cada una copiada completa desde su definición vigente en la 0036: `rechazar_revision`, `cerrar_revision_sin_aviso`, `aprobar_revision`, `_comprobantes_antes_insertar`, `liberar_reservas_vencidas`, `_premisa_aviso_pedido` (la 0039 la renombró) y `mi_pedido`. Crea `_pago_sin_subida`, que nadie de fuera ejecuta, y `registrar_clienta_escribio`, para el panel. Los permisos de las redefinidas no cambian. `version_esquema()` sigue en 36.
 
@@ -728,7 +729,7 @@ with esperadas(firma, md5) as (values
   ('public.registrar_clienta_escribio(uuid,timestamptz,text)', '547c34b3134088336516749c2f0dbb20'),
   ('public.liberar_reservas_vencidas()', '3c97d39ece3db64779f4603fb0ca40ad'),
   ('public.mi_pedido(text,text,uuid)', '9b069a141632051f88c25bb803fec17b'),
-  ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', '614742d514fedb308926fadcd4ff7890'),
+  ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', 'ab9f73ce14ab5f8fd230965aa5b8364f'),
   ('public.cerrar_revision_sin_aviso(uuid,text,text)', '1859e31fe8ca81342d37f6edec2587db'),
   ('public._premisa_aviso_pedido(public.avisos)', '6e0db4c3e9b7d3fe569d864882c115de'),
   ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', 'b4985e92fc0ae7aef8401caabad123dd')

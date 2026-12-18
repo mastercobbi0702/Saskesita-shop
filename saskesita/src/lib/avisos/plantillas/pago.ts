@@ -156,49 +156,49 @@ export const comprobante_rechazado: Plantilla = (r) => {
   // Entonces nada le pide subir otro ni el resto (B3-bis T19), como en «Mi pedido».
   const sinSubida = restantes === 0 || d.sin_subida === true;
   const titulo = "Revisamos tu comprobante";
-  // B3-bis T21: sin poder subir, el asunto no le pide otro comprobante (es el título del correo).
-  const asunto = `${sinSubida ? titulo : "Necesitamos otro comprobante"} · ${num(r)}`;
+  // B3-bis T21 y T22: el asunto pide otro comprobante solo si el correo lo pide; si no, es el título.
+  const correo = (pideOtro: boolean, parrafos: string[]) => ({
+    asunto: `${pideOtro ? "Necesitamos otro comprobante" : titulo} · ${num(r)}`,
+    titulo,
+    parrafos,
+  });
+  const quedan = restantes == null ? "" : ` ${intentos(restantes)}`;
   // §4.6 «Monto incompleto»: con dinero de menos dice cuánto falta, no el motivo genérico.
   const recibido = `Recibimos ${pesos((r.pago?.monto ?? 0) - faltante)}; faltan ${pesos(faltante)}.`;
+  // §4.6 «Monto incompleto» y los intentos (el monto incompleto no gasta intento), igual que «Mi pedido» (B3-bis T22).
+  const subeElResto = (cuando: string) => `${recibido} Sube el comprobante del resto antes del ${cuando}.${quedan}`;
   // Sin poder subir: cuánto falta (B3-bis T21) o el motivo, igual que el aviso de «Mi pedido».
   const queFallo = faltante > 0 ? recibido : noAceptado(d.motivo);
   // 0047 (V3, D8): el pedido ya estaba cancelado (tardío). La BD no manda vence_en (ya venció)
   // y, si la ventana de 7 días sigue abierta, manda tardio y tardio_hasta. Sin datos bancarios.
   if (d.tardio === true || (!d.vence_en && r.pedido?.estado === "cancelado")) {
     const hasta = d.tardio_hasta ? fechaHora(d.tardio_hasta) : null;
-    return {
-      asunto,
-      titulo,
-      parrafos: !hasta
-        ? [noAceptado(d.motivo), "Si sí nos transferiste, escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero."]
-        : sinSubida
-          ? // B3-bis T19: lo mismo que «Mi pedido» en ese estado (D4/D7/D9, T&C 4.7).
-            [
-              queFallo,
-              `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${hasta} con tu comprobante: ${queSigueTardio(r.pedido?.cancelado_origen)}`,
-            ]
-          : faltante > 0
-            ? [`${recibido} Sube el comprobante del resto antes del ${hasta}.`]
-            : [
-                noAceptado(d.motivo),
-                `Si ya nos habías transferido, sube otro en «Mi pedido» antes del ${hasta}.${restantes == null ? "" : ` ${intentos(restantes)}`}`,
-              ],
-    };
+    if (!hasta)
+      return correo(false, [
+        noAceptado(d.motivo),
+        "Si sí nos transferiste, escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero.",
+      ]);
+    // B3-bis T19: sin poder subir, lo mismo que «Mi pedido» en ese estado (D4/D7/D9, T&C 4.7).
+    if (sinSubida)
+      return correo(false, [
+        queFallo,
+        `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${hasta} con tu comprobante: ${queSigueTardio(r.pedido?.cancelado_origen)}`,
+      ]);
+    return correo(
+      true,
+      faltante > 0
+        ? [subeElResto(hasta)]
+        : [noAceptado(d.motivo), `Si ya nos habías transferido, sube otro en «Mi pedido» antes del ${hasta}.${quedan}`],
+    );
   }
   const vence = d.vence_en ?? r.pago?.vence_en ?? null;
   const cuando = vence ? fechaHora(vence) : "la fecha que ves en «Mi pedido»";
   // B3-bis T21: sin poder subir no lleva datos bancarios (no la invitamos a transferir otra vez),
   // como «Mi pedido» y el recordatorio «escríbenos».
-  if (sinSubida) return { asunto, titulo, parrafos: [queFallo, tercerRechazo(cuando)] };
+  if (sinSubida) return correo(false, [queFallo, tercerRechazo(cuando)]);
   const parrafos =
-    faltante > 0
-      ? [`${recibido} Sube el comprobante del resto antes del ${cuando}.`]
-      : [noAceptado(d.motivo), `Sube otro antes del ${cuando}.${restantes == null ? "" : ` ${intentos(restantes)}`}`];
-  return {
-    asunto,
-    titulo,
-    parrafos: sinVacios([...parrafos, datosParaPagar(r, faltante > 0 ? faltante : undefined)]),
-  };
+    faltante > 0 ? [subeElResto(cuando)] : [noAceptado(d.motivo), `Sube otro antes del ${cuando}.${quedan}`];
+  return correo(true, sinVacios([...parrafos, datosParaPagar(r, faltante > 0 ? faltante : undefined)]));
 };
 
 export const pago_de_mas: Plantilla = (r) => {

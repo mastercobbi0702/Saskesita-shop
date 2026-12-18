@@ -170,19 +170,23 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
     mi.cancelacion?.origen === "plazo"
       ? "si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor."
       : "te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.";
+  // Si el último rechazo fue de «monto incompleto», dice cuánto falta (§4.6), como el correo: sin
+  // poder subir, solo eso (B3-bis T21); con intentos, que suba el comprobante del resto (B3-bis T22).
+  const faltante = ultima?.estado === "rechazado" ? Number(ultima.faltante ?? 0) : 0;
+  // B3-bis T22: con dinero de menos se le pide solo lo que falta, no el total otra vez.
+  const porPagar = faltante > 0 ? faltante : pago.monto;
   // Sin intentos (3 rechazos u 8 comprobantes) ya no se le pide subir otro (A/H3).
-  // B3-bis T21: y si el último rechazo fue de «monto incompleto», dice cuánto falta (§4.6), como el correo.
-  const faltante = Number(ultima?.faltante ?? 0);
-  const rechazo =
-    limite && faltante > 0
+  const rechazo = [
+    faltante > 0
       ? `Recibimos ${pesos(pago.monto - faltante)}; faltan ${pesos(faltante)}.`
-      : [
-          noAceptado(ultima?.motivo_rechazo ?? null),
-          !limite && hasta && `Sube otro antes del ${fechaHoraCentro(hasta)}.`,
-          !limite && intentos(pago.intentos_restantes),
-        ]
-          .filter(Boolean)
-          .join(" ");
+      : noAceptado(ultima?.motivo_rechazo ?? null),
+    !limite &&
+      hasta &&
+      `${faltante > 0 ? "Sube el comprobante del resto" : "Sube otro"} antes del ${fechaHoraCentro(hasta)}.`,
+    !limite && intentos(pago.intentos_restantes),
+  ]
+    .filter(Boolean)
+    .join(" ");
   const vencido = mi.estado !== "cancelado" && haVencido(pago.vence_en);
   // Pago inicial abierto sin intentos y ya vencido: la tienda espera antes de cancelar (0047, D2 y D3).
   // La marca «Me escribió a tiempo» solo protege el pago inicial (D3); el saldo vencido sigue su gracia.
@@ -231,7 +235,7 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
         // Pedido cancelado que aún acepta un comprobante tardío (legal §4.6): no se
         // le pide transferir ni se le muestran los datos bancarios, solo subir lo que ya pagó.
         <p className={TEXTO}>
-          Si ya nos habías transferido {pesos(pago.monto)}, sube tu comprobante
+          Si ya nos habías transferido {pesos(porPagar)}, sube tu comprobante
           {hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}: {queSigue}
         </p>
       ) : null}
@@ -239,7 +243,7 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
       {pago.puede_subir && !enRevision && mi.estado !== "cancelado" ? (
         <>
           <p className={TEXTO}>
-            Transfiere <b className="text-tinta">{pesos(pago.monto)}</b>
+            Transfiere <b className="text-tinta">{pesos(porPagar)}</b>
             {hasta ? ` y sube tu comprobante antes del ${fechaHoraCentro(hasta)}.` : " y sube tu comprobante aquí."}
           </p>
           {pago.concepto === "saldo" || pago.concepto === "envio_extra" ? (
@@ -247,7 +251,7 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
             <p className={TEXTO}>Este pago es solo por transferencia.</p>
           ) : null}
           {mi.datos_bancarios ? (
-            <DatosBancarios d={mi.datos_bancarios} monto={pago.monto} concepto={mi.numero} />
+            <DatosBancarios d={mi.datos_bancarios} monto={porPagar} concepto={mi.numero} />
           ) : (
             <p className={TEXTO}>Pídenos los datos bancarios por WhatsApp para completar tu pago.</p>
           )}

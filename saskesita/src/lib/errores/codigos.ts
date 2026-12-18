@@ -160,6 +160,8 @@ const MENSAJES = {
   // B3 (0047): fecha de la transferencia al reactivar o compensar (solo el panel lo ve).
   FALTA_FECHA_TRANSFERENCIA: "Escribe la fecha de la transferencia (la de tu estado de cuenta).",
   FECHA_TRANSFERENCIA_INVALIDA: "La fecha de la transferencia no puede ser anterior al pedido ni posterior a hoy.",
+  // B3-bis T22 (0047 §5): el faltante de «monto incompleto» (solo el panel lo ve).
+  FALTANTE_INVALIDO: "Lo que falta debe ser mayor que cero y menor que el total del pago.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

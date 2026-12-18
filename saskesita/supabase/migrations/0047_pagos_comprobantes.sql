@@ -22,6 +22,7 @@
 --   «no_corresponde»; el rechazo de un tardío avisa con su ventana de 7 días, no
 --   con el plazo vencido, dice si la clienta ya no puede subir (sin_subida) y
 --   el rechazo que la deja sin intentos encola el recordatorio «escríbenos».
+--   El faltante de «monto incompleto» es menor que el monto del pago (B3-bis T22).
 -- - §6 · A/H3 (V6, D6): la premisa de los avisos de pedido no deja salir el
 --   «súbelo» ni «Te dimos más tiempo» a quien ya no puede subir (salvo el plazo
 --   nuevo de preventa, datos.plazo_nuevo), ni recordatorio con la marca.
@@ -465,6 +466,8 @@ revoke all on function public.liberar_reservas_vencidas() from public, anon, aut
 --   nunca lleva vence_en. Si con este rechazo la clienta ya no puede subir (3
 --   rechazos u 8 comprobantes), el aviso lo dice (sin_subida; B3-bis T19) y se
 --   encola el recordatorio «escríbenos» (datos.sin_subida) 24 h antes del plazo.
+--   El faltante de «monto incompleto» debe ser menor que el monto del pago
+--   (FALTANTE_INVALIDO; B3-bis T22).
 -- - cerrar_revision_sin_aviso: solo en un pedido ya cancelado (SOLO_TARDIOS) y
 --   solo con «duplicado» o «no_corresponde» (D1). «No aparece en mi estado de
 --   cuenta» se rechaza: la clienta recibe el motivo y 48 h más (T&C 4.5).
@@ -502,10 +505,16 @@ begin
   end if;
 
   -- Locks (§3.1): pago → pedido → comprobantes.
-  select id, pedido_id, tipo, concepto, estado, vence_en into v_pago
+  -- 0047: también el monto, para revisar el faltante (B3-bis T22).
+  select id, pedido_id, tipo, concepto, estado, vence_en, monto into v_pago
     from public.pagos where id = p_pago_id for update;
   if not found then raise exception 'PAGO_INEXISTENTE'; end if;
   if v_pago.tipo <> 'transferencia_manual' then raise exception 'METODO_NO_VALIDABLE_MANUALMENTE'; end if;
+  -- 0047: lo que falta va de más de 0 a menos que el total del pago (B3-bis T22):
+  -- «Recibimos $X; faltan $Y» no tiene sentido si falta todo el pago o más.
+  if v_faltante is not null and (v_faltante <= 0 or v_faltante >= v_pago.monto) then
+    raise exception 'FALTANTE_INVALIDO';
+  end if;
   -- 0047: también el origen y la hora de la cancelación (ventana del tardío).
   select estado, preventa_lista_en, cancelado_origen, cancelado_en
     into v_estado, v_lista, v_origen, v_cancelado_en
