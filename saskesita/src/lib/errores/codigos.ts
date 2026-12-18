@@ -162,6 +162,17 @@ const MENSAJES = {
   FECHA_TRANSFERENCIA_INVALIDA: "La fecha de la transferencia no puede ser anterior al pedido ni posterior a hoy.",
   // B3-bis T22 (0047 §5): el faltante de «monto incompleto» (solo el panel lo ve).
   FALTANTE_INVALIDO: "Lo que falta debe ser mayor que cero y menor que el total del pago.",
+  // B4 «antes de encender» (0048): inventario, cancelación en camino, devoluciones y bonificación.
+  STOCK_APARTADO: "No puedes dejar menos piezas de las que ya están apartadas en pedidos abiertos.",
+  STOCK_INSUFICIENTE: "No hay tantas piezas para quitar; recarga y revisa el inventario.",
+  DELTA_INVALIDO: "Escribe una cantidad distinta de cero y con el signo que corresponde al motivo.",
+  DESCUENTO_EXCEDE_TOPE: "El descuento pasa del tope permitido para esas piezas.",
+  FOTOS_REQUERIDAS: "Sube de 1 a 4 fotos del daño (PNG, JPG o WEBP).",
+  CAUSA_NO_APLICA: "Esa causa no aplica en el estado actual del pedido.",
+  BONIFICACION_FUERA_DE_RANGO:
+    "La bonificación debe ser de al menos el 20 % de lo pagado y no más de lo pagado.",
+  REGRESO_NO_PENDIENTE: "Este pedido no tiene un paquete pendiente de volver.",
+  EXISTENCIA_NO_ENVIADA: "Las piezas de existencia todavía no salen.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

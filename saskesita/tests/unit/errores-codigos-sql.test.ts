@@ -45,10 +45,11 @@ function tieneMensaje(c: string): boolean {
 }
 
 describe("códigos de error de las migraciones desde la 0036", () => {
-  it("lee todas las migraciones desde la 0036, en orden, incluida la 0046", () => {
+  it("lee todas las migraciones desde la 0036, en orden, incluidas la 0046 y la 0048", () => {
     expect(MIGRACIONES[0]).toBe("0036_pedido_confiable.sql");
     expect(MIGRACIONES).toContain("0040_preventas_de_primera.sql");
     expect(MIGRACIONES).toContain("0046_checkout_precios_saldo.sql");
+    expect(MIGRACIONES).toContain("0048_postventa_dinero.sql");
     expect(MIGRACIONES).toEqual([...MIGRACIONES].sort());
   });
 

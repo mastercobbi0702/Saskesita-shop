@@ -54,6 +54,9 @@ const DEL_CONTRATO = [
   "FALTA_FECHA_TRANSFERENCIA", "FECHA_TRANSFERENCIA_INVALIDA",
   // B3-bis T22 (0047 §5): el faltante de «monto incompleto» va de más de 0 a menos que el total.
   "FALTANTE_INVALIDO",
+  // B4 «antes de encender» (0048): inventario, cancelación en camino, devoluciones y bonificación.
+  "STOCK_APARTADO", "STOCK_INSUFICIENTE", "DELTA_INVALIDO", "DESCUENTO_EXCEDE_TOPE", "FOTOS_REQUERIDAS",
+  "CAUSA_NO_APLICA", "BONIFICACION_FUERA_DE_RANGO", "REGRESO_NO_PENDIENTE", "EXISTENCIA_NO_ENVIADA",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 
