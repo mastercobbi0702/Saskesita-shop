@@ -6,7 +6,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
-import { cargarArchivados, cargarEsperando, cargarRondas } from "@/lib/datos/comprobantes-admin";
+import { cargarArchivados, cargarEsperando, cargarRondas, reembolsosPorAnular } from "@/lib/datos/comprobantes-admin";
 
 type Respuesta = { data: unknown; error: { message: string } | null; count?: number | null };
 
@@ -91,5 +91,41 @@ describe("paginación y orden", () => {
     const archivados = clienteEnCola([VACIO]);
     await cargarArchivados(archivados.sb);
     expect(ordenes(archivados)).toEqual(["revisado_en", "id"]);
+  });
+});
+
+// B4-bis T15 (0048 §10.3): aprobar un pago anula el reembolso «por transferir» de lo que ya llegó
+// de él. La auxiliar no ve `compensaciones` (RLS de la administradora): la página lo lee con el
+// cliente de servicio después de requiereRol, y la tarjeta lo advierte antes de aprobar.
+describe("reembolsosPorAnular", () => {
+  it("suma por pago lo «por transferir» de lo recibido (pago_incompleto)", async () => {
+    const c = clienteEnCola([
+      {
+        data: [
+          { pago_id: "p1", monto_transferir: 300, monto_de_pago: 300 },
+          { pago_id: "p1", monto_transferir: null, monto_de_pago: "50.5" },
+          { pago_id: "p2", monto_transferir: "120", monto_de_pago: 120 },
+        ],
+        error: null,
+      },
+    ]);
+    const m = await reembolsosPorAnular(c.sb, ["p1", "p2", "p3"]);
+    expect([...m]).toEqual([
+      ["p1", 350.5],
+      ["p2", 120],
+    ]);
+    expect(c.llamadas.filter((l) => l.metodo !== "select").map((l) => [l.metodo, ...l.args])).toEqual([
+      ["in", "pago_id", ["p1", "p2", "p3"]],
+      ["eq", "causa", "pago_incompleto"],
+      ["eq", "estado", "por_transferir"],
+    ]);
+  });
+
+  it("sin pagos, sin cliente de servicio o con error: vacío, sin consultar de más", async () => {
+    const c = clienteEnCola([]);
+    expect((await reembolsosPorAnular(c.sb, [])).size).toBe(0);
+    expect(c.usadas()).toBe(0);
+    expect((await reembolsosPorAnular(null, ["p1"])).size).toBe(0);
+    expect((await reembolsosPorAnular(clienteEnCola([FALLA]).sb, ["p1"])).size).toBe(0);
   });
 });

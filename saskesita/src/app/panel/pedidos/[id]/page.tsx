@@ -140,7 +140,7 @@ export default async function PaginaPedidoDetalle({
       : null;
   const pedidoCancelable =
     pedido.estado !== "entregado" && pedido.estado !== "cancelado" && (!enCamino || esAdministradora);
-  // B4 T3: lo que llegó en rondas de «monto incompleto» no cuenta como pagado; cancelar no lo devuelve.
+  // B4 T14: lo que llegó en rondas de monto incompleto entra a la bolsa; la cancelación se lo ofrece.
   const recibidoParcial = recibidoSinRegistrar(pedido.pagos, extras?.comprobantes ?? []);
   // Contra entrega con su cobro pendiente (también el tardío de T17).
   const cobroCE = cobroContraEntregaPendiente(pedido);

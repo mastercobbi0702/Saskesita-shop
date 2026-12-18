@@ -42,6 +42,7 @@ import {
   darSaldo,
   datos,
   hoyCentro,
+  i7Rotos,
   pagar,
   pedidoDe,
   pedir,
@@ -59,6 +60,7 @@ import {
 } from "../helpers/pedido-confiable";
 import { rondaDe } from "../helpers/pedido-y-pago";
 import {
+  atrasar,
   confirmado,
   entregarAvisosSaldo,
   fechaCentro,
@@ -842,4 +844,254 @@ describe.skipIf(!HAY_DB)("B4 T14 · lo recibido en un pago incompleto se devuelv
     expect(b, JSON.stringify(b)).toMatchObject({ ok: true });
     expect(b.bp + b.bs).toBe(b0.r + b0.s - anticipo - recibido);
   }, 180_000);
+
+  // ─── B4-bis T15 · las vías que faltaban y sus candados contra el doble pago ─────────────────
+
+  /** Mixto atrasado (300 de existencia + preventa de 1000) con el cargo del envío aparte ya pedido. */
+  async function mixtoConCargo(clienta?: UsuarioPrueba) {
+    const p = clienta
+      ? await pedir([{ precio: 300 }, { precio: 1000, preventa: true }], { clienta, usarSaldo: true })
+      : await pedir([{ precio: 300 }, { precio: 1000, preventa: true }]);
+    await pagar(jefa, p.pagoId);
+    await atrasar([p.itemIds[1]], 1);
+    const cargo = datos<{ pago_id: string }>(
+      await DB.rpc("pedir_envio_existencia", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+    ).pago_id;
+    return { p, cargo, montoCargo: await montoDe(cargo) };
+  }
+
+  /** Rechaza por «monto incompleto» la ronda que YA está abierta (sin subir otro comprobante). */
+  async function rechazarAbierta(pagoId: string, falta: number) {
+    return aux.sb.rpc("rechazar_revision", {
+      p_pago_id: pagoId,
+      p_comprobante_ids: await rondaDe(pagoId),
+      p_motivo: "Llegó solo una parte del monto",
+      p_tipo: "monto_incompleto",
+      p_faltante: falta,
+    });
+  }
+
+  /** La única «pago_incompleto» viva del cargo, con su correo, que dice de qué es ese dinero. */
+  async function ofrecidoDelCargo(pedidoId: string, cargo: string, recibido: number) {
+    const inc = vivas(await compensacionesDe(pedidoId)).filter((k) => k.causa === "pago_incompleto");
+    expect(inc.map((k) => [k.pago_id, k.monto_de_pago, k.monto_de_saldo, k.estado])).toEqual([
+      [cargo, recibido, 0, "esperando_eleccion"],
+    ]);
+    expect(inc[0].opciones).toEqual(["reembolso", "credito"]);
+    const ofertas = (await avisosDe(pedidoId)).filter((a) => a.tipo === "compensacion_ofrecida");
+    expect(ofertas.map((a) => a.datos)).toContainEqual(expect.objectContaining({ compensacion_id: inc[0].id }));
+    const texto = await correo(pedidoId, "compensacion_ofrecida");
+    expect(texto).toContain(
+      "Te devolvemos lo que ya nos habías transferido para el envío aparte de tus piezas en existencia: ese cargo ya no se cobra.",
+    );
+    expect(texto).toContain(`• Reembolso por transferencia de ${pesos(recibido)}`);
+    return inc[0];
+  }
+
+  it("T15·1 · el «3i» después de la llegada cierra el cargo incompleto: lo que llegó del envío aparte se le ofrece", async () => {
+    const { p, cargo, montoCargo } = await mixtoConCargo();
+    await conComprobante(cargo);
+    // La ronda abierta impide que la llegada cierre el cargo (_cerrar_envio_extra).
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    const r = datos<{ ok: boolean; cerrado?: boolean }>(await rechazarAbierta(cargo, 1));
+    expect(r).toMatchObject({ ok: true, cerrado: true });
+
+    await ofrecidoDelCargo(p.id, cargo, montoCargo - 1);
+    expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
+    expect(await bolsaCuadra(p.id)).toMatchObject({ ok: true });
+  }, 180_000);
+
+  it("T15·1 · la llegada cierra el cargo incompleto (se le ofrece) y al vencer el saldo sin pena no se ofrece otra vez", async () => {
+    const { p, cargo, montoCargo } = await mixtoConCargo();
+    // Antes de la llegada: el rechazo le da otro plazo y el cargo sigue vivo; nada se ofrece aún.
+    await rechazar(cargo, "monto_incompleto", 1);
+    const recibido = montoCargo - 1;
+    expect(vivas(await compensacionesDe(p.id))).toEqual([]);
+
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    const [g] = await sql<{ cerrado_en: string | null }>("select cerrado_en from public.pagos where id = $1", [cargo]);
+    expect(g.cerrado_en).not.toBeNull();
+    const inc = await ofrecidoDelCargo(p.id, cargo, recibido);
+    const b0 = await bolsaCuadra(p.id);
+    expect(b0).toMatchObject({ ok: true });
+
+    // Vence el saldo sin pena: lo adelantado de la preventa va a saldo a favor; lo del cargo ya se ofreció.
+    const pago = (await pagoSaldo(p.id))!.id as string;
+    const res = await confirmado(async (c) => {
+      await vencerSaldo(pago, 4, c);
+      return vencerUno(p.id, pago, c);
+    });
+    expect(res).toBe("vencido");
+    expect((await pedidoDe(p.id)).estado).toBe("pagado");
+    const cs = vivas(await compensacionesDe(p.id));
+    expect(cs.filter((k) => k.causa === "pago_incompleto").map((k) => k.id)).toEqual([inc.id]);
+    const anticipo = await anticipoDe(p.itemIds[1]);
+    expect(cs.find((k) => k.causa === "no_liquidado")).toMatchObject({ monto_de_pago: anticipo });
+    expect(await bolsaCuadra(p.id)).toMatchObject({ r: b0.r, bp: b0.bp - anticipo, ok: true });
+  }, 180_000);
+
+  it("T15·1 · revocar la preventa con el cargo incompleto y saldo a favor aplicado: el envío aparte se ofrece antes y no se pierde", async () => {
+    const u = await crearUsuario();
+    await darSaldo(u.clienteId!, 700);
+    const { p, cargo, montoCargo } = await mixtoConCargo(u);
+    await rechazar(cargo, "monto_incompleto", 1);
+    const recibido = montoCargo - 1;
+    const b0 = await bolsaCuadra(p.id);
+    expect(b0.s).toBe(700);
+
+    expect((await cancelaLaClienta(p, [p.itemIds[1]])).ok).toBe(true);
+    expect((await pedidoDe(p.id)).estado).toBe("pagado");
+    await ofrecidoDelCargo(p.id, cargo, recibido);
+    // Se le devuelve lo adelantado por la preventa (del dinero que quede y luego del saldo) y lo del cargo.
+    const anticipo = await anticipoDe(p.itemIds[1]);
+    const cs = vivas(await compensacionesDe(p.id));
+    expect(cs.reduce((s, k) => s + k.monto_de_pago + k.monto_de_saldo, 0)).toBe(anticipo + recibido);
+    const b = await bolsaCuadra(p.id);
+    expect(b, JSON.stringify(b)).toMatchObject({ ok: true });
+    expect(b.bp + b.bs).toBe(b0.r + b0.s - anticipo - recibido);
+  }, 180_000);
+
+  /** La compensación «pago_incompleto» queda por transferir (la administradora registró su elección). */
+  async function porTransferir(compId: string) {
+    datos(
+      await jefa.sb.rpc("registrar_eleccion_compensacion", {
+        p_id: compId,
+        p_opcion: "reembolso",
+        p_clabe: CLABE,
+        p_titular: "Titular de Prueba",
+        p_banco: "Banco de Prueba",
+        p_telefono_coincide: true,
+        p_nota: "Lo eligió por WhatsApp desde su número",
+      }),
+    );
+  }
+  const anulaciones = (pedidoId: string) =>
+    sql<{ antes: Record<string, unknown>; despues: Record<string, unknown> }>(
+      `select datos_antes as antes, datos_despues as despues from public.auditoria_pedidos
+        where registro_id = $1 and accion = 'ANULAR_RECIBIDO' order by id`,
+      [pedidoId],
+    );
+
+  it("T15·2 · reactivar con el reembolso «por transferir»: queda en la bitácora y la tienda recibe «no lo transfieras»", async () => {
+    const { p, monto, recibido, c } = await canceladoPorPlazo();
+    await porTransferir(c.id);
+    const r = datos<{ ok: boolean; reactivado: boolean }>(
+      await aprobarResto(jefa, p.pagoId, monto, "surtir", hoyCentro()),
+    );
+    expect(r).toMatchObject({ ok: true, reactivado: true });
+
+    const [b] = await anulaciones(p.id);
+    expect(b?.antes).toEqual({ compensaciones: [{ compensacion_id: c.id, estado: "por_transferir", monto: recibido }] });
+    expect(b?.despues).toMatchObject({ pago_id: p.pagoId, reactivado: true });
+    const tienda = (await avisosDe(p.id)).filter((a) => a.tipo === "tienda_reembolso_por_transferir" && a.datos.anulado);
+    expect(tienda.map((a) => [a.para, a.datos])).toEqual([["tienda", { compensacion_id: c.id, anulado: true }]]);
+    const texto = await correo(p.id, "tienda_reembolso_por_transferir");
+    expect(texto).toContain(`Se anuló el reembolso de ${pesos(recibido)}`);
+    expect(texto).toContain("No lo transfieras.");
+  }, 180_000);
+
+  it("T15·2 · reactivar antes de que elija: la bitácora lo registra, sin aviso a la tienda", async () => {
+    const { p, monto, recibido, c } = await canceladoPorPlazo();
+    datos(await aprobarResto(jefa, p.pagoId, monto, "surtir", hoyCentro()));
+    const [b] = await anulaciones(p.id);
+    expect(b?.antes).toEqual({
+      compensaciones: [{ compensacion_id: c.id, estado: "esperando_eleccion", monto: recibido }],
+    });
+    expect((await avisosDe(p.id)).filter((a) => a.tipo === "tienda_reembolso_por_transferir")).toEqual([]);
+  }, 180_000);
+
+  const miPedido = async (p: { numero: string; token: string }, clienta?: UsuarioPrueba) =>
+    datos<{ cancelar: { reactivable?: boolean } }>(
+      await DB.rpc("mi_pedido", {
+        p_numero: p.numero,
+        p_token: clienta ? null : p.token,
+        p_auth_uid: clienta?.userId ?? null,
+      }),
+    );
+  const ADVERTENCIA = "Si todavía quieres tu pedido, no elijas";
+
+  it("T15·3 · reactivable: el aviso lo dice, «Mi pedido» lo sabe y la oferta que crece lleva la advertencia", async () => {
+    const { p, monto } = await canceladoPorPlazo();
+    const aviso = (await avisosDe(p.id)).find((a) => a.tipo === "cancelado_plazo");
+    expect(aviso?.datos).toMatchObject({ reactivable: true });
+    expect(await correo(p.id, "cancelado_plazo")).toContain(ADVERTENCIA);
+    expect((await miPedido(p)).cancelar.reactivable).toBe(true);
+
+    // Otra ronda incompleta ya cancelado: su correo «compensacion_ofrecida» dice lo mismo que «Mi pedido».
+    await rechazar(p.pagoId, "monto_incompleto", 100);
+    expect(await recibidoSinRegistrar(p.id)).toBe(monto - 100);
+    expect(await correo(p.id, "compensacion_ofrecida")).toContain(ADVERTENCIA);
+  }, 180_000);
+
+  it("T15·3 · con saldo a favor usado (credito_devuelto) ya no se reactiva: ni el correo ni «Mi pedido» lo advierten", async () => {
+    const u = await crearUsuario();
+    await darSaldo(u.clienteId!, 100);
+    const p = await pedir([{ precio: 500 }], { clienta: u, usarSaldo: true });
+    const monto = await montoDe(p.pagoId);
+    await rechazar(p.pagoId, "monto_incompleto");
+    await vencerPago(p.pagoId, 1);
+    await vencerHastaCancelar(p.id);
+    expect((await pedidoDe(p.id)).credito_devuelto).toBe(true);
+    const [c] = vivas(await compensacionesDe(p.id));
+    expect(c).toMatchObject({ causa: "pago_incompleto", monto_de_pago: monto - FALTA });
+
+    const aviso = (await avisosDe(p.id)).find((a) => a.tipo === "cancelado_plazo");
+    expect(aviso?.datos).toMatchObject({ compensacion_id: c.id });
+    expect(aviso?.datos).not.toHaveProperty("reactivable");
+    const texto = await correo(p.id, "cancelado_plazo");
+    expect(texto).toContain(`Ya nos habías transferido ${pesos(monto - FALTA)}: te los devolvemos.`);
+    expect(texto).not.toContain(ADVERTENCIA);
+    expect((await miPedido(p, u)).cancelar.reactivable).toBe(false);
+    // Es la misma regla que aplica el panel al aprobar.
+    const r = await aprobarResto(jefa, p.pagoId, monto, "surtir", hoyCentro());
+    expect(r.error?.message).toContain("NO_REACTIVABLE");
+  }, 180_000);
+
+  it("T15·4 · con lo recibido ya ofrecido, una ronda incompleta posterior no puede fijar menos (FALTANTE_INVALIDO)", async () => {
+    const { p, recibido, c } = await canceladoPorPlazo();
+    await conComprobante(p.pagoId);
+    const menos = await rechazarAbierta(p.pagoId, FALTA + 50);
+    expect(menos.error?.message).toContain("FALTANTE_INVALIDO");
+    // Nada cambió: lo recibido y lo ofrecido siguen igual y la ronda sigue en revisión.
+    expect(await recibidoSinRegistrar(p.id)).toBe(recibido);
+    expect((await compensacionesDe(p.id)).find((k) => k.id === c.id)?.monto_de_pago).toBe(recibido);
+    // El mismo acumulado (incluye lo ya ofrecido) sí entra.
+    expect((await rechazarAbierta(p.pagoId, FALTA)).error).toBeNull();
+    expect(await bolsaCuadra(p.id)).toMatchObject({ bp: 0, ok: true });
+  }, 180_000);
+
+  it("T15·4 · contra-prueba: sin «pago_incompleto» viva (pedido abierto), una ronda posterior sí puede fijar menos", async () => {
+    const { p, recibido } = await conIncompleto();
+    await rechazar(p.pagoId, "monto_incompleto", FALTA + 50);
+    expect(await recibidoSinRegistrar(p.id)).toBe(recibido - 50);
+    expect(await bolsaCuadra(p.id)).toMatchObject({ ok: true });
+  }, 180_000);
+
+  it("T15·5 · con el pedido vivo, una compensación manual no puede tomar lo recibido sin registrar", async () => {
+    const p = await pedir([{ precio: 1000, preventa: true }]);
+    await pagar(jefa, p.pagoId);
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    const pago = (await pagoSaldo(p.id))!.id as string;
+    await rechazar(pago, "monto_incompleto", 100);
+    const rec = await recibidoSinRegistrar(p.id);
+    expect(rec).toBeGreaterThan(0);
+    const { bp } = await bolsaCuadra(p.id);
+    const manual = (monto: number) =>
+      jefa.sb.rpc("registrar_compensacion_manual", {
+        p_pedido_id: p.id,
+        p_causa: "cancelacion_con_pago",
+        p_monto_de_pago: monto,
+        p_opciones: ["reembolso", "credito"],
+        p_nota: "Acordado con la clienta por WhatsApp",
+      });
+    expect((await manual(bp - rec + 1)).error?.message).toContain("BOLSA_EXCEDIDA");
+    expect((await manual(bp - rec)).error).toBeNull();
+    // Lo recibido sigue en la bolsa para el pago: aprobar el resto no devuelve nada dos veces.
+    expect((await aprobarResto(jefa, pago, await montoDe(pago))).error).toBeNull();
+    expect(await bolsaCuadra(p.id)).toMatchObject({ ok: true });
+  }, 180_000);
+
+  it("T15 · I7: ningún pedido de esta corrida devuelve de más ni deja la bolsa negativa", async () => {
+    expect(await i7Rotos()).toEqual([]);
+  });
 });

@@ -40,6 +40,13 @@ export async function sinDatosDe0048(c: Client): Promise<void> {
   await c.query(
     "update public.compensaciones set estado = 'cancelada' where estado not in ('cancelada', 'sin_efecto', 'propuesta')",
   );
+  // B4-bis T15: lo recibido de un pago incompleto en un pedido sin cancelar (también detiene la reversa).
+  await c.query(
+    `update public.comprobantes c
+        set recibido = null
+       from public.pagos g join public.pedidos p on p.id = g.pedido_id
+      where g.id = c.pago_id and c.recibido is not null and g.estado <> 'aprobado' and p.estado <> 'cancelado'`,
+  );
   await c.query("set local session_replication_role = origin");
 }
 

@@ -9,10 +9,12 @@ import {
   PESTANAS,
   pestanaDe,
   POR_PAGINA_COMPROBANTES,
+  reembolsosPorAnular,
   type Carga,
   type Pestana,
 } from "@/lib/datos/comprobantes-admin";
 import { motivoNoReactivable } from "@/lib/comprobantes/revision";
+import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
 import { AccionesEsperando } from "./_componentes/acciones-esperando";
@@ -148,6 +150,8 @@ export default async function PaginaComprobantes({
   } else {
     const c = await cargarRondas(supabase, pestana, pagina, pedidoId);
     total = c.ok ? c.total : null;
+    // B4-bis T15: el reembolso «por transferir» que aprobar anularía (cliente de servicio: ya pasó requiereRol).
+    const porAnular = await reembolsosPorAnular(crearClienteAdmin(), c.ok ? c.filas.map((f) => f.pago_id) : []);
     lista = (
       <Resultado carga={c} vacio={VACIO[pestana]}>
         {(filas) => (
@@ -159,6 +163,7 @@ export default async function PaginaComprobantes({
                   tardio={pestana === "tardios"}
                   esAdministradora={esAdministradora}
                   motivoNoReactivable={pestana === "tardios" ? motivoNoReactivable(f) : null}
+                  reembolsoPorAnular={porAnular.get(f.pago_id)}
                 />
               </TarjetaRonda>
             ))}

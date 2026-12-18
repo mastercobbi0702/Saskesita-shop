@@ -135,7 +135,8 @@ describe("rechazarRevisionAction", () => {
     expect(r).toEqual({
       ok: false,
       codigo: "FALTANTE_INVALIDO",
-      error: "Lo que falta debe ser mayor que cero y menor que el total del pago.",
+      error:
+        "Lo que falta debe ser mayor que cero, menor que el total del pago y no más de lo que faltaba antes: cuenta todo lo que llegó, también lo que ya se le devolvió.",
     });
     expect(m.capturarError).not.toHaveBeenCalled();
     expect(m.after).not.toHaveBeenCalled();

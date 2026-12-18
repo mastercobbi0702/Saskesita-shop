@@ -498,11 +498,13 @@ describe("«Mi pedido» · cancelado por plazo con lo recibido de un pago incomp
     opciones: ["reembolso", "credito"], estado, requiere_codigo: true, requiere_sesion: false,
     sin_caducidad: false, reembolso_por: "transferencia",
   });
-  const plazo = (c: CompensacionMiPedido) =>
+  const plazo = (c: CompensacionMiPedido, reactivable = true) =>
     html({
       estado: "cancelado", paso: "cancelado",
       pago: pago(3, { rondas_previas: rechazos(1, MOTIVO, 100), vence_en: VENCIO }),
       cancelacion: { motivo: null, cancelado_en: "2099-01-01T18:30:00Z", origen: "plazo", tardio_hasta: TARDIO },
+      // B4-bis T15: la BD dice si un tardío todavía lo reactiva (_pedido_reactivable).
+      cancelar: { ...base.cancelar, reactivable },
       compensaciones: [c],
     });
 
@@ -516,6 +518,14 @@ describe("«Mi pedido» · cancelado por plazo con lo recibido de un pago incomp
     expect(h).toContain(
       `Si ya nos habías transferido $100.00, sube tu comprobante antes del ${fechaHoraCentro(TARDIO)}: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
     );
+  });
+
+  // B4-bis T15: con saldo a favor o cupón devueltos (credito_devuelto) aprobar_revision da
+  // NO_REACTIVABLE: decirle «no elijas» sería falso.
+  it("si el pedido ya no se reactiva (reactivable falso), no le dice que no elija", () => {
+    const h = plazo(comp("esperando_eleccion"), false);
+    expect(h).toContain("Tienes $950.00 a tu favor por lo que recibimos de tu pago incompleto");
+    expect(h).not.toContain("no elijas");
   });
 
   it("la advertencia solo va en la de un cancelado por plazo, no en otras causas", () => {

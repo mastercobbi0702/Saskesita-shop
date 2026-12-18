@@ -500,6 +500,8 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
       subio: true,
       compensacion_id: expect.any(String),
       recibido: Number((await pagoDe(p.pagoId)).monto) - 100,
+      // B4-bis T15: un tardío todavía lo reactiva (_pedido_reactivable): el correo dice «no elijas».
+      reactivable: true,
     });
     expect(datos).not.toHaveProperty("rondas_rechazadas");
     expect(datos).not.toHaveProperty("sin_intentos");
@@ -555,6 +557,8 @@ describe.skipIf(!HAY_DB)("0047 §1 · marca, espera y _pago_sin_subida", () => {
       subio: true,
       compensacion_id: expect.any(String),
       recibido: Number((await pagoDe(p.pagoId)).monto) - 100,
+      // B4-bis T15: un tardío todavía lo reactiva (_pedido_reactivable): el correo dice «no elijas».
+      reactivable: true,
     });
     expect(typeof datos.tardio_hasta).toBe("string");
     expect(datos).not.toHaveProperty("rondas_rechazadas");

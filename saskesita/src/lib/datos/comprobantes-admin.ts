@@ -187,6 +187,33 @@ export async function cargarRondas(
   };
 }
 
+/**
+ * B4-bis T15 (0048 §10.3): por pago, el reembolso «por transferir» de lo que ya llegó de él
+ * (compensación «pago_incompleto»). Aprobar ese pago lo anula y el dinero pasa al pedido: la
+ * tarjeta lo advierte antes. `compensaciones` solo la ve la administradora (RLS), así que la página
+ * pasa el cliente de servicio después de `requiereRol`. Sin él o con error, un mapa vacío: la
+ * tienda igual recibe «no lo transfieras» al aprobar (tienda_reembolso_por_transferir).
+ */
+export async function reembolsosPorAnular(
+  sbServicio: SupabaseClient | null,
+  pagoIds: string[],
+): Promise<Map<string, number>> {
+  const mapa = new Map<string, number>();
+  if (!sbServicio || pagoIds.length === 0) return mapa;
+  const { data, error } = await sbServicio
+    .from("compensaciones")
+    .select("pago_id, monto_transferir, monto_de_pago")
+    .in("pago_id", pagoIds)
+    .eq("causa", "pago_incompleto")
+    .eq("estado", "por_transferir");
+  if (error || !data) return mapa;
+  for (const k of data as { pago_id: string; monto_transferir: number | string | null; monto_de_pago: number | string }[]) {
+    const monto = Number(k.monto_transferir ?? k.monto_de_pago);
+    mapa.set(k.pago_id, Math.round(((mapa.get(k.pago_id) ?? 0) + monto) * 100) / 100);
+  }
+  return mapa;
+}
+
 /** Esperando pago: primero lo que espera aviso (sin plazo) y luego lo que vence antes. */
 export async function cargarEsperando(
   sb: SupabaseClient,

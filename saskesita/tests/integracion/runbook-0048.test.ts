@@ -121,7 +121,7 @@ const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
 const SE_QUEDA = "**ii) Lo que se quedó porque tiene datos.**";
 const TRAS_REVERSA_FUNCIONES = "**iii) Cada función, como antes de la 0048.**";
 
-/** Las 17 que la 0048 redefine con la misma firma. */
+/** Las 18 que la 0048 redefine con la misma firma. */
 const REDEFINIDAS = [
   "public._bolsa(uuid)",
   "public._cancelar_renglones_preventa(uuid,uuid[],text,text)",
@@ -138,6 +138,8 @@ const REDEFINIDAS = [
   "public.liberar_reservas_vencidas()",
   "public.marcar_devolucion_recibida(uuid,text,text)",
   "public.rechazar_devolucion(uuid,text,text)",
+  // B4-bis T15: la 0048 la topa con lo recibido sin registrar (pedido vivo).
+  "public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)",
   "public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)",
   "public.solicitar_devolucion(text,text,uuid,text,uuid[])",
 ];
@@ -151,6 +153,8 @@ const NUEVAS = [
   "public._compensar_recibido(uuid,uuid,text,boolean)",
   "public._comprobantes_recibido()",
   "public._comprobantes_recibido_cancelado()",
+  "public._pagos_cerrado_recibido()",
+  "public._pedido_reactivable(uuid,uuid)",
   "public._recibido_de_pago(uuid)",
   "public._recibido_sin_registrar(uuid)",
   "public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)",
@@ -359,7 +363,20 @@ describe.skipIf(!credencialesPresentes())(
           estado: "cancelado",
           pagos: [{ estado: "aprobado" }],
         });
+        // B4-bis T15: lo recibido de un pago incompleto de un pedido vivo (todavía no se le ofrece).
+        const vivo = await sembrarPedido(c, {
+          estado: "pendiente_pago",
+          pagos: [{ estado: "pendiente" }],
+        });
+        const { rows: comp } = await c.query<{ id: string }>(
+          "insert into public.comprobantes (pago_id, archivo_url) values ($1, $2) returning id",
+          [vivo.pagoIds[0], `t15/runbook/${vivo.pagoIds[0]}.png`],
+        );
         await c.query("set local session_replication_role = replica");
+        await c.query(
+          "update public.comprobantes set recibido = 250 where id = $1",
+          [comp[0].id],
+        );
         await c.query(
           `insert into public.compensaciones (pedido_id, causa, opciones, monto_de_pago, estado)
          values ($1, 'cancelacion_con_pago', '{reembolso,credito}', 700, 'esperando_eleccion')`,
@@ -371,10 +388,15 @@ describe.skipIf(!credencialesPresentes())(
           (await c.query(consulta(PAQUETES))).rows.map((r) => r.numero),
         ).toEqual([regreso.numero]);
         expect(
-          (await c.query(consulta(DINERO))).rows.map((r) => [r.numero, r.que]),
-        ).toEqual([
-          [bonif.numero, "compensación bonificacion (esperando_eleccion)"],
-        ]);
+          (await c.query(consulta(DINERO))).rows
+            .map((r) => [r.numero, r.que])
+            .sort(),
+        ).toEqual(
+          [
+            [bonif.numero, "compensación bonificacion (esperando_eleccion)"],
+            [vivo.numero, "lo recibido de un pago incompleto, sin cancelar el pedido"],
+          ].sort(),
+        );
         expect(
           (await c.query(consulta(BOLSA))).rows.map((r) => [
             r.numero,
@@ -413,7 +435,7 @@ describe.skipIf(!credencialesPresentes())(
       );
       for (const [firma, md5] of esperadas)
         expect(md5, firma).toBe(md5AntesDe0048(nombreDe(firma)));
-      // Con la 0048 aplicada, las 17 tienen otra definición, las 2 de antes faltan y ningún permiso se movió.
+      // Con la 0048 aplicada, las 18 tienen otra definición, las 2 de antes faltan y ningún permiso se movió.
       expect(
         porFirma(await consultaPg<{ firma: string; problema: string }>(sql)),
       ).toEqual(

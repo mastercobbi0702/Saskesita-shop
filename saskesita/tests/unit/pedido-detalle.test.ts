@@ -88,6 +88,23 @@ describe("resumenBitacora", () => {
     );
   });
 
+  // B4-bis T15: al reactivar (o aprobar tras revertir la pena), lo recibido que ya se ofrecía se anula.
+  it("B4-bis T15: la anulación de lo recibido dice cuánto, en qué estado estaba y si se reactivó", () => {
+    const anular = (datos_antes: Record<string, unknown>, datos_despues: Record<string, unknown>) =>
+      resumenBitacora({ ...e, tabla: "pedidos", accion: "ANULAR_RECIBIDO", datos_antes, datos_despues });
+    expect(
+      anular(
+        { compensaciones: [{ compensacion_id: "k1", estado: "por_transferir", monto: 300 }] },
+        { pago_id: "p1", reactivado: true },
+      ),
+    ).toBe(
+      "Se reactivó y se anuló la devolución de $300.00 de lo que ya había llegado: el pago se completó · Estaba por transferir: no se transfiere",
+    );
+    expect(
+      anular({ compensaciones: [{ compensacion_id: "k1", estado: "esperando_eleccion", monto: 120.5 }] }, { reactivado: false }),
+    ).toBe("Se anuló la devolución de $120.50 de lo que ya había llegado: el pago se completó");
+  });
+
   it("B4 T2: el regreso del paquete dice si volvió, cuántas piezas se repusieron y la nota", () => {
     const regreso = (datos_despues: Record<string, unknown>) =>
       resumenBitacora({ ...e, tabla: "pedidos", accion: "REGRESO_PAQUETE", datos_despues });

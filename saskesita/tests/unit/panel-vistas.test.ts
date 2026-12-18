@@ -248,6 +248,37 @@ describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abier
   });
 });
 
+// B4-bis T15: aprobar anula el reembolso de lo recibido que ya está «por transferir» (0048 §10.3). La
+// dueña podría estar transfiriéndolo en el banco: la tarjeta lo advierte antes de confirmar.
+describe("AccionesRonda · aprobar con un reembolso de lo recibido «por transferir» (B4-bis T15)", () => {
+  const fila = { pago_id: "pg", pedido_id: "pd", monto: 500, comprobantes: [] } as never;
+  const AVISO =
+    "Hay un reembolso por transferir de $300.00 de lo que ya llegó de este pago. Si lo apruebas, ese reembolso se anula y el dinero pasa al pedido: no lo transfieras. Si ya lo transferiste, márcalo primero como transferido en «Reembolsos».";
+
+  it.each([false, true])("al abrir «Aprobar» o «Reactivar» lo advierte, antes de «Confirmar aprobación» (tardío: %s)", (tardio) => {
+    const ronda = () =>
+      montar(AccionesRonda, { fila, tardio, esAdministradora: true, motivoNoReactivable: null, reembolsoPorAnular: 300 });
+    let a = ronda();
+    pulsar(a, tardio ? "✓ Reactivar" : "✓ Aprobar");
+    a = ronda();
+    expect(texto(a)).toContain(AVISO);
+  });
+
+  it("sin reembolso por transferir, o al compensar (no anula nada), no lo dice", () => {
+    let a = montar(AccionesRonda, { fila, tardio: true, esAdministradora: true, motivoNoReactivable: null });
+    pulsar(a, "✓ Reactivar");
+    a = montar(AccionesRonda, { fila, tardio: true, esAdministradora: true, motivoNoReactivable: null });
+    expect(texto(a)).not.toContain("no lo transfieras");
+    pulsar(a, "Volver");
+    const conReembolso = () =>
+      montar(AccionesRonda, { fila, tardio: true, esAdministradora: true, motivoNoReactivable: null, reembolsoPorAnular: 300 });
+    a = conReembolso();
+    pulsar(a, "Registrar el pago y compensar");
+    a = conReembolso();
+    expect(texto(a)).not.toContain("no lo transfieras");
+  });
+});
+
 describe("AccionesRonda · fecha obligatoria al reactivar o compensar (B3 T11, A/H12)", () => {
   const fila = { pago_id: "pg", pedido_id: "pd", monto: 500, comprobantes: [] } as never;
   const ronda = (tardio: boolean) => montar(AccionesRonda, { fila, tardio, esAdministradora: true, motivoNoReactivable: null });

@@ -355,7 +355,7 @@ describe("cancelado_plazo (transferencia)", () => {
       correo("cancelado_plazo", {
         pedido: cancelado,
         compensaciones: [incompleta],
-        datos: { tardio_hasta: TARDIO, subio: true, compensacion_id: "k1", recibido: 350, ...datos },
+        datos: { tardio_hasta: TARDIO, subio: true, compensacion_id: "k1", recibido: 350, reactivable: true, ...datos },
       });
 
     it("dice cuánto le devolvemos, sus opciones, que elegir cierra la reactivación y el texto legal tal cual", () => {
@@ -373,6 +373,15 @@ describe("cancelado_plazo (transferencia)", () => {
           SIEMPRE,
         ].join(" "),
       );
+    });
+
+    // B4-bis T15: con saldo a favor o cupón devueltos ya no se reactiva (NO_REACTIVABLE):
+    // liberar_reservas_vencidas no manda `reactivable` y el correo no le dice que no elija.
+    it("si ya no se reactiva (sin datos.reactivable): las opciones, sin «no elijas»", () => {
+      const { texto } = conRecibido({ reactivable: undefined });
+      expect(texto).toContain("Ya nos habías transferido $350.00: te los devolvemos.");
+      expect(texto).toContain("• Saldo a favor de $350.00");
+      expect(texto).not.toContain("no elijas");
     });
 
     it("sin intentos: el resto por WhatsApp, no «Súbelo»", () => {
@@ -396,6 +405,36 @@ describe("cancelado_plazo (transferencia)", () => {
       const { texto } = correo("compensacion_recordatorio", { compensaciones: [incompleta], datos: { compensacion_id: "k1" } });
       expect(texto).toContain("Te devolvemos lo que ya nos habías transferido de un pago que quedó incompleto.");
       expect(texto).toContain("• Reembolso por transferencia de $350.00");
+    });
+
+    // B4-bis T15: lo que llegó del cargo del envío aparte de un mixto, que se cerró sin cobrarse.
+    it("lo que llegó del envío aparte dice de qué es ese dinero (en la oferta y en el recordatorio)", () => {
+      const envio = { ...incompleta, pago_concepto: "envio_extra" };
+      for (const tipo of ["compensacion_ofrecida", "compensacion_recordatorio"] as const) {
+        const { texto } = correo(tipo, { compensaciones: [envio], datos: { compensacion_id: "k1" } });
+        expect(texto, tipo).toContain(
+          "Te devolvemos lo que ya nos habías transferido para el envío aparte de tus piezas en existencia: ese cargo ya no se cobra.",
+        );
+        expect(texto, tipo).not.toContain("de un pago que quedó incompleto");
+      }
+      // En el correo de una cancelación, la línea de lo que se devuelve también lo nombra.
+      const { texto } = correo("cancelado", { pedido: cancelado, compensaciones: [envio] });
+      expect(texto).toContain("Te devolvemos $350.00 de lo que ya nos habías transferido para el envío aparte de tus piezas en existencia.");
+    });
+
+    // B4-bis T15: «compensacion_ofrecida» de lo recibido (otra ronda incompleta ya cancelado) dice lo
+    // mismo que «Mi pedido»: la advertencia solo si el pedido todavía se reactiva.
+    it("la oferta de lo recibido advierte que elegir cierra la reactivación solo si el pedido se reactiva", () => {
+      const ofrecida = (reactivable: boolean) =>
+        correo("compensacion_ofrecida", {
+          pedido: { ...cancelado, reactivable },
+          compensaciones: [incompleta],
+          datos: { compensacion_id: "k1" },
+        }).texto;
+      expect(ofrecida(true)).toContain(
+        "Si todavía quieres tu pedido, no elijas: si eliges, ese dinero ya no cuenta para reactivarlo y tendrías que transferirnos el total.",
+      );
+      expect(ofrecida(false)).not.toContain("no elijas");
     });
   });
 });

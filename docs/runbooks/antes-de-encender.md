@@ -898,8 +898,9 @@ Ordena lo que pasa después de la venta (cancelar, devolver, compensar) para que
 - **La existencia de un mixto atrasado (C/H8, D12 y D13).** Lo de existencia que ya se envió de un pedido que espera la preventa se puede devolver sin esperar la preventa, con 5 días hábiles desde que la clienta lo recibió (columna nueva `pedidos.existencia_entregada_en`, que fija «Ya las recibí» o el panel con `marcar_existencia_entregada`).
 - **Los correos de cancelación (C/H9, C/H10 y C/H15).** «Cancelaste tu compra», «Cancelamos tu pedido» y «Recibimos tu devolución» dicen el saldo a favor que se devolvió y hasta cuándo vale, y listan las opciones reales de cada compensación (también «en efectivo»). Las preventas que cancela el panel llevan causa cerrada y etiqueta fija.
 - **Lo recibido de un pago incompleto (T14; T&C 8.3, 4.7 y 9.2).** Lo que llegó en una ronda rechazada por «monto incompleto» se guarda al rechazarla (columna nueva `comprobantes.recibido`, que llena un trigger) y cuenta en la bolsa y en su tope (`_recibido_sin_registrar`), así que toda cancelación lo devuelve. Al vencer el plazo nace la compensación «pago_incompleto» (causa nueva); si el pedido se reactiva, se anula. Por eso la 0048 toma `liberar_reservas_vencidas` y `aprobar_revision` de la 0047: la huella 3 de la §0047 las ve con «otra definición» después de la 0048.
+- **Sus candados (B4-bis T15).** Lo que llegó de un cargo de envío aparte que se cierra sin cobrarse también se ofrece (trigger nuevo `trg_pagos_cerrado_recibido` en `pagos`, con `_pagos_cerrado_recibido`), y el correo dice que es el envío aparte que ya no se cobra. Al reactivar, lo anulado queda en la bitácora (`ANULAR_RECIBIDO`) y, si ya estaba «por transferir», la tienda recibe «no lo transfieras»; la tarjeta del panel lo advierte antes de aprobar. «Si todavía quieres tu pedido, no elijas» solo sale si el pedido de verdad se reactiva (`_pedido_reactivable`, nueva: la misma guarda de `aprobar_revision`). Una ronda posterior no puede bajar lo recibido ya ofrecido (`FALTANTE_INVALIDO`), y `registrar_compensacion_manual` (0036) ya no toma lo recibido sin registrar de un pedido vivo.
 
-**Funciones.** Redefine 17, cada una copiada completa desde su definición vigente: `ajustar_inventario` (0005), `cancelar_pedido` (0034), `_bolsa`, `_compensaciones_tope`, `_pagos_guarda`, `_vencer_preventa`, `_cancelar_renglones_preventa`, `cancelar_preventa_renglones`, `solicitar_devolucion`, `confirmar_recibido`, `registrar_devolucion_panel`, `marcar_devolucion_recibida`, `rechazar_devolucion`, `_mi_pedido_cancelacion`, `_render_aviso_pedido` (0036; la 0039 renombró la última), `liberar_reservas_vencidas` y `aprobar_revision` (0047). `cancelar_pedido_panel` cambia de firma (gana `p_nota_interna`) y `registrar_bonificacion` se borra. Crea 11: las 5 del panel (`registrar_regreso_paquete`, `paquetes_por_volver`, `recibir_devolucion_con_descuento`, `marcar_existencia_entregada` y `registrar_bonificacion_pedido`) y 6 internas que nadie de fuera ejecuta. `ajustar_inventario` pasa de `search_path = public` a `''`. Los permisos de las redefinidas no cambian. `version_esquema()` sigue en 36.
+**Funciones.** Redefine 18, cada una copiada completa desde su definición vigente: `ajustar_inventario` (0005), `cancelar_pedido` (0034), `_bolsa`, `_compensaciones_tope`, `_pagos_guarda`, `_vencer_preventa`, `_cancelar_renglones_preventa`, `cancelar_preventa_renglones`, `solicitar_devolucion`, `confirmar_recibido`, `registrar_devolucion_panel`, `marcar_devolucion_recibida`, `rechazar_devolucion`, `registrar_compensacion_manual`, `_mi_pedido_cancelacion`, `_render_aviso_pedido` (0036; la 0039 renombró la última), `liberar_reservas_vencidas` y `aprobar_revision` (0047). `cancelar_pedido_panel` cambia de firma (gana `p_nota_interna`) y `registrar_bonificacion` se borra. Crea 13: las 5 del panel (`registrar_regreso_paquete`, `paquetes_por_volver`, `recibir_devolucion_con_descuento`, `marcar_existencia_entregada` y `registrar_bonificacion_pedido`) y 8 internas que nadie de fuera ejecuta. `ajustar_inventario` pasa de `search_path = public` a `''`. Los permisos de las redefinidas no cambian. `version_esquema()` sigue en 36.
 
 **Los dos órdenes.**
 
@@ -923,6 +924,7 @@ select falta from (
     'public.liberar_reservas_vencidas()', 'public.aprobar_revision(uuid,uuid[],numeric,text,text,date)',
     'public._vencer_preventa(uuid,uuid)', 'public._pagos_guarda()',
     'public.cancelar_preventa_renglones(uuid,uuid[],text,text)',
+    'public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)',
     'public.reponer_credito_pedido(uuid)', 'public._caida_total(uuid,text,text)',
     'public._pago_sin_subida(uuid)'
   ]) as f where to_regprocedure(f) is null
@@ -980,7 +982,7 @@ Lo hace `antes-de-encender.sh`: respaldo del día, previas y `psql --single-tran
 
 ### Verificación (solo lectura)
 
-**1. Los objetos nuevos.** Las 9 columnas, los CHECKs, el índice, la clave del tope, el bucket con su política y los 2 triggers de comprobantes. Esperado: **ninguna fila**; cada fila dice qué falta. La clave vale 20 justo después de aplicar; si la administradora ya cambió el tope en el panel, esa fila no es un problema.
+**1. Los objetos nuevos.** Las 9 columnas, los CHECKs, el índice, la clave del tope, el bucket con su política, los 2 triggers de comprobantes y el de pagos. Esperado: **ninguna fila**; cada fila dice qué falta. La clave vale 20 justo después de aplicar; si la administradora ya cambió el tope en el panel, esa fila no es un problema.
 
 ```sql
 select falta from (
@@ -1027,10 +1029,14 @@ select falta from (
   union all
   select 'trigger ' || t from unnest(array['trg_comprobantes_recibido', 'trg_comprobantes_recibido_cancelado']) as t
    where not exists (select 1 from pg_trigger where tgrelid = 'public.comprobantes'::regclass and tgname = t)
+  union all
+  select 'trigger trg_pagos_cerrado_recibido'
+   where not exists (select 1 from pg_trigger
+                      where tgrelid = 'public.pagos'::regclass and tgname = 'trg_pagos_cerrado_recibido')
 ) x order by 1;
 ```
 
-**2. Permisos de las funciones.** Las nuevas, las redefinidas y la de firma nueva. Nadie de fuera (`anon`) ejecuta ninguna. El panel (`authenticated`) ejecuta las 12 que llama (cada una revisa adentro el rol del personal) y el servidor (`service_role`), esas mismas y las 4 que llama la tienda web o el proceso de cada hora. Las internas no las ejecuta nadie. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+**2. Permisos de las funciones.** Las nuevas, las redefinidas y la de firma nueva. Nadie de fuera (`anon`) ejecuta ninguna. El panel (`authenticated`) ejecuta las 13 que llama (cada una revisa adentro el rol del personal) y el servidor (`service_role`), esas mismas y las 4 que llama la tienda web o el proceso de cada hora. Las internas no las ejecuta nadie. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
 
 ```sql
 with esperadas(firma, panel, servidor) as (values
@@ -1041,7 +1047,9 @@ with esperadas(firma, panel, servidor) as (values
   ('public._comprobantes_recibido()', false, false),
   ('public._comprobantes_recibido_cancelado()', false, false),
   ('public._mi_pedido_cancelacion(uuid)', false, false),
+  ('public._pagos_cerrado_recibido()', false, false),
   ('public._pagos_guarda()', false, false),
+  ('public._pedido_reactivable(uuid,uuid)', false, false),
   ('public._recibido_de_pago(uuid)', false, false),
   ('public._recibido_sin_registrar(uuid)', false, false),
   ('public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)', false, false),
@@ -1061,6 +1069,7 @@ with esperadas(firma, panel, servidor) as (values
   ('public.rechazar_devolucion(uuid,text,text)', true, true),
   ('public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)', true, true),
   ('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])', true, true),
+  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', true, true),
   ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', true, true),
   ('public.registrar_regreso_paquete(uuid,boolean,text)', true, true)
 )
@@ -1084,31 +1093,34 @@ select e.firma, x.problema
 ```sql
 with esperadas(firma, md5) as (values
   ('public._bolsa(uuid)', 'e2cb9c11ac18a48c621f113ad7ab6fe8'),
-  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', 'a72d03b1b27a502a8bd5cafc252dca20'),
+  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', 'a56a91e4cb8cb820afba9fa08af6ad56'),
   ('public._compensaciones_tope()', '7bc4bc447bf1dc3254233c40cf04e269'),
   ('public._compensar_recibido(uuid,uuid,text,boolean)', '24d7763d2e91afd398223d08af6590c9'),
-  ('public._comprobantes_recibido()', 'f8c6baa2214fd5f112e53967a4d40b32'),
+  ('public._comprobantes_recibido()', '4d8eac2984c41d9b0c743fdae5e8913a'),
   ('public._comprobantes_recibido_cancelado()', 'd540d9b2b82af442bad763e2e1baf50a'),
-  ('public._mi_pedido_cancelacion(uuid)', '367342e4384a2675b82d6887d25278f1'),
+  ('public._mi_pedido_cancelacion(uuid)', '472f62e25e6637aad9d1a9f7b979b711'),
+  ('public._pagos_cerrado_recibido()', 'e648454b0c462992f23a9ab71995dea0'),
   ('public._pagos_guarda()', 'ccbaac47699e8397dcb1d042d07f10a9'),
+  ('public._pedido_reactivable(uuid,uuid)', '7ba95a8c337d7f2fc51ead46d8c5bd04'),
   ('public._recibido_de_pago(uuid)', 'e7083e576f40be15535e4e226951dccd'),
   ('public._recibido_sin_registrar(uuid)', '777d8ecc81afdee338b7a7782b2abbc8'),
   ('public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)', 'f8da4bd291dec8c70e2765925ac21241'),
-  ('public._render_aviso_pedido(public.avisos)', 'df3bb8dadca82e0ff8bfb1a4fb61fd9c'),
+  ('public._render_aviso_pedido(public.avisos)', '09bb7b9c4d45a0d94a6ca2b1b51f6769'),
   ('public._vencer_preventa(uuid,uuid)', '4db8926b85c69e1fad7a3e890378627c'),
   ('public.ajustar_inventario(uuid,integer,text,text)', '67ee1ad917819e80478f7480570d8cdd'),
-  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '053fef19e544724aafd9fa9a8bbc1155'),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '34789035390d17c56500d370a6b5468b'),
   ('public.cancelar_pedido(uuid,text)', '58172a9c0e170efcc3cd89efafe0eb48'),
   ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', 'f13ab36d389e90d5539e1da6c64307fa'),
   ('public.cancelar_preventa_renglones(uuid,uuid[],text,text)', '2a823bf6a55f590d81187baaf95633f0'),
   ('public.confirmar_recibido(text,text,uuid)', '92f0ae13c59e60bb25a88c0faf1d7c97'),
-  ('public.liberar_reservas_vencidas()', 'a6042dbb4c2c43506ed6aeeccfddf5d5'),
+  ('public.liberar_reservas_vencidas()', 'e107a0968f14e0f686c2e697287fd2d0'),
   ('public.marcar_devolucion_recibida(uuid,text,text)', '17c885b41f100dd7607f41526a207ca5'),
   ('public.marcar_existencia_entregada(uuid)', '62883f98d918838ce6a53218e44753d0'),
   ('public.paquetes_por_volver()', '386db12e34809463fa6c609c29bf3bb3'),
   ('public.rechazar_devolucion(uuid,text,text)', '9c51dbb9b0be6c5742cab8e10c3ea966'),
   ('public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)', '11e75976445dd5f78bf9a2bf089be917'),
   ('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])', '0221b4e972150dd35a0303dd20986aaf'),
+  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', '1a3f5b0881548a0ad8eed894abff89c3'),
   ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '4df9c5924faa09fd91724858dc38b812'),
   ('public.registrar_regreso_paquete(uuid,boolean,text)', '238ff66165dbc63cb2116167c119fc78'),
   ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', 'b24dcc1b2364c12d10e77d11ac4f0aac')
@@ -1147,7 +1159,7 @@ select public.version_esquema() as version_esquema,
 
 ### Reversa
 
-**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Si solo se revierte la base con el código nuevo publicado, fallan «Paquete por volver», «Recibir con descuento», «Bonificación», «Ya las recibió» y cancelar desde el panel.
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Con el código se revierte también la I9 de `saskesita/supabase/snippets/invariantes_pedido_confiable.sql` (la de la 0048 lee `comprobantes.recibido`, que la reversa quita si está vacía). Si solo se revierte la base con el código nuevo publicado, fallan «Paquete por volver», «Recibir con descuento», «Bonificación», «Ya las recibió» y cancelar desde el panel.
 
 - La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 hacia atrás. `reversa-0048.sql` no corre si la 0049 sigue aplicada.
 - **No corre con datos que las funciones de antes contarían mal.** No hay reversa con dinero de la 0048: si alguna de estas consultas da filas, se arregla hacia adelante (con una migración nueva), no con la reversa. Producción no tiene clientas: se esperan vacías.
@@ -1161,7 +1173,7 @@ select public.version_esquema() as version_esquema,
    order by regreso_pendiente_desde;
   ```
 
-  **Dinero de la 0048.** Una bonificación o un «pago incompleto» que no estén cancelados ni sin efecto (la bolsa de antes contaría la bonificación dentro de lo devuelto), o una devolución con descuento por daño (la bolsa de antes no conoce lo retenido y lo volvería a devolver).
+  **Dinero de la 0048.** Una bonificación o un «pago incompleto» que no estén cancelados ni sin efecto (la bolsa de antes contaría la bonificación dentro de lo devuelto), una devolución con descuento por daño (la bolsa de antes no conoce lo retenido y lo volvería a devolver), o lo recibido de un pago incompleto en un pedido sin cancelar (`comprobantes.recibido` en un pago sin aprobar: la bolsa de antes no lo cuenta y, al cancelar, nadie se lo ofrecería).
 
   ```sql
   select pe.numero, 'compensación ' || k.causa || ' (' || k.estado || ')' as que
@@ -1171,6 +1183,12 @@ select public.version_esquema() as version_esquema,
   select pe.numero, 'devolución con descuento por daño de ' || d.descuento_dano
     from public.devoluciones d join public.pedidos pe on pe.id = d.pedido_id
    where d.descuento_dano is not null
+  union all
+  select distinct pe.numero, 'lo recibido de un pago incompleto, sin cancelar el pedido'
+    from public.comprobantes c
+    join public.pagos g on g.id = c.pago_id
+    join public.pedidos pe on pe.id = g.pedido_id
+   where c.recibido is not null and g.estado <> 'aprobado' and pe.estado <> 'cancelado'
    order by 1, 2;
   ```
 
@@ -1197,9 +1215,9 @@ select public.version_esquema() as version_esquema,
    order by 1;
   ```
 
-- Regresa las 17 funciones redefinidas a su definición de antes, copiada literal, con los mismos permisos: `ajustar_inventario` de la 0005 (con el recorte a 0 y `search_path = public`), `cancelar_pedido` de la 0034, 13 de la 0036 (`_render_aviso_pedido` vuelve al cuerpo de `_render_aviso` que la 0039 renombró) y `liberar_reservas_vencidas` y `aprobar_revision` de la 0047.
+- Regresa las 18 funciones redefinidas a su definición de antes, copiada literal, con los mismos permisos: `ajustar_inventario` de la 0005 (con el recorte a 0 y `search_path = public`), `cancelar_pedido` de la 0034, 14 de la 0036 (`_render_aviso_pedido` vuelve al cuerpo de `_render_aviso` que la 0039 renombró) y `liberar_reservas_vencidas` y `aprobar_revision` de la 0047.
 - Borra `cancelar_pedido_panel` de 5 argumentos y vuelve a crear la de 4 (texto libre) y `registrar_bonificacion`, como en la 0036 y con sus permisos.
-- Borra las 11 funciones nuevas, los 2 triggers de comprobantes y la clave `devoluciones`.
+- Borra las 13 funciones nuevas, los 2 triggers de comprobantes, el de pagos y la clave `devoluciones`.
 - **Lo que tiene datos se queda**, porque las funciones de antes no lo leen: `pedidos.existencia_entregada_en`, `comprobantes.recibido` y `compensaciones.bonificacion_supuesto` (con su CHECK y su índice) se quitan solo si están vacías; los dos CHECKs vuelven a los de la 0036 solo si ninguna fila usa «bonificacion», «pago_incompleto» o «no_procede»; el bucket `devoluciones` y su política se quitan solo si no tienen fotos. `regreso_pendiente_desde` y las columnas del descuento siempre se quitan: la guarda ya exigió que estén vacías.
 - Los datos: los avisos ya encolados, los movimientos de inventario y la bitácora se quedan. Los pedidos cancelados en camino que ya se registraron siguen con su stock repuesto o dado de baja.
 - Es re-ejecutable.
@@ -1217,7 +1235,8 @@ select (select bool_and(to_regprocedure(f) is null) from unnest(array[
           'public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])',
           'public._recibido_de_pago(uuid)', 'public._recibido_sin_registrar(uuid)',
           'public._compensar_recibido(uuid,uuid,text,boolean)', 'public._comprobantes_recibido()',
-          'public._comprobantes_recibido_cancelado()']) as f) as sin_funciones_nuevas,
+          'public._comprobantes_recibido_cancelado()', 'public._pagos_cerrado_recibido()',
+          'public._pedido_reactivable(uuid,uuid)']) as f) as sin_funciones_nuevas,
        to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)') is null
          and to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb)') is not null
          and to_regprocedure('public.registrar_bonificacion(uuid,numeric,text)') is not null as firmas_de_antes,
@@ -1228,8 +1247,9 @@ select (select bool_and(to_regprocedure(f) is null) from unnest(array[
                             and a.attname in ('descuento_dano', 'descuento_motivo', 'fotos_dano',
                                               'descuento_retenido_pago', 'descuento_retenido_saldo')))) as sin_columnas,
        not exists (select 1 from pg_trigger
-                    where tgrelid = 'public.comprobantes'::regclass
-                      and tgname in ('trg_comprobantes_recibido', 'trg_comprobantes_recibido_cancelado')) as sin_triggers,
+                    where (tgrelid = 'public.comprobantes'::regclass
+                           and tgname in ('trg_comprobantes_recibido', 'trg_comprobantes_recibido_cancelado'))
+                       or (tgrelid = 'public.pagos'::regclass and tgname = 'trg_pagos_cerrado_recibido')) as sin_triggers,
        not exists (select 1 from public.configuracion where clave = 'devoluciones') as sin_clave;
 ```
 
@@ -1251,7 +1271,7 @@ select exists (select 1 from pg_attribute where attrelid = 'public.pedidos'::reg
        exists (select 1 from storage.buckets where id = 'devoluciones') as bucket;
 ```
 
-**iii) Cada función, como antes de la 0048.** Las 17 que la reversa regresa y las 2 que vuelve a crear, función por función: el md5 del cuerpo es el de su definición de antes (0005, 0034, 0036 y 0047), el mismo que da `reversa-0048.sql`. Los permisos, como en la 2 (las 2 de la 0036, como `cancelar_pedido_panel` de hoy). Esperado: **ninguna fila**. Cada fila dice qué función no volvió o qué permiso sobra o falta; con la 0048 todavía aplicada, salen las 17 con `otra definición` y las 2 con `falta`.
+**iii) Cada función, como antes de la 0048.** Las 18 que la reversa regresa y las 2 que vuelve a crear, función por función: el md5 del cuerpo es el de su definición de antes (0005, 0034, 0036 y 0047), el mismo que da `reversa-0048.sql`. Los permisos, como en la 2 (las 2 de la 0036, como `cancelar_pedido_panel` de hoy). Esperado: **ninguna fila**. Cada fila dice qué función no volvió o qué permiso sobra o falta; con la 0048 todavía aplicada, salen las 18 con `otra definición` y las 2 con `falta`.
 
 ```sql
 with esperadas(firma, md5, panel, servidor) as (values
@@ -1273,6 +1293,7 @@ with esperadas(firma, md5, panel, servidor) as (values
   ('public.marcar_devolucion_recibida(uuid,text,text)', 'a6a1489f1225dce7acf073544e6471ea', true, true),
   ('public.rechazar_devolucion(uuid,text,text)', '80efc37dc0f410643369f7a06351f06d', true, true),
   ('public.registrar_bonificacion(uuid,numeric,text)', '72828313132b7101f50256ce70de2321', true, true),
+  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', '0241614a5b44c03e2e9a2749db9d6da1', true, true),
   ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '88a0664ce6a3daf95f237d22660a3afb', true, true)
 )
 select e.firma, x.problema
@@ -1301,13 +1322,13 @@ Pila local desde cero con `supabase db reset` (0001 a 0048), con `pg_net`:
   - con la huella (md5 de `pg_get_functiondef` y permisos de las funciones, las columnas, los CHECKs, el índice, la clave, el bucket, la política y los triggers): la reversa da H0, otra vez H0, la 0048 da H1, otra vez H1 y la reversa vuelve a H0;
   - tras la reversa cada función tiene el cuerpo exacto de su definición de antes con los mismos permisos (`ajustar_inventario`, con `search_path = public`), y los dos CHECKs son los de la 0036;
   - lo que tiene datos se queda (una columna con valores, un CHECK que una fila necesita, el bucket con una foto) y la 0048 se vuelve a aplicar encima;
-  - la reversa no corre con un paquete por volver, con una bonificación viva o ya transferida, con una devolución con descuento, con una bolsa que quedaría negativa ni con la 0049 aplicada.
+  - la reversa no corre con un paquete por volver, con una bonificación viva o ya transferida, con una devolución con descuento, con lo recibido de un pago incompleto en un pedido sin cancelar, con una bolsa que quedaría negativa ni con la 0049 aplicada.
 - `tests/integracion/runbook-0048.test.ts` corre en esa pila las previas a, b, c y d, la verificación 1 a 5, las consultas de lo que detiene la reversa y la verificación tras la reversa (i, ii y iii) tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | false | 0048`, porque la 0048 ya estaba aplicada. Además, la prueba revisa que:
   - la previa a ve lo que falta, la b da `0047` si la última registrada es la 0047, como en producción antes de aplicar, y la c cuenta un pedido en camino;
   - la 1 ve un trigger que falta, una clave distinta y un bucket público;
   - la 2 y la iii ven un permiso de más o de menos, y la 3 una función con otra definición;
   - los md5 de la 3 son los del archivo de la 0048, y los de la iii, los de la definición de antes;
-  - las consultas de lo que detiene la reversa listan un paquete por volver, una bonificación viva y una bolsa negativa.
+  - las consultas de lo que detiene la reversa listan un paquete por volver, una bonificación viva, lo recibido de un pago incompleto en un pedido sin cancelar y una bolsa negativa.
 - La 6 da las 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
 - Las pruebas de las reversas de la 0047 y la 0046 corren antes `reversa-0048.sql` en su transacción, como el script de la cadena, que revierte de la 0050 hacia atrás; antes dejan resueltos los datos que la detendrían (`tests/helpers/reversas.ts`).
 - La regresión completa del cierre del bloque quedó en verde: unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.

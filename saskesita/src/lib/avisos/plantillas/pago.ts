@@ -258,6 +258,8 @@ export const cancelado_plazo: Plantilla = (r) => {
     sin_intentos?: boolean;
     subio?: boolean;
     compensacion_id?: string;
+    /** B4-bis T15: un tardío todavía reactiva el pedido (_pedido_reactivable de la 0048). */
+    reactivable?: boolean;
   };
   const tardio = d.tardio_hasta;
   if (r.pedido?.metodo_pago === "contra_entrega")
@@ -293,7 +295,8 @@ export const cancelado_plazo: Plantilla = (r) => {
         `Ya nos habías transferido ${pesos(recibido.monto_de_pago)}: te los devolvemos. Elige en «Mi pedido» una de estas opciones:`,
       ...(recibido ? recibido.opciones.map((o) => `• ${opcion(o, recibido)}`) : []),
       recibido?.opciones.includes("reembolso") && CODIGO_REEMBOLSO,
-      recibido && tardio && ELEGIR_CIERRA_REACTIVAR,
+      // B4-bis T15: solo si de verdad se reactivaría (sin saldo a favor ni cupón devueltos).
+      recibido && tardio && d.reactivable === true && ELEGIR_CIERRA_REACTIVAR,
       // Borrador legal §4.6, «Cancelado por plazo»; sin intentos ya no puede subir (A/H3, D7).
       tardio &&
         (d.sin_intentos === true

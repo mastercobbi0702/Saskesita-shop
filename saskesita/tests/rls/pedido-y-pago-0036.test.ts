@@ -65,6 +65,11 @@ const INTERNAS = [
   "_recibido_de_pago(uuid)",
   "_recibido_sin_registrar(uuid)",
   "_compensar_recibido(uuid,uuid,text,boolean)",
+  // B4-bis T15 (0048 §10): lo que llega ya cancelado, lo que llegó de un pago que se cierra sin
+  // aprobar (el envío aparte, sobre todo) y si un tardío todavía reactiva el pedido.
+  "_comprobantes_recibido_cancelado()",
+  "_pagos_cerrado_recibido()",
+  "_pedido_reactivable(uuid,uuid)",
   "_vencer_preventa(uuid,uuid)",
   "_pagos_guarda()",
 ];

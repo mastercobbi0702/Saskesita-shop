@@ -209,6 +209,11 @@ export interface CancelarMiPedido {
    * `null` (u omitido en los literales de prueba) en cualquier otro caso.
    */
   devolver_existencia?: DevolverExistenciaMiPedido | null;
+  /**
+   * B4-bis T15: si un pago tardío todavía reactivaría el pedido cancelado
+   * (`_pedido_reactivable` de la 0048, la guarda de aprobar_revision). Opcional para los literales.
+   */
+  reactivable?: boolean;
 }
 
 export interface DevolverExistenciaMiPedido {

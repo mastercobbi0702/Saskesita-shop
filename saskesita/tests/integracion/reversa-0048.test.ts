@@ -4,7 +4,7 @@
  * 0047, con los mismos permisos; _render_aviso_pedido es el cuerpo de
  * _render_aviso de la 0036, que la 0039 renombró), vuelve a crear
  * cancelar_pedido_panel de 4 argumentos y registrar_bonificacion, y quita lo
- * que la 0048 creó: las 11 funciones nuevas, los 2 triggers de comprobantes,
+ * que la 0048 creó: las 13 funciones nuevas, los 3 triggers (2 de comprobantes y 1 de pagos),
  * las columnas, los CHECKs, el índice, la clave «devoluciones» y el bucket de
  * las fotos con su política. Lo que tiene datos se queda (una columna con
  * valores, un CHECK que una fila necesita, el bucket con fotos).
@@ -12,7 +12,8 @@
  * columnas, los CHECKs, el índice, la clave, el bucket, la política y los
  * triggers. Reversa → H0; reversa otra vez → H0; 0048 → H1; 0048 otra vez → H1;
  * reversa → H0. No corre con un paquete por volver, con dinero registrado con
- * la 0048 (bonificación o «pago incompleto» vivos, un descuento por daño), si
+ * la 0048 (bonificación o «pago incompleto» vivos, un descuento por daño, lo
+ * recibido de un pago incompleto en un pedido sin cancelar), si
  * con las funciones de antes la bolsa de un pedido queda negativa, ni si la
  * 0049 sigue aplicada. Corre todo DENTRO de una transacción que se deshace.
  * Toma candados fuertes (pedidos, compensaciones, devoluciones, comprobantes,
@@ -37,7 +38,7 @@ const A0036 = "0036_pedido_confiable.sql";
 const A0047 = "0047_pagos_comprobantes.sql";
 
 /**
- * Las 17 que la 0048 redefine con la misma firma y la migración con su
+ * Las 18 que la 0048 redefine con la misma firma y la migración con su
  * definición vigente antes de la 0048 (R1). `enArchivo` es el nombre con que esa
  * migración la define: la 0039 renombró _render_aviso a _render_aviso_pedido sin
  * tocar su cuerpo.
@@ -71,6 +72,12 @@ const REDEFINIDAS: { firma: string; archivo: string; enArchivo?: string }[] = [
   { firma: "liberar_reservas_vencidas()", archivo: A0047 },
   { firma: "marcar_devolucion_recibida(uuid,text,text)", archivo: A0036 },
   { firma: "rechazar_devolucion(uuid,text,text)", archivo: A0036 },
+  // B4-bis T15: la 0048 la topa con lo recibido sin registrar (pedido vivo).
+  {
+    firma:
+      "registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamp with time zone,uuid)",
+    archivo: A0036,
+  },
   {
     firma:
       "registrar_devolucion_panel(uuid,text,text,timestamp with time zone,uuid[],text)",
@@ -89,6 +96,9 @@ const NUEVAS = [
   "_compensar_recibido(uuid,uuid,text,boolean)",
   "_comprobantes_recibido()",
   "_comprobantes_recibido_cancelado()",
+  // B4-bis T15: el trigger de pagos (lo recibido de un cargo que se cierra) y la guarda de reactivación.
+  "_pagos_cerrado_recibido()",
+  "_pedido_reactivable(uuid,uuid)",
   "_recibido_de_pago(uuid)",
   "_recibido_sin_registrar(uuid)",
   "_recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)",
@@ -197,8 +207,9 @@ async function huella(c: Client): Promise<Huella> {
        exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects'
                 and policyname = 'devoluciones_select_administradora') as politica,
        coalesce((select array_agg(tgname::text order by tgname::text collate "C") from pg_trigger
-                  where tgrelid = 'public.comprobantes'::regclass
-                    and tgname in ('trg_comprobantes_recibido', 'trg_comprobantes_recibido_cancelado')), '{}') as triggers,
+                  where tgrelid in ('public.comprobantes'::regclass, 'public.pagos'::regclass)
+                    and tgname in ('trg_comprobantes_recibido', 'trg_comprobantes_recibido_cancelado',
+                                   'trg_pagos_cerrado_recibido')), '{}') as triggers,
        public.version_esquema() as version`,
     [COLUMNAS, CHECKS],
   );
@@ -266,6 +277,7 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
         triggers: [
           "trg_comprobantes_recibido",
           "trg_comprobantes_recibido_cancelado",
+          "trg_pagos_cerrado_recibido",
         ],
         version: 36,
       });
@@ -480,6 +492,33 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
       );
       await c.query("rollback to savepoint con_descuento");
 
+      expect(await errorSql(c, REVERSA)).toBeNull();
+    });
+  });
+
+  // B4-bis T15: lo que llegó en una ronda de «monto incompleto» de un pedido vivo todavía no se ofrece
+  // (se ofrece al cancelar). La bolsa de antes no lo cuenta: con las funciones de antes nadie lo devolvería.
+  it("no corre con lo recibido de un pago incompleto en un pedido sin cancelar", async () => {
+    await enTransaccion(async (c) => {
+      await sinDatosDe0048(c);
+      const p = await sembrarPedido(c, { estado: "pendiente_pago", pagos: [{ estado: "pendiente" }] });
+      const { rows } = await c.query<{ id: string }>(
+        "insert into public.comprobantes (pago_id, archivo_url) values ($1, $2) returning id",
+        [p.pagoIds[0], `t15/reversa/${p.pagoIds[0]}.png`],
+      );
+      // Sin triggers: así lo deja el rechazo por «monto incompleto» (_comprobantes_recibido).
+      await c.query("set local session_replication_role = replica");
+      await c.query("update public.comprobantes set recibido = 250 where id = $1", [rows[0].id]);
+      await c.query("set local session_replication_role = origin");
+      expect(await errorSql(c, REVERSA)).toMatch(
+        /Hay 1 pedido\(s\) sin cancelar con lo recibido de un pago incompleto/,
+      );
+      expect((await huella(c)).columnas).toContain("comprobantes.recibido");
+
+      // Cancelado, ya se le ofreció (y la guarda del dinero lo ve si sigue vivo): no lo detiene esta.
+      await c.query("set local session_replication_role = replica");
+      await c.query("update public.pedidos set estado = 'cancelado' where id = $1", [p.id]);
+      await c.query("set local session_replication_role = origin");
       expect(await errorSql(c, REVERSA)).toBeNull();
     });
   });

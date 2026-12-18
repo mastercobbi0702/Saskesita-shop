@@ -206,6 +206,21 @@ export function resumenBitacora(e: EntradaBitacora): string {
         : "El paquete no volvió: el inventario no cambió";
     return typeof d.nota === "string" && d.nota ? `${que} · «${d.nota}»` : que;
   }
+  // B4-bis T15 (0048 §10.3): aprobar el pago completo anula la devolución de lo que ya había llegado.
+  if (e.accion === "ANULAR_RECIBIDO") {
+    const lista = e.datos_antes?.compensaciones;
+    const comps = (Array.isArray(lista) ? lista : []) as {
+      estado?: string;
+      monto?: number | string;
+    }[];
+    const monto = comps.reduce((t, c) => t + Number(c.monto ?? 0), 0);
+    return [
+      `${e.datos_despues?.reactivado === true ? "Se reactivó y se anuló" : "Se anuló"} la devolución de ${pesos(monto)} de lo que ya había llegado: el pago se completó`,
+      comps.some((c) => c.estado === "por_transferir") ? "Estaba por transferir: no se transfiere" : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   if (e.tabla === "pedidos" && e.accion === "INSERT") return "Pedido creado";
   if (e.accion === "PEDIR_ENVIO_EXISTENCIA") return "La clienta pidió el envío de lo de existencia";
   // `pedidos` no tiene columna para la paquetería de lo de existencia: solo queda aquí (3d n.º 8).

@@ -40,6 +40,7 @@ export function AccionesRonda({
   esAdministradora,
   motivoNoReactivable,
   avisoTrasRecarga = false,
+  reembolsoPorAnular = 0,
 }: {
   fila: FilaRonda;
   tardio: boolean;
@@ -47,6 +48,11 @@ export function AccionesRonda({
   motivoNoReactivable: string | null;
   /** Revisión rápida: después de recargar se anuncia «Aprobado SK-…» o «Pago registrado y compensado SK-…» (spec panel-hoy §3). */
   avisoTrasRecarga?: boolean;
+  /**
+   * B4-bis T15 (0048 §10.3): lo que ya llegó de este pago y está «por transferir» como reembolso
+   * («pago_incompleto»). Aprobar lo anula (el dinero pasa al pedido): la tarjeta lo advierte antes.
+   */
+  reembolsoPorAnular?: number;
 }) {
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
   const [abierto, setAbierto] = useState<Abierto>(null);
@@ -199,6 +205,13 @@ export function AccionesRonda({
               : TEXTO_CAIDA}
           </p>
         ) : null}
+        {!compensar && reembolsoPorAnular > 0 ? (
+          <p role="note" className="rounded border border-linea bg-rosa-suave p-2 text-xs text-tinta">
+            Hay un reembolso por transferir de {pesos(reembolsoPorAnular)} de lo que ya llegó de este pago. Si lo
+            apruebas, ese reembolso se anula y el dinero pasa al pedido: no lo transfieras. Si ya lo transferiste,
+            márcalo primero como transferido en «Reembolsos».
+          </p>
+        ) : null}
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
@@ -276,9 +289,18 @@ export function AccionesRonda({
               step="0.01"
               value={faltante}
               onChange={(e) => setFaltante(e.target.value)}
+              aria-describedby={`falta-ayuda-${fila.pago_id}`}
               className={CLASES.campo}
             />
           </label>
+        ) : null}
+        {incompleto ? (
+          // B4-bis T15 (0048 §10.0): lo recibido es acumulado; con lo recibido ya ofrecido, la BD no
+          // deja que una ronda posterior fije menos (FALTANTE_INVALIDO).
+          <p id={`falta-ayuda-${fila.pago_id}`} className="text-xs text-gris">
+            Lo que falta de todo el pago ({pesos(fila.monto)}): cuenta todo lo que llegó en todas sus rondas,
+            también lo que ya se le devolvió.
+          </p>
         ) : null}
         <p className="text-xs text-gris">{avisoDelRechazo(fila, tardio)}</p>
         <div className="flex flex-wrap gap-2">

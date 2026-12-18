@@ -168,7 +168,9 @@ const MENSAJES = {
   FALTA_FECHA_TRANSFERENCIA: "Escribe la fecha de la transferencia (la de tu estado de cuenta).",
   FECHA_TRANSFERENCIA_INVALIDA: "La fecha de la transferencia no puede ser anterior al pedido ni posterior a hoy.",
   // B3-bis T22 (0047 §5): el faltante de «monto incompleto» (solo el panel lo ve).
-  FALTANTE_INVALIDO: "Lo que falta debe ser mayor que cero y menor que el total del pago.",
+  // B4-bis T15: tampoco más de lo que ya faltaba si lo recibido ya se le ofreció (0048 §10.0).
+  FALTANTE_INVALIDO:
+    "Lo que falta debe ser mayor que cero, menor que el total del pago y no más de lo que faltaba antes: cuenta todo lo que llegó, también lo que ya se le devolvió.",
   // B4 «antes de encender» (0048): inventario, cancelación en camino, devoluciones y bonificación.
   STOCK_APARTADO: "No puedes dejar menos piezas de las que ya están apartadas en pedidos abiertos.",
   STOCK_INSUFICIENTE: "No hay tantas piezas para quitar; recarga y revisa el inventario.",

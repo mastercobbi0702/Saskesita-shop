@@ -6,6 +6,7 @@ import {
   RECHAZO_DEVOLUCION,
   REGRESO_SIN_COSTO,
 } from "@/lib/legales/textos-checkout";
+import { ELEGIR_CIERRA_REACTIVAR } from "@/lib/mi-pedido/reglas";
 import {
   CODIGO_REEMBOLSO,
   PlantillaIncompleta,
@@ -41,6 +42,11 @@ const CAUSA: Record<string, string> = {
   // preventa venció o ya no hace falta cobrarlo).
   pago_incompleto: "Te devolvemos lo que ya nos habías transferido de un pago que quedó incompleto.",
 };
+/** B4-bis T15: lo recibido del cargo del envío aparte de un mixto, cerrado sin cobrarse. */
+const ENVIO_APARTE_NO_SE_COBRA =
+  "Te devolvemos lo que ya nos habías transferido para el envío aparte de tus piezas en existencia: ese cargo ya no se cobra.";
+const causa = (c: Compensacion) =>
+  c.causa === "pago_incompleto" && c.pago_concepto === "envio_extra" ? ENVIO_APARTE_NO_SE_COBRA : CAUSA[c.causa];
 /**
  * B4 T9 (C/H5; T&C 9.4 y 13.2, D8): por qué se da la bonificación (`datos.supuesto`, 0048 §5.3). El
  * recordatorio de los 7 y 21 días solo trae `compensacion_id`: ahí se nombra sin el supuesto.
@@ -129,10 +135,13 @@ function ofrecer(r: Render, recordatorio: boolean): Contenido {
     asunto: recordatorio ? `Todavía no eliges cómo recibir tu dinero · ${num(r)}` : `Elige cómo recibir tu dinero · ${num(r)}`,
     titulo: recordatorio ? "Te esperamos para elegir" : "Elige cómo recibir tu dinero",
     parrafos: sinVacios([
-      CAUSA[c.causa],
+      causa(c),
       "Elige en «Mi pedido» una de estas opciones:",
       ...c.opciones.map((o) => `• ${opcion(o, c)}`),
       c.opciones.includes("reembolso") && CODIGO_REEMBOLSO,
+      // B4-bis T15 (T&C 4.7): lo recibido de un pedido que un tardío todavía reactiva; lo mismo que
+      // dicen cancelado_plazo y «Mi pedido». `reactivable` se calcula al enviar (_render_aviso).
+      c.causa === "pago_incompleto" && r.pedido?.reactivable === true && ELEGIR_CIERRA_REACTIVAR,
       bonificacion ? BONIFICACION_94 : LFPC,
     ]),
   };

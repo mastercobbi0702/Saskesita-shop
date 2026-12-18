@@ -133,6 +133,36 @@ describe("plantillas de avisos", () => {
     expect(PLANTILLAS.tienda_pago_tardio(tardio, SITIO).ruta).toBe("/panel/validacion-pagos");
   });
 
+  // B4-bis T15: al reactivar un pedido, aprobar_revision anula el reembolso de lo recibido que ya
+  // estaba «por transferir» y avisa a la tienda (datos.anulado). Si el aviso de antes sale tarde, ya
+  // con la compensación cancelada, dice lo mismo: nunca «Transferir».
+  it("tienda_reembolso_por_transferir anulado: «No lo transfieras», sin CLABE ni plazo", () => {
+    const base = renderCompleto({ tipo: "tienda_reembolso_por_transferir" });
+    const k = { ...base.compensaciones[0], causa: "pago_incompleto", monto_de_pago: 350, monto_transferir: 350 };
+    const anulado = PLANTILLAS.tienda_reembolso_por_transferir(
+      { ...base, datos: { compensacion_id: "k1", anulado: true }, compensaciones: [{ ...k, estado: "cancelada" }] },
+      SITIO,
+    );
+    expect(anulado.asunto).toBe("Reembolso anulado: no lo transfieras · SK-01023");
+    expect(anulado.parrafos.join(" ")).toBe(
+      "Se anuló el reembolso de $350.00 del pedido SK-01023: la clienta completó su pago y ese dinero pasó al pedido. No lo transfieras. Si ya lo transferiste, ese dinero se contó dos veces: revisa el pedido y habla con la clienta.",
+    );
+    expect(anulado.ruta).toBe(`/panel/pedidos/${base.pedido!.id}`);
+    const tarde = PLANTILLAS.tienda_reembolso_por_transferir(
+      { ...base, datos: { compensacion_id: "k1" }, compensaciones: [{ ...k, estado: "cancelada" }] },
+      SITIO,
+    );
+    expect(tarde.asunto).toBe(anulado.asunto);
+    expect(tarde.parrafos.join(" ")).toContain("No lo transfieras.");
+    expect(tarde.parrafos.join(" ")).not.toContain("Transferir");
+    // Sin anular, como siempre.
+    const normal = PLANTILLAS.tienda_reembolso_por_transferir(
+      { ...base, compensaciones: [{ ...k, estado: "por_transferir" }] },
+      SITIO,
+    );
+    expect(normal.asunto).toBe("Reembolso por transferir · SK-01023");
+  });
+
   it("correo_corregido no lleva enlace a Mi pedido aunque haya pedido", () => {
     const r = renderCompleto({ tipo: "correo_corregido" });
     const correo = componer(PLANTILLAS.correo_corregido(r, SITIO), r, { enlace: null, sitio: SITIO, paraTienda: false });

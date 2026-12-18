@@ -97,15 +97,20 @@ export const ELEGIR_CIERRA_REACTIVAR =
 
 /**
  * ¿Esta compensación lleva la advertencia de `ELEGIR_CIERRA_REACTIVAR`? Solo la de lo recibido
- * («pago_incompleto») de un pedido cancelado por plazo mientras sigue la ventana del tardío.
+ * («pago_incompleto») de un pedido cancelado por plazo mientras sigue la ventana del tardío y si
+ * de verdad se reactivaría (B4-bis T15): `reactivable` es la guarda de aprobar_revision
+ * (`_pedido_reactivable` de la 0048; falso si ya devolvió el saldo a favor o el cupón aplicados).
+ * El correo cancelado_plazo y la oferta de lo recibido leen el mismo `reactivable` de la BD.
  */
 export function elegirCierraReactivar(
   causa: string,
   cancelacion: { origen: string | null; tardio_hasta: string | null } | null,
+  reactivable: boolean,
   ahora: number = Date.now(),
 ): boolean {
   return (
     causa === "pago_incompleto" &&
+    reactivable &&
     cancelacion?.origen === "plazo" &&
     cancelacion.tardio_hasta !== null &&
     !haVencido(cancelacion.tardio_hasta, ahora)

@@ -348,7 +348,7 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
             haySesion={ctx.haySesion}
             activo={ctx.activo}
             consentimientoClabe={ctx.consentimientoClabe}
-            cierraReactivar={elegirCierraReactivar(c.causa, mi.cancelacion)}
+            cierraReactivar={elegirCierraReactivar(c.causa, mi.cancelacion, mi.cancelar.reactivable === true)}
           />
         ))}
       {mi.compensaciones

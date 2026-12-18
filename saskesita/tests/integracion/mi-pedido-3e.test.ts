@@ -59,6 +59,8 @@ interface Cancelar {
   };
   /** B4 T10 (C/H8): lo de existencia de un mixto que espera la preventa; null en los demás. */
   devolver_existencia: null | { puede: boolean; devolver_hasta: string | null; entregada_en: string | null; item_ids: string[] };
+  /** B4-bis T15: si un tardío todavía reactiva el pedido (_pedido_reactivable); false si no está cancelado por plazo. */
+  reactivable: boolean;
 }
 
 const ms = (t: string | Date | null | undefined) => (t ? new Date(t).getTime() : null);
@@ -96,6 +98,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     expect(r.cancelar).toEqual({
       puede_cancelar: true, solo_preventa: false, existencia_enviada: false, cancelar_hasta: null, devolucion: null,
       devolver_existencia: null,
+      reactivable: false,
     });
   });
 
@@ -126,6 +129,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     expect(conSesion.cancelar).toEqual({
       puede_cancelar: false, solo_preventa: false, existencia_enviada: false, cancelar_hasta: null, devolucion: null,
       devolver_existencia: null,
+      reactivable: false,
     });
 
     const porEnlace = await leer(p);
@@ -159,6 +163,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     expect(r.cancelar).toEqual({
       puede_cancelar: true, solo_preventa: true, existencia_enviada: false, cancelar_hasta: null, devolucion: null,
       devolver_existencia: null,
+      reactivable: false,
     });
   });
 
@@ -177,6 +182,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
       puede_cancelar: true, solo_preventa: true, existencia_enviada: true, cancelar_hasta: null, devolucion: null,
       // B4 T10 (C/H8): y ya puede devolver lo de existencia, sin fecha de entrega todavía.
       devolver_existencia: { puede: true, devolver_hasta: null, entregada_en: null, item_ids: [p.itemIds[0]] },
+      reactivable: false,
     });
 
     // Cancelada la preventa, lo que queda es un pedido enviado: «Quiero devolverlo».
@@ -292,6 +298,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     expect((await leer(p, u)).cancelar).toEqual({
       puede_cancelar: true, solo_preventa: false, existencia_enviada: false, cancelar_hasta: null, devolucion: null,
       devolver_existencia: null,
+      reactivable: false,
     });
 
     await entregar(p.id, new Date(Date.now() - 30 * 86_400_000).toISOString());

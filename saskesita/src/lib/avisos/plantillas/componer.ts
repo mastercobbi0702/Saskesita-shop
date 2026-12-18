@@ -49,6 +49,8 @@ export interface Compensacion {
   clabe_ultimos4: string | null;
   motivo_devolucion: string | null;
   saldo_expira_en: string | null;
+  /** B4-bis T15: concepto del pago del que salió (lo recibido de un envío aparte: «envio_extra»). */
+  pago_concepto?: string | null;
 }
 export interface PedidoRender {
   id: string;
@@ -73,6 +75,11 @@ export interface PedidoRender {
   pena_tope: string | null;
   legado: boolean;
   es_mixto: boolean;
+  /**
+   * B4-bis T15: si un pago tardío todavía reactiva el pedido (`_pedido_reactivable` de la 0048, al
+   * armar el render: ya incluye el plazo y la ventana del tardío). Opcional en los renders viejos.
+   */
+  reactivable?: boolean;
 }
 /** Forma de `avisos.render` (la arma `_render_aviso` en la 0036 §F). */
 export interface Render {
@@ -225,7 +232,12 @@ const DE_QUE: Record<string, string> = {
   pago_incompleto: "de lo que ya nos habías transferido de un pago que quedó incompleto",
   excedente: "de lo que pagaste de más",
 };
-const deQue = (c: Compensacion) => DE_QUE[c.causa] ?? "de lo que pagaste";
+// B4-bis T15: lo que llegó del cargo del envío aparte de un mixto, que se cerró sin cobrarse.
+const ENVIO_APARTE = "de lo que ya nos habías transferido para el envío aparte de tus piezas en existencia";
+const deQue = (c: Compensacion) =>
+  c.causa === "pago_incompleto" && c.pago_concepto === "envio_extra"
+    ? ENVIO_APARTE
+    : (DE_QUE[c.causa] ?? "de lo que pagaste");
 /** «a», «a y b», «a, b y c». */
 const unir = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} y ${xs.at(-1)}`);
 /** Plazo del reembolso (T&C 8.6), con «reembolso» entre las opciones. */

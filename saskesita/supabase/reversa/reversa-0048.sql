@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Reversa de 0048_postventa_dinero.sql (plan «antes de encender», B4).
 -- Restaura la definición que era vigente ANTES de la 0048 (copia literal, con
--- los permisos que tenía) de las 17 funciones que la 0048 redefine:
+-- los permisos que tenía) de las 18 funciones que la 0048 redefine:
 -- - ajustar_inventario (0005:328-350): con el recorte a 0 y search_path public.
 -- - cancelar_pedido (0034:565-637): cancelar en camino repone en seguida.
 -- - De la 0036: _bolsa (1183-1206) y _compensaciones_tope (1214-1252), sin lo
@@ -11,7 +11,9 @@
 --   cancelar_preventa_renglones (5829-5846); solicitar_devolucion (6788-6857),
 --   confirmar_recibido (6862-6899), registrar_devolucion_panel (6904-6972),
 --   marcar_devolucion_recibida (7019-7179) y rechazar_devolucion (7184-7220);
---   _mi_pedido_cancelacion (8161-8224); _render_aviso_pedido: el cuerpo de
+--   registrar_compensacion_manual (8051-8114; B4-bis T15, sin el tope de lo
+--   recibido sin registrar); _mi_pedido_cancelacion (8161-8224);
+--   _render_aviso_pedido: el cuerpo de
 --   _render_aviso (8441-8616), que la 0039 renombró sin tocarlo.
 -- - De la 0047: liberar_reservas_vencidas (278-458) y aprobar_revision
 --   (792-987), que la 0048 tomó para T14.
@@ -21,9 +23,11 @@
 -- Quita lo que la 0048 creó: registrar_regreso_paquete, paquetes_por_volver,
 -- _recibir_devolucion, recibir_devolucion_con_descuento,
 -- marcar_existencia_entregada, registrar_bonificacion_pedido,
--- _recibido_de_pago, _recibido_sin_registrar, _compensar_recibido y los
--- triggers de comprobantes con sus funciones (_comprobantes_recibido y
--- _comprobantes_recibido_cancelado); la clave de configuración «devoluciones».
+-- _recibido_de_pago, _recibido_sin_registrar, _compensar_recibido,
+-- _pedido_reactivable, los triggers de comprobantes con sus funciones
+-- (_comprobantes_recibido y _comprobantes_recibido_cancelado) y el de pagos con
+-- la suya (_pagos_cerrado_recibido, B4-bis T15); la clave de configuración
+-- «devoluciones».
 -- Lo que tiene datos se queda (las funciones de antes no lo leen):
 -- - las columnas nuevas se quitan solo si están vacías (pedidos.
 --   existencia_entregada_en, comprobantes.recibido y compensaciones.
@@ -42,9 +46,14 @@
 --   daño. La bolsa de antes los cuenta distinto (la bonificación dentro de lo
 --   devuelto; lo retenido, como si siguiera por devolver). No hay reversa con
 --   ese dinero: se arregla hacia adelante;
+-- - con lo recibido de un pago incompleto en un pedido sin cancelar
+--   (comprobantes.recibido en un pago sin aprobar; B4-bis T15): la bolsa de
+--   antes no lo cuenta y, al cancelar, nadie se lo ofrecería;
 -- - si con las funciones de antes la bolsa de algún pedido queda negativa (lo
 --   recibido de un pago incompleto ya se ofreció en una cancelación).
--- Orden: primero se revierte el código y después esta reversa. Re-ejecutable.
+-- Orden: primero se revierte el código (con él, la I9 de
+-- supabase/snippets/invariantes_pedido_confiable.sql vuelve a la de antes) y
+-- después esta reversa. Re-ejecutable.
 -- Guía: docs/runbooks/antes-de-encender.md §0048
 -- ============================================================================
 begin;
@@ -75,6 +84,21 @@ begin
    where causa in ('bonificacion', 'pago_incompleto') and estado not in ('cancelada', 'sin_efecto');
   if v_n > 0 then
     raise exception 'Hay % compensación(es) de la 0048 (bonificación o pago incompleto) sin cancelar: la bolsa de antes las contaría mal. No hay reversa con dinero de la 0048: se arregla hacia adelante', v_n;
+  end if;
+  -- B4-bis T15: lo recibido de un pago incompleto de un pedido vivo todavía no se ofrece (se ofrece al
+  -- cancelar o al cerrarse el cargo). La bolsa de antes no lo cuenta: nadie se lo devolvería.
+  if exists (select 1 from pg_attribute
+              where attrelid = 'public.comprobantes'::regclass and attname = 'recibido'
+                and not attisdropped) then
+    execute 'select count(distinct pe.id)
+               from public.comprobantes c
+               join public.pagos g on g.id = c.pago_id
+               join public.pedidos pe on pe.id = g.pedido_id
+              where c.recibido is not null and g.estado <> ''aprobado'' and pe.estado <> ''cancelado'''
+       into v_n;
+    if v_n > 0 then
+      raise exception 'Hay % pedido(s) sin cancelar con lo recibido de un pago incompleto (comprobantes.recibido en un pago sin aprobar): con las funciones de antes nadie se lo devolvería. No hay reversa con dinero de la 0048: se arregla hacia adelante', v_n;
+    end if;
   end if;
   if exists (select 1 from pg_attribute
               where attrelid = 'public.devoluciones'::regclass and attname = 'descuento_dano'
@@ -1414,6 +1438,76 @@ $$;
 revoke all on function public.registrar_bonificacion(uuid, numeric, text) from public, anon, authenticated;
 grant execute on function public.registrar_bonificacion(uuid, numeric, text) to authenticated;
 
+-- >>> registrar_compensacion_manual · copia literal de 0036_pedido_confiable.sql:8051-8114
+create or replace function public.registrar_compensacion_manual(
+  p_pedido_id uuid, p_causa text, p_monto_de_pago numeric, p_opciones text[], p_nota text,
+  p_reclamado_en timestamptz default null, p_devolucion_id uuid default null)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v       public.pedidos;
+  d       public.devoluciones;
+  b       record;
+  v_monto numeric := round(p_monto_de_pago, 2);
+  v_comp  uuid;
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_causa is null or p_causa not in ('defecto', 'paqueteria', 'cancelacion_con_pago') then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  if v_monto is null or v_monto <= 0 then
+    raise exception 'MONTO_INSUFICIENTE';
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    raise exception 'CONSTANCIA_REQUERIDA';
+  end if;
+  if p_causa in ('defecto', 'paqueteria') and (p_reclamado_en is null or p_reclamado_en > now()) then
+    raise exception 'AVISO_FUTURO';
+  end if;
+
+  v := public._bloquear_pedido(p_pedido_id);
+  if v.id is null then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  if p_opciones is null or cardinality(p_opciones) = 0
+     or not (p_opciones <@ public._opciones_devolucion(v.id)) then
+    raise exception 'OPCION_NO_DISPONIBLE';
+  end if;
+  if p_devolucion_id is not null then
+    select * into d from public.devoluciones where id = p_devolucion_id and pedido_id = v.id for update;
+    if not found or d.tipo = 'revocacion' or d.estado in ('compensada', 'rechazada') then
+      raise exception 'OPCION_NO_DISPONIBLE';
+    end if;
+  end if;
+
+  select * into b from public._bolsa(v.id);
+  if v_monto > b.bp then
+    raise exception 'BOLSA_EXCEDIDA';
+  end if;
+
+  v_comp := public._crear_compensacion(v.id, p_causa, p_opciones, v_monto, 0, null, null,
+                                       'esperando_eleccion', btrim(p_nota));
+  update public.compensaciones
+     set reclamado_en = p_reclamado_en, devolucion_id = p_devolucion_id, creado_por = auth.uid()
+   where id = v_comp;
+  if p_devolucion_id is not null then
+    update public.devoluciones set estado = 'compensada', compensacion_id = v_comp where id = p_devolucion_id;
+  end if;
+  perform public._encolar_aviso(v.id, 'compensacion_ofrecida', 'clienta',
+    jsonb_build_object('compensacion_id', v_comp), 'comp_of:' || v_comp, now() + interval '7 days');
+  return v_comp;
+end;
+$$;
+revoke all on function public.registrar_compensacion_manual(uuid, text, numeric, text[], text, timestamptz, uuid)
+  from public, anon, authenticated;
+grant execute on function public.registrar_compensacion_manual(uuid, text, numeric, text[], text, timestamptz, uuid)
+  to authenticated;
+
 -- >>> _mi_pedido_cancelacion · copia literal de 0036_pedido_confiable.sql:8161-8224
 create or replace function public._mi_pedido_cancelacion(p_pedido_id uuid)
 returns jsonb
@@ -2046,6 +2140,9 @@ revoke all on function public.aprobar_revision(uuid, uuid[], numeric, text, text
 grant execute on function public.aprobar_revision(uuid, uuid[], numeric, text, text, date) to authenticated;
 
 -- >>> Lo que creó la 0048. Ya nada lo llama: las de arriba son las de antes.
+drop trigger if exists trg_pagos_cerrado_recibido on public.pagos;
+drop function if exists public._pagos_cerrado_recibido();
+drop function if exists public._pedido_reactivable(uuid, uuid);
 drop trigger if exists trg_comprobantes_recibido_cancelado on public.comprobantes;
 drop trigger if exists trg_comprobantes_recibido on public.comprobantes;
 drop function if exists public._comprobantes_recibido_cancelado();
