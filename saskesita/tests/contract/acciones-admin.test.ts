@@ -68,6 +68,24 @@ describe("ajustarInventarioAction (B4 T1)", () => {
     },
   );
 
+  // B4 T11 (revisión de T1): el texto de VARIANTE_INEXISTENTE en codigos.ts es para la clienta
+  // («Una pieza de tu carrito…»); en el panel se dice qué pasó con la variante.
+  it("VARIANTE_INEXISTENTE llega con el texto del panel, no con el del carrito", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ ajustar_inventario: { data: null, error: { message: "VARIANTE_INEXISTENTE" } } }),
+    );
+
+    const r = await ajustarInventarioAction(VARIANTE, 1, "ajuste");
+
+    expect(r).toEqual({
+      ok: false,
+      codigo: "VARIANTE_INEXISTENTE",
+      error: "Esta variante ya no existe (se borró del producto). Recarga la página.",
+    });
+    expect(r.ok === false && r.error).not.toMatch(/carrito/);
+    expect(m.updateTag).not.toHaveBeenCalled();
+  });
+
   it("la auxiliar (u otra sesión sin el rol) recibe ROL_INSUFICIENTE y no llega a la RPC", async () => {
     const sb = clienteFalso({ es_personal: { data: false, error: null } });
     m.createClient.mockResolvedValue(sb);

@@ -9,6 +9,7 @@ import {
   type MovimientoInventario,
 } from "@/lib/datos/admin";
 import { pesos } from "@/lib/formato";
+import { textoNotaMovimiento } from "@/lib/panel/movimientos";
 import Paginacion from "@/components/ui/Paginacion";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
 import { PaquetePorVolver } from "../pedidos/[id]/_componentes/paquete-por-volver";
@@ -250,7 +251,10 @@ export default async function PaginaInventario({
   );
 }
 
-/** Los últimos movimientos de la variante: fecha, cantidad, motivo, nota y quién. */
+/**
+ * Los últimos movimientos de la variante: fecha, cantidad, motivo, nota y quién. Las notas
+ * internas de las RPC salen con su texto legible (B4 T11, `textoNotaMovimiento`).
+ */
 function UltimosMovimientos({ movimientos }: { movimientos: MovimientoInventario[] }) {
   if (movimientos.length === 0) {
     return <p className="mt-3 text-xs text-gris">Sin movimientos todavía.</p>;
@@ -266,7 +270,7 @@ function UltimosMovimientos({ movimientos }: { movimientos: MovimientoInventario
               {m.delta > 0 ? `+${m.delta}` : m.delta}
             </b>
             <span>{MOTIVOS[m.motivo] ?? m.motivo}</span>
-            {m.nota ? <span className="text-gris">· {m.nota}</span> : null}
+            {m.nota ? <span className="text-gris">· {textoNotaMovimiento(m.nota)}</span> : null}
             <span className="text-gris">· {m.quien ?? "Automático"}</span>
           </li>
         ))}

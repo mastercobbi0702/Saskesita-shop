@@ -28,7 +28,8 @@ export function PaquetePorVolver({ pedidoId }: { pedidoId: string }) {
       () => registrarRegresoPaqueteAction({ pedidoId, volvio, nota: limpia }),
       volvio
         ? "Las piezas del paquete vuelven al inventario y se pueden vender otra vez. ¿Seguir?"
-        : "El inventario no cambia y el paquete deja de estar pendiente. ¿Seguir?",
+        : "El inventario no cambia y el paquete deja de estar pendiente. No se puede deshacer: si el " +
+          "paquete regresa después, suma sus piezas a mano en Inventario con el motivo «Ajuste». ¿Seguir?",
     );
   }
 

@@ -22,6 +22,9 @@ import { CAUSA_PRUEBA, codigoDe, datos, enviar, pagar, pedir, sql } from "../hel
 import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
+/** Los dos estados «en camino» (D11): enviado y en reparto. */
+const EN_CAMINO = ["enviado", "en_reparto"] as const;
+type EnCamino = (typeof EN_CAMINO)[number];
 const HOY = new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
 const CONSTANCIA = {
   medio: "whatsapp",
@@ -86,18 +89,27 @@ describe.skipIf(!HAY_DB)("B4 T2 · cancelar en camino y «Paquete por volver»",
     );
   }
 
+  /** En camino: enviado con guía y, si se pide, ya en reparto (B4 T11: las dos cuentan como en camino). */
+  async function ponerEnCamino(pedidoId: string, estado: EnCamino = "enviado") {
+    await enviar(pedidoId);
+    if (estado === "en_reparto") {
+      await sql("update public.pedidos set estado = 'en_reparto' where id = $1", [pedidoId]);
+    }
+    expect((await marca(pedidoId)).estado).toBe(estado);
+  }
+
   /** Pedido de contado de 1 pieza, pagado y en camino; stock inicial `stock` (la venta deja stock − 1). */
-  async function pagadoEnCamino(stock: number) {
+  async function pagadoEnCamino(stock: number, estado: EnCamino = "enviado") {
     const p = await pedir([{ precio: 400 }]);
     const v = p.varianteIds[0];
     await fijarStock(v, stock);
     await pagar(jefa, p.pagoId);
-    await enviar(p.id);
+    await ponerEnCamino(p.id, estado);
     return { ...p, v };
   }
 
-  it("1 · pagado y enviado: cancelar deja la marca, no repone y no anota reposición", async () => {
-    const p = await pagadoEnCamino(5);
+  it.each(EN_CAMINO)("1 · pagado y %s: cancelar deja la marca, no repone y no anota reposición", async (estado) => {
+    const p = await pagadoEnCamino(5, estado);
     expect(await inventarioDe(p.v), "la venta lo deja en 4").toEqual({ stock_actual: 4, stock_reservado: 0 });
 
     const r = await cancelarEnCamino(p.id);
@@ -191,11 +203,11 @@ describe.skipIf(!HAY_DB)("B4 T2 · cancelar en camino y «Paquete por volver»",
     expect(await inventarioDe(p.v)).toEqual({ stock_actual: 4, stock_reservado: 0 });
   }, 120_000);
 
-  it("5 · contra entrega en camino sin cobro: baja al cancelar, I4 en cero, y vuelve al registrar", async () => {
+  it.each(EN_CAMINO)("5 · contra entrega en %s sin cobro: baja al cancelar, I4 en cero, y vuelve al registrar", async (estado) => {
     const p = await pedir([{ precio: 300 }], { metodo: "contra_entrega" });
     const v = p.varianteIds[0];
     expect(await inventarioDe(v)).toEqual({ stock_actual: 10, stock_reservado: 1 });
-    await enviar(p.id);
+    await ponerEnCamino(p.id, estado);
 
     expect((await cancelarEnCamino(p.id)).error).toBeNull();
     expect(await inventarioDe(v), "suelta lo apartado y la pieza deja de contar").toEqual({

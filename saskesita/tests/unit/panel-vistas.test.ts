@@ -1030,6 +1030,10 @@ describe("PaquetePorVolver · «Ya volvió» y «No volvió» (B4 T2, D11)", () 
     pulsar(a, "No volvió");
     await esperar();
     expect(pedido()).toMatch(/inventario no cambia/);
+    // B4 T11 (revisión de T2): registrar_regreso_paquete responde ya_registrado después;
+    // el diálogo lo dice y explica qué hacer si el paquete llega luego.
+    expect(pedido()).toMatch(/No se puede deshacer/);
+    expect(pedido()).toMatch(/suma sus piezas a mano en Inventario/);
     expect(regreso).toHaveBeenCalledWith({ pedidoId: "pd", volvio: false, nota: "La paquetería lo dio por perdido" });
   });
 });

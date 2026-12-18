@@ -25,6 +25,12 @@ export type ResultadoAjuste =
 export type MotivoAjuste = "reabasto" | "merma" | "ajuste" | "venta_bazar";
 
 /**
+ * VARIANTE_INEXISTENTE en el panel: el texto general de codigos.ts es el del carrito de
+ * la clienta. Aquí la variante se borró del producto mientras la pantalla estaba abierta.
+ */
+const VARIANTE_BORRADA = "Esta variante ya no existe (se borró del producto). Recarga la página.";
+
+/**
  * «Pagado» de un pedido contra entrega (T7). La RPC de 3b hace
  * `registrar_pago_efectivo` y responde ESTADO_NO_COBRABLE si ya no se puede.
  */
@@ -80,7 +86,7 @@ export async function ajustarInventarioAction(
       p_nota: nota ?? undefined,
     }),
   );
-  if (!r.ok) return r;
+  if (!r.ok) return r.codigo === "VARIANTE_INEXISTENTE" ? { ...r, error: VARIANTE_BORRADA } : r;
   // El ajuste cambia el stock visible en la tienda; invalidamos su caché.
   updateTag("productos");
   return { ok: true, stock: r.datos.stock_actual };

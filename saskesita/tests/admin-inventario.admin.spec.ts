@@ -263,5 +263,15 @@ test.describe("Panel · Inventario · Paquetes por volver (B4 T2, 0048 §2.3, D1
       [p.id],
     );
     expect(b.datos_despues).toEqual({ volvio: true, nota: "Volvió por Estafeta, caja completa", piezas: 1 });
+
+    // 4. B4 T11: en «Últimos movimientos» la reposición sale con su texto, no con la clave interna.
+    const [{ sku }] = await sql<{ sku: string }>("select sku from public.variantes where id = $1", [v.varianteId]);
+    await page.goto(`/panel/inventario?q=${encodeURIComponent(sku)}`);
+    const renglon = renglones(page);
+    await expect(renglon).toHaveCount(1);
+    await renglon.getByText("Últimos movimientos").click();
+    const ultimos = renglon.getByRole("list", { name: "Últimos movimientos" });
+    await expect(ultimos).toContainText("Volvió al inventario desde un pedido cancelado o devuelto");
+    await expect(ultimos).not.toContainText("reposicion_cancelacion");
   });
 });

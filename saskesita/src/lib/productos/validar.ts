@@ -16,12 +16,25 @@ export interface DatosProductoValidar {
   anticipoMinimoMonto: number | null;
   fechaEstimadaLlegada: string | null;
   paisOrigen: string | null;
-  variantes: { stock: number; precioOverride: number | null; sku: string | null; detallesEmpaque: string | null }[];
+  variantes: {
+    stock: number;
+    /** Stock con el que se abrió el editor (variante existente); null o ausente si es nueva. */
+    stockOriginal?: number | null;
+    precioOverride: number | null;
+    sku: string | null;
+    detallesEmpaque: string | null;
+  }[];
   /** Fase 5 (spec preventas §1): opcionales; null o ausente = sin cierre, sin cupo, sin límite. */
   preventaCierreEn?: string | null;
   preventaCupo?: number | null;
   preventaLimitePorPersona?: number | null;
 }
+
+/**
+ * Tope de `ajustar_inventario` (0048 §2.1): el editor guarda el stock como la diferencia
+ * con lo que había al abrirlo, y la RPC rechaza más de 9,999 piezas de una vez.
+ */
+export const TOPE_CAMBIO_STOCK = 9999;
 
 /** `hoy` = YYYY-MM-DD en hora del Centro. Devuelve el primer error o null. */
 export function validarProducto(d: DatosProductoValidar, hoy: string): string | null {
@@ -71,6 +84,10 @@ export function validarProducto(d: DatosProductoValidar, hoy: string): string | 
   for (const v of d.variantes) {
     if (!Number.isInteger(v.stock) || v.stock < 0) {
       return "El stock de cada variante debe ser un entero mayor o igual a 0.";
+    }
+    // B4 T11: el mismo tope que ajustar_inventario; una variante nueva cuenta desde 0.
+    if (Math.abs(v.stock - (typeof v.stockOriginal === "number" ? v.stockOriginal : 0)) > TOPE_CAMBIO_STOCK) {
+      return "El stock de una variante puede cambiar como máximo 9,999 piezas cada vez que guardas; si necesitas más, hazlo en dos pasos.";
     }
     if (v.precioOverride != null && (!Number.isFinite(v.precioOverride) || v.precioOverride < 0)) {
       return "El precio de cada variante debe ser un número mayor o igual a 0.";
