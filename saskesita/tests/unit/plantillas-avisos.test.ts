@@ -4,7 +4,10 @@
  * pedido_recibido exige proveedor y versión de términos.
  */
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { componer, fechaHora, PlantillaIncompleta } from "@/lib/avisos/plantillas/componer";
+import { ETIQUETA_CANCELACION_PANEL } from "@/lib/avisos/cancelacion-panel";
 import { PLANTILLAS, TIPOS_AVISO } from "@/lib/avisos/plantillas";
 import { renderCompleto } from "../fixtures/render-aviso";
 
@@ -308,4 +311,64 @@ describe("B4 T3 · bonificación de la cláusula 9.4 al cancelar la tienda (C/H1
     expect(texto).not.toContain("al menos el 20 %");
     expect(texto).toContain("Además, conservas la bonificación y los derechos");
   });
+
+  // El recordatorio de los 7 y 21 días (programar_recordatorios) solo lleva compensacion_id:
+  // la causa sale de la etiqueta fija que cancelar_pedido_panel dejó en el pedido.
+  const recordatorio = (pedido: { cancelado_origen: string; motivo_cancelacion: string }, causaComp = "cancelacion_con_pago") => {
+    const base = renderCompleto({ tipo: "compensacion_recordatorio" });
+    const r = {
+      ...base,
+      pedido: { ...base.pedido!, ...pedido },
+      compensaciones: [{ ...base.compensaciones[0], causa: causaComp, bono_pct: null }],
+    };
+    return PLANTILLAS.compensacion_recordatorio(r, SITIO).parrafos.join("\n");
+  };
+
+  it("el recordatorio también la incluye, por la etiqueta fija del pedido cancelado desde el panel", () => {
+    for (const [causa, etiqueta] of Object.entries(ETIQUETA_CANCELACION_PANEL)) {
+      const texto = recordatorio({ cancelado_origen: "panel", motivo_cancelacion: etiqueta });
+      if (causa === "paquete_regreso") expect(texto, causa).not.toContain("al menos el 20 %");
+      else expect(texto, causa).toContain(LINEA_94);
+    }
+    // Otro origen, otra compensación o un motivo que no es etiqueta: la genérica.
+    const error = ETIQUETA_CANCELACION_PANEL.error_inventario;
+    expect(recordatorio({ cancelado_origen: "plazo", motivo_cancelacion: error })).not.toContain("al menos el 20 %");
+    expect(recordatorio({ cancelado_origen: "panel", motivo_cancelacion: error }, "proveedor")).not.toContain(
+      "al menos el 20 %",
+    );
+    expect(recordatorio({ cancelado_origen: "panel", motivo_cancelacion: "Otra cosa" })).not.toContain("al menos el 20 %");
+  });
+
+  it("las etiquetas son las mismas que fija la 0048 (cancelar_pedido_panel)", () => {
+    const sql = readFileSync(join(process.cwd(), "supabase/migrations/0048_postventa_dinero.sql"), "utf8");
+    for (const [causa, etiqueta] of Object.entries(ETIQUETA_CANCELACION_PANEL)) {
+      expect(sql, causa).toContain(`when '${causa}'`);
+      expect(sql, causa).toContain(`then '${etiqueta}'`);
+    }
+  });
+
+  // Destino directo (la clienta ya eligió): no hay «opciones anteriores»; va la cláusula 3.3 de la
+  // Política de devoluciones, copiada del texto legal (R12).
+  const LINEA_33 =
+    "Además puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero " +
+    "(artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor). " +
+    "Pídela por correo o por WhatsApp: te respondemos en 3 días hábiles y la resolvemos en un máximo de 15 días.";
+  for (const tipo of ["reembolso_registrado", "credito_emitido"] as const) {
+    it(`${tipo} con causa de 9.1 o 7.3 también dice cómo pedirla; con 7.4 o sin causa, no`, () => {
+      const correo = (causa?: string) => {
+        const base = renderCompleto({ tipo });
+        const r = {
+          ...base,
+          datos: { ...base.datos, ...(causa ? { causa_cancelacion: causa } : {}) },
+          compensaciones: [{ ...base.compensaciones[0], causa: "cancelacion_con_pago" }],
+        };
+        return PLANTILLAS[tipo](r, SITIO).parrafos.join("\n");
+      };
+      for (const causa of ["danada_antes_envio", "error_inventario", "paquete_perdido"]) {
+        expect(correo(causa), causa).toContain(LINEA_33);
+      }
+      expect(correo("paquete_regreso")).not.toContain("al menos el 20 %");
+      expect(correo()).not.toContain("al menos el 20 %");
+    });
+  }
 });

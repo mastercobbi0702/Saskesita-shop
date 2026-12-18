@@ -1,3 +1,4 @@
+import { ETIQUETA_CANCELACION_PANEL } from "@/lib/avisos/cancelacion-panel";
 import {
   PlantillaIncompleta,
   dia,
@@ -38,6 +39,28 @@ const BONIFICACION_94 =
   "Además de las opciones anteriores, puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero, " +
   "conforme a los artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor. " +
   "Pídela por correo o por WhatsApp: te respondemos en 3 días hábiles y la resolvemos en un máximo de 15 días.";
+/** Lo mismo cuando la clienta ya eligió (no hay «opciones anteriores»): Política de devoluciones 3.3, sin parafrasear. */
+const BONIFICACION_33 =
+  "Además puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero " +
+  "(artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor). " +
+  "Pídela por correo o por WhatsApp: te respondemos en 3 días hábiles y la resolvemos en un máximo de 15 días.";
+
+/**
+ * ¿La compensación de esta cancelación desde el panel da derecho a la bonificación (9.4)?
+ * La causa viaja en `datos.causa_cancelacion`; el recordatorio de los 7 y 21 días
+ * (`programar_recordatorios`) solo lleva `compensacion_id`, así que ahí sale de la
+ * etiqueta fija del pedido.
+ */
+function conBonificacion(r: Render, c: Compensacion): boolean {
+  if (c.causa !== "cancelacion_con_pago") return false;
+  let causa = r.datos?.causa_cancelacion;
+  if (typeof causa !== "string" && r.pedido?.cancelado_origen === "panel") {
+    causa = Object.keys(ETIQUETA_CANCELACION_PANEL).find(
+      (k) => ETIQUETA_CANCELACION_PANEL[k] === r.pedido?.motivo_cancelacion,
+    );
+  }
+  return typeof causa === "string" && CON_BONIFICACION.has(causa);
+}
 
 function opcion(o: string, c: Compensacion): string {
   switch (o) {
@@ -64,8 +87,7 @@ function primera(r: Render): Compensacion {
 
 function ofrecer(r: Render, recordatorio: boolean): Contenido {
   const c = primera(r);
-  const causa = r.datos?.causa_cancelacion;
-  const bonificacion = typeof causa === "string" && CON_BONIFICACION.has(causa);
+  const bonificacion = conBonificacion(r, c);
   return {
     asunto: recordatorio ? `Todavía no eliges cómo recibir tu dinero · ${num(r)}` : `Elige cómo recibir tu dinero · ${num(r)}`,
     titulo: recordatorio ? "Te esperamos para elegir" : "Elige cómo recibir tu dinero",
@@ -139,6 +161,7 @@ export const reembolso_registrado: Plantilla = (r) => {
           ? `Te devolveremos ${monto} a la cuenta de Mercado Pago con la que pagaste.`
           : `Te transferiremos ${monto} a la CLABE terminada en ${c.clabe_ultimos4 ?? "····"}.`,
       c.transferir_antes_de && `Lo hacemos a más tardar el ${fecha(c.transferir_antes_de)}.`,
+      conBonificacion(r, c) && BONIFICACION_33,
       "Si no fuiste tú, avísanos.",
     ]),
   };
@@ -182,6 +205,7 @@ export const credito_emitido: Plantilla = (r) => {
         ? "Para usarlo, crea una cuenta con el correo de este pedido y reclámalo con el código que te enviamos a ese correo."
         : "Lo usas al pagar un pedido con tu sesión iniciada, marcando «Usar mi saldo a favor».",
       !pendiente && (c.saldo_expira_en ? `Vale hasta el ${dia(c.saldo_expira_en)}. Te lo recordamos 30 días antes.` : "No caduca."),
+      conBonificacion(r, c) && BONIFICACION_33,
     ]),
   };
 };

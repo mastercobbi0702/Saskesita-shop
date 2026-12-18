@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   estadoAviso,
   hoyCentro,
+  recibidoSinRegistrar,
   resumenBitacora,
   resumirAccesos,
   resumirPreventa,
@@ -56,6 +57,53 @@ describe("resumenBitacora", () => {
       "Se canceló desde el panel: el paquete regresó y la clienta eligió cancelar",
     );
     expect(cancelar({ causa: "otra" })).toBe("Se canceló desde el panel: otra");
+  });
+
+  it("B4 T3: también muestra lo que eligió la clienta y lo que ya había transferido sin registrar", () => {
+    const cancelar = (datos_despues: Record<string, unknown>) =>
+      resumenBitacora({ ...e, tabla: "pedidos", accion: "CANCELAR_PANEL", datos_antes: { estado: "enviado" }, datos_despues });
+    expect(
+      cancelar({
+        causa: "paquete_regreso",
+        nota_interna: null,
+        constancia: { medio: "whatsapp", fecha: "2026-12-17", telefono_coincide: true, nota: "Que se cancele" },
+      }),
+    ).toBe(
+      "Se canceló desde el panel: el paquete regresó y la clienta eligió cancelar · Lo eligió por WhatsApp el 2026-12-17: «Que se cancele»",
+    );
+    expect(cancelar({ causa: "error_inventario", nota_interna: null, recibido_sin_registrar: 250 })).toBe(
+      "Se canceló desde el panel: error de inventario · Ya había transferido $250.00 de un pago incompleto (no se le devolvió desde la tienda web)",
+    );
+  });
+});
+
+describe("recibidoSinRegistrar (B4 T3)", () => {
+  const pago = (id: string, monto: number, estado = "pendiente") => ({ id, monto, estado });
+  const ronda = (pago_id: string, ronda: number, estado_revision: string, faltante: number | null) => ({
+    pago_id,
+    ronda,
+    estado_revision,
+    faltante,
+  });
+
+  it("suma monto − faltante de la ronda de «monto incompleto» más reciente de cada pago sin aprobar", () => {
+    expect(
+      recibidoSinRegistrar(
+        [pago("a", 500), pago("b", 200, "aprobado"), pago("c", 300)],
+        [
+          ronda("a", 1, "rechazado", 200),
+          ronda("a", 2, "rechazado", 50), // pagó 150 más: ya llegaron 450
+          ronda("a", 3, "rechazado", null), // otro motivo: no cambia lo que falta
+          ronda("b", 1, "rechazado", 100), // ya aprobado: está en lo pagado
+          ronda("c", 1, "en_revision", null),
+        ],
+      ),
+    ).toBe(450);
+  });
+
+  it("sin rondas de «monto incompleto» es 0", () => {
+    expect(recibidoSinRegistrar([pago("a", 500)], [ronda("a", 1, "rechazado", null)])).toBe(0);
+    expect(recibidoSinRegistrar([], [])).toBe(0);
   });
 });
 

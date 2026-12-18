@@ -12,6 +12,7 @@ import {
   type DestinoCancelacion,
   type MedioConstancia,
 } from "@/lib/datos/acciones-cancelacion";
+import { pesos } from "@/lib/formato";
 
 /**
  * Causas cerradas (B4 T3, C/H17 y D9; T&C 9.1, 7.3 y 7.4). A la clienta le
@@ -37,6 +38,9 @@ const SE_REPONE = "Se libera lo apartado y se repone el inventario.";
 // cancelar_pedido repone siempre lo vendido, aunque la pieza todavía no haya vuelto.
 const SE_REPONE_EN_CAMINO =
   "Se libera lo apartado. El paquete ya salió: el sistema repone el inventario igual, pero la pieza no ha vuelto; revisa que regrese antes de venderla.";
+// B4 T3 (T2 §3): contra entrega en camino sin cobro: cancelar_pedido_panel da de baja lo que salió.
+const BAJA_EN_CAMINO =
+  "Se libera lo apartado. El paquete ya salió: la pieza deja de contar en el inventario; cuando regrese, súmala con un ajuste en Inventario.";
 
 /** «AAAA-MM-DDThh:mm» de este minuto en la hora del navegador (para un `datetime-local`). */
 export function ahoraLocal(): string {
@@ -65,6 +69,8 @@ export function CancelarPedido({
   reembolsoPor = "transferencia",
   enCamino = false,
   conPreventa = false,
+  contraEntregaSinCobro = false,
+  recibidoParcial = 0,
 }: {
   pedidoId: string;
   rondaEnRevision: boolean;
@@ -78,6 +84,10 @@ export function CancelarPedido({
   enCamino?: boolean;
   /** Hay renglones de preventa por llegar: si el proveedor la canceló, se cancela desde la sección Preventa. */
   conPreventa?: boolean;
+  /** Contra entrega sin pagos aprobados: en camino, lo que salió se da de baja en vez de reponerse. */
+  contraEntregaSinCobro?: boolean;
+  /** Lo que ya transfirió en rondas rechazadas por «monto incompleto» (no cuenta como pagado). */
+  recibidoParcial?: number;
 }) {
   const id = useId();
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
@@ -113,7 +123,10 @@ export function CancelarPedido({
   // En camino solo la administradora (B4 T3): a la auxiliar no se le muestra nada.
   if (enCamino && !esAdministradora) return null;
 
-  const tiendaPuede = !conPagoAprobado || esAdministradora;
+  // Con dinero recibido (aprobado o de un pago incompleto) solo la administradora, como en la BD.
+  const conDineroParcial = recibidoParcial > 0;
+  const tiendaPuede = (!conPagoAprobado && !conDineroParcial) || esAdministradora;
+  const queSePasa = !enCamino ? SE_REPONE : contraEntregaSinCobro ? BAJA_EN_CAMINO : SE_REPONE_EN_CAMINO;
   const pideConstancia = conPagoAprobado && destino !== "ofrecer_eleccion";
   // En camino siempre hace falta lo que eligió la clienta (7.3 o 7.4), aunque no haya pagos.
   const pideEleccion = enCamino || (pideConstancia && destino !== "fuera_del_sitio");
@@ -160,7 +173,7 @@ export function CancelarPedido({
           destino: conPagoAprobado ? destino : "ofrecer_eleccion",
           constancia,
         }),
-      `¿Cancelar este pedido? ${enCamino ? SE_REPONE_EN_CAMINO : SE_REPONE}`,
+      `¿Cancelar este pedido? ${queSePasa}`,
     );
   }
 
@@ -195,7 +208,11 @@ export function CancelarPedido({
             ✕ Cancelar pedido
           </button>
         ) : (
-          <p className="text-xs text-gris">Este pedido tiene pagos aprobados: solo la administradora puede cancelarlo.</p>
+          <p className="text-xs text-gris">
+            {conPagoAprobado
+              ? "Este pedido tiene pagos aprobados: solo la administradora puede cancelarlo."
+              : "La clienta ya transfirió parte de un pago: solo la administradora puede cancelarlo."}
+          </p>
         )}
         {enCamino ? (
           <p className="text-xs text-gris">
@@ -261,7 +278,14 @@ export function CancelarPedido({
               ))}
             </select>
           </div>
-          {conPreventa ? (
+          {conDineroParcial ? (
+            <p className="rounded-sm border border-dorado bg-[#fdf3e0] px-3 py-2 text-xs text-dorado-osc">
+              La clienta ya transfirió {pesos(recibidoParcial)} de un pago incompleto. Cancelar no se lo devuelve:
+              devuélveselo por fuera de la tienda web y anótalo en la nota interna.
+            </p>
+          ) : null}
+          {/* «Cancelar lo marcado…» de Preventa solo lo ve la administradora. */}
+          {conPreventa && esAdministradora ? (
             <p className="text-xs text-gris">
               Si el proveedor canceló la preventa, no la canceles aquí: usa «Cancelar lo marcado…» en{" "}
               <a href="#preventa" className="text-dorado-osc underline">
@@ -387,7 +411,7 @@ export function CancelarPedido({
               />
             </div>
           ) : null}
-          <p className="text-xs text-gris">{enCamino ? SE_REPONE_EN_CAMINO : SE_REPONE}</p>
+          <p className="text-xs text-gris">{queSePasa}</p>
           <div className="flex gap-2">
             <button type="button" disabled={pendiente} className={`flex-1 ${CLASES.peligro}`} onClick={cancelarTienda}>
               ✕ Confirmar cancelación

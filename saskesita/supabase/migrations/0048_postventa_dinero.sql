@@ -202,6 +202,13 @@ grant execute on function public.ajustar_inventario(uuid, int, text, text) to au
 --        - Contra entrega en camino sin cobro (T2 §3): además de soltar lo
 --          apartado, la pieza que salió deja de contar en stock_actual
 --          (ajuste «en_camino_cancelado»); vuelve al registrar el regreso.
+--        - La constancia de lo que eligió la clienta queda en la bitácora
+--          (datos_despues.constancia) siempre que se capturó, también sin
+--          compensación (R = 0) y con «ofrecer_eleccion» (D10).
+--        - Dinero de una ronda rechazada por «monto incompleto» en un pago sin
+--          aprobar: no está en R (_bolsa solo suma pagos aprobados). Con él,
+--          cancela solo la administradora y la bitácora anota cuánto llegó
+--          (recibido_sin_registrar); devolverlo es de la tarea del dinero.
 drop function if exists public.cancelar_pedido_panel(uuid, text, text, jsonb);
 create or replace function public.cancelar_pedido_panel(
   p_pedido_id uuid,
@@ -236,6 +243,7 @@ declare
   v_comp     uuid;
   v_disp     timestamptz;
   v_medio    text;
+  v_parcial  numeric;                                 -- 0048: llegó en rondas de «monto incompleto»
   r          record;
 begin
   if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
@@ -300,9 +308,22 @@ begin
     raise exception 'CONSTANCIA_REQUERIDA';
   end if;
 
+  -- 0048: lo que ya transfirió la clienta en un pago sin aprobar, según la regla
+  -- única de «lo que falta» (src/lib/mi-pedido/reglas.ts, rondaConFaltante): por
+  -- pago, la ronda rechazada más reciente con faltante; llegó monto − faltante.
+  select coalesce(sum(pg.monto - f.faltante), 0) into v_parcial
+    from public.pagos pg
+    cross join lateral (
+      select c.faltante from public.comprobantes c
+       where c.pago_id = pg.id and c.estado_revision = 'rechazado' and c.faltante > 0
+       order by c.ronda desc, c.id desc
+       limit 1) f
+   where pg.pedido_id = p_pedido_id and pg.estado <> 'aprobado';
+
   -- Bp de la caída total (ofertas de retraso sin efecto y sin lo que retuvo L2).
   select * into v_b from public._bolsa_caida(p_pedido_id);
-  if v_b.r > 0 and not public.es_personal('{administradora}') then
+  -- 0048: con dinero recibido fuera de R, también solo la administradora.
+  if (v_b.r > 0 or v_parcial > 0) and not public.es_personal('{administradora}') then
     raise exception 'ROL_INSUFICIENTE';
   end if;
   select public.reembolso_por(p) into v_medio from public.pedidos p where p.id = p_pedido_id;  -- D12
@@ -365,11 +386,21 @@ begin
   perform public._caida_total(p_pedido_id, 'panel', v_etiqueta);  -- 0048: la etiqueta fija, no el texto libre
 
   -- 0048: la causa y la nota interna quedan en la bitácora; la nota nunca llega a la clienta.
+  -- También la constancia de lo que eligió la clienta (D10; en camino siempre la hay) y lo
+  -- que llegó en rondas de «monto incompleto», que la compensación no cubre.
   insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
   values ('pedidos', p_pedido_id, 'CANCELAR_PANEL',
           jsonb_build_object('estado', v_ped.estado),
           jsonb_build_object('causa', v_causa, 'nota_interna', v_nota_int,
-                             'destino', case when v_b.bp > 0 then p_destino end));
+                             'destino', case when v_b.bp > 0 then p_destino end)
+          || case when v_eleccion
+                  then jsonb_build_object('constancia',
+                         jsonb_build_object('medio', v_c->>'medio', 'fecha', v_fecha,
+                                            'telefono_coincide', true, 'nota', v_nota))
+                  else '{}'::jsonb end
+          || case when v_parcial > 0
+                  then jsonb_build_object('recibido_sin_registrar', v_parcial)
+                  else '{}'::jsonb end);
 
   if v_b.bp > 0 then
     -- Total (§9.6): monto_de_pago = Bp; el saldo aplicado ya lo devolvió la caída.
@@ -398,7 +429,8 @@ begin
       -- Invitada → credito_pendiente_cuenta: su aviso es compensacion_ofrecida (la reclama con cuenta + código).
       if (select estado from public.compensaciones where id = v_comp) = 'credito_emitido' then
         perform public._encolar_aviso(p_pedido_id, 'credito_emitido', 'clienta',
-          jsonb_build_object('compensacion_id', v_comp),
+          jsonb_build_object('compensacion_id', v_comp,
+                             'causa_cancelacion', v_causa),  -- 0048: para la línea de la bonificación
           'credito_emitido:' || v_comp || ':' || floor(extract(epoch from now()))::bigint,
           now() + interval '7 days');
       else
@@ -425,7 +457,8 @@ begin
         values (v_comp, v_clabe, right(v_clabe, 4), btrim(v_c->>'titular'), btrim(v_c->>'banco'));
       end if;
       perform public._encolar_aviso(p_pedido_id, 'reembolso_registrado', 'clienta',
-        jsonb_build_object('compensacion_id', v_comp),
+        jsonb_build_object('compensacion_id', v_comp,
+                           'causa_cancelacion', v_causa),  -- 0048: para la línea de la bonificación
         'reembolso_registrado:' || v_comp || ':' || floor(extract(epoch from now()))::bigint,
         now() + interval '7 days');
 

@@ -4,7 +4,13 @@ import { AdjuntarComprobante } from "@/app/panel/validacion-pagos/_componentes/a
 import { requiereRol } from "@/lib/auth/roles";
 import { etiquetaConcepto, fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { obtenerPedido } from "@/lib/datos/admin";
-import { cargarExtrasPedido, hoyCentro, resumirAccesos, resumirPreventa } from "@/lib/datos/pedido-detalle-admin";
+import {
+  cargarExtrasPedido,
+  hoyCentro,
+  recibidoSinRegistrar,
+  resumirAccesos,
+  resumirPreventa,
+} from "@/lib/datos/pedido-detalle-admin";
 import { cobroContraEntregaPendiente } from "@/lib/envios";
 import { pesos } from "@/lib/formato";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
@@ -94,6 +100,8 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
   const enCamino = pedido.estado === "enviado" || pedido.estado === "en_reparto";
   const pedidoCancelable =
     pedido.estado !== "entregado" && pedido.estado !== "cancelado" && (!enCamino || esAdministradora);
+  // B4 T3: lo que llegó en rondas de «monto incompleto» no cuenta como pagado; cancelar no lo devuelve.
+  const recibidoParcial = recibidoSinRegistrar(pedido.pagos, extras?.comprobantes ?? []);
   // Contra entrega con su cobro pendiente (también el tardío de T17).
   const cobroCE = cobroContraEntregaPendiente(pedido);
 
@@ -353,6 +361,8 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
                 reembolsoPor={pedido.reembolso_por}
                 enCamino={enCamino}
                 conPreventa={preventa.porLlegar.length > 0}
+                contraEntregaSinCobro={pedido.metodo_pago === "contra_entrega" && !conPagoAprobado}
+                recibidoParcial={recibidoParcial}
               />
             </section>
           ) : null}

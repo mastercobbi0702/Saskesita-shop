@@ -708,6 +708,27 @@ describe("CancelarPedido · causas cerradas (B4 T3, C/H17 y D9)", () => {
     expect(buscar(a, (n) => n.type === "a" && props(n).href === "#preventa")).toHaveLength(0);
   });
 
+  it("a la auxiliar no le manda a Preventa: «Cancelar lo marcado…» solo lo ve la administradora", () => {
+    const a = abrirTienda({ ...base, esAdministradora: false, conPreventa: true });
+    expect(buscar(a, (n) => n.type === "a" && props(n).href === "#preventa")).toHaveLength(0);
+    expect(texto(a)).not.toContain("Si el proveedor canceló la preventa");
+  });
+
+  it("con dinero de un pago incompleto la auxiliar no cancela, aunque no haya pagos aprobados", () => {
+    const a = montar(CancelarPedido, { ...base, esAdministradora: false, recibidoParcial: 300 });
+    expect(boton(a, "✕ Cancelar pedido")).toBeUndefined();
+    expect(texto(a)).toContain("La clienta ya transfirió parte de un pago: solo la administradora puede cancelarlo.");
+  });
+
+  it("con dinero de un pago incompleto la administradora ve cuánto llegó y que cancelar no lo devuelve", () => {
+    const a = abrirTienda({ ...base, recibidoParcial: 300 });
+    expect(texto(a)).toContain(
+      "La clienta ya transfirió $300.00 de un pago incompleto. Cancelar no se lo devuelve: devuélveselo por fuera de la tienda web y anótalo en la nota interna.",
+    );
+    reiniciar();
+    expect(texto(abrirTienda(base))).not.toContain("ya transfirió");
+  });
+
   it("sin causa no manda nada; con causa manda el código y la nota interna", async () => {
     let a = abrirTienda(base);
     pulsar(a, "✕ Confirmar cancelación");
@@ -786,6 +807,16 @@ describe("textos del panel (3i n.º 9)", () => {
     a = montar(CancelarPedido, p);
     pulsar(a, "✕ Confirmar cancelación");
     expect(pedido()).toMatch(/paquete ya salió/);
+  });
+
+  it("contra entrega en camino sin cobro: la pieza deja de contar, no se repone (B4 T3)", () => {
+    const p = { ...base, enCamino: true, contraEntregaSinCobro: true };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Cancelar pedido");
+    a = montar(CancelarPedido, p);
+    expect(texto(a)).toMatch(/paquete ya salió/);
+    expect(texto(a)).toContain("la pieza deja de contar en el inventario");
+    expect(texto(a)).not.toMatch(/repone el inventario/);
   });
 
   it("cancelar un pedido sin enviar sigue diciendo que se repone el inventario", () => {

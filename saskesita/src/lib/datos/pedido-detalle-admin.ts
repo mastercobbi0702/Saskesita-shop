@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { pesos } from "@/lib/formato";
+import { faltanteVigente } from "@/lib/mi-pedido/reglas";
 import { nombrePaqueteria } from "@/lib/rastreo";
 
 /**
@@ -150,14 +152,27 @@ const CAUSA_CANCELACION_PANEL: Record<string, string> = {
   paquete_regreso: "el paquete regresó y la clienta eligió cancelar",
 };
 
+const MEDIO_CONSTANCIA: Record<string, string> = { whatsapp: "WhatsApp", correo: "correo" };
+
 export function resumenBitacora(e: EntradaBitacora): string {
   if (e.accion === "CORREGIR_CORREO") return "Se corrigió el correo";
   if (e.accion === "CANCELAR_PANEL") {
-    const causa = String(e.datos_despues?.causa ?? "");
-    const nota = e.datos_despues?.nota_interna;
-    return `Se canceló desde el panel: ${CAUSA_CANCELACION_PANEL[causa] ?? causa}${
-      typeof nota === "string" && nota ? ` · Nota interna: ${nota}` : ""
-    }`;
+    const d = e.datos_despues ?? {};
+    const causa = String(d.causa ?? "");
+    const nota = d.nota_interna;
+    const c = d.constancia as { medio?: string; fecha?: string; nota?: string } | undefined;
+    const recibido = Number(d.recibido_sin_registrar ?? 0);
+    return [
+      `Se canceló desde el panel: ${CAUSA_CANCELACION_PANEL[causa] ?? causa}`,
+      typeof nota === "string" && nota ? `Nota interna: ${nota}` : null,
+      // Lo que eligió la clienta (D10), con la constancia que se capturó al cancelar.
+      c ? `Lo eligió por ${MEDIO_CONSTANCIA[c.medio ?? ""] ?? c.medio} el ${c.fecha}: «${c.nota}»` : null,
+      recibido > 0
+        ? `Ya había transferido ${pesos(recibido)} de un pago incompleto (no se le devolvió desde la tienda web)`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   if (e.tabla === "pedidos" && e.accion === "INSERT") return "Pedido creado";
   if (e.accion === "PEDIR_ENVIO_EXISTENCIA") return "La clienta pidió el envío de lo de existencia";
@@ -207,6 +222,29 @@ export function resumirPreventa(items: RenglonDetalle[], hoy: string): ResumenPr
     mixto: items.some((i) => !i.es_preventa && !i.cancelado_en) && preventa.some((i) => !i.cancelado_en),
     atrasado: porLlegar.some((i) => !!i.llegada_prometida && i.llegada_prometida < hoy),
   };
+}
+
+/**
+ * Lo que la clienta ya transfirió en pagos sin aprobar cuya ronda se rechazó por «monto
+ * incompleto»: no cuenta como pagado (R), así que cancelar no se lo devuelve. Por pago,
+ * monto − lo que falta según la regla única (`faltanteVigente`). Misma cuenta que
+ * `cancelar_pedido_panel` (0048 §3), que con esto solo deja cancelar a la administradora.
+ */
+export function recibidoSinRegistrar(
+  pagos: readonly { id: string; monto: number; estado: string }[],
+  comprobantes: readonly { pago_id: string; ronda: number; estado_revision: string; faltante: number | null }[],
+): number {
+  let total = 0;
+  for (const pg of pagos) {
+    if (pg.estado === "aprobado") continue;
+    const falta = faltanteVigente(
+      comprobantes
+        .filter((c) => c.pago_id === pg.id)
+        .map((c) => ({ ronda: c.ronda, estado: c.estado_revision, faltante: c.faltante })),
+    );
+    if (falta > 0) total += Number(pg.monto) - falta;
+  }
+  return Math.round(total * 100) / 100;
 }
 
 /** «AAAA-MM-DD» de hoy en la hora del Centro (la que usa `_crear_cargo_envio_extra`). */
