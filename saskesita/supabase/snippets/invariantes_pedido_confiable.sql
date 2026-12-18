@@ -95,6 +95,10 @@ select 'I8', pe.numero, pe.estado::text || ' con un renglón de preventa sin lle
                   and i.cancelado_en is null and i.llegada_registrada_en is null)
 union all
 -- I9: ninguna transferencia con monto > 0 queda aprobada sin un comprobante aceptado.
+--     0048 (T14, §10.4 y §10.6): salvo la que se liquidó con lo que ya llegó en su ronda vigente
+--     de «monto incompleto» (la más reciente con faltante, regla única de B3-bis T23): una
+--     revocación parcial bajó el saldo y lo recibido (comprobantes.recibido) lo cubre. Es la
+--     misma regla con la que _pagos_guarda deja aprobarla sin ronda abierta.
 select 'I9', pe.numero, 'pago ' || left(g.id::text, 8) || ' aprobado sin comprobante aceptado'
   from public.pagos g
   join public.pedidos pe on pe.id = g.pedido_id, desde
@@ -102,4 +106,8 @@ select 'I9', pe.numero, 'pago ' || left(g.id::text, 8) || ' aprobado sin comprob
    and g.tipo = 'transferencia_manual' and g.estado = 'aprobado' and g.monto > 0
    and not exists (select 1 from public.comprobantes co
                     where co.pago_id = g.id and co.estado_revision = 'aceptado')
+   and coalesce((select co.recibido from public.comprobantes co
+                  where co.pago_id = g.id and co.estado_revision = 'rechazado' and co.faltante > 0
+                  order by co.ronda desc, co.id desc
+                  limit 1), 0) < g.monto
 order by 1, 2;

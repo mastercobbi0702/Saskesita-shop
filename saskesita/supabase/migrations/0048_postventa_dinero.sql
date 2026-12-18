@@ -45,8 +45,12 @@
 --   (_cancelar_renglones_preventa) y el saldo de preventa que vence
 --   (_vencer_preventa: la pena de la 6.9 es sobre lo adelantado). Si una
 --   revocación parcial deja un saldo que lo recibido ya cubre, el saldo se
---   liquida con eso y lo de más es un excedente. Va antes de §5: _bolsa (SQL)
---   la llama.
+--   liquida con eso y lo de más es un excedente. Lo recibido se ofrece antes
+--   de lo demás, así no se come el saldo a favor aplicado. Toda aprobación de
+--   un pago con «pago_incompleto» la anula si no se ha pagado (también tras
+--   revertir la pena) y «registrar y compensar» no lo devuelve dos veces. Lo
+--   que llega en otra ronda incompleta ya cancelado se ofrece en seguida
+--   (trg_comprobantes_recibido_cancelado). Va antes de §5: _bolsa (SQL) la llama.
 -- Redefine (desde su definición vigente, copiada completa): ajustar_inventario
 -- (0005), cancelar_pedido (0034), _bolsa, _compensaciones_tope,
 -- solicitar_devolucion, confirmar_recibido, registrar_devolucion_panel,
@@ -1745,6 +1749,9 @@ revoke all on function public._mi_pedido_cancelacion(uuid) from public, anon, au
 alter table public.comprobantes
   add column if not exists recibido numeric(10,2) check (recibido > 0);
 
+--         Al insertar siempre nace vacía: es dinero y nadie lo escribe al subir (ni la vía vieja de
+--         la clienta, comprobantes_insert_propios). _comprobantes_antes_insertar (0047) limpia las
+--         demás columnas de la revisión; esta la limpia aquí para no redefinirla.
 create or replace function public._comprobantes_recibido()
 returns trigger
 language plpgsql
@@ -1752,6 +1759,10 @@ security definer
 set search_path = ''
 as $$
 begin
+  if tg_op = 'INSERT' then
+    new.recibido := null;
+    return new;
+  end if;
   if old.estado_revision = 'en_revision' and new.estado_revision = 'rechazado' and new.faltante > 0 then
     select nullif(greatest(pg.monto - new.faltante, 0), 0) into new.recibido
       from public.pagos pg where pg.id = new.pago_id;
@@ -1762,7 +1773,7 @@ $$;
 revoke all on function public._comprobantes_recibido() from public, anon, authenticated, service_role;
 drop trigger if exists trg_comprobantes_recibido on public.comprobantes;
 create trigger trg_comprobantes_recibido
-  before update on public.comprobantes
+  before insert or update on public.comprobantes
   for each row execute function public._comprobantes_recibido();
 
 -- Las rondas ya rechazadas: con el monto de hoy (sin clientas en producción; en local, las de prueba).
@@ -1816,6 +1827,10 @@ revoke all on function public._recibido_sin_registrar(uuid) from public, anon, a
 --          de ese pago, con el tope de la bolsa. Opciones de _opciones_devolucion (reembolso o
 --          saldo a favor). Con p_avisar, su correo compensacion_ofrecida; sin él, lo lleva el
 --          aviso de quien llama. El pedido ya está bloqueado por quien llama.
+--          Solo hay una viva por pago (uq_compensaciones_pago_causa, 0036). Si ya hay una y ella
+--          todavía no elige, crece con lo nuevo (otra ronda incompleta ya cancelado, §10.1c) y el
+--          correo se repite con el monto nuevo; si ya eligió o ya se le pagó, no se toca: lo nuevo
+--          se queda en la bolsa (I7 cuadra) y «Por atender» lo muestra cuando se cierre.
 create or replace function public._compensar_recibido(
   p_pedido_id uuid, p_pago_id uuid, p_nota text, p_avisar boolean)
 returns uuid
@@ -1827,6 +1842,7 @@ declare
   b      record;
   v_rec  numeric;
   v_comp uuid;
+  v_viva record;
 begin
   v_rec := public._recibido_de_pago(p_pago_id)
          - coalesce((select sum(k.monto_de_pago + k.monto_de_saldo) from public.compensaciones k
@@ -1840,6 +1856,27 @@ begin
   if v_rec <= 0 then
     return null;
   end if;
+  select k.id, k.estado, k.monto_de_pago into v_viva
+    from public.compensaciones k
+   where k.pago_id = p_pago_id and k.causa = 'pago_incompleto' and k.estado not in ('cancelada', 'sin_efecto')
+   for update;
+  if v_viva.id is not null then
+    if v_viva.estado <> 'esperando_eleccion' then
+      return null;
+    end if;
+    v_comp := v_viva.id;
+    update public.compensaciones
+       set monto_de_pago = monto_de_pago + v_rec,
+           nota = concat_ws(' · ', nota, p_nota),
+           actualizado_en = now()
+     where id = v_comp;
+    if p_avisar then
+      perform public._encolar_aviso(p_pedido_id, 'compensacion_ofrecida', 'clienta',
+        jsonb_build_object('compensacion_id', v_comp),
+        'comp_of:' || v_comp || ':' || (v_viva.monto_de_pago + v_rec), now() + interval '7 days');
+    end if;
+    return v_comp;
+  end if;
   v_comp := public._crear_compensacion(p_pedido_id, 'pago_incompleto',
               public._opciones_devolucion(p_pedido_id), v_rec, 0, p_pago_id, null,
               'esperando_eleccion', p_nota);
@@ -1852,6 +1889,44 @@ end;
 $$;
 revoke all on function public._compensar_recibido(uuid, uuid, text, boolean)
   from public, anon, authenticated, service_role;
+
+-- §10.1c · trg_comprobantes_recibido_cancelado (nuevo; revisión de T14): con el pedido ya
+--          cancelado, una ronda rechazada por «monto incompleto» (un tardío) puede subir lo que
+--          llegó. Lo nuevo se le ofrece en seguida como «pago_incompleto», con su correo
+--          (_compensar_recibido descuenta lo que ya se le ofreció de ese pago, lo topa con la
+--          bolsa y, si ya hay una sin elegir, la hace crecer). Antes se quedaba en la bolsa:
+--          «Por atender» no lo ve mientras haya otra compensación abierta. AFTER y por fila: al
+--          final de la sentencia ya se ven todas las filas de la ronda, así que la segunda fila de
+--          la misma ronda ya no encuentra nada que ofrecer. rechazar_revision (0047) ya bloqueó
+--          pago → pedido. Si después se reactiva el pedido, aprobar_revision (§10.3) la deja sin
+--          efecto.
+create or replace function public._comprobantes_recibido_cancelado()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_ped uuid;
+begin
+  select pg.pedido_id into v_ped
+    from public.pagos pg
+    join public.pedidos pe on pe.id = pg.pedido_id
+   where pg.id = new.pago_id and pe.estado = 'cancelado';
+  if v_ped is not null then
+    perform public._compensar_recibido(v_ped, new.pago_id,
+              'Lo que llegó en un comprobante después de cancelar', true);
+  end if;
+  return null;
+end;
+$$;
+revoke all on function public._comprobantes_recibido_cancelado() from public, anon, authenticated, service_role;
+drop trigger if exists trg_comprobantes_recibido_cancelado on public.comprobantes;
+create trigger trg_comprobantes_recibido_cancelado
+  after update on public.comprobantes
+  for each row
+  when (old.estado_revision = 'en_revision' and new.estado_revision = 'rechazado' and new.faltante > 0)
+  execute function public._comprobantes_recibido_cancelado();
 
 -- §10.2 · liberar_reservas_vencidas: copia COMPLETA de la 0047 (0047:278-459), con
 --         los cambios marcados «-- 0048 (T14)». La selección, la marca «Me escribió a
@@ -2070,6 +2145,11 @@ revoke all on function public.liberar_reservas_vencidas() from public, anon, aut
 --           (si no, RECIBIDO_YA_DEVUELTO y el panel usa «Registrar el pago y compensar»), y el
 --           excedente se mide sin lo devuelto (revisión de T14: T&C 4.7 sin acotar si paga
 --           completo otra vez; la regla queda como decisión pendiente para el abogado).
+--         Lo mismo en TODA aprobación «surtir» de un pago con «pago_incompleto», no solo al
+--         reactivar: tras revertir la pena de una preventa (_revertir_pena_preventa, 0036) el
+--         pedido vuelve abierto y la de lo que llegó del saldo seguía viva (la tienda pagaba dos
+--         veces). En «registrar y compensar» de un cancelado, lo nuevo es lo recibido menos lo que
+--         ya se le ofreció de ese pago (la «pago_incompleto» sigue y no se devuelve dos veces).
 create or replace function public.aprobar_revision(
   p_pago_id uuid,
   p_comprobante_ids uuid[],
@@ -2101,6 +2181,7 @@ declare
   v_estado    public.estado_pedido;
   v_fecha     date;  -- 0047: la del panel o la guardada al adjuntar
   v_devuelto  numeric := 0;  -- 0048 (T14)
+  v_ofrecido  numeric := 0;  -- 0048 (T14)
 begin
   if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
   -- 0047: la fecha futura ya no es MOTIVO_INVALIDO: la revisa FECHA_TRANSFERENCIA_INVALIDA (abajo).
@@ -2184,9 +2265,15 @@ begin
       when v_origen = 'plazo' and v_a_tiempo then 'cancelacion_con_pago'
       else 'pago_tardio' end;
     select * into v_b from public._bolsa(v_ped.id);
+    -- 0048 (T14): lo que ya se le ofreció de este pago («pago_incompleto», pagada o no) sigue
+    -- y no se devuelve otra vez (con la pena de una preventa, Bp no lo topa).
+    select coalesce(sum(k.monto_de_pago + k.monto_de_saldo), 0) into v_ofrecido
+      from public.compensaciones k
+     where k.pedido_id = v_ped.id and k.pago_id = p_pago_id and k.causa = 'pago_incompleto'
+       and k.estado not in ('cancelada', 'sin_efecto', 'propuesta');
     v_comp := public._crear_compensacion(
       v_ped.id, v_causa, array['reembolso', 'credito'],
-      case when v_abierto then v_b.bp else least(v_recibido, v_b.bp) end,
+      case when v_abierto then v_b.bp else least(v_recibido - v_ofrecido, v_b.bp) end,  -- 0048 (T14)
       0, p_pago_id, null, 'esperando_eleccion', null);
     perform public._encolar_aviso(v_ped.id, 'compensacion_ofrecida', 'clienta',
       jsonb_build_object('compensacion_id', v_comp), 'comp_of:' || v_comp, now() + interval '7 days');
@@ -2211,17 +2298,16 @@ begin
   -- 0047 (A/H12, D5): reactivar un tardío (o compensarlo si ya no hay piezas) pide la fecha.
   if not v_abierto and v_fecha is null then raise exception 'FALTA_FECHA_TRANSFERENCIA'; end if;
   -- 0048 (T14; T&C 4.7): lo que llegó antes de cancelar y ya se le devolvió (transferido o como
-  -- saldo a favor) ya no es parte de este pago. Se reactiva si lo recibido en total menos lo
+  -- saldo a favor) ya no es parte de este pago. Se aprueba si lo recibido en total menos lo
   -- devuelto cubre el pago (volvió a transferir el total); si no, se explica y el panel usa
-  -- «Registrar el pago y compensar», que devuelve lo que falta (Bp).
-  if not v_abierto then
-    select coalesce(sum(k.monto_de_pago + k.monto_de_saldo), 0) into v_devuelto
-      from public.compensaciones k
-     where k.pedido_id = v_ped.id and k.pago_id = p_pago_id and k.causa = 'pago_incompleto'
-       and k.estado in ('transferido', 'credito_emitido');
-    if v_recibido - v_devuelto < v_pago.monto then
-      raise exception 'RECIBIDO_YA_DEVUELTO';
-    end if;
+  -- «Registrar el pago y compensar», que devuelve lo que falta (Bp). Vale al reactivar y también
+  -- con el pedido abierto (tras revertir la pena de una preventa, revisión de T14).
+  select coalesce(sum(k.monto_de_pago + k.monto_de_saldo), 0) into v_devuelto
+    from public.compensaciones k
+   where k.pedido_id = v_ped.id and k.pago_id = p_pago_id and k.causa = 'pago_incompleto'
+     and k.estado in ('transferido', 'credito_emitido');
+  if v_recibido - v_devuelto < v_pago.monto then
+    raise exception 'RECIBIDO_YA_DEVUELTO';
   end if;
 
   if v_pago.concepto = 'envio_extra' then
@@ -2258,16 +2344,17 @@ begin
     update public.pedidos
        set cancelado_origen = null, cancelado_en = null, cancelado_por = null, motivo_cancelacion = null
      where id = v_ped.id;
-    -- 0048 (T14): lo recibido de este pago pasa al pedido reactivado: su compensación sin pagar
-    -- (aunque ya haya elegido reembolso) queda sin efecto; nada se cobra ni devuelve dos veces.
-    -- El pedido ya está bloqueado (orden de locks de _compensaciones_tope).
-    update public.compensaciones
-       set estado = 'cancelada',
-           nota = concat_ws(' · ', nota, 'Sin efecto: el pedido se reactivó con el pago completo'),
-           actualizado_en = now()
-     where pedido_id = v_ped.id and pago_id = p_pago_id and causa = 'pago_incompleto'
-       and estado in ('esperando_eleccion', 'por_transferir', 'credito_pendiente_cuenta');
   end if;
+  -- 0048 (T14): lo recibido de este pago pasa al pedido (reactivado, o abierto otra vez tras
+  -- revertir la pena): su compensación sin pagar (aunque ya haya elegido reembolso) queda sin
+  -- efecto; nada se cobra ni devuelve dos veces. El pedido ya está bloqueado (orden de locks de
+  -- _compensaciones_tope).
+  update public.compensaciones
+     set estado = 'cancelada',
+         nota = concat_ws(' · ', nota, 'Sin efecto: el pago se completó y ese dinero pasó al pedido'),
+         actualizado_en = now()
+   where pedido_id = v_ped.id and pago_id = p_pago_id and causa = 'pago_incompleto'
+     and estado in ('esperando_eleccion', 'por_transferir', 'credito_pendiente_cuenta');
 
   -- Pago de más (A.5, RL-23): se le avisa y elige; en un anticipo puede
   -- abonarlo al saldo (si cabe en lo que le falta pagar).
@@ -2300,7 +2387,8 @@ grant execute on function public.aprobar_revision(uuid, uuid[], numeric, text, t
 --         - el proveedor cancela con el pedido aún en pendiente_pago y un primer pago
 --           incompleto: lo recibido se compensa (antes se caía sin compensación porque R era 0);
 --         - si ya no queda preventa (solo lo de existencia), el saldo se cierra y lo que llegó
---           de él se ofrece (_compensar_recibido);
+--           de él se ofrece (_compensar_recibido), antes de compensar los renglones revocados
+--           para que no se coma el saldo a favor aplicado (revisión de T14);
 --         - si el saldo baja (revocación parcial) y tenía una ronda de «monto incompleto»: lo
 --           que llegó no cambia (comprobantes.recibido) y lo que falta baja con el saldo; si lo
 --           que llegó ya cubre el saldo nuevo, el saldo se liquida con eso y lo de más es un
@@ -2333,6 +2421,7 @@ declare
   v_rec   numeric;   -- 0048 (T14)
   v_exc   uuid;      -- 0048 (T14)
   v_cerr  uuid[];    -- 0048 (T14)
+  v_sin_prev boolean;  -- 0048 (T14)
 begin
   if p_causa is null or p_causa not in ('proveedor', 'retraso', 'revocacion') then
     return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
@@ -2472,21 +2561,16 @@ begin
                   b.bp, 0, null, v_u, 'esperando_eleccion', p_motivo);
     end if;
   else
-    if v_u is not null then
-      select * into b from public._bolsa(p_pedido_id);
-      v_dp := least(v_v, b.bp);
-      v_ds := least(v_v - v_dp, b.bs);
-      if v_dp + v_ds > 0 then
-        v_comp := public._crear_compensacion(p_pedido_id, p_causa, array['reembolso', 'credito'],
-                    v_dp, v_ds, null, v_u, 'esperando_eleccion', p_motivo);
-      end if;
-    end if;
-
-    if not exists (select 1 from public.pedido_items i
-                    where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelado_en is null) then
-      -- T12: solo queda lo de existencia, que ya está pagado.
+    -- 0048 (T14): ¿ya no queda preventa? Se sabe antes de compensar los renglones.
+    v_sin_prev := not exists (select 1 from public.pedido_items i
+                               where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelado_en is null);
+    if v_sin_prev then
+      -- T12: solo queda lo de existencia, que ya está pagado: el saldo se cierra.
       -- 0048 (T14; T&C 8.3): lo que ya llegó de ese saldo en rondas de «monto incompleto» se le
-      -- ofrece (reembolso o saldo a favor), con su propio correo.
+      -- ofrece (reembolso o saldo a favor), con su propio correo. Va ANTES de compensar los
+      -- renglones (revisión de T14): esos salen de Bp y luego de Bs, y si lo recibido siguiera en
+      -- Bp lo adelantado saldría de ese dinero en vez del saldo a favor aplicado y lo recibido
+      -- quedaría topado por lo que sobra.
       with cerrados as (
         update public.pagos set cerrado_en = now(), cerrado_motivo = 'sistema'
          where pedido_id = p_pedido_id and concepto = 'saldo' and estado = 'pendiente' and cerrado_en is null
@@ -2497,6 +2581,20 @@ begin
                   'Lo que llegó del saldo de una preventa que ya no se cobra', true);
       end loop;
       v_pago := null;
+    end if;
+
+    if v_u is not null then
+      select * into b from public._bolsa(p_pedido_id);
+      v_dp := least(v_v, b.bp);
+      v_ds := least(v_v - v_dp, b.bs);
+      if v_dp + v_ds > 0 then
+        v_comp := public._crear_compensacion(p_pedido_id, p_causa, array['reembolso', 'credito'],
+                    v_dp, v_ds, null, v_u, 'esperando_eleccion', p_motivo);
+      end if;
+    end if;
+
+    if v_sin_prev then  -- 0048 (T14): antes, la misma consulta de arriba
+      -- T12: solo queda lo de existencia, que ya está pagado (el saldo se cerró arriba).
       perform public._cerrar_envio_extra(p_pedido_id);
       -- Lo de existencia ya salió con el envío extra: el envío original ya no se presta
       -- (COH-03), sin bono. También con la revocación (3e): lo único que no se devuelve
@@ -2586,8 +2684,10 @@ revoke all on function public._cancelar_renglones_preventa(uuid, uuid[], text, t
 -- §10.5 · _vencer_preventa: copia COMPLETA de la 0036 (0036:5169-5395), con el cambio marcado
 --         «-- 0048 (T14)»: al vencer el saldo de una preventa (con pena o sin ella), lo que ya
 --         llegó de ese saldo en rondas de «monto incompleto» nace como «pago_incompleto» y va
---         en el aviso preventa_vencida (antes se quedaba en la bolsa sin compensar). Ni B2 ni B5
---         la redefinen (§1.1 del plan); B5 la cita al «recorrer». Sin rol, como siempre.
+--         en el aviso preventa_vencida (antes se quedaba en la bolsa sin compensar). Se ofrece
+--         antes de leer la bolsa, así lo adelantado sale del dinero y del saldo a favor como antes
+--         (revisión de T14). Ni B2 ni B5 la redefinen (§1.1 del plan); B5 la cita al «recorrer».
+--         Sin rol, como siempre.
 create or replace function public._vencer_preventa(p_pedido_id uuid, p_pago_id uuid)
 returns text
 language plpgsql
@@ -2718,6 +2818,22 @@ begin
   v_salio := v_queda and v_r0 is null and v_p.existencia_enviada_en is not null;
   v_envio := case when v_queda and not v_salio then 0 else coalesce(v_p.envio_costo, 0) end;
 
+  -- 0048 (T14; T&C 8.3 y 9.2): lo que ya llegó del saldo en rondas de «monto incompleto» se le
+  -- devuelve (reembolso o saldo a favor, a su elección): la pena de la 6.9 es sobre lo
+  -- adelantado, y sin pena el saldo a favor que emite el sistema es solo lo adelantado.
+  -- Va ANTES de leer la bolsa (revisión de T14): lo de abajo sale de Bp y luego de Bs; si lo
+  -- recibido siguiera en Bp, lo adelantado saldría de ese dinero en vez del saldo a favor
+  -- aplicado, y lo recibido quedaría topado por lo que sobra (se perdía el saldo a favor).
+  -- Va en el mismo correo (compensacion_ids). Pregunta para el abogado en el runbook.
+  if p_pago_id is not null then
+    v_comp := public._compensar_recibido(p_pedido_id, p_pago_id,
+                'Lo que llegó del saldo de la preventa antes de vencer', false);
+    if v_comp is not null then
+      v_comps := v_comps || v_comp;
+    end if;
+    v_comp := null;
+  end if;
+
   select * into b from public._bolsa(p_pedido_id);
   if v_retener then
     -- Pena (decisión 1): se retiene lo adelantado; con el respaldo 'anticipo_minimo',
@@ -2785,15 +2901,7 @@ begin
        set cerrado_en = now(),
            cerrado_motivo = case when v_queda then 'mixto_vencido' else 'preventa_vencida' end
      where id = p_pago_id;
-    -- 0048 (T14; T&C 8.3 y 9.2): lo que ya llegó del saldo en rondas de «monto incompleto» se le
-    -- devuelve (reembolso o saldo a favor, a su elección): la pena de la 6.9 es sobre lo
-    -- adelantado, y sin pena el saldo a favor que emite el sistema es solo lo adelantado.
-    -- Va en el mismo correo (compensacion_ids). Pregunta para el abogado en el runbook.
-    v_comp := public._compensar_recibido(p_pedido_id, p_pago_id,
-                'Lo que llegó del saldo de la preventa antes de vencer', false);
-    if v_comp is not null then
-      v_comps := v_comps || v_comp;
-    end if;
+    -- 0048 (T14): lo que ya llegó de este saldo se ofreció arriba, antes de leer la bolsa.
   end if;
 
   v_prev := current_setting('saskesita.aviso_especifico', true);

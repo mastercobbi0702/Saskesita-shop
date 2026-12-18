@@ -39,6 +39,7 @@ import {
   CAUSA_PRUEBA,
   codigoCancelacion,
   compensacionesDe,
+  darSaldo,
   datos,
   hoyCentro,
   pagar,
@@ -60,6 +61,7 @@ import { rondaDe } from "../helpers/pedido-y-pago";
 import {
   confirmado,
   entregarAvisosSaldo,
+  fechaCentro,
   fijarRegla,
   pagoSaldo,
   preventaVerificada,
@@ -431,6 +433,64 @@ describe.skipIf(!HAY_DB)("B4 T14 · lo recibido en un pago incompleto se devuelv
     expect(await bolsaCuadra(p.id)).toMatchObject({ r: monto + recibido, kp: recibido, bp: monto, ok: true });
   }, 120_000);
 
+  it("4 · ya cancelado llega otra ronda incompleta: lo nuevo también se le ofrece (nada se queda en la bolsa)", async () => {
+    const { p, monto, recibido, c } = await canceladoPorPlazo();
+    // Sube 100 más y se rechaza otra vez por incompleto: ahora llegaron 400 (faltan 100).
+    await rechazar(p.pagoId, "monto_incompleto", 100);
+    const llegaron = monto - 100;
+    expect(llegaron).toBeGreaterThan(recibido);
+    expect(await recibidoSinRegistrar(p.id)).toBe(llegaron);
+
+    // Una sola viva por pago (uq_compensaciones_pago_causa): la que no ha elegido crece y se le
+    // vuelve a avisar con el monto nuevo.
+    const inc = vivas(await compensacionesDe(p.id)).filter((k) => k.causa === "pago_incompleto");
+    expect(inc.map((k) => [k.id, k.monto_de_pago, k.estado])).toEqual([[c.id, llegaron, "esperando_eleccion"]]);
+    const ofertas = (await avisosDe(p.id)).filter((a) => a.tipo === "compensacion_ofrecida");
+    expect(ofertas.map((a) => a.datos)).toEqual([expect.objectContaining({ compensacion_id: c.id })]);
+    expect(await bolsaCuadra(p.id)).toMatchObject({ r: llegaron, bp: 0, ok: true });
+
+    // Si después sube el resto y se reactiva, queda sin efecto.
+    const r = datos<{ ok: boolean; reactivado: boolean }>(
+      await aprobarResto(jefa, p.pagoId, monto, "surtir", hoyCentro()),
+    );
+    expect(r).toMatchObject({ ok: true, reactivado: true });
+    expect(vivas(await compensacionesDe(p.id))).toEqual([]);
+    expect(await bolsaCuadra(p.id)).toMatchObject({ r: monto, kp: 0, bp: monto, ok: true });
+  }, 120_000);
+
+  it("4 · ya cancelado y con lo recibido ya elegido: otra ronda incompleta se rechaza sin tocar lo elegido", async () => {
+    const { p, monto, recibido, c } = await canceladoPorPlazo();
+    datos(
+      await jefa.sb.rpc("registrar_eleccion_compensacion", {
+        p_id: c.id,
+        p_opcion: "reembolso",
+        p_clabe: CLABE,
+        p_titular: "Titular de Prueba",
+        p_banco: "Banco de Prueba",
+        p_telefono_coincide: true,
+        p_nota: "Lo eligió por WhatsApp desde su número",
+      }),
+    );
+    // Una sola viva por pago (uq_compensaciones_pago_causa): el rechazo no debe chocar con ella.
+    await rechazar(p.pagoId, "monto_incompleto", 100);
+    const inc = vivas(await compensacionesDe(p.id)).filter((k) => k.causa === "pago_incompleto");
+    expect(inc.map((k) => [k.id, k.monto_de_pago, k.estado])).toEqual([[c.id, recibido, "por_transferir"]]);
+    // Lo nuevo se queda en la bolsa (sin pasarse del tope) hasta que la administradora lo atienda.
+    expect(await bolsaCuadra(p.id)).toMatchObject({ r: monto - 100, bp: monto - 100 - recibido, ok: true });
+  }, 120_000);
+
+  it("0 · un comprobante nuevo nunca trae «recibido» (solo lo fija el rechazo por monto incompleto)", async () => {
+    const { p } = await conIncompleto();
+    await enTransaccion(async (c: Client) => {
+      const { rows } = await c.query(
+        `insert into public.comprobantes (pago_id, archivo_url, origen, recibido)
+         values ($1, $2, 'panel', 999) returning recibido`,
+        [p.pagoId, `t14/recibido/${p.pagoId}.png`],
+      );
+      expect(rows[0].recibido).toBeNull();
+    });
+  }, 120_000);
+
   it("5 · el proveedor cancela la preventa con el anticipo incompleto: compensa lo recibido", async () => {
     const p = await pedir([{ precio: 1000, preventa: true }]);
     const monto = await montoDe(p.pagoId);
@@ -536,6 +596,117 @@ describe.skipIf(!HAY_DB)("B4 T14 · lo recibido en un pago incompleto se devuelv
       const aviso = (await avisosDe(p.id)).find((a) => a.tipo === "preventa_vencida");
       expect(aviso?.datos.compensacion_ids).toContain(inc[0].id);
     }
+  }, 180_000);
+
+  it("7 · con saldo a favor aplicado, al vencer sin pena se le devuelve todo (R + S): lo recibido no se come el saldo a favor", async () => {
+    const u = await crearUsuario();
+    await darSaldo(u.clienteId!, 200);
+    const p = await pedir([{ precio: 1000, preventa: true }], { clienta: u, usarSaldo: true });
+    await pagar(jefa, p.pagoId);
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    const pago = (await pagoSaldo(p.id))!.id as string;
+    await rechazar(pago, "monto_incompleto", 100);
+    const recibido = (await montoDe(pago)) - 100;
+    const b0 = await bolsaCuadra(p.id);
+    expect(b0).toMatchObject({ s: 200, bs: 200 });
+
+    const res = await confirmado(async (c) => {
+      await vencerSaldo(pago, 4, c);
+      return vencerUno(p.id, pago, c);
+    });
+    expect(res).toBe("vencido");
+    expect((await pedidoDe(p.id)).estado).toBe("cancelado");
+
+    const cs = vivas(await compensacionesDe(p.id));
+    expect(cs.find((k) => k.causa === "pago_incompleto")).toMatchObject({ monto_de_pago: recibido, monto_de_saldo: 0 });
+    expect(cs.reduce((s, k) => s + k.monto_de_pago + k.monto_de_saldo, 0)).toBe(b0.r + b0.s);
+    expect(await bolsaCuadra(p.id)).toMatchObject({ bp: 0, bs: 0, ok: true });
+  }, 180_000);
+
+  /** Preventa de $1000 (anticipo 500) que ya llegó, con el saldo incompleto (faltan $100) y vencida con la pena. */
+  async function vencidaConPena() {
+    const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true, stock: 1 }]);
+    // B3 T7 (0047): la fecha de la transferencia no puede ser anterior al pedido; en la vida real es de antes.
+    await sql("update public.pedidos set creado_en = now() - interval '30 days' where id = $1", [p.id]);
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    const pago = (await pagoSaldo(p.id))!.id as string;
+    await rechazar(pago, "monto_incompleto", 100);
+    const saldo = await montoDe(pago);
+    const res = await confirmado(async (c) => {
+      await vencerSaldo(pago, 4, c);
+      await fijarRegla(p.id, { regla: "retener", acepto: true, version: l2, tope: "todo_lo_adelantado" }, c);
+      await entregarAvisosSaldo(p.id, pago, undefined, c);
+      return vencerUno(p.id, pago, c);
+    });
+    expect(res).toBe("vencido");
+    const [inc] = vivas(await compensacionesDe(p.id)).filter((k) => k.causa === "pago_incompleto");
+    expect(inc).toMatchObject({ pago_id: pago, monto_de_pago: saldo - 100, estado: "esperando_eleccion" });
+    return { p, pago, saldo, recibido: saldo - 100, inc };
+  }
+
+  it("7 · pena → reversa a tiempo → aprobar: lo recibido del saldo pasa al pago y no se devuelve además", async () => {
+    const { p, pago, saldo, inc } = await vencidaConPena();
+    // La clienta sí transfirió a tiempo: el panel adjunta su comprobante con la fecha del estado de cuenta.
+    const a = datos<{ pena: { revertida: boolean } }>(
+      await jefa.sb.rpc("adjuntar_comprobante_panel", {
+        p_pago_id: pago,
+        p_ruta: null,
+        p_nota: "Lo vi en mi banco: transferencia a tiempo",
+        p_sha256: null,
+        p_fecha_transferencia: fechaCentro(-2),
+      }),
+    );
+    expect(a.pena).toMatchObject({ revertida: true });
+
+    const r = datos<{ ok: boolean; estado: string; excedente_id: string | null }>(
+      await jefa.sb.rpc("aprobar_revision", {
+        p_pago_id: pago,
+        p_comprobante_ids: await rondaDe(pago),
+        p_monto_recibido: saldo,
+        p_referencia: null,
+        p_modo: "surtir",
+        p_fecha_transferencia: null,
+      }),
+    );
+    expect(r).toMatchObject({ ok: true, estado: "pagado", excedente_id: null });
+    expect((await compensacionesDe(p.id)).find((k) => k.id === inc.id)?.estado).toBe("cancelada");
+    expect(vivas(await compensacionesDe(p.id))).toEqual([]);
+    const b = await bolsaCuadra(p.id);
+    expect(b).toMatchObject({ kp: 0, bp: b.r, ok: true });
+  }, 180_000);
+
+  it("7 · pena y comprobante tardío: «registrar y compensar» no devuelve dos veces lo que llegó del saldo", async () => {
+    const { p, pago, saldo, recibido } = await vencidaConPena();
+    const envio = Number((await pedidoDe(p.id)).envio_costo ?? 0);
+    // Fuera del plazo: no se revierte la pena; el pago se reabre como tardío.
+    const a = datos<{ pena: { revertida: boolean } }>(
+      await jefa.sb.rpc("adjuntar_comprobante_panel", {
+        p_pago_id: pago,
+        p_ruta: null,
+        p_nota: "Transferencia tardía",
+        p_sha256: null,
+        p_fecha_transferencia: hoyCentro(),
+      }),
+    );
+    expect(a.pena).toMatchObject({ revertida: false });
+
+    const r = datos<{ ok: boolean; compensacion_id: string }>(
+      await jefa.sb.rpc("aprobar_revision", {
+        p_pago_id: pago,
+        p_comprobante_ids: await rondaDe(pago),
+        p_monto_recibido: saldo,
+        p_referencia: null,
+        p_modo: "registrar_y_compensar",
+        p_fecha_transferencia: hoyCentro(),
+      }),
+    );
+    expect(r.ok).toBe(true);
+    const cs = vivas(await compensacionesDe(p.id));
+    // Lo nuevo es solo lo que faltaba; lo que ya llegó sigue en su «pago_incompleto».
+    expect(cs.find((k) => k.id === r.compensacion_id)?.monto_de_pago).toBe(saldo - recibido);
+    // Con la pena se retiene solo el anticipo: se devuelven el envío y el saldo completo, una vez.
+    expect(cs.reduce((s, k) => s + k.monto_de_pago + k.monto_de_saldo, 0)).toBe(envio + saldo);
+    expect(await bolsaCuadra(p.id)).toMatchObject({ ok: true });
   }, 180_000);
 
   /** Preventa de dos renglones (anticipo 50 % aprobado) que ya llegó: saldo pendiente y su id. */
@@ -645,5 +816,30 @@ describe.skipIf(!HAY_DB)("B4 T14 · lo recibido en un pago incompleto se devuelv
     // Lo que se le devuelve: el anticipo de la preventa revocada y lo que llegó del saldo.
     expect(cs.reduce((s, k) => s + k.monto_de_pago, 0)).toBe((await anticipoDe(p.itemIds[1])) + recibido);
     expect(await bolsaCuadra(p.id)).toMatchObject({ r: r0, ok: true });
+  }, 180_000);
+
+  it("9 · lo mismo con mucho saldo a favor aplicado: lo que llegó del saldo se ofrece antes y no se pierde", async () => {
+    const u = await crearUsuario();
+    await darSaldo(u.clienteId!, 700);
+    const p = await pedir([{ precio: 300 }, { precio: 1000, preventa: true }], { clienta: u, usarSaldo: true });
+    await pagar(jefa, p.pagoId);
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    const pago = (await pagoSaldo(p.id))!.id as string;
+    const saldo = await montoDe(pago);
+    await rechazar(pago, "monto_incompleto", 100);
+    const recibido = saldo - 100;
+    const b0 = await bolsaCuadra(p.id);
+    expect(b0.s).toBe(700);
+
+    expect((await cancelaLaClienta(p, [p.itemIds[1]])).ok).toBe(true);
+    expect((await pedidoDe(p.id)).estado).toBe("pagado");
+    const cs = vivas(await compensacionesDe(p.id));
+    expect(cs.find((k) => k.causa === "pago_incompleto")).toMatchObject({ pago_id: pago, monto_de_pago: recibido });
+    // Se le devuelve el anticipo de la preventa revocada (de lo que quede de dinero y luego del saldo) y lo que llegó.
+    const anticipo = await anticipoDe(p.itemIds[1]);
+    expect(cs.reduce((s, k) => s + k.monto_de_pago + k.monto_de_saldo, 0)).toBe(anticipo + recibido);
+    const b = await bolsaCuadra(p.id);
+    expect(b, JSON.stringify(b)).toMatchObject({ ok: true });
+    expect(b.bp + b.bs).toBe(b0.r + b0.s - anticipo - recibido);
   }, 180_000);
 });

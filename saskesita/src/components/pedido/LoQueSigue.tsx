@@ -187,11 +187,18 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
   // Sin intentos (3 rechazos u 8 comprobantes) ya no se le pide subir otro (A/H3).
   // B3-bis T23: si el último rechazo fue por otro motivo, primero ese motivo y luego lo que sigue faltando.
   const ultimaFalto = Number(ultima?.faltante ?? 0) > 0;
+  // Revisión de T14: si lo recibido ya se le devolvió, con solo el resto el pedido no se reactiva
+  // (RECIBIDO_YA_DEVUELTO): no se le dice cuánto falta ni que suba el resto.
+  const devuelto = yaDevuelto && mi.estado === "cancelado";
   const rechazo = [
     !ultimaFalto && noAceptado(ultima?.motivo_rechazo ?? null),
-    faltante > 0 && `Recibimos ${pesos(pago.monto - faltante)}; faltan ${pesos(faltante)}.`,
+    faltante > 0 &&
+      (devuelto
+        ? `Recibimos ${pesos(pago.monto - faltante)} y ya te los devolvimos.`
+        : `Recibimos ${pesos(pago.monto - faltante)}; faltan ${pesos(faltante)}.`),
     !limite &&
       hasta &&
+      !(devuelto && faltante > 0) &&
       `${faltante > 0 ? "Sube el comprobante del resto" : "Sube otro"} antes del ${fechaHoraCentro(hasta)}.`,
     !limite && intentos(pago.intentos_restantes),
   ]

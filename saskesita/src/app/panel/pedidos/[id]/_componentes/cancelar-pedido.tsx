@@ -310,7 +310,7 @@ export function CancelarPedido({
             <p className="rounded-sm border border-dorado bg-[#fdf3e0] px-3 py-2 text-xs text-dorado-osc">
               {/* B4 T14 (0048 §5.1): lo recibido entra a la bolsa; la compensación de la cancelación lo incluye. */}
               La clienta ya transfirió {pesos(recibidoParcial)} de un pago incompleto. Al cancelar se le ofrece
-              devolverlo en la tienda web: elige reembolso o saldo a favor en «Mi pedido».
+              devolverlo en la tienda web: ella elige reembolso o saldo a favor en «Mi pedido».
             </p>
           ) : null}
           {/* «Cancelar lo marcado…» de Preventa solo lo ve la administradora. */}

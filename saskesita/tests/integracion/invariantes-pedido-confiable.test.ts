@@ -16,7 +16,7 @@ describe.skipIf(!credencialesPresentes())("Invariantes I1–I9 (supabase/snippet
   const p: Record<string, PedidoPrueba> = {};
 
   beforeAll(async () => {
-    for (const k of ["sano", "i1a", "i1b", "i2", "i3", "i4", "i5", "i6", "i7", "i9"]) p[k] = await crearPedidoPrueba();
+    for (const k of ["sano", "i1a", "i1b", "i2", "i3", "i4", "i5", "i6", "i7", "i9", "i9b"]) p[k] = await crearPedidoPrueba();
     p.i8 = await crearPedidoPrueba({ preventa: true, precio: 900 });
     p.extra = await crearPedidoPrueba({ preventa: true, precio: 900 });
     await conComprobante(p.i1b.pagoId); // queda en por_validar (T4)
@@ -76,6 +76,28 @@ describe.skipIf(!credencialesPresentes())("Invariantes I1–I9 (supabase/snippet
       const v = await violacionesInvariantes(inicio, c);
       expect(v.filter((x) => x.clave === p.i3.numero)).toEqual([]);
     });
+  });
+
+  it("I9 · el saldo que se liquida con lo recibido de su ronda de «monto incompleto» no es violación (0048 §10.4); si no lo cubre, sí", async () => {
+    for (const [cubre, esperado] of [[true, []], [false, ["I9"]]] as const) {
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        await c.query("set local session_replication_role = replica");
+        const { rows } = await c.query("select monto::float8 as monto from public.pagos where id = $1", [p.i9b.pagoId]);
+        const monto = Number(rows[0].monto);
+        // Lo que haría _cancelar_renglones_preventa: su única ronda rechazada por «monto incompleto»
+        // ya cubre el monto (que bajó al revocar) y el pago queda aprobado sin una ronda aceptada.
+        await c.query(
+          `insert into public.comprobantes (pago_id, archivo_url, origen, estado_revision, ronda,
+                                            tipo_rechazo, motivo_rechazo, faltante, recibido)
+           values ($1, $2, 'cuenta', 'rechazado', 1, 'monto_incompleto', 'Falta una parte del monto.', 100, $3)`,
+          [p.i9b.pagoId, `${MARCA}/i9b/${p.i9b.pagoId}.png`, cubre ? monto + 50 : monto - 1],
+        );
+        await c.query("update public.pagos set estado = 'aprobado' where id = $1", [p.i9b.pagoId]);
+        const v = await violacionesInvariantes(inicio, c);
+        expect(v.filter((x) => x.clave === p.i9b.numero).map((x) => x.invariante)).toEqual(esperado);
+      });
+    }
   });
 
   const CASOS: [string, string, (c: Client) => Promise<string>][] = [

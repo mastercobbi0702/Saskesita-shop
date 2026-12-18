@@ -535,4 +535,20 @@ describe("«Mi pedido» · cancelado por plazo con lo recibido de un pago incomp
     );
     expect(h).not.toContain("reactivamos tu pedido");
   });
+
+  it.each(["transferido", "credito_emitido"] as const)(
+    "ya se le devolvió (%s): el rechazo ya no le pide el resto (con eso solo no se reactiva)",
+    (estado) => {
+      const aviso = avisoRechazo(plazo(comp(estado)));
+      expect(aviso).toContain("Recibimos $950.00 y ya te los devolvimos.");
+      expect(aviso).not.toContain("faltan");
+      expect(aviso).not.toContain("Sube el comprobante del resto");
+    },
+  );
+
+  it("sin pagar todavía: el rechazo sigue diciendo cuánto falta y que suba el resto", () => {
+    const aviso = avisoRechazo(plazo(comp("esperando_eleccion")));
+    expect(aviso).toContain("Recibimos $950.00; faltan $100.00.");
+    expect(aviso).toContain(`Sube el comprobante del resto antes del ${fechaHoraCentro(TARDIO)}.`);
+  });
 });

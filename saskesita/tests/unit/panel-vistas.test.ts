@@ -764,7 +764,7 @@ describe("CancelarPedido · causas cerradas (B4 T3, C/H17 y D9)", () => {
   it("con dinero de un pago incompleto la administradora ve cuánto llegó y que se le ofrece devolverlo (B4 T14)", () => {
     const a = abrirTienda({ ...base, recibidoParcial: 300 });
     expect(texto(a)).toContain(
-      "La clienta ya transfirió $300.00 de un pago incompleto. Al cancelar se le ofrece devolverlo en la tienda web: elige reembolso o saldo a favor en «Mi pedido».",
+      "La clienta ya transfirió $300.00 de un pago incompleto. Al cancelar se le ofrece devolverlo en la tienda web: ella elige reembolso o saldo a favor en «Mi pedido».",
     );
     expect(texto(a)).not.toContain("por fuera");
     reiniciar();
