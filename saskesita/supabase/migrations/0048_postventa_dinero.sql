@@ -1871,6 +1871,16 @@ revoke all on function public._recibido_sin_registrar(uuid) from public, anon, a
 --          todavía no elige, crece con lo nuevo (otra ronda incompleta ya cancelado, §10.1c) y el
 --          correo se repite con el monto nuevo; si ya eligió o ya se le pagó, no se toca: lo nuevo
 --          se queda en la bolsa (I7 cuadra) y «Por atender» lo muestra cuando se cierre.
+--          B4-bis T15 (revisión, ronda 2): con el pedido CANCELADO el tope es Bp menos lo que la
+--          tienda se quedó al cancelar, porque la compensación de la cancelación (sin pago_id, de
+--          _bolsa_caida) ya incluyó todo lo demás de R, también lo recibido de este pago, y la
+--          resta de arriba no la ve. Lo que se quedó: lo retenido por la pena L2 (el mismo v_ret de
+--          _bolsa_caida, calculado aquí sin llamarla: esa deja sin efecto las ofertas de retraso) y,
+--          en la revocación total de la clienta con lo de existencia ya enviado, el envío aparte que
+--          sí se prestó (el mismo v_extra de _cancelacion_clienta, A.1.1). Así solo se ofrece lo que
+--          no entró en esa compensación: lo que llegó después, o lo recibido de un cargo que
+--          _vencer_preventa dejó sin compensar. Antes, un mixto vencido con la pena y luego
+--          cancelado por la clienta volvía a ofrecer lo del cargo al cerrarlo (doble pago).
 create or replace function public._compensar_recibido(
   p_pedido_id uuid, p_pago_id uuid, p_nota text, p_avisar boolean)
 returns uuid
@@ -1883,6 +1893,8 @@ declare
   v_rec  numeric;
   v_comp uuid;
   v_viva record;
+  v_pe   record;      -- 0048 (T15, ronda 2)
+  v_tope numeric;     -- 0048 (T15, ronda 2)
 begin
   v_rec := public._recibido_de_pago(p_pago_id)
          - coalesce((select sum(k.monto_de_pago + k.monto_de_saldo) from public.compensaciones k
@@ -1892,7 +1904,34 @@ begin
     return null;
   end if;
   select * into b from public._bolsa(p_pedido_id);
-  v_rec := least(v_rec, b.bp);
+  v_tope := b.bp;
+  -- 0048 (T15, ronda 2): ya cancelado, sin lo que la tienda se quedó al cancelar.
+  select pe.estado, pe.cancelado_origen, pe.existencia_enviada_en into v_pe
+    from public.pedidos pe where pe.id = p_pedido_id;
+  if v_pe.estado = 'cancelado' then
+    -- Lo retenido por L2: la consulta de _bolsa_caida (0036), igual.
+    v_tope := v_tope - (
+      select greatest(0,
+               coalesce(sum(i.anticipo_monto), 0)
+               - coalesce((select sum(k.monto_de_pago + k.monto_de_saldo)
+                             from public.compensaciones k
+                            where k.pedido_id = p_pedido_id
+                              and k.estado not in ('cancelada','sin_efecto','propuesta')
+                              and exists (select 1
+                                            from public.compensacion_renglones cr
+                                            join public.pedido_items x on x.id = cr.pedido_item_id
+                                           where cr.compensacion_id = k.id
+                                             and x.cancelacion_causa = 'no_liquidado')), 0))
+        from public.pedido_items i
+       where i.pedido_id = p_pedido_id and i.cancelacion_causa = 'no_liquidado');
+    -- El envío aparte que sí se prestó, que la revocación total no devuelve (_cancelacion_clienta).
+    if v_pe.cancelado_origen = 'clienta' and v_pe.existencia_enviada_en is not null then
+      v_tope := v_tope - coalesce((select sum(coalesce(g.monto_recibido, g.monto)) from public.pagos g
+                                    where g.pedido_id = p_pedido_id and g.concepto = 'envio_extra'
+                                      and g.estado = 'aprobado'), 0);
+    end if;
+  end if;
+  v_rec := least(v_rec, v_tope);
   if v_rec <= 0 then
     return null;
   end if;
@@ -2472,6 +2511,9 @@ grant execute on function public.aprobar_revision(uuid, uuid[], numeric, text, t
 --         - «-- 0048 (T15)»: si ya no queda preventa, el cargo pendiente del envío aparte se cierra
 --           junto con el saldo, antes de compensar los renglones: lo que llegó de él se ofrece
 --           primero (trg_pagos_cerrado_recibido, §10.7) y no se come el saldo a favor aplicado.
+--           «-- 0048 (T15, ronda 2)»: en la revocación de la clienta, lo que llegó del saldo y del
+--           cargo se ofrece sin correo suelto (marca saskesita.recibido_sin_aviso): «Cancelaste tu
+--           compra», de la misma transacción, ya lo lista. Antes le llegaban dos por el mismo dinero.
 --         - «-- 0048 (T13)»: al pedido y al correo «Cancelamos tu pedido» llega una
 --           etiqueta fija por causa (proveedor y retraso, T&C 6.10 y 6.11), no p_motivo, que
 --           era texto libre del panel (cancelar_preventa_renglones y cancelar_preventa_producto
@@ -2505,6 +2547,7 @@ declare
   v_exc   uuid;      -- 0048 (T14)
   v_cerr  uuid[];    -- 0048 (T14)
   v_sin_prev boolean;  -- 0048 (T14)
+  v_marca text;        -- 0048 (T15, ronda 2)
   -- 0048 (T13): lo que lee la clienta en «Cancelamos tu pedido» es una etiqueta fija por causa
   -- (T&C 6.10 y 6.11); p_motivo es la nota interna del panel y solo va a la compensación.
   v_etiqueta text := case p_causa
@@ -2664,6 +2707,12 @@ begin
       -- mismo que cerraría _cerrar_envio_extra abajo, pero ANTES de compensar los renglones, por la
       -- misma razón). Lo que llegó de él lo ofrece trg_pagos_cerrado_recibido (§10.7) al cerrarlo, y
       -- también lo del saldo: el ciclo de abajo ya no encuentra nada nuevo (es idempotente).
+      -- 0048 (T15, ronda 2): en la revocación, sin correo suelto por ese dinero: «Cancelaste tu
+      -- compra» (_cancelacion_clienta, misma transacción) ya lo lista. La marca vale solo aquí.
+      v_marca := current_setting('saskesita.recibido_sin_aviso', true);
+      if p_causa = 'revocacion' then
+        perform set_config('saskesita.recibido_sin_aviso', 'on', true);
+      end if;
       with cerrados as (
         update public.pagos pg set cerrado_en = now(), cerrado_motivo = 'sistema'
          where pg.pedido_id = p_pedido_id and pg.estado = 'pendiente' and pg.cerrado_en is null
@@ -2673,9 +2722,11 @@ begin
                                      where c.pago_id = pg.id and c.estado_revision = 'en_revision')))
         returning pg.id, pg.concepto)
       select coalesce(array_agg(id order by id) filter (where concepto = 'saldo'), '{}') into v_cerr from cerrados;
+      perform set_config('saskesita.recibido_sin_aviso', coalesce(v_marca, ''), true);  -- 0048 (T15, ronda 2)
       foreach v_pago in array v_cerr loop
         perform public._compensar_recibido(p_pedido_id, v_pago,
-                  'Lo que llegó del saldo de una preventa que ya no se cobra', true);
+                  'Lo que llegó del saldo de una preventa que ya no se cobra',
+                  p_causa <> 'revocacion');  -- 0048 (T15, ronda 2): ídem
       end loop;
       v_pago := null;
     end if;
@@ -3076,6 +3127,10 @@ revoke all on function public._pagos_guarda() from public, anon, authenticated, 
 --         le ofreció de ese pago y lo topa con la bolsa: es idempotente, así que con el saldo que
 --         _vencer_preventa y _cancelar_renglones_preventa ya ofrecieron antes de compensar lo demás no
 --         hace nada. AFTER y por fila; quien cierra ya bloqueó pagos → pedido.
+--         Revisión de T15 (ronda 2): sin su correo suelto cuando quien cierra lo pide con la marca
+--         de la transacción saskesita.recibido_sin_aviso = 'on': la revocación de la clienta
+--         (_cancelar_renglones_preventa con causa «revocacion»), cuyo «Cancelaste tu compra» ya
+--         lista esta compensación (nace con el mismo creado_en). Así le llega un solo correo.
 create or replace function public._pagos_cerrado_recibido()
 returns trigger
 language plpgsql
@@ -3088,7 +3143,7 @@ begin
               when 'envio_extra' then 'Lo que llegó del envío aparte de lo de existencia, que ya no se cobra'
               when 'saldo' then 'Lo que llegó del saldo de una preventa que ya no se cobra'
               else 'Lo que llegó de un pago que se cerró sin aprobar' end,
-            true);
+            coalesce(current_setting('saskesita.recibido_sin_aviso', true), '') <> 'on');  -- 0048 (T15, ronda 2)
   return null;
 end;
 $$;

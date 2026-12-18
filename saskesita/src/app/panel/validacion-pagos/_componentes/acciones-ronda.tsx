@@ -208,8 +208,11 @@ export function AccionesRonda({
         {!compensar && reembolsoPorAnular > 0 ? (
           <p role="note" className="rounded border border-linea bg-rosa-suave p-2 text-xs text-tinta">
             Hay un reembolso por transferir de {pesos(reembolsoPorAnular)} de lo que ya llegó de este pago. Si lo
-            apruebas, ese reembolso se anula y el dinero pasa al pedido: no lo transfieras. Si ya lo transferiste,
-            márcalo primero como transferido en «Reembolsos».
+            apruebas, ese reembolso se anula y el dinero pasa al pedido
+            {/* Revisión de T15: «Reembolsos» es solo de la administradora; la auxiliar no puede entrar. */}
+            {esAdministradora
+              ? ": no lo transfieras. Si ya lo transferiste, márcalo primero como transferido en «Reembolsos»."
+              : ". Antes de aprobar, confirma con la administradora que no lo haya transferido; si ya lo transfirió, ella lo marca primero como transferido en «Reembolsos»."}
           </p>
         ) : null}
         <div className="flex flex-wrap gap-2">

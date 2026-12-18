@@ -429,7 +429,7 @@ describe("cancelado_plazo (transferencia)", () => {
       for (const tipo of ["compensacion_ofrecida", "compensacion_recordatorio"] as const) {
         const { texto } = correo(tipo, { compensaciones: [vencido], datos: { compensacion_id: "k1" } });
         expect(texto, tipo).toContain(
-          "Te devolvemos lo que ya nos habías transferido para el cargo anterior del envío aparte de tus piezas en existencia, que venció sin completarse. El envío aparte que volviste a pedir tiene un cargo nuevo, aparte de esta devolución.",
+          "Te devolvemos lo que ya nos habías transferido para el cargo anterior del envío aparte de tus piezas en existencia, que venció sin completarse. El envío que volviste a pedir tiene un cargo nuevo, independiente de esta devolución.",
         );
         expect(texto, tipo).not.toContain("ya no se cobra");
       }

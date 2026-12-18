@@ -51,7 +51,7 @@ const ENVIO_APARTE_NO_SE_COBRA =
  */
 const ENVIO_APARTE_VENCIDO =
   "Te devolvemos lo que ya nos habías transferido para el cargo anterior del envío aparte de tus piezas en existencia, que venció sin completarse. " +
-  "El envío aparte que volviste a pedir tiene un cargo nuevo, aparte de esta devolución.";
+  "El envío que volviste a pedir tiene un cargo nuevo, independiente de esta devolución.";
 const causa = (c: Compensacion) =>
   c.causa === "pago_incompleto" && c.pago_concepto === "envio_extra"
     ? c.pago_cerrado_motivo === "envio_extra_vencido"

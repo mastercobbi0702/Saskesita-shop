@@ -264,6 +264,20 @@ describe("AccionesRonda · aprobar con un reembolso de lo recibido «por transfe
     expect(texto(a)).toContain(AVISO);
   });
 
+  // Revisión de T15 (ronda 2): «Reembolsos» es solo de la administradora. A la auxiliar (quien aprueba en
+  // la carrera) no se le pide marcarlo ahí: se le pide confirmarlo con la administradora antes de aprobar.
+  it("a la auxiliar no la manda a «Reembolsos» (no puede entrar): la manda con la administradora", () => {
+    const ronda = () =>
+      montar(AccionesRonda, { fila, tardio: true, esAdministradora: false, motivoNoReactivable: null, reembolsoPorAnular: 300 });
+    let a = ronda();
+    pulsar(a, "✓ Reactivar");
+    a = ronda();
+    expect(texto(a)).toContain(
+      "Hay un reembolso por transferir de $300.00 de lo que ya llegó de este pago. Si lo apruebas, ese reembolso se anula y el dinero pasa al pedido. Antes de aprobar, confirma con la administradora que no lo haya transferido; si ya lo transfirió, ella lo marca primero como transferido en «Reembolsos».",
+    );
+    expect(texto(a)).not.toContain("márcalo primero");
+  });
+
   it("sin reembolso por transferir, o al compensar (no anula nada), no lo dice", () => {
     let a = montar(AccionesRonda, { fila, tardio: true, esAdministradora: true, motivoNoReactivable: null });
     pulsar(a, "✓ Reactivar");
