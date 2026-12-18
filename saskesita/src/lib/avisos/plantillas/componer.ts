@@ -51,6 +51,11 @@ export interface Compensacion {
   saldo_expira_en: string | null;
   /** B4-bis T15: concepto del pago del que salió (lo recibido de un envío aparte: «envio_extra»). */
   pago_concepto?: string | null;
+  /**
+   * B4-bis T15: por qué se cerró ese pago (pagos.cerrado_motivo). Con «envio_extra_vencido» el cargo
+   * anterior del envío aparte venció y, al pedirlo otra vez, nació uno nuevo.
+   */
+  pago_cerrado_motivo?: string | null;
 }
 export interface PedidoRender {
   id: string;

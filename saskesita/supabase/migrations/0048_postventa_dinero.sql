@@ -60,7 +60,10 @@
 --   lo transfieras» si ya estaba por transferir; la advertencia «no elijas» solo sale si
 --   el pedido de verdad se reactiva (_pedido_reactivable); lo recibido de una ronda
 --   posterior no baja si ya se ofreció (FALTANTE_INVALIDO); y una compensación manual
---   con el pedido vivo no toma lo recibido sin registrar (registrar_compensacion_manual).
+--   con el pedido vivo no toma lo recibido sin registrar de un pago que sigue abierto
+--   (registrar_compensacion_manual; lo de un pago cerrado ya se ofreció y no se resta
+--   dos veces). El correo de lo recibido de un cargo del envío aparte que venció dice
+--   que hay un cargo nuevo (pago_cerrado_motivo en _render_aviso_pedido).
 -- Redefine (desde su definición vigente, copiada completa): ajustar_inventario
 -- (0005), cancelar_pedido (0034), _bolsa, _compensaciones_tope,
 -- solicitar_devolucion, confirmar_recibido, registrar_devolucion_panel,
@@ -3133,9 +3136,12 @@ revoke all on function public._pedido_reactivable(uuid, uuid) from public, anon,
 
 -- §10.9 · registrar_compensacion_manual: copia COMPLETA de la 0036 (0036:8051-8114), con el cambio
 --         marcado «-- 0048 (T15)»: con el pedido vivo, lo recibido sin registrar (ronda de «monto
---         incompleto», §10.1) no se puede compensar a mano: ese dinero es del pago que sigue abierto y
---         aprobar_revision lo cuenta al aprobar el resto (se devolvería dos veces). El tope es Bp menos
---         ese dinero. Con el pedido cancelado, Bp como antes (lo recibido ya es de ella). Mismos permisos.
+--         incompleto», §10.1) de un pago que SIGUE ABIERTO (pendiente y sin cerrado_en) no se puede
+--         compensar a mano: aprobar_revision lo cuenta al aprobar el resto (se devolvería dos veces). El
+--         tope es Bp menos ese dinero, sin lo que ya se le ofreció de ese pago. Lo de un pago cerrado no
+--         se resta: ya nació como «pago_incompleto» (§10.7, _vencer_preventa), ya está en Kp y fuera de
+--         Bp; restarlo otra vez bloquearía un reclamo legítimo (revisión de T15). Con el pedido
+--         cancelado, Bp como antes (lo recibido ya es de ella). Mismos permisos.
 create or replace function public.registrar_compensacion_manual(
   p_pedido_id uuid, p_causa text, p_monto_de_pago numeric, p_opciones text[], p_nota text,
   p_reclamado_en timestamptz default null, p_devolucion_id uuid default null)
@@ -3183,8 +3189,18 @@ begin
   end if;
 
   select * into b from public._bolsa(v.id);
-  -- 0048 (T15): con el pedido vivo, sin lo recibido sin registrar (es del pago que sigue abierto).
-  if v_monto > b.bp - (case when v.estado <> 'cancelado' then public._recibido_sin_registrar(v.id) else 0 end) then
+  -- 0048 (T15): con el pedido vivo, sin lo recibido de un pago que sigue abierto y que todavía no se
+  -- le ofreció (lo de un pago cerrado ya está en Kp: no se resta dos veces).
+  if v_monto > b.bp - (case when v.estado <> 'cancelado' then coalesce((
+       select sum(greatest(public._recibido_de_pago(pg.id)
+                           - coalesce((select sum(k.monto_de_pago + k.monto_de_saldo)
+                                         from public.compensaciones k
+                                        where k.pago_id = pg.id and k.causa = 'pago_incompleto'
+                                          and k.estado not in ('cancelada', 'sin_efecto', 'propuesta')), 0),
+                           0))
+         from public.pagos pg
+        where pg.pedido_id = v.id and pg.estado = 'pendiente' and pg.cerrado_en is null), 0)
+                                  else 0 end) then
     raise exception 'BOLSA_EXCEDIDA';
   end if;
 
@@ -3478,7 +3494,9 @@ drop function if exists public.registrar_bonificacion(uuid, numeric, text);
 --        - «Cancelaste tu compra» y «Cancelamos tu pedido» listan las compensaciones que nacieron
 --          con la cancelación, con sus opciones reales, también «en efectivo» (C/H10).
 --        Y los marcados «-- 0048 (T15)»: el pedido lleva reactivable (al enviarse: ya incluye la
---        ventana del tardío), y cada compensación el concepto de su pago (pago_concepto).
+--        ventana del tardío), y cada compensación el concepto de su pago (pago_concepto) y por qué se
+--        cerró (pago_cerrado_motivo: con «envio_extra_vencido» el cargo anterior venció y al pedir otra
+--        vez el envío aparte nació uno nuevo, así que el correo no dice «ya no se cobra»).
 create or replace function public._render_aviso_pedido(p_aviso public.avisos)
 returns jsonb
 language plpgsql
@@ -3648,8 +3666,10 @@ begin
          'transferir_antes_de', c.transferir_antes_de, 'medio_devolucion', c.medio_devolucion,
          'clabe_ultimos4', cc.clabe_ultimos4, 'motivo_devolucion', c.motivo_devolucion,
          'saldo_expira_en', (select s.expira_en from public.saldos_a_favor s where s.id = c.saldo_id),
-         -- 0048 (T15): de qué pago es (lo recibido del envío aparte se nombra así en el correo).
-         'pago_concepto', (select pg.concepto from public.pagos pg where pg.id = c.pago_id))
+         -- 0048 (T15): de qué pago es (lo recibido del envío aparte se nombra así en el correo) y
+         -- por qué se cerró (el cargo del envío aparte que venció ya tiene uno nuevo).
+         'pago_concepto', (select pg.concepto from public.pagos pg where pg.id = c.pago_id),
+         'pago_cerrado_motivo', (select pg.cerrado_motivo from public.pagos pg where pg.id = c.pago_id))
          order by c.creado_en, c.causa = 'envio_no_prestado', c.id)
        from public.compensaciones c
        left join public.compensacion_cuentas cc on cc.compensacion_id = c.id

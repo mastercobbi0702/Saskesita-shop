@@ -1091,6 +1091,128 @@ describe.skipIf(!HAY_DB)("B4 T14 · lo recibido en un pago incompleto se devuelv
     expect(await bolsaCuadra(p.id)).toMatchObject({ ok: true });
   }, 180_000);
 
+  /** Compensación manual de la administradora (reclamo de paquetería del día anterior). */
+  const manualDe = (pedidoId: string, causa: "cancelacion_con_pago" | "paqueteria") => (monto: number) =>
+    jefa.sb.rpc("registrar_compensacion_manual", {
+      p_pedido_id: pedidoId,
+      p_causa: causa,
+      p_monto_de_pago: monto,
+      p_opciones: ["reembolso", "credito"],
+      p_nota: "Acordado con la clienta por WhatsApp",
+      // Un día atrás: el reloj del contenedor de la BD a veces va atrás del de la Mac (AVISO_FUTURO).
+      p_reclamado_en: causa === "paqueteria" ? new Date(Date.now() - 86_400_000).toISOString() : null,
+    });
+
+  // Revisión de T15: lo recibido de un pago CERRADO ya se le ofreció («pago_incompleto», en Kp y fuera
+  // de Bp). El tope no lo vuelve a restar: solo aparta lo de un pago que sigue abierto.
+  it("T15·5 · un pago cerrado y ya ofrecido no se resta dos veces: tras el «3i», la manual por Bp completo entra", async () => {
+    const { p, cargo, montoCargo } = await mixtoConCargo();
+    await conComprobante(cargo);
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    expect(datos<{ cerrado?: boolean }>(await rechazarAbierta(cargo, 1))).toMatchObject({ cerrado: true });
+    await ofrecidoDelCargo(p.id, cargo, montoCargo - 1);
+    expect(await recibidoSinRegistrar(p.id)).toBe(montoCargo - 1);
+
+    const { bp } = await bolsaCuadra(p.id);
+    expect(bp).toBeGreaterThan(0);
+    const manual = manualDe(p.id, "cancelacion_con_pago");
+    expect((await manual(bp + 1)).error?.message).toContain("BOLSA_EXCEDIDA");
+    const r = await manual(bp);
+    expect(r.error, r.error?.message).toBeNull();
+    expect(await bolsaCuadra(p.id)).toMatchObject({ bp: 0, ok: true });
+  }, 180_000);
+
+  it("T15·5 · mixto con el saldo incompleto que vence: lo de existencia sigue y su reclamo de paquetería toma Bp completo", async () => {
+    const p = await pedir([{ precio: 300 }, { precio: 1000, preventa: true }]);
+    await pagar(jefa, p.pagoId);
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    const pago = (await pagoSaldo(p.id))!.id as string;
+    await rechazar(pago, "monto_incompleto", 100);
+    const recibido = (await montoDe(pago)) - 100;
+    const res = await confirmado(async (c) => {
+      await vencerSaldo(pago, 4, c);
+      return vencerUno(p.id, pago, c);
+    });
+    expect(res).toBe("vencido");
+    expect((await pedidoDe(p.id)).estado).toBe("pagado");
+    // Lo que llegó del saldo ya se le ofreció (y el pago quedó cerrado).
+    const inc = vivas(await compensacionesDe(p.id)).filter((k) => k.causa === "pago_incompleto");
+    expect(inc.map((k) => [k.pago_id, k.monto_de_pago])).toEqual([[pago, recibido]]);
+
+    const { bp } = await bolsaCuadra(p.id);
+    expect(bp).toBeGreaterThan(0);
+    const reclamo = manualDe(p.id, "paqueteria");
+    expect((await reclamo(bp + 1)).error?.message).toContain("BOLSA_EXCEDIDA");
+    const r = await reclamo(bp);
+    expect(r.error, r.error?.message).toBeNull();
+    expect(await bolsaCuadra(p.id)).toMatchObject({ bp: 0, ok: true });
+  }, 180_000);
+
+  // Revisión de T15: pedir de nuevo el envío aparte con el cargo anterior vencido e incompleto cierra
+  // ese cargo (envio_extra_vencido) y en la misma llamada nace uno nuevo: el correo no puede decir
+  // «ese cargo ya no se cobra».
+  it("T15·1 · el cargo anterior vencido e incompleto: se ofrece lo que llegó y el correo dice que hay un cargo nuevo", async () => {
+    const { p, cargo, montoCargo } = await mixtoConCargo();
+    await rechazar(cargo, "monto_incompleto", 1);
+    await vencerPago(cargo, 1);
+    const nuevo = datos<{ pago_id: string; ya_existe?: boolean }>(
+      await DB.rpc("pedir_envio_existencia", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+    );
+    expect(nuevo.pago_id).not.toBe(cargo);
+    const [viejo] = await sql<{ cerrado_motivo: string | null }>(
+      "select cerrado_motivo from public.pagos where id = $1",
+      [cargo],
+    );
+    expect(viejo.cerrado_motivo).toBe("envio_extra_vencido");
+    expect(await montoDe(nuevo.pago_id)).toBe(montoCargo);
+
+    const inc = vivas(await compensacionesDe(p.id)).filter((k) => k.causa === "pago_incompleto");
+    expect(inc.map((k) => [k.pago_id, k.monto_de_pago, k.estado])).toEqual([
+      [cargo, montoCargo - 1, "esperando_eleccion"],
+    ]);
+    const texto = await correo(p.id, "compensacion_ofrecida");
+    expect(texto).not.toContain("ya no se cobra");
+    expect(texto).toContain(
+      "Te devolvemos lo que ya nos habías transferido para el cargo anterior del envío aparte de tus piezas en existencia, que venció sin completarse. El envío aparte que volviste a pedir tiene un cargo nuevo, aparte de esta devolución.",
+    );
+    expect(texto).toContain(`• Reembolso por transferencia de ${pesos(montoCargo - 1)}`);
+    expect(await bolsaCuadra(p.id)).toMatchObject({ ok: true });
+  }, 180_000);
+
+  it("T15·1 · ya cancelado, cerrar sin aviso el comprobante tardío del cargo incompleto no ofrece otra vez lo que llegó", async () => {
+    const { p, cargo, montoCargo } = await mixtoConCargo();
+    await rechazar(cargo, "monto_incompleto", 1);
+    const r = await jefa.sb.rpc("cancelar_pedido_panel", { p_pedido_id: p.id, p_motivo: CAUSA_PRUEBA });
+    expect(r.error, r.error?.message).toBeNull();
+    const antes = vivas(await compensacionesDe(p.id));
+    const b0 = await bolsaCuadra(p.id);
+    // La cancelación ya devolvió todo, también lo que llegó del cargo (está en R).
+    expect(b0).toMatchObject({ bp: 0, ok: true });
+    expect(antes.reduce((s, k) => s + k.monto_de_pago, 0)).toBe(b0.r);
+    expect(b0.r).toBeGreaterThanOrEqual(montoCargo - 1);
+    const [g0] = await sql<{ cerrado_en: string | null }>("select cerrado_en from public.pagos where id = $1", [cargo]);
+    expect(g0.cerrado_en).toBeNull();
+
+    // Llega un comprobante tardío del cargo y la administradora lo cierra sin aviso (0047): el cargo
+    // se cierra y el trigger no ofrece nada nuevo.
+    await conComprobante(cargo);
+    const ofertas0 = (await avisosDe(p.id)).filter((a) => a.tipo === "compensacion_ofrecida").length;
+    datos(
+      await jefa.sb.rpc("cerrar_revision_sin_aviso", {
+        p_pago_id: cargo,
+        p_motivo: "duplicado",
+        p_nota: "Es el mismo comprobante que ya revisamos",
+      }),
+    );
+    const [g] = await sql<{ cerrado_en: string | null }>("select cerrado_en from public.pagos where id = $1", [cargo]);
+    expect(g.cerrado_en).not.toBeNull();
+    expect(vivas(await compensacionesDe(p.id)).map((k) => [k.id, k.monto_de_pago])).toEqual(
+      antes.map((k) => [k.id, k.monto_de_pago]),
+    );
+    expect((await avisosDe(p.id)).filter((a) => a.tipo === "compensacion_ofrecida")).toHaveLength(ofertas0);
+    expect(await bolsaCuadra(p.id)).toMatchObject({ bp: 0, ok: true });
+  }, 180_000);
+
   it("T15 · I7: ningún pedido de esta corrida devuelve de más ni deja la bolsa negativa", async () => {
     expect(await i7Rotos()).toEqual([]);
   });
