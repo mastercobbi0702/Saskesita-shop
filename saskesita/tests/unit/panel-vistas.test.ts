@@ -302,14 +302,16 @@ describe("AccionesRonda · «Cuánto falta» mayor que 0 y menor que el total de
     return ronda();
   }
 
-  it.each(["500", "600"])("faltante de $%s (igual o mayor que el total): avisa y no rechaza", async (falta) => {
+  // 499.999 se redondea a centavos como la BD (500.00, igual que el total): el panel lo para antes.
+  it.each(["500", "600", "499.999"])("faltante de $%s (igual o mayor que el total): avisa y no rechaza", async (falta) => {
     const a = await rechazarConFaltante(falta);
     expect(error(a)).toBe(MAYOR);
     expect(acciones.rechazarRevisionAction).not.toHaveBeenCalled();
   });
 
-  it("faltante de 0: pide escribir cuánto falta y no rechaza", async () => {
-    const a = await rechazarConFaltante("0");
+  // 0.004 en centavos es 0: la BD daría FALTANTE_INVALIDO; el panel pide escribir cuánto falta.
+  it.each(["0", "0.004"])("faltante de %s: pide escribir cuánto falta y no rechaza", async (falta) => {
+    const a = await rechazarConFaltante(falta);
     expect(error(a)).toBe("Escribe cuánto falta.");
     expect(acciones.rechazarRevisionAction).not.toHaveBeenCalled();
   });

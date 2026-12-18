@@ -356,6 +356,16 @@ describe("«Mi pedido» · monto incompleto con intentos (B3-bis T22)", () => {
     expect(h).toContain("CLABE");
   });
 
+  it("saldo de preventa: el título pide liquidar solo lo que falta, igual que «Transfiere»", () => {
+    const h = html({
+      estado: "preventa_anticipo", paso: "liquidar", tipo: "preventa", datos_bancarios: BANCO,
+      pago: conFaltante({ concepto: "saldo", monto: 500 }),
+    });
+    expect(h).toContain("¡Llegó! Liquida $100.00");
+    expect(h).toMatch(/Transfiere <b[^>]*>\$100\.00<\/b>/);
+    expect(h).not.toContain("$500.00");
+  });
+
   it("sin faltante (rechazo común) sigue pidiendo el total", () => {
     const h = html({ pago: pago(2), datos_bancarios: BANCO });
     expect(h).toMatch(/Transfiere <b[^>]*>\$1,050\.00<\/b>/);

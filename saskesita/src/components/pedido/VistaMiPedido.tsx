@@ -9,6 +9,7 @@ import { pesos } from "@/lib/formato";
 import { presentacionEstado } from "@/lib/mi-pedido/estado-pedido";
 import { lineaDeTiempo } from "@/lib/mi-pedido/linea-tiempo";
 import { momentoDePaso } from "@/lib/mi-pedido/momento";
+import { porPagarAhora } from "@/lib/mi-pedido/reglas";
 import type { MiPedido } from "@/lib/mi-pedido/tipos";
 import { fechaDia, mesAnio } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
@@ -176,7 +177,8 @@ export function VistaMiPedido({
             {faltaPagar ? (
               <div className="flex items-center justify-between py-1.5">
                 <dt className="text-gris">Por pagar ahora</dt>
-                <dd className="font-serif text-tinta">{pesos(t.por_pagar_ahora)}</dd>
+                {/* B3-bis T22: con dinero de menos, lo mismo que pide «Lo que sigue» (solo lo que falta). */}
+                <dd className="font-serif text-tinta">{pesos(mi.pago ? porPagarAhora(mi.pago) : t.por_pagar_ahora)}</dd>
               </div>
             ) : null}
             <div className="mt-4 flex flex-wrap gap-x-1 border-t border-linea pt-3 text-[13px]">

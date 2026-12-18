@@ -83,6 +83,22 @@ describe("«Por pagar ahora» (F12)", () => {
     } as MiPedido;
     expect(html(contraEntrega)).not.toContain("Por pagar ahora");
   });
+
+  // B3-bis T22: con el último rechazo de «monto incompleto», el resumen pide lo mismo que
+  // «Lo que sigue» (solo lo que falta), no el total otra vez.
+  it("con el último comprobante rechazado por monto incompleto, es solo lo que falta", () => {
+    const conFaltante = {
+      ...base,
+      pago: pago({
+        rondas_previas: [
+          { ronda: 1, estado: "rechazado", motivo_rechazo: "Llegaron $950.", revisado_en: "2026-11-29T10:00:00Z", faltante: 100 },
+        ],
+      }),
+    } as MiPedido;
+    const t = html(conFaltante);
+    expect(t).toMatch(/Por pagar ahora<\/dt><dd[^>]*>\$100\.00<\/dd>/);
+    expect(t).not.toMatch(/Por pagar ahora<\/dt><dd[^>]*>\$1,050\.00<\/dd>/);
+  });
 });
 
 describe("«Pagar ahora» de Mercado Pago (3h, C-005)", () => {

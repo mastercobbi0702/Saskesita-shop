@@ -149,7 +149,8 @@ describe.skipIf(!HAY_DB)("3b · rechazar_revision y cerrar_revision_sin_aviso", 
     const monto = Number((await pagoDe(p.pagoId)).monto);
     const antes = (await pagoDe(p.pagoId)).vence_en;
 
-    for (const faltante of [monto, monto + 50]) {
+    // La BD redondea a centavos antes de comparar: 0.004 queda en 0 y monto − 0.001 en el total.
+    for (const faltante of [monto, monto + 50, 0.004, monto - 0.001]) {
       const r = await rechazar(aux, p.pagoId, {
         p_motivo: "Llegó menos de lo esperado",
         p_tipo: "monto_incompleto",

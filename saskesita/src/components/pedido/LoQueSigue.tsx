@@ -4,7 +4,7 @@ import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { pesos } from "@/lib/formato";
 import type { MiPedido, PagoMiPedido, PasoMiPedido } from "@/lib/mi-pedido/tipos";
-import { haVencido, ofreceMixto } from "@/lib/mi-pedido/reglas";
+import { faltanteDe, haVencido, ofreceMixto, porPagarAhora } from "@/lib/mi-pedido/reglas";
 import { fechaHoraCentro, masDias } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
 import BotonCopiar from "./BotonCopiar";
@@ -154,12 +154,17 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
   const limite = !enRevision && !pago.puede_subir && pago.motivo_no_subir === "LIMITE_COMPROBANTES";
   if (!enRevision && !pago.puede_subir && !limite) return null;
 
+  // Si el último rechazo fue de «monto incompleto», dice cuánto falta (§4.6), como el correo: sin
+  // poder subir, solo eso (B3-bis T21); con intentos, que suba el comprobante del resto (B3-bis T22).
+  const faltante = faltanteDe(pago);
+  // B3-bis T22: con dinero de menos se le pide solo lo que falta, no el total otra vez.
+  const porPagar = porPagarAhora(pago);
   const titulo = enRevision
     ? "Comprobante en revisión"
     : mi.estado === "cancelado"
       ? "¿Ya habías transferido?"
       : pago.concepto === "saldo"
-        ? `¡Llegó! Liquida ${pesos(pago.monto)}`
+        ? `¡Llegó! Liquida ${pesos(porPagar)}`
         : pago.concepto === "envio_extra"
           ? "Paga el envío de tus piezas en existencia"
           : "Completa tu transferencia";
@@ -170,11 +175,6 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
     mi.cancelacion?.origen === "plazo"
       ? "si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor."
       : "te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.";
-  // Si el último rechazo fue de «monto incompleto», dice cuánto falta (§4.6), como el correo: sin
-  // poder subir, solo eso (B3-bis T21); con intentos, que suba el comprobante del resto (B3-bis T22).
-  const faltante = ultima?.estado === "rechazado" ? Number(ultima.faltante ?? 0) : 0;
-  // B3-bis T22: con dinero de menos se le pide solo lo que falta, no el total otra vez.
-  const porPagar = faltante > 0 ? faltante : pago.monto;
   // Sin intentos (3 rechazos u 8 comprobantes) ya no se le pide subir otro (A/H3).
   const rechazo = [
     faltante > 0

@@ -102,7 +102,8 @@ export function AccionesRonda({
   }
 
   function rechazar() {
-    const falta = Number(faltante);
+    // En centavos, como la BD (round(p_faltante, 2)): 0.004 es 0 y 499.999 es 500.00.
+    const falta = Math.round(Number(faltante) * 100) / 100;
     if (motivo.trim().length < 5) return avisar("Escribe el motivo (5 caracteres o más).");
     if (incompleto && !(falta > 0)) return avisar("Escribe cuánto falta.");
     // B3-bis T22: si falta todo el pago o más, no es «monto incompleto» (la BD da FALTANTE_INVALIDO).
