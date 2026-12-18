@@ -41,6 +41,11 @@ const SE_REPONE_EN_CAMINO =
 // B4 T3 (T2 §3): contra entrega en camino sin cobro: cancelar_pedido_panel da de baja lo que salió.
 const BAJA_EN_CAMINO =
   "Se libera lo apartado. El paquete ya salió: la pieza deja de contar en el inventario; cuando vuelva, regístralo en «Paquete por volver».";
+// B4 T10 (C/H8): mixto atrasado con lo de existencia ya enviado (el pedido sigue esperando la preventa).
+const EXISTENCIA_EN_CAMINO =
+  "Lo de existencia ya salió: esas piezas vuelven al inventario cuando regresen y lo registres en «Paquete por volver».";
+const EXISTENCIA_ENTREGADA =
+  "Lo de existencia ya se entregó: para cancelar todo, la clienta las devuelve (regístralo en Reembolsos) y la preventa se cancela aparte.";
 
 /** «AAAA-MM-DDThh:mm» de este minuto en la hora del navegador (para un `datetime-local`). */
 export function ahoraLocal(): string {
@@ -58,6 +63,10 @@ export function ahoraLocal(): string {
  * - En camino (enviado o en reparto) solo la administradora, con causa 7.3 o
  *   7.4 y siempre con la constancia; «La clienta canceló» no aplica.
  * - «La clienta canceló»: avisó por WhatsApp o correo («Cancelar mi compra», L1).
+ * - Mixto atrasado con lo de existencia ya enviado (B4 T10, C/H8): esas piezas
+ *   van en camino, así que la tienda cancela como en camino (7.3 o 7.4, solo la
+ *   administradora); ya entregadas, no cancela (van por la devolución). En los
+ *   dos casos «La clienta canceló…» sigue, solo para la preventa (T&C 8.2).
  * Las dos se bloquean con una ronda en revisión (COMPROBANTE_POR_REVISAR).
  */
 export function CancelarPedido({
@@ -71,6 +80,7 @@ export function CancelarPedido({
   conPreventa = false,
   contraEntregaSinCobro = false,
   recibidoParcial = 0,
+  existencia = null,
 }: {
   pedidoId: string;
   rondaEnRevision: boolean;
@@ -88,6 +98,8 @@ export function CancelarPedido({
   contraEntregaSinCobro?: boolean;
   /** Lo que ya transfirió en rondas rechazadas por «monto incompleto» (no cuenta como pagado). */
   recibidoParcial?: number;
+  /** B4 T10: lo de existencia de un mixto atrasado ya salió («en_camino») o ya lo recibió («entregada»). */
+  existencia?: null | "en_camino" | "entregada";
 }) {
   const id = useId();
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
@@ -123,15 +135,27 @@ export function CancelarPedido({
   // En camino solo la administradora (B4 T3): a la auxiliar no se le muestra nada.
   if (enCamino && !esAdministradora) return null;
 
+  // B4 T10: con lo de existencia en camino, la tienda cancela como en camino (7.3 o 7.4).
+  const fuera = enCamino || existencia === "en_camino";
   // Con dinero recibido (aprobado o de un pago incompleto) solo la administradora, como en la BD.
   const conDineroParcial = recibidoParcial > 0;
-  const tiendaPuede = (!conPagoAprobado && !conDineroParcial) || esAdministradora;
-  const queSePasa = !enCamino ? SE_REPONE : contraEntregaSinCobro ? BAJA_EN_CAMINO : SE_REPONE_EN_CAMINO;
+  const tiendaPuede =
+    existencia !== "entregada" && (fuera ? esAdministradora : (!conPagoAprobado && !conDineroParcial) || esAdministradora);
+  const queSePasa =
+    existencia === "en_camino"
+      ? EXISTENCIA_EN_CAMINO
+      : !enCamino
+        ? SE_REPONE
+        : contraEntregaSinCobro
+          ? BAJA_EN_CAMINO
+          : SE_REPONE_EN_CAMINO;
   const pideConstancia = conPagoAprobado && destino !== "ofrecer_eleccion";
   // En camino siempre hace falta lo que eligió la clienta (7.3 o 7.4), aunque no haya pagos.
-  const pideEleccion = enCamino || (pideConstancia && destino !== "fuera_del_sitio");
-  const pideNota = enCamino || pideConstancia;
-  const causas = enCamino ? CAUSAS_EN_CAMINO : CAUSAS_ANTES_DEL_ENVIO;
+  const pideEleccion = fuera || (pideConstancia && destino !== "fuera_del_sitio");
+  const pideNota = fuera || pideConstancia;
+  const causas = fuera ? CAUSAS_EN_CAMINO : CAUSAS_ANTES_DEL_ENVIO;
+  // B4 T10 (T&C 8.2): con lo de existencia fuera, la clienta solo cancela la preventa.
+  const soloLaPreventa = existencia !== null && preventaIds.length > 0;
   const campo = (sufijo: string) => `${id}-${sufijo}`;
 
   function abrir(m: "tienda" | "clienta") {
@@ -144,11 +168,11 @@ export function CancelarPedido({
       avisar("Elige la causa de la cancelación.");
       return;
     }
-    if (enCamino && nota.trim().length < 5) {
+    if (fuera && nota.trim().length < 5) {
       avisar("Copia lo que eligió la clienta (mínimo 5 letras).");
       return;
     }
-    if (enCamino && !coincide) {
+    if (fuera && !coincide) {
       avisar("Confirma que el teléfono del mensaje coincide con el del pedido.");
       return;
     }
@@ -194,7 +218,7 @@ export function CancelarPedido({
           avisadoEn: new Date(fechaHora || ahoraLocal()).toISOString(),
           telefonoCoincide: coincide,
           nota,
-          itemIds: soloPreventa ? preventaIds : null,
+          itemIds: soloPreventa || soloLaPreventa ? preventaIds : null,
         }),
       "¿Registrar que la clienta canceló? Ella elegirá qué hacer con su dinero.",
     );
@@ -203,10 +227,14 @@ export function CancelarPedido({
   if (modo === null) {
     return (
       <div className="space-y-2">
-        {tiendaPuede ? (
+        {existencia === "entregada" ? (
+          <p className="text-xs text-gris">{EXISTENCIA_ENTREGADA}</p>
+        ) : tiendaPuede ? (
           <button type="button" className={`w-full ${CLASES.peligro}`} onClick={() => abrir("tienda")}>
             ✕ Cancelar pedido
           </button>
+        ) : fuera ? (
+          <p className="text-xs text-gris">Lo de existencia ya salió: solo la administradora puede cancelar el pedido.</p>
         ) : (
           <p className="text-xs text-gris">
             {conPagoAprobado
@@ -348,7 +376,7 @@ export function CancelarPedido({
           {pideNota ? (
             <div>
               <label htmlFor={campo("nota")} className={CLASES.etiqueta}>
-                {destino === "fuera_del_sitio" && !enCamino ? "Cómo se resolvió" : "Qué te dijo (copia su mensaje)"}
+                {destino === "fuera_del_sitio" && !fuera ? "Cómo se resolvió" : "Qué te dijo (copia su mensaje)"}
               </label>
               <textarea
                 id={campo("nota")}
@@ -450,7 +478,9 @@ export function CancelarPedido({
               onChange={(e) => setNota(e.target.value)}
             />
           </div>
-          {preventaIds.length > 0 ? (
+          {soloLaPreventa ? (
+            <p className="text-xs text-gris">Lo de existencia ya salió: aquí solo se cancela la preventa.</p>
+          ) : preventaIds.length > 0 ? (
             <fieldset className="space-y-1 text-xs text-gris">
               <legend className={CLASES.etiqueta}>Qué cancela</legend>
               <label className="flex items-center gap-2">

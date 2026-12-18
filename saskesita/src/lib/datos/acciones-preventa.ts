@@ -115,6 +115,17 @@ export async function enviarLoDeExistenciaAction(e: {
   return r;
 }
 
+/**
+ * «Lo de existencia ya se entregó» (B4 T10, C/H8; D12): fija `existencia_entregada_en` si la
+ * clienta no tocó «Ya las recibí»; desde ahí corren sus 5 días hábiles para devolver esas piezas.
+ * Idempotente. No encola avisos (D13: «Mi pedido» muestra la fecha) ni toca el catálogo.
+ */
+export async function marcarExistenciaEntregadaAction(pedidoId: string): Promise<ResultadoPanel> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  return resolverRpc(await supabase.rpc("marcar_existencia_entregada", { p_pedido_id: pedidoId }));
+}
+
 // ---------------------------------------------------------------------------
 // Fase 5 · pantalla «Preventas» (spec preventas §3 a §6). El rol lo revisa la BD
 // en cada RPC; «Cerrar ahora» y «Pasar a existencia» escriben en productos con la

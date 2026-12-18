@@ -13,14 +13,19 @@
 -- - §2 · Inventario (FX-06, P9): ajustar_inventario no recorta en silencio y
 --   la bitácora guarda lo que de verdad se aplicó (D14). Cancelar en camino ya
 --   no repone: se repone al registrar que el paquete volvió o no volvió
---   (registrar_regreso_paquete, paquetes_por_volver; D11).
+--   (registrar_regreso_paquete, paquetes_por_volver; D11). Lo mismo con lo de
+--   existencia ya enviado de un mixto que espera la preventa (C/H8): no se
+--   repone al cancelar y «Paquete por volver» muestra su guía.
 -- - §3 · C/H17: cancelar_pedido_panel con causas cerradas (D9); en camino
 --   solo la administradora; la nota interna nunca llega al correo; paquete
---   perdido con reembolso (D10).
+--   perdido con reembolso (D10). Un mixto con lo de existencia ya enviado se
+--   cancela como en camino (C/H8) y, ya entregado eso, ya no se cancela.
 -- - §4 · C/H3 y C/H8: recibir una devolución con descuento por daño
 --   demostrable con fotos (D1, D2, D4, D5, D6); rechazo con «no_procede» y
 --   regreso de las piezas a cargo de la tienda (D3); devolver la existencia
---   de un pedido mixto atrasado (existencia_entregada_en, D12, D13).
+--   de un pedido mixto atrasado (existencia_entregada_en, D12, D13): solo
+--   esas piezas, con 5 días hábiles desde que la clienta las recibió («Ya las
+--   recibí» o marcar_existencia_entregada, función nueva del panel).
 -- - §5 · C/H5: la bonificación es un pago aparte, fuera de la bolsa, de al
 --   menos el 20 % y como máximo el 100 % de lo pagado (D8). La bolsa y su tope
 --   cuentan además lo retenido por un descuento por daño (C/H3): no se devuelve
@@ -112,6 +117,13 @@ end $$;
 -- escritura directa del personal no la toca (lista blanca de
 -- _pedidos_escritura_directa, 0037).
 alter table public.pedidos add column if not exists regreso_pendiente_desde timestamptz;
+
+-- T10 (C/H8; D12): cuándo recibió la clienta lo de existencia de un pedido mixto
+-- atrasado (A.1.1), que sigue esperando la preventa. Desde ahí corren sus 5 días
+-- hábiles para devolver esas piezas (T&C 8.1). La fijan «Ya las recibí»
+-- (confirmar_recibido, §4.7) o el panel (marcar_existencia_entregada, §4.8);
+-- la escritura directa del personal no la toca (lista blanca de la 0037).
+alter table public.pedidos add column if not exists existencia_entregada_en timestamptz;
 
 -- T4 (C/H3; T&C 8.4 y 8.5): «solo podemos descontar el daño que podamos
 -- demostrar». El descuento de una devolución va con su motivo y de 1 a 4 fotos
@@ -278,6 +290,13 @@ grant execute on function public.ajustar_inventario(uuid, int, text, text) to au
 --        (0046), y en camino solo llega desde cancelar_pedido_panel (§3).
 --        _cancelar_pedido_interno (0046) no se toca: sus llamadores (la clienta
 --        antes del envío y el retraso de preventa) nunca ven estados en camino.
+--        T10 (C/H8): lo de existencia de un mixto atrasado que ya salió
+--        (existencia_enviada_en, el pedido sigue esperando la preventa) también
+--        está fuera: esas piezas no se reponen al cancelar y el pedido queda
+--        con la marca; lo demás (la preventa liquidada) se repone como siempre.
+--        _cancelar_pedido_interno tampoco las ve: la clienta no cancela todo con
+--        lo de existencia fuera (SOLO_PREVENTA_CANCELABLE, 0036) y el retraso
+--        solo cae completo si ya no queda nada de existencia vivo.
 create or replace function public.cancelar_pedido(p_pedido_id uuid, p_motivo text)
 returns jsonb
 language plpgsql
@@ -288,6 +307,8 @@ declare
   v_estado    public.estado_pedido;
   v_sostiene  boolean;
   v_en_camino boolean;  -- 0048
+  v_ex_fuera  boolean;  -- 0048 (T10)
+  v_ex_env    timestamptz;  -- 0048 (T10)
   v_cliente   uuid;
   v_saldo_ap  numeric;
   v_cupon     uuid;
@@ -295,8 +316,8 @@ declare
 begin
   if not public.es_admin() then raise exception 'NO_AUTORIZADO'; end if;
 
-  select estado, cliente_id, saldo_aplicado, cupon_id
-    into v_estado, v_cliente, v_saldo_ap, v_cupon
+  select estado, cliente_id, saldo_aplicado, cupon_id, existencia_enviada_en  -- 0048 (T10): existencia_enviada_en
+    into v_estado, v_cliente, v_saldo_ap, v_cupon, v_ex_env
     from public.pedidos where id = p_pedido_id for update;
   if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
 
@@ -306,6 +327,12 @@ begin
 
   -- 0048: con el paquete en camino la pieza está fuera; se repone cuando vuelva.
   v_en_camino := v_estado in ('enviado', 'en_reparto');
+  -- 0048 (T10): lo de existencia que ya salió en un mixto que espera la preventa (el mismo
+  --       criterio de _recibir_devolucion) y que nadie ha devuelto (renglón vivo).
+  v_ex_fuera := v_ex_env is not null
+    and v_estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion')
+    and exists (select 1 from public.pedido_items i
+                 where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa);
 
   v_sostiene := v_estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo')
     and not exists (select 1 from public.pagos
@@ -329,7 +356,13 @@ begin
       select mi.variante_id,
              -sum(mi.delta) filter (where mi.motivo = 'venta_web')
                - coalesce(sum(mi.delta) filter (where mi.motivo = 'ajuste'
-                   and mi.nota = 'reposicion_cancelacion'), 0) as a_reponer
+                   and mi.nota = 'reposicion_cancelacion'), 0)
+               -- 0048 (T10): menos lo de existencia que sigue fuera (vuelve con registrar_regreso_paquete).
+               - case when v_ex_fuera
+                      then coalesce((select sum(i.cantidad) from public.pedido_items i
+                                      where i.pedido_id = p_pedido_id and i.variante_id = mi.variante_id
+                                        and i.cancelado_en is null and not i.es_preventa), 0)
+                      else 0 end as a_reponer
         from public.movimientos_inventario mi
         where mi.pedido_id = p_pedido_id and mi.variante_id is not null
         group by mi.variante_id
@@ -354,7 +387,8 @@ begin
          cancelado_por = auth.uid(),
          cancelado_en = now(),
          -- 0048: el paquete por volver (en el mismo update que cancela).
-         regreso_pendiente_desde = case when v_en_camino then now() else regreso_pendiente_desde end
+         -- 0048 (T10): también lo de existencia que ya salió.
+         regreso_pendiente_desde = case when v_en_camino or v_ex_fuera then now() else regreso_pendiente_desde end
    where id = p_pedido_id;
 
   return jsonb_build_object('ok', true);
@@ -446,7 +480,9 @@ grant execute on function public.registrar_regreso_paquete(uuid, boolean, text) 
 
 -- §2.4 · paquetes_por_volver (nueva): los pedidos cancelados en camino cuyo
 --        regreso falta registrar, del más viejo al más nuevo. `piezas` es lo
---        que «Ya volvió» devolvería al inventario (la cuenta de §2.3).
+--        que «Ya volvió» devolvería al inventario (la cuenta de §2.3). T10: en
+--        un mixto cancelado con lo de existencia fuera, la guía es la de ese
+--        paquete (guia_existencia; la del pedido no existe todavía).
 create or replace function public.paquetes_por_volver()
 returns table(pedido_id uuid, numero text, cancelado_en timestamptz,
               regreso_pendiente_desde timestamptz, guia text, piezas int)
@@ -458,7 +494,8 @@ as $$
 begin
   if not public.es_personal('{administradora,auxiliar,almacen}') then raise exception 'ROL_INSUFICIENTE'; end if;
   return query
-    select p.id, p.numero, p.cancelado_en, p.regreso_pendiente_desde, p.guia_tracking,
+    select p.id, p.numero, p.cancelado_en, p.regreso_pendiente_desde,
+           coalesce(p.guia_tracking, p.guia_existencia),  -- T10
            coalesce((select sum(x.a_reponer)
                        from (select (- coalesce(sum(mi.delta) filter (where mi.motivo = 'venta_web'
                                          or (mi.motivo = 'ajuste' and mi.nota = 'en_camino_cancelado')), 0)
@@ -505,6 +542,13 @@ grant execute on function public.paquetes_por_volver() to authenticated;
 --          aprobar: no está en R (_bolsa solo suma pagos aprobados). Con él,
 --          cancela solo la administradora y la bitácora anota cuánto llegó
 --          (recibido_sin_registrar); devolverlo es de la tarea del dinero.
+--        - T10 (C/H8): en un mixto atrasado con lo de existencia ya enviado
+--          (sigue esperando la preventa), esas piezas están en camino: solo
+--          valen las causas 7.3 y 7.4, con las mismas reglas, y cancelar_pedido
+--          (§2.2) no las repone hasta que vuelvan. Ya entregadas
+--          (existencia_entregada_en), no se cancela desde aquí, igual que un
+--          entregado: esas piezas van por la devolución y la preventa por la
+--          zona Preventa o por la cancelación de la clienta (T&C 8.2).
 drop function if exists public.cancelar_pedido_panel(uuid, text, text, jsonb);
 create or replace function public.cancelar_pedido_panel(
   p_pedido_id uuid,
@@ -524,6 +568,7 @@ declare
   v_etiqueta text;                                    -- 0048: lo que llega a la clienta
   v_nota_int text := nullif(btrim(coalesce(p_nota_interna, '')), '');  -- 0048
   v_en_camino boolean;                                -- 0048
+  v_ex_fuera boolean;                                 -- 0048 (T10)
   v_admin    uuid;                                    -- 0048
   v_actual   int;                                     -- 0048
   v_reserv   int;                                     -- 0048
@@ -562,7 +607,9 @@ begin
   perform 1 from public.pagos
    where pedido_id = p_pedido_id and estado = 'pendiente'
    order by id for update;
-  select id, estado, metodo_pago into v_ped
+  select id, estado, metodo_pago,
+         existencia_enviada_en, existencia_entregada_en  -- 0048 (T10)
+    into v_ped
     from public.pedidos where id = p_pedido_id for update;
   if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
   if v_ped.estado = 'cancelado' then
@@ -571,8 +618,19 @@ begin
   -- Un entregado solo se cancela al recibir la devolución (T20, 3e).
   if v_ped.estado = 'entregado' then raise exception 'PEDIDO_ESTADO_NO_VALIDABLE'; end if;
 
+  -- 0048 (T10): lo de existencia que ya salió en un mixto que espera la preventa (el criterio
+  --       de cancelar_pedido, §2.2). Ya entregado, como un entregado: va por la devolución.
+  v_ex_fuera := v_ped.existencia_enviada_en is not null
+    and v_ped.estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion')
+    and exists (select 1 from public.pedido_items i
+                 where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa);
+  if v_ex_fuera and v_ped.existencia_entregada_en is not null then
+    raise exception 'PEDIDO_ESTADO_NO_VALIDABLE';
+  end if;
+
   -- 0048: cada causa vale solo en su momento (T&C 9.1 antes del envío; 7.3 y 7.4 en camino).
-  v_en_camino := v_ped.estado in ('enviado', 'en_reparto');
+  -- 0048 (T10): lo de existencia en camino también es «en camino».
+  v_en_camino := v_ped.estado in ('enviado', 'en_reparto') or v_ex_fuera;
   if v_en_camino <> (v_causa in ('paquete_perdido', 'paquete_regreso')) then
     raise exception 'CAUSA_NO_APLICA';
   end if;
@@ -1191,13 +1249,341 @@ $$;
 revoke all on function public.rechazar_devolucion(uuid, text, text) from public, anon, authenticated;
 grant execute on function public.rechazar_devolucion(uuid, text, text) to authenticated;
 
+-- §4.5 · solicitar_devolucion: copia COMPLETA de la 0036 (0036:6788-6859), con
+--        los cambios marcados «-- 0048:» (T10, C/H8; T&C 8.1 y 8.2; D12). Un
+--        pedido mixto atrasado con lo de existencia ya enviado se queda
+--        esperando la preventa (preventa_anticipo, y con la reversa de la pena
+--        por_validar, pagado o en_preparacion: el criterio de
+--        _recibir_devolucion, §4.1). Antes ahí «Quiero devolverlo» daba
+--        PEDIDO_CERRADO:
+--        - se puede devolver lo de existencia, solo eso (sin piezas elegidas
+--          son las de existencia vivas; la preventa se cancela, no se devuelve:
+--          OPCION_NO_DISPONIBLE);
+--        - los 5 días hábiles corren desde existencia_entregada_en, abiertos
+--          mientras no haya fecha (como entregado_en, COH-08);
+--        - un mixto que espera la preventa sin lo de existencia enviado
+--          responde EXISTENCIA_NO_ENVIADA (todavía no hay qué devolver).
+--        Cuando sale la preventa (enviado), todo el pedido sigue entregado_en.
+--        Mismos permisos (0036:6858-6859).
+create or replace function public.solicitar_devolucion(
+  p_numero text, p_token text, p_auth_uid uuid, p_codigo text, p_item_ids uuid[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc     record;
+  v         public.pedidos;
+  v_dev     uuid;
+  v_avisado timestamptz;
+  v_espera  boolean;  -- 0048 (T10)
+  v_exist   uuid[];   -- 0048 (T10)
+begin
+  perform public._solo_servidor();
+  p_item_ids := nullif(p_item_ids, '{}');
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+
+  v := public._bloquear_pedido(v_acc.pedido_id);
+  -- 0048 (T10): lo de existencia ya salió y el pedido sigue esperando la preventa.
+  v_espera := v.existencia_enviada_en is not null
+              and v.estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion');
+  if v.estado not in ('enviado', 'en_reparto', 'entregado') and not v_espera then
+    -- 0048 (T10): un mixto que espera la preventa: lo de existencia todavía no sale.
+    if v.estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion')
+       and exists (select 1 from public.pedido_items i
+                    where i.pedido_id = v.id and i.cancelado_en is null and i.es_preventa)
+       and exists (select 1 from public.pedido_items i
+                    where i.pedido_id = v.id and i.cancelado_en is null and not i.es_preventa) then
+      return jsonb_build_object('ok', false, 'error', 'EXISTENCIA_NO_ENVIADA');
+    end if;
+    return jsonb_build_object('ok', false, 'error', 'PEDIDO_CERRADO');
+  end if;
+
+  select id into v_dev
+    from public.devoluciones
+   where pedido_id = v.id and tipo = 'revocacion' and estado in ('solicitada', 'recibida')
+   order by solicitada_en desc
+   limit 1;
+  if found then
+    return jsonb_build_object('ok', true, 'ya_solicitada', true, 'devolucion_id', v_dev);
+  end if;
+
+  if p_item_ids is not null and exists (
+       select 1 from unnest(p_item_ids) as x(id)
+        where not exists (select 1 from public.pedido_items i
+                           where i.id = x.id and i.pedido_id = v.id and i.cancelado_en is null)) then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  -- 0048 (T10): esperando la preventa, solo lo de existencia; sin piezas elegidas, todo eso.
+  if v_espera then
+    select coalesce(array_agg(i.id order by i.id), '{}') into v_exist
+      from public.pedido_items i
+     where i.pedido_id = v.id and i.cancelado_en is null and not i.es_preventa;
+    if cardinality(v_exist) = 0 or (p_item_ids is not null and not (p_item_ids <@ v_exist)) then
+      return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+    end if;
+    p_item_ids := coalesce(p_item_ids, v_exist);
+  end if;
+
+  if v_acc.por_sesion and p_codigo is null then
+    v_avisado := now();
+  else
+    v_avisado := public._canjear_codigo_pedido(v.id, 'cancelar_compra', p_codigo, null);
+    if v_avisado is null then
+      return jsonb_build_object('ok', false, 'error', 'CODIGO_INVALIDO');
+    end if;
+  end if;
+
+  -- Sin entregado_en la ventana sigue abierta (COH-08).
+  -- 0048 (T10): esperando la preventa, desde que recibió lo de existencia (D12).
+  if (not v_espera and v.entregado_en is not null and v_avisado > public._devolver_hasta(v.entregado_en))
+     or (v_espera and v.existencia_entregada_en is not null
+         and v_avisado > public._devolver_hasta(v.existencia_entregada_en)) then
+    return jsonb_build_object('ok', false, 'error', 'FUERA_DE_PLAZO');
+  end if;
+
+  v_dev := gen_random_uuid();
+  insert into public.devoluciones (id, pedido_id, tipo, pedido_item_ids, solicitada_en, avisado_en, origen_aviso)
+  values (v_dev, v.id, 'revocacion', p_item_ids, now(), v_avisado, 'mi_pedido');
+
+  perform public._encolar_aviso(v.id, 'devolucion_solicitada', 'clienta',
+    jsonb_build_object('devolucion_id', v_dev), 'devolucion_solicitada:' || v_dev, now() + interval '7 days');
+  -- Clave por devolución: con 'cancel:<pedido>' a secas callaban la 2.ª devolución y la cancelación total.
+  perform public._encolar_aviso(v.id, 'tienda_cancelacion_clienta', 'tienda',
+    jsonb_build_object('devolucion_id', v_dev), 'cancel:' || v.id || ':' || v_dev, now() + interval '24 hours');
+
+  return jsonb_build_object('ok', true, 'devolucion_id', v_dev,
+    'enviar_antes_de', public._mas_dias_habiles(v_avisado,
+                         coalesce(public._plazo('devolucion_envio_dias_habiles'), 10)::int));
+end;
+$$;
+revoke all on function public.solicitar_devolucion(text, text, uuid, text, uuid[]) from public, anon, authenticated;
+grant execute on function public.solicitar_devolucion(text, text, uuid, text, uuid[]) to service_role;
+
+-- §4.6 · registrar_devolucion_panel: copia COMPLETA de la 0036 (0036:6904-6975),
+--        con los cambios marcados «-- 0048:» (T10, C/H8). Lo que llegó por
+--        correo o WhatsApp sigue las mismas reglas de §4.5 en un mixto que
+--        espera la preventa: solo piezas de existencia (también en una
+--        reclamación: la preventa no ha salido), la ventana de la revocación
+--        desde existencia_entregada_en y EXISTENCIA_NO_ENVIADA si todavía no
+--        sale. Mismo rol y mismos permisos (0036:6973-6976).
+create or replace function public.registrar_devolucion_panel(
+  p_pedido_id uuid, p_tipo text, p_origen text, p_avisado_en timestamptz, p_item_ids uuid[], p_nota text)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v        public.pedidos;
+  v_dev    uuid;
+  v_espera boolean;  -- 0048 (T10)
+  v_exist  uuid[];   -- 0048 (T10)
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_tipo is null or p_tipo not in ('revocacion', 'defecto', 'faltante', 'distinto', 'paquete_perdido')
+     or p_origen is null or p_origen not in ('correo', 'whatsapp') then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  if p_avisado_en is null or p_avisado_en > now() then
+    raise exception 'AVISO_FUTURO';
+  end if;
+  p_item_ids := nullif(p_item_ids, '{}');
+
+  v := public._bloquear_pedido(p_pedido_id);
+  if v.id is null then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  -- 0048 (T10): el mismo criterio de §4.5.
+  v_espera := v.existencia_enviada_en is not null
+              and v.estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion');
+  if v.estado not in ('enviado', 'en_reparto', 'entregado') and not v_espera then
+    if v.estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion')
+       and exists (select 1 from public.pedido_items i
+                    where i.pedido_id = v.id and i.cancelado_en is null and i.es_preventa)
+       and exists (select 1 from public.pedido_items i
+                    where i.pedido_id = v.id and i.cancelado_en is null and not i.es_preventa) then
+      raise exception 'EXISTENCIA_NO_ENVIADA';  -- 0048 (T10)
+    end if;
+    raise exception 'PEDIDO_CERRADO';
+  end if;
+
+  select id into v_dev
+    from public.devoluciones
+   where pedido_id = v.id and estado <> 'rechazada'
+     and ((tipo = p_tipo and avisado_en = p_avisado_en)
+          or (p_tipo = 'revocacion' and tipo = 'revocacion' and estado in ('solicitada', 'recibida')))
+   order by solicitada_en desc
+   limit 1;
+  if found then
+    return v_dev;
+  end if;
+
+  if p_item_ids is not null and exists (
+       select 1 from unnest(p_item_ids) as x(id)
+        where not exists (select 1 from public.pedido_items i
+                           where i.id = x.id and i.pedido_id = v.id and i.cancelado_en is null)) then
+    raise exception 'OPCION_NO_DISPONIBLE';
+  end if;
+  -- 0048 (T10): esperando la preventa, solo lo de existencia; sin piezas elegidas, todo eso.
+  if v_espera then
+    select coalesce(array_agg(i.id order by i.id), '{}') into v_exist
+      from public.pedido_items i
+     where i.pedido_id = v.id and i.cancelado_en is null and not i.es_preventa;
+    if cardinality(v_exist) = 0 or (p_item_ids is not null and not (p_item_ids <@ v_exist)) then
+      raise exception 'OPCION_NO_DISPONIBLE';
+    end if;
+    p_item_ids := coalesce(p_item_ids, v_exist);
+  end if;
+  -- 0048 (T10): esperando la preventa, la ventana corre desde existencia_entregada_en (D12).
+  if p_tipo = 'revocacion'
+     and ((not v_espera and v.entregado_en is not null
+           and p_avisado_en > public._devolver_hasta(v.entregado_en))
+          or (v_espera and v.existencia_entregada_en is not null
+              and p_avisado_en > public._devolver_hasta(v.existencia_entregada_en))) then
+    raise exception 'FUERA_DE_PLAZO';
+  end if;
+
+  v_dev := gen_random_uuid();
+  insert into public.devoluciones (id, pedido_id, tipo, pedido_item_ids, solicitada_en, avisado_en,
+                                   origen_aviso, responder_antes_de, nota, evidencias, creado_por)
+  values (v_dev, v.id, p_tipo, p_item_ids, p_avisado_en, p_avisado_en, p_origen,
+          case when p_tipo <> 'revocacion' then p_avisado_en + interval '15 days' end,
+          case when p_tipo = 'revocacion' then nullif(btrim(coalesce(p_nota, '')), '') end,
+          case when p_tipo <> 'revocacion' then nullif(btrim(coalesce(p_nota, '')), '') end,
+          auth.uid());
+
+  if p_tipo = 'revocacion' then
+    perform public._encolar_aviso(v.id, 'devolucion_solicitada', 'clienta',
+      jsonb_build_object('devolucion_id', v_dev), 'devolucion_solicitada:' || v_dev, now() + interval '7 days');
+  end if;
+  return v_dev;
+end;
+$$;
+revoke all on function public.registrar_devolucion_panel(uuid, text, text, timestamptz, uuid[], text)
+  from public, anon, authenticated;
+grant execute on function public.registrar_devolucion_panel(uuid, text, text, timestamptz, uuid[], text)
+  to authenticated;
+
+-- §4.7 · confirmar_recibido: copia COMPLETA de la 0036 (0036:6862-6901), con
+--        los cambios marcados «-- 0048:» (T10, C/H8; T&C 8.1; D12, D13). En un
+--        mixto que espera la preventa con lo de existencia ya enviado, «Ya las
+--        recibí» fija existencia_entregada_en (una vez; repetirlo no la mueve)
+--        y abre los 5 días hábiles para devolver esas piezas, sin cambiar el
+--        estado ni mandar correo (D13: «Mi pedido» muestra la fecha). Mismos
+--        permisos (0036:6900-6901).
+create or replace function public.confirmar_recibido(p_numero text, p_token text, p_auth_uid uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc record;
+  v     public.pedidos;
+  v_ya  boolean;  -- 0048 (T10)
+begin
+  perform public._solo_servidor();
+  select * into v_acc from public._acceso_pedido(p_numero, p_token, p_auth_uid);
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+
+  v := public._bloquear_pedido(v_acc.pedido_id);
+  if v.estado = 'entregado' then
+    if v.entregado_en is null then
+      update public.pedidos set entregado_en = now() where id = v.id returning * into v;
+    end if;
+    return jsonb_build_object('ok', true, 'ya_entregado', true, 'entregado_en', v.entregado_en,
+                              'devolver_hasta', public._devolver_hasta(v.entregado_en));
+  end if;
+  -- 0048 (T10): lo de existencia de un mixto que sigue esperando la preventa.
+  if v.existencia_enviada_en is not null
+     and v.estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion') then
+    v_ya := v.existencia_entregada_en is not null;
+    if not v_ya then
+      update public.pedidos set existencia_entregada_en = now() where id = v.id returning * into v;
+      insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+      values ('pedidos', v.id, 'EXISTENCIA_ENTREGADA', null,
+              jsonb_build_object('existencia_entregada_en', v.existencia_entregada_en, 'por', 'clienta'));
+    end if;
+    return jsonb_build_object('ok', true, 'ya_entregada', v_ya,
+                              'existencia_entregada_en', v.existencia_entregada_en,
+                              'devolver_hasta', public._devolver_hasta(v.existencia_entregada_en));
+  end if;
+  if v.estado not in ('enviado', 'en_reparto') then
+    return jsonb_build_object('ok', false, 'error', 'PEDIDO_CERRADO');
+  end if;
+  if exists (select 1 from public.pagos
+              where pedido_id = v.id and estado = 'pendiente' and monto > 0 and cerrado_en is null) then
+    return jsonb_build_object('ok', false, 'error', 'ESTADO_NO_COBRABLE');
+  end if;
+
+  perform set_config('saskesita.aviso_especifico', 'on', true);
+  update public.pedidos set estado = 'entregado' where id = v.id returning * into v;
+  return jsonb_build_object('ok', true, 'entregado_en', v.entregado_en,
+                            'devolver_hasta', public._devolver_hasta(v.entregado_en));
+end;
+$$;
+revoke all on function public.confirmar_recibido(text, text, uuid) from public, anon, authenticated;
+grant execute on function public.confirmar_recibido(text, text, uuid) to service_role;
+
+-- §4.8 · marcar_existencia_entregada (nueva; T10, C/H8; D12): «Lo de existencia
+--        ya se entregó» del panel, para cuando la clienta no tocó «Ya las
+--        recibí». Administradora o auxiliar. Exige lo de existencia enviado
+--        (EXISTENCIA_NO_ENVIADA) y el pedido esperando la preventa (después
+--        manda entregado_en: PEDIDO_CERRADO). Idempotente: ya marcada responde
+--        ya_entregada sin mover la fecha. Deja EXISTENCIA_ENTREGADA en la
+--        bitácora; no manda correo (D13).
+create or replace function public.marcar_existencia_entregada(p_pedido_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v    public.pedidos;
+  v_ya boolean;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  v := public._bloquear_pedido(p_pedido_id);
+  if v.id is null then raise exception 'PEDIDO_INEXISTENTE'; end if;
+  if v.existencia_enviada_en is null then raise exception 'EXISTENCIA_NO_ENVIADA'; end if;
+  v_ya := v.existencia_entregada_en is not null;
+  if not v_ya then
+    if v.estado not in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion') then
+      raise exception 'PEDIDO_CERRADO';
+    end if;
+    update public.pedidos set existencia_entregada_en = now() where id = v.id returning * into v;
+    insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues, actor_auth_uid)
+    values ('pedidos', v.id, 'EXISTENCIA_ENTREGADA', null,
+            jsonb_build_object('existencia_entregada_en', v.existencia_entregada_en, 'por', 'panel'), auth.uid());
+  end if;
+  return jsonb_build_object('ok', true, 'ya_entregada', v_ya,
+                            'existencia_entregada_en', v.existencia_entregada_en,
+                            'devolver_hasta', public._devolver_hasta(v.existencia_entregada_en));
+end;
+$$;
+revoke all on function public.marcar_existencia_entregada(uuid) from public, anon, authenticated;
+grant execute on function public.marcar_existencia_entregada(uuid) to authenticated;
+
 -- §4.9 · _mi_pedido_cancelacion (0036:8161-8224; la de 0036:4227 es solo el
 --        esbozo): copia completa. Cambios marcados «-- 0048:» (T5, C/H3; T&C
 --        8.5): el objeto `devolucion` lleva el descuento por daño (lo que de
 --        verdad se retuvo, T6) y su motivo, que «Mi pedido» muestra con la línea
 --        de Profeco; la Tarea 6 le agrega motivo_rechazo, y la Tarea 10 la
---        devolución de la existencia. Mismos permisos (0036:8225): interna, la
---        llama mi_pedido.
+--        devolución de la existencia (C/H8; D12): `devolver_existencia` con
+--        puede, devolver_hasta, entregada_en e item_ids cuando el pedido espera
+--        la preventa con lo de existencia ya enviado y vivo, y
+--        `devolucion.devolver_hasta` contado desde existencia_entregada_en en
+--        ese caso. Mismos permisos (0036:8225): interna, la llama mi_pedido.
 create or replace function public._mi_pedido_cancelacion(p_pedido_id uuid)
 returns jsonb
 language plpgsql
@@ -1210,6 +1596,8 @@ declare
   d       public.devoluciones;
   v_hasta timestamptz;
   v_puede boolean := false;
+  v_espera boolean;  -- 0048 (T10)
+  v_exist  uuid[];   -- 0048 (T10)
 begin
   select * into v from public.pedidos where id = p_pedido_id;
   select * into d
@@ -1217,6 +1605,14 @@ begin
    where pedido_id = p_pedido_id and tipo = 'revocacion'
    order by solicitada_en desc
    limit 1;
+  -- 0048 (T10): lo de existencia ya salió y el pedido sigue esperando la preventa (§4.5).
+  v_espera := v.existencia_enviada_en is not null
+              and v.estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion');
+  if v_espera then
+    select coalesce(array_agg(i.id order by i.id), '{}') into v_exist
+      from public.pedido_items i
+     where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa;
+  end if;
 
   if v.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado', 'en_preparacion') then
     -- T&C 8.1: el mismo límite que _cancelacion_clienta (fin de la gracia del saldo de preventa).
@@ -1254,7 +1650,9 @@ begin
     'devolucion', case when d.id is not null then jsonb_build_object(
       'id', d.id,
       'estado', d.estado,
-      'devolver_hasta', public._devolver_hasta(v.entregado_en),
+      -- 0048 (T10): esperando la preventa, desde que recibió lo de existencia (D12).
+      'devolver_hasta', public._devolver_hasta(case when v_espera then v.existencia_entregada_en
+                                                    else v.entregado_en end),
       'enviar_antes_de', case when d.estado = 'solicitada' and d.enviado_en is null
                               then public._mas_dias_habiles(d.avisado_en,
                                      coalesce(public._plazo('devolucion_envio_dias_habiles'), 10)::int)
@@ -1267,6 +1665,17 @@ begin
                                then d.descuento_motivo end,
       -- 0048 (T6, C/H3): por qué no se aceptó; «Mi pedido» lo muestra.
       'motivo_rechazo', d.motivo_rechazo)
+    end,
+    -- 0048 (T10, C/H8; T&C 8.1, D12): «Tus piezas de existencia» de un mixto que espera la
+    --       preventa. puede = dentro de los 5 días hábiles desde que las recibió (abierta sin
+    --       fecha) y sin otra revocación abierta; item_ids son las que «Quiero devolverlas» manda.
+    'devolver_existencia', case when v_espera and cardinality(v_exist) > 0 then jsonb_build_object(
+      'puede', (v.existencia_entregada_en is null
+                or now() <= public._devolver_hasta(v.existencia_entregada_en))
+               and coalesce(d.estado not in ('solicitada', 'recibida'), true),
+      'devolver_hasta', public._devolver_hasta(v.existencia_entregada_en),
+      'entregada_en', v.existencia_entregada_en,
+      'item_ids', to_jsonb(v_exist))
     end);
 end;
 $$;

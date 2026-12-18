@@ -128,6 +128,16 @@ export default async function PaginaPedidoDetalle({
   const conPagoAprobado = pedido.pagos.some((p) => p.estado === "aprobado");
   // B4 T3 (C/H17): en camino solo cancela la administradora (7.3 o 7.4); a la auxiliar no se le muestra.
   const enCamino = pedido.estado === "enviado" || pedido.estado === "en_reparto";
+  // B4 T10 (C/H8): mixto atrasado con lo de existencia ya enviado y vivo, esperando la preventa (el
+  // criterio de cancelar_pedido_panel, 0048 §3.1): esas piezas van en camino o ya las tiene ella.
+  const existenciaFuera =
+    pedido.existencia_enviada_en !== null &&
+    ["preventa_anticipo", "por_validar", "pagado", "en_preparacion"].includes(pedido.estado) &&
+    pedido.pedido_items.some((i) => !i.es_preventa && !i.cancelado_en)
+      ? pedido.existencia_entregada_en
+        ? ("entregada" as const)
+        : ("en_camino" as const)
+      : null;
   const pedidoCancelable =
     pedido.estado !== "entregado" && pedido.estado !== "cancelado" && (!enCamino || esAdministradora);
   // B4 T3: lo que llegó en rondas de «monto incompleto» no cuenta como pagado; cancelar no lo devuelve.
@@ -243,6 +253,7 @@ export default async function PaginaPedidoDetalle({
                 enviadaEn: pedido.existencia_enviada_en,
                 guia: pedido.guia_existencia,
                 cargoPendiente: cargoExtraPendiente,
+                entregadaEn: pedido.existencia_entregada_en,
               }}
               paqueteria={pedido.paqueteria as Paqueteria | null}
             />
@@ -424,6 +435,7 @@ export default async function PaginaPedidoDetalle({
                 conPreventa={preventa.porLlegar.length > 0}
                 contraEntregaSinCobro={pedido.metodo_pago === "contra_entrega" && !conPagoAprobado}
                 recibidoParcial={recibidoParcial}
+                existencia={existenciaFuera}
               />
             </section>
           ) : null}

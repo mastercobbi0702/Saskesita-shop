@@ -30,6 +30,7 @@ import { CancelarCompra } from "@/components/pedido/CancelarCompra";
 import { EleccionCompensacion } from "@/components/pedido/EleccionCompensacion";
 import { LoQueSigue, type ContextoMiPedido } from "@/components/pedido/LoQueSigue";
 import { necesitaCodigo } from "@/lib/mi-pedido/reglas";
+import { fechaHoraCentro } from "@/lib/plazos/formato";
 import type {
   CancelarMiPedido,
   CompensacionMiPedido,
@@ -453,5 +454,83 @@ describe("«Lo que sigue» · ¿Prefieres saldo a favor? (B4 T7)", () => {
     expect(cancelado([retraso])).not.toContain(TITULO);
     // Con el pedido vivo (el retraso solo canceló su renglón), sí.
     expect(html({ compensaciones: [retraso] })).toContain(TITULO);
+  });
+});
+
+// B4 T10 (C/H8; T&C 8.1 y 8.2, D12 y D13): en un mixto atrasado lo de existencia ya salió y el
+// pedido sigue esperando la preventa. «Mi pedido» deja avisar que ya llegaron esas piezas y
+// devolverlas (5 días hábiles desde que las recibió), sin tocar la preventa ni esconder su cancelación.
+describe("CancelarCompra · «Tus piezas de existencia» de un mixto atrasado (B4 T10)", () => {
+  const TITULO = "Tus piezas de existencia";
+  const existencia = (extra: Partial<NonNullable<CancelarMiPedido["devolver_existencia"]>> = {}) => ({
+    puede: true, devolver_hasta: null, entregada_en: null, item_ids: ["r-existencia"], ...extra,
+  });
+  const conExistencia = (extra: Partial<CancelarMiPedido> = {}, p: Partial<Parameters<typeof CancelarCompra>[0]> = {}) =>
+    tarjeta({
+      cancelar: cancelar({ solo_preventa: true, existencia_enviada: true, devolver_existencia: existencia(), ...extra }),
+      ...p,
+    });
+
+  it("muestra el bloque con «Ya las recibí» y «Quiero devolverlas», y sigue ofreciendo cancelar la preventa", () => {
+    const h = conExistencia();
+    expect(h).toContain(TITULO);
+    expect(h).toContain("Ya las recibí");
+    expect(h).toContain("Quiero devolverlas");
+    expect(h).toContain("Cancelar mi compra");
+    // Ya no manda a WhatsApp para devolverlas: el botón está ahí.
+    expect(h).toContain("Si no quieres esas piezas, devuélvelas con «Quiero devolverlas».");
+  });
+
+  it("con la fecha de entrega dice cuándo las recibió y hasta cuándo puede devolverlas; ya no pide «Ya las recibí»", () => {
+    const h = conExistencia({
+      devolver_existencia: existencia({ entregada_en: "2026-12-10T18:00:00Z", devolver_hasta: "2026-12-18T05:59:59Z" }),
+    });
+    expect(h).not.toContain("Ya las recibí");
+    expect(h).toContain(`Las recibiste el ${fechaHoraCentro("2026-12-10T18:00:00Z")}.`);
+    expect(h).toContain(`Puedes devolverlas hasta el ${fechaHoraCentro("2026-12-18T05:59:59Z")}.`);
+    expect(h).toContain("Quiero devolverlas");
+  });
+
+  it("fuera de plazo no ofrece devolverlas y dice cuándo terminó", () => {
+    const h = conExistencia({
+      devolver_existencia: existencia({
+        puede: false, entregada_en: "2026-11-02T18:00:00Z", devolver_hasta: "2026-11-10T05:59:59Z",
+      }),
+    });
+    expect(h).toContain(TITULO);
+    expect(h).not.toContain("Quiero devolverlas");
+    expect(h).toContain(`Tu plazo para devolverlas terminó el ${fechaHoraCentro("2026-11-10T05:59:59Z")}.`);
+  });
+
+  it("con una devolución abierta NO esconde la cancelación de la preventa (antes salía antes de tiempo)", () => {
+    const h = conExistencia({
+      devolver_existencia: existencia({ puede: false }),
+      devolucion: { id: "d1", estado: "solicitada", devolver_hasta: null, enviar_antes_de: "2026-12-30T05:59:59Z" },
+    });
+    expect(h).toContain("Tu devolución");
+    expect(h).toContain("Recibimos tu solicitud de devolución.");
+    expect(h).toContain("Cancelar mi compra");
+    expect(h).toContain(YA_SALIO);
+    // La devolución abierta ya está pedida: no la ofrece otra vez ni dice que terminó el plazo.
+    expect(h).not.toContain("Quiero devolverlas");
+    expect(h).not.toContain("terminó");
+  });
+
+  it("sin lo de existencia por devolver, el bloque no sale", () => {
+    expect(tarjeta({ cancelar: cancelar({ existencia_enviada: true }) })).not.toContain(TITULO);
+    expect(tarjeta({ cancelar: cancelar({ existencia_enviada: true, devolver_existencia: null }) })).not.toContain(TITULO);
+  });
+
+  it("también cuando la preventa ya no se puede cancelar en línea (por_validar): el bloque sigue", () => {
+    const h = conExistencia({ puede_cancelar: false }, { estado: "por_validar" });
+    expect(h).toContain(TITULO);
+    expect(h).toContain("Quiero devolverlas");
+    expect(h).toContain("no se puede cancelar en línea");
+  });
+
+  it("en «Lo que sigue» sale con lo que manda mi_pedido", () => {
+    const h = html({ cancelar: cancelar({ solo_preventa: true, existencia_enviada: true, devolver_existencia: existencia() }) });
+    expect(h).toContain(TITULO);
+    expect(h).toContain("Quiero devolverlas");
   });
 });

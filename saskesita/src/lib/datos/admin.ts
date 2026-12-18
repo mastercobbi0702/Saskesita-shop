@@ -87,6 +87,8 @@ export interface PedidoConRelaciones {
   existencia_lista_envio_en: string | null;
   existencia_enviada_en: string | null;
   guia_existencia: string | null;
+  /** B4 T10 (C/H8; D12): cuándo recibió la clienta lo de existencia de un mixto atrasado. */
+  existencia_entregada_en: string | null;
   /** B4 T2 (D11): cancelado con el paquete en camino; falta registrar si volvió («Paquete por volver»). */
   regreso_pendiente_desde: string | null;
   /** D12: campo calculado `reembolso_por` (3b); con "mercadopago" el reembolso no pide CLABE. */
@@ -102,7 +104,7 @@ export interface PedidoConRelaciones {
 
 const SELECT_PEDIDO =
   "id, numero, cliente_id, es_invitado, email, telefono, estado, subtotal, descuento, saldo_aplicado, envio_costo, total, metodo_pago, paqueteria, guia_tracking, direccion_envio, preventa_lista_en, creado_en, " +
-  "cancelado_origen, cancelado_en, motivo_cancelacion, credito_devuelto, entregado_en, existencia_lista_envio_en, existencia_enviada_en, guia_existencia, regreso_pendiente_desde, reembolso_por, " +
+  "cancelado_origen, cancelado_en, motivo_cancelacion, credito_devuelto, entregado_en, existencia_lista_envio_en, existencia_enviada_en, existencia_entregada_en, guia_existencia, regreso_pendiente_desde, reembolso_por, " +
   "pedido_items(id, producto_nombre, variante_desc, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto, llegada_prometida, llegada_registrada_en, cancelado_en, cancelacion_causa, piezas_apartadas), " +
   "pagos(id, tipo, monto, estado, concepto, referencia_externa, mp_payment_id, creado_en, vence_en, cerrado_en, monto_recibido)";
 

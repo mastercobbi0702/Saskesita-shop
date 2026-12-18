@@ -1630,6 +1630,7 @@ export type Database = {
           envio_costo: number
           es_invitado: boolean
           estado: Database["public"]["Enums"]["estado_pedido"]
+          existencia_entregada_en: string | null
           existencia_enviada_en: string | null
           existencia_lista_envio_en: string | null
           guia_existencia: string | null
@@ -1668,6 +1669,7 @@ export type Database = {
           envio_costo?: number
           es_invitado?: boolean
           estado?: Database["public"]["Enums"]["estado_pedido"]
+          existencia_entregada_en?: string | null
           existencia_enviada_en?: string | null
           existencia_lista_envio_en?: string | null
           guia_existencia?: string | null
@@ -1706,6 +1708,7 @@ export type Database = {
           envio_costo?: number
           es_invitado?: boolean
           estado?: Database["public"]["Enums"]["estado_pedido"]
+          existencia_entregada_en?: string | null
           existencia_enviada_en?: string | null
           existencia_lista_envio_en?: string | null
           guia_existencia?: string | null
@@ -2372,6 +2375,7 @@ export type Database = {
           envio_costo: number
           es_invitado: boolean
           estado: Database["public"]["Enums"]["estado_pedido"]
+          existencia_entregada_en: string | null
           existencia_enviada_en: string | null
           existencia_lista_envio_en: string | null
           guia_existencia: string | null
@@ -2907,6 +2911,10 @@ export type Database = {
       marcar_envio_codigo: {
         Args: { p_codigo_id: string; p_ok: boolean }
         Returns: undefined
+      }
+      marcar_existencia_entregada: {
+        Args: { p_pedido_id: string }
+        Returns: Json
       }
       marcar_preventa_lista: { Args: { p_pedido_id: string }; Returns: Json }
       mi_pedido: {

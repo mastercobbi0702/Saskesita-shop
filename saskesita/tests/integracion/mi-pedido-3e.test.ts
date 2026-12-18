@@ -57,6 +57,8 @@ interface Cancelar {
     devolver_hasta: string | null;
     enviar_antes_de: string | null;
   };
+  /** B4 T10 (C/H8): lo de existencia de un mixto que espera la preventa; null en los demás. */
+  devolver_existencia: null | { puede: boolean; devolver_hasta: string | null; entregada_en: string | null; item_ids: string[] };
 }
 
 const ms = (t: string | Date | null | undefined) => (t ? new Date(t).getTime() : null);
@@ -93,6 +95,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     expect(r.compensaciones).toEqual([]);
     expect(r.cancelar).toEqual({
       puede_cancelar: true, solo_preventa: false, existencia_enviada: false, cancelar_hasta: null, devolucion: null,
+      devolver_existencia: null,
     });
   });
 
@@ -122,6 +125,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     });
     expect(conSesion.cancelar).toEqual({
       puede_cancelar: false, solo_preventa: false, existencia_enviada: false, cancelar_hasta: null, devolucion: null,
+      devolver_existencia: null,
     });
 
     const porEnlace = await leer(p);
@@ -154,6 +158,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     expect(r.compensaciones).toEqual([]);
     expect(r.cancelar).toEqual({
       puede_cancelar: true, solo_preventa: true, existencia_enviada: false, cancelar_hasta: null, devolucion: null,
+      devolver_existencia: null,
     });
   });
 
@@ -170,12 +175,15 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
 
     expect((await leer(p, u)).cancelar).toEqual({
       puede_cancelar: true, solo_preventa: true, existencia_enviada: true, cancelar_hasta: null, devolucion: null,
+      // B4 T10 (C/H8): y ya puede devolver lo de existencia, sin fecha de entrega todavía.
+      devolver_existencia: { puede: true, devolver_hasta: null, entregada_en: null, item_ids: [p.itemIds[0]] },
     });
 
     // Cancelada la preventa, lo que queda es un pedido enviado: «Quiero devolverlo».
     datos(await cancelarPorSesion(p, u, [p.itemIds[1]]));
     const despues = (await leer(p, u)).cancelar;
     expect(despues).toMatchObject({ puede_cancelar: true, solo_preventa: false, existencia_enviada: true });
+    expect(despues.devolver_existencia, "ya enviado, «Quiero devolverlo» es de todo el pedido").toBeNull();
   });
 
   it("decisión 7 con el saldo en revisión (por_validar): no ofrece cancelar, porque cancelar_por_clienta no deja ni el total ni solo la preventa", async () => {
@@ -283,6 +291,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     await enviar(p.id);
     expect((await leer(p, u)).cancelar).toEqual({
       puede_cancelar: true, solo_preventa: false, existencia_enviada: false, cancelar_hasta: null, devolucion: null,
+      devolver_existencia: null,
     });
 
     await entregar(p.id, new Date(Date.now() - 30 * 86_400_000).toISOString());

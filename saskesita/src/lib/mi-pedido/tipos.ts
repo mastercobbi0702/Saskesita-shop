@@ -200,6 +200,20 @@ export interface CancelarMiPedido {
     /** B4 T6: por qué no se aceptó la devolución (la llena `_mi_pedido_cancelacion` desde la Tarea 6). */
     motivo_rechazo?: "pieza_usada" | "incompleta" | "sin_empaque" | "no_procede" | null;
   };
+  /**
+   * B4 T10 (C/H8; T&C 8.1, D12): lo de existencia de un mixto atrasado que ya salió mientras
+   * el pedido espera la preventa. `puede`: dentro de los 5 días hábiles desde `entregada_en`
+   * (abierta sin fecha) y sin otra devolución abierta; `item_ids`: las piezas que se devuelven.
+   * `null` (u omitido en los literales de prueba) en cualquier otro caso.
+   */
+  devolver_existencia?: DevolverExistenciaMiPedido | null;
+}
+
+export interface DevolverExistenciaMiPedido {
+  puede: boolean;
+  devolver_hasta: string | null;
+  entregada_en: string | null;
+  item_ids: string[];
 }
 
 /** La llena 3d (`_mi_pedido_mixto`); en 3c siempre llega `null`. */

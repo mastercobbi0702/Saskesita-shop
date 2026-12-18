@@ -29,6 +29,7 @@ import {
   cancelarPreventaAction,
   enviarLoDeExistenciaAction,
   iniciarPlazoLiquidacionAction,
+  marcarExistenciaEntregadaAction,
   registrarLlegadaAction,
   registrarPedidoExistenciaAction,
 } from "@/lib/datos/acciones-preventa";
@@ -180,6 +181,15 @@ describe("preventa", () => {
     });
     expect(m.after).toHaveBeenCalledTimes(2);
   });
+
+  // B4 T10 (C/H8; D12 y D13): la fecha desde la que corren sus 5 días hábiles; sin correo.
+  it("«Lo de existencia ya se entregó» llama a marcar_existencia_entregada y no encola avisos", async () => {
+    const sb = clienteFalso({ marcar_existencia_entregada: { data: { ok: true }, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    expect(await marcarExistenciaEntregadaAction(PEDIDO)).toMatchObject({ ok: true });
+    expect(sb.rpc).toHaveBeenCalledWith("marcar_existencia_entregada", { p_pedido_id: PEDIDO });
+    expect(m.after).not.toHaveBeenCalled();
+  });
 });
 
 describe("correo y avisos", () => {
@@ -220,6 +230,7 @@ describe("exigirMismoOrigen", () => {
     ["cancelarPreventaAction", () => cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "proveedor", motivo: "Descontinuado" })],
     ["registrarPedidoExistenciaAction", () => registrarPedidoExistenciaAction({ pedidoId: PEDIDO, origen: "correo", avisadoEn: AVISADO, nota: "Lo pidió por correo" })],
     ["enviarLoDeExistenciaAction", () => enviarLoDeExistenciaAction({ pedidoId: PEDIDO, paqueteria: "estafeta", guia: "EST123" })],
+    ["marcarExistenciaEntregadaAction", () => marcarExistenciaEntregadaAction(PEDIDO)],
     ["reenviarEnlaceAction", () => reenviarEnlaceAction(PEDIDO, false)],
     ["corregirCorreoAction", () => corregirCorreoAction(PEDIDO, "bien@ejemplo.mx", "Se equivocó")],
     ["marcarAvisoRebotadoAction", () => marcarAvisoRebotadoAction(42, "El buzón no existe")],

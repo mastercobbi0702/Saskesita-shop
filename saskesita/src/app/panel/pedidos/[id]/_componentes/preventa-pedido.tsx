@@ -8,6 +8,7 @@ import type { MedioConstancia } from "@/lib/datos/acciones-cancelacion";
 import {
   cancelarPreventaAction,
   enviarLoDeExistenciaAction,
+  marcarExistenciaEntregadaAction,
   registrarLlegadaAction,
   registrarPedidoExistenciaAction,
 } from "@/lib/datos/acciones-preventa";
@@ -47,6 +48,9 @@ function estadoRenglon(r: RenglonDetalle): string {
  * saldo 0, solo en preventa_anticipo), «Cancelar preventa (proveedor / retraso)»
  * (solo administradora) y lo de existencia de un carrito mixto atrasado: la
  * clienta lo pide, paga el envío extra (decisión 7) y sale con su guía.
+ * B4 T10 (C/H8; D12): ya enviado y con el pedido esperando la preventa, «Lo de
+ * existencia ya se entregó» fija desde cuándo corren sus 5 días hábiles para
+ * devolver esas piezas (si ella no tocó «Ya las recibí» en «Mi pedido»).
  */
 export function PreventaPedido({
   pedidoId,
@@ -60,7 +64,14 @@ export function PreventaPedido({
   estado: EstadoPedido;
   esAdministradora: boolean;
   resumen: ResumenPreventa;
-  existencia: { listaEn: string | null; enviadaEn: string | null; guia: string | null; cargoPendiente: boolean };
+  existencia: {
+    listaEn: string | null;
+    enviadaEn: string | null;
+    guia: string | null;
+    cargoPendiente: boolean;
+    /** B4 T10: cuándo la recibió la clienta («Ya las recibí» o la marca del panel). */
+    entregadaEn?: string | null;
+  };
   paqueteria: Paqueteria | null;
 }) {
   const id = useId();
@@ -77,6 +88,8 @@ export function PreventaPedido({
   const ahora = useAhoraLocal();
 
   const abierto = estado !== "cancelado" && estado !== "entregado";
+  // B4 T10: el pedido sigue esperando la preventa (el criterio de la BD, 0048 §4.5).
+  const esperaPreventa = ["preventa_anticipo", "por_validar", "pagado", "en_preparacion"].includes(estado);
   const porLlegar = new Set(resumen.porLlegar.map((r) => r.id));
   const campo = (sufijo: string) => `${id}-${sufijo}`;
 
@@ -229,9 +242,38 @@ export function PreventaPedido({
         <div className="mt-4 space-y-2 border-t border-linea pt-4 text-sm">
           <p className={CLASES.titulo}>Lo de existencia</p>
           {existencia.enviadaEn ? (
-            <p className="text-tinta">
-              Lo de existencia salió el {fechaHoraPanel(existencia.enviadaEn)} · guía {existencia.guia}
-            </p>
+            <>
+              <p className="text-tinta">
+                Lo de existencia salió el {fechaHoraPanel(existencia.enviadaEn)} · guía {existencia.guia}
+              </p>
+              {existencia.entregadaEn ? (
+                <p className="text-tinta">
+                  Se entregó el {fechaHoraPanel(existencia.entregadaEn)}. Tiene 5 días hábiles desde ahí para devolver
+                  esas piezas.
+                </p>
+              ) : esperaPreventa ? (
+                <>
+                  <p className="text-xs text-gris">
+                    Cuando la clienta las reciba, márcalo (si ella no tocó «Ya las recibí» en «Mi pedido»): desde ese
+                    día cuentan sus 5 días hábiles para devolverlas.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={pendiente}
+                    className={CLASES.secundario}
+                    onClick={() =>
+                      ejecutar(() => marcarExistenciaEntregadaAction(pedidoId), {
+                        texto:
+                          "Se registra que la clienta ya recibió lo de existencia. Desde hoy cuentan sus 5 días hábiles para devolver esas piezas; la preventa sigue igual.",
+                        boton: "Sí, ya se entregó",
+                      })
+                    }
+                  >
+                    Lo de existencia ya se entregó
+                  </button>
+                </>
+              ) : null}
+            </>
           ) : existencia.listaEn ? (
             <>
               <div>

@@ -21,6 +21,7 @@ import {
 import type { CancelarMiPedido, EstadoPedido } from "@/lib/mi-pedido/tipos";
 import { fechaHoraCentro } from "@/lib/plazos/formato";
 import { ConfirmarConCodigo } from "./ConfirmarConCodigo";
+import { DevolverExistencia } from "./DevolverExistencia";
 
 /**
  * «Cancelar mi compra» (A.2 · L1), visible en «Lo que sigue», no escondida: en
@@ -31,6 +32,10 @@ import { ConfirmarConCodigo } from "./ConfirmarConCodigo";
  * Con lo de existencia ya enviado (decisión 7) solo se cancela la preventa, y
  * en `por_validar` (o fuera de plazo) la BD no deja cancelar en línea; ahí no
  * hay botón pero sí una explicación y WhatsApp, no silencio (residuales 1 y 5).
+ *
+ * B4 T10 (C/H8; T&C 8.1 y 8.2): mientras el pedido espera la preventa, sus piezas de
+ * existencia se devuelven aquí mismo («Tus piezas de existencia», `DevolverExistencia`), y
+ * una devolución abierta ya no esconde la cancelación de la preventa: salen las dos cajas.
  */
 const DEVOLUCION = {
   solicitada: "Recibimos tu solicitud de devolución.",
@@ -46,16 +51,7 @@ const DEVOLUCION = {
 const ANTES_DEL_ENVIO: EstadoPedido[] = ["pendiente_pago", "por_validar", "preventa_anticipo", "pagado", "en_preparacion"];
 const CAJA = "mt-4 rounded-[12px] border border-linea bg-crema p-5";
 
-export function CancelarCompra({
-  numero,
-  estado,
-  cancelar,
-  preventaIds,
-  porSesion,
-  activo,
-  whatsapp = null,
-  porElegir = false,
-}: {
+type Props = {
   numero: string;
   estado: EstadoPedido;
   cancelar: CancelarMiPedido;
@@ -65,7 +61,79 @@ export function CancelarCompra({
   whatsapp?: string | null;
   /** Hay una compensación esperando la elección de la clienta (su tarjeta va arriba). */
   porElegir?: boolean;
-}) {
+};
+
+export function CancelarCompra(p: Props) {
+  const { cancelar, estado } = p;
+  // B4 T10 (C/H8): lo de existencia ya salió y el pedido sigue esperando la preventa.
+  const esperaPreventa = cancelar.existencia_enviada === true && ANTES_DEL_ENVIO.includes(estado);
+  const caja = cancelar.devolucion ? <CajaDevolucion d={cancelar.devolucion} porElegir={p.porElegir ?? false} /> : null;
+  // Fuera de esa espera, una devolución es lo único que queda por decir.
+  if (caja && !esperaPreventa) return caja;
+  const estadoDevolucion = cancelar.devolucion?.estado;
+  return (
+    <>
+      {cancelar.devolver_existencia ? (
+        <DevolverExistencia
+          numero={p.numero}
+          d={cancelar.devolver_existencia}
+          porSesion={p.porSesion}
+          activo={p.activo}
+          abierta={estadoDevolucion === "solicitada" || estadoDevolucion === "recibida"}
+        />
+      ) : null}
+      {caja}
+      <CancelarODevolver {...p} />
+    </>
+  );
+}
+
+/** «Tu devolución»: en qué va, el motivo de un rechazo y el descuento por daño. */
+function CajaDevolucion({ d, porElegir }: { d: NonNullable<CancelarMiPedido["devolucion"]>; porElegir: boolean }) {
+  const rechazada = d.estado === "rechazada";
+  // B4 T6 (C/H3; T&C 8.4, D3): por qué no se aceptó y que la tienda le regresa sus piezas.
+  const razon =
+    rechazada && d.motivo_rechazo && Object.hasOwn(RECHAZO_DEVOLUCION, d.motivo_rechazo)
+      ? RECHAZO_DEVOLUCION[d.motivo_rechazo]
+      : null;
+  return (
+    <div className={CAJA}>
+      <h3 className="mb-2 font-serif text-[16px] text-tinta">Tu devolución</h3>
+      <p className="text-[13.5px] text-tinta">
+        {d.estado === "compensada" && porElegir
+          ? "Tu devolución está lista: elige arriba cómo recibir tu dinero."
+          : d.estado === "recibida" && d.descuento_dano
+            ? `Recibimos tu pieza. ${NADA_POR_DEVOLVER_CON_DESCUENTO}`
+            : (razon ?? DEVOLUCION[d.estado])}
+        {d.estado === "solicitada" && d.enviar_antes_de
+          ? ` Envía o entrega la pieza antes del ${fechaHoraCentro(d.enviar_antes_de)}.`
+          : ""}
+        {rechazada ? ` ${REGRESO_SIN_COSTO}` : ""}
+      </p>
+      {rechazada ? <p className="mt-2 text-[13px] text-gris">{PROFECO_DESACUERDO}</p> : null}
+      {d.descuento_dano ? (
+        // B4 T5 (C/H3; T&C 8.5): el descuento por daño, su motivo y a dónde acudir si no está de acuerdo.
+        <>
+          <p className="mt-2 text-[13.5px] text-tinta">
+            {`Descontamos ${pesos(d.descuento_dano)} por daño: ${(d.descuento_motivo ?? "").replace(/[.\s]+$/, "")}. Te mandamos las fotos por correo.`}
+          </p>
+          <p className="mt-2 text-[13px] text-gris">{PROFECO_DESACUERDO}</p>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** Cancelar (todo o solo la preventa), «Quiero devolverlo» y «Ya lo recibí». */
+function CancelarODevolver({
+  numero,
+  estado,
+  cancelar,
+  preventaIds,
+  porSesion,
+  activo,
+  whatsapp = null,
+}: Props) {
   const router = useRouter();
   const [soloPreventa, setSoloPreventa] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -82,41 +150,6 @@ export function CancelarCompra({
     "escríbenos"
   );
 
-  if (cancelar.devolucion) {
-    const d = cancelar.devolucion;
-    const rechazada = d.estado === "rechazada";
-    // B4 T6 (C/H3; T&C 8.4, D3): por qué no se aceptó y que la tienda le regresa sus piezas.
-    const razon =
-      rechazada && d.motivo_rechazo && Object.hasOwn(RECHAZO_DEVOLUCION, d.motivo_rechazo)
-        ? RECHAZO_DEVOLUCION[d.motivo_rechazo]
-        : null;
-    return (
-      <div className={CAJA}>
-        <h3 className="mb-2 font-serif text-[16px] text-tinta">Tu devolución</h3>
-        <p className="text-[13.5px] text-tinta">
-          {d.estado === "compensada" && porElegir
-            ? "Tu devolución está lista: elige arriba cómo recibir tu dinero."
-            : d.estado === "recibida" && d.descuento_dano
-              ? `Recibimos tu pieza. ${NADA_POR_DEVOLVER_CON_DESCUENTO}`
-              : (razon ?? DEVOLUCION[d.estado])}
-          {d.estado === "solicitada" && d.enviar_antes_de
-            ? ` Envía o entrega la pieza antes del ${fechaHoraCentro(d.enviar_antes_de)}.`
-            : ""}
-          {rechazada ? ` ${REGRESO_SIN_COSTO}` : ""}
-        </p>
-        {rechazada ? <p className="mt-2 text-[13px] text-gris">{PROFECO_DESACUERDO}</p> : null}
-        {d.descuento_dano ? (
-          // B4 T5 (C/H3; T&C 8.5): el descuento por daño, su motivo y a dónde acudir si no está de acuerdo.
-          <>
-            <p className="mt-2 text-[13.5px] text-tinta">
-              {`Descontamos ${pesos(d.descuento_dano)} por daño: ${(d.descuento_motivo ?? "").replace(/[.\s]+$/, "")}. Te mandamos las fotos por correo.`}
-            </p>
-            <p className="mt-2 text-[13px] text-gris">{PROFECO_DESACUERDO}</p>
-          </>
-        ) : null}
-      </div>
-    );
-  }
   if (!cancelar.puede_cancelar && !enCamino) {
     if (!existenciaEnviada || !ANTES_DEL_ENVIO.includes(estado)) return null;
     return (
@@ -162,8 +195,16 @@ export function CancelarCompra({
           </p>
           {!enviado && existenciaEnviada && preventaIds.length > 0 ? (
             <p className="mt-3 text-[13.5px] text-tinta">
-              Lo de existencia ya te lo enviamos, así que aquí cancelas solo la preventa. Si no quieres esas piezas,{" "}
-              {escribenos}.
+              Lo de existencia ya te lo enviamos, así que aquí cancelas solo la preventa.
+              {/* B4 T10 (C/H8): esas piezas ya se devuelven en «Tus piezas de existencia». */}
+              {cancelar.devolver_existencia?.puede ? (
+                " Si no quieres esas piezas, devuélvelas con «Quiero devolverlas»."
+              ) : cancelar.devolucion ? null : (
+                <>
+                  {" "}
+                  Si no quieres esas piezas, {escribenos}.
+                </>
+              )}
             </p>
           ) : !enviado && cancelar.solo_preventa && preventaIds.length > 0 ? (
             <fieldset className="mt-3">

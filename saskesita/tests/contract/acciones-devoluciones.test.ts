@@ -53,9 +53,10 @@ describe("buscarPedidoDevolucionAction", () => {
           id: PEDIDO,
           numero: "SK-01023",
           estado: "entregado",
+          existencia_enviada_en: null,
           pedido_items: [
-            { id: ITEM, producto_nombre: "Figura Kuromi", variante_desc: "Única", cantidad: 1, cancelado_en: null },
-            { id: "otro", producto_nombre: "Llavero", variante_desc: null, cantidad: 2, cancelado_en: "2026-11-01T00:00:00Z" },
+            { id: ITEM, producto_nombre: "Figura Kuromi", variante_desc: "Única", cantidad: 1, cancelado_en: null, es_preventa: false },
+            { id: "otro", producto_nombre: "Llavero", variante_desc: null, cantidad: 2, cancelado_en: "2026-11-01T00:00:00Z", es_preventa: false },
           ],
         },
       }),
@@ -66,9 +67,49 @@ describe("buscarPedidoDevolucionAction", () => {
         pedidoId: PEDIDO,
         numero: "SK-01023",
         estado: "entregado",
-        renglones: [{ id: ITEM, descripcion: "Figura Kuromi · Única", cantidad: 1 }],
+        soloExistencia: false,
+        renglones: [{ id: ITEM, descripcion: "Figura Kuromi · Única", cantidad: 1, esPreventa: false }],
       },
     });
+  });
+
+  // B4 T10 (C/H8): un mixto atrasado con lo de existencia ya enviado espera la preventa; el
+  // registro solo deja marcar las piezas de existencia (la BD rechaza la preventa).
+  it("mixto que espera la preventa con lo de existencia enviado: soloExistencia y es_preventa por renglón", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({}, {
+        pedidos: {
+          id: PEDIDO,
+          numero: "SK-01023",
+          estado: "preventa_anticipo",
+          existencia_enviada_en: "2026-12-10T18:00:00Z",
+          pedido_items: [
+            { id: ITEM, producto_nombre: "Figura Kuromi", variante_desc: null, cantidad: 1, cancelado_en: null, es_preventa: false },
+            { id: "pv", producto_nombre: "Figura Pochacco", variante_desc: null, cantidad: 1, cancelado_en: null, es_preventa: true },
+          ],
+        },
+      }),
+    );
+    const r = await buscarPedidoDevolucionAction("SK-01023");
+    expect(r).toMatchObject({
+      ok: true,
+      datos: {
+        soloExistencia: true,
+        renglones: [
+          { id: ITEM, esPreventa: false },
+          { id: "pv", esPreventa: true },
+        ],
+      },
+    });
+    // Sin lo de existencia enviado, o ya enviada la preventa, no.
+    for (const [estado, enviada] of [["preventa_anticipo", null], ["enviado", "2026-12-10T18:00:00Z"]] as const) {
+      m.createClient.mockResolvedValue(
+        clienteFalso({}, {
+          pedidos: { id: PEDIDO, numero: "SK-01023", estado, existencia_enviada_en: enviada, pedido_items: [] },
+        }),
+      );
+      expect(await buscarPedidoDevolucionAction("SK-01023"), `${estado}`).toMatchObject({ datos: { soloExistencia: false } });
+    }
   });
 
   it("si no existe lo dice sin más datos", async () => {

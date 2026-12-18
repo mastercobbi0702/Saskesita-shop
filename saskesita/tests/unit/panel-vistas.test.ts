@@ -22,19 +22,28 @@ vi.mock("@/lib/datos/acciones-cancelacion", () => ({
   cancelarPedidoAction: vi.fn(async () => ({ ok: true })),
   registrarCancelacionClientaAction: vi.fn(async () => ({ ok: true })),
 }));
+// B4 T10: «Lo de existencia ya se entregó» (marcar_existencia_entregada).
+const entregada = vi.hoisted(() => vi.fn(async (_i: unknown) => ({ ok: true })));
 vi.mock("@/lib/datos/acciones-preventa", () => ({
   cancelarPreventaAction: vi.fn(),
   enviarLoDeExistenciaAction: vi.fn(),
   registrarLlegadaAction: vi.fn(),
   registrarPedidoExistenciaAction: vi.fn(),
   iniciarPlazoLiquidacionAction: vi.fn(),
+  marcarExistenciaEntregadaAction: entregada,
 }));
 // B4 T2: «Paquete por volver» (registrar_regreso_paquete).
 const regreso = vi.hoisted(() => vi.fn(async (_i: unknown) => ({ ok: true })));
 vi.mock("@/lib/datos/acciones-envios", () => ({ registrarRegresoPaqueteAction: regreso }));
 // B4 T6: «Rechazar» una devolución o una reclamación.
 const rechazo = vi.hoisted(() => vi.fn(async (_i: unknown) => ({ ok: true })));
+// B4 T10: «Registrar una devolución o reclamación» de un mixto atrasado.
+const devolucion = vi.hoisted(() => ({
+  buscarPedidoDevolucionAction: vi.fn(async (_n: string) => ({ ok: true, datos: {} as unknown })),
+  registrarDevolucionAction: vi.fn(async (_e: unknown) => ({ ok: true })),
+}));
 vi.mock("@/lib/datos/acciones-devoluciones", () => ({
+  ...devolucion,
   marcarDevolucionEnviadaAction: vi.fn(),
   marcarDevolucionRecibidaAction: vi.fn(async () => ({ ok: true })),
   rechazarDevolucionAction: rechazo,
@@ -71,6 +80,7 @@ import { TarjetaRonda } from "@/app/panel/validacion-pagos/_componentes/tarjeta-
 import { HistorialRondas } from "@/app/panel/validacion-pagos/_componentes/historial-rondas";
 import { VisorComprobante } from "@/app/panel/validacion-pagos/_componentes/visor-comprobante";
 import { MarcarRecibida, RechazarDevolucion } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
+import { RegistrarDevolucion } from "@/app/panel/reembolsos/_componentes/registrar-devolucion";
 import {
   Bonificacion,
   MarcarEfectivo,
@@ -80,7 +90,7 @@ import {
 } from "@/app/panel/reembolsos/_componentes/acciones-compensacion";
 import { RegistrarBonificacion } from "@/app/panel/pedidos/[id]/_componentes/registrar-bonificacion";
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
-import { cancelarPedidoAction } from "@/lib/datos/acciones-cancelacion";
+import { cancelarPedidoAction, registrarCancelacionClientaAction } from "@/lib/datos/acciones-cancelacion";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
 import { PaquetePorVolver } from "@/app/panel/pedidos/[id]/_componentes/paquete-por-volver";
 import { MensajesAccion } from "@/app/panel/_componentes/accion-panel";
@@ -892,6 +902,99 @@ describe("textos del panel (3i n.º 9)", () => {
   });
 });
 
+// B4 T10 (C/H8; nota del orquestador): en un mixto atrasado con lo de existencia ya enviado, esas
+// piezas están en camino (o ya con la clienta) aunque el pedido siga esperando la preventa.
+describe("CancelarPedido · mixto con lo de existencia fuera (B4 T10)", () => {
+  const base = {
+    pedidoId: "pd", rondaEnRevision: false, conPagoAprobado: true, esAdministradora: true,
+    preventaIds: ["r-pv"], conPreventa: true,
+  };
+  const causas = (arbol: unknown) =>
+    buscar(campoPorId(arbol, "select", "id-causa"), (n) => n.type === "option" && props(n).value !== "").map(
+      (n) => props(n).value,
+    );
+  const registrar = vi.mocked(registrarCancelacionClientaAction);
+  beforeEach(() => registrar.mockClear());
+
+  it("en camino: solo las causas de 7.3 y 7.4, con la constancia, y lo de existencia vuelve cuando regrese", () => {
+    const p = { ...base, existencia: "en_camino" as const };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Cancelar pedido");
+    a = montar(CancelarPedido, p);
+    expect(causas(a)).toEqual(["paquete_perdido", "paquete_regreso"]);
+    expect(campoPorId(a, "select", "id-medio")).toBeDefined();
+    expect(texto(a)).toContain(
+      "Lo de existencia ya salió: esas piezas vuelven al inventario cuando regresen y lo registres en «Paquete por volver».",
+    );
+  });
+
+  it("en camino la clienta todavía puede cancelar su preventa desde aquí, y solo la preventa", async () => {
+    const p = { ...base, existencia: "en_camino" as const };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, "La clienta canceló…");
+    a = montar(CancelarPedido, p);
+    expect(texto(a)).not.toContain("Todo el pedido");
+    expect(texto(a)).toContain("Lo de existencia ya salió: aquí solo se cancela la preventa.");
+    escribir(campoPorId(a, "textarea", "id-dijo"), "Ya no quiero la preventa");
+    marcarTelefono(a);
+    a = montar(CancelarPedido, p);
+    pulsar(a, "Registrar cancelación de la clienta");
+    await esperar();
+    expect(registrar).toHaveBeenCalledWith(expect.objectContaining({ pedidoId: "pd", itemIds: ["r-pv"] }));
+  });
+
+  it("en camino la auxiliar no cancela por la tienda, pero sí registra lo que pidió la clienta", () => {
+    const a = montar(CancelarPedido, { ...base, conPagoAprobado: false, esAdministradora: false, existencia: "en_camino" });
+    expect(boton(a, "✕ Cancelar pedido")).toBeUndefined();
+    expect(boton(a, "La clienta canceló…")).toBeDefined();
+  });
+
+  it("ya entregada: no se cancela por la tienda; lo dice y deja «La clienta canceló…»", () => {
+    const a = montar(CancelarPedido, { ...base, existencia: "entregada" });
+    expect(boton(a, "✕ Cancelar pedido")).toBeUndefined();
+    expect(texto(a)).toContain(
+      "Lo de existencia ya se entregó: para cancelar todo, la clienta las devuelve (regístralo en Reembolsos) y la preventa se cancela aparte.",
+    );
+    expect(boton(a, "La clienta canceló…")).toBeDefined();
+  });
+});
+
+describe("PreventaPedido · «Lo de existencia ya se entregó» (B4 T10, C/H8)", () => {
+  const renglon = {
+    id: "r1", producto_nombre: "Pluma", variante_desc: null, cantidad: 1, es_preventa: true, saldo_monto: 10,
+    llegada_prometida: null, llegada_registrada_en: null, cancelado_en: null, cancelacion_causa: null,
+  };
+  const resumen = { preventa: [renglon], porLlegar: [renglon], mixto: true, atrasado: true };
+  const montarCon = (existencia: Record<string, unknown>, estado = "preventa_anticipo") =>
+    montar(PreventaPedido, {
+      pedidoId: "pd", estado, esAdministradora: false, resumen, paqueteria: null,
+      existencia: { listaEn: "2026-12-01T18:00:00Z", guia: "GUIA-1", cargoPendiente: false, ...existencia },
+    } as never);
+  beforeEach(() => entregada.mockClear());
+
+  it("con lo de existencia enviado y sin fecha, ofrece marcarla (también a la auxiliar) y confirma", async () => {
+    const a = montarCon({ enviadaEn: "2026-12-02T18:00:00Z", entregadaEn: null });
+    pulsar(a, "Lo de existencia ya se entregó");
+    await esperar();
+    expect(pedido()).toMatch(/5 días hábiles/);
+    expect(entregada).toHaveBeenCalledWith("pd");
+  });
+
+  it("ya marcada: dice cuándo y no repite el botón", () => {
+    const a = montarCon({ enviadaEn: "2026-12-02T18:00:00Z", entregadaEn: "2026-12-04T18:00:00Z" });
+    expect(boton(a, "Lo de existencia ya se entregó")).toBeUndefined();
+    expect(texto(a)).toContain(`Se entregó el ${fechaHoraPanel("2026-12-04T18:00:00Z")}`);
+  });
+
+  it("sin lo de existencia enviado, o ya enviada la preventa, no aparece", () => {
+    expect(boton(montarCon({ enviadaEn: null, entregadaEn: null }), "Lo de existencia ya se entregó")).toBeUndefined();
+    reiniciar();
+    expect(
+      boton(montarCon({ enviadaEn: "2026-12-02T18:00:00Z", entregadaEn: null }, "enviado"), "Lo de existencia ya se entregó"),
+    ).toBeUndefined();
+  });
+});
+
 describe("PaquetePorVolver · «Ya volvió» y «No volvió» (B4 T2, D11)", () => {
   const base = { pedidoId: "pd" };
   const nota = (a: unknown) => campos(a, "textarea")[0];
@@ -1180,5 +1283,63 @@ describe("VisorComprobante (3i n.º 8)", () => {
     const b = buscar(a, (n) => n.type === "button")[0];
     expect(props(b)["aria-label"]).toBe("Ampliar comprobante");
     expect(props(b)).not.toHaveProperty("aria-pressed");
+  });
+});
+
+// B4 T10 (C/H8): un mixto atrasado con lo de existencia ya enviado espera la preventa. Al registrar
+// una devolución o reclamación solo se ofrecen las piezas de existencia (la BD rechaza la preventa).
+describe("RegistrarDevolucion · mixto que espera la preventa (B4 T10)", () => {
+  const datos = (soloExistencia: boolean) => ({
+    pedidoId: "pd",
+    numero: "SK-01023",
+    estado: "preventa_anticipo",
+    soloExistencia,
+    renglones: [
+      { id: "r-ex", descripcion: "Figura Kuromi", cantidad: 1, esPreventa: false },
+      { id: "r-pv", descripcion: "Figura Pochacco", cantidad: 1, esPreventa: true },
+    ],
+  });
+  const formularios = (a: unknown) => campos(a, "form");
+  const enviar = (f: { props?: Props } | undefined) => (props(f).onSubmit as (e: unknown) => void)({ preventDefault() {} });
+
+  async function buscarPedido(soloExistencia: boolean) {
+    devolucion.buscarPedidoDevolucionAction.mockResolvedValueOnce({ ok: true, datos: datos(soloExistencia) });
+    let a = montar(RegistrarDevolucion, {});
+    escribir(campos(a, "input")[0], "SK-01023");
+    a = montar(RegistrarDevolucion, {});
+    enviar(formularios(a)[0]);
+    await esperar();
+    return montar(RegistrarDevolucion, {});
+  }
+  const casillas = (a: unknown) => campos(a, "input", (p) => p.type === "checkbox");
+
+  beforeEach(() => devolucion.registrarDevolucionAction.mockClear());
+
+  it("solo muestra las piezas de existencia y lo explica", async () => {
+    const a = await buscarPedido(true);
+    expect(casillas(a)).toHaveLength(1);
+    expect(texto(a)).toContain("Figura Kuromi");
+    expect(texto(a)).not.toContain("Figura Pochacco");
+    expect(texto(a)).toContain("la preventa todavía no sale");
+  });
+
+  it("marcar todas las de existencia manda null (la BD toma solo las de existencia)", async () => {
+    let a = await buscarPedido(true);
+    (props(casillas(a)[0]).onChange as () => void)();
+    a = montar(RegistrarDevolucion, {});
+    escribir(campos(a, "input", (p) => p.type === "datetime-local")[0], "2026-12-15T10:00");
+    escribir(campos(a, "textarea")[0], "Llegó rota la figura");
+    a = montar(RegistrarDevolucion, {});
+    enviar(formularios(a)[1]);
+    await esperar();
+    expect(devolucion.registrarDevolucionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ pedidoId: "pd", itemIds: null }),
+    );
+  });
+
+  it("sin soloExistencia muestra todas las piezas, como antes", async () => {
+    const a = await buscarPedido(false);
+    expect(casillas(a)).toHaveLength(2);
+    expect(texto(a)).not.toContain("la preventa todavía no sale");
   });
 });

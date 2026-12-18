@@ -24,8 +24,15 @@ export interface PedidoParaDevolucion {
   pedidoId: string;
   numero: string;
   estado: EstadoPedido;
-  renglones: { id: string; descripcion: string; cantidad: number }[];
+  /**
+   * B4 T10 (C/H8): mixto atrasado con lo de existencia ya enviado, esperando la preventa: solo se
+   * reclaman o devuelven las piezas de existencia (la BD rechaza la preventa con OPCION_NO_DISPONIBLE).
+   */
+  soloExistencia: boolean;
+  renglones: { id: string; descripcion: string; cantidad: number; esPreventa: boolean }[];
 }
+
+const ESPERA_PREVENTA: EstadoPedido[] = ["preventa_anticipo", "por_validar", "pagado", "en_preparacion"];
 
 // Estas RPC aceptan null en el parámetro; el tipo generado no lo refleja.
 const NULO = null as unknown as string;
@@ -40,18 +47,22 @@ export async function buscarPedidoDevolucionAction(numero: string): Promise<Resu
   if (!(await esPersonal(supabase))) return fallo("ROL_INSUFICIENTE");
   const { data, error } = await supabase
     .from("pedidos")
-    .select("id, numero, estado, pedido_items(id, producto_nombre, variante_desc, cantidad, cancelado_en)")
+    .select(
+      "id, numero, estado, existencia_enviada_en, pedido_items(id, producto_nombre, variante_desc, cantidad, cancelado_en, es_preventa)",
+    )
     .eq("numero", normal)
     .maybeSingle<{
       id: string;
       numero: string;
       estado: EstadoPedido;
+      existencia_enviada_en: string | null;
       pedido_items: {
         id: string;
         producto_nombre: string;
         variante_desc: string | null;
         cantidad: number;
         cancelado_en: string | null;
+        es_preventa: boolean;
       }[];
     }>();
   if (error) return fallo("ERROR_DESCONOCIDO");
@@ -62,12 +73,14 @@ export async function buscarPedidoDevolucionAction(numero: string): Promise<Resu
       pedidoId: data.id,
       numero: data.numero,
       estado: data.estado,
+      soloExistencia: data.existencia_enviada_en !== null && ESPERA_PREVENTA.includes(data.estado),
       renglones: (data.pedido_items ?? [])
         .filter((r) => !r.cancelado_en)
         .map((r) => ({
           id: r.id,
           descripcion: [r.producto_nombre, r.variante_desc].filter(Boolean).join(" · "),
           cantidad: Number(r.cantidad),
+          esPreventa: Boolean(r.es_preventa),
         })),
     },
   };

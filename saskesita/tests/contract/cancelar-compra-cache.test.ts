@@ -34,7 +34,7 @@ vi.mock("@/lib/acceso/cookie", () => ({
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/correo/resend", () => ({ enviarCorreo: vi.fn() }));
 
-import { cancelarCompraAction } from "@/lib/datos/acciones-mi-pedido";
+import { cancelarCompraAction, solicitarDevolucionAction } from "@/lib/datos/acciones-mi-pedido";
 import { mensajeDeError } from "@/lib/errores/codigos";
 
 beforeEach(() => {
@@ -79,5 +79,28 @@ describe("B2 T13 · cancelarCompraAction y la caché del catálogo", () => {
     });
     expect(m.rpc).not.toHaveBeenCalled();
     expect(m.updateTag).not.toHaveBeenCalled();
+  });
+});
+
+// B4 T10 (C/H8): «Quiero devolverlas» de un mixto atrasado manda las piezas de existencia que trae
+// `devolver_existencia.item_ids`; «Quiero devolverlo» sigue mandando null (todo el pedido).
+describe("B4 T10 · solicitarDevolucionAction con las piezas elegidas", () => {
+  it("con itemIds los manda; sin ellos, null", async () => {
+    m.rpc.mockResolvedValue({ data: { ok: true, enviar_antes_de: "2026-12-30T05:59:59Z" }, error: null });
+    expect(await solicitarDevolucionAction("SK-01023", "123456", ["r-existencia"])).toEqual({
+      ok: true,
+      enviarAntesDe: "2026-12-30T05:59:59Z",
+    });
+    expect(m.rpc).toHaveBeenLastCalledWith("solicitar_devolucion", {
+      p_numero: "SK-01023",
+      p_token: "skp_abc",
+      p_auth_uid: null,
+      p_codigo: "123456",
+      p_item_ids: ["r-existencia"],
+    });
+    await solicitarDevolucionAction("SK-01023", "123456");
+    expect(m.rpc).toHaveBeenLastCalledWith("solicitar_devolucion", expect.objectContaining({ p_item_ids: null }));
+    await solicitarDevolucionAction("SK-01023", "123456", []);
+    expect(m.rpc).toHaveBeenLastCalledWith("solicitar_devolucion", expect.objectContaining({ p_item_ids: null }));
   });
 });
