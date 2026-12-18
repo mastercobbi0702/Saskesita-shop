@@ -25,6 +25,7 @@ import {
   enTransaccion,
   errorSql,
 } from "../helpers/pedido-confiable";
+import { sin0047 } from "../helpers/reversas";
 
 const RUNBOOK = readFileSync(
   fileURLToPath(
@@ -317,6 +318,8 @@ describe.skipIf(!credencialesPresentes())(
       "tras la reversa: sin lo nuevo y cada función con su cuerpo y sus permisos de antes",
       async () => {
         await enTransaccion(async (c) => {
+          // La cadena se revierte de la 0050 hacia atrás: primero la 0047.
+          await sin0047(c);
           expect(
             await errorSql(
               c,

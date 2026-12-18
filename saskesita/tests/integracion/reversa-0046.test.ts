@@ -4,9 +4,11 @@
  * los mismos permisos) y quita lo que la 0046 creó: saldo_consumos,
  * _reponer_saldo_usado, _asignar_saldo_usado y el trigger del país de origen.
  * La 0046 se puede volver a aplicar (dos veces) y deja todo igual. La reversa
- * no corre si la 0047 sigue aplicada. Corre la reversa y la migración DENTRO de
- * una transacción que se deshace. Toma candados fuertes (pedidos, productos y
- * saldos), así que corre SOLA:
+ * no corre si la 0047 sigue aplicada: con la 0047 en la pila, cada caso corre
+ * antes reversa-0047.sql, como lo hace el script de la cadena (de la 0050 hacia
+ * atrás). Corre las reversas y la migración DENTRO de una transacción que se
+ * deshace. Toma candados fuertes (pedidos, productos y saldos), así que corre
+ * SOLA:
  *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0046.test.ts
  */
 import { readdirSync } from "node:fs";
@@ -15,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import { credencialesPresentes } from "../helpers/entorno";
 import { enTransaccion, errorSql } from "../helpers/pedido-confiable";
 import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
+import { sin0047 } from "../helpers/reversas";
 
 const ACTIVA = credencialesPresentes() && process.env.PRUEBA_ENCENDIDO === "1";
 
@@ -123,6 +126,7 @@ describe.skipIf(!ACTIVA)("reversa-0046.sql", () => {
 
   it("regresa las 7 funciones de antes, quita lo nuevo, y la 0046 vuelve a dejar todo igual", async () => {
     await enTransaccion(async (c) => {
+      await sin0047(c);
       const con0046 = await huella(c);
       expect(con0046).toMatchObject({
         tabla: true,
@@ -171,8 +175,13 @@ describe.skipIf(!ACTIVA)("reversa-0046.sql", () => {
 
   it("no corre si la 0047 sigue aplicada", async () => {
     await enTransaccion(async (c) => {
+      // Con la 0047 en la pila ya está; si no, se simula.
       await c.query(
-        `create function public._pago_sin_subida(uuid) returns boolean language sql as 'select true'`,
+        `do $$ begin
+           if to_regprocedure('public._pago_sin_subida(uuid)') is null then
+             create function public._pago_sin_subida(uuid) returns boolean language sql as 'select true';
+           end if;
+         end $$`,
       );
       expect(await errorSql(c, REVERSA)).toMatch(/0047/);
       expect(await huella(c)).toMatchObject({ tabla: true, trigger: true });
