@@ -642,6 +642,7 @@ describe("B4 T13 · los correos de cancelación dicen lo que se devolvió (C/H9,
     monto_base: 100,
     monto_de_pago: 100,
     monto_de_saldo: 0,
+    monto_credito: null,
     bono_pct: null,
     estado: "esperando_eleccion",
     opcion_elegida: null,
@@ -779,6 +780,7 @@ describe("B4-bis T17 · correos de postventa que dicen lo que de verdad pasó", 
     monto_base: 100,
     monto_de_pago: 100,
     monto_de_saldo: 0,
+    monto_credito: null,
     bono_pct: null,
     estado: "esperando_eleccion",
     opcion_elegida: null,
@@ -811,6 +813,18 @@ describe("B4-bis T17 · correos de postventa que dicen lo que de verdad pasó", 
       asunto: "Te entregamos tu bonificación · SK-01023",
       titulo: "Te entregamos tu bonificación",
     });
+    // Por Mercado Pago (D12) tampoco es una transferencia: el cuerpo habla de la cuenta de Mercado Pago.
+    expect(correo("reembolso_registrado", "mercadopago")).toMatchObject({
+      asunto: "Registramos el envío de tu bonificación a Mercado Pago · SK-01023",
+      titulo: "Registramos el envío de tu bonificación a Mercado Pago",
+    });
+    expect(correo("reembolso_transferido", "mercadopago")).toMatchObject({
+      asunto: "Te enviamos tu bonificación a Mercado Pago · SK-01023",
+      titulo: "Te enviamos tu bonificación a Mercado Pago",
+    });
+    for (const tipo of ["reembolso_registrado", "reembolso_transferido"] as const) {
+      expect(JSON.stringify(correo(tipo, "mercadopago")), tipo).not.toMatch(/transfer/i);
+    }
     for (const tipo of ["reembolso_registrado", "reembolso_transferido"] as const) {
       expect(JSON.stringify(correo(tipo, "transferencia")), tipo).not.toMatch(/reembolso|devolvimos tu dinero/i);
     }
@@ -836,8 +850,12 @@ describe("B4-bis T17 · correos de postventa que dicen lo que de verdad pasó", 
         { ...renderCompleto({ tipo: "cancelado" }), saldos_devueltos: [], compensaciones: [comp({ causa: "cancelacion_con_pago", ...c })] },
         SITIO,
       ).parrafos.join("\n");
-    expect(t({ estado: "transferido", monto_transferir: 100, monto_de_saldo: 50 })).toContain(
+    expect(t({ estado: "transferido", monto_transferir: 100, monto_de_saldo: 50, monto_credito: 50 })).toContain(
       "Ya te devolvimos $100.00 de lo que pagaste (y $50.00 volvieron a tu saldo a favor).",
+    );
+    // Lo que volvió al saldo lo dice monto_credito (solo con cuenta, 0048 _aplicar_eleccion), no monto_de_saldo.
+    expect(t({ estado: "transferido", monto_transferir: 100, monto_de_saldo: 50, monto_credito: null })).toContain(
+      "Ya te devolvimos $100.00 de lo que pagaste.",
     );
     expect(t({ estado: "transferido", monto_transferir: 100, monto_de_saldo: 0 })).toContain(
       "Ya te devolvimos $100.00 de lo que pagaste.",

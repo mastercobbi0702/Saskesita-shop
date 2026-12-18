@@ -24,7 +24,10 @@ import { avisarDespues, esPersonal, fallo, resolverRpc, type ResultadoPanel } fr
 
 export type CausaManual = "defecto" | "paqueteria" | "cancelacion_con_pago";
 
-/** B4-bis T17: AVISO_FUTURO dicho para «Registrar bonificación» (sin fecha o con una que no ha llegado). */
+/**
+ * B4-bis T17: AVISO_FUTURO dicho para «Registrar bonificación». Aquí solo llega con una fecha que no ha
+ * llegado: sin fecha (o con una que no es fecha) la acción responde CONSTANCIA_REQUERIDA antes de la BD.
+ */
 const AVISO_FUTURO_BONIFICACION =
   "La fecha y hora en que la clienta pidió la bonificación no pueden ser posteriores a este momento.";
 

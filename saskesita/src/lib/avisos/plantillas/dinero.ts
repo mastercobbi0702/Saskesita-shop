@@ -270,12 +270,16 @@ export const devolucion_rechazada: Plantilla = (r) => {
 
 /**
  * B4-bis T17 (n.º 1; T&C 9.4): la bonificación no es un reembolso. Su registro y su pago se nombran
- * como bonificación; en efectivo, como una entrega.
+ * como bonificación; en efectivo, como una entrega; por Mercado Pago (D12), como un envío a esa cuenta.
  */
 function tituloBonificacion(c: Compensacion, hecho: boolean): string {
-  const efectivo = c.medio_devolucion === "efectivo";
-  if (hecho) return efectivo ? "Te entregamos tu bonificación" : "Te transferimos tu bonificación";
-  return efectivo ? "Registramos la entrega de tu bonificación" : "Registramos la transferencia de tu bonificación";
+  if (c.medio_devolucion === "efectivo") {
+    return hecho ? "Te entregamos tu bonificación" : "Registramos la entrega de tu bonificación";
+  }
+  if (c.medio_devolucion === "mercadopago") {
+    return hecho ? "Te enviamos tu bonificación a Mercado Pago" : "Registramos el envío de tu bonificación a Mercado Pago";
+  }
+  return hecho ? "Te transferimos tu bonificación" : "Registramos la transferencia de tu bonificación";
 }
 
 export const reembolso_registrado: Plantilla = (r) => {

@@ -276,8 +276,11 @@ export function lineasDevolucion(r: Render): string[] {
   }
   for (const c of cs) {
     // B4-bis T17 (n.º 3): lo que volvió al saldo y hasta cuándo vale el saldo a favor (T&C 11.3).
+    // Lo que volvió al saldo es monto_credito: _aplicar_eleccion lo llena solo si de verdad volvió
+    // (con cuenta); monto_de_saldo es lo que se pagó con saldo.
     if (c.estado === "transferido") {
-      const saldo = c.monto_de_saldo > 0 ? ` (y ${pesos(c.monto_de_saldo)} volvieron a tu saldo a favor)` : "";
+      const volvio = c.monto_credito ?? 0;
+      const saldo = volvio > 0 ? ` (y ${pesos(volvio)} volvieron a tu saldo a favor)` : "";
       lineas.push(`Ya te devolvimos ${pesos(c.monto_transferir ?? c.monto_de_pago)} ${deQue(c)}${saldo}.`);
     } else if (c.estado === "credito_emitido") {
       const vale = c.saldo_expira_en ? `vale hasta el ${dia(c.saldo_expira_en)}` : "no caduca";

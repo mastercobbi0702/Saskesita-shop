@@ -1106,7 +1106,7 @@ with esperadas(firma, md5) as (values
   ('public._comprobantes_recibido()', '4d8eac2984c41d9b0c743fdae5e8913a'),
   ('public._comprobantes_recibido_cancelado()', 'd540d9b2b82af442bad763e2e1baf50a'),
   ('public._mi_pedido_cancelacion(uuid)', '472f62e25e6637aad9d1a9f7b979b711'),
-  ('public._mi_pedido_compensaciones(uuid,boolean)', '6cd4cbe0f4c69bf33c258e29c4ac5500'),
+  ('public._mi_pedido_compensaciones(uuid,boolean)', '2e827147b2421b17de3cb6ce932ec532'),
   ('public._pagos_cerrado_recibido()', 'a09dee427c616a2f8f5b12744dc0c963'),
   ('public._pagos_guarda()', 'ccbaac47699e8397dcb1d042d07f10a9'),
   ('public._pedido_reactivable(uuid,uuid)', '7ba95a8c337d7f2fc51ead46d8c5bd04'),

@@ -15,6 +15,7 @@ import {
   codigoCancelacion,
   codigoDe,
   compensacionesDe,
+  darSaldo,
   datos,
   i7Rotos,
   pagar,
@@ -308,6 +309,43 @@ describe.skipIf(!HAY_DB)("Cambiar de transferencia a saldo a favor (B4 T7, C/H4)
       await DB.rpc("mi_pedido", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
     );
     expect(Number(despues.compensaciones.find((c) => c.id === id)?.credito)).toBe(credito);
+    expect(await i7Rotos()).toEqual([]);
+  });
+
+  // B4-bis T17 (corrección): con una parte pagada con saldo a favor, elegir el reembolso ya devuelve
+  // esa parte como saldo (`monto_credito` = monto_de_saldo con `por_transferir`; así nacen la
+  // revocación y el retraso con saldo aplicado). La tarjeta no dice esa parte: dice lo mismo que
+  // pide el código (`_credito_de`), que es el saldo a favor que deja el cambio.
+  it("con una parte pagada con saldo: «Mi pedido» dice lo que pide el código, no lo que ya volvió al saldo", async () => {
+    const u = await crearUsuario();
+    await darSaldo(u.clienteId!, 100);
+    const p = await pedir([{ precio: 500 }], { clienta: u, usarSaldo: true });
+    await pagar(jefa, p.pagoId);
+    const [{ id }] = await sql<{ id: string }>(
+      "select public._crear_compensacion($1, 'revocacion', array['reembolso','credito'], 500, 100) as id",
+      [p.id],
+    );
+    expect(datos<{ estado: string }>(await porWhatsApp(id, "reembolso", { clabe: CLABE_PRUEBA })).estado).toBe("por_transferir");
+    const antes = await comp(p.id, id);
+    expect(antes).toMatchObject({ estado: "por_transferir", monto_de_pago: 500, monto_de_saldo: 100 });
+    expect(Number(antes.monto_credito), "la parte pagada con saldo ya volvió").toBe(100);
+
+    const mi = datos<{ compensaciones: { id: string; credito: number }[] }>(
+      await DB.rpc("mi_pedido", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+    );
+    const credito = Number(mi.compensaciones.find((c) => c.id === id)?.credito);
+    const k = datos<{ monto: number }>(
+      await pedirCodigo({ numero: p.numero, token: p.token, uid: null }, id, "credito"),
+    );
+    expect(Number(k.monto)).toBe(600);
+    expect(credito).toBe(Number(k.monto));
+
+    expect(datos<{ estado: string }>(await porWhatsApp(id, "credito")).estado).toBe("credito_emitido");
+    const d = await comp(p.id, id);
+    const [s] = await sql<{ monto: number }>("select monto::float8 as monto from public.saldos_a_favor where id = $1", [
+      d.saldo_id,
+    ]);
+    expect(s.monto, "el saldo a favor que deja el cambio").toBe(credito);
     expect(await i7Rotos()).toEqual([]);
   });
 });

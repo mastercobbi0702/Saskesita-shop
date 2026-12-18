@@ -184,8 +184,9 @@ export interface CompensacionMiPedido {
   reembolso_por: "transferencia" | "mercadopago";
   /**
    * B4-bis T17 (0048 §12): el saldo a favor que recibiría si lo elige, o el que ya se emitió (lo mismo
-   * que pide el código: `monto_credito` o `_credito_de`, con el 10 % extra si lo lleva). Opcional para
-   * los literales de prueba.
+   * que pide el código: `monto_credito` ya emitido o pendiente de cuenta; si no, `_credito_de`, con el
+   * 10 % extra si lo lleva, aunque la parte pagada con saldo ya haya vuelto). Opcional para los
+   * literales de prueba.
    */
   credito?: number;
 }

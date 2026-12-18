@@ -4122,9 +4122,11 @@ revoke all on function public._aplicar_eleccion(uuid, text, text, text, text, te
 -- §12.1 · _mi_pedido_compensaciones: copia COMPLETA de la 0036 (0036:8128-8158; la de 0036:4216 es el
 --         stub de 3c), con el cambio marcado «-- 0048 (T17)»: cada compensación lleva credito, el
 --         saldo a favor que recibiría si lo elige (o el que ya se emitió): lo mismo que
---         solicitar_codigo_confirmacion responde para «credito» (monto_credito o _credito_de, con el
---         10 % extra si lo lleva). La tarjeta «¿Prefieres saldo a favor?» lo dice antes de cambiar,
---         por enlace y con sesión (con sesión no se pide código y antes no había de dónde sacarlo).
+--         solicitar_codigo_confirmacion responde para «credito» (0036:7605-7609: monto_credito solo ya
+--         emitido o pendiente de cuenta; si no, _credito_de, con el 10 % extra si lo lleva). Por
+--         transferir con una parte pagada con saldo, monto_credito es solo esa parte, que ya volvió al
+--         saldo; el cambio deja _credito_de. La tarjeta «¿Prefieres saldo a favor?» lo dice antes de
+--         cambiar, por enlace y con sesión (con sesión no se pide código y antes no había de dónde sacarlo).
 -- requiere_codigo: por enlace, elegir cualquier opción salvo «esperar» pide código; con sesión,
 -- solo el reembolso (regla fija de §9.6 que la pantalla ya conoce). Reclamar un saldo a favor
 -- pendiente de cuenta pide siempre sesión y código.
@@ -4154,7 +4156,9 @@ as $$
            -- D12: cómo llega el reembolso; con 'mercadopago' la pantalla no pide CLABE (3g).
            'reembolso_por', (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id),
            -- 0048 (T17): de cuánto sería el saldo a favor (el mismo monto que pide el código).
-           'credito', coalesce(c.monto_credito, public._credito_de(c.id)))
+           'credito', case when c.estado in ('credito_emitido', 'credito_pendiente_cuenta')
+                             then coalesce(c.monto_credito, public._credito_de(c.id))
+                           else public._credito_de(c.id) end)
            order by c.creado_en, c.id), '[]'::jsonb)
     from public.compensaciones c
    where c.pedido_id = p_pedido_id
