@@ -21,7 +21,7 @@ import "./helpers/setup-ws";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { fechaHoraCentro } from "../src/lib/plazos/formato";
-import { ipDePrueba } from "./helpers/acceso";
+import { ipDePrueba, nuevoContexto } from "./helpers/acceso";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
@@ -33,7 +33,7 @@ import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
 
 test.describe.configure({ mode: "serial" });
 // El panel con la sesión de la administradora compartida (sin enrolar factores, R14);
-// la clienta va en un contexto aparte, sin sesión, por su enlace privado.
+// la clienta va en un contexto aparte, sin sesión (`nuevoContexto`), por su enlace privado.
 test.use({ storageState: ESTADO_SESION });
 
 const ACEPTA = { acepta_terminos: true, acepta_privacidad: true };
@@ -158,7 +158,7 @@ test.describe("E2E · el camino del panel hasta «Entregado» y «Ya lo recibí�
     });
 
     await test.step("En «Mi pedido»: hasta cuándo puede devolverlo", async () => {
-      const contexto = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": ipDePrueba() } });
+      const contexto = await nuevoContexto(browser);
       const clienta = await contexto.newPage();
       await clienta.goto(`/p/${p.token}`);
       await expect(clienta).toHaveURL(new RegExp(`/pedido/${p.numero}$`));
@@ -177,7 +177,7 @@ test.describe("E2E · el camino del panel hasta «Entregado» y «Ya lo recibí�
     await consultaPg("update public.pedidos set estado = 'enviado', guia_tracking = $2 where id = $1", [p.id, GUIA]);
     expect((await avisosVivos(p.id)).enviado, "los avisos sí se encolan").toBe(1);
 
-    const contexto = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": ipDePrueba() } });
+    const contexto = await nuevoContexto(browser);
     const clienta = await contexto.newPage();
     await clienta.goto(`/p/${p.token}`);
     await expect(clienta).toHaveURL(new RegExp(`/pedido/${p.numero}$`));

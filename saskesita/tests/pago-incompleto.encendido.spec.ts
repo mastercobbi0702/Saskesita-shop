@@ -28,7 +28,7 @@
 import "./helpers/setup-ws";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
-import { ipDePrueba } from "./helpers/acceso";
+import { ipDePrueba, nuevoContexto } from "./helpers/acceso";
 import { anonimo } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
@@ -45,7 +45,7 @@ import { asegurarConfig, crearVariante, limpiarTodo, payloadPedido } from "./hel
 
 test.describe.configure({ mode: "serial" });
 // El panel con la sesión de la administradora compartida (sin enrolar factores, R14);
-// la clienta va en un contexto aparte, sin sesión, por su enlace privado.
+// la clienta va en un contexto aparte, sin sesión (`nuevoContexto`), por su enlace privado.
 test.use({ storageState: ESTADO_SESION });
 
 /** Pesos como los pinta la tienda web (`pesos` de src/lib/formato), armado aquí. */
@@ -134,7 +134,7 @@ test.describe("E2E · el pago incompleto de punta a punta (B3-bis T23)", () => {
   test("faltan $100, otro rechazo y el resto aprobado: todos piden lo mismo", async ({ page, browser }) => {
     test.setTimeout(240_000);
     await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
-    const contexto = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": ipDePrueba() } });
+    const contexto = await nuevoContexto(browser);
     const clienta = await contexto.newPage();
     const loQueSigue = clienta.getByRole("region", { name: "Lo que sigue" });
     const resumen = clienta.locator("section").filter({ has: clienta.getByRole("heading", { name: "Resumen" }) });
@@ -243,7 +243,7 @@ test.describe("E2E · el pago incompleto de punta a punta (B3-bis T23)", () => {
   test("B4 T14: cancela con un pago incompleto y «Mi pedido» le devuelve lo que llegó", async ({ page, browser }) => {
     test.setTimeout(240_000);
     await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
-    const contexto = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": ipDePrueba() } });
+    const contexto = await nuevoContexto(browser);
     const clienta = await contexto.newPage();
     const principal = clienta.getByRole("main");
 
@@ -323,7 +323,7 @@ test.describe("E2E · el pago incompleto de punta a punta (B3-bis T23)", () => {
   }) => {
     test.setTimeout(240_000);
     await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
-    const contexto = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": ipDePrueba() } });
+    const contexto = await nuevoContexto(browser);
     const clienta = await contexto.newPage();
     const principal = clienta.getByRole("main");
 

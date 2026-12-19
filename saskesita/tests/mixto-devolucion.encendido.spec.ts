@@ -17,7 +17,7 @@
 import "./helpers/setup-ws";
 import type { Locator } from "@playwright/test";
 import { test, expect } from "./fixtures";
-import { ipDePrueba } from "./helpers/acceso";
+import { ipDePrueba, nuevoContexto } from "./helpers/acceso";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
@@ -29,7 +29,7 @@ import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
 
 test.describe.configure({ mode: "serial" });
 // El panel con la sesión de la administradora compartida; la clienta va en un
-// contexto aparte, sin sesión, por su enlace privado.
+// contexto aparte, sin sesión (`nuevoContexto`), por su enlace privado.
 test.use({ storageState: ESTADO_SESION });
 
 const ACEPTA_PREVENTA = { acepta_terminos: true, acepta_privacidad: true, acepta_pena_preventa: true };
@@ -79,7 +79,7 @@ test.describe("E2E · devolver lo de existencia de un mixto atrasado (B4 T10, C/
     test.setTimeout(240_000);
     await aceptarConfirmaciones(page);
     await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
-    const contexto = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": ipDePrueba() } });
+    const contexto = await nuevoContexto(browser);
     const clienta = await contexto.newPage();
     const principal = clienta.getByRole("main");
 

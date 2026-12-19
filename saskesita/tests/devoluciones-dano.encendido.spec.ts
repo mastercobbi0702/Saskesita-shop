@@ -16,7 +16,7 @@
 import "./helpers/setup-ws";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
-import { ipDePrueba } from "./helpers/acceso";
+import { ipDePrueba, nuevoContexto } from "./helpers/acceso";
 import { anonimo, crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
@@ -26,7 +26,7 @@ import { asegurarConfig, crearVariante, limpiarTodo, payloadPedido } from "./hel
 
 test.describe.configure({ mode: "serial" });
 // El panel con la sesión de la administradora compartida (sin enrolar factores, R14);
-// la clienta va en un contexto aparte, sin sesión, por su enlace privado.
+// la clienta va en un contexto aparte, sin sesión (`nuevoContexto`), por su enlace privado.
 test.use({ storageState: ESTADO_SESION });
 
 /** Pesos como los pinta la tienda web (`pesos` de src/lib/formato), armado aquí. */
@@ -78,7 +78,7 @@ test.describe("E2E · devolución con descuento por daño (B4 T5, C/H3)", () => 
   test("tope, descuento con foto y motivo, aviso con las fotos y «Mi pedido»", async ({ page, browser }) => {
     test.setTimeout(240_000);
     await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
-    const contexto = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": ipDePrueba() } });
+    const contexto = await nuevoContexto(browser);
     const clienta = await contexto.newPage();
     const principal = clienta.getByRole("main");
 

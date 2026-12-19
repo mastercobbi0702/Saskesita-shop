@@ -9,7 +9,8 @@
  *  4. la clienta sube el comprobante del saldo (por_validar) y la dueña lo aprueba
  *     (pagado); la pieza sale del inventario;
  *  5. el envío como lo escribe el panel (acciones-envios.ts, update directo sobre
- *     pedidos): en preparación y luego enviado con paquetería y guía;
+ *     pedidos): en preparación y luego enviado con paquetería y guía (FedEx: el
+ *     checkout la dejó en Estafeta, así se ve que el panel la escribió);
  *  6. cada paso dejó su aviso (descartado 'inactivo' con la tienda apagada, pero creado).
  * No usa marcar_preventa_lista ni crear_pago_saldo_preventa. Se SALTA sin Supabase local.
  */
@@ -61,12 +62,15 @@ describe.skipIf(!credencialesPresentes())("B5 T10 · ciclo completo de una preve
     expect(trasLlegada).toEqual({ stock_actual: 1, stock_reservado: 1 });
     expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
 
-    // 3. «Ya le avisé»: el plazo para liquidar corre desde hoy, 7 días.
+    // 3. «Ya le avisé»: el plazo para liquidar corre desde hoy, 7 días. Se mide antes y
+    //    después de la llamada: si cae justo en la medianoche del Centro, vale cualquiera.
+    const sieteDias = async () =>
+      (
+        await consultaPg<{ siete: Date }>("select public._fin_de_dia(now() + interval '7 days') as siete")
+      )[0].siete.getTime();
+    const antes = await sieteDias();
     datos(await jefa.sb.rpc("iniciar_plazo_liquidacion", { p_pago_id: pagoId }));
-    const [{ siete }] = await consultaPg<{ siete: Date }>(
-      "select public._fin_de_dia(now() + interval '7 days') as siete",
-    );
-    expect(new Date((await pagoDe(pagoId)).vence_en as string).getTime()).toBe(siete.getTime());
+    expect([antes, await sieteDias()]).toContain(new Date((await pagoDe(pagoId)).vence_en as string).getTime());
 
     // 4. La clienta sube el comprobante del saldo (PV-08/3) y la dueña lo aprueba (PV-08/5).
     const comp = await conComprobante(pagoId);
@@ -88,16 +92,17 @@ describe.skipIf(!credencialesPresentes())("B5 T10 · ciclo completo de una preve
     });
     expect(await reservasCuadran([prod.varianteId])).toEqual([]);
 
-    // 5. El envío, como lo escribe el panel (PV-08/8).
+    // 5. El envío, como lo escribe el panel (PV-08/8), con otra paquetería que la del checkout.
+    expect((await pedidoDe(p.id)).paqueteria).toBe("estafeta");
     const guia = `${MARCA}-CICLO-1`;
     for (const paso of [
       { estado: "en_preparacion" },
-      { paqueteria: "estafeta", guia_tracking: guia, estado: "enviado" },
+      { paqueteria: "fedex", guia_tracking: guia, estado: "enviado" },
     ]) {
       const u = await jefa.sb.from("pedidos").update(paso).eq("id", p.id);
       expect(u.error, `${JSON.stringify(paso)}: ${u.error?.message}`).toBeNull();
     }
-    expect(await pedidoDe(p.id)).toMatchObject({ estado: "enviado", paqueteria: "estafeta", guia_tracking: guia });
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "enviado", paqueteria: "fedex", guia_tracking: guia });
 
     // 6. Cada paso dejó su aviso: con la tienda apagada nacen descartados, pero nacen.
     const avisos = await avisosDe(p.id);

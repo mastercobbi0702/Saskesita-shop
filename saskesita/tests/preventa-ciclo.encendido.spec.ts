@@ -3,12 +3,16 @@
  * (inv:preventas/PV-03/9, PV-08/3, PV-08/5 y PV-08/8):
  *  1. la clienta aparta en el checkout con las tres casillas y «Confirmar pedido»;
  *  2. sube el comprobante del anticipo en «Mi pedido» (su enlace /p/<código>);
- *  3. la dueña lo aprueba en «Validación de pagos»: preventa_anticipo (PV-03/9);
+ *  3. la dueña lo aprueba en «Validación de pagos»: preventa_anticipo y «Mi pedido»
+ *     en el paso «Apartado» (PV-03/9);
  *  4. en «Preventas», «Piezas que llegaron» = 1, «Ver reparto» y «Confirmar llegada»;
  *  5. en «Esperando pago», «Ya le avisé»: corre el plazo del saldo;
  *  6. «Mi pedido» dice «¡Llegó! Liquida $X»; sube el comprobante del saldo: por_validar (PV-08/3);
  *  7. la dueña lo aprueba: pagado y la pieza sale del inventario (PV-08/5);
- *  8. en el pedido, «→ En preparación», paquetería, guía y «Marcar como enviado» (PV-08/8).
+ *  8. en el pedido, «→ En preparación», FedEx (en el checkout eligió Estafeta), guía y
+ *     «Marcar como enviado» (PV-08/8).
+ * La clienta es una invitada: su contexto va SIN sesión (`nuevoContexto`), porque un
+ * `browser.newContext` a secas hereda el `storageState` del `test.use` (la administradora).
  * La bandeja de avisos queda en pausa (encenderTienda): ningún paso depende de un correo.
  *   PRUEBA_ENCENDIDO=1 CRON_SECRET=<desechable> RESEND_API_KEY= \
  *     npx playwright test -c playwright.fase7a.config.ts --project=encendido --workers 1 \
@@ -17,7 +21,7 @@
 import "./helpers/setup-ws";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
-import { ipDePrueba } from "./helpers/acceso";
+import { ipDePrueba, nuevoContexto } from "./helpers/acceso";
 import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
@@ -28,7 +32,7 @@ import { asegurarConfig, inventarioDe, limpiarTodo } from "./helpers/siembra";
 
 test.describe.configure({ mode: "serial" });
 // El panel con la sesión de la administradora compartida (sin enrolar factores, R14);
-// la clienta va en un contexto aparte, sin sesión.
+// la clienta va en un contexto aparte, sin sesión (`nuevoContexto`).
 test.use({ storageState: ESTADO_SESION });
 
 const CLAVE_CARRITO = "saskesita_carrito_v1";
@@ -109,7 +113,7 @@ test.describe("E2E · ciclo completo de una preventa (B5 T10)", () => {
   test("apartar, aprobar, llegar, avisar, liquidar, aprobar y enviar", async ({ page, browser }) => {
     test.setTimeout(300_000);
     await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
-    const contexto = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": ipDePrueba() } });
+    const contexto = await nuevoContexto(browser);
     const clienta = await contexto.newPage();
     const loQueSigue = clienta.getByRole("region", { name: "Lo que sigue" });
 
@@ -137,15 +141,18 @@ test.describe("E2E · ciclo completo de una preventa (B5 T10)", () => {
       await clienta.getByRole("button", { name: /Confirmar pedido/ }).click();
       await clienta.waitForURL(/\/pedido\/SK-\d+/, { timeout: 30_000 });
 
-      // El pedido, leído por su correo.
-      const filas = await consultaPg<{ id: string; numero: string; estado: string; acepto: boolean }>(
-        `select id, numero, estado::text as estado,
-                acepto_terminos_en is not null and acepto_pena_preventa_en is not null as acepto
+      // El pedido, leído por su correo: de una invitada, sin cuenta ligada.
+      const filas = await consultaPg<{
+        id: string; numero: string; estado: string; paqueteria: string; acepto: boolean; invitada: boolean;
+      }>(
+        `select id, numero, estado::text as estado, paqueteria::text as paqueteria,
+                acepto_terminos_en is not null and acepto_pena_preventa_en is not null as acepto,
+                cliente_id is null as invitada
            from public.pedidos where email = $1`,
         [email],
       );
       expect(filas).toHaveLength(1);
-      expect(filas[0]).toMatchObject({ estado: "pendiente_pago", acepto: true });
+      expect(filas[0]).toMatchObject({ estado: "pendiente_pago", paqueteria: "estafeta", acepto: true, invitada: true });
       pedido = { id: filas[0].id, numero: filas[0].numero };
       pedidos.push(pedido.id);
     });
@@ -162,6 +169,10 @@ test.describe("E2E · ciclo completo de una preventa (B5 T10)", () => {
       await aprobarEnTarjeta(tarjetaDe(page, pedido.numero));
       await expect.poll(async () => (await pedidoDe(pedido.id)).estado).toBe("preventa_anticipo");
       expect(await saldoDe(pedido.id), "el saldo no existe hasta que llega la pieza").toBeNull();
+      // Y «Mi pedido» de la clienta lo dice: el paso en curso es «Apartado».
+      await clienta.reload();
+      await expect(clienta.locator('li[aria-current="step"]')).toContainText("Apartado");
+      await expect(loQueSigue).toContainText("Tu pieza está apartada.");
     });
 
     await test.step("4. «Preventas»: llega 1 pieza, «Ver reparto» y «Confirmar llegada»", async () => {
@@ -185,16 +196,20 @@ test.describe("E2E · ciclo completo de una preventa (B5 T10)", () => {
       const tarjeta = tarjetaDe(page, pedido.numero);
       await expect(tarjeta.getByText(/Esperando aviso/)).toBeVisible();
       // Tras el éxito la tarjeta sale de la lista: solo se hace clic mientras siga esperando aviso.
+      // El fin del día de hoy + 7, antes y después del clic: si cae justo en la medianoche
+      // del Centro, vale cualquiera de los dos.
+      const sieteDias = async () =>
+        (
+          await consultaPg<{ siete: Date }>("select public._fin_de_dia(now() + interval '7 days') as siete")
+        )[0].siete.getTime();
+      const antes = await sieteDias();
       await expect(async () => {
         if ((await saldoDe(pedido.id))!.vence_en === null) {
           await tarjeta.getByRole("button", { name: "Ya le avisé" }).click({ timeout: 2_000 });
         }
         expect((await saldoDe(pedido.id))!.vence_en).not.toBeNull();
       }).toPass({ timeout: 30_000 });
-      const [{ siete }] = await consultaPg<{ siete: Date }>(
-        "select public._fin_de_dia(now() + interval '7 days') as siete",
-      );
-      expect((await saldoDe(pedido.id))!.vence_en!.getTime()).toBe(siete.getTime());
+      expect([antes, await sieteDias()]).toContain((await saldoDe(pedido.id))!.vence_en!.getTime());
       expect((await saldoDe(pedido.id))!.id).toBe(saldoId);
     });
 
@@ -214,7 +229,7 @@ test.describe("E2E · ciclo completo de una preventa (B5 T10)", () => {
       expect(await inventarioDe(prod.varianteId)).toEqual({ stock_actual: 0, stock_reservado: 0 });
     });
 
-    await test.step("8. «→ En preparación», paquetería, guía y «Marcar como enviado» (PV-08/8)", async () => {
+    await test.step("8. «→ En preparación», FedEx, guía y «Marcar como enviado» (PV-08/8)", async () => {
       const guia = `${MARCA}-CICLO-E2E`;
       await page.goto(`/panel/pedidos/${pedido.id}`);
       const acciones = page.locator("section").filter({
@@ -228,13 +243,14 @@ test.describe("E2E · ciclo completo de una preventa (B5 T10)", () => {
       }).toPass({ timeout: 30_000 });
       await expect(async () => {
         if ((await pedidoDe(pedido.id)).estado !== "enviado") {
-          await acciones.getByRole("button", { name: /Estafeta/ }).click({ timeout: 2_000 });
+          // Otra paquetería que la del checkout: así se ve que el panel la escribió.
+          await acciones.getByRole("button", { name: /FedEx/ }).click({ timeout: 2_000 });
           await acciones.getByPlaceholder(/Número de guía/).fill(guia);
           await acciones.getByRole("button", { name: /Marcar como enviado/ }).click({ timeout: 2_000 });
         }
         expect((await pedidoDe(pedido.id)).estado).toBe("enviado");
       }).toPass({ timeout: 30_000 });
-      expect(await pedidoDe(pedido.id)).toEqual({ estado: "enviado", paqueteria: "estafeta", guia_tracking: guia });
+      expect(await pedidoDe(pedido.id)).toEqual({ estado: "enviado", paqueteria: "fedex", guia_tracking: guia });
     });
 
     await contexto.close();

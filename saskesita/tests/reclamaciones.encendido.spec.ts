@@ -21,7 +21,7 @@ import "./helpers/setup-ws";
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
-import { ipDePrueba } from "./helpers/acceso";
+import { ipDePrueba, nuevoContexto } from "./helpers/acceso";
 import { anonimo, crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
@@ -33,7 +33,7 @@ import { asegurarConfig, crearVariante, limpiarTodo, payloadPedido } from "./hel
 
 test.describe.configure({ mode: "serial" });
 // El panel con la sesión de la administradora compartida (sin enrolar factores, R14);
-// la clienta va en un contexto aparte, sin sesión, por su enlace privado.
+// la clienta va en un contexto aparte, sin sesión (`nuevoContexto`), por su enlace privado.
 test.use({ storageState: ESTADO_SESION });
 
 const ENVIOS = "Los envíos de ese cambio los pagamos nosotros.";
@@ -247,7 +247,7 @@ test.describe("E2E · reclamaciones: reponer la pieza o reembolsar (B4-bis T18, 
     });
 
     await test.step("4. «Mi pedido» muestra la pieza nueva con su rastreo", async () => {
-      const contexto = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": ipDePrueba() } });
+      const contexto = await nuevoContexto(browser);
       const clienta = await contexto.newPage();
       await clienta.goto(`/p/${p.token}`);
       await expect(clienta).toHaveURL(new RegExp(`/pedido/${p.numero}$`));
@@ -359,7 +359,7 @@ test.describe("E2E · reclamaciones: reponer la pieza o reembolsar (B4-bis T18, 
       { tipo: "reposicion_enviada", solo_guia: true },
     ]);
 
-    const contexto = await browser.newContext({ extraHTTPHeaders: { "x-real-ip": ipDePrueba() } });
+    const contexto = await nuevoContexto(browser);
     const clienta = await contexto.newPage();
     await clienta.goto(`/p/${p.token}`);
     await expect(clienta).toHaveURL(new RegExp(`/pedido/${p.numero}$`));
