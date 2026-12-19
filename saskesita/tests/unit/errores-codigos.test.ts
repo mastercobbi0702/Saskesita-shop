@@ -74,6 +74,8 @@ const DEL_CONTRATO = [
   // B4-bis T18 (0048 §13): reponer la pieza de una reclamación; SIN_PIEZA_PARA_REPONER lo arma la
   // acción del panel con el STOCK_INSUFICIENTE de reponer_pieza.
   "REPOSICION_NO_APLICA", "PIEZAS_REPOSICION_INVALIDAS", "GUIA_INVALIDA", "SIN_PIEZA_PARA_REPONER",
+  // B4-bis T18b (0048 §3.1): un paquete perdido ya repuesto no se cancela también por «paquete perdido».
+  "REPOSICION_HECHA",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 
@@ -90,6 +92,12 @@ describe("mensajeDeError (§3.7)", () => {
     for (const c of DEL_CONTRATO) {
       expect(mensajeDeError(c), c).not.toMatch(/\bapp\b|crédito|garantía|depósito/i);
     }
+  });
+
+  it("REPOSICION_HECHA dice por qué no se cancela y qué hacer si la pieza nueva también se perdió (B4-bis T18b)", () => {
+    expect(mensajeDeError("REPOSICION_HECHA")).toBe(
+      "Ese paquete ya se repuso con otra pieza: no se puede reembolsar también. Si la pieza nueva también se perdió, abre una reclamación nueva.",
+    );
   });
 
   it("MIXTO_NO_ATRASADO no afirma nada falso: también sale con la preventa ya lista o sin preventa", () => {

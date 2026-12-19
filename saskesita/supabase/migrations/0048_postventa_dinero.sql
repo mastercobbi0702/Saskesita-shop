@@ -82,6 +82,14 @@
 --   movimiento ligado al pedido, avisa a la clienta («reposicion_enviada») y no mueve dinero. En
 --   las secciones donde viven: «Mi pedido» la muestra (_mi_pedido_cancelacion, §4.9) y una
 --   reclamación repuesta ya no se compensa a mano (registrar_compensacion_manual, §10.9).
+-- - B4-bis T18b (correcciones de la revisión de T15–T18), en las secciones donde viven: con el pedido
+--   ya cancelado, una ronda posterior tampoco baja lo recibido (FALTANTE_INVALIDO en
+--   _comprobantes_recibido, §10.0: toda cancelación ya lo ofreció); un paquete perdido ya repuesto no
+--   se cancela también por «paquete perdido» (REPOSICION_HECHA en cancelar_pedido_panel, §3.1); la
+--   bitácora de la bonificación guarda las piezas topadas en la cantidad del renglón (§5.3); la nota
+--   de lo que llegó de un cargo del envío aparte que venció dice que hay un cargo nuevo
+--   (_pagos_cerrado_recibido, §10.7); y el comentario de aprobar_revision (§10.3) nombra las salidas
+--   que sí existen.
 -- Redefine (desde su definición vigente, copiada completa): ajustar_inventario
 -- (0005), cancelar_pedido (0034), _bolsa, _compensaciones_tope,
 -- solicitar_devolucion, confirmar_recibido, registrar_devolucion_panel,
@@ -644,6 +652,10 @@ grant execute on function public.paquetes_por_volver() to authenticated;
 --          revocación de esas piezas solicitada tampoco (DEVOLUCION_ABIERTA):
 --          cancelado el pedido, _recibir_devolucion ya no la recibe y quedaría
 --          abierta para siempre en Reembolsos; primero se recibe o se rechaza.
+--        - B4-bis T18b (T&C 7.3): un paquete perdido que ya se repuso con otra pieza
+--          (reponer_pieza, §13) no se cancela también por «paquete perdido»:
+--          REPOSICION_HECHA. La compensación manual queda libre a propósito: es la
+--          salida, con constancia, si la pieza nueva también se pierde.
 drop function if exists public.cancelar_pedido_panel(uuid, text, text, jsonb);
 create or replace function public.cancelar_pedido_panel(
   p_pedido_id uuid,
@@ -735,6 +747,16 @@ begin
   -- 0048: en camino solo la administradora, aunque no haya nada pagado (R = 0).
   if v_en_camino and not public.es_personal('{administradora}') then
     raise exception 'ROL_INSUFICIENTE';
+  end if;
+  -- 0048 (T18b; T&C 7.3 «tú eliges: reposición de la pieza […] o reembolso»): un paquete perdido que ya
+  --       se repuso con otra pieza (reponer_pieza, §13) no se cancela también por «paquete perdido». Si la
+  --       pieza nueva también se perdió, la salida es la compensación manual con su constancia
+  --       (registrar_compensacion_manual, a propósito libre).
+  if v_causa = 'paquete_perdido'
+     and exists (select 1 from public.devoluciones dv
+                  where dv.pedido_id = p_pedido_id and dv.tipo = 'paquete_perdido'
+                    and dv.estado = 'repuesta') then
+    raise exception 'REPOSICION_HECHA';
   end if;
   -- 0048 (T10): una revocación de lo de existencia solicitada se resuelve antes (recibirla
   --       compensa esas piezas; cancelado el pedido ya no se podría recibir ni cerrar).
@@ -1845,10 +1867,15 @@ begin
     -- está cancelada ni sin efecto), lo recibido es acumulado y no baja: si bajara, R bajaría y lo
     -- ofrecido no, y la bolsa quedaría negativa (I7). El panel lo explica al rechazar: el monto
     -- incluye lo que ya se le devolvió. rechazar_revision se deshace entera.
+    -- 0048 (T18b): con el pedido ya cancelado, igual: toda cancelación ya ofreció lo recibido (la
+    -- compensación de la cancelación, sin pago_id, lo incluye) aunque no haya «pago_incompleto».
     if coalesce(new.recibido, 0) < public._recibido_de_pago(new.pago_id)
-       and exists (select 1 from public.compensaciones k
-                    where k.pago_id = new.pago_id and k.causa = 'pago_incompleto'
-                      and k.estado not in ('cancelada', 'sin_efecto')) then
+       and (exists (select 1 from public.compensaciones k
+                     where k.pago_id = new.pago_id and k.causa = 'pago_incompleto'
+                       and k.estado not in ('cancelada', 'sin_efecto'))
+            or exists (select 1 from public.pagos pg
+                         join public.pedidos pe on pe.id = pg.pedido_id
+                        where pg.id = new.pago_id and pe.estado = 'cancelado')) then
       raise exception 'FALTANTE_INVALIDO';
     end if;
   end if;
@@ -2377,8 +2404,10 @@ begin
   -- 0048 (T16; T&C 8.3: el 100 % «si todavía no enviamos tu pedido»): con el pedido abierto, compensar
   -- es una caída total (_caida_total) que devuelve todo. Con lo de existencia ya enviado o entregado (o
   -- el pedido ya en camino) la clienta conserva esas piezas y el pedido quedaba en «Paquete por volver»
-  -- esperando un paquete que no vuelve: la misma guarda que cancelar_pedido_panel (§3.1). El pago se
-  -- aprueba («surtir») y la preventa se cancela por la zona Preventa o por la clienta (8.2).
+  -- esperando un paquete que no vuelve: la misma guarda que cancelar_pedido_panel (§3.1).
+  -- 0048 (T18b): las salidas que sí existen: aprobar el pago («surtir») y devolver la preventa con la
+  -- revocación cuando se reciba (marcar_devolucion_recibida), o rechazar la ronda antes de que la
+  -- clienta cancele.
   if p_modo = 'registrar_y_compensar' and v_abierto
      and (v_ped.estado in ('enviado', 'en_reparto', 'entregado')
           or (v_ped.existencia_enviada_en is not null
@@ -3201,9 +3230,12 @@ set search_path = ''
 as $$
 begin
   perform public._compensar_recibido(new.pedido_id, new.id,
-            case new.concepto
-              when 'envio_extra' then 'Lo que llegó del envío aparte de lo de existencia, que ya no se cobra'
-              when 'saldo' then 'Lo que llegó del saldo de una preventa que ya no se cobra'
+            case
+              -- 0048 (T18b): el cargo venció y la clienta pidió otro (_crear_cargo_envio_extra): sí se cobra.
+              when new.concepto = 'envio_extra' and new.cerrado_motivo = 'envio_extra_vencido'
+                then 'Lo que llegó del cargo anterior del envío aparte, que venció (hay un cargo nuevo)'
+              when new.concepto = 'envio_extra' then 'Lo que llegó del envío aparte de lo de existencia, que ya no se cobra'
+              when new.concepto = 'saldo' then 'Lo que llegó del saldo de una preventa que ya no se cobra'
               else 'Lo que llegó de un pago que se cerró sin aprobar' end,
             coalesce(current_setting('saskesita.recibido_sin_aviso', true), '') <> 'on');  -- 0048 (T15, ronda 2)
   return null;
@@ -3581,8 +3613,12 @@ begin
       raise exception 'OPCION_NO_DISPONIBLE';
     end if;
     -- 0048 (T16): cuántas piezas de cada renglón (el id repetido es otra pieza).
+    -- 0048 (T18b): topadas en la cantidad del renglón, igual que la base: la bitácora guarda las que contaron.
     select jsonb_object_agg(x.id, x.n order by x.id) into v_piezas
-      from (select u as id, count(*)::int as n from unnest(p_item_ids) as u group by u) x;
+      from (select u as id, least(count(*), i.cantidad)::int as n
+              from unnest(p_item_ids) as u
+              join public.pedido_items i on i.id = u
+             group by u, i.cantidad) x;
     -- 0048 (T16): lo pagado por esas piezas (antes: su precio completo). Existencia: el precio.
     --   Preventa viva o devuelta en una devolución recibida: el precio menos el saldo que falta (sin
     --   liquidar, eso es el anticipo). Preventa cancelada de otro modo (vencida, del proveedor, por

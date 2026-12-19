@@ -256,6 +256,15 @@ test.describe("E2E · reclamaciones: reponer la pieza o reembolsar (B4-bis T18, 
       await expect(caja).toContainText(`Por tu reclamación te enviamos sin costo: 1 × ${p.pieza}.`);
       await expect(caja).toContainText("FedEx · Guía GUIA-T18-E2E");
       await expect(caja).toContainText(ENVIOS);
+      // B4-bis T18b (n.º 11): «Mi pedido» con la reposición, sin errores de accesibilidad (WCAG 2 A y AA),
+      // en toda la página y en la caja nueva.
+      for (const axe of [
+        new AxeBuilder({ page: clienta }).withTags(["wcag2a", "wcag2aa"]),
+        new AxeBuilder({ page: clienta }).include("[data-reposicion]").withTags(["wcag2a", "wcag2aa"]),
+      ]) {
+        const r = await axe.analyze();
+        expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`)).toEqual([]);
+      }
       await contexto.close();
     });
   });

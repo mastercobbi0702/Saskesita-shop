@@ -1089,6 +1089,45 @@ describe.skipIf(!HAY_DB)("B4 T14 · lo recibido en un pago incompleto se devuelv
     expect(await bolsaCuadra(p.id)).toMatchObject({ ok: true });
   }, 180_000);
 
+  // B4-bis T18b (n.º 1): toda cancelación ya ofreció lo recibido (la compensación de la cancelación, sin
+  // pago_id, lo incluye). Con el pedido cancelado, una ronda tardía que fijara menos bajaría R y no lo
+  // ofrecido: la bolsa quedaba negativa (bp = −100 en el caso de la revisión).
+  it("T15·4 · ya cancelado por la tienda (sin «pago_incompleto»): una ronda tardía no puede fijar menos", async () => {
+    const { p, recibido } = await conIncompleto();
+    datos(await jefa.sb.rpc("cancelar_pedido_panel", { p_pedido_id: p.id, p_motivo: CAUSA_PRUEBA, p_destino: "ofrecer_eleccion" }));
+    expect((await pedidoDe(p.id)).estado).toBe("cancelado");
+    const [c] = vivas(await compensacionesDe(p.id));
+    expect(c).toMatchObject({ causa: "cancelacion_con_pago", pago_id: null, monto_de_pago: recibido });
+
+    await conComprobante(p.pagoId);
+    const menos = await rechazarAbierta(p.pagoId, FALTA + 100);
+    expect(menos.error?.message).toContain("FALTANTE_INVALIDO");
+    expect(await recibidoSinRegistrar(p.id)).toBe(recibido);
+    // El mismo acumulado sí entra (no hay nada nuevo que ofrecer) y la bolsa cuadra.
+    expect((await rechazarAbierta(p.pagoId, FALTA)).error).toBeNull();
+    expect(vivas(await compensacionesDe(p.id)).map((k) => [k.causa, k.monto_de_pago])).toEqual([
+      ["cancelacion_con_pago", recibido],
+    ]);
+    expect(await bolsaCuadra(p.id)).toMatchObject({ bp: 0, ok: true });
+  }, 180_000);
+
+  it("T15·4 · ya cancelado por la revocación total de la clienta: una ronda tardía del saldo no puede fijar menos", async () => {
+    const { p, pago, saldo } = await dosPreventasListas();
+    const recibido = 200;
+    await rechazar(pago, "monto_incompleto", saldo - recibido);
+    await conComprobante(pago);
+    expect((await cancelaLaClienta(p, null)).ok).toBe(true);
+    expect((await pedidoDe(p.id)).estado).toBe("cancelado");
+    const b0 = await bolsaCuadra(p.id);
+    expect(b0).toMatchObject({ bp: 0, ok: true });
+
+    const menos = await rechazarAbierta(pago, saldo - recibido + 50);
+    expect(menos.error?.message).toContain("FALTANTE_INVALIDO");
+    expect(await recibidoSinRegistrar(p.id)).toBe(recibido);
+    expect((await rechazarAbierta(pago, saldo - recibido)).error).toBeNull();
+    expect(await bolsaCuadra(p.id)).toMatchObject({ r: b0.r, bp: 0, ok: true });
+  }, 180_000);
+
   it("T15·5 · con el pedido vivo, una compensación manual no puede tomar lo recibido sin registrar", async () => {
     const p = await pedir([{ precio: 1000, preventa: true }]);
     await pagar(jefa, p.pagoId);
@@ -1192,6 +1231,8 @@ describe.skipIf(!HAY_DB)("B4 T14 · lo recibido en un pago incompleto se devuelv
     expect(inc.map((k) => [k.pago_id, k.monto_de_pago, k.estado])).toEqual([
       [cargo, montoCargo - 1, "esperando_eleccion"],
     ]);
+    // B4-bis T18b (n.º 8): la nota que lee el panel tampoco dice «ya no se cobra»: hay un cargo nuevo.
+    expect(inc[0].nota).toBe("Lo que llegó del cargo anterior del envío aparte, que venció (hay un cargo nuevo)");
     const texto = await correo(p.id, "compensacion_ofrecida");
     expect(texto).not.toContain("ya no se cobra");
     expect(texto).toContain(

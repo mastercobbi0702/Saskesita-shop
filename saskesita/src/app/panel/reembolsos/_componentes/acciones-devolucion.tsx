@@ -403,10 +403,11 @@ export function ReponerPieza({
   devolucionId,
   pedidoId,
   renglones,
-}: Ids & { renglones: { id: string; descripcion: string; cantidad: number }[] }) {
+}: Ids & { renglones: { id: string; descripcion: string; cantidad: number; inicial: number }[] }) {
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
+  // B4-bis T18b: cada renglón arranca en lo que dice piezasAReponer (1, o 0 si nombra varias), no en todas.
   const [cantidades, setCantidades] = useState<Record<string, number>>(() =>
-    Object.fromEntries(renglones.map((r) => [r.id, r.cantidad])),
+    Object.fromEntries(renglones.map((r) => [r.id, r.inicial])),
   );
   const [paqueteria, setPaqueteria] = useState("");
   const [guia, setGuia] = useState("");

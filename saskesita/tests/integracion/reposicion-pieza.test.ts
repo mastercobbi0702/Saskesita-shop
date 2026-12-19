@@ -21,6 +21,7 @@ import {
   datos,
   entregar,
   enviar,
+  hoyCentro,
   i7Rotos,
   pagar,
   pedidoDe,
@@ -340,6 +341,39 @@ describe.skipIf(!HAY_DB)("B4-bis T18 · reponer la pieza de una reclamación (T&
       reposicion_guia: "GUIA-PERDIDO-2",
       reposicion_paqueteria: "fedex",
     });
+  });
+
+  // B4-bis T18b (n.º 2): o la pieza nueva o el reembolso (T&C 7.3), no los dos. Si la pieza nueva también se
+  // pierde, la salida es una reclamación nueva y la compensación manual, con su constancia.
+  it("paquete perdido ya repuesto: cancelarlo por «paquete perdido» da REPOSICION_HECHA; la compensación manual sigue libre", async () => {
+    const { p, dev } = await conReclamacion("paquete_perdido", [{ precio: 300 }], {
+      entregado: false,
+      piezas: () => null,
+    });
+    datos(await reponer(dev, [{ item_id: p.itemIds[0], cantidad: 1 }]));
+    const cancelar = await jefa.sb.rpc("cancelar_pedido_panel", {
+      p_pedido_id: p.id,
+      p_motivo: "paquete_perdido",
+      p_destino: "ofrecer_eleccion",
+      p_constancia: { medio: "whatsapp", fecha: hoyCentro(), telefono_coincide: true, nota: "La pieza nueva también se perdió" },
+    });
+    expect(codigoDe(cancelar)).toBe("REPOSICION_HECHA");
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "enviado", cancelado_en: null });
+    expect(await compensacionesDe(p.id)).toEqual([]);
+
+    // La salida a propósito, con constancia: la compensación manual del pedido (sin la reclamación repuesta).
+    datos(
+      await jefa.sb.rpc("registrar_compensacion_manual", {
+        p_pedido_id: p.id,
+        p_causa: "paqueteria",
+        p_monto_de_pago: 100,
+        p_opciones: ["reembolso"],
+        p_nota: "La pieza nueva también se perdió; eligió el reembolso (T18b)",
+        p_reclamado_en: new Date(Date.now() - 3600_000).toISOString(),
+        p_devolucion_id: null,
+      }),
+    );
+    expect((await compensacionesDe(p.id)).map((c) => [c.causa, c.monto_de_pago])).toEqual([["paqueteria", 100]]);
   });
 
   it("un pedido cancelado (eligió el reembolso) ya no se repone", async () => {

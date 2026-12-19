@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
-import { cargarRondas, reembolsosPorAnular } from "@/lib/datos/comprobantes-admin";
+import { cargarRondas, pedidosConExistenciaFuera, reembolsosPorAnular } from "@/lib/datos/comprobantes-admin";
 import { numerosConMismoArchivo } from "@/lib/datos/revision-rapida";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -70,6 +70,8 @@ export default async function RevisionRapida({
   const numeros = fila.mismo_sha_otro_pedido ? await numerosConMismoArchivo(sb, fila) : [];
   // B4-bis T15: el reembolso «por transferir» que aprobar anularía (cliente de servicio: ya pasó requiereRol).
   const porAnular = await reembolsosPorAnular(crearClienteAdmin(), [fila.pago_id]);
+  // B4-bis T18b: con lo de existencia fuera, «registrar y compensar» no aplica.
+  const conExistenciaFuera = await pedidosConExistenciaFuera(crearClienteAdmin(), [fila.pedido_id]);
   const siguiente = i + 1 < carga.filas.length ? `?${pedidoId ? `pedido=${pedidoId}&` : ""}i=${i + 1}` : null;
 
   return (
@@ -92,6 +94,7 @@ export default async function RevisionRapida({
             motivoNoReactivable={null}
             avisoTrasRecarga
             reembolsoPorAnular={porAnular.get(fila.pago_id)}
+            existenciaFuera={conExistenciaFuera.has(fila.pedido_id)}
           />
         </TarjetaRonda>
       </ul>

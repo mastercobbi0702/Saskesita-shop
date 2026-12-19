@@ -258,14 +258,9 @@ function accionesDevolucion(fila: FilaDevolucion, topeDescuentoPct: number): Rea
   // B4-bis T18: ya repuesta (reposición o reembolso, T&C 7.3), solo falta la guía de la pieza nueva.
   if (fila.estado === "repuesta") return <GuiaReposicion {...ids} />;
   const solicitada = fila.estado === "solicitada";
-  // Las piezas que se pueden reponer: las vivas de la reclamación (todo el pedido si no nombra piezas).
-  const aReponer = fila.renglones
-    .filter((r) => !r.cancelado_en && (!fila.pedido_item_ids || fila.pedido_item_ids.includes(r.id)))
-    .map((r) => ({
-      id: r.id,
-      descripcion: [r.producto_nombre, r.variante_desc].filter(Boolean).join(" · "),
-      cantidad: r.cantidad,
-    }));
+  // Las piezas que se pueden reponer: las vivas de la reclamación (todo el pedido si no nombra piezas),
+  // sin la preventa que espera en un mixto con lo de existencia enviado (B4-bis T18b; piezasAReponer).
+  const aReponer = fila.a_reponer;
   return (
     <div className="space-y-3">
       {solicitada && !fila.enviado_en ? <MarcarEnviada {...ids} /> : null}

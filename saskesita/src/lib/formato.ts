@@ -17,10 +17,12 @@ export function pesos(n: number): string {
  * B4-bis T17: cierra con un punto un texto del panel que llega a la clienta (la explicación de una
  * reclamación, el motivo de un descuento por daño). Si ya termina en «?», «!», «…» o «...», no le
  * agrega otro signo; los puntos y espacios sueltos del final se quitan.
+ * B4-bis T18b: se quitan ANTES de mirar el signo de cierre («¿Así llegó?.» → «¿Así llegó?»).
  */
 export function cerrarFrase(texto: string): string {
   const t = texto.trim();
-  if (!t) return "";
-  if (/(?:[?!…]|\.\.\.)$/.test(t)) return t;
-  return `${t.replace(/[.\s]+$/, "")}.`;
+  if (/\.\.\.$/.test(t)) return t;
+  const sin = t.replace(/[.\s]+$/, "");
+  if (!sin) return "";
+  return /[?!…]$/.test(sin) ? sin : `${sin}.`;
 }

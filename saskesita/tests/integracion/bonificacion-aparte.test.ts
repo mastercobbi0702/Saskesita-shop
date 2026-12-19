@@ -14,7 +14,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
-import { credencialesPresentes } from "../helpers/entorno";
+import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 import { baseBonificacion } from "@/lib/reembolsos/presentacion";
 import {
@@ -125,6 +125,39 @@ describe.skipIf(!HAY_DB)("registrar_bonificacion_pedido (0048 §5, C/H5)", () =>
       p_id: id, p_referencia: "SPEI-BONIF-1", p_ruta: null, p_medio: "transferencia",
       p_entregado_en: null, p_punto_entrega: null, p_nota: null,
     }));
+  }
+
+  /** Los datos del pedido como los lee el panel para el espejo de la base (baseBonificacion). */
+  async function espejoDe(pedidoId: string) {
+    const [ped] = await sql<{ subtotal: string; descuento: string; saldo_aplicado: string }>(
+      "select subtotal, descuento, saldo_aplicado from public.pedidos where id = $1",
+      [pedidoId],
+    );
+    const pagos = await sql<{ estado: string; monto: string; monto_recibido: string | null }>(
+      "select estado::text as estado, monto, monto_recibido from public.pagos where pedido_id = $1",
+      [pedidoId],
+    );
+    const renglones = await sql<{
+      id: string; precio_unitario: string; cantidad: number; es_preventa: boolean;
+      anticipo_monto: string; saldo_monto: string; cancelado_en: string | null;
+    }>(
+      `select id, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto, cancelado_en
+         from public.pedido_items where pedido_id = $1`,
+      [pedidoId],
+    );
+    return {
+      pagos,
+      saldoAplicado: Number(ped.saldo_aplicado),
+      recibidoParcial: 0,
+      subtotal: Number(ped.subtotal),
+      descuento: Number(ped.descuento),
+      renglones: renglones.map((i) => ({
+        ...i,
+        precio_unitario: Number(i.precio_unitario),
+        anticipo_monto: Number(i.anticipo_monto),
+        saldo_monto: Number(i.saldo_monto),
+      })),
+    };
   }
 
   async function bitacora(pedidoId: string): Promise<Record<string, unknown>[]> {
@@ -416,40 +449,48 @@ describe.skipIf(!HAY_DB)("registrar_bonificacion_pedido (0048 §5, C/H5)", () =>
     expect(await bitacora(p.id)).toContainEqual(
       expect.objectContaining({ compensacion_id: una.compensacion_id, item_ids: [pv], piezas: { [pv]: 1 } }),
     );
+    // B4-bis T18b (n.º 3): la bitácora guarda las piezas que de verdad contaron (topadas en la cantidad del
+    // renglón, igual que la base), no las que se mandaron.
+    expect(await bitacora(p.id)).toContainEqual(
+      expect.objectContaining({ compensacion_id: de_mas.compensacion_id, base: 1000, piezas: { [pv]: 2 } }),
+    );
 
     // El espejo del panel (baseBonificacion) da lo mismo que la BD con los datos reales del pedido.
-    const [ped] = await sql<{ subtotal: string; descuento: string; saldo_aplicado: string }>(
-      "select subtotal, descuento, saldo_aplicado from public.pedidos where id = $1",
-      [p.id],
-    );
-    const pagos = await sql<{ estado: string; monto: string; monto_recibido: string | null }>(
-      "select estado::text as estado, monto, monto_recibido from public.pagos where pedido_id = $1",
-      [p.id],
-    );
-    const renglones = await sql<{
-      id: string; precio_unitario: string; cantidad: number; es_preventa: boolean;
-      anticipo_monto: string; saldo_monto: string; cancelado_en: string | null;
-    }>(
-      `select id, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto, cancelado_en
-         from public.pedido_items where pedido_id = $1`,
-      [p.id],
-    );
-    const espejo = {
-      pagos,
-      saldoAplicado: Number(ped.saldo_aplicado),
-      recibidoParcial: 0,
-      subtotal: Number(ped.subtotal),
-      descuento: Number(ped.descuento),
-      renglones: renglones.map((i) => ({
-        ...i,
-        precio_unitario: Number(i.precio_unitario),
-        anticipo_monto: Number(i.anticipo_monto),
-        saldo_monto: Number(i.saldo_monto),
-      })),
-    };
+    const espejo = await espejoDe(p.id);
     expect(baseBonificacion(espejo, [pv, pv])).toBe(1000);
     expect(baseBonificacion(espejo, [pv])).toBe(500);
     expect(baseBonificacion(espejo, [ex, pv])).toBe(800);
+    expect(await i7Rotos()).toEqual([]);
+  });
+
+  // B4-bis T18b (n.º 4): con un cupón de porcentaje con decimales, el descuento prorrateado obliga a
+  // redondear dos veces (por renglón y por el descuento): la BD y el espejo del panel dan lo mismo.
+  it("existencia con cupón de 13.75 % y renglones de varias piezas: la base de la BD es la del espejo del panel", async () => {
+    const codigo = `${MARCA}-b18b`;
+    const { error } = await DB.from("cupones").insert({
+      codigo, tipo: "porcentaje", valor: 13.75, activo: true, minimo_compra: 0,
+      usos_maximos: null, usos_actuales: 0, expira_en: null,
+    });
+    expect(error, error?.message).toBeNull();
+    const p = await pedir([{ precio: 149.99, cantidad: 3 }, { precio: 89.9, cantidad: 2 }, { precio: 37.33 }], {
+      cupon: codigo,
+    });
+    await pagar(jefa, p.pagoId);
+    await enviar(p.id);
+    await entregar(p.id);
+    const espejo = await espejoDe(p.id);
+    expect(espejo.descuento).toBe(91.73); // round(667.10 × 13.75 %, 2)
+    const [a, b, c] = p.itemIds;
+    const elecciones = [[a], [a, a], [a, a, a], [b], [b, b], [c], [a, b], [a, a, b, c], [a, b, b, c], [a, a, a, b, b, c]];
+    for (const [i, ids] of elecciones.entries()) {
+      const esperada = baseBonificacion(espejo, ids);
+      const res = datos<Registro>(
+        await bonificar(p, { supuesto: "defecto", monto: dosDecimales(esperada / 2), items: ids, reclamado: haceHoras(20 + i) }),
+      );
+      expect(res.base, JSON.stringify(ids)).toBe(esperada);
+    }
+    // Una pieza de cada precio, a mano: 149.99 × (667.10 − 91.73) / 667.10 = 129.37.
+    expect(baseBonificacion(espejo, [a])).toBe(129.37);
     expect(await i7Rotos()).toEqual([]);
   });
 

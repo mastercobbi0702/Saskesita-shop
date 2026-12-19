@@ -346,7 +346,9 @@ export const reembolso_registrado: Plantilla = (r) => {
       c.medio_devolucion === "efectivo"
         ? `Te entregaremos ${monto} en efectivo. Te escribimos por WhatsApp para acordar el punto y la hora.`
         : c.medio_devolucion === "mercadopago" // D12
-          ? `Te devolveremos ${monto} a la cuenta de Mercado Pago con la que pagaste.`
+          ? c.causa === "bonificacion" // B4-bis T18b: la bonificación no se «devuelve» (T&C 9.4)
+            ? `Te enviaremos tu bonificación de ${monto} a la cuenta de Mercado Pago con la que pagaste.`
+            : `Te devolveremos ${monto} a la cuenta de Mercado Pago con la que pagaste.`
           : `Te transferiremos ${monto} a la CLABE terminada en ${c.clabe_ultimos4 ?? "····"}.`,
       c.transferir_antes_de && `Lo hacemos a más tardar el ${fecha(c.transferir_antes_de)}.`,
       conBonificacion(r, c) && BONIFICACION_33,
@@ -366,7 +368,9 @@ export const reembolso_transferido: Plantilla = (r) => {
       c.medio_devolucion === "efectivo"
         ? `Te entregamos ${monto} en efectivo.`
         : c.medio_devolucion === "mercadopago" // D12
-          ? `Te devolvimos ${monto} a tu cuenta de Mercado Pago.`
+          ? c.causa === "bonificacion" // B4-bis T18b
+            ? `Te enviamos tu bonificación de ${monto} a tu cuenta de Mercado Pago.`
+            : `Te devolvimos ${monto} a tu cuenta de Mercado Pago.`
           : `Te transferimos ${monto} a la CLABE terminada en ${c.clabe_ultimos4 ?? "····"}.`,
       c.referencia && `Referencia: ${c.referencia}.`,
       "Si no fuiste tú, avísanos.",

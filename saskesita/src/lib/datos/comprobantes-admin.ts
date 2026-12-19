@@ -214,6 +214,45 @@ export async function reembolsosPorAnular(
   return mapa;
 }
 
+/**
+ * B4-bis T18b (0048 §10.3; T&C 8.3): ¿la clienta ya tiene piezas en la mano o en camino? Es la guarda
+ * de `aprobar_revision` con «registrar y compensar» y el pedido abierto (PEDIDO_ESTADO_NO_VALIDABLE):
+ * el pedido va en camino o ya se entregó, o salió lo de existencia de un mixto y algún renglón de
+ * existencia sigue vivo. Con eso, la tarjeta no ofrece «Registrar el pago y compensar».
+ */
+export function existenciaFuera(p: {
+  estado: string;
+  existencia_enviada_en: string | null;
+  pedido_items: { es_preventa: boolean; cancelado_en: string | null }[] | null;
+}): boolean {
+  return (
+    ["enviado", "en_reparto", "entregado"].includes(p.estado) ||
+    (p.existencia_enviada_en !== null && (p.pedido_items ?? []).some((i) => !i.es_preventa && i.cancelado_en === null))
+  );
+}
+
+/**
+ * B4-bis T18b: los pedidos de estas rondas que cumplen `existenciaFuera`. Con el cliente de servicio
+ * (como `reembolsosPorAnular`, después de `requiereRol`). Sin él o con error, vacío: la BD igual
+ * rechaza «registrar y compensar» con PEDIDO_ESTADO_NO_VALIDABLE.
+ */
+export async function pedidosConExistenciaFuera(
+  sbServicio: SupabaseClient | null,
+  pedidoIds: string[],
+): Promise<Set<string>> {
+  const fuera = new Set<string>();
+  if (!sbServicio || pedidoIds.length === 0) return fuera;
+  const { data, error } = await sbServicio
+    .from("pedidos")
+    .select("id, estado, existencia_enviada_en, pedido_items(es_preventa, cancelado_en)")
+    .in("id", [...new Set(pedidoIds)]);
+  if (error || !data) return fuera;
+  for (const p of data as unknown as (Parameters<typeof existenciaFuera>[0] & { id: string })[]) {
+    if (existenciaFuera(p)) fuera.add(p.id);
+  }
+  return fuera;
+}
+
 /** Esperando pago: primero lo que espera aviso (sin plazo) y luego lo que vence antes. */
 export async function cargarEsperando(
   sb: SupabaseClient,

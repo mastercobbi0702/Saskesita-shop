@@ -41,6 +41,7 @@ export function AccionesRonda({
   motivoNoReactivable,
   avisoTrasRecarga = false,
   reembolsoPorAnular = 0,
+  existenciaFuera = false,
 }: {
   fila: FilaRonda;
   tardio: boolean;
@@ -53,6 +54,12 @@ export function AccionesRonda({
    * («pago_incompleto»). Aprobar lo anula (el dinero pasa al pedido): la tarjeta lo advierte antes.
    */
   reembolsoPorAnular?: number;
+  /**
+   * B4-bis T18b (0048 §10.3; T&C 8.3): la clienta ya tiene lo de existencia (o el pedido va en camino).
+   * Con el pedido abierto, la BD rechaza «registrar y compensar» (PEDIDO_ESTADO_NO_VALIDABLE): no se
+   * ofrece y se dice la salida que sí existe.
+   */
+  existenciaFuera?: boolean;
 }) {
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
   const [abierto, setAbierto] = useState<Abierto>(null);
@@ -298,11 +305,14 @@ export function AccionesRonda({
           </label>
         ) : null}
         {incompleto ? (
-          // B4-bis T15 (0048 §10.0): lo recibido es acumulado; con lo recibido ya ofrecido, la BD no
-          // deja que una ronda posterior fije menos (FALTANTE_INVALIDO).
+          // B4-bis T15 (0048 §10.0): lo recibido es acumulado; con lo recibido ya ofrecido (o el pedido ya
+          // cancelado, T18b), la BD no deja que una ronda posterior fije menos (FALTANTE_INVALIDO).
+          // B4-bis T18b: si con lo ya devuelto llega al total, no falta nada: no es «monto incompleto».
           <p id={`falta-ayuda-${fila.pago_id}`} className="text-xs text-gris">
             Lo que falta de todo el pago ({pesos(fila.monto)}): cuenta todo lo que llegó en todas sus rondas,
-            también lo que ya se le devolvió.
+            también lo que ya se le devolvió. Si ya se le devolvió lo que llegó y volvió a pagar una parte que, con
+            lo devuelto, llega al total, no la rechaces por monto incompleto: recházala con «Otro…» o usa
+            «Registrar el pago y compensar».
           </p>
         ) : null}
         <p className="text-xs text-gris">{avisoDelRechazo(fila, tardio)}</p>
@@ -361,6 +371,8 @@ export function AccionesRonda({
   }
 
   const bloqueada = tardio && motivoNoReactivable !== null;
+  // B4-bis T18b: con el pedido abierto y lo de existencia fuera, compensar no aplica (la BD lo rechaza).
+  const sinCompensar = !tardio && existenciaFuera;
   return (
     <div ref={vista} tabIndex={-1} className="mt-4 border-t border-linea pt-4">
       <div className="flex flex-wrap gap-2">
@@ -377,7 +389,12 @@ export function AccionesRonda({
         </button>
       </div>
       {bloqueada ? <p className="mt-2 text-xs text-gris">{motivoNoReactivable}</p> : null}
-      {tardio || esAdministradora ? (
+      {esAdministradora && sinCompensar ? (
+        <p className="mt-3 text-xs text-gris">
+          Lo de existencia ya salió: aprueba el pago; la preventa se devuelve con la revocación cuando la recibas.
+        </p>
+      ) : null}
+      {(tardio || esAdministradora) && !sinCompensar ? (
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" className={CLASES.secundario} disabled={pendiente} onClick={() => abrir("compensar")}>
             Registrar el pago y compensar

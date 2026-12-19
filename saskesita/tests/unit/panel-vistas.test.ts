@@ -49,6 +49,8 @@ vi.mock("@/lib/datos/acciones-devoluciones", () => ({
   marcarDevolucionEnviadaAction: vi.fn(),
   marcarDevolucionRecibidaAction: vi.fn(async () => ({ ok: true })),
   rechazarDevolucionAction: rechazo,
+  // B4-bis T18b: «Reponer la pieza».
+  reponerPiezaAction: vi.fn(async (_i: unknown) => ({ ok: true })),
 }));
 // B4 T7: «Cambiar a saldo a favor», «Reabrir» y «Marcar transferido» en «Por transferir».
 const compensa = vi.hoisted(() => ({
@@ -83,13 +85,14 @@ vi.mock("@/app/panel/_componentes/reenviar-enlace", () => ({ ReenviarEnlace: () 
 
 import { AccionesEsperando } from "@/app/panel/validacion-pagos/_componentes/acciones-esperando";
 import { AccionesRonda } from "@/app/panel/validacion-pagos/_componentes/acciones-ronda";
+import { existenciaFuera } from "@/lib/datos/comprobantes-admin";
 import { AdjuntarComprobante } from "@/app/panel/validacion-pagos/_componentes/adjuntar-comprobante";
 import { ExtenderEnBloque } from "@/app/panel/validacion-pagos/_componentes/extender-en-bloque";
 import { TarjetaEsperando } from "@/app/panel/validacion-pagos/_componentes/tarjeta-esperando";
 import { TarjetaRonda } from "@/app/panel/validacion-pagos/_componentes/tarjeta-ronda";
 import { HistorialRondas } from "@/app/panel/validacion-pagos/_componentes/historial-rondas";
 import { VisorComprobante } from "@/app/panel/validacion-pagos/_componentes/visor-comprobante";
-import { MarcarRecibida, RechazarDevolucion } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
+import { MarcarRecibida, RechazarDevolucion, ReponerPieza } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
 import { RegistrarDevolucion } from "@/app/panel/reembolsos/_componentes/registrar-devolucion";
 import {
   Bonificacion,
@@ -125,6 +128,8 @@ const campos = (arbol: unknown, tipo: string, extra: (p: Props) => boolean = () 
 const error = (arbol: unknown) => props(buscar(arbol, (n) => n.type === MensajesAccion)[0]).error;
 const escribir = (n: { props?: Props } | undefined, valor: string) =>
   (props(n).onChange as (e: unknown) => void)({ target: { value: valor, checked: false } });
+/** Salir del campo (onBlur). */
+const salir = (n: { props?: Props } | undefined) => (props(n).onBlur as () => void)();
 
 const recarga = vi.fn();
 // B4-bis T17: «Registrar bonificación» limpia la dirección (history.replaceState) antes de recargar.
@@ -308,6 +313,52 @@ describe("AccionesRonda · aprobar con un reembolso de lo recibido «por transfe
   });
 });
 
+// B4-bis T18b (n.º 5): con lo de existencia ya enviado (o el pedido en camino) la BD rechaza «Registrar el
+// pago y compensar» con el pedido abierto (PEDIDO_ESTADO_NO_VALIDABLE, T&C 8.3): el panel no lo ofrece y
+// dice la salida que sí existe.
+describe("AccionesRonda · lo de existencia ya salió: sin «Registrar el pago y compensar» (B4-bis T18b)", () => {
+  const fila = { pago_id: "pg", pedido_id: "pd", monto: 500, comprobantes: [] } as never;
+  const EXPLICACION =
+    "Lo de existencia ya salió: aprueba el pago; la preventa se devuelve con la revocación cuando la recibas.";
+
+  it("con el pedido abierto, la administradora no ve el botón y lee la explicación; «Aprobar» sigue", () => {
+    const a = montar(AccionesRonda, { fila, tardio: false, esAdministradora: true, motivoNoReactivable: null, existenciaFuera: true });
+    expect(boton(a, "Registrar el pago y compensar")).toBeUndefined();
+    expect(texto(a)).toContain(EXPLICACION);
+    expect(boton(a, "✓ Aprobar")).toBeDefined();
+  });
+
+  it("sin lo de existencia fuera, el botón sigue y no hay explicación", () => {
+    const a = montar(AccionesRonda, { fila, tardio: false, esAdministradora: true, motivoNoReactivable: null, existenciaFuera: false });
+    expect(boton(a, "Registrar el pago y compensar")).toBeDefined();
+    expect(texto(a)).not.toContain(EXPLICACION);
+  });
+
+  it("en un tardío (el pedido ya está cancelado) la guarda no aplica: el botón sigue", () => {
+    const a = montar(AccionesRonda, { fila, tardio: true, esAdministradora: true, motivoNoReactivable: null, existenciaFuera: true });
+    expect(boton(a, "Registrar el pago y compensar")).toBeDefined();
+    expect(texto(a)).not.toContain(EXPLICACION);
+  });
+});
+
+describe("existenciaFuera · la guarda de aprobar_revision (0048 §10.3), en el panel (B4-bis T18b)", () => {
+  const vivo = (es_preventa: boolean) => ({ es_preventa, cancelado_en: null });
+  it.each([
+    ["mixto con lo de existencia enviado", { estado: "preventa_anticipo", existencia_enviada_en: "2026-12-01", pedido_items: [vivo(false), vivo(true)] }, true],
+    ["mixto sin enviar", { estado: "preventa_anticipo", existencia_enviada_en: null, pedido_items: [vivo(false), vivo(true)] }, false],
+    ["enviado, aunque no haya marca", { estado: "enviado", existencia_enviada_en: null, pedido_items: [vivo(false)] }, true],
+    ["en reparto", { estado: "en_reparto", existencia_enviada_en: null, pedido_items: [vivo(false)] }, true],
+    ["entregado", { estado: "entregado", existencia_enviada_en: null, pedido_items: [vivo(false)] }, true],
+    [
+      "enviado lo de existencia pero ya revocado (sin renglones vivos de existencia)",
+      { estado: "pagado", existencia_enviada_en: "2026-12-01", pedido_items: [{ es_preventa: false, cancelado_en: "2026-12-02" }, vivo(true)] },
+      false,
+    ],
+  ])("%s", (_n, pedido, esperado) => {
+    expect(existenciaFuera(pedido as never)).toBe(esperado);
+  });
+});
+
 describe("AccionesRonda · fecha obligatoria al reactivar o compensar (B3 T11, A/H12)", () => {
   const fila = { pago_id: "pg", pedido_id: "pd", monto: 500, comprobantes: [] } as never;
   const ronda = (tardio: boolean) => montar(AccionesRonda, { fila, tardio, esAdministradora: true, motivoNoReactivable: null });
@@ -418,6 +469,22 @@ describe("AccionesRonda · «Cuánto falta» mayor que 0 y menor que el total de
     const a = await rechazarConFaltante(falta);
     expect(error(a)).toBe("Escribe cuánto falta.");
     expect(acciones.rechazarRevisionAction).not.toHaveBeenCalled();
+  });
+
+  // B4-bis T18b (n.º 9): si lo que ya se le devolvió más lo nuevo llega al total, no es «monto incompleto».
+  it("la ayuda de «Cuánto falta» dice qué hacer si con lo ya devuelto llega al total", async () => {
+    let a = ronda();
+    pulsar(a, "✕ Rechazar");
+    a = ronda();
+    (props(campos(a, "input", (p) => p.type === "checkbox")[0]).onChange as (e: unknown) => void)({
+      target: { checked: true },
+    });
+    a = ronda();
+    const ayuda = texto(buscar(a, (n) => n.props?.id === "falta-ayuda-pg")[0]);
+    expect(ayuda).toContain("también lo que ya se le devolvió.");
+    expect(ayuda).toContain(
+      "Si ya se le devolvió lo que llegó y volvió a pagar una parte que, con lo devuelto, llega al total, no la rechaces por monto incompleto: recházala con «Otro…» o usa «Registrar el pago y compensar».",
+    );
   });
 
   it("faltante menor que el total: rechaza como monto incompleto con lo que falta", async () => {
@@ -1174,6 +1241,25 @@ describe("RechazarDevolucion · motivos por tipo y el regreso a cargo de la tien
 // B4 T7 (C/H4; T&C 10.7, D7): en «Por transferir», la administradora registra el cambio a saldo a
 // favor que la clienta pidió por WhatsApp, sin «Reabrir» (que le manda el correo de un rechazo
 // bancario que no pasó); si la clienta cambió mientras tanto, «Marcar transferido» lo dice.
+// B4-bis T18b (n.º 10): cada renglón arranca en lo que dice piezasAReponer (1, o 0 si la reclamación
+// nombra varias piezas), no en todas las que compró.
+describe("ReponerPieza · cuántas de cada renglón al abrir (B4-bis T18b)", () => {
+  it("arranca en el inicial de cada renglón y solo manda las que tienen más de 0", async () => {
+    const renglones = [
+      { id: "a", descripcion: "Figura Rosa", cantidad: 3, inicial: 1 },
+      { id: "b", descripcion: "Peluche", cantidad: 2, inicial: 0 },
+    ];
+    const abrir = () => montar(ReponerPieza, { devolucionId: "d1", pedidoId: "p1", renglones });
+    const a = abrir();
+    const campo = (n: string) => campos(a, "input", (p) => p["aria-label"] === `Piezas de ${n}`)[0];
+    expect(props(campo("Figura Rosa")).value).toBe(1);
+    expect(props(campo("Peluche")).value).toBe(0);
+    (props(campos(a, "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+    await esperar();
+    expect(pedido()).toContain("Sale del inventario 1 pieza para mandársela a la clienta.");
+  });
+});
+
 describe("Por transferir · cambiar a saldo a favor (B4 T7)", () => {
   const ids = { compensacionId: "c1", pedidoId: "p1" };
 
@@ -1330,13 +1416,56 @@ describe("RegistrarBonificacion · supuesto, 20 % prellenado, piezas y diálogo 
     expect(texto(a)).toContain("De $40.00 (el 20 %) a $200.00 (lo pagado por esas piezas).");
     escribir(cuantas, "1");
     a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    salir(campos(a, "input", (p) => p.name === "piezas-r2")[0]);
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
     expect(props(campos(a, "input", (p) => p.name === "piezas-r2")[0]).value).toBe(1);
     expect(props(monto(a)).value).toBe("20.00");
     expect(texto(a)).toContain("De $20.00 (el 20 %) a $100.00 (lo pagado por esas piezas).");
-    // Fuera de rango, se queda entre 1 y la cantidad del renglón.
+    // Fuera de rango, al salir del campo se queda entre 1 y la cantidad del renglón.
     escribir(campos(a, "input", (p) => p.name === "piezas-r2")[0], "9");
     a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    salir(campos(a, "input", (p) => p.name === "piezas-r2")[0]);
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
     expect(props(campos(a, "input", (p) => p.name === "piezas-r2")[0]).value).toBe(2);
+  });
+
+  // B4-bis T18b (n.º 7): antes cada tecla se topaba al instante (borrar para escribir «2» saltaba a 1 y
+  // quedaba «12»). Ahora guarda lo que se escribe y topa al salir del campo; su nombre dice de qué pieza es.
+  it("«¿Cuántas?» guarda lo que se escribe, lo topa al salir del campo y dice de qué pieza es", async () => {
+    const otra = () => montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    let a = otra();
+    (props(campos(a, "input", (p) => p.type === "checkbox" && p.value === "r2")[0]).onChange as () => void)();
+    a = otra();
+    const campo = () => campos(a, "input", (p) => p.name === "piezas-r2")[0];
+    expect(props(campo())["aria-label"]).toBe("¿Cuántas de Peluche?");
+    escribir(campo(), "");
+    a = otra();
+    expect(props(campo()).value).toBe("");
+    expect(props(monto(a)).value).toBe("40.00"); // mientras escribe, el monto no salta
+    escribir(campo(), "1");
+    a = otra();
+    expect(props(campo()).value).toBe("1");
+    salir(campo());
+    a = otra();
+    expect(props(campo()).value).toBe(1);
+    expect(props(monto(a)).value).toBe("20.00");
+    // Vacío al salir: la mínima (1).
+    escribir(campo(), "");
+    a = otra();
+    salir(campo());
+    a = otra();
+    expect(props(campo()).value).toBe(1);
+    // Si envía sin salir del campo, manda lo escrito ya topado.
+    escribir(campo(), "7");
+    a = otra();
+    escribir(campos(a, "input", (p) => p.type === "datetime-local")[0], "2026-11-20T09:30:15");
+    escribir(campos(a, "textarea")[0], "La caja llegó rota; la pidió por WhatsApp");
+    a = otra();
+    enviar(a);
+    await esperar();
+    expect(compensa.registrarBonificacionPedidoAction).toHaveBeenCalledWith(
+      expect.objectContaining({ itemIds: ["r2", "r2"] }),
+    );
   });
 
   // B4-bis T16 (n.º 5): si ese reclamo ya estaba registrado, el panel lo dice con su monto (no un éxito sin más).

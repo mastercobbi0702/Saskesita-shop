@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { componer, fechaHora, PlantillaIncompleta } from "@/lib/avisos/plantillas/componer";
+import { pesos } from "@/lib/formato";
 import { ETIQUETA_CANCELACION_PANEL, ETIQUETA_CANCELACION_PREVENTA } from "@/lib/avisos/cancelacion-panel";
 import { PLANTILLAS, TIPOS_AVISO } from "@/lib/avisos/plantillas";
 import { renderCompleto } from "../fixtures/render-aviso";
@@ -886,7 +887,17 @@ describe("B4-bis T17 · correos de postventa que dicen lo que de verdad pasó", 
     });
     for (const tipo of ["reembolso_registrado", "reembolso_transferido"] as const) {
       expect(JSON.stringify(correo(tipo, "mercadopago")), tipo).not.toMatch(/transfer/i);
+      // B4-bis T18b (n.º 12): el cuerpo tampoco dice «Te devolveremos/devolvimos»: no es un reembolso.
+      expect(JSON.stringify(correo(tipo, "mercadopago")), tipo).not.toMatch(/devolv/i);
     }
+    const c0 = comp({ causa: "bonificacion", estado: "por_transferir", medio_devolucion: "mercadopago" });
+    const montoBonif = pesos(Number(c0.monto_transferir ?? c0.monto_de_pago));
+    expect(correo("reembolso_registrado", "mercadopago").parrafos[0]).toBe(
+      `Te enviaremos tu bonificación de ${montoBonif} a la cuenta de Mercado Pago con la que pagaste.`,
+    );
+    expect(correo("reembolso_transferido", "mercadopago").parrafos[0]).toBe(
+      `Te enviamos tu bonificación de ${montoBonif} a tu cuenta de Mercado Pago.`,
+    );
     for (const tipo of ["reembolso_registrado", "reembolso_transferido"] as const) {
       expect(JSON.stringify(correo(tipo, "transferencia")), tipo).not.toMatch(/reembolso|devolvimos tu dinero/i);
     }

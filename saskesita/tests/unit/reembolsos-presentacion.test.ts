@@ -13,6 +13,7 @@ import {
   inicioPlazoReembolso,
   normalizarNumeroPedido,
   opcionesDevolucion,
+  piezasAReponer,
   puedeCambiarASaldo,
   puedeRechazarDevolucion,
   puedeTransferirYa,
@@ -352,6 +353,57 @@ describe("recibirCancelaElPedido (regla de marcar_devolucion_recibida)", () => {
     expect(recibirCancelaElPedido({ ...base, pedido_item_ids: ["a"], renglones: [r("a", cancelado), r("b")] })).toBe(false);
     const espera = { ...base, estado: "pagado", existencia_enviada_en: "2026-09-10T00:00:00Z" };
     expect(recibirCancelaElPedido({ ...espera, renglones: [r("p", { es_preventa: true })] })).toBe(false);
+  });
+});
+
+// B4-bis T18b (n.º 10): «Reponer la pieza» arranca en 1 por renglón (no en todas las que compró: cada
+// pieza sale del inventario), o en 0 si la reclamación nombra varias piezas (la dueña elige). En un mixto
+// que espera la preventa con lo de existencia enviado, la preventa no se repone (reponer_pieza la rechaza:
+// el mismo criterio que soloExistencia de acciones-devoluciones.ts).
+describe("piezasAReponer («Reponer la pieza», espejo de reponer_pieza)", () => {
+  const r = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    producto_nombre: `Figura ${id}`,
+    variante_desc: null as string | null,
+    cantidad: 3,
+    cancelado_en: null as string | null,
+    es_preventa: false,
+    ...extra,
+  });
+  const base = { pedido_item_ids: null as string[] | null, estado: "entregado", existencia_enviada_en: null as string | null };
+
+  it("una pieza nombrada: solo ese renglón, en 1 (no en las 3 que compró), con su descripción", () => {
+    expect(
+      piezasAReponer({ ...base, pedido_item_ids: ["a"], renglones: [r("a", { variante_desc: "Rosa" }), r("b")] }),
+    ).toEqual([{ id: "a", descripcion: "Figura a · Rosa", cantidad: 3, inicial: 1 }]);
+  });
+
+  it("varias piezas nombradas: cada una en 0, para que la dueña elija", () => {
+    expect(piezasAReponer({ ...base, pedido_item_ids: ["a", "b"], renglones: [r("a"), r("b"), r("c")] }).map((x) => [x.id, x.inicial])).toEqual([
+      ["a", 0],
+      ["b", 0],
+    ]);
+  });
+
+  it("sin piezas nombradas (paquete perdido): todo lo vivo, en 1; lo cancelado no", () => {
+    const renglones = [r("a"), r("b", { cantidad: 1 }), r("c", { cancelado_en: "2026-12-01T00:00:00Z" })];
+    expect(piezasAReponer({ ...base, renglones }).map((x) => [x.id, x.inicial])).toEqual([
+      ["a", 1],
+      ["b", 1],
+    ]);
+  });
+
+  it("mixto que espera la preventa con lo de existencia enviado: sin los renglones de preventa", () => {
+    const renglones = [r("a"), r("p", { es_preventa: true })];
+    for (const estado of ["preventa_anticipo", "por_validar", "pagado", "en_preparacion"]) {
+      expect(
+        piezasAReponer({ ...base, estado, existencia_enviada_en: "2026-12-01T00:00:00Z", renglones }).map((x) => x.id),
+      ).toEqual(["a"]);
+    }
+    // Ya enviado el pedido entero (llegó la preventa), la preventa también se repone.
+    expect(
+      piezasAReponer({ ...base, estado: "enviado", existencia_enviada_en: "2026-12-01T00:00:00Z", renglones }).map((x) => x.id),
+    ).toEqual(["a", "p"]);
   });
 });
 

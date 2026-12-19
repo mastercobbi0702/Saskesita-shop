@@ -22,6 +22,11 @@ function idsDePiezas(renglones: readonly Renglon[], piezas: Record<string, numbe
   return renglones.flatMap((r) => Array.from({ length: piezas[r.id] ?? 0 }, () => r.id));
 }
 
+/** Cuántas de un renglón, de 1 a su cantidad (vacío o inválido: 1). */
+function topar(r: Renglon, valor: string): number {
+  return Math.min(Math.max(Math.trunc(Number(valor)) || 1, 1), Number(r.cantidad));
+}
+
 /**
  * «Registrar bonificación» (B4 T9; C/H5, T&C 9.4 y 13.2, LFPC 92 y 92 Ter, D8): la que la clienta
  * pidió por correo o WhatsApp, como un pago aparte de lo que se le devuelve (0048 §5.3). El monto
@@ -48,6 +53,8 @@ export function RegistrarBonificacion({
   const [supuesto, setSupuesto] = useState<SupuestoBonificacion | "">(supuestoInicial ?? "");
   /** Cuántas piezas de cada renglón (sin la clave: el renglón no está marcado). */
   const [piezas, setPiezas] = useState<Record<string, number>>({});
+  /** B4-bis T18b: lo que se está escribiendo en «¿Cuántas?», sin topar hasta salir del campo. */
+  const [crudo, setCrudo] = useState<Record<string, string>>({});
   const [monto, setMonto] = useState(() => minimoBonificacion(baseBonificacion(datos, null)).toFixed(2));
   const [reclamado, setReclamado] = useState("");
   const [nota, setNota] = useState("");
@@ -64,13 +71,17 @@ export function RegistrarBonificacion({
   /** Marcar un renglón elige todas sus piezas; desmarcarlo, ninguna. */
   function alternar(r: Renglon) {
     const { [r.id]: marcado, ...resto } = piezas;
+    const { [r.id]: _escrito, ...sinEscrito } = crudo;
+    setCrudo(sinEscrito);
     elegir(marcado ? resto : { ...resto, [r.id]: Number(r.cantidad) });
   }
 
-  /** Cuántas de un renglón ya marcado: de 1 a su cantidad. */
-  function cuantas(r: Renglon, valor: string) {
-    const n = Math.min(Math.max(Math.trunc(Number(valor)) || 1, 1), Number(r.cantidad));
-    elegir({ ...piezas, [r.id]: n });
+  /** Cuántas de un renglón ya marcado, al salir del campo: de 1 a su cantidad. */
+  function cuantas(r: Renglon) {
+    if (!(r.id in crudo)) return;
+    const { [r.id]: valor, ...resto } = crudo;
+    setCrudo(resto);
+    elegir({ ...piezas, [r.id]: topar(r, valor) });
   }
 
   function enviar(e: React.FormEvent) {
@@ -80,6 +91,11 @@ export function RegistrarBonificacion({
       return;
     }
     const cantidad = Number(monto);
+    // B4-bis T18b: lo que siga escrito sin salir del campo (enviar con Enter) va ya topado.
+    const itemIds = idsDePiezas(datos.renglones, {
+      ...piezas,
+      ...Object.fromEntries(datos.renglones.filter((r) => r.id in crudo).map((r) => [r.id, topar(r, crudo[r.id])])),
+    });
     ejecutar(
       async () => {
         const r = await registrarBonificacionPedidoAction({
@@ -88,7 +104,7 @@ export function RegistrarBonificacion({
           monto: cantidad,
           reclamadoEn: reclamado ? new Date(reclamado).toISOString() : "",
           nota,
-          itemIds: ids,
+          itemIds,
         });
         // B4-bis T16 (n.º 5): ese reclamo (supuesto, fecha y hora) ya estaba: no nació otra; se dice cuál.
         if (r.ok && r.datos.ya_registrada)
@@ -154,12 +170,14 @@ export function RegistrarBonificacion({
                   <input
                     type="number"
                     name={`piezas-${r.id}`}
+                    aria-label={`¿Cuántas de ${r.nombre}?`}
                     min={1}
                     max={Number(r.cantidad)}
                     step={1}
                     inputMode="numeric"
-                    value={piezas[r.id]}
-                    onChange={(e) => cuantas(r, e.target.value)}
+                    value={r.id in crudo ? crudo[r.id] : piezas[r.id]}
+                    onChange={(e) => setCrudo({ ...crudo, [r.id]: e.target.value })}
+                    onBlur={() => cuantas(r)}
                     className={`${CLASES.campo} w-20 font-mono`}
                   />
                 </label>

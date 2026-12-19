@@ -9,6 +9,7 @@ import {
   PESTANAS,
   pestanaDe,
   POR_PAGINA_COMPROBANTES,
+  pedidosConExistenciaFuera,
   reembolsosPorAnular,
   type Carga,
   type Pestana,
@@ -152,6 +153,11 @@ export default async function PaginaComprobantes({
     total = c.ok ? c.total : null;
     // B4-bis T15: el reembolso «por transferir» que aprobar anularía (cliente de servicio: ya pasó requiereRol).
     const porAnular = await reembolsosPorAnular(crearClienteAdmin(), c.ok ? c.filas.map((f) => f.pago_id) : []);
+    // B4-bis T18b: con lo de existencia fuera, «registrar y compensar» no aplica (solo cuenta en «Por revisar»).
+    const conExistenciaFuera =
+      pestana === "por-revisar"
+        ? await pedidosConExistenciaFuera(crearClienteAdmin(), c.ok ? c.filas.map((f) => f.pedido_id) : [])
+        : new Set<string>();
     lista = (
       <Resultado carga={c} vacio={VACIO[pestana]}>
         {(filas) => (
@@ -164,6 +170,7 @@ export default async function PaginaComprobantes({
                   esAdministradora={esAdministradora}
                   motivoNoReactivable={pestana === "tardios" ? motivoNoReactivable(f) : null}
                   reembolsoPorAnular={porAnular.get(f.pago_id)}
+                  existenciaFuera={conExistenciaFuera.has(f.pedido_id)}
                 />
               </TarjetaRonda>
             ))}

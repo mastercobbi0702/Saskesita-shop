@@ -52,6 +52,14 @@ describe("cerrarFrase", () => {
     expect(cerrarFrase("Así viene...")).toBe("Así viene...");
   });
 
+  // B4-bis T18b (n.º 12): los puntos sueltos del final se quitan antes de mirar el signo de cierre.
+  it("quita los puntos sueltos después de «?», «!» o «…»", () => {
+    expect(cerrarFrase("¿Así llegó?.")).toBe("¿Así llegó?");
+    expect(cerrarFrase("¡Llegó rota!. ")).toBe("¡Llegó rota!");
+    expect(cerrarFrase("Así viene… .")).toBe("Así viene…");
+    expect(cerrarFrase("¿Así llegó? . .")).toBe("¿Así llegó?");
+  });
+
   it("vacío o solo espacios queda vacío", () => {
     expect(cerrarFrase("")).toBe("");
     expect(cerrarFrase("   ")).toBe("");

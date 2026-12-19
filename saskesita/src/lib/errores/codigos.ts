@@ -201,6 +201,9 @@ const MENSAJES = {
   GUIA_INVALIDA: "La guía debe tener de 3 a 60 caracteres.",
   // Lo arma la acción del panel con el STOCK_INSUFICIENTE de reponer_pieza.
   SIN_PIEZA_PARA_REPONER: "No hay pieza para reponer: ofrece el reembolso.",
+  // B4-bis T18b (0048 §3.1; T&C 7.3): cancelar por «paquete perdido» un paquete que ya se repuso (solo el panel lo ve).
+  REPOSICION_HECHA:
+    "Ese paquete ya se repuso con otra pieza: no se puede reembolsar también. Si la pieza nueva también se perdió, abre una reclamación nueva.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

@@ -378,6 +378,43 @@ export function valorPiezasDevueltas(f: {
   return Math.round(suma * factor * 100) / 100;
 }
 
+/**
+ * B4-bis T18b: los renglones de «Reponer la pieza» y con cuántas arranca cada uno. Espejo de
+ * `reponer_pieza` (0048 §13): renglones vivos de la reclamación (todo el pedido si no nombra piezas) y,
+ * en un mixto que espera la preventa con lo de existencia enviado, sin la preventa (el criterio de
+ * `soloExistencia` en acciones-devoluciones.ts). Cada pieza sale del inventario, así que arranca en 1,
+ * no en todas las que compró; si la reclamación nombra varias piezas, en 0, para que la dueña elija.
+ */
+export function piezasAReponer(f: {
+  pedido_item_ids: string[] | null;
+  estado: string;
+  existencia_enviada_en: string | null;
+  renglones: {
+    id: string;
+    producto_nombre: string;
+    variante_desc: string | null;
+    cantidad: number;
+    cancelado_en: string | null;
+    es_preventa: boolean;
+  }[];
+}): { id: string; descripcion: string; cantidad: number; inicial: number }[] {
+  const espera = f.existencia_enviada_en !== null && ESPERA_DE_PREVENTA.has(f.estado);
+  const inicial = f.pedido_item_ids !== null && f.pedido_item_ids.length > 1 ? 0 : 1;
+  return f.renglones
+    .filter(
+      (r) =>
+        r.cancelado_en === null &&
+        (f.pedido_item_ids === null || f.pedido_item_ids.includes(r.id)) &&
+        (!espera || !r.es_preventa),
+    )
+    .map((r) => ({
+      id: r.id,
+      descripcion: [r.producto_nombre, r.variante_desc].filter(Boolean).join(" · "),
+      cantidad: Number(r.cantidad),
+      inicial,
+    }));
+}
+
 /** El tope (D1): el % de la configuración, acotado de 1 a 50 como la BD (20 si no es número), en centavos. */
 export function topeDescuentoDano(valor: number, pct: number): number {
   const p = Number.isFinite(pct) ? Math.min(Math.max(pct, 1), 50) : 20;

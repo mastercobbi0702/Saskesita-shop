@@ -5,6 +5,7 @@ import {
   bpDe,
   opcionesDevolucion,
   recibirCancelaElPedido,
+  piezasAReponer,
   valorPiezasDevueltas,
   type CausaCompensacion,
   type RondaDePago,
@@ -369,6 +370,8 @@ export interface FilaDevolucion {
   cancela_al_recibir: boolean;
   /** B4 T5 (D1): valor pagado de las piezas que vuelven; el tope del descuento por daño es un % de esto. */
   valor_piezas: number;
+  /** B4-bis T18b: los renglones de «Reponer la pieza» y con cuántas arranca cada uno (piezasAReponer). */
+  a_reponer: { id: string; descripcion: string; cantidad: number; inicial: number }[];
 }
 
 type PedidoDeDevolucion = PedidoConDinero & {
@@ -379,7 +382,7 @@ type PedidoDeDevolucion = PedidoConDinero & {
 };
 
 interface DevolucionCruda
-  extends Omit<FilaDevolucion, "pedido" | "renglones" | "bp" | "cancela_al_recibir" | "valor_piezas"> {
+  extends Omit<FilaDevolucion, "pedido" | "renglones" | "bp" | "cancela_al_recibir" | "valor_piezas" | "a_reponer"> {
   pedidos: PedidoDeDevolucion | PedidoDeDevolucion[];
 }
 
@@ -435,6 +438,12 @@ export async function cargarDevoluciones(
           existencia_enviada_en: p.existencia_enviada_en,
           subtotal: Number(p.subtotal),
           descuento: Number(p.descuento ?? 0),
+          renglones,
+        }),
+        a_reponer: piezasAReponer({
+          pedido_item_ids: resto.pedido_item_ids,
+          estado: p.estado,
+          existencia_enviada_en: p.existencia_enviada_en,
           renglones,
         }),
       };
