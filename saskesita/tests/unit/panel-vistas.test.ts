@@ -70,7 +70,6 @@ const compensa = vi.hoisted(() => ({
 vi.mock("@/lib/datos/acciones-compensaciones", () => ({
   ...compensa,
   cancelarCompensacionAction: vi.fn(),
-  descartarOfertaRetrasoAction: vi.fn(),
   marcarEfectivoAction: vi.fn(),
   prepararComprobanteReembolsoAction: vi.fn(),
   reabrirCompensacionAction: vi.fn(),

@@ -107,6 +107,8 @@ const MENSAJES = {
   // También sale con la preventa ya lista o sin preventa atrasada (0036 §D): el texto no afirma ninguna de las dos.
   MIXTO_NO_ATRASADO: "Por ahora no se puede pedir el envío de lo de existencia por separado.",
   EXISTENCIA_NO_LISTA: "El envío de lo de existencia aún no está pagado.",
+  // Ya no sale desde la 0049 (B5 T1: se quitó «Sí viene, con fecha»); se queda porque
+  // errores-codigos-sql escanea la 0036, que todavía lo lanza.
   FECHA_NO_MOVIDA: "Para descartarla así, primero cambia la fecha estimada.",
   // 3e
   SOLO_PREVENTA_CANCELABLE:
@@ -204,6 +206,8 @@ const MENSAJES = {
   // B4-bis T18b (0048 §3.1; T&C 7.3): cancelar por «paquete perdido» un paquete que ya se repuso (solo el panel lo ve).
   REPOSICION_HECHA:
     "Ese paquete ya se repuso con otra pieza: no se puede reembolsar también. Si la pieza nueva también se perdió, abre una reclamación nueva.",
+  // B5 T1 (0049 H01; T&C 6.12): la oferta por retraso solo termina con la llegada (solo el panel lo ve).
+  LLEGADA_NO_REGISTRADA: "Primero registra la llegada de la pieza en el pedido; al hacerlo, la propuesta termina sola.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

@@ -5,7 +5,6 @@ import { useRef, useState } from "react";
 import { PUNTOS_ENTREGA_ACAPULCO } from "@/lib/constantes";
 import {
   cancelarCompensacionAction,
-  descartarOfertaRetrasoAction,
   marcarEfectivoAction,
   marcarTransferidaAction,
   prepararComprobanteReembolsoAction,
@@ -14,7 +13,6 @@ import {
 } from "@/lib/datos/acciones-compensaciones";
 import {
   ETIQUETA_OPCION,
-  MOTIVOS_DESCARTE_RETRASO,
   supuestoDeCausa,
   type OpcionCompensacion,
 } from "@/lib/reembolsos/presentacion";
@@ -452,52 +450,22 @@ export function Bonificacion({ pedidoId, causa }: Ids & { causa: string }) {
   );
 }
 
-export function DescartarPropuesta({ compensacionId, pedidoId }: Ids) {
-  const { pendiente, error, ejecutar } = useAccionPanel();
-  const [motivo, setMotivo] = useState<"ya_llego" | "si_viene_con_fecha">("ya_llego");
-  const [nota, setNota] = useState("");
+/**
+ * B5 T1 (D/H01; T&C 6.11 y 6.12): una propuesta de retraso ya no se descarta. «Si tu pieza llega
+ * antes de que elijas, la oferta termina»: se registra la llegada en el pedido y la propuesta
+ * termina sola (registrar_llegada la deja sin efecto con «ya llegó»). El aviso «¡Llegó!» sale cuando
+ * llega toda la preventa del pedido (_paso_lista), no con cada renglón.
+ */
+export function RegistrarLlegadaPropuesta({ pedidoId }: { pedidoId: string }) {
   return (
-    <details>
-      <summary className={RESUMEN}>Descartar la propuesta</summary>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          ejecutar(() => descartarOfertaRetrasoAction({ compensacionId, pedidoId, motivo, nota }));
-        }}
-        className="mt-3 space-y-3"
-      >
-        <label className="block">
-          <span className={CLASES.etiqueta}>Motivo del descarte</span>
-          <select
-            value={motivo}
-            onChange={(e) => setMotivo(e.target.value as "ya_llego" | "si_viene_con_fecha")}
-            className={CLASES.campo}
-          >
-            {MOTIVOS_DESCARTE_RETRASO.map((m) => (
-              <option key={m.valor} value={m.valor}>
-                {m.etiqueta}
-              </option>
-            ))}
-          </select>
-        </label>
-        <p className="text-xs text-gris">«Sí viene» exige mover antes la fecha estimada del producto (Productos).</p>
-        <label className="block">
-          <span className={CLASES.etiqueta}>Nota del descarte</span>
-          <textarea
-            value={nota}
-            onChange={(e) => setNota(e.target.value)}
-            rows={2}
-            required
-            minLength={5}
-            maxLength={500}
-            className={CLASES.campo}
-          />
-        </label>
-        <button type="submit" disabled={pendiente} className={CLASES.peligro}>
-          Descartar
-        </button>
-        <MensajesAccion pendiente={pendiente} error={error} />
-      </form>
-    </details>
+    <div className="space-y-2">
+      <p className="text-xs text-gris">
+        ¿Ya llegó la pieza? Regístrala en el pedido: la propuesta termina sola y, cuando llega todo lo de
+        preventa, la clienta recibe el aviso de llegada.
+      </p>
+      <Link href={`/panel/pedidos/${pedidoId}`} className={`${CLASES.secundario} inline-block`}>
+        Registrar la llegada
+      </Link>
+    </div>
   );
 }

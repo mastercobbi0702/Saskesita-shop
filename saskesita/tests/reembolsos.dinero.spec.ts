@@ -168,6 +168,51 @@ test.describe("E2E · Reembolsos y créditos", () => {
     await expect(page.getByRole("article", { name: `Pedido #${p.numero}` })).toContainText("Retraso de más de 90 días");
   });
 
+  test("una propuesta de retraso no se descarta: se registra la llegada (B5 T1, T&C 6.12)", async ({ page }) => {
+    test.setTimeout(90_000);
+    await aceptarConfirmaciones(page);
+    const { p, compensacionId } = await propuestaRetraso(jefa);
+    await page.goto(`/panel/reembolsos?pestana=propuestas&pedido=${p.id}`);
+    const tarjeta = page.getByRole("article", { name: `Pedido #${p.numero}` });
+    await expect(tarjeta).toContainText("Sale sola el");
+    // Ni «Descartar» ni combo de motivo: la oferta solo termina cuando la pieza llega.
+    await expect(tarjeta.getByText(/Descartar/)).toHaveCount(0);
+    await expect(tarjeta.getByRole("combobox")).toHaveCount(0);
+    const enlace = tarjeta.getByRole("link", { name: "Registrar la llegada" });
+    await expect(enlace).toHaveAttribute("href", `/panel/pedidos/${p.id}`);
+
+    await enlace.click();
+    await expect(page).toHaveURL(new RegExp(`/panel/pedidos/${p.id}$`));
+    const zona = page.getByRole("region", { name: "Preventa" });
+    const llego = async () =>
+      (
+        await sql<{ n: number }>(
+          "select count(*)::int as n from public.pedido_items where pedido_id = $1 and llegada_registrada_en is not null",
+          [p.id],
+        )
+      )[0].n > 0;
+    await expect(async () => {
+      if (!(await llego())) {
+        // setChecked(false) y luego (true): si se marcó antes de hidratar, el estado de React se alinea.
+        const caja = zona.getByRole("checkbox");
+        await caja.setChecked(false);
+        await caja.setChecked(true);
+        await zona.getByRole("button", { name: "Registrar llegada de lo marcado" }).click({ timeout: 2_000 });
+        // La aserción deja que aceptarConfirmaciones acepte el diálogo; la acción recarga la página.
+        await expect(zona.getByText(/^Llegó el /)).toBeVisible({ timeout: 10_000 });
+      }
+      expect(await llego()).toBe(true);
+    }).toPass({ timeout: 45_000 });
+
+    await page.goto(`/panel/reembolsos?pestana=propuestas&pedido=${p.id}`);
+    await expect(page.getByRole("article", { name: `Pedido #${p.numero}` })).toHaveCount(0);
+    const [c] = await sql<{ estado: string; descarte_motivo: string | null }>(
+      "select estado, descarte_motivo from public.compensaciones where id = $1",
+      [compensacionId],
+    );
+    expect(c).toEqual({ estado: "sin_efecto", descarte_motivo: "ya_llego" });
+  });
+
   test("el sistema anterior se confirma con «Ya lo reembolsé por fuera»", async ({ page }) => {
     await aceptarConfirmaciones(page);
     const p = await pedidoEntregado(jefa, 333);

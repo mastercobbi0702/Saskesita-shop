@@ -7,6 +7,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
+import { errorSql } from "../helpers/pedido-confiable";
 import { avisosDePedido, compensacionesDe, revertido, sql, type Fila } from "../helpers/pedido-y-pago";
 import {
   atrasar,
@@ -128,50 +129,57 @@ describe.skipIf(!HAY_DB)("3d · retraso de más de 90 días (0036 §D8)", () => 
     expect((await avisosDePedido(p.id)).map((a) => a.clave_idem)).toContain(`comp_of:${id}`);
   });
 
-  it("descartar con «ya llegó»: queda sin efecto y libera el renglón", async () => {
+  it("descartar con «ya llegó» exige la llegada registrada (B5 T1, T&C 6.12)", async () => {
     const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
     const id = await propuesta(p, p.itemIds);
+    const descartar = (nota = "La pieza ya está en el almacén") =>
+      jefa.sb.rpc("descartar_oferta_retraso", { p_id: id, p_motivo: "ya_llego", p_nota: nota });
 
-    const r = datos(
-      await jefa.sb.rpc("descartar_oferta_retraso", {
-        p_id: id,
-        p_motivo: "ya_llego",
-        p_nota: "La pieza ya está en el almacén",
-      }),
-    );
+    // Sin la llegada registrada, la oferta no se oculta: sigue en propuesta con sus renglones.
+    expect(codigoDe(await descartar())).toBe("LLEGADA_NO_REGISTRADA");
+    expect((await compensacionesDe(p.id))[0]).toMatchObject({ id, estado: "propuesta", descarte_motivo: null });
+    expect(await sql("select 1 from public.compensacion_renglones where compensacion_id = $1", [id])).toHaveLength(1);
 
-    expect(r).toMatchObject({ ok: true });
+    // Registrar la llegada termina la oferta sola (_registrar_llegada → _ofertas_retraso_sin_efecto).
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: p.itemIds }));
     expect((await compensacionesDe(p.id))[0]).toMatchObject({ estado: "sin_efecto", descarte_motivo: "ya_llego" });
     expect(await sql("select 1 from public.compensacion_renglones where compensacion_id = $1", [id])).toHaveLength(0);
-    const otra = datos(
-      await jefa.sb.rpc("descartar_oferta_retraso", { p_id: id, p_motivo: "ya_llego", p_nota: "Otra vez" }),
-    );
-    expect(otra).toMatchObject({ ok: true, ya_descartada: true });
+
+    expect(datos(await descartar("Otra vez"))).toMatchObject({ ok: true, ya_descartada: true });
   });
 
-  it("descartar con «sí viene, con fecha» exige haber movido la fecha (CCF 1797)", async () => {
+  it("«sí viene, con fecha» ya no existe: ni con la fecha movida (B5 T1, T&C 6.12)", async () => {
     const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
     await atrasar(p.itemIds, 100);
-    // Fecha sin mover: la del producto es la que se prometió.
-    await sql("update public.productos set fecha_estimada_llegada = $2::date where id = $1", [
-      p.productoIds[0],
-      fechaCentro(-100),
-    ]);
-    const id = await propuesta(p, p.itemIds);
-    const descartar = () =>
-      jefa.sb.rpc("descartar_oferta_retraso", {
-        p_id: id,
-        p_motivo: "si_viene_con_fecha",
-        p_nota: "El proveedor confirmó nueva fecha",
-      });
-
-    expect(codigoDe(await descartar())).toBe("FECHA_NO_MOVIDA");
-
+    // Fecha movida a un mes futuro: con la regla vieja (CCF 1797) esto bastaba para descartar.
     await sql("update public.productos set fecha_estimada_llegada = $2::date where id = $1", [
       p.productoIds[0],
       fechaCentro(40),
     ]);
-    expect(datos(await descartar())).toMatchObject({ ok: true });
+    const id = await propuesta(p, p.itemIds);
+
+    const r = await jefa.sb.rpc("descartar_oferta_retraso", {
+      p_id: id,
+      p_motivo: "si_viene_con_fecha",
+      p_nota: "El proveedor confirmó nueva fecha",
+    });
+
+    expect(codigoDe(r)).toBe("MOTIVO_INVALIDO");
+    expect((await compensacionesDe(p.id))[0]).toMatchObject({ id, estado: "propuesta" });
+  });
+
+  it("esquema: el motivo de descarte solo admite «ya_llego» (compensaciones_descarte_motivo_check)", async () => {
+    const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
+    const id = await propuesta(p, p.itemIds);
+
+    await revertido(async (c) => {
+      expect(
+        await errorSql(c, "update public.compensaciones set descarte_motivo = 'si_viene_con_fecha' where id = $1", [id]),
+      ).toMatch(/compensaciones_descarte_motivo_check/);
+      expect(
+        await errorSql(c, "update public.compensaciones set descarte_motivo = 'ya_llego' where id = $1", [id]),
+      ).toBeNull();
+    });
   });
 
   it("errores: no se descarta una oferta ya enviada; motivo y nota de lista cerrada; solo la administradora", async () => {
@@ -181,6 +189,7 @@ describe.skipIf(!HAY_DB)("3d · retraso de más de 90 días (0036 §D8)", () => 
       u.sb.rpc("descartar_oferta_retraso", { p_id: id, p_motivo: motivo, p_nota: nota });
 
     expect(codigoDe(await descartar("me_cae_mal", "Nota suficiente"))).toBe("MOTIVO_INVALIDO");
+    expect(codigoDe(await descartar("si_viene_con_fecha", "Nota suficiente"))).toBe("MOTIVO_INVALIDO");
     expect(codigoDe(await descartar("ya_llego", "ok"))).toBe("MOTIVO_INVALIDO");
     expect(codigoDe(await descartar("ya_llego", "Nota suficiente", auxiliar))).toBe("ROL_INSUFICIENTE");
     expect(codigoDe(await auxiliar.sb.rpc("confirmar_ofertas_retraso", { p_ids: [id] }))).toBe("ROL_INSUFICIENTE");

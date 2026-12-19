@@ -346,23 +346,6 @@ export async function confirmarOfertasRetrasoAction(ids: string[]): Promise<Resu
   return r;
 }
 
-export async function descartarOfertaRetrasoAction(e: {
-  compensacionId: string;
-  pedidoId: string;
-  motivo: "ya_llego" | "si_viene_con_fecha";
-  nota: string;
-}): Promise<ResultadoPanel> {
-  await exigirMismoOrigen();
-  const supabase = await createClient();
-  return resolverRpc(
-    await supabase.rpc("descartar_oferta_retraso", {
-      p_id: e.compensacionId,
-      p_motivo: e.motivo,
-      p_nota: e.nota.trim(),
-    }),
-  );
-}
-
 /**
  * «Ya lo reembolsé por fuera» (§8.2, sistema anterior): quita `requiere_reembolso`
  * de un pedido de legado sin compensación y deja la constancia en la bitácora.

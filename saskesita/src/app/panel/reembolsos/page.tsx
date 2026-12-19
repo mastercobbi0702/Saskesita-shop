@@ -36,11 +36,11 @@ import { EncabezadoPanel } from "../_componentes/etiquetas";
 import {
   Bonificacion,
   CancelarCompensacion,
-  DescartarPropuesta,
   MarcarEfectivo,
   MarcarTransferido,
   Reabrir,
   RegistrarEleccion,
+  RegistrarLlegadaPropuesta,
 } from "./_componentes/acciones-compensacion";
 import { ClabeRevelable } from "./_componentes/clabe-revelable";
 import { TarjetaPorAtender } from "./_componentes/fila-por-atender";
@@ -231,7 +231,8 @@ function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos
         </div>
       );
     case "propuesta":
-      return pestana === "propuestas" ? <DescartarPropuesta {...ids} /> : null;
+      // B5 T1 (T&C 6.12): no se descarta; termina sola al registrar la llegada.
+      return pestana === "propuestas" ? <RegistrarLlegadaPropuesta pedidoId={ids.pedidoId} /> : null;
     default:
       return null;
   }
@@ -314,8 +315,8 @@ function listaCompensaciones(
               {propuestaEn ? (
                 <div className="mb-3 space-y-2">
                   <p className="text-sm text-tinta">
-                    Sale sola el {fechaHoraPanel(saleSolaEl(propuestaEn, diasOferta, inhabiles).toISOString())} si no la
-                    confirmas ni la descartas.
+                    Sale sola el {fechaHoraPanel(saleSolaEl(propuestaEn, diasOferta, inhabiles).toISOString())} si
+                    antes no la confirmas ni registras la llegada de la pieza.
                   </p>
                   <label className="flex items-center gap-2 text-sm text-tinta">
                     <input type="checkbox" form={FORM_PROPUESTAS} name="ids" value={f.id} className="h-4 w-4 accent-rosa-vivo" />

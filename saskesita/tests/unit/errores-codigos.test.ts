@@ -76,6 +76,8 @@ const DEL_CONTRATO = [
   "REPOSICION_NO_APLICA", "PIEZAS_REPOSICION_INVALIDAS", "GUIA_INVALIDA", "SIN_PIEZA_PARA_REPONER",
   // B4-bis T18b (0048 §3.1): un paquete perdido ya repuesto no se cancela también por «paquete perdido».
   "REPOSICION_HECHA",
+  // B5 T1 (0049 H01; T&C 6.12): la oferta por retraso solo termina con la llegada registrada.
+  "LLEGADA_NO_REGISTRADA",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

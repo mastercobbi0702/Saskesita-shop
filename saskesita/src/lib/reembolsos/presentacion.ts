@@ -190,12 +190,6 @@ export function puedeRechazarDevolucion(d: { tipo: TipoDevolucion; estado: strin
   return d.estado === "solicitada" || (d.estado === "recibida" && d.tipo !== "revocacion");
 }
 
-/** COH-15: la dueña solo descarta una propuesta con uno de estos motivos. */
-export const MOTIVOS_DESCARTE_RETRASO = [
-  { valor: "ya_llego", etiqueta: "Ya llegó" },
-  { valor: "si_viene_con_fecha", etiqueta: "Sí viene: ya moví la fecha estimada" },
-] as const;
-
 const DIA = 86_400_000;
 
 /** COH-14: el plazo del reembolso arranca en greatest(elegido_en, disponible_desde). */
