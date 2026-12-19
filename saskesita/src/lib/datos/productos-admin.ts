@@ -102,6 +102,11 @@ export interface ProductoParaEditar {
   variantes: VarianteParaEditar[];
   /** Fabricante, serie y especificaciones (M1). */
   clasificacion: ClasificacionInput;
+  /**
+   * B5 T3 (B/PV-02): piezas de preventa por llegar. Con alguna, el editor
+   * bloquea la fecha: se mueve con «Cambiar fecha y avisar».
+   */
+  preventasPorLlegar: number;
 }
 
 interface ProductoEdicionRow {
@@ -151,17 +156,20 @@ export async function obtenerProductoParaEditar(
 ): Promise<ProductoParaEditar | null> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("productos")
-    .select(
-      "id, nombre, slug, descripcion, marca, atributos, categoria_id, precio_base, estado, es_preventa, anticipo_pct, " +
-        "anticipo_minimo_monto, fecha_estimada_llegada, pais_origen, " +
-        "preventa_cierre_en, preventa_cupo, preventa_limite_por_persona, imagenes, " +
-        "fabricante_id, franquicia_id, escala, altura_cm, material, " +
-        "variantes(id, talla, color, sku, precio_override, detalles_empaque, creado_en, inventario(stock_actual))",
-    )
-    .eq("id", id)
-    .maybeSingle();
+  const [{ data, error }, porLlegar] = await Promise.all([
+    supabase
+      .from("productos")
+      .select(
+        "id, nombre, slug, descripcion, marca, atributos, categoria_id, precio_base, estado, es_preventa, anticipo_pct, " +
+          "anticipo_minimo_monto, fecha_estimada_llegada, pais_origen, " +
+          "preventa_cierre_en, preventa_cupo, preventa_limite_por_persona, imagenes, " +
+          "fabricante_id, franquicia_id, escala, altura_cm, material, " +
+          "variantes(id, talla, color, sku, precio_override, detalles_empaque, creado_en, inventario(stock_actual))",
+      )
+      .eq("id", id)
+      .maybeSingle(),
+    contarPreventasPorLlegar(supabase, id),
+  ]);
 
   if (error || !data) return null;
 
@@ -207,6 +215,8 @@ export async function obtenerProductoParaEditar(
       alturaCm: fila.altura_cm,
       material: fila.material,
     },
+    // Si la lectura falla, el campo queda libre: la acción lo vuelve a revisar al guardar.
+    preventasPorLlegar: fila.es_preventa ? (porLlegar ?? 0) : 0,
   };
 }
 
@@ -225,6 +235,28 @@ export async function contarPreventasAbiertas(sb: SupabaseClient, productoId: st
     .is("llegada_registrada_en", null)
     .not("pedidos.estado", "in", "(cancelado,entregado)");
   return error ? null : (count ?? 0);
+}
+
+/**
+ * B5 T3 (B/PV-02; T&C 6.1): piezas de preventa de este producto que siguen por
+ * llegar (renglón sin llegada ni cancelar) en pedidos `pendiente_pago`,
+ * `por_validar` o `preventa_anticipo`: la misma lista que el candado de la BD
+ * (`trg_productos_fecha_con_pedidos`, 0049) y que los correos de
+ * `cambiar_fecha_estimada`. Con alguna, la fecha solo se mueve con «Cambiar
+ * fecha y avisar». No confundir con `contarPreventasAbiertas`, que también
+ * cuenta lo pagado o enviado. Suma piezas, no renglones. `null` si la lectura falla.
+ */
+export async function contarPreventasPorLlegar(sb: SupabaseClient, productoId: string): Promise<number | null> {
+  const { data, error } = await sb
+    .from("pedido_items")
+    .select("cantidad, variantes!inner(producto_id), pedidos!inner(estado)")
+    .eq("variantes.producto_id", productoId)
+    .eq("es_preventa", true)
+    .is("cancelado_en", null)
+    .is("llegada_registrada_en", null)
+    .in("pedidos.estado", ["pendiente_pago", "por_validar", "preventa_anticipo"]);
+  if (error || !data) return null;
+  return (data as { cantidad: number }[]).reduce((suma, r) => suma + Number(r.cantidad), 0);
 }
 
 /** §8.6 (A.5 RL-14): preventas activas sin fecha o con la fecha ya vencida. */

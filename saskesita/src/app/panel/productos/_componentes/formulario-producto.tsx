@@ -92,6 +92,11 @@ export interface ProductoInicial {
   preventaCierreEn?: string | null;
   preventaCupo?: number | null;
   preventaLimitePorPersona?: number | null;
+  /**
+   * B5 T3 (B/PV-02; T&C 6.1): piezas de preventa por llegar. Con alguna, la
+   * fecha se bloquea: se cambia con «Cambiar fecha y avisar» en Preventas.
+   */
+  preventasPorLlegar?: number;
   imagenes: string[];
   variantes: {
     id: string;
@@ -184,6 +189,9 @@ export function FormularioProducto({
   const [fechaLlegada, setFechaLlegada] = useState(
     producto?.fechaEstimadaLlegada ?? "",
   );
+  // B5 T3: con piezas por llegar, la fecha no se mueve desde aquí.
+  const porLlegar = producto?.preventasPorLlegar ?? 0;
+  const fechaBloqueada = porLlegar > 0;
   // Fase 5 (spec preventas §6): cierre en hora del Centro, cupo y límite; opcionales.
   const [cierre, setCierre] = useState(
     producto?.preventaCierreEn ? cierreACampo(producto.preventaCierreEn) : "",
@@ -326,7 +334,7 @@ export function FormularioProducto({
     if (esPreventa && cierre !== "" && cierreDesdeCampo(cierre) === null) {
       return "La fecha y hora de cierre no son válidas.";
     }
-    const error = validarProducto(payload, hoyEnTienda());
+    const error = validarProducto(payload, hoyEnTienda(), { fechaBloqueada });
     if (error) return error;
     const clasificacion = prepararClasificacion(payload.clasificacion);
     return clasificacion.ok ? null : clasificacion.error;
@@ -646,12 +654,25 @@ export function FormularioProducto({
                   min={manana}
                   value={fechaLlegada}
                   onChange={(e) => setFechaLlegada(e.target.value)}
-                  disabled={pendiente}
+                  disabled={pendiente || fechaBloqueada}
                   className={CLASE_INPUT}
                   aria-describedby="fecha-ayuda"
                 />
                 <p id="fecha-ayuda" className="mt-1.5 text-xs text-gris">
-                  Obligatoria y futura si el producto está activo. La clienta ve el mes y el año.
+                  {fechaBloqueada ? (
+                    <>
+                      {`Hay ${porLlegar} pieza(s) en preventa por llegar. Para cambiar la fecha usa `}
+                      <Link
+                        href={`/panel/preventas/${producto!.id}#nueva-fecha`}
+                        className="text-rosa-osc underline"
+                      >
+                        «Cambiar fecha y avisar» en Preventas
+                      </Link>
+                      : les avisa a todas por correo.
+                    </>
+                  ) : (
+                    "Obligatoria y futura si el producto está activo. La clienta ve el mes y el año."
+                  )}
                 </p>
               </div>
             </div>

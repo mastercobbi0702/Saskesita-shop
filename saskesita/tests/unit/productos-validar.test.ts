@@ -117,3 +117,23 @@ describe("fase 5 · cierre, cupo y límite por persona (spec preventas §1 y §6
     expect(validarProducto({ ...BASE, preventaCupo: 0, preventaCierreEn: "x" }, HOY)).toBeNull();
   });
 });
+
+describe("B5 T3 · B/PV-02: fecha bloqueada por pedidos por llegar (T&C 6.1, D5)", () => {
+  const AYER = "2026-11-27";
+
+  it("con la fecha bloqueada, una fecha ya pasada no impide guardar lo demás", () => {
+    expect(validarProducto({ ...PREVENTA, fechaEstimadaLlegada: AYER }, HOY, { fechaBloqueada: true })).toBeNull();
+    // Lo demás se sigue revisando.
+    expect(
+      validarProducto({ ...PREVENTA, fechaEstimadaLlegada: AYER, nombre: " " }, HOY, { fechaBloqueada: true }),
+    ).toMatch(/nombre/);
+  });
+
+  it("sin la opción (o sin bloqueo) sigue exigiendo una fecha futura en la preventa activa", () => {
+    const vencida = { ...PREVENTA, fechaEstimadaLlegada: AYER };
+    expect(validarProducto(vencida, HOY)).toBe("Una preventa activa necesita una fecha estimada de llegada futura.");
+    expect(validarProducto(vencida, HOY, { fechaBloqueada: false })).toBe(
+      "Una preventa activa necesita una fecha estimada de llegada futura.",
+    );
+  });
+});

@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   trabajo: Promise.resolve() as Promise<unknown>,
   ok: false,
   caida: () => Promise.resolve<unknown>(undefined),
+  validar: vi.fn((..._args: unknown[]) => null as string | null),
 }));
 h.caida = () => (h.ok ? Promise.resolve({ ok: true }) : Promise.reject(new Error("fetch failed")));
 vi.mock("react", async (original) => ({
@@ -37,7 +38,7 @@ vi.mock("@/lib/datos/acciones-productos", () => ({
   crearProductoAction: () => h.caida(),
   actualizarProductoAction: () => h.caida(),
 }));
-vi.mock("@/lib/productos/validar", () => ({ validarProducto: () => null }));
+vi.mock("@/lib/productos/validar", () => ({ validarProducto: h.validar }));
 vi.mock("@/app/panel/productos/_componentes/subir-imagenes", () => ({ SubirImagenes: () => null }));
 
 import { FormTarifasEnvio } from "@/app/panel/configuracion/_componentes/formularios-config";
@@ -134,5 +135,59 @@ describe.each(CASOS)("%s", (_nombre, armar) => {
     // useGuardar no recarga: marca «guardado» y refresca el router.
     const avanzo = recarga.mock.calls.length + asigna.mock.calls.length + (h.seteado.includes(true) ? 1 : 0);
     expect(avanzo).toBeGreaterThan(0);
+  });
+});
+
+describe("B5 T3 · B/PV-02: la fecha de una preventa con pedidos por llegar (T&C 6.1)", () => {
+  const PREVENTA = { ...PRODUCTO, estado: "activo" as const, esPreventa: true, anticipoPct: 30 as const, fechaEstimadaLlegada: "2027-03-01" };
+  const campoFecha = (arbol: unknown) => buscar(arbol, (n) => n.type === "input" && n.props?.id === "fecha")[0];
+  /** Texto plano de un elemento (sus hijos de texto, en orden). */
+  const texto = (nodo: unknown): string =>
+    typeof nodo === "string" || typeof nodo === "number"
+      ? String(nodo)
+      : Array.isArray(nodo)
+        ? nodo.map(texto).join("")
+        : nodo && typeof nodo === "object"
+          ? texto((nodo as Nodo).props?.children)
+          : "";
+  const enlaces = (arbol: unknown) => buscar(arbol, (n) => n.props?.href === "/panel/preventas/p1#nueva-fecha");
+
+  beforeEach(() => {
+    h.validar.mockClear();
+    h.ok = true;
+  });
+
+  it("con piezas por llegar el campo está bloqueado, lo explica y lleva a «Cambiar fecha y avisar»", async () => {
+    const arbol = FormularioProducto({
+      categorias: [],
+      fabricantes: [],
+      series: [],
+      producto: { ...PREVENTA, preventasPorLlegar: 2 },
+    });
+    expect(campoFecha(arbol).props!.disabled).toBe(true);
+    expect(enlaces(arbol)).toHaveLength(1);
+    const ayuda = buscar(arbol, (n) => n.props?.id === "fecha-ayuda")[0];
+    expect(texto(ayuda)).toBe(
+      "Hay 2 pieza(s) en preventa por llegar. Para cambiar la fecha usa «Cambiar fecha y avisar» en Preventas: les avisa a todas por correo.",
+    );
+
+    // Al guardar, la validación del cliente no exige fecha futura a una fecha bloqueada (D5).
+    const botones = buscar(arbol, (n) => n.type === "button" && typeof n.props?.onClick === "function");
+    (botones.at(-1)!.props!.onClick as () => void)();
+    await h.trabajo;
+    expect(h.validar).toHaveBeenCalledWith(expect.anything(), expect.any(String), { fechaBloqueada: true });
+  });
+
+  it("sin piezas por llegar el campo se edita y no hay enlace", () => {
+    for (const preventasPorLlegar of [0, undefined]) {
+      const arbol = FormularioProducto({
+        categorias: [],
+        fabricantes: [],
+        series: [],
+        producto: { ...PREVENTA, preventasPorLlegar },
+      });
+      expect(campoFecha(arbol).props!.disabled).toBe(false);
+      expect(enlaces(arbol)).toHaveLength(0);
+    }
   });
 });

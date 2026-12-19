@@ -36,8 +36,22 @@ export interface DatosProductoValidar {
  */
 export const TOPE_CAMBIO_STOCK = 9999;
 
+export interface OpcionesValidar {
+  /**
+   * B5 T3 (B/PV-02; T&C 6.1): la preventa tiene pedidos por llegar, así que la
+   * fecha no se mueve desde el editor (solo con «Cambiar fecha y avisar»). La
+   * fecha que trae es la que ya tenía: aunque haya pasado, no impide guardar lo
+   * demás (D5).
+   */
+  fechaBloqueada?: boolean;
+}
+
 /** `hoy` = YYYY-MM-DD en hora del Centro. Devuelve el primer error o null. */
-export function validarProducto(d: DatosProductoValidar, hoy: string): string | null {
+export function validarProducto(
+  d: DatosProductoValidar,
+  hoy: string,
+  opciones: OpcionesValidar = {},
+): string | null {
   if (!d.nombre.trim()) return "El nombre del producto es obligatorio.";
   if (!Number.isFinite(d.precioBase) || d.precioBase < 0) {
     return "El precio base debe ser un número mayor o igual a 0.";
@@ -59,8 +73,12 @@ export function validarProducto(d: DatosProductoValidar, hoy: string): string | 
     if (d.fechaEstimadaLlegada && !/^\d{4}-\d{2}-\d{2}$/.test(d.fechaEstimadaLlegada)) {
       return "La fecha estimada de llegada no es válida.";
     }
-    // RL-14: ninguna preventa activa sin fecha, y la fecha es futura.
-    if (d.estado === "activo" && (!d.fechaEstimadaLlegada || d.fechaEstimadaLlegada <= hoy)) {
+    // RL-14: ninguna preventa activa sin fecha, y la fecha es futura (salvo la bloqueada, B5 T3).
+    if (
+      d.estado === "activo" &&
+      !opciones.fechaBloqueada &&
+      (!d.fechaEstimadaLlegada || d.fechaEstimadaLlegada <= hoy)
+    ) {
       return "Una preventa activa necesita una fecha estimada de llegada futura.";
     }
     // Fase 5 (spec preventas §1): toda preventa lleva fecha (chk_productos_preventa_fecha), también en borrador.
