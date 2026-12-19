@@ -172,6 +172,58 @@ const CAUSA_CANCELACION_PANEL: Record<string, string> = {
 
 const MEDIO_CONSTANCIA: Record<string, string> = { whatsapp: "WhatsApp", correo: "correo" };
 
+/** Causas de `dar_plazo_nuevo_preventa` (B5 T8, 0049 §PV-06), como las lee la bitácora. */
+const CAUSA_PLAZO_NUEVO: Record<string, string> = {
+  falla_nuestra: "falla nuestra",
+  fuerza_mayor: "caso fortuito o fuerza mayor",
+};
+
+/**
+ * B5 T8 (B/PV-06; T&C 6.9): ¿el detalle ofrece «Dar plazo nuevo y avisarle»? El mismo criterio que
+ * `dar_plazo_nuevo_preventa` (0049 §PV-06), con el saldo más reciente:
+ *  - antes de la pena (`conPena: false`): el saldo sigue abierto con su plazo y el pedido en
+ *    `preventa_anticipo`;
+ *  - después (`conPena: true`): la preventa se canceló por no liquidar (saldo cerrado por
+ *    `preventa_vencida` o `mixto_vencido`) o el panel ya lo adjuntó como tardío (pedido cancelado
+ *    por la preventa vencida y el saldo reabierto, o registrado y compensado), con un renglón
+ *    `no_liquidado`; y no se le ofreció ya devolver lo adelantado (`SIN_PENA_PREVENTA`).
+ * La regla del pedido (retener) y si sigue la pieza los decide la BD.
+ */
+export function casoPlazoNuevo(
+  pedido: {
+    estado: string;
+    cancelado_origen: string | null;
+    pedido_items: { es_preventa: boolean; cancelacion_causa: string | null }[];
+    pagos: {
+      concepto: string;
+      estado: string;
+      creado_en: string;
+      vence_en: string | null;
+      cerrado_en: string | null;
+      cerrado_motivo: string | null;
+    }[];
+  },
+  bitacora: { accion: string }[] = [],
+): { conPena: boolean } | null {
+  const saldo = pedido.pagos
+    .filter((g) => g.concepto === "saldo")
+    .sort((a, b) => Date.parse(b.creado_en) - Date.parse(a.creado_en))[0];
+  if (!saldo) return null;
+  if (saldo.estado === "pendiente" && !saldo.cerrado_en && saldo.vence_en && pedido.estado === "preventa_anticipo") {
+    return { conPena: false };
+  }
+  const noLiquidado = pedido.pedido_items.some((i) => i.es_preventa && i.cancelacion_causa === "no_liquidado");
+  if (!noLiquidado || bitacora.some((e) => e.accion === "SIN_PENA_PREVENTA")) return null;
+  const vencido =
+    saldo.estado === "pendiente" && ["preventa_vencida", "mixto_vencido"].includes(saldo.cerrado_motivo ?? "");
+  const tardio =
+    pedido.estado === "cancelado" &&
+    pedido.cancelado_origen === "preventa_vencida" &&
+    !saldo.cerrado_motivo &&
+    (saldo.estado === "aprobado" || (saldo.estado === "pendiente" && !saldo.cerrado_en));
+  return vencido || tardio ? { conPena: true } : null;
+}
+
 export function resumenBitacora(e: EntradaBitacora): string {
   if (e.accion === "CORREGIR_CORREO") return "Se corrigió el correo";
   if (e.accion === "CANCELAR_PANEL") {
@@ -227,6 +279,21 @@ export function resumenBitacora(e: EntradaBitacora): string {
     return [
       `${e.datos_despues?.reactivado === true ? "Se reactivó y se anuló" : "Se anuló"} la devolución de ${pesos(monto)} de lo que ya había llegado: el pago se completó`,
       comps.some((c) => c.estado === "por_transferir") ? "Estaba por transferir: no se transfiere" : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  // B5 T8 (0049 §PV-06; T&C 6.9): «Dar plazo nuevo y avisarle», con la nota de la administradora.
+  if (e.accion === "PLAZO_NUEVO_PREVENTA" || e.accion === "SIN_PENA_PREVENTA") {
+    const d = e.datos_despues ?? {};
+    const causa = CAUSA_PLAZO_NUEVO[String(d.causa ?? "")] ?? String(d.causa ?? "");
+    const monto = Number(d.monto ?? 0);
+    return [
+      e.accion === "PLAZO_NUEVO_PREVENTA"
+        ? `Plazo nuevo para pagar el saldo (${causa})`
+        : `Sin pena (${causa}): ${monto > 0 ? `se le ofreció devolver ${pesos(monto)} de lo adelantado` : "no quedaba nada por devolver"}`,
+      d.revertida === true ? "se revirtió la pena" : null,
+      typeof d.nota === "string" && d.nota ? `Nota: ${d.nota}` : null,
     ]
       .filter(Boolean)
       .join(" · ");

@@ -10,6 +10,7 @@ import { componer, fechaHora, PlantillaIncompleta } from "@/lib/avisos/plantilla
 import { pesos } from "@/lib/formato";
 import { ETIQUETA_CANCELACION_PANEL, ETIQUETA_CANCELACION_PREVENTA } from "@/lib/avisos/cancelacion-panel";
 import { PLANTILLAS, TIPOS_AVISO } from "@/lib/avisos/plantillas";
+import { conFaltante } from "@/lib/avisos/faltante";
 import { renderCompleto } from "../fixtures/render-aviso";
 
 const SITIO = "https://saskesitashop.com.mx";
@@ -986,5 +987,97 @@ describe("B4-bis T17 · correos de postventa que dicen lo que de verdad pasó", 
     expect(PLANTILLAS.compensacion_recordatorio(r, SITIO).parrafos.join("\n")).toContain(
       "Te damos una bonificación de $140.00 porque tu pieza llegó con un defecto, incompleta o distinta (artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor).",
     );
+  });
+});
+
+// B5 T8 (B/PV-06; T&C 6.9, viñeta «No aplicamos esta pena…», y aviso 4 «Siempre»): el correo del
+// plazo nuevo que da la administradora (datos.plazo_nuevo de dar_plazo_nuevo_preventa, 0049) y la
+// oferta de devolver todo lo adelantado cuando ya no hay pieza (datos.sin_pena).
+describe("B5 T8 · plazo nuevo de una preventa y lo devuelto sin pena (T&C 6.9)", () => {
+  const VENCE = "2026-12-26T05:59:59Z";
+  const ANGLICISMOS = /\b(token|link|app|email|click|deadline|ok)\b/i;
+  const saldo = (datos: Record<string, unknown>) =>
+    renderCompleto({
+      tipo: "plazo_extendido",
+      datos,
+      pedido: { ...renderCompleto().pedido!, estado: "preventa_anticipo", es_mixto: false },
+      pago: { ...renderCompleto().pago!, concepto: "saldo", monto: 100, vence_en: VENCE },
+    });
+  const texto = (tipo: "plazo_extendido" | "compensacion_ofrecida", r: ReturnType<typeof renderCompleto>) =>
+    componer(PLANTILLAS[tipo](r, SITIO), r, { enlace: ENLACE, sitio: SITIO, paraTienda: false }).texto;
+
+  it("plazo_extendido con datos.plazo_nuevo: asunto, «no aplicamos la pena», la fecha y a dónde pagar", () => {
+    const r = saldo({ pago_id: "p1", vence_en: VENCE, plazo_nuevo: true });
+    const c = PLANTILLAS.plazo_extendido(r, SITIO);
+    expect(c.asunto).toBe("Te damos un plazo nuevo para tu preventa · SK-01023");
+    expect(c.titulo).toBe("Tienes un plazo nuevo");
+    expect(c.parrafos).toEqual([
+      "Como no pudiste pagar tu saldo o cancelar por una causa que no es tuya, no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9).",
+      `Ahora tienes hasta el ${fechaHora(VENCE)} para pagar tu saldo o cancelar; después tienes 3 días de gracia.`,
+      "Paga $100.00 a: Titular Ejemplo · BBVA · CLABE 012180001234567890. Paga solo a esta cuenta: nunca te pediremos que pagues a otra.",
+    ]);
+    expect(c.parrafos.join(" ")).toContain("no aplicamos la pena");
+    expect(texto("plazo_extendido", r)).not.toMatch(ANGLICISMOS);
+  });
+
+  it("plazo nuevo con dinero de menos: pide solo lo que falta (regla única, como «Mi pedido»)", () => {
+    const r = { ...saldo({ pago_id: "p1", vence_en: VENCE, plazo_nuevo: true }), faltante_vigente: 40 };
+    const t = PLANTILLAS.plazo_extendido(r, SITIO).parrafos.join(" ");
+    expect(t).toContain(
+      `Ahora tienes hasta el ${fechaHora(VENCE)} para pagar los $40.00 que faltan de tu saldo o cancelar; después tienes 3 días de gracia.`,
+    );
+    expect(t).toContain("Paga $40.00 a:");
+    expect(t).not.toContain("$100.00");
+  });
+
+  it("plazo_extendido sin la bandera: el texto de siempre (más tiempo para subir el comprobante)", () => {
+    const r = saldo({ pago_id: "p1", vence_en: VENCE });
+    const c = PLANTILLAS.plazo_extendido(r, SITIO);
+    expect(c.asunto).toBe("Te dimos más tiempo para pagar · SK-01023");
+    expect(c.titulo).toBe("Tienes más tiempo");
+    expect(c.parrafos[0]).toBe(`Ahora puedes subir tu comprobante hasta el ${fechaHora(VENCE)}.`);
+    expect(c.parrafos.join(" ")).not.toMatch(/pena|plazo nuevo/);
+    // Regla única (B3-bis T23): con dinero de menos, los datos para pagar van por lo que falta.
+    const falta = PLANTILLAS.plazo_extendido({ ...r, faltante_vigente: 40 }, SITIO).parrafos.join(" ");
+    expect(falta).toContain("Paga $40.00 a:");
+    expect(falta).not.toContain("$100.00");
+  });
+
+  it("el trabajador agrega lo que falta también a plazo_extendido (conFaltante)", async () => {
+    const r = saldo({ pago_id: "p1", vence_en: VENCE, plazo_nuevo: true });
+    const sb = {
+      from: () => ({
+        select: () => ({
+          eq: async () => ({ data: [{ ronda: 1, estado_revision: "rechazado", faltante: 40 }], error: null }),
+        }),
+      }),
+    };
+    const conDato = await conFaltante(sb as never, r);
+    expect(conDato.faltante_vigente).toBe(40);
+  });
+
+  const sinPena = (datos: Record<string, unknown>) => {
+    const base = renderCompleto({ tipo: "compensacion_ofrecida" });
+    return {
+      ...base,
+      datos,
+      compensaciones: [{ ...base.compensaciones[0], causa: "no_liquidado", bono_pct: null, monto_base: 100 }],
+    };
+  };
+
+  it("compensacion_ofrecida con datos.sin_pena: empieza con «No aplicamos la pena…» y no con la cancelación", () => {
+    const r = sinPena({ compensacion_id: "c1", sin_pena: true });
+    const c = PLANTILLAS.compensacion_ofrecida(r, SITIO);
+    expect(c.parrafos[0]).toBe(
+      "No aplicamos la pena de tu preventa (cláusula 6.9): te devolvemos todo lo que adelantaste por ella.",
+    );
+    expect(c.parrafos.join(" ")).not.toContain("Tu preventa se canceló porque no se liquidó a tiempo.");
+    expect(c.parrafos.join("\n")).toContain("Reembolso por transferencia de $100.00");
+    expect(texto("compensacion_ofrecida", r)).not.toMatch(ANGLICISMOS);
+  });
+
+  it("compensacion_ofrecida de una preventa no liquidada sin la bandera: la causa de siempre", () => {
+    const c = PLANTILLAS.compensacion_ofrecida(sinPena({ compensacion_id: "c1" }), SITIO);
+    expect(c.parrafos[0]).toBe("Tu preventa se canceló porque no se liquidó a tiempo.");
   });
 });

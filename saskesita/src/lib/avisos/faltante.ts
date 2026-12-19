@@ -10,7 +10,14 @@ import type { Render } from "./plantillas/componer";
  * enviar, leyendo los comprobantes del pago del aviso con la regla única (`faltanteVigente`).
  * Así no cambia el SQL de la 0047.
  */
-const PIDEN_PAGAR = new Set(["comprobante_rechazado", "recordatorio_pago", "recordatorio_liquidar", "gracia_liquidar"]);
+// B5 T8: también el plazo nuevo de una preventa y el plazo extendido, que traen los datos para pagar.
+const PIDEN_PAGAR = new Set([
+  "comprobante_rechazado",
+  "recordatorio_pago",
+  "recordatorio_liquidar",
+  "gracia_liquidar",
+  "plazo_extendido",
+]);
 
 /**
  * El `render` con `faltante_vigente` si al pago le falta dinero. Si no puede leer los

@@ -151,7 +151,12 @@ function ofrecer(r: Render, recordatorio: boolean): Contenido {
     asunto: recordatorio ? `Todavía no eliges cómo recibir tu dinero · ${num(r)}` : `Elige cómo recibir tu dinero · ${num(r)}`,
     titulo: recordatorio ? "Te esperamos para elegir" : "Elige cómo recibir tu dinero",
     parrafos: sinVacios([
-      causa(c),
+      // B5 T8 (B/PV-06; T&C 6.9): sin pieza para el plazo nuevo, dar_plazo_nuevo_preventa (0049)
+      // ofrece devolver todo lo adelantado y marca el aviso con datos.sin_pena. El recordatorio de los
+      // 7 y 21 días solo trae compensacion_id: dice la causa de siempre (riesgo menor, D3 de B5).
+      (r.datos as { sin_pena?: boolean }).sin_pena === true
+        ? "No aplicamos la pena de tu preventa (cláusula 6.9): te devolvemos todo lo que adelantaste por ella."
+        : causa(c),
       "Elige en «Mi pedido» una de estas opciones:",
       ...c.opciones.map((o) => `• ${opcion(o, c)}`),
       c.opciones.includes("reembolso") && CODIGO_REEMBOLSO,

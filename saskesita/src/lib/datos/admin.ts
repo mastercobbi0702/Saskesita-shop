@@ -55,6 +55,8 @@ interface PagoEmbed {
   creado_en: string;
   vence_en: string | null;
   cerrado_en: string | null;
+  /** B5 T8: por qué se cerró (preventa_vencida, mixto_vencido…), para «Dar plazo nuevo y avisarle». */
+  cerrado_motivo: string | null;
   monto_recibido: number | null;
 }
 
@@ -106,7 +108,7 @@ const SELECT_PEDIDO =
   "id, numero, cliente_id, es_invitado, email, telefono, estado, subtotal, descuento, saldo_aplicado, envio_costo, total, metodo_pago, paqueteria, guia_tracking, direccion_envio, preventa_lista_en, creado_en, " +
   "cancelado_origen, cancelado_en, motivo_cancelacion, credito_devuelto, entregado_en, existencia_lista_envio_en, existencia_enviada_en, existencia_entregada_en, guia_existencia, regreso_pendiente_desde, reembolso_por, " +
   "pedido_items(id, producto_nombre, variante_desc, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto, llegada_prometida, llegada_registrada_en, cancelado_en, cancelacion_causa, piezas_apartadas), " +
-  "pagos(id, tipo, monto, estado, concepto, referencia_externa, mp_payment_id, creado_en, vence_en, cerrado_en, monto_recibido)";
+  "pagos(id, tipo, monto, estado, concepto, referencia_externa, mp_payment_id, creado_en, vence_en, cerrado_en, cerrado_motivo, monto_recibido)";
 
 /**
  * Lista de pedidos (más recientes primero), opcionalmente filtrada por estado.

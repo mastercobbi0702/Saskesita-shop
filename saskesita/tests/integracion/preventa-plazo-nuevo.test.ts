@@ -14,9 +14,11 @@
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { conFaltante } from "@/lib/avisos/faltante";
 import { PLANTILLAS } from "@/lib/avisos/plantillas";
 import { pesos, type Render } from "@/lib/avisos/plantillas/componer";
-import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
+import { casoPlazoNuevo } from "@/lib/datos/pedido-detalle-admin";
+import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { compensacionesDe, type Comp } from "../helpers/compensaciones";
 import { credencialesPresentes } from "../helpers/entorno";
 import { disponible, enFila } from "../helpers/fila";
@@ -794,5 +796,80 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     const bolsa = await bolsaCuadra(x.p.id);
     expect(bolsa, JSON.stringify(bolsa)).toMatchObject({ ok: true, bp: 0 });
     expect(datos<Resultado>(await plazoNuevo(jefa, x.p.id))).toEqual({ ok: true, ya_aplicado: true });
+  }, 180_000);
+
+  // ── B5 T8 · lo que leen la clienta y el panel ───────────────────────────────
+
+  /** El pedido como lo lee el detalle del panel (obtenerPedido + la bitácora de cargarExtrasPedido). */
+  async function comoElPanel(pedidoId: string) {
+    const [pd] = await sql<{ estado: string; cancelado_origen: string | null }>(
+      "select estado, cancelado_origen from public.pedidos where id = $1",
+      [pedidoId],
+    );
+    const pedido_items = await sql<{ es_preventa: boolean; cancelacion_causa: string | null }>(
+      "select es_preventa, cancelacion_causa from public.pedido_items where pedido_id = $1",
+      [pedidoId],
+    );
+    const pagos = await sql<{
+      concepto: string;
+      estado: string;
+      creado_en: string;
+      vence_en: string | null;
+      cerrado_en: string | null;
+      cerrado_motivo: string | null;
+    }>(
+      `select concepto, estado, creado_en::text, vence_en::text, cerrado_en::text, cerrado_motivo
+         from public.pagos where pedido_id = $1`,
+      [pedidoId],
+    );
+    const bitacoraPanel = await sql<{ accion: string }>(
+      `select accion from public.auditoria_pedidos
+        where registro_id = $1 or registro_id in (select id from public.pagos where pedido_id = $1)`,
+      [pedidoId],
+    );
+    return casoPlazoNuevo({ ...pd, pedido_items, pagos }, bitacoraPanel);
+  }
+
+  /** El correo del aviso con esa clave: el render de la BD, más lo que falta que agrega el trabajador. */
+  async function correo(clave: string) {
+    const [f] = await sql<{ render: Render }>(
+      "select public._render_aviso(a) as render from public.avisos a where a.clave_idem = $1",
+      [clave],
+    );
+    const r = await conFaltante(admin(), f.render);
+    return { r, c: PLANTILLAS[r.tipo as keyof typeof PLANTILLAS](r, "https://saskesitashop.com.mx") };
+  }
+
+  it("T8·1 · con la pieza: el panel ofrece el botón antes y después de la pena, y el correo pide solo lo que falta", async () => {
+    const x = await conPena({ incompleto: 100 });
+    expect(await comoElPanel(x.p.id), "después de la pena").toEqual({ conPena: true });
+
+    const r = datos<Resultado>(await plazoNuevo(jefa, x.p.id));
+    expect(r).toMatchObject({ resultado: "plazo_nuevo", revertida: true });
+    expect(await comoElPanel(x.p.id), "ya revertida: de nuevo antes de la pena").toEqual({ conPena: false });
+
+    const { r: render, c } = await correo(`plazo_nuevo:${x.pago}:${epoch(r.vence_en!)}`);
+    expect(render.faltante_vigente).toBe(100);
+    expect(c.asunto).toMatch(/^Te damos un plazo nuevo para tu preventa · /);
+    const texto = c.parrafos.join(" ");
+    expect(texto).toContain("no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9)");
+    expect(texto).toContain(`para pagar los ${pesos(100)} que faltan de tu saldo o cancelar`);
+    if (render.datos_bancarios) expect(texto).toContain(`Paga ${pesos(100)} a:`);
+    expect(texto).not.toContain(pesos(await montoDe(x.pago)));
+  }, 180_000);
+
+  it("T8·2 · sin la pieza: el correo empieza con «No aplicamos la pena…» y el panel ya no ofrece el botón", async () => {
+    const x = await conPena();
+    await otroLaAparta(x.p.varianteIds[0]);
+
+    const r = datos<Resultado>(await plazoNuevo(jefa, x.p.id));
+    expect(r).toMatchObject({ resultado: "devuelto" });
+
+    const { c } = await correo(`comp_of:${r.compensacion_id}`);
+    expect(c.parrafos[0]).toBe(
+      "No aplicamos la pena de tu preventa (cláusula 6.9): te devolvemos todo lo que adelantaste por ella.",
+    );
+    expect(c.parrafos.join(" ")).not.toContain("no se liquidó a tiempo");
+    expect(await comoElPanel(x.p.id), "ya se le ofreció devolver lo adelantado").toBeNull();
   }, 180_000);
 });

@@ -2819,6 +2819,10 @@ export type Database = {
         Returns: Json
       }
       crear_pedido: { Args: { payload: Json }; Returns: Json }
+      dar_plazo_nuevo_preventa: {
+        Args: { p_causa: string; p_nota: string; p_pedido_id: string }
+        Returns: Json
+      }
       demanda_avisame: {
         Args: never
         Returns: {

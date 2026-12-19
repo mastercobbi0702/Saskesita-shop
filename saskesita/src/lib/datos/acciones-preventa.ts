@@ -224,6 +224,48 @@ export async function cambiarFechaEstimadaAction(e: {
   return r;
 }
 
+/** Respuesta de `dar_plazo_nuevo_preventa` (0049 §PV-06). */
+export interface ResultadoPlazoNuevo {
+  ok: true;
+  /** «sin_cambio»: su plazo ya terminaba después; «devuelto»: sin pieza, se ofrece todo lo adelantado. */
+  resultado?: "plazo_nuevo" | "sin_cambio" | "devuelto";
+  vence_en?: string;
+  /** Se revirtió la pena: la pieza se volvió a apartar. */
+  revertida?: boolean;
+  compensacion_id?: string | null;
+  monto?: number;
+  /** Ya se le había ofrecido devolver lo adelantado: no cambió nada. */
+  ya_aplicado?: boolean;
+}
+
+/**
+ * B5 T8 (B/PV-06; T&C 6.9, viñeta «No aplicamos esta pena…», y aviso 4 «Siempre»): «Dar plazo nuevo y
+ * avisarle». Solo la administradora (lo revisa la BD), con causa y nota de 5 a 500 caracteres, que
+ * queda en la bitácora. Antes de la pena, 7 días desde hoy más 3 de gracia; con la pena ya aplicada,
+ * la revierte si la pieza sigue en la tienda o le ofrece devolver todo lo adelantado.
+ */
+export async function darPlazoNuevoPreventaAction(e: {
+  pedidoId: string;
+  causa: "falla_nuestra" | "fuerza_mayor";
+  nota: string;
+}): Promise<ResultadoPanel<ResultadoPlazoNuevo>> {
+  await exigirMismoOrigen();
+  const nota = typeof e.nota === "string" ? e.nota.trim() : "";
+  if (!["falla_nuestra", "fuerza_mayor"].includes(e.causa) || nota.length < 5 || nota.length > 500) {
+    return fallo("MOTIVO_INVALIDO");
+  }
+  const supabase = await createClient();
+  const r = resolverRpc<ResultadoPlazoNuevo>(
+    await supabase.rpc("dar_plazo_nuevo_preventa", { p_pedido_id: e.pedidoId, p_causa: e.causa, p_nota: nota }),
+  );
+  if (r.ok) {
+    // Revertir la pena vuelve a apartar la pieza: el catálogo cambia (R10).
+    if (r.datos.revertida === true) updateTag("productos");
+    avisarDespues(e.pedidoId);
+  }
+  return r;
+}
+
 /** «Cancelar por el proveedor» (spec §5): a todas las clientas; salta los comprobantes en revisión. */
 export async function cancelarPreventaProductoAction(e: {
   productoId: string;

@@ -6,6 +6,7 @@ import { etiquetaConcepto, fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { obtenerPedido } from "@/lib/datos/admin";
 import {
   cargarExtrasPedido,
+  casoPlazoNuevo,
   hoyCentro,
   recibidoSinRegistrar,
   resumirAccesos,
@@ -32,6 +33,7 @@ import { EnlaceYCorreo } from "./_componentes/enlace-y-correo";
 import { HistorialPedido } from "./_componentes/historial-pedido";
 import { PanelAccionesPedido } from "./_componentes/panel-acciones-pedido";
 import { PaquetePorVolver } from "./_componentes/paquete-por-volver";
+import { PlazoNuevoPreventa } from "./_componentes/plazo-nuevo-preventa";
 import { PreventaPedido } from "./_componentes/preventa-pedido";
 import { RegistrarBonificacion } from "./_componentes/registrar-bonificacion";
 import { RondasPedido } from "./_componentes/rondas-pedido";
@@ -170,6 +172,8 @@ export default async function PaginaPedidoDetalle({
     })),
   };
   const conBonificacion = esAdministradora && extras !== null && baseBonificacion(datosBonificacion, null) > 0;
+  // B5 T8 (B/PV-06; T&C 6.9): «Dar plazo nuevo y avisarle», antes o después de la pena (0049 §PV-06).
+  const plazoNuevo = esAdministradora ? casoPlazoNuevo(pedido, extras?.bitacora) : null;
 
   return (
     <div>
@@ -268,6 +272,11 @@ export default async function PaginaPedidoDetalle({
               }}
               paqueteria={pedido.paqueteria as Paqueteria | null}
             />
+          ) : null}
+
+          {/* Fuera de PreventaPedido: esa oculta sus acciones con el pedido cancelado (la pena lo deja así). */}
+          {plazoNuevo ? (
+            <PlazoNuevoPreventa pedidoId={pedido.id} esAdministradora={esAdministradora} conPena={plazoNuevo.conPena} />
           ) : null}
 
           <section aria-labelledby="titulo-rondas" className={SECCION}>
