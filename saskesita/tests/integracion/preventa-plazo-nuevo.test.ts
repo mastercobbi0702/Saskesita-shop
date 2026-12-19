@@ -189,6 +189,57 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
       )[0].a,
     );
 
+  const montoDe = async (pagoId: string) =>
+    Number((await sql<{ m: string }>("select monto as m from public.pagos where id = $1", [pagoId]))[0].m);
+
+  /** Lo que devolvería una caída total del pedido (_bolsa_caida: sin lo que retuvo la pena L2). */
+  const bolsaCaida = async (pedidoId: string) => {
+    const [b] = await sql<{ r: string; bp: string; bs: string }>("select * from public._bolsa_caida($1)", [pedidoId]);
+    return { r: Number(b.r), bp: Number(b.bp), bs: Number(b.bs) };
+  };
+
+  /** El panel adjunta el comprobante que la clienta mandó por WhatsApp, con la fecha de la transferencia. */
+  async function adjuntar(pagoId: string, fecha: string) {
+    return datos<{ ronda: number; pena: { resultado?: string; revertida?: boolean } | null }>(
+      await jefa.sb.rpc("adjuntar_comprobante_panel", {
+        p_pago_id: pagoId,
+        p_ruta: null,
+        p_nota: "Me lo mandó por WhatsApp",
+        p_sha256: null,
+        p_fecha_transferencia: fecha,
+      }),
+    );
+  }
+
+  /** Decide la ronda abierta del pago como lo hace el panel. */
+  async function decidir(
+    pagoId: string,
+    como: { aprobar: "surtir" | "registrar_y_compensar"; monto: number; fecha?: string } | { rechazar: number | null },
+  ) {
+    const ronda = await rondaDe(pagoId);
+    if ("rechazar" in como) {
+      return datos(
+        await aux.sb.rpc("rechazar_revision", {
+          p_pago_id: pagoId,
+          p_comprobante_ids: ronda,
+          p_motivo: como.rechazar ? "Llegó solo una parte del monto" : "La imagen no se lee.",
+          p_tipo: como.rechazar ? "monto_incompleto" : "otro",
+          p_faltante: como.rechazar,
+        }),
+      );
+    }
+    return datos(
+      await jefa.sb.rpc("aprobar_revision", {
+        p_pago_id: pagoId,
+        p_comprobante_ids: ronda,
+        p_monto_recibido: como.monto,
+        p_referencia: null,
+        p_modo: como.aprobar,
+        p_fecha_transferencia: como.fecha ?? null,
+      }),
+    );
+  }
+
   // ── Rama A · antes de la pena ────────────────────────────────────────────────
 
   it("1 · en gracia: 7 días desde hoy, avisos del plazo nuevo, la gracia vieja se descarta y queda en la bitácora", async () => {
@@ -249,21 +300,41 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     expect(await bitacora(pago, "PLAZO_NUEVO_PREVENTA")).toHaveLength(1);
   }, 180_000);
 
-  it("3 · el plazo que vale es el nuevo: vigente no vence nada; vencido, con sus avisos, aplica la pena", async () => {
+  it("3 · el plazo que vale es el nuevo: los avisos del viejo ya no cuentan; vigente no vence nada; vencido, con sus avisos, aplica la pena", async () => {
     const { p, pago } = await conPlazo();
     await vencerSaldo(pago, 1);
     await fijarRegla(p.id, { regla: "retener", acepto: true, version: l2 });
-    datos(await plazoNuevo(jefa, p.id));
+    // Los tres avisos del plazo viejo ya salieron: con ese plazo, la pena procedía.
+    await entregarAvisosSaldo(p.id, pago);
+    const pena = async () =>
+      (await sql<{ j: { retener: boolean; faltan: string[] } }>("select public._pena_preventa($1, $2) as j", [p.id, pago]))[0]
+        .j;
+    expect((await pena()).retener, "con el plazo viejo").toBe(true);
+
+    const r = datos<Resultado>(await plazoNuevo(jefa, p.id));
+
+    // Con el plazo nuevo, el recordatorio y la gracia ya entregados del viejo dejan de contar (el «¡Llegó!» sí
+    // cuenta: es el mismo); la pena solo procede si salen los del plazo nuevo.
+    expect(await pena()).toMatchObject({ retener: false, faltan: ["recordatorio_liquidar", "gracia_liquidar"] });
+    const e = epoch(r.vence_en!);
+    await sql(
+      `update public.avisos
+          set enviado_en = case when tipo = 'gracia_liquidar' then $3::timestamptz + interval '1 hour' else now() end,
+              descartado_en = null, ultimo_error = null
+        where clave_idem in ($1, $2)`,
+      [`rec:${pago}:${e}`, `gracia:${pago}:pn${e}`, r.vence_en],
+    );
+    expect((await pena()).retener, "con los avisos del plazo nuevo entregados").toBe(true);
 
     expect(await vencerUno(p.id, pago), "con el plazo nuevo vigente").toBe("omitido");
     expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
 
-    const r = await confirmado(async (c) => {
+    const vencio = await confirmado(async (c) => {
       await vencerSaldo(pago, 4, c);
       await entregarAvisosSaldo(p.id, pago, undefined, c);
       return vencerUno(p.id, pago, c);
     });
-    expect(r).toBe("vencido");
+    expect(vencio).toBe("vencido");
     expect((await pedidoDe(p.id)).estado).toBe("cancelado");
     const [v] = await sql<{ regla: string }>(
       "select datos->>'regla' as regla from public.avisos where clave_idem = 'vencida:' || $1",
@@ -301,7 +372,7 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     expect(await bitacora(x.pago, "PLAZO_NUEVO_PREVENTA")).toEqual([]);
   }, 180_000);
 
-  it("§1.3-2 · saldo con 3 rondas rechazadas: el aviso del plazo nuevo sí sale (la premisa lo deja pasar)", async () => {
+  it("§1.3-2 · saldo con 3 rondas rechazadas: el aviso del plazo nuevo sí sale y el panel adjunta su comprobante sin tope", async () => {
     const { p, pago } = await conPlazo();
     for (let i = 0; i < 3; i++) await rechazar(pago, "otro");
     const [s] = await sql<{ sin: boolean }>("select public._pago_sin_subida($1) as sin", [pago]);
@@ -319,6 +390,14 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     expect(a).toEqual({ premisa: true, plazo_nuevo: true });
     // No había gracia:<pago> (la tienda está apagada): la nueva toma esa clave.
     expect((await avisosDelPago(pago)).find((x) => x.clave_idem === `gracia:${pago}`)?.tipo).toBe("gracia_liquidar");
+
+    // La clienta ya no puede subir (3 rechazos): manda su comprobante por WhatsApp y el panel lo
+    // adjunta sin tope (B3 D4), en el plazo nuevo; se aprueba y la preventa queda pagada.
+    const adj = await adjuntar(pago, fechaCentro(0));
+    expect(adj.ronda, "una cuarta ronda, del panel").toBe(4);
+    expect(adj.pena ?? null, "el pago está abierto: no hay pena que revertir").toBeNull();
+    await decidir(pago, { aprobar: "surtir", monto: await montoDe(pago) });
+    expect((await pedidoDe(p.id)).estado).toBe("pagado");
   }, 180_000);
 
   // ── Rama B · después de la pena ──────────────────────────────────────────────
@@ -498,5 +577,136 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     expect(await bitacora(x.p.id, "ANULAR_RECIBIDO")).toEqual([]);
     const bolsa = await bolsaCuadra(x.p.id);
     expect(bolsa, JSON.stringify(bolsa)).toMatchObject({ ok: true, bp: 0 });
+  }, 180_000);
+
+  it("PI·4 · ya devuelto sin pena, llega tarde otra ronda incompleta: lo nuevo se le ofrece (ya no se retiene nada)", async () => {
+    const x = await conPena({ incompleto: 100 });
+    const [inc] = vivas(await compensacionesDe(x.p.id)).filter((c) => c.causa === "pago_incompleto");
+    await otroLaAparta(x.p.varianteIds[0]);
+    expect(datos<Resultado>(await plazoNuevo(jefa, x.p.id))).toMatchObject({ resultado: "devuelto", monto: 500 });
+
+    // Manda otra transferencia, ya tarde: entra como tardía y se rechaza porque todavía faltan $50.
+    expect((await adjuntar(x.pago, fechaCentro(0))).pena).toMatchObject({ resultado: "tardio" });
+    await decidir(x.pago, { rechazar: 50 });
+
+    // _compensar_recibido: con el pedido cancelado, su tope ya no resta como retenido el anticipo devuelto.
+    expect((await compensacionesDe(x.p.id)).find((c) => c.id === inc.id)).toMatchObject({
+      estado: "esperando_eleccion",
+      monto_de_pago: 450,
+    });
+    const bolsa = await bolsaCuadra(x.p.id);
+    expect(bolsa, JSON.stringify(bolsa)).toMatchObject({ ok: true, bp: 0 });
+  }, 180_000);
+
+  it("PI·5 · lo que llegó del saldo ya se le transfirió de vuelta: el plazo nuevo no revierte la pena y devuelve lo adelantado", async () => {
+    const x = await conPena({ incompleto: 100 });
+    const [inc] = vivas(await compensacionesDe(x.p.id)).filter((c) => c.causa === "pago_incompleto");
+    await porTransferir(inc.id);
+    await sql("update public.compensaciones set disponible_desde = now() - interval '1 minute' where id = $1", [inc.id]);
+    datos(await jefa.sb.rpc("marcar_compensacion_transferida", { p_id: inc.id, p_referencia: "SPEI-PV06-5", p_ruta: null }));
+    const v = x.p.varianteIds[0];
+    expect(await inventarioDe(v), "la pieza sigue").toEqual({ stock_actual: 1, stock_reservado: 0 });
+
+    const r = datos<Resultado>(await plazoNuevo(jefa, x.p.id));
+
+    // Revertir pediría «faltan $100» cuando ya se le devolvieron los $400 (aprobar_revision: RECIBIDO_YA_DEVUELTO).
+    expect(r).toMatchObject({ ok: true, resultado: "devuelto", monto: 500 });
+    expect((await pedidoDe(x.p.id)).estado).toBe("cancelado");
+    expect((await compensacionesDe(x.p.id)).find((c) => c.id === inc.id)?.estado).toBe("transferido");
+    expect(await bitacora(x.p.id, "ANULAR_RECIBIDO")).toEqual([]);
+    expect(await inventarioDe(v)).toEqual({ stock_actual: 1, stock_reservado: 0 });
+    const bolsa = await bolsaCuadra(x.p.id);
+    expect(bolsa, JSON.stringify(bolsa)).toMatchObject({ ok: true, bp: 0 });
+  }, 180_000);
+
+  // ── Mixto: lo devuelto sin pena ya no cuenta como retenido (revisión de T7) ──
+
+  it.each([
+    ["todo_lo_adelantado", 500],
+    ["anticipo_minimo", 700],
+  ] as const)(
+    "M·1 · mixto con la pena y sin la pieza (tope %s): tras devolver lo adelantado, cancelar devuelve lo de existencia y el envío",
+    async (tope, anticipo) => {
+      const x = await conPena({ tope, renglones: [{ precio: 300 }, { precio: 1000, preventa: true, stock: 1, anticipo }] });
+      expect((await pedidoDe(x.p.id)).estado, "lo de existencia sigue: el pedido queda pagado").toBe("pagado");
+      const [{ envio }] = await sql<{ envio: string }>("select envio_costo as envio from public.pedidos where id = $1", [
+        x.p.id,
+      ]);
+      const antes = await bolsaCaida(x.p.id);
+      expect(antes.bp, "con la pena, una caída devuelve lo de existencia y el envío").toBe(300 + Number(envio));
+      await otroLaAparta(x.p.varianteIds[1]);
+
+      const r = datos<Resultado>(await plazoNuevo(jefa, x.p.id));
+      expect(r).toMatchObject({ resultado: "devuelto", monto: 500 });
+
+      // (a) El anticipo ya se ofreció aparte (Kp): no se vuelve a restar como retenido.
+      const b = await bolsaCuadra(x.p.id);
+      const caida = await bolsaCaida(x.p.id);
+      expect(caida.bp, JSON.stringify({ antes, caida, b })).toBe(b.r - b.kp);
+      expect(caida.bp).toBe(antes.bp);
+
+      // (b) La tienda cancela por un error suyo: se le ofrece lo de existencia y el envío.
+      const c = datos<{ ok: boolean; compensacion_id: string | null }>(
+        await jefa.sb.rpc("cancelar_pedido_panel", {
+          p_pedido_id: x.p.id,
+          p_motivo: "error_inventario",
+          p_destino: "ofrecer_eleccion",
+          p_constancia: null,
+          p_nota_interna: null,
+        }),
+      );
+      expect(c.compensacion_id, "cancelar por culpa de la tienda devuelve lo de existencia y el envío").not.toBeNull();
+      const comp = (await compensacionesDe(x.p.id)).find((k) => k.id === c.compensacion_id);
+      expect(comp!.monto_de_pago + comp!.monto_de_saldo).toBe(antes.bp);
+      const fin = await bolsaCuadra(x.p.id);
+      expect(fin, JSON.stringify(fin)).toMatchObject({ ok: true, bp: 0 });
+    },
+    240_000,
+  );
+
+  // ── El panel ya lo adjuntó como tardío (revisión de T7) ──────────────────────
+
+  it("T·1 · entró como tardío: con la ronda en revisión pide decidirla; rechazada, el plazo nuevo revierte la pena", async () => {
+    const x = await conPena();
+    const v = x.p.varianteIds[0];
+    expect((await adjuntar(x.pago, fechaCentro(0))).pena).toMatchObject({ revertida: false, resultado: "tardio" });
+    expect((await pedidoDe(x.p.id)).estado).toBe("cancelado");
+    expect(codigoDe(await plazoNuevo(jefa, x.p.id))).toBe("COMPROBANTE_EN_REVISION");
+    await decidir(x.pago, { rechazar: null });
+
+    const r = datos<Resultado>(await plazoNuevo(jefa, x.p.id));
+
+    expect(r).toMatchObject({ ok: true, resultado: "plazo_nuevo", revertida: true });
+    expect((await pedidoDe(x.p.id)).estado).toBe("preventa_anticipo");
+    const [g] = await sql<{ cerrado_en: Date | null; cerrado_motivo: string | null; vence_en: Date }>(
+      "select cerrado_en, cerrado_motivo, vence_en from public.pagos where id = $1",
+      [x.pago],
+    );
+    expect(g).toMatchObject({ cerrado_en: null, cerrado_motivo: null });
+    expect(g.vence_en.getTime()).toBe(new Date(r.vence_en!).getTime());
+    expect(await inventarioDe(v)).toEqual({ stock_actual: 1, stock_reservado: 1 });
+    expect(vivas(await compensacionesDe(x.p.id))).toEqual([]);
+    expect((await bolsaCuadra(x.p.id)).ok).toBe(true);
+  }, 180_000);
+
+  it("T·2 · entró como tardío y se registró y compensó: el plazo nuevo devuelve además lo adelantado, una vez", async () => {
+    const x = await conPena();
+    await adjuntar(x.pago, fechaCentro(0));
+    const monto = await montoDe(x.pago);
+    const rc = (await decidir(x.pago, { aprobar: "registrar_y_compensar", monto, fecha: fechaCentro(0) })) as {
+      compensacion_id: string;
+      causa: string;
+    };
+    expect(rc.causa).toBe("pago_tardio");
+    expect(codigoDe(await plazoNuevo(jefa, x.p.id, "falla_nuestra", "x"))).toBe("MOTIVO_INVALIDO");
+
+    const r = datos<Resultado>(await plazoNuevo(jefa, x.p.id));
+
+    expect(r).toMatchObject({ ok: true, resultado: "devuelto", monto: await anticipoDe(x.p.id) });
+    expect((await pedidoDe(x.p.id)).estado).toBe("cancelado");
+    expect((await compensacionesDe(x.p.id)).find((c) => c.id === rc.compensacion_id)?.monto_de_pago).toBe(monto);
+    const bolsa = await bolsaCuadra(x.p.id);
+    expect(bolsa, JSON.stringify(bolsa)).toMatchObject({ ok: true, bp: 0 });
+    expect(datos<Resultado>(await plazoNuevo(jefa, x.p.id))).toEqual({ ok: true, ya_aplicado: true });
   }, 180_000);
 });
