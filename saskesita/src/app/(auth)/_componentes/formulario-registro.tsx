@@ -29,6 +29,9 @@ export function FormularioRegistro() {
         <input
           type="text"
           name="nombre"
+          // React 19 reinicia el formulario tras la acción: con esto el
+          // nombre y el correo escritos vuelven cuando hay un error (B1 T8).
+          defaultValue={estado.nombre}
           autoComplete="name"
           className="rounded-sm border border-linea bg-white px-3 py-2.5 text-sm text-tinta outline-none transition-colors focus:border-dorado"
           placeholder="Tu nombre"
@@ -40,6 +43,7 @@ export function FormularioRegistro() {
         <input
           type="email"
           name="correo"
+          defaultValue={estado.correo}
           required
           autoComplete="email"
           className="rounded-sm border border-linea bg-white px-3 py-2.5 text-sm text-tinta outline-none transition-colors focus:border-dorado"

@@ -1,8 +1,9 @@
 /**
  * 3a · Escritura directa del personal y de la clienta (spec pedido confiable
- * §1.7 y §12 «Escritura directa»). Como auxiliar o almacén, cambiar el estado
- * fuera de la matriz, el correo, la clienta, el saldo aplicado, los pagos, el
- * stock reservado o la identidad de la cuenta → error. Lo que usa el panel viejo
+ * §1.7 y §12 «Escritura directa»). Como auxiliar, cambiar el estado fuera de la
+ * matriz, el correo, la clienta, el saldo aplicado, los pagos, el stock
+ * reservado o la identidad de la cuenta → error. Desde la 0045 el almacén ni
+ * siquiera ve los pedidos: su cambio afecta 0 filas. Lo que usa el panel viejo
  * (estado en la matriz, paquetería y guía; stock real) sigue funcionando.
  * Se SALTA sin Supabase local.
  */
@@ -48,23 +49,33 @@ describe.skipIf(!HAY_DB)("3a · escritura directa (TRANSICION_SOLO_POR_RPC)", ()
   const estado = async (id: string) =>
     (await consultaPg<{ estado: string }>("select estado from public.pedidos where id = $1", [id]))[0].estado;
 
-  it.each([
-    ["auxiliar", () => aux],
-    ["almacén", () => almacen],
-  ])("como %s: columnas fuera de estado, paquetería y guía → error", async (_rol, quien) => {
-    const sb = quien().sb;
-    for (const cambio of [
-      // Con la MARCA: si la defensa fallara (fase roja), limpiarTodo() aún lo encuentra.
-      { email: `${MARCA}-otra@saskesita.test` },
-      { cliente_id: null },
-      { saldo_aplicado: 1 },
-      { telefono: "7440000000" },
-      { motivo_cancelacion: "x" },
-      { preventa_lista_en: new Date().toISOString() },
-    ]) {
-      const r = await sb.from("pedidos").update(cambio).eq("id", abierto.id);
+  const fueraDeLaMatriz = () => [
+    // Con la MARCA: si la defensa fallara (fase roja), limpiarTodo() aún lo encuentra.
+    { email: `${MARCA}-otra@saskesita.test` },
+    { cliente_id: null },
+    { saldo_aplicado: 1 },
+    { telefono: "7440000000" },
+    { motivo_cancelacion: "x" },
+    { preventa_lista_en: new Date().toISOString() },
+  ];
+  const fila = async (id: string) =>
+    (await consultaPg<{ p: unknown }>("select to_jsonb(p) as p from public.pedidos p where id = $1", [id]))[0].p;
+
+  it("como auxiliar: columnas fuera de estado, paquetería y guía → error", async () => {
+    for (const cambio of fueraDeLaMatriz()) {
+      const r = await aux.sb.from("pedidos").update(cambio).eq("id", abierto.id);
       expect(r.error?.message ?? "", JSON.stringify(cambio)).toMatch(NO);
     }
+  });
+
+  it("como almacén (0045): ya no ve el pedido; nada cambia y el pedido sigue igual", async () => {
+    const antes = await fila(abierto.id);
+    for (const cambio of fueraDeLaMatriz()) {
+      const r = await almacen.sb.from("pedidos").update(cambio).eq("id", abierto.id).select("id");
+      expect(r.error, `${JSON.stringify(cambio)}: ${r.error?.message}`).toBeNull();
+      expect(r.data, JSON.stringify(cambio)).toEqual([]);
+    }
+    expect(await fila(abierto.id)).toEqual(antes);
   });
 
   it("estado fuera de la matriz → error (incluye cancelar directo y preventa_anticipo → en_preparacion)", async () => {

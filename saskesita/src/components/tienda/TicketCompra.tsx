@@ -2,6 +2,7 @@ import { QuienTeVende } from "@/components/legal/QuienTeVende";
 import type { ConfigCheckout } from "@/lib/datos/config-publica";
 import { formatearInstante } from "@/lib/fechas";
 import { pesos } from "@/lib/formato";
+import { SITIO } from "@/lib/legales/datos-legales";
 import type { MiPedido } from "@/lib/mi-pedido/tipos";
 import { nombrePaqueteria } from "@/lib/rastreo";
 
@@ -29,6 +30,12 @@ const NOMBRE_METODO: Record<string, string> = {
 
 const fechaLarga = (iso: string) =>
   formatearInstante(iso, { day: "numeric", month: "long", year: "numeric" });
+
+/**
+ * B2 T10 (A/H14; T&C 3.8): la misma URL que el correo de pedido recibido. Va
+ * completa como texto porque el ticket se imprime.
+ */
+const enlaceTerminos = (version: string) => `${SITIO}/legal/terminos?v=${encodeURIComponent(version)}`;
 
 export function TicketCompra({ mi, config }: { mi: MiPedido; config: ConfigCheckout }) {
   const t = mi.totales;
@@ -138,7 +145,9 @@ export function TicketCompra({ mi, config }: { mi: MiPedido; config: ConfigCheck
           {mi.terminos.version ? (
             <div className="mt-2 text-gris">
               Términos aceptados: versión {mi.terminos.version}
-              {mi.terminos.aceptados_en ? ` del ${fechaLarga(mi.terminos.aceptados_en)}` : ""}
+              {mi.terminos.publicado_en ? ` del ${fechaLarga(mi.terminos.publicado_en)}` : ""} (
+              <a href={enlaceTerminos(mi.terminos.version)}>{enlaceTerminos(mi.terminos.version)}</a>)
+              {mi.terminos.aceptados_en ? `, aceptados el ${fechaLarga(mi.terminos.aceptados_en)}` : ""}
             </div>
           ) : null}
           {config.pedidoConfiableActivo ? (

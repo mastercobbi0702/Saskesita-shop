@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 
+import { conFaltante } from "@/lib/avisos/faltante";
 import { PLANTILLAS, type TipoAviso } from "@/lib/avisos/plantillas";
 import { componer, type Render } from "@/lib/avisos/plantillas/componer";
 import { tokenDeAviso } from "@/lib/avisos/token-aviso";
@@ -35,6 +36,29 @@ async function marcar(
   if (e) capturarError("avisos.marcar.fallo", e, { aviso: id });
 }
 
+/**
+ * B4 T5 (C/H3, D4; T&C 8.5 «te mandamos fotos»): el correo de una devolución recibida con
+ * descuento por daño lleva las fotos, que viven en el bucket privado `devoluciones` y solo
+ * baja el cliente de servicio. Si una no se puede bajar, lanza: el aviso queda en `error` y se
+ * reintenta con el mismo cuerpo; nunca sale sin ellas.
+ */
+async function fotosDelDano(sb: Cliente, aviso: Aviso, render: Render) {
+  const fotos = render.datos?.fotos;
+  if (aviso.tipo !== "devolucion_recibida" || !Array.isArray(fotos)) return undefined;
+  const adjuntos: { nombre: string; contenidoBase64: string }[] = [];
+  for (const [i, ruta] of fotos.entries()) {
+    if (typeof ruta !== "string") throw new Error("foto_del_dano_invalida");
+    const { data, error } = await sb.storage.from("devoluciones").download(ruta);
+    if (error || !data) throw new Error(`foto_del_dano_no_disponible ${error?.message ?? ""}`.trim());
+    const extension = ruta.split(".").pop()?.toLowerCase() ?? "jpg";
+    adjuntos.push({
+      nombre: `foto-del-dano-${i + 1}.${extension}`,
+      contenidoBase64: Buffer.from(await data.arrayBuffer()).toString("base64"),
+    });
+  }
+  return adjuntos;
+}
+
 async function enviarUno(sb: Cliente, aviso: Aviso): Promise<Resultado> {
   const plantilla = PLANTILLAS[aviso.tipo as TipoAviso];
   const render = aviso.render as unknown as Render | null;
@@ -51,6 +75,11 @@ async function enviarUno(sb: Cliente, aviso: Aviso): Promise<Resultado> {
     return "descartado";
   }
   try {
+    // B3-bis T23: con dinero de menos, el rechazo y los recordatorios piden solo lo que falta.
+    // Antes de registrar el enlace: si no se puede leer, no queda nada a medias.
+    const conLoQueFalta = await conFaltante(sb, render);
+    // B4 T5: igual con las fotos del daño (si falta una, se reintenta sin registrar el enlace).
+    const adjuntos = await fotosDelDano(sb, aviso, render);
     let enlace: string | null = null;
     if (aviso.para === "clienta" && aviso.pedido_id && !SIN_ENLACE.has(aviso.tipo)) {
       const token = tokenDeAviso(aviso.id);
@@ -64,7 +93,7 @@ async function enviarUno(sb: Cliente, aviso: Aviso): Promise<Resultado> {
         throw new Error(`registrar_acceso_aviso ${error?.code ?? "sin_acceso"}`);
       enlace = `${sitio()}/p/${token}`;
     }
-    const correo = componer(plantilla(render, sitio()), render, {
+    const correo = componer(plantilla(conLoQueFalta, sitio()), conLoQueFalta, {
       enlace,
       sitio: sitio(),
       paraTienda: aviso.para === "tienda",
@@ -76,6 +105,7 @@ async function enviarUno(sb: Cliente, aviso: Aviso): Promise<Resultado> {
       texto: correo.texto,
       responderA: aviso.para === "clienta" ? (render.tienda.correo ?? undefined) : undefined,
       llaveIdempotencia: `aviso-${aviso.id}`,
+      adjuntos,
     });
     // 409 (§13 riesgo 16) se distingue por el código de Resend: `invalid_idempotent_request` = esta
     // llave ya se aceptó antes con otro contenido → enviado; `concurrent_idempotent_requests` = el

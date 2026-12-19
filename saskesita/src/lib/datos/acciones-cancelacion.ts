@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { createClient } from "@/lib/supabase/server";
 import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-panel";
@@ -10,12 +10,21 @@ import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-pan
  * - `cancelarPedidoAction` → `cancelar_pedido_panel` (3b): libera la reserva y,
  *   con pagos aprobados, crea la compensación según el destino. «Reembolso» y
  *   «Saldo a favor» exigen la constancia de lo que la clienta eligió; sin ella
- *   solo queda «Ofrecerle elegir» (LFPC 92).
+ *   solo queda «Ofrecerle elegir» (LFPC 92). Desde B4 T3 (C/H17, D9) la causa
+ *   es un código cerrado: al correo llega una etiqueta fija y la nota interna
+ *   solo queda en la bitácora. En camino, solo la administradora y siempre
+ *   con la constancia.
  * - `registrarCancelacionClientaAction` → `cancelar_por_clienta_panel` (3e): la
  *   clienta avisó por WhatsApp o correo («Cancelar mi compra», L1).
  */
 
 export type DestinoCancelacion = "ofrecer_eleccion" | "reembolso" | "credito" | "fuera_del_sitio";
+/**
+ * Causas cerradas (T&C 9.1, 7.3 y 7.4). Antes del envío: `danada_antes_envio` y
+ * `error_inventario`; en camino: `paquete_perdido` y `paquete_regreso`. La del
+ * proveedor va por la zona Preventa.
+ */
+export type CausaCancelacion = "danada_antes_envio" | "error_inventario" | "paquete_perdido" | "paquete_regreso";
 export type MedioConstancia = "whatsapp" | "correo";
 /** `{medio, fecha, telefono_coincide, nota}` de COH-21; CLABE en reembolso y referencia fuera del sitio. */
 export type Constancia = {
@@ -31,7 +40,9 @@ export type Constancia = {
 
 export async function cancelarPedidoAction(e: {
   pedidoId: string;
-  motivo: string;
+  causa: CausaCancelacion;
+  /** No le llega a la clienta: solo queda en la bitácora del pedido. */
+  notaInterna?: string;
   destino: DestinoCancelacion;
   constancia: Constancia | null;
 }): Promise<ResultadoPanel> {
@@ -40,14 +51,15 @@ export async function cancelarPedidoAction(e: {
   const r = resolverRpc(
     await supabase.rpc("cancelar_pedido_panel", {
       p_pedido_id: e.pedidoId,
-      p_motivo: e.motivo.trim(),
+      p_motivo: e.causa,
       p_destino: e.destino,
       p_constancia: e.constancia ?? undefined,
+      p_nota_interna: e.notaInterna?.trim() || undefined,
     }),
   );
   if (r.ok) {
     // La cancelación libera stock → refrescamos la disponibilidad del catálogo.
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(e.pedidoId);
   }
   return r;
@@ -74,7 +86,7 @@ export async function registrarCancelacionClientaAction(e: {
     }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(e.pedidoId);
   }
   return r;

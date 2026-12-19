@@ -26,6 +26,7 @@ const config = (activo: boolean): ConfigCheckout => ({
   preventaNoLiquidada: "saldo_a_favor", penaTope: "todo_lo_adelantado", legado: "saldo_a_favor",
 });
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
+const SITIO = process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesitashop.com.mx";
 
 const mi = {
   numero: "SK-01023", estado: "pendiente_pago", paso: "esperando_pago", tipo: "contado",
@@ -84,10 +85,33 @@ describe("TicketCompra", () => {
     expect(t).not.toContain("Calle Secreta 1");
     expect(t).toContain("Centro, Acapulco, CP 39300");
     expect(t).toContain("caja con esquina golpeada");
-    expect(t).toContain("Términos aceptados: versión 1.0 del 28 de noviembre de 2026");
+    expect(t).toContain("Términos aceptados: versión 1.0");
     expect(t).toContain("No es comprobante fiscal");
     expect(t).toContain("Por ahora la tienda no emite factura (CFDI).");
     expect(t).toContain("Te vende:");
+  });
+
+  // B2 T10 (A/H14; T&C 3.8 y docs/legal §4.6): como el correo de pedido recibido,
+  // fecha de publicación y enlace a la versión aceptada; además, la fecha de
+  // aceptación. La URL va como texto porque el ticket se imprime.
+  it("términos: versión, fecha de publicación, enlace a esa versión y fecha de aceptación", () => {
+    const conPublicacion = {
+      ...mi,
+      terminos: { version: "1.0", publicado_en: "2026-11-20T18:00:00Z", aceptados_en: "2026-11-28T18:00:00Z" },
+    } as MiPedido;
+    const t = html(createElement(TicketCompra, { mi: conPublicacion, config: config(true) }));
+    const enlace = `${SITIO}/legal/terminos?v=1.0`;
+    expect(t).toContain("Términos aceptados: versión 1.0 del 20 de noviembre de 2026");
+    expect(t).toContain(`href="${enlace}"`);
+    expect(t).toContain(`>${enlace}</a>`);
+    expect(t).toContain(`(<a href="${enlace}">${enlace}</a>), aceptados el 28 de noviembre de 2026`);
+  });
+
+  it("términos sin fecha de publicación: versión, enlace y fecha de aceptación", () => {
+    const t = html(createElement(TicketCompra, { mi, config: config(true) }));
+    const enlace = `${SITIO}/legal/terminos?v=1.0`;
+    expect(t).toContain(`Términos aceptados: versión 1.0 (<a href="${enlace}">${enlace}</a>), aceptados el 28 de noviembre de 2026`);
+    expect(t).not.toContain("versión 1.0 del");
   });
 
   it("con la tienda inactiva el ticket sale sin los textos legales nuevos", () => {

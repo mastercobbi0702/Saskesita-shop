@@ -3,11 +3,13 @@
 import { useId, useState } from "react";
 import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
 import { useAhoraLocal } from "@/app/panel/_componentes/ahora-local";
+import { ETIQUETA_CANCELACION_PREVENTA } from "@/lib/avisos/cancelacion-panel";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import type { MedioConstancia } from "@/lib/datos/acciones-cancelacion";
 import {
   cancelarPreventaAction,
   enviarLoDeExistenciaAction,
+  marcarExistenciaEntregadaAction,
   registrarLlegadaAction,
   registrarPedidoExistenciaAction,
 } from "@/lib/datos/acciones-preventa";
@@ -47,6 +49,9 @@ function estadoRenglon(r: RenglonDetalle): string {
  * saldo 0, solo en preventa_anticipo), «Cancelar preventa (proveedor / retraso)»
  * (solo administradora) y lo de existencia de un carrito mixto atrasado: la
  * clienta lo pide, paga el envío extra (decisión 7) y sale con su guía.
+ * B4 T10 (C/H8; D12): ya enviado y con el pedido esperando la preventa, «Lo de
+ * existencia ya se entregó» fija desde cuándo corren sus 5 días hábiles para
+ * devolver esas piezas (si ella no tocó «Ya las recibí» en «Mi pedido»).
  */
 export function PreventaPedido({
   pedidoId,
@@ -60,7 +65,14 @@ export function PreventaPedido({
   estado: EstadoPedido;
   esAdministradora: boolean;
   resumen: ResumenPreventa;
-  existencia: { listaEn: string | null; enviadaEn: string | null; guia: string | null; cargoPendiente: boolean };
+  existencia: {
+    listaEn: string | null;
+    enviadaEn: string | null;
+    guia: string | null;
+    cargoPendiente: boolean;
+    /** B4 T10: cuándo la recibió la clienta («Ya las recibí» o la marca del panel). */
+    entregadaEn?: string | null;
+  };
   paqueteria: Paqueteria | null;
 }) {
   const id = useId();
@@ -68,7 +80,7 @@ export function PreventaPedido({
   const [marcados, setMarcados] = useState<string[]>([]);
   const [cancelando, setCancelando] = useState(false);
   const [causa, setCausa] = useState<"proveedor" | "retraso">("proveedor");
-  const [motivo, setMotivo] = useState("");
+  const [notaInterna, setNotaInterna] = useState("");
   const [medio, setMedio] = useState<MedioConstancia>("whatsapp");
   const [cuando, setCuando] = useState("");
   const [nota, setNota] = useState("");
@@ -77,6 +89,8 @@ export function PreventaPedido({
   const ahora = useAhoraLocal();
 
   const abierto = estado !== "cancelado" && estado !== "entregado";
+  // B4 T10: el pedido sigue esperando la preventa (el criterio de la BD, 0048 §4.5).
+  const esperaPreventa = ["preventa_anticipo", "por_validar", "pagado", "en_preparacion"].includes(estado);
   const porLlegar = new Set(resumen.porLlegar.map((r) => r.id));
   const campo = (sufijo: string) => `${id}-${sufijo}`;
 
@@ -94,7 +108,8 @@ export function PreventaPedido({
   }
 
   return (
-    <section aria-labelledby={campo("titulo")} className="rounded-md border border-linea bg-white p-6">
+    // id="preventa": «Cancelar pedido» enlaza aquí cuando el proveedor canceló (B4 T3).
+    <section id="preventa" aria-labelledby={campo("titulo")} className="rounded-md border border-linea bg-white p-6">
       <h2 id={campo("titulo")} className="mb-4 font-serif text-lg text-tinta">
         Preventa
       </h2>
@@ -183,15 +198,21 @@ export function PreventaPedido({
                   <option value="retraso">Retraso de más de 90 días</option>
                 </select>
               </div>
+              {/* B4 T13: la clienta lee la etiqueta fija de la causa (T&C 6.10 y 6.11), no esta nota. */}
+              <p className="text-xs text-gris">
+                Si se cae todo el pedido, la clienta lee: «{ETIQUETA_CANCELACION_PREVENTA[causa]}»
+              </p>
               <div>
-                <label htmlFor={campo("motivo")} className={CLASES.etiqueta}>
-                  Motivo de la cancelación de preventa
+                <label htmlFor={campo("nota-interna")} className={CLASES.etiqueta}>
+                  Nota interna (no le llega a la clienta)
                 </label>
-                <input
-                  id={campo("motivo")}
+                <textarea
+                  id={campo("nota-interna")}
+                  rows={2}
+                  maxLength={500}
                   className={CLASES.campo}
-                  value={motivo}
-                  onChange={(e) => setMotivo(e.target.value)}
+                  value={notaInterna}
+                  onChange={(e) => setNotaInterna(e.target.value)}
                 />
               </div>
               <div className="flex gap-2">
@@ -200,16 +221,12 @@ export function PreventaPedido({
                   disabled={pendiente}
                   className={CLASES.peligro}
                   onClick={() =>
-                    conMarcados(() => {
-                      if (motivo.trim().length < 5) {
-                        avisar("Escribe el motivo (mínimo 5 letras).");
-                        return;
-                      }
+                    conMarcados(() =>
                       ejecutar(
-                        () => cancelarPreventaAction({ pedidoId, itemIds: marcados, causa, motivo }),
+                        () => cancelarPreventaAction({ pedidoId, itemIds: marcados, causa, notaInterna }),
                         "¿Cancelar los renglones marcados? Se le compensa lo que pagó por ellos.",
-                      );
-                    })
+                      ),
+                    )
                   }
                 >
                   Confirmar cancelación de preventa
@@ -228,9 +245,38 @@ export function PreventaPedido({
         <div className="mt-4 space-y-2 border-t border-linea pt-4 text-sm">
           <p className={CLASES.titulo}>Lo de existencia</p>
           {existencia.enviadaEn ? (
-            <p className="text-tinta">
-              Lo de existencia salió el {fechaHoraPanel(existencia.enviadaEn)} · guía {existencia.guia}
-            </p>
+            <>
+              <p className="text-tinta">
+                Lo de existencia salió el {fechaHoraPanel(existencia.enviadaEn)} · guía {existencia.guia}
+              </p>
+              {existencia.entregadaEn ? (
+                <p className="text-tinta">
+                  Se entregó el {fechaHoraPanel(existencia.entregadaEn)}. Tiene 5 días hábiles desde ahí para devolver
+                  esas piezas.
+                </p>
+              ) : esperaPreventa ? (
+                <>
+                  <p className="text-xs text-gris">
+                    Cuando la clienta las reciba, márcalo (si ella no tocó «Ya las recibí» en «Mi pedido»): desde ese
+                    día cuentan sus 5 días hábiles para devolverlas.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={pendiente}
+                    className={CLASES.secundario}
+                    onClick={() =>
+                      ejecutar(() => marcarExistenciaEntregadaAction(pedidoId), {
+                        texto:
+                          "Se registra que la clienta ya recibió lo de existencia. Desde hoy cuentan sus 5 días hábiles para devolver esas piezas; la preventa sigue igual.",
+                        boton: "Sí, ya se entregó",
+                      })
+                    }
+                  >
+                    Lo de existencia ya se entregó
+                  </button>
+                </>
+              ) : null}
+            </>
           ) : existencia.listaEn ? (
             <>
               <div>

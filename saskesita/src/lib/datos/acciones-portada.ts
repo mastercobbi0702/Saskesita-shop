@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { createClient } from "@/lib/supabase/server";
@@ -41,8 +41,8 @@ export async function destacarProductoAction(productoId: string | null): Promise
     if (poner.error) return { ok: false, error: "No se pudo cambiar el destacado." };
   }
 
-  revalidateTag("productos", "max");
-  revalidateTag("catalogo", "max");
-  revalidateTag("portada", "max");
+  updateTag("productos");
+  updateTag("catalogo");
+  updateTag("portada");
   return { ok: true };
 }

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
-import { cargarRondas } from "@/lib/datos/comprobantes-admin";
+import { cargarRondas, reembolsosPorAnular } from "@/lib/datos/comprobantes-admin";
 import { numerosConMismoArchivo } from "@/lib/datos/revision-rapida";
+import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { AvisoTrasRecarga } from "../../_componentes/aviso-tras-recarga";
 import { AccionesRonda } from "../_componentes/acciones-ronda";
@@ -67,6 +68,8 @@ export default async function RevisionRapida({
   }
 
   const numeros = fila.mismo_sha_otro_pedido ? await numerosConMismoArchivo(sb, fila) : [];
+  // B4-bis T15: el reembolso «por transferir» que aprobar anularía (cliente de servicio: ya pasó requiereRol).
+  const porAnular = await reembolsosPorAnular(crearClienteAdmin(), [fila.pago_id]);
   const siguiente = i + 1 < carga.filas.length ? `?${pedidoId ? `pedido=${pedidoId}&` : ""}i=${i + 1}` : null;
 
   return (
@@ -88,6 +91,7 @@ export default async function RevisionRapida({
             esAdministradora={admin.rol === "administradora"}
             motivoNoReactivable={null}
             avisoTrasRecarga
+            reembolsoPorAnular={porAnular.get(fila.pago_id)}
           />
         </TarjetaRonda>
       </ul>

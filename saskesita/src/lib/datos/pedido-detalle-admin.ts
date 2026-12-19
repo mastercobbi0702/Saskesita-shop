@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { pesos } from "@/lib/formato";
+import { recibidoVigente } from "@/lib/mi-pedido/reglas";
 import { nombrePaqueteria } from "@/lib/rastreo";
 
 /**
@@ -16,6 +18,8 @@ export interface ComprobanteDetalle {
   motivo_rechazo: string | null;
   tipo_rechazo: string | null;
   faltante: number | null;
+  /** B4 T14 (0048 §10.0): lo que llegó en una ronda de «monto incompleto», fijado al rechazarla. */
+  recibido: number | null;
   revisado_en: string | null;
   subido_en: string;
   origen: string;
@@ -52,6 +56,14 @@ export interface CompensacionDetalle {
   monto_de_pago: number;
   monto_de_saldo: number;
   creado_en: string;
+  /** B4 T9 (0048 §1): solo en una bonificación. */
+  bonificacion_supuesto: string | null;
+}
+
+/** B4-bis T16: las piezas de cada devolución, para la base de la bonificación (lo pagado por ellas). */
+export interface DevolucionDetalle {
+  estado: string;
+  pedido_item_ids: string[] | null;
 }
 
 export interface ExtrasPedido {
@@ -59,6 +71,7 @@ export interface ExtrasPedido {
   avisos: AvisoDetalle[];
   bitacora: EntradaBitacora[];
   compensaciones: CompensacionDetalle[];
+  devoluciones: DevolucionDetalle[];
 }
 
 export interface ResumenAccesos {
@@ -76,10 +89,10 @@ export async function cargarExtrasPedido(
   pagoIds: string[],
 ): Promise<ExtrasPedido | null> {
   const pagos = pagoIds.length > 0 ? pagoIds : [NINGUNO];
-  const [comprobantes, avisos, bitacora, compensaciones] = await Promise.all([
+  const [comprobantes, avisos, bitacora, compensaciones, devoluciones] = await Promise.all([
     sb
       .from("comprobantes")
-      .select("id, pago_id, ronda, estado_revision, motivo_rechazo, tipo_rechazo, faltante, revisado_en, subido_en, origen, mime, archivo_url, nota")
+      .select("id, pago_id, ronda, estado_revision, motivo_rechazo, tipo_rechazo, faltante, recibido, revisado_en, subido_en, origen, mime, archivo_url, nota")
       .in("pago_id", pagos)
       .order("ronda")
       .order("subido_en"),
@@ -97,16 +110,18 @@ export async function cargarExtrasPedido(
       .limit(50),
     sb
       .from("compensaciones")
-      .select("id, causa, estado, monto_de_pago, monto_de_saldo, creado_en")
+      .select("id, causa, estado, monto_de_pago, monto_de_saldo, creado_en, bonificacion_supuesto")
       .eq("pedido_id", pedidoId)
       .order("creado_en"),
+    sb.from("devoluciones").select("estado, pedido_item_ids").eq("pedido_id", pedidoId),
   ]);
-  if (comprobantes.error || avisos.error || bitacora.error || compensaciones.error) return null;
+  if (comprobantes.error || avisos.error || bitacora.error || compensaciones.error || devoluciones.error) return null;
   return {
     comprobantes: (comprobantes.data ?? []) as ComprobanteDetalle[],
     avisos: (avisos.data ?? []) as AvisoDetalle[],
     bitacora: (bitacora.data ?? []) as EntradaBitacora[],
     compensaciones: (compensaciones.data ?? []) as CompensacionDetalle[],
+    devoluciones: (devoluciones.data ?? []) as DevolucionDetalle[],
   };
 }
 
@@ -142,8 +157,80 @@ export function estadoAviso(a: AvisoDetalle): string {
   return a.intentos > 0 ? `Pendiente · ${a.intentos} intento(s)` : "Pendiente";
 }
 
+/** Causas cerradas de `cancelar_preventa_renglones` (B4 T13, 0048 §9.2), como las lee la bitácora. */
+const CAUSA_PREVENTA_PANEL: Record<string, string> = {
+  proveedor: "el proveedor la canceló",
+  retraso: "retraso de más de 90 días",
+};
+/** Causas cerradas de `cancelar_pedido_panel` (B4 T3, 0048 §3), como las lee la bitácora. */
+const CAUSA_CANCELACION_PANEL: Record<string, string> = {
+  danada_antes_envio: "se dañó o se perdió antes de enviarla",
+  error_inventario: "error de inventario",
+  paquete_perdido: "la paquetería perdió o dañó el paquete y la clienta eligió cancelar",
+  paquete_regreso: "el paquete regresó y la clienta eligió cancelar",
+};
+
+const MEDIO_CONSTANCIA: Record<string, string> = { whatsapp: "WhatsApp", correo: "correo" };
+
 export function resumenBitacora(e: EntradaBitacora): string {
   if (e.accion === "CORREGIR_CORREO") return "Se corrigió el correo";
+  if (e.accion === "CANCELAR_PANEL") {
+    const d = e.datos_despues ?? {};
+    const causa = String(d.causa ?? "");
+    const nota = d.nota_interna;
+    const c = d.constancia as { medio?: string; fecha?: string; nota?: string } | undefined;
+    const recibido = Number(d.recibido_sin_registrar ?? 0);
+    return [
+      `Se canceló desde el panel: ${CAUSA_CANCELACION_PANEL[causa] ?? causa}`,
+      typeof nota === "string" && nota ? `Nota interna: ${nota}` : null,
+      // Lo que eligió la clienta (D10), con la constancia que se capturó al cancelar.
+      c ? `Lo eligió por ${MEDIO_CONSTANCIA[c.medio ?? ""] ?? c.medio} el ${c.fecha}: «${c.nota}»` : null,
+      recibido > 0
+        ? `Ya había transferido ${pesos(recibido)} de un pago incompleto (se le ofreció devolverlo en la tienda web)`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  // B4 T13 (0048 §9.2): la preventa cancelada desde el panel; la nota interna no le llega a la clienta.
+  if (e.accion === "CANCELAR_PREVENTA_PANEL") {
+    const d = e.datos_despues ?? {};
+    const causa = String(d.causa ?? "");
+    const nota = d.nota_interna;
+    const renglones = Array.isArray(d.renglones) ? d.renglones.length : 0;
+    return [
+      `Se canceló la preventa desde el panel: ${CAUSA_PREVENTA_PANEL[causa] ?? causa}`,
+      `${renglones} renglón(es)`,
+      d.total === true ? "se cayó el pedido entero" : null,
+      typeof nota === "string" && nota ? `Nota interna: ${nota}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  // B4 T2 (0048 §2.3): «Paquete por volver», registrado por quien recibió (o no) el paquete.
+  if (e.accion === "REGRESO_PAQUETE") {
+    const d = e.datos_despues ?? {};
+    const que =
+      d.volvio === true
+        ? `El paquete volvió a la tienda: ${Number(d.piezas ?? 0)} pieza(s) regresaron al inventario`
+        : "El paquete no volvió: el inventario no cambió";
+    return typeof d.nota === "string" && d.nota ? `${que} · «${d.nota}»` : que;
+  }
+  // B4-bis T15 (0048 §10.3): aprobar el pago completo anula la devolución de lo que ya había llegado.
+  if (e.accion === "ANULAR_RECIBIDO") {
+    const lista = e.datos_antes?.compensaciones;
+    const comps = (Array.isArray(lista) ? lista : []) as {
+      estado?: string;
+      monto?: number | string;
+    }[];
+    const monto = comps.reduce((t, c) => t + Number(c.monto ?? 0), 0);
+    return [
+      `${e.datos_despues?.reactivado === true ? "Se reactivó y se anuló" : "Se anuló"} la devolución de ${pesos(monto)} de lo que ya había llegado: el pago se completó`,
+      comps.some((c) => c.estado === "por_transferir") ? "Estaba por transferir: no se transfiere" : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   if (e.tabla === "pedidos" && e.accion === "INSERT") return "Pedido creado";
   if (e.accion === "PEDIR_ENVIO_EXISTENCIA") return "La clienta pidió el envío de lo de existencia";
   // `pedidos` no tiene columna para la paquetería de lo de existencia: solo queda aquí (3d n.º 8).
@@ -192,6 +279,36 @@ export function resumirPreventa(items: RenglonDetalle[], hoy: string): ResumenPr
     mixto: items.some((i) => !i.es_preventa && !i.cancelado_en) && preventa.some((i) => !i.cancelado_en),
     atrasado: porLlegar.some((i) => !!i.llegada_prometida && i.llegada_prometida < hoy),
   };
+}
+
+/**
+ * Lo que la clienta ya transfirió en pagos sin aprobar cuya ronda se rechazó por «monto
+ * incompleto». Por pago, lo que llegó en la ronda vigente de la regla única (`recibidoVigente`:
+ * `comprobantes.recibido`, fijado al rechazar; no depende del monto vigente, que una revocación
+ * baja). Espejo de `_recibido_sin_registrar` (0048 §10.1): B4 T14 lo suma a R en `_bolsa`, así
+ * que cualquier cancelación lo devuelve; `cancelar_pedido_panel` (0048 §3) con esto solo deja
+ * cancelar a la administradora.
+ */
+export function recibidoSinRegistrar(
+  pagos: readonly { id: string; monto: number; estado: string }[],
+  comprobantes: readonly {
+    pago_id: string;
+    ronda: number;
+    estado_revision: string;
+    faltante: number | null;
+    recibido?: number | null;
+  }[],
+): number {
+  let total = 0;
+  for (const pg of pagos) {
+    if (pg.estado === "aprobado") continue;
+    total += recibidoVigente(
+      comprobantes
+        .filter((c) => c.pago_id === pg.id)
+        .map((c) => ({ ronda: c.ronda, estado: c.estado_revision, faltante: c.faltante, recibido: c.recibido })),
+    );
+  }
+  return Math.round(total * 100) / 100;
 }
 
 /** «AAAA-MM-DD» de hoy en la hora del Centro (la que usa `_crear_cargo_envio_extra`). */

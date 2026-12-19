@@ -1,20 +1,39 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { AdjuntarComprobante } from "@/app/panel/validacion-pagos/_componentes/adjuntar-comprobante";
 import { requiereRol } from "@/lib/auth/roles";
 import { etiquetaConcepto, fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { obtenerPedido } from "@/lib/datos/admin";
-import { cargarExtrasPedido, hoyCentro, resumirAccesos, resumirPreventa } from "@/lib/datos/pedido-detalle-admin";
+import {
+  cargarExtrasPedido,
+  hoyCentro,
+  recibidoSinRegistrar,
+  resumirAccesos,
+  resumirPreventa,
+} from "@/lib/datos/pedido-detalle-admin";
 import { cobroContraEntregaPendiente } from "@/lib/envios";
 import { pesos } from "@/lib/formato";
+import {
+  baseBonificacion,
+  esSupuestoBonificacion,
+  ETIQUETA_CAUSA,
+  ETIQUETA_ESTADO_COMPENSACION,
+  SUPUESTOS_BONIFICACION,
+  type CausaCompensacion,
+  type EstadoCompensacion,
+} from "@/lib/reembolsos/presentacion";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { EstadoPago, Paqueteria } from "@/types/database";
+import { AvisoTrasRecarga } from "../../_componentes/aviso-tras-recarga";
 import { BadgeEstado, etiquetaMetodo } from "../../_componentes/etiquetas";
 import { CancelarPedido } from "./_componentes/cancelar-pedido";
 import { EnlaceYCorreo } from "./_componentes/enlace-y-correo";
 import { HistorialPedido } from "./_componentes/historial-pedido";
 import { PanelAccionesPedido } from "./_componentes/panel-acciones-pedido";
+import { PaquetePorVolver } from "./_componentes/paquete-por-volver";
 import { PreventaPedido } from "./_componentes/preventa-pedido";
+import { RegistrarBonificacion } from "./_componentes/registrar-bonificacion";
 import { RondasPedido } from "./_componentes/rondas-pedido";
 
 /**
@@ -52,11 +71,30 @@ function plazoDe(pg: { estado: EstadoPago; vence_en: string | null; cerrado_en: 
   return pg.vence_en ? `Vence el ${fechaHoraPanel(pg.vence_en)}` : "Esperando aviso (sin plazo todavía)";
 }
 
-export default async function PaginaPedidoDetalle({ params }: { params: Promise<{ id: string }> }) {
+/** Cómo se lee una compensación en el detalle (B4 T9: con las etiquetas de «Reembolsos y créditos»). */
+function resumenCompensacion(c: { causa: string; estado: string; monto_de_pago: number; bonificacion_supuesto: string | null }) {
+  const causa = Object.hasOwn(ETIQUETA_CAUSA, c.causa) ? ETIQUETA_CAUSA[c.causa as CausaCompensacion] : c.causa;
+  const estado = Object.hasOwn(ETIQUETA_ESTADO_COMPENSACION, c.estado)
+    ? ETIQUETA_ESTADO_COMPENSACION[c.estado as EstadoCompensacion].toLowerCase()
+    : c.estado.replaceAll("_", " ");
+  if (c.causa !== "bonificacion") return `${causa} · ${estado}`;
+  const supuesto = SUPUESTOS_BONIFICACION.find((s) => s.valor === c.bonificacion_supuesto)?.etiqueta;
+  return `${causa} ${pesos(c.monto_de_pago)} · ${estado}${supuesto ? ` · ${supuesto}` : ""}`;
+}
+
+export default async function PaginaPedidoDetalle({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ supuesto?: string }>;
+}) {
   const personal = await requiereRol(["administradora", "auxiliar"]);
   const esAdministradora = personal.rol === "administradora";
 
   const { id } = await params;
+  // B4 T9: desde «Reembolsos y créditos» se llega con el supuesto de la bonificación preseleccionado.
+  const { supuesto } = await searchParams;
   const pedido = await obtenerPedido(id);
   if (!pedido) notFound();
 
@@ -77,13 +115,61 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
     (c) => c.estado_revision === "en_revision" && pendientes.has(c.pago_id),
   );
   const pagoAbierto = pedido.pagos.some((p) => p.estado === "pendiente" && !p.cerrado_en);
+  // B3 T12 (V9; T&C 4.7 y 4.8): «Esperando pago» no muestra pedidos cancelados; el
+  // comprobante que llegó por WhatsApp se adjunta aquí y pasa a «Pagos tardíos».
+  const pagoTardio =
+    pedido.estado === "cancelado" && !rondaEnRevision
+      ? pedido.pagos.find((p) => p.tipo === "transferencia_manual" && p.estado === "pendiente" && !p.cerrado_en)
+      : undefined;
+  // Cancelado y sin ronda en revisión, Comprobantes no lo muestra: lo útil es «Adjuntar» en «Pagos» (B3-bis T20).
+  const verEnComprobantes = pagoAbierto && (pedido.estado !== "cancelado" || rondaEnRevision);
   const cargoExtraPendiente = pedido.pagos.some(
     (p) => p.concepto === "envio_extra" && p.estado === "pendiente" && !p.cerrado_en,
   );
   const conPagoAprobado = pedido.pagos.some((p) => p.estado === "aprobado");
-  const pedidoCancelable = pedido.estado !== "entregado" && pedido.estado !== "cancelado";
+  // B4 T3 (C/H17): en camino solo cancela la administradora (7.3 o 7.4); a la auxiliar no se le muestra.
+  const enCamino = pedido.estado === "enviado" || pedido.estado === "en_reparto";
+  // B4 T10 (C/H8): mixto atrasado con lo de existencia ya enviado y vivo, esperando la preventa (el
+  // criterio de cancelar_pedido_panel, 0048 §3.1): esas piezas van en camino o ya las tiene ella.
+  const existenciaFuera =
+    pedido.existencia_enviada_en !== null &&
+    ["preventa_anticipo", "por_validar", "pagado", "en_preparacion"].includes(pedido.estado) &&
+    pedido.pedido_items.some((i) => !i.es_preventa && !i.cancelado_en)
+      ? pedido.existencia_entregada_en
+        ? ("entregada" as const)
+        : ("en_camino" as const)
+      : null;
+  const pedidoCancelable =
+    pedido.estado !== "entregado" && pedido.estado !== "cancelado" && (!enCamino || esAdministradora);
+  // B4 T14: lo que llegó en rondas de «monto incompleto» entra a la bolsa; la cancelación se lo ofrece.
+  const recibidoParcial = recibidoSinRegistrar(pedido.pagos, extras?.comprobantes ?? []);
   // Contra entrega con su cobro pendiente (también el tardío de T17).
   const cobroCE = cobroContraEntregaPendiente(pedido);
+  // B4 T9 (C/H5; T&C 9.4, D8): la bonificación, en cualquier estado con algo pagado (0048 §5.3).
+  const datosBonificacion = {
+    // Al componente de cliente solo va lo que hace falta para la cuenta.
+    pagos: pedido.pagos.map((pg) => ({ estado: pg.estado, monto: pg.monto, monto_recibido: pg.monto_recibido })),
+    saldoAplicado: Number(pedido.saldo_aplicado ?? 0),
+    recibidoParcial,
+    subtotal: Number(pedido.subtotal),
+    descuento: Number(pedido.descuento ?? 0),
+    // B4-bis T16 (0048 §5.3): con piezas, la base es lo pagado por ellas (de una preventa sin
+    // liquidar, el anticipo; una devuelta ya liquidada, completa).
+    renglones: pedido.pedido_items.map((i) => ({
+      id: i.id,
+      nombre: i.variante_desc ? `${i.producto_nombre} (${i.variante_desc})` : i.producto_nombre,
+      precio_unitario: Number(i.precio_unitario),
+      cantidad: Number(i.cantidad),
+      cancelado_en: i.cancelado_en,
+      es_preventa: i.es_preventa,
+      anticipo_monto: Number(i.anticipo_monto),
+      saldo_monto: Number(i.saldo_monto),
+      devuelta: (extras?.devoluciones ?? []).some(
+        (d) => ["recibida", "compensada"].includes(d.estado) && (d.pedido_item_ids ?? []).includes(i.id),
+      ),
+    })),
+  };
+  const conBonificacion = esAdministradora && extras !== null && baseBonificacion(datosBonificacion, null) > 0;
 
   return (
     <div>
@@ -98,6 +184,8 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
           <h1 className="font-serif text-2xl text-tinta">Pedido #{numero}</h1>
           <BadgeEstado estado={pedido.estado} />
         </div>
+        {/* B4-bis T17: lo que deja una acción tras la recarga dura (p. ej. «Se registró una bonificación…»). */}
+        <AvisoTrasRecarga />
       </header>
 
       {pedido.estado === "cancelado" ? (
@@ -176,6 +264,7 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
                 enviadaEn: pedido.existencia_enviada_en,
                 guia: pedido.guia_existencia,
                 cargoPendiente: cargoExtraPendiente,
+                entregadaEn: pedido.existencia_entregada_en,
               }}
               paqueteria={pedido.paqueteria as Paqueteria | null}
             />
@@ -238,8 +327,10 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
         </div>
 
         <div className="space-y-6">
-          <section className={SECCION}>
-            <h2 className={TITULO}>Pagos</h2>
+          <section aria-labelledby="titulo-pagos" className={SECCION}>
+            <h2 id="titulo-pagos" className={TITULO}>
+              Pagos
+            </h2>
             {pedido.pagos.length === 0 ? (
               <p className="text-sm text-gris">Sin pagos registrados.</p>
             ) : (
@@ -266,9 +357,19 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
                 })}
               </ul>
             )}
-            {pagoAbierto ? (
+            {pagoTardio ? (
+              <div className="mt-4 space-y-2 border-t border-linea pt-4">
+                <p className="text-xs text-gris">
+                  ¿Te mandó su comprobante por WhatsApp? Adjúntalo: aparece en «Pagos tardíos» para reactivar o compensar.
+                </p>
+                <AdjuntarComprobante pagoId={pagoTardio.id} pedidoId={pedido.id} />
+              </div>
+            ) : null}
+            {verEnComprobantes ? (
               <Link
-                href={`/panel/validacion-pagos?${rondaEnRevision ? "" : "pestana=esperando&"}pedido=${pedido.id}`}
+                href={`/panel/validacion-pagos?${
+                  pedido.estado === "cancelado" ? "pestana=tardios&" : rondaEnRevision ? "" : "pestana=esperando&"
+                }pedido=${pedido.id}`}
                 className="mt-3 inline-block text-xs text-dorado-osc hover:underline"
               >
                 Ver en Comprobantes →
@@ -315,6 +416,20 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
             />
           </section>
 
+          {pedido.regreso_pendiente_desde ? (
+            <section aria-labelledby="titulo-paquete-por-volver" className={SECCION}>
+              <h2 id="titulo-paquete-por-volver" className={TITULO}>
+                Paquete por volver
+              </h2>
+              <p className="mb-3 text-sm text-gris">
+                Se canceló con el paquete en camino ({fechaHoraPanel(pedido.regreso_pendiente_desde)}). El
+                inventario no se repuso: cuando el paquete regrese a la tienda, marca «Ya volvió» y las piezas
+                vuelven a la venta. Si no regresa, marca «No volvió».
+              </p>
+              <PaquetePorVolver pedidoId={pedido.id} />
+            </section>
+          ) : null}
+
           {pedidoCancelable ? (
             <section id="cancelar" aria-labelledby="titulo-cancelar" className={SECCION}>
               <h2 id="titulo-cancelar" className={TITULO}>
@@ -327,7 +442,11 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
                 esAdministradora={esAdministradora}
                 preventaIds={preventa.mixto ? preventa.preventa.filter((i) => !i.cancelado_en).map((i) => i.id) : []}
                 reembolsoPor={pedido.reembolso_por}
-                enCamino={pedido.estado === "enviado" || pedido.estado === "en_reparto"}
+                enCamino={enCamino}
+                conPreventa={preventa.porLlegar.length > 0}
+                contraEntregaSinCobro={pedido.metodo_pago === "contra_entrega" && !conPagoAprobado}
+                recibidoParcial={recibidoParcial}
+                existencia={existenciaFuera}
               />
             </section>
           ) : null}
@@ -338,9 +457,7 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
               <ul className="space-y-2 text-sm">
                 {extras.compensaciones.map((c) => (
                   <li key={c.id} className="rounded-sm border border-linea bg-crema p-3">
-                    <p className="text-tinta">
-                      {c.causa.replaceAll("_", " ")} · {c.estado.replaceAll("_", " ")}
-                    </p>
+                    <p className="text-tinta">{resumenCompensacion(c)}</p>
                     <p className="text-xs text-gris">
                       De su pago: {pesos(c.monto_de_pago)} · De saldo a favor: {pesos(c.monto_de_saldo)} ·{" "}
                       {fechaHoraPanel(c.creado_en)}
@@ -348,6 +465,20 @@ export default async function PaginaPedidoDetalle({ params }: { params: Promise<
                   </li>
                 ))}
               </ul>
+            </section>
+          ) : null}
+
+          {conBonificacion ? (
+            <section id="bonificacion" aria-labelledby="titulo-bonificacion" className={SECCION}>
+              <h2 id="titulo-bonificacion" className={TITULO}>
+                Bonificación
+              </h2>
+              <RegistrarBonificacion
+                pedidoId={pedido.id}
+                numero={pedido.numero}
+                datos={datosBonificacion}
+                supuestoInicial={esSupuestoBonificacion(supuesto) ? supuesto : null}
+              />
             </section>
           ) : null}
         </div>

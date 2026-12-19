@@ -6,10 +6,12 @@
 import "./helpers/setup-ws";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./fixtures";
-import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
+import { nuevoContexto } from "./helpers/acceso";
+import { crearAdmin, crearUsuario, type UsuarioPrueba } from "./helpers/clientes";
 import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { credencialesPresentes } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN, PNG_1X1 } from "./helpers/panel-cobro";
+import { rpcServidor } from "./helpers/pedido-confiable";
 import { sql } from "./helpers/pedido-y-pago";
 import {
   aPorTransferir,
@@ -196,5 +198,114 @@ test.describe("E2E · Reembolsos y créditos", () => {
     await expect(tarjeta.getByRole("button", { name: "Marcar entregado en efectivo" })).toBeVisible();
     const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
     expect(axe.violations).toEqual([]);
+  });
+
+  // ── B4 T7 (C/H4; T&C 10.7 y 11.1, D7): de transferencia a saldo a favor sin «Reabrir» ──────────────
+
+  const estadoDe = async (id: string) =>
+    (await sql<{ estado: string }>("select estado from public.compensaciones where id = $1", [id]))[0].estado;
+  const cuentasDe = (id: string) => sql("select 1 from public.compensacion_cuentas where compensacion_id = $1", [id]);
+
+  test("B4 T7: la clienta cambia su reembolso por transferir a saldo a favor desde «Mi pedido», con el código", async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const clienta = await crearUsuario();
+    const { p, compensacionId } = await compensacionEsperando(jefa, 415, clienta);
+    await aPorTransferir(jefa, compensacionId);
+    const token = p.respuesta.token as string;
+    // Sin sesión (por enlace) y con su propia IP: los límites por IP de «Mi pedido» no chocan.
+    const contexto = await nuevoContexto(browser);
+    try {
+      const page = await contexto.newPage();
+      await page.goto(`/p/${token}`);
+      const principal = page.getByRole("main");
+      await expect(principal.getByRole("heading", { name: "¿Prefieres saldo a favor?" })).toBeVisible();
+      await expect(principal).toContainText(
+        "Si eliges reembolso, puedes cambiar a saldo a favor mientras no te lo hayamos transferido. Si eliges saldo a favor, ya no se cambia a transferencia.",
+      );
+      const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+      expect(axe.violations).toEqual([]);
+
+      await principal.getByRole("button", { name: "Prefiero saldo a favor" }).click();
+      await expect(principal.getByLabel("Código de 6 dígitos")).toBeFocused();
+      // Espera el código que mandó la acción y pide uno fresco en claro (invalida el anterior).
+      await expect
+        .poll(async () =>
+          (await sql<{ n: number }>(
+            "select count(*)::int n from public.codigos_acceso where pedido_id = $1 and proposito = 'confirmar_compensacion'",
+            [p.id],
+          ))[0].n,
+        )
+        .toBeGreaterThan(0);
+      const { codigo } = await rpcServidor<{ codigo: string }>("solicitar_codigo_confirmacion", {
+        p_numero: p.numero, p_token: token, p_auth_uid: null,
+        p_compensacion_id: compensacionId, p_opcion: "credito", p_clabe: null,
+      });
+      await principal.getByLabel("Código de 6 dígitos").fill(codigo);
+      await principal.getByRole("button", { name: "Cambiar a saldo a favor", exact: true }).click();
+
+      await expect(principal.getByText("Tu saldo a favor ya está disponible")).toBeVisible({ timeout: 15_000 });
+      expect(await estadoDe(compensacionId)).toBe("credito_emitido");
+      expect(await cuentasDe(compensacionId), "se borra la CLABE").toHaveLength(0);
+      const [s] = await sql<{ monto: string }>(
+        "select s.monto from public.saldos_a_favor s join public.compensaciones c on c.saldo_id = s.id where c.id = $1",
+        [compensacionId],
+      );
+      expect(Number(s.monto)).toBeGreaterThan(0);
+    } finally {
+      await contexto.close();
+    }
+  });
+
+  test("B4 T7: «Por transferir» registra el cambio a saldo a favor por WhatsApp; «Reabrir» es solo si el banco la rechazó", async ({
+    page,
+  }) => {
+    const { p, compensacionId } = await compensacionEsperando(jefa, 435);
+    await aPorTransferir(jefa, compensacionId);
+    await page.goto(`/panel/reembolsos?pestana=por-transferir&pedido=${p.id}`);
+    await page.waitForLoadState("networkidle");
+    const tarjeta = page.getByRole("article", { name: `Pedido #${p.numero}` });
+
+    await tarjeta.getByText("Reabrir (rebotó)").click();
+    await expect(tarjeta).toContainText("Solo si el banco rechazó la transferencia");
+
+    await tarjeta.getByText("Cambiar a saldo a favor (lo pidió por WhatsApp)").click();
+    await expect(tarjeta.getByLabel("Lo que eligió").locator("option")).toHaveText(["Saldo a favor"]);
+    await expect(tarjeta.getByLabel("CLABE (18 dígitos)")).toHaveCount(0);
+    const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+    expect(axe.violations).toEqual([]);
+    await tarjeta.getByLabel(/El mensaje vino del teléfono del pedido/).check();
+    await tarjeta.getByLabel("Nota: qué te escribió y cuándo").fill("Me pidió por WhatsApp su saldo a favor");
+    await tarjeta.getByRole("button", { name: "Registrar elección" }).click();
+    await expect(tarjeta).toHaveCount(0);
+
+    // Pedido de invitada: queda esperando que cree su cuenta; nunca el correo de «tu banco la rechazó».
+    expect(await estadoDe(compensacionId)).toBe("credito_pendiente_cuenta");
+    expect(await cuentasDe(compensacionId)).toHaveLength(0);
+    const avisos = await sql<{ tipo: string }>("select tipo from public.avisos where pedido_id = $1", [p.id]);
+    expect(avisos.map((a) => a.tipo)).not.toContain("reembolso_devuelto");
+  });
+
+  test("B4 T7: si la clienta ya cambió a saldo a favor, «Marcar transferido» lo dice y no registra nada", async ({ page }) => {
+    const { p, compensacionId } = await compensacionEsperando(jefa, 445);
+    await aPorTransferir(jefa, compensacionId);
+    await page.goto(`/panel/reembolsos?pestana=por-transferir&pedido=${p.id}`);
+    await page.waitForLoadState("networkidle");
+    const tarjeta = page.getByRole("article", { name: `Pedido #${p.numero}` });
+    await expect(tarjeta).toContainText("Márcalo en cuanto transfieras");
+
+    // Con la pantalla abierta, la clienta cambia a saldo a favor.
+    const r = await jefa.sb.rpc("registrar_eleccion_compensacion", {
+      p_id: compensacionId, p_opcion: "credito", p_clabe: null, p_titular: null, p_banco: null,
+      p_telefono_coincide: true, p_nota: "Cambió a saldo a favor (e2e B4 T7)",
+    });
+    expect(r.error, r.error?.message).toBeNull();
+
+    await tarjeta.getByLabel("Clave de rastreo o referencia").fill("BNET07654321");
+    await tarjeta.getByRole("button", { name: "Marcar transferido" }).click();
+    await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
+    await expect(tarjeta.getByRole("alert")).toContainText("La clienta cambió a saldo a favor; no transfieras");
+    expect(await estadoDe(compensacionId)).toBe("credito_pendiente_cuenta");
   });
 });

@@ -1,0 +1,103 @@
+/**
+ * Las reversas de la cadena «antes de encender» van de la 0050 hacia atrás:
+ * cada una se niega a correr si la siguiente sigue aplicada. Las pruebas de una
+ * reversa anterior corren antes, en la misma transacción que se deshace, las
+ * reversas de las migraciones que ya estén en la pila.
+ */
+import { existsSync } from "node:fs";
+import type { Client } from "pg";
+import { leerSql, sinTransaccion } from "./encendido-bd";
+import { errorSql } from "./pedido-confiable";
+
+const REVERSA_0048 = new URL("../../supabase/reversa/reversa-0048.sql", import.meta.url);
+
+/**
+ * reversa-0048.sql no corre con datos que las funciones de antes contarían mal:
+ * un paquete por volver, dinero registrado con la 0048 (bonificación o «pago
+ * incompleto» vivos, una devolución con descuento por daño) o un pedido cuya
+ * bolsa quedaría negativa. Las pruebas que solo necesitan quitar la 0048 (las de
+ * las reversas anteriores y la de la propia 0048 cuando prueba el ciclo) dejan
+ * esos datos resueltos dentro de su transacción, que se deshace: así no dependen
+ * de lo que hayan dejado otras corridas en la base local. Sin la 0048, no hace nada.
+ */
+export async function sinDatosDe0048(c: Client): Promise<void> {
+  const { rows } = await c.query<{ con0048: boolean }>(
+    `select exists (select 1 from pg_attribute
+                     where attrelid = 'public.pedidos'::regclass and attname = 'regreso_pendiente_desde'
+                       and not attisdropped) as con0048`,
+  );
+  if (!rows[0].con0048) return;
+  await c.query("set local session_replication_role = replica");
+  await c.query(
+    "update public.pedidos set regreso_pendiente_desde = null where regreso_pendiente_desde is not null",
+  );
+  await c.query(
+    `update public.devoluciones
+        set descuento_dano = null, descuento_motivo = null, fotos_dano = null,
+            descuento_retenido_pago = null, descuento_retenido_saldo = null
+      where descuento_dano is not null`,
+  );
+  await c.query(
+    "update public.compensaciones set estado = 'cancelada' where estado not in ('cancelada', 'sin_efecto', 'propuesta')",
+  );
+  // B4-bis T15: lo recibido de un pago incompleto en un pedido sin cancelar (también detiene la reversa).
+  await c.query(
+    `update public.comprobantes c
+        set recibido = null
+       from public.pagos g join public.pedidos p on p.id = g.pedido_id
+      where g.id = c.pago_id and c.recibido is not null and g.estado <> 'aprobado' and p.estado <> 'cancelado'`,
+  );
+  // B4-bis T18: las reclamaciones repuestas (con alguna, la reversa deja sus columnas y su CHECK).
+  const { rows: conReposicion } = await c.query<{ si: boolean }>(
+    `select exists (select 1 from pg_attribute
+                     where attrelid = 'public.devoluciones'::regclass and attname = 'repuesta_en'
+                       and not attisdropped) as si`,
+  );
+  if (conReposicion[0].si) {
+    await c.query(
+      `update public.devoluciones
+          set estado = 'solicitada', repuesta_en = null, reposicion_piezas = null,
+              reposicion_guia = null, reposicion_paqueteria = null
+        where repuesta_en is not null or estado = 'repuesta'`,
+    );
+  }
+  await c.query("set local session_replication_role = origin");
+}
+
+/**
+ * Si la 0048 está aplicada (existe registrar_bonificacion_pedido, la marca que
+ * mira la guarda de reversa-0047.sql), la quita con reversa-0048.sql (B4 T12),
+ * después de dejar resueltos los datos que la detendrían (sinDatosDe0048).
+ * Mientras no exista, basta con borrar esa marca (todo se deshace con la
+ * transacción).
+ */
+export async function sin0048(c: Client): Promise<void> {
+  const { rows } = await c.query<{ con0048: boolean }>(
+    `select to_regprocedure('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])')
+              is not null as con0048`,
+  );
+  if (!rows[0].con0048) return;
+  if (existsSync(REVERSA_0048)) {
+    await sinDatosDe0048(c);
+    const error = await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0048.sql")));
+    if (error) throw new Error(`reversa-0048.sql falló: ${error}`);
+    return;
+  }
+  await c.query(
+    "drop function public.registrar_bonificacion_pedido(uuid, text, numeric, timestamptz, text, uuid[])",
+  );
+}
+
+/** Si la 0047 está aplicada (existe _pago_sin_subida), corre reversa-0047.sql (antes, sin la 0048). */
+export async function sin0047(c: Client): Promise<void> {
+  const { rows } = await c.query<{ con0047: boolean }>(
+    "select to_regprocedure('public._pago_sin_subida(uuid)') is not null as con0047",
+  );
+  if (!rows[0].con0047) return;
+  await sin0048(c);
+  const error = await errorSql(
+    c,
+    sinTransaccion(leerSql("supabase/reversa/reversa-0047.sql")),
+  );
+  if (error) throw new Error(`reversa-0047.sql falló: ${error}`);
+}

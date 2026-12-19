@@ -19,6 +19,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Client } from "pg";
+import { admin } from "./clientes";
 import { MARCA } from "./entorno";
 
 /** Puerto de la base según `supabase/config.toml` (la fuente de verdad local). */
@@ -76,6 +77,7 @@ export async function limpiarPorMarca(): Promise<void> {
   const pe = `(select id from public.pedidos where email like $1 or cliente_id in ${cl})`;
   const pa = `(select id from public.pagos where pedido_id in ${pe})`;
   const va = `(select id from public.variantes where producto_id in (select id from public.productos where slug like $1))`;
+  const au = `(select id from auth.users where email like $1)`;
 
   // Orden hijos → padres. Cada sentencia se intenta de forma independiente para
   // tolerar esquemas donde 0017 (auditoria_pedidos) aún no esté aplicada.
@@ -102,6 +104,8 @@ export async function limpiarPorMarca(): Promise<void> {
     `delete from public.movimientos_inventario where pedido_id in ${pe} or variante_id in ${va}`,
     `delete from public.movimientos_puntos where cliente_id in ${cl} or pedido_id in ${pe}`,
     `delete from public.cuenta_puntos where cliente_id in ${cl}`,
+    // 0046 (B2): en modo `replica` el ON DELETE CASCADE de pedidos no actúa.
+    `delete from public.saldo_consumos where pedido_id in ${pe}`,
     `delete from public.saldos_a_favor where cliente_id in ${cl} or pedido_origen_id in ${pe}`,
     `delete from public.pagos where pedido_id in ${pe}`,
     `delete from public.pedido_items where pedido_id in ${pe}`,
@@ -126,12 +130,38 @@ export async function limpiarPorMarca(): Promise<void> {
     `delete from public.direcciones where cliente_id in ${cl}`,
     `delete from public.usuarios_admin where email like $1`,
     `delete from public.clientes where email like $1`,
-    // auth.identities ANTES de auth.users: en modo `replica` las FK no cascadean,
-    // así que borramos a mano para no dejar identidades huérfanas (que rompen el
-    // alta posterior de un usuario con el mismo correo).
-    `delete from auth.identities where user_id in (select id from auth.users where email like $1)`,
+    // Hijos de auth.users ANTES de auth.users: en modo `replica` las FK no
+    // cascadean, así que se borran a mano para no dejar identidades (rompen el
+    // alta posterior con el mismo correo), factores ni sesiones huérfanos.
+    // `mfa_amr_claims` va antes que `sessions` porque se busca por sus ids.
+    `delete from auth.identities where user_id in ${au}`,
+    `delete from auth.mfa_challenges where factor_id in (select id from auth.mfa_factors where user_id in ${au})`,
+    `delete from auth.mfa_factors where user_id in ${au}`,
+    // `refresh_tokens.user_id` es varchar: se compara como texto para que un
+    // valor que no sea uuid no tumbe (en silencio) todo el borrado.
+    `delete from auth.refresh_tokens where user_id in (select id::text from auth.users where email like $1)`,
+    `delete from auth.mfa_amr_claims where session_id in (select id from auth.sessions where user_id in ${au})`,
+    `delete from auth.sessions where user_id in ${au}`,
     `delete from auth.users where email like $1`,
   ];
+
+  // B4 T5: las fotos del daño de las devoluciones de prueba (bucket `devoluciones`, carpeta = la
+  // devolución), antes de borrar las filas que dicen cuáles son. Como los comprobantes, por la
+  // API de Storage: el SQL directo sobre storage.objects está bloqueado. Sin la 0048, nada.
+  try {
+    const { rows } = await c.query<{ name: string }>(
+      `select o.name from storage.objects o
+        where o.bucket_id = 'devoluciones'
+          and split_part(o.name, '/', 1) in (select id::text from public.devoluciones where pedido_id in ${pe})`,
+      [m],
+    );
+    const rutas = rows.map((r) => r.name);
+    for (let i = 0; i < rutas.length; i += 100) {
+      await admin().storage.from("devoluciones").remove(rutas.slice(i, i + 100));
+    }
+  } catch {
+    /* sin bucket o sin Storage: no hay fotos que borrar */
+  }
 
   try {
     await c.query("set session_replication_role = 'replica'");

@@ -17,6 +17,12 @@ import { crearVariante, payloadPedido } from "./siembra";
 const DB = admin();
 let nRef = 0;
 
+/**
+ * B4 T3 (C/H17, D9): `cancelar_pedido_panel` ya no acepta texto libre, solo una
+ * causa cerrada. Las pruebas que cancelan un pedido antes del envío usan esta.
+ */
+export const CAUSA_PRUEBA = "error_inventario";
+
 type Respuesta = { data: unknown; error: { message: string } | null };
 
 /** Datos de una RPC que debe salir bien (sin excepción). */
@@ -80,6 +86,8 @@ export async function pedir(
     metodo?: "transferencia_manual" | "contra_entrega";
     clienta?: UsuarioPrueba;
     usarSaldo?: boolean;
+    /** Código de cupón (crear_pedido consume un uso). */
+    cupon?: string;
   } = {},
 ): Promise<PedidoPrueba> {
   const varianteIds: string[] = [];
@@ -109,6 +117,7 @@ export async function pedir(
       },
     ),
     auth_uid: opts.clienta?.userId ?? null,
+    ...(opts.cupon ? { cupon: opts.cupon } : {}),
   };
   const d = datos<{ numero: string; token: string }>(await DB.rpc("crear_pedido", { payload }));
   const { data: p, error: ep } = await DB.from("pedidos").select("id").eq("numero", d.numero).single();
@@ -184,6 +193,8 @@ export async function codigoCancelacion(
 export interface Comp {
   id: string;
   causa: string;
+  /** B4 T8 (0048 §1): solo en las de causa «bonificacion». */
+  bonificacion_supuesto: string | null;
   estado: string;
   pago_id: string | null;
   monto_de_pago: number;

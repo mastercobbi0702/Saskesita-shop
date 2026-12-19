@@ -6,12 +6,19 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
-import { TOPE_CANTIDAD_PREVENTA } from "@/lib/constantes";
 import type { ArticuloCarrito } from "./tipos";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
+import type { Refresco } from "./refresco";
+import {
+  AVISO_TOPE_PIEZAS,
+  acotarPedido,
+  agregarAlCarrito,
+  cambiarCantidadEnCarrito,
+} from "./tope";
 
 /**
  * Estado global del carrito (cliente). Persiste en localStorage para que
@@ -23,16 +30,6 @@ const CLAVE_STORAGE = "saskesita_carrito_v1";
 
 function redondear2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
-}
-
-function acotar(
-  articulo: { esPreventa: boolean; stockMax: number },
-  cantidad: number,
-): number {
-  const tope = articulo.esPreventa
-    ? TOPE_CANTIDAD_PREVENTA
-    : Math.max(1, articulo.stockMax);
-  return Math.max(1, Math.min(cantidad, tope));
 }
 
 interface CarritoValor {
@@ -47,13 +44,29 @@ interface CarritoValor {
   anticipoHoy: number;
   /** Saldo de preventa que se liquidará después. */
   saldoPosterior: number;
+  /**
+   * Agrega piezas sin pasar del tope del renglón ni del pedido (T&C 3.7).
+   * Devuelve cuántas entraron y si el tope de 20 dejó alguna fuera.
+   */
   agregar: (
     articulo: Omit<ArticuloCarrito, "cantidad">,
     cantidad?: number,
-  ) => void;
+  ) => { agregadas: number; topado: boolean };
   cambiarCantidad: (varianteId: string, cantidad: number) => void;
   quitar: (varianteId: string) => void;
   vaciar: () => void;
+  /**
+   * «Cada pedido puede llevar hasta 20 piezas.» si el último cambio (o el
+   * carrito guardado) chocó con el tope del pedido; si no, null.
+   */
+  avisoTope: string | null;
+  /**
+   * B2 T7: pone el carrito al día con lo que dice la BD y devuelve los avisos.
+   * Recibe el cálculo (`(actuales) => aplicarRefresco(actuales, frescos)`) en
+   * vez de importarlo: así `refresco.ts` solo pesa en /carrito y /checkout, no
+   * en todas las páginas que montan este contexto.
+   */
+  sincronizar: (aplicar: (actuales: ArticuloCarrito[]) => Refresco) => string[];
 }
 
 const CarritoContext = createContext<CarritoValor | null>(null);
@@ -61,20 +74,34 @@ const CarritoContext = createContext<CarritoValor | null>(null);
 export function CarritoProvider({ children }: { children: ReactNode }) {
   const [articulos, setArticulos] = useState<ArticuloCarrito[]>([]);
   const [cargado, setCargado] = useState(false);
+  const [avisoTope, setAvisoTope] = useState<string | null>(null);
+  // Copia síncrona de `articulos`: las operaciones calculan el carrito nuevo
+  // fuera del updater de React (sin efectos dentro) y pueden devolver su resultado.
+  const actual = useRef<ArticuloCarrito[]>([]);
+  const fijar = useCallback((siguiente: ArticuloCarrito[]) => {
+    if (siguiente === actual.current) return;
+    actual.current = siguiente;
+    setArticulos(siguiente);
+  }, []);
 
-  // Cargar de localStorage al montar.
+  // Cargar de localStorage al montar. Un carrito guardado con más de 20 piezas
+  // (pestaña vieja o editado a mano) se recorta y avisa (T&C 3.7).
   useEffect(() => {
     try {
       const crudo = localStorage.getItem(CLAVE_STORAGE);
       if (crudo) {
         const datos = JSON.parse(crudo);
-        if (Array.isArray(datos)) setArticulos(datos as ArticuloCarrito[]);
+        if (Array.isArray(datos)) {
+          const r = acotarPedido(datos as ArticuloCarrito[]);
+          fijar(r.articulos);
+          if (r.topado) setAvisoTope(AVISO_TOPE_PIEZAS);
+        }
       }
     } catch {
       /* JSON inválido o storage no disponible: arranca vacío */
     }
     setCargado(true);
-  }, []);
+  }, [fijar]);
 
   // Guardar en cada cambio (solo después de haber cargado).
   useEffect(() => {
@@ -88,41 +115,44 @@ export function CarritoProvider({ children }: { children: ReactNode }) {
 
   const agregar = useCallback<CarritoValor["agregar"]>(
     (articulo, cantidad = 1) => {
-      setArticulos((prev) => {
-        const i = prev.findIndex((a) => a.varianteId === articulo.varianteId);
-        if (i >= 0) {
-          const copia = [...prev];
-          copia[i] = {
-            ...copia[i],
-            ...articulo,
-            cantidad: acotar(articulo, copia[i].cantidad + cantidad),
-          };
-          return copia;
-        }
-        return [...prev, { ...articulo, cantidad: acotar(articulo, cantidad) }];
-      });
+      const r = agregarAlCarrito(actual.current, articulo, cantidad);
+      fijar(r.articulos);
+      setAvisoTope(r.topado ? AVISO_TOPE_PIEZAS : null);
+      return { agregadas: r.agregadas, topado: r.topado };
     },
-    [],
+    [fijar],
   );
 
   const cambiarCantidad = useCallback<CarritoValor["cambiarCantidad"]>(
     (varianteId, cantidad) => {
-      setArticulos((prev) =>
-        prev.map((a) =>
-          a.varianteId === varianteId
-            ? { ...a, cantidad: acotar(a, cantidad) }
-            : a,
-        ),
-      );
+      const r = cambiarCantidadEnCarrito(actual.current, varianteId, cantidad);
+      fijar(r.articulos);
+      setAvisoTope(r.topado ? AVISO_TOPE_PIEZAS : null);
     },
-    [],
+    [fijar],
   );
 
-  const quitar = useCallback<CarritoValor["quitar"]>((varianteId) => {
-    setArticulos((prev) => prev.filter((a) => a.varianteId !== varianteId));
-  }, []);
+  const quitar = useCallback<CarritoValor["quitar"]>(
+    (varianteId) => {
+      fijar(actual.current.filter((a) => a.varianteId !== varianteId));
+      setAvisoTope(null);
+    },
+    [fijar],
+  );
 
-  const vaciar = useCallback(() => setArticulos([]), []);
+  const vaciar = useCallback(() => {
+    fijar([]);
+    setAvisoTope(null);
+  }, [fijar]);
+
+  const sincronizar = useCallback<CarritoValor["sincronizar"]>(
+    (aplicar) => {
+      const r = aplicar(actual.current);
+      fijar(r.articulos);
+      return r.avisos;
+    },
+    [fijar],
+  );
 
   const valor = useMemo<CarritoValor>(() => {
     let conteo = 0;
@@ -155,8 +185,10 @@ export function CarritoProvider({ children }: { children: ReactNode }) {
       cambiarCantidad,
       quitar,
       vaciar,
+      avisoTope,
+      sincronizar,
     };
-  }, [articulos, cargado, agregar, cambiarCantidad, quitar, vaciar]);
+  }, [articulos, cargado, agregar, cambiarCantidad, quitar, vaciar, avisoTope, sincronizar]);
 
   return (
     <CarritoContext.Provider value={valor}>{children}</CarritoContext.Provider>

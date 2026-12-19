@@ -32,12 +32,16 @@ const SOLO_ADMINISTRADORA: Record<string, () => Record<string, unknown>> = {
   marcar_compensacion_transferida: () => ({ p_id: NADA, p_referencia: "SPEI-0000", p_ruta: null }),
   reabrir_compensacion: () => ({ p_id: NADA, p_motivo: "Prueba de roles 3e" }),
   cancelar_compensacion: () => ({ p_id: NADA, p_nota: "Prueba de roles 3e" }),
-  registrar_bonificacion: () => ({ p_compensacion_id: NADA, p_monto: 10, p_nota: "Prueba de roles 3e" }),
+  // B4 T8 (0048 §5.3, C/H5): la bonificación aparte sustituye a registrar_bonificacion (borrada).
+  registrar_bonificacion_pedido: () => ({
+    p_pedido_id: NADA, p_supuesto: "entrega_tardia", p_monto: 10,
+    p_reclamado_en: HACE_UN_MINUTO(), p_nota: "Prueba de roles B4",
+  }),
   registrar_compensacion_manual: () => ({
     p_pedido_id: NADA, p_causa: "cancelacion_con_pago", p_monto_de_pago: 10,
     p_opciones: ["reembolso"], p_nota: "Prueba de roles 3e",
   }),
-  rechazar_devolucion: () => ({ p_devolucion_id: NADA, p_motivo: "pieza_usada", p_nota: "Prueba de roles 3e" }),
+  rechazar_devolucion: () => ({ p_devolucion_id: NADA, p_motivo: "incompleta", p_nota: "Prueba de roles 3e" }),
 };
 
 const PERSONAL: Record<string, () => Record<string, unknown>> = {
@@ -157,4 +161,97 @@ describe.skipIf(!HAY_DB)("RLS · roles de compensaciones y devoluciones (3e)", (
       expect(await filas(quien, "devoluciones", "id", dev)).toBe(0);
     }
   }, 120_000);
+
+  // B4 T2 (0048 §2.3–§2.4, D11): el paquete por volver lo registra quien lo recibe, también almacén.
+  describe("B4 T2 · «Paquete por volver»: administradora, auxiliar y almacén", () => {
+    const REGRESO: Record<string, () => Record<string, unknown>> = {
+      registrar_regreso_paquete: () => ({ p_pedido_id: NADA, p_volvio: true, p_nota: "Prueba de roles B4" }),
+      paquetes_por_volver: () => ({}),
+    };
+
+    it("existen; authenticated sí, anon no", async () => {
+      const { rows } = await c.query<{ proname: string; anon: boolean; aut: boolean }>(
+        `select p.proname,
+                has_function_privilege('anon', p.oid, 'execute') as anon,
+                has_function_privilege('authenticated', p.oid, 'execute') as aut
+           from pg_proc p
+          where p.pronamespace = 'public'::regnamespace and p.proname = any($1)`,
+        [Object.keys(REGRESO)],
+      );
+      expect(rows.map((r) => r.proname).sort()).toEqual(Object.keys(REGRESO).sort());
+      expect(rows.filter((r) => r.anon || !r.aut)).toEqual([]);
+    });
+
+    it("anon no las ejecuta y la clienta recibe ROL_INSUFICIENTE", async () => {
+      for (const [fn, args] of Object.entries(REGRESO)) {
+        expect((await anonimo().rpc(fn, args())).error?.message ?? "", fn).toMatch(/permission denied/i);
+        expect(codigoDe(await clienta.sb.rpc(fn, args())), fn).toBe("ROL_INSUFICIENTE");
+      }
+    });
+
+    it("administradora, auxiliar y almacén sí pasan el rol", async () => {
+      for (const quien of [jefa, auxiliar, almacen]) {
+        for (const [fn, args] of Object.entries(REGRESO)) {
+          const r = await quien.sb.rpc(fn, args());
+          expect(codigoDe(r), fn).not.toBe("ROL_INSUFICIENTE");
+          expect(r.error?.message ?? "", fn).not.toMatch(/permission denied|schema cache/i);
+        }
+        expect(codigoDe(await quien.sb.rpc("registrar_regreso_paquete", REGRESO.registrar_regreso_paquete()))).toBe(
+          "PEDIDO_INEXISTENTE",
+        );
+      }
+    }, 60_000);
+  });
+
+  // B4 T4 (0048 §4.1–§4.3, C/H3): el descuento por daño es dinero: solo la administradora.
+  // El cuerpo común (_recibir_devolucion) no lo ejecuta nadie desde fuera.
+  describe("B4 T4 · descuento por daño: solo la administradora; _recibir_devolucion de nadie", () => {
+    const conDescuento = () => ({
+      p_devolucion_id: NADA, p_descuento: 10, p_motivo: "Rayón profundo (prueba de roles B4)",
+      p_fotos: [`${NADA}/${NADA}.jpg`], p_nota: "Prueba de roles B4",
+    });
+
+    it("recibir_devolucion_con_descuento: authenticated sí, anon no; _recibir_devolucion: nadie", async () => {
+      const { rows } = await c.query<{ proname: string; anon: boolean; aut: boolean; srv: boolean }>(
+        `select p.proname,
+                has_function_privilege('anon', p.oid, 'execute') as anon,
+                has_function_privilege('authenticated', p.oid, 'execute') as aut,
+                has_function_privilege('service_role', p.oid, 'execute') as srv
+           from pg_proc p
+          where p.pronamespace = 'public'::regnamespace
+            and p.proname in ('recibir_devolucion_con_descuento', '_recibir_devolucion')
+          order by p.proname`,
+      );
+      // Como las demás del panel (R3), la pública conserva el execute de service_role; adentro
+      // sin sesión de panel da ROL_INSUFICIENTE.
+      expect(rows).toMatchObject([
+        { proname: "_recibir_devolucion", anon: false, aut: false, srv: false },
+        { proname: "recibir_devolucion_con_descuento", anon: false, aut: true },
+      ]);
+    });
+
+    it("anon no la ejecuta; la clienta, almacén y la auxiliar reciben ROL_INSUFICIENTE; la administradora pasa", async () => {
+      expect((await anonimo().rpc("recibir_devolucion_con_descuento", conDescuento())).error?.message ?? "").toMatch(
+        /permission denied/i,
+      );
+      for (const quien of [clienta, almacen, auxiliar]) {
+        expect(codigoDe(await quien.sb.rpc("recibir_devolucion_con_descuento", conDescuento()))).toBe(
+          "ROL_INSUFICIENTE",
+        );
+      }
+      expect(codigoDe(await jefa.sb.rpc("recibir_devolucion_con_descuento", conDescuento()))).toBe(
+        "DEVOLUCION_NO_RECIBIBLE",
+      );
+    }, 60_000);
+
+    it("_recibir_devolucion no se llama por la API, ni con la llave de servicio", async () => {
+      const args = {
+        p_devolucion_id: NADA, p_nota: "Prueba de roles B4", p_punto_entrega: null, p_descuento: null,
+        p_motivo: null, p_fotos: null, p_reingresar: true,
+      };
+      for (const sb of [jefa.sb, admin()]) {
+        expect((await sb.rpc("_recibir_devolucion", args)).error?.message ?? "").toMatch(/permission denied/i);
+      }
+    });
+  });
 });

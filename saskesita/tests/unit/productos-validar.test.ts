@@ -78,6 +78,23 @@ describe("validarProducto", () => {
       validarProducto({ ...BASE, variantes: [BASE.variantes[0], { ...BASE.variantes[0] }] }, HOY),
     ).toMatch(/SKUs repetidos/);
   });
+
+  // B4 T11 (revisión de T1): el editor manda a ajustar_inventario la diferencia de stock,
+  // y la 0048 rechaza un cambio de más de 9,999 piezas (DELTA_INVALIDO). Se dice antes.
+  it("el stock de una variante cambia como máximo 9,999 piezas por guardado (el tope de ajustar_inventario)", () => {
+    const con = (stock: number, stockOriginal?: number | null) => ({
+      ...BASE,
+      variantes: [{ ...BASE.variantes[0], stock, stockOriginal }],
+    });
+    // Variante existente: cuenta la diferencia con lo que tenía al abrir el editor.
+    expect(validarProducto(con(10_004, 5), HOY)).toBeNull();
+    expect(validarProducto(con(10_005, 5), HOY)).toMatch(/9,999 piezas/);
+    expect(validarProducto(con(0, 10_000), HOY)).toMatch(/9,999 piezas/);
+    expect(validarProducto(con(1, 10_000), HOY)).toBeNull();
+    // Variante nueva: se cuenta desde 0.
+    expect(validarProducto(con(9_999), HOY)).toBeNull();
+    expect(validarProducto(con(10_000, null), HOY)).toMatch(/en dos pasos/);
+  });
 });
 
 describe("fase 5 · cierre, cupo y límite por persona (spec preventas §1 y §6)", () => {

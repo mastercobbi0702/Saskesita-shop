@@ -5,6 +5,8 @@
  * los componentes corren con el arnés de hooks de `_arnes-react.ts`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 vi.mock("react", async (o) => ({ ...(await o<typeof import("react")>()), ...(await import("./_arnes-react")).hooks }));
 const acciones = vi.hoisted(() => ({
@@ -15,23 +17,61 @@ const acciones = vi.hoisted(() => ({
   prepararAdjuntoPanelAction: vi.fn(async () => ({ ok: false, error: "no" })),
   confirmarAdjuntoPanelAction: vi.fn(async () => ({ ok: true })),
   loViEnMiBancoAction: vi.fn(async () => ({ ok: true })),
+  registrarClientaEscribioAction: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock("@/lib/datos/acciones-revision", () => acciones);
 vi.mock("@/lib/datos/acciones-cancelacion", () => ({
   cancelarPedidoAction: vi.fn(async () => ({ ok: true })),
   registrarCancelacionClientaAction: vi.fn(async () => ({ ok: true })),
 }));
+// B4 T10: «Lo de existencia ya se entregó» (marcar_existencia_entregada).
+const entregada = vi.hoisted(() => vi.fn(async (_i: unknown) => ({ ok: true })));
 vi.mock("@/lib/datos/acciones-preventa", () => ({
   cancelarPreventaAction: vi.fn(),
   enviarLoDeExistenciaAction: vi.fn(),
   registrarLlegadaAction: vi.fn(),
   registrarPedidoExistenciaAction: vi.fn(),
   iniciarPlazoLiquidacionAction: vi.fn(),
+  marcarExistenciaEntregadaAction: entregada,
+}));
+// B4 T2: «Paquete por volver» (registrar_regreso_paquete).
+const regreso = vi.hoisted(() => vi.fn(async (_i: unknown) => ({ ok: true })));
+vi.mock("@/lib/datos/acciones-envios", () => ({ registrarRegresoPaqueteAction: regreso }));
+// B4 T6: «Rechazar» una devolución o una reclamación.
+const rechazo = vi.hoisted(() => vi.fn(async (_i: unknown) => ({ ok: true })));
+// B4 T10: «Registrar una devolución o reclamación» de un mixto atrasado.
+const devolucion = vi.hoisted(() => ({
+  buscarPedidoDevolucionAction: vi.fn(async (_n: string) => ({ ok: true, datos: {} as unknown })),
+  registrarDevolucionAction: vi.fn(async (_e: unknown) => ({ ok: true })),
 }));
 vi.mock("@/lib/datos/acciones-devoluciones", () => ({
+  ...devolucion,
   marcarDevolucionEnviadaAction: vi.fn(),
   marcarDevolucionRecibidaAction: vi.fn(async () => ({ ok: true })),
-  rechazarDevolucionAction: vi.fn(),
+  rechazarDevolucionAction: rechazo,
+}));
+// B4 T7: «Cambiar a saldo a favor», «Reabrir» y «Marcar transferido» en «Por transferir».
+const compensa = vi.hoisted(() => ({
+  registrarEleccionAction: vi.fn(async (_i: unknown) => ({ ok: true }) as { ok: boolean; error?: string }),
+  marcarTransferidaAction: vi.fn(async (_i: unknown) => ({ ok: true }) as { ok: boolean; error?: string }),
+  // B4 T9: «Registrar bonificación» en el detalle del pedido.
+  // B4-bis T16: responde como la RPC (con «ya_registrada» y, si ya estaba, su monto).
+  registrarBonificacionPedidoAction: vi.fn(
+    async (_i: unknown) =>
+      ({ ok: true, datos: { ok: true, ya_registrada: false, compensacion_id: "c1" } }) as {
+        ok: boolean;
+        error?: string;
+        datos?: { ok: true; ya_registrada: boolean; compensacion_id: string; monto?: number };
+      },
+  ),
+}));
+vi.mock("@/lib/datos/acciones-compensaciones", () => ({
+  ...compensa,
+  cancelarCompensacionAction: vi.fn(),
+  descartarOfertaRetrasoAction: vi.fn(),
+  marcarEfectivoAction: vi.fn(),
+  prepararComprobanteReembolsoAction: vi.fn(),
+  reabrirCompensacionAction: vi.fn(),
 }));
 // Fase 6: el diálogo del panel reemplazó a window.confirm; aquí se mira lo que `ejecutar` le pide.
 const confirmar = vi.hoisted(() => vi.fn(async (_c: string | { texto: string }) => true));
@@ -45,12 +85,38 @@ import { AccionesEsperando } from "@/app/panel/validacion-pagos/_componentes/acc
 import { AccionesRonda } from "@/app/panel/validacion-pagos/_componentes/acciones-ronda";
 import { AdjuntarComprobante } from "@/app/panel/validacion-pagos/_componentes/adjuntar-comprobante";
 import { ExtenderEnBloque } from "@/app/panel/validacion-pagos/_componentes/extender-en-bloque";
+import { TarjetaEsperando } from "@/app/panel/validacion-pagos/_componentes/tarjeta-esperando";
+import { TarjetaRonda } from "@/app/panel/validacion-pagos/_componentes/tarjeta-ronda";
+import { HistorialRondas } from "@/app/panel/validacion-pagos/_componentes/historial-rondas";
 import { VisorComprobante } from "@/app/panel/validacion-pagos/_componentes/visor-comprobante";
-import { MarcarRecibida } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
+import { MarcarRecibida, RechazarDevolucion } from "@/app/panel/reembolsos/_componentes/acciones-devolucion";
+import { RegistrarDevolucion } from "@/app/panel/reembolsos/_componentes/registrar-devolucion";
+import {
+  Bonificacion,
+  MarcarEfectivo,
+  MarcarTransferido,
+  Reabrir,
+  RegistrarEleccion,
+} from "@/app/panel/reembolsos/_componentes/acciones-compensacion";
+import { RegistrarBonificacion } from "@/app/panel/pedidos/[id]/_componentes/registrar-bonificacion";
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
+import { cancelarPedidoAction, registrarCancelacionClientaAction } from "@/lib/datos/acciones-cancelacion";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
+import { PaquetePorVolver } from "@/app/panel/pedidos/[id]/_componentes/paquete-por-volver";
 import { MensajesAccion } from "@/app/panel/_componentes/accion-panel";
-import { buscar, correrEfectos, esperar, montar, pulsar, reiniciar, texto } from "./_arnes-react";
+import { aLocal } from "@/app/panel/_componentes/ahora-local";
+import { fechaHoraPanel } from "@/lib/comprobantes/revision";
+import {
+  boton,
+  buscar,
+  correrEfectos,
+  esperar,
+  montar,
+  pulsar,
+  reiniciar,
+  simularPendiente,
+  texto,
+} from "./_arnes-react";
 
 type Props = Record<string, unknown>;
 const props = (n: { props?: Props } | undefined) => n!.props!;
@@ -61,7 +127,12 @@ const escribir = (n: { props?: Props } | undefined, valor: string) =>
   (props(n).onChange as (e: unknown) => void)({ target: { value: valor, checked: false } });
 
 const recarga = vi.fn();
-vi.stubGlobal("window", { alert: vi.fn(), location: { reload: recarga } });
+// B4-bis T17: «Registrar bonificación» limpia la dirección (history.replaceState) antes de recargar.
+vi.stubGlobal("window", {
+  alert: vi.fn(),
+  location: { reload: recarga, pathname: "/panel" },
+  history: { replaceState: vi.fn() },
+});
 /** Texto de la confirmación pedida al diálogo del panel (texto suelto u objeto con `texto`). */
 const pedido = (i = -1) => {
   const c = confirmar.mock.calls.at(i)?.[0];
@@ -72,7 +143,9 @@ beforeEach(() => {
   reiniciar();
   confirmar.mockClear();
   recarga.mockClear();
+  regreso.mockClear();
   Object.values(acciones).forEach((f) => f.mockClear());
+  Object.values(compensa).forEach((f) => f.mockClear());
 });
 afterEach(() => esperar());
 
@@ -92,6 +165,9 @@ describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abier
     a = ronda(false);
     expect(texto(a)).toMatch(/se cancela/);
     expect(texto(a)).toMatch(/libera lo apartado/);
+    // B3 T11: compensar pide la fecha de la transferencia.
+    escribir(campos(a, "input", (p) => p.type === "date")[0], HOY());
+    a = ronda(false);
     pulsar(a, "Confirmar aprobación");
     await esperar();
     expect(confirmar).toHaveBeenCalledOnce();
@@ -104,6 +180,8 @@ describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abier
     pulsar(a, "Registrar el pago y compensar");
     a = ronda(true);
     expect(texto(a)).not.toMatch(/se cancela/);
+    escribir(campos(a, "input", (p) => p.type === "date")[0], HOY());
+    a = ronda(true);
     pulsar(a, "Confirmar aprobación");
     await esperar();
     expect(confirmar).not.toHaveBeenCalled();
@@ -140,6 +218,28 @@ describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abier
     expect(props(campos(a, "textarea")[0]).maxLength).toBe(500);
   });
 
+  it("«Cerrar sin aviso» no aparece con el pedido abierto, ni para la administradora (B3 T10, A/H2)", () => {
+    expect(boton(ronda(false), "Cerrar sin aviso")).toBeUndefined();
+  });
+
+  it("en un tardío la administradora sí lo ve, solo con «No corresponde» y «Está duplicado»", () => {
+    let a = ronda(true);
+    pulsar(a, "Cerrar sin aviso");
+    a = ronda(true);
+    const opciones = buscar(a, (n) => n.type === "option").map((o) => texto(o));
+    expect(opciones).toEqual(["No corresponde a este pedido", "Está duplicado"]);
+    expect(texto(a)).toContain(
+      "No se manda correo a la clienta. Úsalo solo si el comprobante está repetido o no es de este pedido. " +
+        "Si no aparece en tu cuenta, recházalo: la clienta recibe el motivo.",
+    );
+  });
+
+  it("en un tardío la auxiliar no lo ve", () => {
+    const a = montar(AccionesRonda, { fila, tardio: true, esAdministradora: false, motivoNoReactivable: null });
+    expect(boton(a, "Registrar el pago y compensar")).toBeDefined();
+    expect(boton(a, "Cerrar sin aviso")).toBeUndefined();
+  });
+
   it("el foco pasa a la vista nueva (no a <body>) al abrir y al volver, pero no al montar", () => {
     let a = ronda(false);
     const ref = props(a as never).ref as { current: { focus: () => void } | null };
@@ -160,6 +260,385 @@ describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abier
     (props(a as never).ref as typeof ref).current = { focus: foco };
     correrEfectos();
     expect(foco).toHaveBeenCalledTimes(2);
+  });
+});
+
+// B4-bis T15: aprobar anula el reembolso de lo recibido que ya está «por transferir» (0048 §10.3). La
+// dueña podría estar transfiriéndolo en el banco: la tarjeta lo advierte antes de confirmar.
+describe("AccionesRonda · aprobar con un reembolso de lo recibido «por transferir» (B4-bis T15)", () => {
+  const fila = { pago_id: "pg", pedido_id: "pd", monto: 500, comprobantes: [] } as never;
+  const AVISO =
+    "Hay un reembolso por transferir de $300.00 de lo que ya llegó de este pago. Si lo apruebas, ese reembolso se anula y el dinero pasa al pedido: no lo transfieras. Si ya lo transferiste, márcalo primero como transferido en «Reembolsos».";
+
+  it.each([false, true])("al abrir «Aprobar» o «Reactivar» lo advierte, antes de «Confirmar aprobación» (tardío: %s)", (tardio) => {
+    const ronda = () =>
+      montar(AccionesRonda, { fila, tardio, esAdministradora: true, motivoNoReactivable: null, reembolsoPorAnular: 300 });
+    let a = ronda();
+    pulsar(a, tardio ? "✓ Reactivar" : "✓ Aprobar");
+    a = ronda();
+    expect(texto(a)).toContain(AVISO);
+  });
+
+  // Revisión de T15 (ronda 2): «Reembolsos» es solo de la administradora. A la auxiliar (quien aprueba en
+  // la carrera) no se le pide marcarlo ahí: se le pide confirmarlo con la administradora antes de aprobar.
+  it("a la auxiliar no la manda a «Reembolsos» (no puede entrar): la manda con la administradora", () => {
+    const ronda = () =>
+      montar(AccionesRonda, { fila, tardio: true, esAdministradora: false, motivoNoReactivable: null, reembolsoPorAnular: 300 });
+    let a = ronda();
+    pulsar(a, "✓ Reactivar");
+    a = ronda();
+    expect(texto(a)).toContain(
+      "Hay un reembolso por transferir de $300.00 de lo que ya llegó de este pago. Si lo apruebas, ese reembolso se anula y el dinero pasa al pedido. Antes de aprobar, confirma con la administradora que no lo haya transferido; si ya lo transfirió, ella lo marca primero como transferido en «Reembolsos».",
+    );
+    expect(texto(a)).not.toContain("márcalo primero");
+  });
+
+  it("sin reembolso por transferir, o al compensar (no anula nada), no lo dice", () => {
+    let a = montar(AccionesRonda, { fila, tardio: true, esAdministradora: true, motivoNoReactivable: null });
+    pulsar(a, "✓ Reactivar");
+    a = montar(AccionesRonda, { fila, tardio: true, esAdministradora: true, motivoNoReactivable: null });
+    expect(texto(a)).not.toContain("no lo transfieras");
+    pulsar(a, "Volver");
+    const conReembolso = () =>
+      montar(AccionesRonda, { fila, tardio: true, esAdministradora: true, motivoNoReactivable: null, reembolsoPorAnular: 300 });
+    a = conReembolso();
+    pulsar(a, "Registrar el pago y compensar");
+    a = conReembolso();
+    expect(texto(a)).not.toContain("no lo transfieras");
+  });
+});
+
+describe("AccionesRonda · fecha obligatoria al reactivar o compensar (B3 T11, A/H12)", () => {
+  const fila = { pago_id: "pg", pedido_id: "pd", monto: 500, comprobantes: [] } as never;
+  const ronda = (tardio: boolean) => montar(AccionesRonda, { fila, tardio, esAdministradora: true, motivoNoReactivable: null });
+  const fecha = (a: unknown) => campos(a, "input", (p) => p.type === "date")[0];
+  const FALTA = "Escribe la fecha de la transferencia (la de tu estado de cuenta).";
+
+  it("en un tardío, «Confirmar aprobación» sin fecha avisa y no llama a la acción; con fecha, la manda", async () => {
+    let a = ronda(true);
+    pulsar(a, "✓ Reactivar");
+    a = ronda(true);
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    a = ronda(true);
+    expect(error(a)).toBe(FALTA);
+    expect(acciones.aprobarRevisionAction).not.toHaveBeenCalled();
+
+    escribir(fecha(a), HOY());
+    a = ronda(true);
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledOnce();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ modo: "surtir", fechaTransferencia: HOY() }),
+    );
+  });
+
+  it("igual en «Registrar el pago y compensar» con el pedido abierto", async () => {
+    let a = ronda(false);
+    pulsar(a, "Registrar el pago y compensar");
+    a = ronda(false);
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    a = ronda(false);
+    expect(error(a)).toBe(FALTA);
+    expect(confirmar).not.toHaveBeenCalled();
+    expect(acciones.aprobarRevisionAction).not.toHaveBeenCalled();
+
+    escribir(fecha(a), HOY());
+    a = ronda(false);
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledOnce();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ modo: "registrar_y_compensar", fechaTransferencia: HOY() }),
+    );
+  });
+
+  it("el campo de fecha es obligatorio (required y aria-required) en los dos casos", () => {
+    let a = ronda(true);
+    pulsar(a, "✓ Reactivar");
+    a = ronda(true);
+    expect(props(fecha(a))).toMatchObject({ required: true, "aria-required": true });
+
+    pulsar(a, "Volver");
+    a = ronda(false);
+    pulsar(a, "Registrar el pago y compensar");
+    a = ronda(false);
+    expect(props(fecha(a))).toMatchObject({ required: true, "aria-required": true });
+  });
+
+  it("«✓ Aprobar» con el pedido abierto no pide fecha", async () => {
+    let a = ronda(false);
+    pulsar(a, "✓ Aprobar");
+    a = ronda(false);
+    expect(fecha(a)).toBeUndefined();
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    a = ronda(false);
+    expect(error(a)).toBeNull();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ modo: "surtir", fechaTransferencia: null }),
+    );
+  });
+});
+
+describe("AccionesRonda · «Cuánto falta» mayor que 0 y menor que el total del pago (B3-bis T22)", () => {
+  const fila = { pago_id: "pg", pedido_id: "pd", monto: 500, comprobantes: [] } as never;
+  const ronda = () => montar(AccionesRonda, { fila, tardio: false, esAdministradora: true, motivoNoReactivable: null });
+  const MAYOR = "Lo que falta debe ser menor que el total del pago ($500.00).";
+
+  /** Abre «Rechazar», escribe el motivo, marca «Falta dinero» y escribe cuánto falta. */
+  async function rechazarConFaltante(falta: string) {
+    let a = ronda();
+    pulsar(a, "✕ Rechazar");
+    a = ronda();
+    escribir(campos(a, "textarea")[0], "Llegaron $400 de $500");
+    a = ronda();
+    (props(campos(a, "input", (p) => p.type === "checkbox")[0]).onChange as (e: unknown) => void)({
+      target: { checked: true },
+    });
+    a = ronda();
+    escribir(campos(a, "input", (p) => p.id === "falta-pg")[0], falta);
+    a = ronda();
+    pulsar(a, "Confirmar rechazo");
+    await esperar();
+    return ronda();
+  }
+
+  // 499.999 se redondea a centavos como la BD (500.00, igual que el total): el panel lo para antes.
+  it.each(["500", "600", "499.999"])("faltante de $%s (igual o mayor que el total): avisa y no rechaza", async (falta) => {
+    const a = await rechazarConFaltante(falta);
+    expect(error(a)).toBe(MAYOR);
+    expect(acciones.rechazarRevisionAction).not.toHaveBeenCalled();
+  });
+
+  // 0.004 en centavos es 0: la BD daría FALTANTE_INVALIDO; el panel pide escribir cuánto falta.
+  it.each(["0", "0.004"])("faltante de %s: pide escribir cuánto falta y no rechaza", async (falta) => {
+    const a = await rechazarConFaltante(falta);
+    expect(error(a)).toBe("Escribe cuánto falta.");
+    expect(acciones.rechazarRevisionAction).not.toHaveBeenCalled();
+  });
+
+  it("faltante menor que el total: rechaza como monto incompleto con lo que falta", async () => {
+    const a = await rechazarConFaltante("100");
+    expect(error(a)).toBeNull();
+    expect(acciones.rechazarRevisionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ montoIncompleto: true, faltante: 100 }),
+    );
+  });
+});
+
+// B3-bis T23 (c): cuando llega el comprobante del resto, el panel no espera el total otra vez
+// (la administradora podría rechazar un pago correcto): espera lo que falta según la regla única.
+describe("Por revisar · el comprobante del resto (B3-bis T23)", () => {
+  const previas = [
+    { ronda: 1, motivo_rechazo: "Llegaron $950.", tipo_rechazo: "monto_incompleto", revisado_en: "2026-12-01T18:00:00Z", faltante: 100 },
+    { ronda: 2, motivo_rechazo: "No se lee.", tipo_rechazo: "otro", revisado_en: "2026-12-02T18:00:00Z", faltante: null },
+  ];
+  const fila = (extra: Record<string, unknown> = {}) =>
+    ({
+      pago_id: "pg", pedido_id: "pd", numero: "SK-01000", concepto: "completo", monto: 1050, ronda: 3,
+      comprobantes: [], ronda_desde: new Date().toISOString(), rondas_rechazadas: 1, previas,
+      pedido_estado: "por_validar", la_clienta_cancelo: false, mismo_sha_otro_pedido: false, ...extra,
+    }) as never;
+  const RESTO = "Se esperan $100.00 (el resto; ya llegaron $950.00 en la ronda 1)";
+  const ronda = (f: never) => montar(AccionesRonda, { fila: f, tardio: false, esAdministradora: true, motivoNoReactivable: null });
+
+  it("TarjetaRonda: «Se esperan $Y (el resto; ya llegaron $X en la ronda n)», no el total", () => {
+    const t = texto(montar(TarjetaRonda, { fila: fila() }));
+    expect(t).toContain(`Pago de pedido · ${RESTO}`);
+    expect(t).not.toContain("$1,050.00");
+  });
+
+  it("TarjetaRonda sin faltante: sigue esperando el total", () => {
+    const t = texto(montar(TarjetaRonda, { fila: fila({ previas: [previas[1]] }) }));
+    expect(t).toContain("Pago de pedido · $1,050.00 esperado");
+    expect(t).not.toContain("Se esperan");
+  });
+
+  it("HistorialRondas: la ronda de «monto incompleto» dice cuánto faltaba", () => {
+    const t = texto(montar(HistorialRondas, { previas }));
+    expect(t).toMatch(/Ronda 1 .*monto incompleto \(no gasta intento\) · Faltaban \$100\.00: Llegaron \$950\./);
+    expect(t).not.toMatch(/Ronda 2 [^R]*Faltaban/);
+  });
+
+  it("AccionesRonda: «¿El monto coincide? Se esperan $Y (el resto…)» y aprueba con el total del pago", async () => {
+    let a = ronda(fila());
+    pulsar(a, "✓ Aprobar");
+    a = ronda(fila());
+    expect(texto(a)).toContain(`¿El monto coincide? ${RESTO}`);
+    expect(texto(a)).not.toContain("Se esperaban");
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(expect.objectContaining({ montoRecibido: 1050 }));
+  });
+
+  it("AccionesRonda: si no coincide, captura lo de esta ronda y le suma lo que ya llegó", async () => {
+    let a = ronda(fila());
+    pulsar(a, "✓ Aprobar");
+    a = ronda(fila());
+    (props(campos(a, "input", (p) => p.type === "checkbox")[0]).onChange as (e: unknown) => void)({
+      target: { checked: false },
+    });
+    a = ronda(fila());
+    expect(texto(a)).toContain("Monto recibido en esta ronda");
+    escribir(campos(a, "input", (p) => p.type === "number")[0], "100");
+    a = ronda(fila());
+    expect(texto(a)).toContain("✓ Cuadra con lo esperado.");
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(expect.objectContaining({ montoRecibido: 1050 }));
+  });
+
+  it("AccionesRonda sin faltante: «Se esperaban $total» y el monto recibido es el total", () => {
+    let a = ronda(fila({ previas: [] }));
+    pulsar(a, "✓ Aprobar");
+    a = ronda(fila({ previas: [] }));
+    expect(texto(a)).toContain("¿El monto coincide? Se esperaban $1,050.00");
+  });
+});
+
+describe("Esperando pago · sin intentos y «Me escribió a tiempo» (B3 T12, A/H3)", () => {
+  const VENCE = "2026-12-20T18:00:00Z";
+  const ESCRIBIO = "2026-12-19T16:30:00Z";
+  const base = {
+    pago_id: "pg", pedido_id: "pd", numero: "SK-01000", tipo: "transferencia_manual", concepto: "completo",
+    monto: 500, esperando_aviso: false, pedido_estado: "pendiente_pago", vence_en: VENCE, rondas_rechazadas: 3,
+    ultimo_rechazo: "No se lee", previas: [], sin_subida: true, clienta_escribio_en: null,
+  };
+  const fila = (extra: Record<string, unknown> = {}) => ({ ...base, ...extra }) as never;
+  const SIN_INTENTOS =
+    `Sin intentos: ya no puede subir comprobantes desde el sitio. Si te escribe antes del ${fechaHoraPanel(VENCE)}, ` +
+    "márcalo y adjunta su comprobante. Si no te escribe, el pedido se cancela solo 72 h después de vencer.";
+  const CON_MARCA =
+    `Te escribió el ${fechaHoraPanel(ESCRIBIO)} y el pedido ya no se cancela solo: ` +
+    "adjunta su comprobante o cancélalo cuando lo resuelvas.";
+  const acciones_ = (f: never) => montar(AccionesEsperando, { fila: f });
+  const hora = (a: unknown) => campos(a, "input", (p) => p.type === "datetime-local")[0];
+  const nota = (a: unknown) => campos(a, "textarea")[0];
+
+  it("TarjetaEsperando sin intentos: lo dice y explica la marca y la espera de 72 h", () => {
+    const t = texto(montar(TarjetaEsperando, { fila: fila() }));
+    expect(t).toContain("Sin intentos · último motivo: No se lee");
+    expect(t).toContain(SIN_INTENTOS);
+    expect(t).not.toContain("Te escribió");
+  });
+
+  it("TarjetaEsperando con la marca: dice cuándo escribió y que ya no se cancela solo", () => {
+    const t = texto(montar(TarjetaEsperando, { fila: fila({ clienta_escribio_en: ESCRIBIO }) }));
+    expect(t).toContain(CON_MARCA);
+    expect(t).not.toContain(SIN_INTENTOS);
+  });
+
+  it("TarjetaEsperando con intentos no habla de la marca", () => {
+    const t = texto(montar(TarjetaEsperando, { fila: fila({ rondas_rechazadas: 2, sin_subida: false }) }));
+    expect(t).toContain("Intento 3 de 3 · último motivo: No se lee");
+    expect(t).not.toContain("Sin intentos");
+  });
+
+  it("AccionesEsperando sin intentos: «Me escribió a tiempo» en lugar de «Extender plazo»", () => {
+    const a = acciones_(fila());
+    expect(boton(a, "Me escribió a tiempo")).toBeDefined();
+    expect(boton(a, "Extender plazo")).toBeUndefined();
+    // Con intentos, como antes: se extiende y no hay marca.
+    reiniciar();
+    const b = acciones_(fila({ sin_subida: false, rondas_rechazadas: 2 }));
+    expect(boton(b, "Extender plazo")).toBeDefined();
+    expect(boton(b, "Me escribió a tiempo")).toBeUndefined();
+  });
+
+  it("el formulario pide la hora y una nota de 5 caracteres o más, y manda la hora en ISO", async () => {
+    const f = fila();
+    let a = acciones_(f);
+    pulsar(a, "Me escribió a tiempo");
+    a = acciones_(f);
+    expect(props(hora(a)).max).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+    expect(props(nota(a)).maxLength).toBe(500);
+
+    pulsar(a, "Guardar la marca");
+    await esperar();
+    a = acciones_(f);
+    expect(error(a)).toBe("Escribe la fecha y la hora de su mensaje.");
+
+    escribir(hora(a), "2026-12-19T10:30");
+    escribir(nota(a), "ok");
+    a = acciones_(f);
+    pulsar(a, "Guardar la marca");
+    await esperar();
+    a = acciones_(f);
+    expect(error(a)).toBe("Escribe una nota (5 caracteres o más).");
+    expect(acciones.registrarClientaEscribioAction).not.toHaveBeenCalled();
+
+    escribir(nota(a), "Me mandó su comprobante por WhatsApp");
+    a = acciones_(f);
+    pulsar(a, "Guardar la marca");
+    await esperar();
+    expect(confirmar).toHaveBeenCalledOnce();
+    expect(pedido()).toMatch(/ya no se cancela solo/);
+    expect(acciones.registrarClientaEscribioAction).toHaveBeenCalledWith({
+      pagoId: "pg",
+      escribioEn: new Date("2026-12-19T10:30").toISOString(),
+      nota: "Me mandó su comprobante por WhatsApp",
+    });
+  });
+
+  it("con la marca ya puesta no la ofrece otra vez ni ofrece extender", () => {
+    const a = acciones_(fila({ clienta_escribio_en: ESCRIBIO }));
+    expect(boton(a, "Me escribió a tiempo")).toBeUndefined();
+    expect(boton(a, "Extender plazo")).toBeUndefined();
+    // Adjuntar sigue: es como se resuelve el pedido marcado.
+    expect(buscar(a, (n) => n.type === AdjuntarComprobante)).toHaveLength(1);
+  });
+
+  // ── B3-bis T20 (a) y (b) · detalles de la revisión de B3 ──
+
+  it("TarjetaEsperando con 8 comprobantes y menos de 3 rechazos dice «Sin intentos», no «Intento n de 3»", () => {
+    const t = texto(montar(TarjetaEsperando, { fila: fila({ rondas_rechazadas: 1 }) }));
+    expect(t).toContain("Sin intentos · último motivo: No se lee");
+    expect(t).not.toMatch(/Intento \d de 3/);
+  });
+
+  it("TarjetaEsperando sin intentos y 0 rondas rechazadas (8 de «monto incompleto») pinta la línea", () => {
+    const f = fila({ rondas_rechazadas: 0, ultimo_rechazo: "Llegaron $300 de $400" });
+    const t = texto(montar(TarjetaEsperando, { fila: f }));
+    expect(t).toContain("Sin intentos · último motivo: Llegaron $300 de $400");
+    expect(t).not.toMatch(/Intento \d de 3/);
+  });
+
+  it("«Me escribió a tiempo» se apaga mientras hay una acción en curso, como los demás botones", () => {
+    simularPendiente();
+    const a = acciones_(fila());
+    expect(props(boton(a, "Me escribió a tiempo")).disabled).toBe(true);
+  });
+
+  it("la hora del mensaje no pasa de ahora ni del fin del plazo: max es la menor de las dos", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-19T18:00:00Z"));
+    try {
+      const maxCon = (venceEn: string | null) => {
+        reiniciar();
+        const f = fila({ vence_en: venceEn });
+        pulsar(acciones_(f), "Me escribió a tiempo");
+        return props(hora(acciones_(f))).max;
+      };
+      const ahora = aLocal("2026-12-19T18:00:00Z");
+      // Plazo ya vencido: no puede haber escrito después de él.
+      expect(maxCon("2026-12-18T10:00:00Z")).toBe(aLocal("2026-12-18T10:00:00Z"));
+      // Plazo por vencer: tampoco en el futuro.
+      expect(maxCon(VENCE)).toBe(ahora);
+      expect(maxCon(null)).toBe(ahora);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("la marca es solo del pago inicial (D3): el saldo de una preventa sin intentos no la ofrece", () => {
+    const f = fila({ concepto: "saldo", pedido_estado: "preventa_anticipo" });
+    expect(boton(acciones_(f), "Me escribió a tiempo")).toBeUndefined();
+    const t = texto(montar(TarjetaEsperando, { fila: f }));
+    expect(t).toContain("Sin intentos · último motivo");
+    expect(t).not.toContain("márcalo");
   });
 });
 
@@ -260,18 +739,200 @@ describe("estado que no sobrevive a «Volver» (3i n.º 4)", () => {
   });
 });
 
+/** B4 T3: el select de causas y la casilla del teléfono de «Cancelar pedido». */
+const campoPorId = (arbol: unknown, tipo: string, id: string) => campos(arbol, tipo, (p) => p.id === id)[0];
+const elegirCausa = (arbol: unknown, causa: string) =>
+  (props(campoPorId(arbol, "select", "id-causa")).onChange as (e: unknown) => void)({ target: { value: causa } });
+const marcarTelefono = (arbol: unknown) =>
+  (props(campos(arbol, "input", (p) => p.type === "checkbox")[0]).onChange as (e: unknown) => void)({
+    target: { checked: true },
+  });
+
+describe("CancelarPedido · causas cerradas (B4 T3, C/H17 y D9)", () => {
+  const base = { pedidoId: "pd", rondaEnRevision: false, conPagoAprobado: false, esAdministradora: true, preventaIds: [] };
+  const cancelar = vi.mocked(cancelarPedidoAction);
+  beforeEach(() => cancelar.mockClear());
+
+  function abrirTienda(p: Props) {
+    const a = montar(CancelarPedido, p as Parameters<typeof CancelarPedido>[0]);
+    pulsar(a, "✕ Cancelar pedido");
+    return montar(CancelarPedido, p as Parameters<typeof CancelarPedido>[0]);
+  }
+  const causas = (arbol: unknown) =>
+    buscar(campoPorId(arbol, "select", "id-causa"), (n) => n.type === "option" && props(n).value !== "").map(
+      (n) => props(n).value,
+    );
+
+  it("antes del envío: un select con las 2 causas de 9.1 a) y b); la única caja de texto es la nota interna", () => {
+    const a = abrirTienda(base);
+    expect(causas(a)).toEqual(["danada_antes_envio", "error_inventario"]);
+    const cajas = campos(a, "textarea");
+    expect(cajas.map((c) => props(c).id)).toEqual(["id-nota-interna"]);
+    expect(props(cajas[0]).maxLength).toBe(500);
+    expect(texto(a)).toContain("Nota interna (no le llega a la clienta)");
+    expect(texto(a)).not.toContain("Motivo de la cancelación");
+  });
+
+  it("en camino: las 2 causas de 7.3 y 7.4", () => {
+    const a = abrirTienda({ ...base, enCamino: true });
+    expect(causas(a)).toEqual(["paquete_perdido", "paquete_regreso"]);
+  });
+
+  it("en camino la auxiliar no ve el botón (ni «La clienta canceló…»)", () => {
+    const a = montar(CancelarPedido, { ...base, esAdministradora: false, enCamino: true });
+    expect(boton(a, "✕ Cancelar pedido")).toBeUndefined();
+    expect(boton(a, "La clienta canceló…")).toBeUndefined();
+  });
+
+  it("en camino la administradora no ve «La clienta canceló…»: se le dice que registre una devolución", () => {
+    const a = montar(CancelarPedido, { ...base, enCamino: true });
+    expect(boton(a, "✕ Cancelar pedido")).toBeDefined();
+    expect(boton(a, "La clienta canceló…")).toBeUndefined();
+    expect(texto(a)).toContain("Si la clienta ya no quiere el paquete en camino, registra una devolución");
+  });
+
+  it("antes del envío la auxiliar sigue viendo los dos botones si no hay pagos", () => {
+    const a = montar(CancelarPedido, { ...base, esAdministradora: false });
+    expect(boton(a, "✕ Cancelar pedido")).toBeDefined();
+    expect(boton(a, "La clienta canceló…")).toBeDefined();
+  });
+
+  it("con preventa, enlaza a Preventa para cuando el proveedor canceló (9.1 c)", () => {
+    const a = abrirTienda({ ...base, conPreventa: true });
+    expect(buscar(a, (n) => n.type === "a" && props(n).href === "#preventa")).toHaveLength(1);
+    expect(texto(a)).toContain("Si el proveedor canceló la preventa");
+    expect(texto(a)).toContain("«Cancelar lo marcado…»");
+  });
+
+  it("sin preventa no muestra ese enlace", () => {
+    const a = abrirTienda(base);
+    expect(buscar(a, (n) => n.type === "a" && props(n).href === "#preventa")).toHaveLength(0);
+  });
+
+  it("a la auxiliar no le manda a Preventa: «Cancelar lo marcado…» solo lo ve la administradora", () => {
+    const a = abrirTienda({ ...base, esAdministradora: false, conPreventa: true });
+    expect(buscar(a, (n) => n.type === "a" && props(n).href === "#preventa")).toHaveLength(0);
+    expect(texto(a)).not.toContain("Si el proveedor canceló la preventa");
+  });
+
+  it("con dinero de un pago incompleto la auxiliar no cancela, aunque no haya pagos aprobados", () => {
+    const a = montar(CancelarPedido, { ...base, esAdministradora: false, recibidoParcial: 300 });
+    expect(boton(a, "✕ Cancelar pedido")).toBeUndefined();
+    expect(texto(a)).toContain("La clienta ya transfirió parte de un pago: solo la administradora puede cancelarlo.");
+  });
+
+  it("con dinero de un pago incompleto la administradora ve cuánto llegó y que se le ofrece devolverlo (B4 T14)", () => {
+    const a = abrirTienda({ ...base, recibidoParcial: 300 });
+    expect(texto(a)).toContain(
+      "La clienta ya transfirió $300.00 de un pago incompleto. Al cancelar se le ofrece devolverlo en la tienda web: ella elige reembolso o saldo a favor en «Mi pedido».",
+    );
+    expect(texto(a)).not.toContain("por fuera");
+    reiniciar();
+    expect(texto(abrirTienda(base))).not.toContain("ya transfirió");
+  });
+
+  it("sin causa no manda nada; con causa manda el código y la nota interna", async () => {
+    let a = abrirTienda(base);
+    pulsar(a, "✕ Confirmar cancelación");
+    await esperar();
+    a = montar(CancelarPedido, base);
+    expect(error(a)).toBe("Elige la causa de la cancelación.");
+    expect(confirmar).not.toHaveBeenCalled();
+
+    elegirCausa(a, "error_inventario");
+    a = montar(CancelarPedido, base);
+    escribir(campoPorId(a, "textarea", "id-nota-interna"), "Se vendió en el bazar y no se descontó");
+    a = montar(CancelarPedido, base);
+    pulsar(a, "✕ Confirmar cancelación");
+    await esperar();
+    expect(cancelar).toHaveBeenCalledWith({
+      pedidoId: "pd",
+      causa: "error_inventario",
+      notaInterna: "Se vendió en el bazar y no se descontó",
+      destino: "ofrecer_eleccion",
+      constancia: null,
+    });
+  });
+
+  it("en camino pide la constancia de lo que eligió la clienta, aunque no haya pagos", async () => {
+    const p = { ...base, enCamino: true };
+    let a = abrirTienda(p);
+    elegirCausa(a, "paquete_regreso");
+    a = montar(CancelarPedido, p);
+    expect(campoPorId(a, "select", "id-medio")).toBeDefined();
+    pulsar(a, "✕ Confirmar cancelación");
+    await esperar();
+    a = montar(CancelarPedido, p);
+    expect(error(a)).toBe("Copia lo que eligió la clienta (mínimo 5 letras).");
+
+    escribir(campoPorId(a, "textarea", "id-nota"), "Que mejor se cancele, no voy a estar");
+    a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Confirmar cancelación");
+    await esperar();
+    a = montar(CancelarPedido, p);
+    expect(error(a)).toBe("Confirma que el teléfono del mensaje coincide con el del pedido.");
+    expect(cancelar).not.toHaveBeenCalled();
+
+    marcarTelefono(a);
+    a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Confirmar cancelación");
+    await esperar();
+    expect(cancelar).toHaveBeenCalledWith({
+      pedidoId: "pd",
+      causa: "paquete_regreso",
+      notaInterna: "",
+      destino: "ofrecer_eleccion",
+      constancia: {
+        medio: "whatsapp",
+        fecha: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        telefono_coincide: true,
+        nota: "Que mejor se cancele, no voy a estar",
+      },
+    });
+  });
+});
+
 describe("textos del panel (3i n.º 9)", () => {
   const base = { pedidoId: "pd", rondaEnRevision: false, conPagoAprobado: false, esAdministradora: true, preventaIds: [] };
 
   it("cancelar un pedido que ya salió no promete que el inventario vuelve solo", () => {
-    let a = montar(CancelarPedido, { ...base, enCamino: true });
+    const p = { ...base, enCamino: true };
+    let a = montar(CancelarPedido, p);
     pulsar(a, "✕ Cancelar pedido");
-    a = montar(CancelarPedido, { ...base, enCamino: true });
+    a = montar(CancelarPedido, p);
     expect(texto(a)).toMatch(/paquete ya salió/);
-    escribir(campos(a, "textarea")[0], "Se arrepintió de la compra");
-    a = montar(CancelarPedido, { ...base, enCamino: true });
+    // B4 T3: en camino hace falta la causa y la constancia de lo que eligió la clienta.
+    elegirCausa(a, "paquete_regreso");
+    a = montar(CancelarPedido, p);
+    escribir(campoPorId(a, "textarea", "id-nota"), "Que mejor se cancele, no voy a estar");
+    marcarTelefono(a);
+    a = montar(CancelarPedido, p);
     pulsar(a, "✕ Confirmar cancelación");
     expect(pedido()).toMatch(/paquete ya salió/);
+  });
+
+  it("pagado en camino: el inventario se repone cuando la pieza vuelva y se registre (B4 T2, D11)", () => {
+    const p = { ...base, enCamino: true, conPagoAprobado: true };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Cancelar pedido");
+    a = montar(CancelarPedido, p);
+    expect(texto(a)).toContain(
+      "El paquete ya salió: el inventario se repone cuando la pieza vuelva y lo registres en «Paquete por volver».",
+    );
+    expect(texto(a)).not.toMatch(/el sistema repone el inventario igual/);
+  });
+
+  it("contra entrega en camino sin cobro: la pieza deja de contar, no se repone (B4 T3)", () => {
+    const p = { ...base, enCamino: true, contraEntregaSinCobro: true };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Cancelar pedido");
+    a = montar(CancelarPedido, p);
+    expect(texto(a)).toMatch(/paquete ya salió/);
+    expect(texto(a)).toContain("la pieza deja de contar en el inventario");
+    expect(texto(a)).not.toMatch(/repone el inventario/);
+    // B4 T2: ya no se suma a mano; se registra en «Paquete por volver».
+    expect(texto(a)).toContain("cuando vuelva, regístralo en «Paquete por volver»");
+    expect(texto(a)).not.toMatch(/ajuste en Inventario/);
   });
 
   it("cancelar un pedido sin enviar sigue diciendo que se repone el inventario", () => {
@@ -302,6 +963,141 @@ describe("textos del panel (3i n.º 9)", () => {
   });
 });
 
+// B4 T10 (C/H8; nota del orquestador): en un mixto atrasado con lo de existencia ya enviado, esas
+// piezas están en camino (o ya con la clienta) aunque el pedido siga esperando la preventa.
+describe("CancelarPedido · mixto con lo de existencia fuera (B4 T10)", () => {
+  const base = {
+    pedidoId: "pd", rondaEnRevision: false, conPagoAprobado: true, esAdministradora: true,
+    preventaIds: ["r-pv"], conPreventa: true,
+  };
+  const causas = (arbol: unknown) =>
+    buscar(campoPorId(arbol, "select", "id-causa"), (n) => n.type === "option" && props(n).value !== "").map(
+      (n) => props(n).value,
+    );
+  const registrar = vi.mocked(registrarCancelacionClientaAction);
+  beforeEach(() => registrar.mockClear());
+
+  it("en camino: solo las causas de 7.3 y 7.4, con la constancia, y lo de existencia vuelve cuando regrese", () => {
+    const p = { ...base, existencia: "en_camino" as const };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Cancelar pedido");
+    a = montar(CancelarPedido, p);
+    expect(causas(a)).toEqual(["paquete_perdido", "paquete_regreso"]);
+    expect(campoPorId(a, "select", "id-medio")).toBeDefined();
+    expect(texto(a)).toContain(
+      "Lo de existencia ya salió: esas piezas vuelven al inventario cuando regresen y lo registres en «Paquete por volver».",
+    );
+  });
+
+  it("en camino la clienta todavía puede cancelar su preventa desde aquí, y solo la preventa", async () => {
+    const p = { ...base, existencia: "en_camino" as const };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, "La clienta canceló…");
+    a = montar(CancelarPedido, p);
+    expect(texto(a)).not.toContain("Todo el pedido");
+    expect(texto(a)).toContain("Lo de existencia ya salió: aquí solo se cancela la preventa.");
+    escribir(campoPorId(a, "textarea", "id-dijo"), "Ya no quiero la preventa");
+    marcarTelefono(a);
+    a = montar(CancelarPedido, p);
+    pulsar(a, "Registrar cancelación de la clienta");
+    await esperar();
+    expect(registrar).toHaveBeenCalledWith(expect.objectContaining({ pedidoId: "pd", itemIds: ["r-pv"] }));
+  });
+
+  it("en camino la auxiliar no cancela por la tienda, pero sí registra lo que pidió la clienta", () => {
+    const a = montar(CancelarPedido, { ...base, conPagoAprobado: false, esAdministradora: false, existencia: "en_camino" });
+    expect(boton(a, "✕ Cancelar pedido")).toBeUndefined();
+    expect(boton(a, "La clienta canceló…")).toBeDefined();
+  });
+
+  it("ya entregada: no se cancela por la tienda; lo dice y deja «La clienta canceló…»", () => {
+    const a = montar(CancelarPedido, { ...base, existencia: "entregada" });
+    expect(boton(a, "✕ Cancelar pedido")).toBeUndefined();
+    expect(texto(a)).toContain(
+      "Lo de existencia ya se entregó: para cancelar todo, la clienta las devuelve (regístralo en Reembolsos) y la preventa se cancela aparte.",
+    );
+    expect(boton(a, "La clienta canceló…")).toBeDefined();
+  });
+});
+
+describe("PreventaPedido · «Lo de existencia ya se entregó» (B4 T10, C/H8)", () => {
+  const renglon = {
+    id: "r1", producto_nombre: "Pluma", variante_desc: null, cantidad: 1, es_preventa: true, saldo_monto: 10,
+    llegada_prometida: null, llegada_registrada_en: null, cancelado_en: null, cancelacion_causa: null,
+  };
+  const resumen = { preventa: [renglon], porLlegar: [renglon], mixto: true, atrasado: true };
+  const montarCon = (existencia: Record<string, unknown>, estado = "preventa_anticipo") =>
+    montar(PreventaPedido, {
+      pedidoId: "pd", estado, esAdministradora: false, resumen, paqueteria: null,
+      existencia: { listaEn: "2026-12-01T18:00:00Z", guia: "GUIA-1", cargoPendiente: false, ...existencia },
+    } as never);
+  beforeEach(() => entregada.mockClear());
+
+  it("con lo de existencia enviado y sin fecha, ofrece marcarla (también a la auxiliar) y confirma", async () => {
+    const a = montarCon({ enviadaEn: "2026-12-02T18:00:00Z", entregadaEn: null });
+    pulsar(a, "Lo de existencia ya se entregó");
+    await esperar();
+    expect(pedido()).toMatch(/5 días hábiles/);
+    expect(entregada).toHaveBeenCalledWith("pd");
+  });
+
+  it("ya marcada: dice cuándo y no repite el botón", () => {
+    const a = montarCon({ enviadaEn: "2026-12-02T18:00:00Z", entregadaEn: "2026-12-04T18:00:00Z" });
+    expect(boton(a, "Lo de existencia ya se entregó")).toBeUndefined();
+    expect(texto(a)).toContain(`Se entregó el ${fechaHoraPanel("2026-12-04T18:00:00Z")}`);
+  });
+
+  it("sin lo de existencia enviado, o ya enviada la preventa, no aparece", () => {
+    expect(boton(montarCon({ enviadaEn: null, entregadaEn: null }), "Lo de existencia ya se entregó")).toBeUndefined();
+    reiniciar();
+    expect(
+      boton(montarCon({ enviadaEn: "2026-12-02T18:00:00Z", entregadaEn: null }, "enviado"), "Lo de existencia ya se entregó"),
+    ).toBeUndefined();
+  });
+});
+
+describe("PaquetePorVolver · «Ya volvió» y «No volvió» (B4 T2, D11)", () => {
+  const base = { pedidoId: "pd" };
+  const nota = (a: unknown) => campos(a, "textarea")[0];
+
+  it("sin nota (5 letras o más) no registra nada y lo dice", async () => {
+    let a = montar(PaquetePorVolver, base);
+    escribir(nota(a), "  ok ");
+    a = montar(PaquetePorVolver, base);
+    pulsar(a, "Ya volvió");
+    await esperar();
+    a = montar(PaquetePorVolver, base);
+    expect(error(a)).toBe("Escribe qué pasó con el paquete (de 5 a 300 letras).");
+    expect(confirmar).not.toHaveBeenCalled();
+    expect(regreso).not.toHaveBeenCalled();
+  });
+
+  it("«Ya volvió» confirma que las piezas vuelven al inventario y manda la nota", async () => {
+    let a = montar(PaquetePorVolver, base);
+    expect(props(nota(a)).maxLength).toBe(300);
+    escribir(nota(a), "Llegó por Estafeta, caja completa");
+    a = montar(PaquetePorVolver, base);
+    pulsar(a, "Ya volvió");
+    await esperar();
+    expect(pedido()).toMatch(/vuelven al inventario/);
+    expect(regreso).toHaveBeenCalledWith({ pedidoId: "pd", volvio: true, nota: "Llegó por Estafeta, caja completa" });
+  });
+
+  it("«No volvió» confirma que el inventario no cambia", async () => {
+    let a = montar(PaquetePorVolver, base);
+    escribir(nota(a), "La paquetería lo dio por perdido");
+    a = montar(PaquetePorVolver, base);
+    pulsar(a, "No volvió");
+    await esperar();
+    expect(pedido()).toMatch(/inventario no cambia/);
+    // B4 T11 (revisión de T2): registrar_regreso_paquete responde ya_registrado después;
+    // el diálogo lo dice y explica qué hacer si el paquete llega luego.
+    expect(pedido()).toMatch(/No se puede deshacer/);
+    expect(pedido()).toMatch(/suma sus piezas a mano en Inventario/);
+    expect(regreso).toHaveBeenCalledWith({ pedidoId: "pd", volvio: false, nota: "La paquetería lo dio por perdido" });
+  });
+});
+
 describe("MarcarRecibida · el texto sigue a la regla de la BD (3j hallazgo 6)", () => {
   const enviar = (cancela: boolean, esRevocacion = true) => {
     const a = montar(MarcarRecibida, { devolucionId: "d", pedidoId: "p", esRevocacion, cancela });
@@ -328,6 +1124,271 @@ describe("MarcarRecibida · el texto sigue a la regla de la BD (3j hallazgo 6)",
   });
 });
 
+// B4 T6 (C/H3; T&C 8.4, D2, D3): una revocación se rechaza solo si llegó incompleta o sin empaque (la
+// pieza usada va por descuento con fotos) y la tienda paga regresar las piezas; una reclamación solo
+// «no procede», con la explicación que lee la clienta.
+describe("RechazarDevolucion · motivos por tipo y el regreso a cargo de la tienda (B4 T6)", () => {
+  const valores = (a: unknown) => campos(a, "option").map((o) => props(o).value);
+  const enviar = async (a: unknown) => {
+    (props(campos(a, "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+    await esperar();
+  };
+
+  it("revocación: solo «incompleta» y «sin empaque»; la confirmación dice que la tienda paga el envío", async () => {
+    rechazo.mockClear();
+    const props_ = { devolucionId: "d", pedidoId: "p", esRevocacion: true };
+    let a = montar(RechazarDevolucion, props_);
+    expect(valores(a)).toEqual(["incompleta", "sin_empaque"]);
+    // La nota no viaja en el correo (solo el motivo de la lista): que no parezca que la lee la clienta.
+    expect(texto(a)).toContain("Nota interna (la clienta no la ve)");
+    expect(texto(a)).not.toContain("la lee la clienta");
+    escribir(campos(a, "textarea")[0], "Faltó la caja");
+    a = montar(RechazarDevolucion, props_);
+    await enviar(a);
+    expect(pedido()).toContain("Le escribes por WhatsApp para regresarle sus piezas; la tienda paga ese envío.");
+    expect(pedido()).not.toMatch(/a su costo/);
+    expect(rechazo).toHaveBeenCalledWith({ devolucionId: "d", pedidoId: "p", motivo: "incompleta", nota: "Faltó la caja" });
+  });
+
+  it("reclamación: solo «no procede», con una explicación de 10 a 300 caracteres que lee la clienta", async () => {
+    rechazo.mockClear();
+    const props_ = { devolucionId: "d", pedidoId: "p", esRevocacion: false };
+    let a = montar(RechazarDevolucion, props_);
+    expect(valores(a)).toEqual(["no_procede"]);
+    const nota = campos(a, "textarea")[0];
+    expect(props(nota)).toMatchObject({ required: true, minLength: 10, maxLength: 300 });
+    expect(texto(a)).toContain("la lee la clienta");
+    escribir(nota, "El rayón no viene de fábrica");
+    a = montar(RechazarDevolucion, props_);
+    await enviar(a);
+    expect(pedido()).toContain("la tienda paga ese envío");
+    expect(rechazo).toHaveBeenCalledWith({
+      devolucionId: "d",
+      pedidoId: "p",
+      motivo: "no_procede",
+      nota: "El rayón no viene de fábrica",
+    });
+  });
+});
+
+// B4 T7 (C/H4; T&C 10.7, D7): en «Por transferir», la administradora registra el cambio a saldo a
+// favor que la clienta pidió por WhatsApp, sin «Reabrir» (que le manda el correo de un rechazo
+// bancario que no pasó); si la clienta cambió mientras tanto, «Marcar transferido» lo dice.
+describe("Por transferir · cambiar a saldo a favor (B4 T7)", () => {
+  const ids = { compensacionId: "c1", pedidoId: "p1" };
+
+  it("RegistrarEleccion en por_transferir solo ofrece «Saldo a favor», sin CLABE, y lo registra", async () => {
+    let a = montar(RegistrarEleccion, { ...ids, opciones: ["credito"], telefono: "744 000 1234", cambioASaldo: true });
+    expect(texto(a)).toContain("Cambiar a saldo a favor (lo pidió por WhatsApp)");
+    expect(texto(a)).toMatch(/se borra la CLABE y ya no se transfiere/);
+    const opciones = campos(a, "option");
+    expect(opciones.map((o) => props(o).value)).toEqual(["credito"]);
+    expect(texto(opciones[0])).toBe("Saldo a favor");
+    expect(texto(a)).not.toContain("CLABE (18 dígitos)");
+    (props(campos(a, "input", (p) => p.type === "checkbox")[0]).onChange as (e: unknown) => void)({
+      target: { checked: true },
+    });
+    a = montar(RegistrarEleccion, { ...ids, opciones: ["credito"], telefono: "744 000 1234", cambioASaldo: true });
+    escribir(campos(a, "textarea")[0], "Me pidió saldo a favor por WhatsApp");
+    a = montar(RegistrarEleccion, { ...ids, opciones: ["credito"], telefono: "744 000 1234", cambioASaldo: true });
+    (props(campos(a, "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+    await esperar();
+    expect(compensa.registrarEleccionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ compensacionId: "c1", opcion: "credito", telefonoCoincide: true, clabe: "" }),
+    );
+  });
+
+  it("«Marcar entregado en efectivo» también pide marcarlo en cuanto se entregue", () => {
+    const MARCALO = "Márcalo en cuanto se lo entregues: mientras no lo marques, la clienta puede cambiar a saldo a favor.";
+    expect(texto(montar(MarcarEfectivo, { ...ids, puedeCambiarASaldo: true }))).toContain(MARCALO);
+    reiniciar();
+    expect(texto(montar(MarcarEfectivo, ids))).not.toContain(MARCALO);
+  });
+
+  it("sin cambioASaldo sigue siendo «Registrar lo que eligió por WhatsApp»", () => {
+    const a = montar(RegistrarEleccion, { ...ids, opciones: ["reembolso", "credito"], telefono: null });
+    expect(texto(a)).toContain("Registrar lo que eligió por WhatsApp");
+    expect(texto(a)).not.toContain("ya no se transfiere");
+  });
+
+  it("«Reabrir» dice que es solo si el banco rechazó la transferencia", () => {
+    const envoltura = montar(Reabrir, ids) as { type: (p: unknown) => unknown; props: Props };
+    const a = montar(envoltura.type, envoltura.props);
+    expect(texto(a)).toContain("Solo si el banco rechazó la transferencia");
+  });
+
+  it("«Marcar transferido» pide marcarlo en cuanto se transfiera y avisa si la clienta ya cambió", async () => {
+    const MARCALO = "Márcalo en cuanto transfieras: mientras no lo marques, la clienta puede cambiar a saldo a favor.";
+    // Sin «saldo a favor» entre las opciones no puede cambiar: no se dice.
+    expect(texto(montar(MarcarTransferido, { ...ids, disponible: true, numero: "SK-01023" }))).not.toContain(MARCALO);
+    reiniciar();
+    const a = () =>
+      montar(MarcarTransferido, {
+        ...ids, disponible: true, numero: "SK-01023", medioPropuesto: "transferencia" as const, puedeCambiarASaldo: true,
+      });
+    expect(texto(a())).toContain(MARCALO);
+    compensa.marcarTransferidaAction.mockResolvedValueOnce({
+      ok: false,
+      error: "La clienta cambió a saldo a favor; no transfieras ni entregues el efectivo. Si ya se lo diste, escríbele por WhatsApp para resolverlo.",
+    });
+    escribir(campos(a(), "input", (p) => p.minLength === 4)[0], "BNET01234567");
+    (props(campos(a(), "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+    await esperar();
+    await esperar();
+    expect(compensa.marcarTransferidaAction).toHaveBeenCalledOnce();
+    expect(error(a())).toMatch(/^La clienta cambió a saldo a favor; no transfieras/);
+  });
+});
+
+// B4 T9 (C/H5; T&C 9.4, D8): la bonificación se registra en el detalle del pedido, aparte de la bolsa.
+describe("RegistrarBonificacion · supuesto, 20 % prellenado, piezas y diálogo (B4 T9)", () => {
+  const datos = {
+    pagos: [{ estado: "aprobado", monto: 450, monto_recibido: null }],
+    saldoAplicado: 50,
+    recibidoParcial: 0,
+    subtotal: 500,
+    descuento: 0,
+    renglones: [
+      { id: "r1", nombre: "Figura Rosa", precio_unitario: 300, cantidad: 1, cancelado_en: null },
+      { id: "r2", nombre: "Peluche", precio_unitario: 100, cantidad: 2, cancelado_en: null },
+    ],
+  };
+  const base = { pedidoId: "p1", numero: "SK-01023", datos, supuestoInicial: null };
+  // B4-bis T16: el de «¿Cuántas?» de un renglón también es numérico (name «piezas-…»).
+  const monto = (a: unknown) => campos(a, "input", (p) => p.type === "number" && !p.name)[0];
+  const enviar = (a: unknown) => (props(campos(a, "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+
+  it("cerrado y sin supuesto si no viene del enlace; abierto y preseleccionado si viene", () => {
+    let a = montar(RegistrarBonificacion, base);
+    expect(props(campos(a, "details")[0]).open).toBe(false);
+    expect(props(campos(a, "select")[0]).value).toBe("");
+    reiniciar();
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "entrega_tardia" });
+    expect(props(campos(a, "details")[0]).open).toBe(true);
+    expect(props(campos(a, "select")[0]).value).toBe("entrega_tardia");
+    expect(campos(a, "option").map((o) => texto(o))).toEqual([
+      "Elige el supuesto",
+      "Entrega tardía",
+      "Cancelamos su compra",
+      "Paquete perdido o dañado",
+      "Pieza con defecto, incompleta o distinta",
+    ]);
+  });
+
+  it("prellena el 20 % de lo pagado y dice el rango; con piezas lo recalcula", () => {
+    let a = montar(RegistrarBonificacion, base);
+    expect(props(monto(a)).value).toBe("100.00");
+    expect(texto(a)).toContain("De $100.00 (el 20 %) a $500.00 (lo pagado).");
+    expect(texto(a)).toMatch(/no se descuenta/);
+    expect(texto(a)).toMatch(/3 días hábiles.*15 días/);
+    const casilla = campos(a, "input", (p) => p.type === "checkbox" && p.value === "r1")[0];
+    (props(casilla).onChange as () => void)();
+    a = montar(RegistrarBonificacion, base);
+    expect(props(monto(a)).value).toBe("60.00");
+    expect(texto(a)).toContain("De $60.00 (el 20 %) a $300.00 (lo pagado por esas piezas).");
+  });
+
+  it("manda supuesto, monto, fecha, nota y piezas tras el diálogo del panel", async () => {
+    let a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    (props(campos(a, "input", (p) => p.type === "checkbox" && p.value === "r2")[0]).onChange as () => void)();
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    escribir(monto(a), "45.5");
+    // B4-bis T16 (n.º 5): la fecha y la hora completas, con segundos.
+    const fecha = campos(a, "input", (p) => p.type === "datetime-local")[0];
+    expect(props(fecha).step).toBe(1);
+    escribir(fecha, "2026-11-20T09:30:15");
+    escribir(campos(a, "textarea")[0], "La caja llegó rota; la pidió por WhatsApp");
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    expect(props(campos(a, "textarea")[0]).maxLength).toBe(500);
+    enviar(a);
+    await esperar();
+    expect(pedido()).toMatch(/bonificación de \$45\.50 en el pedido SK-01023/);
+    expect(pedido()).toMatch(/No se descuenta de lo que se le devuelve/);
+    expect(compensa.registrarBonificacionPedidoAction).toHaveBeenCalledWith({
+      pedidoId: "p1",
+      supuesto: "defecto",
+      monto: 45.5,
+      reclamadoEn: new Date("2026-11-20T09:30:15").toISOString(),
+      nota: "La caja llegó rota; la pidió por WhatsApp",
+      // B4-bis T16 (n.º 4): cada id es una pieza; marcar el renglón elige todas (r2 trae 2).
+      itemIds: ["r2", "r2"],
+    });
+    await esperar(); // el trabajo de la transición nace tras el diálogo
+    expect(recarga).toHaveBeenCalled();
+  });
+
+  // B4-bis T16 (n.º 4): en un renglón de varias piezas se elige cuántas; la base y el 20 % lo siguen.
+  it("renglón de varias piezas: marcarlo elige todas y se puede bajar a menos", async () => {
+    let a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    expect(campos(a, "input", (p) => p.name === "piezas-r2")).toHaveLength(0);
+    (props(campos(a, "input", (p) => p.type === "checkbox" && p.value === "r2")[0]).onChange as () => void)();
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    // La de una sola pieza no pide cuántas.
+    expect(campos(a, "input", (p) => p.name === "piezas-r1")).toHaveLength(0);
+    const cuantas = campos(a, "input", (p) => p.name === "piezas-r2")[0];
+    expect(props(cuantas)).toMatchObject({ type: "number", min: 1, max: 2, value: 2 });
+    expect(texto(a)).toContain("De $40.00 (el 20 %) a $200.00 (lo pagado por esas piezas).");
+    escribir(cuantas, "1");
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    expect(props(campos(a, "input", (p) => p.name === "piezas-r2")[0]).value).toBe(1);
+    expect(props(monto(a)).value).toBe("20.00");
+    expect(texto(a)).toContain("De $20.00 (el 20 %) a $100.00 (lo pagado por esas piezas).");
+    // Fuera de rango, se queda entre 1 y la cantidad del renglón.
+    escribir(campos(a, "input", (p) => p.name === "piezas-r2")[0], "9");
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    expect(props(campos(a, "input", (p) => p.name === "piezas-r2")[0]).value).toBe(2);
+  });
+
+  // B4-bis T16 (n.º 5): si ese reclamo ya estaba registrado, el panel lo dice con su monto (no un éxito sin más).
+  it("ya registrada: dice «Ya estaba registrada una bonificación de $X» y no recarga", async () => {
+    compensa.registrarBonificacionPedidoAction.mockResolvedValueOnce({
+      ok: true,
+      datos: { ok: true, ya_registrada: true, compensacion_id: "c0", monto: 120 },
+    });
+    let a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    escribir(campos(a, "input", (p) => p.type === "datetime-local")[0], "2026-11-20T09:30:15");
+    escribir(campos(a, "textarea")[0], "La caja llegó rota; la pidió por WhatsApp");
+    a = montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    enviar(a);
+    await esperar();
+    await esperar(); // el trabajo de la transición nace tras el diálogo
+    expect(error(montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" }))).toMatch(
+      /^Ya estaba registrada una bonificación de \$120\.00/,
+    );
+    expect(recarga).not.toHaveBeenCalled();
+  });
+
+  it("sin supuesto no manda nada y lo dice", async () => {
+    const a = montar(RegistrarBonificacion, base);
+    enviar(a);
+    await esperar();
+    expect(error(montar(RegistrarBonificacion, base))).toBe("Elige el supuesto de la bonificación.");
+    expect(compensa.registrarBonificacionPedidoAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("Bonificacion en «Reembolsos y créditos» · enlace al pedido (B4 T9)", () => {
+  const enlace = (causa: string) =>
+    buscar(montar(Bonificacion, { compensacionId: "c1", pedidoId: "p1", causa }), (n) => typeof n.props?.href === "string")[0];
+
+  it.each([
+    ["retraso", "entrega_tardia"],
+    ["proveedor", "cancelacion_tienda"],
+    ["cancelacion_con_pago", "cancelacion_tienda"],
+    ["paqueteria", "paqueteria"],
+    ["defecto", "defecto"],
+  ])("%s preselecciona %s", (causa, supuesto) => {
+    const e = enlace(causa);
+    expect(props(e).href).toBe(`/panel/pedidos/p1?supuesto=${supuesto}#bonificacion`);
+    expect(texto(e)).toBe("Registrar bonificación");
+  });
+
+  it("otra causa enlaza sin supuesto; una bonificación no enlaza a otra", () => {
+    expect(props(enlace("revocacion")).href).toBe("/panel/pedidos/p1#bonificacion");
+    expect(montar(Bonificacion, { compensacionId: "c1", pedidoId: "p1", causa: "bonificacion" })).toBeNull();
+  });
+});
+
 describe("VisorComprobante (3i n.º 8)", () => {
   it("el botón de zoom cambia de rótulo: no puede además llevar aria-pressed", () => {
     const c = { id: "c1", archivo_url: "x", mime: "image/png", nota: null } as never;
@@ -335,5 +1396,146 @@ describe("VisorComprobante (3i n.º 8)", () => {
     const b = buscar(a, (n) => n.type === "button")[0];
     expect(props(b)["aria-label"]).toBe("Ampliar comprobante");
     expect(props(b)).not.toHaveProperty("aria-pressed");
+  });
+});
+
+// B4 T10 (C/H8): un mixto atrasado con lo de existencia ya enviado espera la preventa. Al registrar
+// una devolución o reclamación solo se ofrecen las piezas de existencia (la BD rechaza la preventa).
+describe("RegistrarDevolucion · mixto que espera la preventa (B4 T10)", () => {
+  const datos = (soloExistencia: boolean) => ({
+    pedidoId: "pd",
+    numero: "SK-01023",
+    estado: "preventa_anticipo",
+    soloExistencia,
+    renglones: [
+      { id: "r-ex", descripcion: "Figura Kuromi", cantidad: 1, esPreventa: false },
+      { id: "r-pv", descripcion: "Figura Pochacco", cantidad: 1, esPreventa: true },
+    ],
+  });
+  const formularios = (a: unknown) => campos(a, "form");
+  const enviar = (f: { props?: Props } | undefined) => (props(f).onSubmit as (e: unknown) => void)({ preventDefault() {} });
+
+  async function buscarPedido(soloExistencia: boolean) {
+    devolucion.buscarPedidoDevolucionAction.mockResolvedValueOnce({ ok: true, datos: datos(soloExistencia) });
+    let a = montar(RegistrarDevolucion, {});
+    escribir(campos(a, "input")[0], "SK-01023");
+    a = montar(RegistrarDevolucion, {});
+    enviar(formularios(a)[0]);
+    await esperar();
+    return montar(RegistrarDevolucion, {});
+  }
+  const casillas = (a: unknown) => campos(a, "input", (p) => p.type === "checkbox");
+
+  beforeEach(() => devolucion.registrarDevolucionAction.mockClear());
+
+  it("solo muestra las piezas de existencia y lo explica", async () => {
+    const a = await buscarPedido(true);
+    expect(casillas(a)).toHaveLength(1);
+    expect(texto(a)).toContain("Figura Kuromi");
+    expect(texto(a)).not.toContain("Figura Pochacco");
+    expect(texto(a)).toContain("la preventa todavía no sale");
+  });
+
+  it("marcar todas las de existencia manda null (la BD toma solo las de existencia)", async () => {
+    let a = await buscarPedido(true);
+    (props(casillas(a)[0]).onChange as () => void)();
+    a = montar(RegistrarDevolucion, {});
+    escribir(campos(a, "input", (p) => p.type === "datetime-local")[0], "2026-12-15T10:00");
+    escribir(campos(a, "textarea")[0], "Llegó rota la figura");
+    a = montar(RegistrarDevolucion, {});
+    enviar(formularios(a)[1]);
+    await esperar();
+    expect(devolucion.registrarDevolucionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ pedidoId: "pd", itemIds: null }),
+    );
+  });
+
+  it("sin soloExistencia muestra todas las piezas, como antes", async () => {
+    const a = await buscarPedido(false);
+    expect(casillas(a)).toHaveLength(2);
+    expect(texto(a)).not.toContain("la preventa todavía no sale");
+  });
+});
+
+// B4-bis T17: textos del panel que decían algo falso o confuso.
+describe("B4-bis T17 · textos del panel de postventa", () => {
+  const ids = { compensacionId: "c1", pedidoId: "p1" };
+
+  it("n.º 4: el botón dice «Rechazar reclamación» si no es una revocación", () => {
+    expect(boton(montar(RechazarDevolucion, { devolucionId: "d", pedidoId: "p", esRevocacion: false }), "Rechazar reclamación")).toBeTruthy();
+    reiniciar();
+    const revocacion = montar(RechazarDevolucion, { devolucionId: "d", pedidoId: "p", esRevocacion: true });
+    expect(boton(revocacion, "Rechazar devolución")).toBeTruthy();
+    expect(boton(revocacion, "Rechazar reclamación")).toBeUndefined();
+  });
+
+  it("n.º 5: cambiar a saldo una compensación en efectivo no habla de CLABE ni de transferencia", () => {
+    const t = texto(
+      montar(RegistrarEleccion, { ...ids, opciones: ["credito"], telefono: null, cambioASaldo: true, medio: "efectivo" }),
+    );
+    expect(t).toContain("Cambiar a saldo a favor (lo pidió por WhatsApp)");
+    expect(t).toMatch(/Mientras no se lo hayas entregado/);
+    expect(t).toMatch(/ya no se le entrega el efectivo/);
+    expect(t).not.toMatch(/CLABE|transfer/i);
+    // Por transferencia sigue igual.
+    reiniciar();
+    expect(texto(montar(RegistrarEleccion, { ...ids, opciones: ["credito"], telefono: null, cambioASaldo: true }))).toMatch(
+      /se borra la CLABE y ya no se transfiere/,
+    );
+  });
+
+  describe("n.º 6: al registrar una bonificación", () => {
+    const datos = {
+      pagos: [{ estado: "aprobado", monto: 450, monto_recibido: null }],
+      saldoAplicado: 50,
+      recibidoParcial: 0,
+      subtotal: 500,
+      descuento: 0,
+      renglones: [{ id: "r1", nombre: "Figura Rosa", precio_unitario: 300, cantidad: 1, cancelado_en: null }],
+    };
+    const base = { pedidoId: "p1", numero: "SK-01023", datos, supuestoInicial: "defecto" as const };
+    const reemplazar = vi.fn();
+    const guardar = vi.fn();
+    beforeEach(() => {
+      reemplazar.mockClear();
+      guardar.mockClear();
+      Object.assign(window, { history: { replaceState: reemplazar } });
+      Object.assign(window.location, { pathname: "/panel/pedidos/p1" });
+      vi.stubGlobal("sessionStorage", { setItem: guardar, getItem: vi.fn(), removeItem: vi.fn() });
+    });
+
+    const registrar = async () => {
+      let a = montar(RegistrarBonificacion, base);
+      escribir(campos(a, "input", (p) => p.type === "datetime-local")[0], "2026-11-20T09:30:15");
+      escribir(campos(a, "textarea")[0], "La caja llegó rota; la pidió por WhatsApp");
+      a = montar(RegistrarBonificacion, base);
+      (props(campos(a, "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+      await esperar();
+      await esperar(); // el trabajo de la transición nace tras el diálogo
+    };
+
+    it("anuncia lo que se hizo tras la recarga y recarga sin ?supuesto=…#bonificacion", async () => {
+      await registrar();
+      expect(guardar).toHaveBeenCalledWith(
+        "sk-panel-aviso",
+        "Se registró una bonificación de $100.00 en el pedido SK-01023. A la clienta le llega un correo para que elija cómo recibirla.",
+      );
+      expect(reemplazar).toHaveBeenCalledWith(null, "", "/panel/pedidos/p1");
+      expect(recarga).toHaveBeenCalled();
+      // El detalle del pedido pinta el aviso guardado (AvisoTrasRecarga).
+      const pagina = readFileSync(join(process.cwd(), "src/app/panel/pedidos/[id]/page.tsx"), "utf8");
+      expect(pagina).toMatch(/<AvisoTrasRecarga\b/);
+    });
+
+    it("con «ya registrada» no limpia la dirección ni recarga: lo dice en el formulario", async () => {
+      compensa.registrarBonificacionPedidoAction.mockResolvedValueOnce({
+        ok: true,
+        datos: { ok: true, ya_registrada: true, compensacion_id: "c0", monto: 120 },
+      });
+      await registrar();
+      expect(reemplazar).not.toHaveBeenCalled();
+      expect(guardar).not.toHaveBeenCalled();
+      expect(recarga).not.toHaveBeenCalled();
+    });
   });
 });

@@ -4,6 +4,12 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { Provider } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+import { destinoConSegundoPaso, destinoTrasEntrar } from "@/lib/auth/destino";
+import {
+  mensajeErrorContrasena,
+  mensajeErrorLogin,
+  mensajeErrorRegistro,
+} from "@/lib/auth/mensajes";
 import { rutaInternaSegura } from "@/lib/auth/rutas";
 import { ipDeCabeceras, limitePorIp } from "@/lib/seguridad/rate-limit";
 import { normalizarCorreo } from "@/lib/validacion";
@@ -20,9 +26,13 @@ const ERROR_CONTRASENA_CORTA = `La contraseña debe tener al menos ${LONGITUD_MI
 /**
  * Resultado uniforme de las Server Actions de formularios de autenticación.
  * `error` lleva un mensaje en español listo para mostrar al usuario.
+ * `correo` y `nombre` regresan lo que se escribió: React 19 reinicia el
+ * formulario tras la acción y el campo los toma como `defaultValue` (B1 T7).
  */
 export interface ResultadoAuth {
   error?: string;
+  correo?: string;
+  nombre?: string;
 }
 
 /**
@@ -39,7 +49,7 @@ async function obtenerOrigen(): Promise<string> {
 
 /**
  * Inicio de sesión con correo y contraseña. Tras éxito redirige al destino
- * indicado (`redirect`) o al panel.
+ * indicado (`redirect`) o, si no hay uno seguro, por rol (`destinoTrasEntrar`).
  */
 export async function iniciarSesion(
   _prev: ResultadoAuth,
@@ -56,19 +66,21 @@ export async function iniciarSesion(
   // tocar Supabase Auth. 10 intentos por minuto y por IP.
   const supabase = await createClient();
   const ip = await ipDeCabeceras();
+  // Cada error regresa el correo tal como se escribió: React 19 reinicia el
+  // formulario tras la acción y sin esto el campo se vaciaba (B1 T7).
   if (!(await limitePorIp("login", 10, 60))) {
     log("warn", "auth.login.rate_limit", { ip });
-    return { error: ERROR_RATE_LIMIT };
+    return { error: ERROR_RATE_LIMIT, correo: correoCrudo };
   }
 
   if (!correoCrudo || !contrasena) {
-    return { error: "Escribe tu correo y tu contraseña." };
+    return { error: "Escribe tu correo y tu contraseña.", correo: correoCrudo };
   }
 
   // Normaliza (trim + minúsculas) y valida el formato del correo.
   const correo = normalizarCorreo(correoCrudo);
   if (!correo) {
-    return { error: "Escribe un correo electrónico válido." };
+    return { error: "Escribe un correo electrónico válido.", correo: correoCrudo };
   }
 
   const { data: datosLogin, error } = await supabase.auth.signInWithPassword({
@@ -79,33 +91,28 @@ export async function iniciarSesion(
 
   if (error) {
     // Sin correo (PII): basta la IP para detectar fuerza bruta.
-    log("warn", "auth.login.fallo", { ip });
-    return { error: "Correo o contraseña incorrectos." };
+    log("warn", "auth.login.fallo", { ip, codigo: error.code, status: error.status });
+    // Mensaje por código (correo sin confirmar, 429…); lo desconocido sigue
+    // siendo «Correo o contraseña incorrectos.», sin revelar si la cuenta existe.
+    return { error: mensajeErrorLogin(error), correo: correoCrudo };
   }
 
   log("info", "auth.login.ok", { userId: datosLogin.user?.id });
 
-  // Si vino un destino explícito (y seguro), respétalo. Si no, decide por rol:
-  // el personal administrativo va al panel; los clientes, a su cuenta.
-  if (redirectCrudo) {
-    redirect(rutaInternaSegura(redirectCrudo));
-  }
-
-  let destino = "/cuenta";
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (user) {
-    const { data: admin } = await supabase
-      .from("usuarios_admin")
-      .select("id")
-      .eq("auth_user_id", user.id)
-      .eq("activo", true)
-      .maybeSingle();
-    if (admin) destino = "/panel";
-  }
-
-  redirect(destino);
+  // Si vino un destino explícito (y seguro), respétalo. Si no, o si saldría de
+  // la tienda web, decide por rol: el personal va al panel (también con 2FA
+  // pendiente; ahí se le pide el código) y las clientas, a su cuenta.
+  const seguro = redirectCrudo ? rutaInternaSegura(redirectCrudo, "") : "";
+  const destino = seguro || (await destinoTrasEntrar(supabase));
+  // Con el código pendiente, directo a /verificar-2fa (B1 T4): así la
+  // dirección del navegador no se queda en /panel.
+  redirect(
+    await destinoConSegundoPaso(
+      supabase,
+      destino,
+      datosLogin.session?.access_token,
+    ),
+  );
 }
 
 /**
@@ -116,12 +123,16 @@ export async function registrarse(
   _prev: ResultadoAuth,
   formData: FormData,
 ): Promise<ResultadoAuth> {
-  const nombre = String(formData.get("nombre") ?? "").trim();
+  const nombreCrudo = String(formData.get("nombre") ?? "");
+  const nombre = nombreCrudo.trim();
   const correoCrudo = String(formData.get("correo") ?? "");
   const contrasena = String(formData.get("contrasena") ?? "");
   // Token de Turnstile (opcional). Si el captcha está apagado nunca llega y el
   // comportamiento es idéntico al de siempre. Supabase lo verifica server-side.
   const captchaToken = String(formData.get("captchaToken") ?? "").trim();
+  // Cada error regresa el nombre y el correo tal como se escribieron: React 19
+  // reinicia el formulario tras la acción y sin esto se borraban (B1 T8).
+  const escrito = { nombre: nombreCrudo, correo: correoCrudo };
 
   // Rate limit por IP (SEC-6.7): freno a la creación masiva de cuentas antes de
   // tocar Supabase Auth. 5 registros por minuto y por IP.
@@ -129,19 +140,19 @@ export async function registrarse(
   const ip = await ipDeCabeceras();
   if (!(await limitePorIp("registro", 5, 60))) {
     log("warn", "auth.registro.rate_limit", { ip });
-    return { error: ERROR_RATE_LIMIT };
+    return { error: ERROR_RATE_LIMIT, ...escrito };
   }
 
   if (!correoCrudo || !contrasena) {
-    return { error: "Escribe tu correo y una contraseña." };
+    return { error: "Escribe tu correo y una contraseña.", ...escrito };
   }
   // Normaliza (trim + minúsculas) y valida el formato del correo.
   const correo = normalizarCorreo(correoCrudo);
   if (!correo) {
-    return { error: "Escribe un correo electrónico válido." };
+    return { error: "Escribe un correo electrónico válido.", ...escrito };
   }
   if (contrasena.length < LONGITUD_MIN_CONTRASENA) {
-    return { error: ERROR_CONTRASENA_CORTA };
+    return { error: ERROR_CONTRASENA_CORTA, ...escrito };
   }
   // Consentimiento del Aviso de Privacidad (LFPDPPP, PRIV-01): obligatorio. El
   // checkbox `required` lo exige en el cliente; lo reforzamos en el servidor por
@@ -151,6 +162,7 @@ export async function registrarse(
   if (formData.get("acepta_aviso") !== "si") {
     return {
       error: "Debes aceptar el Aviso de Privacidad para crear tu cuenta.",
+      ...escrito,
     };
   }
 
@@ -169,15 +181,24 @@ export async function registrarse(
   });
 
   if (error) {
-    return { error: "No se pudo crear la cuenta. Intenta de nuevo." };
+    // Sin correo (PII): basta la IP y el código.
+    log("warn", "auth.registro.fallo", { ip, codigo: error.code, status: error.status });
+    // Mensaje por código: correo repetido (con la pista de Google), contraseña
+    // débil, 429, registro apagado, captcha… Lo desconocido sigue genérico.
+    return { error: mensajeErrorRegistro(error), ...escrito };
   }
 
-  // Anti-enumeración: cuando el correo YA existe, Supabase no falla; devuelve un
-  // usuario fantasma con `identities` vacío. Lo detectamos para no fingir éxito.
+  // Con la confirmación por correo encendida, el correo repetido no da error:
+  // Supabase devuelve un usuario fantasma con `identities` vacío. Lo
+  // detectamos para no fingir éxito y damos el mismo mensaje que con
+  // `user_already_exists` (sin confirmación, como en local).
   if (data.user?.identities?.length === 0) {
     // Sin correo: no registramos qué correos ya existen (anti-enumeración).
     log("info", "auth.registro.duplicado", { ip });
-    return { error: "Ese correo ya está registrado. Inicia sesión." };
+    return {
+      error: mensajeErrorRegistro({ code: "user_already_exists" }),
+      ...escrito,
+    };
   }
 
   // Flujo ADAPTATIVO según si `signUp` ya creó sesión:
@@ -271,7 +292,14 @@ export async function actualizarContrasena(
 
   const { error } = await supabase.auth.updateUser({ password: contrasena });
   if (error) {
-    return { error: "No se pudo cambiar la contraseña. Intenta de nuevo." };
+    log("warn", "auth.password.fallo", {
+      userId: user.id,
+      codigo: error.code,
+      status: error.status,
+    });
+    // Mensaje por código (B1 T10): igual a la anterior, débil, 2FA pendiente
+    // (`insufficient_aal`), enlace viejo, 429… Lo desconocido sigue genérico.
+    return { error: mensajeErrorContrasena(error) };
   }
 
   log("info", "auth.password.actualizada", { userId: user.id });
@@ -314,11 +342,14 @@ export async function iniciarSesionSocial(
 }
 
 /**
- * Cierra la sesión y regresa al inicio de sesión.
+ * Cierra la sesión SOLO en este aparato y regresa al inicio de sesión.
+ * `scope: "local"`: el valor por omisión de auth-js es `"global"`, que sacaba
+ * también de la computadora al salir en el celular (B1 T11, F9/1-2). El cierre
+ * global queda solo para el cambio de contraseña (`actualizarContrasena`).
  */
 export async function cerrarSesion(): Promise<void> {
   const supabase = await createClient();
-  await supabase.auth.signOut();
+  await supabase.auth.signOut({ scope: "local" });
   log("info", "auth.logout", {});
   redirect("/login");
 }

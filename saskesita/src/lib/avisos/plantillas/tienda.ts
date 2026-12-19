@@ -46,6 +46,20 @@ export const tienda_pago_tardio: Plantilla = (r) =>
 
 export const tienda_reembolso_por_transferir: Plantilla = (r) => {
   const c = r.compensaciones[0];
+  // B4-bis T15 (0048 §10.3): al reactivar, aprobar_revision anula el reembolso de lo recibido que ya
+  // estaba «por transferir» (datos.anulado). El render se arma al enviar: si el aviso de antes sale ya
+  // con la compensación cancelada, tampoco dice «Transferir». Ya no se puede marcar como transferido.
+  if (r.datos.anulado === true || c?.estado === "cancelada")
+    return {
+      asunto: `Reembolso anulado: no lo transfieras · ${num(r)}`,
+      titulo: "Reembolso anulado",
+      parrafos: sinVacios([
+        c &&
+          `Se anuló el reembolso de ${pesos(c.monto_transferir ?? c.monto_de_pago)} del pedido ${num(r)}${r.datos.anulado === true ? ": la clienta completó su pago y ese dinero pasó al pedido" : ""}.`,
+        "No lo transfieras. Si ya lo transferiste, ese dinero se contó dos veces: revisa el pedido y habla con la clienta.",
+      ]),
+      ruta: panelPedido(r.pedido?.id),
+    };
   return {
     asunto: `Reembolso por transferir · ${num(r)}`,
     titulo: "Reembolso por transferir",

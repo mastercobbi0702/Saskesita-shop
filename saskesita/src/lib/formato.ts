@@ -12,3 +12,15 @@ export function formatearPrecio(n: number): string {
 export function pesos(n: number): string {
   return `$${formatearPrecio(n)}`;
 }
+
+/**
+ * B4-bis T17: cierra con un punto un texto del panel que llega a la clienta (la explicación de una
+ * reclamación, el motivo de un descuento por daño). Si ya termina en «?», «!», «…» o «...», no le
+ * agrega otro signo; los puntos y espacios sueltos del final se quitan.
+ */
+export function cerrarFrase(texto: string): string {
+  const t = texto.trim();
+  if (!t) return "";
+  if (/(?:[?!…]|\.\.\.)$/.test(t)) return t;
+  return `${t.replace(/[.\s]+$/, "")}.`;
+}

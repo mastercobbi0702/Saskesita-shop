@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
   crearClienteAdmin: vi.fn(),
   exigirMismoOrigen: vi.fn(),
   firmaCoincide: vi.fn(),
-  revalidateTag: vi.fn(),
+  updateTag: vi.fn(),
   after: vi.fn(),
   capturarError: vi.fn(),
 }));
@@ -23,7 +23,7 @@ vi.mock("@/lib/archivos/firma-archivo", async (original) => ({
   ...(await original<typeof import("@/lib/archivos/firma-archivo")>()),
   firmaCoincide: m.firmaCoincide,
 }));
-vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: m.capturarError }));
@@ -37,7 +37,9 @@ import {
   loViEnMiBancoAction,
   prepararAdjuntoPanelAction,
   rechazarRevisionAction,
+  registrarClientaEscribioAction,
 } from "@/lib/datos/acciones-revision";
+import { mensajeDeError } from "@/lib/errores/codigos";
 import { clienteFalso, servicioFalso } from "../helpers/panel-falso";
 
 const PAGO = "11111111-1111-4111-8111-111111111111";
@@ -73,7 +75,7 @@ describe("aprobarRevisionAction", () => {
       p_modo: "surtir",
       p_fecha_transferencia: undefined,
     });
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
     expect(m.after).toHaveBeenCalledTimes(1);
   });
 
@@ -92,7 +94,7 @@ describe("aprobarRevisionAction", () => {
     });
     expect(r).toMatchObject({ ok: false, codigo: "REVISION_CAMBIO" });
     expect(m.after).not.toHaveBeenCalled();
-    expect(m.revalidateTag).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
   });
 });
 
@@ -116,6 +118,28 @@ describe("rechazarRevisionAction", () => {
       p_faltante: 120,
     });
     expect(m.after).toHaveBeenCalledTimes(1);
+  });
+
+  it("un faltante igual o mayor que el total vuelve como FALTANTE_INVALIDO, con su mensaje, y no dispara avisos (B3-bis T22)", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ rechazar_revision: { data: null, error: { message: "FALTANTE_INVALIDO" } } }),
+    );
+    const r = await rechazarRevisionAction({
+      pagoId: PAGO,
+      pedidoId: PEDIDO,
+      comprobanteIds: ["c1"],
+      motivo: "Faltan 900 pesos",
+      montoIncompleto: true,
+      faltante: 900,
+    });
+    expect(r).toEqual({
+      ok: false,
+      codigo: "FALTANTE_INVALIDO",
+      error:
+        "Lo que falta debe ser mayor que cero, menor que el total del pago y no más de lo que faltaba antes: cuenta todo lo que llegó, también lo que ya se le devolvió.",
+    });
+    expect(m.capturarError).not.toHaveBeenCalled();
+    expect(m.after).not.toHaveBeenCalled();
   });
 
   it("un rechazo común no manda faltante", async () => {
@@ -152,6 +176,61 @@ describe("cerrarRevisionSinAvisoAction", () => {
       p_nota: "Ya lo aprobé en el SK-01020",
     });
     expect(m.after).not.toHaveBeenCalled();
+  });
+});
+
+describe("registrarClientaEscribioAction (B3 T12, A/H3)", () => {
+  it("llama registrar_clienta_escribio con la hora y la nota, sin disparar avisos", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    const r = await registrarClientaEscribioAction({
+      pagoId: PAGO,
+      escribioEn: "2026-12-19T16:30:00.000Z",
+      nota: "  Me mandó su comprobante por WhatsApp  ",
+    });
+    expect(r.ok).toBe(true);
+    expect(m.exigirMismoOrigen).toHaveBeenCalledTimes(1);
+    expect(sb.rpc).toHaveBeenCalledWith("registrar_clienta_escribio", {
+      p_pago_id: PAGO,
+      p_escribio_en: "2026-12-19T16:30:00.000Z",
+      p_nota: "Me mandó su comprobante por WhatsApp",
+    });
+    // Sin correo (D3): «Mi pedido» lo dice.
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("traduce PAGO_CON_INTENTOS", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ registrar_clienta_escribio: { data: null, error: { message: "PAGO_CON_INTENTOS" } } }),
+    );
+    const r = await registrarClientaEscribioAction({
+      pagoId: PAGO,
+      escribioEn: "2026-12-19T16:30:00.000Z",
+      nota: "Me escribió por WhatsApp",
+    });
+    expect(r).toEqual({ ok: false, codigo: "PAGO_CON_INTENTOS", error: mensajeDeError("PAGO_CON_INTENTOS") });
+    // B3-bis T20 (c): la RPC también deja marcar con 8 comprobantes, no solo tras 3 rechazos.
+    expect(r.ok ? "" : r.error).toBe(
+      "La clienta todavía puede subir comprobantes desde el sitio; esto solo se marca cuando ya no puede subir más (3 rechazos u 8 comprobantes).",
+    );
+  });
+
+  it("MOTIVO_INVALIDO dice qué falta en este formulario (la hora y la nota), no «Elige un motivo de la lista.»", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ registrar_clienta_escribio: { data: null, error: { message: "MOTIVO_INVALIDO" } } }),
+    );
+    const r = await registrarClientaEscribioAction({
+      pagoId: PAGO,
+      escribioEn: "2026-12-19T16:30:00.000Z",
+      nota: "hola",
+    });
+    expect(r).toEqual({
+      ok: false,
+      codigo: "MOTIVO_INVALIDO",
+      error: "Escribe la hora del mensaje y una nota de al menos 5 letras.",
+    });
+    // El texto global no cambia: los formularios con lista lo siguen usando.
+    expect(mensajeDeError("MOTIVO_INVALIDO")).toBe("Elige un motivo de la lista.");
   });
 });
 

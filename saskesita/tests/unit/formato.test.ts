@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatearPrecio, pesos } from "@/lib/formato";
+import { cerrarFrase, formatearPrecio, pesos } from "@/lib/formato";
 
 /**
  * Pruebas unitarias puras de `@/lib/formato` (CQ-02). El formateo usa
@@ -34,5 +34,26 @@ describe("pesos", () => {
 
   it("funciona con valores con centavos", () => {
     expect(pesos(99.9)).toBe("$99.90");
+  });
+});
+
+// B4-bis T17 (n.º 4): un texto del panel que llega a la clienta termina en un solo signo.
+describe("cerrarFrase", () => {
+  it("agrega el punto a lo que no termina en signo y no duplica el que ya tiene", () => {
+    expect(cerrarFrase("Rayón profundo")).toBe("Rayón profundo.");
+    expect(cerrarFrase("  Rayón profundo.  ")).toBe("Rayón profundo.");
+    expect(cerrarFrase("Rayón profundo..")).toBe("Rayón profundo.");
+  });
+
+  it("respeta «?», «!», «…» y «...» al final", () => {
+    expect(cerrarFrase("¿Llegó así?")).toBe("¿Llegó así?");
+    expect(cerrarFrase("¡Llegó rayada! ")).toBe("¡Llegó rayada!");
+    expect(cerrarFrase("Así viene…")).toBe("Así viene…");
+    expect(cerrarFrase("Así viene...")).toBe("Así viene...");
+  });
+
+  it("vacío o solo espacios queda vacío", () => {
+    expect(cerrarFrase("")).toBe("");
+    expect(cerrarFrase("   ")).toBe("");
   });
 });

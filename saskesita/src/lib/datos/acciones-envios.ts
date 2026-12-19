@@ -1,5 +1,6 @@
 "use server";
 
+import { updateTag } from "next/cache";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import {
   ESTADOS_CON_FORMULARIO,
@@ -11,12 +12,19 @@ import { mensajeDeError } from "@/lib/errores/codigos";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { createClient } from "@/lib/supabase/server";
 import type { EstadoPedido, MetodoPago, Paqueteria } from "@/types/database";
-import { avisarDespues, codigoDeError } from "./resultado-panel";
+import {
+  avisarDespues,
+  codigoDeError,
+  esPersonal,
+  fallo,
+  resolverRpc,
+  type ResultadoPanel,
+} from "./resultado-panel";
 
 /**
  * Server Actions de gestión de envíos / estado de pedidos (spec §8.5).
  *
- * El personal escribe directo sobre `pedidos` (política `pedidos_admin_all`) y
+ * El personal escribe directo sobre `pedidos` (política `pedidos_update_personal`) y
  * la BD revisa la matriz (trg_pedidos_escritura_directa). Aquí se valida antes
  * para dar un error amable. Sin correos directos: el trigger 7 (3f) encola
  * `enviado`, `guia_actualizada`, etc., y `avisarDespues` los manda.
@@ -128,4 +136,38 @@ export async function guardarEnvioAction(
 
   avisarDespues(pedidoId);
   return { ok: true };
+}
+
+/** Lo que responde `registrar_regreso_paquete` (0048 §2.3). */
+export type RegresoPaquete = { ok: true; ya_registrado: boolean; volvio?: boolean; piezas?: number };
+
+/**
+ * «Paquete por volver» (B4 T2, D11): un pedido cancelado con el paquete en
+ * camino no repone el inventario hasta que alguien registra si volvió. Lo
+ * registra quien recibe el paquete: administradora, auxiliar o almacén. Solo si
+ * volvieron piezas cambia el stock visible: entonces se invalida la caché (R10).
+ */
+export async function registrarRegresoPaqueteAction(entrada: {
+  pedidoId: string;
+  volvio: boolean;
+  nota: string;
+}): Promise<ResultadoPanel<RegresoPaquete>> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  if (!(await esPersonal(supabase, ["administradora", "auxiliar", "almacen"]))) return fallo("ROL_INSUFICIENTE");
+  const nota = (entrada.nota ?? "").trim();
+  // Como char_length de la BD: cuenta caracteres, no unidades UTF-16.
+  const largo = [...nota].length;
+  if (typeof entrada.volvio !== "boolean") return fallo("MOTIVO_INVALIDO");
+  // B4 T13: el mismo código que la BD (0048 §2.3), con su mensaje de src/lib/errores/codigos.ts.
+  if (largo < 5 || largo > 300) return fallo("NOTA_REGRESO_INVALIDA");
+  const r = resolverRpc<RegresoPaquete>(
+    await supabase.rpc("registrar_regreso_paquete", {
+      p_pedido_id: entrada.pedidoId,
+      p_volvio: entrada.volvio,
+      p_nota: nota,
+    }),
+  );
+  if (r.ok && (r.datos.piezas ?? 0) > 0) updateTag("productos");
+  return r;
 }

@@ -180,6 +180,48 @@ export function FormHorario({ inicial }: { inicial: { texto: string } }) {
   );
 }
 
+/**
+ * B4 T5 (D1; T&C 8.5 «A DEFINIR CON EL ABOGADO»): tope del descuento por daño de una
+ * devolución, en % de lo pagado por las piezas que vuelven. Se cambia aquí cuando el abogado decida.
+ */
+export function FormTopeDescuento({ inicial }: { inicial: number }) {
+  const { pendiente, error, ejecutar } = useAccionPanel();
+  const [pct, setPct] = useState(String(inicial));
+  return (
+    <Tarjeta
+      id="tope-descuento"
+      titulo="Descuento por daño en devoluciones"
+      descripcion="Lo más que se puede descontar cuando una pieza regresa dañada, en % de lo que se pagó por las piezas que vuelven. Siempre con fotos del daño."
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          ejecutar(() => guardarConfigAction("devoluciones", { descuento_dano_tope_pct: Number(pct) }));
+        }}
+        className="space-y-3"
+      >
+        <Campo etiqueta="Tope del descuento por daño (%)">
+          <input
+            type="number"
+            min="1"
+            max="50"
+            step="1"
+            inputMode="numeric"
+            value={pct}
+            onChange={(e) => setPct(e.target.value)}
+            required
+            className={`${CLASES.campo} font-mono`}
+          />
+        </Campo>
+        <button type="submit" disabled={pendiente} className={CLASES.primario}>
+          Guardar tope
+        </button>
+        <MensajesAccion pendiente={pendiente} error={error} />
+      </form>
+    </Tarjeta>
+  );
+}
+
 export function FormDiasInhabiles({ dias }: { dias: Carga<DiaInhabilFila> }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
   const [fecha, setFecha] = useState("");

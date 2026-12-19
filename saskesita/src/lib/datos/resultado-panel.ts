@@ -82,7 +82,7 @@ export function resolverRpc<T = Record<string, unknown>>(r: {
 /** ¿La sesión es personal activo con uno de esos roles? (lo decide la BD). */
 export async function esPersonal(
   sb: SupabaseClient,
-  roles: ("administradora" | "auxiliar")[] = ["administradora", "auxiliar"],
+  roles: ("administradora" | "auxiliar" | "almacen")[] = ["administradora", "auxiliar"],
 ): Promise<boolean> {
   const { data, error } = await sb.rpc("es_personal", { p_roles: roles });
   return !error && data === true;

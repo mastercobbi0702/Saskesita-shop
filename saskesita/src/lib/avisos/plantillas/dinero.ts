@@ -1,9 +1,26 @@
+import { ETIQUETA_CANCELACION_PANEL } from "@/lib/avisos/cancelacion-panel";
+import { cerrarFrase } from "@/lib/formato";
+import { nombrePaqueteria, rastreadorDe } from "@/lib/rastreo";
+import type { Paqueteria } from "@/types/database";
 import {
+  ENVIOS_DEL_CAMBIO,
+  NADA_POR_DEVOLVER,
+  NADA_POR_DEVOLVER_CON_DESCUENTO,
+  PROFECO_DESACUERDO,
+  RECHAZO_DEVOLUCION,
+  REGRESO_SIN_COSTO,
+} from "@/lib/legales/textos-checkout";
+import { ELEGIR_CIERRA_REACTIVAR } from "@/lib/mi-pedido/reglas";
+import {
+  CODIGO_REEMBOLSO,
   PlantillaIncompleta,
   dia,
   domicilioTexto,
   fecha,
+  lineasDevolucion,
+  lineasSaldoDevuelto,
   num,
+  opcion,
   pesos,
   sinVacios,
   type Compensacion,
@@ -25,24 +42,71 @@ const CAUSA: Record<string, string> = {
   defecto: "Tu pieza llegó con un defecto, incompleta o distinta.",
   paqueteria: "Tu paquete llegó dañado o se perdió en el camino.",
   envio_no_prestado: "Ya no hace falta el envío que pagaste.",
+  // B4 T14 (0048 §10; T&C 8.3): lo que llegó de un pago que quedó incompleto (venció el plazo, la
+  // preventa venció o ya no hace falta cobrarlo).
+  pago_incompleto: "Te devolvemos lo que ya nos habías transferido de un pago que quedó incompleto.",
 };
+/** B4-bis T15: lo recibido del cargo del envío aparte de un mixto, cerrado sin cobrarse. */
+const ENVIO_APARTE_NO_SE_COBRA =
+  "Te devolvemos lo que ya nos habías transferido para el envío aparte de tus piezas en existencia: ese cargo ya no se cobra.";
+/**
+ * Revisión de T15: el cargo anterior venció sin completarse y, al pedir otra vez el envío aparte, nació
+ * uno nuevo en la misma llamada (_crear_cargo_envio_extra, cerrado_motivo «envio_extra_vencido»).
+ */
+const ENVIO_APARTE_VENCIDO =
+  "Te devolvemos lo que ya nos habías transferido para el cargo anterior del envío aparte de tus piezas en existencia, que venció sin completarse. " +
+  "El envío que volviste a pedir tiene un cargo nuevo, independiente de esta devolución.";
+const causa = (c: Compensacion) =>
+  c.causa === "pago_incompleto" && c.pago_concepto === "envio_extra"
+    ? c.pago_cerrado_motivo === "envio_extra_vencido"
+      ? ENVIO_APARTE_VENCIDO
+      : ENVIO_APARTE_NO_SE_COBRA
+    : CAUSA[c.causa];
+/**
+ * B4 T9 (C/H5; T&C 9.4 y 13.2, D8): por qué se da la bonificación (`datos.supuesto`, 0048 §5.3). El
+ * recordatorio de los 7 y 21 días solo trae `compensacion_id`: B4-bis T17 lo toma del supuesto de la
+ * compensación (`bonificacion_supuesto`, que el render de la 0048 §9 ya trae).
+ */
+const SUPUESTO_BONIFICACION: Record<string, string> = {
+  entrega_tardia: "porque no te entregamos tu pieza en el plazo que te ofrecimos",
+  cancelacion_tienda: "porque cancelamos tu compra",
+  paqueteria: "porque tu paquete se perdió o llegó dañado",
+  defecto: "porque tu pieza llegó con un defecto, incompleta o distinta",
+};
+const LEY_BONIFICACION = "(artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor)";
 const LFPC = "Además, conservas la bonificación y los derechos que te da la Ley Federal de Protección al Consumidor.";
+/**
+ * B4 T3 (C/H17, D9): si la tienda canceló por una causa suya (T&C 9.1 a y b) o
+ * la paquetería perdió el paquete (7.3), el correo dice cómo pedir la
+ * bonificación. Texto de T&C 9.4, sin parafrasear (R12). Con «paquete_regreso»
+ * (7.4) la clienta eligió cancelar: no aplica.
+ */
+const CON_BONIFICACION = new Set(["danada_antes_envio", "error_inventario", "paquete_perdido"]);
+const BONIFICACION_94 =
+  "Además de las opciones anteriores, puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero, " +
+  "conforme a los artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor. " +
+  "Pídela por correo o por WhatsApp: te respondemos en 3 días hábiles y la resolvemos en un máximo de 15 días.";
+/** Lo mismo cuando la clienta ya eligió (no hay «opciones anteriores»): Política de devoluciones 3.3, sin parafrasear. */
+const BONIFICACION_33 =
+  "Además puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero " +
+  "(artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor). " +
+  "Pídela por correo o por WhatsApp: te respondemos en 3 días hábiles y la resolvemos en un máximo de 15 días.";
 
-function opcion(o: string, c: Compensacion): string {
-  switch (o) {
-    case "reembolso":
-      return `Reembolso por transferencia de ${pesos(c.monto_de_pago)}${c.monto_de_saldo > 0 ? ` (y ${pesos(c.monto_de_saldo)} vuelven a tu saldo a favor)` : ""}`;
-    case "credito":
-      return `Saldo a favor de ${pesos(c.monto_base)}${c.bono_pct ? `, más ${c.bono_pct} % extra sobre lo que pagaste por la pieza` : ""}`;
-    case "esperar":
-      return "Seguir esperando tu pieza";
-    case "efectivo":
-      return `Efectivo de ${pesos(c.monto_de_pago)}`;
-    case "abonar_saldo":
-      return `Abonar ${pesos(c.monto_base)} a tu saldo pendiente`;
-    default:
-      return o;
+/**
+ * ¿La compensación de esta cancelación desde el panel da derecho a la bonificación (9.4)?
+ * La causa viaja en `datos.causa_cancelacion`; el recordatorio de los 7 y 21 días
+ * (`programar_recordatorios`) solo lleva `compensacion_id`, así que ahí sale de la
+ * etiqueta fija del pedido.
+ */
+function conBonificacion(r: Render, c: Compensacion): boolean {
+  if (c.causa !== "cancelacion_con_pago") return false;
+  let causa = r.datos?.causa_cancelacion;
+  if (typeof causa !== "string" && r.pedido?.cancelado_origen === "panel") {
+    causa = Object.keys(ETIQUETA_CANCELACION_PANEL).find(
+      (k) => ETIQUETA_CANCELACION_PANEL[k] === r.pedido?.motivo_cancelacion,
+    );
   }
+  return typeof causa === "string" && CON_BONIFICACION.has(causa);
 }
 
 function primera(r: Render): Compensacion {
@@ -51,18 +115,50 @@ function primera(r: Render): Compensacion {
   return c;
 }
 
+/**
+ * B4 T9: la oferta de una bonificación (causa «bonificacion», 0048 §5.3). Dice por qué y cuánto, que
+ * es aparte de lo que se devuelve y que va en dinero (saldo a favor solo si ella lo elige). Sin la
+ * línea de la LFPC ni la de 9.4: esta ya es la bonificación.
+ */
+function ofrecerBonificacion(r: Render, c: Compensacion, recordatorio: boolean): Contenido {
+  const supuesto = r.datos?.supuesto ?? c.bonificacion_supuesto;
+  const porque =
+    typeof supuesto === "string" && Object.hasOwn(SUPUESTO_BONIFICACION, supuesto)
+      ? ` ${SUPUESTO_BONIFICACION[supuesto]}`
+      : "";
+  return {
+    asunto: recordatorio
+      ? `Todavía no eliges cómo recibir tu bonificación · ${num(r)}`
+      : `Elige cómo recibir tu bonificación · ${num(r)}`,
+    titulo: recordatorio ? "Te esperamos para elegir" : "Elige cómo recibir tu bonificación",
+    parrafos: sinVacios([
+      `Te damos una bonificación de ${pesos(c.monto_de_pago)}${porque} ${LEY_BONIFICACION}.`,
+      "Es aparte de cualquier reembolso: no se descuenta de lo que te devolvemos.",
+      "Te la pagamos en dinero; solo te la damos como saldo a favor si tú lo eliges.",
+      "Elige en «Mi pedido» una de estas opciones:",
+      ...c.opciones.map((o) => `• ${opcion(o, c)}`),
+      c.opciones.includes("reembolso") &&
+        "Por seguridad, para la transferencia te enviamos un código a este correo. Te la transferimos a más tardar 5 días hábiles después de que confirmes tu cuenta.",
+    ]),
+  };
+}
+
 function ofrecer(r: Render, recordatorio: boolean): Contenido {
   const c = primera(r);
+  if (c.causa === "bonificacion") return ofrecerBonificacion(r, c, recordatorio);
+  const bonificacion = conBonificacion(r, c);
   return {
     asunto: recordatorio ? `Todavía no eliges cómo recibir tu dinero · ${num(r)}` : `Elige cómo recibir tu dinero · ${num(r)}`,
     titulo: recordatorio ? "Te esperamos para elegir" : "Elige cómo recibir tu dinero",
     parrafos: sinVacios([
-      CAUSA[c.causa],
+      causa(c),
       "Elige en «Mi pedido» una de estas opciones:",
       ...c.opciones.map((o) => `• ${opcion(o, c)}`),
-      c.opciones.includes("reembolso") &&
-        "Por seguridad, para un reembolso te enviamos un código a este correo. Te lo transferimos a más tardar 5 días hábiles después de que confirmes tu cuenta.",
-      LFPC,
+      c.opciones.includes("reembolso") && CODIGO_REEMBOLSO,
+      // B4-bis T15 (T&C 4.7): lo recibido de un pedido que un tardío todavía reactiva; lo mismo que
+      // dicen cancelado_plazo y «Mi pedido». `reactivable` se calcula al enviar (_render_aviso).
+      c.causa === "pago_incompleto" && r.pedido?.reactivable === true && ELEGIR_CIERRA_REACTIVAR,
+      bonificacion ? BONIFICACION_94 : LFPC,
     ]),
   };
 }
@@ -70,20 +166,27 @@ function ofrecer(r: Render, recordatorio: boolean): Contenido {
 export const compensacion_ofrecida: Plantilla = (r) => ofrecer(r, false);
 export const compensacion_recordatorio: Plantilla = (r) => ofrecer(r, true);
 
+/**
+ * Un solo correo con todo lo que se devuelve: las compensaciones que nacieron con la cancelación
+ * (revocación, envío que ya no hace falta, lo recibido de un pago incompleto; el render de la 0048
+ * §9 las junta por su creado_en) con sus opciones reales, y el saldo a favor que volvió con su
+ * vigencia (B4 T13, C/H9 y C/H10). La oferta suelta del envío que ya no hace falta la suprime
+ * _premisa_aviso_pedido (0047); lo recibido de un pago incompleto que cierra la revocación nace sin
+ * correo propio (marca saskesita.recibido_sin_aviso, 0048 §10.7). «No habías pagado nada» solo si
+ * no hay ni lo uno ni lo otro.
+ */
 export const cancelaste_tu_compra: Plantilla = (r) => {
-  const cs = r.compensaciones;
-  // Un solo correo con todo lo que se devuelve (revocación + envío que ya no hace falta): _premisa_aviso suprime la oferta suelta.
-  const partes = cs.map((c) =>
-    c.causa === "envio_no_prestado" ? `${pesos(c.monto_base)} del envío que ya no hace falta` : `${pesos(c.monto_base)} de lo que pagaste`,
-  );
+  const dinero = [...lineasDevolucion(r), ...lineasSaldoDevuelto(r)];
   return {
     asunto: `Cancelaste tu compra ${num(r)}`,
     titulo: "Cancelaste tu compra",
     parrafos: sinVacios([
       `Recibimos tu cancelación del pedido ${num(r)}.`,
-      cs.length
-        ? `Te devolvemos ${partes.join(" y ")}. Elige en «Mi pedido»${cs.length > 1 ? ", para cada cantidad," : ""} si lo quieres por transferencia o como saldo a favor. Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.`
-        : "No habías pagado nada, así que no hay nada que devolver. Si ya nos habías transferido, sube tu comprobante en «Mi pedido» o escríbenos, y te lo devolvemos.",
+      ...(dinero.length
+        ? dinero
+        : [
+            "No habías pagado nada, así que no hay nada que devolver. Si ya nos habías transferido, sube tu comprobante en «Mi pedido» o escríbenos, y te lo devolvemos.",
+          ]),
     ]),
   };
 };
@@ -104,21 +207,141 @@ export const devolucion_solicitada: Plantilla = (r) => {
   };
 };
 
-export const devolucion_recibida: Plantilla = (r) => ({
-  asunto: `Recibimos tu devolución · ${num(r)}`,
-  titulo: "Recibimos tu devolución",
-  parrafos: [
-    "Te devolvemos lo que pagaste por esas piezas; elige en «Mi pedido» si lo quieres por transferencia o como saldo a favor.",
-    "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.",
-  ],
-});
+/**
+ * Sin descuento, como siempre. B4 T5 (C/H3; T&C 8.4 y 8.5): con un descuento por daño
+ * demostrable (`datos.descuento_dano`, `datos.motivo_dano`, de _recibir_devolucion) dice cuánto
+ * y por qué, que van las fotos (el trabajador las adjunta), lo que se devuelve y a dónde acudir
+ * si no está de acuerdo. Sin motivo no sale: no se descuenta sin explicar.
+ */
+export const devolucion_recibida: Plantilla = (r) => {
+  const d = r.datos as { descuento_dano?: unknown; motivo_dano?: unknown };
+  const descuento = Number(d.descuento_dano ?? 0);
+  // B4 T13 (C/H9, C/H10): lo que se devuelve, con sus opciones reales, y el saldo a favor repuesto.
+  const dinero = [...lineasDevolucion(r), ...lineasSaldoDevuelto(r)];
+  if (!(descuento > 0)) {
+    return {
+      asunto: `Recibimos tu devolución · ${num(r)}`,
+      titulo: "Recibimos tu devolución",
+      // B4 T6: sin compensación (lo pagado ya estaba comprometido) no promete un reembolso.
+      parrafos: dinero.length ? dinero : [NADA_POR_DEVOLVER],
+    };
+  }
+  const motivo = typeof d.motivo_dano === "string" ? d.motivo_dano.trim() : "";
+  if (!motivo) throw new PlantillaIncompleta("devolucion_recibida: falta el motivo del descuento");
+  return {
+    asunto: `Recibimos tu devolución · ${num(r)}`,
+    titulo: "Recibimos tu devolución",
+    parrafos: sinVacios([
+      `Descontamos ${pesos(descuento)} por daño: ${cerrarFrase(motivo)}`,
+      "Te adjuntamos las fotos del daño.",
+      ...(dinero.length ? dinero : [NADA_POR_DEVOLVER_CON_DESCUENTO]),
+      PROFECO_DESACUERDO,
+    ]),
+  };
+};
+
+/**
+ * B4 T6 (C/H3; T&C 8.4, D2, D3): el rechazo de una devolución (`datos.motivo` de
+ * rechazar_devolucion, 0048 §4.4) dice por qué, que la tienda le regresa sus piezas sin costo y
+ * a dónde acudir. En una reclamación («no_procede») va la explicación de la tienda. Sin un motivo
+ * conocido no sale (se reintenta): no se rechaza sin explicar.
+ */
+export const devolucion_rechazada: Plantilla = (r) => {
+  const d = r.datos as { motivo?: unknown; explicacion?: unknown };
+  const motivo = typeof d.motivo === "string" ? d.motivo : "";
+  if (motivo === "no_procede") {
+    const explicacion = typeof d.explicacion === "string" ? d.explicacion.trim() : "";
+    if (!explicacion) throw new PlantillaIncompleta("devolucion_rechazada: falta la explicación");
+    return {
+      asunto: `Revisamos tu reclamación · ${num(r)}`,
+      titulo: "Revisamos tu reclamación",
+      parrafos: [
+        `Tu reclamación no procede: ${cerrarFrase(explicacion)}`,
+        "Si ya nos mandaste tus piezas, te escribimos por WhatsApp para regresártelas sin costo para ti.",
+        PROFECO_DESACUERDO,
+      ],
+    };
+  }
+  const razon = Object.hasOwn(RECHAZO_DEVOLUCION, motivo) ? RECHAZO_DEVOLUCION[motivo] : null;
+  if (!razon) throw new PlantillaIncompleta(`devolucion_rechazada: motivo desconocido «${motivo}»`);
+  return {
+    asunto: `No pudimos aceptar tu devolución · ${num(r)}`,
+    titulo: "No pudimos aceptar tu devolución",
+    parrafos: [razon, REGRESO_SIN_COSTO, PROFECO_DESACUERDO],
+  };
+};
+
+/**
+ * B4-bis T18 (T&C 7.3, Política 5.1 y la Ayuda): la tienda le manda otra pieza por su reclamación
+ * (reponer_pieza, 0048 §13). Dice qué piezas van, la guía si ya la hay (con `solo_guia`, el aviso
+ * de la guía que llegó después), que el envío lo paga la tienda y que la bonificación de la 9.4
+ * sigue a su alcance («además de la bonificación»). Sin piezas no sale: no se avisa a medias.
+ */
+export const reposicion_enviada: Plantilla = (r) => {
+  const d = r.datos as {
+    piezas?: { producto_nombre?: unknown; variante_desc?: unknown; cantidad?: unknown }[];
+    guia?: unknown;
+    paqueteria?: unknown;
+    solo_guia?: unknown;
+  };
+  const piezas = (Array.isArray(d.piezas) ? d.piezas : [])
+    .filter((x) => typeof x?.producto_nombre === "string" && Number(x.cantidad) > 0)
+    .map(
+      (x) =>
+        `${Number(x.cantidad)} × ${String(x.producto_nombre)}${typeof x.variante_desc === "string" && x.variante_desc ? ` · ${x.variante_desc}` : ""}`,
+    );
+  if (!piezas.length) throw new PlantillaIncompleta("reposicion_enviada: faltan las piezas");
+  const guia = typeof d.guia === "string" && d.guia.trim() ? d.guia.trim() : null;
+  const paqueteria = typeof d.paqueteria === "string" && d.paqueteria ? d.paqueteria : null;
+  const rastreo = guia ? rastreadorDe(paqueteria as Paqueteria | null) : null;
+  const soloGuia = d.solo_guia === true && guia !== null;
+  return {
+    asunto: soloGuia
+      ? `La guía de la pieza que te enviamos · ${num(r)}`
+      : `Te enviamos otra pieza · ${num(r)}`,
+    titulo: soloGuia ? "La guía de tu pieza nueva" : "Te enviamos otra pieza",
+    parrafos: sinVacios([
+      soloGuia
+        ? "Ya salió la pieza que te enviamos por tu reclamación:"
+        : "Por tu reclamación, te enviamos sin costo:",
+      ...piezas,
+      guia
+        ? paqueteria
+          ? `Va por ${nombrePaqueteria(paqueteria)} con la guía ${guia}.`
+          : `Su guía de rastreo es ${guia}.`
+        : "Te mandamos la guía de rastreo en cuanto salga.",
+      ENVIOS_DEL_CAMBIO,
+      BONIFICACION_33,
+    ]),
+    filas: [
+      ...(guia && paqueteria ? ([["Paquetería", nombrePaqueteria(paqueteria)]] as [string, string][]) : []),
+      ...(guia ? ([["Guía", guia]] as [string, string][]) : []),
+      ...(rastreo && guia ? ([["Rastreo", rastreo.url(guia)]] as [string, string][]) : []),
+    ],
+  };
+};
+
+/**
+ * B4-bis T17 (n.º 1; T&C 9.4): la bonificación no es un reembolso. Su registro y su pago se nombran
+ * como bonificación; en efectivo, como una entrega; por Mercado Pago (D12), como un envío a esa cuenta.
+ */
+function tituloBonificacion(c: Compensacion, hecho: boolean): string {
+  if (c.medio_devolucion === "efectivo") {
+    return hecho ? "Te entregamos tu bonificación" : "Registramos la entrega de tu bonificación";
+  }
+  if (c.medio_devolucion === "mercadopago") {
+    return hecho ? "Te enviamos tu bonificación a Mercado Pago" : "Registramos el envío de tu bonificación a Mercado Pago";
+  }
+  return hecho ? "Te transferimos tu bonificación" : "Registramos la transferencia de tu bonificación";
+}
 
 export const reembolso_registrado: Plantilla = (r) => {
   const c = primera(r);
   const monto = pesos(c.monto_transferir ?? c.monto_de_pago);
+  const titulo = c.causa === "bonificacion" ? tituloBonificacion(c, false) : "Registramos tu reembolso";
   return {
-    asunto: `Registramos tu reembolso · ${num(r)}`,
-    titulo: "Registramos tu reembolso",
+    asunto: `${titulo} · ${num(r)}`,
+    titulo,
     parrafos: sinVacios([
       c.medio_devolucion === "efectivo"
         ? `Te entregaremos ${monto} en efectivo. Te escribimos por WhatsApp para acordar el punto y la hora.`
@@ -126,6 +349,7 @@ export const reembolso_registrado: Plantilla = (r) => {
           ? `Te devolveremos ${monto} a la cuenta de Mercado Pago con la que pagaste.`
           : `Te transferiremos ${monto} a la CLABE terminada en ${c.clabe_ultimos4 ?? "····"}.`,
       c.transferir_antes_de && `Lo hacemos a más tardar el ${fecha(c.transferir_antes_de)}.`,
+      conBonificacion(r, c) && BONIFICACION_33,
       "Si no fuiste tú, avísanos.",
     ]),
   };
@@ -134,9 +358,10 @@ export const reembolso_registrado: Plantilla = (r) => {
 export const reembolso_transferido: Plantilla = (r) => {
   const c = primera(r);
   const monto = pesos(c.monto_transferir ?? c.monto_de_pago);
+  const titulo = c.causa === "bonificacion" ? tituloBonificacion(c, true) : "Te devolvimos tu dinero";
   return {
-    asunto: `Te devolvimos tu dinero · ${num(r)}`,
-    titulo: "Te devolvimos tu dinero",
+    asunto: `${titulo} · ${num(r)}`,
+    titulo,
     parrafos: sinVacios([
       c.medio_devolucion === "efectivo"
         ? `Te entregamos ${monto} en efectivo.`
@@ -169,6 +394,7 @@ export const credito_emitido: Plantilla = (r) => {
         ? "Para usarlo, crea una cuenta con el correo de este pedido y reclámalo con el código que te enviamos a ese correo."
         : "Lo usas al pagar un pedido con tu sesión iniciada, marcando «Usar mi saldo a favor».",
       !pendiente && (c.saldo_expira_en ? `Vale hasta el ${dia(c.saldo_expira_en)}. Te lo recordamos 30 días antes.` : "No caduca."),
+      conBonificacion(r, c) && BONIFICACION_33,
     ]),
   };
 };

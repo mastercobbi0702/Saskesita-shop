@@ -37,6 +37,10 @@ const MENSAJES = {
   MONTO_INSUFICIENTE: "El monto no alcanza.",
   REFERENCIA_REPETIDA: "Esa referencia ya se registró en otro pago.",
   NO_REACTIVABLE: "Este pedido ya no se puede reactivar.",
+  // B4 T14 (0048 §10.3; T&C 4.7): ya se le devolvió lo que llegó de un pago incompleto; para
+  // reactivar, lo recibido en total menos lo devuelto debe cubrir el pago.
+  RECIBIDO_YA_DEVUELTO:
+    "Ya se le devolvió lo que transfirió antes de cancelar. Para reactivar, el monto recibido debe ser todo lo que llegó de este pago y, sin lo devuelto, cubrirlo; si no alcanza, usa «Registrar el pago y compensar».",
   SIN_STOCK: "No hay suficiente inventario de alguno de los productos.",
   SIN_STOCK_TARDIO: "Las piezas de este pedido ya no están disponibles.",
   // Sirve a dos casos opuestos: el cobro del panel (no hay pago que cobrar) y «Ya lo recibí» (sí queda uno).
@@ -45,6 +49,11 @@ const MENSAJES = {
   COMPROBANTE_POR_REVISAR: "Hay un comprobante por revisar en este pedido.",
   CONSTANCIA_REQUERIDA: "Falta la constancia: medio, fecha y una nota.",
   MOTIVO_INVALIDO: "Elige un motivo de la lista.",
+  // B4 T13 (0048 §2.3, §3.1 y §9.2): las notas dicen qué falló (antes caían en MOTIVO_INVALIDO).
+  NOTA_REGRESO_INVALIDA: "Escribe qué pasó con el paquete (de 5 a 300 letras).",
+  NOTA_INTERNA_LARGA: "La nota interna puede tener hasta 500 caracteres.",
+  // B4-bis T17 (0048 §5.3): la nota de la bonificación, de más de 500.
+  NOTA_LARGA: "La nota puede tener hasta 500 caracteres.",
   HORAS_FUERA_DE_RANGO: "Las horas están fuera del rango permitido.",
   // Ampliar plazos (decisiones D-A y D-C del usuario, 2026-11-30; 3i agrega las horas que quedan).
   TOPE_AMPLIACION: "Este pago ya no admite más ampliación: el tope es de 7 días (168 h) en total.",
@@ -145,6 +154,53 @@ const MENSAJES = {
   NO_ES_PREVENTA: "Este producto no está en preventa.",
   FECHA_INVALIDA: "La fecha estimada tiene que ser posterior a hoy.",
   NO_ESTA_EN_FILA: "Ese pedido ya no está esperando esta pieza en la fila.",
+  // B2 «antes de encender» (0046): checkout, contra entrega y catálogo.
+  PRECIO_CAMBIO: "El total de tu pedido cambió; revisa tu resumen antes de confirmar.",
+  TELEFONO_REQUERIDO: "Para pago contra entrega necesitamos tu WhatsApp (10 dígitos).",
+  PAIS_ORIGEN_REQUERIDO: "Para publicar el producto, escribe su país de origen.",
+  // B3 «antes de encender» (0047): la marca «Me escribió a tiempo» (solo el panel la ve).
+  PAGO_CON_INTENTOS:
+    "La clienta todavía puede subir comprobantes desde el sitio; esto solo se marca cuando ya no puede subir más (3 rechazos u 8 comprobantes).",
+  ESCRIBIO_FUERA_DE_PLAZO: "Solo se marca si te escribió antes de que venciera su plazo.",
+  ESCRIBIO_ANTES_DEL_PEDIDO: "La hora del mensaje es anterior al pedido; revisa la fecha y la hora.",
+  // B3 (0047): «Cerrar sin aviso» solo en pagos tardíos (solo el panel lo ve).
+  SOLO_TARDIOS:
+    "«Cerrar sin aviso» solo se usa en pagos tardíos. En un pedido abierto, rechaza el comprobante: la clienta recibe el motivo y 48 horas más.",
+  // B3 (0047): fecha de la transferencia al reactivar o compensar (solo el panel lo ve).
+  FALTA_FECHA_TRANSFERENCIA: "Escribe la fecha de la transferencia (la de tu estado de cuenta).",
+  FECHA_TRANSFERENCIA_INVALIDA: "La fecha de la transferencia no puede ser anterior al pedido ni posterior a hoy.",
+  // B3-bis T22 (0047 §5): el faltante de «monto incompleto» (solo el panel lo ve).
+  // B4-bis T15: tampoco más de lo que ya faltaba si lo recibido ya se le ofreció (0048 §10.0).
+  FALTANTE_INVALIDO:
+    "Lo que falta debe ser mayor que cero, menor que el total del pago y no más de lo que faltaba antes: cuenta todo lo que llegó, también lo que ya se le devolvió.",
+  // B4 «antes de encender» (0048): inventario, cancelación en camino, devoluciones y bonificación.
+  STOCK_APARTADO: "No puedes dejar menos piezas de las que ya están apartadas en pedidos abiertos.",
+  STOCK_INSUFICIENTE: "No hay tantas piezas para quitar; recarga y revisa el inventario.",
+  DELTA_INVALIDO: "Escribe una cantidad distinta de cero y con el signo que corresponde al motivo.",
+  DESCUENTO_EXCEDE_TOPE: "El descuento pasa del tope permitido para esas piezas.",
+  DESCUENTO_INVALIDO: "Escribe un descuento mayor que cero.",
+  MOTIVO_DANO_INVALIDO: "Describe el daño con 10 a 300 caracteres.",
+  // B4 T6 (0048 §4.4): la explicación de una reclamación que no procede (la lee la clienta).
+  EXPLICACION_INVALIDA: "Explica por qué no procede con 10 a 300 caracteres; la clienta lo lee en su correo.",
+  FOTOS_REQUERIDAS: "Sube de 1 a 4 fotos del daño (PNG, JPG o WEBP de hasta 4 MB).",
+  CAUSA_NO_APLICA: "Esa causa no aplica en el estado actual del pedido.",
+  BONIFICACION_FUERA_DE_RANGO:
+    "La bonificación debe ser de al menos el 20 % de lo pagado y no más de lo pagado.",
+  REGRESO_NO_PENDIENTE: "Este pedido no tiene un paquete pendiente de volver.",
+  EXISTENCIA_NO_ENVIADA: "Las piezas de existencia todavía no salen.",
+  // B4 T10 (0048 §3.1): cancelar con lo de existencia fuera y su devolución abierta (solo el panel lo ve).
+  DEVOLUCION_ABIERTA:
+    "La clienta tiene una devolución abierta de este pedido. Márcala como recibida o recházala en Reembolsos antes de cancelar.",
+  // B4 T7 (C/H4; T&C 10.7): lo arma la acción del panel, no la BD (solo el panel lo ve).
+  CAMBIO_A_SALDO:
+    "La clienta cambió a saldo a favor; no transfieras ni entregues el efectivo. Si ya se lo diste, escríbele por WhatsApp para resolverlo.",
+  // B4-bis T18 (0048 §13; T&C 7.3): reponer la pieza de una reclamación (solo el panel lo ve).
+  REPOSICION_NO_APLICA:
+    "Solo se repone la pieza de una reclamación abierta (defecto, faltante, pieza distinta o paquete perdido) de un pedido enviado o entregado y sin cancelar.",
+  PIEZAS_REPOSICION_INVALIDAS: "Elige qué piezas de la reclamación repones y cuántas (de 1 a las que compró).",
+  GUIA_INVALIDA: "La guía debe tener de 3 a 60 caracteres.",
+  // Lo arma la acción del panel con el STOCK_INSUFICIENTE de reponer_pieza.
+  SIN_PIEZA_PARA_REPONER: "No hay pieza para reponer: ofrece el reembolso.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

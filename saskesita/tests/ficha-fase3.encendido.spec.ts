@@ -38,6 +38,9 @@ test.describe("E2E · ficha y carrito con la tienda encendida (3h)", () => {
     await expect(bloque.getByText(PROVEEDOR_PRUEBA.correo, { exact: false })).toBeVisible();
     await expect(bloque.getByRole("list", { name: "Cómo funciona tu preventa" }).getByRole("listitem")).toHaveCount(5);
     await expect(page.getByText(/Producto en preventa/)).toHaveCount(0);
+    // D/H12: la preventa no se paga contra entrega (la BD lo rechaza): la ficha no lo ofrece.
+    await expect(page.getByText(/puedes\s+pagar contra entrega/)).toHaveCount(0);
+    await expect(page.getByText(/Pago seguro: transferencia$/)).toBeVisible();
     // AA (contraste y estructura) del bloque nuevo.
     const axe = await new AxeBuilder({ page })
       .include('section[aria-labelledby="preventa-ficha"]')

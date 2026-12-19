@@ -1,8 +1,9 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import { errorAlPublicar } from "@/lib/productos/publicar";
 import { createClient } from "@/lib/supabase/server";
+import { codigoDe, mensajeDeError } from "@/lib/errores/codigos";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
 import { validarProducto as validarDatosProducto } from "@/lib/productos/validar";
@@ -21,7 +22,7 @@ import {
 /**
  * Server Actions del alta y edición de productos (catálogo del panel).
  *
- * El admin autenticado escribe gracias a las políticas RLS `*_admin_all`
+ * La administradora escribe gracias a las políticas RLS `*_escribe_administradora`
  * (no se usa service_role). Aun así, cada acción valida primero que quien la
  * invoca sea personal administrativo, y traduce los errores de la base a
  * mensajes claros para el cliente.
@@ -109,8 +110,6 @@ export async function generarSlug(texto: string): Promise<string> {
 
 /** Código Postgres de violación de UNIQUE. */
 const ERR_UNIQUE = "23505";
-/** check_violation: p. ej. dejar menos stock que lo apartado (0017). */
-const ERR_CHECK = "23514";
 
 /**
  * Valida la entrada del producto con las reglas de la fase 3
@@ -321,7 +320,7 @@ export async function crearProductoAction(
 
   // El catálogo público está cacheado (unstable_cache); invalidamos para que el
   // producto nuevo aparezca de inmediato y no en hasta 60 s.
-  revalidateTag("productos", "max");
+  updateTag("productos");
   return { ok: true, id: productoId };
 }
 
@@ -364,7 +363,8 @@ export async function actualizarProductoAction(
   if (!espejo.ok) return { ok: false, error: espejo.error };
 
   // Spec panel-hoy §6: no pasa a activo sin foto ni país de origen. Si ya estaba
-  // activo se deja editar (sale en «Hoy» hasta que se complete).
+  // activo se deja editar sin foto (sale en «Hoy» hasta que se complete), pero no
+  // sin país (A/H13; con la tienda encendida la BD también lo exige, 0046).
   const { data: previo, error: errPrevio } = await supabase
     .from("productos")
     .select("estado")
@@ -549,11 +549,14 @@ export async function actualizarProductoAction(
           p_nota: "ajuste_manual_editor",
         });
         if (errInv) {
+          // La 0048 ya no recorta a 0: si la resta no cabe (se vendió con el
+          // editor abierto) o deja menos de lo apartado, avisa con su código.
+          const codigo = codigoDe(errInv.message);
           return {
             ok: false,
             error:
-              errInv.code === ERR_CHECK
-                ? "No puedes dejar menos piezas de las que ya están apartadas en pedidos abiertos."
+              codigo === "STOCK_APARTADO" || codigo === "STOCK_INSUFICIENTE"
+                ? mensajeDeError(codigo)
                 : "No se pudo actualizar el inventario.",
           };
         }
@@ -600,6 +603,6 @@ export async function actualizarProductoAction(
   }
 
   // Invalida la caché del catálogo público para reflejar los cambios al instante.
-  revalidateTag("productos", "max");
+  updateTag("productos");
   return { ok: true };
 }

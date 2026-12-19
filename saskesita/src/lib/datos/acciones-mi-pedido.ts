@@ -13,6 +13,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { updateTag } from "next/cache";
 import { after } from "next/server";
 import {
   fijarCookieAcceso,
@@ -373,21 +374,28 @@ export async function cancelarCompraAction(
     p_item_ids: itemIds?.length ? itemIds : null,
   });
   if (!r.ok) return r;
+  // B2 T13 (CAT-10/2): las piezas vuelven al inventario; el catálogo las ofrece ya.
+  updateTag("productos");
   avisar();
   return { ok: true, total: r.d.total === true };
 }
 
-/** «Quiero devolverlo» del pedido completo (después del envío). */
+/**
+ * «Quiero devolverlo» del pedido completo (después del envío, `itemIds` vacío) o «Quiero
+ * devolverlas» de las piezas de existencia de un mixto atrasado (B4 T10, C/H8): las que trae
+ * `devolver_existencia.item_ids`. La BD decide qué piezas valen.
+ */
 export async function solicitarDevolucionAction(
   numero: string,
   codigo: string | null,
+  itemIds: string[] | null = null,
 ): Promise<Resultado<{ enviarAntesDe: string | null }>> {
   await exigirMismoOrigen();
   if (!(await limitePorIp("canje", 10, 900))) return DEMASIADOS;
   const r = await llamar("solicitar_devolucion", {
     ...(await acceso(numero)),
     p_codigo: codigo?.trim() || null,
-    p_item_ids: null,
+    p_item_ids: itemIds?.length ? itemIds : null,
   });
   if (!r.ok) return r;
   avisar();
@@ -397,7 +405,11 @@ export async function solicitarDevolucionAction(
   };
 }
 
-/** «Ya lo recibí»: fija la entrega y abre la ventana de 5 días hábiles. */
+/**
+ * «Ya lo recibí»: fija la entrega y abre la ventana de 5 días hábiles. En un mixto atrasado con lo
+ * de existencia ya enviado es «Ya las recibí» (B4 T10): fija `existencia_entregada_en` y el pedido
+ * sigue esperando la preventa.
+ */
 export async function confirmarRecibidoAction(
   numero: string,
 ): Promise<Resultado<{ devolverHasta: string | null }>> {

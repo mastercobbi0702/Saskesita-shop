@@ -1,0 +1,1358 @@
+# Antes de encender · guía de producción de las migraciones 0045 a 0050
+
+Es la única guía de la cadena «antes de encender» (rama `fix/antes-de-encender`, un solo PR en borrador). Cada migración tiene su sección con lo que hace, las lecturas previas, la verificación y la reversa. Cada bloque agrega la suya al cerrar (0046 a 0050), y el último agrega la lista de la Etapa B.
+
+- **Quién la corre:** el usuario, con un solo script, `.superpowers/scripts/antes-de-encender.sh`. Hace el respaldo, las previas, la aplicación y la verificación de cada migración, en orden, y se detiene en el primer fallo. Lo escribe y lo ensaya en local el bloque B7. Claude no se conecta a producción. Las consultas de esta guía son las que corre ese script; también sirven a mano en el SQL Editor de Supabase y son de solo lectura, salvo donde se diga otra cosa.
+- **Orden:** primero el SQL y después el código. El PR se fusiona una sola vez, después de verificar la 0050.
+- **Hoy:** en producción solo hay una administradora, no hay clientas y la tienda web sigue apagada. `version_esquema()` se queda en 36: ninguna migración de la cadena enciende nada.
+
+---
+
+## §0045 · Acceso y seguridad
+
+Archivos: `saskesita/supabase/migrations/0045_acceso_y_seguridad.sql` y su reversa, `saskesita/supabase/reversa/reversa-0045.sql`.
+
+### Qué hace
+
+**§1 · Cada rol del personal lee y escribe solo lo suyo.** Hasta la 0044, las políticas `*_admin_all` (0005, 0024 y 0038) y las de las fotos del catálogo (0009) usaban `es_admin()`, que acepta a cualquier integrante activo del personal. Con su sesión, la auxiliar y el almacén podían crear cupones, subir puntos, cambiar precios y existencias y leer los datos de todas las clientas. El almacén también leía pagos y comprobantes. Desde la 0045:
+
+| Datos | Administradora | Auxiliar | Almacén |
+|---|---|---|---|
+| Catálogo: categorías, productos, variantes, inventario, fabricantes y series | lee y escribe | lee | lee |
+| Cupones, promociones, reglas de descuento y membresías | lee y escribe | — | — |
+| Boletín (`suscriptores`) | lee y borra | — | — |
+| Clientas, direcciones, puntos y saldo a favor | lee | — | — |
+| Pedidos, pagos, renglones, comprobantes y auditoría de pedidos | lee y cambia pedidos | lee y cambia pedidos | — |
+| Eventos de Mercado Pago | lee | — | — |
+| Fotos del catálogo (Storage `productos`) | sube, cambia y borra | — | — |
+
+- Nadie del personal escribe directo en el dinero ni en los datos personales de las clientas: eso va por las funciones de la base, que revisan el rol.
+- Existencias: la auxiliar y el almacén no las escriben directo; las ajustan con `ajustar_inventario` (pantalla Inventario), que revisa que sean del personal. La administradora además las escribe directo, como el resto del catálogo (por ejemplo, al crear un producto).
+- «Cambia pedidos» es la política nueva `pedidos_update_personal` (UPDATE). La 0037 (`_pedidos_escritura_directa`) la limita a mover el estado según la matriz, la paquetería y la guía. No hay INSERT ni DELETE.
+- Boletín: el alta va solo por la función `suscribir_boletin`. `anon` pierde todo permiso sobre la tabla y `authenticated` pierde INSERT y UPDATE.
+- Cada integrante del personal sigue viendo su propia ficha y sus propias direcciones, como cualquier clienta.
+
+**§2 · `soy_personal()`.** Dice si la sesión es de alguien del personal activo, sin mirar el nivel de la verificación en dos pasos. Decide a dónde va alguien al entrar (/panel o /cuenta), también con el código pendiente. No da permisos: las políticas siguen con `es_admin()` y `es_personal()`, que piden el código en cuanto hay un factor. Solo la ejecutan `authenticated` y `service_role`.
+
+**§3 · «Mis direcciones».** El trigger `trg_pedidos_guardar_direccion` (AFTER INSERT en `pedidos`) guarda el domicilio de cada compra con cuenta:
+
+- no guarda puntos de entrega;
+- no duplica: compara la calle sin mayúsculas ni espacios de sobra, y el código postal;
+- guarda hasta 10, y la primera queda como principal;
+- si falta un dato no guarda nada, y la compra entra igual;
+- no rellena pedidos viejos.
+
+Nadie puede llamar desde fuera a su función, `_pedidos_guardar_direccion()`. La clienta borra una dirección con «Quitar» en Mis datos.
+
+No redefine ninguna función existente.
+
+**Con el código viejo todavía desplegado** no se rompe nada, porque hoy solo existe la administradora.
+
+**Si el código llegara antes que el SQL,** `soy_personal()` no existiría y la tienda web lo aguanta: el personal cae en /cuenta al entrar (puede abrir /panel a mano) y `ENFORCE_2FA` no actúa. Por eso el SQL va primero.
+
+**Lo que cambia en la tienda web con el código de este bloque:**
+
+- Seguridad (`/panel/seguridad/2fa`) abre para los 3 roles.
+- `/verificar-2fa` regresa solo a rutas internas y tiene botón para salir.
+- Los mensajes de entrar, registrarse y cambiar la contraseña dicen qué pasó, y el formulario ya no borra lo escrito.
+- `/login?error=auth` explica que el enlace venció.
+- «Cerrar sesión» cierra solo ese aparato, y cambiar la contraseña cierra todos.
+- Mi cuenta muestra solo lo propio, también al personal.
+- Mis direcciones tiene «Quitar».
+
+### Previas (solo lectura)
+
+**a) Lo que la 0045 necesita.** Esperado: `true | true | true | true | true`.
+
+```sql
+select to_regprocedure('public.es_personal(public.rol_admin[])') is not null as es_personal,
+       to_regclass('public.fabricantes') is not null as fabricantes,
+       to_regprocedure('public.tareas_hoy()') is not null as tareas_hoy,
+       to_regprocedure('public.preventa_resumen(uuid[])') is not null as preventa_resumen,
+       to_regprocedure('public.buscar_catalogo(jsonb)') is not null as buscar_catalogo;
+```
+
+Si alguna sale en `false`, **detente**: falta una migración de la Etapa A.
+
+**b) Todavía no se aplicó.** Esperado: `true | true | 0044`.
+
+```sql
+select to_regprocedure('public.soy_personal()') is null as sin_soy_personal,
+       not exists (select 1 from pg_trigger where tgname = 'trg_pedidos_guardar_direccion') as sin_trigger,
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+```
+
+Si sale `false | false | 0045`, la 0045 ya está aplicada: pasa a la verificación.
+
+**c) El personal de hoy (informativo).** Esperado: una sola fila, la administradora, activa.
+
+```sql
+select ua.rol, ua.activo,
+       (select count(*) from auth.mfa_factors f
+         where f.user_id = ua.auth_user_id and f.status = 'verified') as factores
+  from public.usuarios_admin ua order by ua.rol;
+```
+
+### Aplicar
+
+Lo hace `antes-de-encender.sh`: respaldo del día, previas y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada de la 0045. Registra la versión `0045` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable: si se corre dos veces, el resultado es el mismo.
+
+### Verificación (solo lectura)
+
+**1. Políticas.** Compara **todas** las políticas de las 22 tablas que tocó la 0045, y las de Storage que nombran el depósito `productos` (las fotos del catálogo), con la lista esperada, sin importar cómo se llamen. Esperado: **ninguna fila**. Cada fila dice qué política falta, sobra o tiene otro comando. Una que sobra puede ser una creada a mano en el panel de Supabase: revísala antes de seguir. La lista vale justo después de la 0045; si una migración posterior de la cadena agrega políticas a estas tablas, su sección lo dice.
+
+```sql
+with esperadas(tabla, politica, cmd) as (values
+  ('categorias', 'categorias_admin_all', 'SELECT'),
+  ('categorias', 'categorias_escribe_administradora', 'ALL'),
+  ('categorias', 'categorias_select_publico', 'SELECT'),
+  ('productos', 'productos_admin_all', 'SELECT'),
+  ('productos', 'productos_escribe_administradora', 'ALL'),
+  ('productos', 'productos_select_activos', 'SELECT'),
+  ('variantes', 'variantes_admin_all', 'SELECT'),
+  ('variantes', 'variantes_escribe_administradora', 'ALL'),
+  ('variantes', 'variantes_select_de_productos_activos', 'SELECT'),
+  ('inventario', 'inventario_admin_all', 'SELECT'),
+  ('inventario', 'inventario_escribe_administradora', 'ALL'),
+  ('inventario', 'inventario_select_de_productos_activos', 'SELECT'),
+  ('fabricantes', 'fabricantes_admin_all', 'SELECT'),
+  ('fabricantes', 'fabricantes_escribe_administradora', 'ALL'),
+  ('fabricantes', 'fabricantes_select_publico', 'SELECT'),
+  ('franquicias', 'franquicias_admin_all', 'SELECT'),
+  ('franquicias', 'franquicias_escribe_administradora', 'ALL'),
+  ('franquicias', 'franquicias_select_publico', 'SELECT'),
+  ('cupones', 'cupones_admin_all', 'ALL'),
+  ('promociones', 'promociones_admin_all', 'ALL'),
+  ('reglas_descuento', 'reglas_descuento_admin_all', 'ALL'),
+  ('membresias', 'membresias_admin_all', 'ALL'),
+  ('suscriptores', 'suscriptores_lee_administradora', 'SELECT'),
+  ('suscriptores', 'suscriptores_borra_administradora', 'DELETE'),
+  ('clientes', 'clientes_admin_all', 'SELECT'),
+  ('clientes', 'clientes_select_propio', 'SELECT'),
+  ('clientes', 'clientes_insert_propio', 'INSERT'),
+  ('clientes', 'clientes_update_propio', 'UPDATE'),
+  ('direcciones', 'direcciones_admin_all', 'SELECT'),
+  ('direcciones', 'direcciones_select_propias', 'SELECT'),
+  ('direcciones', 'direcciones_insert_propias', 'INSERT'),
+  ('direcciones', 'direcciones_update_propias', 'UPDATE'),
+  ('direcciones', 'direcciones_delete_propias', 'DELETE'),
+  ('cuenta_puntos', 'cuenta_puntos_admin_all', 'SELECT'),
+  ('cuenta_puntos', 'cuenta_puntos_select_propia', 'SELECT'),
+  ('movimientos_puntos', 'movimientos_puntos_admin_all', 'SELECT'),
+  ('movimientos_puntos', 'movimientos_puntos_select_propios', 'SELECT'),
+  ('saldos_a_favor', 'saldos_a_favor_admin_all', 'SELECT'),
+  ('saldos_a_favor', 'saldos_select_propios', 'SELECT'),
+  ('pedidos', 'pedidos_admin_all', 'SELECT'),
+  ('pedidos', 'pedidos_update_personal', 'UPDATE'),
+  ('pedidos', 'pedidos_select_propios', 'SELECT'),
+  ('pagos', 'pagos_admin_all', 'SELECT'),
+  ('pagos', 'pagos_select_propios', 'SELECT'),
+  ('pedido_items', 'pedido_items_admin_all', 'SELECT'),
+  ('pedido_items', 'pedido_items_select_propios', 'SELECT'),
+  ('comprobantes', 'comprobantes_admin_all', 'SELECT'),
+  ('comprobantes', 'comprobantes_select_propios', 'SELECT'),
+  ('comprobantes', 'comprobantes_insert_propios', 'INSERT'),
+  ('auditoria_pedidos', 'auditoria_pedidos_select_admin', 'SELECT'),
+  ('mp_eventos_webhook', 'mp_eventos_webhook_select_admin', 'SELECT'),
+  ('objects', 'productos_img_admin_insert', 'INSERT'),
+  ('objects', 'productos_img_admin_update', 'UPDATE'),
+  ('objects', 'productos_img_admin_delete', 'DELETE')
+), reales as (
+  select tablename::text as tabla, policyname::text as politica, cmd::text as cmd
+    from pg_policies
+   where (schemaname = 'public'
+          and tablename in (select e.tabla from esperadas e where e.tabla <> 'objects'))
+      or (schemaname = 'storage' and tablename = 'objects'
+          and coalesce(qual, '') || ' ' || coalesce(with_check, '') ~ '''productos''')
+)
+select coalesce(e.tabla, r.tabla) as tabla, coalesce(e.politica, r.politica) as politica,
+       case when r.politica is null then 'falta'
+            when e.politica is null then 'sobra'
+            else 'es ' || r.cmd || ', se esperaba ' || e.cmd end as problema
+  from esperadas e
+  full join reales r on r.tabla = e.tabla and r.politica = e.politica
+ where e.politica is null or r.politica is null or e.cmd <> r.cmd
+ order by 1, 2;
+```
+
+**1b. Invariante: nadie del personal escribe con `es_admin()`.** Es el invariante de seguridad de la 0045. `es_admin()` acepta a cualquier integrante activo del personal, así que ninguna política de escritura (todo lo que no es SELECT) de `public` ni de Storage debe usarla. Revisa las condiciones, no los nombres: ve también una política creada a mano con cualquier nombre. Esperado: **ninguna fila**.
+
+```sql
+select schemaname, tablename, policyname, cmd
+  from pg_policies
+ where schemaname in ('public', 'storage') and cmd <> 'SELECT'
+   and (coalesce(qual, '') ~ 'es_admin\(\)' or coalesce(with_check, '') ~ 'es_admin\(\)')
+ order by 1, 2, 3;
+```
+
+**2. Funciones nuevas y sus permisos.** Esperado: `true | false | true | false`.
+
+```sql
+select to_regprocedure('public.soy_personal()') is not null as existe,
+       has_function_privilege('anon', 'public.soy_personal()', 'execute') as anon,
+       has_function_privilege('authenticated', 'public.soy_personal()', 'execute') as authenticated,
+       has_function_privilege('authenticated', 'public._pedidos_guardar_direccion()', 'execute') as trigger_desde_fuera;
+```
+
+**3. El trigger.** Esperado: una fila, `trg_pedidos_guardar_direccion | O`.
+
+```sql
+select tgname, tgenabled from pg_trigger
+ where tgrelid = 'public.pedidos'::regclass and tgname = 'trg_pedidos_guardar_direccion';
+```
+
+**4. Permisos del boletín.** Esperado: `false | false | false | false`.
+
+```sql
+select has_table_privilege('anon', 'public.suscriptores', 'select') as anon_lee,
+       has_table_privilege('anon', 'public.suscriptores', 'insert') as anon_crea,
+       has_table_privilege('authenticated', 'public.suscriptores', 'insert') as clienta_crea,
+       has_table_privilege('authenticated', 'public.suscriptores', 'update') as clienta_cambia;
+```
+
+**5. Nada se encendió.** `select public.version_esquema();` da `36`.
+
+**6. Invariantes del dinero (pedido confiable).** No es el invariante de la 0045 (ese es el 1b): revisa que pedidos, pagos y existencias apartadas cuadren (I1 a I9, runbook 0036). Va aquí porque la 0045 agrega un trigger a `pedidos`. Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**.
+
+En la pila local salen 2 filas I4 que vienen de antes de la 0045 y que la 0045 no cambia: las variantes `c1000000-0000-0000-0000-000000000002` y `c1000000-0000-0000-0000-000000000008`, con «reservado 0, esperado 1». Son de los pedidos de ejemplo #1002 y #1005 de `0003_seed.sql`.
+
+### Después del SQL: Supabase y Vercel (lo hace el usuario)
+
+Claude pasa en el chat las direcciones exactas de cada pantalla.
+
+1. **Supabase → Authentication → Multi-Factor:** confirmar que TOTP (la aplicación de autenticación) está habilitado.
+2. **Supabase → Authentication → Emails → Templates.** Así el enlace del correo sirve aunque se abra en otro aparato. El callback ya acepta `token_hash`, así que este paso puede ir antes o después del despliegue.
+   - «Confirm signup»: pegar `saskesita/supabase/templates/confirmacion.html`, con el asunto «Confirma tu cuenta en Saskesita».
+   - «Reset password»: pegar `saskesita/supabase/templates/recuperacion.html`, con el asunto «Cambia tu contraseña de Saskesita».
+3. **Supabase → Authentication → URL Configuration:**
+   - Site URL: `https://saskesitashop.com.mx`.
+   - Redirect URLs debe incluir `https://saskesitashop.com.mx/auth/callback`.
+4. **Fusionar el PR** (lo hace el usuario, después de verificar la 0050) y esperar a que Vercel publique.
+5. **La dueña activa su verificación en dos pasos** en `https://saskesitashop.com.mx/panel/seguridad/2fa`. Después cierra sesión y vuelve a entrar: le debe pedir el código.
+6. **Vercel → Settings → Environment Variables:** `ENFORCE_2FA` = `1`, solo en Production, y volver a desplegar. Desde ahí, el personal sin factor es llevado a Seguridad antes de usar el panel. Para los 3 roles se probó que no queda en un bucle.
+
+### Si la dueña pierde su teléfono
+
+No hay pantalla para esto (decisión 4 del bloque). Se hace a mano en Supabase, con una de estas dos opciones:
+
+- **En la pantalla de Supabase:** Authentication → Users → la usuaria → quitar su factor de verificación en dos pasos («Remove MFA factor»; el nombre exacto del botón puede cambiar).
+- **En el SQL Editor** (esto sí escribe). Cambia `<correo>` por el de la dueña; da igual si lo escribes con mayúsculas.
+
+  1. Confirma que es su cuenta. Esperado: una fila, con su correo.
+
+     ```sql
+     select id, email from auth.users where lower(email) = lower('<correo>');
+     ```
+  2. Cierra todas sus sesiones (también la que haya quedado abierta en el teléfono perdido) y quita su factor. Sus datos no se tocan. Esperado: una fila, `sesiones_cerradas | factores_quitados`, con `factores_quitados` en 1 o más. Las sesiones pueden ser 0 si no tenía ninguna abierta. Si `factores_quitados` sale en 0, ya no tenía factor o el correo no es el del paso 1.
+
+     ```sql
+     with cuenta as (select id from auth.users where lower(email) = lower('<correo>')),
+          sesiones as (delete from auth.sessions where user_id in (select id from cuenta) returning 1),
+          factores as (delete from auth.mfa_factors where user_id in (select id from cuenta) returning 1)
+     select (select count(*) from sesiones) as sesiones_cerradas,
+            (select count(*) from factores) as factores_quitados;
+     ```
+
+Después entra con su contraseña en el teléfono nuevo. Con `ENFORCE_2FA=1`, el panel la lleva a Seguridad para activar el factor otra vez. Si cree que alguien más vio su contraseña, la cambia en «¿Olvidaste tu contraseña?».
+
+### Alta y baja de personal
+
+No hay pantalla para esto (decisión 5 del bloque). Se hace con SQL en el SQL Editor (estas consultas sí escriben). Ya se probó que nadie del personal puede subirse de rol ni darse de alta solo, y que una baja surte efecto en la siguiente página que abra.
+
+**Alta:**
+
+1. La persona se crea su cuenta en `https://saskesitashop.com.mx/registro` con su correo y confirma el correo.
+2. Se le da su rol: `'auxiliar'` o `'almacen'`, porque `'administradora'` es solo para la dueña. El correo se compara sin mayúsculas. Esperado: una fila con su nombre, su correo, el rol y `activo` en `true`. Si no sale ninguna fila (en psql, `INSERT 0 0`), no hay una cuenta con ese correo: revisa que ya se haya registrado y que el correo esté bien escrito. Si sale «duplicate key», ya es del personal: usa el cambio de rol de abajo.
+
+   ```sql
+   insert into public.usuarios_admin (auth_user_id, nombre, email, rol, activo)
+   select id, '<Nombre>', email, 'auxiliar', true from auth.users where lower(email) = lower('<correo>')
+   returning nombre, email, rol, activo;
+   ```
+3. Cierra sesión y vuelve a entrar: cae en el panel con su menú. Con `ENFORCE_2FA=1`, primero la lleva a Seguridad para activar su verificación en dos pasos.
+
+**Baja.** Esperado: una fila con su correo, su rol y `activo` en `false`. Si no sale ninguna fila (en psql, `UPDATE 0`), ese correo no es del personal o está mal escrito.
+
+```sql
+update public.usuarios_admin set activo = false
+ where auth_user_id = (select id from auth.users where lower(email) = lower('<correo>'))
+returning email, rol, activo;
+```
+
+Para reactivarla se usa la misma consulta con `activo = true`. Para cambiarle el rol se usa `set rol = 'almacen'` (o `'auxiliar'`). Su cuenta de clienta sigue existiendo: con la baja solo deja de ser del personal.
+
+### Reversa
+
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Si solo se revierte la base con el código nuevo publicado, `soy_personal()` deja de existir y el personal cae en /cuenta al entrar.
+
+- La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 a la 0045. La 0045 va al final: cada reversa exige que la siguiente migración ya esté revertida.
+- `reversa-0045.sql` regresa las políticas y los permisos de antes:
+  - las `*_admin_all` vuelven a `es_admin()`, con FOR ALL o solo lectura según estaban;
+  - vuelve `suscriptores_admin_all` con sus permisos para `anon` y `authenticated`;
+  - las de las fotos vuelven a como las dejó la 0009.
+- Borra `soy_personal()`, el trigger y su función. Las direcciones que ya se guardaron se quedan, porque son datos de la clienta.
+- Es re-ejecutable.
+
+**Verificación tras la reversa.** Esperado: `true | true | true`.
+
+```sql
+select to_regprocedure('public.soy_personal()') is null as sin_soy_personal,
+       not exists (select 1 from pg_trigger where tgname = 'trg_pedidos_guardar_direccion') as sin_trigger,
+       exists (select 1 from pg_policies
+                where tablename = 'suscriptores' and policyname = 'suscriptores_admin_all') as boletin_como_antes;
+```
+
+### Ensayo en local
+
+Pila local desde cero con `supabase db reset` (0001 a 0045):
+
+- La 0045 se aplicó dos veces seguidas, después la reversa y después otras dos veces. `tests/integracion/reversa-0045.test.ts` prueba que la reversa regresa las políticas de antes y que la 0045 las deja igual otra vez.
+- `tests/integracion/runbook-0045.test.ts` corre en esa pila las consultas 1 a 4 de la verificación tal como están escritas aquí. Dan lo esperado, y la 1 y la 1b ven una política de más con cualquier nombre (la prueba la crea en una transacción que se deshace).
+- Las previas a y b (con la 0045 ya aplicada, la b da `false | false | 0045`) y la verificación 5 se corrieron a mano y dieron lo esperado. La c, que es informativa, da las 4 cuentas de prueba del personal. La 6 da las 2 filas I4 de los pedidos de ejemplo descritas arriba.
+- Las consultas del teléfono perdido, el alta y la baja se corrieron en esa pila con una cuenta de prueba, dentro de una transacción que se deshizo, y dieron lo esperado.
+- La regresión completa del cierre del bloque (unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida, la compilación y el presupuesto de rendimiento) quedó en verde. Las cifras están en el PR.
+
+---
+
+## §0046 · Checkout, precios y saldo
+
+Archivos: `saskesita/supabase/migrations/0046_checkout_precios_saldo.sql` y su reversa, `saskesita/supabase/reversa/reversa-0046.sql`.
+
+### Qué hace
+
+**Precio (A/H1).** `crear_pedido` compara al centavo, sin tolerancia, el precio, el anticipo mínimo de preventa y los totales que vio la clienta contra los de la base. Si algo cambió, no crea el pedido y responde `PRECIO_CAMBIO` con la lista de productos que cambiaron (T&C 3.2: el precio que aceptas «no cambia»). La fecha estimada y el empaque no se comparan: la fecha es estimada y no es precio.
+
+**WhatsApp con contra entrega (A/H5).** Con la tienda encendida, un pedido con pago contra entrega exige un WhatsApp de México de 10 dígitos (acepta `+52` o `521` al frente) y, si falta, responde `TELEFONO_REQUERIDO`. Con la tienda apagada no se exige.
+
+**País de origen (A/H13).** El trigger nuevo `trg_productos_pais_activo` no deja guardar un producto activo sin país de origen, ni al crearlo, ni al publicarlo, ni al borrarle el país: responde `PAIS_ORIGEN_REQUERIDO` (T&C 3.5). Solo actúa con la tienda encendida; pasar un producto a inactivo o a borrador nunca se traba. El encendido (`saskesita/supabase/snippets/0036_activar.sql`) ahora se detiene con la compuerta `productos_sin_pais` si queda algún producto activo sin país.
+
+**Saldo a favor (D/H03).** La tabla nueva `saldo_consumos` anota qué saldo usó cada pedido y con qué caducidad. Cuando el pedido se cancela, vence o se compensa con crédito, el saldo vuelve con su condición:
+
+- el que no caducaba sigue sin caducar;
+- el que tenía fecha la conserva, con un piso de hoy + 30 días para no devolverlo vencido;
+- si vuelve solo una parte, primero lo más favorable para la clienta: lo que no caduca y luego la fecha más lejana;
+- un pedido de antes de la 0046, que no tiene consumos anotados, repone como hasta hoy: a un año.
+
+Cada tramo vuelve en una fila nueva de saldo. La tabla tiene RLS sin políticas: solo la escriben y leen las funciones de la base, y el servidor (`service_role`) solo la lee. La tienda web no la consulta.
+
+**Cupón (inv F5/8 y F11/4).** El uso del cupón ya volvía al cancelar o vencer el pedido. Ahora vuelve una sola vez: si el crédito del pedido ya se devolvió, una cancelación posterior no regresa otra vez el uso ni el saldo.
+
+**Saldo vencido y limpieza (FX-02 y E/P-12).** `mantenimiento_diario` es lo que corre el cron diario de las 04:30, hora del Centro (`mantenimiento-saskesita`, `30 10 * * *` en UTC). Ese cron ya corre en producción desde la 0036, con la tienda apagada, y la función no revisa si la tienda está encendida. Por eso, desde su primera corrida después de aplicar la 0046 (las 04:30 siguientes), aunque la tienda siga apagada, además:
+
+- pasa a `'expirado'` el saldo disponible cuya fecha ya pasó (vale hasta el final del día de `expira_en`);
+- borra los «Avísame» ya avisados hace más de 90 días o pendientes desde hace más de 12 meses;
+- borra las ventanas de `rate_limits` de más de un día.
+
+**Funciones.** Redefine, cada una copiada completa desde su definición vigente: `crear_pedido` (0040), `reponer_credito_pedido` (0034), `_caida_total`, `_cancelar_pedido_interno`, `_emitir_credito`, `_aplicar_eleccion` y `mantenimiento_diario` (0036). Crea tres internas: `_reponer_saldo_usado`, `_asignar_saldo_usado` y `_productos_pais_activo` (la del trigger). Ninguna recibe permisos nuevos; `crear_pedido` conserva los suyos (los quita el encendido) y `version_esquema()` sigue en 36.
+
+**Los dos órdenes funcionan.** El código viejo con el SQL nuevo funciona: el precio, el anticipo y los totales que manda la tienda son opcionales para `crear_pedido`, y el teléfono y el país solo se exigen con la tienda encendida. El código nuevo con el SQL viejo también: la base ignora los datos de más y nunca responde `PRECIO_CAMBIO`. Aun así, el SQL va primero.
+
+**Lo que cambia en la tienda web con el código de este bloque:**
+
+- `/carrito` y `/checkout` ponen el carrito al día al abrirse: precio, anticipo, fecha, piezas que quedan y productos que ya no se venden, con un aviso de cada cambio. Si aun así cambia algo al confirmar, sale el mensaje de `PRECIO_CAMBIO` y el resumen se actualiza.
+- El carrito no deja juntar más de 20 piezas ni más de las que hay.
+- Con contra entrega, el WhatsApp es obligatorio. Las formas de pago y el resumen antes de confirmar usan los textos de §4.1 y §4.2 de los textos del checkout (`docs/legal/2026-12-16-textos-legales-para-abogado.md`).
+- El checkout ya no ofrece el saldo vencido.
+- En el panel, un producto publicado no se guarda sin país de origen.
+- El ticket de «Mi pedido» enlaza la versión de los términos que la clienta aceptó.
+- La ficha de una preventa ya no promete pago contra entrega.
+- Favoritos se pone al día con el precio y el estado del catálogo, y quita lo que ya no se vende.
+- Comprar, cancelar y editar productos ponen al día el catálogo al instante (antes tardaba hasta 60 segundos).
+- El héroe de la portada solo muestra un producto que se puede comprar y tiene foto.
+
+### Previas (solo lectura)
+
+**a) Lo que la 0046 necesita.** Esperado: **ninguna fila**. Cada fila dice qué falta; si sale alguna, **detente**: falta una migración anterior.
+
+```sql
+select falta from (
+  select f as falta from unnest(array[
+    'public.crear_pedido(jsonb)', 'public._apartar_preventas(jsonb,text,text)',
+    'public.reponer_credito_pedido(uuid)', 'public._caida_total(uuid,text,text)',
+    'public._cancelar_pedido_interno(uuid,text,text)', 'public._emitir_credito(uuid)',
+    'public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)',
+    'public.mantenimiento_diario()', 'public._config(text)', 'public.soy_personal()'
+  ]) as f where to_regprocedure(f) is null
+  union all
+  select t from unnest(array['public.avisame', 'public.rate_limits']) as t where to_regclass(t) is null
+  union all
+  select 'public.productos.pais_origen' where not exists (
+    select 1 from pg_attribute
+     where attrelid = 'public.productos'::regclass and attname = 'pais_origen' and not attisdropped)
+) x order by 1;
+```
+
+**b) Todavía no se aplicó.** Esperado: `true | true | false | 0045`.
+
+```sql
+select to_regclass('public.saldo_consumos') is null as sin_saldo_consumos,
+       not exists (select 1 from pg_trigger where tgname = 'trg_productos_pais_activo') as sin_trigger,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+```
+
+- Si sale `false | false | false | 0046`, la 0046 ya está aplicada: pasa a la verificación.
+- Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
+
+**c) Informativos.** No detienen nada. `activos_sin_pais` son los productos que la dueña debe completar antes de encender (Panel → Productos; «Hoy» también los lista). `saldos_por_expirar` es el saldo vencido que la primera corrida del mantenimiento después de aplicar la 0046 pasará a `'expirado'`, aunque la tienda siga apagada.
+
+```sql
+select (select count(*) from public.productos
+         where estado = 'activo' and coalesce(btrim(pais_origen), '') = '') as activos_sin_pais,
+       (select count(*) from public.saldos_a_favor
+         where estado = 'disponible'
+           and expira_en < (now() at time zone 'America/Mexico_City')::date) as saldos_por_expirar;
+```
+
+### Aplicar
+
+Lo hace `antes-de-encender.sh`: respaldo del día, previas y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada de la 0046. Registra la versión `0046` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable: si se corre dos veces, el resultado es el mismo. No se corre `mantenimiento_diario()` a mano: lo corre el cron.
+
+### Verificación (solo lectura)
+
+**1. La tabla `saldo_consumos`.** Existe, con RLS y sin políticas; ni la visitante ni la clienta la leen, y el servidor solo la lee. Esperado: `true | true | 0 | false | false | true | false`.
+
+```sql
+select to_regclass('public.saldo_consumos') is not null as existe,
+       (select relrowsecurity from pg_class where oid = 'public.saldo_consumos'::regclass) as rls,
+       (select count(*) from pg_policies
+         where schemaname = 'public' and tablename = 'saldo_consumos') as politicas,
+       has_table_privilege('anon', 'public.saldo_consumos', 'select') as anon_lee,
+       has_table_privilege('authenticated', 'public.saldo_consumos', 'select') as clienta_lee,
+       has_table_privilege('service_role', 'public.saldo_consumos', 'select') as servidor_lee,
+       has_table_privilege('service_role', 'public.saldo_consumos', 'insert, update, delete') as servidor_escribe;
+```
+
+**2. El trigger del país.** Esperado: una fila, `trg_productos_pais_activo | O`.
+
+```sql
+select tgname, tgenabled from pg_trigger
+ where tgrelid = 'public.productos'::regclass and tgname = 'trg_productos_pais_activo';
+```
+
+**3. Permisos de las funciones.** Las nuevas y las redefinidas, salvo `crear_pedido` (la 4). Nadie de fuera las ejecuta; el servidor solo ejecuta `reponer_credito_pedido`, como desde la 0034. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+
+```sql
+with esperadas(firma, servidor) as (values
+  ('public._reponer_saldo_usado(uuid,uuid,numeric)', false),
+  ('public._asignar_saldo_usado(uuid,numeric)', false),
+  ('public._productos_pais_activo()', false),
+  ('public._caida_total(uuid,text,text)', false),
+  ('public._cancelar_pedido_interno(uuid,text,text)', false),
+  ('public._emitir_credito(uuid)', false),
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)', false),
+  ('public.mantenimiento_diario()', false),
+  ('public.reponer_credito_pedido(uuid)', true)
+)
+select e.firma, x.problema
+  from esperadas e
+  cross join lateral (select to_regprocedure(e.firma) as oid) p
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') then 'authenticated la ejecuta' end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+**4. Permisos de `crear_pedido`.** Quedan igual que antes de la 0046. Con la tienda apagada, esperado: `true | true | true`. Después de encender, el activar les quita el permiso a `anon` y `authenticated`: `false | false | true`.
+
+```sql
+select has_function_privilege('anon', 'public.crear_pedido(jsonb)', 'execute') as anon,
+       has_function_privilege('authenticated', 'public.crear_pedido(jsonb)', 'execute') as authenticated,
+       has_function_privilege('service_role', 'public.crear_pedido(jsonb)', 'execute') as servidor;
+```
+
+**5. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0046. Se compara función por función, no con la huella de todo `public`, porque en producción el formato de otras funciones difiere. Vale justo después de la 0046: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public.crear_pedido(jsonb)', 'c6dadb27da5dd245fe548d0900113209'),
+  ('public.reponer_credito_pedido(uuid)', '42113fd3ce8f587cd6af4a141a4590bb'),
+  ('public._caida_total(uuid,text,text)', '813ccdf722387c45bd394e30d893b3c7'),
+  ('public._cancelar_pedido_interno(uuid,text,text)', '2e60521a2f0dbbfa731dedd90b7f8708'),
+  ('public._emitir_credito(uuid)', '74297c9377c2b7dcba2529af8a71baba'),
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)', 'ad5aee895d2acfa071afd51f14f156ca'),
+  ('public.mantenimiento_diario()', '8ba4aedf95b9f474779bd391948f4d3c'),
+  ('public._reponer_saldo_usado(uuid,uuid,numeric)', '3832300b586321abd010e9abb6d94471'),
+  ('public._asignar_saldo_usado(uuid,numeric)', 'b3fe5ef327fabc9870dd27ef29f04d59'),
+  ('public._productos_pais_activo()', 'a7082cd08a320aa8f1962efc5208f8f5')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(p.prosrc) <> e.md5
+ order by 1;
+```
+
+**6. Nada se encendió.** Esperado: `36`.
+
+```sql
+select public.version_esquema();
+```
+
+**7. Invariantes del dinero (pedido confiable).** Va aquí porque la 0046 cambia cómo vuelve el saldo. Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**. En la pila local salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
+
+### Etapa B (al encender)
+
+- El cambio a `saskesita/supabase/snippets/0036_activar.sql` (la compuerta `productos_sin_pais`) obliga a volver a fijar su copia en `.superpowers/prod/0036/` y su sha256; lo hace B7.
+- Antes de encender, la dueña captura el país de origen de todos los productos activos (Panel → Productos; «Hoy» los lista). Si falta alguno, el encendido se detiene con `productos_sin_pais`.
+- Desde que se enciende, el WhatsApp con contra entrega y el país de origen se exigen también en la base.
+
+### Reversa
+
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Los dos órdenes funcionan (ver «Qué hace»).
+
+- La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 hacia atrás. `reversa-0046.sql` no corre si la 0047 sigue aplicada, porque la 0047 usa `saldo_consumos`.
+- Regresa las 7 funciones redefinidas a su definición de antes, copiada literal de la 0040, la 0034 y la 0036, con los mismos permisos.
+- Borra el trigger del país y su función, `_reponer_saldo_usado`, `_asignar_saldo_usado` y la tabla `saldo_consumos`.
+- Los datos:
+  - el saldo que el mantenimiento ya pasó a `'expirado'` se queda así, porque ya estaba vencido;
+  - sin `saldo_consumos`, el saldo de un pedido que se cae vuelve como antes de la 0046, a un año.
+- Es re-ejecutable.
+
+**Verificación tras la reversa.** Dos consultas.
+
+**i) Lo nuevo ya no está.** Esperado: `true | true | true | true`.
+
+```sql
+select to_regclass('public.saldo_consumos') is null as sin_saldo_consumos,
+       not exists (select 1 from pg_trigger where tgname = 'trg_productos_pais_activo') as sin_trigger,
+       to_regprocedure('public._reponer_saldo_usado(uuid,uuid,numeric)') is null
+         and to_regprocedure('public._asignar_saldo_usado(uuid,numeric)') is null
+         and to_regprocedure('public._productos_pais_activo()') is null as sin_funciones_nuevas,
+       position('PRECIO_CAMBIO' in (select prosrc from pg_proc
+                                     where oid = 'public.crear_pedido(jsonb)'::regprocedure)) = 0 as crear_pedido_de_antes;
+```
+
+**ii) Cada función, como antes de la 0046.** Las 7 que la reversa regresa, función por función: el md5 del cuerpo es el de su definición vigente antes de la 0046 (la 0040, la 0034 y la 0036), el mismo que da `reversa-0046.sql`. Los permisos, como en la 3: nadie de fuera las ejecuta y el servidor solo ejecuta `reponer_credito_pedido`. Los de `crear_pedido` los revisa la 4, que da lo mismo que antes de la reversa. Esperado: **ninguna fila**. Cada fila dice qué función no volvió o qué permiso sobra o falta; con la 0046 todavía aplicada, salen las 7 con `otra definición`.
+
+```sql
+with esperadas(firma, md5, servidor) as (values
+  ('public.crear_pedido(jsonb)', '330ba9c90ac12099c12678ae16cdd2e0', null),
+  ('public.reponer_credito_pedido(uuid)', 'f63f59fe5b220f00dc744f88b917fce8', true),
+  ('public._caida_total(uuid,text,text)', '7d2e03ac33f3fd75fc19c03acb0b8c29', false),
+  ('public._cancelar_pedido_interno(uuid,text,text)', '86cdb49ded3efc116fcd2e0e049269b4', false),
+  ('public._emitir_credito(uuid)', '577f4e0ab8725926b7ba6765419706b7', false),
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)', '70e9d862c9678e91fe351f0e4ced2b25', false),
+  ('public.mantenimiento_diario()', '421d1781d56c6a23e12f9e44a85f33b0', false)
+)
+select e.firma, x.problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when md5(p.prosrc) <> e.md5 then 'otra definición' end),
+    (case when e.servidor is not null and has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when e.servidor is not null and has_function_privilege('authenticated', p.oid, 'execute') then 'authenticated la ejecuta' end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+### Ensayo en local
+
+Pila local desde cero con `supabase db reset` (0001 a 0046):
+
+- La 0046 se aplicó dos veces más con `psql -v ON_ERROR_STOP=1`, después la reversa dos veces y después otras dos veces la 0046. El ACL de `crear_pedido` quedó igual.
+- `tests/integracion/reversa-0046.test.ts` prueba, en una transacción que se deshace, que:
+  - la reversa regresa cada una de las 7 funciones al cuerpo exacto de su definición vigente (0040, 0034 y 0036), con los mismos permisos;
+  - quita lo nuevo;
+  - la 0046 vuelve a dejar todo igual;
+  - la reversa no corre si la 0047 está aplicada.
+- `tests/integracion/runbook-0046.test.ts` corre en esa pila las previas a, b y c, la verificación 1 a 6 y la verificación tras la reversa (i y ii) tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | 0046`, porque la 0046 ya estaba aplicada. Además, la prueba revisa que:
+  - la previa a ve lo que falta;
+  - la previa b da `0045` si la última registrada es la 0045, como en producción antes de aplicar;
+  - la 3 y la ii ven un permiso de más o de menos;
+  - la 5 ve una función con otra definición;
+  - los md5 de la 5 son los del archivo de la 0046, y los de la ii, los de la definición vigente antes de la 0046;
+  - el cron `mantenimiento-saskesita` está activo con la tienda apagada y pasa a `'expirado'` el saldo vencido.
+- La 7 da las 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
+- La regresión completa del cierre del bloque quedó en verde: unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida, la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.
+
+---
+
+## §0047 · Pagos por transferencia y comprobantes
+
+Archivos: `saskesita/supabase/migrations/0047_pagos_comprobantes.sql` y su reversa, `saskesita/supabase/reversa/reversa-0047.sql`.
+
+### Qué hace
+
+Ordena lo que pasa con un pago por transferencia cuando un comprobante no se acepta, para que la tienda web haga lo que dicen los Términos y Condiciones (4.5 a 4.8) y los textos del checkout (§4.6) de `docs/legal/2026-12-16-textos-legales-para-abogado.md`.
+
+**Sin intentos (A/H3).** Por pago, la clienta tiene 3 rechazos (los de «monto incompleto» no cuentan) y hasta 8 comprobantes. Al llegar a cualquiera de los dos topes ya no puede subir otro desde «Mi pedido». La función interna nueva `_pago_sin_subida` dice si un pago está en ese caso. Desde la 0047:
+
+- **El panel adjunta tras los topes.** La administradora y la auxiliar adjuntan desde el panel el comprobante bueno que llegó por WhatsApp aunque la clienta ya no pueda subir; antes el panel también chocaba con `LIMITE_COMPROBANTES`. El tope de 3 comprobantes en revisión sigue para todos.
+- **La marca «Me escribió a tiempo»** (columna nueva `pagos.clienta_escribio_en`). La pone la administradora o la auxiliar con la función nueva `registrar_clienta_escribio`: la hora del mensaje de la clienta (después de crear el pedido y antes del plazo) y una nota. Solo vale para el pago inicial (contado o anticipo) cuando la clienta ya no tiene intentos. No manda correo y no se quita; queda en `auditoria_pedidos`. Con la marca, el pedido ya no se cancela solo: se resuelve adjuntando el comprobante y aprobándolo o rechazándolo, o cancelando desde el panel.
+- **La espera después de vencer el plazo.** Sin la marca, el proceso de cada hora (`liberar_reservas_vencidas`) espera 72 horas después del plazo antes de cancelar un pedido cuya clienta ya no puede subir. Las 72 horas cuentan desde que vence el plazo, no desde el último rechazo. Así la dueña alcanza a leer un WhatsApp que llegó de noche o en fin de semana. Las horas están en la clave nueva `plazos.sin_intentos_espera_horas` (72); la migración no pisa un valor ya puesto.
+- **El aviso de cancelación dice la verdad (A/H2).** `cancelado_plazo` lleva cuántas rondas se rechazaron, si la clienta se quedó sin intentos y si subió algún comprobante (`subio`, aunque todas sus rondas hayan sido de «monto incompleto» o se hayan archivado). Así el correo ya no dice «no recibimos tu comprobante» cuando sí lo recibimos y no lo pudimos aceptar.
+- **Los recordatorios (V6, D6).** La premisa de los avisos (`_premisa_aviso_pedido`) ya no deja salir el «súbelo» ni «Te dimos más tiempo» a quien ya no puede subir, salvo el aviso de plazo nuevo de preventa (`datos.plazo_nuevo`, B5). Con la marca no sale recordatorio. Cuando un rechazo deja a la clienta sin intentos, `rechazar_revision` encola el recordatorio de 24 h con el texto «escríbenos» en lugar de «súbelo».
+
+**Rechazos (cualquier pedido, abierto o tardío).**
+
+- Al rechazar por «monto incompleto», lo que falta (redondeado a centavos) debe ser mayor que cero y menor que el monto del pago; si no, `rechazar_revision` responde `FALTANTE_INVALIDO` y no toca la ronda. Un faltante vacío o de cero sigue respondiendo `MOTIVO_INVALIDO`, como antes.
+
+**Pagos tardíos (A/H2, V3).** Un tardío es un comprobante que llega después de que el pedido se canceló.
+
+- `rechazar_revision` avisa el rechazo de un tardío con su ventana de 7 días para subir otro (`tardio_hasta`), no con el plazo que ya venció. Si con ese rechazo la clienta ya no puede subir aunque le queden intentos (8 comprobantes), el aviso lleva `sin_subida` y el correo no le pide subir otro.
+- «Cerrar sin aviso» (`cerrar_revision_sin_aviso`, solo la administradora) solo funciona en tardíos y solo con «Está duplicado» o «No corresponde a este pedido». Con un pedido abierto responde `SOLO_TARDIOS`. «No aparece en mi estado de cuenta» ya no es un cierre sin aviso: se rechaza, y la clienta recibe el motivo y 48 horas más (T&C 4.5).
+
+**Fecha de la transferencia (A/H12).** `aprobar_revision` pide la fecha de la transferencia para reactivar o compensar un tardío y para «Registrar el pago y compensar» con el pedido abierto. Vale la que manda el panel o, si no manda ninguna, la que se guardó al adjuntar. Debe estar entre el día del pedido y hoy. Si falta responde `FALTA_FECHA_TRANSFERENCIA`, y si está fuera de ese rango, `FECHA_TRANSFERENCIA_INVALIDA`.
+
+**«Esperando pago».** La vista `v_pagos_esperando` lleva al final dos columnas nuevas, `clienta_escribio_en` y `sin_subida`, para que el panel señale los pagos sin intentos. Sigue con `security_invoker`: el almacén y las clientas ven 0 filas.
+
+**«Mi pedido» dice cuánto falta.** `mi_pedido` lleva en cada ronda previa el `faltante` de un rechazo de «monto incompleto» (null en los demás). Así «Mi pedido» dice «Recibimos $X; faltan $Y.» igual que el correo del rechazo (§4.6, «Monto incompleto»); si aún puede subir, le pide transferir solo lo que falta.
+
+**Funciones.** Redefine, cada una copiada completa desde su definición vigente en la 0036: `rechazar_revision`, `cerrar_revision_sin_aviso`, `aprobar_revision`, `_comprobantes_antes_insertar`, `liberar_reservas_vencidas`, `_premisa_aviso_pedido` (la 0039 la renombró) y `mi_pedido`. Crea `_pago_sin_subida`, que nadie de fuera ejecuta, y `registrar_clienta_escribio`, para el panel. Los permisos de las redefinidas no cambian. `version_esquema()` sigue en 36.
+
+**Los dos órdenes.**
+
+- Con el código nuevo y el SQL viejo, la pestaña «Esperando pago» falla, porque pide columnas que todavía no existen. Por eso el SQL va primero.
+- Con el SQL nuevo y el código viejo, el panel funciona igual salvo al cerrar o aprobar un comprobante:
+  - «Cerrar sin aviso» con el pedido abierto responde `SOLO_TARDIOS`, y con el motivo «No aparece en mi estado de cuenta», `MOTIVO_INVALIDO`;
+  - reactivar o compensar sin fecha, o con una fuera de rango, responde `FALTA_FECHA_TRANSFERENCIA` o `FECHA_TRANSFERENCIA_INVALIDA`.
+
+  El código viejo no conoce los tres códigos nuevos y muestra el mensaje general. Además, los correos de pago se arman con las plantillas viejas. Con la tienda apagada y sin clientas, nada de eso le llega a nadie.
+
+**Lo que cambia en la tienda web con el código de este bloque:**
+
+- Correos de pago: «Te queda 1 intento» en singular. Sin intentos, el recordatorio, el rechazo y la cancelación dicen «escríbenos por WhatsApp» en lugar de «súbelo». El rechazo de un tardío usa su ventana de 7 días y no lleva los datos bancarios; sin intentos dice lo mismo que «Mi pedido»: escríbenos antes del fin de la ventana y, si se canceló por plazo, reactivamos o eliges reembolso o saldo a favor. Cuando la clienta ya no puede subir, el rechazo tampoco lleva los datos bancarios, su asunto es «Revisamos tu comprobante» y, si faltó dinero, dice «Recibimos $X; faltan $Y.» en lugar del motivo. Con contra entrega, «Te dimos otra fecha» y «Si se te pasó, escríbenos por WhatsApp antes del …» (A/H4). Los textos son los de §4.6 y T&C 5.5.
+- Panel, «Comprobantes»: «Cerrar sin aviso» solo en tardíos y solo para la administradora, con «No corresponde a este pedido» y «Está duplicado». Los chips nuevos de rechazo son «No aparece en mi cuenta» y «Es de otro pedido»; ningún motivo le ordena a la clienta subir otro, porque eso lo dice la frase de alrededor según le queden intentos. La fecha de la transferencia es obligatoria al reactivar o compensar.
+- Panel, «Esperando pago»: la tarjeta dice «Sin intentos» desde el 3.er rechazo y explica hasta cuándo se cancela sola. En «Configuración», la clave se llama «Espera después de vencer el plazo, cuando ya no le quedan intentos (horas)». Ofrece «Me escribió a tiempo» en el pago inicial y ya no ofrece «Extender plazo» sin intentos.
+- Panel, detalle de un pedido cancelado: «Pagos» deja adjuntar el comprobante que llegó por WhatsApp, que pasa a «Pagos tardíos» (T&C 4.7 y 4.8).
+- «Mi pedido»: después de cada rechazo dice lo que la clienta sí puede hacer: subir otro con los intentos que le quedan, escribir por WhatsApp si ya no tiene intentos o, en un pedido cancelado, escribir antes del fin de su ventana de 7 días. Si ya no puede subir y el último rechazo fue de «monto incompleto», dice cuánto falta, como el correo.
+- El pago incompleto pide lo mismo en todos lados (B3-bis T23). «Lo que falta» es el faltante del rechazo de «monto incompleto» más reciente, aunque después haya otro rechazo por otro motivo. «Mi pedido» (aviso, «Transfiere», datos bancarios y resumen, con el renglón «Recibido, por confirmar»), el correo del rechazo, los recordatorios del pago y del saldo y el panel («Se esperan $Y (el resto; ya llegaron $X en la ronda n)» y «Faltaban $Y» en el historial) usan esa misma regla. Los correos la calculan al enviarse, leyendo los comprobantes del pago: no cambia el SQL.
+
+### Previas (solo lectura)
+
+**a) Lo que la 0047 necesita.** Esperado: **ninguna fila**. Cada fila dice qué falta; si sale alguna, **detente**: falta una migración anterior o una clave de `plazos`.
+
+```sql
+select falta from (
+  select f as falta from unnest(array[
+    'public._premisa_aviso_pedido(public.avisos)', 'public._plazo(text)', 'public._config(text)',
+    'public.es_personal(public.rol_admin[])',
+    'public._encolar_aviso(uuid,text,text,jsonb,text,timestamp with time zone,timestamp with time zone)',
+    'public.rechazar_revision(uuid,uuid[],text,text,numeric)',
+    'public.cerrar_revision_sin_aviso(uuid,text,text)',
+    'public.aprobar_revision(uuid,uuid[],numeric,text,text,date)',
+    'public._comprobantes_antes_insertar()', 'public.liberar_reservas_vencidas()',
+    'public.reponer_credito_pedido(uuid)', 'public.mi_pedido(text,text,uuid)'
+  ]) as f where to_regprocedure(f) is null
+  union all
+  select t from unnest(array['public.saldo_consumos', 'public.v_pagos_esperando']) as t
+   where to_regclass(t) is null
+  union all
+  select 'plazos.' || k
+    from unnest(array['max_rechazos', 'max_comprobantes', 'max_en_revision', 'tardio_dias',
+                      'recordatorio_horas_antes']) as k
+   where not coalesce(public._config('plazos') ? k, false)
+  union all
+  select 'version_esquema() >= 36' where public.version_esquema() < 36
+) x order by 1;
+```
+
+**b) Todavía no se aplicó.** Esperado: `true | true | false | 0046`.
+
+```sql
+select not exists (select 1 from pg_attribute
+                    where attrelid = 'public.pagos'::regclass and attname = 'clienta_escribio_en'
+                      and not attisdropped) as sin_marca,
+       to_regprocedure('public._pago_sin_subida(uuid)') is null as sin_pago_sin_subida,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+```
+
+- Si sale `false | false | false | 0047`, la 0047 ya está aplicada: pasa a la verificación.
+- Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
+
+**c) Informativos.** No detienen nada. Producción no tiene clientas: se esperan `0 | 0`, o solo pedidos de prueba.
+
+```sql
+select (select count(*) from public.pagos where estado = 'pendiente' and cerrado_en is null) as pagos_pendientes,
+       (select count(*) from public.comprobantes where estado_revision = 'en_revision') as comprobantes_en_revision;
+```
+
+### Aplicar
+
+Lo hace `antes-de-encender.sh`: respaldo del día, previas y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada de la 0047. Registra la versión `0047` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable: si se corre dos veces, el resultado es el mismo. Espera hasta 5 segundos por cada candado; si el proceso de cada hora (al minuto :00) o los recordatorios (al minuto :15) tienen tomada una fila, la migración se cae sin dejar nada a medias y se vuelve a correr.
+
+### Verificación (solo lectura)
+
+**1. La marca y la espera.** Esperado: `true | timestamp with time zone | 72`.
+
+```sql
+select a.attname is not null as marca,
+       format_type(a.atttypid, a.atttypmod) as tipo,
+       public._config('plazos')->>'sin_intentos_espera_horas' as espera_horas
+  from (select 1) uno
+  left join pg_attribute a on a.attrelid = 'public.pagos'::regclass
+                          and a.attname = 'clienta_escribio_en' and not a.attisdropped;
+```
+
+**2. Permisos de las funciones.** Las nuevas y las redefinidas. Nadie de fuera (`anon`) ejecuta ninguna. El panel (`authenticated`) ejecuta `registrar_clienta_escribio`, `rechazar_revision`, `cerrar_revision_sin_aviso` y `aprobar_revision`; cada una revisa adentro el rol del personal. El servidor (`service_role`) ejecuta esas cuatro, `liberar_reservas_vencidas` y `mi_pedido` (que el panel no ejecuta), como desde la 0036. Las internas (`_pago_sin_subida`, `_comprobantes_antes_insertar` y `_premisa_aviso_pedido`) no las ejecuta nadie. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+
+```sql
+with esperadas(firma, panel, servidor) as (values
+  ('public._pago_sin_subida(uuid)', false, false),
+  ('public._comprobantes_antes_insertar()', false, false),
+  ('public._premisa_aviso_pedido(public.avisos)', false, false),
+  ('public.liberar_reservas_vencidas()', false, true),
+  ('public.mi_pedido(text,text,uuid)', false, true),
+  ('public.registrar_clienta_escribio(uuid,timestamptz,text)', true, true),
+  ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', true, true),
+  ('public.cerrar_revision_sin_aviso(uuid,text,text)', true, true),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', true, true)
+)
+select e.firma, x.problema
+  from esperadas e
+  cross join lateral (select to_regprocedure(e.firma) as oid) p
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') <> e.panel
+          then case when e.panel then 'authenticated ya no la ejecuta' else 'authenticated la ejecuta' end end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0047. Se compara función por función, como en la §0046. Vale justo después de la 0047: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public._pago_sin_subida(uuid)', 'e03cf79daf1d11b65f5172e8e043d69f'),
+  ('public._comprobantes_antes_insertar()', 'ed291d1a0ccc1fc40a9698eaf11487bd'),
+  ('public.registrar_clienta_escribio(uuid,timestamptz,text)', '547c34b3134088336516749c2f0dbb20'),
+  ('public.liberar_reservas_vencidas()', '3c97d39ece3db64779f4603fb0ca40ad'),
+  ('public.mi_pedido(text,text,uuid)', '9b069a141632051f88c25bb803fec17b'),
+  ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', 'ab9f73ce14ab5f8fd230965aa5b8364f'),
+  ('public.cerrar_revision_sin_aviso(uuid,text,text)', '1859e31fe8ca81342d37f6edec2587db'),
+  ('public._premisa_aviso_pedido(public.avisos)', '6e0db4c3e9b7d3fe569d864882c115de'),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', 'b4985e92fc0ae7aef8401caabad123dd')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(p.prosrc) <> e.md5
+ order by 1;
+```
+
+**4. La vista «Esperando pago».** Con `security_invoker`; el panel la lee y la visitante no. Las clientas tienen el permiso, pero la vista solo da filas a la administradora y a la auxiliar. 20 columnas, y las dos últimas son las nuevas. Esperado: `true | true | false | 20 | clienta_escribio_en,sin_subida`.
+
+```sql
+select coalesce('security_invoker=on' = any (c.reloptions), false) as security_invoker,
+       has_table_privilege('authenticated', c.oid, 'select') as panel_lee,
+       has_table_privilege('anon', c.oid, 'select') as anon_lee,
+       (select count(*)::int from pg_attribute a
+         where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped) as columnas,
+       (select string_agg(u.attname, ',' order by u.attnum) from (
+          select a.attname, a.attnum from pg_attribute a
+           where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+           order by a.attnum desc limit 2) u) as ultimas_columnas
+  from pg_class c
+ where c.oid = 'public.v_pagos_esperando'::regclass;
+```
+
+**5. Nada se encendió.** Esperado: `36`.
+
+```sql
+select public.version_esquema();
+```
+
+**6. Los procesos programados.** El proceso de cada hora (cancela lo vencido, ahora con la marca y la espera) y los recordatorios, los dos activos. Esperado: dos filas, `liberar-reservas-saskesita | 0 * * * * | true` y `recordatorios-saskesita | 15 * * * * | true`.
+
+```sql
+select jobname, schedule, active from cron.job
+ where jobname in ('liberar-reservas-saskesita', 'recordatorios-saskesita')
+ order by jobname;
+```
+
+**6b) Las corridas del último día (informativo).** Esperado: `liberar-reservas-saskesita` una vez por hora y `recordatorios-saskesita` a los :15, todas con `succeeded`. Si alguna dice `failed`, revisa su `return_message` en `cron.job_run_details` antes de seguir.
+
+```sql
+select j.jobname, d.status, d.start_time
+  from cron.job_run_details d
+  join cron.job j using (jobid)
+ where d.start_time > now() - interval '1 day'
+ order by d.start_time desc
+ limit 20;
+```
+
+**7. Invariantes del dinero (pedido confiable).** Va aquí porque la 0047 cambia cuándo se cancela un pedido y cuántos comprobantes puede adjuntar el panel. Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**. En la pila local salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045. Con la 0047, la I3 ya no cuenta en el tope de 8 los comprobantes que adjunta el panel; la copia fijada del snippet la vuelve a fijar B7.
+
+### Etapa B (al encender)
+
+- Los textos nuevos de los correos de pago (D7: rechazo de un tardío, cancelado con rechazos, cancelado sin intentos, recordatorio sin intentos y «Te queda 1 intento») van al abogado junto con los demás textos de §4.6.
+- La prueba de un correo real con Resend (B3 T17) solo se corre si el usuario la pide, desde su computadora y con su llave.
+- Que `pg_cron` corra de verdad el proceso de cada hora y los recordatorios lo revisa B7 (T9); aquí basta la verificación 6.
+
+### Reversa
+
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Si solo se revierte la base con el código nuevo publicado, «Esperando pago» falla (pide columnas que ya no existen) y «Me escribió a tiempo» también.
+
+- La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 hacia atrás. `reversa-0047.sql` no corre si la 0048 sigue aplicada.
+- **No corre si hay un pago pendiente con la marca «Me escribió a tiempo».** Sin la 0047, el proceso de cada hora cancelaría ese pedido al vencer, y la marca se perdería con la columna. Antes de la reversa, resuelve esos pedidos desde el panel: adjunta y aprueba o rechaza el comprobante, o cancela el pedido. Para verlos:
+
+  ```sql
+  select pe.numero, g.id as pago_id, g.clienta_escribio_en, g.vence_en
+    from public.pagos g join public.pedidos pe on pe.id = g.pedido_id
+   where g.estado = 'pendiente' and g.clienta_escribio_en is not null
+   order by g.vence_en;
+  ```
+
+- Regresa las 7 funciones redefinidas a su definición de la 0036, copiada literal, con los mismos permisos. `_premisa_aviso_pedido` vuelve al cuerpo de `_premisa_aviso` de la 0036, que la 0039 renombró.
+- Vuelve a crear la vista `v_pagos_esperando` como la dejó la 0036, con sus permisos (drop y create, porque `create or replace` no quita columnas).
+- Borra `registrar_clienta_escribio`, `_pago_sin_subida`, la columna `pagos.clienta_escribio_en` y la clave `plazos.sin_intentos_espera_horas`.
+- Los datos: los comprobantes que el panel adjuntó tras los topes y los pedidos ya cancelados se quedan; la auditoría de cada marca sigue en `auditoria_pedidos`. Con la 0036, un pedido sin intentos cuyo plazo ya venció se cancela en la siguiente corrida del proceso de cada hora, sin la espera de 72 horas.
+- Es re-ejecutable.
+
+**Verificación tras la reversa.** Dos consultas.
+
+**i) Lo nuevo ya no está.** Esperado: `true | true | true | true`.
+
+```sql
+select not exists (select 1 from pg_attribute
+                    where attrelid = 'public.pagos'::regclass and attname = 'clienta_escribio_en'
+                      and not attisdropped) as sin_marca,
+       to_regprocedure('public._pago_sin_subida(uuid)') is null
+         and to_regprocedure('public.registrar_clienta_escribio(uuid,timestamptz,text)') is null as sin_funciones_nuevas,
+       not coalesce(public._config('plazos') ? 'sin_intentos_espera_horas', false) as sin_espera,
+       (select count(*) from pg_attribute
+         where attrelid = 'public.v_pagos_esperando'::regclass and attnum > 0 and not attisdropped) = 18 as vista_de_antes;
+```
+
+**ii) Cada función, como antes de la 0047.** Las 7 que la reversa regresa, función por función: el md5 del cuerpo es el de su definición en la 0036, el mismo que da `reversa-0047.sql`. Los permisos, como en la 2. Esperado: **ninguna fila**. Cada fila dice qué función no volvió o qué permiso sobra o falta; con la 0047 todavía aplicada, salen las 7 con `otra definición`.
+
+```sql
+with esperadas(firma, md5, panel, servidor) as (values
+  ('public._comprobantes_antes_insertar()', 'b260ada64f6d62dd66cc309613b177d3', false, false),
+  ('public._premisa_aviso_pedido(public.avisos)', '28e620c7a1dcc722c554968c0a531180', false, false),
+  ('public.liberar_reservas_vencidas()', 'a08e652240177c783aef01550ccfc8b4', false, true),
+  ('public.mi_pedido(text,text,uuid)', 'b006770bd248bca6c3274ed8b4603e81', false, true),
+  ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', '3a17dcf6ebd645434bdfe8b13424adf4', true, true),
+  ('public.cerrar_revision_sin_aviso(uuid,text,text)', '72c9800918dabfd1c3a3477e73d94645', true, true),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '606203e935ce9cf92c5ee4220795a77e', true, true)
+)
+select e.firma, x.problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when md5(p.prosrc) <> e.md5 then 'otra definición' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') <> e.panel
+          then case when e.panel then 'authenticated ya no la ejecuta' else 'authenticated la ejecuta' end end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+### Ensayo en local
+
+Pila local desde cero con `supabase db reset` (0001 a 0047), con `pg_net`:
+
+- La 0047 se aplicó dos veces más con `psql -v ON_ERROR_STOP=1`, después la reversa dos veces y después otras dos veces la 0047. Las 9 funciones, la vista y la clave quedaron con la misma huella que dejó el `db reset`, y tras la reversa sin la clave y con las 7 funciones y la vista de antes.
+- `tests/integracion/reversa-0047.test.ts` prueba, en una transacción que se deshace, que:
+  - la definición vigente de cada función antes de la 0047 es la de la 0036 (`_premisa_aviso_pedido` nació del rename de la 0039) y ninguna migración intermedia redefine la vista;
+  - con la huella (md5 de `pg_get_functiondef` y permisos de las 9 funciones, `pg_get_viewdef` de la vista, la columna y la clave): la reversa da H0, la 0047 da H1, la 0047 otra vez da H1 y la reversa vuelve a H0;
+  - tras la reversa cada función tiene el cuerpo exacto de la 0036 con los mismos permisos, y la vista es la de la 0036, con sus permisos y `security_invoker`;
+  - la reversa no corre con un pago pendiente con la marca (un pago aprobado con la marca no la detiene) ni con la 0048 aplicada.
+- `tests/integracion/runbook-0047.test.ts` corre en esa pila las previas a, b y c, la verificación 1 a 6 y la verificación tras la reversa (i y ii) tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | 0047`, porque la 0047 ya estaba aplicada. Además, la prueba revisa que:
+  - la previa a ve lo que falta (una función y una clave de `plazos`);
+  - la previa b da `0046` si la última registrada es la 0046, como en producción antes de aplicar;
+  - la 2 y la ii ven un permiso de más o de menos;
+  - la 3 ve una función con otra definición;
+  - los md5 de la 3 son los del archivo de la 0047, y los de la ii, los de la 0036;
+  - la consulta de marcas vivas de la reversa lista el pago pendiente con la marca y no el aprobado.
+- La 6b no da filas en la pila local, porque ahí `pg_cron` no deja corridas; la prueba solo revisa que la consulta corre. Que los procesos corran de verdad lo revisa B7.
+- La 7 da las 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
+- Las pruebas de las reversas de la 0046 corren antes `reversa-0047.sql` en su transacción, como el script de la cadena, que revierte de la 0050 hacia atrás.
+- La regresión completa del cierre del bloque quedó en verde: unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.
+
+---
+
+## §0048 · Postventa y dinero
+
+Archivos: `saskesita/supabase/migrations/0048_postventa_dinero.sql` y su reversa, `saskesita/supabase/reversa/reversa-0048.sql`.
+
+### Qué hace
+
+Ordena lo que pasa después de la venta (cancelar, devolver, compensar) para que la tienda web haga lo que dicen los Términos y Condiciones (7.3, 7.4, 8.1 a 8.6, 9.1 a 9.4, 10.7 y 11.1) y la Política de devoluciones de `docs/legal/2026-12-16-textos-legales-para-abogado.md`.
+
+- **Inventario sin recorte (FX-06, D14).** `ajustar_inventario` ya no recorta a 0 en silencio: si el ajuste deja el inventario debajo de 0 responde `STOCK_INSUFICIENTE`, y si lo deja debajo de lo apartado, `STOCK_APARTADO`. La bitácora guarda lo que de verdad se aplicó. La pantalla de inventario es solo de la administradora y el almacén; la función sigue abierta a todo el personal, porque la llegada de una preventa la usa la auxiliar.
+- **Cancelar en camino (C/H17, D9, D10 y D11).** El panel cancela con una causa de una lista cerrada (antes del envío: «se dañó o se perdió antes de enviarla» o «error de inventario»; en camino, solo la administradora: «paquete perdido» con la constancia de lo que eligió la clienta, o «paquete que regresó»). A la clienta solo le llega una etiqueta fija; la nota interna se queda en la bitácora. Cancelar en camino ya no repone la pieza: el pedido queda en «Paquete por volver» (columna nueva `pedidos.regreso_pendiente_desde`, función `paquetes_por_volver`) hasta que alguien registra «Ya volvió» o «No volvió» (`registrar_regreso_paquete`).
+- **Devolución con descuento por daño (C/H3, D1, D2, D4, D5 y D6).** «Solo podemos descontar el daño que podamos demostrar»: la administradora recibe la devolución con un descuento, su motivo y de 1 a 4 fotos (`recibir_devolucion_con_descuento`). El descuento tiene tope (`configuracion.devoluciones`, `{"descuento_dano_tope_pct": 20}`; se cambia en el panel cuando el abogado decida) y sale primero de lo pagado con saldo. Las fotos van al bucket privado nuevo `devoluciones` (4 MB, PNG, JPEG o WEBP; solo la administradora las ve) y se adjuntan al correo. La pieza dañada no vuelve al inventario salvo que se marque «Se puede volver a vender». `marcar_devolucion_recibida` sigue igual para quien recibe sin descuento.
+- **Rechazar una devolución (C/H3, D2 y D3).** Una revocación se rechaza solo por «incompleta» o «sin empaque»; una reclamación, por «no procede», con la explicación que lee la clienta (`EXPLICACION_INVALIDA` si falta). «Pieza usada» queda solo en los datos de antes. El correo dice que la tienda le regresa sus piezas sin costo.
+- **Cambiar a saldo a favor (C/H4, D7).** Mientras la transferencia no se haya hecho, la clienta puede pasar a saldo a favor desde «Mi pedido». B4-bis T16: también en el retraso que canceló el pedido entero (T&C 10.7); `_aplicar_eleccion` (0046) volvía a correr el bloque del retraso y respondía `OPCION_NO_DISPONIBLE`. Ahora ese bloque corre solo en la primera elección.
+- **La bonificación, aparte (C/H5, D8).** `registrar_bonificacion_pedido` registra una compensación propia (causa nueva «bonificacion», con su supuesto: entrega tardía, cancelación de la tienda, paquetería o defecto), de al menos el 20 % y como máximo el 100 % de lo pagado, en dinero, fuera de la bolsa: no se descuenta de lo que se devuelve. La misma bonificación no se registra dos veces (índice `uq_compensaciones_bonificacion`); si se pide otra vez, la respuesta trae el monto y la base de la que ya estaba y el panel dice «Ya estaba registrada una bonificación de $X». Con piezas, la base es lo pagado por ellas (de una preventa sin liquidar, el anticipo; T&C 9.4) y en un renglón de varias piezas se eligen cuántas (B4-bis T16). Se borra `registrar_bonificacion`, la de antes, que la metía dentro de otra compensación.
+- **La existencia de un mixto atrasado (C/H8, D12 y D13).** Lo de existencia que ya se envió de un pedido que espera la preventa se puede devolver sin esperar la preventa, con 5 días hábiles desde que la clienta lo recibió (columna nueva `pedidos.existencia_entregada_en`, que fija «Ya las recibí» o el panel con `marcar_existencia_entregada`).
+- **Los correos de cancelación (C/H9, C/H10 y C/H15).** «Cancelaste tu compra», «Cancelamos tu pedido» y «Recibimos tu devolución» dicen el saldo a favor que se devolvió y hasta cuándo vale, y listan las opciones reales de cada compensación (también «en efectivo»). Las preventas que cancela el panel llevan causa cerrada y etiqueta fija.
+- **Lo recibido de un pago incompleto (T14; T&C 8.3, 4.7 y 9.2).** Lo que llegó en una ronda rechazada por «monto incompleto» se guarda al rechazarla (columna nueva `comprobantes.recibido`, que llena un trigger) y cuenta en la bolsa y en su tope (`_recibido_sin_registrar`), así que toda cancelación lo devuelve. Al vencer el plazo nace la compensación «pago_incompleto» (causa nueva); si el pedido se reactiva, se anula. Por eso la 0048 toma `liberar_reservas_vencidas` y `aprobar_revision` de la 0047: la huella 3 de la §0047 las ve con «otra definición» después de la 0048.
+- **Lo que dicen los correos y «Mi pedido» (B4-bis T17).** La preventa que el panel cancela por retraso dice «Tu preventa se retrasó más de 90 días de la fecha estimada.», sin afirmar que el proveedor no la surtió (T&C 6.11); el render de los avisos lleva el supuesto de la bonificación, para que su recordatorio de los 7 y 21 días diga el motivo; una nota de bonificación de más de 500 caracteres da `NOTA_LARGA` en lugar de `CONSTANCIA_REQUERIDA`; y «Mi pedido» dice de cuánto sería el saldo a favor antes de cambiar (`_mi_pedido_compensaciones` lleva `credito`, el mismo monto que pide el código).
+- **Reponer la pieza (B4-bis T18; T&C 7.3, Política 5.1 y la Ayuda).** «Tú eliges: reposición de la pieza, si la hay, o reembolso». En una reclamación (defecto, faltante, pieza distinta o paquete perdido), el panel registra «Reponer la pieza» (`reponer_pieza`, nueva; administradora, auxiliar y almacén, los roles del envío). Saca la pieza del inventario con un movimiento ligado al pedido (`ajuste`, nota `reposicion_pieza`, que `cancelar_pedido` y el regreso del paquete no cuentan como venta); sin pieza disponible responde `STOCK_INSUFICIENTE` y el panel dice «No hay pieza para reponer: ofrece el reembolso». La reclamación queda «repuesta» (estado nuevo; columnas nuevas `devoluciones.repuesta_en`, `reposicion_piezas`, `reposicion_guia` y `reposicion_paqueteria`, con el CHECK `chk_devoluciones_reposicion`) y ya no se compensa ni se rechaza (`registrar_compensacion_manual` responde `OPCION_NO_DISPONIBLE`). A la clienta le llega «Te enviamos otra pieza» (aviso `reposicion_enviada`), con la guía si ya la hay; la guía se agrega después con la misma función, y sale otro aviso con ella. «Mi pedido» lo muestra (`_mi_pedido_cancelacion` lleva `reposiciones`). No mueve dinero: la bonificación de la 9.4 va por su camino y el envío lo paga la tienda. Un paquete perdido con reposición no se cancela (D10). Es idempotente.
+- **Registrar el pago y compensar (B4-bis T16; T&C 8.3).** Con el pedido abierto es una caída total que devuelve todo. Si lo de existencia ya salió o se entregó (o el pedido va en camino), `aprobar_revision` responde `PEDIDO_ESTADO_NO_VALIDABLE`, la misma guarda de cancelar desde el panel: la clienta conserva esas piezas. El pago se aprueba normal y la preventa se cancela por la zona Preventa.
+- **Sus candados (B4-bis T15).** Lo que llegó de un cargo de envío aparte que se cierra sin cobrarse también se ofrece (trigger nuevo `trg_pagos_cerrado_recibido` en `pagos`, con `_pagos_cerrado_recibido`), y el correo dice que es el envío aparte que ya no se cobra (si el cargo venció y la clienta volvió a pedir el envío aparte, dice que hay un cargo nuevo: `_render_aviso_pedido` lleva `pago_cerrado_motivo`). Al reactivar, lo anulado queda en la bitácora (`ANULAR_RECIBIDO`) y, si ya estaba «por transferir», la tienda recibe «no lo transfieras»; la tarjeta del panel lo advierte antes de aprobar. «Si todavía quieres tu pedido, no elijas» solo sale si el pedido de verdad se reactiva (`_pedido_reactivable`, nueva: la misma guarda de `aprobar_revision`). Una ronda posterior no puede bajar lo recibido ya ofrecido (`FALTANTE_INVALIDO`), y `registrar_compensacion_manual` (0036) ya no toma lo recibido sin registrar de un pedido vivo en un pago que sigue abierto (lo de un pago cerrado ya se ofreció y no se resta dos veces). Con el pedido ya cancelado, lo que se ofrece se topa con Bp menos lo que la tienda se quedó al cancelar (lo retenido por la pena L2 y, en la revocación total con lo de existencia ya enviado, el envío aparte que sí se prestó): la compensación de la cancelación ya incluyó lo recibido hasta ese momento y no se ofrece dos veces. En la revocación de la clienta, lo que llegó del saldo o del cargo va solo en «Cancelaste tu compra», sin otro correo por el mismo dinero.
+
+**Funciones.** Redefine 20, cada una copiada completa desde su definición vigente: `ajustar_inventario` (0005), `cancelar_pedido` (0034), `_aplicar_eleccion` (0046; B4-bis T16: la huella 5 de la §0046 la ve con «otra definición» después de la 0048), `_mi_pedido_compensaciones` (0036; B4-bis T17), `_bolsa`, `_compensaciones_tope`, `_pagos_guarda`, `_vencer_preventa`, `_cancelar_renglones_preventa`, `cancelar_preventa_renglones`, `solicitar_devolucion`, `confirmar_recibido`, `registrar_devolucion_panel`, `marcar_devolucion_recibida`, `rechazar_devolucion`, `registrar_compensacion_manual`, `_mi_pedido_cancelacion`, `_render_aviso_pedido` (0036; la 0039 renombró la última), `liberar_reservas_vencidas` y `aprobar_revision` (0047). `cancelar_pedido_panel` cambia de firma (gana `p_nota_interna`) y `registrar_bonificacion` se borra. Crea 14: las 6 del panel (`registrar_regreso_paquete`, `paquetes_por_volver`, `recibir_devolucion_con_descuento`, `marcar_existencia_entregada`, `registrar_bonificacion_pedido` y `reponer_pieza`) y 8 internas que nadie de fuera ejecuta. `ajustar_inventario` pasa de `search_path = public` a `''`. Los permisos de las redefinidas no cambian. `version_esquema()` sigue en 36.
+
+**Los dos órdenes.**
+
+- Con el código nuevo y el SQL viejo, fallan las acciones nuevas del panel («Ya volvió», «Recibir con descuento», «Bonificación», «Ya las recibió», «Reponer la pieza») y cancelar, que ya manda la nota interna: piden funciones que todavía no existen. Por eso el SQL va primero.
+- Con el SQL nuevo y el código viejo, fallan 3 acciones del panel: cancelar con texto libre (responde `MOTIVO_INVALIDO`), «Bonificación» (`registrar_bonificacion` ya no existe) y rechazar una devolución por «pieza usada» (`MOTIVO_INVALIDO`). Sin clientas y con la tienda apagada es aceptable (M17); el PR se fusiona al final de la cadena.
+
+### Previas (solo lectura)
+
+**a) Lo que la 0048 necesita.** Esperado: **ninguna fila**. Cada fila dice qué falta; si sale alguna, **detente**: falta una migración anterior.
+
+```sql
+select falta from (
+  select f as falta from unnest(array[
+    'public._render_aviso_pedido(public.avisos)', 'public.repartir_fila(uuid,boolean,integer,text)',
+    'public.ajustar_inventario(uuid,integer,text,text)', 'public.cancelar_pedido(uuid,text)',
+    'public._bolsa(uuid)', 'public._compensaciones_tope()',
+    'public.solicitar_devolucion(text,text,uuid,text,uuid[])', 'public.confirmar_recibido(text,text,uuid)',
+    'public.registrar_devolucion_panel(uuid,text,text,timestamp with time zone,uuid[],text)',
+    'public.marcar_devolucion_recibida(uuid,text,text)', 'public.rechazar_devolucion(uuid,text,text)',
+    'public._mi_pedido_cancelacion(uuid)', 'public._cancelar_renglones_preventa(uuid,uuid[],text,text)',
+    'public.liberar_reservas_vencidas()', 'public.aprobar_revision(uuid,uuid[],numeric,text,text,date)',
+    'public._vencer_preventa(uuid,uuid)', 'public._pagos_guarda()',
+    'public.cancelar_preventa_renglones(uuid,uuid[],text,text)',
+    'public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)',
+    'public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)',
+    'public._mi_pedido_compensaciones(uuid,boolean)',
+    'public.reponer_credito_pedido(uuid)', 'public._caida_total(uuid,text,text)',
+    'public._pago_sin_subida(uuid)'
+  ]) as f where to_regprocedure(f) is null
+  union all
+  select 'public.cancelar_pedido_panel(uuid,text,text,jsonb)'
+   where to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb)') is null
+     and to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)') is null
+  union all
+  select 'version_esquema() >= 36' where public.version_esquema() < 36
+) x order by 1;
+```
+
+**b) Todavía no se aplicó.** Esperado: `true | true | true | false | 0047`.
+
+```sql
+select to_regprocedure('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])') is null
+         as sin_bonificacion_aparte,
+       not exists (select 1 from pg_attribute
+                    where attrelid = 'public.pedidos'::regclass and attname = 'regreso_pendiente_desde'
+                      and not attisdropped) as sin_regreso,
+       not exists (select 1 from storage.buckets where id = 'devoluciones') as sin_bucket,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+```
+
+- Si sale `false | false | false | false | 0048`, la 0048 ya está aplicada: pasa a la verificación.
+- Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
+
+**c) Lo que la 0048 cambia de sentido.** Esperado: `0 | 0 | 0`. Producción no tiene clientas; si alguno no es 0, **detente** y revísalo antes:
+
+- `en_camino`: un pedido enviado o en reparto se cancelaría con las reglas nuevas (solo la administradora, con causa cerrada y sin reponer hasta registrar que volvió);
+- `bonificacion_vieja`: la bonificación de antes iba dentro de otra compensación; la 0048 la saca de la bolsa y borra `registrar_bonificacion`;
+- `rechazos_pieza_usada`: «pieza usada» ya no es motivo de rechazo; las filas viejas siguen siendo válidas, pero conviene saber si hay.
+
+```sql
+select (select count(*) from public.pedidos where estado in ('enviado', 'en_reparto')) as en_camino,
+       (select count(*) from public.compensaciones where monto_bonificacion > 0) as bonificacion_vieja,
+       (select count(*) from public.devoluciones
+         where estado = 'rechazada' and motivo_rechazo = 'pieza_usada') as rechazos_pieza_usada;
+```
+
+**d) Los nombres de los CHECKs.** La 0048 cambia tres CHECKs por su nombre. Esperado: **tres filas**, `compensaciones | compensaciones_causa_check`, `devoluciones | devoluciones_estado_check` y `devoluciones | devoluciones_motivo_rechazo_check`; antes de aplicar, con las 10 causas, los 4 estados y los 3 motivos de la 0036. Si falta alguna, **detente**: el CHECK tiene otro nombre y la 0048 dejaría el viejo.
+
+```sql
+select conrelid::regclass::text as tabla, conname, pg_get_constraintdef(oid) as definicion
+  from pg_constraint
+ where connamespace = 'public'::regnamespace
+   and conname in ('compensaciones_causa_check', 'devoluciones_estado_check', 'devoluciones_motivo_rechazo_check')
+ order by 1, 2;
+```
+
+### Aplicar
+
+Lo hace `antes-de-encender.sh`: respaldo del día, previas y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada de la 0048. Registra la versión `0048` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable: si se corre dos veces, el resultado es el mismo. Espera hasta 5 segundos por cada candado; si el proceso de cada hora (al minuto :00) o los recordatorios (al minuto :15) tienen tomada una fila, la migración se cae sin dejar nada a medias y se vuelve a correr.
+
+### Verificación (solo lectura)
+
+**1. Los objetos nuevos.** Las 13 columnas, los CHECKs, el índice, la clave del tope, el bucket con su política, los 2 triggers de comprobantes y el de pagos. Esperado: **ninguna fila**; cada fila dice qué falta. La clave vale 20 justo después de aplicar; si la administradora ya cambió el tope en el panel, esa fila no es un problema.
+
+```sql
+select falta from (
+  select c as falta from unnest(array[
+    'pedidos.regreso_pendiente_desde', 'pedidos.existencia_entregada_en',
+    'devoluciones.descuento_dano', 'devoluciones.descuento_motivo', 'devoluciones.fotos_dano',
+    'devoluciones.descuento_retenido_pago', 'devoluciones.descuento_retenido_saldo',
+    'compensaciones.bonificacion_supuesto', 'comprobantes.recibido',
+    'devoluciones.repuesta_en', 'devoluciones.reposicion_piezas', 'devoluciones.reposicion_guia',
+    'devoluciones.reposicion_paqueteria'
+  ]) as c
+   where not exists (select 1 from pg_attribute a
+                      where a.attrelid = ('public.' || split_part(c, '.', 1))::regclass
+                        and a.attname = split_part(c, '.', 2) and not a.attisdropped)
+  union all
+  select k from unnest(array['chk_devoluciones_descuento_completo', 'chk_compensaciones_bonificacion',
+                             'chk_devoluciones_reposicion']) as k
+   where not exists (select 1 from pg_constraint where connamespace = 'public'::regnamespace and conname = k)
+  union all
+  select 'devoluciones_estado_check con repuesta'
+   where not exists (select 1 from pg_constraint
+                      where connamespace = 'public'::regnamespace and conname = 'devoluciones_estado_check'
+                        and pg_get_constraintdef(oid) like '%''repuesta''%')
+  union all
+  select 'compensaciones_causa_check con bonificacion y pago_incompleto'
+   where not exists (select 1 from pg_constraint
+                      where connamespace = 'public'::regnamespace and conname = 'compensaciones_causa_check'
+                        and pg_get_constraintdef(oid) like '%''bonificacion''%'
+                        and pg_get_constraintdef(oid) like '%''pago_incompleto''%')
+  union all
+  select 'devoluciones_motivo_rechazo_check con no_procede'
+   where not exists (select 1 from pg_constraint
+                      where connamespace = 'public'::regnamespace and conname = 'devoluciones_motivo_rechazo_check'
+                        and pg_get_constraintdef(oid) like '%''no_procede''%')
+  union all
+  select 'índice uq_compensaciones_bonificacion'
+   where to_regclass('public.uq_compensaciones_bonificacion') is null
+  union all
+  select 'configuracion.devoluciones = {"descuento_dano_tope_pct": 20}'
+   where public._config('devoluciones') is distinct from '{"descuento_dano_tope_pct": 20}'::jsonb
+  union all
+  select 'bucket devoluciones privado, de 4 MB y solo PNG, JPEG y WEBP'
+   where not exists (select 1 from storage.buckets
+                      where id = 'devoluciones' and not public and file_size_limit = 4194304
+                        and allowed_mime_types @> array['image/png', 'image/jpeg', 'image/webp']
+                        and cardinality(allowed_mime_types) = 3)
+  union all
+  select 'política devoluciones_select_administradora'
+   where not exists (select 1 from pg_policies
+                      where schemaname = 'storage' and tablename = 'objects'
+                        and policyname = 'devoluciones_select_administradora')
+  union all
+  select 'trigger ' || t from unnest(array['trg_comprobantes_recibido', 'trg_comprobantes_recibido_cancelado']) as t
+   where not exists (select 1 from pg_trigger where tgrelid = 'public.comprobantes'::regclass and tgname = t)
+  union all
+  select 'trigger trg_pagos_cerrado_recibido'
+   where not exists (select 1 from pg_trigger
+                      where tgrelid = 'public.pagos'::regclass and tgname = 'trg_pagos_cerrado_recibido')
+) x order by 1;
+```
+
+**2. Permisos de las funciones.** Las nuevas, las redefinidas y la de firma nueva. Nadie de fuera (`anon`) ejecuta ninguna. El panel (`authenticated`) ejecuta las 14 que llama (cada una revisa adentro el rol del personal) y el servidor (`service_role`), esas mismas y las 4 que llama la tienda web o el proceso de cada hora. Las internas no las ejecuta nadie. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+
+```sql
+with esperadas(firma, panel, servidor) as (values
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)', false, false),
+  ('public._bolsa(uuid)', false, false),
+  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', false, false),
+  ('public._compensaciones_tope()', false, false),
+  ('public._compensar_recibido(uuid,uuid,text,boolean)', false, false),
+  ('public._comprobantes_recibido()', false, false),
+  ('public._comprobantes_recibido_cancelado()', false, false),
+  ('public._mi_pedido_cancelacion(uuid)', false, false),
+  ('public._mi_pedido_compensaciones(uuid,boolean)', false, false),
+  ('public._pagos_cerrado_recibido()', false, false),
+  ('public._pagos_guarda()', false, false),
+  ('public._pedido_reactivable(uuid,uuid)', false, false),
+  ('public._recibido_de_pago(uuid)', false, false),
+  ('public._recibido_sin_registrar(uuid)', false, false),
+  ('public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)', false, false),
+  ('public._render_aviso_pedido(public.avisos)', false, false),
+  ('public._vencer_preventa(uuid,uuid)', false, false),
+  ('public.cancelar_pedido(uuid,text)', false, true),
+  ('public.confirmar_recibido(text,text,uuid)', false, true),
+  ('public.liberar_reservas_vencidas()', false, true),
+  ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', false, true),
+  ('public.ajustar_inventario(uuid,integer,text,text)', true, true),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', true, true),
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', true, true),
+  ('public.cancelar_preventa_renglones(uuid,uuid[],text,text)', true, true),
+  ('public.marcar_devolucion_recibida(uuid,text,text)', true, true),
+  ('public.marcar_existencia_entregada(uuid)', true, true),
+  ('public.paquetes_por_volver()', true, true),
+  ('public.rechazar_devolucion(uuid,text,text)', true, true),
+  ('public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)', true, true),
+  ('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])', true, true),
+  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', true, true),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', true, true),
+  ('public.registrar_regreso_paquete(uuid,boolean,text)', true, true),
+  ('public.reponer_pieza(uuid,jsonb,text,text)', true, true)
+)
+select e.firma, x.problema
+  from esperadas e
+  cross join lateral (select to_regprocedure(e.firma) as oid) p
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') <> e.panel
+          then case when e.panel then 'authenticated ya no la ejecuta' else 'authenticated la ejecuta' end end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0048. Vale justo después de la 0048: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)', 'df2a4bbf44daf2969a7f95df4c6a9948'),
+  ('public._bolsa(uuid)', 'e2cb9c11ac18a48c621f113ad7ab6fe8'),
+  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', 'f8c023c9d52d0d117d70f18a3bf417a8'),
+  ('public._compensaciones_tope()', '7bc4bc447bf1dc3254233c40cf04e269'),
+  ('public._compensar_recibido(uuid,uuid,text,boolean)', 'b2c1e0f615a297ff0047e4cada5a116e'),
+  ('public._comprobantes_recibido()', '4d8eac2984c41d9b0c743fdae5e8913a'),
+  ('public._comprobantes_recibido_cancelado()', 'd540d9b2b82af442bad763e2e1baf50a'),
+  ('public._mi_pedido_cancelacion(uuid)', 'ef20ac920645d8ba589aca40eedbd25c'),
+  ('public._mi_pedido_compensaciones(uuid,boolean)', '2e827147b2421b17de3cb6ce932ec532'),
+  ('public._pagos_cerrado_recibido()', 'a09dee427c616a2f8f5b12744dc0c963'),
+  ('public._pagos_guarda()', 'ccbaac47699e8397dcb1d042d07f10a9'),
+  ('public._pedido_reactivable(uuid,uuid)', '7ba95a8c337d7f2fc51ead46d8c5bd04'),
+  ('public._recibido_de_pago(uuid)', 'e7083e576f40be15535e4e226951dccd'),
+  ('public._recibido_sin_registrar(uuid)', '777d8ecc81afdee338b7a7782b2abbc8'),
+  ('public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)', 'f8da4bd291dec8c70e2765925ac21241'),
+  ('public._render_aviso_pedido(public.avisos)', '711d43efdb58c68929e17d018e5fdc26'),
+  ('public._vencer_preventa(uuid,uuid)', '4db8926b85c69e1fad7a3e890378627c'),
+  ('public.ajustar_inventario(uuid,integer,text,text)', '67ee1ad917819e80478f7480570d8cdd'),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '6e276e7747ef8ab856329a337cf4bd4c'),
+  ('public.cancelar_pedido(uuid,text)', '58172a9c0e170efcc3cd89efafe0eb48'),
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', 'f13ab36d389e90d5539e1da6c64307fa'),
+  ('public.cancelar_preventa_renglones(uuid,uuid[],text,text)', '2a823bf6a55f590d81187baaf95633f0'),
+  ('public.confirmar_recibido(text,text,uuid)', '92f0ae13c59e60bb25a88c0faf1d7c97'),
+  ('public.liberar_reservas_vencidas()', 'e107a0968f14e0f686c2e697287fd2d0'),
+  ('public.marcar_devolucion_recibida(uuid,text,text)', '17c885b41f100dd7607f41526a207ca5'),
+  ('public.marcar_existencia_entregada(uuid)', '62883f98d918838ce6a53218e44753d0'),
+  ('public.paquetes_por_volver()', '386db12e34809463fa6c609c29bf3bb3'),
+  ('public.rechazar_devolucion(uuid,text,text)', '9c51dbb9b0be6c5742cab8e10c3ea966'),
+  ('public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)', '11e75976445dd5f78bf9a2bf089be917'),
+  ('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])', 'cd98707ec80edfd02296fb99f89d6421'),
+  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', '67ea943c6e19d4c6c7d348f6a850206b'),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '4df9c5924faa09fd91724858dc38b812'),
+  ('public.registrar_regreso_paquete(uuid,boolean,text)', '238ff66165dbc63cb2116167c119fc78'),
+  ('public.reponer_pieza(uuid,jsonb,text,text)', '5b72dbc41d90285baf8f7977b1128b69'),
+  ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', 'b24dcc1b2364c12d10e77d11ac4f0aac')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(p.prosrc) <> e.md5
+ order by 1;
+```
+
+**4. Lo que se fue.** La bonificación de antes y `cancelar_pedido_panel` de 4 argumentos ya no existen. Esperado: `true | true`.
+
+```sql
+select to_regprocedure('public.registrar_bonificacion(uuid,numeric,text)') is null as sin_bonificacion_vieja,
+       to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb)') is null as sin_cancelar_de_4;
+```
+
+**5. Nada se encendió.** Esperado: `36 | false`.
+
+```sql
+select public.version_esquema() as version_esquema,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida;
+```
+
+**6. Invariantes del dinero (pedido confiable).** Va aquí porque la 0048 cambia la bolsa de cada pedido (la bonificación fuera, lo retenido por daño y lo recibido de un pago incompleto dentro). Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**. En la pila local salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
+
+**7. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok` (lo revisa el script).
+
+### Etapa B (al encender)
+
+- Los textos nuevos de los correos (devolución recibida con descuento, rechazo de una devolución o de una reclamación, la bonificación, las cancelaciones con el saldo devuelto y el aviso de seguridad de los códigos) van al abogado junto con los demás; las líneas de la bonificación copian la 9.4 y la Política 3.3.
+- El tope del descuento por daño (D1, T&C 8.5 «a definir con el abogado») se cambia en «Configuración» cuando el abogado decida; la verificación 1 dejará de dar 20.
+- El plazo de 3 días hábiles para responder una bonificación es un proceso de la dueña: la tienda web no lo vigila.
+- La prueba de un correo real con las fotos adjuntas solo se corre si el usuario la pide, desde su computadora y con su llave de Resend.
+
+### Reversa
+
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Con el código se revierte también la I9 de `saskesita/supabase/snippets/invariantes_pedido_confiable.sql` (la de la 0048 lee `comprobantes.recibido`, que la reversa quita si está vacía). Si solo se revierte la base con el código nuevo publicado, fallan «Paquete por volver», «Recibir con descuento», «Bonificación», «Ya las recibió», «Reponer la pieza» y cancelar desde el panel.
+
+- La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 hacia atrás. `reversa-0048.sql` no corre si la 0049 sigue aplicada.
+- **No corre con datos que las funciones de antes contarían mal.** No hay reversa con dinero de la 0048: si alguna de estas consultas da filas, se arregla hacia adelante (con una migración nueva), no con la reversa. Producción no tiene clientas: se esperan vacías.
+
+  **Paquetes por volver.** Sin la 0048, nadie registraría que volvieron y la pieza no se repondría. Primero «Ya volvió» o «No volvió» en el panel.
+
+  ```sql
+  select numero, cancelado_en, regreso_pendiente_desde
+    from public.pedidos
+   where regreso_pendiente_desde is not null
+   order by regreso_pendiente_desde;
+  ```
+
+  **Dinero de la 0048.** Una bonificación o un «pago incompleto» que no estén cancelados ni sin efecto (la bolsa de antes contaría la bonificación dentro de lo devuelto), una devolución con descuento por daño (la bolsa de antes no conoce lo retenido y lo volvería a devolver), o lo recibido de un pago incompleto en un pedido sin cancelar (`comprobantes.recibido` en un pago sin aprobar: la bolsa de antes no lo cuenta y, al cancelar, nadie se lo ofrecería).
+
+  ```sql
+  select pe.numero, 'compensación ' || k.causa || ' (' || k.estado || ')' as que
+    from public.compensaciones k join public.pedidos pe on pe.id = k.pedido_id
+   where k.causa in ('bonificacion', 'pago_incompleto') and k.estado not in ('cancelada', 'sin_efecto')
+  union all
+  select pe.numero, 'devolución con descuento por daño de ' || d.descuento_dano
+    from public.devoluciones d join public.pedidos pe on pe.id = d.pedido_id
+   where d.descuento_dano is not null
+  union all
+  select distinct pe.numero, 'lo recibido de un pago incompleto, sin cancelar el pedido'
+    from public.comprobantes c
+    join public.pagos g on g.id = c.pago_id
+    join public.pedidos pe on pe.id = g.pedido_id
+   where c.recibido is not null and g.estado <> 'aprobado' and pe.estado <> 'cancelado'
+   order by 1, 2;
+  ```
+
+  **Bolsas que quedarían negativas.** La bolsa de cada pedido con la fórmula de antes de la 0048 (`_bolsa` de la 0036): lo aprobado menos lo comprometido, sin lo recibido de un pago incompleto. Sale negativa si ese dinero ya se ofreció en una cancelación.
+
+  ```sql
+  select p.numero, b.bp, b.bs
+    from public.pedidos p
+    cross join lateral (
+      select coalesce((select sum(coalesce(g.monto_recibido, g.monto)) from public.pagos g
+                        where g.pedido_id = p.id and g.estado = 'aprobado'), 0)
+           - coalesce((select sum(k.monto_de_pago) from public.compensaciones k
+                        where k.pedido_id = p.id
+                          and k.estado not in ('cancelada', 'sin_efecto', 'propuesta')), 0) as bp,
+             coalesce(p.saldo_aplicado, 0)
+           - coalesce((select sum(k.monto_de_saldo) from public.compensaciones k
+                        where k.pedido_id = p.id
+                          and k.estado not in ('cancelada', 'sin_efecto', 'propuesta')), 0)
+           - coalesce((select sum(coalesce(sf.monto_original, sf.monto)) from public.saldos_a_favor sf
+                        where sf.pedido_origen_id = p.id and sf.origen = 'otro'
+                          and not exists (select 1 from public.compensaciones k where k.saldo_id = sf.id)), 0) as bs
+    ) b
+   where b.bp < 0 or b.bs < 0
+   order by 1;
+  ```
+
+- Regresa las 20 funciones redefinidas a su definición de antes, copiada literal, con los mismos permisos: `ajustar_inventario` de la 0005 (con el recorte a 0 y `search_path = public`), `cancelar_pedido` de la 0034, 15 de la 0036 (`_render_aviso_pedido` vuelve al cuerpo de `_render_aviso` que la 0039 renombró), `_aplicar_eleccion` de la 0046 y `liberar_reservas_vencidas` y `aprobar_revision` de la 0047.
+- Borra `cancelar_pedido_panel` de 5 argumentos y vuelve a crear la de 4 (texto libre) y `registrar_bonificacion`, como en la 0036 y con sus permisos.
+- Borra las 14 funciones nuevas, los 2 triggers de comprobantes, el de pagos y la clave `devoluciones`.
+- **Lo que tiene datos se queda**, porque las funciones de antes no lo leen: `pedidos.existencia_entregada_en`, `comprobantes.recibido` y `compensaciones.bonificacion_supuesto` (con su CHECK y su índice) se quitan solo si están vacías; los dos CHECKs vuelven a los de la 0036 solo si ninguna fila usa «bonificacion», «pago_incompleto» o «no_procede»; el bucket `devoluciones` y su política se quitan solo si no tienen fotos; lo de la reposición (B4-bis T18: las 4 columnas `repuesta_en`, `reposicion_piezas`, `reposicion_guia` y `reposicion_paqueteria` con `chk_devoluciones_reposicion`) se quita, y `devoluciones_estado_check` vuelve al de la 0036, solo si ninguna reclamación quedó «repuesta». La reposición no movió dinero, así que no detiene la reversa; si alguna se queda, su CHECK impide que las funciones de antes la compensen o la rechacen además. `regreso_pendiente_desde` y las columnas del descuento siempre se quitan: la guarda ya exigió que estén vacías.
+- Los datos: los avisos ya encolados, los movimientos de inventario y la bitácora se quedan. Los pedidos cancelados en camino que ya se registraron siguen con su stock repuesto o dado de baja.
+- Es re-ejecutable.
+
+**Verificación tras la reversa.** Tres consultas.
+
+**i) Lo nuevo ya no está.** Esperado: `true | true | true | true | true`.
+
+```sql
+select (select bool_and(to_regprocedure(f) is null) from unnest(array[
+          'public.registrar_regreso_paquete(uuid,boolean,text)', 'public.paquetes_por_volver()',
+          'public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)',
+          'public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)',
+          'public.marcar_existencia_entregada(uuid)',
+          'public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])',
+          'public._recibido_de_pago(uuid)', 'public._recibido_sin_registrar(uuid)',
+          'public._compensar_recibido(uuid,uuid,text,boolean)', 'public._comprobantes_recibido()',
+          'public._comprobantes_recibido_cancelado()', 'public._pagos_cerrado_recibido()',
+          'public._pedido_reactivable(uuid,uuid)', 'public.reponer_pieza(uuid,jsonb,text,text)']) as f)
+         as sin_funciones_nuevas,
+       to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)') is null
+         and to_regprocedure('public.cancelar_pedido_panel(uuid,text,text,jsonb)') is not null
+         and to_regprocedure('public.registrar_bonificacion(uuid,numeric,text)') is not null as firmas_de_antes,
+       not exists (select 1 from pg_attribute a
+                    where not a.attisdropped
+                      and ((a.attrelid = 'public.pedidos'::regclass and a.attname = 'regreso_pendiente_desde')
+                        or (a.attrelid = 'public.devoluciones'::regclass
+                            and a.attname in ('descuento_dano', 'descuento_motivo', 'fotos_dano',
+                                              'descuento_retenido_pago', 'descuento_retenido_saldo')))) as sin_columnas,
+       not exists (select 1 from pg_trigger
+                    where (tgrelid = 'public.comprobantes'::regclass
+                           and tgname in ('trg_comprobantes_recibido', 'trg_comprobantes_recibido_cancelado'))
+                       or (tgrelid = 'public.pagos'::regclass and tgname = 'trg_pagos_cerrado_recibido')) as sin_triggers,
+       not exists (select 1 from public.configuracion where clave = 'devoluciones') as sin_clave;
+```
+
+**ii) Lo que se quedó porque tiene datos.** Informativo. Sin clientas se espera todo en `false`; cada `true` dice qué se quedó porque tiene datos (las funciones de antes no lo leen y se puede quitar a mano más tarde).
+
+```sql
+select exists (select 1 from pg_attribute where attrelid = 'public.pedidos'::regclass
+                and attname = 'existencia_entregada_en' and not attisdropped) as existencia_entregada_en,
+       exists (select 1 from pg_attribute where attrelid = 'public.comprobantes'::regclass
+                and attname = 'recibido' and not attisdropped) as recibido,
+       exists (select 1 from pg_attribute where attrelid = 'public.compensaciones'::regclass
+                and attname = 'bonificacion_supuesto' and not attisdropped) as bonificacion_supuesto,
+       exists (select 1 from pg_constraint where connamespace = 'public'::regnamespace
+                and conname = 'compensaciones_causa_check'
+                and pg_get_constraintdef(oid) like '%''bonificacion''%') as causas_nuevas,
+       exists (select 1 from pg_constraint where connamespace = 'public'::regnamespace
+                and conname = 'devoluciones_motivo_rechazo_check'
+                and pg_get_constraintdef(oid) like '%''no_procede''%') as no_procede,
+       exists (select 1 from storage.buckets where id = 'devoluciones') as bucket,
+       exists (select 1 from pg_attribute where attrelid = 'public.devoluciones'::regclass
+                and attname = 'repuesta_en' and not attisdropped) as reposicion;
+```
+
+**iii) Cada función, como antes de la 0048.** Las 20 que la reversa regresa y las 2 que vuelve a crear, función por función: el md5 del cuerpo es el de su definición de antes (0005, 0034, 0036, 0046 y 0047), el mismo que da `reversa-0048.sql`. Los permisos, como en la 2 (las 2 de la 0036, como `cancelar_pedido_panel` de hoy). Esperado: **ninguna fila**. Cada fila dice qué función no volvió o qué permiso sobra o falta; con la 0048 todavía aplicada, salen las 20 con `otra definición` y las 2 con `falta`.
+
+```sql
+with esperadas(firma, md5, panel, servidor) as (values
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)', 'ad5aee895d2acfa071afd51f14f156ca', false, false),
+  ('public._bolsa(uuid)', 'd7ce400219058b6e4c8a3fd9d3eece2d', false, false),
+  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', '43bb305bbbd507c057f2317a6f767b99', false, false),
+  ('public._compensaciones_tope()', 'a851e64c3fbd69d8400648dee2000a75', false, false),
+  ('public._mi_pedido_cancelacion(uuid)', 'de75a973120e8ad39c8659868bdf2a8c', false, false),
+  ('public._mi_pedido_compensaciones(uuid,boolean)', '16b014ddf0eead2e5a68830e807ed442', false, false),
+  ('public._pagos_guarda()', 'cbd4255f6c58a6e27d09b0bf3db9176c', false, false),
+  ('public._render_aviso_pedido(public.avisos)', '4c85ce854e2628850fb8818474c55669', false, false),
+  ('public._vencer_preventa(uuid,uuid)', 'e89fb9ecd8a2e1dad51c8eb74e6fd555', false, false),
+  ('public.cancelar_pedido(uuid,text)', 'f4fad3b83661796f02fe6253c0b7fe88', false, true),
+  ('public.confirmar_recibido(text,text,uuid)', '979b04c8ea818a9586d26b1645d95e0b', false, true),
+  ('public.liberar_reservas_vencidas()', '3c97d39ece3db64779f4603fb0ca40ad', false, true),
+  ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', '12ff9e8df57e0d6927c4c2805a23ff29', false, true),
+  ('public.ajustar_inventario(uuid,integer,text,text)', '006aed69150361c57b1f2741d71bad97', true, true),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', 'b4985e92fc0ae7aef8401caabad123dd', true, true),
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb)', 'be28e941f1c0e280b5b2b3e3b28d971e', true, true),
+  ('public.cancelar_preventa_renglones(uuid,uuid[],text,text)', 'b6f68a6ae13c7c4eceeb7ac45a832499', true, true),
+  ('public.marcar_devolucion_recibida(uuid,text,text)', 'a6a1489f1225dce7acf073544e6471ea', true, true),
+  ('public.rechazar_devolucion(uuid,text,text)', '80efc37dc0f410643369f7a06351f06d', true, true),
+  ('public.registrar_bonificacion(uuid,numeric,text)', '72828313132b7101f50256ce70de2321', true, true),
+  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', '0241614a5b44c03e2e9a2749db9d6da1', true, true),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '88a0664ce6a3daf95f237d22660a3afb', true, true)
+)
+select e.firma, x.problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when md5(p.prosrc) <> e.md5 then 'otra definición' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') <> e.panel
+          then case when e.panel then 'authenticated ya no la ejecuta' else 'authenticated la ejecuta' end end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+### Ensayo en local
+
+Pila local desde cero con `supabase db reset` (0001 a 0048), con `pg_net`:
+
+- La 0048 se aplicó dos veces más con `psql -v ON_ERROR_STOP=1`, después la reversa dos veces y después otras dos veces la 0048. Las funciones (cuerpo y permisos), las columnas, el bucket y la clave quedaron con la misma huella que dejó el `db reset`, y tras la reversa con las de antes.
+- `tests/integracion/reversa-0048.test.ts` prueba, en una transacción que se deshace, que:
+  - la definición vigente de cada función antes de la 0048 es la que copia la reversa (0005, 0034, 0036 y 0047; `_render_aviso_pedido` nació del rename de la 0039);
+  - con la huella (md5 de `pg_get_functiondef` y permisos de las funciones, las columnas, los CHECKs, el índice, la clave, el bucket, la política y los triggers): la reversa da H0, otra vez H0, la 0048 da H1, otra vez H1 y la reversa vuelve a H0;
+  - tras la reversa cada función tiene el cuerpo exacto de su definición de antes con los mismos permisos (`ajustar_inventario`, con `search_path = public`), y los tres CHECKs son los de la 0036;
+  - lo que tiene datos se queda (una columna con valores, un CHECK que una fila necesita, el bucket con una foto, lo de una reclamación repuesta) y la 0048 se vuelve a aplicar encima;
+  - la reversa no corre con un paquete por volver, con una bonificación viva o ya transferida, con una devolución con descuento, con lo recibido de un pago incompleto en un pedido sin cancelar, con una bolsa que quedaría negativa ni con la 0049 aplicada.
+- `tests/integracion/runbook-0048.test.ts` corre en esa pila las previas a, b, c y d, la verificación 1 a 5, las consultas de lo que detiene la reversa y la verificación tras la reversa (i, ii y iii) tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | false | 0048`, porque la 0048 ya estaba aplicada. Además, la prueba revisa que:
+  - la previa a ve lo que falta, la b da `0047` si la última registrada es la 0047, como en producción antes de aplicar, y la c cuenta un pedido en camino;
+  - la 1 ve un trigger que falta, una clave distinta y un bucket público;
+  - la 2 y la iii ven un permiso de más o de menos, y la 3 una función con otra definición;
+  - los md5 de la 3 son los del archivo de la 0048, y los de la iii, los de la definición de antes;
+  - las consultas de lo que detiene la reversa listan un paquete por volver, una bonificación viva, lo recibido de un pago incompleto en un pedido sin cancelar y una bolsa negativa.
+- La 6 da las 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
+- Las pruebas de las reversas de la 0047 y la 0046 corren antes `reversa-0048.sql` en su transacción, como el script de la cadena, que revierte de la 0050 hacia atrás; antes dejan resueltos los datos que la detendrían (`tests/helpers/reversas.ts`).
+- La regresión completa del cierre del bloque quedó en verde: unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.

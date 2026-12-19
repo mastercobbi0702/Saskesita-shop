@@ -72,6 +72,11 @@ export async function prepararCompuertas(
     `update public.productos set fecha_estimada_llegada = current_date + 120
       where es_preventa and fecha_estimada_llegada is null`,
   );
+  // Compuerta productos_sin_pais (B2 T9, A/H13).
+  await c.query(
+    `update public.productos set pais_origen = 'Japón'
+      where estado = 'activo' and coalesce(btrim(pais_origen), '') = ''`,
+  );
   await c.query(
     `insert into public.terminos_versiones (version, texto, sha256, incluye_pena_l2)
      values ($1, $2, encode(extensions.digest($2, 'sha256'), 'hex'), true)`,

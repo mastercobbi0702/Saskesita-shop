@@ -44,6 +44,36 @@ const DEL_CONTRATO = [
   // Fase 5 (preventas).
   "PREVENTA_CERRADA", "PREVENTA_SIN_CUPO", "PREVENTA_LIMITE_PERSONA", "FUERA_DE_TURNO",
   "PIEZAS_INVALIDAS", "NO_ES_PREVENTA", "FECHA_INVALIDA", "NO_ESTA_EN_FILA",
+  // B2 «antes de encender» (0046): checkout, contra entrega y catálogo.
+  "PRECIO_CAMBIO", "TELEFONO_REQUERIDO", "PAIS_ORIGEN_REQUERIDO",
+  // B3 «antes de encender» (0047): la marca «Me escribió a tiempo».
+  "PAGO_CON_INTENTOS", "ESCRIBIO_FUERA_DE_PLAZO", "ESCRIBIO_ANTES_DEL_PEDIDO",
+  // B3 «antes de encender» (0047): «Cerrar sin aviso» solo en tardíos.
+  "SOLO_TARDIOS",
+  // B3 «antes de encender» (0047): fecha de la transferencia al reactivar o compensar.
+  "FALTA_FECHA_TRANSFERENCIA", "FECHA_TRANSFERENCIA_INVALIDA",
+  // B3-bis T22 (0047 §5): el faltante de «monto incompleto» va de más de 0 a menos que el total.
+  "FALTANTE_INVALIDO",
+  // B4 «antes de encender» (0048): inventario, cancelación en camino, devoluciones y bonificación.
+  "STOCK_APARTADO", "STOCK_INSUFICIENTE", "DELTA_INVALIDO", "DESCUENTO_EXCEDE_TOPE", "FOTOS_REQUERIDAS",
+  "CAUSA_NO_APLICA", "BONIFICACION_FUERA_DE_RANGO", "REGRESO_NO_PENDIENTE", "EXISTENCIA_NO_ENVIADA",
+  "DESCUENTO_INVALIDO", "MOTIVO_DANO_INVALIDO",
+  // B4 T10 (0048 §3.1): cancelar en camino con la devolución de lo de existencia abierta.
+  "DEVOLUCION_ABIERTA",
+  // B4 T6 (0048 §4.4): la explicación que lee la clienta cuando su reclamación no procede.
+  "EXPLICACION_INVALIDA",
+  // B4 T7 (C/H4): lo arma la acción del panel, no la BD: la clienta ya cambió a saldo a favor.
+  "CAMBIO_A_SALDO",
+  // B4 T14 (0048 §10.3): reactivar un pedido cuyo pago incompleto ya se le devolvió.
+  "RECIBIDO_YA_DEVUELTO",
+  // B4 T13 (0048 §2.3, §3.1 y §9.2): la nota de «Paquete por volver» y la nota interna al cancelar
+  // dicen qué falló (antes caían en MOTIVO_INVALIDO, «Elige un motivo de la lista»).
+  "NOTA_REGRESO_INVALIDA", "NOTA_INTERNA_LARGA",
+  // B4-bis T17 (0048 §5.3): la nota de la bonificación de más de 500 dice eso, no «falta la constancia».
+  "NOTA_LARGA",
+  // B4-bis T18 (0048 §13): reponer la pieza de una reclamación; SIN_PIEZA_PARA_REPONER lo arma la
+  // acción del panel con el STOCK_INSUFICIENTE de reponer_pieza.
+  "REPOSICION_NO_APLICA", "PIEZAS_REPOSICION_INVALIDAS", "GUIA_INVALIDA", "SIN_PIEZA_PARA_REPONER",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

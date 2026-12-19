@@ -68,11 +68,13 @@ test.describe("E2E · «Avísame» con la tienda encendida", () => {
   });
 
   test("la tarjeta agotada de favoritos ofrece «Avísame cuando vuelva»", async ({ page }) => {
+    // Un producto real: /favoritos se pone al día con la BD y quita los ids que no existen (B2 T12).
+    const v = await crearVariante({ precio: 300, stock: 0, nombre: `${MARCA} Pieza QA agotada` });
     await page.addInitScript((f) => window.localStorage.setItem("saskesita_favoritos_v1", JSON.stringify(f)), [
-      { id: "qa-agotado", categoria: "Figura", nombre: "Pieza QA agotada", precio: "300.00", agotado: true, href: "/catalogo" },
+      { id: v.productoId, categoria: "Figura", nombre: "Pieza QA agotada", precio: "300.00", agotado: true, href: "/catalogo" },
     ]);
     await page.goto("/favoritos");
-    const tarjeta = page.getByRole("link", { name: /Ver producto: Pieza QA agotada/ });
+    const tarjeta = page.getByRole("link", { name: /Ver producto: .*Pieza QA agotada/ });
     await expect(tarjeta.locator(".border-dorado")).toHaveText("Avísame cuando vuelva");
   });
 

@@ -1070,7 +1070,10 @@ export function FormularioProducto({
         {faltan.length === 0
           ? ""
           : yaPublicado
-            ? `Le falta ${textoFaltantes(faltan)}. Ya está publicado: complétalo pronto (sale en «Hoy» hasta entonces).`
+            ? // A/H13: uno publicado se guarda sin foto, pero no sin país.
+              paisOrigen.trim()
+              ? `Le falta ${textoFaltantes(faltan)}. Ya está publicado: complétalo pronto (sale en «Hoy» hasta entonces).`
+              : `Le falta ${textoFaltantes(faltan)}. Ya está publicado: para guardar cambios escribe su país de origen.`
             : `Le falta ${textoFaltantes(faltan)}: puedes guardarlo como borrador, pero no publicarlo.`}
       </p>
 

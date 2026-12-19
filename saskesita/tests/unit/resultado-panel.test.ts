@@ -83,6 +83,17 @@ describe("resolverRpc", () => {
     ).toEqual(fallo("COMPROBANTE_EN_REVISION"));
   });
 
+  it("B4 T8 · BONIFICACION_FUERA_DE_RANGO se traduce con su mensaje (del 20 % a lo pagado)", () => {
+    expect(
+      resolverRpc({ data: null, error: { message: "BONIFICACION_FUERA_DE_RANGO" } }),
+    ).toEqual({
+      ok: false,
+      codigo: "BONIFICACION_FUERA_DE_RANGO",
+      error: expect.stringContaining("al menos el 20 %"),
+    });
+    expect(m.capturarError).not.toHaveBeenCalled();
+  });
+
   it("ya_revisado no es un fallo: la recarga muestra la ronda ya resuelta", () => {
     expect(
       resolverRpc({ data: { ok: false, ya_revisado: true }, error: null }).ok,
@@ -91,7 +102,7 @@ describe("resolverRpc", () => {
 
   describe("códigos que no conoce (pendiente 3i n.º 1)", () => {
     it.each([
-      "permission denied for function registrar_bonificacion",
+      "permission denied for function registrar_bonificacion_pedido",
       "Could not find the function public.reabrir_compensacion in the schema cache",
       "deadlock detected",
     ])("un error de la RPC sin código (%s) se registra y cae al genérico", (message) => {

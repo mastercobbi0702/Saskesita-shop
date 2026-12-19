@@ -9,14 +9,14 @@
  *
  * Ejercita la Server Action REAL contra la Supabase local con una sesión real
  * de administradora; solo se sustituye lo que exige el runtime de Next (el
- * cliente con cookies → cliente ya autenticado, `revalidateTag`, `server-only`).
+ * cliente con cookies → cliente ya autenticado, `updateTag`, `server-only`).
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const sesion = vi.hoisted(() => ({ cliente: null as unknown }));
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ revalidateTag: vi.fn() }));
+vi.mock("next/cache", () => ({ updateTag: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => sesion.cliente,
 }));
@@ -25,6 +25,7 @@ import {
   actualizarProductoAction,
   type ProductoInput,
 } from "@/lib/datos/acciones-productos";
+import { mensajeDeError } from "@/lib/errores/codigos";
 import { admin, anonimo, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
 import { pedir, sql } from "../helpers/pedido-y-pago";
@@ -66,7 +67,7 @@ describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedi
     stockAlAbrir: number;
   }> {
     const { data: p } = await DB.from("productos")
-      .select("nombre, slug, precio_base, estado, es_preventa, anticipo_pct")
+      .select("nombre, slug, precio_base, estado, es_preventa, anticipo_pct, pais_origen")
       .eq("id", v.productoId)
       .single();
     const { data: va } = await DB.from("variantes")
@@ -95,7 +96,8 @@ describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedi
         anticipoPct: p!.anticipo_pct,
         anticipoMinimoMonto: null,
         fechaEstimadaLlegada: null,
-        paisOrigen: null,
+        // Como la página de edición: el país que ya tiene (uno activo no se guarda sin país, A/H13).
+        paisOrigen: p!.pais_origen,
         imagenes: [],
         variantes: [
           {
@@ -201,16 +203,39 @@ describe.skipIf(!HAY_DB)("Editor de productos: el stock no pisa ventas intermedi
     });
 
     expect(r.ok).toBe(false);
+    // B4 T1: el error es el de lo apartado (0048 lanza STOCK_APARTADO, ya no un CHECK).
+    expect(r.ok === false && r.error).toBe(mensajeDeError("STOCK_APARTADO"));
     expect(await inventarioDe(v.varianteId)).toEqual({
       stock_actual: 3,
       stock_reservado: 2,
     });
   });
+
+  it("si se vendió con el editor abierto y la resta ya no cabe, avisa en vez de recortar a 0 (B4 T1)", async () => {
+    const v = await crearVariante({ precio: 300, stock: 3 });
+    const { datos } = await formularioAlAbrir(v); // abre con 3
+    // Mientras tanto salen 2 piezas (venta en bazar registrada desde otra pantalla).
+    const venta = await jefa.sb.rpc("ajustar_inventario", {
+      p_variante_id: v.varianteId,
+      p_delta: -2,
+      p_motivo: "venta_bazar",
+    });
+    expect(venta.error, venta.error?.message).toBeNull();
+
+    // La dueña escribe 0: para el editor son −3, pero ya solo queda 1.
+    const r = await actualizarProductoAction(v.productoId, {
+      ...datos,
+      variantes: [{ ...datos.variantes[0], stock: 0 }],
+    });
+
+    expect(r.ok === false && r.error).toBe(mensajeDeError("STOCK_INSUFICIENTE"));
+    expect(await inventarioDe(v.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 0 });
+  });
   /** Preventa con fecha futura (la RL-14 exige una en las activas). */
   const FECHA = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
 
   it("guarda el anticipo por monto, el país de origen y los detalles del empaque (3j)", async () => {
-    const v = await crearVariante({ precio: 800, stock: 5, esPreventa: true, fechaEstimada: FECHA });
+    const v = await crearVariante({ precio: 800, stock: 5, esPreventa: true, fechaEstimada: FECHA, paisOrigen: null });
     const { datos } = await formularioAlAbrir(v);
 
     const r = await actualizarProductoAction(v.productoId, {

@@ -29,6 +29,9 @@ export function RegistrarDevolucion() {
   const [avisadoEn, setAvisadoEn] = useState("");
   const [piezas, setPiezas] = useState<string[]>([]);
   const [nota, setNota] = useState("");
+  // B4 T10 (C/H8): un mixto que espera la preventa con lo de existencia ya enviado solo deja
+  // reclamar o devolver las piezas de existencia (la preventa todavía no sale).
+  const renglones = pedido?.soloExistencia ? pedido.renglones.filter((r) => !r.esPreventa) : (pedido?.renglones ?? []);
 
   function buscar(e: React.FormEvent) {
     e.preventDefault();
@@ -49,7 +52,7 @@ export function RegistrarDevolucion() {
   function registrar(e: React.FormEvent) {
     e.preventDefault();
     if (!pedido) return;
-    const todas = piezas.length === 0 || piezas.length === pedido.renglones.length;
+    const todas = piezas.length === 0 || piezas.length === renglones.length;
     ejecutar(() =>
       registrarDevolucionAction({
         pedidoId: pedido.pedidoId,
@@ -125,8 +128,12 @@ export function RegistrarDevolucion() {
             />
           </label>
           <fieldset>
-            <legend className={CLASES.etiqueta}>Solo estas piezas (si no marcas ninguna, es todo el pedido)</legend>
-            {pedido.renglones.map((r) => (
+            <legend className={CLASES.etiqueta}>
+              {pedido.soloExistencia
+                ? "Solo estas piezas de existencia (si no marcas ninguna, son todas; la preventa todavía no sale)"
+                : "Solo estas piezas (si no marcas ninguna, es todo el pedido)"}
+            </legend>
+            {renglones.map((r) => (
               <label key={r.id} className="flex items-center gap-2 text-sm text-tinta">
                 <input
                   type="checkbox"

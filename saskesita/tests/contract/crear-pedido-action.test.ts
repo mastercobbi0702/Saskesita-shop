@@ -8,7 +8,12 @@
  *  - fija `sk_token` con la vida que da `abrir_acceso`;
  *  - `after(procesarAvisos({pedidoId}))` y NINGÚN correo directo;
  *  - con Mercado Pago, devuelve el enlace de pago;
- *  - los códigos de negocio se traducen con el `mensajeDeError` REAL (residual 3 de 3g).
+ *  - los códigos de negocio se traducen con el `mensajeDeError` REAL (residual 3 de 3g);
+ *  - B2 T6 (A/H1): manda el precio de cada renglón, el anticipo mínimo de la
+ *    preventa y las cifras que vio la clienta (`esperado`); con PRECIO_CAMBIO
+ *    devuelve el mensaje del producto y `precioCambio: true`;
+ *  - B2 T13 (CAT-06/8): con el pedido creado invalida `productos` con
+ *    `updateTag` (la ficha deja de vender la pieza al momento); con error, nada.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,9 +31,11 @@ const m = vi.hoisted(() => ({
   dentroDelLimite: vi.fn(),
   capturarError: vi.fn(),
   enviarCorreo: vi.fn(),
+  updateTag: vi.fn(),
 }));
 
 vi.mock("next/server", () => ({ after: m.after }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag, revalidateTag: vi.fn(), unstable_cache: <T,>(f: T) => f }));
 vi.mock("next/headers", () => ({
   headers: async () => new Headers({ origin: "https://tienda.test" }),
   cookies: async () => ({ get: () => undefined, set: vi.fn() }),
@@ -59,9 +66,10 @@ const ENTRADA: EntradaPedido = {
   paqueteria: "estafeta",
   metodoPago: "transferencia_manual",
   items: [
-    { varianteId: "v1", cantidad: 1 },
-    { varianteId: "v2", cantidad: 1, anticipo: 450.556 },
+    { varianteId: "v1", cantidad: 1, precio: 600, anticipo: null },
+    { varianteId: "v2", cantidad: 1, precio: 999.999, anticipo: 450.556, anticipoMinimo: 300.004 },
   ],
+  esperado: { total: 1800, hoy: 1250.556, aPagar: 1250.556 },
 };
 
 function fakeAdmin(rpcs: Record<string, { data: unknown; error: unknown }>) {
@@ -95,6 +103,7 @@ describe("3h · crearPedidoAction", () => {
     m.versionEsquema.mockRejectedValue(new Error("version_esquema: no existe"));
     expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: MANTENIMIENTO });
     expect(m.crearClienteAdmin).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
   });
 
   it("sin service role responde mantenimiento", async () => {
@@ -126,9 +135,11 @@ describe("3h · crearPedidoAction", () => {
     const payload = (args as { payload: Record<string, unknown> }).payload;
     expect(payload).toMatchObject({ auth_uid: "u-1", acepta_terminos: true, acepta_privacidad: true, acepta_pena_preventa: true });
     expect(payload.items).toEqual([
-      { variante_id: "v1", cantidad: 1 },
-      { variante_id: "v2", cantidad: 1, anticipo: 450.56 },
+      { variante_id: "v1", cantidad: 1, precio: 600 },
+      { variante_id: "v2", cantidad: 1, precio: 1000, anticipo: 450.56, anticipo_minimo: 300 },
     ]);
+    // B2 T6: lo que vio la clienta, en centavos; crear_pedido lo compara al centavo.
+    expect(payload.esperado).toEqual({ total: 1800, hoy: 1250.56, a_pagar: 1250.56 });
     expect(admin.rpc).toHaveBeenCalledWith("abrir_acceso", { p_token: "skp_abc" });
     expect(m.fijarCookieAcceso).toHaveBeenCalledWith("SK-01023", "skp_abc", "2026-12-28T00:00:00Z");
     expect(m.after).toHaveBeenCalledTimes(1);
@@ -136,6 +147,9 @@ describe("3h · crearPedidoAction", () => {
     expect(m.procesarAvisos).toHaveBeenCalledWith({ pedidoId: "pedido-uuid" });
     expect(m.enviarCorreo).not.toHaveBeenCalled();
     expect(m.crearPreferencia).not.toHaveBeenCalled();
+    // B2 T13: el pedido apartó piezas; la ficha y el catálogo se leen frescos ya.
+    expect(m.updateTag).toHaveBeenCalledTimes(1);
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
   });
 
   it("Mercado Pago encendido: crea la preferencia con el monto y el plazo del servidor", async () => {
@@ -160,6 +174,8 @@ describe("3h · crearPedidoAction", () => {
     const r = await crearPedidoAction({ ...ENTRADA, metodoPago: "mercadopago" });
     expect(r).toEqual({ ok: true, numero: "SK-01023", urlPago: null });
     expect(m.capturarError).toHaveBeenCalledWith("pago.mp.iniciar_fallo", corte, { numero: "SK-01023" });
+    // El pedido existe aunque falle Mercado Pago: también invalida.
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
   });
 
   it("errores: los de negocio se traducen sin alertar; los inesperados alertan", async () => {
@@ -168,12 +184,14 @@ describe("3h · crearPedidoAction", () => {
     );
     expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: mensajeDeError("FALTA_ACEPTAR_TERMINOS") });
     expect(m.capturarError).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
 
     admin.rpc.mockImplementation(async (n: string) =>
       n === "crear_pedido" ? { data: null, error: { message: "algo raro" } } : { data: null, error: null },
     );
     expect(await crearPedidoAction(ENTRADA)).toEqual({ ok: false, error: "No se pudo crear el pedido. Inténtalo de nuevo." });
     expect(m.capturarError).toHaveBeenCalledWith("pedido.crear.fallo_inesperado", expect.anything(), { codigo: "" });
+    expect(m.updateTag).not.toHaveBeenCalled();
   });
 
   it("un interbloqueo (40P01) se reintenta UNA vez; si se repite, mensaje genérico con alerta", async () => {
@@ -218,7 +236,7 @@ describe("3h · crearPedidoAction", () => {
     "EMAIL_INVALIDO", "VARIANTE_INEXISTENTE", "VARIANTE_DUPLICADA", "SIN_STOCK", "DEMASIADOS_INTENTOS",
     "PREVENTA_SIN_CONTRA_ENTREGA", "CUPON_NO_APLICA_PREVENTA", "ANTICIPO_INVALIDO", "ANTICIPO_FUERA_DE_RANGO",
     "PREVENTA_SIN_FECHA", "DEMASIADOS_PEDIDOS_SIN_PAGO", "DEMASIADOS_PEDIDOS_ABIERTOS", "METODO_NO_DISPONIBLE",
-    "FALTA_ACEPTAR_TERMINOS", "FALTA_ACEPTAR_PENA_PREVENTA",
+    "FALTA_ACEPTAR_TERMINOS", "FALTA_ACEPTAR_PENA_PREVENTA", "TELEFONO_REQUERIDO",
   ])("el código %s de crear_pedido se traduce a su mensaje propio, sin alertar", async (codigo) => {
     admin.rpc.mockImplementation(async (n: string) =>
       n === "crear_pedido" ? { data: null, error: { code: "P0001", message: codigo } } : { data: null, error: null },
@@ -227,6 +245,99 @@ describe("3h · crearPedidoAction", () => {
     expect(r).toEqual({ ok: false, error: mensajeDeError(codigo) });
     expect(mensajeDeError(codigo)).not.toBe(mensajeDeError("NO_EXISTE_ESTE_CODIGO"));
     expect(m.capturarError).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
+  });
+});
+
+describe("B2 T6 · crearPedidoAction con PRECIO_CAMBIO (A/H1)", () => {
+  const err = (details?: object) => ({
+    data: null,
+    error: { code: "P0001", message: "PRECIO_CAMBIO", ...(details ? { details: JSON.stringify(details) } : {}) },
+  });
+
+  it("con el producto en el detalle: su mensaje y precioCambio, sin alertar", async () => {
+    admin.rpc.mockImplementation(async (n: string) =>
+      n === "crear_pedido"
+        ? err({ productos: [{ producto: "Figura", variante_id: "v1", campo: "precio" }] })
+        : { data: null, error: null },
+    );
+    expect(await crearPedidoAction(ENTRADA)).toEqual({
+      ok: false,
+      error: "El precio de Figura cambió; revisa tu resumen antes de confirmar.",
+      precioCambio: true,
+    });
+    expect(m.capturarError).not.toHaveBeenCalled();
+    expect(admin.rpc).not.toHaveBeenCalledWith("abrir_acceso", expect.anything());
+    expect(m.updateTag).not.toHaveBeenCalled();
+  });
+
+  it("cambió el total (envío o saldo) o no hay detalle: el mensaje general y precioCambio", async () => {
+    admin.rpc.mockImplementation(async (n: string) =>
+      n === "crear_pedido" ? err({ productos: [], total: 900, hoy: 900, a_pagar: 900, envio: 250 }) : { data: null, error: null },
+    );
+    expect(await crearPedidoAction(ENTRADA)).toEqual({
+      ok: false,
+      error: mensajeDeError("PRECIO_CAMBIO"),
+      precioCambio: true,
+    });
+    admin.rpc.mockImplementation(async (n: string) => (n === "crear_pedido" ? err() : { data: null, error: null }));
+    expect(await crearPedidoAction(ENTRADA)).toEqual({
+      ok: false,
+      error: mensajeDeError("PRECIO_CAMBIO"),
+      precioCambio: true,
+    });
+    expect(m.capturarError).not.toHaveBeenCalled();
+  });
+});
+
+describe("B2 T8 · crearPedidoAction con contra entrega y WhatsApp (A/H5)", () => {
+  const CONTRA_ENTREGA: EntradaPedido = {
+    ...ENTRADA,
+    metodoPago: "contra_entrega",
+    direccion: { ...ENTRADA.direccion, puntoEntrega: "Zócalo de Acapulco" },
+  };
+  const payloadEnviado = () => {
+    const [, args] = admin.rpc.mock.calls.find(([n]) => n === "crear_pedido")!;
+    return (args as { payload: Record<string, unknown> }).payload;
+  };
+
+  it.each([
+    ["sin teléfono", undefined],
+    ["con un teléfono incompleto", "744"],
+  ])("%s: el mensaje del WhatsApp y la RPC no se llama (tienda apagada o encendida)", async (_caso, telefono) => {
+    for (const activo of [false, true]) {
+      m.obtenerConfigCheckout.mockResolvedValue({ pedidoConfiableActivo: activo, mercadoPagoActivo: false });
+      const r = await crearPedidoAction({ ...CONTRA_ENTREGA, telefono, aceptaTerminos: true, aceptaPrivacidad: true });
+      expect(r).toEqual({ ok: false, error: "Para pago contra entrega necesitamos tu WhatsApp (10 dígitos)." });
+    }
+    expect(admin.rpc).not.toHaveBeenCalledWith("crear_pedido", expect.anything());
+  });
+
+  it("con «+52 744 123 4567» viaja en 10 dígitos, también en la dirección", async () => {
+    const r = await crearPedidoAction({ ...CONTRA_ENTREGA, telefono: "+52 744 123 4567" });
+    expect(r).toMatchObject({ ok: true });
+    const payload = payloadEnviado();
+    expect(payload.telefono).toBe("7441234567");
+    expect((payload.direccion as { telefono: string }).telefono).toBe("7441234567");
+  });
+
+  it("un teléfono que no es texto (llamada a mano) no truena: contra entrega pide el WhatsApp; transferencia lo ignora", async () => {
+    const numero = 7441234567 as unknown as string;
+    expect(await crearPedidoAction({ ...CONTRA_ENTREGA, telefono: numero })).toEqual({
+      ok: false,
+      error: "Para pago contra entrega necesitamos tu WhatsApp (10 dígitos).",
+    });
+    expect(admin.rpc).not.toHaveBeenCalledWith("crear_pedido", expect.anything());
+    expect(await crearPedidoAction({ ...ENTRADA, telefono: numero })).toMatchObject({ ok: true });
+    expect(payloadEnviado().telefono).toBeNull();
+  });
+
+  it("con transferencia el teléfono sigue siendo opcional; si viene completo, también se normaliza", async () => {
+    expect(await crearPedidoAction(ENTRADA)).toMatchObject({ ok: true });
+    expect(payloadEnviado().telefono).toBeNull();
+    admin.rpc.mockClear();
+    expect(await crearPedidoAction({ ...ENTRADA, telefono: "744 123 4567" })).toMatchObject({ ok: true });
+    expect(payloadEnviado().telefono).toBe("7441234567");
   });
 });
 

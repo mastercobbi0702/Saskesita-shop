@@ -5,12 +5,14 @@ import {
   bpDe,
   opcionesDevolucion,
   recibirCancelaElPedido,
+  valorPiezasDevueltas,
   type CausaCompensacion,
+  type RondaDePago,
   type EstadoCompensacion,
   type OpcionCompensacion,
   type TipoDevolucion,
 } from "@/lib/reembolsos/presentacion";
-import type { DireccionSnapshot, EstadoPedido, MetodoPago } from "@/types/database";
+import type { DireccionSnapshot, EstadoPedido, MetodoPago, Paqueteria } from "@/types/database";
 
 /**
  * Cargadores de «Reembolsos y créditos» (spec pedido confiable §8.2). Reciben el
@@ -251,13 +253,24 @@ interface PedidoConDinero extends PedidoCrudo {
   cancelado_en: string | null;
   cancelado_origen: string | null;
   motivo_cancelacion: string | null;
-  pagos: { estado: string; monto: number | string; monto_recibido: number | string | null }[];
-  compensaciones: { estado: string; monto_de_pago: number | string }[];
+  /** B4 T14: con sus rondas, para contar lo que llegó de un pago incompleto (`bpDe`, 0048 §10.1). */
+  pagos: {
+    estado: string;
+    monto: number | string;
+    monto_recibido: number | string | null;
+    comprobantes: RondaDePago[] | null;
+  }[];
+  /** La bonificación (B4 T9) va aparte: no cuenta en Bp ni como compensación de lo pagado. */
+  compensaciones: { estado: string; monto_de_pago: number | string; causa: string }[];
+  /** Lo retenido por un descuento por daño cuenta en Kp (0048 §5.1, C/H3). */
+  devoluciones: { estado: string; descuento_retenido_pago: number | string | null }[];
 }
 
 const COLUMNAS_DINERO =
   `${PEDIDO}, cancelado_en, cancelado_origen, motivo_cancelacion, ` +
-  "pagos(estado, monto, monto_recibido), compensaciones(estado, monto_de_pago)";
+  "pagos(estado, monto, monto_recibido, comprobantes(ronda, estado_revision, faltante, recibido)), " +
+  "compensaciones(estado, monto_de_pago, causa), " +
+  "devoluciones(estado, descuento_retenido_pago)";
 
 const ABIERTAS = new Set(["propuesta", "esperando_eleccion", "por_transferir", "credito_pendiente_cuenta"]);
 const LIMITE_PEDIDOS = 500;
@@ -268,7 +281,7 @@ function porAtenderDe(p: PedidoConDinero): FilaPorAtender {
     cancelado_en: p.cancelado_en,
     cancelado_origen: p.cancelado_origen,
     motivo: p.motivo_cancelacion,
-    bp: bpDe(p.pagos ?? [], p.compensaciones ?? []),
+    bp: bpDe(p.pagos ?? [], p.compensaciones ?? [], p.devoluciones ?? []),
     opciones: opcionesDevolucion(p.metodo_pago),
   };
 }
@@ -295,7 +308,7 @@ export async function cargarPorAtender(
     .limit(LIMITE_PEDIDOS);
   if (error || !data) return { ok: false };
   const filas = (data as unknown as PedidoConDinero[])
-    .filter((p) => !(p.compensaciones ?? []).some((c) => ABIERTAS.has(c.estado)))
+    .filter((p) => !(p.compensaciones ?? []).some((c) => ABIERTAS.has(c.estado) && c.causa !== "bonificacion"))
     .map(porAtenderDe)
     .filter((f) => f.bp > 0);
   return pagina(filas, n);
@@ -323,6 +336,7 @@ export interface RenglonDevolucion {
   cantidad: number;
   cancelado_en: string | null;
   es_preventa: boolean;
+  precio_unitario: number;
 }
 
 export interface FilaDevolucion {
@@ -330,7 +344,8 @@ export interface FilaDevolucion {
   pedido: PedidoResumen;
   renglones: RenglonDevolucion[];
   tipo: TipoDevolucion;
-  estado: "solicitada" | "recibida";
+  /** B4-bis T18: «repuesta» solo mientras le falta la guía de la pieza nueva (para agregarla). */
+  estado: "solicitada" | "recibida" | "repuesta";
   pedido_item_ids: string[] | null;
   solicitada_en: string;
   avisado_en: string;
@@ -343,26 +358,37 @@ export interface FilaDevolucion {
   recibida_en: string | null;
   evidencias: string | null;
   nota: string | null;
+  /** B4-bis T18 (0048 §13; T&C 7.3): la pieza que se repuso, sus renglones y la guía de la nueva. */
+  repuesta_en: string | null;
+  reposicion_piezas: { item_id: string; variante_id: string; cantidad: number }[] | null;
+  reposicion_guia: string | null;
+  reposicion_paqueteria: Paqueteria | null;
   /** Lo pagado que falta compensar: el tope de una compensación manual (A.2). */
   bp: number;
   /** «Marcar recibida» (revocación) cancela el pedido: la regla de `marcar_devolucion_recibida`, calculada aquí. */
   cancela_al_recibir: boolean;
+  /** B4 T5 (D1): valor pagado de las piezas que vuelven; el tope del descuento por daño es un % de esto. */
+  valor_piezas: number;
 }
 
 type PedidoDeDevolucion = PedidoConDinero & {
   existencia_enviada_en: string | null;
+  subtotal: number | string;
+  descuento: number | string | null;
   pedido_items: RenglonDevolucion[];
 };
 
-interface DevolucionCruda extends Omit<FilaDevolucion, "pedido" | "renglones" | "bp" | "cancela_al_recibir"> {
+interface DevolucionCruda
+  extends Omit<FilaDevolucion, "pedido" | "renglones" | "bp" | "cancela_al_recibir" | "valor_piezas"> {
   pedidos: PedidoDeDevolucion | PedidoDeDevolucion[];
 }
 
 const COLUMNAS_DEVOLUCION =
   "id, tipo, estado, pedido_item_ids, solicitada_en, avisado_en, origen_aviso, enviado_en, guia_regreso, " +
   "medio_regreso, punto_entrega, responder_antes_de, recibida_en, evidencias, nota, " +
-  `pedidos(${COLUMNAS_DINERO}, existencia_enviada_en, ` +
-  "pedido_items(id, producto_nombre, variante_desc, cantidad, cancelado_en, es_preventa))";
+  "repuesta_en, reposicion_piezas, reposicion_guia, reposicion_paqueteria, " +
+  `pedidos(${COLUMNAS_DINERO}, existencia_enviada_en, subtotal, descuento, ` +
+  "pedido_items(id, producto_nombre, variante_desc, cantidad, cancelado_en, es_preventa, precio_unitario))";
 
 export async function cargarDevoluciones(
   sb: SupabaseClient,
@@ -373,7 +399,8 @@ export async function cargarDevoluciones(
   let q = sb
     .from("devoluciones")
     .select(COLUMNAS_DEVOLUCION, { count: "exact" })
-    .in("estado", ["solicitada", "recibida"]);
+    // B4-bis T18: una reclamación repuesta sigue aquí hasta que tenga la guía de la pieza nueva.
+    .or("estado.in.(solicitada,recibida),and(estado.eq.repuesta,reposicion_guia.is.null)");
   if (pedidoId) q = q.eq("pedido_id", pedidoId);
   const { data, error, count } = await q
     .order("solicitada_en")
@@ -386,16 +413,28 @@ export async function cargarDevoluciones(
     filas: (data as unknown as DevolucionCruda[]).map((d) => {
       const { pedidos, ...resto } = d;
       const p = uno(pedidos) as PedidoDeDevolucion;
-      const renglones = (p.pedido_items ?? []).map((r) => ({ ...r, cantidad: Number(r.cantidad) }));
+      const renglones = (p.pedido_items ?? []).map((r) => ({
+        ...r,
+        cantidad: Number(r.cantidad),
+        precio_unitario: Number(r.precio_unitario),
+      }));
       return {
         ...resto,
         pedido: pedidoDe(p),
         renglones,
-        bp: bpDe(p.pagos ?? [], p.compensaciones ?? []),
+        bp: bpDe(p.pagos ?? [], p.compensaciones ?? [], p.devoluciones ?? []),
         cancela_al_recibir: recibirCancelaElPedido({
           pedido_item_ids: resto.pedido_item_ids,
           estado: p.estado,
           existencia_enviada_en: p.existencia_enviada_en,
+          renglones,
+        }),
+        valor_piezas: valorPiezasDevueltas({
+          pedido_item_ids: resto.pedido_item_ids,
+          estado: p.estado,
+          existencia_enviada_en: p.existencia_enviada_en,
+          subtotal: Number(p.subtotal),
+          descuento: Number(p.descuento ?? 0),
           renglones,
         }),
       };

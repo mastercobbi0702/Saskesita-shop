@@ -19,7 +19,9 @@ const CON_CONSECUENCIAS: Record<string, string[]> = {
   "_componentes/reenviar-enlace.tsx": ["reenviarEnlaceAction"],
   "validacion-pagos/_componentes/acciones-esperando.tsx": ["extenderPlazoAction"],
   "pedidos/[id]/_componentes/preventa-pedido.tsx": ["registrarLlegadaAction", "enviarLoDeExistenciaAction"],
-  "reembolsos/_componentes/acciones-compensacion.tsx": ["marcarTransferidaAction", "registrarBonificacionAction"],
+  "reembolsos/_componentes/acciones-compensacion.tsx": ["marcarTransferidaAction"],
+  // B4 T9 (C/H5): la bonificación se registra en el detalle del pedido y le llega un correo a la clienta.
+  "pedidos/[id]/_componentes/registrar-bonificacion.tsx": ["registrarBonificacionPedidoAction"],
   "preventas/[id]/_componentes/acciones-producto.tsx": [
     "cancelarPreventaProductoAction",
     "registrarLlegadaProductoAction",

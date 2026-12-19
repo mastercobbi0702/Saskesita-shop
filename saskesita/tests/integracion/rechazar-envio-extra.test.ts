@@ -1,10 +1,13 @@
 /**
- * 3i · Rechazar o cerrar sin aviso la ronda de un cargo de «envío extra» (3d n.º 21; 0036 §G).
+ * 3i · Rechazar la ronda de un cargo de «envío extra» (3d n.º 21; 0036 §G).
  *
  * Si la preventa ya llegó (o el pedido ya no está en preventa_anticipo), pedir otro
  * comprobante de ese cargo es falso: el saldo toma su lugar y la clienta ya no puede
  * subirlo. El rechazo lo CIERRA («sistema»), sin plazo nuevo y sin avisar. Con la
  * preventa sin llegar, el rechazo sigue igual que en 3b.
+ *
+ * B3 T5 (0047): «Cerrar sin aviso» ya solo se usa en pagos tardíos (pedido
+ * cancelado); en un pedido abierto el cargo obsoleto se cierra igual con «Rechazar».
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -91,7 +94,7 @@ describe.skipIf(!HAY_DB)("3i · rechazar_revision sobre el cargo de envío extra
     expect((await avisosDePedido(p.id)).map((a) => a.tipo)).toContain("comprobante_rechazado");
   });
 
-  it("cerrar sin aviso la ronda del cargo con la del saldo abierta NO baja el pedido de por_validar", async () => {
+  it("rechazar la ronda del cargo con la del saldo abierta NO baja el pedido de por_validar", async () => {
     const { p, cargo } = await cargoEnRevision();
     // La preventa llega con la ronda del cargo abierta; la clienta sube el comprobante del saldo.
     datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
@@ -99,41 +102,13 @@ describe.skipIf(!HAY_DB)("3i · rechazar_revision sobre el cargo de envío extra
     await conComprobante(saldo);
     expect((await pedidoDe(p.id)).estado, "el saldo en revisión sostiene por_validar").toBe("por_validar");
 
-    const r = datos<Fila>(
-      await jefa.sb.rpc("cerrar_revision_sin_aviso", {
-        p_pago_id: cargo,
-        p_motivo: "no_corresponde",
-        p_nota: "Cargo que ya no aplica",
-      }),
-    );
+    const r = datos<Fila>(await rechazar(cargo));
 
-    expect(r).toMatchObject({ ok: true });
+    expect(r).toMatchObject({ ok: true, cerrado: true });
     // El cargo nunca movió el pedido a por_validar: cerrarlo no lo devuelve a pendiente_pago.
     expect((await pedidoDe(p.id)).estado).toBe("por_validar");
     // Y el saldo se puede aprobar (si no, PEDIDO_ESTADO_NO_VALIDABLE).
     datos(await rpcComoPersonal(jefa, "validar_pago_saldo", { p_pago_id: saldo, aprobar: true }));
     expect((await pedidoDe(p.id)).estado).toBe("pagado");
-  });
-
-  it("cerrar sin aviso el cargo tras la llegada lo cierra (sistema) y sale de «Esperando pago»", async () => {
-    const { p, cargo } = await cargoEnRevision();
-    // La ronda abierta impide que la llegada cierre el cargo (_cerrar_envio_extra), y nada lo cierra después.
-    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
-
-    const r = datos<Fila>(
-      await jefa.sb.rpc("cerrar_revision_sin_aviso", {
-        p_pago_id: cargo,
-        p_motivo: "no_corresponde",
-        p_nota: "Cargo que ya no aplica",
-      }),
-    );
-
-    expect(r).toMatchObject({ ok: true });
-    const { data: esperando } = await jefa.sb.from("v_pagos_esperando").select("pago_id").eq("pedido_id", p.id);
-    expect((esperando ?? []).map((f) => f.pago_id)).not.toContain(cargo);
-    const [g] = await pagosDe(p.id, "envio_extra");
-    expect(g).toMatchObject({ estado: "pendiente", cerrado_motivo: "sistema" });
-    expect(g.cerrado_en).not.toBeNull();
-    expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
   });
 });

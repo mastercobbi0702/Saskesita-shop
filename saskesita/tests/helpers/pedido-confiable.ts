@@ -423,9 +423,12 @@ export async function subirComprobanteDePrueba(opts: {
   };
 }
 
-/** Borra por la API de Storage lo que subió este archivo de pruebas (el SQL directo está bloqueado). */
-export async function borrarSubidasDePrueba(): Promise<void> {
-  const rutas = rutasSubidas.splice(0);
+/**
+ * Borra por la API de Storage lo que subió este archivo de pruebas (el SQL directo está bloqueado).
+ * `otras`: rutas que subió el navegador en un e2e, que este archivo no anotó.
+ */
+export async function borrarSubidasDePrueba(otras: string[] = []): Promise<void> {
+  const rutas = [...rutasSubidas.splice(0), ...otras];
   for (let i = 0; i < rutas.length; i += 100) {
     await admin().storage.from("comprobantes").remove(rutas.slice(i, i + 100));
   }

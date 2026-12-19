@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 
@@ -54,9 +54,9 @@ async function esAdministradora(): Promise<boolean> {
 
 /** Invalida las cachés del catálogo público (categorías y productos). */
 function refrescarCatalogo(): void {
-  revalidateTag("catalogo", "max");
-  revalidateTag("categorias", "max");
-  revalidateTag("productos", "max");
+  updateTag("catalogo");
+  updateTag("categorias");
+  updateTag("productos");
 }
 
 /** Valida y normaliza el payload del formulario. */

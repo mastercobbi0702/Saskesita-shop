@@ -12,17 +12,25 @@ const m = vi.hoisted(() => ({
   exigirMismoOrigen: vi.fn(),
   after: vi.fn(),
   enviarCorreo: vi.fn(),
+  updateTag: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
 vi.mock("@/lib/auth/roles", () => ({ obtenerUsuarioAdmin: m.obtenerUsuarioAdmin }));
 vi.mock("@/lib/seguridad/origen", () => ({ exigirMismoOrigen: m.exigirMismoOrigen }));
 vi.mock("next/server", () => ({ after: m.after }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
 // Con el correo «activo», cualquier envío directo se notaría en `enviarCorreo`.
 vi.mock("@/lib/correo/resend", () => ({ correoActivo: () => true, enviarCorreo: m.enviarCorreo }));
 
-import { cambiarEstadoPedidoAction, guardarEnvioAction } from "@/lib/datos/acciones-envios";
+import {
+  cambiarEstadoPedidoAction,
+  guardarEnvioAction,
+  registrarRegresoPaqueteAction,
+} from "@/lib/datos/acciones-envios";
+import { mensajeDeError } from "@/lib/errores/codigos";
+import { clienteFalso } from "../helpers/panel-falso";
 import type { EstadoPedido, MetodoPago } from "@/types/database";
 
 const PEDIDO = "22222222-2222-4222-8222-222222222222";
@@ -232,5 +240,82 @@ describe("guardarEnvioAction", () => {
     const sb = cliente({ estado: "enviado", saldoPendiente: true });
     m.createClient.mockResolvedValue(sb);
     expect(await guardarEnvioAction(PEDIDO, "estafeta", "G-5")).toEqual({ ok: true });
+  });
+});
+
+/**
+ * B4 T2 (0048 §2.3, D11): «Paquete por volver». Lo registra quien recibe el
+ * paquete (administradora, auxiliar o almacén); la caché de la tienda se
+ * invalida con `updateTag` (R10) solo si volvieron piezas al inventario.
+ */
+describe("registrarRegresoPaqueteAction (B4 T2)", () => {
+  const ENTRADA = { pedidoId: PEDIDO, volvio: true, nota: "  Volvió por Estafeta  " };
+
+  it("«Ya volvió»: llama la RPC con la nota limpia e invalida la caché de la tienda", async () => {
+    const sb = clienteFalso({
+      registrar_regreso_paquete: { data: { ok: true, ya_registrado: false, volvio: true, piezas: 2 }, error: null },
+    });
+    m.createClient.mockResolvedValue(sb);
+
+    const r = await registrarRegresoPaqueteAction(ENTRADA);
+
+    expect(r).toEqual({ ok: true, datos: { ok: true, ya_registrado: false, volvio: true, piezas: 2 } });
+    expect(m.exigirMismoOrigen).toHaveBeenCalledTimes(1);
+    expect(sb.rpc).toHaveBeenCalledWith("es_personal", { p_roles: ["administradora", "auxiliar", "almacen"] });
+    expect(sb.rpc).toHaveBeenCalledWith("registrar_regreso_paquete", {
+      p_pedido_id: PEDIDO,
+      p_volvio: true,
+      p_nota: "Volvió por Estafeta",
+    });
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
+    expect(m.enviarCorreo).not.toHaveBeenCalled();
+  });
+
+  it("«No volvió» (o ya registrado) no mueve el inventario: no invalida la caché", async () => {
+    for (const data of [
+      { ok: true, ya_registrado: false, volvio: false, piezas: 0 },
+      { ok: true, ya_registrado: true },
+    ]) {
+      m.createClient.mockResolvedValue(clienteFalso({ registrar_regreso_paquete: { data, error: null } }));
+      expect(await registrarRegresoPaqueteAction({ ...ENTRADA, volvio: false })).toEqual({ ok: true, datos: data });
+    }
+    expect(m.updateTag).not.toHaveBeenCalled();
+  });
+
+  it("sin el rol no llega a la RPC", async () => {
+    const sb = clienteFalso({ es_personal: { data: false, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    expect(await registrarRegresoPaqueteAction(ENTRADA)).toEqual({
+      ok: false,
+      codigo: "ROL_INSUFICIENTE",
+      error: mensajeDeError("ROL_INSUFICIENTE"),
+    });
+    expect(sb.rpc).not.toHaveBeenCalledWith("registrar_regreso_paquete", expect.anything());
+  });
+
+  it("una nota de menos de 5 o más de 300 letras no llega a la RPC", async () => {
+    for (const nota of ["", "  ok  ", "x".repeat(301)]) {
+      const sb = clienteFalso();
+      m.createClient.mockResolvedValue(sb);
+      // B4 T13: el código dice qué falló (la nota), no «Elige un motivo de la lista».
+      expect(await registrarRegresoPaqueteAction({ ...ENTRADA, nota })).toEqual({
+        ok: false,
+        codigo: "NOTA_REGRESO_INVALIDA",
+        error: "Escribe qué pasó con el paquete (de 5 a 300 letras).",
+      });
+      expect(sb.rpc).not.toHaveBeenCalledWith("registrar_regreso_paquete", expect.anything());
+    }
+  });
+
+  it("traduce REGRESO_NO_PENDIENTE a su mensaje y no invalida", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ registrar_regreso_paquete: { data: null, error: { message: "REGRESO_NO_PENDIENTE" } } }),
+    );
+    expect(await registrarRegresoPaqueteAction(ENTRADA)).toEqual({
+      ok: false,
+      codigo: "REGRESO_NO_PENDIENTE",
+      error: mensajeDeError("REGRESO_NO_PENDIENTE"),
+    });
+    expect(m.updateTag).not.toHaveBeenCalled();
   });
 });

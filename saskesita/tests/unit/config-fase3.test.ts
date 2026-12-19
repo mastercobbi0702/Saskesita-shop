@@ -13,6 +13,8 @@ import {
   normalizarProveedor,
   pendientesDelBorrador,
   siguienteVersion,
+  CLAVES_FASE3,
+  leerTopeDescuento,
   validarClaveFase3,
 } from "@/lib/config/fase3";
 
@@ -177,5 +179,59 @@ describe("términos y Mercado Pago (A.3; mapa §6)", () => {
     expect(siguienteVersion(null)).toBe("1.0");
     expect(siguienteVersion("1.3")).toBe("1.4");
     expect(siguienteVersion("2.9")).toBe("2.10");
+  });
+});
+
+// B4 T5 (D1; T&C 8.5 «A DEFINIR CON EL ABOGADO»): el tope del descuento por daño se cambia en el
+// panel, de 1 a 50 %, en su propia clave (banderas_legales la reescribe completa).
+describe("tope del descuento por daño (B4 T5, D1)", () => {
+  it("se guarda en la clave «devoluciones», entero de 1 a 50", () => {
+    expect(CLAVES_FASE3).toContain("devoluciones");
+    for (const pct of [1, 20, 50]) {
+      expect(validarClaveFase3("devoluciones", { descuento_dano_tope_pct: pct, otra: 1 })).toEqual({
+        ok: true,
+        valor: { descuento_dano_tope_pct: pct },
+      });
+    }
+    for (const malo of [0, 51, 12.5, "20", null, undefined]) {
+      expect(validarClaveFase3("devoluciones", { descuento_dano_tope_pct: malo }), String(malo)).toEqual({
+        ok: false,
+        error: "El tope del descuento por daño debe ser un entero de 1 a 50 %.",
+      });
+    }
+  });
+
+  it("se lee como la BD: 20 si falta o no es número; acotado a 1–50", () => {
+    expect(leerTopeDescuento({ descuento_dano_tope_pct: 35 })).toBe(35);
+    expect(leerTopeDescuento({ descuento_dano_tope_pct: 80 })).toBe(50);
+    expect(leerTopeDescuento({ descuento_dano_tope_pct: 0 })).toBe(1);
+    for (const v of [null, {}, { descuento_dano_tope_pct: "x" }, "20", []]) {
+      expect(leerTopeDescuento(v), JSON.stringify(v)).toBe(20);
+    }
+  });
+
+  // B4 T6 (revisión de T5): la misma regla que _recibir_devolucion (0048 §4.1), también con negativos
+  // y con texto: vale el número escrito como 1 a 3 enteros y hasta 4 decimales (JSON número o texto),
+  // acotado a 1–50; cualquier otra cosa (negativo, texto, desmesurado) es el 20 % de omisión.
+  it("se lee igual que la BD con negativos, texto y valores desmesurados", () => {
+    const casos: [unknown, number][] = [
+      [-5, 20],
+      ["-5", 20],
+      ["30", 30],
+      ["12.5", 12.5],
+      ["0", 1],
+      ["veinte", 20],
+      [" 30", 20],
+      ["", 20],
+      [1000, 20],
+      ["1000", 20],
+      [999, 50],
+      [12.1234, 12.1234],
+      [12.12345, 20],
+      [true, 20],
+    ];
+    for (const [pct, esperado] of casos) {
+      expect(leerTopeDescuento({ descuento_dano_tope_pct: pct }), JSON.stringify(pct)).toBe(esperado);
+    }
   });
 });

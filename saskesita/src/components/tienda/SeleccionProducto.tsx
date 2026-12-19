@@ -7,6 +7,7 @@ import EtiquetaEstado from "@/components/tienda/EtiquetaEstado";
 import Mascota from "@/components/tienda/Mascota";
 import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 import { useCarrito } from "@/lib/carrito/contexto";
+import { AVISO_TOPE_PIEZAS } from "@/lib/carrito/tope";
 import { pesos } from "@/lib/formato";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
 import { TOPE_CANTIDAD_PREVENTA, UMBRAL_STOCK_BAJO } from "@/lib/constantes";
@@ -19,6 +20,9 @@ import { TEXTO_ESTADO } from "@/lib/preventas/texto-estado";
  * cantidad, y agregar al carrito. El precio mostrado se actualiza según la
  * variante elegida. Es un Client Component (estado de selección + carrito).
  */
+
+/** La variante ya está en el carrito con todas las piezas en existencia: no entró ninguna más. */
+const AVISO_SIN_MAS_PIEZAS = "Ya tienes en tu carrito todas las piezas disponibles.";
 
 function distintos(valores: (string | null)[]): string[] {
   return [...new Set(valores.filter((v): v is string => !!v))];
@@ -78,6 +82,9 @@ export default function SeleccionProducto({
   );
   const [cantidad, setCantidad] = useState(1);
   const [agregado, setAgregado] = useState(false);
+  // B2 T7: no entró todo. El pedido ya llegó a 20 piezas (T&C 3.7) o el
+  // carrito ya tiene todas las piezas en existencia de esta variante.
+  const [avisoTope, setAvisoTope] = useState<string | null>(null);
 
   const variante = useMemo(
     () =>
@@ -108,7 +115,7 @@ export default function SeleccionProducto({
 
   function onAgregar() {
     if (!variante || !puedeAgregar) return;
-    agregar(
+    const r = agregar(
       {
         varianteId: variante.id,
         slug,
@@ -127,6 +134,12 @@ export default function SeleccionProducto({
       },
       cantidad,
     );
+    setAvisoTope(r.topado ? AVISO_TOPE_PIEZAS : r.agregadas === 0 ? AVISO_SIN_MAS_PIEZAS : null);
+    // No entró ninguna pieza: solo el aviso, sin «¡Agregado!».
+    if (r.agregadas === 0) {
+      setAgregado(false);
+      return;
+    }
     setAgregado(true);
     window.setTimeout(() => setAgregado(false), 3000);
   }
@@ -321,6 +334,12 @@ export default function SeleccionProducto({
                   : "Agregar al carrito"}
           </button>
         </div>
+      )}
+
+      {avisoTope && (
+        <p role="status" className="mb-2 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave px-4 py-[10px] text-[13.5px] text-tinta">
+          {avisoTope}
+        </p>
       )}
 
       {/* Confirmación de agregado. role=status + aria-live para que los

@@ -30,6 +30,7 @@ import { CancelarCompra } from "@/components/pedido/CancelarCompra";
 import { EleccionCompensacion } from "@/components/pedido/EleccionCompensacion";
 import { LoQueSigue, type ContextoMiPedido } from "@/components/pedido/LoQueSigue";
 import { necesitaCodigo } from "@/lib/mi-pedido/reglas";
+import { fechaHoraCentro } from "@/lib/plazos/formato";
 import type {
   CancelarMiPedido,
   CompensacionMiPedido,
@@ -80,6 +81,9 @@ describe("CancelarCompra · «Solo la preventa» según lo que ya salió (residu
     expect(h).not.toContain(SOLO_PREVENTA);
     expect(h).not.toContain("¿Qué quieres cancelar?");
     expect(h).toContain(YA_SALIO);
+    // B4 T10: ahí solo se cancela la preventa, y así lo dice el botón.
+    expect(h).toContain("Cancelar la preventa");
+    expect(h).not.toContain("Cancelar mi compra");
   });
 
   it("sin lo de existencia enviado y con solo_preventa, sí deja elegir entre todo y solo la preventa", () => {
@@ -87,6 +91,9 @@ describe("CancelarCompra · «Solo la preventa» según lo que ya salió (residu
     expect(h).toContain("¿Qué quieres cancelar?");
     expect(h).toContain(SOLO_PREVENTA);
     expect(h).not.toContain(YA_SALIO);
+    // Puede cancelar todo el pedido: el botón sigue siendo «Cancelar mi compra».
+    expect(h).toContain("Cancelar mi compra");
+    expect(h).not.toContain("Cancelar la preventa");
   });
 
   it("no promete «Quiero devolverlo» donde esa tarjeta no lo ofrece: manda a WhatsApp", () => {
@@ -110,6 +117,7 @@ describe("CancelarCompra · por qué no hay botón (residual 5)", () => {
       expect(h).toContain(`https://wa.me/527440001234?text=${encodeURIComponent("Hola, necesito cancelar mi pedido SK-01023.")}`);
       expect(h).not.toContain("<button");
       expect(h).not.toContain("Cancelar mi compra");
+      expect(h).not.toContain("Cancelar la preventa");
     },
   );
 
@@ -251,6 +259,35 @@ describe("EleccionCompensacion · saldo a favor por reclamar", () => {
   });
 });
 
+// B4 T9 (C/H5; T&C 9.4, D8): la bonificación se elige igual que una compensación, pero no es un reembolso.
+describe("EleccionCompensacion · bonificación (B4 T9)", () => {
+  const bonif = (extra: Partial<CompensacionMiPedido> = {}) =>
+    renderToStaticMarkup(
+      createElement(EleccionCompensacion, {
+        numero: "SK-01023",
+        c: {
+          id: "c1", causa: "bonificacion", monto_de_pago: 100, monto_de_saldo: 0, bono_pct: 0,
+          opciones: ["reembolso", "credito"], estado: "esperando_eleccion", requiere_codigo: true,
+          requiere_sesion: false, sin_caducidad: false, reembolso_por: "transferencia", ...extra,
+        },
+        porSesion: false, haySesion: false, activo: true,
+      }),
+    );
+
+  it("«Tienes $… a tu favor por una bonificación», en dinero o, si ella quiere, saldo a favor", () => {
+    const h = bonif();
+    expect(h).toContain("Tienes $100.00 a tu favor por una bonificación");
+    expect(h).toContain("Transferencia a mi cuenta bancaria");
+    expect(h).toContain("Saldo a favor en la tienda");
+    expect(h).not.toContain("Reembolso a mi cuenta");
+    expect(bonif({ reembolso_por: "mercadopago" })).toContain("A mi cuenta de Mercado Pago");
+  });
+
+  it("no repite que conserva la bonificación (ya es la bonificación)", () => {
+    expect(bonif()).not.toContain("conservas la bonificación");
+  });
+});
+
 describe("CancelarCompra · devolución compensada (revisión final 3g)", () => {
   const devolucion = { id: "d1", estado: "compensada" as const, devolver_hasta: null, enviar_antes_de: null };
   const comp = (estado: CompensacionMiPedido["estado"]): CompensacionMiPedido => ({
@@ -271,5 +308,356 @@ describe("CancelarCompra · devolución compensada (revisión final 3g)", () => 
       expect(h, estado).not.toContain("elige arriba");
       expect(h, estado).toContain("Tu reembolso está en proceso");
     }
+  });
+
+  it("una bonificación por elegir (B4 T9) no es el dinero de la devolución: no manda a elegirlo arriba", () => {
+    const bonificacion = { ...comp("esperando_eleccion"), id: "c2", causa: "bonificacion" as const, monto_de_pago: 60 };
+    const h = enDevolucion([comp("por_transferir"), bonificacion]);
+    expect(h).toContain("Tienes $60.00 a tu favor por una bonificación");
+    expect(h).not.toContain("elige arriba");
+    expect(h).toContain("Tu reembolso está en proceso");
+  });
+});
+
+// B4 T5 (C/H3; T&C 8.5): «Mi pedido» dice cuánto se descontó por un daño demostrable, por qué, y
+// a dónde acudir si no está de acuerdo (Profeco, con los teléfonos de 1.5).
+describe("CancelarCompra · devolución recibida con descuento por daño (B4 T5)", () => {
+  const PROFECO =
+    "Si no estás de acuerdo, puedes acudir a Profeco: Teléfono del Consumidor 55 5568 8722 o 800 468 8722.";
+  const devolucion = (extra: Partial<NonNullable<CancelarMiPedido["devolucion"]>> = {}) =>
+    cancelar({
+      puede_cancelar: false,
+      devolucion: { id: "d1", estado: "compensada", devolver_hasta: null, enviar_antes_de: null, ...extra },
+    });
+
+  it("muestra «Descontamos $50.00 por daño: …» y la línea de Profeco", () => {
+    const h = tarjeta({
+      estado: "entregado",
+      cancelar: devolucion({ descuento_dano: 50, descuento_motivo: "Rayón profundo en el frente" }),
+    });
+    expect(h).toContain("Descontamos $50.00 por daño: Rayón profundo en el frente.");
+    expect(h).toContain("Te mandamos las fotos por correo.");
+    expect(h).toContain(PROFECO);
+    expect(h).toContain("Tu reembolso está en proceso");
+  });
+
+  it("sin descuento no menciona ni descuento ni Profeco", () => {
+    for (const extra of [{}, { descuento_dano: null, descuento_motivo: null }]) {
+      const h = tarjeta({ estado: "entregado", cancelar: devolucion(extra) });
+      expect(h).not.toContain("Descontamos");
+      expect(h).not.toContain("Profeco");
+    }
+  });
+});
+
+// B4 T6, corrección (C/H3): en una revocación «recibida» no hay compensación (_recibir_devolucion
+// solo la deja así sin nada que devolver; con el descuento que se come el resto, también). «Mi
+// pedido» dice lo mismo que el correo devolucion_recibida y no promete un reembolso que no existe.
+describe("CancelarCompra · devolución recibida sin nada que devolver (B4 T6)", () => {
+  const recibida = (extra: Partial<NonNullable<CancelarMiPedido["devolucion"]>> = {}) =>
+    tarjeta({
+      estado: "entregado",
+      cancelar: cancelar({
+        puede_cancelar: false,
+        devolucion: { id: "d1", estado: "recibida", devolver_hasta: null, enviar_antes_de: null, ...extra },
+      }),
+    });
+
+  it("sin descuento: «No queda nada por devolverte de esas piezas.», sin reembolso", () => {
+    for (const extra of [{}, { descuento_dano: null, descuento_motivo: null }]) {
+      const h = recibida(extra);
+      expect(h).toContain("Recibimos tu pieza. No queda nada por devolverte de esas piezas.");
+      expect(h).not.toMatch(/reembolso/i);
+      expect(h).not.toContain("preparando");
+      expect(h).not.toContain("Descontamos");
+    }
+  });
+
+  it("con el descuento que se come lo que quedaba: lo dice, sin reembolso", () => {
+    const h = recibida({ descuento_dano: 20, descuento_motivo: "Rayón profundo en el frente" });
+    expect(h).toContain("Recibimos tu pieza. Con el descuento no queda nada por devolverte.");
+    expect(h).toContain("Descontamos $20.00 por daño: Rayón profundo en el frente.");
+    expect(h).not.toMatch(/reembolso/i);
+    expect(h).not.toContain("preparando");
+    expect(h).not.toContain("No queda nada por devolverte de esas piezas.");
+  });
+});
+
+// B4 T6 (C/H3; T&C 8.4, D3): «Mi pedido» ya no promete «te escribimos con el motivo»: lo dice, dice
+// que la tienda le regresa sus piezas sin costo y a dónde acudir si no está de acuerdo.
+describe("CancelarCompra · devolución rechazada con su motivo (B4 T6)", () => {
+  const PROFECO =
+    "Si no estás de acuerdo, puedes acudir a Profeco: Teléfono del Consumidor 55 5568 8722 o 800 468 8722.";
+  const rechazada = (motivo_rechazo: NonNullable<CancelarMiPedido["devolucion"]>["motivo_rechazo"]) =>
+    tarjeta({
+      estado: "entregado",
+      cancelar: cancelar({
+        devolucion: { id: "d1", estado: "rechazada", devolver_hasta: null, enviar_antes_de: null, motivo_rechazo },
+      }),
+    });
+
+  it("incompleta: el motivo, el regreso sin costo y Profeco", () => {
+    const h = rechazada("incompleta");
+    expect(h).toContain("No pudimos aceptar tu devolución porque las piezas llegaron incompletas.");
+    expect(h).toContain("Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.");
+    expect(h).toContain(PROFECO);
+    expect(h).not.toContain("te escribimos con el motivo");
+  });
+
+  it("sin_empaque: «…llegaron sin su empaque original»", () => {
+    expect(rechazada("sin_empaque")).toContain(
+      "No pudimos aceptar tu devolución porque las piezas llegaron sin su empaque original.",
+    );
+  });
+
+  it("un rechazo viejo sin motivo de la lista nueva no inventa uno", () => {
+    for (const m of ["pieza_usada", null, undefined] as const) {
+      const h = rechazada(m);
+      expect(h, String(m)).toContain("No pudimos aceptar tu devolución.");
+      expect(h, String(m)).not.toContain("porque");
+      expect(h, String(m)).toContain(PROFECO);
+    }
+  });
+});
+
+// B4 T7 (C/H4; T&C 10.7 y 11.1, D7): un reembolso por transferir se cambia a saldo a favor sin
+// pasar por «Reabrir». La tarjeta sale solo mientras no se haya transferido y si «saldo a favor»
+// está entre sus opciones; la elección original (EleccionCompensacion) ya no se repite.
+describe("«Lo que sigue» · ¿Prefieres saldo a favor? (B4 T7)", () => {
+  const TITULO = "¿Prefieres saldo a favor?";
+  const TEXTO_10_7 =
+    "Si eliges reembolso, puedes cambiar a saldo a favor mientras no te lo hayamos transferido. Si eliges saldo a favor, ya no se cambia a transferencia.";
+  const comp = (extra: Partial<CompensacionMiPedido> = {}): CompensacionMiPedido => ({
+    id: "c1", causa: "cancelacion_con_pago", monto_de_pago: 410, monto_de_saldo: 0, bono_pct: 0,
+    opciones: ["reembolso", "credito"], estado: "por_transferir", requiere_codigo: true,
+    requiere_sesion: false, sin_caducidad: false, reembolso_por: "transferencia", ...extra,
+  });
+  const cancelado = (compensaciones: CompensacionMiPedido[], extra: Partial<MiPedido> = {}) =>
+    html({ estado: "cancelado", paso: "cancelado", cancelar: cancelar({ puede_cancelar: false }), compensaciones, ...extra });
+
+  it("por transferir y con saldo a favor entre las opciones: ofrece cambiar, con el texto de 10.7", () => {
+    const h = cancelado([comp()]);
+    expect(h).toContain(TITULO);
+    expect(h).toContain(TEXTO_10_7);
+    expect(h).toContain("Prefiero saldo a favor");
+    // No vuelve a pedir la elección completa (ni la CLABE).
+    expect(h).not.toContain("¿Cómo quieres recibirlo?");
+  });
+
+  it("también si se iba a entregar en efectivo o a devolver por Mercado Pago", () => {
+    expect(cancelado([comp({ opciones: ["efectivo", "reembolso", "credito"] })])).toContain(TITULO);
+    expect(cancelado([comp({ reembolso_por: "mercadopago" })])).toContain(TITULO);
+  });
+
+  it("ya transferido, sin saldo a favor entre las opciones o ya en saldo a favor: no aparece", () => {
+    expect(cancelado([comp({ estado: "transferido" })])).not.toContain(TITULO);
+    expect(cancelado([comp({ opciones: ["reembolso"] })])).not.toContain(TITULO);
+    expect(cancelado([comp({ estado: "credito_emitido" })])).not.toContain(TITULO);
+    expect(cancelado([comp({ estado: "esperando_eleccion" })])).not.toContain(TITULO);
+  });
+
+  // B4-bis T16 (n.º 3): la 0048 (§11) ya deja cambiar el retraso que canceló el pedido entero.
+  it("un retraso también la ofrece, aunque haya cancelado el pedido entero", () => {
+    const retraso = comp({ causa: "retraso", opciones: ["reembolso", "credito", "esperar"] });
+    expect(cancelado([retraso])).toContain(TITULO);
+    // Con el pedido vivo (el retraso solo canceló su renglón), también.
+    expect(html({ compensaciones: [retraso] })).toContain(TITULO);
+  });
+});
+
+// B4 T10 (C/H8; T&C 8.1 y 8.2, D12 y D13): en un mixto atrasado lo de existencia ya salió y el
+// pedido sigue esperando la preventa. «Mi pedido» deja avisar que ya llegaron esas piezas y
+// devolverlas (5 días hábiles desde que las recibió), sin tocar la preventa ni esconder su cancelación.
+describe("CancelarCompra · «Tus piezas de existencia» de un mixto atrasado (B4 T10)", () => {
+  const TITULO = "Tus piezas de existencia";
+  const existencia = (extra: Partial<NonNullable<CancelarMiPedido["devolver_existencia"]>> = {}) => ({
+    puede: true, devolver_hasta: null, entregada_en: null, item_ids: ["r-existencia"], ...extra,
+  });
+  const conExistencia = (extra: Partial<CancelarMiPedido> = {}, p: Partial<Parameters<typeof CancelarCompra>[0]> = {}) =>
+    tarjeta({
+      cancelar: cancelar({ solo_preventa: true, existencia_enviada: true, devolver_existencia: existencia(), ...extra }),
+      ...p,
+    });
+
+  it("muestra el bloque con «Ya las recibí» y «Quiero devolverlas», y sigue ofreciendo cancelar la preventa", () => {
+    const h = conExistencia();
+    expect(h).toContain(TITULO);
+    expect(h).toContain("Ya las recibí");
+    expect(h).toContain("Quiero devolverlas");
+    expect(h).toContain("Cancelar la preventa");
+    expect(h).not.toContain("Cancelar mi compra");
+    // Ya no manda a WhatsApp para devolverlas: el botón está ahí.
+    expect(h).toContain("Si no quieres esas piezas, devuélvelas con «Quiero devolverlas».");
+  });
+
+  it("con la fecha de entrega dice cuándo las recibió y hasta cuándo puede devolverlas; ya no pide «Ya las recibí»", () => {
+    const h = conExistencia({
+      devolver_existencia: existencia({ entregada_en: "2026-12-10T18:00:00Z", devolver_hasta: "2026-12-18T05:59:59Z" }),
+    });
+    expect(h).not.toContain("Ya las recibí");
+    expect(h).toContain(`Las recibiste el ${fechaHoraCentro("2026-12-10T18:00:00Z")}.`);
+    expect(h).toContain(`Puedes devolverlas hasta el ${fechaHoraCentro("2026-12-18T05:59:59Z")}.`);
+    expect(h).toContain("Quiero devolverlas");
+  });
+
+  it("fuera de plazo no ofrece devolverlas y dice cuándo terminó", () => {
+    const h = conExistencia({
+      devolver_existencia: existencia({
+        puede: false, entregada_en: "2026-11-02T18:00:00Z", devolver_hasta: "2026-11-10T05:59:59Z",
+      }),
+    });
+    expect(h).toContain(TITULO);
+    expect(h).not.toContain("Quiero devolverlas");
+    expect(h).toContain(`Tu plazo para devolverlas terminó el ${fechaHoraCentro("2026-11-10T05:59:59Z")}.`);
+  });
+
+  it("con una devolución abierta NO esconde la cancelación de la preventa (antes salía antes de tiempo)", () => {
+    const h = conExistencia({
+      devolver_existencia: existencia({ puede: false }),
+      devolucion: { id: "d1", estado: "solicitada", devolver_hasta: null, enviar_antes_de: "2026-12-30T05:59:59Z" },
+    });
+    expect(h).toContain("Tu devolución");
+    expect(h).toContain("Recibimos tu solicitud de devolución.");
+    expect(h).toContain("Cancelar la preventa");
+    expect(h).toContain(YA_SALIO);
+    // La devolución abierta ya está pedida: no la ofrece otra vez ni dice que terminó el plazo.
+    expect(h).not.toContain("Quiero devolverlas");
+    expect(h).not.toContain("terminó");
+  });
+
+  it("sin lo de existencia por devolver, el bloque no sale", () => {
+    expect(tarjeta({ cancelar: cancelar({ existencia_enviada: true }) })).not.toContain(TITULO);
+    expect(tarjeta({ cancelar: cancelar({ existencia_enviada: true, devolver_existencia: null }) })).not.toContain(TITULO);
+  });
+
+  it("también cuando la preventa ya no se puede cancelar en línea (por_validar): el bloque sigue", () => {
+    const h = conExistencia({ puede_cancelar: false }, { estado: "por_validar" });
+    expect(h).toContain(TITULO);
+    expect(h).toContain("Quiero devolverlas");
+    expect(h).toContain("no se puede cancelar en línea");
+  });
+
+  it("en «Lo que sigue» sale con lo que manda mi_pedido", () => {
+    const h = html({ cancelar: cancelar({ solo_preventa: true, existencia_enviada: true, devolver_existencia: existencia() }) });
+    expect(h).toContain(TITULO);
+    expect(h).toContain("Quiero devolverlas");
+  });
+
+  // Revisión de T10: devolvió lo de existencia (compensada) y luego salió la preventa. La
+  // devolución vieja sigue en `cancelar.devolucion`, pero ya no puede esconder lo que la BD
+  // ofrece para la preventa (T&C 8.1; D12): «Ya lo recibí» y «Quiero devolverlo».
+  describe("con lo de existencia ya devuelto y la preventa ya enviada", () => {
+    const compensada = { id: "d1", estado: "compensada" as const, devolver_hasta: null, enviar_antes_de: null };
+    const despues = (estado: EstadoPedido, extra: Partial<CancelarMiPedido> = {}) =>
+      tarjeta({
+        estado,
+        cancelar: cancelar({ existencia_enviada: true, devolucion: compensada, puede_cancelar: true, ...extra }),
+      });
+
+    it("en camino: la caja de la devolución, «Ya lo recibí» y «Quiero devolverlo»", () => {
+      const h = despues("enviado");
+      expect(h).toContain("Tu devolución");
+      expect(h).toContain("Recibimos tu pieza. Tu reembolso está en proceso.");
+      expect(h).toContain("Ya lo recibí");
+      expect(h).toContain("Quiero devolverlo");
+      expect(h).not.toContain(TITULO);
+    });
+
+    it("entregada: la caja de la devolución y «Quiero devolverlo»", () => {
+      const h = despues("entregado");
+      expect(h).toContain("Tu devolución");
+      expect(h).toContain("Quiero devolverlo");
+      expect(h).not.toContain("Ya lo recibí");
+    });
+
+    it("con la devolución de lo de existencia aún abierta y la preventa en camino, sigue «Ya lo recibí»", () => {
+      const h = despues("enviado", {
+        puede_cancelar: false,
+        devolucion: { ...compensada, estado: "solicitada" },
+      });
+      expect(h).toContain("Recibimos tu solicitud de devolución.");
+      expect(h).toContain("Ya lo recibí");
+      expect(h).not.toContain("Quiero devolverlo");
+    });
+
+    it("entregada y sin nada más que ofrecer, solo la caja (como antes)", () => {
+      const h = despues("entregado", { puede_cancelar: false });
+      expect(h).toContain("Tu devolución");
+      expect(h).not.toContain("<button");
+    });
+  });
+});
+
+// B4-bis T17 (n.º 5 y n.º 4): la tarjeta «¿Prefieres saldo a favor?» dice de cuánto sería (lo de
+// _credito_de, que «Mi pedido» trae como `credito`), y el motivo del daño no duplica su signo.
+describe("B4-bis T17 · «Mi pedido» dice de cuánto sería el saldo a favor y cierra bien el motivo", () => {
+  const comp = (extra: Partial<CompensacionMiPedido> = {}): CompensacionMiPedido => ({
+    id: "c1", causa: "retraso", monto_de_pago: 410, monto_de_saldo: 0, bono_pct: 10,
+    opciones: ["reembolso", "credito", "esperar"], estado: "por_transferir", requiere_codigo: true,
+    requiere_sesion: false, sin_caducidad: false, reembolso_por: "transferencia", ...extra,
+  });
+  const cancelado = (compensaciones: CompensacionMiPedido[]) =>
+    html({ estado: "cancelado", paso: "cancelado", cancelar: cancelar({ puede_cancelar: false }), compensaciones });
+
+  it("«¿Prefieres saldo a favor?» dice cuánto sería, con el 10 % extra si lo lleva", () => {
+    expect(cancelado([comp({ credito: 451 })])).toContain("Como saldo a favor recibirías $451.00.");
+  });
+
+  it("sin el dato (un render viejo) no inventa una cantidad", () => {
+    expect(cancelado([comp()])).not.toContain("Como saldo a favor recibirías");
+  });
+
+  it("el motivo del daño que ya termina en «!», «?» o «…» no lleva otro punto", () => {
+    const h = (descuento_motivo: string) =>
+      tarjeta({
+        estado: "entregado",
+        cancelar: cancelar({
+          puede_cancelar: false,
+          devolucion: {
+            id: "d1", estado: "compensada", devolver_hasta: null, enviar_antes_de: null,
+            descuento_dano: 50, descuento_motivo,
+          },
+        }),
+      });
+    expect(h("¡Llegó rayada!")).toContain("Descontamos $50.00 por daño: ¡Llegó rayada! Te mandamos las fotos por correo.");
+    expect(h("¿Rayón de fábrica?")).toContain("Descontamos $50.00 por daño: ¿Rayón de fábrica? Te mandamos");
+    expect(h("Rayón profundo.")).toContain("Descontamos $50.00 por daño: Rayón profundo. Te mandamos");
+  });
+});
+
+// B4-bis T18 (T&C 7.3; la Ayuda): la pieza que la tienda le volvió a mandar por su reclamación.
+describe("«Lo que sigue» · Te enviamos otra pieza (T&C 7.3)", () => {
+  const ENVIOS = "Los envíos de ese cambio los pagamos nosotros.";
+  const entregado = (reposiciones: CancelarMiPedido["reposiciones"]) =>
+    html({ estado: "entregado", paso: "entregado", cancelar: cancelar({ puede_cancelar: false, reposiciones }) });
+
+  it("con guía: las piezas, la paquetería con su guía, el rastreo y que el envío lo paga la tienda", () => {
+    const h = entregado([
+      {
+        id: "d1", tipo: "distinto", repuesta_en: "2026-12-10T18:00:00Z", guia: "7701234", paqueteria: "fedex",
+        piezas: [{ producto_nombre: "Figura A", variante_desc: "Azul", cantidad: 1 }],
+      },
+    ]);
+    expect(h).toContain("Te enviamos otra pieza");
+    expect(h).toContain("Por tu reclamación te enviamos sin costo: 1 × Figura A · Azul.");
+    expect(h).toContain("FedEx · Guía");
+    expect(h).toContain("7701234");
+    expect(h).toContain("https://www.fedex.com/fedextrack/?trknbr=7701234");
+    expect(h).toContain(ENVIOS);
+  });
+
+  it("sin guía todavía: promete mandarla; sin reposiciones no hay tarjeta", () => {
+    const h = entregado([
+      {
+        id: "d1", tipo: "paquete_perdido", repuesta_en: "2026-12-10T18:00:00Z", guia: null, paqueteria: null,
+        piezas: [
+          { producto_nombre: "Figura A", variante_desc: null, cantidad: 2 },
+          { producto_nombre: "Figura B", variante_desc: null, cantidad: 1 },
+        ],
+      },
+    ]);
+    expect(h).toContain("Por tu reclamación te enviamos sin costo: 2 × Figura A, 1 × Figura B.");
+    expect(h).toContain("Te mandamos la guía de rastreo en cuanto salga.");
+    expect(entregado(undefined)).not.toContain("Te enviamos otra pieza");
   });
 });

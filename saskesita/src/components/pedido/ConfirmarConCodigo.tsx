@@ -12,6 +12,8 @@ import { conFallo } from "@/lib/errores/codigos";
  * el pedido ya salió), la clienta puede pedir otro sin recargar (residual 3,
  * H7). Cada llamada va en `conFallo`: red caída u origen ajeno no deja el botón
  * colgado ni muestra un código crudo (residual 4).
+ * `refrescar={false}`: no recarga los datos al terminar, para que `listo` siga a la vista aunque la
+ * tarjeta que lo contiene ya no saldría en la recarga (B4 T7, «¿Prefieres saldo a favor?»).
  */
 export function ConfirmarConCodigo({
   porSesion,
@@ -20,6 +22,7 @@ export function ConfirmarConCodigo({
   listo,
   pedirCodigo,
   confirmar,
+  refrescar = true,
 }: {
   porSesion: boolean;
   textoBoton: string;
@@ -27,6 +30,7 @@ export function ConfirmarConCodigo({
   listo: string;
   pedirCodigo: () => Promise<Resultado>;
   confirmar: (codigo: string | null) => Promise<Resultado>;
+  refrescar?: boolean;
 }) {
   const router = useRouter();
   const [fase, setFase] = useState<"inicio" | "seguro" | "codigo" | "listo">("inicio");
@@ -46,7 +50,7 @@ export function ConfirmarConCodigo({
     });
   const terminar = () => {
     setFase("listo");
-    router.refresh();
+    if (refrescar) router.refresh();
   };
   const otroCodigo = () =>
     correr(pedirCodigo, () => {

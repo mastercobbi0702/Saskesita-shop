@@ -5,18 +5,27 @@
 import { describe, expect, it } from "vitest";
 import { indiceInhabiles } from "@/lib/plazos/dias-habiles";
 import {
+  baseBonificacion,
   bpDe,
   devolucionSinGuia,
+  ETIQUETA_CAUSA,
+  minimoBonificacion,
   inicioPlazoReembolso,
   normalizarNumeroPedido,
   opcionesDevolucion,
+  puedeCambiarASaldo,
+  puedeRechazarDevolucion,
   puedeTransferirYa,
   recibirCancelaElPedido,
   saleSolaEl,
   semaforoPropuesta,
   semaforoReclamacion,
   semaforoReembolso,
+  SUPUESTOS_BONIFICACION,
+  supuestoDeCausa,
   titularCoincide,
+  topeDescuentoDano,
+  valorPiezasDevueltas,
 } from "@/lib/reembolsos/presentacion";
 
 const INH = indiceInhabiles([{ fecha: "2026-09-16", fijo: true }]);
@@ -93,6 +102,189 @@ describe("bpDe (§9.6: lo pagado que falta compensar)", () => {
       ]),
     ).toBe(520);
   });
+
+  it("resta lo que retuvo un descuento por daño de las devoluciones recibidas (0048, C/H3)", () => {
+    const pagos = [{ estado: "aprobado", monto: 700, monto_recibido: null }];
+    const comps = [{ estado: "transferido", monto_de_pago: 200 }];
+    expect(
+      bpDe(pagos, comps, [
+        { estado: "compensada", descuento_retenido_pago: "50.00" },
+        { estado: "recibida", descuento_retenido_pago: 10 },
+        { estado: "solicitada", descuento_retenido_pago: null },
+        { estado: "rechazada", descuento_retenido_pago: 99 },
+      ]),
+    ).toBe(440);
+  });
+});
+
+// B4 T14 (0048 §10.1; corrección de la revisión): R de _bolsa también cuenta lo que llegó en rondas de
+// «monto incompleto» de pagos sin aprobar (comprobantes.recibido de la ronda vigente). Sin esto,
+// «Por atender» no veía los cancelados con ese dinero y con una «pago_incompleto» viva daba negativo.
+describe("bpDe con lo recibido de un pago incompleto (B4 T14)", () => {
+  const ronda = (n: number, estado_revision: string, faltante: number | null, recibido: number | null) => ({
+    ronda: n,
+    estado_revision,
+    faltante,
+    recibido,
+  });
+  const pagos = [
+    { estado: "aprobado", monto: 500, monto_recibido: null, comprobantes: [ronda(1, "rechazado", 100, 400)] },
+    // El saldo bajó a 300 después del rechazo: lo que llegó (200) no depende del monto vigente.
+    {
+      estado: "pendiente",
+      monto: 300,
+      monto_recibido: null,
+      comprobantes: [ronda(1, "rechazado", 600, 200), ronda(2, "rechazado", null, null)],
+    },
+    { estado: "pendiente", monto: 150, monto_recibido: null, comprobantes: [ronda(1, "en_revision", null, null)] },
+  ];
+
+  it("suma lo recibido de la ronda vigente de cada pago sin aprobar (no el monto − faltante)", () => {
+    expect(bpDe(pagos, [])).toBe(700);
+  });
+
+  it("con la compensación «pago_incompleto» ya transferida no queda negativo", () => {
+    expect(bpDe(pagos, [{ estado: "transferido", monto_de_pago: 200, causa: "pago_incompleto" }])).toBe(500);
+  });
+
+  it("sin comprobantes en el pago se porta como antes", () => {
+    expect(bpDe([{ estado: "pendiente", monto: 300, monto_recibido: null }], [])).toBe(0);
+  });
+});
+
+// B4 T9 (C/H5; 0048 §5.1): la bonificación es un pago aparte; no cuenta en Kp (espejo de _bolsa).
+describe("bpDe sin la bonificación (B4 T9)", () => {
+  it("una bonificación viva no baja lo que falta compensar", () => {
+    const pagos = [{ estado: "aprobado", monto: 500, monto_recibido: null }];
+    expect(
+      bpDe(pagos, [
+        { estado: "esperando_eleccion", monto_de_pago: 100, causa: "bonificacion" },
+        { estado: "transferido", monto_de_pago: 200, causa: "defecto" },
+      ]),
+    ).toBe(300);
+  });
+});
+
+// B4 T9 (C/H5; T&C 9.4, D8): espejo de registrar_bonificacion_pedido (0048 §5.3).
+describe("bonificación: supuestos, base y mínimo (espejo de registrar_bonificacion_pedido)", () => {
+  it("la etiqueta de la causa y los 4 supuestos cerrados", () => {
+    expect(ETIQUETA_CAUSA.bonificacion).toBe("Bonificación");
+    expect(SUPUESTOS_BONIFICACION.map((s) => s.valor)).toEqual([
+      "entrega_tardia",
+      "cancelacion_tienda",
+      "paqueteria",
+      "defecto",
+    ]);
+    expect(SUPUESTOS_BONIFICACION[0].etiqueta).toBe("Entrega tardía");
+  });
+
+  it("el supuesto que se preselecciona según la causa de la compensación", () => {
+    expect(supuestoDeCausa("retraso")).toBe("entrega_tardia");
+    expect(supuestoDeCausa("proveedor")).toBe("cancelacion_tienda");
+    expect(supuestoDeCausa("cancelacion_con_pago")).toBe("cancelacion_tienda");
+    expect(supuestoDeCausa("paqueteria")).toBe("paqueteria");
+    expect(supuestoDeCausa("defecto")).toBe("defecto");
+    for (const c of ["revocacion", "excedente", "no_liquidado", "pago_tardio", "envio_no_prestado", "bonificacion"]) {
+      expect(supuestoDeCausa(c), c).toBeNull();
+    }
+  });
+
+  const pedido = {
+    pagos: [
+      { estado: "aprobado", monto: 400, monto_recibido: "410.00" },
+      { estado: "pendiente", monto: 300, monto_recibido: null },
+    ],
+    saldoAplicado: 50,
+    recibidoParcial: 120,
+    subtotal: 500,
+    descuento: 100,
+    renglones: [
+      { id: "a", precio_unitario: 250, cantidad: 1 },
+      { id: "b", precio_unitario: 125, cantidad: 2 },
+    ],
+  };
+
+  it("base: lo aprobado (lo recibido si lo hay) + el saldo aplicado + lo que llegó en un pago incompleto", () => {
+    expect(baseBonificacion(pedido, null)).toBe(580);
+    expect(baseBonificacion(pedido, [])).toBe(580);
+  });
+
+  it("con piezas: a lo más su valor, con el descuento del pedido prorrateado", () => {
+    // 250 × (1 − 100/500) = 200.
+    expect(baseBonificacion(pedido, ["a"])).toBe(200);
+    // B4-bis T16 (n.º 4): cada id es UNA pieza; «b» trae 2 (2 × 125 × 0.8 = 200).
+    expect(baseBonificacion(pedido, ["a", "b", "b"])).toBe(400);
+    // Nunca más que lo pagado.
+    expect(baseBonificacion({ ...pedido, pagos: [], recibidoParcial: 0, saldoAplicado: 150 }, ["a", "b", "b"])).toBe(150);
+    // Sin subtotal no hay descuento que prorratear.
+    expect(baseBonificacion({ ...pedido, subtotal: 0 }, ["a"])).toBe(250);
+  });
+
+  // B4-bis T16 (n.º 4; T&C 9.4 «al menos el 20 % de lo que pagaste»): en un renglón de cantidad > 1 se
+  // eligen cuántas piezas (el id repetido); más piezas de las que trae el renglón no suben la base.
+  it("unidades: el id repetido es otra pieza del mismo renglón, hasta su cantidad", () => {
+    expect(baseBonificacion(pedido, ["b"])).toBe(100);
+    expect(baseBonificacion(pedido, ["b", "b"])).toBe(200);
+    expect(baseBonificacion(pedido, ["b", "b", "b"])).toBe(200);
+  });
+
+  // B4-bis T16 (n.º 4): de una preventa sin liquidar se pagó el anticipo, no el precio completo.
+  it("preventa sin liquidar: lo pagado es el anticipo (por pieza), con el mismo prorrateo", () => {
+    const mixto = {
+      pagos: [{ estado: "aprobado", monto: 1300, monto_recibido: null }],
+      saldoAplicado: 0,
+      recibidoParcial: 0,
+      subtotal: 2300,
+      descuento: 0,
+      renglones: [
+        { id: "ex", precio_unitario: 300, cantidad: 1, es_preventa: false, anticipo_monto: 0, saldo_monto: 0, cancelado_en: null },
+        // 2 × 1,000 al 50 %: 1,000 de anticipo y 1,000 de saldo.
+        { id: "pv", precio_unitario: 1000, cantidad: 2, es_preventa: true, anticipo_monto: 1000, saldo_monto: 1000, cancelado_en: null },
+      ],
+    };
+    expect(baseBonificacion(mixto, ["pv", "pv"])).toBe(1000);
+    expect(baseBonificacion(mixto, ["pv"])).toBe(500);
+    expect(baseBonificacion(mixto, ["ex", "pv"])).toBe(800);
+    // Liquidada (saldo 0): el precio completo.
+    const liquidada = { ...mixto.renglones[1], saldo_monto: 0 };
+    expect(baseBonificacion({ ...mixto, renglones: [mixto.renglones[0], liquidada] }, ["pv"])).toBe(1000);
+    // Cancelada (vencida, del proveedor o revocada antes de liquidar: la cancelación pone el saldo en 0):
+    // lo que se pagó fue el anticipo.
+    const cancelada = { ...mixto.renglones[1], saldo_monto: 0, cancelado_en: "2026-12-01T00:00:00Z" };
+    expect(baseBonificacion({ ...mixto, renglones: [mixto.renglones[0], cancelada] }, ["pv", "pv"])).toBe(1000);
+    // Devuelta ya liquidada (devolución recibida): el precio completo.
+    const devuelta = { ...cancelada, devuelta: true };
+    expect(baseBonificacion({ ...mixto, renglones: [mixto.renglones[0], devuelta] }, ["pv", "pv"])).toBe(1300);
+  });
+
+  // B4-bis T16 (n.º 6): en centavos enteros y con una sola división, como round(…, 2) de la BD.
+  // En coma flotante 1,500.50 × (1 − 79/100) daba 315.10; la BD da 315.11.
+  it("la cuenta en centavos: subtotal 100, descuento 79 y piezas de $1,500.50 dan 315.11, como la BD", () => {
+    const d = {
+      pagos: [{ estado: "aprobado", monto: 2000, monto_recibido: null }],
+      saldoAplicado: 0,
+      recibidoParcial: 0,
+      subtotal: 100,
+      descuento: 79,
+      renglones: [{ id: "x", precio_unitario: 1500.5, cantidad: 1 }],
+    };
+    expect(baseBonificacion(d, ["x"])).toBe(315.11);
+    // Media pieza exacta (una de dos con el anticipo impar): se redondea como la BD, hacia arriba.
+    const impar = {
+      ...d,
+      subtotal: 0,
+      descuento: 0,
+      renglones: [{ id: "y", precio_unitario: 100, cantidad: 2, es_preventa: true, anticipo_monto: 100.01, saldo_monto: 99.99, cancelado_en: null }],
+    };
+    expect(baseBonificacion(impar, ["y"])).toBe(50.01);
+  });
+
+  it("el mínimo es el 20 % redondeado a centavos, como la BD", () => {
+    expect(minimoBonificacion(500)).toBe(100);
+    expect(minimoBonificacion(123.47)).toBe(24.69);
+    expect(minimoBonificacion(0.1)).toBe(0.02);
+    expect(minimoBonificacion(0)).toBe(0);
+  });
 });
 
 describe("opcionesDevolucion, titularCoincide y normalizarNumeroPedido", () => {
@@ -160,5 +352,100 @@ describe("recibirCancelaElPedido (regla de marcar_devolucion_recibida)", () => {
     expect(recibirCancelaElPedido({ ...base, pedido_item_ids: ["a"], renglones: [r("a", cancelado), r("b")] })).toBe(false);
     const espera = { ...base, estado: "pagado", existencia_enviada_en: "2026-09-10T00:00:00Z" };
     expect(recibirCancelaElPedido({ ...espera, renglones: [r("p", { es_preventa: true })] })).toBe(false);
+  });
+});
+
+// B4 T5 (D1): el panel muestra el tope con la misma regla de _recibir_devolucion (0048 §4.1):
+// valor pagado de las piezas (COH-06: sin envío, con el descuento del pedido prorrateado) × %.
+describe("tope del descuento por daño (espejo de _recibir_devolucion)", () => {
+  const r = (id: string, precio: number, o: { cantidad?: number; cancelado?: boolean; preventa?: boolean } = {}) => ({
+    id,
+    precio_unitario: precio,
+    cantidad: o.cantidad ?? 1,
+    cancelado_en: o.cancelado ? "2026-09-01T00:00:00Z" : null,
+    es_preventa: o.preventa ?? false,
+  });
+  const pedido = {
+    pedido_item_ids: null as string[] | null,
+    estado: "entregado",
+    existencia_enviada_en: null as string | null,
+    subtotal: 500,
+    descuento: 0,
+    renglones: [r("a", 250), r("b", 250)],
+  };
+
+  it("todo el pedido: las piezas vivas, sin envío", () => {
+    expect(valorPiezasDevueltas(pedido)).toBe(500);
+    expect(valorPiezasDevueltas({ ...pedido, renglones: [...pedido.renglones, r("c", 99, { cancelado: true })] })).toBe(500);
+  });
+
+  it("solo las piezas devueltas, con el descuento del pedido prorrateado (y cantidades)", () => {
+    expect(valorPiezasDevueltas({ ...pedido, pedido_item_ids: ["a"] })).toBe(250);
+    expect(valorPiezasDevueltas({ ...pedido, descuento: 50, pedido_item_ids: ["a"] })).toBe(225);
+    expect(valorPiezasDevueltas({ ...pedido, subtotal: 750, renglones: [r("a", 250, { cantidad: 3 })] })).toBe(750);
+    expect(valorPiezasDevueltas({ ...pedido, subtotal: 0, renglones: [] })).toBe(0);
+  });
+
+  it("con lo de existencia ya enviado y la preventa por llegar, la preventa no cuenta", () => {
+    const espera = {
+      ...pedido,
+      estado: "preventa_anticipo",
+      existencia_enviada_en: "2026-09-01T00:00:00Z",
+      subtotal: 650,
+      renglones: [r("a", 250), r("p", 400, { preventa: true })],
+    };
+    expect(valorPiezasDevueltas(espera)).toBe(250);
+    expect(valorPiezasDevueltas({ ...espera, estado: "entregado" })).toBe(650);
+  });
+
+  it("tope = % del valor, redondeado a centavos; el % se acota de 1 a 50 y vale 20 si no es número", () => {
+    expect(topeDescuentoDano(250, 20)).toBe(50);
+    expect(topeDescuentoDano(333.33, 20)).toBe(66.67);
+    expect(topeDescuentoDano(250, 80)).toBe(125);
+    expect(topeDescuentoDano(250, 0)).toBe(2.5);
+    expect(topeDescuentoDano(250, Number.NaN)).toBe(50);
+  });
+});
+
+// B4 T6 (C/H3): espejo de la guarda de rechazar_devolucion (0048 §4.4). Una revocación solo se
+// rechaza mientras está solicitada (recibirla es aceptarla, T&C 8.5); una reclamación, también ya
+// recibida (la tienda revisó la pieza y no procede).
+describe("puedeRechazarDevolucion (espejo de rechazar_devolucion)", () => {
+  it("revocación: solo solicitada", () => {
+    expect(puedeRechazarDevolucion({ tipo: "revocacion", estado: "solicitada" })).toBe(true);
+    expect(puedeRechazarDevolucion({ tipo: "revocacion", estado: "recibida" })).toBe(false);
+  });
+
+  it("reclamación: solicitada o ya recibida", () => {
+    for (const tipo of ["defecto", "faltante", "distinto", "paquete_perdido"] as const) {
+      expect(puedeRechazarDevolucion({ tipo, estado: "solicitada" }), tipo).toBe(true);
+      expect(puedeRechazarDevolucion({ tipo, estado: "recibida" }), tipo).toBe(true);
+    }
+  });
+});
+
+// B4 T7 (C/H4; T&C 10.7 y 11.1, D7): espejo de `_validar_eleccion` (0036) para «Mi pedido» y el panel.
+describe("puedeCambiarASaldo (espejo de _validar_eleccion en por_transferir)", () => {
+  const c = (extra: Partial<Parameters<typeof puedeCambiarASaldo>[0]> = {}) => ({
+    estado: "por_transferir", opciones: ["reembolso", "credito"], causa: "cancelacion_con_pago", ...extra,
+  });
+
+  it("por transferir (transferencia, efectivo o Mercado Pago) con saldo a favor entre las opciones", () => {
+    expect(puedeCambiarASaldo(c())).toBe(true);
+    expect(puedeCambiarASaldo(c({ opciones: ["efectivo", "reembolso", "credito"] }))).toBe(true);
+  });
+
+  it("no: sin saldo a favor entre las opciones, o en otro estado", () => {
+    expect(puedeCambiarASaldo(c({ opciones: ["reembolso"] }))).toBe(false);
+    for (const estado of ["esperando_eleccion", "transferido", "credito_emitido", "credito_pendiente_cuenta", "cancelada"]) {
+      expect(puedeCambiarASaldo(c({ estado })), estado).toBe(false);
+    }
+  });
+
+  // B4-bis T16 (n.º 3; T&C 10.7): la 0048 ya no vuelve a correr el bloque del retraso al cambiar.
+  it("retraso: también si canceló el pedido entero (sin excepción)", () => {
+    const retraso = c({ causa: "retraso", opciones: ["reembolso", "credito", "esperar"] });
+    expect(puedeCambiarASaldo(retraso)).toBe(true);
+    expect(puedeCambiarASaldo.length, "ya no depende del estado del pedido").toBe(1);
   });
 });

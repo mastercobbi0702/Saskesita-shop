@@ -30,8 +30,8 @@ test.describe("E2E · Hoy", () => {
   });
 
   test("las tareas salen en orden, con su caso más viejo y su botón", async ({ page }) => {
-    // crearVariante deja un producto activo sin foto ni país: cae en «Catálogo».
-    const v = await crearVariante({ precio: 330, stock: 3 });
+    // Un producto activo sin foto ni país: cae en «Catálogo».
+    const v = await crearVariante({ precio: 330, stock: 3, paisOrigen: null });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     await adjuntarArchivo(jefa, p, PNG_1X1, "image/png", "png");
 

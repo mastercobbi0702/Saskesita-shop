@@ -32,6 +32,7 @@ import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
 import { violacionesInvariantes } from "../helpers/invariantes";
 import { conComprobante, consultaPg, vencerPago } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
+import { CAUSA_PRUEBA } from "../helpers/compensaciones";
 
 // `crearClientePublico` (que usa el catálogo) lee estas variables.
 process.env.NEXT_PUBLIC_SUPABASE_URL = entorno.url;
@@ -502,7 +503,7 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de la fase 3", ()
       // ── 6 %: CANCELAR desde el panel un pedido pagado (ofrece reembolso o saldo a favor) ──
       else if (dado < 0.9 && pagados.length > 0) {
         const g = sacar(pagados);
-        const e = fallo(await jefa.sb.rpc("cancelar_pedido_panel", { p_pedido_id: g.pedidoId, p_motivo: "Prueba de carga" }));
+        const e = fallo(await jefa.sb.rpc("cancelar_pedido_panel", { p_pedido_id: g.pedidoId, p_motivo: CAUSA_PRUEBA }));
         if (e) anota("cancelar_pedido_panel", e);
         else cuenta("pedido_cancelado");
       }

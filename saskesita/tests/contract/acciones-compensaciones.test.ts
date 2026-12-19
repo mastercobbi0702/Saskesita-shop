@@ -34,7 +34,7 @@ import {
   marcarEfectivoAction,
   marcarTransferidaAction,
   prepararComprobanteReembolsoAction,
-  registrarBonificacionAction,
+  registrarBonificacionPedidoAction,
   registrarCompensacionManualAction,
   registrarEleccionAction,
   verClabeAction,
@@ -73,6 +73,19 @@ describe("verClabeAction", () => {
     m.createClient.mockResolvedValue(clienteFalso({}, { compensacion_cuentas: { clabe: null } }));
     expect(await verClabeAction(COMP)).toMatchObject({ ok: false, codigo: "CLABE_INVALIDA" });
   });
+
+  // B4-bis T17 (n.º 5): con el panel abierto la clienta cambió a saldo a favor y se borró la CLABE.
+  it.each(["credito_emitido", "credito_pendiente_cuenta"])(
+    "sin CLABE porque la clienta cambió a saldo a favor (%s): CAMBIO_A_SALDO, no «La CLABE no es válida»",
+    async (estado) => {
+      m.createClient.mockResolvedValue(clienteFalso({}, { compensacion_cuentas: null, compensaciones: { estado } }));
+      expect(await verClabeAction(COMP)).toMatchObject({
+        ok: false,
+        codigo: "CAMBIO_A_SALDO",
+        error: expect.stringMatching(/^La clienta cambió a saldo a favor/),
+      });
+    },
+  );
 });
 
 describe("registrarEleccionAction", () => {
@@ -379,6 +392,52 @@ describe("marcarTransferidaAction", () => {
   });
 });
 
+// B4 T7 (C/H4; T&C 10.7, D7): la clienta pudo cambiar a saldo a favor con el panel abierto. La RPC
+// responde OPCION_NO_DISPONIBLE (sin SQL nuevo); la acción mira el estado y lo dice claro.
+describe("marcar transferido o entregado después de que la clienta cambió a saldo a favor (B4 T7)", () => {
+  const NO_DISPONIBLE = { data: { ok: false, error: "OPCION_NO_DISPONIBLE" }, error: null };
+  const AVISO = /^La clienta cambió a saldo a favor; no transfieras ni entregues el efectivo\./;
+
+  it.each(["credito_emitido", "credito_pendiente_cuenta"])("transferencia con la compensación en %s: CAMBIO_A_SALDO", async (estado) => {
+    const sb = clienteFalso({ marcar_compensacion_transferida: NO_DISPONIBLE }, { compensaciones: { estado } });
+    m.createClient.mockResolvedValue(sb);
+    const r = await marcarTransferidaAction({ compensacionId: COMP, pedidoId: PEDIDO, referencia: "BNET0001", ruta: null });
+    expect(r).toMatchObject({ ok: false, codigo: "CAMBIO_A_SALDO", error: expect.stringMatching(AVISO) });
+    expect(sb.from).toHaveBeenCalledWith("compensaciones");
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("efectivo con la compensación ya en saldo a favor: CAMBIO_A_SALDO", async () => {
+    const sb = clienteFalso({ marcar_compensacion_transferida: NO_DISPONIBLE }, { compensaciones: { estado: "credito_emitido" } });
+    m.createClient.mockResolvedValue(sb);
+    const r = await marcarEfectivoAction({
+      compensacionId: COMP, pedidoId: PEDIDO, entregadoEn: "2026-11-27T18:00:00.000Z",
+      puntoEntrega: "Galerías Diana", nota: "Se lo entregué en mano",
+    });
+    expect(r).toMatchObject({ ok: false, codigo: "CAMBIO_A_SALDO" });
+  });
+
+  it("otro estado (cancelada o reabierta) sigue siendo OPCION_NO_DISPONIBLE", async () => {
+    for (const estado of ["cancelada", "esperando_eleccion"]) {
+      m.createClient.mockResolvedValue(
+        clienteFalso({ marcar_compensacion_transferida: NO_DISPONIBLE }, { compensaciones: { estado } }),
+      );
+      const r = await marcarTransferidaAction({ compensacionId: COMP, pedidoId: PEDIDO, referencia: "BNET0001", ruta: null });
+      expect(r, estado).toMatchObject({ ok: false, codigo: "OPCION_NO_DISPONIBLE" });
+    }
+  });
+
+  it("con otro error no consulta el estado", async () => {
+    const sb = clienteFalso({
+      marcar_compensacion_transferida: { data: { ok: false, error: "DISPONIBLE_DESDE_FUTURO" }, error: null },
+    });
+    m.createClient.mockResolvedValue(sb);
+    const r = await marcarTransferidaAction({ compensacionId: COMP, pedidoId: PEDIDO, referencia: "BNET0001", ruta: null });
+    expect(r).toMatchObject({ ok: false, codigo: "DISPONIBLE_DESDE_FUTURO" });
+    expect(sb.from).not.toHaveBeenCalled();
+  });
+});
+
 describe("efectivo, cancelar, bonificación, manual y propuestas", () => {
   it("efectivo manda medio, fecha, punto y nota sin referencia", async () => {
     const sb = clienteFalso();
@@ -408,16 +467,6 @@ describe("efectivo, cancelar, bonificación, manual y propuestas", () => {
     expect(sb.rpc).toHaveBeenCalledWith("cancelar_compensacion", { p_id: COMP, p_nota: "Duplicada" });
   });
 
-  it("una bonificación de 0 o negativa no llega a la BD", async () => {
-    const sb = clienteFalso();
-    m.createClient.mockResolvedValue(sb);
-    for (const monto of [0, -5, Number.NaN]) {
-      expect(
-        await registrarBonificacionAction({ compensacionId: COMP, pedidoId: PEDIDO, monto, nota: "La reclamó" }),
-      ).toMatchObject({ ok: false, codigo: "MONTO_INSUFICIENTE" });
-    }
-    expect(sb.rpc).not.toHaveBeenCalled();
-  });
 
   it("la compensación manual devuelve el id y manda la fecha del reclamo", async () => {
     const sb = clienteFalso({ registrar_compensacion_manual: { data: OTRA, error: null } });
@@ -450,6 +499,106 @@ describe("efectivo, cancelar, bonificación, manual y propuestas", () => {
     expect(await confirmarOfertasRetrasoAction([])).toMatchObject({ ok: false, codigo: "OPCION_NO_DISPONIBLE" });
     // La RPC revisa el rol; con [] no se llama a nada.
     expect(sb.rpc).toHaveBeenCalledTimes(1);
+  });
+});
+
+// B4 T9 (C/H5; T&C 9.4, D8): la bonificación se registra desde el pedido (0048 §5.3), aparte de la bolsa.
+describe("registrarBonificacionPedidoAction (B4 T9)", () => {
+  const DATOS = {
+    pedidoId: PEDIDO,
+    supuesto: "entrega_tardia" as const,
+    monto: 100.004,
+    reclamadoEn: "2026-11-20T15:00:00.000Z",
+    nota: "  Llegó 10 días tarde; la pidió por WhatsApp  ",
+    itemIds: [] as string[],
+  };
+
+  it("llama a registrar_bonificacion_pedido con los parámetros exactos y deja los avisos para después", async () => {
+    const sb = clienteFalso({
+      registrar_bonificacion_pedido: {
+        data: { ok: true, ya_registrada: false, compensacion_id: COMP, monto: 100, base: 500 },
+        error: null,
+      },
+    });
+    m.createClient.mockResolvedValue(sb);
+    const r = await registrarBonificacionPedidoAction(DATOS);
+    expect(m.exigirMismoOrigen).toHaveBeenCalledTimes(1);
+    expect(r).toEqual({
+      ok: true,
+      datos: { ok: true, ya_registrada: false, compensacion_id: COMP, monto: 100, base: 500 },
+    });
+    expect(sb.rpc).toHaveBeenCalledTimes(1);
+    expect(sb.rpc).toHaveBeenCalledWith("registrar_bonificacion_pedido", {
+      p_pedido_id: PEDIDO,
+      p_supuesto: "entrega_tardia",
+      p_monto: 100,
+      p_reclamado_en: "2026-11-20T15:00:00.000Z",
+      p_nota: "Llegó 10 días tarde; la pidió por WhatsApp",
+      p_item_ids: null,
+    });
+    expect(m.after).toHaveBeenCalledTimes(1);
+  });
+
+  // B4-bis T16 (n.º 4): cada id es UNA pieza; el repetido elige otra pieza del mismo renglón.
+  it("con piezas las manda tal cual: el id repetido es otra pieza", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await registrarBonificacionPedidoAction({ ...DATOS, supuesto: "defecto", monto: 50, itemIds: [COMP, OTRA, COMP] });
+    expect(sb.rpc).toHaveBeenCalledWith(
+      "registrar_bonificacion_pedido",
+      expect.objectContaining({ p_supuesto: "defecto", p_monto: 50, p_item_ids: [COMP, OTRA, COMP] }),
+    );
+  });
+
+  // B4-bis T16 (n.º 5): «ya registrada» trae el monto y la base de la que ya estaba.
+  it("ya registrada: devuelve el monto y la base de la que ya estaba", async () => {
+    const datos = { ok: true, ya_registrada: true, compensacion_id: COMP, monto: 120, base: 600 };
+    m.createClient.mockResolvedValue(clienteFalso({ registrar_bonificacion_pedido: { data: datos, error: null } }));
+    expect(await registrarBonificacionPedidoAction(DATOS)).toEqual({ ok: true, datos });
+  });
+
+  it("un monto de 0, negativo o que no es número no llega a la BD (fuera de rango)", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    for (const monto of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(await registrarBonificacionPedidoAction({ ...DATOS, monto })).toMatchObject({
+        ok: false,
+        codigo: "BONIFICACION_FUERA_DE_RANGO",
+      });
+    }
+    expect(sb.rpc).not.toHaveBeenCalled();
+  });
+
+  it("sin fecha del reclamo no llega a la BD; el rango lo decide la BD y vuelve como código", async () => {
+    const sb = clienteFalso({ registrar_bonificacion_pedido: { data: null, error: { message: "BONIFICACION_FUERA_DE_RANGO" } } });
+    m.createClient.mockResolvedValue(sb);
+    // La fecha en que la pidió es parte de la constancia (LFPC 93: desde ahí corren los plazos).
+    for (const reclamadoEn of ["", "no es fecha"]) {
+      expect(await registrarBonificacionPedidoAction({ ...DATOS, reclamadoEn })).toMatchObject({
+        ok: false,
+        codigo: "CONSTANCIA_REQUERIDA",
+      });
+    }
+    expect(sb.rpc).not.toHaveBeenCalled();
+    const r = await registrarBonificacionPedidoAction({ ...DATOS, monto: 10 });
+    expect(r).toMatchObject({
+      ok: false,
+      codigo: "BONIFICACION_FUERA_DE_RANGO",
+      error: "La bonificación debe ser de al menos el 20 % de lo pagado y no más de lo pagado.",
+    });
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  // B4-bis T17 (n.º 6): AVISO_FUTURO se entiende en este formulario («Fecha y hora en que la pidió»).
+  it("AVISO_FUTURO habla de la fecha y hora en que la clienta la pidió", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ registrar_bonificacion_pedido: { data: null, error: { message: "AVISO_FUTURO" } } }),
+    );
+    expect(await registrarBonificacionPedidoAction(DATOS)).toMatchObject({
+      ok: false,
+      codigo: "AVISO_FUTURO",
+      error: "La fecha y hora en que la clienta pidió la bonificación no pueden ser posteriores a este momento.",
+    });
   });
 });
 

@@ -2,7 +2,8 @@
  * E2E · Detalle del pedido (3i, spec pedido confiable §8.4): historial con avisos
  * y «marcar rebotado», rondas, accesos, reenviar y corregir el correo, cancelar
  * con destino y constancia, «la clienta canceló», llegada por renglón, cancelar
- * preventa y enviar lo de existencia. Verifica en la UI y en la BD LOCAL; siembra
+ * preventa, enviar lo de existencia y adjuntar el comprobante de WhatsApp de un
+ * pedido cancelado (B3 T12). Verifica en la UI y en la BD LOCAL; siembra
  * con las RPC de la 0036 y limpia por MARCA. Se salta sin Supabase local o sin
  * la sesión de admin.
  */
@@ -12,9 +13,16 @@ import { test, expect } from "./fixtures";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
-import { adjuntarArchivo, aprobarPorRpc, ESTADO_SESION, HAY_SESION_ADMIN, PNG_1X1 } from "./helpers/panel-cobro";
-import { conComprobante } from "./helpers/pedido-confiable";
-import { compensacionesDe, pedidoDe, pedir, rondaDe, sql } from "./helpers/pedido-y-pago";
+import {
+  adjuntarArchivo,
+  aprobarPorRpc,
+  ESTADO_SESION,
+  HAY_SESION_ADMIN,
+  PNG_1X1,
+  tarjetaDe,
+} from "./helpers/panel-cobro";
+import { conComprobante, vencerPago } from "./helpers/pedido-confiable";
+import { comprobantesDe, compensacionesDe, pedidoDe, pedir, rondaDe, sql } from "./helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
 
 test.use({ storageState: ESTADO_SESION });
@@ -171,21 +179,26 @@ test.describe("E2E · Detalle del pedido", () => {
     const sinPago = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     await page.goto(`/panel/pedidos/${sinPago.id}`);
     const zona = region(page, "Cancelar pedido");
-    await abrir(zona, "✕ Cancelar pedido", "Motivo de la cancelación");
+    await abrir(zona, "✕ Cancelar pedido", "Causa de la cancelación");
     await expect(zona.getByLabel("Qué pasa con su dinero")).toHaveCount(0);
-    await zona.getByLabel("Motivo de la cancelación").fill("Se agotó con el proveedor");
+    // B4 T3 (C/H17): causa cerrada; la nota interna no le llega a la clienta.
+    await zona.getByLabel("Causa de la cancelación").selectOption("error_inventario");
+    await zona.getByLabel("Nota interna (no le llega a la clienta)").fill("Se vendió en el bazar y no se descontó");
     await zona.getByRole("button", { name: "✕ Confirmar cancelación" }).click();
     await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
     await expect.poll(async () => (await pedidoDe(sinPago.id)).estado).toBe("cancelado");
-    expect((await pedidoDe(sinPago.id)).cancelado_origen).toBe("panel");
+    expect(await pedidoDe(sinPago.id)).toMatchObject({
+      cancelado_origen: "panel",
+      motivo_cancelacion: "Tuvimos un error de inventario: la pieza ya no estaba disponible.",
+    });
 
     // 3. Con el pago aprobado: saldo a favor con la constancia de lo que eligió.
     const pagado = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     await aprobarPorRpc(jefa, pagado);
     await irA(page, `/panel/pedidos/${pagado.id}`);
     const zona2 = region(page, "Cancelar pedido");
-    await abrir(zona2, "✕ Cancelar pedido", "Motivo de la cancelación");
-    await zona2.getByLabel("Motivo de la cancelación").fill("Ya no lo quiere");
+    await abrir(zona2, "✕ Cancelar pedido", "Causa de la cancelación");
+    await zona2.getByLabel("Causa de la cancelación").selectOption("danada_antes_envio");
     await zona2.getByLabel("Qué pasa con su dinero").selectOption("credito");
     await zona2.getByLabel("¿Por dónde lo eligió?").selectOption("whatsapp");
     await zona2.getByLabel("El teléfono del mensaje coincide con el del pedido").check();
@@ -260,7 +273,9 @@ test.describe("E2E · Detalle del pedido", () => {
     await abrir(zona, "Cancelar lo marcado…", "Por qué se cancela");
     await caja(rb).check();
     await zona.getByLabel("Por qué se cancela").selectOption("proveedor");
-    await zona.getByLabel("Motivo de la cancelación de preventa").fill("El proveedor lo descontinuó");
+    // B4 T13: la clienta lee la etiqueta fija de la causa; la nota es interna (T&C 6.10 y 6.11).
+    await expect(zona.getByText("la clienta lee: «El proveedor canceló tu preventa.»")).toBeVisible();
+    await zona.getByLabel("Nota interna (no le llega a la clienta)").fill("El proveedor lo descontinuó");
     await zona.getByRole("button", { name: "Confirmar cancelación de preventa" }).click();
     await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
     await expect
@@ -378,5 +393,45 @@ test.describe("E2E · Detalle del pedido", () => {
     await expect(page.getByText(/Se canceló .* · la clienta canceló · Devolución recibida/)).toBeVisible();
     await expect(region(page, "Cancelar pedido")).toHaveCount(0);
     await expect(zona.getByText(salio)).toBeVisible();
+  });
+
+  test("un pedido cancelado por plazo recibe en «Pagos» el comprobante de WhatsApp y pasa a Pagos tardíos (B3 T12, V9)", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const v = await crearVariante({ precio: 545, stock: 4 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    // El camino real: el plazo vence y el proceso lo cancela con origen «plazo».
+    await vencerPago(p.pagoId);
+    await sql("select public.liberar_reservas_vencidas()");
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "plazo" });
+
+    await irA(page, `/panel/pedidos/${p.id}`);
+    const pagos = region(page, "Pagos");
+    await expect(
+      pagos.getByText(
+        "¿Te mandó su comprobante por WhatsApp? Adjúntalo: aparece en «Pagos tardíos» para reactivar o compensar.",
+      ),
+    ).toBeVisible();
+    // B3-bis T20 (d): cancelado y sin ronda en revisión, «Pagos tardíos» no lo muestra; lo útil es adjuntar aquí.
+    await expect(pagos.getByRole("link", { name: "Ver en Comprobantes →" })).toHaveCount(0);
+    await abrir(pagos, "Adjuntar comprobante de WhatsApp", "Archivo del comprobante");
+    await pagos
+      .getByLabel("Archivo del comprobante")
+      .setInputFiles({ name: "comprobante.png", mimeType: "image/png", buffer: PNG_1X1 });
+    await pagos.getByRole("button", { name: "Adjuntar" }).click();
+    await expect.poll(async () => (await rondaDe(p.pagoId)).length, { timeout: 20_000 }).toBe(1);
+    expect((await comprobantesDe(p.pagoId))[0]).toMatchObject({ origen: "panel", estado_revision: "en_revision" });
+    expect((await pedidoDe(p.id)).estado).toBe("cancelado");
+
+    // Con la ronda abierta ya no se ofrece adjuntar, y «Ver en Comprobantes» lleva a Pagos tardíos.
+    await recargar(page);
+    await expect(pagos.getByRole("button", { name: "Adjuntar comprobante de WhatsApp" })).toHaveCount(0);
+    await expect(async () => {
+      await pagos.getByRole("link", { name: "Ver en Comprobantes →" }).click({ timeout: 2_000 });
+      await expect(page).toHaveURL(/pestana=tardios/, { timeout: 5_000 });
+    }).toPass({ timeout: 30_000 });
+    await expect(tarjetaDe(page, p.numero)).toBeVisible();
+    await expect(tarjetaDe(page, p.numero).getByRole("button", { name: "✓ Reactivar" })).toBeVisible();
   });
 });

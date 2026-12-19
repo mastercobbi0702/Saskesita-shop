@@ -85,6 +85,8 @@ export interface RondaPrevia {
   estado: "rechazado" | "archivado" | "aceptado";
   motivo_rechazo: string | null;
   revisado_en: string | null;
+  /** 0047 (B3-bis T21): lo que faltó en un rechazo de «monto incompleto»; null en los demás. */
+  faltante: number | null;
 }
 
 export interface PagoMiPedido {
@@ -148,7 +150,11 @@ export type CausaCompensacion =
   | "revocacion"
   | "defecto"
   | "paqueteria"
-  | "envio_no_prestado";
+  | "envio_no_prestado"
+  // B4 T9 (C/H5): la bonificación de la LFPC, un pago aparte (0048 §5.3).
+  | "bonificacion"
+  // B4 T14 (0048 §10.2; T&C 8.3): venció el plazo con lo recibido de un pago incompleto.
+  | "pago_incompleto";
 
 export type OpcionCompensacion = "reembolso" | "credito" | "esperar" | "efectivo" | "abonar_saldo";
 
@@ -176,6 +182,13 @@ export interface CompensacionMiPedido {
   sin_caducidad: boolean;
   /** D12 (3b `reembolso_por`): con "mercadopago" el reembolso vuelve a la cuenta de Mercado Pago y no se pide CLABE. */
   reembolso_por: "transferencia" | "mercadopago";
+  /**
+   * B4-bis T17 (0048 §12): el saldo a favor que recibiría si lo elige, o el que ya se emitió (lo mismo
+   * que pide el código: `monto_credito` ya emitido o pendiente de cuenta; si no, `_credito_de`, con el
+   * 10 % extra si lo lleva, aunque la parte pagada con saldo ya haya vuelto). Opcional para los
+   * literales de prueba.
+   */
+  credito?: number;
 }
 
 /** La llena 3e (`_mi_pedido_cancelacion`). */
@@ -190,7 +203,45 @@ export interface CancelarMiPedido {
     estado: "solicitada" | "recibida" | "compensada" | "rechazada";
     devolver_hasta: string | null;
     enviar_antes_de: string | null;
+    /** B4 T5 (C/H3; T&C 8.5): lo que de verdad se retuvo por un daño demostrable con fotos (T6), y por qué. */
+    descuento_dano?: number | null;
+    descuento_motivo?: string | null;
+    /** B4 T6: por qué no se aceptó la devolución (la llena `_mi_pedido_cancelacion` desde la Tarea 6). */
+    motivo_rechazo?: "pieza_usada" | "incompleta" | "sin_empaque" | "no_procede" | null;
   };
+  /**
+   * B4 T10 (C/H8; T&C 8.1, D12): lo de existencia de un mixto atrasado que ya salió mientras
+   * el pedido espera la preventa. `puede`: dentro de los 5 días hábiles desde `entregada_en`
+   * (abierta sin fecha) y sin otra devolución abierta; `item_ids`: las piezas que se devuelven.
+   * `null` (u omitido en los literales de prueba) en cualquier otro caso.
+   */
+  devolver_existencia?: DevolverExistenciaMiPedido | null;
+  /**
+   * B4-bis T15: si un pago tardío todavía reactivaría el pedido cancelado
+   * (`_pedido_reactivable` de la 0048, la guarda de aprobar_revision). Opcional para los literales.
+   */
+  reactivable?: boolean;
+  /**
+   * B4-bis T18 (T&C 7.3; 0048 §13): las piezas que la tienda le volvió a mandar por una reclamación
+   * («Te enviamos otra pieza»), con la guía si ya la hay. Omitido sin reposiciones.
+   */
+  reposiciones?: ReposicionMiPedido[];
+}
+
+export interface ReposicionMiPedido {
+  id: string;
+  tipo: "defecto" | "faltante" | "distinto" | "paquete_perdido";
+  repuesta_en: string;
+  guia: string | null;
+  paqueteria: Enums["paqueteria"] | null;
+  piezas: { producto_nombre: string; variante_desc: string | null; cantidad: number }[];
+}
+
+export interface DevolverExistenciaMiPedido {
+  puede: boolean;
+  devolver_hasta: string | null;
+  entregada_en: string | null;
+  item_ids: string[];
 }
 
 /** La llena 3d (`_mi_pedido_mixto`); en 3c siempre llega `null`. */
@@ -217,7 +268,11 @@ export interface MiPedido {
   compensaciones: CompensacionMiPedido[];
   cancelar: CancelarMiPedido;
   mixto_atrasado: MixtoAtrasado | null;
-  terminos: { version: string | null; aceptados_en: string | null };
+  /**
+   * `publicado_en` no viene de `mi_pedido`: lo agrega `leerMiPedido` con
+   * `obtenerTerminos(version)` (B2 T10, A/H14). Opcional para los literales de prueba.
+   */
+  terminos: { version: string | null; aceptados_en: string | null; publicado_en?: string | null };
   /** Regla que se aplicaría si no liquida (A.3; misma lógica que `_regla_no_liquidada_efectiva` de 3f). «Mi pedido» dice «o pierdes tu anticipo» solo con 'retener'. Opcional para los literales de prueba. */
   regla_no_liquidada?: "retener" | "saldo_a_favor";
   contacto: {

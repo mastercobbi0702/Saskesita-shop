@@ -19,6 +19,7 @@ import {
   type PedidoConToken,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
+import { CAUSA_PRUEBA } from "../helpers/compensaciones";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -130,7 +131,7 @@ describe.skipIf(!HAY_DB)("Autorizar la subida de un comprobante (0036 §C)", () 
     const porPanel = await pedidoConToken();
     const c = await jefa.sb.rpc("cancelar_pedido_panel", {
       p_pedido_id: porPanel.id,
-      p_motivo: "Prueba de cancelación desde el panel",
+      p_motivo: CAUSA_PRUEBA,
     });
     expect(c.error, c.error?.message).toBeNull();
     expect(await autorizar(porPanel)).toEqual({ ok: false, error: "PEDIDO_CERRADO" });

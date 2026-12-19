@@ -11,7 +11,7 @@ import {
 } from "@/lib/datos/acciones-mi-pedido";
 import { conFallo, mensajeDeError } from "@/lib/errores/codigos";
 import { pesos } from "@/lib/formato";
-import { necesitaCodigo } from "@/lib/mi-pedido/reglas";
+import { ELEGIR_CIERRA_REACTIVAR, necesitaCodigo } from "@/lib/mi-pedido/reglas";
 import type {
   CausaCompensacion,
   CompensacionMiPedido,
@@ -38,6 +38,8 @@ const CAUSA: Record<CausaCompensacion, string> = {
   defecto: "una pieza con defecto",
   paqueteria: "un problema con la paquetería",
   envio_no_prestado: "un envío que ya no hizo falta",
+  bonificacion: "una bonificación",
+  pago_incompleto: "lo que recibimos de tu pago incompleto",
 };
 const OPCION: Record<OpcionCompensacion, string> = {
   reembolso: "Reembolso a mi cuenta bancaria",
@@ -46,6 +48,12 @@ const OPCION: Record<OpcionCompensacion, string> = {
   esperar: "Prefiero esperar",
   abonar_saldo: "Abonarlo al saldo de mi preventa",
 };
+/** La bonificación no es un reembolso (B4 T9): «Transferencia a mi cuenta bancaria». */
+function etiquetaOpcion(o: OpcionCompensacion, causa: CausaCompensacion, porMp: boolean): string {
+  if (o !== "reembolso") return OPCION[o];
+  if (causa === "bonificacion") return porMp ? "A mi cuenta de Mercado Pago" : "Transferencia a mi cuenta bancaria";
+  return porMp ? "Reembolso a mi cuenta de Mercado Pago" : OPCION[o];
+}
 const CAJA = "mt-4 rounded-[12px] border border-linea bg-crema p-5";
 const CAMPO = "mt-1 block w-full rounded-[10px] border border-linea bg-white px-3 py-2 text-[15px]";
 const BOTON =
@@ -59,6 +67,7 @@ export function EleccionCompensacion({
   haySesion,
   activo,
   consentimientoClabe = false,
+  cierraReactivar = false,
 }: {
   numero: string;
   c: CompensacionMiPedido;
@@ -66,6 +75,8 @@ export function EleccionCompensacion({
   haySesion: boolean;
   activo: boolean;
   consentimientoClabe?: boolean;
+  /** B4 T14 (T&C 4.7): elegir saca lo recibido del pago; para reactivar tendría que transferir el total. */
+  cierraReactivar?: boolean;
 }) {
   const router = useRouter();
   const monto = c.monto_de_pago + c.monto_de_saldo;
@@ -109,6 +120,8 @@ export function EleccionCompensacion({
   // D12: lo cobrado por Mercado Pago vuelve a su cuenta de Mercado Pago; no se pide CLABE.
   const porMp = c.reembolso_por === "mercadopago";
   const conClabe = opcion === "reembolso" && !porMp;
+  // B4-bis T17 (T&C 9.4): la bonificación no es un reembolso; la CLABE es para enviar la bonificación.
+  const bonificacion = c.causa === "bonificacion";
 
   /** Pide el código de esta elección (en reembolso queda atado a la CLABE). `true` si salió. */
   async function pedirCodigo(o: OpcionCompensacion, cuenta: string, otro: boolean): Promise<boolean> {
@@ -138,7 +151,9 @@ export function EleccionCompensacion({
         );
       }
       if (conClabe && consentimientoClabe && !consiento) {
-        return setError("Para enviarte el reembolso necesitamos tu consentimiento para usar tu CLABE.");
+        return setError(
+          `Para enviarte ${bonificacion ? "tu bonificación" : "el reembolso"} necesitamos tu consentimiento para usar tu CLABE.`,
+        );
       }
       if (fase === "elegir" && necesitaCodigo(opcion, porSesion)) {
         if (await pedirCodigo(opcion, cuenta, false)) setFase("codigo");
@@ -183,6 +198,9 @@ export function EleccionCompensacion({
       <h3 className="mb-2 font-serif text-[16px] text-tinta">
         Tienes {pesos(monto)} a tu favor por {CAUSA[c.causa]}
       </h3>
+      {cierraReactivar && fase !== "listo" ? (
+        <p className="mb-2 text-[13.5px] text-tinta">{ELEGIR_CIERRA_REACTIVAR}</p>
+      ) : null}
       {fase === "listo" ? (
         <p role="status" className="text-[13.5px] text-verde-osc">
           Listo, registramos tu elección.
@@ -195,7 +213,7 @@ export function EleccionCompensacion({
               {c.opciones.map((o) => (
                 <label key={o} className="mt-2 flex items-center gap-2 text-[14px] text-tinta">
                   <input type="radio" name={`opcion-${c.id}`} value={o} checked={opcion === o} onChange={() => setOpcion(o)} />
-                  {o === "reembolso" && porMp ? "Reembolso a mi cuenta de Mercado Pago" : OPCION[o]}
+                  {etiquetaOpcion(o, c.causa, porMp)}
                   {o === "credito" && c.bono_pct > 0 ? ` (con ${c.bono_pct} % extra)` : ""}
                 </label>
               ))}
@@ -222,7 +240,7 @@ export function EleccionCompensacion({
                   {consentimientoClabe ? (
                     <label className="mt-2 flex items-start gap-2 text-[13px] text-tinta">
                       <input type="checkbox" checked={consiento} onChange={(e) => setConsiento(e.target.checked)} required />
-                      Doy mi consentimiento expreso para que la tienda use mi CLABE, titular y banco solo para enviarme este reembolso.
+                      {`Doy mi consentimiento expreso para que la tienda use mi CLABE, titular y banco solo para enviarme ${bonificacion ? "esta bonificación" : "este reembolso"}.`}
                     </label>
                   ) : null}
                 </div>
@@ -265,7 +283,8 @@ export function EleccionCompensacion({
           ) : null}
         </form>
       )}
-      {activo ? (
+      {/* B4 T9: en la bonificación misma no se repite que la conserva. */}
+      {activo && c.causa !== "bonificacion" ? (
         <p className="mt-3 text-[12px] text-gris">
           Además, conservas la bonificación y los derechos que te da la Ley Federal de Protección al Consumidor.
         </p>

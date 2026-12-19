@@ -1,6 +1,15 @@
 import { nombrePaqueteria, rastreadorDe } from "@/lib/rastreo";
 import type { Paqueteria } from "@/types/database";
-import { mesAnio, num, pesos, sinVacios, type Plantilla, type Render } from "./componer";
+import {
+  lineasDevolucion,
+  lineasSaldoDevuelto,
+  mesAnio,
+  num,
+  pesos,
+  sinVacios,
+  type Plantilla,
+  type Render,
+} from "./componer";
 
 function guia(r: Render, numero = r.pedido?.guia ?? null): [string, string][] {
   const p = r.pedido;
@@ -98,14 +107,31 @@ export const entregado_contra_entrega: Plantilla = (r) => ({
   ],
 });
 
-export const cancelado: Plantilla = (r) => ({
-  asunto: `Cancelamos tu pedido ${num(r)}`,
-  titulo: "Tu pedido se canceló",
-  parrafos: sinVacios([
-    r.pedido?.motivo_cancelacion && `Motivo: ${r.pedido.motivo_cancelacion}`,
-    "Si ya habías pagado, te escribimos para que elijas cómo recibir tu dinero: reembolso por transferencia o saldo a favor. Una cancelación nuestra nunca te cuesta.",
-  ]),
-});
+const NADA_PAGADO_CONTRA_ENTREGA = "No habías pagado nada, así que no hay nada que devolver.";
+/** T&C 8.3, sin parafrasear. */
+const TRANSFERENCIA_SIN_COMPROBANTE =
+  "Si ya nos transferiste pero no habías subido tu comprobante, súbelo en «Mi pedido» o escríbenos, y te lo devolvemos.";
+
+/**
+ * B4 T13 (C/H9, C/H10): dice lo que se devuelve con las opciones reales de cada compensación que
+ * nació con la cancelación (también «en efectivo») y el saldo a favor que volvió, con su vigencia.
+ * Sin nada de eso no inventa opciones: por transferencia recuerda la 8.3 (un pago sin comprobante
+ * también se devuelve); contra entrega sin cobro, no había pagado nada.
+ */
+export const cancelado: Plantilla = (r) => {
+  const dinero = [...lineasDevolucion(r), ...lineasSaldoDevuelto(r)];
+  return {
+    asunto: `Cancelamos tu pedido ${num(r)}`,
+    titulo: "Tu pedido se canceló",
+    parrafos: sinVacios([
+      r.pedido?.motivo_cancelacion && `Motivo: ${r.pedido.motivo_cancelacion}`,
+      ...(dinero.length
+        ? dinero
+        : [r.pedido?.metodo_pago === "contra_entrega" ? NADA_PAGADO_CONTRA_ENTREGA : TRANSFERENCIA_SIN_COMPROBANTE]),
+      "Una cancelación nuestra nunca te cuesta.",
+    ]),
+  };
+};
 
 /** Borrador legal §3.8, «Enviado». */
 export const existencia_enviada: Plantilla = (r) => ({

@@ -122,7 +122,8 @@ test.describe("E2E · Devoluciones", () => {
     await registro.getByRole("button", { name: "Buscar pedido" }).click();
     await expect(registro.getByLabel("Tipo")).toBeVisible();
     const tarjeta = page.getByRole("article", { name: `Pedido #${p.numero}` });
-    for (const resumen of ["Registrar que la mandó", "Devolución recibida", "Rechazar"]) {
+    // B4 T5: también «Recibir con descuento por daño» (fotos, monto con su tope, motivo y casilla).
+    for (const resumen of ["Registrar que la mandó", "Devolución recibida", "Recibir con descuento por daño", "Rechazar"]) {
       await tarjeta.getByText(resumen, { exact: true }).click();
     }
     const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();

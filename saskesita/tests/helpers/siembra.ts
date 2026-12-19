@@ -9,6 +9,12 @@ import { limpiarPorMarca } from "./limpieza";
 
 let nProd = 0;
 let nPedido = 0;
+let nTel = 0;
+
+/** Teléfono de prueba único por corrida (10 dígitos, empieza con 5; no es de nadie). */
+export function telefonoPrueba(): string {
+  return `5${String(Date.now()).slice(-7)}${String(nTel++ % 100).padStart(2, "0")}`;
+}
 
 export interface Variante {
   productoId: string;
@@ -18,7 +24,7 @@ export interface Variante {
 
 /**
  * Crea un producto activo con una variante e inventario. Devuelve los ids.
- * Por defecto: producto de contado, activo, con stock 10.
+ * Por defecto: producto de contado, activo, con stock 10 y país «Japón».
  */
 export async function crearVariante(opts: {
   precio: number;
@@ -47,6 +53,11 @@ export async function crearVariante(opts: {
   franquiciaId?: string | null;
   /** Precio de la variante (`precio_override`); null = el `precio_base`. */
   precioOverride?: number | null;
+  /**
+   * País de origen; por omisión «Japón». Con la tienda encendida la 0046 no deja
+   * un producto activo sin país (A/H13). `null` = sin país (solo con la tienda apagada).
+   */
+  paisOrigen?: string | null;
 }): Promise<Variante> {
   const a = admin();
   const n = nProd++;
@@ -68,6 +79,7 @@ export async function crearVariante(opts: {
           ? null
           : (opts.anticipoPct ?? (opts.esPreventa ? 50 : null)),
       anticipo_minimo_monto: opts.anticipoMinimoMonto ?? null,
+      pais_origen: opts.paisOrigen !== undefined ? opts.paisOrigen : "Japón",
       fecha_estimada_llegada:
         opts.fechaEstimada !== undefined
           ? opts.fechaEstimada
@@ -161,7 +173,9 @@ export function payloadPedido(
     // correo O teléfono. El correo ya es único por corrida (MARCA); un teléfono
     // fijo, en cambio, chocaría con pedidos de OTRAS corridas (la limpieza borra
     // por MARCA, no por teléfono). El cap por teléfono se cubre aparte.
-    telefono: null,
+    // B2 T8 (A/H5): con contra entrega y la tienda encendida, crear_pedido pide
+    // el WhatsApp; va uno único por llamada, que no choca con nadie.
+    telefono: opts.metodo === "contra_entrega" ? telefonoPrueba() : null,
     paqueteria: opts.paqueteria ?? "estafeta",
     metodo_pago: opts.metodo ?? "transferencia_manual",
     usar_saldo: opts.usarSaldo ?? false,

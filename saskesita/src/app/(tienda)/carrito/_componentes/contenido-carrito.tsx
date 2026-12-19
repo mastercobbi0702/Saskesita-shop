@@ -3,6 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useCarrito } from "@/lib/carrito/contexto";
+import { useRefrescoCarrito } from "@/lib/carrito/usar-refresco";
 import { pesos } from "@/lib/formato";
 import { anticipoMinimo } from "@/lib/checkout/resumen";
 import { llegadaEstimada } from "@/lib/checkout/entrega";
@@ -35,7 +36,25 @@ export default function ContenidoCarrito({
     saldoPosterior,
     cambiarCantidad,
     quitar,
+    avisoTope,
   } = useCarrito();
+  // B2 T7 (A/H1): el carrito guardado se pone al día con la BD al abrirlo.
+  const { avisos } = useRefrescoCarrito();
+  const mensajes = avisoTope ? [...avisos, avisoTope] : avisos;
+  // Región viva (WCAG 4.1.3): precio, stock o tope cambian sin que la clienta lo pida.
+  // El role va en un <div> que envuelve la lista: en el <ul> le quitaría su rol de lista (WCAG 1.3.1).
+  const avisosCarrito = mensajes.length > 0 && (
+    <div
+      role="status"
+      className="mb-5 rounded-[12px] border border-[#E6CDD4] bg-rosa-suave px-4 py-3 text-left text-[13.5px] text-[#5a4750]"
+    >
+      <ul className="space-y-1">
+        {mensajes.map((m, i) => (
+          <li key={i}>{m}</li>
+        ))}
+      </ul>
+    </div>
+  );
 
   // Mientras se lee localStorage, evita parpadeo de "carrito vacío".
   if (!cargado) {
@@ -47,6 +66,7 @@ export default function ContenidoCarrito({
   if (articulos.length === 0) {
     return (
       <div className="mx-auto max-w-[520px] py-20 text-center">
+        {avisosCarrito}
         <span className="relative mx-auto block h-[120px] w-[120px]">
           <MascotaTrasCarga momento="se_asoma" tamano={120} chispas={false} className="inset-0" />
         </span>
@@ -66,6 +86,7 @@ export default function ContenidoCarrito({
     <div className="grid grid-cols-1 items-start gap-9 pb-20 pt-[30px] md:grid-cols-[1.6fr_0.9fr]">
       {/* Renglones */}
       <div>
+        {avisosCarrito}
         <div className="overflow-hidden rounded-[16px] border border-linea bg-white">
           {articulos.map((a) => (
             <div

@@ -3,11 +3,14 @@ import BotonRastreo from "@/components/tienda/BotonRastreo";
 import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { pesos } from "@/lib/formato";
-import type { MiPedido, PagoMiPedido, PasoMiPedido } from "@/lib/mi-pedido/tipos";
-import { haVencido, ofreceMixto } from "@/lib/mi-pedido/reglas";
+import { ENVIOS_DEL_CAMBIO } from "@/lib/legales/textos-checkout";
+import type { MiPedido, PagoMiPedido, PasoMiPedido, ReposicionMiPedido } from "@/lib/mi-pedido/tipos";
+import { elegirCierraReactivar, faltanteDe, haVencido, ofreceMixto, porPagarAhora } from "@/lib/mi-pedido/reglas";
 import { fechaHoraCentro, masDias } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
+import { puedeCambiarASaldo } from "@/lib/reembolsos/presentacion";
 import BotonCopiar from "./BotonCopiar";
+import { CambiarASaldo } from "./CambiarASaldo";
 import { CancelarCompra } from "./CancelarCompra";
 import { EleccionCompensacion } from "./EleccionCompensacion";
 import { MixtoAtrasado } from "./MixtoAtrasado";
@@ -16,7 +19,8 @@ import { SubirComprobante } from "./SubirComprobante";
 /**
  * Tarjeta «Lo que sigue» (spec §4): una frase con el paso y, según el caso,
  * los datos para pagar y la subida, el comprobante en revisión, el rechazo, la
- * guía, la elección de compensación, cancelar o devolver y el mixto atrasado.
+ * guía, la elección de compensación, cambiar un reembolso por transferir a saldo a favor (B4 T7),
+ * cancelar o devolver y el mixto atrasado.
  * Server Component: solo las piezas interactivas son de cliente.
  */
 export interface ContextoMiPedido {
@@ -43,6 +47,15 @@ const TEXTO_PASO: Record<PasoMiPedido, string> = {
   pagas_al_recibir: "Pagas al recibir, en efectivo.",
   cancelado: "Tu pedido está cancelado.",
 };
+
+/** «Te queda 1 intento.» / «Te quedan {n} intentos.» (D7: nunca «Te quedan 1 intentos»). */
+const intentos = (n: number) => (n === 1 ? "Te queda 1 intento." : `Te quedan ${n} intentos.`);
+
+/** «No pudimos aceptar tu comprobante: {motivo}.» Los chips del panel ya traen su punto. */
+function noAceptado(motivo: string | null): string {
+  const m = (motivo ?? "").trim();
+  return `No pudimos aceptar tu comprobante${m ? `: ${m}${/[.!?]$/.test(m) ? "" : "."}` : "."}`;
+}
 
 const CAJA = "mt-4 rounded-[12px] border border-linea bg-crema p-5";
 const TITULO = "mb-2 font-serif text-[16px] text-tinta";
@@ -103,6 +116,34 @@ function Guia({
   );
 }
 
+/**
+ * B4-bis T18 (T&C 7.3; la Ayuda): la pieza que la tienda le volvió a mandar por su reclamación
+ * (0048 §13), con su guía y rastreo si ya la hay. La bonificación de la 9.4 va en su correo.
+ */
+function Reposicion({ r }: { r: ReposicionMiPedido }) {
+  const piezas = r.piezas
+    .map((p) => `${p.cantidad} × ${p.producto_nombre}${p.variante_desc ? ` · ${p.variante_desc}` : ""}`)
+    .join(", ");
+  return (
+    <div className={CAJA} data-reposicion={r.id}>
+      <h3 className={TITULO}>Te enviamos otra pieza</h3>
+      <p className={TEXTO}>Por tu reclamación te enviamos sin costo: {piezas}.</p>
+      {r.guia ? (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+          <p className={TEXTO}>
+            {r.paqueteria ? `${nombrePaqueteria(r.paqueteria)} · ` : ""}Guía{" "}
+            <span className="font-mono text-tinta">{r.guia}</span>
+          </p>
+          <BotonRastreo paqueteria={r.paqueteria} guia={r.guia} />
+        </div>
+      ) : (
+        <p className={`${TEXTO} mt-2`}>Te mandamos la guía de rastreo en cuanto salga.</p>
+      )}
+      <p className={`${TEXTO} mt-2`}>{ENVIOS_DEL_CAMBIO}</p>
+    </div>
+  );
+}
+
 function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: ContextoMiPedido }) {
   const ayudaWa = enlaceWhatsApp(ctx.whatsapp, `Hola, necesito ayuda con mi pedido ${mi.numero}.`);
 
@@ -141,20 +182,70 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
   // F13 (3d): el cargo del envío extra venció y el cron aún no lo cierra; lo atiende la tarjeta del mixto.
   if (!enRevision && pago.concepto === "envio_extra" && haVencido(pago.vence_en)) return null;
   const ultima = pago.rondas_previas.at(-1);
-  const limite = !pago.puede_subir && pago.motivo_no_subir === "LIMITE_COMPROBANTES";
+  // Con comprobantes en revisión el tope es el de 3 en revisión (pagó en partes), no falta de intentos.
+  const limite = !enRevision && !pago.puede_subir && pago.motivo_no_subir === "LIMITE_COMPROBANTES";
   if (!enRevision && !pago.puede_subir && !limite) return null;
 
+  // Si falta dinero (regla única de B3-bis T23: el «monto incompleto» más reciente, aunque después
+  // haya otro rechazo), dice cuánto falta (§4.6), como el correo: sin poder subir, solo eso (B3-bis
+  // T21); con intentos, que suba el comprobante del resto (B3-bis T22).
+  const faltante = faltanteDe(pago);
+  // B3-bis T22: con dinero de menos se le pide solo lo que falta, no el total otra vez.
+  const porPagar = porPagarAhora(pago);
   const titulo = enRevision
     ? "Comprobante en revisión"
     : mi.estado === "cancelado"
       ? "¿Ya habías transferido?"
       : pago.concepto === "saldo"
-        ? `¡Llegó! Liquida ${pesos(pago.monto)}`
+        ? `¡Llegó! Liquida ${pesos(porPagar)}`
         : pago.concepto === "envio_extra"
           ? "Paga el envío de tus piezas en existencia"
           : "Completa tu transferencia";
+  // En un cancelado manda la ventana del tardío, no el vence_en que ya pasó (V11).
   const hasta =
     mi.estado === "cancelado" ? (mi.cancelacion?.tardio_hasta ?? null) : pago.vence_en;
+  // B4 T14 (0048 §10.3; T&C 4.7): si ya se le devolvió lo que llegó de un pago incompleto, el
+  // pedido ya no se reactiva (RECIBIDO_YA_DEVUELTO): lo que suba se le devuelve.
+  const yaDevuelto = mi.compensaciones.some(
+    (c) => c.causa === "pago_incompleto" && (c.estado === "transferido" || c.estado === "credito_emitido"),
+  );
+  const queSigue =
+    mi.cancelacion?.origen === "plazo" && !yaDevuelto
+      ? "si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor."
+      : "te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.";
+  // Sin intentos (3 rechazos u 8 comprobantes) ya no se le pide subir otro (A/H3).
+  // B3-bis T23: si el último rechazo fue por otro motivo, primero ese motivo y luego lo que sigue faltando.
+  const ultimaFalto = Number(ultima?.faltante ?? 0) > 0;
+  // Revisión de T14: si lo recibido ya se le devolvió, con solo el resto el pedido no se reactiva
+  // (RECIBIDO_YA_DEVUELTO): no se le dice cuánto falta ni que suba el resto.
+  const devuelto = yaDevuelto && mi.estado === "cancelado";
+  const rechazo = [
+    !ultimaFalto && noAceptado(ultima?.motivo_rechazo ?? null),
+    faltante > 0 &&
+      (devuelto
+        ? `Recibimos ${pesos(pago.monto - faltante)} y ya te los devolvimos.`
+        : `Recibimos ${pesos(pago.monto - faltante)}; faltan ${pesos(faltante)}.`),
+    !limite &&
+      hasta &&
+      !(devuelto && faltante > 0) &&
+      `${faltante > 0 ? "Sube el comprobante del resto" : "Sube otro"} antes del ${fechaHoraCentro(hasta)}.`,
+    !limite && intentos(pago.intentos_restantes),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const vencido = mi.estado !== "cancelado" && haVencido(pago.vence_en);
+  // Pago inicial abierto sin intentos y ya vencido: la tienda espera antes de cancelar (0047, D2 y D3).
+  // La marca «Me escribió a tiempo» solo protege el pago inicial (D3); el saldo vencido sigue su gracia.
+  const escribirVencido = vencido && (pago.concepto === "completo" || pago.concepto === "anticipo");
+  const sinSubida =
+    mi.estado === "cancelado"
+      ? `Si ya nos habías transferido, escríbenos por WhatsApp${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""} con tu comprobante: ${queSigue}`
+      : escribirVencido && pago.vence_en
+        ? `Tu plazo para escribirnos venció el ${fechaHoraCentro(pago.vence_en)}. Si nos escribiste antes, tu pedido no se cancela hasta que lo resolvamos contigo.`
+        : vencido
+          ? "Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp."
+          : // Borrador legal §4.6, «Tercer rechazo» (T&C 4.5).
+            `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
   const avisoWa = enlaceWhatsApp(ctx.whatsapp, `Hola, ya subí mi comprobante del pedido ${mi.numero}.`);
 
   return (
@@ -182,9 +273,7 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
 
       {!enRevision && ultima?.estado === "rechazado" ? (
         <p className="mb-2 rounded-[10px] border border-[#E2C5C5] bg-[#F6E7E7] px-3 py-2 text-[13px] text-tinta">
-          No pudimos aceptar tu comprobante{ultima.motivo_rechazo ? `: ${ultima.motivo_rechazo}` : ""}.
-          {pago.vence_en ? ` Sube otro antes del ${fechaHoraCentro(pago.vence_en)}.` : ""} Te quedan{" "}
-          {pago.intentos_restantes} intentos.
+          {rechazo}
         </p>
       ) : null}
 
@@ -192,18 +281,15 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
         // Pedido cancelado que aún acepta un comprobante tardío (legal §4.6): no se
         // le pide transferir ni se le muestran los datos bancarios, solo subir lo que ya pagó.
         <p className={TEXTO}>
-          Si ya nos habías transferido {pesos(pago.monto)}, sube tu comprobante
-          {hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}
-          {mi.cancelacion?.origen === "plazo"
-            ? ": si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor."
-            : ": te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor."}
+          Si ya nos habías transferido {pesos(porPagar)}, sube tu comprobante
+          {hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}: {queSigue}
         </p>
       ) : null}
 
       {pago.puede_subir && !enRevision && mi.estado !== "cancelado" ? (
         <>
           <p className={TEXTO}>
-            Transfiere <b className="text-tinta">{pesos(pago.monto)}</b>
+            Transfiere <b className="text-tinta">{pesos(porPagar)}</b>
             {hasta ? ` y sube tu comprobante antes del ${fechaHoraCentro(hasta)}.` : " y sube tu comprobante aquí."}
           </p>
           {pago.concepto === "saldo" || pago.concepto === "envio_extra" ? (
@@ -211,7 +297,7 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
             <p className={TEXTO}>Este pago es solo por transferencia.</p>
           ) : null}
           {mi.datos_bancarios ? (
-            <DatosBancarios d={mi.datos_bancarios} monto={pago.monto} concepto={mi.numero} />
+            <DatosBancarios d={mi.datos_bancarios} monto={porPagar} concepto={mi.numero} />
           ) : (
             <p className={TEXTO}>Pídenos los datos bancarios por WhatsApp para completar tu pago.</p>
           )}
@@ -250,10 +336,8 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
 
       {limite ? (
         <p className={TEXTO}>
-          Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp
-          {pago.vence_en ? ` antes del ${fechaHoraCentro(pago.vence_en)}` : ""}; si nos escribes a tiempo,
-          tu pedido no se cancela hasta que lo resolvamos contigo.{" "}
-          {ayudaWa ? (
+          {sinSubida}{" "}
+          {ayudaWa && !escribirVencido ? (
             <a href={ayudaWa} target="_blank" rel="noopener noreferrer" className="underline">
               Escribir por WhatsApp
             </a>
@@ -293,7 +377,13 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
             haySesion={ctx.haySesion}
             activo={ctx.activo}
             consentimientoClabe={ctx.consentimientoClabe}
+            cierraReactivar={elegirCierraReactivar(c.causa, mi.cancelacion, mi.cancelar.reactivable === true)}
           />
+        ))}
+      {mi.compensaciones
+        .filter((c) => puedeCambiarASaldo(c))
+        .map((c) => (
+          <CambiarASaldo key={`a-saldo-${c.id}`} numero={mi.numero} c={c} porSesion={mi.por_sesion} />
         ))}
       {ofreceMixto(mi.mixto_atrasado) ? (
         <MixtoAtrasado numero={mi.numero} costo={mi.mixto_atrasado.costo_envio_extra} activo={ctx.activo} />
@@ -309,6 +399,9 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
         // No hay `paqueteria_existencia`: sin nombre ni botón de rastreo, para no atribuirla a la paquetería del pedido.
         <Guia titulo="Rastreo de tus piezas en existencia" paqueteria={null} guia={guiaExistencia} />
       ) : null}
+      {(mi.cancelar.reposiciones ?? []).map((r) => (
+        <Reposicion key={r.id} r={r} />
+      ))}
       <CancelarCompra
         numero={mi.numero}
         estado={mi.estado}
@@ -317,7 +410,8 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
         porSesion={mi.por_sesion}
         activo={ctx.activo}
         whatsapp={ctx.whatsapp}
-        porElegir={mi.compensaciones.some((c) => c.estado === "esperando_eleccion")}
+        // B4 T9: una bonificación por elegir no es el dinero de la devolución.
+        porElegir={mi.compensaciones.some((c) => c.estado === "esperando_eleccion" && c.causa !== "bonificacion")}
       />
     </section>
   );

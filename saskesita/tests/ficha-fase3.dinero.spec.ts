@@ -28,6 +28,9 @@ test.describe("E2E · ficha fase 3: país, empaque y anticipo por monto (3h)", (
     await expect(page.getByText("Fabricado en China")).toBeVisible();
     await expect(page.getByText(/importada de Japón/)).toHaveCount(0);
     await expect(page.getByText("Caja con esquina golpeada")).toBeVisible();
+    // D/H12: la de contado sí ofrece contra entrega (sin Mercado Pago en pruebas).
+    await expect(page.getByText("En Acapulco también puedes pagar contra entrega")).toBeVisible();
+    await expect(page.getByText("Pago seguro: transferencia o pago contra entrega")).toBeVisible();
 
     await page.getByRole("button", { name: "Agregar al carrito" }).click();
     await page.goto("/carrito");
@@ -35,7 +38,7 @@ test.describe("E2E · ficha fase 3: país, empaque y anticipo por monto (3h)", (
   });
 
   test("sin país capturado no se promete un origen", async ({ page }) => {
-    const v = await crearVariante({ precio: 500, stock: 5 });
+    const v = await crearVariante({ precio: 500, stock: 5, paisOrigen: null });
     await page.goto(`/producto/${await slugDe(v.productoId)}`);
     await expect(page.getByText(/País de origen|importada de Japón/)).toHaveCount(0);
   });

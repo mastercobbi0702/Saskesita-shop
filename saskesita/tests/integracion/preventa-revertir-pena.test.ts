@@ -30,6 +30,7 @@ import {
   type RenglonPrueba,
 } from "../helpers/preventas";
 import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
+import { CAUSA_PRUEBA } from "../helpers/compensaciones";
 
 const HAY_DB = credencialesPresentes();
 const MIXTO: RenglonPrueba[] = [{ precio: 300 }, { precio: 1000, preventa: true, stock: 1 }];
@@ -115,6 +116,9 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
     expect(codigoDe(await rpcComoPersonal(jefa, "validar_pago_saldo", { p_pago_id: x.pago, aprobar: true }))).toBe(
       "SIN_STOCK",
     );
+    // B3 T7 (0047): la fecha de la transferencia no puede ser anterior al pedido. En la
+    // prueba el pedido nace hoy y su saldo venció hace 4 días; en la vida real es de antes.
+    await sql("update public.pedidos set creado_en = now() - interval '30 days' where id = $1", [x.p.id]);
     datos(
       await jefa.sb.rpc("aprobar_revision", {
         p_pago_id: x.pago,
@@ -211,7 +215,7 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
     datos(
       await jefa.sb.rpc("cancelar_pedido_panel", {
         p_pedido_id: x.p.id,
-        p_motivo: "La clienta ya no la quiere",
+        p_motivo: CAUSA_PRUEBA,
         p_destino: "ofrecer_eleccion",
         p_constancia: null,
       }),

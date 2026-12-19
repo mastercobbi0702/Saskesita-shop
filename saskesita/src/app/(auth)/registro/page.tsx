@@ -18,6 +18,8 @@ export default function PaginaRegistro() {
         Únete a Saskesita y empieza tu colección
       </p>
 
+      {/* Lugar del aviso corto de registro (E/P-10): lo agrega B6 T3 aquí,
+          arriba de «Continuar con Google». B1 T8 solo tocó los mensajes. */}
       <BotonesSociales />
 
       <div className="my-5 flex items-center gap-3">

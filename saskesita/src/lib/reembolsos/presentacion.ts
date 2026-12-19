@@ -1,4 +1,5 @@
 import type { Semaforo } from "@/lib/comprobantes/revision";
+import { recibidoVigente } from "@/lib/mi-pedido/reglas";
 import { diasHabilesEntre, finDelDiaHabil, type Inhabiles } from "@/lib/plazos/dias-habiles";
 
 /**
@@ -9,7 +10,11 @@ import { diasHabilesEntre, finDelDiaHabil, type Inhabiles } from "@/lib/plazos/d
 
 export type CausaCompensacion =
   | "proveedor" | "retraso" | "no_liquidado" | "pago_tardio" | "cancelacion_con_pago"
-  | "excedente" | "revocacion" | "defecto" | "paqueteria" | "envio_no_prestado";
+  | "excedente" | "revocacion" | "defecto" | "paqueteria" | "envio_no_prestado"
+  // B4 T9 (C/H5; 0048 §1): la bonificación de la LFPC, un pago aparte de la bolsa.
+  | "bonificacion"
+  // B4 T14 (0048 §1 y §10.2): lo recibido de un pago incompleto al vencer el plazo.
+  | "pago_incompleto";
 export type OpcionCompensacion = "reembolso" | "credito" | "esperar" | "efectivo" | "abonar_saldo";
 export type EstadoCompensacion =
   | "propuesta" | "esperando_eleccion" | "por_transferir" | "transferido"
@@ -27,7 +32,111 @@ export const ETIQUETA_CAUSA: Record<CausaCompensacion, string> = {
   defecto: "Pieza dañada, incompleta o distinta",
   paqueteria: "Paquete dañado o perdido",
   envio_no_prestado: "Envío que ya no se hizo",
+  bonificacion: "Bonificación",
+  pago_incompleto: "Lo recibido de un pago incompleto",
 };
+
+/**
+ * B4 T9 (C/H5; T&C 9.4 y 13.2, LFPC 92 y 92 Ter, D8): supuestos cerrados de la bonificación, los
+ * del CHECK `bonificacion_supuesto` (0048 §1). La registra la administradora cuando la clienta la pide.
+ */
+export type SupuestoBonificacion = "entrega_tardia" | "cancelacion_tienda" | "paqueteria" | "defecto";
+export const SUPUESTOS_BONIFICACION: readonly { valor: SupuestoBonificacion; etiqueta: string }[] = [
+  { valor: "entrega_tardia", etiqueta: "Entrega tardía" },
+  { valor: "cancelacion_tienda", etiqueta: "Cancelamos su compra" },
+  { valor: "paqueteria", etiqueta: "Paquete perdido o dañado" },
+  { valor: "defecto", etiqueta: "Pieza con defecto, incompleta o distinta" },
+];
+export const esSupuestoBonificacion = (v: unknown): v is SupuestoBonificacion =>
+  SUPUESTOS_BONIFICACION.some((s) => s.valor === v);
+
+const SUPUESTO_DE_CAUSA: Partial<Record<string, SupuestoBonificacion>> = {
+  retraso: "entrega_tardia",
+  proveedor: "cancelacion_tienda",
+  cancelacion_con_pago: "cancelacion_tienda",
+  paqueteria: "paqueteria",
+  defecto: "defecto",
+};
+
+/** El supuesto que el enlace de «Reembolsos y créditos» preselecciona según la causa (null: ninguno). */
+export function supuestoDeCausa(causa: string): SupuestoBonificacion | null {
+  return Object.hasOwn(SUPUESTO_DE_CAUSA, causa) ? (SUPUESTO_DE_CAUSA[causa] ?? null) : null;
+}
+
+/** Lo que hace falta del pedido para la base de la bonificación (espejo de registrar_bonificacion_pedido). */
+export interface DatosBonificacion {
+  pagos: readonly { estado: string; monto: number | string; monto_recibido: number | string | null }[];
+  /** `pedidos.saldo_aplicado` (S de `_bolsa`). */
+  saldoAplicado: number;
+  /** Lo que llegó en rondas rechazadas por «monto incompleto» (`recibidoSinRegistrar`). */
+  recibidoParcial: number;
+  subtotal: number;
+  descuento: number;
+  renglones: readonly RenglonBonificacion[];
+}
+
+/** Un renglón del pedido; sin `es_preventa` cuenta como existencia (precio × cantidad). */
+export interface RenglonBonificacion {
+  id: string;
+  precio_unitario: number;
+  cantidad: number;
+  es_preventa?: boolean;
+  anticipo_monto?: number;
+  saldo_monto?: number;
+  cancelado_en?: string | null;
+  /** B4-bis T16: está en una devolución recibida (se canceló ya liquidada; su saldo no se puso en 0). */
+  devuelta?: boolean;
+}
+
+const centavos = (n: number | string) => Math.round(Number(n) * 100);
+
+/**
+ * Lo pagado por un renglón, en centavos (0048 §5.3, B4-bis T16): la existencia, su precio; una
+ * preventa viva o devuelta, el precio menos el saldo que falta (sin liquidar, eso es el anticipo); una
+ * preventa cancelada de otro modo (vencida, del proveedor, por retraso o revocada antes de liquidar:
+ * la cancelación pone el saldo en 0), su anticipo.
+ */
+function pagadoDelRenglon(i: RenglonBonificacion): number {
+  const total = centavos(i.precio_unitario) * Number(i.cantidad);
+  if (!i.es_preventa) return total;
+  if (!i.cancelado_en || i.devuelta) return total - centavos(i.saldo_monto ?? 0);
+  return centavos(i.anticipo_monto ?? 0);
+}
+
+/**
+ * Base de la bonificación (0048 §5.3): R + S de `_bolsa` (aunque ya se esté devolviendo). Desde B4 T14
+ * R de `_bolsa` ya incluye lo que llegó en un pago incompleto (`_recibido_sin_registrar`): aquí R son
+ * los pagos aprobados y `recibidoParcial` va aparte, misma suma. Con piezas, a lo más lo pagado por
+ * ellas con el descuento del pedido prorrateado. B4-bis T16: cada id de `itemIds` es UNA pieza (el id
+ * repetido elige más piezas del mismo renglón, hasta su cantidad); de una preventa sin liquidar cuenta
+ * el anticipo; y la cuenta va en centavos enteros, con una sola división por renglón y otra para el
+ * descuento, redondeando como `round(…, 2)` de la BD (antes, en coma flotante, 1,500.50 × 0.21 daba
+ * 315.10 y la BD 315.11).
+ */
+export function baseBonificacion(d: DatosBonificacion, itemIds: readonly string[] | null): number {
+  const r = d.pagos
+    .filter((p) => p.estado === "aprobado")
+    .reduce((s, p) => s + centavos(p.monto_recibido ?? p.monto), 0);
+  let base = r + centavos(d.saldoAplicado) + centavos(d.recibidoParcial);
+  if (itemIds && itemIds.length > 0) {
+    const piezas = new Map<string, number>();
+    for (const id of itemIds) piezas.set(id, (piezas.get(id) ?? 0) + 1);
+    const suma = d.renglones.reduce((s, i) => {
+      const cantidad = Number(i.cantidad);
+      const n = Math.min(piezas.get(i.id) ?? 0, cantidad);
+      return n > 0 ? s + Math.round((pagadoDelRenglon(i) * n) / cantidad) : s;
+    }, 0);
+    const subtotal = centavos(d.subtotal);
+    const valor = subtotal ? Math.round((suma * (subtotal - centavos(d.descuento ?? 0))) / subtotal) : suma;
+    base = Math.min(base, valor);
+  }
+  return base / 100;
+}
+
+/** El 20 % de la base, redondeado a centavos como `round(0.20 * v_base, 2)` (nunca hay empate: centavos / 5). */
+export function minimoBonificacion(base: number): number {
+  return Math.round(centavos(base) / 5) / 100;
+}
 
 export const ETIQUETA_OPCION: Record<OpcionCompensacion, string> = {
   reembolso: "Reembolso por transferencia",
@@ -56,12 +165,30 @@ export const ETIQUETA_TIPO_DEVOLUCION: Record<TipoDevolucion, string> = {
   paquete_perdido: "Paquete perdido",
 };
 
-/** Lista cerrada de A.2 (NMX 5.2.1.4, a validar por el abogado). */
-export const MOTIVOS_RECHAZO_DEVOLUCION = [
-  { valor: "pieza_usada", etiqueta: "La pieza está usada" },
-  { valor: "incompleta", etiqueta: "Llegó incompleta" },
-  { valor: "sin_empaque", etiqueta: "Llegó sin su empaque" },
-] as const;
+/**
+ * Lista cerrada de A.2 (NMX 5.2.1.4, a validar por el abogado: pregunta 10), por tipo
+ * (B4 T6, 0048 §4.4). Una revocación se rechaza si llegó incompleta o sin su empaque (T&C 8.4);
+ * la pieza usada ya no: va por «Recibir con descuento por daño» (D2). Una reclamación, solo
+ * «no procede», con la explicación que lee la clienta.
+ */
+export const MOTIVOS_RECHAZO_DEVOLUCION = {
+  revocacion: [
+    { valor: "incompleta", etiqueta: "Llegó incompleta" },
+    { valor: "sin_empaque", etiqueta: "Llegó sin su empaque" },
+  ],
+  reclamacion: [{ valor: "no_procede", etiqueta: "No procede" }],
+} as const;
+export type MotivoRechazoDevolucion =
+  (typeof MOTIVOS_RECHAZO_DEVOLUCION)[keyof typeof MOTIVOS_RECHAZO_DEVOLUCION][number]["valor"];
+
+/**
+ * B4 T6 (C/H3): espejo de la guarda de rechazar_devolucion (0048 §4.4). Una revocación solo se
+ * rechaza mientras está solicitada (recibirla es aceptarla, T&C 8.5); una reclamación, también ya
+ * recibida (la tienda revisó la pieza y no procede).
+ */
+export function puedeRechazarDevolucion(d: { tipo: TipoDevolucion; estado: string }): boolean {
+  return d.estado === "solicitada" || (d.estado === "recibida" && d.tipo !== "revocacion");
+}
 
 /** COH-15: la dueña solo descarta una propuesta con uno de estos motivos. */
 export const MOTIVOS_DESCARTE_RETRASO = [
@@ -91,6 +218,17 @@ export function semaforoReembolso(
   const inicio = inicioPlazoReembolso(c);
   if (inicio && diasHabilesEntre(inicio, ahora, inhabiles, true) >= 3) return "ambar";
   return "normal";
+}
+
+/**
+ * B4 T7 (C/H4; T&C 10.7 y 11.1, D7): un reembolso (o el efectivo por entregar) se cambia a saldo a
+ * favor mientras no se haya transferido, si «saldo a favor» está entre sus opciones. Espejo de
+ * `_validar_eleccion` (0036) en `por_transferir`; de saldo a favor ya no se vuelve a transferencia.
+ * Sin excepciones: desde B4-bis T16 `_aplicar_eleccion` (0048 §11) ya no rechaza el cambio de un
+ * retraso que canceló el pedido entero.
+ */
+export function puedeCambiarASaldo(c: { estado: string; opciones: readonly string[]; causa: string }): boolean {
+  return c.estado === "por_transferir" && c.opciones.includes("credito");
 }
 
 /** Por WhatsApp el reembolso espera 24 h antes de poder transferirse (§3.6). */
@@ -140,17 +278,55 @@ export function devolucionSinGuia(
 
 const FUERA_DE_LA_BOLSA = new Set(["cancelada", "sin_efecto", "propuesta"]);
 
-/** El `bp` de `_bolsa` (0036 §A): R − Kp. */
+const RECIBIDAS = new Set(["recibida", "compensada"]);
+
+/** Una ronda de comprobantes del pago, con lo que llegó si fue de «monto incompleto» (0048 §10.0). */
+export interface RondaDePago {
+  ronda: number;
+  estado_revision: string;
+  faltante: number | string | null;
+  recibido: number | string | null;
+}
+
+/**
+ * El `bp` de `_bolsa` (0036 §A): R − Kp. Kp suma lo que retuvo un descuento por
+ * daño en las devoluciones recibidas (0048 §5.1, C/H3): eso ya no se devuelve.
+ * La bonificación no cuenta en Kp: es un pago aparte (0048 §5.1, C/H5).
+ * B4 T14 (0048 §10.1): R también cuenta lo que llegó en la ronda vigente de «monto incompleto»
+ * de cada pago sin aprobar (`recibidoVigente`), si el pago trae sus `comprobantes`.
+ */
 export function bpDe(
-  pagos: { estado: string; monto: number | string; monto_recibido: number | string | null }[],
-  comps: { estado: string; monto_de_pago: number | string }[],
+  pagos: {
+    estado: string;
+    monto: number | string;
+    monto_recibido: number | string | null;
+    comprobantes?: readonly RondaDePago[] | null;
+  }[],
+  comps: { estado: string; monto_de_pago: number | string; causa?: string }[],
+  devoluciones: { estado: string; descuento_retenido_pago: number | string | null }[] = [],
 ): number {
-  const r = pagos
-    .filter((p) => p.estado === "aprobado")
-    .reduce((s, p) => s + Number(p.monto_recibido ?? p.monto), 0);
-  const kp = comps
-    .filter((c) => !FUERA_DE_LA_BOLSA.has(c.estado))
-    .reduce((s, c) => s + Number(c.monto_de_pago), 0);
+  const r = pagos.reduce(
+    (s, p) =>
+      s +
+      (p.estado === "aprobado"
+        ? Number(p.monto_recibido ?? p.monto)
+        : recibidoVigente(
+            (p.comprobantes ?? []).map((c) => ({
+              ronda: Number(c.ronda),
+              estado: c.estado_revision,
+              faltante: c.faltante === null ? null : Number(c.faltante),
+              recibido: c.recibido === null ? null : Number(c.recibido),
+            })),
+          )),
+    0,
+  );
+  const kp =
+    comps
+      .filter((c) => !FUERA_DE_LA_BOLSA.has(c.estado) && c.causa !== "bonificacion")
+      .reduce((s, c) => s + Number(c.monto_de_pago), 0) +
+    devoluciones
+      .filter((d) => RECIBIDAS.has(d.estado))
+      .reduce((s, d) => s + Number(d.descuento_retenido_pago ?? 0), 0);
   return Math.round((r - kp) * 100) / 100;
 }
 
@@ -174,6 +350,38 @@ export function recibirCancelaElPedido(f: {
     (r) => (f.pedido_item_ids === null || f.pedido_item_ids.includes(r.id)) && (!espera || !r.es_preventa),
   );
   return !espera && piezas.length > 0 && piezas.length === vivos.length;
+}
+
+/**
+ * B4 T5 (D1): valor pagado de las piezas que vuelven, sobre el que se mide el tope del descuento
+ * por daño. Espejo de `_recibir_devolucion` (0048 §4.1, COH-06): las piezas vivas de la
+ * devolución (sin la preventa que espera), sin envío y con el descuento del pedido prorrateado.
+ */
+export function valorPiezasDevueltas(f: {
+  pedido_item_ids: string[] | null;
+  estado: string;
+  existencia_enviada_en: string | null;
+  subtotal: number;
+  descuento: number;
+  renglones: { id: string; cancelado_en: string | null; es_preventa: boolean; precio_unitario: number; cantidad: number }[];
+}): number {
+  const espera = f.existencia_enviada_en !== null && ESPERA_DE_PREVENTA.has(f.estado);
+  const suma = f.renglones
+    .filter(
+      (r) =>
+        r.cancelado_en === null &&
+        (f.pedido_item_ids === null || f.pedido_item_ids.includes(r.id)) &&
+        (!espera || !r.es_preventa),
+    )
+    .reduce((s, r) => s + Number(r.precio_unitario) * Number(r.cantidad), 0);
+  const factor = Number(f.subtotal) ? 1 - Number(f.descuento ?? 0) / Number(f.subtotal) : 1;
+  return Math.round(suma * factor * 100) / 100;
+}
+
+/** El tope (D1): el % de la configuración, acotado de 1 a 50 como la BD (20 si no es número), en centavos. */
+export function topeDescuentoDano(valor: number, pct: number): number {
+  const p = Number.isFinite(pct) ? Math.min(Math.max(pct, 1), 50) : 20;
+  return Math.round(valor * p) / 100;
 }
 
 /**
