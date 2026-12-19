@@ -80,6 +80,8 @@ const DEL_CONTRATO = [
   "LLEGADA_NO_REGISTRADA",
   // B5 T2 (0049 PV-02; T&C 6.1): con pedidos por llegar, la fecha solo se mueve con «Cambiar fecha y avisar».
   "FECHA_CON_PEDIDOS",
+  // B5 T7 (0049 PV-06; T&C 6.9): el plazo nuevo para liquidar una preventa.
+  "SIN_PENA", "SIN_SALDO_PREVENTA", "PLAZO_SIN_EMPEZAR", "SIN_PIEZA_REVERSA",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

@@ -211,6 +211,11 @@ const MENSAJES = {
   // B5 T2 (0049 PV-02; T&C 6.1): con pedidos por llegar, la fecha solo se mueve avisando (solo el panel lo ve).
   FECHA_CON_PEDIDOS:
     "Esta preventa tiene pedidos por llegar: cambia la fecha en Preventas con «Cambiar fecha y avisar», que les avisa por correo.",
+  // B5 T7 (0049 PV-06; T&C 6.9): «Dar plazo nuevo y avisarle» (solo el panel lo ve). Textos de T8.
+  SIN_PENA: "A este pedido no se le aplicó la pena: no hay nada que revertir.",
+  SIN_SALDO_PREVENTA: "Este pedido no tiene saldo de preventa.",
+  PLAZO_SIN_EMPEZAR: "El plazo para liquidar aún no empieza: primero avísale que llegó («Ya le avisé»).",
+  SIN_PIEZA_REVERSA: "No se pudo apartar la pieza; recarga e inténtalo otra vez.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

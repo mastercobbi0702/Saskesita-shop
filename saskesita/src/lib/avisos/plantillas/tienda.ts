@@ -49,13 +49,21 @@ export const tienda_reembolso_por_transferir: Plantilla = (r) => {
   // B4-bis T15 (0048 §10.3): al reactivar, aprobar_revision anula el reembolso de lo recibido que ya
   // estaba «por transferir» (datos.anulado). El render se arma al enviar: si el aviso de antes sale ya
   // con la compensación cancelada, tampoco dice «Transferir». Ya no se puede marcar como transferido.
+  // B5 T7 (0049): _revertir_pena_preventa también lo anula (datos.pena_revertida): la clienta no
+  // completó su pago; lo que llegó vuelve a contar para el saldo de su preventa.
   if (r.datos.anulado === true || c?.estado === "cancelada")
     return {
       asunto: `Reembolso anulado: no lo transfieras · ${num(r)}`,
       titulo: "Reembolso anulado",
       parrafos: sinVacios([
         c &&
-          `Se anuló el reembolso de ${pesos(c.monto_transferir ?? c.monto_de_pago)} del pedido ${num(r)}${r.datos.anulado === true ? ": la clienta completó su pago y ese dinero pasó al pedido" : ""}.`,
+          `Se anuló el reembolso de ${pesos(c.monto_transferir ?? c.monto_de_pago)} del pedido ${num(r)}${
+            r.datos.anulado !== true
+              ? ""
+              : r.datos.pena_revertida === true
+                ? ": se revirtió la pena de su preventa y ese dinero vuelve a contar para su saldo"
+                : ": la clienta completó su pago y ese dinero pasó al pedido"
+          }.`,
         "No lo transfieras. Si ya lo transferiste, ese dinero se contó dos veces: revisa el pedido y habla con la clienta.",
       ]),
       ruta: panelPedido(r.pedido?.id),

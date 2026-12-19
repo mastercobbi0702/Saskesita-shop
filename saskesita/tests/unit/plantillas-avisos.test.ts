@@ -156,6 +156,20 @@ describe("plantillas de avisos", () => {
       "Se anuló el reembolso de $350.00 del pedido SK-01023: la clienta completó su pago y ese dinero pasó al pedido. No lo transfieras. Si ya lo transferiste, ese dinero se contó dos veces: revisa el pedido y habla con la clienta.",
     );
     expect(anulado.ruta).toBe(`/panel/pedidos/${base.pedido!.id}`);
+    // B5 T7 (0049): también se anula al revertir la pena de una preventa (con la fecha del estado de
+    // cuenta o con «plazo nuevo»): la clienta no completó su pago, ese dinero vuelve a su saldo.
+    const revertida = PLANTILLAS.tienda_reembolso_por_transferir(
+      {
+        ...base,
+        datos: { compensacion_id: "k1", anulado: true, pena_revertida: true },
+        compensaciones: [{ ...k, estado: "cancelada" }],
+      },
+      SITIO,
+    );
+    expect(revertida.asunto).toBe(anulado.asunto);
+    expect(revertida.parrafos.join(" ")).toBe(
+      "Se anuló el reembolso de $350.00 del pedido SK-01023: se revirtió la pena de su preventa y ese dinero vuelve a contar para su saldo. No lo transfieras. Si ya lo transferiste, ese dinero se contó dos veces: revisa el pedido y habla con la clienta.",
+    );
     const tarde = PLANTILLAS.tienda_reembolso_por_transferir(
       { ...base, datos: { compensacion_id: "k1" }, compensaciones: [{ ...k, estado: "cancelada" }] },
       SITIO,
