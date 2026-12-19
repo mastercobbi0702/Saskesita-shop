@@ -19,7 +19,8 @@ import {
   enTransaccion,
   errorSql,
 } from "../helpers/pedido-confiable";
-import { crearVariante, limpiarTodo } from "../helpers/siembra";
+import { entregar, enviar, pagar } from "../helpers/compensaciones";
+import { crearVariante, inventarioDe, limpiarTodo } from "../helpers/siembra";
 
 const correo = (n: string) => `${MARCA}-avisame-${n}@saskesita.test`;
 
@@ -443,6 +444,102 @@ describe.skipIf(!credencialesPresentes())("Integración · Avísame (0039)", () 
           alguien: false,
         })),
       );
+    });
+  });
+
+  // B5 T6 · inv:catalogo/CAT-07/7, inv:panel/P9/6, inv:faltantes/FX-06/2: reponer como lo
+  // hace la dueña (Inventario, devolución recibida, reserva liberada) dispara «Avísame».
+  // Lo global (tienda encendida, liberar_reservas_vencidas) va en una transacción que se deshace.
+  describe("B5 T6 · reponer como lo hace la dueña avisa", () => {
+    let jefa: UsuarioPrueba;
+    beforeAll(async () => {
+      jefa = await crearAdmin();
+    });
+
+    /** Tienda encendida y una suscripción `reposicion` sobre la variante, con el disponible en 0. */
+    async function apuntada(c: Client, varianteId: string, n: string): Promise<string> {
+      await fijarActivo(c, true);
+      expect(await suscribir(c, "reposicion", varianteId, correo(n))).toBe("ok");
+      return idDe(c, correo(n));
+    }
+    const vivos = async (c: Client, avisameId: string) =>
+      (await avisosDe(c, avisameId)).filter((a) => a.descartado_en === null);
+    const inventario = async (c: Client, varianteId: string) =>
+      (
+        await c.query<{ stock_actual: number; stock_reservado: number }>(
+          "select stock_actual, stock_reservado from public.inventario where variante_id = $1",
+          [varianteId],
+        )
+      ).rows[0];
+    /** Lo que sigue corre como la administradora (su sesión del panel). */
+    const comoJefa = (c: Client) => comoUsuario(c, jefa.userId);
+
+    it("Inventario: ajustar_inventario de la administradora avisa (CAT-07/7)", async () => {
+      const v = await crearVariante({ precio: 300, stock: 0 });
+      await enTransaccion(async (c) => {
+        const id = await apuntada(c, v.varianteId, "t6a");
+        await comoJefa(c);
+        await c.query("select public.ajustar_inventario($1::uuid, 2, 'reabasto', 'Llegó caja (B5 T6)')", [
+          v.varianteId,
+        ]);
+        await comoPostgres(c);
+        expect(await inventario(c, v.varianteId)).toEqual({ stock_actual: 2, stock_reservado: 0 });
+        expect(await vivos(c, id)).toHaveLength(1);
+      });
+    });
+
+    it("devolución recibida del único ejemplar avisa (P9/6)", async () => {
+      // El único ejemplar, pagado, enviado y entregado: la variante queda en 0.
+      const p = await crearPedidoPrueba({ stock: 1 });
+      await pagar(jefa, p.pagoId);
+      await enviar(p.id);
+      await entregar(p.id);
+      expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 0, stock_reservado: 0 });
+      await enTransaccion(async (c) => {
+        const id = await apuntada(c, p.varianteId, "t6b");
+        await comoJefa(c);
+        const dev = (
+          await c.query<{ id: string }>(
+            `select public.registrar_devolucion_panel($1, 'revocacion', 'whatsapp', now() - interval '30 minutes',
+                                                      null, 'Quiere devolverlo (B5 T6)') as id`,
+            [p.id],
+          )
+        ).rows[0].id;
+        await c.query("select public.marcar_devolucion_recibida($1, 'Llegó sin usar y en su caja', null)", [dev]);
+        await comoPostgres(c);
+        expect(await inventario(c, p.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 0 });
+        expect(await vivos(c, id)).toHaveLength(1);
+      });
+    });
+
+    it("reserva liberada por vencimiento del pago avisa (FX-06/2)", async () => {
+      // Contado con el último ejemplar: lo aparta el pedido y el disponible queda en 0.
+      const p = await crearPedidoPrueba({ stock: 1 });
+      expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 1 });
+      await enTransaccion(async (c) => {
+        const id = await apuntada(c, p.varianteId, "t6c");
+        // Un pago con intentos (sin comprobantes) vence sin la espera de 72 h (B3). Se vence
+        // aquí y no con vencerPago: el proceso es global y, cometido, lo tomaría otra suite.
+        await c.query("update public.pagos set vence_en = now() - interval '1 hour' where id = $1", [p.pagoId]);
+        await c.query("select public.liberar_reservas_vencidas()");
+        const estado = (await c.query<{ estado: string }>("select estado::text as estado from public.pedidos where id = $1", [p.id]))
+          .rows[0].estado;
+        expect(estado).toBe("cancelado");
+        expect(await inventario(c, p.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 0 });
+        expect(await vivos(c, id)).toHaveLength(1);
+      });
+    });
+
+    it("reserva liberada al cancelar desde el panel un pedido sin pago avisa (FX-06/2)", async () => {
+      const p = await crearPedidoPrueba({ stock: 1 });
+      await enTransaccion(async (c) => {
+        const id = await apuntada(c, p.varianteId, "t6d");
+        await comoJefa(c);
+        await c.query("select public.cancelar_pedido_panel($1, 'error_inventario')", [p.id]);
+        await comoPostgres(c);
+        expect(await inventario(c, p.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 0 });
+        expect(await vivos(c, id)).toHaveLength(1);
+      });
     });
   });
 
