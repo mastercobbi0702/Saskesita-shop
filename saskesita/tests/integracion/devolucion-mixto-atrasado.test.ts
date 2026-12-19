@@ -23,12 +23,15 @@
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PLANTILLAS } from "@/lib/avisos/plantillas";
+import type { Render } from "@/lib/avisos/plantillas/componer";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import {
   codigoDe,
   compensacionesDe,
   conRonda,
+  darSaldo,
   datos,
   hoyCentro,
   i7Rotos,
@@ -36,9 +39,20 @@ import {
   pedir,
   sql,
   tiposDeAviso,
+  type Comp,
   type PedidoPrueba,
 } from "../helpers/compensaciones";
-import { atrasar, confirmado, pagoSaldo, vencerSaldo, vencerUno } from "../helpers/preventas";
+import {
+  atrasar,
+  confirmado,
+  entregarAvisosSaldo,
+  fechaCentro,
+  fijarRegla,
+  pagoSaldo,
+  terminosConL2,
+  vencerSaldo,
+  vencerUno,
+} from "../helpers/preventas";
 import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
@@ -79,10 +93,17 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
     await limpiarTodo();
   }, 120_000);
 
-  /** Existencia $300 + preventa $100 con el anticipo verificado y atrasada; con `enviada`, lo de existencia ya salió. */
-  async function mixto(enviada = true): Promise<Mixto> {
+  /**
+   * Existencia $300 + preventa $100 con el anticipo verificado y atrasada; con `enviada`, lo de existencia ya salió.
+   * Con `saldoAFavor`, la clienta lo tiene antes de comprar y lo usa en el pedido.
+   */
+  async function mixto(enviada = true, saldoAFavor = 0): Promise<Mixto> {
     const clienta = await crearUsuario();
-    const p = await pedir([{ precio: 300 }, { precio: 100, preventa: true }], { clienta });
+    if (saldoAFavor > 0) await darSaldo(clienta.clienteId!, saldoAFavor);
+    const p = await pedir([{ precio: 300 }, { precio: 100, preventa: true }], {
+      clienta,
+      usarSaldo: saldoAFavor > 0,
+    });
     await pagar(jefa, p.pagoId);
     await atrasar([p.itemIds[1]], 1);
     if (enviada) {
@@ -615,6 +636,179 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
         });
       }
     }, 180_000);
+
+    // Corrección de T12 (revisión; T&C 8.3 «te devolvemos lo que pagaste por ella»): lo recibido del
+    // saldo se suma a la revocación. Antes de sumarlo, _cancelar_renglones_preventa ya tomó de Bp lo
+    // adelantado y el envío que no se prestó; con el pedido pagado casi todo con saldo a favor, Bp se
+    // acababa y el tope solo de Bp dejaba sin devolver parte del saldo. Ahora va de Bp y luego de Bs.
+    const ENVIO = 200;
+    const vivasDe = async (pedidoId: string) =>
+      (await compensacionesDe(pedidoId)).filter((c) => !["cancelada", "sin_efecto", "propuesta"].includes(c.estado));
+    const sumaDe = (cs: Comp[]) => cs.reduce((s, c) => s + c.monto_de_pago + c.monto_de_saldo, 0);
+    const bolsaDe = async (pedidoId: string) => {
+      const [b] = await sql<{ bp: string; bs: string }>("select bp, bs from public._bolsa($1)", [pedidoId]);
+      return { bp: Number(b.bp), bs: Number(b.bs) };
+    };
+    /** El render que congela la BD para el último «Cancelaste tu compra» del pedido. */
+    async function cancelasteDe(pedidoId: string): Promise<Render> {
+      const [f] = await sql<{ render: Render }>(
+        `select public._render_aviso(a) as render from public.avisos a
+          where a.pedido_id = $1 and a.tipo = 'cancelaste_tu_compra' order by a.id desc limit 1`,
+        [pedidoId],
+      );
+      expect(f, "aviso cancelaste_tu_compra").toBeDefined();
+      return f.render;
+    }
+    /** «Registrar el pago y compensar» de la ronda abierta del saldo, por `recibido` (el total que llegó). */
+    async function compensarSaldo(p: Mixto, saldoId: string, recibido: number) {
+      return datos<{ ok: boolean; solo_preventa: boolean; compensacion_id: string; causa: string }>(
+        await jefa.sb.rpc("aprobar_revision", {
+          p_pago_id: saldoId,
+          p_comprobante_ids: await conRonda(jefa, saldoId),
+          p_monto_recibido: recibido,
+          p_referencia: null,
+          p_modo: "registrar_y_compensar",
+          p_fecha_transferencia: hoyCentro(),
+        }),
+      );
+    }
+    async function llegaSaldo(p: Mixto): Promise<{ id: string; monto: number }> {
+      datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: [p.preventa] }));
+      const saldo = (await pagoSaldo(p.id))!;
+      return { id: saldo.id as string, monto: Number(saldo.monto) };
+    }
+
+    it("15b · pagado casi todo con saldo a favor: se le devuelve completo lo que pagó por la preventa y el envío (B5 T12)", async () => {
+      // Todo con saldo a favor menos $1: el anticipo en efectivo es de $1.
+      const p = await mixto(true, 300 + 50 + ENVIO - 1);
+      const [pe] = await sql<{ envio: string; saldo_aplicado: string }>(
+        "select envio_costo as envio, saldo_aplicado from public.pedidos where id = $1",
+        [p.id],
+      );
+      expect({ envio: Number(pe.envio), saldo_aplicado: Number(pe.saldo_aplicado) }).toEqual({
+        envio: ENVIO,
+        saldo_aplicado: 300 + 50 + ENVIO - 1,
+      });
+      const saldo = await llegaSaldo(p);
+      expect(saldo.monto).toBe(50);
+
+      const r = await compensarSaldo(p, saldo.id, saldo.monto);
+      expect(r).toMatchObject({ ok: true, solo_preventa: true, causa: "revocacion" });
+
+      const vivas = await vivasDe(p.id);
+      const rev = vivas.find((c) => c.id === r.compensacion_id)!;
+      expect(rev.causa).toBe("revocacion");
+      expect(rev.monto_de_pago + rev.monto_de_saldo, "anticipo $50 + saldo $50").toBe(100);
+      expect(sumaDe(vivas.filter((c) => c.causa === "envio_no_prestado"))).toBe(ENVIO);
+      expect(sumaDe(vivas), "anticipo + saldo + envío").toBe(50 + 50 + ENVIO);
+      // Solo quedan lo de existencia ($300) y el envío aparte ($200), que la clienta sí recibió.
+      const b = await bolsaDe(p.id);
+      expect(b.bp + b.bs).toBe(300 + ENVIO);
+      expect(await i7Rotos()).toEqual([]);
+
+      // Un solo correo con las dos compensaciones.
+      const render = await cancelasteDe(p.id);
+      expect(render.compensaciones.map((c) => [c.causa, Number(c.monto_base)]).sort()).toEqual(
+        [
+          ["envio_no_prestado", ENVIO],
+          ["revocacion", 100],
+        ].sort(),
+      );
+      const texto = PLANTILLAS.cancelaste_tu_compra(render, "https://saskesitashop.com.mx").parrafos.join("\n");
+      expect(texto).toContain("$100.00");
+      expect(texto).toContain("$200.00");
+      expect(texto).not.toContain("No habías pagado nada");
+    }, 180_000);
+
+    it("15c · llegó de más del saldo: también se devuelve lo de más (B5 T12)", async () => {
+      const p = await mixto();
+      const saldo = await llegaSaldo(p);
+      const r = await compensarSaldo(p, saldo.id, saldo.monto + 10);
+      expect(r).toMatchObject({ ok: true, solo_preventa: true });
+      const vivas = await vivasDe(p.id);
+      expect(sumaDe(vivas.filter((c) => c.id === r.compensacion_id)), "anticipo $50 + lo que llegó $60").toBe(110);
+      expect(sumaDe(vivas)).toBe(50 + saldo.monto + 10 + ENVIO);
+      expect(vivas.map((c) => c.causa)).not.toContain("excedente");
+      expect(await i7Rotos()).toEqual([]);
+    }, 180_000);
+
+    it("15d · con lo de una ronda de «monto incompleto» ya devuelto: solo se suma lo nuevo, sin devolverlo dos veces (B5 T12)", async () => {
+      const l2 = await terminosConL2(true);
+      const p = await mixto();
+      // La fecha de la transferencia no puede ser anterior al pedido; en la vida real es de antes.
+      await sql("update public.pedidos set creado_en = now() - interval '30 days' where id = $1", [p.id]);
+      const saldo = await llegaSaldo(p);
+      // Llega $20 de los $50: se rechaza la ronda por «monto incompleto» (faltan $30).
+      datos(
+        await jefa.sb.rpc("rechazar_revision", {
+          p_pago_id: saldo.id,
+          p_comprobante_ids: await conRonda(jefa, saldo.id),
+          p_motivo: "Llegó solo una parte del monto",
+          p_tipo: "monto_incompleto",
+          p_faltante: 30,
+        }),
+      );
+      // Vence con la pena: lo que llegó nace como «pago_incompleto» y ella lo elige como saldo a favor.
+      expect(
+        await confirmado(async (c) => {
+          await vencerSaldo(saldo.id, 4, c);
+          await fijarRegla(p.id, { regla: "retener", acepto: true, version: l2 }, c);
+          await entregarAvisosSaldo(p.id, saldo.id, undefined, c);
+          return vencerUno(p.id, saldo.id, c);
+        }),
+      ).toBe("vencido");
+      const inc = (await vivasDe(p.id)).find((c) => c.causa === "pago_incompleto")!;
+      expect(inc).toMatchObject({ pago_id: saldo.id, monto_de_pago: 20 });
+      datos(
+        await DB.rpc("elegir_compensacion", {
+          p_numero: p.numero,
+          p_token: null,
+          p_auth_uid: p.clienta.userId,
+          p_compensacion_id: inc.id,
+          p_opcion: "credito",
+          p_codigo: null,
+          p_clabe: null,
+          p_titular: null,
+          p_banco: null,
+        }),
+      );
+      // Sí transfirió a tiempo: el panel revierte la pena y el saldo vuelve a revisión.
+      expect(
+        datos<{ pena: { revertida: boolean } }>(
+          await jefa.sb.rpc("adjuntar_comprobante_panel", {
+            p_pago_id: saldo.id,
+            p_ruta: null,
+            p_nota: "Lo vi en mi banco: transferencia a tiempo",
+            p_sha256: null,
+            p_fecha_transferencia: fechaCentro(-2),
+          }),
+        ).pena,
+      ).toMatchObject({ revertida: true });
+      expect(await estadoDe(p.id)).toBe("por_validar");
+
+      // Escribe para cancelar su preventa: se registran los $50 (el total) y se cancela solo la preventa.
+      const r = datos<{ ok: boolean; solo_preventa: boolean; compensacion_id: string }>(
+        await jefa.sb.rpc("aprobar_revision", {
+          p_pago_id: saldo.id,
+          p_comprobante_ids: (
+            await sql<{ id: string }>(
+              "select id from public.comprobantes where pago_id = $1 and estado_revision = 'en_revision' order by id",
+              [saldo.id],
+            )
+          ).map((x) => x.id),
+          p_monto_recibido: saldo.monto,
+          p_referencia: null,
+          p_modo: "registrar_y_compensar",
+          p_fecha_transferencia: hoyCentro(),
+        }),
+      );
+      expect(r).toMatchObject({ ok: true, solo_preventa: true });
+      const vivas = await vivasDe(p.id);
+      expect(vivas.find((c) => c.id === inc.id)?.estado, "lo ya devuelto se queda").toBe("credito_emitido");
+      expect(sumaDe(vivas.filter((c) => c.id === r.compensacion_id)), "anticipo $50 + lo nuevo $30").toBe(80);
+      expect(sumaDe(vivas), "en total: anticipo + saldo + envío, una sola vez").toBe(50 + saldo.monto + ENVIO);
+      expect(await i7Rotos()).toEqual([]);
+    }, 240_000);
 
     it("13 · sin lo de existencia enviado todo sigue igual: causas de antes del envío y se repone al momento", async () => {
       const p = await mixto(false);

@@ -50,6 +50,7 @@ describe("colas, tarjetas y roles", () => {
       "cierres_hoy",
       "liquidaciones",
       "preventas_atrasadas",
+      "preventas_sin_pieza",
       "esperando_hoy",
       "enviados_sin_entregar",
     ]);
@@ -77,6 +78,25 @@ describe("armarTarjetas", () => {
       detalle: "2 sin foto · 3 con stock bajo",
       href: "/panel/productos",
     });
+  });
+
+  // B5 T12 (3; revisión): la preventa pagada que se quedó sin su pieza al vencer (incidencia
+  // PREVENTA_PAGADA_SIN_PIEZA de _vencer_preventa, 0049) ya se le muestra a quien prepara los pedidos.
+  it("la preventa pagada sin su pieza va en «Preventas», en rojo y lleva a los pedidos pagados", () => {
+    const [t] = armarTarjetas(
+      [cola("preventas_sin_pieza", 1, { rojos: 1, caso: { id: "p9", etiqueta: "SK-00901", desde: hace(5), vence: null, telefono: null } })],
+      "auxiliar",
+      AHORA,
+    );
+    expect(t).toMatchObject({
+      clave: "preventas",
+      total: 1,
+      semaforo: "rojo",
+      detalle: "1 pedido pagado sin su pieza de preventa",
+      href: "/panel/pedidos?estado=pagado",
+    });
+    expect(t.caso?.href).toBe("/panel/pedidos/p9");
+    expect(COLAS.preventas_sin_pieza.parte(2)).toBe("2 pedidos pagados sin su pieza de preventa");
   });
 
   it("el botón lleva a la primera cola con pendientes", () => {

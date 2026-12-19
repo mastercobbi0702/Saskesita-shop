@@ -276,6 +276,48 @@ describe.skipIf(!HAY_DB)("tareas_hoy() (fase 6)", () => {
     });
   }, 90_000);
 
+  // B5 T12 (3; revisión): _vencer_preventa deja la incidencia PREVENTA_PAGADA_SIN_PIEZA cuando una
+  // preventa pagada completa no tiene su pieza en el inventario (datos legados). El pedido pasa a
+  // «pagado» (listo para preparar) y nada se lo mostraba a la dueña: ahora es una tarea mientras el
+  // pedido no sale (pagado o en preparación), una por pedido.
+  it("preventas: la preventa pagada sin su pieza cuenta en rojo mientras el pedido no sale (B5 T12)", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("set transaction isolation level repeatable read");
+      const antes = await tareas(c, jefa.userId);
+      const antesAux = await tareas(c, aux.userId);
+
+      async function sinPieza(estado: string, veces = 1): Promise<string> {
+        const p = await nuevoPedido(c, v.varianteId);
+        await sinTriggers(c, async () => {
+          await c.query("update public.pedidos set estado = $2::public.estado_pedido where id = $1", [p.id, estado]);
+        });
+        for (let i = 0; i < veces; i++) {
+          await c.query(
+            `insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+             values ('vencer_anticipos_preventa', $1, 'PREVENTA_PAGADA_SIN_PIEZA:' || $2 || ':1', $3)`,
+            [p.id, v.varianteId, hace(3 - i)],
+          );
+        }
+        return p.numero;
+      }
+      const pagado = await sinPieza("pagado", 2); // dos incidencias del mismo pedido: una tarea
+      await sinPieza("en_preparacion");
+      await sinPieza("enviado"); // ya salió: no cuenta
+
+      const despues = await tareas(c, jefa.userId);
+      expect(subio(antes, despues, "preventas_sin_pieza")).toEqual({ total: 2, rojos: 2, ambar: 0 });
+      if (total(antes, "preventas_sin_pieza") === 0) {
+        expect(de(despues, "preventas_sin_pieza")?.caso?.etiqueta).toBe(pagado);
+      }
+      // La auxiliar prepara los pedidos: también la ve.
+      expect(subio(antesAux, await tareas(c, aux.userId), "preventas_sin_pieza")).toEqual({
+        total: 2,
+        rojos: 2,
+        ambar: 0,
+      });
+    });
+  }, 90_000);
+
   it("retraso a menos de 24 h, liquidación en gracia, contra entrega de hoy y enviado a más de 20 días hábiles", async () => {
     await enTransaccion(async (c) => {
       await c.query("set transaction isolation level repeatable read");

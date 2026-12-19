@@ -797,9 +797,16 @@ grant execute on function public.dar_plazo_nuevo_preventa(uuid, text, text) to a
 --     PEDIDO_ESTADO_NO_VALIDABLE). Ahora «Registrar el pago y compensar» del SALDO en ese caso
 --     registra el pago y cancela solo la preventa (revocación): anticipo + lo recibido del saldo, más
 --     el envío original que ya no se presta; lo de existencia se queda con ella. Fuera de ese caso la
---     guarda de la 0048 (T16) sigue igual. Pendiente (no lo promete el texto): con el saldo ya
---     aprobado y lo de existencia fuera, «Mi pedido» sigue sin dejar cancelar solo la preventa.
+--     guarda de la 0048 (T16) sigue igual. Revisión de T12: lo recibido del saldo se suma de Bp y lo
+--     que falte de Bs (con saldo a favor aplicado, Bp ya se había ido en lo adelantado y el envío).
+--     Pendiente para el abogado (hueco anterior a T12, no se cierra aquí): con el saldo ya aprobado
+--     y lo de existencia fuera, ni «Mi pedido» ni el panel cancelan solo la preventa
+--     (_cancelacion_clienta exige preventa_anticipo), y T&C 8.1 («hasta 5 días hábiles después de
+--     recibirla») y 8.2 («en línea solo puedes cancelar la preventa») parecen prometerlo. Tampoco
+--     queda constancia de que la clienta lo pidió (cancelar_por_clienta_panel sí la pide).
 -- (7) tareas_hoy (0042:36-333, la única definición): cuenta como reclamación la «repuesta» sin guía.
+--     Revisión de T12 (3): también la cola nueva «preventas_sin_pieza» (la incidencia de (3), una por
+--     pedido mientras sigue pagado o en preparación), en la tarjeta «Preventas» de «Hoy».
 -- Para el cierre (T11): las cinco entran en reversa-0049 (regresan a la 0048 y tareas_hoy a la 0042)
 -- y en la huella md5 del runbook §0049.
 
@@ -1007,7 +1014,8 @@ begin
       -- solo apartó las que tenían saldo) restaba todo de stock_actual: sin pieza libre rompía
       -- chk_inventario_reservado_lte_actual y el vencimiento entero se deshacía en cada corrida, sin
       -- soltar lo apartado de los renglones vencidos. Lo que el inventario no tiene queda como
-      -- incidencia para la dueña (la pieza se le debe a la clienta: ya la pagó).
+      -- incidencia para la dueña (la pieza se le debe a la clienta: ya la pagó); la ve en «Hoy»
+      -- (cola preventas_sin_pieza de tareas_hoy, abajo) mientras el pedido no sale.
       select least(r.c, r.a + greatest(inv.stock_actual - inv.stock_reservado, 0)) into v_t
         from public.inventario inv
        where inv.variante_id = r.variante_id
@@ -1648,6 +1656,8 @@ declare
   v_solo_prev boolean := false;  -- 0049 (T12, 6)
   v_items     uuid[];            -- 0049 (T12, 6)
   v_prev      text;              -- 0049 (T12, 6)
+  v_dp        numeric;           -- 0049 (T12, 6; revisión)
+  v_ds        numeric;           -- 0049 (T12, 6; revisión)
 begin
   if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
   -- 0047: la fecha futura ya no es MOTIVO_INVALIDO: la revisa FECHA_TRANSFERENCIA_INVALIDA (abajo).
@@ -1771,18 +1781,24 @@ begin
        where k.pedido_id = v_ped.id and k.pago_id = p_pago_id and k.causa = 'pago_incompleto'
          and k.estado not in ('cancelada', 'sin_efecto', 'propuesta');
       select * into v_b from public._bolsa(v_ped.id);
-      v_sobra := least(v_recibido - v_ofrecido, v_b.bp);
-      if v_sobra > 0 then
+      -- 0049 (T12, 6; revisión): de Bp y lo que falte de Bs, como las demás compensaciones. Lo
+      -- adelantado y el envío que no se prestó ya salieron primero de Bp: con el pedido pagado casi
+      -- todo con saldo a favor, Bp se acababa y el tope solo de Bp dejaba sin devolver parte del saldo.
+      v_sobra := greatest(v_recibido - v_ofrecido, 0);
+      v_dp := least(v_sobra, v_b.bp);
+      v_ds := least(v_sobra - v_dp, v_b.bs);
+      if v_dp + v_ds > 0 then
         if v_comp is not null then
           -- El pedido ya está bloqueado (orden de locks de _compensaciones_tope).
           update public.compensaciones
-             set monto_de_pago = monto_de_pago + v_sobra,
+             set monto_de_pago = monto_de_pago + v_dp,
+                 monto_de_saldo = monto_de_saldo + v_ds,
                  nota = concat_ws(' · ', nota, 'Más lo que pagó del saldo'),
                  actualizado_en = now()
            where id = v_comp;
         else
           v_comp := public._crear_compensacion(v_ped.id, 'revocacion', array['reembolso', 'credito'],
-                      v_sobra, 0, p_pago_id, null, 'esperando_eleccion', 'Lo que pagó del saldo de la preventa');
+                      v_dp, v_ds, p_pago_id, null, 'esperando_eleccion', 'Lo que pagó del saldo de la preventa');
         end if;
       end if;
       perform public._encolar_aviso(v_ped.id, 'cancelaste_tu_compra', 'clienta',
@@ -2003,12 +2019,13 @@ begin
       (14, 'liquidaciones',         '{administradora,auxiliar}'),
       (15, 'preventas_atrasadas',   '{administradora,auxiliar}'),
       (16, 'avisos_sin_entregar',   '{administradora}'),
-      (17, 'esperando_hoy',         '{administradora,auxiliar}'),
-      (18, 'enviados_sin_entregar', '{administradora,auxiliar}'),
-      (19, 'sin_foto',              '{administradora}'),
-      (20, 'sin_pais',              '{administradora}'),
-      (21, 'preventas_sin_fecha',   '{administradora}'),
-      (22, 'stock_bajo',            '{administradora,almacen}')
+      (17, 'preventas_sin_pieza',   '{administradora,auxiliar}'),  -- 0049 (T12, 3; revisión)
+      (18, 'esperando_hoy',         '{administradora,auxiliar}'),
+      (19, 'enviados_sin_entregar', '{administradora,auxiliar}'),
+      (20, 'sin_foto',              '{administradora}'),
+      (21, 'sin_pais',              '{administradora}'),
+      (22, 'preventas_sin_fecha',   '{administradora}'),
+      (23, 'stock_bajo',            '{administradora,almacen}')
   ),
   filas as (
     -- Comprobantes por revisar: ámbar > 24 h, rojo > 48 h (3i, semaforoRonda).
@@ -2155,6 +2172,16 @@ begin
       from public.procesos_incidencias i
       join public.pedidos pe on pe.id = i.pedido_id
      where i.error like 'AVISO_NO_ENTREGADO:%' and i.creado_en >= now() - interval '14 days'
+    union all
+    -- 0049 (T12, 3; revisión): una preventa pagada completa se quedó sin su pieza al vencer
+    -- (_vencer_preventa deja PREVENTA_PAGADA_SIN_PIEZA; datos legados) y el pedido quedó listo para
+    -- preparar: hay que conseguir la pieza antes de mandarlo. Una fila por pedido mientras no sale.
+    select 'preventas_sin_pieza', pe.id, pe.numero, min(i.creado_en), null, null, 'rojo',
+           extract(epoch from min(i.creado_en))
+      from public.procesos_incidencias i
+      join public.pedidos pe on pe.id = i.pedido_id
+     where i.error like 'PREVENTA_PAGADA_SIN_PIEZA:%' and pe.estado in ('pagado', 'en_preparacion')
+     group by pe.id, pe.numero
     union all
     -- Esperando pago (transferencia) que vence hoy: rojo si quedan menos de 2 h.
     select 'esperando_hoy', e.pedido_id, e.numero, null, e.vence_en, e.telefono,

@@ -25,6 +25,7 @@ export type ClaveCola =
   | "liquidaciones"
   | "preventas_atrasadas"
   | "avisos_sin_entregar"
+  | "preventas_sin_pieza"
   | "esperando_hoy"
   | "enviados_sin_entregar"
   | "sin_foto"
@@ -173,6 +174,13 @@ export const COLAS: Record<ClaveCola, DefCola> = {
     href: "/panel/configuracion#correos",
     caso: "pedido",
   },
+  // B5 T12 (3): la preventa pagada que se quedó sin su pieza al vencer (PREVENTA_PAGADA_SIN_PIEZA, 0049).
+  preventas_sin_pieza: {
+    seccion: "pedidos",
+    parte: (n) => pl(n, "pedido pagado sin su pieza de preventa", "pedidos pagados sin su pieza de preventa"),
+    href: "/panel/pedidos?estado=pagado",
+    caso: "pedido",
+  },
   esperando_hoy: {
     seccion: "validacion_pagos",
     parte: (n) => pl(n, "pago vence hoy", "pagos vencen hoy"),
@@ -225,7 +233,7 @@ export const TARJETAS: DefTarjeta[] = [
     clave: "preventas",
     titulo: "Preventas",
     accion: "Ver",
-    colas: ["cierres_hoy", "liquidaciones", "preventas_atrasadas", "avisos_sin_entregar"],
+    colas: ["cierres_hoy", "liquidaciones", "preventas_atrasadas", "avisos_sin_entregar", "preventas_sin_pieza"],
   },
   { clave: "esperando_hoy", titulo: "Esperando pago que vence hoy", accion: "Extender", colas: ["esperando_hoy"] },
   { clave: "enviados", titulo: "Enviados sin entregar", accion: "Ver", colas: ["enviados_sin_entregar"] },
