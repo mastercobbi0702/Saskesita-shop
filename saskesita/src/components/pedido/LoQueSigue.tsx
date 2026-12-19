@@ -5,7 +5,14 @@ import { enlaceWhatsApp } from "@/lib/contacto";
 import { pesos } from "@/lib/formato";
 import { ENVIOS_DEL_CAMBIO } from "@/lib/legales/textos-checkout";
 import type { MiPedido, PagoMiPedido, PasoMiPedido, ReposicionMiPedido } from "@/lib/mi-pedido/tipos";
-import { elegirCierraReactivar, faltanteDe, haVencido, ofreceMixto, porPagarAhora } from "@/lib/mi-pedido/reglas";
+import {
+  elegirCierraReactivar,
+  faltanteDe,
+  haVencido,
+  ofreceMixto,
+  porPagarAhora,
+  saldoSinSubida,
+} from "@/lib/mi-pedido/reglas";
 import { fechaHoraCentro, masDias } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
 import { puedeCambiarASaldo } from "@/lib/reembolsos/presentacion";
@@ -202,8 +209,16 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
           ? "Paga el envío de tus piezas en existencia"
           : "Completa tu transferencia";
   // En un cancelado manda la ventana del tardío, no el vence_en que ya pasó (V11).
+  // B5 T12 (1): el saldo de preventa ya vencido sigue en sus días de gracia (puede subir hasta que
+  // vencer_anticipos_preventa lo cierra): manda el fin de la gracia, como la frase de arriba.
+  const finGraciaSaldo =
+    pago.concepto === "saldo" && pago.vence_en ? masDias(pago.vence_en, ctx.graciaDias) : null;
   const hasta =
-    mi.estado === "cancelado" ? (mi.cancelacion?.tardio_hasta ?? null) : pago.vence_en;
+    mi.estado === "cancelado"
+      ? (mi.cancelacion?.tardio_hasta ?? null)
+      : finGraciaSaldo && haVencido(pago.vence_en)
+        ? finGraciaSaldo
+        : pago.vence_en;
   // B4 T14 (0048 §10.3; T&C 4.7): si ya se le devolvió lo que llegó de un pago incompleto, el
   // pedido ya no se reactiva (RECIBIDO_YA_DEVUELTO): lo que suba se le devuelve.
   const yaDevuelto = mi.compensaciones.some(
@@ -242,10 +257,13 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
       ? `Si ya nos habías transferido, escríbenos por WhatsApp${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""} con tu comprobante: ${queSigue}`
       : escribirVencido && pago.vence_en
         ? `Tu plazo para escribirnos venció el ${fechaHoraCentro(pago.vence_en)}. Si nos escribiste antes, tu pedido no se cancela hasta que lo resolvamos contigo.`
-        : vencido
-          ? "Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp."
-          : // Borrador legal §4.6, «Tercer rechazo» (T&C 4.5).
-            `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
+        : finGraciaSaldo
+          ? // B5 T12 (2): al saldo no lo protege la marca (D3): lo que la tienda sí hace (T&C 6.9).
+            saldoSinSubida(fechaHoraCentro(finGraciaSaldo))
+          : vencido
+            ? "Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp."
+            : // Borrador legal §4.6, «Tercer rechazo» (T&C 4.5).
+              `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
   const avisoWa = enlaceWhatsApp(ctx.whatsapp, `Hola, ya subí mi comprobante del pedido ${mi.numero}.`);
 
   return (

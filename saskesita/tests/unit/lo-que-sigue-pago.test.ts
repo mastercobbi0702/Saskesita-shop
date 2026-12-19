@@ -176,6 +176,71 @@ describe("«Mi pedido» · 3 comprobantes en revisión (pagó en partes)", () =>
   });
 });
 
+/**
+ * B5 T12 (2): el saldo de preventa sin poder subir. La marca «Me escribió a tiempo» no lo protege
+ * (D3 de B3): lo que sí hace la tienda es revisar el comprobante de una transferencia hecha antes
+ * del fin de la gracia (adjuntar_comprobante_panel y, ya vencido, _revertir_pena_preventa) y darle
+ * un plazo nuevo por una falla suya o por fuerza mayor (dar_plazo_nuevo_preventa; T&C 6.9).
+ */
+const SALDO_SIN_SUBIDA = (finGracia: string) =>
+  `Ya no puedes subir comprobantes desde el sitio. Si ya transferiste tu saldo, escríbenos por WhatsApp con tu comprobante y lo revisamos: si tu pago entró antes del ${finGracia}, cuenta como pagado a tiempo. Si no pudiste pagar o cancelar por una falla nuestra o por algo fuera de tu control y del nuestro, escríbenos: te damos un plazo nuevo (cláusula 6.9).`;
+
+describe("«Mi pedido» · saldo de preventa en sus días de gracia con intentos (B5 T12, 1)", () => {
+  it("«Sube otro antes del» fin de la gracia, no del vence_en que ya pasó", () => {
+    const h = html({
+      estado: "preventa_anticipo", paso: "liquidar_vencido", tipo: "preventa",
+      pago: pago(2, { concepto: "saldo", monto: 600, vence_en: AYER }),
+    });
+    const fin = fechaHoraCentro(masDias(AYER, 3));
+    expect(avisoRechazo(h)).toBe(`No pudimos aceptar tu comprobante: ${MOTIVO} Sube otro antes del ${fin}. Te quedan 2 intentos.`);
+    expect(h).toContain(`y sube tu comprobante antes del ${fin}.`);
+    expect(h).not.toContain(fechaHoraCentro(AYER));
+    expect(h).toContain("Subir comprobante");
+  });
+
+  it("antes de vencer el saldo sigue diciendo su vence_en", () => {
+    const h = html({
+      estado: "preventa_anticipo", paso: "liquidar", tipo: "preventa",
+      pago: pago(2, { concepto: "saldo", monto: 600 }),
+    });
+    expect(avisoRechazo(h)).toContain(`Sube otro antes del ${fechaHoraCentro(VENCE)}.`);
+  });
+});
+
+describe("«Mi pedido» · saldo de preventa sin intentos y antes de vencer (B5 T12, 2)", () => {
+  it("no promete que no se cancela: dice lo que la tienda sí hace, con el fin de la gracia", () => {
+    const h = html({
+      estado: "preventa_anticipo", paso: "liquidar", tipo: "preventa",
+      pago: pago(0, { concepto: "saldo", monto: 600 }),
+    });
+    expect(h).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
+    expect(h).toContain(SALDO_SIN_SUBIDA(fechaHoraCentro(masDias(VENCE, 3))));
+    expect(h).not.toContain("no se cancela hasta que lo resolvamos contigo");
+    expect(h).toContain("https://wa.me/527440001234?text=");
+    expect(h).not.toContain("Subir comprobante");
+  });
+
+  it("el correo del rechazo dice lo mismo que «Mi pedido»", () => {
+    const h = html({
+      estado: "preventa_anticipo", paso: "liquidar", tipo: "preventa",
+      pago: pago(0, { concepto: "saldo", monto: 600 }),
+    });
+    const r = renderCompleto({
+      tipo: "comprobante_rechazado",
+      pedido: { ...renderCompleto().pedido!, estado: "preventa_anticipo" },
+      pago: { ...renderCompleto().pago!, concepto: "saldo", monto: 600, vence_en: VENCE, gracia_hasta: masDias(VENCE, 3) },
+      datos: { pago_id: "p1", motivo: MOTIVO, vence_en: VENCE, intentos_restantes: 0 },
+    });
+    const correo = PLANTILLAS.comprobante_rechazado(r, "https://saskesitashop.com.mx").parrafos;
+    expect(correo).toEqual([`No pudimos aceptar tu comprobante: ${MOTIVO}`, tercerRechazoMiPedido(h)]);
+    expect(correo.join(" ")).not.toContain("no se cancela hasta que lo resolvamos contigo");
+  });
+
+  it("el pago inicial sin intentos conserva el texto legal del tercer rechazo (T&C 4.5)", () => {
+    expect(html({ pago: pago(0) })).toContain(TERCER_RECHAZO(fechaHoraCentro(VENCE)));
+  });
+});
+
 describe("«Mi pedido» · saldo de preventa sin intentos y vencido (días de gracia)", () => {
   it("no promete que no se cancela ni da un plazo para escribir ya vencido", () => {
     const h = html({
@@ -184,7 +249,8 @@ describe("«Mi pedido» · saldo de preventa sin intentos y vencido (días de gr
     });
     expect(h).toContain(`Tu plazo venció; liquida o cancela antes del ${fechaHoraCentro(masDias(AYER, 3))}`);
     expect(h).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
-    expect(h).toContain("Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp.");
+    // B5 T12 (2): el mismo texto del saldo sin poder subir, con el fin de la gracia.
+    expect(h).toContain(SALDO_SIN_SUBIDA(fechaHoraCentro(masDias(AYER, 3))));
     expect(h).toContain("https://wa.me/527440001234?text=");
     // D3: la marca «Me escribió a tiempo» solo protege el pago inicial.
     expect(h).not.toContain("plazo para escribirnos");

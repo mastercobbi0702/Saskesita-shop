@@ -96,6 +96,18 @@ export const ELEGIR_CIERRA_REACTIVAR =
   "Si todavía quieres tu pedido, no elijas: si eliges, ese dinero ya no cuenta para reactivarlo y tendrías que transferirnos el total.";
 
 /**
+ * B5 T12 (2): el saldo de una preventa sin poder subir comprobantes (3 rechazos u 8 comprobantes).
+ * No lleva el texto del tercer rechazo (T&C 4.5): la marca «Me escribió a tiempo» solo protege el
+ * pago inicial (D3 de B3). Dice lo que la tienda sí hace (T&C 6.9): revisa el comprobante de una
+ * transferencia que entró antes del fin de la gracia (adjuntar_comprobante_panel; ya vencido,
+ * _revertir_pena_preventa) y da un plazo nuevo por una falla suya o por fuerza mayor
+ * (dar_plazo_nuevo_preventa, 0049). `finGracia`, ya con formato. Lo usan «Mi pedido» y el correo
+ * del rechazo. Texto nuevo: va al abogado.
+ */
+export const saldoSinSubida = (finGracia: string) =>
+  `Ya no puedes subir comprobantes desde el sitio. Si ya transferiste tu saldo, escríbenos por WhatsApp con tu comprobante y lo revisamos: si tu pago entró antes del ${finGracia}, cuenta como pagado a tiempo. Si no pudiste pagar o cancelar por una falla nuestra o por algo fuera de tu control y del nuestro, escríbenos: te damos un plazo nuevo (cláusula 6.9).`;
+
+/**
  * ¿Esta compensación lleva la advertencia de `ELEGIR_CIERRA_REACTIVAR`? Solo la de lo recibido
  * («pago_incompleto») de un pedido cancelado por plazo mientras sigue la ventana del tardío y si
  * de verdad se reactivaría (B4-bis T15): `reactivable` es la guarda de aprobar_revision

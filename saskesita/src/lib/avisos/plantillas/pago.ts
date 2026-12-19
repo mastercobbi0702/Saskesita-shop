@@ -1,4 +1,4 @@
-import { ELEGIR_CIERRA_REACTIVAR } from "@/lib/mi-pedido/reglas";
+import { ELEGIR_CIERRA_REACTIVAR, saldoSinSubida } from "@/lib/mi-pedido/reglas";
 import { nombrePaqueteria } from "@/lib/rastreo";
 import {
   CODIGO_REEMBOLSO,
@@ -209,6 +209,10 @@ export const comprobante_rechazado: Plantilla = (r) => {
   const cuando = vence ? fechaHora(vence) : "la fecha que ves en «Mi pedido»";
   // B3-bis T21: sin poder subir no lleva datos bancarios (no la invitamos a transferir otra vez),
   // como «Mi pedido» y el recordatorio «escríbenos».
+  // B5 T12 (2): al saldo de preventa no lo protege la marca «Me escribió a tiempo» (D3): el mismo
+  // texto que «Mi pedido», con el fin de la gracia (gracia_hasta del render).
+  if (sinSubida && r.pago?.concepto === "saldo" && r.pago.gracia_hasta)
+    return correo(false, [...queFallo, saldoSinSubida(fechaHora(r.pago.gracia_hasta))]);
   if (sinSubida) return correo(false, [...queFallo, tercerRechazo(cuando)]);
   const parrafos =
     faltante > 0 ? subeElResto(cuando) : [noAceptado(d.motivo), `Sube otro antes del ${cuando}.${quedan}`];

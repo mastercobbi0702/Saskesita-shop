@@ -67,6 +67,7 @@ describe("0049_preventas_avisame.sql: estructura de R2", () => {
       "public.descartar_oferta_retraso(uuid,text,text)",
       "public._avisame_por_inventario()",
       "public.cambiar_fecha_estimada(uuid,date,text)",
+      "public.tareas_hoy()", // B5 T12 (7)
       "public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])",
     ]) {
       expect(guarda).toContain(`to_regprocedure('${firma}')`);

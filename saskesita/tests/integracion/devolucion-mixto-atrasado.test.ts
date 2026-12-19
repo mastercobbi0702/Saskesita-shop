@@ -35,9 +35,10 @@ import {
   pagar,
   pedir,
   sql,
+  tiposDeAviso,
   type PedidoPrueba,
 } from "../helpers/compensaciones";
-import { atrasar, pagoSaldo } from "../helpers/preventas";
+import { atrasar, confirmado, pagoSaldo, vencerSaldo, vencerUno } from "../helpers/preventas";
 import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
@@ -410,6 +411,68 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
     expect(codigoDe(await registrar(q))).toBe("FUERA_DE_PLAZO");
   }, 120_000);
 
+  // B5 T12 (4; T&C 8.1): si después de «Ya las recibí» la preventa se cae (el proveedor la cancela o
+  // vence su saldo), el pedido se queda solo con lo de existencia. Antes quedaba «enviado» sin
+  // entregado_en y la ventana de 5 días hábiles se volvía a abrir sin fin; ahora pasa a «entregado»
+  // con entregado_en = existencia_entregada_en.
+  async function cayoLaPreventa(p: Mixto, como: "proveedor" | "vencida") {
+    if (como === "proveedor") {
+      datos(
+        await jefa.sb.rpc("cancelar_preventa_renglones", {
+          p_pedido_id: p.id,
+          p_item_ids: [p.preventa],
+          p_causa: "proveedor",
+          p_motivo: "El proveedor canceló (prueba B5 T12)",
+        }),
+      );
+      return;
+    }
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: [p.preventa] }));
+    const saldo = (await pagoSaldo(p.id))!.id as string;
+    expect(
+      await confirmado(async (c) => {
+        await vencerSaldo(saldo, 4, c);
+        return vencerUno(p.id, saldo, c);
+      }),
+    ).toBe("vencido");
+  }
+
+  it.each(["proveedor", "vencida"] as const)(
+    "16 · (B5 T12) la preventa se cae (%s) tras «Ya las recibí»: entregado desde esa fecha; 5 días hábiles desde ahí",
+    async (como) => {
+      const dentro = await mixto();
+      datos(await yaLasRecibi(dentro));
+      const recibida = await entregadaEn(dentro.id);
+      await cayoLaPreventa(dentro, como);
+      const [e] = await sql<{ estado: string; entregado_en: Date | null }>(
+        "select estado::text as estado, entregado_en from public.pedidos where id = $1",
+        [dentro.id],
+      );
+      expect(e.estado).toBe("entregado");
+      expect(e.entregado_en?.toISOString()).toBe(recibida?.toISOString());
+      expect(datos<{ ok: boolean }>(await solicitar(dentro)).ok).toBe(true);
+
+      const fuera = await mixto();
+      datos(await yaLasRecibi(fuera));
+      await haceMasDeCincoHabiles(fuera.id);
+      await cayoLaPreventa(fuera, como);
+      expect(await estadoDe(fuera.id)).toBe("entregado");
+      expect(codigoDe(await solicitar(fuera))).toBe("FUERA_DE_PLAZO");
+    },
+    180_000,
+  );
+
+  it("16b · (B5 T12) sin «Ya las recibí», la preventa que se cae deja el pedido enviado y la ventana abierta", async () => {
+    const p = await mixto();
+    await cayoLaPreventa(p, "proveedor");
+    const [e] = await sql<{ estado: string; entregado_en: Date | null }>(
+      "select estado::text as estado, entregado_en from public.pedidos where id = $1",
+      [p.id],
+    );
+    expect(e).toEqual({ estado: "enviado", entregado_en: null });
+    expect(datos<{ ok: boolean }>(await solicitar(p)).ok).toBe(true);
+  }, 120_000);
+
   describe("cancelar desde el panel con lo de existencia ya fuera (nota del orquestador)", () => {
     const cancelar = (quien: UsuarioPrueba, p: Mixto, causa: string, constancia: unknown = CONSTANCIA) =>
       quien.sb.rpc("cancelar_pedido_panel", {
@@ -485,46 +548,71 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
     }, 120_000);
 
     // B4-bis T16 (n.º 1; T&C 8.3: el 100 % solo «si todavía no enviamos tu pedido»): «Registrar el
-    // pago y compensar» con el pedido abierto es una caída total (_caida_total). Con lo de existencia
-    // ya enviado o entregado devolvía todo (también esas piezas, que la clienta conserva) y dejaba el
-    // pedido en «Paquete por volver». Ahora la misma guarda que cancelar desde el panel.
-    it("15 · «Registrar el pago y compensar» del saldo con lo de existencia ya fuera: PEDIDO_ESTADO_NO_VALIDABLE", async () => {
+    // pago y compensar» con el pedido abierto era una caída total (_caida_total) que con lo de
+    // existencia ya fuera devolvía también esas piezas. B5 T12 (6; T&C 8.2 y 8.3): con el comprobante
+    // del SALDO en revisión, la clienta que escribe para cancelar su preventa («mientras revisamos un
+    // comprobante, escríbenos») no tenía salida: la tienda registra el pago y cancela solo la preventa;
+    // se le devuelve lo que pagó por ella (anticipo y saldo) y el envío original que ya no se presta.
+    // Lo de existencia se queda con ella (el pedido sigue enviado, o entregado si ya las recibió).
+    it("15 · «Registrar el pago y compensar» del saldo con lo de existencia ya fuera cancela solo la preventa (B5 T12)", async () => {
       for (const entregada of [false, true]) {
         const p = await mixto();
         if (entregada) datos(await yaLasRecibi(p));
         datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: [p.preventa] }));
         const saldo = (await pagoSaldo(p.id))!;
-        expect(saldo.estado).toBe("pendiente");
+        expect(saldo).toMatchObject({ estado: "pendiente", monto: 50 });
         const ronda = await conRonda(jefa, saldo.id as string);
-        const antes = await estadoDe(p.id); // la ronda abierta lo deja en por_validar
-        const compensar = await jefa.sb.rpc("aprobar_revision", {
-          p_pago_id: saldo.id,
-          p_comprobante_ids: ronda,
-          p_monto_recibido: Number(saldo.monto),
-          p_referencia: null,
-          p_modo: "registrar_y_compensar",
-          p_fecha_transferencia: hoyCentro(),
-        });
-        expect(codigoDe(compensar), `entregada: ${entregada}`).toBe("PEDIDO_ESTADO_NO_VALIDABLE");
-        expect(await estadoDe(p.id)).toBe(antes);
-        const [m] = await sql<{ pendiente: boolean }>(
-          "select regreso_pendiente_desde is not null as pendiente from public.pedidos where id = $1",
+        expect(await estadoDe(p.id)).toBe("por_validar"); // la ronda abierta lo deja en por_validar
+        expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 10, stock_reservado: 1 });
+        const compensar = (quien: UsuarioPrueba) =>
+          quien.sb.rpc("aprobar_revision", {
+            p_pago_id: saldo.id,
+            p_comprobante_ids: ronda,
+            p_monto_recibido: Number(saldo.monto),
+            p_referencia: null,
+            p_modo: "registrar_y_compensar",
+            p_fecha_transferencia: hoyCentro(),
+          });
+        // Con el pedido abierto sigue siendo de la administradora.
+        expect(codigoDe(await compensar(auxiliar))).toBe("ROL_INSUFICIENTE");
+
+        const r = datos<{ ok: boolean; solo_preventa: boolean; causa: string }>(await compensar(jefa));
+        expect(r, `entregada: ${entregada}`).toMatchObject({ ok: true, solo_preventa: true, causa: "revocacion" });
+
+        expect(await estadoDe(p.id)).toBe(entregada ? "entregado" : "enviado");
+        const [m] = await sql<{ pendiente: boolean; envio: string; saldo: string }>(
+          `select pe.regreso_pendiente_desde is not null as pendiente, pe.envio_costo as envio,
+                  (select estado::text from public.pagos where id = $2) as saldo
+             from public.pedidos pe where pe.id = $1`,
+          [p.id, saldo.id],
+        );
+        expect(m.pendiente, "no espera un paquete de regreso").toBe(false);
+        expect(m.saldo).toBe("aprobado");
+        const renglones = await sql<{ id: string; cancelacion_causa: string | null }>(
+          "select id, cancelacion_causa from public.pedido_items where pedido_id = $1",
           [p.id],
         );
-        expect(m.pendiente).toBe(false);
-        expect(await compensacionesDe(p.id)).toEqual([]);
-        // El pago se aprueba normal y el pedido sigue su camino.
-        const surtir = await jefa.sb.rpc("aprobar_revision", {
-          p_pago_id: saldo.id,
-          p_comprobante_ids: ronda,
-          p_monto_recibido: Number(saldo.monto),
-          p_referencia: null,
-          p_modo: "surtir",
-          p_fecha_transferencia: null,
+        expect(renglones.find((x) => x.id === p.existencia)?.cancelacion_causa).toBeNull();
+        expect(renglones.find((x) => x.id === p.preventa)?.cancelacion_causa).toBe("revocacion");
+        expect(await inventarioDe(p.varianteIds[1]), "la pieza de la preventa vuelve a la venta").toEqual({
+          stock_actual: 10,
+          stock_reservado: 0,
         });
-        expect(datos<{ ok: boolean }>(surtir).ok).toBe(true);
-        expect(await estadoDe(p.id)).not.toBe("cancelado");
+        const vivas = (await compensacionesDe(p.id)).filter((c) => !["cancelada", "sin_efecto"].includes(c.estado));
+        expect(vivas.map((c) => [c.causa, c.monto_de_pago]).sort()).toEqual(
+          [
+            ["envio_no_prestado", Number(m.envio)],
+            ["revocacion", 100], // anticipo $50 + saldo $50
+          ].sort(),
+        );
+        const tipos = await tiposDeAviso(p.id);
+        expect(tipos).toContain("cancelaste_tu_compra");
         expect(await i7Rotos()).toEqual([]);
+        // Repetirlo no hace nada: la ronda ya se revisó.
+        expect(datos<{ ok: boolean; ya_revisado: boolean }>(await compensar(jefa))).toMatchObject({
+          ok: false,
+          ya_revisado: true,
+        });
       }
     }, 180_000);
 

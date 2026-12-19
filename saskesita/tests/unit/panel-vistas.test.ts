@@ -340,6 +340,39 @@ describe("AccionesRonda · lo de existencia ya salió: sin «Registrar el pago y
   });
 });
 
+// B5 T12 (6; T&C 8.2 y 8.3): con lo de existencia fuera y el comprobante del SALDO en revisión, la clienta
+// solo puede cancelar su preventa escribiéndonos. «Registrar el pago y compensar» de ese saldo es esa
+// cancelación (aprobar_revision de la 0049): el panel lo ofrece y dice que solo cae la preventa.
+describe("AccionesRonda · saldo con lo de existencia fuera: compensar cancela solo la preventa (B5 T12)", () => {
+  const saldo = (pedido_estado: string, concepto = "saldo") =>
+    ({ pago_id: "pg", pedido_id: "pd", monto: 50, comprobantes: [], concepto, pedido_estado }) as never;
+  const ronda = (fila: never) =>
+    montar(AccionesRonda, { fila, tardio: false, esAdministradora: true, motivoNoReactivable: null, existenciaFuera: true });
+  const SOLO_PREVENTA =
+    "Solo si la clienta nos pidió cancelar su preventa: se registra el pago y se cancela solo la preventa. Nace una compensación con lo que pagó por ella (anticipo y saldo) y con el envío que ya no se usa; lo de existencia se queda con ella.";
+
+  it.each(["por_validar", "preventa_anticipo"])("pedido en %s: el botón sigue, con su explicación y su confirmación", async (estado) => {
+    let a = ronda(saldo(estado));
+    expect(texto(a)).not.toContain("Lo de existencia ya salió: aprueba el pago");
+    pulsar(a, "Registrar el pago y compensar");
+    a = ronda(saldo(estado));
+    expect(texto(a)).toContain(SOLO_PREVENTA);
+    expect(texto(a)).not.toMatch(/El pedido se cancela/);
+    escribir(campos(a, "input", (p) => p.type === "date")[0], HOY());
+    a = ronda(saldo(estado));
+    pulsar(a, "Confirmar aprobación");
+    await esperar();
+    expect(pedido(0)).toBe(`¿Registrar el pago y cancelar solo la preventa? ${SOLO_PREVENTA}`);
+    expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(expect.objectContaining({ modo: "registrar_y_compensar" }));
+  });
+
+  it("otro pago (no el saldo) con lo de existencia fuera sigue sin el botón (B4-bis T18b)", () => {
+    const a = ronda(saldo("por_validar", "completo"));
+    expect(boton(a, "Registrar el pago y compensar")).toBeUndefined();
+    expect(texto(a)).toContain("Lo de existencia ya salió: aprueba el pago");
+  });
+});
+
 describe("existenciaFuera · la guarda de aprobar_revision (0048 §10.3), en el panel (B4-bis T18b)", () => {
   const vivo = (es_preventa: boolean) => ({ es_preventa, cancelado_en: null });
   it.each([

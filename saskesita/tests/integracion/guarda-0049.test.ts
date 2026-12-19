@@ -1,6 +1,6 @@
 /**
  * B5 T0 · La guarda de la 0049 deja pasar la pila con la 0048 y se detiene si
- * falta algo de lo que el bloque redefine (0036/0039/0040) o lo que dejó la
+ * falta algo de lo que el bloque redefine (0036/0039/0040/0042) o lo que dejó la
  * 0048 (guarda de cadena, R2). Corre SOLO el bloque `do $$` de la guarda,
  * dentro de una transacción que se deshace: para simular que falta una
  * función, la renombra en un savepoint (no toma candados de tablas).
@@ -25,6 +25,8 @@ const PROPIAS = [
   "public.descartar_oferta_retraso(uuid,text,text)",
   "public._avisame_por_inventario()",
   "public.cambiar_fecha_estimada(uuid,date,text)",
+  // B5 T12 (7): tareas_hoy viene de la 0042.
+  "public.tareas_hoy()",
 ];
 const DE_LA_0048 = "public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])";
 

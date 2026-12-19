@@ -247,6 +247,35 @@ describe.skipIf(!HAY_DB)("tareas_hoy() (fase 6)", () => {
     });
   }, 90_000);
 
+  // B5 T12 (7): una reclamación «repuesta» (reponer_pieza, 0048 §13) sin la guía de la pieza nueva
+  // sigue siendo tarea: nada más le recordaba a la dueña mandar la guía prometida. Con la guía, sale.
+  it("reclamaciones: la repuesta sin guía de la pieza nueva cuenta; con guía, no (B5 T12)", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("set transaction isolation level repeatable read");
+      const antes = await tareas(c, jefa.userId);
+
+      async function repuesta(guia: string | null): Promise<string> {
+        const p = await nuevoPedido(c, v.varianteId);
+        await c.query(
+          `insert into public.devoluciones
+             (pedido_id, tipo, estado, solicitada_en, avisado_en, origen_aviso, repuesta_en, reposicion_piezas,
+              reposicion_guia, reposicion_paqueteria)
+           values ($1, 'defecto', 'repuesta', $2, $2, 'correo', $3, '[]'::jsonb, $4::text,
+                   case when $4::text is null then null else 'estafeta'::public.paqueteria end)`,
+          [p.id, hace(5), hace(2), guia],
+        );
+        return p.numero;
+      }
+      await repuesta("GUIA-REPUESTA-T12");
+      const sinGuia = await repuesta(null);
+
+      const despues = await tareas(c, jefa.userId);
+      expect(subio(antes, despues, "reclamaciones")).toEqual({ total: 1, rojos: 0, ambar: 0 });
+      // Si no hay otra más vieja, es el caso que se muestra (desde que se repuso).
+      if (total(antes, "reclamaciones") === 0) expect(de(despues, "reclamaciones")?.caso?.etiqueta).toBe(sinGuia);
+    });
+  }, 90_000);
+
   it("retraso a menos de 24 h, liquidación en gracia, contra entrega de hoy y enviado a más de 20 días hábiles", async () => {
     await enTransaccion(async (c) => {
       await c.query("set transaction isolation level repeatable read");
