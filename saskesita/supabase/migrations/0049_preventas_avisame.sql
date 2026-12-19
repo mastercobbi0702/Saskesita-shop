@@ -233,9 +233,10 @@ create trigger trg_variantes_avisame
 -- favor» no hubo pena: SIN_PENA (D9).
 
 -- 0049: _revertir_pena_preventa, copiada completa de 0036:5454-5597 (no la redefine ninguna de
--- 0037–0048), con dos cambios marcados «-- 0049:»:
--- - la bandera de transacción saskesita.plazo_nuevo (solo la pone dar_plazo_nuevo_preventa) la
---   revierte sin fecha de transferencia y, si no aplica, no reabre el pago como tardío;
+-- 0037–0048), con tres cambios marcados «-- 0049:»:
+-- - con la bandera de transacción saskesita.plazo_nuevo (solo la pone dar_plazo_nuevo_preventa)
+--   la revierte sin fecha de transferencia;
+-- - con esa bandera, si la reversa no aplica, no reabre el pago como tardío (regresa null);
 -- - al revertir, la «pago_incompleto» sin pagar de ese saldo queda cancelada (revisión del
 --   orquestador): lo que llegó en rondas de «monto incompleto» vuelve al pago.
 -- La llaman adjuntar_comprobante_panel (0036, con la fecha del estado de cuenta) y
@@ -489,6 +490,9 @@ revoke all on function public._bolsa_caida(uuid) from public, anon, authenticate
 
 -- 0049: _compensar_recibido, copiada completa de 0048 §10.1b (0048:1956-2042), con el cambio marcado
 -- «-- 0049:» en el tope del pedido ya cancelado (la misma cuenta de _bolsa_caida). Mismos permisos.
+-- Excepción a §1.1 del plan (su dueño es B4): sin ella se restaría dos veces lo ya devuelto. Para el
+-- cierre (T11): reversa-0049 regresa esta a la de la 0048 y _bolsa_caida a la de la 0036, y las dos
+-- entran en la huella md5 del runbook §0049 y en sus previas.
 create or replace function public._compensar_recibido(
   p_pedido_id uuid, p_pago_id uuid, p_nota text, p_avisar boolean)
 returns uuid
@@ -679,8 +683,15 @@ begin
                               where k.pago_id = v_pg.id and k.causa = 'pago_incompleto'
                                 and k.estado in ('transferido', 'credito_emitido'));
     if v_hay then
+      -- Revisión de T7 (ronda 2): un solo orden de candados. Se toman de una vez, en orden, todas las
+      -- variantes que bloqueará _revertir_pena_preventa: las de la pena (v_items) y las de las
+      -- preventas pagadas completas que el vencimiento vendió (su v_vend). Con solo las de la pena,
+      -- se tomaría su variante antes que la de una pagada con id menor (deadlock con quien va en orden).
       perform 1 from public.inventario inv
-       where inv.variante_id in (select i.variante_id from public.pedido_items i where i.id = any (v_items))
+       where inv.variante_id in (select i.variante_id from public.pedido_items i
+                                  where i.pedido_id = p_pedido_id and i.es_preventa
+                                    and (i.id = any (v_items)
+                                         or (i.cancelado_en is null and i.variante_id is not null)))
        order by inv.variante_id for update;
       v_hay := not exists (
         select 1

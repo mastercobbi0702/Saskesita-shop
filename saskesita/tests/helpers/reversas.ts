@@ -10,6 +10,31 @@ import { leerSql, sinTransaccion } from "./encendido-bd";
 import { errorSql } from "./pedido-confiable";
 
 const REVERSA_0048 = new URL("../../supabase/reversa/reversa-0048.sql", import.meta.url);
+const REVERSA_0049 = new URL("../../supabase/reversa/reversa-0049.sql", import.meta.url);
+
+/**
+ * Si la 0049 está aplicada (existe dar_plazo_nuevo_preventa, la marca que mira
+ * la guarda de reversa-0048.sql), la quita con reversa-0049.sql (B5 T11).
+ * Mientras no exista, la imita lo justo para las pruebas de la 0048 y de antes:
+ * vuelve a aplicar la 0048 (regresa a su versión de la 0048 las funciones que
+ * la 0049 redefine, como _compensar_recibido) y borra la marca. Lo que la 0049
+ * toma de la 0036, 0039 y 0040 no lo mira ninguna de esas pruebas. Todo se
+ * deshace con la transacción.
+ */
+export async function sin0049(c: Client): Promise<void> {
+  const { rows } = await c.query<{ con0049: boolean }>(
+    "select to_regprocedure('public.dar_plazo_nuevo_preventa(uuid,text,text)') is not null as con0049",
+  );
+  if (!rows[0].con0049) return;
+  if (existsSync(REVERSA_0049)) {
+    const error = await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0049.sql")));
+    if (error) throw new Error(`reversa-0049.sql falló: ${error}`);
+    return;
+  }
+  const error = await errorSql(c, sinTransaccion(leerSql("supabase/migrations/0048_postventa_dinero.sql")));
+  if (error) throw new Error(`volver a aplicar la 0048 falló: ${error}`);
+  await c.query("drop function public.dar_plazo_nuevo_preventa(uuid, text, text)");
+}
 
 /**
  * reversa-0048.sql no corre con datos que las funciones de antes contarían mal:
@@ -77,6 +102,7 @@ export async function sin0048(c: Client): Promise<void> {
               is not null as con0048`,
   );
   if (!rows[0].con0048) return;
+  await sin0049(c); // la cadena se revierte de la 0050 hacia atrás
   if (existsSync(REVERSA_0048)) {
     await sinDatosDe0048(c);
     const error = await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0048.sql")));

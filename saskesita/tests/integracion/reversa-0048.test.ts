@@ -17,7 +17,8 @@
  * recibido de un pago incompleto en un pedido sin cancelar), con un paquete
  * perdido ya repuesto en un pedido en camino (B4-bis T18b: la función de antes
  * no conoce REPOSICION_HECHA), si con las funciones de antes la bolsa de un
- * pedido queda negativa, ni si la 0049 sigue aplicada. Corre todo DENTRO de una transacción que se deshace.
+ * pedido queda negativa, ni si la 0049 sigue aplicada (las demás pruebas la
+ * quitan antes con sin0049, en la misma transacción). Corre todo DENTRO de una transacción que se deshace.
  * Toma candados fuertes (pedidos, compensaciones, devoluciones, comprobantes,
  * configuración y storage), así que corre SOLA:
  *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0048.test.ts
@@ -30,7 +31,7 @@ import { sembrarPedido } from "../helpers/avisos-sql";
 import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
 import { credencialesPresentes } from "../helpers/entorno";
 import { enTransaccion, errorSql } from "../helpers/pedido-confiable";
-import { sinDatosDe0048 } from "../helpers/reversas";
+import { sin0049, sinDatosDe0048 } from "../helpers/reversas";
 
 const ACTIVA = credencialesPresentes() && process.env.PRUEBA_ENCENDIDO === "1";
 
@@ -285,6 +286,7 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
 
   it("reversa → H0; reversa otra vez → H0; 0048 → H1; 0048 otra vez → H1; reversa → H0", async () => {
     await enTransaccion(async (c) => {
+      await sin0049(c); // la cadena se revierte de la 0050 hacia atrás
       await sinDatosDe0048(c); // lo que otras corridas dejaron en la base local
       const h1 = await huella(c);
       expect(h1.funciones.map((f) => f.firma).sort()).toEqual(
@@ -383,6 +385,7 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
 
   it("deja lo que tiene datos: la columna con valores, el CHECK que una fila necesita y el bucket con fotos", async () => {
     await enTransaccion(async (c) => {
+      await sin0049(c);
       await sinDatosDe0048(c);
       // Un mixto cuya existencia ya recibió la clienta, una reclamación que no procedió, una
       // bonificación cancelada (con su supuesto), una foto en el bucket y una reclamación repuesta
@@ -464,6 +467,7 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
 
   it("no corre con un paquete por volver", async () => {
     await enTransaccion(async (c) => {
+      await sin0049(c);
       await sinDatosDe0048(c);
       const p = await sembrarPedido(c, { estado: "cancelado", pagos: [] });
       await c.query(
@@ -487,6 +491,7 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
 
   it("no corre con dinero registrado con la 0048: bonificación o «pago incompleto» vivos, o un descuento por daño", async () => {
     await enTransaccion(async (c) => {
+      await sin0049(c);
       await sinDatosDe0048(c);
       const p = await sembrarPedido(c, {
         estado: "entregado",
@@ -538,6 +543,7 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
   // (se ofrece al cancelar). La bolsa de antes no lo cuenta: con las funciones de antes nadie lo devolvería.
   it("no corre con lo recibido de un pago incompleto en un pedido sin cancelar", async () => {
     await enTransaccion(async (c) => {
+      await sin0049(c);
       await sinDatosDe0048(c);
       const p = await sembrarPedido(c, { estado: "pendiente_pago", pagos: [{ estado: "pendiente" }] });
       const { rows } = await c.query<{ id: string }>(
@@ -566,6 +572,7 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
   // (T&C 7.3: la pieza nueva o el reembolso, no los dos).
   it("no corre con un paquete perdido ya repuesto en un pedido en camino", async () => {
     await enTransaccion(async (c) => {
+      await sin0049(c);
       await sinDatosDe0048(c);
       const p = await sembrarPedido(c, {
         estado: "enviado",
@@ -592,6 +599,7 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
 
   it("no corre si con las funciones de antes la bolsa de un pedido queda negativa", async () => {
     await enTransaccion(async (c) => {
+      await sin0049(c);
       await sinDatosDe0048(c);
       // Lo recibido en una ronda de «monto incompleto» (T14) ya se ofreció: la bolsa de antes no lo
       // cuenta en R y quedaría en 600 − 700. Se siembra sin triggers (el tope de la 0048 sí lo cuenta).

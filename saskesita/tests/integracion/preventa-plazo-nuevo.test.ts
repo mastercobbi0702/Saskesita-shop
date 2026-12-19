@@ -20,7 +20,15 @@ import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { compensacionesDe, type Comp } from "../helpers/compensaciones";
 import { credencialesPresentes } from "../helpers/entorno";
 import { disponible, enFila } from "../helpers/fila";
-import { avisosDe, bolsaCuadra, conComprobante, reservasCuadran, rpcComoPersonal } from "../helpers/pedido-confiable";
+import {
+  avisosDe,
+  bolsaCuadra,
+  conComprobante,
+  consultaPg,
+  enTransaccion,
+  reservasCuadran,
+  rpcComoPersonal,
+} from "../helpers/pedido-confiable";
 import { pedidoDe, rondaDe, sql, type Fila } from "../helpers/pedido-y-pago";
 import {
   codigoDe,
@@ -502,6 +510,84 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     expect(codigoDe(await plazoNuevo(jefa, x.p.id))).toBe("SIN_PENA");
     expect((await pedidoDe(x.p.id)).estado).toBe("cancelado");
   }, 180_000);
+
+  it("R·1 · con la pieza, pero la clienta ya eligió el reembolso del envío: no hay reversa, el pago no se reabre como tardío y se devuelve lo adelantado", async () => {
+    const x = await conPena();
+    const v = x.p.varianteIds[0];
+    // El correo de «Cancelamos tu preventa» le ofreció el envío que no se usó y ya eligió el reembolso.
+    const envio = vivas(await compensacionesDe(x.p.id)).find((c) => c.causa === "envio_no_prestado" && !c.pago_id);
+    expect(envio, "al vencer se le ofreció el envío").toBeDefined();
+    await porTransferir(envio!.id);
+    expect(await inventarioDe(v), "la pieza sigue").toEqual({ stock_actual: 1, stock_reservado: 0 });
+    const anticipo = await anticipoDe(x.p.id);
+
+    // _revertir_pena_preventa con la bandera: la reversa no aplica (lo que nació al vencer ya se eligió)
+    // y regresa null; sin la bandera reabriría el pago como tardío y aquí saldría SIN_PIEZA_REVERSA.
+    const r = datos<Resultado>(await plazoNuevo(jefa, x.p.id));
+
+    expect(r).toMatchObject({ ok: true, resultado: "devuelto", monto: anticipo });
+    const [g] = await sql<{ estado: string; cerrado_en: Date | null; cerrado_motivo: string | null }>(
+      "select estado::text, cerrado_en, cerrado_motivo from public.pagos where id = $1",
+      [x.pago],
+    );
+    expect(g.estado).toBe("pendiente");
+    expect(g.cerrado_en, "el pago sigue cerrado: no se reabrió como tardío").not.toBeNull();
+    expect(g.cerrado_motivo).toBe("preventa_vencida");
+    expect((await pedidoDe(x.p.id)).estado).toBe("cancelado");
+    expect(await inventarioDe(v)).toEqual({ stock_actual: 1, stock_reservado: 0 });
+    expect((await compensacionesDe(x.p.id)).find((c) => c.id === envio!.id)?.estado).toBe("por_transferir");
+    expect(await bitacora(x.pago, "PLAZO_NUEVO_PREVENTA")).toEqual([]);
+    const [b] = await bitacora(x.pago, "SIN_PENA_PREVENTA");
+    expect(b?.antes).toMatchObject({ cerrado_motivo: "preventa_vencida", tardio: false });
+    const bolsa = await bolsaCuadra(x.p.id);
+    expect(bolsa, JSON.stringify(bolsa)).toMatchObject({ ok: true, bp: 0, kp: envio!.monto_de_pago + anticipo });
+  }, 180_000);
+
+  it("L·1 · un solo orden de candados: con una preventa ya pagada completa no toma una variante mayor antes que una menor", async () => {
+    // Los ids de las variantes salen al azar: se busca el caso en que la pagada completa (la que
+    // _revertir_pena_preventa vuelve a apartar, su v_vend) tiene el id menor que la de la pena.
+    let x: Awaited<ReturnType<typeof conPena>> | undefined;
+    for (let i = 0; i < 12 && !x; i++) {
+      const y = await conPena({
+        renglones: [
+          { precio: 600, preventa: true, anticipoPct: 100 },
+          { precio: 1000, preventa: true, stock: 1 },
+        ],
+      });
+      const [{ menor }] = await sql<{ menor: boolean }>("select $1::uuid < $2::uuid as menor", y.p.varianteIds);
+      if (menor) x = y;
+    }
+    expect(x, "una pagada completa con la variante de id menor").toBeDefined();
+    const [pagada, otra] = x!.p.varianteIds;
+
+    let pendiente: Promise<Awaited<ReturnType<typeof plazoNuevo>>> | undefined;
+    const choque = await enTransaccion(async (c) => {
+      // Otra transacción toma los candados del inventario en orden: primero la variante menor…
+      await c.query("select 1 from public.inventario where variante_id = $1 for update", [pagada]);
+      pendiente = Promise.resolve(plazoNuevo(jefa, x!.p.id)); // arranca la llamada sin esperarla
+      // …el plazo nuevo se queda esperando ese candado…
+      let esperando = false;
+      for (let i = 0; i < 60 && !esperando; i++) {
+        await new Promise((ok) => setTimeout(ok, 100));
+        const [{ n }] = await consultaPg<{ n: number }>(
+          `select count(*)::int as n from pg_stat_activity
+            where wait_event_type = 'Lock' and query ilike '%dar_plazo_nuevo_preventa%'`,
+        );
+        esperando = n > 0;
+      }
+      expect(esperando, "el plazo nuevo espera el candado de la variante menor").toBe(true);
+      // …y no debe tener ya la mayor: si la tuviera, la otra transacción y esta se bloquearían entre sí.
+      try {
+        await c.query("select 1 from public.inventario where variante_id = $1 for update nowait", [otra]);
+        return null;
+      } catch (e) {
+        return (e as { code?: string }).code ?? String(e);
+      }
+    });
+    expect(choque, "el plazo nuevo tomó la variante mayor antes que la menor").toBeNull();
+    expect(datos<Resultado>(await pendiente!)).toMatchObject({ ok: true, resultado: "plazo_nuevo", revertida: true });
+    expect(await reservasCuadran([pagada, otra])).toEqual([]);
+  }, 300_000);
 
   // ── Lo recibido en rondas de «monto incompleto» al revertir la pena ──────────
 

@@ -25,7 +25,7 @@ import {
   enTransaccion,
   errorSql,
 } from "../helpers/pedido-confiable";
-import { sinDatosDe0048 } from "../helpers/reversas";
+import { sin0049, sinDatosDe0048 } from "../helpers/reversas";
 
 const RUNBOOK = readFileSync(
   fileURLToPath(
@@ -476,6 +476,7 @@ describe.skipIf(!credencialesPresentes())(
       "tras la reversa: sin lo nuevo, nada se quedó y cada función con su cuerpo y sus permisos de antes",
       async () => {
         await enTransaccion(async (c) => {
+          await sin0049(c); // la cadena se revierte de la 0050 hacia atrás
           await sinDatosDe0048(c);
           // Lo que dejan otras corridas (fotos, una reclamación que no procedió…) se queda: aquí se
           // prueba la base sin esos datos, como producción sin clientas.
