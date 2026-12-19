@@ -317,6 +317,135 @@ describe.skipIf(!credencialesPresentes())("Integración · Avísame (0039)", () 
     });
   });
 
+  // B5 T5 · bug:avisame-reactivar (D7, 0049 «Avísame»): el aviso solo se encola cuando la
+  // pieza se puede comprar, y también al reactivar el producto o la variante.
+  describe("B5 T5 · reactivar el producto o la variante (0049)", () => {
+    let jefa: UsuarioPrueba;
+    beforeAll(async () => {
+      jefa = await crearAdmin();
+    });
+
+    /** Repone como lo hace la dueña en Inventario: `ajustar_inventario` con su sesión. */
+    async function reponer(c: Client, varianteId: string, piezas: number): Promise<void> {
+      await comoUsuario(c, jefa.userId);
+      await c.query("select public.ajustar_inventario($1::uuid, $2, 'reabasto', 'Reposición de prueba B5 T5')", [
+        varianteId,
+        piezas,
+      ]);
+      await comoPostgres(c);
+    }
+    const estadoProducto = (c: Client, productoId: string, estado: "activo" | "inactivo") =>
+      c.query("update public.productos set estado = $2 where id = $1", [productoId, estado]);
+    const vivos = async (c: Client, avisameId: string) =>
+      (await avisosDe(c, avisameId)).filter((a) => a.descartado_en === null);
+    const avisadoEn = async (c: Client, avisameId: string) =>
+      (await c.query<{ avisado_en: Date | null }>("select avisado_en from public.avisame where id = $1", [avisameId]))
+        .rows[0].avisado_en;
+
+    it("reponer con el producto inactivo no gasta el aviso; reactivarlo sí avisa", async () => {
+      await enTransaccion(async (c) => {
+        await fijarActivo(c, true);
+        expect(await suscribir(c, "reposicion", agotada, correo("t5a"))).toBe("ok");
+        const id = await idDe(c, correo("t5a"));
+        await estadoProducto(c, contado, "inactivo");
+        await reponer(c, agotada, 2);
+        expect(await avisosDe(c, id)).toEqual([]);
+
+        await estadoProducto(c, contado, "activo");
+        expect(await avisosDe(c, id)).toHaveLength(1);
+        expect(await vivos(c, id)).toHaveLength(1);
+        expect(await avisadoEn(c, id)).toBeNull();
+      });
+    });
+
+    it("reactivar la variante avisa", async () => {
+      await enTransaccion(async (c) => {
+        await fijarActivo(c, true);
+        expect(await suscribir(c, "reposicion", agotada, correo("t5b"))).toBe("ok");
+        const id = await idDe(c, correo("t5b"));
+        await c.query("update public.variantes set activo = false where id = $1", [agotada]);
+        await reponer(c, agotada, 2);
+        expect(await avisosDe(c, id)).toEqual([]);
+
+        await c.query("update public.variantes set activo = true where id = $1", [agotada]);
+        expect(await avisosDe(c, id)).toHaveLength(1);
+        expect(await vivos(c, id)).toHaveLength(1);
+        expect(await avisadoEn(c, id)).toBeNull();
+      });
+    });
+
+    it("reactivar sin piezas no avisa", async () => {
+      await enTransaccion(async (c) => {
+        await fijarActivo(c, true);
+        expect(await suscribir(c, "reposicion", agotada, correo("t5c"))).toBe("ok");
+        const id = await idDe(c, correo("t5c"));
+        await estadoProducto(c, contado, "inactivo");
+        await estadoProducto(c, contado, "activo");
+        await c.query("update public.variantes set activo = false where id = $1", [agotada]);
+        await c.query("update public.variantes set activo = true where id = $1", [agotada]);
+        expect(await avisosDe(c, id)).toEqual([]);
+      });
+    });
+
+    it("no duplica: con un aviso vivo, apagar y volver a activar no crea otro", async () => {
+      await enTransaccion(async (c) => {
+        await fijarActivo(c, true);
+        expect(await suscribir(c, "reposicion", agotada, correo("t5d"))).toBe("ok");
+        const id = await idDe(c, correo("t5d"));
+        await reponer(c, agotada, 2);
+        expect(await vivos(c, id)).toHaveLength(1);
+
+        await estadoProducto(c, contado, "inactivo");
+        await estadoProducto(c, contado, "activo");
+        await c.query("update public.variantes set activo = false where id = $1", [agotada]);
+        await c.query("update public.variantes set activo = true where id = $1", [agotada]);
+        expect(await avisosDe(c, id)).toHaveLength(1);
+        expect(await vivos(c, id)).toHaveLength(1);
+      });
+    });
+
+    it("preventa reactivada avisa a quien esperaba lugar", async () => {
+      await enTransaccion(async (c) => {
+        await fijarActivo(c, true);
+        expect(await suscribir(c, "preventa_reabre", preventa, correo("t5e"))).toBe("ok");
+        const id = await idDe(c, correo("t5e"));
+        await estadoProducto(c, preventa, "inactivo");
+        // Cupo disponible y sin cierre; mover el cupo con el producto inactivo no avisa (no se puede apartar).
+        await c.query(
+          "update public.productos set preventa_cupo = 5, preventa_cierre_en = null where id = $1",
+          [preventa],
+        );
+        expect(await avisosDe(c, id)).toEqual([]);
+
+        await estadoProducto(c, preventa, "activo");
+        expect(await avisosDe(c, id)).toHaveLength(1);
+        expect(await vivos(c, id)).toHaveLength(1);
+        expect(await avisadoEn(c, id)).toBeNull();
+      });
+    });
+
+    it("los disparos son internos: nadie los ejecuta por la API (R3)", async () => {
+      const filas = await consultaPg<{ firma: string; definer: boolean; config: string[]; alguien: boolean }>(
+        `select p.proname::text as firma, p.prosecdef as definer, p.proconfig as config,
+                has_function_privilege('anon', p.oid, 'execute')
+                  or has_function_privilege('authenticated', p.oid, 'execute')
+                  or has_function_privilege('service_role', p.oid, 'execute') as alguien
+           from pg_proc p
+          where p.oid = any (array['public._avisame_por_inventario()', 'public._avisame_por_producto()',
+                                   'public._avisame_por_variante()']::regprocedure[])
+          order by 1`,
+      );
+      expect(filas).toEqual(
+        ["_avisame_por_inventario", "_avisame_por_producto", "_avisame_por_variante"].map((firma) => ({
+          firma,
+          definer: true,
+          config: ['search_path=""'],
+          alguien: false,
+        })),
+      );
+    });
+  });
+
   it("los avisos de pedidos siguen igual (envoltorios de premisa y render)", async () => {
     const p = await crearPedidoPrueba();
     await enTransaccion(async (c) => {

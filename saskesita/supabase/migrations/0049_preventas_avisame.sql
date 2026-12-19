@@ -136,5 +136,88 @@ create trigger trg_productos_fecha_con_pedidos
   for each row when (old.fecha_estimada_llegada is distinct from new.fecha_estimada_llegada)
   execute function public._productos_fecha_con_pedidos();
 
+-- ── Avísame · no se pierde al reactivar el producto o la variante (B5 T5; bug:avisame-reactivar, D7) ──
+-- Antes solo había un disparo, por inventario, y encolaba aunque la pieza no se pudiera
+-- comprar (producto o variante inactivos): tomar_avisos lo descartaba por la premisa y la
+-- clienta se quedaba sin su aviso. Ahora el aviso se encola solo cuando la pieza se puede
+-- comprar (_avisame_comprable, 0039) y también al reactivar el producto o la variante.
+-- _avisame_encolar (0039) sigue garantizando un aviso vivo por persona, y con la tienda
+-- apagada lo deja descartado ('inactivo'), como siempre.
+
+-- Copiada completa de 0039:140-160 (no la redefine ninguna de 0040–0048).
+create or replace function public._avisame_por_inventario()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if coalesce(old.stock_actual, 0) - coalesce(old.stock_reservado, 0) <= 0
+     and new.stock_actual - new.stock_reservado > 0 then
+    perform public._avisame_encolar(a.id)
+       from public.avisame a
+      where a.tipo = 'reposicion' and a.variante_id = new.variante_id and a.avisado_en is null
+        -- 0049: solo si se puede comprar (producto y variante activos, no en preventa).
+        and public._avisame_comprable(a);
+  end if;
+  return null;
+end;
+$$;
+revoke all on function public._avisame_por_inventario() from public, anon, authenticated, service_role;
+drop trigger if exists trg_inventario_avisame on public.inventario;
+create trigger trg_inventario_avisame
+  after update of stock_actual, stock_reservado on public.inventario
+  for each row execute function public._avisame_por_inventario();
+
+-- 0049: el producto vuelve a activo (o cambia entre preventa y existencia estando activo):
+-- reposición de sus variantes con piezas, y preventa por el gancho de la fase 5
+-- (_disparar_avisame_preventa, 0039, que ya revisa cierre y cupo con _avisame_comprable).
+create or replace function public._avisame_por_producto()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public._avisame_encolar(a.id)
+     from public.avisame a
+     join public.variantes v on v.id = a.variante_id
+    where v.producto_id = new.id and a.tipo = 'reposicion' and a.avisado_en is null
+      and public._avisame_comprable(a);
+  perform public._disparar_avisame_preventa(new.id);
+  return null;
+end;
+$$;
+revoke all on function public._avisame_por_producto() from public, anon, authenticated, service_role;
+drop trigger if exists trg_productos_avisame on public.productos;
+create trigger trg_productos_avisame
+  after update of estado, es_preventa on public.productos
+  for each row
+  when (new.estado = 'activo'
+        and (old.estado is distinct from new.estado or old.es_preventa is distinct from new.es_preventa))
+  execute function public._avisame_por_producto();
+
+-- 0049: la variante vuelve a activa: reposición de esa variante, si tiene piezas.
+create or replace function public._avisame_por_variante()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public._avisame_encolar(a.id)
+     from public.avisame a
+    where a.variante_id = new.id and a.tipo = 'reposicion' and a.avisado_en is null
+      and public._avisame_comprable(a);
+  return null;
+end;
+$$;
+revoke all on function public._avisame_por_variante() from public, anon, authenticated, service_role;
+drop trigger if exists trg_variantes_avisame on public.variantes;
+create trigger trg_variantes_avisame
+  after update of activo on public.variantes
+  for each row when (new.activo and not old.activo)
+  execute function public._avisame_por_variante();
+
 notify pgrst, 'reload schema';
 commit;
