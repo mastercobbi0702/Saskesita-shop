@@ -78,6 +78,8 @@ const DEL_CONTRATO = [
   "REPOSICION_HECHA",
   // B5 T1 (0049 H01; T&C 6.12): la oferta por retraso solo termina con la llegada registrada.
   "LLEGADA_NO_REGISTRADA",
+  // B5 T2 (0049 PV-02; T&C 6.1): con pedidos por llegar, la fecha solo se mueve con «Cambiar fecha y avisar».
+  "FECHA_CON_PEDIDOS",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

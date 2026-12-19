@@ -208,6 +208,9 @@ const MENSAJES = {
     "Ese paquete ya se repuso con otra pieza: no se puede reembolsar también. Si la pieza nueva también se perdió, abre una reclamación nueva.",
   // B5 T1 (0049 H01; T&C 6.12): la oferta por retraso solo termina con la llegada (solo el panel lo ve).
   LLEGADA_NO_REGISTRADA: "Primero registra la llegada de la pieza en el pedido; al hacerlo, la propuesta termina sola.",
+  // B5 T2 (0049 PV-02; T&C 6.1): con pedidos por llegar, la fecha solo se mueve avisando (solo el panel lo ve).
+  FECHA_CON_PEDIDOS:
+    "Esta preventa tiene pedidos por llegar: cambia la fecha en Preventas con «Cambiar fecha y avisar», que les avisa por correo.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

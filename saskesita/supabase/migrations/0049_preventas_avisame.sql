@@ -100,5 +100,41 @@ $$;
 revoke all on function public.descartar_oferta_retraso(uuid, text, text) from public, anon, authenticated;
 grant execute on function public.descartar_oferta_retraso(uuid, text, text) to authenticated;
 
+-- ── PV-02 · la fecha con pedidos por llegar solo se mueve avisando (B5 T2; T&C 6.1) ──
+-- Con pedidos por llegar, la fecha estimada solo cambia con «Cambiar fecha y avisar»
+-- (cambiar_fecha_estimada, 0040), que manda el correo de la nueva fecha. Mismo modismo que
+-- _inventario_reservado_directo (0036): security invoker, así que bloquea el update directo de
+-- la sesión del panel (authenticated/anon) y deja pasar cualquier RPC security definer (corre
+-- como su dueño), service_role y postgres. Los estados son los mismos que los de los correos
+-- de cambiar_fecha_estimada. Bajo RLS la consulta corre como quien edita: solo llega aquí
+-- quien ya escribe productos (la administradora), y ella ve todos los pedidos y renglones.
+-- cambiar_fecha_estimada NO se redefine.
+create or replace function public._productos_fecha_con_pedidos()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if current_user in ('authenticated', 'anon')
+     and exists (select 1
+                   from public.pedido_items i
+                   join public.variantes v on v.id = i.variante_id
+                   join public.pedidos pe on pe.id = i.pedido_id
+                  where v.producto_id = new.id and i.es_preventa and i.cancelado_en is null
+                    and i.llegada_registrada_en is null
+                    and pe.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo')) then
+    raise exception 'FECHA_CON_PEDIDOS';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._productos_fecha_con_pedidos() from public, anon, authenticated, service_role;
+drop trigger if exists trg_productos_fecha_con_pedidos on public.productos;
+create trigger trg_productos_fecha_con_pedidos
+  before update of fecha_estimada_llegada on public.productos
+  for each row when (old.fecha_estimada_llegada is distinct from new.fecha_estimada_llegada)
+  execute function public._productos_fecha_con_pedidos();
+
 notify pgrst, 'reload schema';
 commit;
