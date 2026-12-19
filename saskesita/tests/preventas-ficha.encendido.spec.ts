@@ -8,11 +8,13 @@ import { existsSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { crearAdmin } from "./helpers/clientes";
 import { credencialesPresentes } from "./helpers/entorno";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { consultaPg } from "./helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "./helpers/siembra";
 import { apartar, crearPreventaProducto } from "./helpers/fila";
+import { fechaCentro } from "./helpers/preventas-bd";
 
 test.describe.configure({ mode: "serial" });
 
@@ -27,6 +29,9 @@ const disponibilidad = async (page: Page) =>
     .find((b) => b["@type"] === "Product")?.offers?.availability;
 const slugDe = async (productoId: string) =>
   (await consultaPg<{ slug: string }>("select slug from public.productos where id = $1", [productoId]))[0].slug;
+// «mayo de 2027», como mesAnio de src/lib/checkout/entrega.ts.
+const mesAnio = (f: string) =>
+  new Intl.DateTimeFormat("es-MX", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${f}T12:00:00Z`));
 
 test.describe("E2E · ficha de preventa (fase 5)", () => {
   test.skip(
@@ -82,5 +87,27 @@ test.describe("E2E · ficha de preventa (fase 5)", () => {
       await expect(page.getByRole("button", { name: "Preventa cerrada" })).toBeDisabled();
     }
     expect(await disponibilidad(page)).toBe("https://schema.org/OutOfStock");
+  });
+
+  // B5 T4 · inv:preventas/PV-06/4 (T&C 6.1): tras «Cambiar fecha y avisar», la ficha con la tienda
+  // encendida dice el mes y el año nuevos. La pantalla, el caché y la compra nueva se prueban en
+  // preventas-editor.dinero.spec.ts.
+  test("tras cambiar la fecha estimada, la ficha dice el mes y el año nuevos", async ({ page }) => {
+    const p = await crearPreventaProducto();
+    const [{ vieja }] = await consultaPg<{ vieja: string }>(
+      "select fecha_estimada_llegada::text as vieja from public.productos where id = $1",
+      [p.productoId],
+    );
+    const nueva = fechaCentro(150);
+    const jefa = await crearAdmin();
+    const r = await jefa.sb.rpc("cambiar_fecha_estimada", { p_producto_id: p.productoId, p_fecha: nueva });
+    expect(r.error).toBeNull();
+
+    await page.goto(`/producto/${await slugDe(p.productoId)}`);
+    const ficha = page.getByRole("region", { name: "Preventa", exact: true });
+    await expect(ficha).toContainText(
+      `Llega a la tienda aprox. en ${mesAnio(nueva)}. Es una fecha estimada del fabricante; si cambia, te avisamos.`,
+    );
+    await expect(ficha).not.toContainText(mesAnio(vieja));
   });
 });

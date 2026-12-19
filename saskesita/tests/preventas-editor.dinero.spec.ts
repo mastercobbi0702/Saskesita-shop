@@ -2,13 +2,20 @@
  * Fase 5 · editor de productos (spec preventas §6): cierre en hora del Centro, cupo
  * y límite por persona se guardan; el aviso del cierre posterior a la llegada no
  * bloquea; una preventa en borrador también necesita fecha (§1).
+ *
+ * B5 T4 (B/PV-02, inv:preventas/PV-02/4, PV-06/1 y PV-06/4; T&C 6.1): con pedidos
+ * por llegar el editor no mueve la fecha; «Cambiar fecha y avisar» en Preventas sí,
+ * y la ficha y las compras nuevas toman la fecha nueva.
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { borrarFotosDeMarca, subirFotoDePrueba } from "./helpers/editor-producto";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { apartar, crearPreventaProducto, enFila } from "./helpers/fila";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { sql } from "./helpers/pedido-y-pago";
+import { fechaCentro } from "./helpers/preventas-bd";
 import { asegurarConfig, limpiarTodo } from "./helpers/siembra";
 
 test.use({ storageState: ESTADO_SESION });
@@ -83,5 +90,136 @@ test.describe("E2E · editor con cierre, cupo y límite (fase 5)", () => {
     await page.getByRole("button", { name: "Crear producto" }).click();
     await expect(page.getByText("La fecha y hora de cierre no son válidas.")).toBeVisible();
     expect(await sql("select id from public.productos where slug = $1", [slug])).toHaveLength(0);
+  });
+});
+
+/** Como la ficha con la tienda apagada pinta «Llega aprox. <día de mes>» (mismo formato que la página). */
+const diaMes = (f: string) => new Date(f).toLocaleDateString("es-MX", { day: "numeric", month: "long" });
+
+/** Una preventa con un pedido verificado (por llegar), con su slug, su fecha y la promesa del pedido. */
+async function preventaConPedido(jefa: UsuarioPrueba) {
+  const pv = await crearPreventaProducto();
+  const pedido = await enFila(jefa, pv.varianteId, 1); // anticipo verificado: preventa por llegar
+  const [p] = await sql<{ slug: string; fecha: string }>(
+    "select slug, fecha_estimada_llegada::text as fecha from public.productos where id = $1",
+    [pv.productoId],
+  );
+  const [i] = await sql<{ prometida: string }>(
+    "select llegada_prometida::text as prometida from public.pedido_items where pedido_id = $1",
+    [pedido.id],
+  );
+  return { pv, pedido, slug: p.slug, fechaVieja: p.fecha, prometidaVieja: i.prometida };
+}
+
+test.describe("E2E · B5 T4: la fecha de una preventa con pedidos por llegar se cambia avisando", () => {
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  test.skip(!HAY_SESION_ADMIN, "Sin sesión de admin (auth.setup): se omite.");
+
+  let jefa: UsuarioPrueba;
+
+  test.beforeAll(async () => {
+    test.setTimeout(120_000);
+    await asegurarConfig();
+    jefa = await crearAdmin();
+  });
+  test.afterAll(async () => {
+    await limpiarTodo();
+  });
+
+  test("con pedidos por llegar, la fecha se cambia solo en Preventas", async ({ page }) => {
+    test.setTimeout(90_000);
+    const { pv, fechaVieja } = await preventaConPedido(jefa);
+    await page.goto(`/panel/productos/${pv.productoId}/editar`);
+    await expect(page.getByLabel("Fecha estimada de llegada")).toBeDisabled();
+    await expect(page.getByRole("link", { name: /Cambiar fecha y avisar/ })).toHaveAttribute(
+      "href",
+      `/panel/preventas/${pv.productoId}#nueva-fecha`,
+    );
+
+    // Lo demás se sigue guardando; la fecha no se mueve.
+    const nombre = `${MARCA} Preventa renombrada`;
+    await page.getByLabel("Nombre del producto").fill(nombre);
+    await page.getByRole("button", { name: "Guardar cambios" }).click();
+    await page.waitForURL("**/panel/productos");
+    const [p] = await sql<{ nombre: string; fecha: string }>(
+      "select nombre, fecha_estimada_llegada::text as fecha from public.productos where id = $1",
+      [pv.productoId],
+    );
+    expect(p).toEqual({ nombre, fecha: fechaVieja });
+  });
+
+  test.describe("cambio por pantalla y lo que ve la clienta", () => {
+    // Las dos pruebas siguen a la misma preventa: la segunda mira lo que dejó la primera.
+    test.describe.configure({ mode: "serial" });
+    let caso: Awaited<ReturnType<typeof preventaConPedido>>;
+    const fechaNueva = fechaCentro(150);
+
+    test.beforeAll(async () => {
+      test.setTimeout(120_000);
+      caso = await preventaConPedido(jefa);
+    });
+
+    test("«Cambiar fecha y avisar» por pantalla mueve la fecha y avisa, sin tocar la promesa (PV-06/1)", async ({ page }) => {
+      test.setTimeout(90_000);
+      const { pv, pedido, slug, fechaVieja, prometidaVieja } = caso;
+      // La ficha ya se vio con la fecha vieja: queda en el caché de 60 s (riesgo (e) de T4).
+      await page.goto(`/producto/${slug}`);
+      await expect(page.getByText(diaMes(fechaVieja), { exact: true })).toBeVisible();
+
+      await page.goto(`/panel/preventas/${pv.productoId}`);
+      await page.getByLabel("Nueva fecha estimada de llegada").fill(fechaNueva);
+      await page.getByRole("button", { name: "Cambiar fecha y avisar" }).click();
+      // Se confirma a mano: el manejador de aceptarConfirmaciones solo salta antes de otra acción
+      // en la página, y después de este clic la prueba ya solo mira la BD.
+      const dialogo = page.locator("dialog[data-confirmacion][open]");
+      await expect(dialogo).toContainText("Se manda el correo «Nueva fecha estimada» a cada clienta");
+      await dialogo.locator("[data-confirmar]").click();
+
+      await expect
+        .poll(
+          async () =>
+            (
+              await sql<{ fecha: string }>(
+                "select fecha_estimada_llegada::text as fecha from public.productos where id = $1",
+                [pv.productoId],
+              )
+            )[0].fecha,
+          { timeout: 20_000 },
+        )
+        .toBe(fechaNueva);
+      const avisos = await sql<{ tipo: string }>("select tipo from public.avisos where clave_idem = $1", [
+        `fecha:${pedido.id}:${pv.productoId}:${fechaNueva}`,
+      ]);
+      expect(avisos).toEqual([{ tipo: "preventa_nueva_fecha" }]);
+      const [i] = await sql<{ prometida: string }>(
+        "select llegada_prometida::text as prometida from public.pedido_items where pedido_id = $1",
+        [pedido.id],
+      );
+      expect(i.prometida).toBe(prometidaVieja);
+    });
+
+    test("la ficha y la compra nueva usan la fecha nueva (PV-06/4)", async ({ page }) => {
+      test.setTimeout(90_000);
+      const { pv, slug, fechaVieja, prometidaVieja } = caso;
+      // Con la tienda apagada la ficha muestra el bloque «Producto en preventa»; con la
+      // tienda encendida, «Llega a la tienda aprox. en <mes año>» (preventas-ficha.encendido).
+      await page.goto(`/producto/${slug}`);
+      const bloque = page.getByText("Producto en preventa", { exact: true }).locator("..");
+      await expect(async () => {
+        await page.reload();
+        await expect(bloque).toContainText(`Llega aprox. ${diaMes(fechaNueva)}.`, { timeout: 2_000 });
+      }).toPass({ timeout: 20_000 });
+      await expect(bloque).not.toContainText(diaMes(fechaVieja));
+
+      const nuevo = await apartar(pv.varianteId);
+      const [r] = await sql<{ prometida: string; esperada: string }>(
+        `select i.llegada_prometida::text as prometida,
+                greatest(public._fin_de_mes($2::date), (now() at time zone 'America/Mexico_City')::date)::text as esperada
+           from public.pedido_items i where i.pedido_id = $1`,
+        [nuevo.id, fechaNueva],
+      );
+      expect(r.prometida).toBe(r.esperada);
+      expect(r.prometida).not.toBe(prometidaVieja);
+    });
   });
 });
