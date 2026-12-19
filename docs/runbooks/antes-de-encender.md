@@ -1192,7 +1192,7 @@ select public.version_esquema() as version_esquema,
    order by regreso_pendiente_desde;
   ```
 
-  **Dinero de la 0048.** Una bonificación o un «pago incompleto» que no estén cancelados ni sin efecto (la bolsa de antes contaría la bonificación dentro de lo devuelto), una devolución con descuento por daño (la bolsa de antes no conoce lo retenido y lo volvería a devolver), o lo recibido de un pago incompleto en un pedido sin cancelar (`comprobantes.recibido` en un pago sin aprobar: la bolsa de antes no lo cuenta y, al cancelar, nadie se lo ofrecería).
+  **Dinero de la 0048.** Una bonificación o un «pago incompleto» que no estén cancelados ni sin efecto (la bolsa de antes contaría la bonificación dentro de lo devuelto), una devolución con descuento por daño (la bolsa de antes no conoce lo retenido y lo volvería a devolver), lo recibido de un pago incompleto en un pedido sin cancelar (`comprobantes.recibido` en un pago sin aprobar: la bolsa de antes no lo cuenta y, al cancelar, nadie se lo ofrecería), o un paquete perdido ya repuesto con el pedido todavía en camino (B4-bis T18b: `cancelar_pedido_panel` de antes no conoce `REPOSICION_HECHA`, lo cancelaría por «paquete perdido» y ofrecería también el reembolso; ya que llegue la pieza nueva, se marca «Entregado» en el panel y deja de salir).
 
   ```sql
   select pe.numero, 'compensación ' || k.causa || ' (' || k.estado || ')' as que
@@ -1208,6 +1208,10 @@ select public.version_esquema() as version_esquema,
     join public.pagos g on g.id = c.pago_id
     join public.pedidos pe on pe.id = g.pedido_id
    where c.recibido is not null and g.estado <> 'aprobado' and pe.estado <> 'cancelado'
+  union all
+  select distinct pe.numero, 'paquete perdido ya repuesto, con el pedido en camino'
+    from public.devoluciones d join public.pedidos pe on pe.id = d.pedido_id
+   where d.tipo = 'paquete_perdido' and d.estado = 'repuesta' and pe.estado not in ('cancelado', 'entregado')
    order by 1, 2;
   ```
 
@@ -1237,7 +1241,7 @@ select public.version_esquema() as version_esquema,
 - Regresa las 20 funciones redefinidas a su definición de antes, copiada literal, con los mismos permisos: `ajustar_inventario` de la 0005 (con el recorte a 0 y `search_path = public`), `cancelar_pedido` de la 0034, 15 de la 0036 (`_render_aviso_pedido` vuelve al cuerpo de `_render_aviso` que la 0039 renombró), `_aplicar_eleccion` de la 0046 y `liberar_reservas_vencidas` y `aprobar_revision` de la 0047.
 - Borra `cancelar_pedido_panel` de 5 argumentos y vuelve a crear la de 4 (texto libre) y `registrar_bonificacion`, como en la 0036 y con sus permisos.
 - Borra las 14 funciones nuevas, los 2 triggers de comprobantes, el de pagos y la clave `devoluciones`.
-- **Lo que tiene datos se queda**, porque las funciones de antes no lo leen: `pedidos.existencia_entregada_en`, `comprobantes.recibido` y `compensaciones.bonificacion_supuesto` (con su CHECK y su índice) se quitan solo si están vacías; los dos CHECKs vuelven a los de la 0036 solo si ninguna fila usa «bonificacion», «pago_incompleto» o «no_procede»; el bucket `devoluciones` y su política se quitan solo si no tienen fotos; lo de la reposición (B4-bis T18: las 4 columnas `repuesta_en`, `reposicion_piezas`, `reposicion_guia` y `reposicion_paqueteria` con `chk_devoluciones_reposicion`) se quita, y `devoluciones_estado_check` vuelve al de la 0036, solo si ninguna reclamación quedó «repuesta». La reposición no movió dinero, así que no detiene la reversa; si alguna se queda, su CHECK impide que las funciones de antes la compensen o la rechacen además. `regreso_pendiente_desde` y las columnas del descuento siempre se quitan: la guarda ya exigió que estén vacías.
+- **Lo que tiene datos se queda**, porque las funciones de antes no lo leen: `pedidos.existencia_entregada_en`, `comprobantes.recibido` y `compensaciones.bonificacion_supuesto` (con su CHECK y su índice) se quitan solo si están vacías; los dos CHECKs vuelven a los de la 0036 solo si ninguna fila usa «bonificacion», «pago_incompleto» o «no_procede»; el bucket `devoluciones` y su política se quitan solo si no tienen fotos; lo de la reposición (B4-bis T18: las 4 columnas `repuesta_en`, `reposicion_piezas`, `reposicion_guia` y `reposicion_paqueteria` con `chk_devoluciones_reposicion`) se quita, y `devoluciones_estado_check` vuelve al de la 0036, solo si ninguna reclamación quedó «repuesta». La reposición no movió dinero, así que no detiene la reversa, salvo la de un paquete perdido con el pedido todavía en camino (arriba, en «Dinero de la 0048»); si alguna se queda, su CHECK impide que las funciones de antes la compensen o la rechacen además. `regreso_pendiente_desde` y las columnas del descuento siempre se quitan: la guarda ya exigió que estén vacías.
 - Los datos: los avisos ya encolados, los movimientos de inventario y la bitácora se quedan. Los pedidos cancelados en camino que ya se registraron siguen con su stock repuesto o dado de baja.
 - Es re-ejecutable.
 
@@ -1340,19 +1344,19 @@ select e.firma, x.problema
 
 Pila local desde cero con `supabase db reset` (0001 a 0048), con `pg_net`:
 
-- La 0048 se aplicó dos veces más con `psql -v ON_ERROR_STOP=1`, después la reversa dos veces y después otras dos veces la 0048. Las funciones (cuerpo y permisos), las columnas, el bucket y la clave quedaron con la misma huella que dejó el `db reset`, y tras la reversa con las de antes.
+- La 0048 se aplicó dos veces más con `psql -v ON_ERROR_STOP=1`, después la reversa dos veces y después otras dos veces la 0048. Las funciones (cuerpo y permisos), las columnas, el bucket y la clave quedaron con la misma huella que dejó el `db reset`, y tras la reversa con las de antes. Al cerrar B4-bis (19-12-2026) se repitió desde otro `db reset`, con la huella de todo el esquema `public` (las 260 funciones con su cuerpo, permisos y configuración, las columnas, las restricciones, los índices, los triggers, las políticas, los buckets y la configuración): la 0048 cuatro veces dio la misma que el `db reset`, y la reversa dos veces, la misma entre sí (247 funciones: sin las 14 nuevas ni la de 5 argumentos, con las 2 de antes).
 - `tests/integracion/reversa-0048.test.ts` prueba, en una transacción que se deshace, que:
-  - la definición vigente de cada función antes de la 0048 es la que copia la reversa (0005, 0034, 0036 y 0047; `_render_aviso_pedido` nació del rename de la 0039);
+  - la definición vigente de cada función antes de la 0048 es la que copia la reversa (0005, 0034, 0036, 0046 y 0047; `_render_aviso_pedido` nació del rename de la 0039);
   - con la huella (md5 de `pg_get_functiondef` y permisos de las funciones, las columnas, los CHECKs, el índice, la clave, el bucket, la política y los triggers): la reversa da H0, otra vez H0, la 0048 da H1, otra vez H1 y la reversa vuelve a H0;
   - tras la reversa cada función tiene el cuerpo exacto de su definición de antes con los mismos permisos (`ajustar_inventario`, con `search_path = public`), y los tres CHECKs son los de la 0036;
   - lo que tiene datos se queda (una columna con valores, un CHECK que una fila necesita, el bucket con una foto, lo de una reclamación repuesta) y la 0048 se vuelve a aplicar encima;
-  - la reversa no corre con un paquete por volver, con una bonificación viva o ya transferida, con una devolución con descuento, con lo recibido de un pago incompleto en un pedido sin cancelar, con una bolsa que quedaría negativa ni con la 0049 aplicada.
+  - la reversa no corre con un paquete por volver, con una bonificación viva o ya transferida, con una devolución con descuento, con lo recibido de un pago incompleto en un pedido sin cancelar, con un paquete perdido ya repuesto en un pedido en camino (B4-bis T18b), con una bolsa que quedaría negativa ni con la 0049 aplicada.
 - `tests/integracion/runbook-0048.test.ts` corre en esa pila las previas a, b, c y d, la verificación 1 a 5, las consultas de lo que detiene la reversa y la verificación tras la reversa (i, ii y iii) tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | false | 0048`, porque la 0048 ya estaba aplicada. Además, la prueba revisa que:
   - la previa a ve lo que falta, la b da `0047` si la última registrada es la 0047, como en producción antes de aplicar, y la c cuenta un pedido en camino;
   - la 1 ve un trigger que falta, una clave distinta y un bucket público;
   - la 2 y la iii ven un permiso de más o de menos, y la 3 una función con otra definición;
   - los md5 de la 3 son los del archivo de la 0048, y los de la iii, los de la definición de antes;
-  - las consultas de lo que detiene la reversa listan un paquete por volver, una bonificación viva, lo recibido de un pago incompleto en un pedido sin cancelar y una bolsa negativa.
+  - las consultas de lo que detiene la reversa listan un paquete por volver, una bonificación viva, lo recibido de un pago incompleto en un pedido sin cancelar, un paquete perdido ya repuesto en un pedido en camino y una bolsa negativa.
 - La 6 da las 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
 - Las pruebas de las reversas de la 0047 y la 0046 corren antes `reversa-0048.sql` en su transacción, como el script de la cadena, que revierte de la 0050 hacia atrás; antes dejan resueltos los datos que la detendrían (`tests/helpers/reversas.ts`).
-- La regresión completa del cierre del bloque quedó en verde: unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.
+- La regresión completa del cierre del bloque quedó en verde (B4, 18-12-2026, y otra vez tras las correcciones de B4-bis, 19-12-2026): unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.

@@ -14,9 +14,10 @@
  * triggers. Reversa → H0; reversa otra vez → H0; 0048 → H1; 0048 otra vez → H1;
  * reversa → H0. No corre con un paquete por volver, con dinero registrado con
  * la 0048 (bonificación o «pago incompleto» vivos, un descuento por daño, lo
- * recibido de un pago incompleto en un pedido sin cancelar), si
- * con las funciones de antes la bolsa de un pedido queda negativa, ni si la
- * 0049 sigue aplicada. Corre todo DENTRO de una transacción que se deshace.
+ * recibido de un pago incompleto en un pedido sin cancelar), con un paquete
+ * perdido ya repuesto en un pedido en camino (B4-bis T18b: la función de antes
+ * no conoce REPOSICION_HECHA), si con las funciones de antes la bolsa de un
+ * pedido queda negativa, ni si la 0049 sigue aplicada. Corre todo DENTRO de una transacción que se deshace.
  * Toma candados fuertes (pedidos, compensaciones, devoluciones, comprobantes,
  * configuración y storage), así que corre SOLA:
  *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0048.test.ts
@@ -555,6 +556,35 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
       // Cancelado, ya se le ofreció (y la guarda del dinero lo ve si sigue vivo): no lo detiene esta.
       await c.query("set local session_replication_role = replica");
       await c.query("update public.pedidos set estado = 'cancelado' where id = $1", [p.id]);
+      await c.query("set local session_replication_role = origin");
+      expect(await errorSql(c, REVERSA)).toBeNull();
+    });
+  });
+
+  // B4-bis T20 (por T18b): cancelar_pedido_panel de antes no conoce REPOSICION_HECHA. Con un paquete perdido
+  // ya repuesto en un pedido en camino, lo cancelaría por «paquete perdido» y ofrecería también el reembolso
+  // (T&C 7.3: la pieza nueva o el reembolso, no los dos).
+  it("no corre con un paquete perdido ya repuesto en un pedido en camino", async () => {
+    await enTransaccion(async (c) => {
+      await sinDatosDe0048(c);
+      const p = await sembrarPedido(c, {
+        estado: "enviado",
+        pagos: [{ estado: "aprobado" }],
+      });
+      await c.query(
+        `insert into public.devoluciones (pedido_id, tipo, estado, avisado_en, origen_aviso, repuesta_en,
+                                          reposicion_piezas)
+         values ($1, 'paquete_perdido', 'repuesta', now(), 'whatsapp', now(), '[]')`,
+        [p.id],
+      );
+      expect(await errorSql(c, REVERSA)).toMatch(
+        /Hay 1 paquete\(s\) perdido\(s\) ya repuesto\(s\) en un pedido en camino/,
+      );
+      expect((await huella(c)).funciones.map((f) => f.firma)).toContain(PANEL_5);
+
+      // Entregado, cancelar_pedido_panel de antes ya no lo cancela (PEDIDO_ESTADO_NO_VALIDABLE): no la detiene.
+      await c.query("set local session_replication_role = replica");
+      await c.query("update public.pedidos set estado = 'entregado' where id = $1", [p.id]);
       await c.query("set local session_replication_role = origin");
       expect(await errorSql(c, REVERSA)).toBeNull();
     });

@@ -46,7 +46,8 @@
 --   chk_devoluciones_reposicion) se quita, y devoluciones_estado_check vuelve
 --   al de la 0036, solo si ninguna reclamación quedó «repuesta». Si alguna
 --   quedó, se queda todo eso: la reposición no movió dinero y su CHECK impide
---   que las funciones de antes la compensen o la rechacen además.
+--   que las funciones de antes la compensen o la rechacen además (la de un
+--   paquete perdido con el pedido en camino detiene la reversa, abajo).
 -- No corre:
 -- - si la 0049 sigue aplicada (la cadena se revierte de la 0050 hacia atrás);
 -- - con un paquete por volver: cancelar_pedido de antes ya habría repuesto la
@@ -59,6 +60,9 @@
 -- - con lo recibido de un pago incompleto en un pedido sin cancelar
 --   (comprobantes.recibido en un pago sin aprobar; B4-bis T15): la bolsa de
 --   antes no lo cuenta y, al cancelar, nadie se lo ofrecería;
+-- - con un paquete perdido ya repuesto en un pedido en camino (B4-bis T18b):
+--   cancelar_pedido_panel de antes no conoce REPOSICION_HECHA y ofrecería
+--   también el reembolso; primero, ya que llegue la pieza nueva, «Entregado»;
 -- - si con las funciones de antes la bolsa de algún pedido queda negativa (lo
 --   recibido de un pago incompleto ya se ofreció en una cancelación).
 -- Orden: primero se revierte el código (con él, la I9 de
@@ -109,6 +113,15 @@ begin
     if v_n > 0 then
       raise exception 'Hay % pedido(s) sin cancelar con lo recibido de un pago incompleto (comprobantes.recibido en un pago sin aprobar): con las funciones de antes nadie se lo devolvería. No hay reversa con dinero de la 0048: se arregla hacia adelante', v_n;
     end if;
+  end if;
+  -- B4-bis T18b: cancelar_pedido_panel de antes no conoce REPOSICION_HECHA. Con un paquete perdido ya
+  -- repuesto y el pedido en camino, lo cancelaría por «paquete perdido» y ofrecería también el reembolso
+  -- (T&C 7.3: la pieza nueva o el reembolso, no los dos). Entregado o cancelado, ya no se cancela.
+  select count(distinct d.pedido_id) into v_n
+    from public.devoluciones d join public.pedidos pe on pe.id = d.pedido_id
+   where d.tipo = 'paquete_perdido' and d.estado = 'repuesta' and pe.estado not in ('cancelado', 'entregado');
+  if v_n > 0 then
+    raise exception 'Hay % paquete(s) perdido(s) ya repuesto(s) en un pedido en camino: cancelar_pedido_panel de antes no conoce REPOSICION_HECHA y ofrecería también el reembolso. Primero, ya que llegue la pieza nueva, márcalo «Entregado» en el panel', v_n;
   end if;
   if exists (select 1 from pg_attribute
               where attrelid = 'public.devoluciones'::regclass and attname = 'descuento_dano'

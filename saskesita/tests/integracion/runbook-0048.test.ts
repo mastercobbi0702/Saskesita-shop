@@ -343,7 +343,7 @@ describe.skipIf(!credencialesPresentes())(
       ]);
     });
 
-    it("reversa: las consultas de lo que la detiene listan el paquete por volver, el dinero de la 0048 y la bolsa negativa", async () => {
+    it("reversa: las consultas de lo que la detiene listan el paquete por volver, el dinero de la 0048 (con el paquete perdido ya repuesto) y la bolsa negativa", async () => {
       await enTransaccion(async (c) => {
         await sinDatosDe0048(c);
         expect((await c.query(consulta(PAQUETES))).rows).toEqual([]);
@@ -381,6 +381,17 @@ describe.skipIf(!credencialesPresentes())(
           "insert into public.comprobantes (pago_id, archivo_url) values ($1, $2) returning id",
           [vivo.pagoIds[0], `t15/runbook/${vivo.pagoIds[0]}.png`],
         );
+        // B4-bis T20 (por T18b): un paquete perdido ya repuesto, con el pedido en camino.
+        const repuesto = await sembrarPedido(c, {
+          estado: "enviado",
+          pagos: [{ estado: "aprobado" }],
+        });
+        await c.query(
+          `insert into public.devoluciones (pedido_id, tipo, estado, avisado_en, origen_aviso, repuesta_en,
+                                            reposicion_piezas)
+           values ($1, 'paquete_perdido', 'repuesta', now(), 'whatsapp', now(), '[]')`,
+          [repuesto.id],
+        );
         await c.query("set local session_replication_role = replica");
         await c.query(
           "update public.comprobantes set recibido = 250 where id = $1",
@@ -404,6 +415,7 @@ describe.skipIf(!credencialesPresentes())(
           [
             [bonif.numero, "compensación bonificacion (esperando_eleccion)"],
             [vivo.numero, "lo recibido de un pago incompleto, sin cancelar el pedido"],
+            [repuesto.numero, "paquete perdido ya repuesto, con el pedido en camino"],
           ].sort(),
         );
         expect(
