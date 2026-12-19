@@ -72,6 +72,11 @@ export interface ExtrasPedido {
   bitacora: EntradaBitacora[];
   compensaciones: CompensacionDetalle[];
   devoluciones: DevolucionDetalle[];
+  /**
+   * B5 T8 (D9): la regla que aplicó el vencimiento de la preventa (`datos.regla` del aviso
+   * `vencida:<pedido>`, la misma que mira `dar_plazo_nuevo_preventa`); null si no venció.
+   */
+  reglaVencimiento: string | null;
 }
 
 export interface ResumenAccesos {
@@ -89,7 +94,7 @@ export async function cargarExtrasPedido(
   pagoIds: string[],
 ): Promise<ExtrasPedido | null> {
   const pagos = pagoIds.length > 0 ? pagoIds : [NINGUNO];
-  const [comprobantes, avisos, bitacora, compensaciones, devoluciones] = await Promise.all([
+  const [comprobantes, avisos, bitacora, compensaciones, devoluciones, vencida] = await Promise.all([
     sb
       .from("comprobantes")
       .select("id, pago_id, ronda, estado_revision, motivo_rechazo, tipo_rechazo, faltante, recibido, revisado_en, subido_en, origen, mime, archivo_url, nota")
@@ -114,14 +119,18 @@ export async function cargarExtrasPedido(
       .eq("pedido_id", pedidoId)
       .order("creado_en"),
     sb.from("devoluciones").select("estado, pedido_item_ids").eq("pedido_id", pedidoId),
+    // Aparte de la lista de avisos (tope de 50): el del vencimiento podría quedar fuera.
+    sb.from("avisos").select("regla:datos->>regla").eq("clave_idem", `vencida:${pedidoId}`).maybeSingle(),
   ]);
   if (comprobantes.error || avisos.error || bitacora.error || compensaciones.error || devoluciones.error) return null;
+  if (vencida.error) return null;
   return {
     comprobantes: (comprobantes.data ?? []) as ComprobanteDetalle[],
     avisos: (avisos.data ?? []) as AvisoDetalle[],
     bitacora: (bitacora.data ?? []) as EntradaBitacora[],
     compensaciones: (compensaciones.data ?? []) as CompensacionDetalle[],
     devoluciones: (devoluciones.data ?? []) as DevolucionDetalle[],
+    reglaVencimiento: (vencida.data as { regla: string | null } | null)?.regla ?? null,
   };
 }
 
@@ -186,8 +195,10 @@ const CAUSA_PLAZO_NUEVO: Record<string, string> = {
  *  - después (`conPena: true`): la preventa se canceló por no liquidar (saldo cerrado por
  *    `preventa_vencida` o `mixto_vencido`) o el panel ya lo adjuntó como tardío (pedido cancelado
  *    por la preventa vencida y el saldo reabierto, o registrado y compensado), con un renglón
- *    `no_liquidado`; y no se le ofreció ya devolver lo adelantado (`SIN_PENA_PREVENTA`).
- * La regla del pedido (retener) y si sigue la pieza los decide la BD.
+ *    `no_liquidado`; el vencimiento retuvo lo adelantado (`reglaVencimiento` «retener»; con «saldo a
+ *    favor», la de omisión, no hubo pena y la RPC da SIN_PENA, D9); y no se le ofreció ya devolver
+ *    lo adelantado (`SIN_PENA_PREVENTA`).
+ * Si sigue la pieza lo decide la BD.
  */
 export function casoPlazoNuevo(
   pedido: {
@@ -204,6 +215,7 @@ export function casoPlazoNuevo(
     }[];
   },
   bitacora: { accion: string }[] = [],
+  reglaVencimiento: string | null = null,
 ): { conPena: boolean } | null {
   const saldo = pedido.pagos
     .filter((g) => g.concepto === "saldo")
@@ -213,7 +225,9 @@ export function casoPlazoNuevo(
     return { conPena: false };
   }
   const noLiquidado = pedido.pedido_items.some((i) => i.es_preventa && i.cancelacion_causa === "no_liquidado");
-  if (!noLiquidado || bitacora.some((e) => e.accion === "SIN_PENA_PREVENTA")) return null;
+  if (!noLiquidado || reglaVencimiento !== "retener" || bitacora.some((e) => e.accion === "SIN_PENA_PREVENTA")) {
+    return null;
+  }
   const vencido =
     saldo.estado === "pendiente" && ["preventa_vencida", "mixto_vencido"].includes(saldo.cerrado_motivo ?? "");
   const tardio =

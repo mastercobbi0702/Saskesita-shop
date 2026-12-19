@@ -173,7 +173,10 @@ export default async function PaginaPedidoDetalle({
   };
   const conBonificacion = esAdministradora && extras !== null && baseBonificacion(datosBonificacion, null) > 0;
   // B5 T8 (B/PV-06; T&C 6.9): «Dar plazo nuevo y avisarle», antes o después de la pena (0049 §PV-06).
-  const plazoNuevo = esAdministradora ? casoPlazoNuevo(pedido, extras?.bitacora) : null;
+  // Después de la pena, solo si el vencimiento retuvo lo adelantado (regla «retener», D9).
+  const plazoNuevo = esAdministradora
+    ? casoPlazoNuevo(pedido, extras?.bitacora, extras?.reglaVencimiento ?? null)
+    : null;
 
   return (
     <div>

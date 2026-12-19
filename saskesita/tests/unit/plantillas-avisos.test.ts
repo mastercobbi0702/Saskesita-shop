@@ -11,6 +11,7 @@ import { pesos } from "@/lib/formato";
 import { ETIQUETA_CANCELACION_PANEL, ETIQUETA_CANCELACION_PREVENTA } from "@/lib/avisos/cancelacion-panel";
 import { PLANTILLAS, TIPOS_AVISO } from "@/lib/avisos/plantillas";
 import { conFaltante } from "@/lib/avisos/faltante";
+import { conSinPena } from "@/lib/avisos/sin-pena";
 import { renderCompleto } from "../fixtures/render-aviso";
 
 const SITIO = "https://saskesitashop.com.mx";
@@ -1030,6 +1031,13 @@ describe("B5 T8 · plazo nuevo de una preventa y lo devuelto sin pena (T&C 6.9)"
     expect(t).not.toContain("$100.00");
   });
 
+  it("la bandera plazo_nuevo se evalúa antes que las ramas de B3 (contra entrega)", () => {
+    const r = saldo({ pago_id: "p1", vence_en: VENCE, plazo_nuevo: true });
+    const c = PLANTILLAS.plazo_extendido({ ...r, pedido: { ...r.pedido!, metodo_pago: "contra_entrega" } }, SITIO);
+    expect(c.asunto).toBe("Te damos un plazo nuevo para tu preventa · SK-01023");
+    expect(c.titulo).toBe("Tienes un plazo nuevo");
+  });
+
   it("plazo_extendido sin la bandera: el texto de siempre (más tiempo para subir el comprobante)", () => {
     const r = saldo({ pago_id: "p1", vence_en: VENCE });
     const c = PLANTILLAS.plazo_extendido(r, SITIO);
@@ -1079,5 +1087,69 @@ describe("B5 T8 · plazo nuevo de una preventa y lo devuelto sin pena (T&C 6.9)"
   it("compensacion_ofrecida de una preventa no liquidada sin la bandera: la causa de siempre", () => {
     const c = PLANTILLAS.compensacion_ofrecida(sinPena({ compensacion_id: "c1" }), SITIO);
     expect(c.parrafos[0]).toBe("Tu preventa se canceló porque no se liquidó a tiempo.");
+  });
+
+  // El recordatorio de los 7 y 21 días (programar_recordatorios, 0036) solo trae compensacion_id: el
+  // trabajador toma la bandera del primer ofrecimiento (comp_of:<id>) para no contradecirlo.
+  const avisosFalsos = (fila: { sin_pena: string | null } | null, error: { code: string } | null = null) => {
+    const llamadas: unknown[][] = [];
+    const sb = {
+      from: (...a: unknown[]) => {
+        llamadas.push(["from", ...a]);
+        return {
+          select: (...b: unknown[]) => {
+            llamadas.push(["select", ...b]);
+            return {
+              eq: (...c: unknown[]) => {
+                llamadas.push(["eq", ...c]);
+                return { maybeSingle: async () => ({ data: fila, error }) };
+              },
+            };
+          },
+        };
+      },
+    };
+    return { sb: sb as never, llamadas };
+  };
+  const recordatorio = (datos: Record<string, unknown>) => ({ ...sinPena(datos), tipo: "compensacion_recordatorio" });
+
+  it("compensacion_recordatorio de lo devuelto sin pena: el trabajador lo marca y dice «No aplicamos la pena…»", async () => {
+    const { sb, llamadas } = avisosFalsos({ sin_pena: "true" });
+    const r = await conSinPena(sb, recordatorio({ compensacion_id: "c1" }));
+    expect(llamadas).toEqual([
+      ["from", "avisos"],
+      ["select", "sin_pena:datos->>sin_pena"],
+      ["eq", "clave_idem", "comp_of:c1"],
+    ]);
+    expect(r.datos).toEqual({ compensacion_id: "c1", sin_pena: true });
+    const c = PLANTILLAS.compensacion_recordatorio(r, SITIO);
+    expect(c.asunto).toBe("Todavía no eliges cómo recibir tu dinero · SK-01023");
+    expect(c.parrafos[0]).toBe(
+      "No aplicamos la pena de tu preventa (cláusula 6.9): te devolvemos todo lo que adelantaste por ella.",
+    );
+    expect(c.parrafos.join(" ")).not.toContain("no se liquidó a tiempo");
+  });
+
+  it("el recordatorio de una pena de verdad, de otra causa u otro aviso: sin cambios", async () => {
+    const sinMarca = avisosFalsos({ sin_pena: null });
+    const r = recordatorio({ compensacion_id: "c1" });
+    expect(await conSinPena(sinMarca.sb, r)).toBe(r);
+    expect(await conSinPena(avisosFalsos(null).sb, r)).toBe(r);
+    expect(PLANTILLAS.compensacion_recordatorio(r, SITIO).parrafos[0]).toBe(
+      "Tu preventa se canceló porque no se liquidó a tiempo.",
+    );
+    // Sin leer la BD: otra causa, la primera oferta (ya trae la bandera) u otro tipo de aviso.
+    const nada = avisosFalsos({ sin_pena: "true" });
+    const otraCausa = { ...r, compensaciones: [{ ...r.compensaciones[0], causa: "proveedor" }] };
+    expect(await conSinPena(nada.sb, otraCausa)).toBe(otraCausa);
+    const oferta = sinPena({ compensacion_id: "c1" });
+    expect(await conSinPena(nada.sb, oferta)).toBe(oferta);
+    expect(nada.llamadas).toEqual([]);
+  });
+
+  it("si no puede leer el primer ofrecimiento lanza: el trabajador reintenta en vez de contradecirlo", async () => {
+    await expect(
+      conSinPena(avisosFalsos(null, { code: "57014" }).sb, recordatorio({ compensacion_id: "c1" })),
+    ).rejects.toThrow("sin_pena_aviso 57014");
   });
 });

@@ -251,7 +251,9 @@ export async function darPlazoNuevoPreventaAction(e: {
 }): Promise<ResultadoPanel<ResultadoPlazoNuevo>> {
   await exigirMismoOrigen();
   const nota = typeof e.nota === "string" ? e.nota.trim() : "";
-  if (!["falla_nuestra", "fuerza_mayor"].includes(e.causa) || nota.length < 5 || nota.length > 500) {
+  // Como char_length de la BD: cuenta caracteres, no unidades UTF-16.
+  const largo = [...nota].length;
+  if (!["falla_nuestra", "fuerza_mayor"].includes(e.causa) || largo < 5 || largo > 500) {
     return fallo("MOTIVO_INVALIDO");
   }
   const supabase = await createClient();

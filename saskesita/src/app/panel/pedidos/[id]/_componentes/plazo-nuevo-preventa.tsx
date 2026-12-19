@@ -14,10 +14,14 @@ const CAUSAS: { valor: Causa; etiqueta: string }[] = [
 const LISTO = "Listo: si la pieza seguía en la tienda tiene plazo nuevo; si no, le ofrecimos devolverle lo que adelantó.";
 
 /** Lo que se anuncia tras la recarga, según lo que respondió `dar_plazo_nuevo_preventa`. */
-function avisoDe(r: { ok: boolean; datos?: { resultado?: string; ya_aplicado?: boolean } }): string {
+function avisoDe(r: { ok: boolean; datos?: { resultado?: string; ya_aplicado?: boolean; monto?: number } }): string {
   if (r.datos?.ya_aplicado) return "Ya se le había ofrecido devolverle lo que adelantó: no cambió nada.";
   if (r.datos?.resultado === "sin_cambio") {
     return "Su plazo ya terminaba después del plazo nuevo: no se cambió nada ni se le avisó.";
+  }
+  // Sin pieza y con todo lo adelantado ya devuelto u ofrecido: la BD no crea compensación ni aviso.
+  if (r.datos?.resultado === "devuelto" && Number(r.datos.monto ?? 0) <= 0) {
+    return "La pieza ya no estaba y no quedaba nada por devolverle (lo que adelantó ya se le había devuelto u ofrecido): no se le mandó correo.";
   }
   return LISTO;
 }
@@ -47,7 +51,8 @@ export function PlazoNuevoPreventa({
 
   function dar() {
     const limpia = nota.trim();
-    if (limpia.length < 5) {
+    // Como char_length de la BD: cuenta caracteres, no unidades UTF-16.
+    if ([...limpia].length < 5) {
       avisar("Escribe qué pasó (mínimo 5 letras): queda en la bitácora.");
       return;
     }

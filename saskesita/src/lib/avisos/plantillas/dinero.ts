@@ -153,7 +153,7 @@ function ofrecer(r: Render, recordatorio: boolean): Contenido {
     parrafos: sinVacios([
       // B5 T8 (B/PV-06; T&C 6.9): sin pieza para el plazo nuevo, dar_plazo_nuevo_preventa (0049)
       // ofrece devolver todo lo adelantado y marca el aviso con datos.sin_pena. El recordatorio de los
-      // 7 y 21 días solo trae compensacion_id: dice la causa de siempre (riesgo menor, D3 de B5).
+      // 7 y 21 días solo trae compensacion_id: el trabajador le copia la bandera (conSinPena).
       (r.datos as { sin_pena?: boolean }).sin_pena === true
         ? "No aplicamos la pena de tu preventa (cláusula 6.9): te devolvemos todo lo que adelantaste por ella."
         : causa(c),

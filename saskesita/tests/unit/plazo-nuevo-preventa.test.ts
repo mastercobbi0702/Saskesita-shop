@@ -12,7 +12,7 @@ const dar = vi.hoisted(() =>
       ({ ok: true, datos: { ok: true, resultado: "plazo_nuevo" } }) as {
         ok: boolean;
         error?: string;
-        datos?: { ok: true; resultado?: string; ya_aplicado?: boolean };
+        datos?: { ok: true; resultado?: string; ya_aplicado?: boolean; monto?: number };
       },
   ),
 );
@@ -82,6 +82,17 @@ describe("PlazoNuevoPreventa (B5 T8)", () => {
     expect(dar).not.toHaveBeenCalled();
   });
 
+  it("cuenta letras como la BD (char_length): tres emojis no llegan a 5 aunque JS cuente 6", async () => {
+    let a = seccion();
+    (props(nota(a)).onChange as (e: unknown) => void)({ target: { value: "😀😀😀" } });
+    a = seccion();
+    pulsar(a, "Dar plazo nuevo y avisarle");
+    await esperar();
+    a = seccion();
+    expect(error(a)).toBe("Escribe qué pasó (mínimo 5 letras): queda en la bitácora.");
+    expect(dar).not.toHaveBeenCalled();
+  });
+
   it("con la causa y la nota, confirma y llama la acción; tras la recarga anuncia lo que pasó", async () => {
     let a = seccion();
     (props(radio(a, "fuerza_mayor")).onChange as () => void)();
@@ -128,6 +139,33 @@ describe("PlazoNuevoPreventa (B5 T8)", () => {
     await esperar();
     expect(Object.values(guardado).at(-1)).toBe(
       "Su plazo ya terminaba después del plazo nuevo: no se cambió nada ni se le avisó.",
+    );
+  });
+
+  /** Da el plazo con la respuesta `datos` de la BD y devuelve lo que se anuncia tras la recarga. */
+  async function anunciado(datos: { ok: true; resultado?: string; ya_aplicado?: boolean; monto?: number }) {
+    dar.mockResolvedValueOnce({ ok: true, datos });
+    let a = seccion({ conPena: true });
+    (props(nota(a)).onChange as (e: unknown) => void)({ target: { value: NOTA } });
+    a = seccion({ conPena: true });
+    pulsar(a, "Dar plazo nuevo y avisarle");
+    await esperar();
+    await esperar();
+    return Object.values(guardado).at(-1);
+  }
+
+  it("si ya se le había ofrecido devolver lo adelantado (ya_aplicado), dice que no cambió nada", async () => {
+    expect(await anunciado({ ok: true, ya_aplicado: true })).toBe(
+      "Ya se le había ofrecido devolverle lo que adelantó: no cambió nada.",
+    );
+  });
+
+  it("sin pieza y sin nada que devolverle (monto 0) no dice que le ofrecimos devolverle algo", async () => {
+    expect(await anunciado({ ok: true, resultado: "devuelto", monto: 0 })).toBe(
+      "La pieza ya no estaba y no quedaba nada por devolverle (lo que adelantó ya se le había devuelto u ofrecido): no se le mandó correo.",
+    );
+    expect(await anunciado({ ok: true, resultado: "devuelto", monto: 150 })).toBe(
+      "Listo: si la pieza seguía en la tienda tiene plazo nuevo; si no, le ofrecimos devolverle lo que adelantó.",
     );
   });
 

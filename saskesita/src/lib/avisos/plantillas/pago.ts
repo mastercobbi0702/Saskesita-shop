@@ -232,20 +232,12 @@ export const pago_de_mas: Plantilla = (r) => {
 
 export const plazo_extendido: Plantilla = (r) => {
   const vence = (r.datos as { vence_en?: string }).vence_en ?? r.pago?.vence_en ?? null;
-  // A/H4 (T&C 5.5): en contra entrega la fecha nueva es para entregar, no para subir un comprobante.
-  if (r.pedido?.metodo_pago === "contra_entrega")
-    return {
-      asunto: `Te dimos otra fecha · ${num(r)}`,
-      titulo: "Te dimos otra fecha",
-      parrafos: [
-        `Tu pedido queda apartado hasta el ${vence ? fechaHora(vence) : "plazo que ves en «Mi pedido»"} · Punto: ${r.pedido.punto_entrega ?? "el que elegiste"}. Te escribimos por WhatsApp para acordar la entrega.`,
-      ],
-    };
   // B5 T8: con dinero de menos pide solo lo que falta (regla única de B3-bis T23, como «Mi pedido»).
   const falta = Number(r.faltante_vigente ?? 0);
   const aPagar = datosParaPagar(r, falta > 0 ? falta : undefined);
   // B5 T8 (B/PV-06; T&C 6.9 «No aplicamos esta pena…» y aviso 4 «Siempre»): el plazo nuevo que da
   // la administradora a una preventa que no se pudo pagar ni cancelar por una causa ajena a la clienta.
+  // Va antes que las ramas de B3 (ajuste del maestro).
   if ((r.datos as { plazo_nuevo?: boolean }).plazo_nuevo === true)
     return {
       asunto: `Te damos un plazo nuevo para tu preventa · ${num(r)}`,
@@ -256,6 +248,15 @@ export const plazo_extendido: Plantilla = (r) => {
           `Ahora tienes hasta el ${fechaHora(vence)} para pagar ${falta > 0 ? `los ${pesos(falta)} que faltan de ` : ""}tu saldo o cancelar; después tienes 3 días de gracia.`,
         aPagar,
       ]),
+    };
+  // A/H4 (T&C 5.5): en contra entrega la fecha nueva es para entregar, no para subir un comprobante.
+  if (r.pedido?.metodo_pago === "contra_entrega")
+    return {
+      asunto: `Te dimos otra fecha · ${num(r)}`,
+      titulo: "Te dimos otra fecha",
+      parrafos: [
+        `Tu pedido queda apartado hasta el ${vence ? fechaHora(vence) : "plazo que ves en «Mi pedido»"} · Punto: ${r.pedido.punto_entrega ?? "el que elegiste"}. Te escribimos por WhatsApp para acordar la entrega.`,
+      ],
     };
   return {
     asunto: `Te dimos más tiempo para pagar · ${num(r)}`,

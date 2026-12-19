@@ -46,6 +46,10 @@ describe("darPlazoNuevoPreventaAction", () => {
     expect(
       await darPlazoNuevoPreventaAction({ pedidoId: PEDIDO, causa: "otra" as "falla_nuestra", nota: NOTA }),
     ).toEqual(invalido);
+    // Cuenta letras como char_length de la BD, no unidades de JS: tres emojis son 3, no 6.
+    expect(await darPlazoNuevoPreventaAction({ pedidoId: PEDIDO, causa: "falla_nuestra", nota: "😀😀😀" })).toEqual(
+      invalido,
+    );
     expect(sb.rpc).not.toHaveBeenCalled();
     expect(m.after).not.toHaveBeenCalled();
     expect(m.updateTag).not.toHaveBeenCalled();
@@ -72,6 +76,20 @@ describe("darPlazoNuevoPreventaAction", () => {
     expect(m.procesarAvisos).toHaveBeenCalledWith({ pedidoId: PEDIDO });
     // Sin reversa no cambió el inventario: no hay nada que revalidar.
     expect(m.updateTag).not.toHaveBeenCalled();
+  });
+
+  it("el tope de 500 también cuenta letras como la BD: 300 emojis (600 unidades de JS) sí llegan a la RPC", async () => {
+    const sb = clienteFalso({ dar_plazo_nuevo_preventa: { data: { ok: true, resultado: "sin_cambio" }, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    const nota = "😀".repeat(300);
+    expect(await darPlazoNuevoPreventaAction({ pedidoId: PEDIDO, causa: "falla_nuestra", nota })).toMatchObject({
+      ok: true,
+    });
+    expect(sb.rpc).toHaveBeenCalledWith("dar_plazo_nuevo_preventa", {
+      p_pedido_id: PEDIDO,
+      p_causa: "falla_nuestra",
+      p_nota: nota,
+    });
   });
 
   it("si revirtió la pena (la pieza se apartó otra vez) revalida el catálogo", async () => {

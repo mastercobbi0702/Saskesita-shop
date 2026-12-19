@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 
 import { conFaltante } from "@/lib/avisos/faltante";
+import { conSinPena } from "@/lib/avisos/sin-pena";
 import { PLANTILLAS, type TipoAviso } from "@/lib/avisos/plantillas";
 import { componer, type Render } from "@/lib/avisos/plantillas/componer";
 import { tokenDeAviso } from "@/lib/avisos/token-aviso";
@@ -77,7 +78,8 @@ async function enviarUno(sb: Cliente, aviso: Aviso): Promise<Resultado> {
   try {
     // B3-bis T23: con dinero de menos, el rechazo y los recordatorios piden solo lo que falta.
     // Antes de registrar el enlace: si no se puede leer, no queda nada a medias.
-    const conLoQueFalta = await conFaltante(sb, render);
+    // B5 T8: el recordatorio de lo devuelto «sin pena» (0049) lo dice igual que el primer ofrecimiento.
+    const conLoQueFalta = await conSinPena(sb, await conFaltante(sb, render));
     // B4 T5: igual con las fotos del daño (si falta una, se reintenta sin registrar el enlace).
     const adjuntos = await fotosDelDano(sb, aviso, render);
     let enlace: string | null = null;

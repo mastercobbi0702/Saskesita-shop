@@ -15,9 +15,10 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { conFaltante } from "@/lib/avisos/faltante";
+import { conSinPena } from "@/lib/avisos/sin-pena";
 import { PLANTILLAS } from "@/lib/avisos/plantillas";
 import { pesos, type Render } from "@/lib/avisos/plantillas/componer";
-import { casoPlazoNuevo } from "@/lib/datos/pedido-detalle-admin";
+import { cargarExtrasPedido, casoPlazoNuevo } from "@/lib/datos/pedido-detalle-admin";
 import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { compensacionesDe, type Comp } from "../helpers/compensaciones";
 import { credencialesPresentes } from "../helpers/entorno";
@@ -800,7 +801,10 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
 
   // ── B5 T8 · lo que leen la clienta y el panel ───────────────────────────────
 
-  /** El pedido como lo lee el detalle del panel (obtenerPedido + la bitácora de cargarExtrasPedido). */
+  /**
+   * El pedido como lo lee el detalle del panel: obtenerPedido, más la bitácora y la regla del
+   * vencimiento que trae cargarExtrasPedido con la sesión de la administradora.
+   */
   async function comoElPanel(pedidoId: string) {
     const [pd] = await sql<{ estado: string; cancelado_origen: string | null }>(
       "select estado, cancelado_origen from public.pedidos where id = $1",
@@ -811,6 +815,7 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
       [pedidoId],
     );
     const pagos = await sql<{
+      id: string;
       concepto: string;
       estado: string;
       creado_en: string;
@@ -818,25 +823,25 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
       cerrado_en: string | null;
       cerrado_motivo: string | null;
     }>(
-      `select concepto, estado, creado_en::text, vence_en::text, cerrado_en::text, cerrado_motivo
+      `select id::text, concepto, estado, creado_en::text, vence_en::text, cerrado_en::text, cerrado_motivo
          from public.pagos where pedido_id = $1`,
       [pedidoId],
     );
-    const bitacoraPanel = await sql<{ accion: string }>(
-      `select accion from public.auditoria_pedidos
-        where registro_id = $1 or registro_id in (select id from public.pagos where pedido_id = $1)`,
-      [pedidoId],
-    );
-    return casoPlazoNuevo({ ...pd, pedido_items, pagos }, bitacoraPanel);
+    const extras = await cargarExtrasPedido(jefa.sb, pedidoId, pagos.map((g) => g.id));
+    expect(extras, "el detalle carga sus extras").not.toBeNull();
+    return casoPlazoNuevo({ ...pd, pedido_items, pagos }, extras!.bitacora, extras!.reglaVencimiento);
   }
 
-  /** El correo del aviso con esa clave: el render de la BD, más lo que falta que agrega el trabajador. */
+  /**
+   * El correo del aviso con esa clave: el render de la BD, más lo que agrega el trabajador (lo que
+   * falta y la bandera «sin pena» del recordatorio).
+   */
   async function correo(clave: string) {
     const [f] = await sql<{ render: Render }>(
       "select public._render_aviso(a) as render from public.avisos a where a.clave_idem = $1",
       [clave],
     );
-    const r = await conFaltante(admin(), f.render);
+    const r = await conSinPena(admin(), await conFaltante(admin(), f.render));
     return { r, c: PLANTILLAS[r.tipo as keyof typeof PLANTILLAS](r, "https://saskesitashop.com.mx") };
   }
 
@@ -871,5 +876,26 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     );
     expect(c.parrafos.join(" ")).not.toContain("no se liquidó a tiempo");
     expect(await comoElPanel(x.p.id), "ya se le ofreció devolver lo adelantado").toBeNull();
+
+    // El recordatorio de los 7 días, como lo encola programar_recordatorios (solo compensacion_id):
+    // no contradice al primer correo.
+    const clave = `comp_rec:${r.compensacion_id}:7`;
+    await sql(
+      `select public._encolar_aviso($1, 'compensacion_recordatorio', 'clienta',
+                jsonb_build_object('compensacion_id', $2::uuid), $3, now() + interval '7 days')`,
+      [x.p.id, r.compensacion_id, clave],
+    );
+    const rec = await correo(clave);
+    expect(rec.c.asunto).toMatch(/^Todavía no eliges cómo recibir tu dinero · /);
+    expect(rec.c.parrafos[0]).toBe(
+      "No aplicamos la pena de tu preventa (cláusula 6.9): te devolvemos todo lo que adelantaste por ella.",
+    );
+    expect(rec.c.parrafos.join(" ")).not.toContain("no se liquidó a tiempo");
+  }, 180_000);
+
+  it("T8·3 · con la regla «saldo a favor» no hubo pena: el panel no ofrece el botón (la RPC daría SIN_PENA)", async () => {
+    const x = await conPena({ regla: "saldo_a_favor" });
+    expect(await comoElPanel(x.p.id)).toBeNull();
+    expect(codigoDe(await plazoNuevo(jefa, x.p.id))).toBe("SIN_PENA");
   }, 180_000);
 });

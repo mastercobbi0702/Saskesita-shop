@@ -282,9 +282,11 @@ describe("resumirAccesos", () => {
 
 // B5 T8 (B/PV-06; T&C 6.9): cuándo el detalle ofrece «Dar plazo nuevo y avisarle». El mismo criterio
 // que dar_plazo_nuevo_preventa (0049): antes de la pena (saldo abierto con su plazo) o después (la
-// preventa se canceló por no liquidar, también si el panel ya lo adjuntó como tardío). La regla del
-// pedido (retener) y la pieza las decide la BD.
+// preventa se canceló por no liquidar, también si el panel ya lo adjuntó como tardío) solo si el
+// vencimiento retuvo lo adelantado (regla «retener» en el aviso vencida:<pedido>, D9). Si sigue la
+// pieza lo decide la BD.
 describe("casoPlazoNuevo (B5 T8)", () => {
+  const R = "retener";
   const saldo = (cambios: Record<string, unknown> = {}) => ({
     concepto: "saldo",
     estado: "pendiente",
@@ -320,24 +322,37 @@ describe("casoPlazoNuevo (B5 T8)", () => {
 
   it("después de la pena: saldo cerrado por la preventa vencida (o el mixto) y un renglón no liquidado", () => {
     expect(
-      casoPlazoNuevo(pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, vencido(), "no_liquidado")),
+      casoPlazoNuevo(pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, vencido(), "no_liquidado"), [], R),
     ).toEqual({ conPena: true });
-    expect(casoPlazoNuevo(pedido({ estado: "pagado" }, vencido("mixto_vencido"), "no_liquidado"))).toEqual({
+    expect(casoPlazoNuevo(pedido({ estado: "pagado" }, vencido("mixto_vencido"), "no_liquidado"), [], R)).toEqual({
       conPena: true,
     });
     // Sin renglón no liquidado, o cerrado por otra causa: no.
-    expect(casoPlazoNuevo(pedido({ estado: "cancelado" }, vencido(), "proveedor"))).toBeNull();
-    expect(casoPlazoNuevo(pedido({ estado: "cancelado" }, vencido("plazo"), "no_liquidado"))).toBeNull();
+    expect(casoPlazoNuevo(pedido({ estado: "cancelado" }, vencido(), "proveedor"), [], R)).toBeNull();
+    expect(casoPlazoNuevo(pedido({ estado: "cancelado" }, vencido("plazo"), "no_liquidado"), [], R)).toBeNull();
+  });
+
+  it("con la regla «saldo a favor» (la de omisión) o sin el aviso del vencimiento no hubo pena: no (SIN_PENA, D9)", () => {
+    const vencida = pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, vencido(), "no_liquidado");
+    const tardia = pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, [anticipo, saldo()], "no_liquidado");
+    const mixto = pedido({ estado: "pagado" }, vencido("mixto_vencido"), "no_liquidado");
+    for (const p of [vencida, tardia, mixto]) {
+      expect(casoPlazoNuevo(p, [], "saldo_a_favor")).toBeNull();
+      expect(casoPlazoNuevo(p, [], null)).toBeNull();
+      expect(casoPlazoNuevo(p)).toBeNull();
+    }
+    // Antes de la pena la regla no importa: todavía no se aplicó ninguna.
+    expect(casoPlazoNuevo(pedido(), [], "saldo_a_favor")).toEqual({ conPena: false });
   });
 
   it("tardío: el panel reabrió el saldo (o lo registró y compensó) con el pedido cancelado por la preventa vencida", () => {
     const tardio = (s: ReturnType<typeof saldo>) =>
-      casoPlazoNuevo(pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, [anticipo, s], "no_liquidado"));
+      casoPlazoNuevo(pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, [anticipo, s], "no_liquidado"), [], R);
     expect(tardio(saldo())).toEqual({ conPena: true });
     expect(tardio(saldo({ estado: "aprobado" }))).toEqual({ conPena: true });
     // Cancelado por otra causa no es la pena de la preventa.
     expect(
-      casoPlazoNuevo(pedido({ estado: "cancelado", cancelado_origen: "plazo" }, [anticipo, saldo()], "no_liquidado")),
+      casoPlazoNuevo(pedido({ estado: "cancelado", cancelado_origen: "plazo" }, [anticipo, saldo()], "no_liquidado"), [], R),
     ).toBeNull();
   });
 
@@ -348,8 +363,8 @@ describe("casoPlazoNuevo (B5 T8)", () => {
 
   it("si ya se le ofreció devolver lo adelantado (SIN_PENA_PREVENTA en la bitácora), ya no", () => {
     const p = pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, vencido(), "no_liquidado");
-    expect(casoPlazoNuevo(p, [{ accion: "PLAZO_NUEVO_PREVENTA" }])).toEqual({ conPena: true });
-    expect(casoPlazoNuevo(p, [{ accion: "SIN_PENA_PREVENTA" }])).toBeNull();
+    expect(casoPlazoNuevo(p, [{ accion: "PLAZO_NUEVO_PREVENTA" }], R)).toEqual({ conPena: true });
+    expect(casoPlazoNuevo(p, [{ accion: "SIN_PENA_PREVENTA" }], R)).toBeNull();
   });
 });
 
