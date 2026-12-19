@@ -33,6 +33,27 @@ export async function textoDe(id: string): Promise<string> {
   return ((await r.json()) as { Text: string }).Text;
 }
 
+/**
+ * B4-bis T19: espera el correo más reciente de `para` con el asunto exacto `asunto` y devuelve su
+ * texto plano. Falla si no llega en `ms`.
+ */
+export async function esperarCorreo(para: string, asunto: string, ms = 30_000): Promise<string> {
+  const hasta = Date.now() + ms;
+  for (;;) {
+    const correo = (await correosPara(para)).find((c) => c.Subject === asunto);
+    if (correo) return textoDe(correo.ID);
+    if (Date.now() > hasta) throw new Error(`No llegó «${asunto}» a ${para} en Mailpit`);
+    await new Promise((listo) => setTimeout(listo, 500));
+  }
+}
+
+/** B4-bis T19: el código de 6 dígitos del correo más reciente de `para` con ese asunto. */
+export async function codigoDelCorreo(para: string, asunto: string): Promise<string> {
+  const codigo = (await esperarCorreo(para, asunto)).match(/Tu código es: (\d{6})/)?.[1];
+  if (!codigo) throw new Error(`«${asunto}» no trae el código`);
+  return codigo;
+}
+
 /** Borra los correos de `para` (las corridas no se ensucian entre sí). */
 export async function borrarCorreosPara(para: string): Promise<void> {
   await fetch(`${urlMailpit()}/api/v1/search?query=${encodeURIComponent(`to:"${para}"`)}`, { method: "DELETE" });

@@ -9,8 +9,9 @@
  *     entregado vivos (con la tienda apagada nacerían descartados). En «Mi pedido»,
  *     «Puedes devolverlo hasta el …» con `_devolver_hasta(entregado_en)`.
  *  2. Pedido enviado: la clienta pulsa «Ya lo recibí» en «Mi pedido». En la base:
- *     `entregado` con `entregado_en` y sin aviso `entregado` (`confirmar_recibido` pone
- *     `aviso_especifico`: la clienta ya lo sabe).
+ *     `entregado` con `entregado_en` y sin aviso `entregado`, ni vivo ni descartado
+ *     (`confirmar_recibido` pone `aviso_especifico='on'`: la clienta ya lo sabe). «Mi pedido»
+ *     marca «Entregado» como el paso actual, con su fecha, y dice hasta cuándo devolverlo (B4-bis T19).
  * La bandeja de avisos queda en pausa (encenderTienda): no se manda ningún correo.
  *   PRUEBA_ENCENDIDO=1 CRON_SECRET=<desechable> RESEND_API_KEY= \
  *     npx playwright test -c playwright.fase7a.config.ts --project=encendido --workers 1 \
@@ -192,11 +193,21 @@ test.describe("E2E · el camino del panel hasta «Entregado» y «Ya lo recibí�
     expect(fin.entregado_en).not.toBeNull();
     expect(fin.reciente, "entregado_en dentro del último minuto").toBe(true);
     expect((await avisosVivos(p.id)).entregado, "confirmar_recibido no encola el aviso").toBeUndefined();
+    // B4-bis T19: con `aviso_especifico='on'` el aviso «entregado» ni siquiera nace (ni vivo ni descartado).
+    const [{ entregados }] = await consultaPg<{ entregados: number }>(
+      "select count(*)::int as entregados from public.avisos where pedido_id = $1 and tipo = 'entregado'",
+      [p.id],
+    );
+    expect(entregados, "ningún aviso «entregado», ni descartado").toBe(0);
     // El refresco de «Mi pedido»: ya sin el botón y con hasta cuándo puede devolverlo.
     await expect(principal).toContainText(`Puedes devolverlo hasta el ${fechaHoraCentro(fin.hasta!.toISOString())}`, {
       timeout: 15_000,
     });
     await expect(principal.getByRole("button", { name: "Ya lo recibí" })).toHaveCount(0);
+    // B4-bis T19: la línea de tiempo marca «Entregado» como el paso actual, con su fecha.
+    const paso = principal.locator('[aria-current="step"]');
+    await expect(paso).toContainText("Entregado");
+    await expect(paso.locator("time")).toHaveCount(1);
     await contexto.close();
   });
 });
