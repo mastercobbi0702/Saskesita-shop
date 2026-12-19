@@ -12,6 +12,12 @@
  *  3. F6/9 y F6/11 · la devolución rechazada: la clienta pide devolver («Recibimos tu solicitud de
  *     devolución»; a la tienda, «La clienta quiere devolver piezas»), el panel pulsa «Rechazar»
  *     («No pudimos aceptar tu devolución») y «Mi pedido» dice por qué.
+ *  4. F5/3 · la clienta con cuenta, con su sesión iniciada, elige saldo a favor sin código: se emite
+ *     al momento («Tienes saldo a favor») y lo ve en «Mis preventas y saldo».
+ * B5 T13 (8 y 9): las cifras y las fechas de los correos se comparan con lo esperado, calculado aparte
+ * (no con lo que guardó la base); cada correo sale una sola vez; FX-01/12 (lo que ve la clienta en «Mi
+ * pedido» antes y después de que la tienda le transfiere el reembolso) y F5/3, por pantalla. La spec se
+ * salta si `RESEND_API_KEY` no viene vacía en la orden: así nunca manda correos reales.
  * La bandeja de avisos queda en pausa (encenderTienda) salvo mientras corre cada caso: entonces los
  * avisos salen al Mailpit de la pila (playwright.config.ts pone CORREO_PRUEBA_MAILPIT con
  * PRUEBA_ENCENDIDO=1 y sin clave de Resend) y los de la tienda van a un correo de prueba.
@@ -24,7 +30,7 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { formatearInstante } from "../src/lib/fechas";
 import { fechaDia } from "../src/lib/plazos/formato";
-import { nuevoContexto } from "./helpers/acceso";
+import { entrarPorPantalla, nuevoContexto } from "./helpers/acceso";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "./helpers/clientes";
 import { apagarTienda, encenderTienda, PROVEEDOR_PRUEBA } from "./helpers/encendido";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
@@ -112,6 +118,12 @@ test.describe("E2E · los correos de la postventa con la tienda encendida (B4-bi
     "Solo con PRUEBA_ENCENDIDO=1, Supabase local y CRON_SECRET.",
   );
   test.skip(!HAY_SESION_ADMIN, "Sin sesión de admin (auth.setup): se omite.");
+  // B5 T13 (8): nunca correos reales. Sin `RESEND_API_KEY=` (vacía) en la orden, el servidor de prueba
+  // tomaría la clave del .env.local y la bandeja abierta mandaría correos de verdad.
+  test.skip(
+    process.env.RESEND_API_KEY !== "",
+    "Pon RESEND_API_KEY= (vacía) en la orden: así los correos van al Mailpit de la pila y nunca salen de verdad.",
+  );
 
   let jefa: UsuarioPrueba;
   test.beforeAll(async () => {
@@ -239,8 +251,13 @@ test.describe("E2E · los correos de la postventa con la tienda encendida (B4-bi
           [compensacionId],
         )
       )[0];
-    const monto = (await compensacion()).monto_de_pago;
+    // B5 T13 (8): lo esperado se calcula aparte. La tienda canceló antes de enviar: devuelve todo lo pagado.
+    const [{ total: monto }] = await consultaPg<{ total: number }>(
+      "select total::float8 as total from public.pedidos where id = $1",
+      [p.id],
+    );
     expect(monto).toBeGreaterThan(0);
+    expect((await compensacion()).monto_de_pago).toBe(monto);
 
     await borrarCorreosPara(p.email);
     await borrarCorreosPara(TIENDA);
@@ -273,19 +290,35 @@ test.describe("E2E · los correos de la postventa con la tienda encendida (B4-bi
         const c = await compensacion();
         expect(c.monto_transferir).toBe(monto);
         expect(c.cuentas).toBe(1);
+        // B5 T13 (8): el plazo se calcula aparte (5 días hábiles desde que eligió, o desde que se puede
+        // transferir si es después), como la prueba 3; no se lee de transferir_antes_de.
+        const [{ antes }] = await consultaPg<{ antes: Date }>(
+          `select public._mas_dias_habiles(greatest(c.elegido_en, c.disponible_desde), 5, true) as antes
+             from public.compensaciones c where c.id = $1`,
+          [compensacionId],
+        );
+        expect(new Date(c.transferir_antes_de!).getTime()).toBe(new Date(antes).getTime());
         const texto = await esperarCorreo(p.email, `Registramos tu reembolso · ${p.numero}`);
         expect(texto).toContain(`Te transferiremos ${mxn(monto)} a la CLABE terminada en 7899.`);
-        expect(texto).toContain(`Lo hacemos a más tardar el ${fecha(c.transferir_antes_de!)}.`);
+        expect(texto).toContain(`Lo hacemos a más tardar el ${fecha(antes)}.`);
         // La tienda canceló por una causa suya (T&C 9.1 a): la bonificación sigue a su alcance (Política 3.3).
         expect(texto).toContain(BONIFICACION);
         expect(texto).toContain("Si no fuiste tú, avísanos.");
         expect(texto).not.toContain(CLABE_PRUEBA);
         const tienda = await esperarCorreo(TIENDA, `Reembolso por transferir · ${p.numero}`);
         expect(tienda).toContain(`Transferir ${mxn(monto)} a la CLABE terminada en 7899.`);
-        expect(tienda).toContain(`Plazo: ${fecha(c.transferir_antes_de!)} (5 días hábiles).`);
+        expect(tienda).toContain(`Plazo: ${fecha(antes)} (5 días hábiles).`);
         expect(tienda).not.toContain(CLABE_PRUEBA);
         await expect.poll(() => enviados(p.id, "reembolso_registrado")).toBe(1);
         await expect.poll(() => enviados(p.id, "tienda_reembolso_por_transferir")).toBe(1);
+      });
+
+      await test.step("2b. FX-01/12 · «Mi pedido» mientras está por transferir: todavía puede pasarlo a saldo a favor", async () => {
+        const principal = await abrirMiPedido(clienta, p);
+        await expect(principal).toContainText("Tu pedido está cancelado.");
+        await expect(principal.getByRole("heading", { name: "¿Prefieres saldo a favor?" })).toBeVisible();
+        await expect(principal).toContainText(`Como saldo a favor recibirías ${mxn(monto)}.`);
+        await expect(principal.getByRole("radio", { name: "Reembolso a mi cuenta bancaria" })).toHaveCount(0);
       });
 
       await test.step("3. El panel lo marca transferido: «Te devolvimos tu dinero»", async () => {
@@ -301,6 +334,17 @@ test.describe("E2E · los correos de la postventa con la tienda encendida (B4-bi
         expect(texto).toContain(`Te transferimos ${mxn(monto)} a la CLABE terminada en 7899.`);
         expect(texto).toContain("Referencia: BNET0T19REEMB.");
         await expect.poll(() => enviados(p.id, "reembolso_transferido")).toBe(1);
+      });
+
+      await test.step("3b. FX-01/12 · «Mi pedido» después de la transferencia: ya no hay nada que elegir ni que cambiar", async () => {
+        const principal = await abrirMiPedido(clienta, p);
+        await expect(principal.locator('[aria-current="step"]')).toContainText("Cancelado");
+        await expect(principal).toContainText("Tu pedido está cancelado.");
+        // T&C 10.7: «puedes cambiar a saldo a favor mientras no te lo hayamos transferido».
+        await expect(principal.getByRole("heading", { name: "¿Prefieres saldo a favor?" })).toHaveCount(0);
+        await expect(principal.getByRole("radio", { name: "Reembolso a mi cuenta bancaria" })).toHaveCount(0);
+        await expect(principal.getByRole("radio", { name: "Saldo a favor en la tienda" })).toHaveCount(0);
+        await expect(principal.getByRole("button", { name: "Cancelar mi compra" })).toHaveCount(0);
       });
 
       await test.step("4. El banco la rechazó: «Reabrir» borra la CLABE y avisa «Tu banco rechazó la transferencia»", async () => {
@@ -331,6 +375,15 @@ test.describe("E2E · los correos de la postventa con la tienda encendida (B4-bi
         // El panel la vuelve a mostrar esperando su elección.
         await page.goto(`/panel/reembolsos?pestana=esperando-eleccion&pedido=${p.id}`);
         await expect(tarjetaDe(page, p.numero)).toContainText("Esperando su elección");
+        // B5 T13 (8): hasta aquí, cada correo salió una sola vez (el paso 5 borra los de la clienta).
+        for (const asunto of [
+          `Tu código para confirmar tu elección del pedido ${p.numero}`,
+          `Registramos tu reembolso · ${p.numero}`,
+          `Te devolvimos tu dinero · ${p.numero}`,
+          `Tu banco rechazó la transferencia · ${p.numero}`,
+        ])
+          expect(await cuantos(p.email, asunto), asunto).toBe(1);
+        expect(await cuantos(TIENDA, `Reembolso por transferir · ${p.numero}`)).toBe(1);
       });
 
       await test.step("5. La clienta pasa a saldo a favor en «Mi pedido»: «Tienes saldo a favor»", async () => {
@@ -354,19 +407,25 @@ test.describe("E2E · los correos de la postventa con la tienda encendida (B4-bi
              from public.saldos_a_favor s join public.compensaciones c on c.saldo_id = s.id where c.id = $1`,
           [compensacionId, cuenta.clienteId],
         );
-        expect(s).toMatchObject({ monto: c.monto_credito, cuenta: true });
-        expect(c.monto_credito).toBeGreaterThanOrEqual(monto);
-        const texto = await esperarCorreo(p.email, `Tienes saldo a favor · ${p.numero}`);
-        expect(texto).toContain(`Te dimos ${mxn(c.monto_credito!)} de saldo a favor.`);
-        expect(texto).toContain("Lo usas al pagar un pedido con tu sesión iniciada, marcando «Usar mi saldo a favor».");
-        expect(texto).toContain(
-          s.expira_en ? `Vale hasta el ${fechaDia(s.expira_en)}. Te lo recordamos 30 días antes.` : "No caduca.",
+        // B5 T13 (8): igual al monto esperado (sin bono: la cancelación no es por retraso) y el correo,
+        // contra lo esperado. El saldo que nace de dinero vale un año desde hoy (hora del Centro).
+        expect(c.monto_credito).toBe(monto);
+        const [{ vence }] = await consultaPg<{ vence: string }>(
+          "select (((now() at time zone 'America/Mexico_City')::date + interval '1 year')::date)::text as vence",
         );
+        expect(s).toEqual({ monto, expira_en: vence, cuenta: true });
+        const texto = await esperarCorreo(p.email, `Tienes saldo a favor · ${p.numero}`);
+        expect(texto).toContain(`Te dimos ${mxn(monto)} de saldo a favor.`);
+        expect(texto).toContain("Lo usas al pagar un pedido con tu sesión iniciada, marcando «Usar mi saldo a favor».");
+        expect(texto).toContain(`Vale hasta el ${fechaDia(vence)}. Te lo recordamos 30 días antes.`);
         expect(texto).toContain(BONIFICACION);
         await expect.poll(() => enviados(p.id, "credito_emitido")).toBe(1);
         // Ya no hay nada por elegir en «Mi pedido».
         await clienta.reload();
         await expect(principal.getByRole("radio", { name: "Saldo a favor en la tienda" })).toHaveCount(0);
+        // B5 T13 (8): cada correo de este paso, una sola vez.
+        expect(await cuantos(p.email, `Tu código para confirmar tu elección del pedido ${p.numero}`)).toBe(1);
+        expect(await cuantos(p.email, `Tienes saldo a favor · ${p.numero}`)).toBe(1);
       });
     } finally {
       await cerrarBandeja();
@@ -469,6 +528,105 @@ test.describe("E2E · los correos de la postventa con la tienda encendida (B4-bi
         );
         await expect(caja).toContainText(PROFECO);
         await expect(principal).not.toContainText("nota interna T19");
+      });
+
+      await test.step("6. Cada correo salió una sola vez (B5 T13)", async () => {
+        for (const asunto of [
+          `Tu código para cancelar o devolver tu compra ${p.numero}`,
+          `Recibimos tu solicitud de devolución · ${p.numero}`,
+          `No pudimos aceptar tu devolución · ${p.numero}`,
+        ])
+          expect(await cuantos(p.email, asunto), asunto).toBe(1);
+        expect(await cuantos(TIENDA, `La clienta quiere devolver piezas · ${p.numero}`)).toBe(1);
+      });
+    } finally {
+      await cerrarBandeja();
+      await contexto.close();
+    }
+  });
+
+  // B5 T13 (9) · F5/3: con su sesión iniciada no se pide código para el saldo a favor (solo el reembolso
+  // lo pide siempre, atado a la CLABE): se emite al momento, en su cuenta.
+  test("F5/3 · con su sesión elige saldo a favor sin código: se emite al momento y lo ve en su cuenta", async ({
+    browser,
+  }) => {
+    test.setTimeout(300_000);
+    const cuenta = await crearUsuario();
+    const p = await pedidoPagado(350, cuenta);
+    const r = await jefa.sb.rpc("cancelar_pedido_panel", {
+      p_pedido_id: p.id,
+      p_motivo: "danada_antes_envio",
+      p_destino: "ofrecer_eleccion",
+    });
+    expect(r.error, r.error?.message).toBeNull();
+    const compensacionId = (r.data as { compensacion_id?: string } | null)?.compensacion_id ?? "";
+    expect(compensacionId).not.toBe("");
+    // Lo esperado, aparte: la tienda canceló antes de enviar y devuelve todo lo pagado, sin bono.
+    const [{ total }] = await consultaPg<{ total: number }>(
+      "select total::float8 as total from public.pedidos where id = $1",
+      [p.id],
+    );
+    const [{ vence }] = await consultaPg<{ vence: string }>(
+      "select (((now() at time zone 'America/Mexico_City')::date + interval '1 year')::date)::text as vence",
+    );
+
+    await borrarCorreosPara(p.email);
+    const contexto = await nuevoContexto(browser);
+    await abrirBandeja();
+    try {
+      const clienta = await contexto.newPage();
+      await entrarPorPantalla(clienta, cuenta.email, cuenta.password);
+
+      await test.step("1. En el detalle de su pedido elige «Saldo a favor en la tienda» y no se le pide código", async () => {
+        await clienta.goto(`/cuenta/pedidos/${p.numero}`);
+        const principal = clienta.getByRole("main");
+        await expect(principal).toContainText(`Tienes ${mxn(total)} a tu favor por la cancelación de tu pedido pagado`);
+        await principal.getByRole("radio", { name: "Saldo a favor en la tienda" }).check();
+        await principal.getByRole("button", { name: "Continuar" }).click();
+        await expect
+          .poll(
+            async () =>
+              (
+                await consultaPg<{ estado: string }>("select estado from public.compensaciones where id = $1", [
+                  compensacionId,
+                ])
+              )[0].estado,
+            { timeout: 15_000 },
+          )
+          .toBe("credito_emitido");
+        await expect(principal.getByLabel("Código de 6 dígitos")).toHaveCount(0);
+        await expect(principal.getByRole("radio", { name: "Saldo a favor en la tienda" })).toHaveCount(0);
+        const [{ codigos }] = await consultaPg<{ codigos: number }>(
+          "select count(*)::int as codigos from public.codigos_acceso where pedido_id = $1 and proposito = 'confirmar_compensacion'",
+          [p.id],
+        );
+        expect(codigos).toBe(0);
+      });
+
+      await test.step("2. El saldo nace en su cuenta, por lo esperado y con un año de vigencia", async () => {
+        const [s] = await consultaPg<{ monto: number; expira_en: string | null; cuenta: boolean; credito: number }>(
+          `select s.monto::float8 as monto, s.expira_en::text as expira_en, s.cliente_id = $2 as cuenta,
+                  c.monto_credito::float8 as credito
+             from public.saldos_a_favor s join public.compensaciones c on c.saldo_id = s.id where c.id = $1`,
+          [compensacionId, cuenta.clienteId],
+        );
+        expect(s).toEqual({ monto: total, expira_en: vence, cuenta: true, credito: total });
+      });
+
+      await test.step("3. «Tienes saldo a favor» le llega una vez, sin correo de código", async () => {
+        const texto = await esperarCorreo(p.email, `Tienes saldo a favor · ${p.numero}`);
+        expect(texto).toContain(`Te dimos ${mxn(total)} de saldo a favor.`);
+        expect(texto).toContain(`Vale hasta el ${fechaDia(vence)}. Te lo recordamos 30 días antes.`);
+        await expect.poll(() => enviados(p.id, "credito_emitido")).toBe(1);
+        expect(await cuantos(p.email, `Tienes saldo a favor · ${p.numero}`)).toBe(1);
+        expect(await cuantos(p.email, `Tu código para confirmar tu elección del pedido ${p.numero}`)).toBe(0);
+      });
+
+      await test.step("4. Lo ve en «Mis preventas y saldo» de su cuenta", async () => {
+        await clienta.goto("/cuenta/preventas");
+        const principal = clienta.getByRole("main");
+        await expect(principal).toContainText("Saldo a favor disponible");
+        await expect(principal).toContainText(`${mxn(total)} · Vence el ${fechaDia(vence)}`);
       });
     } finally {
       await cerrarBandeja();

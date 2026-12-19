@@ -90,12 +90,20 @@ export function RegistrarBonificacion({
       avisar("Elige el supuesto de la bonificación.");
       return;
     }
-    const cantidad = Number(monto);
+    let cantidad = Number(monto);
     // B4-bis T18b: lo que siga escrito sin salir del campo (enviar con Enter) va ya topado.
-    const itemIds = idsDePiezas(datos.renglones, {
-      ...piezas,
-      ...Object.fromEntries(datos.renglones.filter((r) => r.id in crudo).map((r) => [r.id, topar(r, crudo[r.id])])),
-    });
+    // B5 T13 (4): y, como al salir del campo, si cambia las piezas el monto vuelve al 20 % de la base
+    // nueva (antes se mandaba el de las piezas de antes y la BD respondía BONIFICACION_FUERA_DE_RANGO).
+    const escritos = datos.renglones.filter((r) => r.id in crudo);
+    const nuevas = { ...piezas, ...Object.fromEntries(escritos.map((r) => [r.id, topar(r, crudo[r.id])])) };
+    if (escritos.length > 0) {
+      setCrudo({});
+      if (escritos.some((r) => nuevas[r.id] !== piezas[r.id])) {
+        elegir(nuevas);
+        cantidad = Number(minimoBonificacion(baseBonificacion(datos, idsDePiezas(datos.renglones, nuevas))).toFixed(2));
+      }
+    }
+    const itemIds = idsDePiezas(datos.renglones, nuevas);
     ejecutar(
       async () => {
         const r = await registrarBonificacionPedidoAction({

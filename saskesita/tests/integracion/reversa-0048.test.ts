@@ -15,7 +15,7 @@
  * reversa → H0. No corre con un paquete por volver, con dinero registrado con
  * la 0048 (bonificación o «pago incompleto» vivos, un descuento por daño, lo
  * recibido de un pago incompleto en un pedido sin cancelar), con un paquete
- * perdido ya repuesto en un pedido en camino (B4-bis T18b: la función de antes
+ * perdido ya repuesto en un pedido sin entregar (B4-bis T18b: la función de antes
  * no conoce REPOSICION_HECHA), si con las funciones de antes la bolsa de un
  * pedido queda negativa, ni si la 0049 sigue aplicada (las demás pruebas la
  * quitan antes con sin0049, en la misma transacción). Corre todo DENTRO de una transacción que se deshace.
@@ -50,7 +50,8 @@ const A0047 = "0047_pagos_comprobantes.sql";
 const REDEFINIDAS: { firma: string; archivo: string; enArchivo?: string }[] = [
   // B4-bis T16: el bloque del retraso solo en la primera elección (cambiar a saldo a favor, T&C 10.7).
   {
-    firma: "_aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)",
+    firma:
+      "_aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)",
     archivo: A0046,
   },
   { firma: "_bolsa(uuid)", archivo: A0036 },
@@ -545,14 +546,20 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
     await enTransaccion(async (c) => {
       await sin0049(c);
       await sinDatosDe0048(c);
-      const p = await sembrarPedido(c, { estado: "pendiente_pago", pagos: [{ estado: "pendiente" }] });
+      const p = await sembrarPedido(c, {
+        estado: "pendiente_pago",
+        pagos: [{ estado: "pendiente" }],
+      });
       const { rows } = await c.query<{ id: string }>(
         "insert into public.comprobantes (pago_id, archivo_url) values ($1, $2) returning id",
         [p.pagoIds[0], `t15/reversa/${p.pagoIds[0]}.png`],
       );
       // Sin triggers: así lo deja el rechazo por «monto incompleto» (_comprobantes_recibido).
       await c.query("set local session_replication_role = replica");
-      await c.query("update public.comprobantes set recibido = 250 where id = $1", [rows[0].id]);
+      await c.query(
+        "update public.comprobantes set recibido = 250 where id = $1",
+        [rows[0].id],
+      );
       await c.query("set local session_replication_role = origin");
       expect(await errorSql(c, REVERSA)).toMatch(
         /Hay 1 pedido\(s\) sin cancelar con lo recibido de un pago incompleto/,
@@ -561,7 +568,10 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
 
       // Cancelado, ya se le ofreció (y la guarda del dinero lo ve si sigue vivo): no lo detiene esta.
       await c.query("set local session_replication_role = replica");
-      await c.query("update public.pedidos set estado = 'cancelado' where id = $1", [p.id]);
+      await c.query(
+        "update public.pedidos set estado = 'cancelado' where id = $1",
+        [p.id],
+      );
       await c.query("set local session_replication_role = origin");
       expect(await errorSql(c, REVERSA)).toBeNull();
     });
@@ -585,15 +595,51 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
         [p.id],
       );
       expect(await errorSql(c, REVERSA)).toMatch(
-        /Hay 1 paquete\(s\) perdido\(s\) ya repuesto\(s\) en un pedido en camino/,
+        /Hay 1 paquete\(s\) perdido\(s\) ya repuesto\(s\) en un pedido sin entregar/,
       );
-      expect((await huella(c)).funciones.map((f) => f.firma)).toContain(PANEL_5);
+      expect((await huella(c)).funciones.map((f) => f.firma)).toContain(
+        PANEL_5,
+      );
 
       // Entregado, cancelar_pedido_panel de antes ya no lo cancela (PEDIDO_ESTADO_NO_VALIDABLE): no la detiene.
       await c.query("set local session_replication_role = replica");
-      await c.query("update public.pedidos set estado = 'entregado' where id = $1", [p.id]);
+      await c.query(
+        "update public.pedidos set estado = 'entregado' where id = $1",
+        [p.id],
+      );
       await c.query("set local session_replication_role = origin");
       expect(await errorSql(c, REVERSA)).toBeNull();
+    });
+  });
+
+  // B5 T13 (6): en un mixto que espera su preventa (lo de existencia salió aparte, se perdió y se repuso),
+  // «márcalo Entregado» no sirve todavía: el mensaje dice la salida real para ese caso.
+  it("con un mixto que espera la preventa, el mensaje dice que no se puede marcar «Entregado» todavía y qué esperar", async () => {
+    await enTransaccion(async (c) => {
+      await sin0049(c);
+      await sinDatosDe0048(c);
+      const p = await sembrarPedido(c, {
+        estado: "preventa_anticipo",
+        pagos: [{ estado: "aprobado" }],
+        renglones: [{ precio: 300 }, { precio: 100, preventa: true }],
+      });
+      await c.query(
+        "update public.pedidos set existencia_enviada_en = now() where id = $1",
+        [p.id],
+      );
+      await c.query(
+        `insert into public.devoluciones (pedido_id, tipo, estado, avisado_en, origen_aviso, repuesta_en,
+                                          reposicion_piezas)
+         values ($1, 'paquete_perdido', 'repuesta', now(), 'whatsapp', now(), '[]')`,
+        [p.id],
+      );
+      const error = await errorSql(c, REVERSA);
+      expect(error).toMatch(
+        /Hay 1 paquete\(s\) perdido\(s\) ya repuesto\(s\) en un pedido sin entregar/,
+      );
+      expect(error).toContain(
+        "Si sigue esperando su preventa (lo de existencia salió aparte), todavía no se puede marcar «Entregado»: la reversa espera a que la preventa salga y se entregue (o, si la preventa se cancela, a que lo de existencia quede «Entregado»)",
+      );
     });
   });
 

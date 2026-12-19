@@ -519,6 +519,45 @@ describe("AccionesRonda · «Cuánto falta» mayor que 0 y menor que el total de
     );
   });
 
+  // B5 T13 (3): la ayuda solo recomienda «Registrar el pago y compensar» cuando ese botón se muestra; si
+  // no, dice la salida que sí tiene quien la lee.
+  it.each([
+    {
+      caso: "la auxiliar con el pedido abierto",
+      props: { tardio: false, esAdministradora: false, existenciaFuera: false },
+      salida: "recházala con «Otro…» o pídele a la administradora que use «Registrar el pago y compensar».",
+    },
+    {
+      caso: "la administradora con lo de existencia ya fuera",
+      props: { tardio: false, esAdministradora: true, existenciaFuera: true },
+      salida: "recházala con «Otro…».",
+    },
+    {
+      caso: "la auxiliar con lo de existencia ya fuera",
+      props: { tardio: false, esAdministradora: false, existenciaFuera: true },
+      salida: "recházala con «Otro…».",
+    },
+    {
+      caso: "la auxiliar en un pago tardío (ve el botón)",
+      props: { tardio: true, esAdministradora: false, existenciaFuera: false },
+      salida: "recházala con «Otro…» o usa «Registrar el pago y compensar».",
+    },
+  ])("la ayuda de «Cuánto falta» para $caso dice la salida que sí tiene", ({ props: p, salida }) => {
+    const otra = () => montar(AccionesRonda, { fila, motivoNoReactivable: null, ...p });
+    let a = otra();
+    const conBoton = boton(a, "Registrar el pago y compensar") !== undefined;
+    pulsar(a, "✕ Rechazar");
+    a = otra();
+    (props(campos(a, "input", (x) => x.type === "checkbox")[0]).onChange as (e: unknown) => void)({
+      target: { checked: true },
+    });
+    a = otra();
+    const ayuda = texto(buscar(a, (n) => n.props?.id === "falta-ayuda-pg")[0]);
+    expect(ayuda).toContain(`llega al total, no la rechaces por monto incompleto: ${salida}`);
+    // Solo la recomienda tal cual si el botón está a la vista.
+    expect(ayuda.includes("o usa «Registrar el pago y compensar»")).toBe(conBoton);
+  });
+
   it("faltante menor que el total: rechaza como monto incompleto con lo que falta", async () => {
     const a = await rechazarConFaltante("100");
     expect(error(a)).toBeNull();
@@ -1498,6 +1537,39 @@ describe("RegistrarBonificacion · supuesto, 20 % prellenado, piezas y diálogo 
     expect(compensa.registrarBonificacionPedidoAction).toHaveBeenCalledWith(
       expect.objectContaining({ itemIds: ["r2", "r2"] }),
     );
+  });
+
+  // B5 T13 (4): al enviar con Enter sin salir de «¿Cuántas?», el monto se calculaba con las piezas de
+  // antes (de 1 a 2 piezas: $20, fuera del rango $40–$200, BONIFICACION_FUERA_DE_RANGO). Ahora se topa y
+  // se recalcula igual que al salir del campo: el diálogo y la acción llevan el 20 % de las piezas nuevas.
+  it("«¿Cuántas?» con Enter sin salir del campo: topa, recalcula el monto y manda ese", async () => {
+    const otra = () => montar(RegistrarBonificacion, { ...base, supuestoInicial: "defecto" });
+    let a = otra();
+    (props(campos(a, "input", (p) => p.type === "checkbox" && p.value === "r2")[0]).onChange as () => void)();
+    a = otra();
+    const campo = () => campos(a, "input", (p) => p.name === "piezas-r2")[0];
+    escribir(campo(), "1");
+    a = otra();
+    salir(campo());
+    a = otra();
+    expect(props(monto(a)).value).toBe("20.00");
+    escribir(campos(a, "input", (p) => p.type === "datetime-local")[0], "2026-11-20T09:30:15");
+    escribir(campos(a, "textarea")[0], "La caja llegó rota; la pidió por WhatsApp");
+    // Vuelve a «¿Cuántas?», escribe 2 (o más: se topa a 2) y pulsa Enter sin salir del campo.
+    a = otra();
+    escribir(campo(), "5");
+    a = otra();
+    enviar(a);
+    await esperar();
+    expect(pedido()).toMatch(/bonificación de \$40\.00 en el pedido SK-01023/);
+    expect(compensa.registrarBonificacionPedidoAction).toHaveBeenCalledWith(
+      expect.objectContaining({ monto: 40, itemIds: ["r2", "r2"] }),
+    );
+    // La pantalla también queda con las piezas, el monto y el rango que se mandaron.
+    a = otra();
+    expect(props(campo()).value).toBe(2);
+    expect(props(monto(a)).value).toBe("40.00");
+    expect(texto(a)).toContain("De $40.00 (el 20 %) a $200.00 (lo pagado por esas piezas).");
   });
 
   // B4-bis T16 (n.º 5): si ese reclamo ya estaba registrado, el panel lo dice con su monto (no un éxito sin más).

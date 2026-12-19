@@ -381,7 +381,7 @@ describe.skipIf(!credencialesPresentes())(
           "insert into public.comprobantes (pago_id, archivo_url) values ($1, $2) returning id",
           [vivo.pagoIds[0], `t15/runbook/${vivo.pagoIds[0]}.png`],
         );
-        // B4-bis T20 (por T18b): un paquete perdido ya repuesto, con el pedido en camino.
+        // B4-bis T20 (por T18b): un paquete perdido ya repuesto, con el pedido sin entregar.
         const repuesto = await sembrarPedido(c, {
           estado: "enviado",
           pagos: [{ estado: "aprobado" }],
@@ -414,8 +414,14 @@ describe.skipIf(!credencialesPresentes())(
         ).toEqual(
           [
             [bonif.numero, "compensación bonificacion (esperando_eleccion)"],
-            [vivo.numero, "lo recibido de un pago incompleto, sin cancelar el pedido"],
-            [repuesto.numero, "paquete perdido ya repuesto, con el pedido en camino"],
+            [
+              vivo.numero,
+              "lo recibido de un pago incompleto, sin cancelar el pedido",
+            ],
+            [
+              repuesto.numero,
+              "paquete perdido ya repuesto, con el pedido sin entregar",
+            ],
           ].sort(),
         );
         expect(
@@ -426,6 +432,18 @@ describe.skipIf(!credencialesPresentes())(
           ]),
         ).toEqual([[negativa.numero, -100, 0]]);
       });
+    });
+
+    // B5 T13 (6): «márcalo Entregado» no sirve en un mixto que sigue esperando su preventa: el runbook
+    // dice la salida real para ese caso.
+    it("reversa: el dinero de la 0048 dice qué hacer con un paquete perdido ya repuesto, también en un mixto que espera la preventa", () => {
+      const parrafo = texto(DINERO).split("```sql")[0].replace(/\s+/g, " ");
+      expect(parrafo).toContain(
+        "si el pedido va en camino, ya que llegue la pieza nueva se marca «Entregado» en el panel y deja de salir",
+      );
+      expect(parrafo).toContain(
+        "si sigue esperando su preventa (lo de existencia salió aparte), todavía no se puede marcar «Entregado»: la reversa espera a que la preventa salga y se entregue (o, si la preventa se cancela, a que lo de existencia quede «Entregado»)",
+      );
     });
 
     it("tras la reversa: con la 0048 aplicada, i en false, ii en true y las funciones con otra definición o sin crear", async () => {

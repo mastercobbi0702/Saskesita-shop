@@ -27,6 +27,7 @@ import {
 const HAY_DB = credencialesPresentes();
 const DB = admin();
 const CLABE = "012180001234567899";
+const OTRA_CLABE = "012180009876543215";
 
 describe.skipIf(!HAY_DB)("Compensaciones desde el panel (0036 §E10)", () => {
   let jefa: UsuarioPrueba;
@@ -174,6 +175,44 @@ describe.skipIf(!HAY_DB)("Compensaciones desde el panel (0036 §E10)", () => {
       p_codigo: null, p_clabe: null, p_titular: null, p_banco: null,
     }));
     expect(r.estado).toBe("credito_emitido");
+    expect(await i7Rotos()).toEqual([]);
+  });
+
+  // B5 T13 (1): la clave del aviso a la tienda distingue cada elección. Con la clave fija
+  // 'tienda_reemb:<id>', la segunda elección (otra CLABE tras el rebote) no le llegaba a la tienda.
+  it("rebotó y vuelve a elegir reembolso con otra CLABE: la tienda recibe otro «Reembolso por transferir»", async () => {
+    const p = await pedir([{ precio: 400 }]);
+    await pagar(jefa, p.pagoId);
+    const { codigo } = await codigoCancelacion(p);
+    datos(await DB.rpc("cancelar_por_clienta", {
+      p_numero: p.numero, p_token: p.token, p_auth_uid: null, p_codigo: codigo, p_item_ids: null,
+    }));
+    const [c] = await compensacionesDe(p.id);
+    const avisosTienda = () =>
+      sql<{ clave_idem: string; datos: { compensacion_id: string } }>(
+        `select clave_idem, datos from public.avisos
+          where pedido_id = $1 and tipo = 'tienda_reembolso_por_transferir' order by id`,
+        [p.id],
+      );
+
+    datos(await registrar(jefa, c.id, "reembolso"));
+    expect(await avisosTienda()).toHaveLength(1);
+    await sql("update public.compensaciones set disponible_desde = now() - interval '1 minute' where id = $1", [c.id]);
+    datos(await transferida(c.id));
+    datos(await jefa.sb.rpc("reabrir_compensacion", { p_id: c.id, p_motivo: "El banco la rechazó: cuenta cancelada" }));
+
+    datos(await registrar(jefa, c.id, "reembolso", { clabe: OTRA_CLABE }));
+    const [d] = await compensacionesDe(p.id);
+    expect(d).toMatchObject({ estado: "por_transferir", opcion_elegida: "reembolso" });
+    const [cuenta] = await sql<{ clabe: string }>(
+      "select clabe from public.compensacion_cuentas where compensacion_id = $1",
+      [c.id],
+    );
+    expect(cuenta.clabe).toBe(OTRA_CLABE);
+    const tienda = await avisosTienda();
+    expect(tienda, "un aviso a la tienda por cada elección").toHaveLength(2);
+    expect(new Set(tienda.map((a) => a.clave_idem)).size).toBe(2);
+    expect(tienda.map((a) => a.datos.compensacion_id)).toEqual([c.id, c.id]);
     expect(await i7Rotos()).toEqual([]);
   });
 

@@ -96,6 +96,15 @@ export function AccionesRonda({
     existenciaFuera &&
     fila.concepto === "saldo" &&
     (fila.pedido_estado === "por_validar" || fila.pedido_estado === "preventa_anticipo");
+  // B5 T13 (3): la ayuda de «Cuánto falta» solo recomienda «Registrar el pago y compensar» cuando ese
+  // botón está a la vista y hace eso (no la cancelación de solo la preventa); si no, la salida que hay.
+  // Es la condición del botón (abajo, `sinCompensar`) sin el caso `soloPreventa`.
+  const ofreceCompensar = (tardio || esAdministradora) && (tardio || !existenciaFuera);
+  const salidaSinFaltante = ofreceCompensar
+    ? "recházala con «Otro…» o usa «Registrar el pago y compensar»."
+    : existenciaFuera
+      ? "recházala con «Otro…»."
+      : "recházala con «Otro…» o pídele a la administradora que use «Registrar el pago y compensar».";
 
   const base = {
     pagoId: fila.pago_id,
@@ -329,8 +338,7 @@ export function AccionesRonda({
           <p id={`falta-ayuda-${fila.pago_id}`} className="text-xs text-gris">
             Lo que falta de todo el pago ({pesos(fila.monto)}): cuenta todo lo que llegó en todas sus rondas,
             también lo que ya se le devolvió. Si ya se le devolvió lo que llegó y volvió a pagar una parte que, con
-            lo devuelto, llega al total, no la rechaces por monto incompleto: recházala con «Otro…» o usa
-            «Registrar el pago y compensar».
+            lo devuelto, llega al total, no la rechaces por monto incompleto: {salidaSinFaltante}
           </p>
         ) : null}
         <p className="text-xs text-gris">{avisoDelRechazo(fila, tardio)}</p>

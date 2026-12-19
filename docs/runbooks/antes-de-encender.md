@@ -1192,7 +1192,7 @@ select public.version_esquema() as version_esquema,
    order by regreso_pendiente_desde;
   ```
 
-  **Dinero de la 0048.** Una bonificación o un «pago incompleto» que no estén cancelados ni sin efecto (la bolsa de antes contaría la bonificación dentro de lo devuelto), una devolución con descuento por daño (la bolsa de antes no conoce lo retenido y lo volvería a devolver), lo recibido de un pago incompleto en un pedido sin cancelar (`comprobantes.recibido` en un pago sin aprobar: la bolsa de antes no lo cuenta y, al cancelar, nadie se lo ofrecería), o un paquete perdido ya repuesto con el pedido todavía en camino (B4-bis T18b: `cancelar_pedido_panel` de antes no conoce `REPOSICION_HECHA`, lo cancelaría por «paquete perdido» y ofrecería también el reembolso; ya que llegue la pieza nueva, se marca «Entregado» en el panel y deja de salir).
+  **Dinero de la 0048.** Una bonificación o un «pago incompleto» que no estén cancelados ni sin efecto (la bolsa de antes contaría la bonificación dentro de lo devuelto), una devolución con descuento por daño (la bolsa de antes no conoce lo retenido y lo volvería a devolver), lo recibido de un pago incompleto en un pedido sin cancelar (`comprobantes.recibido` en un pago sin aprobar: la bolsa de antes no lo cuenta y, al cancelar, nadie se lo ofrecería), o un paquete perdido ya repuesto con el pedido todavía sin entregar (B4-bis T18b: `cancelar_pedido_panel` de antes no conoce `REPOSICION_HECHA`, lo cancelaría por «paquete perdido» y ofrecería también el reembolso; si el pedido va en camino, ya que llegue la pieza nueva se marca «Entregado» en el panel y deja de salir; si sigue esperando su preventa (lo de existencia salió aparte), todavía no se puede marcar «Entregado»: la reversa espera a que la preventa salga y se entregue (o, si la preventa se cancela, a que lo de existencia quede «Entregado»)).
 
   ```sql
   select pe.numero, 'compensación ' || k.causa || ' (' || k.estado || ')' as que
@@ -1209,7 +1209,7 @@ select public.version_esquema() as version_esquema,
     join public.pedidos pe on pe.id = g.pedido_id
    where c.recibido is not null and g.estado <> 'aprobado' and pe.estado <> 'cancelado'
   union all
-  select distinct pe.numero, 'paquete perdido ya repuesto, con el pedido en camino'
+  select distinct pe.numero, 'paquete perdido ya repuesto, con el pedido sin entregar'
     from public.devoluciones d join public.pedidos pe on pe.id = d.pedido_id
    where d.tipo = 'paquete_perdido' and d.estado = 'repuesta' and pe.estado not in ('cancelado', 'entregado')
    order by 1, 2;
@@ -1350,13 +1350,13 @@ Pila local desde cero con `supabase db reset` (0001 a 0048), con `pg_net`:
   - con la huella (md5 de `pg_get_functiondef` y permisos de las funciones, las columnas, los CHECKs, el índice, la clave, el bucket, la política y los triggers): la reversa da H0, otra vez H0, la 0048 da H1, otra vez H1 y la reversa vuelve a H0;
   - tras la reversa cada función tiene el cuerpo exacto de su definición de antes con los mismos permisos (`ajustar_inventario`, con `search_path = public`), y los tres CHECKs son los de la 0036;
   - lo que tiene datos se queda (una columna con valores, un CHECK que una fila necesita, el bucket con una foto, lo de una reclamación repuesta) y la 0048 se vuelve a aplicar encima;
-  - la reversa no corre con un paquete por volver, con una bonificación viva o ya transferida, con una devolución con descuento, con lo recibido de un pago incompleto en un pedido sin cancelar, con un paquete perdido ya repuesto en un pedido en camino (B4-bis T18b), con una bolsa que quedaría negativa ni con la 0049 aplicada.
+  - la reversa no corre con un paquete por volver, con una bonificación viva o ya transferida, con una devolución con descuento, con lo recibido de un pago incompleto en un pedido sin cancelar, con un paquete perdido ya repuesto en un pedido sin entregar (B4-bis T18b; B5 T13: el mensaje dice también qué esperar en un mixto que sigue esperando su preventa), con una bolsa que quedaría negativa ni con la 0049 aplicada.
 - `tests/integracion/runbook-0048.test.ts` corre en esa pila las previas a, b, c y d, la verificación 1 a 5, las consultas de lo que detiene la reversa y la verificación tras la reversa (i, ii y iii) tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | false | 0048`, porque la 0048 ya estaba aplicada. Además, la prueba revisa que:
   - la previa a ve lo que falta, la b da `0047` si la última registrada es la 0047, como en producción antes de aplicar, y la c cuenta un pedido en camino;
   - la 1 ve un trigger que falta, una clave distinta y un bucket público;
   - la 2 y la iii ven un permiso de más o de menos, y la 3 una función con otra definición;
   - los md5 de la 3 son los del archivo de la 0048, y los de la iii, los de la definición de antes;
-  - las consultas de lo que detiene la reversa listan un paquete por volver, una bonificación viva, lo recibido de un pago incompleto en un pedido sin cancelar, un paquete perdido ya repuesto en un pedido en camino y una bolsa negativa.
+  - las consultas de lo que detiene la reversa listan un paquete por volver, una bonificación viva, lo recibido de un pago incompleto en un pedido sin cancelar, un paquete perdido ya repuesto en un pedido sin entregar y una bolsa negativa, y que el párrafo «Dinero de la 0048» dice la salida también para un mixto que espera su preventa (B5 T13).
 - La 6 da las 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
 - Las pruebas de las reversas de la 0047 y la 0046 corren antes `reversa-0048.sql` en su transacción, como el script de la cadena, que revierte de la 0050 hacia atrás; antes dejan resueltos los datos que la detendrían (`tests/helpers/reversas.ts`).
 - La regresión completa del cierre del bloque quedó en verde (B4, 18-12-2026, y otra vez tras las correcciones de B4-bis, 19-12-2026): unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.

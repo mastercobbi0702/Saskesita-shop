@@ -47,7 +47,7 @@
 --   al de la 0036, solo si ninguna reclamación quedó «repuesta». Si alguna
 --   quedó, se queda todo eso: la reposición no movió dinero y su CHECK impide
 --   que las funciones de antes la compensen o la rechacen además (la de un
---   paquete perdido con el pedido en camino detiene la reversa, abajo).
+--   paquete perdido con el pedido sin entregar detiene la reversa, abajo).
 -- No corre:
 -- - si la 0049 sigue aplicada (la cadena se revierte de la 0050 hacia atrás);
 -- - con un paquete por volver: cancelar_pedido de antes ya habría repuesto la
@@ -60,9 +60,12 @@
 -- - con lo recibido de un pago incompleto en un pedido sin cancelar
 --   (comprobantes.recibido en un pago sin aprobar; B4-bis T15): la bolsa de
 --   antes no lo cuenta y, al cancelar, nadie se lo ofrecería;
--- - con un paquete perdido ya repuesto en un pedido en camino (B4-bis T18b):
+-- - con un paquete perdido ya repuesto en un pedido sin entregar (B4-bis T18b):
 --   cancelar_pedido_panel de antes no conoce REPOSICION_HECHA y ofrecería
---   también el reembolso; primero, ya que llegue la pieza nueva, «Entregado»;
+--   también el reembolso; primero, ya que llegue la pieza nueva, «Entregado»
+--   (B5 T13: en un mixto que espera su preventa, todavía no se puede; se espera
+--   a que la preventa salga y se entregue, o a que, cancelada la preventa, lo
+--   de existencia quede «Entregado»);
 -- - si con las funciones de antes la bolsa de algún pedido queda negativa (lo
 --   recibido de un pago incompleto ya se ofreció en una cancelación).
 -- Orden: primero se revierte el código (con él, la I9 de
@@ -115,13 +118,15 @@ begin
     end if;
   end if;
   -- B4-bis T18b: cancelar_pedido_panel de antes no conoce REPOSICION_HECHA. Con un paquete perdido ya
-  -- repuesto y el pedido en camino, lo cancelaría por «paquete perdido» y ofrecería también el reembolso
+  -- repuesto y el pedido sin entregar, lo cancelaría por «paquete perdido» y ofrecería también el reembolso
   -- (T&C 7.3: la pieza nueva o el reembolso, no los dos). Entregado o cancelado, ya no se cancela.
   select count(distinct d.pedido_id) into v_n
     from public.devoluciones d join public.pedidos pe on pe.id = d.pedido_id
    where d.tipo = 'paquete_perdido' and d.estado = 'repuesta' and pe.estado not in ('cancelado', 'entregado');
   if v_n > 0 then
-    raise exception 'Hay % paquete(s) perdido(s) ya repuesto(s) en un pedido en camino: cancelar_pedido_panel de antes no conoce REPOSICION_HECHA y ofrecería también el reembolso. Primero, ya que llegue la pieza nueva, márcalo «Entregado» en el panel', v_n;
+    -- B5 T13 (6): en un mixto que espera su preventa (lo de existencia salió aparte), «Entregado» todavía no
+    -- se puede marcar: el mensaje dice la salida real para ese caso.
+    raise exception 'Hay % paquete(s) perdido(s) ya repuesto(s) en un pedido sin entregar: cancelar_pedido_panel de antes no conoce REPOSICION_HECHA y ofrecería también el reembolso. Si el pedido va en camino, ya que llegue la pieza nueva, márcalo «Entregado» en el panel. Si sigue esperando su preventa (lo de existencia salió aparte), todavía no se puede marcar «Entregado»: la reversa espera a que la preventa salga y se entregue (o, si la preventa se cancela, a que lo de existencia quede «Entregado»)', v_n;
   end if;
   if exists (select 1 from pg_attribute
               where attrelid = 'public.devoluciones'::regclass and attname = 'descuento_dano'
