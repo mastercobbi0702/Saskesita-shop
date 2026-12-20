@@ -49,8 +49,15 @@ test.describe("Boletín · baja desde el enlace del correo", () => {
     await page.getByRole("button", { name: "Darme de baja" }).click();
     await expect(page.getByRole("heading", { name: "Listo" })).toBeVisible();
     await expect(page.getByText("Borramos tu correo de la lista del boletín.")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Ver el catálogo" })).toHaveAttribute("href", "/catalogo");
+    const catalogo = page.getByRole("link", { name: "Ver el catálogo" });
+    await expect(catalogo).toHaveAttribute("href", "/catalogo");
     expect(await filas(correo)).toHaveLength(0);
+    // «Ver el catálogo» aparece justo debajo del puntero que dio el clic: si Chromium le aplica
+    // el hover (opacity-90) antes de que corra axe, mide el contraste del estado con el puntero
+    // encima y no el de reposo (B7 T1, visto en la corrida completa). Se aleja el puntero y se
+    // espera a que termine la transición.
+    await page.mouse.move(0, 0);
+    await expect(catalogo).toHaveCSS("opacity", "1");
     await sinViolaciones(page);
   });
 
