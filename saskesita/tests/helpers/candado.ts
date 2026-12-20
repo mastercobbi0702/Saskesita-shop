@@ -5,7 +5,8 @@
  * archivos que cambian lo mismo corren en workers distintos y se pisan: portada.dinero.spec.ts
  * y portada-panel.dinero.spec.ts cambian el destacado del héroe, y cada una regresa el suyo al
  * terminar en medio de la otra. Con un candado consultivo de Postgres, en una conexión propia,
- * la segunda espera a que la primera lo suelte.
+ * la segunda espera a que la primera lo suelte. Se suelta en el `finally` del afterAll
+ * (tests/unit/candado-e2e.test.ts): si la limpieza lanza, la otra spec no espera de más.
  */
 import { Client } from "pg";
 import { DB_URL } from "./limpieza";

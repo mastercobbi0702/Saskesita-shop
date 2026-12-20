@@ -215,6 +215,9 @@ describe.skipIf(!credencialesPresentes())(
       expect(Number(d.si_viene_con_fecha)).toBe(0);
       // La d cuenta una preventa con un pedido por llegar de más (informativa).
       await enTransaccion(async (t) => {
+        // B7: las dos cuentas con la misma foto de la base; si no, una preventa que otra suite
+        // crea o borra en paralelo entre las dos cambia la cuenta (10 en lugar de 11).
+        await t.query("set transaction isolation level repeatable read");
         const antes = Number(
           (await t.query(consulta(PREVIA_D))).rows[0].preventas_por_llegar,
         );

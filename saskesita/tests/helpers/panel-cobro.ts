@@ -15,8 +15,10 @@ import { decidirSinSesion, exigirSesion, faltaSesion } from "./sesion";
 const SESION_ADMIN = "tests/.auth/admin.json";
 export const HAY_SESION_ADMIN = existsSync(resolve(process.cwd(), SESION_ADMIN));
 // B7 T1: con EXIGIR_SESION=1 la spec que importa esto falla al cargarse si no hay sesión de
-// admin, en lugar de saltarse todas sus pruebas (tests/helpers/sesion.ts).
-if (decidirSinSesion({ hay: HAY_SESION_ADMIN, exigir: exigirSesion() }) === "fallar") {
+// admin, en lugar de saltarse todas sus pruebas (tests/helpers/sesion.ts). Solo en Playwright:
+// las suites de Vitest que usan estos ayudantes no usan la sesión del navegador, y en el CI
+// `npm run test:db` corre antes del proyecto setup (tests/unit/panel-cobro-sin-sesion.test.ts).
+if (!process.env.VITEST && decidirSinSesion({ hay: HAY_SESION_ADMIN, exigir: exigirSesion() }) === "fallar") {
   throw faltaSesion(`la sesión de admin (${SESION_ADMIN})`);
 }
 /** El proyecto `dinero` no define storageState: se carga la sesión de admin aquí. */

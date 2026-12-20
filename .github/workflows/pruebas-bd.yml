@@ -9,7 +9,9 @@
 #    la tienda encendida (`TIENDA_ENCENDIDA=1`, un solo worker);
 #  - con `EXIGIR_SESION=1`, una prueba sin cuentas QA, sin sesión o sin la base
 #    FALLA en lugar de saltarse (tests/helpers/sesion.ts);
-#  - construye una sola vez (`PW_YA_CONSTRUIDO=1`; ver playwright.config.ts).
+#  - construye una sola vez (`PW_YA_CONSTRUIDO=1`; ver playwright.config.ts);
+#  - sin reintentos (`--retries=0`): una prueba inestable deja la corrida en rojo;
+#  - pg_cron no lanza sus procesos en esta pila (caerían a media corrida).
 #
 # El repo es público: los artefactos se pueden descargar. Por eso no hay datos
 # reales ni secretos: las contraseñas y el CRON_SECRET se inventan aquí y se
@@ -65,6 +67,22 @@ jobs:
       - name: Levantar Supabase local (aplica migraciones + seed)
         run: supabase start
 
+      # Los jobs de pg_cron que dejan las migraciones siguen programados (las pruebas del
+      # encendido exigen que estén activos), pero en esta pila no se lanzan: liberar-reservas
+      # (cada hora) o vencer-anticipos (09:00 UTC) caerían a media corrida y cancelarían
+      # pedidos que otras pruebas están revisando. Se apaga solo el lanzador de pg_cron.
+      - name: Pausar los procesos programados de pg_cron
+        run: |
+          docker exec supabase_db_saskesita psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 \
+            -c "alter system set cron.launch_active_jobs = off" -c "select pg_reload_conf()"
+          for i in 1 2 3 4 5; do
+            v="$(docker exec supabase_db_saskesita psql -U supabase_admin -d postgres -Atc 'show cron.launch_active_jobs')"
+            [ "$v" = off ] && exit 0
+            sleep 1
+          done
+          echo "pg_cron sigue lanzando procesos (cron.launch_active_jobs=$v)" >&2
+          exit 1
+
       - name: Exportar credenciales locales al entorno
         run: |
           ENV="$(supabase status -o env)"
@@ -112,17 +130,19 @@ jobs:
         run: npm run build
 
       - name: Preparar las sesiones (proyecto setup)
-        run: npx playwright test --project=setup
+        run: npx playwright test --project=setup --retries=0
 
       - name: E2E de todos los proyectos con la tienda apagada
-        run: npx playwright test
+        run: npx playwright test --retries=0
 
-      # Sin RESEND_API_KEY: los avisos salen al Mailpit de la pila (playwright.config.ts).
+      # RESEND_API_KEY VACÍA en la orden (no basta con que falte): postventa-correos y
+      # cancelar-solo-preventa se saltan si no viene vacía. Así los avisos salen al Mailpit de
+      # la pila (playwright.config.ts) y nunca se manda un correo de verdad.
       - name: E2E de todos los proyectos con la tienda encendida
         env:
           TIENDA_ENCENDIDA: "1"
           PRUEBA_ENCENDIDO: "1"
-        run: npx playwright test --workers 1
+        run: RESEND_API_KEY= npx playwright test --workers 1 --retries=0
 
       - name: Subir el reporte de Playwright si algo falla
         if: failure()

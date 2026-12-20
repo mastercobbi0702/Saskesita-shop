@@ -211,6 +211,9 @@ describe.skipIf(!credencialesPresentes())(
       ]);
       // La c ve lo que cuenta: un pedido en camino de más.
       await enTransaccion(async (t) => {
+        // B7: las dos cuentas con la misma foto de la base; si no, un pedido en camino que otra
+        // suite crea o borra en paralelo entre las dos cambia la cuenta (10 en lugar de 11).
+        await t.query("set transaction isolation level repeatable read");
         const antes = Number(
           (await t.query(consulta(PREVIA_C))).rows[0].en_camino,
         );

@@ -8,7 +8,8 @@
  *   después de `node scripts/sembrar-qa.mjs` y del proyecto setup.
  *
  * Lo usan `tests/auth.setup.ts`, `tests/helpers/panel-cobro.ts` (la sesión de admin, al
- * importarse) y `credencialesPresentes()` de `tests/helpers/entorno.ts`. Las demás variables
+ * importarse y solo en Playwright: en el CI `npm run test:db` corre antes del proyecto setup)
+ * y `credencialesPresentes()` de `tests/helpers/entorno.ts`. Las demás variables
  * de la suite están en la cabecera de `playwright.config.ts`.
  *
  * Sin `@playwright/test` a propósito: también lo importan las pruebas de Vitest.

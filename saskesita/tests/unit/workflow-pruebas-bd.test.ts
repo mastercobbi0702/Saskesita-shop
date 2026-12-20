@@ -7,7 +7,10 @@
  *
  * Lee el YAML como texto, igual que `respaldo-workflow.test.ts`.
  */
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -95,6 +98,29 @@ describe("Unit · CI nocturno de verdad (pruebas-bd.yml)", () => {
     expect(corridas[0]).toMatch(/npx playwright test --project[ =]setup\b/);
   });
 
+  it("la pasada encendida lleva RESEND_API_KEY vacía (no basta con que falte)", () => {
+    // postventa-correos y cancelar-solo-preventa se saltan si no viene vacía: `!== ""`.
+    const [, , encendida] = PASOS.filter((p) => /npx playwright test/.test(p));
+    expect(encendida).toMatch(/run: RESEND_API_KEY= npx playwright test\b/);
+  });
+
+  it("ninguna corrida de Playwright reintenta: una prueba inestable deja la corrida en rojo", () => {
+    const corridas = PASOS.filter((p) => /npx playwright test/.test(p));
+    for (const corrida of corridas) expect(corrida).toMatch(/npx playwright test\b.*--retries[ =]0\b/);
+  });
+
+  it("pausa los procesos de pg_cron de la pila antes de las pruebas, sin desactivar los jobs", () => {
+    // El encendido exige los jobs activos (compuerta «jobs activos»): se apaga solo el lanzador.
+    const proyecto = leer("../../supabase/config.toml").match(/^project_id = "([^"]+)"/m)?.[1];
+    expect(proyecto, "project_id de supabase/config.toml").toBeTruthy();
+    const pausa = paso(/cron\.launch_active_jobs = off/);
+    expect(PASOS[pausa]).toContain(`docker exec supabase_db_${proyecto} psql -U supabase_admin`);
+    expect(PASOS[pausa]).toContain("pg_reload_conf()");
+    expect(PASOS[pausa]).not.toMatch(/alter_job|unschedule/);
+    expect(pausa).toBeGreaterThan(paso(/supabase start/));
+    expect(pausa).toBeLessThan(paso(/npm run test:db/));
+  });
+
   it("corre todos los proyectos con la tienda apagada y luego encendida con un solo worker", () => {
     const [, apagada, encendida] = PASOS.filter((p) => /npx playwright test/.test(p));
     expect(apagada).not.toMatch(/--project/);
@@ -128,8 +154,38 @@ describe("Unit · playwright.config.ts con PW_YA_CONSTRUIDO", () => {
 });
 
 describe("Unit · sembrar-qa.mjs en el CI", () => {
-  it("lee también las variables del entorno (el CI no tiene .env.local ni .env.test.local)", () => {
-    expect(SIEMBRA).toMatch(/\{ \.\.\.process\.env, \.\.\.leerEnv\("\.env\.local"\) \}/);
-    expect(SIEMBRA).toMatch(/\{ \.\.\.process\.env, \.\.\.leerEnv\("\.env\.test\.local"\) \}/);
+  it("lee también el entorno y el entorno manda, como en entorno.ts y process.loadEnvFile", () => {
+    // Si mandaran los archivos, se sembraría una contraseña y el setup entraría con otra.
+    expect(SIEMBRA).toMatch(/\{ \.\.\.leerEnv\("\.env\.local"\), \.\.\.process\.env \}/);
+    expect(SIEMBRA).toMatch(/\{ \.\.\.leerEnv\("\.env\.test\.local"\), \.\.\.process\.env \}/);
+  });
+
+  it("solo siembra la Supabase local: con otra URL se niega antes de conectarse", () => {
+    // Carpeta sin .env.local ni .env.test.local: todo sale del entorno (una terminal con las
+    // claves de otro proyecto). `.invalid` nunca resuelve: si el script se conectara, fallaría
+    // con otro mensaje.
+    const vacia = mkdtempSync(join(tmpdir(), "sembrar-qa-"));
+    try {
+      const r = spawnSync(process.execPath, [fileURLToPath(new URL("../../scripts/sembrar-qa.mjs", import.meta.url))], {
+        cwd: vacia,
+        encoding: "utf8",
+        timeout: 30_000,
+        env: {
+          NODE_ENV: "test",
+          PATH: process.env.PATH,
+          NEXT_PUBLIC_SUPABASE_URL: "http://otro-proyecto.invalid",
+          SUPABASE_SERVICE_ROLE_KEY: "clave-de-mentira",
+          QA_CLIENTE_EMAIL: "qa.cliente@saskesita.test",
+          QA_CLIENTE_PASSWORD: "contrasena-de-mentira",
+          QA_ADMIN_EMAIL: "qa.admin@saskesita.test",
+          QA_ADMIN_PASSWORD: "contrasena-de-mentira",
+        },
+      });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain("sembrar-qa solo siembra la Supabase local");
+      expect(r.stdout).not.toContain("listo");
+    } finally {
+      rmSync(vacia, { recursive: true, force: true });
+    }
   });
 });

@@ -37,7 +37,8 @@ if (process.env.PRUEBA_ENCENDIDO === "1" && !process.env.RESEND_API_KEY) {
  *  - `PW_YA_CONSTRUIDO=1` → no vuelve a construir: arranca el `npm run build` ya hecho
  *                            (las `NEXT_PUBLIC_*` quedan fijas en ese build).
  *  - `TIENDA_ENCENDIDA=1` → la pasada del CI con la tienda encendida (`--workers 1`, junto con
- *                            `PRUEBA_ENCENDIDO=1` y un `CRON_SECRET` desechable).
+ *                            `PRUEBA_ENCENDIDO=1`, un `CRON_SECRET` desechable y `RESEND_API_KEY=`
+ *                            vacía en la orden). El CI corre sin reintentos (`--retries=0`).
  */
 export default defineConfig({
   testDir: "./tests",

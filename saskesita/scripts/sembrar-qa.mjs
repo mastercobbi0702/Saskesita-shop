@@ -8,9 +8,10 @@
  *
  * Uso:  node scripts/sembrar-qa.mjs
  *
- * Lee `.env.local` y `.env.test.local`; lo que no esté en esos archivos lo toma del
- * entorno. El CI nocturno no tiene los archivos: pone en el entorno la pila local que
- * levantó y las cuentas QA, con contraseñas al azar en cada corrida (B7 T1).
+ * Lee `.env.local`, `.env.test.local` y el entorno; si una variable está en los dos, manda
+ * el entorno (como en el resto de la suite). El CI nocturno no tiene los archivos: pone en
+ * el entorno la pila local que levantó y las cuentas QA, con contraseñas al azar en cada
+ * corrida (B7 T1). Solo siembra una Supabase local (127.0.0.1 o localhost).
  */
 /* eslint-disable no-console -- es una herramienta de CLI: su salida por
    consola ES la interfaz (qué cuentas creó y con qué rol). */
@@ -45,9 +46,10 @@ function leerEnv(archivo) {
   return out;
 }
 
-// Los archivos mandan: en local la siembra sigue yendo a la pila de .env.local.
-const local = { ...process.env, ...leerEnv(".env.local") };
-const test = { ...process.env, ...leerEnv(".env.test.local") };
+// El entorno manda sobre los archivos, como en tests/helpers/entorno.ts y en process.loadEnvFile
+// (playwright.config.ts): la contraseña que se siembra es la misma con la que entra el setup.
+const local = { ...leerEnv(".env.local"), ...process.env };
+const test = { ...leerEnv(".env.test.local"), ...process.env };
 const faltan = [
   [local, "NEXT_PUBLIC_SUPABASE_URL"],
   [local, "SUPABASE_SERVICE_ROLE_KEY"],
@@ -59,6 +61,10 @@ const faltan = [
   .filter(([fuente, nombre]) => !fuente[nombre])
   .map(([, nombre]) => nombre);
 if (faltan.length) throw new Error(`Faltan ${faltan.join(", ")} (.env.local, .env.test.local o el entorno)`);
+// Crea una administradora con contraseña conocida: solo en la Supabase local (una terminal con
+// las claves de otro proyecto exportadas no debe sembrarlo).
+if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(local.NEXT_PUBLIC_SUPABASE_URL).hostname))
+  throw new Error("sembrar-qa solo siembra la Supabase local (127.0.0.1 o localhost): revisa NEXT_PUBLIC_SUPABASE_URL");
 
 const a = createClient(
   local.NEXT_PUBLIC_SUPABASE_URL,

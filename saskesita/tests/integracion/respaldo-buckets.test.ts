@@ -7,10 +7,12 @@
  * B7: baja solo lo de esta corrida (`PREFIJO`). Con el bucket completo fallaba a veces: otras
  * suites, en paralelo, borraban sus archivos entre que el script los listaba y los bajaba
  * («Object not found», salida 2; reproducido subiendo y borrando archivos mientras corría).
+ * El camino sin PREFIJO (desde la raíz, el del respaldo real) tiene su propia prueba, que solo
+ * acepta como falla un archivo que ya no existe.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin } from "../helpers/clientes";
@@ -41,9 +43,24 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-comprobantes.mjs", 
     if (trabajo) rmSync(trabajo, { recursive: true, force: true });
   }, 60_000);
 
-  it("baja comprobantes y reembolsos, cada bucket en su carpeta", () => {
+  /** Copia el script dentro de saskesita/ (encuentra @supabase/supabase-js) y devuelve su ruta. */
+  function copiaDelScript(): string {
     const copia = join(trabajo, "respaldar.mjs");
-    cpSync(SCRIPT, copia);
+    if (!existsSync(copia)) cpSync(SCRIPT, copia);
+    return copia;
+  }
+
+  /** ¿Sigue existiendo `ruta` en `bucket`? */
+  async function existe(bucket: string, ruta: string): Promise<boolean> {
+    const { data, error } = await admin()
+      .storage.from(bucket)
+      .list(dirname(ruta), { search: basename(ruta) });
+    if (error) throw new Error(`list ${bucket}/${ruta}: ${error.message}`);
+    return (data ?? []).some((e) => e.name === basename(ruta));
+  }
+
+  it("baja comprobantes y reembolsos, cada bucket en su carpeta", () => {
+    const copia = copiaDelScript();
     const destino = join(trabajo, "salida");
     const salida = execFileSync(process.execPath, [copia], {
       env: {
@@ -63,5 +80,27 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-comprobantes.mjs", 
     // Solo lo de esta corrida: nada de lo que otras suites suben y borran en paralelo.
     expect(readdirSync(join(destino, "comprobantes"))).toEqual([MARCA]);
     expect(readdirSync(join(destino, "reembolsos"))).toEqual([MARCA]);
+  }, 150_000);
+
+  it("sin PREFIJO baja cada bucket desde la raíz, como el respaldo real", async () => {
+    const destino = join(trabajo, "salida-raiz");
+    const r = spawnSync(process.execPath, [copiaDelScript()], {
+      env: { ...process.env, SUPABASE_URL: entorno.url, SUPABASE_SERVICE_ROLE_KEY: entorno.serviceKey, DESTINO: destino },
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    // Otras suites suben y borran sus archivos en paralelo: uno borrado entre que el script lo
+    // lista y lo baja sale con ✗ y salida 2. Es la única falla aceptada: ya no debe existir.
+    const fallidos = [...r.stderr.matchAll(/✗ (comprobantes|reembolsos)\/(\S+): /g)].map(([, bucket, ruta]) => ({
+      bucket,
+      ruta,
+    }));
+    for (const f of fallidos) expect(await existe(f.bucket, f.ruta), `${f.bucket}/${f.ruta} existe y no bajó`).toBe(false);
+    expect(r.status, r.stderr).toBe(fallidos.length ? 2 : 0);
+    expect(r.stdout).toMatch(/Bucket 'comprobantes': bajados \d+\/\d+\./);
+    expect(r.stdout).toMatch(/Bucket 'reembolsos': bajados \d+\/\d+\./);
+    // Desde la raíz: la carpeta de esta corrida queda en DESTINO/<bucket>/<MARCA>/…
+    expect(readFileSync(join(destino, "comprobantes", rutas.comprobantes))).toEqual(PNG);
+    expect(readFileSync(join(destino, "reembolsos", rutas.reembolsos))).toEqual(PDF);
   }, 150_000);
 });

@@ -42,17 +42,20 @@ test.describe("E2E · Portada del panel", () => {
 
   test.afterAll(async () => {
     // Red de seguridad: la prueba ya deja todo como estaba desde el panel.
-    const a = admin();
-    if (portadaPrevia) {
-      await a.from("configuracion").upsert({ clave: "portada", valor: portadaPrevia.valor }, { onConflict: "clave" });
-    } else {
-      await a.from("configuracion").delete().eq("clave", "portada");
+    try {
+      const a = admin();
+      if (portadaPrevia) {
+        await a.from("configuracion").upsert({ clave: "portada", valor: portadaPrevia.valor }, { onConflict: "clave" });
+      } else {
+        await a.from("configuracion").delete().eq("clave", "portada");
+      }
+      await a.from("productos").update({ destacado_portada: false }).eq("destacado_portada", true);
+      if (destacadoPrevio) await a.from("productos").update({ destacado_portada: true }).eq("id", destacadoPrevio);
+      await a.from("franquicias").delete().eq("slug", serie.slug);
+      await limpiarTodo();
+    } finally {
+      await soltar?.();
     }
-    await a.from("productos").update({ destacado_portada: false }).eq("destacado_portada", true);
-    if (destacadoPrevio) await a.from("productos").update({ destacado_portada: true }).eq("id", destacadoPrevio);
-    await a.from("franquicias").delete().eq("slug", serie.slug);
-    await limpiarTodo();
-    await soltar?.();
   });
 
   test("marquesina, destacado y series", async ({ page }) => {

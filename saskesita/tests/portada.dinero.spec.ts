@@ -25,10 +25,13 @@ test.describe("E2E · héroe de la portada", () => {
     previo = (await consultaPg<{ id: string }>("select id from public.productos where destacado_portada"))[0]?.id ?? null;
   });
   test.afterAll(async () => {
-    await consultaPg("update public.productos set destacado_portada = false where destacado_portada");
-    if (previo) await consultaPg("update public.productos set destacado_portada = true where id = $1", [previo]);
-    await limpiarTodo();
-    await soltar?.();
+    try {
+      await consultaPg("update public.productos set destacado_portada = false where destacado_portada");
+      if (previo) await consultaPg("update public.productos set destacado_portada = true where id = $1", [previo]);
+      await limpiarTodo();
+    } finally {
+      await soltar?.();
+    }
   });
 
   test("foto destacada eager, fondo que respira, CTA que late y mascota", async ({ page }) => {
