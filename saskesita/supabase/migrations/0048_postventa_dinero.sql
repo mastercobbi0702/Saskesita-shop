@@ -90,6 +90,10 @@
 --   de lo que llegó de un cargo del envío aparte que venció dice que hay un cargo nuevo
 --   (_pagos_cerrado_recibido, §10.7); y el comentario de aprobar_revision (§10.3) nombra las salidas
 --   que sí existen.
+-- - B7 T4 (revisión; la encontró el mes simulado): la devolución PARCIAL recibida (con o sin
+--   descuento) quita los puntos de las piezas devueltas (_recibir_devolucion, §4.1). El pedido sigue
+--   entregado y el trigger de puntos no corría: la clienta se quedaba con ellos (0036 E7b: los
+--   renglones cancelados no suman).
 -- Redefine (desde su definición vigente, copiada completa): ajustar_inventario
 -- (0005), cancelar_pedido (0034), _bolsa, _compensaciones_tope,
 -- solicitar_devolucion, confirmar_recibido, registrar_devolucion_panel,
@@ -985,6 +989,7 @@ grant execute on function public.cancelar_pedido_panel(uuid, text, text, jsonb, 
 --        - T6: el % del tope se lee como en el panel (leerTopeDescuento): el
 --          número de la clave (JSON número, sin ceros de más, o texto) de 1 a 3
 --          enteros y hasta 4 decimales, acotado a 1–50; si no, el 20 %.
+--        - B7 T4 (revisión): la parcial quita los puntos de las piezas devueltas.
 create or replace function public._recibir_devolucion(
   p_devolucion_id uuid, p_nota text, p_punto_entrega text,
   p_descuento numeric, p_motivo text, p_fotos text[], p_reingresar boolean)
@@ -1018,6 +1023,8 @@ declare
   v_ds0       numeric;
   v_admin     uuid;
   v_retenido  numeric;  -- 0048 (T6)
+  v_neto      int;      -- 0048 (B7 T4, revisión)
+  v_debe      int;      -- 0048 (B7 T4, revisión)
 begin
   -- 0048: sin chequeo de rol; lo hacen marcar_devolucion_recibida y recibir_devolucion_con_descuento.
   if p_punto_entrega is not null and p_punto_entrega not in (
@@ -1201,6 +1208,29 @@ begin
     update public.pedido_items
        set cancelado_en = now(), cancelacion_causa = 'revocacion'
      where id = any (v_items);
+    -- 0048 (B7 T4, revisión): los renglones cancelados no suman puntos (0036 E7b). El pedido sigue
+    --       entregado, así que puntos_segun_estado_pedido no corre y la clienta conservaba los
+    --       puntos de lo que devolvió (1 punto = $1 de saldo). Se quitan aquí los que sobran sobre
+    --       lo que sigue vivo, como _cancelar_renglones_preventa (0049 T14, revisión): movimiento
+    --       negativo y cuenta_puntos (si ya los canjeó, queda en deuda, como al cancelar; 0031).
+    --       Sin puntos de más (antes del saldo, o con los de la reversa de la pena) no hace nada:
+    --       el trigger los ajusta al liquidar o al cancelar.
+    if v.cliente_id is not null then
+      select coalesce(sum(mp.delta), 0)::int into v_neto
+        from public.movimientos_puntos mp
+       where mp.pedido_id = v.id;
+      select floor(greatest(v.subtotal - coalesce(sum(i.precio_unitario * i.cantidad), 0), 0) / 100)::int
+        into v_debe
+        from public.pedido_items i
+       where i.pedido_id = v.id and i.cancelado_en is not null;
+      if v_neto > v_debe then
+        update public.cuenta_puntos
+           set puntos = puntos - (v_neto - v_debe), actualizado_en = now()
+         where cliente_id = v.cliente_id;
+        insert into public.movimientos_puntos(cliente_id, delta, motivo, pedido_id)
+          values (v.cliente_id, v_debe - v_neto, 'Devolución ' || v.numero, v.id);
+      end if;
+    end if;
   end if;
 
   -- 0048 (D5): el descuento sale primero de la parte en saldo y, si no alcanza, del dinero.
