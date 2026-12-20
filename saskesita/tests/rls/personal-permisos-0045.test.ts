@@ -154,7 +154,8 @@ describe.skipIf(!HAY_DB)("0045 §1 · cada rol del personal lee y escribe solo l
     if (cupon.error) throw new Error(`siembra cupón: ${cupon.error.message}`);
     cuponId = cupon.data.id as string;
     for (const email of [BOLETIN, BOLETIN_BORRAR]) {
-      const r = await anonimo().rpc("suscribir_boletin", { p_email: email });
+      // Desde la 0050 (B6 T1) el alta del boletín solo la llama el servidor.
+      const r = await a.rpc("suscribir_boletin", { p_email: email });
       if (r.error || r.data !== "ok") throw new Error(`siembra boletín: ${r.error?.message ?? r.data}`);
     }
     const [aud] = await consultaPg<{ id: string }>(
