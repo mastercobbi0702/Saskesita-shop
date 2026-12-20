@@ -31,6 +31,28 @@ export async function crearPreventaProducto(
   return { productoId: v.productoId, varianteId: v.varianteId };
 }
 
+/**
+ * B7 T8: otra variante (talla «U», el color que se diga) del mismo producto, con su inventario.
+ * `precio` = `precio_override` (null = el precio del producto). Para las preventas con varias
+ * variantes: el cupo es del producto y la llegada, de cada variante.
+ */
+export async function agregarVariante(
+  productoId: string,
+  o: { color: string; precio?: number | null; stock?: number },
+): Promise<string> {
+  const [v] = await consultaPg<{ id: string }>(
+    `insert into public.variantes (producto_id, talla, color, sku, activo, precio_override)
+     select p.id, 'U', $2, p.slug || '-' || lower($2), true, $3 from public.productos p where p.id = $1
+     returning id`,
+    [productoId, o.color, o.precio ?? null],
+  );
+  await consultaPg("insert into public.inventario (variante_id, stock_actual, stock_reservado) values ($1, $2, 0)", [
+    v.id,
+    o.stock ?? 0,
+  ]);
+  return v.id;
+}
+
 type OpcionesPedido = NonNullable<Parameters<typeof pedir>[1]>;
 
 /** Pedido (anon) de `cantidad` piezas de la variante, con su anticipo SIN verificar. Lanza con el código si falla. */

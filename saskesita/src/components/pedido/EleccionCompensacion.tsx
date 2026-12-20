@@ -175,7 +175,10 @@ export function EleccionCompensacion({
       );
       if (!r.ok) return setError(r.error);
       setFase("listo");
-      router.refresh();
+      // B7 T8: con el saldo a favor ya emitido o «Prefiero esperar», LoQueSigue ya no pinta esta tarjeta
+      // ni otra en su lugar: una recarga desmontaría el «Listo» al instante (como B7 T5). Si queda algo
+      // por hacer (por transferir, saldo esperando cuenta), recarga para pintar lo que sigue.
+      if (r.estado !== "credito_emitido" && r.estado !== "sin_efecto") router.refresh();
     });
   }
 

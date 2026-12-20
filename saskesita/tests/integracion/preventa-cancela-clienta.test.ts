@@ -1,0 +1,120 @@
+/**
+ * B7 T8 · Preventas 6: la clienta cancela (cancelar_por_clienta, el camino de «Mi pedido») una
+ * preventa que ya tenía su pieza apartada, y la pieza pasa a la siguiente de la fila (D6, L1).
+ * Hasta ahora solo se probaba por el camino de la administradora (preventa-liberadas.test.ts);
+ * el de la clienta dependía del trigger genérico de pedido_items sin prueba propia.
+ * Tres formas: el pedido completo, «solo la preventa» de un mixto y un renglón con una de dos
+ * piezas guardadas. La clienta entra por su sesión (sin código). Se SALTA sin Supabase local.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
+import { credencialesPresentes } from "../helpers/entorno";
+import { consultaPg, reservasCuadran } from "../helpers/pedido-confiable";
+import { pedir, type PedidoCreado } from "../helpers/pedido-y-pago";
+import { datos, pagoSaldo } from "../helpers/preventas";
+import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "../helpers/siembra";
+import { apartar, crearPreventaProducto, enFila, renglonDe, verificar } from "../helpers/fila";
+
+const DB = admin();
+
+describe.skipIf(!credencialesPresentes())("B7 T8 · la clienta cancela una preventa con pieza apartada", () => {
+  let jefa: UsuarioPrueba;
+
+  beforeAll(async () => {
+    await asegurarConfig();
+    jefa = await crearAdmin();
+  }, 90_000);
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  const llegan = async (varianteId: string, n: number) =>
+    datos(await jefa.sb.rpc("registrar_llegada_producto", { p_variante_id: varianteId, p_piezas_llegaron: n }));
+
+  /** «Cancelar» de «Mi pedido» con la sesión de la dueña del pedido (sin código), como la tienda web. */
+  const cancelar = (u: UsuarioPrueba, p: PedidoCreado, itemIds: string[] | null = null) =>
+    DB.rpc("cancelar_por_clienta", {
+      p_numero: p.numero,
+      p_token: null,
+      p_auth_uid: u.userId,
+      p_codigo: null,
+      p_item_ids: itemIds,
+    });
+
+  const estado = async (pedidoId: string) =>
+    (await consultaPg<{ estado: string }>("select estado::text as estado from public.pedidos where id = $1", [pedidoId]))[0]
+      .estado;
+
+  const compensaciones = (pedidoId: string) =>
+    consultaPg<{ causa: string; monto: number }>(
+      `select causa, (monto_de_pago + monto_de_saldo)::float8 as monto
+         from public.compensaciones where pedido_id = $1 order by creado_en`,
+      [pedidoId],
+    );
+
+  it("el pedido completo: la pieza que tenía apartada pasa a la siguiente", async () => {
+    const u = await crearUsuario();
+    const p = await crearPreventaProducto({ precio: 1000 });
+    const a = await apartar(p.varianteId, 1, { sb: u.sb, email: u.email });
+    await verificar(jefa, a);
+    const b = await enFila(jefa, p.varianteId, 1);
+    await llegan(p.varianteId, 1);
+    expect(await renglonDe(a.id, p.varianteId)).toMatchObject({ llegada: true, piezas_apartadas: 1 });
+    expect(await renglonDe(b.id, p.varianteId)).toMatchObject({ llegada: false, piezas_apartadas: 0 });
+    expect(await pagoSaldo(a.id), "a ella ya le llegó: tiene su saldo").not.toBeNull();
+
+    const r = datos<{ ok: boolean; total: boolean }>(await cancelar(u, a));
+    expect(r).toMatchObject({ ok: true, total: true });
+    expect(await estado(a.id)).toBe("cancelado");
+    expect(await renglonDe(a.id, p.varianteId)).toMatchObject({ piezas_apartadas: 0 });
+    // La pieza no se queda disponible: la siguiente de la fila la recibe y se le cobra su saldo.
+    expect(await renglonDe(b.id, p.varianteId)).toMatchObject({ llegada: true, piezas_apartadas: 1 });
+    expect(await pagoSaldo(b.id)).not.toBeNull();
+    expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 1 });
+    expect(await reservasCuadran([p.varianteId])).toEqual([]);
+    // Y a ella se le devuelve lo que pagó por la preventa (L1: revocación).
+    expect((await compensaciones(a.id)).map((c) => c.causa)).toEqual(["revocacion"]);
+  });
+
+  it("«solo la preventa» de un mixto: la pieza pasa a la siguiente y lo de existencia sigue", async () => {
+    const u = await crearUsuario();
+    const ex = await crearVariante({ precio: 300, stock: 3 });
+    const p = await crearPreventaProducto({ precio: 1000 });
+    const a = await pedir(
+      [
+        { variante_id: ex.varianteId, cantidad: 1 },
+        { variante_id: p.varianteId, cantidad: 1 },
+      ],
+      { sb: u.sb, email: u.email },
+    );
+    await verificar(jefa, a);
+    const b = await enFila(jefa, p.varianteId, 1);
+    await llegan(p.varianteId, 1);
+    const ra = await renglonDe(a.id, p.varianteId);
+    expect(ra).toMatchObject({ llegada: true, piezas_apartadas: 1 });
+
+    const r = datos<{ ok: boolean; total: boolean }>(await cancelar(u, a, [ra.id]));
+    expect(r).toMatchObject({ ok: true, total: false });
+    expect(await renglonDe(a.id, p.varianteId)).toMatchObject({ cancelado: true, piezas_apartadas: 0 });
+    expect(await estado(a.id), "lo de existencia ya estaba pagado: sigue su camino").toBe("pagado");
+    expect(await renglonDe(b.id, p.varianteId)).toMatchObject({ llegada: true, piezas_apartadas: 1 });
+    expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 1 });
+    expect(await reservasCuadran([p.varianteId, ex.varianteId])).toEqual([]);
+  });
+
+  it("con una de dos piezas guardada: esa pieza pasa a la siguiente", async () => {
+    const u = await crearUsuario();
+    const p = await crearPreventaProducto({ precio: 500 });
+    const a = await apartar(p.varianteId, 2, { sb: u.sb, email: u.email });
+    await verificar(jefa, a);
+    const b = await enFila(jefa, p.varianteId, 1);
+    await llegan(p.varianteId, 1);
+    expect(await renglonDe(a.id, p.varianteId)).toMatchObject({ llegada: false, piezas_apartadas: 1 });
+
+    datos(await cancelar(u, a));
+    expect(await estado(a.id)).toBe("cancelado");
+    expect(await renglonDe(b.id, p.varianteId)).toMatchObject({ llegada: true, piezas_apartadas: 1 });
+    expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 1 });
+    expect(await reservasCuadran([p.varianteId])).toEqual([]);
+  });
+});

@@ -3,6 +3,7 @@
  * bonificación», no «el reembolso». Sin renderer: el componente corre con el arnés de hooks de
  * `_arnes-react.ts` para elegir la transferencia y ver la casilla y el aviso de consentimiento.
  * B7 T5: al pasar el saldo a favor a su cuenta, el «Listo» se queda a la vista (no recarga).
+ * B7 T8: lo mismo al elegir el saldo a favor con la sesión (queda emitido) o «Prefiero esperar».
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,7 +19,7 @@ vi.mock("@/lib/datos/acciones-mi-pedido", () => ({
 
 import { ConfirmarConCodigo } from "@/components/pedido/ConfirmarConCodigo";
 import { EleccionCompensacion } from "@/components/pedido/EleccionCompensacion";
-import { pedirCodigoConfirmacionAction, reclamarCreditoAction } from "@/lib/datos/acciones-mi-pedido";
+import { elegirCompensacionAction, pedirCodigoConfirmacionAction, reclamarCreditoAction } from "@/lib/datos/acciones-mi-pedido";
 import type { CompensacionMiPedido } from "@/lib/mi-pedido/tipos";
 import { buscar, esperar, montar, pulsar, reiniciar, texto } from "./_arnes-react";
 
@@ -101,5 +102,47 @@ describe("EleccionCompensacion · pasar el saldo a favor a su cuenta (B7 T5)", (
     expect(reclamarCreditoAction).toHaveBeenCalledWith("c1", "123456");
     expect(texto(montar(ConfirmarConCodigo, pc))).toContain("Listo: el saldo a favor ya está en tu cuenta.");
     expect(refrescar).not.toHaveBeenCalled();
+  });
+});
+
+describe("EleccionCompensacion · el «Listo» de una elección que cierra la tarjeta (B7 T8)", () => {
+  /** Elige `opcion` con la sesión de la dueña del pedido (sin código) y envía; devuelve el texto final. */
+  async function elegir(opcion: string, estado: string) {
+    vi.mocked(elegirCompensacionAction).mockResolvedValue({ ok: true, estado });
+    const c = comp({ causa: "retraso", bono_pct: 10, opciones: ["reembolso", "credito", "efectivo", "esperar"] });
+    const props_ = { ...p(c), porSesion: true, haySesion: true };
+    const radio = buscar(
+      montar(EleccionCompensacion, props_),
+      (n) => n.type === "input" && props(n).type === "radio" && props(n).value === opcion,
+    )[0];
+    (props(radio).onChange as () => void)();
+    const form = buscar(montar(EleccionCompensacion, props_), (n) => n.type === "form")[0];
+    (props(form).onSubmit as (e: unknown) => void)({ preventDefault: vi.fn() });
+    await esperar();
+    expect(elegirCompensacionAction).toHaveBeenCalledWith("SK-01023", "c1", opcion, null, null, null, null);
+    return texto(montar(EleccionCompensacion, props_));
+  }
+
+  it("el saldo a favor ya emitido: el «Listo» se queda a la vista (la recarga ya no pinta la tarjeta)", async () => {
+    // credito_emitido no sale en LoQueSigue: una recarga desmontaría el «Listo» al instante (como B7 T5).
+    expect(await elegir("credito", "credito_emitido")).toContain("Listo, registramos tu elección.");
+    expect(refrescar).not.toHaveBeenCalled();
+  });
+
+  it("«Prefiero esperar» (sin_efecto) tampoco recarga", async () => {
+    expect(await elegir("esperar", "sin_efecto")).toContain("Listo, registramos tu elección.");
+    expect(refrescar).not.toHaveBeenCalled();
+  });
+
+  it("si queda algo que hacer (por transferir), recarga para pintar lo que sigue", async () => {
+    expect(await elegir("efectivo", "por_transferir")).toContain("Listo, registramos tu elección.");
+    expect(refrescar).toHaveBeenCalledTimes(1);
+  });
+
+  it("el saldo a favor muestra su 10 % extra en la opción", () => {
+    const c = comp({ causa: "proveedor", bono_pct: 10 });
+    expect(texto(montar(EleccionCompensacion, { ...p(c), porSesion: true }))).toContain(
+      "Saldo a favor en la tienda (con 10 % extra)",
+    );
   });
 });

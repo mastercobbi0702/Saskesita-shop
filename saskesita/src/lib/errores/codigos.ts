@@ -26,8 +26,10 @@ const MENSAJES = {
     "Esta preventa todavía no tiene fecha estimada; por ahora no se puede apartar.",
   DEMASIADOS_PEDIDOS_SIN_PAGO:
     "Tienes pedidos sin pagar. Termínalos o espera a que venzan antes de crear otro.",
+  // B7 T8 (decisión M8): el fragmento de la cláusula 3.7 de los Términos, sin parafrasear. El tope
+  // cuenta las preventas apartadas: «termínalos» no le sirve a quien espera sus preventas por meses.
   DEMASIADOS_PEDIDOS_ABIERTOS:
-    "Tienes varios pedidos abiertos. Termínalos antes de crear otro.",
+    "Por seguridad, cada correo o teléfono puede tener a la vez hasta 6 pedidos abiertos (esperando pago, con comprobante en revisión o con preventa apartada). Si llegas al límite y quieres hacer otro pedido, escríbenos y lo resolvemos contigo.",
   METODO_NO_DISPONIBLE: "Esa forma de pago no está disponible por ahora.",
   FALTA_ACEPTAR_TERMINOS:
     "Para continuar, acepta los Términos y la Política de cancelaciones.",

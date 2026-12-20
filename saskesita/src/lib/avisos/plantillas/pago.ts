@@ -39,6 +39,8 @@ export const pedido_recibido: Plantilla = (r, sitio) => {
   const transferencia = p.metodo_pago === "transferencia_manual" && monto > 0;
   const preventas = r.renglones.filter((x) => x.es_preventa);
   const llegada = preventas.find((x) => x.llegada_prometida)?.llegada_prometida ?? null;
+  // B7 T8: el anticipo que acepta en la casilla 2 del checkout («hoy pago {$anticipo}»), solo de las preventas.
+  const anticipo = preventas.filter((x) => !x.cancelado_en).reduce((s, x) => s + Number(x.anticipo_monto), 0);
   return {
     asunto: `Recibimos tu pedido ${p.numero}`,
     titulo: "¡Gracias por tu compra!",
@@ -55,7 +57,7 @@ export const pedido_recibido: Plantilla = (r, sitio) => {
       transferencia &&
         "Transfiere el monto exacto. Si pagas de más, te avisamos: en una preventa eliges si lo abonamos a tu saldo o te lo devolvemos; si no, te lo devolvemos (máximo 5 días hábiles después de que lo pidas).",
       preventas.length > 0 && r.preventa &&
-        `Tu preventa: hoy pagas el anticipo y, cuando llegue, pagarás tu saldo de ${pesos(r.preventa.saldo)}. Apartamos tu pieza al verificar tu anticipo.`,
+        `Tu preventa: hoy pagas el anticipo de ${pesos(anticipo)} y, cuando llegue, pagarás tu saldo de ${pesos(r.preventa.saldo)}. Apartamos tu pieza al verificar tu anticipo.`,
       llegada && `Fecha estimada: ${mesAnio(llegada)} (contamos los 90 días desde el ${dia(llegada)}).`,
       p.es_mixto && llegada &&
         `Tu pedido trae piezas en existencia y en preventa. Te lo enviamos completo cuando llegue la preventa (aprox. ${mesAnio(llegada)}) y esté pagada. Si la preventa se cancela (porque tú la cancelas, porque el proveedor la cancela o porque no pagas el saldo a tiempo), te enviamos lo de existencia sin costo extra. Si la preventa no llega en la fecha estimada, te preguntamos si prefieres esperar o que te enviemos ya lo de existencia; ese segundo envío lo pagas tú.`,

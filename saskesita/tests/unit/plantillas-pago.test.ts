@@ -5,7 +5,7 @@
  * aviso son los que encola la 0047 (rechazar_revision, liberar_reservas_vencidas).
  */
 import { describe, expect, it } from "vitest";
-import { componer, fechaHora, pesos, type Render } from "@/lib/avisos/plantillas/componer";
+import { componer, dia, fechaHora, mesAnio, pesos, type Render } from "@/lib/avisos/plantillas/componer";
 import { PLANTILLAS } from "@/lib/avisos/plantillas";
 import { MOTIVOS_RECHAZO } from "@/lib/comprobantes/revision-rapida";
 import { renderCompleto } from "../fixtures/render-aviso";
@@ -532,5 +532,46 @@ describe("recordatorios con dinero de menos (B3-bis T23)", () => {
     });
     expect(texto).toContain(`faltan ${pesos(40)}. Sube el comprobante del resto`);
     expect(texto).not.toContain("No pudimos aceptar");
+  });
+});
+
+// B7 T8 (Preventas 9): el correo de confirmación de una preventa es parte del contrato (T&C 3.8):
+// dice el anticipo que paga hoy (la casilla 2 del checkout: «hoy pago {$anticipo}»), el saldo que
+// pagará cuando llegue y la fecha estimada con el día desde el que se cuentan los 90 días.
+describe("pedido_recibido de una preventa (B7 T8)", () => {
+  const LLEGA = "2027-02-28";
+  const preventa = (precio: number, anticipo: number) => ({
+    producto_nombre: "Figura en preventa", variante_desc: "Azul", cantidad: 1, precio_unitario: precio,
+    es_preventa: true, anticipo_monto: anticipo, saldo_monto: precio - anticipo, anticipo_minimo: anticipo,
+    detalles_empaque: null, llegada_prometida: LLEGA, cancelado_en: null, cancelacion_causa: null,
+  });
+
+  it("solo preventa: anticipo, saldo, fecha y lo que se paga hoy (anticipo + envío)", () => {
+    const { texto, completo } = correo("pedido_recibido", {
+      pedido: { ...base.pedido!, es_mixto: false, subtotal: 1000, envio: 200, total: 1200 },
+      pago: { ...base.pago!, concepto: "anticipo", monto: 700, vence_en: VENCE },
+      renglones: [preventa(1000, 500)],
+      preventa: { adelantado: 500, saldo: 500, minimo: 500, a_devolver: 700 },
+    });
+    expect(texto).toContain(
+      `Tu preventa: hoy pagas el anticipo de ${pesos(500)} y, cuando llegue, pagarás tu saldo de ${pesos(500)}. Apartamos tu pieza al verificar tu anticipo.`,
+    );
+    expect(texto).toContain(`Fecha estimada: ${mesAnio(LLEGA)} (contamos los 90 días desde el ${dia(LLEGA)}).`);
+    expect(texto).toContain(`Paga ${pesos(700)} a:`);
+    expect(completo).toContain(`A pagar ahora: ${pesos(700)}`);
+    expect(completo).toContain(`Figura en preventa · Azul · Preventa: ${pesos(1000)}`);
+  });
+
+  it("mixto: el anticipo es solo el de las preventas; lo de existencia va completo en lo de hoy", () => {
+    const { texto, completo } = correo("pedido_recibido", {
+      pedido: { ...base.pedido!, es_mixto: true, subtotal: 1300, envio: 200, total: 1500 },
+      pago: { ...base.pago!, concepto: "anticipo", monto: 1000, vence_en: VENCE },
+      renglones: [base.renglones[0], preventa(1000, 500)],
+      preventa: { adelantado: 500, saldo: 500, minimo: 500, a_devolver: 500 },
+    });
+    expect(texto).toContain(`hoy pagas el anticipo de ${pesos(500)} y, cuando llegue, pagarás tu saldo de ${pesos(500)}.`);
+    expect(texto).toContain(`Fecha estimada: ${mesAnio(LLEGA)}`);
+    expect(texto).toContain(`aprox. ${mesAnio(LLEGA)}`);
+    expect(completo).toContain(`A pagar ahora: ${pesos(1000)}`);
   });
 });
