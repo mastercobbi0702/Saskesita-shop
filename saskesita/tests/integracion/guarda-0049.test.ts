@@ -1,12 +1,19 @@
 /**
  * B5 T0 · La guarda de la 0049 deja pasar la pila con la 0048 y se detiene si
- * falta algo de lo que el bloque redefine (0036/0039/0040/0042) o lo que dejó la
+ * falta algo de lo que el bloque toma de 0036/0039/0040/0042 o lo que dejó la
  * 0048 (guarda de cadena, R2). Corre SOLO el bloque `do $$` de la guarda,
  * dentro de una transacción que se deshace: para simular que falta una
- * función, la renombra en un savepoint (no toma candados de tablas).
+ * función, la renombra dentro de la transacción, que se deshace (no toma
+ * candados de tablas).
+ *
+ * B5-bis T17: además, la 0049 completa se aplica dos veces seguidas dentro de
+ * una transacción que se deshace (re-ejecutable, R2). Esa prueba sí toma
+ * candados fuertes (compensaciones, productos, variantes e inventario), así que,
+ * como las reversas, corre solo con PRUEBA_ENCENDIDO=1 y sin otras suites:
+ *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/guarda-0049.test.ts
  */
 import { describe, expect, it } from "vitest";
-import { leerSql } from "../helpers/encendido-bd";
+import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
 import { credencialesPresentes } from "../helpers/entorno";
 import { enTransaccion, errorSql } from "../helpers/pedido-confiable";
 
@@ -19,7 +26,7 @@ function guarda(): string {
   return bloque[0];
 }
 
-/** Lo que redefine el bloque (GUARDA_0049) y lo que dejó la 0048 (guarda de cadena). */
+/** Lo que el bloque toma de 0036/0039/0040/0042 (GUARDA_0049) y lo que dejó la 0048 (guarda de cadena). */
 const PROPIAS = [
   "public._revertir_pena_preventa(uuid,date)",
   "public.descartar_oferta_retraso(uuid,text,text)",
@@ -48,4 +55,17 @@ describe.skipIf(!credencialesPresentes())("0049 · guarda", () => {
       expect(await errorSql(c, guarda())).toMatch(motivo);
     });
   });
+
+  // Candados fuertes: solo con PRUEBA_ENCENDIDO=1, sola (ver arriba).
+  it.skipIf(process.env.PRUEBA_ENCENDIDO !== "1")(
+    "la 0049 completa se aplica dos veces seguidas sin error (re-ejecutable, R2)",
+    async () => {
+      const completa = sinTransaccion(MIGRACION);
+      await enTransaccion(async (c) => {
+        expect(await errorSql(c, completa)).toBeNull();
+        expect(await errorSql(c, completa)).toBeNull();
+      });
+    },
+    60_000,
+  );
 });

@@ -169,6 +169,15 @@ const ESTADO_0036 =
 const definicion = (nombre: string) =>
   new RegExp(`create (or replace )?function public\\.${nombre}\\(`, "g");
 
+/** La sentencia completa (de `create` a `$$;`) de la ÚLTIMA definición de `nombre` en `sql`. */
+function sentencia(sql: string, nombre: string): string {
+  const todas = [...sql.matchAll(definicion(nombre))];
+  if (todas.length === 0) throw new Error(`No hay definición de ${nombre}`);
+  const desde = todas[todas.length - 1].index;
+  const cierre = sql.indexOf("$$", sql.indexOf("$$", desde) + 2);
+  return sql.slice(desde, sql.indexOf(";", cierre) + 1);
+}
+
 /** El cuerpo (lo que Postgres guarda en prosrc) de la ÚLTIMA definición de `nombre` en `sql`. */
 function cuerpo(sql: string, nombre: string): string {
   const todas = [...sql.matchAll(definicion(nombre))];
@@ -248,13 +257,11 @@ async function prosrc(c: Client, firma: string): Promise<string> {
   return rows[0].src;
 }
 
-describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
-  const MIGRACION = sinTransaccion(
-    leerSql("supabase/migrations/0048_postventa_dinero.sql"),
-  );
-  const REVERSA = sinTransaccion(leerSql("supabase/reversa/reversa-0048.sql"));
+// Solo lee archivos: corre siempre, con o sin la base local y sin PRUEBA_ENCENDIDO (B5-bis T17).
+describe("reversa-0048.sql · copia literal (R1)", () => {
+  const REVERSA_SQL = leerSql("supabase/reversa/reversa-0048.sql");
 
-  it("la definición vigente de cada función antes de la 0048 es la que copia la reversa (R1)", () => {
+  it("la definición vigente de cada función antes de la 0048 es la que copia la reversa, literal (R1)", () => {
     const todas: { firma: string; archivo: string; enArchivo?: string }[] = [
       ...REDEFINIDAS,
       ...DE_ANTES.map((firma) => ({ firma, archivo: A0036 })),
@@ -262,6 +269,20 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
     for (const r of todas) {
       const nombre = nombreDe(r.firma);
       const enArchivo = r.enArchivo;
+      // Letra por letra: la sentencia entera de su definición de antes (con el nombre de hoy si la
+      // 0039 la renombró), no solo un cuerpo parecido.
+      const antes = sentencia(
+        leerSql(`supabase/migrations/${r.archivo}`),
+        enArchivo ?? nombre,
+      );
+      expect(REVERSA_SQL, r.firma).toContain(
+        enArchivo
+          ? antes.replace(
+              `function public.${enArchivo}(`,
+              `function public.${nombre}(`,
+            )
+          : antes,
+      );
       if (!enArchivo) {
         expect(ultimaAntesDe0048(nombre), r.firma).toBe(r.archivo);
         continue;
@@ -284,6 +305,13 @@ describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
       expect(antesDel0039, r.firma).toBe(r.archivo);
     }
   });
+});
+
+describe.skipIf(!ACTIVA)("reversa-0048.sql", () => {
+  const MIGRACION = sinTransaccion(
+    leerSql("supabase/migrations/0048_postventa_dinero.sql"),
+  );
+  const REVERSA = sinTransaccion(leerSql("supabase/reversa/reversa-0048.sql"));
 
   it("reversa → H0; reversa otra vez → H0; 0048 → H1; 0048 otra vez → H1; reversa → H0", async () => {
     await enTransaccion(async (c) => {

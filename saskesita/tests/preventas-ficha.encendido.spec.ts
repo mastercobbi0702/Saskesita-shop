@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { ipDePrueba } from "./helpers/acceso";
 import { crearAdmin } from "./helpers/clientes";
 import { credencialesPresentes } from "./helpers/entorno";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
@@ -93,6 +94,8 @@ test.describe("E2E · ficha de preventa (fase 5)", () => {
   // encendida dice el mes y el año nuevos. La pantalla, el caché y la compra nueva se prueban en
   // preventas-editor.dinero.spec.ts.
   test("tras cambiar la fecha estimada, la ficha dice el mes y el año nuevos", async ({ page }) => {
+    // R14: su propia IP, para no chocar con el límite por IP de otras suites.
+    await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
     const p = await crearPreventaProducto();
     const [{ vieja }] = await consultaPg<{ vieja: string }>(
       "select fecha_estimada_llegada::text as vieja from public.productos where id = $1",

@@ -8,7 +8,9 @@
  * B5 T6 (inv:catalogo/CAT-07/7, bug:avisame-reactivar): la dueña repone por la
  * pantalla de Inventario, no por SQL, y reactivar el producto desde el editor
  * también avisa. El panel va en un contexto aparte con la sesión de la
- * administradora compartida (sin enrolar factores, R14).
+ * administradora compartida (sin enrolar factores, R14). Sin esa sesión, los
+ * casos del panel fallan al llegar al panel pidiendo correr antes
+ * --project=setup; lo de la clienta corre igual (B5-bis T17).
  *   PRUEBA_ENCENDIDO=1 CRON_SECRET=<desechable> RESEND_API_KEY= \
  *     npx playwright test -c playwright.fase7a.config.ts --project=encendido --workers 1 \
  *     tests/avisame.encendido.spec.ts
@@ -33,6 +35,19 @@ async function slugDe(productoId: string): Promise<string> {
   return data!.slug as string;
 }
 
+/** Alta de servidor de una suscripción de reposición (como la del formulario de la ficha). */
+async function suscribirReposicion(varianteId: string, correo: string): Promise<{ id: string }> {
+  const alta = await admin().rpc("suscribir_avisame", {
+    p_tipo: "reposicion",
+    p_objetivo: varianteId,
+    p_email: correo,
+  });
+  expect(alta.error, alta.error?.message).toBeNull();
+  expect(alta.data).toBe("ok");
+  const [fila] = await consultaPg<{ id: string }>("select id from public.avisame where email = $1", [correo]);
+  return fila;
+}
+
 /** Avisos «Avísame» vivos (sin descartar) de esa suscripción. */
 const avisosVivos = (avisameId: string) =>
   consultaPg(
@@ -40,8 +55,15 @@ const avisosVivos = (avisameId: string) =>
     [avisameId],
   );
 
-/** Abre el panel con la sesión de la administradora, en un contexto aparte y con su propia IP. */
+/**
+ * Abre el panel con la sesión de la administradora, en un contexto aparte y con su propia IP.
+ * Sin esa sesión no se salta en silencio: falla diciendo qué correr (lo de la clienta, que va
+ * antes en cada caso, ya corrió).
+ */
 async function conPanel<T>(browser: Browser, fn: (panel: Page) => Promise<T>): Promise<T> {
+  expect(HAY_SESION_ADMIN, "Sin la sesión de la administradora (tests/.auth/admin.json): corre antes --project=setup").toBe(
+    true,
+  );
   const contexto = await browser.newContext({
     storageState: ESTADO_SESION,
     extraHTTPHeaders: { "x-real-ip": ipDePrueba() },
@@ -95,7 +117,6 @@ test.describe("E2E · «Avísame» con la tienda encendida", () => {
   });
 
   test("sin piezas: apunta a la clienta y al volver encola su correo", async ({ page, browser }) => {
-    test.skip(!HAY_SESION_ADMIN, "Sin sesión de admin (auth.setup): se omite.");
     test.setTimeout(120_000);
     const v = await crearVariante({ precio: 350, stock: 0 });
     const correo = `${MARCA}-e2e-avisame@saskesita.test`;
@@ -125,18 +146,9 @@ test.describe("E2E · «Avísame» con la tienda encendida", () => {
   });
 
   test("reactivar desde el editor avisa (B5 T6, bug:avisame-reactivar)", async ({ browser }) => {
-    test.skip(!HAY_SESION_ADMIN, "Sin sesión de admin (auth.setup): se omite.");
     test.setTimeout(180_000);
     const v = await crearVariante({ precio: 350, stock: 0 });
-    const correo = `${MARCA}-e2e-avisame-reactivar@saskesita.test`;
-    const alta = await admin().rpc("suscribir_avisame", {
-      p_tipo: "reposicion",
-      p_objetivo: v.varianteId,
-      p_email: correo,
-    });
-    expect(alta.error, alta.error?.message).toBeNull();
-    expect(alta.data).toBe("ok");
-    const [fila] = await consultaPg<{ id: string }>("select id from public.avisame where email = $1", [correo]);
+    const fila = await suscribirReposicion(v.varianteId, `${MARCA}-e2e-avisame-reactivar@saskesita.test`);
 
     // Inactivo, la dueña repone 2: no se puede comprar, así que nadie recibe nada todavía.
     await consultaPg("update public.productos set estado = 'inactivo' where id = $1", [v.productoId]);
@@ -155,6 +167,30 @@ test.describe("E2E · «Avísame» con la tienda encendida", () => {
     });
     const { data } = await admin().from("productos").select("estado").eq("id", v.productoId).single();
     expect(data!.estado).toBe("activo");
+    expect(await avisosVivos(fila.id)).toHaveLength(1);
+  });
+
+  test("un solo «Guardar cambios» con stock 2 y el producto activo avisa una vez (B5-bis T17)", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const v = await crearVariante({ precio: 350, stock: 0 });
+    const fila = await suscribirReposicion(v.varianteId, `${MARCA}-e2e-avisame-un-guardar@saskesita.test`);
+    await consultaPg("update public.productos set estado = 'inactivo' where id = $1", [v.productoId]);
+    expect(await avisosVivos(fila.id)).toHaveLength(0);
+
+    // Piezas y estado en el mismo guardado: el orden en que el servidor escribe el inventario y
+    // el producto no debe dejarla sin aviso, ni darle dos.
+    await conPanel(browser, async (panel) => {
+      await panel.goto(`/panel/productos/${v.productoId}/editar`);
+      await panel.waitForLoadState("networkidle");
+      await subirFotoDePrueba(panel);
+      await panel.getByLabel("Stock", { exact: true }).fill("2");
+      await panel.getByLabel("Estado", { exact: true }).selectOption("activo");
+      await panel.getByRole("button", { name: "Guardar cambios" }).click();
+      await panel.waitForURL("**/panel/productos", { timeout: 20_000 });
+    });
+    const { data } = await admin().from("productos").select("estado").eq("id", v.productoId).single();
+    expect(data!.estado).toBe("activo");
+    expect(await inventarioDe(v.varianteId)).toEqual({ stock_actual: 2, stock_reservado: 0 });
     expect(await avisosVivos(fila.id)).toHaveLength(1);
   });
 

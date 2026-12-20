@@ -210,12 +210,9 @@ async function sembrarSinPena(
   return { id: p.id, numero: p.numero, compensacion: rows[0].id };
 }
 
-describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
-  const MIGRACION = sinTransaccion(
-    leerSql("supabase/migrations/0049_preventas_avisame.sql"),
-  );
+// Solo lee archivos: corre siempre, con o sin la base local y sin PRUEBA_ENCENDIDO (B5-bis T17).
+describe("reversa-0049.sql · copia literal (R1)", () => {
   const REVERSA_SQL = leerSql("supabase/reversa/reversa-0049.sql");
-  const REVERSA = sinTransaccion(REVERSA_SQL);
 
   it("la definición vigente de cada función antes de la 0049 es la que copia la reversa, literal (R1)", () => {
     for (const r of REDEFINIDAS) {
@@ -235,6 +232,13 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
     ].map((m) => m[1]);
     expect([...new Set(en0049)].sort()).toEqual([...NOMBRES].sort());
   });
+});
+
+describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
+  const MIGRACION = sinTransaccion(
+    leerSql("supabase/migrations/0049_preventas_avisame.sql"),
+  );
+  const REVERSA = sinTransaccion(leerSql("supabase/reversa/reversa-0049.sql"));
 
   it("reversa → H0; reversa otra vez → H0; 0049 → H1; 0049 otra vez → H1; reversa → H0", async () => {
     await enTransaccion(async (c) => {
@@ -327,7 +331,7 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
     });
   });
 
-  it("no corre si la 0050 sigue aplicada", async () => {
+  it("no corre si la 0050 sigue aplicada (cualquiera de sus dos funciones basta)", async () => {
     await enTransaccion(async (c) => {
       await sinDatosDe0049(c);
       await c.query(
@@ -335,6 +339,22 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
            if to_regprocedure('public.pendientes_aviso_privacidad(boolean)') is null then
              create function public.pendientes_aviso_privacidad(boolean)
                returns text[] language sql as 'select ''{}''::text[]';
+           end if;
+         end $$`,
+      );
+      expect(await errorSql(c, REVERSA)).toMatch(/0050/);
+      expect((await huella(c)).triggers).toEqual(TRIGGERS);
+    });
+    // Solo baja_boletin(uuid), sin pendientes_aviso_privacidad: también se detiene.
+    await enTransaccion(async (c) => {
+      await sinDatosDe0049(c);
+      await c.query(
+        `do $$ begin
+           if to_regprocedure('public.pendientes_aviso_privacidad(boolean)') is not null then
+             drop function public.pendientes_aviso_privacidad(boolean);
+           end if;
+           if to_regprocedure('public.baja_boletin(uuid)') is null then
+             create function public.baja_boletin(uuid) returns void language sql as 'select';
            end if;
          end $$`,
       );

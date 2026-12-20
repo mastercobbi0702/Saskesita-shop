@@ -4,7 +4,8 @@
  *  1. la clienta aparta con crear_pedido y las tres aceptaciones; la dueña verifica
  *     el anticipo (comprobante + aprobar_revision): preventa_anticipo;
  *  2. llega la pieza (registrar_llegada_producto, como «Confirmar llegada» del panel):
- *     el renglón queda con su llegada y nace el pago del saldo sin plazo;
+ *     el renglón queda con su llegada, nace el pago del saldo sin plazo y su aviso
+ *     «preventa_llego» (antes de «Ya le avisé»);
  *  3. «Ya le avisé» (iniciar_plazo_liquidacion): el saldo vence en 7 días;
  *  4. la clienta sube el comprobante del saldo (por_validar) y la dueña lo aprueba
  *     (pagado); la pieza sale del inventario;
@@ -58,6 +59,10 @@ describe.skipIf(!credencialesPresentes())("B5 T10 · ciclo completo de una preve
     const saldo = await pagoSaldo(p.id);
     expect(saldo).toMatchObject({ estado: "pendiente", vence_en: null, monto: 500 });
     const pagoId = saldo!.id as string;
+    // El aviso «¡Llegó!» nace con la llegada, antes de «Ya le avisé», atado a ese saldo.
+    const llego = (await avisosDe(p.id)).filter((a) => a.tipo === "preventa_llego");
+    expect(llego).toHaveLength(1);
+    expect(llego[0]).toMatchObject({ para: "clienta", clave_idem: `llego:${pagoId}`, datos: { pago_id: pagoId } });
     const trasLlegada = await inventarioDe(prod.varianteId);
     expect(trasLlegada).toEqual({ stock_actual: 1, stock_reservado: 1 });
     expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");

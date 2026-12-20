@@ -13,7 +13,14 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { comoPostgres, comoServicio, comoUsuario, enTransaccion, errorSql } from "../helpers/pedido-confiable";
+import {
+  comoPostgres,
+  comoServicio,
+  comoUsuario,
+  conComprobante,
+  enTransaccion,
+  errorSql,
+} from "../helpers/pedido-confiable";
 import { crearPreventa, fechaCentro, preventaVerificada, type PedidoPreventa } from "../helpers/preventas";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
 
@@ -71,6 +78,13 @@ describe.skipIf(!credencialesPresentes())("0049 · PV-02: la fecha con pedidos p
           [producto, antes],
         ),
       ).toBeNull();
+      // Y lo demás sí quedó guardado (no basta con que no truene).
+      const { rows: guardado } = await c.query<{ nombre: string }>(
+        "select nombre from public.productos where id = $1",
+        [producto],
+      );
+      expect(guardado[0].nombre.endsWith(" (editado)")).toBe(true);
+      expect(await fechaDe(c, producto)).toBe(antes);
       // Quitarle la fecha (el editor manda null al quitarle la preventa) también es moverla.
       expect(
         await comoJefa(
@@ -105,10 +119,11 @@ describe.skipIf(!credencialesPresentes())("0049 · PV-02: la fecha con pedidos p
     });
   });
 
-  it("sin pedidos por llegar (sin pedidos, renglón ya llegado o cancelado) la administradora la edita libre", async () => {
+  it("sin pedidos por llegar (sin pedidos, renglón ya llegado o cancelado, pedido cancelado) la administradora la edita libre", async () => {
     const sinPedidos = await crearVariante({ precio: 300, esPreventa: true });
     const llegado = await preventaVerificada(jefa, [{ precio: 350, preventa: true }]);
     const cancelado = await preventaVerificada(jefa, [{ precio: 360, preventa: true }]);
+    const pedidoCancelado = await preventaVerificada(jefa, [{ precio: 370, preventa: true }]);
 
     await enTransaccion(async (c) => {
       expect(await comoJefa(c, MOVER, [sinPedidos.productoId, fechaCentro(91)])).toBeNull();
@@ -124,16 +139,39 @@ describe.skipIf(!credencialesPresentes())("0049 · PV-02: la fecha con pedidos p
       );
       expect(await comoJefa(c, MOVER, [cancelado.productoIds[0], fechaCentro(93)])).toBeNull();
       expect(await fechaDe(c, cancelado.productoIds[0])).toBe(fechaCentro(93));
+
+      // Pedido cancelado entero con el renglón sin marcar (como lo deja el plazo vencido o el
+      // panel de antes): el estado del pedido ya no está en la lista, así que no bloquea.
+      await c.query(
+        `update public.pedidos set estado = 'cancelado', cancelado_origen = 'panel', cancelado_en = now()
+          where id = $1`,
+        [pedidoCancelado.id],
+      );
+      const { rows: renglon } = await c.query<{ cancelado_en: Date | null }>(
+        "select cancelado_en from public.pedido_items where id = $1",
+        [pedidoCancelado.itemIds[0]],
+      );
+      expect(renglon[0].cancelado_en).toBeNull();
+      expect(await estadoDe(c, pedidoCancelado.id)).toBe("cancelado");
+      expect(await comoJefa(c, MOVER, [pedidoCancelado.productoIds[0], fechaCentro(97)])).toBeNull();
+      expect(await fechaDe(c, pedidoCancelado.productoIds[0])).toBe(fechaCentro(97));
     });
   });
 
-  it("con un pedido en pendiente_pago (misma lista de estados que los correos) también se bloquea", async () => {
+  it("con un pedido en pendiente_pago o en por_validar (misma lista de estados que los correos) también se bloquea", async () => {
     const sinPagar = await crearPreventa([{ precio: 420, preventa: true }]);
+    const enRevision = await crearPreventa([{ precio: 430, preventa: true }]);
+    await conComprobante(enRevision.pagoId);
     await enTransaccion(async (c) => {
       expect(await estadoDe(c, sinPagar.id)).toBe("pendiente_pago");
       const antes = await fechaDe(c, sinPagar.productoIds[0]);
       expect(await comoJefa(c, MOVER, [sinPagar.productoIds[0], fechaCentro(94)])).toBe("FECHA_CON_PEDIDOS");
       expect(await fechaDe(c, sinPagar.productoIds[0])).toBe(antes);
+
+      expect(await estadoDe(c, enRevision.id)).toBe("por_validar");
+      const antesRevision = await fechaDe(c, enRevision.productoIds[0]);
+      expect(await comoJefa(c, MOVER, [enRevision.productoIds[0], fechaCentro(98)])).toBe("FECHA_CON_PEDIDOS");
+      expect(await fechaDe(c, enRevision.productoIds[0])).toBe(antesRevision);
     });
   });
 

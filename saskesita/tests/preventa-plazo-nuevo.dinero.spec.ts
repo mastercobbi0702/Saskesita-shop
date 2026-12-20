@@ -19,7 +19,15 @@ import { ipDePrueba } from "./helpers/acceso";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { credencialesPresentes } from "./helpers/entorno";
-import { apartar, crearPreventaProducto, disponible, enFila, verificar, type PreventaProducto } from "./helpers/fila";
+import {
+  apartar,
+  crearPreventaProducto,
+  disponible,
+  enFila,
+  renglonDe,
+  verificar,
+  type PreventaProducto,
+} from "./helpers/fila";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { rpcComoPersonal } from "./helpers/pedido-confiable";
 import { sql, type PedidoCreado } from "./helpers/pedido-y-pago";
@@ -135,7 +143,7 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
    * copia oculta del encabezado con su propio `[data-aviso-recarga]` vacío; luego se espera a que
    * asiente (como el `goto` de fixtures.ts), para que los demás selectores no vean dos copias.
    */
-  async function avisoTrasRecarga(page: Page, aviso: string) {
+  async function avisoTrasRecarga(page: Page, aviso: string | RegExp) {
     await expect(page.locator("[data-aviso-recarga]").filter({ hasText: aviso })).toHaveText(aviso, {
       timeout: 30_000,
     });
@@ -144,6 +152,29 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
 
   const finDeDiaEnSiete = async () =>
     (await sql<{ t: Date }>("select public._fin_de_dia(now() + interval '7 days') as t"))[0].t.getTime();
+
+  /**
+   * El plazo nuevo vence al fin del día de hoy + 7 (hora del Centro). Se mide ANTES del clic: si
+   * la medianoche cae entre la medición y la acción, el plazo es el fin del día siguiente. Devuelve
+   * el `vence_en` del saldo ya comprobado contra esos dos únicos valores válidos.
+   */
+  const DIA = 86_400_000;
+  async function plazoNuevoValido(pago: string, finAntesDelClic: number): Promise<Date> {
+    const vence = (await saldoDe(pago)).vence_en!;
+    expect([finAntesDelClic, finAntesDelClic + DIA], "7 días desde hoy, al fin del día").toContain(vence.getTime());
+    return vence;
+  }
+
+  /** auth uid de la administradora de la sesión compartida (auth.setup entra con QA_ADMIN_EMAIL). */
+  async function idAdminSesion(): Promise<string> {
+    const email = process.env.QA_ADMIN_EMAIL;
+    expect(email, "Falta QA_ADMIN_EMAIL: es la cuenta con la que auth.setup guarda la sesión").toBeTruthy();
+    const [u] = await sql<{ id: string }>("select id::text as id from auth.users where lower(email) = lower($1)", [
+      email,
+    ]);
+    expect(u, "la administradora de la sesión existe en la base local").toBeTruthy();
+    return u.id;
+  }
 
   const saldoDe = async (pago: string) =>
     (
@@ -181,19 +212,18 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
     await expect(s).not.toContainText("Su preventa ya se canceló por no liquidar a tiempo");
     await s.getByRole("radio", { name: "Falla nuestra" }).check();
     await s.getByLabel("¿Qué pasó? (queda en la bitácora)").fill(NOTA);
+    const finAntes = await finDeDiaEnSiete();
     await s.getByRole("button", { name: BOTON }).click();
 
     // Tras la recarga: el aviso del panel (B5-bis T16: hasta qué fecha) y el pedido sigue en preventa.
-    await avisoTrasRecarga(
-      page,
-      `Listo: tiene plazo nuevo hasta el ${fechaPanel(new Date(await finDeDiaEnSiete()))} y se le avisó por correo.`,
-    );
+    await avisoTrasRecarga(page, /^Listo: tiene plazo nuevo hasta el .+ y se le avisó por correo\.$/);
+    const vence = await plazoNuevoValido(x.pago, finAntes);
+    await avisoTrasRecarga(page, `Listo: tiene plazo nuevo hasta el ${fechaPanel(vence)} y se le avisó por correo.`);
     await expect(insignia(page, x.p.numero).getByText("Preventa", { exact: true })).toBeVisible();
 
     const g = await saldoDe(x.pago);
     expect(g).toMatchObject({ estado: "pendiente", cerrado_en: null, cerrado_motivo: null });
     expect(g.vence_en!.getTime(), "el plazo nuevo").not.toBe(venceViejo);
-    expect(g.vence_en!.getTime(), "7 días desde hoy, al fin del día").toBe(await finDeDiaEnSiete());
     const avisos = await sql<{ tipo: string; datos: Record<string, unknown> }>(
       "select tipo, datos from public.avisos where pedido_id = $1 and clave_idem like 'plazo_nuevo:%'",
       [x.p.id],
@@ -202,7 +232,7 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
     expect(avisos[0]).toMatchObject({ tipo: "plazo_extendido", datos: { pago_id: x.pago, plazo_nuevo: true } });
     const [b] = await bitacora(x.pago, "PLAZO_NUEVO_PREVENTA");
     expect(b?.despues).toMatchObject({ causa: "falla_nuestra", nota: NOTA, revertida: false });
-    expect(b?.actor, "lo hizo la administradora de la sesión").not.toBeNull();
+    expect(b?.actor, "lo hizo la administradora de la sesión").toBe(await idAdminSesion());
     expect((await pedidoBd(x.p.id)).estado).toBe("preventa_anticipo");
   });
 
@@ -218,18 +248,28 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
     await expect(page.getByText("Cancelado · no se liquidó el saldo a tiempo")).toBeVisible();
     await expect(insignia(page, x.p.numero).getByText("Cancelado", { exact: true })).toBeVisible();
     await expect(seccion(page)).toContainText("Su preventa ya se canceló por no liquidar a tiempo");
+    // Con el vencimiento real el pedido está cancelado: nada que no se pueda hacer con él.
+    await expect(page.getByRole("button", { name: "Registrar llegada de lo marcado" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Cancelar lo marcado…" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Cancelar pedido" })).toHaveCount(0);
 
+    const finAntes = await finDeDiaEnSiete();
     await darPlazoNuevo(page, /Caso fortuito o fuerza mayor/, "Se revierte la pena");
 
     // B5-bis T16 (1): que se le volvió a apartar la pieza y hasta qué fecha.
+    await avisoTrasRecarga(page, /^Listo: se revirtió la pena y se le volvió a apartar la pieza\. Tiene plazo nuevo hasta el /);
+    const vence = await plazoNuevoValido(x.pago, finAntes);
     await avisoTrasRecarga(
       page,
       `Listo: se revirtió la pena y se le volvió a apartar la pieza. Tiene plazo nuevo hasta el ${fechaPanel(
-        new Date(await finDeDiaEnSiete()),
+        vence,
       )} y se le avisó por correo.`,
     );
     await expect(insignia(page, x.p.numero).getByText("Preventa", { exact: true })).toBeVisible();
     await expect(page.getByText("Cancelado · no se liquidó el saldo a tiempo")).toHaveCount(0);
+    // Control: con el pedido vivo otra vez, la misma página sí ofrece cancelarlo (el localizador de
+    // arriba no pasaba en vacío).
+    await expect(page.getByRole("region", { name: "Cancelar pedido" })).toBeVisible();
 
     expect(await pedidoBd(x.p.id)).toEqual({ estado: "preventa_anticipo", cancelado_origen: null });
     const g = await saldoDe(x.pago);
@@ -238,10 +278,11 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
       cerrado_en: null,
       cerrado_motivo: null,
     });
-    expect(g.vence_en!.getTime()).toBe(await finDeDiaEnSiete());
+    expect(g.vence_en!.getTime()).toBe(vence.getTime());
     expect(await disponible(x.pv.varianteId), "la pieza se le vuelve a apartar").toBe(0);
     const [b] = await bitacora(x.pago, "PLAZO_NUEVO_PREVENTA");
     expect(b?.despues).toMatchObject({ causa: "fuerza_mayor", nota: NOTA, revertida: true });
+    expect(b?.actor, "lo hizo la administradora de la sesión").toBe(await idAdminSesion());
   });
 
   test("3 · después de la pena, sin la pieza: se le ofrece todo lo adelantado y aparece en Esperando elección", async ({
@@ -266,6 +307,13 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
     // Ya se le ofreció devolver lo adelantado: el detalle deja de ofrecer el plazo nuevo.
     await expect(seccion(page)).toHaveCount(0);
     expect((await pedidoBd(x.p.id)).estado).toBe("cancelado");
+    // La pieza sigue con el otro pedido: no se le quita ni aparece una de más.
+    expect(await disponible(x.pv.varianteId), "nada vuelve al inventario").toBe(0);
+    expect(await renglonDe(otro.id, x.pv.varianteId), "el otro pedido conserva su pieza").toMatchObject({
+      piezas_apartadas: 1,
+      llegada: true,
+      cancelado: false,
+    });
 
     const comps = await sql<{ id: string; estado: string; monto: string }>(
       `select id, estado::text, (monto_de_pago + monto_de_saldo)::text as monto
@@ -278,6 +326,7 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
     expect(Number(comps[0].monto), "todo el anticipo").toBe(ANTICIPO);
     const [b] = await bitacora(x.pago, "SIN_PENA_PREVENTA");
     expect(b?.despues).toMatchObject({ causa: "falla_nuestra", nota: NOTA, compensacion_id: comps[0].id });
+    expect(b?.actor, "lo hizo la administradora de la sesión").toBe(await idAdminSesion());
 
     await page.goto(`/panel/reembolsos?pestana=esperando-eleccion&pedido=${x.p.id}`);
     // Al vencer también se le ofreció el envío que no se usó: se busca la tarjeta de la preventa.

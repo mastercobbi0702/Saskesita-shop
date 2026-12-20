@@ -10,7 +10,8 @@
  *  6. «Mi pedido» dice «¡Llegó! Liquida $X»; sube el comprobante del saldo: por_validar (PV-08/3);
  *  7. la dueña lo aprueba: pagado y la pieza sale del inventario (PV-08/5);
  *  8. en el pedido, «→ En preparación», FedEx (en el checkout eligió Estafeta), guía y
- *     «Marcar como enviado» (PV-08/8).
+ *     «Marcar como enviado» (PV-08/8);
+ *  9. los avisos apartado, preventa_llego, preventa_liquidada y enviado quedaron vivos.
  * La clienta es una invitada: su contexto va SIN sesión (`nuevoContexto`), porque un
  * `browser.newContext` a secas hereda el `storageState` del `test.use` (la administradora).
  * La bandeja de avisos queda en pausa (encenderTienda): ningún paso depende de un correo.
@@ -38,6 +39,10 @@ test.use({ storageState: ESTADO_SESION });
 const CLAVE_CARRITO = "saskesita_carrito_v1";
 const PRECIO = 1000;
 const ANTICIPO_PCT = 50;
+/** Lo que falta tras el anticipo, calculado aparte: no se lee de la BD que se está probando. */
+const SALDO = (PRECIO * (100 - ANTICIPO_PCT)) / 100;
+/** Los avisos que deja cada paso del ciclo; con la bandeja en pausa quedan vivos, sin salir. */
+const AVISOS_DEL_CICLO = ["apartado", "preventa_llego", "preventa_liquidada", "enviado"];
 
 /** Pesos como los pinta la tienda web (`pesos` de src/lib/formato). */
 const mxn = (n: number) =>
@@ -187,6 +192,7 @@ test.describe("E2E · ciclo completo de una preventa (B5 T10)", () => {
       expect(await inventarioDe(prod.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 1 });
       const saldo = await saldoDe(pedido.id);
       expect(saldo).toMatchObject({ estado: "pendiente", vence_en: null });
+      expect(Number(saldo!.monto), "el saldo es el precio menos el anticipo").toBe(SALDO);
     });
 
     await test.step("5. «Esperando pago»: «Ya le avisé» arranca el plazo del saldo", async () => {
@@ -214,9 +220,16 @@ test.describe("E2E · ciclo completo de una preventa (B5 T10)", () => {
     });
 
     await test.step("6. «¡Llegó! Liquida $X» y sube el comprobante del saldo: por_validar (PV-08/3)", async () => {
-      const saldo = (await saldoDe(pedido.id))!;
       await clienta.reload();
-      await expect(loQueSigue.getByRole("heading", { name: `¡Llegó! Liquida ${mxn(Number(saldo.monto))}` })).toBeVisible();
+      await expect(loQueSigue.getByRole("heading", { name: `¡Llegó! Liquida ${mxn(SALDO)}` })).toBeVisible();
+      // Los datos para transferir el saldo, los de la configuración de la tienda.
+      const [banco] = await consultaPg<{ clabe: string; titular: string }>(
+        "select valor->>'clabe' as clabe, valor->>'titular' as titular from public.configuracion where clave = 'datos_bancarios'",
+      );
+      expect(banco?.clabe, "la tienda tiene su CLABE en la configuración local").toBeTruthy();
+      await expect(loQueSigue).toContainText("CLABE");
+      await expect(loQueSigue).toContainText(banco.clabe);
+      await expect(loQueSigue).toContainText(banco.titular);
       await subir(clienta, "saldo.png");
       await expect.poll(async () => (await pedidoDe(pedido.id)).estado).toBe("por_validar");
     });
@@ -251,6 +264,14 @@ test.describe("E2E · ciclo completo de una preventa (B5 T10)", () => {
         expect((await pedidoDe(pedido.id)).estado).toBe("enviado");
       }).toPass({ timeout: 30_000 });
       expect(await pedidoDe(pedido.id)).toEqual({ estado: "enviado", paqueteria: "fedex", guia_tracking: guia });
+    });
+
+    await test.step("9. Cada paso dejó su aviso, vivo (la bandeja en pausa no los descarta)", async () => {
+      const vivos = await consultaPg<{ tipo: string }>(
+        "select distinct tipo from public.avisos where pedido_id = $1 and descartado_en is null and tipo = any($2::text[])",
+        [pedido.id, AVISOS_DEL_CICLO],
+      );
+      expect(vivos.map((a) => a.tipo).sort()).toEqual([...AVISOS_DEL_CICLO].sort());
     });
 
     await contexto.close();

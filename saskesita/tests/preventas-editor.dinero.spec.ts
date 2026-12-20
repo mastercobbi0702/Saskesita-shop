@@ -9,6 +9,7 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { ipDePrueba } from "./helpers/acceso";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { borrarFotosDeMarca, subirFotoDePrueba } from "./helpers/editor-producto";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
@@ -29,6 +30,10 @@ test.describe("E2E · editor con cierre, cupo y límite (fase 5)", () => {
 
   test.beforeAll(async () => {
     await asegurarConfig();
+  });
+  // R14: cada prueba con su propia IP, para no chocar con el límite por IP de otras suites.
+  test.beforeEach(async ({ page }) => {
+    await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
   });
   test.afterAll(async () => {
     await borrarFotosDeMarca(MARCA);
@@ -93,7 +98,15 @@ test.describe("E2E · editor con cierre, cupo y límite (fase 5)", () => {
   });
 });
 
-/** Como la ficha con la tienda apagada pinta «Llega aprox. <día de mes>» (mismo formato que la página). */
+/**
+ * Como la ficha con la tienda apagada pinta «Llega aprox. <día de mes>» (mismo cálculo que la página).
+ * Ojo con la zona: ese bloque viejo hace `new Date("AAAA-MM-DD")` (medianoche UTC) y lo formatea sin
+ * `timeZone`, en la zona del proceso; en una máquina con la hora del Centro sale el día ANTERIOR a la
+ * fecha guardada (en un servidor en UTC, el mismo día). Aquí se calcula igual a propósito, en la misma
+ * máquina que el servidor de prueba: se compara con lo que pinta la página, no con la fecha real. El
+ * bloque con la tienda encendida («Llega a la tienda aprox. en <mes año>», preventas-ficha.encendido)
+ * formatea en UTC al mediodía y no tiene ese desfase.
+ */
 const diaMes = (f: string) => new Date(f).toLocaleDateString("es-MX", { day: "numeric", month: "long" });
 
 /** Una preventa con un pedido verificado (por llegar), con su slug, su fecha y la promesa del pedido. */
@@ -121,6 +134,10 @@ test.describe("E2E · B5 T4: la fecha de una preventa con pedidos por llegar se 
     test.setTimeout(120_000);
     await asegurarConfig();
     jefa = await crearAdmin();
+  });
+  // R14: cada prueba con su propia IP, para no chocar con el límite por IP de otras suites.
+  test.beforeEach(async ({ page }) => {
+    await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
   });
   test.afterAll(async () => {
     await limpiarTodo();
@@ -153,6 +170,8 @@ test.describe("E2E · B5 T4: la fecha de una preventa con pedidos por llegar se 
     test.describe.configure({ mode: "serial" });
     let caso: Awaited<ReturnType<typeof preventaConPedido>>;
     const fechaNueva = fechaCentro(150);
+    /** Cuándo se pidió por primera vez la ficha (el slug es nuevo: su caché nace después). */
+    let vistaVieja = 0;
 
     test.beforeAll(async () => {
       test.setTimeout(120_000);
@@ -163,6 +182,7 @@ test.describe("E2E · B5 T4: la fecha de una preventa con pedidos por llegar se 
       test.setTimeout(90_000);
       const { pv, pedido, slug, fechaVieja, prometidaVieja } = caso;
       // La ficha ya se vio con la fecha vieja: queda en el caché de 60 s (riesgo (e) de T4).
+      vistaVieja = Date.now();
       await page.goto(`/producto/${slug}`);
       await expect(page.getByText(diaMes(fechaVieja), { exact: true })).toBeVisible();
 
@@ -203,13 +223,17 @@ test.describe("E2E · B5 T4: la fecha de una preventa con pedidos por llegar se 
       const { pv, slug, fechaVieja, prometidaVieja } = caso;
       // Con la tienda apagada la ficha muestra el bloque «Producto en preventa»; con la
       // tienda encendida, «Llega a la tienda aprox. en <mes año>» (preventas-ficha.encendido).
+      // Una sola carga, sin recargar hasta que salga: la fecha nueva tiene que venir de que
+      // «Cambiar fecha y avisar» invalidó el caché, no de que caducaron sus 60 s.
+      expect(vistaVieja, "la prueba anterior vio la ficha vieja").toBeGreaterThan(0);
       await page.goto(`/producto/${slug}`);
       const bloque = page.getByText("Producto en preventa", { exact: true }).locator("..");
-      await expect(async () => {
-        await page.reload();
-        await expect(bloque).toContainText(`Llega aprox. ${diaMes(fechaNueva)}.`, { timeout: 2_000 });
-      }).toPass({ timeout: 20_000 });
+      await expect(bloque).toContainText(`Llega aprox. ${diaMes(fechaNueva)}.`);
       await expect(bloque).not.toContainText(diaMes(fechaVieja));
+      expect(
+        Date.now() - vistaVieja,
+        "menos de 60 s desde que se vio la ficha vieja (si no, el caché habría caducado solo)",
+      ).toBeLessThan(60_000);
 
       const nuevo = await apartar(pv.varianteId);
       const [r] = await sql<{ prometida: string; esperada: string }>(

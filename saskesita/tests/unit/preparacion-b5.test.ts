@@ -3,7 +3,7 @@
  *
  * - La 0049 nace con la estructura de R2 (begin;/commit; en su propia línea,
  *   lock_timeout, guarda y notify antes del commit) y su guarda pide lo que el
- *   bloque redefine (0036/0039/0040) y lo que dejó la 0048 (guarda de cadena).
+ *   bloque toma de 0036/0039/0040/0042 y lo que dejó la 0048 (guarda de cadena).
  * - `tests/helpers/preventas-bd.ts` trae los ayudantes de BD de las preventas
  *   SIN vitest, para que las E2E de Playwright los usen: ni él ni nada de lo
  *   que importa (directa o indirectamente) importa vitest. `preventas.ts` los
@@ -56,11 +56,12 @@ describe("0049_preventas_avisame.sql: estructura de R2", () => {
     expect(sql).toMatch(/^begin;\nset local lock_timeout = '5s';$/m);
   });
 
-  it("recarga el esquema de PostgREST justo antes del commit", () => {
-    expect(sql).toMatch(/^notify pgrst, 'reload schema';\ncommit;\s*$/m);
+  it("recarga el esquema de PostgREST justo antes del commit, al final del archivo", () => {
+    // Sin la bandera m: `$` es el fin del archivo, no el de cualquier línea.
+    expect(sql).toMatch(/\nnotify pgrst, 'reload schema';\ncommit;\s*$/);
   });
 
-  it("la guarda pide lo que redefine el bloque y lo que dejó la 0048", () => {
+  it("la guarda pide lo que el bloque toma de 0036/0039/0040/0042 y lo que dejó la 0048", () => {
     const guarda = /^do \$\$ begin\n[\s\S]*?\nend \$\$;$/m.exec(sql)?.[0] ?? "";
     for (const firma of [
       "public._revertir_pena_preventa(uuid,date)",
@@ -68,6 +69,7 @@ describe("0049_preventas_avisame.sql: estructura de R2", () => {
       "public._avisame_por_inventario()",
       "public.cambiar_fecha_estimada(uuid,date,text)",
       "public.tareas_hoy()", // B5 T12 (7)
+      "public.disparar_avisos()", // B5-bis T15 (5)
       "public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])",
     ]) {
       expect(guarda).toContain(`to_regprocedure('${firma}')`);

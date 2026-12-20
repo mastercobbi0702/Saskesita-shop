@@ -405,6 +405,50 @@ describe.skipIf(!credencialesPresentes())("Integración · Avísame (0039)", () 
       });
     });
 
+    it("de existencia a preventa y de vuelta: en preventa no avisa; al volver a existencia, un aviso vivo", async () => {
+      await enTransaccion(async (c) => {
+        await fijarActivo(c, true);
+        expect(await suscribir(c, "reposicion", agotada, correo("t5f"))).toBe("ok");
+        const id = await idDe(c, correo("t5f"));
+
+        // Activo y en preventa: las piezas que llegan no se compran de existencia.
+        await c.query(
+          `update public.productos set es_preventa = true, anticipo_pct = 50,
+                  fecha_estimada_llegada = current_date + 60
+            where id = $1`,
+          [contado],
+        );
+        await reponer(c, agotada, 2);
+        expect(await avisosDe(c, id)).toEqual([]);
+
+        // De vuelta a existencia, con las piezas ya en el inventario: un aviso, vivo.
+        await c.query(
+          `update public.productos set es_preventa = false, anticipo_pct = null, fecha_estimada_llegada = null
+            where id = $1`,
+          [contado],
+        );
+        expect(await avisosDe(c, id)).toHaveLength(1);
+        expect(await vivos(c, id)).toHaveLength(1);
+        expect(await avisadoEn(c, id)).toBeNull();
+      });
+    });
+
+    it("de borrador a activo con piezas avisa una vez", async () => {
+      await enTransaccion(async (c) => {
+        await fijarActivo(c, true);
+        expect(await suscribir(c, "reposicion", agotada, correo("t5g"))).toBe("ok");
+        const id = await idDe(c, correo("t5g"));
+        await c.query("update public.productos set estado = 'borrador' where id = $1", [contado]);
+        await reponer(c, agotada, 2);
+        expect(await avisosDe(c, id)).toEqual([]);
+
+        await estadoProducto(c, contado, "activo");
+        expect(await avisosDe(c, id)).toHaveLength(1);
+        expect(await vivos(c, id)).toHaveLength(1);
+        expect(await avisadoEn(c, id)).toBeNull();
+      });
+    });
+
     it("preventa reactivada avisa a quien esperaba lugar", async () => {
       await enTransaccion(async (c) => {
         await fijarActivo(c, true);
