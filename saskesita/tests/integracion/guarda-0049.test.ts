@@ -36,6 +36,8 @@ const PROPIAS = [
   "public.tareas_hoy()",
   // B5-bis T15 (5): el cron de avisos que barre «Avísame» viene de la 0036.
   "public.disparar_avisos()",
+  // B7 T0 (2): el disparo de preventa de la 0039, que la 0049 redefine (en orden de id).
+  "public._disparar_avisame_preventa(uuid)",
 ];
 const DE_LA_0048 = "public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])";
 

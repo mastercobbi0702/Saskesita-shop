@@ -1,4 +1,9 @@
 {
+  "notas": [
+    "Los topes se suben solo en las rutas que se pasan, con la regla del +2 % sobre lo medido (--linea-base redondea hacia arriba al décimo; a mano, el +2 % exacto).",
+    "B6 (T9, 20-12-2026): servidorKB de /carrito, /favoritos, /ayuda y /contacto subió ~8 KB por el boletín del pie: la acción del formulario (origen, la regla S21 de la tienda encendida, los límites por IP y por correo y el cliente de servidor) y su aviso corto se cargan en el arranque del servidor de cada ruta de la tienda; esas cuatro eran las que tenían menos holgura y se pasaron. /ayuda midió 771.2 KB: el +2 % exacto es 786.6 (771.2 × 1.02 = 786.62), no 786.7 (B7 T0).",
+    "B7 T0 (20-12-2026): GoogleAnalytics (página de origen limpia, vistas al cambiar solo la consulta con useSearchParams y ga-disable al retirar el permiso) y el aviso de cookies (foco de vuelta al pie y aria-describedby) van en el layout raíz y suman ~0.1 KB al JS de cliente de cada ruta; /panel midió 131.7 KB y su tope sube a 134.4 (131.7 × 1.02 = 134.33)."
+  ],
   "maximos": {
     "jsClienteKB": {
       "/": 137.8,
@@ -14,7 +19,7 @@
       "/pedido/[numero]": 152.1,
       "/pedido/recuperar": 141.5,
       "/login": 127.7,
-      "/panel": 131.6
+      "/panel": 134.4
     },
     "servidorKB": {
       "/": 784.0,
@@ -22,7 +27,7 @@
       "/producto/[slug]": 802.1,
       "/carrito": 779.3,
       "/favoritos": 779.2,
-      "/ayuda": 786.7,
+      "/ayuda": 786.6,
       "/contacto": 778.4,
       "/legal/terminos": 777.7,
       "/checkout": 1162.4,

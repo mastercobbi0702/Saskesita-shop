@@ -166,8 +166,8 @@ describe.skipIf(!ACTIVA)("0036_activar.sql", () => {
   it("aviso con otra fecha, con corchetes o con copias de seguridad no enciende", async () => {
     for (const [aviso, falta] of [
       ["Vigente desde el 16 de enero de 2027", "aviso_privacidad: debe decir «Vigente desde el 15 de enero de 2027»"],
-      ["Vigente desde el 15 de enero de 2027. [NOMBRE COMERCIAL]", "aviso_privacidad: tiene texto entre corchetes pendiente: [NOMBRE COMERCIAL]"],
-      ["Vigente desde el 15 de enero de 2027. Copias de seguridad: cifradas.", "aviso_privacidad: promete copias de seguridad"],
+      ["Vigente desde el 15 de enero de 2027. [NOMBRE COMERCIAL]", "aviso_privacidad: tiene texto entre corchetes del borrador: [NOMBRE COMERCIAL]"],
+      ["Vigente desde el 15 de enero de 2027. Copias de seguridad: cifradas.", "aviso_privacidad: menciona copias de seguridad"],
     ]) {
       await enTransaccion(async (c) => {
         await prepararCompuertas(c);

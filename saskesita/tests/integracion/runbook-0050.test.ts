@@ -134,6 +134,53 @@ describe("Runbook §0050 y runbook del encendido · texto", () => {
     expect(punto3).toContain("Aviso de privacidad (`aviso_privacidad`)");
     expect(punto3).toContain("`contacto_proveedor`");
   });
+
+  // B7 T0, 4: GA4 manda la vista de página él mismo (con el referente
+  // limpio); la medición mejorada de GA4 mandaría otra por su cuenta en cada
+  // cambio del historial, con la dirección completa. Se apaga a mano en la
+  // consola de GA4 antes de poner el ID (D8).
+  it("Etapa B: el paso manual de D8 en la consola de GA4, con la ruta exacta", () => {
+    const s = seccion0050();
+    const etapaB = s.slice(s.indexOf("### Etapa B (al encender)"), s.indexOf("### Reversa"));
+    const paso = etapaB.split("\n").find((l) => l.includes("GA4 (D8)"));
+    expect(paso, "falta el paso de GA4 en la Etapa B").toBeDefined();
+    for (const t of [
+      "NEXT_PUBLIC_GA_MEASUREMENT_ID",
+      "Administrar",
+      "Recogida y modificación de datos",
+      "Flujos de datos",
+      "Medición mejorada",
+      "Visitas a páginas",
+      "Mostrar configuración avanzada",
+      "Cambios de página basados en eventos del historial del navegador",
+      "Page changes based on browser history events",
+      "Guardar",
+    ])
+      expect(paso, t).toContain(t);
+  });
+
+  // B7 T0, 12.
+  it("Etapa B: los textos nuevos para el abogado traen el «¡Gracias!» del boletín, la pregunta de la razón social y las preguntas 39 y 46", () => {
+    const s = seccion0050();
+    const etapaB = s.slice(s.indexOf("### Etapa B (al encender)"), s.indexOf("### Reversa"));
+    const textos = etapaB.slice(
+      etapaB.indexOf("- **Textos nuevos para el abogado"),
+      etapaB.indexOf("- **Para la dueña (panel):**"),
+    );
+    expect(textos).toContain("«¡Gracias! Te avisaremos de novedades, preventas y ofertas.»");
+    expect(textos).toMatch(/Pregunta para el abogado[^\n]*razón social[^\n]*\?/);
+    expect(textos).toMatch(/la 39 \(/);
+    expect(textos).toMatch(/la 46 \(/);
+    expect(textos).toContain("«Usamos lo necesario para que la tienda funcione. Si aceptas, también medimos visitas con Vercel y Google Analytics, que usa cookies.»");
+  });
+
+  // B7 T0, 13: desde B2 el país de origen sí bloquea (`productos_sin_pais`).
+  it("0036-pedido-confiable.md: el país de origen bloquea el encendido (productos_sin_pais)", () => {
+    const fila = RUNBOOK_0036.split("\n").find((l) => l.includes("país de origen"));
+    expect(fila).toBeDefined();
+    expect(fila).not.toMatch(/no bloquea/);
+    expect(fila).toContain("`productos_sin_pais`");
+  });
 });
 
 describe.skipIf(!credencialesPresentes())(
@@ -314,7 +361,7 @@ describe.skipIf(!credencialesPresentes())(
           "delete from public.configuracion where clave = 'legal_aviso_privacidad'",
         );
         expect((await c.query(consulta(AVISO))).rows[0].pendientes).toEqual([
-          "aviso_privacidad: falta publicarlo en /panel/legales (sin él la tienda muestra el aviso viejo)",
+          "aviso_privacidad: falta publicar el aviso nuevo: pégalo en Textos legales → Aviso de Privacidad y guárdalo (mientras, la tienda muestra el aviso viejo)",
         ]);
       });
     });

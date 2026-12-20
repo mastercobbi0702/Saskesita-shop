@@ -73,13 +73,16 @@ describe("darDeBajaSuscriptorAction", () => {
     expect(from).not.toHaveBeenCalled();
   });
 
-  it("un id que no es uuid es un error y no borra", async () => {
-    const { from } = sesion({ data: [], error: null });
-    const r = await darDeBajaSuscriptorAction("1 or 1=1");
-    expect(r.ok).toBe(false);
-    expect(r).toHaveProperty("error", expect.any(String));
-    expect(from).not.toHaveBeenCalled();
-  });
+  // B7 T0, 9: el mensaje exacto que ve la administradora, no solo que hay uno.
+  it.each(["1 or 1=1", "", `${"0".repeat(8)}-0000-0000-0000-00000000000g`, 42 as unknown as string])(
+    "un id que no es uuid (%j): «No encontramos a esa persona en la lista.» y no borra",
+    async (id) => {
+      const { from } = sesion({ data: [], error: null });
+      const r = await darDeBajaSuscriptorAction(id);
+      expect(r).toEqual({ ok: false, error: "No encontramos a esa persona en la lista." });
+      expect(from).not.toHaveBeenCalled();
+    },
+  );
 
   it("si el borrado no afecta filas: «Esta persona ya no estaba en la lista.»", async () => {
     sesion({ data: [], error: null });

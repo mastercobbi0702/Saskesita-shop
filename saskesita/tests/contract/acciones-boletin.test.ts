@@ -34,6 +34,8 @@ vi.mock("@/lib/datos/config-publica", () => ({
   obtenerConfigCheckout: async () => ({ pedidoConfiableActivo: true }),
 }));
 
+import { renderToStaticMarkup } from "react-dom/server";
+import BajaBoletinPage from "@/app/(tienda)/boletin/baja/[token]/page";
 import { bajaBoletinAction, suscribirBoletinAction } from "@/lib/datos/acciones-boletin";
 
 const TOKEN = "3f1c2b8a-9d4e-4f6a-8b7c-1a2b3c4d5e6f";
@@ -53,6 +55,17 @@ async function destinoDe(token: string): Promise<string> {
   const r = /^REDIRECT:(.*)$/.exec(e.message);
   if (!r) throw e;
   return r[1];
+}
+
+/** Lo que ve la clienta en la página a la que la mandó la acción (B7 T0, 7). */
+async function paginaEn(destino: string): Promise<string> {
+  const u = new URL(destino, "http://localhost");
+  const token = decodeURIComponent(u.pathname.slice("/boletin/baja/".length));
+  const el = await BajaBoletinPage({
+    params: Promise.resolve({ token }),
+    searchParams: Promise.resolve(Object.fromEntries(u.searchParams)),
+  });
+  return renderToStaticMarkup(el);
 }
 
 beforeEach(() => {
@@ -103,6 +116,29 @@ describe("bajaBoletinAction · enlace «Darme de baja»", () => {
     expect(m.capturarError).toHaveBeenCalledWith("boletin.baja.fallo", expect.any(Error));
   });
 
+  // B7 T0, 7: el mensaje real que ve la clienta, no solo el `?error=1`.
+  it("sin cliente de servidor la clienta ve «No pudimos darte de baja» y cómo pedirla por Contacto, nunca «Listo»", async () => {
+    m.crearClienteAdmin.mockReturnValue(null);
+    const html = await paginaEn(await destinoDe(TOKEN));
+    expect(html).toContain("No pudimos darte de baja");
+    expect(html).toMatch(/role="alert"[^>]*>Intenta de nuevo en unos minutos o escríbenos desde/);
+    expect(html).toContain('href="/contacto"');
+    expect(html).toContain("y te damos de baja nosotros.");
+    // Puede volver a intentarlo con el mismo enlace.
+    expect(html).toContain(`name="token" value="${TOKEN}"`);
+    expect(html).toContain("Darme de baja");
+    expect(html).not.toContain("Listo");
+    expect(html).not.toContain("Borramos tu correo");
+  });
+
+  it("con la baja hecha la clienta ve «Listo» y «Borramos tu correo de la lista del boletín.», sin botón", async () => {
+    const html = await paginaEn(await destinoDe(TOKEN));
+    expect(html).toContain("Listo");
+    expect(html).toContain("Borramos tu correo de la lista del boletín.");
+    expect(html).not.toContain("No pudimos darte de baja");
+    expect(html).not.toContain('name="token"');
+  });
+
   it("con otro origen no borra nada ni redirige", async () => {
     m.exigirMismoOrigen.mockRejectedValue(new Error("ORIGEN_INVALIDO"));
     await expect(bajaBoletinAction(conToken(TOKEN))).rejects.toThrow("ORIGEN_INVALIDO");
@@ -136,6 +172,17 @@ describe("suscribirBoletinAction · fallos del servidor", () => {
     m.rpc.mockResolvedValue({ data: null, error });
     expect(await alta()).toEqual({ error: "No pudimos suscribirte, intenta de nuevo." });
     expect(m.capturarError).toHaveBeenCalledWith("boletin.suscribir.fallo", error);
+  });
+
+  // B7 T0, 7: la 0050 rechaza más de 254 caracteres aunque el formato pase.
+  it("si la RPC dice «invalido» (un correo de más de 254 caracteres que pasa normalizarCorreo): «Escribe un correo válido.», sin aviso a observabilidad", async () => {
+    m.rpc.mockResolvedValue({ data: "invalido", error: null });
+    const largo = `${"a".repeat(250)}@saskesita.test`;
+    const f = new FormData();
+    f.set("correo", largo);
+    expect(await suscribirBoletinAction({}, f)).toEqual({ error: "Escribe un correo válido." });
+    expect(m.rpc).toHaveBeenCalledWith("suscribir_boletin", { p_email: largo });
+    expect(m.capturarError).not.toHaveBeenCalled();
   });
 
   it("sin cliente de servidor: «El boletín no está disponible en este momento.»", async () => {

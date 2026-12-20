@@ -104,6 +104,7 @@ import {
 } from "@/app/panel/reembolsos/_componentes/acciones-compensacion";
 import { RegistrarBonificacion } from "@/app/panel/pedidos/[id]/_componentes/registrar-bonificacion";
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
+import { seOfreceAlVolver } from "@/app/panel/pedidos/[id]/_componentes/al-volver";
 import { cancelarPedidoAction, cancelarSoloPreventaAction } from "@/lib/datos/acciones-cancelacion";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
 import { PaquetePorVolver } from "@/app/panel/pedidos/[id]/_componentes/paquete-por-volver";
@@ -1352,7 +1353,7 @@ describe("CancelarPedido · cancelar solo la preventa (B5-bis T14; T&C 8.2, 8.3 
   });
 
   it("paquete de la preventa en camino (7.4): solo la administradora, y el dinero y el inventario vuelven con «Paquete por volver»", async () => {
-    const p = { ...base, existencia: null, enCamino: true, paqueteDeLaPreventa: true };
+    const p = { ...base, existencia: null, enCamino: true, paqueteDeLaPreventa: true, envioCosto: 150 };
     const a = abrir(p);
     expect(texto(a)).toContain(
       "El inventario de la preventa se repone cuando el paquete vuelva y lo registres en «Paquete por volver». Lo de existencia se queda con ella.",
@@ -1369,6 +1370,27 @@ describe("CancelarPedido · cancelar solo la preventa (B5-bis T14; T&C 8.2, 8.3 
     expect(pedido()).toContain(AL_VOLVER);
     reiniciar();
     expect(montar(CancelarPedido, { ...p, esAdministradora: false })).toBeNull();
+  });
+
+  // B7 T0 (3): con el envío gratis no hay envío que devolver (registrar_regreso_paquete solo lo ofrece si
+  // envio_costo > 0): el aviso no lo promete.
+  it("paquete de la preventa en camino con el envío gratis: no dice «y el envío»", async () => {
+    const p = { ...base, existencia: null, enCamino: true, paqueteDeLaPreventa: true, envioCosto: 0 };
+    const a = abrir(p);
+    const AL_VOLVER_SIN_ENVIO =
+      "Se cancela solo la preventa. El reembolso se ofrece cuando registres que el paquete volvió (o que no volvió) en «Paquete por volver»: lo que pagó por ella; ella elige reembolso o saldo a favor en «Mi pedido».";
+    expect(texto(a)).toContain(AL_VOLVER_SIN_ENVIO);
+    expect(texto(a)).not.toContain("y el envío");
+    escribir(campoPorId(a, "textarea", "id-dijo"), "Ya no quiero la preventa");
+    marcarTelefono(a);
+    pulsar(montar(CancelarPedido, p), "Registrar que canceló la preventa");
+    await esperar();
+    expect(pedido()).toContain(AL_VOLVER_SIN_ENVIO);
+  });
+
+  it("«Paquete por volver»: lo que se ofrece al marcarlo dice el envío solo si costó", () => {
+    expect(seOfreceAlVolver(150)).toBe("lo que pagó por la preventa y el envío");
+    expect(seOfreceAlVolver(0)).toBe("lo que pagó por la preventa");
   });
 
   it("sin renglones de preventa vivos no aparece", () => {

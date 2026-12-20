@@ -148,11 +148,17 @@ test.describe("Panel · Boletín: dar de baja y descargar la lista (B6 T4)", () 
 
     const fila = page.getByRole("row").filter({ hasText: correo });
     await fila.getByRole("button", { name: "Dar de baja" }).click();
-    const dialogo = page.getByRole("dialog");
+    // B7 T0, 9: el diálogo se nombra con su título.
+    const dialogo = page.getByRole("dialog", { name: "Dar de baja del boletín" });
+    await expect(dialogo.getByRole("heading", { name: "Dar de baja del boletín" })).toBeVisible();
     await expect(dialogo.getByText(`¿Dar de baja a ${correo}? Se borra de la lista.`)).toBeVisible();
     await dialogo.getByRole("button", { name: "Sí, dar de baja" }).click();
 
     await expect(page.getByRole("row").filter({ hasText: correo })).toHaveCount(0);
+    // B7 T0, 9: tras la recarga dura (bug de Next #86055), el aviso de lo que se hizo.
+    await expect(page.getByRole("status").filter({ hasText: "Diste de baja" })).toHaveText(
+      `Diste de baja a ${correo}.`,
+    );
     expect(
       await consultaPg("select 1 from public.suscriptores where email = $1", [correo]),
     ).toHaveLength(0);
@@ -191,8 +197,9 @@ test.describe("Panel · Boletín: dar de baja y descargar la lista (B6 T4)", () 
       /^attachment; filename="boletin-\d{4}-\d{2}-\d{2}\.csv"$/,
     );
     expect(r.headers()["cache-control"]).toContain("no-store");
-    const csv = await r.text();
-    expect(csv.startsWith("correo,enlace_baja\r\n")).toBe(true);
+    // Bytes, no `text()`: el BOM (B7 T0, 1) es lo que hace que Excel lea los acentos.
+    const csv = (await r.body()).toString("utf8");
+    expect(csv.startsWith("\uFEFFcorreo,enlace_baja\r\n")).toBe(true);
     expect(csv).toMatch(
       new RegExp(`\\r\\n${correo.replace(/[.]/g, "\\.")},https?://[^,\\r\\n]+/boletin/baja/${token}\\r\\n`),
     );

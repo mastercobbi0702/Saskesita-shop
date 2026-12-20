@@ -1,6 +1,7 @@
 import { formatearInstante } from "@/lib/fechas";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarSuscriptores } from "@/lib/datos/boletin-admin";
+import { AvisoTrasRecarga } from "../_componentes/aviso-tras-recarga";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
 import { BotonBaja } from "./_componentes/boton-baja";
 
@@ -25,6 +26,8 @@ export default async function PaginaBoletin() {
         titulo="Boletín"
         subtitulo={`${activos} suscriptor(es) activo(s) de ${suscriptores.length}`}
       />
+      {/* B7 T0, 9: «Diste de baja a {correo}.» tras la recarga dura de «Dar de baja». */}
+      <AvisoTrasRecarga />
 
       <section
         aria-labelledby="como-enviar"

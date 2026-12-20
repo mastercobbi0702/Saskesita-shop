@@ -24,9 +24,12 @@ export type DecisionCookies = "1" | "esenciales";
  */
 export const EVENTO_PREFERENCIAS = "cookies-preferencias";
 
-/** Abre otra vez el aviso de cookies para cambiar la decisión. */
-export function abrirPreferenciasCookies(): void {
-  window.dispatchEvent(new Event(EVENTO_PREFERENCIAS));
+/**
+ * Abre otra vez el aviso de cookies para cambiar la decisión. `origen`: el botón
+ * que lo abrió; al cerrar el aviso el foco vuelve ahí (B7 T0, 5; WCAG 2.4.3).
+ */
+export function abrirPreferenciasCookies(origen: HTMLElement | null = null): void {
+  window.dispatchEvent(new CustomEvent(EVENTO_PREFERENCIAS, { detail: { origen } }));
 }
 
 /**

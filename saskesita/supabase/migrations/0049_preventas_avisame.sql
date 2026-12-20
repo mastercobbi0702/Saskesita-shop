@@ -40,6 +40,11 @@
 --   duplica (candado por suscripción en _avisame_encolar, el barrido se salta la que otro encola) y su
 --   incidencia no se repite en la hora; el plazo nuevo dice por qué se devolvió (motivo, sin_pieza);
 --   «Mi pedido» recibe el medio de la devolución (medio_devolucion).
+-- - B7 T0 (detalles de la revisión de B6): el barrido de «Avísame» de disparar_avisos toma a lo más
+--   200 suscripciones por corrida (cada una guarda su candado consultivo hasta el fin de la
+--   transacción: con miles a la vez, al encender, agotaría la memoria de candados); el resto sale en
+--   las siguientes. _disparar_avisame_preventa (0039, redefinida) recorre las suscripciones en orden
+--   de id, como los otros disparos.
 -- Redefine (desde su definición vigente, copiada completa): las que cada
 -- sección diga; la guarda de abajo pide las que el bloque toma de 0036, 0039,
 -- 0040 y 0042. version_esquema() sigue en 36.
@@ -64,7 +69,9 @@ do $$ begin
      or to_regprocedure('public.disparar_avisos()') is null
      -- 0049 (B6 T10, 2 y 4): las que se redefinen desde 0036 y 0039.
      or to_regprocedure('public.cancelar_por_clienta_panel(uuid,text,timestamptz,boolean,text,uuid[])') is null
-     or to_regprocedure('public._avisame_encolar(uuid)') is null then
+     or to_regprocedure('public._avisame_encolar(uuid)') is null
+     -- 0049 (B7 T0, 2): el disparo de preventa de la 0039, que se redefine.
+     or to_regprocedure('public._disparar_avisame_preventa(uuid)') is null then
     raise exception 'GUARDA_0049: faltan 0036/0039/0040/0042';
   end if;
   -- Guarda de cadena (R2): lo que dejó la 0048.
@@ -225,6 +232,37 @@ begin
 end;
 $$;
 revoke all on function public._avisame_encolar(uuid) from public, anon, authenticated, service_role;
+
+-- 0049 (B7 T0, 2): _disparar_avisame_preventa, copiada completa de 0039:168-191 (no la redefine
+-- ninguna de 0040–0048: la 0040 solo crea su stub si no existe), con un cambio marcado
+-- «-- 0049 (B7 T0, 2)»: recorre las suscripciones en orden de id, como los otros tres disparos y el
+-- barrido, para que los candados de _avisame_encolar se tomen siempre en el mismo orden. Mismos
+-- permisos (ninguno).
+create or replace function public._disparar_avisame_preventa(p_producto_id uuid)
+returns int
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_a public.avisame;
+  v_n int := 0;
+begin
+  for v_a in
+    select * from public.avisame a
+     where a.producto_id = p_producto_id and a.avisado_en is null
+       and a.tipo in ('preventa_lugar', 'preventa_reabre')
+     order by a.id  -- 0049 (B7 T0, 2): los candados de _avisame_encolar, siempre en el mismo orden
+  loop
+    if public._avisame_comprable(v_a) and public._avisame_encolar(v_a.id) is not null then
+      v_n := v_n + 1;
+    end if;
+  end loop;
+  return v_n;
+end;
+$$;
+revoke all on function public._disparar_avisame_preventa(uuid) from public, anon, authenticated, service_role;
 
 -- Copiada completa de 0039:140-160 (no la redefine ninguna de 0040–0048).
 create or replace function public._avisame_por_inventario()
@@ -3833,6 +3871,7 @@ declare
   v_id      bigint;
   r         record;  -- 0049 (B6 T10, 4)
   v_error   text;    -- 0049 (B6 T10, 4)
+  v_tomadas int := 0;  -- 0049 (B7 T0, 2)
 begin
   if coalesce((public._config('avisos')->>'pausado')::boolean, false) then return null; end if;
   -- 0049 (B5-bis T15, 5): barrido de «Avísame». Si la reactivación del producto (o la variante) y la
@@ -3846,6 +3885,10 @@ begin
   -- 0049 (B6 T10, 4): la suscripción que otra transacción está encolando (tiene su candado,
   -- _avisame_encolar) se salta sin esperar: la siguiente pasada la ve ya con su aviso, o la toma. En
   -- orden de id, como los disparos. Y la misma incidencia no se repite cada 5 minutos: una por hora.
+  -- 0049 (B7 T0, 2): cada suscripción tomada guarda su candado hasta el fin de la transacción; con miles
+  -- a la vez (el rezago al encender) agotaría la memoria de candados y el barrido fallaría en cada
+  -- corrida. A lo más 200 por corrida, en orden de id; las demás salen en las siguientes (ya encoladas,
+  -- las primeras dejan de ser candidatas). Las que otro tiene tomadas no cuentan.
   if coalesce((public._config('pedido_confiable') ->> 'activo')::boolean, false) then
     begin
       for r in
@@ -3862,6 +3905,8 @@ begin
       loop
         if pg_try_advisory_xact_lock(hashtext(r.id::text)) then
           perform public._avisame_encolar(r.id);
+          v_tomadas := v_tomadas + 1;          -- 0049 (B7 T0, 2)
+          exit when v_tomadas >= 200;          -- 0049 (B7 T0, 2)
         end if;
       end loop;
     exception when others then

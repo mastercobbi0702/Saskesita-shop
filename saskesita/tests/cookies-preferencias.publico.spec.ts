@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 
@@ -12,6 +13,10 @@ import { test, expect } from "./fixtures";
  *
  * En local el script de Vercel responde 404, pero la petición sí sale: basta
  * para saber si la medición se cargó.
+ *
+ * B7 T0 (5): al cerrar el aviso reabierto, el foco vuelve a «Preferencias de
+ * cookies» (WCAG 2.4.3); «Ahora: elegiste …» describe al primer botón
+ * (`aria-describedby`); y el aviso reabierto pasa axe (wcag2a y wcag2aa).
  */
 
 const CLAVE = "saskesita_cookies_v1";
@@ -135,6 +140,39 @@ test.describe("Preferencias de cookies en el pie", () => {
     await page.keyboard.press("Enter");
     const aviso = avisoCookies(page);
     await expect(aviso).toBeVisible();
-    await expect(aviso.getByRole("button", { name: "Solo esenciales" })).toBeFocused();
+    const esenciales = aviso.getByRole("button", { name: "Solo esenciales" });
+    await expect(esenciales).toBeFocused();
+    // B7 T0 (5): la decisión de ahora describe al botón que recibe el foco.
+    await expect(esenciales).toHaveAccessibleDescription("Ahora: elegiste «Aceptar».");
+
+    // Tab hasta «Aceptar», Enter: el aviso se cierra y el foco vuelve al botón del pie.
+    await page.keyboard.press("Tab");
+    await expect(aviso.getByRole("button", { name: "Aceptar" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(aviso).toBeHidden();
+    await expect(botonPreferencias(page)).toBeFocused();
+  });
+
+  test("con el ratón: al cerrar el aviso reabierto, el foco vuelve a «Preferencias de cookies»", async ({
+    page,
+  }) => {
+    await decidirAntes(page, "esenciales");
+    await botonPreferencias(page).click();
+    const aviso = avisoCookies(page);
+    await expect(aviso).toBeVisible();
+    await aviso.getByRole("button", { name: "Solo esenciales" }).click();
+    await expect(aviso).toBeHidden();
+    await expect(botonPreferencias(page)).toBeFocused();
+  });
+
+  test("el aviso reabierto pasa axe (wcag2a, wcag2aa)", async ({ page }) => {
+    await decidirAntes(page, "1");
+    await botonPreferencias(page).click();
+    await expect(avisoCookies(page)).toBeVisible();
+    const axe = await new AxeBuilder({ page })
+      .include('[role="region"][aria-label="Aviso de cookies"]')
+      .withTags(["wcag2a", "wcag2aa"])
+      .analyze();
+    expect(axe.violations).toEqual([]);
   });
 });

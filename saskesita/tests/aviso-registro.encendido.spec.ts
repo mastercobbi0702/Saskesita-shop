@@ -8,7 +8,9 @@
  *   PRUEBA_ENCENDIDO=1 CRON_SECRET=<desechable> RESEND_API_KEY= \
  *     npx playwright test -c playwright.fase7a.config.ts --project=encendido --workers 1 \
  *     tests/aviso-registro.encendido.spec.ts
+ * Cada página pasa axe con `wcag2a` y `wcag2aa` con el aviso puesto (B7 T0, 8).
  */
+import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./fixtures";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
@@ -44,6 +46,8 @@ test.describe("E2E · aviso corto del registro con la tienda encendida", () => {
       expect(cajaAviso!.y + cajaAviso!.height).toBeLessThanOrEqual(cajaGoogle!.y);
       // Una sola vez por página: el formulario de registro queda justo debajo.
       await expect(page.getByText(/usa tu nombre y correo/)).toHaveCount(1);
+      const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+      expect(axe.violations).toEqual([]);
     });
   }
 });

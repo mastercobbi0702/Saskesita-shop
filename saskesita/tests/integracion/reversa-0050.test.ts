@@ -253,7 +253,7 @@ describe.skipIf(!ACTIVA)("reversa-0050.sql", () => {
     });
   });
 
-  it("la 0050 no aplica sin la 0049 ni sin el boletín de la 0024 (guardas)", async () => {
+  it("la 0050 no aplica sin la 0049, sin _solo_servidor ni sin el boletín de la 0024 (tabla o función) (guardas)", async () => {
     await enTransaccion(async (c) => {
       await c.query("set local lock_timeout = '5s'");
       await c.query(
@@ -267,6 +267,20 @@ describe.skipIf(!ACTIVA)("reversa-0050.sql", () => {
       await c.query(
         "alter function public.suscribir_boletin(text) rename to suscribir_boletin_x",
       );
+      expect(await errorSql(c, MIGRACION)).toMatch(/GUARDA_0050/);
+    });
+    // B7 T0, 10: las otras dos condiciones de las guardas.
+    await enTransaccion(async (c) => {
+      await c.query("set local lock_timeout = '5s'");
+      await c.query("alter function public._solo_servidor() rename to _solo_servidor_x");
+      expect(await errorSql(c, MIGRACION)).toMatch(
+        /Falta la 0049 \(dar_plazo_nuevo_preventa\) o _solo_servidor \(0036\)/,
+      );
+    });
+    await enTransaccion(async (c) => {
+      await c.query("set local lock_timeout = '5s'");
+      expect(await errorSql(c, REVERSA)).toBeNull();
+      await c.query("alter table public.suscriptores rename to suscriptores_x");
       expect(await errorSql(c, MIGRACION)).toMatch(/GUARDA_0050/);
     });
   });

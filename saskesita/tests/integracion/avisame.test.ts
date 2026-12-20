@@ -641,6 +641,146 @@ describe.skipIf(!credencialesPresentes())("Integración · Avísame (0039)", () 
       }
     });
 
+    // B7 T0 (2): cada suscripción que el barrido encola guarda su candado consultivo hasta el fin de la
+    // transacción; con miles a la vez (el rezago al encender) agotaría la memoria de candados y fallaría en
+    // cada corrida. Tope de 200 por corrida, en orden de id; el resto sale en las siguientes.
+    it("el barrido encola a lo más 200 por corrida, en orden de id, y la siguiente sigue con el resto", async () => {
+      await enTransaccion(async (c) => {
+        await preparar(c);
+        await reponerSinDisparo(c, agotada, 2);
+        // 205 suscripciones con ids que van antes que cualquier otra de la base (esas son al azar).
+        const ids = Array.from({ length: 205 }, (_, i) => `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`);
+        await c.query(
+          `insert into public.avisame (id, tipo, variante_id, email)
+           select x.id::uuid, 'reposicion', $2::uuid, $3 || x.n || '@saskesita.test'
+             from unnest($1::text[]) with ordinality as x(id, n)`,
+          [ids, agotada, `${MARCA}-avisame-tope-`],
+        );
+        const encoladas = async () =>
+          (
+            await c.query<{ id: string }>(
+              `select a.id::text as id from public.avisame a
+                where a.id = any($1::uuid[])
+                  and exists (select 1 from public.avisos av
+                               where av.tipo = 'avisame_disponible' and av.datos->>'avisame_id' = a.id::text
+                                 and av.descartado_en is null)
+                order by a.id`,
+              [ids],
+            )
+          ).rows.map((r) => r.id);
+
+        await cronDeAvisos(c);
+        expect(await encoladas(), "la primera corrida: las primeras 200").toEqual(ids.slice(0, 200));
+        await cronDeAvisos(c);
+        expect(await encoladas(), "la siguiente: las 5 que faltaban").toEqual(ids);
+        const { rows } = await c.query<{ n: number }>(
+          "select count(*)::int as n from public.avisos where tipo = 'avisame_disponible' and datos->>'avisame_id' = any($1)",
+          [ids],
+        );
+        expect(rows[0].n, "cada una, una sola vez").toBe(205);
+      });
+    });
+
+    // B7 T0 (2): sin `pg_try_advisory_xact_lock`, el barrido esperaría el candado de la suscripción que
+    // otro está encolando: con lock_timeout se caería entero (incidencia y nadie encolado en esa corrida).
+    it("el barrido se salta, sin esperar, la suscripción con el candado tomado y encola las demás en la misma corrida", async () => {
+      const otro = new PgClient({ connectionString: DB_URL });
+      await otro.connect();
+      try {
+        await enTransaccion(async (c) => {
+          await preparar(c);
+          for (const n of ["t0-tomada", "t0-libre"]) expect(await suscribir(c, "reposicion", agotada, correo(n))).toBe("ok");
+          const [tomada, libre] = [await idDe(c, correo("t0-tomada")), await idDe(c, correo("t0-libre"))];
+          await reponerSinDisparo(c, agotada, 2);
+          await otro.query("begin");
+          await otro.query("select pg_advisory_xact_lock(hashtext($1::text))", [tomada]);
+          await c.query("set local lock_timeout = '2s'");
+
+          const antes = Date.now();
+          await cronDeAvisos(c);
+          expect(Date.now() - antes, "no espera el candado").toBeLessThan(1500);
+          expect(await vivos(c, libre), "la libre sale en esta misma corrida").toHaveLength(1);
+          expect(await avisosDe(c, tomada), "la tomada, en la siguiente").toEqual([]);
+          const { rows } = await c.query<{ n: number }>(
+            `select count(*)::int as n from public.procesos_incidencias
+              where proceso = 'disparar_avisos' and error like 'BARRIDO_AVISAME%' and creado_en = now()`,
+          );
+          expect(rows[0].n, "sin incidencia").toBe(0);
+        });
+      } finally {
+        await otro.query("rollback").catch(() => undefined);
+        await otro.end();
+      }
+    });
+
+    // B7 T0 (2): la prueba de arriba («se forman») deshace al primero; aquí el primero CONFIRMA. El segundo
+    // espera el candado y, con su propia foto de la tabla (cada consulta de _avisame_encolar ve lo ya
+    // confirmado), encuentra el aviso vivo y no encola otro. Va fuera de una transacción que se deshace
+    // (hay que confirmar): siembra con la MARCA y borra al final; la tienda se enciende solo dentro de la
+    // transacción del primero y vuelve a como estaba antes de confirmar.
+    it("con confirmación: el primero encola y confirma; el segundo, al tomar el candado, ve el aviso vivo y no duplica", async () => {
+      const [{ id }] = await consultaPg<{ id: string }>(
+        "insert into public.avisame (tipo, variante_id, email) values ('reposicion', $1, $2) returning id",
+        [agotada, correo("t0-confirma")],
+      );
+      const a = new PgClient({ connectionString: DB_URL });
+      const b = new PgClient({ connectionString: DB_URL });
+      await a.connect();
+      await b.connect();
+      try {
+        await a.query("begin");
+        const { rows: conf } = await a.query<{ valor: unknown }>(
+          "select valor from public.configuracion where clave = 'pedido_confiable' for update",
+        );
+        await fijarActivo(a, true);
+        const { rows } = await a.query<{ v: string | null }>("select public._avisame_encolar($1) as v", [id]);
+        expect(rows[0].v, "el primero encola").not.toBeNull();
+        await a.query("update public.configuracion set valor = $1 where clave = 'pedido_confiable'", [conf[0].valor]);
+
+        await b.query("begin");
+        await b.query("set local lock_timeout = '20s'");
+        let listo = false;
+        const segundo = b
+          .query<{ v: string | null }>("select public._avisame_encolar($1) as v", [id])
+          .then((r) => {
+            listo = true;
+            return r.rows[0].v;
+          });
+        await new Promise((r) => setTimeout(r, 800));
+        expect(listo, "el segundo espera el candado del primero").toBe(false);
+
+        await a.query("commit");
+        expect(await segundo, "ve el aviso vivo: no encola otro").toBeNull();
+        await b.query("commit");
+        const avisos = await consultaPg<{ descartado_en: Date | null }>(
+          "select descartado_en from public.avisos where tipo = 'avisame_disponible' and datos->>'avisame_id' = $1",
+          [id],
+        );
+        expect(avisos, "uno solo, vivo").toEqual([{ descartado_en: null }]);
+      } finally {
+        await a.query("rollback").catch(() => undefined);
+        await b.query("rollback").catch(() => undefined);
+        await a.end();
+        await b.end();
+        await consultaPg("delete from public.avisos where tipo = 'avisame_disponible' and datos->>'avisame_id' = $1", [id]);
+        await consultaPg("delete from public.avisame where id = $1", [id]);
+      }
+    });
+
+    // B7 T0 (2): los candados de _avisame_encolar se toman siempre en el mismo orden (por id) en los cuatro
+    // disparos y en el barrido: dos disparos sobre las mismas suscripciones no se bloquean en cruz.
+    it("los disparos y el barrido recorren las suscripciones en orden de id", async () => {
+      const filas = await consultaPg<{ nombre: string; src: string }>(
+        `select p.proname as nombre, p.prosrc as src from pg_proc p
+          where p.oid = any (array['public._avisame_por_inventario()', 'public._avisame_por_producto()',
+                                   'public._avisame_por_variante()', 'public._disparar_avisame_preventa(uuid)',
+                                   'public.disparar_avisos()']::regprocedure[])
+          order by 1`,
+      );
+      expect(filas).toHaveLength(5);
+      for (const f of filas) expect(f.src, f.nombre).toMatch(/from public\.avisame a[\s\S]*?order by a\.id/);
+    });
+
     it("la incidencia BARRIDO_AVISAME no se repite si ya hay una igual en la última hora", async () => {
       await enTransaccion(async (c) => {
         await preparar(c);

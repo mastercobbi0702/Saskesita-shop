@@ -53,8 +53,11 @@ const SE_DEVUELVE_PREVENTA =
   "Se cancela solo la preventa: se le devuelve lo que pagó por ella (y el envío, si ya no queda nada por enviarle) y elige reembolso o saldo a favor en «Mi pedido».";
 // B6 T10 (1; T&C 8.7 «si ya te habíamos enviado el pedido, de que recibamos las piezas»): con el paquete
 // de la preventa en camino no se ofrece nada hasta registrar que volvió (registrar_regreso_paquete).
-const SE_DEVUELVE_AL_VOLVER =
-  "Se cancela solo la preventa. El reembolso se ofrece cuando registres que el paquete volvió (o que no volvió) en «Paquete por volver»: lo que pagó por ella y el envío; ella elige reembolso o saldo a favor en «Mi pedido».";
+// B7 T0 (3): el envío, solo si costó (con el envío gratis no hay envío que devolver).
+const seDevuelveAlVolver = (envioCosto: number) =>
+  `Se cancela solo la preventa. El reembolso se ofrece cuando registres que el paquete volvió (o que no volvió) en «Paquete por volver»: ${
+    envioCosto > 0 ? "lo que pagó por ella y el envío" : "lo que pagó por ella"
+  }; ella elige reembolso o saldo a favor en «Mi pedido».`;
 const QUEDA_EXISTENCIA = "Lo de existencia se queda con ella.";
 const PREVENTA_POR_VOLVER =
   "El inventario de la preventa se repone cuando el paquete vuelva y lo registres en «Paquete por volver».";
@@ -104,6 +107,7 @@ export function CancelarPedido({
   saldoEnRevision = null,
   saldoYaLlego = 0,
   paqueteDeLaPreventa = false,
+  envioCosto = 0,
 }: {
   pedidoId: string;
   rondaEnRevision: boolean;
@@ -132,6 +136,8 @@ export function CancelarPedido({
   saldoYaLlego?: number;
   /** B5-bis T14 (7.4): en camino va solo el paquete de la preventa (lo de existencia salió en otro envío). */
   paqueteDeLaPreventa?: boolean;
+  /** B7 T0 (3): lo que pagó de envío el pedido (`envio_costo`); con 0 no se promete devolverlo. */
+  envioCosto?: number;
 }) {
   const id = useId();
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
@@ -218,7 +224,7 @@ export function CancelarPedido({
   // «Cancelar solo la preventa (la clienta lo pidió)»); también con su paquete de vuelta (7.4).
   const soloLaPreventa = existencia !== null && hayPreventa;
   const paquete = enCamino && paqueteDeLaPreventa && hayPreventa;
-  const queSePasaPreventa = [paquete ? SE_DEVUELVE_AL_VOLVER : SE_DEVUELVE_PREVENTA, paquete ? PREVENTA_POR_VOLVER : null, QUEDA_EXISTENCIA]
+  const queSePasaPreventa = [paquete ? seDevuelveAlVolver(envioCosto) : SE_DEVUELVE_PREVENTA, paquete ? PREVENTA_POR_VOLVER : null, QUEDA_EXISTENCIA]
     .filter(Boolean)
     .join(" ");
   const campo = (sufijo: string) => `${id}-${sufijo}`;

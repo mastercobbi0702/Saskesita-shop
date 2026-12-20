@@ -1,5 +1,5 @@
 /**
- * B5 T11 · reversa-0049.sql regresa las 20 funciones que la 0049 redefine a su
+ * B5 T11 · reversa-0049.sql regresa las 21 funciones que la 0049 redefine a su
  * definición vigente de antes (copia literal de la 0036, la 0039, la 0042 y la
  * 0048, con los mismos permisos), quita lo que la 0049 creó (las 5 funciones
  * nuevas y sus 3 triggers; trg_inventario_avisame se queda, es de la 0039) y
@@ -33,7 +33,7 @@ const A0039 = "0039_avisame.sql";
 const A0042 = "0042_panel_hoy.sql";
 const A0048 = "0048_postventa_dinero.sql";
 
-/** Las 20 que la 0049 redefine y la migración con su definición vigente antes de la 0049 (R1). */
+/** Las 21 que la 0049 redefine y la migración con su definición vigente antes de la 0049 (R1). */
 const REDEFINIDAS: { firma: string; archivo: string }[] = [
   // T13 (1): la clave del aviso a la tienda distingue cada elección.
   {
@@ -47,6 +47,8 @@ const REDEFINIDAS: { firma: string; archivo: string }[] = [
   { firma: "_avisame_por_inventario()", archivo: A0039 },
   // PV-06 (revisión de T7): lo devuelto «sin pena» ya no se resta como retenido.
   { firma: "_bolsa_caida(uuid)", archivo: A0036 },
+  // B7 T0 (2): recorre las suscripciones en orden de id (la 0040 solo crea un stub si no existe).
+  { firma: "_disparar_avisame_preventa(uuid)", archivo: A0039 },
   // B5-bis T14 (1, 2 y 4): solo la preventa después del saldo y con su paquete de vuelta.
   {
     firma: "_cancelacion_clienta(uuid,timestamp with time zone,uuid[],jsonb)",
@@ -137,12 +139,18 @@ function cuerpo(sql: string, nombre: string): string {
   return s.slice(desde, s.indexOf("$$", desde));
 }
 
-/** La última migración anterior a la 0049 que define `nombre`. */
+/**
+ * La última migración anterior a la 0049 que define `nombre`. Solo cuentan las
+ * definiciones al principio de la línea: la 0040 crea un stub de
+ * _disparar_avisame_preventa dentro de un `do $$` (sangrado) solo si no existe,
+ * y no reemplaza a la de la 0039 (B7 T0, 2).
+ */
 function ultimaAntesDe0049(nombre: string): string | undefined {
+  const deVerdad = new RegExp(`^create (or replace )?function public\\.${nombre}\\(`, "m");
   return readdirSync(new URL("../../supabase/migrations/", import.meta.url))
     .filter((f) => /^\d{4}_.*\.sql$/.test(f) && f < "0049")
     .sort()
-    .filter((f) => definicion(nombre).test(leerSql(`supabase/migrations/${f}`)))
+    .filter((f) => deVerdad.test(leerSql(`supabase/migrations/${f}`)))
     .pop();
 }
 
@@ -232,7 +240,7 @@ describe("reversa-0049.sql · copia literal (R1)", () => {
       );
       expect(REVERSA_SQL, r.firma).toContain(antes);
     }
-    // La 0049 redefine estas 20 y crea estas 5: ni una más.
+    // La 0049 redefine estas 21 y crea estas 5: ni una más.
     const en0049 = [
       ...leerSql("supabase/migrations/0049_preventas_avisame.sql").matchAll(
         /create (?:or replace )?function public\.([a-z_0-9]+)\(/g,

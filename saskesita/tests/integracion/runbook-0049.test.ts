@@ -80,6 +80,8 @@ const ANTES: Record<string, string> = {
   _avisame_por_inventario: "0039_avisame.sql",
   _bolsa_caida: "0036_pedido_confiable.sql",
   _cancelacion_clienta: "0036_pedido_confiable.sql",
+  // B7 T0 (2): en orden de id.
+  _disparar_avisame_preventa: "0039_avisame.sql",
   _cancelar_renglones_preventa: "0048_postventa_dinero.sql",
   _compensar_recibido: "0048_postventa_dinero.sql",
   _mi_pedido_cancelacion: "0048_postventa_dinero.sql",
@@ -124,7 +126,7 @@ const POR_VOLVER = "**El paquete de la preventa por volver.**";
 const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
 const TRAS_REVERSA_FUNCIONES = "**ii) Cada función, como antes de la 0049.**";
 
-/** Las 20 que la 0049 redefine con la misma firma. */
+/** Las 21 que la 0049 redefine con la misma firma. */
 const REDEFINIDAS = [
   "public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)",
   "public._avisame_encolar(uuid)",
@@ -133,6 +135,7 @@ const REDEFINIDAS = [
   "public._cancelacion_clienta(uuid,timestamptz,uuid[],jsonb)",
   "public._cancelar_renglones_preventa(uuid,uuid[],text,text)",
   "public._compensar_recibido(uuid,uuid,text,boolean)",
+  "public._disparar_avisame_preventa(uuid)",
   "public._mi_pedido_cancelacion(uuid)",
   "public._mi_pedido_compensaciones(uuid,boolean)",
   "public._render_aviso_pedido(public.avisos)",
@@ -257,7 +260,7 @@ describe.skipIf(!credencialesPresentes())(
       });
     });
 
-    it("previa c: los md5 normalizados son los de la definición de antes; con la 0049, las 20 tienen otra", async () => {
+    it("previa c: los md5 normalizados son los de la definición de antes; con la 0049, las 21 tienen otra", async () => {
       const sql = consulta(PREVIA_C);
       const esperadas = huellas(sql);
       expect(esperadas.map(([f]) => f).sort()).toEqual([...REDEFINIDAS].sort());
@@ -448,7 +451,7 @@ describe.skipIf(!credencialesPresentes())(
       });
     });
 
-    it("tras la reversa: con la 0049 aplicada, i en false y las 20 con otra definición", async () => {
+    it("tras la reversa: con la 0049 aplicada, i en false y las 21 con otra definición", async () => {
       expect(await consultaPg(consulta(TRAS_REVERSA))).toEqual([
         {
           sin_funciones_nuevas: false,

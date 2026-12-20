@@ -17,7 +17,7 @@ Nada de esto bloquea el código; bloquea el encendido (`0036_activar.sql` aborta
 | Montos de envío desde 4 piezas por paquetería | Dueña | Paso 5 (`tarifas_envio_desde_4`) |
 | Tiempos de entrega N–M por paquetería y el texto de Acapulco | Dueña | Paso 5 (`tiempos_entrega`) |
 | CLABE real, titular y banco | Dueña | Paso 5 (`datos_bancarios`) |
-| Fecha estimada de cada preventa activa; país de origen de lo existente (este no bloquea) | Dueña, en Productos | Paso 5 (`preventas_sin_fecha`) |
+| Fecha estimada de cada preventa activa; país de origen de cada producto activo (desde B2 también bloquea) | Dueña, en Productos | Paso 5 (`preventas_sin_fecha` y `productos_sin_pais`) |
 | Textos legales revisados por el abogado, con número de versión y fecha, sin corchetes; Aviso de privacidad actualizado, con «Vigente desde el {la fecha que citan los Términos en la cláusula 15.1}», sin corchetes y sin la línea de copias de seguridad (migración 0050) | Abogado y dueña | Paso 5 (`terminos` y Aviso de privacidad (`aviso_privacidad`)) |
 | Confirmación del contador: la tienda no emite factura | Dueña | No bloquea |
 | Resend con dominio verificado, DMARC y revisión de «Confirm email» en Auth | Usuaria | Paso 5 (pruebas de correo) |

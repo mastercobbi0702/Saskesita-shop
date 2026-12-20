@@ -186,6 +186,8 @@ export const cancelaste_tu_compra: Plantilla = (r) => {
   // preventa con su paquete en camino (7.4); lo que pagó por ella y el envío se le ofrecen al registrar que
   // el paquete volvió, con su propio correo («Elige cómo recibir tu dinero»).
   const alVolver = (r.datos as { reembolso_al_volver?: unknown }).reembolso_al_volver === true;
+  // B7 T0 (3): el envío solo se devuelve si costó (registrar_regreso_paquete, 0049: envio_costo > 0).
+  const conEnvio = Number(r.pedido?.envio ?? 0) > 0;
   return {
     asunto: `Cancelaste tu compra ${num(r)}`,
     titulo: "Cancelaste tu compra",
@@ -194,7 +196,7 @@ export const cancelaste_tu_compra: Plantilla = (r) => {
       ...(alVolver
         ? [
             ...dinero,
-            "Lo que pagaste por tu preventa y el envío te lo devolvemos cuando el paquete que ya te habíamos enviado regrese a la tienda, o cuando la paquetería nos confirme que no va a regresar. Entonces te escribimos para que elijas reembolso o saldo a favor.",
+            `Lo que pagaste por tu preventa${conEnvio ? " y el envío" : ""} te lo devolvemos cuando el paquete que ya te habíamos enviado regrese a la tienda, o cuando la paquetería nos confirme que no va a regresar. Entonces te escribimos para que elijas reembolso o saldo a favor.`,
           ]
         : dinero.length
           ? dinero

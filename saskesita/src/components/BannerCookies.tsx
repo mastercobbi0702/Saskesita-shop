@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CLAVE_CONSENTIMIENTO,
@@ -20,7 +20,9 @@ import {
  *
  * «Preferencias de cookies» del pie (B6 T5, E/P-08; Aviso §6 y §7) dispara
  * `EVENTO_PREFERENCIAS`: el banner vuelve a salir con la decisión actual
- * («Ahora: elegiste …») y el foco pasa a su primer botón.
+ * («Ahora: elegiste …») y el foco pasa a su primer botón. B7 T0 (5): esa línea
+ * queda ligada al primer botón (`aria-describedby`) y, al cerrar el aviso, el
+ * foco vuelve al botón del pie que lo abrió (WCAG 2.4.3).
  *
  * Al decidir dispara el evento custom `cookies-consent` para que
  * `AnalyticsConsentido` monte la analítica sin recargar la página. Retirar un
@@ -44,6 +46,17 @@ function leerDecision(): string | null {
   }
 }
 
+/**
+ * El texto del aviso: el propuesto del documento legal («Aviso de cookies»), sin
+ * «y velocidad» hasta el #107. Con GA4, la variante del documento tal cual, en su
+ * lugar: «…y Google Analytics, que usa cookies.» (R12; pregunta 39 al abogado).
+ */
+export function textoAvisoCookies(conGoogleAnalytics: boolean): string {
+  return conGoogleAnalytics
+    ? "Usamos lo necesario para que la tienda funcione. Si aceptas, también medimos visitas con Vercel y Google Analytics, que usa cookies."
+    : "Usamos lo necesario para que la tienda funcione. Si aceptas, también medimos visitas con Vercel para mejorar la tienda.";
+}
+
 const NOMBRE_DECISION: Record<string, string> = {
   "1": "Aceptar",
   esenciales: "Solo esenciales",
@@ -56,6 +69,9 @@ export default function BannerCookies() {
   // Cada apertura desde el pie mueve el foco al primer botón.
   const [aperturas, setAperturas] = useState(0);
   const primerBoton = useRef<HTMLButtonElement>(null);
+  // El botón del pie que lo reabrió: al cerrar, el foco vuelve ahí (WCAG 2.4.3).
+  const origen = useRef<HTMLElement | null>(null);
+  const idAhora = useId();
 
   // Tras montar, decide si mostrar la barra según la decisión guardada, y
   // escucha «Preferencias de cookies» del pie.
@@ -68,7 +84,8 @@ export default function BannerCookies() {
       setVisible(true);
     }
 
-    const abrir = () => {
+    const abrir = (e: Event) => {
+      origen.current = (e as CustomEvent<{ origen?: HTMLElement | null }>).detail?.origen ?? null;
       setActual(leerDecision());
       setVisible(true);
       setAperturas((n) => n + 1);
@@ -96,6 +113,9 @@ export default function BannerCookies() {
     // sin recargar.
     window.dispatchEvent(new Event("cookies-consent"));
     setVisible(false);
+    // Reabierto desde el pie: el foco vuelve a «Preferencias de cookies» (no se pierde en el body).
+    origen.current?.focus();
+    origen.current = null;
   }
 
   if (!visible) return null;
@@ -121,15 +141,9 @@ export default function BannerCookies() {
       <div className="pointer-events-auto border-t border-linea bg-crema/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-6xl flex-col items-center gap-2 px-4 py-3 text-[13px] text-gris sm:flex-row sm:gap-4">
           <div className="text-center text-tinta sm:text-left">
-            {/* Texto propuesto del documento legal («Aviso de cookies»), sin «y
-                velocidad» hasta el #107; la frase de Google Analytics solo si
-                se activa (redacción pendiente de la pregunta 39 al abogado). */}
+            {/* Texto propuesto del documento legal («Aviso de cookies»): textoAvisoCookies. */}
             <p>
-              Usamos lo necesario para que la tienda funcione. Si aceptas,
-              también medimos visitas con Vercel para mejorar la tienda.
-              {GA_ID
-                ? " También medimos visitas con Google Analytics, que usa cookies."
-                : null}{" "}
+              {textoAvisoCookies(Boolean(GA_ID))}{" "}
               <Link
                 href="/legal/aviso-privacidad"
                 className="font-semibold text-rosa-osc underline underline-offset-2"
@@ -138,13 +152,16 @@ export default function BannerCookies() {
               </Link>
             </p>
             {nombreActual ? (
-              <p className="mt-1">Ahora: elegiste «{nombreActual}».</p>
+              <p id={idAhora} className="mt-1">
+                Ahora: elegiste «{nombreActual}».
+              </p>
             ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-2 sm:ml-auto">
             <button
               ref={primerBoton}
               type="button"
+              aria-describedby={nombreActual ? idAhora : undefined}
               onClick={() => decidir("esenciales")}
               className="shrink-0 rounded-full border border-linea bg-white px-4 py-2 text-[13px] font-semibold text-tinta"
             >

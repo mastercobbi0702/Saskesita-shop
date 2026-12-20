@@ -226,6 +226,23 @@ describe("plantillas de avisos", () => {
     expect(texto).not.toContain("No habías pagado nada");
   });
 
+  // B7 T0 (3): con el envío gratis (envio = 0) no hay envío que devolver (registrar_regreso_paquete solo
+  // ofrece el envío si envio_costo > 0): el correo no lo promete.
+  it("cancelaste_tu_compra con el reembolso al volver y el envío gratis no dice «y el envío»", () => {
+    const base = renderCompleto({ tipo: "cancelaste_tu_compra" });
+    const r = {
+      ...base,
+      pedido: { ...base.pedido!, envio: 0 },
+      compensaciones: [],
+      datos: { ...base.datos, reembolso_al_volver: true },
+    };
+    const texto = PLANTILLAS.cancelaste_tu_compra(r, SITIO).parrafos.join(" ");
+    expect(texto).toContain(
+      "Lo que pagaste por tu preventa te lo devolvemos cuando el paquete que ya te habíamos enviado regrese a la tienda, o cuando la paquetería nos confirme que no va a regresar. Entonces te escribimos para que elijas reembolso o saldo a favor.",
+    );
+    expect(texto).not.toContain("y el envío");
+  });
+
   // H12 (3f, residual n.º 20): con lo de existencia ya enviado, el aviso no dice «te enviamos» como si fuera pendiente.
   it("preventa_vencida_envio con existencia_enviada = true dice que ya van en camino", () => {
     const base = renderCompleto({ tipo: "preventa_vencida_envio" });

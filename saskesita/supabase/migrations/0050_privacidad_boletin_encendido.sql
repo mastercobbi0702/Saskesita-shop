@@ -118,6 +118,10 @@ grant execute on function public.baja_boletin(uuid) to service_role;
 -- Los corchetes se revisan con el mismo criterio que los Términos en el encendido
 -- y que pendientesDelBorrador (src/lib/config/fase3.ts). La fecha se compara con
 -- mayúsculas y espacios normalizados (un salto de línea no la cambia).
+-- B7 T0 (6): la fecha se compara sobre el texto sin el mini-formato del panel
+-- (src/lib/legales/formato.ts: negritas `**`, subtítulos `## ` y viñetas `- `), en el
+-- aviso y en los Términos. Cada falta dice en palabras qué falta y qué hacer, sin
+-- referencias internas: la lee la dueña en /panel/legales.
 create or replace function public.pendientes_aviso_privacidad(p_respaldo_con_datos boolean default false)
 returns text[]
 language plpgsql
@@ -128,13 +132,14 @@ as $$
 declare
   -- Sin espacios ni saltos de línea en las orillas: un aviso de puros blancos no está publicado.
   v_aviso    text := btrim(coalesce(public._config('legal_aviso_privacidad') ->> 'contenido', ''), E' \t\r\n');
+  v_plano    text;  -- 0050 (B7 T0, 6): el aviso sin el mini-formato del panel
   v_terminos text;
   v_fecha    text;
   v_pend     text;
   v_faltan   text[] := '{}';
 begin
   if v_aviso = '' then
-    return array['aviso_privacidad: falta publicarlo en /panel/legales (sin él la tienda muestra el aviso viejo)'];
+    return array['aviso_privacidad: falta publicar el aviso nuevo: pégalo en Textos legales → Aviso de Privacidad y guárdalo (mientras, la tienda muestra el aviso viejo)'];
   end if;
 
   select m[1] into v_pend
@@ -143,7 +148,8 @@ begin
       or m[1] ~* 'abogad|dueñ|variante|validar|b[oó]rr|se quita|criterio'
    limit 1;
   if v_pend is not null then
-    v_faltan := array_append(v_faltan, 'aviso_privacidad: tiene texto entre corchetes pendiente: ' || left(v_pend, 60));
+    v_faltan := array_append(v_faltan, 'aviso_privacidad: tiene texto entre corchetes del borrador: '
+                                       || left(v_pend, 60) || '. Cámbialo por el texto final o bórralo y guárdalo');
   end if;
 
   -- Los Términos vigentes: mismo orden que la compuerta `terminos` de 0036_activar.sql.
@@ -152,20 +158,25 @@ begin
    order by t.publicado_en desc, string_to_array(t.version, '.')::int[] desc
    limit 1;
   -- Cláusula 15.1: «…conforme a nuestro Aviso de privacidad, versión del 15 de enero de 2027.»
-  v_fecha := substring(regexp_replace(lower(coalesce(v_terminos, '')), '\s+', ' ', 'g')
+  v_fecha := substring(regexp_replace(lower(replace(coalesce(v_terminos, ''), '**', '')), '\s+', ' ', 'g')
                        from 'aviso de privacidad,? versión del ([0-9]{1,2} de [a-z]+ de [0-9]{4})');
+  -- 0050 (B7 T0, 6): sin negritas y sin las marcas de subtítulo y viñeta al inicio de cada línea.
+  v_plano := regexp_replace(replace(v_aviso, '**', ''), '^[ \t]*(##|-)[ \t]+', '', 'gn');
   if v_fecha is null then
-    v_faltan := array_append(v_faltan, 'aviso_privacidad: los Términos vigentes no citan su fecha (cláusula 15.1)');
-  elsif strpos(regexp_replace(lower(v_aviso), '\s+', ' ', 'g'), 'vigente desde el ' || v_fecha) = 0 then
+    v_faltan := array_append(v_faltan, 'aviso_privacidad: los Términos vigentes no dicen la fecha del Aviso de privacidad '
+                                       || '(cláusula 15.1): antes de encender hay que publicar los Términos con esa fecha');
+  elsif strpos(regexp_replace(lower(v_plano), '\s+', ' ', 'g'), 'vigente desde el ' || v_fecha) = 0 then
     v_faltan := array_append(v_faltan,
-      'aviso_privacidad: debe decir «Vigente desde el ' || v_fecha || '», la fecha que citan los Términos');
+      'aviso_privacidad: debe decir «Vigente desde el ' || v_fecha || '», la fecha que citan los Términos: '
+      || 'corrige la fecha del aviso y guárdalo');
   end if;
 
   -- E/P-14: «un documento que lo respalde» no es un respaldo (\m y \M: palabra completa).
   if not coalesce(p_respaldo_con_datos, false)
      and v_aviso ~* '\mcopias? de seguridad\M|\mbackups?\M|\mrespaldos?\M' then
     v_faltan := array_append(v_faltan,
-      'aviso_privacidad: promete copias de seguridad y el respaldo con datos todavía no existe (#83)');
+      'aviso_privacidad: menciona copias de seguridad (o respaldos) y la tienda todavía no guarda copias de los '
+      || 'datos: quita esa línea del aviso y guárdalo');
   end if;
 
   return v_faltan;

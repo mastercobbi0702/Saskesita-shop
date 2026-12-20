@@ -20,12 +20,16 @@ describe("EstadoAviso", () => {
 
   it("con faltas: el encabezado y cada punto sin el prefijo aviso_privacidad", () => {
     const h = html([
-      "aviso_privacidad: tiene texto entre corchetes pendiente: [NOMBRE COMERCIAL]",
-      "aviso_privacidad: los Términos vigentes no citan su fecha (cláusula 15.1)",
+      "aviso_privacidad: tiene texto entre corchetes del borrador: [NOMBRE COMERCIAL]. Cámbialo por el texto final o bórralo y guárdalo",
+      "aviso_privacidad: debe decir «Vigente desde el 15 de enero de 2027», la fecha que citan los Términos: corrige la fecha del aviso y guárdalo",
     ]);
     expect(h).toContain("Antes de encender la tienda, el Aviso de privacidad necesita:");
-    expect(h).toContain("<li>tiene texto entre corchetes pendiente: [NOMBRE COMERCIAL]</li>");
-    expect(h).toContain("<li>los Términos vigentes no citan su fecha (cláusula 15.1)</li>");
+    expect(h).toContain(
+      "<li>tiene texto entre corchetes del borrador: [NOMBRE COMERCIAL]. Cámbialo por el texto final o bórralo y guárdalo</li>",
+    );
+    expect(h).toContain(
+      "<li>debe decir «Vigente desde el 15 de enero de 2027», la fecha que citan los Términos: corrige la fecha del aviso y guárdalo</li>",
+    );
     expect(h).not.toContain("aviso_privacidad:");
     expect(h).not.toContain("listo para encender");
   });

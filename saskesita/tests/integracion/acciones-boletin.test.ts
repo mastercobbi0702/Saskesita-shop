@@ -4,7 +4,9 @@
  * 0050 la RPC `suscribir_boletin` solo la llama el servidor, así que la acción
  * revisa el origen, la bandera de la tienda (S21: sin la tienda encendida no hay
  * Aviso de privacidad y no se recogen correos), un límite por IP y otro por
- * correo, y apunta sin revelar si el correo ya estaba.
+ * correo, y apunta sin revelar si el correo ya estaba. B7 T0: el correo de más de
+ * 254 caracteres (la RPC dice «invalido») y la baja de punta a punta con el
+ * `baja_token` real (`bajaBoletinAction`).
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,8 +18,14 @@ const tienda = vi.hoisted(() => ({ activo: true }));
 vi.mock("@/lib/datos/config-publica", () => ({
   obtenerConfigCheckout: async () => ({ pedidoConfiableActivo: tienda.activo }),
 }));
+// `redirect` de Next corta la acción con una excepción; aquí la imita con la URL.
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => {
+    throw new Error(`REDIRECT:${url}`);
+  },
+}));
 
-import { suscribirBoletinAction } from "@/lib/datos/acciones-boletin";
+import { bajaBoletinAction, suscribirBoletinAction } from "@/lib/datos/acciones-boletin";
 import { estado, reiniciar } from "../helpers/acciones-servidor";
 import { admin } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
@@ -60,6 +68,52 @@ describe.skipIf(!credencialesPresentes())("Integración · suscribirBoletinActio
       error: "Escribe un correo válido.",
     });
     expect(await filas(`${MARCA}-sin-tld@invalido`)).toHaveLength(0);
+  });
+
+  // B7 T0, 7: el formato pasa `normalizarCorreo`, pero la 0050 rechaza más de
+  // 254 caracteres (RFC 5321) y la RPC responde «invalido».
+  it("correo de más de 254 caracteres: la RPC dice «invalido», «Escribe un correo válido.» y sin fila", async () => {
+    const correo = `${MARCA}-${"a".repeat(250)}@saskesita.test`;
+    expect(correo.length).toBeGreaterThan(254);
+    expect(await suscribirBoletinAction({}, datos(correo))).toEqual({
+      error: "Escribe un correo válido.",
+    });
+    expect(await filas(correo)).toHaveLength(0);
+  });
+
+  // B7 T0, 7: de punta a punta, sin dobles de la BD: el alta real deja su
+  // `baja_token` y el botón «Darme de baja» de su enlace borra la fila (D2).
+  it("alta real → su baja_token → bajaBoletinAction borra la fila y va a ?hecho=1", async () => {
+    const correo = `${MARCA}-baja@saskesita.test`;
+    expect(await suscribirBoletinAction({}, datos(correo))).toEqual({ ok: true });
+    const [{ baja_token: token }] = (await filas(correo)) as { baja_token: string }[];
+    const otro = `${MARCA}-se-queda@saskesita.test`;
+    reiniciar();
+    expect(await suscribirBoletinAction({}, datos(otro))).toEqual({ ok: true });
+
+    reiniciar();
+    const f = new FormData();
+    f.set("token", token);
+    await expect(bajaBoletinAction(f)).rejects.toThrow(`REDIRECT:/boletin/baja/${token}?hecho=1`);
+    expect(await filas(correo)).toHaveLength(0);
+    // Solo la suya.
+    expect(await filas(otro)).toHaveLength(1);
+
+    // El mismo enlace otra vez: responde igual, no hay nada que borrar.
+    reiniciar();
+    await expect(bajaBoletinAction(f)).rejects.toThrow(`REDIRECT:/boletin/baja/${token}?hecho=1`);
+  });
+
+  it("bajaBoletinAction con otro origen no borra la fila", async () => {
+    const correo = `${MARCA}-baja-origen@saskesita.test`;
+    expect(await suscribirBoletinAction({}, datos(correo))).toEqual({ ok: true });
+    const [{ baja_token: token }] = (await filas(correo)) as { baja_token: string }[];
+    reiniciar();
+    estado.cabeceras.set("origin", "https://otro.example");
+    const f = new FormData();
+    f.set("token", token);
+    await expect(bajaBoletinAction(f)).rejects.not.toThrow(/REDIRECT/);
+    expect(await filas(correo)).toHaveLength(1);
   });
 
   it("con otro origen no apunta a nadie", async () => {

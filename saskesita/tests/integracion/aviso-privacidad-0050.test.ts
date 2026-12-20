@@ -12,6 +12,10 @@
  * Devuelve la lista de faltas con el prefijo `aviso_privacidad: ` (lo pinta
  * /panel/legales y lo junta 0036_activar.sql), o `{}` si está listo.
  *
+ * B7 T0 (6): la fecha se compara sobre el texto sin el mini-formato del panel
+ * (negritas `**`, subtítulos `## ` y viñetas `- `), y las faltas que ve la dueña
+ * dicen en palabras qué falta y qué hacer, sin referencias internas (#83, rutas).
+ *
  * Cada caso corre dentro de una transacción que se deshace: pone el aviso y
  * publica unos Términos 999.x un segundo en el futuro, para que sean los vigentes.
  */
@@ -23,6 +27,8 @@ import { enTransaccion, errorSql } from "../helpers/pedido-confiable";
 const HAY_DB = credencialesPresentes();
 
 const CITA = "Tratamos tus datos conforme a nuestro Aviso de privacidad, versión del 15 de enero de 2027.";
+const SIN_FECHA =
+  "aviso_privacidad: los Términos vigentes no dicen la fecha del Aviso de privacidad (cláusula 15.1): antes de encender hay que publicar los Términos con esa fecha";
 const AVISO_BIEN = "Aviso de prueba. Vigente desde el 15 de enero de 2027 · Versión 1";
 
 /** Pone (o borra, con null) el aviso y publica unos Términos vigentes con `terminos`. */
@@ -58,7 +64,9 @@ async function pendientes(c: Client, respaldoConDatos?: boolean): Promise<string
 
 describe.skipIf(!HAY_DB)("pendientes_aviso_privacidad (0050, B6 T7)", () => {
   it("sin la clave (o vacía) pide publicarlo, y nada más", async () => {
-    const FALTA = ["aviso_privacidad: falta publicarlo en /panel/legales (sin él la tienda muestra el aviso viejo)"];
+    const FALTA = [
+      "aviso_privacidad: falta publicar el aviso nuevo: pégalo en Textos legales → Aviso de Privacidad y guárdalo (mientras, la tienda muestra el aviso viejo)",
+    ];
     await enTransaccion(async (c) => {
       await preparar(c, null);
       expect(await pendientes(c)).toEqual(FALTA);
@@ -71,7 +79,7 @@ describe.skipIf(!HAY_DB)("pendientes_aviso_privacidad (0050, B6 T7)", () => {
     await enTransaccion(async (c) => {
       await preparar(c, `${AVISO_BIEN}\n\n**1. Quién es responsable de tus datos**\n[NOMBRE COMERCIAL], con domicilio en…`);
       expect(await pendientes(c)).toEqual([
-        "aviso_privacidad: tiene texto entre corchetes pendiente: [NOMBRE COMERCIAL]",
+        "aviso_privacidad: tiene texto entre corchetes del borrador: [NOMBRE COMERCIAL]. Cámbialo por el texto final o bórralo y guárdalo",
       ]);
     });
   });
@@ -80,7 +88,7 @@ describe.skipIf(!HAY_DB)("pendientes_aviso_privacidad (0050, B6 T7)", () => {
     await enTransaccion(async (c) => {
       await preparar(c, `${AVISO_BIEN}\n[se quita si no se activa]`);
       expect(await pendientes(c)).toEqual([
-        "aviso_privacidad: tiene texto entre corchetes pendiente: [se quita si no se activa]",
+        "aviso_privacidad: tiene texto entre corchetes del borrador: [se quita si no se activa]. Cámbialo por el texto final o bórralo y guárdalo",
       ]);
       await ponerAviso(c, `${AVISO_BIEN}\nLee los [Términos](/legal/terminos) y la cláusula [1].`);
       expect(await pendientes(c)).toEqual([]);
@@ -90,9 +98,7 @@ describe.skipIf(!HAY_DB)("pendientes_aviso_privacidad (0050, B6 T7)", () => {
   it("si los Términos vigentes no citan la fecha del aviso, lo dice", async () => {
     await enTransaccion(async (c) => {
       await preparar(c, AVISO_BIEN, "Términos sin la cláusula 15.1.");
-      expect(await pendientes(c)).toEqual([
-        "aviso_privacidad: los Términos vigentes no citan su fecha (cláusula 15.1)",
-      ]);
+      expect(await pendientes(c)).toEqual([SIN_FECHA]);
     });
   });
 
@@ -100,7 +106,7 @@ describe.skipIf(!HAY_DB)("pendientes_aviso_privacidad (0050, B6 T7)", () => {
     await enTransaccion(async (c) => {
       await preparar(c, "Aviso. Vigente desde el 16 de enero de 2027 · Versión 1");
       expect(await pendientes(c)).toEqual([
-        "aviso_privacidad: debe decir «Vigente desde el 15 de enero de 2027», la fecha que citan los Términos",
+        "aviso_privacidad: debe decir «Vigente desde el 15 de enero de 2027», la fecha que citan los Términos: corrige la fecha del aviso y guárdalo",
       ]);
     });
   });
@@ -113,9 +119,7 @@ describe.skipIf(!HAY_DB)("pendientes_aviso_privacidad (0050, B6 T7)", () => {
          values ('999.2', 'Sin la cita.', encode(extensions.digest('Sin la cita.', 'sha256'), 'hex'), true,
                  now() + interval '2 seconds')`,
       );
-      expect(await pendientes(c)).toEqual([
-        "aviso_privacidad: los Términos vigentes no citan su fecha (cláusula 15.1)",
-      ]);
+      expect(await pendientes(c)).toEqual([SIN_FECHA]);
     });
   });
 
@@ -128,7 +132,7 @@ describe.skipIf(!HAY_DB)("pendientes_aviso_privacidad (0050, B6 T7)", () => {
 
   it("promete copias de seguridad: falta, salvo con p_respaldo_con_datos => true", async () => {
     const COPIAS =
-      "aviso_privacidad: promete copias de seguridad y el respaldo con datos todavía no existe (#83)";
+      "aviso_privacidad: menciona copias de seguridad (o respaldos) y la tienda todavía no guarda copias de los datos: quita esa línea del aviso y guárdalo";
     await enTransaccion(async (c) => {
       await preparar(c, `${AVISO_BIEN}\n- **Copias de seguridad:** cifradas; se borran solas a los 90 días.`);
       expect(await pendientes(c)).toEqual([COPIAS]);
@@ -144,6 +148,60 @@ describe.skipIf(!HAY_DB)("pendientes_aviso_privacidad (0050, B6 T7)", () => {
     await enTransaccion(async (c) => {
       await preparar(c, `${AVISO_BIEN}\nSi pides una corrección, el dato correcto y un documento que lo respalde.`);
       expect(await pendientes(c)).toEqual([]);
+    });
+  });
+
+  // B7 T0 (6): el editor del panel guarda el mini-formato (src/lib/legales/formato.ts) tal cual.
+  it.each([
+    ["en negritas", "Aviso. Vigente desde el **15 de enero de 2027** · Versión 1"],
+    ["toda la frase en negritas", "**Vigente desde el 15 de enero de 2027**"],
+    ["partida por las negritas", "Vigente **desde el 15** de enero de 2027"],
+    ["como subtítulo", "## Vigente desde el 15 de enero de 2027"],
+    ["como viñeta", "Aviso.\n\n- Vigente desde el 15 de enero de 2027"],
+    ["con CRLF y una viñeta", "Aviso.\r\n- Vigente desde el\r\n15 de enero de 2027"],
+  ])("la fecha con el formato del panel (%s) cuenta igual", async (_caso, aviso) => {
+    await enTransaccion(async (c) => {
+      await preparar(c, aviso);
+      expect(await pendientes(c)).toEqual([]);
+    });
+  });
+
+  it("los Términos con negritas en la cita también cuentan", async () => {
+    await enTransaccion(async (c) => {
+      await preparar(c, AVISO_BIEN, "Conforme a nuestro **Aviso de privacidad, versión del 15 de enero de 2027**.");
+      expect(await pendientes(c)).toEqual([]);
+    });
+  });
+
+  it("quitar el formato no inventa la fecha: «Vigente desde el» sin fecha sigue faltando", async () => {
+    await enTransaccion(async (c) => {
+      await preparar(c, "**Vigente desde el** pronto");
+      expect(await pendientes(c)).toEqual([
+        "aviso_privacidad: debe decir «Vigente desde el 15 de enero de 2027», la fecha que citan los Términos: corrige la fecha del aviso y guárdalo",
+      ]);
+    });
+  });
+
+  it("ninguna falta lleva referencias internas (#83, rutas del panel, nombres de claves) y cada una dice qué hacer", async () => {
+    await enTransaccion(async (c) => {
+      const faltas: string[] = [];
+      await preparar(c, null);
+      faltas.push(...(await pendientes(c)));
+      await ponerAviso(c, "[NOMBRE COMERCIAL]. Vigente desde el 16 de enero de 2027. Backups.");
+      faltas.push(...(await pendientes(c)));
+      await c.query(
+        `insert into public.terminos_versiones (version, texto, sha256, incluye_pena_l2, publicado_en)
+         values ('999.3', 'Sin la cita.', encode(extensions.digest('Sin la cita.', 'sha256'), 'hex'), true,
+                 now() + interval '3 seconds')`,
+      );
+      faltas.push(...(await pendientes(c)));
+      // Las 5 faltas distintas: sin publicar, corchetes, otra fecha, copias y Términos sin la fecha.
+      expect(new Set(faltas.map((f) => f.slice(0, 40))).size).toBe(5);
+      for (const f of faltas) {
+        const visible = f.slice("aviso_privacidad: ".length);
+        expect(visible, f).not.toMatch(/#\d|\/panel|legal_aviso|respaldo con datos|_/);
+        expect(visible, f).toMatch(/guárdalo|publicar/);
+      }
     });
   });
 

@@ -28,6 +28,7 @@ import { createClient } from "@/lib/supabase/server";
 import type { EstadoPago, Paqueteria } from "@/types/database";
 import { AvisoTrasRecarga } from "../../_componentes/aviso-tras-recarga";
 import { BadgeEstado, etiquetaMetodo } from "../../_componentes/etiquetas";
+import { seOfreceAlVolver } from "./_componentes/al-volver";
 import { CancelarPedido } from "./_componentes/cancelar-pedido";
 import { EnlaceYCorreo } from "./_componentes/enlace-y-correo";
 import { HistorialPedido } from "./_componentes/historial-pedido";
@@ -454,7 +455,7 @@ export default async function PaginaPedidoDetalle({
                 {/* B6 T10 (1; T&C 8.7): de la preventa cancelada, el dinero se ofrece al registrarlo. */}
                 {pedido.estado === "cancelado"
                   ? ""
-                  : " Al marcarlo (cualquiera de los dos) se le ofrece lo que pagó por la preventa y el envío."}
+                  : ` Al marcarlo (cualquiera de los dos) se le ofrece ${seOfreceAlVolver(Number(pedido.envio_costo))}.`}
               </p>
               <PaquetePorVolver pedidoId={pedido.id} />
             </section>
@@ -480,6 +481,7 @@ export default async function PaginaPedidoDetalle({
                 saldoEnRevision={saldoConRonda ? Number(saldoConRonda.monto) : null}
                 saldoYaLlego={saldoConRonda ? recibidoSinRegistrar([saldoConRonda], extras?.comprobantes ?? []) : 0}
                 paqueteDeLaPreventa={enCamino && existenciaViva}
+                envioCosto={Number(pedido.envio_costo)}
               />
             </section>
           ) : null}

@@ -16,7 +16,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({ ruta: "/" }));
 
-vi.mock("next/navigation", () => ({ usePathname: () => m.ruta }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => m.ruta,
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock("@/lib/cookies/consentimiento", () => ({
   useConsentimientoAnalitico: () => true,
 }));
@@ -80,6 +83,7 @@ describe("Unit · vistaDePaginaGa4 (cada cambio de ruta con GA4 cargado)", () =>
       ID,
       "/catalogo",
       "https://saskesitashop.com.mx/catalogo",
+      "https://saskesitashop.com.mx/",
     );
 
     expect(ventana[`ga-disable-${ID}`]).toBe(false);
@@ -90,8 +94,36 @@ describe("Unit · vistaDePaginaGa4 (cada cambio de ruta con GA4 cargado)", () =>
     expect(Array.from(comando)).toEqual([
       "event",
       "page_view",
-      { page_location: "https://saskesitashop.com.mx/catalogo" },
+      {
+        page_location: "https://saskesitashop.com.mx/catalogo",
+        page_referrer: "https://saskesitashop.com.mx/",
+      },
     ]);
+  });
+
+  // B7 T0 (4): la página de origen se fija en cada vista; una ruta privada nunca viaja como origen.
+  it("page_referrer de una ruta privada sale como el sitio solo, sin la ruta ni la consulta", async () => {
+    const vistaDePaginaGa4 = await cargar();
+    const ventana: Record<string, unknown> & { dataLayer?: unknown[] } = {};
+    vistaDePaginaGa4(
+      ventana,
+      ID,
+      "/catalogo",
+      "https://saskesitashop.com.mx/catalogo",
+      "https://saskesitashop.com.mx/pedido/SK-1?t=abc",
+    );
+    expect(Array.from(ventana.dataLayer![0] as IArguments)[2]).toEqual({
+      page_location: "https://saskesitashop.com.mx/catalogo",
+      page_referrer: "https://saskesitashop.com.mx/",
+    });
+  });
+
+  it("page_referrer vacío o que no se puede leer sale vacío", async () => {
+    const vistaDePaginaGa4 = await cargar();
+    const ventana: Record<string, unknown> & { dataLayer?: unknown[] } = {};
+    vistaDePaginaGa4(ventana, ID, "/", "https://saskesitashop.com.mx/", "");
+    vistaDePaginaGa4(ventana, ID, "/", "https://saskesitashop.com.mx/", "no es una dirección");
+    expect(ventana.dataLayer!.map((c) => (Array.from(c as IArguments)[2] as { page_referrer: string }).page_referrer)).toEqual(["", ""]);
   });
 
   it("ruta privada: apaga gtag (ga-disable) y no encola nada", async () => {
@@ -104,6 +136,7 @@ describe("Unit · vistaDePaginaGa4 (cada cambio de ruta con GA4 cargado)", () =>
       ID,
       "/cuenta/pedidos/1001",
       "https://saskesitashop.com.mx/cuenta/pedidos/1001",
+      "https://saskesitashop.com.mx/",
     );
 
     expect(ventana[`ga-disable-${ID}`]).toBe(true);
@@ -118,8 +151,15 @@ describe("Unit · vistaDePaginaGa4 (cada cambio de ruta con GA4 cargado)", () =>
       ID,
       "/checkout",
       "https://saskesitashop.com.mx/checkout",
+      "https://saskesitashop.com.mx/carrito",
     );
-    vistaDePaginaGa4(ventana, ID, "/", "https://saskesitashop.com.mx/");
+    vistaDePaginaGa4(
+      ventana,
+      ID,
+      "/",
+      "https://saskesitashop.com.mx/",
+      "https://saskesitashop.com.mx/checkout",
+    );
 
     expect(ventana[`ga-disable-${ID}`]).toBe(false);
     expect(ventana.dataLayer).toHaveLength(1);

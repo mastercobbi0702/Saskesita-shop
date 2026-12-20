@@ -1,4 +1,7 @@
+import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { admin } from "./helpers/clientes";
+import { credencialesPresentes } from "./helpers/entorno";
 
 /**
  * Pruebas E2E de la página de Legales del panel (`/panel/legales`) con sesión
@@ -45,13 +48,39 @@ test.describe("Panel · Legales (/panel/legales)", () => {
 
   // B6 T7: arriba del editor del aviso, la revisión del encendido (pendientes_aviso_privacidad).
   // Con la sesión de la administradora la lectura funciona: nunca «No se pudo revisar».
-  test("muestra lo que le falta al Aviso de privacidad para encender", async ({ page }) => {
+  // B7 T0 (6): lo esperado sale de lo que está sembrado en la base, no de «una de las dos»: sin
+  // aviso publicado (la pila apagada) → «Antes de encender…» con «falta publicar el aviso nuevo»;
+  // con el aviso completo (las compuertas del encendido, prepararCompuertas) → «listo ✓».
+  test("muestra lo que le falta al Aviso de privacidad para encender, según lo sembrado", async ({ page }) => {
+    test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+    const sb = admin();
+    const { data: aviso } = await sb
+      .from("configuracion")
+      .select("valor")
+      .eq("clave", "legal_aviso_privacidad")
+      .maybeSingle();
+    const { data: pendientes, error } = await sb.rpc("pendientes_aviso_privacidad");
+    expect(error, error?.message).toBeNull();
+    const faltas = ((pendientes ?? []) as string[]).map((p) => p.replace(/^aviso_privacidad: /, ""));
+    if (!aviso) {
+      expect(faltas).toEqual([
+        "falta publicar el aviso nuevo: pégalo en Textos legales → Aviso de Privacidad y guárdalo (mientras, la tienda muestra el aviso viejo)",
+      ]);
+    }
+    await page.reload();
+
     const main = page.getByRole("main");
-    await expect(
-      main.getByText(
-        /^(Antes de encender la tienda, el Aviso de privacidad necesita:|Aviso de privacidad listo para encender la tienda ✓)$/,
-      ),
-    ).toBeVisible();
+    const necesita = main.getByText("Antes de encender la tienda, el Aviso de privacidad necesita:", { exact: true });
+    const listo = main.getByText("Aviso de privacidad listo para encender la tienda ✓", { exact: true });
+    if (faltas.length === 0) {
+      await expect(listo).toBeVisible();
+      await expect(necesita).toHaveCount(0);
+    } else {
+      await expect(necesita).toBeVisible();
+      await expect(listo).toHaveCount(0);
+      const lista = main.getByRole("region", { name: "Lo que le falta al Aviso de privacidad" }).getByRole("listitem");
+      await expect(lista).toHaveText(faltas);
+    }
     await expect(main.getByText("No se pudo revisar el Aviso de privacidad")).toHaveCount(0);
   });
 

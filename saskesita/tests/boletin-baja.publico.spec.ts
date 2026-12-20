@@ -3,14 +3,23 @@
  * Funciona aun con la tienda apagada: quien se suscribió debe poder irse siempre.
  * Abrir el enlace no da de baja a nadie (un lector de correo que lo abre no borra
  * el correo): hay que confirmar con el botón, que es un POST (bajaBoletinAction).
- * Un código que no existe responde igual que una baja hecha.
+ * Un código que no existe responde igual que una baja hecha. Los tres estados
+ * (confirmar, «Listo» y el error) pasan axe con `wcag2a` y `wcag2aa` (B7 T0, 8).
  */
 import "./helpers/setup-ws";
+import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { consultaPg } from "./helpers/pedido-confiable";
+
+/** axe sobre toda la página (B7 T0, 8). */
+async function sinViolaciones(page: Page): Promise<void> {
+  const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(axe.violations).toEqual([]);
+}
 
 const filas = (correo: string) => consultaPg("select 1 from public.suscriptores where email = $1", [correo]);
 
@@ -35,12 +44,14 @@ test.describe("Boletín · baja desde el enlace del correo", () => {
       page.getByText("Si te das de baja, borramos tu correo de la lista y no te enviaremos más boletines."),
     ).toBeVisible();
     expect(await filas(correo)).toHaveLength(1);
+    await sinViolaciones(page);
 
     await page.getByRole("button", { name: "Darme de baja" }).click();
     await expect(page.getByRole("heading", { name: "Listo" })).toBeVisible();
     await expect(page.getByText("Borramos tu correo de la lista del boletín.")).toBeVisible();
     await expect(page.getByRole("link", { name: "Ver el catálogo" })).toHaveAttribute("href", "/catalogo");
     expect(await filas(correo)).toHaveLength(0);
+    await sinViolaciones(page);
   });
 
   test("un código que no existe también muestra «Listo» (no revela qué códigos existen)", async ({ page }) => {
@@ -60,6 +71,7 @@ test.describe("Boletín · baja desde el enlace del correo", () => {
     ).toBeVisible();
     await expect(page.getByRole("main").getByRole("link", { name: "Contacto" })).toHaveAttribute("href", "/contacto");
     await expect(page.getByRole("button", { name: "Darme de baja" })).toBeVisible();
+    await sinViolaciones(page);
   });
 
   test("la página no se indexa", async ({ page }) => {

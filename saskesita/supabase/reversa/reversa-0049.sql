@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Reversa de 0049_preventas_avisame.sql (plan «antes de encender», B5).
 -- Restaura la definición que era vigente ANTES de la 0049 (copia literal, con
--- los permisos que tenía) de las 20 funciones que la 0049 redefine:
+-- los permisos que tenía) de las 21 funciones que la 0049 redefine:
 -- - De la 0036: descartar_oferta_retraso (5957-6000; vuelve «Sí viene, con
 --   fecha»), _revertir_pena_preventa (5454-5595; sin la bandera del plazo nuevo)
 --   y _bolsa_caida (2432-2466; lo retenido por la pena L2 solo resta las
@@ -31,6 +31,9 @@
 --   _mi_pedido_compensaciones, registrar_regreso_paquete y disparar_avisos, que ya
 --   vuelven a la 0036, 0039 o 0048, y cancelar_solo_preventa_panel y
 --   dar_plazo_nuevo_preventa, que se quitan.
+-- - B7 T0 (detalles de la revisión de B6): _disparar_avisame_preventa de la 0039
+--   (168-191; sin el orden por id). T0 también cambió disparar_avisos (el tope de
+--   200 por corrida del barrido), que ya vuelve a la 0036.
 -- Quita lo que la 0049 creó: dar_plazo_nuevo_preventa, cancelar_solo_preventa_panel
 -- (B5-bis T14) y los 3 triggers con sus
 -- funciones (trg_productos_fecha_con_pedidos con _productos_fecha_con_pedidos,
@@ -2807,6 +2810,32 @@ revoke all on function public.cancelar_por_clienta_panel(uuid, text, timestamptz
   from public, anon, authenticated;
 grant execute on function public.cancelar_por_clienta_panel(uuid, text, timestamptz, boolean, text, uuid[])
   to authenticated;
+
+-- >>> _disparar_avisame_preventa · copia literal de 0039_avisame.sql:168-191 (B7 T0, 2: sin el orden por id)
+create or replace function public._disparar_avisame_preventa(p_producto_id uuid)
+returns int
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_a public.avisame;
+  v_n int := 0;
+begin
+  for v_a in
+    select * from public.avisame a
+     where a.producto_id = p_producto_id and a.avisado_en is null
+       and a.tipo in ('preventa_lugar', 'preventa_reabre')
+  loop
+    if public._avisame_comprable(v_a) and public._avisame_encolar(v_a.id) is not null then
+      v_n := v_n + 1;
+    end if;
+  end loop;
+  return v_n;
+end;
+$$;
+revoke all on function public._disparar_avisame_preventa(uuid) from public, anon, authenticated, service_role;
 
 notify pgrst, 'reload schema';
 commit;

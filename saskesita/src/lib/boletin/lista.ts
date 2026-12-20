@@ -28,13 +28,19 @@ function celda(valor: string): string {
   return /[",\r\n]/.test(texto) ? `"${texto.replace(/"/g, '""')}"` : texto;
 }
 
-/** CSV con cabecera `correo,enlace_baja` y líneas terminadas en CRLF. */
+/**
+ * El BOM de UTF-8 (EF BB BF) al principio del archivo: sin él, Excel en Windows
+ * abre el CSV como ANSI y muestra mal los acentos y la ñ (B7 T0, 1).
+ */
+const BOM = "\uFEFF";
+
+/** CSV con BOM, cabecera `correo,enlace_baja` y líneas terminadas en CRLF. */
 export function listaBoletinCsv(filas: FilaLista[], sitio: string = sitioPorOmision()): string {
   const lineas = [
     "correo,enlace_baja",
     ...filas.map((f) => `${celda(f.email)},${celda(enlaceBajaBoletin(f.baja_token, sitio))}`),
   ];
-  return lineas.map((l) => `${l}\r\n`).join("");
+  return BOM + lineas.map((l) => `${l}\r\n`).join("");
 }
 
 /** `boletin-AAAA-MM-DD.csv`, con la fecha de la tienda. */
