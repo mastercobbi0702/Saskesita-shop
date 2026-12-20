@@ -1,5 +1,10 @@
+import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
 import type { Page } from "@playwright/test";
+import { admin } from "./helpers/clientes";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { consultaPg } from "./helpers/pedido-confiable";
+import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
 /**
  * SEO técnico de la tienda pública: theme-color, JSON-LD (Organization,
@@ -9,7 +14,8 @@ import type { Page } from "@playwright/test";
  * OJO: los asserts son ESTRUCTURALES (la URL canónica TERMINA en la ruta
  * esperada, el JSON-LD tiene los tipos correctos) en vez de comparar el host
  * completo, porque la base absoluta depende de NEXT_PUBLIC_SITE_URL y cambia
- * entre local y producción. No crea datos.
+ * entre local y producción. Solo crea datos (con la MARCA) la prueba del JSON-LD de un contado
+ * agotado: el seed no trae ninguno.
  */
 
 /** Producto de contado del seed, estable para la ficha. */
@@ -156,6 +162,36 @@ test.describe("SEO de la ficha de producto", () => {
       "href",
       new RegExp(`^https?://.+/producto/${SLUG}$`),
     );
+  });
+});
+
+/**
+ * B7 T7 (inv: Catálogo 11; C-026) · Un contado agotado no se anuncia como InStock: Google lo
+ * mostraría con existencia. Cuenta lo disponible (físico menos apartado), igual que la ficha.
+ */
+test.describe("JSON-LD de un producto de contado agotado (C-026)", () => {
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  test.afterAll(async () => {
+    await limpiarTodo();
+  });
+
+  /** `offers.availability` del JSON-LD Product de la ficha. */
+  async function disponibilidad(page: Page, productoId: string): Promise<unknown> {
+    const [{ slug }] = await consultaPg<{ slug: string }>("select slug from public.productos where id = $1", [productoId]);
+    await page.goto(`/producto/${slug}`);
+    const oferta = buscarPorTipo(await leerJsonLd(page), "Product")?.offers as JsonLd | undefined;
+    return oferta?.availability;
+  }
+
+  test("sin piezas, o con todas apartadas, declara OutOfStock; con una pieza libre, InStock", async ({ page }) => {
+    const sinPiezas = await crearVariante({ nombre: `${MARCA} JsonLd Sin Piezas`, precio: 410, stock: 0 });
+    const apartadas = await crearVariante({ nombre: `${MARCA} JsonLd Apartadas`, precio: 410, stock: 2 });
+    await admin().from("inventario").update({ stock_reservado: 2 }).eq("variante_id", apartadas.varianteId);
+    const conPieza = await crearVariante({ nombre: `${MARCA} JsonLd Con Pieza`, precio: 410, stock: 1 });
+
+    expect(await disponibilidad(page, sinPiezas.productoId)).toBe("https://schema.org/OutOfStock");
+    expect(await disponibilidad(page, apartadas.productoId)).toBe("https://schema.org/OutOfStock");
+    expect(await disponibilidad(page, conPieza.productoId)).toBe("https://schema.org/InStock");
   });
 });
 

@@ -22,8 +22,9 @@ export async function tomarCandado(nombre: string): Promise<() => Promise<void>>
 
 /**
  * B7 T5 · Candado de la configuración GLOBAL que leen casi todas las E2E: tarifas de envío, envío
- * gratis, datos bancarios y las categorías del menú de la tienda. Un candado entre dos specs no
- * alcanza: decenas de specs compran con Estafeta y esperan $200, o pintan el menú y la CLABE.
+ * gratis, datos bancarios, las categorías del menú de la tienda y «Mostrar agotados» (B7 T7). Un
+ * candado entre dos specs no alcanza: decenas de specs compran con Estafeta y esperan $200, pintan
+ * el menú y la CLABE, o buscan su agotado en el catálogo.
  *
  * - tests/fixtures.ts lo toma COMPARTIDO alrededor de cada prueba (con sus beforeEach y afterEach),
  *   en una sola conexión por worker.

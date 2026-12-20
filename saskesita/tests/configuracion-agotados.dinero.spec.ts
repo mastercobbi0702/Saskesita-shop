@@ -2,6 +2,9 @@
  * E2E · «Mostrar agotados en la tienda» (Anexo A de panel-hoy; S6-4). Toca la
  * fila GLOBAL `mostrar_agotados`: la apaga y la vuelve a encender desde el panel,
  * así la etiqueta de caché `config` queda invalidada con el valor de siempre.
+ * B7 T7: con el candado de la configuración EXCLUSIVO (tests/helpers/candado.ts): mientras está
+ * apagado, las specs que listan agotados en otros workers (catálogo sembrado) no los verían.
+ * Lo que pasa en la tienda con el interruptor lo prueba agotados-interruptor.dinero.spec.ts.
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
@@ -9,7 +12,7 @@ import { admin } from "./helpers/clientes";
 import { credencialesPresentes } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 
-test.use({ storageState: ESTADO_SESION });
+test.use({ storageState: ESTADO_SESION, configGlobal: "exclusivo" });
 test.describe.configure({ mode: "serial" });
 
 const valorEnBase = async () =>
