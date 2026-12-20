@@ -363,9 +363,14 @@ export async function actualizarProductoAction(
   const supabase = await createClient();
   const { data: previo, error: errPrevio } = await supabase
     .from("productos")
-    .select("estado, es_preventa, fecha_estimada_llegada")
+    .select("estado, es_preventa, fecha_estimada_llegada, preventa_cancelada_en")
     .eq("id", id)
-    .maybeSingle<{ estado: EstadoProducto; es_preventa: boolean; fecha_estimada_llegada: string | null }>();
+    .maybeSingle<{
+      estado: EstadoProducto;
+      es_preventa: boolean;
+      fecha_estimada_llegada: string | null;
+      preventa_cancelada_en: string | null;
+    }>();
   if (errPrevio) return { ok: false, error: "No se pudo leer el producto." };
 
   // B5 T3 (B/PV-02; T&C 6.1): con piezas por llegar, la fecha solo se mueve con
@@ -391,6 +396,8 @@ export async function actualizarProductoAction(
   const errorValidacion = validarProducto(datos, {
     fechaBloqueada: porLlegar > 0,
     estadoPrevio: previo?.estado ?? null,
+    // B6 T10 (7): sin «Cambiar fecha y avisar» para una preventa cancelada.
+    ...(previo?.preventa_cancelada_en ? { preventaCancelada: true } : {}),
   });
   if (errorValidacion) {
     if (datos.fechaBloqueadaAlAbrir && porLlegar === 0 && errorValidacion === ERROR_FECHA_FUTURA) {

@@ -96,6 +96,9 @@ const INTERNAS = [
   // cancelar_por_clienta, cancelar_por_clienta_panel, cancelar_solo_preventa_panel y mi_pedido.
   "_cancelacion_clienta(uuid,timestamptz,uuid[],jsonb)",
   "_mi_pedido_cancelacion(uuid)",
+  // B6 T10 (0049; punto 4): la 0049 la redefine desde la 0039 (candado por suscripción); solo la llaman
+  // los disparos de «Avísame» y el barrido del cron de avisos.
+  "_avisame_encolar(uuid)",
 ];
 
 async function permisos(firma: string) {

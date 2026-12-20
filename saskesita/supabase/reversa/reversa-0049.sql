@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Reversa de 0049_preventas_avisame.sql (plan «antes de encender», B5).
 -- Restaura la definición que era vigente ANTES de la 0049 (copia literal, con
--- los permisos que tenía) de las 18 funciones que la 0049 redefine:
+-- los permisos que tenía) de las 20 funciones que la 0049 redefine:
 -- - De la 0036: descartar_oferta_retraso (5957-6000; vuelve «Sí viene, con
 --   fecha»), _revertir_pena_preventa (5454-5595; sin la bandera del plazo nuevo)
 --   y _bolsa_caida (2432-2466; lo retenido por la pena L2 solo resta las
@@ -24,6 +24,13 @@
 -- - B5-bis T15 (el cron de avisos barre «Avísame»): disparar_avisos de la 0036
 --   (9140-9177; sin el barrido). T15 también cambió _revertir_pena_preventa y
 --   dar_plazo_nuevo_preventa, que ya vuelven a la 0036 o se quitan.
+-- - B6 T10 (detalles de la revisión de B5-bis): _avisame_encolar de la 0039
+--   (103-136; sin el candado por suscripción) y cancelar_por_clienta_panel de la
+--   0036 (6734-6780; acepta un aviso anterior a la compra). T10 también cambió
+--   _avisame_por_inventario, _cancelacion_clienta, _cancelar_renglones_preventa,
+--   _mi_pedido_compensaciones, registrar_regreso_paquete y disparar_avisos, que ya
+--   vuelven a la 0036, 0039 o 0048, y cancelar_solo_preventa_panel y
+--   dar_plazo_nuevo_preventa, que se quitan.
 -- Quita lo que la 0049 creó: dar_plazo_nuevo_preventa, cancelar_solo_preventa_panel
 -- (B5-bis T14) y los 3 triggers con sus
 -- funciones (trg_productos_fecha_con_pedidos con _productos_fecha_con_pedidos,
@@ -49,7 +56,8 @@
 -- - con un paquete por volver de un pedido que no está cancelado (B5-bis T14: la
 --   preventa cancelada con su paquete en camino o de vuelta, 7.4).
 --   registrar_regreso_paquete de antes repondría también lo de existencia, que
---   se queda con la clienta: antes se registra «Ya volvió» o «No volvió».
+--   se queda con la clienta (y, desde B6 T10, no le ofrecería lo que pagó por la
+--   preventa): antes se registra «Ya volvió» o «No volvió».
 -- Orden: primero se revierte el código y después esta reversa. Re-ejecutable.
 -- Guía: docs/runbooks/antes-de-encender.md §0049
 -- ============================================================================
@@ -2713,6 +2721,92 @@ begin
 end;
 $$;
 revoke all on function public.disparar_avisos() from public, anon, authenticated, service_role;
+
+-- >>> _avisame_encolar · copia literal de 0039_avisame.sql:103-136 (B6 T10, 4: sin el candado por suscripción)
+create or replace function public._avisame_encolar(p_avisame_id uuid)
+returns bigint
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_id bigint;
+begin
+  if not exists (select 1 from public.avisame a where a.id = p_avisame_id and a.avisado_en is null) then
+    return null;
+  end if;
+  if exists (select 1 from public.avisos av
+              where av.tipo = 'avisame_disponible' and av.datos->>'avisame_id' = p_avisame_id::text
+                and av.enviado_en is null and av.descartado_en is null) then
+    return null;
+  end if;
+  -- La clave cambia en cada encolado (microsegundos de reloj, no txid_current): con la
+  -- misma clave _encolar_aviso devolvería el aviso anterior (quizá descartado) en vez
+  -- de crear otro, p. ej. dos subidas dentro de una misma transacción.
+  v_id := public._encolar_aviso(
+    null, 'avisame_disponible', 'clienta',
+    jsonb_build_object('avisame_id', p_avisame_id),
+    'avisame:' || p_avisame_id || ':' || (extract(epoch from clock_timestamp()) * 1000000)::bigint,
+    now() + interval '48 hours');
+  -- Con la tienda apagada _encolar_aviso lo deja descartado: no cuenta como encolado.
+  if exists (select 1 from public.avisos av where av.id = v_id and av.descartado_en is not null) then
+    return null;
+  end if;
+  return v_id;
+end;
+$$;
+revoke all on function public._avisame_encolar(uuid) from public, anon, authenticated, service_role;
+
+-- >>> cancelar_por_clienta_panel · copia literal de 0036_pedido_confiable.sql:6734-6780 (B6 T10, 2: acepta un
+-- aviso anterior a la compra)
+create or replace function public.cancelar_por_clienta_panel(
+  p_pedido_id uuid, p_origen text, p_avisado_en timestamptz, p_telefono_coincide boolean,
+  p_nota text, p_item_ids uuid[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v      public.pedidos;
+  v_prev jsonb;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_origen is null or p_origen not in ('correo', 'whatsapp') then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  if p_avisado_en is null or p_avisado_en > now() then
+    return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
+  end if;
+  if not coalesce(p_telefono_coincide, false) then
+    return jsonb_build_object('ok', false, 'error', 'TELEFONO_NO_COINCIDE');
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+  end if;
+  p_item_ids := nullif(p_item_ids, '{}');
+
+  v := public._bloquear_pedido(p_pedido_id);
+  if v.id is null then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  v_prev := public._cancelacion_ya_hecha(v.id, p_item_ids);
+  if v_prev is not null then
+    return v_prev;
+  end if;
+
+  return public._cancelacion_clienta(v.id, p_avisado_en, p_item_ids,
+    jsonb_build_object('medio', p_origen, 'fecha', p_avisado_en, 'telefono_coincide', true,
+                       'nota', btrim(p_nota), 'registrado_por', auth.uid()));
+end;
+$$;
+revoke all on function public.cancelar_por_clienta_panel(uuid, text, timestamptz, boolean, text, uuid[])
+  from public, anon, authenticated;
+grant execute on function public.cancelar_por_clienta_panel(uuid, text, timestamptz, boolean, text, uuid[])
+  to authenticated;
 
 notify pgrst, 'reload schema';
 commit;

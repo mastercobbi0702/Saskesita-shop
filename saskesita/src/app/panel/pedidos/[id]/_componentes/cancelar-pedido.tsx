@@ -51,12 +51,15 @@ const EXISTENCIA_ENTREGADA =
 const SOLO_PREVENTA = "Cancelar solo la preventa (la clienta lo pidió)";
 const SE_DEVUELVE_PREVENTA =
   "Se cancela solo la preventa: se le devuelve lo que pagó por ella (y el envío, si ya no queda nada por enviarle) y elige reembolso o saldo a favor en «Mi pedido».";
+// B6 T10 (1; T&C 8.7 «si ya te habíamos enviado el pedido, de que recibamos las piezas»): con el paquete
+// de la preventa en camino no se ofrece nada hasta registrar que volvió (registrar_regreso_paquete).
+const SE_DEVUELVE_AL_VOLVER =
+  "Se cancela solo la preventa. El reembolso se ofrece cuando registres que el paquete volvió (o que no volvió) en «Paquete por volver»: lo que pagó por ella y el envío; ella elige reembolso o saldo a favor en «Mi pedido».";
 const QUEDA_EXISTENCIA = "Lo de existencia se queda con ella.";
 const PREVENTA_POR_VOLVER =
   "El inventario de la preventa se repone cuando el paquete vuelva y lo registres en «Paquete por volver».";
 // B5-bis T16 (4): con un comprobante en revisión y lo de existencia fuera, qué usar si la clienta lo pidió.
-const SOLO_PREVENTA_TRAS_REVISAR = (quien: string) =>
-  `Lo de existencia ya salió: si la clienta pidió cancelar solo la preventa, revisa primero ese comprobante y luego ${quien} «${SOLO_PREVENTA}».`;
+const SOLO_PREVENTA_TRAS_REVISAR = `Lo de existencia ya salió: si la clienta pidió cancelar solo la preventa, revisa primero ese comprobante y luego usa «${SOLO_PREVENTA}».`;
 const SOLO_PREVENTA_LA_ADMINISTRADORA = `Lo de existencia ya salió: si la clienta pidió cancelar solo la preventa, la administradora lo registra aquí con «${SOLO_PREVENTA}» y lo que llegó del saldo.`;
 
 /** «AAAA-MM-DDThh:mm» de este minuto en la hora del navegador (para un `datetime-local`). */
@@ -99,6 +102,7 @@ export function CancelarPedido({
   recibidoParcial = 0,
   existencia = null,
   saldoEnRevision = null,
+  saldoYaLlego = 0,
   paqueteDeLaPreventa = false,
 }: {
   pedidoId: string;
@@ -121,6 +125,11 @@ export function CancelarPedido({
   existencia?: null | "en_camino" | "entregada";
   /** B5-bis T14: el monto del saldo cuyo comprobante está en revisión con lo de existencia fuera; si no, null. */
   saldoEnRevision?: number | null;
+  /**
+   * B6 T10 (5): lo que ya llegó de ese saldo en rondas anteriores rechazadas por «monto incompleto»
+   * (`recibidoSinRegistrar` del pago). aprobar_revision compara con el saldo el TOTAL que llegó.
+   */
+  saldoYaLlego?: number;
   /** B5-bis T14 (7.4): en camino va solo el paquete de la preventa (lo de existencia salió en otro envío). */
   paqueteDeLaPreventa?: boolean;
 }) {
@@ -142,7 +151,8 @@ export function CancelarPedido({
   const [banco, setBanco] = useState("");
   const [referencia, setReferencia] = useState("");
   const [soloPreventa, setSoloPreventa] = useState(false);
-  // B5-bis T14: lo que llegó del saldo cuyo comprobante está en revisión.
+  // B5-bis T14: lo que llegó del saldo cuyo comprobante está en revisión. B6 T10 (5): en total, sumando
+  // las transferencias de rondas anteriores; se rellena con el saldo completo (lo de antes y lo de esta).
   const [recibido, setRecibido] = useState(saldoEnRevision === null ? "" : String(saldoEnRevision));
   const [fechaTransferencia, setFechaTransferencia] = useState("");
   const [referenciaSaldo, setReferenciaSaldo] = useState("");
@@ -174,9 +184,8 @@ export function CancelarPedido({
           </>
         ) : existenciaFueraConPreventa ? (
           <p className="text-xs text-gris">
-            {saldoEnRevision !== null
-              ? SOLO_PREVENTA_LA_ADMINISTRADORA
-              : SOLO_PREVENTA_TRAS_REVISAR(enCamino && !esAdministradora ? "la administradora usa" : "usa")}
+            {/* B6 T10 (10): en camino la auxiliar no ve esta ficha (page.tsx, pedidoCancelable). */}
+            {saldoEnRevision !== null ? SOLO_PREVENTA_LA_ADMINISTRADORA : SOLO_PREVENTA_TRAS_REVISAR}
           </p>
         ) : null}
       </div>
@@ -209,7 +218,7 @@ export function CancelarPedido({
   // «Cancelar solo la preventa (la clienta lo pidió)»); también con su paquete de vuelta (7.4).
   const soloLaPreventa = existencia !== null && hayPreventa;
   const paquete = enCamino && paqueteDeLaPreventa && hayPreventa;
-  const queSePasaPreventa = [SE_DEVUELVE_PREVENTA, paquete ? PREVENTA_POR_VOLVER : null, QUEDA_EXISTENCIA]
+  const queSePasaPreventa = [paquete ? SE_DEVUELVE_AL_VOLVER : SE_DEVUELVE_PREVENTA, paquete ? PREVENTA_POR_VOLVER : null, QUEDA_EXISTENCIA]
     .filter(Boolean)
     .join(" ");
   const campo = (sufijo: string) => `${id}-${sufijo}`;
@@ -291,7 +300,7 @@ export function CancelarPedido({
     }
     const monto = Number(recibido);
     if (conComprobante && (!recibido.trim() || !Number.isFinite(monto) || monto <= 0)) {
-      avisar("Escribe cuánto llegó de la transferencia del saldo.");
+      avisar("Escribe cuánto llegó del saldo en total.");
       return;
     }
     ejecutar(
@@ -578,7 +587,7 @@ export function CancelarPedido({
             <>
               <div>
                 <label htmlFor={campo("recibido")} className={CLASES.etiqueta}>
-                  Cuánto llegó de la transferencia del saldo
+                  Cuánto llegó del saldo en total (suma todas sus transferencias)
                 </label>
                 <input
                   id={campo("recibido")}
@@ -590,6 +599,12 @@ export function CancelarPedido({
                   value={recibido}
                   onChange={(e) => setRecibido(e.target.value)}
                 />
+                {saldoYaLlego > 0 ? (
+                  <p className="mt-1 text-xs text-gris">
+                    Antes de esta transferencia ya habían llegado {pesos(saldoYaLlego)} de este saldo: van incluidos en
+                    el total.
+                  </p>
+                ) : null}
               </div>
               <div>
                 <label htmlFor={campo("fecha-transferencia")} className={CLASES.etiqueta}>

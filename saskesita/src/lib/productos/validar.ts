@@ -50,6 +50,12 @@ export interface OpcionesValidar {
    * sigue exigiendo una fecha futura.
    */
   estadoPrevio?: EstadoProducto | null;
+  /**
+   * B6 T10 (7): la preventa se canceló (`preventa_cancelada_en`). Para ella no
+   * existe «Cambiar fecha y avisar»: activarla con la fecha bloqueada y vencida
+   * tiene su propio mensaje.
+   */
+  preventaCancelada?: boolean;
 }
 
 /** RL-14: una preventa activa lleva fecha estimada futura. */
@@ -65,6 +71,10 @@ export const ERROR_RECARGAR_FECHA =
 /** B5-bis T15 (3): la fecha bloqueada no se perdona al activarla; se cambia avisando. */
 export const ERROR_ACTIVAR_FECHA_VENCIDA =
   "Para activar esta preventa necesita una fecha estimada de llegada futura. Como tiene piezas por llegar, cámbiala primero con «Cambiar fecha y avisar» en Preventas (les avisa por correo) y después actívala.";
+
+/** B6 T10 (7): lo mismo con la preventa cancelada, que no tiene «Cambiar fecha y avisar». */
+export const ERROR_ACTIVAR_PREVENTA_CANCELADA =
+  "Esta preventa está cancelada y todavía tiene piezas por llegar: no se puede activar con su fecha vencida. Termina de cancelarla en Preventas («Cancelar la preventa a todas», después de revisar sus comprobantes) y luego ponle una fecha futura.";
 
 /** `hoy` = YYYY-MM-DD en hora del Centro. Devuelve el primer error o null. */
 export function validarProducto(
@@ -97,7 +107,9 @@ export function validarProducto(
     // preventa que ya estaba activa, B5 T3 y B5-bis T15).
     if (d.estado === "activo" && (!d.fechaEstimadaLlegada || d.fechaEstimadaLlegada <= hoy)) {
       if (!opciones.fechaBloqueada) return ERROR_FECHA_FUTURA;
-      if (opciones.estadoPrevio !== "activo") return ERROR_ACTIVAR_FECHA_VENCIDA;
+      if (opciones.estadoPrevio !== "activo") {
+        return opciones.preventaCancelada ? ERROR_ACTIVAR_PREVENTA_CANCELADA : ERROR_ACTIVAR_FECHA_VENCIDA;
+      }
     }
     // Fase 5 (spec preventas §1): toda preventa lleva fecha (chk_productos_preventa_fecha), también en borrador.
     if (!d.fechaEstimadaLlegada) {

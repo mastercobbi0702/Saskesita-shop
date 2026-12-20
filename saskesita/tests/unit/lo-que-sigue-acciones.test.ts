@@ -135,6 +135,24 @@ describe("CancelarCompra · por qué no hay botón (residual 5)", () => {
     expect(h).not.toContain("no se puede cancelar en línea");
   });
 
+  // B6 T10 (6; T&C 8.1 y 6.9): si lo que la frena es que su plazo para cancelar ya terminó (la gracia del
+  // saldo vencida: _mi_pedido_cancelacion solo da cancelar_hasta con el saldo por pagar), dice eso y no
+  // culpa al envío de lo de existencia.
+  it("con el plazo para cancelar ya terminado lo dice (8.1 y 6.9), con WhatsApp y sin botón", () => {
+    const hasta = "2026-12-10T05:59:59Z";
+    const h = tarjeta({
+      estado: "preventa_anticipo",
+      cancelar: cancelar({ puede_cancelar: false, existencia_enviada: true, cancelar_hasta: hasta }),
+    });
+    const t = h.replace(/<[^>]+>/g, "");
+    expect(t).toContain(
+      `Tu plazo para cancelar terminó el ${fechaHoraCentro(hasta)}, al acabar tus días de gracia para pagar el saldo (cláusulas 8.1 y 6.9 de los términos). Si tienes dudas, escríbenos por WhatsApp.`,
+    );
+    expect(t).not.toContain("Lo de existencia ya salió");
+    expect(h).toContain(`https://wa.me/527440001234?text=${encodeURIComponent("Hola, necesito cancelar mi pedido SK-01023.")}`);
+    expect(h).not.toContain("<button");
+  });
+
   it("sin un WhatsApp real igual lo explica, sin enlace muerto", () => {
     const h = sinBoton("por_validar", { whatsapp: null });
     expect(h).toContain(T_C_8_2);
@@ -532,6 +550,23 @@ describe("«Lo que sigue» · ¿Prefieres saldo a favor? (B4 T7)", () => {
       const h = html({ estado: "entregado", paso: "entregado", compensaciones: [bonificacion()] });
       expect(h).toContain("Te enviamos tu bonificación de $120.00 el 19 de diciembre de 2026.");
       expect(h).not.toContain("Te devolvimos");
+    });
+
+    // B6 T10 (9): entregada en efectivo (en la tienda o en un punto de entrega), no «enviada».
+    it("en efectivo dice «Te entregamos…», no «Te enviamos…»", () => {
+      const h = html({
+        estado: "entregado",
+        paso: "entregado",
+        compensaciones: [bonificacion({ medio_devolucion: "efectivo" })],
+      });
+      expect(h).toContain("Te entregamos tu bonificación de $120.00 el 19 de diciembre de 2026.");
+      expect(h).not.toContain("Te enviamos tu bonificación");
+      // Por transferencia (o sin medio, de antes), lo de siempre.
+      for (const medio_devolucion of ["transferencia", null] as const)
+        expect(
+          html({ estado: "entregado", paso: "entregado", compensaciones: [bonificacion({ medio_devolucion })] }),
+          String(medio_devolucion),
+        ).toContain("Te enviamos tu bonificación de $120.00 el 19 de diciembre de 2026.");
     });
 
     it("separado de la devolución del mismo pedido: una línea para cada una", () => {

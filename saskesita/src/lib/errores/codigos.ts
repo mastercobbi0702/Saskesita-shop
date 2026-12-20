@@ -224,6 +224,11 @@ const MENSAJES = {
   // B5-bis T14, revisión (0049; T&C 8.2): con el comprobante del saldo en revisión llegó menos que el saldo.
   SALDO_INCOMPLETO_SOLO_PREVENTA:
     "Llegó menos que el saldo. Primero rechaza la ronda en «Comprobantes» marcando «Falta dinero» con cuánto falta; después cancela solo la preventa: también se le devuelve lo que llegó.",
+  // B6 T10 (0049; punto 2): la fecha del aviso de la clienta decide el plazo y queda como fecha de cancelación.
+  AVISO_ANTERIOR_AL_PEDIDO: "La fecha del aviso no puede ser anterior a la compra.",
+  // B6 T10 (0049; punto 3): sin piezas de existencia vivas, «solo la preventa» es cancelar todo el pedido.
+  SIN_EXISTENCIA_VIVA:
+    "Este pedido ya no tiene piezas de existencia: lo que corresponde es cancelar todo el pedido. Recarga la página para ver la opción.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

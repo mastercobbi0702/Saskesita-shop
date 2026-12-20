@@ -6,6 +6,8 @@
  * - antes de la pena: el saldo en gracia toma un plazo nuevo y se encola su aviso;
  * - después de la pena, con la pieza: se revierte la pena y el pedido vuelve a preventa;
  * - después de la pena, sin la pieza: se le ofrece devolverle todo lo adelantado.
+ * B6 T10 (12): y vencida con una preventa todavía por llegar, el panel ya no ofrece registrar su
+ * llegada ni cancelarla (caso 5).
  *
  * Proyecto `dinero` con la sesión de la administradora compartida (auth.setup): el
  * clic lo da ella; lo demás se prepara por la BD con `staff` (crearAdmin). Cada prueba
@@ -30,7 +32,7 @@ import {
 } from "./helpers/fila";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { rpcComoPersonal } from "./helpers/pedido-confiable";
-import { sql, type PedidoCreado } from "./helpers/pedido-y-pago";
+import { pedir, sql, type PedidoCreado } from "./helpers/pedido-y-pago";
 import {
   confirmado,
   entregarAvisosSaldo,
@@ -249,6 +251,8 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
     await expect(insignia(page, x.p.numero).getByText("Cancelado", { exact: true })).toBeVisible();
     await expect(seccion(page)).toContainText("Su preventa ya se canceló por no liquidar a tiempo");
     // Con el vencimiento real el pedido está cancelado: nada que no se pueda hacer con él.
+    // B6 T10 (12): aquí su único renglón ya tenía la llegada registrada, así que estos dos botones no
+    // aplicarían de todos modos; el caso 5 lo comprueba con un renglón todavía por llegar.
     await expect(page.getByRole("button", { name: "Registrar llegada de lo marcado" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Cancelar lo marcado…" })).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Cancelar pedido" })).toHaveCount(0);
@@ -355,5 +359,62 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
       const axe = await new AxeBuilder({ page }).include("#plazo-nuevo").withTags(["wcag2a", "wcag2aa"]).analyze();
       expect(axe.violations, conPenaTexto ? "después de la pena" : "antes de la pena").toEqual([]);
     }
+  });
+
+  test("5 · vencida con otra preventa todavía por llegar: ya no ofrece «Registrar llegada de lo marcado» ni «Cancelar lo marcado…» (B6 T10, 12)", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    // Dos preventas en el mismo pedido: A llega, B sigue por llegar (con saldo, como A).
+    const a = await crearPreventaProducto({ stock: 1 });
+    const b = await crearPreventaProducto({ stock: 0 });
+    const p = await pedir([
+      { variante_id: a.varianteId, cantidad: 1 },
+      { variante_id: b.varianteId, cantidad: 1 },
+    ]);
+    await verificar(staff, p);
+    const [ia] = await sql<{ id: string }>("select id from public.pedido_items where pedido_id = $1 and variante_id = $2", [
+      p.id,
+      a.varianteId,
+    ]);
+    ok(await rpcComoPersonal(staff, "registrar_llegada", { p_pedido_id: p.id, p_item_ids: [ia.id] }), "registrar_llegada");
+    // El flujo de hoy solo abre el saldo cuando llegó todo; un pedido del sistema anterior («marcar
+    // lista» por pedido) pudo abrirlo con B por llegar. Se arma ese estado con la misma función.
+    await sql("select public._paso_lista($1)", [p.id]);
+    const [g] = await sql<{ id: string }>(
+      "select id from public.pagos where pedido_id = $1 and concepto = 'saldo' and estado = 'pendiente'",
+      [p.id],
+    );
+    ok(await rpcComoPersonal(staff, "iniciar_plazo_liquidacion", { p_pago_id: g.id }), "iniciar_plazo_liquidacion");
+
+    const llegada = page.getByRole("button", { name: "Registrar llegada de lo marcado" });
+    const cancelarMarcado = page.getByRole("button", { name: "Cancelar lo marcado…" });
+    // Control: antes de vencer, con B por llegar, la misma página sí los ofrece (no pasan en vacío).
+    await page.goto(`/panel/pedidos/${p.id}`);
+    await expect(insignia(page, p.numero).getByText("Preventa", { exact: true })).toBeVisible();
+    await expect(llegada).toBeVisible();
+    await expect(cancelarMarcado).toBeVisible();
+
+    const r = await confirmado(async (c) => {
+      await vencerSaldo(g.id, 5, c);
+      await fijarRegla(p.id, { regla: "retener", acepto: true, version: l2 }, c);
+      await entregarAvisosSaldo(p.id, g.id, undefined, c);
+      return vencerUno(p.id, g.id, c);
+    });
+    expect(r, "se aplicó la pena").toBe("vencido");
+    expect((await pedidoBd(p.id)).estado).toBe("cancelado");
+    const [rb] = await sql<{ llegada: Date | null; cancelacion_causa: string | null }>(
+      "select llegada_registrada_en as llegada, cancelacion_causa from public.pedido_items where pedido_id = $1 and variante_id = $2",
+      [p.id, b.varianteId],
+    );
+    expect(rb, "B nunca llegó y se canceló con el vencimiento").toEqual({ llegada: null, cancelacion_causa: "no_liquidado" });
+
+    await page.goto(`/panel/pedidos/${p.id}`);
+    await expect(insignia(page, p.numero).getByText("Cancelado", { exact: true })).toBeVisible();
+    await expect(page.getByText("Cancelado · no se liquidó el saldo a tiempo")).toHaveCount(2);
+    await expect(llegada).toHaveCount(0);
+    await expect(cancelarMarcado).toHaveCount(0);
+    await expect(page.locator("#preventa").getByRole("checkbox")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Cancelar pedido" })).toHaveCount(0);
   });
 });

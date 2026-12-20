@@ -75,6 +75,7 @@ const sinEspacios = (texto: string) => texto.replace(/[ \t\n\r]+/g, "");
 /** Dónde estaba la definición vigente antes de la 0049 (R1). */
 const ANTES: Record<string, string> = {
   _aplicar_eleccion: "0048_postventa_dinero.sql",
+  _avisame_encolar: "0039_avisame.sql",
   _avisame_por_inventario: "0039_avisame.sql",
   _bolsa_caida: "0036_pedido_confiable.sql",
   _cancelacion_clienta: "0036_pedido_confiable.sql",
@@ -87,6 +88,7 @@ const ANTES: Record<string, string> = {
   _vencer_preventa: "0048_postventa_dinero.sql",
   aprobar_revision: "0048_postventa_dinero.sql",
   cancelar_pedido_panel: "0048_postventa_dinero.sql",
+  cancelar_por_clienta_panel: "0036_pedido_confiable.sql",
   descartar_oferta_retraso: "0036_pedido_confiable.sql",
   disparar_avisos: "0036_pedido_confiable.sql",
   paquetes_por_volver: "0048_postventa_dinero.sql",
@@ -121,9 +123,10 @@ const POR_VOLVER = "**El paquete de la preventa por volver.**";
 const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
 const TRAS_REVERSA_FUNCIONES = "**ii) Cada función, como antes de la 0049.**";
 
-/** Las 18 que la 0049 redefine con la misma firma. */
+/** Las 20 que la 0049 redefine con la misma firma. */
 const REDEFINIDAS = [
   "public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)",
+  "public._avisame_encolar(uuid)",
   "public._avisame_por_inventario()",
   "public._bolsa_caida(uuid)",
   "public._cancelacion_clienta(uuid,timestamptz,uuid[],jsonb)",
@@ -136,6 +139,7 @@ const REDEFINIDAS = [
   "public._vencer_preventa(uuid,uuid)",
   "public.aprobar_revision(uuid,uuid[],numeric,text,text,date)",
   "public.cancelar_pedido_panel(uuid,text,text,jsonb,text)",
+  "public.cancelar_por_clienta_panel(uuid,text,timestamptz,boolean,text,uuid[])",
   "public.descartar_oferta_retraso(uuid,text,text)",
   "public.disparar_avisos()",
   "public.paquetes_por_volver()",
@@ -252,7 +256,7 @@ describe.skipIf(!credencialesPresentes())(
       });
     });
 
-    it("previa c: los md5 normalizados son los de la definición de antes; con la 0049, las 18 tienen otra", async () => {
+    it("previa c: los md5 normalizados son los de la definición de antes; con la 0049, las 20 tienen otra", async () => {
       const sql = consulta(PREVIA_C);
       const esperadas = huellas(sql);
       expect(esperadas.map(([f]) => f).sort()).toEqual([...REDEFINIDAS].sort());
@@ -442,7 +446,7 @@ describe.skipIf(!credencialesPresentes())(
       });
     });
 
-    it("tras la reversa: con la 0049 aplicada, i en false y las 18 con otra definición", async () => {
+    it("tras la reversa: con la 0049 aplicada, i en false y las 20 con otra definición", async () => {
       expect(await consultaPg(consulta(TRAS_REVERSA))).toEqual([
         {
           sin_funciones_nuevas: false,

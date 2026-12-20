@@ -61,6 +61,12 @@ interface Constancia {
 }
 
 const hace = (horas: number) => new Date(Date.now() - horas * 3600_000).toISOString();
+/**
+ * B6 T10 (2): la fecha del aviso no puede ser anterior a la compra (AVISO_ANTERIOR_AL_PEDIDO). Las pruebas
+ * avisan «hace horas» o en los días de gracia de un saldo atrasado: la compra se hizo un mes antes.
+ */
+const atrasarCompra = (pedidoId: string) =>
+  sql("update public.pedidos set creado_en = creado_en - interval '30 days' where id = $1", [pedidoId]);
 const vivas = (cs: Comp[]) => cs.filter((c) => !["cancelada", "sin_efecto", "propuesta"].includes(c.estado));
 const suma = (cs: Comp[]) => cs.reduce((s, c) => s + c.monto_de_pago + c.monto_de_saldo, 0);
 
@@ -83,6 +89,7 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
   async function mixto(enviada = true): Promise<Mixto> {
     const clienta = await crearUsuario();
     const p = await pedir([{ precio: 300 }, { precio: 100, preventa: true }], { clienta });
+    await atrasarCompra(p.id);
     await pagar(jefa, p.pagoId);
     if (enviada) {
       await atrasar([p.itemIds[1]], 1);
@@ -236,6 +243,75 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
       expect(await estadoDe(p.id)).toBe("pagado");
       expect((await renglonesDe(p)).preventa.causa).toBeNull();
       expect(await compensacionesDe(p.id)).toEqual([]);
+    }, 180_000);
+
+    // B6 T10 (2): la fecha del aviso decide FUERA_DE_PLAZO y queda como fecha de cancelación; antes de
+    // la compra no puede ser. También en «Cancelar mi compra» del panel (cancelar_por_clienta_panel).
+    it("un aviso anterior a la compra no se acepta (AVISO_ANTERIOR_AL_PEDIDO), ni aquí ni en «La clienta canceló…»", async () => {
+      const p = await mixto();
+      await saldoAprobado(p);
+      const [{ creado }] = await sql<{ creado: Date }>("select creado_en as creado from public.pedidos where id = $1", [p.id]);
+      const antes = new Date(creado.getTime() - 60_000).toISOString();
+      expect(codigoDe(await cancelarPanel(jefa, p, { avisado: antes }))).toBe("AVISO_ANTERIOR_AL_PEDIDO");
+      const porClienta = (avisado: string) =>
+        jefa.sb.rpc("cancelar_por_clienta_panel", {
+          p_pedido_id: p.id,
+          p_origen: "whatsapp",
+          p_avisado_en: avisado,
+          p_telefono_coincide: true,
+          p_nota: NOTA,
+          p_item_ids: [p.preventa],
+        });
+      expect(codigoDe(await porClienta(antes))).toBe("AVISO_ANTERIOR_AL_PEDIDO");
+      expect(await estadoDe(p.id)).toBe("pagado");
+      expect((await renglonesDe(p)).preventa.causa).toBeNull();
+      expect(await compensacionesDe(p.id)).toEqual([]);
+      // En el mismo minuto de la compra sí vale: el panel manda «Cuándo avisó» sin segundos (ahoraLocal),
+      // y con el campo vacío es este minuto. La compra, a la mitad del minuto. Cuenta desde el aviso.
+      await sql("update public.pedidos set creado_en = date_trunc('minute', creado_en) + interval '30.5 seconds' where id = $1", [
+        p.id,
+      ]);
+      const [{ minuto }] = await sql<{ minuto: Date }>(
+        "select date_trunc('minute', creado_en) as minuto from public.pedidos where id = $1",
+        [p.id],
+      );
+      const mismoMinuto = minuto.toISOString();
+      const r = datos<{ ok: boolean }>(await porClienta(mismoMinuto));
+      expect(r.ok).toBe(true);
+      expect((await renglonesDe(p)).preventa.cancelado_en!.toISOString()).toBe(mismoMinuto);
+      // Y en «Cancelar solo la preventa (la clienta lo pidió)».
+      const q = await mixto();
+      await saldoAprobado(q);
+      await sql("update public.pedidos set creado_en = date_trunc('minute', creado_en) + interval '30.5 seconds' where id = $1", [
+        q.id,
+      ]);
+      const [{ minuto: mq }] = await sql<{ minuto: Date }>(
+        "select date_trunc('minute', creado_en) as minuto from public.pedidos where id = $1",
+        [q.id],
+      );
+      expect(datos<{ ok: boolean }>(await cancelarPanel(jefa, q, { avisado: mq.toISOString() })).ok).toBe(true);
+      expect((await renglonesDe(q)).preventa.causa).toBe("revocacion");
+    }, 240_000);
+
+    // B6 T10 (3): sin lo de existencia vivo no es «solo la preventa»: es cancelar todo el pedido.
+    it("sin piezas de existencia vivas responde SIN_EXISTENCIA_VIVA sin tocar nada (ni la bitácora)", async () => {
+      const clienta = await crearUsuario();
+      const p = await pedir([{ precio: 100, preventa: true }], { clienta });
+      await atrasarCompra(p.id);
+      await pagar(jefa, p.pagoId);
+      expect(await estadoDe(p.id)).toBe("preventa_anticipo");
+      const q = { ...p, clienta, existencia: "", preventa: p.itemIds[0] };
+      expect(codigoDe(await cancelarPanel(jefa, q))).toBe("SIN_EXISTENCIA_VIVA");
+      expect(await estadoDe(p.id)).toBe("preventa_anticipo");
+      expect(
+        (await sql<{ causa: string | null }>("select cancelacion_causa as causa from public.pedido_items where id = $1", [
+          q.preventa,
+        ]))[0].causa,
+      ).toBeNull();
+      expect(await compensacionesDe(p.id)).toEqual([]);
+      expect(
+        await sql("select 1 from public.auditoria_pedidos where registro_id = $1 and accion = 'CANCELAR_SOLO_PREVENTA'", [p.id]),
+      ).toEqual([]);
     }, 180_000);
   });
 
@@ -521,7 +597,19 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
   });
 
   describe("3 · el paquete de la preventa regresó (7.4)", () => {
-    it("cancelar todo sigue frenado (EXISTENCIA_YA_ENVIADA); el panel cancela solo la preventa y la pieza vuelve cuando vuelve el paquete", async () => {
+    /** Los avisos de «Elige cómo recibir tu dinero» del pedido, por compensación. */
+    const ofertas = async (p: Mixto) =>
+      (
+        await sql<{ comp: string }>(
+          `select datos->>'compensacion_id' as comp from public.avisos
+            where pedido_id = $1 and tipo = 'compensacion_ofrecida' order by id`,
+          [p.id],
+        )
+      ).map((x) => x.comp);
+
+    // B6 T10 (1; T&C 8.7 «si ya te habíamos enviado el pedido, de que recibamos las piezas»): con el
+    // paquete en camino no se ofrece ni se transfiere nada hasta registrar «Ya volvió» (o «No volvió»).
+    it("cancelar todo sigue frenado (EXISTENCIA_YA_ENVIADA); el panel cancela solo la preventa, y el dinero y la pieza vuelven cuando vuelve el paquete", async () => {
       const p = await enCamino();
       const r1 = await jefa.sb.rpc("cancelar_pedido_panel", {
         p_pedido_id: p.id,
@@ -550,8 +638,12 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
       ).toBe("PEDIDO_CERRADO");
       expect((await renglonesDe(p)).preventa.causa).toBeNull();
       const ex0 = await inventarioDe(p.varianteIds[0]);
+      const bolsa0 = await bolsaDe(p.id);
 
-      datos(await cancelarPanel(jefa, p));
+      const r = datos<{ ok: boolean; solo_preventa: boolean; compensacion_id: string | null; reembolso_al_volver: boolean }>(
+        await cancelarPanel(jefa, p),
+      );
+      expect(r).toMatchObject({ ok: true, solo_preventa: true, compensacion_id: null, reembolso_al_volver: true });
       const c = await cifrasDe(p);
       expect(await estadoDe(p.id)).toBe("enviado");
       expect(c.guia, "lo que sigue en camino es lo de existencia").toBe(GUIA_EXISTENCIA);
@@ -561,9 +653,17 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
         stock_actual: 9,
         stock_reservado: 0,
       });
-      const k = await compensacionesVivas(p);
-      expect(suma(k.revocacion)).toBe(100);
-      expect(suma(k.envio)).toBe(c.envio);
+      // Nada que elegir ni que transferir todavía: el dinero sigue en la bolsa del pedido.
+      expect(vivas(await compensacionesDe(p.id)), "sin compensación hasta «Ya volvió»").toEqual([]);
+      expect(await ofertas(p)).toEqual([]);
+      expect(await bolsaDe(p.id)).toBe(bolsa0);
+      const [aviso] = await sql<{ datos: Record<string, unknown> }>(
+        "select datos from public.avisos where pedido_id = $1 and tipo = 'cancelaste_tu_compra'",
+        [p.id],
+      );
+      expect(aviso?.datos, "«Cancelaste tu compra» dice que se devuelve cuando vuelva el paquete").toMatchObject({
+        reembolso_al_volver: true,
+      });
       expect(await i7Rotos()).toEqual([]);
 
       const fila = await porVolver(p);
@@ -571,7 +671,7 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
       // Revisión de T14: la guía es la del paquete que regresa, no la de lo de existencia (que ella conserva).
       expect(fila?.guia, "la guía del paquete que vuelve").toBe("GUIA-T14-PV");
 
-      datos(
+      const v = datos<{ ok: boolean; compensacion_ids: string[] }>(
         await almacen.sb.rpc("registrar_regreso_paquete", {
           p_pedido_id: p.id,
           p_volvio: true,
@@ -581,6 +681,22 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
       expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 10, stock_reservado: 0 });
       expect(await inventarioDe(p.varianteIds[0]), "lo de existencia no se toca").toEqual(ex0);
       expect((await cifrasDe(p)).regreso).toBe(false);
+      // Ahora sí: lo pagado por la preventa (anticipo + saldo) y el envío que ya no se usa, con la constancia.
+      const k = await compensacionesVivas(p);
+      expect(suma(k.revocacion), "anticipo $50 + saldo $50").toBe(100);
+      expect(suma(k.envio)).toBe(c.envio);
+      expect(k.todas.map((x) => x.estado)).toEqual(k.todas.map(() => "esperando_eleccion"));
+      expect(k.revocacion[0].constancia).toMatchObject({ medio: "whatsapp", telefono_coincide: true, nota: NOTA });
+      expect([...v.compensacion_ids].sort()).toEqual(k.todas.map((x) => x.id).sort());
+      expect([...(await ofertas(p))].sort(), "«Elige cómo recibir tu dinero» de cada una").toEqual(
+        k.todas.map((x) => x.id).sort(),
+      );
+      expect(await bolsaDe(p.id), "la bolsa cuadra: solo lo de existencia y el envío aparte").toBe(300 + c.extra);
+      expect(await bolsaDe(p.id)).toBe(bolsa0 - 100 - c.envio);
+      expect(await i7Rotos()).toEqual([]);
+      // Registrarlo otra vez no crea nada.
+      datos(await almacen.sb.rpc("registrar_regreso_paquete", { p_pedido_id: p.id, p_volvio: true, p_nota: "Otra vez" }));
+      expect(vivas(await compensacionesDe(p.id))).toHaveLength(k.todas.length);
     }, 240_000);
 
     it("con lo de existencia ya entregado: el pedido queda entregado desde entonces, con el regreso pendiente de 1 pieza", async () => {
@@ -600,11 +716,13 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
       const fila = await porVolver(p);
       expect(fila?.piezas, "solo la pieza de la preventa; lo de existencia se queda con ella").toBe(1);
       expect(fila?.guia).toBe("GUIA-T14-PV");
-      expect(suma((await compensacionesVivas(p)).revocacion)).toBe(100);
+      expect(vivas(await compensacionesDe(p.id))).toEqual([]);
       expect(await i7Rotos()).toEqual([]);
       datos(await almacen.sb.rpc("registrar_regreso_paquete", { p_pedido_id: p.id, p_volvio: true, p_nota: "Volvió completo" }));
       expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 10, stock_reservado: 0 });
       expect(await estadoDe(p.id)).toBe("entregado");
+      expect(suma((await compensacionesVivas(p)).revocacion)).toBe(100);
+      expect(await i7Rotos()).toEqual([]);
     }, 240_000);
 
     it("en reparto: igual que enviado (el paquete de la preventa regresa y lo de existencia sigue en camino)", async () => {
@@ -616,16 +734,20 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
       expect(c.guia).toBe(GUIA_EXISTENCIA);
       expect(c.regreso).toBe(true);
       expect((await porVolver(p))?.piezas).toBe(1);
-      expect(suma((await compensacionesVivas(p)).revocacion)).toBe(100);
+      expect(vivas(await compensacionesDe(p.id))).toEqual([]);
       expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 9, stock_reservado: 0 });
       expect(await i7Rotos()).toEqual([]);
+      datos(await almacen.sb.rpc("registrar_regreso_paquete", { p_pedido_id: p.id, p_volvio: true, p_nota: "Volvió completo" }));
+      expect(suma((await compensacionesVivas(p)).revocacion)).toBe(100);
     }, 240_000);
 
-    it("«No volvió»: el inventario no se repone, el regreso se cierra y la compensación no cambia", async () => {
+    // B6 T10 (1): «No volvió» sigue el camino del paquete perdido (T&C 7.3: «No tienes que esperar a que
+    // la paquetería nos pague»): el inventario no se repone, pero lo que pagó se le ofrece igual.
+    it("«No volvió»: el inventario no se repone, el regreso se cierra y se le ofrece lo que pagó por la preventa y el envío", async () => {
       const p = await enCamino();
       datos(await cancelarPanel(jefa, p));
-      const antes = suma((await compensacionesVivas(p)).todas);
-      const r = datos<{ volvio: boolean; piezas: number }>(
+      expect(vivas(await compensacionesDe(p.id))).toEqual([]);
+      const r = datos<{ volvio: boolean; piezas: number; compensacion_ids: string[] }>(
         await almacen.sb.rpc("registrar_regreso_paquete", {
           p_pedido_id: p.id,
           p_volvio: false,
@@ -636,8 +758,14 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
       expect(await inventarioDe(p.varianteIds[1]), "la pieza no volvió").toEqual({ stock_actual: 9, stock_reservado: 0 });
       expect((await cifrasDe(p)).regreso).toBe(false);
       expect(await porVolver(p)).toBeUndefined();
-      expect(suma((await compensacionesVivas(p)).todas)).toBe(antes);
+      const c = await cifrasDe(p);
+      const k = await compensacionesVivas(p);
+      expect(suma(k.revocacion)).toBe(100);
+      expect(suma(k.envio)).toBe(c.envio);
+      expect(r.compensacion_ids).toHaveLength(k.todas.length);
+      expect(await bolsaDe(p.id)).toBe(300 + c.extra);
       expect(await estadoDe(p.id)).toBe("enviado");
+      expect(await i7Rotos()).toEqual([]);
     }, 240_000);
   });
 

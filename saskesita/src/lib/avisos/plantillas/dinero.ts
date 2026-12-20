@@ -182,16 +182,25 @@ export const compensacion_recordatorio: Plantilla = (r) => ofrecer(r, true);
  */
 export const cancelaste_tu_compra: Plantilla = (r) => {
   const dinero = [...lineasDevolucion(r), ...lineasSaldoDevuelto(r)];
+  // B6 T10 (1; T&C 8.7 «si ya te habíamos enviado el pedido, de que recibamos las piezas»): canceló solo la
+  // preventa con su paquete en camino (7.4); lo que pagó por ella y el envío se le ofrecen al registrar que
+  // el paquete volvió, con su propio correo («Elige cómo recibir tu dinero»).
+  const alVolver = (r.datos as { reembolso_al_volver?: unknown }).reembolso_al_volver === true;
   return {
     asunto: `Cancelaste tu compra ${num(r)}`,
     titulo: "Cancelaste tu compra",
     parrafos: sinVacios([
       `Recibimos tu cancelación del pedido ${num(r)}.`,
-      ...(dinero.length
-        ? dinero
-        : [
-            "No habías pagado nada, así que no hay nada que devolver. Si ya nos habías transferido, sube tu comprobante en «Mi pedido» o escríbenos, y te lo devolvemos.",
-          ]),
+      ...(alVolver
+        ? [
+            ...dinero,
+            "Lo que pagaste por tu preventa y el envío te lo devolvemos cuando el paquete que ya te habíamos enviado regrese a la tienda, o cuando la paquetería nos confirme que no va a regresar. Entonces te escribimos para que elijas reembolso o saldo a favor.",
+          ]
+        : dinero.length
+          ? dinero
+          : [
+              "No habías pagado nada, así que no hay nada que devolver. Si ya nos habías transferido, sube tu comprobante en «Mi pedido» o escríbenos, y te lo devolvemos.",
+            ]),
     ]),
   };
 };

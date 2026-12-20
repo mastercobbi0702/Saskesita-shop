@@ -87,6 +87,9 @@ const DEL_CONTRATO = [
   // B5-bis T14, revisión (0049; T&C 8.2): cancelar solo la preventa con el comprobante del saldo en revisión
   // y una transferencia incompleta: primero se rechaza la ronda por lo que falta.
   "SALDO_INCOMPLETO_SOLO_PREVENTA",
+  // B6 T10 (0049): la fecha del aviso de la clienta no puede ser anterior a la compra (2); sin lo de
+  // existencia vivo, «solo la preventa» es cancelar todo el pedido (3).
+  "AVISO_ANTERIOR_AL_PEDIDO", "SIN_EXISTENCIA_VIVA",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

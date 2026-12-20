@@ -342,7 +342,12 @@ export function FormularioProducto({
       return "La fecha y hora de cierre no son válidas.";
     }
     // B5-bis T15 (3): la fecha bloqueada solo se perdona si ya estaba activo.
-    const error = validarProducto(payload, hoyEnTienda(), { fechaBloqueada, estadoPrevio: producto?.estado ?? null });
+    // B6 T10 (7): la preventa cancelada no tiene «Cambiar fecha y avisar»: su propio mensaje.
+    const error = validarProducto(payload, hoyEnTienda(), {
+      fechaBloqueada,
+      estadoPrevio: producto?.estado ?? null,
+      ...(producto?.preventaCancelada ? { preventaCancelada: true } : {}),
+    });
     if (error) return error;
     const clasificacion = prepararClasificacion(payload.clasificacion);
     return clasificacion.ok ? null : clasificacion.error;

@@ -28,9 +28,12 @@ vi.mock("@/lib/datos/productos-admin", () => ({
 
 import { actualizarProductoAction, type ProductoInput } from "@/lib/datos/acciones-productos";
 import { mensajeDeError } from "@/lib/errores/codigos";
+import { ERROR_ACTIVAR_PREVENTA_CANCELADA } from "@/lib/productos/validar";
 
 const FECHA = "2027-03-01";
-const PREVIO = { estado: "activo", es_preventa: true, fecha_estimada_llegada: FECHA };
+const PREVIO = { estado: "activo", es_preventa: true, fecha_estimada_llegada: FECHA, preventa_cancelada_en: null };
+/** El producto guardado que lee la acción (B6 T10, 7: una prueba lo cambia). */
+let previo: Record<string, unknown> = PREVIO;
 
 /** Lee `productos` (el estado previo) y, al actualizar, responde `errorUpdate`. */
 function sesionFalsa(errorUpdate: { message: string; code?: string } | null) {
@@ -44,7 +47,7 @@ function sesionFalsa(errorUpdate: { message: string; code?: string } | null) {
       return q;
     };
     q.then = (ok: (r: unknown) => unknown) =>
-      ok(actualiza ? { data: null, error: errorUpdate } : { data: tabla === "productos" ? PREVIO : [], error: null });
+      ok(actualiza ? { data: null, error: errorUpdate } : { data: tabla === "productos" ? previo : [], error: null });
     return q;
   };
   return { from, rpc: vi.fn(async () => ({ data: null, error: null })) };
@@ -73,6 +76,7 @@ beforeEach(() => {
     f.mockReset();
   }
   m.actualizaciones.length = 0;
+  previo = PREVIO;
   m.obtenerUsuarioAdmin.mockResolvedValue({ nombre: "Jefa", rol: "administradora", activo: true });
   m.contarPreventasAbiertas.mockResolvedValue(0);
 });
@@ -86,6 +90,19 @@ describe("B5 T3 · actualizarProductoAction y el candado de la fecha", () => {
 
     expect(r).toEqual({ ok: false, error: mensajeDeError("FECHA_CON_PEDIDOS") });
     expect(m.updateTag).not.toHaveBeenCalled();
+  });
+
+  // B6 T10 (7): la preventa cancelada con piezas por llegar no tiene «Cambiar fecha y avisar».
+  it("activar una preventa cancelada con la fecha vencida da su propio mensaje y no guarda nada", async () => {
+    const vencida = "2026-01-15";
+    previo = { estado: "inactivo", es_preventa: true, fecha_estimada_llegada: vencida, preventa_cancelada_en: "2026-01-10T18:00:00Z" };
+    m.createClient.mockResolvedValue(sesionFalsa(null));
+    m.contarPreventasPorLlegar.mockResolvedValue(1);
+
+    const r = await actualizarProductoAction("p1", { ...DATOS, fechaEstimadaLlegada: vencida });
+
+    expect(r).toEqual({ ok: false, error: ERROR_ACTIVAR_PREVENTA_CANCELADA });
+    expect(m.actualizaciones).toEqual([]);
   });
 
   it("si no se puede leer el conteo de pedidos por llegar, no guarda nada", async () => {

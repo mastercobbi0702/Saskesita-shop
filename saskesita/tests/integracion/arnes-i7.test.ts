@@ -143,6 +143,8 @@ describe.skipIf(!HAY_DB)("Arnés de I7 (0036 §E)", () => {
       const u = await crearUsuario();
       const p = await pedir([{ precio: 400 }], { clienta: u });
       await pagar(jefa, p.pagoId);
+      // B6 T10 (2): el aviso de hace un minuto no puede ser anterior a la compra.
+      await sql("update public.pedidos set creado_en = creado_en - interval '1 day' where id = $1", [p.id]);
 
       const [a, b] = await Promise.all([
         porSesion(p, u),

@@ -1255,7 +1255,7 @@ describe("CancelarPedido · cancelar solo la preventa (B5-bis T14; T&C 8.2, 8.3 
     a = montar(CancelarPedido, p);
     pulsar(a, "Registrar que canceló la preventa");
     await esperar();
-    expect(error(montar(CancelarPedido, p))).toBe("Escribe cuánto llegó de la transferencia del saldo.");
+    expect(error(montar(CancelarPedido, p))).toBe("Escribe cuánto llegó del saldo en total.");
     a = montar(CancelarPedido, p);
     escribir(campoPorId(a, "input", "id-recibido"), "50");
     escribir(campoPorId(a, "input", "id-fecha-transferencia"), "2026-12-18");
@@ -1266,6 +1266,27 @@ describe("CancelarPedido · cancelar solo la preventa (B5-bis T14; T&C 8.2, 8.3 
     expect(solo).toHaveBeenCalledWith(
       expect.objectContaining({ recibido: { monto: 50, fechaTransferencia: "2026-12-18", referencia: "REF-9" } }),
     );
+  });
+
+  // B6 T10 (5): aprobar_revision compara con el saldo completo lo que llegó EN TOTAL (como «Aprobar» en
+  // Comprobantes, que suma lo de la ronda a lo que ya llegó). La etiqueta lo pide así y dice lo de antes.
+  it("con rondas anteriores de «monto incompleto»: pide y rellena el total que llegó del saldo, sumando todas sus transferencias", async () => {
+    const p = { ...base, rondaEnRevision: true, saldoEnRevision: 500, saldoYaLlego: 200 };
+    const a = abrir(p);
+    expect(texto(a)).toContain("Cuánto llegó del saldo en total (suma todas sus transferencias)");
+    expect(texto(a)).not.toContain("Cuánto llegó de la transferencia del saldo");
+    expect(texto(a)).toContain(
+      "Antes de esta transferencia ya habían llegado $200.00 de este saldo: van incluidos en el total.",
+    );
+    expect(props(campoPorId(a, "input", "id-recibido")).value, "el saldo completo: lo de antes y lo de esta").toBe("500");
+    escribir(campoPorId(a, "textarea", "id-dijo"), "Ya no quiero la preventa");
+    marcarTelefono(a);
+    pulsar(montar(CancelarPedido, p), "Registrar que canceló la preventa");
+    await esperar();
+    expect(solo).toHaveBeenCalledWith(expect.objectContaining({ recibido: expect.objectContaining({ monto: 500 }) }));
+    reiniciar();
+    // Sin rondas anteriores no hay nada que sumar: no lo dice.
+    expect(texto(abrir({ ...p, saldoYaLlego: 0 }))).not.toContain("Antes de esta transferencia");
   });
 
   it("con el comprobante del saldo en revisión la auxiliar no lo ve (registrar dinero es de la administradora)", () => {
@@ -1313,13 +1334,11 @@ describe("CancelarPedido · cancelar solo la preventa (B5-bis T14; T&C 8.2, 8.3 
       expect(texto(a)).not.toContain(LA_ADMINISTRADORA);
     });
 
-    it("el paquete de la preventa en camino (7.4): la acción es de la administradora", () => {
+    // B6 T10 (10): en camino la ficha no monta «Cancelar pedido» para la auxiliar (page.tsx,
+    // pedidoCancelable), así que «luego la administradora usa…» nunca se veía: se quitó.
+    it("el paquete de la preventa en camino (7.4): primero se revisa y luego se usa la acción", () => {
       const p = { ...base, existencia: null, enCamino: true, paqueteDeLaPreventa: true, rondaEnRevision: true, saldoEnRevision: null };
       expect(texto(montar(CancelarPedido, p))).toContain(LUEGO);
-      reiniciar();
-      expect(texto(montar(CancelarPedido, { ...p, esAdministradora: false }))).toContain(
-        "Lo de existencia ya salió: si la clienta pidió cancelar solo la preventa, revisa primero ese comprobante y luego la administradora usa «Cancelar solo la preventa (la clienta lo pidió)».",
-      );
     });
 
     it("sin lo de existencia fuera, o sin preventa viva, no lo dice", () => {
@@ -1332,12 +1351,22 @@ describe("CancelarPedido · cancelar solo la preventa (B5-bis T14; T&C 8.2, 8.3 
     });
   });
 
-  it("paquete de la preventa en camino (7.4): solo la administradora, y el inventario vuelve con «Paquete por volver»", () => {
+  it("paquete de la preventa en camino (7.4): solo la administradora, y el dinero y el inventario vuelven con «Paquete por volver»", async () => {
     const p = { ...base, existencia: null, enCamino: true, paqueteDeLaPreventa: true };
     const a = abrir(p);
     expect(texto(a)).toContain(
       "El inventario de la preventa se repone cuando el paquete vuelva y lo registres en «Paquete por volver». Lo de existencia se queda con ella.",
     );
+    // B6 T10 (1; T&C 8.7): con el paquete en camino no se ofrece nada todavía.
+    const AL_VOLVER =
+      "Se cancela solo la preventa. El reembolso se ofrece cuando registres que el paquete volvió (o que no volvió) en «Paquete por volver»: lo que pagó por ella y el envío; ella elige reembolso o saldo a favor en «Mi pedido».";
+    expect(texto(a)).toContain(AL_VOLVER);
+    expect(texto(a)).not.toContain("se le devuelve lo que pagó por ella");
+    escribir(campoPorId(a, "textarea", "id-dijo"), "Ya no quiero la preventa");
+    marcarTelefono(a);
+    pulsar(montar(CancelarPedido, p), "Registrar que canceló la preventa");
+    await esperar();
+    expect(pedido()).toContain(AL_VOLVER);
     reiniciar();
     expect(montar(CancelarPedido, { ...p, esAdministradora: false })).toBeNull();
   });

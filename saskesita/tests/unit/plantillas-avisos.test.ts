@@ -214,6 +214,18 @@ describe("plantillas de avisos", () => {
     expect(PLANTILLAS.cancelaste_tu_compra({ ...base, compensaciones: [] }, SITIO).parrafos.join(" ")).toContain("No habías pagado nada");
   });
 
+  // B6 T10 (1; T&C 8.7): con el paquete de la preventa en camino no se ofrece nada todavía (nace al registrar
+  // que volvió): el correo no dice «No habías pagado nada», dice cuándo se le devuelve.
+  it("cancelaste_tu_compra con el reembolso al volver el paquete dice cuándo se le devuelve, no «No habías pagado nada»", () => {
+    const base = renderCompleto({ tipo: "cancelaste_tu_compra" });
+    const r = { ...base, compensaciones: [], datos: { ...base.datos, reembolso_al_volver: true } };
+    const texto = PLANTILLAS.cancelaste_tu_compra(r, SITIO).parrafos.join(" ");
+    expect(texto).toContain(
+      "Lo que pagaste por tu preventa y el envío te lo devolvemos cuando el paquete que ya te habíamos enviado regrese a la tienda, o cuando la paquetería nos confirme que no va a regresar. Entonces te escribimos para que elijas reembolso o saldo a favor.",
+    );
+    expect(texto).not.toContain("No habías pagado nada");
+  });
+
   // H12 (3f, residual n.º 20): con lo de existencia ya enviado, el aviso no dice «te enviamos» como si fuera pendiente.
   it("preventa_vencida_envio con existencia_enviada = true dice que ya van en camino", () => {
     const base = renderCompleto({ tipo: "preventa_vencida_envio" });

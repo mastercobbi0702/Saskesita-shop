@@ -145,6 +145,30 @@ describe("B5 T3 · B/PV-02: fecha bloqueada por pedidos por llegar (T&C 6.1, D5)
     ).toBeNull();
   });
 
+  // B6 T10 (7): una preventa cancelada (preventa_cancelada_en) no tiene «Cambiar fecha y avisar» (Preventas solo
+  // ofrece terminar de cancelarla): su mensaje no manda ahí.
+  it("con la preventa cancelada, activarla con la fecha vencida tiene su propio mensaje (sin «Cambiar fecha y avisar»)", () => {
+    const vencida = { ...PREVENTA, fechaEstimadaLlegada: AYER };
+    for (const estadoPrevio of ["borrador", "inactivo", null] as const) {
+      const r = validarProducto(vencida, HOY, { fechaBloqueada: true, estadoPrevio, preventaCancelada: true });
+      expect(r, String(estadoPrevio)).toBe(
+        "Esta preventa está cancelada y todavía tiene piezas por llegar: no se puede activar con su fecha vencida. Termina de cancelarla en Preventas («Cancelar la preventa a todas», después de revisar sus comprobantes) y luego ponle una fecha futura.",
+      );
+      expect(r).not.toContain("Cambiar fecha y avisar");
+    }
+    // Sin activarla no estorba; y sin cancelar, el mensaje de siempre.
+    expect(
+      validarProducto({ ...vencida, estado: "inactivo" }, HOY, {
+        fechaBloqueada: true,
+        estadoPrevio: "inactivo",
+        preventaCancelada: true,
+      }),
+    ).toBeNull();
+    expect(
+      validarProducto(vencida, HOY, { fechaBloqueada: true, estadoPrevio: "inactivo", preventaCancelada: false }),
+    ).toMatch(/Cambiar fecha y avisar/);
+  });
+
   it("sin la opción (o sin bloqueo) sigue exigiendo una fecha futura en la preventa activa", () => {
     const vencida = { ...PREVENTA, fechaEstimadaLlegada: AYER };
     expect(validarProducto(vencida, HOY)).toBe("Una preventa activa necesita una fecha estimada de llegada futura.");

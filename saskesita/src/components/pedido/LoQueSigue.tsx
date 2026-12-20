@@ -59,16 +59,21 @@ const TEXTO_PASO: Record<PasoMiPedido, string> = {
 /**
  * B5 T13 (9, revisión; FX-01/12): «Te devolvimos $410.00 el 19 de diciembre de 2026.» por cada
  * devolución ya transferida (el día en hora del Centro). La bonificación no es una devolución:
- * B5-bis T16 (6) la dice aparte, «Te enviamos tu bonificación de $120.00 el 19 de diciembre de 2026.».
+ * B5-bis T16 (6) la dice aparte, «Te enviamos tu bonificación de $120.00 el 19 de diciembre de 2026.»
+ * (B6 T10, 9: en efectivo, «Te entregamos tu bonificación…»).
  */
 function devueltoYa(c: MiPedido["compensaciones"][number]): string | null {
   if (c.estado !== "transferido") return null;
   if (c.monto_transferir == null || !c.transferido_en) return null;
   const monto = pesos(Number(c.monto_transferir));
   const dia = formatearInstante(c.transferido_en, { day: "numeric", month: "long", year: "numeric" });
-  return c.causa === "bonificacion"
-    ? `Te enviamos tu bonificación de ${monto} el ${dia}.`
-    : `Te devolvimos ${monto} el ${dia}.`;
+  // B6 T10 (9): la bonificación entregada en efectivo (medio_devolucion, 0049) se «entrega», no se «envía».
+  if (c.causa === "bonificacion") {
+    return c.medio_devolucion === "efectivo"
+      ? `Te entregamos tu bonificación de ${monto} el ${dia}.`
+      : `Te enviamos tu bonificación de ${monto} el ${dia}.`;
+  }
+  return `Te devolvimos ${monto} el ${dia}.`;
 }
 
 /** «Te queda 1 intento.» / «Te quedan {n} intentos.» (D7: nunca «Te quedan 1 intentos»). */

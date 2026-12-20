@@ -33,6 +33,13 @@
 -- - T15 (B5-bis): al revertir la pena solo vuelve al inventario lo que el vencimiento vendió; el
 --   correo del plazo nuevo sabe si ya no puede subir comprobantes (sin_subida); el cron de avisos
 --   (disparar_avisos) barre las suscripciones de «Avísame» que una carrera dejó sin aviso.
+-- - B6 T10 (detalles de la revisión de B5-bis): con el paquete de la preventa en camino (7.4/8.7) el
+--   reembolso nace al registrar que el paquete volvió (o que no volvió), no al cancelar; la fecha del
+--   aviso no puede ser anterior a la compra (AVISO_ANTERIOR_AL_PEDIDO, también en
+--   cancelar_por_clienta_panel); sin lo de existencia vivo, SIN_EXISTENCIA_VIVA; «Avísame» no se
+--   duplica (candado por suscripción en _avisame_encolar, el barrido se salta la que otro encola) y su
+--   incidencia no se repite en la hora; el plazo nuevo dice por qué se devolvió (motivo, sin_pieza);
+--   «Mi pedido» recibe el medio de la devolución (medio_devolucion).
 -- Redefine (desde su definición vigente, copiada completa): las que cada
 -- sección diga; la guarda de abajo pide las que el bloque toma de 0036, 0039,
 -- 0040 y 0042. version_esquema() sigue en 36.
@@ -54,7 +61,10 @@ do $$ begin
      or to_regprocedure('public._cancelacion_clienta_parcial(uuid,uuid[])') is null
      or to_regprocedure('public._cancelacion_ya_hecha(uuid,uuid[])') is null
      -- 0049 (B5-bis T15, 5): el cron de avisos que se redefine (0036 §F).
-     or to_regprocedure('public.disparar_avisos()') is null then
+     or to_regprocedure('public.disparar_avisos()') is null
+     -- 0049 (B6 T10, 2 y 4): las que se redefinen desde 0036 y 0039.
+     or to_regprocedure('public.cancelar_por_clienta_panel(uuid,text,timestamptz,boolean,text,uuid[])') is null
+     or to_regprocedure('public._avisame_encolar(uuid)') is null then
     raise exception 'GUARDA_0049: faltan 0036/0039/0040/0042';
   end if;
   -- Guarda de cadena (R2): lo que dejó la 0048.
@@ -172,6 +182,50 @@ create trigger trg_productos_fecha_con_pedidos
 -- _avisame_encolar (0039) sigue garantizando un aviso vivo por persona, y con la tienda
 -- apagada lo deja descartado ('inactivo'), como siempre.
 
+-- 0049 (B6 T10, 4): _avisame_encolar, copiada completa de 0039:103-136 (no la redefine ninguna de
+-- 0040–0048), con un cambio marcado «-- 0049 (B6 T10, 4)»: un candado por suscripción antes de revisar
+-- si ya hay un aviso vivo. Sin él, dos transacciones a la vez (un disparo y el barrido del cron, o dos
+-- disparos) veían las dos que no había aviso vivo y encolaban dos con claves distintas: dos correos. La
+-- segunda espera a que la primera termine y, con su propia foto de la tabla, ve el aviso ya vivo. Lo
+-- llaman los tres disparos (en orden de id) y el barrido, que se salta la que otro tiene tomada
+-- (disparar_avisos, abajo). Mismos permisos (ninguno).
+create or replace function public._avisame_encolar(p_avisame_id uuid)
+returns bigint
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_id bigint;
+begin
+  -- 0049 (B6 T10, 4): el candado va primero; dura hasta el fin de la transacción.
+  perform pg_advisory_xact_lock(hashtext(p_avisame_id::text));
+  if not exists (select 1 from public.avisame a where a.id = p_avisame_id and a.avisado_en is null) then
+    return null;
+  end if;
+  if exists (select 1 from public.avisos av
+              where av.tipo = 'avisame_disponible' and av.datos->>'avisame_id' = p_avisame_id::text
+                and av.enviado_en is null and av.descartado_en is null) then
+    return null;
+  end if;
+  -- La clave cambia en cada encolado (microsegundos de reloj, no txid_current): con la
+  -- misma clave _encolar_aviso devolvería el aviso anterior (quizá descartado) en vez
+  -- de crear otro, p. ej. dos subidas dentro de una misma transacción.
+  v_id := public._encolar_aviso(
+    null, 'avisame_disponible', 'clienta',
+    jsonb_build_object('avisame_id', p_avisame_id),
+    'avisame:' || p_avisame_id || ':' || (extract(epoch from clock_timestamp()) * 1000000)::bigint,
+    now() + interval '48 hours');
+  -- Con la tienda apagada _encolar_aviso lo deja descartado: no cuenta como encolado.
+  if exists (select 1 from public.avisos av where av.id = v_id and av.descartado_en is not null) then
+    return null;
+  end if;
+  return v_id;
+end;
+$$;
+revoke all on function public._avisame_encolar(uuid) from public, anon, authenticated, service_role;
+
 -- Copiada completa de 0039:140-160 (no la redefine ninguna de 0040–0048).
 create or replace function public._avisame_por_inventario()
 returns trigger
@@ -186,7 +240,8 @@ begin
        from public.avisame a
       where a.tipo = 'reposicion' and a.variante_id = new.variante_id and a.avisado_en is null
         -- 0049: solo si se puede comprar (producto y variante activos, no en preventa).
-        and public._avisame_comprable(a);
+        and public._avisame_comprable(a)
+      order by a.id;  -- 0049 (B6 T10, 4): los candados de _avisame_encolar, siempre en el mismo orden
   end if;
   return null;
 end;
@@ -211,7 +266,8 @@ begin
      from public.avisame a
      join public.variantes v on v.id = a.variante_id
     where v.producto_id = new.id and a.tipo = 'reposicion' and a.avisado_en is null
-      and public._avisame_comprable(a);
+      and public._avisame_comprable(a)
+    order by a.id;  -- 0049 (B6 T10, 4): los candados de _avisame_encolar, siempre en el mismo orden
   perform public._disparar_avisame_preventa(new.id);
   return null;
 end;
@@ -236,7 +292,8 @@ begin
   perform public._avisame_encolar(a.id)
      from public.avisame a
     where a.variante_id = new.id and a.tipo = 'reposicion' and a.avisado_en is null
-      and public._avisame_comprable(a);
+      and public._avisame_comprable(a)
+    order by a.id;  -- 0049 (B6 T10, 4): los candados de _avisame_encolar, siempre en el mismo orden
   return null;
 end;
 $$;
@@ -257,7 +314,7 @@ create trigger trg_variantes_avisame
 -- favor» no hubo pena: SIN_PENA (D9).
 
 -- 0049: _revertir_pena_preventa, copiada completa de 0036:5454-5597 (no la redefine ninguna de
--- 0037–0048), con tres cambios marcados «-- 0049:»:
+-- 0037–0048), con cuatro cambios marcados «-- 0049:» (B6 T10, 11: decía «tres»):
 -- - con la bandera de transacción saskesita.plazo_nuevo (solo la pone dar_plazo_nuevo_preventa)
 --   la revierte sin fecha de transferencia;
 -- - con esa bandera, si la reversa no aplica, no reabre el pago como tardío (regresa null);
@@ -662,6 +719,7 @@ declare
   v_comp  uuid;
   b       record;
   v_tardio boolean;  -- 0049: (revisión de T7) el panel ya lo adjuntó como tardío
+  v_motivo text;     -- 0049 (B6 T10, 8): por qué se devuelve en vez de revertir la pena
 begin
   if not public.es_personal('{administradora}') then raise exception 'ROL_INSUFICIENTE'; end if;
   if p_causa is null or p_causa not in ('falla_nuestra', 'fuerza_mayor')
@@ -728,6 +786,9 @@ begin
              and not exists (select 1 from public.compensaciones k
                               where k.pago_id = v_pg.id and k.causa = 'pago_incompleto'
                                 and k.estado in ('transferido', 'credito_emitido'));
+    -- 0049 (B6 T10, 8): el panel dice lo que de verdad pasó (plazo-nuevo-preventa.tsx).
+    v_motivo := case when v_pg.estado <> 'pendiente' then 'saldo_registrado'
+                     when not v_hay then 'recibido_devuelto' end;
     if v_hay then
       -- Revisión de T7 (ronda 2): un solo orden de candados. Se toman de una vez, en orden, todas las
       -- variantes que bloqueará _revertir_pena_preventa: las de la pena (v_items) y las de las
@@ -745,6 +806,7 @@ begin
                  where i.id = any (v_items) and i.variante_id is not null group by i.variante_id) n
           join public.inventario inv on inv.variante_id = n.variante_id
          where inv.stock_actual - inv.stock_reservado < n.c);
+      if not v_hay then v_motivo := 'sin_pieza'; end if;  -- 0049 (B6 T10, 8)
     end if;
     if v_hay then
       perform set_config('saskesita.plazo_nuevo', 'on', true);
@@ -779,9 +841,13 @@ begin
       values ('pagos', v_pg.id, 'SIN_PENA_PREVENTA',
               jsonb_build_object('cerrado_motivo', v_pg.cerrado_motivo, 'tardio', v_tardio),
               jsonb_build_object('causa', p_causa, 'nota', v_nota, 'compensacion_id', v_comp,
-                                 'monto', v_dp + v_ds));
+                                 'monto', v_dp + v_ds,
+                                 'motivo', coalesce(v_motivo, 'sin_reversa')));  -- 0049 (B6 T10, 8)
+      -- 0049 (B6 T10, 8): sin_pieza solo cuando se revisó el inventario y la pieza ya no estaba.
       return jsonb_build_object('ok', true, 'resultado', 'devuelto', 'compensacion_id', v_comp,
-                                'monto', v_dp + v_ds);
+                                'monto', v_dp + v_ds,
+                                'motivo', coalesce(v_motivo, 'sin_reversa'),
+                                'sin_pieza', v_motivo is not distinct from 'sin_pieza');
     end if;
   else
     raise exception 'PAGO_NO_PENDIENTE';
@@ -1395,7 +1461,10 @@ begin
       v_pago := null;
     end if;
 
-    if v_u is not null then
+    -- 0049 (B6 T10, 1; T&C 8.7): con el paquete de la preventa en camino (7.4) no nace nada todavía: lo
+    -- pagado por ella y el envío se ofrecen cuando se registra que el paquete volvió (o que no volvió:
+    -- registrar_regreso_paquete). Hasta entonces el dinero sigue en la bolsa del pedido.
+    if v_u is not null and not (v_post and v_p.estado in ('enviado', 'en_reparto')) then
       select * into b from public._bolsa(p_pedido_id);
       v_dp := least(v_v, b.bp);
       v_ds := least(v_v - v_dp, b.bs);
@@ -1411,7 +1480,8 @@ begin
       -- Lo de existencia ya salió con el envío extra: el envío original ya no se presta
       -- (COH-03), sin bono. También con la revocación (3e): lo único que no se devuelve
       -- es el envío extra que sí se prestó (A.1.1; _cerrar_envio_extra no lo toca).
-      if v_p.existencia_enviada_en is not null then
+      -- 0049 (B6 T10, 1): con el paquete de la preventa en camino, cuando vuelva (arriba).
+      if v_p.existencia_enviada_en is not null and not (v_post and v_p.estado in ('enviado', 'en_reparto')) then
         select * into b from public._bolsa(p_pedido_id);
         v_dp := least(coalesce(v_p.envio_costo, 0), b.bp);
         v_ds := least(coalesce(v_p.envio_costo, 0) - v_dp, b.bs);
@@ -3030,7 +3100,9 @@ as $$
            -- 0049 (T13, 9; revisión; FX-01/12): lo que se le devolvió y cuándo, para que «Mi pedido»
            -- diga «Te devolvimos $… el …» (antes solo «Tu pedido está cancelado.»).
            'monto_transferir', c.monto_transferir,  -- 0049 (T13, 9)
-           'transferido_en', c.transferido_en)      -- 0049 (T13, 9)
+           'transferido_en', c.transferido_en,      -- 0049 (T13, 9)
+           -- 0049 (B6 T10, 9): en efectivo (bonificación en tienda) «Mi pedido» dice «Te entregamos…».
+           'medio_devolucion', c.medio_devolucion)
            order by c.creado_en, c.id), '[]'::jsonb)
     from public.compensaciones c
    where c.pedido_id = p_pedido_id
@@ -3091,6 +3163,7 @@ declare
   b        record;
   v_extra  numeric := 0;
   v_sufijo text := '';
+  v_al_volver boolean := false;  -- 0049 (B6 T10, 1)
 begin
   select * into v from public.pedidos where id = p_pedido_id for update;
   if v.estado not in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado', 'en_preparacion')
@@ -3188,6 +3261,10 @@ begin
   else
     v_res := public._cancelacion_clienta_parcial(p_pedido_id, p_item_ids);
     v_comp := (v_res ->> 'compensacion_id')::uuid;
+    -- 0049 (B6 T10, 1; T&C 8.7 «si ya te habíamos enviado el pedido, de que recibamos las piezas»): con el
+    -- paquete de la preventa en camino (7.4) lo pagado por ella y el envío se ofrecen cuando se registra
+    -- que el paquete volvió (registrar_regreso_paquete); los dos correos lo dicen.
+    v_al_volver := v.estado in ('enviado', 'en_reparto');
     -- 0049 (T14, 3; T&C 8.2 «Tu cancelación cuenta desde que nos avisas o la pides»): como el pedido
     -- completo (arriba), los renglones quedan cancelados desde el aviso, no desde el clic.
     update public.pedido_items set cancelado_en = least(p_avisado_en, now())
@@ -3200,14 +3277,17 @@ begin
   end if;
 
   perform public._encolar_aviso(p_pedido_id, 'cancelaste_tu_compra', 'clienta',
-    jsonb_strip_nulls(jsonb_build_object('compensacion_id', v_comp)),
+    jsonb_strip_nulls(jsonb_build_object('compensacion_id', v_comp,
+                                         'reembolso_al_volver', case when v_al_volver then true end)),  -- 0049 (B6 T10, 1)
     'cancelaste_tu_compra:' || p_pedido_id || v_sufijo, now() + interval '7 days');
   perform public._encolar_aviso(p_pedido_id, 'tienda_cancelacion_clienta', 'tienda',
-    jsonb_strip_nulls(jsonb_build_object('compensacion_id', v_comp)),
+    jsonb_strip_nulls(jsonb_build_object('compensacion_id', v_comp,
+                                         'reembolso_al_volver', case when v_al_volver then true end)),  -- 0049 (B6 T10, 1)
     'cancel:' || p_pedido_id || v_sufijo, now() + interval '24 hours');
 
   return jsonb_build_object('ok', true, 'total', v_total, 'compensacion_id', v_comp,
-    'estado', (select estado from public.pedidos where id = p_pedido_id));
+    'estado', (select estado from public.pedidos where id = p_pedido_id))
+    || case when v_al_volver then jsonb_build_object('reembolso_al_volver', true) else '{}'::jsonb end;  -- 0049 (B6 T10, 1)
 end;
 $$;
 revoke all on function public._cancelacion_clienta(uuid, timestamptz, uuid[], jsonb) from public, anon, authenticated, service_role;
@@ -3350,6 +3430,14 @@ declare
   v_admin  uuid;
   v_piezas int := 0;
   r        record;
+  v_aud    jsonb;           -- 0049 (B6 T10, 1)
+  v_u      uuid[];          -- 0049 (B6 T10, 1)
+  v_v      numeric;         -- 0049 (B6 T10, 1)
+  v_dp     numeric;         -- 0049 (B6 T10, 1)
+  v_ds     numeric;         -- 0049 (B6 T10, 1)
+  v_comp   uuid;            -- 0049 (B6 T10, 1)
+  v_comps  uuid[] := '{}';  -- 0049 (B6 T10, 1)
+  b        record;          -- 0049 (B6 T10, 1)
 begin
   if not public.es_personal('{administradora,auxiliar,almacen}') then raise exception 'ROL_INSUFICIENTE'; end if;
   if p_volvio is null then raise exception 'MOTIVO_INVALIDO'; end if;
@@ -3402,13 +3490,69 @@ begin
     end loop;
   end if;
 
+  -- 0049 (B6 T10, 1; T&C 8.7 «si ya te habíamos enviado el pedido, de que recibamos las piezas»): la
+  -- clienta canceló solo la preventa con su paquete en camino (cancelar_solo_preventa_panel, momento
+  -- paquete_regreso) y _cancelar_renglones_preventa no ofreció nada todavía. Ahora se le ofrece lo que
+  -- pagó por ella (anticipo + saldo, como 8.3) y el envío que ya no se usó, con su correo cada uno
+  -- («Cancelaste tu compra» ya salió). «No volvió» sigue el camino del paquete perdido (7.3: «No tienes
+  -- que esperar a que la paquetería nos pague»): se le ofrece igual. Lo mismo que habría ofrecido la
+  -- cancelación, topado por la bolsa del pedido; con la constancia del aviso.
+  select a.datos_despues into v_aud
+    from public.auditoria_pedidos a
+   where a.tabla = 'pedidos' and a.registro_id = p_pedido_id and a.accion = 'CANCELAR_SOLO_PREVENTA'
+     and a.datos_despues ->> 'momento' = 'paquete_regreso'
+   order by a.creado_en desc, a.id desc
+   limit 1;
+  if v_aud is not null then
+    select array_agg(i.id order by i.id), coalesce(sum(i.precio_unitario * i.cantidad), 0)
+      into v_u, v_v
+      from public.pedido_items i
+     where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelacion_causa = 'revocacion'
+       and i.id in (select (x #>> '{}')::uuid from jsonb_array_elements(v_aud -> 'renglones') as x)
+       and not exists (select 1 from public.compensacion_renglones cr where cr.pedido_item_id = i.id);
+    if v_u is not null then
+      select * into b from public._bolsa(p_pedido_id);
+      v_dp := least(v_v, b.bp);
+      v_ds := least(v_v - v_dp, b.bs);
+      if v_dp + v_ds > 0 then
+        v_comp := public._crear_compensacion(p_pedido_id, 'revocacion', array['reembolso', 'credito'],
+                    v_dp, v_ds, null, v_u, 'esperando_eleccion', 'La clienta canceló su preventa');
+        update public.compensaciones set constancia = v_aud -> 'constancia' where id = v_comp;
+        perform public._encolar_aviso(p_pedido_id, 'compensacion_ofrecida', 'clienta',
+                  jsonb_build_object('compensacion_id', v_comp), 'comp_of:' || v_comp, now() + interval '7 days');
+        v_comps := v_comps || v_comp;
+      end if;
+      -- El envío original ya no se prestó (COH-03): lo de existencia salió aparte con el envío extra.
+      if v_ped.existencia_enviada_en is not null
+         and not exists (select 1 from public.compensaciones c
+                          where c.pedido_id = p_pedido_id and c.causa = 'envio_no_prestado'
+                            and c.estado not in ('cancelada', 'sin_efecto')) then
+        select * into b from public._bolsa(p_pedido_id);
+        v_dp := least(coalesce(v_ped.envio_costo, 0), b.bp);
+        v_ds := least(coalesce(v_ped.envio_costo, 0) - v_dp, b.bs);
+        if v_dp + v_ds > 0 then
+          v_comp := public._crear_compensacion(p_pedido_id, 'envio_no_prestado', array['reembolso', 'credito'],
+                      v_dp, v_ds, null, null, 'esperando_eleccion', 'El envío no se prestó');
+          perform public._encolar_aviso(p_pedido_id, 'compensacion_ofrecida', 'clienta',
+                    jsonb_build_object('compensacion_id', v_comp), 'comp_of:' || v_comp, now() + interval '7 days');
+          v_comps := v_comps || v_comp;
+        end if;
+      end if;
+    end if;
+  end if;
+
   update public.pedidos set regreso_pendiente_desde = null where id = p_pedido_id;
   insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
   values ('pedidos', p_pedido_id, 'REGRESO_PAQUETE',
           jsonb_build_object('regreso_pendiente_desde', v_ped.regreso_pendiente_desde),
-          jsonb_build_object('volvio', p_volvio, 'nota', v_nota, 'piezas', v_piezas));
+          jsonb_build_object('volvio', p_volvio, 'nota', v_nota, 'piezas', v_piezas)
+          -- 0049 (B6 T10, 1): las compensaciones que nacieron al registrarlo, si hubo.
+          || case when cardinality(v_comps) > 0
+                  then jsonb_build_object('compensacion_ids', to_jsonb(v_comps)) else '{}'::jsonb end);
 
-  return jsonb_build_object('ok', true, 'ya_registrado', false, 'volvio', p_volvio, 'piezas', v_piezas);
+  return jsonb_build_object('ok', true, 'ya_registrado', false, 'volvio', p_volvio, 'piezas', v_piezas)
+         || case when cardinality(v_comps) > 0  -- 0049 (B6 T10, 1)
+                 then jsonb_build_object('compensacion_ids', to_jsonb(v_comps)) else '{}'::jsonb end;
 end;
 $$;
 revoke all on function public.registrar_regreso_paquete(uuid, boolean, text) from public, anon, authenticated;
@@ -3509,6 +3653,11 @@ begin
   if v.id is null then
     raise exception 'PEDIDO_INEXISTENTE';
   end if;
+  -- 0049 (B6 T10, 2): la fecha del aviso decide FUERA_DE_PLAZO y queda como fecha de cancelación; no
+  -- puede ser anterior a la compra. Por minuto: el panel la manda sin segundos («Cuándo avisó»).
+  if p_avisado_en < date_trunc('minute', v.creado_en) then
+    return jsonb_build_object('ok', false, 'error', 'AVISO_ANTERIOR_AL_PEDIDO');
+  end if;
 
   select array_agg(i.id order by i.id) into v_items
     from public.pedido_items i
@@ -3524,6 +3673,12 @@ begin
     end if;
     return jsonb_build_object('ok', false, 'error',
              case when v.estado = 'cancelado' then 'PEDIDO_CERRADO' else 'SOLO_PREVENTA_CANCELABLE' end);
+  end if;
+  -- 0049 (B6 T10, 3): sin lo de existencia vivo no queda nada que la clienta conserve: no es cancelar solo
+  -- la preventa sino todo el pedido (antes se cancelaba todo y se anotaba como CANCELAR_SOLO_PREVENTA).
+  if not exists (select 1 from public.pedido_items i
+                  where i.pedido_id = v.id and i.cancelado_en is null and not i.es_preventa) then
+    return jsonb_build_object('ok', false, 'error', 'SIN_EXISTENCIA_VIVA');
   end if;
 
   v_const := jsonb_build_object('medio', p_origen, 'fecha', p_avisado_en, 'telefono_coincide', true,
@@ -3606,6 +3761,62 @@ revoke all on function public.cancelar_solo_preventa_panel(uuid, text, timestamp
 grant execute on function public.cancelar_solo_preventa_panel(uuid, text, timestamptz, boolean, text, numeric, text, date)
   to authenticated;
 
+-- ── B6 T10 (2) · el aviso de la clienta no puede ser anterior a la compra ──
+-- cancelar_por_clienta_panel, copiada completa de 0036:6734-6780 (no la redefine ninguna de 0037–0048),
+-- con un cambio marcado «-- 0049 (B6 T10, 2)». Mismos permisos.
+create or replace function public.cancelar_por_clienta_panel(
+  p_pedido_id uuid, p_origen text, p_avisado_en timestamptz, p_telefono_coincide boolean,
+  p_nota text, p_item_ids uuid[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v      public.pedidos;
+  v_prev jsonb;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_origen is null or p_origen not in ('correo', 'whatsapp') then
+    return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
+  end if;
+  if p_avisado_en is null or p_avisado_en > now() then
+    return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
+  end if;
+  if not coalesce(p_telefono_coincide, false) then
+    return jsonb_build_object('ok', false, 'error', 'TELEFONO_NO_COINCIDE');
+  end if;
+  if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+  end if;
+  p_item_ids := nullif(p_item_ids, '{}');
+
+  v := public._bloquear_pedido(p_pedido_id);
+  if v.id is null then
+    raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  -- 0049 (B6 T10, 2): la fecha del aviso decide el plazo (FUERA_DE_PLAZO) y queda como fecha de
+  -- cancelación; no puede ser anterior a la compra. Por minuto: el panel la manda sin segundos.
+  if p_avisado_en < date_trunc('minute', v.creado_en) then
+    return jsonb_build_object('ok', false, 'error', 'AVISO_ANTERIOR_AL_PEDIDO');
+  end if;
+  v_prev := public._cancelacion_ya_hecha(v.id, p_item_ids);
+  if v_prev is not null then
+    return v_prev;
+  end if;
+
+  return public._cancelacion_clienta(v.id, p_avisado_en, p_item_ids,
+    jsonb_build_object('medio', p_origen, 'fecha', p_avisado_en, 'telefono_coincide', true,
+                       'nota', btrim(p_nota), 'registrado_por', auth.uid()));
+end;
+$$;
+revoke all on function public.cancelar_por_clienta_panel(uuid, text, timestamptz, boolean, text, uuid[])
+  from public, anon, authenticated;
+grant execute on function public.cancelar_por_clienta_panel(uuid, text, timestamptz, boolean, text, uuid[])
+  to authenticated;
+
 -- ── T15 · el cron de avisos barre «Avísame» (B5-bis T15, 5) ──
 -- disparar_avisos, copiada completa de 0036:9140-9177 (no la redefine ninguna de 0037–0048), con el
 -- barrido marcado «-- 0049 (B5-bis T15, 5)». La corre pg_cron cada 5 minutos (avisos-saskesita, del
@@ -3620,6 +3831,8 @@ declare
   v_url     text;
   v_secreto text;
   v_id      bigint;
+  r         record;  -- 0049 (B6 T10, 4)
+  v_error   text;    -- 0049 (B6 T10, 4)
 begin
   if coalesce((public._config('avisos')->>'pausado')::boolean, false) then return null; end if;
   -- 0049 (B5-bis T15, 5): barrido de «Avísame». Si la reactivación del producto (o la variante) y la
@@ -3630,20 +3843,34 @@ begin
   -- 8 errores): solo tras la premisa, la caducidad o la tienda apagada. Con la tienda apagada no
   -- barre (_encolar_aviso dejaría un aviso descartado cada 5 minutos). Va en su propio bloque: si
   -- falla, se deshace solo el barrido, queda la incidencia y los demás avisos salen igual.
+  -- 0049 (B6 T10, 4): la suscripción que otra transacción está encolando (tiene su candado,
+  -- _avisame_encolar) se salta sin esperar: la siguiente pasada la ve ya con su aviso, o la toma. En
+  -- orden de id, como los disparos. Y la misma incidencia no se repite cada 5 minutos: una por hora.
   if coalesce((public._config('pedido_confiable') ->> 'activo')::boolean, false) then
     begin
-      perform public._avisame_encolar(a.id)
-         from public.avisame a
-        where a.avisado_en is null
-          and not exists (select 1 from public.avisos av
-                           where av.tipo = 'avisame_disponible' and av.datos->>'avisame_id' = a.id::text
-                             and ((av.enviado_en is null and av.descartado_en is null)
-                                  or (av.descartado_en is not null
-                                      and coalesce(av.ultimo_error, '') not in ('premisa', 'caducado', 'inactivo'))))
-          and public._avisame_comprable(a);
+      for r in
+        select a.id
+          from public.avisame a
+         where a.avisado_en is null
+           and not exists (select 1 from public.avisos av
+                            where av.tipo = 'avisame_disponible' and av.datos->>'avisame_id' = a.id::text
+                              and ((av.enviado_en is null and av.descartado_en is null)
+                                   or (av.descartado_en is not null
+                                       and coalesce(av.ultimo_error, '') not in ('premisa', 'caducado', 'inactivo'))))
+           and public._avisame_comprable(a)
+         order by a.id
+      loop
+        if pg_try_advisory_xact_lock(hashtext(r.id::text)) then
+          perform public._avisame_encolar(r.id);
+        end if;
+      end loop;
     exception when others then
+      v_error := left('BARRIDO_AVISAME: ' || sqlerrm, 300);
       insert into public.procesos_incidencias (proceso, error, creado_en)
-      values ('disparar_avisos', left('BARRIDO_AVISAME: ' || sqlerrm, 300), now());
+      select 'disparar_avisos', v_error, now()
+       where not exists (select 1 from public.procesos_incidencias pi
+                          where pi.proceso = 'disparar_avisos' and pi.error = v_error
+                            and pi.creado_en > now() - interval '1 hour');
     end;
   end if;
   if not exists (select 1 from public.avisos

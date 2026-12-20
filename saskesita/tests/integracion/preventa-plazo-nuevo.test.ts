@@ -65,6 +65,9 @@ type Resultado = {
   compensacion_id?: string | null;
   monto?: number;
   ya_aplicado?: boolean;
+  /** B6 T10 (8): por qué se devolvió en vez de revertir la pena; sin_pieza solo si se revisó el inventario. */
+  sin_pieza?: boolean;
+  motivo?: "sin_pieza" | "saldo_registrado" | "recibido_devuelto" | "sin_reversa";
 };
 
 const vivas = (cs: Comp[]) => cs.filter((c) => !["cancelada", "sin_efecto", "propuesta"].includes(c.estado));
@@ -474,6 +477,8 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     const r = datos<Resultado>(await plazoNuevo(jefa, x.p.id));
 
     expect(r).toMatchObject({ ok: true, resultado: "devuelto", monto: anticipo });
+    // B6 T10 (8): se revisó el inventario y la pieza ya no estaba.
+    expect(r).toMatchObject({ sin_pieza: true, motivo: "sin_pieza" });
     expect((await pedidoDe(x.p.id)).estado).toBe("cancelado");
     const comp = (await compensacionesDe(x.p.id)).find((c) => c.id === r.compensacion_id);
     expect(comp).toMatchObject({
@@ -707,6 +712,8 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
 
     // Revertir pediría «faltan $100» cuando ya se le devolvieron los $400 (aprobar_revision: RECIBIDO_YA_DEVUELTO).
     expect(r).toMatchObject({ ok: true, resultado: "devuelto", monto: 500 });
+    // B6 T10 (8): la pieza seguía; no se revisó el inventario.
+    expect(r).toMatchObject({ sin_pieza: false, motivo: "recibido_devuelto" });
     expect((await pedidoDe(x.p.id)).estado).toBe("cancelado");
     expect((await compensacionesDe(x.p.id)).find((c) => c.id === inc.id)?.estado).toBe("transferido");
     expect(await bitacora(x.p.id, "ANULAR_RECIBIDO")).toEqual([]);
@@ -799,6 +806,8 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     const r = datos<Resultado>(await plazoNuevo(jefa, x.p.id));
 
     expect(r).toMatchObject({ ok: true, resultado: "devuelto", monto: await anticipoDe(x.p.id) });
+    // B6 T10 (8): el saldo ya se registró con «registrar y compensar»; no se revisó el inventario.
+    expect(r).toMatchObject({ sin_pieza: false, motivo: "saldo_registrado" });
     expect((await pedidoDe(x.p.id)).estado).toBe("cancelado");
     expect((await compensacionesDe(x.p.id)).find((c) => c.id === rc.compensacion_id)?.monto_de_pago).toBe(monto);
     const bolsa = await bolsaCuadra(x.p.id);

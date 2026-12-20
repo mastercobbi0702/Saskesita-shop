@@ -496,8 +496,10 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
 
   describe("cancelar desde el panel con lo de existencia ya fuera (nota del orquestador)", () => {
     /** B5-bis T14: «Cancelar solo la preventa (la clienta lo pidió)», registrando lo que llegó del saldo. */
-    const cancelarSoloPreventa = (quien: UsuarioPrueba, p: Mixto, recibido: number) =>
-      quien.sb.rpc("cancelar_solo_preventa_panel", {
+    const cancelarSoloPreventa = async (quien: UsuarioPrueba, p: Mixto, recibido: number) => {
+      // B6 T10 (2): el aviso (hace 10 minutos) no puede ser anterior a la compra.
+      await sql("update public.pedidos set creado_en = least(creado_en, now() - interval '1 day') where id = $1", [p.id]);
+      return quien.sb.rpc("cancelar_solo_preventa_panel", {
         p_pedido_id: p.id,
         p_origen: "whatsapp",
         p_avisado_en: new Date(Date.now() - 10 * 60_000).toISOString(),
@@ -507,6 +509,7 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
         p_referencia: null,
         p_fecha_transferencia: hoyCentro(),
       });
+    };
     const cancelar = (quien: UsuarioPrueba, p: Mixto, causa: string, constancia: unknown = CONSTANCIA) =>
       quien.sb.rpc("cancelar_pedido_panel", {
         p_pedido_id: p.id,

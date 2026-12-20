@@ -451,6 +451,10 @@ export default async function PaginaPedidoDetalle({
                 {pedido.estado === "cancelado" ? "Se canceló con el paquete en camino" : "Se canceló la preventa con su paquete en camino"}{" "}
                 ({fechaHoraPanel(pedido.regreso_pendiente_desde)}). El inventario no se repuso: cuando el paquete
                 regrese a la tienda, marca «Ya volvió» y las piezas vuelven a la venta. Si no regresa, marca «No volvió».
+                {/* B6 T10 (1; T&C 8.7): de la preventa cancelada, el dinero se ofrece al registrarlo. */}
+                {pedido.estado === "cancelado"
+                  ? ""
+                  : " Al marcarlo (cualquiera de los dos) se le ofrece lo que pagó por la preventa y el envío."}
               </p>
               <PaquetePorVolver pedidoId={pedido.id} />
             </section>
@@ -474,6 +478,7 @@ export default async function PaginaPedidoDetalle({
                 recibidoParcial={recibidoParcial}
                 existencia={existenciaFuera}
                 saldoEnRevision={saldoConRonda ? Number(saldoConRonda.monto) : null}
+                saldoYaLlego={saldoConRonda ? recibidoSinRegistrar([saldoConRonda], extras?.comprobantes ?? []) : 0}
                 paqueteDeLaPreventa={enCamino && existenciaViva}
               />
             </section>

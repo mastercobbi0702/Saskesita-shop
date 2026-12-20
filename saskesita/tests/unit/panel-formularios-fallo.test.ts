@@ -204,6 +204,25 @@ describe("B5 T3 · B/PV-02: la fecha de una preventa con pedidos por llegar (T&C
     );
   });
 
+  // B6 T10 (7): la validación del cliente sabe que está cancelada (su mensaje no manda a «Cambiar fecha y avisar»).
+  it("con la preventa cancelada, la validación del cliente lo sabe", async () => {
+    h.ok = true;
+    const arbol = FormularioProducto({
+      categorias: [],
+      fabricantes: [],
+      series: [],
+      producto: { ...PREVENTA, estado: "inactivo", preventasPorLlegar: 1, preventaCancelada: true },
+    });
+    const botones = buscar(arbol, (n) => n.type === "button" && typeof n.props?.onClick === "function");
+    (botones.at(-1)!.props!.onClick as () => void)();
+    await h.trabajo;
+    expect(h.validar).toHaveBeenLastCalledWith(expect.anything(), expect.any(String), {
+      fechaBloqueada: true,
+      estadoPrevio: "inactivo",
+      preventaCancelada: true,
+    });
+  });
+
   it("sin piezas por llegar el campo se edita y no hay enlace", () => {
     for (const preventasPorLlegar of [0, undefined]) {
       const arbol = FormularioProducto({

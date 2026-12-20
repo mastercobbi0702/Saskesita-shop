@@ -14,6 +14,8 @@ import { conFallo } from "@/lib/errores/codigos";
  * colgado ni muestra un código crudo (residual 4).
  * `refrescar={false}`: no recarga los datos al terminar, para que `listo` siga a la vista aunque la
  * tarjeta que lo contiene ya no saldría en la recarga (B4 T7, «¿Prefieres saldo a favor?»).
+ * B6 T10 (13): `listo` se fija al confirmar; la recarga puede cambiarlo (al cancelar «Solo la
+ * preventa» el pedido ya no tiene preventa y el padre pasaría «Cancelaste tu compra»).
  */
 export function ConfirmarConCodigo({
   porSesion,
@@ -37,6 +39,7 @@ export function ConfirmarConCodigo({
   const [codigo, setCodigo] = useState("");
   const [aviso, setAviso] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [listoFijo, setListoFijo] = useState<string | null>(null);
   const [pendiente, iniciar] = useTransition();
   const idNota = useId();
 
@@ -49,6 +52,7 @@ export function ConfirmarConCodigo({
       despues();
     });
   const terminar = () => {
+    setListoFijo(listo);
     setFase("listo");
     if (refrescar) router.refresh();
   };
@@ -125,7 +129,7 @@ export function ConfirmarConCodigo({
       ) : null}
       {fase === "listo" ? (
         <p role="status" className="mt-3 text-[13.5px] text-verde-osc">
-          {listo}
+          {listoFijo ?? listo}
         </p>
       ) : null}
       {error ? (

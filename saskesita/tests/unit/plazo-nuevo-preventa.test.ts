@@ -162,6 +162,8 @@ describe("PlazoNuevoPreventa (B5 T8)", () => {
     monto?: number;
     vence_en?: string;
     revertida?: boolean;
+    sin_pieza?: boolean;
+    motivo?: string;
   }) {
     dar.mockResolvedValueOnce({ ok: true, datos });
     let a = seccion({ conPena: true });
@@ -195,6 +197,30 @@ describe("PlazoNuevoPreventa (B5 T8)", () => {
   it("sin la pieza dice que ya no estaba y cuánto se le ofreció devolver", async () => {
     expect(await anunciado({ ok: true, resultado: "devuelto", monto: 150 })).toBe(
       "La pieza ya no estaba: no se aplica la pena y se le ofreció devolverle $150.00 de lo que adelantó. Se le avisó por correo para que elija reembolso o saldo a favor.",
+    );
+  });
+
+  // B6 T10 (8): «La pieza ya no estaba» solo si la BD revisó el inventario (sin_pieza); si no, el motivo real.
+  it("devuelto sin revisar la pieza: dice por qué (saldo ya registrado, lo recibido ya devuelto, sin reversa)", async () => {
+    expect(
+      await anunciado({ ok: true, resultado: "devuelto", monto: 150, sin_pieza: true, motivo: "sin_pieza" }),
+    ).toBe(
+      "La pieza ya no estaba: no se aplica la pena y se le ofreció devolverle $150.00 de lo que adelantó. Se le avisó por correo para que elija reembolso o saldo a favor.",
+    );
+    expect(
+      await anunciado({ ok: true, resultado: "devuelto", monto: 150, sin_pieza: false, motivo: "saldo_registrado" }),
+    ).toBe(
+      "Su saldo ya estaba registrado con «Registrar el pago y compensar»: no se aplica la pena y se le ofreció devolverle $150.00 de lo que adelantó. Se le avisó por correo para que elija reembolso o saldo a favor.",
+    );
+    expect(
+      await anunciado({ ok: true, resultado: "devuelto", monto: 500, sin_pieza: false, motivo: "recibido_devuelto" }),
+    ).toBe(
+      "Lo que llegó de su saldo ya se le había devuelto: no se aplica la pena y se le ofreció devolverle $500.00 de lo que adelantó. Se le avisó por correo para que elija reembolso o saldo a favor.",
+    );
+    expect(
+      await anunciado({ ok: true, resultado: "devuelto", monto: 0, sin_pieza: false, motivo: "sin_reversa" }),
+    ).toBe(
+      "No se pudo reabrir su plazo y no quedaba nada por devolverle (lo que adelantó ya se le había devuelto u ofrecido): no se le mandó correo.",
     );
   });
 

@@ -32,7 +32,9 @@ const CLAVES_COMP = [
   "monto_transferir", "opciones", "reembolso_por", "requiere_codigo", "requiere_sesion", "sin_caducidad",
   // B5 T13 (9, revisión; 0049): lo que se le devolvió y cuándo («Te devolvimos $… el …»).
   "transferido_en",
-];
+  // B6 T10 (9; 0049): cómo se le devolvió («Te entregamos tu bonificación…» en efectivo).
+  "medio_devolucion",
+].sort();
 
 interface CompMiPedido {
   id: string;
@@ -51,6 +53,8 @@ interface CompMiPedido {
   /** B5 T13 (9, revisión; 0049): lo que se le devolvió y cuándo. */
   monto_transferir: number | null;
   transferido_en: string | null;
+  /** B6 T10 (9; 0049): transferencia, efectivo o Mercado Pago; null antes de elegir. */
+  medio_devolucion: string | null;
 }
 
 interface Cancelar {
@@ -159,20 +163,26 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     );
     const [antes] = (await leer(p)).compensaciones;
     expect(Object.keys(antes).sort()).toEqual(CLAVES_COMP);
-    expect(antes).toMatchObject({ estado: "esperando_eleccion", monto_transferir: null, transferido_en: null });
+    expect(antes).toMatchObject({
+      estado: "esperando_eleccion",
+      monto_transferir: null,
+      transferido_en: null,
+      medio_devolucion: null,
+    });
 
     // Como si ya la hubiera elegido y la tienda la hubiera transferido (las columnas que fija
     // marcar_transferido).
     const [fila] = await sql<{ transferido_en: Date }>(
       `update public.compensaciones
           set estado = 'transferido', opcion_elegida = 'reembolso', monto_transferir = monto_de_pago,
-              elegido_en = now(), elegido_por = 'clienta_enlace', transferido_en = now(), referencia = 'T13-FX01'
+              elegido_en = now(), elegido_por = 'clienta_enlace', transferido_en = now(), referencia = 'T13-FX01',
+              medio_devolucion = 'efectivo'
         where id = $1
         returning transferido_en`,
       [r.compensacion_id],
     );
     const [despues] = (await leer(p)).compensaciones;
-    expect(despues).toMatchObject({ estado: "transferido", monto_transferir: total });
+    expect(despues).toMatchObject({ estado: "transferido", monto_transferir: total, medio_devolucion: "efectivo" });
     expect(ms(despues.transferido_en)).toBe(ms(fila.transferido_en));
   });
 

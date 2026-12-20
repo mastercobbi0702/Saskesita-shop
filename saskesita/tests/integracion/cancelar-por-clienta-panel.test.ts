@@ -14,6 +14,7 @@ import {
   pagar,
   pedidoDe,
   pedir,
+  sql,
   type PedidoPrueba,
 } from "../helpers/compensaciones";
 
@@ -36,11 +37,14 @@ describe.skipIf(!HAY_DB)("cancelar_por_clienta_panel (0036 §E5)", () => {
 
   const hace = (horas: number) => new Date(Date.now() - horas * 3600_000).toISOString();
 
-  function registrar(
+  async function registrar(
     quien: UsuarioPrueba,
     p: PedidoPrueba,
     o: { origen?: string; avisado?: string; tel?: boolean; nota?: string; ids?: string[] | null } = {},
   ) {
+    // B6 T10 (2): el aviso no puede ser anterior a la compra; aquí se avisa «hace horas» de una compra
+    // de hace un mes.
+    await sql("update public.pedidos set creado_en = least(creado_en, now() - interval '30 days') where id = $1", [p.id]);
     return quien.sb.rpc("cancelar_por_clienta_panel", {
       p_pedido_id: p.id,
       p_origen: o.origen ?? "whatsapp",

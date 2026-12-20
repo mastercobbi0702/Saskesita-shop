@@ -236,6 +236,13 @@ export interface ResultadoPlazoNuevo {
   monto?: number;
   /** Ya se le había ofrecido devolver lo adelantado: no cambió nada. */
   ya_aplicado?: boolean;
+  /** B6 T10 (8): con «devuelto», true solo si se revisó el inventario y la pieza ya no estaba. */
+  sin_pieza?: boolean;
+  /**
+   * B6 T10 (8): por qué se devolvió en vez de revertir la pena: sin la pieza, con el saldo ya registrado
+   * («Registrar el pago y compensar»), con lo que llegó del saldo ya devuelto, o sin reversa posible.
+   */
+  motivo?: "sin_pieza" | "saldo_registrado" | "recibido_devuelto" | "sin_reversa";
 }
 
 /**

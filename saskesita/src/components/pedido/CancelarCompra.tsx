@@ -179,6 +179,13 @@ function CancelarODevolver({
             )}{" "}
             o correo.
           </p>
+        ) : cancelar.cancelar_hasta ? (
+          // B6 T10 (6; T&C 8.1 y 6.9): aquí la BD solo da cancelar_hasta con el saldo por pagar, y sin poder
+          // cancelar es que ya pasó (terminó la gracia): no es por lo de existencia.
+          <p className="text-[13.5px] text-tinta">
+            Tu plazo para cancelar terminó el {fechaHoraCentro(cancelar.cancelar_hasta)}, al acabar tus días de gracia
+            para pagar el saldo (cláusulas 8.1 y 6.9 de los términos). Si tienes dudas, {escribenos}.
+          </p>
         ) : (
           <p className="text-[13.5px] text-tinta">
             Lo de existencia ya salió, así que por ahora no se puede cancelar en línea. Para resolverlo, {escribenos}.

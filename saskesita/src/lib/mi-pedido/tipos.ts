@@ -196,6 +196,11 @@ export interface CompensacionMiPedido {
    */
   monto_transferir?: number | null;
   transferido_en?: string | null;
+  /**
+   * B6 T10 (9; 0049): cómo se le devolvió (`compensaciones.medio_devolucion`); null antes de marcarla.
+   * Con "efectivo", la bonificación se «entrega» («Te entregamos tu bonificación…»). Opcional para los literales.
+   */
+  medio_devolucion?: "transferencia" | "efectivo" | "mercadopago" | null;
 }
 
 /** La llena 3e (`_mi_pedido_cancelacion`). */

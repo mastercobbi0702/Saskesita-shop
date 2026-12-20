@@ -6,7 +6,8 @@
  * correo, baja con token y demanda para el panel. Lo global va en
  * transacciones que se deshacen; la siembra lleva la MARCA.
  */
-import type { Client } from "pg";
+import { Client as PgClient, type Client } from "pg";
+import { DB_URL } from "../helpers/limpieza";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
@@ -573,6 +574,101 @@ describe.skipIf(!credencialesPresentes())("Integración · Avísame (0039)", () 
         );
         // El barrido deja su incidencia y el despacho sigue hasta el final (aquí, sin secretos de Vault).
         expect(rows.map((r) => r.error)).toEqual(["BARRIDO_AVISAME: FALLO_DE_PRUEBA_T15", "FALTAN_SECRETOS_VAULT"]);
+      });
+    });
+
+    // B6 T10 (4): el barrido nuevo y un disparo (inventario, producto o variante) a la vez podían encolar
+    // la misma suscripción con claves distintas: dos correos. _avisame_encolar toma un candado por
+    // suscripción (pg_advisory_xact_lock) antes de revisar si ya hay un aviso vivo.
+    it("dos encolados a la vez de la misma suscripción se forman: el segundo espera al primero", async () => {
+      const b = new PgClient({ connectionString: DB_URL });
+      await b.connect();
+      try {
+        await enTransaccion(async (c) => {
+          await preparar(c);
+          expect(await suscribir(c, "reposicion", agotada, correo("t10a"))).toBe("ok");
+          const id = await idDe(c, correo("t10a"));
+          const { rows } = await c.query<{ v: string | null }>("select public._avisame_encolar($1) as v", [id]);
+          expect(rows[0].v, "el primero encola").not.toBeNull();
+          expect(await vivos(c, id)).toHaveLength(1);
+
+          await b.query("begin");
+          await b.query("set local lock_timeout = '20s'");
+          let listo = false;
+          const segundo = b
+            .query<{ v: string | null }>("select public._avisame_encolar($1) as v", [id])
+            .then((r) => {
+              listo = true;
+              return r.rows[0].v;
+            });
+          await new Promise((r) => setTimeout(r, 800));
+          expect(listo, "el segundo espera a que termine el primero").toBe(false);
+          // Termina el primero (aquí se deshace: la suscripción ya no existe para el segundo).
+          await c.query("rollback");
+          await c.query("begin");
+          expect(await segundo, "ya no hay nada que encolar").toBeNull();
+        });
+      } finally {
+        await b.query("rollback").catch(() => undefined);
+        await b.end();
+      }
+    });
+
+    it("el barrido no espera ni duplica: se salta la suscripción que otro está encolando y la toma en la siguiente pasada", async () => {
+      const otro = new PgClient({ connectionString: DB_URL });
+      await otro.connect();
+      try {
+        await enTransaccion(async (c) => {
+          await preparar(c);
+          expect(await suscribir(c, "reposicion", agotada, correo("t10b"))).toBe("ok");
+          const id = await idDe(c, correo("t10b"));
+          await reponerSinDisparo(c, agotada, 2);
+          // Otra transacción está encolando esa misma suscripción (tiene su candado).
+          await otro.query("begin");
+          await otro.query("select pg_advisory_xact_lock(hashtext($1::text))", [id]);
+          await c.query("set local lock_timeout = '3s'");
+
+          await cronDeAvisos(c);
+          expect(await avisosDe(c, id), "se la salta, sin esperar").toEqual([]);
+
+          await otro.query("rollback");
+          await cronDeAvisos(c);
+          expect(await vivos(c, id), "en la siguiente pasada, una").toHaveLength(1);
+        });
+      } finally {
+        await otro.query("rollback").catch(() => undefined);
+        await otro.end();
+      }
+    });
+
+    it("la incidencia BARRIDO_AVISAME no se repite si ya hay una igual en la última hora", async () => {
+      await enTransaccion(async (c) => {
+        await preparar(c);
+        await c.query("set local lock_timeout = '5s'");
+        await c.query(
+          `create or replace function public._avisame_comprable(p_a public.avisame) returns boolean
+             language plpgsql stable security definer set search_path = '' as $f$
+           begin raise exception 'FALLO_DE_PRUEBA_T10'; end $f$`,
+        );
+        expect(await suscribir(c, "reposicion", agotada, correo("t10c"))).toBe("ok");
+        await cronDeAvisos(c);
+        await cronDeAvisos(c);
+        await cronDeAvisos(c);
+        const barrido = async () =>
+          (
+            await c.query<{ n: number }>(
+              `select count(*)::int as n from public.procesos_incidencias
+                where proceso = 'disparar_avisos' and error = 'BARRIDO_AVISAME: FALLO_DE_PRUEBA_T10'`,
+            )
+          ).rows[0].n;
+        expect(await barrido(), "una sola en la hora").toBe(1);
+        // Pasada la hora, vuelve a avisar.
+        await c.query(
+          `update public.procesos_incidencias set creado_en = now() - interval '61 minutes'
+            where proceso = 'disparar_avisos' and error = 'BARRIDO_AVISAME: FALLO_DE_PRUEBA_T10'`,
+        );
+        await cronDeAvisos(c);
+        expect(await barrido()).toBe(2);
       });
     });
 

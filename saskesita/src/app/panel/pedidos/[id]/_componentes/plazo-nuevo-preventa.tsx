@@ -16,6 +16,14 @@ const CAUSAS: { valor: Causa; etiqueta: string }[] = [
 const LISTO = "Listo: si la pieza seguía en la tienda tiene plazo nuevo; si no, le ofrecimos devolverle lo que adelantó.";
 
 /** Lo que se anuncia tras la recarga, según lo que respondió `dar_plazo_nuevo_preventa`. */
+/** B6 T10 (8): el motivo de `dar_plazo_nuevo_preventa` con «devuelto», dicho para el panel. */
+const POR_QUE_DEVUELTO: Record<NonNullable<ResultadoPlazoNuevo["motivo"]>, string> = {
+  sin_pieza: "La pieza ya no estaba",
+  saldo_registrado: "Su saldo ya estaba registrado con «Registrar el pago y compensar»",
+  recibido_devuelto: "Lo que llegó de su saldo ya se le había devuelto",
+  sin_reversa: "No se pudo reabrir su plazo",
+};
+
 function avisoDe(r: { ok: boolean; datos?: Partial<ResultadoPlazoNuevo> }): string {
   const d = r.datos;
   if (d?.ya_aplicado) return "Ya se le había ofrecido devolverle lo que adelantó: no cambió nada.";
@@ -24,12 +32,14 @@ function avisoDe(r: { ok: boolean; datos?: Partial<ResultadoPlazoNuevo> }): stri
   }
   if (d?.resultado === "devuelto") {
     const monto = Number(d.monto ?? 0);
-    // Sin pieza y con todo lo adelantado ya devuelto u ofrecido: la BD no crea compensación ni aviso.
+    // B6 T10 (8): por qué no se revirtió la pena (la BD lo dice; «la pieza ya no estaba» solo si lo revisó).
+    const porque = POR_QUE_DEVUELTO[d.motivo ?? (d.sin_pieza === false ? "sin_reversa" : "sin_pieza")];
+    // Con todo lo adelantado ya devuelto u ofrecido: la BD no crea compensación ni aviso.
     if (monto <= 0) {
-      return "La pieza ya no estaba y no quedaba nada por devolverle (lo que adelantó ya se le había devuelto u ofrecido): no se le mandó correo.";
+      return `${porque} y no quedaba nada por devolverle (lo que adelantó ya se le había devuelto u ofrecido): no se le mandó correo.`;
     }
-    // B5-bis T16 (1): sin la pieza, la compensación «no_liquidado» por lo adelantado.
-    return `La pieza ya no estaba: no se aplica la pena y se le ofreció devolverle ${pesos(monto)} de lo que adelantó. Se le avisó por correo para que elija reembolso o saldo a favor.`;
+    // B5-bis T16 (1): la compensación «no_liquidado» por lo adelantado.
+    return `${porque}: no se aplica la pena y se le ofreció devolverle ${pesos(monto)} de lo que adelantó. Se le avisó por correo para que elija reembolso o saldo a favor.`;
   }
   // B5-bis T16 (1): hasta qué fecha (vence_en) y, si se revirtió la pena, que la pieza se volvió a apartar.
   if (d?.resultado === "plazo_nuevo" && d.vence_en) {

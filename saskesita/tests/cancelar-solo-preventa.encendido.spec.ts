@@ -8,6 +8,9 @@
  *  2. el panel, con el comprobante del saldo en revisión: «Cancelar solo la preventa (la clienta lo
  *     pidió)» con la constancia (medio, teléfono y su mensaje) y lo que llegó del saldo; la constancia
  *     queda en la compensación y en la bitácora, y le llega «Cancelaste tu compra».
+ * B6 T10 (13, F3/6): y un mixto con lo de existencia SIN enviar (anticipo verificado): en «Mi pedido»
+ * elige «Solo la preventa» en «¿Qué quieres cancelar?»; lo de existencia se le envía y le llega
+ * «Cancelaste tu compra» con el anticipo.
  * La bandeja de avisos queda en pausa (encenderTienda) salvo mientras corre cada caso: entonces los
  * avisos salen al Mailpit de la pila (como en postventa-correos.encendido.spec.ts). La spec se salta si
  * `RESEND_API_KEY` no viene vacía en la orden: así nunca manda correos reales.
@@ -133,6 +136,8 @@ test.describe("E2E · cancelar solo la preventa como dicen los T&C 8.2 y 8.3 (B5
     );
     const token = p.respuesta.token as string;
     await aprobarPorRpc(jefa, p);
+    // B6 T10 (2): el panel no acepta un aviso anterior a la compra; el caso del panel avisa hace 10 minutos.
+    await consultaPg("update public.pedidos set creado_en = creado_en - interval '1 hour' where id = $1", [p.id]);
     await consultaPg(
       `update public.pedido_items
           set llegada_prometida = (now() at time zone 'America/Mexico_City')::date - 1
@@ -307,7 +312,7 @@ test.describe("E2E · cancelar solo la preventa como dicen los T&C 8.2 y 8.3 (B5
       await zona.getByLabel("Cuándo avisó (vacío = ahora)").fill(avisoLocal);
       await dijo.fill(NOTA);
       await zona.getByLabel("El teléfono del mensaje coincide con el del pedido").check();
-      await expect(zona.getByLabel("Cuánto llegó de la transferencia del saldo")).toHaveValue("50");
+      await expect(zona.getByLabel("Cuánto llegó del saldo en total (suma todas sus transferencias)")).toHaveValue("50");
       await zona.getByLabel("Fecha de la transferencia (vacío = hoy)").fill(hoyCentro);
       await abrirBandeja();
       await pulsarHasta(
@@ -345,6 +350,94 @@ test.describe("E2E · cancelar solo la preventa como dicen los T&C 8.2 y 8.3 (B5
       });
     } finally {
       await cerrarBandeja();
+    }
+  });
+
+  test("«Mi pedido» (F3/6): con lo de existencia sin enviar elige «Solo la preventa» y le llega «Cancelaste tu compra»", async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    // Mixto con el anticipo verificado (8.2) y nada enviado: hoy pagó existencia $300 + anticipo $50 + envío.
+    const ex = await crearVariante({ precio: 300, stock: 3 });
+    const pv = await crearVariante({ precio: 100, stock: 3, esPreventa: true });
+    const p = await pedir(
+      [
+        { variante_id: ex.varianteId, cantidad: 1 },
+        { variante_id: pv.varianteId, cantidad: 1 },
+      ],
+      { extra: ACEPTA_PREVENTA },
+    );
+    const token = p.respuesta.token as string;
+    await aprobarPorRpc(jefa, p);
+    const [pedido] = await consultaPg<{ email: string; estado: string }>(
+      "select email, estado::text as estado from public.pedidos where id = $1",
+      [p.id],
+    );
+    expect(pedido.estado).toBe("preventa_anticipo");
+
+    await borrarCorreosPara(pedido.email);
+    const contexto = await nuevoContexto(browser);
+    await abrirBandeja();
+    try {
+      const clienta = await contexto.newPage();
+      const principal = clienta.getByRole("main");
+      await clienta.goto(`/p/${token}`);
+      await expect(clienta).toHaveURL(new RegExp(`/pedido/${p.numero}$`));
+      await clienta.waitForLoadState("networkidle");
+      const soloMiPreventa = principal.getByRole("button", { name: "Cancelar solo mi preventa" });
+
+      await test.step("1. «¿Qué quieres cancelar?»: elige «Solo la preventa» y lo que se promete cambia (8.3)", async () => {
+        await expect(principal.getByRole("group", { name: "¿Qué quieres cancelar?" })).toBeVisible();
+        await expect(principal).toContainText("Te devolvemos el 100 % de lo que pagaste");
+        await expect(principal).not.toContainText("Lo de existencia ya te lo enviamos");
+        // Ida y vuelta por «Todo el pedido»: el clic puede caer antes de hidratar.
+        await expect(async () => {
+          if (!(await soloMiPreventa.isVisible())) {
+            await principal.getByRole("radio", { name: "Todo el pedido" }).click({ timeout: 2_000 });
+            await principal.getByRole("radio", { name: "Solo la preventa (lo de existencia te lo enviamos)" }).click({ timeout: 2_000 });
+          }
+          await expect(soloMiPreventa).toBeVisible({ timeout: 2_000 });
+        }).toPass({ timeout: 30_000 });
+        await expect(principal).toContainText("Si cancelas solo tu preventa, te devolvemos lo que pagaste por ella.");
+        await expect(principal.getByRole("button", { name: "Cancelar mi compra" })).toHaveCount(0);
+      });
+
+      await test.step("2. «Cancelar solo mi preventa» con el código que le llega por correo", async () => {
+        const campo = principal.getByLabel("Código de 6 dígitos");
+        await expect(async () => {
+          if (!(await campo.isVisible())) await soloMiPreventa.click({ timeout: 2_000 });
+          await expect(campo).toBeVisible({ timeout: 2_000 });
+        }).toPass({ timeout: 30_000 });
+        const codigo = await codigoDelCorreo(pedido.email, `Tu código para cancelar o devolver tu compra ${p.numero}`);
+        await campo.fill(codigo);
+        await principal.getByRole("button", { name: "Confirmar la cancelación" }).click();
+        await expect.poll(async () => (await leerPedido(p.id)).preventa_causa, { timeout: 15_000 }).toBe("revocacion");
+        await expect(principal).toContainText("Cancelaste la preventa. Te escribimos por correo.");
+      });
+
+      await test.step("3. En la base: solo la preventa; lo de existencia sigue vivo y sale con su envío", async () => {
+        expect(await leerPedido(p.id)).toMatchObject({ estado: "pagado", guia: null });
+        const vivos = await consultaPg<{ es_preventa: boolean }>(
+          "select es_preventa from public.pedido_items where pedido_id = $1 and cancelado_en is null",
+          [p.id],
+        );
+        expect(vivos).toEqual([{ es_preventa: false }]);
+        const comps = await compensaciones(p.id);
+        expect(comps.map((c) => c.causa), "el envío sí se usa: no hay envio_no_prestado").toEqual(["revocacion"]);
+        expect(comps[0].monto, "el anticipo de la preventa").toBe(50);
+      });
+
+      await test.step("4. Le llega «Cancelaste tu compra» con el anticipo", async () => {
+        const texto = await esperarCorreo(pedido.email, `Cancelaste tu compra ${p.numero}`);
+        expect(texto).toContain(`Recibimos tu cancelación del pedido ${p.numero}.`);
+        expect(texto).toContain(`${mxn(50)} de lo que pagaste`);
+        expect(texto).not.toContain(mxn(300));
+        expect(texto).not.toContain("del envío que ya no hace falta");
+        expect(texto).not.toContain("No habías pagado nada");
+      });
+    } finally {
+      await cerrarBandeja();
+      await contexto.close();
     }
   });
 });

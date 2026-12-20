@@ -1,5 +1,5 @@
 /**
- * B5 T11 · reversa-0049.sql regresa las 18 funciones que la 0049 redefine a su
+ * B5 T11 · reversa-0049.sql regresa las 20 funciones que la 0049 redefine a su
  * definición vigente de antes (copia literal de la 0036, la 0039, la 0042 y la
  * 0048, con los mismos permisos), quita lo que la 0049 creó (las 5 funciones
  * nuevas y sus 3 triggers; trg_inventario_avisame se queda, es de la 0039) y
@@ -32,7 +32,7 @@ const A0039 = "0039_avisame.sql";
 const A0042 = "0042_panel_hoy.sql";
 const A0048 = "0048_postventa_dinero.sql";
 
-/** Las 18 que la 0049 redefine y la migración con su definición vigente antes de la 0049 (R1). */
+/** Las 20 que la 0049 redefine y la migración con su definición vigente antes de la 0049 (R1). */
 const REDEFINIDAS: { firma: string; archivo: string }[] = [
   // T13 (1): la clave del aviso a la tienda distingue cada elección.
   {
@@ -40,6 +40,8 @@ const REDEFINIDAS: { firma: string; archivo: string }[] = [
       "_aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)",
     archivo: A0048,
   },
+  // B6 T10 (4): un candado por suscripción (sin «Avísame» duplicado).
+  { firma: "_avisame_encolar(uuid)", archivo: A0039 },
   // H01: solo «ya llegó».
   { firma: "_avisame_por_inventario()", archivo: A0039 },
   // PV-06 (revisión de T7): lo devuelto «sin pena» ya no se resta como retenido.
@@ -74,6 +76,11 @@ const REDEFINIDAS: { firma: string; archivo: string }[] = [
   {
     firma: "cancelar_pedido_panel(uuid,text,text,jsonb,text)",
     archivo: A0048,
+  },
+  // B6 T10 (2): la fecha del aviso no puede ser anterior a la compra.
+  {
+    firma: "cancelar_por_clienta_panel(uuid,text,timestamp with time zone,boolean,text,uuid[])",
+    archivo: A0036,
   },
   { firma: "descartar_oferta_retraso(uuid,text,text)", archivo: A0036 },
   // B5-bis T15 (5): el cron de avisos barre «Avísame».
@@ -224,7 +231,7 @@ describe("reversa-0049.sql · copia literal (R1)", () => {
       );
       expect(REVERSA_SQL, r.firma).toContain(antes);
     }
-    // La 0049 redefine estas 18 y crea estas 5: ni una más.
+    // La 0049 redefine estas 20 y crea estas 5: ni una más.
     const en0049 = [
       ...leerSql("supabase/migrations/0049_preventas_avisame.sql").matchAll(
         /create (?:or replace )?function public\.([a-z_0-9]+)\(/g,
