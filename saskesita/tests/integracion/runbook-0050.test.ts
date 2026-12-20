@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
 import { credencialesPresentes } from "../helpers/entorno";
+import { historialComoProduccion, registrarFueraDeLaCadena, VERSION_0033 } from "../helpers/historial";
 import {
   consultaPg,
   enTransaccion,
@@ -199,6 +200,13 @@ describe("Runbook §0050 y runbook del encendido · texto", () => {
       "`NOT VALID`",
       "probar-antes-de-encender.sh",
       "npx supabase db reset --version 0044",
+      // B7 T10 (revisión): antes del primer respaldo, el PR revisado y la revisión previa de los datos.
+      "`.superpowers/estado/cadena-revisada.txt`",
+      "**Revisión previa (solo lectura).**",
+      "#1001 a #1005",
+      "`0003_seed.sql`",
+      "no pide los datos de acceso",
+      "pide LISTO una sola vez",
     ])
       expect(s, t).toContain(t);
   });
@@ -228,6 +236,16 @@ describe("Runbook §0050 y runbook del encendido · texto", () => {
     const cuenta = "select count(*) from public.avisame a where a.avisado_en is null and public._avisame_comprable(a);";
     expect(RUNBOOK.slice(RUNBOOK.indexOf("## §0049"), RUNBOOK.indexOf("## §0050"))).toContain(cuenta);
     expect(s).toContain(cuenta.replace("count(*)", "count(*) as avisame_al_encender"));
+    // B7 T10 (revisión): los datos de prueba se borran ANTES de encender (Anexo J de cmd_encender), y
+    // los «Avísame» no salen de golpe: el barrido toma a lo más 200 por corrida (0049, B7 T0).
+    const borrar = s.indexOf("**Borrar los datos de prueba");
+    expect(borrar, "falta «Borrar los datos de prueba»").toBeGreaterThan(0);
+    expect(borrar).toBeLessThan(s.indexOf("`bash aplicar-0036.sh encender`"));
+    const s0049 = RUNBOOK.slice(RUNBOOK.indexOf("## §0049"), RUNBOOK.indexOf("## §0050"));
+    for (const texto of [s, s0049]) {
+      expect(texto).toContain("a lo más 200 por corrida");
+      expect(texto).not.toContain("de golpe");
+    }
   });
 });
 
@@ -245,12 +263,17 @@ describe.skipIf(!credencialesPresentes())(
       // db reset registró la 0050 (o la 0049 si la 0050 se aplicó con psql).
       expect(b.ultima).toMatch(/^\d{4}$/);
       expect(b.ultima >= "0049", b.ultima).toBe(true);
-      // Producción antes de la 0050: la última registrada es la 0049.
+      // Producción antes de la 0050: la última de 4 dígitos es la 0049 y la última larga, la 0033
+      // (20261003004736; regla «max de 4 dígitos | max de las largas»).
       await enTransaccion(async (t) => {
-        await t.query(
-          "delete from supabase_migrations.schema_migrations where version > '0049'",
-        );
-        expect((await t.query(consulta(PREVIA_B))).rows[0].ultima).toBe("0049");
+        await historialComoProduccion(t, "0049");
+        expect((await t.query(consulta(PREVIA_B))).rows[0]).toMatchObject({
+          ultima: "0049",
+          ultima_larga: VERSION_0033,
+        });
+        // B7 T10 (revisión): una migración registrada fuera de la cadena con versión larga, la ve.
+        const nueva = await registrarFueraDeLaCadena(t);
+        expect((await t.query(consulta(PREVIA_B))).rows[0].ultima_larga).toBe(nueva);
       });
       const [d] = await consultaPg<Record<string, unknown>>(consulta(PREVIA_D));
       expect(Object.keys(d)).toEqual(["suscriptores", "activas", "politicas"]);
@@ -384,6 +407,17 @@ describe.skipIf(!credencialesPresentes())(
         expect((await c.query(sql)).rows).toEqual([
           { firma: "public.baja_boletin(uuid)", problema: "otra definición" },
         ]);
+      });
+      // B7 T10 (revisión): con el mismo cuerpo, ve otros atributos (security definer, volatilidad, search_path).
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        await c.query("alter function public.baja_boletin(uuid) set search_path = public");
+        expect((await c.query(sql)).rows).toContainEqual({
+          firma: "public.baja_boletin(uuid)",
+          problema: expect.stringMatching(
+            /^otros atributos: (definer|invoker) (immutable|stable|volatile) search_path=public$/,
+          ),
+        });
       });
     });
 

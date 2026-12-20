@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest";
 import { sembrarPedido } from "../helpers/avisos-sql";
 import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
 import { credencialesPresentes } from "../helpers/entorno";
+import { historialComoProduccion, registrarFueraDeLaCadena, VERSION_0033 } from "../helpers/historial";
 import {
   consultaPg,
   enTransaccion,
@@ -209,12 +210,17 @@ describe.skipIf(!credencialesPresentes())(
       // db reset registró la 0048 (o una posterior, cuando la cadena siga).
       expect(b.ultima).toMatch(/^\d{4}$/);
       expect(b.ultima >= "0048", b.ultima).toBe(true);
-      // Producción antes de la 0048: la última registrada es la 0047.
+      // Producción antes de la 0048: la última de 4 dígitos es la 0047 y la última larga, la 0033
+      // (20261003004736; regla «max de 4 dígitos | max de las largas»).
       await enTransaccion(async (t) => {
-        await t.query(
-          "delete from supabase_migrations.schema_migrations where version > '0047'",
-        );
-        expect((await t.query(consulta(PREVIA_B))).rows[0].ultima).toBe("0047");
+        await historialComoProduccion(t, "0047");
+        expect((await t.query(consulta(PREVIA_B))).rows[0]).toMatchObject({
+          ultima: "0047",
+          ultima_larga: VERSION_0033,
+        });
+        // B7 T10 (revisión): una migración registrada fuera de la cadena con versión larga, la ve.
+        const nueva = await registrarFueraDeLaCadena(t);
+        expect((await t.query(consulta(PREVIA_B))).rows[0].ultima_larga).toBe(nueva);
       });
       const [c] = await consultaPg<Record<string, string>>(consulta(PREVIA_C));
       expect(Object.keys(c)).toEqual([
@@ -372,6 +378,17 @@ describe.skipIf(!credencialesPresentes())(
         expect((await c.query(sql)).rows).toContainEqual({
           firma: "public._recibido_de_pago(uuid)",
           problema: "otra definición",
+        });
+      });
+      // B7 T10 (revisión): con el mismo cuerpo, ve otros atributos (security definer, volatilidad, search_path).
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        await c.query("alter function public._recibido_de_pago(uuid) set search_path = public");
+        expect((await c.query(sql)).rows).toContainEqual({
+          firma: "public._recibido_de_pago(uuid)",
+          problema: expect.stringMatching(
+            /^otros atributos: (definer|invoker) (immutable|stable|volatile) search_path=public$/,
+          ),
         });
       });
     });

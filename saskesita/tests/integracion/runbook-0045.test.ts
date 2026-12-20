@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { Client } from "pg";
 import { describe, expect, it } from "vitest";
 import { credencialesPresentes } from "../helpers/entorno";
+import { historialComoProduccion, registrarFueraDeLaCadena, VERSION_0033 } from "../helpers/historial";
 import { consultaPg, enTransaccion } from "../helpers/pedido-confiable";
 
 const RUNBOOK = readFileSync(
@@ -33,6 +34,7 @@ function consulta(marca: string): string {
 const POLITICAS = "**1. Políticas.**";
 const INVARIANTE = "**1b. Invariante";
 const HUELLA = "**7. Huella por función.**";
+const PREVIA_B = "**b) Todavía no se aplicó.**";
 
 const MIGRACION_0045 = readFileSync(
   fileURLToPath(new URL("../../supabase/migrations/0045_acceso_y_seguridad.sql", import.meta.url)),
@@ -62,6 +64,21 @@ async function conPoliticasDeMas(c: Client) {
 }
 
 describe.skipIf(!credencialesPresentes())("Runbook §0045 · verificación", () => {
+  // B7 T10 (revisión): «max de 4 dígitos | max de las largas» (la 0033 está como 20261003004736).
+  it("previa b · con el historial de producción da la 0044 y la 0033 larga, y ve una versión larga nueva", async () => {
+    await enTransaccion(async (t) => {
+      await t.query("set local lock_timeout = '5s'");
+      await historialComoProduccion(t, "0044");
+      await t.query("drop trigger trg_pedidos_guardar_direccion on public.pedidos");
+      await t.query("drop function public.soy_personal()");
+      expect((await t.query(consulta(PREVIA_B))).rows).toEqual([
+        { sin_soy_personal: true, sin_trigger: true, ultima: "0044", ultima_larga: VERSION_0033 },
+      ]);
+      const nueva = await registrarFueraDeLaCadena(t);
+      expect((await t.query(consulta(PREVIA_B))).rows[0].ultima_larga).toBe(nueva);
+    });
+  });
+
   it("1 · la lista de políticas cuadra con la pila", async () => {
     expect(await consultaPg(consulta(POLITICAS))).toEqual([]);
   });
@@ -117,6 +134,14 @@ describe.skipIf(!credencialesPresentes())("Runbook §0045 · verificación", () 
       );
       expect((await c.query(sql)).rows).toEqual([
         { firma: "public.soy_personal()", problema: "otra definición" },
+      ]);
+    });
+    // B7 T10 (revisión): con el mismo cuerpo, ve otros atributos (security definer, volatilidad, search_path).
+    await enTransaccion(async (c) => {
+      await c.query("set local lock_timeout = '5s'");
+      await c.query("alter function public.soy_personal() security invoker");
+      expect((await c.query(sql)).rows).toEqual([
+        { firma: "public.soy_personal()", problema: 'otros atributos: invoker stable search_path=""' },
       ]);
     });
   });

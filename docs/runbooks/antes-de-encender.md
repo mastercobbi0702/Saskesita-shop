@@ -14,14 +14,21 @@ Está en `.superpowers/scripts/`, fuera del repositorio, como `etapa-a.sh`. Corr
 
 - **`bash antes-de-encender.sh plan`:** dice qué haría hoy. No se conecta a la base ni cambia nada; solo lee el PR en GitHub.
 - **`bash antes-de-encender.sh`:** corre la cadena.
-  - Pide una sola vez la cadena de conexión, la contraseña de la base y la de los respaldos.
+  - **Antes de tocar la base**, mientras falte alguna de las 6, revisa el PR en GitHub: que su último commit sea el revisado (el número y el commit están en `.superpowers/estado/cadena-revisada.txt`), que su base sea `main`, que todos sus checks estén en verde (incluido «Build, tipos y lint») y que no tenga conflictos. Si algo no cuadra, se detiene antes del primer respaldo. Así no queda la cadena aplicada a medias con el merge detenido: con la 0048 aplicada y el código viejo publicado fallan 3 acciones del panel, y con la 0050, el formulario del boletín.
+  - Pide una sola vez la cadena de conexión, la contraseña de la base y la de los respaldos. Si las 6 ya están verificadas y solo falta el merge o la publicación, no pide los datos de acceso: ya no toca la base.
+  - **Revisión previa (solo lectura).** Antes del primer respaldo y del primer APLICAR revisa lo que detendría la cadena a la mitad:
+    - las invariantes del dinero (`invariantes_pedido_confiable.sql`, la versión que vale para la última migración aplicada; antes de la 0045, la de `main`). Las verificaciones de la 0045 a la 0049 las corren y esperan **vacío**;
+    - los pedidos en camino, las bonificaciones viejas y los rechazos por pieza usada (la previa c de la §0048, que espera `0|0|0`), mientras falte la 0048.
+
+    Si sale algo, se detiene sin cambiar nada y deja el informe en el Escritorio (`antes-de-encender-revision-….txt`). Producción tiene los pedidos de demostración de `0003_seed.sql` (#1001 a #1005) y pedidos de prueba (SK-…). En la pila local, con la misma semilla, salen 2 filas I4 (las variantes `c1000000-0000-0000-0000-000000000002` y `…008`, de #1002 y #1005: «reservado 0, esperado 1») y 2 pedidos en camino (#1004 `enviado` y #1005 `en_reparto`). Qué hacer con esos pedidos (borrarlos antes de la cadena o aceptar las filas que ya se conocen) lo decide el usuario con Claude **antes** de correr la cadena. Borrarlos no es un DELETE simple: los triggers `trg_impedir_borrado_*` de pedidos, pagos, comprobantes, compensaciones y devoluciones lo impiden.
   - Por cada migración, de la 0045 a la 0050, corre `aplicar-00NN.sh` con `respaldo`, `previas` y `aplicar`, los tres del mismo día. `aplicar` termina con la verificación y deja la marca `00NN-verificada`.
   - Con la 0050 verificada, fusiona el PR con `fusionar-cadena.sh` (hay que escribir FUSIONAR). Toma el número del PR de `gh pr view fix/antes-de-encender`.
   - Espera a que Vercel publique y revisa `/api/health`.
   - Hace las comprobaciones de despliegue, de solo lectura. `/boletin/baja/00000000-0000-4000-8000-000000000000` muestra la confirmación de la baja; es un código que no existe, así que no da de baja a nadie. `/login?error=auth` muestra el aviso del enlace vencido.
   - Deja la marca `antes-de-encender-publicada`.
   - Se detiene en el primer ALTO.
-- **`bash antes-de-encender.sh reversa`:** primero el código: si el PR ya se fusionó, su «Revert» tiene que estar publicado. Después corre las reversas de la 0050 a la 0045. Cada una:
+- **`bash antes-de-encender.sh reversa`:** primero el código: si el PR ya se fusionó, su «Revert» tiene que estar publicado; el script pide LISTO una sola vez para toda la cadena. Después corre las reversas de la 0050 a la 0045. Cada una:
+  - exige la tienda apagada (si ya se encendió, primero `aplicar-0036.sh apagar`);
   - exige que la siguiente ya esté revertida;
   - corre las lecturas que la detienen (la «Reversa» de cada sección);
   - saca su versión del historial de migraciones en la misma transacción;
@@ -33,26 +40,30 @@ Está en `.superpowers/scripts/`, fuera del repositorio, como `etapa-a.sh`. Corr
 - la tienda apagada (`pedido_confiable.activo = false`);
 - el PR de `fix/antes-de-encender` sin fusionar;
 - el respaldo y las previas de hoy;
-- la huella SHA-256 de las copias fijadas en `.superpowers/prod/00NN/`: la migración, su reversa y `funciones.md5`. `ORIGEN.txt` dice de qué commit sale cada una.
+- la huella SHA-256 de las copias fijadas en `.superpowers/prod/00NN/`: la migración, su reversa y `funciones.md5`. `ORIGEN.txt` dice de qué commit sale cada una: el último que cambió su archivo de origen en la rama (la migración, la reversa o, para `funciones.md5`, esta guía).
 
 **Qué revisa:**
 
 - Las previas y la verificación son las consultas de esta guía, cada una con su «Esperado». Están copiadas tal cual en `.superpowers/prod/00NN/`, en `previas/`, `verificar/`, `reversa-previas/` y `reversa-verificar/`.
-- La «Huella por función» de cada sección está además en `funciones.md5`: el md5 del cuerpo de cada función que la migración crea o redefine. El script la revisa antes que las otras lecturas.
+- La previa b de cada sección revisa el historial con la regla «max de 4 dígitos | max de las largas» (la 0033 está registrada como `20261003004736`).
+- La «Huella por función» de cada sección está además en `funciones.md5`: el md5 del cuerpo de cada función que la migración crea o redefine y sus atributos (security definer, volatilidad y `search_path`). El script la revisa antes que las otras lecturas.
 - En la 0049, si la previa d cuenta compensaciones «si_viene_con_fecha», queda anotado y la verificación 1 acepta el CHECK nuevo `NOT VALID`.
 
-**Ensayo en local (lo hace Claude).** `.superpowers/scripts/pruebas/probar-antes-de-encender.sh` corre sobre la pila local en 0044 (`npx supabase db reset --version 0044`), con `gh` y `curl` falsos. Prueba lo siguiente:
+**Ensayo en local (lo hace Claude).** `.superpowers/scripts/pruebas/probar-antes-de-encender.sh` corre sobre la pila local en 0044 (`npx supabase db reset --version 0044`), con `gh` y `curl` falsos. Parte de la semilla, igual que producción: no vacía los pedidos. Solo registra la 0033 como `20261003004736`, como en producción. Prueba lo siguiente:
 
 - el plan, sin conectarse a la base;
+- que el PR cambiado, con un check en rojo o con conflictos detiene la cadena antes de tocar la base;
 - los candados;
 - que una copia alterada se detiene;
-- que `funciones.md5` coincide con las migraciones;
-- la corrida completa;
-- que una segunda corrida no hace nada;
+- que la previa b ve una versión larga nueva;
+- que `funciones.md5` coincide con las migraciones, también en los atributos;
+- que con los pedidos de la semilla la revisión previa detiene la cadena sin cambiar nada;
+- la corrida completa. Antes, el ensayo quita los 3 pedidos de la semilla que la detienen (#1002, #1004 y #1005), en lugar de la decisión que falta; #1001 y #1003 se quedan;
+- que una segunda corrida no hace nada, y que sin la marca de publicada no pide los datos de acceso;
 - que una comprobación de despliegue que falla detiene la cadena;
-- la reversa de la 0050 a la 0045 y la vuelta. Deja la misma huella por función de todo `public`.
+- que la reversa con la tienda encendida se detiene, y la reversa de la 0050 a la 0045 con un solo LISTO y la vuelta. Deja la misma huella por función de todo `public`.
 - el candado de `aplicar-0036.sh encender`;
-- la 0049 con «si_viene_con_fecha».
+- la 0049 con una compensación «si_viene_con_fecha» de verdad: las previas lo anotan, la 0049 deja el CHECK `NOT VALID` y la verificación lo acepta.
 
 `cadena/lecturas.mjs` arma desde esta guía las lecturas de `prod/`. `cadena/fijar.mjs` fija las copias desde la rama. Los dos tienen un modo `revisar`.
 
@@ -124,15 +135,18 @@ select to_regprocedure('public.es_personal(public.rol_admin[])') is not null as 
 
 Si alguna sale en `false`, **detente**: falta una migración de la Etapa A.
 
-**b) Todavía no se aplicó.** Esperado: `true | true | 0044`.
+**b) Todavía no se aplicó.** Esperado: `true | true | 0044 | 20261003004736`.
 
 ```sql
 select to_regprocedure('public.soy_personal()') is null as sin_soy_personal,
        not exists (select 1 from pg_trigger where tgname = 'trg_pedidos_guardar_direccion') as sin_trigger,
-       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima,
+       (select max(version) from supabase_migrations.schema_migrations where version !~ '^\d{4}$') as ultima_larga;
 ```
 
-Si sale `false | false | 0045`, la 0045 ya está aplicada: pasa a la verificación.
+La regla es «max de 4 dígitos | max de las largas». `ultima` es la última migración de la reorganización (4 dígitos). `ultima_larga` es la última de las versiones largas (fecha y hora): en producción es la 0033, que quedó registrada como `20261003004736` porque se aplicó con el MCP de Supabase. Si `ultima_larga` sale con otra, alguien registró una migración fuera de la cadena: **detente** y avisa. En la pila local todas van con 4 dígitos y `ultima_larga` sale vacía; el ensayo de la cadena registra la 0033 como en producción.
+
+Si sale `false | false | 0045 | 20261003004736`, la 0045 ya está aplicada: pasa a la verificación.
 
 **c) El personal de hoy (informativo).** Esperado: una sola fila, la administradora, activa.
 
@@ -264,19 +278,27 @@ select has_table_privilege('anon', 'public.suscriptores', 'select') as anon_lee,
 
 **6. Invariantes del dinero (pedido confiable).** No es el invariante de la 0045 (ese es el 1b): revisa que pedidos, pagos y existencias apartadas cuadren (I1 a I9, runbook 0036). Va aquí porque la 0045 agrega un trigger a `pedidos`. Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**.
 
-En la pila local salen 2 filas I4 que vienen de antes de la 0045 y que la 0045 no cambia: las variantes `c1000000-0000-0000-0000-000000000002` y `c1000000-0000-0000-0000-000000000008`, con «reservado 0, esperado 1». Son de los pedidos de ejemplo #1002 y #1005 de `0003_seed.sql`.
+En la pila local salen 2 filas I4 que vienen de antes de la 0045 y que la 0045 no cambia: las variantes `c1000000-0000-0000-0000-000000000002` y `c1000000-0000-0000-0000-000000000008`, con «reservado 0, esperado 1». Son de los pedidos de ejemplo #1002 y #1005 de `0003_seed.sql`. Producción tiene esos mismos pedidos de demostración (y pedidos de prueba SK-…): la revisión previa de `antes-de-encender.sh` corre esta lectura antes del primer respaldo y se detiene sin aplicar nada si sale algo.
 
-**7. Huella por función.** El md5 del cuerpo de las dos funciones nuevas, el mismo que da el archivo de la 0045. Se compara función por función, como en las demás secciones. Esperado: **ninguna fila**.
+**7. Huella por función.** El md5 del cuerpo de las dos funciones nuevas, el mismo que da el archivo de la 0045, y sus atributos: `definer` o `invoker` (security definer), la volatilidad y el `search_path`. Se compara función por función, como en las demás secciones. Esperado: **ninguna fila**. Cada fila dice qué función falta, tiene otro cuerpo (`otra definición`) o el mismo cuerpo con otros atributos (`otros atributos: …`, con los que tiene).
 
 ```sql
-with esperadas(firma, md5) as (values
-  ('public._pedidos_guardar_direccion()', 'b8702a06b78e00efd32c55066e33106a'),
-  ('public.soy_personal()', 'a848a29f3aa3944f1c8a7d0094b0c728')
+with esperadas(firma, md5, atributos) as (values
+  ('public._pedidos_guardar_direccion()', 'b8702a06b78e00efd32c55066e33106a', 'definer volatile search_path=""'),
+  ('public.soy_personal()', 'a848a29f3aa3944f1c8a7d0094b0c728', 'definer stable search_path=""')
+), reales as (
+  select e.*, p.oid, md5(p.prosrc) as md5_real,
+         concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
+                   case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
+                   array_to_string(p.proconfig, ' ')) as atributos_reales
+    from esperadas e
+    left join pg_proc p on p.oid = to_regprocedure(e.firma)
 )
-select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
-  from esperadas e
-  left join pg_proc p on p.oid = to_regprocedure(e.firma)
- where p.oid is null or md5(p.prosrc) <> e.md5
+select firma, case when oid is null then 'falta'
+                   when md5_real <> md5 then 'otra definición'
+                   else 'otros atributos: ' || atributos_reales end as problema
+  from reales
+ where oid is null or md5_real <> md5 or atributos_reales <> atributos
  order by 1;
 ```
 
@@ -446,16 +468,19 @@ select falta from (
 ) x order by 1;
 ```
 
-**b) Todavía no se aplicó.** Esperado: `true | true | false | 0045`.
+**b) Todavía no se aplicó.** Esperado: `true | true | false | 0045 | 20261003004736`.
 
 ```sql
 select to_regclass('public.saldo_consumos') is null as sin_saldo_consumos,
        not exists (select 1 from pg_trigger where tgname = 'trg_productos_pais_activo') as sin_trigger,
        coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
-       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima,
+       (select max(version) from supabase_migrations.schema_migrations where version !~ '^\d{4}$') as ultima_larga;
 ```
 
-- Si sale `false | false | false | 0046`, la 0046 ya está aplicada: pasa a la verificación.
+Regla «max de 4 dígitos | max de las largas», como en la previa b de la §0045: si `ultima_larga` no es `20261003004736`, **detente** y avisa.
+
+- Si sale `false | false | false | 0046 | 20261003004736`, la 0046 ya está aplicada: pasa a la verificación.
 - Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
 
 **c) Informativos.** No detienen nada. `activos_sin_pais` son los productos que la dueña debe completar antes de encender (Panel → Productos; «Hoy» también los lista). `saldos_por_expirar` es el saldo vencido que la primera corrida del mantenimiento después de aplicar la 0046 pasará a `'expirado'`, aunque la tienda siga apagada.
@@ -549,25 +574,33 @@ select has_function_privilege('anon', 'public.crear_pedido(jsonb)', 'execute') a
        has_function_privilege('service_role', 'public.crear_pedido(jsonb)', 'execute') as servidor;
 ```
 
-**5. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0046. Se compara función por función, no con la huella de todo `public`, porque en producción el formato de otras funciones difiere. Vale justo después de la 0046: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
+**5. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0046, y sus atributos (como en la §0045). Se compara función por función, no con la huella de todo `public`, porque en producción el formato de otras funciones difiere. Vale justo después de la 0046: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
 
 ```sql
-with esperadas(firma, md5) as (values
-  ('public.crear_pedido(jsonb)', 'c6dadb27da5dd245fe548d0900113209'),
-  ('public.reponer_credito_pedido(uuid)', '42113fd3ce8f587cd6af4a141a4590bb'),
-  ('public._caida_total(uuid,text,text)', '813ccdf722387c45bd394e30d893b3c7'),
-  ('public._cancelar_pedido_interno(uuid,text,text)', '2e60521a2f0dbbfa731dedd90b7f8708'),
-  ('public._emitir_credito(uuid)', '74297c9377c2b7dcba2529af8a71baba'),
-  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)', 'ad5aee895d2acfa071afd51f14f156ca'),
-  ('public.mantenimiento_diario()', '8ba4aedf95b9f474779bd391948f4d3c'),
-  ('public._reponer_saldo_usado(uuid,uuid,numeric)', '3832300b586321abd010e9abb6d94471'),
-  ('public._asignar_saldo_usado(uuid,numeric)', 'b3fe5ef327fabc9870dd27ef29f04d59'),
-  ('public._productos_pais_activo()', 'a7082cd08a320aa8f1962efc5208f8f5')
+with esperadas(firma, md5, atributos) as (values
+  ('public.crear_pedido(jsonb)', 'c6dadb27da5dd245fe548d0900113209', 'definer volatile search_path=public'),
+  ('public.reponer_credito_pedido(uuid)', '42113fd3ce8f587cd6af4a141a4590bb', 'definer volatile search_path=""'),
+  ('public._caida_total(uuid,text,text)', '813ccdf722387c45bd394e30d893b3c7', 'definer volatile search_path=""'),
+  ('public._cancelar_pedido_interno(uuid,text,text)', '2e60521a2f0dbbfa731dedd90b7f8708', 'definer volatile search_path=""'),
+  ('public._emitir_credito(uuid)', '74297c9377c2b7dcba2529af8a71baba', 'definer volatile search_path=""'),
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)', 'ad5aee895d2acfa071afd51f14f156ca', 'definer volatile search_path=""'),
+  ('public.mantenimiento_diario()', '8ba4aedf95b9f474779bd391948f4d3c', 'definer volatile search_path=""'),
+  ('public._reponer_saldo_usado(uuid,uuid,numeric)', '3832300b586321abd010e9abb6d94471', 'definer volatile search_path=""'),
+  ('public._asignar_saldo_usado(uuid,numeric)', 'b3fe5ef327fabc9870dd27ef29f04d59', 'definer volatile search_path=""'),
+  ('public._productos_pais_activo()', 'a7082cd08a320aa8f1962efc5208f8f5', 'definer volatile search_path=""')
+), reales as (
+  select e.*, p.oid, md5(p.prosrc) as md5_real,
+         concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
+                   case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
+                   array_to_string(p.proconfig, ' ')) as atributos_reales
+    from esperadas e
+    left join pg_proc p on p.oid = to_regprocedure(e.firma)
 )
-select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
-  from esperadas e
-  left join pg_proc p on p.oid = to_regprocedure(e.firma)
- where p.oid is null or md5(p.prosrc) <> e.md5
+select firma, case when oid is null then 'falta'
+                   when md5_real <> md5 then 'otra definición'
+                   else 'otros atributos: ' || atributos_reales end as problema
+  from reales
+ where oid is null or md5_real <> md5 or atributos_reales <> atributos
  order by 1;
 ```
 
@@ -740,7 +773,7 @@ select falta from (
 ) x order by 1;
 ```
 
-**b) Todavía no se aplicó.** Esperado: `true | true | false | 0046`.
+**b) Todavía no se aplicó.** Esperado: `true | true | false | 0046 | 20261003004736`.
 
 ```sql
 select not exists (select 1 from pg_attribute
@@ -748,10 +781,13 @@ select not exists (select 1 from pg_attribute
                       and not attisdropped) as sin_marca,
        to_regprocedure('public._pago_sin_subida(uuid)') is null as sin_pago_sin_subida,
        coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
-       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima,
+       (select max(version) from supabase_migrations.schema_migrations where version !~ '^\d{4}$') as ultima_larga;
 ```
 
-- Si sale `false | false | false | 0047`, la 0047 ya está aplicada: pasa a la verificación.
+Regla «max de 4 dígitos | max de las largas», como en la previa b de la §0045: si `ultima_larga` no es `20261003004736`, **detente** y avisa.
+
+- Si sale `false | false | false | 0047 | 20261003004736`, la 0047 ya está aplicada: pasa a la verificación.
 - Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
 
 **c) Informativos.** No detienen nada. Producción no tiene clientas: se esperan `0 | 0`, o solo pedidos de prueba.
@@ -826,24 +862,32 @@ select e.firma, x.problema
  order by 1, 2;
 ```
 
-**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0047. Se compara función por función, como en la §0046. Vale justo después de la 0047: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
+**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0047, y sus atributos (como en la §0045). Se compara función por función, como en la §0046. Vale justo después de la 0047: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
 
 ```sql
-with esperadas(firma, md5) as (values
-  ('public._pago_sin_subida(uuid)', 'e03cf79daf1d11b65f5172e8e043d69f'),
-  ('public._comprobantes_antes_insertar()', 'ed291d1a0ccc1fc40a9698eaf11487bd'),
-  ('public.registrar_clienta_escribio(uuid,timestamptz,text)', '547c34b3134088336516749c2f0dbb20'),
-  ('public.liberar_reservas_vencidas()', '3c97d39ece3db64779f4603fb0ca40ad'),
-  ('public.mi_pedido(text,text,uuid)', '9b069a141632051f88c25bb803fec17b'),
-  ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', 'ab9f73ce14ab5f8fd230965aa5b8364f'),
-  ('public.cerrar_revision_sin_aviso(uuid,text,text)', '1859e31fe8ca81342d37f6edec2587db'),
-  ('public._premisa_aviso_pedido(public.avisos)', '6e0db4c3e9b7d3fe569d864882c115de'),
-  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', 'b4985e92fc0ae7aef8401caabad123dd')
+with esperadas(firma, md5, atributos) as (values
+  ('public._pago_sin_subida(uuid)', 'e03cf79daf1d11b65f5172e8e043d69f', 'definer stable search_path=""'),
+  ('public._comprobantes_antes_insertar()', 'ed291d1a0ccc1fc40a9698eaf11487bd', 'definer volatile search_path=""'),
+  ('public.registrar_clienta_escribio(uuid,timestamptz,text)', '547c34b3134088336516749c2f0dbb20', 'definer volatile search_path=""'),
+  ('public.liberar_reservas_vencidas()', '3c97d39ece3db64779f4603fb0ca40ad', 'definer volatile search_path=""'),
+  ('public.mi_pedido(text,text,uuid)', '9b069a141632051f88c25bb803fec17b', 'definer stable search_path=""'),
+  ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', 'ab9f73ce14ab5f8fd230965aa5b8364f', 'definer volatile search_path=""'),
+  ('public.cerrar_revision_sin_aviso(uuid,text,text)', '1859e31fe8ca81342d37f6edec2587db', 'definer volatile search_path=""'),
+  ('public._premisa_aviso_pedido(public.avisos)', '6e0db4c3e9b7d3fe569d864882c115de', 'definer stable search_path=""'),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', 'b4985e92fc0ae7aef8401caabad123dd', 'definer volatile search_path=""')
+), reales as (
+  select e.*, p.oid, md5(p.prosrc) as md5_real,
+         concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
+                   case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
+                   array_to_string(p.proconfig, ' ')) as atributos_reales
+    from esperadas e
+    left join pg_proc p on p.oid = to_regprocedure(e.firma)
 )
-select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
-  from esperadas e
-  left join pg_proc p on p.oid = to_regprocedure(e.firma)
- where p.oid is null or md5(p.prosrc) <> e.md5
+select firma, case when oid is null then 'falta'
+                   when md5_real <> md5 then 'otra definición'
+                   else 'otros atributos: ' || atributos_reales end as problema
+  from reales
+ where oid is null or md5_real <> md5 or atributos_reales <> atributos
  order by 1;
 ```
 
@@ -1045,7 +1089,7 @@ select falta from (
 ) x order by 1;
 ```
 
-**b) Todavía no se aplicó.** Esperado: `true | true | true | false | 0047`.
+**b) Todavía no se aplicó.** Esperado: `true | true | true | false | 0047 | 20261003004736`.
 
 ```sql
 select to_regprocedure('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])') is null
@@ -1055,13 +1099,16 @@ select to_regprocedure('public.registrar_bonificacion_pedido(uuid,text,numeric,t
                       and not attisdropped) as sin_regreso,
        not exists (select 1 from storage.buckets where id = 'devoluciones') as sin_bucket,
        coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
-       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima,
+       (select max(version) from supabase_migrations.schema_migrations where version !~ '^\d{4}$') as ultima_larga;
 ```
 
-- Si sale `false | false | false | false | 0048`, la 0048 ya está aplicada: pasa a la verificación.
+Regla «max de 4 dígitos | max de las largas», como en la previa b de la §0045: si `ultima_larga` no es `20261003004736`, **detente** y avisa.
+
+- Si sale `false | false | false | false | 0048 | 20261003004736`, la 0048 ya está aplicada: pasa a la verificación.
 - Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
 
-**c) Lo que la 0048 cambia de sentido.** Esperado: `0 | 0 | 0`. Producción no tiene clientas; si alguno no es 0, **detente** y revísalo antes:
+**c) Lo que la 0048 cambia de sentido.** Esperado: `0 | 0 | 0`. Producción no tiene clientas, pero sí los pedidos de demostración de `0003_seed.sql` (#1004 `enviado` y #1005 `en_reparto`, si siguen así) y pedidos de prueba: la revisión previa de `antes-de-encender.sh` corre esta lectura antes de la 0045 y se detiene sin aplicar nada si no da `0 | 0 | 0`. Si alguno no es 0, **detente** y revísalo antes:
 
 - `en_camino`: un pedido enviado o en reparto se cancelaría con las reglas nuevas (solo la administradora, con causa cerrada y sin reponer hasta registrar que volvió);
 - `bonificacion_vieja`: la bonificación de antes iba dentro de otra compensación; la 0048 la saca de la bolsa y borra `registrar_bonificacion`;
@@ -1238,50 +1285,58 @@ select e.firma, x.problema
  order by 1, 2;
 ```
 
-**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0048. Vale justo después de la 0048: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
+**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0048, y sus atributos (como en la §0045). Vale justo después de la 0048: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
 
 ```sql
-with esperadas(firma, md5) as (values
-  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)', 'df2a4bbf44daf2969a7f95df4c6a9948'),
-  ('public._bolsa(uuid)', 'e2cb9c11ac18a48c621f113ad7ab6fe8'),
-  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', 'f8c023c9d52d0d117d70f18a3bf417a8'),
-  ('public._compensaciones_tope()', '7bc4bc447bf1dc3254233c40cf04e269'),
-  ('public._compensar_recibido(uuid,uuid,text,boolean)', 'b2c1e0f615a297ff0047e4cada5a116e'),
-  ('public._comprobantes_recibido()', '45c10dd634cc41c1e1789a0c10d9597d'),
-  ('public._comprobantes_recibido_cancelado()', 'd540d9b2b82af442bad763e2e1baf50a'),
-  ('public._mi_pedido_cancelacion(uuid)', 'ef20ac920645d8ba589aca40eedbd25c'),
-  ('public._mi_pedido_compensaciones(uuid,boolean)', '2e827147b2421b17de3cb6ce932ec532'),
-  ('public._pagos_cerrado_recibido()', '4b4c9d580f7abd021a9148ad5acbea1c'),
-  ('public._pagos_guarda()', 'ccbaac47699e8397dcb1d042d07f10a9'),
-  ('public._pedido_reactivable(uuid,uuid)', '7ba95a8c337d7f2fc51ead46d8c5bd04'),
-  ('public._recibido_de_pago(uuid)', 'e7083e576f40be15535e4e226951dccd'),
-  ('public._recibido_sin_registrar(uuid)', '777d8ecc81afdee338b7a7782b2abbc8'),
-  ('public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)', 'f72674725a05560aef11bc7805b8069c'),
-  ('public._render_aviso_pedido(public.avisos)', '711d43efdb58c68929e17d018e5fdc26'),
-  ('public._vencer_preventa(uuid,uuid)', '4db8926b85c69e1fad7a3e890378627c'),
-  ('public.ajustar_inventario(uuid,integer,text,text)', '67ee1ad917819e80478f7480570d8cdd'),
-  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '9a1bd4a85651d3db50326dd93c65a162'),
-  ('public.cancelar_pedido(uuid,text)', '58172a9c0e170efcc3cd89efafe0eb48'),
-  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', '7440903c71042f676f48838909f4a816'),
-  ('public.cancelar_preventa_renglones(uuid,uuid[],text,text)', '2a823bf6a55f590d81187baaf95633f0'),
-  ('public.confirmar_recibido(text,text,uuid)', '92f0ae13c59e60bb25a88c0faf1d7c97'),
-  ('public.liberar_reservas_vencidas()', 'e107a0968f14e0f686c2e697287fd2d0'),
-  ('public.marcar_devolucion_recibida(uuid,text,text)', '17c885b41f100dd7607f41526a207ca5'),
-  ('public.marcar_existencia_entregada(uuid)', '62883f98d918838ce6a53218e44753d0'),
-  ('public.paquetes_por_volver()', '386db12e34809463fa6c609c29bf3bb3'),
-  ('public.rechazar_devolucion(uuid,text,text)', '9c51dbb9b0be6c5742cab8e10c3ea966'),
-  ('public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)', '11e75976445dd5f78bf9a2bf089be917'),
-  ('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])', 'ac7fab50737c731247687e53dcd2e30a'),
-  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', '67ea943c6e19d4c6c7d348f6a850206b'),
-  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '4df9c5924faa09fd91724858dc38b812'),
-  ('public.registrar_regreso_paquete(uuid,boolean,text)', '238ff66165dbc63cb2116167c119fc78'),
-  ('public.reponer_pieza(uuid,jsonb,text,text)', '5b72dbc41d90285baf8f7977b1128b69'),
-  ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', 'b24dcc1b2364c12d10e77d11ac4f0aac')
+with esperadas(firma, md5, atributos) as (values
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)', 'df2a4bbf44daf2969a7f95df4c6a9948', 'definer volatile search_path=""'),
+  ('public._bolsa(uuid)', 'e2cb9c11ac18a48c621f113ad7ab6fe8', 'definer stable search_path=""'),
+  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', 'f8c023c9d52d0d117d70f18a3bf417a8', 'definer volatile search_path=""'),
+  ('public._compensaciones_tope()', '7bc4bc447bf1dc3254233c40cf04e269', 'definer volatile search_path=""'),
+  ('public._compensar_recibido(uuid,uuid,text,boolean)', 'b2c1e0f615a297ff0047e4cada5a116e', 'definer volatile search_path=""'),
+  ('public._comprobantes_recibido()', '45c10dd634cc41c1e1789a0c10d9597d', 'definer volatile search_path=""'),
+  ('public._comprobantes_recibido_cancelado()', 'd540d9b2b82af442bad763e2e1baf50a', 'definer volatile search_path=""'),
+  ('public._mi_pedido_cancelacion(uuid)', 'ef20ac920645d8ba589aca40eedbd25c', 'definer stable search_path=""'),
+  ('public._mi_pedido_compensaciones(uuid,boolean)', '2e827147b2421b17de3cb6ce932ec532', 'definer stable search_path=""'),
+  ('public._pagos_cerrado_recibido()', '4b4c9d580f7abd021a9148ad5acbea1c', 'definer volatile search_path=""'),
+  ('public._pagos_guarda()', 'ccbaac47699e8397dcb1d042d07f10a9', 'definer volatile search_path=""'),
+  ('public._pedido_reactivable(uuid,uuid)', '7ba95a8c337d7f2fc51ead46d8c5bd04', 'definer stable search_path=""'),
+  ('public._recibido_de_pago(uuid)', 'e7083e576f40be15535e4e226951dccd', 'definer stable search_path=""'),
+  ('public._recibido_sin_registrar(uuid)', '777d8ecc81afdee338b7a7782b2abbc8', 'definer stable search_path=""'),
+  ('public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)', 'f72674725a05560aef11bc7805b8069c', 'definer volatile search_path=""'),
+  ('public._render_aviso_pedido(public.avisos)', '711d43efdb58c68929e17d018e5fdc26', 'definer stable search_path=""'),
+  ('public._vencer_preventa(uuid,uuid)', '4db8926b85c69e1fad7a3e890378627c', 'definer volatile search_path=""'),
+  ('public.ajustar_inventario(uuid,integer,text,text)', '67ee1ad917819e80478f7480570d8cdd', 'definer volatile search_path=""'),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '9a1bd4a85651d3db50326dd93c65a162', 'definer volatile search_path=""'),
+  ('public.cancelar_pedido(uuid,text)', '58172a9c0e170efcc3cd89efafe0eb48', 'definer volatile search_path=""'),
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', '7440903c71042f676f48838909f4a816', 'definer volatile search_path=""'),
+  ('public.cancelar_preventa_renglones(uuid,uuid[],text,text)', '2a823bf6a55f590d81187baaf95633f0', 'definer volatile search_path=""'),
+  ('public.confirmar_recibido(text,text,uuid)', '92f0ae13c59e60bb25a88c0faf1d7c97', 'definer volatile search_path=""'),
+  ('public.liberar_reservas_vencidas()', 'e107a0968f14e0f686c2e697287fd2d0', 'definer volatile search_path=""'),
+  ('public.marcar_devolucion_recibida(uuid,text,text)', '17c885b41f100dd7607f41526a207ca5', 'definer volatile search_path=""'),
+  ('public.marcar_existencia_entregada(uuid)', '62883f98d918838ce6a53218e44753d0', 'definer volatile search_path=""'),
+  ('public.paquetes_por_volver()', '386db12e34809463fa6c609c29bf3bb3', 'definer stable search_path=""'),
+  ('public.rechazar_devolucion(uuid,text,text)', '9c51dbb9b0be6c5742cab8e10c3ea966', 'definer volatile search_path=""'),
+  ('public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)', '11e75976445dd5f78bf9a2bf089be917', 'definer volatile search_path=""'),
+  ('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])', 'ac7fab50737c731247687e53dcd2e30a', 'definer volatile search_path=""'),
+  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', '67ea943c6e19d4c6c7d348f6a850206b', 'definer volatile search_path=""'),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '4df9c5924faa09fd91724858dc38b812', 'definer volatile search_path=""'),
+  ('public.registrar_regreso_paquete(uuid,boolean,text)', '238ff66165dbc63cb2116167c119fc78', 'definer volatile search_path=""'),
+  ('public.reponer_pieza(uuid,jsonb,text,text)', '5b72dbc41d90285baf8f7977b1128b69', 'definer volatile search_path=""'),
+  ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', 'b24dcc1b2364c12d10e77d11ac4f0aac', 'definer volatile search_path=""')
+), reales as (
+  select e.*, p.oid, md5(p.prosrc) as md5_real,
+         concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
+                   case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
+                   array_to_string(p.proconfig, ' ')) as atributos_reales
+    from esperadas e
+    left join pg_proc p on p.oid = to_regprocedure(e.firma)
 )
-select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
-  from esperadas e
-  left join pg_proc p on p.oid = to_regprocedure(e.firma)
- where p.oid is null or md5(p.prosrc) <> e.md5
+select firma, case when oid is null then 'falta'
+                   when md5_real <> md5 then 'otra definición'
+                   else 'otros atributos: ' || atributos_reales end as problema
+  from reales
+ where oid is null or md5_real <> md5 or atributos_reales <> atributos
  order by 1;
 ```
 
@@ -1556,7 +1611,7 @@ select falta from (
 ) x order by 1;
 ```
 
-**b) Todavía no se aplicó.** Esperado: `true | true | false | 0048`.
+**b) Todavía no se aplicó.** Esperado: `true | true | false | 0048 | 20261003004736`.
 
 ```sql
 select to_regprocedure('public.dar_plazo_nuevo_preventa(uuid,text,text)') is null as sin_plazo_nuevo,
@@ -1564,10 +1619,13 @@ select to_regprocedure('public.dar_plazo_nuevo_preventa(uuid,text,text)') is nul
                     where tgrelid = 'public.productos'::regclass and tgname = 'trg_productos_avisame')
          as sin_avisame_reactivar,
        coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
-       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima,
+       (select max(version) from supabase_migrations.schema_migrations where version !~ '^\d{4}$') as ultima_larga;
 ```
 
-- Si sale `false | false | false | 0049`, la 0049 ya está aplicada: pasa a la verificación.
+Regla «max de 4 dígitos | max de las largas», como en la previa b de la §0045: si `ultima_larga` no es `20261003004736`, **detente** y avisa.
+
+- Si sale `false | false | false | 0049 | 20261003004736`, la 0049 ya está aplicada: pasa a la verificación.
 - Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
 
 **c) Las funciones que la 0049 redefine, como las dejó la cadena.** El md5 **normalizado** (sin espacios, tabuladores ni saltos de línea) del cuerpo de cada una es el de su definición de antes (0036, 0039, 0042 y 0048). Normalizado, para que no estorbe la deriva de formato que tienen algunas funciones en producción. Esperado: **ninguna fila**. Si sale alguna con `otra definición`, alguien cambió esa función en producción: **detente** y avisa. Con la 0049 ya aplicada salen las 21.
@@ -1692,41 +1750,49 @@ select e.firma, x.problema
  order by 1, 2;
 ```
 
-**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0049. Vale justo después de la 0049: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
+**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0049, y sus atributos (como en la §0045). Vale justo después de la 0049: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
 
 ```sql
-with esperadas(firma, md5) as (values
-  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)', 'd60c56aa67c11c19eac4819bf9e14e4c'),
-  ('public._avisame_encolar(uuid)', '330d162a7a59e14d6a4435d8151d358f'),
-  ('public._avisame_por_inventario()', '972fb6fcc8bf9a0de3515f12694dced7'),
-  ('public._avisame_por_producto()', 'ec153f4869f5f0fb91c0bd40e6097bfc'),
-  ('public._avisame_por_variante()', '3b595eda6e6ac07ebefb1d4aadf77480'),
-  ('public._bolsa_caida(uuid)', '64fd559a6467ed18acd144f64760b461'),
-  ('public._cancelacion_clienta(uuid,timestamptz,uuid[],jsonb)', 'fd5f77f442aa4ae147711381695b1f3c'),
-  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', 'f20c280ee6b31d488252230058df39c5'),
-  ('public._compensar_recibido(uuid,uuid,text,boolean)', 'ac87be0de4531fbe9dafe331ae2e2821'),
-  ('public._disparar_avisame_preventa(uuid)', '09dbf92f218eb6be358b3ea2f6996036'),
-  ('public._mi_pedido_cancelacion(uuid)', 'b7322e590cc33b6cc222e0f1001007ab'),
-  ('public._mi_pedido_compensaciones(uuid,boolean)', 'b61e8c27385721ed619f2153bdbf76c8'),
-  ('public._productos_fecha_con_pedidos()', '28bed0d7f3d131746308d22ad32aa735'),
-  ('public._render_aviso_pedido(public.avisos)', '84f2029a1bafccd6b23a448874c9b094'),
-  ('public._revertir_pena_preventa(uuid,date)', '9f24fa8d6a7ac2c04047f4b4cbc224ae'),
-  ('public._vencer_preventa(uuid,uuid)', '4a4acb41bcd3a2fd876458f44f66a24f'),
-  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '5cf7c6b4f39f6c1ff663dabef467a7f1'),
-  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', '8d7a5f4107c4fe7a8b15ee72fe5cd8f1'),
-  ('public.cancelar_por_clienta_panel(uuid,text,timestamptz,boolean,text,uuid[])', 'd106bf2b47ec3f6932a189697d47b216'),
-  ('public.cancelar_solo_preventa_panel(uuid,text,timestamptz,boolean,text,numeric,text,date)', '4e2de36bcd392eabcb41960bc25d8eb5'),
-  ('public.dar_plazo_nuevo_preventa(uuid,text,text)', '04865e8a75de8596d6732802842c282b'),
-  ('public.descartar_oferta_retraso(uuid,text,text)', '618e21efb8abd863c859632efbb4691d'),
-  ('public.disparar_avisos()', '625eb40d73c709fdf05c735c199874d9'),
-  ('public.paquetes_por_volver()', '23b35aed25c95f0811be7681c6daf5ef'),
-  ('public.registrar_regreso_paquete(uuid,boolean,text)', '1273deeead5ff54fbf4a2041d2aff37d'),
-  ('public.tareas_hoy()', '834b1668157ff71e2d5a885321a175a1')
+with esperadas(firma, md5, atributos) as (values
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)', 'd60c56aa67c11c19eac4819bf9e14e4c', 'definer volatile search_path=""'),
+  ('public._avisame_encolar(uuid)', '330d162a7a59e14d6a4435d8151d358f', 'definer volatile search_path=""'),
+  ('public._avisame_por_inventario()', '972fb6fcc8bf9a0de3515f12694dced7', 'definer volatile search_path=""'),
+  ('public._avisame_por_producto()', 'ec153f4869f5f0fb91c0bd40e6097bfc', 'definer volatile search_path=""'),
+  ('public._avisame_por_variante()', '3b595eda6e6ac07ebefb1d4aadf77480', 'definer volatile search_path=""'),
+  ('public._bolsa_caida(uuid)', '64fd559a6467ed18acd144f64760b461', 'definer volatile search_path=""'),
+  ('public._cancelacion_clienta(uuid,timestamptz,uuid[],jsonb)', 'fd5f77f442aa4ae147711381695b1f3c', 'definer volatile search_path=""'),
+  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', 'f20c280ee6b31d488252230058df39c5', 'definer volatile search_path=""'),
+  ('public._compensar_recibido(uuid,uuid,text,boolean)', 'ac87be0de4531fbe9dafe331ae2e2821', 'definer volatile search_path=""'),
+  ('public._disparar_avisame_preventa(uuid)', '09dbf92f218eb6be358b3ea2f6996036', 'definer volatile search_path=""'),
+  ('public._mi_pedido_cancelacion(uuid)', 'b7322e590cc33b6cc222e0f1001007ab', 'definer stable search_path=""'),
+  ('public._mi_pedido_compensaciones(uuid,boolean)', 'b61e8c27385721ed619f2153bdbf76c8', 'definer stable search_path=""'),
+  ('public._productos_fecha_con_pedidos()', '28bed0d7f3d131746308d22ad32aa735', 'invoker volatile search_path=""'),
+  ('public._render_aviso_pedido(public.avisos)', '84f2029a1bafccd6b23a448874c9b094', 'definer stable search_path=""'),
+  ('public._revertir_pena_preventa(uuid,date)', '9f24fa8d6a7ac2c04047f4b4cbc224ae', 'definer volatile search_path=""'),
+  ('public._vencer_preventa(uuid,uuid)', '4a4acb41bcd3a2fd876458f44f66a24f', 'definer volatile search_path=""'),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '5cf7c6b4f39f6c1ff663dabef467a7f1', 'definer volatile search_path=""'),
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', '8d7a5f4107c4fe7a8b15ee72fe5cd8f1', 'definer volatile search_path=""'),
+  ('public.cancelar_por_clienta_panel(uuid,text,timestamptz,boolean,text,uuid[])', 'd106bf2b47ec3f6932a189697d47b216', 'definer volatile search_path=""'),
+  ('public.cancelar_solo_preventa_panel(uuid,text,timestamptz,boolean,text,numeric,text,date)', '4e2de36bcd392eabcb41960bc25d8eb5', 'definer volatile search_path=""'),
+  ('public.dar_plazo_nuevo_preventa(uuid,text,text)', '04865e8a75de8596d6732802842c282b', 'definer volatile search_path=""'),
+  ('public.descartar_oferta_retraso(uuid,text,text)', '618e21efb8abd863c859632efbb4691d', 'definer volatile search_path=""'),
+  ('public.disparar_avisos()', '625eb40d73c709fdf05c735c199874d9', 'definer volatile search_path=""'),
+  ('public.paquetes_por_volver()', '23b35aed25c95f0811be7681c6daf5ef', 'definer stable search_path=""'),
+  ('public.registrar_regreso_paquete(uuid,boolean,text)', '1273deeead5ff54fbf4a2041d2aff37d', 'definer volatile search_path=""'),
+  ('public.tareas_hoy()', '834b1668157ff71e2d5a885321a175a1', 'definer stable search_path=""')
+), reales as (
+  select e.*, p.oid, md5(p.prosrc) as md5_real,
+         concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
+                   case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
+                   array_to_string(p.proconfig, ' ')) as atributos_reales
+    from esperadas e
+    left join pg_proc p on p.oid = to_regprocedure(e.firma)
 )
-select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
-  from esperadas e
-  left join pg_proc p on p.oid = to_regprocedure(e.firma)
- where p.oid is null or md5(p.prosrc) <> e.md5
+select firma, case when oid is null then 'falta'
+                   when md5_real <> md5 then 'otra definición'
+                   else 'otros atributos: ' || atributos_reales end as problema
+  from reales
+ where oid is null or md5_real <> md5 or atributos_reales <> atributos
  order by 1;
 ```
 
@@ -1747,7 +1813,7 @@ select public.version_esquema() as version_esquema,
 - De B5-bis T15: en el correo del plazo nuevo, cuando ya no puede subir comprobantes, «Ya no puedes subir comprobantes desde el sitio: mándanos tu comprobante por WhatsApp antes del {fecha nueva}.»; en «Mi pedido» y en el correo del rechazo del saldo sin poder subir, «Ya no puedes subir comprobantes desde el sitio.» seguido del aviso 4 «Siempre» tal cual (con la regla «saldo a favor», sin la frase del plazo nuevo); y en el editor de productos, «Para activar esta preventa necesita una fecha estimada de llegada futura. Como tiene piezas por llegar, cámbiala primero con «Cambiar fecha y avisar» en Preventas (les avisa por correo) y después actívala.» y «Esta preventa ya no tiene piezas por llegar y su fecha estimada ya pasó: recarga la página para poder cambiar la fecha aquí.» (estos dos son para la dueña).
 - De B5-bis T16: en «Mi pedido», cuando se le transfiere una bonificación, «Te enviamos tu bonificación de $X el {fecha}.» (aparte de «Te devolvimos $X el {fecha}.»).
 - De B6 T10 (los detalles de la revisión de B5-bis), para la clienta: en «Cancelaste tu compra», cuando canceló solo la preventa con su paquete en camino, «Lo que pagaste por tu preventa y el envío te lo devolvemos cuando el paquete que ya te habíamos enviado regrese a la tienda, o cuando la paquetería nos confirme que no va a regresar. Entonces te escribimos para que elijas reembolso o saldo a favor.»; en «Mi pedido», con su plazo para cancelar ya terminado y lo de existencia enviado, «Tu plazo para cancelar terminó el {fecha}, al acabar tus días de gracia para pagar el saldo (cláusulas 8.1 y 6.9 de los términos). Si tienes dudas, escríbenos por WhatsApp.»; y la bonificación entregada en efectivo, «Te entregamos tu bonificación de $X el {fecha}.». Para la dueña (panel y editor): «La fecha del aviso no puede ser anterior a la compra.» (`AVISO_ANTERIOR_AL_PEDIDO`), «Este pedido ya no tiene piezas de existencia: lo que corresponde es cancelar todo el pedido. Recarga la página para ver la opción.» (`SIN_EXISTENCIA_VIVA`), «Esta preventa está cancelada y todavía tiene piezas por llegar: no se puede activar con su fecha vencida. Termina de cancelarla en Preventas («Cancelar la preventa a todas», después de revisar sus comprobantes) y luego ponle una fecha futura.», el campo «Cuánto llegó del saldo en total (suma todas sus transferencias)» y la confirmación «El reembolso se ofrece cuando registres que el paquete volvió (o que no volvió) en «Paquete por volver»…».
-- **Cuántos «Avísame» saldrán al encender.** Con la tienda apagada el barrido de `disparar_avisos` no corre; al encender, en menos de 5 minutos (la siguiente corrida de pg_cron) encola a quien sigue sin avisar y ya puede comprar. Antes de encender, cuenta cuántos correos saldrán de golpe (informativa):
+- **Cuántos «Avísame» saldrán al encender.** Con la tienda apagada el barrido de `disparar_avisos` no corre. Al encender, en menos de 5 minutos (la siguiente corrida de pg_cron) empieza a encolar a quien sigue sin avisar y ya puede comprar: a lo más 200 por corrida (B7 T0), y el resto en las corridas siguientes, cada 5 minutos. Antes de encender, cuenta cuántos son (informativa):
 
   ```sql
   select count(*) from public.avisame a where a.avisado_en is null and public._avisame_comprable(a);
@@ -1934,7 +2000,7 @@ select falta from (
 ) x order by 1;
 ```
 
-**b) Todavía no se aplicó.** Esperado: `true | true | false | 0049`.
+**b) Todavía no se aplicó.** Esperado: `true | true | false | 0049 | 20261003004736`.
 
 ```sql
 select to_regprocedure('public.baja_boletin(uuid)') is null as sin_baja_boletin,
@@ -1942,10 +2008,13 @@ select to_regprocedure('public.baja_boletin(uuid)') is null as sin_baja_boletin,
                     where attrelid = 'public.suscriptores'::regclass and attname = 'baja_token'
                       and not attisdropped) as sin_baja_token,
        coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
-       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima,
+       (select max(version) from supabase_migrations.schema_migrations where version !~ '^\d{4}$') as ultima_larga;
 ```
 
-- Si sale `false | false | false | 0050`, la 0050 ya está aplicada: pasa a la verificación.
+Regla «max de 4 dígitos | max de las largas», como en la previa b de la §0045: si `ultima_larga` no es `20261003004736`, **detente** y avisa.
+
+- Si sale `false | false | false | 0050 | 20261003004736`, la 0050 ya está aplicada: pasa a la verificación.
 - Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
 
 **c) La función que la 0050 redefine, como la dejó la cadena.** El md5 **normalizado** (sin espacios, tabuladores ni saltos de línea) del cuerpo de `suscribir_boletin` es el de la 0024. Normalizado, para que no estorbe la deriva de formato de producción. Esperado: **ninguna fila**. Si sale con `otra definición`, alguien la cambió en producción: **detente** y avisa. Con la 0050 ya aplicada sale con `otra definición`.
@@ -2021,18 +2090,26 @@ select e.firma, x.problema
  order by 1, 2;
 ```
 
-**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0050. Esperado: **ninguna fila**.
+**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0050, y sus atributos (como en la §0045). Esperado: **ninguna fila**.
 
 ```sql
-with esperadas(firma, md5) as (values
-  ('public.baja_boletin(uuid)', 'd8a6eb559ae2a81aa143189ee58dc54e'),
-  ('public.pendientes_aviso_privacidad(boolean)', '67912ec1336b710f82cff31f5deda8c0'),
-  ('public.suscribir_boletin(text)', 'c2d31258c7fd12776363f571a6859492')
+with esperadas(firma, md5, atributos) as (values
+  ('public.baja_boletin(uuid)', 'd8a6eb559ae2a81aa143189ee58dc54e', 'definer volatile search_path=""'),
+  ('public.pendientes_aviso_privacidad(boolean)', '67912ec1336b710f82cff31f5deda8c0', 'definer stable search_path=""'),
+  ('public.suscribir_boletin(text)', 'c2d31258c7fd12776363f571a6859492', 'definer volatile search_path=""')
+), reales as (
+  select e.*, p.oid, md5(p.prosrc) as md5_real,
+         concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
+                   case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
+                   array_to_string(p.proconfig, ' ')) as atributos_reales
+    from esperadas e
+    left join pg_proc p on p.oid = to_regprocedure(e.firma)
 )
-select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
-  from esperadas e
-  left join pg_proc p on p.oid = to_regprocedure(e.firma)
- where p.oid is null or md5(p.prosrc) <> e.md5
+select firma, case when oid is null then 'falta'
+                   when md5_real <> md5 then 'otra definición'
+                   else 'otros atributos: ' || atributos_reales end as problema
+  from reales
+ where oid is null or md5_real <> md5 or atributos_reales <> atributos
  order by 1;
 ```
 
@@ -2168,20 +2245,20 @@ La cadena deja la tienda apagada. Esto va después, en este orden. Claude pasa e
    - los datos bancarios, las tarifas y los tiempos de entrega;
    - el país de origen de todos los productos activos.
 6. **Términos y Aviso de privacidad publicados.** El aviso dice «Vigente desde el {fecha que citan los Términos en la cláusula 15.1}». Va sin corchetes y sin la línea de las copias (§0050, «Etapa B»).
-7. **Lecturas antes de encender.** Son de solo lectura y `aplicar-0036.sh encender` las corre desde `encender-antes/`:
+7. **Borrar los datos de prueba,** incluidos los correos de prueba de `suscriptores`, **antes** de encender: el Anexo J de `aplicar-0036.sh encender` pide que no quede nada de demostración a la vista (productos, pedidos ni la CLABE de la semilla). Los pedidos de demostración y de prueba pueden tener que ir antes todavía, antes de la cadena: lo dice la revisión previa del script (arriba, «El script `antes-de-encender.sh`»).
+8. **Lecturas antes de encender.** Son de solo lectura y `aplicar-0036.sh encender` las corre desde `encender-antes/`:
    - `12-aviso.sql`, `select public.pendientes_aviso_privacidad();`: debe dar `{}`.
-   - `13-avisame.sql` (informativa): cuántos correos de «Avísame» saldrán de golpe en los primeros 5 minutos.
+   - `13-avisame.sql` (informativa): cuántos «Avísame» quedan por avisar al encender. No salen todos a la vez: el barrido de `disparar_avisos` corre cada 5 minutos y encola a lo más 200 por corrida (0049, B7 T0); el resto sale en las corridas siguientes.
 
      ```sql
      select count(*) as avisame_al_encender from public.avisame a where a.avisado_en is null and public._avisame_comprable(a);
      ```
 
-8. **`0036_programar_avisos.sql`** (Vault), como dice el runbook de la 0036.
-9. **`bash aplicar-0036.sh encender`.**
+9. **`0036_programar_avisos.sql`** (Vault), como dice el runbook de la 0036.
+10. **`bash aplicar-0036.sh encender`.**
    - Exige las seis verificadas, de `0045-verificada` a `0050-verificada`, y `antes-de-encender-publicada`.
    - Además de las de la 0036, tiene estas compuertas: `productos_sin_pais`, `aviso_privacidad`, `contacto_proveedor` y `festivos`.
    - Sus copias de `0036_activar.sql` y de `invariantes_pedido_confiable.sql` (la versión de la 0048) se volvieron a fijar en B7 T10, con su sha256 en `HUELLAS` y en `ORIGEN.txt`.
-10. **Borrar los datos de prueba,** incluidos los correos de prueba de `suscriptores`.
 11. **Cuando el repositorio vuelva a ser privado y funcione el respaldo con datos (#83):** publicar el aviso con la línea de las copias de seguridad (§0050, D10).
 
 ---
