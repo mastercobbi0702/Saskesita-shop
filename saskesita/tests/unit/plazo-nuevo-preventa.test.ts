@@ -5,14 +5,23 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+/** El fin del plazo nuevo que devuelve la BD: 26 dic 2026, fin del día en la hora del Centro. */
+const VENCE = vi.hoisted(() => "2026-12-27T05:59:59.999Z");
 vi.mock("react", async (o) => ({ ...(await o<typeof import("react")>()), ...(await import("./_arnes-react")).hooks }));
 const dar = vi.hoisted(() =>
   vi.fn(
     async (_e: unknown) =>
-      ({ ok: true, datos: { ok: true, resultado: "plazo_nuevo" } }) as {
+      ({ ok: true, datos: { ok: true, resultado: "plazo_nuevo", vence_en: VENCE, revertida: false } }) as {
         ok: boolean;
         error?: string;
-        datos?: { ok: true; resultado?: string; ya_aplicado?: boolean; monto?: number };
+        datos?: {
+          ok: true;
+          resultado?: string;
+          ya_aplicado?: boolean;
+          monto?: number;
+          vence_en?: string;
+          revertida?: boolean;
+        };
       },
   ),
 );
@@ -22,6 +31,7 @@ vi.mock("@/app/panel/_componentes/confirmacion", () => ({ pedirConfirmacion: con
 
 import { MensajesAccion } from "@/app/panel/_componentes/accion-panel";
 import { PlazoNuevoPreventa } from "@/app/panel/pedidos/[id]/_componentes/plazo-nuevo-preventa";
+import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { boton, buscar, esperar, montar, pulsar, reiniciar, texto } from "./_arnes-react";
 
 type Props = Record<string, unknown>;
@@ -108,8 +118,10 @@ describe("PlazoNuevoPreventa (B5 T8)", () => {
     });
     expect(dar).toHaveBeenCalledWith({ pedidoId: PEDIDO, causa: "fuerza_mayor", nota: NOTA });
     expect(recarga).toHaveBeenCalledOnce();
+    // B5-bis T16 (1): dice hasta qué fecha tiene el plazo nuevo.
+    expect(fechaHoraPanel(VENCE)).toBe("26 dic 2026, 11:59 p.m.");
     expect(Object.values(guardado).at(-1)).toBe(
-      "Listo: si la pieza seguía en la tienda tiene plazo nuevo; si no, le ofrecimos devolverle lo que adelantó.",
+      "Listo: tiene plazo nuevo hasta el 26 dic 2026, 11:59 p.m. y se le avisó por correo.",
     );
   });
 
@@ -143,7 +155,14 @@ describe("PlazoNuevoPreventa (B5 T8)", () => {
   });
 
   /** Da el plazo con la respuesta `datos` de la BD y devuelve lo que se anuncia tras la recarga. */
-  async function anunciado(datos: { ok: true; resultado?: string; ya_aplicado?: boolean; monto?: number }) {
+  async function anunciado(datos: {
+    ok: true;
+    resultado?: string;
+    ya_aplicado?: boolean;
+    monto?: number;
+    vence_en?: string;
+    revertida?: boolean;
+  }) {
     dar.mockResolvedValueOnce({ ok: true, datos });
     let a = seccion({ conPena: true });
     (props(nota(a)).onChange as (e: unknown) => void)({ target: { value: NOTA } });
@@ -164,7 +183,23 @@ describe("PlazoNuevoPreventa (B5 T8)", () => {
     expect(await anunciado({ ok: true, resultado: "devuelto", monto: 0 })).toBe(
       "La pieza ya no estaba y no quedaba nada por devolverle (lo que adelantó ya se le había devuelto u ofrecido): no se le mandó correo.",
     );
+  });
+
+  // B5-bis T16 (1): el aviso tras la recarga dice lo que de verdad pasó.
+  it("con la pena revertida dice que se le volvió a apartar la pieza y hasta qué fecha tiene el plazo nuevo", async () => {
+    expect(await anunciado({ ok: true, resultado: "plazo_nuevo", vence_en: VENCE, revertida: true })).toBe(
+      "Listo: se revirtió la pena y se le volvió a apartar la pieza. Tiene plazo nuevo hasta el 26 dic 2026, 11:59 p.m. y se le avisó por correo.",
+    );
+  });
+
+  it("sin la pieza dice que ya no estaba y cuánto se le ofreció devolver", async () => {
     expect(await anunciado({ ok: true, resultado: "devuelto", monto: 150 })).toBe(
+      "La pieza ya no estaba: no se aplica la pena y se le ofreció devolverle $150.00 de lo que adelantó. Se le avisó por correo para que elija reembolso o saldo a favor.",
+    );
+  });
+
+  it("plazo nuevo sin fecha en la respuesta: el aviso general", async () => {
+    expect(await anunciado({ ok: true, resultado: "plazo_nuevo" })).toBe(
       "Listo: si la pieza seguía en la tienda tiene plazo nuevo; si no, le ofrecimos devolverle lo que adelantó.",
     );
   });

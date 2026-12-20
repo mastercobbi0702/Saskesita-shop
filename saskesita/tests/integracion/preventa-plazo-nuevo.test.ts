@@ -836,7 +836,7 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     );
     const extras = await cargarExtrasPedido(jefa.sb, pedidoId, pagos.map((g) => g.id));
     expect(extras, "el detalle carga sus extras").not.toBeNull();
-    return casoPlazoNuevo({ ...pd, pedido_items, pagos }, extras!.bitacora, extras!.reglaVencimiento);
+    return casoPlazoNuevo({ ...pd, pedido_items, pagos }, extras!.sinPenaPreventa, extras!.reglaVencimiento);
   }
 
   /**

@@ -122,6 +122,11 @@ export interface FilaCompensacion {
   nota: string | null;
   creado_en: string;
   cuenta: { clabe_ultimos4: string | null; titular: string | null; banco: string | null } | null;
+  /**
+   * B5-bis T16 (5): en «Propuestas», los productos de sus renglones, para enlazar a su preventa
+   * (`/panel/preventas/<id>`); vacío en las demás pestañas o si la variante ya no existe.
+   */
+  productos: { id: string; nombre: string }[];
 }
 
 interface CompensacionCruda {
@@ -150,6 +155,7 @@ interface CompensacionCruda {
   entregado_efectivo_en: string | null;
   nota: string | null;
   creado_en: string;
+  pedido_item_ids: string[] | null;
   pedidos: PedidoCrudo | PedidoCrudo[];
   compensacion_cuentas:
     | { clabe_ultimos4: string | null; titular: string | null; banco: string | null }
@@ -162,7 +168,7 @@ const COLUMNAS_COMPENSACION =
   "id, causa, estado, opciones, opcion_elegida, medio_devolucion, monto_de_pago, monto_de_saldo, " +
   "monto_bonificacion, monto_transferir, monto_credito, bono_pct, elegido_en, elegido_por, disponible_desde, " +
   "transferir_antes_de, transferido_en, referencia, ruta_comprobante_transferencia, propuesta_en, reclamado_en, " +
-  `punto_entrega, entregado_efectivo_en, nota, creado_en, pedidos(${PEDIDO}), ` +
+  `punto_entrega, entregado_efectivo_en, nota, creado_en, pedido_item_ids, pedidos(${PEDIDO}), ` +
   "compensacion_cuentas(clabe_ultimos4, titular, banco)";
 
 const ESTADOS_DE: Record<PestanaCompensaciones, EstadoCompensacion[]> = {
@@ -213,7 +219,40 @@ function compensacionDe(c: CompensacionCruda): FilaCompensacion {
     cuenta: cuenta
       ? { clabe_ultimos4: cuenta.clabe_ultimos4, titular: cuenta.titular, banco: cuenta.banco }
       : null,
+    productos: [],
   };
+}
+
+/**
+ * B5-bis T16 (5): el producto de cada renglón de las propuestas (`pedido_items.variante_id` →
+ * `variantes.producto_id`), en una sola consulta. Si falla, las tarjetas enlazan a la lista de Preventas.
+ */
+async function conProductos(
+  sb: SupabaseClient,
+  filas: FilaCompensacion[],
+  crudas: CompensacionCruda[],
+): Promise<FilaCompensacion[]> {
+  const ids = [...new Set(crudas.flatMap((c) => c.pedido_item_ids ?? []))];
+  if (ids.length === 0) return filas;
+  const { data, error } = await sb.from("pedido_items").select("id, producto_nombre, variantes(producto_id)").in("id", ids);
+  if (error || !data) return filas;
+  const productoDe = new Map<string, { id: string; nombre: string }>();
+  for (const r of data as unknown as {
+    id: string;
+    producto_nombre: string;
+    variantes: { producto_id: string } | { producto_id: string }[] | null;
+  }[]) {
+    const v = uno(r.variantes);
+    if (v) productoDe.set(r.id, { id: v.producto_id, nombre: r.producto_nombre });
+  }
+  return filas.map((f, i) => {
+    const productos = new Map<string, { id: string; nombre: string }>();
+    for (const item of crudas[i].pedido_item_ids ?? []) {
+      const pr = productoDe.get(item);
+      if (pr && !productos.has(pr.id)) productos.set(pr.id, pr);
+    }
+    return { ...f, productos: [...productos.values()] };
+  });
 }
 
 export async function cargarCompensaciones(
@@ -234,10 +273,12 @@ export async function cargarCompensaciones(
     .order("id")
     .range(desde, desde + POR_PAGINA_REEMBOLSOS - 1);
   if (error || !data) return { ok: false };
+  const crudas = data as unknown as CompensacionCruda[];
+  const filas = crudas.map(compensacionDe);
   return {
     ok: true,
     total: count ?? data.length,
-    filas: (data as unknown as CompensacionCruda[]).map(compensacionDe),
+    filas: pestana === "propuestas" ? await conProductos(sb, filas, crudas) : filas,
   };
 }
 

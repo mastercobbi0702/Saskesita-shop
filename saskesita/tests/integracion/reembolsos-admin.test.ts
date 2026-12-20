@@ -14,6 +14,7 @@ import {
 } from "@/lib/datos/reembolsos-admin";
 import { anonimo, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { datos, entregar, enviar, pagar, pedir, sql } from "../helpers/compensaciones";
+import { propuestaRetraso } from "../helpers/reembolsos-e2e";
 import { credencialesPresentes } from "../helpers/entorno";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 
@@ -212,5 +213,28 @@ describe.skipIf(!HAY_DB)("cargadores de «Reembolsos y créditos» (3j)", () => 
 
     expect((await cargarDevoluciones(aux.sb, 0, p.id)).ok).toBe(true);
     expect(await cargarDevoluciones(anonimo(), 0, p.id)).toEqual({ ok: false });
+  });
+
+  // B5-bis T16 (5): la tarjeta de la propuesta enlaza a la preventa de su producto (Preventas reparte las
+  // piezas nuevas en orden y la propuesta termina sola). Solo en «Propuestas».
+  it("Propuestas: cada propuesta trae el producto de sus renglones para enlazar a Preventas", async () => {
+    const { p, compensacionId } = await propuestaRetraso(jefa);
+    const [esperado] = await sql<{ id: string; nombre: string }>(
+      `select v.producto_id::text as id, i.producto_nombre as nombre
+         from public.pedido_items i join public.variantes v on v.id = i.variante_id
+        where i.pedido_id = $1`,
+      [p.id],
+    );
+
+    const c = await cargarCompensaciones(jefa.sb, "propuestas", 0, p.id);
+    expect(c).toMatchObject({ ok: true, total: 1 });
+    if (!c.ok) return;
+    expect(c.filas[0].id).toBe(compensacionId);
+    expect(c.filas[0].productos).toEqual([esperado]);
+
+    // Fuera de «Propuestas» no hace falta: no se consulta.
+    const { p: otro } = await cancelarPagado();
+    const e = await cargarCompensaciones(jefa.sb, "esperando-eleccion", 0, otro.id);
+    expect(e.ok && e.filas[0].productos).toEqual([]);
   });
 });

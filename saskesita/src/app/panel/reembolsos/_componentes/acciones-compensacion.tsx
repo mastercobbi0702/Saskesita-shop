@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { PUNTOS_ENTREGA_ACAPULCO } from "@/lib/constantes";
 import {
   cancelarCompensacionAction,
@@ -456,7 +456,22 @@ export function Bonificacion({ pedidoId, causa }: Ids & { causa: string }) {
  * termina sola (registrar_llegada la deja sin efecto con «ya llegó»). El aviso «¡Llegó!» sale cuando
  * llega toda la preventa del pedido (_paso_lista), no con cada renglón.
  */
-export function RegistrarLlegadaPropuesta({ pedidoId }: { pedidoId: string }) {
+export function RegistrarLlegadaPropuesta({
+  pedidoId,
+  productos,
+}: {
+  pedidoId: string;
+  /** B5-bis T16 (5): los productos de sus renglones; vacío si no se pudieron leer (enlaza a la lista). */
+  productos: { id: string; nombre: string }[];
+}) {
+  const destinos =
+    productos.length > 0
+      ? productos.map((p) => ({
+          clave: p.id,
+          href: `/panel/preventas/${p.id}`,
+          rotulo: productos.length > 1 ? `Preventas (${p.nombre})` : "Preventas",
+        }))
+      : [{ clave: "lista", href: "/panel/preventas", rotulo: "Preventas" }];
   return (
     <div className="space-y-2">
       <p className="text-xs text-gris">
@@ -466,6 +481,19 @@ export function RegistrarLlegadaPropuesta({ pedidoId }: { pedidoId: string }) {
       <Link href={`/panel/pedidos/${pedidoId}`} className={`${CLASES.secundario} inline-block`}>
         Registrar la llegada
       </Link>
+      {/* B5-bis T16 (5): registrar_llegada de Preventas reparte en orden y deja la propuesta sin efecto. */}
+      <p className="text-xs text-gris">
+        Si llegaron piezas nuevas, regístralas en{" "}
+        {destinos.map((d, i) => (
+          <Fragment key={d.clave}>
+            {i > 0 ? ", " : null}
+            <Link href={d.href} className="text-dorado-osc underline">
+              {d.rotulo}
+            </Link>
+          </Fragment>
+        ))}
+        ; se reparten en orden y la propuesta termina sola.
+      </p>
     </div>
   );
 }

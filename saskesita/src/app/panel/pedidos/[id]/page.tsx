@@ -188,7 +188,7 @@ export default async function PaginaPedidoDetalle({
   // B5 T8 (B/PV-06; T&C 6.9): «Dar plazo nuevo y avisarle», antes o después de la pena (0049 §PV-06).
   // Después de la pena, solo si el vencimiento retuvo lo adelantado (regla «retener», D9).
   const plazoNuevo = esAdministradora
-    ? casoPlazoNuevo(pedido, extras?.bitacora, extras?.reglaVencimiento ?? null)
+    ? casoPlazoNuevo(pedido, extras?.sinPenaPreventa ?? false, extras?.reglaVencimiento ?? null)
     : null;
 
   return (

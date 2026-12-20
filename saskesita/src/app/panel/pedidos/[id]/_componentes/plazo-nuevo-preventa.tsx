@@ -2,7 +2,9 @@
 
 import { useId, useState } from "react";
 import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
-import { darPlazoNuevoPreventaAction } from "@/lib/datos/acciones-preventa";
+import { fechaHoraPanel } from "@/lib/comprobantes/revision";
+import { darPlazoNuevoPreventaAction, type ResultadoPlazoNuevo } from "@/lib/datos/acciones-preventa";
+import { pesos } from "@/lib/formato";
 
 type Causa = "falla_nuestra" | "fuerza_mayor";
 
@@ -14,14 +16,25 @@ const CAUSAS: { valor: Causa; etiqueta: string }[] = [
 const LISTO = "Listo: si la pieza seguía en la tienda tiene plazo nuevo; si no, le ofrecimos devolverle lo que adelantó.";
 
 /** Lo que se anuncia tras la recarga, según lo que respondió `dar_plazo_nuevo_preventa`. */
-function avisoDe(r: { ok: boolean; datos?: { resultado?: string; ya_aplicado?: boolean; monto?: number } }): string {
-  if (r.datos?.ya_aplicado) return "Ya se le había ofrecido devolverle lo que adelantó: no cambió nada.";
-  if (r.datos?.resultado === "sin_cambio") {
+function avisoDe(r: { ok: boolean; datos?: Partial<ResultadoPlazoNuevo> }): string {
+  const d = r.datos;
+  if (d?.ya_aplicado) return "Ya se le había ofrecido devolverle lo que adelantó: no cambió nada.";
+  if (d?.resultado === "sin_cambio") {
     return "Su plazo ya terminaba después del plazo nuevo: no se cambió nada ni se le avisó.";
   }
-  // Sin pieza y con todo lo adelantado ya devuelto u ofrecido: la BD no crea compensación ni aviso.
-  if (r.datos?.resultado === "devuelto" && Number(r.datos.monto ?? 0) <= 0) {
-    return "La pieza ya no estaba y no quedaba nada por devolverle (lo que adelantó ya se le había devuelto u ofrecido): no se le mandó correo.";
+  if (d?.resultado === "devuelto") {
+    const monto = Number(d.monto ?? 0);
+    // Sin pieza y con todo lo adelantado ya devuelto u ofrecido: la BD no crea compensación ni aviso.
+    if (monto <= 0) {
+      return "La pieza ya no estaba y no quedaba nada por devolverle (lo que adelantó ya se le había devuelto u ofrecido): no se le mandó correo.";
+    }
+    // B5-bis T16 (1): sin la pieza, la compensación «no_liquidado» por lo adelantado.
+    return `La pieza ya no estaba: no se aplica la pena y se le ofreció devolverle ${pesos(monto)} de lo que adelantó. Se le avisó por correo para que elija reembolso o saldo a favor.`;
+  }
+  // B5-bis T16 (1): hasta qué fecha (vence_en) y, si se revirtió la pena, que la pieza se volvió a apartar.
+  if (d?.resultado === "plazo_nuevo" && d.vence_en) {
+    const hasta = `plazo nuevo hasta el ${fechaHoraPanel(d.vence_en)} y se le avisó por correo.`;
+    return d.revertida ? `Listo: se revirtió la pena y se le volvió a apartar la pieza. Tiene ${hasta}` : `Listo: tiene ${hasta}`;
   }
   return LISTO;
 }

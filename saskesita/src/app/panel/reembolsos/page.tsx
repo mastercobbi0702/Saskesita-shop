@@ -232,7 +232,9 @@ function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos
       );
     case "propuesta":
       // B5 T1 (T&C 6.12): no se descarta; termina sola al registrar la llegada.
-      return pestana === "propuestas" ? <RegistrarLlegadaPropuesta pedidoId={ids.pedidoId} /> : null;
+      return pestana === "propuestas" ? (
+        <RegistrarLlegadaPropuesta pedidoId={ids.pedidoId} productos={fila.productos} />
+      ) : null;
     default:
       return null;
   }

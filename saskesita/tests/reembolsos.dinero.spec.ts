@@ -180,6 +180,20 @@ test.describe("E2E · Reembolsos y créditos", () => {
     await expect(tarjeta.getByRole("combobox")).toHaveCount(0);
     const enlace = tarjeta.getByRole("link", { name: "Registrar la llegada" });
     await expect(enlace).toHaveAttribute("href", `/panel/pedidos/${p.id}`);
+    // B5-bis T16 (5): si llegaron piezas nuevas, se registran en la preventa de su producto.
+    const [{ producto }] = await sql<{ producto: string }>(
+      `select v.producto_id::text as producto
+         from public.pedido_items i join public.variantes v on v.id = i.variante_id
+        where i.pedido_id = $1`,
+      [p.id],
+    );
+    await expect(tarjeta).toContainText(
+      "Si llegaron piezas nuevas, regístralas en Preventas; se reparten en orden y la propuesta termina sola.",
+    );
+    await expect(tarjeta.getByRole("link", { name: "Preventas", exact: true })).toHaveAttribute(
+      "href",
+      `/panel/preventas/${producto}`,
+    );
 
     await enlace.click();
     await expect(page).toHaveURL(new RegExp(`/panel/pedidos/${p.id}$`));

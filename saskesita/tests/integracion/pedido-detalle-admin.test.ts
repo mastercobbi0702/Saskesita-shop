@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cargarExtrasPedido, estadoAviso, resumirAccesos } from "@/lib/datos/pedido-detalle-admin";
 import { admin, anonimo, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { conComprobante } from "../helpers/pedido-confiable";
+import { conComprobante, consultaPg } from "../helpers/pedido-confiable";
 import { pedir } from "../helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
 
@@ -15,10 +15,12 @@ const hay = credencialesPresentes();
 
 describe.skipIf(!hay)("cargador del detalle del pedido (3i)", () => {
   let aux: UsuarioPrueba;
+  let jefa: UsuarioPrueba;
 
   beforeAll(async () => {
     await asegurarConfig();
     aux = await crearAdmin("auxiliar");
+    jefa = await crearAdmin("administradora");
   }, 60_000);
 
   afterAll(async () => {
@@ -49,5 +51,37 @@ describe.skipIf(!hay)("cargador del detalle del pedido (3i)", () => {
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     expect(await cargarExtrasPedido(anonimo(), p.id, [p.pagoId])).toBeNull();
     expect(await resumirAccesos(null, p.id)).toBeNull();
+  });
+
+  // B5-bis T16 (2): «Dar plazo nuevo y avisarle» deja de ofrecerse con SIN_PENA_PREVENTA del saldo, que
+  // se lee aparte: en las 50 entradas más recientes de la bitácora podía quedar fuera.
+  it("lee SIN_PENA_PREVENTA del saldo aparte, aunque quede fuera de las 50 entradas de la bitácora", async () => {
+    const v = await crearVariante({ precio: 420, stock: 3 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    const otro = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await consultaPg(
+      `insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues, creado_en)
+       values ('pagos', $1, 'SIN_PENA_PREVENTA', '{}'::jsonb, '{"causa":"falla_nuestra","nota":"prueba T16","monto":0}'::jsonb,
+               now() - interval '2 days')`,
+      [p.pagoId],
+    );
+    // 55 entradas más nuevas del pedido: la de SIN_PENA_PREVENTA queda fuera de las 50 que trae la bitácora.
+    await consultaPg(
+      `insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues, creado_en)
+       select 'pedidos', $1, 'PRUEBA_T16', null, null, now() - make_interval(mins => g)
+         from generate_series(1, 55) g`,
+      [p.id],
+    );
+
+    const extras = await cargarExtrasPedido(jefa.sb, p.id, [p.pagoId]);
+    expect(extras).not.toBeNull();
+    expect(extras!.bitacora).toHaveLength(50);
+    expect(extras!.bitacora.some((e) => e.accion === "SIN_PENA_PREVENTA")).toBe(false);
+    expect(extras!.sinPenaPreventa).toBe(true);
+
+    const sin = await cargarExtrasPedido(jefa.sb, otro.id, [otro.pagoId]);
+    expect(sin!.sinPenaPreventa).toBe(false);
+    // Sin pagos tampoco (el uuid que nunca existe evita un `.in()` vacío).
+    expect((await cargarExtrasPedido(jefa.sb, otro.id, []))!.sinPenaPreventa).toBe(false);
   });
 });

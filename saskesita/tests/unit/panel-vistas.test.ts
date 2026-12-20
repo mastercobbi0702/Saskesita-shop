@@ -100,6 +100,7 @@ import {
   MarcarTransferido,
   Reabrir,
   RegistrarEleccion,
+  RegistrarLlegadaPropuesta,
 } from "@/app/panel/reembolsos/_componentes/acciones-compensacion";
 import { RegistrarBonificacion } from "@/app/panel/pedidos/[id]/_componentes/registrar-bonificacion";
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
@@ -1278,6 +1279,59 @@ describe("CancelarPedido · cancelar solo la preventa (B5-bis T14; T&C 8.2, 8.3 
     expect(boton(a, SOLO_PREVENTA)).toBeUndefined();
   });
 
+  // B5-bis T16 (4): con un comprobante en revisión y lo de existencia fuera, la ficha dice qué usar.
+  describe("con un comprobante en revisión y lo de existencia fuera, dice que use «Cancelar solo la preventa» (B5-bis T16)", () => {
+    const LUEGO =
+      "Lo de existencia ya salió: si la clienta pidió cancelar solo la preventa, revisa primero ese comprobante y luego usa «Cancelar solo la preventa (la clienta lo pidió)».";
+    const LA_ADMINISTRADORA =
+      "Lo de existencia ya salió: si la clienta pidió cancelar solo la preventa, la administradora lo registra aquí con «Cancelar solo la preventa (la clienta lo pidió)» y lo que llegó del saldo.";
+
+    it("otro comprobante (no el del saldo): primero se revisa y luego se usa la acción", () => {
+      for (const esAdministradora of [true, false]) {
+        reiniciar();
+        const a = montar(CancelarPedido, { ...base, esAdministradora, rondaEnRevision: true, saldoEnRevision: null });
+        expect(texto(a)).toContain("Hay un comprobante por revisar");
+        expect(texto(a)).toContain(LUEGO);
+      }
+    });
+
+    it("también con lo de existencia ya entregado", () => {
+      const a = montar(CancelarPedido, { ...base, existencia: "entregada", rondaEnRevision: true, saldoEnRevision: null });
+      expect(texto(a)).toContain(LUEGO);
+    });
+
+    it("el del saldo, a la auxiliar: lo registra la administradora", () => {
+      const a = montar(CancelarPedido, { ...base, esAdministradora: false, rondaEnRevision: true, saldoEnRevision: 50 });
+      expect(texto(a)).toContain(LA_ADMINISTRADORA);
+      expect(texto(a)).not.toContain(LUEGO);
+    });
+
+    it("el del saldo, a la administradora: el botón, sin repetir el texto", () => {
+      const a = montar(CancelarPedido, { ...base, rondaEnRevision: true, saldoEnRevision: 50 });
+      expect(boton(a, SOLO_PREVENTA)).toBeDefined();
+      expect(texto(a)).not.toContain(LUEGO);
+      expect(texto(a)).not.toContain(LA_ADMINISTRADORA);
+    });
+
+    it("el paquete de la preventa en camino (7.4): la acción es de la administradora", () => {
+      const p = { ...base, existencia: null, enCamino: true, paqueteDeLaPreventa: true, rondaEnRevision: true, saldoEnRevision: null };
+      expect(texto(montar(CancelarPedido, p))).toContain(LUEGO);
+      reiniciar();
+      expect(texto(montar(CancelarPedido, { ...p, esAdministradora: false }))).toContain(
+        "Lo de existencia ya salió: si la clienta pidió cancelar solo la preventa, revisa primero ese comprobante y luego la administradora usa «Cancelar solo la preventa (la clienta lo pidió)».",
+      );
+    });
+
+    it("sin lo de existencia fuera, o sin preventa viva, no lo dice", () => {
+      const sinFuera = montar(CancelarPedido, { ...base, existencia: null, rondaEnRevision: true, saldoEnRevision: null });
+      expect(texto(sinFuera)).toContain("Hay un comprobante por revisar");
+      expect(texto(sinFuera)).not.toContain("Lo de existencia ya salió");
+      reiniciar();
+      const sinPreventa = montar(CancelarPedido, { ...base, preventaIds: [], rondaEnRevision: true, saldoEnRevision: null });
+      expect(texto(sinPreventa)).not.toContain("Lo de existencia ya salió");
+    });
+  });
+
   it("paquete de la preventa en camino (7.4): solo la administradora, y el inventario vuelve con «Paquete por volver»", () => {
     const p = { ...base, existencia: null, enCamino: true, paqueteDeLaPreventa: true };
     const a = abrir(p);
@@ -1758,6 +1812,46 @@ describe("Bonificacion en «Reembolsos y créditos» · enlace al pedido (B4 T9)
   it("otra causa enlaza sin supuesto; una bonificación no enlaza a otra", () => {
     expect(props(enlace("revocacion")).href).toBe("/panel/pedidos/p1#bonificacion");
     expect(montar(Bonificacion, { compensacionId: "c1", pedidoId: "p1", causa: "bonificacion" })).toBeNull();
+  });
+});
+
+// B5-bis T16 (5): la propuesta de retraso también termina sola si llegan piezas nuevas (Preventas reparte
+// en orden con registrar_llegada); el enlace lleva a la preventa de ese producto.
+describe("RegistrarLlegadaPropuesta · piezas nuevas en Preventas (B5-bis T16)", () => {
+  const FRASE = "Si llegaron piezas nuevas, regístralas en Preventas; se reparten en orden y la propuesta termina sola.";
+  const enlaces = (a: unknown) =>
+    buscar(a, (n) => typeof n.props?.href === "string").map((n) => [props(n).href, texto(n)]);
+
+  it("con un producto: la frase y el enlace a /panel/preventas/<producto_id>; sigue «Registrar la llegada»", () => {
+    const a = montar(RegistrarLlegadaPropuesta, { pedidoId: "p1", productos: [{ id: "pr1", nombre: "Peluche Saske" }] });
+    expect(texto(a)).toContain(FRASE);
+    expect(enlaces(a)).toEqual([
+      ["/panel/pedidos/p1", "Registrar la llegada"],
+      ["/panel/preventas/pr1", "Preventas"],
+    ]);
+  });
+
+  it("con dos productos: un enlace por producto, con su nombre", () => {
+    const a = montar(RegistrarLlegadaPropuesta, {
+      pedidoId: "p1",
+      productos: [
+        { id: "pr1", nombre: "Peluche Saske" },
+        { id: "pr2", nombre: "Llavero Mushi" },
+      ],
+    });
+    expect(texto(a)).toContain(
+      "Si llegaron piezas nuevas, regístralas en Preventas (Peluche Saske), Preventas (Llavero Mushi); se reparten en orden y la propuesta termina sola.",
+    );
+    expect(enlaces(a).slice(1)).toEqual([
+      ["/panel/preventas/pr1", "Preventas (Peluche Saske)"],
+      ["/panel/preventas/pr2", "Preventas (Llavero Mushi)"],
+    ]);
+  });
+
+  it("sin el producto (la variante ya no existe): la frase con el enlace a la lista de Preventas", () => {
+    const a = montar(RegistrarLlegadaPropuesta, { pedidoId: "p1", productos: [] });
+    expect(texto(a)).toContain(FRASE);
+    expect(enlaces(a)[1]).toEqual(["/panel/preventas", "Preventas"]);
   });
 });
 

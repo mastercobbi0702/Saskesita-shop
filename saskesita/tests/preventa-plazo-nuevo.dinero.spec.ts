@@ -32,12 +32,21 @@ import {
   vencerUno,
 } from "./helpers/preventas-bd";
 import { asegurarConfig, limpiarTodo } from "./helpers/siembra";
+import { formatearInstante } from "../src/lib/fechas";
 
 test.use({ storageState: ESTADO_SESION });
 
 const SECCION = "Plazo nuevo para pagar el saldo";
 const BOTON = "Dar plazo nuevo y avisarle";
-const LISTO = "Listo: si la pieza seguía en la tienda tiene plazo nuevo; si no, le ofrecimos devolverle lo que adelantó.";
+/** El fin del plazo nuevo como lo escribe el aviso del panel (`fechaHoraPanel`, hora del Centro). */
+const fechaPanel = (instante: Date) =>
+  formatearInstante(instante.toISOString(), {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 const NOTA = "El sitio no le dejó subir su comprobante";
 /** precio 1000 con anticipo del 50 % (crearPreventaProducto). */
 const ANTICIPO = 500;
@@ -126,8 +135,8 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
    * copia oculta del encabezado con su propio `[data-aviso-recarga]` vacío; luego se espera a que
    * asiente (como el `goto` de fixtures.ts), para que los demás selectores no vean dos copias.
    */
-  async function avisoTrasRecarga(page: Page) {
-    await expect(page.locator("[data-aviso-recarga]").filter({ hasText: LISTO })).toHaveText(LISTO, {
+  async function avisoTrasRecarga(page: Page, aviso: string) {
+    await expect(page.locator("[data-aviso-recarga]").filter({ hasText: aviso })).toHaveText(aviso, {
       timeout: 30_000,
     });
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
@@ -174,8 +183,11 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
     await s.getByLabel("¿Qué pasó? (queda en la bitácora)").fill(NOTA);
     await s.getByRole("button", { name: BOTON }).click();
 
-    // Tras la recarga: el aviso del panel y el pedido sigue en preventa.
-    await avisoTrasRecarga(page);
+    // Tras la recarga: el aviso del panel (B5-bis T16: hasta qué fecha) y el pedido sigue en preventa.
+    await avisoTrasRecarga(
+      page,
+      `Listo: tiene plazo nuevo hasta el ${fechaPanel(new Date(await finDeDiaEnSiete()))} y se le avisó por correo.`,
+    );
     await expect(insignia(page, x.p.numero).getByText("Preventa", { exact: true })).toBeVisible();
 
     const g = await saldoDe(x.pago);
@@ -209,7 +221,13 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
 
     await darPlazoNuevo(page, /Caso fortuito o fuerza mayor/, "Se revierte la pena");
 
-    await avisoTrasRecarga(page);
+    // B5-bis T16 (1): que se le volvió a apartar la pieza y hasta qué fecha.
+    await avisoTrasRecarga(
+      page,
+      `Listo: se revirtió la pena y se le volvió a apartar la pieza. Tiene plazo nuevo hasta el ${fechaPanel(
+        new Date(await finDeDiaEnSiete()),
+      )} y se le avisó por correo.`,
+    );
     await expect(insignia(page, x.p.numero).getByText("Preventa", { exact: true })).toBeVisible();
     await expect(page.getByText("Cancelado · no se liquidó el saldo a tiempo")).toHaveCount(0);
 
@@ -239,7 +257,11 @@ test.describe("E2E · B5 T9: «Dar plazo nuevo y avisarle» por pantalla (B/PV-0
     await page.goto(`/panel/pedidos/${x.p.id}`);
     await darPlazoNuevo(page, /Falla nuestra/, "le ofrecemos devolverle todo lo que adelantó");
 
-    await avisoTrasRecarga(page);
+    // B5-bis T16 (1): que la pieza ya no estaba y cuánto se le ofreció devolver.
+    await avisoTrasRecarga(
+      page,
+      "La pieza ya no estaba: no se aplica la pena y se le ofreció devolverle $500.00 de lo que adelantó. Se le avisó por correo para que elija reembolso o saldo a favor.",
+    );
     await expect(insignia(page, x.p.numero).getByText("Cancelado", { exact: true })).toBeVisible();
     // Ya se le ofreció devolver lo adelantado: el detalle deja de ofrecer el plazo nuevo.
     await expect(seccion(page)).toHaveCount(0);

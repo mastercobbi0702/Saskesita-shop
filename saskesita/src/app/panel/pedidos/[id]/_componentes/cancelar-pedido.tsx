@@ -54,6 +54,10 @@ const SE_DEVUELVE_PREVENTA =
 const QUEDA_EXISTENCIA = "Lo de existencia se queda con ella.";
 const PREVENTA_POR_VOLVER =
   "El inventario de la preventa se repone cuando el paquete vuelva y lo registres en «Paquete por volver».";
+// B5-bis T16 (4): con un comprobante en revisión y lo de existencia fuera, qué usar si la clienta lo pidió.
+const SOLO_PREVENTA_TRAS_REVISAR = (quien: string) =>
+  `Lo de existencia ya salió: si la clienta pidió cancelar solo la preventa, revisa primero ese comprobante y luego ${quien} «${SOLO_PREVENTA}».`;
+const SOLO_PREVENTA_LA_ADMINISTRADORA = `Lo de existencia ya salió: si la clienta pidió cancelar solo la preventa, la administradora lo registra aquí con «${SOLO_PREVENTA}» y lo que llegó del saldo.`;
 
 /** «AAAA-MM-DDThh:mm» de este minuto en la hora del navegador (para un `datetime-local`). */
 export function ahoraLocal(): string {
@@ -146,6 +150,8 @@ export function CancelarPedido({
   const hayPreventa = preventaIds.length > 0;
   // B5-bis T14: con el comprobante del saldo en revisión solo la administradora (registra lo que llegó).
   const conComprobante = rondaEnRevision && saldoEnRevision !== null && hayPreventa && esAdministradora;
+  // B5-bis T16 (4): lo de existencia fuera (salió aparte, o va o vuelve solo el paquete de la preventa).
+  const existenciaFueraConPreventa = hayPreventa && (existencia !== null || (enCamino && paqueteDeLaPreventa));
 
   if (rondaEnRevision && !(conComprobante && modo === "preventa")) {
     return (
@@ -166,6 +172,12 @@ export function CancelarPedido({
               {SOLO_PREVENTA}
             </button>
           </>
+        ) : existenciaFueraConPreventa ? (
+          <p className="text-xs text-gris">
+            {saldoEnRevision !== null
+              ? SOLO_PREVENTA_LA_ADMINISTRADORA
+              : SOLO_PREVENTA_TRAS_REVISAR(enCamino && !esAdministradora ? "la administradora usa" : "usa")}
+          </p>
         ) : null}
       </div>
     );

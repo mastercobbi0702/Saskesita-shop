@@ -108,6 +108,29 @@ describe("resumenBitacora", () => {
     ).toBe("Se anuló la devolución de $120.50 de lo que ya había llegado: el pago se completó");
   });
 
+  // B5-bis T16 (3): al revertir la pena (_revertir_pena_preventa, 0049) no es que el pago se completara:
+  // lo que llegó del saldo vuelve a contar para el saldo de la preventa.
+  it("B5-bis T16: la anulación al revertir la pena dice que ese dinero vuelve a contar para el saldo", () => {
+    const anular = (datos_antes: Record<string, unknown>, datos_despues: Record<string, unknown>) =>
+      resumenBitacora({ ...e, tabla: "pedidos", accion: "ANULAR_RECIBIDO", datos_antes, datos_despues });
+    expect(
+      anular(
+        { compensaciones: [{ compensacion_id: "k1", estado: "por_transferir", monto: 300 }] },
+        { pago_id: "p1", revertida: true, plazo_nuevo: false },
+      ),
+    ).toBe(
+      "Se anuló la devolución de $300.00 de lo que ya había llegado: se revirtió la pena y ese dinero vuelve a contar para el saldo · Estaba por transferir: no se transfiere",
+    );
+    expect(
+      anular(
+        { compensaciones: [{ compensacion_id: "k1", estado: "esperando_eleccion", monto: 80 }] },
+        { pago_id: "p1", revertida: true, plazo_nuevo: true },
+      ),
+    ).toBe(
+      "Se anuló la devolución de $80.00 de lo que ya había llegado: se revirtió la pena (plazo nuevo) y ese dinero vuelve a contar para el saldo",
+    );
+  });
+
   // B5-bis T14 (T&C 8.2, 8.3 y 7.4): «Cancelar solo la preventa (la clienta lo pidió)», con la constancia.
   it("B5-bis T14: cancelar solo la preventa dice en qué momento, cuántos renglones y la constancia", () => {
     const solo = (datos_despues: Record<string, unknown>) =>
@@ -346,14 +369,14 @@ describe("casoPlazoNuevo (B5 T8)", () => {
 
   it("después de la pena: saldo cerrado por la preventa vencida (o el mixto) y un renglón no liquidado", () => {
     expect(
-      casoPlazoNuevo(pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, vencido(), "no_liquidado"), [], R),
+      casoPlazoNuevo(pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, vencido(), "no_liquidado"), false, R),
     ).toEqual({ conPena: true });
-    expect(casoPlazoNuevo(pedido({ estado: "pagado" }, vencido("mixto_vencido"), "no_liquidado"), [], R)).toEqual({
+    expect(casoPlazoNuevo(pedido({ estado: "pagado" }, vencido("mixto_vencido"), "no_liquidado"), false, R)).toEqual({
       conPena: true,
     });
     // Sin renglón no liquidado, o cerrado por otra causa: no.
-    expect(casoPlazoNuevo(pedido({ estado: "cancelado" }, vencido(), "proveedor"), [], R)).toBeNull();
-    expect(casoPlazoNuevo(pedido({ estado: "cancelado" }, vencido("plazo"), "no_liquidado"), [], R)).toBeNull();
+    expect(casoPlazoNuevo(pedido({ estado: "cancelado" }, vencido(), "proveedor"), false, R)).toBeNull();
+    expect(casoPlazoNuevo(pedido({ estado: "cancelado" }, vencido("plazo"), "no_liquidado"), false, R)).toBeNull();
   });
 
   it("con la regla «saldo a favor» (la de omisión) o sin el aviso del vencimiento no hubo pena: no (SIN_PENA, D9)", () => {
@@ -361,22 +384,22 @@ describe("casoPlazoNuevo (B5 T8)", () => {
     const tardia = pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, [anticipo, saldo()], "no_liquidado");
     const mixto = pedido({ estado: "pagado" }, vencido("mixto_vencido"), "no_liquidado");
     for (const p of [vencida, tardia, mixto]) {
-      expect(casoPlazoNuevo(p, [], "saldo_a_favor")).toBeNull();
-      expect(casoPlazoNuevo(p, [], null)).toBeNull();
+      expect(casoPlazoNuevo(p, false, "saldo_a_favor")).toBeNull();
+      expect(casoPlazoNuevo(p, false, null)).toBeNull();
       expect(casoPlazoNuevo(p)).toBeNull();
     }
     // Antes de la pena la regla no importa: todavía no se aplicó ninguna.
-    expect(casoPlazoNuevo(pedido(), [], "saldo_a_favor")).toEqual({ conPena: false });
+    expect(casoPlazoNuevo(pedido(), false, "saldo_a_favor")).toEqual({ conPena: false });
   });
 
   it("tardío: el panel reabrió el saldo (o lo registró y compensó) con el pedido cancelado por la preventa vencida", () => {
     const tardio = (s: ReturnType<typeof saldo>) =>
-      casoPlazoNuevo(pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, [anticipo, s], "no_liquidado"), [], R);
+      casoPlazoNuevo(pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, [anticipo, s], "no_liquidado"), false, R);
     expect(tardio(saldo())).toEqual({ conPena: true });
     expect(tardio(saldo({ estado: "aprobado" }))).toEqual({ conPena: true });
     // Cancelado por otra causa no es la pena de la preventa.
     expect(
-      casoPlazoNuevo(pedido({ estado: "cancelado", cancelado_origen: "plazo" }, [anticipo, saldo()], "no_liquidado"), [], R),
+      casoPlazoNuevo(pedido({ estado: "cancelado", cancelado_origen: "plazo" }, [anticipo, saldo()], "no_liquidado"), false, R),
     ).toBeNull();
   });
 
@@ -385,10 +408,12 @@ describe("casoPlazoNuevo (B5 T8)", () => {
     expect(casoPlazoNuevo(pedido({}, [saldo(), viejo, anticipo]))).toEqual({ conPena: false });
   });
 
-  it("si ya se le ofreció devolver lo adelantado (SIN_PENA_PREVENTA en la bitácora), ya no", () => {
+  // B5-bis T16 (2): SIN_PENA_PREVENTA del saldo se lee aparte (cargarExtrasPedido.sinPenaPreventa), no
+  // en las 50 entradas de la bitácora, donde podía quedar fuera.
+  it("si ya se le ofreció devolver lo adelantado (SIN_PENA_PREVENTA del saldo, leído aparte), ya no", () => {
     const p = pedido({ estado: "cancelado", cancelado_origen: "preventa_vencida" }, vencido(), "no_liquidado");
-    expect(casoPlazoNuevo(p, [{ accion: "PLAZO_NUEVO_PREVENTA" }], R)).toEqual({ conPena: true });
-    expect(casoPlazoNuevo(p, [{ accion: "SIN_PENA_PREVENTA" }], R)).toBeNull();
+    expect(casoPlazoNuevo(p, false, R)).toEqual({ conPena: true });
+    expect(casoPlazoNuevo(p, true, R)).toBeNull();
   });
 });
 
@@ -410,7 +435,24 @@ describe("resumenBitacora · plazo nuevo de una preventa (B5 T8)", () => {
         datos_antes: null,
         datos_despues: { causa: "fuerza_mayor", nota: "Huracán", revertida: true },
       }),
-    ).toBe("Plazo nuevo para pagar el saldo (caso fortuito o fuerza mayor) · se revirtió la pena · Nota: Huracán");
+    ).toBe(
+      "Plazo nuevo para pagar el saldo (caso fortuito o fuerza mayor) · se revirtió la pena y se le volvió a apartar la pieza · Nota: Huracán",
+    );
+  });
+
+  // B5-bis T16 (3): con la fecha del plazo nuevo (datos_despues.vence_en, como la escribe la 0049).
+  it("PLAZO_NUEVO_PREVENTA dice hasta qué fecha, y que se le volvió a apartar la pieza", () => {
+    const vence = "2026-12-27T05:59:59.999Z";
+    expect(
+      resumenBitacora({
+        ...e,
+        accion: "PLAZO_NUEVO_PREVENTA",
+        datos_antes: { vence_en: "2026-12-10T05:59:59Z", cerrado_motivo: "preventa_vencida", tardio: false },
+        datos_despues: { vence_en: vence, causa: "falla_nuestra", nota: "No le dejó subir el comprobante", revertida: true },
+      }),
+    ).toBe(
+      `Plazo nuevo para pagar el saldo hasta el ${fechaHoraPanel(vence)} (falla nuestra) · se revirtió la pena y se le volvió a apartar la pieza · Nota: No le dejó subir el comprobante`,
+    );
   });
 
   it("SIN_PENA_PREVENTA dice que se ofreció devolver lo adelantado, con el monto y la nota", () => {

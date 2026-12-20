@@ -293,6 +293,26 @@ describe.skipIf(!HAY_DB)("registrar_bonificacion_pedido (0048 §5, C/H5)", () =>
     expect(Number(n)).toBe(0);
   });
 
+  // B5-bis T16 (6): «Mi pedido» dice «Te enviamos tu bonificación de $… el …» (LoQueSigue) con lo que
+  // trae mi_pedido de la bonificación ya transferida: su causa, el monto y el día de la transferencia.
+  it("ya transferida, mi_pedido la trae con causa, monto transferido y fecha para «Te enviamos tu bonificación»", async () => {
+    const p = await entregado();
+    const { compensacion_id: id } = datos<Registro>(await bonificar(p, { monto: 100 }));
+    datos(await reembolsoPorWhatsApp(id));
+    await transferir(id);
+    const [{ transferido_en }] = await sql<{ transferido_en: Date }>(
+      "select transferido_en from public.compensaciones where id = $1",
+      [id],
+    );
+
+    const mi = datos<{ compensaciones: { id: string; causa: string; estado: string; monto_transferir: number; transferido_en: string }[] }>(
+      await DB.rpc("mi_pedido", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+    );
+    const c = mi.compensaciones.find((x) => x.id === id);
+    expect(c).toMatchObject({ causa: "bonificacion", estado: "transferido", monto_transferir: 100 });
+    expect(new Date(c!.transferido_en).getTime()).toBe(transferido_en.getTime());
+  });
+
   it("transferida, no choca con el tope; la devolución total después devuelve TODO lo pagado e I7 sigue cuadrada", async () => {
     const p = await entregado();
     const { r: R } = await bolsa(p.id);

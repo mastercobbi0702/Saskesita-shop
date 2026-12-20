@@ -513,6 +513,46 @@ describe("«Lo que sigue» · ¿Prefieres saldo a favor? (B4 T7)", () => {
         expect(cancelado([c]), `${c.causa}/${c.estado}`).not.toContain("Te devolvimos");
     });
   });
+
+  // B5-bis T16 (6): la bonificación ya transferida (T&C 9.4) se dice aparte: no es una devolución.
+  describe("bonificación ya transferida: «Te enviamos tu bonificación de $… el …»", () => {
+    const transferido = () =>
+      comp({ estado: "transferido", monto_transferir: 410, transferido_en: "2026-12-19T18:00:00Z" });
+    const bonificacion = (extra: Partial<CompensacionMiPedido> = {}) =>
+      comp({
+        causa: "bonificacion",
+        estado: "transferido",
+        monto_de_pago: 120,
+        monto_transferir: 120,
+        transferido_en: "2026-12-20T03:00:00Z",
+        ...extra,
+      });
+
+    it("dice cuánto y qué día (hora del Centro), sin «Te devolvimos»", () => {
+      const h = html({ estado: "entregado", paso: "entregado", compensaciones: [bonificacion()] });
+      expect(h).toContain("Te enviamos tu bonificación de $120.00 el 19 de diciembre de 2026.");
+      expect(h).not.toContain("Te devolvimos");
+    });
+
+    it("separado de la devolución del mismo pedido: una línea para cada una", () => {
+      const h = cancelado([transferido(), bonificacion({ id: "c2" })]);
+      expect(h).toContain("Te devolvimos $410.00 el 19 de diciembre de 2026.");
+      expect(h).toContain("Te enviamos tu bonificación de $120.00 el 19 de diciembre de 2026.");
+      expect(h).not.toContain("Te devolvimos $120.00");
+    });
+
+    it("por transferir, en saldo a favor o sin datos: no lo dice", () => {
+      for (const c of [
+        bonificacion({ estado: "por_transferir" }),
+        bonificacion({ estado: "credito_emitido" }),
+        bonificacion({ transferido_en: null }),
+        bonificacion({ monto_transferir: null }),
+      ])
+        expect(cancelado([c]), `${c.estado}/${c.transferido_en}/${c.monto_transferir}`).not.toContain(
+          "Te enviamos tu bonificación",
+        );
+    });
+  });
 });
 
 // B4 T10 (C/H8; T&C 8.1 y 8.2, D12 y D13): en un mixto atrasado lo de existencia ya salió y el

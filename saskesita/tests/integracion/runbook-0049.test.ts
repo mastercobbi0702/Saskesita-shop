@@ -165,6 +165,15 @@ const porFirma = <T extends { firma: string }>(filas: T[]) =>
 const otraDefinicion = (firmas: string[]) =>
   porFirma(firmas.map((firma) => ({ firma, problema: "otra definición" })));
 
+// B5-bis T16 (7): el punto 8 de «Qué toca en producción» de B5 (plan maestro), en el runbook. Solo texto.
+describe("Runbook §0049 · datos que migrar", () => {
+  it("dice que no hay datos que migrar y cuándo salen los «Avísame» pendientes de productos inactivos", () => {
+    expect(seccion0049()).toContain(
+      "No hay datos que migrar. Los «Avísame» pendientes de productos inactivos salen cuando la dueña reactive el producto o la variante (`trg_productos_avisame`, `trg_variantes_avisame`); con la tienda apagada quedan descartados (`inactivo`).",
+    );
+  });
+});
+
 describe.skipIf(!credencialesPresentes())(
   "Runbook §0049 · previas y verificación",
   () => {
