@@ -198,7 +198,9 @@ function CancelarODevolver({
   const hasta = cancelar.cancelar_hasta ? ` hasta el ${fechaHoraCentro(cancelar.cancelar_hasta)}` : "";
   // B4 T10: con lo de existencia ya enviado aquí solo se cancela la preventa (decisión 7).
   const soloLaPreventa = !enviado && existenciaEnviada && preventaIds.length > 0;
-  const accion = enviado ? "Quiero devolverlo" : soloLaPreventa ? "Cancelar solo mi preventa" : "Cancelar mi compra";
+  // B5-bis T14, revisión (8.3): o la eligió en «¿Qué quieres cancelar?»; lo que se promete sigue a la elección.
+  const soloEsto = soloLaPreventa || (!enviado && soloPreventa && preventaIds.length > 0);
+  const accion = enviado ? "Quiero devolverlo" : soloEsto ? "Cancelar solo mi preventa" : "Cancelar mi compra";
 
   return (
     <div className={CAJA}>
@@ -222,7 +224,7 @@ function CancelarODevolver({
             {/* B5-bis T14: solo la preventa, lo que dice la 8.3 (lo de existencia se queda con ella). */}
             {!activo
               ? ""
-              : soloLaPreventa
+              : soloEsto
                 ? " Si cancelas solo tu preventa, te devolvemos lo que pagaste por ella. Tú eliges reembolso o saldo a favor."
                 : " Te devolvemos el 100 % de lo que pagaste, o saldo a favor si así lo eliges."}
           </p>
@@ -259,7 +261,7 @@ function CancelarODevolver({
             listo={
               enviado
                 ? "Registramos tu solicitud de devolución. Te escribimos con las instrucciones."
-                : soloLaPreventa
+                : soloEsto
                   ? "Cancelaste la preventa. Te escribimos por correo."
                   : "Cancelaste tu compra. Te escribimos por correo."
             }

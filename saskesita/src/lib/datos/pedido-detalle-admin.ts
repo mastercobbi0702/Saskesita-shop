@@ -277,6 +277,8 @@ export function resumenBitacora(e: EntradaBitacora): string {
       c?.fecha
         ? `Avisó por ${MEDIO_CONSTANCIA[c.medio ?? ""] ?? c.medio} el ${fechaHoraPanel(c.fecha)}: «${c.nota}»`
         : null,
+      // Revisión de T14 (7.4): la guía del paquete que regresa; la del pedido ya es la de lo de existencia.
+      d.guia_regreso ? `Regresa con la guía ${String(d.guia_regreso)}` : null,
     ]
       .filter(Boolean)
       .join(" · ");

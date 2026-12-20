@@ -125,6 +125,10 @@ describe("resumenBitacora", () => {
     expect(solo({ momento: "antes_del_saldo", renglones: [] })).toBe(
       "La clienta pidió cancelar solo la preventa (antes del saldo) · 0 renglón(es)",
     );
+    // Revisión de T14 (7.4): la guía del paquete que regresa (la del pedido pasa a ser la de lo de existencia).
+    expect(solo({ momento: "paquete_regreso", renglones: ["a"], guia_regreso: "GUIA-PV" })).toBe(
+      "La clienta pidió cancelar solo la preventa (su paquete en camino o de vuelta) · 1 renglón(es) · Regresa con la guía GUIA-PV",
+    );
   });
 
   it("B4 T2: el regreso del paquete dice si volvió, cuántas piezas se repusieron y la nota", () => {

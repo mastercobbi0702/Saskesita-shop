@@ -182,6 +182,35 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
     return Number(b.bp) + Number(b.bs);
   }
 
+  /** Los puntos del pedido (neto de sus movimientos) y los de la cuenta de su clienta (nueva en cada prueba). */
+  async function puntosDe(p: Mixto) {
+    const [f] = await sql<{ pedido: string; cuenta: string }>(
+      `select coalesce((select sum(delta) from public.movimientos_puntos where pedido_id = $1), 0)::text as pedido,
+              coalesce((select puntos from public.cuenta_puntos where cliente_id = $2), 0)::text as cuenta`,
+      [p.id, p.clienta.clienteId],
+    );
+    return { pedido: Number(f.pedido), cuenta: Number(f.cuenta) };
+  }
+
+  /** El saldo aprobado y el paquete de la preventa ya en camino (guía GUIA-T14-PV), con lo de existencia aparte. */
+  async function enCamino(estado: "enviado" | "en_reparto" = "enviado", entregada = false): Promise<Mixto> {
+    const p = await mixto();
+    if (entregada) datos(await yaLasRecibi(p));
+    await saldoAprobado(p);
+    await sql("update public.pedidos set estado = $2::public.estado_pedido, guia_tracking = 'GUIA-T14-PV' where id = $1", [
+      p.id,
+      estado,
+    ]);
+    return p;
+  }
+
+  /** La fila de «Paquetes por volver» del pedido (la lista pide el rol del personal: se lee como la administradora). */
+  async function porVolver(p: Mixto) {
+    const lista = await jefa.sb.rpc("paquetes_por_volver");
+    expect(lista.error, lista.error?.message).toBeNull();
+    return (lista.data as { pedido_id: string; piezas: number; guia: string | null }[]).find((x) => x.pedido_id === p.id);
+  }
+
   /** Lo que quedó: la revocación (lo pagado por la preventa) y el envío que ya no se usa. */
   async function compensacionesVivas(p: Mixto) {
     const cs = vivas(await compensacionesDe(p.id));
@@ -336,6 +365,43 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
       expect((await renglonesDe(p)).preventa.causa).toBeNull();
       expect(await compensacionesDe(p.id)).toEqual([]);
     }, 180_000);
+
+    it("si llegó menos que el saldo dice qué hacer (SALDO_INCOMPLETO_SOLO_PREVENTA) sin tocar nada; tras rechazar la ronda por lo que falta, cancela y devuelve también lo que llegó", async () => {
+      const p = await mixto();
+      const saldo = await llega(p);
+      const ronda = await conRonda(jefa, saldo.id);
+      const llego = saldo.monto - 20;
+      expect(codigoDe(await cancelarPanel(jefa, p, { monto: llego, fecha: hoyCentro() }))).toBe(
+        "SALDO_INCOMPLETO_SOLO_PREVENTA",
+      );
+      expect(await estadoDe(p.id)).toBe("por_validar");
+      expect((await pagoSaldo(p.id))!.estado).toBe("pendiente");
+      expect((await renglonesDe(p)).preventa.causa).toBeNull();
+      expect(await compensacionesDe(p.id)).toEqual([]);
+
+      // Lo que dice el mensaje: rechazar la ronda con lo que falta y después cancelar solo la preventa.
+      const r = await jefa.sb.rpc("rechazar_revision", {
+        p_pago_id: saldo.id,
+        p_comprobante_ids: ronda,
+        p_motivo: "Llegó solo una parte del monto",
+        p_tipo: "monto_incompleto",
+        p_faltante: 20,
+      });
+      expect(r.error, r.error?.message).toBeNull();
+      expect(await estadoDe(p.id)).toBe("preventa_anticipo");
+      const avisado = hace(2);
+      const x = datos<{ ok: boolean }>(await cancelarPanel(jefa, p, { avisado }));
+      expect(x.ok).toBe(true);
+      expect((await renglonesDe(p)).preventa.cancelado_en!.toISOString()).toBe(avisado);
+      const c = await cifrasDe(p);
+      expect(await estadoDe(p.id)).toBe("enviado");
+      const k = await compensacionesVivas(p);
+      expect(suma(k.todas), "anticipo $50 + lo que llegó del saldo + el envío que ya no se usa").toBe(
+        50 + llego + c.envio,
+      );
+      expect(await bolsaDe(p.id)).toBe(300 + c.extra);
+      expect(await i7Rotos()).toEqual([]);
+    }, 240_000);
   });
 
   describe("2 · con el saldo ya aprobado y la preventa sin enviar", () => {
@@ -455,13 +521,6 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
   });
 
   describe("3 · el paquete de la preventa regresó (7.4)", () => {
-    async function enCamino(): Promise<Mixto> {
-      const p = await mixto();
-      await saldoAprobado(p);
-      await sql("update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-T14-PV' where id = $1", [p.id]);
-      return p;
-    }
-
     it("cancelar todo sigue frenado (EXISTENCIA_YA_ENVIADA); el panel cancela solo la preventa y la pieza vuelve cuando vuelve el paquete", async () => {
       const p = await enCamino();
       const r1 = await jefa.sb.rpc("cancelar_pedido_panel", {
@@ -475,6 +534,21 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
       // En camino, solo la administradora; «Mi pedido» no lo ofrece (ya salió).
       expect(codigoDe(await cancelarPanel(auxiliar, p))).toBe("ROL_INSUFICIENTE");
       expect(codigoDe(await cancelarEnLinea(p))).toBe("PEDIDO_CERRADO");
+      // Revisión de T14: «Cancelar mi compra» del panel (cancelar_por_clienta_panel) trae constancia, pero no
+      // es esta acción: en camino sigue sin cancelar renglones (ni la revisión ni la bitácora de esta).
+      expect(
+        codigoDe(
+          await jefa.sb.rpc("cancelar_por_clienta_panel", {
+            p_pedido_id: p.id,
+            p_origen: "whatsapp",
+            p_avisado_en: hace(3),
+            p_telefono_coincide: true,
+            p_nota: NOTA,
+            p_item_ids: [p.preventa],
+          }),
+        ),
+      ).toBe("PEDIDO_CERRADO");
+      expect((await renglonesDe(p)).preventa.causa).toBeNull();
       const ex0 = await inventarioDe(p.varianteIds[0]);
 
       datos(await cancelarPanel(jefa, p));
@@ -492,11 +566,10 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
       expect(suma(k.envio)).toBe(c.envio);
       expect(await i7Rotos()).toEqual([]);
 
-      // paquetes_por_volver pide el rol del personal: se lee como la administradora.
-      const lista = await jefa.sb.rpc("paquetes_por_volver");
-      expect(lista.error, lista.error?.message).toBeNull();
-      const fila = (lista.data as { pedido_id: string; piezas: number }[]).find((x) => x.pedido_id === p.id);
+      const fila = await porVolver(p);
       expect(fila?.piezas, "solo la pieza de la preventa").toBe(1);
+      // Revisión de T14: la guía es la del paquete que regresa, no la de lo de existencia (que ella conserva).
+      expect(fila?.guia, "la guía del paquete que vuelve").toBe("GUIA-T14-PV");
 
       datos(
         await almacen.sb.rpc("registrar_regreso_paquete", {
@@ -508,6 +581,116 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
       expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 10, stock_reservado: 0 });
       expect(await inventarioDe(p.varianteIds[0]), "lo de existencia no se toca").toEqual(ex0);
       expect((await cifrasDe(p)).regreso).toBe(false);
+    }, 240_000);
+
+    it("con lo de existencia ya entregado: el pedido queda entregado desde entonces, con el regreso pendiente de 1 pieza", async () => {
+      const p = await enCamino("enviado", true);
+      const [{ recibida }] = await sql<{ recibida: Date }>(
+        "select existencia_entregada_en as recibida from public.pedidos where id = $1",
+        [p.id],
+      );
+      datos(await cancelarPanel(jefa, p));
+      const c = await cifrasDe(p);
+      expect(await estadoDe(p.id)).toBe("entregado");
+      expect(c.entregado?.toISOString(), "los 5 días hábiles de lo de existencia siguen contando").toBe(
+        recibida.toISOString(),
+      );
+      expect(c.guia).toBe(GUIA_EXISTENCIA);
+      expect(c.regreso).toBe(true);
+      const fila = await porVolver(p);
+      expect(fila?.piezas, "solo la pieza de la preventa; lo de existencia se queda con ella").toBe(1);
+      expect(fila?.guia).toBe("GUIA-T14-PV");
+      expect(suma((await compensacionesVivas(p)).revocacion)).toBe(100);
+      expect(await i7Rotos()).toEqual([]);
+      datos(await almacen.sb.rpc("registrar_regreso_paquete", { p_pedido_id: p.id, p_volvio: true, p_nota: "Volvió completo" }));
+      expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 10, stock_reservado: 0 });
+      expect(await estadoDe(p.id)).toBe("entregado");
+    }, 240_000);
+
+    it("en reparto: igual que enviado (el paquete de la preventa regresa y lo de existencia sigue en camino)", async () => {
+      const p = await enCamino("en_reparto");
+      expect(codigoDe(await cancelarPanel(auxiliar, p))).toBe("ROL_INSUFICIENTE");
+      datos(await cancelarPanel(jefa, p));
+      const c = await cifrasDe(p);
+      expect(await estadoDe(p.id)).toBe("enviado");
+      expect(c.guia).toBe(GUIA_EXISTENCIA);
+      expect(c.regreso).toBe(true);
+      expect((await porVolver(p))?.piezas).toBe(1);
+      expect(suma((await compensacionesVivas(p)).revocacion)).toBe(100);
+      expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 9, stock_reservado: 0 });
+      expect(await i7Rotos()).toEqual([]);
+    }, 240_000);
+
+    it("«No volvió»: el inventario no se repone, el regreso se cierra y la compensación no cambia", async () => {
+      const p = await enCamino();
+      datos(await cancelarPanel(jefa, p));
+      const antes = suma((await compensacionesVivas(p)).todas);
+      const r = datos<{ volvio: boolean; piezas: number }>(
+        await almacen.sb.rpc("registrar_regreso_paquete", {
+          p_pedido_id: p.id,
+          p_volvio: false,
+          p_nota: "La paquetería lo perdió",
+        }),
+      );
+      expect(r).toMatchObject({ volvio: false, piezas: 0 });
+      expect(await inventarioDe(p.varianteIds[1]), "la pieza no volvió").toEqual({ stock_actual: 9, stock_reservado: 0 });
+      expect((await cifrasDe(p)).regreso).toBe(false);
+      expect(await porVolver(p)).toBeUndefined();
+      expect(suma((await compensacionesVivas(p)).todas)).toBe(antes);
+      expect(await estadoDe(p.id)).toBe("enviado");
+    }, 240_000);
+  });
+
+  describe("los puntos: la preventa cancelada ya no suma (0036 E7b; revisión de T14)", () => {
+    const movimientosDe = (p: Mixto) =>
+      sql<{ delta: number; motivo: string }>(
+        "select delta, motivo from public.movimientos_puntos where pedido_id = $1 order by creado_en, delta desc",
+        [p.id],
+      );
+
+    it("con el saldo aprobado («Mi pedido»): de 4 puntos quedan 3; ni repetirlo ni recibir lo demás los cambia", async () => {
+      const p = await mixto();
+      await saldoAprobado(p);
+      expect(await puntosDe(p), "floor(400 / 100)").toEqual({ pedido: 4, cuenta: 4 });
+      datos(await cancelarEnLinea(p));
+      expect(await puntosDe(p), "floor(300 / 100): lo de existencia").toEqual({ pedido: 3, cuenta: 3 });
+      expect(await movimientosDe(p)).toEqual([
+        { delta: 4, motivo: `Compra ${p.numero}` },
+        { delta: -1, motivo: `Cancelación de preventa ${p.numero}` },
+      ]);
+      expect(datos<{ ya_cancelado: boolean }>(await cancelarEnLinea(p)).ya_cancelado).toBe(true);
+      datos(await yaLasRecibi(p));
+      expect(await estadoDe(p.id)).toBe("entregado");
+      expect(await puntosDe(p)).toEqual({ pedido: 3, cuenta: 3 });
+    }, 240_000);
+
+    it("con lo de existencia sin enviar (sigue pagado) y luego en preparación: de 4 a 3", async () => {
+      const p = await mixto(false);
+      await saldoAprobado(p);
+      expect(await puntosDe(p)).toEqual({ pedido: 4, cuenta: 4 });
+      datos(await cancelarEnLinea(p));
+      expect(await estadoDe(p.id)).toBe("pagado");
+      expect(await puntosDe(p)).toEqual({ pedido: 3, cuenta: 3 });
+      await sql("update public.pedidos set estado = 'en_preparacion' where id = $1", [p.id]);
+      expect(await puntosDe(p)).toEqual({ pedido: 3, cuenta: 3 });
+    }, 240_000);
+
+    it("desde el panel con el paquete de vuelta (7.4): de 4 a 3, y registrar que volvió no los cambia", async () => {
+      const p = await enCamino();
+      expect(await puntosDe(p)).toEqual({ pedido: 4, cuenta: 4 });
+      datos(await cancelarPanel(jefa, p));
+      expect(await puntosDe(p)).toEqual({ pedido: 3, cuenta: 3 });
+      datos(await almacen.sb.rpc("registrar_regreso_paquete", { p_pedido_id: p.id, p_volvio: true, p_nota: "Volvió completo" }));
+      expect(await puntosDe(p)).toEqual({ pedido: 3, cuenta: 3 });
+    }, 240_000);
+
+    it("con el comprobante del saldo en revisión nunca gana los de la preventa: 3", async () => {
+      const p = await mixto();
+      const saldo = await llega(p);
+      await conRonda(jefa, saldo.id);
+      expect(await puntosDe(p)).toEqual({ pedido: 0, cuenta: 0 });
+      datos(await cancelarPanel(jefa, p, { monto: saldo.monto, fecha: hoyCentro() }));
+      expect(await puntosDe(p)).toEqual({ pedido: 3, cuenta: 3 });
     }, 240_000);
   });
 

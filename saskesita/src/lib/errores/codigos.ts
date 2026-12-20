@@ -221,6 +221,9 @@ const MENSAJES = {
   // B5-bis T14 (T&C 7.4): si regresó y la clienta pidió cancelar, la salida es cancelar solo la preventa.
   EXISTENCIA_YA_ENVIADA:
     "Lo de existencia de este pedido salió en otro envío: cancelar todo le devolvería también esas piezas. Si se perdió el paquete de la preventa, registra su reclamación y, en Reembolsos, repón la pieza o registra la compensación. Si regresó, reenvíalo o, si la clienta pidió cancelar, usa «Cancelar solo la preventa (la clienta lo pidió)».",
+  // B5-bis T14, revisión (0049; T&C 8.2): con el comprobante del saldo en revisión llegó menos que el saldo.
+  SALDO_INCOMPLETO_SOLO_PREVENTA:
+    "Llegó menos que el saldo. Primero rechaza la ronda en «Comprobantes» marcando «Falta dinero» con cuánto falta; después cancela solo la preventa: también se le devuelve lo que llegó.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

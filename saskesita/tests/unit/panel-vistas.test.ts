@@ -1911,3 +1911,18 @@ describe("B4-bis T17 · textos del panel de postventa", () => {
     });
   });
 });
+
+describe("«Paquete por volver» del 7.4: el pedido no se canceló, solo la preventa (revisión de B5-bis T14)", () => {
+  const fuente = (ruta: string) => readFileSync(join(process.cwd(), ruta), "utf8").replace(/\s+/g, " ");
+
+  it("el detalle del pedido dice que se canceló la preventa si el pedido sigue vivo", () => {
+    const pagina = fuente("src/app/panel/pedidos/[id]/page.tsx");
+    expect(pagina).toContain('pedido.estado === "cancelado" ? "Se canceló con el paquete en camino" : "Se canceló la preventa con su paquete en camino"');
+  });
+
+  it("la lista de Inventario nombra las preventas canceladas y no dice «cancelado el» de un pedido vivo", () => {
+    const pagina = fuente("src/app/panel/inventario/page.tsx");
+    expect(pagina).toContain("Pedidos que se cancelaron, o cuya preventa se canceló, con el paquete en camino.");
+    expect(pagina).toContain('p.canceladoEn ? ` · cancelado el ${fechaHoraPanel(p.canceladoEn)}` : ` · preventa cancelada el ${fechaHoraPanel(p.desde)}`');
+  });
+});

@@ -84,6 +84,9 @@ const DEL_CONTRATO = [
   "SIN_PENA", "SIN_SALDO_PREVENTA", "PLAZO_SIN_EMPEZAR", "SIN_PIEZA_REVERSA",
   // B5 T13, revisión (0049; T&C 7.3): el paquete de la preventa en un mixto con lo de existencia enviado aparte.
   "EXISTENCIA_YA_ENVIADA",
+  // B5-bis T14, revisión (0049; T&C 8.2): cancelar solo la preventa con el comprobante del saldo en revisión
+  // y una transferencia incompleta: primero se rechaza la ronda por lo que falta.
+  "SALDO_INCOMPLETO_SOLO_PREVENTA",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

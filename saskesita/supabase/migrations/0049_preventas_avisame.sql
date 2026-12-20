@@ -1124,6 +1124,8 @@ declare
   v_post  boolean := false;  -- 0049 (T14, 1)
   v_admin uuid;              -- 0049 (T14, 1)
   m       record;            -- 0049 (T14, 1)
+  v_neto  int;               -- 0049 (T14, revisión)
+  v_debe  int;               -- 0049 (T14, revisión)
   -- 0048 (T13): lo que lee la clienta en «Cancelamos tu pedido» es una etiqueta fija por causa
   -- (T&C 6.10 y 6.11); p_motivo es la nota interna del panel y solo va a la compensación.
   -- 0048 (T17): la del retraso es neutral; T&C 6.11 no dice que el proveedor no la surtió.
@@ -1460,6 +1462,30 @@ begin
                            and i.llegada_registrada_en is null) then
         perform public._paso_lista(p_pedido_id);
       end if;
+    end if;
+  end if;
+
+  -- 0049 (T14, revisión): los renglones cancelados no suman puntos (0036 E7b). Con el saldo ya aprobado el
+  -- pedido ganó al pasar a pagado los de la preventa (puntos_segun_estado_pedido), y el trigger solo los quita
+  -- al cancelar el pedido completo: se quitan aquí los que sobran sobre lo que sigue vivo, como su rama de
+  -- cancelado (movimiento negativo y cuenta_puntos). Sin puntos de más (antes del saldo) no hace nada.
+  if v_p.cliente_id is not null then
+    select coalesce(sum(mp.delta), 0)::int into v_neto
+      from public.movimientos_puntos mp
+     where mp.pedido_id = p_pedido_id;
+    select floor(greatest(pe.subtotal - coalesce((select sum(i.precio_unitario * i.cantidad)
+                                                    from public.pedido_items i
+                                                   where i.pedido_id = pe.id and i.cancelado_en is not null), 0),
+                          0) / 100)::int
+      into v_debe
+      from public.pedidos pe
+     where pe.id = p_pedido_id;
+    if v_neto > v_debe then
+      update public.cuenta_puntos
+         set puntos = puntos - (v_neto - v_debe), actualizado_en = now()
+       where cliente_id = v_p.cliente_id;
+      insert into public.movimientos_puntos(cliente_id, delta, motivo, pedido_id)
+        values (v_p.cliente_id, v_debe - v_neto, 'Cancelación de preventa ' || v_p.numero, p_pedido_id);
     end if;
   end if;
 
@@ -3012,6 +3038,10 @@ revoke all on function public._mi_pedido_compensaciones(uuid, boolean) from publ
 --     pasa por ella. El mensaje de EXISTENCIA_YA_ENVIADA ahora nombra esta salida (codigos.ts).
 -- Para el cierre: las cuatro copiadas entran en reversa-0049 (regresan a la 0036 y la 0048) y
 -- cancelar_solo_preventa_panel se borra; todas, en la huella md5 del runbook §0049.
+-- Revisión de T14 (marcada «-- 0049 (T14, revisión)»): los puntos de la preventa cancelada se quitan
+-- (_cancelar_renglones_preventa, arriba); la guía del paquete que regresa queda en la bitácora y
+-- «Paquetes por volver» la muestra; el 7.4 solo con la marca de cancelar_solo_preventa_panel; si llegó
+-- menos que el saldo, SALDO_INCOMPLETO_SOLO_PREVENTA dice la salida.
 
 -- 0049 (T14, 1 y 3): _cancelacion_clienta, copiada completa de 0036 §E3 (0036:6576-6687; no la redefine
 -- ninguna de 0037–0048). Mismos permisos (ninguno).
@@ -3037,7 +3067,12 @@ begin
      -- 0049 (T14, 4; T&C 7.4 «Si prefieres no recibirlo, puedes cancelar tu compra»): el paquete de la
      -- preventa regresó. Solo la preventa, solo desde el panel (con su constancia) y solo si lo de
      -- existencia salió aparte y ella lo conserva; en línea, ya enviado, es «Quiero devolverlo».
+     -- 0049 (T14, revisión): «desde el panel» es cancelar_solo_preventa_panel, que pone la marca de
+     -- transacción saskesita.solo_preventa (el pedido) tras revisar el comprobante en revisión y deja la
+     -- bitácora; cancelar_por_clienta_panel (que también trae constancia) sigue en PEDIDO_CERRADO.
      and not (v.estado in ('enviado', 'en_reparto') and p_item_ids is not null and p_constancia is not null
+              and coalesce(nullif(current_setting('saskesita.solo_preventa', true), '')::jsonb ->> 'pedido_id'
+                             = p_pedido_id::text, false)
               and v.existencia_enviada_en is not null
               and exists (select 1 from public.pedido_items i
                            where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa)) then
@@ -3362,7 +3397,17 @@ begin
   if not public.es_personal('{administradora,auxiliar,almacen}') then raise exception 'ROL_INSUFICIENTE'; end if;
   return query
     select p.id, p.numero, p.cancelado_en, p.regreso_pendiente_desde,
-           coalesce(p.guia_tracking, p.guia_existencia),  -- T10
+           -- 0049 (T14, revisión): en un pedido que sigue vivo (7.4: se canceló solo la preventa), la guía es
+           -- la del paquete que regresa, guardada en la bitácora de cancelar_solo_preventa_panel; la del
+           -- pedido ya es la de lo de existencia, que la clienta conserva.
+           coalesce(case when p.estado <> 'cancelado'
+                         then (select a.datos_despues ->> 'guia_regreso'
+                                 from public.auditoria_pedidos a
+                                where a.tabla = 'pedidos' and a.registro_id = p.id
+                                  and a.accion = 'CANCELAR_SOLO_PREVENTA'
+                                order by a.id desc
+                                limit 1) end,
+                    p.guia_tracking, p.guia_existencia),  -- T10
            coalesce((select sum(x.a_reponer)
                        from (select (- coalesce(sum(mi.delta) filter (where mi.motivo = 'venta_web'
                                          or (mi.motivo = 'ajuste' and mi.nota = 'en_camino_cancelado')), 0)
@@ -3470,6 +3515,13 @@ begin
     if not public.es_personal('{administradora}') then
       raise exception 'ROL_INSUFICIENTE';
     end if;
+    -- 0049 (T14, revisión): si llegó menos que el saldo, aprobar_revision diría solo MONTO_INSUFICIENTE.
+    -- El mensaje dice la salida: rechazar la ronda por lo que falta y luego cancelar solo la preventa
+    -- (sin comprobante en revisión; lo que llegó se le devuelve con lo demás, _compensar_recibido).
+    if p_monto_recibido is not null
+       and round(p_monto_recibido, 2) < (select g.monto from public.pagos g where g.id = v_pago) then
+      return jsonb_build_object('ok', false, 'error', 'SALDO_INCOMPLETO_SOLO_PREVENTA');
+    end if;
     select array_agg(c.id order by c.id) into v_ronda
       from public.comprobantes c
      where c.pago_id = v_pago and c.estado_revision = 'en_revision';
@@ -3490,7 +3542,10 @@ begin
     v_momento := case when v.estado in ('enviado', 'en_reparto') then 'paquete_regreso'
                       when v.estado in ('pagado', 'en_preparacion') then 'saldo_aprobado'
                       else 'antes_del_saldo' end;
+    -- 0049 (T14, revisión): la marca le dice a _cancelacion_clienta que es esta acción (7.4, en camino).
+    perform set_config('saskesita.solo_preventa', jsonb_build_object('pedido_id', v.id)::text, true);
     v_res := public._cancelacion_clienta(v.id, p_avisado_en, v_items, v_const);
+    perform set_config('saskesita.solo_preventa', '', true);
     if not coalesce((v_res ->> 'ok')::boolean, false) then
       return v_res;
     end if;
@@ -3507,7 +3562,11 @@ begin
   values ('pedidos', v.id, 'CANCELAR_SOLO_PREVENTA',
           jsonb_build_object('estado', v.estado),
           jsonb_build_object('momento', v_momento, 'renglones', to_jsonb(v_items),
-                             'compensacion_id', v_comp, 'constancia', v_const));
+                             'compensacion_id', v_comp, 'constancia', v_const)
+          -- 0049 (T14, revisión): la guía del paquete que regresa (7.4). La del pedido pasa a ser la de lo
+          -- de existencia, que la clienta conserva; «Paquetes por volver» lee esta (paquetes_por_volver).
+          || case when v_momento = 'paquete_regreso'
+                  then jsonb_strip_nulls(jsonb_build_object('guia_regreso', v.guia_tracking)) else '{}'::jsonb end);
 
   return v_res || jsonb_build_object('solo_preventa', true);
 end;

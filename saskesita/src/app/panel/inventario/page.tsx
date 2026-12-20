@@ -77,8 +77,9 @@ export default async function PaginaInventario({
             Paquetes por volver
           </h2>
           <p className="mb-3 text-xs text-gris">
-            Pedidos que se cancelaron con el paquete en camino. Sus piezas no se sumaron al inventario: cuando
-            el paquete regrese, marca «Ya volvió» y vuelven a la venta.
+            {/* B5-bis T14, revisión (7.4): también la preventa que se canceló sola, con su paquete en camino. */}
+            Pedidos que se cancelaron, o cuya preventa se canceló, con el paquete en camino. Sus piezas no se
+            sumaron al inventario: cuando el paquete regrese, marca «Ya volvió» y vuelven a la venta.
           </p>
           <ul aria-label="Paquetes por volver" className="flex flex-col gap-4">
             {paquetes.map((p) => (
@@ -93,7 +94,7 @@ export default async function PaginaInventario({
                   )}
                   <span className="text-xs text-gris">
                     {p.guia ? ` · guía ${p.guia}` : ""}
-                    {` · cancelado el ${fechaHoraPanel(p.canceladoEn ?? p.desde)}`}
+                    {p.canceladoEn ? ` · cancelado el ${fechaHoraPanel(p.canceladoEn)}` : ` · preventa cancelada el ${fechaHoraPanel(p.desde)}`}
                     {` · ${p.piezas} pieza(s) vuelven al inventario si regresa`}
                   </span>
                 </p>
