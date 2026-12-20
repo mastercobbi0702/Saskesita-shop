@@ -7,6 +7,7 @@ import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
+import { tomarCandado } from "./helpers/candado";
 import { consultaPg } from "./helpers/pedido-confiable";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
@@ -15,13 +16,19 @@ test.describe("E2E · héroe de la portada", () => {
   test.describe.configure({ mode: "serial" });
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
   let previo: string | null = null;
+  let soltar: (() => Promise<void>) | undefined;
   test.beforeAll(async () => {
+    // B7: portada-panel.dinero.spec.ts también cambia el destacado y corre en otro worker: se
+    // espera a que lo devuelva (tests/helpers/candado.ts). Su prueba tarda hasta 2 minutos.
+    test.setTimeout(300_000);
+    soltar = await tomarCandado("destacado_portada");
     previo = (await consultaPg<{ id: string }>("select id from public.productos where destacado_portada"))[0]?.id ?? null;
   });
   test.afterAll(async () => {
     await consultaPg("update public.productos set destacado_portada = false where destacado_portada");
     if (previo) await consultaPg("update public.productos set destacado_portada = true where id = $1", [previo]);
     await limpiarTodo();
+    await soltar?.();
   });
 
   test("foto destacada eager, fondo que respira, CTA que late y mascota", async ({ page }) => {

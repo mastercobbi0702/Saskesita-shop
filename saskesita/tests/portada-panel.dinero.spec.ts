@@ -9,6 +9,7 @@ import "./helpers/setup-ws";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
+import { tomarCandado } from "./helpers/candado";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
@@ -24,7 +25,13 @@ test.describe("E2E · Portada del panel", () => {
   let destacadoPrevio: string | null = null;
   const serie = { nombre: `${MARCA} Serie portada`, slug: `${MARCA}-serie-portada` };
 
+  let soltar: (() => Promise<void>) | undefined;
+
   test.beforeAll(async () => {
+    // B7: portada.dinero.spec.ts también cambia el destacado y corre en otro worker: se espera a
+    // que lo devuelva (tests/helpers/candado.ts). Sus dos pruebas tardan hasta 4 minutos.
+    test.setTimeout(300_000);
+    soltar = await tomarCandado("destacado_portada");
     const a = admin();
     portadaPrevia = (await a.from("configuracion").select("valor").eq("clave", "portada").maybeSingle()).data;
     destacadoPrevio =
@@ -45,6 +52,7 @@ test.describe("E2E · Portada del panel", () => {
     if (destacadoPrevio) await a.from("productos").update({ destacado_portada: true }).eq("id", destacadoPrevio);
     await a.from("franquicias").delete().eq("slug", serie.slug);
     await limpiarTodo();
+    await soltar?.();
   });
 
   test("marquesina, destacado y series", async ({ page }) => {
