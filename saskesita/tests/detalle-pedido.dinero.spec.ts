@@ -10,7 +10,7 @@
 import "./helpers/setup-ws";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
-import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
+import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "./helpers/clientes";
 import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import {
@@ -23,7 +23,7 @@ import {
 } from "./helpers/panel-cobro";
 import { conComprobante, vencerPago } from "./helpers/pedido-confiable";
 import { comprobantesDe, compensacionesDe, pedidoDe, pedir, rondaDe, sql } from "./helpers/pedido-y-pago";
-import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
+import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "./helpers/siembra";
 
 test.use({ storageState: ESTADO_SESION });
 
@@ -193,9 +193,20 @@ test.describe("E2E · Detalle del pedido", () => {
       motivo_cancelacion: "Tuvimos un error de inventario: la pieza ya no estaba disponible.",
     });
 
-    // 3. Con el pago aprobado: saldo a favor con la constancia de lo que eligió.
-    const pagado = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    // 3. Con el pago aprobado: saldo a favor con la constancia de lo que eligió. B7 T6 (Postventa 11):
+    //    el pedido es de una clienta con cuenta (el saldo se emite al momento) y su pieza es de una
+    //    variante propia, para ver que el saldo sale por lo que pagó y que la pieza vuelve al inventario.
+    const clienta = await crearUsuario();
+    const v3 = await crearVariante({ precio: 610, stock: 6 });
+    const inicial = await inventarioDe(v3.varianteId);
+    const pagado = await pedir([{ variante_id: v3.varianteId, cantidad: 1 }], {
+      email: clienta.email,
+      sb: admin(),
+      extra: { auth_uid: clienta.userId },
+    });
     await aprobarPorRpc(jefa, pagado);
+    const apartado = await inventarioDe(v3.varianteId);
+    expect(apartado.stock_actual - apartado.stock_reservado).toBe(inicial.stock_actual - inicial.stock_reservado - 1);
     await irA(page, `/panel/pedidos/${pagado.id}`);
     const zona2 = region(page, "Cancelar pedido");
     await abrir(zona2, "✕ Cancelar pedido", "Causa de la cancelación");
@@ -207,7 +218,28 @@ test.describe("E2E · Detalle del pedido", () => {
     await zona2.getByRole("button", { name: "✕ Confirmar cancelación" }).click();
     await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
     await expect.poll(async () => (await pedidoDe(pagado.id)).estado).toBe("cancelado");
-    expect((await compensacionesDe(pagado.id)).length).toBeGreaterThanOrEqual(1);
+
+    // B7 T6: el saldo a favor sale por lo que pagó (el pago aprobado, que es el total) y es suyo.
+    const [{ pago, total }] = await sql<{ pago: string; total: string }>(
+      `select (select sum(coalesce(g.monto_recibido, g.monto)) from public.pagos g
+                where g.pedido_id = pe.id and g.estado = 'aprobado')::text as pago, pe.total::text as total
+         from public.pedidos pe where pe.id = $1`,
+      [pagado.id],
+    );
+    expect(Number(pago)).toBe(Number(total));
+    const comps = await compensacionesDe(pagado.id);
+    expect(comps).toHaveLength(1);
+    expect(comps[0]).toMatchObject({ causa: "cancelacion_con_pago", opcion_elegida: "credito", estado: "credito_emitido" });
+    expect(Number(comps[0].monto_credito)).toBe(Number(pago));
+    const saldos = await sql<{ id: string; monto: string; estado: string; cliente_id: string }>(
+      "select id, monto::text, estado, cliente_id from public.saldos_a_favor where pedido_origen_id = $1",
+      [pagado.id],
+    );
+    expect(saldos).toHaveLength(1);
+    expect(saldos[0]).toMatchObject({ id: comps[0].saldo_id, estado: "disponible", cliente_id: clienta.clienteId });
+    expect(Number(saldos[0].monto)).toBe(Number(pago));
+    // Y la pieza vuelve: el inventario queda como antes de la compra.
+    expect(await inventarioDe(v3.varianteId)).toEqual(inicial);
   });
 
   test("«La clienta canceló» por WhatsApp deja el origen clienta", async ({ page }) => {

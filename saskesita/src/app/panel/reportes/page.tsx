@@ -96,13 +96,13 @@ export default async function PaginaReportes() {
       {/* 1) Ventas / ingresos */}
       <BloqueReporte
         titulo="Ventas e ingresos"
-        subtitulo="Sobre pedidos pagados, enviados y entregados."
+        subtitulo="Sobre pedidos pagados, enviados y entregados. Los productos ya llevan el descuento del cupón."
       >
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
           <TarjetaMetrica
             etiqueta="Total vendido"
             valor={pesos(ventas.totalVendido)}
-            pie="Ingresos confirmados"
+            pie={`Productos ${pesos(ventas.productos)} · Envío ${pesos(ventas.envio)}`}
           />
           <TarjetaMetrica
             etiqueta="Pedidos pagados"

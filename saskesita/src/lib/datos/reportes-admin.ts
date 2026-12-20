@@ -15,6 +15,8 @@ import type { EstadoPedido, EstadoProducto } from "@/types/database";
  * Supabase (PostgREST) no expone agregaciones arbitrarias, así que aquí se
  * traen las columnas necesarias y se agregan en memoria. Para el volumen de
  * una tienda pequeña es más que suficiente y mantiene el tipado estricto.
+ * B7 T6 (M7): todas las lecturas van por páginas de 1000 (`leerTodas`) y las
+ * sumas son funciones puras (`agregarVentas`, `agregarTopProductos`).
  */
 
 // Umbral de stock que se considera "bajo" en el inventario (≤ este valor).
@@ -26,7 +28,7 @@ export { UMBRAL_STOCK_BAJO };
 // Incluye los estados operativos en tránsito (`en_preparacion`, `en_reparto`):
 // son pedidos YA pagados, así que el ingreso no debe oscilar según en qué punto
 // del flujo logístico se encuentren.
-const ESTADOS_VENTA: EstadoPedido[] = [
+export const ESTADOS_VENTA: EstadoPedido[] = [
   "pagado",
   "en_preparacion",
   "enviado",
@@ -47,43 +49,99 @@ const ESTADOS_PEDIDO: EstadoPedido[] = [
 ];
 
 // ---------------------------------------------------------------------------
+// Lectura por páginas (B7 T6, M7)
+// ---------------------------------------------------------------------------
+
+/** Filas por vuelta: el `max_rows` de PostgREST en Supabase. */
+export const PAGINA_REPORTES = 1000;
+
+type Pagina<T> = (desde: number, hasta: number) => PromiseLike<{ data: T[] | null; error: unknown }>;
+
+/**
+ * Trae TODAS las filas de una consulta en vueltas de 1000 con `.range()`.
+ * PostgREST corta cada respuesta en `max_rows` (1000) sin avisar: con más de
+ * 1000 renglones las sumas de Reportes salían cortas. Se pide hasta que una
+ * página llega vacía (así tampoco importa si el servidor corta antes de 1000);
+ * la consulta debe llevar un orden estable. `null` si alguna vuelta falla: nunca
+ * una suma a medias.
+ */
+export async function leerTodas<T>(pagina: Pagina<T>): Promise<T[] | null> {
+  const filas: T[] = [];
+  for (;;) {
+    const { data, error } = await pagina(filas.length, filas.length + PAGINA_REPORTES - 1);
+    if (error || !data) return null;
+    if (data.length === 0) return filas;
+    filas.push(...data);
+  }
+}
+
+/** Pesos a centavos enteros (numeric llega como número o como texto): las sumas cuadran al centavo. */
+const centavos = (v: number | string | null | undefined) => Math.round(Number(v ?? 0) * 100);
+
+// ---------------------------------------------------------------------------
 // 1) Reporte de ventas / ingresos
 // ---------------------------------------------------------------------------
 
 /** Métricas de ventas e ingresos sobre pedidos ya pagados. */
 export interface ReporteVentas {
-  /** Suma de `total` de pedidos pagados/enviados/entregados. */
+  /** Suma de `total` de pedidos pagados/enviados/entregados (productos + envío). */
   totalVendido: number;
+  /** Lo de los productos: `total − envio_costo` (= subtotal − descuento del cupón). */
+  productos: number;
+  /** Lo cobrado de envío (`envio_costo`). */
+  envio: number;
   /** Nº de pedidos que cuentan como venta. */
   numPedidos: number;
   /** Ticket promedio (totalVendido / numPedidos, 0 si no hay ventas). */
   ticketPromedio: number;
 }
 
-interface PedidoVentaRow {
-  total: number;
+export interface PedidoVentaRow {
+  total: number | string;
+  envio_costo: number | string;
   estado: EstadoPedido;
 }
 
-/** Total vendido, nº de pedidos pagados y ticket promedio. */
+const VENTAS_VACIAS: ReporteVentas = { totalVendido: 0, productos: 0, envio: 0, numPedidos: 0, ticketPromedio: 0 };
+
+/**
+ * Pura (B7 T6, M7): «Total vendido» con productos y envío por separado, sumado
+ * en centavos. Solo cuentan los pedidos en `ESTADOS_VENTA`.
+ */
+export function agregarVentas(filas: PedidoVentaRow[]): ReporteVentas {
+  let total = 0;
+  let envio = 0;
+  let numPedidos = 0;
+  for (const p of filas) {
+    if (!ESTADOS_VENTA.includes(p.estado)) continue;
+    total += centavos(p.total);
+    envio += centavos(p.envio_costo);
+    numPedidos++;
+  }
+  if (numPedidos === 0) return { ...VENTAS_VACIAS };
+  return {
+    totalVendido: total / 100,
+    productos: (total - envio) / 100,
+    envio: envio / 100,
+    numPedidos,
+    ticketPromedio: Math.round(total / numPedidos) / 100,
+  };
+}
+
+/** Total vendido (productos y envío), nº de pedidos pagados y ticket promedio. */
 export async function reporteVentas(): Promise<ReporteVentas> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("pedidos")
-    .select("total, estado")
-    .in("estado", ESTADOS_VENTA);
+  const filas = await leerTodas<PedidoVentaRow>((desde, hasta) =>
+    supabase
+      .from("pedidos")
+      .select("total, envio_costo, estado")
+      .in("estado", ESTADOS_VENTA)
+      .order("id")
+      .range(desde, hasta),
+  );
 
-  if (error || !data) {
-    return { totalVendido: 0, numPedidos: 0, ticketPromedio: 0 };
-  }
-
-  const filas = data as PedidoVentaRow[];
-  const totalVendido = filas.reduce((s, p) => s + p.total, 0);
-  const numPedidos = filas.length;
-  const ticketPromedio = numPedidos > 0 ? totalVendido / numPedidos : 0;
-
-  return { totalVendido, numPedidos, ticketPromedio };
+  return filas ? agregarVentas(filas) : { ...VENTAS_VACIAS };
 }
 
 // ---------------------------------------------------------------------------
@@ -114,9 +172,12 @@ interface ProductoEstadoRow {
   estado: EstadoProducto;
 }
 
-interface PedidoItemVendidoRow {
+export interface PedidoItemVendidoRow {
   producto_nombre: string;
   cantidad: number;
+  cancelado_en: string | null;
+  /** El pedido del renglón (`pedidos!inner(estado)`). */
+  pedidos: { estado: EstadoPedido } | null;
 }
 
 const ESTADOS_PRODUCTO: EstadoProducto[] = ["borrador", "activo", "inactivo"];
@@ -131,48 +192,65 @@ function estadosProductoVacio(): Record<EstadoProducto, number> {
   );
 }
 
+/**
+ * Pura (B7 T6, M7): el top por unidades vendidas. Solo cuenta lo vendido: el
+ * pedido en `ESTADOS_VENTA` (fuera los cancelados —también los vencidos por el
+ * plazo—, los que siguen sin pagar y las preventas que solo llevan el anticipo)
+ * y el renglón sin cancelar. Empates, en orden alfabético.
+ */
+export function agregarTopProductos(items: PedidoItemVendidoRow[], limite = 5): TopProducto[] {
+  const unidadesPorProducto = new Map<string, number>();
+  for (const it of items) {
+    if (it.cancelado_en || !it.pedidos || !ESTADOS_VENTA.includes(it.pedidos.estado)) continue;
+    unidadesPorProducto.set(it.producto_nombre, (unidadesPorProducto.get(it.producto_nombre) ?? 0) + it.cantidad);
+  }
+  return Array.from(unidadesPorProducto.entries())
+    .map(([nombre, unidades]) => ({ nombre, unidades }))
+    .sort((a, b) => b.unidades - a.unidades || a.nombre.localeCompare(b.nombre, "es"))
+    .slice(0, limite);
+}
+
 /** Productos por estado, piezas en inventario, stock bajo y top de ventas. */
 export async function reporteProductos(): Promise<ReporteProductos> {
   const supabase = await createClient();
 
   const [productosRes, inventarioRes, itemsRes] = await Promise.all([
-    supabase.from("productos").select("estado"),
-    supabase.from("inventario").select("stock_actual"),
-    supabase.from("pedido_items").select("producto_nombre, cantidad"),
+    leerTodas<ProductoEstadoRow>((desde, hasta) =>
+      supabase.from("productos").select("estado").order("id").range(desde, hasta),
+    ),
+    leerTodas<{ stock_actual: number }>((desde, hasta) =>
+      supabase.from("inventario").select("stock_actual").order("variante_id").range(desde, hasta),
+    ),
+    // Solo los renglones de pedidos vendidos (la base filtra; agregarTopProductos lo vuelve a revisar).
+    leerTodas<PedidoItemVendidoRow>((desde, hasta) =>
+      supabase
+        .from("pedido_items")
+        .select("producto_nombre, cantidad, cancelado_en, pedidos!inner(estado)")
+        .in("pedidos.estado", ESTADOS_VENTA)
+        .is("cancelado_en", null)
+        .order("id")
+        .range(desde, hasta),
+    ),
   ]);
 
   const productosPorEstado = estadosProductoVacio();
-  const productos = (productosRes.data ?? []) as ProductoEstadoRow[];
+  const productos = productosRes ?? [];
   for (const p of productos) {
     productosPorEstado[p.estado] = (productosPorEstado[p.estado] ?? 0) + 1;
   }
 
-  const inventario = (inventarioRes.data ?? []) as { stock_actual: number }[];
+  const inventario = inventarioRes ?? [];
   const piezasTotales = inventario.reduce((s, i) => s + i.stock_actual, 0);
   const variantesStockBajo = inventario.filter(
     (i) => i.stock_actual <= UMBRAL_STOCK_BAJO,
   ).length;
-
-  // Top de productos por unidades vendidas (suma de cantidades por nombre).
-  const items = (itemsRes.data ?? []) as PedidoItemVendidoRow[];
-  const unidadesPorProducto = new Map<string, number>();
-  for (const it of items) {
-    unidadesPorProducto.set(
-      it.producto_nombre,
-      (unidadesPorProducto.get(it.producto_nombre) ?? 0) + it.cantidad,
-    );
-  }
-  const topProductos: TopProducto[] = Array.from(unidadesPorProducto.entries())
-    .map(([nombre, unidades]) => ({ nombre, unidades }))
-    .sort((a, b) => b.unidades - a.unidades)
-    .slice(0, 5);
 
   return {
     productosPorEstado,
     totalProductos: productos.length,
     piezasTotales,
     variantesStockBajo,
-    topProductos,
+    topProductos: agregarTopProductos(itemsRes ?? []),
   };
 }
 
@@ -210,10 +288,12 @@ function estadosPedidoVacio(): Record<EstadoPedido, number> {
 export async function reportePedidos(): Promise<ReportePedidos> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase.from("pedidos").select("estado");
+  const filas = await leerTodas<PedidoEstadoRow>((desde, hasta) =>
+    supabase.from("pedidos").select("estado").order("id").range(desde, hasta),
+  );
 
   const pedidosPorEstado = estadosPedidoVacio();
-  if (error || !data) {
+  if (!filas) {
     return {
       pedidosPorEstado,
       totalPedidos: 0,
@@ -222,7 +302,6 @@ export async function reportePedidos(): Promise<ReportePedidos> {
     };
   }
 
-  const filas = data as PedidoEstadoRow[];
   for (const p of filas) {
     pedidosPorEstado[p.estado] = (pedidosPorEstado[p.estado] ?? 0) + 1;
   }
@@ -252,12 +331,16 @@ export async function reporteClientes(): Promise<ReporteClientes> {
   const supabase = await createClient();
 
   const [clientesRes, pedidosRes] = await Promise.all([
-    supabase.from("clientes").select("id"),
-    supabase.from("pedidos").select("cliente_id"),
+    leerTodas<{ id: string }>((desde, hasta) =>
+      supabase.from("clientes").select("id").order("id").range(desde, hasta),
+    ),
+    leerTodas<{ cliente_id: string | null }>((desde, hasta) =>
+      supabase.from("pedidos").select("cliente_id").not("cliente_id", "is", null).order("id").range(desde, hasta),
+    ),
   ]);
 
-  const clientes = (clientesRes.data ?? []) as { id: string }[];
-  const pedidos = (pedidosRes.data ?? []) as { cliente_id: string | null }[];
+  const clientes = clientesRes ?? [];
+  const pedidos = pedidosRes ?? [];
 
   const idsConPedido = new Set<string>();
   for (const p of pedidos) {
