@@ -218,8 +218,9 @@ const MENSAJES = {
   SIN_PIEZA_REVERSA: "No se pudo apartar la pieza; recarga e inténtalo otra vez.",
   // B5 T13, revisión (0049; T&C 7.3): en un mixto con lo de existencia enviado aparte, el paquete en
   // camino es solo el de la preventa; cancelar todo devolvería también lo de existencia (solo el panel lo ve).
+  // B5-bis T14 (T&C 7.4): si regresó y la clienta pidió cancelar, la salida es cancelar solo la preventa.
   EXISTENCIA_YA_ENVIADA:
-    "Lo de existencia de este pedido salió en otro envío: cancelar todo le devolvería también esas piezas. Si se perdió el paquete de la preventa, registra su reclamación y, en Reembolsos, repón la pieza o registra la compensación. Si regresó, reenvíalo: cancelar solo la preventa aún no se puede desde el panel.",
+    "Lo de existencia de este pedido salió en otro envío: cancelar todo le devolvería también esas piezas. Si se perdió el paquete de la preventa, registra su reclamación y, en Reembolsos, repón la pieza o registra la compensación. Si regresó, reenvíalo o, si la clienta pidió cancelar, usa «Cancelar solo la preventa (la clienta lo pidió)».",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

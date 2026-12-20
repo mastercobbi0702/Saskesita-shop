@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { pesos } from "@/lib/formato";
 import {
   casoPlazoNuevo,
@@ -105,6 +106,25 @@ describe("resumenBitacora", () => {
     expect(
       anular({ compensaciones: [{ compensacion_id: "k1", estado: "esperando_eleccion", monto: 120.5 }] }, { reactivado: false }),
     ).toBe("Se anuló la devolución de $120.50 de lo que ya había llegado: el pago se completó");
+  });
+
+  // B5-bis T14 (T&C 8.2, 8.3 y 7.4): «Cancelar solo la preventa (la clienta lo pidió)», con la constancia.
+  it("B5-bis T14: cancelar solo la preventa dice en qué momento, cuántos renglones y la constancia", () => {
+    const solo = (datos_despues: Record<string, unknown>) =>
+      resumenBitacora({ ...e, tabla: "pedidos", accion: "CANCELAR_SOLO_PREVENTA", datos_antes: { estado: "por_validar" }, datos_despues });
+    const constancia = { medio: "correo", fecha: "2026-12-17T16:30:00+00:00", telefono_coincide: true, nota: "Ya no la quiero" };
+    expect(solo({ momento: "comprobante_en_revision", renglones: ["a"], constancia })).toBe(
+      `La clienta pidió cancelar solo la preventa (con el comprobante del saldo en revisión: se registró lo que llegó) · 1 renglón(es) · Avisó por correo el ${fechaHoraPanel("2026-12-17T16:30:00+00:00")}: «Ya no la quiero»`,
+    );
+    expect(solo({ momento: "paquete_regreso", renglones: ["a", "b"], constancia: { ...constancia, medio: "whatsapp" } })).toBe(
+      `La clienta pidió cancelar solo la preventa (su paquete en camino o de vuelta) · 2 renglón(es) · Avisó por WhatsApp el ${fechaHoraPanel("2026-12-17T16:30:00+00:00")}: «Ya no la quiero»`,
+    );
+    expect(solo({ momento: "saldo_aprobado", renglones: ["a"] })).toBe(
+      "La clienta pidió cancelar solo la preventa (con el saldo ya aprobado) · 1 renglón(es)",
+    );
+    expect(solo({ momento: "antes_del_saldo", renglones: [] })).toBe(
+      "La clienta pidió cancelar solo la preventa (antes del saldo) · 0 renglón(es)",
+    );
   });
 
   it("B4 T2: el regreso del paquete dice si volvió, cuántas piezas se repusieron y la nota", () => {

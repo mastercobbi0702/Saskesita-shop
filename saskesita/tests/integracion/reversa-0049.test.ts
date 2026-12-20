@@ -1,7 +1,7 @@
 /**
- * B5 T11 · reversa-0049.sql regresa las 13 funciones que la 0049 redefine a su
+ * B5 T11 · reversa-0049.sql regresa las 17 funciones que la 0049 redefine a su
  * definición vigente de antes (copia literal de la 0036, la 0039, la 0042 y la
- * 0048, con los mismos permisos), quita lo que la 0049 creó (las 4 funciones
+ * 0048, con los mismos permisos), quita lo que la 0049 creó (las 5 funciones
  * nuevas y sus 3 triggers; trg_inventario_avisame se queda, es de la 0039) y
  * vuelve el CHECK de descarte_motivo a los dos valores de la 0036.
  * Huella: md5 de pg_get_functiondef de las funciones (y sus permisos), los
@@ -9,7 +9,9 @@
  * otra vez → H1; reversa → H0. No corre si la 0050 sigue aplicada, ni con lo
  * adelantado de una preventa ya devuelto «sin pena» (una «no_liquidado» viva sin
  * renglones): _bolsa_caida y _compensar_recibido de antes lo restarían otra vez
- * como retenido. Corre todo DENTRO de una transacción que se deshace. Toma
+ * como retenido. B5-bis T14: tampoco con el paquete de la preventa por volver en
+ * un pedido sin cancelar (7.4): registrar_regreso_paquete de antes repondría
+ * también lo de existencia. Corre todo DENTRO de una transacción que se deshace. Toma
  * candados fuertes (productos, variantes, inventario y compensaciones), así que
  * corre SOLA:
  *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0049.test.ts
@@ -30,7 +32,7 @@ const A0039 = "0039_avisame.sql";
 const A0042 = "0042_panel_hoy.sql";
 const A0048 = "0048_postventa_dinero.sql";
 
-/** Las 13 que la 0049 redefine y la migración con su definición vigente antes de la 0049 (R1). */
+/** Las 17 que la 0049 redefine y la migración con su definición vigente antes de la 0049 (R1). */
 const REDEFINIDAS: { firma: string; archivo: string }[] = [
   // T13 (1): la clave del aviso a la tienda distingue cada elección.
   {
@@ -42,12 +44,19 @@ const REDEFINIDAS: { firma: string; archivo: string }[] = [
   { firma: "_avisame_por_inventario()", archivo: A0039 },
   // PV-06 (revisión de T7): lo devuelto «sin pena» ya no se resta como retenido.
   { firma: "_bolsa_caida(uuid)", archivo: A0036 },
+  // B5-bis T14 (1, 2 y 4): solo la preventa después del saldo y con su paquete de vuelta.
+  {
+    firma: "_cancelacion_clienta(uuid,timestamp with time zone,uuid[],jsonb)",
+    archivo: A0036,
+  },
   // T12 (4).
   {
     firma: "_cancelar_renglones_preventa(uuid,uuid[],text,text)",
     archivo: A0048,
   },
   { firma: "_compensar_recibido(uuid,uuid,text,boolean)", archivo: A0048 },
+  // B5-bis T14 (1): «Mi pedido» la ofrece también con el saldo aprobado.
+  { firma: "_mi_pedido_cancelacion(uuid)", archivo: A0048 },
   // T13 (9): monto_transferir y transferido_en.
   { firma: "_mi_pedido_compensaciones(uuid,boolean)", archivo: A0048 },
   // T12 (5): a_devolver con lo recibido de un «monto incompleto».
@@ -67,6 +76,9 @@ const REDEFINIDAS: { firma: string; archivo: string }[] = [
     archivo: A0048,
   },
   { firma: "descartar_oferta_retraso(uuid,text,text)", archivo: A0036 },
+  // B5-bis T14 (4): con el pedido vivo solo se repone lo cancelado (no lo de existencia).
+  { firma: "paquetes_por_volver()", archivo: A0048 },
+  { firma: "registrar_regreso_paquete(uuid,boolean,text)", archivo: A0048 },
   // T12 (7): la reclamación repuesta sin guía y las preventas sin pieza.
   { firma: "tareas_hoy()", archivo: A0042 },
 ];
@@ -75,6 +87,7 @@ const NUEVAS = [
   "_avisame_por_producto()",
   "_avisame_por_variante()",
   "_productos_fecha_con_pedidos()",
+  "cancelar_solo_preventa_panel(uuid,text,timestamp with time zone,boolean,text,numeric,text,date)",
   "dar_plazo_nuevo_preventa(uuid,text,text)",
 ];
 const nombreDe = (firma: string) => firma.slice(0, firma.indexOf("("));
@@ -212,7 +225,7 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
       );
       expect(REVERSA_SQL, r.firma).toContain(antes);
     }
-    // La 0049 redefine estas 13 y crea estas 4: ni una más.
+    // La 0049 redefine estas 17 y crea estas 5: ni una más.
     const en0049 = [
       ...leerSql("supabase/migrations/0049_preventas_avisame.sql").matchAll(
         /create (?:or replace )?function public\.([a-z_0-9]+)\(/g,
@@ -348,6 +361,32 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
          select i.id, $2 from public.pedido_items i where i.pedido_id = $1 and i.es_preventa`,
         [s.id, s.compensacion],
       );
+      expect(await errorSql(c, REVERSA)).toBeNull();
+    });
+  });
+
+  // B5-bis T14 (7.4): cancelar solo la preventa con su paquete en camino deja el pedido vivo con la
+  // marca de «Paquete por volver»; registrar_regreso_paquete de antes repondría también lo de existencia.
+  it("no corre con el paquete de la preventa por volver en un pedido sin cancelar; cancelado, sí", async () => {
+    await enTransaccion(async (c) => {
+      await sinDatosDe0049(c);
+      const p = await sembrarPedido(c, {
+        estado: "enviado",
+        pagos: [{ estado: "aprobado" }],
+        renglones: [{ precio: 300 }, { precio: 200, preventa: true }],
+      });
+      await c.query("set local session_replication_role = replica");
+      await c.query("update public.pedidos set regreso_pendiente_desde = now() where id = $1", [p.id]);
+      await c.query("set local session_replication_role = origin");
+      expect(await errorSql(c, REVERSA)).toMatch(
+        /Hay 1 pedido\(s\) sin cancelar con el paquete de la preventa por volver/,
+      );
+      expect((await huella(c)).funciones.map((f) => f.firma)).toContain(
+        "cancelar_solo_preventa_panel(uuid,text,timestamp with time zone,boolean,text,numeric,text,date)",
+      );
+      await c.query("set local session_replication_role = replica");
+      await c.query("update public.pedidos set estado = 'cancelado' where id = $1", [p.id]);
+      await c.query("set local session_replication_role = origin");
       expect(await errorSql(c, REVERSA)).toBeNull();
     });
   });

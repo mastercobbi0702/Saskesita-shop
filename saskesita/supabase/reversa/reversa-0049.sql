@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Reversa de 0049_preventas_avisame.sql (plan «antes de encender», B5).
 -- Restaura la definición que era vigente ANTES de la 0049 (copia literal, con
--- los permisos que tenía) de las 13 funciones que la 0049 redefine:
+-- los permisos que tenía) de las 17 funciones que la 0049 redefine:
 -- - De la 0036: descartar_oferta_retraso (5957-6000; vuelve «Sí viene, con
 --   fecha»), _revertir_pena_preventa (5454-5595; sin la bandera del plazo nuevo)
 --   y _bolsa_caida (2432-2466; lo retenido por la pena L2 solo resta las
@@ -15,7 +15,14 @@
 --   (3701-3904), aprobar_revision (2316-2586), _aplicar_eleccion (3962-4176),
 --   cancelar_pedido_panel de 5 argumentos (660-956) y _mi_pedido_compensaciones
 --   (4195-4228): las que B5 T7, T12 y T13 tomaron de la 0048.
--- Quita lo que la 0049 creó: dar_plazo_nuevo_preventa y los 3 triggers con sus
+-- - B5-bis T14 (cancelar solo la preventa, T&C 8.1–8.3 y 7.4): _cancelacion_clienta
+--   de la 0036 (6576-6687; solo cancela una parte en preventa_anticipo y nada
+--   en camino) y, de la 0048, _mi_pedido_cancelacion (1714-1829),
+--   registrar_regreso_paquete (511-578) y paquetes_por_volver (585-613; reponen
+--   todo lo que salió: el pedido estaba cancelado entero). T14 también cambió
+--   _cancelar_renglones_preventa y aprobar_revision, que ya vuelven a la 0048.
+-- Quita lo que la 0049 creó: dar_plazo_nuevo_preventa, cancelar_solo_preventa_panel
+-- (B5-bis T14) y los 3 triggers con sus
 -- funciones (trg_productos_fecha_con_pedidos con _productos_fecha_con_pedidos,
 -- trg_productos_avisame con _avisame_por_producto y trg_variantes_avisame con
 -- _avisame_por_variante). compensaciones_descarte_motivo_check vuelve a los dos
@@ -25,7 +32,8 @@
 -- (PLAZO_NUEVO_PREVENTA, SIN_PENA_PREVENTA), las incidencias
 -- PREVENTA_PAGADA_SIN_PIEZA, los pedidos que T12 dejó «entregado» desde «Ya las
 -- recibí» y las compensaciones de una preventa cancelada con el saldo en
--- revisión (T12, 6).
+-- revisión (T12, 6) o, con B5-bis T14, después del saldo (con su constancia en
+-- compensaciones.constancia y CANCELAR_SOLO_PREVENTA en la bitácora).
 -- No corre:
 -- - si la 0050 sigue aplicada (la cadena se revierte de la 0050 hacia atrás);
 -- - con lo adelantado de una preventa ya devuelto «sin pena» (una compensación
@@ -34,7 +42,11 @@
 --   legado). _bolsa_caida y _compensar_recibido de antes solo restan las ligadas:
 --   en una caída posterior volverían a contar ese anticipo como retenido y la
 --   clienta perdería lo de existencia y el envío de un mixto. No hay reversa con
---   ese dinero: se arregla hacia adelante.
+--   ese dinero: se arregla hacia adelante;
+-- - con un paquete por volver de un pedido que no está cancelado (B5-bis T14: la
+--   preventa cancelada con su paquete en camino o de vuelta, 7.4).
+--   registrar_regreso_paquete de antes repondría también lo de existencia, que
+--   se queda con la clienta: antes se registra «Ya volvió» o «No volvió».
 -- Orden: primero se revierte el código y después esta reversa. Re-ejecutable.
 -- Guía: docs/runbooks/antes-de-encender.md §0049
 -- ============================================================================
@@ -65,9 +77,19 @@ begin
   if v_n > 0 then
     raise exception 'Hay % pedido(s) con lo adelantado de una preventa ya devuelto «sin pena» (una compensación no_liquidado sin renglones): _bolsa_caida y _compensar_recibido de antes lo restarían otra vez como retenido. No hay reversa con ese dinero: se arregla hacia adelante', v_n;
   end if;
+
+  -- B5-bis T14 (7.4): el paquete de la preventa por volver en un pedido vivo. La función de antes
+  -- repondría todo lo que salió, también lo de existencia que se queda con la clienta.
+  select count(*) into v_n
+    from public.pedidos
+   where regreso_pendiente_desde is not null and estado <> 'cancelado';
+  if v_n > 0 then
+    raise exception 'Hay % pedido(s) sin cancelar con el paquete de la preventa por volver (B5-bis T14): registra antes «Ya volvió» o «No volvió» en «Paquetes por volver»; registrar_regreso_paquete de antes repondría también lo de existencia', v_n;
+  end if;
 end $$;
 
--- >>> Lo que la 0049 creó: los 3 triggers con sus funciones y «Dar plazo nuevo y avisarle».
+-- >>> Lo que la 0049 creó: los 3 triggers con sus funciones, «Dar plazo nuevo y avisarle» y
+-- «Cancelar solo la preventa (la clienta lo pidió)» (B5-bis T14).
 drop trigger if exists trg_productos_fecha_con_pedidos on public.productos;
 drop trigger if exists trg_productos_avisame on public.productos;
 drop trigger if exists trg_variantes_avisame on public.variantes;
@@ -75,6 +97,7 @@ drop function if exists public._productos_fecha_con_pedidos();
 drop function if exists public._avisame_por_producto();
 drop function if exists public._avisame_por_variante();
 drop function if exists public.dar_plazo_nuevo_preventa(uuid, text, text);
+drop function if exists public.cancelar_solo_preventa_panel(uuid, text, timestamptz, boolean, text, numeric, text, date);
 
 -- >>> compensaciones_descarte_motivo_check · como en la 0036 (0036:349, el CHECK de la columna)
 alter table public.compensaciones drop constraint if exists compensaciones_descarte_motivo_check;
@@ -2313,6 +2336,339 @@ as $$
      and c.estado not in ('propuesta', 'cancelada', 'sin_efecto');
 $$;
 revoke all on function public._mi_pedido_compensaciones(uuid, boolean) from public, anon, authenticated, service_role;
+
+-- >>> _cancelacion_clienta · copia literal de 0036_pedido_confiable.sql:6576-6687
+create or replace function public._cancelacion_clienta(
+  p_pedido_id uuid, p_avisado_en timestamptz, p_item_ids uuid[], p_constancia jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v        public.pedidos;
+  v_limite timestamptz;
+  v_total  boolean := p_item_ids is null;
+  v_comp   uuid;
+  v_res    jsonb;
+  b        record;
+  v_extra  numeric := 0;
+  v_sufijo text := '';
+begin
+  select * into v from public.pedidos where id = p_pedido_id for update;
+  if v.estado not in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado', 'en_preparacion') then
+    return jsonb_build_object('ok', false, 'error', 'PEDIDO_CERRADO');
+  end if;
+
+  -- T&C 8.1: en preventa, el 100 % dura hasta el último día de gracia; después aplica L2.
+  select max(pg.vence_en + make_interval(days => coalesce(public._plazo('gracia_liquidar_dias'), 3)::int))
+    into v_limite
+    from public.pagos pg
+   where pg.pedido_id = p_pedido_id and pg.concepto = 'saldo' and pg.estado = 'pendiente'
+     and pg.cerrado_en is null and pg.vence_en is not null;
+  if v_limite is not null and p_avisado_en > v_limite then
+    return jsonb_build_object('ok', false, 'error', 'FUERA_DE_PLAZO');
+  end if;
+
+  if not v_total then
+    if exists (select 1 from unnest(p_item_ids) as x(id)
+                where not exists (select 1 from public.pedido_items i
+                                   where i.id = x.id and i.pedido_id = p_pedido_id
+                                     and i.es_preventa and i.cancelado_en is null)) then
+      return jsonb_build_object('ok', false, 'error', 'SOLO_PREVENTA_CANCELABLE');
+    end if;
+    -- Si esos renglones son todo lo que queda activo, es la cancelación del pedido completo.
+    v_total := not exists (select 1 from public.pedido_items i
+                            where i.pedido_id = p_pedido_id and i.cancelado_en is null
+                              and not (i.id = any (p_item_ids)));
+    -- Antes del anticipo verificado, cancelar una parte exigiría rehacer el pago inicial.
+    if not v_total and v.estado <> 'preventa_anticipo' then
+      return jsonb_build_object('ok', false, 'error', 'SOLO_PREVENTA_CANCELABLE');
+    end if;
+  end if;
+
+  -- Decisión 7 (verificación cruzada): si lo de existencia ya salió, solo se cancela la
+  -- preventa; esas piezas se devuelven con «Quiero devolverlo» cuando lleguen. Si ya se
+  -- devolvió todo (o la reversa de la pena dejó el pedido en preventa_anticipo), solo quedan
+  -- renglones de preventa y el pedido completo sí se cancela (H5, n.º 3).
+  if v_total and v.existencia_enviada_en is not null
+     and exists (select 1 from public.pedido_items i
+                  where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa) then
+    return jsonb_build_object('ok', false, 'error', 'SOLO_PREVENTA_CANCELABLE');
+  end if;
+
+  if v_total then
+    -- A.2: antes de la revocación, las ofertas de retraso vivas quedan sin efecto. En la parcial
+    -- lo hace _cancelar_renglones_preventa (3d) con causa revocacion, que además devuelve al
+    -- detector los otros renglones de una oferta compartida (retraso_ofrecido_en = null).
+    with sin_efecto as (
+      update public.compensaciones c
+         set estado = 'sin_efecto',
+             nota = concat_ws(' · ', c.nota, 'Sin efecto: la clienta canceló'),
+             actualizado_en = now()
+       where c.pedido_id = p_pedido_id and c.causa = 'retraso'
+         and c.estado in ('propuesta', 'esperando_eleccion')
+      returning c.id)
+    delete from public.compensacion_renglones cr using sin_efecto s where cr.compensacion_id = s.id;
+    perform public._cancelar_pedido_interno(p_pedido_id, 'clienta', 'La clienta canceló su compra');
+    -- A.2 (COH-11): la cancelación cuenta desde el aviso, no desde el clic.
+    update public.pedidos set cancelado_en = least(p_avisado_en, now()) where id = p_pedido_id;
+    -- fase 5: repartir_fila
+    -- Cancelación total (3b, mapa §3.2): sin lo que retuvo L2. Después de cancelar es
+    -- idempotente: las ofertas ya están sin efecto y Sr ya trae lo que se repuso.
+    select * into b from public._bolsa_caida(p_pedido_id);
+    -- A.1.1 (L1): el envío extra que sí se prestó no se devuelve en una revocación posterior,
+    -- aunque se haya devuelto lo de existencia y el pedido completo se cancele después.
+    if v.existencia_enviada_en is not null then
+      select coalesce(sum(coalesce(g.monto_recibido, g.monto)), 0) into v_extra
+        from public.pagos g
+       where g.pedido_id = p_pedido_id and g.concepto = 'envio_extra' and g.estado = 'aprobado';
+    end if;
+    if b.bp - v_extra > 0 or b.bs > 0 then
+      v_comp := public._crear_compensacion(p_pedido_id, 'revocacion', public._opciones_devolucion(p_pedido_id),
+                                           greatest(b.bp - v_extra, 0), greatest(b.bs, 0));
+    end if;
+  else
+    v_res := public._cancelacion_clienta_parcial(p_pedido_id, p_item_ids);
+    v_comp := (v_res ->> 'compensacion_id')::uuid;
+    v_sufijo := ':' || floor(extract(epoch from now()))::bigint;
+  end if;
+
+  if v_comp is not null and p_constancia is not null then
+    update public.compensaciones set constancia = p_constancia where id = v_comp;
+  end if;
+
+  perform public._encolar_aviso(p_pedido_id, 'cancelaste_tu_compra', 'clienta',
+    jsonb_strip_nulls(jsonb_build_object('compensacion_id', v_comp)),
+    'cancelaste_tu_compra:' || p_pedido_id || v_sufijo, now() + interval '7 days');
+  perform public._encolar_aviso(p_pedido_id, 'tienda_cancelacion_clienta', 'tienda',
+    jsonb_strip_nulls(jsonb_build_object('compensacion_id', v_comp)),
+    'cancel:' || p_pedido_id || v_sufijo, now() + interval '24 hours');
+
+  return jsonb_build_object('ok', true, 'total', v_total, 'compensacion_id', v_comp,
+    'estado', (select estado from public.pedidos where id = p_pedido_id));
+end;
+$$;
+revoke all on function public._cancelacion_clienta(uuid, timestamptz, uuid[], jsonb) from public, anon, authenticated, service_role;
+
+-- >>> _mi_pedido_cancelacion · copia literal de 0048_postventa_dinero.sql:1714-1829
+create or replace function public._mi_pedido_cancelacion(p_pedido_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v       public.pedidos;
+  d       public.devoluciones;
+  v_hasta timestamptz;
+  v_puede boolean := false;
+  v_espera boolean;  -- 0048 (T10)
+  v_exist  uuid[];   -- 0048 (T10)
+begin
+  select * into v from public.pedidos where id = p_pedido_id;
+  select * into d
+    from public.devoluciones
+   where pedido_id = p_pedido_id and tipo = 'revocacion'
+   order by solicitada_en desc
+   limit 1;
+  -- 0048 (T10): lo de existencia ya salió y el pedido sigue esperando la preventa (§4.5).
+  v_espera := v.existencia_enviada_en is not null
+              and v.estado in ('preventa_anticipo', 'por_validar', 'pagado', 'en_preparacion');
+  if v_espera then
+    select coalesce(array_agg(i.id order by i.id), '{}') into v_exist
+      from public.pedido_items i
+     where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa;
+  end if;
+
+  if v.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado', 'en_preparacion') then
+    -- T&C 8.1: el mismo límite que _cancelacion_clienta (fin de la gracia del saldo de preventa).
+    select max(pg.vence_en + make_interval(days => coalesce(public._plazo('gracia_liquidar_dias'), 3)::int))
+      into v_hasta
+      from public.pagos pg
+     where pg.pedido_id = p_pedido_id and pg.concepto = 'saldo' and pg.estado = 'pendiente'
+       and pg.cerrado_en is null and pg.vence_en is not null;
+    v_puede := v_hasta is null or now() <= v_hasta;
+    -- Decisión 7 + guarda de la parcial: con lo de existencia ya enviado, cancelar_por_clienta solo
+    -- deja cancelar la preventa y solo en preventa_anticipo. Fuera de ahí (p. ej. por_validar con el
+    -- comprobante del saldo en revisión) rechaza el total y la parcial: no se ofrece lo que falla.
+    if v.existencia_enviada_en is not null and v.estado <> 'preventa_anticipo'
+       and exists (select 1 from public.pedido_items i
+                    where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa) then
+      v_puede := false;
+    end if;
+  elsif v.estado in ('enviado', 'en_reparto', 'entregado') then
+    -- «Quiero devolverlo»: sin entregado_en la ventana sigue abierta (COH-08).
+    v_hasta := public._devolver_hasta(v.entregado_en);
+    v_puede := (v_hasta is null or now() <= v_hasta)
+               and coalesce(d.estado not in ('solicitada', 'recibida'), true);
+  end if;
+
+  return jsonb_build_object(
+    'puede_cancelar', v_puede,
+    'solo_preventa', v_puede and v.estado = 'preventa_anticipo'
+      and exists (select 1 from public.pedido_items i
+                   where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelado_en is null)
+      and exists (select 1 from public.pedido_items i
+                   where i.pedido_id = p_pedido_id and not i.es_preventa and i.cancelado_en is null),
+    -- Decisión 7: con lo de existencia ya enviado, «Mi pedido» solo ofrece cancelar la preventa.
+    'existencia_enviada', v.existencia_enviada_en is not null,
+    'cancelar_hasta', v_hasta,
+    -- 0048 (T15): si un comprobante tardío todavía reactiva el pedido (la guarda de aprobar_revision,
+    --       _pedido_reactivable §10.8): solo así «Mi pedido» dice que elegir cierra la reactivación.
+    'reactivable', public._pedido_reactivable(p_pedido_id, null),
+    'devolucion', case when d.id is not null then jsonb_build_object(
+      'id', d.id,
+      'estado', d.estado,
+      -- 0048 (T10): esperando la preventa, desde que recibió lo de existencia (D12).
+      'devolver_hasta', public._devolver_hasta(case when v_espera then v.existencia_entregada_en
+                                                    else v.entregado_en end),
+      'enviar_antes_de', case when d.estado = 'solicitada' and d.enviado_en is null
+                              then public._mas_dias_habiles(d.avisado_en,
+                                     coalesce(public._plazo('devolucion_envio_dias_habiles'), 10)::int)
+                         end,
+      -- 0048 (T5, C/H3): el descuento por daño y su motivo (los dos o ninguno).
+      -- 0048 (T6): lo que DE VERDAD se retuvo (con la bolsa corta, menos que lo pedido); sin
+      --       nada retenido, sin descuento.
+      'descuento_dano', nullif(coalesce(d.descuento_retenido_pago, 0) + coalesce(d.descuento_retenido_saldo, 0), 0),
+      'descuento_motivo', case when coalesce(d.descuento_retenido_pago, 0) + coalesce(d.descuento_retenido_saldo, 0) > 0
+                               then d.descuento_motivo end,
+      -- 0048 (T6, C/H3): por qué no se aceptó; «Mi pedido» lo muestra.
+      'motivo_rechazo', d.motivo_rechazo)
+    end,
+    -- 0048 (T10, C/H8; T&C 8.1, D12): «Tus piezas de existencia» de un mixto que espera la
+    --       preventa. puede = dentro de los 5 días hábiles desde que las recibió (abierta sin
+    --       fecha) y sin otra revocación abierta; item_ids son las que «Quiero devolverlas» manda.
+    'devolver_existencia', case when v_espera and cardinality(v_exist) > 0 then jsonb_build_object(
+      'puede', (v.existencia_entregada_en is null
+                or now() <= public._devolver_hasta(v.existencia_entregada_en))
+               and coalesce(d.estado not in ('solicitada', 'recibida'), true),
+      'devolver_hasta', public._devolver_hasta(v.existencia_entregada_en),
+      'entregada_en', v.existencia_entregada_en,
+      'item_ids', to_jsonb(v_exist))
+    end)
+    -- 0048 (T18; T&C 7.3): «Te enviamos otra pieza» por cada reclamación repuesta (§13), con sus
+    --       piezas y la guía si ya la hay. Sin reposiciones, la llave no va.
+    || coalesce((select jsonb_build_object('reposiciones', jsonb_agg(jsonb_build_object(
+           'id', dr.id,
+           'tipo', dr.tipo,
+           'repuesta_en', dr.repuesta_en,
+           'guia', dr.reposicion_guia,
+           'paqueteria', dr.reposicion_paqueteria,
+           'piezas', (select coalesce(jsonb_agg(jsonb_build_object(
+                               'producto_nombre', i.producto_nombre, 'variante_desc', i.variante_desc,
+                               'cantidad', (x->>'cantidad')::int) order by i.producto_nombre, i.id), '[]'::jsonb)
+                        from jsonb_array_elements(dr.reposicion_piezas) x
+                        join public.pedido_items i on i.id = (x->>'item_id')::uuid))
+           order by dr.repuesta_en, dr.id))
+         from public.devoluciones dr
+        where dr.pedido_id = p_pedido_id and dr.estado = 'repuesta'
+       having count(*) > 0), '{}'::jsonb);
+end;
+$$;
+revoke all on function public._mi_pedido_cancelacion(uuid) from public, anon, authenticated, service_role;
+
+-- >>> registrar_regreso_paquete · copia literal de 0048_postventa_dinero.sql:511-578
+create or replace function public.registrar_regreso_paquete(p_pedido_id uuid, p_volvio boolean, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_nota   text := btrim(coalesce(p_nota, ''));
+  v_ped    public.pedidos;
+  v_admin  uuid;
+  v_piezas int := 0;
+  r        record;
+begin
+  if not public.es_personal('{administradora,auxiliar,almacen}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  if p_volvio is null then raise exception 'MOTIVO_INVALIDO'; end if;
+  -- 0048 (T13, C/H15): la nota mal escrita tiene su propio código, que dice qué falta.
+  if char_length(v_nota) not between 5 and 300 then raise exception 'NOTA_REGRESO_INVALIDA'; end if;
+
+  v_ped := public._bloquear_pedido(p_pedido_id);
+  if v_ped.id is null then raise exception 'PEDIDO_INEXISTENTE'; end if;
+  if v_ped.regreso_pendiente_desde is null then
+    if exists (select 1 from public.auditoria_pedidos a
+                where a.tabla = 'pedidos' and a.registro_id = p_pedido_id and a.accion = 'REGRESO_PAQUETE') then
+      return jsonb_build_object('ok', true, 'ya_registrado', true);
+    end if;
+    raise exception 'REGRESO_NO_PENDIENTE';
+  end if;
+
+  if p_volvio then
+    select ua.id into v_admin
+      from public.usuarios_admin ua
+     where ua.auth_user_id = (select auth.uid())
+     limit 1;
+    -- La misma cuenta que paquetes_por_volver (§2.4).
+    for r in
+      select mi.variante_id,
+             (- coalesce(sum(mi.delta) filter (where mi.motivo = 'venta_web'
+                   or (mi.motivo = 'ajuste' and mi.nota = 'en_camino_cancelado')), 0)
+              - coalesce(sum(mi.delta) filter (where mi.motivo = 'ajuste'
+                   and mi.nota = 'reposicion_cancelacion'), 0))::int as a_reponer
+        from public.movimientos_inventario mi
+       where mi.pedido_id = p_pedido_id and mi.variante_id is not null
+       group by mi.variante_id
+       order by mi.variante_id
+    loop
+      continue when r.a_reponer <= 0;
+      perform 1 from public.inventario where variante_id = r.variante_id for update;
+      continue when not found;
+      update public.inventario
+         set stock_actual = stock_actual + r.a_reponer, actualizado_en = now()
+       where variante_id = r.variante_id;
+      insert into public.movimientos_inventario(variante_id, delta, motivo, usuario_admin_id, pedido_id, nota)
+      values (r.variante_id, r.a_reponer, 'ajuste', v_admin, p_pedido_id, 'reposicion_cancelacion');
+      v_piezas := v_piezas + r.a_reponer;
+    end loop;
+  end if;
+
+  update public.pedidos set regreso_pendiente_desde = null where id = p_pedido_id;
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+  values ('pedidos', p_pedido_id, 'REGRESO_PAQUETE',
+          jsonb_build_object('regreso_pendiente_desde', v_ped.regreso_pendiente_desde),
+          jsonb_build_object('volvio', p_volvio, 'nota', v_nota, 'piezas', v_piezas));
+
+  return jsonb_build_object('ok', true, 'ya_registrado', false, 'volvio', p_volvio, 'piezas', v_piezas);
+end;
+$$;
+revoke all on function public.registrar_regreso_paquete(uuid, boolean, text) from public, anon, authenticated;
+grant execute on function public.registrar_regreso_paquete(uuid, boolean, text) to authenticated;
+
+-- >>> paquetes_por_volver · copia literal de 0048_postventa_dinero.sql:585-613
+create or replace function public.paquetes_por_volver()
+returns table(pedido_id uuid, numero text, cancelado_en timestamptz,
+              regreso_pendiente_desde timestamptz, guia text, piezas int)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.es_personal('{administradora,auxiliar,almacen}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  return query
+    select p.id, p.numero, p.cancelado_en, p.regreso_pendiente_desde,
+           coalesce(p.guia_tracking, p.guia_existencia),  -- T10
+           coalesce((select sum(x.a_reponer)
+                       from (select (- coalesce(sum(mi.delta) filter (where mi.motivo = 'venta_web'
+                                         or (mi.motivo = 'ajuste' and mi.nota = 'en_camino_cancelado')), 0)
+                                     - coalesce(sum(mi.delta) filter (where mi.motivo = 'ajuste'
+                                         and mi.nota = 'reposicion_cancelacion'), 0)) as a_reponer
+                               from public.movimientos_inventario mi
+                              where mi.pedido_id = p.id and mi.variante_id is not null
+                              group by mi.variante_id) x
+                      where x.a_reponer > 0), 0)::int
+      from public.pedidos p
+     where p.regreso_pendiente_desde is not null
+     order by p.regreso_pendiente_desde, p.id;
+end;
+$$;
+revoke all on function public.paquetes_por_volver() from public, anon, authenticated;
+grant execute on function public.paquetes_por_volver() to authenticated;
 
 notify pgrst, 'reload schema';
 commit;

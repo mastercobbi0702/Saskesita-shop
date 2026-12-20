@@ -77,8 +77,10 @@ const ANTES: Record<string, string> = {
   _aplicar_eleccion: "0048_postventa_dinero.sql",
   _avisame_por_inventario: "0039_avisame.sql",
   _bolsa_caida: "0036_pedido_confiable.sql",
+  _cancelacion_clienta: "0036_pedido_confiable.sql",
   _cancelar_renglones_preventa: "0048_postventa_dinero.sql",
   _compensar_recibido: "0048_postventa_dinero.sql",
+  _mi_pedido_cancelacion: "0048_postventa_dinero.sql",
   _mi_pedido_compensaciones: "0048_postventa_dinero.sql",
   _render_aviso_pedido: "0048_postventa_dinero.sql",
   _revertir_pena_preventa: "0036_pedido_confiable.sql",
@@ -86,6 +88,8 @@ const ANTES: Record<string, string> = {
   aprobar_revision: "0048_postventa_dinero.sql",
   cancelar_pedido_panel: "0048_postventa_dinero.sql",
   descartar_oferta_retraso: "0036_pedido_confiable.sql",
+  paquetes_por_volver: "0048_postventa_dinero.sql",
+  registrar_regreso_paquete: "0048_postventa_dinero.sql",
   tareas_hoy: "0042_panel_hoy.sql",
 };
 
@@ -112,16 +116,19 @@ const PERMISOS = "**2. Permisos de las funciones.**";
 const HUELLA = "**3. Huella por función.**";
 const VERSION = "**4. Nada se encendió.**";
 const SIN_PENA = "**Lo devuelto «sin pena».**";
+const POR_VOLVER = "**El paquete de la preventa por volver.**";
 const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
 const TRAS_REVERSA_FUNCIONES = "**ii) Cada función, como antes de la 0049.**";
 
-/** Las 13 que la 0049 redefine con la misma firma. */
+/** Las 17 que la 0049 redefine con la misma firma. */
 const REDEFINIDAS = [
   "public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)",
   "public._avisame_por_inventario()",
   "public._bolsa_caida(uuid)",
+  "public._cancelacion_clienta(uuid,timestamptz,uuid[],jsonb)",
   "public._cancelar_renglones_preventa(uuid,uuid[],text,text)",
   "public._compensar_recibido(uuid,uuid,text,boolean)",
+  "public._mi_pedido_cancelacion(uuid)",
   "public._mi_pedido_compensaciones(uuid,boolean)",
   "public._render_aviso_pedido(public.avisos)",
   "public._revertir_pena_preventa(uuid,date)",
@@ -129,13 +136,16 @@ const REDEFINIDAS = [
   "public.aprobar_revision(uuid,uuid[],numeric,text,text,date)",
   "public.cancelar_pedido_panel(uuid,text,text,jsonb,text)",
   "public.descartar_oferta_retraso(uuid,text,text)",
+  "public.paquetes_por_volver()",
+  "public.registrar_regreso_paquete(uuid,boolean,text)",
   "public.tareas_hoy()",
 ];
-/** Las 4 que la 0049 crea. */
+/** Las 5 que la 0049 crea. */
 const NUEVAS = [
   "public._avisame_por_producto()",
   "public._avisame_por_variante()",
   "public._productos_fecha_con_pedidos()",
+  "public.cancelar_solo_preventa_panel(uuid,text,timestamptz,boolean,text,numeric,text,date)",
   "public.dar_plazo_nuevo_preventa(uuid,text,text)",
 ];
 
@@ -231,7 +241,7 @@ describe.skipIf(!credencialesPresentes())(
       });
     });
 
-    it("previa c: los md5 normalizados son los de la definición de antes; con la 0049, las 13 tienen otra", async () => {
+    it("previa c: los md5 normalizados son los de la definición de antes; con la 0049, las 17 tienen otra", async () => {
       const sql = consulta(PREVIA_C);
       const esperadas = huellas(sql);
       expect(esperadas.map(([f]) => f).sort()).toEqual([...REDEFINIDAS].sort());
@@ -399,7 +409,29 @@ describe.skipIf(!credencialesPresentes())(
       });
     });
 
-    it("tras la reversa: con la 0049 aplicada, i en false y las 13 con otra definición", async () => {
+    // B5-bis T14 (7.4): solo mira su propio pedido, como la de «sin pena».
+    it("reversa: la consulta del paquete por volver lista el pedido sin cancelar; cancelado, ya no", async () => {
+      await enTransaccion(async (c) => {
+        const p = await sembrarPedido(c, {
+          estado: "enviado",
+          pagos: [{ estado: "aprobado" }],
+          renglones: [{ precio: 300 }, { precio: 200, preventa: true }],
+        });
+        const delPedido = async () =>
+          (await c.query(consulta(POR_VOLVER))).rows
+            .filter((r) => r.numero === p.numero)
+            .map((r) => [r.numero, r.estado]);
+        expect(await delPedido()).toEqual([]);
+        await c.query("set local session_replication_role = replica");
+        await c.query("update public.pedidos set regreso_pendiente_desde = now() where id = $1", [p.id]);
+        expect(await delPedido()).toEqual([[p.numero, "enviado"]]);
+        await c.query("update public.pedidos set estado = 'cancelado' where id = $1", [p.id]);
+        await c.query("set local session_replication_role = origin");
+        expect(await delPedido()).toEqual([]);
+      });
+    });
+
+    it("tras la reversa: con la 0049 aplicada, i en false y las 17 con otra definición", async () => {
       expect(await consultaPg(consulta(TRAS_REVERSA))).toEqual([
         {
           sin_funciones_nuevas: false,

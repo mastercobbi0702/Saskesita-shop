@@ -19,7 +19,11 @@ vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
 
-import { cancelarPedidoAction, registrarCancelacionClientaAction } from "@/lib/datos/acciones-cancelacion";
+import {
+  cancelarPedidoAction,
+  cancelarSoloPreventaAction,
+  registrarCancelacionClientaAction,
+} from "@/lib/datos/acciones-cancelacion";
 import {
   corregirCorreoAction,
   marcarAvisoRebotadoAction,
@@ -135,6 +139,44 @@ describe("registrarCancelacionClientaAction", () => {
   });
 });
 
+/** B5-bis T14 (T&C 8.1–8.3 y 7.4): «Cancelar solo la preventa (la clienta lo pidió)». */
+describe("cancelarSoloPreventaAction", () => {
+  const base = { pedidoId: PEDIDO, origen: "correo" as const, avisadoEn: AVISADO, telefonoCoincide: true, nota: "  Pidió cancelar la preventa  " };
+
+  it("sin comprobante en revisión no manda lo que llegó; con él, monto, fecha y referencia", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await cancelarSoloPreventaAction(base);
+    await cancelarSoloPreventaAction({ ...base, recibido: { monto: 50, fechaTransferencia: "2026-12-18", referencia: " REF-1 " } });
+    expect(sb.rpc).toHaveBeenNthCalledWith(1, "cancelar_solo_preventa_panel", {
+      p_pedido_id: PEDIDO,
+      p_origen: "correo",
+      p_avisado_en: AVISADO,
+      p_telefono_coincide: true,
+      p_nota: "Pidió cancelar la preventa",
+      p_monto_recibido: undefined,
+      p_fecha_transferencia: undefined,
+      p_referencia: undefined,
+    });
+    expect(sb.rpc).toHaveBeenNthCalledWith(
+      2,
+      "cancelar_solo_preventa_panel",
+      expect.objectContaining({ p_monto_recibido: 50, p_fecha_transferencia: "2026-12-18", p_referencia: "REF-1" }),
+    );
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
+  });
+
+  it("traduce el código de la BD y no avisa", async () => {
+    const sb = clienteFalso({
+      cancelar_solo_preventa_panel: { data: { ok: false, error: "COMPROBANTE_POR_REVISAR" }, error: null },
+    });
+    m.createClient.mockResolvedValue(sb);
+    const r = await cancelarSoloPreventaAction(base);
+    expect(r).toMatchObject({ ok: false, codigo: "COMPROBANTE_POR_REVISAR" });
+    expect(m.after).not.toHaveBeenCalled();
+  });
+});
+
 describe("preventa", () => {
   it("registra la llegada de los renglones marcados", async () => {
     const sb = clienteFalso();
@@ -236,6 +278,10 @@ describe("exigirMismoOrigen", () => {
     [
       "registrarCancelacionClientaAction",
       () => registrarCancelacionClientaAction({ pedidoId: PEDIDO, origen: "whatsapp", avisadoEn: AVISADO, telefonoCoincide: true, nota: "Escribió que ya no lo quiere", itemIds: null }),
+    ],
+    [
+      "cancelarSoloPreventaAction",
+      () => cancelarSoloPreventaAction({ pedidoId: PEDIDO, origen: "whatsapp", avisadoEn: AVISADO, telefonoCoincide: true, nota: "Pidió cancelar la preventa" }),
     ],
     ["registrarLlegadaAction", () => registrarLlegadaAction(PEDIDO, [R1])],
     ["iniciarPlazoLiquidacionAction", () => iniciarPlazoLiquidacionAction("66666666-6666-4666-8666-666666666666", PEDIDO)],

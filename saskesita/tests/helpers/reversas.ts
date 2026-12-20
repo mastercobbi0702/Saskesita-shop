@@ -18,7 +18,9 @@ const REVERSA_0048 = new URL("../../supabase/reversa/reversa-0048.sql", import.m
  * restarían otra vez como retenido. Las pruebas que solo necesitan quitar la 0049
  * (las de las reversas anteriores y la de la propia 0049 cuando prueba el ciclo)
  * las cancelan dentro de su transacción, que se deshace: así no dependen de lo que
- * hayan dejado otras corridas en la base local (B5 T11).
+ * hayan dejado otras corridas en la base local (B5 T11). B5-bis T14: tampoco corre
+ * con el paquete de la preventa por volver en un pedido sin cancelar (7.4); se le
+ * borra la marca, igual dentro de la transacción.
  */
 export async function sinDatosDe0049(c: Client): Promise<void> {
   await c.query("set local session_replication_role = replica");
@@ -32,6 +34,11 @@ export async function sinDatosDe0049(c: Client): Promise<void> {
                          where cr.compensacion_id = k.id and x.cancelacion_causa = 'no_liquidado')
         and exists (select 1 from public.pedido_items i
                      where i.pedido_id = k.pedido_id and i.cancelacion_causa = 'no_liquidado')`,
+  );
+  // B5-bis T14 (7.4): el paquete de la preventa por volver en un pedido sin cancelar la detiene también.
+  await c.query(
+    `update public.pedidos set regreso_pendiente_desde = null
+      where regreso_pendiente_desde is not null and estado <> 'cancelado'`,
   );
   await c.query("set local session_replication_role = origin");
 }

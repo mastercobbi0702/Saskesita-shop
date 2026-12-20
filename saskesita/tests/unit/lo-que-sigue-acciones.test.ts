@@ -81,9 +81,12 @@ describe("CancelarCompra · «Solo la preventa» según lo que ya salió (residu
     expect(h).not.toContain(SOLO_PREVENTA);
     expect(h).not.toContain("¿Qué quieres cancelar?");
     expect(h).toContain(YA_SALIO);
-    // B4 T10: ahí solo se cancela la preventa, y así lo dice el botón.
-    expect(h).toContain("Cancelar la preventa");
+    // B4 T10: ahí solo se cancela la preventa, y así lo dice el botón (B5-bis T14: «Cancelar solo mi preventa»).
+    expect(h).toContain("Cancelar solo mi preventa");
     expect(h).not.toContain("Cancelar mi compra");
+    // T&C 8.3: se le devuelve lo que pagó por la preventa, no «el 100 % de lo que pagaste».
+    expect(h).toContain("Si cancelas solo tu preventa, te devolvemos lo que pagaste por ella.");
+    expect(h).not.toContain("el 100 % de lo que pagaste");
   });
 
   it("sin lo de existencia enviado y con solo_preventa, sí deja elegir entre todo y solo la preventa", () => {
@@ -93,7 +96,7 @@ describe("CancelarCompra · «Solo la preventa» según lo que ya salió (residu
     expect(h).not.toContain(YA_SALIO);
     // Puede cancelar todo el pedido: el botón sigue siendo «Cancelar mi compra».
     expect(h).toContain("Cancelar mi compra");
-    expect(h).not.toContain("Cancelar la preventa");
+    expect(h).not.toContain("Cancelar solo mi preventa");
   });
 
   it("no promete «Quiero devolverlo» donde esa tarjeta no lo ofrece: manda a WhatsApp", () => {
@@ -108,7 +111,7 @@ describe("CancelarCompra · por qué no hay botón (residual 5)", () => {
   const sinBoton = (estado: EstadoPedido, p: Partial<Parameters<typeof CancelarCompra>[0]> = {}) =>
     tarjeta({ estado, cancelar: cancelar({ puede_cancelar: false, existencia_enviada: true }), ...p });
 
-  it.each(["por_validar", "preventa_anticipo", "pagado", "en_preparacion"] as EstadoPedido[])(
+  it.each(["preventa_anticipo", "pagado", "en_preparacion"] as EstadoPedido[])(
     "en %s con lo de existencia enviado explica que no se cancela en línea y ofrece WhatsApp",
     (estado) => {
       const h = sinBoton(estado);
@@ -117,13 +120,24 @@ describe("CancelarCompra · por qué no hay botón (residual 5)", () => {
       expect(h).toContain(`https://wa.me/527440001234?text=${encodeURIComponent("Hola, necesito cancelar mi pedido SK-01023.")}`);
       expect(h).not.toContain("<button");
       expect(h).not.toContain("Cancelar mi compra");
-      expect(h).not.toContain("Cancelar la preventa");
+      expect(h).not.toContain("Cancelar solo mi preventa");
     },
   );
 
+  // B5-bis T14: con un comprobante en revisión dice exactamente lo de la 8.2.
+  const T_C_8_2 =
+    "Si ya te enviamos lo de existencia, en línea solo puedes cancelar la preventa; mientras revisamos un comprobante, escríbenos por WhatsApp o correo.";
+  it("en por_validar dice exactamente la 8.2 (mientras revisamos un comprobante, escríbenos), con WhatsApp y sin botón", () => {
+    const h = sinBoton("por_validar");
+    expect(h.replace(/<[^>]+>/g, "")).toContain(T_C_8_2);
+    expect(h).toContain(`https://wa.me/527440001234?text=${encodeURIComponent("Hola, necesito cancelar mi pedido SK-01023.")}`);
+    expect(h).not.toContain("<button");
+    expect(h).not.toContain("no se puede cancelar en línea");
+  });
+
   it("sin un WhatsApp real igual lo explica, sin enlace muerto", () => {
     const h = sinBoton("por_validar", { whatsapp: null });
-    expect(h).toContain("no se puede cancelar en línea");
+    expect(h).toContain(T_C_8_2);
     expect(h).not.toContain("wa.me");
   });
 
@@ -520,7 +534,7 @@ describe("CancelarCompra · «Tus piezas de existencia» de un mixto atrasado (B
     expect(h).toContain(TITULO);
     expect(h).toContain("Ya las recibí");
     expect(h).toContain("Quiero devolverlas");
-    expect(h).toContain("Cancelar la preventa");
+    expect(h).toContain("Cancelar solo mi preventa");
     expect(h).not.toContain("Cancelar mi compra");
     // Ya no manda a WhatsApp para devolverlas: el botón está ahí.
     expect(h).toContain("Si no quieres esas piezas, devuélvelas con «Quiero devolverlas».");
@@ -554,7 +568,7 @@ describe("CancelarCompra · «Tus piezas de existencia» de un mixto atrasado (B
     });
     expect(h).toContain("Tu devolución");
     expect(h).toContain("Recibimos tu solicitud de devolución.");
-    expect(h).toContain("Cancelar la preventa");
+    expect(h).toContain("Cancelar solo mi preventa");
     expect(h).toContain(YA_SALIO);
     // La devolución abierta ya está pedida: no la ofrece otra vez ni dice que terminó el plazo.
     expect(h).not.toContain("Quiero devolverlas");
@@ -570,7 +584,7 @@ describe("CancelarCompra · «Tus piezas de existencia» de un mixto atrasado (B
     const h = conExistencia({ puede_cancelar: false }, { estado: "por_validar" });
     expect(h).toContain(TITULO);
     expect(h).toContain("Quiero devolverlas");
-    expect(h).toContain("no se puede cancelar en línea");
+    expect(h.replace(/<[^>]+>/g, "")).toContain("mientras revisamos un comprobante, escríbenos por WhatsApp o correo.");
   });
 
   it("en «Lo que sigue» sale con lo que manda mi_pedido", () => {

@@ -23,6 +23,7 @@ vi.mock("@/lib/datos/acciones-revision", () => acciones);
 vi.mock("@/lib/datos/acciones-cancelacion", () => ({
   cancelarPedidoAction: vi.fn(async () => ({ ok: true })),
   registrarCancelacionClientaAction: vi.fn(async () => ({ ok: true })),
+  cancelarSoloPreventaAction: vi.fn(async () => ({ ok: true })),
 }));
 // B4 T10: «Lo de existencia ya se entregó» (marcar_existencia_entregada).
 const entregada = vi.hoisted(() => vi.fn(async (_i: unknown) => ({ ok: true })));
@@ -102,7 +103,7 @@ import {
 } from "@/app/panel/reembolsos/_componentes/acciones-compensacion";
 import { RegistrarBonificacion } from "@/app/panel/pedidos/[id]/_componentes/registrar-bonificacion";
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
-import { cancelarPedidoAction, registrarCancelacionClientaAction } from "@/lib/datos/acciones-cancelacion";
+import { cancelarPedidoAction, cancelarSoloPreventaAction } from "@/lib/datos/acciones-cancelacion";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
 import { PaquetePorVolver } from "@/app/panel/pedidos/[id]/_componentes/paquete-por-volver";
 import { MensajesAccion } from "@/app/panel/_componentes/accion-panel";
@@ -341,35 +342,34 @@ describe("AccionesRonda · lo de existencia ya salió: sin «Registrar el pago y
 });
 
 // B5 T12 (6; T&C 8.2 y 8.3): con lo de existencia fuera y el comprobante del SALDO en revisión, la clienta
-// solo puede cancelar su preventa escribiéndonos. «Registrar el pago y compensar» de ese saldo es esa
-// cancelación (aprobar_revision de la 0049): el panel lo ofrece y dice que solo cae la preventa.
-describe("AccionesRonda · saldo con lo de existencia fuera: compensar cancela solo la preventa (B5 T12)", () => {
+// solo puede cancelar su preventa escribiéndonos. B5-bis T14: eso ya no es «Registrar el pago y compensar»
+// a secas (sin constancia la BD lo rechaza), sino «Cancelar solo la preventa (la clienta lo pidió)» del
+// detalle del pedido, con la constancia: aquí no sale el botón y se dice a dónde ir.
+describe("AccionesRonda · saldo con lo de existencia fuera: cancelar solo la preventa va por el pedido (B5 T12; B5-bis T14)", () => {
   const saldo = (pedido_estado: string, concepto = "saldo") =>
     ({ pago_id: "pg", pedido_id: "pd", monto: 50, comprobantes: [], concepto, pedido_estado }) as never;
-  const ronda = (fila: never) =>
-    montar(AccionesRonda, { fila, tardio: false, esAdministradora: true, motivoNoReactivable: null, existenciaFuera: true });
-  const SOLO_PREVENTA =
-    "Solo si la clienta nos pidió cancelar su preventa: se registra el pago y se cancela solo la preventa. Nace una compensación con lo que pagó por ella (anticipo y saldo) y con el envío que ya no se usa; lo de existencia se queda con ella.";
+  const ronda = (fila: never, esAdministradora = true) =>
+    montar(AccionesRonda, { fila, tardio: false, esAdministradora, motivoNoReactivable: null, existenciaFuera: true });
+  const AL_PEDIDO =
+    "Si la clienta pidió cancelar solo la preventa, regístralo en el detalle del pedido con «Cancelar solo la preventa (la clienta lo pidió)».";
 
-  it.each(["por_validar", "preventa_anticipo"])("pedido en %s: el botón sigue, con su explicación y su confirmación", async (estado) => {
-    let a = ronda(saldo(estado));
-    expect(texto(a)).not.toContain("Lo de existencia ya salió: aprueba el pago");
-    pulsar(a, "Registrar el pago y compensar");
-    a = ronda(saldo(estado));
-    expect(texto(a)).toContain(SOLO_PREVENTA);
-    expect(texto(a)).not.toMatch(/El pedido se cancela/);
-    escribir(campos(a, "input", (p) => p.type === "date")[0], HOY());
-    a = ronda(saldo(estado));
-    pulsar(a, "Confirmar aprobación");
-    await esperar();
-    expect(pedido(0)).toBe(`¿Registrar el pago y cancelar solo la preventa? ${SOLO_PREVENTA}`);
-    expect(acciones.aprobarRevisionAction).toHaveBeenCalledWith(expect.objectContaining({ modo: "registrar_y_compensar" }));
+  it.each(["por_validar", "preventa_anticipo"])("pedido en %s: sin el botón, y dice a dónde ir", (estado) => {
+    const a = ronda(saldo(estado));
+    expect(boton(a, "Registrar el pago y compensar")).toBeUndefined();
+    expect(texto(a)).toContain("Lo de existencia ya salió: aprueba el pago");
+    expect(texto(a)).toContain(AL_PEDIDO);
+    expect(texto(a)).not.toContain("se registra el pago y se cancela solo la preventa");
+  });
+
+  it("a la auxiliar no le manda (registrar el dinero de ese saldo es de la administradora)", () => {
+    expect(texto(ronda(saldo("por_validar"), false))).not.toContain(AL_PEDIDO);
   });
 
   it("otro pago (no el saldo) con lo de existencia fuera sigue sin el botón (B4-bis T18b)", () => {
     const a = ronda(saldo("por_validar", "completo"));
     expect(boton(a, "Registrar el pago y compensar")).toBeUndefined();
     expect(texto(a)).toContain("Lo de existencia ya salió: aprueba el pago");
+    expect(texto(a)).not.toContain(AL_PEDIDO);
   });
 });
 
@@ -521,7 +521,7 @@ describe("AccionesRonda · «Cuánto falta» mayor que 0 y menor que el total de
 
   // B5 T13 (3): la ayuda solo recomienda «Registrar el pago y compensar» cuando ese botón se muestra y
   // compensa; si no, dice la salida que sí tiene quien la lee. Con el saldo en revisión y lo de existencia
-  // fuera (B5 T12, `soloPreventa`) el botón sí se ve, pero cancela solo la preventa: no lo recomienda.
+  // fuera (B5 T12) el botón ya no se ve (B5-bis T14: cancelar solo la preventa va por el pedido).
   const saldoEnRevision = { ...(fila as object), concepto: "saldo", pedido_estado: "por_validar" } as never;
   it.each([
     {
@@ -546,10 +546,10 @@ describe("AccionesRonda · «Cuánto falta» mayor que 0 y menor que el total de
       recomienda: false,
     },
     {
-      caso: "la administradora con lo de existencia fuera y el saldo en revisión (el botón cancela solo la preventa)",
+      caso: "la administradora con lo de existencia fuera y el saldo en revisión (sin el botón: B5-bis T14)",
       props: { tardio: false, esAdministradora: true, existenciaFuera: true, fila: saldoEnRevision },
       salida: "recházala con «Otro…».",
-      conBoton: true,
+      conBoton: false,
       recomienda: false,
     },
     {
@@ -1143,7 +1143,7 @@ describe("CancelarPedido · mixto con lo de existencia fuera (B4 T10)", () => {
     buscar(campoPorId(arbol, "select", "id-causa"), (n) => n.type === "option" && props(n).value !== "").map(
       (n) => props(n).value,
     );
-  const registrar = vi.mocked(registrarCancelacionClientaAction);
+  const registrar = vi.mocked(cancelarSoloPreventaAction);
   beforeEach(() => registrar.mockClear());
 
   it("en camino: solo las causas de 7.3 y 7.4, con la constancia, y lo de existencia vuelve cuando regrese", () => {
@@ -1158,34 +1158,142 @@ describe("CancelarPedido · mixto con lo de existencia fuera (B4 T10)", () => {
     );
   });
 
+  // B5-bis T14: lo que pidió la clienta va por «Cancelar solo la preventa (la clienta lo pidió)».
   it("en camino la clienta todavía puede cancelar su preventa desde aquí, y solo la preventa", async () => {
     const p = { ...base, existencia: "en_camino" as const };
     let a = montar(CancelarPedido, p);
-    pulsar(a, "La clienta canceló…");
+    expect(boton(a, "La clienta canceló…")).toBeUndefined();
+    pulsar(a, SOLO_PREVENTA);
     a = montar(CancelarPedido, p);
     expect(texto(a)).not.toContain("Todo el pedido");
-    expect(texto(a)).toContain("Lo de existencia ya salió: aquí solo se cancela la preventa.");
     escribir(campoPorId(a, "textarea", "id-dijo"), "Ya no quiero la preventa");
     marcarTelefono(a);
     a = montar(CancelarPedido, p);
-    pulsar(a, "Registrar cancelación de la clienta");
+    pulsar(a, "Registrar que canceló la preventa");
     await esperar();
-    expect(registrar).toHaveBeenCalledWith(expect.objectContaining({ pedidoId: "pd", itemIds: ["r-pv"] }));
+    expect(registrar).toHaveBeenCalledWith(expect.objectContaining({ pedidoId: "pd", recibido: null }));
   });
 
   it("en camino la auxiliar no cancela por la tienda, pero sí registra lo que pidió la clienta", () => {
     const a = montar(CancelarPedido, { ...base, conPagoAprobado: false, esAdministradora: false, existencia: "en_camino" });
     expect(boton(a, "✕ Cancelar pedido")).toBeUndefined();
-    expect(boton(a, "La clienta canceló…")).toBeDefined();
+    expect(boton(a, SOLO_PREVENTA)).toBeDefined();
   });
 
-  it("ya entregada: no se cancela por la tienda; lo dice y deja «La clienta canceló…»", () => {
+  it("ya entregada: no se cancela por la tienda; lo dice y deja cancelar solo la preventa", () => {
     const a = montar(CancelarPedido, { ...base, existencia: "entregada" });
     expect(boton(a, "✕ Cancelar pedido")).toBeUndefined();
     expect(texto(a)).toContain(
       "Lo de existencia ya se entregó: para cancelar todo, la clienta las devuelve (regístralo en Reembolsos) y la preventa se cancela aparte.",
     );
-    expect(boton(a, "La clienta canceló…")).toBeDefined();
+    expect(boton(a, SOLO_PREVENTA)).toBeDefined();
+  });
+});
+
+const SOLO_PREVENTA = "Cancelar solo la preventa (la clienta lo pidió)";
+
+describe("CancelarPedido · cancelar solo la preventa (B5-bis T14; T&C 8.2, 8.3 y 7.4)", () => {
+  const base = {
+    pedidoId: "pd", rondaEnRevision: false, conPagoAprobado: true, esAdministradora: true,
+    preventaIds: ["r-pv"], conPreventa: false, existencia: "en_camino" as const,
+  };
+  const solo = vi.mocked(cancelarSoloPreventaAction);
+  beforeEach(() => solo.mockClear());
+  const abrir = (p: Props) => {
+    const a = montar(CancelarPedido, p as Parameters<typeof CancelarPedido>[0]);
+    pulsar(a, SOLO_PREVENTA);
+    return montar(CancelarPedido, p as Parameters<typeof CancelarPedido>[0]);
+  };
+
+  it("pide la constancia (medio, cuándo avisó, teléfono y su mensaje) y manda la fecha del aviso", async () => {
+    let a = abrir(base);
+    expect(campoPorId(a, "select", "id-medio")).toBeDefined();
+    expect(campos(a, "input", (q) => q.type === "datetime-local")).toHaveLength(1);
+    // Sin comprobante en revisión no pide lo que llegó.
+    expect(campoPorId(a, "input", "id-recibido")).toBeUndefined();
+    expect(texto(a)).toContain("se le devuelve lo que pagó por ella");
+    pulsar(a, "Registrar que canceló la preventa");
+    await esperar();
+    expect(error(montar(CancelarPedido, base))).toBe("Copia lo que dijo la clienta (mínimo 5 letras).");
+    a = montar(CancelarPedido, base);
+    escribir(campoPorId(a, "textarea", "id-dijo"), "Ya no quiero la preventa");
+    a = montar(CancelarPedido, base);
+    pulsar(a, "Registrar que canceló la preventa");
+    await esperar();
+    expect(error(montar(CancelarPedido, base))).toBe("Confirma que el teléfono del mensaje coincide con el del pedido.");
+    expect(solo).not.toHaveBeenCalled();
+    a = montar(CancelarPedido, base);
+    (props(campoPorId(a, "select", "id-medio")).onChange as (e: unknown) => void)({ target: { value: "correo" } });
+    escribir(campos(a, "input", (q) => q.type === "datetime-local")[0], "2026-12-01T10:30");
+    marcarTelefono(a);
+    a = montar(CancelarPedido, base);
+    pulsar(a, "Registrar que canceló la preventa");
+    await esperar();
+    expect(solo).toHaveBeenCalledWith({
+      pedidoId: "pd",
+      origen: "correo",
+      avisadoEn: new Date("2026-12-01T10:30").toISOString(),
+      telefonoCoincide: true,
+      nota: "Ya no quiero la preventa",
+      recibido: null,
+    });
+  });
+
+  it("con el comprobante del saldo en revisión: la administradora registra lo que llegó y cancela solo la preventa", async () => {
+    const p = { ...base, rondaEnRevision: true, saldoEnRevision: 50 };
+    let a = montar(CancelarPedido, p);
+    // Sigue diciendo que hay un comprobante por revisar.
+    expect(texto(a)).toContain("Hay un comprobante por revisar");
+    expect(boton(a, "La clienta canceló…")).toBeUndefined();
+    a = abrir(p);
+    expect(props(campoPorId(a, "input", "id-recibido")).value).toBe("50");
+    expect(campoPorId(a, "input", "id-fecha-transferencia")).toBeDefined();
+    escribir(campoPorId(a, "input", "id-recibido"), "");
+    escribir(campoPorId(a, "textarea", "id-dijo"), "Ya no quiero la preventa");
+    marcarTelefono(a);
+    a = montar(CancelarPedido, p);
+    pulsar(a, "Registrar que canceló la preventa");
+    await esperar();
+    expect(error(montar(CancelarPedido, p))).toBe("Escribe cuánto llegó de la transferencia del saldo.");
+    a = montar(CancelarPedido, p);
+    escribir(campoPorId(a, "input", "id-recibido"), "50");
+    escribir(campoPorId(a, "input", "id-fecha-transferencia"), "2026-12-18");
+    escribir(campoPorId(a, "input", "id-referencia-saldo"), "REF-9");
+    a = montar(CancelarPedido, p);
+    pulsar(a, "Registrar que canceló la preventa");
+    await esperar();
+    expect(solo).toHaveBeenCalledWith(
+      expect.objectContaining({ recibido: { monto: 50, fechaTransferencia: "2026-12-18", referencia: "REF-9" } }),
+    );
+  });
+
+  it("con el comprobante del saldo en revisión la auxiliar no lo ve (registrar dinero es de la administradora)", () => {
+    const a = montar(CancelarPedido, { ...base, esAdministradora: false, rondaEnRevision: true, saldoEnRevision: 50 });
+    expect(texto(a)).toContain("Hay un comprobante por revisar");
+    expect(boton(a, SOLO_PREVENTA)).toBeUndefined();
+  });
+
+  it("con otro comprobante en revisión (no el del saldo) no aparece", () => {
+    const a = montar(CancelarPedido, { ...base, rondaEnRevision: true, saldoEnRevision: null });
+    expect(boton(a, SOLO_PREVENTA)).toBeUndefined();
+  });
+
+  it("paquete de la preventa en camino (7.4): solo la administradora, y el inventario vuelve con «Paquete por volver»", () => {
+    const p = { ...base, existencia: null, enCamino: true, paqueteDeLaPreventa: true };
+    const a = abrir(p);
+    expect(texto(a)).toContain(
+      "El inventario de la preventa se repone cuando el paquete vuelva y lo registres en «Paquete por volver». Lo de existencia se queda con ella.",
+    );
+    reiniciar();
+    expect(montar(CancelarPedido, { ...p, esAdministradora: false })).toBeNull();
+  });
+
+  it("sin renglones de preventa vivos no aparece", () => {
+    expect(boton(montar(CancelarPedido, { ...base, preventaIds: [] }), SOLO_PREVENTA)).toBeUndefined();
+    reiniciar();
+    expect(
+      boton(montar(CancelarPedido, { ...base, existencia: null, enCamino: true, paqueteDeLaPreventa: false }), SOLO_PREVENTA),
+    ).toBeUndefined();
   });
 });
 

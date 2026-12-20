@@ -19,9 +19,12 @@ import { useAhoraLocal } from "../../_componentes/ahora-local";
 type Abierto = null | "aprobar" | "compensar" | "rechazar" | "cerrar";
 
 const TEXTO_CAIDA = "El pedido se cancela y se libera lo apartado: se registra el pago y nace una compensación para la clienta.";
-/** B5 T12 (6; T&C 8.2 y 8.3): el saldo en revisión con lo de existencia fuera (aprobar_revision de la 0049). */
+/**
+ * B5 T12 (6; T&C 8.2 y 8.3): el saldo en revisión con lo de existencia fuera. B5-bis T14: cancelar solo la
+ * preventa ya no es «Registrar el pago y compensar» a secas, sino la acción con constancia del pedido.
+ */
 const TEXTO_SOLO_PREVENTA =
-  "Solo si la clienta nos pidió cancelar su preventa: se registra el pago y se cancela solo la preventa. Nace una compensación con lo que pagó por ella (anticipo y saldo) y con el envío que ya no se usa; lo de existencia se queda con ella.";
+  "Si la clienta pidió cancelar solo la preventa, regístralo en el detalle del pedido con «Cancelar solo la preventa (la clienta lo pidió)».";
 
 const MOTIVOS_CIERRE: { valor: MotivoCierre; texto: string }[] = [
   { valor: "no_corresponde", texto: "No corresponde a este pedido" },
@@ -60,8 +63,8 @@ export function AccionesRonda({
   /**
    * B4-bis T18b (0048 §10.3; T&C 8.3): la clienta ya tiene lo de existencia (o el pedido va en camino).
    * Con el pedido abierto, la BD rechaza «registrar y compensar» (PEDIDO_ESTADO_NO_VALIDABLE): no se
-   * ofrece y se dice la salida que sí existe. B5 T12: salvo el saldo en revisión, donde cancela solo
-   * la preventa (T&C 8.2 y 8.3).
+   * ofrece y se dice la salida que sí existe. B5 T12 y B5-bis T14: con el saldo en revisión, cancelar
+   * solo la preventa va por el detalle del pedido, con la constancia (T&C 8.2 y 8.3).
    */
   existenciaFuera?: boolean;
 }) {
@@ -90,15 +93,15 @@ export function AccionesRonda({
   // si se captura lo recibido, es lo de esta ronda (se le suma lo que ya llegó: la BD pide el total).
   const resto = restoDeRonda(fila);
   // B5 T12 (6; T&C 8.2 y 8.3): con lo de existencia fuera y el comprobante del SALDO en revisión, la
-  // clienta solo puede cancelar su preventa (escribiéndonos): compensar es esa cancelación (0049).
+  // clienta solo puede cancelar su preventa (escribiéndonos). B5-bis T14: eso se registra en el detalle
+  // del pedido con la constancia («Cancelar solo la preventa (la clienta lo pidió)»); aquí se dice.
   const soloPreventa =
     !tardio &&
     existenciaFuera &&
     fila.concepto === "saldo" &&
     (fila.pedido_estado === "por_validar" || fila.pedido_estado === "preventa_anticipo");
   // B5 T13 (3): la ayuda de «Cuánto falta» solo recomienda «Registrar el pago y compensar» cuando ese
-  // botón está a la vista y hace eso (no la cancelación de solo la preventa); si no, la salida que hay.
-  // Es la condición del botón (abajo, `sinCompensar`) sin el caso `soloPreventa`.
+  // botón está a la vista (abajo, `sinCompensar`); si no, la salida que hay.
   const ofreceCompensar = (tardio || esAdministradora) && (tardio || !existenciaFuera);
   const salidaSinFaltante = ofreceCompensar
     ? "recházala con «Otro…» o usa «Registrar el pago y compensar»."
@@ -135,12 +138,7 @@ export function AccionesRonda({
           fechaTransferencia: fechaTransferencia || null,
         }),
       // Con el pedido abierto, compensar es una caída total (_caida_total): se cancela y se libera lo apartado.
-      // B5 T12 (6): salvo el saldo con lo de existencia fuera, que cancela solo la preventa.
-      modo === "registrar_y_compensar" && !tardio
-        ? soloPreventa
-          ? `¿Registrar el pago y cancelar solo la preventa? ${TEXTO_SOLO_PREVENTA}`
-          : `¿Registrar el pago y compensar? ${TEXTO_CAIDA}`
-        : undefined,
+      modo === "registrar_y_compensar" && !tardio ? `¿Registrar el pago y compensar? ${TEXTO_CAIDA}` : undefined,
       avisoTrasRecarga ? avisoAprobacion(modo, fila.numero) : undefined,
     );
   }
@@ -232,11 +230,7 @@ export function AccionesRonda({
         ) : null}
         {compensar ? (
           <p className="text-xs text-gris">
-            {tardio
-              ? "El pedido no se surte: se registra el pago y nace una compensación para la clienta."
-              : soloPreventa
-                ? TEXTO_SOLO_PREVENTA
-                : TEXTO_CAIDA}
+            {tardio ? "El pedido no se surte: se registra el pago y nace una compensación para la clienta." : TEXTO_CAIDA}
           </p>
         ) : null}
         {!compensar && reembolsoPorAnular > 0 ? (
@@ -397,9 +391,9 @@ export function AccionesRonda({
   }
 
   const bloqueada = tardio && motivoNoReactivable !== null;
-  // B4-bis T18b: con el pedido abierto y lo de existencia fuera, compensar no aplica (la BD lo rechaza),
-  // salvo el saldo en revisión (B5 T12): ahí cancela solo la preventa.
-  const sinCompensar = !tardio && existenciaFuera && !soloPreventa;
+  // B4-bis T18b: con el pedido abierto y lo de existencia fuera, compensar no aplica (la BD lo rechaza;
+  // B5-bis T14: también con el saldo en revisión, salvo con la constancia desde el pedido).
+  const sinCompensar = !tardio && existenciaFuera;
   return (
     <div ref={vista} tabIndex={-1} className="mt-4 border-t border-linea pt-4">
       <div className="flex flex-wrap gap-2">
@@ -419,6 +413,7 @@ export function AccionesRonda({
       {esAdministradora && sinCompensar ? (
         <p className="mt-3 text-xs text-gris">
           Lo de existencia ya salió: aprueba el pago; la preventa se devuelve con la revocación cuando la recibas.
+          {soloPreventa ? ` ${TEXTO_SOLO_PREVENTA}` : ""}
         </p>
       ) : null}
       {(tardio || esAdministradora) && !sinCompensar ? (

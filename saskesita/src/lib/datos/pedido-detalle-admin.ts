@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { pesos } from "@/lib/formato";
 import { recibidoVigente } from "@/lib/mi-pedido/reglas";
 import { nombrePaqueteria } from "@/lib/rastreo";
@@ -180,6 +181,13 @@ const CAUSA_CANCELACION_PANEL: Record<string, string> = {
 };
 
 const MEDIO_CONSTANCIA: Record<string, string> = { whatsapp: "WhatsApp", correo: "correo" };
+/** En qué momento se canceló solo la preventa (cancelar_solo_preventa_panel, B5-bis T14). */
+const MOMENTO_SOLO_PREVENTA: Record<string, string> = {
+  comprobante_en_revision: "con el comprobante del saldo en revisión: se registró lo que llegó",
+  saldo_aprobado: "con el saldo ya aprobado",
+  paquete_regreso: "su paquete en camino o de vuelta",
+  antes_del_saldo: "antes del saldo",
+};
 
 /** Causas de `dar_plazo_nuevo_preventa` (B5 T8, 0049 §PV-06), como las lee la bitácora. */
 const CAUSA_PLAZO_NUEVO: Record<string, string> = {
@@ -253,6 +261,21 @@ export function resumenBitacora(e: EntradaBitacora): string {
       c ? `Lo eligió por ${MEDIO_CONSTANCIA[c.medio ?? ""] ?? c.medio} el ${c.fecha}: «${c.nota}»` : null,
       recibido > 0
         ? `Ya había transferido ${pesos(recibido)} de un pago incompleto (se le ofreció devolverlo en la tienda web)`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  // B5-bis T14 (T&C 8.2, 8.3 y 7.4): «Cancelar solo la preventa (la clienta lo pidió)», con la constancia.
+  if (e.accion === "CANCELAR_SOLO_PREVENTA") {
+    const d = e.datos_despues ?? {};
+    const c = d.constancia as { medio?: string; fecha?: string; nota?: string } | undefined;
+    const momento = MOMENTO_SOLO_PREVENTA[String(d.momento ?? "")];
+    return [
+      `La clienta pidió cancelar solo la preventa${momento ? ` (${momento})` : ""}`,
+      `${Array.isArray(d.renglones) ? d.renglones.length : 0} renglón(es)`,
+      c?.fecha
+        ? `Avisó por ${MEDIO_CONSTANCIA[c.medio ?? ""] ?? c.medio} el ${fechaHoraPanel(c.fecha)}: «${c.nota}»`
         : null,
     ]
       .filter(Boolean)

@@ -57,6 +57,10 @@ const PANEL: [string, string, Record<string, unknown>][] = [
   // B5 T1 (0049 §H01): la oferta por retraso solo termina con «ya llegó».
   ["descartar_oferta_retraso(uuid,text,text)", "descartar_oferta_retraso",
     { p_id: CERO, p_motivo: "ya_llego", p_nota: MOTIVO }],
+  // B5-bis T14 (0049 §T14; T&C 8.1–8.3 y 7.4): «Cancelar solo la preventa (la clienta lo pidió)».
+  ["cancelar_solo_preventa_panel(uuid,text,timestamptz,boolean,text,numeric,text,date)", "cancelar_solo_preventa_panel",
+    { p_pedido_id: CERO, p_origen: "whatsapp", p_avisado_en: "2026-01-01T00:00:00Z", p_telefono_coincide: true,
+      p_nota: MOTIVO }],
 ];
 const INTERNAS = [
   "liberar_reservas_vencidas()",
@@ -88,6 +92,10 @@ const INTERNAS = [
   // B5 T12 (0049 §T12): la 0049 las redefine desde la 0048; siguen sin que nadie de fuera las ejecute.
   "_cancelar_renglones_preventa(uuid,uuid[],text,text)",
   "_render_aviso_pedido(public.avisos)",
+  // B5-bis T14 (0049 §T14): la 0049 las redefine (de la 0036 y la 0048); solo las llaman
+  // cancelar_por_clienta, cancelar_por_clienta_panel, cancelar_solo_preventa_panel y mi_pedido.
+  "_cancelacion_clienta(uuid,timestamptz,uuid[],jsonb)",
+  "_mi_pedido_cancelacion(uuid)",
 ];
 
 async function permisos(firma: string) {

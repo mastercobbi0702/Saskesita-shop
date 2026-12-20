@@ -16,6 +16,10 @@ import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-pan
  *   con la constancia.
  * - `registrarCancelacionClientaAction` → `cancelar_por_clienta_panel` (3e): la
  *   clienta avisó por WhatsApp o correo («Cancelar mi compra», L1).
+ * - `cancelarSoloPreventaAction` → `cancelar_solo_preventa_panel` (B5-bis T14,
+ *   T&C 8.1–8.3 y 7.4): la clienta pidió cancelar solo la preventa con lo de
+ *   existencia ya fuera, el saldo aprobado o el paquete de vuelta; con el
+ *   comprobante del saldo en revisión registra lo que llegó (`recibido`).
  */
 
 export type DestinoCancelacion = "ofrecer_eleccion" | "reembolso" | "credito" | "fuera_del_sitio";
@@ -83,6 +87,36 @@ export async function registrarCancelacionClientaAction(e: {
       p_telefono_coincide: e.telefonoCoincide,
       p_nota: e.nota.trim(),
       p_item_ids: e.itemIds ?? undefined,
+    }),
+  );
+  if (r.ok) {
+    updateTag("productos");
+    avisarDespues(e.pedidoId);
+  }
+  return r;
+}
+
+export async function cancelarSoloPreventaAction(e: {
+  pedidoId: string;
+  origen: MedioConstancia;
+  avisadoEn: string;
+  telefonoCoincide: boolean;
+  nota: string;
+  /** Solo con el comprobante del saldo en revisión: lo que llegó por la transferencia. */
+  recibido?: { monto: number; fechaTransferencia: string; referencia?: string } | null;
+}): Promise<ResultadoPanel> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  const r = resolverRpc(
+    await supabase.rpc("cancelar_solo_preventa_panel", {
+      p_pedido_id: e.pedidoId,
+      p_origen: e.origen,
+      p_avisado_en: e.avisadoEn,
+      p_telefono_coincide: e.telefonoCoincide,
+      p_nota: e.nota.trim(),
+      p_monto_recibido: e.recibido?.monto,
+      p_fecha_transferencia: e.recibido?.fechaTransferencia,
+      p_referencia: e.recibido?.referencia?.trim() || undefined,
     }),
   );
   if (r.ok) {

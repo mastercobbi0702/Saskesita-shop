@@ -1,0 +1,540 @@
+/**
+ * B5-bis T14 · Cancelar solo la preventa como prometen los T&C 8.1–8.3 y 7.4.
+ *  - 8.2: «Puedes cancelar todo el pedido o, si tu pedido trae piezas en existencia y ya verificamos
+ *    tu anticipo, solo tu preventa. Si ya te enviamos lo de existencia, en línea solo puedes cancelar
+ *    la preventa; mientras revisamos un comprobante, escríbenos por WhatsApp o correo.» y «Tu
+ *    cancelación cuenta desde que nos avisas o la pides, no desde que la confirmamos».
+ *  - 8.3: «Si cancelas solo tu preventa, te devolvemos lo que pagaste por ella.»
+ *  - 7.4: si el paquete regresa, «Si prefieres no recibirlo, puedes cancelar tu compra (cláusula 8)».
+ * Los tres momentos en que la preventa sigue sin enviarse (o regresó) con lo de existencia fuera:
+ *  1. el comprobante del saldo en revisión: solo el panel, con la constancia de que la clienta lo
+ *     pidió (cancelar_solo_preventa_panel); «Registrar el pago y compensar» a secas ya no lo hace;
+ *  2. el saldo ya aprobado, sin enviar: «Mi pedido» (cancelar_por_clienta) y el panel;
+ *  3. el paquete de la preventa regresó (7.4): el panel; la pieza vuelve al inventario cuando se
+ *     registra que el paquete volvió, y lo de existencia no se toca.
+ * Se devuelve todo lo pagado por la preventa (anticipo + saldo) y el envío que ya no se usa; la fecha
+ * del aviso decide si llegó a tiempo. Con el saldo aprobado y lo de existencia aún sin enviar,
+ * también se puede cancelar solo la preventa (8.2: «ya verificamos tu anticipo»).
+ * Se SALTA sin Supabase local.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
+import { credencialesPresentes } from "../helpers/entorno";
+import {
+  codigoCancelacion,
+  codigoDe,
+  compensacionesDe,
+  conRonda,
+  datos,
+  hoyCentro,
+  i7Rotos,
+  pagar,
+  pedir,
+  sql,
+  tiposDeAviso,
+  type Comp,
+  type PedidoPrueba,
+} from "../helpers/compensaciones";
+import { atrasar, pagoSaldo, vencerSaldo } from "../helpers/preventas";
+import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
+
+const HAY_DB = credencialesPresentes();
+const DB = admin();
+const NOTA = "Me escribió por WhatsApp: «ya no quiero la preventa, cancélenla»";
+const GUIA_EXISTENCIA = "GUIA-T14-EX";
+
+interface Mixto extends PedidoPrueba {
+  clienta: UsuarioPrueba;
+  /** El renglón de existencia ($300) y el de preventa ($100 al 50 %). */
+  existencia: string;
+  preventa: string;
+}
+
+interface Constancia {
+  origen?: string;
+  avisado?: string;
+  tel?: boolean;
+  nota?: string;
+  monto?: number | null;
+  fecha?: string | null;
+  referencia?: string | null;
+}
+
+const hace = (horas: number) => new Date(Date.now() - horas * 3600_000).toISOString();
+const vivas = (cs: Comp[]) => cs.filter((c) => !["cancelada", "sin_efecto", "propuesta"].includes(c.estado));
+const suma = (cs: Comp[]) => cs.reduce((s, c) => s + c.monto_de_pago + c.monto_de_saldo, 0);
+
+describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3 y 7.4)", () => {
+  let jefa: UsuarioPrueba;
+  let auxiliar: UsuarioPrueba;
+  let almacen: UsuarioPrueba;
+
+  beforeAll(async () => {
+    await asegurarConfig();
+    jefa = await crearAdmin();
+    auxiliar = await crearAdmin("auxiliar");
+    almacen = await crearAdmin("almacen");
+  }, 120_000);
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  /** Existencia $300 + preventa $100 con el anticipo verificado; con `enviada`, lo de existencia ya salió aparte. */
+  async function mixto(enviada = true): Promise<Mixto> {
+    const clienta = await crearUsuario();
+    const p = await pedir([{ precio: 300 }, { precio: 100, preventa: true }], { clienta });
+    await pagar(jefa, p.pagoId);
+    if (enviada) {
+      await atrasar([p.itemIds[1]], 1);
+      const cargo = datos<{ pago_id: string }>(
+        await DB.rpc("pedir_envio_existencia", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+      );
+      await pagar(jefa, cargo.pago_id);
+      datos(
+        await jefa.sb.rpc("enviar_lo_de_existencia", {
+          p_pedido_id: p.id,
+          p_paqueteria: "estafeta",
+          p_guia: GUIA_EXISTENCIA,
+        }),
+      );
+    }
+    expect(await estadoDe(p.id)).toBe("preventa_anticipo");
+    return { ...p, clienta, existencia: p.itemIds[0], preventa: p.itemIds[1] };
+  }
+
+  async function estadoDe(pedidoId: string): Promise<string> {
+    return (await sql<{ estado: string }>("select estado::text as estado from public.pedidos where id = $1", [pedidoId]))[0]
+      .estado;
+  }
+
+  /** La preventa llega: nace el saldo pendiente ($50). */
+  async function llega(p: Mixto): Promise<{ id: string; monto: number }> {
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: [p.preventa] }));
+    const saldo = (await pagoSaldo(p.id))!;
+    return { id: saldo.id as string, monto: Number(saldo.monto) };
+  }
+
+  /** La preventa llega y su saldo se aprueba («surtir»): el pedido queda pagado y la pieza vendida. */
+  async function saldoAprobado(p: Mixto): Promise<string> {
+    const saldo = await llega(p);
+    await pagar(jefa, saldo.id);
+    expect(await estadoDe(p.id)).toBe("pagado");
+    return saldo.id;
+  }
+
+  /** «Cancelar solo la preventa (la clienta lo pidió)» del panel. */
+  const cancelarPanel = (quien: UsuarioPrueba, p: Mixto, o: Constancia = {}) =>
+    quien.sb.rpc("cancelar_solo_preventa_panel", {
+      p_pedido_id: p.id,
+      p_origen: o.origen ?? "whatsapp",
+      p_avisado_en: o.avisado ?? hace(3),
+      p_telefono_coincide: o.tel ?? true,
+      p_nota: o.nota ?? NOTA,
+      p_monto_recibido: o.monto ?? null,
+      p_referencia: o.referencia ?? null,
+      p_fecha_transferencia: o.fecha ?? null,
+    });
+
+  /** «Cancelar la preventa» en «Mi pedido», con la sesión de la clienta. */
+  const cancelarEnLinea = (p: Mixto) =>
+    DB.rpc("cancelar_por_clienta", {
+      p_numero: p.numero,
+      p_token: null,
+      p_auth_uid: p.clienta.userId,
+      p_codigo: null,
+      p_item_ids: [p.preventa],
+    });
+
+  const yaLasRecibi = (p: Mixto) =>
+    DB.rpc("confirmar_recibido", { p_numero: p.numero, p_token: null, p_auth_uid: p.clienta.userId });
+
+  async function miCancelacion(pedidoId: string) {
+    return (
+      await sql<{ c: { puede_cancelar: boolean; solo_preventa: boolean; existencia_enviada: boolean } }>(
+        "select public._mi_pedido_cancelacion($1) as c",
+        [pedidoId],
+      )
+    )[0].c;
+  }
+
+  async function renglonesDe(p: Mixto) {
+    const filas = await sql<{ id: string; causa: string | null; cancelado_en: Date | null }>(
+      "select id, cancelacion_causa as causa, cancelado_en from public.pedido_items where pedido_id = $1",
+      [p.id],
+    );
+    return { existencia: filas.find((f) => f.id === p.existencia)!, preventa: filas.find((f) => f.id === p.preventa)! };
+  }
+
+  async function cifrasDe(p: Mixto) {
+    const [f] = await sql<{ envio: string; extra: string; guia: string | null; regreso: boolean; entregado: Date | null }>(
+      `select pe.envio_costo::text as envio,
+              coalesce((select sum(coalesce(g.monto_recibido, g.monto)) from public.pagos g
+                         where g.pedido_id = pe.id and g.concepto = 'envio_extra' and g.estado = 'aprobado'), 0)::text as extra,
+              pe.guia_tracking as guia, pe.regreso_pendiente_desde is not null as regreso, pe.entregado_en as entregado
+         from public.pedidos pe where pe.id = $1`,
+      [p.id],
+    );
+    return { envio: Number(f.envio), extra: Number(f.extra), guia: f.guia, regreso: f.regreso, entregado: f.entregado };
+  }
+
+  async function bolsaDe(pedidoId: string) {
+    const [b] = await sql<{ bp: string; bs: string }>("select bp, bs from public._bolsa($1)", [pedidoId]);
+    return Number(b.bp) + Number(b.bs);
+  }
+
+  /** Lo que quedó: la revocación (lo pagado por la preventa) y el envío que ya no se usa. */
+  async function compensacionesVivas(p: Mixto) {
+    const cs = vivas(await compensacionesDe(p.id));
+    return {
+      todas: cs,
+      revocacion: cs.filter((c) => c.causa === "revocacion"),
+      envio: cs.filter((c) => c.causa === "envio_no_prestado"),
+    };
+  }
+
+  describe("la constancia del panel (como cancelar_por_clienta_panel)", () => {
+    it("sin medio, con aviso futuro, sin el teléfono o sin nota no hace nada; almacén y la clienta no pueden", async () => {
+      const p = await mixto();
+      await saldoAprobado(p);
+      expect(codigoDe(await cancelarPanel(jefa, p, { origen: "llamada" }))).toBe("MOTIVO_INVALIDO");
+      expect(codigoDe(await cancelarPanel(jefa, p, { avisado: new Date(Date.now() + 3600_000).toISOString() }))).toBe(
+        "AVISO_FUTURO",
+      );
+      expect(codigoDe(await cancelarPanel(jefa, p, { tel: false }))).toBe("TELEFONO_NO_COINCIDE");
+      expect(codigoDe(await cancelarPanel(jefa, p, { nota: "ok" }))).toBe("CONSTANCIA_REQUERIDA");
+      expect(codigoDe(await cancelarPanel(almacen, p))).toBe("ROL_INSUFICIENTE");
+      expect(codigoDe(await cancelarPanel(await crearUsuario(), p))).toBe("ROL_INSUFICIENTE");
+      expect(await estadoDe(p.id)).toBe("pagado");
+      expect((await renglonesDe(p)).preventa.causa).toBeNull();
+      expect(await compensacionesDe(p.id)).toEqual([]);
+    }, 180_000);
+  });
+
+  describe("1 · con el comprobante del saldo en revisión (solo el panel, con constancia)", () => {
+    it("«Registrar el pago y compensar» a secas ya no cancela la preventa: PEDIDO_ESTADO_NO_VALIDABLE sin tocar nada", async () => {
+      const p = await mixto();
+      const saldo = await llega(p);
+      const ronda = await conRonda(jefa, saldo.id);
+      expect(await estadoDe(p.id)).toBe("por_validar");
+      const r = await jefa.sb.rpc("aprobar_revision", {
+        p_pago_id: saldo.id,
+        p_comprobante_ids: ronda,
+        p_monto_recibido: saldo.monto,
+        p_referencia: null,
+        p_modo: "registrar_y_compensar",
+        p_fecha_transferencia: hoyCentro(),
+      });
+      expect(codigoDe(r)).toBe("PEDIDO_ESTADO_NO_VALIDABLE");
+      expect(await estadoDe(p.id)).toBe("por_validar");
+      expect((await pagoSaldo(p.id))!.estado).toBe("pendiente");
+      expect((await renglonesDe(p)).preventa.causa).toBeNull();
+      expect(await compensacionesDe(p.id)).toEqual([]);
+      // En «Mi pedido» tampoco: mientras revisamos un comprobante, escríbenos (8.2).
+      expect(await miCancelacion(p.id)).toMatchObject({ puede_cancelar: false, existencia_enviada: true });
+      expect(codigoDe(await cancelarEnLinea(p))).toBe("SOLO_PREVENTA_CANCELABLE");
+    }, 180_000);
+
+    it("con la constancia registra el pago, cancela solo la preventa desde el aviso y devuelve anticipo + saldo + envío", async () => {
+      for (const entregada of [false, true]) {
+        const p = await mixto();
+        if (entregada) datos(await yaLasRecibi(p));
+        const saldo = await llega(p);
+        await conRonda(jefa, saldo.id);
+        expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 10, stock_reservado: 1 });
+        const avisado = hace(5);
+
+        // Registrar el pago es de la administradora; sin lo que llegó no hay cómo registrarlo.
+        expect(codigoDe(await cancelarPanel(auxiliar, p, { avisado, monto: saldo.monto, fecha: hoyCentro() }))).toBe(
+          "ROL_INSUFICIENTE",
+        );
+        expect(codigoDe(await cancelarPanel(jefa, p, { avisado, monto: null, fecha: hoyCentro() }))).toBe(
+          "MOTIVO_INVALIDO",
+        );
+        expect(await estadoDe(p.id)).toBe("por_validar");
+
+        const r = datos<{ ok: boolean; solo_preventa: boolean; compensacion_id: string }>(
+          await cancelarPanel(jefa, p, { avisado, monto: saldo.monto, fecha: hoyCentro(), referencia: `T14-REF-${Date.now()}` }),
+        );
+        expect(r, `entregada: ${entregada}`).toMatchObject({ ok: true, solo_preventa: true });
+
+        const c = await cifrasDe(p);
+        expect(await estadoDe(p.id)).toBe(entregada ? "entregado" : "enviado");
+        expect(c.guia).toBe(GUIA_EXISTENCIA);
+        expect(c.regreso, "no espera un paquete de regreso").toBe(false);
+        expect((await pagoSaldo(p.id))!.estado).toBe("aprobado");
+        const rr = await renglonesDe(p);
+        expect(rr.existencia.causa).toBeNull();
+        expect(rr.preventa.causa).toBe("revocacion");
+        expect(rr.preventa.cancelado_en!.toISOString(), "cuenta desde el aviso").toBe(avisado);
+        expect(await inventarioDe(p.varianteIds[1]), "la pieza de la preventa vuelve a la venta").toEqual({
+          stock_actual: 10,
+          stock_reservado: 0,
+        });
+
+        const k = await compensacionesVivas(p);
+        expect(suma(k.revocacion), "anticipo $50 + saldo $50").toBe(100);
+        expect(suma(k.envio)).toBe(c.envio);
+        expect(k.todas).toHaveLength(2);
+        const rev = k.revocacion.find((x) => x.id === r.compensacion_id)!;
+        expect(rev.constancia).toMatchObject({ medio: "whatsapp", telefono_coincide: true, nota: NOTA, registrado_por: jefa.userId });
+        expect(new Date(rev.constancia!.fecha as string).toISOString()).toBe(avisado);
+        // Solo queda lo de existencia y el envío aparte, que sí se prestaron.
+        expect(await bolsaDe(p.id)).toBe(300 + c.extra);
+
+        const [b] = await sql<{ datos: Record<string, unknown> }>(
+          `select datos_despues as datos from public.auditoria_pedidos
+            where registro_id = $1 and accion = 'CANCELAR_SOLO_PREVENTA'`,
+          [p.id],
+        );
+        expect(b?.datos, "la constancia queda en la bitácora").toMatchObject({
+          momento: "comprobante_en_revision",
+          constancia: { medio: "whatsapp", telefono_coincide: true, nota: NOTA },
+        });
+        expect(await tiposDeAviso(p.id)).toContain("cancelaste_tu_compra");
+        expect(await i7Rotos()).toEqual([]);
+
+        // Repetirlo no hace nada.
+        expect(
+          datos<{ ok: boolean; ya_cancelado: boolean }>(
+            await cancelarPanel(jefa, p, { avisado, monto: saldo.monto, fecha: hoyCentro() }),
+          ),
+        ).toMatchObject({ ok: true, ya_cancelado: true });
+        expect(vivas(await compensacionesDe(p.id))).toHaveLength(2);
+      }
+    }, 240_000);
+
+    it("con otro comprobante en revisión (no el del saldo) responde COMPROBANTE_POR_REVISAR, y «Registrar el pago y compensar» sigue en PEDIDO_ESTADO_NO_VALIDABLE", async () => {
+      const p = await mixto();
+      await saldoAprobado(p);
+      // Un cobro aparte con su comprobante en revisión (sembrado directo: en un pedido pagado o enviado
+      // ya no se sube) y, ya en camino, el paquete de la preventa.
+      const [{ id: extra }] = await sql<{ id: string }>(
+        `insert into public.pagos (pedido_id, tipo, monto, estado, concepto)
+         values ($1, 'transferencia_manual', 150, 'pendiente', 'envio_extra') returning id`,
+        [p.id],
+      );
+      await sql("update public.pedidos set estado = 'preventa_anticipo' where id = $1", [p.id]);
+      const ronda = (
+        await sql<{ id: string }>(
+          `insert into public.comprobantes (pago_id, origen, nota)
+           values ($1, 'panel', 'Comprobante de prueba (T14)') returning id`,
+          [extra],
+        )
+      ).map((x) => x.id);
+      await sql("update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-T14-PV' where id = $1", [p.id]);
+      expect(codigoDe(await cancelarPanel(jefa, p))).toBe("COMPROBANTE_POR_REVISAR");
+      const r = await jefa.sb.rpc("aprobar_revision", {
+        p_pago_id: extra,
+        p_comprobante_ids: ronda,
+        p_monto_recibido: 150,
+        p_referencia: null,
+        p_modo: "registrar_y_compensar",
+        p_fecha_transferencia: hoyCentro(),
+      });
+      expect(codigoDe(r)).toBe("PEDIDO_ESTADO_NO_VALIDABLE");
+      expect(await estadoDe(p.id)).toBe("enviado");
+      expect((await renglonesDe(p)).preventa.causa).toBeNull();
+      expect(await compensacionesDe(p.id)).toEqual([]);
+    }, 180_000);
+  });
+
+  describe("2 · con el saldo ya aprobado y la preventa sin enviar", () => {
+    it("«Mi pedido» lo ofrece y cancela solo la preventa: anticipo + saldo + envío, y la pieza vuelve a la venta", async () => {
+      for (const entregada of [false, true]) {
+        const p = await mixto();
+        if (entregada) datos(await yaLasRecibi(p));
+        await saldoAprobado(p);
+        expect(await inventarioDe(p.varianteIds[1]), "vendida al aprobar el saldo").toEqual({
+          stock_actual: 9,
+          stock_reservado: 0,
+        });
+        expect(await miCancelacion(p.id)).toMatchObject({
+          puede_cancelar: true,
+          solo_preventa: true,
+          existencia_enviada: true,
+        });
+        // Todo el pedido no: lo de existencia ya salió.
+        expect(
+          codigoDe(
+            await DB.rpc("cancelar_por_clienta", {
+              p_numero: p.numero,
+              p_token: null,
+              p_auth_uid: p.clienta.userId,
+              p_codigo: null,
+              p_item_ids: null,
+            }),
+          ),
+        ).toBe("SOLO_PREVENTA_CANCELABLE");
+
+        const r = datos<{ ok: boolean; total: boolean }>(await cancelarEnLinea(p));
+        expect(r, `entregada: ${entregada}`).toMatchObject({ ok: true, total: false });
+
+        const c = await cifrasDe(p);
+        expect(await estadoDe(p.id)).toBe(entregada ? "entregado" : "enviado");
+        expect(c.guia).toBe(GUIA_EXISTENCIA);
+        expect(c.regreso).toBe(false);
+        expect((await renglonesDe(p)).preventa.causa).toBe("revocacion");
+        expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 10, stock_reservado: 0 });
+        const k = await compensacionesVivas(p);
+        expect(suma(k.revocacion), "anticipo $50 + saldo $50").toBe(100);
+        expect(suma(k.envio)).toBe(c.envio);
+        expect(await bolsaDe(p.id)).toBe(300 + c.extra);
+        expect(await tiposDeAviso(p.id)).toEqual(expect.arrayContaining(["cancelaste_tu_compra", "tienda_cancelacion_clienta"]));
+        expect(await i7Rotos()).toEqual([]);
+        expect(datos<{ ya_cancelado: boolean }>(await cancelarEnLinea(p)).ya_cancelado).toBe(true);
+      }
+    }, 240_000);
+
+    it("por enlace, con el código: cuenta desde que pidió el código, no desde que lo confirmó", async () => {
+      const p = await mixto();
+      await saldoAprobado(p);
+      const { codigo } = await codigoCancelacion(p);
+      const [{ pedido }] = await sql<{ pedido: Date }>(
+        `select creado_en as pedido from public.codigos_acceso
+          where pedido_id = $1 and proposito = 'cancelar_compra' order by creado_en desc limit 1`,
+        [p.id],
+      );
+      datos(
+        await DB.rpc("cancelar_por_clienta", {
+          p_numero: p.numero,
+          p_token: p.token,
+          p_auth_uid: null,
+          p_codigo: codigo,
+          p_item_ids: [p.preventa],
+        }),
+      );
+      const rr = await renglonesDe(p);
+      expect(rr.preventa.causa).toBe("revocacion");
+      expect(rr.preventa.cancelado_en!.getTime()).toBeLessThanOrEqual(pedido.getTime() + 1000);
+    }, 180_000);
+
+    it("desde el panel, con la constancia (la auxiliar también): lo mismo, con la constancia en la compensación y la bitácora", async () => {
+      const p = await mixto();
+      await saldoAprobado(p);
+      const avisado = hace(26);
+      const r = datos<{ ok: boolean; compensacion_id: string }>(await cancelarPanel(auxiliar, p, { avisado }));
+      expect(r.ok).toBe(true);
+      const rr = await renglonesDe(p);
+      expect(rr.preventa.causa).toBe("revocacion");
+      expect(rr.preventa.cancelado_en!.toISOString()).toBe(avisado);
+      const k = await compensacionesVivas(p);
+      expect(suma(k.revocacion)).toBe(100);
+      expect(k.revocacion[0].constancia).toMatchObject({ medio: "whatsapp", registrado_por: auxiliar.userId });
+      const [b] = await sql<{ datos: Record<string, unknown> }>(
+        `select datos_despues as datos from public.auditoria_pedidos
+          where registro_id = $1 and accion = 'CANCELAR_SOLO_PREVENTA'`,
+        [p.id],
+      );
+      expect(b?.datos).toMatchObject({ momento: "saldo_aprobado", constancia: { nota: NOTA } });
+      expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 10, stock_reservado: 0 });
+      expect(await i7Rotos()).toEqual([]);
+    }, 180_000);
+
+    it("con lo de existencia sin enviar (8.2: anticipo verificado), cancela solo la preventa y lo de existencia sale con su envío", async () => {
+      const p = await mixto(false);
+      await saldoAprobado(p);
+      expect(await miCancelacion(p.id)).toMatchObject({ puede_cancelar: true, solo_preventa: true, existencia_enviada: false });
+      datos(await cancelarEnLinea(p));
+      expect(await estadoDe(p.id)).toBe("pagado");
+      expect((await renglonesDe(p)).preventa.causa).toBe("revocacion");
+      expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 10, stock_reservado: 0 });
+      const k = await compensacionesVivas(p);
+      expect(suma(k.revocacion), "lo pagado por la preventa").toBe(100);
+      expect(k.envio, "el envío sí se usa: lo de existencia sale con él").toEqual([]);
+      const c = await cifrasDe(p);
+      expect(await bolsaDe(p.id)).toBe(300 + c.envio);
+      expect(await i7Rotos()).toEqual([]);
+      // En preparación también.
+      const q = await mixto(false);
+      await saldoAprobado(q);
+      await sql("update public.pedidos set estado = 'en_preparacion' where id = $1", [q.id]);
+      datos(await cancelarEnLinea(q));
+      expect(await estadoDe(q.id)).toBe("en_preparacion");
+      expect(suma((await compensacionesVivas(q)).revocacion)).toBe(100);
+    }, 240_000);
+  });
+
+  describe("3 · el paquete de la preventa regresó (7.4)", () => {
+    async function enCamino(): Promise<Mixto> {
+      const p = await mixto();
+      await saldoAprobado(p);
+      await sql("update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-T14-PV' where id = $1", [p.id]);
+      return p;
+    }
+
+    it("cancelar todo sigue frenado (EXISTENCIA_YA_ENVIADA); el panel cancela solo la preventa y la pieza vuelve cuando vuelve el paquete", async () => {
+      const p = await enCamino();
+      const r1 = await jefa.sb.rpc("cancelar_pedido_panel", {
+        p_pedido_id: p.id,
+        p_motivo: "paquete_regreso",
+        p_destino: "ofrecer_eleccion",
+        p_constancia: { medio: "whatsapp", fecha: hoyCentro(), telefono_coincide: true, nota: NOTA },
+        p_nota_interna: null,
+      });
+      expect(codigoDe(r1)).toBe("EXISTENCIA_YA_ENVIADA");
+      // En camino, solo la administradora; «Mi pedido» no lo ofrece (ya salió).
+      expect(codigoDe(await cancelarPanel(auxiliar, p))).toBe("ROL_INSUFICIENTE");
+      expect(codigoDe(await cancelarEnLinea(p))).toBe("PEDIDO_CERRADO");
+      const ex0 = await inventarioDe(p.varianteIds[0]);
+
+      datos(await cancelarPanel(jefa, p));
+      const c = await cifrasDe(p);
+      expect(await estadoDe(p.id)).toBe("enviado");
+      expect(c.guia, "lo que sigue en camino es lo de existencia").toBe(GUIA_EXISTENCIA);
+      expect(c.regreso, "«Paquete por volver»").toBe(true);
+      expect((await renglonesDe(p)).preventa.causa).toBe("revocacion");
+      expect(await inventarioDe(p.varianteIds[1]), "no vuelve hasta que vuelva el paquete").toEqual({
+        stock_actual: 9,
+        stock_reservado: 0,
+      });
+      const k = await compensacionesVivas(p);
+      expect(suma(k.revocacion)).toBe(100);
+      expect(suma(k.envio)).toBe(c.envio);
+      expect(await i7Rotos()).toEqual([]);
+
+      // paquetes_por_volver pide el rol del personal: se lee como la administradora.
+      const lista = await jefa.sb.rpc("paquetes_por_volver");
+      expect(lista.error, lista.error?.message).toBeNull();
+      const fila = (lista.data as { pedido_id: string; piezas: number }[]).find((x) => x.pedido_id === p.id);
+      expect(fila?.piezas, "solo la pieza de la preventa").toBe(1);
+
+      datos(
+        await almacen.sb.rpc("registrar_regreso_paquete", {
+          p_pedido_id: p.id,
+          p_volvio: true,
+          p_nota: "Regresó el paquete de la preventa",
+        }),
+      );
+      expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 10, stock_reservado: 0 });
+      expect(await inventarioDe(p.varianteIds[0]), "lo de existencia no se toca").toEqual(ex0);
+      expect((await cifrasDe(p)).regreso).toBe(false);
+    }, 240_000);
+  });
+
+  describe("«Tu cancelación cuenta desde que nos avisas» (8.2)", () => {
+    it("aviso dentro de la gracia, registrado después de que el barrido ya habría vencido el saldo: reembolso completo y sin pena", async () => {
+      const p = await mixto();
+      const saldo = await llega(p);
+      // Vence hace 4 días: la gracia (3 días) terminó ayer.
+      await vencerSaldo(saldo.id, 4);
+      const [{ dentro, fuera }] = await sql<{ dentro: Date; fuera: Date }>(
+        `select vence_en + interval '2 days' as dentro,
+                vence_en + make_interval(days => coalesce(public._plazo('gracia_liquidar_dias'), 3)::int) + interval '1 hour' as fuera
+           from public.pagos where id = $1`,
+        [saldo.id],
+      );
+      expect(fuera.getTime()).toBeLessThan(Date.now());
+      expect(codigoDe(await cancelarPanel(jefa, p, { avisado: fuera.toISOString() }))).toBe("FUERA_DE_PLAZO");
+
+      datos(await cancelarPanel(jefa, p, { avisado: dentro.toISOString() }));
+      const rr = await renglonesDe(p);
+      expect(rr.preventa.causa).toBe("revocacion");
+      expect(rr.preventa.cancelado_en!.toISOString()).toBe(dentro.toISOString());
+      const k = await compensacionesVivas(p);
+      expect(suma(k.revocacion), "todo el anticipo, sin pena").toBe(50);
+      expect(k.todas.map((x) => x.causa)).not.toContain("no_liquidado");
+      expect(await estadoDe(p.id)).toBe("enviado");
+      expect(await i7Rotos()).toEqual([]);
+    }, 180_000);
+  });
+});

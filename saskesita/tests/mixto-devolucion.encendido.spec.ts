@@ -236,7 +236,8 @@ test.describe("E2E · devolver lo de existencia de un mixto atrasado (B4 T10, C/
       await clienta.reload();
       await expect(principal).toContainText(`Tienes ${mxn(300)} a tu favor`);
       // La preventa sigue activa: aún se puede cancelar y ya no se ofrece devolver lo de existencia.
-      await expect(principal.getByRole("button", { name: "Cancelar la preventa" })).toBeVisible();
+      // B5-bis T14 (8.2): el botón es «Cancelar solo mi preventa».
+      await expect(principal.getByRole("button", { name: "Cancelar solo mi preventa" })).toBeVisible();
       await expect(principal.getByRole("button", { name: "Quiero devolverlas" })).toHaveCount(0);
     });
 

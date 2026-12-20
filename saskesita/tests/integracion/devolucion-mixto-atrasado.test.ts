@@ -495,6 +495,18 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
   }, 120_000);
 
   describe("cancelar desde el panel con lo de existencia ya fuera (nota del orquestador)", () => {
+    /** B5-bis T14: «Cancelar solo la preventa (la clienta lo pidió)», registrando lo que llegó del saldo. */
+    const cancelarSoloPreventa = (quien: UsuarioPrueba, p: Mixto, recibido: number) =>
+      quien.sb.rpc("cancelar_solo_preventa_panel", {
+        p_pedido_id: p.id,
+        p_origen: "whatsapp",
+        p_avisado_en: new Date(Date.now() - 10 * 60_000).toISOString(),
+        p_telefono_coincide: true,
+        p_nota: "Me escribió que ya no quiere la preventa",
+        p_monto_recibido: recibido,
+        p_referencia: null,
+        p_fecha_transferencia: hoyCentro(),
+      });
     const cancelar = (quien: UsuarioPrueba, p: Mixto, causa: string, constancia: unknown = CONSTANCIA) =>
       quien.sb.rpc("cancelar_pedido_panel", {
         p_pedido_id: p.id,
@@ -575,7 +587,9 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
     // comprobante, escríbenos») no tenía salida: la tienda registra el pago y cancela solo la preventa;
     // se le devuelve lo que pagó por ella (anticipo y saldo) y el envío original que ya no se presta.
     // Lo de existencia se queda con ella (el pedido sigue enviado, o entregado si ya las recibió).
-    it("15 · «Registrar el pago y compensar» del saldo con lo de existencia ya fuera cancela solo la preventa (B5 T12)", async () => {
+    // B5-bis T14 (2): solo con la constancia de que la clienta lo pidió («Cancelar solo la preventa (la
+    // clienta lo pidió)», cancelar_solo_preventa_panel); «Registrar el pago y compensar» a secas ya no.
+    it("15 · con la constancia, el panel registra el pago del saldo con lo de existencia ya fuera y cancela solo la preventa (B5 T12; B5-bis T14)", async () => {
       for (const entregada of [false, true]) {
         const p = await mixto();
         if (entregada) datos(await yaLasRecibi(p));
@@ -585,15 +599,20 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
         const ronda = await conRonda(jefa, saldo.id as string);
         expect(await estadoDe(p.id)).toBe("por_validar"); // la ronda abierta lo deja en por_validar
         expect(await inventarioDe(p.varianteIds[1])).toEqual({ stock_actual: 10, stock_reservado: 1 });
-        const compensar = (quien: UsuarioPrueba) =>
-          quien.sb.rpc("aprobar_revision", {
-            p_pago_id: saldo.id,
-            p_comprobante_ids: ronda,
-            p_monto_recibido: Number(saldo.monto),
-            p_referencia: null,
-            p_modo: "registrar_y_compensar",
-            p_fecha_transferencia: hoyCentro(),
-          });
+        // B5-bis T14: «Registrar el pago y compensar» a secas ya no cancela la preventa.
+        expect(
+          codigoDe(
+            await jefa.sb.rpc("aprobar_revision", {
+              p_pago_id: saldo.id,
+              p_comprobante_ids: ronda,
+              p_monto_recibido: Number(saldo.monto),
+              p_referencia: null,
+              p_modo: "registrar_y_compensar",
+              p_fecha_transferencia: hoyCentro(),
+            }),
+          ),
+        ).toBe("PEDIDO_ESTADO_NO_VALIDABLE");
+        const compensar = (quien: UsuarioPrueba) => cancelarSoloPreventa(quien, p, Number(saldo.monto));
         // Con el pedido abierto sigue siendo de la administradora.
         expect(codigoDe(await compensar(auxiliar))).toBe("ROL_INSUFICIENTE");
 
@@ -629,10 +648,10 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
         const tipos = await tiposDeAviso(p.id);
         expect(tipos).toContain("cancelaste_tu_compra");
         expect(await i7Rotos()).toEqual([]);
-        // Repetirlo no hace nada: la ronda ya se revisó.
-        expect(datos<{ ok: boolean; ya_revisado: boolean }>(await compensar(jefa))).toMatchObject({
-          ok: false,
-          ya_revisado: true,
+        // Repetirlo no hace nada: la preventa ya está cancelada.
+        expect(datos<{ ok: boolean; ya_cancelado: boolean }>(await compensar(jefa))).toMatchObject({
+          ok: true,
+          ya_cancelado: true,
         });
       }
     }, 180_000);
@@ -659,17 +678,11 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
       expect(f, "aviso cancelaste_tu_compra").toBeDefined();
       return f.render;
     }
-    /** «Registrar el pago y compensar» de la ronda abierta del saldo, por `recibido` (el total que llegó). */
+    /** Abre la ronda del saldo y cancela solo la preventa con la constancia, por `recibido` (el total que llegó). */
     async function compensarSaldo(p: Mixto, saldoId: string, recibido: number) {
+      await conRonda(jefa, saldoId);
       return datos<{ ok: boolean; solo_preventa: boolean; compensacion_id: string; causa: string }>(
-        await jefa.sb.rpc("aprobar_revision", {
-          p_pago_id: saldoId,
-          p_comprobante_ids: await conRonda(jefa, saldoId),
-          p_monto_recibido: recibido,
-          p_referencia: null,
-          p_modo: "registrar_y_compensar",
-          p_fecha_transferencia: hoyCentro(),
-        }),
+        await cancelarSoloPreventa(jefa, p, recibido),
       );
     }
     async function llegaSaldo(p: Mixto): Promise<{ id: string; monto: number }> {
@@ -788,19 +801,7 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
 
       // Escribe para cancelar su preventa: se registran los $50 (el total) y se cancela solo la preventa.
       const r = datos<{ ok: boolean; solo_preventa: boolean; compensacion_id: string }>(
-        await jefa.sb.rpc("aprobar_revision", {
-          p_pago_id: saldo.id,
-          p_comprobante_ids: (
-            await sql<{ id: string }>(
-              "select id from public.comprobantes where pago_id = $1 and estado_revision = 'en_revision' order by id",
-              [saldo.id],
-            )
-          ).map((x) => x.id),
-          p_monto_recibido: saldo.monto,
-          p_referencia: null,
-          p_modo: "registrar_y_compensar",
-          p_fecha_transferencia: hoyCentro(),
-        }),
+        await cancelarSoloPreventa(jefa, p, saldo.monto),
       );
       expect(r).toMatchObject({ ok: true, solo_preventa: true });
       const vivas = await vivasDe(p.id);

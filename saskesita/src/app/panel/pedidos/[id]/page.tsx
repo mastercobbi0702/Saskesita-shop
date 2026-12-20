@@ -141,6 +141,19 @@ export default async function PaginaPedidoDetalle({
         ? ("entregada" as const)
         : ("en_camino" as const)
       : null;
+  // B5-bis T14 (T&C 8.2, 8.3 y 7.4; el criterio de cancelar_solo_preventa_panel): con lo de existencia
+  // enviado y vivo, «Cancelar solo la preventa (la clienta lo pidió)» también con el comprobante del saldo
+  // en revisión (registra lo que llegó) y con el paquete de la preventa en camino o de vuelta.
+  const existenciaViva =
+    pedido.existencia_enviada_en !== null && pedido.pedido_items.some((i) => !i.es_preventa && !i.cancelado_en);
+  const saldoConRonda = existenciaViva
+    ? pedido.pagos.find(
+        (p) =>
+          p.concepto === "saldo" &&
+          p.estado === "pendiente" &&
+          (extras?.comprobantes ?? []).some((c) => c.pago_id === p.id && c.estado_revision === "en_revision"),
+      )
+    : undefined;
   const pedidoCancelable =
     pedido.estado !== "entregado" && pedido.estado !== "cancelado" && (!enCamino || esAdministradora);
   // B4 T14: lo que llegó en rondas de «monto incompleto» entra a la bolsa; la cancelación se lo ofrece.
@@ -459,6 +472,8 @@ export default async function PaginaPedidoDetalle({
                 contraEntregaSinCobro={pedido.metodo_pago === "contra_entrega" && !conPagoAprobado}
                 recibidoParcial={recibidoParcial}
                 existencia={existenciaFuera}
+                saldoEnRevision={saldoConRonda ? Number(saldoConRonda.monto) : null}
+                paqueteDeLaPreventa={enCamino && existenciaViva}
               />
             </section>
           ) : null}

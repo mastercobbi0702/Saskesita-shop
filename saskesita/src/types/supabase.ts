@@ -2784,6 +2784,19 @@ export type Database = {
         }
         Returns: Json
       }
+      cancelar_solo_preventa_panel: {
+        Args: {
+          p_avisado_en: string
+          p_fecha_transferencia?: string
+          p_monto_recibido?: number
+          p_nota: string
+          p_origen: string
+          p_pedido_id: string
+          p_referencia?: string
+          p_telefono_coincide: boolean
+        }
+        Returns: Json
+      }
       canjear_codigo: {
         Args: { p_codigo: string; p_numero: string }
         Returns: Json

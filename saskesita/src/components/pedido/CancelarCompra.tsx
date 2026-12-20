@@ -38,6 +38,10 @@ import { DevolverExistencia } from "./DevolverExistencia";
  * una devolución abierta ya no esconde la cancelación de la preventa: salen las dos cajas.
  * Tampoco esconde, cuando la preventa ya salió, «Ya lo recibí» ni «Quiero devolverlo» (D12):
  * la caja de la devolución sale sola solo si no queda nada más que ofrecer.
+ *
+ * B5-bis T14 (T&C 8.2 y 8.3): con lo de existencia ya enviado, «Cancelar solo mi preventa»
+ * también con el saldo ya aprobado (la BD lo deja en `pagado` y `en_preparacion`); con un
+ * comprobante en revisión (`por_validar`) no hay botón y se dice lo mismo que la 8.2.
  */
 const DEVOLUCION = {
   solicitada: "Recibimos tu solicitud de devolución.",
@@ -161,10 +165,25 @@ function CancelarODevolver({
     return (
       <div className={CAJA}>
         <h3 className="mb-2 font-serif text-[16px] text-tinta">¿Necesitas cancelar?</h3>
-        <p className="text-[13.5px] text-tinta">
-          Lo de existencia ya salió, así que por ahora no se puede cancelar en línea
-          {estado === "por_validar" ? " mientras revisamos tu comprobante" : ""}. Para resolverlo, {escribenos}.
-        </p>
+        {estado === "por_validar" ? (
+          // B5-bis T14: lo mismo que dice la 8.2 de los T&C.
+          <p className="text-[13.5px] text-tinta">
+            Si ya te enviamos lo de existencia, en línea solo puedes cancelar la preventa; mientras revisamos un
+            comprobante, escríbenos por{" "}
+            {wa ? (
+              <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
+                WhatsApp
+              </a>
+            ) : (
+              "WhatsApp"
+            )}{" "}
+            o correo.
+          </p>
+        ) : (
+          <p className="text-[13.5px] text-tinta">
+            Lo de existencia ya salió, así que por ahora no se puede cancelar en línea. Para resolverlo, {escribenos}.
+          </p>
+        )}
       </div>
     );
   }
@@ -179,7 +198,7 @@ function CancelarODevolver({
   const hasta = cancelar.cancelar_hasta ? ` hasta el ${fechaHoraCentro(cancelar.cancelar_hasta)}` : "";
   // B4 T10: con lo de existencia ya enviado aquí solo se cancela la preventa (decisión 7).
   const soloLaPreventa = !enviado && existenciaEnviada && preventaIds.length > 0;
-  const accion = enviado ? "Quiero devolverlo" : soloLaPreventa ? "Cancelar la preventa" : "Cancelar mi compra";
+  const accion = enviado ? "Quiero devolverlo" : soloLaPreventa ? "Cancelar solo mi preventa" : "Cancelar mi compra";
 
   return (
     <div className={CAJA}>
@@ -200,7 +219,12 @@ function CancelarODevolver({
             {enviado
               ? `Puedes devolverlo${hasta}. Tú cubres el envío de regreso; en Acapulco también puedes entregarlo en un punto de entrega.`
               : `Puedes cancelarla${hasta}.`}
-            {activo ? " Te devolvemos el 100 % de lo que pagaste, o saldo a favor si así lo eliges." : ""}
+            {/* B5-bis T14: solo la preventa, lo que dice la 8.3 (lo de existencia se queda con ella). */}
+            {!activo
+              ? ""
+              : soloLaPreventa
+                ? " Si cancelas solo tu preventa, te devolvemos lo que pagaste por ella. Tú eliges reembolso o saldo a favor."
+                : " Te devolvemos el 100 % de lo que pagaste, o saldo a favor si así lo eliges."}
           </p>
           {soloLaPreventa ? (
             <p className="mt-3 text-[13.5px] text-tinta">
