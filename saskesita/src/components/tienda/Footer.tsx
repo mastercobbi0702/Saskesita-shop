@@ -6,6 +6,7 @@ import { enlaceWhatsApp } from "@/lib/contacto";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { FormularioBoletin } from "@/components/tienda/FormularioBoletin";
 import SellosPago from "@/components/tienda/SellosPago";
+import BotonPreferenciasCookies from "@/components/tienda/BotonPreferenciasCookies";
 import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
 import { QuienTeVende } from "@/components/legal/QuienTeVende";
 import Icono from "@/components/ui/Icono";
@@ -141,6 +142,13 @@ export default async function Footer() {
                     </Link>
                   </li>
                 ))}
+                {/* B6 T5 (E/P-08; Aviso §6 y §7): cambiar la decisión de
+                    cookies vuelve a mostrar el aviso de cookies. */}
+                {columna.titulo === "Legal" && (
+                  <li className="mb-[9px]">
+                    <BotonPreferenciasCookies />
+                  </li>
+                )}
               </ul>
               {/* Redes sociales bajo la columna Legal (cada enlace solo si está
                   configurado en el panel → Configuración → Contacto). */}

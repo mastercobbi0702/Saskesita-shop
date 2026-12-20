@@ -1,71 +1,106 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import {
+  CLAVE_CONSENTIMIENTO,
+  EVENTO_PREFERENCIAS,
+  debeRecargarAlCambiar,
+  type DecisionCookies,
+} from "@/lib/cookies/consentimiento";
 
 /**
  * Banner de consentimiento de cookies (LFPDPPP, PRIV-02).
  *
- * Persiste la decisión en localStorage con la clave `saskesita_cookies_v1`:
+ * Persiste la decisión en localStorage con la clave `CLAVE_CONSENTIMIENTO`:
  *  - "1"          → el usuario aceptó cookies analíticas.
  *  - "esenciales" → el usuario rechazó: solo cookies esenciales, sin analítica.
- * Si ya hay una decisión guardada (cualquiera de los dos valores), no se muestra.
+ * Si ya hay una decisión guardada (cualquiera de los dos valores), no se muestra
+ * al entrar.
  *
- * Al aceptar dispara el evento custom `cookies-consent` para que
- * `AnalyticsConsentido` monte la analítica sin recargar la página.
+ * «Preferencias de cookies» del pie (B6 T5, E/P-08; Aviso §6 y §7) dispara
+ * `EVENTO_PREFERENCIAS`: el banner vuelve a salir con la decisión actual
+ * («Ahora: elegiste …») y el foco pasa a su primer botón.
+ *
+ * Al decidir dispara el evento custom `cookies-consent` para que
+ * `AnalyticsConsentido` monte la analítica sin recargar la página. Retirar un
+ * «Aceptar» (`debeRecargarAlCambiar`) recarga la página: la medición ya cargada
+ * no se puede descargar de otra forma.
  *
  * Para evitar parpadeo/desajustes de hidratación arranca oculto y, tras montar,
  * un useEffect comprueba el storage y lo muestra solo si falta el consentimiento
  * (mismo patrón "montado + cargado" que src/lib/carrito/contexto.tsx).
  */
 
-const CLAVE_STORAGE = "saskesita_cookies_v1";
+// Literal `process.env.NEXT_PUBLIC_*`: Next solo lo inlinea en el cliente así.
+const GA_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID ?? "";
+
+/** La decisión guardada, o null si no hay (o el storage no está disponible). */
+function leerDecision(): string | null {
+  try {
+    return localStorage.getItem(CLAVE_CONSENTIMIENTO);
+  } catch {
+    return null;
+  }
+}
+
+const NOMBRE_DECISION: Record<string, string> = {
+  "1": "Aceptar",
+  esenciales: "Solo esenciales",
+};
 
 export default function BannerCookies() {
   const [visible, setVisible] = useState(false);
+  // Decisión que había al abrir «Preferencias de cookies» (null al entrar).
+  const [actual, setActual] = useState<string | null>(null);
+  // Cada apertura desde el pie mueve el foco al primer botón.
+  const [aperturas, setAperturas] = useState(0);
+  const primerBoton = useRef<HTMLButtonElement>(null);
 
-  // Tras montar, decide si mostrar la barra según la decisión guardada.
+  // Tras montar, decide si mostrar la barra según la decisión guardada, y
+  // escucha «Preferencias de cookies» del pie.
   useEffect(() => {
     try {
       // Mostrar solo si aún no hay ninguna decisión registrada.
-      if (localStorage.getItem(CLAVE_STORAGE) === null) setVisible(true);
+      if (localStorage.getItem(CLAVE_CONSENTIMIENTO) === null) setVisible(true);
     } catch {
       /* storage no disponible: mejor mostrar el aviso */
       setVisible(true);
     }
+
+    const abrir = () => {
+      setActual(leerDecision());
+      setVisible(true);
+      setAperturas((n) => n + 1);
+    };
+    window.addEventListener(EVENTO_PREFERENCIAS, abrir);
+    return () => window.removeEventListener(EVENTO_PREFERENCIAS, abrir);
   }, []);
 
-  function aceptar() {
-    try {
-      localStorage.setItem(CLAVE_STORAGE, "1");
-    } catch {
-      /* storage lleno o no disponible: ocultamos igualmente */
-    }
-    // Avisa a AnalyticsConsentido para que cargue la analítica sin recargar.
-    try {
-      window.dispatchEvent(new Event("cookies-consent"));
-    } catch {
-      /* entorno sin window: no procede */
-    }
-    setVisible(false);
-  }
+  useEffect(() => {
+    if (aperturas > 0) primerBoton.current?.focus();
+  }, [aperturas]);
 
-  function soloEsenciales() {
+  function decidir(valor: DecisionCookies) {
+    const previo = leerDecision();
     try {
-      localStorage.setItem(CLAVE_STORAGE, "esenciales");
+      localStorage.setItem(CLAVE_CONSENTIMIENTO, valor);
     } catch {
       /* storage lleno o no disponible: ocultamos igualmente */
     }
-    // No activamos analítica; igualmente notificamos por consistencia.
-    try {
-      window.dispatchEvent(new Event("cookies-consent"));
-    } catch {
-      /* entorno sin window: no procede */
+    if (debeRecargarAlCambiar(previo, valor)) {
+      window.location.reload();
+      return;
     }
+    // Avisa a AnalyticsConsentido (y GA4) para que carguen o no la analítica
+    // sin recargar.
+    window.dispatchEvent(new Event("cookies-consent"));
     setVisible(false);
   }
 
   if (!visible) return null;
+
+  const nombreActual = actual ? NOMBRE_DECISION[actual] : undefined;
 
   return (
     // El contenedor exterior es solo una franja abajo y no captura clics
@@ -85,26 +120,39 @@ export default function BannerCookies() {
       {/* La barra interna sí captura clics (pointer-events-auto). */}
       <div className="pointer-events-auto border-t border-linea bg-crema/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-6xl flex-col items-center gap-2 px-4 py-3 text-[13px] text-gris sm:flex-row sm:gap-4">
-          <p className="text-center text-tinta sm:text-left">
-            Usamos cookies para que la tienda funcione y mejorar tu experiencia.{" "}
-            <Link
-              href="/legal/aviso-privacidad"
-              className="font-semibold text-rosa-osc underline underline-offset-2"
-            >
-              Aviso de privacidad
-            </Link>
-          </p>
+          <div className="text-center text-tinta sm:text-left">
+            {/* Texto propuesto del documento legal («Aviso de cookies»), sin «y
+                velocidad» hasta el #107; la frase de Google Analytics solo si
+                se activa (redacción pendiente de la pregunta 39 al abogado). */}
+            <p>
+              Usamos lo necesario para que la tienda funcione. Si aceptas,
+              también medimos visitas con Vercel para mejorar la tienda.
+              {GA_ID
+                ? " También medimos visitas con Google Analytics, que usa cookies."
+                : null}{" "}
+              <Link
+                href="/legal/aviso-privacidad"
+                className="font-semibold text-rosa-osc underline underline-offset-2"
+              >
+                Aviso de privacidad
+              </Link>
+            </p>
+            {nombreActual ? (
+              <p className="mt-1">Ahora: elegiste «{nombreActual}».</p>
+            ) : null}
+          </div>
           <div className="flex shrink-0 items-center gap-2 sm:ml-auto">
             <button
+              ref={primerBoton}
               type="button"
-              onClick={soloEsenciales}
+              onClick={() => decidir("esenciales")}
               className="shrink-0 rounded-full border border-linea bg-white px-4 py-2 text-[13px] font-semibold text-tinta"
             >
               Solo esenciales
             </button>
             <button
               type="button"
-              onClick={aceptar}
+              onClick={() => decidir("1")}
               className="shrink-0 rounded-full bg-rosa-vivo px-4 py-2 text-[13px] font-semibold text-white"
             >
               Aceptar
