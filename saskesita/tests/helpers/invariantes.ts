@@ -3,9 +3,11 @@
  * (supabase/snippets/invariantes_pedido_confiable.sql). Vacío = todo bien.
  * `desde` es el corte de I8 e I9 (lo creado antes puede ser legado).
  * Con `c`, corre en esa conexión (por ejemplo, dentro de enTransaccion).
+ * Lo usan Vitest y Playwright (B7 T3): la ruta sale de la carpeta del proyecto, como en
+ * limpieza.ts, porque Playwright carga los ayudantes sin `import.meta`.
  */
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { Client } from "pg";
 import { DB_URL } from "./limpieza";
 
@@ -16,7 +18,7 @@ export interface Violacion {
 }
 
 export const SQL_INVARIANTES = readFileSync(
-  fileURLToPath(new URL("../../supabase/snippets/invariantes_pedido_confiable.sql", import.meta.url)),
+  resolve(process.cwd(), "supabase/snippets/invariantes_pedido_confiable.sql"),
   "utf8",
 );
 

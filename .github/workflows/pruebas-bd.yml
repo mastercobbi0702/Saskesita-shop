@@ -135,8 +135,8 @@ jobs:
       - name: E2E de todos los proyectos con la tienda apagada
         run: npx playwright test --retries=0
 
-      # RESEND_API_KEY VACÍA en la orden (no basta con que falte): postventa-correos y
-      # cancelar-solo-preventa se saltan si no viene vacía. Así los avisos salen al Mailpit de
+      # RESEND_API_KEY VACÍA en la orden (no basta con que falte): postventa-correos,
+      # cancelar-solo-preventa y simulacion-tienda (B7 T3) se saltan si no viene vacía. Así los avisos salen al Mailpit de
       # la pila (playwright.config.ts) y nunca se manda un correo de verdad.
       - name: E2E de todos los proyectos con la tienda encendida
         env:
