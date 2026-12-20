@@ -271,7 +271,7 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
         ? `Tu plazo para escribirnos venció el ${fechaHoraCentro(pago.vence_en)}. Si nos escribiste antes, tu pedido no se cancela hasta que lo resolvamos contigo.`
         : finGraciaSaldo
           ? // B5 T12 (2): al saldo no lo protege la marca (D3): lo que la tienda sí hace (T&C 6.9).
-            saldoSinSubida(fechaHoraCentro(finGraciaSaldo))
+            saldoSinSubida(fechaHoraCentro(finGraciaSaldo), mi.regla_no_liquidada)
           : vencido
             ? "Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp."
             : // Borrador legal §4.6, «Tercer rechazo» (T&C 4.5).

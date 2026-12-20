@@ -1,5 +1,5 @@
 /**
- * B5 T11 · reversa-0049.sql regresa las 17 funciones que la 0049 redefine a su
+ * B5 T11 · reversa-0049.sql regresa las 18 funciones que la 0049 redefine a su
  * definición vigente de antes (copia literal de la 0036, la 0039, la 0042 y la
  * 0048, con los mismos permisos), quita lo que la 0049 creó (las 5 funciones
  * nuevas y sus 3 triggers; trg_inventario_avisame se queda, es de la 0039) y
@@ -32,7 +32,7 @@ const A0039 = "0039_avisame.sql";
 const A0042 = "0042_panel_hoy.sql";
 const A0048 = "0048_postventa_dinero.sql";
 
-/** Las 17 que la 0049 redefine y la migración con su definición vigente antes de la 0049 (R1). */
+/** Las 18 que la 0049 redefine y la migración con su definición vigente antes de la 0049 (R1). */
 const REDEFINIDAS: { firma: string; archivo: string }[] = [
   // T13 (1): la clave del aviso a la tienda distingue cada elección.
   {
@@ -76,6 +76,8 @@ const REDEFINIDAS: { firma: string; archivo: string }[] = [
     archivo: A0048,
   },
   { firma: "descartar_oferta_retraso(uuid,text,text)", archivo: A0036 },
+  // B5-bis T15 (5): el cron de avisos barre «Avísame».
+  { firma: "disparar_avisos()", archivo: A0036 },
   // B5-bis T14 (4): con el pedido vivo solo se repone lo cancelado (no lo de existencia).
   { firma: "paquetes_por_volver()", archivo: A0048 },
   { firma: "registrar_regreso_paquete(uuid,boolean,text)", archivo: A0048 },
@@ -225,7 +227,7 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
       );
       expect(REVERSA_SQL, r.firma).toContain(antes);
     }
-    // La 0049 redefine estas 17 y crea estas 5: ni una más.
+    // La 0049 redefine estas 18 y crea estas 5: ni una más.
     const en0049 = [
       ...leerSql("supabase/migrations/0049_preventas_avisame.sql").matchAll(
         /create (?:or replace )?function public\.([a-z_0-9]+)\(/g,

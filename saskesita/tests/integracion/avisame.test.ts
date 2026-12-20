@@ -447,6 +447,121 @@ describe.skipIf(!credencialesPresentes())("Integración · Avísame (0039)", () 
     });
   });
 
+  // B5-bis T15 (5): si la reactivación del producto y la reposición van en dos transacciones a la
+  // vez, ninguno de los dos disparos ve la pieza comprable y nadie encola. El cron de avisos
+  // (disparar_avisos, cada 5 minutos) barre las suscripciones sin avisar que ya se pueden comprar y
+  // no tienen un aviso vivo. Lo global va en una transacción que se deshace.
+  describe("B5-bis T15 · el cron de avisos barre «Avísame» (carrera de dos disparos)", () => {
+    const vivos = async (c: Client, avisameId: string) =>
+      (await avisosDe(c, avisameId)).filter((a) => a.descartado_en === null);
+    /** Pone piezas sin que corra ningún disparo, como si la carrera los hubiera perdido. */
+    async function reponerSinDisparo(c: Client, varianteId: string, n: number): Promise<void> {
+      await c.query("set local session_replication_role = replica");
+      await ponerStock(c, varianteId, n);
+      await c.query("set local session_replication_role = origin");
+    }
+    const cronDeAvisos = (c: Client) => c.query("select public.disparar_avisos()");
+    async function preparar(c: Client): Promise<void> {
+      await fijarActivo(c, true);
+      await c.query(
+        "update public.configuracion set valor = jsonb_set(coalesce(valor, '{}'::jsonb), '{pausado}', 'false') where clave = 'avisos'",
+      );
+    }
+
+    it("encola el aviso que nadie encoló, una sola vez (idempotente)", async () => {
+      await enTransaccion(async (c) => {
+        await preparar(c);
+        expect(await suscribir(c, "reposicion", agotada, correo("t15a"))).toBe("ok");
+        const id = await idDe(c, correo("t15a"));
+        await reponerSinDisparo(c, agotada, 2);
+        expect(await avisosDe(c, id), "la carrera: ningún disparo encoló").toEqual([]);
+
+        await cronDeAvisos(c);
+        expect(await vivos(c, id)).toHaveLength(1);
+        await cronDeAvisos(c);
+        await cronDeAvisos(c);
+        expect(await avisosDe(c, id), "no duplica").toHaveLength(1);
+      });
+    });
+
+    it("no encola si la pieza no se puede comprar ni con la tienda apagada (no deja avisos descartados)", async () => {
+      await enTransaccion(async (c) => {
+        await preparar(c);
+        expect(await suscribir(c, "reposicion", agotada, correo("t15b"))).toBe("ok");
+        const id = await idDe(c, correo("t15b"));
+        await cronDeAvisos(c);
+        expect(await avisosDe(c, id), "sin piezas").toEqual([]);
+
+        await reponerSinDisparo(c, agotada, 2);
+        await fijarActivo(c, false);
+        await cronDeAvisos(c);
+        await cronDeAvisos(c);
+        expect(await avisosDe(c, id), "tienda apagada: ni siquiera nace descartado").toEqual([]);
+
+        await fijarActivo(c, true);
+        await cronDeAvisos(c);
+        expect(await vivos(c, id), "al encender, sí").toHaveLength(1);
+      });
+    });
+
+    it("si el barrido falla, los demás avisos se siguen despachando y queda la incidencia", async () => {
+      await enTransaccion(async (c) => {
+        await preparar(c);
+        expect(await suscribir(c, "reposicion", agotada, correo("t15e"))).toBe("ok");
+        await reponerSinDisparo(c, agotada, 2);
+        // Un fallo dentro del barrido (dentro de la transacción que se deshace).
+        await c.query("set local lock_timeout = '5s'");
+        await c.query(
+          `create or replace function public._avisame_comprable(p_a public.avisame) returns boolean
+             language plpgsql stable security definer set search_path = '' as $f$
+           begin raise exception 'FALLO_DE_PRUEBA_T15'; end $f$`,
+        );
+        await c.query(
+          `insert into public.avisos (pedido_id, tipo, para, datos, clave_idem, caduca_en)
+           values (null, 'prueba', 'tienda', '{}'::jsonb, 'prueba-t15-' || gen_random_uuid(), now() + interval '1 day')`,
+        );
+        await c.query("delete from vault.secrets where name in ('saskesita_cron_secret', 'saskesita_url_avisos')");
+
+        await cronDeAvisos(c);
+
+        const { rows } = await c.query<{ error: string }>(
+          "select error from public.procesos_incidencias where proceso = 'disparar_avisos' and creado_en = now() order by id",
+        );
+        // El barrido deja su incidencia y el despacho sigue hasta el final (aquí, sin secretos de Vault).
+        expect(rows.map((r) => r.error)).toEqual(["BARRIDO_AVISAME: FALLO_DE_PRUEBA_T15", "FALTAN_SECRETOS_VAULT"]);
+      });
+    });
+
+    it("vuelve a encolar tras un aviso caído por la premisa, pero no tras un fallo que no se arregla solo", async () => {
+      await enTransaccion(async (c) => {
+        await preparar(c);
+        for (const n of ["t15c", "t15d"]) expect(await suscribir(c, "reposicion", agotada, correo(n))).toBe("ok");
+        const [premisa, fallo] = [await idDe(c, correo("t15c")), await idDe(c, correo("t15d"))];
+        for (const [id, error] of [
+          [premisa, "premisa"],
+          [fallo, "sin_destinatario"],
+        ]) {
+          const { rows } = await c.query<{ aviso: string }>(
+            `select public._encolar_aviso(null, 'avisame_disponible', 'clienta',
+                      jsonb_build_object('avisame_id', $1::uuid), 'avisame:' || $1 || ':t15',
+                      now() + interval '48 hours') as aviso`,
+            [id],
+          );
+          await c.query("update public.avisos set descartado_en = now(), ultimo_error = $2 where id = $1", [
+            rows[0].aviso,
+            error,
+          ]);
+        }
+        await reponerSinDisparo(c, agotada, 2);
+
+        await cronDeAvisos(c);
+        expect(await vivos(c, premisa), "la premisa ya se cumple: se encola otra vez").toHaveLength(1);
+        expect(await avisosDe(c, fallo), "sin destinatario: no se reintenta cada 5 minutos").toHaveLength(1);
+        expect(await vivos(c, fallo)).toEqual([]);
+      });
+    });
+  });
+
   // B5 T6 · inv:catalogo/CAT-07/7, inv:panel/P9/6, inv:faltantes/FX-06/2: reponer como lo
   // hace la dueña (Inventario, devolución recibida, reserva liberada) dispara «Avísame».
   // Lo global (tienda encendida, liberar_reservas_vencidas) va en una transacción que se deshace.

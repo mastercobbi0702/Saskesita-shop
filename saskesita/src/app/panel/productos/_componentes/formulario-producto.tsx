@@ -97,6 +97,11 @@ export interface ProductoInicial {
    * fecha se bloquea: se cambia con «Cambiar fecha y avisar» en Preventas.
    */
   preventasPorLlegar?: number;
+  /**
+   * B5-bis T15 (3): la preventa se canceló (por el proveedor): «Cambiar fecha y avisar» ya no
+   * está en Preventas, así que la ayuda de la fecha no lleva a ella.
+   */
+  preventaCancelada?: boolean;
   imagenes: string[];
   variantes: {
     id: string;
@@ -325,6 +330,8 @@ export function FormularioProducto({
         esPreventa && limite.trim() !== "" ? Number(limite) : null,
       imagenes,
       variantes: variantesInput,
+      // B5-bis T15 (3): si al guardar ya no hay piezas por llegar, la acción pide recargar.
+      ...(fechaBloqueada ? { fechaBloqueadaAlAbrir: true } : {}),
     };
   }
 
@@ -334,7 +341,8 @@ export function FormularioProducto({
     if (esPreventa && cierre !== "" && cierreDesdeCampo(cierre) === null) {
       return "La fecha y hora de cierre no son válidas.";
     }
-    const error = validarProducto(payload, hoyEnTienda(), { fechaBloqueada });
+    // B5-bis T15 (3): la fecha bloqueada solo se perdona si ya estaba activo.
+    const error = validarProducto(payload, hoyEnTienda(), { fechaBloqueada, estadoPrevio: producto?.estado ?? null });
     if (error) return error;
     const clasificacion = prepararClasificacion(payload.clasificacion);
     return clasificacion.ok ? null : clasificacion.error;
@@ -659,7 +667,9 @@ export function FormularioProducto({
                   aria-describedby="fecha-ayuda"
                 />
                 <p id="fecha-ayuda" className="mt-1.5 text-xs text-gris">
-                  {fechaBloqueada ? (
+                  {fechaBloqueada && producto?.preventaCancelada ? (
+                    `Hay ${porLlegar} pieza(s) en preventa por llegar y la preventa está cancelada: su fecha ya no se cambia.`
+                  ) : fechaBloqueada ? (
                     <>
                       {`Hay ${porLlegar} pieza(s) en preventa por llegar. Para cambiar la fecha usa `}
                       <Link

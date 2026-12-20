@@ -282,6 +282,7 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     const ext = avisos.find((a) => a.clave_idem === `plazo_nuevo:${pago}:${e}`);
     expect(ext?.tipo).toBe("plazo_extendido");
     expect(ext?.datos).toMatchObject({ pago_id: pago, plazo_nuevo: true });
+    expect(ext?.datos, "todavía puede subir: sin la marca (B5-bis T15, 2)").not.toHaveProperty("sin_subida");
     expect(avisos.find((a) => a.clave_idem === `rec:${pago}:${e}`)?.tipo).toBe("recordatorio_liquidar");
     const gracia = avisos.find((a) => a.clave_idem === `gracia:${pago}:pn${e}`);
     expect(gracia?.tipo, "ya había gracia:<pago>: la nueva lleva :pn<epoch>").toBe("gracia_liquidar");
@@ -393,12 +394,18 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     const r = datos<Resultado>(await plazoNuevo(jefa, p.id));
 
     const e = epoch(r.vence_en!);
-    const [a] = await sql<{ premisa: boolean; plazo_nuevo: boolean }>(
-      `select public._premisa_aviso(a) as premisa, (a.datos->>'plazo_nuevo')::boolean as plazo_nuevo
+    const [a] = await sql<{ premisa: boolean; plazo_nuevo: boolean; sin_subida: boolean }>(
+      `select public._premisa_aviso(a) as premisa, (a.datos->>'plazo_nuevo')::boolean as plazo_nuevo,
+              (a.datos->>'sin_subida')::boolean as sin_subida
          from public.avisos a where a.clave_idem = $1`,
       [`plazo_nuevo:${pago}:${e}`],
     );
-    expect(a).toEqual({ premisa: true, plazo_nuevo: true });
+    expect(a).toEqual({ premisa: true, plazo_nuevo: true, sin_subida: true });
+    // B5-bis T15 (2): el correo le dice que lo mande por WhatsApp antes de la fecha nueva.
+    const { c } = await correo(`plazo_nuevo:${pago}:${e}`);
+    expect(c.parrafos.at(-1)).toMatch(
+      /^Ya no puedes subir comprobantes desde el sitio: mándanos tu comprobante por WhatsApp antes del .+\.$/,
+    );
     // No había gracia:<pago> (la tienda está apagada): la nueva toma esa clave.
     expect((await avisosDelPago(pago)).find((x) => x.clave_idem === `gracia:${pago}`)?.tipo).toBe("gracia_liquidar");
 

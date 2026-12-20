@@ -182,8 +182,12 @@ describe("«Mi pedido» · 3 comprobantes en revisión (pagó en partes)", () =>
  * del fin de la gracia (adjuntar_comprobante_panel y, ya vencido, _revertir_pena_preventa) y darle
  * un plazo nuevo por una falla suya o por fuerza mayor (dar_plazo_nuevo_preventa; T&C 6.9).
  */
-const SALDO_SIN_SUBIDA = (finGracia: string) =>
-  `Ya no puedes subir comprobantes desde el sitio. Si ya transferiste tu saldo, escríbenos por WhatsApp con tu comprobante y lo revisamos: si tu pago entró antes del ${finGracia}, cuenta como pagado a tiempo. Si no pudiste pagar o cancelar por una falla nuestra o por algo fuera de tu control y del nuestro, escríbenos: te damos un plazo nuevo (cláusula 6.9).`;
+// B5-bis T15 (4): el aviso 4 «Siempre» del texto legal (§3.6), tal cual (R12); ya no promete que
+// «cuenta como pagado a tiempo». Con la regla «saldo a favor» (D9) no hay pena: no ofrece plazo nuevo.
+const SIEMPRE_PLAZO_NUEVO =
+  "Si no pudiste pagar o cancelar por una falla nuestra (por ejemplo, el sitio no te dejó subir tu comprobante o no te llegaron nuestros avisos), escríbenos: no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9).";
+const SALDO_SIN_SUBIDA = (finGracia: string, regla: "retener" | "saldo_a_favor" = "retener") =>
+  `Ya no puedes subir comprobantes desde el sitio. ${regla === "retener" ? `${SIEMPRE_PLAZO_NUEVO} ` : ""}Si ya habías transferido tu saldo antes del ${finGracia} y no subiste el comprobante, escríbenos con él y lo revisamos.`;
 
 describe("«Mi pedido» · saldo de preventa en sus días de gracia con intentos (B5 T12, 1)", () => {
   it("«Sube otro antes del» fin de la gracia, no del vence_en que ya pasó", () => {
@@ -234,6 +238,33 @@ describe("«Mi pedido» · saldo de preventa sin intentos y antes de vencer (B5 
     const correo = PLANTILLAS.comprobante_rechazado(r, "https://saskesitashop.com.mx").parrafos;
     expect(correo).toEqual([`No pudimos aceptar tu comprobante: ${MOTIVO}`, tercerRechazoMiPedido(h)]);
     expect(correo.join(" ")).not.toContain("no se cancela hasta que lo resolvamos contigo");
+  });
+
+  it("ya no promete «cuenta como pagado a tiempo»: el aviso 4 «Siempre» tal cual (B5-bis T15, 4)", () => {
+    const h = html({
+      estado: "preventa_anticipo", paso: "liquidar", tipo: "preventa", regla_no_liquidada: "retener",
+      pago: pago(0, { concepto: "saldo", monto: 600 }),
+    });
+    expect(h).toContain(SALDO_SIN_SUBIDA(fechaHoraCentro(masDias(VENCE, 3))));
+    expect(h).not.toContain("cuenta como pagado a tiempo");
+  });
+
+  it("con la regla «saldo a favor» (D9) no hay pena: no ofrece plazo nuevo, ni en «Mi pedido» ni en el correo", () => {
+    const h = html({
+      estado: "preventa_anticipo", paso: "liquidar", tipo: "preventa", regla_no_liquidada: "saldo_a_favor",
+      pago: pago(0, { concepto: "saldo", monto: 600 }),
+    });
+    expect(h).toContain(SALDO_SIN_SUBIDA(fechaHoraCentro(masDias(VENCE, 3)), "saldo_a_favor"));
+    expect(h).not.toContain("plazo nuevo");
+    const r = renderCompleto({
+      tipo: "comprobante_rechazado",
+      pedido: { ...renderCompleto().pedido!, estado: "preventa_anticipo", regla: "saldo_a_favor" },
+      pago: { ...renderCompleto().pago!, concepto: "saldo", monto: 600, vence_en: VENCE, gracia_hasta: masDias(VENCE, 3) },
+      datos: { pago_id: "p1", motivo: MOTIVO, vence_en: VENCE, intentos_restantes: 0 },
+    });
+    const correo = PLANTILLAS.comprobante_rechazado(r, "https://saskesitashop.com.mx").parrafos;
+    expect(correo).toEqual([`No pudimos aceptar tu comprobante: ${MOTIVO}`, tercerRechazoMiPedido(h)]);
+    expect(correo.join(" ")).not.toContain("plazo nuevo");
   });
 
   it("el pago inicial sin intentos conserva el texto legal del tercer rechazo (T&C 4.5)", () => {

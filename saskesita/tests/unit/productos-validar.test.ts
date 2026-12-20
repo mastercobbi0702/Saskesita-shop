@@ -121,12 +121,28 @@ describe("fase 5 · cierre, cupo y límite por persona (spec preventas §1 y §6
 describe("B5 T3 · B/PV-02: fecha bloqueada por pedidos por llegar (T&C 6.1, D5)", () => {
   const AYER = "2026-11-27";
 
+  const YA_ACTIVO = { fechaBloqueada: true, estadoPrevio: "activo" } as const;
+
   it("con la fecha bloqueada, una fecha ya pasada no impide guardar lo demás", () => {
-    expect(validarProducto({ ...PREVENTA, fechaEstimadaLlegada: AYER }, HOY, { fechaBloqueada: true })).toBeNull();
+    expect(validarProducto({ ...PREVENTA, fechaEstimadaLlegada: AYER }, HOY, YA_ACTIVO)).toBeNull();
     // Lo demás se sigue revisando.
+    expect(validarProducto({ ...PREVENTA, fechaEstimadaLlegada: AYER, nombre: " " }, HOY, YA_ACTIVO)).toMatch(
+      /nombre/,
+    );
+  });
+
+  // B5-bis T15 (3): el bloqueo solo perdona la fecha vencida de una preventa que YA estaba activa.
+  it("de borrador o inactivo a activo con la fecha vencida y piezas por llegar: manda a «Cambiar fecha y avisar»", () => {
+    const vencida = { ...PREVENTA, fechaEstimadaLlegada: AYER };
+    for (const estadoPrevio of ["borrador", "inactivo", null, undefined] as const) {
+      expect(validarProducto(vencida, HOY, { fechaBloqueada: true, estadoPrevio }), String(estadoPrevio)).toBe(
+        "Para activar esta preventa necesita una fecha estimada de llegada futura. Como tiene piezas por llegar, cámbiala primero con «Cambiar fecha y avisar» en Preventas (les avisa por correo) y después actívala.",
+      );
+    }
+    // Si no se activa, la fecha vencida no estorba (sigue inactiva).
     expect(
-      validarProducto({ ...PREVENTA, fechaEstimadaLlegada: AYER, nombre: " " }, HOY, { fechaBloqueada: true }),
-    ).toMatch(/nombre/);
+      validarProducto({ ...vencida, estado: "inactivo" }, HOY, { fechaBloqueada: true, estadoPrevio: "inactivo" }),
+    ).toBeNull();
   });
 
   it("sin la opción (o sin bloqueo) sigue exigiendo una fecha futura en la preventa activa", () => {

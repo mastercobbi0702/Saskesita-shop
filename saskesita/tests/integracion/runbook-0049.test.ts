@@ -88,6 +88,7 @@ const ANTES: Record<string, string> = {
   aprobar_revision: "0048_postventa_dinero.sql",
   cancelar_pedido_panel: "0048_postventa_dinero.sql",
   descartar_oferta_retraso: "0036_pedido_confiable.sql",
+  disparar_avisos: "0036_pedido_confiable.sql",
   paquetes_por_volver: "0048_postventa_dinero.sql",
   registrar_regreso_paquete: "0048_postventa_dinero.sql",
   tareas_hoy: "0042_panel_hoy.sql",
@@ -120,7 +121,7 @@ const POR_VOLVER = "**El paquete de la preventa por volver.**";
 const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
 const TRAS_REVERSA_FUNCIONES = "**ii) Cada función, como antes de la 0049.**";
 
-/** Las 17 que la 0049 redefine con la misma firma. */
+/** Las 18 que la 0049 redefine con la misma firma. */
 const REDEFINIDAS = [
   "public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)",
   "public._avisame_por_inventario()",
@@ -136,6 +137,7 @@ const REDEFINIDAS = [
   "public.aprobar_revision(uuid,uuid[],numeric,text,text,date)",
   "public.cancelar_pedido_panel(uuid,text,text,jsonb,text)",
   "public.descartar_oferta_retraso(uuid,text,text)",
+  "public.disparar_avisos()",
   "public.paquetes_por_volver()",
   "public.registrar_regreso_paquete(uuid,boolean,text)",
   "public.tareas_hoy()",
@@ -241,7 +243,7 @@ describe.skipIf(!credencialesPresentes())(
       });
     });
 
-    it("previa c: los md5 normalizados son los de la definición de antes; con la 0049, las 17 tienen otra", async () => {
+    it("previa c: los md5 normalizados son los de la definición de antes; con la 0049, las 18 tienen otra", async () => {
       const sql = consulta(PREVIA_C);
       const esperadas = huellas(sql);
       expect(esperadas.map(([f]) => f).sort()).toEqual([...REDEFINIDAS].sort());
@@ -431,7 +433,7 @@ describe.skipIf(!credencialesPresentes())(
       });
     });
 
-    it("tras la reversa: con la 0049 aplicada, i en false y las 17 con otra definición", async () => {
+    it("tras la reversa: con la 0049 aplicada, i en false y las 18 con otra definición", async () => {
       expect(await consultaPg(consulta(TRAS_REVERSA))).toEqual([
         {
           sin_funciones_nuevas: false,

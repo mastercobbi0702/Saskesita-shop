@@ -107,6 +107,8 @@ export interface ProductoParaEditar {
    * bloquea la fecha: se mueve con «Cambiar fecha y avisar».
    */
   preventasPorLlegar: number;
+  /** B5-bis T15 (3): la preventa se canceló (`preventa_cancelada_en`). */
+  preventaCancelada: boolean;
 }
 
 interface ProductoEdicionRow {
@@ -127,6 +129,7 @@ interface ProductoEdicionRow {
   preventa_cierre_en: string | null;
   preventa_cupo: number | null;
   preventa_limite_por_persona: number | null;
+  preventa_cancelada_en: string | null;
   imagenes: string[] | null;
   fabricante_id: string | null;
   franquicia_id: string | null;
@@ -162,7 +165,7 @@ export async function obtenerProductoParaEditar(
       .select(
         "id, nombre, slug, descripcion, marca, atributos, categoria_id, precio_base, estado, es_preventa, anticipo_pct, " +
           "anticipo_minimo_monto, fecha_estimada_llegada, pais_origen, " +
-          "preventa_cierre_en, preventa_cupo, preventa_limite_por_persona, imagenes, " +
+          "preventa_cierre_en, preventa_cupo, preventa_limite_por_persona, preventa_cancelada_en, imagenes, " +
           "fabricante_id, franquicia_id, escala, altura_cm, material, " +
           "variantes(id, talla, color, sku, precio_override, detalles_empaque, creado_en, inventario(stock_actual))",
       )
@@ -217,6 +220,7 @@ export async function obtenerProductoParaEditar(
     },
     // Si la lectura falla, el campo queda libre: la acción lo vuelve a revisar al guardar.
     preventasPorLlegar: fila.es_preventa ? (porLlegar ?? 0) : 0,
+    preventaCancelada: fila.preventa_cancelada_en !== null,
   };
 }
 

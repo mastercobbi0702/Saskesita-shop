@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Reversa de 0049_preventas_avisame.sql (plan «antes de encender», B5).
 -- Restaura la definición que era vigente ANTES de la 0049 (copia literal, con
--- los permisos que tenía) de las 17 funciones que la 0049 redefine:
+-- los permisos que tenía) de las 18 funciones que la 0049 redefine:
 -- - De la 0036: descartar_oferta_retraso (5957-6000; vuelve «Sí viene, con
 --   fecha»), _revertir_pena_preventa (5454-5595; sin la bandera del plazo nuevo)
 --   y _bolsa_caida (2432-2466; lo retenido por la pena L2 solo resta las
@@ -21,6 +21,9 @@
 --   registrar_regreso_paquete (511-578) y paquetes_por_volver (585-613; reponen
 --   todo lo que salió: el pedido estaba cancelado entero). T14 también cambió
 --   _cancelar_renglones_preventa y aprobar_revision, que ya vuelven a la 0048.
+-- - B5-bis T15 (el cron de avisos barre «Avísame»): disparar_avisos de la 0036
+--   (9140-9177; sin el barrido). T15 también cambió _revertir_pena_preventa y
+--   dar_plazo_nuevo_preventa, que ya vuelven a la 0036 o se quitan.
 -- Quita lo que la 0049 creó: dar_plazo_nuevo_preventa, cancelar_solo_preventa_panel
 -- (B5-bis T14) y los 3 triggers con sus
 -- funciones (trg_productos_fecha_con_pedidos con _productos_fecha_con_pedidos,
@@ -2669,6 +2672,47 @@ end;
 $$;
 revoke all on function public.paquetes_por_volver() from public, anon, authenticated;
 grant execute on function public.paquetes_por_volver() to authenticated;
+
+
+-- >>> disparar_avisos · copia literal de 0036_pedido_confiable.sql:9140-9177
+create or replace function public.disparar_avisos()
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_url     text;
+  v_secreto text;
+  v_id      bigint;
+begin
+  if coalesce((public._config('avisos')->>'pausado')::boolean, false) then return null; end if;
+  if not exists (select 1 from public.avisos
+                  where enviado_en is null and descartado_en is null
+                    and enviar_desde <= now() and caduca_en > now()
+                    and (tomado_en is null or tomado_en < now() - interval '10 minutes')) then
+    return null;
+  end if;
+  select decrypted_secret into v_url from vault.decrypted_secrets where name = 'saskesita_url_avisos';
+  select decrypted_secret into v_secreto from vault.decrypted_secrets where name = 'saskesita_cron_secret';
+  if v_url is null or v_secreto is null then
+    insert into public.procesos_incidencias (proceso, error, creado_en)
+    values ('disparar_avisos', 'FALTAN_SECRETOS_VAULT', now());
+    return null;
+  end if;
+  -- La ruta corta a los 45 s; pg_net espera hasta 55 s antes de marcar timed_out.
+  v_id := net.http_post(
+            url := v_url,
+            body := '{}'::jsonb,
+            params := '{}'::jsonb,
+            headers := jsonb_build_object('Authorization', 'Bearer ' || v_secreto,
+                                          'Content-Type', 'application/json'),
+            timeout_milliseconds := 55000);
+  insert into public.avisos_disparos (request_id, creado_en) values (v_id, now());
+  return v_id;
+end;
+$$;
+revoke all on function public.disparar_avisos() from public, anon, authenticated, service_role;
 
 notify pgrst, 'reload schema';
 commit;

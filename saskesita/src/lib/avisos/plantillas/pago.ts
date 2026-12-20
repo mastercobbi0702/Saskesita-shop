@@ -212,7 +212,7 @@ export const comprobante_rechazado: Plantilla = (r) => {
   // B5 T12 (2): al saldo de preventa no lo protege la marca «Me escribió a tiempo» (D3): el mismo
   // texto que «Mi pedido», con el fin de la gracia (gracia_hasta del render).
   if (sinSubida && r.pago?.concepto === "saldo" && r.pago.gracia_hasta)
-    return correo(false, [...queFallo, saldoSinSubida(fechaHora(r.pago.gracia_hasta))]);
+    return correo(false, [...queFallo, saldoSinSubida(fechaHora(r.pago.gracia_hasta), r.pedido?.regla)]);
   if (sinSubida) return correo(false, [...queFallo, tercerRechazo(cuando)]);
   const parrafos =
     faltante > 0 ? subeElResto(cuando) : [noAceptado(d.motivo), `Sube otro antes del ${cuando}.${quedan}`];
@@ -251,6 +251,11 @@ export const plazo_extendido: Plantilla = (r) => {
         vence &&
           `Ahora tienes hasta el ${fechaHora(vence)} para pagar ${falta > 0 ? `los ${pesos(falta)} que faltan de ` : ""}tu saldo o cancelar; después tienes 3 días de gracia.`,
         aPagar,
+        // B5-bis T15 (2): con 3 rechazos u 8 comprobantes (datos.sin_subida de dar_plazo_nuevo_preventa)
+        // ya no puede subirlo: lo manda por WhatsApp antes de la fecha nueva, como el tercer rechazo.
+        // Texto nuevo: va al abogado.
+        (r.datos as { sin_subida?: boolean }).sin_subida === true &&
+          `Ya no puedes subir comprobantes desde el sitio: mándanos tu comprobante por WhatsApp antes del ${vence ? fechaHora(vence) : "la fecha que ves en «Mi pedido»"}.`,
       ]),
     };
   // A/H4 (T&C 5.5): en contra entrega la fecha nueva es para entregar, no para subir un comprobante.

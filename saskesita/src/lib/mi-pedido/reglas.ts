@@ -102,10 +102,18 @@ export const ELEGIR_CIERRA_REACTIVAR =
  * transferencia que entró antes del fin de la gracia (adjuntar_comprobante_panel; ya vencido,
  * _revertir_pena_preventa) y da un plazo nuevo por una falla suya o por fuerza mayor
  * (dar_plazo_nuevo_preventa, 0049). `finGracia`, ya con formato. Lo usan «Mi pedido» y el correo
- * del rechazo. Texto nuevo: va al abogado.
+ * del rechazo.
+ * B5-bis T15 (4): después de «Ya no puedes subir…» va el aviso 4 «Siempre» del texto legal (§3.6)
+ * tal cual (R12): ya no promete que «cuenta como pagado a tiempo», solo que lo revisamos. Con la
+ * regla «saldo a favor» (D9) no hay pena, así que no ofrece el plazo nuevo; sin regla conocida
+ * (`regla` vacía) lo ofrece, como el aviso 4.
  */
-export const saldoSinSubida = (finGracia: string) =>
-  `Ya no puedes subir comprobantes desde el sitio. Si ya transferiste tu saldo, escríbenos por WhatsApp con tu comprobante y lo revisamos: si tu pago entró antes del ${finGracia}, cuenta como pagado a tiempo. Si no pudiste pagar o cancelar por una falla nuestra o por algo fuera de tu control y del nuestro, escríbenos: te damos un plazo nuevo (cláusula 6.9).`;
+export const saldoSinSubida = (finGracia: string, regla?: "retener" | "saldo_a_favor" | null) =>
+  `Ya no puedes subir comprobantes desde el sitio. ${
+    regla === "saldo_a_favor"
+      ? ""
+      : "Si no pudiste pagar o cancelar por una falla nuestra (por ejemplo, el sitio no te dejó subir tu comprobante o no te llegaron nuestros avisos), escríbenos: no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9). "
+  }Si ya habías transferido tu saldo antes del ${finGracia} y no subiste el comprobante, escríbenos con él y lo revisamos.`;
 
 /**
  * ¿Esta compensación lleva la advertencia de `ELEGIR_CIERRA_REACTIVAR`? Solo la de lo recibido

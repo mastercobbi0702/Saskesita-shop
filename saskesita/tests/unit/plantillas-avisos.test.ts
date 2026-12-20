@@ -1031,6 +1031,26 @@ describe("B5 T8 · plazo nuevo de una preventa y lo devuelto sin pena (T&C 6.9)"
     expect(t).not.toContain("$100.00");
   });
 
+  // B5-bis T15 (2): con 3 rechazos u 8 comprobantes ya no puede subir (datos.sin_subida de
+  // dar_plazo_nuevo_preventa): que mande su comprobante por WhatsApp antes de la fecha nueva, como
+  // el tercer rechazo. El monto sigue siendo lo que falta (regla única), no el saldo completo.
+  it("plazo nuevo sin poder subir comprobantes: lo manda por WhatsApp antes de la fecha nueva y paga solo lo que falta", () => {
+    const r = { ...saldo({ pago_id: "p1", vence_en: VENCE, plazo_nuevo: true, sin_subida: true }), faltante_vigente: 40 };
+    const c = PLANTILLAS.plazo_extendido(r, SITIO);
+    expect(c.asunto).toBe("Te damos un plazo nuevo para tu preventa · SK-01023");
+    expect(c.parrafos).toEqual([
+      "Como no pudiste pagar tu saldo o cancelar por una causa que no es tuya, no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9).",
+      `Ahora tienes hasta el ${fechaHora(VENCE)} para pagar los $40.00 que faltan de tu saldo o cancelar; después tienes 3 días de gracia.`,
+      "Paga $40.00 a: Titular Ejemplo · BBVA · CLABE 012180001234567890. Paga solo a esta cuenta: nunca te pediremos que pagues a otra.",
+      `Ya no puedes subir comprobantes desde el sitio: mándanos tu comprobante por WhatsApp antes del ${fechaHora(VENCE)}.`,
+    ]);
+    expect(c.parrafos.join(" ")).not.toContain("$100.00");
+    expect(texto("plazo_extendido", r)).not.toMatch(ANGLICISMOS);
+    // Sin la marca (todavía puede subir) no dice nada de WhatsApp.
+    const puede = PLANTILLAS.plazo_extendido(saldo({ pago_id: "p1", vence_en: VENCE, plazo_nuevo: true }), SITIO);
+    expect(puede.parrafos.join(" ")).not.toContain("WhatsApp");
+  });
+
   it("la bandera plazo_nuevo se evalúa antes que las ramas de B3 (contra entrega)", () => {
     const r = saldo({ pago_id: "p1", vence_en: VENCE, plazo_nuevo: true });
     const c = PLANTILLAS.plazo_extendido({ ...r, pedido: { ...r.pedido!, metodo_pago: "contra_entrega" } }, SITIO);

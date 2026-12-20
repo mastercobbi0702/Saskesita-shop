@@ -6,7 +6,12 @@ import { createClient } from "@/lib/supabase/server";
 import { codigoDe, mensajeDeError } from "@/lib/errores/codigos";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
-import { validarProducto as validarDatosProducto, type OpcionesValidar } from "@/lib/productos/validar";
+import {
+  ERROR_FECHA_FUTURA,
+  ERROR_RECARGAR_FECHA,
+  validarProducto as validarDatosProducto,
+  type OpcionesValidar,
+} from "@/lib/productos/validar";
 import { contarPreventasAbiertas, contarPreventasPorLlegar } from "./productos-admin";
 import type {
   AnticipoPct,
@@ -80,6 +85,12 @@ export interface ProductoInput {
   /** URLs públicas de las imágenes (bucket `productos`). Vacío si no hay. */
   imagenes: string[];
   variantes: VarianteInput[];
+  /**
+   * B5-bis T15 (3): el editor se abrió con la fecha bloqueada (había piezas por llegar), así que
+   * su campo de fecha no se puede editar. Si al guardar ya no hay piezas por llegar y la fecha ya
+   * pasó, se le pide recargar en vez de pedirle una fecha que no puede escribir.
+   */
+  fechaBloqueadaAlAbrir?: boolean;
 }
 
 export type ResultadoCrear =
@@ -376,8 +387,17 @@ export async function actualizarProductoAction(
     }
   }
 
-  const errorValidacion = validarProducto(datos, { fechaBloqueada: porLlegar > 0 });
-  if (errorValidacion) return { ok: false, error: errorValidacion };
+  // B5-bis T15 (3): la fecha bloqueada solo se perdona si el producto ya estaba activo.
+  const errorValidacion = validarProducto(datos, {
+    fechaBloqueada: porLlegar > 0,
+    estadoPrevio: previo?.estado ?? null,
+  });
+  if (errorValidacion) {
+    if (datos.fechaBloqueadaAlAbrir && porLlegar === 0 && errorValidacion === ERROR_FECHA_FUTURA) {
+      return { ok: false, error: ERROR_RECARGAR_FECHA };
+    }
+    return { ok: false, error: errorValidacion };
+  }
 
   const clasificacion = prepararClasificacion(datos.clasificacion);
   if (!clasificacion.ok) return { ok: false, error: clasificacion.error };

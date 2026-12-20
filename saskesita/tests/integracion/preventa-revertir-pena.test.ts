@@ -53,10 +53,11 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
    * límite es vence_en + 3 de gracia = fin del día de ayer (hora del Centro).
    */
   async function vencida(
-    opts: { pena?: boolean; renglones?: RenglonPrueba[] } = {},
+    opts: { pena?: boolean; renglones?: RenglonPrueba[]; antes?: (p: PedidoPreventa) => Promise<unknown> } = {},
   ): Promise<{ p: PedidoPreventa; pago: string }> {
     const p = await preventaVerificada(jefa, opts.renglones ?? [{ precio: 1000, preventa: true, stock: 1 }]);
     datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    await opts.antes?.(p);
     const pago = (await pagoSaldo(p.id))!.id as string;
     const r = await confirmado(async (c) => {
       await vencerSaldo(pago, 4, c);
@@ -224,6 +225,71 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
     for (const v of x.p.varianteIds) {
       expect(await inventarioDe(v)).toEqual({ stock_actual: 10, stock_reservado: 0 });
     }
+  });
+
+  // B5-bis T15 (1): _vencer_preventa (B5 T12, 3) vende solo lo que el inventario tiene de una pagada
+  // sin su pieza apartada; al revertir solo vuelve lo que de verdad se vendió (venta_web de ese pedido).
+  it("una pagada al 100 % sin su pieza (legado): revertir no regresa lo que no se vendió y cancelar no deja piezas fantasma", async () => {
+    const x = await vencida({
+      renglones: [
+        { precio: 600, preventa: true, anticipoPct: 100, stock: 1 },
+        { precio: 1000, preventa: true, stock: 1 },
+      ],
+      // Legado (relleno de la 0036): la pagada sin su pieza apartada; la única pieza la tiene otra clienta.
+      antes: (p) => sql("update public.pedido_items set piezas_apartadas = 0 where id = $1", [p.itemIds[0]]),
+    });
+    const [pagada, otra] = x.p.varianteIds;
+    expect(await inventarioDe(pagada), "al vencer no se vendió: no había pieza libre").toEqual({
+      stock_actual: 1,
+      stock_reservado: 1,
+    });
+
+    expect(await revertir(x.pago, fechaCentro(-2))).toMatchObject({ revertida: true, resultado: "entregar" });
+    expect(await inventarioDe(pagada), "no vuelve una pieza que no se vendió").toEqual({
+      stock_actual: 1,
+      stock_reservado: 1,
+    });
+    expect((await renglonesDe(x.p)).map((r) => r.piezas_apartadas)).toEqual([0, 1]);
+
+    datos(
+      await jefa.sb.rpc("cancelar_pedido_panel", {
+        p_pedido_id: x.p.id,
+        p_motivo: CAUSA_PRUEBA,
+        p_destino: "ofrecer_eleccion",
+        p_constancia: null,
+      }),
+    );
+
+    expect(await inventarioDe(pagada), "el inventario no gana piezas").toEqual({ stock_actual: 1, stock_reservado: 1 });
+    expect(await inventarioDe(otra)).toEqual({ stock_actual: 1, stock_reservado: 0 });
+    const [mov] = await sql<{ n: number }>(
+      "select coalesce(sum(delta), 0)::int as n from public.movimientos_inventario where pedido_id = $1 and variante_id = $2",
+      [x.p.id, pagada],
+    );
+    expect(mov.n, "el libro neto de la pagada queda en cero").toBe(0);
+  });
+
+  it("una pagada al 100 % que al vencer tomó una pieza libre: al revertir vuelve esa sola, apartada", async () => {
+    const x = await vencida({
+      renglones: [
+        { precio: 600, preventa: true, anticipoPct: 100, cantidad: 2, stock: 2 },
+        { precio: 1000, preventa: true, stock: 1 },
+      ],
+      // Legado: la pagada (2 piezas) sin apartado; una pieza la tiene otra clienta y la otra está libre.
+      antes: async (p) => {
+        await sql("update public.pedido_items set piezas_apartadas = 0 where id = $1", [p.itemIds[0]]);
+        await sql("update public.inventario set stock_reservado = 1 where variante_id = $1", [p.varianteIds[0]]);
+      },
+    });
+    const [pagada] = x.p.varianteIds;
+    expect(await inventarioDe(pagada), "al vencer vendió la pieza libre").toEqual({ stock_actual: 1, stock_reservado: 1 });
+
+    expect(await revertir(x.pago, fechaCentro(-2))).toMatchObject({ revertida: true });
+    expect(await inventarioDe(pagada), "vuelve solo la que se vendió, apartada").toEqual({
+      stock_actual: 2,
+      stock_reservado: 2,
+    });
+    expect((await renglonesDe(x.p))[0].piezas_apartadas).toBe(1);
   });
 
   it("de punta a punta: adjuntar_comprobante_panel revierte la pena y deja la ronda por revisar", async () => {

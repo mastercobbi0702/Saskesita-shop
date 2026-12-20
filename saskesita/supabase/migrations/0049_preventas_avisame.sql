@@ -30,6 +30,9 @@
 --   aprobado («Mi pedido» y el panel), con el comprobante del saldo en revisión y
 --   con su paquete de vuelta (solo el panel, con la constancia de que la clienta lo
 --   pidió: cancelar_solo_preventa_panel, nueva); cuenta desde el aviso.
+-- - T15 (B5-bis): al revertir la pena solo vuelve al inventario lo que el vencimiento vendió; el
+--   correo del plazo nuevo sabe si ya no puede subir comprobantes (sin_subida); el cron de avisos
+--   (disparar_avisos) barre las suscripciones de «Avísame» que una carrera dejó sin aviso.
 -- Redefine (desde su definición vigente, copiada completa): las que cada
 -- sección diga; la guarda de abajo pide las que el bloque toma de 0036, 0039,
 -- 0040 y 0042. version_esquema() sigue en 36.
@@ -49,7 +52,9 @@ do $$ begin
      or to_regprocedure('public.tareas_hoy()') is null  -- 0049 (T12, 7): la redefine desde la 0042
      -- 0049 (T14): lo que llama la cancelación de solo la preventa (0036 §E3).
      or to_regprocedure('public._cancelacion_clienta_parcial(uuid,uuid[])') is null
-     or to_regprocedure('public._cancelacion_ya_hecha(uuid,uuid[])') is null then
+     or to_regprocedure('public._cancelacion_ya_hecha(uuid,uuid[])') is null
+     -- 0049 (B5-bis T15, 5): el cron de avisos que se redefine (0036 §F).
+     or to_regprocedure('public.disparar_avisos()') is null then
     raise exception 'GUARDA_0049: faltan 0036/0039/0040/0042';
   end if;
   -- Guarda de cadena (R2): lo que dejó la 0048.
@@ -257,7 +262,9 @@ create trigger trg_variantes_avisame
 --   la revierte sin fecha de transferencia;
 -- - con esa bandera, si la reversa no aplica, no reabre el pago como tardío (regresa null);
 -- - al revertir, la «pago_incompleto» sin pagar de ese saldo queda cancelada (revisión del
---   orquestador): lo que llegó en rondas de «monto incompleto» vuelve al pago.
+--   orquestador): lo que llegó en rondas de «monto incompleto» vuelve al pago;
+-- - (B5-bis T15, 1) de las preventas pagadas completas que vendió el vencimiento vuelve solo lo
+--   que de verdad se vendió (sus venta_web), no la cantidad entera.
 -- La llaman adjuntar_comprobante_panel (0036, con la fecha del estado de cuenta) y
 -- dar_plazo_nuevo_preventa (abajo, con la bandera). Mismos permisos (ninguno).
 create or replace function public._revertir_pena_preventa(p_pago_id uuid, p_fecha_transferencia date)
@@ -393,19 +400,39 @@ begin
   -- cancelaciones netea la venta de ese libro, así que cancelar después no repone dos veces.
   if v_vend is not null then
     for r in
-      select i.variante_id, sum(i.cantidad)::int as c
+      select i.variante_id, sum(i.cantidad)::int as c,
+             -- 0049 (B5-bis T15, 1): lo que de verdad se vendió de esa variante con este pedido (sus
+             -- venta_web menos lo ya repuesto). _vencer_preventa (T12, 3) vende menos que la cantidad
+             -- si a una pagada completa le faltaba su pieza (legado): regresar la cantidad entera
+             -- inventaba piezas que, al cancelar después, quedaban en el inventario.
+             least(sum(i.cantidad)::int, greatest(0, coalesce((
+               select - sum(mi.delta) filter (where mi.motivo = 'venta_web')
+                      - coalesce(sum(mi.delta) filter (where mi.motivo = 'ajuste'
+                                                         and mi.nota = 'reposicion_cancelacion'), 0)
+                 from public.movimientos_inventario mi
+                where mi.pedido_id = v_p.id and mi.variante_id = i.variante_id), 0)))::int as t
         from public.pedido_items i
        where i.id = any (v_vend)
        group by i.variante_id
        order by i.variante_id
     loop
+      continue when r.t = 0;  -- 0049 (B5-bis T15, 1)
       update public.inventario
-         set stock_actual = stock_actual + r.c, stock_reservado = stock_reservado + r.c, actualizado_en = now()
+         set stock_actual = stock_actual + r.t, stock_reservado = stock_reservado + r.t, actualizado_en = now()  -- 0049 (B5-bis T15, 1): era r.c
        where variante_id = r.variante_id;
       insert into public.movimientos_inventario (variante_id, delta, motivo, pedido_id, nota)
-      values (r.variante_id, r.c, 'ajuste', v_p.id, 'reposicion_cancelacion');
+      values (r.variante_id, r.t, 'ajuste', v_p.id, 'reposicion_cancelacion');  -- 0049 (B5-bis T15, 1): era r.c
+      -- 0049 (B5-bis T15, 1): se apartan solo las piezas que volvieron, renglón por renglón (era
+      -- piezas_apartadas = cantidad de todos). Lo que falte lo pide la aprobación del disponible
+      -- (SIN_STOCK si no hay: «Registrar y compensar», §10 caso 28), como antes del vencimiento.
+      update public.pedido_items x
+         set piezas_apartadas = least(x.cantidad, greatest(0, r.t - y.previo))
+        from (select i.id, coalesce(sum(i.cantidad) over (order by i.id rows between unbounded preceding
+                                                          and 1 preceding), 0) as previo
+                from public.pedido_items i
+               where i.id = any (v_vend) and i.variante_id = r.variante_id) y
+       where x.id = y.id;
     end loop;
-    update public.pedido_items set piezas_apartadas = cantidad where id = any (v_vend);
   end if;
   v_apartar := not exists (
     select 1
@@ -767,8 +794,11 @@ begin
    where tipo in ('recordatorio_liquidar', 'gracia_liquidar')
      and datos ->> 'pago_id' = v_pg.id::text and enviado_en is null and descartado_en is null;
   v_epoch := extract(epoch from v_nuevo)::bigint;
+  -- 0049 (B5-bis T15, 2): sin_subida (3 rechazos u 8 comprobantes, _pago_sin_subida de la 0047,
+  -- como en el aviso del rechazo): el correo le dice que mande su comprobante por WhatsApp.
   perform public._encolar_aviso(p_pedido_id, 'plazo_extendido', 'clienta',
-            jsonb_build_object('pago_id', v_pg.id, 'vence_en', v_nuevo, 'plazo_nuevo', true),
+            jsonb_strip_nulls(jsonb_build_object('pago_id', v_pg.id, 'vence_en', v_nuevo, 'plazo_nuevo', true,
+                                                 'sin_subida', case when public._pago_sin_subida(v_pg.id) then true end)),
             'plazo_nuevo:' || v_pg.id || ':' || v_epoch, v_nuevo);
   perform public._encolar_aviso(p_pedido_id, 'recordatorio_liquidar', 'clienta',
             jsonb_build_object('pago_id', v_pg.id), 'rec:' || v_pg.id || ':' || v_epoch, v_nuevo,
@@ -3575,6 +3605,73 @@ revoke all on function public.cancelar_solo_preventa_panel(uuid, text, timestamp
   from public, anon, authenticated;
 grant execute on function public.cancelar_solo_preventa_panel(uuid, text, timestamptz, boolean, text, numeric, text, date)
   to authenticated;
+
+-- ── T15 · el cron de avisos barre «Avísame» (B5-bis T15, 5) ──
+-- disparar_avisos, copiada completa de 0036:9140-9177 (no la redefine ninguna de 0037–0048), con el
+-- barrido marcado «-- 0049 (B5-bis T15, 5)». La corre pg_cron cada 5 minutos (avisos-saskesita, del
+-- snippet 0036_programar_avisos.sql). Mismos permisos (ninguno: solo postgres).
+create or replace function public.disparar_avisos()
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_url     text;
+  v_secreto text;
+  v_id      bigint;
+begin
+  if coalesce((public._config('avisos')->>'pausado')::boolean, false) then return null; end if;
+  -- 0049 (B5-bis T15, 5): barrido de «Avísame». Si la reactivación del producto (o la variante) y la
+  -- reposición van en dos transacciones a la vez, ninguno de los dos disparos (B5 T5) ve la pieza
+  -- comprable y nadie encola. Cada 5 minutos se encola a quien sigue sin avisar, ya puede comprar
+  -- (_avisame_comprable, 0039) y no tiene un aviso vivo; _avisame_encolar no duplica. No vuelve a
+  -- encolar tras un aviso caído por algo que no se arregla solo (sin plantilla, sin destinatario,
+  -- 8 errores): solo tras la premisa, la caducidad o la tienda apagada. Con la tienda apagada no
+  -- barre (_encolar_aviso dejaría un aviso descartado cada 5 minutos). Va en su propio bloque: si
+  -- falla, se deshace solo el barrido, queda la incidencia y los demás avisos salen igual.
+  if coalesce((public._config('pedido_confiable') ->> 'activo')::boolean, false) then
+    begin
+      perform public._avisame_encolar(a.id)
+         from public.avisame a
+        where a.avisado_en is null
+          and not exists (select 1 from public.avisos av
+                           where av.tipo = 'avisame_disponible' and av.datos->>'avisame_id' = a.id::text
+                             and ((av.enviado_en is null and av.descartado_en is null)
+                                  or (av.descartado_en is not null
+                                      and coalesce(av.ultimo_error, '') not in ('premisa', 'caducado', 'inactivo'))))
+          and public._avisame_comprable(a);
+    exception when others then
+      insert into public.procesos_incidencias (proceso, error, creado_en)
+      values ('disparar_avisos', left('BARRIDO_AVISAME: ' || sqlerrm, 300), now());
+    end;
+  end if;
+  if not exists (select 1 from public.avisos
+                  where enviado_en is null and descartado_en is null
+                    and enviar_desde <= now() and caduca_en > now()
+                    and (tomado_en is null or tomado_en < now() - interval '10 minutes')) then
+    return null;
+  end if;
+  select decrypted_secret into v_url from vault.decrypted_secrets where name = 'saskesita_url_avisos';
+  select decrypted_secret into v_secreto from vault.decrypted_secrets where name = 'saskesita_cron_secret';
+  if v_url is null or v_secreto is null then
+    insert into public.procesos_incidencias (proceso, error, creado_en)
+    values ('disparar_avisos', 'FALTAN_SECRETOS_VAULT', now());
+    return null;
+  end if;
+  -- La ruta corta a los 45 s; pg_net espera hasta 55 s antes de marcar timed_out.
+  v_id := net.http_post(
+            url := v_url,
+            body := '{}'::jsonb,
+            params := '{}'::jsonb,
+            headers := jsonb_build_object('Authorization', 'Bearer ' || v_secreto,
+                                          'Content-Type', 'application/json'),
+            timeout_milliseconds := 55000);
+  insert into public.avisos_disparos (request_id, creado_en) values (v_id, now());
+  return v_id;
+end;
+$$;
+revoke all on function public.disparar_avisos() from public, anon, authenticated, service_role;
 
 notify pgrst, 'reload schema';
 commit;

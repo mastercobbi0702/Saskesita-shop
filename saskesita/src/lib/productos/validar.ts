@@ -41,10 +41,30 @@ export interface OpcionesValidar {
    * B5 T3 (B/PV-02; T&C 6.1): la preventa tiene pedidos por llegar, así que la
    * fecha no se mueve desde el editor (solo con «Cambiar fecha y avisar»). La
    * fecha que trae es la que ya tenía: aunque haya pasado, no impide guardar lo
-   * demás (D5).
+   * demás (D5), pero solo si el producto ya estaba activo (`estadoPrevio`).
    */
   fechaBloqueada?: boolean;
+  /**
+   * B5-bis T15 (3): el estado con el que estaba guardado el producto (null o
+   * ausente = alta). Con la fecha bloqueada, activarlo desde borrador o inactivo
+   * sigue exigiendo una fecha futura.
+   */
+  estadoPrevio?: EstadoProducto | null;
 }
+
+/** RL-14: una preventa activa lleva fecha estimada futura. */
+export const ERROR_FECHA_FUTURA = "Una preventa activa necesita una fecha estimada de llegada futura.";
+
+/**
+ * B5-bis T15 (3): el editor se abrió con la fecha bloqueada y al guardar ya no hay piezas por
+ * llegar; su campo de fecha sigue deshabilitado en pantalla. Lo responde la Server Action.
+ */
+export const ERROR_RECARGAR_FECHA =
+  "Esta preventa ya no tiene piezas por llegar y su fecha estimada ya pasó: recarga la página para poder cambiar la fecha aquí.";
+
+/** B5-bis T15 (3): la fecha bloqueada no se perdona al activarla; se cambia avisando. */
+export const ERROR_ACTIVAR_FECHA_VENCIDA =
+  "Para activar esta preventa necesita una fecha estimada de llegada futura. Como tiene piezas por llegar, cámbiala primero con «Cambiar fecha y avisar» en Preventas (les avisa por correo) y después actívala.";
 
 /** `hoy` = YYYY-MM-DD en hora del Centro. Devuelve el primer error o null. */
 export function validarProducto(
@@ -73,13 +93,11 @@ export function validarProducto(
     if (d.fechaEstimadaLlegada && !/^\d{4}-\d{2}-\d{2}$/.test(d.fechaEstimadaLlegada)) {
       return "La fecha estimada de llegada no es válida.";
     }
-    // RL-14: ninguna preventa activa sin fecha, y la fecha es futura (salvo la bloqueada, B5 T3).
-    if (
-      d.estado === "activo" &&
-      !opciones.fechaBloqueada &&
-      (!d.fechaEstimadaLlegada || d.fechaEstimadaLlegada <= hoy)
-    ) {
-      return "Una preventa activa necesita una fecha estimada de llegada futura.";
+    // RL-14: ninguna preventa activa sin fecha, y la fecha es futura (salvo la bloqueada de una
+    // preventa que ya estaba activa, B5 T3 y B5-bis T15).
+    if (d.estado === "activo" && (!d.fechaEstimadaLlegada || d.fechaEstimadaLlegada <= hoy)) {
+      if (!opciones.fechaBloqueada) return ERROR_FECHA_FUTURA;
+      if (opciones.estadoPrevio !== "activo") return ERROR_ACTIVAR_FECHA_VENCIDA;
     }
     // Fase 5 (spec preventas §1): toda preventa lleva fecha (chk_productos_preventa_fecha), también en borrador.
     if (!d.fechaEstimadaLlegada) {

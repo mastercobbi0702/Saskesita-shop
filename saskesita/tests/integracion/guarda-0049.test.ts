@@ -27,6 +27,8 @@ const PROPIAS = [
   "public.cambiar_fecha_estimada(uuid,date,text)",
   // B5 T12 (7): tareas_hoy viene de la 0042.
   "public.tareas_hoy()",
+  // B5-bis T15 (5): el cron de avisos que barre «Avísame» viene de la 0036.
+  "public.disparar_avisos()",
 ];
 const DE_LA_0048 = "public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])";
 
