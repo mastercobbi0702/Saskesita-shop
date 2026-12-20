@@ -1,3 +1,6 @@
 # Falsos positivos revisados a mano (huella de gitleaks).
 # Vector público del RFC 6238 ("12345678901234567890" en base32), no es un secreto.
 317b94e934b834bc0959779b1f1fbfae0ca7e3ff:saskesita/tests/unit/totp.test.ts:generic-api-key:11
+# UUID inventado que hace de token de baja del boletín en pruebas (B6), no es un secreto.
+dd0cc6d71b25f8ebec9035574efda35f0469a4bb:saskesita/tests/unit/lista-boletin.test.ts:generic-api-key:10
+a873a6a08c63c5dda075e6a0ec8de1ecc7b9729c:saskesita/tests/contract/acciones-boletin.test.ts:generic-api-key:39
