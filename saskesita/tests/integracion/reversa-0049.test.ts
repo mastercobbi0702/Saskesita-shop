@@ -6,7 +6,8 @@
  * vuelve el CHECK de descarte_motivo a los dos valores de la 0036.
  * Huella: md5 de pg_get_functiondef de las funciones (y sus permisos), los
  * triggers y el CHECK. Reversa → H0; reversa otra vez → H0; 0049 → H1; 0049
- * otra vez → H1; reversa → H0. No corre si la 0050 sigue aplicada, ni con lo
+ * otra vez → H1; reversa → H0. No corre si la 0050 sigue aplicada (cada caso la
+ * quita antes con sin0050, en su transacción; B6 T9), ni con lo
  * adelantado de una preventa ya devuelto «sin pena» (una «no_liquidado» viva sin
  * renglones): _bolsa_caida y _compensar_recibido de antes lo restarían otra vez
  * como retenido. B5-bis T14: tampoco con el paquete de la preventa por volver en
@@ -23,7 +24,7 @@ import { sembrarPedido } from "../helpers/avisos-sql";
 import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
 import { credencialesPresentes } from "../helpers/entorno";
 import { enTransaccion, errorSql } from "../helpers/pedido-confiable";
-import { sinDatosDe0049 } from "../helpers/reversas";
+import { sin0050, sinDatosDe0049 } from "../helpers/reversas";
 
 const ACTIVA = credencialesPresentes() && process.env.PRUEBA_ENCENDIDO === "1";
 
@@ -249,6 +250,7 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
 
   it("reversa → H0; reversa otra vez → H0; 0049 → H1; 0049 otra vez → H1; reversa → H0", async () => {
     await enTransaccion(async (c) => {
+      await sin0050(c); // la cadena se revierte de la 0050 hacia atrás (B6 T9)
       await sinDatosDe0049(c); // lo que otras corridas dejaron en la base local
       const h1 = await huella(c);
       expect(h1.funciones.map((f) => f.firma).sort()).toEqual(
@@ -307,6 +309,7 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
 
   it("tras la reversa, el CHECK de la 0036 vuelve a aceptar «Sí viene, con fecha», y la 0049 aplica encima de esa fila", async () => {
     await enTransaccion(async (c) => {
+      await sin0050(c);
       await sinDatosDe0049(c);
       expect(await errorSql(c, REVERSA)).toBeNull();
       const p = await sembrarPedido(c, { estado: "cancelado", pagos: [] });
@@ -340,6 +343,7 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
 
   it("no corre si la 0050 sigue aplicada (cualquiera de sus dos funciones basta)", async () => {
     await enTransaccion(async (c) => {
+      await sin0050(c);
       await sinDatosDe0049(c);
       await c.query(
         `do $$ begin
@@ -354,6 +358,7 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
     });
     // Solo baja_boletin(uuid), sin pendientes_aviso_privacidad: también se detiene.
     await enTransaccion(async (c) => {
+      await sin0050(c);
       await sinDatosDe0049(c);
       await c.query(
         `do $$ begin
@@ -375,6 +380,7 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
   // restaría otra vez como retenido (un mixto perdería lo de existencia y el envío).
   it("no corre con lo adelantado de una preventa ya devuelto «sin pena»; ligada a sus renglones, sí", async () => {
     await enTransaccion(async (c) => {
+      await sin0050(c);
       await sinDatosDe0049(c);
       const s = await sembrarSinPena(c);
       expect(await errorSql(c, REVERSA)).toMatch(
@@ -398,6 +404,7 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
   // marca de «Paquete por volver»; registrar_regreso_paquete de antes repondría también lo de existencia.
   it("no corre con el paquete de la preventa por volver en un pedido sin cancelar; cancelado, sí", async () => {
     await enTransaccion(async (c) => {
+      await sin0050(c);
       await sinDatosDe0049(c);
       const p = await sembrarPedido(c, {
         estado: "enviado",
@@ -422,6 +429,7 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
 
   it("una «sin pena» ya cancelada, o sin renglón de la pena en el pedido, no la detiene", async () => {
     await enTransaccion(async (c) => {
+      await sin0050(c);
       await sinDatosDe0049(c);
       const s = await sembrarSinPena(c);
       await c.query(
@@ -431,6 +439,7 @@ describe.skipIf(!ACTIVA)("reversa-0049.sql", () => {
       expect(await errorSql(c, REVERSA)).toBeNull();
     });
     await enTransaccion(async (c) => {
+      await sin0050(c);
       await sinDatosDe0049(c);
       const s = await sembrarSinPena(c);
       await c.query("set local session_replication_role = replica");

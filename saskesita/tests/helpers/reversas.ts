@@ -44,16 +44,33 @@ export async function sinDatosDe0049(c: Client): Promise<void> {
 }
 
 /**
+ * Si la 0050 está aplicada (existe baja_boletin o pendientes_aviso_privacidad,
+ * las marcas que mira la guarda de reversa-0049.sql), la quita con
+ * reversa-0050.sql (B6 T9). La 0050 no deja datos que la detengan. Todo se
+ * deshace con la transacción.
+ */
+export async function sin0050(c: Client): Promise<void> {
+  const { rows } = await c.query<{ con0050: boolean }>(
+    `select to_regprocedure('public.baja_boletin(uuid)') is not null
+              or to_regprocedure('public.pendientes_aviso_privacidad(boolean)') is not null as con0050`,
+  );
+  if (!rows[0].con0050) return;
+  const error = await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0050.sql")));
+  if (error) throw new Error(`reversa-0050.sql falló: ${error}`);
+}
+
+/**
  * Si la 0049 está aplicada (existe dar_plazo_nuevo_preventa, la marca que mira
  * la guarda de reversa-0048.sql), la quita con reversa-0049.sql (B5 T11),
- * después de dejar resueltos los datos que la detendrían (sinDatosDe0049).
- * Todo se deshace con la transacción.
+ * después de quitar la 0050 (sin0050) y de dejar resueltos los datos que la
+ * detendrían (sinDatosDe0049). Todo se deshace con la transacción.
  */
 export async function sin0049(c: Client): Promise<void> {
   const { rows } = await c.query<{ con0049: boolean }>(
     "select to_regprocedure('public.dar_plazo_nuevo_preventa(uuid,text,text)') is not null as con0049",
   );
   if (!rows[0].con0049) return;
+  await sin0050(c); // la cadena se revierte de la 0050 hacia atrás
   await sinDatosDe0049(c);
   const error = await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0049.sql")));
   if (error) throw new Error(`reversa-0049.sql falló: ${error}`);

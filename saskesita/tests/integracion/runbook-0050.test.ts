@@ -1,0 +1,377 @@
+/**
+ * B6 T9 · Las previas y la verificación del runbook §0050
+ * (docs/runbooks/antes-de-encender.md) dan lo esperado en la pila con la 0050 y
+ * ven lo que se sale de lo esperado: algo que falta, un permiso de más o de
+ * menos, una función con otra definición. La huella por función (md5 del
+ * cuerpo) es la del archivo de la 0050; la previa c compara el md5 normalizado
+ * (sin espacios) con la definición de antes (0024), por la deriva de formato de
+ * producción. La verificación tras la reversa da lo esperado después de correr
+ * reversa-0050.sql. Corre el SQL tal como está escrito en el runbook; lo que
+ * cambia el esquema va en una transacción que se deshace. Los casos que corren
+ * la reversa (y el que quita el índice) toman candados fuertes sobre
+ * `suscriptores` y solo corren con PRUEBA_ENCENDIDO=1, solos:
+ *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/runbook-0050.test.ts
+ * Además, el runbook del encendido (0036-pedido-confiable.md) lista las
+ * compuertas nuevas de B6 (`aviso_privacidad` y `contacto_proveedor`).
+ */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
+import { credencialesPresentes } from "../helpers/entorno";
+import {
+  consultaPg,
+  enTransaccion,
+  errorSql,
+} from "../helpers/pedido-confiable";
+
+const leerDoc = (ruta: string) =>
+  readFileSync(
+    fileURLToPath(new URL(`../../../docs/runbooks/${ruta}`, import.meta.url)),
+    "utf8",
+  );
+const RUNBOOK = leerDoc("antes-de-encender.md");
+const RUNBOOK_0036 = leerDoc("0036-pedido-confiable.md");
+const CON_REVERSA = process.env.PRUEBA_ENCENDIDO === "1";
+
+/** La sección §0050 del runbook. */
+function seccion0050(): string {
+  if (!RUNBOOK.includes("## §0050"))
+    throw new Error("El runbook no tiene la sección §0050");
+  const desde = RUNBOOK.slice(RUNBOOK.indexOf("## §0050"));
+  const fin = desde.indexOf("\n## ", 1);
+  return fin < 0 ? desde : desde.slice(0, fin);
+}
+
+/** El bloque ```sql que sigue a `marca` dentro de la sección §0050. */
+function consulta(marca: string): string {
+  const seccion = seccion0050();
+  const i = seccion.indexOf(marca);
+  if (i < 0) throw new Error(`El runbook §0050 no tiene «${marca}»`);
+  const bloque = /```sql\n([\s\S]*?)```/.exec(seccion.slice(i));
+  if (!bloque) throw new Error(`«${marca}» no trae su consulta`);
+  return bloque[1];
+}
+
+const definicion = (nombre: string) =>
+  new RegExp(`create (or replace )?function public\\.${nombre}\\(`, "g");
+
+/** El cuerpo (prosrc) de la última definición de `nombre` en `archivo`. */
+function cuerpo(archivo: string, nombre: string): string {
+  const sql = leerSql(`supabase/migrations/${archivo}`);
+  const todas = [...sql.matchAll(definicion(nombre))];
+  if (todas.length === 0) throw new Error(`${archivo} no define ${nombre}`);
+  const desde = sql.indexOf("$$", todas[todas.length - 1].index) + 2;
+  return sql.slice(desde, sql.indexOf("$$", desde));
+}
+const md5 = (texto: string) => createHash("md5").update(texto).digest("hex");
+/** Normalizado como en la previa c: sin espacios, tabuladores ni saltos de línea. */
+const sinEspacios = (texto: string) => texto.replace(/[ \t\n\r]+/g, "");
+const A0024 = "0024_newsletter.sql";
+const A0050 = "0050_privacidad_boletin_encendido.sql";
+const nombreDe = (firma: string) =>
+  firma.slice("public.".length, firma.indexOf("("));
+
+const PREVIA_A = "**a) Lo que la 0050 necesita.**";
+const PREVIA_B = "**b) Todavía no se aplicó.**";
+const PREVIA_C =
+  "**c) La función que la 0050 redefine, como la dejó la cadena.**";
+const PREVIA_D = "**d) El boletín hoy.**";
+const OBJETOS = "**1. Los objetos nuevos.**";
+const PERMISOS = "**2. Permisos de las funciones.**";
+const HUELLA = "**3. Huella por función.**";
+const BOLETIN = "**4. El boletín, sus políticas y nada se encendió.**";
+const AVISO = "**5. Lo que le falta al Aviso de privacidad.**";
+const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
+const TRAS_REVERSA_FUNCION =
+  "**ii) suscribir_boletin, como antes de la 0050.**";
+
+const REDEFINIDA = "public.suscribir_boletin(text)";
+const NUEVAS = [
+  "public.baja_boletin(uuid)",
+  "public.pendientes_aviso_privacidad(boolean)",
+];
+const POLITICAS =
+  "suscriptores_borra_administradora,suscriptores_lee_administradora";
+
+/** Los pares (firma, md5) de una consulta de huella del runbook. */
+const huellas = (sql: string) =>
+  [...sql.matchAll(/\('(public\.[^']+)', '([0-9a-f]{32})'/g)].map((m) => [
+    m[1],
+    m[2],
+  ]);
+const porFirma = <T extends { firma: string }>(filas: T[]) =>
+  [...filas].sort((a, b) => (a.firma < b.firma ? -1 : 1));
+
+// Solo texto: corre siempre.
+describe("Runbook §0050 y runbook del encendido · texto", () => {
+  it("§0050 tiene qué hace, previas, aplicar, verificación, Etapa B, reversa y ensayo en local", () => {
+    const s = seccion0050();
+    for (const t of [
+      "### Qué hace",
+      "### Previas (solo lectura)",
+      "### Aplicar",
+      "### Verificación (solo lectura)",
+      "### Etapa B (al encender)",
+      "### Reversa",
+      "### Ensayo en local",
+    ])
+      expect(s, t).toContain(t);
+    expect(s).toContain("saskesita/supabase/reversa/reversa-0050.sql");
+  });
+
+  it("0036-pedido-confiable.md lista la compuerta del Aviso de privacidad (y la del contacto) en la tabla y en el Paso 5", () => {
+    const fila = RUNBOOK_0036.split("\n").find((l) =>
+      l.startsWith("| Textos legales revisados por el abogado"),
+    );
+    expect(fila).toContain("Aviso de privacidad (`aviso_privacidad`)");
+    const paso5 = RUNBOOK_0036.slice(RUNBOOK_0036.indexOf("## Paso 5 ·"));
+    const punto3 = paso5.slice(
+      paso5.indexOf("3. Abre `saskesita/supabase/snippets/0036_activar.sql`"),
+      paso5.indexOf("4. Invalida"),
+    );
+    expect(punto3).toContain("Aviso de privacidad (`aviso_privacidad`)");
+    expect(punto3).toContain("`contacto_proveedor`");
+  });
+});
+
+describe.skipIf(!credencialesPresentes())(
+  "Runbook §0050 · previas y verificación",
+  () => {
+    it("previas a, b y d: con la 0050 ya aplicada", async () => {
+      expect(await consultaPg(consulta(PREVIA_A))).toEqual([]);
+      const [b] = await consultaPg<{ ultima: string }>(consulta(PREVIA_B));
+      expect(b).toMatchObject({
+        sin_baja_boletin: false,
+        sin_baja_token: false,
+        tienda_encendida: false,
+      });
+      // db reset registró la 0050 (o la 0049 si la 0050 se aplicó con psql).
+      expect(b.ultima).toMatch(/^\d{4}$/);
+      expect(b.ultima >= "0049", b.ultima).toBe(true);
+      // Producción antes de la 0050: la última registrada es la 0049.
+      await enTransaccion(async (t) => {
+        await t.query(
+          "delete from supabase_migrations.schema_migrations where version > '0049'",
+        );
+        expect((await t.query(consulta(PREVIA_B))).rows[0].ultima).toBe("0049");
+      });
+      const [d] = await consultaPg<Record<string, unknown>>(consulta(PREVIA_D));
+      expect(Object.keys(d)).toEqual(["suscriptores", "activas", "politicas"]);
+      expect(d.politicas).toBe(POLITICAS);
+      expect(Number(d.activas)).toBeLessThanOrEqual(Number(d.suscriptores));
+    });
+
+    it("previa a: ve lo que falta", async () => {
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        await c.query(
+          "alter function public.dar_plazo_nuevo_preventa(uuid, text, text) rename to dar_plazo_nuevo_preventa_x",
+        );
+        await c.query(
+          "alter function public._config(text) rename to _config_x",
+        );
+        expect((await c.query(consulta(PREVIA_A))).rows).toEqual([
+          { falta: "public._config(text)" },
+          { falta: "public.dar_plazo_nuevo_preventa(uuid,text,text)" },
+        ]);
+      });
+    });
+
+    it("previa c: el md5 normalizado es el de la 0024; con la 0050, otra definición", async () => {
+      const sql = consulta(PREVIA_C);
+      const esperadas = huellas(sql);
+      expect(esperadas.map(([f]) => f)).toEqual([REDEFINIDA]);
+      expect(esperadas[0][1]).toBe(
+        md5(sinEspacios(cuerpo(A0024, "suscribir_boletin"))),
+      );
+      expect(await consultaPg(sql)).toEqual([
+        { firma: REDEFINIDA, problema: "otra definición" },
+      ]);
+    });
+
+    it.skipIf(!CON_REVERSA)(
+      "previa c: tras la reversa (como en producción antes de aplicar), ninguna fila",
+      async () => {
+        await enTransaccion(async (c) => {
+          expect(
+            await errorSql(
+              c,
+              sinTransaccion(leerSql("supabase/reversa/reversa-0050.sql")),
+            ),
+          ).toBeNull();
+          expect((await c.query(consulta(PREVIA_C))).rows).toEqual([]);
+          expect((await c.query(consulta(PREVIA_B))).rows[0]).toMatchObject({
+            sin_baja_boletin: true,
+            sin_baja_token: true,
+          });
+          // Normalizado: un cambio de formato no la mueve.
+          await c.query(
+            `create or replace function public.suscribir_boletin(p_email text) returns text
+         language plpgsql security definer set search_path = public
+         as $x$${cuerpo(A0024, "suscribir_boletin").replace(/\n/g, "\n\t ")}$x$`,
+          );
+          expect((await c.query(consulta(PREVIA_C))).rows).toEqual([]);
+        });
+      },
+    );
+
+    it("1 · los objetos nuevos están", async () => {
+      expect(await consultaPg(consulta(OBJETOS))).toEqual([]);
+    });
+
+    // Quitar el índice toma un candado fuerte sobre suscriptores: corre sola, con la reversa.
+    it.skipIf(!CON_REVERSA)("1 · ve lo que falta", async () => {
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        await c.query("drop index public.suscriptores_baja_token_key");
+        await c.query("drop function public.baja_boletin(uuid)");
+        expect((await c.query(consulta(OBJETOS))).rows).toEqual([
+          { falta: "función public.baja_boletin(uuid)" },
+          { falta: "índice único suscriptores_baja_token_key" },
+        ]);
+      });
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        await c.query(
+          "alter table public.suscriptores alter column baja_token drop default",
+        );
+        expect((await c.query(consulta(OBJETOS))).rows).toEqual([
+          {
+            falta:
+              "columna suscriptores.baja_token (uuid, not null, gen_random_uuid())",
+          },
+        ]);
+      });
+    });
+
+    it("2 · permisos de las funciones: nada de más, y ve un permiso de más o de menos", async () => {
+      expect(await consultaPg(consulta(PERMISOS))).toEqual([]);
+      await enTransaccion(async (c) => {
+        await c.query(
+          "grant execute on function public.baja_boletin(uuid) to anon",
+        );
+        await c.query(
+          "revoke execute on function public.pendientes_aviso_privacidad(boolean) from authenticated",
+        );
+        await c.query(
+          "grant execute on function public.suscribir_boletin(text) to authenticated",
+        );
+        expect(porFirma((await c.query(consulta(PERMISOS))).rows)).toEqual([
+          { firma: "public.baja_boletin(uuid)", problema: "anon la ejecuta" },
+          {
+            firma: "public.pendientes_aviso_privacidad(boolean)",
+            problema: "authenticated ya no la ejecuta",
+          },
+          {
+            firma: "public.suscribir_boletin(text)",
+            problema: "authenticated la ejecuta",
+          },
+        ]);
+      });
+    });
+
+    it("3 · la huella por función es la del archivo de la 0050 y ve una definición distinta", async () => {
+      const sql = consulta(HUELLA);
+      const esperadas = huellas(sql);
+      expect(esperadas.map(([f]) => f).sort()).toEqual(
+        [REDEFINIDA, ...NUEVAS].sort(),
+      );
+      for (const [firma, h] of esperadas)
+        expect(h, firma).toBe(md5(cuerpo(A0050, nombreDe(firma))));
+      expect(await consultaPg(sql)).toEqual([]);
+      await enTransaccion(async (c) => {
+        await c.query(
+          `create or replace function public.baja_boletin(p_token uuid) returns boolean
+         language plpgsql volatile security definer set search_path = '' as $$ begin return false; end; $$`,
+        );
+        expect((await c.query(sql)).rows).toEqual([
+          { firma: "public.baja_boletin(uuid)", problema: "otra definición" },
+        ]);
+      });
+    });
+
+    it("4 · cada suscriptora con su token, las políticas de la 0045 y la tienda apagada", async () => {
+      expect(await consultaPg(consulta(BOLETIN))).toEqual([
+        {
+          todos_con_token: true,
+          tokens_distintos: true,
+          politicas: POLITICAS,
+          version_esquema: 36,
+          tienda_encendida: false,
+        },
+      ]);
+    });
+
+    it("5 · lo que le falta al Aviso de privacidad: sin publicarlo, lo dice", async () => {
+      const [fila] = await consultaPg<{ pendientes: string[] }>(
+        consulta(AVISO),
+      );
+      expect(Array.isArray(fila.pendientes)).toBe(true);
+      await enTransaccion(async (c) => {
+        await c.query(
+          "delete from public.configuracion where clave = 'legal_aviso_privacidad'",
+        );
+        expect((await c.query(consulta(AVISO))).rows[0].pendientes).toEqual([
+          "aviso_privacidad: falta publicarlo en /panel/legales (sin él la tienda muestra el aviso viejo)",
+        ]);
+      });
+    });
+
+    it("tras la reversa: con la 0050 aplicada, i en false y ii ve la definición y los permisos de la 0050", async () => {
+      expect(await consultaPg(consulta(TRAS_REVERSA))).toEqual([
+        {
+          sin_funciones_nuevas: false,
+          sin_baja_token: false,
+          sin_indice: false,
+          politicas: POLITICAS,
+        },
+      ]);
+      const sql = consulta(TRAS_REVERSA_FUNCION);
+      const esperadas = huellas(sql);
+      expect(esperadas.map(([f]) => f)).toEqual([REDEFINIDA]);
+      expect(esperadas[0][1]).toBe(md5(cuerpo(A0024, "suscribir_boletin")));
+      expect(
+        (await consultaPg<{ problema: string }>(sql)).map((r) => r.problema),
+      ).toEqual([
+        "anon ya no la ejecuta",
+        "authenticated ya no la ejecuta",
+        "otra definición",
+        "otro search_path",
+      ]);
+    });
+
+    // La reversa toma candados fuertes: corre sola, como reversa-0050.test.ts.
+    it.skipIf(!CON_REVERSA)(
+      "tras la reversa: sin lo nuevo y suscribir_boletin con su cuerpo y sus permisos de antes",
+      async () => {
+        await enTransaccion(async (c) => {
+          expect(
+            await errorSql(
+              c,
+              sinTransaccion(leerSql("supabase/reversa/reversa-0050.sql")),
+            ),
+          ).toBeNull();
+          expect((await c.query(consulta(TRAS_REVERSA))).rows).toEqual([
+            {
+              sin_funciones_nuevas: true,
+              sin_baja_token: true,
+              sin_indice: true,
+              politicas: POLITICAS,
+            },
+          ]);
+          const funcion = consulta(TRAS_REVERSA_FUNCION);
+          expect((await c.query(funcion)).rows).toEqual([]);
+          // ii ve un permiso de menos.
+          await c.query(
+            "revoke execute on function public.suscribir_boletin(text) from service_role",
+          );
+          expect((await c.query(funcion)).rows).toEqual([
+            { problema: "service_role ya no la ejecuta" },
+          ]);
+        });
+      },
+    );
+  },
+);

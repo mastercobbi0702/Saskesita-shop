@@ -1744,5 +1744,261 @@ Pila local desde cero con `supabase db reset` (0001 a 0049), con `pg_net`. Al ce
   - la 0049 otras dos veces encima, otra vez la del `db reset`.
   - `reversa-0049.test.ts`, `runbook-0049.test.ts` y `guarda-0049.test.ts` pasan con las 18 redefinidas y las 5 nuevas (T14 a T17), junto con las reversas y los runbooks de la 0045 a la 0048.
 - B6 T10 (19-12-2026; los detalles de la revisión de B5-bis): la 0049 con el reembolso al volver el paquete, `AVISO_ANTERIOR_AL_PEDIDO`, `SIN_EXISTENCIA_VIVA`, el candado de «Avísame», la incidencia del barrido una vez por hora, el motivo del plazo nuevo y `medio_devolucion` se aplicó dos veces con `psql -v ON_ERROR_STOP=1` sobre la pila. Las huellas de la 3 cambian en `_avisame_por_inventario`, `_avisame_por_producto`, `_avisame_por_variante`, `_cancelacion_clienta`, `_cancelar_renglones_preventa`, `_mi_pedido_compensaciones`, `cancelar_solo_preventa_panel`, `dar_plazo_nuevo_preventa`, `disparar_avisos` y `registrar_regreso_paquete`, y se suman `_avisame_encolar` (0039) y `cancelar_por_clienta_panel` (0036), redefinidas: la reversa las regresa a su definición de antes (las 20 redefinidas) y la c, la 2 y la ii las cuentan. `reversa-0049.test.ts` y `runbook-0049.test.ts` pasan con las 20 redefinidas y las 5 nuevas. El `db reset` desde cero queda para el cierre de B6 (T9).
+- Cierre de B6 (20-12-2026): pila otra vez desde cero, con la 0049 de B6 T10. Desde un `supabase db reset --version 0048`, con la huella de todo el esquema: la 0049 dos veces dio la misma; la reversa dos veces, la misma entre sí e igual a la del `db reset` de la 0048; y la 0049 dos veces más, otra vez la de la 0049, que es también la que queda debajo de la 0050 del `db reset` completo (ver la §0050). Con la 0050 en la pila, `reversa-0049.test.ts` y `runbook-0049.test.ts` quitan antes la 0050 con `reversa-0050.sql` (`sin0050`) y pasan con las 20 redefinidas y las 5 nuevas.
 - La 5 da las 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
 - La regresión completa del cierre del bloque quedó en verde (B5 y otra vez al cerrar B5-bis, 19-12-2026): unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.
+
+---
+
+## §0050 · Privacidad: boletín y compuerta del Aviso de privacidad
+
+Archivos: `saskesita/supabase/migrations/0050_privacidad_boletin_encendido.sql` y su reversa, `saskesita/supabase/reversa/reversa-0050.sql`.
+
+### Qué hace
+
+Hace que el boletín y la medición cumplan el Aviso de privacidad de `docs/legal/2026-12-16-textos-legales-para-abogado.md` («Boletín: hasta que te das de baja», cookies y medición solo con permiso) y que la tienda no se encienda con el aviso viejo, que dice que no hay cookies y promete «Backups».
+
+- **Boletín solo desde el servidor, con su baja (E/P-07, inv:faltantes/FX-09/5 y la auditoría «RPC públicas sin rate limit»; §1, B6 T1 a T4).** Cada suscriptora tiene su `suscriptores.baja_token` (uuid único, `default gen_random_uuid()`: al agregar la columna, cada fila existente recibe el suyo). `suscribir_boletin` (0024, redefinida) ya no la llama el anónimo ni la cliente (cualquiera podía apuntar correos ajenos, sin origen ni límite): solo el servidor (`_solo_servidor`), que pone el mismo origen, la regla S21 (sin la tienda encendida no se recogen correos: el pie oculta el formulario), 10 altas por hora por IP y 3 por día por correo; también rechaza correos de más de 254 caracteres. `baja_boletin(token)`, nueva y solo del servidor, borra el correo (D2: borrar, no marcar inactivo) y dice si había algo que borrar; la usa `/boletin/baja/<token>`, que pide confirmar con un botón. En el panel, `/panel/boletin` gana «Descargar la lista» (cada correo con su enlace «Darme de baja», para la herramienta de envío que elija la dueña) y «Dar de baja». Las políticas de `suscriptores` (solo la administradora lee y borra) y los revokes de la tabla son de la 0045 §1b: la 0050 no los toca.
+- **Compuerta del Aviso de privacidad (D/H07, E/P-14, D9 y D10; §2, B6 T7).** `pendientes_aviso_privacidad(p_respaldo_con_datos)`, nueva y de solo lectura (`authenticated` y `service_role`; el anónimo no), dice qué le falta al aviso publicado (`configuracion.legal_aviso_privacidad`) para encender: que exista (sin él la tienda muestra el aviso viejo), que no tenga corchetes del borrador (con el mismo criterio que los Términos), que diga «Vigente desde el {fecha}» con la fecha que citan los Términos vigentes en la cláusula 15.1 y que no prometa copias de seguridad mientras el respaldo con datos no exista (#83; con `true` sí puede). La usan `/panel/legales` (arriba del editor del aviso) y `saskesita/supabase/snippets/0036_activar.sql` (compuerta `aviso_privacidad`, junto con `contacto_proveedor`: el correo y el WhatsApp de Configuración → Contacto, iguales a los del proveedor; esa no pide SQL nuevo).
+- **Sin SQL (B6 T5, T6 y T8).** «Preferencias de cookies» en el pie vuelve a abrir el aviso de cookies y, al pasar de «Aceptar» a «Solo esenciales», recarga la página (D5). La medición de Vercel (`<Analytics beforeSend>`) y GA4 (apagado en la fase 1, D8) no miden las rutas privadas (`src/lib/cookies/rutas-privadas.ts`: el pedido y sus enlaces privados, la cuenta, el panel, el checkout, el acceso, «Avísame», el boletín y `/auth`). El editor del panel rechaza el Aviso con corchetes, porque guardar es publicar (D11).
+
+**Funciones.** Redefine 1, copiada completa desde su definición vigente: `suscribir_boletin(text)` (0024; antes `search_path = public` y la ejecutaban `anon` y `authenticated`). Crea 2: `baja_boletin(uuid)` y `pendientes_aviso_privacidad(boolean)`. Usa sin redefinir `_solo_servidor` y `_config` (0036). No toca políticas. `version_esquema()` sigue en 36.
+
+**Los dos órdenes.**
+
+- Con el código nuevo y el SQL viejo, `/panel/boletin` no descarga la lista (falta `baja_token`), `/boletin/baja/<token>` responde «No pudimos darte de baja» (falta `baja_boletin`) y `/panel/legales` dice «No se pudo revisar el Aviso de privacidad. Recarga la página.». Por eso el SQL va primero.
+- Con el SQL nuevo y el código viejo, el formulario viejo del pie falla (llama `suscribir_boletin` como anónimo). Sin clientas y con la tienda apagada es aceptable; el PR se fusiona al final de la cadena, después de verificar la 0050.
+
+**Datos.** No hay datos que migrar: cada suscriptora que ya exista recibe su token al aplicar.
+
+### Previas (solo lectura)
+
+**a) Lo que la 0050 necesita.** Esperado: **ninguna fila**. Cada fila dice qué falta; si sale alguna, **detente**: falta una migración anterior (la 0024, la 0036, la 0045 §1b o la 0049).
+
+```sql
+select falta from (
+  select f as falta from unnest(array[
+    'public.suscribir_boletin(text)', 'public._solo_servidor()', 'public._config(text)',
+    'public.dar_plazo_nuevo_preventa(uuid,text,text)'
+  ]) as f where to_regprocedure(f) is null
+  union all
+  select t from unnest(array['public.suscriptores', 'public.terminos_versiones']) as t
+   where to_regclass(t) is null
+  union all
+  select 'política ' || p
+    from unnest(array['suscriptores_borra_administradora', 'suscriptores_lee_administradora']) as p
+   where not exists (select 1 from pg_policies
+                      where schemaname = 'public' and tablename = 'suscriptores' and policyname = p)
+  union all
+  select 'version_esquema() >= 36' where public.version_esquema() < 36
+) x order by 1;
+```
+
+**b) Todavía no se aplicó.** Esperado: `true | true | false | 0049`.
+
+```sql
+select to_regprocedure('public.baja_boletin(uuid)') is null as sin_baja_boletin,
+       not exists (select 1 from pg_attribute
+                    where attrelid = 'public.suscriptores'::regclass and attname = 'baja_token'
+                      and not attisdropped) as sin_baja_token,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima;
+```
+
+- Si sale `false | false | false | 0050`, la 0050 ya está aplicada: pasa a la verificación.
+- Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
+
+**c) La función que la 0050 redefine, como la dejó la cadena.** El md5 **normalizado** (sin espacios, tabuladores ni saltos de línea) del cuerpo de `suscribir_boletin` es el de la 0024. Normalizado, para que no estorbe la deriva de formato de producción. Esperado: **ninguna fila**. Si sale con `otra definición`, alguien la cambió en producción: **detente** y avisa. Con la 0050 ya aplicada sale con `otra definición`.
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public.suscribir_boletin(text)', 'b53b9edd0bd36b39263387b918a05568')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(regexp_replace(p.prosrc, '[ \t\n\r]+', '', 'g')) <> e.md5
+ order by 1;
+```
+
+**d) El boletín hoy.** Informativa: cuántos correos hay (cada uno recibe su token al aplicar) y las políticas de la 0045 §1b. Esperado: `<n> | <n> | suscriptores_borra_administradora,suscriptores_lee_administradora`. Si las políticas salen distintas, **detente**: falta la 0045.
+
+```sql
+select (select count(*) from public.suscriptores) as suscriptores,
+       (select count(*) from public.suscriptores where activo) as activas,
+       (select string_agg(policyname, ',' order by policyname) from pg_policies
+         where schemaname = 'public' and tablename = 'suscriptores') as politicas;
+```
+
+### Aplicar
+
+Lo hace `antes-de-encender.sh`: respaldo del día, previas y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada de la 0050. Registra la versión `0050` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable: si se corre dos veces, el resultado es el mismo. Espera hasta 5 segundos por el candado de `suscriptores` (agregar la columna reescribe la tabla, que es chica); si alguien se está suscribiendo en ese momento, la migración se cae sin dejar nada a medias y se vuelve a correr. `GUARDA_0050` o «Falta la 0049»: falta una migración anterior; **detente**.
+
+### Verificación (solo lectura)
+
+**1. Los objetos nuevos.** La columna con su valor por omisión, su índice único y las dos funciones nuevas. Esperado: **ninguna fila**; cada fila dice qué falta.
+
+```sql
+select falta from (
+  select 'columna suscriptores.baja_token (uuid, not null, gen_random_uuid())' as falta
+   where not exists (select 1 from pg_attribute a
+                       join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+                      where a.attrelid = 'public.suscriptores'::regclass and a.attname = 'baja_token'
+                        and not a.attisdropped and a.atttypid = 'uuid'::regtype and a.attnotnull
+                        and pg_get_expr(d.adbin, d.adrelid) = 'gen_random_uuid()')
+  union all
+  select 'índice único suscriptores_baja_token_key'
+   where not exists (select 1 from pg_index i
+                      where i.indexrelid = to_regclass('public.suscriptores_baja_token_key')
+                        and i.indisunique)
+  union all
+  select 'función ' || f
+    from unnest(array['public.baja_boletin(uuid)', 'public.pendientes_aviso_privacidad(boolean)']) as f
+   where to_regprocedure(f) is null
+) x order by 1;
+```
+
+**2. Permisos de las funciones.** Nadie de fuera (`anon`) ejecuta ninguna. El alta y la baja del boletín, solo el servidor (`service_role`). Lo que le falta al aviso lo lee el panel (`authenticated`, con la sesión de la administradora) y el servidor. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+
+```sql
+with esperadas(firma, panel, servidor) as (values
+  ('public.baja_boletin(uuid)', false, true),
+  ('public.pendientes_aviso_privacidad(boolean)', true, true),
+  ('public.suscribir_boletin(text)', false, true)
+)
+select e.firma, x.problema
+  from esperadas e
+  cross join lateral (select to_regprocedure(e.firma) as oid) p
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') <> e.panel
+          then case when e.panel then 'authenticated ya no la ejecuta' else 'authenticated la ejecuta' end end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0050. Esperado: **ninguna fila**.
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public.baja_boletin(uuid)', 'd8a6eb559ae2a81aa143189ee58dc54e'),
+  ('public.pendientes_aviso_privacidad(boolean)', 'f8a5b4b831c7d1aa7566d57711ea4c56'),
+  ('public.suscribir_boletin(text)', 'c2d31258c7fd12776363f571a6859492')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(p.prosrc) <> e.md5
+ order by 1;
+```
+
+**4. El boletín, sus políticas y nada se encendió.** Cada suscriptora con su token, sin repetidos; las políticas, las de la 0045 §1b. Esperado: `true | true | suscriptores_borra_administradora,suscriptores_lee_administradora | 36 | false`.
+
+```sql
+select (select count(*) from public.suscriptores where baja_token is null) = 0 as todos_con_token,
+       (select count(distinct baja_token) = count(*) from public.suscriptores) as tokens_distintos,
+       (select string_agg(policyname, ',' order by policyname) from pg_policies
+         where schemaname = 'public' and tablename = 'suscriptores') as politicas,
+       public.version_esquema() as version_esquema,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida;
+```
+
+**5. Lo que le falta al Aviso de privacidad.** Informativa: es la lista que la dueña resuelve en la Etapa B (abajo) y la que revisa el encendido. Hoy no está vacía: el aviso nuevo todavía no se publica. Esperado: una lista que empieza con `aviso_privacidad: …`; `{}` cuando esté listo.
+
+```sql
+select public.pendientes_aviso_privacidad() as pendientes;
+```
+
+**6. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok` (lo revisa el script). Además, a mano:
+
+- `/boletin/baja/00000000-0000-4000-8000-000000000000` muestra «¿Ya no quieres recibir el boletín?» con el botón «Darme de baja» (abrir el enlace no da de baja a nadie).
+- El pie no muestra el boletín (tienda apagada) y sí muestra «Preferencias de cookies».
+- `/panel/legales` dice arriba del editor del Aviso de privacidad lo que le falta (la 5).
+- En Vercel (Production): `NEXT_PUBLIC_GA_MEASUREMENT_ID` **no** existe (D8: GA4 apagado en la fase 1) y `NEXT_PUBLIC_SITE_URL` es `https://saskesitashop.com.mx` (lo usa el enlace de baja de la lista). No hay variables nuevas.
+
+### Etapa B (al encender)
+
+- **El aviso nuevo, antes de encender.** La dueña publica en `/panel/legales` el Aviso de privacidad nuevo: «Vigente desde el {la fecha que citan los Términos en la cláusula 15.1}», sin corchetes y sin la línea «[SOLO SI SE ACTIVAN LAS COPIAS…]» (D9 y D10). Cuando la verificación 5 dé `{}`, la compuerta `aviso_privacidad` de `0036_activar.sql` pasa. La compuerta `contacto_proveedor` pide además que el correo y el WhatsApp de Configuración → Contacto sean los del proveedor (D/H05). El cambio a `0036_activar.sql` obliga a volver a fijar su copia en `.superpowers/prod/0036/` y su sha256; lo hace B7, junto con `encender-antes/12-aviso.sql` (`select public.pendientes_aviso_privacidad();`).
+- **El boletín (D3).** La herramienta de envío la elige la dueña ([HERRAMIENTA DEL BOLETÍN] del aviso). Antes de cada envío: «Descargar la lista» en `/panel/boletin` y reemplazar la lista completa en la herramienta; al pie de cada boletín, el enlace de baja de cada persona (columna `enlace_baja`). Las bajas que le pidan por correo o WhatsApp, o las que haga la herramienta, se registran con «Dar de baja».
+- **Borrar datos de prueba:** incluir los correos de prueba de `suscriptores`.
+- **Después (D10):** con el repositorio ya privado, el respaldo con datos (#83) activo y una restauración probada, publicar una versión nueva del aviso con «Copias de seguridad: cifradas; se borran solas a los 90 días» (la retención de `backup-db.yml` ya es de 90 días) y revisarla con `select public.pendientes_aviso_privacidad(true);`.
+- **Textos nuevos para el abogado (B6), para la clienta:**
+  - Aviso corto del boletín en el pie (capítulo 6 del documento legal): «{nombre comercial} usa tu correo solo para enviarte su boletín; te das de baja cuando quieras con el enlace de cada boletín, como explica nuestro Aviso de privacidad.» Los mensajes del formulario: «El boletín todavía no está disponible.», «Escribe un correo válido.», «No pudimos suscribirte. Recarga la página e inténtalo de nuevo.», «El boletín no está disponible en este momento.» y «Hiciste muchos intentos. Espera un rato y vuelve a intentarlo.».
+  - Aviso corto del registro (E/P-10): «{nombre comercial}, de {razón social}, usa tu nombre y correo (o los que nos da Google si entras con Google) para crear y administrar tu cuenta, como explica nuestro Aviso de privacidad.» El documento legal solo pone [NOMBRE COMERCIAL]; la razón social la pidió el plan: que el abogado diga si se queda.
+  - Página de baja: «¿Ya no quieres recibir el boletín?», «Si te das de baja, borramos tu correo de la lista y no te enviaremos más boletines.», el botón «Darme de baja»; al terminar, «Listo» y «Borramos tu correo de la lista del boletín.»; si falla, «No pudimos darte de baja» y «Intenta de nuevo en unos minutos o escríbenos desde Contacto y te damos de baja nosotros.».
+  - Aviso de cookies: «Usamos lo necesario para que la tienda funcione. Si aceptas, también medimos visitas con Vercel para mejorar la tienda.» (sin «y velocidad» hasta el #107; con GA4, además, «También medimos visitas con Google Analytics, que usa cookies.»), los botones «Solo esenciales» y «Aceptar», al volver a abrirlo «Ahora: elegiste «…».», y en el pie «Preferencias de cookies».
+  - Al pie de cada boletín (lo pone la dueña en su herramienta): «¿Ya no quieres recibir el boletín? Date de baja aquí: {enlace_baja}».
+- **Para la dueña (panel):** «Cómo enviar un boletín» con sus instrucciones, «Descargar la lista», «Dar de baja» con su confirmación («¿Dar de baja a {correo}? Se borra de la lista.», «Sí, dar de baja»), «Antes de encender la tienda, el Aviso de privacidad necesita:» con la lista de la 5, «Aviso de privacidad listo para encender la tienda ✓» y, al guardar el aviso con corchetes, «Antes de publicar, llena o borra lo que está entre corchetes: …».
+- **Preguntas para el abogado:** la 39 (el texto del aviso de cookies y la línea de Google Analytics, D6) y la 46 (confirmación doble del boletín; mientras, D13: 10 altas por hora por IP y 3 por día por correo).
+
+### Reversa
+
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Si solo se revierte la base con el código nuevo publicado, pasa lo de «Los dos órdenes» de arriba (la lista del boletín, la página de baja y la revisión del aviso fallan).
+
+- La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 hacia atrás: es la primera. `reversa-0049.sql` no corre mientras la 0050 siga aplicada.
+- **Nada la detiene:** la 0050 no deja datos que las funciones de antes cuenten mal.
+- Regresa `suscribir_boletin` a su definición de la 0024, copiada literal, con sus permisos de antes (`anon`, `authenticated` y `service_role`): el pie viejo vuelve a suscribir como anónimo, sin origen ni límite.
+- Borra `pendientes_aviso_privacidad`, `baja_boletin`, el índice `suscriptores_baja_token_key` y la columna `baja_token`. Sin la 0050, `0036_activar.sql` bloquea el encendido con «aviso_privacidad: falta aplicar la migración 0050».
+- **No toca las políticas** de `suscriptores` (son de la 0045 §1b) **ni sus filas**: los correos se quedan, sin su token. Los enlaces «Darme de baja» que ya salieron dejan de servir; si la 0050 se vuelve a aplicar, cada correo recibe un token nuevo y hay que descargar la lista otra vez.
+- Es re-ejecutable.
+
+**Verificación tras la reversa.** Dos consultas.
+
+**i) Lo nuevo ya no está.** Esperado: `true | true | true | suscriptores_borra_administradora,suscriptores_lee_administradora`.
+
+```sql
+select to_regprocedure('public.baja_boletin(uuid)') is null
+         and to_regprocedure('public.pendientes_aviso_privacidad(boolean)') is null as sin_funciones_nuevas,
+       not exists (select 1 from pg_attribute
+                    where attrelid = 'public.suscriptores'::regclass and attname = 'baja_token'
+                      and not attisdropped) as sin_baja_token,
+       to_regclass('public.suscriptores_baja_token_key') is null as sin_indice,
+       (select string_agg(policyname, ',' order by policyname) from pg_policies
+         where schemaname = 'public' and tablename = 'suscriptores') as politicas;
+```
+
+**ii) suscribir_boletin, como antes de la 0050.** El md5 del cuerpo es el de la 0024 (el que copia `reversa-0050.sql`), con `search_path = public`, y la ejecutan `anon`, `authenticated` y `service_role`. Esperado: **ninguna fila**. Cada fila dice qué no volvió; con la 0050 todavía aplicada salen `anon ya no la ejecuta`, `authenticated ya no la ejecuta`, `otra definición` y `otro search_path`.
+
+```sql
+with esperada(firma, md5) as (values
+  ('public.suscribir_boletin(text)', 'acef0f8dd38f92ebfbbee410e189bfa1')
+)
+select x.problema
+  from esperada e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when md5(p.prosrc) <> e.md5 then 'otra definición' end),
+    (case when p.proconfig is distinct from array['search_path=public'] then 'otro search_path' end),
+    (case when not has_function_privilege('anon', p.oid, 'execute') then 'anon ya no la ejecuta' end),
+    (case when not has_function_privilege('authenticated', p.oid, 'execute') then 'authenticated ya no la ejecuta' end),
+    (case when not has_function_privilege('service_role', p.oid, 'execute') then 'service_role ya no la ejecuta' end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1;
+```
+
+### Ensayo en local
+
+Pila local desde cero con `supabase db reset` (0001 a 0050), con `pg_net`. Al cerrar B6 (20-12-2026), con la huella de todo el esquema `public` (las funciones con su cuerpo, permisos y configuración, las columnas, las restricciones, los índices, los triggers, las políticas, los permisos de las tablas, los buckets y las claves de configuración; también los triggers y las políticas de `storage`):
+
+- Desde un `supabase db reset --version 0048`: la 0049 dos veces con `psql -v ON_ERROR_STOP=1` (265 funciones); `reversa-0049.sql` dos veces, la misma huella entre sí e igual a la de la 0048 (260 funciones); y la 0049 otras dos veces, otra vez la misma. La reversa de la 0049 sigue dejando la base como antes de la 0049, también con lo que le agregó B6 T10.
+- Encima, la 0050 dos veces (267 funciones, la columna y su índice); `reversa-0050.sql` dos veces, la misma huella entre sí e igual a la de la 0049; y la 0050 otras dos veces, otra vez la misma.
+- El `supabase db reset` desde cero (0001 a 0050) dio la misma huella que ese camino con `psql`. Sobre él, la 0050 dos veces, la reversa dos veces (igual a la de la 0049) y la 0050 dos veces más dieron lo mismo.
+- `tests/integracion/reversa-0050.test.ts` prueba, en una transacción que se deshace, que:
+  - la definición vigente de `suscribir_boletin` antes de la 0050 es la de la 0024 y la reversa la copia literal; la 0050 no define ninguna otra función fuera de las tres, y la reversa no toca políticas;
+  - con la huella (md5 de `pg_get_functiondef` y permisos de las tres funciones, la columna, los índices y las políticas de `suscriptores`): la reversa da H0, otra vez H0, la 0050 da H1, otra vez H1 y la reversa vuelve a H0; tras la reversa `suscribir_boletin` tiene el cuerpo exacto de la 0024, `search_path = public` y la ejecutan `anon`, `authenticated` y `service_role`, y las políticas son las mismas;
+  - las filas del boletín se quedan, el anónimo vuelve a suscribirse como con el pie viejo, y al aplicar otra vez la 0050 cada fila recibe su token, sin repetidos;
+  - la 0050 no aplica sin la 0049 («Falta la 0049») ni sin el boletín de la 0024 (`GUARDA_0050`).
+- `tests/integracion/runbook-0050.test.ts` corre en esa pila las previas a, b, c y d, la verificación 1 a 5 y la verificación tras la reversa (i y ii) tal como están escritas aquí. Dan lo esperado; la previa b da `false | false | false | 0050`, porque la 0050 ya estaba aplicada, y la 5 da `{"aviso_privacidad: falta publicarlo en /panel/legales (sin él la tienda muestra el aviso viejo)"}` (la pila no tiene aviso publicado). Además, la prueba revisa que:
+  - la previa a ve lo que falta, la b da `0049` si la última registrada es la 0049, como en producción antes de aplicar, y la d trae las políticas de la 0045;
+  - el md5 normalizado de la c es el de la 0024; con la 0050 sale `otra definición`, tras la reversa nada, y un cambio solo de formato no la mueve;
+  - la 1 ve una función, el índice o el valor por omisión que faltan; la 2 y la ii, un permiso de más o de menos; la 3, una función con otra definición;
+  - los md5 de la 3 son los del archivo de la 0050, y el de la ii, el de la 0024;
+  - `docs/runbooks/0036-pedido-confiable.md` lista las compuertas `aviso_privacidad` y `contacto_proveedor` en su tabla y en el Paso 5.
+- Las pruebas de las reversas de la 0049 a la 0045 corren antes `reversa-0050.sql` en su transacción (`sin0050`, `tests/helpers/reversas.ts`): con la 0050 en la pila, `reversa-0049.sql` se niega a correr.
+- La regresión completa del cierre del bloque quedó en verde (20-12-2026): unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.

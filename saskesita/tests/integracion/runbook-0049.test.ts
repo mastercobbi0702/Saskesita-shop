@@ -7,7 +7,8 @@
  * (sin espacios) con la definición de antes (0036, 0039, 0042 y 0048), por la
  * deriva de formato de producción. La consulta de lo que detiene la reversa lista
  * lo devuelto «sin pena». La verificación tras la reversa da lo esperado después
- * de correr reversa-0049.sql. Corre el SQL tal como está escrito en el runbook;
+ * de correr reversa-0049.sql (antes, reversa-0050.sql: la cadena se revierte de la
+ * 0050 hacia atrás, B6 T9). Corre el SQL tal como está escrito en el runbook;
  * lo que cambia el esquema va en una transacción que se deshace. Los casos que
  * corren la reversa (y el que quita un trigger y cambia el CHECK) toman candados
  * fuertes y solo corren con PRUEBA_ENCENDIDO=1, solos:
@@ -25,7 +26,7 @@ import {
   enTransaccion,
   errorSql,
 } from "../helpers/pedido-confiable";
-import { sinDatosDe0049 } from "../helpers/reversas";
+import { sin0050, sinDatosDe0049 } from "../helpers/reversas";
 
 const RUNBOOK = readFileSync(
   fileURLToPath(
@@ -284,6 +285,7 @@ describe.skipIf(!credencialesPresentes())(
       "previa c: tras la reversa (como en producción antes de aplicar), ninguna fila",
       async () => {
         await enTransaccion(async (c) => {
+          await sin0050(c); // la cadena se revierte de la 0050 hacia atrás (B6 T9)
           await sinDatosDe0049(c);
           expect(
             await errorSql(
@@ -472,6 +474,7 @@ describe.skipIf(!credencialesPresentes())(
       "tras la reversa: sin lo nuevo y cada función con su cuerpo y sus permisos de antes",
       async () => {
         await enTransaccion(async (c) => {
+          await sin0050(c); // la cadena se revierte de la 0050 hacia atrás (B6 T9)
           await sinDatosDe0049(c);
           expect(
             await errorSql(
