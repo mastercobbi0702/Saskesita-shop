@@ -13,6 +13,7 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
@@ -122,6 +123,7 @@ test.describe("E2E · cupones en el checkout (crea pedido real)", () => {
     await page
       .getByRole("radio", { name: /Transferencia manual/ })
       .check({ force: true });
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
@@ -186,6 +188,7 @@ test.describe("E2E · cupones en el checkout (crea pedido real)", () => {
     await page
       .getByRole("radio", { name: /Transferencia manual/ })
       .check({ force: true });
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });

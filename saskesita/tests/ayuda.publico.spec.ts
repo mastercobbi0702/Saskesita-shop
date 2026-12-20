@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures";
+import { TIENDA_ENCENDIDA } from "./helpers/entorno";
 import type { Page } from "@playwright/test";
 
 /**
@@ -147,8 +148,11 @@ test.describe("Ayuda (/ayuda)", () => {
   }) => {
     await page.goto("/ayuda");
 
+    // Con la tienda encendida (B7 T2), las preguntas fase 3 de docs/legal §5.
     await expect(
-      page.getByRole("heading", { name: "¿Qué es una preventa?" }),
+      page.getByRole("heading", {
+        name: TIENDA_ENCENDIDA ? "¿Cómo funciona una preventa?" : "¿Qué es una preventa?",
+      }),
     ).toBeVisible();
     await expect(
       page.getByRole("heading", { name: "¿Cuánto tarda en llegar mi pedido?" }),
@@ -157,8 +161,9 @@ test.describe("Ayuda (/ayuda)", () => {
       page.getByRole("heading", { name: "¿Cómo funcionan los puntos?" }),
     ).toBeVisible();
 
-    // Detalles clave de la respuesta de preventa: anticipos y plazo de 7 días.
-    await expect(page.getByText(/30%, 50% o 100%/)).toBeVisible();
+    // Detalles clave de la respuesta de preventa: anticipos y plazo de 7 días
+    // (con la tienda encendida, la respuesta fase 3 no los cita así).
+    if (!TIENDA_ENCENDIDA) await expect(page.getByText(/30%, 50% o 100%/)).toBeVisible();
     await expect(page.getByText(/1 punto equivale a \$1 MXN/)).toBeVisible();
   });
 
@@ -171,10 +176,16 @@ test.describe("Ayuda (/ayuda)", () => {
     // Solo se afirman los métodos SIEMPRE disponibles: el punto de Mercado Pago
     // es condicional (aparece únicamente con MERCADOPAGO_ACCESS_TOKEN) y SPEI se
     // retiró de la copy porque el checkout no lo ofrece.
-    await expect(page.getByText("Transferencia bancaria:")).toBeVisible();
-    // Contra entrega con su restricción geográfica real.
-    await expect(page.getByText("Pago contra entrega:")).toBeVisible();
-    await expect(page.getByText("solo en Acapulco")).toBeVisible();
+    if (TIENDA_ENCENDIDA) {
+      // Los textos fase 3 de docs/legal §5 (B7 T2).
+      await expect(page.getByText(/^Transferencia: te damos los datos al confirmar/)).toBeVisible();
+      await expect(page.getByText(/^Pago contra entrega: solo en Acapulco y solo para piezas en existencia/)).toBeVisible();
+    } else {
+      await expect(page.getByText("Transferencia bancaria:")).toBeVisible();
+      // Contra entrega con su restricción geográfica real.
+      await expect(page.getByText("Pago contra entrega:")).toBeVisible();
+      await expect(page.getByText("solo en Acapulco")).toBeVisible();
+    }
 
     // El cierre de la página enlaza a la página de contacto (la apertura, con la
     // mascota «Al teléfono», trae otro enlace igual: por eso `.last()`).

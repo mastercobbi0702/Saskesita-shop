@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures";
+import { TIENDA_ENCENDIDA } from "./helpers/entorno";
 
 /**
  * Aviso corto del registro (B6 T3, ajuste del maestro; E/P-10) con la tienda
@@ -7,6 +8,10 @@ import { test, expect } from "./fixtures";
  * «Continuar con Google» sigue igual. Encendida, ver aviso-registro.encendido.spec.ts.
  */
 test.describe("Aviso corto del registro con la tienda apagada", () => {
+  test.skip(
+    TIENDA_ENCENDIDA,
+    "Solo con la tienda apagada. Encendida, el aviso va arriba de «Continuar con Google»: aviso-registro.encendido.spec.ts, en la misma pasada.",
+  );
   for (const ruta of ["/registro", "/login"]) {
     test(`${ruta}: «Continuar con Google» sin el aviso corto`, async ({ page }) => {
       await page.goto(ruta);

@@ -13,7 +13,7 @@
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
-import { admin, anonimo } from "./helpers/clientes";
+import { admin } from "./helpers/clientes";
 import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { credencialesPresentes } from "./helpers/entorno";
 import {
@@ -31,7 +31,7 @@ test.use({
 /** Pedido real (misma RPC que el checkout) y su id. */
 async function crearPedido(metodo: "contra_entrega" | "transferencia_manual") {
   const v = await crearVariante({ precio: 850, stock: 5 });
-  const r = await anonimo().rpc("crear_pedido", {
+  const r = await admin().rpc("crear_pedido", {
     payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }], {
       metodo,
       cp: "39300",

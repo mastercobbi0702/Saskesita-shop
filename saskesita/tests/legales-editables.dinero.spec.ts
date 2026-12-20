@@ -22,7 +22,7 @@ import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { admin } from "./helpers/clientes";
-import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
 
 test.use({
   storageState: ESTADO_SESION,
@@ -50,6 +50,10 @@ const H2_FALLBACK = "1. Garantía de los artículos";
 
 test.describe("E2E · Documento legal editable (guardar → público → fallback)", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  test.skip(
+    TIENDA_ENCENDIDA,
+    "Solo con la tienda apagada: encendida, /legal/devoluciones publica la política fase 3 y no el texto editable (legales-fase3.encendido.spec.ts); el Aviso editable publicado lo revisa legales.publico.spec.ts.",
+  );
   test.skip(
     !HAY_SESION_ADMIN,
     "Sin sesión admin (tests/.auth/admin.json): se omite.",

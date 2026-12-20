@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures";
+import { TIENDA_ENCENDIDA } from "./helpers/entorno";
 
 /**
  * Boletín del pie con la tienda APAGADA (S21; B6 T3, E/P-07): mientras no se
@@ -10,6 +11,10 @@ import { test, expect } from "./fixtures";
  * boletin.encendido.spec.ts; la baja desde el enlace, boletin-baja.publico.spec.ts.
  */
 test.describe("Boletín del pie con la tienda apagada", () => {
+  test.skip(
+    TIENDA_ENCENDIDA,
+    "Solo con la tienda apagada. Encendida, el pie muestra el formulario con su aviso: boletin.encendido.spec.ts, en la misma pasada.",
+  );
   for (const ruta of ["/", "/catalogo"]) {
     test(`${ruta}: el pie no muestra el bloque «Boletín» ni su campo de correo`, async ({ page }) => {
       await page.goto(ruta);

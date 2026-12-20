@@ -9,6 +9,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { Client } from "pg";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import { ipDePrueba } from "./helpers/acceso";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
@@ -141,6 +142,7 @@ test.describe("E2E · el carrito se pone al día y PRECIO_CAMBIO en pantalla (B2
     await expect(boton).toBeEnabled();
 
     await sql("update public.productos set precio_base = 650 where id = $1", [v.productoId]);
+    await marcarCasillasLegales(page);
     await boton.click();
 
     await expect(page.getByText(/^El precio de .+ cambió; revisa tu resumen antes de confirmar\.$/)).toBeVisible();
@@ -152,6 +154,7 @@ test.describe("E2E · el carrito se pone al día y PRECIO_CAMBIO en pantalla (B2
     // hallazgo de contraste, fuera de esta tarea.
     await sinFallasGraves(page, '[role="status"]');
 
+    await marcarCasillasLegales(page);
     await boton.click();
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = decodeURIComponent(page.url().split("/").pop()!.split("?")[0]);
@@ -181,6 +184,7 @@ test.describe("E2E · el carrito se pone al día y PRECIO_CAMBIO en pantalla (B2
     await expect(boton).toBeEnabled();
 
     await sql("update public.productos set precio_base = 1000 where id = $1", [v.productoId]);
+    await marcarCasillasLegales(page);
     await boton.click();
 
     await expect(page.getByText(/^El precio de .+ cambió; revisa tu resumen antes de confirmar\.$/)).toBeVisible();
@@ -191,6 +195,7 @@ test.describe("E2E · el carrito se pone al día y PRECIO_CAMBIO en pantalla (B2
     await expect(page.getByText("−$100.00")).toBeVisible();
     await expect(page.getByText("−$85.00")).toHaveCount(0);
 
+    await marcarCasillasLegales(page);
     await boton.click();
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = decodeURIComponent(page.url().split("/").pop()!.split("?")[0]);

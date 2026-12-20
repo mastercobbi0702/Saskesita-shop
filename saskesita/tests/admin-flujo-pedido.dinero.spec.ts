@@ -21,6 +21,7 @@
 import "./helpers/setup-ws";
 import type { Browser } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import {
@@ -113,6 +114,7 @@ async function crearPedidoPublico(
       .getByRole("radio", { name: /Transferencia manual/ })
       .check({ force: true });
 
+    await marcarCasillasLegales(pagina);
     await pagina.getByRole("button", { name: /Confirmar pedido/ }).click();
     await pagina.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
 

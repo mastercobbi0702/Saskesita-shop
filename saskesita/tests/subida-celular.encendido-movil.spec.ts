@@ -13,7 +13,7 @@ import "./helpers/setup-ws";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { ipDePrueba } from "./helpers/acceso";
-import { admin, anonimo } from "./helpers/clientes";
+import { admin } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
 import { dimensionesJpeg } from "./helpers/imagenes";
@@ -97,7 +97,7 @@ test.describe("E2E · subir el comprobante desde un iPhone con la tienda encendi
 
     // 1. El pedido, con la tienda encendida, y «Mi pedido» por su enlace.
     const v = await crearVariante({ precio: 480, stock: 5 });
-    const r = await anonimo().rpc("crear_pedido", {
+    const r = await admin().rpc("crear_pedido", {
       payload: { ...payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]), acepta_terminos: true },
     });
     expect(r.error).toBeNull();

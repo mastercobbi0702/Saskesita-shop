@@ -1,8 +1,9 @@
 /**
  * Fase 5 · ficha de preventa con cierre, cupo y límite (spec preventas §7 y §9
  * «ficha con contador, cupo y cerrada»). El bloque de preventa solo se ve con la
- * tienda encendida (docs/legal). Corre solo con PRUEBA_ENCENDIDO=1, contra :3500
- * (encenderTienda/apagarTienda leen PLAYWRIGHT_BASE_URL de playwright.fase5.config.ts).
+ * tienda encendida (docs/legal). Corre solo con PRUEBA_ENCENDIDO=1, contra el servidor de la
+ * configuración activa (encenderTienda/apagarTienda toman el `baseURL` del proyecto). Los
+ * pedidos se siembran como la tienda, con service role (tests/helpers/crear-pedido.ts, B7 T2).
  */
 import { existsSync } from "node:fs";
 import type { Page } from "@playwright/test";

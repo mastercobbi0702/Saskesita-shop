@@ -12,6 +12,7 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import { admin, crearUsuario } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
@@ -123,6 +124,7 @@ test.describe("E2E · detalle de pedido en Mi cuenta (crea pedido real)", () => 
     await page
       .getByRole("radio", { name: /Transferencia manual/ })
       .check({ force: true });
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
@@ -268,6 +270,7 @@ test.describe("E2E · detalle de pedido en Mi cuenta (crea pedido real)", () => 
     await page.getByPlaceholder("39300").fill("39300");
     await page.getByRole("radio", { name: /Estafeta/ }).check({ force: true });
     await page.getByRole("radio", { name: /Transferencia manual/ }).check({ force: true });
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;

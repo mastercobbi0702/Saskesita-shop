@@ -6,7 +6,7 @@ import "./helpers/setup-ws";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
-import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
 async function nombreDe(id: string): Promise<string> {
@@ -119,8 +119,14 @@ test.describe("E2E · tarjeta viva", () => {
     await page.goto("/favoritos");
     const tarjeta = page.getByRole("link", { name: /Ver producto: .*Pieza QA agotada/ });
     await expect(tarjeta).toContainText("Agotado · sin piezas");
-    await expect(tarjeta.locator(".border-dorado")).toHaveText("Agotado");
-    await expect(tarjeta).not.toContainText("Avísame");
+    // Con toda la suite encendida (B7 T2), la CTA de la banda es «Avísame cuando vuelva»
+    // (lo mismo que afirma avisame.encendido.spec.ts).
+    if (TIENDA_ENCENDIDA) {
+      await expect(tarjeta.locator(".border-dorado")).toHaveText("Avísame cuando vuelva");
+    } else {
+      await expect(tarjeta.locator(".border-dorado")).toHaveText("Agotado");
+      await expect(tarjeta).not.toContainText("Avísame");
+    }
     await expect(tarjeta.locator(".sk-banda")).toHaveAttribute("aria-hidden", "true");
     await expect(tarjeta.locator(".sk-agotado")).toHaveCount(1);
     const axe = await new AxeBuilder({ page }).include("main").withTags(["wcag2a", "wcag2aa", "wcag22aa"]).analyze();

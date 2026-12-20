@@ -13,7 +13,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Client } from "pg";
-import { admin, anonimo, type UsuarioPrueba } from "./clientes";
+import { admin, type UsuarioPrueba } from "./clientes";
+import { crearPedidoComoTienda } from "./crear-pedido";
 import { MARCA } from "./entorno";
 import { DB_URL } from "./limpieza";
 import { crearVariante, payloadPedido } from "./siembra";
@@ -100,7 +101,8 @@ export interface PedidoPrueba {
 }
 
 /**
- * Crea un pedido real con `crear_pedido` (anon, o con la sesión de `cliente`).
+ * Crea un pedido real con `crear_pedido` como la tienda web: service role y, con `cliente`, su
+ * `auth_uid` (B7 T2: con la tienda encendida anon y authenticated ya no la ejecutan).
  * Con `preventa`, el producto lleva fecha estimada a 120 días: la exige
  * `crear_pedido` desde 3b (PREVENTA_SIN_FECHA) y no estorba antes.
  */
@@ -127,14 +129,14 @@ export async function crearPedidoPrueba(
       .eq("id", v.productoId);
     if (error) throw new Error(`crearPedidoPrueba fecha: ${error.message}`);
   }
-  const sb = opts.cliente?.sb ?? anonimo();
-  const r = await sb.rpc("crear_pedido", {
-    payload: payloadPedido([{ variante_id: v.varianteId, cantidad: opts.cantidad ?? 1 }], {
+  const r = await crearPedidoComoTienda(
+    payloadPedido([{ variante_id: v.varianteId, cantidad: opts.cantidad ?? 1 }], {
       metodo: opts.metodo ?? "transferencia_manual",
       email: opts.cliente?.email,
       cp: "39300",
     }),
-  });
+    opts.cliente?.sb,
+  );
   if (r.error) throw new Error(`crear_pedido: ${r.error.message}`);
   const numero = (r.data as { numero: string }).numero;
   const [p] = await consultaPg<{ id: string; pago_id: string }>(
@@ -341,12 +343,14 @@ export async function pedidoConToken(
     if (error) throw new Error(`pedidoConToken fecha: ${error.message}`);
     items.push({ variante_id: v.varianteId, cantidad: 1 });
   }
-  const r = await (opts.sb ?? anonimo()).rpc("crear_pedido", {
-    payload: payloadPedido(items, {
+  // Como la tienda (B7 T2): service role y, con `sb` de una clienta, su auth_uid.
+  const r = await crearPedidoComoTienda(
+    payloadPedido(items, {
       metodo: opts.metodo ?? "transferencia_manual",
       cp: "39300",
     }),
-  });
+    opts.sb,
+  );
   if (r.error) throw new Error(`pedidoConToken crear_pedido: ${r.error.message}`);
   const d = r.data as { numero: string; token?: string };
   if (!d.token?.startsWith("skp_")) {

@@ -9,7 +9,7 @@ import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
 import { borrarFotosDeMarca, subirFotoDePrueba } from "./helpers/editor-producto";
-import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
@@ -105,6 +105,12 @@ test.describe("E2E · Publicar desde el editor de producto", () => {
   });
 
   test("uno que ya estaba activo sin país no se guarda hasta escribirlo (A/H13)", async ({ page }) => {
+    if (TIENDA_ENCENDIDA) {
+      // Con la tienda encendida (B7 T2) no puede existir: el activar no enciende con uno así
+      // (compuerta productos_sin_pais) y la 0046 no deja guardarlo.
+      await expect(crearVariante({ precio: 200, paisOrigen: null })).rejects.toThrow(/PAIS_ORIGEN_REQUERIDO/);
+      return;
+    }
     const v = await crearVariante({ precio: 200, paisOrigen: null });
     await page.goto(`/panel/productos/${v.productoId}/editar`);
     await expect(page.locator("[data-aviso-publicar]")).toHaveText(

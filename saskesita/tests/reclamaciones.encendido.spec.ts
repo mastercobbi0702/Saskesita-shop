@@ -22,7 +22,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { ipDePrueba, nuevoContexto } from "./helpers/acceso";
-import { anonimo, crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
+import { admin, crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
 import { borrarCorreosPara, correosPara, textoDe } from "./helpers/mailpit";
@@ -58,7 +58,7 @@ interface Pedido {
 /** Una pieza de $`precio` (stock 5), pagada; enviada y, con `entregado`, entregada hace una hora. */
 async function pedidoPagado(jefa: UsuarioPrueba, precio: number, entregado: boolean): Promise<Pedido> {
   const v = await crearVariante({ precio, stock: 5 });
-  const r = await anonimo().rpc("crear_pedido", {
+  const r = await admin().rpc("crear_pedido", {
     payload: { ...payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]), acepta_terminos: true },
   });
   expect(r.error).toBeNull();

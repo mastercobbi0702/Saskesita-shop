@@ -5,6 +5,7 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { asegurarConfig, limpiarTodo } from "./helpers/siembra";
 import { apartar, crearPreventaProducto } from "./helpers/fila";
@@ -45,6 +46,7 @@ test.describe("E2E · checkout con cupo de preventa (fase 5)", () => {
     await page.getByPlaceholder("39300").fill("39300");
     await page.getByRole("radio", { name: /Estafeta/ }).check({ force: true });
     await page.getByRole("radio", { name: /Transferencia manual/ }).check({ force: true });
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
     // Next también pinta su propio role="alert" (anunciador de rutas): se acota al del formulario.

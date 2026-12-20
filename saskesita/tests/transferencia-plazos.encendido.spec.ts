@@ -21,7 +21,7 @@ import "./helpers/setup-ws";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { ipDePrueba } from "./helpers/acceso";
-import { anonimo, crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
+import { admin, crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
 import { PNG_1X1 } from "./helpers/panel-cobro";
@@ -110,7 +110,7 @@ test.describe("E2E · plazos de la transferencia con la tienda encendida (B3 T15
     await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
 
     const v = await crearVariante({ precio: 480, stock: 5 });
-    const r = await anonimo().rpc("crear_pedido", {
+    const r = await admin().rpc("crear_pedido", {
       payload: { ...payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]), acepta_terminos: true },
     });
     expect(r.error).toBeNull();

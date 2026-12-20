@@ -179,6 +179,12 @@ export function payloadPedido(
     paqueteria: opts.paqueteria ?? "estafeta",
     metodo_pago: opts.metodo ?? "transferencia_manual",
     usar_saldo: opts.usarSaldo ?? false,
+    // B7 T2: las casillas que exige crear_pedido con la tienda encendida (0040: Términos y, con
+    // saldo de preventa en modo «retener», la pena; la privacidad la exige la acción). Con la
+    // tienda apagada se ignoran. Una prueba de «falta aceptar» las pone en false.
+    acepta_terminos: true,
+    acepta_privacidad: true,
+    acepta_pena_preventa: true,
     direccion: {
       calle: "Calle de Prueba 1",
       ciudad: "Acapulco",

@@ -6,7 +6,7 @@
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
-import { credencialesPresentes } from "./helpers/entorno";
+import { credencialesPresentes, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
 async function slugDe(productoId: string): Promise<string> {
@@ -38,6 +38,11 @@ test.describe("E2E · ficha fase 3: país, empaque y anticipo por monto (3h)", (
   });
 
   test("sin país capturado no se promete un origen", async ({ page }) => {
+    if (TIENDA_ENCENDIDA) {
+      // Con la tienda encendida (B7 T2) no hay ficha activa sin país: la 0046 no la deja guardar (A/H13).
+      await expect(crearVariante({ precio: 500, stock: 5, paisOrigen: null })).rejects.toThrow(/PAIS_ORIGEN_REQUERIDO/);
+      return;
+    }
     const v = await crearVariante({ precio: 500, stock: 5, paisOrigen: null });
     await page.goto(`/producto/${await slugDe(v.productoId)}`);
     await expect(page.getByText(/País de origen|importada de Japón/)).toHaveCount(0);

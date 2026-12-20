@@ -10,7 +10,7 @@
  * - huella0037: lo que la 0037 cambia y reversa-0037.sql debe dejar igual.
  */
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import type { Client } from "pg";
 import { PROVEEDOR_PRUEBA } from "./encendido";
 
@@ -38,7 +38,9 @@ export const AVISO_PRUEBA = "Aviso de prueba. Vigente desde el 15 de enero de 20
 /** Contacto igual al proveedor (compuerta contacto_proveedor, D/H05): mismo correo y mismo número. */
 export const CONTACTO_PRUEBA = { email: PROVEEDOR_PRUEBA.correo, whatsapp: `+52 ${PROVEEDOR_PRUEBA.telefono}` };
 
-const SASKESITA = fileURLToPath(new URL("../../", import.meta.url));
+// __dirname y no import.meta.url: también lo carga Playwright, que compila a CommonJS (el
+// globalSetup de la suite encendida, B7 T2). Vitest también da __dirname.
+const SASKESITA = join(__dirname, "..", "..") + "/";
 
 export function leerSql(rutaDesdeSaskesita: string): string {
   return readFileSync(SASKESITA + rutaDesdeSaskesita, "utf8");

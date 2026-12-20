@@ -78,3 +78,11 @@ export const MARCA = `qa0${Date.now().toString(36)}${process.hrtime
   .bigint()
   .toString(36)
   .slice(-4)}`;
+
+/**
+ * B7 T2 (decisión M11): la pasada de toda la suite con la tienda encendida y los permisos reales
+ * (`TIENDA_ENCENDIDA=1`; tests/global-encendida.ts). Una spec que solo vale con la tienda apagada
+ * se salta con `test.skip(TIENDA_ENCENDIDA, "<motivo>")` y, si la hay, afirma lo equivalente
+ * con la tienda encendida.
+ */
+export const TIENDA_ENCENDIDA = process.env.TIENDA_ENCENDIDA === "1";

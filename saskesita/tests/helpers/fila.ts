@@ -4,7 +4,7 @@
  * Lo que crean lleva la MARCA de la corrida y lo borra `limpiarTodo()`.
  */
 import type { UsuarioPrueba } from "./clientes";
-import { anonimo } from "./clientes";
+import { crearPedidoComoTienda } from "./crear-pedido";
 import { MARCA } from "./entorno";
 import { conComprobante, consultaPg } from "./pedido-confiable";
 import { pedir, type PedidoCreado } from "./pedido-y-pago";
@@ -45,7 +45,7 @@ export async function intentarApartar(
   opts: { email?: string; extra?: Record<string, unknown> } = {},
 ): Promise<{ data: unknown; error: { message: string; details?: string | null } | null }> {
   const payload = { ...payloadPedido([{ variante_id: varianteId, cantidad }], { email: opts.email }), ...(opts.extra ?? {}) };
-  return anonimo().rpc("crear_pedido", { payload });
+  return crearPedidoComoTienda(payload);
 }
 
 /** La dueña aprueba el anticipo por la vía del panel: comprobante en revisión + aprobar_revision (3b). */

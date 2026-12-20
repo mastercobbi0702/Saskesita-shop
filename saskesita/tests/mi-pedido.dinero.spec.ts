@@ -10,6 +10,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { crearAdmin } from "./helpers/clientes";
 import { consultaPg, pedidoConToken, rpcServidor, subirComprobanteDePrueba } from "./helpers/pedido-confiable";
@@ -23,6 +24,10 @@ const PNG = Buffer.concat([
 
 /** Gate de accesibilidad: sin violaciones critical ni serious (WCAG 2.0 A/AA y 2.2 AA). */
 async function pasaAxe(page: Page, estado: string) {
+  // Tras el router.refresh() de una acción, el cuerpo nuevo puede pintarse un instante antes de
+  // que vuelva el <title>: axe revisa la página ya asentada (B7 T2: «document-title» parpadeó una
+  // vez en la suite encendida).
+  await expect(page).toHaveTitle(/\S/);
   const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag22aa"]).analyze();
   const graves = r.violations
     .filter((v) => v.impact === "critical" || v.impact === "serious")
@@ -71,6 +76,7 @@ test.describe("E2E · «Mi pedido» (3g)", () => {
     await page.getByPlaceholder("39300").fill("39300");
     await page.getByRole("radio", { name: /Estafeta/ }).check({ force: true });
     await page.getByRole("radio", { name: /Transferencia manual/ }).check({ force: true });
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
     await page.waitForURL(/\/pedido\/SK-\d+$/, { timeout: 20_000 });

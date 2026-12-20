@@ -15,6 +15,7 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import type { Page } from "@playwright/test";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
@@ -143,6 +144,7 @@ test.describe("E2E · puntos de entrega personal (contra entrega)", () => {
 
     // Requerido: sin punto elegido, el envío se bloquea con error y NO se
     // crea ningún pedido.
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
     await expect(
       page.getByText("Elige un punto de entrega en Acapulco."),
@@ -158,6 +160,7 @@ test.describe("E2E · puntos de entrega personal (contra entrega)", () => {
     await page
       .getByLabel("Punto de entrega")
       .selectOption("Zócalo de Acapulco");
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
@@ -198,6 +201,7 @@ test.describe("E2E · puntos de entrega personal (contra entrega)", () => {
     const campo = page.getByRole("textbox", { name: "Teléfono (WhatsApp)" });
     await expect(campo).toHaveAttribute("aria-required", "true");
 
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
     await expect(
       page.getByText("Para pago contra entrega necesitamos tu WhatsApp (10 dígitos)."),
@@ -213,6 +217,7 @@ test.describe("E2E · puntos de entrega personal (contra entrega)", () => {
     // Con lada de país y espacios: el pedido guarda los 10 dígitos.
     const tel = telefonoPrueba();
     await campo.fill(`+52 ${tel.slice(0, 3)} ${tel.slice(3, 6)} ${tel.slice(6)}`);
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = decodeURIComponent(page.url().split("/").pop()!.split("?")[0]);
@@ -246,6 +251,7 @@ test.describe("E2E · puntos de entrega personal (contra entrega)", () => {
       .check({ force: true });
     await expect(page.getByLabel("Punto de entrega")).toHaveCount(0);
 
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;

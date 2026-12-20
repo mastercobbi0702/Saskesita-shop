@@ -29,7 +29,7 @@ import "./helpers/setup-ws";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { ipDePrueba, nuevoContexto } from "./helpers/acceso";
-import { anonimo } from "./helpers/clientes";
+import { admin } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
 import {
@@ -141,7 +141,7 @@ test.describe("E2E · el pago incompleto de punta a punta (B3-bis T23)", () => {
 
     // 1. Compra por transferencia.
     const v = await crearVariante({ precio: 480, stock: 5 });
-    const r = await anonimo().rpc("crear_pedido", {
+    const r = await admin().rpc("crear_pedido", {
       payload: { ...payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]), acepta_terminos: true },
     });
     expect(r.error).toBeNull();
@@ -248,7 +248,7 @@ test.describe("E2E · el pago incompleto de punta a punta (B3-bis T23)", () => {
     const principal = clienta.getByRole("main");
 
     const v = await crearVariante({ precio: 400, stock: 5 });
-    const r = await anonimo().rpc("crear_pedido", {
+    const r = await admin().rpc("crear_pedido", {
       payload: { ...payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]), acepta_terminos: true },
     });
     expect(r.error).toBeNull();
@@ -328,7 +328,7 @@ test.describe("E2E · el pago incompleto de punta a punta (B3-bis T23)", () => {
     const principal = clienta.getByRole("main");
 
     const v = await crearVariante({ precio: 400, stock: 5 });
-    const r = await anonimo().rpc("crear_pedido", {
+    const r = await admin().rpc("crear_pedido", {
       payload: { ...payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]), acepta_terminos: true },
     });
     expect(r.error).toBeNull();

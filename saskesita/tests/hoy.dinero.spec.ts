@@ -8,7 +8,7 @@ import "./helpers/setup-ws";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./fixtures";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
-import { credencialesPresentes } from "./helpers/entorno";
+import { credencialesPresentes, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import { adjuntarArchivo, ESTADO_SESION, HAY_SESION_ADMIN, PNG_1X1 } from "./helpers/panel-cobro";
 import { pedir, sql } from "./helpers/pedido-y-pago";
 import { aPorTransferir, compensacionEsperando } from "./helpers/reembolsos-e2e";
@@ -30,8 +30,9 @@ test.describe("E2E · Hoy", () => {
   });
 
   test("las tareas salen en orden, con su caso más viejo y su botón", async ({ page }) => {
-    // Un producto activo sin foto ni país: cae en «Catálogo».
-    const v = await crearVariante({ precio: 330, stock: 3, paisOrigen: null });
+    // Un producto activo sin foto ni país: cae en «Catálogo». Con la tienda encendida (B7 T2) la
+    // 0046 no deja un activo sin país (A/H13): solo le falta la foto.
+    const v = await crearVariante({ precio: 330, stock: 3, ...(TIENDA_ENCENDIDA ? {} : { paisOrigen: null }) });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     await adjuntarArchivo(jefa, p, PNG_1X1, "image/png", "png");
 
@@ -50,7 +51,7 @@ test.describe("E2E · Hoy", () => {
 
     const catalogo = main.locator('[data-tarjeta="catalogo"]');
     await expect(catalogo).toContainText("sin foto");
-    await expect(catalogo).toContainText("sin país de origen");
+    if (!TIENDA_ENCENDIDA) await expect(catalogo).toContainText("sin país de origen");
 
     const orden = await main
       .locator("[data-tarjeta]")

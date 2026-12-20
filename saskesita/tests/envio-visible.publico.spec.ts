@@ -1,4 +1,6 @@
 import { test, expect } from "./fixtures";
+import { pesos } from "../src/lib/formato";
+import { consultaPg } from "./helpers/pedido-confiable";
 
 /**
  * Costos de envío visibles ANTES del checkout:
@@ -65,24 +67,56 @@ function montos(texto: string): string[] {
   return texto.match(/\$[\d,]+\.\d{2}/g) ?? [];
 }
 
+/** Lo que la ficha debe decir, leído de `configuracion` (la fuente de verdad del checkout). */
+async function configEnvio() {
+  const filas = await consultaPg<{ clave: string; valor: Record<string, unknown> }>(
+    `select clave, valor from public.configuracion
+      where clave in ('tarifas_envio', 'tarifas_envio_desde_4', 'umbral_envio_gratis')`,
+  );
+  const de = (clave: string) => filas.find((f) => f.clave === clave)?.valor ?? {};
+  return {
+    tarifas: de("tarifas_envio") as Record<"estafeta" | "fedex" | "correos", number>,
+    desde4: de("tarifas_envio_desde_4") as Partial<Record<"estafeta" | "fedex" | "correos", number>>,
+    umbral: Number(de("umbral_envio_gratis").monto),
+  };
+}
+
+const PAQUETERIAS = [
+  ["Estafeta", "estafeta"],
+  ["FedEx", "fedex"],
+  ["Correos de México", "correos"],
+] as const;
+
 test.describe("Costos de envío en la ficha de producto", () => {
   test("muestra las tres paqueterías con su tarifa y el umbral de envío gratis", async ({
     page,
   }) => {
+    // B7 T2: se compara contra la configuración de la BD, no contra textos fijos; así vale con la
+    // tienda apagada y encendida (con la tarifa desde 4 piezas capturada aparece su renglón).
+    const cfg = await configEnvio();
     await page.goto(`/producto/${SLUG}`);
 
     const bloque = page.getByRole("region", { name: "Costos de envío" });
 
     await expect(bloque).toBeVisible();
-    await expect(bloque.getByText("Estafeta")).toBeVisible();
-    await expect(bloque.getByText("FedEx")).toBeVisible();
-    await expect(bloque.getByText("Correos de México")).toBeVisible();
+    for (const [nombre, clave] of PAQUETERIAS) {
+      const fila = bloque.getByRole("listitem").filter({ has: page.getByText(nombre, { exact: true }) });
+      await expect(fila).toContainText(pesos(cfg.tarifas[clave]));
+    }
 
-    // Una tarifa por paquetería + el umbral de envío gratis.
-    const texto = (await bloque.textContent()) ?? "";
-    expect(montos(texto).length).toBeGreaterThanOrEqual(4);
+    const desde4 = PAQUETERIAS.filter(([, clave]) => typeof cfg.desde4[clave] === "number");
+    const renglonDesde4 = bloque.getByText(/^Desde 4 piezas: /);
+    if (desde4.length > 0) {
+      for (const [nombre, clave] of desde4) {
+        await expect(renglonDesde4).toContainText(`${nombre} ${pesos(cfg.desde4[clave]!)}`);
+      }
+    } else {
+      await expect(renglonDesde4).toHaveCount(0);
+    }
 
-    await expect(bloque.getByText(/Envío gratis/)).toBeVisible();
+    await expect(bloque.locator("p").filter({ hasText: "Envío gratis" })).toContainText(
+      `Envío gratis en compras desde ${pesos(cfg.umbral)}.`,
+    );
     // El aviso de Acapulco enlaza a los puntos de entrega del T&C.
     await expect(
       bloque.getByRole("link", { name: "puntos de entrega" }),

@@ -17,7 +17,7 @@ import "./helpers/setup-ws";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { ipDePrueba, nuevoContexto } from "./helpers/acceso";
-import { anonimo, crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
+import { admin, crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
 import { aprobarPorRpc, ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
@@ -78,7 +78,7 @@ test.describe("E2E · bonificación aparte desde el detalle del pedido (B4 T9, C
 
     // Pedido de una pieza de $250, pagado y entregado.
     const v = await crearVariante({ precio: 250, stock: 5 });
-    const r = await anonimo().rpc("crear_pedido", {
+    const r = await admin().rpc("crear_pedido", {
       payload: { ...payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]), acepta_terminos: true },
     });
     expect(r.error).toBeNull();

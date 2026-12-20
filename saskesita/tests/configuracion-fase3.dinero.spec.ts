@@ -6,7 +6,7 @@
 import "./helpers/setup-ws";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./fixtures";
-import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { sql } from "./helpers/pedido-y-pago";
 
@@ -23,7 +23,8 @@ test.describe("E2E · Configuración de la fase 3", () => {
   let inicio = "";
 
   test.beforeAll(async () => {
-    inicio = new Date().toISOString();
+    // El reloj de la base, no el de la Mac (el contenedor a veces va ~90 s atrás).
+    inicio = (await sql<{ v: string }>("select now()::text as v"))[0].v;
     original = await sql<{ clave: string; valor: unknown }>(
       "select clave, valor from public.configuracion where clave = any ($1)",
       [["avisos", "proveedor"]],
@@ -62,11 +63,19 @@ test.describe("E2E · Configuración de la fase 3", () => {
     await correos.getByRole("button", { name: "Enviar prueba programada" }).click();
     await expect(correos.getByText(/^Programada · creada/)).toBeVisible();
 
-    const filas = await sql<{ programado: string }>(
-      "select datos->>'programado' as programado from public.avisos where tipo = 'prueba' and creado_en >= $1 order by id",
-      [inicio],
-    );
-    expect(filas.map((f) => f.programado)).toEqual(["false", "true"]);
+    // La lista muestra las dos últimas pruebas, también las de antes (con la suite encendida, las
+    // de la compuerta del activar): que la línea se vea no dice que la acción ya terminó. Se
+    // espera a la BD (B7 T2: parpadeó en la cuarta corrida encendida).
+    await expect
+      .poll(async () =>
+        (
+          await sql<{ programado: string }>(
+            "select datos->>'programado' as programado from public.avisos where tipo = 'prueba' and creado_en >= $1 order by id",
+            [inicio],
+          )
+        ).map((f) => f.programado),
+      )
+      .toEqual(["false", "true"]);
   });
 
   test("agregar un día inhábil; los oficiales no se pueden quitar", async ({ page }) => {
@@ -107,7 +116,13 @@ test.describe("E2E · Configuración de la fase 3", () => {
   test("Mercado Pago no se enciende sin la tienda nueva; axe sin violaciones", async ({ page }) => {
     await page.goto("/panel/configuracion");
     const mp = page.getByRole("region", { name: "Mercado Pago" });
-    await expect(mp).toContainText("Primero se enciende la tienda nueva");
+    // Con toda la suite encendida (B7 T2) la tienda nueva ya cumple; sigue sin encenderse por lo
+    // demás que falta (las llaves de Mercado Pago, los Términos que lo mencionen).
+    if (TIENDA_ENCENDIDA) {
+      await expect(mp).toContainText("✓ Cumple: Tienda nueva encendida");
+    } else {
+      await expect(mp).toContainText("Primero se enciende la tienda nueva");
+    }
     await expect(mp.getByRole("button", { name: "Encender Mercado Pago" })).toBeDisabled();
     const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
     expect(axe.violations).toEqual([]);

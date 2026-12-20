@@ -8,9 +8,10 @@
 import "./helpers/setup-ws";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import { ipDePrueba } from "./helpers/acceso";
 import { admin } from "./helpers/clientes";
-import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
 
 async function slugDe(productoId: string): Promise<string> {
@@ -58,12 +59,18 @@ test.describe("E2E · la caché del catálogo tras comprar (B2 T13)", () => {
     await page.getByPlaceholder("39300").fill("39300");
     await page.getByRole("radio", { name: /Estafeta/ }).check({ force: true });
     await page.getByRole("radio", { name: /Transferencia manual/ }).check({ force: true });
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: "Confirmar pedido" }).click();
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
 
     // 3) Una sola visita a la ficha, sin recargas: ya trae el stock de hoy.
     await page.goto(ficha);
-    await expect(page.getByRole("button", { name: "Agotado" })).toBeDisabled();
+    // Con la tienda encendida (B7 T2) la ficha agotada ofrece «Avísame cuando vuelva» en lugar del botón.
+    if (TIENDA_ENCENDIDA) {
+      await expect(page.getByRole("form", { name: "Avísame cuando vuelva" })).toBeVisible();
+    } else {
+      await expect(page.getByRole("button", { name: "Agotado" })).toBeDisabled();
+    }
     await expect(page.getByRole("button", { name: "Agregar al carrito" })).toHaveCount(0);
   });
 });

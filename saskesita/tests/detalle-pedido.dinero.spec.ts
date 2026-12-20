@@ -12,7 +12,7 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { aceptarConfirmaciones } from "./helpers/confirmacion";
-import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import {
   adjuntarArchivo,
   aprobarPorRpc,
@@ -86,8 +86,9 @@ test.describe("E2E · Detalle del pedido", () => {
         .getByRole("list", { name: "Avisos" })
         .getByRole("listitem")
         .filter({ hasText: "pedido recibido" });
-    // Con la tienda nueva apagada los avisos nacen descartados (3a, _encolar_aviso).
-    await expect(fila()).toContainText("Descartado · inactivo");
+    // Con la tienda nueva apagada los avisos nacen descartados (3a, _encolar_aviso); encendida
+    // (B7 T2) nacen pendientes y la bandeja en pausa los deja ahí.
+    await expect(fila()).toContainText(TIENDA_ENCENDIDA ? "Pendiente" : "Descartado · inactivo");
 
     const [aviso] = await sql<{ id: number }>(
       `update public.avisos set enviado_en = now(), descartado_en = null, ultimo_error = null

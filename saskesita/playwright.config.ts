@@ -36,12 +36,21 @@ if (process.env.PRUEBA_ENCENDIDO === "1" && !process.env.RESEND_API_KEY) {
  *                            Antes: `node scripts/sembrar-qa.mjs` y `--project=setup`.
  *  - `PW_YA_CONSTRUIDO=1` → no vuelve a construir: arranca el `npm run build` ya hecho
  *                            (las `NEXT_PUBLIC_*` quedan fijas en ese build).
- *  - `TIENDA_ENCENDIDA=1` → la pasada del CI con la tienda encendida (`--workers 1`, junto con
+ *  - `TIENDA_ENCENDIDA=1` → toda la suite con la tienda encendida y los permisos reales (B7 T2):
+ *                            el globalSetup `tests/global-encendida.ts` corre el activar real
+ *                            (`0036_activar.sql`) y el globalTeardown `tests/global-encendida-fin.ts`
+ *                            la apaga y deja la base como estaba. Va con `--workers 1`,
  *                            `PRUEBA_ENCENDIDO=1`, un `CRON_SECRET` desechable y `RESEND_API_KEY=`
- *                            vacía en la orden). El CI corre sin reintentos (`--retries=0`).
+ *                            vacía en la orden. El CI corre sin reintentos (`--retries=0`). Si una
+ *                            corrida se corta, la siguiente lo detecta (node_modules/.cache/suite-encendida.json).
+ *                            Las specs que solo valen con la tienda apagada se saltan con
+ *                            `test.skip(TIENDA_ENCENDIDA, "<motivo>")` (tests/helpers/entorno.ts).
  */
 export default defineConfig({
   testDir: "./tests",
+  ...(process.env.TIENDA_ENCENDIDA === "1"
+    ? { globalSetup: "./tests/global-encendida.ts", globalTeardown: "./tests/global-encendida-fin.ts" }
+    : {}),
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 2,

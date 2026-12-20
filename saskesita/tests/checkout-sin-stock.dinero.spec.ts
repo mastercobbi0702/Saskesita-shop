@@ -12,6 +12,7 @@ import "./helpers/setup-ws";
 import type { Page } from "@playwright/test";
 import { Client } from "pg";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import { mensajeDeError } from "../src/lib/errores/codigos";
 import { ipDePrueba } from "./helpers/acceso";
 import { admin } from "./helpers/clientes";
@@ -110,6 +111,7 @@ test.describe("E2E · SIN_STOCK, PRODUCTO_NO_DISPONIBLE y tope de 20 piezas en p
       payload: payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]),
     });
     expect(error).toBeNull();
+    await marcarCasillasLegales(page);
     await boton.click();
 
     await expect(page.getByText(mensajeDeError("SIN_STOCK"))).toBeVisible();
@@ -128,6 +130,7 @@ test.describe("E2E · SIN_STOCK, PRODUCTO_NO_DISPONIBLE y tope de 20 piezas en p
     await expect(boton).toBeEnabled();
 
     await sql("update public.productos set estado = 'inactivo' where id = $1", [v.productoId]);
+    await marcarCasillasLegales(page);
     await boton.click();
 
     await expect(page.getByText(mensajeDeError("PRODUCTO_NO_DISPONIBLE"))).toBeVisible();
@@ -168,6 +171,7 @@ test.describe("E2E · SIN_STOCK, PRODUCTO_NO_DISPONIBLE y tope de 20 piezas en p
         await route.continue();
       }
     });
+    await marcarCasillasLegales(page);
     await boton.click();
 
     await expect(page.getByText(mensajeDeError("LIMITE_PIEZAS_EXCEDIDO"))).toBeVisible();

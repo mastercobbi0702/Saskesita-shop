@@ -8,11 +8,12 @@
  * y la ficha y las compras nuevas toman la fecha nueva.
  */
 import "./helpers/setup-ws";
+import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { ipDePrueba } from "./helpers/acceso";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { borrarFotosDeMarca, subirFotoDePrueba } from "./helpers/editor-producto";
-import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import { apartar, crearPreventaProducto, enFila } from "./helpers/fila";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { sql } from "./helpers/pedido-y-pago";
@@ -108,6 +109,18 @@ test.describe("E2E · editor con cierre, cupo y límite (fase 5)", () => {
  * formatea en UTC al mediodía y no tiene ese desfase.
  */
 const diaMes = (f: string) => new Date(f).toLocaleDateString("es-MX", { day: "numeric", month: "long" });
+/** El mes y año del bloque con la tienda encendida (`mesAnio` de src/lib/checkout/entrega, en UTC). */
+const mesAnio = (f: string) =>
+  new Intl.DateTimeFormat("es-MX", { month: "long", year: "numeric", timeZone: "UTC" }).format(
+    new Date(`${f}T12:00:00Z`),
+  );
+/** El bloque de preventa de la ficha y cómo pinta la llegada, según el modo de la tienda (B7 T2). */
+const bloquePreventa = (page: Page) =>
+  TIENDA_ENCENDIDA
+    ? page.getByRole("region", { name: "Preventa" })
+    : page.getByText("Producto en preventa", { exact: true }).locator("..");
+const llegaEn = (f: string) =>
+  TIENDA_ENCENDIDA ? `Llega a la tienda aprox. en ${mesAnio(f)}.` : `Llega aprox. ${diaMes(f)}.`;
 
 /** Una preventa con un pedido verificado (por llegar), con su slug, su fecha y la promesa del pedido. */
 async function preventaConPedido(jefa: UsuarioPrueba) {
@@ -184,7 +197,7 @@ test.describe("E2E · B5 T4: la fecha de una preventa con pedidos por llegar se 
       // La ficha ya se vio con la fecha vieja: queda en el caché de 60 s (riesgo (e) de T4).
       vistaVieja = Date.now();
       await page.goto(`/producto/${slug}`);
-      await expect(page.getByText(diaMes(fechaVieja), { exact: true })).toBeVisible();
+      await expect(bloquePreventa(page)).toContainText(llegaEn(fechaVieja));
 
       await page.goto(`/panel/preventas/${pv.productoId}`);
       await page.getByLabel("Nueva fecha estimada de llegada").fill(fechaNueva);
@@ -227,9 +240,9 @@ test.describe("E2E · B5 T4: la fecha de una preventa con pedidos por llegar se 
       // «Cambiar fecha y avisar» invalidó el caché, no de que caducaron sus 60 s.
       expect(vistaVieja, "la prueba anterior vio la ficha vieja").toBeGreaterThan(0);
       await page.goto(`/producto/${slug}`);
-      const bloque = page.getByText("Producto en preventa", { exact: true }).locator("..");
-      await expect(bloque).toContainText(`Llega aprox. ${diaMes(fechaNueva)}.`);
-      await expect(bloque).not.toContainText(diaMes(fechaVieja));
+      const bloque = bloquePreventa(page);
+      await expect(bloque).toContainText(llegaEn(fechaNueva));
+      await expect(bloque).not.toContainText(TIENDA_ENCENDIDA ? mesAnio(fechaVieja) : diaMes(fechaVieja));
       expect(
         Date.now() - vistaVieja,
         "menos de 60 s desde que se vio la ficha vieja (si no, el caché habría caducado solo)",

@@ -20,7 +20,7 @@
  */
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { admin, crearAdmin, crearUsuario } from "../helpers/clientes";
+import { admin, anonimo, crearAdmin, crearUsuario } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { conComprobante } from "../helpers/pedido-confiable";
 import {
@@ -255,7 +255,10 @@ describe.skipIf(!HAY_DB)("3b · crear_pedido (0036)", () => {
         email: clienta.email,
         extra: { auth_uid: clienta.userId },
       });
-      const deAnonimo = await pedir(items, { extra: { auth_uid: clienta.userId } });
+      // A mano con el cliente anónimo: pedir() ya llama como la tienda web, con service role (B7 T2).
+      const r = await anonimo().rpc("crear_pedido", { payload: { ...payloadPedido(items), auth_uid: clienta.userId } });
+      expect(r.error).toBeNull();
+      const deAnonimo = await idsDe(r.data as Record<string, unknown>);
 
       expect((await pedidoDe(delServidor.id)).cliente_id).toBe(clienta.clienteId);
       expect((await pedidoDe(deAnonimo.id)).cliente_id).toBeNull();
@@ -498,7 +501,10 @@ describe.skipIf(!HAY_DB)("3b · crear_pedido (0036)", () => {
 
       await revertido(async (c) => {
         await encender(c);
-        await expect(crearPedidoSql(c, payloadPedido(items))).rejects.toThrow(/FALTA_ACEPTAR_TERMINOS/);
+        // payloadPedido trae las casillas aceptadas (B7 T2): aquí falta la de Términos.
+        await expect(crearPedidoSql(c, { ...payloadPedido(items), acepta_terminos: false })).rejects.toThrow(
+          /FALTA_ACEPTAR_TERMINOS/,
+        );
       });
 
       await revertido(async (c) => {
@@ -553,6 +559,7 @@ describe.skipIf(!HAY_DB)("3b · crear_pedido (0036)", () => {
           crearPedidoSql(c, {
             ...payloadPedido([{ variante_id: conSaldo.varianteId, cantidad: 1 }]),
             ...casillas,
+            acepta_pena_preventa: false,
           }),
         ).rejects.toThrow(/FALTA_ACEPTAR_PENA_PREVENTA/);
       });
@@ -576,6 +583,7 @@ describe.skipIf(!HAY_DB)("3b · crear_pedido (0036)", () => {
         const r = await crearPedidoSql(c, {
           ...payloadPedido([{ variante_id: completa.varianteId, cantidad: 1 }]),
           ...casillas,
+          acepta_pena_preventa: false,
         });
         expect(r.numero, "pagada completa: sin casilla de pena").toBeTruthy();
       });
