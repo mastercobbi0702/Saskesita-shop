@@ -65,22 +65,27 @@ const MIGRACIONES = fileURLToPath(
 const definicion = (nombre: string) =>
   new RegExp(`create (or replace )?function public\\.${nombre}\\(`, "g");
 
-/** md5 del cuerpo (prosrc) de la última definición de `nombre` en `archivo`. */
-function md5Cuerpo(archivo: string, nombre: string): string {
+/** El cuerpo (prosrc) de la última definición de `nombre` en `archivo`. */
+function cuerpo(archivo: string, nombre: string): string {
   const sql = leerSql(`supabase/migrations/${archivo}`);
   const todas = [...sql.matchAll(definicion(nombre))];
   if (todas.length === 0) throw new Error(`${archivo} no define ${nombre}`);
   const desde = sql.indexOf("$$", todas[todas.length - 1].index) + 2;
-  return createHash("md5")
-    .update(sql.slice(desde, sql.indexOf("$$", desde)))
-    .digest("hex");
+  return sql.slice(desde, sql.indexOf("$$", desde));
 }
+const md5 = (texto: string) => createHash("md5").update(texto).digest("hex");
+/** Normalizado como en la previa d: sin espacios, tabuladores ni saltos de línea. */
+const sinEspacios = (texto: string) => texto.replace(/[ \t\n\r]+/g, "");
+
+/** md5 del cuerpo (prosrc) de la última definición de `nombre` en `archivo`. */
+const md5Cuerpo = (archivo: string, nombre: string) =>
+  md5(cuerpo(archivo, nombre));
 
 const md5En0046 = (nombre: string) =>
   md5Cuerpo("0046_checkout_precios_saldo.sql", nombre);
 
-/** md5 del cuerpo de la definición vigente de `nombre` antes de la 0046 (R1): lo que restaura la reversa. */
-function md5AntesDe0046(nombre: string): string {
+/** El archivo de la definición vigente de `nombre` antes de la 0046 (R1): la que restaura la reversa. */
+function archivoAntesDe0046(nombre: string): string {
   const archivo = readdirSync(MIGRACIONES)
     .filter((f) => /^\d{4}_.*\.sql$/.test(f) && f < "0046")
     .sort()
@@ -89,8 +94,14 @@ function md5AntesDe0046(nombre: string): string {
     )
     .pop();
   if (!archivo) throw new Error(`Nadie define ${nombre} antes de la 0046`);
-  return md5Cuerpo(archivo, nombre);
+  return archivo;
 }
+/** md5 del cuerpo de la definición vigente de `nombre` antes de la 0046 (R1): lo que restaura la reversa. */
+const md5AntesDe0046 = (nombre: string) =>
+  md5Cuerpo(archivoAntesDe0046(nombre), nombre);
+/** El mismo cuerpo, normalizado (previa d, B7 T10). */
+const md5NormalizadoAntesDe0046 = (nombre: string) =>
+  md5(sinEspacios(cuerpo(archivoAntesDe0046(nombre), nombre)));
 
 /** Las firmas de la huella que una migración posterior a la 0046 vuelve a definir. */
 function redefinidasDespues(firmas: string[]): string[] {
@@ -108,6 +119,8 @@ const nombreDe = (firma: string) =>
 const PREVIA_A = "**a) Lo que la 0046 necesita.**";
 const PREVIA_B = "**b) Todavía no se aplicó.**";
 const PREVIA_C = "**c) Informativos.**";
+const PREVIA_D =
+  "**d) Las funciones que la 0046 redefine, como las dejó la cadena.**";
 const TABLA = "**1. La tabla `saldo_consumos`.**";
 const TRIGGER = "**2. El trigger del país.**";
 const PERMISOS = "**3. Permisos de las funciones.**";
@@ -161,6 +174,31 @@ describe.skipIf(!credencialesPresentes())(
         "activos_sin_pais",
         "saldos_por_expirar",
       ]);
+    });
+
+    it("previa d: los md5 normalizados son los de la definición de antes; con la 0046, las 7 tienen otra", async () => {
+      const sql = consulta(PREVIA_D);
+      const esperadas = huellas(sql);
+      expect(esperadas.map(([f]) => f).sort()).toEqual(REDEFINIDAS);
+      for (const [firma, h] of esperadas)
+        expect(h, firma).toBe(md5NormalizadoAntesDe0046(nombreDe(firma)));
+      const filas = await consultaPg<{ firma: string }>(sql);
+      expect(filas.sort((a, b) => (a.firma < b.firma ? -1 : 1))).toEqual(
+        REDEFINIDAS.map((firma) => ({ firma, problema: "otra definición" })),
+      );
+      // Normalizado: un cambio solo de formato no la mueve; uno de fondo, sí.
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        const antes = cuerpo(archivoAntesDe0046("mantenimiento_diario"), "mantenimiento_diario");
+        await c.query(
+          `create or replace function public.mantenimiento_diario() returns jsonb
+           language plpgsql security definer set search_path = ''
+           as $x$${antes.replace(/\n/g, "\n\t ")}$x$`,
+        );
+        const firmas = (await c.query(sql)).rows.map((r) => r.firma);
+        expect(firmas).not.toContain("public.mantenimiento_diario()");
+        expect(firmas).toHaveLength(REDEFINIDAS.length - 1);
+      });
     });
 
     it("previa a: ve lo que falta", async () => {
@@ -336,6 +374,8 @@ describe.skipIf(!credencialesPresentes())(
           ]);
           const funciones = consulta(TRAS_REVERSA_FUNCIONES);
           expect((await c.query(funciones)).rows).toEqual([]);
+          // Como en producción antes de aplicar: la previa d no ve nada.
+          expect((await c.query(consulta(PREVIA_D))).rows).toEqual([]);
           // crear_pedido conserva sus permisos: la 4 da lo mismo que antes (tienda apagada).
           expect((await c.query(consulta(CREAR_PEDIDO))).rows).toEqual([
             { anon: true, authenticated: true, servidor: true },

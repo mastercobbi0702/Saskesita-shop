@@ -65,16 +65,21 @@ const MIGRACIONES = fileURLToPath(
 const definicion = (nombre: string) =>
   new RegExp(`create (or replace )?function public\\.${nombre}\\(`, "g");
 
-/** md5 del cuerpo (prosrc) de la última definición de `nombre` en `archivo`. */
-function md5Cuerpo(archivo: string, nombre: string): string {
+/** El cuerpo (prosrc) de la última definición de `nombre` en `archivo`. */
+function cuerpo(archivo: string, nombre: string): string {
   const sql = leerSql(`supabase/migrations/${archivo}`);
   const todas = [...sql.matchAll(definicion(nombre))];
   if (todas.length === 0) throw new Error(`${archivo} no define ${nombre}`);
   const desde = sql.indexOf("$$", todas[todas.length - 1].index) + 2;
-  return createHash("md5")
-    .update(sql.slice(desde, sql.indexOf("$$", desde)))
-    .digest("hex");
+  return sql.slice(desde, sql.indexOf("$$", desde));
 }
+const md5 = (texto: string) => createHash("md5").update(texto).digest("hex");
+/** Normalizado como en la previa e: sin espacios, tabuladores ni saltos de línea. */
+const sinEspacios = (texto: string) => texto.replace(/[ \t\n\r]+/g, "");
+
+/** md5 del cuerpo (prosrc) de la última definición de `nombre` en `archivo`. */
+const md5Cuerpo = (archivo: string, nombre: string) =>
+  md5(cuerpo(archivo, nombre));
 
 const md5En0048 = (nombre: string) =>
   md5Cuerpo("0048_postventa_dinero.sql", nombre);
@@ -87,11 +92,15 @@ const ANTES: Record<string, string> = {
   aprobar_revision: "0047_pagos_comprobantes.sql",
   liberar_reservas_vencidas: "0047_pagos_comprobantes.sql",
 };
-const md5AntesDe0048 = (nombre: string) =>
-  md5Cuerpo(
+const cuerpoAntesDe0048 = (nombre: string) =>
+  cuerpo(
     ANTES[nombre] ?? "0036_pedido_confiable.sql",
     nombre === "_render_aviso_pedido" ? "_render_aviso" : nombre,
   );
+const md5AntesDe0048 = (nombre: string) => md5(cuerpoAntesDe0048(nombre));
+/** El mismo cuerpo, normalizado (previa e, B7 T10). */
+const md5NormalizadoAntesDe0048 = (nombre: string) =>
+  md5(sinEspacios(cuerpoAntesDe0048(nombre)));
 
 const nombreDe = (firma: string) =>
   firma.slice("public.".length, firma.indexOf("("));
@@ -110,6 +119,10 @@ const PREVIA_A = "**a) Lo que la 0048 necesita.**";
 const PREVIA_B = "**b) Todavía no se aplicó.**";
 const PREVIA_C = "**c) Lo que la 0048 cambia de sentido.**";
 const PREVIA_D = "**d) Los nombres de los CHECKs.**";
+const PREVIA_E =
+  "**e) Las funciones que la 0048 redefine, como las dejó la cadena.**";
+/** La previa e no compara ajustar_inventario: tiene deriva de formato en producción y la 0048 la reescribe completa. */
+const CON_DERIVA = "public.ajustar_inventario(uuid,integer,text,text)";
 const OBJETOS = "**1. Los objetos nuevos.**";
 const PERMISOS = "**2. Permisos de las funciones.**";
 const HUELLA = "**3. Huella por función.**";
@@ -236,6 +249,32 @@ describe.skipIf(!credencialesPresentes())(
         ["devoluciones", "devoluciones_estado_check"],
         ["devoluciones", "devoluciones_motivo_rechazo_check"],
       ]);
+    });
+
+    it("previa e: los md5 normalizados son los de la definición de antes (sin ajustar_inventario); con la 0048, todas tienen otra", async () => {
+      const sql = consulta(PREVIA_E);
+      const comparadas = REDEFINIDAS.filter((f) => f !== CON_DERIVA);
+      const esperadas = huellas(sql);
+      expect(esperadas.map(([f]) => f).sort()).toEqual(comparadas);
+      for (const [firma, h] of esperadas)
+        expect(h, firma).toBe(md5NormalizadoAntesDe0048(nombreDe(firma)));
+      expect(texto(PREVIA_E, "```")).toContain("ajustar_inventario");
+      const filas = await consultaPg<{ firma: string }>(sql);
+      expect(filas.sort((a, b) => (a.firma < b.firma ? -1 : 1))).toEqual(
+        comparadas.map((firma) => ({ firma, problema: "otra definición" })),
+      );
+      // Normalizado: un cambio solo de formato no la mueve; uno de fondo, sí.
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        await c.query(
+          `create or replace function public.cancelar_pedido(p_pedido_id uuid, p_motivo text) returns jsonb
+           language plpgsql security definer set search_path = ''
+           as $x$${cuerpoAntesDe0048("cancelar_pedido").replace(/\n/g, "\n\t ")}$x$`,
+        );
+        const firmas = (await c.query(sql)).rows.map((r) => r.firma);
+        expect(firmas).not.toContain("public.cancelar_pedido(uuid,text)");
+        expect(firmas).toHaveLength(comparadas.length - 1);
+      });
     });
 
     it("previa a: ve lo que falta", async () => {
@@ -549,6 +588,8 @@ describe.skipIf(!credencialesPresentes())(
           ]);
           const funciones = consulta(TRAS_REVERSA_FUNCIONES);
           expect((await c.query(funciones)).rows).toEqual([]);
+          // Como en producción antes de aplicar: la previa e no ve nada.
+          expect((await c.query(consulta(PREVIA_E))).rows).toEqual([]);
           // iii ve un permiso de más o de menos.
           await c.query(
             "grant execute on function public._bolsa(uuid) to service_role",

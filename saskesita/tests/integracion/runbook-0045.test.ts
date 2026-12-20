@@ -5,6 +5,7 @@
  * como está escrito en el runbook; lo que cambia el esquema va en una
  * transacción que se deshace.
  */
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Client } from "pg";
@@ -31,6 +32,21 @@ function consulta(marca: string): string {
 
 const POLITICAS = "**1. Políticas.**";
 const INVARIANTE = "**1b. Invariante";
+const HUELLA = "**7. Huella por función.**";
+
+const MIGRACION_0045 = readFileSync(
+  fileURLToPath(new URL("../../supabase/migrations/0045_acceso_y_seguridad.sql", import.meta.url)),
+  "utf8",
+);
+/** md5 del cuerpo (prosrc) de la definición de `nombre` en la 0045. */
+function md5En0045(nombre: string): string {
+  const i = MIGRACION_0045.indexOf(`create or replace function public.${nombre}(`);
+  if (i < 0) throw new Error(`La 0045 no define ${nombre}`);
+  const desde = MIGRACION_0045.indexOf("$$", i) + 2;
+  return createHash("md5")
+    .update(MIGRACION_0045.slice(desde, MIGRACION_0045.indexOf("$$", desde)))
+    .digest("hex");
+}
 
 /** Una escritura de más con es_admin() y una foto de más, con nombres que no siguen la convención. */
 async function conPoliticasDeMas(c: Client) {
@@ -83,5 +99,25 @@ describe.skipIf(!credencialesPresentes())("Runbook §0045 · verificación", () 
     expect(await consultaPg(consulta("**4. Permisos del boletín.**"))).toEqual([
       { anon_lee: false, anon_crea: false, clienta_crea: false, clienta_cambia: false },
     ]);
+  });
+
+  it("7 · la huella por función es la del archivo de la 0045 y ve una definición distinta", async () => {
+    const sql = consulta(HUELLA);
+    const pares = [...sql.matchAll(/\('(public\.[^']+)', '([0-9a-f]{32})'/g)].map((m) => [m[1], m[2]]);
+    expect(pares).toEqual([
+      ["public._pedidos_guardar_direccion()", md5En0045("_pedidos_guardar_direccion")],
+      ["public.soy_personal()", md5En0045("soy_personal")],
+    ]);
+    expect(await consultaPg(sql)).toEqual([]);
+    await enTransaccion(async (c) => {
+      await c.query("set local lock_timeout = '5s'");
+      await c.query(
+        `create or replace function public.soy_personal() returns boolean language sql stable
+           security definer set search_path = '' as $$ select false $$`,
+      );
+      expect((await c.query(sql)).rows).toEqual([
+        { firma: "public.soy_personal()", problema: "otra definición" },
+      ]);
+    });
   });
 });

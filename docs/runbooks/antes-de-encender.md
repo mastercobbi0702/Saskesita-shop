@@ -1,10 +1,60 @@
 # Antes de encender · guía de producción de las migraciones 0045 a 0050
 
-Es la única guía de la cadena «antes de encender» (rama `fix/antes-de-encender`, un solo PR en borrador). Cada migración tiene su sección con lo que hace, las lecturas previas, la verificación y la reversa. Cada bloque agrega la suya al cerrar (0046 a 0050), y el último agrega la lista de la Etapa B.
+Es la única guía de la cadena «antes de encender» (rama `fix/antes-de-encender`, un solo PR en borrador). Cada migración tiene su sección con lo que hace, las lecturas previas, la verificación y la reversa. Al final está la lista de la Etapa B.
 
 - **Quién la corre:** el usuario, con un solo script, `.superpowers/scripts/antes-de-encender.sh`. Hace el respaldo, las previas, la aplicación y la verificación de cada migración, en orden, y se detiene en el primer fallo. Lo escribe y lo ensaya en local el bloque B7. Claude no se conecta a producción. Las consultas de esta guía son las que corre ese script; también sirven a mano en el SQL Editor de Supabase y son de solo lectura, salvo donde se diga otra cosa.
 - **Orden:** primero el SQL y después el código. El PR se fusiona una sola vez, después de verificar la 0050.
 - **Hoy:** en producción solo hay una administradora, no hay clientas y la tienda web sigue apagada. `version_esquema()` se queda en 36: ninguna migración de la cadena enciende nada.
+
+---
+
+## El script `antes-de-encender.sh`
+
+Está en `.superpowers/scripts/`, fuera del repositorio, como `etapa-a.sh`. Corre en la Terminal de la Mac (bash 3.2). Se puede volver a correr: salta lo que ya quedó verificado.
+
+- **`bash antes-de-encender.sh plan`:** dice qué haría hoy. No se conecta a la base ni cambia nada; solo lee el PR en GitHub.
+- **`bash antes-de-encender.sh`:** corre la cadena.
+  - Pide una sola vez la cadena de conexión, la contraseña de la base y la de los respaldos.
+  - Por cada migración, de la 0045 a la 0050, corre `aplicar-00NN.sh` con `respaldo`, `previas` y `aplicar`, los tres del mismo día. `aplicar` termina con la verificación y deja la marca `00NN-verificada`.
+  - Con la 0050 verificada, fusiona el PR con `fusionar-cadena.sh` (hay que escribir FUSIONAR). Toma el número del PR de `gh pr view fix/antes-de-encender`.
+  - Espera a que Vercel publique y revisa `/api/health`.
+  - Hace las comprobaciones de despliegue, de solo lectura. `/boletin/baja/00000000-0000-4000-8000-000000000000` muestra la confirmación de la baja; es un código que no existe, así que no da de baja a nadie. `/login?error=auth` muestra el aviso del enlace vencido.
+  - Deja la marca `antes-de-encender-publicada`.
+  - Se detiene en el primer ALTO.
+- **`bash antes-de-encender.sh reversa`:** primero el código: si el PR ya se fusionó, su «Revert» tiene que estar publicado. Después corre las reversas de la 0050 a la 0045. Cada una:
+  - exige que la siguiente ya esté revertida;
+  - corre las lecturas que la detienen (la «Reversa» de cada sección);
+  - saca su versión del historial de migraciones en la misma transacción;
+  - termina con la verificación tras la reversa.
+
+**Candados de cada `aplicar-00NN.sh`:**
+
+- la marca de la migración anterior verificada (la 0045 pide `0043-0044-verificada`);
+- la tienda apagada (`pedido_confiable.activo = false`);
+- el PR de `fix/antes-de-encender` sin fusionar;
+- el respaldo y las previas de hoy;
+- la huella SHA-256 de las copias fijadas en `.superpowers/prod/00NN/`: la migración, su reversa y `funciones.md5`. `ORIGEN.txt` dice de qué commit sale cada una.
+
+**Qué revisa:**
+
+- Las previas y la verificación son las consultas de esta guía, cada una con su «Esperado». Están copiadas tal cual en `.superpowers/prod/00NN/`, en `previas/`, `verificar/`, `reversa-previas/` y `reversa-verificar/`.
+- La «Huella por función» de cada sección está además en `funciones.md5`: el md5 del cuerpo de cada función que la migración crea o redefine. El script la revisa antes que las otras lecturas.
+- En la 0049, si la previa d cuenta compensaciones «si_viene_con_fecha», queda anotado y la verificación 1 acepta el CHECK nuevo `NOT VALID`.
+
+**Ensayo en local (lo hace Claude).** `.superpowers/scripts/pruebas/probar-antes-de-encender.sh` corre sobre la pila local en 0044 (`npx supabase db reset --version 0044`), con `gh` y `curl` falsos. Prueba lo siguiente:
+
+- el plan, sin conectarse a la base;
+- los candados;
+- que una copia alterada se detiene;
+- que `funciones.md5` coincide con las migraciones;
+- la corrida completa;
+- que una segunda corrida no hace nada;
+- que una comprobación de despliegue que falla detiene la cadena;
+- la reversa de la 0050 a la 0045 y la vuelta. Deja la misma huella por función de todo `public`.
+- el candado de `aplicar-0036.sh encender`;
+- la 0049 con «si_viene_con_fecha».
+
+`cadena/lecturas.mjs` arma desde esta guía las lecturas de `prod/`. `cadena/fijar.mjs` fija las copias desde la rama. Los dos tienen un modo `revisar`.
 
 ---
 
@@ -216,6 +266,20 @@ select has_table_privilege('anon', 'public.suscriptores', 'select') as anon_lee,
 
 En la pila local salen 2 filas I4 que vienen de antes de la 0045 y que la 0045 no cambia: las variantes `c1000000-0000-0000-0000-000000000002` y `c1000000-0000-0000-0000-000000000008`, con «reservado 0, esperado 1». Son de los pedidos de ejemplo #1002 y #1005 de `0003_seed.sql`.
 
+**7. Huella por función.** El md5 del cuerpo de las dos funciones nuevas, el mismo que da el archivo de la 0045. Se compara función por función, como en las demás secciones. Esperado: **ninguna fila**.
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public._pedidos_guardar_direccion()', 'b8702a06b78e00efd32c55066e33106a'),
+  ('public.soy_personal()', 'a848a29f3aa3944f1c8a7d0094b0c728')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(p.prosrc) <> e.md5
+ order by 1;
+```
+
 ### Después del SQL: Supabase y Vercel (lo hace el usuario)
 
 Claude pasa en el chat las direcciones exactas de cada pantalla.
@@ -402,6 +466,25 @@ select (select count(*) from public.productos
        (select count(*) from public.saldos_a_favor
          where estado = 'disponible'
            and expira_en < (now() at time zone 'America/Mexico_City')::date) as saldos_por_expirar;
+```
+
+**d) Las funciones que la 0046 redefine, como las dejó la cadena.** El md5 **normalizado** (sin espacios, tabuladores ni saltos de línea) del cuerpo de cada una es el de su definición de antes (0034, 0036 y 0040). Normalizado, para que no estorbe la deriva de formato que tienen algunas funciones en producción. Esperado: **ninguna fila**. Si sale alguna con `otra definición`, alguien cambió esa función en producción: **detente** y avisa. Con la 0046 ya aplicada salen las 7.
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)', '00b3e7617438b4fb83b7370505be222e'),
+  ('public._caida_total(uuid,text,text)', '2b4f052fd9eedb29424d341e2fec45eb'),
+  ('public._cancelar_pedido_interno(uuid,text,text)', '39895618c6acba941a0b34810f8f3869'),
+  ('public._emitir_credito(uuid)', '85a9eb6fa2da271eb3def78ba233bd02'),
+  ('public.crear_pedido(jsonb)', 'b137c272570023fb0632c4b96aa84ddb'),
+  ('public.mantenimiento_diario()', '6edecc856a564d66d0b4bc66a30e1e2f'),
+  ('public.reponer_credito_pedido(uuid)', '4fb46a90eabf8f8a4fd295dec2fea6ab')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(regexp_replace(p.prosrc, '[ \t\n\r]+', '', 'g')) <> e.md5
+ order by 1;
 ```
 
 ### Aplicar
@@ -676,6 +759,25 @@ select not exists (select 1 from pg_attribute
 ```sql
 select (select count(*) from public.pagos where estado = 'pendiente' and cerrado_en is null) as pagos_pendientes,
        (select count(*) from public.comprobantes where estado_revision = 'en_revision') as comprobantes_en_revision;
+```
+
+**d) Las funciones que la 0047 redefine, como las dejó la cadena.** El md5 **normalizado** (sin espacios, tabuladores ni saltos de línea) del cuerpo de cada una es el de su definición de la 0036 (`_premisa_aviso_pedido` es `_premisa_aviso`, que la 0039 renombró). Normalizado, para que no estorbe la deriva de formato que tienen algunas funciones en producción. Esperado: **ninguna fila**. Si sale alguna con `otra definición`, alguien cambió esa función en producción: **detente** y avisa. Con la 0047 ya aplicada salen las 7.
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public._comprobantes_antes_insertar()', '1d4f32b45a2732656a5117ca5ab5fc5e'),
+  ('public._premisa_aviso_pedido(public.avisos)', '84b45f112c16ce70e111ba763e15ae12'),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', 'e223e1be1a4cf576bec827139868293a'),
+  ('public.cerrar_revision_sin_aviso(uuid,text,text)', '892b56a3cae959c6d910f6028731198b'),
+  ('public.liberar_reservas_vencidas()', '1279786a5cd88b18b542899a7ba4cefb'),
+  ('public.mi_pedido(text,text,uuid)', '8439803d4065eabf3825607ad8f27ece'),
+  ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', '4adc22f19c81eed2a15eb2707f825359')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(regexp_replace(p.prosrc, '[ \t\n\r]+', '', 'g')) <> e.md5
+ order by 1;
 ```
 
 ### Aplicar
@@ -980,6 +1082,37 @@ select conrelid::regclass::text as tabla, conname, pg_get_constraintdef(oid) as 
  where connamespace = 'public'::regnamespace
    and conname in ('compensaciones_causa_check', 'devoluciones_estado_check', 'devoluciones_motivo_rechazo_check')
  order by 1, 2;
+```
+
+**e) Las funciones que la 0048 redefine, como las dejó la cadena.** El md5 **normalizado** (sin espacios, tabuladores ni saltos de línea) del cuerpo de cada una es el de su definición de antes (0034, 0036, 0046 y 0047; `_render_aviso_pedido` es `_render_aviso` de la 0036, que la 0039 renombró). Normalizado, para que no estorbe la deriva de formato que tienen algunas funciones en producción. `ajustar_inventario` no entra: es una de las funciones con deriva de formato en producción y la 0048 la reescribe completa. Esperado: **ninguna fila**. Si sale alguna con `otra definición`, alguien cambió esa función en producción: **detente** y avisa. Con la 0048 ya aplicada salen las 19.
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)', '69b07e6251ea4b2dac517ef571fb3f32'),
+  ('public._bolsa(uuid)', '0677369dea9fd5e067429a380d6572b5'),
+  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', '58b6fdaa0e556776137736ca127dd573'),
+  ('public._compensaciones_tope()', 'd6b17abab76b505c4a0ac7b90a283279'),
+  ('public._mi_pedido_cancelacion(uuid)', '405bf660d47274264843a5116baf9b69'),
+  ('public._mi_pedido_compensaciones(uuid,boolean)', '79e87d27f9104ecea013f08a915b9464'),
+  ('public._pagos_guarda()', 'efaef732a74b2486df7a492cce857a6d'),
+  ('public._render_aviso_pedido(public.avisos)', '2bc084d6bfb8916873a8436a1a2f7282'),
+  ('public._vencer_preventa(uuid,uuid)', 'b3b77d49cd49f60fbf93ac6bab813810'),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', 'f4ff8ccae5c8f2f20cd8b8cfb2184d43'),
+  ('public.cancelar_pedido(uuid,text)', 'a7918b01f48e6ad64e3b094b96491d5c'),
+  ('public.cancelar_preventa_renglones(uuid,uuid[],text,text)', '1c4e262dde7f8554b0fd2a4156c4e863'),
+  ('public.confirmar_recibido(text,text,uuid)', '4cd56ec720ce98d6769359baba41635a'),
+  ('public.liberar_reservas_vencidas()', '39718e0c95a5b2eecc79dc3677a35af3'),
+  ('public.marcar_devolucion_recibida(uuid,text,text)', '7b4da2da493d415ac5e82de3d72dd18a'),
+  ('public.rechazar_devolucion(uuid,text,text)', '43dc823d5f41e81f415b05dbdfa3c5db'),
+  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', '0bc913b2cf04a710f9fce20b122b74c1'),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', 'fc7213eec0fb1006d6a78e06449b57b6'),
+  ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', '1cbc63e254c0b4540478790e17479688')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(regexp_replace(p.prosrc, '[ \t\n\r]+', '', 'g')) <> e.md5
+ order by 1;
 ```
 
 ### Aplicar
@@ -2012,6 +2145,44 @@ Pila local desde cero con `supabase db reset` (0001 a 0050), con `pg_net`. Al ce
 - Las pruebas de las reversas de la 0049 a la 0045 corren antes `reversa-0050.sql` en su transacción (`sin0050`, `tests/helpers/reversas.ts`): con la 0050 en la pila, `reversa-0049.sql` se niega a correr.
 - B7 T0 (20-12-2026; los detalles de la revisión de B6): la 0050 con `pendientes_aviso_privacidad` comparando sin el formato del editor y con los pendientes en palabras para la dueña se aplicó dos veces con `psql -v ON_ERROR_STOP=1` encima de la 0049 (también corregida en B7 T0), y la reversa sigue igual (no copia esa función: la borra). La huella de la 3 cambia en `pendientes_aviso_privacidad`. `aviso-privacidad-0050.test.ts` prueba el aviso escrito con el formato del editor (negritas, títulos y listas) y la cita de los Términos en negritas, y que ningún pendiente trae referencias internas.
 - La regresión completa del cierre del bloque quedó en verde (20-12-2026): unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.
+
+---
+
+## Etapa B · lo que falta para encender
+
+La cadena deja la tienda apagada. Esto va después, en este orden. Claude pasa en el chat las direcciones exactas, paso a paso.
+
+1. **Supabase** (§0045, «Después del SQL»):
+   - TOTP habilitado en Authentication → Multi-Factor;
+   - las plantillas «Confirm signup» y «Reset password»;
+   - Site URL y `/auth/callback` en URL Configuration.
+2. **Vercel (Production):**
+   - `NEXT_PUBLIC_GA_MEASUREMENT_ID` no existe;
+   - `NEXT_PUBLIC_SITE_URL` = `https://saskesitashop.com.mx`;
+   - no hay variables nuevas.
+3. **La dueña activa su verificación en dos pasos** en `/panel/seguridad/2fa`. Cierra sesión y vuelve a entrar: le debe pedir el código. Después, `ENFORCE_2FA=1` en Production y volver a desplegar.
+4. **Textos legales con el abogado:** los textos nuevos y las preguntas de la «Etapa B» de cada sección.
+5. **Datos de la dueña:**
+   - el proveedor;
+   - el correo y el WhatsApp de Configuración → Contacto, iguales a los del proveedor;
+   - los datos bancarios, las tarifas y los tiempos de entrega;
+   - el país de origen de todos los productos activos.
+6. **Términos y Aviso de privacidad publicados.** El aviso dice «Vigente desde el {fecha que citan los Términos en la cláusula 15.1}». Va sin corchetes y sin la línea de las copias (§0050, «Etapa B»).
+7. **Lecturas antes de encender.** Son de solo lectura y `aplicar-0036.sh encender` las corre desde `encender-antes/`:
+   - `12-aviso.sql`, `select public.pendientes_aviso_privacidad();`: debe dar `{}`.
+   - `13-avisame.sql` (informativa): cuántos correos de «Avísame» saldrán de golpe en los primeros 5 minutos.
+
+     ```sql
+     select count(*) as avisame_al_encender from public.avisame a where a.avisado_en is null and public._avisame_comprable(a);
+     ```
+
+8. **`0036_programar_avisos.sql`** (Vault), como dice el runbook de la 0036.
+9. **`bash aplicar-0036.sh encender`.**
+   - Exige las seis verificadas, de `0045-verificada` a `0050-verificada`, y `antes-de-encender-publicada`.
+   - Además de las de la 0036, tiene estas compuertas: `productos_sin_pais`, `aviso_privacidad`, `contacto_proveedor` y `festivos`.
+   - Sus copias de `0036_activar.sql` y de `invariantes_pedido_confiable.sql` (la versión de la 0048) se volvieron a fijar en B7 T10, con su sha256 en `HUELLAS` y en `ORIGEN.txt`.
+10. **Borrar los datos de prueba,** incluidos los correos de prueba de `suscriptores`.
+11. **Cuando el repositorio vuelva a ser privado y funcione el respaldo con datos (#83):** publicar el aviso con la línea de las copias de seguridad (§0050, D10).
 
 ---
 

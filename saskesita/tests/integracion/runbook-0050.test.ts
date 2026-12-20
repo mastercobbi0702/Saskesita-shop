@@ -181,6 +181,54 @@ describe("Runbook §0050 y runbook del encendido · texto", () => {
     expect(fila).not.toMatch(/no bloquea/);
     expect(fila).toContain("`productos_sin_pais`");
   });
+
+  // B7 T10: la guía dice cómo corre el script y cierra con la lista de la Etapa B.
+  it("la guía explica el script (plan, la cadena y la reversa) y su ensayo en local", () => {
+    const s = RUNBOOK.slice(RUNBOOK.indexOf("## El script `antes-de-encender.sh`"), RUNBOOK.indexOf("## §0045"));
+    expect(s.length, "falta la sección del script, antes de §0045").toBeGreaterThan(0);
+    for (const t of [
+      "`bash antes-de-encender.sh plan`",
+      "`bash antes-de-encender.sh`",
+      "`bash antes-de-encender.sh reversa`",
+      "`gh pr view fix/antes-de-encender`",
+      "/boletin/baja/00000000-0000-4000-8000-000000000000",
+      "/login?error=auth",
+      "`antes-de-encender-publicada`",
+      "`0043-0044-verificada`",
+      "`funciones.md5`",
+      "`NOT VALID`",
+      "probar-antes-de-encender.sh",
+      "npx supabase db reset --version 0044",
+    ])
+      expect(s, t).toContain(t);
+  });
+
+  it("la lista de la Etapa B trae las compuertas del encendido y las dos lecturas de antes de encender", () => {
+    const desde = RUNBOOK.indexOf("## Etapa B · lo que falta para encender");
+    expect(desde, "falta la lista de la Etapa B").toBeGreaterThan(RUNBOOK.indexOf("## §0050"));
+    const s = RUNBOOK.slice(desde, RUNBOOK.indexOf("\n## ", desde + 1));
+    for (const t of [
+      "`productos_sin_pais`",
+      "`aviso_privacidad`",
+      "`contacto_proveedor`",
+      "`festivos`",
+      "`12-aviso.sql`",
+      "`select public.pendientes_aviso_privacidad();`",
+      "`13-avisame.sql`",
+      "`0036_programar_avisos.sql`",
+      "`bash aplicar-0036.sh encender`",
+      "`0045-verificada`",
+      "`0050-verificada`",
+      "`antes-de-encender-publicada`",
+      "`ENFORCE_2FA=1`",
+      "`suscriptores`",
+    ])
+      expect(s, t).toContain(t);
+    // La cuenta de «Avísame» es la misma consulta de la §0049.
+    const cuenta = "select count(*) from public.avisame a where a.avisado_en is null and public._avisame_comprable(a);";
+    expect(RUNBOOK.slice(RUNBOOK.indexOf("## §0049"), RUNBOOK.indexOf("## §0050"))).toContain(cuenta);
+    expect(s).toContain(cuenta.replace("count(*)", "count(*) as avisame_al_encender"));
+  });
 });
 
 describe.skipIf(!credencialesPresentes())(
