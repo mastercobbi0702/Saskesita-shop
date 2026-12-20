@@ -10,7 +10,8 @@
  * Lo usan `tests/auth.setup.ts`, `tests/helpers/panel-cobro.ts` (la sesión de admin, al
  * importarse y solo en Playwright: en el CI `npm run test:db` corre antes del proyecto setup)
  * y `credencialesPresentes()` de `tests/helpers/entorno.ts`. Las demás variables
- * de la suite están en la cabecera de `playwright.config.ts`.
+ * de la suite están en la cabecera de `playwright.config.ts` (también `PRUEBA_SIMULACION=1`,
+ * que activa el mes simulado de Vitest, B7 T4; sin cuentas QA se salta como las demás).
  *
  * Sin `@playwright/test` a propósito: también lo importan las pruebas de Vitest.
  */

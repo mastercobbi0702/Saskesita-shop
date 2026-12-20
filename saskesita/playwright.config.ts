@@ -45,6 +45,11 @@ if (process.env.PRUEBA_ENCENDIDO === "1" && !process.env.RESEND_API_KEY) {
  *                            corrida se corta, la siguiente lo detecta (node_modules/.cache/suite-encendida.json).
  *                            Las specs que solo valen con la tienda apagada se saltan con
  *                            `test.skip(TIENDA_ENCENDIDA, "<motivo>")` (tests/helpers/entorno.ts).
+ *  - `PRUEBA_SIMULACION=1` → no es de Playwright: activa en Vitest el mes simulado en la base (B7 T4,
+ *                            `tests/integracion/simulacion-mes.test.ts`; `SEMILLA=<n>`, 1 si falta).
+ *                            Lenta y sola: `PRUEBA_SIMULACION=1 SEMILLA=1 npx vitest run --project
+ *                            integracion tests/integracion/simulacion-mes.test.ts`. Si una invariante
+ *                            se rompe, el error dice la semilla y el día para repetirlo igual.
  */
 export default defineConfig({
   testDir: "./tests",
