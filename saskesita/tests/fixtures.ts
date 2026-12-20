@@ -1,4 +1,7 @@
 import { test as base, expect } from "@playwright/test";
+import { Client } from "pg";
+import { fijarConexionCandados, tomarCandadoConfig, type ModoCandado } from "./helpers/candado";
+import { DB_URL } from "./helpers/limpieza";
 
 /**
  * `test`/`expect` extendidos para Saskesita. Importa desde aquí en vez de
@@ -17,8 +20,57 @@ import { test as base, expect } from "@playwright/test";
  *
  * La espera no bloquea el test si la red nunca llega a "idle" (timeout + catch);
  * es solo un margen para que asiente el render.
+ *
+ * B7 T5 · Cada prueba corre con el candado de la configuración global (tarifas, envío gratis,
+ * datos bancarios, categorías del menú; tests/helpers/candado.ts): compartido por omisión y
+ * exclusivo en la spec que la cambia por el panel, con `test.use({ configGlobal: "exclusivo" })`.
+ * Así sus cambios no le caen a media compra a las pruebas de los otros workers. Una conexión
+ * por worker; sin la base local (no hay nada que cuidar) las pruebas corren sin candado.
  */
-export const test = base.extend({
+export const test = base.extend<
+  { configGlobal: ModoCandado; candadoConfig: void },
+  { conexionCandados: Client | null }
+>({
+  configGlobal: ["compartido", { option: true }],
+
+  conexionCandados: [
+    async ({}, usar) => {
+      let c: Client | null = new Client({ connectionString: DB_URL });
+      // Si la base se cae a media corrida, la prueba lo dice al pedir el candado (no tumba al worker).
+      c.on("error", () => {});
+      try {
+        await c.connect();
+      } catch {
+        c = null;
+      }
+      fijarConexionCandados(c);
+      await usar(c);
+      fijarConexionCandados(null);
+      await c?.end().catch(() => {});
+    },
+    { scope: "worker", auto: true },
+  ],
+
+  candadoConfig: [
+    async ({ conexionCandados, configGlobal }, usar) => {
+      if (!conexionCandados) {
+        if (configGlobal === "exclusivo") {
+          throw new Error(`Sin la base local (${DB_URL.replace(/:[^:@/]*@/, ":***@")}) no hay candado de la configuración.`);
+        }
+        await usar();
+        return;
+      }
+      const soltar = await tomarCandadoConfig(conexionCandados, configGlobal);
+      try {
+        await usar();
+      } finally {
+        await soltar();
+      }
+    },
+    // Espera aparte del tiempo de la prueba: el exclusivo espera a la prueba más larga en curso.
+    { auto: true, timeout: 600_000 },
+  ],
+
   page: async ({ page }, usar) => {
     const gotoOriginal = page.goto.bind(page);
     page.goto = async (url, opciones) => {

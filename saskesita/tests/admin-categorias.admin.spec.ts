@@ -1,14 +1,23 @@
+import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { nuevoContexto } from "./helpers/acceso";
+import { aceptarConfirmaciones } from "./helpers/confirmacion";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { consultaPg } from "./helpers/pedido-confiable";
+import { limpiarTodo } from "./helpers/siembra";
 
 /**
  * Pruebas E2E del panel admin · Categorías (/panel/categorias), con sesión de
  * administradora (proyecto `admin`, sesión de `auth.setup.ts`).
  *
- * ⚠️ REGLA DE ORO: NO MUTAR la base de datos. No se crean, guardan ni borran
- * categorías. Se verifica estructura, el listado de las 8 categorías del
- * cliente (semilla de la migración 0023), el estado local del formulario
+ * La primera parte NO muta la base: estructura, el listado de las 8 categorías
+ * del cliente (semilla de la migración 0023), el estado local del formulario
  * (modo edición → Cancelar) y la validación de "nombre vacío", que es 100%
  * de cliente: retorna ANTES de llamar a la Server Action.
+ *
+ * B7 T5 (inv: Panel 8, Barrido 6): la segunda parte SÍ crea y edita una
+ * categoría de la MARCA por la pantalla, la ve en el menú de la tienda y la
+ * borra al final (ver su describe).
  */
 
 /** Las 8 categorías reales del cliente sembradas en la migración 0023. */
@@ -191,5 +200,84 @@ test.describe("Panel · Categorías (/panel/categorias)", () => {
       page.getByRole("heading", { name: "Nueva categoría" }),
     ).toBeVisible();
     await expect(page.getByLabel("Nombre", { exact: true })).toHaveValue("");
+  });
+});
+
+/**
+ * B7 T5 · Crear y editar una categoría por el panel y verla en el menú de la tienda, en la primera
+ * visita (las acciones invalidan `categorias` con `updateTag`). Una categoría activa sale en el
+ * menú de TODAS las páginas: corre con el candado de la configuración exclusivo
+ * (tests/helpers/candado.ts) y al final la borra por el panel, que también invalida el menú. Va al
+ * final del menú (orden 999) para no ser la «primera categoría» que usan otras specs.
+ */
+test.describe("Panel · Categorías · crear y editar, y sale en el menú de la tienda (B7 T5)", () => {
+  test.describe.configure({ mode: "serial" });
+  test.use({ configGlobal: "exclusivo" });
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+
+  const SLUG = `${MARCA}-cat`;
+  const NOMBRE = `${MARCA} Categoría`;
+  const EDITADA = `${MARCA} Categoría editada`;
+  const fila = (page: import("@playwright/test").Page, nombre: string) =>
+    seccionListado(page).getByRole("row").filter({ has: page.getByRole("cell", { name: nombre, exact: true }) });
+
+  test.afterAll(async () => {
+    await limpiarTodo();
+  });
+
+  test("se crea, se edita y el menú de la tienda la muestra; al borrarla sale del menú", async ({ page, browser }) => {
+    test.setTimeout(120_000);
+    const tienda = await (await nuevoContexto(browser)).newPage();
+    const menu = () => tienda.getByRole("navigation", { name: "Categorías" });
+    try {
+      // ——— Crear ———
+      await page.goto("/panel/categorias");
+      await page.getByLabel("Nombre", { exact: true }).fill(NOMBRE);
+      await page.getByLabel("Slug (URL)").fill(SLUG);
+      await page.getByLabel("Ícono (emoji)").fill("🍡");
+      await page.getByLabel("Orden", { exact: true }).fill("999");
+      await page.getByRole("button", { name: "Crear categoría" }).click();
+      await expect(fila(page, NOMBRE)).toBeVisible();
+      await expect(fila(page, NOMBRE).getByText(SLUG, { exact: true })).toBeVisible();
+      await expect(fila(page, NOMBRE).getByText("Activa", { exact: true })).toBeVisible();
+      expect(
+        await consultaPg("select nombre, icono, orden, activo from public.categorias where slug = $1", [SLUG]),
+      ).toEqual([{ nombre: NOMBRE, icono: "🍡", orden: 999, activo: true }]);
+
+      await tienda.goto("/");
+      await expect(menu().getByRole("link", { name: NOMBRE, exact: true })).toHaveAttribute(
+        "href",
+        `/catalogo?categoria=${SLUG}`,
+      );
+
+      // ——— Editar ———
+      await fila(page, NOMBRE).getByRole("button", { name: "Editar", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Editar categoría" })).toBeVisible();
+      await page.getByLabel("Nombre", { exact: true }).fill(EDITADA);
+      await page.getByRole("button", { name: "Guardar cambios" }).click();
+      await expect(fila(page, EDITADA)).toBeVisible();
+      await expect(fila(page, NOMBRE)).toHaveCount(0);
+      expect(await consultaPg("select nombre from public.categorias where slug = $1", [SLUG])).toEqual([
+        { nombre: EDITADA },
+      ]);
+
+      await tienda.goto("/");
+      await expect(menu().getByRole("link", { name: EDITADA, exact: true })).toBeVisible();
+      await expect(menu().getByRole("link", { name: NOMBRE, exact: true })).toHaveCount(0);
+    } finally {
+      // ——— Borrar por el panel: el menú de las demás specs no se queda con ella en la caché ———
+      await aceptarConfirmaciones(page);
+      await page.goto("/panel/categorias");
+      const restante = seccionListado(page)
+        .getByRole("row")
+        .filter({ has: page.getByText(SLUG, { exact: true }) });
+      if ((await restante.count()) > 0) {
+        await restante.getByRole("button", { name: "Borrar", exact: true }).click();
+        await expect(restante).toHaveCount(0);
+      }
+      await tienda.goto("/");
+      await expect(menu().locator(`a[href="/catalogo?categoria=${SLUG}"]`)).toHaveCount(0);
+      await tienda.context().close();
+    }
   });
 });

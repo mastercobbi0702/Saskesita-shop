@@ -6,6 +6,7 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { conCandadoConfig } from "./helpers/candado";
 import { credencialesPresentes } from "./helpers/entorno";
 import { consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
 import { limpiarTodo } from "./helpers/siembra";
@@ -17,22 +18,28 @@ test.describe("E2E · «Mi pedido» con vida", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
   let previo: unknown = null;
 
+  // B7 T5: con el candado de la configuración (tests/helpers/candado.ts): config-dinero.dinero.spec.ts
+  // cambia la CLABE por el panel y no debe toparse con estas escrituras a media prueba.
   test.beforeAll(async () => {
-    previo =
-      (await consultaPg<{ valor: unknown }>("select valor from public.configuracion where clave = 'datos_bancarios'"))[0]
-        ?.valor ?? null;
-    await consultaPg(
-      `insert into public.configuracion (clave, valor) values ('datos_bancarios', $1::jsonb)
-       on conflict (clave) do update set valor = excluded.valor`,
-      [JSON.stringify({ banco: "Banco de prueba", clabe: CLABE_PRUEBA, titular: "Titular de prueba" })],
-    );
+    await conCandadoConfig(async () => {
+      previo =
+        (await consultaPg<{ valor: unknown }>("select valor from public.configuracion where clave = 'datos_bancarios'"))[0]
+          ?.valor ?? null;
+      await consultaPg(
+        `insert into public.configuracion (clave, valor) values ('datos_bancarios', $1::jsonb)
+         on conflict (clave) do update set valor = excluded.valor`,
+        [JSON.stringify({ banco: "Banco de prueba", clabe: CLABE_PRUEBA, titular: "Titular de prueba" })],
+      );
+    });
   });
   test.afterAll(async () => {
-    if (previo === null) await consultaPg("delete from public.configuracion where clave = 'datos_bancarios'");
-    else
-      await consultaPg("update public.configuracion set valor = $1::jsonb where clave = 'datos_bancarios'", [
-        JSON.stringify(previo),
-      ]);
+    await conCandadoConfig(async () => {
+      if (previo === null) await consultaPg("delete from public.configuracion where clave = 'datos_bancarios'");
+      else
+        await consultaPg("update public.configuracion set valor = $1::jsonb where clave = 'datos_bancarios'", [
+          JSON.stringify(previo),
+        ]);
+    });
     await limpiarTodo();
   });
 

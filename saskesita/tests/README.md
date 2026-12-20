@@ -41,13 +41,15 @@ Si no hay credenciales, esas suites se **saltan** de forma elegante (el CI rápi
 - Cada corrida usa una **`MARCA`** única (ver `helpers/entorno.ts`). Productos, usuarios y pedidos de prueba la llevan en su nombre/slug/email.
 - La limpieza (`helpers/limpieza.ts`) borra **solo** lo de la `MARCA`, usando una conexión directa de Postgres con `session_replication_role = 'replica'` para poder borrar incluso los registros legales que la migración `0017` protege con triggers de inmutabilidad.
 - Los usuarios se crean con la **Admin API** de Auth (email confirmado); el trigger `trg_crear_cliente` genera su fila en `clientes`.
+- **La configuración global se comparte entre los workers** (B7 T5). Cada prueba E2E toma un candado consultivo de Postgres sobre ella (`tests/fixtures.ts`, `helpers/candado.ts`). Por omisión lo toma **compartido**, y la prueba que cambia la tarifa de Estafeta, el umbral de envío gratis, los datos bancarios o las categorías del menú lo toma **exclusivo** con `test.use({ configGlobal: "exclusivo" })`. Esa prueba espera a que terminen las demás que están corriendo, y las nuevas esperan a que ella devuelva lo que había. Los helpers que escriben la configuración desde un `beforeAll` (`asegurarConfig()`, los datos bancarios de `mi-pedido-vida`) la envuelven en `conCandadoConfig()`, que usa la misma conexión del worker.
 
 ## Helpers (`tests/helpers/`)
 
 - `entorno.ts` — carga de `.env.local`/`.env.test.local`, detección de credenciales y `MARCA`.
 - `clientes.ts` — `admin()` (service_role), `anonimo()` (anon), `crearUsuario()` / `crearAdmin()` con sesión iniciada.
 - `siembra.ts` — `crearVariante()`, `asegurarConfig()`, `payloadPedido()`, `inventarioDe()`, `pagoDePedido()`, `limpiarTodo()`.
-- `limpieza.ts` — borrado por `MARCA` robusto frente a triggers/inmutabilidad.
+- `limpieza.ts` — borrado por `MARCA` robusto frente a triggers/inmutabilidad (los cupones, sin importar mayúsculas, porque el panel los guarda en MAYÚSCULAS).
+- `candado.ts` — `tomarCandado()` para dos specs que cambian la misma fila global (el destacado del héroe, B7 T1), y `tomarCandadoConfig()` / `conCandadoConfig()` para el candado de la configuración global de las E2E.
 - `setup-ws.ts` — polyfill de `WebSocket` (`ws`) para `@supabase/supabase-js` en Node < 22.
 - `crear-pedido.ts` — `crearPedidoComoTienda()`: llama `crear_pedido` como la tienda web (service role con `auth_uid`), porque con la tienda encendida anon y authenticated ya no la ejecutan (B7 T2).
 - `checkout.ts` — `marcarCasillasLegales(page)`: con la tienda encendida marca las casillas de términos, privacidad y pena de preventa antes de «Confirmar»; con la tienda apagada comprueba que no aparecen.

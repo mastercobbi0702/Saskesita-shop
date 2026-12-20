@@ -1,7 +1,8 @@
 /**
  * B5 T13 (5) · La limpieza por MARCA también borra los cupones de prueba (código `MARCA-…`), también
  * el que ya usó un pedido de prueba. Antes `bonificacion-aparte.test.ts` dejaba un `MARCA-b18b` por
- * corrida en la base local. Los cupones de otra marca no se tocan.
+ * corrida en la base local. Los cupones de otra marca no se tocan. B7 T5: el panel guarda el código
+ * en mayúsculas (`QA0…-CRUD` de admin-cupones.admin.spec.ts) y también se borra.
  *
  * Se SALTA si no hay credenciales (CI sin Docker).
  */
@@ -51,5 +52,22 @@ describe.skipIf(!HAY_DB)(
         await DB.from("cupones").delete().eq("codigo", ajeno);
       }
     }, 120_000);
+
+    it("B7 T5: también el que el panel guardó en MAYÚSCULAS (el código de la MARCA es minúsculas)", async () => {
+      const delPanel = `${MARCA}-panel`.toUpperCase();
+      const { error } = await DB.from("cupones").insert({
+        codigo: delPanel,
+        tipo: "monto",
+        valor: 50,
+        activo: true,
+        minimo_compra: 0,
+        usos_maximos: null,
+        usos_actuales: 0,
+        expira_en: null,
+      });
+      expect(error, error?.message).toBeNull();
+      await limpiarPorMarca();
+      expect(await cupones([delPanel])).toEqual([]);
+    }, 60_000);
   },
 );

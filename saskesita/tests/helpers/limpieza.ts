@@ -111,7 +111,8 @@ export async function limpiarPorMarca(): Promise<void> {
     `delete from public.pedido_items where pedido_id in ${pe}`,
     `delete from public.pedidos where email like $1 or cliente_id in ${cl}`,
     // B5 T13 (5): los cupones de prueba (código «MARCA-…»), ya sin los pedidos que los usaron.
-    `delete from public.cupones where codigo like $1`,
+    // B7 T5: sin importar mayúsculas, porque el panel guarda el código en MAYÚSCULAS.
+    `delete from public.cupones where upper(codigo) like upper($1)`,
     // Fase 4 · «Avísame»: sus avisos no cuelgan de un pedido; se borran por la suscripción.
     `delete from public.avisos where tipo = 'avisame_disponible' and datos->>'avisame_id' in
         (select id::text from public.avisame where email like $1 or variante_id in ${va}

@@ -3,6 +3,7 @@
  * Todo lo creado lleva la `MARCA` de la corrida para poder borrarlo después.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { conCandadoConfig } from "./candado";
 import { admin } from "./clientes";
 import { MARCA } from "./entorno";
 import { limpiarPorMarca } from "./limpieza";
@@ -134,22 +135,26 @@ export async function inventarioDe(
  * para que las aserciones de totales sean deterministas independientemente del
  * seed. Tarifas alineadas al T&C oficial (igual que el seed y producción):
  * estafeta 200 / fedex 250 / correos 100; gratis a partir de 5000.
+ * B7 T5: con el candado de la configuración (tests/helpers/candado.ts), para no
+ * pisar a media prueba a config-dinero.dinero.spec.ts, que las cambia por el panel.
  */
 export async function asegurarConfig(): Promise<void> {
-  const a = admin();
-  await a.from("configuracion").upsert(
-    {
-      clave: "tarifas_envio",
-      valor: { estafeta: 200, fedex: 250, correos: 100 },
-    },
-    { onConflict: "clave" },
-  );
-  await a
-    .from("configuracion")
-    .upsert(
-      { clave: "umbral_envio_gratis", valor: { monto: 5000 } },
+  await conCandadoConfig(async () => {
+    const a = admin();
+    await a.from("configuracion").upsert(
+      {
+        clave: "tarifas_envio",
+        valor: { estafeta: 200, fedex: 250, correos: 100 },
+      },
       { onConflict: "clave" },
     );
+    await a
+      .from("configuracion")
+      .upsert(
+        { clave: "umbral_envio_gratis", valor: { monto: 5000 } },
+        { onConflict: "clave" },
+      );
+  });
 }
 
 /** Construye un payload de checkout válido para `crear_pedido`. */
