@@ -2,11 +2,10 @@
  * Sección 3 §3 y §5 · «Mi pedido» con vida: encabezado con fondo que respira
  * y la mascota «Anotando», el paso en curso palpita, «Subir comprobante» late
  * y la CLABE, el monto y el concepto se copian con un toque. Cambia
- * `datos_bancarios` de la base local y lo regresa al final.
+ * `datos_bancarios` de la base local y lo regresa al terminar cada prueba.
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
-import { conCandadoConfig } from "./helpers/candado";
 import { credencialesPresentes } from "./helpers/entorno";
 import { consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
 import { limpiarTodo } from "./helpers/siembra";
@@ -14,32 +13,35 @@ import { limpiarTodo } from "./helpers/siembra";
 // Marcador de prueba (el mismo de los planes de 3g); no es una cuenta real.
 const CLABE_PRUEBA = "012180001234567890";
 
+// B7 T5: `datos_bancarios` es global. Con `fullyParallel`, las dos pruebas caían en workers
+// distintos y cada uno corría su beforeAll y su afterAll: el segundo respaldaba los datos de prueba
+// que había puesto el primero y los devolvía al final, y la base se quedaba con ellos. Ahora cada
+// prueba los pone y los devuelve con el candado de la configuración EXCLUSIVO (tests/fixtures.ts),
+// que cubre el beforeEach y el afterEach: nadie más los lee ni los cambia a media prueba.
+test.use({ configGlobal: "exclusivo" });
+
 test.describe("E2E · «Mi pedido» con vida", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
   let previo: unknown = null;
 
-  // B7 T5: con el candado de la configuración (tests/helpers/candado.ts): config-dinero.dinero.spec.ts
-  // cambia la CLABE por el panel y no debe toparse con estas escrituras a media prueba.
-  test.beforeAll(async () => {
-    await conCandadoConfig(async () => {
-      previo =
-        (await consultaPg<{ valor: unknown }>("select valor from public.configuracion where clave = 'datos_bancarios'"))[0]
-          ?.valor ?? null;
-      await consultaPg(
-        `insert into public.configuracion (clave, valor) values ('datos_bancarios', $1::jsonb)
-         on conflict (clave) do update set valor = excluded.valor`,
-        [JSON.stringify({ banco: "Banco de prueba", clabe: CLABE_PRUEBA, titular: "Titular de prueba" })],
-      );
-    });
+  test.beforeEach(async () => {
+    previo =
+      (await consultaPg<{ valor: unknown }>("select valor from public.configuracion where clave = 'datos_bancarios'"))[0]
+        ?.valor ?? null;
+    await consultaPg(
+      `insert into public.configuracion (clave, valor) values ('datos_bancarios', $1::jsonb)
+       on conflict (clave) do update set valor = excluded.valor`,
+      [JSON.stringify({ banco: "Banco de prueba", clabe: CLABE_PRUEBA, titular: "Titular de prueba" })],
+    );
+  });
+  test.afterEach(async () => {
+    if (previo === null) await consultaPg("delete from public.configuracion where clave = 'datos_bancarios'");
+    else
+      await consultaPg("update public.configuracion set valor = $1::jsonb where clave = 'datos_bancarios'", [
+        JSON.stringify(previo),
+      ]);
   });
   test.afterAll(async () => {
-    await conCandadoConfig(async () => {
-      if (previo === null) await consultaPg("delete from public.configuracion where clave = 'datos_bancarios'");
-      else
-        await consultaPg("update public.configuracion set valor = $1::jsonb where clave = 'datos_bancarios'", [
-          JSON.stringify(previo),
-        ]);
-    });
     await limpiarTodo();
   });
 
