@@ -18,9 +18,18 @@
 --     baja_avisame (0039).
 --   Las políticas de `suscriptores` (solo la administradora lee y borra) y los
 --   revokes de la tabla ya están en la 0045 §1b: aquí no se repiten.
+-- - §2 · Compuerta del Aviso de privacidad (T7; D/H07, E/P-14, D9 y D10):
+--   pendientes_aviso_privacidad(p_respaldo_con_datos), nueva y de solo lectura,
+--   dice qué le falta al aviso publicado (`legal_aviso_privacidad`) para
+--   encender: que exista (sin él la tienda muestra el aviso viejo, que dice que
+--   no hay cookies y promete «Backups»), que no tenga corchetes del borrador,
+--   que diga «Vigente desde el {fecha}» con la fecha que citan los Términos
+--   vigentes (cláusula 15.1) y que no prometa copias de seguridad mientras el
+--   respaldo con datos no exista (#83). La usan supabase/snippets/0036_activar.sql
+--   (compuerta `aviso_privacidad`) y /panel/legales.
 -- Redefine (desde su definición vigente, copiada completa): suscribir_boletin
--- (0024). Nuevas: baja_boletin. Usa sin redefinir: _solo_servidor (0036).
--- version_esquema() sigue en 36.
+-- (0024). Nuevas: baja_boletin y pendientes_aviso_privacidad. Usa sin
+-- redefinir: _solo_servidor y _config (0036). version_esquema() sigue en 36.
 --
 -- Al agregar la columna con `default gen_random_uuid()` (volátil), Postgres
 -- reescribe la tabla y cada fila existente recibe su propio token.
@@ -99,6 +108,72 @@ end;
 $$;
 revoke all on function public.baja_boletin(uuid) from public, anon, authenticated;
 grant execute on function public.baja_boletin(uuid) to service_role;
+
+-- ── §2 · Compuerta del Aviso de privacidad (B6 T7) ──────────────────────────
+
+-- Qué le falta al Aviso de privacidad publicado para encender la tienda. Devuelve
+-- '{}' si está listo; cada falta lleva el prefijo `aviso_privacidad: ` (así la
+-- junta 0036_activar.sql con las demás). Con p_respaldo_con_datos => true deja
+-- pasar la línea de copias de seguridad (D10: cuando el #83 esté activo).
+-- Los corchetes se revisan con el mismo criterio que los Términos en el encendido
+-- y que pendientesDelBorrador (src/lib/config/fase3.ts). La fecha se compara con
+-- mayúsculas y espacios normalizados (un salto de línea no la cambia).
+create or replace function public.pendientes_aviso_privacidad(p_respaldo_con_datos boolean default false)
+returns text[]
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  -- Sin espacios ni saltos de línea en las orillas: un aviso de puros blancos no está publicado.
+  v_aviso    text := btrim(coalesce(public._config('legal_aviso_privacidad') ->> 'contenido', ''), E' \t\r\n');
+  v_terminos text;
+  v_fecha    text;
+  v_pend     text;
+  v_faltan   text[] := '{}';
+begin
+  if v_aviso = '' then
+    return array['aviso_privacidad: falta publicarlo en /panel/legales (sin él la tienda muestra el aviso viejo)'];
+  end if;
+
+  select m[1] into v_pend
+    from regexp_matches(v_aviso, '\[[^\]\n]{1,200}\]?', 'g') as m
+   where m[1] ~ '[A-ZÁÉÍÓÚÜÑ]{3,}'
+      or m[1] ~* 'abogad|dueñ|variante|validar|b[oó]rr|se quita|criterio'
+   limit 1;
+  if v_pend is not null then
+    v_faltan := array_append(v_faltan, 'aviso_privacidad: tiene texto entre corchetes pendiente: ' || left(v_pend, 60));
+  end if;
+
+  -- Los Términos vigentes: mismo orden que la compuerta `terminos` de 0036_activar.sql.
+  select t.texto into v_terminos
+    from public.terminos_versiones t
+   order by t.publicado_en desc, string_to_array(t.version, '.')::int[] desc
+   limit 1;
+  -- Cláusula 15.1: «…conforme a nuestro Aviso de privacidad, versión del 15 de enero de 2027.»
+  v_fecha := substring(regexp_replace(lower(coalesce(v_terminos, '')), '\s+', ' ', 'g')
+                       from 'aviso de privacidad,? versión del ([0-9]{1,2} de [a-z]+ de [0-9]{4})');
+  if v_fecha is null then
+    v_faltan := array_append(v_faltan, 'aviso_privacidad: los Términos vigentes no citan su fecha (cláusula 15.1)');
+  elsif strpos(regexp_replace(lower(v_aviso), '\s+', ' ', 'g'), 'vigente desde el ' || v_fecha) = 0 then
+    v_faltan := array_append(v_faltan,
+      'aviso_privacidad: debe decir «Vigente desde el ' || v_fecha || '», la fecha que citan los Términos');
+  end if;
+
+  -- E/P-14: «un documento que lo respalde» no es un respaldo (\m y \M: palabra completa).
+  if not coalesce(p_respaldo_con_datos, false)
+     and v_aviso ~* '\mcopias? de seguridad\M|\mbackups?\M|\mrespaldos?\M' then
+    v_faltan := array_append(v_faltan,
+      'aviso_privacidad: promete copias de seguridad y el respaldo con datos todavía no existe (#83)');
+  end if;
+
+  return v_faltan;
+end;
+$$;
+-- La lee /panel/legales con la sesión de la administradora; el anónimo no.
+revoke all on function public.pendientes_aviso_privacidad(boolean) from public, anon, authenticated, service_role;
+grant execute on function public.pendientes_aviso_privacidad(boolean) to authenticated, service_role;
 
 notify pgrst, 'reload schema';
 commit;

@@ -2,8 +2,11 @@
 --
 -- Quién y cuándo: la usuaria, en el SQL Editor de producción, en el Paso 5 del runbook
 -- docs/runbooks/0036-pedido-confiable.md. Antes: la tienda nueva en línea (/api/health con
--- "esquema": 36), las dos pruebas de correo enviadas y la versión de Términos publicada en
--- /panel/legales, el mismo día que el Aviso de privacidad actualizado.
+-- "esquema": 36), las dos pruebas de correo enviadas, la versión de Términos publicada en
+-- /panel/legales y, el mismo día, el Aviso de privacidad nuevo publicado ahí mismo: con
+-- «Vigente desde el <la fecha que citan los Términos en la cláusula 15.1>», sin corchetes y
+-- sin la línea de copias de seguridad (compuerta aviso_privacidad, que pide la 0050). El correo
+-- y el WhatsApp de Configuración → Contacto, iguales a los del proveedor (contacto_proveedor).
 --
 -- Qué hace, en UN bloque (o todo o nada):
 --   1. Revisa las compuertas. Si falta algo, aborta con «ENCENDIDO_BLOQUEADO: …» y la lista
@@ -27,6 +30,7 @@ declare
   v_v      jsonb;
   v_n      int;
   v_jobs   text[];
+  v_dif    text[] := '{}';
   v_texto  text;
   v_pend   text;
   v_activa boolean;
@@ -107,6 +111,26 @@ begin
     v_faltan := array_append(v_faltan, 'productos_sin_pais: ' || v_n || ' (Productos → país de origen)');
   end if;
 
+  -- D/H05: los Términos y el Aviso citan el correo y el teléfono del proveedor; Contacto (pie,
+  -- página de contacto, botones de WhatsApp y correos) debe dar los mismos. El WhatsApp lleva la
+  -- lada (52) para wa.me: se comparan sus últimos 10 dígitos. Con el proveedor incompleto ya
+  -- falta `proveedor` y esta no se revisa (una sola falla, una sola falta).
+  if public._proveedor_completo(public._config('proveedor')) then
+    v_v := coalesce(public._config('contacto'), '{}'::jsonb);
+    if lower(btrim(coalesce(v_v ->> 'email', '')))
+       is distinct from lower(btrim(coalesce(public._config('proveedor') ->> 'correo', ''))) then
+      v_dif := array_append(v_dif, 'el correo de Contacto no es el del proveedor');
+    end if;
+    if right(regexp_replace(coalesce(v_v ->> 'whatsapp', ''), '[^0-9]', '', 'g'), 10)
+       is distinct from regexp_replace(coalesce(public._config('proveedor') ->> 'telefono', ''), '[^0-9]', '', 'g') then
+      v_dif := array_append(v_dif, 'el WhatsApp de Contacto no es el teléfono del proveedor');
+    end if;
+    if cardinality(v_dif) > 0 then
+      v_faltan := array_append(v_faltan, 'contacto_proveedor: ' || array_to_string(v_dif, ' y ')
+                                         || ' (Configuración → Contacto)');
+    end if;
+  end if;
+
   select t.texto into v_texto
     from public.terminos_versiones t
    order by t.publicado_en desc, string_to_array(t.version, '.')::int[] desc
@@ -123,6 +147,17 @@ begin
     v_faltan := array_append(v_faltan, 'terminos (publica la versión revisada por el abogado en /panel/legales)');
   elsif v_pend is not null then
     v_faltan := array_append(v_faltan, 'terminos con texto entre corchetes pendiente: ' || left(v_pend, 60));
+  end if;
+
+  -- D/H07 (B6 T7): el Aviso de privacidad publicado, sin corchetes, con la fecha que citan los
+  -- Términos (cláusula 15.1) y sin prometer copias de seguridad (E/P-14). Solo con Términos
+  -- listos: la fecha sale de ellos (una sola falla, una sola falta).
+  if v_texto is not null and v_pend is null then
+    if to_regprocedure('public.pendientes_aviso_privacidad(boolean)') is null then
+      v_faltan := array_append(v_faltan, 'aviso_privacidad: falta aplicar la migración 0050');
+    else
+      v_faltan := v_faltan || public.pendientes_aviso_privacidad(false);
+    end if;
   end if;
 
   if cardinality(v_faltan) > 0 then

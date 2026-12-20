@@ -32,6 +32,10 @@ const CLAVES = [
   "datos_bancarios",
   // El encendido borra textos_legales.politica_preventa y la desactivación no lo devuelve.
   "textos_legales",
+  // prepararCompuertas los siembra (B6 T7): el correo y el WhatsApp iguales al proveedor (D/H05)
+  // y el Aviso de privacidad publicado. Si el aviso no existía, el apagado lo borra.
+  "contacto",
+  "legal_aviso_privacidad",
 ];
 const VERSION_ENSAYO = "0.0";
 const PRUEBA_ENSAYO = "prueba:ensayo-0036-";
@@ -125,6 +129,11 @@ describe.skipIf(!credencialesPresentes() || FASE !== "desactivar")("Ensayo · ap
       for (const { clave, valor } of r.config) {
         await c.query("update public.configuracion set valor = $2::jsonb where clave = $1", [clave, JSON.stringify(valor)]);
       }
+      // Las claves que el ensayo creó (no estaban en el respaldo) se borran.
+      await c.query("delete from public.configuracion where clave = any($1) and not (clave = any($2))", [
+        CLAVES,
+        r.config.map((x) => x.clave),
+      ]);
       await c.query("update public.productos set fecha_estimada_llegada = null where id = any($1::uuid[])", [
         r.productosSinFecha,
       ]);

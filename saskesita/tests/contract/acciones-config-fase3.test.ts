@@ -188,6 +188,32 @@ describe("guardarConfigAction", () => {
   });
 });
 
+// B6 T7 (D11): en el panel, guardar el Aviso de privacidad es publicarlo; con corchetes del borrador no se guarda.
+describe("guardarConfigAction · Aviso de privacidad", () => {
+  it("con corchetes del borrador no se publica ni llega a la BD", async () => {
+    const { upsert } = sesion({ legal_aviso_privacidad: { contenido: "Aviso anterior." } });
+    expect(
+      await guardarConfigAction("legal_aviso_privacidad", { contenido: "Vigente desde el [FECHA DEL AVISO]" }),
+    ).toEqual({
+      ok: false,
+      error: "Antes de publicar, llena o borra lo que está entre corchetes: [FECHA DEL AVISO]",
+    });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("sin corchetes se publica e invalida legales", async () => {
+    const { upsert } = sesion({ legal_aviso_privacidad: { contenido: "Aviso anterior." } });
+    bitacora();
+    const contenido = "Vigente desde el 15 de enero de 2027 · Versión 1\n\nLee los [Términos](/legal/terminos).";
+    expect(await guardarConfigAction("legal_aviso_privacidad", { contenido })).toEqual({ ok: true });
+    expect(upsert).toHaveBeenCalledWith(
+      { clave: "legal_aviso_privacidad", valor: { contenido } },
+      { onConflict: "clave" },
+    );
+    expect(m.updateTag).toHaveBeenCalledWith("legales");
+  });
+});
+
 describe("reglas legales, pruebas de correo y días inhábiles", () => {
   it("las reglas legales escriben sus cuatro claves; una regla inválida no escribe nada", async () => {
     const { upsert } = sesion({ plazos: { transferencia_horas: 48 } });

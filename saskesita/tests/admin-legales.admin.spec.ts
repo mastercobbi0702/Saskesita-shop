@@ -43,6 +43,18 @@ test.describe("Panel · Legales (/panel/legales)", () => {
     }
   });
 
+  // B6 T7: arriba del editor del aviso, la revisión del encendido (pendientes_aviso_privacidad).
+  // Con la sesión de la administradora la lectura funciona: nunca «No se pudo revisar».
+  test("muestra lo que le falta al Aviso de privacidad para encender", async ({ page }) => {
+    const main = page.getByRole("main");
+    await expect(
+      main.getByText(
+        /^(Antes de encender la tienda, el Aviso de privacidad necesita:|Aviso de privacidad listo para encender la tienda ✓)$/,
+      ),
+    ).toBeVisible();
+    await expect(main.getByText("No se pudo revisar el Aviso de privacidad")).toHaveCount(0);
+  });
+
   test("cada editor enlaza a su página pública", async ({ page }) => {
     const main = page.getByRole("main");
 

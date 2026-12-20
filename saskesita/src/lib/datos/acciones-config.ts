@@ -203,6 +203,17 @@ function validarValorConfig(
           error: `El contenido supera el máximo de ${LONGITUD_MAX_CONTENIDO_LEGAL.toLocaleString("es-MX")} caracteres.`,
         };
       }
+      // B6 T7 (D11): guardar el Aviso de privacidad es publicarlo, así que no se publica
+      // con los corchetes del borrador; mismo mensaje que publicarTerminosAction.
+      if (clave === "legal_aviso_privacidad") {
+        const pendientes = pendientesDelBorrador(contenido);
+        if (pendientes.length > 0) {
+          return {
+            ok: false,
+            error: `Antes de publicar, llena o borra lo que está entre corchetes: ${pendientes.slice(0, 5).join(" · ")}`,
+          };
+        }
+      }
       return { ok: true, valor: { contenido } };
     }
 

@@ -30,7 +30,13 @@ const TIEMPOS = {
   acapulco: "de 1 a 3 días hábiles",
 };
 const TARIFAS_4 = { estafeta: 260, fedex: 320, correos: 150 };
-export const TEXTO_TERMINOS = "Términos de prueba del encendido, sin pendientes.";
+// Cláusula 15.1: los Términos citan el Aviso de privacidad por su fecha (compuerta aviso_privacidad, B6 T7).
+export const TEXTO_TERMINOS =
+  "Términos de prueba del encendido, sin pendientes. " +
+  "Tratamos tus datos conforme a nuestro Aviso de privacidad, versión del 15 de enero de 2027.";
+export const AVISO_PRUEBA = "Aviso de prueba. Vigente desde el 15 de enero de 2027 · Versión 1";
+/** Contacto igual al proveedor (compuerta contacto_proveedor, D/H05): mismo correo y mismo número. */
+export const CONTACTO_PRUEBA = { email: PROVEEDOR_PRUEBA.correo, whatsapp: `+52 ${PROVEEDOR_PRUEBA.telefono}` };
 
 const SASKESITA = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -57,6 +63,18 @@ export async function prepararCompuertas(
   const fijar = (k: string, v: unknown) =>
     c.query("update public.configuracion set valor = $2::jsonb where clave = $1", [k, JSON.stringify(v)]);
   await fijar("proveedor", PROVEEDOR_PRUEBA);
+  // D/H05: el correo y el WhatsApp de Contacto son los del proveedor (los demás campos se quedan).
+  await c.query(
+    `insert into public.configuracion (clave, valor) values ('contacto', $1::jsonb)
+     on conflict (clave) do update set valor = public.configuracion.valor || excluded.valor`,
+    [JSON.stringify(CONTACTO_PRUEBA)],
+  );
+  // B6 T7: el Aviso de privacidad publicado, con la fecha que citan los Términos (TEXTO_TERMINOS).
+  await c.query(
+    `insert into public.configuracion (clave, valor) values ('legal_aviso_privacidad', $1::jsonb)
+     on conflict (clave) do update set valor = excluded.valor`,
+    [JSON.stringify({ contenido: AVISO_PRUEBA })],
+  );
   await fijar("tiempos_entrega", TIEMPOS);
   await fijar("tarifas_envio_desde_4", TARIFAS_4);
   await c.query(

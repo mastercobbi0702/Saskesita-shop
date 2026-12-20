@@ -2994,6 +2994,10 @@ export type Database = {
         Args: { p_auth_uid: string; p_numero: string; p_token: string }
         Returns: Json
       }
+      pendientes_aviso_privacidad: {
+        Args: { p_respaldo_con_datos?: boolean }
+        Returns: string[]
+      }
       preventa_resumen: {
         Args: { p_producto_ids: string[] }
         Returns: {
