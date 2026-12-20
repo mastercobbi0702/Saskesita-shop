@@ -494,10 +494,13 @@ export async function actualizarProductoAction(
   }
 
   // 2) Determinar qué variantes hay que borrar (existían y ya no se enviaron).
+  // B7 T5: solo entre las activas, que son las que carga el editor; las ya
+  // retiradas (C-011, abajo) no se vuelven a tocar.
   const { data: existentes, error: errExist } = await supabase
     .from("variantes")
     .select("id")
-    .eq("producto_id", id);
+    .eq("producto_id", id)
+    .eq("activo", true);
 
   if (errExist) {
     return { ok: false, error: "No se pudieron leer las variantes actuales." };

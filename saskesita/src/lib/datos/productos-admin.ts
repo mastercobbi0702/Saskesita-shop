@@ -145,6 +145,7 @@ interface ProductoEdicionRow {
         precio_override: number | null;
         detalles_empaque: string | null;
         creado_en: string;
+        activo: boolean;
         inventario: { stock_actual: number } | null;
       }[]
     | null;
@@ -153,6 +154,9 @@ interface ProductoEdicionRow {
 /**
  * Carga un producto con sus variantes y el stock de cada una. Devuelve `null`
  * si no existe. Las variantes salen en orden de creación (estable con el alta).
+ * B7 T5: solo las activas. Una retirada (la dueña la quitó y ya había vendido:
+ * C-011 la desactiva en vez de borrarla) ya no se vende; antes volvía al editor
+ * como cualquier otra y parecía que «Quitar variante» no había funcionado.
  */
 export async function obtenerProductoParaEditar(
   id: string,
@@ -167,7 +171,7 @@ export async function obtenerProductoParaEditar(
           "anticipo_minimo_monto, fecha_estimada_llegada, pais_origen, " +
           "preventa_cierre_en, preventa_cupo, preventa_limite_por_persona, preventa_cancelada_en, imagenes, " +
           "fabricante_id, franquicia_id, escala, altura_cm, material, " +
-          "variantes(id, talla, color, sku, precio_override, detalles_empaque, creado_en, inventario(stock_actual))",
+          "variantes(id, talla, color, sku, precio_override, detalles_empaque, creado_en, activo, inventario(stock_actual))",
       )
       .eq("id", id)
       .maybeSingle(),
@@ -179,7 +183,7 @@ export async function obtenerProductoParaEditar(
   const fila = data as unknown as ProductoEdicionRow;
 
   const variantes: VarianteParaEditar[] = (fila.variantes ?? [])
-    .slice()
+    .filter((v) => v.activo)
     .sort((a, b) => a.creado_en.localeCompare(b.creado_en))
     .map((v) => ({
       id: v.id,
