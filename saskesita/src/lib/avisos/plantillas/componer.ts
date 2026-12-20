@@ -285,7 +285,13 @@ export function lineasDevolucion(r: Render): string[] {
     } else if (c.estado === "credito_emitido") {
       const vale = c.saldo_expira_en ? `vale hasta el ${dia(c.saldo_expira_en)}` : "no caduca";
       lineas.push(`Ya te devolvimos ${pesos(c.monto_credito ?? c.monto_base)} ${deQue(c)} como saldo a favor; ${vale}.`);
-    } else if (c.estado === "por_transferir" || c.estado === "credito_pendiente_cuenta") {
+    } else if (c.estado === "credito_pendiente_cuenta") {
+      // B7 T3: sin cuenta no le llega otro correo (la premisa descarta su compensacion_ofrecida, 0047
+      // §6): aquí mismo le decimos cómo reclamarlo, como el aviso de la preventa vencida.
+      lineas.push(
+        `Te devolvemos ${pesos(c.monto_credito ?? c.monto_base)} ${deQue(c)} como saldo a favor. Para usarlo, crea una cuenta con el correo de este pedido y reclámalo en «Mi pedido».`,
+      );
+    } else if (c.estado === "por_transferir") {
       lineas.push(`Ya registramos cómo quieres recibir ${pesos(c.monto_base)} ${deQue(c)}; te escribimos aparte con los detalles.`);
     }
   }

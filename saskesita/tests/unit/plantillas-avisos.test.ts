@@ -986,6 +986,26 @@ describe("B4-bis T17 · correos de postventa que dicen lo que de verdad pasó", 
     );
   });
 
+  // B7 T3 (simulación): a la invitada a la que la tienda le registró saldo a favor (cancelar_pedido_panel,
+  // destino credito) no le llega otro correo: su compensacion_ofrecida la descarta la premisa (0047 §6,
+  // solo esperando_eleccion). El correo de la cancelación le dice cómo reclamarlo; «te escribimos aparte»
+  // queda para el reembolso registrado, que sí tiene su correo (reembolso_registrado).
+  it("lineasDevolucion: el saldo a favor sin cuenta dice cómo reclamarlo, no «te escribimos aparte»", () => {
+    const t = (c: Record<string, unknown>) =>
+      PLANTILLAS.cancelado(
+        { ...renderCompleto({ tipo: "cancelado" }), saldos_devueltos: [], compensaciones: [comp({ causa: "cancelacion_con_pago", ...c })] },
+        SITIO,
+      ).parrafos.join("\n");
+    const pendiente = t({ estado: "credito_pendiente_cuenta", monto_base: 720, monto_credito: 720 });
+    expect(pendiente).toContain(
+      "Te devolvemos $720.00 de lo que pagaste como saldo a favor. Para usarlo, crea una cuenta con el correo de este pedido y reclámalo en «Mi pedido».",
+    );
+    expect(pendiente).not.toContain("te escribimos aparte");
+    expect(t({ estado: "por_transferir", monto_base: 100, monto_transferir: 100 })).toContain(
+      "Ya registramos cómo quieres recibir $100.00 de lo que pagaste; te escribimos aparte con los detalles.",
+    );
+  });
+
   // n.º 4 (T6): una explicación que ya termina en «?», «!» o «…» no lleva otro punto.
   it("no_procede y el motivo del daño no le agregan punto a «?», «!» ni «…»", () => {
     const rechazo = (explicacion: string) => {
