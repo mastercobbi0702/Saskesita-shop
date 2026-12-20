@@ -102,6 +102,9 @@ export function EleccionCompensacion({
             textoBoton="Pasar el saldo a favor a mi cuenta"
             textoConfirmar="Confirmar"
             listo="Listo: el saldo a favor ya está en tu cuenta."
+            // B7 T5: ya reclamado queda en `credito_emitido` y esta tarjeta no sale en la recarga;
+            // sin recargar, el «Listo» se queda a la vista (como «¿Prefieres saldo a favor?»).
+            refrescar={false}
             pedirCodigo={() => pedirCodigoConfirmacionAction(numero, c.id, "credito", null)}
             confirmar={(cod) => reclamarCreditoAction(c.id, cod ?? "")}
           />
