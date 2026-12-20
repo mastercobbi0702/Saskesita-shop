@@ -12,8 +12,8 @@ import { conFallo } from "@/lib/errores/codigos";
  * el pedido ya salió), la clienta puede pedir otro sin recargar (residual 3,
  * H7). Cada llamada va en `conFallo`: red caída u origen ajeno no deja el botón
  * colgado ni muestra un código crudo (residual 4).
- * `refrescar={false}`: no recarga los datos al terminar, para que `listo` siga a la vista aunque la
- * tarjeta que lo contiene ya no saldría en la recarga (B4 T7, «¿Prefieres saldo a favor?»).
+ * Siempre recarga «Mi pedido» al terminar (revisión de B7 T8): la acción cambia otras partes de la
+ * página; si la tarjeta que lo contiene ya no sale, la confirmación la pinta «Lo que sigue».
  * B6 T10 (13): `listo` se fija al confirmar; la recarga puede cambiarlo (al cancelar «Solo la
  * preventa» el pedido ya no tiene preventa y el padre pasaría «Cancelaste tu compra»).
  */
@@ -24,7 +24,6 @@ export function ConfirmarConCodigo({
   listo,
   pedirCodigo,
   confirmar,
-  refrescar = true,
 }: {
   porSesion: boolean;
   textoBoton: string;
@@ -32,7 +31,6 @@ export function ConfirmarConCodigo({
   listo: string;
   pedirCodigo: () => Promise<Resultado>;
   confirmar: (codigo: string | null) => Promise<Resultado>;
-  refrescar?: boolean;
 }) {
   const router = useRouter();
   const [fase, setFase] = useState<"inicio" | "seguro" | "codigo" | "listo">("inicio");
@@ -54,7 +52,7 @@ export function ConfirmarConCodigo({
   const terminar = () => {
     setListoFijo(listo);
     setFase("listo");
-    if (refrescar) router.refresh();
+    router.refresh();
   };
   const otroCodigo = () =>
     correr(pedirCodigo, () => {

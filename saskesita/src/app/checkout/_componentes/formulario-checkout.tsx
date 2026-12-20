@@ -6,6 +6,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCarrito } from "@/lib/carrito/contexto";
+import { enlaceWhatsApp } from "@/lib/contacto";
 import { useRefrescoCarrito } from "@/lib/carrito/usar-refresco";
 import { pesos } from "@/lib/formato";
 import { esCorreoValido, telefonoMx } from "@/lib/validacion";
@@ -144,6 +145,8 @@ export default function FormularioCheckout({
   const [error, setError] = useState<string | null>(null);
   // Fase 5 (spec preventas §2): cierre, cupo o límite → el carrito ofrece ajustar la cantidad.
   const [ajuste, setAjuste] = useState<AjustePreventa | null>(null);
+  // Revisión de B7 T8: el tope de la 3.7 dice «escríbenos»: junto al mensaje va con qué escribirnos.
+  const [escribenos, setEscribenos] = useState(false);
   // Guarda contra doble pedido: se pone `true` al primer envío válido y bloquea
   // reenvíos aunque la UI alcance a re-renderizar. Solo se libera si falla.
   const yaEnviado = useRef(false);
@@ -236,6 +239,22 @@ export default function FormularioCheckout({
     </div>
   );
 
+  // WhatsApp si la tienda tiene número (no el marcador del seed); si no, la página de Contacto.
+  const wa = escribenos
+    ? enlaceWhatsApp(config.contacto?.whatsapp, "Hola, llegué al límite de pedidos abiertos y quiero hacer otro pedido.")
+    : null;
+  const enlaceEscribenos = escribenos ? (
+    wa ? (
+      <a href={wa} target="_blank" rel="noopener noreferrer" className="mt-2 block font-semibold underline">
+        Escríbenos por WhatsApp
+      </a>
+    ) : (
+      <Link href="/contacto" className="mt-2 block font-semibold underline">
+        Escríbenos
+      </Link>
+    )
+  ) : null;
+
   if (!cargado) {
     return <div className="py-24 text-center text-gris">Cargando…</div>;
   }
@@ -247,6 +266,7 @@ export default function FormularioCheckout({
         {error && (
           <p role="alert" className="mb-[14px] rounded-[12px] border border-[#E6B0B0] bg-[#FBEDED] p-[12px_14px] text-[13px] text-rojo">
             {error}
+            {enlaceEscribenos}
           </p>
         )}
         {avisosCarrito}
@@ -267,6 +287,7 @@ export default function FormularioCheckout({
   function enviar() {
     setError(null);
     setAjuste(null);
+    setEscribenos(false);
 
     // Bloqueo síncrono contra doble pedido: si ya se disparó un envío válido,
     // no permitimos un segundo (cubre dobles clics más rápido que el re-render).
@@ -367,6 +388,7 @@ export default function FormularioCheckout({
           }
           setError(resultado.error);
           setAjuste(resultado.ajuste ?? null);
+          setEscribenos(resultado.escribenos === true);
         }
       } catch {
         // La promesa RECHAZÓ (red caída, error de servidor, etc.): liberamos el
@@ -947,6 +969,7 @@ export default function FormularioCheckout({
               className="mt-4 rounded-[12px] border border-[#E6B0B0] bg-[#FBEDED] p-[12px_14px] text-[13px] text-rojo"
             >
               {error}
+              {enlaceEscribenos}
               {ajuste && (
                 <button
                   type="button"

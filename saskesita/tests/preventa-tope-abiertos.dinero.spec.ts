@@ -2,7 +2,8 @@
  * B7 T8 · decisión M8 en pantalla: una coleccionista con 6 preventas apartadas (anticipo verificado)
  * intenta un 7.º pedido en el checkout y ve el mensaje de la cláusula 3.7 de los Términos («hasta 6
  * pedidos abiertos (…, con preventa apartada). Si llegas al límite y quieres hacer otro pedido,
- * escríbenos y lo resolvemos contigo.»). No se crea ningún pedido ni se aparta nada.
+ * escríbenos y lo resolvemos contigo.»), con el enlace para escribirnos. No se crea ningún pedido ni
+ * se aparta nada.
  * La regla en la base: tests/integracion/preventa-tope-abiertos.test.ts.
  * Proyecto `dinero` (sin sesión). Pasa con la tienda apagada y con toda la suite encendida.
  */
@@ -16,8 +17,9 @@ import { consultaPg } from "./helpers/pedido-confiable";
 import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "./helpers/siembra";
 
 const CLAVE_CARRITO = "saskesita_carrito_v1";
+// Las dos primeras oraciones de la cláusula 3.7, sin quitarles nada (R12; revisión de T8).
 const MENSAJE_3_7 =
-  "Por seguridad, cada correo o teléfono puede tener a la vez hasta 6 pedidos abiertos (esperando pago, con comprobante en revisión o con preventa apartada). Si llegas al límite y quieres hacer otro pedido, escríbenos y lo resolvemos contigo.";
+  "Por seguridad, cada correo o teléfono puede tener a la vez hasta 3 pedidos esperando pago y hasta 6 pedidos abiertos (esperando pago, con comprobante en revisión o con preventa apartada). Si llegas al límite y quieres hacer otro pedido, escríbenos y lo resolvemos contigo.";
 
 test.describe("E2E · el 7.º pedido con 6 preventas apartadas (B7 T8, M8)", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
@@ -62,7 +64,21 @@ test.describe("E2E · el 7.º pedido con 6 preventas apartadas (B7 T8, M8)", () 
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
     // Next también pinta su propio role="alert" (anunciador de rutas): se acota al del formulario.
-    await expect(page.getByRole("alert").filter({ hasText: "pedidos abiertos" })).toHaveText(MENSAJE_3_7);
+    const alerta = page.getByRole("alert").filter({ hasText: "pedidos abiertos" });
+    await expect(alerta).toContainText(MENSAJE_3_7);
+    // Revisión de T8: «escríbenos» trae con qué escribir: WhatsApp si la tienda lo tiene (no el marcador
+    // del seed), si no, la página de Contacto.
+    const [{ wa }] = await consultaPg<{ wa: string | null }>(
+      "select regexp_replace(coalesce(valor->>'whatsapp', ''), '\\D', '', 'g') as wa from public.configuracion where clave = 'contacto'",
+    );
+    const escribenos = alerta.getByRole("link", { name: /^Escríbenos/ });
+    if (wa && wa !== "527440000000") {
+      await expect(escribenos).toHaveAccessibleName("Escríbenos por WhatsApp");
+      await expect(escribenos).toHaveAttribute("href", new RegExp(`^https://wa\\.me/${wa}\\?text=`));
+    } else {
+      await expect(escribenos).toHaveAccessibleName("Escríbenos");
+      await expect(escribenos).toHaveAttribute("href", "/contacto");
+    }
     await expect(page).toHaveURL(/\/checkout$/);
     const pedidos = await consultaPg<{ n: number }>("select count(*)::int as n from public.pedidos where lower(email) = $1", [
       correo,

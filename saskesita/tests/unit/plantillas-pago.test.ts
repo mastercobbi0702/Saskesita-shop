@@ -562,6 +562,24 @@ describe("pedido_recibido de una preventa (B7 T8)", () => {
     expect(completo).toContain(`Figura en preventa · Azul · Preventa: ${pesos(1000)}`);
   });
 
+  // Revisión de T8: con «Pagar completo» (control-anticipo) no queda saldo; no se le dice «pagarás tu
+  // saldo de $0.00». La ficha (docs/legal §3.1): «Si la pagas completa, te la enviamos en cuanto llegue.»
+  it("pagada completa: lo que paga hoy y que se la enviamos en cuanto llegue, sin «saldo de $0.00»", () => {
+    const { texto, completo } = correo("pedido_recibido", {
+      pedido: { ...base.pedido!, es_mixto: false, subtotal: 1000, envio: 200, total: 1200 },
+      pago: { ...base.pago!, concepto: "anticipo", monto: 1200, vence_en: VENCE },
+      renglones: [{ ...preventa(1000, 1000), saldo_monto: 0 }],
+      preventa: { adelantado: 1000, saldo: 0, minimo: 500, a_devolver: 1200 },
+    });
+    expect(texto).toContain(
+      `Tu preventa: hoy la pagas completa (${pesos(1000)}) y te la enviamos en cuanto llegue. Apartamos tu pieza al verificar tu pago.`,
+    );
+    expect(texto).not.toContain("saldo de");
+    expect(texto).not.toContain(pesos(0));
+    expect(texto).toContain(`Fecha estimada: ${mesAnio(LLEGA)} (contamos los 90 días desde el ${dia(LLEGA)}).`);
+    expect(completo).toContain(`A pagar ahora: ${pesos(1200)}`);
+  });
+
   it("mixto: el anticipo es solo el de las preventas; lo de existencia va completo en lo de hoy", () => {
     const { texto, completo } = correo("pedido_recibido", {
       pedido: { ...base.pedido!, es_mixto: true, subtotal: 1300, envio: 200, total: 1500 },

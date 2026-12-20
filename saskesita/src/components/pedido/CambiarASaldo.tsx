@@ -17,8 +17,9 @@ const LISTO_SIN_CUENTA =
 /**
  * B4 T7 (C/H4; T&C 10.7 y 11.1, D7): el reembolso (o el efectivo) por transferir se cambia a saldo
  * a favor sin «Reabrir». Mismas reglas que la elección (`elegir_compensacion`): por enlace pide el
- * código del correo; con sesión basta confirmar. No recarga al terminar: la tarjeta ya no saldría
- * en la recarga y la clienta perdería la confirmación.
+ * código del correo; con sesión basta confirmar. Revisión de B7 T8: recarga al terminar. Esta tarjeta
+ * ya no sale, pero «Lo que sigue» dice «Pasamos $… a tu saldo a favor.» (o, sin cuenta, «Tienes $… de
+ * saldo a favor»), y en un pago incompleto deja de pedir el resto, que ya no reactiva el pedido.
  * B4-bis T17: dice de cuánto sería el saldo a favor (`credito` de «Mi pedido», 0048 §12: el mismo
  * monto que pide el código), por enlace y con sesión.
  */
@@ -44,7 +45,6 @@ export function CambiarASaldo({
         textoBoton="Prefiero saldo a favor"
         textoConfirmar="Cambiar a saldo a favor"
         listo={sinCuenta ? LISTO_SIN_CUENTA : LISTO}
-        refrescar={false}
         pedirCodigo={() => pedirCodigoConfirmacionAction(numero, c.id, "credito", null)}
         confirmar={async (codigo) => {
           const r = await elegirCompensacionAction(numero, c.id, "credito", codigo, null, null, null);

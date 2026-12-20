@@ -57,7 +57,11 @@ export const pedido_recibido: Plantilla = (r, sitio) => {
       transferencia &&
         "Transfiere el monto exacto. Si pagas de más, te avisamos: en una preventa eliges si lo abonamos a tu saldo o te lo devolvemos; si no, te lo devolvemos (máximo 5 días hábiles después de que lo pidas).",
       preventas.length > 0 && r.preventa &&
-        `Tu preventa: hoy pagas el anticipo de ${pesos(anticipo)} y, cuando llegue, pagarás tu saldo de ${pesos(r.preventa.saldo)}. Apartamos tu pieza al verificar tu anticipo.`,
+        (Number(r.preventa.saldo) > 0
+          ? `Tu preventa: hoy pagas el anticipo de ${pesos(anticipo)} y, cuando llegue, pagarás tu saldo de ${pesos(r.preventa.saldo)}. Apartamos tu pieza al verificar tu anticipo.`
+          : // Revisión de T8: con «Pagar completo» no queda saldo (docs/legal §3.1: «Si la pagas completa,
+            // te la enviamos en cuanto llegue.»).
+            `Tu preventa: hoy la pagas completa (${pesos(anticipo)}) y te la enviamos en cuanto llegue. Apartamos tu pieza al verificar tu pago.`),
       llegada && `Fecha estimada: ${mesAnio(llegada)} (contamos los 90 días desde el ${dia(llegada)}).`,
       p.es_mixto && llegada &&
         `Tu pedido trae piezas en existencia y en preventa. Te lo enviamos completo cuando llegue la preventa (aprox. ${mesAnio(llegada)}) y esté pagada. Si la preventa se cancela (porque tú la cancelas, porque el proveedor la cancela o porque no pagas el saldo a tiempo), te enviamos lo de existencia sin costo extra. Si la preventa no llega en la fecha estimada, te preguntamos si prefieres esperar o que te enviemos ya lo de existencia; ese segundo envío lo pagas tú.`,

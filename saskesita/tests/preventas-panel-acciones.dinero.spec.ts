@@ -1,6 +1,6 @@
 /**
- * B7 T8 · Preventas 7: «Saltar», «Cancelar la preventa a todas» y «Pasar a existencia» en
- * /panel/preventas/<id> con la sesión real de la administradora. Hasta ahora solo tenían contratos
+ * B7 T8 · Preventas 7: «Saltar», «Cancelar la preventa a todas», «Pasar a existencia» y «Repartir»
+ * en /panel/preventas/<id> con la sesión real de la administradora. Hasta ahora solo tenían contratos
  * con Supabase simulado (tests/contract/acciones-preventas-producto.test.ts), que no ven un fallo de
  * permisos (RLS) ni de un CHECK o trigger al escribir con la sesión: aquí cada botón se pulsa y se
  * revisa la base.
@@ -15,8 +15,9 @@ import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { credencialesPresentes } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { consultaPg } from "./helpers/pedido-confiable";
+import { pedir } from "./helpers/pedido-y-pago";
 import { asegurarConfig, inventarioDe, limpiarTodo } from "./helpers/siembra";
-import { apartar, crearPreventaProducto, enFila, renglonDe } from "./helpers/fila";
+import { apartar, crearPreventaProducto, enFila, renglonDe, sumarStock, verificar } from "./helpers/fila";
 
 test.use({ storageState: ESTADO_SESION });
 
@@ -96,6 +97,17 @@ test.describe("E2E · acciones de «Preventas» con la sesión real (B7 T8)", ()
     const otra = await enFila(jefa, p.varianteId, 2);
     const sinPagar = await apartar(p.varianteId, 1); // sin comprobante: se cancela sin nada que devolver
     const { nombre, slug } = await productoDe(p.productoId);
+    // Lo que pagó cada una (revisión de T8): el anticipo del 50 % de sus piezas (1000 por pieza) + su envío.
+    const envioDe = async (id: string) =>
+      (await consultaPg<{ envio: number }>("select envio_costo::float8 as envio from public.pedidos where id = $1", [id]))[0]
+        .envio;
+    const pagoDe = { [pagada.id]: 500 + (await envioDe(pagada.id)), [otra.id]: 1000 + (await envioDe(otra.id)) };
+    const aprobado = await consultaPg<{ pedido_id: string; monto: number }>(
+      `select pedido_id, sum(coalesce(monto_recibido, monto))::float8 as monto from public.pagos
+        where pedido_id = any ($1::uuid[]) and estado = 'aprobado' group by pedido_id`,
+      [[pagada.id, otra.id, sinPagar.id]],
+    );
+    expect(Object.fromEntries(aprobado.map((x) => [x.pedido_id, x.monto]))).toEqual(pagoDe);
 
     await page.goto(`/panel/preventas/${p.productoId}`);
     await page.getByLabel("Motivo (queda en la bitácora)").fill(MOTIVO_PROVEEDOR);
@@ -118,9 +130,9 @@ test.describe("E2E · acciones de «Preventas» con la sesión real (B7 T8)", ()
       [[pagada.id, otra.id, sinPagar.id]],
     );
     // Cada una con lo que pagó (anticipo del 50 % + el envío); la que no pagó, nada.
-    expect(compensaciones.map(({ pedido_id, causa, estado, opciones }) => ({ pedido_id, causa, estado, opciones }))).toEqual([
-      { pedido_id: pagada.id, causa: "proveedor", estado: "esperando_eleccion", opciones: ["reembolso", "credito"] },
-      { pedido_id: otra.id, causa: "proveedor", estado: "esperando_eleccion", opciones: ["reembolso", "credito"] },
+    expect(compensaciones).toEqual([
+      { pedido_id: pagada.id, causa: "proveedor", estado: "esperando_eleccion", monto: pagoDe[pagada.id], opciones: ["reembolso", "credito"] },
+      { pedido_id: otra.id, causa: "proveedor", estado: "esperando_eleccion", monto: pagoDe[otra.id], opciones: ["reembolso", "credito"] },
     ]);
     const bitacora = await consultaPg<{ nota: string; cancelados: number }>(
       `select datos_despues->>'nota' as nota, (datos_despues->>'cancelados')::int as cancelados
@@ -177,5 +189,53 @@ test.describe("E2E · acciones de «Preventas» con la sesión real (B7 T8)", ()
     await expect(clienta.getByText("¡Últimas 2 piezas!")).toBeVisible();
     await expect(clienta.getByRole("button", { name: /^Apartar con/ })).toHaveCount(0);
     await visita.close();
+  });
+
+  // Revisión de T8 (Preventas 7 y 9): «Repartir» con la sesión real, y la llegada de una preventa
+  // pagada completa («Pagar completo» del checkout) le avisa «ya está pagada» en vez de cobrarle.
+  test("«Repartir las N disponibles»: reparte en orden de compra; a la que la pagó completa no le cobra y le avisa que ya está pagada", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const p = await crearPreventaProducto({ precio: 1000 });
+    const a = await enFila(jefa, p.varianteId, 1); // anticipo del 50 %: le toca liquidar 500
+    const b = await pedir([{ variante_id: p.varianteId, cantidad: 1, anticipo: 1000 }]); // pagada completa
+    await verificar(jefa, b);
+    const c = await enFila(jefa, p.varianteId, 1); // tercera en la fila: no le alcanza
+    await sumarStock(p.varianteId, 2); // 2 piezas que ya estaban, sin repartir
+
+    await page.goto(`/panel/preventas/${p.productoId}`);
+    await page.getByRole("button", { name: "Repartir las 2 disponibles" }).click();
+    const previa = page.getByRole("region", { name: "Vista previa del reparto" });
+    await expect(previa.getByRole("listitem")).toHaveText([
+      `Pedido ${a.numero}: 1 pieza(s), completa · le avisamos «¡Llegó!»`,
+      `Pedido ${b.numero}: 1 pieza(s), completa · le avisamos «¡Llegó!»`,
+    ]);
+    await previa.getByRole("button", { name: "Confirmar llegada" }).click();
+    await confirmar(page);
+
+    await expect.poll(async () => (await renglonDe(b.id, p.varianteId)).llegada, { timeout: 15_000 }).toBe(true);
+    expect(await renglonDe(a.id, p.varianteId)).toMatchObject({ llegada: true, piezas_apartadas: 1 });
+    expect(await renglonDe(c.id, p.varianteId)).toMatchObject({ llegada: false, piezas_apartadas: 0 });
+    // La de a sigue apartada hasta que liquide; la de b ya está pagada completa y su venta se asienta.
+    expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 1 });
+    const saldos = await consultaPg<{ pedido_id: string; monto: number; estado: string }>(
+      `select pedido_id, monto::float8 as monto, estado::text as estado from public.pagos
+        where pedido_id = any ($1::uuid[]) and concepto = 'saldo' order by monto desc`,
+      [[a.id, b.id, c.id]],
+    );
+    expect(saldos).toEqual([
+      { pedido_id: a.id, monto: 500, estado: "pendiente" },
+      { pedido_id: b.id, monto: 0, estado: "aprobado" },
+    ]);
+    const avisos = await consultaPg<{ pedido_id: string; tipo: string }>(
+      `select pedido_id, tipo from public.avisos
+        where pedido_id = any ($1::uuid[]) and tipo in ('preventa_llego', 'preventa_llego_pagada') order by tipo`,
+      [[a.id, b.id, c.id]],
+    );
+    expect(avisos).toEqual([
+      { pedido_id: a.id, tipo: "preventa_llego" },
+      { pedido_id: b.id, tipo: "preventa_llego_pagada" },
+    ]);
   });
 });

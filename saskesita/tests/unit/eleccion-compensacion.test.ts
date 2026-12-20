@@ -2,8 +2,10 @@
  * B4-bis T17 (n.º 1; T&C 9.4): en «Mi pedido», la CLABE de una bonificación se pide «para enviarte tu
  * bonificación», no «el reembolso». Sin renderer: el componente corre con el arnés de hooks de
  * `_arnes-react.ts` para elegir la transferencia y ver la casilla y el aviso de consentimiento.
- * B7 T5: al pasar el saldo a favor a su cuenta, el «Listo» se queda a la vista (no recarga).
- * B7 T8: lo mismo al elegir el saldo a favor con la sesión (queda emitido) o «Prefiero esperar».
+ * Revisión de B7 T8: elegir, pasar el saldo a favor a su cuenta (B7 T5) y «Prefiero saldo a favor»
+ * (B4 T7) SIEMPRE recargan «Mi pedido»: la elección cambia otras partes de la página (lo que pide de
+ * un pago incompleto, el saldo por liquidar, renglones cancelados) y el «Listo» del saldo a favor lo
+ * pinta «Lo que sigue» desde la base («Pasamos $… a tu saldo a favor.»).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,6 +19,7 @@ vi.mock("@/lib/datos/acciones-mi-pedido", () => ({
   reclamarCreditoAction: vi.fn(),
 }));
 
+import { CambiarASaldo } from "@/components/pedido/CambiarASaldo";
 import { ConfirmarConCodigo } from "@/components/pedido/ConfirmarConCodigo";
 import { EleccionCompensacion } from "@/components/pedido/EleccionCompensacion";
 import { elegirCompensacionAction, pedirCodigoConfirmacionAction, reclamarCreditoAction } from "@/lib/datos/acciones-mi-pedido";
@@ -80,13 +83,15 @@ describe("EleccionCompensacion · la CLABE de una bonificación (B4-bis T17)", (
   });
 });
 
-describe("EleccionCompensacion · pasar el saldo a favor a su cuenta (B7 T5)", () => {
-  it("el «Listo» se queda a la vista: no recarga, porque tras la recarga la tarjeta ya no sale", async () => {
-    // Tras reclamarlo, la compensación queda en `credito_emitido` y LoQueSigue ya no pinta esta tarjeta:
-    // una recarga desmontaría el «Listo» al instante (lo mismo que «¿Prefieres saldo a favor?», B4 T7).
+describe("EleccionCompensacion · pasar el saldo a favor a su cuenta (B7 T5; revisión de T8)", () => {
+  it("recarga: el «Listo» lo pinta «Lo que sigue» desde la base, junto con lo que ya no aplica de su pago", async () => {
+    // Tras reclamarlo, la compensación queda en `credito_emitido` y esta tarjeta ya no sale. Sin recargar,
+    // el resto de «Mi pedido» se quedaba con los datos de antes: en un `pago_incompleto` seguía pidiendo
+    // «Sube el comprobante del resto … reactivamos tu pedido» (RECIBIDO_YA_DEVUELTO, B4 T14). Recarga y
+    // «Lo que sigue» dice «Pasamos $… a tu saldo a favor.» (tests/unit/lo-que-sigue-acciones.test.ts).
     vi.mocked(pedirCodigoConfirmacionAction).mockResolvedValue({ ok: true, monto: 100, clabeUltimos4: null });
     vi.mocked(reclamarCreditoAction).mockResolvedValue({ ok: true, monto: 100 });
-    const c = comp({ causa: "excedente", estado: "credito_pendiente_cuenta" });
+    const c = comp({ causa: "pago_incompleto", estado: "credito_pendiente_cuenta" });
     const [hijo] = buscar(montar(EleccionCompensacion, { ...p(c), haySesion: true }), (n) => n.type === ConfirmarConCodigo);
     const pc = props(hijo) as Parameters<typeof ConfirmarConCodigo>[0];
 
@@ -101,15 +106,14 @@ describe("EleccionCompensacion · pasar el saldo a favor a su cuenta (B7 T5)", (
 
     expect(reclamarCreditoAction).toHaveBeenCalledWith("c1", "123456");
     expect(texto(montar(ConfirmarConCodigo, pc))).toContain("Listo: el saldo a favor ya está en tu cuenta.");
-    expect(refrescar).not.toHaveBeenCalled();
+    expect(refrescar).toHaveBeenCalledTimes(1);
   });
 });
 
-describe("EleccionCompensacion · el «Listo» de una elección que cierra la tarjeta (B7 T8)", () => {
+describe("EleccionCompensacion · elegir siempre recarga «Mi pedido» (revisión de T8)", () => {
   /** Elige `opcion` con la sesión de la dueña del pedido (sin código) y envía; devuelve el texto final. */
-  async function elegir(opcion: string, estado: string) {
+  async function elegir(c: CompensacionMiPedido, opcion: string, estado: string) {
     vi.mocked(elegirCompensacionAction).mockResolvedValue({ ok: true, estado });
-    const c = comp({ causa: "retraso", bono_pct: 10, opciones: ["reembolso", "credito", "efectivo", "esperar"] });
     const props_ = { ...p(c), porSesion: true, haySesion: true };
     const radio = buscar(
       montar(EleccionCompensacion, props_),
@@ -123,19 +127,36 @@ describe("EleccionCompensacion · el «Listo» de una elección que cierra la ta
     return texto(montar(EleccionCompensacion, props_));
   }
 
-  it("el saldo a favor ya emitido: el «Listo» se queda a la vista (la recarga ya no pinta la tarjeta)", async () => {
-    // credito_emitido no sale en LoQueSigue: una recarga desmontaría el «Listo» al instante (como B7 T5).
-    expect(await elegir("credito", "credito_emitido")).toContain("Listo, registramos tu elección.");
-    expect(refrescar).not.toHaveBeenCalled();
+  // elegir_compensacion no revalida nada: lo que cambia en la base solo llega a la pantalla con la recarga.
+  it("lo recibido de un pago incompleto como saldo a favor (credito_emitido): recarga", async () => {
+    // Si no, «Lo que sigue» seguía diciendo «Sube el comprobante del resto … reactivamos tu pedido» con el
+    // control para subir, y aprobar_revision ya no lo reactiva (RECIBIDO_YA_DEVUELTO): ese dinero se devuelve.
+    const c = comp({ causa: "pago_incompleto", monto_de_pago: 950, opciones: ["reembolso", "credito"] });
+    expect(await elegir(c, "credito", "credito_emitido")).toContain("Listo, registramos tu elección.");
+    expect(refrescar).toHaveBeenCalledTimes(1);
   });
 
-  it("«Prefiero esperar» (sin_efecto) tampoco recarga", async () => {
-    expect(await elegir("esperar", "sin_efecto")).toContain("Listo, registramos tu elección.");
-    expect(refrescar).not.toHaveBeenCalled();
+  it("el saldo a favor de un retraso (credito_emitido): recarga (cancela renglones o el pedido y puede ofrecer el envío)", async () => {
+    const c = comp({ causa: "retraso", bono_pct: 10, opciones: ["reembolso", "credito", "efectivo", "esperar"] });
+    await elegir(c, "credito", "credito_emitido");
+    expect(refrescar).toHaveBeenCalledTimes(1);
+  });
+
+  it("«Prefiero esperar» (sin_efecto): recarga", async () => {
+    const c = comp({ causa: "retraso", opciones: ["reembolso", "credito", "efectivo", "esperar"] });
+    await elegir(c, "esperar", "sin_efecto");
+    expect(refrescar).toHaveBeenCalledTimes(1);
+  });
+
+  it("«Abonarlo al saldo de mi preventa» (sin_efecto): recarga, porque baja el saldo que le pedimos", async () => {
+    const c = comp({ causa: "excedente", opciones: ["reembolso", "credito", "abonar_saldo"] });
+    await elegir(c, "abonar_saldo", "sin_efecto");
+    expect(refrescar).toHaveBeenCalledTimes(1);
   });
 
   it("si queda algo que hacer (por transferir), recarga para pintar lo que sigue", async () => {
-    expect(await elegir("efectivo", "por_transferir")).toContain("Listo, registramos tu elección.");
+    const c = comp({ causa: "retraso", opciones: ["reembolso", "credito", "efectivo", "esperar"] });
+    expect(await elegir(c, "efectivo", "por_transferir")).toContain("Listo, registramos tu elección.");
     expect(refrescar).toHaveBeenCalledTimes(1);
   });
 
@@ -144,5 +165,24 @@ describe("EleccionCompensacion · el «Listo» de una elección que cierra la ta
     expect(texto(montar(EleccionCompensacion, { ...p(c), porSesion: true }))).toContain(
       "Saldo a favor en la tienda (con 10 % extra)",
     );
+  });
+});
+
+describe("CambiarASaldo · «Prefiero saldo a favor» también recarga (revisión de T8)", () => {
+  it("de un pago incompleto por transferir: al pasar a saldo a favor, recarga «Mi pedido»", async () => {
+    // Como al elegir: credito_emitido cuenta como ya devuelto (RECIBIDO_YA_DEVUELTO) y «Lo que sigue»
+    // tiene que dejar de pedir el resto; el «Listo» lo pinta la base («Pasamos $… a tu saldo a favor.»).
+    vi.mocked(elegirCompensacionAction).mockResolvedValue({ ok: true, estado: "credito_emitido" });
+    const c = comp({ causa: "pago_incompleto", estado: "por_transferir", monto_de_pago: 950, credito: 950 });
+    const [hijo] = buscar(montar(CambiarASaldo, { numero: "SK-01023", c, porSesion: true }), (n) => n.type === ConfirmarConCodigo);
+    const pc = props(hijo) as Parameters<typeof ConfirmarConCodigo>[0];
+
+    reiniciar();
+    pulsar(montar(ConfirmarConCodigo, pc), "Prefiero saldo a favor");
+    pulsar(montar(ConfirmarConCodigo, pc), "Cambiar a saldo a favor");
+    await esperar();
+
+    expect(elegirCompensacionAction).toHaveBeenCalledWith("SK-01023", "c1", "credito", null, null, null, null);
+    expect(refrescar).toHaveBeenCalledTimes(1);
   });
 });

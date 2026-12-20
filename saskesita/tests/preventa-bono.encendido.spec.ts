@@ -103,14 +103,18 @@ test.describe("E2E · el 10 % extra de la preventa cancelada por el proveedor (B
         .toBe(10);
     });
 
-    const [comp] = await consultaPg<{ id: string; base: number }>(
-      `select id, (monto_de_pago + monto_de_saldo)::float8 as base
-         from public.compensaciones where pedido_id = $1 and causa = 'proveedor'`,
+    const [comp] = await consultaPg<{ id: string; base: number; envio: number }>(
+      `select c.id, (c.monto_de_pago + c.monto_de_saldo)::float8 as base, p.envio_costo::float8 as envio
+         from public.compensaciones c join public.pedidos p on p.id = c.pedido_id
+        where c.pedido_id = $1 and c.causa = 'proveedor'`,
       [pedido.id],
     );
-    // El 10 % va sobre lo que pagó por la pieza (el anticipo), nunca sobre el envío.
+    // Revisión de T8: la base es TODO lo que pagó (anticipo + envío) y el 10 % va solo sobre el anticipo,
+    // nunca sobre el envío. Con el envío en la base, un 10 % sobre la base daría otra cifra y se vería.
+    expect(comp.envio).toBeGreaterThan(0);
+    expect(comp.base).toBe(ANTICIPO + comp.envio);
     const conBono = comp.base + ANTICIPO * 0.1;
-    expect(comp.base).toBeGreaterThanOrEqual(ANTICIPO);
+    expect(conBono).not.toBe(comp.base * 1.1);
 
     const contexto = await nuevoContexto(browser);
     const clienta = await contexto.newPage();
@@ -127,9 +131,9 @@ test.describe("E2E · el 10 % extra de la preventa cancelada por el proveedor (B
     await test.step("3. Elige saldo a favor: lo recibe con el 10 % y lo ve en su cuenta", async () => {
       await clienta.getByRole("radio", { name: /Saldo a favor en la tienda/ }).check();
       await clienta.getByRole("button", { name: "Continuar" }).click();
-      await expect(clienta.getByRole("status").filter({ hasText: "Listo, registramos tu elección." })).toBeVisible({
-        timeout: 20_000,
-      });
+      // Revisión de T8: la elección recarga «Mi pedido»; la confirmación la pinta la base, con el 10 %.
+      await expect(clienta.getByText(`Pasamos ${mxn(conBono)} a tu saldo a favor.`)).toBeVisible({ timeout: 20_000 });
+      await expect(clienta.getByText("¿Cómo quieres recibirlo?")).toHaveCount(0);
       const [credito] = await consultaPg<{ estado: string; monto_credito: number; saldo: number; origen: string }>(
         `select c.estado, c.monto_credito::float8 as monto_credito, s.monto::float8 as saldo, s.origen::text as origen
            from public.compensaciones c join public.saldos_a_favor s on s.id = c.saldo_id where c.id = $1`,

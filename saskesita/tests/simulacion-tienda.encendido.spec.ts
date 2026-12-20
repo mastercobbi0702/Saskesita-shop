@@ -494,7 +494,8 @@ test.describe("E2E · simulación de punta a punta con la tienda encendida (B7 T
         const codigo = await codigoDelCorreo(email, `Tu código para confirmar tu elección del pedido ${p.numero}`);
         await principal.getByLabel("Código de 6 dígitos").fill(codigo);
         await principal.getByRole("button", { name: "Confirmar", exact: true }).click();
-        await expect(principal.getByText("Listo: el saldo a favor ya está en tu cuenta.")).toBeVisible({ timeout: 15_000 });
+        // Revisión de B7 T8: confirmar recarga «Mi pedido»; la confirmación la pinta la base.
+        await expect(principal.getByText(`Pasamos ${mxn(p.total)} a tu saldo a favor.`)).toBeVisible({ timeout: 15_000 });
 
         const comp = await compensacionDe(p.id);
         expect(comp.estado).toBe("credito_emitido");

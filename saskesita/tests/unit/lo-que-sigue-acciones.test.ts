@@ -532,6 +532,35 @@ describe("«Lo que sigue» · ¿Prefieres saldo a favor? (B4 T7)", () => {
     });
   });
 
+  // Revisión de B7 T8: elegir (o pasar a su cuenta, o cambiar a) saldo a favor recarga «Mi pedido» y la
+  // tarjeta ya no sale; la confirmación la pinta la base, con el monto que ya recibió (con su 10 % extra).
+  describe("ya en saldo a favor: «Pasamos $… a tu saldo a favor.»", () => {
+    it("dice cuánto pasó a su saldo a favor, con el extra que llevaba (`credito`), no solo lo que pagó", () => {
+      const h = html({ compensaciones: [comp({ estado: "credito_emitido", monto_de_pago: 700, bono_pct: 10, credito: 750 })] });
+      expect(h).toContain("Pasamos $750.00 a tu saldo a favor.");
+      expect(h).not.toContain("Pasamos $700.00");
+    });
+
+    it("también en un pedido cancelado y en una bonificación (no dice «devolvimos»)", () => {
+      expect(cancelado([comp({ estado: "credito_emitido", credito: 410 })])).toContain("Pasamos $410.00 a tu saldo a favor.");
+      const h = html({
+        estado: "entregado", paso: "entregado",
+        compensaciones: [comp({ causa: "bonificacion", estado: "credito_emitido", monto_de_pago: 120, credito: 120 })],
+      });
+      expect(h).toContain("Pasamos $120.00 a tu saldo a favor.");
+      expect(h).not.toContain("Te devolvimos");
+    });
+
+    it("sin `credito` (literal viejo) usa lo que se le debía", () => {
+      expect(cancelado([comp({ estado: "credito_emitido" })])).toContain("Pasamos $410.00 a tu saldo a favor.");
+    });
+
+    it("por elegir, por transferir, transferido o esperando su cuenta: no lo dice", () => {
+      for (const estado of ["esperando_eleccion", "por_transferir", "transferido", "credito_pendiente_cuenta"] as const)
+        expect(cancelado([comp({ estado, credito: 410 })]), estado).not.toContain("a tu saldo a favor.");
+    });
+  });
+
   // B5-bis T16 (6): la bonificación ya transferida (T&C 9.4) se dice aparte: no es una devolución.
   describe("bonificación ya transferida: «Te enviamos tu bonificación de $… el …»", () => {
     const transferido = () =>

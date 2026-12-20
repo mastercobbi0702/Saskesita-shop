@@ -242,7 +242,12 @@ describe("3h · crearPedidoAction", () => {
       n === "crear_pedido" ? { data: null, error: { code: "P0001", message: codigo } } : { data: null, error: null },
     );
     const r = await crearPedidoAction(ENTRADA);
-    expect(r).toEqual({ ok: false, error: mensajeDeError(codigo) });
+    // Revisión de B7 T8: el tope de la 3.7 dice «escríbenos»; el checkout pone el contacto junto al mensaje.
+    expect(r).toEqual({
+      ok: false,
+      error: mensajeDeError(codigo),
+      ...(codigo === "DEMASIADOS_PEDIDOS_ABIERTOS" ? { escribenos: true } : {}),
+    });
     expect(mensajeDeError(codigo)).not.toBe(mensajeDeError("NO_EXISTE_ESTE_CODIGO"));
     expect(m.capturarError).not.toHaveBeenCalled();
     expect(m.updateTag).not.toHaveBeenCalled();

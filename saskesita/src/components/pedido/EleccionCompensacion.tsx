@@ -102,9 +102,9 @@ export function EleccionCompensacion({
             textoBoton="Pasar el saldo a favor a mi cuenta"
             textoConfirmar="Confirmar"
             listo="Listo: el saldo a favor ya está en tu cuenta."
-            // B7 T5: ya reclamado queda en `credito_emitido` y esta tarjeta no sale en la recarga;
-            // sin recargar, el «Listo» se queda a la vista (como «¿Prefieres saldo a favor?»).
-            refrescar={false}
+            // Revisión de B7 T8 (sobre B7 T5): recarga. Ya reclamado queda en `credito_emitido`: esta
+            // tarjeta no sale, pero «Lo que sigue» dice «Pasamos $… a tu saldo a favor.» y deja de pedir
+            // el resto de un pago incompleto (que ya no reactiva el pedido: RECIBIDO_YA_DEVUELTO).
             pedirCodigo={() => pedirCodigoConfirmacionAction(numero, c.id, "credito", null)}
             confirmar={(cod) => reclamarCreditoAction(c.id, cod ?? "")}
           />
@@ -175,10 +175,11 @@ export function EleccionCompensacion({
       );
       if (!r.ok) return setError(r.error);
       setFase("listo");
-      // B7 T8: con el saldo a favor ya emitido o «Prefiero esperar», LoQueSigue ya no pinta esta tarjeta
-      // ni otra en su lugar: una recarga desmontaría el «Listo» al instante (como B7 T5). Si queda algo
-      // por hacer (por transferir, saldo esperando cuenta), recarga para pintar lo que sigue.
-      if (r.estado !== "credito_emitido" && r.estado !== "sin_efecto") router.refresh();
+      // Revisión de B7 T8: SIEMPRE recarga. La elección cambia más que esta tarjeta (lo que pide un pago
+      // incompleto ya devuelto, el saldo que baja al abonar, renglones o el pedido cancelados por un
+      // retraso) y elegir_compensacion no revalida nada. Del saldo a favor ya emitido, el «Listo» lo
+      // pinta «Lo que sigue» desde la base («Pasamos $… a tu saldo a favor.»).
+      router.refresh();
     });
   }
 

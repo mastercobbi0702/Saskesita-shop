@@ -16,9 +16,9 @@ import { datos } from "../helpers/preventas";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
 import { apartar, crearPreventaProducto, verificar } from "../helpers/fila";
 
-/** El fragmento de la cláusula 3.7 que aplica a este tope, copiado sin parafrasear (R12). */
+/** Las dos primeras oraciones de la cláusula 3.7, copiadas sin quitarles nada (R12; revisión de T8). */
 const TOPE_ABIERTOS_3_7 =
-  "Por seguridad, cada correo o teléfono puede tener a la vez hasta 6 pedidos abiertos (esperando pago, con comprobante en revisión o con preventa apartada). Si llegas al límite y quieres hacer otro pedido, escríbenos y lo resolvemos contigo.";
+  "Por seguridad, cada correo o teléfono puede tener a la vez hasta 3 pedidos esperando pago y hasta 6 pedidos abiertos (esperando pago, con comprobante en revisión o con preventa apartada). Si llegas al límite y quieres hacer otro pedido, escríbenos y lo resolvemos contigo.";
 
 describe("M8 · el mensaje del tope de pedidos abiertos es el de la cláusula 3.7", () => {
   it("dice el tope, que cuenta las preventas apartadas, y qué hacer (escribirnos)", () => {

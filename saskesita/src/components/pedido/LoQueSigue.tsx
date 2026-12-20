@@ -61,8 +61,14 @@ const TEXTO_PASO: Record<PasoMiPedido, string> = {
  * devolución ya transferida (el día en hora del Centro). La bonificación no es una devolución:
  * B5-bis T16 (6) la dice aparte, «Te enviamos tu bonificación de $120.00 el 19 de diciembre de 2026.»
  * (B6 T10, 9: en efectivo, «Te entregamos tu bonificación…»).
+ * Revisión de B7 T8: ya en saldo a favor, «Pasamos $550.00 a tu saldo a favor.» con lo que recibió
+ * (`credito`, con su 10 % extra si lo llevaba). Elegirlo recarga la página y su tarjeta ya no sale:
+ * esta línea es la confirmación que queda.
  */
 function devueltoYa(c: MiPedido["compensaciones"][number]): string | null {
+  if (c.estado === "credito_emitido") {
+    return `Pasamos ${pesos(Number(c.credito ?? c.monto_de_pago + c.monto_de_saldo))} a tu saldo a favor.`;
+  }
   if (c.estado !== "transferido") return null;
   if (c.monto_transferir == null || !c.transferido_en) return null;
   const monto = pesos(Number(c.monto_transferir));

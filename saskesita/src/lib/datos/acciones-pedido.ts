@@ -75,7 +75,8 @@ export type ResultadoPedido =
   | { ok: true; numero: string; urlPago: string | null }
   // Fase 5: con cierre, cupo o límite, el checkout ofrece ajustar el carrito.
   // B2 T6: `precioCambio` cuando cambió un precio, un anticipo o el total (A/H1).
-  | { ok: false; error: string; ajuste?: AjustePreventa; precioCambio?: true };
+  // Revisión de B7 T8: `escribenos` cuando el mensaje pide escribirnos (tope de la 3.7).
+  | { ok: false; error: string; ajuste?: AjustePreventa; precioCambio?: true; escribenos?: true };
 
 const MANTENIMIENTO =
   "La tienda está en mantenimiento. Inténtalo de nuevo en unos minutos.";
@@ -203,6 +204,8 @@ export async function crearPedidoAction(
       capturarError("pedido.crear.fallo_inesperado", error, { codigo: candidato || (error.code ?? "") });
       return { ok: false, error: "No se pudo crear el pedido. Inténtalo de nuevo." };
     }
+    // Revisión de B7 T8: la 3.7 dice «escríbenos y lo resolvemos contigo»; el checkout pone el contacto.
+    if (codigo === "DEMASIADOS_PEDIDOS_ABIERTOS") return { ok: false, error: mensajeDeError(codigo), escribenos: true };
     return { ok: false, error: mensajeDeError(codigo) };
   }
 

@@ -304,7 +304,10 @@ test.describe("E2E · Reembolsos y créditos", () => {
       await principal.getByLabel("Código de 6 dígitos").fill(codigo);
       await principal.getByRole("button", { name: "Cambiar a saldo a favor", exact: true }).click();
 
-      await expect(principal.getByText("Tu saldo a favor ya está disponible")).toBeVisible({ timeout: 15_000 });
+      // Revisión de B7 T8: el cambio recarga «Mi pedido»; esta tarjeta ya no sale y la confirmación la
+      // pinta la base, con lo que recibió.
+      await expect(principal.getByText(/^Pasamos .+ a tu saldo a favor\.$/)).toBeVisible({ timeout: 15_000 });
+      await expect(principal.getByRole("heading", { name: "¿Prefieres saldo a favor?" })).toHaveCount(0);
       expect(await estadoDe(compensacionId)).toBe("credito_emitido");
       expect(await cuentasDe(compensacionId), "se borra la CLABE").toHaveLength(0);
       const [s] = await sql<{ monto: string }>(
@@ -312,6 +315,8 @@ test.describe("E2E · Reembolsos y créditos", () => {
         [compensacionId],
       );
       expect(Number(s.monto)).toBeGreaterThan(0);
+      const monto = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      await expect(principal.getByText(`Pasamos $${monto.format(Number(s.monto))} a tu saldo a favor.`)).toBeVisible();
     } finally {
       await contexto.close();
     }

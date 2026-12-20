@@ -653,6 +653,17 @@ describe("«Mi pedido» · cancelado por plazo con lo recibido de un pago incomp
     },
   );
 
+  // Revisión de B7 T8: lo que «Mi pedido» pinta al recargar tras elegir saldo a favor (antes la tarjeta
+  // se quedaba sin recargar y esto seguía pidiendo el resto con la promesa de reactivar).
+  it("recién pasado a saldo a favor: lo confirma y ya no pide el resto ni promete reactivar", () => {
+    const h = plazo({ ...comp("credito_emitido"), credito: 950 });
+    expect(h).toContain("Pasamos $950.00 a tu saldo a favor.");
+    expect(h).not.toContain("Sube el comprobante del resto");
+    expect(h).not.toContain("reactivamos tu pedido");
+    expect(h).not.toContain("¿Cómo quieres recibirlo?");
+    expect(h).toContain("Recibimos $950.00 y ya te los devolvimos.");
+  });
+
   it("sin pagar todavía: el rechazo sigue diciendo cuánto falta y que suba el resto", () => {
     const aviso = avisoRechazo(plazo(comp("esperando_eleccion")));
     expect(aviso).toContain("Recibimos $950.00; faltan $100.00.");
