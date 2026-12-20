@@ -10,30 +10,46 @@ import { leerSql, sinTransaccion } from "./encendido-bd";
 import { errorSql } from "./pedido-confiable";
 
 const REVERSA_0048 = new URL("../../supabase/reversa/reversa-0048.sql", import.meta.url);
-const REVERSA_0049 = new URL("../../supabase/reversa/reversa-0049.sql", import.meta.url);
+
+/**
+ * reversa-0049.sql no corre con lo adelantado de una preventa ya devuelto «sin
+ * pena» (una «no_liquidado» viva sin renglones de la pena ligados, en un pedido
+ * con renglones «no_liquidado»): _bolsa_caida y _compensar_recibido de antes lo
+ * restarían otra vez como retenido. Las pruebas que solo necesitan quitar la 0049
+ * (las de las reversas anteriores y la de la propia 0049 cuando prueba el ciclo)
+ * las cancelan dentro de su transacción, que se deshace: así no dependen de lo que
+ * hayan dejado otras corridas en la base local (B5 T11).
+ */
+export async function sinDatosDe0049(c: Client): Promise<void> {
+  await c.query("set local session_replication_role = replica");
+  await c.query(
+    `update public.compensaciones k
+        set estado = 'cancelada'
+      where k.causa = 'no_liquidado'
+        and k.estado not in ('cancelada', 'sin_efecto', 'propuesta')
+        and not exists (select 1 from public.compensacion_renglones cr
+                          join public.pedido_items x on x.id = cr.pedido_item_id
+                         where cr.compensacion_id = k.id and x.cancelacion_causa = 'no_liquidado')
+        and exists (select 1 from public.pedido_items i
+                     where i.pedido_id = k.pedido_id and i.cancelacion_causa = 'no_liquidado')`,
+  );
+  await c.query("set local session_replication_role = origin");
+}
 
 /**
  * Si la 0049 está aplicada (existe dar_plazo_nuevo_preventa, la marca que mira
- * la guarda de reversa-0048.sql), la quita con reversa-0049.sql (B5 T11).
- * Mientras no exista, la imita lo justo para las pruebas de la 0048 y de antes:
- * vuelve a aplicar la 0048 (regresa a su versión de la 0048 las funciones que
- * la 0049 redefine, como _compensar_recibido) y borra la marca. Lo que la 0049
- * toma de la 0036, 0039 y 0040 no lo mira ninguna de esas pruebas. Todo se
- * deshace con la transacción.
+ * la guarda de reversa-0048.sql), la quita con reversa-0049.sql (B5 T11),
+ * después de dejar resueltos los datos que la detendrían (sinDatosDe0049).
+ * Todo se deshace con la transacción.
  */
 export async function sin0049(c: Client): Promise<void> {
   const { rows } = await c.query<{ con0049: boolean }>(
     "select to_regprocedure('public.dar_plazo_nuevo_preventa(uuid,text,text)') is not null as con0049",
   );
   if (!rows[0].con0049) return;
-  if (existsSync(REVERSA_0049)) {
-    const error = await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0049.sql")));
-    if (error) throw new Error(`reversa-0049.sql falló: ${error}`);
-    return;
-  }
-  const error = await errorSql(c, sinTransaccion(leerSql("supabase/migrations/0048_postventa_dinero.sql")));
-  if (error) throw new Error(`volver a aplicar la 0048 falló: ${error}`);
-  await c.query("drop function public.dar_plazo_nuevo_preventa(uuid, text, text)");
+  await sinDatosDe0049(c);
+  const error = await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0049.sql")));
+  if (error) throw new Error(`reversa-0049.sql falló: ${error}`);
 }
 
 /**

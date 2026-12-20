@@ -51,6 +51,12 @@ const PANEL: [string, string, Record<string, unknown>][] = [
   // B4-bis T18 (0048 §13): reponer la pieza de una reclamación (T&C 7.3).
   ["reponer_pieza(uuid,jsonb,text,text)", "reponer_pieza",
     { p_devolucion_id: CERO, p_piezas: [{ item_id: CERO, cantidad: 1 }], p_guia: null, p_paqueteria: null }],
+  // B5 T7 (0049 §PV-06): «Dar plazo nuevo y avisarle» (T&C 6.9), solo la administradora.
+  ["dar_plazo_nuevo_preventa(uuid,text,text)", "dar_plazo_nuevo_preventa",
+    { p_pedido_id: CERO, p_causa: "falla_nuestra", p_nota: MOTIVO }],
+  // B5 T1 (0049 §H01): la oferta por retraso solo termina con «ya llegó».
+  ["descartar_oferta_retraso(uuid,text,text)", "descartar_oferta_retraso",
+    { p_id: CERO, p_motivo: "ya_llego", p_nota: MOTIVO }],
 ];
 const INTERNAS = [
   "liberar_reservas_vencidas()",
@@ -79,6 +85,9 @@ const INTERNAS = [
   "_mi_pedido_compensaciones(uuid,boolean)",
   "_vencer_preventa(uuid,uuid)",
   "_pagos_guarda()",
+  // B5 T12 (0049 §T12): la 0049 las redefine desde la 0048; siguen sin que nadie de fuera las ejecute.
+  "_cancelar_renglones_preventa(uuid,uuid[],text,text)",
+  "_render_aviso_pedido(public.avisos)",
 ];
 
 async function permisos(firma: string) {
