@@ -1,4 +1,3 @@
-import { ETIQUETA_CANCELACION_PANEL } from "@/lib/avisos/cancelacion-panel";
 import { cerrarFrase } from "@/lib/formato";
 import { nombrePaqueteria, rastreadorDe } from "@/lib/rastreo";
 import type { Paqueteria } from "@/types/database";
@@ -12,8 +11,10 @@ import {
 } from "@/lib/legales/textos-checkout";
 import { ELEGIR_CIERRA_REACTIVAR } from "@/lib/mi-pedido/reglas";
 import {
+  BONIFICACION_33,
   CODIGO_REEMBOLSO,
   PlantillaIncompleta,
+  conBonificacion,
   dia,
   domicilioTexto,
   fecha,
@@ -76,38 +77,14 @@ const SUPUESTO_BONIFICACION: Record<string, string> = {
 const LEY_BONIFICACION = "(artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor)";
 const LFPC = "Además, conservas la bonificación y los derechos que te da la Ley Federal de Protección al Consumidor.";
 /**
- * B4 T3 (C/H17, D9): si la tienda canceló por una causa suya (T&C 9.1 a y b) o
- * la paquetería perdió el paquete (7.3), el correo dice cómo pedir la
- * bonificación. Texto de T&C 9.4, sin parafrasear (R12). Con «paquete_regreso»
- * (7.4) la clienta eligió cancelar: no aplica.
+ * B4 T3 (C/H17, D9): la línea de la bonificación cuando aún hay que elegir. Texto de T&C 9.4, sin
+ * parafrasear (R12). Cuándo aplica (`conBonificacion`) y la de la Política 3.3 (`BONIFICACION_33`,
+ * la clienta ya eligió) viven en componer.ts: también las usa `cancelado`.
  */
-const CON_BONIFICACION = new Set(["danada_antes_envio", "error_inventario", "paquete_perdido"]);
 const BONIFICACION_94 =
   "Además de las opciones anteriores, puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero, " +
   "conforme a los artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor. " +
   "Pídela por correo o por WhatsApp: te respondemos en 3 días hábiles y la resolvemos en un máximo de 15 días.";
-/** Lo mismo cuando la clienta ya eligió (no hay «opciones anteriores»): Política de devoluciones 3.3, sin parafrasear. */
-const BONIFICACION_33 =
-  "Además puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero " +
-  "(artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor). " +
-  "Pídela por correo o por WhatsApp: te respondemos en 3 días hábiles y la resolvemos en un máximo de 15 días.";
-
-/**
- * ¿La compensación de esta cancelación desde el panel da derecho a la bonificación (9.4)?
- * La causa viaja en `datos.causa_cancelacion`; el recordatorio de los 7 y 21 días
- * (`programar_recordatorios`) solo lleva `compensacion_id`, así que ahí sale de la
- * etiqueta fija del pedido.
- */
-function conBonificacion(r: Render, c: Compensacion): boolean {
-  if (c.causa !== "cancelacion_con_pago") return false;
-  let causa = r.datos?.causa_cancelacion;
-  if (typeof causa !== "string" && r.pedido?.cancelado_origen === "panel") {
-    causa = Object.keys(ETIQUETA_CANCELACION_PANEL).find(
-      (k) => ETIQUETA_CANCELACION_PANEL[k] === r.pedido?.motivo_cancelacion,
-    );
-  }
-  return typeof causa === "string" && CON_BONIFICACION.has(causa);
-}
 
 function primera(r: Render): Compensacion {
   const c = r.compensaciones[0];

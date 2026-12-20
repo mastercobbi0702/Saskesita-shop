@@ -112,7 +112,7 @@ function vencida(r: Render, extra: string | null): Contenido {
     aplicada !== "retener"
       ? `Lo que pagaste (${pesos(noLiq?.monto_base ?? p.adelantado)}) ya está en tu saldo a favor. No caduca.${
           noLiq?.estado === "credito_pendiente_cuenta"
-            ? " Para usarlo, crea una cuenta con el correo de este pedido y reclámalo en «Mi pedido»."
+            ? " Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido»."
             : ""
         }`
       : r.pedido?.pena_tope === "anticipo_minimo"

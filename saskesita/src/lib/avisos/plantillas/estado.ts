@@ -1,6 +1,8 @@
 import { nombrePaqueteria, rastreadorDe } from "@/lib/rastreo";
 import type { Paqueteria } from "@/types/database";
 import {
+  BONIFICACION_33,
+  conBonificacion,
   lineasDevolucion,
   lineasSaldoDevuelto,
   mesAnio,
@@ -120,6 +122,11 @@ const TRANSFERENCIA_SIN_COMPROBANTE =
  */
 export const cancelado: Plantilla = (r) => {
   const dinero = [...lineasDevolucion(r), ...lineasSaldoDevuelto(r)];
+  // B7 T3 (revisión; T&C 9.4, Política 3.3, C/H17): el saldo a favor de una invitada
+  // (credito_pendiente_cuenta) no tiene otro correo al cancelar (su compensacion_ofrecida la descarta
+  // la premisa, 0047 §6; credito_emitido sale hasta que lo reclama): aquí va la línea de la
+  // bonificación que en los otros destinos lleva su propio correo.
+  const bonificacion = r.compensaciones.some((c) => c.estado === "credito_pendiente_cuenta" && conBonificacion(r, c));
   return {
     asunto: `Cancelamos tu pedido ${num(r)}`,
     titulo: "Tu pedido se canceló",
@@ -129,6 +136,7 @@ export const cancelado: Plantilla = (r) => {
         ? dinero
         : [r.pedido?.metodo_pago === "contra_entrega" ? NADA_PAGADO_CONTRA_ENTREGA : TRANSFERENCIA_SIN_COMPROBANTE]),
       "Una cancelación nuestra nunca te cuesta.",
+      bonificacion && BONIFICACION_33,
     ]),
   };
 };

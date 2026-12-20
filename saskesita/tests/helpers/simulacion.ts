@@ -7,7 +7,7 @@
  *    R14), con su propia IP y los diálogos de confirmación del panel aceptados.
  * Todo por roles, etiquetas y textos, nunca por clases CSS. Sin vitest: los usa Playwright.
  */
-import { expect, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { expect, type Browser, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
 import { ipDePrueba, nuevoContexto } from "./acceso";
 import { marcarCasillasLegales } from "./checkout";
 import { aceptarConfirmaciones } from "./confirmacion";
@@ -61,16 +61,32 @@ export async function ir(page: Page, ruta: string): Promise<void> {
 }
 
 /**
- * Pulsa un botón hasta que pase lo esperado (el clic puede caer antes de hidratar). Tras cada clic
- * espera a que la acción termine antes de volver a pulsar: un segundo clic sobre una acción que sí
- * salió la repetiría.
+ * Pulsa un botón hasta que pase lo esperado. Un clic que cae antes de hidratar no dispara nada: se
+ * vuelve a pulsar. En cuanto un clic dispara su acción (una petición POST de la página: la acción
+ * del servidor o, si aún no hidrataba, el envío del formulario) ya no se vuelve a pulsar aunque
+ * tarde más que la espera de cada vuelta (la Mac cargada): un segundo clic la repetiría. Solo se
+ * espera a que termine.
  */
 export async function pulsarHasta(boton: Locator, listo: () => Promise<boolean>): Promise<void> {
-  await expect(async () => {
-    if (await listo()) return;
-    await boton.click({ timeout: 2_000 });
-    await expect.poll(listo, { timeout: 8_000 }).toBe(true);
-  }).toPass({ timeout: 45_000 });
+  const page = boton.page();
+  let pulsado = false;
+  let salio = false;
+  const alPedir = (req: Request) => {
+    if (pulsado && req.method() === "POST") salio = true;
+  };
+  page.on("request", alPedir);
+  try {
+    await expect(async () => {
+      if (await listo()) return;
+      if (!salio) {
+        pulsado = true;
+        await boton.click({ timeout: 2_000 });
+      }
+      await expect.poll(listo, { timeout: 8_000 }).toBe(true);
+    }).toPass({ timeout: 60_000 });
+  } finally {
+    page.off("request", alPedir);
+  }
 }
 
 export interface Pieza {

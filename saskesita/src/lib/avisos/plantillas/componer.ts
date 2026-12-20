@@ -4,6 +4,7 @@
  * lo vuelve HTML con la marca + versión de texto + pie legal. Todo valor se
  * escapa aquí, una sola vez. La copia sale de docs/legal/ (A.7).
  */
+import { ETIQUETA_CANCELACION_PANEL } from "@/lib/avisos/cancelacion-panel";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { boton, envolver, escaparHtml, fila } from "@/lib/correo/plantillas";
 import { formatearInstante } from "@/lib/fechas";
@@ -287,15 +288,46 @@ export function lineasDevolucion(r: Render): string[] {
       lineas.push(`Ya te devolvimos ${pesos(c.monto_credito ?? c.monto_base)} ${deQue(c)} como saldo a favor; ${vale}.`);
     } else if (c.estado === "credito_pendiente_cuenta") {
       // B7 T3: sin cuenta no le llega otro correo (la premisa descarta su compensacion_ofrecida, 0047
-      // §6): aquí mismo le decimos cómo reclamarlo, como el aviso de la preventa vencida.
+      // §6): aquí mismo le decimos cómo reclamarlo. «o inicia sesión» (M10): pudo comprar sin sesión
+      // aunque ya tuviera cuenta, como dice «Mi pedido» (EleccionCompensacion).
       lineas.push(
-        `Te devolvemos ${pesos(c.monto_credito ?? c.monto_base)} ${deQue(c)} como saldo a favor. Para usarlo, crea una cuenta con el correo de este pedido y reclámalo en «Mi pedido».`,
+        `Te devolvemos como saldo a favor ${pesos(c.monto_credito ?? c.monto_base)} ${deQue(c)}. Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido».`,
       );
     } else if (c.estado === "por_transferir") {
       lineas.push(`Ya registramos cómo quieres recibir ${pesos(c.monto_base)} ${deQue(c)}; te escribimos aparte con los detalles.`);
     }
   }
   return lineas;
+}
+
+/**
+ * B4 T3 (C/H17, D9): si la tienda canceló por una causa suya (T&C 9.1 a y b) o
+ * la paquetería perdió el paquete (7.3), el correo dice cómo pedir la
+ * bonificación. Con «paquete_regreso» (7.4) la clienta eligió cancelar: no aplica.
+ * B7 T3: aquí (y no en dinero.ts) porque también la usa `cancelado` (estado.ts).
+ */
+const CON_BONIFICACION = new Set(["danada_antes_envio", "error_inventario", "paquete_perdido"]);
+/** Cuando la clienta ya eligió (no hay «opciones anteriores»): Política de devoluciones 3.3, sin parafrasear (R12). */
+export const BONIFICACION_33 =
+  "Además puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero " +
+  "(artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor). " +
+  "Pídela por correo o por WhatsApp: te respondemos en 3 días hábiles y la resolvemos en un máximo de 15 días.";
+
+/**
+ * ¿La compensación de esta cancelación desde el panel da derecho a la bonificación (9.4)?
+ * La causa viaja en `datos.causa_cancelacion`; el recordatorio de los 7 y 21 días
+ * (`programar_recordatorios`) y el aviso «cancelado» no la llevan, así que ahí sale de la
+ * etiqueta fija del pedido.
+ */
+export function conBonificacion(r: Render, c: Compensacion): boolean {
+  if (c.causa !== "cancelacion_con_pago") return false;
+  let causa = r.datos?.causa_cancelacion;
+  if (typeof causa !== "string" && r.pedido?.cancelado_origen === "panel") {
+    causa = Object.keys(ETIQUETA_CANCELACION_PANEL).find(
+      (k) => ETIQUETA_CANCELACION_PANEL[k] === r.pedido?.motivo_cancelacion,
+    );
+  }
+  return typeof causa === "string" && CON_BONIFICACION.has(causa);
 }
 
 /** Con «reembolso» entre las opciones: el código por correo y el plazo para transferir. */

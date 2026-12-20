@@ -118,6 +118,14 @@ describe("plantillas de avisos", () => {
     expect(base.pedido!.regla).toBe("retener");
     expect(texto).toContain("ya está en tu saldo a favor");
     expect(texto).not.toContain("no se devuelve");
+    // B7 T3 (revisión, M10): la invitada pudo comprar sin sesión aunque ya tuviera cuenta.
+    const pendiente = {
+      ...sinPena,
+      compensaciones: [{ ...base.compensaciones[0], causa: "no_liquidado", estado: "credito_pendiente_cuenta" }],
+    };
+    expect(PLANTILLAS.preventa_vencida(pendiente, SITIO).parrafos.join(" ")).toContain(
+      "Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido».",
+    );
   });
 
   it("preventa_vencida con lo que llegó del saldo incompleto: se le devuelve aparte de la pena (B4 T14)", () => {
@@ -471,6 +479,54 @@ describe("B4 T3 · bonificación de la cláusula 9.4 al cancelar la tienda (C/H1
       expect(correo()).not.toContain("al menos el 20 %");
     });
   }
+
+  // B7 T3 (revisión): a la invitada a la que la tienda le registró saldo a favor (destino credito sin
+  // cuenta, credito_pendiente_cuenta) la cancelación es su único correo: su compensacion_ofrecida la
+  // descarta la premisa (0047 §6) y credito_emitido sale hasta que lo reclama. Como en los otros
+  // destinos, dice cómo pedir la bonificación (Política 3.3). El aviso «cancelado» no trae
+  // causa_cancelacion: la causa sale de la etiqueta fija del pedido cancelado desde el panel.
+  it("cancelado con el saldo a favor de una invitada también dice cómo pedirla; con 7.4, otro origen o con su propio correo, no", () => {
+    const cancelado = (
+      pedido: { cancelado_origen: string; motivo_cancelacion: string },
+      estado = "credito_pendiente_cuenta",
+      datos: Record<string, unknown> = {},
+    ) => {
+      const base = renderCompleto({ tipo: "cancelado" });
+      const r = {
+        ...base,
+        datos: { ...base.datos, ...datos },
+        pedido: { ...base.pedido!, ...pedido },
+        saldos_devueltos: [],
+        compensaciones: [
+          { ...base.compensaciones[0], causa: "cancelacion_con_pago", estado, monto_base: 720, monto_credito: 720 },
+        ],
+      };
+      return PLANTILLAS.cancelado(r, SITIO).parrafos;
+    };
+    for (const [causa, etiqueta] of Object.entries(ETIQUETA_CANCELACION_PANEL)) {
+      const parrafos = cancelado({ cancelado_origen: "panel", motivo_cancelacion: etiqueta });
+      if (causa === "paquete_regreso") expect(parrafos.join("\n"), causa).not.toContain("al menos el 20 %");
+      else expect(parrafos.at(-1), causa).toBe(LINEA_33); // al final, tras «nunca te cuesta»
+    }
+    const error = ETIQUETA_CANCELACION_PANEL.error_inventario;
+    // La causa en datos (como en credito_emitido) también cuenta.
+    expect(
+      cancelado({ cancelado_origen: "panel", motivo_cancelacion: "Otra cosa" }, undefined, {
+        causa_cancelacion: "error_inventario",
+      }),
+    ).toContain(LINEA_33);
+    expect(cancelado({ cancelado_origen: "panel", motivo_cancelacion: "Otra cosa" }).join("\n")).not.toContain(
+      "al menos el 20 %",
+    );
+    expect(cancelado({ cancelado_origen: "plazo", motivo_cancelacion: error }).join("\n")).not.toContain("al menos el 20 %");
+    // Con su propio correo no se repite: credito_emitido (3.3), compensacion_ofrecida (9.4) y
+    // reembolso_registrado (3.3) ya la llevan.
+    for (const estado of ["credito_emitido", "esperando_eleccion", "por_transferir"]) {
+      expect(cancelado({ cancelado_origen: "panel", motivo_cancelacion: error }, estado).join("\n"), estado).not.toContain(
+        "al menos el 20 %",
+      );
+    }
+  });
 });
 
 describe("B4 T5 · devolucion_recibida con descuento por daño (C/H3; T&C 8.5)", () => {
@@ -997,8 +1053,10 @@ describe("B4-bis T17 · correos de postventa que dicen lo que de verdad pasó", 
         SITIO,
       ).parrafos.join("\n");
     const pendiente = t({ estado: "credito_pendiente_cuenta", monto_base: 720, monto_credito: 720 });
+    // Revisión de T3: «como saldo a favor» junto al verbo (no «lo que pagaste con saldo a favor») y,
+    // por M10, «o inicia sesión»: pudo comprar sin sesión aunque ya tuviera cuenta (como «Mi pedido»).
     expect(pendiente).toContain(
-      "Te devolvemos $720.00 de lo que pagaste como saldo a favor. Para usarlo, crea una cuenta con el correo de este pedido y reclámalo en «Mi pedido».",
+      "Te devolvemos como saldo a favor $720.00 de lo que pagaste. Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido».",
     );
     expect(pendiente).not.toContain("te escribimos aparte");
     expect(t({ estado: "por_transferir", monto_base: 100, monto_transferir: 100 })).toContain(

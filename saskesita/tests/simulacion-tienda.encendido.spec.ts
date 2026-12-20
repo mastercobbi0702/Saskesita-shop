@@ -440,11 +440,13 @@ test.describe("E2E · simulación de punta a punta con la tienda encendida (B7 T
             stock_reservado: 0,
           });
           // Sin cuenta no le llega otro correo (la premisa descarta su compensacion_ofrecida, 0047 §6):
-          // el de la cancelación le dice cómo reclamar el saldo y trae su enlace.
+          // el de la cancelación le dice cómo reclamar el saldo, cómo pedir la bonificación (error de
+          // inventario: T&C 9.4, Política 3.3) y trae su enlace.
           const texto = await esperarCorreo(email, `Cancelamos tu pedido ${p.numero}`);
           expect(texto).toContain(
-            `Te devolvemos ${mxn(p.total)} de lo que pagaste como saldo a favor. Para usarlo, crea una cuenta con el correo de este pedido y reclámalo en «Mi pedido».`,
+            `Te devolvemos como saldo a favor ${mxn(p.total)} de lo que pagaste. Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido».`,
           );
+          expect(texto).toContain("Además puedes pedir una bonificación de al menos el 20 %");
           expect(texto, "no promete un correo que no sale").not.toContain("te escribimos aparte");
           const ruta = texto.match(/Ver mi pedido: https?:\/\/[^/\s]+(\/p\/\S+)/)?.[1];
           expect(ruta, "el correo trae su enlace a «Mi pedido»").toBeTruthy();
@@ -506,12 +508,15 @@ test.describe("E2E · simulación de punta a punta con la tienda encendida (B7 T
         expect(s).toEqual({ monto: p.total, suyo: true });
       });
 
-      await test.step("6. «Mis preventas y saldo» muestra su saldo a favor", async () => {
+      await test.step("6. Desde /cuenta llega a «Mis preventas y saldo», que muestra su saldo a favor", async () => {
         const [{ vence }] = await consultaPg<{ vence: string }>(
           "select s.expira_en::text as vence from public.saldos_a_favor s join public.compensaciones c on c.saldo_id = s.id where c.pedido_id = $1",
           [p.id],
         );
-        await ir(c, "/cuenta/preventas");
+        // /cuenta no pinta el saldo: lo enlaza su menú lateral.
+        await ir(c, "/cuenta");
+        await c.getByRole("link", { name: "Mis preventas y saldo" }).click();
+        await expect(c).toHaveURL(/\/cuenta\/preventas$/, { timeout: 20_000 });
         await expect(principal).toContainText("Saldo a favor disponible");
         await expect(principal).toContainText(`${mxn(p.total)} · Vence el ${fechaDia(vence)}`);
       });

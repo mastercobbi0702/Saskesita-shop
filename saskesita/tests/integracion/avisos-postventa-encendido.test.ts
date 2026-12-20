@@ -10,7 +10,8 @@
  * - «Revisamos tu reclamación» con la explicación de «no procede» (C/H3);
  * - la oferta de una bonificación con su supuesto (C/H5);
  * - la oferta de lo pagado al cancelar desde el panel, con la causa cerrada (C/H17);
- * - «Cancelamos tu pedido» con la etiqueta fija y sin la nota interna (C/H17).
+ * - «Cancelamos tu pedido» con la etiqueta fija y sin la nota interna (C/H17);
+ * - el de una invitada con saldo a favor, su único correo: cómo reclamarlo y la bonificación (B7 T3).
  * Cada render pasa por su plantilla, para ver el texto que de verdad saldría.
  * Lo que se siembra antes (pedido, pago, entrega, la solicitud) se comete con la
  * tienda apagada y lo borra `limpiarTodo()`. Se SALTA sin Supabase local.
@@ -303,6 +304,48 @@ describe.skipIf(!HAY_DB)(
       expect(texto(oferta)).toContain(
         "puedes pedir una bonificación de al menos el 20 % de lo que pagaste",
       );
+    });
+
+    // B7 T3 (revisión; Política 3.3, C/H17): con destino «saldo a favor» y una invitada, la
+    // compensación queda en credito_pendiente_cuenta y su compensacion_ofrecida la descarta la
+    // premisa (0047 §6): «Cancelamos tu pedido» es su único correo y lleva cómo reclamar el saldo y
+    // cómo pedir la bonificación. El aviso «cancelado» no trae la causa: sale de la etiqueta fija.
+    it("cancelar desde el panel con saldo a favor para una invitada: «Cancelamos tu pedido» dice cómo reclamarlo y la bonificación", async () => {
+      const p = await pagado([400]);
+      const hoy = new Date().toLocaleDateString("en-CA", {
+        timeZone: "America/Mexico_City",
+      });
+      const constancia = {
+        medio: "whatsapp",
+        fecha: hoy,
+        telefono_coincide: true,
+        nota: "Prefiere saldo a favor, lo dijo por WhatsApp",
+      };
+
+      const { avisos } = await conTiendaEncendida(p.id, (c) =>
+        c.query(
+          `select public.cancelar_pedido_panel($1, 'error_inventario', 'credito', $2::jsonb, $3) as r`,
+          [p.id, JSON.stringify(constancia), NOTA_INTERNA],
+        ),
+      );
+      const aLaClienta = avisos
+        .filter((a) => a.para === "clienta" && a.descartado_en === null && a.premisa)
+        .map((a) => a.tipo);
+      expect(aLaClienta, "no le sale otro correo").toEqual(["cancelado"]);
+
+      const cancelado = vivo(avisos, "cancelado");
+      expect(cancelado.datos).not.toHaveProperty("causa_cancelacion");
+      expect(cancelado.render.compensaciones.map((k) => k.estado)).toEqual([
+        "credito_pendiente_cuenta",
+      ]);
+      const tc = texto(cancelado);
+      expect(tc).toContain(
+        "Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido».",
+      );
+      expect(tc).toContain(
+        "Además puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero",
+      );
+      expect(tc).not.toContain(NOTA_INTERNA);
     });
   },
 );
