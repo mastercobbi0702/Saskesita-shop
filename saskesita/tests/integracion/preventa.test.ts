@@ -28,6 +28,7 @@ import {
 } from "../helpers/siembra";
 import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { envejecerPedido } from "../helpers/pedido-y-pago";
+import { vencerUno } from "../helpers/preventas";
 
 const HAY_DB = credencialesPresentes();
 const usuarios: string[] = [];
@@ -159,7 +160,7 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     expect(saldo.error?.message ?? "").toContain("PREVENTA_NO_LISTA");
   });
 
-  it("vencer_anticipos_preventa cancela una preventa no liquidada y abona lo pagado como saldo a favor que no caduca", async () => {
+  it("vencer una preventa no liquidada la cancela y abona lo pagado como saldo a favor que no caduca", async () => {
     const cliente = await crearUsuario();
     usuarios.push(cliente.userId);
     const v = await crearVariante({
@@ -191,8 +192,16 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
       .eq("concepto", "saldo");
     expect(ev, ev?.message).toBeNull();
 
-    const venc = await admin().rpc("vencer_anticipos_preventa");
-    expect(venc.error).toBeNull();
+    // B7: el vencimiento de ESTE pedido (vencerUno, lo que corre el proceso por cada uno). El
+    // proceso global también cancelaba lo que otras suites tenían a medio probar en paralelo
+    // (preventa-revertir-pena); la cola completa se prueba en preventa-vencimiento.test.ts.
+    const { data: saldoPago } = await admin()
+      .from("pagos")
+      .select("id")
+      .eq("pedido_id", pedido.id)
+      .eq("concepto", "saldo")
+      .single();
+    expect(await vencerUno(pedido.id, saldoPago!.id as string)).toBe("vencido");
     expect((await pedidoPorNumero(r.data.numero)).estado).toBe("cancelado");
 
     const pagado = (

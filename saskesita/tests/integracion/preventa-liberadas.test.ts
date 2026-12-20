@@ -8,7 +8,7 @@ import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { consultaPg, reservasCuadran } from "../helpers/pedido-confiable";
 import { CAUSA_PRUEBA } from "../helpers/compensaciones";
-import { codigoDe, datos, pagoSaldo, vencerSaldo, vencerUno } from "../helpers/preventas";
+import { codigoDe, confirmado, datos, pagoSaldo, vencerSaldo, vencerUno } from "../helpers/preventas";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 import { apartar, crearPreventaProducto, enFila, renglonDe, verificar } from "../helpers/fila";
 
@@ -34,8 +34,13 @@ describe.skipIf(!credencialesPresentes())("Fase 5 · liberadas y saltos", () => 
     const b = await enFila(jefa, p.varianteId, 1);
     await llegan(p.varianteId, 1);
     const saldo = (await pagoSaldo(a.id))!.id as string;
-    await vencerSaldo(saldo, 4);
-    expect(await vencerUno(a.id, saldo)).toBe("vencido");
+    // Vencer y procesar en una transacción (confirmado): nadie más lo ve vencido a medias.
+    expect(
+      await confirmado(async (c) => {
+        await vencerSaldo(saldo, 4, c);
+        return vencerUno(a.id, saldo, c);
+      }),
+    ).toBe("vencido");
     expect(await renglonDe(b.id, p.varianteId)).toMatchObject({ llegada: true, piezas_apartadas: 1 });
     expect(await reservasCuadran([p.varianteId])).toEqual([]);
   });

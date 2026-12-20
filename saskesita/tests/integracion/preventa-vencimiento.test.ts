@@ -8,7 +8,7 @@
  */
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
+import { crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { conComprobante } from "../helpers/pedido-confiable";
 import { avisosDePedido, compensacionesDe, pedidoDe, revertido, sql, type Fila } from "../helpers/pedido-y-pago";
@@ -326,20 +326,28 @@ describe.skipIf(!HAY_DB)("3d · vencimiento L2 (0036 §D5)", () => {
     await sql("update public.inventario set stock_reservado = 0, stock_actual = 0 where variante_id = $1", [
       mala.p.varianteIds[0],
     ]);
-    await vencerSaldo(buena.pago, 4);
-    await vencerSaldo(mala.pago, 4);
+    // B7: la cola es GLOBAL. Confirmada, también cancelaba lo que otras suites tenían a medio
+    // probar en paralelo (preventa-revertir-pena: una pena recién revertida, con el pago reabierto
+    // y sin ronda todavía). Corre en una transacción que se deshace y se lee con esa conexión.
+    const r = await revertido(async (c) => {
+      await vencerSaldo(buena.pago, 4, c);
+      await vencerSaldo(mala.pago, 4, c);
+      const [{ n }] = (await c.query<{ n: number }>("select public.vencer_anticipos_preventa() as n")).rows;
+      const estado = async (id: string) =>
+        (await c.query<{ estado: string }>("select estado::text as estado from public.pedidos where id = $1", [id]))
+          .rows[0].estado;
+      const inc = await c.query(
+        "select error from public.procesos_incidencias where pedido_id = $1 and proceso = 'vencer_anticipos_preventa'",
+        [mala.p.id],
+      );
+      return { n, buena: await estado(buena.p.id), mala: await estado(mala.p.id), incidencias: inc.rowCount ?? 0 };
+    });
 
-    const { data, error } = await admin().rpc("vencer_anticipos_preventa");
-
-    expect(error, error?.message).toBeNull();
-    // Otra suite puede haber corrido la cola antes; el conteo es un entero, no un número fijo.
-    expect(Number.isInteger(data)).toBe(true);
-    expect((await pedidoDe(buena.p.id)).estado).toBe("cancelado");
-    expect((await pedidoDe(mala.p.id)).estado, "solo ese pedido se deshizo").toBe("preventa_anticipo");
-    const inc = await sql<{ error: string }>(
-      "select error from public.procesos_incidencias where pedido_id = $1 and proceso = 'vencer_anticipos_preventa'",
-      [mala.p.id],
-    );
-    expect(inc.length).toBeGreaterThanOrEqual(1);
+    // También vence lo que otras suites tengan listo para vencer: el conteo es un entero ≥ 1.
+    expect(Number.isInteger(r.n)).toBe(true);
+    expect(r.n).toBeGreaterThanOrEqual(1);
+    expect(r.buena).toBe("cancelado");
+    expect(r.mala, "solo ese pedido se deshizo").toBe("preventa_anticipo");
+    expect(r.incidencias).toBeGreaterThanOrEqual(1);
   }, 120_000);
 });
