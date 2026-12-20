@@ -8,18 +8,14 @@
  *  - la validación de especificaciones corta antes de llamar al servidor.
  */
 import "./helpers/setup-ws";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import { test, expect } from "./fixtures";
+import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
-const SESION_ADMIN = "tests/.auth/admin.json";
-const HAY_SESION_ADMIN = existsSync(resolve(process.cwd(), SESION_ADMIN));
-
 test.use({
-  storageState: HAY_SESION_ADMIN ? SESION_ADMIN : { cookies: [], origins: [] },
+  storageState: ESTADO_SESION,
 });
 
 const FABRICANTE = `${MARCA} Kotobukiya`;

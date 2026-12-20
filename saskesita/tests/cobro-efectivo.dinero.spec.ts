@@ -11,9 +11,8 @@
  * aquí igual que en `admin-flujo-pedido.dinero.spec.ts`.
  */
 import "./helpers/setup-ws";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import { test, expect } from "./fixtures";
+import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { admin, anonimo } from "./helpers/clientes";
 import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { credencialesPresentes } from "./helpers/entorno";
@@ -25,11 +24,8 @@ import {
   payloadPedido,
 } from "./helpers/siembra";
 
-const SESION_ADMIN = "tests/.auth/admin.json";
-const HAY_SESION_ADMIN = existsSync(resolve(process.cwd(), SESION_ADMIN));
-
 test.use({
-  storageState: HAY_SESION_ADMIN ? SESION_ADMIN : { cookies: [], origins: [] },
+  storageState: ESTADO_SESION,
 });
 
 /** Pedido real (misma RPC que el checkout) y su id. */

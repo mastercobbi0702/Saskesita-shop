@@ -10,9 +10,15 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { admin, type UsuarioPrueba } from "./clientes";
 import { conComprobante } from "./pedido-confiable";
 import { rondaDe, type PedidoCreado } from "./pedido-y-pago";
+import { decidirSinSesion, exigirSesion, faltaSesion } from "./sesion";
 
 const SESION_ADMIN = "tests/.auth/admin.json";
 export const HAY_SESION_ADMIN = existsSync(resolve(process.cwd(), SESION_ADMIN));
+// B7 T1: con EXIGIR_SESION=1 la spec que importa esto falla al cargarse si no hay sesión de
+// admin, en lugar de saltarse todas sus pruebas (tests/helpers/sesion.ts).
+if (decidirSinSesion({ hay: HAY_SESION_ADMIN, exigir: exigirSesion() }) === "fallar") {
+  throw faltaSesion(`la sesión de admin (${SESION_ADMIN})`);
+}
 /** El proyecto `dinero` no define storageState: se carga la sesión de admin aquí. */
 export const ESTADO_SESION = HAY_SESION_ADMIN ? SESION_ADMIN : { cookies: [], origins: [] };
 

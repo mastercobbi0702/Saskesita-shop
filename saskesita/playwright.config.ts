@@ -29,6 +29,15 @@ if (process.env.PRUEBA_ENCENDIDO === "1" && !process.env.RESEND_API_KEY) {
  * Levanta la app con el BUILD DE PRODUCCIÓN (ver `webServer` abajo) para que la
  * suite sea estable y represente lo que se despliega; reutiliza el servidor en
  * local si ya hay uno en :3000.
+ *
+ * Variables de la suite (B7 T1; las usa el CI nocturno, `.github/workflows/pruebas-bd.yml`):
+ *  - `EXIGIR_SESION=1`    → sin cuentas QA, sin `tests/.auth/admin.json` o sin la Supabase
+ *                            local, la prueba FALLA en lugar de saltarse (tests/helpers/sesion.ts).
+ *                            Antes: `node scripts/sembrar-qa.mjs` y `--project=setup`.
+ *  - `PW_YA_CONSTRUIDO=1` → no vuelve a construir: arranca el `npm run build` ya hecho
+ *                            (las `NEXT_PUBLIC_*` quedan fijas en ese build).
+ *  - `TIENDA_ENCENDIDA=1` → la pasada del CI con la tienda encendida (`--workers 1`, junto con
+ *                            `PRUEBA_ENCENDIDO=1` y un `CRON_SECRET` desechable).
  */
 export default defineConfig({
   testDir: "./tests",
@@ -133,7 +142,7 @@ export default defineConfig({
   // hidratación/timing propios del modo desarrollo. En local se reutiliza un
   // servidor ya levantado; en CI siempre se construye y arranca de cero.
   webServer: {
-    command: "npm run build && npm run start",
+    command: process.env.PW_YA_CONSTRUIDO === "1" ? "npm run start" : "npm run build && npm run start",
     url: "http://localhost:3000",
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,

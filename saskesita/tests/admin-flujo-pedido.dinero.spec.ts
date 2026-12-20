@@ -19,8 +19,6 @@
  * Limpia TODO lo suyo por `MARCA` al terminar.
  */
 import "./helpers/setup-ws";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import type { Browser } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
@@ -32,23 +30,22 @@ import {
   limpiarTodo,
 } from "./helpers/siembra";
 import { conComprobante } from "./helpers/pedido-confiable";
-import { aprobarEnTarjeta, rechazarEnTarjeta, tarjetaDe } from "./helpers/panel-cobro";
+import {
+  aprobarEnTarjeta,
+  ESTADO_SESION,
+  HAY_SESION_ADMIN,
+  rechazarEnTarjeta,
+  tarjetaDe,
+} from "./helpers/panel-cobro";
 
 const CLAVE_CARRITO = "saskesita_carrito_v1";
 const CLAVE_COOKIES = "saskesita_cookies_v1";
-
-// Sesión de administradora guardada por `auth.setup.ts` (mismo archivo que usa
-// el proyecto `admin` en playwright.config.ts).
-const SESION_ADMIN = "tests/.auth/admin.json";
-const HAY_SESION_ADMIN = existsSync(resolve(process.cwd(), SESION_ADMIN));
 
 // El proyecto `dinero` no define storageState: la cargamos aquí. Si el archivo
 // no existe, usamos un estado VACÍO para que Playwright no truene al crear el
 // contexto (los tests igualmente se saltan más abajo).
 test.use({
-  storageState: HAY_SESION_ADMIN
-    ? SESION_ADMIN
-    : { cookies: [], origins: [] },
+  storageState: ESTADO_SESION,
 });
 
 /** Construye un artículo de carrito (forma de `ArticuloCarrito`). */

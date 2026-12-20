@@ -7,6 +7,10 @@
  * specs de `cliente`/`admin` fallan.
  *
  * Uso:  node scripts/sembrar-qa.mjs
+ *
+ * Lee `.env.local` y `.env.test.local`; lo que no esté en esos archivos lo toma del
+ * entorno. El CI nocturno no tiene los archivos: pone en el entorno la pila local que
+ * levantó y las cuentas QA, con contraseñas al azar en cada corrida (B7 T1).
  */
 /* eslint-disable no-console -- es una herramienta de CLI: su salida por
    consola ES la interfaz (qué cuentas creó y con qué rol). */
@@ -41,8 +45,21 @@ function leerEnv(archivo) {
   return out;
 }
 
-const local = leerEnv(".env.local");
-const test = leerEnv(".env.test.local");
+// Los archivos mandan: en local la siembra sigue yendo a la pila de .env.local.
+const local = { ...process.env, ...leerEnv(".env.local") };
+const test = { ...process.env, ...leerEnv(".env.test.local") };
+const faltan = [
+  [local, "NEXT_PUBLIC_SUPABASE_URL"],
+  [local, "SUPABASE_SERVICE_ROLE_KEY"],
+  [test, "QA_CLIENTE_EMAIL"],
+  [test, "QA_CLIENTE_PASSWORD"],
+  [test, "QA_ADMIN_EMAIL"],
+  [test, "QA_ADMIN_PASSWORD"],
+]
+  .filter(([fuente, nombre]) => !fuente[nombre])
+  .map(([, nombre]) => nombre);
+if (faltan.length) throw new Error(`Faltan ${faltan.join(", ")} (.env.local, .env.test.local o el entorno)`);
+
 const a = createClient(
   local.NEXT_PUBLIC_SUPABASE_URL,
   local.SUPABASE_SERVICE_ROLE_KEY,

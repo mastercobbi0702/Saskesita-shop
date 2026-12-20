@@ -19,26 +19,18 @@
  * empieza con `MARCA-`, que es la llave de `limpiarPorMarca`).
  */
 import "./helpers/setup-ws";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import { test, expect } from "./fixtures";
+import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { admin } from "./helpers/clientes";
 import { borrarFotosDeMarca, subirFotoDePrueba } from "./helpers/editor-producto";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
-// Sesión de administradora guardada por `auth.setup.ts` (mismo archivo que usa
-// el proyecto `admin` en playwright.config.ts).
-const SESION_ADMIN = "tests/.auth/admin.json";
-const HAY_SESION_ADMIN = existsSync(resolve(process.cwd(), SESION_ADMIN));
-
 // El proyecto `dinero` no define storageState: la cargamos aquí. Si el archivo
 // no existe, usamos un estado VACÍO para que Playwright no truene al crear el
 // contexto (los tests igualmente se saltan más abajo).
 test.use({
-  storageState: HAY_SESION_ADMIN
-    ? SESION_ADMIN
-    : { cookies: [], origins: [] },
+  storageState: ESTADO_SESION,
 });
 
 test.describe("E2E · CRUD de productos por el panel (crea/edita/desactiva de verdad)", () => {

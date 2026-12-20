@@ -12,6 +12,7 @@
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { exigirSesion, faltaSesion } from "./sesion";
 
 function leerEnv(archivo: string): Record<string, string> {
   try {
@@ -55,9 +56,15 @@ export const entorno = {
 /**
  * ¿Hay credenciales suficientes para hablar con una BD real? Solo exige URL +
  * service_role (la siembra usa service_role; los inicios de sesión, la anon).
+ * Con `EXIGIR_SESION=1` (CI nocturno, B7 T1) no dice «no»: lanza, para que la
+ * prueba falle en lugar de saltarse (tests/helpers/sesion.ts).
  */
 export function credencialesPresentes(): boolean {
-  return Boolean(entorno.url && entorno.serviceKey && entorno.anonKey);
+  const hay = Boolean(entorno.url && entorno.serviceKey && entorno.anonKey);
+  if (!hay && exigirSesion()) {
+    throw faltaSesion("la Supabase local (URL y claves en .env.local o en el entorno)");
+  }
+  return hay;
 }
 
 /**

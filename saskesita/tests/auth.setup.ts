@@ -1,4 +1,5 @@
 import { test as setup, expect } from "./fixtures";
+import { exigirOSaltar } from "./helpers/sesion";
 
 /**
  * Inicia sesión con las cuentas de prueba y guarda las sesiones para que los
@@ -6,8 +7,9 @@ import { test as setup, expect } from "./fixtures";
  *  - `*.cliente.spec.ts` → sesión de cliente (`tests/.auth/cliente.json`).
  *  - `*.admin.spec.ts`   → sesión de admin   (`tests/.auth/admin.json`).
  *
- * Las credenciales vienen de `.env.test.local` (NO está en el repo). Si faltan,
- * el setup correspondiente se omite.
+ * Las credenciales vienen de `.env.test.local` (NO está en el repo; el CI nocturno las
+ * genera al azar en cada corrida). Si faltan, el setup correspondiente se omite o, con
+ * `EXIGIR_SESION=1`, falla (tests/helpers/sesion.ts).
  */
 const CLIENTE = "tests/.auth/cliente.json";
 const ADMIN = "tests/.auth/admin.json";
@@ -25,7 +27,7 @@ const PRE_CONSENTIR = () => {
 setup("autenticar cliente de prueba", async ({ page }) => {
   const email = process.env.QA_CLIENTE_EMAIL;
   const pass = process.env.QA_CLIENTE_PASSWORD;
-  setup.skip(!email || !pass, "Falta QA_CLIENTE_* en .env.test.local");
+  exigirOSaltar(setup, Boolean(email && pass), "QA_CLIENTE_* en .env.test.local");
 
   await page.addInitScript(PRE_CONSENTIR);
   await page.goto("/login");
@@ -43,7 +45,7 @@ setup("autenticar cliente de prueba", async ({ page }) => {
 setup("autenticar admin de prueba", async ({ page }) => {
   const email = process.env.QA_ADMIN_EMAIL;
   const pass = process.env.QA_ADMIN_PASSWORD;
-  setup.skip(!email || !pass, "Falta QA_ADMIN_* en .env.test.local");
+  exigirOSaltar(setup, Boolean(email && pass), "QA_ADMIN_* en .env.test.local");
 
   await page.addInitScript(PRE_CONSENTIR);
   await page.goto("/login");
