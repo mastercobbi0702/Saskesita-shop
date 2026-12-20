@@ -178,6 +178,36 @@ function Reposicion({ r }: { r: ReposicionMiPedido }) {
   );
 }
 
+/**
+ * B7 T9 (Barrido 14; T&C 5.5): la contra entrega que el proceso cancela a las 72 h no tiene
+ * comprobante que subir. Dice lo mismo que su correo `cancelado_plazo` (plantillas/pago.ts): que
+ * venció el apartado y, mientras duran los 7 días (`tardio_hasta`), hasta cuándo escribir.
+ */
+function ApartadoVencido({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido }) {
+  const hasta = mi.cancelacion?.tardio_hasta ?? null;
+  const aTiempo = hasta !== null && !haVencido(hasta);
+  const wa = enlaceWhatsApp(ctx.whatsapp, `Hola, necesito ayuda con mi pedido ${mi.numero}.`);
+  return (
+    <div className={CAJA}>
+      <h3 className={TITULO}>Venció tu apartado</h3>
+      <p className={TEXTO}>
+        Cancelamos tu pedido porque venció el apartado de 72 horas del pago contra entrega. Tus piezas vuelven a la
+        venta.
+      </p>
+      {aTiempo ? (
+        <p className={`${TEXTO} mt-2`}>
+          {`Si se te pasó, escríbenos por WhatsApp antes del ${fechaHoraCentro(hasta)}: si las piezas siguen disponibles, coordinamos la entrega.`}{" "}
+          {wa ? (
+            <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
+              Escribir por WhatsApp
+            </a>
+          ) : null}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: ContextoMiPedido }) {
   const ayudaWa = enlaceWhatsApp(ctx.whatsapp, `Hola, necesito ayuda con mi pedido ${mi.numero}.`);
 
@@ -445,6 +475,9 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
         <p className="mt-4 text-[13.5px] text-tinta">
           Recibimos el pago del envío de tus piezas en existencia: te las enviamos pronto.
         </p>
+      ) : null}
+      {mi.estado === "cancelado" && mi.cancelacion?.origen === "plazo" && mi.tipo === "contra_entrega" ? (
+        <ApartadoVencido mi={mi} ctx={ctx} />
       ) : null}
       {mi.pago ? <BloquePago mi={mi} pago={mi.pago} ctx={ctx} /> : null}
       {mi.envio.guia ? <Guia titulo="Rastreo de tu envío" paqueteria={mi.envio.paqueteria} guia={mi.envio.guia} /> : null}

@@ -11,7 +11,8 @@
  * importarse y solo en Playwright: en el CI `npm run test:db` corre antes del proyecto setup)
  * y `credencialesPresentes()` de `tests/helpers/entorno.ts`. Las demás variables
  * de la suite están en la cabecera de `playwright.config.ts` (también `PRUEBA_SIMULACION=1`,
- * que activa el mes simulado de Vitest, B7 T4; sin cuentas QA se salta como las demás).
+ * que activa el mes simulado de Vitest, B7 T4, y `PRUEBA_LENTA=1`, que corre de verdad los jobs
+ * de pg_cron, B7 T9; sin cuentas QA se saltan como las demás).
  *
  * Sin `@playwright/test` a propósito: también lo importan las pruebas de Vitest.
  */

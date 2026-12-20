@@ -2012,3 +2012,43 @@ Pila local desde cero con `supabase db reset` (0001 a 0050), con `pg_net`. Al ce
 - Las pruebas de las reversas de la 0049 a la 0045 corren antes `reversa-0050.sql` en su transacción (`sin0050`, `tests/helpers/reversas.ts`): con la 0050 en la pila, `reversa-0049.sql` se niega a correr.
 - B7 T0 (20-12-2026; los detalles de la revisión de B6): la 0050 con `pendientes_aviso_privacidad` comparando sin el formato del editor y con los pendientes en palabras para la dueña se aplicó dos veces con `psql -v ON_ERROR_STOP=1` encima de la 0049 (también corregida en B7 T0), y la reversa sigue igual (no copia esa función: la borra). La huella de la 3 cambia en `pendientes_aviso_privacidad`. `aviso-privacidad-0050.test.ts` prueba el aviso escrito con el formato del editor (negritas, títulos y listas) y la cita de los Términos en negritas, y que ningún pendiente trae referencias internas.
 - La regresión completa del cierre del bloque quedó en verde (20-12-2026): unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.
+
+---
+
+## Días inhábiles del año siguiente
+
+Los plazos en días hábiles (T&C 2.5, 6.x y 8.1) saltan los días de `public.dias_inhabiles`. Los oficiales (`fijo = true`: el art. 74 de la Ley Federal del Trabajo y los días en que los bancos no abren) vienen de la 0036 y llegan al **25 de diciembre de 2028**. Un año sin cargar cuenta sus festivos como hábiles sin que nadie lo note. Los días que agrega la dueña en Configuración (vacaciones, `fijo = false`) no cargan el año.
+
+- **Cuándo:** cada diciembre, el año subsiguiente (en diciembre de 2027, el de 2029). `saskesita/tests/integracion/horizonte-festivos.test.ts` falla desde el 26 de diciembre si los oficiales no llegan a 365 días de hoy, y `0036_activar.sql` no enciende la tienda si no llegan a 180 (compuerta `festivos`, B7 T9).
+- **Quién:** el usuario, en el SQL Editor de producción. **No es de solo lectura:** agrega filas a `dias_inhabiles` (cada cambio queda en la bitácora de auditoría). Es re-ejecutable.
+- **Antes de correrlo:** las fechas de la ley ya se saben: los lunes del art. 74 van calculados (primer lunes de febrero, tercer lunes de marzo y tercer lunes de noviembre) y Jueves y Viernes Santo salen de la Semana Santa de ese año. Cuando la CNBV publique en el Diario Oficial el calendario de días inhábiles bancarios de ese año (en diciembre del año anterior), compáralo: si trae un día más, agrégalo con la misma forma.
+- **En 2030**, agrega además el 1 de octubre de 2030 (transmisión del Poder Ejecutivo Federal, art. 74 de la LFT): `('2030-10-01', 'Transmisión del Poder Ejecutivo Federal (LFT art. 74)', true)`. Los días de elecciones caen en domingo y no cambian ningún plazo.
+- **En local** (y en el CI), el mismo SQL va en una migración nueva: la base local sale de las migraciones.
+- Si la dueña ya había agregado como vacaciones un día que es oficial, queda oficial (`fijo = true`) con el nombre oficial.
+
+**Cargar el año.** El ejemplo es 2029; para otro año, cambia las fechas.
+
+```sql
+insert into public.dias_inhabiles (fecha, motivo, fijo) values
+  ('2029-01-01', 'Año Nuevo (LFT art. 74)', true),
+  ('2029-02-05', 'Día de la Constitución, primer lunes de febrero (LFT art. 74)', true),
+  ('2029-03-19', 'Natalicio de Benito Juárez, tercer lunes de marzo (LFT art. 74)', true),
+  ('2029-03-29', 'Jueves Santo (inhábil bancario)', true),
+  ('2029-03-30', 'Viernes Santo (inhábil bancario)', true),
+  ('2029-05-01', 'Día del Trabajo (LFT art. 74)', true),
+  ('2029-09-16', 'Día de la Independencia (LFT art. 74)', true),
+  ('2029-11-02', 'Día de Muertos (inhábil bancario)', true),
+  ('2029-11-19', 'Día de la Revolución, tercer lunes de noviembre (LFT art. 74)', true),
+  ('2029-12-12', 'Día de la Virgen de Guadalupe (inhábil bancario)', true),
+  ('2029-12-25', 'Navidad (LFT art. 74)', true)
+on conflict (fecha) do update set motivo = excluded.motivo, fijo = true
+ where not public.dias_inhabiles.fijo;
+```
+
+**Revisar.** Esperado: `11 | 2029-12-25` (los oficiales de 2029 y hasta dónde llegan).
+
+```sql
+select count(*) filter (where fijo and fecha between '2029-01-01' and '2029-12-31') as oficiales_2029,
+       max(fecha) filter (where fijo) as cubre_hasta
+  from public.dias_inhabiles;
+```

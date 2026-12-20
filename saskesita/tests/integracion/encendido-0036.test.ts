@@ -79,6 +79,8 @@ describe.skipIf(!ACTIVA)("0036_activar.sql", () => {
     ["prueba_inmediata", "update public.avisos set enviado_en = null where tipo = 'prueba' and datos ->> 'programado' = 'false'"],
     ["prueba_programada", "update public.avisos set enviado_en = null where tipo = 'prueba' and datos ->> 'programado' = 'true'"],
     ["jobs activos", "select cron.alter_job(jobid, active := false) from cron.job where jobname = 'recordatorios-saskesita'"],
+    // B7 T9: el job de avisos vive en el snippet con Vault (0036_programar_avisos.sql); si no se corrió, falta.
+    ["jobs activos: faltan avisos-saskesita", "select cron.unschedule('avisos-saskesita')"],
     ["correos_tienda", "update public.configuracion set valor = jsonb_set(valor, '{correos_tienda}', '[]') where clave = 'avisos'"],
     ["proveedor", "update public.configuracion set valor = valor - 'rfc' where clave = 'proveedor'"],
     // D/H05 (opción a): el correo de Contacto no es el del proveedor que citan los Términos y el Aviso.
@@ -94,6 +96,9 @@ describe.skipIf(!ACTIVA)("0036_activar.sql", () => {
                           true, now() + interval '1 second')`],
     // B6 T7 (D/H07): sin el Aviso de privacidad publicado la tienda muestra el viejo.
     ["aviso_privacidad", "delete from public.configuracion where clave = 'legal_aviso_privacidad'"],
+    // B7 T9 (M12): sin los días inhábiles de los próximos meses, los plazos en días hábiles se cuentan mal.
+    ["festivos: carga los días inhábiles del año siguiente (public.dias_inhabiles)",
+     "delete from public.dias_inhabiles where fecha > current_date"],
   ];
 
   it.each(COMPUERTAS)("sin «%s» no enciende y no cambia nada", async (nombre, romper) => {
@@ -201,6 +206,29 @@ describe.skipIf(!ACTIVA)("0036_activar.sql", () => {
       expect(error).not.toMatch(/correo/);
 
       await contacto({ whatsapp: "+52 1 (744) 000-0000", email: "QA-Tienda@Saskesita.test" });
+      expect(await errorSql(c, ACTIVAR)).toBeNull();
+      expect(await estaActiva(c)).toBe(true);
+    });
+  });
+
+  // B7 T9 (M12): cuentan los oficiales (fijo); un día propio de la administradora (agregar_dia_inhabil)
+  // no carga el año. Con los oficiales hasta 179 días no enciende; hasta 181, sí.
+  it("festivos: solo cuentan los oficiales y bastan 180 días", async () => {
+    await enTransaccion(async (c) => {
+      await prepararCompuertas(c);
+      await c.query("delete from public.dias_inhabiles where fecha > current_date");
+      await c.query(
+        `insert into public.dias_inhabiles (fecha, motivo, fijo)
+         values (current_date + 179, 'Oficial de prueba (B7 T9)', true),
+                (current_date + 400, 'Vacaciones de prueba (B7 T9)', false)`,
+      );
+      expect(await errorSql(c, ACTIVAR)).toBe(
+        "ENCENDIDO_BLOQUEADO: festivos: carga los días inhábiles del año siguiente (public.dias_inhabiles)",
+      );
+      expect(await estaActiva(c)).toBe(false);
+      await c.query(
+        "insert into public.dias_inhabiles (fecha, motivo, fijo) values (current_date + 181, 'Oficial de prueba (B7 T9)', true)",
+      );
       expect(await errorSql(c, ACTIVAR)).toBeNull();
       expect(await estaActiva(c)).toBe(true);
     });

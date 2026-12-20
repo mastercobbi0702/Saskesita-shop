@@ -7,6 +7,7 @@
 -- «Vigente desde el <la fecha que citan los Términos en la cláusula 15.1>», sin corchetes y
 -- sin la línea de copias de seguridad (compuerta aviso_privacidad, que pide la 0050). El correo
 -- y el WhatsApp de Configuración → Contacto, iguales a los del proveedor (contacto_proveedor).
+-- Los días inhábiles oficiales cargados al menos 180 días adelante (festivos, B7 T9).
 --
 -- Qué hace, en UN bloque (o todo o nada):
 --   1. Revisa las compuertas. Si falta algo, aborta con «ENCENDIDO_BLOQUEADO: …» y la lista
@@ -158,6 +159,14 @@ begin
     else
       v_faltan := v_faltan || public.pendientes_aviso_privacidad(false);
     end if;
+  end if;
+
+  -- B7 T9 (M12): los plazos en días hábiles (T&C 2.5, 6.x y 8.1) saltan los días inhábiles
+  -- oficiales (fijo); los propios de la administradora (agregar_dia_inhabil) no cargan el año.
+  -- Cómo cargar el año siguiente: docs/runbooks/antes-de-encender.md, «Días inhábiles del año siguiente».
+  if coalesce((select max(d.fecha) from public.dias_inhabiles d where d.fijo), '-infinity'::date)
+     < current_date + 180 then
+    v_faltan := array_append(v_faltan, 'festivos: carga los días inhábiles del año siguiente (public.dias_inhabiles)');
   end if;
 
   if cardinality(v_faltan) > 0 then

@@ -50,6 +50,11 @@ if (process.env.PRUEBA_ENCENDIDO === "1" && !process.env.RESEND_API_KEY) {
  *                            Lenta y sola: `PRUEBA_SIMULACION=1 SEMILLA=1 npx vitest run --project
  *                            integracion tests/integracion/simulacion-mes.test.ts`. Si una invariante
  *                            se rompe, el error dice la semilla y el día para repetirlo igual.
+ *  - `PRUEBA_LENTA=1`      → tampoco es de Playwright: en Vitest, los jobs de pg_cron corren de verdad
+ *                            (B7 T9, `tests/integracion/jobs-cron.test.ts`): una copia de cada uno debe
+ *                            terminar bien en `cron.job_run_details`. Sola y con el lanzador de pg_cron
+ *                            prendido (el CI nocturno lo apaga): `PRUEBA_LENTA=1 npx vitest run --project
+ *                            integracion tests/integracion/jobs-cron.test.ts`.
  */
 export default defineConfig({
   testDir: "./tests",

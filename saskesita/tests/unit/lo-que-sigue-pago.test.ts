@@ -670,3 +670,51 @@ describe("«Mi pedido» · cancelado por plazo con lo recibido de un pago incomp
     expect(aviso).toContain(`Sube el comprobante del resto antes del ${fechaHoraCentro(TARDIO)}.`);
   });
 });
+
+// B7 T9 (Barrido 14; T&C 5.5): la contra entrega que el proceso cancela a las 72 h no tiene
+// comprobante que subir, y «Mi pedido» solo decía «Tu pedido está cancelado.». Ahora dice lo mismo
+// que su correo `cancelado_plazo`: que venció el apartado y, mientras dura, hasta cuándo escribir.
+describe("«Mi pedido» · contra entrega cancelada por plazo (B7 T9, T&C 5.5)", () => {
+  const contraEntrega = (origen: OrigenCancelacion, tardio: string | null = TARDIO) =>
+    html({
+      estado: "cancelado", paso: "cancelado", tipo: "contra_entrega", metodo_pago: "contra_entrega",
+      pago: pago(3, { tipo: "contra_entrega", concepto: "completo", puede_subir: false, motivo_no_subir: null, rondas_previas: [] }),
+      cancelacion: {
+        motivo: "Venció el apartado de 72 h de contra entrega", cancelado_en: "2099-01-01T18:30:00Z", origen,
+        tardio_hasta: tardio,
+      },
+    });
+  const correo = (tardio: string) =>
+    PLANTILLAS.cancelado_plazo(
+      renderCompleto({
+        tipo: "cancelado_plazo",
+        datos: { tardio_hasta: tardio },
+        pedido: { ...renderCompleto().pedido!, metodo_pago: "contra_entrega" },
+      }),
+      "https://saskesitashop.com.mx",
+    );
+
+  it("dice que venció el apartado y hasta cuándo escribir por WhatsApp, igual que su correo", () => {
+    const h = contraEntrega("plazo");
+    const c = correo(TARDIO);
+    expect(c.parrafos).toHaveLength(2);
+    expect(h).toContain(c.titulo);
+    for (const p of c.parrafos) expect(h).toContain(p);
+    expect(h).toContain(`href="https://wa.me/527440001234?text=`);
+    expect(h).toContain("Escribir por WhatsApp");
+  });
+
+  it("pasados los 7 días ya no le dice que escriba", () => {
+    const h = contraEntrega("plazo", VENCIO);
+    const c = correo(VENCIO);
+    expect(h).toContain(c.parrafos[0]);
+    expect(h).not.toContain("Si se te pasó");
+    expect(h).not.toContain("Escribir por WhatsApp");
+  });
+
+  it.each(["panel", "clienta"] as const)("cancelada por %s no dice que venció el apartado", (origen) => {
+    const h = contraEntrega(origen);
+    expect(h).not.toContain("Venció tu apartado");
+    expect(h).not.toContain("Si se te pasó");
+  });
+});
