@@ -164,11 +164,13 @@ test.describe("E2E · roles en el panel: lo que ve cada quien", () => {
       await expect(pg.getByRole("heading", { level: 1, name: "Hoy" })).toBeVisible();
 
       // Sus tarjetas: solo la de Catálogo (stock bajo y «Avísame»), y lleva a Inventario.
-      const tarjetas = await pg
-        .locator("[data-tarjeta]")
-        .evaluateAll((els) => els.map((e) => e.getAttribute("data-tarjeta")));
-      expect(tarjetas).toEqual(["catalogo"]);
-      await expect(pg.locator('[data-tarjeta="catalogo"]')).toContainText("con stock bajo");
+      // B7 T7: acotado a `main` y con espera. Mientras React revela el streaming de la página
+      // (panel/loading.tsx) deja una copia OCULTA del contenido (`#S:0`, fuera de `main`): leer
+      // todos los `[data-tarjeta]` de una vez la contaba dos veces (visto en la corrida completa).
+      const tarjetas = pg.locator("main [data-tarjeta]");
+      await expect(tarjetas).toHaveCount(1);
+      await expect(tarjetas).toHaveAttribute("data-tarjeta", "catalogo");
+      await expect(tarjetas).toContainText("con stock bajo");
       await expect(pg.getByRole("link", { name: "Ver: Catálogo" })).toHaveAttribute("href", "/panel/inventario");
 
       // Ningún enlace de la página (menú, barra del celular, «Más» y tarjetas) sale de Hoy e Inventario.
