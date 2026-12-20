@@ -6,6 +6,7 @@ import { enlaceWhatsApp } from "@/lib/contacto";
 import { mercadoPagoActivo } from "@/lib/pagos/mercadopago";
 import { FormularioBoletin } from "@/components/tienda/FormularioBoletin";
 import SellosPago from "@/components/tienda/SellosPago";
+import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
 import { QuienTeVende } from "@/components/legal/QuienTeVende";
 import Icono from "@/components/ui/Icono";
 
@@ -93,16 +94,29 @@ export default async function Footer() {
               todo México.
             </p>
 
-            {/* Boletín (newsletter): captación de correos. */}
-            <div className="mt-6 max-w-[270px]">
-              <h5 className="mb-1 font-serif text-[15px] font-medium text-[#F4ECE0]">
-                Boletín
-              </h5>
-              <p className="mb-3 text-[12.5px] text-[#c3bbb0]">
-                Novedades, preventas y ofertas en tu correo.
-              </p>
-              <FormularioBoletin />
-            </div>
+            {/* Boletín (newsletter): captación de correos. Solo con la tienda
+                encendida (S21; B6 T3): antes no hay Aviso de privacidad nuevo
+                que citar en el aviso corto, y la acción tampoco da de alta. */}
+            {config.pedidoConfiableActivo ? (
+              <div className="mt-6 max-w-[270px]">
+                <h5 className="mb-1 font-serif text-[15px] font-medium text-[#F4ECE0]">
+                  Boletín
+                </h5>
+                <p className="mb-3 text-[12.5px] text-[#c3bbb0]">
+                  Novedades, preventas y ofertas en tu correo.
+                </p>
+                <FormularioBoletin
+                  aviso={
+                    <AvisoSimplificado
+                      contexto="boletin"
+                      activo
+                      responsable={config.proveedor?.nombre_comercial}
+                      className="text-[11.5px] text-[#c3bbb0]"
+                    />
+                  }
+                />
+              </div>
+            ) : null}
           </div>
 
           {/* Columnas de enlaces */}

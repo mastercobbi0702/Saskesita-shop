@@ -1,0 +1,69 @@
+/**
+ * Baja del boletín desde el enlace «Darme de baja» de cada correo (B6 T3; E/P-07).
+ * Funciona aun con la tienda apagada: quien se suscribió debe poder irse siempre.
+ * Abrir el enlace no da de baja a nadie (un lector de correo que lo abre no borra
+ * el correo): hay que confirmar con el botón, que es un POST (bajaBoletinAction).
+ * Un código que no existe responde igual que una baja hecha.
+ */
+import "./helpers/setup-ws";
+import { randomUUID } from "node:crypto";
+import { test, expect } from "./fixtures";
+import { admin } from "./helpers/clientes";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { consultaPg } from "./helpers/pedido-confiable";
+
+const filas = (correo: string) => consultaPg("select 1 from public.suscriptores where email = $1", [correo]);
+
+test.describe("Boletín · baja desde el enlace del correo", () => {
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  test.afterAll(async () => {
+    await consultaPg("delete from public.suscriptores where email like $1", [`${MARCA}-%`]);
+  });
+
+  test("abrir el enlace no borra; «Darme de baja» borra el correo de la lista", async ({ page }) => {
+    const correo = `${MARCA}-boletin-baja@saskesita.test`;
+    const alta = await admin().rpc("suscribir_boletin", { p_email: correo });
+    expect(alta.error, alta.error?.message).toBeNull();
+    const [{ baja_token }] = await consultaPg<{ baja_token: string }>(
+      "select baja_token from public.suscriptores where email = $1",
+      [correo],
+    );
+
+    await page.goto(`/boletin/baja/${baja_token}`);
+    await expect(page.getByRole("heading", { name: "¿Ya no quieres recibir el boletín?" })).toBeVisible();
+    await expect(
+      page.getByText("Si te das de baja, borramos tu correo de la lista y no te enviaremos más boletines."),
+    ).toBeVisible();
+    expect(await filas(correo)).toHaveLength(1);
+
+    await page.getByRole("button", { name: "Darme de baja" }).click();
+    await expect(page.getByRole("heading", { name: "Listo" })).toBeVisible();
+    await expect(page.getByText("Borramos tu correo de la lista del boletín.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Ver el catálogo" })).toHaveAttribute("href", "/catalogo");
+    expect(await filas(correo)).toHaveLength(0);
+  });
+
+  test("un código que no existe también muestra «Listo» (no revela qué códigos existen)", async ({ page }) => {
+    await page.goto(`/boletin/baja/${randomUUID()}`);
+    await page.getByRole("button", { name: "Darme de baja" }).click();
+    await expect(page.getByRole("heading", { name: "Listo" })).toBeVisible();
+    await expect(page.getByText("Borramos tu correo de la lista del boletín.")).toBeVisible();
+  });
+
+  test("si la baja falló, lo dice, ofrece intentarlo de nuevo y Contacto", async ({ page }) => {
+    await page.goto(`/boletin/baja/${randomUUID()}?error=1`);
+    await expect(page.getByRole("heading", { name: "No pudimos darte de baja" })).toBeVisible();
+    await expect(
+      page.getByText(
+        "Intenta de nuevo en unos minutos o escríbenos desde Contacto y te damos de baja nosotros.",
+      ),
+    ).toBeVisible();
+    await expect(page.getByRole("main").getByRole("link", { name: "Contacto" })).toHaveAttribute("href", "/contacto");
+    await expect(page.getByRole("button", { name: "Darme de baja" })).toBeVisible();
+  });
+
+  test("la página no se indexa", async ({ page }) => {
+    await page.goto(`/boletin/baja/${randomUUID()}`);
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex.*nofollow/);
+  });
+});

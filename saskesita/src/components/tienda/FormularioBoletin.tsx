@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, type ReactNode } from "react";
 import {
   suscribirBoletinAction,
   type ResultadoBoletin,
@@ -12,8 +12,12 @@ const ESTADO_INICIAL: ResultadoBoletin = {};
  * Formulario de suscripción al boletín, pensado para el pie oscuro del sitio.
  * Usa `useActionState` (React 19) sobre la Server Action `suscribirBoletinAction`.
  * Al suscribirse, reemplaza el formulario por un mensaje de agradecimiento.
+ * El pie solo lo monta con la tienda encendida (S21) y le pasa el aviso corto
+ * (B6 T3, E/P-07) ya pintado en el servidor, que va dentro del formulario: así
+ * los textos legales no viajan en el JS de cliente de cada página (trinquete de
+ * scripts/presupuesto-rendimiento.json).
  */
-export function FormularioBoletin() {
+export function FormularioBoletin({ aviso }: { aviso: ReactNode }) {
   const [estado, accion, pendiente] = useActionState(
     suscribirBoletinAction,
     ESTADO_INICIAL,
@@ -28,7 +32,7 @@ export function FormularioBoletin() {
   }
 
   return (
-    <form action={accion} className="flex flex-col gap-2">
+    <form action={accion} aria-label="Suscripción al boletín" className="flex flex-col gap-2">
       <div className="flex gap-2">
         <input
           type="email"
@@ -54,6 +58,7 @@ export function FormularioBoletin() {
           {estado.error}
         </p>
       ) : null}
+      {aviso}
     </form>
   );
 }

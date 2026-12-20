@@ -69,12 +69,82 @@ describe("QuienTeVende", () => {
 });
 
 describe("AvisoSimplificado", () => {
+  /** Texto que lee la clienta: sin etiquetas, con el enlace «Aviso de privacidad.» al final. */
+  const texto = (t: string) => t.replace(/<[^>]+>/g, "");
+
   it("inactiva: nada; activa: una línea por contexto con enlace al aviso", () => {
     expect(html(createElement(AvisoSimplificado, { contexto: "checkout", activo: false }))).toBe("");
     for (const contexto of ["checkout", "comprobante", "clabe", "boletin", "avisame"] as const) {
       const t = html(createElement(AvisoSimplificado, { contexto, activo: true }));
       expect(t, contexto).toContain('href="/legal/aviso-privacidad"');
       expect(t, contexto).toContain("Aviso de privacidad");
+    }
+  });
+
+  // B6 T3 (E/P-07): texto corto del boletín del documento legal (cap. 6, «Textos cortos»).
+  it("boletín con responsable: el texto del documento legal con el nombre comercial", () => {
+    const t = html(createElement(AvisoSimplificado, { contexto: "boletin", activo: true, responsable: "Saskesita QA" }));
+    expect(texto(t)).toBe(
+      "Saskesita QA usa tu correo solo para enviarte su boletín; te das de baja cuando quieras con el enlace de cada boletín, como explica nuestro Aviso de privacidad.",
+    );
+    expect(t).toContain('href="/legal/aviso-privacidad"');
+  });
+
+  it("boletín sin responsable: «Usamos…nuestro»", () => {
+    for (const responsable of [undefined, null, "", "  "]) {
+      const t = html(createElement(AvisoSimplificado, { contexto: "boletin", activo: true, responsable }));
+      expect(texto(t), String(responsable)).toBe(
+        "Usamos tu correo solo para enviarte nuestro boletín; te das de baja cuando quieras con el enlace de cada boletín, como explica nuestro Aviso de privacidad.",
+      );
+    }
+  });
+
+  // B6 T3, ajuste del maestro (E/P-10): registro y «Continuar con Google», con el proveedor.
+  it("registro: nombre comercial y razón social del proveedor, con enlace al aviso", () => {
+    const t = html(
+      createElement(AvisoSimplificado, {
+        contexto: "registro",
+        activo: true,
+        responsable: "Saskesita QA",
+        razonSocial: "Persona de Prueba QA",
+      }),
+    );
+    expect(texto(t)).toBe(
+      "Saskesita QA, de Persona de Prueba QA, usa tu nombre y correo (o los que nos da Google si entras con Google) para crear y administrar tu cuenta, como explica nuestro Aviso de privacidad.",
+    );
+    expect(t).toContain('href="/legal/aviso-privacidad"');
+  });
+
+  it("registro sin proveedor completo o con la tienda apagada: nada", () => {
+    const casos = [
+      { activo: true },
+      { activo: true, responsable: "Saskesita QA" },
+      { activo: true, razonSocial: "Persona de Prueba QA" },
+      { activo: true, responsable: " ", razonSocial: "Persona de Prueba QA" },
+      { activo: false, responsable: "Saskesita QA", razonSocial: "Persona de Prueba QA" },
+    ];
+    for (const props of casos) {
+      expect(html(createElement(AvisoSimplificado, { contexto: "registro", ...props })), JSON.stringify(props)).toBe("");
+    }
+  });
+
+  it("los demás contextos no cambian (decisión D4)", () => {
+    const esperados = {
+      checkout: "Usamos tus datos para procesar tu pedido, como explica nuestro Aviso de privacidad.",
+      comprobante:
+        "Tu comprobante solo lo ve la tienda y lo usamos para verificar tu pago, como explica nuestro Aviso de privacidad.",
+      clabe: "Usamos tu CLABE solo para enviarte tu reembolso, como explica nuestro Aviso de privacidad.",
+      avisame: "Usamos tu correo solo para avisarte cuando llegue esta pieza, como explica nuestro Aviso de privacidad.",
+    } as const;
+    for (const [contexto, esperado] of Object.entries(esperados)) {
+      const t = html(
+        createElement(AvisoSimplificado, {
+          contexto: contexto as keyof typeof esperados,
+          activo: true,
+          responsable: "Saskesita QA",
+        }),
+      );
+      expect(texto(t), contexto).toBe(esperado);
     }
   });
 });
