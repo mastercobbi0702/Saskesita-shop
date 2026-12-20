@@ -3,9 +3,13 @@
  * «Huérfanos»). Corre el script real contra la Supabase LOCAL. Lo copia dentro de
  * saskesita/ para que encuentre @supabase/supabase-js en node_modules (en GitHub
  * Actions se instala en la raíz del repositorio).
+ *
+ * B7: baja solo lo de esta corrida (`PREFIJO`). Con el bucket completo fallaba a veces: otras
+ * suites, en paralelo, borraban sus archivos entre que el script los listaba y los bajaba
+ * («Object not found», salida 2; reproducido subiendo y borrando archivos mientras corría).
  */
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -42,7 +46,13 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-comprobantes.mjs", 
     cpSync(SCRIPT, copia);
     const destino = join(trabajo, "salida");
     const salida = execFileSync(process.execPath, [copia], {
-      env: { ...process.env, SUPABASE_URL: entorno.url, SUPABASE_SERVICE_ROLE_KEY: entorno.serviceKey, DESTINO: destino },
+      env: {
+        ...process.env,
+        SUPABASE_URL: entorno.url,
+        SUPABASE_SERVICE_ROLE_KEY: entorno.serviceKey,
+        DESTINO: destino,
+        PREFIJO: MARCA,
+      },
       encoding: "utf8",
       timeout: 120_000,
     });
@@ -50,5 +60,8 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-comprobantes.mjs", 
     expect(salida).toContain("'reembolsos'");
     expect(readFileSync(join(destino, "comprobantes", rutas.comprobantes))).toEqual(PNG);
     expect(existsSync(join(destino, "reembolsos", rutas.reembolsos))).toBe(true);
+    // Solo lo de esta corrida: nada de lo que otras suites suben y borran en paralelo.
+    expect(readdirSync(join(destino, "comprobantes"))).toEqual([MARCA]);
+    expect(readdirSync(join(destino, "reembolsos"))).toEqual([MARCA]);
   }, 150_000);
 });
