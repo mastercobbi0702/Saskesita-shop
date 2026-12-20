@@ -1,6 +1,6 @@
 import { test as base, expect } from "@playwright/test";
 import { Client } from "pg";
-import { fijarConexionCandados, tomarCandadoConfig, type ModoCandado } from "./helpers/candado";
+import { ESPERA_CANDADO_MS, fijarConexionCandados, tomarCandadoConfig, type ModoCandado } from "./helpers/candado";
 import { DB_URL } from "./helpers/limpieza";
 
 /**
@@ -43,7 +43,9 @@ export const test = base.extend<
       } catch {
         c = null;
       }
-      fijarConexionCandados(c);
+      // Fuera de una prueba (asegurarConfig() en un beforeAll), conCandadoConfig() le pide más tiempo
+      // al gancho en curso antes de esperar detrás de un exclusivo (tests/helpers/candado.ts).
+      fijarConexionCandados(c, () => base.info());
       await usar(c);
       fijarConexionCandados(null);
       await c?.end().catch(() => {});
@@ -68,7 +70,7 @@ export const test = base.extend<
       }
     },
     // Espera aparte del tiempo de la prueba: el exclusivo espera a la prueba más larga en curso.
-    { auto: true, timeout: 600_000 },
+    { auto: true, timeout: ESPERA_CANDADO_MS },
   ],
 
   page: async ({ page }, usar) => {

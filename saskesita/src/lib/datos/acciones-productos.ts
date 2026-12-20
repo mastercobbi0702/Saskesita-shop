@@ -185,6 +185,24 @@ function sanearAtributos(atributos: AtributoFicha[] | undefined): Json {
 }
 
 /**
+ * Aviso de SKU repetido. El editor ya no muestra las variantes retiradas (las que se quitaron
+ * después de tener ventas): si el SKU es de una de ellas, el aviso dice por qué no la ve.
+ */
+async function avisoSkuEnUso(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  sku: string | null,
+): Promise<string> {
+  const { data } = await supabase
+    .from("variantes")
+    .select("activo")
+    .eq("sku", textoOpcional(sku) ?? "")
+    .maybeSingle<{ activo: boolean }>();
+  return data?.activo === false
+    ? `El SKU "${sku}" es de una variante que se quitó después de tener ventas: se guarda para el historial de sus pedidos y no sale en el editor. Usa otro SKU.`
+    : `El SKU "${sku}" ya está en uso por otra variante.`;
+}
+
+/**
  * Marca espejo (Sección 6 §2.9): solo se escribe `marca` cuando se elige un
  * fabricante; sin fabricante, la marca heredada no se toca.
  */
@@ -309,7 +327,7 @@ export async function crearProductoAction(
       if (errVar?.code === ERR_UNIQUE) {
         return {
           ok: false,
-          error: `El SKU "${v.sku}" ya está en uso por otra variante.`,
+          error: await avisoSkuEnUso(supabase, v.sku),
         };
       }
       return { ok: false, error: "No se pudo crear una de las variantes." };
@@ -583,7 +601,7 @@ export async function actualizarProductoAction(
         if (errUpd.code === ERR_UNIQUE) {
           return {
             ok: false,
-            error: `El SKU "${v.sku}" ya está en uso por otra variante.`,
+            error: await avisoSkuEnUso(supabase, v.sku),
           };
         }
         return { ok: false, error: "No se pudo actualizar una variante." };
@@ -635,7 +653,7 @@ export async function actualizarProductoAction(
         if (errVar?.code === ERR_UNIQUE) {
           return {
             ok: false,
-            error: `El SKU "${v.sku}" ya está en uso por otra variante.`,
+            error: await avisoSkuEnUso(supabase, v.sku),
           };
         }
         return { ok: false, error: "No se pudo crear una nueva variante." };

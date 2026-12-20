@@ -41,6 +41,25 @@ async function respaldar(claves: string[]): Promise<Fila[]> {
   return consultaPg<Fila>("select clave, valor from public.configuracion where clave = any($1)", [claves]);
 }
 
+/** Las claves de dinero que esta spec cambia (y el envío gratis, que guarda para invalidar). */
+const CLAVES_DINERO = ["datos_bancarios", "tarifas_envio", "umbral_envio_gratis"];
+
+/** La hora de la base (su reloj, no el de la Mac: los asientos se fechan con `now()`). */
+async function ahoraEnBase(): Promise<string> {
+  return (await consultaPg<{ t: string }>("select now()::text as t"))[0].t;
+}
+
+/** Asientos de la bitácora de esas claves desde `desde`: cada guardado por el panel deja uno. */
+async function asientosDesde(desde: string): Promise<number> {
+  return (
+    await consultaPg<{ n: number }>(
+      `select count(*)::int as n from public.auditoria_pedidos
+        where tabla = 'configuracion' and creado_en >= $1::timestamptz and datos_despues->>'clave' = any($2)`,
+      [desde, CLAVES_DINERO],
+    )
+  )[0].n;
+}
+
 async function valorEnBase<T>(clave: string): Promise<T> {
   return (await consultaPg<{ valor: T }>("select valor from public.configuracion where clave = $1", [clave]))[0]
     .valor;
@@ -58,9 +77,12 @@ async function guardar(form: Locator): Promise<void> {
 
 /**
  * Devuelve las filas tal como estaban y luego invalida la caché `config` guardando por el panel
- * el envío gratis, que ya leyó de la base el valor devuelto.
+ * el envío gratis, que ya leyó de la base el valor devuelto. Al final borra de la bitácora los
+ * asientos de la prueba (desde `desde`): la devolución por SQL no deja el suyo, y sin esto la
+ * bitácora local mostraría como último cambio unos datos de prueba que ya no están. Con el
+ * candado exclusivo nadie más guarda esas claves mientras tanto.
  */
-async function restaurar(page: Page, filas: Fila[]): Promise<void> {
+async function restaurar(page: Page, filas: Fila[], desde: string): Promise<void> {
   for (const { clave, valor } of filas) {
     await consultaPg("update public.configuracion set valor = $2::jsonb where clave = $1", [
       clave,
@@ -69,6 +91,16 @@ async function restaurar(page: Page, filas: Fila[]): Promise<void> {
   }
   await page.goto("/panel/configuracion");
   await guardar(tarjeta(page, "Envío gratis"));
+  await consultaPg(
+    `delete from public.auditoria_pedidos
+      where tabla = 'configuracion' and creado_en >= $1::timestamptz and datos_despues->>'clave' = any($2)`,
+    [desde, CLAVES_DINERO],
+  );
+}
+
+/** Un monto en pesos dentro del nombre accesible de una opción («$237.00»). */
+function enPesos(monto: number): RegExp {
+  return new RegExp(pesos(monto).replace(/[$.]/g, "\\$&"));
 }
 
 function articulo(varianteId: string, precio: number, cantidad: number) {
@@ -121,6 +153,7 @@ test.describe("E2E · configuración de dinero por el panel (B7 T5)", () => {
   }) => {
     test.setTimeout(120_000);
     const antes = await respaldar(["datos_bancarios"]);
+    const desde = await ahoraEnBase();
     try {
       await page.goto("/panel/configuracion");
       const form = tarjeta(page, "Datos bancarios");
@@ -148,8 +181,10 @@ test.describe("E2E · configuración de dinero por el panel (B7 T5)", () => {
         await contexto.close();
       }
     } finally {
-      await restaurar(page, antes);
+      await restaurar(page, antes, desde);
     }
+    // La bitácora no se queda con los datos bancarios de prueba (revisión de T5).
+    expect(await asientosDesde(desde)).toBe(0);
   });
 
   test("una CLABE con el dígito verificador mal da error y no guarda", async ({ page }) => {
@@ -177,7 +212,20 @@ test.describe("E2E · configuración de dinero por el panel (B7 T5)", () => {
     const tarifa = Number(tarifas.estafeta) + 37;
     const umbral = 1_000;
     const v = await crearVariante({ precio: 400, stock: 20 });
+    const desde = await ahoraEnBase();
     try {
+      // Revisión de T5: la caché del checkout se llena antes con lo de siempre. Si estuviera vacía,
+      // la primera visita de después leería de la base y pasaría aunque el panel no la invalidara.
+      const previa = await checkoutDeClienta(browser, articulo(v.varianteId, 400, 3), `${MARCA}-previa@saskesita.test`);
+      try {
+        // Tres piezas ($1,200) no llegan al umbral de siempre: Estafeta cobra la tarifa de antes.
+        await expect(previa.getByRole("radio", { name: /Estafeta/ })).toHaveAccessibleName(
+          enPesos(Number(tarifas.estafeta)),
+        );
+      } finally {
+        await previa.context().close();
+      }
+
       await page.goto("/panel/configuracion");
       const formTarifas = tarjeta(page, "Tarifas de envío");
       await formTarifas.getByLabel("Estafeta", { exact: true }).fill(String(tarifa));
@@ -191,9 +239,7 @@ test.describe("E2E · configuración de dinero por el panel (B7 T5)", () => {
       // Una pieza de $400 (debajo del umbral nuevo): Estafeta con la tarifa nueva, en la primera visita.
       const una = await checkoutDeClienta(browser, articulo(v.varianteId, 400, 1), `${MARCA}-tarifa@saskesita.test`);
       try {
-        await expect(una.getByRole("radio", { name: /Estafeta/ })).toHaveAccessibleName(
-          new RegExp(pesos(tarifa).replace(/[$.]/g, "\\$&")),
-        );
+        await expect(una.getByRole("radio", { name: /Estafeta/ })).toHaveAccessibleName(enPesos(tarifa));
         expect(await confirmar(una)).toEqual({ subtotal: 400, envio: tarifa, total: 400 + tarifa });
       } finally {
         await una.context().close();
@@ -208,17 +254,19 @@ test.describe("E2E · configuración de dinero por el panel (B7 T5)", () => {
         await tres.context().close();
       }
     } finally {
-      await restaurar(page, antes);
+      await restaurar(page, antes, desde);
     }
 
     // De vuelta: la siguiente clienta ya ve la tarifa de antes (la caché no quedó con la de prueba).
     const despues = await checkoutDeClienta(browser, articulo(v.varianteId, 400, 1), `${MARCA}-despues@saskesita.test`);
     try {
       await expect(despues.getByRole("radio", { name: /Estafeta/ })).toHaveAccessibleName(
-        new RegExp(pesos(Number(tarifas.estafeta)).replace(/[$.]/g, "\\$&")),
+        enPesos(Number(tarifas.estafeta)),
       );
     } finally {
       await despues.context().close();
     }
+    // La bitácora no se queda con la tarifa ni el umbral de prueba (revisión de T5).
+    expect(await asientosDesde(desde)).toBe(0);
   });
 });

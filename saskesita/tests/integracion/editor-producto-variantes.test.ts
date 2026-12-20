@@ -61,7 +61,13 @@ describe.skipIf(!HAY_DB)("Editor de productos: quitar variantes con y sin histor
       await DB.from("inventario").insert({ variante_id: data!.id, stock_actual: 5, stock_reservado: 0 });
       otras[color] = data!.id;
     }
-    return { productoId: rosa.productoId, rosa: rosa.varianteId, azul: otras.Azul, verde: otras.Verde };
+    return {
+      productoId: rosa.productoId,
+      rosa: rosa.varianteId,
+      azul: otras.Azul,
+      verde: otras.Verde,
+      skuAzul: `${slug!.slug}-azul`,
+    };
   }
 
   /** Lo que el editor manda al guardar, armado con lo que cargó la página de edición. */
@@ -147,5 +153,29 @@ describe.skipIf(!HAY_DB)("Editor de productos: quitar variantes con y sin histor
       await sql("select activo from public.variantes where id = $1", [v.azul]),
     ).toEqual([{ activo: false }]);
     expect(await historial(v.azul)).toEqual(antes);
+
+    // Revisión de T5: si la dueña da de alta otra vez una variante con el SKU de la retirada, el
+    // aviso le dice por qué no la ve en el editor (antes: «ya está en uso por otra variante», y en
+    // el editor no había ninguna con ese SKU). Igual si se lo pone a una que ya está.
+    const retirada = `El SKU "${v.skuAzul}" es de una variante que se quitó después de tener ventas: se guarda para el historial de sus pedidos y no sale en el editor. Usa otro SKU.`;
+    const nueva = { talla: "U", color: "Azul", sku: v.skuAzul, precioOverride: null, stock: 3, detallesEmpaque: null };
+    expect(
+      await actualizarProductoAction(v.productoId, { ...otraVez, variantes: [...otraVez.variantes, nueva] }),
+    ).toEqual({ ok: false, error: retirada });
+    expect(
+      await actualizarProductoAction(v.productoId, {
+        ...otraVez,
+        variantes: otraVez.variantes.map((x) => ({ ...x, sku: v.skuAzul })),
+      }),
+    ).toEqual({ ok: false, error: retirada });
+    // Con el SKU de una variante a la venta (de otro producto), el aviso de siempre.
+    const otro = await crearVariante({ precio: 100, stock: 1 });
+    const [{ sku: skuOtro }] = await sql<{ sku: string }>("select sku from public.variantes where id = $1", [
+      otro.varianteId,
+    ]);
+    expect(
+      await actualizarProductoAction(v.productoId, { ...otraVez, variantes: [...otraVez.variantes, { ...nueva, sku: skuOtro }] }),
+    ).toEqual({ ok: false, error: `El SKU "${skuOtro}" ya está en uso por otra variante.` });
+    expect(await sql("select activo from public.variantes where id = $1", [v.azul])).toEqual([{ activo: false }]);
   }, 120_000);
 });

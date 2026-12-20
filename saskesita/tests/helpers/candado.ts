@@ -37,6 +37,10 @@ export async function tomarCandado(nombre: string): Promise<() => Promise<void>>
  *   dentro de una prueba ese worker ya tiene el candado y Postgres se lo vuelve a dar sin esperar.
  *   En otra conexión se trabaría: su compartido esperaría detrás del exclusivo en la cola, el
  *   exclusivo esperaría a la prueba y la prueba a su ayudante, sin que Postgres lo vea.
+ * - Fuera de una prueba, un exclusivo en la cola hace esperar al gancho a la prueba más larga en
+ *   curso de los otros workers (hasta 200 s) y luego a la exclusiva; un beforeAll tiene 30 s. Por
+ *   eso `conCandadoConfig()` primero lo pide sin esperar y, si no se lo dan, le pide al gancho
+ *   10 minutos más (`test.info()`, que le pasa tests/fixtures.ts) antes de ponerse a esperar.
  *
  * En Vitest no hay conexión del worker: `conCandadoConfig()` corre sin candado.
  */
@@ -60,21 +64,49 @@ export async function tomarCandadoConfig(
   };
 }
 
-let conexionDelWorker: Client | null = null;
+/** Lo que hace falta del `test.info()` de Playwright: el tiempo del gancho o la prueba en curso. */
+export type TiempoDelGancho = { timeout: number; setTimeout(ms: number): void };
 
-/** La conexión de los candados de este worker: la abre y la cierra tests/fixtures.ts. */
-export function fijarConexionCandados(c: Client | null): void {
+/** Lo que se le suma al gancho que tiene que esperar el candado (lo mismo que espera el exclusivo). */
+export const ESPERA_CANDADO_MS = 600_000;
+
+let conexionDelWorker: Client | null = null;
+let tiempoDelGancho: (() => TiempoDelGancho) | null = null;
+
+/**
+ * La conexión de los candados de este worker y de dónde sacar el tiempo del gancho en curso: las
+ * pone y las quita tests/fixtures.ts.
+ */
+export function fijarConexionCandados(c: Client | null, tiempo: (() => TiempoDelGancho) | null = null): void {
   conexionDelWorker = c;
+  tiempoDelGancho = tiempo;
+}
+
+/** Le suma al gancho en curso lo que puede tardar el candado (sin límite o sin gancho, nada). */
+function pedirMasTiempo(): void {
+  try {
+    const t = tiempoDelGancho?.();
+    // 0 es «sin límite»: sumarle algo le pondría uno.
+    if (t && t.timeout > 0) t.setTimeout(t.timeout + ESPERA_CANDADO_MS);
+  } catch {
+    /* fuera de una prueba o de un gancho (p. ej. un fixture del worker): no hay tiempo que alargar */
+  }
 }
 
 /** Corre `fn` con el candado de la configuración compartido (sin conexión del worker, sin candado). */
 export async function conCandadoConfig<T>(fn: () => Promise<T>, clave: string = CANDADO_CONFIG): Promise<T> {
   const c = conexionDelWorker;
   if (!c) return fn();
-  const soltar = await tomarCandadoConfig(c, "compartido", clave);
+  const { rows } = await c.query<{ tomado: boolean }>("select pg_try_advisory_lock_shared(hashtext($1)) as tomado", [
+    clave,
+  ]);
+  if (!rows[0]?.tomado) {
+    pedirMasTiempo();
+    await c.query("select pg_advisory_lock_shared(hashtext($1))", [clave]);
+  }
   try {
     return await fn();
   } finally {
-    await soltar();
+    await c.query("select pg_advisory_unlock_shared(hashtext($1))", [clave]);
   }
 }
