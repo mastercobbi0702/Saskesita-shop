@@ -25,6 +25,8 @@ const RUTAS_PANEL = [
   // legales): también deben quedar detrás del guardia.
   "/panel/cupones",
   "/panel/boletin",
+  // B6 T4: la lista descargable del boletín (correos con su enlace de baja).
+  "/panel/boletin/lista",
   "/panel/categorias",
   // Fase 7a: Series y Fabricantes también quedan detrás del guardia.
   "/panel/series",

@@ -2,10 +2,16 @@ import { formatearInstante } from "@/lib/fechas";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarSuscriptores } from "@/lib/datos/boletin-admin";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
+import { BotonBaja } from "./_componentes/boton-baja";
 
 /**
  * Suscriptores del boletín. Solo administradora: lista de correos captados
- * desde el pie del sitio, con su fecha y estado. Lectura simple (sin edición).
+ * desde el pie del sitio, con su fecha y estado.
+ *
+ * B6 T4 (E/P-07): el sitio no envía boletines. La administradora descarga la
+ * lista (cada correo con su enlace «Darme de baja») para su herramienta de
+ * envío, y da de baja aquí a quien se lo pida por correo o WhatsApp (la vía «o
+ * escribiéndonos» del Aviso de privacidad §6).
  */
 export default async function PaginaBoletin() {
   await requiereRol(["administradora"]);
@@ -20,6 +26,33 @@ export default async function PaginaBoletin() {
         subtitulo={`${activos} suscriptor(es) activo(s) de ${suscriptores.length}`}
       />
 
+      <section
+        aria-labelledby="como-enviar"
+        className="mb-6 rounded-md border border-linea bg-white p-6"
+      >
+        <h2 id="como-enviar" className="font-serif text-lg text-tinta">
+          Cómo enviar un boletín
+        </h2>
+        <p className="mt-2 text-sm text-gris">
+          Antes de cada envío, descarga la lista y súbela completa a tu
+          herramienta de envío, reemplazando la anterior. Al pie de cada boletín
+          pon el enlace de baja de cada persona (columna enlace_baja): “¿Ya no
+          quieres recibir el boletín? Date de baja aquí: {"{enlace_baja}"}”. Si
+          alguien te pide la baja por correo o WhatsApp, búscala aquí y pulsa
+          «Dar de baja».
+        </p>
+        <p className="mt-4">
+          {/* <a> y no <Link>: es un archivo, no una página del panel. */}
+          <a
+            href="/panel/boletin/lista"
+            download
+            className="inline-flex min-h-11 items-center rounded-full border border-dorado bg-white px-4 text-sm text-dorado-osc transition-colors hover:bg-[#fdf6ea]"
+          >
+            Descargar la lista
+          </a>
+        </p>
+      </section>
+
       <section className="rounded-md border border-linea bg-white p-6">
         {suscriptores.length === 0 ? (
           <p className="text-sm text-gris">
@@ -28,12 +61,13 @@ export default async function PaginaBoletin() {
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[480px] text-sm">
+            <table className="w-full min-w-[560px] text-sm">
               <thead>
                 <tr className="border-b border-linea text-left text-xs uppercase tracking-wider text-gris">
                   <th className="px-2 py-2 font-semibold">Correo</th>
                   <th className="px-2 py-2 font-semibold">Estado</th>
                   <th className="px-2 py-2 font-semibold">Fecha</th>
+                  <th className="px-2 py-2 font-semibold">Acciones</th>
                 </tr>
               </thead>
               <tbody>
@@ -57,6 +91,9 @@ export default async function PaginaBoletin() {
                         month: "long",
                         year: "numeric",
                       })}
+                    </td>
+                    <td className="px-2 py-2">
+                      <BotonBaja id={s.id} correo={s.email} />
                     </td>
                   </tr>
                 ))}

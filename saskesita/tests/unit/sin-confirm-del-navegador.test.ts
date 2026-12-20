@@ -22,6 +22,8 @@ const CON_CONSECUENCIAS: Record<string, string[]> = {
   "reembolsos/_componentes/acciones-compensacion.tsx": ["marcarTransferidaAction"],
   // B4 T9 (C/H5): la bonificación se registra en el detalle del pedido y le llega un correo a la clienta.
   "pedidos/[id]/_componentes/registrar-bonificacion.tsx": ["registrarBonificacionPedidoAction"],
+  // B6 T4 (E/P-07): borra a la persona de la lista del boletín.
+  "boletin/_componentes/boton-baja.tsx": ["darDeBajaSuscriptorAction"],
   "preventas/[id]/_componentes/acciones-producto.tsx": [
     "cancelarPreventaProductoAction",
     "registrarLlegadaProductoAction",

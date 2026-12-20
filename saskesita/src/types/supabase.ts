@@ -2094,18 +2094,21 @@ export type Database = {
       suscriptores: {
         Row: {
           activo: boolean
+          baja_token: string
           creado_en: string
           email: string
           id: string
         }
         Insert: {
           activo?: boolean
+          baja_token?: string
           creado_en?: string
           email: string
           id?: string
         }
         Update: {
           activo?: boolean
+          baja_token?: string
           creado_en?: string
           email?: string
           id?: string
