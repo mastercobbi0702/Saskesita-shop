@@ -238,13 +238,15 @@ test.describe("E2E · los correos de la postventa con la tienda encendida (B4-bi
           monto_transferir: number | null;
           monto_credito: number | null;
           transferir_antes_de: Date | null;
+          transferido_en: Date | null;
           devuelta_en: Date | null;
           motivo_devolucion: string | null;
           referencia: string | null;
           cuentas: number;
         }>(
           `select c.estado, c.monto_de_pago::float8 as monto_de_pago, c.monto_transferir::float8 as monto_transferir,
-                  c.monto_credito::float8 as monto_credito, c.transferir_antes_de, c.devuelta_en, c.motivo_devolucion,
+                  c.monto_credito::float8 as monto_credito, c.transferir_antes_de, c.transferido_en, c.devuelta_en,
+                  c.motivo_devolucion,
                   c.referencia,
                   (select count(*)::int from public.compensacion_cuentas cc where cc.compensacion_id = c.id) as cuentas
              from public.compensaciones c where c.id = $1`,
@@ -336,10 +338,14 @@ test.describe("E2E · los correos de la postventa con la tienda encendida (B4-bi
         await expect.poll(() => enviados(p.id, "reembolso_transferido")).toBe(1);
       });
 
-      await test.step("3b. FX-01/12 · «Mi pedido» después de la transferencia: ya no hay nada que elegir ni que cambiar", async () => {
+      await test.step("3b. FX-01/12 · «Mi pedido» después de la transferencia: dice cuánto y cuándo se le devolvió y ya no hay nada que elegir", async () => {
         const principal = await abrirMiPedido(clienta, p);
         await expect(principal.locator('[aria-current="step"]')).toContainText("Cancelado");
         await expect(principal).toContainText("Tu pedido está cancelado.");
+        // B5 T13 (9, revisión): no solo el correo; el día, el de la transferencia en hora del Centro.
+        const { transferido_en } = await compensacion();
+        expect(transferido_en).not.toBeNull();
+        await expect(principal).toContainText(`Te devolvimos ${mxn(monto)} el ${fecha(transferido_en!)}.`);
         // T&C 10.7: «puedes cambiar a saldo a favor mientras no te lo hayamos transferido».
         await expect(principal.getByRole("heading", { name: "¿Prefieres saldo a favor?" })).toHaveCount(0);
         await expect(principal.getByRole("radio", { name: "Reembolso a mi cuenta bancaria" })).toHaveCount(0);
@@ -391,6 +397,8 @@ test.describe("E2E · los correos de la postventa con la tienda encendida (B4-bi
         await borrarCorreosPara(p.email);
         const principal = await abrirMiPedido(clienta, p);
         await expect(principal).toContainText(`Tienes ${mxn(monto)} a tu favor por`);
+        // B5 T13 (9, revisión): rebotó, así que ya no dice que se le devolvió.
+        await expect(principal).not.toContainText("Te devolvimos");
         await principal.getByRole("radio", { name: "Saldo a favor en la tienda" }).check();
         await expect(principal.getByLabel("CLABE (18 dígitos)")).toHaveCount(0);
         await principal.getByRole("button", { name: "Continuar" }).click();

@@ -29,7 +29,9 @@ const DB = admin();
 
 const CLAVES_COMP = [
   "bono_pct", "causa", "credito", "estado", "id", "monto_de_pago", "monto_de_saldo",
-  "opciones", "reembolso_por", "requiere_codigo", "requiere_sesion", "sin_caducidad",
+  "monto_transferir", "opciones", "reembolso_por", "requiere_codigo", "requiere_sesion", "sin_caducidad",
+  // B5 T13 (9, revisión; 0049): lo que se le devolvió y cuándo («Te devolvimos $… el …»).
+  "transferido_en",
 ];
 
 interface CompMiPedido {
@@ -46,6 +48,9 @@ interface CompMiPedido {
   reembolso_por: string | null;
   /** B4-bis T17 (0048 §12): de cuánto sería el saldo a favor (`_credito_de`). */
   credito: number;
+  /** B5 T13 (9, revisión; 0049): lo que se le devolvió y cuándo. */
+  monto_transferir: number | null;
+  transferido_en: string | null;
 }
 
 interface Cancelar {
@@ -104,7 +109,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     });
   });
 
-  it("pagado y cancelado: la revocación sale con sus 12 claves; pide código por enlace y no por sesión", async () => {
+  it("pagado y cancelado: la revocación sale con sus 14 claves; pide código por enlace y no por sesión", async () => {
     const u = await crearUsuario();
     const p = await pedir([{ precio: 400 }], { clienta: u });
     await pagar(jefa, p.pagoId);
@@ -137,6 +142,38 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
 
     const porEnlace = await leer(p);
     expect(porEnlace.compensaciones[0].requiere_codigo).toBe(true);
+  });
+
+  // B5 T13 (9, revisión; FX-01/12): ya transferido, «Mi pedido» trae cuánto y cuándo se le devolvió
+  // (antes no había de dónde decirlo: solo salía «Tu pedido está cancelado.»).
+  it("ya transferido: trae monto_transferir y transferido_en; antes de elegir, los dos en null", async () => {
+    const p = await pedir([{ precio: 400 }]);
+    await pagar(jefa, p.pagoId);
+    const total = (await pedidoDe(p.id)).total;
+    const r = datos<{ compensacion_id: string }>(
+      await jefa.sb.rpc("cancelar_pedido_panel", {
+        p_pedido_id: p.id,
+        p_motivo: "danada_antes_envio",
+        p_destino: "ofrecer_eleccion",
+      }),
+    );
+    const [antes] = (await leer(p)).compensaciones;
+    expect(Object.keys(antes).sort()).toEqual(CLAVES_COMP);
+    expect(antes).toMatchObject({ estado: "esperando_eleccion", monto_transferir: null, transferido_en: null });
+
+    // Como si ya la hubiera elegido y la tienda la hubiera transferido (las columnas que fija
+    // marcar_transferido).
+    const [fila] = await sql<{ transferido_en: Date }>(
+      `update public.compensaciones
+          set estado = 'transferido', opcion_elegida = 'reembolso', monto_transferir = monto_de_pago,
+              elegido_en = now(), elegido_por = 'clienta_enlace', transferido_en = now(), referencia = 'T13-FX01'
+        where id = $1
+        returning transferido_en`,
+      [r.compensacion_id],
+    );
+    const [despues] = (await leer(p)).compensaciones;
+    expect(despues).toMatchObject({ estado: "transferido", monto_transferir: total });
+    expect(ms(despues.transferido_en)).toBe(ms(fila.transferido_en));
   });
 
   it("mixto: ofrece cancelar solo la preventa y no muestra propuestas ni compensaciones canceladas", async () => {

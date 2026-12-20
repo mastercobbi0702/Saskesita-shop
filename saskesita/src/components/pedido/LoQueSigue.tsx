@@ -13,6 +13,7 @@ import {
   porPagarAhora,
   saldoSinSubida,
 } from "@/lib/mi-pedido/reglas";
+import { formatearInstante } from "@/lib/fechas";
 import { fechaHoraCentro, masDias } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
 import { puedeCambiarASaldo } from "@/lib/reembolsos/presentacion";
@@ -54,6 +55,17 @@ const TEXTO_PASO: Record<PasoMiPedido, string> = {
   pagas_al_recibir: "Pagas al recibir, en efectivo.",
   cancelado: "Tu pedido está cancelado.",
 };
+
+/**
+ * B5 T13 (9, revisión; FX-01/12): «Te devolvimos $410.00 el 19 de diciembre de 2026.» por cada
+ * devolución ya transferida (el día en hora del Centro). La bonificación no es una devolución.
+ */
+function devueltoYa(c: MiPedido["compensaciones"][number]): string | null {
+  if (c.estado !== "transferido" || c.causa === "bonificacion") return null;
+  if (c.monto_transferir == null || !c.transferido_en) return null;
+  const dia = formatearInstante(c.transferido_en, { day: "numeric", month: "long", year: "numeric" });
+  return `Te devolvimos ${pesos(Number(c.monto_transferir))} el ${dia}.`;
+}
 
 /** «Te queda 1 intento.» / «Te quedan {n} intentos.» (D7: nunca «Te quedan 1 intentos»). */
 const intentos = (n: number) => (n === 1 ? "Te queda 1 intento." : `Te quedan ${n} intentos.`);
@@ -384,6 +396,14 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
             }.`
           : TEXTO_PASO[mi.paso]}
       </p>
+      {mi.compensaciones.map((c) => {
+        const texto = devueltoYa(c);
+        return texto ? (
+          <p key={`devuelto-${c.id}`} className="mt-2 text-[13.5px] text-tinta">
+            {texto}
+          </p>
+        ) : null;
+      })}
       {mi.compensaciones
         .filter((c) => c.estado === "esperando_eleccion" || c.estado === "credito_pendiente_cuenta")
         .map((c) => (

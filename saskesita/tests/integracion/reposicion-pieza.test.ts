@@ -377,11 +377,8 @@ describe.skipIf(!HAY_DB)("B4-bis T18 · reponer la pieza de una reclamación (T&
     expect((await compensacionesDe(p.id)).map((c) => [c.causa, c.monto_de_pago])).toEqual([["paqueteria", 100]]);
   });
 
-  // B5 T13 (2): REPOSICION_HECHA mira el envío que se da por perdido, no todo el pedido. En un mixto
-  // atrasado, lo de existencia sale aparte, se pierde y se repone; después sale la preventa y ese
-  // paquete también se pierde: la reposición fue de otro envío y la cancelación por «paquete perdido»
-  // sigue disponible. Mientras lo que va en camino es lo de existencia ya repuesto, sí se bloquea.
-  it("mixto con los dos paquetes perdidos: la reposición de lo de existencia no bloquea el envío de la preventa", async () => {
+  /** Mixto atrasado (existencia de $300 y preventa de $100) con lo de existencia ya enviado aparte. */
+  async function mixtoConExistenciaFuera(): Promise<{ p: PedidoPrueba; existencia: string; preventa: string }> {
     const p = await pedir([{ precio: 300 }, { precio: 100, preventa: true }]);
     const [existencia, preventa] = p.itemIds;
     await pagar(jefa, p.pagoId);
@@ -393,6 +390,34 @@ describe.skipIf(!HAY_DB)("B4-bis T18 · reponer la pieza de una reclamación (T&
     datos(
       await jefa.sb.rpc("enviar_lo_de_existencia", { p_pedido_id: p.id, p_paqueteria: "estafeta", p_guia: "GUIA-T13-EX" }),
     );
+    return { p, existencia, preventa };
+  }
+
+  /** Llega la preventa, liquida su saldo y sale en su propio paquete («enviado»). */
+  async function saleLaPreventa(p: PedidoPrueba, preventa: string): Promise<void> {
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: [preventa] }));
+    await pagar(jefa, (await pagoSaldo(p.id))!.id as string);
+    expect((await pedidoDe(p.id)).estado).toBe("pagado");
+    await enviar(p.id);
+  }
+
+  const cancelarEnCamino = (p: PedidoPrueba, motivo: "paquete_perdido" | "paquete_regreso", nota: string) =>
+    jefa.sb.rpc("cancelar_pedido_panel", {
+      p_pedido_id: p.id,
+      p_motivo: motivo,
+      p_destino: "ofrecer_eleccion",
+      p_constancia: { medio: "whatsapp", fecha: hoyCentro(), telefono_coincide: true, nota },
+    });
+
+  // B5 T13 (2): REPOSICION_HECHA mira el envío que se da por perdido, no todo el pedido. En un mixto
+  // atrasado, lo de existencia sale aparte, se pierde y se repone; después sale la preventa y ese
+  // paquete también se pierde: la reposición fue de otro envío, así que no es REPOSICION_HECHA.
+  // Mientras lo que va en camino es lo de existencia ya repuesto, sí se bloquea.
+  // B5 T13 (revisión): cancelar todo el pedido devolvería también lo de existencia (la pieza nueva que
+  // ya se le mandó): EXISTENCIA_YA_ENVIADA. La salida es la reclamación del paquete de la preventa,
+  // que compensa solo lo de ella (T&C 7.3: la pieza nueva o el reembolso, no los dos).
+  it("mixto con los dos paquetes perdidos: la reposición de lo de existencia no bloquea el envío de la preventa", async () => {
+    const { p, existencia, preventa } = await mixtoConExistenciaFuera();
     const dev = datos<string>(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,
@@ -404,49 +429,102 @@ describe.skipIf(!HAY_DB)("B4-bis T18 · reponer la pieza de una reclamación (T&
       }),
     );
     datos(await reponer(dev, [{ item_id: existencia, cantidad: 1 }], { guia: "GUIA-T13-EX2", paqueteria: "estafeta" }));
-    const cancelarPerdido = (nota: string) =>
-      jefa.sb.rpc("cancelar_pedido_panel", {
-        p_pedido_id: p.id,
-        p_motivo: "paquete_perdido",
-        p_destino: "ofrecer_eleccion",
-        p_constancia: { medio: "whatsapp", fecha: hoyCentro(), telefono_coincide: true, nota },
-      });
 
     // Lo de existencia (ya repuesto) sigue en camino: ese envío ya se repuso.
-    expect(codigoDe(await cancelarPerdido("Tampoco llegó la pieza nueva"))).toBe("REPOSICION_HECHA");
+    expect(codigoDe(await cancelarEnCamino(p, "paquete_perdido", "Tampoco llegó la pieza nueva"))).toBe(
+      "REPOSICION_HECHA",
+    );
     expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
 
-    // Llega la preventa, liquida su saldo y sale en otro paquete.
-    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: [preventa] }));
-    await pagar(jefa, (await pagoSaldo(p.id))!.id as string);
-    expect((await pedidoDe(p.id)).estado).toBe("pagado");
-    await enviar(p.id);
+    await saleLaPreventa(p, preventa);
 
-    // Ese paquete (la preventa) también se pierde: la reposición de antes fue de otro envío.
-    const r = datos<{ ok: boolean; compensacion_id: string | null }>(
-      await cancelarPerdido("Se perdió el paquete de la preventa; eligió cancelar"),
-    );
-    expect(r.ok).toBe(true);
-    expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "panel" });
-    expect((await compensacionesDe(p.id)).map((c) => c.causa)).toContain("cancelacion_con_pago");
+    // Ese paquete (la preventa) también se pierde: la reposición de antes fue de otro envío (no es
+    // REPOSICION_HECHA), pero cancelar todo le devolvería también lo de existencia que ya se le repuso.
+    expect(
+      codigoDe(await cancelarEnCamino(p, "paquete_perdido", "Se perdió el paquete de la preventa; eligió cancelar")),
+    ).toBe("EXISTENCIA_YA_ENVIADA");
+    expect((await pedidoDe(p.id)).estado).toBe("enviado");
+    expect(await compensacionesDe(p.id)).toEqual([]);
     expect(await devolucion(dev)).toMatchObject({ estado: "repuesta" });
+
+    // La salida: la reclamación del paquete de la preventa, compensada solo por lo de ella ($100).
+    const devPreventa = datos<string>(
+      await jefa.sb.rpc("registrar_devolucion_panel", {
+        p_pedido_id: p.id,
+        p_tipo: "paquete_perdido",
+        p_origen: "whatsapp",
+        p_avisado_en: new Date(Date.now() - 3600_000).toISOString(),
+        p_item_ids: [preventa],
+        p_nota: "No llegó el paquete de la preventa (T13)",
+      }),
+    );
+    datos(
+      await jefa.sb.rpc("registrar_compensacion_manual", {
+        p_pedido_id: p.id,
+        p_causa: "paqueteria",
+        p_monto_de_pago: 100,
+        p_opciones: ["reembolso", "credito"],
+        p_nota: "Paquete de la preventa perdido; eligió el reembolso",
+        p_reclamado_en: new Date(Date.now() - 3600_000).toISOString(),
+        p_devolucion_id: devPreventa,
+      }),
+    );
+    expect((await compensacionesDe(p.id)).map((c) => [c.causa, c.monto_de_pago])).toEqual([["paqueteria", 100]]);
+    expect(await devolucion(devPreventa)).toMatchObject({ estado: "compensada" });
     expect(await i7Rotos()).toEqual([]);
+  }, 180_000);
+
+  // B5 T13 (revisión): ya lo pasaba en la 0048. Lo de existencia ya entregado («Ya las recibí») y el
+  // paquete de la preventa perdido o de regreso: cancelar todo le devolvía los $500 (también los $300
+  // de lo que ya tiene). Ahora se frena y no nace ninguna compensación.
+  it("mixto con lo de existencia ya recibido: el paquete de la preventa perdido o de regreso no cancela todo", async () => {
+    const { p, preventa } = await mixtoConExistenciaFuera();
+    datos(await jefa.sb.rpc("marcar_existencia_entregada", { p_pedido_id: p.id }));
+    await saleLaPreventa(p, preventa);
+
+    expect(codigoDe(await cancelarEnCamino(p, "paquete_perdido", "Se perdió el paquete de la preventa"))).toBe(
+      "EXISTENCIA_YA_ENVIADA",
+    );
+    expect(codigoDe(await cancelarEnCamino(p, "paquete_regreso", "Regresó el paquete de la preventa"))).toBe(
+      "EXISTENCIA_YA_ENVIADA",
+    );
+    expect((await pedidoDe(p.id)).estado).toBe("enviado");
+    expect(await compensacionesDe(p.id)).toEqual([]);
+  }, 180_000);
+
+  // B5 T13 (revisión): la rama de en medio cuando sí frena. Lo de existencia salió aparte (y no se
+  // perdió); la preventa sale, se pierde y se repone; la pieza nueva también se pierde: ese envío ya
+  // se repuso, así que es REPOSICION_HECHA.
+  it("mixto con lo de existencia enviado aparte: la preventa ya repuesta y perdida otra vez da REPOSICION_HECHA", async () => {
+    const { p, preventa } = await mixtoConExistenciaFuera();
+    await saleLaPreventa(p, preventa);
+    const dev = datos<string>(
+      await jefa.sb.rpc("registrar_devolucion_panel", {
+        p_pedido_id: p.id,
+        p_tipo: "paquete_perdido",
+        p_origen: "whatsapp",
+        p_avisado_en: new Date(Date.now() - 3600_000).toISOString(),
+        p_item_ids: [preventa],
+        p_nota: "No llegó el paquete de la preventa (T13)",
+      }),
+    );
+    // La pieza nueva de la preventa sale del inventario: que haya una disponible.
+    await sql("update public.inventario set stock_actual = stock_actual + 1 where variante_id = $1", [
+      p.varianteIds[1],
+    ]);
+    datos(await reponer(dev, [{ item_id: preventa, cantidad: 1 }], { guia: "GUIA-T13-PV2", paqueteria: "estafeta" }));
+
+    expect(codigoDe(await cancelarEnCamino(p, "paquete_perdido", "Tampoco llegó la pieza nueva"))).toBe(
+      "REPOSICION_HECHA",
+    );
+    expect((await pedidoDe(p.id)).estado).toBe("enviado");
+    expect(await compensacionesDe(p.id)).toEqual([]);
   }, 180_000);
 
   // B5 T13 (2): si la preventa se cae, el pedido queda «enviado» con solo lo de existencia (su paquete es
   // el que va en camino): ese envío ya se repuso y la guarda lo sigue viendo.
   it("mixto cuya preventa se cayó: el único envío es lo de existencia ya repuesto y sigue dando REPOSICION_HECHA", async () => {
-    const p = await pedir([{ precio: 300 }, { precio: 100, preventa: true }]);
-    const [existencia, preventa] = p.itemIds;
-    await pagar(jefa, p.pagoId);
-    await atrasar([preventa], 1);
-    const cargo = datos<{ pago_id: string }>(
-      await DB.rpc("pedir_envio_existencia", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
-    );
-    await pagar(jefa, cargo.pago_id);
-    datos(
-      await jefa.sb.rpc("enviar_lo_de_existencia", { p_pedido_id: p.id, p_paqueteria: "estafeta", p_guia: "GUIA-T13-EX" }),
-    );
+    const { p, existencia, preventa } = await mixtoConExistenciaFuera();
     const dev = datos<string>(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,
@@ -468,13 +546,9 @@ describe.skipIf(!HAY_DB)("B4-bis T18 · reponer la pieza de una reclamación (T&
     );
     expect((await pedidoDe(p.id)).estado).toBe("enviado");
 
-    const cancelar = await jefa.sb.rpc("cancelar_pedido_panel", {
-      p_pedido_id: p.id,
-      p_motivo: "paquete_perdido",
-      p_destino: "ofrecer_eleccion",
-      p_constancia: { medio: "whatsapp", fecha: hoyCentro(), telefono_coincide: true, nota: "Tampoco llegó la pieza nueva" },
-    });
-    expect(codigoDe(cancelar)).toBe("REPOSICION_HECHA");
+    expect(codigoDe(await cancelarEnCamino(p, "paquete_perdido", "Tampoco llegó la pieza nueva"))).toBe(
+      "REPOSICION_HECHA",
+    );
     expect((await pedidoDe(p.id)).estado).toBe("enviado");
   }, 180_000);
 

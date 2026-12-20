@@ -519,33 +519,64 @@ describe("AccionesRonda · «Cuánto falta» mayor que 0 y menor que el total de
     );
   });
 
-  // B5 T13 (3): la ayuda solo recomienda «Registrar el pago y compensar» cuando ese botón se muestra; si
-  // no, dice la salida que sí tiene quien la lee.
+  // B5 T13 (3): la ayuda solo recomienda «Registrar el pago y compensar» cuando ese botón se muestra y
+  // compensa; si no, dice la salida que sí tiene quien la lee. Con el saldo en revisión y lo de existencia
+  // fuera (B5 T12, `soloPreventa`) el botón sí se ve, pero cancela solo la preventa: no lo recomienda.
+  const saldoEnRevision = { ...(fila as object), concepto: "saldo", pedido_estado: "por_validar" } as never;
   it.each([
     {
       caso: "la auxiliar con el pedido abierto",
       props: { tardio: false, esAdministradora: false, existenciaFuera: false },
       salida: "recházala con «Otro…» o pídele a la administradora que use «Registrar el pago y compensar».",
+      conBoton: false,
+      recomienda: false,
+    },
+    {
+      caso: "la administradora con el pedido abierto",
+      props: { tardio: false, esAdministradora: true, existenciaFuera: false },
+      salida: "recházala con «Otro…» o usa «Registrar el pago y compensar».",
+      conBoton: true,
+      recomienda: true,
     },
     {
       caso: "la administradora con lo de existencia ya fuera",
       props: { tardio: false, esAdministradora: true, existenciaFuera: true },
       salida: "recházala con «Otro…».",
+      conBoton: false,
+      recomienda: false,
+    },
+    {
+      caso: "la administradora con lo de existencia fuera y el saldo en revisión (el botón cancela solo la preventa)",
+      props: { tardio: false, esAdministradora: true, existenciaFuera: true, fila: saldoEnRevision },
+      salida: "recházala con «Otro…».",
+      conBoton: true,
+      recomienda: false,
+    },
+    {
+      caso: "la auxiliar con lo de existencia fuera y el saldo en revisión",
+      props: { tardio: false, esAdministradora: false, existenciaFuera: true, fila: saldoEnRevision },
+      salida: "recházala con «Otro…».",
+      conBoton: false,
+      recomienda: false,
     },
     {
       caso: "la auxiliar con lo de existencia ya fuera",
       props: { tardio: false, esAdministradora: false, existenciaFuera: true },
       salida: "recházala con «Otro…».",
+      conBoton: false,
+      recomienda: false,
     },
     {
       caso: "la auxiliar en un pago tardío (ve el botón)",
       props: { tardio: true, esAdministradora: false, existenciaFuera: false },
       salida: "recházala con «Otro…» o usa «Registrar el pago y compensar».",
+      conBoton: true,
+      recomienda: true,
     },
-  ])("la ayuda de «Cuánto falta» para $caso dice la salida que sí tiene", ({ props: p, salida }) => {
+  ])("la ayuda de «Cuánto falta» para $caso dice la salida que sí tiene", ({ props: p, salida, conBoton, recomienda }) => {
     const otra = () => montar(AccionesRonda, { fila, motivoNoReactivable: null, ...p });
     let a = otra();
-    const conBoton = boton(a, "Registrar el pago y compensar") !== undefined;
+    expect(boton(a, "Registrar el pago y compensar") !== undefined).toBe(conBoton);
     pulsar(a, "✕ Rechazar");
     a = otra();
     (props(campos(a, "input", (x) => x.type === "checkbox")[0]).onChange as (e: unknown) => void)({
@@ -554,8 +585,8 @@ describe("AccionesRonda · «Cuánto falta» mayor que 0 y menor que el total de
     a = otra();
     const ayuda = texto(buscar(a, (n) => n.props?.id === "falta-ayuda-pg")[0]);
     expect(ayuda).toContain(`llega al total, no la rechaces por monto incompleto: ${salida}`);
-    // Solo la recomienda tal cual si el botón está a la vista.
-    expect(ayuda.includes("o usa «Registrar el pago y compensar»")).toBe(conBoton);
+    // Solo la recomienda tal cual si el botón está a la vista y compensa (no si cancela solo la preventa).
+    expect(ayuda.includes("o usa «Registrar el pago y compensar»")).toBe(recomienda);
   });
 
   it("faltante menor que el total: rechaza como monto incompleto con lo que falta", async () => {

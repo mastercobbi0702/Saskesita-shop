@@ -189,6 +189,13 @@ export interface CompensacionMiPedido {
    * literales de prueba.
    */
   credito?: number;
+  /**
+   * B5 T13 (9, revisión; FX-01/12; 0049): lo que se le devolvió y cuándo (`compensaciones.monto_transferir`
+   * y `transferido_en`). «Lo que sigue» dice «Te devolvimos $… el …» cuando ya está `transferido`.
+   * Opcionales para los literales de prueba.
+   */
+  monto_transferir?: number | null;
+  transferido_en?: string | null;
 }
 
 /** La llena 3e (`_mi_pedido_cancelacion`). */

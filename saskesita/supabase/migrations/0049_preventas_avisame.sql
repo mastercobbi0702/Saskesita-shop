@@ -23,7 +23,9 @@
 --   (T&C 8.2 y 8.3); «Hoy» cuenta la reclamación repuesta sin guía.
 -- - T13 (detalles de la revisión de B4-bis): tras un rebote, la nueva elección de
 --   reembolso vuelve a avisar a la tienda; REPOSICION_HECHA mira el envío que se
---   da por perdido, no todo el pedido.
+--   da por perdido, no todo el pedido; en un mixto con lo de existencia enviado
+--   aparte, el paquete de la preventa ya no cancela todo (EXISTENCIA_YA_ENVIADA);
+--   «Mi pedido» recibe lo que se le devolvió y cuándo.
 -- Redefine (desde su definición vigente, copiada completa): las que cada
 -- sección diga; la guarda de abajo pide las que el bloque toma de 0036, 0039,
 -- 0040 y 0042. version_esquema() sigue en 36.
@@ -2288,18 +2290,23 @@ revoke all on function public.tareas_hoy() from public, anon, authenticated;
 grant execute on function public.tareas_hoy() to authenticated;
 
 -- ── T13 · detalles que dejó la revisión de B4-bis (B5 T13; plan b5-extra 2026-12-19) ──
--- Dos funciones copiadas completas desde su versión de la 0048, con cada cambio marcado
+-- Tres funciones copiadas completas desde su versión de la 0048, con cada cambio marcado
 -- «-- 0049 (T13, n)» (n = el punto del plan). Mismos permisos que en la 0048.
 -- (1) _aplicar_eleccion (0048 §11.1, 0048:3962-4178): la clave del aviso «Reembolso por transferir»
 --     a la tienda distingue cada elección (rebote → «Reabrir» → otra CLABE: le llega otra vez).
 -- (2) cancelar_pedido_panel (0048 §3, 0048:660-958): REPOSICION_HECHA mira las piezas del envío que
 --     se da por perdido, no todo el pedido (mixto: lo de existencia repuesto no bloquea el paquete de
 --     la preventa). La salida de siempre sigue: un paquete ya repuesto se compensa a mano.
---     OJO (anterior a T13, para el abogado y la dueña): en un mixto cuya existencia salió aparte,
---     cancelar por «paquete perdido» el paquete de la preventa es una caída total (_caida_total):
---     ofrece toda la bolsa, también lo de existencia que la clienta ya tiene.
--- Los puntos (3) a (9) son de la pantalla y de las pruebas: sin SQL.
--- Para el cierre (T11): las dos entran en reversa-0049 (regresan a la 0048) y en la huella md5 del
+--     Revisión de T13: en un mixto con lo de existencia enviado aparte y la preventa viva, cancelar
+--     por «paquete perdido» o «paquete regresó» el paquete de la preventa era una caída total que
+--     devolvía también lo de existencia (entregado, en camino o ya repuesto; lo primero ya pasaba en
+--     la 0048). Ahora responde EXISTENCIA_YA_ENVIADA y la salida es la reclamación del paquete de la
+--     preventa (reponer o compensar solo lo de ella). Cancelar solo la preventa en camino queda para
+--     la Etapa B (decisión de la dueña y del abogado; runbook §0048, «Reponer la pieza»).
+-- (9, revisión) _mi_pedido_compensaciones (0048 §12, 0048:4195-4229): cada compensación lleva
+--     monto_transferir y transferido_en, para que «Mi pedido» diga «Te devolvimos $… el …» (FX-01/12).
+-- Los puntos (3) a (8) son de la pantalla y de las pruebas: sin SQL.
+-- Para el cierre (T11): las tres entran en reversa-0049 (regresan a la 0048) y en la huella md5 del
 -- runbook §0049.
 
 -- 0049 (T13, 1): _aplicar_eleccion, copiada completa de 0048 §11.1 (0048:3962-4178).
@@ -2647,6 +2654,18 @@ begin
                              else true end) then
     raise exception 'REPOSICION_HECHA';
   end if;
+  -- 0049 (T13, 2; revisión; T&C 7.3 «la pieza nueva o el reembolso, no los dos»): con lo de existencia
+  --       enviado aparte y la preventa viva, el paquete en camino es solo el de la preventa. Cancelar
+  --       todo sería una caída total (_caida_total, _bolsa_caida) que devuelve también lo de existencia
+  --       que la clienta ya tiene, va en camino o ya se le repuso (ya pasaba en la 0048 con lo de
+  --       existencia entregado). Cancelar solo la preventa en camino aún no existe: se frena, y la
+  --       salida es la reclamación del paquete de la preventa (reponer la pieza o
+  --       registrar_compensacion_manual por lo de ella). Va después de REPOSICION_HECHA, que dice más.
+  if v_en_camino and not v_ex_fuera and v_ped.existencia_enviada_en is not null and v_pv_viva
+     and exists (select 1 from public.pedido_items i
+                  where i.pedido_id = p_pedido_id and i.cancelado_en is null and not i.es_preventa) then
+    raise exception 'EXISTENCIA_YA_ENVIADA';
+  end if;
   -- 0048 (T10): una revocación de lo de existencia solicitada se resuelve antes (recibirla
   --       compensa esas piezas; cancelado el pedido ya no se podría recibir ni cerrar).
   --       El candado del pedido (arriba) la serializa con solicitar_devolucion.
@@ -2845,6 +2864,48 @@ end;
 $$;
 revoke all on function public.cancelar_pedido_panel(uuid, text, text, jsonb, text) from public, anon, authenticated;
 grant execute on function public.cancelar_pedido_panel(uuid, text, text, jsonb, text) to authenticated;
+
+
+-- 0049 (T13, 9; revisión): _mi_pedido_compensaciones, copiada completa de 0048 §12 (0048:4195-4229).
+create or replace function public._mi_pedido_compensaciones(p_pedido_id uuid, p_por_sesion boolean)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', c.id,
+           'causa', c.causa,
+           'monto_de_pago', c.monto_de_pago,
+           'monto_de_saldo', c.monto_de_saldo,
+           'bono_pct', coalesce(c.bono_pct, 0),
+           'opciones', to_jsonb(c.opciones),
+           'estado', c.estado,
+           'requiere_codigo', case
+                                when c.estado = 'credito_pendiente_cuenta' then true
+                                when c.estado in ('esperando_eleccion', 'por_transferir')
+                                  then not coalesce(p_por_sesion, false)
+                                else false
+                              end,
+           'requiere_sesion', c.estado = 'credito_pendiente_cuenta',
+           'sin_caducidad', c.sin_caducidad,
+           -- D12: cómo llega el reembolso; con 'mercadopago' la pantalla no pide CLABE (3g).
+           'reembolso_por', (select public.reembolso_por(p) from public.pedidos p where p.id = c.pedido_id),
+           -- 0048 (T17): de cuánto sería el saldo a favor (el mismo monto que pide el código).
+           'credito', case when c.estado in ('credito_emitido', 'credito_pendiente_cuenta')
+                             then coalesce(c.monto_credito, public._credito_de(c.id))
+                           else public._credito_de(c.id) end,
+           -- 0049 (T13, 9; revisión; FX-01/12): lo que se le devolvió y cuándo, para que «Mi pedido»
+           -- diga «Te devolvimos $… el …» (antes solo «Tu pedido está cancelado.»).
+           'monto_transferir', c.monto_transferir,  -- 0049 (T13, 9)
+           'transferido_en', c.transferido_en)      -- 0049 (T13, 9)
+           order by c.creado_en, c.id), '[]'::jsonb)
+    from public.compensaciones c
+   where c.pedido_id = p_pedido_id
+     and c.estado not in ('propuesta', 'cancelada', 'sin_efecto');
+$$;
+revoke all on function public._mi_pedido_compensaciones(uuid, boolean) from public, anon, authenticated, service_role;
 
 
 notify pgrst, 'reload schema';

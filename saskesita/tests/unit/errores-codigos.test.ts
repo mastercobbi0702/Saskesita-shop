@@ -82,6 +82,8 @@ const DEL_CONTRATO = [
   "FECHA_CON_PEDIDOS",
   // B5 T7 (0049 PV-06; T&C 6.9): el plazo nuevo para liquidar una preventa.
   "SIN_PENA", "SIN_SALDO_PREVENTA", "PLAZO_SIN_EMPEZAR", "SIN_PIEZA_REVERSA",
+  // B5 T13, revisión (0049; T&C 7.3): el paquete de la preventa en un mixto con lo de existencia enviado aparte.
+  "EXISTENCIA_YA_ENVIADA",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 
