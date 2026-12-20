@@ -2727,6 +2727,7 @@ export type Database = {
         Returns: Json
       }
       baja_avisame: { Args: { p_token: string }; Returns: boolean }
+      baja_boletin: { Args: { p_token: string }; Returns: boolean }
       buscar_catalogo: { Args: { p_filtros: Json }; Returns: Json }
       cambiar_fecha_estimada: {
         Args: { p_fecha: string; p_nota?: string; p_producto_id: string }
