@@ -117,9 +117,11 @@ describe.skipIf(!HAY_DB)("Autorizar la subida de un comprobante (0036 §C)", () 
 
   it("cancelado por plazo acepta un tardío; cancelado desde el panel → PEDIDO_CERRADO", async () => {
     const porPlazo = await pedidoConToken();
-    await DB.from("pagos")
-      .update({ vence_en: new Date(Date.now() - 60_000).toISOString() })
-      .eq("id", porPlazo.pagoId);
+    // Con el reloj de la base (B7): el del contenedor a veces va más de un minuto atrás del de la
+    // Mac, y con `Date.now() - 60_000` el plazo aún no vencía para la base y no se cancelaba.
+    await consultaPg("update public.pagos set vence_en = now() - interval '1 minute' where id = $1", [
+      porPlazo.pagoId,
+    ]);
     await consultaPg("select public.liberar_reservas_vencidas()");
     const { data: ped } = await DB.from("pedidos")
       .select("estado, cancelado_origen")

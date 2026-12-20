@@ -37,6 +37,16 @@ const DB = admin();
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
 const MOTIVO = "Rayón profundo en el frente";
 
+/**
+ * Hace un minuto, con el reloj de la BASE (B7). registrar_devolucion_panel rechaza un aviso en el
+ * futuro (`p_avisado_en > now()`), y el reloj del contenedor a veces va más de un minuto atrás del
+ * de la Mac: con `Date.now() - 60_000` el aviso quedaba «en el futuro» y la prueba fallaba.
+ */
+async function haceUnMinuto(): Promise<string> {
+  const [{ t }] = await sql<{ t: Date }>("select now() - interval '1 minute' as t");
+  return t.toISOString();
+}
+
 describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", () => {
   let jefa: UsuarioPrueba;
   let auxiliar: UsuarioPrueba;
@@ -269,7 +279,7 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
         p_pedido_id: q.id,
         p_tipo: "defecto",
         p_origen: "whatsapp",
-        p_avisado_en: new Date(Date.now() - 60_000).toISOString(),
+        p_avisado_en: await haceUnMinuto(),
         p_item_ids: null,
         p_nota: "Dice que llegó rota (prueba B4)",
       }),
@@ -429,7 +439,7 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
           p_pedido_id: p.id,
           p_tipo: "revocacion",
           p_origen: "whatsapp",
-          p_avisado_en: new Date(Date.now() - 60_000).toISOString(),
+          p_avisado_en: await haceUnMinuto(),
           p_item_ids: [p.itemIds[0]],
           p_nota: "Devuelve lo de existencia (prueba B4)",
         }),
