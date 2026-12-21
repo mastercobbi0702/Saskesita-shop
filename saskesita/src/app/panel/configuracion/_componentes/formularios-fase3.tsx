@@ -70,7 +70,7 @@ function Casilla({
   etiqueta: string;
   checked: boolean;
   onChange: (v: boolean) => void;
-  /** id del texto que explica la casilla (aria-describedby). */
+  /** id (o ids, separados por espacio) del texto que explica la casilla (aria-describedby). */
   describe?: string;
 }) {
   return (
@@ -120,17 +120,38 @@ export function FormCorreosTienda({ inicial, pruebas }: { inicial: AvisosConfig;
           <textarea value={correos} onChange={(e) => setCorreos(e.target.value)} rows={3} className={CLASES.campo} />
         </Campo>
         {/* B7-bis T8 (FX-13): la pausa solo detiene la bandeja de avisos (spec §7). Antes decía «no sale
-            ningún correo», pero los códigos que pide la clienta (cancelar o devolver es su derecho, T&C 8.1)
-            y el correo diario de stock bajo no pasan por la bandeja y sí salen. Y lo que caduca en la pausa
-            ya no sale al quitarla: el «¡Llegó!» de una preventa entre ellos, que es donde arranca su plazo. */}
-        <Casilla etiqueta="Pausar los avisos" checked={pausado} onChange={setPausado} describe="correos-pausa-nota" />
-        <p id="correos-pausa-nota" className="text-xs text-gris">
-          En pausa no sale ningún aviso, ni a las clientas ni a la tienda; los códigos que pide la clienta y el
-          correo diario de stock bajo sí salen. Al quitar la pausa sale lo que esperaba, salvo lo que ya caducó:
-          «Recibimos tu pedido» caduca a las 24 horas y «¡Llegó tu preventa!» a los 7 días. El plazo para pagar el
-          saldo de una preventa empieza cuando sale su «¡Llegó!»; si caducó, avísale por WhatsApp y pulsa «Ya le
-          avisé» en «Esperando pago».
-        </p>
+            ningún correo», pero los códigos que pide la clienta (cancelar o devolver es su derecho, T&C 8.1),
+            los correos de la cuenta (Supabase Auth: confirmar y cambiar la contraseña) y el correo diario de
+            stock bajo no pasan por la bandeja y sí salen. Lo que caduca en la pausa ya no sale al quitarla:
+            «Recibimos tu pedido» (con la fecha límite, T&C 4.2), el recordatorio de pago (caduca al vencer)
+            y el «¡Llegó!» de una preventa, que es donde arranca su plazo. Los plazos siguen corriendo
+            (liberar_reservas_vencidas cancela a las 48 h sin mirar si salió el recordatorio, T&C 4.2 y 4.6):
+            «Extender en bloque» es la herramienta para eso (spec pedido-confiable §3.6). */}
+        <Casilla
+          etiqueta="Pausar los avisos"
+          checked={pausado}
+          onChange={setPausado}
+          describe="correos-pausa-nota correos-pausa-plazos correos-pausa-preventas"
+        />
+        <div className="space-y-1 text-xs text-gris">
+          <p id="correos-pausa-nota">
+            En pausa no sale ningún aviso, ni a las clientas ni a la tienda; sí salen los códigos que pide la
+            clienta, los correos para confirmar su cuenta o cambiar su contraseña y el correo diario de stock bajo.
+            Al quitar la pausa sale lo que esperaba, salvo lo que ya caducó: «Recibimos tu pedido» caduca a las 24
+            horas, «¡Llegó tu preventa!» a los 7 días y cada recordatorio de pago al vencer su plazo.
+          </p>
+          <p id="correos-pausa-plazos">
+            Los plazos para pagar siguen corriendo: un pedido por transferencia vence a las 48 horas aunque no le
+            haya llegado su recordatorio. Si la pausa dura, usa «Extender en bloque» en Comprobantes, pestaña
+            «Esperando pago»: alarga los pagos que vencen en las próximas 24 horas.
+          </p>
+          <p id="correos-pausa-preventas">
+            El plazo para pagar el saldo de una preventa empieza cuando sale su «¡Llegó!»; si caducó, avísale por
+            WhatsApp y pulsa «Ya le avisé» en Comprobantes, pestaña «Esperando pago». Si por la pausa no le salió su
+            recordatorio o el aviso de su gracia, al vencer no se cobra la pena: su plazo se recorre hasta dos veces
+            y, si siguen sin salir, la preventa se cancela y lo que pagó queda como saldo a favor que no caduca.
+          </p>
+        </div>
         <button type="submit" disabled={guardar.pendiente} className={CLASES.primario}>
           Guardar correos
         </button>

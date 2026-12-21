@@ -5,7 +5,8 @@
  * de la pila (playwright.config.ts pone CORREO_PRUEBA_MAILPIT con PRUEBA_ENCENDIDO=1 y sin clave de
  * Resend). Los pasos del negocio corren con la bandeja en pausa (encenderTienda): así ningún correo
  * sale por el after() de la acción y todos salen por la ruta.
- *  1. FX-13/1, FX-13/3, FX-01/2, PV-03/8 y PANT-API/6 · «Pausar los avisos» en Configuración: en
+ *  1. FX-13/1, FX-13/3, FX-01/2, PV-03/8 y PANT-API/6 · «Pausar los avisos» en Configuración (con su
+ *     nota: qué sale, qué caduca, que los plazos de pago siguen corriendo y «Extender en bloque»): en
  *     pausa no sale nada de la bandeja (el código que pide la clienta sí sale); al quitarla salen
  *     «Recibimos tu pedido» (con los datos bancarios y «Ver mi pedido», que abre el pedido; con el
  *     anticipo, el saldo y la fecha estimada en una preventa) y «Pedido nuevo» a la tienda, y lo que
@@ -13,7 +14,8 @@
  *  2. FX-13/3 · el plazo del saldo de una preventa con la pausa (T&C 6.5 y 6.9; aviso de preventas
  *     2.3): arranca cuando sale el «¡Llegó!» que esperaba (7 días desde el correo, no desde la
  *     llegada); si el «¡Llegó!» caducó, no arranca y «Esperando pago» ofrece «Ya le avisé»; si el
- *     recordatorio y la gracia no salieron, al vencer se recorre el plazo en lugar de cobrar la pena.
+ *     recordatorio y la gracia no salieron, al vencer se recorre el plazo en lugar de cobrar la pena, y
+ *     si la pausa sigue, al tercer vencimiento se cancela sin pena con un saldo a favor que no caduca.
  *  3. P7/12 · la ronda de comprobantes: «Comprobante por revisar» a la tienda, «Recibimos tu
  *     comprobante», «Verificamos tu pago» y «Necesitamos otro comprobante».
  *  4. P18/11 · la bandeja reintenta lo que falla, lo descarta al octavo intento y no manda lo caducado.
@@ -59,13 +61,24 @@ const ACEPTA_PREVENTA = { ...ACEPTA, acepta_pena_preventa: true };
 const TIENDA = `${MARCA}-tienda-t8@saskesita.test`;
 const CLAVE_CARRITO = "saskesita_carrito_v1";
 const CRON = { authorization: `Bearer ${process.env.CRON_SECRET}` };
-/** Lo que el panel le explica a la dueña junto a la casilla (B7-bis T8). */
-const NOTA_PAUSA =
-  "En pausa no sale ningún aviso, ni a las clientas ni a la tienda; los códigos que pide la clienta y " +
-  "el correo diario de stock bajo sí salen. Al quitar la pausa sale lo que esperaba, salvo lo que ya " +
-  "caducó: «Recibimos tu pedido» caduca a las 24 horas y «¡Llegó tu preventa!» a los 7 días. El plazo " +
-  "para pagar el saldo de una preventa empieza cuando sale su «¡Llegó!»; si caducó, avísale por " +
-  "WhatsApp y pulsa «Ya le avisé» en «Esperando pago».";
+/**
+ * Lo que el panel le explica a la dueña junto a la casilla (B7-bis T8), un párrafo por renglón: qué
+ * sale en la pausa y qué caduca; que los plazos de pago siguen corriendo sin su recordatorio (T&C 4.2
+ * y 4.6) y qué hacer; y qué pasa con las preventas (T&C 6.5, 6.9 y 14.2).
+ */
+const NOTA_PAUSA = [
+  "En pausa no sale ningún aviso, ni a las clientas ni a la tienda; sí salen los códigos que pide la " +
+    "clienta, los correos para confirmar su cuenta o cambiar su contraseña y el correo diario de stock " +
+    "bajo. Al quitar la pausa sale lo que esperaba, salvo lo que ya caducó: «Recibimos tu pedido» caduca " +
+    "a las 24 horas, «¡Llegó tu preventa!» a los 7 días y cada recordatorio de pago al vencer su plazo.",
+  "Los plazos para pagar siguen corriendo: un pedido por transferencia vence a las 48 horas aunque no le " +
+    "haya llegado su recordatorio. Si la pausa dura, usa «Extender en bloque» en Comprobantes, pestaña " +
+    "«Esperando pago»: alarga los pagos que vencen en las próximas 24 horas.",
+  "El plazo para pagar el saldo de una preventa empieza cuando sale su «¡Llegó!»; si caducó, avísale por " +
+    "WhatsApp y pulsa «Ya le avisé» en Comprobantes, pestaña «Esperando pago». Si por la pausa no le salió " +
+    "su recordatorio o el aviso de su gracia, al vencer no se cobra la pena: su plazo se recorre hasta dos " +
+    "veces y, si siguen sin salir, la preventa se cancela y lo que pagó queda como saldo a favor que no caduca.",
+];
 
 /** Un instante como lo escriben los correos de preventa (`fin`): «28 de diciembre de 2026, 23:59 (hora del Centro)». */
 const fin = (instante: Date | string) =>
@@ -165,6 +178,21 @@ async function descartarPendientes(pedidoIds: string[]): Promise<void> {
   );
 }
 
+/**
+ * Antes de abrir la bandeja, lo que otras specs de la corrida dejaron esperando se descarta (como
+ * `abrirBandeja` de postventa-correos): así no sale junto con lo de esta prueba ni la empuja a agrupar
+ * los «Pedido nuevo» (tomar_avisos los junta en uno desde 10 enviados en una hora).
+ */
+async function descartarAjenos(propios: string[]): Promise<void> {
+  await consultaPg(
+    `update public.avisos set descartado_en = now(), ultimo_error = 'e2e_t8'
+      where enviado_en is null and descartado_en is null
+        and pedido_id in (select id from public.pedidos where email like $1)
+        and not (pedido_id = any($2::uuid[]))`,
+    [`${MARCA}%`, propios],
+  );
+}
+
 const emailDe = async (pedidoId: string) =>
   (await consultaPg<{ email: string }>("select email from public.pedidos where id = $1", [pedidoId]))[0].email;
 
@@ -259,8 +287,11 @@ test.describe("E2E · los correos de punta a punta, por la bandeja real y su rut
 
     await test.step("1. La dueña marca «Pausar los avisos» y guarda; el panel le dice qué sale y qué caduca (FX-13/1)", async () => {
       await guardarPausa(true);
-      await expect(correos).toContainText(NOTA_PAUSA);
-      await expect(pausa).toHaveAccessibleDescription(NOTA_PAUSA);
+      for (const parrafo of NOTA_PAUSA) await expect(correos).toContainText(parrafo);
+      await expect(pausa).toHaveAccessibleDescription(NOTA_PAUSA.join(" "));
+      // Lo que la nota le manda usar está donde dice: Comprobantes, pestaña «Esperando pago».
+      await ir(page, "/panel/validacion-pagos?pestana=esperando");
+      await expect(page.getByRole("button", { name: "Extender en bloque" })).toBeVisible();
     });
 
     const contexto = await nuevoContexto(browser);
@@ -325,6 +356,7 @@ test.describe("E2E · los correos de punta a punta, por la bandeja real y su rut
     });
 
     await test.step("5. La dueña quita la pausa (FX-13/3)", async () => {
+      await descartarAjenos([A.id, B.id, C.id]);
       await guardarPausa(false);
     });
 
@@ -395,11 +427,11 @@ test.describe("E2E · los correos de punta a punta, por la bandeja real y su rut
     await contexto.close();
   });
 
-  test("FX-13/3 · preventa en pausa: el plazo del saldo arranca con el «¡Llegó!» que esperaba; si caducó no arranca y el panel ofrece «Ya le avisé»; sin recordatorio ni gracia, el plazo se recorre", async ({
+  test("FX-13/3 · preventa en pausa: el plazo del saldo arranca con el «¡Llegó!» que esperaba; si caducó no arranca y el panel ofrece «Ya le avisé»; sin recordatorio ni gracia, el plazo se recorre, y si la pausa sigue, a la tercera se cancela sin pena", async ({
     page,
     request,
   }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(360_000);
     await bandeja(true);
     /** Una preventa de $1,000 apartada (anticipo de $500 verificado), en su propio producto, con su pieza ya en la tienda. */
     const apartada = async () => {
@@ -411,7 +443,10 @@ test.describe("E2E · los correos de punta a punta, por la bandeja real y su rut
     const p1 = await apartada();
     const p2 = await apartada();
     const p3 = await apartada();
-    await descartarPendientes([p1.id, p2.id, p3.id]);
+    // P4 · como P3, pero la pausa sigue: sus plazos nuevos vencen también sin avisos.
+    const p4 = await apartada();
+    const propios = [p1.id, p2.id, p3.id, p4.id];
+    await descartarPendientes(propios);
     const saldoDe = async (pedidoId: string) =>
       (
         await consultaPg<{ id: string; vence_en: Date | null }>(
@@ -421,7 +456,7 @@ test.describe("E2E · los correos de punta a punta, por la bandeja real y su rut
       )[0];
 
     await test.step("1. Con la bandeja en pausa la dueña registra la llegada: el plazo de nadie arranca todavía", async () => {
-      for (const p of [p1, p2, p3]) {
+      for (const p of [p1, p2, p3, p4]) {
         const r = await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id });
         expect(r.error, r.error?.message).toBeNull();
         expect((await saldoDe(p.id)).vence_en, "el plazo arranca con el correo «¡Llegó!»").toBeNull();
@@ -444,16 +479,22 @@ test.describe("E2E · los correos de punta a punta, por la bandeja real y su rut
       "update public.avisos set caduca_en = now() - interval '1 day' where pedido_id = $1 and tipo = 'preventa_llego'",
       [p2.id],
     );
-    // P3 · el «¡Llegó!» salió antes de la pausa y su plazo terminó hace 4 días (ya pasó la gracia); el
-    // recordatorio y la gracia caducaron en la pausa. Con la pena aceptada (L2, «retener»).
-    await vencerSaldo(s3.id, 4);
-    await entregarAvisosSaldo(p3.id, s3.id);
-    await consultaPg(
-      `update public.avisos set enviado_en = null, descartado_en = now(), ultimo_error = 'caducado'
-        where pedido_id = $1 and tipo in ('recordatorio_liquidar', 'gracia_liquidar')`,
-      [p3.id],
-    );
-    await fijarRegla(p3.id, { regla: "retener", acepto: true, version: await terminosConL2() });
+    // P3 y P4 · el «¡Llegó!» salió antes de la pausa y su plazo terminó hace 4 días (ya pasó la gracia);
+    // el recordatorio y la gracia caducaron en la pausa. Con la pena aceptada (L2, «retener»).
+    const s4 = await saldoDe(p4.id);
+    for (const [p, s] of [
+      [p3, s3],
+      [p4, s4],
+    ] as const) {
+      await vencerSaldo(s.id, 4);
+      await entregarAvisosSaldo(p.id, s.id);
+      await consultaPg(
+        `update public.avisos set enviado_en = null, descartado_en = now(), ultimo_error = 'caducado'
+          where pedido_id = $1 and tipo in ('recordatorio_liquidar', 'gracia_liquidar')`,
+        [p.id],
+      );
+      await fijarRegla(p.id, { regla: "retener", acepto: true, version: await terminosConL2() });
+    }
 
     let nuevo: Date = new Date(0);
     await test.step("2. En pausa vence P3 por la ruta del cron: sin recordatorio ni gracia no se cobra la pena, se recorre el plazo", async () => {
@@ -487,6 +528,59 @@ test.describe("E2E · los correos de punta a punta, por la bandeja real y su rut
       expect(avisos[1].desde.getTime()).toBe(nuevo.getTime());
     });
 
+    await test.step("2b. Si la pausa sigue, el plazo de P4 se recorre otra vez y al tercer vencimiento se cancela sin pena: lo que pagó queda como saldo a favor que no caduca (T&C 6.9)", async () => {
+      const recorridos = async () =>
+        (
+          await consultaPg<{ n: number }>(
+            `select count(*)::int as n from public.procesos_incidencias
+              where pedido_id = $1 and proceso = 'vencer_anticipos_preventa' and error like 'AVISO_NO_ENTREGADO:%'`,
+            [p4.id],
+          )
+        )[0].n;
+      const pedido4 = async () =>
+        (
+          await consultaPg<{ estado: string; origen: string | null; envio: number }>(
+            `select estado::text as estado, cancelado_origen::text as origen, envio_costo::float8 as envio
+               from public.pedidos where id = $1`,
+            [p4.id],
+          )
+        )[0];
+      /** El plazo nuevo también vence en la pausa (su recordatorio y su gracia no salen) y corre el cron. */
+      const venceOtraVez = async () => {
+        await vencerSaldo(s4.id, 4);
+        const r = await request.get("/api/cron/vencer-anticipos", { headers: CRON, timeout: 60_000 });
+        expect(r.status(), await r.text()).toBe(200);
+      };
+      // El primer vencimiento corrió en el paso 2, con el de P3.
+      expect(await recorridos()).toBe(1);
+      await venceOtraVez();
+      expect(await recorridos()).toBe(2);
+      expect((await pedido4()).estado).toBe("preventa_anticipo");
+      await venceOtraVez();
+      expect(await recorridos(), "a la tercera ya no se recorre").toBe(2);
+      const pe = await pedido4();
+      expect(pe).toMatchObject({ estado: "cancelado", origen: "preventa_vencida" });
+      // Sin pena: el anticipo y el envío (ya no queda nada por mandarle) como saldo a favor que no caduca.
+      // Compró sin cuenta: el saldo espera a que lo pase a su cuenta desde «Mi pedido» (T&C 11.4).
+      expect(
+        await consultaPg(
+          `select causa::text as causa, estado::text as estado, opcion_elegida::text as opcion, sin_caducidad,
+                  monto_credito::float8 as monto
+             from public.compensaciones where pedido_id = $1 and estado not in ('cancelada', 'sin_efecto')`,
+          [p4.id],
+        ),
+      ).toEqual([
+        {
+          causa: "no_liquidado",
+          estado: "credito_pendiente_cuenta",
+          opcion: "credito",
+          sin_caducidad: true,
+          monto: 500 + pe.envio,
+        },
+      ]);
+    });
+
+    await descartarAjenos(propios);
     await bandeja(false);
     await test.step("3. Al quitar la pausa sale el «¡Llegó!» de P1: su plazo son 7 días desde el correo, no desde la llegada", async () => {
       const texto = await correoDeLaBandeja(request, p1.email, "¡Llegó tu preventa!");
@@ -575,6 +669,7 @@ test.describe("E2E · los correos de punta a punta, por la bandeja real y su rut
       await contexto.close();
     }
 
+    await descartarAjenos([A.id, B.id]);
     await bandeja(false);
     await test.step("3. Al abrir la bandeja: a la tienda, «Comprobante por revisar» de cada uno", async () => {
       for (const p of [A, B]) {
@@ -635,6 +730,7 @@ test.describe("E2E · los correos de punta a punta, por la bandeja real y su rut
           [avisoF],
         )
       )[0].minutos;
+    await descartarAjenos([F.id, C.id]);
     await bandeja(false);
 
     await test.step("1. El primer envío falla: queda para reintentar en 10 minutos, sin salir", async () => {
