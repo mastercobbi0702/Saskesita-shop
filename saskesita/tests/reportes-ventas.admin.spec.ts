@@ -1,5 +1,10 @@
 import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
+import { Client } from "pg";
 import { test, expect } from "./fixtures";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { DB_URL } from "./helpers/limpieza";
+import { ESPERADO_FX07, PEDIDOS_FX07, POR_MES_FX07 } from "./helpers/reportes-fx07";
 
 /** Reportes gana «Ventas por mes» (spec panel-hoy §1, «Métricas»). Proyecto `admin`, solo lectura. */
 test("Reportes muestra las ventas por mes y por tipo", async ({ page }) => {
@@ -45,3 +50,164 @@ test("«Total vendido» = productos + envío − reclamaciones, y «Devuelto» v
   // Ningún reporte se quedó sin cargar (las «Alertas del panel» del layout son otra cosa).
   await expect(page.getByRole("main").getByRole("alert").filter({ hasText: "No se pudieron cargar" })).toHaveCount(0);
 });
+
+/** Las cifras de «Ventas e ingresos», en centavos. */
+async function cifras(page: Page) {
+  await page.goto("/panel/reportes");
+  const total = await tarjeta(page, "Total vendido");
+  const m = total.pie.match(/^Productos (\$[\d,]+\.\d{2}) · Envío (\$[\d,]+\.\d{2})(?: · Reclamaciones (−\$[\d,]+\.\d{2}))?$/);
+  expect(m, `pie de «Total vendido»: ${total.pie}`).not.toBeNull();
+  return {
+    total: aCentavos(total.valor),
+    productos: aCentavos(m![1]),
+    envio: aCentavos(m![2]),
+    reclamaciones: m![3] ? aCentavos(m![3]) : 0,
+    devuelto: aCentavos((await tarjeta(page, "Devuelto o por devolver")).valor),
+    pedidos: Number((await tarjeta(page, "Pedidos pagados")).valor),
+    ticket: aCentavos((await tarjeta(page, "Ticket promedio")).valor),
+  };
+}
+
+/** Corre `fn` en una conexión sin disparadores ni llaves foráneas (como la limpieza) y la confirma. */
+async function sinDisparadores(fn: (c: Client) => Promise<void>): Promise<void> {
+  const c = new Client({ connectionString: DB_URL });
+  await c.connect();
+  try {
+    await c.query("begin");
+    await c.query("set local session_replication_role = replica");
+    await fn(c);
+    await c.query("commit");
+  } catch (e) {
+    await c.query("rollback").catch(() => undefined);
+    throw e;
+  } finally {
+    await c.end();
+  }
+}
+
+/**
+ * B7-bis T8 (FX-07/3): Reportes al centavo EN LA PANTALLA, con los pedidos de la prueba de T1
+ * (tests/helpers/reportes-fx07.ts: cupón, renglón cancelado, preventa, devolución parcial y
+ * reclamación, un cancelado con su reembolso y tres que nunca fueron venta) sembrados de verdad en la
+ * base, como en tests/integracion/ventas-por-mes.test.ts pero confirmados. Su paso a pagado va hace
+ * 11 meses, un mes sin otras ventas: su fila de «Ventas por mes» es solo de ellos. «Total vendido» y
+ * las demás tarjetas cuentan toda la base: se comparan antes y después, con el candado exclusivo
+ * (ninguna otra prueba crea ni cancela pedidos mientras tanto). Se borran al terminar.
+ */
+test.describe("FX-07/3 · Reportes al centavo con cupón, cancelación parcial, preventa y devolución", () => {
+  test.use({ configGlobal: "exclusivo" });
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+
+  test("las tarjetas suben exactamente lo de estos pedidos y su mes de «Ventas por mes» dice lo suyo", async ({ page }) => {
+    test.setTimeout(120_000);
+    const correo = (clave: string) => `${MARCA}-fx07e2e-${clave.toLowerCase()}@saskesita.test`;
+    const ids: string[] = [];
+    const c = new Client({ connectionString: DB_URL });
+    await c.connect();
+    const { rows: m } = await c.query<{ venta: Date; mes: string }>(
+      `select x.venta, to_char(x.venta at time zone 'America/Mexico_City', 'YYYY-MM') as mes
+         from (select (date_trunc('month', now() at time zone 'America/Mexico_City') - interval '11 months'
+                       + interval '14 days 12 hours') at time zone 'America/Mexico_City' as venta) x`,
+    );
+    await c.end();
+    const [anio, num] = m[0].mes.split("-").map(Number);
+    const nombre = new Intl.DateTimeFormat("es-MX", { month: "long", year: "numeric", timeZone: "UTC" }).format(
+      new Date(Date.UTC(anio, num - 1, 15, 12)),
+    );
+    const filaDelMes = page
+      .getByRole("table", { name: "Ventas por mes y por tipo" })
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: nombre, exact: true }) });
+
+    const antes = await cifras(page);
+    await expect(filaDelMes, `${nombre} no tiene otras ventas`).toHaveCount(0);
+    try {
+      await sinDisparadores(async (c) => {
+        for (const p of PEDIDOS_FX07) {
+          const total = p.subtotal - p.descuento + p.envio_costo;
+          const { rows } = await c.query<{ id: string }>(
+            `insert into public.pedidos (numero, email, es_invitado, estado, subtotal, descuento, envio_costo, total,
+                                         metodo_pago, paqueteria, direccion_envio, creado_en)
+             values ($1, $2, true, $3::public.estado_pedido, $4, $5, $6, $7, 'transferencia_manual', 'estafeta',
+                     '{}'::jsonb, $8)
+             returning id`,
+            [`SK-${MARCA}-fx07e2e-${p.clave}`, correo(p.clave), p.estado, p.subtotal, p.descuento, p.envio_costo,
+             total.toFixed(2), m[0].venta],
+          );
+          ids.push(rows[0].id);
+          // Los que nunca se vendieron (F, G y H) no pasaron por pagado: sin ese paso en la bitácora.
+          if (!p.nuncaVendido)
+            await c.query(
+              `insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues, creado_en)
+               values ('pedidos', $1, 'UPDATE', '{"estado": "pendiente_pago"}', '{"estado": "pagado"}', $2)`,
+              [rows[0].id, m[0].venta],
+            );
+          for (const r of p.renglones)
+            await c.query(
+              `insert into public.pedido_items (pedido_id, producto_nombre, precio_unitario, cantidad, es_preventa,
+                                                anticipo_monto, saldo_monto, cancelado_en, cancelacion_causa)
+               values ($1, $2, $3::numeric, $4::int, $5::boolean,
+                       case when $5::boolean then $3::numeric * $4::int else 0 end,
+                       0, case when $6::text is not null then now() end, $6::text)`,
+              [rows[0].id, `${MARCA} FX-07 ${p.clave}`, r.precio, r.cantidad, r.es_preventa ?? false, r.cancelado ?? null],
+            );
+          for (const k of p.compensaciones)
+            await c.query(
+              `insert into public.compensaciones (pedido_id, causa, opciones, monto_de_pago, monto_de_saldo, estado,
+                                                  bonificacion_supuesto)
+               values ($1, $2::text, array['reembolso', 'credito'], $3, $4, $5,
+                       case when $2::text = 'bonificacion' then 'defecto' end)`,
+              [rows[0].id, k.causa, k.monto_de_pago, k.monto_de_saldo ?? 0, k.estado],
+            );
+        }
+      });
+
+      const despues = await cifras(page);
+      const cent = (n: number) => Math.round(n * 100);
+      expect({
+        total: despues.total - antes.total,
+        productos: despues.productos - antes.productos,
+        envio: despues.envio - antes.envio,
+        reclamaciones: despues.reclamaciones - antes.reclamaciones,
+        devuelto: despues.devuelto - antes.devuelto,
+        pedidos: despues.pedidos - antes.pedidos,
+      }).toEqual({
+        total: cent(ESPERADO_FX07.totalVendido),
+        productos: cent(ESPERADO_FX07.productos),
+        envio: cent(ESPERADO_FX07.envio),
+        reclamaciones: cent(ESPERADO_FX07.reclamaciones),
+        devuelto: cent(ESPERADO_FX07.devuelto),
+        pedidos: ESPERADO_FX07.numPedidos,
+      });
+      // Las cifras siguen cuadrando entre sí con estos pedidos.
+      expect(despues.productos + despues.envio - despues.reclamaciones).toBe(despues.total);
+      expect(Math.abs(despues.ticket - despues.total / despues.pedidos)).toBeLessThanOrEqual(0.5);
+
+      // Su mes: existencia, preventa y total al centavo; el total es lo que subió «Productos».
+      await expect(filaDelMes).toHaveCount(1);
+      const celdas = filaDelMes.getByRole("cell");
+      await expect(celdas.nth(0)).toHaveText(
+        `${pesos(POR_MES_FX07.existencia.monto)} · ${POR_MES_FX07.existencia.pedidos} ped.`,
+      );
+      await expect(celdas.nth(1)).toHaveText(`${pesos(POR_MES_FX07.preventa.monto)} · ${POR_MES_FX07.preventa.pedidos} ped.`);
+      await expect(celdas.nth(2)).toHaveText(pesos(ESPERADO_FX07.productos));
+    } finally {
+      await sinDisparadores(async (c) => {
+        await c.query(
+          `delete from public.auditoria_pedidos where registro_id = any($1::uuid[])
+              or registro_id in (select id from public.pedido_items where pedido_id = any($1::uuid[]))
+              or registro_id in (select id from public.compensaciones where pedido_id = any($1::uuid[]))`,
+          [ids],
+        );
+        await c.query("delete from public.compensaciones where pedido_id = any($1::uuid[])", [ids]);
+        await c.query("delete from public.pedido_items where pedido_id = any($1::uuid[])", [ids]);
+        await c.query("delete from public.pedidos where id = any($1::uuid[])", [ids]);
+      });
+    }
+  });
+});
+
+/** Pesos como los pinta la tienda web (`pesos` de src/lib/formato), armado aquí. */
+function pesos(n: number): string {
+  return `$${new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)}`;
+}
