@@ -16,7 +16,7 @@ import { LONGITUD_MAX_CONTENIDO_LEGAL } from "@/lib/legales/formato";
 import { capturarError } from "@/lib/observabilidad";
 import { validarPortada } from "@/lib/portada/marquesina";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
-import { esClabeValida, normalizarClabe } from "@/lib/validacion";
+import { esClabeValida, esCorreoValido, normalizarClabe } from "@/lib/validacion";
 import type { Json } from "@/types/supabase";
 import { leerCompuertasMercadoPago } from "./configuracion-fase3";
 import { avisarDespues, fallo, resolverRpc, type ResultadoPanel } from "./resultado-panel";
@@ -163,11 +163,22 @@ function validarValorConfig(
           error: "Facebook e Instagram deben ser texto (URL).",
         };
       }
+      // B7-bis T7 (P16/5): el pie, /contacto y los botones arman `mailto:` y `wa.me` con esto; mal
+      // escritos quedaban enlaces muertos. Vacíos se aceptan: la tienda web solo oculta el dato.
+      const email = valor.email.trim();
+      const whatsapp = valor.whatsapp.trim();
+      if (email && !esCorreoValido(email)) {
+        return { ok: false, error: "El correo no es válido: escríbelo completo, como nombre@dominio.com." };
+      }
+      // wa.me necesita la lada del país: 52 y los 10 dígitos (en México ninguno empieza con 0 o 1).
+      if (whatsapp && !(/^[\d\s+().-]+$/.test(whatsapp) && /^52[2-9]\d{9}$/.test(whatsapp.replace(/\D/g, "")))) {
+        return { ok: false, error: "Escribe el WhatsApp con la lada de México: +52 y los 10 dígitos." };
+      }
       return {
         ok: true,
         valor: {
-          whatsapp: valor.whatsapp,
-          email: valor.email,
+          whatsapp,
+          email,
           ciudad: valor.ciudad,
           facebook: typeof valor.facebook === "string" ? valor.facebook : "",
           instagram: typeof valor.instagram === "string" ? valor.instagram : "",
