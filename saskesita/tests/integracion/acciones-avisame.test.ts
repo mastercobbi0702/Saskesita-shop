@@ -99,6 +99,27 @@ describe.skipIf(!credencialesPresentes())("Integración · avisameAction", () =>
     });
   });
 
+  // B7-bis T3 · CAT-07/4: la respuesta de suscribir_avisame llega a la clienta como un mensaje claro.
+  it("con la página vieja y la pieza ya con existencias: «¡Ya hay piezas! Recarga…» y no apunta a nadie", async () => {
+    const conPiezas = (await crearVariante({ precio: 210, stock: 2 })).varianteId;
+    const correo = `${MARCA}-yahay@saskesita.test`;
+    expect(await avisameAction({}, datos({ tipo: "reposicion", objetivo: conPiezas, correo }))).toEqual({
+      error: "¡Ya hay piezas! Recarga la página para comprarla.",
+    });
+    expect(await consultaPg("select 1 from public.avisame where email = $1", [correo])).toHaveLength(0);
+  });
+
+  it("si el producto ya no está (inactivo o que no existe): «Ese producto ya no está disponible.»", async () => {
+    const inactivo = (await crearVariante({ precio: 220, stock: 0, estado: "inactivo" })).varianteId;
+    const correo = `${MARCA}-yanoesta@saskesita.test`;
+    for (const objetivo of [inactivo, "00000000-0000-4000-8000-000000000000"]) {
+      expect(await avisameAction({}, datos({ tipo: "reposicion", objetivo, correo }))).toEqual({
+        error: "Ese producto ya no está disponible.",
+      });
+    }
+    expect(await consultaPg("select 1 from public.avisame where email = $1", [correo])).toHaveLength(0);
+  });
+
   it("con otro origen no apunta a nadie", async () => {
     estado.cabeceras.set("origin", "https://otro.example");
     const correo = `${MARCA}-origen@saskesita.test`;

@@ -462,3 +462,48 @@ describe("cerrarSesion · solo en este aparato (F9/1-2, T11)", () => {
     expect(m.redirect).toHaveBeenCalledWith("/login");
   });
 });
+
+describe("captcha (F1/9, B7-bis T3): el código de Turnstile llega a Auth", () => {
+  const CODIGO = "codigo-de-turnstile";
+
+  it("iniciarSesion lo manda con el inicio de sesión", async () => {
+    fallaCon({ code: "invalid_credentials", status: 400 });
+    await iniciarSesion({}, formulario({ correo: CORREO, contrasena: "mala", captchaToken: ` ${CODIGO} ` }));
+    expect(m.signInWithPassword).toHaveBeenCalledWith({
+      email: CORREO,
+      password: "mala",
+      options: { captchaToken: CODIGO },
+    });
+  });
+
+  it("registrarse lo manda con el alta", async () => {
+    m.signUp.mockResolvedValue({
+      data: { user: { id: "u4", identities: [{ id: "i1" }] }, session: null },
+      error: null,
+    });
+    const alta = { nombre: "Ana Prueba", correo: CORREO, contrasena: "Segura1234", acepta_aviso: "si" };
+    await expect(registrarse({}, formulario({ ...alta, captchaToken: CODIGO }))).rejects.toThrow(
+      "REDIRECT:/revisa-tu-correo",
+    );
+    expect(m.signUp).toHaveBeenCalledWith(
+      expect.objectContaining({ options: expect.objectContaining({ captchaToken: CODIGO }) }),
+    );
+  });
+
+  it("solicitarRecuperacion lo manda con el correo de recuperación", async () => {
+    m.resetPasswordForEmail.mockResolvedValue({ data: {}, error: null });
+    await expect(solicitarRecuperacion({}, formulario({ correo: CORREO, captchaToken: CODIGO }))).rejects.toThrow(
+      "REDIRECT:/recuperar?enviado=1",
+    );
+    expect(m.resetPasswordForEmail).toHaveBeenCalledWith(
+      CORREO,
+      expect.objectContaining({ captchaToken: CODIGO }),
+    );
+  });
+
+  it("sin captcha no manda ningún código", async () => {
+    fallaCon({ code: "invalid_credentials", status: 400 });
+    await iniciarSesion({}, formulario({ correo: CORREO, contrasena: "mala" }));
+    expect(m.signInWithPassword).toHaveBeenCalledWith({ email: CORREO, password: "mala", options: undefined });
+  });
+});

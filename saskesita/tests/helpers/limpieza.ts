@@ -89,6 +89,10 @@ export async function limpiarPorMarca(): Promise<void> {
     `delete from public.cuenta_puntos where cliente_id in ${cl}`,
     // 0046 (B2): en modo `replica` el ON DELETE CASCADE de pedidos no actúa.
     `delete from public.saldo_consumos where pedido_id in ${pe}`,
+    // B7-bis T3: «Tu saldo a favor vence pronto» no cuelga de un pedido (el saldo puede no tenerlo):
+    // se borra por el saldo, antes que él.
+    `delete from public.avisos where datos ? 'saldo_id' and datos->>'saldo_id' in
+        (select id::text from public.saldos_a_favor where cliente_id in ${cl} or pedido_origen_id in ${pe})`,
     `delete from public.saldos_a_favor where cliente_id in ${cl} or pedido_origen_id in ${pe}`,
     `delete from public.pagos where pedido_id in ${pe}`,
     `delete from public.pedido_items where pedido_id in ${pe}`,
