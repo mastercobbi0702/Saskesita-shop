@@ -14,7 +14,7 @@ import { MOTIVOS_RECHAZO, avisoAprobacion, textoCuadre } from "@/lib/comprobante
 import { mensajeDeError } from "@/lib/errores/codigos";
 import { pesos } from "@/lib/formato";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
-import { useAhoraLocal } from "../../_componentes/ahora-local";
+import { useHoyTienda } from "../../_componentes/ahora-local";
 
 type Abierto = null | "aprobar" | "compensar" | "rechazar" | "cerrar";
 
@@ -79,7 +79,7 @@ export function AccionesRonda({
   const [faltante, setFaltante] = useState("");
   const [motivoCierre, setMotivoCierre] = useState<MotivoCierre>("no_corresponde");
   const [nota, setNota] = useState("");
-  const ahora = useAhoraLocal();
+  const hoy = useHoyTienda();
   // El botón que se pulsó desaparece al cambiar de vista: el foco pasa a la vista nueva (no a <body>).
   const vista = useRef<HTMLDivElement>(null);
   const vistaPrevia = useRef(abierto);
@@ -221,7 +221,7 @@ export function AccionesRonda({
               type="date"
               required
               aria-required
-              max={ahora?.slice(0, 10)}
+              max={hoy}
               value={fechaTransferencia}
               onChange={(e) => setFechaTransferencia(e.target.value)}
               className={CLASES.campo}

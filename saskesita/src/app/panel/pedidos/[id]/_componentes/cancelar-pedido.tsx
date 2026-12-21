@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useId, useState } from "react";
 import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
-import { fechaOHoy, useAhoraLocal } from "@/app/panel/_componentes/ahora-local";
+import { fechaOHoy, useAhoraLocal, useHoyTienda } from "@/app/panel/_componentes/ahora-local";
 import {
   cancelarPedidoAction,
   cancelarSoloPreventaAction,
@@ -150,6 +150,7 @@ export function CancelarPedido({
   const [fecha, setFecha] = useState("");
   const [fechaHora, setFechaHora] = useState("");
   const ahora = useAhoraLocal();
+  const hoy = useHoyTienda(); // tope de los calendarios de solo fecha
   const [coincide, setCoincide] = useState(false);
   const [nota, setNota] = useState("");
   const [clabe, setClabe] = useState("");
@@ -498,7 +499,7 @@ export function CancelarPedido({
                 <input
                   id={campo("fecha")}
                   type="date"
-                  max={ahora?.slice(0, 10)}
+                  max={hoy}
                   className={CLASES.campo}
                   value={fecha}
                   onChange={(e) => setFecha(e.target.value)}
@@ -619,7 +620,7 @@ export function CancelarPedido({
                 <input
                   id={campo("fecha-transferencia")}
                   type="date"
-                  max={ahora?.slice(0, 10)}
+                  max={hoy}
                   className={CLASES.campo}
                   value={fechaTransferencia}
                   onChange={(e) => setFechaTransferencia(e.target.value)}

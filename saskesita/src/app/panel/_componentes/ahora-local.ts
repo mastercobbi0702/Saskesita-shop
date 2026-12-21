@@ -19,6 +19,16 @@ export function useAhoraLocal(): string | undefined {
 }
 
 /**
+ * Hoy EN LA TIENDA (America/Mexico_City), como `max` de un calendario de solo fecha: la base compara
+ * esas fechas con hoy en la tienda. La del navegador (`useAhoraLocal().slice(0, 10)`) dejaba elegir
+ * «mañana» con el navegador adelantado (y la base lo rechazaba) y no dejaba elegir hoy con el
+ * navegador atrasado (revisión de B7-bis T2). En el servidor, `undefined`, como useAhoraLocal.
+ */
+export function useHoyTienda(): string | undefined {
+  return useSyncExternalStore(sinSuscripcion, () => hoyEnTienda(new Date()), () => undefined);
+}
+
+/**
  * La fecha escrita o, si se dejó vacía, la de hoy EN LA TIENDA (America/Mexico_City), que es con
  * la que la base la compara. La del navegador fallaba en la noche o con otra zona horaria: con el
  * navegador en UTC a las 01:43 del 21 mandaba el 21 cuando en la tienda aún es el 20, y la base

@@ -8,7 +8,7 @@ import {
 } from "@/lib/datos/acciones-revision";
 import { createClient } from "@/lib/supabase/client";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
-import { useAhoraLocal } from "../../_componentes/ahora-local";
+import { useHoyTienda } from "../../_componentes/ahora-local";
 
 const ACEPTA = "image/png,image/jpeg,image/webp,application/pdf";
 
@@ -24,7 +24,7 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
   const [archivo, setArchivo] = useState<File | null>(null);
   const [nota, setNota] = useState("");
   const [fecha, setFecha] = useState("");
-  const ahora = useAhoraLocal();
+  const hoy = useHoyTienda();
 
   async function subir(f: File) {
     const prep = await prepararAdjuntoPanelAction({ pagoId, mime: f.type, tamano: f.size });
@@ -50,7 +50,7 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
       <span className={CLASES.etiqueta}>Fecha de la transferencia (de tu estado de cuenta)</span>
       <input
         type="date"
-        max={ahora?.slice(0, 10)}
+        max={hoy}
         value={fecha}
         onChange={(e) => setFecha(e.target.value)}
         className={CLASES.campo}

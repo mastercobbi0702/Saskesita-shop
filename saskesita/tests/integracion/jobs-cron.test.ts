@@ -207,17 +207,21 @@ describe.skipIf(!LENTA)(
               .map((j) => [copia(j.jobname), "succeeded", null])
               .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
           );
+          // Revisión de T2: esto va ANTES del finally (que borra toda copia `qa-corre-%` pase lo que
+          // pase): ninguna de estas copias sigue programada, porque cada una se borró al terminar su
+          // primera corrida, no al final de la prueba.
+          expect(
+            await consultaPg<{ jobname: string }>(
+              "select jobname from cron.job where jobid = any($1::bigint[]) order by jobname",
+              [Object.keys(copias)],
+            ),
+            "cada copia se borra en cuanto corre: no queda ninguna",
+          ).toEqual([]);
         } finally {
           await consultaPg(
             "select cron.unschedule(jobid) from cron.job where jobname like 'qa-corre-%'",
           );
         }
-        expect(
-          await consultaPg<{ n: number }>(
-            "select count(*)::int as n from cron.job where jobname like 'qa-corre-%'",
-          ),
-          "no queda ninguna copia",
-        ).toEqual([{ n: 0 }]);
         // Los jobs reales siguen como estaban.
         expect(await jobsDeLaTienda()).toEqual(reales);
       },

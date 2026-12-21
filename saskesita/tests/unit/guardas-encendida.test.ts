@@ -8,10 +8,15 @@
  *  - «¿sigue viva la corrida que encendió?» compara también la hora de arranque del proceso: un pid
  *    que el sistema le dio a otro programa (tras reiniciar la Mac) no es la corrida.
  */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   arranqueDe,
   exigirBaseLocal,
+  puertoDbLocal,
   revisarOrdenEncendida,
   vive,
 } from "../helpers/guardas-encendida";
@@ -57,6 +62,40 @@ describe("Unit · la suite encendida solo toca la base de la pila local", () => 
     expect(mensaje).toContain("SUPABASE_DB_URL");
     expect(mensaje).toContain("No se tocó nada");
     expect(mensaje).not.toContain("secreta");
+  });
+});
+
+describe("Unit · el puerto de la pila sale del config.toml de saskesita, se lance de donde se lance", () => {
+  const CONFIG = fileURLToPath(new URL("../../supabase/config.toml", import.meta.url));
+  const puertoReal = Number(
+    readFileSync(CONFIG, "utf8")
+      .split(/^\[db\]\s*$/m)[1]
+      .split(/^\[/m)[0]
+      .match(/^\s*port\s*=\s*(\d+)/m)![1],
+  );
+
+  it("desde otra carpeta (con su propio supabase/config.toml) sigue leyendo el de saskesita", () => {
+    // Revisión de T2: buscaba supabase/config.toml desde process.cwd(); lanzada la orden desde otra
+    // carpeta caía en el 54322 por defecto, que en esta Mac es la base de otro proyecto.
+    const otra = mkdtempSync(join(tmpdir(), "guardas-encendida-"));
+    const antes = process.cwd();
+    try {
+      mkdirSync(join(otra, "supabase"));
+      writeFileSync(join(otra, "supabase", "config.toml"), "[db]\nport = 1\n");
+      process.chdir(otra);
+      expect(puertoDbLocal()).toBe(puertoReal);
+      // Y la guarda, con su puerto por defecto, rechaza la del otro proyecto.
+      expect(() => exigirBaseLocal("postgresql://postgres:postgres@127.0.0.1:1/postgres")).toThrow(
+        /solo enciende la base de la pila local/,
+      );
+    } finally {
+      process.chdir(antes);
+      rmSync(otra, { recursive: true, force: true });
+    }
+  });
+
+  it("sin config.toml que leer no adivina un puerto: lanza", () => {
+    expect(() => puertoDbLocal("/no/existe/config.toml")).toThrow(/supabase\/config\.toml/);
   });
 });
 

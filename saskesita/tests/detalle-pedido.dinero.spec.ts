@@ -250,8 +250,14 @@ test.describe("E2E · Detalle del pedido", () => {
     // CI nocturno 50709318254: con el navegador en UTC a las 01:43 (19:43 del día anterior en la
     // tienda) el panel mandaba la fecha del navegador y la base respondía «Falta la constancia».
     // Una zona donde AHORA es otro día que en la tienda: Kiritimati (UTC+14) va un día adelante
-    // desde las 04:00 de la tienda; antes, Pago Pago (UTC-11) va un día atrás (antes de que se
-    // creara el pedido, que la base también rechaza).
+    // desde las 04:00 de la tienda; antes, Pago Pago (UTC-11) va un día atrás. Con Kiritimati la
+    // fecha del navegador es «mañana» y la base la rechaza por futura. Con Pago Pago es «ayer» y la
+    // base la ACEPTA (cancelar_pedido_panel solo revisa que no sea futura, no que sea de después del
+    // pedido): por eso se revisa también la fecha que quedó guardada en la constancia. Así la
+    // prueba falla sin el arreglo a cualquier hora, también en el CI nocturno (cron 07:00 UTC ≈
+    // 01:00 en la tienda, rama Pago Pago). Y el calendario no deja elegir más allá de hoy EN LA
+    // TIENDA (`max`), ni «mañana» ni le quita «hoy» por la zona del navegador.
+    const hoyTienda = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
     const [{ hora }] = await sql<{ hora: number }>(
       "select extract(hour from now() at time zone 'America/Mexico_City')::int as hora",
     );
@@ -272,10 +278,24 @@ test.describe("E2E · Detalle del pedido", () => {
       await zona.getByLabel("¿Por dónde lo eligió?").selectOption("whatsapp");
       await zona.getByLabel("El teléfono del mensaje coincide con el del pedido").check();
       await zona.getByLabel("Qué te dijo (copia su mensaje)").fill("Prefiero saldo a favor, gracias");
+      // El tope del calendario es hoy en la tienda (el reloj del navegador es el de esta máquina).
+      const campoFecha = zona.getByLabel("Fecha del mensaje (vacío = hoy)");
+      await expect(async () => {
+        expect(await campoFecha.getAttribute("max", { timeout: 2_000 })).toBe(hoyTienda());
+      }).toPass({ timeout: 10_000 });
       // La fecha de la constancia se deja vacía («vacía = hoy»).
+      await expect(campoFecha).toHaveValue("");
       await zona.getByRole("button", { name: "✕ Confirmar cancelación" }).click();
       await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
       await expect.poll(async () => (await pedidoDe(pagado.id)).estado).toBe("cancelado");
+      // Lo que quedó guardado es hoy en la tienda al registrarla, no «ayer» (Pago Pago).
+      const [guardada] = await sql<{ fecha: string | null; hoy: string }>(
+        `select k.constancia->>'fecha' as fecha,
+                ((k.elegido_en at time zone 'America/Mexico_City')::date)::text as hoy
+           from public.compensaciones k where k.pedido_id = $1`,
+        [pagado.id],
+      );
+      expect(guardada.fecha).toBe(guardada.hoy);
     } finally {
       await ctx.close();
     }

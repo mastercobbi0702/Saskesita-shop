@@ -13,23 +13,36 @@
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join } from "node:path";
 
-/** Puerto de la base según `supabase/config.toml` (la fuente de verdad local). */
-export function puertoDbLocal(): number {
+// __dirname y no process.cwd() ni import.meta.url: la orden puede lanzarse desde otra carpeta (antes
+// caía en el 54322 por defecto, que en esta Mac es la base de otro proyecto), y Playwright compila
+// este archivo a CommonJS (como encendido-bd.ts). Vitest también da __dirname.
+const CONFIG_TOML = join(__dirname, "..", "..", "supabase", "config.toml");
+
+/**
+ * Puerto de la base según `supabase/config.toml` de saskesita (la fuente de verdad local). Sin ese
+ * archivo o sin `port` en su [db], lanza: no adivina un puerto que podría ser de otro proyecto.
+ */
+export function puertoDbLocal(ruta: string = CONFIG_TOML): number {
+  let toml: string;
   try {
-    const toml = readFileSync(
-      resolve(process.cwd(), "supabase/config.toml"),
-      "utf8",
+    toml = readFileSync(ruta, "utf8");
+  } catch (e) {
+    throw new Error(
+      `No pude leer el puerto [db] de supabase/config.toml (${ruta}): ${(e as Error).message}. ` +
+        "No se supone ninguno; revisa que el archivo exista en saskesita/supabase/.",
     );
-    // El primer `port = N` dentro de la sección [db], antes de la siguiente sección.
-    const seccion = toml.split(/^\[db\]\s*$/m)[1]?.split(/^\[/m)[0] ?? "";
-    const m = seccion.match(/^\s*port\s*=\s*(\d+)/m);
-    if (m) return Number(m[1]);
-  } catch {
-    /* sin config.toml: se usa el valor por defecto de Supabase */
   }
-  return 54322;
+  // El primer `port = N` dentro de la sección [db], antes de la siguiente sección.
+  const seccion = toml.split(/^\[db\]\s*$/m)[1]?.split(/^\[/m)[0] ?? "";
+  const m = seccion.match(/^\s*port\s*=\s*(\d+)/m);
+  if (!m) {
+    throw new Error(
+      `supabase/config.toml (${ruta}) no trae \`port\` en su sección [db]: no se supone ninguno.`,
+    );
+  }
+  return Number(m[1]);
 }
 
 /** La URL sin la contraseña, para los mensajes. */
