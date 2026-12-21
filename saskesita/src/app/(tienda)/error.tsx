@@ -5,23 +5,25 @@ import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 
 /**
  * Límite de error de la tienda: vive dentro del layout (tienda), así que el
- * encabezado y el pie siguen visibles y el `<main>` lo pone el layout. En
- * Next 16 la API recomendada es `unstable_retry`; `reset` queda de respaldo.
+ * encabezado y el pie siguen visibles y el `<main>` lo pone el layout.
+ * `retry` (estable desde Next 16.3; antes `unstable_retry`, que ya no llega)
+ * vuelve a pedir la página al servidor; `reset` solo redibuja la misma
+ * respuesta con el error y queda de respaldo.
  */
 export default function ErrorTienda({
   error,
   reset,
-  unstable_retry,
+  retry,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
-  unstable_retry?: () => void;
+  retry?: () => void;
 }) {
   useEffect(() => {
     console.error(error);
   }, [error]);
 
-  const reintentar = () => (unstable_retry ?? reset)();
+  const reintentar = () => (retry ?? reset)();
 
   return (
     <div className="flex flex-1 items-center justify-center bg-fondo px-7 py-24">

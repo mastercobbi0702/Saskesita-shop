@@ -4,24 +4,25 @@ import { useEffect } from "react";
 
 /**
  * Límite de error de segmento (error boundary). Muestra un mensaje amable y
- * un botón para reintentar. En Next 16 la API recomendada es `unstable_retry`;
- * mantenemos `reset` como respaldo para máxima compatibilidad.
+ * un botón para reintentar. `retry` (estable desde Next 16.3; antes
+ * `unstable_retry`, que ya no llega) vuelve a pedir la página al servidor;
+ * `reset` solo redibuja la misma respuesta con el error y queda de respaldo.
  */
 export default function Error({
   error,
   reset,
-  unstable_retry,
+  retry,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
-  unstable_retry?: () => void;
+  retry?: () => void;
 }) {
   useEffect(() => {
     // Registramos el error en consola (un servicio de monitoreo iría aquí).
     console.error(error);
   }, [error]);
 
-  const reintentar = () => (unstable_retry ?? reset)();
+  const reintentar = () => (retry ?? reset)();
 
   return (
     <main id="contenido" tabIndex={-1} className="flex flex-1 items-center justify-center bg-fondo px-7 py-24">
