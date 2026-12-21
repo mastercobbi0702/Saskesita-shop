@@ -87,7 +87,9 @@ export function FormularioRecuperar({
 
   return (
     <div>
-      {enlaceVencido && activo ? (
+      {/* B7-bis T4: la acción borra la cookie corta y Next vuelve a pintar la página con
+          enlaceVencido=false; el aviso de «Listo» se queda (el estado del formulario sigue). */}
+      {(enlaceVencido || reenviadoA !== null) && activo ? (
         <div className="mb-6 rounded-[12px] border border-linea bg-crema p-5">
           {reenviadoA !== null ? (
             <p role="status" className="text-[14px] text-tinta">

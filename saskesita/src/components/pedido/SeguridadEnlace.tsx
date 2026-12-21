@@ -10,7 +10,6 @@ import { conFallo } from "@/lib/errores/codigos";
  */
 export function SeguridadEnlace({ numero, activo }: { numero: string; activo: boolean }) {
   const [pendiente, iniciar] = useTransition();
-  const [mensaje, setMensaje] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const rotar = () =>
@@ -18,7 +17,10 @@ export function SeguridadEnlace({ numero, activo }: { numero: string; activo: bo
       setError(null);
       const r = await conFallo(rotarEnlaceAction(numero));
       if (!r.ok) return setError(r.error);
-      setMensaje("Listo: te enviamos un enlace nuevo al correo de tu pedido. Este enlace ya no funciona.");
+      // B7-bis T4: la acción olvida la cookie y Next vuelve a pintar el pedido sin acceso (esta
+      // tarjeta desaparece): el «Listo» va en /pedido/recuperar, como «Cerrar en este dispositivo».
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign(`/pedido/recuperar?motivo=nuevo&numero=${encodeURIComponent(numero)}`);
     });
   const cerrar = () =>
     iniciar(async () => {
@@ -48,11 +50,6 @@ export function SeguridadEnlace({ numero, activo }: { numero: string; activo: bo
           Cerrar en este dispositivo
         </button>
       </div>
-      {mensaje ? (
-        <p role="status" className="mt-3 text-[13px] text-verde">
-          {mensaje}
-        </p>
-      ) : null}
       {error ? (
         <p role="alert" className="mt-3 text-[13px] text-rojo">
           {error}

@@ -11,8 +11,8 @@ export const metadata: Metadata = {
 
 /**
  * Recuperación del enlace de «Mi pedido» (spec §4). Llega aquí `/p/<token>`
- * con un token vencido (`?motivo=vencido`, con la cookie corta) o la clienta
- * desde «Recuperar mi enlace».
+ * con un token vencido (`?motivo=vencido`, con la cookie corta), «Genera uno
+ * nuevo» de «Mi pedido» (`?motivo=nuevo`) o la clienta desde «Recuperar mi enlace».
  */
 export default async function RecuperarPage({
   searchParams,
@@ -30,6 +30,12 @@ export default async function RecuperarPage({
         </span>
         <h1 className="font-serif text-[30px] font-medium italic text-tinta">Recupera tu pedido</h1>
       </div>
+      {sp.motivo === "nuevo" ? (
+        // B7-bis T4: viene de «¿Compartiste este enlace? Genera uno nuevo» (SeguridadEnlace).
+        <p role="status" className="mt-3 text-[14px] text-tinta">
+          Listo: te enviamos un enlace nuevo al correo de tu pedido. Este enlace ya no funciona.
+        </p>
+      ) : null}
       {sp.motivo === "vencido" ? (
         <p className="mt-3 text-[14px] text-tinta">
           Tu enlace ya no funciona: venció o lo reemplazaste por uno nuevo.
