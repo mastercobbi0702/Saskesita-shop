@@ -35,6 +35,7 @@ import { credencialesPresentes } from "../helpers/entorno";
 import {
   bolsaCuadra,
   enTransaccion,
+  vencerHastaCancelar,
   vencerPago,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
@@ -281,7 +282,7 @@ describe.skipIf(!HAY_DB)("T3 · el saldo usado vuelve con su caducidad", () => {
     const esperada =
       vuelveA === null ? "sin caducidad" : await enDiasCentro(vuelveA);
     await vencerPago(p.pagoId);
-    await sql("select public.liberar_reservas_vencidas()");
+    await vencerHastaCancelar(p.id);
 
     expect((await pedidoDe(p.id)).estado).toBe("cancelado");
     expect(await repuestas(p.id)).toEqual([`100.00 · ${esperada}`]);

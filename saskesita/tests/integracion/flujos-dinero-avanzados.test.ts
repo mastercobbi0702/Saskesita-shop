@@ -29,7 +29,7 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
-import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal, vencerHastaCancelar } from "../helpers/pedido-confiable";
 import { envejecerPedido } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
@@ -206,8 +206,7 @@ describe.skipIf(!HAY_DB)("Flujos de dinero avanzados", () => {
     expect(eUp, eUp?.message).toBeNull();
     await envejecerPedido(ped!.id as string, 49);
 
-    const { error } = await DB.rpc("liberar_reservas_vencidas");
-    expect(error, error?.message).toBeNull();
+    await vencerHastaCancelar(ped!.id as string);
 
     const inv = await inventarioDe(v.varianteId);
     expect(inv.stock_reservado, "la reserva vencida debe liberarse").toBe(0);

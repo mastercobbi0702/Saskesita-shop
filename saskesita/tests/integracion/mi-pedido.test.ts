@@ -12,11 +12,11 @@ import { admin, anonimo, crearAdmin, crearUsuario, type UsuarioPrueba } from "..
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import {
   borrarSubidasDePrueba,
-  consultaPg,
   pedidoConToken,
   rpcServidor,
   subirComprobanteDePrueba,
   tokenDe,
+  vencerHastaCancelar,
   type PedidoConToken,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
@@ -204,7 +204,7 @@ describe.skipIf(!HAY_DB)("«Mi pedido» (0036 §C)", () => {
     await DB.from("pagos")
       .update({ vence_en: new Date(Date.now() - 60_000).toISOString() })
       .eq("id", p.pagoId);
-    await consultaPg("select public.liberar_reservas_vencidas()");
+    await vencerHastaCancelar(p.id);
     const m = (await miPedido(p.numero, p.token))!;
     expect(m.paso).toBe("cancelado");
     expect(m.cancelacion).toMatchObject({ origen: "plazo" });

@@ -26,7 +26,7 @@ import {
   pagoDePedido,
   payloadPedido,
 } from "../helpers/siembra";
-import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal, vencerHastaCancelar } from "../helpers/pedido-confiable";
 import { envejecerPedido } from "../helpers/pedido-y-pago";
 import { vencerUno } from "../helpers/preventas";
 
@@ -241,8 +241,7 @@ describe.skipIf(!HAY_DB)("Integración · ciclo de preventa", () => {
     // 0036: el plazo vive en el pago; se envejecen 3 días el pedido y su pago.
     await envejecerPedido(pedido.id, 72);
 
-    const lib = await admin().rpc("liberar_reservas_vencidas");
-    expect(lib.error).toBeNull();
+    await vencerHastaCancelar(pedido.id);
     const inv = await inventarioDe(v.varianteId);
     expect(inv.stock_reservado).toBe(0); // reserva liberada
     expect(inv.stock_actual).toBe(10); // nunca se descontó

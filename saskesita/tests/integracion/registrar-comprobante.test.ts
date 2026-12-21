@@ -12,11 +12,11 @@ import { admin, crearUsuario } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import {
   borrarSubidasDePrueba,
-  consultaPg,
   pedidoConToken,
   rpcServidor,
   subirComprobanteDePrueba,
   tiposDeAviso,
+  vencerHastaCancelar,
   type PedidoConToken,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
@@ -192,7 +192,7 @@ describe.skipIf(!HAY_DB)("Registrar el comprobante (0036 §C)", () => {
     await DB.from("pagos")
       .update({ vence_en: new Date(Date.now() - 60_000).toISOString() })
       .eq("id", p.pagoId);
-    await consultaPg("select public.liberar_reservas_vencidas()");
+    await vencerHastaCancelar(p.id);
     const s = await subirComprobanteDePrueba({ pedidoId: p.id, pagoId: p.pagoId });
     expect(await registrar(p, s.ruta, s.sha256)).toMatchObject({ ok: true, estado_pedido: "cancelado" });
     const tipos = await tiposDeAviso(p.id);

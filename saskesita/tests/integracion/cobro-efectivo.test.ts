@@ -28,7 +28,7 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
-import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal, vencerHastaCancelar } from "../helpers/pedido-confiable";
 import { crearPedidoMercadoPago, envejecerPedido } from "../helpers/pedido-y-pago";
 import { vencerUno } from "../helpers/preventas";
 
@@ -229,8 +229,7 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     await envejecer(aOchoDias.id, 8);
     await envejecer(transferencia.id, 3);
 
-    const lib = await DB.rpc("liberar_reservas_vencidas");
-    expect(lib.error, lib.error?.message).toBeNull();
+    await vencerHastaCancelar(aOchoDias.id);
 
     expect(
       (await pedido(aDosDias.numero)).estado,

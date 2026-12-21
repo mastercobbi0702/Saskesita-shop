@@ -179,6 +179,25 @@ export async function vencerPago(pagoId: string, horasAtras = 1): Promise<void> 
   if (error) throw new Error(`vencerPago: ${error.message}`);
 }
 
+/**
+ * Corre `liberar_reservas_vencidas()` hasta que estos pedidos queden cancelados (hasta ~3 s).
+ * Otras suites la corren en paralelo sobre la misma base: si su transacción tiene bloqueado
+ * uno de estos pedidos sin confirmar, esta corrida lo salta (SKIP LOCKED) y leerlo justo
+ * después lo da sin cancelar (corrida de cierre de B7-bis: «cancelado por plazo» de
+ * mi-pedido). No afirma nada: si alguno sigue sin cancelar, lo dice la prueba que lo pidió.
+ */
+export async function vencerHastaCancelar(...pedidoIds: string[]): Promise<void> {
+  for (let i = 0; i < 15; i++) {
+    await consultaPg("select public.liberar_reservas_vencidas()");
+    const [f] = await consultaPg<{ vivos: number }>(
+      "select count(*)::int as vivos from public.pedidos where id = any($1::uuid[]) and estado <> 'cancelado'",
+      [pedidoIds],
+    );
+    if (f.vivos === 0) return;
+    await new Promise((ok) => setTimeout(ok, 200));
+  }
+}
+
 export interface AvisoDePrueba {
   tipo: string;
   para: string;
