@@ -406,7 +406,7 @@ describe.skipIf(!credencialesPresentes())(
         expect((await c.query(sql)).rows).toContainEqual({
           firma: "public._avisame_por_variante()",
           problema: expect.stringMatching(
-            /^otros atributos: (definer|invoker) (immutable|stable|volatile) search_path=public$/,
+            /^otros atributos: (definer|invoker) (immutable|stable|volatile) search_path=public lenguaje=(sql|plpgsql) strict=false devuelve=\S.* argumentos=.*$/,
           ),
         });
       });

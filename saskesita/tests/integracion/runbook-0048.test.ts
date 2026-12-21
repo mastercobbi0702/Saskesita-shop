@@ -387,8 +387,25 @@ describe.skipIf(!credencialesPresentes())(
         expect((await c.query(sql)).rows).toContainEqual({
           firma: "public._recibido_de_pago(uuid)",
           problema: expect.stringMatching(
-            /^otros atributos: (definer|invoker) (immutable|stable|volatile) search_path=public$/,
+            /^otros atributos: (definer|invoker) (immutable|stable|volatile) search_path=public lenguaje=(sql|plpgsql) strict=false devuelve=\S.* argumentos=.*$/,
           ),
+        });
+      });
+      // B7-bis T9: el mismo cuerpo con otro valor por omisión en un argumento también es otra función.
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        const [{ def }] = (
+          await c.query<{ def: string }>(
+            "select pg_get_functiondef('public.ajustar_inventario(uuid,integer,text,text)'::regprocedure) as def",
+          )
+        ).rows;
+        expect(def).toContain("p_motivo text DEFAULT 'ajuste'::text");
+        await c.query(def.replace("p_motivo text DEFAULT 'ajuste'::text", "p_motivo text DEFAULT 'otro'::text"));
+        expect((await c.query(sql)).rows).toContainEqual({
+          firma: "public.ajustar_inventario(uuid,integer,text,text)",
+          problema:
+            'otros atributos: definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb '
+            + "argumentos=p_variante_id uuid, p_delta integer, p_motivo text DEFAULT 'otro'::text, p_nota text DEFAULT NULL::text",
         });
       });
     });

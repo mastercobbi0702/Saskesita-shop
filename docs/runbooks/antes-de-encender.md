@@ -16,11 +16,15 @@ Está en `.superpowers/scripts/`, fuera del repositorio, como `etapa-a.sh`. Corr
 - **`bash antes-de-encender.sh`:** corre la cadena.
   - **Antes de tocar la base**, mientras falte alguna de las 6, revisa el PR en GitHub: que su último commit sea el revisado (el número y el commit están en `.superpowers/estado/cadena-revisada.txt`), que su base sea `main`, que todos sus checks estén en verde (incluido «Build, tipos y lint») y que no tenga conflictos. Si algo no cuadra, se detiene antes del primer respaldo. Así no queda la cadena aplicada a medias con el merge detenido: con la 0048 aplicada y el código viejo publicado fallan 3 acciones del panel, y con la 0050, el formulario del boletín.
   - Pide una sola vez la cadena de conexión, la contraseña de la base y la de los respaldos. Si las 6 ya están verificadas y solo falta el merge o la publicación, no pide los datos de acceso: ya no toca la base.
-  - **Revisión previa (solo lectura).** Antes del primer respaldo y del primer APLICAR revisa lo que detendría la cadena a la mitad:
-    - las invariantes del dinero (`invariantes_pedido_confiable.sql`, la versión que vale para la última migración aplicada; antes de la 0045, la de `main`). Las verificaciones de la 0045 a la 0049 las corren y esperan **vacío**;
-    - los pedidos en camino, las bonificaciones viejas y los rechazos por pieza usada (la previa c de la §0048, que espera `0|0|0`), mientras falte la 0048.
-
-    Si sale algo, se detiene sin cambiar nada y deja el informe en el Escritorio (`antes-de-encender-revision-….txt`). Producción tiene los pedidos de demostración de `0003_seed.sql` (#1001 a #1005) y pedidos de prueba (SK-…). En la pila local, con la misma semilla, salen 2 filas I4 (las variantes `c1000000-0000-0000-0000-000000000002` y `…008`, de #1002 y #1005: «reservado 0, esperado 1») y 2 pedidos en camino (#1004 `enviado` y #1005 `en_reparto`). Qué hacer con esos pedidos (borrarlos antes de la cadena o aceptar las filas que ya se conocen) lo decide el usuario con Claude **antes** de correr la cadena. Borrarlos no es un DELETE simple: los triggers `trg_impedir_borrado_*` de pedidos, pagos, comprobantes, compensaciones y devoluciones lo impiden.
+  - **Revisión previa (solo lectura).** Antes del primer respaldo y del primer APLICAR, mientras falte alguna de las 6, revisa lo que detendría la cadena a la mitad. Si algo no cuadra, se detiene sin cambiar nada, dice en palabras qué encontró y en qué migración, y deja el informe en el Escritorio (`antes-de-encender-revision-….txt`). Revisa, en este orden:
+    1. **Lo que las migraciones esperan encontrar**, con las lecturas de `.superpowers/prod/antes-de-encender/revision-previa/` (las arma `cadena/lecturas.mjs` con las previas de cada sección):
+       - las funciones que redefine cada migración pendiente, con el md5 normalizado de su cuerpo (las previas «Las funciones que la 00NN redefine» de la §0046 a la §0050). Revisa las que ya deben estar como las espera su migración: las que ninguna migración de la cadena todavía pendiente cambia antes. Las otras las revisan las previas de su migración, cuando le toca;
+       - mientras falte la 0048, los nombres de los tres CHECK de la 0036 que la 0048 cambia por su nombre (su previa d);
+       - mientras falte la 0049, el CHECK `compensaciones_descarte_motivo_check` de la 0036, que la 0049 lee y cambia por su nombre (la primera columna de su previa d).
+    2. **Los pedidos.** Lista los que hay: solo el número, estado, fecha y total, nunca el correo, el teléfono, el nombre ni la dirección. Producción no tiene clientas: los que haya son de demostración (#1001 a #1005 de `0003_seed.sql`) o de prueba (SK-…). Si hay alguno, ofrece borrarlos antes de la cadena con `limpiar-pedidos.sh` (abajo, «Limpieza de los pedidos de prueba»). Es lo único de la revisión previa que escribe en la base, y solo si escribes «BORRAR <n>», con n el número de pedidos que listó. Cualquier otra respuesta lo detiene sin cambiar nada.
+    3. **Los datos**, ya sin los pedidos de prueba:
+       - las invariantes del dinero (`invariantes_pedido_confiable.sql`, la copia fijada que vale para la última migración aplicada; antes de la 0045, la de `main`). Las verificaciones de la 0045 a la 0049 las corren y esperan **vacío**;
+       - mientras falte la 0048, los pedidos en camino, las bonificaciones viejas y los rechazos por pieza usada (su previa c, que espera `0|0|0`).
   - Por cada migración, de la 0045 a la 0050, corre `aplicar-00NN.sh` con `respaldo`, `previas` y `aplicar`, los tres del mismo día. `aplicar` termina con la verificación y deja la marca `00NN-verificada`.
   - Con la 0050 verificada, fusiona el PR con `fusionar-cadena.sh` (hay que escribir FUSIONAR). Toma el número del PR de `gh pr view fix/antes-de-encender`.
   - Espera a que Vercel publique y revisa `/api/health`.
@@ -46,10 +50,10 @@ Está en `.superpowers/scripts/`, fuera del repositorio, como `etapa-a.sh`. Corr
 
 - Las previas y la verificación son las consultas de esta guía, cada una con su «Esperado». Están copiadas tal cual en `.superpowers/prod/00NN/`, en `previas/`, `verificar/`, `reversa-previas/` y `reversa-verificar/`.
 - La previa b de cada sección revisa el historial con la regla «max de 4 dígitos | max de las largas» (la 0033 está registrada como `20261003004736`).
-- La «Huella por función» de cada sección está además en `funciones.md5`: el md5 del cuerpo de cada función que la migración crea o redefine y sus atributos (security definer, volatilidad y `search_path`). El script la revisa antes que las otras lecturas.
-- En la 0049, si la previa d cuenta compensaciones «si_viene_con_fecha», queda anotado y la verificación 1 acepta el CHECK nuevo `NOT VALID`.
+- La «Huella por función» de cada sección está además en `funciones.md5`: el md5 del cuerpo de cada función que la migración crea o redefine y sus atributos: security definer, volatilidad, `search_path`, lenguaje, `strict`, lo que devuelve y los argumentos (con sus valores por omisión). El script la revisa antes que las otras lecturas.
+- En la 0049, si la previa d cuenta compensaciones «si_viene_con_fecha», queda anotado y la verificación 1 acepta el CHECK nuevo `NOT VALID`. Con esa anotación, la verificación exige además que el CHECK nuevo exista y siga `NOT VALID`.
 
-**Ensayo en local (lo hace Claude).** `.superpowers/scripts/pruebas/probar-antes-de-encender.sh` corre sobre la pila local en 0044 (`npx supabase db reset --version 0044`), con `gh` y `curl` falsos. Parte de la semilla, igual que producción: no vacía los pedidos. Solo registra la 0033 como `20261003004736`, como en producción. Prueba lo siguiente:
+**Ensayo en local (lo hace Claude).** `.superpowers/scripts/pruebas/probar-antes-de-encender.sh` corre sobre la pila local en 0044 (`npx supabase db reset --version 0044`), con `gh` y `curl` falsos. Parte de la semilla, igual que producción (los pedidos #1001 a #1005), y le agrega pedidos de prueba como los de producción (`pruebas/pedidos-de-prueba.sql`): uno con preventa y saldo a favor usado, uno pagado con cupón que dio puntos (y después se canjearon) y uno cancelado con su compensación y su saldo a favor. Solo registra la 0033 como `20261003004736`, como en producción. Prueba lo siguiente:
 
 - el plan, sin conectarse a la base;
 - que el PR cambiado, con un check en rojo o con conflictos detiene la cadena antes de tocar la base;
@@ -57,15 +61,123 @@ Está en `.superpowers/scripts/`, fuera del repositorio, como `etapa-a.sh`. Corr
 - que una copia alterada se detiene;
 - que la previa b ve una versión larga nueva;
 - que `funciones.md5` coincide con las migraciones, también en los atributos;
-- que con los pedidos de la semilla la revisión previa detiene la cadena sin cambiar nada;
-- la corrida completa. Antes, el ensayo quita los 3 pedidos de la semilla que la detienen (#1002, #1004 y #1005), en lugar de la decisión que falta; #1001 y #1003 se quedan;
+- que la revisión previa se detiene sin cambiar nada si una función que espera una migración pendiente tiene otro cuerpo, si falta uno de los tres CHECK de la 0048 o si el CHECK de la 0036 que lee la 0049 no está con su nombre;
+- que la lista de pedidos no trae datos personales y que cualquier respuesta que no sea «BORRAR <n>» detiene la cadena sin cambiar nada;
+- la corrida completa: con «BORRAR <n>» borra los pedidos (con el respaldo antes), deja el catálogo, las cuentas y la configuración como estaban, recalcula los puntos, los usos de los cupones y `stock_reservado`, y la cadena sigue;
 - que una segunda corrida no hace nada, y que sin la marca de publicada no pide los datos de acceso;
 - que una comprobación de despliegue que falla detiene la cadena;
 - que la reversa con la tienda encendida se detiene, y la reversa de la 0050 a la 0045 con un solo LISTO y la vuelta. Deja la misma huella por función de todo `public`.
 - el candado de `aplicar-0036.sh encender`;
-- la 0049 con una compensación «si_viene_con_fecha» de verdad: las previas lo anotan, la 0049 deja el CHECK `NOT VALID` y la verificación lo acepta.
+- la 0049 con una compensación «si_viene_con_fecha» de verdad: las previas lo anotan, la 0049 deja el CHECK `NOT VALID` y la verificación lo acepta; si el CHECK ya está validado o no está, se detiene.
 
-`cadena/lecturas.mjs` arma desde esta guía las lecturas de `prod/`. `cadena/fijar.mjs` fija las copias desde la rama. Los dos tienen un modo `revisar`.
+`cadena/lecturas.mjs` arma desde esta guía las lecturas de `prod/` (también las de la revisión previa y las de la limpieza). `cadena/fijar.mjs` fija las copias desde la rama. Los dos tienen un modo `revisar`.
+
+---
+
+## Limpieza de los pedidos de prueba
+
+La corre `antes-de-encender.sh` en la revisión previa, si hay pedidos en la base. También sirve suelta: `bash limpiar-pedidos.sh listar` (solo lectura) y `bash limpiar-pedidos.sh limpiar`. Está en `.superpowers/scripts/`. Sus lecturas y la copia fijada de `saskesita/supabase/snippets/limpiar_pedidos_de_prueba.sql` (con su sha256 en el script, como las demás) están en `.superpowers/prod/limpiar-pedidos/`.
+
+Producción no tiene clientas: los pedidos que haya son de demostración (#1001 a #1005 de `0003_seed.sql`) o de prueba (SK-…). Si se quedan, la cadena puede detenerse a la mitad: las invariantes del dinero de la 0045 a la 0049 esperan vacío y la previa c de la 0048, `0|0|0`. Borrarlos no es un DELETE simple: los triggers `trg_impedir_borrado_*` de pedidos, pagos, comprobantes, compensaciones y devoluciones lo impiden, y cada pedido deja pagos, puntos, saldo a favor y existencias apartadas.
+
+**Cómo corre:**
+
+1. Exige la tienda apagada y muestra los pedidos (lectura a) y lo que cuelga de ellos (lectura b).
+2. Pide escribir «BORRAR <n>», con n el número de pedidos de la lista. Cualquier otra respuesta: ALTO sin cambiar nada.
+3. Hace el respaldo del día (roles, esquema y datos, cifrado), si todavía no hay uno de hoy.
+4. Corre la copia fijada en UNA transacción (`psql --single-transaction -v ON_ERROR_STOP=1`). Si en ese momento ya no hay exactamente n pedidos, se cae con `LIMPIEZA_CAMBIO` y no cambia nada. Antes del commit revisa que no quede ningún pedido ni nada que los nombre, que `stock_reservado` cuadre y que los cinco candados estén puestos; si no, se cae con `LIMPIEZA_INCOMPLETA` y tampoco cambia nada.
+5. Termina con la verificación (abajo) y las invariantes del dinero (la copia que vale para la última migración aplicada), y deja la marca `limpiar-pedidos-hecha`.
+
+**Qué borra:** solo lo ligado a esos pedidos, con DELETE dirigidos (nunca `TRUNCATE … CASCADE`, que vacía tablas enteras y las que dependen de ellas):
+
+- los pagos y sus comprobantes, las compensaciones (con sus renglones y cuentas) y las devoluciones;
+- los avisos de esos pedidos, los accesos y códigos de «Mi pedido» y las incidencias de los procesos;
+- el saldo a favor nacido de esos pedidos (desde la 0046, también cómo se usó) y sus movimientos de puntos;
+- los pedidos, con sus renglones.
+
+Los `trg_impedir_borrado_*` se apagan solo dentro de esa transacción y se vuelven a poner antes del commit.
+
+**Qué recalcula:** los puntos de las cuentas afectadas (se les quita lo que esos pedidos les dieron o quitaron), los usos de los cupones que usaron (si no se habían devuelto) y `stock_reservado` de las variantes que apartaban: sin pedidos, nada queda apartado.
+
+**Qué no toca:** el catálogo (productos, variantes, `stock_actual` y los movimientos de inventario, que quedan sin pedido), las cuentas, la configuración y la bitácora de los pedidos (`auditoria_pedidos`). Borrar el resto de los datos de prueba es el punto 7 de la Etapa B. Tampoco toca los archivos de los comprobantes, reembolsos y devoluciones en el almacenamiento: desde SQL no se borran. La lectura 4 dice cuántos quedan para la Etapa B.
+
+**Lo que queda distinto en las cuentas de prueba:**
+
+- Si una cuenta canjeó puntos ganados con esos pedidos, el canje y su saldo a favor se quedan, y sus puntos pueden quedar en negativo: son puntos canjeados de pedidos que ya no existen. La lectura 4 cuenta esas cuentas.
+- El saldo a favor que no nació de un pedido (por ejemplo, el de un canje) y que esos pedidos usaron no se devuelve: en la base en 0044 no queda registro de cuánto usó cada pedido.
+
+Las dos cosas son de cuentas de prueba y se van con el punto 7 de la Etapa B.
+
+### Lecturas antes de borrar (solo lectura)
+
+**a) Los pedidos.** Solo el número, el estado, la fecha y el total: nunca el correo, el teléfono, el nombre ni la dirección.
+
+```sql
+select numero, estado, (creado_en at time zone 'America/Mexico_City')::date as fecha, total
+  from public.pedidos
+ order by creado_en, numero;
+```
+
+**b) Lo que cuelga de ellos.** Informativa: lo que la limpieza va a borrar o recalcular.
+
+```sql
+select (select count(*) from public.pagos) as pagos,
+       (select count(*) from public.comprobantes) as comprobantes,
+       (select count(*) from public.compensaciones) as compensaciones,
+       (select count(*) from public.devoluciones) as devoluciones,
+       (select count(*) from public.avisos where pedido_id is not null) as avisos_de_pedidos,
+       (select count(*) from public.saldos_a_favor where pedido_origen_id is not null) as saldos_nacidos_de_pedidos,
+       (select count(distinct cliente_id) from public.movimientos_puntos where pedido_id is not null) as cuentas_con_puntos_de_pedidos,
+       (select count(distinct variante_id) from public.pedido_items) as variantes_en_pedidos;
+```
+
+### Verificación (solo lectura)
+
+**1. Sin pedidos ni nada que cuelgue de ellos.** Esperado: `0|0|0|0|0|0|0|0|0`.
+
+```sql
+select (select count(*) from public.pedidos) as pedidos,
+       (select count(*) from public.pedido_items) as renglones,
+       (select count(*) from public.pagos) as pagos,
+       (select count(*) from public.comprobantes) as comprobantes,
+       (select count(*) from public.compensaciones) as compensaciones,
+       (select count(*) from public.devoluciones) as devoluciones,
+       (select count(*) from public.avisos where pedido_id is not null)
+         + (select count(*) from public.pedido_accesos)
+         + (select count(*) from public.codigos_acceso)
+         + (select count(*) from public.procesos_incidencias where pedido_id is not null) as avisos_accesos_e_incidencias,
+       (select count(*) from public.saldos_a_favor where pedido_origen_id is not null) as saldos_nacidos_de_pedidos,
+       (select count(*) from public.movimientos_puntos where pedido_id is not null) as movimientos_de_pedidos;
+```
+
+**2. `stock_reservado` cuadrado.** Ninguna variante con existencias apartadas que no sostenga un pedido. Esperado: `0`.
+
+```sql
+select count(*) as variantes_sin_cuadrar from public._descuadre_reservas();
+```
+
+**3. Ningún candado colgado.** Los cinco `trg_impedir_borrado_*` puestos, y ninguna otra conexión con un candado fuerte sobre esas tablas. Esperado: `5|5|0`.
+
+```sql
+select (select count(*) from pg_trigger
+         where not tgisinternal and tgname like 'trg\_impedir\_borrado\_%' and tgenabled = 'O') as candados_puestos,
+       (select count(*) from pg_trigger
+         where not tgisinternal and tgname like 'trg\_impedir\_borrado\_%') as candados,
+       (select count(*) from pg_locks l
+         where l.relation in ('public.pedidos'::regclass, 'public.pagos'::regclass, 'public.comprobantes'::regclass,
+                              'public.compensaciones'::regclass, 'public.devoluciones'::regclass)
+           and l.mode in ('ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+           and l.pid <> pg_backend_pid()) as tablas_con_candado;
+```
+
+**4. Lo que queda para la Etapa B.** Informativa: los archivos de los pedidos borrados que siguen en el almacenamiento y las cuentas que quedaron con puntos en negativo.
+
+```sql
+select (select count(*) from storage.objects where bucket_id = 'comprobantes') as archivos_comprobantes,
+       (select count(*) from storage.objects where bucket_id = 'reembolsos') as archivos_reembolsos,
+       (select count(*) from storage.objects where bucket_id = 'devoluciones') as archivos_devoluciones,
+       (select count(*) from public.cuenta_puntos where puntos < 0) as cuentas_con_puntos_negativos;
+```
 
 ---
 
@@ -276,21 +388,25 @@ select has_table_privilege('anon', 'public.suscriptores', 'select') as anon_lee,
 
 **5. Nada se encendió.** `select public.version_esquema();` da `36`.
 
-**6. Invariantes del dinero (pedido confiable).** No es el invariante de la 0045 (ese es el 1b): revisa que pedidos, pagos y existencias apartadas cuadren (I1 a I9, runbook 0036). Va aquí porque la 0045 agrega un trigger a `pedidos`. Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**.
+**6. Invariantes del dinero (pedido confiable).** No es el invariante de la 0045 (ese es el 1b): revisa que pedidos, pagos y existencias apartadas cuadren (I1 a I9, runbook 0036). Va aquí porque la 0045 agrega un trigger a `pedidos`. Corre la copia fijada `.superpowers/prod/0045/verificar/16-invariantes.sql`: `saskesita/supabase/snippets/invariantes_pedido_confiable.sql` como está en `main` (la I3 cambia con la 0047). Esperado: **vacío**.
 
-En la pila local salen 2 filas I4 que vienen de antes de la 0045 y que la 0045 no cambia: las variantes `c1000000-0000-0000-0000-000000000002` y `c1000000-0000-0000-0000-000000000008`, con «reservado 0, esperado 1». Son de los pedidos de ejemplo #1002 y #1005 de `0003_seed.sql`. Producción tiene esos mismos pedidos de demostración (y pedidos de prueba SK-…): la revisión previa de `antes-de-encender.sh` corre esta lectura antes del primer respaldo y se detiene sin aplicar nada si sale algo.
+En la pila local, sin la limpieza, salen 2 filas I4 que vienen de antes de la 0045 y que la 0045 no cambia: las variantes `c1000000-0000-0000-0000-000000000002` y `c1000000-0000-0000-0000-000000000008`, con «reservado 0, esperado 1». Son de los pedidos de ejemplo #1002 y #1005 de `0003_seed.sql`. En producción no se dan por hechas: las invariantes de la 0037 salieron vacías en producción el 2026-12-12. De todos modos, la revisión previa de `antes-de-encender.sh` ofrece borrar los pedidos de demostración y de prueba (ver «Limpieza de los pedidos de prueba») y después corre esta lectura antes del primer respaldo: si sale algo, se detiene sin aplicar nada.
 
-**7. Huella por función.** El md5 del cuerpo de las dos funciones nuevas, el mismo que da el archivo de la 0045, y sus atributos: `definer` o `invoker` (security definer), la volatilidad y el `search_path`. Se compara función por función, como en las demás secciones. Esperado: **ninguna fila**. Cada fila dice qué función falta, tiene otro cuerpo (`otra definición`) o el mismo cuerpo con otros atributos (`otros atributos: …`, con los que tiene).
+**7. Huella por función.** El md5 del cuerpo de las dos funciones nuevas, el mismo que da el archivo de la 0045, y sus atributos: `definer` o `invoker` (security definer), la volatilidad, el `search_path`, el lenguaje, `strict`, lo que devuelve y los argumentos (con sus valores por omisión). Se compara función por función, como en las demás secciones. Esperado: **ninguna fila**. Cada fila dice qué función falta, tiene otro cuerpo (`otra definición`) o el mismo cuerpo con otros atributos (`otros atributos: …`, con los que tiene).
 
 ```sql
 with esperadas(firma, md5, atributos) as (values
-  ('public._pedidos_guardar_direccion()', 'b8702a06b78e00efd32c55066e33106a', 'definer volatile search_path=""'),
-  ('public.soy_personal()', 'a848a29f3aa3944f1c8a7d0094b0c728', 'definer stable search_path=""')
+  ('public._pedidos_guardar_direccion()', 'b8702a06b78e00efd32c55066e33106a', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos='),
+  ('public.soy_personal()', 'a848a29f3aa3944f1c8a7d0094b0c728', 'definer stable search_path="" lenguaje=sql strict=false devuelve=boolean argumentos=')
 ), reales as (
   select e.*, p.oid, md5(p.prosrc) as md5_real,
          concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
                    case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
-                   array_to_string(p.proconfig, ' ')) as atributos_reales
+                   array_to_string(p.proconfig, ' '),
+                   'lenguaje=' || (select l.lanname from pg_language l where l.oid = p.prolang),
+                   'strict=' || p.proisstrict::text,
+                   'devuelve=' || pg_get_function_result(p.oid),
+                   'argumentos=' || pg_get_function_arguments(p.oid)) as atributos_reales
     from esperadas e
     left join pg_proc p on p.oid = to_regprocedure(e.firma)
 )
@@ -578,21 +694,25 @@ select has_function_privilege('anon', 'public.crear_pedido(jsonb)', 'execute') a
 
 ```sql
 with esperadas(firma, md5, atributos) as (values
-  ('public.crear_pedido(jsonb)', 'c6dadb27da5dd245fe548d0900113209', 'definer volatile search_path=public'),
-  ('public.reponer_credito_pedido(uuid)', '42113fd3ce8f587cd6af4a141a4590bb', 'definer volatile search_path=""'),
-  ('public._caida_total(uuid,text,text)', '813ccdf722387c45bd394e30d893b3c7', 'definer volatile search_path=""'),
-  ('public._cancelar_pedido_interno(uuid,text,text)', '2e60521a2f0dbbfa731dedd90b7f8708', 'definer volatile search_path=""'),
-  ('public._emitir_credito(uuid)', '74297c9377c2b7dcba2529af8a71baba', 'definer volatile search_path=""'),
-  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)', 'ad5aee895d2acfa071afd51f14f156ca', 'definer volatile search_path=""'),
-  ('public.mantenimiento_diario()', '8ba4aedf95b9f474779bd391948f4d3c', 'definer volatile search_path=""'),
-  ('public._reponer_saldo_usado(uuid,uuid,numeric)', '3832300b586321abd010e9abb6d94471', 'definer volatile search_path=""'),
-  ('public._asignar_saldo_usado(uuid,numeric)', 'b3fe5ef327fabc9870dd27ef29f04d59', 'definer volatile search_path=""'),
-  ('public._productos_pais_activo()', 'a7082cd08a320aa8f1962efc5208f8f5', 'definer volatile search_path=""')
+  ('public.crear_pedido(jsonb)', 'c6dadb27da5dd245fe548d0900113209', 'definer volatile search_path=public lenguaje=plpgsql strict=false devuelve=jsonb argumentos=payload jsonb'),
+  ('public.reponer_credito_pedido(uuid)', '42113fd3ce8f587cd6af4a141a4590bb', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=void argumentos=p_pedido_id uuid'),
+  ('public._caida_total(uuid,text,text)', '813ccdf722387c45bd394e30d893b3c7', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=void argumentos=p_pedido_id uuid, p_origen text, p_motivo text'),
+  ('public._cancelar_pedido_interno(uuid,text,text)', '2e60521a2f0dbbfa731dedd90b7f8708', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=void argumentos=p_pedido_id uuid, p_origen text, p_motivo text'),
+  ('public._emitir_credito(uuid)', '74297c9377c2b7dcba2529af8a71baba', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=uuid argumentos=p_compensacion_id uuid'),
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamp with time zone)', 'ad5aee895d2acfa071afd51f14f156ca', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_comp_id uuid, p_opcion text, p_clabe text, p_titular text, p_banco text, p_elegido_por text, p_disponible_desde timestamp with time zone'),
+  ('public.mantenimiento_diario()', '8ba4aedf95b9f474779bd391948f4d3c', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos='),
+  ('public._reponer_saldo_usado(uuid,uuid,numeric)', '3832300b586321abd010e9abb6d94471', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=void argumentos=p_pedido_id uuid, p_cliente uuid, p_monto numeric'),
+  ('public._asignar_saldo_usado(uuid,numeric)', 'b3fe5ef327fabc9870dd27ef29f04d59', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=record argumentos=p_pedido_id uuid, p_monto numeric, OUT o_sin_caducidad boolean, OUT o_expira_en date'),
+  ('public._productos_pais_activo()', 'a7082cd08a320aa8f1962efc5208f8f5', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos=')
 ), reales as (
   select e.*, p.oid, md5(p.prosrc) as md5_real,
          concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
                    case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
-                   array_to_string(p.proconfig, ' ')) as atributos_reales
+                   array_to_string(p.proconfig, ' '),
+                   'lenguaje=' || (select l.lanname from pg_language l where l.oid = p.prolang),
+                   'strict=' || p.proisstrict::text,
+                   'devuelve=' || pg_get_function_result(p.oid),
+                   'argumentos=' || pg_get_function_arguments(p.oid)) as atributos_reales
     from esperadas e
     left join pg_proc p on p.oid = to_regprocedure(e.firma)
 )
@@ -610,7 +730,7 @@ select firma, case when oid is null then 'falta'
 select public.version_esquema();
 ```
 
-**7. Invariantes del dinero (pedido confiable).** Va aquí porque la 0046 cambia cómo vuelve el saldo. Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**. En la pila local salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
+**7. Invariantes del dinero (pedido confiable).** Va aquí porque la 0046 cambia cómo vuelve el saldo. Corre la copia fijada `.superpowers/prod/0046/verificar/16-invariantes.sql`: el snippet como está en `main`, igual que en la §0045. Esperado: **vacío**. En la pila local, sin la limpieza, salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
 
 ### Etapa B (al encender)
 
@@ -868,20 +988,24 @@ select e.firma, x.problema
 
 ```sql
 with esperadas(firma, md5, atributos) as (values
-  ('public._pago_sin_subida(uuid)', 'e03cf79daf1d11b65f5172e8e043d69f', 'definer stable search_path=""'),
-  ('public._comprobantes_antes_insertar()', 'ed291d1a0ccc1fc40a9698eaf11487bd', 'definer volatile search_path=""'),
-  ('public.registrar_clienta_escribio(uuid,timestamptz,text)', '547c34b3134088336516749c2f0dbb20', 'definer volatile search_path=""'),
-  ('public.liberar_reservas_vencidas()', '3c97d39ece3db64779f4603fb0ca40ad', 'definer volatile search_path=""'),
-  ('public.mi_pedido(text,text,uuid)', 'ae6c264caabf9461a3bc52338ceb1627', 'definer stable search_path=""'),
-  ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', 'ab9f73ce14ab5f8fd230965aa5b8364f', 'definer volatile search_path=""'),
-  ('public.cerrar_revision_sin_aviso(uuid,text,text)', '1859e31fe8ca81342d37f6edec2587db', 'definer volatile search_path=""'),
-  ('public._premisa_aviso_pedido(public.avisos)', '6e0db4c3e9b7d3fe569d864882c115de', 'definer stable search_path=""'),
-  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', 'b4985e92fc0ae7aef8401caabad123dd', 'definer volatile search_path=""')
+  ('public._pago_sin_subida(uuid)', 'e03cf79daf1d11b65f5172e8e043d69f', 'definer stable search_path="" lenguaje=sql strict=false devuelve=boolean argumentos=p_pago_id uuid'),
+  ('public._comprobantes_antes_insertar()', 'ed291d1a0ccc1fc40a9698eaf11487bd', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos='),
+  ('public.registrar_clienta_escribio(uuid,timestamptz,text)', '547c34b3134088336516749c2f0dbb20', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pago_id uuid, p_escribio_en timestamp with time zone, p_nota text'),
+  ('public.liberar_reservas_vencidas()', '3c97d39ece3db64779f4603fb0ca40ad', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=integer argumentos='),
+  ('public.mi_pedido(text,text,uuid)', 'ae6c264caabf9461a3bc52338ceb1627', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_numero text, p_token text, p_auth_uid uuid'),
+  ('public.rechazar_revision(uuid,uuid[],text,text,numeric)', 'ab9f73ce14ab5f8fd230965aa5b8364f', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pago_id uuid, p_comprobante_ids uuid[], p_motivo text, p_tipo text DEFAULT ''otro''::text, p_faltante numeric DEFAULT NULL::numeric'),
+  ('public.cerrar_revision_sin_aviso(uuid,text,text)', '1859e31fe8ca81342d37f6edec2587db', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pago_id uuid, p_motivo text, p_nota text'),
+  ('public._premisa_aviso_pedido(public.avisos)', '6e0db4c3e9b7d3fe569d864882c115de', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=boolean argumentos=p_aviso avisos'),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', 'b4985e92fc0ae7aef8401caabad123dd', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pago_id uuid, p_comprobante_ids uuid[], p_monto_recibido numeric, p_referencia text, p_modo text DEFAULT ''surtir''::text, p_fecha_transferencia date DEFAULT NULL::date')
 ), reales as (
   select e.*, p.oid, md5(p.prosrc) as md5_real,
          concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
                    case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
-                   array_to_string(p.proconfig, ' ')) as atributos_reales
+                   array_to_string(p.proconfig, ' '),
+                   'lenguaje=' || (select l.lanname from pg_language l where l.oid = p.prolang),
+                   'strict=' || p.proisstrict::text,
+                   'devuelve=' || pg_get_function_result(p.oid),
+                   'argumentos=' || pg_get_function_arguments(p.oid)) as atributos_reales
     from esperadas e
     left join pg_proc p on p.oid = to_regprocedure(e.firma)
 )
@@ -934,7 +1058,7 @@ select j.jobname, d.status, d.start_time
  limit 20;
 ```
 
-**7. Invariantes del dinero (pedido confiable).** Va aquí porque la 0047 cambia cuándo se cancela un pedido y cuántos comprobantes puede adjuntar el panel. Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**. En la pila local salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045. Con la 0047, la I3 ya no cuenta en el tope de 8 los comprobantes que adjunta el panel; la copia fijada del snippet la vuelve a fijar B7.
+**7. Invariantes del dinero (pedido confiable).** Va aquí porque la 0047 cambia cuándo se cancela un pedido y cuántos comprobantes puede adjuntar el panel. Corre la copia fijada `.superpowers/prod/0047/verificar/17-invariantes.sql`: el snippet con la I3 de la 0047 (commit `c184d1e`). Esperado: **vacío**. En la pila local, sin la limpieza, salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045. Con la 0047, la I3 ya no cuenta en el tope de 8 los comprobantes que adjunta el panel; la copia fijada del snippet la vuelve a fijar B7.
 
 ### Etapa B (al encender)
 
@@ -1111,7 +1235,7 @@ Regla «max de 4 dígitos | max de las largas», como en la previa b de la §004
 - Si sale `false | false | false | false | 0048 | 20261003004736`, la 0048 ya está aplicada: pasa a la verificación.
 - Si `tienda_encendida` sale en `true`, **detente**: la cadena se aplica con la tienda apagada (Etapa A).
 
-**c) Lo que la 0048 cambia de sentido.** Esperado: `0 | 0 | 0`. Producción no tiene clientas, pero sí los pedidos de demostración de `0003_seed.sql` (#1004 `enviado` y #1005 `en_reparto`, si siguen así) y pedidos de prueba: la revisión previa de `antes-de-encender.sh` corre esta lectura antes de la 0045 y se detiene sin aplicar nada si no da `0 | 0 | 0`. Si alguno no es 0, **detente** y revísalo antes:
+**c) Lo que la 0048 cambia de sentido.** Esperado: `0 | 0 | 0`. Producción no tiene clientas, pero sí los pedidos de demostración de `0003_seed.sql` (#1004 `enviado` y #1005 `en_reparto`, si siguen así) y pedidos de prueba: la revisión previa de `antes-de-encender.sh` ofrece borrarlos antes (ver «Limpieza de los pedidos de prueba»), después corre esta lectura antes de la 0045 y se detiene sin aplicar nada si no da `0 | 0 | 0`. Si alguno no es 0, **detente** y revísalo antes:
 
 - `en_camino`: un pedido enviado o en reparto se cancelaría con las reglas nuevas (solo la administradora, con causa cerrada y sin reponer hasta registrar que volvió);
 - `bonificacion_vieja`: la bonificación de antes iba dentro de otra compensación; la 0048 la saca de la bolsa y borra `registrar_bonificacion`;
@@ -1292,46 +1416,50 @@ select e.firma, x.problema
 
 ```sql
 with esperadas(firma, md5, atributos) as (values
-  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)', 'df2a4bbf44daf2969a7f95df4c6a9948', 'definer volatile search_path=""'),
-  ('public._bolsa(uuid)', 'e2cb9c11ac18a48c621f113ad7ab6fe8', 'definer stable search_path=""'),
-  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', 'f8c023c9d52d0d117d70f18a3bf417a8', 'definer volatile search_path=""'),
-  ('public._compensaciones_tope()', '7bc4bc447bf1dc3254233c40cf04e269', 'definer volatile search_path=""'),
-  ('public._compensar_recibido(uuid,uuid,text,boolean)', 'b2c1e0f615a297ff0047e4cada5a116e', 'definer volatile search_path=""'),
-  ('public._comprobantes_recibido()', '45c10dd634cc41c1e1789a0c10d9597d', 'definer volatile search_path=""'),
-  ('public._comprobantes_recibido_cancelado()', 'd540d9b2b82af442bad763e2e1baf50a', 'definer volatile search_path=""'),
-  ('public._mi_pedido_cancelacion(uuid)', 'ef20ac920645d8ba589aca40eedbd25c', 'definer stable search_path=""'),
-  ('public._mi_pedido_compensaciones(uuid,boolean)', '2e827147b2421b17de3cb6ce932ec532', 'definer stable search_path=""'),
-  ('public._pagos_cerrado_recibido()', '4b4c9d580f7abd021a9148ad5acbea1c', 'definer volatile search_path=""'),
-  ('public._pagos_guarda()', 'ccbaac47699e8397dcb1d042d07f10a9', 'definer volatile search_path=""'),
-  ('public._pedido_reactivable(uuid,uuid)', '7ba95a8c337d7f2fc51ead46d8c5bd04', 'definer stable search_path=""'),
-  ('public._recibido_de_pago(uuid)', 'e7083e576f40be15535e4e226951dccd', 'definer stable search_path=""'),
-  ('public._recibido_sin_registrar(uuid)', '777d8ecc81afdee338b7a7782b2abbc8', 'definer stable search_path=""'),
-  ('public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)', '2535af785fb1f8eb5e30b3e6203cd1c9', 'definer volatile search_path=""'),
-  ('public._render_aviso_pedido(public.avisos)', '711d43efdb58c68929e17d018e5fdc26', 'definer stable search_path=""'),
-  ('public._vencer_preventa(uuid,uuid)', '4db8926b85c69e1fad7a3e890378627c', 'definer volatile search_path=""'),
-  ('public.ajustar_inventario(uuid,integer,text,text)', '67ee1ad917819e80478f7480570d8cdd', 'definer volatile search_path=""'),
-  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '9a1bd4a85651d3db50326dd93c65a162', 'definer volatile search_path=""'),
-  ('public.cancelar_pedido(uuid,text)', '58172a9c0e170efcc3cd89efafe0eb48', 'definer volatile search_path=""'),
-  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', '7440903c71042f676f48838909f4a816', 'definer volatile search_path=""'),
-  ('public.cancelar_preventa_renglones(uuid,uuid[],text,text)', '2a823bf6a55f590d81187baaf95633f0', 'definer volatile search_path=""'),
-  ('public.confirmar_recibido(text,text,uuid)', '92f0ae13c59e60bb25a88c0faf1d7c97', 'definer volatile search_path=""'),
-  ('public.liberar_reservas_vencidas()', 'e107a0968f14e0f686c2e697287fd2d0', 'definer volatile search_path=""'),
-  ('public.marcar_devolucion_recibida(uuid,text,text)', '17c885b41f100dd7607f41526a207ca5', 'definer volatile search_path=""'),
-  ('public.marcar_existencia_entregada(uuid)', '62883f98d918838ce6a53218e44753d0', 'definer volatile search_path=""'),
-  ('public.paquetes_por_volver()', '386db12e34809463fa6c609c29bf3bb3', 'definer stable search_path=""'),
-  ('public.rechazar_devolucion(uuid,text,text)', '9c51dbb9b0be6c5742cab8e10c3ea966', 'definer volatile search_path=""'),
-  ('public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)', '11e75976445dd5f78bf9a2bf089be917', 'definer volatile search_path=""'),
-  ('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])', 'ac7fab50737c731247687e53dcd2e30a', 'definer volatile search_path=""'),
-  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', '67ea943c6e19d4c6c7d348f6a850206b', 'definer volatile search_path=""'),
-  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '4df9c5924faa09fd91724858dc38b812', 'definer volatile search_path=""'),
-  ('public.registrar_regreso_paquete(uuid,boolean,text)', '238ff66165dbc63cb2116167c119fc78', 'definer volatile search_path=""'),
-  ('public.reponer_pieza(uuid,jsonb,text,text)', '5b72dbc41d90285baf8f7977b1128b69', 'definer volatile search_path=""'),
-  ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', 'b24dcc1b2364c12d10e77d11ac4f0aac', 'definer volatile search_path=""')
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)', 'df2a4bbf44daf2969a7f95df4c6a9948', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_comp_id uuid, p_opcion text, p_clabe text, p_titular text, p_banco text, p_elegido_por text, p_disponible_desde timestamp with time zone'),
+  ('public._bolsa(uuid)', 'e2cb9c11ac18a48c621f113ad7ab6fe8', 'definer stable search_path="" lenguaje=sql strict=false devuelve=TABLE(r numeric, s numeric, kp numeric, ks numeric, sr numeric, bp numeric, bs numeric) argumentos=p_pedido_id uuid'),
+  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', 'f8c023c9d52d0d117d70f18a3bf417a8', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_item_ids uuid[], p_causa text, p_motivo text'),
+  ('public._compensaciones_tope()', '7bc4bc447bf1dc3254233c40cf04e269', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos='),
+  ('public._compensar_recibido(uuid,uuid,text,boolean)', 'b2c1e0f615a297ff0047e4cada5a116e', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=uuid argumentos=p_pedido_id uuid, p_pago_id uuid, p_nota text, p_avisar boolean'),
+  ('public._comprobantes_recibido()', '45c10dd634cc41c1e1789a0c10d9597d', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos='),
+  ('public._comprobantes_recibido_cancelado()', 'd540d9b2b82af442bad763e2e1baf50a', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos='),
+  ('public._mi_pedido_cancelacion(uuid)', 'ef20ac920645d8ba589aca40eedbd25c', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid'),
+  ('public._mi_pedido_compensaciones(uuid,boolean)', '2e827147b2421b17de3cb6ce932ec532', 'definer stable search_path="" lenguaje=sql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_por_sesion boolean'),
+  ('public._pagos_cerrado_recibido()', '4b4c9d580f7abd021a9148ad5acbea1c', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos='),
+  ('public._pagos_guarda()', 'ccbaac47699e8397dcb1d042d07f10a9', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos='),
+  ('public._pedido_reactivable(uuid,uuid)', '7ba95a8c337d7f2fc51ead46d8c5bd04', 'definer stable search_path="" lenguaje=sql strict=false devuelve=boolean argumentos=p_pedido_id uuid, p_pago_id uuid'),
+  ('public._recibido_de_pago(uuid)', 'e7083e576f40be15535e4e226951dccd', 'definer stable search_path="" lenguaje=sql strict=false devuelve=numeric argumentos=p_pago_id uuid'),
+  ('public._recibido_sin_registrar(uuid)', '777d8ecc81afdee338b7a7782b2abbc8', 'definer stable search_path="" lenguaje=sql strict=false devuelve=numeric argumentos=p_pedido_id uuid'),
+  ('public._recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)', '2535af785fb1f8eb5e30b3e6203cd1c9', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_devolucion_id uuid, p_nota text, p_punto_entrega text, p_descuento numeric, p_motivo text, p_fotos text[], p_reingresar boolean'),
+  ('public._render_aviso_pedido(public.avisos)', '711d43efdb58c68929e17d018e5fdc26', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_aviso avisos'),
+  ('public._vencer_preventa(uuid,uuid)', '4db8926b85c69e1fad7a3e890378627c', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=text argumentos=p_pedido_id uuid, p_pago_id uuid'),
+  ('public.ajustar_inventario(uuid,integer,text,text)', '67ee1ad917819e80478f7480570d8cdd', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_variante_id uuid, p_delta integer, p_motivo text DEFAULT ''ajuste''::text, p_nota text DEFAULT NULL::text'),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '9a1bd4a85651d3db50326dd93c65a162', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pago_id uuid, p_comprobante_ids uuid[], p_monto_recibido numeric, p_referencia text, p_modo text DEFAULT ''surtir''::text, p_fecha_transferencia date DEFAULT NULL::date'),
+  ('public.cancelar_pedido(uuid,text)', '58172a9c0e170efcc3cd89efafe0eb48', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_motivo text'),
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', '7440903c71042f676f48838909f4a816', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_motivo text, p_destino text DEFAULT ''ofrecer_eleccion''::text, p_constancia jsonb DEFAULT NULL::jsonb, p_nota_interna text DEFAULT NULL::text'),
+  ('public.cancelar_preventa_renglones(uuid,uuid[],text,text)', '2a823bf6a55f590d81187baaf95633f0', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_item_ids uuid[], p_causa text, p_motivo text'),
+  ('public.confirmar_recibido(text,text,uuid)', '92f0ae13c59e60bb25a88c0faf1d7c97', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_numero text, p_token text, p_auth_uid uuid'),
+  ('public.liberar_reservas_vencidas()', 'e107a0968f14e0f686c2e697287fd2d0', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=integer argumentos='),
+  ('public.marcar_devolucion_recibida(uuid,text,text)', '17c885b41f100dd7607f41526a207ca5', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_devolucion_id uuid, p_nota text, p_punto_entrega text DEFAULT NULL::text'),
+  ('public.marcar_existencia_entregada(uuid)', '62883f98d918838ce6a53218e44753d0', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid'),
+  ('public.paquetes_por_volver()', '386db12e34809463fa6c609c29bf3bb3', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=TABLE(pedido_id uuid, numero text, cancelado_en timestamp with time zone, regreso_pendiente_desde timestamp with time zone, guia text, piezas integer) argumentos='),
+  ('public.rechazar_devolucion(uuid,text,text)', '9c51dbb9b0be6c5742cab8e10c3ea966', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_devolucion_id uuid, p_motivo text, p_nota text'),
+  ('public.recibir_devolucion_con_descuento(uuid,numeric,text,text[],text,text,boolean)', '11e75976445dd5f78bf9a2bf089be917', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_devolucion_id uuid, p_descuento numeric, p_motivo text, p_fotos text[], p_nota text, p_punto_entrega text DEFAULT NULL::text, p_reingresar boolean DEFAULT false'),
+  ('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])', 'ac7fab50737c731247687e53dcd2e30a', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_supuesto text, p_monto numeric, p_reclamado_en timestamp with time zone, p_nota text, p_item_ids uuid[] DEFAULT NULL::uuid[]'),
+  ('public.registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamptz,uuid)', '67ea943c6e19d4c6c7d348f6a850206b', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=uuid argumentos=p_pedido_id uuid, p_causa text, p_monto_de_pago numeric, p_opciones text[], p_nota text, p_reclamado_en timestamp with time zone DEFAULT NULL::timestamp with time zone, p_devolucion_id uuid DEFAULT NULL::uuid'),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '4df9c5924faa09fd91724858dc38b812', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=uuid argumentos=p_pedido_id uuid, p_tipo text, p_origen text, p_avisado_en timestamp with time zone, p_item_ids uuid[], p_nota text'),
+  ('public.registrar_regreso_paquete(uuid,boolean,text)', '238ff66165dbc63cb2116167c119fc78', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_volvio boolean, p_nota text'),
+  ('public.reponer_pieza(uuid,jsonb,text,text)', '5b72dbc41d90285baf8f7977b1128b69', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_devolucion_id uuid, p_piezas jsonb DEFAULT NULL::jsonb, p_guia text DEFAULT NULL::text, p_paqueteria text DEFAULT NULL::text'),
+  ('public.solicitar_devolucion(text,text,uuid,text,uuid[])', 'b24dcc1b2364c12d10e77d11ac4f0aac', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_numero text, p_token text, p_auth_uid uuid, p_codigo text, p_item_ids uuid[] DEFAULT NULL::uuid[]')
 ), reales as (
   select e.*, p.oid, md5(p.prosrc) as md5_real,
          concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
                    case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
-                   array_to_string(p.proconfig, ' ')) as atributos_reales
+                   array_to_string(p.proconfig, ' '),
+                   'lenguaje=' || (select l.lanname from pg_language l where l.oid = p.prolang),
+                   'strict=' || p.proisstrict::text,
+                   'devuelve=' || pg_get_function_result(p.oid),
+                   'argumentos=' || pg_get_function_arguments(p.oid)) as atributos_reales
     from esperadas e
     left join pg_proc p on p.oid = to_regprocedure(e.firma)
 )
@@ -1357,7 +1485,7 @@ select public.version_esquema() as version_esquema,
        coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida;
 ```
 
-**6. Invariantes del dinero (pedido confiable).** Va aquí porque la 0048 cambia la bolsa de cada pedido (la bonificación fuera, lo retenido por daño y lo recibido de un pago incompleto dentro). Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**. En la pila local salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
+**6. Invariantes del dinero (pedido confiable).** Va aquí porque la 0048 cambia la bolsa de cada pedido (la bonificación fuera, lo retenido por daño y lo recibido de un pago incompleto dentro). Corre la copia fijada `.superpowers/prod/0048/verificar/15-invariantes.sql`: el snippet vigente de la rama (la I9 lee `comprobantes.recibido`, que crea la 0048). Esperado: **vacío**. En la pila local, sin la limpieza, salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
 
 **7. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok` (lo revisa el script).
 
@@ -1762,38 +1890,42 @@ select e.firma, x.problema
 
 ```sql
 with esperadas(firma, md5, atributos) as (values
-  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)', 'b5b8d98305a08b9156960536bee54ccd', 'definer volatile search_path=""'),
-  ('public._avisame_encolar(uuid)', '330d162a7a59e14d6a4435d8151d358f', 'definer volatile search_path=""'),
-  ('public._avisame_por_inventario()', '972fb6fcc8bf9a0de3515f12694dced7', 'definer volatile search_path=""'),
-  ('public._avisame_por_producto()', 'ec153f4869f5f0fb91c0bd40e6097bfc', 'definer volatile search_path=""'),
-  ('public._avisame_por_variante()', '3b595eda6e6ac07ebefb1d4aadf77480', 'definer volatile search_path=""'),
-  ('public._bolsa_caida(uuid)', '64fd559a6467ed18acd144f64760b461', 'definer volatile search_path=""'),
-  ('public._cancelacion_clienta(uuid,timestamptz,uuid[],jsonb)', 'fd5f77f442aa4ae147711381695b1f3c', 'definer volatile search_path=""'),
-  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', '96cbf92a92c8f4530e5cbc9711629bd7', 'definer volatile search_path=""'),
-  ('public._compensar_recibido(uuid,uuid,text,boolean)', 'ac87be0de4531fbe9dafe331ae2e2821', 'definer volatile search_path=""'),
-  ('public._disparar_avisame_preventa(uuid)', '09dbf92f218eb6be358b3ea2f6996036', 'definer volatile search_path=""'),
-  ('public._mi_pedido_cancelacion(uuid)', 'ee2d73ffde9ca49209db7113059d9dc8', 'definer stable search_path=""'),
-  ('public._mi_pedido_compensaciones(uuid,boolean)', 'b61e8c27385721ed619f2153bdbf76c8', 'definer stable search_path=""'),
-  ('public._productos_fecha_con_pedidos()', '28bed0d7f3d131746308d22ad32aa735', 'invoker volatile search_path=""'),
-  ('public._render_aviso_pedido(public.avisos)', '84f2029a1bafccd6b23a448874c9b094', 'definer stable search_path=""'),
-  ('public._revertir_pena_preventa(uuid,date)', '9f24fa8d6a7ac2c04047f4b4cbc224ae', 'definer volatile search_path=""'),
-  ('public._vencer_preventa(uuid,uuid)', '4a4acb41bcd3a2fd876458f44f66a24f', 'definer volatile search_path=""'),
-  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '5cf7c6b4f39f6c1ff663dabef467a7f1', 'definer volatile search_path=""'),
-  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', '3bdd25d76064da574201e6038057f13c', 'definer volatile search_path=""'),
-  ('public.cancelar_por_clienta_panel(uuid,text,timestamptz,boolean,text,uuid[])', 'd106bf2b47ec3f6932a189697d47b216', 'definer volatile search_path=""'),
-  ('public.cancelar_solo_preventa_panel(uuid,text,timestamptz,boolean,text,numeric,text,date)', '4e2de36bcd392eabcb41960bc25d8eb5', 'definer volatile search_path=""'),
-  ('public.dar_plazo_nuevo_preventa(uuid,text,text)', '04865e8a75de8596d6732802842c282b', 'definer volatile search_path=""'),
-  ('public.descartar_oferta_retraso(uuid,text,text)', '618e21efb8abd863c859632efbb4691d', 'definer volatile search_path=""'),
-  ('public.disparar_avisos()', '625eb40d73c709fdf05c735c199874d9', 'definer volatile search_path=""'),
-  ('public.paquetes_por_volver()', '23b35aed25c95f0811be7681c6daf5ef', 'definer stable search_path=""'),
-  ('public.registrar_regreso_paquete(uuid,boolean,text)', '1273deeead5ff54fbf4a2041d2aff37d', 'definer volatile search_path=""'),
-  ('public.tareas_hoy()', '834b1668157ff71e2d5a885321a175a1', 'definer stable search_path=""'),
-  ('public.ventas_por_mes(integer)', '017fe8c59e991f8825d7e180236516bf', 'definer stable search_path=""')
+  ('public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)', 'b5b8d98305a08b9156960536bee54ccd', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_comp_id uuid, p_opcion text, p_clabe text, p_titular text, p_banco text, p_elegido_por text, p_disponible_desde timestamp with time zone'),
+  ('public._avisame_encolar(uuid)', '330d162a7a59e14d6a4435d8151d358f', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=bigint argumentos=p_avisame_id uuid'),
+  ('public._avisame_por_inventario()', '972fb6fcc8bf9a0de3515f12694dced7', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos='),
+  ('public._avisame_por_producto()', 'ec153f4869f5f0fb91c0bd40e6097bfc', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos='),
+  ('public._avisame_por_variante()', '3b595eda6e6ac07ebefb1d4aadf77480', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos='),
+  ('public._bolsa_caida(uuid)', '64fd559a6467ed18acd144f64760b461', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=TABLE(r numeric, bp numeric, bs numeric, ks numeric, rs numeric) argumentos=p_pedido_id uuid'),
+  ('public._cancelacion_clienta(uuid,timestamptz,uuid[],jsonb)', 'fd5f77f442aa4ae147711381695b1f3c', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_avisado_en timestamp with time zone, p_item_ids uuid[], p_constancia jsonb'),
+  ('public._cancelar_renglones_preventa(uuid,uuid[],text,text)', '96cbf92a92c8f4530e5cbc9711629bd7', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_item_ids uuid[], p_causa text, p_motivo text'),
+  ('public._compensar_recibido(uuid,uuid,text,boolean)', 'ac87be0de4531fbe9dafe331ae2e2821', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=uuid argumentos=p_pedido_id uuid, p_pago_id uuid, p_nota text, p_avisar boolean'),
+  ('public._disparar_avisame_preventa(uuid)', '09dbf92f218eb6be358b3ea2f6996036', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=integer argumentos=p_producto_id uuid'),
+  ('public._mi_pedido_cancelacion(uuid)', 'ee2d73ffde9ca49209db7113059d9dc8', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid'),
+  ('public._mi_pedido_compensaciones(uuid,boolean)', 'b61e8c27385721ed619f2153bdbf76c8', 'definer stable search_path="" lenguaje=sql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_por_sesion boolean'),
+  ('public._productos_fecha_con_pedidos()', '28bed0d7f3d131746308d22ad32aa735', 'invoker volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos='),
+  ('public._render_aviso_pedido(public.avisos)', '84f2029a1bafccd6b23a448874c9b094', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_aviso avisos'),
+  ('public._revertir_pena_preventa(uuid,date)', '9f24fa8d6a7ac2c04047f4b4cbc224ae', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pago_id uuid, p_fecha_transferencia date'),
+  ('public._vencer_preventa(uuid,uuid)', '4a4acb41bcd3a2fd876458f44f66a24f', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=text argumentos=p_pedido_id uuid, p_pago_id uuid'),
+  ('public.aprobar_revision(uuid,uuid[],numeric,text,text,date)', '5cf7c6b4f39f6c1ff663dabef467a7f1', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pago_id uuid, p_comprobante_ids uuid[], p_monto_recibido numeric, p_referencia text, p_modo text DEFAULT ''surtir''::text, p_fecha_transferencia date DEFAULT NULL::date'),
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', '3bdd25d76064da574201e6038057f13c', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_motivo text, p_destino text DEFAULT ''ofrecer_eleccion''::text, p_constancia jsonb DEFAULT NULL::jsonb, p_nota_interna text DEFAULT NULL::text'),
+  ('public.cancelar_por_clienta_panel(uuid,text,timestamptz,boolean,text,uuid[])', 'd106bf2b47ec3f6932a189697d47b216', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_origen text, p_avisado_en timestamp with time zone, p_telefono_coincide boolean, p_nota text, p_item_ids uuid[] DEFAULT NULL::uuid[]'),
+  ('public.cancelar_solo_preventa_panel(uuid,text,timestamptz,boolean,text,numeric,text,date)', '4e2de36bcd392eabcb41960bc25d8eb5', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_origen text, p_avisado_en timestamp with time zone, p_telefono_coincide boolean, p_nota text, p_monto_recibido numeric DEFAULT NULL::numeric, p_referencia text DEFAULT NULL::text, p_fecha_transferencia date DEFAULT NULL::date'),
+  ('public.dar_plazo_nuevo_preventa(uuid,text,text)', '04865e8a75de8596d6732802842c282b', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_causa text, p_nota text'),
+  ('public.descartar_oferta_retraso(uuid,text,text)', '618e21efb8abd863c859632efbb4691d', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_id uuid, p_motivo text, p_nota text'),
+  ('public.disparar_avisos()', '625eb40d73c709fdf05c735c199874d9', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=bigint argumentos='),
+  ('public.paquetes_por_volver()', '23b35aed25c95f0811be7681c6daf5ef', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=TABLE(pedido_id uuid, numero text, cancelado_en timestamp with time zone, regreso_pendiente_desde timestamp with time zone, guia text, piezas integer) argumentos='),
+  ('public.registrar_regreso_paquete(uuid,boolean,text)', '1273deeead5ff54fbf4a2041d2aff37d', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_volvio boolean, p_nota text'),
+  ('public.tareas_hoy()', '834b1668157ff71e2d5a885321a175a1', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos='),
+  ('public.ventas_por_mes(integer)', '017fe8c59e991f8825d7e180236516bf', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_meses integer DEFAULT 12')
 ), reales as (
   select e.*, p.oid, md5(p.prosrc) as md5_real,
          concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
                    case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
-                   array_to_string(p.proconfig, ' ')) as atributos_reales
+                   array_to_string(p.proconfig, ' '),
+                   'lenguaje=' || (select l.lanname from pg_language l where l.oid = p.prolang),
+                   'strict=' || p.proisstrict::text,
+                   'devuelve=' || pg_get_function_result(p.oid),
+                   'argumentos=' || pg_get_function_arguments(p.oid)) as atributos_reales
     from esperadas e
     left join pg_proc p on p.oid = to_regprocedure(e.firma)
 )
@@ -1812,7 +1944,7 @@ select public.version_esquema() as version_esquema,
        coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida;
 ```
 
-**5. Invariantes del dinero (pedido confiable).** Va aquí porque la 0049 cambia lo retenido por la pena (`_bolsa_caida`, `_compensar_recibido`) y la cancelación de la preventa con el saldo en revisión o ya aprobado (B5-bis T14). Corre `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`. Esperado: **vacío**. En la pila local salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
+**5. Invariantes del dinero (pedido confiable).** Va aquí porque la 0049 cambia lo retenido por la pena (`_bolsa_caida`, `_compensar_recibido`) y la cancelación de la preventa con el saldo en revisión o ya aprobado (B5-bis T14). Corre la copia fijada `.superpowers/prod/0049/verificar/14-invariantes.sql`: el snippet vigente de la rama, como en la §0048. Esperado: **vacío**. En la pila local, sin la limpieza, salen las mismas 2 filas I4 de los pedidos de ejemplo descritas en la §0045.
 
 **6. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok` (lo revisa el script).
 
@@ -2106,14 +2238,18 @@ select e.firma, x.problema
 
 ```sql
 with esperadas(firma, md5, atributos) as (values
-  ('public.baja_boletin(uuid)', 'd8a6eb559ae2a81aa143189ee58dc54e', 'definer volatile search_path=""'),
-  ('public.pendientes_aviso_privacidad(boolean)', '67912ec1336b710f82cff31f5deda8c0', 'definer stable search_path=""'),
-  ('public.suscribir_boletin(text)', 'c2d31258c7fd12776363f571a6859492', 'definer volatile search_path=""')
+  ('public.baja_boletin(uuid)', 'd8a6eb559ae2a81aa143189ee58dc54e', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=boolean argumentos=p_token uuid'),
+  ('public.pendientes_aviso_privacidad(boolean)', '67912ec1336b710f82cff31f5deda8c0', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=text[] argumentos=p_respaldo_con_datos boolean DEFAULT false'),
+  ('public.suscribir_boletin(text)', 'c2d31258c7fd12776363f571a6859492', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=text argumentos=p_email text')
 ), reales as (
   select e.*, p.oid, md5(p.prosrc) as md5_real,
          concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
                    case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
-                   array_to_string(p.proconfig, ' ')) as atributos_reales
+                   array_to_string(p.proconfig, ' '),
+                   'lenguaje=' || (select l.lanname from pg_language l where l.oid = p.prolang),
+                   'strict=' || p.proisstrict::text,
+                   'devuelve=' || pg_get_function_result(p.oid),
+                   'argumentos=' || pg_get_function_arguments(p.oid)) as atributos_reales
     from esperadas e
     left join pg_proc p on p.oid = to_regprocedure(e.firma)
 )
@@ -2257,7 +2393,7 @@ La cadena deja la tienda apagada. Esto va después, en este orden. Claude pasa e
    - los datos bancarios, las tarifas y los tiempos de entrega;
    - el país de origen de todos los productos activos.
 6. **Términos y Aviso de privacidad publicados.** El aviso dice «Vigente desde el {fecha que citan los Términos en la cláusula 15.1}». Va sin corchetes y sin la línea de las copias (§0050, «Etapa B»).
-7. **Borrar los datos de prueba,** incluidos los correos de prueba de `suscriptores`, **antes** de encender: el Anexo J de `aplicar-0036.sh encender` pide que no quede nada de demostración a la vista (productos, pedidos ni la CLABE de la semilla). Los pedidos de demostración y de prueba pueden tener que ir antes todavía, antes de la cadena: lo dice la revisión previa del script (arriba, «El script `antes-de-encender.sh`»).
+7. **Borrar los datos de prueba,** incluidos los correos de prueba de `suscriptores`, **antes** de encender: el Anexo J de `aplicar-0036.sh encender` pide que no quede nada de demostración a la vista (productos, pedidos ni la CLABE de la semilla). Los pedidos de demostración y de prueba ya se fueron antes de la cadena, con la limpieza de la revisión previa (arriba, «Limpieza de los pedidos de prueba»). Quedan sus archivos en el almacenamiento (la lectura 4 de la limpieza dice cuántos) y las cuentas de prueba, con sus puntos y su saldo a favor.
 8. **Lecturas antes de encender.** Son de solo lectura y `aplicar-0036.sh encender` las corre desde `encender-antes/`:
    - `12-aviso.sql`, `select public.pendientes_aviso_privacidad();`: debe dar `{}`.
    - `13-avisame.sql` (informativa): cuántos «Avísame» quedan por avisar al encender. No salen todos a la vez: el barrido de `disparar_avisos` corre cada 5 minutos y encola a lo más 200 por corrida (0049, B7 T0); el resto sale en las corridas siguientes.
@@ -2266,12 +2402,13 @@ La cadena deja la tienda apagada. Esto va después, en este orden. Claude pasa e
      select count(*) as avisame_al_encender from public.avisame a where a.avisado_en is null and public._avisame_comprable(a);
      ```
 
-9. **`0036_programar_avisos.sql`** (Vault), como dice el runbook de la 0036.
-10. **`bash aplicar-0036.sh encender`.**
+9. **El merge del #107 (`feat/fase8-extras`):** antes, activar Speed Insights en Vercel y las otras dos compuertas de la fase 8 (el aviso de cron-job.org y el Aviso de privacidad con la medición de visitas); después, `bash fusionar-cadena.sh 107`, que las pide con LISTO. Va antes del encendido: la tienda se enciende con la fase 8 ya publicada.
+10. **`0036_programar_avisos.sql`** (Vault): ya quedó hecho en la Etapa A (marca `0036-avisos-verificada`). Solo se repite, como dice el runbook de la 0036, si cambian los secretos de Vault.
+11. **`bash aplicar-0036.sh encender`.**
    - Exige las seis verificadas, de `0045-verificada` a `0050-verificada`, y `antes-de-encender-publicada`.
    - Además de las de la 0036, tiene estas compuertas: `productos_sin_pais`, `aviso_privacidad`, `contacto_proveedor` y `festivos`.
    - Sus copias de `0036_activar.sql` y de `invariantes_pedido_confiable.sql` (la versión de la 0048) se volvieron a fijar en B7 T10, con su sha256 en `HUELLAS` y en `ORIGEN.txt`.
-11. **Cuando el repositorio vuelva a ser privado y funcione el respaldo con datos (#83):** publicar el aviso con la línea de las copias de seguridad (§0050, D10).
+12. **Cuando el repositorio vuelva a ser privado y funcione el respaldo con datos (#83):** publicar el aviso con la línea de las copias de seguridad (§0050, D10).
 
 ---
 

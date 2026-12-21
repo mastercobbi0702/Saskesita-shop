@@ -141,7 +141,21 @@ describe.skipIf(!credencialesPresentes())("Runbook §0045 · verificación", () 
       await c.query("set local lock_timeout = '5s'");
       await c.query("alter function public.soy_personal() security invoker");
       expect((await c.query(sql)).rows).toEqual([
-        { firma: "public.soy_personal()", problema: 'otros atributos: invoker stable search_path=""' },
+        {
+          firma: "public.soy_personal()",
+          problema: 'otros atributos: invoker stable search_path="" lenguaje=sql strict=false devuelve=boolean argumentos=',
+        },
+      ]);
+    });
+    // B7-bis T9: los atributos traen también el lenguaje, strict, lo que devuelve y los argumentos.
+    await enTransaccion(async (c) => {
+      await c.query("set local lock_timeout = '5s'");
+      await c.query("alter function public.soy_personal() strict");
+      expect((await c.query(sql)).rows).toEqual([
+        {
+          firma: "public.soy_personal()",
+          problema: 'otros atributos: definer stable search_path="" lenguaje=sql strict=true devuelve=boolean argumentos=',
+        },
       ]);
     });
   });

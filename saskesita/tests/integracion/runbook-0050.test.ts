@@ -247,6 +247,83 @@ describe("Runbook §0050 y runbook del encendido · texto", () => {
       expect(texto).not.toContain("de golpe");
     }
   });
+
+  // B7-bis T9: antes de encender va el merge del #107, y los avisos programados ya quedaron en la Etapa A.
+  it("Etapa B: el merge del #107 (con Speed Insights antes) va antes de encender; 0036_programar_avisos ya está hecho", () => {
+    const desde = RUNBOOK.indexOf("## Etapa B · lo que falta para encender");
+    const s = RUNBOOK.slice(desde, RUNBOOK.indexOf("\n## ", desde + 1));
+    const merge = s.indexOf("`bash fusionar-cadena.sh 107`");
+    expect(merge, "falta el merge del #107").toBeGreaterThan(0);
+    expect(merge).toBeLessThan(s.indexOf("`bash aplicar-0036.sh encender`"));
+    const parrafo = s.slice(s.lastIndexOf("\n", merge), s.indexOf("\n", merge + 1));
+    expect(parrafo).toContain("Speed Insights");
+    const avisos = s.slice(s.indexOf("`0036_programar_avisos.sql`"));
+    expect(avisos.slice(0, avisos.indexOf("\n"))).toContain("`0036-avisos-verificada`");
+    expect(avisos.slice(0, avisos.indexOf("\n"))).toContain("Etapa A");
+  });
+
+  // B7-bis T9: la revisión previa completa, los pedidos y su limpieza (fuera del repositorio, en
+  // .superpowers/scripts/; la guía es la que dice qué hacen).
+  it("la guía explica la revisión previa completa, la lista de pedidos y su limpieza", () => {
+    const s = RUNBOOK.slice(RUNBOOK.indexOf("## El script `antes-de-encender.sh`"), RUNBOOK.indexOf("## §0045"));
+    for (const t of [
+      "`.superpowers/prod/antes-de-encender/revision-previa/`",
+      "ninguna migración de la cadena todavía pendiente",
+      "los tres CHECK",
+      "`compensaciones_descarte_motivo_check`",
+      "número, estado, fecha y total",
+      "nunca el correo, el teléfono, el nombre ni la dirección",
+      "`limpiar-pedidos.sh`",
+      "«BORRAR <n>»",
+      "`.superpowers/prod/limpiar-pedidos/`",
+      "`TRUNCATE … CASCADE`",
+      "`trg_impedir_borrado_*`",
+      "`stock_reservado`",
+      "## Limpieza de los pedidos de prueba",
+      "puntos canjeados",
+    ])
+      expect(s, t).toContain(t);
+    // La decisión de los pedidos ya no queda pendiente: la toma el script con «BORRAR <n>».
+    expect(s).not.toContain("lo decide el usuario con Claude");
+    expect(s).not.toContain("resolver-pedidos-de-demostracion.sql");
+    // Las lecturas de la limpieza traen su consulta (cadena/lecturas.mjs las copia a prod/limpiar-pedidos/).
+    const l = s.slice(s.indexOf("## Limpieza de los pedidos de prueba"));
+    for (const marca of [
+      "**a) Los pedidos.**",
+      "**b) Lo que cuelga de ellos.**",
+      "**1. Sin pedidos ni nada que cuelgue de ellos.**",
+      "**2. `stock_reservado` cuadrado.**",
+      "**3. Ningún candado colgado.**",
+      "**4. Lo que queda para la Etapa B.**",
+    ]) {
+      const i = l.indexOf(marca);
+      expect(i, marca).toBeGreaterThan(0);
+      expect(/```sql\n[\s\S]*?```/.exec(l.slice(i)), marca).not.toBeNull();
+    }
+    // La lista de pedidos no trae datos personales.
+    const lista = /```sql\n([\s\S]*?)```/.exec(l.slice(l.indexOf("**a) Los pedidos.**")))![1];
+    for (const campo of ["email", "telefono", "nombre", "direccion"]) expect(lista).not.toContain(campo);
+  });
+
+  // B7-bis T9: qué copia del snippet de invariantes vale en cada sección, y las filas I4 sin darlas por hechas.
+  it("§0045 a §0047: la versión del snippet de invariantes es la copia fijada de prod/, y las filas I4 no se dan por hechas", () => {
+    const seccion = (id: string) => {
+      const d = RUNBOOK.indexOf(`## §${id}`);
+      return RUNBOOK.slice(d, RUNBOOK.indexOf("\n## ", d + 1));
+    };
+    for (const [id, copia] of [
+      ["0045", ".superpowers/prod/0045/verificar/16-invariantes.sql"],
+      ["0046", ".superpowers/prod/0046/verificar/16-invariantes.sql"],
+      ["0047", ".superpowers/prod/0047/verificar/17-invariantes.sql"],
+    ]) {
+      const s = seccion(id);
+      const inv = s.slice(s.indexOf("Invariantes del dinero"));
+      expect(inv.slice(0, inv.indexOf("\n\n**")), id).toContain(`\`${copia}\``);
+    }
+    const s0045 = seccion("0045");
+    expect(s0045).toContain("2026-12-12");
+    expect(s0045).not.toContain("Producción tiene esos mismos pedidos de demostración");
+  });
 });
 
 describe.skipIf(!credencialesPresentes())(
@@ -415,7 +492,7 @@ describe.skipIf(!credencialesPresentes())(
         expect((await c.query(sql)).rows).toContainEqual({
           firma: "public.baja_boletin(uuid)",
           problema: expect.stringMatching(
-            /^otros atributos: (definer|invoker) (immutable|stable|volatile) search_path=public$/,
+            /^otros atributos: (definer|invoker) (immutable|stable|volatile) search_path=public lenguaje=(sql|plpgsql) strict=false devuelve=\S.* argumentos=.*$/,
           ),
         });
       });

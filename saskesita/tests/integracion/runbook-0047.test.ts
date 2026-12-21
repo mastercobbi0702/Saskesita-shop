@@ -288,7 +288,7 @@ describe.skipIf(!credencialesPresentes())(
         expect((await c.query(sql)).rows).toContainEqual({
           firma: "public._pago_sin_subida(uuid)",
           problema: expect.stringMatching(
-            /^otros atributos: (definer|invoker) (immutable|stable|volatile) search_path=public$/,
+            /^otros atributos: (definer|invoker) (immutable|stable|volatile) search_path=public lenguaje=(sql|plpgsql) strict=false devuelve=\S.* argumentos=.*$/,
           ),
         });
       });
