@@ -98,13 +98,30 @@ async function entrar(browser: Browser, quien: UsuarioPrueba): Promise<Page> {
   return p;
 }
 
-/** Cuántas escrituras de `pedidos` esperan un candado de fila (las de PostgREST). */
-async function esperandoCandado(): Promise<number> {
+/**
+ * Cuántas conexiones esperan, directa o indirectamente, a la conexión `pid` (la que tiene tomada la
+ * fila de ESTA prueba). La segunda escritura espera a la primera (el candado de la tupla), no a
+ * `pid`: por eso se sigue la cadena. Solo cuenta lo de esta prueba, aunque otras corran a la vez.
+ */
+async function esperandoA(pid: number): Promise<number> {
   const [r] = await consultaPg<{ n: number }>(
-    `select count(*)::int as n from pg_stat_activity
-      where wait_event_type = 'Lock' and query ilike '%update "public"."pedidos"%'`,
+    `with recursive w as (
+       select pid from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))
+       union
+       select a.pid from pg_stat_activity a join w on w.pid = any(pg_blocking_pids(a.pid))
+     )
+     select count(*)::int as n from w`,
+    [pid],
   );
   return r.n;
+}
+
+/** Toma la fila del pedido en una transacción abierta y devuelve el pid de esa conexión. */
+async function tomarFila(candado: Client, pedidoId: string): Promise<number> {
+  await candado.query("begin");
+  await candado.query("select id from public.pedidos where id = $1 for update", [pedidoId]);
+  const { rows } = await candado.query<{ pid: number }>("select pg_backend_pid() as pid");
+  return rows[0].pid;
 }
 
 test.describe("E2E · B7-bis T7: el panel de pedidos de la pantalla a la base", () => {
@@ -410,6 +427,19 @@ test.describe("E2E · B7-bis T7: el panel de pedidos de la pantalla a la base", 
     }
     const acciones = (pg: Page) => pg.locator("section").filter({ has: pg.getByRole("heading", { name: "Acciones" }) });
 
+    /**
+     * Pulsa el botón y espera «Procesando…»: un clic antes de que la pantalla hidrate no hace nada,
+     * así que se repite hasta que la acción sale (y se queda esperando la fila tomada).
+     */
+    async function pulsarYEsperar(pg: Page, nombre: string): Promise<void> {
+      const boton = acciones(pg).getByRole("button", { name: nombre });
+      const procesando = acciones(pg).getByRole("status").filter({ hasText: "Procesando…" });
+      await expect(async () => {
+        if (!(await procesando.isVisible())) await boton.click({ timeout: 2_000 });
+        await expect(procesando).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
+    }
+
     test("con la pantalla vieja: el cambio que ya no cabe dice que el pedido cambió y no toca nada", async ({
       page,
       browser,
@@ -449,13 +479,11 @@ test.describe("E2E · B7-bis T7: el panel de pedidos de la pantalla a la base", 
       try {
         const p = await enviadoEnDosPantallas(page, otra);
         // La fila queda tomada para que las dos escrituras lleguen juntas: las dos leyeron «enviado».
-        await candado.query("begin");
-        await candado.query("select id from public.pedidos where id = $1 for update", [p.id]);
-        const antes = await esperandoCandado();
-        await acciones(otra).getByRole("button", { name: "→ Entregado" }).click();
-        await expect.poll(esperandoCandado, { timeout: 10_000 }).toBe(antes + 1);
-        await acciones(page).getByRole("button", { name: "→ En reparto" }).click();
-        await expect.poll(esperandoCandado, { timeout: 10_000 }).toBe(antes + 2);
+        const pid = await tomarFila(candado, p.id);
+        await pulsarYEsperar(otra, "→ Entregado");
+        await expect.poll(() => esperandoA(pid), { timeout: 10_000 }).toBe(1);
+        await pulsarYEsperar(page, "→ En reparto");
+        await expect.poll(() => esperandoA(pid), { timeout: 10_000 }).toBe(2);
         await candado.query("rollback");
 
         // La que llegó primero lo entrega; la otra no lo regresa a «en reparto».
@@ -507,13 +535,11 @@ test.describe("E2E · B7-bis T7: el panel de pedidos de la pantalla a la base", 
         await capturarGuia(page, /Correos de México/, `${MARCA}-GB`);
 
         // Las dos leyeron «pagado»; la fila queda tomada para que las dos escrituras lleguen juntas.
-        await candado.query("begin");
-        await candado.query("select id from public.pedidos where id = $1 for update", [p.id]);
-        const antes = await esperandoCandado();
-        await acciones(otra).getByRole("button", { name: "✓ Marcar como enviado" }).click();
-        await expect.poll(esperandoCandado, { timeout: 10_000 }).toBe(antes + 1);
-        await acciones(page).getByRole("button", { name: "✓ Marcar como enviado" }).click();
-        await expect.poll(esperandoCandado, { timeout: 10_000 }).toBe(antes + 2);
+        const pid = await tomarFila(candado, p.id);
+        await pulsarYEsperar(otra, "✓ Marcar como enviado");
+        await expect.poll(() => esperandoA(pid), { timeout: 10_000 }).toBe(1);
+        await pulsarYEsperar(page, "✓ Marcar como enviado");
+        await expect.poll(() => esperandoA(pid), { timeout: 10_000 }).toBe(2);
         await candado.query("rollback");
 
         // La que llegó primero lo marca enviado con su guía; la otra no la sobrescribe y se entera.

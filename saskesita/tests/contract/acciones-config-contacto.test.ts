@@ -69,6 +69,16 @@ describe("guardarConfigAction · contacto", () => {
     );
   });
 
+  it("el WhatsApp con el 1 de celular (+52 1 y los 10 dígitos) se guarda, como el teléfono de la compra", async () => {
+    // Misma regla que telefonoMx (src/lib/validacion.ts) y crear_pedido (0046): 52 o 521 delante.
+    const upsert = sesion();
+    expect(await guardarConfigAction("contacto", { ...CONTACTO, whatsapp: "+52 1 744 000 1122" })).toEqual({ ok: true });
+    expect(upsert).toHaveBeenCalledWith(
+      { clave: "contacto", valor: { ...CONTACTO, whatsapp: "+52 1 744 000 1122" } },
+      { onConflict: "clave" },
+    );
+  });
+
   it("un correo sin arroba, sin dominio o con espacios no se guarda", async () => {
     const upsert = sesion();
     for (const email of ["hola.saskesita.test", "hola@saskesita", "ho la@saskesita.test", "@saskesita.test"]) {
@@ -79,7 +89,16 @@ describe("guardarConfigAction · contacto", () => {
 
   it("un WhatsApp sin la lada 52, con dígitos de más o de menos, o con letras no se guarda", async () => {
     const upsert = sesion();
-    for (const whatsapp of ["744 000 1122", "+52 744 000 112", "+52 744 000 11223", "+52 744 OOO 1122", "+1 744 000 1122", "+52 044 000 1122"]) {
+    for (const whatsapp of [
+      "744 000 1122",
+      "+52 744 000 112",
+      "+52 744 000 11223",
+      "+52 744 OOO 1122",
+      "+1 744 000 1122",
+      "+52 044 000 1122",
+      "+52 1 744 000 112",
+      "+52 1 044 000 1122",
+    ]) {
       expect(await guardarConfigAction("contacto", { ...CONTACTO, whatsapp }), whatsapp).toEqual({
         ok: false,
         error: ERROR_WHATSAPP,
