@@ -15,8 +15,9 @@ import type { EstadoPedido, EstadoProducto } from "@/types/database";
  * Supabase (PostgREST) no expone agregaciones arbitrarias, así que aquí se
  * traen las columnas necesarias y se agregan en memoria. Para el volumen de
  * una tienda pequeña es más que suficiente y mantiene el tipado estricto.
- * B7 T6 (M7): todas las lecturas van por páginas de 1000 (`leerTodas`) y las
- * sumas son funciones puras (`agregarVentas`, `agregarTopProductos`).
+ * B7 T6 (M7): todas las lecturas van por páginas de 1000 (`leerTodas`, por
+ * clave desde la corrida de cierre de B7-bis) y las sumas son funciones puras
+ * (`agregarVentas`, `agregarTopProductos`).
  */
 
 // Umbral de stock que se considera "bajo" en el inventario (≤ este valor).
@@ -55,23 +56,33 @@ const ESTADOS_PEDIDO: EstadoPedido[] = [
 /** Filas por vuelta: el `max_rows` de PostgREST en Supabase. */
 export const PAGINA_REPORTES = 1000;
 
-type Pagina<T> = (desde: number, hasta: number) => PromiseLike<{ data: T[] | null; error: unknown }>;
+/** Una vuelta: hasta 1000 filas ordenadas por la clave, las que siguen a `despues` (`null`: desde el principio). */
+type Pagina<T> = (despues: string | null) => PromiseLike<{ data: T[] | null; error: unknown }>;
 
 /**
- * Trae TODAS las filas de una consulta en vueltas de 1000 con `.range()`.
- * PostgREST corta cada respuesta en `max_rows` (1000) sin avisar: con más de
- * 1000 renglones las sumas de Reportes salían cortas. Se pide hasta que una
- * página llega vacía (así tampoco importa si el servidor corta antes de 1000);
- * la consulta debe llevar un orden estable. `null` si alguna vuelta falla: nunca
- * una suma a medias.
+ * Trae TODAS las filas de una consulta en vueltas de 1000. PostgREST corta cada
+ * respuesta en `max_rows` (1000) sin avisar: con más de 1000 renglones las sumas
+ * de Reportes salían cortas. Se pide hasta que una página llega vacía (así
+ * tampoco importa si el servidor corta antes de 1000).
+ *
+ * Corrida de cierre de B7-bis: cada vuelta pide lo que sigue a la última `clave`
+ * leída (`.gt(clave, despues).order(clave)`), ya no «del renglón 1000 en
+ * adelante» con `.range()`: si entre dos vueltas entraba una compra o se borraba
+ * un pedido antes de ese punto, la lista se recorría y un renglón se contaba dos
+ * veces o se saltaba. La clave debe ser única y venir en cada fila. `null` si
+ * alguna vuelta falla o llega sin su clave: nunca una suma a medias.
  */
-export async function leerTodas<T>(pagina: Pagina<T>): Promise<T[] | null> {
+export async function leerTodas<T>(clave: keyof T & string, pagina: Pagina<T>): Promise<T[] | null> {
   const filas: T[] = [];
+  let despues: string | null = null;
   for (;;) {
-    const { data, error } = await pagina(filas.length, filas.length + PAGINA_REPORTES - 1);
+    const { data, error } = await pagina(despues);
     if (error || !data) return null;
     if (data.length === 0) return filas;
     filas.push(...data);
+    const ultima = data[data.length - 1][clave];
+    if (typeof ultima !== "string") return null;
+    despues = ultima;
   }
 }
 
@@ -255,32 +266,29 @@ export async function reporteVentas(): Promise<ReporteVentas | null> {
   const supabase = await createClient();
 
   const [pedidos, renglones, compensaciones] = await Promise.all([
-    leerTodas<PedidoVentaRow>((desde, hasta) =>
-      supabase
+    leerTodas<PedidoVentaRow>("id", (despues) => {
+      const q = supabase
         .from("pedidos")
         .select("id, estado, subtotal, descuento, envio_costo")
-        .in("estado", ESTADOS_VENTA)
-        .order("id")
-        .range(desde, hasta),
-    ),
-    leerTodas<RenglonVentaRow>((desde, hasta) =>
-      supabase
+        .in("estado", ESTADOS_VENTA);
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
+    leerTodas<RenglonVentaRow & { id: string }>("id", (despues) => {
+      const q = supabase
         .from("pedido_items")
-        .select("pedido_id, es_preventa, precio_unitario, cantidad, cancelado_en, pedidos!inner(estado)")
+        .select("id, pedido_id, es_preventa, precio_unitario, cantidad, cancelado_en, pedidos!inner(estado)")
         .in("pedidos.estado", ESTADOS_VENTA)
-        .is("cancelado_en", null)
-        .order("id")
-        .range(desde, hasta),
-    ),
-    leerTodas<CompensacionVentaRow>((desde, hasta) =>
-      supabase
+        .is("cancelado_en", null);
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
+    leerTodas<CompensacionVentaRow & { id: string }>("id", (despues) => {
+      const q = supabase
         .from("compensaciones")
-        .select("pedido_id, causa, estado, monto_de_pago, monto_de_saldo")
+        .select("id, pedido_id, causa, estado, monto_de_pago, monto_de_saldo")
         .in("causa", CAUSAS_DEVUELTO)
-        .in("estado", ESTADOS_DEVUELTO)
-        .order("id")
-        .range(desde, hasta),
-    ),
+        .in("estado", ESTADOS_DEVUELTO);
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
   ]);
 
   if (!pedidos || !renglones || !compensaciones) return null;
@@ -358,22 +366,23 @@ export async function reporteProductos(): Promise<ReporteProductos | null> {
   const supabase = await createClient();
 
   const [productosRes, inventarioRes, itemsRes] = await Promise.all([
-    leerTodas<ProductoEstadoRow>((desde, hasta) =>
-      supabase.from("productos").select("estado").order("id").range(desde, hasta),
-    ),
-    leerTodas<{ stock_actual: number }>((desde, hasta) =>
-      supabase.from("inventario").select("stock_actual").order("variante_id").range(desde, hasta),
-    ),
+    leerTodas<ProductoEstadoRow & { id: string }>("id", (despues) => {
+      const q = supabase.from("productos").select("id, estado");
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
+    leerTodas<{ variante_id: string; stock_actual: number }>("variante_id", (despues) => {
+      const q = supabase.from("inventario").select("variante_id, stock_actual");
+      return (despues === null ? q : q.gt("variante_id", despues)).order("variante_id").limit(PAGINA_REPORTES);
+    }),
     // Solo los renglones de pedidos vendidos (la base filtra; agregarTopProductos lo vuelve a revisar).
-    leerTodas<PedidoItemVendidoRow>((desde, hasta) =>
-      supabase
+    leerTodas<PedidoItemVendidoRow & { id: string }>("id", (despues) => {
+      const q = supabase
         .from("pedido_items")
-        .select("producto_nombre, cantidad, cancelado_en, pedidos!inner(estado)")
+        .select("id, producto_nombre, cantidad, cancelado_en, pedidos!inner(estado)")
         .in("pedidos.estado", ESTADOS_VENTA)
-        .is("cancelado_en", null)
-        .order("id")
-        .range(desde, hasta),
-    ),
+        .is("cancelado_en", null);
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
   ]);
 
   if (!productosRes || !inventarioRes || !itemsRes) return null;
@@ -432,9 +441,10 @@ function estadosPedidoVacio(): Record<EstadoPedido, number> {
 export async function reportePedidos(): Promise<ReportePedidos | null> {
   const supabase = await createClient();
 
-  const filas = await leerTodas<PedidoEstadoRow>((desde, hasta) =>
-    supabase.from("pedidos").select("estado").order("id").range(desde, hasta),
-  );
+  const filas = await leerTodas<PedidoEstadoRow & { id: string }>("id", (despues) => {
+    const q = supabase.from("pedidos").select("id, estado");
+    return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+  });
 
   if (!filas) return null;
   const pedidosPorEstado = estadosPedidoVacio();
@@ -468,12 +478,14 @@ export async function reporteClientes(): Promise<ReporteClientes | null> {
   const supabase = await createClient();
 
   const [clientesRes, pedidosRes] = await Promise.all([
-    leerTodas<{ id: string }>((desde, hasta) =>
-      supabase.from("clientes").select("id").order("id").range(desde, hasta),
-    ),
-    leerTodas<{ cliente_id: string | null }>((desde, hasta) =>
-      supabase.from("pedidos").select("cliente_id").not("cliente_id", "is", null).order("id").range(desde, hasta),
-    ),
+    leerTodas<{ id: string }>("id", (despues) => {
+      const q = supabase.from("clientes").select("id");
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
+    leerTodas<{ id: string; cliente_id: string | null }>("id", (despues) => {
+      const q = supabase.from("pedidos").select("id, cliente_id").not("cliente_id", "is", null);
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
   ]);
 
   if (!clientesRes || !pedidosRes) return null;

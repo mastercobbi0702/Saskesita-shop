@@ -8,41 +8,77 @@
  *    «Ventas por mes»); «Total vendido» = productos + envío − reclamaciones; lo devuelto va aparte y
  *    no se suma (cancelar un pedido que nunca se vendió no mueve el total); si una vuelta falla, el
  *    reporte es null (la página lo dice), nunca $0.00;
- *  - las lecturas van por páginas de 1000 con `.range()`: PostgREST corta cada
- *    respuesta en `max_rows` (1000) sin avisar, y con más de 1000 renglones las
- *    cifras salían cortas.
+ *  - las lecturas van por páginas de 1000: PostgREST corta cada respuesta en
+ *    `max_rows` (1000) sin avisar, y con más de 1000 renglones las cifras salían
+ *    cortas;
+ *  - corrida de cierre de B7-bis: cada vuelta pide lo que sigue a la última clave
+ *    leída (antes `.range()`): una compra que entraba o un pedido que se borraba
+ *    entre dos vueltas hacía que un renglón se contara dos veces o se saltara.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EstadoPedido } from "@/types/database";
 
-// Cliente falso con el corte de PostgREST: cada respuesta trae a lo más 1000 filas.
+// Cliente falso con lo que hace PostgREST: solo las columnas pedidas, en el orden de `.order()`,
+// filtradas por `.gt()` y cortadas en `max_rows` (1000) sin avisar.
 const MAX_ROWS = 1000;
 const datos: Record<string, Record<string, unknown>[]> = {};
-const rangos: Record<string, [number, number][]> = {};
+/** Cada vuelta por tabla, con la clave tras la que pidió (`null`: la primera). */
+const vueltas: Record<string, (string | null)[]> = {};
 /** B7-bis T1 (5a): la tabla cuya vuelta `n` (desde 0) falla. */
 const fallas: Record<string, number> = {};
+/** Corrida de cierre de B7-bis: lo que cambia en la tabla justo después de su primera vuelta. */
+const trasLaPrimera: Record<string, () => void> = {};
+
+// Las filas escritas sin clave reciben una en el orden en que se escribieron.
+const conClave = (filas: Record<string, unknown>[]): Record<string, unknown>[] =>
+  filas.map((f, i) => ({ id: `k${String(i).padStart(5, "0")}`, variante_id: `k${String(i).padStart(5, "0")}`, ...f }));
 
 function clienteFalso() {
   return {
     from(tabla: string) {
-      let rango: [number, number] | null = null;
+      let columnas: string[] | null = null;
+      let orden: string | null = null;
+      let despues: [string, string] | null = null;
+      let limite = Infinity;
       const q: Record<string, unknown> = {
         then: (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => {
-          const filas = datos[tabla] ?? [];
-          if (fallas[tabla] !== undefined && (rangos[tabla]?.length ?? 1) - 1 === fallas[tabla])
+          const n = (vueltas[tabla] ??= []).push(despues?.[1] ?? null) - 1;
+          if (fallas[tabla] === n)
             return Promise.resolve({ data: null, error: { message: "se cayó la conexión" } }).then(ok, ko);
-          const [desde, hasta] = rango ?? [0, filas.length - 1];
-          const pagina = filas.slice(desde, Math.min(hasta + 1, desde + MAX_ROWS));
+          let filas = conClave(datos[tabla] ?? []);
+          if (orden) {
+            const c = orden;
+            filas = [...filas].sort((a, b) => (String(a[c]) < String(b[c]) ? -1 : String(a[c]) > String(b[c]) ? 1 : 0));
+          }
+          if (despues) {
+            const [c, v] = despues;
+            filas = filas.filter((f) => String(f[c]) > v);
+          }
+          const pagina = filas
+            .slice(0, Math.min(limite, MAX_ROWS))
+            .map((f) => (columnas ? Object.fromEntries(columnas.map((c) => [c, f[c]])) : f));
+          if (n === 0) trasLaPrimera[tabla]?.();
           return Promise.resolve({ data: pagina, error: null }).then(ok, ko);
         },
-        range: (desde: number, hasta: number) => {
-          rango = [desde, hasta];
-          (rangos[tabla] ??= []).push([desde, hasta]);
+        select: (sel: string) => {
+          columnas = sel.split(",").map((c) => c.trim().split(/[!(]/)[0]);
+          return q;
+        },
+        order: (c: string) => {
+          orden = c;
+          return q;
+        },
+        gt: (c: string, v: string) => {
+          despues = [c, v];
+          return q;
+        },
+        limit: (n: number) => {
+          limite = n;
           return q;
         },
       };
       // Los filtros los aplica la base; aquí no importan (las funciones puras vuelven a filtrar).
-      for (const m of ["select", "order", "in", "eq", "neq", "is", "not"]) q[m] = () => q;
+      for (const m of ["in", "eq", "neq", "is", "not"]) q[m] = () => q;
       return q;
     },
   };
@@ -50,14 +86,15 @@ function clienteFalso() {
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => clienteFalso() }));
 
-const { agregarTopProductos, agregarVentas, reporteClientes, reportePedidos, reporteProductos, reporteVentas } =
+const { agregarTopProductos, agregarVentas, leerTodas, reporteClientes, reportePedidos, reporteProductos, reporteVentas } =
   await import("@/lib/datos/reportes-admin");
 const { ESPERADO_FX07, PEDIDOS_FX07, filasFx07 } = await import("../helpers/reportes-fx07");
 
 beforeEach(() => {
   for (const k of Object.keys(datos)) delete datos[k];
-  for (const k of Object.keys(rangos)) delete rangos[k];
+  for (const k of Object.keys(vueltas)) delete vueltas[k];
   for (const k of Object.keys(fallas)) delete fallas[k];
+  for (const k of Object.keys(trasLaPrimera)) delete trasLaPrimera[k];
 });
 
 const renglon = (producto_nombre: string, cantidad: number, estado: EstadoPedido, cancelado_en: string | null = null) => ({
@@ -215,12 +252,8 @@ describe("lecturas por páginas de 1000", () => {
     const esperado = datos.pedidos.reduce((s, p) => s + Math.round(Number(p.subtotal) * 100), 0) / 100;
     expect(v.productos).toBe(esperado);
     expect(v.envio).toBe(1172 * 100);
-    expect(rangos.pedidos.slice(0, 3)).toEqual([
-      [0, 999],
-      [1000, 1999],
-      [2000, 2999],
-    ]);
-    expect(rangos.pedido_items.length).toBeGreaterThanOrEqual(3);
+    expect(vueltas.pedidos).toHaveLength(4); // 1000 + 1000 + 345 + la vuelta vacía
+    expect(vueltas.pedido_items).toHaveLength(4);
   });
 
   it("con 2345 renglones vendidos, el top suma todas sus piezas", async () => {
@@ -232,7 +265,7 @@ describe("lecturas por páginas de 1000", () => {
       { nombre: "Nezuko", unidades: 1876 },
       { nombre: "Gojo", unidades: 469 },
     ]);
-    expect(rangos.pedido_items.length).toBeGreaterThanOrEqual(3);
+    expect(vueltas.pedido_items).toHaveLength(4);
   });
 
   it("con más de 1000 productos y variantes, cuenta todos los estados y todas las piezas", async () => {
@@ -244,5 +277,42 @@ describe("lecturas por páginas de 1000", () => {
     expect(r.productosPorEstado).toEqual({ activo: 1200, borrador: 300, inactivo: 0 });
     expect(r.piezasTotales).toBe(10 * 1 + 1490 * 5);
     expect(r.variantesStockBajo).toBe(10);
+  });
+});
+
+describe("lecturas por clave: lo que entra o sale entre vuelta y vuelta (corrida de cierre de B7-bis)", () => {
+  // Con `.range()` la segunda vuelta pedía «del renglón 1000 en adelante»: si entre las dos vueltas
+  // entraba una compra (o se borraba un pedido) antes de ese punto, la lista se recorría y un renglón
+  // se contaba dos veces (o se saltaba). La corrida de cierre lo vio: el top dio 10510 piezas en vez
+  // de 10500 mientras otra suite creaba pedidos. Ahora cada vuelta pide lo que sigue a la última clave.
+  const gojos = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ id: `r${String(i).padStart(5, "0")}`, ...renglon("Gojo", 1, "pagado") }));
+
+  beforeEach(() => {
+    datos.productos = [];
+    datos.inventario = [];
+    datos.pedido_items = gojos(1500);
+  });
+
+  it("una compra que entra entre dos vueltas no hace que otro renglón se cuente dos veces", async () => {
+    trasLaPrimera.pedido_items = () => datos.pedido_items.push({ id: "r00499-nuevo", ...renglon("Gojo", 1, "pagado") });
+    const r = (await reporteProductos())!;
+    expect(r.topProductos).toEqual([{ nombre: "Gojo", unidades: 1500 }]);
+  });
+
+  it("un renglón que se borra entre dos vueltas no hace que otro se salte", async () => {
+    trasLaPrimera.pedido_items = () => void datos.pedido_items.splice(10, 1);
+    const r = (await reporteProductos())!;
+    expect(r.topProductos).toEqual([{ nombre: "Gojo", unidades: 1500 }]);
+  });
+
+  it("cada vuelta pide lo que sigue a la última clave que leyó", async () => {
+    await reporteProductos();
+    expect(vueltas.pedido_items).toEqual([null, "r00999", "r01499"]);
+  });
+
+  it("si una vuelta llega sin su clave, no hay cómo seguir: null, nunca una suma a medias", async () => {
+    const sinClave = await leerTodas<{ id?: string }>("id", async () => ({ data: [{}], error: null }));
+    expect(sinClave).toBeNull();
   });
 });
