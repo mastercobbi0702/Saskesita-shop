@@ -37,9 +37,10 @@ test("«Total vendido» = productos + envío − reclamaciones, y «Devuelto» v
   const m = total.pie.match(/^Productos (\$[\d,]+\.\d{2}) · Envío (\$[\d,]+\.\d{2})(?: · Reclamaciones (−\$[\d,]+\.\d{2}))?$/);
   expect(m, `pie de «Total vendido»: ${total.pie}`).not.toBeNull();
   expect(aCentavos(m![1]) + aCentavos(m![2]) - (m![3] ? aCentavos(m![3]) : 0)).toBe(aCentavos(total.valor));
-  const devuelto = await tarjeta(page, "Devuelto");
+  // Revisión de T1 (ronda 2): también lo que falta transferir o elegir (ESTADOS_DEVUELTO).
+  const devuelto = await tarjeta(page, "Devuelto o por devolver");
   expect(devuelto.valor).toMatch(/^\$[\d,]+\.\d{2}$/);
-  expect(devuelto.pie).toBe("Reembolsos y saldo a favor de cualquier pedido; no se suma al total");
+  expect(devuelto.pie).toBe("Reembolsos y saldo a favor de cualquier pedido, ya dados o pendientes; no se suma al total");
   await expect(page.getByRole("main").getByText("Neto", { exact: true })).toHaveCount(0);
   // Ningún reporte se quedó sin cargar (las «Alertas del panel» del layout son otra cosa).
   await expect(page.getByRole("main").getByRole("alert").filter({ hasText: "No se pudieron cargar" })).toHaveCount(0);

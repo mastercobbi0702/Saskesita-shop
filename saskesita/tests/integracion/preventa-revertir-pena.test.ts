@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { conComprobante, rpcComoPersonal, rpcServidor } from "../helpers/pedido-confiable";
+import { conComprobante, enTransaccion, rpcComoPersonal, rpcServidor } from "../helpers/pedido-confiable";
 import { compensacionesDe, pedidoDe, rondaDe, sql, type Fila } from "../helpers/pedido-y-pago";
 import {
   codigoDe,
@@ -358,6 +358,36 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
       const y = await vencida();
       expect(await revertir(y.pago, fechaCentro(0))).toMatchObject({ revertida: false, resultado: "tardio" });
       expect((await miPedido(y.p)).preventa_vencida).toMatchObject({ regla: "retener", adelantado: 500 });
+    });
+
+    // Revisión de T1 (ronda 2): la regla aplicada salía solo del aviso `vencida:`, y mantenimiento_diario
+    // (0046) borra los avisos enviados hace más de 180 días (aviso de privacidad §5: «Registro de los
+    // correos que te mandamos: 180 días»). Sin el aviso, «Mi pedido» decía «Lo que pagaste ($X) ya está
+    // en tu saldo a favor. No caduca.» aunque se aplicó la pena. Ahora sale de lo que no se purga.
+    it("sin el aviso del vencimiento (mantenimiento_diario lo borra a los 180 días): sigue la regla que se aplicó", async () => {
+      const con = await vencida();
+      const sin = await vencida({ pena: false });
+      const claves = [`vencida:${con.p.id}`, `vencida:${sin.p.id}`];
+      const tras = await enTransaccion(async (c) => {
+        await c.query("update public.avisos set enviado_en = now() - interval '200 days' where clave_idem = any($1)", [
+          claves,
+        ]);
+        await c.query("select public.mantenimiento_diario()");
+        const { rows } = await c.query<{ n: number }>(
+          "select count(*)::int as n from public.avisos where clave_idem = any($1)",
+          [claves],
+        );
+        expect(rows[0].n, "mantenimiento_diario borró los dos avisos del vencimiento").toBe(0);
+        const regla = async (p: PedidoPreventa) =>
+          (
+            await c.query<{ r: string | null }>(
+              "select public.mi_pedido($1, $2, null) #>> '{preventa_vencida,regla}' as r",
+              [p.numero, p.token],
+            )
+          ).rows[0].r;
+        return { con: await regla(con.p), sin: await regla(sin.p) };
+      });
+      expect(tras).toEqual({ con: "retener", sin: "saldo_a_favor" });
     });
 
     it("mixto con una pagada al 100 %: solo nombra y cuenta la que se cayó", async () => {

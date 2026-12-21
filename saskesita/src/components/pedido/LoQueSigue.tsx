@@ -219,17 +219,22 @@ const finDelDia = (iso: string) =>
  * está en su saldo a favor (y, sin cuenta, cómo reclamarlo). Revisión de T1: también lo que se le
  * devuelve (lo pagado de más con el tope del anticipo mínimo, el envío que ya no se presta), con
  * «elige cómo» solo mientras esa compensación espera la elección; después lo dice su tarjeta.
+ * Revisión de T1 (ronda 2): con la pena levantada después («sin_pena») lo dice como el correo «Elige
+ * cómo recibir tu dinero» y ya no ofrece el plazo nuevo; en un mixto, «Te enviamos tus otras piezas.».
  */
 function PreventaVencida({
   v,
   compensaciones,
   ctx,
   numero,
+  otras,
 }: {
   v: NonNullable<MiPedido["preventa_vencida"]>;
   compensaciones: MiPedido["compensaciones"];
   ctx: ContextoMiPedido;
   numero: string;
+  /** Lo de existencia sigue vivo: el vencimiento dejó el pedido en pagado (o ya salió). */
+  otras: boolean;
 }) {
   // Revisión de T1: sin la fecha, «antes de tu fecha límite» (antes salía «antes del tu fecha límite»).
   const antes = v.gracia_hasta ? `antes del ${finDelDia(v.gracia_hasta)}` : "antes de tu fecha límite";
@@ -239,8 +244,10 @@ function PreventaVencida({
   const monto = (c: (typeof compensaciones)[number]) => c.monto_de_pago + c.monto_de_saldo;
   const porElegir = (c: (typeof compensaciones)[number] | undefined): c is (typeof compensaciones)[number] =>
     c?.estado === "esperando_eleccion";
-  const regla =
-    v.regla !== "retener"
+  const sinPena = v.regla === "sin_pena";
+  const regla = sinPena
+    ? " No aplicamos la pena de tu preventa (cláusula 6.9): te devolvemos todo lo que adelantaste por ella."
+    : v.regla !== "retener"
       ? ` Lo que pagaste (${pesos(noLiq ? monto(noLiq) : v.adelantado)}) ya está en tu saldo a favor. No caduca.${
           noLiq?.estado === "credito_pendiente_cuenta"
             ? " Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido»."
@@ -251,8 +258,9 @@ function PreventaVencida({
             porElegir(noLiq) ? ` Te devolvemos ${pesos(monto(noLiq))} que pagaste de más; elige cómo en «Mi pedido».` : ""
           }`
         : ` Como dice la cláusula 6.9 de nuestros términos, lo que adelantaste (${pesos(v.adelantado)}) no se devuelve.`;
+  // Con la variante B el envío ya va en el saldo a favor; con la pena (o levantada después), aparte.
   const delEnvio =
-    v.regla === "retener" && porElegir(envio)
+    v.regla !== "saldo_a_favor" && porElegir(envio)
       ? ` Te devolvemos ${pesos(monto(envio))} del envío; elige cómo en «Mi pedido».`
       : "";
   return (
@@ -262,15 +270,19 @@ function PreventaVencida({
         {`Cancelamos tu preventa${v.productos.length ? ` de ${v.productos.join(", ")}` : ""} porque no recibimos tu saldo ni tu cancelación ${antes}.`}
         {regla}
         {delEnvio}
+        {otras ? " Te enviamos tus otras piezas." : ""}
       </p>
-      <p className={`${TEXTO} mt-2`}>
-        {`Si no pudiste pagar o cancelar por una falla nuestra (por ejemplo, el sitio no te dejó subir tu comprobante o no te llegaron nuestros avisos), escríbenos: no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9). Si ya habías transferido tu saldo ${antes} y no subiste el comprobante, escríbenos con él y lo revisamos.`}{" "}
-        {wa ? (
-          <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
-            Escribir por WhatsApp
-          </a>
-        ) : null}
-      </p>
+      {/* Con la pena ya levantada no hay plazo nuevo que ofrecer: la dueña ya lo revisó. */}
+      {sinPena ? null : (
+        <p className={`${TEXTO} mt-2`}>
+          {`Si no pudiste pagar o cancelar por una falla nuestra (por ejemplo, el sitio no te dejó subir tu comprobante o no te llegaron nuestros avisos), escríbenos: no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9). Si ya habías transferido tu saldo ${antes} y no subiste el comprobante, escríbenos con él y lo revisamos.`}{" "}
+          {wa ? (
+            <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
+              Escribir por WhatsApp
+            </a>
+          ) : null}
+        </p>
+      )}
     </div>
   );
 }
@@ -547,7 +559,13 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
         <ApartadoVencido mi={mi} ctx={ctx} />
       ) : null}
       {mi.preventa_vencida ? (
-        <PreventaVencida v={mi.preventa_vencida} compensaciones={mi.compensaciones} ctx={ctx} numero={mi.numero} />
+        <PreventaVencida
+          v={mi.preventa_vencida}
+          compensaciones={mi.compensaciones}
+          ctx={ctx}
+          numero={mi.numero}
+          otras={mi.estado !== "cancelado" && mi.renglones.some((r) => !r.cancelado_en)}
+        />
       ) : null}
       {mi.pago ? <BloquePago mi={mi} pago={mi.pago} ctx={ctx} /> : null}
       {mi.envio.guia ? <Guia titulo="Rastreo de tu envío" paqueteria={mi.envio.paqueteria} guia={mi.envio.guia} /> : null}

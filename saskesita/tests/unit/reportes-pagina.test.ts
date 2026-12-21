@@ -60,14 +60,16 @@ describe("Reportes · «Total vendido» y «Devuelto» aparte (B7-bis T1, 5b; re
     expect(h).toContain("Productos $2,801.74 · Envío $249.99 · Reclamaciones −$50.00");
     expect(h).toContain("Devuelto");
     expect(h).toContain("$2,777.77");
-    expect(h).toContain("Reembolsos y saldo a favor de cualquier pedido; no se suma al total");
+    // Revisión de T1 (ronda 2): ESTADOS_DEVUELTO también cuenta lo que falta transferir o elegir.
+    expect(h).toContain(">Devuelto o por devolver</p>");
+    expect(h).toContain("Reembolsos y saldo a favor de cualquier pedido, ya dados o pendientes; no se suma al total");
     expect(h).toContain("$750.43");
     // Ya no hay «Neto» ni «Total vendido» = neto + devuelto, que sumaba lo que nunca se vendió.
     expect(h).not.toContain("Neto más lo devuelto");
     expect(h).not.toContain(">Neto</p>");
     // El subtítulo ya no dice que «Devuelto» es solo de pedidos pagados, enviados y entregados.
     expect(h).toContain(
-      "«Total vendido» es lo que sigue vendido de los pedidos pagados, enviados y entregados: productos con el descuento del cupón y envío, ya sin lo devuelto. «Devuelto» es el dinero que se regresó a las clientas por cancelaciones y devoluciones de cualquier pedido, también anticipos de preventas; va aparte y no se suma al total.",
+      "«Total vendido» es lo que sigue vendido de los pedidos pagados, enviados y entregados: productos con el descuento del cupón y envío, ya sin lo devuelto. «Devuelto o por devolver» es el dinero de cancelaciones y devoluciones de cualquier pedido, también anticipos de preventas, que ya se les regresó a las clientas o que falta regresarles (por transferir o mientras eligen cómo); va aparte y no se suma al total.",
     );
   });
 

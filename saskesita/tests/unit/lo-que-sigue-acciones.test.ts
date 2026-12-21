@@ -913,6 +913,40 @@ describe("«Lo que sigue» · «Cancelamos tu preventa» con su motivo (B7-bis T
       expect(con(vencida({ regla: "saldo_a_favor" }), [envio("esperando_eleccion")])).not.toContain(ENVIO);
     });
 
+    // Revisión de T1 (ronda 2): la dueña ya no aplicó la pena (dar_plazo_nuevo_preventa sin pieza,
+    // regla 'sin_pena'). Antes la caja seguía diciendo «lo que adelantaste ($X) no se devuelve» y
+    // ofrecía un plazo nuevo, junto a la tarjeta que le devuelve ese dinero.
+    it("sin pena después del vencimiento: lo del correo «Elige cómo recibir tu dinero», sin «no se devuelve»", () => {
+      const SIN_PENA = "No aplicamos la pena de tu preventa (cláusula 6.9): te devolvemos todo lo que adelantaste por ella.";
+      const ENVIO = "Te devolvemos $99.00 del envío; elige cómo en «Mi pedido».";
+      const h = con(vencida({ regla: "sin_pena" }), [
+        comp({ monto_de_pago: 100, estado: "esperando_eleccion" }),
+        comp({ id: "k2", causa: "envio_no_prestado", monto_de_pago: 99, estado: "esperando_eleccion" }),
+      ]);
+      expect(h).toContain(`${P1} ${SIN_PENA} ${ENVIO}</p>`);
+      expect(h).not.toContain("no se devuelve");
+      expect(h).not.toContain("ya está en tu saldo a favor");
+      expect(h).not.toContain(FALLA);
+      const minimo = con(vencida({ regla: "sin_pena", pena_tope: "anticipo_minimo", adelantado: 250, minimo: 100 }), []);
+      expect(minimo).toContain(`${P1} ${SIN_PENA}</p>`);
+      expect(minimo).not.toContain("anticipo mínimo");
+    });
+
+    // Revisión de T1 (ronda 2; §3.6 aviso 4, «Pedido mixto: «Te enviamos tus otras piezas.»»): lo de
+    // existencia sigue vivo (el pedido pasó a pagado, enviado o entregado al vencer).
+    it("pedido mixto: «Te enviamos tus otras piezas.»; con el pedido cancelado, no", () => {
+      const OTRAS = "Te enviamos tus otras piezas.";
+      const renglones = [
+        { ...base.renglones[0] },
+        { ...base.renglones[1], cancelado_en: "2026-12-19T06:00:00Z", cancelacion_causa: "no_liquidado" as const },
+      ];
+      for (const estado of ["pagado", "enviado", "entregado"] as const) {
+        const h = html({ estado, paso: estado === "pagado" ? "preparando" : estado, renglones, preventa_vencida: vencida() });
+        expect(h, estado).toContain(`lo que adelantaste ($100.00) no se devuelve. ${OTRAS}</p>`);
+      }
+      expect(cancelada(vencida())).not.toContain(OTRAS);
+    });
+
     it("sin la fecha límite: «antes de tu fecha límite», nunca «antes del tu fecha límite»", () => {
       const h = con(vencida({ gracia_hasta: null }), []);
       expect(h).toContain("ni tu cancelación antes de tu fecha límite.");

@@ -207,7 +207,11 @@ export interface CompensacionMiPedido {
 export interface PreventaVencidaMiPedido {
   productos: string[];
   gracia_hasta: string | null;
-  regla: "retener" | "saldo_a_favor";
+  /**
+   * La que se aplicó (aviso del vencimiento; sin él, de las compensaciones). Revisión de T1, ronda 2:
+   * "sin_pena" = después la dueña no aplicó la pena y devolvió lo adelantado (SIN_PENA_PREVENTA).
+   */
+  regla: "retener" | "saldo_a_favor" | "sin_pena";
   pena_tope: "todo_lo_adelantado" | "anticipo_minimo";
   adelantado: number;
   minimo: number;

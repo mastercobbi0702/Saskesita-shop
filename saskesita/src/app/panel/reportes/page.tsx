@@ -108,10 +108,11 @@ export default async function PaginaReportes() {
       {/* 1) Ventas / ingresos */}
       {/* B7-bis T1 (5b; FX-07/3): las cifras cuadran entre sí y con «Ventas por mes»: total vendido =
           productos (renglones vivos con el cupón) + envío − reclamaciones. «Devuelto» va aparte y no se
-          suma (revisión de T1: sumarlo subía el total al cancelar un pedido que nunca se vendió). */}
+          suma (revisión de T1: sumarlo subía el total al cancelar un pedido que nunca se vendió). Ronda 2:
+          ESTADOS_DEVUELTO también cuenta lo que falta transferir o elegir: «Devuelto o por devolver». */}
       <BloqueReporte
         titulo="Ventas e ingresos"
-        subtitulo="«Total vendido» es lo que sigue vendido de los pedidos pagados, enviados y entregados: productos con el descuento del cupón y envío, ya sin lo devuelto. «Devuelto» es el dinero que se regresó a las clientas por cancelaciones y devoluciones de cualquier pedido, también anticipos de preventas; va aparte y no se suma al total."
+        subtitulo="«Total vendido» es lo que sigue vendido de los pedidos pagados, enviados y entregados: productos con el descuento del cupón y envío, ya sin lo devuelto. «Devuelto o por devolver» es el dinero de cancelaciones y devoluciones de cualquier pedido, también anticipos de preventas, que ya se les regresó a las clientas o que falta regresarles (por transferir o mientras eligen cómo); va aparte y no se suma al total."
       >
         {ventas === null ? (
           <NoSePudo que="las ventas" />
@@ -127,9 +128,9 @@ export default async function PaginaReportes() {
               }`}
             />
             <TarjetaMetrica
-              etiqueta="Devuelto"
+              etiqueta="Devuelto o por devolver"
               valor={pesos(ventas.devuelto)}
-              pie="Reembolsos y saldo a favor de cualquier pedido; no se suma al total"
+              pie="Reembolsos y saldo a favor de cualquier pedido, ya dados o pendientes; no se suma al total"
             />
             <TarjetaMetrica
               etiqueta="Pedidos pagados"

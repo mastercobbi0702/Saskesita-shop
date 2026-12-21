@@ -31,6 +31,7 @@ import {
   enTransaccion,
   reservasCuadran,
   rpcComoPersonal,
+  rpcServidor,
 } from "../helpers/pedido-confiable";
 import { pedidoDe, rondaDe, sql, type Fila } from "../helpers/pedido-y-pago";
 import {
@@ -500,6 +501,27 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     expect(datos<Resultado>(await plazoNuevo(jefa, x.p.id))).toEqual({ ok: true, ya_aplicado: true });
     expect((await compensacionesDe(x.p.id)).length).toBe(n);
     expect(await bitacora(x.pago, "SIN_PENA_PREVENTA")).toHaveLength(1);
+  }, 180_000);
+
+  // B7-bis T1 (revisión, ronda 2): tras devolver sin pena, la caja «Cancelamos tu preventa» de «Mi pedido»
+  // seguía con la regla del aviso del vencimiento («lo que adelantaste ($X) no se devuelve») mientras la
+  // tarjeta de al lado le ofrecía ese mismo dinero. Ahora `regla` es 'sin_pena' (SIN_PENA_PREVENTA).
+  it("6b · «Mi pedido» tras devolver sin pena: la regla ya no es «retener»", async () => {
+    const x = await conPena();
+    const regla = async () =>
+      (
+        await rpcServidor<{ preventa_vencida: { regla: string } | null } | null>("mi_pedido", {
+          p_numero: x.p.numero,
+          p_token: x.p.token,
+          p_auth_uid: null,
+        })
+      )?.preventa_vencida?.regla;
+    expect(await regla()).toBe("retener");
+    await otroLaAparta(x.p.varianteIds[0]);
+
+    expect(datos<Resultado>(await plazoNuevo(jefa, x.p.id))).toMatchObject({ resultado: "devuelto" });
+
+    expect(await regla()).toBe("sin_pena");
   }, 180_000);
 
   it("7 · tope «anticipo mínimo» con el excedente ya compensado al vencer: sin pieza, el resto del anticipo", async () => {

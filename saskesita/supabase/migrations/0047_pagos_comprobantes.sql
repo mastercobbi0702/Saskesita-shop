@@ -1262,8 +1262,25 @@ begin
                           where pg.pedido_id = v_p.id and pg.concepto = 'saldo' and pg.vence_en is not null
                           order by pg.creado_en desc, pg.id
                           limit 1),
-        'regla', coalesce((select a.datos ->> 'regla' from public.avisos a
-                            where a.clave_idem = 'vencida:' || v_p.id), 'saldo_a_favor'),
+        -- Revisión de T1 (ronda 2): mantenimiento_diario (0046) borra el aviso a los 180 días (aviso de
+        -- privacidad §5); sin él, la regla sale de lo que no se purga: el saldo a favor sin pena lo emite
+        -- el sistema (compensación no_liquidado con elegido_por 'sistema': _vencer_preventa y el legado
+        -- B10 de la 0036); si no está, se aplicó la pena. 'sin_pena': después, la dueña ya no aplicó la
+        -- pena y devolvió lo adelantado (dar_plazo_nuevo_preventa sin pieza: SIN_PENA_PREVENTA en la
+        -- bitácora del pago, 0049); antes la caja seguía diciendo que no se devuelve.
+        'regla', case
+          when exists (select 1 from public.pagos pg
+                         join public.auditoria_pedidos a
+                           on a.registro_id = pg.id and a.tabla = 'pagos' and a.accion = 'SIN_PENA_PREVENTA'
+                        where pg.pedido_id = v_p.id) then 'sin_pena'
+          else coalesce((select a.datos ->> 'regla' from public.avisos a
+                          where a.clave_idem = 'vencida:' || v_p.id),
+                        case when exists (select 1 from public.compensaciones k
+                                           where k.pedido_id = v_p.id and k.causa = 'no_liquidado'
+                                             and k.elegido_por = 'sistema'
+                                             and k.estado not in ('propuesta', 'cancelada', 'sin_efecto'))
+                             then 'saldo_a_favor' else 'retener' end)
+        end,
         'pena_tope', coalesce(v_p.pena_tope, 'todo_lo_adelantado'),
         'adelantado', (select coalesce(sum(i.anticipo_monto), 0) from public.pedido_items i
                         where i.pedido_id = v_p.id and i.es_preventa and i.cancelacion_causa = 'no_liquidado'),
