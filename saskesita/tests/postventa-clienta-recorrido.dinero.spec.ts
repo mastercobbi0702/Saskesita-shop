@@ -235,7 +235,11 @@ test.describe("E2E · B7-bis T6: postventa y dinero del lado de la clienta (áre
         await expect(confirmar).toBeVisible({ timeout: 2_000 });
       }).toPass({ timeout: 30_000 });
       await confirmar.click();
-      await expect(principal.getByText("Cancelaste tu compra. Te escribimos por correo.")).toBeVisible({ timeout: 15_000 });
+      // «Cancelaste tu compra. Te escribimos por correo.» dura hasta que la recarga quita la tarjeta de
+      // cancelar (ConfirmarConCodigo): lo que queda es lo que dice «Lo que sigue» del pedido cancelado.
+      await expect.poll(async () => (await pedidoLeido(p.id)).estado, { timeout: 15_000 }).toBe("cancelado");
+      await expect(principal.getByText("Tu pedido está cancelado.", { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(principal.getByRole("button", { name: "Cancelar mi compra" })).toHaveCount(0);
       expect(await pedidoLeido(p.id)).toMatchObject({ estado: "cancelado", origen: "clienta" });
       expect(await codigosDeCancelacion(p.id)).toBe(0);
       const ronda = await consultaPg<{ estado: string }>(

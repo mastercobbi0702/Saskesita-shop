@@ -30,8 +30,12 @@ import { credencialesPresentes, entorno, MARCA } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { consultaPg } from "./helpers/pedido-confiable";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
+import { TEXTO_MOTIVO } from "../src/lib/tienda/avisame";
 
 test.use({ storageState: ESTADO_SESION, configGlobal: "exclusivo" });
+
+/** El nombre accesible de una tarjeta que no se puede comprar: «Ver producto: X (Agotado · sin piezas)». */
+const CON_MOTIVO = new RegExp(`^Ver producto: .* \\((${Object.values(TEXTO_MOTIVO).join("|")})\\)$`);
 test.describe.configure({ mode: "serial" });
 
 /** El producto destacado del héroe (o null). */
@@ -339,9 +343,11 @@ test.describe("E2E · la portada con lo sembrado y lo del panel (B7-bis T3)", ()
       for (const n of [agotado, porCerrar, lejana, cerrada]) {
         await expect(lista.getByRole("link", { name: new RegExp(n) })).toHaveCount(0);
       }
-      // Ninguna tarjeta de la página es preventa ni dice «Agotado».
+      // Ninguna tarjeta de la página es preventa ni dice «Agotado»: el motivo va entre paréntesis al final
+      // de su nombre accesible (TarjetaProducto). No basta buscar un «(»: la semilla trae «Manga Vol. 1
+      // (ESP)», de contado y con existencias, y en una base recién reiniciada sale en esta página.
       await expect(lista.getByRole("link", { name: /^Ver preventa: / })).toHaveCount(0);
-      await expect(lista.getByRole("link", { name: /^Ver producto: .*\(/ })).toHaveCount(0);
+      await expect(lista.getByRole("link", { name: CON_MOTIVO })).toHaveCount(0);
     });
 
     await test.step("CAT-01/3 · «Preventas»: las preventas y nada de contado", async () => {
