@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { hoyEnTienda } from "@/lib/checkout/entrega";
 
 /** Un instante ISO como valor de datetime-local, en la hora de quien mira. */
 export function aLocal(iso: string): string {
@@ -15,4 +16,14 @@ const sinSuscripcion = () => () => {};
  */
 export function useAhoraLocal(): string | undefined {
   return useSyncExternalStore(sinSuscripcion, () => aLocal(new Date().toISOString()), () => undefined);
+}
+
+/**
+ * La fecha escrita o, si se dejó vacía, la de hoy EN LA TIENDA (America/Mexico_City), que es con
+ * la que la base la compara. La del navegador fallaba en la noche o con otra zona horaria: con el
+ * navegador en UTC a las 01:43 del 21 mandaba el 21 cuando en la tienda aún es el 20, y la base
+ * la rechazaba por futura (B7-bis T2).
+ */
+export function fechaOHoy(fecha: string, ahora: Date = new Date()): string {
+  return fecha || hoyEnTienda(ahora);
 }

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useId, useState } from "react";
 import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
-import { useAhoraLocal } from "@/app/panel/_componentes/ahora-local";
+import { fechaOHoy, useAhoraLocal } from "@/app/panel/_componentes/ahora-local";
 import {
   cancelarPedidoAction,
   cancelarSoloPreventaAction,
@@ -250,7 +250,7 @@ export function CancelarPedido({
     const constancia: Constancia | null = pideNota
       ? {
           medio,
-          fecha: fecha || ahoraLocal().slice(0, 10),
+          fecha: fechaOHoy(fecha),
           telefono_coincide: coincide,
           nota: nota.trim(),
           ...(destino === "reembolso" && reembolsoPor !== "mercadopago"
@@ -320,7 +320,7 @@ export function CancelarPedido({
           recibido: conComprobante
             ? {
                 monto,
-                fechaTransferencia: fechaTransferencia || ahoraLocal().slice(0, 10),
+                fechaTransferencia: fechaOHoy(fechaTransferencia),
                 referencia: referenciaSaldo.trim() || undefined,
               }
             : null,
