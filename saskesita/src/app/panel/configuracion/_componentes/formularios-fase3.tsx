@@ -61,13 +61,25 @@ function Campo({ etiqueta, children }: { etiqueta: string; children: ReactNode }
   );
 }
 
-function Casilla({ etiqueta, checked, onChange }: { etiqueta: string; checked: boolean; onChange: (v: boolean) => void }) {
+function Casilla({
+  etiqueta,
+  checked,
+  onChange,
+  describe,
+}: {
+  etiqueta: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  /** id del texto que explica la casilla (aria-describedby). */
+  describe?: string;
+}) {
   return (
     <label className="flex items-start gap-2 text-sm text-tinta">
       <input
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
+        aria-describedby={describe}
         className="mt-1 h-4 w-4 accent-rosa-vivo"
       />
       <span>{etiqueta}</span>
@@ -107,7 +119,18 @@ export function FormCorreosTienda({ inicial, pruebas }: { inicial: AvisosConfig;
         <Campo etiqueta="Correos que reciben los avisos de la tienda (uno por línea)">
           <textarea value={correos} onChange={(e) => setCorreos(e.target.value)} rows={3} className={CLASES.campo} />
         </Campo>
-        <Casilla etiqueta="Pausar los avisos (no sale ningún correo hasta quitar la pausa)" checked={pausado} onChange={setPausado} />
+        {/* B7-bis T8 (FX-13): la pausa solo detiene la bandeja de avisos (spec §7). Antes decía «no sale
+            ningún correo», pero los códigos que pide la clienta (cancelar o devolver es su derecho, T&C 8.1)
+            y el correo diario de stock bajo no pasan por la bandeja y sí salen. Y lo que caduca en la pausa
+            ya no sale al quitarla: el «¡Llegó!» de una preventa entre ellos, que es donde arranca su plazo. */}
+        <Casilla etiqueta="Pausar los avisos" checked={pausado} onChange={setPausado} describe="correos-pausa-nota" />
+        <p id="correos-pausa-nota" className="text-xs text-gris">
+          En pausa no sale ningún aviso, ni a las clientas ni a la tienda; los códigos que pide la clienta y el
+          correo diario de stock bajo sí salen. Al quitar la pausa sale lo que esperaba, salvo lo que ya caducó:
+          «Recibimos tu pedido» caduca a las 24 horas y «¡Llegó tu preventa!» a los 7 días. El plazo para pagar el
+          saldo de una preventa empieza cuando sale su «¡Llegó!»; si caducó, avísale por WhatsApp y pulsa «Ya le
+          avisé» en «Esperando pago».
+        </p>
         <button type="submit" disabled={guardar.pendiente} className={CLASES.primario}>
           Guardar correos
         </button>
