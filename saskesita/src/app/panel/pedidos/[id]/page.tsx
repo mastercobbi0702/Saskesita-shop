@@ -270,6 +270,14 @@ export default async function PaginaPedidoDetalle({
                 <span>Subtotal</span>
                 <span className="font-mono">{pesos(pedido.subtotal)}</span>
               </div>
+              {/* B7-bis T7 (P3/4): sin el descuento, subtotal + envío no daba el total; y sin el
+                  saldo, el total no cuadraba con lo que se cobra. */}
+              {Number(pedido.descuento ?? 0) > 0 ? (
+                <div className="flex justify-between text-gris">
+                  <span>Descuento</span>
+                  <span className="font-mono">−{pesos(Number(pedido.descuento))}</span>
+                </div>
+              ) : null}
               <div className="flex justify-between text-gris">
                 <span>Envío{pedido.paqueteria ? ` · ${pedido.paqueteria}` : ""}</span>
                 <span className="font-mono">{pesos(pedido.envio_costo)}</span>
@@ -278,6 +286,12 @@ export default async function PaginaPedidoDetalle({
                 <span>Total</span>
                 <span className="font-mono font-semibold">{pesos(pedido.total)}</span>
               </div>
+              {Number(pedido.saldo_aplicado ?? 0) > 0 ? (
+                <div className="flex justify-between text-gris">
+                  <span>Saldo a favor aplicado</span>
+                  <span className="font-mono">−{pesos(Number(pedido.saldo_aplicado))}</span>
+                </div>
+              ) : null}
             </div>
 
             {tienePreventa ? (
