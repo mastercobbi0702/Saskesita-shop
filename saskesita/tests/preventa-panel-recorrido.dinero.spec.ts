@@ -1,0 +1,579 @@
+/**
+ * B7-bis T5 · Preventas (área 4) por el panel, de la pantalla a la base (inv:preventas):
+ * - PV-02/3: el cupo y el cierre que se cambian en el editor valen en la siguiente compra
+ *   (crear_pedido), también con el cupo por debajo de lo ya apartado (lo apartado se respeta).
+ * - PV-05/5: un mixto: llega la preventa («Registrar llegada»), se aprueba el saldo y todo sale
+ *   junto con una sola guía.
+ * - PV-09/11: el comprobante del saldo que la clienta mandó por WhatsApp después de la pena
+ *   se adjunta desde el detalle del pedido con la fecha de su estado de cuenta (T&C 6.9: «si tu
+ *   pago entró a tiempo, no aplicamos la pena»); si entró después, queda como pago tardío.
+ * - PV-11/6 y PV-11/7: el proveedor cancela; la clienta elige el reembolso con su CLABE y su
+ *   código, y la dueña lo marca transferido.
+ * - PV-14/2 y PV-14/3: la tarjeta de «Preventas» con cada conteo mayor que 0 y el aviso de las
+ *   piezas por repartir.
+ * - PV-14/6: la auxiliar ve la fila y registra la llegada, sin las acciones de la administradora;
+ *   el almacén no entra.
+ *
+ * Proyecto `dinero` con la sesión de la administradora (auth.setup): los clics son de ella; lo
+ * demás se prepara por la BD con `jefa` (crearAdmin). Cada prueba usa su propio producto.
+ */
+import "./helpers/setup-ws";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { test, expect } from "./fixtures";
+import { entrarPorPantalla, ipDePrueba, nuevoContexto } from "./helpers/acceso";
+import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import {
+  apartar,
+  crearPreventaProducto,
+  intentarApartar,
+  renglonDe,
+  sumarStock,
+  verificar,
+  type PreventaProducto,
+} from "./helpers/fila";
+import { aprobarEnTarjeta, ESTADO_SESION, HAY_SESION_ADMIN, PNG_1X1, tarjetaDe } from "./helpers/panel-cobro";
+import {
+  borrarSubidasDePrueba,
+  conComprobante,
+  consultaPg,
+  rpcComoPersonal,
+  rpcServidor,
+} from "./helpers/pedido-confiable";
+import { comprobantesDe, pedidoDe, pagoDe, pedir, rondaDe, type PedidoCreado } from "./helpers/pedido-y-pago";
+import {
+  confirmado,
+  entregarAvisosSaldo,
+  fechaCentro,
+  fijarRegla,
+  terminosConL2,
+  vencerSaldo,
+  vencerUno,
+} from "./helpers/preventas-bd";
+import { CLABE_PRUEBA } from "./helpers/reembolsos-e2e";
+import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "./helpers/siembra";
+import { mxn, pulsarHasta } from "./helpers/simulacion";
+
+test.use({ storageState: ESTADO_SESION });
+
+/** Una RPC de preparación que debe salir bien. */
+function ok<T = unknown>(r: { data: unknown; error: { message: string } | null }, que: string): T {
+  if (r.error) throw new Error(`${que}: ${r.error.message}`);
+  return r.data as T;
+}
+
+/** Pulsa el botón hasta que aparezca el campo (el clic puede caer antes de hidratar). */
+async function abrir(zona: Locator, boton: string, campo: string): Promise<void> {
+  await expect(async () => {
+    if (!(await zona.getByLabel(campo).isVisible())) {
+      await zona.getByRole("button", { name: boton }).click({ timeout: 2_000 });
+    }
+    await expect(zona.getByLabel(campo)).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+}
+
+async function irA(page: Page, ruta: string): Promise<void> {
+  await expect(async () => {
+    await page.goto(ruta);
+  }).toPass({ timeout: 15_000 });
+}
+
+const PRECIO = 1000; // crearPreventaProducto: anticipo del 50 %
+
+const nombreDe = async (productoId: string) =>
+  (await consultaPg<{ nombre: string }>("select nombre from public.productos where id = $1", [productoId]))[0].nombre;
+
+/** El saldo pendiente más reciente del pedido. */
+async function saldoDe(pedidoId: string): Promise<string> {
+  const [g] = await consultaPg<{ id: string }>(
+    "select id from public.pagos where pedido_id = $1 and concepto = 'saldo' order by creado_en desc limit 1",
+    [pedidoId],
+  );
+  return g.id;
+}
+
+/** El código del correo: cuando la pantalla ya lo pidió (su fila existe), se pide otro por la RPC y ese es el vigente. */
+async function codigoFresco(pedidoId: string, proposito: string, pedirOtro: () => Promise<{ codigo: string }>) {
+  await expect
+    .poll(
+      async () =>
+        (
+          await consultaPg<{ n: number }>(
+            "select count(*)::int n from public.codigos_acceso where pedido_id = $1 and proposito = $2",
+            [pedidoId, proposito],
+          )
+        )[0].n,
+      { timeout: 15_000 },
+    )
+    .toBeGreaterThan(0);
+  return (await pedirOtro()).codigo;
+}
+
+/** «Mi pedido» por el enlace privado, en un contexto sin sesión y con su IP. */
+async function abrirMiPedido(contexto: BrowserContext, p: PedidoCreado): Promise<Page> {
+  const page = await contexto.newPage();
+  await page.goto(`/p/${p.respuesta.token as string}`);
+  await expect(page).toHaveURL(new RegExp(`/pedido/${p.numero}$`));
+  return page;
+}
+
+/** «Registrar llegada» de `piezas` en el detalle de la preventa: vista previa, «Confirmar llegada» y el diálogo. */
+async function registrarLlegada(page: Page, piezas: number, esperado: string[]): Promise<void> {
+  const previa = page.getByRole("region", { name: "Vista previa del reparto" });
+  // Se repite entero: escrito antes de hidratar, React borraría el número y «Ver reparto» seguiría apagado.
+  await expect(async () => {
+    await page.getByLabel("Piezas que llegaron").fill(String(piezas));
+    await page.getByRole("button", { name: "Ver reparto" }).click({ timeout: 2_000 });
+    await expect(previa).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(previa.getByRole("listitem")).toHaveText(esperado);
+  await previa.getByRole("button", { name: "Confirmar llegada" }).click();
+  await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
+}
+
+interface Caso {
+  pv: PreventaProducto;
+  p: PedidoCreado;
+  saldo: string;
+}
+
+test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => {
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  test.skip(!HAY_SESION_ADMIN, "Sin sesión de admin (auth.setup): se omite.");
+
+  let jefa: UsuarioPrueba;
+  let l2: string;
+  const subidos: string[] = [];
+
+  test.beforeAll(async () => {
+    test.setTimeout(120_000);
+    await asegurarConfig();
+    jefa = await crearAdmin();
+    l2 = await terminosConL2(true);
+  });
+  test.beforeEach(async ({ page }) => {
+    await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
+  });
+  test.afterAll(async () => {
+    await borrarSubidasDePrueba(subidos);
+    await limpiarTodo();
+  });
+
+  /**
+   * La pena real (como preventa-plazo-nuevo): anticipo verificado, pieza llegada, plazo del saldo
+   * vencido hace 5 días (ya pasó la gracia de 3), regla «retener» aceptada con términos L2 y sus
+   * avisos entregados; el vencimiento corre en una transacción que se confirma.
+   */
+  async function conPena(): Promise<Caso> {
+    const pv = await crearPreventaProducto({ stock: 1 });
+    const p = await apartar(pv.varianteId);
+    await verificar(jefa, p);
+    ok(await rpcComoPersonal(jefa, "registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }), "registrar_llegada");
+    const saldo = await saldoDe(p.id);
+    ok(await rpcComoPersonal(jefa, "iniciar_plazo_liquidacion", { p_pago_id: saldo }), "iniciar_plazo_liquidacion");
+    // El pedido se hizo hace un mes: la fecha de la transferencia cabe entre su creación y hoy.
+    await consultaPg("update public.pedidos set creado_en = creado_en - interval '30 days' where id = $1", [p.id]);
+    const r = await confirmado(async (c) => {
+      await vencerSaldo(saldo, 5, c);
+      await fijarRegla(p.id, { regla: "retener", acepto: true, version: l2 }, c);
+      await entregarAvisosSaldo(p.id, saldo, undefined, c);
+      return vencerUno(p.id, saldo, c);
+    });
+    expect(r, "se aplicó la pena").toBe("vencido");
+    return { pv, p, saldo };
+  }
+
+  /** «Adjuntar comprobante de WhatsApp» en «Pagos» del detalle, con la fecha del estado de cuenta. */
+  async function adjuntarEnDetalle(page: Page, x: Caso, fecha: string): Promise<void> {
+    await irA(page, `/panel/pedidos/${x.p.id}`);
+    const pagos = page.getByRole("region", { name: "Pagos" });
+    await expect(
+      pagos.getByText(
+        "¿Te mandó por WhatsApp el comprobante de su saldo? Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró antes de que acabara su gracia, se quita la pena y su preventa sigue; si no, pasa a «Pagos tardíos».",
+      ),
+    ).toBeVisible();
+    await abrir(pagos, "Adjuntar comprobante de WhatsApp", "Archivo del comprobante");
+    await pagos
+      .getByLabel("Archivo del comprobante")
+      .setInputFiles({ name: "comprobante.png", mimeType: "image/png", buffer: PNG_1X1 });
+    await pagos.getByLabel("Fecha de la transferencia (de tu estado de cuenta)").fill(fecha);
+    await pagos.getByRole("button", { name: "Adjuntar" }).click();
+    await expect.poll(async () => (await rondaDe(x.saldo)).length, { timeout: 20_000 }).toBe(1);
+    const [c] = await comprobantesDe(x.saldo);
+    expect(c).toMatchObject({ origen: "panel", estado_revision: "en_revision" });
+    subidos.push(String(c.archivo_url));
+  }
+
+  test("PV-09/11: el saldo que entró a tiempo, adjuntado desde el panel con su fecha, quita la pena", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const x = await conPena();
+    expect(await pedidoDe(x.p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "preventa_vencida" });
+
+    // Entró dos días después de su plazo: dentro de la gracia de 3.
+    await adjuntarEnDetalle(page, x, fechaCentro(-3));
+
+    // Sin la pena, el pedido vuelve a la preventa con su comprobante en revisión.
+    expect(await pedidoDe(x.p.id)).toMatchObject({ estado: "por_validar", cancelado_en: null, cancelado_origen: null });
+    expect(await pagoDe(x.saldo)).toMatchObject({
+      estado: "pendiente",
+      cerrado_en: null,
+      cerrado_motivo: null,
+      fecha_transferencia: fechaCentro(-3),
+    });
+    const [renglon] = await consultaPg<{ cancelado: boolean; apartadas: number }>(
+      "select cancelado_en is not null as cancelado, piezas_apartadas as apartadas from public.pedido_items where pedido_id = $1",
+      [x.p.id],
+    );
+    expect(renglon).toEqual({ cancelado: false, apartadas: 1 });
+
+    // La revisión del comprobante lo deja pagado, como cualquier saldo a tiempo.
+    await irA(page, `/panel/validacion-pagos?pedido=${x.p.id}`);
+    await aprobarEnTarjeta(tarjetaDe(page, x.p.numero));
+    expect((await pedidoDe(x.p.id)).estado).toBe("pagado");
+    expect((await pagoDe(x.saldo)).estado).toBe("aprobado");
+  });
+
+  test("PV-09/11: el saldo que entró después de la gracia queda como pago tardío (la pena sigue)", async ({ page }) => {
+    test.setTimeout(120_000);
+    const x = await conPena();
+
+    // Entró ayer: su gracia acabó hace dos días.
+    await adjuntarEnDetalle(page, x, fechaCentro(-1));
+
+    expect(await pedidoDe(x.p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "preventa_vencida" });
+    expect(await pagoDe(x.saldo)).toMatchObject({ estado: "pendiente", cerrado_en: null });
+    const [renglon] = await consultaPg<{ causa: string | null }>(
+      "select cancelacion_causa as causa from public.pedido_items where pedido_id = $1",
+      [x.p.id],
+    );
+    expect(renglon.causa).toBe("no_liquidado");
+
+    await irA(page, `/panel/validacion-pagos?pestana=tardios&pedido=${x.p.id}`);
+    await expect(tarjetaDe(page, x.p.numero)).toBeVisible();
+  });
+
+  test("PV-02/3: el cupo y el cierre que se cambian en el editor valen en la siguiente compra", async ({ page }) => {
+    test.setTimeout(150_000);
+    const pv = await crearPreventaProducto({ precio: PRECIO, cupo: 2 });
+    const nombre = await nombreDe(pv.productoId);
+    const apartados = [await apartar(pv.varianteId), await apartar(pv.varianteId)];
+    expect((await intentarApartar(pv.varianteId)).error?.message).toMatch(/PREVENTA_SIN_CUPO/);
+
+    /** Cambia los campos en el editor y guarda, como la dueña. */
+    async function guardar(campos: { cupo?: string; cierre?: string }): Promise<void> {
+      await irA(page, `/panel/productos/${pv.productoId}/editar`);
+      if (campos.cupo !== undefined) await page.getByLabel("Cupo (piezas)").fill(campos.cupo);
+      if (campos.cierre !== undefined) await page.getByLabel("Cierre de la preventa (hora del Centro)").fill(campos.cierre);
+      await page.getByRole("button", { name: "Guardar cambios" }).click();
+      await page.waitForURL("**/panel/productos");
+    }
+    const producto = async () =>
+      (
+        await consultaPg<{ cupo: number | null; cerrada: boolean | null }>(
+          "select preventa_cupo as cupo, preventa_cierre_en <= now() as cerrada from public.productos where id = $1",
+          [pv.productoId],
+        )
+      )[0];
+
+    // Sube el cupo a 3: la siguiente compra ya entra.
+    await guardar({ cupo: "3" });
+    expect(await producto()).toEqual({ cupo: 3, cerrada: null });
+    apartados.push(await apartar(pv.varianteId));
+
+    // Lo baja a 1, por debajo de las 3 apartadas: lo apartado se queda y nadie más entra.
+    await guardar({ cupo: "1" });
+    expect((await producto()).cupo).toBe(1);
+    expect((await intentarApartar(pv.varianteId)).error?.message).toMatch(/PREVENTA_SIN_CUPO/);
+    const vivos = await consultaPg<{ estado: string; cancelado: boolean }>(
+      `select pe.estado::text as estado, i.cancelado_en is not null as cancelado
+         from public.pedidos pe join public.pedido_items i on i.pedido_id = pe.id
+        where pe.id = any ($1::uuid[])`,
+      [apartados.map((x) => x.id)],
+    );
+    expect(vivos).toEqual(apartados.map(() => ({ estado: "pendiente_pago", cancelado: false })));
+    await irA(page, "/panel/preventas");
+    const tarjeta = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: nombre, exact: true }) });
+    await expect(tarjeta).toContainText("Cupo lleno");
+    await expect(tarjeta.getByRole("progressbar", { name: "Cupo: 3 de 1 lugares apartados" })).toBeVisible();
+
+    // Sin cupo y con el cierre en el pasado: ya cerró. Con el cierre en el futuro: vuelve a entrar.
+    await guardar({ cupo: "", cierre: `${fechaCentro(-1)}T10:00` });
+    expect(await producto()).toEqual({ cupo: null, cerrada: true });
+    expect((await intentarApartar(pv.varianteId)).error?.message).toMatch(/PREVENTA_CERRADA/);
+    await guardar({ cierre: `${fechaCentro(5)}T18:00` });
+    expect(await producto()).toEqual({ cupo: null, cerrada: false });
+    await apartar(pv.varianteId);
+  });
+
+  test("PV-05/5: un mixto: llega la preventa, se aprueba el saldo y todo sale junto con una sola guía", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const pv = await crearPreventaProducto({ precio: PRECIO });
+    const ex = await crearVariante({ precio: 300, stock: 2 });
+    const p = await pedir([
+      { variante_id: ex.varianteId, cantidad: 1 },
+      { variante_id: pv.varianteId, cantidad: 1 },
+    ]);
+    await verificar(jefa, p);
+    expect((await pedidoDe(p.id)).estado).toBe("preventa_anticipo");
+
+    await irA(page, `/panel/preventas/${pv.productoId}`);
+    await registrarLlegada(page, 1, [`Pedido ${p.numero}: 1 pieza(s), completa · le avisamos «¡Llegó!»`]);
+    await expect.poll(async () => (await renglonDe(p.id, pv.varianteId)).llegada, { timeout: 15_000 }).toBe(true);
+
+    // El saldo (la otra mitad de la preventa) se revisa como cualquier comprobante.
+    const saldo = await saldoDe(p.id);
+    expect(await pagoDe(saldo)).toMatchObject({ estado: "pendiente", monto: 500 });
+    await conComprobante(saldo);
+    await irA(page, `/panel/validacion-pagos?pedido=${p.id}`);
+    await aprobarEnTarjeta(tarjetaDe(page, p.numero));
+    expect((await pedidoDe(p.id)).estado).toBe("pagado");
+
+    const guia = `${MARCA}-MIXTO`;
+    await irA(page, `/panel/pedidos/${p.id}`);
+    const acciones = page.locator("section").filter({ has: page.getByRole("heading", { name: "Acciones", exact: true }) });
+    const estado = async () => String((await pedidoDe(p.id)).estado);
+    await pulsarHasta(acciones.getByRole("button", { name: "→ En preparación" }), async () => (await estado()) === "en_preparacion");
+    // Se repite entero en cada intento: escrito antes de hidratar, React borraría la guía.
+    await expect(async () => {
+      if ((await estado()) !== "enviado") {
+        await acciones.getByRole("button", { name: /Estafeta/ }).click({ timeout: 2_000 });
+        await acciones.getByPlaceholder(/Número de guía/).fill(guia, { timeout: 2_000 });
+        await acciones.getByRole("button", { name: /Marcar como enviado/ }).click({ timeout: 2_000 });
+      }
+      expect(await estado()).toBe("enviado");
+    }).toPass({ timeout: 30_000 });
+
+    // Una sola guía para todo: lo de existencia no salió aparte.
+    expect(await pedidoDe(p.id)).toMatchObject({
+      estado: "enviado",
+      paqueteria: "estafeta",
+      guia_tracking: guia,
+      guia_existencia: null,
+      existencia_enviada_en: null,
+    });
+    const renglones = await consultaPg<{ preventa: boolean; cancelado: boolean }>(
+      "select es_preventa as preventa, cancelado_en is not null as cancelado from public.pedido_items where pedido_id = $1 order by es_preventa",
+      [p.id],
+    );
+    expect(renglones).toEqual([
+      { preventa: false, cancelado: false },
+      { preventa: true, cancelado: false },
+    ]);
+    expect(await inventarioDe(ex.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 0 });
+    expect(await inventarioDe(pv.varianteId)).toEqual({ stock_actual: 0, stock_reservado: 0 });
+  });
+
+  test("PV-11/6 y PV-11/7: el proveedor cancela; la clienta elige reembolso con su CLABE y la dueña lo transfiere", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const pv = await crearPreventaProducto({ precio: PRECIO });
+    const p = await apartar(pv.varianteId);
+    await verificar(jefa, p);
+    ok(
+      await rpcComoPersonal(jefa, "cancelar_preventa_producto", {
+        p_producto_id: pv.productoId,
+        p_nota: "El fabricante canceló la producción",
+      }),
+      "cancelar_preventa_producto",
+    );
+    const leer = async () =>
+      (
+        await consultaPg<{
+          id: string;
+          monto: number;
+          opciones: string[];
+          estado: string;
+          transferir: number | null;
+          referencia: string | null;
+        }>(
+          `select id, (monto_de_pago + monto_de_saldo)::float8 as monto, opciones::text[] as opciones,
+                  estado::text as estado, monto_transferir::float8 as transferir, referencia
+             from public.compensaciones where pedido_id = $1 and causa = 'proveedor'`,
+          [p.id],
+        )
+      )[0];
+    const comp = await leer();
+    // Todo lo que pagó: el anticipo (500) y el envío (200).
+    expect(comp).toMatchObject({ monto: 700, opciones: ["reembolso", "credito"], estado: "esperando_eleccion" });
+
+    const contexto = await nuevoContexto(browser);
+    try {
+      const clienta = await abrirMiPedido(contexto, p);
+      const principal = clienta.getByRole("main");
+      await expect(
+        principal.getByRole("heading", { name: `Tienes ${mxn(700)} a tu favor por la cancelación del proveedor` }),
+      ).toBeVisible();
+      await principal.getByRole("radio", { name: "Reembolso a mi cuenta bancaria" }).check();
+      await principal.getByLabel("CLABE (18 dígitos)").fill(CLABE_PRUEBA);
+      await principal.getByLabel("Titular de la cuenta").fill("Clienta de Prueba");
+      await principal.getByLabel("Banco", { exact: true }).fill("BBVA");
+      const consiento = principal.getByLabel(/Doy mi consentimiento expreso/);
+      if ((await consiento.count()) > 0) await consiento.check();
+      await principal.getByRole("button", { name: "Continuar" }).click();
+      await expect(principal.getByLabel("Código de 6 dígitos")).toBeVisible();
+      const codigo = await codigoFresco(p.id, "confirmar_compensacion", () =>
+        rpcServidor("solicitar_codigo_confirmacion", {
+          p_numero: p.numero,
+          p_token: p.respuesta.token,
+          p_auth_uid: null,
+          p_compensacion_id: comp.id,
+          p_opcion: "reembolso",
+          p_clabe: CLABE_PRUEBA,
+        }),
+      );
+      await principal.getByLabel("Código de 6 dígitos").fill(codigo);
+      await principal.getByRole("button", { name: "Confirmar", exact: true }).click();
+      await expect.poll(async () => (await leer()).estado, { timeout: 15_000 }).toBe("por_transferir");
+      expect((await leer()).transferir).toBe(700);
+
+      // La dueña lo transfiere desde «Reembolsos y créditos».
+      const referencia = `${MARCA}-PROV`.slice(0, 30);
+      await irA(page, `/panel/reembolsos?pestana=por-transferir&pedido=${p.id}`);
+      const porTransferir = page.getByRole("article", { name: `Pedido #${p.numero}` });
+      await expect(porTransferir).toContainText("El proveedor canceló");
+      await expect(porTransferir).toContainText("terminada en 7899");
+      await porTransferir.getByLabel("Clave de rastreo o referencia").fill(referencia);
+      await porTransferir.getByRole("button", { name: "Marcar transferido" }).click();
+      await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
+      await expect(porTransferir).toHaveCount(0, { timeout: 20_000 });
+      expect(await leer()).toMatchObject({ estado: "transferido", transferir: 700, referencia });
+      await irA(page, `/panel/reembolsos?pestana=historial&pedido=${p.id}`);
+      await expect(page.getByRole("article", { name: `Pedido #${p.numero}` })).toContainText("Transferido");
+
+      // Y la clienta lo ve en «Mi pedido».
+      await clienta.reload();
+      await expect(principal).toContainText(`Te devolvimos ${mxn(700)} el `);
+    } finally {
+      await contexto.close();
+    }
+  });
+
+  test("PV-14/2 y PV-14/3: la tarjeta de «Preventas» cuenta cada paso y avisa las piezas por repartir", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const cierre = new Date(Date.now() + 10 * 86_400_000 + 5 * 3_600_000).toISOString();
+    const pv = await crearPreventaProducto({ precio: PRECIO, cupo: 10, cierreEn: cierre });
+    const nombre = await nombreDe(pv.productoId);
+    // En orden de compra: las dos primeras reciben su pieza; luego una pagada completa, una que se
+    // cancela por el proveedor y una que espera.
+    const porLiquidar = await apartar(pv.varianteId);
+    const enGracia = await apartar(pv.varianteId);
+    const completa = await pedir([{ variante_id: pv.varianteId, cantidad: 1, anticipo: PRECIO } as { variante_id: string; cantidad: number }]);
+    const cancelada = await apartar(pv.varianteId);
+    const esperando = await apartar(pv.varianteId);
+    for (const x of [porLiquidar, enGracia, completa, cancelada, esperando]) await verificar(jefa, x);
+    expect(
+      (await consultaPg<{ saldo: number }>("select saldo_monto::float8 as saldo from public.pedido_items where pedido_id = $1", [completa.id]))[0].saldo,
+    ).toBe(0);
+
+    await sumarStock(pv.varianteId, 2);
+    for (const x of [porLiquidar, enGracia]) {
+      ok(await rpcComoPersonal(jefa, "registrar_llegada", { p_pedido_id: x.id, p_item_ids: null }), "registrar_llegada");
+      ok(await rpcComoPersonal(jefa, "iniciar_plazo_liquidacion", { p_pago_id: await saldoDe(x.id) }), "iniciar_plazo");
+    }
+    // Su plazo venció ayer: está en la gracia de 3 días.
+    await vencerSaldo(await saldoDe(enGracia.id), 1);
+    const [{ id: renglon }] = await consultaPg<{ id: string }>("select id from public.pedido_items where pedido_id = $1", [
+      cancelada.id,
+    ]);
+    ok(
+      await rpcComoPersonal(jefa, "cancelar_preventa_renglones", {
+        p_pedido_id: cancelada.id,
+        p_item_ids: [renglon],
+        p_causa: "proveedor",
+        p_motivo: "El proveedor no surtió esta pieza",
+      }),
+      "cancelar_preventa_renglones",
+    );
+
+    const tarjeta = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: nombre, exact: true }) });
+    const CONTEOS = "Apartadas 4 · Pagadas al 100 % 1 · Por liquidar 1 · En gracia 1 · Llegadas 2 · Canceladas 1";
+    const POR_REPARTIR = "1 pieza(s) por repartir: entra y pulsa «Repartir».";
+    await irA(page, "/panel/preventas");
+    await expect(tarjeta).toContainText("Llegando · Llega en ");
+    await expect(tarjeta).toContainText(/Cierra el .+ \(hora del Centro\) · faltan 10 d \d+ h/);
+    await expect(tarjeta.getByRole("progressbar", { name: "Cupo: 4 de 10 lugares apartados" })).toBeVisible();
+    await expect(tarjeta).toContainText("4 de 10");
+    await expect(tarjeta.getByText(CONTEOS)).toBeVisible();
+    // Sin piezas sueltas todavía: no hay nada que repartir.
+    await expect(tarjeta.getByText(/por repartir/)).toHaveCount(0);
+
+    // Sobra una pieza y hay quien la espera: la tarjeta lo avisa.
+    await sumarStock(pv.varianteId, 1);
+    await irA(page, "/panel/preventas");
+    await expect(tarjeta.getByText(POR_REPARTIR)).toBeVisible();
+    await expect(tarjeta.getByText(CONTEOS)).toBeVisible();
+  });
+
+  test("PV-14/6: la auxiliar ve la fila y registra la llegada, sin las acciones de la administradora; el almacén no entra", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(180_000);
+    const origen = new URL(baseURL!).origin;
+    const pv = await crearPreventaProducto({ precio: PRECIO });
+    const p = await apartar(pv.varianteId);
+    await verificar(jefa, p);
+    const ruta = `/panel/preventas/${pv.productoId}`;
+    const BOTONES_JEFA = ["Cerrar ahora", "Cancelar la preventa a todas", "Pasar a existencia", "Cambiar fecha y avisar"];
+
+    // La administradora (control): ve la columna «Acción», «Saltar» y las acciones del producto.
+    await irA(page, ruta);
+    await expect(page.getByRole("table", { name: "Fila de pedidos" }).getByRole("columnheader", { name: "Acción" })).toHaveCount(1);
+    await expect(page.getByText("Saltar", { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Acciones del producto" })).toBeVisible();
+    // «Pasar a existencia» solo sale con piezas sueltas o sin pedidos abiertos (aquí hay uno esperando).
+    for (const b of BOTONES_JEFA.filter((x) => x !== "Pasar a existencia")) {
+      await expect(page.getByRole("button", { name: b }), b).toHaveCount(1);
+    }
+
+    const aux = await crearAdmin("auxiliar");
+    const ctxAux = await nuevoContexto(browser);
+    try {
+      const pg = await ctxAux.newPage();
+      await entrarPorPantalla(pg, aux.email, aux.password);
+      await irA(pg, ruta);
+      const fila = pg.getByRole("table", { name: "Fila de pedidos" });
+      await expect(fila.getByRole("row").nth(1)).toContainText(p.numero);
+      await expect(fila.getByRole("row").nth(1)).toContainText(mxn(500));
+      await expect(fila.getByRole("columnheader", { name: "Acción" })).toHaveCount(0);
+      await expect(pg.getByText("Saltar", { exact: true })).toHaveCount(0);
+      await expect(pg.getByRole("heading", { name: "Acciones del producto" })).toHaveCount(0);
+      for (const b of BOTONES_JEFA) await expect(pg.getByRole("button", { name: b }), b).toHaveCount(0);
+
+      await registrarLlegada(pg, 1, [`Pedido ${p.numero}: 1 pieza(s), completa · le avisamos «¡Llegó!»`]);
+      await expect.poll(async () => (await renglonDe(p.id, pv.varianteId)).llegada, { timeout: 15_000 }).toBe(true);
+      expect(await renglonDe(p.id, pv.varianteId)).toMatchObject({ piezas_apartadas: 1 });
+      expect(await inventarioDe(pv.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 1 });
+      const [bitacora] = await consultaPg<{ quien: string | null }>(
+        `select ua.auth_user_id::text as quien
+           from public.movimientos_inventario m
+           left join public.usuarios_admin ua on ua.id = m.usuario_admin_id
+          where m.variante_id = $1 and m.delta > 0 order by m.creado_en desc limit 1`,
+        [pv.varianteId],
+      );
+      expect(bitacora.quien).toBe(aux.userId);
+    } finally {
+      await ctxAux.close();
+    }
+
+    const almacen = await crearAdmin("almacen");
+    const ctxAlm = await nuevoContexto(browser);
+    try {
+      const pg = await ctxAlm.newPage();
+      await entrarPorPantalla(pg, almacen.email, almacen.password);
+      await pg.goto(ruta);
+      await expect(pg).toHaveURL(`${origen}/panel`);
+    } finally {
+      await ctxAlm.close();
+    }
+  });
+});

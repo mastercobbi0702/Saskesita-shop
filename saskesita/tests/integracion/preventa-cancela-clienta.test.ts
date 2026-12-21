@@ -8,7 +8,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
-import { credencialesPresentes } from "../helpers/entorno";
+import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { consultaPg, reservasCuadran } from "../helpers/pedido-confiable";
 import { pedir, type PedidoCreado } from "../helpers/pedido-y-pago";
 import { datos, pagoSaldo } from "../helpers/preventas";
@@ -138,5 +138,39 @@ describe.skipIf(!credencialesPresentes())("B7 T8 · la clienta cancela una preve
     expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 1 });
     expect(await reservasCuadran([p.varianteId])).toEqual([]);
     expect(await compensaciones(a.id)).toEqual([{ causa: "revocacion", monto: loPagado }]);
+  });
+
+  // B7-bis T5 · inv:preventas/PV-10/7: con cupo, el lugar que deja la clienta al cancelar se libera
+  // y «Avísame» (preventa_lugar) le escribe a quien esperaba; la pieza pasa a la siguiente de la fila.
+  it("con cupo lleno: su pieza pasa a la siguiente y el lugar que deja avisa a quien esperaba", async () => {
+    const u = await crearUsuario();
+    const p = await crearPreventaProducto({ precio: 800, cupo: 2 });
+    const a = await apartar(p.varianteId, 1, { sb: u.sb, email: u.email });
+    await verificar(jefa, a);
+    const b = await enFila(jefa, p.varianteId, 1);
+    await llegan(p.varianteId, 1);
+    expect(await renglonDe(a.id, p.varianteId)).toMatchObject({ llegada: true, piezas_apartadas: 1 });
+    // El cupo está lleno: quien llega se apunta a «Avísame si se libera un lugar».
+    const [{ id: avisame }] = await consultaPg<{ id: string }>(
+      "insert into public.avisame (tipo, producto_id, email) values ('preventa_lugar', $1, $2) returning id",
+      [p.productoId, `${MARCA}-lugar-t5@saskesita.test`],
+    );
+    const avisos = async () =>
+      (
+        await consultaPg<{ n: number }>(
+          "select count(*)::int as n from public.avisos where tipo = 'avisame_disponible' and datos->>'avisame_id' = $1",
+          [avisame],
+        )
+      )[0].n;
+    expect(await avisos()).toBe(0);
+
+    datos(await cancelar(u, a));
+    expect(await estado(a.id)).toBe("cancelado");
+    expect(await renglonDe(b.id, p.varianteId)).toMatchObject({ llegada: true, piezas_apartadas: 1 });
+    expect(await reservasCuadran([p.varianteId])).toEqual([]);
+    expect(await avisos(), "el lugar que dejó avisa a quien esperaba").toBe(1);
+    // «Una sola vez» con la tienda encendida (el aviso vivo o ya enviado frena el siguiente) se
+    // prueba por pantalla en tests/preventa-recorrido.encendido.spec.ts; con la tienda apagada el
+    // aviso nace descartado y no frena nada.
   });
 });
