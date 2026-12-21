@@ -18,6 +18,10 @@
  * si vive, no toca nada (otra corrida está en curso). Con la base ya encendida sin archivo (un
  * ensayo a medias) aborta: se apaga con `PRUEBA_ENSAYO=desactivar` (tests/integracion/ensayo-encendido.test.ts).
  *
+ * B7-bis T2: solo la base de la pila local (`exigirBaseLocal`, tests/helpers/guardas-encendida.ts);
+ * «vive» compara el pid Y su hora de arranque (un pid que el sistema le dio a otro programa no es la
+ * corrida), y cada mensaje dice cómo salir de verdad.
+ *
  * `respaldarEncendido` y `restaurarEncendido` también los usa el ensayo con commit.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -25,11 +29,14 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Client } from "pg";
 import { huella, JOBS_ENCENDIDO, leerSql, prepararCompuertas, type Huella } from "./encendido-bd";
+import { arranqueDe, exigirBaseLocal, vive } from "./guardas-encendida";
 import { DB_URL } from "./limpieza";
 
 // __dirname: Playwright carga este archivo como CommonJS (ver encendido-bd.ts).
 const SASKESITA = join(__dirname, "..", "..");
 export const ARCHIVO_SUITE = join(SASKESITA, "node_modules", ".cache", "suite-encendida.json");
+/** El respaldo del ensayo con commit (tests/integracion/ensayo-encendido.test.ts). */
+const ARCHIVO_ENSAYO = join(SASKESITA, "node_modules", ".cache", "ensayo-0036.json");
 
 /** Las claves que tocan `prepararCompuertas` y el activar; el apagado regresa su valor. */
 export const CLAVES_ENCENDIDO = [
@@ -71,6 +78,8 @@ export interface RespaldoEncendido {
 interface RespaldoSuite extends RespaldoEncendido {
   /** El proceso que encendió (el runner de Playwright): solo él apaga. */
   pid: number;
+  /** Su hora de arranque (`ps -o lstart=`): con el pid, dice si sigue vivo (B7-bis T2). */
+  arranque?: string | null;
 }
 
 /** Lo que el encendido va a tocar, leído antes de tocarlo. */
@@ -155,22 +164,13 @@ export async function restaurarEncendido(
   }
 }
 
-async function conPg<T>(fn: (c: Client) => Promise<T>): Promise<T> {
-  const c = new Client({ connectionString: DB_URL });
+async function conPg<T>(dbUrl: string, fn: (c: Client) => Promise<T>): Promise<T> {
+  const c = new Client({ connectionString: dbUrl });
   await c.connect();
   try {
     return await fn(c);
   } finally {
     await c.end();
-  }
-}
-
-function vive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
@@ -181,30 +181,52 @@ interface Opciones {
   archivo?: string;
   /** Invalida las etiquetas `config` y `legales` del servidor de la suite. */
   revalidar: () => Promise<void>;
+  /** La base; por omisión `DB_URL`. Solo la de la pila local (`exigirBaseLocal`). */
+  dbUrl?: string;
+}
+
+/** Cómo apagar la base que alguien más dejó encendida (B7-bis T2: los pasos de verdad). */
+function comoApagarlaSinRespaldo(): string {
+  if (existsSync(ARCHIVO_ENSAYO)) {
+    return (
+      "Es un ensayo a medias (node_modules/.cache/ensayo-0036.json): apágala con " +
+      "PRUEBA_ENSAYO=desactivar npx vitest run --project integracion tests/integracion/ensayo-encendido.test.ts " +
+      "y vuelve a correr la suite."
+    );
+  }
+  return (
+    "No hay respaldo de un ensayo (node_modules/.cache/ensayo-0036.json) que diga cómo estaba: la dejó así otra " +
+    "cosa (¿una spec *.encendido o un ensayo que se cortó?). Para dejarla como al principio: npx supabase db reset, " +
+    "node scripts/sembrar-qa.mjs y el proyecto setup de Playwright (--project=setup); luego vuelve a correr la suite."
+  );
 }
 
 /** globalSetup de `TIENDA_ENCENDIDA=1`: enciende la base local con el activar real. */
-export async function encenderSuite({ archivo = ARCHIVO_SUITE, revalidar }: Opciones): Promise<void> {
+export async function encenderSuite({ archivo = ARCHIVO_SUITE, revalidar, dbUrl = DB_URL }: Opciones): Promise<void> {
+  exigirBaseLocal(dbUrl);
   if (existsSync(archivo)) {
     const previo = leerRespaldo(archivo);
-    if (vive(previo.pid)) {
+    if (vive(previo.pid, previo.arranque)) {
       throw new Error(
-        `Otra corrida con la tienda encendida está en curso (proceso ${previo.pid}; ${archivo}). ` +
-          "No se tocó nada: espera a que termine.",
+        `Otra corrida con la tienda encendida está en curso (proceso ${previo.pid}, que arrancó ` +
+          `${previo.arranque ?? "a una hora que no se anotó"}; ${archivo}). No se tocó nada: espera a que ` +
+          `termine o detenla (kill ${previo.pid}); la siguiente corrida verá que ya no vive, apagará la base ` +
+          "con su respaldo y te pedirá volver a correr la suite.",
       );
     }
-    await apagarSuite({ archivo, revalidar, aunqueSeaDeOtra: true });
+    await apagarSuite({ archivo, revalidar, dbUrl, aunqueSeaDeOtra: true });
     throw new Error(
       `Quedó a medias una corrida con la tienda encendida (${archivo}). ` +
         "Ya se apagó con su respaldo y la base quedó como estaba: vuelve a correr la suite.",
     );
   }
 
-  await conPg(async (c) => {
+  await conPg(dbUrl, async (c) => {
     if ((await huella(c)).activo) {
       throw new Error(
-        "La base local ya está encendida (¿un ensayo a medias?). Apágala con PRUEBA_ENSAYO=desactivar " +
-          "(tests/integracion/ensayo-encendido.test.ts): la suite encendida empieza apagada para dejarla como estaba.",
+        "La base local ya está encendida y la suite encendida empieza apagada para dejarla como estaba. " +
+          "No se tocó nada. " +
+          comoApagarlaSinRespaldo(),
       );
     }
     // El apagado borra la versión de la suite: si ya existe, no es suya y no se toca.
@@ -214,13 +236,13 @@ export async function encenderSuite({ archivo = ARCHIVO_SUITE, revalidar }: Opci
           "No se tocó nada: quítala a mano (es de pruebas) o cambia VERSION_SUITE.",
       );
     }
-    const r: RespaldoSuite = { ...(await respaldarEncendido(c)), pid: process.pid };
+    const r: RespaldoSuite = { ...(await respaldarEncendido(c)), pid: process.pid, arranque: arranqueDe(process.pid) };
     mkdirSync(dirname(archivo), { recursive: true });
     writeFileSync(archivo, JSON.stringify(r, null, 2));
   });
 
   try {
-    await conPg(async (c) => {
+    await conPg(dbUrl, async (c) => {
       await c.query("begin");
       try {
         await prepararCompuertas(c, { version: VERSION_SUITE, clavePrueba: PRUEBA_SUITE });
@@ -244,7 +266,7 @@ export async function encenderSuite({ archivo = ARCHIVO_SUITE, revalidar }: Opci
     await revalidar();
   } catch (e) {
     // Sin dejar la base a medias: se apaga aquí mismo y el error sigue (el primero, que es la causa).
-    await apagarSuite({ archivo, revalidar }).catch((otro: unknown) =>
+    await apagarSuite({ archivo, revalidar, dbUrl }).catch((otro: unknown) =>
       console.error("encenderSuite: tampoco se pudo apagar:", otro),
     );
     throw e;
@@ -258,15 +280,20 @@ export async function encenderSuite({ archivo = ARCHIVO_SUITE, revalidar }: Opci
 export async function apagarSuite({
   archivo = ARCHIVO_SUITE,
   revalidar,
+  dbUrl = DB_URL,
   aunqueSeaDeOtra = false,
 }: Opciones & { aunqueSeaDeOtra?: boolean }): Promise<void> {
+  exigirBaseLocal(dbUrl);
   if (!existsSync(archivo)) return;
   const r = leerRespaldo(archivo);
   if (!aunqueSeaDeOtra && r.pid !== process.pid) {
-    console.warn(`apagarSuite: ${archivo} es de otra corrida (proceso ${r.pid}); no se apaga desde aquí.`);
+    console.warn(
+      `apagarSuite: ${archivo} es de otra corrida (proceso ${r.pid}); no se apaga desde aquí. Si esa corrida ya ` +
+        "no vive, la siguiente corrida de la suite encendida apaga la base con su respaldo.",
+    );
     return;
   }
-  const despues = await conPg(async (c) => {
+  const despues = await conPg(dbUrl, async (c) => {
     await restaurarEncendido(c, r, { version: VERSION_SUITE, clavePrueba: PRUEBA_SUITE, etiqueta: "suite encendida" });
     return huella(c);
   });

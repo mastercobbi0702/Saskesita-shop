@@ -405,11 +405,26 @@ describe.skipIf(!credencialesPresentes())(
     it("reversa: las consultas de lo que la detiene listan el paquete por volver, el dinero de la 0048 (con el paquete perdido ya repuesto) y la bolsa negativa", async () => {
       await enTransaccion(async (c) => {
         await sinDatosDe0048(c);
-        expect((await c.query(consulta(PAQUETES))).rows).toEqual([]);
-        expect((await c.query(consulta(DINERO))).rows).toEqual([]);
-        expect((await c.query(consulta(BOLSA))).rows).toEqual([]);
+        // B7-bis T2: las tres consultas son de toda la base y otras suites confirman pedidos a la
+        // mitad de esta prueba (en `npm run test:db` corren en paralelo): solo se miran los pedidos
+        // que siembra esta prueba. Que la base entera quede vacía tras sinDatosDe0048 se revisa
+        // cuando corre sola (PRUEBA_ENCENDIDO=1, --no-file-parallelism), igual que las reversas.
+        const sembrados = new Set<string>();
+        const deLoSembrado = <T extends { numero: string }>(filas: T[]) =>
+          filas.filter((f) => sembrados.has(f.numero));
+        if (process.env.PRUEBA_ENCENDIDO === "1") {
+          expect((await c.query(consulta(PAQUETES))).rows).toEqual([]);
+          expect((await c.query(consulta(DINERO))).rows).toEqual([]);
+          expect((await c.query(consulta(BOLSA))).rows).toEqual([]);
+        }
 
-        const regreso = await sembrarPedido(c, {
+        const sembrar = async (o: Parameters<typeof sembrarPedido>[1]) => {
+          const p = await sembrarPedido(c, o);
+          sembrados.add(p.numero);
+          return p;
+        };
+
+        const regreso = await sembrar({
           estado: "cancelado",
           pagos: [],
         });
@@ -417,7 +432,7 @@ describe.skipIf(!credencialesPresentes())(
           "update public.pedidos set regreso_pendiente_desde = now() where id = $1",
           [regreso.id],
         );
-        const bonif = await sembrarPedido(c, {
+        const bonif = await sembrar({
           estado: "entregado",
           pagos: [{ estado: "aprobado" }],
         });
@@ -427,12 +442,12 @@ describe.skipIf(!credencialesPresentes())(
          values ($1, 'bonificacion', 'entrega_tardia', '{reembolso}', 120, 'esperando_eleccion', now())`,
           [bonif.id],
         );
-        const negativa = await sembrarPedido(c, {
+        const negativa = await sembrar({
           estado: "cancelado",
           pagos: [{ estado: "aprobado" }],
         });
         // B4-bis T15: lo recibido de un pago incompleto de un pedido vivo (todavía no se le ofrece).
-        const vivo = await sembrarPedido(c, {
+        const vivo = await sembrar({
           estado: "pendiente_pago",
           pagos: [{ estado: "pendiente" }],
         });
@@ -441,7 +456,7 @@ describe.skipIf(!credencialesPresentes())(
           [vivo.pagoIds[0], `t15/runbook/${vivo.pagoIds[0]}.png`],
         );
         // B4-bis T20 (por T18b): un paquete perdido ya repuesto, con el pedido sin entregar.
-        const repuesto = await sembrarPedido(c, {
+        const repuesto = await sembrar({
           estado: "enviado",
           pagos: [{ estado: "aprobado" }],
         });
@@ -464,10 +479,10 @@ describe.skipIf(!credencialesPresentes())(
         await c.query("set local session_replication_role = origin");
 
         expect(
-          (await c.query(consulta(PAQUETES))).rows.map((r) => r.numero),
+          deLoSembrado((await c.query<{ numero: string }>(consulta(PAQUETES))).rows).map((r) => r.numero),
         ).toEqual([regreso.numero]);
         expect(
-          (await c.query(consulta(DINERO))).rows
+          deLoSembrado((await c.query<{ numero: string; que: string }>(consulta(DINERO))).rows)
             .map((r) => [r.numero, r.que])
             .sort(),
         ).toEqual(
@@ -484,11 +499,9 @@ describe.skipIf(!credencialesPresentes())(
           ].sort(),
         );
         expect(
-          (await c.query(consulta(BOLSA))).rows.map((r) => [
-            r.numero,
-            Number(r.bp),
-            Number(r.bs),
-          ]),
+          deLoSembrado((await c.query<{ numero: string; bp: string; bs: string }>(consulta(BOLSA))).rows).map(
+            (r) => [r.numero, Number(r.bp), Number(r.bs)],
+          ),
         ).toEqual([[negativa.numero, -100, 0]]);
       });
     });

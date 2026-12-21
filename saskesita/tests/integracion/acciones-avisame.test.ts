@@ -69,7 +69,12 @@ describe.skipIf(!credencialesPresentes())("Integración · avisameAction", () =>
     tienda.activo = true;
   });
   afterAll(async () => {
-    await consultaPg("delete from public.rate_limits where clave like $1", [`${claveIp(ipDe(""))}%`]);
+    // Los contadores por IP de la corrida y los de cada correo con la MARCA (`avisame:<correo>`,
+    // dentroDelLimite): sin borrarlos se quedaban en la base un día entero.
+    await consultaPg("delete from public.rate_limits where clave like $1 or clave like $2", [
+      `${claveIp(ipDe(""))}%`,
+      `avisame:${MARCA.toLowerCase()}-%`,
+    ]);
     await limpiarTodo();
   });
 
@@ -140,11 +145,13 @@ describe.skipIf(!credencialesPresentes())("Integración · avisameAction", () =>
     expect(apuntadas.map((a) => a.email).sort()).toEqual(
       Array.from({ length: 10 }, (_, i) => correo(i + 1)).sort(),
     );
-    // El conteo es por la IP y de una hora: la ventana en curso empieza en punto y llegó a 11.
+    // El conteo es por la IP y de una hora: la ventana que consumió la 11.ª alta empieza en punto y
+    // llegó a 11. B7-bis T2: solo esa fila (la única que pasa de 10; yaHubo dejó las dos en 10). Con
+    // `ventana_inicio <= now()`, si la hora cambiaba a media prueba salían las dos.
     expect(
       await consultaPg(
         `select (extract(epoch from ventana_inicio)::bigint % 3600)::int as segundos_tras_la_hora, conteo
-           from public.rate_limits where clave = $1 and ventana_inicio <= now()`,
+           from public.rate_limits where clave = $1 and conteo > 10`,
         [claveIp(ip)],
       ),
     ).toEqual([{ segundos_tras_la_hora: 0, conteo: 11 }]);

@@ -9,6 +9,7 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { ipDePrueba } from "./helpers/acceso";
 import { marcarCasillasLegales } from "./helpers/checkout";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
@@ -51,6 +52,8 @@ test.describe("E2E · el 7.º pedido con 6 preventas apartadas (B7 T8, M8)", () 
         },
       ] as const,
     );
+    // R14: su propia IP, para no chocar con el límite por IP de las demás compras de la corrida.
+    await page.setExtraHTTPHeaders({ "x-real-ip": ipDePrueba() });
     await page.goto("/checkout");
     await page.getByPlaceholder("Tu nombre completo").fill("QA Coleccionista");
     await page.getByPlaceholder("correo@ejemplo.com").fill(correo);

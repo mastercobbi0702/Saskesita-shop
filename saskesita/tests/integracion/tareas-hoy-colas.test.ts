@@ -5,6 +5,11 @@
  * bajo. Si la consulta de una cola se rompe, la tarea desaparece de la bandeja y
  * la dueña no se entera.
  *
+ * B7-bis T2: la de preventas sin fecha va aparte, en tareas-hoy-sin-fecha.test.ts
+ * (PRUEBA_ENCENDIDO=1, sola): necesita quitar un CHECK de productos con un ALTER
+ * (candado exclusivo de toda la tabla), y en `npm run test:db` detenía cualquier
+ * lectura de productos de las demás suites mientras esperaba su turno.
+ *
  * Cada caso siembra lo que SÍ cuenta y, al lado, lo que casi cuenta pero no
  * (con su dato sube 1; sin él, 0). Todo vive en una transacción REPEATABLE READ
  * que se deshace: una sola foto de la base, así que las suites en paralelo no
@@ -105,7 +110,7 @@ async function productoConStock(
   return nombre;
 }
 
-describe.skipIf(!HAY_DB)("tareas_hoy(): las 6 colas sin prueba de conteo (B7 T6)", () => {
+describe.skipIf(!HAY_DB)("tareas_hoy(): las colas sin prueba de conteo (B7 T6)", () => {
   let jefa: UsuarioPrueba;
   let aux: UsuarioPrueba;
   let almacen: UsuarioPrueba;
@@ -220,42 +225,6 @@ describe.skipIf(!HAY_DB)("tareas_hoy(): las 6 colas sin prueba de conteo (B7 T6)
       }
       // Su tarjeta lleva a Configuración (correos): solo la administradora.
       expect(de(await tareas(c, aux.userId), "avisos_sin_entregar")).toBeUndefined();
-    });
-  }, 60_000);
-
-  it("preventas sin fecha: la preventa viva sin fecha estimada cuenta; la inactiva o con fecha no", async () => {
-    await enTransaccion(async (c) => {
-      // Desde la 0041 el CHECK chk_productos_preventa_fecha ya no deja una preventa sin fecha: la cola
-      // es para lo que llegara a quedar así. Se quita dentro de la transacción (se deshace) y va
-      // primero, antes de tocar otra tabla, para tener el candado de productos el menor tiempo posible.
-      await c.query("set transaction isolation level repeatable read");
-      await c.query("set local lock_timeout = '20s'");
-      await c.query("alter table public.productos drop constraint if exists chk_productos_preventa_fecha");
-      const antes = await tareas(c, jefa.userId);
-
-      async function preventa(estado: string, conFecha: boolean): Promise<string> {
-        const k = nProducto++;
-        const nombre = `${MARCA} Preventa sin fecha ${k}`;
-        await c.query(
-          `insert into public.productos (nombre, slug, precio_base, estado, pais_origen, es_preventa, anticipo_pct,
-                                         fecha_estimada_llegada)
-           values ($1, $2, 500, $3::public.estado_producto, 'Japón', true, 50,
-                   case when $4 then current_date + 60 end)`,
-          [nombre, `${MARCA}-preventa-sin-fecha-${k}`, estado, conFecha],
-        );
-        return nombre;
-      }
-      const borrador = await preventa("borrador", false);
-      const activa = await preventa("activo", false);
-      await preventa("inactivo", false); // retirada: no es pendiente
-      await preventa("activo", true); // con fecha
-
-      const despues = await tareas(c, jefa.userId);
-      expect(subio(antes, despues, "preventas_sin_fecha")).toEqual({ total: 2, rojos: 0, ambar: 0 });
-      if (total(antes, "preventas_sin_fecha") === 0) {
-        // Las dos nacen en la misma transacción (mismo creado_en): el caso es cualquiera de ellas.
-        expect([borrador, activa]).toContain(de(despues, "preventas_sin_fecha")?.caso?.etiqueta);
-      }
     });
   }, 60_000);
 

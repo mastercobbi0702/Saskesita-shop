@@ -44,7 +44,6 @@ import { apagarTienda, encenderTienda } from "../helpers/encendido";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import {
   borrarSubidasDePrueba,
-  conComprobante,
   consultaPg,
   subirComprobanteDePrueba,
 } from "../helpers/pedido-confiable";
@@ -137,6 +136,12 @@ describe.skipIf(!ACTIVA)(`Simulación · un mes en la base (semilla ${SEMILLA})`
   /** Pedidos con plazo nuevo antes de la pena y después de ella (uno de cada uno por pedido). */
   const conPlazoAntes = new Set<string>();
   const conPlazoTras = new Set<string>();
+  /**
+   * B7-bis T2: pedidos a los que se les revirtió la pena (plazo nuevo después de ella) y que sí
+   * pagan su saldo reabierto. Uno sí y otro no, en turnos (`turno.tras`): el otro lo deja vencer de
+   * nuevo.
+   */
+  const pagaTrasPena = new Set<string>();
   let desde: Date;
   /** Versión de Términos de prueba con la pena L2 (fija, nunca la vigente). */
   let l2: string;
@@ -147,7 +152,18 @@ describe.skipIf(!ACTIVA)(`Simulación · un mes en la base (semilla ${SEMILLA})`
    * entrega de contra entrega, la regla de la preventa, el proveedor que cancela un renglón o el
    * pedido): se alternan en orden para que el mes las use todas; el pedido sigue saliendo al azar.
    */
-  const turno = { lado: 0, camino: 0, causa: 0, destino: 0, contra: 0, reglaSolo: 0, reglaMixta: 0, proveedor: 0 };
+  const turno = {
+    lado: 0,
+    camino: 0,
+    causa: 0,
+    destino: 0,
+    contra: 0,
+    reglaSolo: 0,
+    reglaMixta: 0,
+    proveedor: 0,
+    tras: 0,
+    adjunto: 0,
+  };
   const DESTINOS = ["ofrecer_eleccion", "credito", "reembolso", "fuera_del_sitio"] as const;
 
   /** Éxitos por flujo, errores de negocio por código y lo raro (errores que no son de negocio o no esperados). */
@@ -188,9 +204,14 @@ describe.skipIf(!ACTIVA)(`Simulación · un mes en la base (semilla ${SEMILLA})`
     }
     return d;
   }
-  /** ¿La clienta paga hoy este pago? Según su destino; la prórroga, después de su plazo nuevo. */
+  /**
+   * ¿La clienta paga hoy este pago? Según su destino; la prórroga, después de su plazo nuevo; y el
+   * saldo que se reabrió al revertir la pena, si le tocó pagarlo (B7-bis T2).
+   */
   const cobrable = (g: { id: string; concepto: string; pedido_id: string }) =>
-    destinoDe(g) === "paga" || (destinoDe(g) === "prorroga" && conPlazoAntes.has(g.pedido_id));
+    destinoDe(g) === "paga" ||
+    (destinoDe(g) === "prorroga" && conPlazoAntes.has(g.pedido_id)) ||
+    (g.concepto === "saldo" && pagaTrasPena.has(g.pedido_id));
 
   beforeAll(async () => {
     await asegurarConfig();
@@ -380,15 +401,38 @@ describe.skipIf(!ACTIVA)(`Simulación · un mes en la base (semilla ${SEMILLA})`
       [PATRON],
     );
 
-  /** Los comprobantes que la tienda revisa: los que subió la clienta o, si no hay, uno del panel. */
-  async function aRevisar(g: { id: string; en_revision: string[] }): Promise<string[]> {
-    return g.en_revision.length ? g.en_revision : [await conComprobante(g.id)];
+  /**
+   * Los comprobantes que la tienda revisa: los que subió la clienta o, si no hay, los que adjunta el
+   * panel con `adjuntar_comprobante_panel`, como la dueña (B7-bis T2: antes, un insert directo que
+   * se saltaba la RPC): en turnos, la foto que le mandó por WhatsApp (subida al bucket, con su
+   * sha256) o «Lo vi en mi banco» (sin archivo, con nota). Null si la base no lo dejó adjuntar
+   * (queda en `raros` y rompe el día).
+   */
+  async function aRevisar(g: { id: string; pedido_id: string; en_revision: string[] }): Promise<string[] | null> {
+    if (g.en_revision.length) return g.en_revision;
+    const conArchivo = turno.adjunto++ % 2 === 0;
+    const s = conArchivo ? await subirComprobanteDePrueba({ pedidoId: g.pedido_id, pagoId: g.id }) : null;
+    const res = await jefa.sb.rpc("adjuntar_comprobante_panel", {
+      p_pago_id: g.id,
+      p_ruta: s?.ruta ?? null,
+      p_nota: conArchivo ? "Comprobante que llegó por WhatsApp" : nota("Lo vi en mi banco"),
+      p_sha256: s?.sha256 ?? null,
+      p_fecha_transferencia: null,
+    });
+    if (!resultado(conArchivo ? "comprobante_adjuntado_en_el_panel" : "lo_vi_en_mi_banco", res)) return null;
+    return [(res.data as { comprobante_id: string }).comprobante_id];
   }
 
-  async function rechazar(g: { id: string; en_revision: string[] }, tipo: "otro" | "monto_incompleto", faltante: number | null) {
+  async function rechazar(
+    g: { id: string; pedido_id: string; en_revision: string[] },
+    tipo: "otro" | "monto_incompleto",
+    faltante: number | null,
+  ): Promise<Respuesta | null> {
+    const ids = await aRevisar(g);
+    if (!ids) return null;
     return jefa.sb.rpc("rechazar_revision", {
       p_pago_id: g.id,
-      p_comprobante_ids: await aRevisar(g),
+      p_comprobante_ids: ids,
       p_motivo: tipo === "otro" ? "No se lee el comprobante" : "Llegó solo una parte del monto",
       p_tipo: tipo,
       p_faltante: faltante,
@@ -403,14 +447,18 @@ describe.skipIf(!ACTIVA)(`Simulación · un mes en la base (semilla ${SEMILLA})`
     const g = r.elegir(pagos);
     const x = r.siguiente();
     if (x < 0.15) {
-      resultado("comprobante_rechazado", await rechazar(g, "otro", null));
+      const res = await rechazar(g, "otro", null);
+      if (res) resultado("comprobante_rechazado", res);
     } else if (x < 0.22 && g.monto > 20) {
-      resultado("comprobante_incompleto", await rechazar(g, "monto_incompleto", Math.round(g.monto * 30) / 100));
+      const res = await rechazar(g, "monto_incompleto", Math.round(g.monto * 30) / 100);
+      if (res) resultado("comprobante_incompleto", res);
     } else {
       const extra = r.probabilidad(0.1) ? 50 : 0;
+      const ids = await aRevisar(g);
+      if (!ids) return true;
       const res = await jefa.sb.rpc("aprobar_revision", {
         p_pago_id: g.id,
-        p_comprobante_ids: await aRevisar(g),
+        p_comprobante_ids: ids,
         p_monto_recibido: g.monto + extra,
         p_referencia: `${MARCA}-sim-${nRef++}`,
         p_modo: "surtir",
@@ -472,9 +520,8 @@ describe.skipIf(!ACTIVA)(`Simulación · un mes en la base (semilla ${SEMILLA})`
     for (let i = 0; i < 3; i++) {
       const [s] = await q<{ sin: boolean }>("select public._pago_sin_subida($1) as sin", [g.id]);
       if (s.sin) break;
-      if (!resultado("comprobante_rechazado", await rechazar(i === 0 ? g : { id: g.id, en_revision: [] }, "otro", null))) {
-        return true;
-      }
+      const res = await rechazar(i === 0 ? g : { id: g.id, pedido_id: g.pedido_id, en_revision: [] }, "otro", null);
+      if (!res || !resultado("comprobante_rechazado", res)) return true;
     }
     const [t] = await q<{ t: Date }>("select now() - interval '1 minute' as t");
     resultado(
@@ -882,14 +929,21 @@ describe.skipIf(!ACTIVA)(`Simulación · un mes en la base (semilla ${SEMILLA})`
     if (!candidatos.length) return false;
     const c = r.elegir(candidatos);
     (c.tras ? conPlazoTras : conPlazoAntes).add(c.id);
-    resultado(
-      c.tras ? "plazo_nuevo_tras_pena" : "plazo_nuevo_antes_de_pena",
-      await jefa.sb.rpc("dar_plazo_nuevo_preventa", {
-        p_pedido_id: c.id,
-        p_causa: "falla_nuestra",
-        p_nota: "El sitio no dejó subir el comprobante",
-      }),
-    );
+    const res = await jefa.sb.rpc("dar_plazo_nuevo_preventa", {
+      p_pedido_id: c.id,
+      p_causa: "falla_nuestra",
+      p_nota: "El sitio no dejó subir el comprobante",
+    });
+    // B7-bis T2: con la pena revertida (el saldo se reabrió), uno sí lo paga y otro no, en turnos.
+    // Si la pieza ya no estaba (SIN_PENA_PREVENTA), se le devolvió lo adelantado: no hay saldo.
+    if (
+      resultado(c.tras ? "plazo_nuevo_tras_pena" : "plazo_nuevo_antes_de_pena", res) &&
+      c.tras &&
+      (res.data as { revertida?: boolean } | null)?.revertida &&
+      turno.tras++ % 2 === 0
+    ) {
+      pagaTrasPena.add(c.id);
+    }
     return true;
   }
 
@@ -1049,6 +1103,9 @@ describe.skipIf(!ACTIVA)(`Simulación · un mes en la base (semilla ${SEMILLA})`
       "comprobante_rechazado",
       "comprobante_incompleto",
       "comprobante_de_la_clienta_aprobado",
+      // B7-bis T2: sin comprobante de la clienta, el panel lo adjunta por su RPC.
+      "comprobante_adjuntado_en_el_panel",
+      "lo_vi_en_mi_banco",
       "subida_por_enlace",
       "subida_desde_su_cuenta",
       "pago_de_mas",
@@ -1100,6 +1157,11 @@ describe.skipIf(!ACTIVA)(`Simulación · un mes en la base (semilla ${SEMILLA})`
       ...FLUJOS.filter((f) => !hechos[f]),
       ...DE_LA_BASE.filter((f) => !deLaBase[f]).map((f) => `${f} (en la base)`),
     ];
+    // B7-bis T2: si el plazo nuevo después de la pena la revirtió (la pieza seguía apartada y el
+    // saldo se reabrió), el primero de esos saldos se paga. Sin pena revertida en el mes (la pieza
+    // ya no estaba y se devolvió lo adelantado) no hay saldo reabierto que pagar.
+    if (deLaBase.pena_revertida && !deLaBase.preventa_liquidada_tras_pena)
+      sinEjercitar.push("preventa_liquidada_tras_pena (en la base)");
     if (!Object.keys(hechos).some((k) => k.startsWith("elige_"))) sinEjercitar.push("elige_*");
     if (SEMILLAS_DE_REFERENCIA.includes(SEMILLA)) {
       expect(sinEjercitar, `semilla ${SEMILLA}: flujos que el mes no ejercitó`).toEqual([]);

@@ -145,7 +145,10 @@ describe.skipIf(!LENTA)(
           lanza,
           "el lanzador de pg_cron está apagado (cron.launch_active_jobs)",
         ).toBe("on");
-        const copia = (nombre: string) => `qa-corre-${nombre}`;
+        // B7-bis T2: la copia no termina en «-saskesita» (si se quedara, «corrida_fallida» y los
+        // que buscan los jobs de la tienda la contarían como uno de ellos).
+        const copia = (nombre: string) =>
+          `qa-corre-${nombre.replace(/-saskesita$/, "")}`;
         await consultaPg(
           "select cron.unschedule(jobid) from cron.job where jobname like 'qa-corre-%'",
         );
@@ -166,36 +169,55 @@ describe.skipIf(!LENTA)(
             );
             copias[r.id] = copia(j.jobname);
           }
-          let corridas: {
-            jobid: string;
-            status: string;
-            return_message: string | null;
-          }[] = [];
-          for (let i = 0; i < 120; i++) {
-            corridas = await consultaPg(
+          // B7-bis T2: cada copia se borra en cuanto termina su primera corrida. Antes seguían
+          // corriendo cada 2 s (liberar, vencer…) sobre la base de las otras suites hasta el final.
+          const corridas = new Map<
+            string,
+            { jobid: string; status: string; return_message: string | null }
+          >();
+          for (let i = 0; i < 600 && corridas.size < reales.length; i++) {
+            const nuevas = await consultaPg<{
+              jobid: string;
+              status: string;
+              return_message: string | null;
+            }>(
               `select distinct on (d.jobid) d.jobid::text as jobid, d.status, d.return_message
              from cron.job_run_details d
             where d.jobid = any($1::bigint[]) and d.status in ('succeeded', 'failed')
             order by d.jobid, d.start_time`,
-              [Object.keys(copias)],
+              [Object.keys(copias).filter((id) => !corridas.has(id))],
             );
-            if (corridas.length === reales.length) break;
-            await new Promise((r) => setTimeout(r, 1_000));
+            for (const c of nuevas) {
+              corridas.set(c.jobid, c);
+              await consultaPg("select cron.unschedule($1::bigint)", [c.jobid]);
+            }
+            if (corridas.size < reales.length)
+              await new Promise((r) => setTimeout(r, 200));
           }
           expect(
-            corridas
+            [...corridas.values()]
               .map((c) => [
                 copias[c.jobid],
                 c.status,
                 c.status === "failed" ? c.return_message : null,
               ])
               .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-          ).toEqual(reales.map((j) => [copia(j.jobname), "succeeded", null]));
+          ).toEqual(
+            reales
+              .map((j) => [copia(j.jobname), "succeeded", null])
+              .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+          );
         } finally {
           await consultaPg(
             "select cron.unschedule(jobid) from cron.job where jobname like 'qa-corre-%'",
           );
         }
+        expect(
+          await consultaPg<{ n: number }>(
+            "select count(*)::int as n from cron.job where jobname like 'qa-corre-%'",
+          ),
+          "no queda ninguna copia",
+        ).toEqual([{ n: 0 }]);
         // Los jobs reales siguen como estaban.
         expect(await jobsDeLaTienda()).toEqual(reales);
       },

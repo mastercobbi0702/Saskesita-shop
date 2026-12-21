@@ -23,7 +23,7 @@ vi.mock("@/lib/auth/roles", () => ({ obtenerUsuarioAdmin: m.obtenerUsuarioAdmin 
 
 import { GET } from "@/app/panel/boletin/lista/route";
 
-const BOM = "﻿";
+const BOM = "\uFEFF";
 
 interface Fila {
   id: string;

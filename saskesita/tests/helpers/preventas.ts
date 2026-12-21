@@ -57,7 +57,11 @@ export interface PedidoPreventa extends PedidoCreado {
   productoIds: string[];
 }
 
-/** Crea el pedido con crear_pedido (anon, o la clienta si se da). Cada renglón lleva su variante. */
+/**
+ * Crea el pedido con crear_pedido como la tienda web (`pedir`: service role y, con `clienta`, su
+ * auth_uid; B7 T2), nunca como anon: con la tienda encendida anon ya no la ejecuta. Cada renglón
+ * lleva su variante.
+ */
 export async function crearPreventa(
   renglones: RenglonPrueba[],
   opts: { clienta?: UsuarioPrueba } = {},

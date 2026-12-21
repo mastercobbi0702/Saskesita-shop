@@ -12,10 +12,12 @@
  *    cuota diaria, por número (rate_limits 'subidas:global') o por MB
  *    (`_cuota_subidas()`).
  *
- * Cada condición se prueba encendida y apagada en una transacción REPEATABLE
- * READ que se deshace: lo que ya hubiera en la base y la encienda se aparta
- * dentro de la misma transacción, así el «apagado» no depende de otras suites.
- * Se SALTA sin Supabase local.
+ * Cada condición se prueba encendida y apagada en una transacción que se
+ * deshace: lo que ya hubiera en la base y la encienda se aparta dentro de la
+ * misma transacción, así el «apagado» no depende de otras suites. Las dos
+ * primeras, en REPEATABLE READ; la cuota, en READ COMMITTED (B7-bis T2: ahí
+ * una subida de otra suite que sube el contador a la vez hacía fallar el
+ * upsert por «could not serialize access»). Se SALTA sin Supabase local.
  */
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -130,12 +132,22 @@ describe.skipIf(!HAY_DB)("alertas_panel(): comprobantes de más de 24 h, proceso
 
   it("cuota de subidas al 70 %: se enciende al llegar al 70 % de las subidas del día o de los MB; abajo, no", async () => {
     await enTransaccion(async (c) => {
-      await c.query("set transaction isolation level repeatable read");
+      // B7-bis T2: sin REPEATABLE READ (ver el encabezado). Lo subido hoy por otras suites se aparta
+      // a ayer dentro de esta transacción (se deshace al final): los MB del día empiezan en cero sin
+      // suponer cuánto se subió. Va antes de tocar 'subidas:global', con un límite para esperar.
+      await c.query("set local lock_timeout = '10s'");
+      await c.query("set local session_replication_role = replica");
+      await c.query(
+        `with v as (select date_trunc('day', now() at time zone 'America/Mexico_City')
+                             at time zone 'America/Mexico_City' as inicio_centro)
+         update public.comprobantes c set subido_en = v.inicio_centro - interval '1 minute'
+           from v where c.subido_en >= v.inicio_centro`,
+      );
+      await c.query("set local session_replication_role = origin");
       const { rows } = await c.query<{ q: { tope_subidas: number; tope_mb: number; mb: number } }>(
         "select public._cuota_subidas() as q",
       );
       const { tope_subidas: tope, tope_mb: topeMb, mb } = rows[0].q;
-      // Lo subido hoy en la base local está lejos del 70 % de los MB (las pruebas suben imágenes de bytes).
       expect(mb).toBeLessThan(0.7 * topeMb);
       const al70 = Math.ceil(0.7 * tope);
 

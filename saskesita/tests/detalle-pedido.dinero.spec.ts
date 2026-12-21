@@ -10,6 +10,7 @@
 import "./helpers/setup-ws";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { nuevoContexto } from "./helpers/acceso";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "./helpers/clientes";
 import { aceptarConfirmaciones } from "./helpers/confirmacion";
 import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
@@ -136,8 +137,8 @@ test.describe("E2E · Detalle del pedido", () => {
     await expect(async () => {
       if ((await vigentes()) > 0) {
         const casilla = cliente.getByLabel("Invalidar los enlaces anteriores");
-        await casilla.setChecked(false);
-        await casilla.setChecked(true);
+        await casilla.setChecked(false, { timeout: 2_000 });
+        await casilla.setChecked(true, { timeout: 2_000 });
         await cliente.getByRole("button", { name: "Reenviar enlace" }).click({ timeout: 2_000 });
       }
       expect(await vigentes()).toBe(0);
@@ -242,6 +243,44 @@ test.describe("E2E · Detalle del pedido", () => {
     expect(await inventarioDe(v3.varianteId)).toEqual(inicial);
   });
 
+  test("B7-bis T2: la fecha vacía de la constancia es hoy en la tienda, aunque el navegador esté en otro día", async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    // CI nocturno 50709318254: con el navegador en UTC a las 01:43 (19:43 del día anterior en la
+    // tienda) el panel mandaba la fecha del navegador y la base respondía «Falta la constancia».
+    // Una zona donde AHORA es otro día que en la tienda: Kiritimati (UTC+14) va un día adelante
+    // desde las 04:00 de la tienda; antes, Pago Pago (UTC-11) va un día atrás (antes de que se
+    // creara el pedido, que la base también rechaza).
+    const [{ hora }] = await sql<{ hora: number }>(
+      "select extract(hour from now() at time zone 'America/Mexico_City')::int as hora",
+    );
+    const timezoneId = hora >= 4 ? "Pacific/Kiritimati" : "Pacific/Pago_Pago";
+    const v = await crearVariante({ precio: 615, stock: 3 });
+    const pagado = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await aprobarPorRpc(jefa, pagado);
+
+    const ctx = await nuevoContexto(browser, { storageState: ESTADO_SESION, timezoneId });
+    const page = await ctx.newPage();
+    try {
+      expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe(timezoneId);
+      await irA(page, `/panel/pedidos/${pagado.id}`);
+      const zona = region(page, "Cancelar pedido");
+      await abrir(zona, "✕ Cancelar pedido", "Causa de la cancelación");
+      await zona.getByLabel("Causa de la cancelación").selectOption("danada_antes_envio");
+      await zona.getByLabel("Qué pasa con su dinero").selectOption("credito");
+      await zona.getByLabel("¿Por dónde lo eligió?").selectOption("whatsapp");
+      await zona.getByLabel("El teléfono del mensaje coincide con el del pedido").check();
+      await zona.getByLabel("Qué te dijo (copia su mensaje)").fill("Prefiero saldo a favor, gracias");
+      // La fecha de la constancia se deja vacía («vacía = hoy»).
+      await zona.getByRole("button", { name: "✕ Confirmar cancelación" }).click();
+      await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
+      await expect.poll(async () => (await pedidoDe(pagado.id)).estado).toBe("cancelado");
+    } finally {
+      await ctx.close();
+    }
+  });
+
   test("«La clienta canceló» por WhatsApp deja el origen clienta", async ({ page }) => {
     const v = await crearVariante({ precio: 630, stock: 4 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
@@ -289,8 +328,8 @@ test.describe("E2E · Detalle del pedido", () => {
         // Con el diálogo ya abierto (el clic se atendió tarde, al terminar de hidratar) solo falta aceptarlo.
         if (!(await aceptar.isVisible())) {
           // setChecked(false) y luego (true): si se marcó antes de hidratar, el estado de React se alinea.
-          await caja(ra).setChecked(false);
-          await caja(ra).setChecked(true);
+          await caja(ra).setChecked(false, { timeout: 2_000 });
+          await caja(ra).setChecked(true, { timeout: 2_000 });
           await zona.getByRole("button", { name: "Registrar llegada de lo marcado" }).click({ timeout: 2_000 });
         }
         await aceptar.click({ timeout: 5_000 });
@@ -348,7 +387,9 @@ test.describe("E2E · Detalle del pedido", () => {
     const zona = region(page, "Preventa");
     await expect(async () => {
       if (!(await cargo())) {
-        await zona.getByLabel("Qué dijo (copia su mensaje)").fill("Mándame ya lo que sí tienes, porfa");
+        await zona
+          .getByLabel("Qué dijo (copia su mensaje)")
+          .fill("Mándame ya lo que sí tienes, porfa", { timeout: 2_000 });
         await zona.getByRole("button", { name: "Registrar lo que pidió" }).click({ timeout: 2_000 });
       }
       expect(await cargo()).toBeTruthy();
@@ -369,10 +410,13 @@ test.describe("E2E · Detalle del pedido", () => {
     await expect.poll(async () => (await pedidoDe(p.id)).existencia_lista_envio_en).not.toBeNull();
 
     await recargar(page);
+    // B7-bis T2 (CI nocturno 50709318254): cada paso con su propio límite. Sin él, en la vuelta
+    // siguiente el manejador del diálogo lo aceptaba antes del `selectOption`, el envío salía, la
+    // página se recargaba sin el formulario y el `selectOption` esperaba sin fin hasta los 30 s.
     await expect(async () => {
       if (!(await pedidoDe(p.id)).existencia_enviada_en) {
-        await zona.getByLabel("Paquetería de lo de existencia").selectOption("estafeta");
-        await zona.getByLabel("Guía de lo de existencia").fill("EST123456");
+        await zona.getByLabel("Paquetería de lo de existencia").selectOption("estafeta", { timeout: 2_000 });
+        await zona.getByLabel("Guía de lo de existencia").fill("EST123456", { timeout: 2_000 });
         await zona.getByRole("button", { name: "Enviar lo de existencia" }).click({ timeout: 2_000 });
       }
       expect((await pedidoDe(p.id)).existencia_enviada_en).not.toBeNull();

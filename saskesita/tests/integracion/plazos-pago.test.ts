@@ -64,6 +64,8 @@ describe.skipIf(!HAY_DB)("3b · extender plazos de pago", () => {
       await c.query("select set_config('request.jwt.claims', $1, true)", [
         JSON.stringify({ sub: aux.userId, role: "authenticated" }),
       ]);
+      // B7-bis T2: como la auxiliar de verdad (authenticated), no como postgres con sus claims.
+      await c.query("set local role authenticated");
       await c.query("select public.extender_plazo_pago($1, $2, $3)", [pagoId, horas, MOTIVO]);
     });
 

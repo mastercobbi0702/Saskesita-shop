@@ -54,33 +54,37 @@ test.describe("Panel · Legales (/panel/legales)", () => {
   test("muestra lo que le falta al Aviso de privacidad para encender, según lo sembrado", async ({ page }) => {
     test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
     const sb = admin();
-    const { data: aviso } = await sb
-      .from("configuracion")
-      .select("valor")
-      .eq("clave", "legal_aviso_privacidad")
-      .maybeSingle();
-    const { data: pendientes, error } = await sb.rpc("pendientes_aviso_privacidad");
-    expect(error, error?.message).toBeNull();
-    const faltas = ((pendientes ?? []) as string[]).map((p) => p.replace(/^aviso_privacidad: /, ""));
-    if (!aviso) {
-      expect(faltas).toEqual([
-        "falta publicar el aviso nuevo: pégalo en Textos legales → Aviso de Privacidad y guárdalo (mientras, la tienda muestra el aviso viejo)",
-      ]);
-    }
-    await page.reload();
-
     const main = page.getByRole("main");
     const necesita = main.getByText("Antes de encender la tienda, el Aviso de privacidad necesita:", { exact: true });
     const listo = main.getByText("Aviso de privacidad listo para encender la tienda ✓", { exact: true });
-    if (faltas.length === 0) {
-      await expect(listo).toBeVisible();
-      await expect(necesita).toHaveCount(0);
-    } else {
-      await expect(necesita).toBeVisible();
-      await expect(listo).toHaveCount(0);
-      const lista = main.getByRole("region", { name: "Lo que le falta al Aviso de privacidad" }).getByRole("listitem");
-      await expect(lista).toHaveText(faltas);
-    }
+    // B7-bis T2: lo sembrado y la página se leen en la misma vuelta. Otra spec que guarda el aviso en
+    // paralelo (legales-editables) lo cambia entre la lectura de la base y la recarga: entonces la
+    // página no cuadra con lo leído y se vuelve a leer todo, hasta que las dos dicen lo mismo.
+    await expect(async () => {
+      const { data: aviso } = await sb
+        .from("configuracion")
+        .select("valor")
+        .eq("clave", "legal_aviso_privacidad")
+        .maybeSingle();
+      const { data: pendientes, error } = await sb.rpc("pendientes_aviso_privacidad");
+      expect(error, error?.message).toBeNull();
+      const faltas = ((pendientes ?? []) as string[]).map((p) => p.replace(/^aviso_privacidad: /, ""));
+      if (!aviso) {
+        expect(faltas).toEqual([
+          "falta publicar el aviso nuevo: pégalo en Textos legales → Aviso de Privacidad y guárdalo (mientras, la tienda muestra el aviso viejo)",
+        ]);
+      }
+      await page.reload();
+      if (faltas.length === 0) {
+        await expect(listo).toBeVisible({ timeout: 5_000 });
+        await expect(necesita).toHaveCount(0, { timeout: 1_000 });
+      } else {
+        await expect(necesita).toBeVisible({ timeout: 5_000 });
+        await expect(listo).toHaveCount(0, { timeout: 1_000 });
+        const lista = main.getByRole("region", { name: "Lo que le falta al Aviso de privacidad" }).getByRole("listitem");
+        await expect(lista).toHaveText(faltas, { timeout: 1_000 });
+      }
+    }).toPass({ timeout: 60_000 });
     await expect(main.getByText("No se pudo revisar el Aviso de privacidad")).toHaveCount(0);
   });
 

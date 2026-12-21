@@ -8,7 +8,7 @@
  * Lee el YAML como texto, igual que `respaldo-workflow.test.ts`.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -131,11 +131,44 @@ describe("Unit · CI nocturno de verdad (pruebas-bd.yml)", () => {
     expect(encendida).toMatch(/npx playwright test --workers[ =]1\b/);
   });
 
-  it("tiene tiempo para las dos pasadas y sube el reporte si algo falla", () => {
+  it("tiene tiempo para las dos pasadas y sube el reporte si algo falla o se cancela", () => {
     expect(ACTIVO).toMatch(/^\s+timeout-minutes: 150$/m);
     const reporte = paso(/upload-artifact/);
-    expect(PASOS[reporte]).toContain("if: failure()");
+    // B7-bis T2: también si se cancela o se acaba el tiempo (failure() solo cubre la falla).
+    expect(PASOS[reporte]).toContain("if: ${{ !success() }}");
     expect(PASOS[reporte]).toContain("saskesita/playwright-report");
+  });
+
+  // B7-bis T2: el repo es público y el job solo lee el código (sube un artefacto, no escribe nada).
+  it("el token del job solo lee el contenido del repositorio", () => {
+    expect(ACTIVO).toMatch(/^permissions:\n {2}contents: read$/m);
+    expect(ACTIVO).not.toMatch(/: write$/m);
+  });
+
+  // B7-bis T2: sin reintentos no hay «trace on-first-retry»; la traza de lo que falló va en el reporte.
+  it("cada corrida de Playwright guarda la traza de lo que falla", () => {
+    const corridas = PASOS.filter((p) => /npx playwright test/.test(p));
+    for (const corrida of corridas) expect(corrida).toMatch(/npx playwright test\b.*--trace[ =]retain-on-failure\b/);
+  });
+
+  // B7-bis T2: las pruebas de Vitest que piden PRUEBA_ENCENDIDO=1 (corren solas) también van al CI.
+  it("corre aparte, en serie y con PRUEBA_ENCENDIDO=1, las pruebas de Vitest que corren solas", () => {
+    const solas = paso(/--no-file-parallelism/);
+    expect(PASOS[solas]).toMatch(/^\s+PRUEBA_ENCENDIDO: "1"$/m);
+    expect(PASOS[solas]).toMatch(/npx vitest run --project integracion --no-file-parallelism\s/);
+    for (const archivo of [
+      "tests/integracion/encendido-0036.test.ts",
+      "tests/integracion/cierre-0037.test.ts",
+      "tests/integracion/invariantes-pedido-confiable.test.ts",
+      "tests/integracion/encendido-ayudantes.test.ts",
+      "tests/integracion/tareas-hoy-sin-fecha.test.ts",
+    ]) {
+      expect(PASOS[solas]).toContain(archivo);
+      expect(existsSync(fileURLToPath(new URL(`../../${archivo}`, import.meta.url))), archivo).toBe(true);
+    }
+    // Después de test:db (nadie más usa la base) y antes de Playwright.
+    expect(solas).toBeGreaterThan(paso(/npm run test:db/));
+    expect(solas).toBeLessThan(paso(/playwright test/));
   });
 });
 

@@ -386,6 +386,14 @@ export async function flujosDeLaBase(patron: string): Promise<Record<string, num
               as plazo_nuevo_tras_pena,
             (select count(*) from b where accion = 'PLAZO_NUEVO_PREVENTA'
                 and (datos_despues ->> 'revertida')::boolean)::int as pena_revertida,
+            -- B7-bis T2: el saldo que se reabrió al revertir la pena y luego se pagó (aprobado).
+            (select count(*) from public.pagos g join public.pedidos p on p.id = g.pedido_id
+              where p.email like $1 and g.concepto = 'saldo' and g.estado = 'aprobado'
+                and exists (select 1 from public.auditoria_pedidos au
+                             where au.tabla = 'pagos' and au.registro_id = g.id
+                               and au.accion = 'PLAZO_NUEVO_PREVENTA'
+                               and (au.datos_despues ->> 'revertida')::boolean))::int
+              as preventa_liquidada_tras_pena,
             (select count(*) from public.comprobantes c join public.pagos g on g.id = c.pago_id
                join public.pedidos p on p.id = g.pedido_id
               where p.email like $1 and c.origen in ('enlace', 'cuenta'))::int as subida_clienta`,
@@ -493,11 +501,15 @@ export async function invariantesDelDia(o: {
                                      0) / 100)
                  -- Plazo nuevo tras la pena de un pedido mixto (0036 E7b): conserva los puntos de lo que
                  -- ya tenía pagado completo y se le iba a enviar; los de la preventa llegan al liquidar.
-                 when p.estado = 'preventa_anticipo'
+                 -- B7-bis T2: también con su comprobante en revisión (por_validar: el saldo reabierto que
+                 -- la clienta ya pagó) y sin los renglones cancelados, como _recibir_devolucion (0048) y
+                 -- _cancelar_renglones_preventa (0049).
+                 when p.estado in ('preventa_anticipo', 'por_validar')
                       and exists (select 1 from public.avisos a
                                    where a.pedido_id = p.id and a.tipo = 'preventa_vencida_envio')
                  then floor((select coalesce(sum(i.precio_unitario * i.cantidad), 0) from public.pedido_items i
-                              where i.pedido_id = p.id and i.anticipo_monto >= i.precio_unitario * i.cantidad) / 100)
+                              where i.pedido_id = p.id and i.cancelado_en is null
+                                and i.anticipo_monto >= i.precio_unitario * i.cantidad) / 100)
                  else 0 end::int as esperado
        from public.pedidos p
       where p.email like $1 and p.cliente_id is not null

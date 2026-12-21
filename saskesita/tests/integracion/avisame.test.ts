@@ -696,9 +696,10 @@ describe.skipIf(!credencialesPresentes())("Integración · Avísame (0039)", () 
           await otro.query("select pg_advisory_xact_lock(hashtext($1::text))", [tomada]);
           await c.query("set local lock_timeout = '2s'");
 
-          const antes = Date.now();
+          // B7-bis T2: sin medir el tiempo (en una máquina cargada daba más de 1.5 s sin esperar nada).
+          // Si esperara el candado, con lock_timeout de 2 s el barrido se caería: la libre no saldría y
+          // habría una incidencia. Las tres aserciones de abajo lo prueban.
           await cronDeAvisos(c);
-          expect(Date.now() - antes, "no espera el candado").toBeLessThan(1500);
           expect(await vivos(c, libre), "la libre sale en esta misma corrida").toHaveLength(1);
           expect(await avisosDe(c, tomada), "la tomada, en la siguiente").toEqual([]);
           const { rows } = await c.query<{ n: number }>(

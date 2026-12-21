@@ -22,6 +22,7 @@ import { credencialesPresentes } from "../helpers/entorno";
 import { apagarTienda, encenderTienda } from "../helpers/encendido";
 import { huella } from "../helpers/encendido-bd";
 import { DB_URL } from "../helpers/limpieza";
+import { arranqueDe, puertoDbLocal } from "../helpers/guardas-encendida";
 import { apagarSuite, CLAVES_ENCENDIDO, encenderSuite, VERSION_SUITE } from "../helpers/suite-encendida";
 
 const ACTIVA = credencialesPresentes() && process.env.PRUEBA_ENCENDIDO === "1";
@@ -133,25 +134,58 @@ describe.skipIf(!ACTIVA)("Integración · ayudantes del encendido (B7 T2)", () =
   it("una corrida a medias de otro proceso: aborta sin tocar nada; si su proceso ya no vive, la apaga y aborta", async () => {
     const antes = await conPg(huella);
     await encenderSuite({ archivo: ARCHIVO, revalidar: sinServidor });
-    const r = JSON.parse(readFileSync(ARCHIVO, "utf8")) as { pid: number };
+    const r = JSON.parse(readFileSync(ARCHIVO, "utf8")) as { pid: number; arranque?: string };
     expect(r.pid).toBe(process.pid);
+    // B7-bis T2: anota también cuándo arrancó el proceso que encendió.
+    expect(r.arranque).toBe(arranqueDe(process.pid));
 
     // El globalTeardown de otra corrida no apaga lo que no encendió.
-    writeFileSync(ARCHIVO, JSON.stringify({ ...r, pid: process.ppid }));
+    writeFileSync(ARCHIVO, JSON.stringify({ ...r, pid: process.ppid, arranque: arranqueDe(process.ppid) }));
     await apagarSuite({ archivo: ARCHIVO, revalidar: sinServidor });
     expect((await conPg(huella)).activo, "sigue encendida: es de otra corrida").toBe(true);
 
-    // Con su proceso vivo (otra corrida en curso), aborta sin tocar nada.
-    await expect(encenderSuite({ archivo: ARCHIVO, revalidar: sinServidor })).rejects.toThrow(/en curso/);
+    // Con su proceso vivo (otra corrida en curso), aborta sin tocar nada y dice cómo salir.
+    await expect(encenderSuite({ archivo: ARCHIVO, revalidar: sinServidor })).rejects.toThrow(
+      new RegExp(`en curso[\\s\\S]*kill ${process.ppid}`),
+    );
     expect((await conPg(huella)).activo).toBe(true);
     expect(existsSync(ARCHIVO)).toBe(true);
 
-    // Con su proceso muerto (una corrida cortada), la apaga con su respaldo y aborta.
+    // B7-bis T2: el mismo pid con otra hora de arranque es otro programa (el sistema reusó el
+    // número, p. ej. tras reiniciar): la corrida se cortó; la apaga con su respaldo y aborta.
+    writeFileSync(ARCHIVO, JSON.stringify({ ...r, pid: process.ppid, arranque: "Thu Jan  1 00:00:00 1970" }));
+    await expect(encenderSuite({ archivo: ARCHIVO, revalidar: sinServidor })).rejects.toThrow(/a medias/);
+    expect(existsSync(ARCHIVO)).toBe(false);
+    expect(await conPg(huella)).toEqual(antes);
+
+    // Con su proceso muerto (una corrida cortada), igual.
+    await encenderSuite({ archivo: ARCHIVO, revalidar: sinServidor });
     writeFileSync(ARCHIVO, JSON.stringify({ ...r, pid: 2 ** 22 + 7 }));
     await expect(encenderSuite({ archivo: ARCHIVO, revalidar: sinServidor })).rejects.toThrow(/a medias/);
     expect(existsSync(ARCHIVO)).toBe(false);
     expect(await conPg(huella)).toEqual(antes);
-  }, 90_000);
+  }, 120_000);
+
+  it("con una SUPABASE_DB_URL que no es la pila local, ni enciende ni apaga (B7-bis T2)", async () => {
+    const antes = await conPg(huella);
+    // Otro puerto que el [db] de supabase/config.toml (en el CI la pila usa el 54322; en la Mac de
+    // la fase 7a, el 54332 y el 54322 es de otro proyecto). La guarda la rechaza sin conectarse.
+    const ajena = `postgresql://postgres:postgres@127.0.0.1:${puertoDbLocal() + 10}/postgres`;
+    await expect(encenderSuite({ archivo: ARCHIVO, revalidar: sinServidor, dbUrl: ajena })).rejects.toThrow(
+      /solo enciende la base de la pila local/,
+    );
+    expect(existsSync(ARCHIVO)).toBe(false);
+    writeFileSync(ARCHIVO, JSON.stringify({ pid: process.pid }));
+    try {
+      await expect(apagarSuite({ archivo: ARCHIVO, revalidar: sinServidor, dbUrl: ajena })).rejects.toThrow(
+        /solo enciende la base de la pila local/,
+      );
+      expect(existsSync(ARCHIVO), "no tocó el respaldo").toBe(true);
+    } finally {
+      rmSync(ARCHIVO, { force: true });
+    }
+    expect(await conPg(huella)).toEqual(antes);
+  });
 
   it("si la versión de Términos de la suite ya existe, encenderSuite() aborta sin tocarla", async () => {
     // Fixtures como terminosConL2 (tests/helpers/preventas-bd.ts) dejan versiones fijas y
@@ -195,8 +229,9 @@ describe.skipIf(!ACTIVA)("Integración · ayudantes del encendido (B7 T2)", () =
       await conPg((c) =>
         c.query(`update public.configuracion set valor = valor || '{"activo": true}' where clave = 'pedido_confiable'`),
       );
+      // B7-bis T2: sin el respaldo del ensayo, dice cómo dejarla como al principio de verdad.
       await expect(encenderSuite({ archivo: ARCHIVO, revalidar: sinServidor })).rejects.toThrow(
-        /PRUEBA_ENSAYO=desactivar/,
+        /npx supabase db reset[\s\S]*sembrar-qa/,
       );
       expect(existsSync(ARCHIVO)).toBe(false);
     } finally {

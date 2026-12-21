@@ -6,6 +6,7 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { revalidarConfig } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
 import { consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
 import { limpiarTodo } from "./helpers/siembra";
@@ -40,6 +41,11 @@ test.describe("E2E · «Mi pedido» con vida", () => {
       await consultaPg("update public.configuracion set valor = $1::jsonb where clave = 'datos_bancarios'", [
         JSON.stringify(previo),
       ]);
+    // B7-bis T2: la configuración pública (con los datos bancarios) se cachea con la etiqueta
+    // `config`: si la página la leyó mientras estaba la CLABE de prueba, se quedaba en la caché una
+    // hora y la confirmación de otra spec mostraba la de prueba. Se invalida aún dentro del candado
+    // exclusivo (con CRON_SECRET en la orden, como la pasada encendida y el CI; sin él no hay ruta).
+    if (process.env.CRON_SECRET) await revalidarConfig();
   });
   test.afterAll(async () => {
     await limpiarTodo();

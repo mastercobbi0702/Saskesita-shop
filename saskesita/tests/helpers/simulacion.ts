@@ -12,6 +12,7 @@ import { ipDePrueba, nuevoContexto } from "./acceso";
 import { marcarCasillasLegales } from "./checkout";
 import { aceptarConfirmaciones } from "./confirmacion";
 import { MARCA } from "./entorno";
+import { esPeticionDeLaAccion } from "./peticion-accion";
 import { ESTADO_SESION } from "./panel-cobro";
 import { consultaPg } from "./pedido-confiable";
 import { telefonoPrueba } from "./siembra";
@@ -62,17 +63,17 @@ export async function ir(page: Page, ruta: string): Promise<void> {
 
 /**
  * Pulsa un botón hasta que pase lo esperado. Un clic que cae antes de hidratar no dispara nada: se
- * vuelve a pulsar. En cuanto un clic dispara su acción (una petición POST de la página: la acción
- * del servidor o, si aún no hidrataba, el envío del formulario) ya no se vuelve a pulsar aunque
- * tarde más que la espera de cada vuelta (la Mac cargada): un segundo clic la repetiría. Solo se
- * espera a que termine.
+ * vuelve a pulsar. En cuanto un clic dispara su acción (`esPeticionDeLaAccion`: la acción del
+ * servidor o, si aún no hidrataba, el envío del formulario) ya no se vuelve a pulsar aunque tarde
+ * más que la espera de cada vuelta (la Mac cargada): un segundo clic la repetiría. Solo se espera a
+ * que termine.
  */
 export async function pulsarHasta(boton: Locator, listo: () => Promise<boolean>): Promise<void> {
   const page = boton.page();
   let pulsado = false;
   let salio = false;
   const alPedir = (req: Request) => {
-    if (pulsado && req.method() === "POST") salio = true;
+    if (pulsado && esPeticionDeLaAccion(req, new URL(page.url()).origin)) salio = true;
   };
   page.on("request", alPedir);
   try {

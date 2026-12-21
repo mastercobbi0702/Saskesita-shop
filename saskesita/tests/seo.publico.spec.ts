@@ -186,7 +186,8 @@ test.describe("JSON-LD de un producto de contado agotado (C-026)", () => {
   test("sin piezas, o con todas apartadas, declara OutOfStock; con una pieza libre, InStock", async ({ page }) => {
     const sinPiezas = await crearVariante({ nombre: `${MARCA} JsonLd Sin Piezas`, precio: 410, stock: 0 });
     const apartadas = await crearVariante({ nombre: `${MARCA} JsonLd Apartadas`, precio: 410, stock: 2 });
-    await admin().from("inventario").update({ stock_reservado: 2 }).eq("variante_id", apartadas.varianteId);
+    const { error } = await admin().from("inventario").update({ stock_reservado: 2 }).eq("variante_id", apartadas.varianteId);
+    expect(error, error?.message).toBeNull();
     const conPieza = await crearVariante({ nombre: `${MARCA} JsonLd Con Pieza`, precio: 410, stock: 1 });
 
     expect(await disponibilidad(page, sinPiezas.productoId)).toBe("https://schema.org/OutOfStock");

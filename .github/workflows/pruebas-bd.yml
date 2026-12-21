@@ -10,12 +10,18 @@
 #  - con `EXIGIR_SESION=1`, una prueba sin cuentas QA, sin sesión o sin la base
 #    FALLA en lugar de saltarse (tests/helpers/sesion.ts);
 #  - construye una sola vez (`PW_YA_CONSTRUIDO=1`; ver playwright.config.ts);
-#  - sin reintentos (`--retries=0`): una prueba inestable deja la corrida en rojo;
-#  - pg_cron no lanza sus procesos en esta pila (caerían a media corrida).
+#  - sin reintentos (`--retries=0`): una prueba inestable deja la corrida en rojo, y la
+#    traza de lo que falla (`--trace=retain-on-failure`) va en el reporte;
+#  - pg_cron no lanza sus procesos en esta pila (caerían a media corrida);
+#  - B7-bis T2: también las pruebas de Vitest que corren solas con PRUEBA_ENCENDIDO=1
+#    (encendido, cierre de la 0037, invariantes fuertes, ayudantes del encendido y la cola
+#    de preventas sin fecha), en serie y sin otras suites al mismo tiempo.
 #
 # El repo es público: los artefactos se pueden descargar. Por eso no hay datos
 # reales ni secretos: las contraseñas y el CRON_SECRET se inventan aquí y se
-# enmascaran, y las claves de la pila son las de demo de la Supabase local.
+# enmascaran, y las claves de la pila son las de demo de la Supabase local. Las
+# trazas de Playwright del reporte pueden traerlos (lo que se teclea y las
+# cabeceras): son de esta corrida y la pila se tira al terminar.
 #
 # No bloquea cada PR (levantar la pila completa es lento): corre a demanda
 # (workflow_dispatch) y de noche (schedule). El gate rápido por PR es ci.yml.
@@ -31,11 +37,17 @@ concurrency:
   group: pruebas-bd-${{ github.ref }}
   cancel-in-progress: true
 
+# B7-bis T2: el token del job solo lee el código; el reporte se sube como artefacto.
+permissions:
+  contents: read
+
 jobs:
   integracion-rls:
     name: Integración, RLS y E2E (Supabase local)
     runs-on: ubuntu-latest
-    # Dos pasadas de Playwright (la encendida con un solo worker) más WebKit.
+    # Dos pasadas de Playwright (la encendida con un solo worker) más WebKit. La primera corrida
+    # real (run 50709318254) tardó 11 min hasta la pasada apagada; la encendida, en serie, es la
+    # más larga. Sobra tiempo para las pruebas que corren solas (B7-bis T2).
     timeout-minutes: 150
 
     defaults:
@@ -122,6 +134,20 @@ jobs:
       - name: Pruebas de integración y RLS
         run: npm run test:db
 
+      # B7-bis T2: las que tocan permisos, políticas, la configuración global o el esquema
+      # (un ALTER de productos) dentro de transacciones que se deshacen, o que encienden y
+      # apagan la base: solas y en serie, con nadie más usando la base (tests/README.md).
+      - name: Pruebas de Vitest que corren solas (PRUEBA_ENCENDIDO)
+        env:
+          PRUEBA_ENCENDIDO: "1"
+        run: >-
+          npx vitest run --project integracion --no-file-parallelism
+          tests/integracion/encendido-0036.test.ts
+          tests/integracion/cierre-0037.test.ts
+          tests/integracion/invariantes-pedido-confiable.test.ts
+          tests/integracion/encendido-ayudantes.test.ts
+          tests/integracion/tareas-hoy-sin-fecha.test.ts
+
       - name: Instalar Chromium y WebKit de Playwright
         run: npx playwright install --with-deps chromium webkit
 
@@ -130,10 +156,10 @@ jobs:
         run: npm run build
 
       - name: Preparar las sesiones (proyecto setup)
-        run: npx playwright test --project=setup --retries=0
+        run: npx playwright test --project=setup --retries=0 --trace=retain-on-failure
 
       - name: E2E de todos los proyectos con la tienda apagada
-        run: npx playwright test --retries=0
+        run: npx playwright test --retries=0 --trace=retain-on-failure
 
       # RESEND_API_KEY VACÍA en la orden (no basta con que falte): postventa-correos,
       # cancelar-solo-preventa y simulacion-tienda (B7 T3) se saltan si no viene vacía. Así los avisos salen al Mailpit de
@@ -142,10 +168,11 @@ jobs:
         env:
           TIENDA_ENCENDIDA: "1"
           PRUEBA_ENCENDIDO: "1"
-        run: RESEND_API_KEY= npx playwright test --workers 1 --retries=0
+        run: RESEND_API_KEY= npx playwright test --workers 1 --retries=0 --trace=retain-on-failure
 
+      # También si la corrida se cancela o se le acaba el tiempo (B7-bis T2).
       - name: Subir el reporte de Playwright si algo falla
-        if: failure()
+        if: ${{ !success() }}
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report

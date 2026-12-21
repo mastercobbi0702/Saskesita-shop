@@ -16,28 +16,11 @@
  * foráneas, apuntarla a la base equivocada es peligroso. Por eso, además, antes de
  * borrar nada se comprueba que la base destino tenga las tablas de Saskesita.
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { Client } from "pg";
 import { admin } from "./clientes";
 import { MARCA } from "./entorno";
-
-/** Puerto de la base según `supabase/config.toml` (la fuente de verdad local). */
-function puertoDbLocal(): number {
-  try {
-    const toml = readFileSync(
-      resolve(process.cwd(), "supabase/config.toml"),
-      "utf8",
-    );
-    // El primer `port = N` dentro de la sección [db], antes de la siguiente sección.
-    const seccion = toml.split(/^\[db\]\s*$/m)[1]?.split(/^\[/m)[0] ?? "";
-    const m = seccion.match(/^\s*port\s*=\s*(\d+)/m);
-    if (m) return Number(m[1]);
-  } catch {
-    /* sin config.toml: se usa el valor por defecto de Supabase */
-  }
-  return 54322;
-}
+// El puerto [db] de supabase/config.toml (B7-bis T2: lo comparte con las guardas de la suite encendida).
+import { puertoDbLocal } from "./guardas-encendida";
 
 export const DB_URL =
   process.env.SUPABASE_DB_URL ??

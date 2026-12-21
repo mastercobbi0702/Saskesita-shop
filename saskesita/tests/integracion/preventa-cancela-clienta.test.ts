@@ -52,6 +52,16 @@ describe.skipIf(!credencialesPresentes())("B7 T8 · la clienta cancela una preve
       [pedidoId],
     );
 
+  /** Lo que la clienta pagó y se aprobó (B7-bis T2: la devolución se compara con la base). */
+  const pagado = async (pedidoId: string) =>
+    (
+      await consultaPg<{ t: number }>(
+        `select coalesce(sum(coalesce(monto_recibido, monto)), 0)::float8 as t
+           from public.pagos where pedido_id = $1 and estado = 'aprobado'`,
+        [pedidoId],
+      )
+    )[0].t;
+
   it("el pedido completo: la pieza que tenía apartada pasa a la siguiente", async () => {
     const u = await crearUsuario();
     const p = await crearPreventaProducto({ precio: 1000 });
@@ -62,6 +72,8 @@ describe.skipIf(!credencialesPresentes())("B7 T8 · la clienta cancela una preve
     expect(await renglonDe(a.id, p.varianteId)).toMatchObject({ llegada: true, piezas_apartadas: 1 });
     expect(await renglonDe(b.id, p.varianteId)).toMatchObject({ llegada: false, piezas_apartadas: 0 });
     expect(await pagoSaldo(a.id), "a ella ya le llegó: tiene su saldo").not.toBeNull();
+    const loPagado = await pagado(a.id);
+    expect(loPagado).toBeGreaterThan(0);
 
     const r = datos<{ ok: boolean; total: boolean }>(await cancelar(u, a));
     expect(r).toMatchObject({ ok: true, total: true });
@@ -73,7 +85,7 @@ describe.skipIf(!credencialesPresentes())("B7 T8 · la clienta cancela una preve
     expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 1 });
     expect(await reservasCuadran([p.varianteId])).toEqual([]);
     // Y a ella se le devuelve lo que pagó por la preventa (L1: revocación).
-    expect((await compensaciones(a.id)).map((c) => c.causa)).toEqual(["revocacion"]);
+    expect(await compensaciones(a.id)).toEqual([{ causa: "revocacion", monto: loPagado }]);
   });
 
   it("«solo la preventa» de un mixto: la pieza pasa a la siguiente y lo de existencia sigue", async () => {
@@ -92,6 +104,11 @@ describe.skipIf(!credencialesPresentes())("B7 T8 · la clienta cancela una preve
     await llegan(p.varianteId, 1);
     const ra = await renglonDe(a.id, p.varianteId);
     expect(ra).toMatchObject({ llegada: true, piezas_apartadas: 1 });
+    const [{ anticipo }] = await consultaPg<{ anticipo: number }>(
+      "select anticipo_monto::float8 as anticipo from public.pedido_items where id = $1",
+      [ra.id],
+    );
+    expect(anticipo).toBeGreaterThan(0);
 
     const r = datos<{ ok: boolean; total: boolean }>(await cancelar(u, a, [ra.id]));
     expect(r).toMatchObject({ ok: true, total: false });
@@ -100,6 +117,8 @@ describe.skipIf(!credencialesPresentes())("B7 T8 · la clienta cancela una preve
     expect(await renglonDe(b.id, p.varianteId)).toMatchObject({ llegada: true, piezas_apartadas: 1 });
     expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 1 });
     expect(await reservasCuadran([p.varianteId, ex.varianteId])).toEqual([]);
+    // Se le devuelve solo lo que pagó por la preventa; lo de existencia sigue (sin envío: aún hay qué enviar).
+    expect(await compensaciones(a.id)).toEqual([{ causa: "revocacion", monto: anticipo }]);
   });
 
   it("con una de dos piezas guardada: esa pieza pasa a la siguiente", async () => {
@@ -110,11 +129,14 @@ describe.skipIf(!credencialesPresentes())("B7 T8 · la clienta cancela una preve
     const b = await enFila(jefa, p.varianteId, 1);
     await llegan(p.varianteId, 1);
     expect(await renglonDe(a.id, p.varianteId)).toMatchObject({ llegada: false, piezas_apartadas: 1 });
+    const loPagado = await pagado(a.id);
+    expect(loPagado).toBeGreaterThan(0);
 
     datos(await cancelar(u, a));
     expect(await estado(a.id)).toBe("cancelado");
     expect(await renglonDe(b.id, p.varianteId)).toMatchObject({ llegada: true, piezas_apartadas: 1 });
     expect(await inventarioDe(p.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 1 });
     expect(await reservasCuadran([p.varianteId])).toEqual([]);
+    expect(await compensaciones(a.id)).toEqual([{ causa: "revocacion", monto: loPagado }]);
   });
 });

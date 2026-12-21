@@ -38,6 +38,20 @@ async function irA(page: Page, ruta: string): Promise<void> {
 /** Todo el HTML de la página (también lo oculto: la barra del celular y el menú «Más»). */
 const html = (page: Page) => page.content();
 
+/**
+ * B7-bis T2: el texto de la página (también lo oculto), sin scripts ni estilos. El panel nunca
+ * pinta la CLABE completa, solo «CLABE terminada en 7899»: buscar la completa no probaba nada.
+ * En el HTML no sirve buscar los 4 últimos (un UUID puede llevar «7899»); en el texto sí.
+ */
+const texto = (page: Page) =>
+  page.evaluate(() => {
+    const copia = document.body.cloneNode(true) as HTMLElement;
+    copia.querySelectorAll("script, style").forEach((n) => n.remove());
+    return copia.textContent ?? "";
+  });
+/** Los 4 últimos de la CLABE sueltos (ni dentro de otro número ni el número de un pedido). */
+const ULTIMOS4 = new RegExp(`(?<![\\d#])${CLABE_PRUEBA.slice(-4)}(?!\\d)`);
+
 /** Las rutas de todos los enlaces internos de la página, sin repetir. */
 async function rutasDeEnlaces(page: Page): Promise<string[]> {
   const rutas = await page
@@ -92,6 +106,12 @@ test.describe("E2E · roles en el panel: lo que ve cada quien", () => {
     await expect(page.locator('[data-tarjeta="dinero"]')).toBeVisible();
     await irA(page, `/panel/pedidos/${conReembolso.id}`);
     await expect(page.getByRole("heading", { name: "Compensaciones" })).toBeVisible();
+    // Control de la CLABE: ella sí ve sus 4 últimos en Reembolsos, y `texto` los encuentra.
+    await irA(page, `/panel/reembolsos?pestana=por-transferir&pedido=${conReembolso.id}`);
+    await expect(
+      page.getByRole("article", { name: `Pedido #${conReembolso.numero.replace(/^#+/, "")}` }),
+    ).toContainText(`CLABE terminada en ${CLABE_PRUEBA.slice(-4)}`);
+    expect(await texto(page)).toMatch(ULTIMOS4);
     await irA(page, `/panel/pedidos/${conPago.id}`);
     await expect(
       page.getByRole("region", { name: "Cancelar pedido" }).getByRole("button", { name: "✕ Cancelar pedido" }),
@@ -115,6 +135,7 @@ test.describe("E2E · roles en el panel: lo que ve cada quien", () => {
       await expect(pg.locator('[data-tarjeta="esperando_eleccion"]')).toHaveCount(0);
       expect((await rutasDeEnlaces(pg)).filter((r) => r.startsWith("/panel/reembolsos"))).toEqual([]);
       expect(await html(pg)).not.toContain(CLABE_PRUEBA);
+      expect(await texto(pg)).not.toMatch(ULTIMOS4);
 
       // El pedido del reembolso: sin «Compensaciones», sin la CLABE y sin enlaces a Reembolsos.
       await irA(pg, `/panel/pedidos/${conReembolso.id}`);
@@ -124,11 +145,13 @@ test.describe("E2E · roles en el panel: lo que ve cada quien", () => {
       const detalle = await html(pg);
       expect(detalle).not.toContain(CLABE_PRUEBA);
       expect(detalle).not.toMatch(/CLABE/i);
+      expect(await texto(pg)).not.toMatch(ULTIMOS4);
 
       // Si escribe la dirección de Reembolsos, regresa a «Hoy» sin ver la CLABE.
       await irA(pg, "/panel/reembolsos?pestana=por-transferir");
       await expect(pg).toHaveURL(/\/panel$/);
       expect(await html(pg)).not.toContain(CLABE_PRUEBA);
+      expect(await texto(pg)).not.toMatch(ULTIMOS4);
 
       // Con pago: la ficha dice que solo la administradora cancela, sin el botón.
       await irA(pg, `/panel/pedidos/${conPago.id}`);

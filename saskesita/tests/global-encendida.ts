@@ -9,6 +9,7 @@
  */
 import type { FullConfig } from "@playwright/test";
 import { revalidarConfig } from "./helpers/encendido";
+import { revisarOrdenEncendida } from "./helpers/guardas-encendida";
 import { encenderSuite } from "./helpers/suite-encendida";
 
 /** El servidor de la suite: el `baseURL` de la configuración activa (:3100 con la de la fase 7a). */
@@ -17,13 +18,11 @@ export function servidorDe(config: FullConfig): string {
 }
 
 export default async function globalSetup(config: FullConfig): Promise<void> {
-  if (!process.env.CRON_SECRET) {
-    throw new Error("TIENDA_ENCENDIDA=1 necesita CRON_SECRET (cualquier valor desechable) en la orden.");
-  }
-  // Con la tienda encendida los avisos se encolan de verdad: sin Resend, los que salgan van al
-  // Mailpit de la pila (playwright.config.ts). Nunca un correo real a una dirección de prueba.
-  if (process.env.RESEND_API_KEY !== "") {
-    throw new Error("TIENDA_ENCENDIDA=1 necesita RESEND_API_KEY vacía en la orden (RESEND_API_KEY= npx playwright …).");
+  // B7-bis T2: la orden completa (--workers 1, PRUEBA_ENCENDIDO=1, CRON_SECRET y RESEND_API_KEY
+  // vacía) antes de tocar la base; encenderSuite además rechaza una base que no sea la pila local.
+  const faltas = revisarOrdenEncendida({ workers: config.workers, env: process.env });
+  if (faltas.length) {
+    throw new Error(`No se encendió nada. ${faltas.join(" ")}`);
   }
   const base = servidorDe(config);
   await encenderSuite({ revalidar: () => revalidarConfig(base) });

@@ -147,18 +147,16 @@ test.describe("E2E · procesos automáticos por su ruta real (B7 T9)", () => {
     ).toEqual([]);
 
     for (const ruta of rutas) {
-      for (const authorization of [
-        undefined,
-        "Bearer otra-clave-de-prueba",
-        process.env.CRON_SECRET!,
-      ]) {
+      // B7-bis T2: cada caso con su etiqueta (antes la clave sin «Bearer» también decía «otra clave»).
+      for (const [caso, authorization] of [
+        ["sin la cabecera authorization", undefined],
+        ["con otra clave", "Bearer otra-clave-de-prueba"],
+        ["con la clave del cron sin «Bearer »", process.env.CRON_SECRET!],
+      ] as const) {
         const r = await request.get(ruta, {
           headers: authorization ? { authorization } : {},
         });
-        expect(
-          r.status(),
-          `${ruta} con ${authorization ? "otra clave" : "nada"}`,
-        ).toBe(401);
+        expect(r.status(), `${ruta} ${caso}`).toBe(401);
       }
       await proceso(request, ruta);
     }

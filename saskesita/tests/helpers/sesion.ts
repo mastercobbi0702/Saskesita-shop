@@ -10,9 +10,13 @@
  * Lo usan `tests/auth.setup.ts`, `tests/helpers/panel-cobro.ts` (la sesión de admin, al
  * importarse y solo en Playwright: en el CI `npm run test:db` corre antes del proyecto setup)
  * y `credencialesPresentes()` de `tests/helpers/entorno.ts`. Las demás variables
- * de la suite están en la cabecera de `playwright.config.ts` (también `PRUEBA_SIMULACION=1`,
- * que activa el mes simulado de Vitest, B7 T4, y `PRUEBA_LENTA=1`, que corre de verdad los jobs
- * de pg_cron, B7 T9; sin cuentas QA se saltan como las demás).
+ * de la suite están en la cabecera de `playwright.config.ts`: `PW_YA_CONSTRUIDO=1` (usa el build
+ * ya hecho), `TIENDA_ENCENDIDA=1` (toda la suite con la tienda encendida y los permisos reales,
+ * B7 T2: el globalSetup `tests/global-encendida.ts` la enciende con el activar real y exige
+ * `--workers 1`, `PRUEBA_ENCENDIDO=1`, un `CRON_SECRET` desechable, `RESEND_API_KEY=` vacía y la
+ * base de la pila local), `PRUEBA_SIMULACION=1`, que activa el mes simulado de Vitest (B7 T4), y
+ * `PRUEBA_LENTA=1`, que corre de verdad los jobs de pg_cron (B7 T9); sin cuentas QA se saltan
+ * como las demás.
  *
  * Sin `@playwright/test` a propósito: también lo importan las pruebas de Vitest.
  */

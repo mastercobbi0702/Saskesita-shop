@@ -111,7 +111,10 @@ test.describe("E2E · el precio de la ficha, la tarjeta y la portada (B7 T7)", (
       .select("id")
       .single();
     if (error || !grande) throw new Error(`variante L: ${error?.message}`);
-    await admin().from("inventario").insert({ variante_id: grande.id, stock_actual: 4, stock_reservado: 0 });
+    const { error: errorInventario } = await admin()
+      .from("inventario")
+      .insert({ variante_id: grande.id, stock_actual: 4, stock_reservado: 0 });
+    if (errorInventario) throw new Error(`inventario de la L: ${errorInventario.message}`);
 
     await editar(page, v.productoId, async () => {
       const filaGrande = page

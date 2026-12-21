@@ -161,9 +161,18 @@ test.describe("Ayuda (/ayuda)", () => {
       page.getByRole("heading", { name: "¿Cómo funcionan los puntos?" }),
     ).toBeVisible();
 
-    // Detalles clave de la respuesta de preventa: anticipos y plazo de 7 días
-    // (con la tienda encendida, la respuesta fase 3 no los cita así).
-    if (!TIENDA_ENCENDIDA) await expect(page.getByText(/30%, 50% o 100%/)).toBeVisible();
+    // Detalles clave de la respuesta de preventa: los anticipos. Con la tienda encendida, la
+    // respuesta 5 de docs/legal §5 (B7-bis T2: antes no se revisaba nada en su lugar).
+    if (TIENDA_ENCENDIDA) {
+      await expect(
+        page.getByText(
+          "Apartas la pieza con el anticipo mínimo que indica la ficha (un monto o un porcentaje); puedes adelantar más o pagarla completa.",
+          { exact: false },
+        ),
+      ).toBeVisible();
+    } else {
+      await expect(page.getByText(/30%, 50% o 100%/)).toBeVisible();
+    }
     await expect(page.getByText(/1 punto equivale a \$1 MXN/)).toBeVisible();
   });
 
