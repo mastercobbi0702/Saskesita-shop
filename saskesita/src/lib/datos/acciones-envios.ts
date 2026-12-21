@@ -34,6 +34,8 @@ export type ResultadoEnvio = { ok: true } | { ok: false; error: string };
 
 const ERROR_SALDO_PREVENTA =
   "No se puede enviar: hay saldo de preventa pendiente de liquidar.";
+/** Otra persona movió el pedido mientras esta lo tenía abierto (B7-bis T7, P4/10). */
+const ERROR_PEDIDO_CAMBIO = "El pedido cambió de estado; recarga la página.";
 
 type Cliente = Awaited<ReturnType<typeof createClient>>;
 
@@ -55,10 +57,14 @@ async function esPersonalDeEnvios(): Promise<boolean> {
   return !!admin && admin.activo && ["administradora", "auxiliar"].includes(admin.rol);
 }
 
-/** Cambia el estado de un pedido dentro de la matriz de logística. */
+/**
+ * Cambia el estado de un pedido dentro de la matriz de logística. `desde` es el estado que la
+ * pantalla tenía a la vista: si ya no es el de la base, otra persona lo movió.
+ */
 export async function cambiarEstadoPedidoAction(
   pedidoId: string,
   nuevoEstado: EstadoPedido,
+  desde?: EstadoPedido,
 ): Promise<ResultadoEnvio> {
   await exigirMismoOrigen();
   if (!(await esPersonalDeEnvios())) return { ok: false, error: "No autorizado." };
@@ -71,6 +77,7 @@ export async function cambiarEstadoPedidoAction(
     .maybeSingle<{ estado: EstadoPedido; metodo_pago: MetodoPago | null }>();
   if (errLectura || !actual) return { ok: false, error: "No se encontró el pedido." };
   if (actual.estado === nuevoEstado) return { ok: true };
+  if (desde && actual.estado !== desde) return { ok: false, error: ERROR_PEDIDO_CAMBIO };
 
   if (ESTADOS_CON_FORMULARIO.includes(nuevoEstado)) {
     return { ok: false, error: "Para marcarlo como enviado captura la paquetería y la guía." };
@@ -82,8 +89,16 @@ export async function cambiarEstadoPedidoAction(
     return { ok: false, error: ERROR_SALDO_PREVENTA };
   }
 
-  const { error } = await supabase.from("pedidos").update({ estado: nuevoEstado }).eq("id", pedidoId);
+  // Condicionado al estado leído: si otra persona lo movió entre la lectura y la escritura, el
+  // UPDATE no toca filas (antes el trigger lo rechazaba con un mensaje que no decía qué pasó).
+  const { data, error } = await supabase
+    .from("pedidos")
+    .update({ estado: nuevoEstado })
+    .eq("id", pedidoId)
+    .eq("estado", actual.estado)
+    .select("id");
   if (error) return { ok: false, error: mensajeDeError(codigoDeError(error.message)) };
+  if (!data?.length) return { ok: false, error: ERROR_PEDIDO_CAMBIO };
 
   avisarDespues(pedidoId);
   return { ok: true };
@@ -92,11 +107,13 @@ export async function cambiarEstadoPedidoAction(
 /**
  * Guarda paquetería y guía. En pagado o en preparación lo marca `enviado`; en
  * enviado o en reparto solo corrige la guía y el estado no se mueve (§8.5).
+ * `desde`, como en `cambiarEstadoPedidoAction`: el estado que la pantalla tenía a la vista.
  */
 export async function guardarEnvioAction(
   pedidoId: string,
   paqueteria: Paqueteria,
   guia: string,
+  desde?: EstadoPedido,
 ): Promise<ResultadoEnvio> {
   await exigirMismoOrigen();
   if (!(await esPersonalDeEnvios())) return { ok: false, error: "No autorizado." };
@@ -111,6 +128,7 @@ export async function guardarEnvioAction(
     .eq("id", pedidoId)
     .maybeSingle<{ estado: EstadoPedido }>();
   if (!actual) return { ok: false, error: "No se encontró el pedido." };
+  if (desde && actual.estado !== desde) return { ok: false, error: ERROR_PEDIDO_CAMBIO };
 
   const soloGuia = actual.estado === "enviado" || actual.estado === "en_reparto";
   if (!soloGuia && actual.estado !== "pagado" && actual.estado !== "en_preparacion") {
@@ -128,7 +146,7 @@ export async function guardarEnvioAction(
     // Que el pedido siga en enviado o en reparto al escribir (otra persona pudo entregarlo o cancelarlo).
     const { data, error } = await q.in("estado", ["enviado", "en_reparto"]).select("id");
     if (error) return { ok: false, error: mensajeDeError(codigoDeError(error.message)) };
-    if (!data?.length) return { ok: false, error: "El pedido cambió de estado; recarga la página." };
+    if (!data?.length) return { ok: false, error: ERROR_PEDIDO_CAMBIO };
   } else {
     const { error } = await q;
     if (error) return { ok: false, error: mensajeDeError(codigoDeError(error.message)) };

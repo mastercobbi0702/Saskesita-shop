@@ -73,6 +73,10 @@ function cliente(opciones: {
           error: opciones.errorUpdate ?? null,
         };
         const q = {
+          eq: (columna: string, valor: unknown) => {
+            condiciones.push({ columna, valores: [valor] });
+            return q;
+          },
           in: (columna: string, valores: unknown[]) => {
             condiciones.push({ columna, valores });
             return q;
@@ -159,6 +163,42 @@ describe("cambiarEstadoPedidoAction", () => {
     expect(m.after).not.toHaveBeenCalled();
   });
 
+  // B7-bis T7 (P4/10): dos personas con el mismo pedido abierto.
+  it("con la pantalla vieja (el pedido ya no está en el estado que vio) no escribe y dice que cambió", async () => {
+    const sb = cliente({ estado: "entregado" });
+    m.createClient.mockResolvedValue(sb);
+    expect(await cambiarEstadoPedidoAction(PEDIDO, "en_reparto", "enviado")).toEqual({
+      ok: false,
+      error: "El pedido cambió de estado; recarga la página.",
+    });
+    expect(sb.cambios).toEqual([]);
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("si otra persona ya lo dejó en ese mismo estado, no es un error", async () => {
+    const sb = cliente({ estado: "entregado" });
+    m.createClient.mockResolvedValue(sb);
+    expect(await cambiarEstadoPedidoAction(PEDIDO, "entregado", "enviado")).toEqual({ ok: true });
+    expect(sb.cambios).toEqual([]);
+  });
+
+  it("la escritura queda condicionada al estado leído: si otra la ganó entre la lectura y el UPDATE, dice que cambió", async () => {
+    const sb = cliente({ estado: "enviado" });
+    m.createClient.mockResolvedValue(sb);
+    expect(await cambiarEstadoPedidoAction(PEDIDO, "en_reparto", "enviado")).toEqual({ ok: true });
+    expect(sb.condiciones).toEqual([{ columna: "estado", valores: ["enviado"] }]);
+
+    vi.clearAllMocks();
+    m.obtenerUsuarioAdmin.mockResolvedValue({ nombre: "Jefa", rol: "auxiliar", activo: true });
+    const tarde = cliente({ estado: "enviado", filas: 0 });
+    m.createClient.mockResolvedValue(tarde);
+    expect(await cambiarEstadoPedidoAction(PEDIDO, "en_reparto", "enviado")).toEqual({
+      ok: false,
+      error: "El pedido cambió de estado; recarga la página.",
+    });
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
   it("sin personal activo no lee ni escribe", async () => {
     m.obtenerUsuarioAdmin.mockResolvedValue({ nombre: "Almacén", rol: "almacen", activo: true });
     const sb = cliente({ estado: "pagado" });
@@ -207,6 +247,16 @@ describe("guardarEnvioAction", () => {
       error: "El pedido cambió de estado; recarga la página.",
     });
     expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("con la pantalla vieja (el pedido ya no está en el estado que vio) dice que cambió, no que «todavía no se puede»", async () => {
+    const sb = cliente({ estado: "entregado" });
+    m.createClient.mockResolvedValue(sb);
+    expect(await guardarEnvioAction(PEDIDO, "fedex", "G-2", "enviado")).toEqual({
+      ok: false,
+      error: "El pedido cambió de estado; recarga la página.",
+    });
+    expect(sb.cambios).toEqual([]);
   });
 
   it("en otros estados no se envía nada", async () => {

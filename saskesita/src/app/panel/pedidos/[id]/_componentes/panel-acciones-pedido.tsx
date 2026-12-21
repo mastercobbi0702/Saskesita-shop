@@ -65,7 +65,7 @@ export function PanelAccionesPedido({
     setError(null);
     setOk(null);
     startTransition(async () => {
-      const res = await cambiarEstadoPedidoAction(pedidoId, nuevoEstado);
+      const res = await cambiarEstadoPedidoAction(pedidoId, nuevoEstado, estadoActual);
       if (!res.ok) {
         setError(res.error);
         return;
@@ -87,7 +87,7 @@ export function PanelAccionesPedido({
       return;
     }
     startTransition(async () => {
-      const res = await guardarEnvioAction(pedidoId, paqueteria, guia);
+      const res = await guardarEnvioAction(pedidoId, paqueteria, guia, estadoActual);
       if (!res.ok) {
         setError(res.error);
         return;
