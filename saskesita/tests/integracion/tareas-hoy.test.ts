@@ -409,4 +409,68 @@ describe.skipIf(!HAY_DB)("tareas_hoy() (fase 6)", () => {
       expect(de(await tareas(c, almacen.userId), "avisame")).toBeDefined();
     });
   }, 60_000);
+
+  // B7-bis T7 (P2/9): el resumen de «Todo al día» cuenta lo de HOY (hora del Centro), contra la base.
+  it("resumen del día: pedidos nuevos, comprobantes aprobados y envíos de hoy; lo de ayer y lo que no cambió de estado no cuentan", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("set transaction isolation level repeatable read");
+      const antes = await tareas(c, aux.userId);
+
+      // +1 pedido nuevo (creado ahora).
+      const p = await nuevoPedido(c, v.varianteId);
+      await sinTriggers(c, async () => {
+        // +1 comprobante aprobado hoy; el aprobado hace 2 días no cuenta.
+        for (const [revisado, sufijo] of [
+          [new Date().toISOString(), "hoy"],
+          [hace(2), "antier"],
+        ]) {
+          await c.query(
+            `insert into public.comprobantes (pago_id, archivo_url, origen, estado_revision, revisado_en)
+             values ($1, $2, 'panel', 'aceptado', $3)`,
+            [p.pago_id, `${MARCA}/panel/${p.pago_id}-${sufijo}.png`, revisado],
+          );
+        }
+        // +1 envío de hoy (en preparación → enviado); el de hace 2 días y el que ya estaba enviado, no.
+        for (const [antesEstado, cuando] of [
+          ["en_preparacion", new Date().toISOString()],
+          ["en_preparacion", hace(2)],
+          ["enviado", new Date().toISOString()],
+        ]) {
+          await c.query(
+            `insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues, creado_en)
+             values ('pedidos', $1, 'UPDATE', jsonb_build_object('estado', $2::text), '{"estado": "enviado"}'::jsonb, $3)`,
+            [p.id, antesEstado, cuando],
+          );
+        }
+      });
+
+      const despues = await tareas(c, aux.userId);
+      const r0 = antes.resumen!;
+      const r1 = despues.resumen!;
+      expect({
+        pedidos_nuevos: r1.pedidos_nuevos - r0.pedidos_nuevos,
+        comprobantes_aprobados: r1.comprobantes_aprobados - r0.comprobantes_aprobados,
+        envios: r1.envios - r0.envios,
+      }).toEqual({ pedidos_nuevos: 1, comprobantes_aprobados: 1, envios: 1 });
+
+      // Y las cifras son las de la base desde la medianoche del Centro.
+      const { rows } = await c.query<{ pedidos: number; comprobantes: number; envios: number }>(
+        `with hoy as (select (date_trunc('day', now() at time zone 'America/Mexico_City')
+                              at time zone 'America/Mexico_City') as ini)
+         select (select count(*)::int from public.pedidos, hoy where creado_en >= hoy.ini) as pedidos,
+                (select count(*)::int from public.comprobantes, hoy
+                  where estado_revision = 'aceptado' and revisado_en >= hoy.ini) as comprobantes,
+                (select count(*)::int from public.auditoria_pedidos a, hoy
+                  where a.tabla = 'pedidos' and a.creado_en >= hoy.ini and a.datos_despues->>'estado' = 'enviado'
+                    and a.datos_antes->>'estado' is distinct from 'enviado') as envios`,
+      );
+      expect(r1).toEqual({
+        pedidos_nuevos: rows[0].pedidos,
+        comprobantes_aprobados: rows[0].comprobantes,
+        envios: rows[0].envios,
+      });
+      // El almacén no tiene resumen: su «Todo al día» dice «No tienes pendientes.».
+      expect((await tareas(c, almacen.userId)).resumen).toBeNull();
+    });
+  }, 60_000);
 });
