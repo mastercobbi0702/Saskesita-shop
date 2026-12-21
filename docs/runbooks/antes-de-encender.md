@@ -99,7 +99,7 @@ Los `trg_impedir_borrado_*` se apagan solo dentro de esa transacción y se vuelv
 
 **Qué recalcula:** los puntos de las cuentas afectadas (se les quita lo que esos pedidos les dieron o quitaron), los usos de los cupones que usaron (si no se habían devuelto) y `stock_reservado` de las variantes que apartaban: sin pedidos, nada queda apartado.
 
-**Qué no toca:** el catálogo (productos, variantes, `stock_actual` y los movimientos de inventario, que quedan sin pedido), las cuentas, la configuración y la bitácora de los pedidos (`auditoria_pedidos`). Borrar el resto de los datos de prueba es el punto 7 de la Etapa B. Tampoco toca los archivos de los comprobantes, reembolsos y devoluciones en el almacenamiento: desde SQL no se borran. La lectura 4 dice cuántos quedan para la Etapa B.
+**Qué no toca:** el catálogo (productos, variantes, `stock_actual` y los movimientos de inventario, que quedan sin pedido), las cuentas y la configuración. La bitácora de los pedidos (`auditoria_pedidos`) se queda y además anota lo que se borró. Borrar el resto de los datos de prueba es el punto 7 de la Etapa B. Tampoco toca los archivos de los comprobantes, reembolsos y devoluciones en el almacenamiento: desde SQL no se borran. La lectura 4 dice cuántos quedan para la Etapa B.
 
 **Lo que queda distinto en las cuentas de prueba:**
 
