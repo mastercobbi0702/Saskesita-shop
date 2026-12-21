@@ -826,8 +826,10 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
     it("aviso dentro de la gracia, registrado después de que el barrido ya habría vencido el saldo: reembolso completo y sin pena", async () => {
       const p = await mixto();
       const saldo = await llega(p);
-      // Vence hace 4 días: la gracia (3 días) terminó ayer.
-      await vencerSaldo(saldo.id, 4);
+      // Vence hace 5 días: la gracia (3 días) terminó anteayer. B7-bis T2: con 4 días terminaba
+      // ayer a las 23:59:59 de la tienda y «fuera» (una hora después) caía en el futuro si la prueba
+      // corría entre las 00:00 y la 01:00 de la tienda (pasó en la corrida de aceptación, 00:17).
+      await vencerSaldo(saldo.id, 5);
       const [{ dentro, fuera }] = await sql<{ dentro: Date; fuera: Date }>(
         `select vence_en + interval '2 days' as dentro,
                 vence_en + make_interval(days => coalesce(public._plazo('gracia_liquidar_dias'), 3)::int) + interval '1 hour' as fuera
