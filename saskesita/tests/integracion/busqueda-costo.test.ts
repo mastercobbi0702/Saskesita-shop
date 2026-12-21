@@ -11,6 +11,7 @@ import { Client } from "pg";
 import { describe, expect, it } from "vitest";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { DB_URL } from "../helpers/limpieza";
+import { CANDADO_MEDICIONES, tomarCandado } from "../helpers/candado";
 
 const ACTIVA = credencialesPresentes() && process.env.PRUEBA_CARGA === "1";
 
@@ -28,6 +29,8 @@ const CONSULTAS: Record<string, unknown>[] = [
 
 describe.skipIf(!ACTIVA)("P9a · costo de buscar_catalogo", () => {
   it("p95 ≤ 50 ms con 1 000 productos como anon", async () => {
+    // Mide con la base quieta: si carga-negocio está corriendo, espera a que acabe (CANDADO_MEDICIONES).
+    const soltar = await tomarCandado(CANDADO_MEDICIONES);
     const pg = new Client({ connectionString: DB_URL });
     await pg.connect();
     try {
@@ -78,6 +81,7 @@ describe.skipIf(!ACTIVA)("P9a · costo de buscar_catalogo", () => {
     } finally {
       await pg.query("rollback");
       await pg.end();
+      await soltar();
     }
-  }, 120_000);
+  }, 600_000); // la espera del candado no cuenta en la medición: la carga entera puede tardar minutos
 });

@@ -21,6 +21,14 @@ export async function tomarCandado(nombre: string): Promise<() => Promise<void>>
 }
 
 /**
+ * Cierre de B7 · Las pruebas de `PRUEBA_CARGA=1` corren juntas (plan §5.8 paso 5) y Vitest corre sus
+ * archivos en paralelo: los 1000 flujos de carga-negocio saturan la base local mientras
+ * busqueda-costo mide el p95 de buscar_catalogo (salía 59 a 72 ms, con tope de 50; sola, pasa).
+ * Las dos toman este candado con `tomarCandado()`: la medición espera a que acabe la carga, o al revés.
+ */
+export const CANDADO_MEDICIONES = "carga:mediciones";
+
+/**
  * B7 T5 · Candado de la configuración GLOBAL que leen casi todas las E2E: tarifas de envío, envío
  * gratis, datos bancarios, las categorías del menú de la tienda y «Mostrar agotados» (B7 T7). Un
  * candado entre dos specs no alcanza: decenas de specs compran con Estafeta y esperan $200, pintan
