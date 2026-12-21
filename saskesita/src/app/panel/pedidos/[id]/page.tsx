@@ -124,6 +124,22 @@ export default async function PaginaPedidoDetalle({
     pedido.estado === "cancelado" && !rondaEnRevision
       ? pedido.pagos.find((p) => p.tipo === "transferencia_manual" && p.estado === "pendiente" && !p.cerrado_en)
       : undefined;
+  // B7-bis T5 (inv:preventas/PV-09/11; T&C 6.9): el saldo que cerró el vencimiento no sale en
+  // «Esperando pago» ni acepta el comprobante de la clienta. El que mandó por WhatsApp se adjunta
+  // aquí con la fecha de su estado de cuenta: si entró dentro de la gracia, la BD quita la pena
+  // (_revertir_pena_preventa, 0049); si no y el pedido está cancelado, queda como tardío.
+  const saldoVencido = rondaEnRevision
+    ? undefined
+    : pedido.pagos
+        .filter(
+          (p) =>
+            p.tipo === "transferencia_manual" &&
+            p.concepto === "saldo" &&
+            p.estado === "pendiente" &&
+            p.cerrado_en &&
+            ["preventa_vencida", "mixto_vencido"].includes(p.cerrado_motivo ?? ""),
+        )
+        .sort((a, b) => Date.parse(b.creado_en) - Date.parse(a.creado_en))[0];
   // Cancelado y sin ronda en revisión, Comprobantes no lo muestra: lo útil es «Adjuntar» en «Pagos» (B3-bis T20).
   const verEnComprobantes = pagoAbierto && (pedido.estado !== "cancelado" || rondaEnRevision);
   const cargoExtraPendiente = pedido.pagos.some(
@@ -389,6 +405,16 @@ export default async function PaginaPedidoDetalle({
                   ¿Te mandó su comprobante por WhatsApp? Adjúntalo: aparece en «Pagos tardíos» para reactivar o compensar.
                 </p>
                 <AdjuntarComprobante pagoId={pagoTardio.id} pedidoId={pedido.id} />
+              </div>
+            ) : null}
+            {saldoVencido ? (
+              <div className="mt-4 space-y-2 border-t border-linea pt-4">
+                <p className="text-xs text-gris">
+                  ¿Te mandó por WhatsApp el comprobante de su saldo? Adjúntalo con la fecha de tu estado de cuenta: si la
+                  transferencia entró antes de que acabara su gracia, se quita la pena y su preventa sigue
+                  {pedido.estado === "cancelado" ? "; si no, pasa a «Pagos tardíos»." : "."}
+                </p>
+                <AdjuntarComprobante pagoId={saldoVencido.id} pedidoId={pedido.id} />
               </div>
             ) : null}
             {verEnComprobantes ? (
