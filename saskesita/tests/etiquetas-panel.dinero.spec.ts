@@ -78,10 +78,11 @@ test.describe("Panel · Series y Fabricantes", () => {
     await page.getByLabel("Nombre", { exact: true }).fill(nombre.toUpperCase());
     await page.getByLabel("Slug (URL)").fill(`${MARCA}-jujutsu-2`);
     await page.getByRole("button", { name: "Crear serie" }).click();
-    // Acotado a <main>: el anunciador de rutas de Next también tiene role=alert.
-    await expect(page.getByRole("main").getByRole("alert")).toHaveText(
-      "Ya existe una serie con ese nombre o ese slug.",
-    );
+    // Acotado a la ficha del formulario: el anunciador de rutas de Next también tiene role=alert, y
+    // el banner «Alertas del panel» de <main> también (B7-bis T2: sale, p. ej., si un proceso
+    // automático de la base local falló en las últimas 24 h).
+    const ficha = page.locator("section").filter({ has: page.getByRole("button", { name: "Crear serie" }) });
+    await expect(ficha.getByRole("alert")).toHaveText("Ya existe una serie con ese nombre o ese slug.");
   });
 
   test("crea un fabricante", async ({ page }) => {

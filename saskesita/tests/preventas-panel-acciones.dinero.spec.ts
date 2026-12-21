@@ -118,7 +118,11 @@ test.describe("E2E · acciones de «Preventas» con la sesión real (B7 T8)", ()
 
     // Sin nada que revisar primero, la página se recarga sola con la preventa ya cancelada.
     await expect.poll(async () => (await productoDe(p.productoId)).cancelada, { timeout: 20_000 }).toBe(true);
-    await expect(page.getByText("No hay pedidos abiertos de esta preventa.")).toBeVisible({ timeout: 15_000 });
+    // Por su región (B7-bis T2): tras la recarga sola de la acción, React puede dejar un momento la
+    // copia oculta del contenido que revela por streaming, y getByText también la encuentra.
+    await expect(
+      page.getByRole("region", { name: "Fila (orden de compra)" }).getByText("No hay pedidos abiertos de esta preventa."),
+    ).toBeVisible({ timeout: 15_000 });
     expect(await productoDe(p.productoId)).toMatchObject({ estado: "inactivo" });
     for (const x of [pagada, otra, sinPagar]) {
       expect(await estadoDe(x.id)).toBe("cancelado");
