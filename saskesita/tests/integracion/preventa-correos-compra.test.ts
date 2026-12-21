@@ -119,7 +119,7 @@ describe.skipIf(!credencialesPresentes())("B7-bis T5 · PV-03/8: los correos de 
     expect(nuevo.asunto).toBe(`Pedido nuevo ${pedido.numero} · ${pesos(pedido.total)}`);
     expect(nuevo.parrafos).toEqual([
       `Pedido ${pedido.numero} por ${pesos(pedido.total)}.`,
-      "Forma de pago: transferencia_manual.",
+      "Forma de pago: Transferencia manual.",
     ]);
     expect(pedido.total).toBe(1000 + pedido.envio);
   });

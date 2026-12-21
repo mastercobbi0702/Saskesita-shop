@@ -47,6 +47,7 @@ const PEDIDO = "22222222-2222-4222-8222-222222222222";
 const OTRO = "33333333-3333-4333-8333-333333333333";
 const CONCEPTO_PAGO = { pagos: { pedido_id: PEDIDO } };
 const ARCHIVO = "44444444-4444-4444-8444-444444444444";
+const PAGO_CERRADO = "Este pago ya está cerrado y no acepta comprobante. Recarga la página para ver qué se puede hacer.";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -385,6 +386,24 @@ describe("confirmarAdjuntoPanelAction", () => {
     });
     expect(m.after).toHaveBeenCalledTimes(1);
   });
+
+  // B7-bis T5 (revisión): el saldo que cerró el vencimiento y la BD no reabre (_revertir_pena_preventa
+  // regresa null): el comprobante no se registra, así que el archivo ya subido sobra.
+  it("si la BD no acepta comprobante en ese pago (PAGO_NO_ACEPTA_COMPROBANTE), borra el archivo y dice que está cerrado", async () => {
+    const sb = clienteFalso(
+      { adjuntar_comprobante_panel: { data: null, error: { message: "PAGO_NO_ACEPTA_COMPROBANTE" } } },
+      CONCEPTO_PAGO,
+    );
+    m.createClient.mockResolvedValue(sb);
+    const s = servicioFalso(BYTES);
+    m.crearClienteAdmin.mockReturnValue(s.cliente);
+    m.firmaCoincide.mockReturnValue(true);
+    const ruta = `pedidos/${PEDIDO}/${PAGO}/${ARCHIVO}.pdf`;
+    const r = await confirmarAdjuntoPanelAction({ pagoId: PAGO, ruta, nota: "", fechaTransferencia: "2026-11-27" });
+    expect(r).toEqual({ ok: false, codigo: "PAGO_NO_ACEPTA_COMPROBANTE", error: PAGO_CERRADO });
+    expect(s.bucket.remove).toHaveBeenCalledWith([ruta]);
+    expect(m.after).not.toHaveBeenCalled();
+  });
 });
 
 describe("loViEnMiBancoAction", () => {
@@ -412,6 +431,19 @@ describe("loViEnMiBancoAction", () => {
       p_sha256: null,
       p_fecha_transferencia: "2026-11-27",
     });
+  });
+
+  it("si la BD no acepta comprobante en ese pago, dice que está cerrado (no «no se paga con comprobante»)", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ adjuntar_comprobante_panel: { data: null, error: { message: "PAGO_NO_ACEPTA_COMPROBANTE" } } }),
+    );
+    const r = await loViEnMiBancoAction({
+      pagoId: PAGO,
+      pedidoId: PEDIDO,
+      nota: "Lo vi en BBVA a las 10:15",
+      fechaTransferencia: "2026-11-27",
+    });
+    expect(r).toEqual({ ok: false, codigo: "PAGO_NO_ACEPTA_COMPROBANTE", error: PAGO_CERRADO });
   });
 });
 

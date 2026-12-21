@@ -3,6 +3,7 @@ import { hoyEnTienda } from "@/lib/checkout/entrega";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { pesos } from "@/lib/formato";
 import { recibidoVigente } from "@/lib/mi-pedido/reglas";
+import { fechaDia, masDias } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
 
 /**
@@ -59,6 +60,8 @@ export interface CompensacionDetalle {
   creado_en: string;
   /** B4 T9 (0048 §1): solo en una bonificación. */
   bonificacion_supuesto: string | null;
+  /** B7-bis T5: el envío no prestado sin pago es el que nació al vencer (casoSaldoVencido). */
+  pago_id: string | null;
 }
 
 /** B4-bis T16: las piezas de cada devolución, para la base de la bonificación (lo pagado por ellas). */
@@ -121,7 +124,7 @@ export async function cargarExtrasPedido(
       .limit(50),
     sb
       .from("compensaciones")
-      .select("id, causa, estado, monto_de_pago, monto_de_saldo, creado_en, bonificacion_supuesto")
+      .select("id, causa, estado, monto_de_pago, monto_de_saldo, creado_en, bonificacion_supuesto, pago_id")
       .eq("pedido_id", pedidoId)
       .order("creado_en"),
     sb.from("devoluciones").select("estado, pedido_item_ids").eq("pedido_id", pedidoId),
@@ -253,6 +256,130 @@ export function casoPlazoNuevo(
     !saldo.cerrado_motivo &&
     (saldo.estado === "aprobado" || (saldo.estado === "pendiente" && !saldo.cerrado_en));
   return vencido || tardio ? { conPena: true } : null;
+}
+
+/** Lo que el detalle muestra para el saldo que cerró el vencimiento de la preventa (casoSaldoVencido). */
+export interface SaldoVencidoDetalle {
+  pagoId: string;
+  /** ¿Se ofrecen «Adjuntar comprobante de WhatsApp» y «Lo vi en mi banco»? */
+  adjuntar: boolean;
+  /** Lo que lee la dueña (arriba de los botones o, sin ellos, por qué no se ofrecen). */
+  texto: string;
+  /** La fecha de la transferencia decide si se quita la pena: sin ella no se adjunta. */
+  pideFecha: boolean;
+  /** «AAAA-MM-DD» del fin de su gracia: una fecha posterior no se adjunta (la BD no reabriría el pago). */
+  fechaHasta: string | null;
+}
+
+const PREGUNTA_SALDO = "¿Te mandó por WhatsApp el comprobante de su saldo?";
+const NO_SE_QUITA = "Esta pena ya no se puede quitar desde aquí";
+
+/**
+ * B7-bis T5 (T&C 6.9: «si tu pago entró a tiempo, no aplicamos la pena»): el saldo que cerró el
+ * vencimiento (`preventa_vencida` o `mixto_vencido`) no sale en «Esperando pago»; el comprobante que la
+ * clienta mandó por WhatsApp se adjunta en el detalle. Lo resuelve `adjuntar_comprobante_panel` →
+ * `_revertir_pena_preventa` (0049), y aquí se repiten sus condiciones para no ofrecer lo que la BD
+ * rechaza: se quita la pena si hubo pena (regla «retener» del aviso `vencida:<pedido>`), el pedido está
+ * pagado, cancelado por el vencimiento o enviado/en reparto/entregado con la guía de lo de existencia
+ * (n.º 20), queda un renglón `no_liquidado` y la clienta no eligió ya lo que nació al vencer; además la
+ * fecha de la transferencia cae dentro de la gracia (la escribe la dueña). Si no, con el pedido
+ * cancelado el comprobante entra como tardío; con un mixto vivo la BD no reabre el pago
+ * (PAGO_NO_ACEPTA_COMPROBANTE), así que no se ofrece y se dice por qué. `graciaDias`: `plazos.
+ * gracia_liquidar_dias` (null si no se pudo leer: el texto no da la fecha y decide la BD).
+ */
+export function casoSaldoVencido(
+  pedido: {
+    estado: string;
+    cancelado_origen: string | null;
+    existencia_enviada_en: string | null;
+    guia_tracking: string | null;
+    guia_existencia: string | null;
+    pedido_items: { es_preventa: boolean; cancelacion_causa: string | null }[];
+    pagos: {
+      id: string;
+      tipo: string;
+      concepto: string;
+      estado: string;
+      creado_en: string;
+      vence_en: string | null;
+      cerrado_en: string | null;
+      cerrado_motivo: string | null;
+    }[];
+  },
+  extras: { reglaVencimiento: string | null; compensaciones: { causa: string; estado: string; pago_id: string | null }[] },
+  graciaDias: number | null,
+): SaldoVencidoDetalle | null {
+  const saldo = pedido.pagos
+    .filter(
+      (g) =>
+        g.tipo === "transferencia_manual" &&
+        g.concepto === "saldo" &&
+        g.estado === "pendiente" &&
+        !!g.cerrado_en &&
+        ["preventa_vencida", "mixto_vencido"].includes(g.cerrado_motivo ?? ""),
+    )
+    .sort((a, b) => Date.parse(b.creado_en) - Date.parse(a.creado_en))[0];
+  if (!saldo) return null;
+  const cancelado = pedido.estado === "cancelado";
+  const enCamino = ["enviado", "en_reparto", "entregado"].includes(pedido.estado);
+
+  let razon: string | null = null;
+  if (extras.reglaVencimiento !== "retener") {
+    razon =
+      extras.reglaVencimiento === "saldo_a_favor"
+        ? "No hubo pena que quitar: al vencer, lo adelantado pasó a su saldo a favor."
+        : `${NO_SE_QUITA}.`;
+  } else if (
+    !(
+      pedido.estado === "pagado" ||
+      (cancelado && pedido.cancelado_origen === "preventa_vencida") ||
+      (enCamino && pedido.existencia_enviada_en !== null && pedido.guia_tracking === pedido.guia_existencia)
+    )
+  ) {
+    razon = enCamino
+      ? `${NO_SE_QUITA}: lo de existencia ya salió con su propia guía.`
+      : pedido.estado === "en_preparacion"
+        ? `${NO_SE_QUITA}: lo de existencia ya está en preparación para enviarse.`
+        : cancelado
+          ? `${NO_SE_QUITA}: el pedido se canceló por otra causa.`
+          : `${NO_SE_QUITA}.`;
+  } else if (
+    extras.compensaciones.some(
+      (k) =>
+        (k.causa === "no_liquidado" || (k.causa === "envio_no_prestado" && k.pago_id === null)) &&
+        !["esperando_eleccion", "cancelada", "sin_efecto"].includes(k.estado),
+    )
+  ) {
+    razon = `${NO_SE_QUITA}: la clienta ya eligió cómo recibir lo que le devolvimos al cancelarse su preventa.`;
+  } else if (!pedido.pedido_items.some((i) => i.es_preventa && i.cancelacion_causa === "no_liquidado")) {
+    // Sin renglón que reactivar la BD tampoco reabre el pago (ni como tardío): no se ofrece.
+    return { pagoId: saldo.id, adjuntar: false, pideFecha: false, fechaHasta: null, texto: `${PREGUNTA_SALDO} ${NO_SE_QUITA}. Este saldo ya no acepta comprobante.` };
+  }
+
+  if (razon) {
+    return cancelado
+      ? { pagoId: saldo.id, adjuntar: true, pideFecha: false, fechaHasta: null, texto: `${PREGUNTA_SALDO} Adjúntalo: pasa a «Pagos tardíos». ${razon}` }
+      : {
+          pagoId: saldo.id,
+          adjuntar: false,
+          pideFecha: false,
+          fechaHasta: null,
+          texto: `${PREGUNTA_SALDO} ${razon} Este saldo ya no acepta comprobante.`,
+        };
+  }
+  // La fecha límite de la BD: (vence_en + gracia) en hora del Centro, la del día.
+  const limite = saldo.vence_en && graciaDias !== null ? hoyEnTienda(new Date(masDias(saldo.vence_en, graciaDias))) : null;
+  const cuando = limite ? `a más tardar el ${fechaDia(limite)} (fin de su gracia)` : "antes de que acabara su gracia";
+  const inicio = `${PREGUNTA_SALDO} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró ${cuando}, se quita la pena y su preventa sigue`;
+  return cancelado
+    ? { pagoId: saldo.id, adjuntar: true, pideFecha: true, fechaHasta: null, texto: `${inicio}; si no, pasa a «Pagos tardíos».` }
+    : {
+        pagoId: saldo.id,
+        adjuntar: true,
+        pideFecha: true,
+        fechaHasta: limite,
+        texto: `${inicio}. Si entró después, la pena se queda y este saldo ya no acepta comprobante.`,
+      };
 }
 
 export function resumenBitacora(e: EntradaBitacora): string {

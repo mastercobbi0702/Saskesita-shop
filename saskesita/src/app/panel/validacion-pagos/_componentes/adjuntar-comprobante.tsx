@@ -6,6 +6,7 @@ import {
   loViEnMiBancoAction,
   prepararAdjuntoPanelAction,
 } from "@/lib/datos/acciones-revision";
+import { fechaDia } from "@/lib/plazos/formato";
 import { createClient } from "@/lib/supabase/client";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 import { useHoyTienda } from "../../_componentes/ahora-local";
@@ -17,8 +18,22 @@ const ACEPTA = "image/png,image/jpeg,image/webp,application/pdf";
  * El archivo sube directo a Storage con la URL firmada (sin el límite de 1 MB
  * de las Server Actions) y el servidor revisa los bytes antes de registrarlo.
  * shortcut: no reduce imágenes en el navegador como la tienda web; si los adjuntos pesan, reutilizar la reducción de SubirComprobante (3g).
+ *
+ * B7-bis T5: el saldo que cerró el vencimiento de la preventa (detalle del pedido, casoSaldoVencido) pide
+ * la fecha, que decide si se quita la pena (`pideFecha`), y en un mixto vivo no deja una posterior al fin
+ * de su gracia (`fechaHasta`): la BD no reabriría el pago. Se revisa antes de subir el archivo.
  */
-export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedidoId: string }) {
+export function AdjuntarComprobante({
+  pagoId,
+  pedidoId,
+  pideFecha = false,
+  fechaHasta = null,
+}: {
+  pagoId: string;
+  pedidoId: string;
+  pideFecha?: boolean;
+  fechaHasta?: string | null;
+}) {
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
   const [modo, setModo] = useState<null | "archivo" | "banco">(null);
   const [archivo, setArchivo] = useState<File | null>(null);
@@ -36,6 +51,15 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
     return confirmarAdjuntoPanelAction({ pagoId, ruta: prep.datos.ruta, nota, fechaTransferencia: fecha || null });
   }
 
+  /** Lo que falla de la fecha, o null (B7-bis T5). */
+  function faltaFecha(): string | null {
+    if (pideFecha && !fecha) return "Escribe la fecha de la transferencia: con ella se sabe si entró a tiempo.";
+    if (fechaHasta && fecha > fechaHasta) {
+      return `Esa transferencia entró después del ${fechaDia(fechaHasta)}, fin de su gracia: la pena se queda y este saldo ya no acepta comprobante.`;
+    }
+    return null;
+  }
+
   // Al abrir, el formulario arranca vacío: «Volver» no deja el archivo, la nota ni la fecha de la vez anterior.
   function abrir(cual: null | "archivo" | "banco") {
     avisar(null);
@@ -51,6 +75,7 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
       <input
         type="date"
         max={hoy}
+        required={pideFecha}
         value={fecha}
         onChange={(e) => setFecha(e.target.value)}
         className={CLASES.campo}
@@ -85,7 +110,9 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
             type="button"
             disabled={pendiente}
             className={CLASES.primario}
-            onClick={() => (archivo ? ejecutar(() => subir(archivo)) : avisar("Elige el archivo."))}
+            onClick={() =>
+              !archivo ? avisar("Elige el archivo.") : faltaFecha() ? avisar(faltaFecha()) : ejecutar(() => subir(archivo))
+            }
           >
             Adjuntar
           </button>
@@ -118,7 +145,9 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
             onClick={() =>
               nota.trim().length < 5
                 ? avisar("Escribe qué viste (5 caracteres o más).")
-                : ejecutar(() => loViEnMiBancoAction({ pagoId, pedidoId, nota, fechaTransferencia: fecha || null }))
+                : faltaFecha()
+                  ? avisar(faltaFecha())
+                  : ejecutar(() => loViEnMiBancoAction({ pagoId, pedidoId, nota, fechaTransferencia: fecha || null }))
             }
           >
             Registrar

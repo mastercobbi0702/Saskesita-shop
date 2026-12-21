@@ -1353,3 +1353,18 @@ describe("B5 T8 · plazo nuevo de una preventa y lo devuelto sin pena (T&C 6.9)"
     ).rejects.toThrow("sin_pena_aviso 57014");
   });
 });
+
+// B7-bis T5 (revisión): «Pedido nuevo» a la tienda decía «Forma de pago: transferencia_manual.» (el valor
+// interno). Ahora con las mismas etiquetas que el panel.
+describe("B7-bis T5 · tienda_pedido_nuevo dice la forma de pago con su nombre", () => {
+  it.each([
+    ["transferencia_manual", "Transferencia manual"],
+    ["contra_entrega", "Contra entrega"],
+    ["mercadopago", "Mercado Pago"],
+    ["spei_auto", "SPEI automático"],
+  ])("%s → «%s»", (metodo, etiqueta) => {
+    const base = renderCompleto({ tipo: "tienda_pedido_nuevo" });
+    const r = { ...base, pedido: { ...base.pedido!, metodo_pago: metodo } };
+    expect(PLANTILLAS.tienda_pedido_nuevo(r, SITIO).parrafos.at(-1)).toBe(`Forma de pago: ${etiqueta}.`);
+  });
+});

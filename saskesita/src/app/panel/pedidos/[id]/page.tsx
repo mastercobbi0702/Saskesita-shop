@@ -7,6 +7,7 @@ import { obtenerPedido } from "@/lib/datos/admin";
 import {
   cargarExtrasPedido,
   casoPlazoNuevo,
+  casoSaldoVencido,
   hoyCentro,
   recibidoSinRegistrar,
   resumirAccesos,
@@ -74,6 +75,20 @@ function plazoDe(pg: { estado: EstadoPago; vence_en: string | null; cerrado_en: 
   return pg.vence_en ? `Vence el ${fechaHoraPanel(pg.vence_en)}` : "Esperando aviso (sin plazo todavía)";
 }
 
+/**
+ * B7-bis T5: los días de gracia vigentes (`plazos.gracia_liquidar_dias`, los que lee
+ * _revertir_pena_preventa), solo si hay un saldo que cerró el vencimiento; null si no se pudo leer.
+ */
+async function graciaDias(
+  sb: Awaited<ReturnType<typeof createClient>>,
+  pagos: { cerrado_motivo: string | null }[],
+): Promise<number | null> {
+  if (!pagos.some((p) => ["preventa_vencida", "mixto_vencido"].includes(p.cerrado_motivo ?? ""))) return null;
+  const { data } = await sb.from("configuracion").select("valor").eq("clave", "plazos").maybeSingle();
+  const dias = Number((data?.valor as { gracia_liquidar_dias?: unknown } | null)?.gracia_liquidar_dias);
+  return Number.isInteger(dias) && dias >= 0 ? dias : null;
+}
+
 /** Cómo se lee una compensación en el detalle (B4 T9: con las etiquetas de «Reembolsos y créditos»). */
 function resumenCompensacion(c: { causa: string; estado: string; monto_de_pago: number; bonificacion_supuesto: string | null }) {
   const causa = Object.hasOwn(ETIQUETA_CAUSA, c.causa) ? ETIQUETA_CAUSA[c.causa as CausaCompensacion] : c.causa;
@@ -126,20 +141,12 @@ export default async function PaginaPedidoDetalle({
       : undefined;
   // B7-bis T5 (inv:preventas/PV-09/11; T&C 6.9): el saldo que cerró el vencimiento no sale en
   // «Esperando pago» ni acepta el comprobante de la clienta. El que mandó por WhatsApp se adjunta
-  // aquí con la fecha de su estado de cuenta: si entró dentro de la gracia, la BD quita la pena
-  // (_revertir_pena_preventa, 0049); si no y el pedido está cancelado, queda como tardío.
-  const saldoVencido = rondaEnRevision
-    ? undefined
-    : pedido.pagos
-        .filter(
-          (p) =>
-            p.tipo === "transferencia_manual" &&
-            p.concepto === "saldo" &&
-            p.estado === "pendiente" &&
-            p.cerrado_en &&
-            ["preventa_vencida", "mixto_vencido"].includes(p.cerrado_motivo ?? ""),
-        )
-        .sort((a, b) => Date.parse(b.creado_en) - Date.parse(a.creado_en))[0];
+  // aquí con la fecha de su estado de cuenta, solo donde la BD lo acepta (casoSaldoVencido, las
+  // condiciones de _revertir_pena_preventa, 0049); si no, se dice por qué.
+  const saldoVencido =
+    rondaEnRevision || !extras
+      ? null
+      : casoSaldoVencido(pedido, extras, await graciaDias(supabase, pedido.pagos));
   // Cancelado y sin ronda en revisión, Comprobantes no lo muestra: lo útil es «Adjuntar» en «Pagos» (B3-bis T20).
   const verEnComprobantes = pagoAbierto && (pedido.estado !== "cancelado" || rondaEnRevision);
   const cargoExtraPendiente = pedido.pagos.some(
@@ -409,12 +416,15 @@ export default async function PaginaPedidoDetalle({
             ) : null}
             {saldoVencido ? (
               <div className="mt-4 space-y-2 border-t border-linea pt-4">
-                <p className="text-xs text-gris">
-                  ¿Te mandó por WhatsApp el comprobante de su saldo? Adjúntalo con la fecha de tu estado de cuenta: si la
-                  transferencia entró antes de que acabara su gracia, se quita la pena y su preventa sigue
-                  {pedido.estado === "cancelado" ? "; si no, pasa a «Pagos tardíos»." : "."}
-                </p>
-                <AdjuntarComprobante pagoId={saldoVencido.id} pedidoId={pedido.id} />
+                <p className="text-xs text-gris">{saldoVencido.texto}</p>
+                {saldoVencido.adjuntar ? (
+                  <AdjuntarComprobante
+                    pagoId={saldoVencido.pagoId}
+                    pedidoId={pedido.id}
+                    pideFecha={saldoVencido.pideFecha}
+                    fechaHasta={saldoVencido.fechaHasta}
+                  />
+                ) : null}
               </div>
             ) : null}
             {verEnComprobantes ? (

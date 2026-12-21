@@ -2,6 +2,14 @@ import { dia, fecha, num, pesos, sinVacios, type Plantilla } from "./componer";
 
 const panelPedido = (id?: string) => (id ? `/panel/pedidos/${id}` : "/panel/pedidos");
 
+// B7-bis T5: la forma de pago con su nombre (las etiquetas del panel), no el valor interno.
+const METODO_PAGO: Record<string, string> = {
+  transferencia_manual: "Transferencia manual",
+  contra_entrega: "Contra entrega",
+  mercadopago: "Mercado Pago",
+  spei_auto: "SPEI automático",
+};
+
 export const tienda_pedido_nuevo: Plantilla = (r) => {
   const agrupados = (r.datos as { agrupados?: string[] }).agrupados;
   if (agrupados?.length)
@@ -14,7 +22,7 @@ export const tienda_pedido_nuevo: Plantilla = (r) => {
   return {
     asunto: `Pedido nuevo ${num(r)} · ${pesos(r.pedido?.total ?? 0)}`,
     titulo: "Pedido nuevo",
-    parrafos: sinVacios([`Pedido ${num(r)} por ${pesos(r.pedido?.total ?? 0)}.`, r.pedido?.metodo_pago && `Forma de pago: ${r.pedido.metodo_pago}.`]),
+    parrafos: sinVacios([`Pedido ${num(r)} por ${pesos(r.pedido?.total ?? 0)}.`, r.pedido?.metodo_pago && `Forma de pago: ${METODO_PAGO[r.pedido.metodo_pago] ?? r.pedido.metodo_pago}.`]),
     ruta: panelPedido(r.pedido?.id),
   };
 };

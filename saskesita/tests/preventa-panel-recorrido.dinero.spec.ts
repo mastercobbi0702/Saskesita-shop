@@ -6,7 +6,9 @@
  *   junto con una sola guía.
  * - PV-09/11: el comprobante del saldo que la clienta mandó por WhatsApp después de la pena
  *   se adjunta desde el detalle del pedido con la fecha de su estado de cuenta (T&C 6.9: «si tu
- *   pago entró a tiempo, no aplicamos la pena»); si entró después, queda como pago tardío.
+ *   pago entró a tiempo, no aplicamos la pena»); si entró después, queda como pago tardío. En un
+ *   mixto (el pedido sigue vivo) la fecha es obligatoria y una posterior a su gracia no se adjunta;
+ *   si Logística ya mandó lo de existencia con su propia guía, la pena ya no se quita y no se ofrece.
  * - PV-11/6 y PV-11/7: el proveedor cancela; la clienta elige el reembolso con su CLABE y su
  *   código, y la dueña lo marca transferido.
  * - PV-14/2 y PV-14/3: la tarjeta de «Preventas» con cada conteo mayor que 0 y el aviso de las
@@ -53,6 +55,7 @@ import {
 import { CLABE_PRUEBA } from "./helpers/reembolsos-e2e";
 import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "./helpers/siembra";
 import { mxn, pulsarHasta } from "./helpers/simulacion";
+import { fechaDia } from "../src/lib/plazos/formato";
 
 test.use({ storageState: ESTADO_SESION });
 
@@ -164,9 +167,16 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
    * vencido hace 5 días (ya pasó la gracia de 3), regla «retener» aceptada con términos L2 y sus
    * avisos entregados; el vencimiento corre en una transacción que se confirma.
    */
-  async function conPena(): Promise<Caso> {
+  async function conPena(mixto = false): Promise<Caso> {
     const pv = await crearPreventaProducto({ stock: 1 });
-    const p = await apartar(pv.varianteId);
+    // El mixto lleva además una pieza de existencia: al vencer, el pedido sigue (pagado) con ella.
+    const ex = mixto ? await crearVariante({ precio: 300, stock: 2 }) : null;
+    const p = ex
+      ? await pedir([
+          { variante_id: ex.varianteId, cantidad: 1 },
+          { variante_id: pv.varianteId, cantidad: 1 },
+        ])
+      : await apartar(pv.varianteId);
     await verificar(jefa, p);
     ok(await rpcComoPersonal(jefa, "registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }), "registrar_llegada");
     const saldo = await saldoDe(p.id);
@@ -183,15 +193,30 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     return { pv, p, saldo };
   }
 
+  // conPena vence el saldo al fin del día de hace 5 días: su gracia de 3 acabó al fin de antier.
+  const finDeGracia = () => fechaDia(fechaCentro(-2));
+  const PREGUNTA = "¿Te mandó por WhatsApp el comprobante de su saldo?";
+  const textoCancelada = () =>
+    `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), se quita la pena y su preventa sigue; si no, pasa a «Pagos tardíos».`;
+
+  /** Cambios de estado del pedido en la bitácora (trg_audit_pedidos), del más viejo al más nuevo. */
+  const cambiosDeEstado = async (pedidoId: string) =>
+    (
+      await consultaPg<{ paso: string }>(
+        `select (datos_antes ->> 'estado') || '>' || (datos_despues ->> 'estado') as paso
+           from public.auditoria_pedidos
+          where registro_id = $1 and accion = 'UPDATE'
+            and datos_antes ->> 'estado' is distinct from datos_despues ->> 'estado'
+          order by id`,
+        [pedidoId],
+      )
+    ).map((f) => f.paso);
+
   /** «Adjuntar comprobante de WhatsApp» en «Pagos» del detalle, con la fecha del estado de cuenta. */
-  async function adjuntarEnDetalle(page: Page, x: Caso, fecha: string): Promise<void> {
+  async function adjuntarEnDetalle(page: Page, x: Caso, fecha: string, texto = textoCancelada()): Promise<void> {
     await irA(page, `/panel/pedidos/${x.p.id}`);
     const pagos = page.getByRole("region", { name: "Pagos" });
-    await expect(
-      pagos.getByText(
-        "¿Te mandó por WhatsApp el comprobante de su saldo? Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró antes de que acabara su gracia, se quita la pena y su preventa sigue; si no, pasa a «Pagos tardíos».",
-      ),
-    ).toBeVisible();
+    await expect(pagos.getByText(texto)).toBeVisible();
     await abrir(pagos, "Adjuntar comprobante de WhatsApp", "Archivo del comprobante");
     await pagos
       .getByLabel("Archivo del comprobante")
@@ -252,6 +277,95 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
 
     await irA(page, `/panel/validacion-pagos?pestana=tardios&pedido=${x.p.id}`);
     await expect(tarjetaDe(page, x.p.numero)).toBeVisible();
+  });
+
+  test("PV-09/11: un mixto con la pena: sin fecha o tarde no se adjunta; a tiempo, quita la pena y la preventa sigue", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const x = await conPena(true);
+    expect((await pedidoDe(x.p.id)).estado, "el mixto sigue con lo de existencia").toBe("pagado");
+
+    await irA(page, `/panel/pedidos/${x.p.id}`);
+    const pagos = page.getByRole("region", { name: "Pagos" });
+    await expect(
+      pagos.getByText(
+        `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), se quita la pena y su preventa sigue. Si entró después, la pena se queda y este saldo ya no acepta comprobante.`,
+      ),
+    ).toBeVisible();
+    await abrir(pagos, "Adjuntar comprobante de WhatsApp", "Archivo del comprobante");
+    await pagos
+      .getByLabel("Archivo del comprobante")
+      .setInputFiles({ name: "comprobante.png", mimeType: "image/png", buffer: PNG_1X1 });
+    const fecha = pagos.getByLabel("Fecha de la transferencia (de tu estado de cuenta)");
+    const adjuntar = pagos.getByRole("button", { name: "Adjuntar" });
+
+    // Sin fecha no se sabe si entró a tiempo; tarde (ayer), la BD no reabriría el pago. Ninguno sube nada.
+    await adjuntar.click();
+    await expect(pagos.getByRole("alert")).toHaveText("Escribe la fecha de la transferencia: con ella se sabe si entró a tiempo.");
+    await fecha.fill(fechaCentro(-1));
+    await adjuntar.click();
+    await expect(pagos.getByRole("alert")).toHaveText(
+      `Esa transferencia entró después del ${finDeGracia()}, fin de su gracia: la pena se queda y este saldo ya no acepta comprobante.`,
+    );
+    expect(await comprobantesDe(x.saldo)).toEqual([]);
+    expect(await pagoDe(x.saldo)).toMatchObject({ estado: "pendiente", cerrado_motivo: "mixto_vencido" });
+
+    // Antier, el último día de su gracia: se quita la pena, la preventa vuelve y su comprobante queda en revisión.
+    await fecha.fill(fechaCentro(-2));
+    await adjuntar.click();
+    await expect.poll(async () => (await rondaDe(x.saldo)).length, { timeout: 20_000 }).toBe(1);
+    const [c] = await comprobantesDe(x.saldo);
+    expect(c).toMatchObject({ origen: "panel", estado_revision: "en_revision" });
+    subidos.push(String(c.archivo_url));
+    const [{ n }] = await consultaPg<{ n: number }>(
+      "select count(*)::int n from storage.objects where bucket_id = 'comprobantes' and name like $1",
+      [`pedidos/${x.p.id}/%`],
+    );
+    expect(n, "solo se subió el que se registró").toBe(1);
+    expect(await pedidoDe(x.p.id)).toMatchObject({ estado: "por_validar", guia_tracking: null });
+    expect((await cambiosDeEstado(x.p.id)).slice(-2)).toEqual(["pagado>preventa_anticipo", "preventa_anticipo>por_validar"]);
+    expect(await pagoDe(x.saldo)).toMatchObject({
+      estado: "pendiente",
+      cerrado_en: null,
+      cerrado_motivo: null,
+      fecha_transferencia: fechaCentro(-2),
+    });
+    const renglones = await consultaPg<{ preventa: boolean; cancelado: boolean; apartadas: number }>(
+      `select es_preventa as preventa, cancelado_en is not null as cancelado, piezas_apartadas as apartadas
+         from public.pedido_items where pedido_id = $1 order by es_preventa`,
+      [x.p.id],
+    );
+    // Lo de existencia sigue igual; la preventa vuelve con su pieza apartada.
+    expect(renglones).toMatchObject([
+      { preventa: false, cancelado: false },
+      { preventa: true, cancelado: false, apartadas: 1 },
+    ]);
+  });
+
+  test("PV-09/11: un mixto que Logística ya mandó con su propia guía: la pena ya no se quita y no se ofrece adjuntar", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const x = await conPena(true);
+    // «Marcar como enviado» del panel (acciones-envios): lo de existencia sale con su guía.
+    const u = await jefa.sb
+      .from("pedidos")
+      .update({ paqueteria: "estafeta", guia_tracking: `${MARCA}-EXIST`, estado: "enviado" })
+      .eq("id", x.p.id);
+    expect(u.error, u.error?.message).toBeNull();
+
+    await irA(page, `/panel/pedidos/${x.p.id}`);
+    const pagos = page.getByRole("region", { name: "Pagos" });
+    await expect(
+      pagos.getByText(
+        `${PREGUNTA} Esta pena ya no se puede quitar desde aquí: lo de existencia ya salió con su propia guía. Este saldo ya no acepta comprobante.`,
+      ),
+    ).toBeVisible();
+    await expect(pagos.getByRole("button", { name: "Adjuntar comprobante de WhatsApp" })).toHaveCount(0);
+    await expect(pagos.getByRole("button", { name: "Lo vi en mi banco" })).toHaveCount(0);
+    expect(await pagoDe(x.saldo)).toMatchObject({ estado: "pendiente", cerrado_motivo: "mixto_vencido" });
+    expect((await pedidoDe(x.p.id)).estado).toBe("enviado");
   });
 
   test("PV-02/3: el cupo y el cierre que se cambian en el editor valen en la siguiente compra", async ({ page }) => {

@@ -33,6 +33,11 @@ export type ModoAprobacion = "surtir" | "registrar_y_compensar";
 export type MotivoCierre = "no_corresponde" | "duplicado";
 
 const NOTA_ADJUNTO = "Comprobante de WhatsApp";
+/**
+ * B7-bis T5: PAGO_NO_ACEPTA_COMPROBANTE en el panel es un pago cerrado (p. ej. el saldo que cerró el vencimiento
+ * y la BD no reabrió); el texto general («no se paga con comprobante») es el de la tienda web.
+ */
+const PAGO_CERRADO = "Este pago ya está cerrado y no acepta comprobante. Recarga la página para ver qué se puede hacer.";
 // Estas RPC aceptan null en el parámetro; el tipo generado no lo refleja.
 const NULO = null as unknown as string;
 
@@ -213,6 +218,12 @@ export async function confirmarAdjuntoPanelAction(e: {
     }),
   );
   if (r.ok) avisarDespues(pedido.datos);
+  // B7-bis T5: la BD no registró la ronda (p. ej. el saldo que cerró el vencimiento y no se reabrió): el archivo sobra.
+  if (!r.ok && r.codigo === "PAGO_NO_ACEPTA_COMPROBANTE") {
+    const { error: errorBorrado } = await bucket.remove([e.ruta]);
+    if (errorBorrado) capturarError("panel.adjunto.borrado", errorBorrado, { pagoId: e.pagoId });
+    return { ...r, error: PAGO_CERRADO };
+  }
   return r;
 }
 
@@ -236,6 +247,7 @@ export async function loViEnMiBancoAction(e: {
     }),
   );
   if (r.ok) avisarDespues(e.pedidoId);
+  if (!r.ok && r.codigo === "PAGO_NO_ACEPTA_COMPROBANTE") return { ...r, error: PAGO_CERRADO };
   return r;
 }
 
