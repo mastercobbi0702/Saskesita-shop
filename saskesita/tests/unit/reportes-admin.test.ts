@@ -5,8 +5,9 @@
  *    sin pagar y los renglones cancelados;
  *  - «Total vendido» separa «Productos» y «Envío», al centavo;
  *  - B7-bis T1 (5; FX-07/3): «Productos» = renglones vivos con el cupón descontado (como el top y
- *    «Ventas por mes»); lo devuelto va aparte y neto + devuelto = total vendido; si una vuelta
- *    falla, el reporte es null (la página lo dice), nunca $0.00;
+ *    «Ventas por mes»); «Total vendido» = productos + envío − reclamaciones; lo devuelto va aparte y
+ *    no se suma (cancelar un pedido que nunca se vendió no mueve el total); si una vuelta falla, el
+ *    reporte es null (la página lo dice), nunca $0.00;
  *  - las lecturas van por páginas de 1000 con `.range()`: PostgREST corta cada
  *    respuesta en `max_rows` (1000) sin avisar, y con más de 1000 renglones las
  *    cifras salían cortas.
@@ -51,7 +52,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: async () => clienteFalso
 
 const { agregarTopProductos, agregarVentas, reporteClientes, reportePedidos, reporteProductos, reporteVentas } =
   await import("@/lib/datos/reportes-admin");
-const { ESPERADO_FX07, filasFx07 } = await import("../helpers/reportes-fx07");
+const { ESPERADO_FX07, PEDIDOS_FX07, filasFx07 } = await import("../helpers/reportes-fx07");
 
 beforeEach(() => {
   for (const k of Object.keys(datos)) delete datos[k];
@@ -102,13 +103,41 @@ describe("agregarTopProductos", () => {
 });
 
 describe("agregarVentas (B7-bis T1, 5; FX-07/3): las cifras cuadran entre sí y con el dinero", () => {
-  it("al centavo: cupón, renglón cancelado, preventa y devolución; neto + devuelto = total vendido", () => {
+  it("al centavo: cupón, renglón cancelado, preventa y devolución; total vendido = productos + envío − reclamaciones", () => {
     const f = filasFx07();
     const v = agregarVentas(f.pedidos, f.renglones, f.compensaciones);
     expect(v).toEqual(ESPERADO_FX07);
     const c = (n: number) => Math.round(n * 100);
-    expect(c(v.productos) + c(v.envio) - c(v.reclamaciones)).toBe(c(v.neto));
-    expect(c(v.neto) + c(v.devuelto)).toBe(c(v.totalVendido));
+    expect(c(v.productos) + c(v.envio) - c(v.reclamaciones)).toBe(c(v.totalVendido));
+  });
+
+  // Revisión de T1: antes «Total vendido» = neto + devuelto, y lo devuelto contaba de CUALQUIER pedido.
+  // Cancelar una preventa en preventa_anticipo (su anticipo de vuelta) o un pedido en por_validar con el
+  // pago recibido subía «Total vendido» sin ninguna venta. Lo devuelto va aparte y no se suma.
+  it("cancelar un pedido que nunca se vendió no mueve «Total vendido»: solo «Devuelto» (F, G y H)", () => {
+    const nunca = new Set(PEDIDOS_FX07.filter((p) => p.nuncaVendido).map((p) => p.clave));
+    expect([...nunca]).toEqual(["F", "G", "H"]);
+    const todas = filasFx07();
+    const sin = {
+      pedidos: todas.pedidos.filter((p) => !nunca.has(p.id)),
+      renglones: todas.renglones.filter((r) => !nunca.has(r.pedido_id)),
+      compensaciones: todas.compensaciones.filter((k) => !nunca.has(k.pedido_id)),
+    };
+    const antes = agregarVentas(sin.pedidos, sin.renglones, sin.compensaciones);
+    const despues = agregarVentas(todas.pedidos, todas.renglones, todas.compensaciones);
+    expect(despues.totalVendido).toBe(antes.totalVendido);
+    expect({ ...despues, devuelto: 0 }).toEqual({ ...antes, devuelto: 0 });
+    // El anticipo de F ($500) y el pago de G ($640) sí están en «Devuelto»; la pena de H, en ninguna.
+    expect(Math.round(despues.devuelto * 100) - Math.round(antes.devuelto * 100)).toBe(114_000);
+  });
+
+  it("solo lo devuelto, sin ventas: «Total vendido» en $0.00 y «Devuelto» con su monto", () => {
+    const v = agregarVentas(
+      [{ id: "f", estado: "cancelado", subtotal: 1000, descuento: 0, envio_costo: 0 }],
+      [],
+      [{ pedido_id: "f", causa: "proveedor", estado: "por_transferir", monto_de_pago: 500, monto_de_saldo: 0 }],
+    );
+    expect(v).toMatchObject({ totalVendido: 0, devuelto: 500, productos: 0, envio: 0, numPedidos: 0, ticketPromedio: 0 });
   });
 
   it("«Productos» son los renglones vivos con el cupón ya descontado (antes: total − envío, con los cancelados)", () => {
@@ -127,7 +156,6 @@ describe("agregarVentas (B7-bis T1, 5; FX-07/3): las cifras cuadran entre sí y 
     expect(agregarVentas([], [], [])).toEqual({
       totalVendido: 0,
       devuelto: 0,
-      neto: 0,
       productos: 0,
       envio: 0,
       reclamaciones: 0,

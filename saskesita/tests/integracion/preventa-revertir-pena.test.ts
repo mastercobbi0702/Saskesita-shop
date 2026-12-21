@@ -31,6 +31,8 @@ import {
 } from "../helpers/preventas";
 import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
 import { CAUSA_PRUEBA } from "../helpers/compensaciones";
+import { PLANTILLAS } from "@/lib/avisos/plantillas";
+import type { Render } from "@/lib/avisos/plantillas/componer";
 
 const HAY_DB = credencialesPresentes();
 const MIXTO: RenglonPrueba[] = [{ precio: 300 }, { precio: 1000, preventa: true, stock: 1 }];
@@ -372,6 +374,22 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
       const m = await miPedido(x.p);
       expect(m.estado).toBe("pagado");
       expect(m.preventa_vencida).toMatchObject({ productos: [nombre], adelantado: 500, minimo: 500 });
+
+      // Revisión de T1: el correo del vencimiento dice lo mismo que la caja (§3.6: nombra y cuenta solo
+      // la que se cayó). Antes nombraba también la pagada al 100 % y daba como pena $1,100.00.
+      const [{ nombre: pagada }] = await sql<{ nombre: string }>(
+        "select producto_nombre as nombre from public.pedido_items where id = $1",
+        [x.p.itemIds[1]],
+      );
+      const [aviso] = await sql<{ tipo: "preventa_vencida" | "preventa_vencida_envio"; render: Render }>(
+        "select a.tipo, public._render_aviso(a) as render from public.avisos a where a.clave_idem = 'vencida:' || $1",
+        [x.p.id],
+      );
+      const correo = PLANTILLAS[aviso.tipo](aviso.render, "https://saskesita.test").parrafos.join(" ");
+      expect(correo).toContain(`Cancelamos tu preventa de ${nombre} porque`);
+      expect(correo).toContain("lo que adelantaste ($500.00) no se devuelve.");
+      expect(correo).not.toContain(pagada);
+      expect(correo).not.toContain("$1,100.00");
     });
   });
 });

@@ -1,9 +1,12 @@
 /**
  * FX-07/3 (B7-bis T1, 5): los pedidos de la prueba al centavo de Reportes. Cuatro vendidos (uno con
  * cupón, uno con un renglón cancelado por el proveedor y su envío no prestado, uno con preventa y
- * cupón, uno con una devolución parcial y una reclamación) y uno cancelado con su reembolso. Las
- * mismas cifras las usan la prueba unitaria de `agregarVentas` y la de integración de
- * `ventas_por_mes()` (que los siembra en una transacción que se deshace).
+ * cupón, uno con una devolución parcial y una reclamación), uno cancelado con su reembolso y tres que
+ * nunca fueron venta (corrección de la revisión de T1): una preventa en preventa_anticipo que canceló
+ * el proveedor con su anticipo de vuelta, un pedido en por_validar que canceló la tienda con el pago
+ * recibido y una preventa vencida con la pena «retener». Lo devuelto es una cifra aparte: no mueve
+ * «Total vendido». Las mismas cifras las usan la prueba unitaria de `agregarVentas` y la de
+ * integración de `ventas_por_mes()` (que los siembra en una transacción que se deshace).
  */
 import type {
   CompensacionVentaRow,
@@ -17,7 +20,7 @@ export interface RenglonFx {
   cantidad: number;
   es_preventa?: boolean;
   /** Causa de la cancelación del renglón; sin ella, sigue vivo. */
-  cancelado?: "proveedor" | "revocacion";
+  cancelado?: "proveedor" | "revocacion" | "no_liquidado";
 }
 
 export interface CompensacionFx {
@@ -35,6 +38,8 @@ export interface PedidoFx {
   envio_costo: number;
   renglones: RenglonFx[];
   compensaciones: CompensacionFx[];
+  /** Nunca pasó por un estado de venta (la siembra de integración no le pone el paso a pagado). */
+  nuncaVendido?: boolean;
 }
 
 export const PEDIDOS_FX07: PedidoFx[] = [
@@ -50,7 +55,8 @@ export const PEDIDOS_FX07: PedidoFx[] = [
   },
   // B · renglón cancelado: la preventa de $800 la canceló el proveedor (vuelve su anticipo, $360) y
   // el envío original ya no se prestó ($150 de vuelta). Lo vivo, $250 con el cupón prorrateado
-  // (×94,999/105,000): $226.19. Su envío neto, $0.
+  // (×94,999/105,000): $226.19. Su envío neto, $0. El anticipo nunca se liquidó: no fue venta, así que
+  // solo cuenta en «Devuelto», no en «Total vendido».
   {
     clave: "B",
     estado: "pagado",
@@ -100,8 +106,8 @@ export const PEDIDOS_FX07: PedidoFx[] = [
       { causa: "revocacion", estado: "cancelada", monto_de_pago: 999 },
     ],
   },
-  // E · cancelado con su pago devuelto ($777.77): no es venta, pero lo devuelto sí cuenta. El
-  // excedente y la bonificación no son devoluciones de una venta.
+  // E · cancelado con su pago devuelto ($777.77): no es venta, pero lo devuelto sí cuenta en
+  // «Devuelto». El excedente y la bonificación no son devoluciones de una venta.
   {
     clave: "E",
     estado: "cancelado",
@@ -115,9 +121,48 @@ export const PEDIDOS_FX07: PedidoFx[] = [
       { causa: "bonificacion", estado: "transferido", monto_de_pago: 20 },
     ],
   },
+  // F · preventa en preventa_anticipo que canceló el proveedor: vuelve su anticipo ($500). Nunca fue
+  // venta: cuenta en «Devuelto» y no mueve «Total vendido».
+  {
+    clave: "F",
+    estado: "cancelado",
+    subtotal: 1000,
+    descuento: 0,
+    envio_costo: 0,
+    renglones: [{ precio: 1000, cantidad: 1, es_preventa: true, cancelado: "proveedor" }],
+    compensaciones: [{ causa: "proveedor", estado: "por_transferir", monto_de_pago: 500 }],
+    nuncaVendido: true,
+  },
+  // G · en por_validar, la tienda lo canceló con el pago recibido ($640, cancelacion_con_pago). Nunca
+  // fue venta: cuenta en «Devuelto» y no mueve «Total vendido».
+  {
+    clave: "G",
+    estado: "cancelado",
+    subtotal: 640,
+    descuento: 0,
+    envio_costo: 0,
+    renglones: [{ precio: 640, cantidad: 1 }],
+    compensaciones: [{ causa: "cancelacion_con_pago", estado: "por_transferir", monto_de_pago: 640 }],
+    nuncaVendido: true,
+  },
+  // H · preventa vencida con la pena «retener» (cláusula 6.9): el anticipo retenido no es venta ni
+  // devolución; no aparece en ninguna de las dos cifras.
+  {
+    clave: "H",
+    estado: "cancelado",
+    subtotal: 900,
+    descuento: 0,
+    envio_costo: 0,
+    renglones: [{ precio: 900, cantidad: 1, es_preventa: true, cancelado: "no_liquidado" }],
+    compensaciones: [],
+    nuncaVendido: true,
+  },
 ];
 
-/** «Ventas e ingresos» de estos pedidos, al centavo. */
+/**
+ * «Ventas e ingresos» de estos pedidos, al centavo. «Total vendido» es lo que sigue vendido (productos
+ * + envío − reclamaciones); «Devuelto» va aparte y no se suma: F, G y H no lo mueven.
+ */
 export const ESPERADO_FX07 = {
   // productos 966.66 + 226.19 + (990.08 + 118.81) + 500
   productos: 2801.74,
@@ -125,11 +170,9 @@ export const ESPERADO_FX07 = {
   envio: 249.99,
   reclamaciones: 50,
   // 2801.74 + 249.99 − 50
-  neto: 3001.73,
-  // 360 + 150 + 300 + 50 + 777.77
-  devuelto: 1637.77,
-  // neto + devuelto
-  totalVendido: 4639.5,
+  totalVendido: 3001.73,
+  // B 360 + 150 · D 300 + 50 · E 777.77 · F 500 · G 640
+  devuelto: 2777.77,
   numPedidos: 4,
   // 3001.73 / 4 = 750.4325
   ticketPromedio: 750.43,

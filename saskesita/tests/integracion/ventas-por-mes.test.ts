@@ -4,7 +4,9 @@
  * vive en una transacción REPEATABLE READ que se deshace. Se SALTA sin Supabase.
  * B7-bis T1 (5; FX-07/3): con un pedido con cupón, uno con un renglón cancelado,
  * uno con preventa y uno con devolución, suma lo mismo que «Productos» de
- * Reportes, al centavo, y «Total vendido» = neto + devuelto con esas filas.
+ * Reportes, al centavo, y «Total vendido» = productos + envío − reclamaciones con
+ * esas filas; los pedidos que nunca se vendieron (F, G y H) solo cuentan en
+ * «Devuelto» (revisión de T1).
  */
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -119,11 +121,13 @@ describe.skipIf(!HAY_DB)("ventas_por_mes() (fase 6)", () => {
            p.envio_costo, total.toFixed(2)],
         );
         ids[p.clave] = rows[0].id;
-        await c.query(
-          `insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
-           values ('pedidos', $1, 'UPDATE', '{"estado": "pendiente_pago"}', '{"estado": "pagado"}')`,
-          [rows[0].id],
-        );
+        // Los que nunca se vendieron (F, G y H) no pasaron por pagado: sin ese paso en la bitácora.
+        if (!p.nuncaVendido)
+          await c.query(
+            `insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+             values ('pedidos', $1, 'UPDATE', '{"estado": "pendiente_pago"}', '{"estado": "pagado"}')`,
+            [rows[0].id],
+          );
         for (const r of p.renglones)
           await c.query(
             `insert into public.pedido_items (pedido_id, producto_nombre, precio_unitario, cantidad, es_preventa,

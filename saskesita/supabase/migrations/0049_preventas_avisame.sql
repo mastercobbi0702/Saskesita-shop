@@ -2551,7 +2551,7 @@ revoke all on function public.tareas_hoy() from public, anon, authenticated;
 grant execute on function public.tareas_hoy() to authenticated;
 
 -- ── B7-bis T1 (5; FX-07/3) · «Ventas por mes» cuadra con «Productos» de Reportes ──
--- ventas_por_mes, copiada completa de 0042 §2 (0042:341-384, la única definición; ninguna de 0043–0048
+-- ventas_por_mes, copiada completa de 0042 §2 (0042:346-392, la única definición; ninguna de 0043–0048
 -- la redefine). Los cambios, marcados «-- 0049 (B7-bis T1, 5)»: cuenta solo los pedidos que siguen
 -- vendidos (pagado a entregado, como «Total vendido»; antes, todo lo que no estuviera cancelado) y
 -- descuenta el cupón: el monto de cada pedido y tipo es lo vivo × (subtotal − descuento) / subtotal,

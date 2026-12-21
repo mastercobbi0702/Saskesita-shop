@@ -137,6 +137,54 @@ describe("plantillas de avisos", () => {
     expect(PLANTILLAS.preventa_vencida(base, SITIO).parrafos.join(" ")).not.toContain("de tu saldo: te los devolvemos");
   });
 
+  // Revisión de T1 (borrador legal §3.6: «{$adelantado} y {$mínimo} se calculan solo con las preventas que
+  // se cancelarían por no liquidarse … en el aviso 4 {producto} nombra solo esas»). En un mixto con otra
+  // preventa ya pagada al 100 %, el correo nombraba las dos y sumaba lo adelantado de ambas ($1,100.00):
+  // un monto de pena falso que no cuadraba con la caja de «Mi pedido» (solo B y $500.00).
+  describe("preventa_vencida en un mixto con otra preventa pagada al 100 % (revisión de T1)", () => {
+    const base = renderCompleto({ tipo: "preventa_vencida_envio" });
+    const ren = (cambio: Partial<(typeof base.renglones)[number]>) => ({ ...base.renglones[1], ...cambio });
+    const mixto = (pedido: Partial<NonNullable<typeof base.pedido>> = {}) => ({
+      ...base,
+      pedido: { ...base.pedido!, ...pedido },
+      datos: { ...base.datos, regla: "retener" },
+      renglones: [
+        base.renglones[0],
+        ren({ producto_nombre: "Figura A", precio_unitario: 600, anticipo_monto: 600, saldo_monto: 0, anticipo_minimo: null }),
+        ren({
+          producto_nombre: "Figura B", precio_unitario: 1000, anticipo_monto: 500, saldo_monto: 0, anticipo_minimo: 300,
+          cancelado_en: "2026-12-04T06:00:00Z", cancelacion_causa: "no_liquidado",
+        }),
+      ],
+      // Lo que arma el render para todos los avisos de la preventa: cuenta también la viva pagada.
+      preventa: { adelantado: 1100, saldo: 0, minimo: 900, a_devolver: 1100 },
+      compensaciones: [],
+    });
+    const texto = (r: ReturnType<typeof mixto>) => PLANTILLAS.preventa_vencida_envio(r, SITIO).parrafos.join(" ");
+
+    it("nombra solo la que se cayó y la pena es solo su anticipo", () => {
+      const t = texto(mixto());
+      expect(t).toContain("Cancelamos tu preventa de Figura B porque");
+      expect(t).toContain("lo que adelantaste ($500.00) no se devuelve.");
+      expect(t).not.toContain("Figura A");
+      expect(t).not.toContain("$1,100.00");
+    });
+
+    it("con el tope del anticipo mínimo, el mínimo es solo el de la que se cayó", () => {
+      const t = texto(mixto({ pena_tope: "anticipo_minimo" }));
+      expect(t).toContain("el anticipo mínimo de $300.00 no se devuelve.");
+      expect(t).not.toContain("$900.00");
+    });
+  });
+
+  it("preventa_vencida sin la fecha límite: «antes de tu fecha límite», nunca «antes del tu fecha límite»", () => {
+    const base = renderCompleto({ tipo: "preventa_vencida" });
+    const t = PLANTILLAS.preventa_vencida({ ...base, pago: null }, SITIO).parrafos.join(" ");
+    expect(t).toContain("ni tu cancelación antes de tu fecha límite.");
+    expect(t).toContain("Si ya habías transferido tu saldo antes de tu fecha límite y no subiste el comprobante");
+    expect(t).not.toContain("del tu fecha límite");
+  });
+
   it("D11 y D12: el reembolso por Mercado Pago no habla de CLABE y el pago tardío de MP va a Reembolsos", () => {
     const base = renderCompleto({ tipo: "reembolso_transferido" });
     const mp = { ...base, compensaciones: [{ ...base.compensaciones[0], medio_devolucion: "mercadopago", clabe_ultimos4: null }] };

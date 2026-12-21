@@ -859,4 +859,65 @@ describe("«Lo que sigue» · «Cancelamos tu preventa» con su motivo (B7-bis T
     expect(cancelada(null)).not.toContain("Cancelamos tu preventa");
     expect(html({})).not.toContain("Cancelamos tu preventa");
   });
+  // Revisión de T1: la caja dice lo mismo que el correo (aviso 4 y sus variantes B y A-MÍNIMO, §3.6),
+  // también lo que se devuelve; las frases «elige cómo» solo mientras esa compensación espera la
+  // elección. Antes solo traía la variante con la pena, y sin la fecha decía «antes del tu fecha límite».
+  describe("las variantes del aviso 4 (revisión de T1)", () => {
+    const comp = (extra: Partial<CompensacionMiPedido>): CompensacionMiPedido => ({
+      id: "k1", causa: "no_liquidado", monto_de_pago: 100, monto_de_saldo: 0, bono_pct: 0,
+      opciones: ["reembolso", "credito"], estado: "credito_emitido", requiere_codigo: false,
+      requiere_sesion: false, sin_caducidad: true, reembolso_por: "transferencia", ...extra,
+    });
+    const con = (v: MiPedido["preventa_vencida"], compensaciones: CompensacionMiPedido[]) =>
+      html({
+        estado: "cancelado", paso: "cancelado", tipo: "preventa", cancelar: cancelar({ puede_cancelar: false }),
+        preventa_vencida: v, compensaciones,
+      });
+    const RECLAMA = "Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido».";
+
+    it("variante B (saldo a favor): «Lo que pagaste ($…) ya está en tu saldo a favor. No caduca.»", () => {
+      const h = con(vencida({ regla: "saldo_a_favor", adelantado: 500 }), [comp({ monto_de_pago: 450, monto_de_saldo: 50 })]);
+      expect(h).toContain(`${P1} Lo que pagaste ($500.00) ya está en tu saldo a favor. No caduca.</p>`);
+      expect(h).not.toContain(RECLAMA);
+    });
+
+    it("variante B, invitada sin cuenta: además, cómo reclamarlo", () => {
+      const h = con(vencida({ regla: "saldo_a_favor", adelantado: 500 }), [
+        comp({ monto_de_pago: 500, estado: "credito_pendiente_cuenta", requiere_sesion: true }),
+      ]);
+      expect(h).toContain(`Lo que pagaste ($500.00) ya está en tu saldo a favor. No caduca. ${RECLAMA}</p>`);
+    });
+
+    it("variante B sin la compensación a la vista: el monto es lo adelantado", () => {
+      expect(con(vencida({ regla: "saldo_a_favor", adelantado: 320 }), [])).toContain(
+        "Lo que pagaste ($320.00) ya está en tu saldo a favor. No caduca.",
+      );
+    });
+
+    it("A-MÍNIMO: lo que pagó de más, con «elige cómo» solo mientras espera la elección", () => {
+      const v = vencida({ pena_tope: "anticipo_minimo", adelantado: 250, minimo: 100 });
+      const DE_MAS = "Te devolvemos $150.00 que pagaste de más; elige cómo en «Mi pedido».";
+      expect(con(v, [comp({ monto_de_pago: 150, estado: "esperando_eleccion" })])).toContain(
+        `el anticipo mínimo de $100.00 no se devuelve. ${DE_MAS}</p>`,
+      );
+      expect(con(v, [comp({ monto_de_pago: 150, estado: "credito_emitido" })])).not.toContain(DE_MAS);
+    });
+
+    it("con la pena y el envío que ya no se presta: «Te devolvemos $… del envío; elige cómo en «Mi pedido».»", () => {
+      const ENVIO = "Te devolvemos $99.00 del envío; elige cómo en «Mi pedido».";
+      const envio = (estado: CompensacionMiPedido["estado"]) => comp({ causa: "envio_no_prestado", monto_de_pago: 99, estado });
+      expect(con(vencida(), [envio("esperando_eleccion")])).toContain(
+        `lo que adelantaste ($100.00) no se devuelve. ${ENVIO}</p>`,
+      );
+      expect(con(vencida(), [envio("transferido")])).not.toContain(ENVIO);
+      expect(con(vencida({ regla: "saldo_a_favor" }), [envio("esperando_eleccion")])).not.toContain(ENVIO);
+    });
+
+    it("sin la fecha límite: «antes de tu fecha límite», nunca «antes del tu fecha límite»", () => {
+      const h = con(vencida({ gracia_hasta: null }), []);
+      expect(h).toContain("ni tu cancelación antes de tu fecha límite.");
+      expect(h).toContain("Si ya habías transferido tu saldo antes de tu fecha límite y no subiste el comprobante");
+      expect(h).not.toContain("del tu fecha límite");
+    });
+  });
 });

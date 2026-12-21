@@ -107,33 +107,29 @@ export default async function PaginaReportes() {
 
       {/* 1) Ventas / ingresos */}
       {/* B7-bis T1 (5b; FX-07/3): las cifras cuadran entre sí y con «Ventas por mes»: total vendido =
-          neto + devuelto; neto = productos (renglones vivos con el cupón) + envío − reclamaciones. */}
+          productos (renglones vivos con el cupón) + envío − reclamaciones. «Devuelto» va aparte y no se
+          suma (revisión de T1: sumarlo subía el total al cancelar un pedido que nunca se vendió). */}
       <BloqueReporte
         titulo="Ventas e ingresos"
-        subtitulo="Sobre pedidos pagados, enviados y entregados. Productos: las piezas que siguen vendidas, con el descuento del cupón. Lo devuelto por cancelaciones y devoluciones va aparte."
+        subtitulo="«Total vendido» es lo que sigue vendido de los pedidos pagados, enviados y entregados: productos con el descuento del cupón y envío, ya sin lo devuelto. «Devuelto» es el dinero que se regresó a las clientas por cancelaciones y devoluciones de cualquier pedido, también anticipos de preventas; va aparte y no se suma al total."
       >
         {ventas === null ? (
           <NoSePudo que="las ventas" />
         ) : (
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
             <TarjetaMetrica
               etiqueta="Total vendido"
               valor={pesos(ventas.totalVendido)}
-              pie="Neto más lo devuelto"
-            />
-            <TarjetaMetrica
-              etiqueta="Devuelto"
-              valor={pesos(ventas.devuelto)}
-              pie="Reembolsos y saldo a favor de cancelaciones y devoluciones"
-            />
-            <TarjetaMetrica
-              etiqueta="Neto"
-              valor={pesos(ventas.neto)}
               pie={`Productos ${pesos(ventas.productos)} · Envío ${pesos(ventas.envio)}${
                 ventas.reclamaciones > 0
                   ? ` · Reclamaciones −${pesos(ventas.reclamaciones)}`
                   : ""
               }`}
+            />
+            <TarjetaMetrica
+              etiqueta="Devuelto"
+              valor={pesos(ventas.devuelto)}
+              pie="Reembolsos y saldo a favor de cualquier pedido; no se suma al total"
             />
             <TarjetaMetrica
               etiqueta="Pedidos pagados"
@@ -143,7 +139,7 @@ export default async function PaginaReportes() {
             <TarjetaMetrica
               etiqueta="Ticket promedio"
               valor={pesos(ventas.ticketPromedio)}
-              pie="Neto por pedido pagado"
+              pie="Total vendido por pedido pagado"
             />
           </div>
         )}

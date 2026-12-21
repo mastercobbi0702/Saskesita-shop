@@ -27,19 +27,20 @@ async function tarjeta(page: import("@playwright/test").Page, etiqueta: string) 
 }
 
 /**
- * B7 T6 (M7) y B7-bis T1 (5; FX-07/3): las cifras cuadran entre sí. El pie de «Neto» separa
- * «Productos» y «Envío» (y las reclamaciones, si hay) y suman el neto al centavo; «Total vendido» es
- * el neto más lo devuelto.
+ * B7 T6 (M7) y B7-bis T1 (5; FX-07/3): las cifras cuadran entre sí. El pie de «Total vendido» separa
+ * «Productos» y «Envío» (y las reclamaciones, si hay) y suman el total al centavo. «Devuelto» va
+ * aparte y no se suma (revisión de T1: sumarlo subía el total con lo que nunca se vendió).
  */
-test("«Neto» = productos + envío − reclamaciones, y «Total vendido» = neto + «Devuelto»", async ({ page }) => {
+test("«Total vendido» = productos + envío − reclamaciones, y «Devuelto» va aparte", async ({ page }) => {
   await page.goto("/panel/reportes");
-  const neto = await tarjeta(page, "Neto");
-  const m = neto.pie.match(/^Productos (\$[\d,]+\.\d{2}) · Envío (\$[\d,]+\.\d{2})(?: · Reclamaciones (−\$[\d,]+\.\d{2}))?$/);
-  expect(m, `pie de «Neto»: ${neto.pie}`).not.toBeNull();
-  expect(aCentavos(m![1]) + aCentavos(m![2]) - (m![3] ? aCentavos(m![3]) : 0)).toBe(aCentavos(neto.valor));
-  const devuelto = await tarjeta(page, "Devuelto");
   const total = await tarjeta(page, "Total vendido");
-  expect(aCentavos(neto.valor) + aCentavos(devuelto.valor)).toBe(aCentavos(total.valor));
+  const m = total.pie.match(/^Productos (\$[\d,]+\.\d{2}) · Envío (\$[\d,]+\.\d{2})(?: · Reclamaciones (−\$[\d,]+\.\d{2}))?$/);
+  expect(m, `pie de «Total vendido»: ${total.pie}`).not.toBeNull();
+  expect(aCentavos(m![1]) + aCentavos(m![2]) - (m![3] ? aCentavos(m![3]) : 0)).toBe(aCentavos(total.valor));
+  const devuelto = await tarjeta(page, "Devuelto");
+  expect(devuelto.valor).toMatch(/^\$[\d,]+\.\d{2}$/);
+  expect(devuelto.pie).toBe("Reembolsos y saldo a favor de cualquier pedido; no se suma al total");
+  await expect(page.getByRole("main").getByText("Neto", { exact: true })).toHaveCount(0);
   // Ningún reporte se quedó sin cargar (las «Alertas del panel» del layout son otra cosa).
   await expect(page.getByRole("main").getByRole("alert").filter({ hasText: "No se pudieron cargar" })).toHaveCount(0);
 });

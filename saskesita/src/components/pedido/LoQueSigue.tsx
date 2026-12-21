@@ -214,33 +214,57 @@ const finDelDia = (iso: string) =>
 
 /**
  * B7-bis T1 (4; borrador legal §3.6 aviso 4, T&C 6.9): la preventa que se canceló por no liquidarse.
- * Antes solo «Tu pedido está cancelado.»; ahora el motivo y, con la pena, lo que no se devuelve, igual
- * que el correo `preventa_vencida`. Lo que sí se devuelve (el envío, lo de más) lo dicen sus tarjetas.
+ * Antes solo «Tu pedido está cancelado.»; ahora el motivo y lo que dice el correo `preventa_vencida`
+ * con la regla que se aplicó: con la pena, lo que no se devuelve; con la variante B, que lo pagado ya
+ * está en su saldo a favor (y, sin cuenta, cómo reclamarlo). Revisión de T1: también lo que se le
+ * devuelve (lo pagado de más con el tope del anticipo mínimo, el envío que ya no se presta), con
+ * «elige cómo» solo mientras esa compensación espera la elección; después lo dice su tarjeta.
  */
 function PreventaVencida({
   v,
+  compensaciones,
   ctx,
   numero,
 }: {
   v: NonNullable<MiPedido["preventa_vencida"]>;
+  compensaciones: MiPedido["compensaciones"];
   ctx: ContextoMiPedido;
   numero: string;
 }) {
-  const hasta = v.gracia_hasta ? finDelDia(v.gracia_hasta) : "tu fecha límite";
+  // Revisión de T1: sin la fecha, «antes de tu fecha límite» (antes salía «antes del tu fecha límite»).
+  const antes = v.gracia_hasta ? `antes del ${finDelDia(v.gracia_hasta)}` : "antes de tu fecha límite";
   const wa = enlaceWhatsApp(ctx.whatsapp, `Hola, necesito ayuda con mi pedido ${numero}.`);
+  const noLiq = compensaciones.find((c) => c.causa === "no_liquidado");
+  const envio = compensaciones.find((c) => c.causa === "envio_no_prestado");
+  const monto = (c: (typeof compensaciones)[number]) => c.monto_de_pago + c.monto_de_saldo;
+  const porElegir = (c: (typeof compensaciones)[number] | undefined): c is (typeof compensaciones)[number] =>
+    c?.estado === "esperando_eleccion";
+  const regla =
+    v.regla !== "retener"
+      ? ` Lo que pagaste (${pesos(noLiq ? monto(noLiq) : v.adelantado)}) ya está en tu saldo a favor. No caduca.${
+          noLiq?.estado === "credito_pendiente_cuenta"
+            ? " Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido»."
+            : ""
+        }`
+      : v.pena_tope === "anticipo_minimo"
+        ? ` Como dice la cláusula 6.9 de nuestros términos, el anticipo mínimo de ${pesos(v.minimo)} no se devuelve.${
+            porElegir(noLiq) ? ` Te devolvemos ${pesos(monto(noLiq))} que pagaste de más; elige cómo en «Mi pedido».` : ""
+          }`
+        : ` Como dice la cláusula 6.9 de nuestros términos, lo que adelantaste (${pesos(v.adelantado)}) no se devuelve.`;
+  const delEnvio =
+    v.regla === "retener" && porElegir(envio)
+      ? ` Te devolvemos ${pesos(monto(envio))} del envío; elige cómo en «Mi pedido».`
+      : "";
   return (
     <div className={CAJA}>
       <h3 className={TITULO}>Cancelamos tu preventa</h3>
       <p className={TEXTO}>
-        {`Cancelamos tu preventa${v.productos.length ? ` de ${v.productos.join(", ")}` : ""} porque no recibimos tu saldo ni tu cancelación antes del ${hasta}.`}
-        {v.regla === "retener"
-          ? v.pena_tope === "anticipo_minimo"
-            ? ` Como dice la cláusula 6.9 de nuestros términos, el anticipo mínimo de ${pesos(v.minimo)} no se devuelve.`
-            : ` Como dice la cláusula 6.9 de nuestros términos, lo que adelantaste (${pesos(v.adelantado)}) no se devuelve.`
-          : ""}
+        {`Cancelamos tu preventa${v.productos.length ? ` de ${v.productos.join(", ")}` : ""} porque no recibimos tu saldo ni tu cancelación ${antes}.`}
+        {regla}
+        {delEnvio}
       </p>
       <p className={`${TEXTO} mt-2`}>
-        {`Si no pudiste pagar o cancelar por una falla nuestra (por ejemplo, el sitio no te dejó subir tu comprobante o no te llegaron nuestros avisos), escríbenos: no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9). Si ya habías transferido tu saldo antes del ${hasta} y no subiste el comprobante, escríbenos con él y lo revisamos.`}{" "}
+        {`Si no pudiste pagar o cancelar por una falla nuestra (por ejemplo, el sitio no te dejó subir tu comprobante o no te llegaron nuestros avisos), escríbenos: no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9). Si ya habías transferido tu saldo ${antes} y no subiste el comprobante, escríbenos con él y lo revisamos.`}{" "}
         {wa ? (
           <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
             Escribir por WhatsApp
@@ -522,7 +546,9 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
       {mi.estado === "cancelado" && mi.cancelacion?.origen === "plazo" && mi.tipo === "contra_entrega" ? (
         <ApartadoVencido mi={mi} ctx={ctx} />
       ) : null}
-      {mi.preventa_vencida ? <PreventaVencida v={mi.preventa_vencida} ctx={ctx} numero={mi.numero} /> : null}
+      {mi.preventa_vencida ? (
+        <PreventaVencida v={mi.preventa_vencida} compensaciones={mi.compensaciones} ctx={ctx} numero={mi.numero} />
+      ) : null}
       {mi.pago ? <BloquePago mi={mi} pago={mi.pago} ctx={ctx} /> : null}
       {mi.envio.guia ? <Guia titulo="Rastreo de tu envío" paqueteria={mi.envio.paqueteria} guia={mi.envio.guia} /> : null}
       {guiaExistencia ? (

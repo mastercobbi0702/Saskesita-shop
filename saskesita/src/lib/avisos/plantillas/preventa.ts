@@ -14,12 +14,32 @@ import {
 
 // Copia: borrador legal §3.6 (avisos 1 a 4 y sus variantes A, A-MÍNIMO y B) y §3.8.
 const fin = (iso?: string | null) => (iso ? `${fecha(iso)}, 23:59 (hora del Centro)` : "tu fecha límite");
+/** «antes del 18 de diciembre…», o «antes de tu fecha límite» sin la fecha (nunca «antes del tu fecha límite»). */
+const antesDel = (iso?: string | null) => (iso ? `antes del ${fin(iso)}` : "antes de tu fecha límite");
 
 function productos(r: Render): string {
   const xs = r.renglones
     .filter((x) => x.es_preventa && (!x.cancelado_en || x.cancelacion_causa === "no_liquidado"))
     .map((x) => x.producto_nombre);
   return xs.join(", ") || "preventa";
+}
+
+/**
+ * Revisión de T1 (borrador legal §3.6): el aviso 4 nombra y cuenta solo las preventas que se cayeron
+ * (renglones `no_liquidado`), como la caja de «Mi pedido» (`mi_pedido.preventa_vencida`, 0047). Los
+ * montos del render cuentan también las vivas: en un mixto con otra preventa ya pagada al 100 % (que
+ * no se pierde y se le envía), el correo nombraba las dos y daba como pena lo adelantado de ambas.
+ * Sin renglones vencidos (un render de prueba o viejo), lo del render.
+ */
+function lasQueSeCayeron(r: Render, p: { adelantado: number; minimo: number }) {
+  const xs = r.renglones.filter((x) => x.es_preventa && x.cancelacion_causa === "no_liquidado");
+  if (xs.length === 0) return { nombres: productos(r), adelantado: p.adelantado, minimo: p.minimo };
+  const suma = (f: (x: (typeof xs)[number]) => number) => xs.reduce((s, x) => s + Math.round(Number(f(x)) * 100), 0) / 100;
+  return {
+    nombres: xs.map((x) => x.producto_nombre).join(", "),
+    adelantado: suma((x) => x.anticipo_monto),
+    minimo: suma((x) => x.anticipo_minimo ?? x.anticipo_monto),
+  };
 }
 
 function preventaDe(r: Render) {
@@ -97,7 +117,7 @@ export const gracia_liquidar: Plantilla = (r) => {
 };
 
 function vencida(r: Render, extra: string | null): Contenido {
-  const p = preventaDe(r);
+  const p = lasQueSeCayeron(r, preventaDe(r));
   const envio = r.compensaciones.find((c) => c.causa === "envio_no_prestado");
   const noLiq = r.compensaciones.find((c) => c.causa === "no_liquidado");
   // B4 T14 (0048 §10.5; T&C 8.3): lo que ya llegó del saldo en rondas de «monto incompleto» se le
@@ -124,12 +144,12 @@ function vencida(r: Render, extra: string | null): Contenido {
     asunto: `Cancelamos tu preventa · ${num(r)}`,
     titulo: "Cancelamos tu preventa",
     parrafos: sinVacios([
-      `Cancelamos tu preventa de ${productos(r)} porque no recibimos tu saldo ni tu cancelación antes del ${fin(r.pago?.gracia_hasta)}.`,
+      `Cancelamos tu preventa de ${p.nombres} porque no recibimos tu saldo ni tu cancelación ${antesDel(r.pago?.gracia_hasta)}.`,
       regla,
       envio && aplicada === "retener" && `Te devolvemos ${pesos(envio.monto_base)} del envío; elige cómo en «Mi pedido».`,
       delSaldo > 0 && `Ya nos habías transferido ${pesos(delSaldo)} de tu saldo: te los devolvemos; elige cómo en «Mi pedido».`,
       extra,
-      `Si no pudiste pagar o cancelar por una falla nuestra (por ejemplo, el sitio no te dejó subir tu comprobante o no te llegaron nuestros avisos), escríbenos: no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9). Si ya habías transferido tu saldo antes del ${fin(r.pago?.gracia_hasta)} y no subiste el comprobante, escríbenos con él y lo revisamos.`,
+      `Si no pudiste pagar o cancelar por una falla nuestra (por ejemplo, el sitio no te dejó subir tu comprobante o no te llegaron nuestros avisos), escríbenos: no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9). Si ya habías transferido tu saldo ${antesDel(r.pago?.gracia_hasta)} y no subiste el comprobante, escríbenos con él y lo revisamos.`,
     ]),
   };
 }

@@ -335,5 +335,9 @@ test.describe("E2E · procesos automáticos por su ruta real (B7 T9)", () => {
       `Cancelamos tu preventa de ${nombre} porque no recibimos tu saldo ni tu cancelación antes del`,
     );
     await expect(loQueSigue).not.toContainText("no se devuelve");
+    // Revisión de T1: la variante B del aviso 4, como el correo; sin cuenta, cómo reclamarlo.
+    await expect(loQueSigue).toContainText(
+      `Lo que pagaste (${pesos(pagado.anticipo)}) ya está en tu saldo a favor. No caduca. Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido».`,
+    );
   });
 });

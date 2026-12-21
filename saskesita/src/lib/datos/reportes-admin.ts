@@ -84,16 +84,22 @@ const centavos = (v: number | string | null | undefined) => Math.round(Number(v 
 
 /**
  * Métricas de ventas e ingresos (B7-bis T1, 5; FX-07/3). Las cifras cuadran entre sí:
- * neto = productos + envío − reclamaciones; total vendido = neto + devuelto. «Productos» es lo
- * mismo que suman el top y «Ventas por mes»: los renglones vivos con el cupón ya descontado.
+ * total vendido = productos + envío − reclamaciones. «Productos» es lo mismo que suman el top y
+ * «Ventas por mes»: los renglones vivos con el cupón ya descontado. «Devuelto» es una cifra aparte
+ * que NO se suma al total (revisión de T1): cuenta lo devuelto de cualquier pedido, también el
+ * anticipo de una preventa que nunca se liquidó o el pago de un pedido que se canceló en
+ * por_validar, que nunca fueron venta. Antes el total era neto + devuelto y cancelar un pedido sin
+ * venta lo subía. Lo que el total no es: «lo que se quedó la tienda»; no resta lo que la tienda paga
+ * aparte (la bonificación, el 10 % extra del saldo a favor) ni suma la pena retenida (cláusula 6.9).
  */
 export interface ReporteVentas {
-  /** Lo vendido antes de devolver nada: neto + devuelto. */
+  /** Lo que sigue vendido, ya sin lo devuelto: productos + envío − reclamaciones. */
   totalVendido: number;
-  /** Reembolsos y saldo a favor de cancelaciones y devoluciones (sin el 10 % extra del saldo a favor). */
+  /**
+   * Reembolsos y saldo a favor de cancelaciones y devoluciones de cualquier pedido (sin el 10 % extra
+   * del saldo a favor). Aparte: no se suma ni se resta del total.
+   */
   devuelto: number;
-  /** Lo que se quedó la tienda: productos + envío − reclamaciones. */
-  neto: number;
   /**
    * Renglones vivos de los pedidos vendidos, con el cupón prorrateado (×(subtotal − descuento) /
    * subtotal, redondeado por pedido y tipo, como `ventas_por_mes()`).
@@ -105,7 +111,7 @@ export interface ReporteVentas {
   reclamaciones: number;
   /** Nº de pedidos que cuentan como venta. */
   numPedidos: number;
-  /** Ticket promedio: neto / numPedidos (0 si no hay ventas). */
+  /** Ticket promedio: totalVendido / numPedidos (0 si no hay ventas). */
   ticketPromedio: number;
 }
 
@@ -155,7 +161,7 @@ export const ESTADOS_DEVUELTO = [
   "credito_pendiente_cuenta",
   "credito_emitido",
 ];
-/** Devuelven algo que sigue contado en el neto: se restan de él (el envío, o piezas que se quedan). */
+/** Devuelven algo que sigue contado en el total: se restan de él (el envío, o piezas que se quedan). */
 const CAUSAS_SOBRE_LO_VENDIDO = ["envio_no_prestado", "defecto", "paqueteria", "cancelacion_con_pago"];
 
 function cuentaComoDevuelto(c: CompensacionVentaRow): boolean {
@@ -175,7 +181,6 @@ function prorratear(a: number, num: number, den: number): number {
 const VENTAS_VACIAS: ReporteVentas = {
   totalVendido: 0,
   devuelto: 0,
-  neto: 0,
   productos: 0,
   envio: 0,
   reclamaciones: 0,
@@ -186,7 +191,7 @@ const VENTAS_VACIAS: ReporteVentas = {
 /**
  * Pura (B7 T6; B7-bis T1, 5): las cifras de «Ventas e ingresos», sumadas en centavos. Solo los
  * pedidos en `ESTADOS_VENTA` aportan productos y envío; lo devuelto cuenta de cualquier pedido
- * (también del que se canceló entero).
+ * (también del que se canceló entero o nunca se vendió) y va aparte: no entra en el total.
  */
 export function agregarVentas(
   pedidos: PedidoVentaRow[],
@@ -227,17 +232,18 @@ export function agregarVentas(
   envio -= envioDevuelto;
 
   const numPedidos = vendidos.size;
-  const neto = productos + envio - reclamaciones;
+  // Revisión de T1: lo devuelto NO se suma. Sumarlo subía el total al cancelar un pedido que nunca
+  // se vendió (el anticipo de una preventa en preventa_anticipo, el pago de uno en por_validar).
+  const total = productos + envio - reclamaciones;
   if (numPedidos === 0 && devuelto === 0) return { ...VENTAS_VACIAS };
   return {
-    totalVendido: (neto + devuelto) / 100,
+    totalVendido: total / 100,
     devuelto: devuelto / 100,
-    neto: neto / 100,
     productos: productos / 100,
     envio: envio / 100,
     reclamaciones: reclamaciones / 100,
     numPedidos,
-    ticketPromedio: numPedidos === 0 ? 0 : prorratear(neto, 1, numPedidos) / 100,
+    ticketPromedio: numPedidos === 0 ? 0 : prorratear(total, 1, numPedidos) / 100,
   };
 }
 

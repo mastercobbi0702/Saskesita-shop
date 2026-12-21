@@ -5,8 +5,8 @@
  *    top deja fuera el pedido cancelado y el renglón cancelado;
  *  - con más de 1000 renglones (el `max_rows` de PostgREST) el top los suma
  *    todos;
- *  - B7-bis T1 (5): «Total vendido» = neto + devuelto y neto = productos + envío − reclamaciones,
- *    al centavo, y cuenta lo sembrado.
+ *  - B7-bis T1 (5): «Total vendido» = productos + envío − reclamaciones, al centavo, y cuenta lo
+ *    sembrado; «Devuelto» va aparte (revisión de T1).
  * Lo sembrado lleva la MARCA (lo borra `limpiarTodo`). La base la comparten
  * otras suites, así que el top se prueba con un producto de muchas piezas y las
  * ventas con cotas, no con totales exactos. Se SALTA sin Supabase local.
@@ -87,15 +87,15 @@ describe.skipIf(!HAY_DB)("Reportes contra la API local (B7 T6)", () => {
     expect(r.topProductos.find((p) => p.nombre === NOMBRE)).toEqual({ nombre: NOMBRE, unidades: RENGLONES * 10 });
   });
 
-  // B7-bis T1 (5; FX-07/3): neto = productos + envío − reclamaciones y total vendido = neto + devuelto,
-  // con las consultas de verdad (las compensaciones, con la sesión de la administradora). Las cifras al
-  // centavo de cada caso están en ventas-por-mes.test.ts y en la unitaria.
-  it("«Total vendido» = neto + devuelto y neto = productos + envío − reclamaciones, al centavo", async () => {
+  // B7-bis T1 (5; FX-07/3): total vendido = productos + envío − reclamaciones, con las consultas de
+  // verdad (las compensaciones, con la sesión de la administradora); «Devuelto» va aparte y no se suma
+  // (revisión de T1). Las cifras al centavo de cada caso están en ventas-por-mes.test.ts y en la unitaria.
+  it("«Total vendido» = productos + envío − reclamaciones, al centavo; «Devuelto» aparte", async () => {
     const v = (await reporteVentas())!;
     expect(v).not.toBeNull();
     const c = (n: number) => Math.round(n * 100);
-    expect(c(v.productos) + c(v.envio) - c(v.reclamaciones)).toBe(c(v.neto));
-    expect(c(v.neto) + c(v.devuelto)).toBe(c(v.totalVendido));
+    expect(c(v.productos) + c(v.envio) - c(v.reclamaciones)).toBe(c(v.totalVendido));
+    expect(v.devuelto).toBeGreaterThanOrEqual(0);
     expect(v.numPedidos).toBeGreaterThanOrEqual(2);
     // Los productos son los renglones vivos (1050 × 10 piezas de $10); el renglón cancelado no suma.
     expect(v.productos).toBeGreaterThanOrEqual(RENGLONES * 10 * 10);
