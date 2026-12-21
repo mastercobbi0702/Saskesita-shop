@@ -475,6 +475,68 @@ test.describe("E2E · B7-bis T7: el panel de pedidos de la pantalla a la base", 
         await otra.context().close();
       }
     });
+
+    /**
+     * Elige la paquetería y escribe la guía. La compra ya deja «Estafeta»: elegir otra y ver que se
+     * marca confirma que la pantalla ya hidrató (un clic antes no hace nada).
+     */
+    async function capturarGuia(pg: Page, paqueteria: RegExp, guia: string): Promise<void> {
+      const boton = acciones(pg).getByRole("button", { name: paqueteria });
+      await expect(async () => {
+        await boton.click({ timeout: 2_000 });
+        await expect(boton).toHaveClass(/bg-\[#fdf6ea\]/, { timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
+      await acciones(pg).getByPlaceholder("Número de guía de la paquetería…").fill(guia);
+    }
+
+    test("a la vez de verdad, dos capturas de guía: la primera lo marca enviado y la segunda no pisa su guía", async ({
+      page,
+      browser,
+    }) => {
+      test.setTimeout(120_000);
+      const otra = await entrar(browser, jefa);
+      const candado = new Client({ connectionString: DB_URL });
+      await candado.connect();
+      try {
+        const v = await crearVariante({ precio: 280, stock: 3 });
+        const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+        await aprobarPorRpc(jefa, p);
+        expect(await estadoDe(p.id)).toBe("pagado");
+        for (const pg of [page, otra]) await ir(pg, `/panel/pedidos/${p.id}`);
+        await capturarGuia(otra, /FedEx/, `${MARCA}-GA`);
+        await capturarGuia(page, /Correos de México/, `${MARCA}-GB`);
+
+        // Las dos leyeron «pagado»; la fila queda tomada para que las dos escrituras lleguen juntas.
+        await candado.query("begin");
+        await candado.query("select id from public.pedidos where id = $1 for update", [p.id]);
+        const antes = await esperandoCandado();
+        await acciones(otra).getByRole("button", { name: "✓ Marcar como enviado" }).click();
+        await expect.poll(esperandoCandado, { timeout: 10_000 }).toBe(antes + 1);
+        await acciones(page).getByRole("button", { name: "✓ Marcar como enviado" }).click();
+        await expect.poll(esperandoCandado, { timeout: 10_000 }).toBe(antes + 2);
+        await candado.query("rollback");
+
+        // La que llegó primero lo marca enviado con su guía; la otra no la sobrescribe y se entera.
+        await expect.poll(() => estadoDe(p.id), { timeout: 15_000 }).toBe("enviado");
+        await expect(acciones(page).getByRole("alert")).toHaveText(CAMBIO);
+        const [fin] = await consultaPg<{ paqueteria: string; guia: string }>(
+          "select paqueteria::text as paqueteria, guia_tracking as guia from public.pedidos where id = $1",
+          [p.id],
+        );
+        expect(fin).toEqual({ paqueteria: "fedex", guia: `${MARCA}-GA` });
+        // A la clienta le toca un solo «enviado», sin un «guia_actualizada» de la segunda captura.
+        const avisos = await consultaPg<{ tipo: string }>(
+          `select tipo from public.avisos
+            where pedido_id = $1 and para = 'clienta' and tipo in ('enviado', 'guia_actualizada')`,
+          [p.id],
+        );
+        expect(avisos.map((a) => a.tipo)).toEqual(["enviado"]);
+      } finally {
+        await candado.query("rollback").catch(() => {});
+        await candado.end();
+        await otra.context().close();
+      }
+    });
   });
 
   test("Envíos: cada filtro lista solo su estado y trae su pedido (P5/2)", async ({ page }) => {

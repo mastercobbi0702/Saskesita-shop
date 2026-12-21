@@ -215,10 +215,25 @@ describe("guardarEnvioAction", () => {
       m.createClient.mockResolvedValue(sb);
       expect(await guardarEnvioAction(PEDIDO, "estafeta", "  G-1  ")).toEqual({ ok: true });
       expect(sb.cambios).toEqual([{ paqueteria: "estafeta", guia_tracking: "G-1", estado: "enviado" }]);
-      expect(sb.condiciones).toEqual([]); // marcar enviado no lleva condición de estado
+      // B7-bis T7 (P4/10): marcar enviado también queda condicionado al estado leído.
+      expect(sb.condiciones).toEqual([{ columna: "estado", valores: [estado] }]);
     }
     expect(m.enviarCorreo).not.toHaveBeenCalled();
     expect(m.after).toHaveBeenCalledTimes(2);
+  });
+
+  // B7-bis T7 (P4/10): dos personas capturan la guía a la vez, o una cancela mientras la otra la
+  // captura. Las dos leyeron «pagado»; la que llega tarde no pisa la guía de la otra ni recibe
+  // «Ese cambio de estado se hace con su botón propio.».
+  it("marcar enviado: si otra persona lo movió entre la lectura y el UPDATE, no escribe encima y dice que cambió", async () => {
+    const sb = cliente({ estado: "pagado", filas: 0 });
+    m.createClient.mockResolvedValue(sb);
+    expect(await guardarEnvioAction(PEDIDO, "estafeta", "G-1", "pagado")).toEqual({
+      ok: false,
+      error: "El pedido cambió de estado; recarga la página.",
+    });
+    expect(sb.condiciones).toEqual([{ columna: "estado", valores: ["pagado"] }]);
+    expect(m.after).not.toHaveBeenCalled();
   });
 
   it("en enviado o en reparto solo corrige paquetería y guía (el estado no se mueve)", async () => {

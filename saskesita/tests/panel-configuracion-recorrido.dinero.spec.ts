@@ -44,18 +44,34 @@ async function ahoraEnBase(): Promise<string> {
   return (await consultaPg<{ t: string }>("select now()::text as t"))[0].t;
 }
 
-type Asiento = { clave: string; antes: unknown; despues: unknown; rol: string | null; activa: boolean | null };
+type Asiento = {
+  clave: string;
+  antes: unknown;
+  despues: unknown;
+  rol: string | null;
+  activa: boolean | null;
+  actor: string | null;
+};
 
-/** Asientos de la bitácora de Configuración desde `desde`, con el rol de quien los hizo. */
+/** Asientos de la bitácora de Configuración desde `desde`, con quién los hizo (auth uid) y su rol. */
 async function asientosDesde(desde: string, claves: string[]): Promise<Asiento[]> {
   return consultaPg<Asiento>(
     `select a.datos_despues->>'clave' as clave, a.datos_antes->'valor' as antes, a.datos_despues->'valor' as despues,
-            ua.rol::text as rol, ua.activo as activa
+            ua.rol::text as rol, ua.activo as activa, a.actor_auth_uid::text as actor
        from public.auditoria_pedidos a left join public.usuarios_admin ua on ua.auth_user_id = a.actor_auth_uid
       where a.tabla = 'configuracion' and a.creado_en >= $1::timestamptz and a.datos_despues->>'clave' = any($2)
       order by a.creado_en, a.id`,
     [desde, claves],
   );
+}
+
+/** auth uid de la administradora de la sesión compartida (auth.setup entra con QA_ADMIN_EMAIL). */
+async function idAdminSesion(): Promise<string> {
+  const email = process.env.QA_ADMIN_EMAIL;
+  expect(email, "Falta QA_ADMIN_EMAIL: es la cuenta con la que auth.setup guarda la sesión").toBeTruthy();
+  const [u] = await consultaPg<{ id: string }>("select id::text as id from auth.users where lower(email) = lower($1)", [email]);
+  expect(u, "la administradora de la sesión existe en la base local").toBeTruthy();
+  return u.id;
 }
 
 /** La tarjeta de /panel/configuracion con ese título (las de la fase 3 son regiones con nombre). */
@@ -139,10 +155,19 @@ test.describe("E2E · B7-bis T7: la configuración de la tienda de la pantalla a
       await tarjetaHorario.getByRole("button", { name: "Guardar horario" }).click();
       await expect.poll(async () => (await valorEnBase<{ texto: string }>("horario_atencion")).texto).toBe(horario);
 
-      // La bitácora: un asiento por guardado (los dos rechazados no dejan nada), de una administradora activa.
+      // La bitácora: un asiento por guardado (los dos rechazados no dejan nada), con quien lo hizo: la
+      // administradora de la sesión (activa), no solo «alguna administradora».
+      const yo = await idAdminSesion();
       expect(await asientosDesde(desde, CLAVES)).toEqual([
-        { clave: "contacto", antes: contactoAntes, despues: contactoNuevo, rol: "administradora", activa: true },
-        { clave: "horario_atencion", antes: horarioAntes, despues: { texto: horario }, rol: "administradora", activa: true },
+        { clave: "contacto", antes: contactoAntes, despues: contactoNuevo, rol: "administradora", activa: true, actor: yo },
+        {
+          clave: "horario_atencion",
+          antes: horarioAntes,
+          despues: { texto: horario },
+          rol: "administradora",
+          activa: true,
+          actor: yo,
+        },
       ]);
 
       // La clienta, sin sesión, ve el contacto nuevo en /contacto con sus enlaces.
@@ -200,9 +225,10 @@ test.describe("E2E · B7-bis T7: la configuración de la tienda de la pantalla a
       await expect.poll(() => valorEnBase("tiempos_entrega")).toEqual(tiempos);
 
       const asientos = await asientosDesde(desde, CLAVES);
-      expect(asientos.map((a) => [a.clave, a.despues, a.rol, a.activa])).toEqual([
-        ["tarifas_envio_desde_4", tarifas, "administradora", true],
-        ["tiempos_entrega", tiempos, "administradora", true],
+      const yo = await idAdminSesion();
+      expect(asientos.map((a) => [a.clave, a.despues, a.rol, a.activa, a.actor])).toEqual([
+        ["tarifas_envio_desde_4", tarifas, "administradora", true, yo],
+        ["tiempos_entrega", tiempos, "administradora", true, yo],
       ]);
 
       // crear_pedido cobra la tarifa nueva desde 4 piezas (y la de siempre con 3).
@@ -286,10 +312,11 @@ test.describe("E2E · B7-bis T7: la configuración de la tienda de la pantalla a
         consentimiento_expreso_clabe: !banderas.consentimiento_expreso_clabe,
       });
 
-      // Bitácora: el interruptor y las cuatro claves de las reglas, todas de una administradora activa.
+      // Bitácora: el interruptor y las cuatro claves de las reglas, todas de la administradora de la sesión.
       const asientos = await asientosDesde(desde, CLAVES);
       expect(asientos.map((a) => a.clave).sort()).toEqual([...CLAVES].sort());
-      for (const a of asientos) expect([a.rol, a.activa], a.clave).toEqual(["administradora", true]);
+      const yo = await idAdminSesion();
+      for (const a of asientos) expect([a.rol, a.activa, a.actor], a.clave).toEqual(["administradora", true, yo]);
       const dePlazos = asientos.find((a) => a.clave === "plazos")!;
       expect(dePlazos.antes).toEqual(plazos);
       expect(dePlazos.despues).toEqual({ ...plazos, pena_preventa_tope: topeNuevo });
