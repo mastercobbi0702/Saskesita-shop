@@ -78,7 +78,8 @@ export const pedido_recibido: Plantilla = (r, sitio) => {
       ["Envío", p.envio === 0 ? "Gratis" : pesos(p.envio)],
       ...(p.saldo_aplicado > 0 ? ([["Saldo a favor aplicado", `−${pesos(p.saldo_aplicado)}`]] as [string, string][]) : []),
       ["Total", pesos(p.total)],
-      ["A pagar ahora", pesos(monto)],
+      // B7-bis T4: con contra entrega no paga nada al confirmar (docs/legal §4.5, como el checkout).
+      [p.metodo_pago === "contra_entrega" ? "Pagas al recibir, en efectivo" : "A pagar ahora", pesos(monto)],
     ],
     pie: [
       `Términos aceptados: versión ${p.version_terminos} del ${fecha(p.terminos_publicado_en)} (${sitio}/legal/terminos?v=${encodeURIComponent(p.version_terminos)}).`,

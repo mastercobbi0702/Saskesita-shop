@@ -465,6 +465,19 @@ describe("pedido_recibido de contra entrega", () => {
     );
     expect(completo).not.toContain("CLABE");
   });
+
+  // B7-bis T4 (F7/6): no paga nada al confirmar; el último renglón dice lo mismo que el checkout
+  // (docs/legal §4.5: con contra entrega, en lugar de «Hoy pagas», «Pagas al recibir, en efectivo»).
+  it("el renglón del monto dice «Pagas al recibir, en efectivo», nunca «A pagar ahora»", () => {
+    const { completo } = correo("pedido_recibido", {
+      pedido: { ...base.pedido!, metodo_pago: "contra_entrega", punto_entrega: "Zócalo de Acapulco", es_mixto: false },
+      pago: { ...base.pago!, tipo: "contra_entrega", monto: 300, vence_en: VENCE },
+      renglones: [base.renglones[0]],
+      preventa: null,
+    });
+    expect(completo).toContain(`Pagas al recibir, en efectivo: ${pesos(300)}`);
+    expect(completo).not.toContain("A pagar ahora");
+  });
 });
 
 // B3-bis T23 (b): tras un rechazo por «monto incompleto», los recordatorios piden solo lo que
