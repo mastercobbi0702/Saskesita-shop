@@ -17,6 +17,17 @@ import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/
 import { credencialesPresentes } from "../helpers/entorno";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 import { datos, entregar, enviar, pagar, pedir, sql, type PedidoPrueba } from "../helpers/compensaciones";
+import {
+  atrasar,
+  confirmado,
+  entregarAvisosSaldo,
+  fechaCentro,
+  fijarRegla,
+  pagoSaldo,
+  terminosConL2,
+  vencerSaldo,
+  vencerUno,
+} from "../helpers/preventas";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -147,6 +158,66 @@ describe.skipIf(!HAY_DB)("Puntos de una devolución parcial recibida (0048 §4.1
     expect(d.cuenta).toBe(0);
     expect(d.cuenta).toBe(d.libro);
   });
+
+  // B7-bis T1 (1; 0036 E7b): el mixto que vuelve a esperar su preventa tras la reversa de la pena
+  // (v_espera, por_validar) conserva los puntos de lo de existencia que ganó al vencer. Si devuelve lo
+  // de existencia, le tocan solo los puntos de lo que sigue vivo Y pagado completo (como el trigger:
+  // sin liquidar no gana puntos). Antes se contaba la preventa viva sin liquidar: devolvía lo de
+  // existencia ($3,000) y se quedaba con 10 puntos de una preventa ($1,000) que no había pagado.
+  it("mixto de vuelta tras la reversa de la pena: devuelve lo de existencia y no se queda con los puntos de la preventa sin pagar", async () => {
+    const l2 = await terminosConL2(true);
+    const clienta = await crearUsuario();
+    const p = await pedir([{ precio: 3000 }, { precio: 1000, preventa: true }], { clienta });
+    // La fecha de la transferencia no puede ser anterior al pedido; en la vida real es de antes.
+    await sql("update public.pedidos set creado_en = now() - interval '30 days' where id = $1", [p.id]);
+    await pagar(jefa, p.pagoId);
+    await atrasar([p.itemIds[1]], 1);
+    const cargo = datos<{ pago_id: string }>(
+      await DB.rpc("pedir_envio_existencia", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }),
+    );
+    await pagar(jefa, cargo.pago_id);
+    datos(await jefa.sb.rpc("enviar_lo_de_existencia", { p_pedido_id: p.id, p_paqueteria: "estafeta", p_guia: "GUIA-PTS" }));
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: [p.itemIds[1]] }));
+    const saldo = (await pagoSaldo(p.id))!;
+    // Vence con la pena: solo queda lo de existencia (ya enviado) y gana sus 30 puntos.
+    expect(
+      await confirmado(async (c) => {
+        await vencerSaldo(saldo.id as string, 4, c);
+        await fijarRegla(p.id, { regla: "retener", acepto: true, version: l2 }, c);
+        await entregarAvisosSaldo(p.id, saldo.id as string, undefined, c);
+        return vencerUno(p.id, saldo.id as string, c);
+      }),
+    ).toBe("vencido");
+    expect((await puntos(p, clienta)).pedido).toBe(30);
+    // Sí transfirió a tiempo: el panel revierte la pena y el saldo vuelve a revisión (conserva los 30).
+    expect(
+      datos<{ pena: { revertida: boolean } }>(
+        await jefa.sb.rpc("adjuntar_comprobante_panel", {
+          p_pago_id: saldo.id,
+          p_ruta: null,
+          p_nota: "Lo vi en mi banco: transferencia a tiempo",
+          p_sha256: null,
+          p_fecha_transferencia: fechaCentro(-2),
+        }),
+      ).pena,
+    ).toMatchObject({ revertida: true });
+    const [{ estado }] = await sql<{ estado: string }>("select estado::text as estado from public.pedidos where id = $1", [
+      p.id,
+    ]);
+    expect(estado).toBe("por_validar");
+    expect((await puntos(p, clienta)).pedido).toBe(30);
+
+    // Devuelve lo de existencia: la preventa sigue viva pero sin liquidar, así que no le queda ningún punto.
+    const r = await recibir(await solicitada(p, clienta, [p.itemIds[0]]));
+    expect(r).toMatchObject({ ok: true, total: false });
+    const d = await puntos(p, clienta);
+    expect(d.pedido).toBe(0);
+    expect(d.cuenta).toBe(d.libro);
+    expect(d.movimientos).toEqual([
+      { delta: 30, motivo: `Compra ${p.numero}` },
+      { delta: -30, motivo: `Devolución ${p.numero}` },
+    ]);
+  }, 240_000);
 
   it("si ya los había canjeado, la cuenta queda en deuda (como al cancelar, 0031) y sigue cuadrando con su libro", async () => {
     const { p, clienta } = await entregado();

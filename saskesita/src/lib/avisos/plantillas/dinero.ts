@@ -387,8 +387,10 @@ export const credito_emitido: Plantilla = (r) => {
     titulo: "Tienes saldo a favor",
     parrafos: sinVacios([
       `Te dimos ${monto} de saldo a favor.`,
+      // B7-bis T1 (2): lo mismo que el correo de la cancelación (componer.ts) y «Mi pedido»: se reclama
+      // en «Mi pedido» (el código lo pide al pulsar «Pasar el saldo a favor a mi cuenta»).
       pendiente
-        ? "Para usarlo, crea una cuenta con el correo de este pedido y reclámalo con el código que te enviamos a ese correo."
+        ? "Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido»."
         : "Lo usas al pagar un pedido con tu sesión iniciada, marcando «Usar mi saldo a favor».",
       !pendiente && (c.saldo_expira_en ? `Vale hasta el ${dia(c.saldo_expira_en)}. Te lo recordamos 30 días antes.` : "No caduca."),
       conBonificacion(r, c) && BONIFICACION_33,

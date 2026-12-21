@@ -82,66 +82,203 @@ const centavos = (v: number | string | null | undefined) => Math.round(Number(v 
 // 1) Reporte de ventas / ingresos
 // ---------------------------------------------------------------------------
 
-/** Métricas de ventas e ingresos sobre pedidos ya pagados. */
+/**
+ * Métricas de ventas e ingresos (B7-bis T1, 5; FX-07/3). Las cifras cuadran entre sí:
+ * neto = productos + envío − reclamaciones; total vendido = neto + devuelto. «Productos» es lo
+ * mismo que suman el top y «Ventas por mes»: los renglones vivos con el cupón ya descontado.
+ */
 export interface ReporteVentas {
-  /** Suma de `total` de pedidos pagados/enviados/entregados (productos + envío). */
+  /** Lo vendido antes de devolver nada: neto + devuelto. */
   totalVendido: number;
-  /** Lo de los productos: `total − envio_costo` (= subtotal − descuento del cupón). */
+  /** Reembolsos y saldo a favor de cancelaciones y devoluciones (sin el 10 % extra del saldo a favor). */
+  devuelto: number;
+  /** Lo que se quedó la tienda: productos + envío − reclamaciones. */
+  neto: number;
+  /**
+   * Renglones vivos de los pedidos vendidos, con el cupón prorrateado (×(subtotal − descuento) /
+   * subtotal, redondeado por pedido y tipo, como `ventas_por_mes()`).
+   */
   productos: number;
-  /** Lo cobrado de envío (`envio_costo`). */
+  /** El envío cobrado de los pedidos vendidos, menos el que se devolvió por no prestarse. */
   envio: number;
+  /** Lo devuelto por una reclamación (defecto, paquetería) de piezas que siguen vendidas. */
+  reclamaciones: number;
   /** Nº de pedidos que cuentan como venta. */
   numPedidos: number;
-  /** Ticket promedio (totalVendido / numPedidos, 0 si no hay ventas). */
+  /** Ticket promedio: neto / numPedidos (0 si no hay ventas). */
   ticketPromedio: number;
 }
 
 export interface PedidoVentaRow {
-  total: number | string;
-  envio_costo: number | string;
+  id: string;
   estado: EstadoPedido;
+  subtotal: number | string;
+  descuento: number | string | null;
+  envio_costo: number | string;
 }
 
-const VENTAS_VACIAS: ReporteVentas = { totalVendido: 0, productos: 0, envio: 0, numPedidos: 0, ticketPromedio: 0 };
+export interface RenglonVentaRow {
+  pedido_id: string;
+  es_preventa: boolean;
+  precio_unitario: number | string;
+  cantidad: number;
+  cancelado_en: string | null;
+}
+
+export interface CompensacionVentaRow {
+  pedido_id: string;
+  causa: string;
+  estado: string;
+  monto_de_pago: number | string;
+  monto_de_saldo: number | string;
+}
 
 /**
- * Pura (B7 T6, M7): «Total vendido» con productos y envío por separado, sumado
- * en centavos. Solo cuentan los pedidos en `ESTADOS_VENTA`.
+ * Causas que devuelven dinero de una venta (cancelaciones y devoluciones). Fuera: el excedente y el
+ * pago incompleto (no eran venta), el pago tardío (llegó con el pedido ya cancelado) y la bonificación.
  */
-export function agregarVentas(filas: PedidoVentaRow[]): ReporteVentas {
-  let total = 0;
-  let envio = 0;
-  let numPedidos = 0;
-  for (const p of filas) {
-    if (!ESTADOS_VENTA.includes(p.estado)) continue;
-    total += centavos(p.total);
-    envio += centavos(p.envio_costo);
-    numPedidos++;
+export const CAUSAS_DEVUELTO = [
+  "revocacion",
+  "cancelacion_con_pago",
+  "proveedor",
+  "retraso",
+  "no_liquidado",
+  "envio_no_prestado",
+  "defecto",
+  "paqueteria",
+];
+/** Ya devuelto o por devolver (sin propuesta, cancelada ni sin efecto). */
+export const ESTADOS_DEVUELTO = [
+  "esperando_eleccion",
+  "por_transferir",
+  "transferido",
+  "credito_pendiente_cuenta",
+  "credito_emitido",
+];
+/** Devuelven algo que sigue contado en el neto: se restan de él (el envío, o piezas que se quedan). */
+const CAUSAS_SOBRE_LO_VENDIDO = ["envio_no_prestado", "defecto", "paqueteria", "cancelacion_con_pago"];
+
+function cuentaComoDevuelto(c: CompensacionVentaRow): boolean {
+  if (!CAUSAS_DEVUELTO.includes(c.causa) || !ESTADOS_DEVUELTO.includes(c.estado)) return false;
+  // Un retraso que espera la elección no canceló su renglón todavía: sigue vendido.
+  return !(c.causa === "retraso" && c.estado === "esperando_eleccion");
+}
+
+/** a × num / den en centavos enteros, redondeado a la mitad hacia arriba (como `round(x, 2)` de Postgres). */
+function prorratear(a: number, num: number, den: number): number {
+  if (den <= 0) return a;
+  const n = a * num;
+  const q = Math.floor(n / den);
+  return 2 * (n - q * den) >= den ? q + 1 : q;
+}
+
+const VENTAS_VACIAS: ReporteVentas = {
+  totalVendido: 0,
+  devuelto: 0,
+  neto: 0,
+  productos: 0,
+  envio: 0,
+  reclamaciones: 0,
+  numPedidos: 0,
+  ticketPromedio: 0,
+};
+
+/**
+ * Pura (B7 T6; B7-bis T1, 5): las cifras de «Ventas e ingresos», sumadas en centavos. Solo los
+ * pedidos en `ESTADOS_VENTA` aportan productos y envío; lo devuelto cuenta de cualquier pedido
+ * (también del que se canceló entero).
+ */
+export function agregarVentas(
+  pedidos: PedidoVentaRow[],
+  renglones: RenglonVentaRow[],
+  compensaciones: CompensacionVentaRow[],
+): ReporteVentas {
+  const vendidos = new Map<string, PedidoVentaRow>();
+  for (const p of pedidos) if (ESTADOS_VENTA.includes(p.estado)) vendidos.set(p.id, p);
+
+  // Renglones vivos por pedido y tipo; el cupón se prorratea por pedido y tipo.
+  const vivos = new Map<string, number>();
+  for (const r of renglones) {
+    if (r.cancelado_en || !vendidos.has(r.pedido_id)) continue;
+    const k = `${r.pedido_id}|${r.es_preventa ? "preventa" : "existencia"}`;
+    vivos.set(k, (vivos.get(k) ?? 0) + centavos(r.precio_unitario) * r.cantidad);
   }
-  if (numPedidos === 0) return { ...VENTAS_VACIAS };
+  let productos = 0;
+  for (const [k, monto] of vivos) {
+    const p = vendidos.get(k.split("|")[0])!;
+    const sub = centavos(p.subtotal);
+    productos += prorratear(monto, sub - centavos(p.descuento), sub);
+  }
+
+  let envio = 0;
+  for (const p of vendidos.values()) envio += centavos(p.envio_costo);
+
+  let devuelto = 0;
+  let envioDevuelto = 0;
+  let reclamaciones = 0;
+  for (const c of compensaciones) {
+    if (!cuentaComoDevuelto(c)) continue;
+    const monto = centavos(c.monto_de_pago) + centavos(c.monto_de_saldo);
+    devuelto += monto;
+    if (!vendidos.has(c.pedido_id) || !CAUSAS_SOBRE_LO_VENDIDO.includes(c.causa)) continue;
+    if (c.causa === "envio_no_prestado") envioDevuelto += monto;
+    else reclamaciones += monto;
+  }
+  envio -= envioDevuelto;
+
+  const numPedidos = vendidos.size;
+  const neto = productos + envio - reclamaciones;
+  if (numPedidos === 0 && devuelto === 0) return { ...VENTAS_VACIAS };
   return {
-    totalVendido: total / 100,
-    productos: (total - envio) / 100,
+    totalVendido: (neto + devuelto) / 100,
+    devuelto: devuelto / 100,
+    neto: neto / 100,
+    productos: productos / 100,
     envio: envio / 100,
+    reclamaciones: reclamaciones / 100,
     numPedidos,
-    ticketPromedio: Math.round(total / numPedidos) / 100,
+    ticketPromedio: numPedidos === 0 ? 0 : prorratear(neto, 1, numPedidos) / 100,
   };
 }
 
-/** Total vendido (productos y envío), nº de pedidos pagados y ticket promedio. */
-export async function reporteVentas(): Promise<ReporteVentas> {
+/**
+ * «Ventas e ingresos». `null` si alguna vuelta falla (B7-bis T1, 5a): la página lo dice, nunca
+ * un $0.00 falso ni una suma a medias.
+ */
+export async function reporteVentas(): Promise<ReporteVentas | null> {
   const supabase = await createClient();
 
-  const filas = await leerTodas<PedidoVentaRow>((desde, hasta) =>
-    supabase
-      .from("pedidos")
-      .select("total, envio_costo, estado")
-      .in("estado", ESTADOS_VENTA)
-      .order("id")
-      .range(desde, hasta),
-  );
+  const [pedidos, renglones, compensaciones] = await Promise.all([
+    leerTodas<PedidoVentaRow>((desde, hasta) =>
+      supabase
+        .from("pedidos")
+        .select("id, estado, subtotal, descuento, envio_costo")
+        .in("estado", ESTADOS_VENTA)
+        .order("id")
+        .range(desde, hasta),
+    ),
+    leerTodas<RenglonVentaRow>((desde, hasta) =>
+      supabase
+        .from("pedido_items")
+        .select("pedido_id, es_preventa, precio_unitario, cantidad, cancelado_en, pedidos!inner(estado)")
+        .in("pedidos.estado", ESTADOS_VENTA)
+        .is("cancelado_en", null)
+        .order("id")
+        .range(desde, hasta),
+    ),
+    leerTodas<CompensacionVentaRow>((desde, hasta) =>
+      supabase
+        .from("compensaciones")
+        .select("pedido_id, causa, estado, monto_de_pago, monto_de_saldo")
+        .in("causa", CAUSAS_DEVUELTO)
+        .in("estado", ESTADOS_DEVUELTO)
+        .order("id")
+        .range(desde, hasta),
+    ),
+  ]);
 
-  return filas ? agregarVentas(filas) : { ...VENTAS_VACIAS };
+  if (!pedidos || !renglones || !compensaciones) return null;
+  return agregarVentas(pedidos, renglones, compensaciones);
 }
 
 // ---------------------------------------------------------------------------
@@ -210,8 +347,8 @@ export function agregarTopProductos(items: PedidoItemVendidoRow[], limite = 5): 
     .slice(0, limite);
 }
 
-/** Productos por estado, piezas en inventario, stock bajo y top de ventas. */
-export async function reporteProductos(): Promise<ReporteProductos> {
+/** Productos por estado, piezas en inventario, stock bajo y top de ventas. `null` si una vuelta falla (B7-bis T1, 5a). */
+export async function reporteProductos(): Promise<ReporteProductos | null> {
   const supabase = await createClient();
 
   const [productosRes, inventarioRes, itemsRes] = await Promise.all([
@@ -233,13 +370,14 @@ export async function reporteProductos(): Promise<ReporteProductos> {
     ),
   ]);
 
+  if (!productosRes || !inventarioRes || !itemsRes) return null;
   const productosPorEstado = estadosProductoVacio();
-  const productos = productosRes ?? [];
+  const productos = productosRes;
   for (const p of productos) {
     productosPorEstado[p.estado] = (productosPorEstado[p.estado] ?? 0) + 1;
   }
 
-  const inventario = inventarioRes ?? [];
+  const inventario = inventarioRes;
   const piezasTotales = inventario.reduce((s, i) => s + i.stock_actual, 0);
   const variantesStockBajo = inventario.filter(
     (i) => i.stock_actual <= UMBRAL_STOCK_BAJO,
@@ -250,7 +388,7 @@ export async function reporteProductos(): Promise<ReporteProductos> {
     totalProductos: productos.length,
     piezasTotales,
     variantesStockBajo,
-    topProductos: agregarTopProductos(itemsRes ?? []),
+    topProductos: agregarTopProductos(itemsRes),
   };
 }
 
@@ -284,23 +422,16 @@ function estadosPedidoVacio(): Record<EstadoPedido, number> {
   );
 }
 
-/** Conteo de pedidos por estado, pendientes por validar y enviados. */
-export async function reportePedidos(): Promise<ReportePedidos> {
+/** Conteo de pedidos por estado, pendientes por validar y enviados. `null` si una vuelta falla (B7-bis T1, 5a). */
+export async function reportePedidos(): Promise<ReportePedidos | null> {
   const supabase = await createClient();
 
   const filas = await leerTodas<PedidoEstadoRow>((desde, hasta) =>
     supabase.from("pedidos").select("estado").order("id").range(desde, hasta),
   );
 
+  if (!filas) return null;
   const pedidosPorEstado = estadosPedidoVacio();
-  if (!filas) {
-    return {
-      pedidosPorEstado,
-      totalPedidos: 0,
-      porValidar: 0,
-      enviados: 0,
-    };
-  }
 
   for (const p of filas) {
     pedidosPorEstado[p.estado] = (pedidosPorEstado[p.estado] ?? 0) + 1;
@@ -326,8 +457,8 @@ export interface ReporteClientes {
   conPedidos: number;
 }
 
-/** Total de clientes y cuántos tienen al menos un pedido. */
-export async function reporteClientes(): Promise<ReporteClientes> {
+/** Total de clientes y cuántos tienen al menos un pedido. `null` si una vuelta falla (B7-bis T1, 5a). */
+export async function reporteClientes(): Promise<ReporteClientes | null> {
   const supabase = await createClient();
 
   const [clientesRes, pedidosRes] = await Promise.all([
@@ -339,8 +470,9 @@ export async function reporteClientes(): Promise<ReporteClientes> {
     ),
   ]);
 
-  const clientes = clientesRes ?? [];
-  const pedidos = pedidosRes ?? [];
+  if (!clientesRes || !pedidosRes) return null;
+  const clientes = clientesRes;
+  const pedidos = pedidosRes;
 
   const idsConPedido = new Set<string>();
   for (const p of pedidos) {

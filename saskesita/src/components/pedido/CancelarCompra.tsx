@@ -18,7 +18,7 @@ import {
   RECHAZO_DEVOLUCION,
   REGRESO_SIN_COSTO,
 } from "@/lib/legales/textos-checkout";
-import type { CancelarMiPedido, EstadoPedido } from "@/lib/mi-pedido/tipos";
+import type { CancelarMiPedido, EstadoCompensacion, EstadoPedido } from "@/lib/mi-pedido/tipos";
 import { fechaHoraCentro } from "@/lib/plazos/formato";
 import { ConfirmarConCodigo } from "./ConfirmarConCodigo";
 import { DevolverExistencia } from "./DevolverExistencia";
@@ -54,6 +54,16 @@ const DEVOLUCION = {
   // B4 T6 (C/H3): con un motivo de la lista se dice por qué (RECHAZO_DEVOLUCION); sin él, solo esto.
   rechazada: "No pudimos aceptar tu devolución.",
 } as const;
+/**
+ * B7-bis T1 (3): ya compensada, lo que pasó con el dinero según su compensación. Antes decía «Tu
+ * reembolso está en proceso» con el saldo a favor ya emitido (o la transferencia ya hecha); el monto
+ * y el día los dice la línea de arriba («Pasamos $… a tu saldo a favor.», «Te devolvimos $… el …»).
+ */
+const COMPENSADA: Partial<Record<EstadoCompensacion, string>> = {
+  credito_emitido: "Recibimos tu pieza. Te devolvimos tu dinero como saldo a favor.",
+  credito_pendiente_cuenta: "Recibimos tu pieza. Te devolvimos tu dinero como saldo a favor.",
+  transferido: "Recibimos tu pieza. Ya te devolvimos tu dinero.",
+};
 const ANTES_DEL_ENVIO: EstadoPedido[] = ["pendiente_pago", "por_validar", "preventa_anticipo", "pagado", "en_preparacion"];
 const CAJA = "mt-4 rounded-[12px] border border-linea bg-crema p-5";
 
@@ -67,13 +77,17 @@ type Props = {
   whatsapp?: string | null;
   /** Hay una compensación esperando la elección de la clienta (su tarjeta va arriba). */
   porElegir?: boolean;
+  /** B7-bis T1 (3): en qué va la compensación de la devolución (`devolucion.compensacion_id`). */
+  compensacionDevolucion?: EstadoCompensacion | null;
 };
 
 export function CancelarCompra(p: Props) {
   const { cancelar, estado } = p;
   // B4 T10 (C/H8): lo de existencia ya salió y el pedido sigue esperando la preventa.
   const esperaPreventa = cancelar.existencia_enviada === true && ANTES_DEL_ENVIO.includes(estado);
-  const caja = cancelar.devolucion ? <CajaDevolucion d={cancelar.devolucion} porElegir={p.porElegir ?? false} /> : null;
+  const caja = cancelar.devolucion ? (
+    <CajaDevolucion d={cancelar.devolucion} porElegir={p.porElegir ?? false} comp={p.compensacionDevolucion ?? null} />
+  ) : null;
   // La devolución es lo único que queda por decir solo sin nada más que ofrecer: ni la espera
   // de la preventa, ni «Ya lo recibí» (en camino), ni lo que la BD deja (`puede_cancelar`, que
   // ya excluye una revocación solicitada o recibida). Una devolución cerrada de lo de existencia
@@ -99,7 +113,15 @@ export function CancelarCompra(p: Props) {
 }
 
 /** «Tu devolución»: en qué va, el motivo de un rechazo y el descuento por daño. */
-function CajaDevolucion({ d, porElegir }: { d: NonNullable<CancelarMiPedido["devolucion"]>; porElegir: boolean }) {
+function CajaDevolucion({
+  d,
+  porElegir,
+  comp,
+}: {
+  d: NonNullable<CancelarMiPedido["devolucion"]>;
+  porElegir: boolean;
+  comp: EstadoCompensacion | null;
+}) {
   const rechazada = d.estado === "rechazada";
   // B4 T6 (C/H3; T&C 8.4, D3): por qué no se aceptó y que la tienda le regresa sus piezas.
   const razon =
@@ -114,7 +136,7 @@ function CajaDevolucion({ d, porElegir }: { d: NonNullable<CancelarMiPedido["dev
           ? "Tu devolución está lista: elige arriba cómo recibir tu dinero."
           : d.estado === "recibida" && d.descuento_dano
             ? `Recibimos tu pieza. ${NADA_POR_DEVOLVER_CON_DESCUENTO}`
-            : (razon ?? DEVOLUCION[d.estado])}
+            : (razon ?? (d.estado === "compensada" && comp ? COMPENSADA[comp] : null) ?? DEVOLUCION[d.estado])}
         {d.estado === "solicitada" && d.enviar_antes_de
           ? ` Envía o entrega la pieza antes del ${fechaHoraCentro(d.enviar_antes_de)}.`
           : ""}

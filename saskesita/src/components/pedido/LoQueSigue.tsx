@@ -208,6 +208,49 @@ function ApartadoVencido({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido }) {
   );
 }
 
+/** «18 de diciembre de 2026, 23:59 (hora del Centro)», como `fin` de los correos de la preventa. */
+const finDelDia = (iso: string) =>
+  `${formatearInstante(iso, { day: "numeric", month: "long", year: "numeric" })}, 23:59 (hora del Centro)`;
+
+/**
+ * B7-bis T1 (4; borrador legal §3.6 aviso 4, T&C 6.9): la preventa que se canceló por no liquidarse.
+ * Antes solo «Tu pedido está cancelado.»; ahora el motivo y, con la pena, lo que no se devuelve, igual
+ * que el correo `preventa_vencida`. Lo que sí se devuelve (el envío, lo de más) lo dicen sus tarjetas.
+ */
+function PreventaVencida({
+  v,
+  ctx,
+  numero,
+}: {
+  v: NonNullable<MiPedido["preventa_vencida"]>;
+  ctx: ContextoMiPedido;
+  numero: string;
+}) {
+  const hasta = v.gracia_hasta ? finDelDia(v.gracia_hasta) : "tu fecha límite";
+  const wa = enlaceWhatsApp(ctx.whatsapp, `Hola, necesito ayuda con mi pedido ${numero}.`);
+  return (
+    <div className={CAJA}>
+      <h3 className={TITULO}>Cancelamos tu preventa</h3>
+      <p className={TEXTO}>
+        {`Cancelamos tu preventa${v.productos.length ? ` de ${v.productos.join(", ")}` : ""} porque no recibimos tu saldo ni tu cancelación antes del ${hasta}.`}
+        {v.regla === "retener"
+          ? v.pena_tope === "anticipo_minimo"
+            ? ` Como dice la cláusula 6.9 de nuestros términos, el anticipo mínimo de ${pesos(v.minimo)} no se devuelve.`
+            : ` Como dice la cláusula 6.9 de nuestros términos, lo que adelantaste (${pesos(v.adelantado)}) no se devuelve.`
+          : ""}
+      </p>
+      <p className={`${TEXTO} mt-2`}>
+        {`Si no pudiste pagar o cancelar por una falla nuestra (por ejemplo, el sitio no te dejó subir tu comprobante o no te llegaron nuestros avisos), escríbenos: no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9). Si ya habías transferido tu saldo antes del ${hasta} y no subiste el comprobante, escríbenos con él y lo revisamos.`}{" "}
+        {wa ? (
+          <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
+            Escribir por WhatsApp
+          </a>
+        ) : null}
+      </p>
+    </div>
+  );
+}
+
 function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: ContextoMiPedido }) {
   const ayudaWa = enlaceWhatsApp(ctx.whatsapp, `Hola, necesito ayuda con mi pedido ${mi.numero}.`);
 
@@ -479,6 +522,7 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
       {mi.estado === "cancelado" && mi.cancelacion?.origen === "plazo" && mi.tipo === "contra_entrega" ? (
         <ApartadoVencido mi={mi} ctx={ctx} />
       ) : null}
+      {mi.preventa_vencida ? <PreventaVencida v={mi.preventa_vencida} ctx={ctx} numero={mi.numero} /> : null}
       {mi.pago ? <BloquePago mi={mi} pago={mi.pago} ctx={ctx} /> : null}
       {mi.envio.guia ? <Guia titulo="Rastreo de tu envío" paqueteria={mi.envio.paqueteria} guia={mi.envio.guia} /> : null}
       {guiaExistencia ? (
@@ -498,6 +542,10 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
         whatsapp={ctx.whatsapp}
         // B4 T9: una bonificación por elegir no es el dinero de la devolución.
         porElegir={mi.compensaciones.some((c) => c.estado === "esperando_eleccion" && c.causa !== "bonificacion")}
+        // B7-bis T1 (3): «Tu devolución» dice si su dinero ya va como saldo a favor o ya se transfirió.
+        compensacionDevolucion={
+          mi.compensaciones.find((c) => c.id === mi.cancelar.devolucion?.compensacion_id)?.estado ?? null
+        }
       />
     </section>
   );

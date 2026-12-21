@@ -480,6 +480,31 @@ describe("B4 T3 · bonificación de la cláusula 9.4 al cancelar la tienda (C/H1
     });
   }
 
+  // B7-bis T1 (2): credito_emitido también sale a la invitada (la dueña registró su elección por
+  // WhatsApp y quedó en credito_pendiente_cuenta). Dice lo mismo que el correo de la cancelación
+  // (componer.ts) y «Mi pedido»: se reclama en «Mi pedido», con la cuenta o la sesión de ese correo.
+  it("credito_emitido pendiente de cuenta: crear cuenta o iniciar sesión y reclamarlo en «Mi pedido», sin vigencia", () => {
+    const base = renderCompleto({ tipo: "credito_emitido" });
+    const texto = (estado: string) =>
+      PLANTILLAS.credito_emitido(
+        {
+          ...base,
+          compensaciones: [
+            { ...base.compensaciones[0], estado, monto_credito: 440, saldo_expira_en: "2027-12-20" },
+          ],
+        },
+        SITIO,
+      ).parrafos.join("\n");
+    const pendiente = texto("credito_pendiente_cuenta");
+    expect(pendiente).toContain("Te dimos $440.00 de saldo a favor.");
+    expect(pendiente).toContain(
+      "Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido».",
+    );
+    expect(pendiente).not.toContain("código que te enviamos");
+    expect(pendiente).not.toContain("Vale hasta");
+    expect(texto("credito_emitido")).toContain("Vale hasta el 20 de diciembre de 2027.");
+  });
+
   // B7 T3 (revisión): a la invitada a la que la tienda le registró saldo a favor (destino credito sin
   // cuenta, credito_pendiente_cuenta) la cancelación es su único correo: su compensacion_ofrecida la
   // descarta la premisa (0047 §6) y credito_emitido sale hasta que lo reclama. Como en los otros

@@ -45,6 +45,11 @@
 --   transacción: con miles a la vez, al encender, agotaría la memoria de candados); el resto sale en
 --   las siguientes. _disparar_avisame_preventa (0039, redefinida) recorre las suscripciones en orden
 --   de id, como los otros disparos.
+-- - B7-bis T1 (dinero y lo que ve la clienta): los puntos de lo que sigue vivo sin liquidar no se
+--   quedan al cancelar renglones (_cancelar_renglones_preventa, como puntos_segun_estado_pedido); a la
+--   invitada que elige saldo a favor por WhatsApp le sale su correo (_aplicar_eleccion); «Mi pedido»
+--   recibe la compensación de la devolución (_mi_pedido_cancelacion); «Ventas por mes» descuenta el
+--   cupón y cuenta solo lo vendido (ventas_por_mes, redefinida desde la 0042).
 -- Redefine (desde su definición vigente, copiada completa): las que cada
 -- sección diga; la guarda de abajo pide las que el bloque toma de 0036, 0039,
 -- 0040 y 0042. version_esquema() sigue en 36.
@@ -62,6 +67,7 @@ do $$ begin
      or to_regprocedure('public._avisame_por_inventario()') is null
      or to_regprocedure('public.cambiar_fecha_estimada(uuid,date,text)') is null
      or to_regprocedure('public.tareas_hoy()') is null  -- 0049 (T12, 7): la redefine desde la 0042
+     or to_regprocedure('public.ventas_por_mes(integer)') is null  -- 0049 (B7-bis T1, 5): desde la 0042
      -- 0049 (T14): lo que llama la cancelación de solo la preventa (0036 §E3).
      or to_regprocedure('public._cancelacion_clienta_parcial(uuid,uuid[])') is null
      or to_regprocedure('public._cancelacion_ya_hecha(uuid,uuid[])') is null
@@ -1607,14 +1613,30 @@ begin
   -- pedido ganó al pasar a pagado los de la preventa (puntos_segun_estado_pedido), y el trigger solo los quita
   -- al cancelar el pedido completo: se quitan aquí los que sobran sobre lo que sigue vivo, como su rama de
   -- cancelado (movimiento negativo y cuenta_puntos). Sin puntos de más (antes del saldo) no hace nada.
+  -- 0049 (B7-bis T1, 1): lo que le toca se mide con la misma condición que puntos_segun_estado_pedido
+  -- (0036 E7b), sobre el pedido como quedó. Liquidado (pagado…entregado y sin pago pendiente con monto),
+  -- lo vivo. Si no (de vuelta en preventa_anticipo tras la reversa de la pena, con los puntos que ganó
+  -- al vencer), solo lo vivo y pagado completo (anticipo = precio): la preventa sin liquidar no gana
+  -- puntos. Antes contaba la preventa viva y la clienta se quedaba con los puntos de una que no pagó.
   if v_p.cliente_id is not null then
     select coalesce(sum(mp.delta), 0)::int into v_neto
       from public.movimientos_puntos mp
      where mp.pedido_id = p_pedido_id;
-    select floor(greatest(pe.subtotal - coalesce((select sum(i.precio_unitario * i.cantidad)
-                                                    from public.pedido_items i
-                                                   where i.pedido_id = pe.id and i.cancelado_en is not null), 0),
-                          0) / 100)::int
+    select case
+             when pe.estado in ('pagado', 'en_preparacion', 'enviado', 'en_reparto', 'entregado')
+                  and not exists (select 1 from public.pagos pg
+                                   where pg.pedido_id = pe.id and pg.estado = 'pendiente'
+                                     and pg.monto > 0 and pg.cerrado_en is null)
+               then floor(greatest(pe.subtotal - coalesce((select sum(i.precio_unitario * i.cantidad)
+                                                             from public.pedido_items i
+                                                            where i.pedido_id = pe.id and i.cancelado_en is not null), 0),
+                                   0) / 100)::int
+             -- 0049 (B7-bis T1, 1): sin liquidar, solo lo vivo y pagado completo.
+             else floor(coalesce((select sum(i.precio_unitario * i.cantidad)
+                                    from public.pedido_items i
+                                   where i.pedido_id = pe.id and i.cancelado_en is null
+                                     and i.anticipo_monto >= i.precio_unitario * i.cantidad), 0) / 100)::int
+           end
       into v_debe
       from public.pedidos pe
      where pe.id = p_pedido_id;
@@ -2528,6 +2550,70 @@ comment on function public.tareas_hoy() is
 revoke all on function public.tareas_hoy() from public, anon, authenticated;
 grant execute on function public.tareas_hoy() to authenticated;
 
+-- ── B7-bis T1 (5; FX-07/3) · «Ventas por mes» cuadra con «Productos» de Reportes ──
+-- ventas_por_mes, copiada completa de 0042 §2 (0042:341-384, la única definición; ninguna de 0043–0048
+-- la redefine). Los cambios, marcados «-- 0049 (B7-bis T1, 5)»: cuenta solo los pedidos que siguen
+-- vendidos (pagado a entregado, como «Total vendido»; antes, todo lo que no estuviera cancelado) y
+-- descuenta el cupón: el monto de cada pedido y tipo es lo vivo × (subtotal − descuento) / subtotal,
+-- redondeado al centavo, como «Productos» de Reportes (agregarVentas, src/lib/datos/reportes-admin.ts).
+-- Antes sumaba precio × cantidad sin el cupón y las dos cifras no cuadraban. Mismos permisos.
+create or replace function public.ventas_por_mes(p_meses int default 12)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_meses int := greatest(least(coalesce(p_meses, 12), 36), 1);
+  v_desde timestamptz := (date_trunc('month', now() at time zone 'America/Mexico_City')
+                          - make_interval(months => v_meses - 1)) at time zone 'America/Mexico_City';
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  return coalesce((
+    with pasos as (
+      select a.registro_id as pedido_id, min(a.creado_en) as en
+        from public.auditoria_pedidos a
+       where a.tabla = 'pedidos'
+         and a.datos_despues ->> 'estado' in ('pagado', 'en_preparacion', 'enviado', 'en_reparto', 'entregado')
+         and coalesce(a.datos_antes ->> 'estado', '') not in
+             ('pagado', 'en_preparacion', 'enviado', 'en_reparto', 'entregado')
+       group by a.registro_id
+    ),
+    ventas as (
+      select to_char(p.en at time zone 'America/Mexico_City', 'YYYY-MM') as mes,
+             case when pi.es_preventa then 'preventa' else 'existencia' end as tipo,
+             pi.pedido_id, pi.cantidad, pi.precio_unitario * pi.cantidad as monto,
+             pe.subtotal, coalesce(pe.descuento, 0) as descuento  -- 0049 (B7-bis T1, 5)
+        from pasos p
+        join public.pedidos pe on pe.id = p.pedido_id
+         and pe.estado in ('pagado', 'en_preparacion', 'enviado', 'en_reparto', 'entregado')  -- 0049 (B7-bis T1, 5)
+        join public.pedido_items pi on pi.pedido_id = pe.id and pi.cancelado_en is null
+       where p.en >= v_desde
+    ),
+    -- 0049 (B7-bis T1, 5): por pedido y tipo, con el cupón prorrateado y redondeado al centavo.
+    por_pedido as (
+      select mes, tipo, pedido_id, sum(cantidad)::int as piezas,
+             round(coalesce(sum(monto) * (max(subtotal) - max(descuento)) / nullif(max(subtotal), 0),
+                            sum(monto)), 2) as monto
+        from ventas group by mes, tipo, pedido_id
+    )
+    select jsonb_agg(jsonb_build_object('mes', x.mes, 'tipo', x.tipo, 'pedidos', x.pedidos,
+                                        'piezas', x.piezas, 'monto', x.monto)
+                     order by x.mes desc, x.tipo)
+      from (select mes, tipo, count(*)::int as pedidos, sum(piezas)::int as piezas,  -- 0049 (B7-bis T1, 5)
+                   sum(monto) as monto
+              from por_pedido group by mes, tipo) x
+  ), '[]'::jsonb);
+end;
+$$;
+comment on function public.ventas_por_mes(int) is
+  'Reportes (fase 6): ventas por mes y por tipo según el paso a pagado de la bitácora: pedidos vendidos, renglones vivos, con el cupón.';
+revoke all on function public.ventas_por_mes(int) from public, anon, authenticated;
+grant execute on function public.ventas_por_mes(int) to authenticated;
+
 -- ── T13 · detalles que dejó la revisión de B4-bis (B5 T13; plan b5-extra 2026-12-19) ──
 -- Tres funciones copiadas completas desde su versión de la 0048, con cada cambio marcado
 -- «-- 0049 (T13, n)» (n = el punto del plan). Mismos permisos que en la 0048.
@@ -2691,7 +2777,9 @@ begin
     else
       perform public._emitir_credito(c.id);
     end if;
-    if (select estado from public.compensaciones where id = c.id) = 'credito_emitido' then
+    -- 0049 (B7-bis T1, 2): también la invitada (credito_pendiente_cuenta). Si la dueña registra su
+    -- elección por WhatsApp no le salía ningún correo; credito_emitido le dice cómo reclamarlo.
+    if (select estado from public.compensaciones where id = c.id) in ('credito_emitido', 'credito_pendiente_cuenta') then
       perform public._encolar_aviso(c.pedido_id, 'credito_emitido', 'clienta',
         jsonb_build_object('compensacion_id', c.id), 'credito_emitido:' || c.id || ':' || v_epoch,
         now() + interval '7 days');
@@ -3051,7 +3139,10 @@ begin
        where id = v_comp;
       perform public._emitir_credito(v_comp);
       -- Quien llama a _emitir_credito encola el aviso (regla del mapa §3.2, como _aplicar_eleccion de 3e).
-      -- Invitada → credito_pendiente_cuenta: su aviso es compensacion_ofrecida (la reclama con cuenta + código).
+      -- 0049 (B7-bis T1, 2; el comentario decía que su aviso era compensacion_ofrecida): invitada →
+      -- credito_pendiente_cuenta. Esa compensacion_ofrecida no sale: la premisa (0047 §6) solo la deja
+      -- salir con la compensación en esperando_eleccion. Su único correo es «Cancelamos tu pedido»
+      -- (cancelado, de _caida_total), que ya dice cómo reclamarlo en «Mi pedido» (componer.ts).
       if (select estado from public.compensaciones where id = v_comp) = 'credito_emitido' then
         perform public._encolar_aviso(p_pedido_id, 'credito_emitido', 'clienta',
           jsonb_build_object('compensacion_id', v_comp,
@@ -3421,7 +3512,10 @@ begin
       'descuento_motivo', case when coalesce(d.descuento_retenido_pago, 0) + coalesce(d.descuento_retenido_saldo, 0) > 0
                                then d.descuento_motivo end,
       -- 0048 (T6, C/H3): por qué no se aceptó; «Mi pedido» lo muestra.
-      'motivo_rechazo', d.motivo_rechazo)
+      'motivo_rechazo', d.motivo_rechazo,
+      -- 0049 (B7-bis T1, 3): su compensación; con ella «Tu devolución» ya no dice «Tu reembolso está en
+      -- proceso» cuando se le dio saldo a favor o ya se le transfirió.
+      'compensacion_id', d.compensacion_id)
     end,
     -- 0048 (T10, C/H8; T&C 8.1, D12): «Tus piezas de existencia» de un mixto que espera la
     --       preventa. puede = dentro de los 5 días hábiles desde que las recibió (abierta sin

@@ -202,6 +202,41 @@ test.describe("E2E · devolución con descuento por daño (B4 T5, C/H3)", () => 
       await expect(principal).toContainText(PROFECO);
     });
 
+    // B7-bis T1 (2 y 3): la invitada elige saldo a favor por WhatsApp; la dueña lo registra. Queda
+    // pendiente de cuenta, con su correo de cómo reclamarlo, y «Tu devolución» ya no dice «Tu reembolso
+    // está en proceso» (antes lo decía con el saldo a favor ya dado).
+    await test.step("5. Saldo a favor por WhatsApp: correo y «Tu devolución» dicen lo que pasó", async () => {
+      const [{ id: compId }] = await consultaPg<{ id: string }>(
+        "select compensacion_id as id from public.devoluciones where id = $1",
+        [devId],
+      );
+      const r = await jefa.sb.rpc("registrar_eleccion_compensacion", {
+        p_id: compId,
+        p_opcion: "credito",
+        p_clabe: null,
+        p_titular: null,
+        p_banco: null,
+        p_telefono_coincide: true,
+        p_nota: "Prefiere saldo a favor (B7-bis T1)",
+      });
+      expect(r.error, r.error?.message).toBeNull();
+      expect(r.data).toMatchObject({ ok: true, estado: "credito_pendiente_cuenta" });
+      const [k] = await consultaPg<{ credito: number; avisos: number }>(
+        `select c.monto_credito::float8 as credito,
+                (select count(*)::int from public.avisos a
+                  where a.pedido_id = c.pedido_id and a.tipo = 'credito_emitido' and public._premisa_aviso(a)) as avisos
+           from public.compensaciones c where c.id = $1`,
+        [compId],
+      );
+      expect(k).toEqual({ credito: total - 40, avisos: 1 });
+
+      await clienta.reload();
+      await expect(principal.getByRole("heading", { name: `Tienes ${mxn(total - 40)} de saldo a favor` })).toBeVisible();
+      const caja = principal.locator("div").filter({ has: clienta.getByRole("heading", { name: "Tu devolución" }) }).last();
+      await expect(caja).toContainText("Recibimos tu pieza. Te devolvimos tu dinero como saldo a favor.");
+      await expect(caja).not.toContainText("en proceso");
+    });
+
     await contexto.close();
   });
 });

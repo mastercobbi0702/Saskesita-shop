@@ -4,6 +4,8 @@
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PLANTILLAS } from "@/lib/avisos/plantillas";
+import type { Render } from "@/lib/avisos/plantillas/componer";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { cancelarComo, crearPedidoMercadoPago, idsDe } from "../helpers/pedido-y-pago";
@@ -247,6 +249,41 @@ describe.skipIf(!HAY_DB)("elegir_compensacion (0036 §E8)", () => {
     const r = datos<{ estado: string }>(await elegir(p, c.id, "credito", { codigo: k.codigo }));
     expect(r.estado).toBe("credito_pendiente_cuenta");
     expect((await compensacionesDe(p.id))[0].saldo_id).toBeNull();
+  });
+
+  // B7-bis T1 (2): la invitada que elige saldo a favor por WhatsApp (la dueña lo registra) queda en
+  // credito_pendiente_cuenta. Antes no le salía ningún correo: credito_emitido solo salía con la
+  // cuenta. Ahora sale, y le dice cómo reclamarlo en «Mi pedido».
+  it("invitada que elige saldo a favor por WhatsApp: queda pendiente de cuenta y le sale el correo de cómo reclamarlo", async () => {
+    const { p, c } = await revocacion();
+    const porWhatsApp = () =>
+      jefa.sb.rpc("registrar_eleccion_compensacion", {
+        p_id: c.id,
+        p_opcion: "credito",
+        p_clabe: null,
+        p_titular: null,
+        p_banco: null,
+        p_telefono_coincide: true,
+        p_nota: "Prefiere saldo a favor, lo dijo por WhatsApp",
+      });
+    const r = datos<{ ok: boolean; estado: string }>(await porWhatsApp());
+    expect(r).toMatchObject({ ok: true, estado: "credito_pendiente_cuenta" });
+
+    const avisos = await sql<{ premisa: boolean; render: Render }>(
+      `select public._premisa_aviso(a) as premisa, public._render_aviso(a) as render
+         from public.avisos a where a.pedido_id = $1 and a.tipo = 'credito_emitido'`,
+      [p.id],
+    );
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].premisa).toBe(true);
+    const texto = PLANTILLAS.credito_emitido(avisos[0].render, "https://saskesitashop.com.mx").parrafos.join(" ");
+    expect(texto).toContain(`Te dimos ${"$"}${c.monto_de_pago.toFixed(2)} de saldo a favor.`);
+    expect(texto).toContain(
+      "Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido».",
+    );
+    // Repetir el registro no encola otro.
+    datos(await porWhatsApp());
+    expect((await tiposDeAviso(p.id)).filter((t) => t === "credito_emitido")).toHaveLength(1);
   });
 
   it("doble clic y clics simultáneos: una sola elección", async () => {

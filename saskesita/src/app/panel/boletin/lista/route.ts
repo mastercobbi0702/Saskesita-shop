@@ -10,13 +10,23 @@ import { createClient } from "@/lib/supabase/server";
  *
  * B7 T0 (1): PostgREST corta cada respuesta en `max_rows` (1000 en Supabase) sin
  * avisar; con una lista parcial la dueña reemplazaría la de su herramienta y
- * dejaría fuera a quien sí se suscribió. Se pide página por página con
- * `.range()`, en un orden estable (fecha de alta y, a la par, el id), hasta que
- * una llega vacía: así tampoco importa si el servidor corta antes de la página.
- * Si una página falla, 500: nunca un CSV a medias.
+ * dejaría fuera a quien sí se suscribió. Se pide página por página, en un orden
+ * estable (fecha de alta y, a la par, el id), hasta que una llega vacía: así
+ * tampoco importa si el servidor corta antes de la página. Si una página falla,
+ * 500: nunca un CSV a medias.
+ *
+ * B7-bis T1 (6): la página va por clave, no por desplazamiento: cada una pide lo
+ * que sigue después de la última fila de la anterior (`creado_en`, `id`). Con
+ * `.range()`, una baja entre la página 1 y la 2 recorría la lista una fila y la
+ * que quedaba en la orilla no salía en ninguna página.
  */
 const SIN_CACHE = { "Cache-Control": "no-store" };
 const PAGINA = 1000;
+
+interface FilaPagina extends FilaLista {
+  id: string;
+  creado_en: string;
+}
 
 export async function GET() {
   const yo = await obtenerUsuarioAdmin();
@@ -26,17 +36,22 @@ export async function GET() {
 
   const supabase = await createClient();
   const filas: FilaLista[] = [];
+  let ultima: FilaPagina | null = null;
   for (;;) {
-    const { data, error } = await supabase
-      .from("suscriptores")
-      .select("email, baja_token")
-      .eq("activo", true)
+    let consulta = supabase.from("suscriptores").select("id, creado_en, email, baja_token").eq("activo", true);
+    if (ultima) {
+      // Entre comillas: la fecha lleva «:», «.» y «+», que PostgREST lee como separadores.
+      const f = `"${ultima.creado_en}"`;
+      consulta = consulta.or(`creado_en.gt.${f},and(creado_en.eq.${f},id.gt.${ultima.id})`);
+    }
+    const { data, error } = await consulta
       .order("creado_en", { ascending: true })
       .order("id", { ascending: true })
-      .range(filas.length, filas.length + PAGINA - 1);
+      .limit(PAGINA);
     if (error || !data) return new Response(null, { status: 500, headers: SIN_CACHE });
     if (data.length === 0) break;
-    filas.push(...data);
+    for (const { email, baja_token } of data) filas.push({ email, baja_token });
+    ultima = data[data.length - 1];
   }
 
   return new Response(listaBoletinCsv(filas), {

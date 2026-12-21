@@ -1245,6 +1245,31 @@ begin
                   then 'retener' else 'saldo_a_favor' end
       else coalesce(public._config('preventa_no_liquidada_legado') #>> '{}', 'saldo_a_favor')
     end,
+    -- 0047 (B7-bis T1, 4; borrador legal §3.6 aviso 4, T&C 6.9): la preventa que se canceló por no
+    -- liquidarse (renglones 'no_liquidado', que solo pone _vencer_preventa y quita la reversa de la
+    -- pena). Antes «Mi pedido» solo decía «Tu pedido está cancelado.», sin el motivo del correo
+    -- preventa_vencida. regla = la que se APLICÓ (la del aviso del vencimiento, D5); productos,
+    -- adelantado y mínimo cuentan solo las preventas que se cayeron (§3.6: «nombra solo esas»).
+    'preventa_vencida', case when exists (select 1 from public.pedido_items i
+                                           where i.pedido_id = v_p.id and i.es_preventa
+                                             and i.cancelacion_causa = 'no_liquidado') then
+      jsonb_build_object(
+        'productos', (select jsonb_agg(i.producto_nombre order by i.producto_nombre, i.id)
+                        from public.pedido_items i
+                       where i.pedido_id = v_p.id and i.es_preventa and i.cancelacion_causa = 'no_liquidado'),
+        'gracia_hasta', (select pg.vence_en + make_interval(days => coalesce(public._plazo('gracia_liquidar_dias'), 3)::int)
+                           from public.pagos pg
+                          where pg.pedido_id = v_p.id and pg.concepto = 'saldo' and pg.vence_en is not null
+                          order by pg.creado_en desc, pg.id
+                          limit 1),
+        'regla', coalesce((select a.datos ->> 'regla' from public.avisos a
+                            where a.clave_idem = 'vencida:' || v_p.id), 'saldo_a_favor'),
+        'pena_tope', coalesce(v_p.pena_tope, 'todo_lo_adelantado'),
+        'adelantado', (select coalesce(sum(i.anticipo_monto), 0) from public.pedido_items i
+                        where i.pedido_id = v_p.id and i.es_preventa and i.cancelacion_causa = 'no_liquidado'),
+        'minimo', (select coalesce(sum(coalesce(i.anticipo_minimo, i.anticipo_monto)), 0) from public.pedido_items i
+                    where i.pedido_id = v_p.id and i.es_preventa and i.cancelacion_causa = 'no_liquidado'))
+    end,
     'contacto', jsonb_build_object(
       'correo_enmascarado', public._enmascarar_correo(v_p.email),
       'telefono_ultimos4', nullif(right(regexp_replace(coalesce(v_p.telefono, ''), '[^0-9]', '', 'g'), 4), ''),

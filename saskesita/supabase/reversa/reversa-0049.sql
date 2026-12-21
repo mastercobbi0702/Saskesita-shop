@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Reversa de 0049_preventas_avisame.sql (plan «antes de encender», B5).
 -- Restaura la definición que era vigente ANTES de la 0049 (copia literal, con
--- los permisos que tenía) de las 21 funciones que la 0049 redefine:
+-- los permisos que tenía) de las 22 funciones que la 0049 redefine:
 -- - De la 0036: descartar_oferta_retraso (5957-6000; vuelve «Sí viene, con
 --   fecha»), _revertir_pena_preventa (5454-5595; sin la bandera del plazo nuevo)
 --   y _bolsa_caida (2432-2466; lo retenido por la pena L2 solo resta las
@@ -34,6 +34,10 @@
 -- - B7 T0 (detalles de la revisión de B6): _disparar_avisame_preventa de la 0039
 --   (168-191; sin el orden por id). T0 también cambió disparar_avisos (el tope de
 --   200 por corrida del barrido), que ya vuelve a la 0036.
+-- - B7-bis T1 (dinero y lo que ve la clienta): ventas_por_mes de la 0042 (346-392;
+--   sin el cupón y con todo lo que no esté cancelado, aunque no esté vendido), con su
+--   comentario. T1 también cambió _cancelar_renglones_preventa, _aplicar_eleccion,
+--   cancelar_pedido_panel y _mi_pedido_cancelacion, que ya vuelven a la 0048.
 -- Quita lo que la 0049 creó: dar_plazo_nuevo_preventa, cancelar_solo_preventa_panel
 -- (B5-bis T14) y los 3 triggers con sus
 -- funciones (trg_productos_fecha_con_pedidos con _productos_fecha_con_pedidos,
@@ -1793,6 +1797,55 @@ end;
 $$;
 revoke all on function public.tareas_hoy() from public, anon, authenticated;
 grant execute on function public.tareas_hoy() to authenticated;
+
+-- >>> ventas_por_mes · copia literal de 0042_panel_hoy.sql:346-392 (B7-bis T1, 5)
+create or replace function public.ventas_por_mes(p_meses int default 12)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_meses int := greatest(least(coalesce(p_meses, 12), 36), 1);
+  v_desde timestamptz := (date_trunc('month', now() at time zone 'America/Mexico_City')
+                          - make_interval(months => v_meses - 1)) at time zone 'America/Mexico_City';
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  return coalesce((
+    with pasos as (
+      select a.registro_id as pedido_id, min(a.creado_en) as en
+        from public.auditoria_pedidos a
+       where a.tabla = 'pedidos'
+         and a.datos_despues ->> 'estado' in ('pagado', 'en_preparacion', 'enviado', 'en_reparto', 'entregado')
+         and coalesce(a.datos_antes ->> 'estado', '') not in
+             ('pagado', 'en_preparacion', 'enviado', 'en_reparto', 'entregado')
+       group by a.registro_id
+    ),
+    ventas as (
+      select to_char(p.en at time zone 'America/Mexico_City', 'YYYY-MM') as mes,
+             case when pi.es_preventa then 'preventa' else 'existencia' end as tipo,
+             pi.pedido_id, pi.cantidad, pi.precio_unitario * pi.cantidad as monto
+        from pasos p
+        join public.pedidos pe on pe.id = p.pedido_id and pe.estado <> 'cancelado'
+        join public.pedido_items pi on pi.pedido_id = pe.id and pi.cancelado_en is null
+       where p.en >= v_desde
+    )
+    select jsonb_agg(jsonb_build_object('mes', x.mes, 'tipo', x.tipo, 'pedidos', x.pedidos,
+                                        'piezas', x.piezas, 'monto', x.monto)
+                     order by x.mes desc, x.tipo)
+      from (select mes, tipo, count(distinct pedido_id)::int as pedidos, sum(cantidad)::int as piezas,
+                   sum(monto) as monto
+              from ventas group by mes, tipo) x
+  ), '[]'::jsonb);
+end;
+$$;
+comment on function public.ventas_por_mes(int) is
+  'Reportes (fase 6): ventas por mes y por tipo según el paso a pagado de la bitácora, sin cancelados.';
+revoke all on function public.ventas_por_mes(int) from public, anon, authenticated;
+grant execute on function public.ventas_por_mes(int) to authenticated;
 
 -- >>> _aplicar_eleccion · copia literal de 0048_postventa_dinero.sql:3962-4176
 create or replace function public._aplicar_eleccion(

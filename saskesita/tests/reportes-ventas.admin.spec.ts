@@ -13,20 +13,33 @@ test("Reportes muestra las ventas por mes y por tipo", async ({ page }) => {
   expect(axe.violations).toEqual([]);
 });
 
-/** «$1,234.56» → centavos. */
-const centavos = (texto: string) => Math.round(Number(texto.replace(/[$,]/g, "")) * 100);
+/** «$1,234.56» (o «−$50.00») → centavos. */
+const aCentavos = (texto: string) => Math.round(Number(texto.replace(/[$,−]/g, "")) * 100);
 
-/** B7 T6 (M7): «Total vendido» separa «Productos» y «Envío», y las dos cifras suman el total al centavo. */
-test("«Total vendido» muestra productos y envío, y suman el total", async ({ page }) => {
-  await page.goto("/panel/reportes");
-  const tarjeta = page
+/** La tarjeta de Reportes con esa etiqueta: su valor y su pie. */
+async function tarjeta(page: import("@playwright/test").Page, etiqueta: string) {
+  const t = page
     .getByRole("main")
     .locator("div")
-    .filter({ has: page.getByText("Total vendido", { exact: true }) })
+    .filter({ has: page.getByText(etiqueta, { exact: true }) })
     .last();
-  const total = await tarjeta.locator("p").nth(1).innerText();
-  const pie = await tarjeta.locator("p").nth(2).innerText();
-  const m = pie.match(/^Productos (\$[\d,]+\.\d{2}) · Envío (\$[\d,]+\.\d{2})$/);
-  expect(m, `pie de «Total vendido»: ${pie}`).not.toBeNull();
-  expect(centavos(m![1]) + centavos(m![2])).toBe(centavos(total));
+  return { valor: await t.locator("p").nth(1).innerText(), pie: await t.locator("p").nth(2).innerText() };
+}
+
+/**
+ * B7 T6 (M7) y B7-bis T1 (5; FX-07/3): las cifras cuadran entre sí. El pie de «Neto» separa
+ * «Productos» y «Envío» (y las reclamaciones, si hay) y suman el neto al centavo; «Total vendido» es
+ * el neto más lo devuelto.
+ */
+test("«Neto» = productos + envío − reclamaciones, y «Total vendido» = neto + «Devuelto»", async ({ page }) => {
+  await page.goto("/panel/reportes");
+  const neto = await tarjeta(page, "Neto");
+  const m = neto.pie.match(/^Productos (\$[\d,]+\.\d{2}) · Envío (\$[\d,]+\.\d{2})(?: · Reclamaciones (−\$[\d,]+\.\d{2}))?$/);
+  expect(m, `pie de «Neto»: ${neto.pie}`).not.toBeNull();
+  expect(aCentavos(m![1]) + aCentavos(m![2]) - (m![3] ? aCentavos(m![3]) : 0)).toBe(aCentavos(neto.valor));
+  const devuelto = await tarjeta(page, "Devuelto");
+  const total = await tarjeta(page, "Total vendido");
+  expect(aCentavos(neto.valor) + aCentavos(devuelto.valor)).toBe(aCentavos(total.valor));
+  // Ningún reporte se quedó sin cargar (las «Alertas del panel» del layout son otra cosa).
+  await expect(page.getByRole("main").getByRole("alert").filter({ hasText: "No se pudieron cargar" })).toHaveCount(0);
 });

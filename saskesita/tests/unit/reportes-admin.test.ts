@@ -4,6 +4,9 @@
  *    (también los vencidos, que quedan cancelados por el plazo), los que siguen
  *    sin pagar y los renglones cancelados;
  *  - «Total vendido» separa «Productos» y «Envío», al centavo;
+ *  - B7-bis T1 (5; FX-07/3): «Productos» = renglones vivos con el cupón descontado (como el top y
+ *    «Ventas por mes»); lo devuelto va aparte y neto + devuelto = total vendido; si una vuelta
+ *    falla, el reporte es null (la página lo dice), nunca $0.00;
  *  - las lecturas van por páginas de 1000 con `.range()`: PostgREST corta cada
  *    respuesta en `max_rows` (1000) sin avisar, y con más de 1000 renglones las
  *    cifras salían cortas.
@@ -15,6 +18,8 @@ import type { EstadoPedido } from "@/types/database";
 const MAX_ROWS = 1000;
 const datos: Record<string, Record<string, unknown>[]> = {};
 const rangos: Record<string, [number, number][]> = {};
+/** B7-bis T1 (5a): la tabla cuya vuelta `n` (desde 0) falla. */
+const fallas: Record<string, number> = {};
 
 function clienteFalso() {
   return {
@@ -23,6 +28,8 @@ function clienteFalso() {
       const q: Record<string, unknown> = {
         then: (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => {
           const filas = datos[tabla] ?? [];
+          if (fallas[tabla] !== undefined && (rangos[tabla]?.length ?? 1) - 1 === fallas[tabla])
+            return Promise.resolve({ data: null, error: { message: "se cayó la conexión" } }).then(ok, ko);
           const [desde, hasta] = rango ?? [0, filas.length - 1];
           const pagina = filas.slice(desde, Math.min(hasta + 1, desde + MAX_ROWS));
           return Promise.resolve({ data: pagina, error: null }).then(ok, ko);
@@ -42,13 +49,14 @@ function clienteFalso() {
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => clienteFalso() }));
 
-const { agregarTopProductos, agregarVentas, reporteProductos, reporteVentas } = await import(
-  "@/lib/datos/reportes-admin"
-);
+const { agregarTopProductos, agregarVentas, reporteClientes, reportePedidos, reporteProductos, reporteVentas } =
+  await import("@/lib/datos/reportes-admin");
+const { ESPERADO_FX07, filasFx07 } = await import("../helpers/reportes-fx07");
 
 beforeEach(() => {
   for (const k of Object.keys(datos)) delete datos[k];
   for (const k of Object.keys(rangos)) delete rangos[k];
+  for (const k of Object.keys(fallas)) delete fallas[k];
 });
 
 const renglon = (producto_nombre: string, cantidad: number, estado: EstadoPedido, cancelado_en: string | null = null) => ({
@@ -93,54 +101,105 @@ describe("agregarTopProductos", () => {
   });
 });
 
-describe("agregarVentas", () => {
-  it("«Total vendido» separa productos y envío, al centavo", () => {
-    const v = agregarVentas([
-      { estado: "pagado", total: 1199.99, envio_costo: 200 },
-      { estado: "entregado", total: "350.10", envio_costo: "0.00" }, // numeric llega como texto
-      { estado: "enviado", total: 0.3, envio_costo: 0.1 },
-      { estado: "cancelado", total: 999, envio_costo: 99 },
-      { estado: "pendiente_pago", total: 999, envio_costo: 99 },
-    ]);
-    expect(v).toEqual({
-      totalVendido: 1550.39,
-      productos: 1350.29,
-      envio: 200.1,
-      numPedidos: 3,
-      ticketPromedio: 516.80,
-    });
-    expect(Math.round((v.productos + v.envio) * 100)).toBe(Math.round(v.totalVendido * 100));
+describe("agregarVentas (B7-bis T1, 5; FX-07/3): las cifras cuadran entre sí y con el dinero", () => {
+  it("al centavo: cupón, renglón cancelado, preventa y devolución; neto + devuelto = total vendido", () => {
+    const f = filasFx07();
+    const v = agregarVentas(f.pedidos, f.renglones, f.compensaciones);
+    expect(v).toEqual(ESPERADO_FX07);
+    const c = (n: number) => Math.round(n * 100);
+    expect(c(v.productos) + c(v.envio) - c(v.reclamaciones)).toBe(c(v.neto));
+    expect(c(v.neto) + c(v.devuelto)).toBe(c(v.totalVendido));
+  });
+
+  it("«Productos» son los renglones vivos con el cupón ya descontado (antes: total − envío, con los cancelados)", () => {
+    const v = agregarVentas(
+      [{ id: "p", estado: "pagado", subtotal: "1050.00", descuento: "105.00", envio_costo: "0" }],
+      [
+        { pedido_id: "p", es_preventa: false, precio_unitario: "250.00", cantidad: 1, cancelado_en: null },
+        { pedido_id: "p", es_preventa: true, precio_unitario: "800.00", cantidad: 1, cancelado_en: "2026-12-01T10:00:00Z" },
+      ],
+      [],
+    );
+    expect(v.productos).toBe(225);
   });
 
   it("sin ventas, todo en 0", () => {
-    expect(agregarVentas([])).toEqual({ totalVendido: 0, productos: 0, envio: 0, numPedidos: 0, ticketPromedio: 0 });
+    expect(agregarVentas([], [], [])).toEqual({
+      totalVendido: 0,
+      devuelto: 0,
+      neto: 0,
+      productos: 0,
+      envio: 0,
+      reclamaciones: 0,
+      numPedidos: 0,
+      ticketPromedio: 0,
+    });
+  });
+});
+
+describe("si una vuelta falla, el reporte es null, nunca $0.00 ni una suma a medias (B7-bis T1, 5a)", () => {
+  it("ventas: falla la segunda vuelta de los renglones", async () => {
+    datos.pedidos = [{ id: "p", estado: "pagado", subtotal: 100, descuento: 0, envio_costo: 0 }];
+    datos.pedido_items = Array.from({ length: 1500 }, () => ({
+      pedido_id: "p", es_preventa: false, precio_unitario: 1, cantidad: 1, cancelado_en: null,
+    }));
+    datos.compensaciones = [];
+    fallas.pedido_items = 1;
+    expect(await reporteVentas()).toBeNull();
+  });
+
+  it("ventas: fallan las compensaciones", async () => {
+    datos.pedidos = [];
+    datos.pedido_items = [];
+    fallas.compensaciones = 0;
+    expect(await reporteVentas()).toBeNull();
+  });
+
+  it("productos, pedidos y clientes", async () => {
+    datos.productos = [];
+    datos.inventario = [];
+    datos.pedido_items = [];
+    fallas.inventario = 0;
+    expect(await reporteProductos()).toBeNull();
+    fallas.pedidos = 0;
+    expect(await reportePedidos()).toBeNull();
+    datos.clientes = [];
+    fallas.clientes = 0;
+    expect(await reporteClientes()).toBeNull();
   });
 });
 
 describe("lecturas por páginas de 1000", () => {
   it("con 2345 pedidos vendidos, «Total vendido» los cuenta todos", async () => {
     datos.pedidos = Array.from({ length: 2345 }, (_, i) => ({
+      id: `p${i}`,
       estado: "entregado",
-      total: 100.5 + (i % 3),
+      subtotal: 100.5 + (i % 3),
+      descuento: 0,
       envio_costo: i % 2 === 0 ? 0 : 100,
     }));
-    const v = await reporteVentas();
+    datos.pedido_items = datos.pedidos.map((p) => ({
+      pedido_id: p.id, es_preventa: false, precio_unitario: p.subtotal, cantidad: 1, cancelado_en: null,
+    }));
+    datos.compensaciones = [];
+    const v = (await reporteVentas())!;
     expect(v.numPedidos).toBe(2345);
-    const esperado = datos.pedidos.reduce((s, p) => s + Math.round(Number(p.total) * 100), 0) / 100;
-    expect(v.totalVendido).toBe(esperado);
+    const esperado = datos.pedidos.reduce((s, p) => s + Math.round(Number(p.subtotal) * 100), 0) / 100;
+    expect(v.productos).toBe(esperado);
     expect(v.envio).toBe(1172 * 100);
     expect(rangos.pedidos.slice(0, 3)).toEqual([
       [0, 999],
       [1000, 1999],
       [2000, 2999],
     ]);
+    expect(rangos.pedido_items.length).toBeGreaterThanOrEqual(3);
   });
 
   it("con 2345 renglones vendidos, el top suma todas sus piezas", async () => {
     datos.productos = [];
     datos.inventario = [];
     datos.pedido_items = Array.from({ length: 2345 }, (_, i) => renglon(i % 5 === 0 ? "Gojo" : "Nezuko", 1, "pagado"));
-    const r = await reporteProductos();
+    const r = (await reporteProductos())!;
     expect(r.topProductos).toEqual([
       { nombre: "Nezuko", unidades: 1876 },
       { nombre: "Gojo", unidades: 469 },
@@ -152,7 +211,7 @@ describe("lecturas por páginas de 1000", () => {
     datos.productos = Array.from({ length: 1500 }, (_, i) => ({ estado: i < 1200 ? "activo" : "borrador" }));
     datos.inventario = Array.from({ length: 1500 }, (_, i) => ({ stock_actual: i < 10 ? 1 : 5 }));
     datos.pedido_items = [];
-    const r = await reporteProductos();
+    const r = (await reporteProductos())!;
     expect(r.totalProductos).toBe(1500);
     expect(r.productosPorEstado).toEqual({ activo: 1200, borrador: 300, inactivo: 0 });
     expect(r.piezasTotales).toBe(10 * 1 + 1490 * 5);

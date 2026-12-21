@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal, rpcServidor } from "../helpers/pedido-confiable";
 import { compensacionesDe, pedidoDe, rondaDe, sql, type Fila } from "../helpers/pedido-y-pago";
 import {
   codigoDe,
@@ -306,5 +306,72 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
     expect(datos<Fila>(r).pena).toMatchObject({ revertida: true, resultado: "entregar" });
     expect((await pedidoDe(x.p.id)).estado, "la ronda espera a la dueña").toBe("por_validar");
     expect(await rondaDe(x.pago)).toHaveLength(1);
+  });
+
+  // B7-bis T1 (4; borrador legal §3.6 aviso 4, T&C 6.9): «Mi pedido» dice por qué se canceló la preventa,
+  // con la regla que se APLICÓ y solo lo de las preventas que se cayeron. Antes no había nada: solo
+  // «Tu pedido está cancelado.». Con la reversa de la pena ya no sale; con el tardío (sin reversa), sí.
+  describe("«Mi pedido» · preventa_vencida (B7-bis T1, 4)", () => {
+    const miPedido = async (p: PedidoPreventa) =>
+      (await rpcServidor<{ estado: string; preventa_vencida: Fila | null } | null>("mi_pedido", {
+        p_numero: p.numero,
+        p_token: p.token,
+        p_auth_uid: null,
+      }))!;
+    const graciaDe = async (pago: string) =>
+      (
+        await sql<{ g: string }>(
+          `select to_jsonb(vence_en + make_interval(days => coalesce(public._plazo('gracia_liquidar_dias'), 3)::int)) #>> '{}' as g
+             from public.pagos where id = $1`,
+          [pago],
+        )
+      )[0].g;
+
+    it("con la pena: el motivo con la regla aplicada, lo adelantado y la fecha límite; la reversa lo quita", async () => {
+      const x = await vencida();
+      const [ren] = await renglonesDe(x.p);
+      const [{ nombre }] = await sql<{ nombre: string }>("select producto_nombre as nombre from public.pedido_items where id = $1", [
+        x.p.itemIds[0],
+      ]);
+      const m = await miPedido(x.p);
+      expect(m.estado).toBe("cancelado");
+      expect(m.preventa_vencida).toEqual({
+        productos: [nombre],
+        gracia_hasta: await graciaDe(x.pago),
+        regla: "retener",
+        pena_tope: "todo_lo_adelantado",
+        adelantado: 500,
+        minimo: 500,
+      });
+      expect(ren).toMatchObject({ cancelacion_causa: "no_liquidado" });
+
+      expect(await revertir(x.pago, fechaCentro(-2))).toMatchObject({ revertida: true });
+      expect((await miPedido(x.p)).preventa_vencida).toBeNull();
+    });
+
+    it("sin la pena: regla saldo_a_favor; con el tardío (sin reversa) sigue diciendo el motivo", async () => {
+      const x = await vencida({ pena: false });
+      expect((await miPedido(x.p)).preventa_vencida).toMatchObject({ regla: "saldo_a_favor", adelantado: 500 });
+
+      const y = await vencida();
+      expect(await revertir(y.pago, fechaCentro(0))).toMatchObject({ revertida: false, resultado: "tardio" });
+      expect((await miPedido(y.p)).preventa_vencida).toMatchObject({ regla: "retener", adelantado: 500 });
+    });
+
+    it("mixto con una pagada al 100 %: solo nombra y cuenta la que se cayó", async () => {
+      const x = await vencida({
+        renglones: [
+          { precio: 300 },
+          { precio: 600, preventa: true, anticipoPct: 100 },
+          { precio: 1000, preventa: true, stock: 1 },
+        ],
+      });
+      const [{ nombre }] = await sql<{ nombre: string }>("select producto_nombre as nombre from public.pedido_items where id = $1", [
+        x.p.itemIds[2],
+      ]);
+      const m = await miPedido(x.p);
+      expect(m.estado).toBe("pagado");
+      expect(m.preventa_vencida).toMatchObject({ productos: [nombre], adelantado: 500, minimo: 500 });
+    });
   });
 });

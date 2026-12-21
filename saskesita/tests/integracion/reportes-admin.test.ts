@@ -5,7 +5,8 @@
  *    top deja fuera el pedido cancelado y el renglón cancelado;
  *  - con más de 1000 renglones (el `max_rows` de PostgREST) el top los suma
  *    todos;
- *  - «Total vendido» = «Productos» + «Envío», al centavo, y cuenta lo sembrado.
+ *  - B7-bis T1 (5): «Total vendido» = neto + devuelto y neto = productos + envío − reclamaciones,
+ *    al centavo, y cuenta lo sembrado.
  * Lo sembrado lleva la MARCA (lo borra `limpiarTodo`). La base la comparten
  * otras suites, así que el top se prueba con un producto de muchas piezas y las
  * ventas con cotas, no con totales exactos. Se SALTA sin Supabase local.
@@ -82,15 +83,22 @@ describe.skipIf(!HAY_DB)("Reportes contra la API local (B7 T6)", () => {
   });
 
   it("el top suma los 1050 renglones vendidos y deja fuera el pedido cancelado, el sin pagar y el renglón cancelado", async () => {
-    const r = await reporteProductos();
+    const r = (await reporteProductos())!;
     expect(r.topProductos.find((p) => p.nombre === NOMBRE)).toEqual({ nombre: NOMBRE, unidades: RENGLONES * 10 });
   });
 
-  it("«Total vendido» separa productos y envío al centavo y cuenta los pedidos sembrados", async () => {
-    const v = await reporteVentas();
-    expect(Math.round(v.productos * 100) + Math.round(v.envio * 100)).toBe(Math.round(v.totalVendido * 100));
+  // B7-bis T1 (5; FX-07/3): neto = productos + envío − reclamaciones y total vendido = neto + devuelto,
+  // con las consultas de verdad (las compensaciones, con la sesión de la administradora). Las cifras al
+  // centavo de cada caso están en ventas-por-mes.test.ts y en la unitaria.
+  it("«Total vendido» = neto + devuelto y neto = productos + envío − reclamaciones, al centavo", async () => {
+    const v = (await reporteVentas())!;
+    expect(v).not.toBeNull();
+    const c = (n: number) => Math.round(n * 100);
+    expect(c(v.productos) + c(v.envio) - c(v.reclamaciones)).toBe(c(v.neto));
+    expect(c(v.neto) + c(v.devuelto)).toBe(c(v.totalVendido));
     expect(v.numPedidos).toBeGreaterThanOrEqual(2);
-    expect(v.totalVendido).toBeGreaterThanOrEqual(1234.56 + 0.3);
+    // Los productos son los renglones vivos (1050 × 10 piezas de $10); el renglón cancelado no suma.
+    expect(v.productos).toBeGreaterThanOrEqual(RENGLONES * 10 * 10);
     expect(v.envio).toBeGreaterThanOrEqual(200.1);
   });
 });

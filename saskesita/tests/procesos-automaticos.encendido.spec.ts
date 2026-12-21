@@ -324,5 +324,16 @@ test.describe("E2E · procesos automáticos por su ruta real (B7 T9)", () => {
       }),
     ).toBeVisible();
     await expect(loQueSigue).not.toContainText("Venció tu apartado");
+    // B7-bis T1 (4; borrador legal §3.6 aviso 4): el motivo, como en el correo; sin la pena no dice
+    // que algo no se devuelve.
+    const [{ nombre }] = await consultaPg<{ nombre: string }>(
+      "select producto_nombre as nombre from public.pedido_items where pedido_id = $1",
+      [p.id],
+    );
+    await expect(loQueSigue.getByRole("heading", { name: "Cancelamos tu preventa" })).toBeVisible();
+    await expect(loQueSigue).toContainText(
+      `Cancelamos tu preventa de ${nombre} porque no recibimos tu saldo ni tu cancelación antes del`,
+    );
+    await expect(loQueSigue).not.toContainText("no se devuelve");
   });
 });

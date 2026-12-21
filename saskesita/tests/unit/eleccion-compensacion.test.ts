@@ -186,3 +186,19 @@ describe("CambiarASaldo · «Prefiero saldo a favor» también recarga (revisió
     expect(refrescar).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("EleccionCompensacion · el saldo a favor pendiente de cuenta muestra lo que se le dio (B7-bis T1, 3)", () => {
+  it("con el 10 % extra de un retraso: titula con `credito`, no con lo que pagó", () => {
+    // El título sumaba monto_de_pago + monto_de_saldo ($100.00) y el saldo a favor emitido es `credito`
+    // ($110.00, con el 10 % extra de T&C 9.3): al reclamarlo recibía más de lo que «Mi pedido» le decía.
+    const c = comp({ causa: "retraso", estado: "credito_pendiente_cuenta", bono_pct: 10, credito: 110 });
+    const t = texto(montar(EleccionCompensacion, p(c)));
+    expect(t).toContain("Tienes $110.00 de saldo a favor");
+    expect(t).not.toContain("$100.00");
+  });
+
+  it("sin `credito` (dato viejo) sigue con lo que pagó", () => {
+    const c = comp({ causa: "pago_incompleto", estado: "credito_pendiente_cuenta" });
+    expect(texto(montar(EleccionCompensacion, p(c)))).toContain("Tienes $100.00 de saldo a favor");
+  });
+});

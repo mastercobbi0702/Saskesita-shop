@@ -96,3 +96,50 @@ describe("«Mi pedido» · lo que se promete sigue a «Todo el pedido» o «Solo
     expect(texto(tarjeta())).toContain(CIEN);
   });
 });
+
+describe("«Tu devolución» dice lo que pasó con el dinero (B7-bis T1, 3)", () => {
+  beforeEach(() => reiniciar());
+
+  /** La caja «Tu devolución» de una devolución ya compensada, con la compensación en `estadoComp`. */
+  function caja(estadoComp: Props["compensacionDevolucion"]): string {
+    const p: Props = {
+      ...props,
+      estado: "entregado" as EstadoPedido,
+      cancelar: {
+        puede_cancelar: false,
+        solo_preventa: false,
+        cancelar_hasta: null,
+        devolucion: {
+          id: "d1", estado: "compensada", devolver_hasta: null, enviar_antes_de: null, compensacion_id: "c1",
+        },
+      } as CancelarMiPedido,
+      compensacionDevolucion: estadoComp,
+    };
+    const raiz = montar(CancelarCompra, p) as Nodo;
+    const [hijo] = buscar(raiz, (n) => typeof n.type === "function" && (n.type as { name: string }).name === "CajaDevolucion");
+    return texto(montar(hijo.type as (q: unknown) => unknown, hijo.props));
+  }
+
+  it("ya en saldo a favor (credito_emitido): no dice «Tu reembolso está en proceso»", () => {
+    const t = caja("credito_emitido");
+    expect(t).toContain("Recibimos tu pieza. Te devolvimos tu dinero como saldo a favor.");
+    expect(t).not.toContain("en proceso");
+  });
+
+  it("saldo a favor pendiente de cuenta (invitada): también es saldo a favor, no un reembolso en proceso", () => {
+    const t = caja("credito_pendiente_cuenta");
+    expect(t).toContain("Recibimos tu pieza. Te devolvimos tu dinero como saldo a favor.");
+    expect(t).not.toContain("en proceso");
+  });
+
+  it("ya transferido: «Ya te devolvimos tu dinero.»", () => {
+    const t = caja("transferido");
+    expect(t).toContain("Recibimos tu pieza. Ya te devolvimos tu dinero.");
+    expect(t).not.toContain("en proceso");
+  });
+
+  it("por transferir (o sin dato): sigue «Tu reembolso está en proceso.»", () => {
+    expect(caja("por_transferir")).toContain("Recibimos tu pieza. Tu reembolso está en proceso.");
+    expect(caja(null)).toContain("Recibimos tu pieza. Tu reembolso está en proceso.");
+  });
+});

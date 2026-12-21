@@ -98,6 +98,8 @@ const ANTES: Record<string, string> = {
   paquetes_por_volver: "0048_postventa_dinero.sql",
   registrar_regreso_paquete: "0048_postventa_dinero.sql",
   tareas_hoy: "0042_panel_hoy.sql",
+  // B7-bis T1 (5; FX-07/3): con el cupón y solo lo vendido.
+  ventas_por_mes: "0042_panel_hoy.sql",
 };
 
 const nombreDe = (firma: string) =>
@@ -127,7 +129,7 @@ const POR_VOLVER = "**El paquete de la preventa por volver.**";
 const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
 const TRAS_REVERSA_FUNCIONES = "**ii) Cada función, como antes de la 0049.**";
 
-/** Las 21 que la 0049 redefine con la misma firma. */
+/** Las 22 que la 0049 redefine con la misma firma. */
 const REDEFINIDAS = [
   "public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)",
   "public._avisame_encolar(uuid)",
@@ -150,6 +152,7 @@ const REDEFINIDAS = [
   "public.paquetes_por_volver()",
   "public.registrar_regreso_paquete(uuid,boolean,text)",
   "public.tareas_hoy()",
+  "public.ventas_por_mes(integer)",
 ];
 /** Las 5 que la 0049 crea. */
 const NUEVAS = [
@@ -269,7 +272,7 @@ describe.skipIf(!credencialesPresentes())(
       });
     });
 
-    it("previa c: los md5 normalizados son los de la definición de antes; con la 0049, las 21 tienen otra", async () => {
+    it("previa c: los md5 normalizados son los de la definición de antes; con la 0049, las 22 tienen otra", async () => {
       const sql = consulta(PREVIA_C);
       const esperadas = huellas(sql);
       expect(esperadas.map(([f]) => f).sort()).toEqual([...REDEFINIDAS].sort());
@@ -471,7 +474,7 @@ describe.skipIf(!credencialesPresentes())(
       });
     });
 
-    it("tras la reversa: con la 0049 aplicada, i en false y las 21 con otra definición", async () => {
+    it("tras la reversa: con la 0049 aplicada, i en false y las 22 con otra definición", async () => {
       expect(await consultaPg(consulta(TRAS_REVERSA))).toEqual([
         {
           sin_funciones_nuevas: false,

@@ -815,3 +815,48 @@ describe("«Lo que sigue» · Te enviamos otra pieza (T&C 7.3)", () => {
     expect(entregado(undefined)).not.toContain("Te enviamos otra pieza");
   });
 });
+
+// B7-bis T1 (4; borrador legal §3.6 aviso 4, T&C 6.9): la preventa que se canceló por no liquidarse.
+// Antes «Mi pedido» solo decía «Tu pedido está cancelado.», sin el motivo que sí da el correo.
+describe("«Lo que sigue» · «Cancelamos tu preventa» con su motivo (B7-bis T1, 4)", () => {
+  const vencida = (extra: Partial<NonNullable<MiPedido["preventa_vencida"]>> = {}): MiPedido["preventa_vencida"] => ({
+    productos: ["Figura B"], gracia_hasta: "2026-12-19T05:59:59Z", regla: "retener",
+    pena_tope: "todo_lo_adelantado", adelantado: 100, minimo: 100, ...extra,
+  });
+  const cancelada = (v: MiPedido["preventa_vencida"]) =>
+    html({ estado: "cancelado", paso: "cancelado", tipo: "preventa", cancelar: cancelar({ puede_cancelar: false }), preventa_vencida: v });
+  const P1 =
+    "Cancelamos tu preventa de Figura B porque no recibimos tu saldo ni tu cancelación antes del 18 de diciembre de 2026, 23:59 (hora del Centro).";
+  const FALLA =
+    "Si no pudiste pagar o cancelar por una falla nuestra (por ejemplo, el sitio no te dejó subir tu comprobante o no te llegaron nuestros avisos), escríbenos: no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9). Si ya habías transferido tu saldo antes del 18 de diciembre de 2026, 23:59 (hora del Centro) y no subiste el comprobante, escríbenos con él y lo revisamos.";
+
+  it("con la pena «retener» (todo lo adelantado): el motivo, lo que no se devuelve y la salida por una falla nuestra", () => {
+    const h = cancelada(vencida());
+    expect(h).toContain("Tu pedido está cancelado.");
+    expect(h).toContain("Cancelamos tu preventa</h3>");
+    expect(h).toContain(P1);
+    expect(h).toContain("Como dice la cláusula 6.9 de nuestros términos, lo que adelantaste ($100.00) no se devuelve.");
+    expect(h).toContain(FALLA);
+    expect(h).toContain("https://wa.me/527440001234");
+  });
+
+  it("con el tope del anticipo mínimo: «el anticipo mínimo de $… no se devuelve»", () => {
+    const h = cancelada(vencida({ pena_tope: "anticipo_minimo", adelantado: 250, minimo: 100 }));
+    expect(h).toContain("Como dice la cláusula 6.9 de nuestros términos, el anticipo mínimo de $100.00 no se devuelve.");
+    expect(h).not.toContain("lo que adelantaste");
+  });
+
+  it("sin la pena (saldo a favor): el motivo, sin decir que algo no se devuelve", () => {
+    const h = cancelada(vencida({ regla: "saldo_a_favor" }));
+    expect(h).toContain(P1);
+    expect(h).not.toContain("no se devuelve");
+  });
+
+  it("varias preventas: las nombra todas; sin vencida no hay caja", () => {
+    expect(cancelada(vencida({ productos: ["Figura B", "Figura C"] }))).toContain(
+      "Cancelamos tu preventa de Figura B, Figura C porque",
+    );
+    expect(cancelada(null)).not.toContain("Cancelamos tu preventa");
+    expect(html({})).not.toContain("Cancelamos tu preventa");
+  });
+});

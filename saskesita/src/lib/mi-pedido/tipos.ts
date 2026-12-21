@@ -203,6 +203,16 @@ export interface CompensacionMiPedido {
   medio_devolucion?: "transferencia" | "efectivo" | "mercadopago" | null;
 }
 
+/** B7-bis T1 (4): la llena `mi_pedido` (0047) desde los renglones que canceló el vencimiento (`no_liquidado`). */
+export interface PreventaVencidaMiPedido {
+  productos: string[];
+  gracia_hasta: string | null;
+  regla: "retener" | "saldo_a_favor";
+  pena_tope: "todo_lo_adelantado" | "anticipo_minimo";
+  adelantado: number;
+  minimo: number;
+}
+
 /** La llena 3e (`_mi_pedido_cancelacion`). */
 export interface CancelarMiPedido {
   puede_cancelar: boolean;
@@ -220,6 +230,8 @@ export interface CancelarMiPedido {
     descuento_motivo?: string | null;
     /** B4 T6: por qué no se aceptó la devolución (la llena `_mi_pedido_cancelacion` desde la Tarea 6). */
     motivo_rechazo?: "pieza_usada" | "incompleta" | "sin_empaque" | "no_procede" | null;
+    /** B7-bis T1 (3): la compensación de la devolución, para decir en qué va su dinero. */
+    compensacion_id?: string | null;
   };
   /**
    * B4 T10 (C/H8; T&C 8.1, D12): lo de existencia de un mixto atrasado que ya salió mientras
@@ -287,6 +299,13 @@ export interface MiPedido {
   terminos: { version: string | null; aceptados_en: string | null; publicado_en?: string | null };
   /** Regla que se aplicaría si no liquida (A.3; misma lógica que `_regla_no_liquidada_efectiva` de 3f). «Mi pedido» dice «o pierdes tu anticipo» solo con 'retener'. Opcional para los literales de prueba. */
   regla_no_liquidada?: "retener" | "saldo_a_favor";
+  /**
+   * B7-bis T1 (4; borrador legal §3.6 aviso 4, T&C 6.9): la preventa que se canceló por no liquidarse,
+   * mientras siga así (sin la reversa de la pena). `regla` es la que se APLICÓ (la del aviso del
+   * vencimiento); `productos`, `adelantado` y `minimo` cuentan solo las preventas que se cayeron.
+   * Opcional para los literales de prueba.
+   */
+  preventa_vencida?: PreventaVencidaMiPedido | null;
   contacto: {
     correo_enmascarado: string | null;
     telefono_ultimos4: string | null;

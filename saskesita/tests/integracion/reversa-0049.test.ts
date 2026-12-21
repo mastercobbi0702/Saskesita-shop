@@ -1,5 +1,5 @@
 /**
- * B5 T11 · reversa-0049.sql regresa las 21 funciones que la 0049 redefine a su
+ * B5 T11 · reversa-0049.sql regresa las 22 funciones que la 0049 redefine a su
  * definición vigente de antes (copia literal de la 0036, la 0039, la 0042 y la
  * 0048, con los mismos permisos), quita lo que la 0049 creó (las 5 funciones
  * nuevas y sus 3 triggers; trg_inventario_avisame se queda, es de la 0039) y
@@ -33,7 +33,7 @@ const A0039 = "0039_avisame.sql";
 const A0042 = "0042_panel_hoy.sql";
 const A0048 = "0048_postventa_dinero.sql";
 
-/** Las 21 que la 0049 redefine y la migración con su definición vigente antes de la 0049 (R1). */
+/** Las 22 que la 0049 redefine y la migración con su definición vigente antes de la 0049 (R1). */
 const REDEFINIDAS: { firma: string; archivo: string }[] = [
   // T13 (1): la clave del aviso a la tienda distingue cada elección.
   {
@@ -93,6 +93,8 @@ const REDEFINIDAS: { firma: string; archivo: string }[] = [
   { firma: "registrar_regreso_paquete(uuid,boolean,text)", archivo: A0048 },
   // T12 (7): la reclamación repuesta sin guía y las preventas sin pieza.
   { firma: "tareas_hoy()", archivo: A0042 },
+  // B7-bis T1 (5; FX-07/3): con el cupón y solo lo vendido, como «Productos» de Reportes.
+  { firma: "ventas_por_mes(integer)", archivo: A0042 },
 ];
 /** Las que la 0049 crea. */
 const NUEVAS = [
@@ -240,7 +242,7 @@ describe("reversa-0049.sql · copia literal (R1)", () => {
       );
       expect(REVERSA_SQL, r.firma).toContain(antes);
     }
-    // La 0049 redefine estas 21 y crea estas 5: ni una más.
+    // La 0049 redefine estas 22 y crea estas 5: ni una más.
     const en0049 = [
       ...leerSql("supabase/migrations/0049_preventas_avisame.sql").matchAll(
         /create (?:or replace )?function public\.([a-z_0-9]+)\(/g,

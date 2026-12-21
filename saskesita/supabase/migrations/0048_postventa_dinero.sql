@@ -1213,16 +1213,33 @@ begin
     --       puntos de lo que devolvió (1 punto = $1 de saldo). Se quitan aquí los que sobran sobre
     --       lo que sigue vivo, como _cancelar_renglones_preventa (0049 T14, revisión): movimiento
     --       negativo y cuenta_puntos (si ya los canjeó, queda en deuda, como al cancelar; 0031).
-    --       Sin puntos de más (antes del saldo, o con los de la reversa de la pena) no hace nada:
-    --       el trigger los ajusta al liquidar o al cancelar.
+    --       Sin puntos de más (antes del saldo) no hace nada: el trigger los ajusta al liquidar o al
+    --       cancelar.
+    -- 0048 (B7-bis T1, 1): lo que le toca se mide con la misma condición que puntos_segun_estado_pedido
+    --       (0036 E7b). Liquidado (pagado…entregado y sin pago pendiente con monto), lo vivo. Si no (el
+    --       mixto que volvió a esperar su preventa tras la reversa de la pena, v_espera, con los puntos
+    --       de lo de existencia que ganó al vencer), solo lo vivo y pagado completo (anticipo = precio):
+    --       la preventa sin liquidar no gana puntos. Antes contaba la preventa viva y la clienta que
+    --       devolvía lo de existencia se quedaba con los puntos de una preventa que no había pagado.
     if v.cliente_id is not null then
       select coalesce(sum(mp.delta), 0)::int into v_neto
         from public.movimientos_puntos mp
        where mp.pedido_id = v.id;
-      select floor(greatest(v.subtotal - coalesce(sum(i.precio_unitario * i.cantidad), 0), 0) / 100)::int
-        into v_debe
-        from public.pedido_items i
-       where i.pedido_id = v.id and i.cancelado_en is not null;
+      if v.estado in ('pagado', 'en_preparacion', 'enviado', 'en_reparto', 'entregado')
+         and not exists (select 1 from public.pagos pg
+                          where pg.pedido_id = v.id and pg.estado = 'pendiente'
+                            and pg.monto > 0 and pg.cerrado_en is null) then
+        select floor(greatest(v.subtotal - coalesce(sum(i.precio_unitario * i.cantidad), 0), 0) / 100)::int
+          into v_debe
+          from public.pedido_items i
+         where i.pedido_id = v.id and i.cancelado_en is not null;
+      else
+        select floor(coalesce(sum(i.precio_unitario * i.cantidad), 0) / 100)::int  -- 0048 (B7-bis T1, 1)
+          into v_debe
+          from public.pedido_items i
+         where i.pedido_id = v.id and i.cancelado_en is null
+           and i.anticipo_monto >= i.precio_unitario * i.cantidad;
+      end if;
       if v_neto > v_debe then
         update public.cuenta_puntos
            set puntos = puntos - (v_neto - v_debe), actualizado_en = now()

@@ -95,7 +95,8 @@ export function EleccionCompensacion({
   if (c.estado === "credito_pendiente_cuenta") {
     return (
       <div className={CAJA}>
-        <h3 className="mb-2 font-serif text-[16px] text-tinta">Tienes {pesos(monto)} de saldo a favor</h3>
+        {/* B7-bis T1 (3): el saldo a favor emitido es `credito` (con el 10 % extra de un retraso). */}
+        <h3 className="mb-2 font-serif text-[16px] text-tinta">Tienes {pesos(c.credito ?? monto)} de saldo a favor</h3>
         {haySesion ? (
           <ConfirmarConCodigo
             porSesion={false}
