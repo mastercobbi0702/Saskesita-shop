@@ -303,14 +303,15 @@ test.describe("E2E · B7-bis T7: el panel de pedidos de la pantalla a la base", 
   test("«Siguiente →» y «← Anterior» recorren la lista en el orden de la base (P3/3)", async ({ page }) => {
     test.setTimeout(150_000);
     const v = await crearVariante({ precio: 120, stock: 60 });
-    // Más de una página: si la base local trae pocos pedidos, se completan.
-    const [{ n }] = await consultaPg<{ n: number }>("select count(*)::int as n from public.pedidos");
-    for (let i = n; i <= POR_PAGINA; i++) await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    // Más de una página con pedidos propios: los de otras pruebas se borran a la mitad (la limpieza de su
+    // spec al terminar) y, en una base recién reiniciada, la lista volvía a una sola página sin «Siguiente →».
+    for (let i = 0; i <= POR_PAGINA; i++) await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
 
     const numerosEnBase = async (pagina: number) =>
       (
         await consultaPg<{ numero: string }>(
-          "select numero from public.pedidos order by creado_en desc offset $1 limit $2",
+          // El mismo orden que el panel: los de la semilla (#1001 a #1005) nacen en el mismo instante.
+          "select numero from public.pedidos order by creado_en desc, id desc offset $1 limit $2",
           [pagina * POR_PAGINA, POR_PAGINA],
         )
       ).map((r) => `#${r.numero.replace(/^#+/, "")}`);

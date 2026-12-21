@@ -125,10 +125,13 @@ export async function listarPedidos(
   const desde = paginaSegura(pagina) * porPagina;
   const hasta = desde + porPagina - 1;
 
+  // El id desempata: con la misma fecha (los pedidos de la semilla nacen en el mismo instante) el
+  // orden cambiaba de una consulta a otra y un pedido podía repetirse o faltar entre páginas.
   let consulta = supabase
     .from("pedidos")
     .select(SELECT_PEDIDO, { count: "exact" })
     .order("creado_en", { ascending: false })
+    .order("id", { ascending: false })
     .range(desde, hasta);
 
   if (filtroEstado) {
