@@ -189,6 +189,9 @@ test.describe("E2E · ciclo completo de una preventa (B5 T10)", () => {
       await previa.getByRole("button", { name: "Confirmar llegada" }).click();
       await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
       await expect.poll(async () => (await renglonDe(pedido.id, prod.varianteId)).llegada, { timeout: 15_000 }).toBe(true);
+      // La acción termina con la recarga dura del panel (useAccionPanel, bug de Next #86055), que se lleva
+      // la vista previa: hasta que llega, el goto del paso 5 se cruzaba con ella y salía cortado.
+      await expect(previa).toHaveCount(0, { timeout: 15_000 });
       expect(await inventarioDe(prod.varianteId)).toEqual({ stock_actual: 1, stock_reservado: 1 });
       const saldo = await saldoDe(pedido.id);
       expect(saldo).toMatchObject({ estado: "pendiente", vence_en: null });

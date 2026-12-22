@@ -183,6 +183,10 @@ test.describe("E2E · preventas con la tienda encendida (B7-bis T5)", () => {
       await page.getByRole("button", { name: "Cerrar ahora" }).click({ timeout: 2_000 });
       await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click({ timeout: 2_000 });
     }).toPass({ timeout: 30_000 });
+    // La acción termina con la recarga dura del panel (useAccionPanel, bug de Next #86055): hasta que
+    // llega, el editor de abajo se cruzaba con ella y su goto salía cortado («interrupted by another
+    // navigation»), aunque la base ya dijera «cerrada». Ya recargada, no ofrece «Cerrar ahora».
+    await expect(page.getByRole("button", { name: "Cerrar ahora" })).toHaveCount(0, { timeout: 15_000 });
     await expect
       .poll(
         async () =>
