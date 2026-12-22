@@ -1,19 +1,21 @@
 "use client";
 
-import { useRef, useState } from "react";
+import Link from "next/link";
+import { Fragment, useRef, useState } from "react";
 import { PUNTOS_ENTREGA_ACAPULCO } from "@/lib/constantes";
 import {
   cancelarCompensacionAction,
-  descartarOfertaRetrasoAction,
   marcarEfectivoAction,
   marcarTransferidaAction,
   prepararComprobanteReembolsoAction,
   reabrirCompensacionAction,
-  registrarBonificacionAction,
   registrarEleccionAction,
 } from "@/lib/datos/acciones-compensaciones";
-import { pesos } from "@/lib/formato";
-import { ETIQUETA_OPCION, MOTIVOS_DESCARTE_RETRASO, type OpcionCompensacion } from "@/lib/reembolsos/presentacion";
+import {
+  ETIQUETA_OPCION,
+  supuestoDeCausa,
+  type OpcionCompensacion,
+} from "@/lib/reembolsos/presentacion";
 import { createClient } from "@/lib/supabase/client";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 import { useAhoraLocal } from "../../_componentes/ahora-local";
@@ -29,17 +31,36 @@ type Ids = { compensacionId: string; pedidoId: string };
 
 const RESUMEN = `${CLASES.secundario} inline-block cursor-pointer list-none`;
 
+/**
+ * B4-bis T17 (T&C 10.7): qué pasa al cambiar a saldo a favor, según cómo se le iba a pagar. En
+ * efectivo no hay CLABE ni transferencia; por Mercado Pago no se guardó CLABE.
+ */
+const AYUDA_CAMBIO_A_SALDO: Record<"transferencia" | "efectivo" | "mercadopago", string> = {
+  transferencia:
+    "Mientras no le hayas transferido, la clienta puede cambiar su reembolso a saldo a favor (Términos, cláusula 10.7): se borra la CLABE y ya no se transfiere. De saldo a favor ya no se regresa a transferencia.",
+  efectivo:
+    "Mientras no se lo hayas entregado, la clienta puede cambiar su reembolso en efectivo a saldo a favor (Términos, cláusula 10.7): ya no se le entrega el efectivo. De saldo a favor ya no se regresa a efectivo.",
+  mercadopago:
+    "Mientras no se lo hayas devuelto por Mercado Pago, la clienta puede cambiar su reembolso a saldo a favor (Términos, cláusula 10.7): ya no se le devuelve por Mercado Pago. De saldo a favor ya no se regresa a Mercado Pago.",
+};
+
 export function RegistrarEleccion({
   compensacionId,
   pedidoId,
   opciones,
   telefono,
   reembolsoPor = "transferencia",
+  cambioASaldo = false,
+  medio = "transferencia",
 }: Ids & {
   opciones: OpcionCompensacion[];
   telefono: string | null;
   /** D12: con "mercadopago" la BD devuelve por Mercado Pago y no guarda CLABE aunque llegue (3e). */
   reembolsoPor?: "transferencia" | "mercadopago";
+  /** B4 T7 (T&C 10.7): en «Por transferir», la clienta pidió por WhatsApp cambiar a saldo a favor. */
+  cambioASaldo?: boolean;
+  /** B4-bis T17: cómo se le iba a pagar (medio_devolucion); en efectivo no hay CLABE ni transferencia. */
+  medio?: "transferencia" | "efectivo" | "mercadopago";
 }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
   const [opcion, setOpcion] = useState<OpcionCompensacion>(opciones[0]);
@@ -68,8 +89,13 @@ export function RegistrarEleccion({
 
   return (
     <details>
-      <summary className={RESUMEN}>Registrar lo que eligió por WhatsApp</summary>
+      <summary className={RESUMEN}>
+        {cambioASaldo ? "Cambiar a saldo a favor (lo pidió por WhatsApp)" : "Registrar lo que eligió por WhatsApp"}
+      </summary>
       <form onSubmit={enviar} className="mt-3 space-y-3">
+        {cambioASaldo ? (
+          <p className="text-xs text-gris">{AYUDA_CAMBIO_A_SALDO[medio]}</p>
+        ) : null}
         <label className="block">
           <span className={CLASES.etiqueta}>Lo que eligió</span>
           <select
@@ -158,11 +184,14 @@ export function MarcarTransferido({
   disponible,
   medioPropuesto = "transferencia",
   numero,
+  puedeCambiarASaldo = false,
 }: Ids & {
   disponible: boolean;
   /** D12: el medio guardado; con "mercadopago" se propone devolver desde la cuenta de Mercado Pago. */
   medioPropuesto?: "transferencia" | "mercadopago";
   numero: string;
+  /** B4 T7 (T&C 10.7): mientras no se marque, la clienta puede cambiar a saldo a favor. */
+  puedeCambiarASaldo?: boolean;
 }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
   const [medio, setMedio] = useState<"transferencia" | "mercadopago">(medioPropuesto);
@@ -240,12 +269,25 @@ export function MarcarTransferido({
       {!disponible ? (
         <p className="text-xs text-gris">Se eligió por WhatsApp: espera a la hora de «Se puede transferir desde».</p>
       ) : null}
+      {puedeCambiarASaldo ? (
+        <p className="text-xs text-gris">
+          {medio === "mercadopago" ? "Márcalo en cuanto lo devuelvas" : "Márcalo en cuanto transfieras"}: mientras no lo
+          marques, la clienta puede cambiar a saldo a favor.
+        </p>
+      ) : null}
       <MensajesAccion pendiente={pendiente} error={error} />
     </form>
   );
 }
 
-export function MarcarEfectivo({ compensacionId, pedidoId }: Ids) {
+export function MarcarEfectivo({
+  compensacionId,
+  pedidoId,
+  puedeCambiarASaldo = false,
+}: Ids & {
+  /** B4 T7 (T&C 10.7): mientras no se marque, la clienta puede cambiar a saldo a favor. */
+  puedeCambiarASaldo?: boolean;
+}) {
   const { pendiente, error, ejecutar } = useAccionPanel();
   const ahora = useAhoraLocal();
   const [entregadoEn, setEntregadoEn] = useState("");
@@ -303,6 +345,11 @@ export function MarcarEfectivo({ compensacionId, pedidoId }: Ids) {
       <button type="submit" disabled={pendiente} className={CLASES.aprobar}>
         Marcar entregado en efectivo
       </button>
+      {puedeCambiarASaldo ? (
+        <p className="text-xs text-gris">
+          Márcalo en cuanto se lo entregues: mientras no lo marques, la clienta puede cambiar a saldo a favor.
+        </p>
+      ) : null}
       <MensajesAccion pendiente={pendiente} error={error} />
     </form>
   );
@@ -313,12 +360,15 @@ function FormularioDeNota({
   etiqueta,
   boton,
   confirmar,
+  ayuda,
   accion,
 }: {
   titulo: string;
   etiqueta: string;
   boton: string;
   confirmar?: string;
+  /** Cuándo usar este botón (B4 T7: «Reabrir» solo si el banco rechazó la transferencia). */
+  ayuda?: string;
   accion: (nota: string) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const { pendiente, error, ejecutar } = useAccionPanel();
@@ -333,6 +383,7 @@ function FormularioDeNota({
         }}
         className="mt-3 space-y-3"
       >
+        {ayuda ? <p className="text-xs text-gris">{ayuda}</p> : null}
         <label className="block">
           <span className={CLASES.etiqueta}>{etiqueta}</span>
           <textarea
@@ -359,6 +410,9 @@ export function Reabrir({ compensacionId, pedidoId }: Ids) {
     <FormularioDeNota
       titulo="Reabrir (rebotó)"
       etiqueta="Qué pasó con la transferencia"
+      // B4 T7 (C/H4): a la clienta le llega «Tu banco rechazó la transferencia»; para cambiar a saldo a
+      // favor está «Cambiar a saldo a favor», que no manda ese correo.
+      ayuda="Solo si el banco rechazó la transferencia: a la clienta le llega un correo que dice que su banco la rechazó y vuelve a elegir."
       boton="Reabrir"
       confirmar="La compensación vuelve a esperar la elección de la clienta y se borra la CLABE. ¿Seguir?"
       accion={(motivo) => reabrirCompensacionAction({ compensacionId, pedidoId, motivo })}
@@ -378,104 +432,68 @@ export function CancelarCompensacion({ compensacionId, pedidoId }: Ids) {
   );
 }
 
-export function Bonificacion({ compensacionId, pedidoId }: Ids) {
-  const { pendiente, error, ejecutar } = useAccionPanel();
-  const [monto, setMonto] = useState("");
-  const [nota, setNota] = useState("");
+/**
+ * B4 T9 (C/H5; T&C 9.4, D8): la bonificación ya no cuelga de una compensación; es un pago aparte que se
+ * registra en el detalle del pedido. Este enlace lleva allá con el supuesto preseleccionado según la
+ * causa (si la causa no corresponde a ninguno, sin preseleccionar). Una bonificación no enlaza a otra.
+ */
+export function Bonificacion({ pedidoId, causa }: Ids & { causa: string }) {
+  if (causa === "bonificacion") return null;
+  const supuesto = supuestoDeCausa(causa);
   return (
-    <details>
-      <summary className={RESUMEN}>Registrar bonificación</summary>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          ejecutar(() => registrarBonificacionAction({ compensacionId, pedidoId, monto: Number(monto), nota }), {
-            texto: `Se suma una bonificación de ${pesos(Number(monto))} al dinero que se le debe a la clienta, fuera de lo que pagó. Queda por transferir.`,
-            boton: "Sí, registrar",
-          });
-        }}
-        className="mt-3 space-y-3"
-      >
-        <p className="text-xs text-gris">Solo si la clienta la reclama (LFPC). No sale de lo que pagó.</p>
-        <label className="block">
-          <span className={CLASES.etiqueta}>Monto de la bonificación</span>
-          <input
-            type="number"
-            min="0.01"
-            step="0.01"
-            inputMode="decimal"
-            value={monto}
-            onChange={(e) => setMonto(e.target.value)}
-            required
-            className={`${CLASES.campo} font-mono`}
-          />
-        </label>
-        <label className="block">
-          <span className={CLASES.etiqueta}>Nota de la bonificación</span>
-          <textarea
-            value={nota}
-            onChange={(e) => setNota(e.target.value)}
-            rows={2}
-            required
-            minLength={5}
-            maxLength={500}
-            className={CLASES.campo}
-          />
-        </label>
-        <button type="submit" disabled={pendiente} className={CLASES.primario}>
-          Registrar bonificación
-        </button>
-        <MensajesAccion pendiente={pendiente} error={error} />
-      </form>
-    </details>
+    <Link
+      href={`/panel/pedidos/${pedidoId}${supuesto ? `?supuesto=${supuesto}` : ""}#bonificacion`}
+      className={`${CLASES.secundario} inline-block`}
+    >
+      Registrar bonificación
+    </Link>
   );
 }
 
-export function DescartarPropuesta({ compensacionId, pedidoId }: Ids) {
-  const { pendiente, error, ejecutar } = useAccionPanel();
-  const [motivo, setMotivo] = useState<"ya_llego" | "si_viene_con_fecha">("ya_llego");
-  const [nota, setNota] = useState("");
+/**
+ * B5 T1 (D/H01; T&C 6.11 y 6.12): una propuesta de retraso ya no se descarta. «Si tu pieza llega
+ * antes de que elijas, la oferta termina»: se registra la llegada en el pedido y la propuesta
+ * termina sola (registrar_llegada la deja sin efecto con «ya llegó»). El aviso «¡Llegó!» sale cuando
+ * llega toda la preventa del pedido (_paso_lista), no con cada renglón.
+ */
+export function RegistrarLlegadaPropuesta({
+  pedidoId,
+  productos,
+}: {
+  pedidoId: string;
+  /** B5-bis T16 (5): los productos de sus renglones; vacío si no se pudieron leer (enlaza a la lista). */
+  productos: { id: string; nombre: string }[];
+}) {
+  const destinos =
+    productos.length > 0
+      ? productos.map((p) => ({
+          clave: p.id,
+          href: `/panel/preventas/${p.id}`,
+          rotulo: productos.length > 1 ? `Preventas (${p.nombre})` : "Preventas",
+        }))
+      : [{ clave: "lista", href: "/panel/preventas", rotulo: "Preventas" }];
   return (
-    <details>
-      <summary className={RESUMEN}>Descartar la propuesta</summary>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          ejecutar(() => descartarOfertaRetrasoAction({ compensacionId, pedidoId, motivo, nota }));
-        }}
-        className="mt-3 space-y-3"
-      >
-        <label className="block">
-          <span className={CLASES.etiqueta}>Motivo del descarte</span>
-          <select
-            value={motivo}
-            onChange={(e) => setMotivo(e.target.value as "ya_llego" | "si_viene_con_fecha")}
-            className={CLASES.campo}
-          >
-            {MOTIVOS_DESCARTE_RETRASO.map((m) => (
-              <option key={m.valor} value={m.valor}>
-                {m.etiqueta}
-              </option>
-            ))}
-          </select>
-        </label>
-        <p className="text-xs text-gris">«Sí viene» exige mover antes la fecha estimada del producto (Productos).</p>
-        <label className="block">
-          <span className={CLASES.etiqueta}>Nota del descarte</span>
-          <textarea
-            value={nota}
-            onChange={(e) => setNota(e.target.value)}
-            rows={2}
-            required
-            minLength={5}
-            maxLength={500}
-            className={CLASES.campo}
-          />
-        </label>
-        <button type="submit" disabled={pendiente} className={CLASES.peligro}>
-          Descartar
-        </button>
-        <MensajesAccion pendiente={pendiente} error={error} />
-      </form>
-    </details>
+    <div className="space-y-2">
+      <p className="text-xs text-gris">
+        ¿Ya llegó la pieza? Regístrala en el pedido: la propuesta termina sola y, cuando llega todo lo de
+        preventa, la clienta recibe el aviso de llegada.
+      </p>
+      <Link href={`/panel/pedidos/${pedidoId}`} className={`${CLASES.secundario} inline-block`}>
+        Registrar la llegada
+      </Link>
+      {/* B5-bis T16 (5): registrar_llegada de Preventas reparte en orden y deja la propuesta sin efecto. */}
+      <p className="text-xs text-gris">
+        Si llegaron piezas nuevas, regístralas en{" "}
+        {destinos.map((d, i) => (
+          <Fragment key={d.clave}>
+            {i > 0 ? ", " : null}
+            <Link href={d.href} className="text-dorado-osc underline">
+              {d.rotulo}
+            </Link>
+          </Fragment>
+        ))}
+        ; se reparten en orden y la propuesta termina sola.
+      </p>
+    </div>
   );
 }

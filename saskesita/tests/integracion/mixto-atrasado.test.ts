@@ -235,6 +235,30 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
     expect(b.datos).toMatchObject({ origen: "whatsapp", pago_id: r.pago_id });
   });
 
+  // B7-quater T1 ([7]): «Cuándo lo pidió (vacío = ahora)» llega nulo: la hora la pone la BASE (now()), no
+  // el reloj de la computadora de la dueña, que adelantado daba AVISO_FUTURO.
+  it("panel: sin «Cuándo lo pidió» (nulo) la hora es ahora, con el reloj de la base", async () => {
+    const p = await mixto();
+    const [{ antes }] = await sql<{ antes: Date }>("select now() as antes");
+    const r = datos<Fila>(
+      await auxiliar.sb.rpc("enviar_existencia_mixto", {
+        p_pedido_id: p.id,
+        p_origen: "correo",
+        p_avisado_en: null as unknown as string,
+        p_nota: "Pidió por correo que se le mande ya",
+      }),
+    );
+    const [{ despues }] = await sql<{ despues: Date }>("select now() as despues");
+    expect(r).toMatchObject({ ok: true });
+    const [b] = await sql<{ avisado: Date }>(
+      `select (datos_despues->>'avisado_en')::timestamptz as avisado from public.auditoria_pedidos
+        where registro_id = $1 and accion = 'PEDIR_ENVIO_EXISTENCIA'`,
+      [p.id],
+    );
+    expect(b.avisado.getTime()).toBeGreaterThanOrEqual(antes.getTime());
+    expect(b.avisado.getTime()).toBeLessThanOrEqual(despues.getTime());
+  });
+
   // Residual 3c·10 (H1 del preflight): el cargo y el saldo no deben convivir, porque
   // _pago_vigente solo muestra uno y el cargo quedaría escondido o huérfano.
   it("preventa ya lista (legado) con saldo pendiente: MIXTO_NO_ATRASADO y no nace cargo", async () => {
@@ -390,6 +414,8 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
     { desde: "entregado", panel: ["en_reparto", "entregado"] },
   ])("lo de existencia ya salió, vence con pena y la transferencia fue a tiempo: se revierte de punta a punta (desde $desde)", async ({ desde, panel }) => {
     const p = await existenciaEnviada();
+    // La transferencia es de hace 2 días: la compra fue antes (B7-ter T1, D-a).
+    await sql("update public.pedidos set creado_en = now() - interval '30 days' where id = $1", [p.id]);
     expect(await llegaYVence(p, true)).toBe("vencido");
     const pago = (await pagoSaldo(p.id))!.id as string;
     // El panel avanza el pedido con un update directo (acciones-envios; _pedidos_escritura_directa).
@@ -421,7 +447,10 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
     expect(await vivas(p.id, "envio_no_prestado")).toHaveLength(0);
   });
 
-  it("lo de existencia ya salió y vence con pena, pero Logística ya puso otra guía: no se revierte", async () => {
+  // B7-ter T1 (D-d; T&C 6.9): la preventa no vuelve (el envío original ya se usó), pero el saldo que la
+  // clienta transfirió entra como tardío para registrarlo y devolverlo («Registrar el pago y compensar»;
+  // preventa-revertir-pena.test.ts). Antes el pago seguía cerrado y ese dinero no tenía salida.
+  it("lo de existencia ya salió y vence con pena, pero Logística ya puso otra guía: no se revierte; el saldo entra como tardío", async () => {
     const p = await existenciaEnviada();
     expect(await llegaYVence(p, true)).toBe("vencido");
     const pago = (await pagoSaldo(p.id))!.id as string;
@@ -432,9 +461,10 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
       fechaCentro(-2),
     ]);
 
-    expect(r).toBeNull();
-    expect(await pagoSaldo(p.id)).toMatchObject({ cerrado_motivo: "mixto_vencido" });
-    expect((await pedidoDe(p.id)).estado).toBe("enviado");
+    expect(r).toEqual({ ok: true, revertida: false, resultado: "tardio" });
+    expect(await pagoSaldo(p.id)).toMatchObject({ estado: "pendiente", cerrado_en: null, cerrado_motivo: null });
+    expect((await renglonesDe(p))[1].cancelado_en, "la preventa no vuelve").not.toBeNull();
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "enviado", guia_tracking: "OTRA-GUIA" });
   });
 
   it("lo de existencia no ha salido: la preventa se cae y el pedido sigue en pagado (cancelación y vencimiento)", async () => {

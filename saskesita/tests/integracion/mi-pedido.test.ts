@@ -12,11 +12,11 @@ import { admin, anonimo, crearAdmin, crearUsuario, type UsuarioPrueba } from "..
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import {
   borrarSubidasDePrueba,
-  consultaPg,
   pedidoConToken,
   rpcServidor,
   subirComprobanteDePrueba,
   tokenDe,
+  vencerHastaCancelar,
   type PedidoConToken,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
@@ -27,7 +27,8 @@ const DB = admin();
 const CLAVES = [
   "cancelacion", "cancelar", "compensaciones", "contacto", "creado_en",
   "datos_bancarios", "envio", "estado", "linea", "metodo_pago", "mixto_atrasado",
-  "numero", "pago", "paso", "por_sesion", "regla_no_liquidada", "renglones", "terminos", "tipo", "totales",
+  "numero", "pago", "paso", "por_sesion", "preventa_vencida", "regla_no_liquidada", "renglones", "terminos", "tipo",
+  "totales",
 ];
 const CLAVES_PAGO = [
   "concepto", "intentos_restantes", "monto", "motivo_no_subir", "puede_reemplazar",
@@ -105,6 +106,7 @@ describe.skipIf(!HAY_DB)("«Mi pedido» (0036 §C)", () => {
       cancelar: { puede_cancelar: true, solo_preventa: false, cancelar_hasta: null, devolucion: null },
       mixto_atrasado: null,
       cancelacion: null,
+      preventa_vencida: null,
     });
     expect(m.envio.calle).toBeNull();
     expect(m.envio).toMatchObject({ ciudad: "Acapulco", cp: "39300", paqueteria: "estafeta" });
@@ -202,7 +204,7 @@ describe.skipIf(!HAY_DB)("«Mi pedido» (0036 §C)", () => {
     await DB.from("pagos")
       .update({ vence_en: new Date(Date.now() - 60_000).toISOString() })
       .eq("id", p.pagoId);
-    await consultaPg("select public.liberar_reservas_vencidas()");
+    await vencerHastaCancelar(p.id);
     const m = (await miPedido(p.numero, p.token))!;
     expect(m.paso).toBe("cancelado");
     expect(m.cancelacion).toMatchObject({ origen: "plazo" });

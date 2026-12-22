@@ -1,8 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
 
 /**
- * Lectura de suscriptores del boletín para el panel (solo admin, vía la política
- * RLS `suscriptores_admin_all`). Solo lectura.
+ * Lectura de suscriptores del boletín para el panel (solo la administradora, vía
+ * la política RLS `suscriptores_lee_administradora` de la 0045). Solo lectura.
  */
 
 export interface Suscriptor {

@@ -37,6 +37,41 @@ export interface DatosLegales {
   graciaDias: number;
 }
 
+/**
+ * B4 T5 (C/H3): el desacuerdo con un descuento por daño. T&C 8.5 («Si no estás de acuerdo,
+ * puedes acudir a Profeco.») con los teléfonos de T&C 1.5, sin parafrasear (R12). Lo usan el
+ * correo `devolucion_recibida` y «Mi pedido».
+ */
+export const PROFECO_DESACUERDO =
+  "Si no estás de acuerdo, puedes acudir a Profeco: Teléfono del Consumidor 55 5568 8722 o 800 468 8722.";
+
+/**
+ * B4 T6 (C/H3; T&C 8.4, D2): por qué no se aceptó una devolución (revocación), como lo leen el
+ * correo `devolucion_rechazada` y «Mi pedido». 8.4 pide las piezas «sin usar y con todo lo que
+ * traían (caja, empaques y accesorios)»; la pieza usada ya no se rechaza: va por descuento con fotos.
+ */
+export const RECHAZO_DEVOLUCION: Readonly<Record<string, string>> = {
+  incompleta: "No pudimos aceptar tu devolución porque las piezas llegaron incompletas.",
+  sin_empaque: "No pudimos aceptar tu devolución porque las piezas llegaron sin su empaque original.",
+};
+/** B4 T6 (D3): regresar las piezas de una devolución rechazada lo paga la tienda. */
+export const REGRESO_SIN_COSTO = "Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.";
+
+/**
+ * B4-bis T18 (T&C 7.3): la pieza que se repone por una reclamación viaja a cargo de la tienda. La
+ * Ayuda («¿Qué pasa si mi pieza llegó mal?»), sin parafrasear. Lo usan el correo
+ * `reposicion_enviada` y «Mi pedido».
+ */
+export const ENVIOS_DEL_CAMBIO = "Los envíos de ese cambio los pagamos nosotros.";
+
+/**
+ * B4 T6 (C/H3): una devolución recibida sin compensación (lo pagado por esas piezas ya estaba
+ * comprometido, o el descuento por daño se comió lo que quedaba). Lo leen el correo
+ * `devolucion_recibida` y «Mi pedido», para que digan lo mismo y ninguno prometa un reembolso.
+ */
+export const NADA_POR_DEVOLVER = "No queda nada por devolverte de esas piezas.";
+export const NADA_POR_DEVOLVER_CON_DESCUENTO = "Con el descuento no queda nada por devolverte.";
+
 export function listaTarifas(t: Partial<Record<Paqueteria, number>>): string {
   const partes = (Object.keys(NOMBRE_PAQUETERIA) as Paqueteria[])
     .filter((p) => typeof t[p] === "number")

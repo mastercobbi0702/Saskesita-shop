@@ -15,6 +15,13 @@ export const UMBRAL_STOCK_BAJO = 3;
 export const TOPE_CANTIDAD_PREVENTA = 99;
 
 /**
+ * Tope de piezas por pedido (T&C 3.7). Es el mismo número que `crear_pedido`
+ * (LIMITE_PIEZAS_EXCEDIDO, desde la 0040): el carrito no deja pasar de aquí
+ * (B2 T7) y la prueba `carrito-tope-piezas` vigila que sigan iguales.
+ */
+export const LIMITE_PIEZAS_PEDIDO = 20;
+
+/**
  * Monto a partir del cual el envío es gratis cuando la configuración pública
  * no trae un umbral propio. Es solo un valor por defecto: la fuente de verdad
  * sigue siendo la tabla `configuracion` (ver `obtenerConfigCheckout`).

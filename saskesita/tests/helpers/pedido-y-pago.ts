@@ -9,7 +9,8 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Client } from "pg";
-import { admin, anonimo } from "./clientes";
+import { admin } from "./clientes";
+import { crearPedidoComoTienda } from "./crear-pedido";
 import { DB_URL } from "./limpieza";
 import { avisosDe, consultaPg, enTransaccion } from "./pedido-confiable";
 import { payloadPedido } from "./siembra";
@@ -146,7 +147,10 @@ export async function idsDe(respuesta: Fila): Promise<PedidoCreado> {
   return { numero, id: p.id as string, pagoId: pg.id as string, respuesta };
 }
 
-/** Crea un pedido por la RPC (anon, salvo `sb`). Lanza Error con el código si falla. */
+/**
+ * Crea un pedido por la RPC como la tienda web: service role y, si `sb` trae la sesión de una
+ * clienta, su auth_uid (B7 T2). Lanza Error con el código si falla.
+ */
 export async function pedir(
   items: { variante_id: string; cantidad: number; anticipo?: number | null }[],
   opts: NonNullable<Parameters<typeof payloadPedido>[1]> & {
@@ -154,10 +158,8 @@ export async function pedir(
     extra?: Fila;
   } = {},
 ): Promise<PedidoCreado> {
-  const { sb = anonimo(), extra = {}, ...resto } = opts;
-  const r = await sb.rpc("crear_pedido", {
-    payload: { ...payloadPedido(items, resto), ...extra },
-  });
+  const { sb, extra = {}, ...resto } = opts;
+  const r = await crearPedidoComoTienda({ ...payloadPedido(items, resto), ...extra }, sb);
   if (r.error) throw new Error(r.error.message);
   return idsDe(r.data as Fila);
 }

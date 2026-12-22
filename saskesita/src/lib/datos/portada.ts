@@ -73,6 +73,21 @@ function primeroConFoto(r: ResultadoTienda | undefined): HeroePortada | null {
   return r && i >= 0 ? { producto: r.productos[i], serie: r.items[i].franquicia?.nombre ?? null } : null;
 }
 
+/**
+ * El héroe (inv:catalogo riesgo 8, M6): el destacado si se puede comprar y
+ * tiene foto; si no (agotado, preventa cerrada o llena, sin foto), el primer
+ * comprable con foto de «Lo más nuevo». Nunca anuncia algo que no se vende.
+ */
+export function elegirHeroe(
+  destacado: ResultadoTienda | undefined,
+  nuevos: ResultadoTienda | undefined,
+): HeroePortada | null {
+  const d = destacado?.items[0];
+  return d?.comprable && d.imagen && destacado
+    ? { producto: destacado.productos[0], serie: d.franquicia?.nombre ?? null }
+    : primeroConFoto(nuevos);
+}
+
 const DIA_MS = 86_400_000;
 
 /**
@@ -101,13 +116,9 @@ export async function obtenerPortada(): Promise<Portada> {
     else capturarError("portada.seccion_fallida", res.reason, { seccion: secciones[i] });
   });
 
-  const destacado = r.destacado?.items[0];
   return {
-    // El destacado si es visible y tiene foto; si no, el comprable más nuevo con foto.
-    heroe:
-      destacado?.imagen && r.destacado
-        ? { producto: r.destacado.productos[0], serie: destacado.franquicia?.nombre ?? null }
-        : primeroConFoto(r.nuevos),
+    // El destacado si se puede comprar y tiene foto; si no, el comprable más nuevo con foto.
+    heroe: elegirHeroe(r.destacado, r.nuevos),
     nuevos: r.nuevos?.productos.slice(0, 4) ?? [],
     ultimas: r.ultimas?.productos ?? [],
     preventas: r.preventas?.productos ?? [],

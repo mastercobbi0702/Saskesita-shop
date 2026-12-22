@@ -429,6 +429,7 @@ export type Database = {
       compensaciones: {
         Row: {
           actualizado_en: string
+          bonificacion_supuesto: string | null
           bono_pct: number
           causa: string
           constancia: Json | null
@@ -470,6 +471,7 @@ export type Database = {
         }
         Insert: {
           actualizado_en?: string
+          bonificacion_supuesto?: string | null
           bono_pct?: number
           causa: string
           constancia?: Json | null
@@ -511,6 +513,7 @@ export type Database = {
         }
         Update: {
           actualizado_en?: string
+          bonificacion_supuesto?: string | null
           bono_pct?: number
           causa?: string
           constancia?: Json | null
@@ -649,6 +652,7 @@ export type Database = {
           nota: string | null
           origen: string
           pago_id: string
+          recibido: number | null
           revisado_en: string | null
           revisado_por: string | null
           ronda: number
@@ -669,6 +673,7 @@ export type Database = {
           nota?: string | null
           origen?: string
           pago_id: string
+          recibido?: number | null
           revisado_en?: string | null
           revisado_por?: string | null
           ronda?: number
@@ -689,6 +694,7 @@ export type Database = {
           nota?: string | null
           origen?: string
           pago_id?: string
+          recibido?: number | null
           revisado_en?: string | null
           revisado_por?: string | null
           ronda?: number
@@ -828,9 +834,14 @@ export type Database = {
           avisado_en: string
           compensacion_id: string | null
           creado_por: string | null
+          descuento_dano: number | null
+          descuento_motivo: string | null
+          descuento_retenido_pago: number | null
+          descuento_retenido_saldo: number | null
           enviado_en: string | null
           estado: string
           evidencias: string | null
+          fotos_dano: string[] | null
           guia_regreso: string | null
           id: string
           medio_regreso: string | null
@@ -841,6 +852,10 @@ export type Database = {
           pedido_item_ids: string[] | null
           punto_entrega: string | null
           recibida_en: string | null
+          reposicion_guia: string | null
+          reposicion_paqueteria: Database["public"]["Enums"]["paqueteria"] | null
+          reposicion_piezas: Json | null
+          repuesta_en: string | null
           responder_antes_de: string | null
           solicitada_en: string
           tipo: string
@@ -849,9 +864,14 @@ export type Database = {
           avisado_en: string
           compensacion_id?: string | null
           creado_por?: string | null
+          descuento_dano?: number | null
+          descuento_motivo?: string | null
+          descuento_retenido_pago?: number | null
+          descuento_retenido_saldo?: number | null
           enviado_en?: string | null
           estado?: string
           evidencias?: string | null
+          fotos_dano?: string[] | null
           guia_regreso?: string | null
           id?: string
           medio_regreso?: string | null
@@ -862,6 +882,10 @@ export type Database = {
           pedido_item_ids?: string[] | null
           punto_entrega?: string | null
           recibida_en?: string | null
+          reposicion_guia?: string | null
+          reposicion_paqueteria?: Database["public"]["Enums"]["paqueteria"] | null
+          reposicion_piezas?: Json | null
+          repuesta_en?: string | null
           responder_antes_de?: string | null
           solicitada_en?: string
           tipo: string
@@ -870,9 +894,14 @@ export type Database = {
           avisado_en?: string
           compensacion_id?: string | null
           creado_por?: string | null
+          descuento_dano?: number | null
+          descuento_motivo?: string | null
+          descuento_retenido_pago?: number | null
+          descuento_retenido_saldo?: number | null
           enviado_en?: string | null
           estado?: string
           evidencias?: string | null
+          fotos_dano?: string[] | null
           guia_regreso?: string | null
           id?: string
           medio_regreso?: string | null
@@ -883,6 +912,10 @@ export type Database = {
           pedido_item_ids?: string[] | null
           punto_entrega?: string | null
           recibida_en?: string | null
+          reposicion_guia?: string | null
+          reposicion_paqueteria?: Database["public"]["Enums"]["paqueteria"] | null
+          reposicion_piezas?: Json | null
+          repuesta_en?: string | null
           responder_antes_de?: string | null
           solicitada_en?: string
           tipo?: string
@@ -1320,6 +1353,7 @@ export type Database = {
         Row: {
           cerrado_en: string | null
           cerrado_motivo: string | null
+          clienta_escribio_en: string | null
           concepto: string
           creado_en: string
           estado: Database["public"]["Enums"]["estado_pago"]
@@ -1337,6 +1371,7 @@ export type Database = {
         Insert: {
           cerrado_en?: string | null
           cerrado_motivo?: string | null
+          clienta_escribio_en?: string | null
           concepto?: string
           creado_en?: string
           estado?: Database["public"]["Enums"]["estado_pago"]
@@ -1354,6 +1389,7 @@ export type Database = {
         Update: {
           cerrado_en?: string | null
           cerrado_motivo?: string | null
+          clienta_escribio_en?: string | null
           concepto?: string
           creado_en?: string
           estado?: Database["public"]["Enums"]["estado_pago"]
@@ -1609,6 +1645,7 @@ export type Database = {
           envio_costo: number
           es_invitado: boolean
           estado: Database["public"]["Enums"]["estado_pedido"]
+          existencia_entregada_en: string | null
           existencia_enviada_en: string | null
           existencia_lista_envio_en: string | null
           guia_existencia: string | null
@@ -1621,6 +1658,7 @@ export type Database = {
           pena_tope: string | null
           preventa_lista_en: string | null
           regla_no_liquidada: string | null
+          regreso_pendiente_desde: string | null
           requiere_reembolso: boolean
           saldo_aplicado: number
           subtotal: number
@@ -1646,6 +1684,7 @@ export type Database = {
           envio_costo?: number
           es_invitado?: boolean
           estado?: Database["public"]["Enums"]["estado_pedido"]
+          existencia_entregada_en?: string | null
           existencia_enviada_en?: string | null
           existencia_lista_envio_en?: string | null
           guia_existencia?: string | null
@@ -1658,6 +1697,7 @@ export type Database = {
           pena_tope?: string | null
           preventa_lista_en?: string | null
           regla_no_liquidada?: string | null
+          regreso_pendiente_desde?: string | null
           requiere_reembolso?: boolean
           saldo_aplicado?: number
           subtotal?: number
@@ -1683,6 +1723,7 @@ export type Database = {
           envio_costo?: number
           es_invitado?: boolean
           estado?: Database["public"]["Enums"]["estado_pedido"]
+          existencia_entregada_en?: string | null
           existencia_enviada_en?: string | null
           existencia_lista_envio_en?: string | null
           guia_existencia?: string | null
@@ -1695,6 +1736,7 @@ export type Database = {
           pena_tope?: string | null
           preventa_lista_en?: string | null
           regla_no_liquidada?: string | null
+          regreso_pendiente_desde?: string | null
           requiere_reembolso?: boolean
           saldo_aplicado?: number
           subtotal?: number
@@ -2052,18 +2094,21 @@ export type Database = {
       suscriptores: {
         Row: {
           activo: boolean
+          baja_token: string
           creado_en: string
           email: string
           id: string
         }
         Insert: {
           activo?: boolean
+          baja_token?: string
           creado_en?: string
           email: string
           id?: string
         }
         Update: {
           activo?: boolean
+          baja_token?: string
           creado_en?: string
           email?: string
           id?: string
@@ -2175,6 +2220,7 @@ export type Database = {
     Views: {
       v_pagos_esperando: {
         Row: {
+          clienta_escribio_en: string | null
           concepto: string | null
           destinatario: string | null
           email: string | null
@@ -2188,6 +2234,7 @@ export type Database = {
           pedido_id: string | null
           recordatorio_en: string | null
           rondas_rechazadas: number | null
+          sin_subida: boolean | null
           telefono: string | null
           tipo: Database["public"]["Enums"]["metodo_pago"] | null
           total: number | null
@@ -2346,6 +2393,7 @@ export type Database = {
           envio_costo: number
           es_invitado: boolean
           estado: Database["public"]["Enums"]["estado_pedido"]
+          existencia_entregada_en: string | null
           existencia_enviada_en: string | null
           existencia_lista_envio_en: string | null
           guia_existencia: string | null
@@ -2358,6 +2406,7 @@ export type Database = {
           pena_tope: string | null
           preventa_lista_en: string | null
           regla_no_liquidada: string | null
+          regreso_pendiente_desde: string | null
           requiere_reembolso: boolean
           saldo_aplicado: number
           subtotal: number
@@ -2681,6 +2730,7 @@ export type Database = {
         Returns: Json
       }
       baja_avisame: { Args: { p_token: string }; Returns: boolean }
+      baja_boletin: { Args: { p_token: string }; Returns: boolean }
       buscar_catalogo: { Args: { p_filtros: Json }; Returns: Json }
       cambiar_fecha_estimada: {
         Args: { p_fecha: string; p_nota?: string; p_producto_id: string }
@@ -2699,6 +2749,7 @@ export type Database = {
           p_constancia?: Json
           p_destino?: string
           p_motivo: string
+          p_nota_interna?: string
           p_pedido_id: string
         }
         Returns: Json
@@ -2737,6 +2788,19 @@ export type Database = {
         }
         Returns: Json
       }
+      cancelar_solo_preventa_panel: {
+        Args: {
+          p_avisado_en: string
+          p_fecha_transferencia?: string
+          p_monto_recibido?: number
+          p_nota: string
+          p_origen: string
+          p_pedido_id: string
+          p_referencia?: string
+          p_telefono_coincide: boolean
+        }
+        Returns: Json
+      }
       canjear_codigo: {
         Args: { p_codigo: string; p_numero: string }
         Returns: Json
@@ -2772,6 +2836,10 @@ export type Database = {
         Returns: Json
       }
       crear_pedido: { Args: { payload: Json }; Returns: Json }
+      dar_plazo_nuevo_preventa: {
+        Args: { p_causa: string; p_nota: string; p_pedido_id: string }
+        Returns: Json
+      }
       demanda_avisame: {
         Args: never
         Returns: {
@@ -2880,6 +2948,10 @@ export type Database = {
         Args: { p_codigo_id: string; p_ok: boolean }
         Returns: undefined
       }
+      marcar_existencia_entregada: {
+        Args: { p_pedido_id: string }
+        Returns: Json
+      }
       marcar_preventa_lista: { Args: { p_pedido_id: string }; Returns: Json }
       mi_pedido: {
         Args: { p_auth_uid: string; p_numero: string; p_token: string }
@@ -2907,9 +2979,24 @@ export type Database = {
       }
       panel_fila_preventa: { Args: { p_producto_id: string }; Returns: Json }
       panel_preventas: { Args: { p_producto_id?: string }; Returns: Json }
+      paquetes_por_volver: {
+        Args: never
+        Returns: {
+          cancelado_en: string
+          guia: string
+          numero: string
+          pedido_id: string
+          piezas: number
+          regreso_pendiente_desde: string
+        }[]
+      }
       pedir_envio_existencia: {
         Args: { p_auth_uid: string; p_numero: string; p_token: string }
         Returns: Json
+      }
+      pendientes_aviso_privacidad: {
+        Args: { p_respaldo_con_datos?: boolean }
+        Returns: string[]
       }
       preventa_resumen: {
         Args: { p_producto_ids: string[] }
@@ -2959,6 +3046,18 @@ export type Database = {
         }
         Returns: Json
       }
+      recibir_devolucion_con_descuento: {
+        Args: {
+          p_descuento: number
+          p_devolucion_id: string
+          p_fotos: string[]
+          p_motivo: string
+          p_nota: string
+          p_punto_entrega?: string
+          p_reingresar?: boolean
+        }
+        Returns: Json
+      }
       reclamar_credito_pendiente: {
         Args: {
           p_auth_uid: string
@@ -2980,8 +3079,19 @@ export type Database = {
         Args: { p_aviso_id: number; p_token_hash: string }
         Returns: Json
       }
-      registrar_bonificacion: {
-        Args: { p_compensacion_id: string; p_monto: number; p_nota: string }
+      registrar_bonificacion_pedido: {
+        Args: {
+          p_item_ids?: string[]
+          p_monto: number
+          p_nota: string
+          p_pedido_id: string
+          p_reclamado_en: string
+          p_supuesto: string
+        }
+        Returns: Json
+      }
+      registrar_clienta_escribio: {
+        Args: { p_escribio_en: string; p_nota: string; p_pago_id: string }
         Returns: Json
       }
       registrar_compensacion_manual: {
@@ -3017,7 +3127,7 @@ export type Database = {
           p_pedido_id: string
           p_tipo: string
         }
-        Returns: string
+        Returns: Json
       }
       registrar_eleccion_compensacion: {
         Args: {
@@ -3048,6 +3158,10 @@ export type Database = {
         Returns: Json
       }
       registrar_pago_efectivo: { Args: { p_pedido_id: string }; Returns: Json }
+      registrar_regreso_paquete: {
+        Args: { p_nota: string; p_pedido_id: string; p_volvio: boolean }
+        Returns: Json
+      }
       repartir_fila: {
         Args: {
           p_esperar?: boolean
@@ -3060,6 +3174,15 @@ export type Database = {
       reponer_credito_pedido: {
         Args: { p_pedido_id: string }
         Returns: undefined
+      }
+      reponer_pieza: {
+        Args: {
+          p_devolucion_id: string
+          p_guia?: string
+          p_paqueteria?: string
+          p_piezas?: Json
+        }
+        Returns: Json
       }
       resumen_diario_tienda: { Args: never; Returns: number }
       revertir_pago_externo: {
@@ -3107,6 +3230,7 @@ export type Database = {
         }
         Returns: Json
       }
+      soy_personal: { Args: never; Returns: boolean }
       subidas_huerfanas: {
         Args: { p_dias?: number; p_tope?: number }
         Returns: Json

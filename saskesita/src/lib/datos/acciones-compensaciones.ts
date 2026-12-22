@@ -9,7 +9,7 @@ import {
   type MimeComprobante,
 } from "@/lib/archivos/firma-archivo";
 import { capturarError } from "@/lib/observabilidad";
-import type { OpcionCompensacion } from "@/lib/reembolsos/presentacion";
+import type { OpcionCompensacion, SupuestoBonificacion } from "@/lib/reembolsos/presentacion";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -23,6 +23,13 @@ import { avisarDespues, esPersonal, fallo, resolverRpc, type ResultadoPanel } fr
  */
 
 export type CausaManual = "defecto" | "paqueteria" | "cancelacion_con_pago";
+
+/**
+ * B4-bis T17: AVISO_FUTURO dicho para «Registrar bonificación». Aquí solo llega con una fecha que no ha
+ * llegado: sin fecha (o con una que no es fecha) la acción responde CONSTANCIA_REQUERIDA antes de la BD.
+ */
+const AVISO_FUTURO_BONIFICACION =
+  "La fecha y hora en que la clienta pidió la bonificación no pueden ser posteriores a este momento.";
 
 // <compensación>/<uuid>.<ext>: la forma que arma prepararComprobanteReembolsoAction y que
 // acepta la RPC (que además admite jpeg; el navegador solo genera jpg).
@@ -41,6 +48,30 @@ async function borrarComprobante(bucket: Bucket, ruta: string, compensacionId: s
   if (error) capturarError("panel.reembolso.comprobante.borrar", error, { compensacionId });
 }
 
+/** ¿La compensación ya es saldo a favor (la clienta cambió con el panel abierto)? */
+async function yaEsSaldo(supabase: Awaited<ReturnType<typeof createClient>>, compensacionId: string): Promise<boolean> {
+  const { data } = await supabase
+    .from("compensaciones")
+    .select("estado")
+    .eq("id", compensacionId)
+    .maybeSingle<{ estado: string }>();
+  return data?.estado === "credito_emitido" || data?.estado === "credito_pendiente_cuenta";
+}
+
+/**
+ * B4 T7 (C/H4; T&C 10.7): con el panel abierto, la clienta pudo cambiar a saldo a favor. La RPC solo
+ * dice OPCION_NO_DISPONIBLE (sin SQL nuevo); si la compensación ya es saldo a favor, se dice claro
+ * que no se transfiera ni se entregue el efectivo.
+ */
+async function siCambioASaldo(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  compensacionId: string,
+  r: ResultadoPanel,
+): Promise<ResultadoPanel> {
+  if (r.ok || r.codigo !== "OPCION_NO_DISPONIBLE") return r;
+  return (await yaEsSaldo(supabase, compensacionId)) ? fallo("CAMBIO_A_SALDO") : r;
+}
+
 export async function verClabeAction(
   compensacionId: string,
 ): Promise<ResultadoPanel<{ clabe: string; titular: string | null; banco: string | null }>> {
@@ -53,8 +84,9 @@ export async function verClabeAction(
     .eq("compensacion_id", compensacionId)
     .maybeSingle<{ clabe: string | null; titular: string | null; banco: string | null }>();
   if (error) return fallo("ERROR_DESCONOCIDO");
-  // Sin fila o purgada (3f la borra 60 días después de transferir).
-  if (!data?.clabe) return fallo("CLABE_INVALIDA");
+  // Sin fila o purgada (3f la borra 60 días después de transferir). B4-bis T17: si la clienta cambió
+  // a saldo a favor con el panel abierto, la CLABE se borró por eso; se dice claro (CAMBIO_A_SALDO).
+  if (!data?.clabe) return fallo((await yaEsSaldo(supabase, compensacionId)) ? "CAMBIO_A_SALDO" : "CLABE_INVALIDA");
   return { ok: true, datos: { clabe: data.clabe, titular: data.titular, banco: data.banco } };
 }
 
@@ -152,13 +184,17 @@ export async function marcarTransferidaAction(e: {
       return fallo("ARCHIVO_INVALIDO");
     }
   }
-  const r = resolverRpc(
-    await supabase.rpc("marcar_compensacion_transferida", {
-      p_id: e.compensacionId,
-      p_referencia: e.referencia.trim(),
-      p_ruta: e.ruta ?? NULO,
-      p_medio: e.medio ?? "transferencia",
-    }),
+  const r = await siCambioASaldo(
+    supabase,
+    e.compensacionId,
+    resolverRpc(
+      await supabase.rpc("marcar_compensacion_transferida", {
+        p_id: e.compensacionId,
+        p_referencia: e.referencia.trim(),
+        p_ruta: e.ruta ?? NULO,
+        p_medio: e.medio ?? "transferencia",
+      }),
+    ),
   );
   // Que no quede un comprobante huérfano si la BD no aceptó la transferencia.
   if (!r.ok && e.ruta && bucket) await borrarComprobante(bucket, e.ruta, e.compensacionId);
@@ -176,16 +212,20 @@ export async function marcarEfectivoAction(e: {
 }): Promise<ResultadoPanel> {
   await exigirMismoOrigen();
   const supabase = await createClient();
-  const r = resolverRpc(
-    await supabase.rpc("marcar_compensacion_transferida", {
-      p_id: e.compensacionId,
-      p_referencia: NULO,
-      p_ruta: NULO,
-      p_medio: "efectivo",
-      p_entregado_en: e.entregadoEn,
-      p_punto_entrega: e.puntoEntrega,
-      p_nota: e.nota.trim(),
-    }),
+  const r = await siCambioASaldo(
+    supabase,
+    e.compensacionId,
+    resolverRpc(
+      await supabase.rpc("marcar_compensacion_transferida", {
+        p_id: e.compensacionId,
+        p_referencia: NULO,
+        p_ruta: NULO,
+        p_medio: "efectivo",
+        p_entregado_en: e.entregadoEn,
+        p_punto_entrega: e.puntoEntrega,
+        p_nota: e.nota.trim(),
+      }),
+    ),
   );
   if (r.ok) avisarDespues(e.pedidoId);
   return r;
@@ -220,24 +260,51 @@ export async function cancelarCompensacionAction(e: {
   return r;
 }
 
-/** A.4: bonificación adicional, fuera de la bolsa. */
-export async function registrarBonificacionAction(e: {
-  compensacionId: string;
+/**
+ * Lo que responde registrar_bonificacion_pedido. Con `ya_registrada` (ese reclamo ya estaba:
+ * mismo supuesto, fecha y hora), `monto` y `base` son los de la que ya estaba (B4-bis T16).
+ */
+export interface BonificacionRegistrada {
+  ok: true;
+  ya_registrada: boolean;
+  compensacion_id: string;
+  monto?: number;
+  base?: number;
+}
+
+/**
+ * B4 T9 (C/H5; T&C 9.4 y 13.2, LFPC 92 y 92 Ter, D8): la bonificación que la clienta pidió, como un
+ * pago aparte (0048 §5.3). La BD revisa el rol (administradora), el supuesto, el rango (20 % a 100 %
+ * de lo pagado o de las piezas) y la fecha; aquí solo se descarta lo que no puede ser. Sin caché que
+ * invalidar (R10): no toca el catálogo.
+ */
+export async function registrarBonificacionPedidoAction(e: {
   pedidoId: string;
+  supuesto: SupuestoBonificacion;
   monto: number;
+  /** Cuándo la pidió la clienta (ISO): desde ahí corren los 3 días hábiles y los 15 días. */
+  reclamadoEn: string;
   nota: string;
-}): Promise<ResultadoPanel> {
+  /** Vacío: todo el pedido. Un id por pieza: el repetido es otra pieza del mismo renglón (B4-bis T16). */
+  itemIds: string[];
+}): Promise<ResultadoPanel<BonificacionRegistrada>> {
   await exigirMismoOrigen();
-  if (!Number.isFinite(e.monto) || e.monto <= 0) return fallo("MONTO_INSUFICIENTE");
+  if (!Number.isFinite(e.monto) || e.monto <= 0) return fallo("BONIFICACION_FUERA_DE_RANGO");
+  if (!e.reclamadoEn || Number.isNaN(Date.parse(e.reclamadoEn))) return fallo("CONSTANCIA_REQUERIDA");
   const supabase = await createClient();
-  const r = resolverRpc(
-    await supabase.rpc("registrar_bonificacion", {
-      p_compensacion_id: e.compensacionId,
+  const r = resolverRpc<BonificacionRegistrada>(
+    await supabase.rpc("registrar_bonificacion_pedido", {
+      p_pedido_id: e.pedidoId,
+      p_supuesto: e.supuesto,
       p_monto: Math.round(e.monto * 100) / 100,
+      p_reclamado_en: e.reclamadoEn,
       p_nota: e.nota.trim(),
+      p_item_ids: e.itemIds.length > 0 ? e.itemIds : (null as unknown as string[]),
     }),
   );
   if (r.ok) avisarDespues(e.pedidoId);
+  // B4-bis T17 (n.º 6): en este formulario la fecha es «Fecha y hora en que la pidió».
+  if (!r.ok && r.codigo === "AVISO_FUTURO") return { ...r, error: AVISO_FUTURO_BONIFICACION };
   return r;
 }
 
@@ -277,23 +344,6 @@ export async function confirmarOfertasRetrasoAction(ids: string[]): Promise<Resu
   const r = resolverRpc<number>(await supabase.rpc("confirmar_ofertas_retraso", { p_ids: ids }));
   if (r.ok) avisarDespues();
   return r;
-}
-
-export async function descartarOfertaRetrasoAction(e: {
-  compensacionId: string;
-  pedidoId: string;
-  motivo: "ya_llego" | "si_viene_con_fecha";
-  nota: string;
-}): Promise<ResultadoPanel> {
-  await exigirMismoOrigen();
-  const supabase = await createClient();
-  return resolverRpc(
-    await supabase.rpc("descartar_oferta_retraso", {
-      p_id: e.compensacionId,
-      p_motivo: e.motivo,
-      p_nota: e.nota.trim(),
-    }),
-  );
 }
 
 /**

@@ -19,10 +19,9 @@
  * Limpia TODO lo suyo por `MARCA` al terminar.
  */
 import "./helpers/setup-ws";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import type { Browser } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import {
@@ -32,23 +31,23 @@ import {
   limpiarTodo,
 } from "./helpers/siembra";
 import { conComprobante } from "./helpers/pedido-confiable";
-import { aprobarEnTarjeta, rechazarEnTarjeta, tarjetaDe } from "./helpers/panel-cobro";
+import {
+  aprobarEnTarjeta,
+  ESTADO_SESION,
+  HAY_SESION_ADMIN,
+  rechazarEnTarjeta,
+  tarjetaDe,
+} from "./helpers/panel-cobro";
+import { esperarRecarga } from "./helpers/recarga-panel";
 
 const CLAVE_CARRITO = "saskesita_carrito_v1";
 const CLAVE_COOKIES = "saskesita_cookies_v1";
-
-// Sesión de administradora guardada por `auth.setup.ts` (mismo archivo que usa
-// el proyecto `admin` en playwright.config.ts).
-const SESION_ADMIN = "tests/.auth/admin.json";
-const HAY_SESION_ADMIN = existsSync(resolve(process.cwd(), SESION_ADMIN));
 
 // El proyecto `dinero` no define storageState: la cargamos aquí. Si el archivo
 // no existe, usamos un estado VACÍO para que Playwright no truene al crear el
 // contexto (los tests igualmente se saltan más abajo).
 test.use({
-  storageState: HAY_SESION_ADMIN
-    ? SESION_ADMIN
-    : { cookies: [], origins: [] },
+  storageState: ESTADO_SESION,
 });
 
 /** Construye un artículo de carrito (forma de `ArticuloCarrito`). */
@@ -116,6 +115,7 @@ async function crearPedidoPublico(
       .getByRole("radio", { name: /Transferencia manual/ })
       .check({ force: true });
 
+    await marcarCasillasLegales(pagina);
     await pagina.getByRole("button", { name: /Confirmar pedido/ }).click();
     await pagina.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
 
@@ -215,19 +215,22 @@ test.describe("E2E · operación admin del pedido (aprueba/rechaza y envía)", (
     // Transición rápida: pagado → en preparación. Con la recarga dura del
     // workaround del bug vercel/next.js#86055 el toast "Estado actualizado" ya
     // no alcanza a verse: verificamos la insignia tras la recarga, reintentando
-    // por si el click cae antes de la hidratación.
-    await expect(async () => {
-      const insignia = page
-        .locator("header")
-        .getByText("En preparación", { exact: true });
-      if ((await insignia.count()) === 0) {
-        await page
-          .getByRole("button", { name: /En preparación/ })
-          .click({ timeout: 2_000 })
-          .catch(() => {});
-      }
-      await expect(insignia).toBeVisible({ timeout: 5_000 });
-    }).toPass({ timeout: 30_000 });
+    // por si el click cae antes de la hidratación. Y se espera el `load` de esa
+    // recarga: la insignia ya sale en el HTML, antes de que la página hidrate.
+    await esperarRecarga(page, () =>
+      expect(async () => {
+        const insignia = page
+          .locator("header")
+          .getByText("En preparación", { exact: true });
+        if ((await insignia.count()) === 0) {
+          await page
+            .getByRole("button", { name: /En preparación/ })
+            .click({ timeout: 2_000 })
+            .catch(() => {});
+        }
+        await expect(insignia).toBeVisible({ timeout: 5_000 });
+      }).toPass({ timeout: 30_000 }),
+    );
     const enPreparacion = await pedidoPorNumero(numero);
     expect(enPreparacion!.estado).toBe("en_preparacion");
 
@@ -236,16 +239,16 @@ test.describe("E2E · operación admin del pedido (aprueba/rechaza y envía)", (
     const acciones = page.locator("section").filter({
       has: page.getByRole("heading", { name: "Acciones", exact: true }),
     });
-    await acciones.getByRole("button", { name: /Estafeta/ }).click();
-    await acciones.getByPlaceholder(/Número de guía/).fill(guia);
-    // Igual que arriba: la recarga dura sustituye al toast "Envío registrado";
-    // si el click se pierde pre-hidratación, el formulario conserva los datos
-    // y el reintento vuelve a enviarlo.
+    // Igual que arriba: la recarga dura sustituye al toast "Envío registrado".
+    // Se repite entero en cada intento: un clic en «Estafeta» o la guía escrita
+    // antes de hidratar se pierden (React borraría la guía).
     await expect(async () => {
       const insignia = page
         .locator("header")
         .getByText("Enviado", { exact: true });
       if ((await insignia.count()) === 0) {
+        await acciones.getByRole("button", { name: /Estafeta/ }).click({ timeout: 2_000 });
+        await acciones.getByPlaceholder(/Número de guía/).fill(guia, { timeout: 2_000 });
         await acciones
           .getByRole("button", { name: /Marcar como enviado/ })
           .click({ timeout: 2_000 })

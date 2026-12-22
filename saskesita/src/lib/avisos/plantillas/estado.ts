@@ -1,6 +1,17 @@
 import { nombrePaqueteria, rastreadorDe } from "@/lib/rastreo";
 import type { Paqueteria } from "@/types/database";
-import { mesAnio, num, pesos, sinVacios, type Plantilla, type Render } from "./componer";
+import {
+  BONIFICACION_33,
+  conBonificacion,
+  lineasDevolucion,
+  lineasSaldoDevuelto,
+  mesAnio,
+  num,
+  pesos,
+  sinVacios,
+  type Plantilla,
+  type Render,
+} from "./componer";
 
 function guia(r: Render, numero = r.pedido?.guia ?? null): [string, string][] {
   const p = r.pedido;
@@ -98,14 +109,37 @@ export const entregado_contra_entrega: Plantilla = (r) => ({
   ],
 });
 
-export const cancelado: Plantilla = (r) => ({
-  asunto: `Cancelamos tu pedido ${num(r)}`,
-  titulo: "Tu pedido se canceló",
-  parrafos: sinVacios([
-    r.pedido?.motivo_cancelacion && `Motivo: ${r.pedido.motivo_cancelacion}`,
-    "Si ya habías pagado, te escribimos para que elijas cómo recibir tu dinero: reembolso por transferencia o saldo a favor. Una cancelación nuestra nunca te cuesta.",
-  ]),
-});
+const NADA_PAGADO_CONTRA_ENTREGA = "No habías pagado nada, así que no hay nada que devolver.";
+/** T&C 8.3, sin parafrasear. */
+const TRANSFERENCIA_SIN_COMPROBANTE =
+  "Si ya nos transferiste pero no habías subido tu comprobante, súbelo en «Mi pedido» o escríbenos, y te lo devolvemos.";
+
+/**
+ * B4 T13 (C/H9, C/H10): dice lo que se devuelve con las opciones reales de cada compensación que
+ * nació con la cancelación (también «en efectivo») y el saldo a favor que volvió, con su vigencia.
+ * Sin nada de eso no inventa opciones: por transferencia recuerda la 8.3 (un pago sin comprobante
+ * también se devuelve); contra entrega sin cobro, no había pagado nada.
+ */
+export const cancelado: Plantilla = (r) => {
+  const dinero = [...lineasDevolucion(r), ...lineasSaldoDevuelto(r)];
+  // B7 T3 (revisión; T&C 9.4, Política 3.3, C/H17): el saldo a favor de una invitada
+  // (credito_pendiente_cuenta) no tiene otro correo al cancelar (su compensacion_ofrecida la descarta
+  // la premisa, 0047 §6; credito_emitido sale hasta que lo reclama): aquí va la línea de la
+  // bonificación que en los otros destinos lleva su propio correo.
+  const bonificacion = r.compensaciones.some((c) => c.estado === "credito_pendiente_cuenta" && conBonificacion(r, c));
+  return {
+    asunto: `Cancelamos tu pedido ${num(r)}`,
+    titulo: "Tu pedido se canceló",
+    parrafos: sinVacios([
+      r.pedido?.motivo_cancelacion && `Motivo: ${r.pedido.motivo_cancelacion}`,
+      ...(dinero.length
+        ? dinero
+        : [r.pedido?.metodo_pago === "contra_entrega" ? NADA_PAGADO_CONTRA_ENTREGA : TRANSFERENCIA_SIN_COMPROBANTE]),
+      "Una cancelación nuestra nunca te cuesta.",
+      bonificacion && BONIFICACION_33,
+    ]),
+  };
+};
 
 /** Borrador legal §3.8, «Enviado». */
 export const existencia_enviada: Plantilla = (r) => ({

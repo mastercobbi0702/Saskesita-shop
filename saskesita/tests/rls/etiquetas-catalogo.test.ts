@@ -120,7 +120,7 @@ describe.skipIf(!HAY_DB)("RLS · fabricantes y series (M1)", () => {
     expect(del.data).toHaveLength(1);
   });
 
-  it("RLS activa, cuatro políticas y anon sin privilegios de escritura", async () => {
+  it("RLS activa, seis políticas (la 0045 agrega la escritura de la administradora) y anon sin privilegios de escritura", async () => {
     const pg = new Client({ connectionString: DB_URL });
     await pg.connect();
     try {
@@ -138,8 +138,10 @@ describe.skipIf(!HAY_DB)("RLS · fabricantes y series (M1)", () => {
       );
       expect(pol.rows.map((r) => r.policyname)).toEqual([
         "fabricantes_admin_all",
+        "fabricantes_escribe_administradora",
         "fabricantes_select_publico",
         "franquicias_admin_all",
+        "franquicias_escribe_administradora",
         "franquicias_select_publico",
       ]);
       const priv = await pg.query(

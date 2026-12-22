@@ -1,10 +1,11 @@
 /**
  * Helpers de los e2e de «Reembolsos y créditos» (3j): siembran por RPC lo que
  * dejaría el panel (pedido pagado y cancelado con compensación, elección por
- * WhatsApp, pedido entregado y propuesta de retraso). Sin vitest: los usa Playwright.
+ * WhatsApp, pedido entregado y propuesta de retraso). Sin vitest: los usa Playwright
+ * (y también `tests/integracion/cambiar-a-saldo.test.ts`, B4 T7).
  */
 import { MARCA } from "./entorno";
-import type { UsuarioPrueba } from "./clientes";
+import { admin, type UsuarioPrueba } from "./clientes";
 import { aprobarPorRpc } from "./panel-cobro";
 import { pedir, sql, type PedidoCreado } from "./pedido-y-pago";
 import { crearVariante } from "./siembra";
@@ -16,22 +17,31 @@ function correo(): string {
   return `${MARCA}-e2e3j-${n++}@saskesita.test`;
 }
 
-async function pagado(jefa: UsuarioPrueba, precio: number): Promise<PedidoCreado> {
+/** `clienta`: el pedido queda a su cuenta (crear_pedido como servidor con `auth_uid`); si no, de invitada. */
+async function pagado(jefa: UsuarioPrueba, precio: number, clienta?: UsuarioPrueba): Promise<PedidoCreado> {
   const v = await crearVariante({ precio, stock: 3 });
-  const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }], { email: correo(), cp: "39300" });
+  const items = [{ variante_id: v.varianteId, cantidad: 1 }];
+  const p = clienta
+    ? await pedir(items, { email: clienta.email, cp: "39300", sb: admin(), extra: { auth_uid: clienta.userId } })
+    : await pedir(items, { email: correo(), cp: "39300" });
   await aprobarPorRpc(jefa, p);
   return p;
 }
 
-/** Pedido pagado que la tienda cancela: compensación `cancelacion_con_pago` en `esperando_eleccion`. */
+/**
+ * Pedido pagado que la tienda cancela: compensación `cancelacion_con_pago` en `esperando_eleccion`.
+ * Con `clienta`, el pedido es de su cuenta (B4 T7: el saldo a favor se emite al momento).
+ */
 export async function compensacionEsperando(
   jefa: UsuarioPrueba,
   precio = 410,
+  clienta?: UsuarioPrueba,
 ): Promise<{ p: PedidoCreado; compensacionId: string }> {
-  const p = await pagado(jefa, precio);
+  const p = await pagado(jefa, precio, clienta);
   const r = await jefa.sb.rpc("cancelar_pedido_panel", {
     p_pedido_id: p.id,
-    p_motivo: "Se dañó en bodega (e2e 3j)",
+    // CAUSA_PRUEBA de compensaciones.ts (B4 T3); aquí no se importa porque ese archivo trae vitest.
+    p_motivo: "danada_antes_envio",
     p_destino: "ofrecer_eleccion",
   });
   const id = (r.data as { compensacion_id?: string } | null)?.compensacion_id;
@@ -62,8 +72,12 @@ export async function aPorTransferir(jefa: UsuarioPrueba, compensacionId: string
 export async function pedidoEntregado(jefa: UsuarioPrueba, precio = 380): Promise<PedidoCreado> {
   const p = await pagado(jefa, precio);
   await sql("update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-3J' where id = $1", [p.id]);
+  // La compra fue un mes antes de la entrega: lo que la dueña registra después (la hora del mensaje
+  // o del reclamo) no puede ser anterior a ella (B7-ter T1, D-a).
   await sql(
-    "update public.pedidos set estado = 'entregado', entregado_en = now() - interval '1 hour' where id = $1",
+    `update public.pedidos
+        set estado = 'entregado', entregado_en = now() - interval '1 hour', creado_en = now() - interval '30 days'
+      where id = $1`,
     [p.id],
   );
   return p;

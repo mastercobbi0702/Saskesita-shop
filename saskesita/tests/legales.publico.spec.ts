@@ -1,4 +1,6 @@
 import { test, expect } from "./fixtures";
+import { TIENDA_ENCENDIDA } from "./helpers/entorno";
+import { consultaPg } from "./helpers/pedido-confiable";
 
 /**
  * Páginas legales (`/legal/*`) y de contacto (`/contacto`), sin sesión.
@@ -6,7 +8,14 @@ import { test, expect } from "./fixtures";
  * Verifica que cada página responde 200 con su `<h1>` y su contenido clave
  * (en el aviso de privacidad, los correos de privacidad y de derechos ARCO),
  * y que los enlaces del footer llevan a ellas de verdad. No crea datos.
+ *
+ * Con toda la suite encendida (`TIENDA_ENCENDIDA=1`, B7 T2) los Términos son la versión
+ * publicada y Devoluciones es la política fase 3 (legales-fase3.encendido.spec.ts la revisa
+ * entera); aquí se afirma lo equivalente.
  */
+
+/** El h1 de /legal/devoluciones: la política fase 3 con la tienda encendida. */
+const H1_DEVOLUCIONES = TIENDA_ENCENDIDA ? "Cancelaciones, devoluciones y reembolsos" : "Devoluciones y Garantía";
 
 // Correos oficiales del Aviso de Privacidad (texto legal del cliente).
 const EMAIL_PRIVACIDAD = "administrador@saskesitashop.com.mx";
@@ -23,6 +32,16 @@ test.describe("Páginas legales y contacto", () => {
       page.getByRole("heading", { level: 1, name: "Términos y Condiciones" }),
     ).toBeVisible();
 
+    if (TIENDA_ENCENDIDA) {
+      // La versión vigente de terminos_versiones (la misma que acepta el checkout).
+      const [vigente] = await consultaPg<{ texto: string }>(
+        `select texto from public.terminos_versiones
+          order by publicado_en desc, string_to_array(version, '.')::int[] desc limit 1`,
+      );
+      const inicio = vigente.texto.split("\n")[0].trim().slice(0, 40);
+      await expect(page.getByRole("main").getByText(inicio).first()).toBeVisible();
+      return;
+    }
     // Apartados clave del texto oficial.
     await expect(
       page.getByRole("heading", { name: "A) Preventas" }),
@@ -41,6 +60,16 @@ test.describe("Páginas legales y contacto", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Aviso de Privacidad" }),
     ).toBeVisible();
+    if (TIENDA_ENCENDIDA) {
+      // Encendida, la tienda publica el Aviso de privacidad nuevo (`legal_aviso_privacidad`; la
+      // compuerta aviso_privacidad del activar lo exige).
+      const [aviso] = await consultaPg<{ contenido: string }>(
+        "select valor ->> 'contenido' as contenido from public.configuracion where clave = 'legal_aviso_privacidad'",
+      );
+      const inicio = aviso.contenido.split("\n")[0].trim().slice(0, 40);
+      await expect(page.getByRole("main").getByText(inicio).first()).toBeVisible();
+      return;
+    }
 
     // Sección de derechos ARCO con su correo y plazo de respuesta.
     await expect(
@@ -70,8 +99,14 @@ test.describe("Páginas legales y contacto", () => {
     expect(respuesta?.status()).toBe(200);
 
     await expect(
-      page.getByRole("heading", { level: 1, name: "Devoluciones y Garantía" }),
+      page.getByRole("heading", { level: 1, name: H1_DEVOLUCIONES }),
     ).toBeVisible();
+    if (TIENDA_ENCENDIDA) {
+      await expect(
+        page.getByRole("heading", { name: "Resumen: qué pasa con tu dinero" }),
+      ).toBeVisible();
+      return;
+    }
 
     await expect(
       page.getByRole("heading", { name: "1. Garantía de los artículos" }),
@@ -124,7 +159,8 @@ test.describe("Enlaces del footer hacia legales y contacto", () => {
   }) => {
     await page
       .getByRole("contentinfo")
-      .getByRole("link", { name: "Aviso de Privacidad" })
+      // `exact`: con la tienda encendida el formulario del boletín también enlaza al aviso.
+      .getByRole("link", { name: "Aviso de Privacidad", exact: true })
       .click();
 
     await expect(page).toHaveURL(/\/legal\/aviso-privacidad$/);
@@ -155,7 +191,7 @@ test.describe("Enlaces del footer hacia legales y contacto", () => {
 
     await expect(page).toHaveURL(/\/legal\/devoluciones$/);
     await expect(
-      page.getByRole("heading", { level: 1, name: "Devoluciones y Garantía" }),
+      page.getByRole("heading", { level: 1, name: H1_DEVOLUCIONES }),
     ).toBeVisible();
   });
 

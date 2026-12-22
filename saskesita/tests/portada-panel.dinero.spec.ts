@@ -9,6 +9,7 @@ import "./helpers/setup-ws";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
+import { tomarCandado } from "./helpers/candado";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
@@ -24,7 +25,13 @@ test.describe("E2E · Portada del panel", () => {
   let destacadoPrevio: string | null = null;
   const serie = { nombre: `${MARCA} Serie portada`, slug: `${MARCA}-serie-portada` };
 
+  let soltar: (() => Promise<void>) | undefined;
+
   test.beforeAll(async () => {
+    // B7: portada.dinero.spec.ts también cambia el destacado y corre en otro worker: se espera a
+    // que lo devuelva (tests/helpers/candado.ts). Sus dos pruebas tardan hasta 4 minutos.
+    test.setTimeout(300_000);
+    soltar = await tomarCandado("destacado_portada");
     const a = admin();
     portadaPrevia = (await a.from("configuracion").select("valor").eq("clave", "portada").maybeSingle()).data;
     destacadoPrevio =
@@ -35,16 +42,20 @@ test.describe("E2E · Portada del panel", () => {
 
   test.afterAll(async () => {
     // Red de seguridad: la prueba ya deja todo como estaba desde el panel.
-    const a = admin();
-    if (portadaPrevia) {
-      await a.from("configuracion").upsert({ clave: "portada", valor: portadaPrevia.valor }, { onConflict: "clave" });
-    } else {
-      await a.from("configuracion").delete().eq("clave", "portada");
+    try {
+      const a = admin();
+      if (portadaPrevia) {
+        await a.from("configuracion").upsert({ clave: "portada", valor: portadaPrevia.valor }, { onConflict: "clave" });
+      } else {
+        await a.from("configuracion").delete().eq("clave", "portada");
+      }
+      await a.from("productos").update({ destacado_portada: false }).eq("destacado_portada", true);
+      if (destacadoPrevio) await a.from("productos").update({ destacado_portada: true }).eq("id", destacadoPrevio);
+      await a.from("franquicias").delete().eq("slug", serie.slug);
+      await limpiarTodo();
+    } finally {
+      await soltar?.();
     }
-    await a.from("productos").update({ destacado_portada: false }).eq("destacado_portada", true);
-    if (destacadoPrevio) await a.from("productos").update({ destacado_portada: true }).eq("id", destacadoPrevio);
-    await a.from("franquicias").delete().eq("slug", serie.slug);
-    await limpiarTodo();
   });
 
   test("marquesina, destacado y series", async ({ page }) => {

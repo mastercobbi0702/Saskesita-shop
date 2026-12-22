@@ -9,6 +9,7 @@ import { pesos } from "@/lib/formato";
 import { presentacionEstado } from "@/lib/mi-pedido/estado-pedido";
 import { lineaDeTiempo } from "@/lib/mi-pedido/linea-tiempo";
 import { momentoDePaso } from "@/lib/mi-pedido/momento";
+import { faltanteDe, porPagarAhora } from "@/lib/mi-pedido/reglas";
 import type { MiPedido } from "@/lib/mi-pedido/tipos";
 import { fechaDia, mesAnio } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
@@ -50,8 +51,12 @@ export function VistaMiPedido({
   const saldoPreventa = mi.renglones
     .filter((r) => r.es_preventa && !r.cancelado_en)
     .reduce((a, r) => a + r.saldo_monto, 0);
+  // B3-bis T23: con el saldo ya por liquidar (el pago vigente es el saldo), no es «posterior»: va
+  // en «Por pagar ahora» (y en «¡Llegó! Liquida…»); repetirlo aquí lo contaría dos veces.
   const preventaPorLiquidar =
-    saldoPreventa > 0 && ["pendiente_pago", "por_validar", "preventa_anticipo"].includes(mi.estado);
+    saldoPreventa > 0 &&
+    ["pendiente_pago", "por_validar", "preventa_anticipo"].includes(mi.estado) &&
+    mi.pago?.concepto !== "saldo";
   // `por_pagar_ahora` trae el monto del pago vigente también con el comprobante en
   // revisión y en contra entrega: ahí a la clienta no le falta pagar nada (F12).
   const faltaPagar =
@@ -60,6 +65,10 @@ export function VistaMiPedido({
     mi.estado !== "cancelado" &&
     mi.pago.ronda.length === 0 &&
     mi.pago.tipo !== "contra_entrega";
+  // B3-bis T23: con dinero de menos, lo que ya llegó y falta confirmar va en su renglón para que la
+  // suma cuadre: Total = Pagado + Recibido, por confirmar + Por pagar ahora (+ Saldo posterior).
+  const faltante = mi.pago ? faltanteDe(mi.pago) : 0;
+  const porConfirmar = faltaPagar && mi.pago && faltante > 0 ? mi.pago.monto - faltante : 0;
   const filas: [string, string][] = [
     ["Subtotal", pesos(t.subtotal)],
     ...(t.descuento > 0 ? [["Descuento", `−${pesos(t.descuento)}`] as [string, string]] : []),
@@ -173,10 +182,17 @@ export function VistaMiPedido({
               <dt className="text-gris">Pagado</dt>
               <dd className="font-serif text-tinta">{pesos(t.pagado)}</dd>
             </div>
+            {porConfirmar > 0 ? (
+              <div className="flex items-center justify-between py-1.5">
+                <dt className="text-gris">Recibido, por confirmar</dt>
+                <dd className="font-serif text-tinta">{pesos(porConfirmar)}</dd>
+              </div>
+            ) : null}
             {faltaPagar ? (
               <div className="flex items-center justify-between py-1.5">
                 <dt className="text-gris">Por pagar ahora</dt>
-                <dd className="font-serif text-tinta">{pesos(t.por_pagar_ahora)}</dd>
+                {/* B3-bis T22: con dinero de menos, lo mismo que pide «Lo que sigue» (solo lo que falta). */}
+                <dd className="font-serif text-tinta">{pesos(mi.pago ? porPagarAhora(mi.pago) : t.por_pagar_ahora)}</dd>
               </div>
             ) : null}
             <div className="mt-4 flex flex-wrap gap-x-1 border-t border-linea pt-3 text-[13px]">
@@ -212,7 +228,9 @@ export function VistaMiPedido({
         </section>
       </div>
 
-      {contexto === "enlace" ? <SeguridadEnlace numero={mi.numero} activo={config.pedidoConfiableActivo} /> : null}
+      {contexto === "enlace" ? (
+        <SeguridadEnlace numero={mi.numero} activo={config.pedidoConfiableActivo} porSesion={mi.por_sesion} />
+      ) : null}
 
       <PortalImpresion>
         <TicketCompra mi={mi} config={config} />

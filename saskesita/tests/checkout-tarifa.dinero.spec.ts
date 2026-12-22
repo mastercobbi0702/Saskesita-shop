@@ -6,6 +6,7 @@
 import "./helpers/setup-ws";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
@@ -61,8 +62,10 @@ test.describe("E2E · checkout: tarifa por piezas y anticipo elegido (3h)", () =
     );
     await page.goto("/checkout");
     await llenarDatos(page, `${MARCA}-tarifa4@saskesita.test`);
-    await expect(page.getByText("Envío (4 piezas, Estafeta)")).toBeVisible();
+    // `exact`: con la tienda encendida «Antes de confirmar» repite el envío con su monto (B7 T2).
+    await expect(page.getByText("Envío (4 piezas, Estafeta)", { exact: true })).toBeVisible();
 
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
     const p = await pedidoDeUrl(page);
     expect(Number(p.envio_costo)).toBe(esperado);
@@ -81,6 +84,7 @@ test.describe("E2E · checkout: tarifa por piezas y anticipo elegido (3h)", () =
     await page.getByRole("button", { name: "Pagar completo" }).click();
     await expect(page.getByLabel(/Anticipo de hoy/)).toHaveValue("1000");
 
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
     const p = await pedidoDeUrl(page);
     const renglon = (p.pedido_items as { anticipo_monto: number; saldo_monto: number }[])[0];

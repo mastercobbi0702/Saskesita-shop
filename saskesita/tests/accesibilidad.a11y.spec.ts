@@ -32,8 +32,13 @@ const RUTAS_PUBLICAS = [
   "/producto/figura-nendoroid-sakura",
   "/carrito",
   "/checkout",
+  // B2 T14: favoritos (vacía). Con avisos y datos, el gate de axe corre en
+  // favoritos-frescos y checkout-precios `.dinero.spec.ts`.
+  "/favoritos",
   "/contacto",
   "/login",
+  // B1 T7: el aviso de enlace vencido también pasa el gate.
+  "/login?error=auth",
   "/registro",
   // Contenido informativo/legal: también debe pasar el gate de axe.
   "/ayuda",

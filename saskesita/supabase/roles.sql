@@ -1,9 +1,16 @@
 -- Solo para la base LOCAL: la CLI lo corre antes de las migraciones en
--- `supabase start` y `supabase db reset`; `db push` no lo aplica (salvo con
--- `--include-roles`).
+-- `supabase db reset` y en el primer `supabase start` (base vacía); `db push`
+-- no lo aplica (salvo con `--include-roles`).
 --
 -- Desde la CLI v2.115 (y en la v3) la pila local ya no instala `pg_net`
 -- (solo con `[experimental.webhooks]`, que además activaría los webhooks en el
 -- proyecto remoto con `config push`). Producción sí lo tiene, igual que la
 -- 2.105 en local. Fuente: https://github.com/supabase/cli/issues/6943
+--
+-- Ojo: con la base ya creada, cada `supabase start` (también tras `supabase
+-- stop`) corre `drop extension if exists pg_net` y NO vuelve a correr este
+-- archivo (CLI v3.5.0, visto en el log del contenedor). Después de reiniciar la
+-- pila, `npx supabase db reset` o, sin borrar datos:
+--   psql "postgresql://postgres:postgres@127.0.0.1:54332/postgres" \
+--     -c "create extension if not exists pg_net schema extensions;"
 create extension if not exists pg_net schema extensions;

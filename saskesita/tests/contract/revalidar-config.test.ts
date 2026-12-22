@@ -29,4 +29,11 @@ describe("/api/cron/revalidar-config · contrato", () => {
     expect(res.status).toBe(200);
     expect(revalidateTagMock).toHaveBeenCalledWith("config", { expire: 0 });
   });
+  // B7 T2: los documentos legales (`legal_*` de configuracion) y la versión vigente de los Términos
+  // (terminos_versiones) se cachean con «legales». Un cambio por SQL (sembrar la suite encendida,
+  // un script del runbook) tampoco debe tardar una hora en verse.
+  it("autorizado → invalida también la etiqueta legales de inmediato", async () => {
+    expect((await GET(pedir("Bearer cron-secreto"))).status).toBe(200);
+    expect(revalidateTagMock).toHaveBeenCalledWith("legales", { expire: 0 });
+  });
 });

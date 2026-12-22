@@ -13,8 +13,9 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import { admin } from "./helpers/clientes";
-import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
 import type { Page } from "@playwright/test";
 
@@ -93,6 +94,7 @@ test.describe("E2E · compra de preventa con anticipo (crea pedido real)", () =>
     await page
       .getByRole("radio", { name: /Transferencia manual/ })
       .check({ force: true });
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
 
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
@@ -165,9 +167,12 @@ test.describe("E2E · compra de preventa con anticipo (crea pedido real)", () =>
       name: /Pago contra entrega/,
     });
     await expect(contraEntrega).toBeDisabled();
+    // Con la tienda encendida (B7 T2), el texto de docs/legal §4.1 (sin Mercado Pago en local).
     await expect(
       page.getByText(
-        "Las preventas se pagan por transferencia: tu anticipo aparta la pieza.",
+        TIENDA_ENCENDIDA
+          ? "Las preventas se apartan con anticipo por transferencia."
+          : "Las preventas se pagan por transferencia: tu anticipo aparta la pieza.",
       ),
     ).toBeVisible();
 

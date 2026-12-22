@@ -2,10 +2,11 @@
  * Sección 3 §3 y §5 · «Mi pedido» con vida: encabezado con fondo que respira
  * y la mascota «Anotando», el paso en curso palpita, «Subir comprobante» late
  * y la CLABE, el monto y el concepto se copian con un toque. Cambia
- * `datos_bancarios` de la base local y lo regresa al final.
+ * `datos_bancarios` de la base local y lo regresa al terminar cada prueba.
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { revalidarConfig } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
 import { consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
 import { limpiarTodo } from "./helpers/siembra";
@@ -13,11 +14,18 @@ import { limpiarTodo } from "./helpers/siembra";
 // Marcador de prueba (el mismo de los planes de 3g); no es una cuenta real.
 const CLABE_PRUEBA = "012180001234567890";
 
+// B7 T5: `datos_bancarios` es global. Con `fullyParallel`, las dos pruebas caían en workers
+// distintos y cada uno corría su beforeAll y su afterAll: el segundo respaldaba los datos de prueba
+// que había puesto el primero y los devolvía al final, y la base se quedaba con ellos. Ahora cada
+// prueba los pone y los devuelve con el candado de la configuración EXCLUSIVO (tests/fixtures.ts),
+// que cubre el beforeEach y el afterEach: nadie más los lee ni los cambia a media prueba.
+test.use({ configGlobal: "exclusivo" });
+
 test.describe("E2E · «Mi pedido» con vida", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
   let previo: unknown = null;
 
-  test.beforeAll(async () => {
+  test.beforeEach(async () => {
     previo =
       (await consultaPg<{ valor: unknown }>("select valor from public.configuracion where clave = 'datos_bancarios'"))[0]
         ?.valor ?? null;
@@ -27,12 +35,19 @@ test.describe("E2E · «Mi pedido» con vida", () => {
       [JSON.stringify({ banco: "Banco de prueba", clabe: CLABE_PRUEBA, titular: "Titular de prueba" })],
     );
   });
-  test.afterAll(async () => {
+  test.afterEach(async () => {
     if (previo === null) await consultaPg("delete from public.configuracion where clave = 'datos_bancarios'");
     else
       await consultaPg("update public.configuracion set valor = $1::jsonb where clave = 'datos_bancarios'", [
         JSON.stringify(previo),
       ]);
+    // B7-bis T2: la configuración pública (con los datos bancarios) se cachea con la etiqueta
+    // `config`: si la página la leyó mientras estaba la CLABE de prueba, se quedaba en la caché una
+    // hora y la confirmación de otra spec mostraba la de prueba. Se invalida aún dentro del candado
+    // exclusivo (con CRON_SECRET en la orden, como la pasada encendida y el CI; sin él no hay ruta).
+    if (process.env.CRON_SECRET) await revalidarConfig();
+  });
+  test.afterAll(async () => {
     await limpiarTodo();
   });
 

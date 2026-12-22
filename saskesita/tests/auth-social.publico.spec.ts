@@ -12,8 +12,10 @@ import { test, expect } from "./fixtures";
  * del proveedor externo, que no existe en el entorno local).
  *
  * Del callback se prueba el camino de error: sin `code`/`token_hash` (o con un
- * `code` inválido) el route handler redirige a `/login?error=auth` — nunca un
- * error 500.
+ * `code` o un `token_hash` inválidos) el route handler redirige a
+ * `/login?error=auth` — nunca un error 500. Los enlaces válidos con
+ * `token_hash` (los de las plantillas de correo, B1 T9) se prueban en
+ * `cuenta-acceso.dinero.spec.ts`, que siembra cuentas.
  */
 
 /** Botón de Google visible/habilitado y SIN botón de Facebook. */
@@ -62,6 +64,22 @@ test.describe("Callback de OAuth (/auth/callback)", () => {
   }) => {
     // El canje del code falla contra la Supabase local → misma redirección.
     const respuesta = await page.goto("/auth/callback?code=qa-code-invalido");
+
+    expect(respuesta?.status()).toBeLessThan(400);
+    await expect(page).toHaveURL(/\/login\?error=auth$/);
+    await expect(
+      page.getByRole("heading", { name: "Iniciar sesión" }),
+    ).toBeVisible();
+  });
+
+  test("con un token_hash de confirmación inválido también vuelve a /login?error=auth", async ({
+    page,
+  }) => {
+    // Es el enlace de la plantilla de confirmación (B1 T9) con un hash que no
+    // existe: `verifyOtp` falla y no se crea sesión.
+    const respuesta = await page.goto(
+      "/auth/callback?token_hash=qa-hash-invalido&type=email",
+    );
 
     expect(respuesta?.status()).toBeLessThan(400);
     await expect(page).toHaveURL(/\/login\?error=auth$/);

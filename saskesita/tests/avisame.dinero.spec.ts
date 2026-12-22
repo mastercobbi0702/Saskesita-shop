@@ -7,7 +7,7 @@
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
-import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import { consultaPg } from "./helpers/pedido-confiable";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
@@ -23,6 +23,10 @@ test.describe("E2E · «Avísame» con la tienda apagada", () => {
   });
 
   test("sin piezas: «Agotado» deshabilitado y ningún formulario que recoja correos", async ({ page }) => {
+    test.skip(
+      TIENDA_ENCENDIDA,
+      "Solo con la tienda apagada. Encendida, la ficha agotada ofrece el formulario «Avísame cuando vuelva»: avisame.encendido.spec.ts, en la misma pasada.",
+    );
     const v = await crearVariante({ precio: 350, stock: 0 });
     await page.goto(`/producto/${await slugDe(v.productoId)}`);
     await expect(page.getByRole("button", { name: "Agotado" })).toBeDisabled();

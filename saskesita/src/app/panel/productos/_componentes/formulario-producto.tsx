@@ -92,6 +92,16 @@ export interface ProductoInicial {
   preventaCierreEn?: string | null;
   preventaCupo?: number | null;
   preventaLimitePorPersona?: number | null;
+  /**
+   * B5 T3 (B/PV-02; T&C 6.1): piezas de preventa por llegar. Con alguna, la
+   * fecha se bloquea: se cambia con «Cambiar fecha y avisar» en Preventas.
+   */
+  preventasPorLlegar?: number;
+  /**
+   * B5-bis T15 (3): la preventa se canceló (por el proveedor): «Cambiar fecha y avisar» ya no
+   * está en Preventas, así que la ayuda de la fecha no lleva a ella.
+   */
+  preventaCancelada?: boolean;
   imagenes: string[];
   variantes: {
     id: string;
@@ -184,6 +194,9 @@ export function FormularioProducto({
   const [fechaLlegada, setFechaLlegada] = useState(
     producto?.fechaEstimadaLlegada ?? "",
   );
+  // B5 T3: con piezas por llegar, la fecha no se mueve desde aquí.
+  const porLlegar = producto?.preventasPorLlegar ?? 0;
+  const fechaBloqueada = porLlegar > 0;
   // Fase 5 (spec preventas §6): cierre en hora del Centro, cupo y límite; opcionales.
   const [cierre, setCierre] = useState(
     producto?.preventaCierreEn ? cierreACampo(producto.preventaCierreEn) : "",
@@ -317,6 +330,8 @@ export function FormularioProducto({
         esPreventa && limite.trim() !== "" ? Number(limite) : null,
       imagenes,
       variantes: variantesInput,
+      // B5-bis T15 (3): si al guardar ya no hay piezas por llegar, la acción pide recargar.
+      ...(fechaBloqueada ? { fechaBloqueadaAlAbrir: true } : {}),
     };
   }
 
@@ -326,7 +341,13 @@ export function FormularioProducto({
     if (esPreventa && cierre !== "" && cierreDesdeCampo(cierre) === null) {
       return "La fecha y hora de cierre no son válidas.";
     }
-    const error = validarProducto(payload, hoyEnTienda());
+    // B5-bis T15 (3): la fecha bloqueada solo se perdona si ya estaba activo.
+    // B6 T10 (7): la preventa cancelada no tiene «Cambiar fecha y avisar»: su propio mensaje.
+    const error = validarProducto(payload, hoyEnTienda(), {
+      fechaBloqueada,
+      estadoPrevio: producto?.estado ?? null,
+      ...(producto?.preventaCancelada ? { preventaCancelada: true } : {}),
+    });
     if (error) return error;
     const clasificacion = prepararClasificacion(payload.clasificacion);
     return clasificacion.ok ? null : clasificacion.error;
@@ -646,12 +667,27 @@ export function FormularioProducto({
                   min={manana}
                   value={fechaLlegada}
                   onChange={(e) => setFechaLlegada(e.target.value)}
-                  disabled={pendiente}
+                  disabled={pendiente || fechaBloqueada}
                   className={CLASE_INPUT}
                   aria-describedby="fecha-ayuda"
                 />
                 <p id="fecha-ayuda" className="mt-1.5 text-xs text-gris">
-                  Obligatoria y futura si el producto está activo. La clienta ve el mes y el año.
+                  {fechaBloqueada && producto?.preventaCancelada ? (
+                    `Hay ${porLlegar} pieza(s) en preventa por llegar y la preventa está cancelada: su fecha ya no se cambia.`
+                  ) : fechaBloqueada ? (
+                    <>
+                      {`Hay ${porLlegar} pieza(s) en preventa por llegar. Para cambiar la fecha usa `}
+                      <Link
+                        href={`/panel/preventas/${producto!.id}#nueva-fecha`}
+                        className="text-rosa-osc underline"
+                      >
+                        «Cambiar fecha y avisar» en Preventas
+                      </Link>
+                      : les avisa a todas por correo.
+                    </>
+                  ) : (
+                    "Obligatoria y futura si el producto está activo. La clienta ve el mes y el año."
+                  )}
                 </p>
               </div>
             </div>
@@ -1070,7 +1106,10 @@ export function FormularioProducto({
         {faltan.length === 0
           ? ""
           : yaPublicado
-            ? `Le falta ${textoFaltantes(faltan)}. Ya está publicado: complétalo pronto (sale en «Hoy» hasta entonces).`
+            ? // A/H13: uno publicado se guarda sin foto, pero no sin país.
+              paisOrigen.trim()
+              ? `Le falta ${textoFaltantes(faltan)}. Ya está publicado: complétalo pronto (sale en «Hoy» hasta entonces).`
+              : `Le falta ${textoFaltantes(faltan)}. Ya está publicado: para guardar cambios escribe su país de origen.`
             : `Le falta ${textoFaltantes(faltan)}: puedes guardarlo como borrador, pero no publicarlo.`}
       </p>
 

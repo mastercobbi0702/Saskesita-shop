@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { BotonesSociales } from "../_componentes/botones-sociales";
 import { FormularioLogin } from "../_componentes/formulario-login";
 
@@ -14,6 +16,8 @@ export const metadata: Metadata = {
  * - `redirect`: destino al que volver tras autenticarse.
  * - `registro=ok`: aviso de cuenta creada con éxito.
  * - `reset=ok`: aviso de contraseña cambiada con éxito.
+ * - `error=auth`: el enlace del correo (confirmación o recuperación) venció o
+ *   ya se usó; lo manda `/auth/callback` (B1 T7).
  */
 export default async function PaginaLogin({
   searchParams,
@@ -22,9 +26,13 @@ export default async function PaginaLogin({
     redirect?: string;
     registro?: string;
     reset?: string;
+    error?: string;
   }>;
 }) {
-  const { redirect, registro, reset } = await searchParams;
+  const [{ redirect, registro, reset, error }, config] = await Promise.all([
+    searchParams,
+    obtenerConfigCheckout(),
+  ]);
 
   return (
     <div className="rounded-md border border-linea bg-white p-8 shadow-sm">
@@ -43,6 +51,20 @@ export default async function PaginaLogin({
         </p>
       ) : null}
 
+      {error === "auth" ? (
+        <p
+          className="mb-5 rounded-sm border border-rojo/40 bg-[#fbedec] px-3 py-2 text-sm text-[#9a4a4a]"
+          role="alert"
+        >
+          El enlace que abriste ya no sirve: venció o ya se usó. Pide uno nuevo
+          en «
+          <Link href="/recuperar" className="font-medium underline underline-offset-2">
+            ¿Olvidaste tu contraseña?
+          </Link>
+          » o inicia sesión.
+        </p>
+      ) : null}
+
       {reset === "ok" ? (
         <p
           className="mb-5 rounded-sm border border-linea bg-rosa-suave px-3 py-2 text-sm text-tinta"
@@ -53,6 +75,15 @@ export default async function PaginaLogin({
         </p>
       ) : null}
 
+      {/* Aviso corto del registro (B6 T3, E/P-10): «Continuar con Google»
+          también crea la cuenta de quien entra por primera vez. */}
+      <AvisoSimplificado
+        contexto="registro"
+        activo={config.pedidoConfiableActivo}
+        responsable={config.proveedor?.nombre_comercial}
+        razonSocial={config.proveedor?.titular_o_razon_social}
+        className="mb-4 text-[12px] text-gris"
+      />
       <BotonesSociales destino={redirect} />
 
       <div className="my-5 flex items-center gap-3">

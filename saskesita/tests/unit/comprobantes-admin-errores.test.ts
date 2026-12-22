@@ -6,7 +6,14 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
-import { cargarArchivados, cargarEsperando, cargarRondas } from "@/lib/datos/comprobantes-admin";
+import {
+  cargarArchivados,
+  cargarEsperando,
+  cargarRondas,
+  pedidosConPreventaCaida,
+  preventaCaida,
+  reembolsosPorAnular,
+} from "@/lib/datos/comprobantes-admin";
 
 type Respuesta = { data: unknown; error: { message: string } | null; count?: number | null };
 
@@ -91,5 +98,96 @@ describe("paginación y orden", () => {
     const archivados = clienteEnCola([VACIO]);
     await cargarArchivados(archivados.sb);
     expect(ordenes(archivados)).toEqual(["revisado_en", "id"]);
+  });
+});
+
+// B4-bis T15 (0048 §10.3): aprobar un pago anula el reembolso «por transferir» de lo que ya llegó
+// de él. La auxiliar no ve `compensaciones` (RLS de la administradora): la página lo lee con el
+// cliente de servicio después de requiereRol, y la tarjeta lo advierte antes de aprobar.
+describe("reembolsosPorAnular", () => {
+  it("suma por pago lo «por transferir» de lo recibido (pago_incompleto)", async () => {
+    const c = clienteEnCola([
+      {
+        data: [
+          { pago_id: "p1", monto_transferir: 300, monto_de_pago: 300 },
+          { pago_id: "p1", monto_transferir: null, monto_de_pago: "50.5" },
+          { pago_id: "p2", monto_transferir: "120", monto_de_pago: 120 },
+        ],
+        error: null,
+      },
+    ]);
+    const m = await reembolsosPorAnular(c.sb, ["p1", "p2", "p3"]);
+    expect([...m]).toEqual([
+      ["p1", 350.5],
+      ["p2", 120],
+    ]);
+    expect(c.llamadas.filter((l) => l.metodo !== "select").map((l) => [l.metodo, ...l.args])).toEqual([
+      ["in", "pago_id", ["p1", "p2", "p3"]],
+      ["eq", "causa", "pago_incompleto"],
+      ["eq", "estado", "por_transferir"],
+    ]);
+  });
+
+  it("sin pagos, sin cliente de servicio o con error: vacío, sin consultar de más", async () => {
+    const c = clienteEnCola([]);
+    expect((await reembolsosPorAnular(c.sb, [])).size).toBe(0);
+    expect(c.usadas()).toBe(0);
+    expect((await reembolsosPorAnular(null, ["p1"])).size).toBe(0);
+    expect((await reembolsosPorAnular(clienteEnCola([FALLA]).sb, ["p1"])).size).toBe(0);
+  });
+});
+
+// B7-ter T1 (revisión; D-d): «la preventa cayó» se define por el saldo, como _preventa_caida (0047 §9):
+// algún renglón de preventa cancelado por no liquidarse y ninguna preventa viva con saldo pendiente. Una
+// preventa pagada al 100 % sigue viva tras el vencimiento (sin saldo) y no impide registrar el saldo que
+// sí cayó; antes se pedía «ninguna preventa viva» y la tarjeta se quedaba con «✓ Aprobar».
+describe("preventaCaida", () => {
+  const existencia = { es_preventa: false, cancelado_en: null, cancelacion_causa: null, saldo_monto: 0 };
+  const caida = { es_preventa: true, cancelado_en: "2026-12-14T06:00:00Z", cancelacion_causa: "no_liquidado", saldo_monto: 0 };
+  const pagada = { es_preventa: true, cancelado_en: null, cancelacion_causa: null, saldo_monto: 0 };
+  const conSaldo = { es_preventa: true, cancelado_en: null, cancelacion_causa: null, saldo_monto: "500.00" };
+
+  it("con otra preventa pagada al 100 % en el mismo mixto, sí cayó", () => {
+    expect(preventaCaida({ estado: "enviado", pedido_items: [existencia, pagada, caida] })).toBe(true);
+    expect(preventaCaida({ estado: "pagado", pedido_items: [existencia, caida] })).toBe(true);
+  });
+
+  it("con una preventa viva con saldo pendiente, sin renglón no liquidado o con el pedido cancelado: no", () => {
+    expect(preventaCaida({ estado: "pagado", pedido_items: [existencia, caida, conSaldo] })).toBe(false);
+    expect(preventaCaida({ estado: "pagado", pedido_items: [existencia, pagada] })).toBe(false);
+    expect(preventaCaida({ estado: "cancelado", pedido_items: [caida] })).toBe(false);
+    expect(preventaCaida({ estado: "pagado", pedido_items: null })).toBe(false);
+  });
+
+  it("pedidosConPreventaCaida lee el saldo de cada renglón", async () => {
+    const { sb, llamadas } = clienteEnCola([
+      { data: [{ id: "a", estado: "enviado", pedido_items: [existencia, pagada, caida], compensaciones: [] }], error: null },
+    ]);
+    expect([...(await pedidosConPreventaCaida(sb, ["a"])).keys()]).toEqual(["a"]);
+    expect(llamadas.find((l) => l.metodo === "select")?.args[0]).toContain("saldo_monto");
+  });
+
+  // B7-quater T1 ([3]): con la regla «saldo a favor» el sistema ya abonó lo adelantado (compensación
+  // no_liquidado viva que emitió el sistema, el respaldo de _regla_vencida_aplicada): la tarjeta lo dice.
+  it("pedidosConPreventaCaida dice si lo adelantado ya está en su saldo a favor (lo abonó el sistema)", async () => {
+    const sistema = { causa: "no_liquidado", elegido_por: "sistema", estado: "credito_emitido" };
+    const { sb, llamadas } = clienteEnCola([
+      {
+        data: [
+          { id: "a", estado: "enviado", pedido_items: [existencia, caida], compensaciones: [sistema] },
+          { id: "b", estado: "enviado", pedido_items: [existencia, caida], compensaciones: [{ ...sistema, estado: "cancelada" }] },
+          { id: "c", estado: "enviado", pedido_items: [existencia, caida], compensaciones: [{ ...sistema, elegido_por: "clienta" }] },
+          { id: "d", estado: "enviado", pedido_items: [existencia, caida], compensaciones: null },
+        ],
+        error: null,
+      },
+    ]);
+    expect(Object.fromEntries(await pedidosConPreventaCaida(sb, ["a", "b", "c", "d"]))).toEqual({
+      a: true,
+      b: false,
+      c: false,
+      d: false,
+    });
+    expect(llamadas.find((l) => l.metodo === "select")?.args[0]).toContain("compensaciones(causa, elegido_por, estado)");
   });
 });

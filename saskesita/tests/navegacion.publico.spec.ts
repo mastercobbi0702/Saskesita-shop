@@ -164,8 +164,10 @@ test.describe("Footer", () => {
     await expect(
       footer.getByRole("link", { name: "Cómo comprar" }),
     ).toBeVisible();
+    // `exact`: con la tienda encendida el formulario del boletín también enlaza
+    // al «Aviso de privacidad» (B7 T2).
     await expect(
-      footer.getByRole("link", { name: "Aviso de Privacidad" }),
+      footer.getByRole("link", { name: "Aviso de Privacidad", exact: true }),
     ).toBeVisible();
 
     // Botón de WhatsApp: solo aparece cuando hay un número real configurado.

@@ -55,6 +55,8 @@ interface PagoEmbed {
   creado_en: string;
   vence_en: string | null;
   cerrado_en: string | null;
+  /** B5 T8: por qué se cerró (preventa_vencida, mixto_vencido…), para «Dar plazo nuevo y avisarle». */
+  cerrado_motivo: string | null;
   monto_recibido: number | null;
 }
 
@@ -68,6 +70,9 @@ export interface PedidoConRelaciones {
   telefono: string | null;
   estado: EstadoPedido;
   subtotal: number;
+  /** B4 T9: con `saldo_aplicado`, para la base de la bonificación (espejo de `_bolsa`). */
+  descuento: number;
+  saldo_aplicado: number;
   envio_costo: number;
   total: number;
   metodo_pago: MetodoPago | null;
@@ -84,6 +89,10 @@ export interface PedidoConRelaciones {
   existencia_lista_envio_en: string | null;
   existencia_enviada_en: string | null;
   guia_existencia: string | null;
+  /** B4 T10 (C/H8; D12): cuándo recibió la clienta lo de existencia de un mixto atrasado. */
+  existencia_entregada_en: string | null;
+  /** B4 T2 (D11): cancelado con el paquete en camino; falta registrar si volvió («Paquete por volver»). */
+  regreso_pendiente_desde: string | null;
   /** D12: campo calculado `reembolso_por` (3b); con "mercadopago" el reembolso no pide CLABE. */
   reembolso_por?: "transferencia" | "mercadopago";
   creado_en: string;
@@ -96,10 +105,10 @@ export interface PedidoConRelaciones {
 // ---------------------------------------------------------------------------
 
 const SELECT_PEDIDO =
-  "id, numero, cliente_id, es_invitado, email, telefono, estado, subtotal, envio_costo, total, metodo_pago, paqueteria, guia_tracking, direccion_envio, preventa_lista_en, creado_en, " +
-  "cancelado_origen, cancelado_en, motivo_cancelacion, credito_devuelto, entregado_en, existencia_lista_envio_en, existencia_enviada_en, guia_existencia, reembolso_por, " +
+  "id, numero, cliente_id, es_invitado, email, telefono, estado, subtotal, descuento, saldo_aplicado, envio_costo, total, metodo_pago, paqueteria, guia_tracking, direccion_envio, preventa_lista_en, creado_en, " +
+  "cancelado_origen, cancelado_en, motivo_cancelacion, credito_devuelto, entregado_en, existencia_lista_envio_en, existencia_enviada_en, existencia_entregada_en, guia_existencia, regreso_pendiente_desde, reembolso_por, " +
   "pedido_items(id, producto_nombre, variante_desc, precio_unitario, cantidad, es_preventa, anticipo_monto, saldo_monto, llegada_prometida, llegada_registrada_en, cancelado_en, cancelacion_causa, piezas_apartadas), " +
-  "pagos(id, tipo, monto, estado, concepto, referencia_externa, mp_payment_id, creado_en, vence_en, cerrado_en, monto_recibido)";
+  "pagos(id, tipo, monto, estado, concepto, referencia_externa, mp_payment_id, creado_en, vence_en, cerrado_en, cerrado_motivo, monto_recibido)";
 
 /**
  * Lista de pedidos (más recientes primero), opcionalmente filtrada por estado.
@@ -116,10 +125,13 @@ export async function listarPedidos(
   const desde = paginaSegura(pagina) * porPagina;
   const hasta = desde + porPagina - 1;
 
+  // El id desempata: con la misma fecha (los pedidos de la semilla nacen en el mismo instante) el
+  // orden cambiaba de una consulta a otra y un pedido podía repetirse o faltar entre páginas.
   let consulta = supabase
     .from("pedidos")
     .select(SELECT_PEDIDO, { count: "exact" })
     .order("creado_en", { ascending: false })
+    .order("id", { ascending: false })
     .range(desde, hasta);
 
   if (filtroEstado) {
@@ -160,7 +172,18 @@ export async function obtenerPedido(
 // Inventario
 // ---------------------------------------------------------------------------
 
-/** Fila de inventario: una variante con su producto y stock actual. */
+/** Un movimiento de la bitácora de inventario (`movimientos_inventario`). */
+export interface MovimientoInventario {
+  id: string;
+  delta: number;
+  motivo: string;
+  nota: string | null;
+  creadoEn: string;
+  /** Nombre de quien lo hizo; null si fue automático (cobro, cancelación…). */
+  quien: string | null;
+}
+
+/** Fila de inventario: una variante con su producto, su stock y sus últimos movimientos. */
 export interface FilaInventario {
   varianteId: string;
   talla: string | null;
@@ -171,7 +194,14 @@ export interface FilaInventario {
   precio: number;
   esPreventa: boolean;
   stockActual: number;
+  /** Piezas apartadas en pedidos abiertos: el ajuste no puede dejar menos (0048). */
+  stockReservado: number;
+  /** Los últimos `ULTIMOS_MOVIMIENTOS`, del más nuevo al más viejo. */
+  movimientos: MovimientoInventario[];
 }
+
+/** Cuántos movimientos recientes se muestran por variante en el inventario. */
+export const ULTIMOS_MOVIMIENTOS = 5;
 
 interface VarianteInventarioRow {
   id: string;
@@ -186,31 +216,71 @@ interface VarianteInventarioRow {
     estado: EstadoProducto;
     es_preventa: boolean;
   } | null;
-  inventario: { stock_actual: number } | null;
+  inventario: { stock_actual: number; stock_reservado: number } | null;
+  movimientos_inventario:
+    | {
+        id: string;
+        delta: number;
+        motivo: string;
+        nota: string | null;
+        creado_en: string;
+        usuarios_admin: { nombre: string } | null;
+      }[]
+    | null;
+}
+
+/**
+ * Texto de búsqueda listo para un filtro `ilike` entre comillas de PostgREST:
+ * sin comillas, diagonales inversas ni comodines (`%`, `*`), y de 60 como máximo.
+ */
+function terminoInventario(q: string | null | undefined): string {
+  return (q ?? "").replace(/["\\%*]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
 }
 
 /**
  * Lista de variantes con su stock para el ajuste rápido del inventario.
- * Paginada vía `pagina` (0-indexada) y `porPagina`. Devuelve las filas de la
- * página y el total de variantes (count exact) para la paginación.
+ * Paginada vía `pagina` (0-indexada) y `porPagina`; `q` filtra por nombre del
+ * producto o SKU. Devuelve las filas de la página y el total (count exact)
+ * para la paginación. Los movimientos se leen con la sesión del personal (RLS
+ * `movimientos_inventario_admin_all`).
  */
 export async function listarInventario(
   pagina = 0,
   porPagina = 25,
+  q?: string,
 ): Promise<{ filas: FilaInventario[]; total: number; bajosTotal: number }> {
   const supabase = await createClient();
 
   const desde = paginaSegura(pagina) * porPagina;
   const hasta = desde + porPagina - 1;
 
-  const { data, error, count } = await supabase
+  let consulta = supabase
     .from("variantes")
     .select(
-      "id, talla, color, sku, precio_override, activo, productos(nombre, precio_base, estado, es_preventa), inventario(stock_actual)",
+      "id, talla, color, sku, precio_override, activo, productos(nombre, precio_base, estado, es_preventa), inventario(stock_actual, stock_reservado), movimientos_inventario(id, delta, motivo, nota, creado_en, usuarios_admin(nombre))",
       { count: "exact" },
     )
     .order("creado_en", { ascending: true })
-    .range(desde, hasta);
+    // B7-ter T2 ([35]): el id desempata (las variantes de la semilla comparten creado_en).
+    .order("id", { ascending: true })
+    .order("creado_en", { referencedTable: "movimientos_inventario", ascending: false })
+    .limit(ULTIMOS_MOVIMIENTOS, { referencedTable: "movimientos_inventario" });
+
+  const termino = terminoInventario(q);
+  if (termino) {
+    // Por nombre del producto o por SKU: primero los productos que coinciden.
+    const { data: productos } = await supabase
+      .from("productos")
+      .select("id")
+      .ilike("nombre", `%${termino}%`)
+      .limit(200);
+    const ids = (productos ?? []).map((p) => p.id);
+    const filtros = [`sku.ilike."%${termino}%"`];
+    if (ids.length > 0) filtros.push(`producto_id.in.(${ids.join(",")})`);
+    consulta = consulta.or(filtros.join(","));
+  }
+
+  const { data, error, count } = await consulta.range(desde, hasta);
 
   if (error || !data) return { filas: [], total: 0, bajosTotal: 0 };
 
@@ -224,6 +294,15 @@ export async function listarInventario(
     precio: v.precio_override ?? v.productos?.precio_base ?? 0,
     esPreventa: v.productos?.es_preventa ?? false,
     stockActual: v.inventario?.stock_actual ?? 0,
+    stockReservado: v.inventario?.stock_reservado ?? 0,
+    movimientos: (v.movimientos_inventario ?? []).map((m) => ({
+      id: m.id,
+      delta: m.delta,
+      motivo: m.motivo,
+      nota: m.nota,
+      creadoEn: m.creado_en,
+      quien: m.usuarios_admin?.nombre ?? null,
+    })),
   }));
 
   // Conteo GLOBAL de variantes con stock bajo (no solo las de esta página), para
@@ -279,6 +358,8 @@ export async function listarProductosAdmin(
     .from("productos")
     .select("*, categorias(nombre), variantes(id)", { count: "exact" })
     .order("creado_en", { ascending: false })
+    // B7-ter T2 ([35]): el id desempata (los productos de la semilla comparten creado_en).
+    .order("id", { ascending: false })
     .range(desde, hasta);
 
   if (error || !data) return { filas: [], total: 0 };
@@ -327,5 +408,38 @@ export async function listarDemandaAvisame(): Promise<DemandaAvisame[]> {
     disponible: d.disponible ?? 0,
     enEspera: Number(d.en_espera ?? 0),
     sinAvisar: Number(d.sin_avisar ?? 0),
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Paquetes por volver (B4 T2, D11)
+// ---------------------------------------------------------------------------
+
+/** Un pedido cancelado con el paquete en camino cuyo regreso falta registrar. */
+export interface PaquetePorVolverFila {
+  pedidoId: string;
+  numero: string;
+  canceladoEn: string | null;
+  desde: string;
+  guia: string | null;
+  /** Lo que «Ya volvió» devolvería al inventario. */
+  piezas: number;
+}
+
+/**
+ * Los paquetes por volver, del más viejo al más nuevo. La RPC revisa el rol
+ * (administradora, auxiliar o almacén); con error, la lista queda vacía.
+ */
+export async function listarPaquetesPorVolver(): Promise<PaquetePorVolverFila[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("paquetes_por_volver");
+  if (error || !data) return [];
+  return data.map((p) => ({
+    pedidoId: p.pedido_id,
+    numero: p.numero,
+    canceladoEn: p.cancelado_en ?? null,
+    desde: p.regreso_pendiente_desde,
+    guia: p.guia ?? null,
+    piezas: Number(p.piezas ?? 0),
   }));
 }

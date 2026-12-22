@@ -2,6 +2,16 @@ import { createClient } from "@/lib/supabase/server";
 import { paginaSegura } from "@/lib/datos/paginacion";
 import { UMBRAL_STOCK_BAJO } from "@/lib/constantes";
 import { agruparVentasPorMes, type FilaVentasMes, type MesVentas } from "@/lib/reportes/ventas";
+import {
+  agregarVentas,
+  CAUSAS_DEVUELTO,
+  ESTADOS_DEVUELTO,
+  ESTADOS_VENTA,
+  type CompensacionVentaRow,
+  type PedidoVentaRow,
+  type RenglonVentaRow,
+  type ReporteVentas,
+} from "@/lib/reportes/ventas-agregadas";
 import type { EstadoPedido, EstadoProducto } from "@/types/database";
 
 /**
@@ -15,24 +25,19 @@ import type { EstadoPedido, EstadoProducto } from "@/types/database";
  * Supabase (PostgREST) no expone agregaciones arbitrarias, así que aquí se
  * traen las columnas necesarias y se agregan en memoria. Para el volumen de
  * una tienda pequeña es más que suficiente y mantiene el tipado estricto.
+ * B7 T6 (M7): todas las lecturas van por páginas de 1000 (`leerTodas`, por
+ * clave desde la corrida de cierre de B7-bis) y las sumas son funciones puras
+ * (`agregarVentas`, `agregarTopProductos`).
  */
 
 // Umbral de stock que se considera "bajo" en el inventario (≤ este valor).
 // Re-exportado desde la constante compartida para que los consumidores que ya
 // lo importan desde este módulo (páginas del panel) sigan funcionando.
 export { UMBRAL_STOCK_BAJO };
-
-// Estados de pedido que cuentan como "venta" para ingresos: ya cobrados.
-// Incluye los estados operativos en tránsito (`en_preparacion`, `en_reparto`):
-// son pedidos YA pagados, así que el ingreso no debe oscilar según en qué punto
-// del flujo logístico se encuentren.
-const ESTADOS_VENTA: EstadoPedido[] = [
-  "pagado",
-  "en_preparacion",
-  "enviado",
-  "en_reparto",
-  "entregado",
-];
+// B7-ter T3: la suma pura de «Ventas e ingresos» vive en src/lib/reportes/ventas-agregadas.ts (la usan
+// también las pruebas de punta a punta); se vuelve a exportar desde aquí, como antes.
+export { agregarVentas, CAUSAS_DEVUELTO, ESTADOS_DEVUELTO, ESTADOS_VENTA };
+export type { CompensacionVentaRow, PedidoVentaRow, RenglonVentaRow, ReporteVentas };
 
 const ESTADOS_PEDIDO: EstadoPedido[] = [
   "pendiente_pago",
@@ -47,43 +52,81 @@ const ESTADOS_PEDIDO: EstadoPedido[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// 1) Reporte de ventas / ingresos
+// Lectura por páginas (B7 T6, M7)
 // ---------------------------------------------------------------------------
 
-/** Métricas de ventas e ingresos sobre pedidos ya pagados. */
-export interface ReporteVentas {
-  /** Suma de `total` de pedidos pagados/enviados/entregados. */
-  totalVendido: number;
-  /** Nº de pedidos que cuentan como venta. */
-  numPedidos: number;
-  /** Ticket promedio (totalVendido / numPedidos, 0 si no hay ventas). */
-  ticketPromedio: number;
+/** Filas por vuelta: el `max_rows` de PostgREST en Supabase. */
+export const PAGINA_REPORTES = 1000;
+
+/** Una vuelta: hasta 1000 filas ordenadas por la clave, las que siguen a `despues` (`null`: desde el principio). */
+type Pagina<T> = (despues: string | null) => PromiseLike<{ data: T[] | null; error: unknown }>;
+
+/**
+ * Trae TODAS las filas de una consulta en vueltas de 1000. PostgREST corta cada
+ * respuesta en `max_rows` (1000) sin avisar: con más de 1000 renglones las sumas
+ * de Reportes salían cortas. Se pide hasta que una página llega vacía (así
+ * tampoco importa si el servidor corta antes de 1000).
+ *
+ * Corrida de cierre de B7-bis: cada vuelta pide lo que sigue a la última `clave`
+ * leída (`.gt(clave, despues).order(clave)`), ya no «del renglón 1000 en
+ * adelante» con `.range()`: si entre dos vueltas entraba una compra o se borraba
+ * un pedido antes de ese punto, la lista se recorría y un renglón se contaba dos
+ * veces o se saltaba. La clave debe ser única y venir en cada fila. `null` si
+ * alguna vuelta falla o llega sin su clave: nunca una suma a medias.
+ */
+export async function leerTodas<T>(clave: keyof T & string, pagina: Pagina<T>): Promise<T[] | null> {
+  const filas: T[] = [];
+  let despues: string | null = null;
+  for (;;) {
+    const { data, error } = await pagina(despues);
+    if (error || !data) return null;
+    if (data.length === 0) return filas;
+    filas.push(...data);
+    const ultima = data[data.length - 1][clave];
+    if (typeof ultima !== "string") return null;
+    despues = ultima;
+  }
 }
 
-interface PedidoVentaRow {
-  total: number;
-  estado: EstadoPedido;
-}
+// ---------------------------------------------------------------------------
+// 1) Reporte de ventas / ingresos (la suma pura, en src/lib/reportes/ventas-agregadas.ts)
+// ---------------------------------------------------------------------------
 
-/** Total vendido, nº de pedidos pagados y ticket promedio. */
-export async function reporteVentas(): Promise<ReporteVentas> {
+/**
+ * «Ventas e ingresos». `null` si alguna vuelta falla (B7-bis T1, 5a): la página lo dice, nunca
+ * un $0.00 falso ni una suma a medias.
+ */
+export async function reporteVentas(): Promise<ReporteVentas | null> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("pedidos")
-    .select("total, estado")
-    .in("estado", ESTADOS_VENTA);
+  const [pedidos, renglones, compensaciones] = await Promise.all([
+    leerTodas<PedidoVentaRow>("id", (despues) => {
+      const q = supabase
+        .from("pedidos")
+        .select("id, estado, subtotal, descuento, envio_costo")
+        .in("estado", ESTADOS_VENTA);
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
+    leerTodas<RenglonVentaRow & { id: string }>("id", (despues) => {
+      const q = supabase
+        .from("pedido_items")
+        .select("id, pedido_id, es_preventa, precio_unitario, cantidad, cancelado_en, pedidos!inner(estado)")
+        .in("pedidos.estado", ESTADOS_VENTA)
+        .is("cancelado_en", null);
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
+    leerTodas<CompensacionVentaRow & { id: string }>("id", (despues) => {
+      const q = supabase
+        .from("compensaciones")
+        .select("id, pedido_id, causa, estado, monto_de_pago, monto_de_saldo")
+        .in("causa", CAUSAS_DEVUELTO)
+        .in("estado", ESTADOS_DEVUELTO);
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
+  ]);
 
-  if (error || !data) {
-    return { totalVendido: 0, numPedidos: 0, ticketPromedio: 0 };
-  }
-
-  const filas = data as PedidoVentaRow[];
-  const totalVendido = filas.reduce((s, p) => s + p.total, 0);
-  const numPedidos = filas.length;
-  const ticketPromedio = numPedidos > 0 ? totalVendido / numPedidos : 0;
-
-  return { totalVendido, numPedidos, ticketPromedio };
+  if (!pedidos || !renglones || !compensaciones) return null;
+  return agregarVentas(pedidos, renglones, compensaciones);
 }
 
 // ---------------------------------------------------------------------------
@@ -114,9 +157,12 @@ interface ProductoEstadoRow {
   estado: EstadoProducto;
 }
 
-interface PedidoItemVendidoRow {
+export interface PedidoItemVendidoRow {
   producto_nombre: string;
   cantidad: number;
+  cancelado_en: string | null;
+  /** El pedido del renglón (`pedidos!inner(estado)`). */
+  pedidos: { estado: EstadoPedido } | null;
 }
 
 const ESTADOS_PRODUCTO: EstadoProducto[] = ["borrador", "activo", "inactivo"];
@@ -131,48 +177,67 @@ function estadosProductoVacio(): Record<EstadoProducto, number> {
   );
 }
 
-/** Productos por estado, piezas en inventario, stock bajo y top de ventas. */
-export async function reporteProductos(): Promise<ReporteProductos> {
+/**
+ * Pura (B7 T6, M7): el top por unidades vendidas. Solo cuenta lo vendido: el
+ * pedido en `ESTADOS_VENTA` (fuera los cancelados —también los vencidos por el
+ * plazo—, los que siguen sin pagar y las preventas que solo llevan el anticipo)
+ * y el renglón sin cancelar. Empates, en orden alfabético.
+ */
+export function agregarTopProductos(items: PedidoItemVendidoRow[], limite = 5): TopProducto[] {
+  const unidadesPorProducto = new Map<string, number>();
+  for (const it of items) {
+    if (it.cancelado_en || !it.pedidos || !ESTADOS_VENTA.includes(it.pedidos.estado)) continue;
+    unidadesPorProducto.set(it.producto_nombre, (unidadesPorProducto.get(it.producto_nombre) ?? 0) + it.cantidad);
+  }
+  return Array.from(unidadesPorProducto.entries())
+    .map(([nombre, unidades]) => ({ nombre, unidades }))
+    .sort((a, b) => b.unidades - a.unidades || a.nombre.localeCompare(b.nombre, "es"))
+    .slice(0, limite);
+}
+
+/** Productos por estado, piezas en inventario, stock bajo y top de ventas. `null` si una vuelta falla (B7-bis T1, 5a). */
+export async function reporteProductos(): Promise<ReporteProductos | null> {
   const supabase = await createClient();
 
   const [productosRes, inventarioRes, itemsRes] = await Promise.all([
-    supabase.from("productos").select("estado"),
-    supabase.from("inventario").select("stock_actual"),
-    supabase.from("pedido_items").select("producto_nombre, cantidad"),
+    leerTodas<ProductoEstadoRow & { id: string }>("id", (despues) => {
+      const q = supabase.from("productos").select("id, estado");
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
+    leerTodas<{ variante_id: string; stock_actual: number }>("variante_id", (despues) => {
+      const q = supabase.from("inventario").select("variante_id, stock_actual");
+      return (despues === null ? q : q.gt("variante_id", despues)).order("variante_id").limit(PAGINA_REPORTES);
+    }),
+    // Solo los renglones de pedidos vendidos (la base filtra; agregarTopProductos lo vuelve a revisar).
+    leerTodas<PedidoItemVendidoRow & { id: string }>("id", (despues) => {
+      const q = supabase
+        .from("pedido_items")
+        .select("id, producto_nombre, cantidad, cancelado_en, pedidos!inner(estado)")
+        .in("pedidos.estado", ESTADOS_VENTA)
+        .is("cancelado_en", null);
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
   ]);
 
+  if (!productosRes || !inventarioRes || !itemsRes) return null;
   const productosPorEstado = estadosProductoVacio();
-  const productos = (productosRes.data ?? []) as ProductoEstadoRow[];
+  const productos = productosRes;
   for (const p of productos) {
     productosPorEstado[p.estado] = (productosPorEstado[p.estado] ?? 0) + 1;
   }
 
-  const inventario = (inventarioRes.data ?? []) as { stock_actual: number }[];
+  const inventario = inventarioRes;
   const piezasTotales = inventario.reduce((s, i) => s + i.stock_actual, 0);
   const variantesStockBajo = inventario.filter(
     (i) => i.stock_actual <= UMBRAL_STOCK_BAJO,
   ).length;
-
-  // Top de productos por unidades vendidas (suma de cantidades por nombre).
-  const items = (itemsRes.data ?? []) as PedidoItemVendidoRow[];
-  const unidadesPorProducto = new Map<string, number>();
-  for (const it of items) {
-    unidadesPorProducto.set(
-      it.producto_nombre,
-      (unidadesPorProducto.get(it.producto_nombre) ?? 0) + it.cantidad,
-    );
-  }
-  const topProductos: TopProducto[] = Array.from(unidadesPorProducto.entries())
-    .map(([nombre, unidades]) => ({ nombre, unidades }))
-    .sort((a, b) => b.unidades - a.unidades)
-    .slice(0, 5);
 
   return {
     productosPorEstado,
     totalProductos: productos.length,
     piezasTotales,
     variantesStockBajo,
-    topProductos,
+    topProductos: agregarTopProductos(itemsRes),
   };
 }
 
@@ -206,23 +271,18 @@ function estadosPedidoVacio(): Record<EstadoPedido, number> {
   );
 }
 
-/** Conteo de pedidos por estado, pendientes por validar y enviados. */
-export async function reportePedidos(): Promise<ReportePedidos> {
+/** Conteo de pedidos por estado, pendientes por validar y enviados. `null` si una vuelta falla (B7-bis T1, 5a). */
+export async function reportePedidos(): Promise<ReportePedidos | null> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase.from("pedidos").select("estado");
+  const filas = await leerTodas<PedidoEstadoRow & { id: string }>("id", (despues) => {
+    const q = supabase.from("pedidos").select("id, estado");
+    return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+  });
 
+  if (!filas) return null;
   const pedidosPorEstado = estadosPedidoVacio();
-  if (error || !data) {
-    return {
-      pedidosPorEstado,
-      totalPedidos: 0,
-      porValidar: 0,
-      enviados: 0,
-    };
-  }
 
-  const filas = data as PedidoEstadoRow[];
   for (const p of filas) {
     pedidosPorEstado[p.estado] = (pedidosPorEstado[p.estado] ?? 0) + 1;
   }
@@ -247,17 +307,24 @@ export interface ReporteClientes {
   conPedidos: number;
 }
 
-/** Total de clientes y cuántos tienen al menos un pedido. */
-export async function reporteClientes(): Promise<ReporteClientes> {
+/** Total de clientes y cuántos tienen al menos un pedido. `null` si una vuelta falla (B7-bis T1, 5a). */
+export async function reporteClientes(): Promise<ReporteClientes | null> {
   const supabase = await createClient();
 
   const [clientesRes, pedidosRes] = await Promise.all([
-    supabase.from("clientes").select("id"),
-    supabase.from("pedidos").select("cliente_id"),
+    leerTodas<{ id: string }>("id", (despues) => {
+      const q = supabase.from("clientes").select("id");
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
+    leerTodas<{ id: string; cliente_id: string | null }>("id", (despues) => {
+      const q = supabase.from("pedidos").select("id, cliente_id").not("cliente_id", "is", null);
+      return (despues === null ? q : q.gt("id", despues)).order("id").limit(PAGINA_REPORTES);
+    }),
   ]);
 
-  const clientes = (clientesRes.data ?? []) as { id: string }[];
-  const pedidos = (pedidosRes.data ?? []) as { cliente_id: string | null }[];
+  if (!clientesRes || !pedidosRes) return null;
+  const clientes = clientesRes;
+  const pedidos = pedidosRes;
 
   const idsConPedido = new Set<string>();
   for (const p of pedidos) {
@@ -320,6 +387,7 @@ export async function listarClientes(
       count: "exact",
     })
     .order("creado_en", { ascending: false })
+    .order("id", { ascending: false }) // B7-ter T2 ([35]): desempate entre páginas, como listarPedidos
     .range(desde, hasta);
 
   if (clientesRes.error || !clientesRes.data) return { filas: [], total: 0 };

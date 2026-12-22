@@ -22,27 +22,38 @@ import { leerInhabiles, type Inhabiles } from "@/lib/plazos/dias-habiles";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import {
   opcionesDevolucion,
+  puedeCambiarASaldo,
+  puedeRechazarDevolucion,
   puedeTransferirYa,
   saleSolaEl,
   semaforoPropuesta,
   semaforoReembolso,
 } from "@/lib/reembolsos/presentacion";
+import { leerTopeDescuento } from "@/lib/config/fase3";
 import { createClient } from "@/lib/supabase/server";
+import { AvisoTrasRecarga } from "../_componentes/aviso-tras-recarga";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
 import {
   Bonificacion,
   CancelarCompensacion,
-  DescartarPropuesta,
   MarcarEfectivo,
   MarcarTransferido,
   Reabrir,
   RegistrarEleccion,
+  RegistrarLlegadaPropuesta,
 } from "./_componentes/acciones-compensacion";
 import { ClabeRevelable } from "./_componentes/clabe-revelable";
 import { TarjetaPorAtender } from "./_componentes/fila-por-atender";
 import { ConfirmarPropuestas } from "./_componentes/propuestas-retraso";
 import { ReembolsoFuera, RegistrarCompensacion } from "./_componentes/registrar-compensacion";
-import { MarcarEnviada, MarcarRecibida, RechazarDevolucion } from "./_componentes/acciones-devolucion";
+import {
+  GuiaReposicion,
+  MarcarEnviada,
+  MarcarRecibida,
+  RechazarDevolucion,
+  RecibirConDescuento,
+  ReponerPieza,
+} from "./_componentes/acciones-devolucion";
 import { RegistrarDevolucion } from "./_componentes/registrar-devolucion";
 import { TarjetaCompensacion } from "./_componentes/tarjeta-compensacion";
 import { TarjetaDevolucion } from "./_componentes/tarjeta-devolucion";
@@ -120,6 +131,8 @@ interface Ajustes {
   diasEnvio: number;
   diasOferta: number;
   activadoEn: string | null;
+  /** B4 T5 (D1): % del tope del descuento por daño (clave `devoluciones`). */
+  topeDescuentoPct: number;
   /** No se pudo leer `configuracion`: «Por atender» muestra el error, no el vacío. */
   error: boolean;
 }
@@ -128,13 +141,14 @@ async function leerAjustes(sb: Awaited<ReturnType<typeof createClient>>): Promis
   const { data, error } = await sb
     .from("configuracion")
     .select("clave, valor")
-    .in("clave", ["plazos", "pedido_confiable"]);
+    .in("clave", ["plazos", "pedido_confiable", "devoluciones"]);
   const de = (clave: string) =>
     ((data ?? []).find((f) => f.clave === clave)?.valor ?? {}) as Record<string, unknown>;
   return {
     diasEnvio: Number(de("plazos").devolucion_envio_dias_habiles ?? 10),
     diasOferta: Number(de("plazos").retraso_oferta_dias_habiles ?? 3),
     activadoEn: typeof de("pedido_confiable").activado_en === "string" ? (de("pedido_confiable").activado_en as string) : null,
+    topeDescuentoPct: leerTopeDescuento(de("devoluciones")),
     error: Boolean(error),
   };
 }
@@ -159,15 +173,17 @@ function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos
             telefono={fila.pedido.telefono}
             reembolsoPor={fila.pedido.reembolso_por}
           />
-          <Bonificacion {...ids} />
+          <Bonificacion {...ids} causa={fila.causa} />
           <CancelarCompensacion {...ids} />
         </div>
       );
-    case "por_transferir":
+    case "por_transferir": {
+      // B4 T7 (C/H4; T&C 10.7, D7): mientras no se transfiera, la clienta puede cambiar a saldo a favor.
+      const aSaldo = puedeCambiarASaldo(fila);
       return (
         <div className="space-y-3">
           {fila.medio_devolucion === "efectivo" ? (
-            <MarcarEfectivo {...ids} />
+            <MarcarEfectivo {...ids} puedeCambiarASaldo={aSaldo} />
           ) : (
             <>
               {fila.cuenta ? <ClabeRevelable compensacionId={fila.id} ultimos4={fila.cuenta.clabe_ultimos4} /> : null}
@@ -176,30 +192,49 @@ function accionesCompensacion(fila: FilaCompensacion, pestana: PestanaReembolsos
                 disponible={puedeTransferirYa(fila)}
                 numero={fila.pedido.numero}
                 medioPropuesto={fila.medio_devolucion === "mercadopago" ? "mercadopago" : "transferencia"}
+                puedeCambiarASaldo={aSaldo}
               />
             </>
           )}
-          <Bonificacion {...ids} />
+          {aSaldo ? (
+            <RegistrarEleccion
+              {...ids}
+              opciones={["credito"]}
+              telefono={fila.pedido.telefono}
+              reembolsoPor={fila.pedido.reembolso_por}
+              cambioASaldo
+              medio={
+                fila.medio_devolucion === "efectivo" || fila.medio_devolucion === "mercadopago"
+                  ? fila.medio_devolucion
+                  : "transferencia"
+              }
+            />
+          ) : null}
+          <Bonificacion {...ids} causa={fila.causa} />
           <Reabrir {...ids} />
           <CancelarCompensacion {...ids} />
         </div>
       );
+    }
     case "transferido":
       return (
         <div className="space-y-3">
-          <Bonificacion {...ids} />
+          <Bonificacion {...ids} causa={fila.causa} />
           <Reabrir {...ids} />
         </div>
       );
     case "credito_pendiente_cuenta":
       return (
         <div className="space-y-3">
-          <Bonificacion {...ids} />
+          <Bonificacion {...ids} causa={fila.causa} />
           <CancelarCompensacion {...ids} />
         </div>
       );
     case "propuesta":
-      return pestana === "propuestas" ? <DescartarPropuesta {...ids} /> : null;
+      // B5 T1 (T&C 6.12): no se descarta; termina sola al registrar la llegada.
+      return pestana === "propuestas" ? (
+        <RegistrarLlegadaPropuesta pedidoId={ids.pedidoId} productos={fila.productos} />
+      ) : null;
     default:
       return null;
   }
@@ -221,13 +256,22 @@ function accionesPorAtender(fila: FilaPorAtender, legado: boolean): ReactNode {
   );
 }
 
-function accionesDevolucion(fila: FilaDevolucion): ReactNode {
+function accionesDevolucion(fila: FilaDevolucion, topeDescuentoPct: number): ReactNode {
   const ids = { devolucionId: fila.id, pedidoId: fila.pedido.id };
+  // B4-bis T18: ya repuesta (reposición o reembolso, T&C 7.3), solo falta la guía de la pieza nueva.
+  if (fila.estado === "repuesta") return <GuiaReposicion {...ids} />;
   const solicitada = fila.estado === "solicitada";
+  // Las piezas que se pueden reponer: las vivas de la reclamación (todo el pedido si no nombra piezas),
+  // sin la preventa que espera en un mixto con lo de existencia enviado (B4-bis T18b; piezasAReponer).
+  const aReponer = fila.a_reponer;
   return (
     <div className="space-y-3">
       {solicitada && !fila.enviado_en ? <MarcarEnviada {...ids} /> : null}
       {solicitada ? <MarcarRecibida {...ids} esRevocacion={fila.tipo === "revocacion"} cancela={fila.cancela_al_recibir} /> : null}
+      {solicitada && fila.tipo === "revocacion" ? (
+        // B4 T5 (C/H3): la página ya es solo de la administradora, que es quien descuenta dinero.
+        <RecibirConDescuento {...ids} valor={fila.valor_piezas} pct={topeDescuentoPct} />
+      ) : null}
       {fila.tipo !== "revocacion" ? (
         // Reclamación (A.2): la compensación la ofrece la dueña, con la fecha del reclamo (LFPC 93).
         <RegistrarCompensacion
@@ -239,7 +283,14 @@ function accionesDevolucion(fila: FilaDevolucion): ReactNode {
           reclamadoEnInicial={fila.avisado_en}
         />
       ) : null}
-      {solicitada ? <RechazarDevolucion {...ids} /> : null}
+      {fila.tipo !== "revocacion" && aReponer.length > 0 ? (
+        // B4-bis T18 (T&C 7.3): o el reembolso (arriba) o la pieza nueva, a elección de la clienta.
+        <ReponerPieza {...ids} renglones={aReponer} />
+      ) : null}
+      {puedeRechazarDevolucion(fila) ? (
+        // B4 T6: una reclamación también se rechaza ya recibida (no procede); una revocación, no.
+        <RechazarDevolucion {...ids} esRevocacion={fila.tipo === "revocacion"} />
+      ) : null}
     </div>
   );
 }
@@ -266,8 +317,8 @@ function listaCompensaciones(
               {propuestaEn ? (
                 <div className="mb-3 space-y-2">
                   <p className="text-sm text-tinta">
-                    Sale sola el {fechaHoraPanel(saleSolaEl(propuestaEn, diasOferta, inhabiles).toISOString())} si no la
-                    confirmas ni la descartas.
+                    Sale sola el {fechaHoraPanel(saleSolaEl(propuestaEn, diasOferta, inhabiles).toISOString())} si
+                    antes no la confirmas ni registras la llegada de la pieza.
                   </p>
                   <label className="flex items-center gap-2 text-sm text-tinta">
                     <input type="checkbox" form={FORM_PROPUESTAS} name="ids" value={f.id} className="h-4 w-4 accent-rosa-vivo" />
@@ -315,7 +366,7 @@ export default async function PaginaReembolsos({
             {filas.map((f) => (
               <li key={f.id}>
                 <TarjetaDevolucion fila={f} inhabiles={inhabiles} diasEnvio={ajustes.diasEnvio}>
-                  {accionesDevolucion(f)}
+                  {accionesDevolucion(f, ajustes.topeDescuentoPct)}
                 </TarjetaDevolucion>
               </li>
             ))}
@@ -367,6 +418,8 @@ export default async function PaginaReembolsos({
             : `${total} en «${PESTANAS_REEMBOLSOS.find((p) => p.clave === pestana)?.etiqueta}»`
         }
       />
+      {/* Lo que deja una acción tras la recarga dura (p. ej. «Compensación por $…», B4 T5). */}
+      <AvisoTrasRecarga />
       <Pestanas actual={pestana} />
       {cabecera(pestana)}
       {lista}

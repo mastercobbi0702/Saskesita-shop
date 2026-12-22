@@ -1,4 +1,9 @@
+import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { admin } from "./helpers/clientes";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
+import { consultaPg } from "./helpers/pedido-confiable";
+import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
 /**
  * Catálogo (`/catalogo`): carga, grilla de tarjetas, imágenes/emoji reales,
@@ -169,5 +174,49 @@ test.describe("Catálogo público (/catalogo)", () => {
     await expect(
       page.getByText("No hay productos que coincidan con estos filtros."),
     ).toBeVisible({ timeout: 10_000 });
+  });
+});
+
+/**
+ * B7 T7 (inv: Catálogo 9) · El enlace «Fabricante» de las Especificaciones de la ficha lleva al
+ * catálogo filtrado por ese fabricante, CON sus productos (antes solo se revisaba el href). El
+ * filtro de la base lo prueba tests/integracion/buscar-catalogo-fabricante.test.ts. El seed no
+ * trae fabricantes: se siembran con la MARCA y se limpian al terminar.
+ */
+test.describe("Fabricante: de la ficha al catálogo filtrado", () => {
+  test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  const FABRICANTE = `${MARCA} Fabricante Enlace`;
+  const slugFabricante = `${MARCA}-fab-enlace`;
+  const nombres = { uno: `${MARCA} Enlace Uno`, dos: `${MARCA} Enlace Dos`, ajena: `${MARCA} Enlace Ajena` };
+  let slugUno = "";
+
+  test.beforeAll(async () => {
+    const fab = await admin().from("fabricantes").insert({ nombre: FABRICANTE, slug: slugFabricante }).select("id").single();
+    if (fab.error || !fab.data) throw new Error(`fabricante: ${fab.error?.message}`);
+    const uno = await crearVariante({ nombre: nombres.uno, precio: 640, fabricanteId: fab.data.id });
+    await crearVariante({ nombre: nombres.dos, precio: 720, fabricanteId: fab.data.id });
+    await crearVariante({ nombre: nombres.ajena, precio: 640 });
+    [{ slug: slugUno }] = await consultaPg<{ slug: string }>("select slug from public.productos where id = $1", [
+      uno.productoId,
+    ]);
+  });
+  test.afterAll(async () => {
+    await limpiarTodo();
+  });
+
+  test("el enlace «Fabricante» abre el catálogo de ese fabricante, con sus productos", async ({ page }) => {
+    await page.goto(`/producto/${slugUno}`);
+    const espec = page.getByRole("region", { name: "Especificaciones" });
+    await expect(espec.getByText("Fabricante", { exact: true })).toBeVisible();
+    await espec.getByRole("link", { name: FABRICANTE }).click();
+
+    await expect(page).toHaveURL(new RegExp(`/catalogo\\?fabricante=${slugFabricante}$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(FABRICANTE);
+    await expect(page.locator("main p[role=status]")).toHaveText("2 productos");
+    const tarjetas = page.locator('main a[href^="/producto/"]');
+    await expect(tarjetas).toHaveCount(2);
+    await expect(page.getByRole("link", { name: `Ver producto: ${nombres.uno}` })).toBeVisible();
+    await expect(page.getByRole("link", { name: `Ver producto: ${nombres.dos}` })).toBeVisible();
+    await expect(page.getByRole("link", { name: `Ver producto: ${nombres.ajena}` })).toHaveCount(0);
   });
 });

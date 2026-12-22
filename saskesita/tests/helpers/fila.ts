@@ -4,7 +4,7 @@
  * Lo que crean lleva la MARCA de la corrida y lo borra `limpiarTodo()`.
  */
 import type { UsuarioPrueba } from "./clientes";
-import { anonimo } from "./clientes";
+import { crearPedidoComoTienda } from "./crear-pedido";
 import { MARCA } from "./entorno";
 import { conComprobante, consultaPg } from "./pedido-confiable";
 import { pedir, type PedidoCreado } from "./pedido-y-pago";
@@ -31,6 +31,28 @@ export async function crearPreventaProducto(
   return { productoId: v.productoId, varianteId: v.varianteId };
 }
 
+/**
+ * B7 T8: otra variante (talla «U», el color que se diga) del mismo producto, con su inventario.
+ * `precio` = `precio_override` (null = el precio del producto). Para las preventas con varias
+ * variantes: el cupo es del producto y la llegada, de cada variante.
+ */
+export async function agregarVariante(
+  productoId: string,
+  o: { color: string; precio?: number | null; stock?: number },
+): Promise<string> {
+  const [v] = await consultaPg<{ id: string }>(
+    `insert into public.variantes (producto_id, talla, color, sku, activo, precio_override)
+     select p.id, 'U', $2, p.slug || '-' || lower($2), true, $3 from public.productos p where p.id = $1
+     returning id`,
+    [productoId, o.color, o.precio ?? null],
+  );
+  await consultaPg("insert into public.inventario (variante_id, stock_actual, stock_reservado) values ($1, $2, 0)", [
+    v.id,
+    o.stock ?? 0,
+  ]);
+  return v.id;
+}
+
 type OpcionesPedido = NonNullable<Parameters<typeof pedir>[1]>;
 
 /** Pedido (anon) de `cantidad` piezas de la variante, con su anticipo SIN verificar. Lanza con el código si falla. */
@@ -45,7 +67,7 @@ export async function intentarApartar(
   opts: { email?: string; extra?: Record<string, unknown> } = {},
 ): Promise<{ data: unknown; error: { message: string; details?: string | null } | null }> {
   const payload = { ...payloadPedido([{ variante_id: varianteId, cantidad }], { email: opts.email }), ...(opts.extra ?? {}) };
-  return anonimo().rpc("crear_pedido", { payload });
+  return crearPedidoComoTienda(payload);
 }
 
 /** La dueña aprueba el anticipo por la vía del panel: comprobante en revisión + aprobar_revision (3b). */
@@ -105,8 +127,5 @@ export async function disponible(varianteId: string): Promise<number> {
   return r.d;
 }
 
-let nTel = 0;
-/** Teléfono de prueba único por corrida (10 dígitos, empieza con 5; no es de nadie). */
-export function telefonoPrueba(): string {
-  return `5${String(Date.now()).slice(-7)}${String(nTel++ % 100).padStart(2, "0")}`;
-}
+/** Vive en `siembra.ts` (B2 T8: `payloadPedido` lo usa con contra entrega); se reexporta aquí. */
+export { telefonoPrueba } from "./siembra";

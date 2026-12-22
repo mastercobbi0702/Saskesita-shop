@@ -9,13 +9,13 @@ vi.mock("server-only", () => ({}));
 const m = vi.hoisted(() => ({
   createClient: vi.fn(),
   exigirMismoOrigen: vi.fn(),
-  revalidateTag: vi.fn(),
+  updateTag: vi.fn(),
   after: vi.fn(),
   enviarCorreo: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
 vi.mock("@/lib/seguridad/origen", () => ({ exigirMismoOrigen: m.exigirMismoOrigen }));
-vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
@@ -80,7 +80,7 @@ describe("contra entrega", () => {
     m.createClient.mockResolvedValue(sb);
     await registrarPagoEfectivoAction(PEDIDO);
     expect(sb.rpc).toHaveBeenCalledWith("registrar_pago_contra_entrega", { p_pedido_id: PEDIDO });
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
     expect(m.after).toHaveBeenCalledTimes(1);
     expect(m.enviarCorreo).not.toHaveBeenCalled();
   });

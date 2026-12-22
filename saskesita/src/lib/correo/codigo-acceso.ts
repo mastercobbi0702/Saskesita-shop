@@ -14,6 +14,17 @@ const ASUNTO: Record<PropositoCodigo, string> = {
   cancelar_compra: "Tu código para cancelar o devolver tu compra",
 };
 
+const SIN_PEDIRLO_RECUPERAR =
+  "Si tú no lo pediste, ignora este correo: sin el código nadie puede hacer cambios en tu pedido.";
+/**
+ * B4 T13 (C/H15): confirmar una elección o cancelar se pide desde el enlace privado del pedido; si
+ * ella no lo pidió, alguien más tiene ese enlace. El botón se llama así en «Mi pedido»
+ * (SeguridadEnlace).
+ */
+const SIN_PEDIRLO_ENLACE =
+  "Si tú no lo pediste, no compartas este código y avísanos: alguien tiene el enlace de tu pedido. " +
+  "Entra a «Mi pedido» y toca «¿Compartiste este enlace? Genera uno nuevo».";
+
 export function correoCodigo(d: {
   proposito: PropositoCodigo;
   numero: string;
@@ -29,7 +40,7 @@ export function correoCodigo(d: {
     `Tu código es: ${d.codigo}`,
     `Es para tu pedido ${d.numero}${para}.`,
     "Vale 15 minutos y solo funciona una vez.",
-    "Si tú no lo pediste, ignora este correo: sin el código nadie puede hacer cambios en tu pedido.",
+    d.proposito === "recuperar_enlace" ? SIN_PEDIRLO_RECUPERAR : SIN_PEDIRLO_ENLACE,
   ];
   const html = envolver(
     `<p style="margin:0 0 12px;font-size:15px;">Tu código es:</p>

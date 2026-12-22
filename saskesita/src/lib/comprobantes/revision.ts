@@ -1,5 +1,7 @@
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { formatearInstante } from "@/lib/fechas";
+import { pesos } from "@/lib/formato";
+import { rondaConFaltante, type RondaRevisada } from "@/lib/mi-pedido/reglas";
 import type { ConceptoPago } from "@/types/database";
 
 /**
@@ -29,9 +31,41 @@ export function etiquetaConcepto(concepto: ConceptoPago): string {
   return CONCEPTO[concepto];
 }
 
-/** «Intento n de 3» (las rondas por monto incompleto no cuentan; lo resuelve la vista). */
+/**
+ * «Intento n de 3», y «Sin intentos» desde el 3.er rechazo: la clienta ya no puede
+ * subir (B3 T12, V10). Las rondas por monto incompleto no cuentan; lo resuelve la vista.
+ */
 export function intentoDe(rondasRechazadas: number): string {
-  return `Intento ${Math.min(rondasRechazadas + 1, 3)} de 3`;
+  return rondasRechazadas >= 3 ? "Sin intentos" : `Intento ${rondasRechazadas + 1} de 3`;
+}
+
+/**
+ * Pago inicial (contado o anticipo) sin intentos: el único que lleva la marca «Me
+ * escribió a tiempo» y la espera de 72 h tras el plazo (0047, D2 y D3). El saldo
+ * de una preventa lo vence otro proceso.
+ */
+export function inicialSinIntentos(f: { sin_subida: boolean; concepto: ConceptoPago }): boolean {
+  return f.sin_subida && (f.concepto === "completo" || f.concepto === "anticipo");
+}
+
+/**
+ * B3-bis T23 · Lo que se espera de una ronda cuando un rechazo anterior fue de «monto incompleto»
+ * (regla única de «lo que falta», la de «Mi pedido» y los correos): el resto, no el total del
+ * pago. `null` si no falta dinero (se espera el monto del pago).
+ */
+export function restoDeRonda(f: {
+  monto: number;
+  previas?: RondaRevisada[];
+}): { monto: number; yaLlego: number; texto: string } | null {
+  const r = rondaConFaltante(f.previas ?? []);
+  if (!r) return null;
+  const falta = Number(r.faltante);
+  const yaLlego = Math.round((f.monto - falta) * 100) / 100;
+  return {
+    monto: falta,
+    yaLlego,
+    texto: `Se esperan ${pesos(falta)} (el resto; ya llegaron ${pesos(yaLlego)} en la ronda ${r.ronda})`,
+  };
 }
 
 /** Los comprobantes de legado no tienen `mime`: se mira la extensión. */
@@ -72,6 +106,8 @@ export function plazoTrasRechazo(venceEn: string | null, ahora: number = Date.no
  * Lo que la dueña lee antes de confirmar un rechazo. Un cargo de «envío de lo de
  * existencia» se cierra sin aviso si la preventa ya llegó o el pedido está
  * cancelado (0036 §G, 3d n.º 21): la BD decide; aquí solo se explica.
+ * En un tardío, la 0047 §5 le manda a la clienta el motivo con su ventana de
+ * `tardio_dias` (D8): puede subir otro si sigue en ella y le quedan intentos.
  */
 export function avisoDelRechazo(
   f: { concepto: ConceptoPago; vence_en: string | null },
@@ -80,7 +116,9 @@ export function avisoDelRechazo(
 ): string {
   const extra = f.concepto === "envio_extra";
   if (tardio) {
-    return extra ? "Este cargo se cierra y la clienta no recibe aviso." : "En un pago tardío solo se le avisa a la clienta.";
+    return extra
+      ? "Este cargo se cierra y la clienta no recibe aviso."
+      : "La clienta recibe el motivo. Si sigue en su plazo de 7 días y le quedan intentos, puede subir otro.";
   }
   const plazo = fechaHoraPanel(plazoTrasRechazo(f.vence_en, ahora).toISOString());
   return extra

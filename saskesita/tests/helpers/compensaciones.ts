@@ -17,12 +17,23 @@ import { crearVariante, payloadPedido } from "./siembra";
 const DB = admin();
 let nRef = 0;
 
+/**
+ * B4 T3 (C/H17, D9): `cancelar_pedido_panel` ya no acepta texto libre, solo una
+ * causa cerrada. Las pruebas que cancelan un pedido antes del envío usan esta.
+ */
+export const CAUSA_PRUEBA = "error_inventario";
+
 type Respuesta = { data: unknown; error: { message: string } | null };
 
 /** Datos de una RPC que debe salir bien (sin excepción). */
 export function datos<T = Record<string, unknown>>(r: Respuesta): T {
   expect(r.error, r.error?.message).toBeNull();
   return r.data as T;
+}
+
+/** B7-ter T1 (D-b): registrar_devolucion_panel devuelve {devolucion_id, ya_existia}; aquí, el id. */
+export function idDeDevolucion(r: Respuesta): string {
+  return datos<{ devolucion_id: string; ya_existia: boolean }>(r).devolucion_id;
 }
 
 /** Código de error de una RPC, venga como excepción o como {ok:false, error}. */
@@ -80,6 +91,8 @@ export async function pedir(
     metodo?: "transferencia_manual" | "contra_entrega";
     clienta?: UsuarioPrueba;
     usarSaldo?: boolean;
+    /** Código de cupón (crear_pedido consume un uso). */
+    cupon?: string;
   } = {},
 ): Promise<PedidoPrueba> {
   const varianteIds: string[] = [];
@@ -109,6 +122,7 @@ export async function pedir(
       },
     ),
     auth_uid: opts.clienta?.userId ?? null,
+    ...(opts.cupon ? { cupon: opts.cupon } : {}),
   };
   const d = datos<{ numero: string; token: string }>(await DB.rpc("crear_pedido", { payload }));
   const { data: p, error: ep } = await DB.from("pedidos").select("id").eq("numero", d.numero).single();
@@ -184,6 +198,8 @@ export async function codigoCancelacion(
 export interface Comp {
   id: string;
   causa: string;
+  /** B4 T8 (0048 §1): solo en las de causa «bonificacion». */
+  bonificacion_supuesto: string | null;
   estado: string;
   pago_id: string | null;
   monto_de_pago: number;
@@ -261,16 +277,39 @@ export async function tiposDeAviso(pedidoId: string): Promise<string[]> {
   return (data ?? []).map((a) => a.tipo as string);
 }
 
-/** Logística directa como postgres (sin la matriz del panel). */
-export async function enviar(pedidoId: string): Promise<void> {
-  await sql("update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-3E' where id = $1", [
-    pedidoId,
-  ]);
+/**
+ * Como `pedir`, con la compra hace 30 días. Revisión de B7-ter T1 (D-a): lo que la dueña registra después
+ * (la hora del reclamo o del mensaje) no puede ser anterior a la compra, y las pruebas lo fechan horas o
+ * días atrás.
+ */
+export async function pedirDeHaceUnMes(...args: Parameters<typeof pedir>): Promise<PedidoPrueba> {
+  const p = await pedir(...args);
+  await sql("update public.pedidos set creado_en = least(creado_en, now() - interval '30 days') where id = $1", [p.id]);
+  return p;
 }
 
+/**
+ * Logística directa como postgres (sin la matriz del panel). Revisión de B7-ter T1 (D-a): un pedido que
+ * sale ya tiene días, como en la vida real: la compra fue hace al menos 30. Lo que la dueña registra
+ * después (la hora del mensaje, la del reclamo, la fecha de una transferencia) no puede ser anterior a
+ * la compra (FECHA_ANTERIOR_AL_PEDIDO, FECHA_TRANSFERENCIA_INVALIDA).
+ */
+export async function enviar(pedidoId: string): Promise<void> {
+  await sql(
+    `update public.pedidos
+        set estado = 'enviado', guia_tracking = 'GUIA-3E', creado_en = least(creado_en, now() - interval '30 days')
+      where id = $1`,
+    [pedidoId],
+  );
+}
+
+/** Entregado (por omisión, ahora). La compra fue al menos 30 días antes de la entrega (ver `enviar`). */
 export async function entregar(pedidoId: string, entregadoEn?: string): Promise<void> {
   await sql(
-    "update public.pedidos set estado = 'entregado', entregado_en = coalesce($2::timestamptz, now()) where id = $1",
+    `update public.pedidos
+        set estado = 'entregado', entregado_en = coalesce($2::timestamptz, now()),
+            creado_en = least(creado_en, coalesce($2::timestamptz, now()) - interval '30 days')
+      where id = $1`,
     [pedidoId, entregadoEn ?? null],
   );
 }

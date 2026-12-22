@@ -91,6 +91,9 @@ export async function listarPedidosEnvio(
     .from("pedidos")
     .select(SELECT_ENVIO + (conCobro ? "pagos!inner(estado, cerrado_en)" : "pagos(estado, cerrado_en)"), { count: "exact" })
     .order("creado_en", { ascending: false })
+    // B7-ter T2 ([35]): el id desempata, como en listarPedidos (los pedidos de la semilla nacen en el
+    // mismo instante y uno podía repetirse o faltar entre páginas).
+    .order("id", { ascending: false })
     .range(desde, hasta);
 
   if (filtro === "esperando_pago") {

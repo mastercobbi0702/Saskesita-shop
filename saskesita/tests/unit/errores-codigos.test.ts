@@ -44,6 +44,56 @@ const DEL_CONTRATO = [
   // Fase 5 (preventas).
   "PREVENTA_CERRADA", "PREVENTA_SIN_CUPO", "PREVENTA_LIMITE_PERSONA", "FUERA_DE_TURNO",
   "PIEZAS_INVALIDAS", "NO_ES_PREVENTA", "FECHA_INVALIDA", "NO_ESTA_EN_FILA",
+  // B2 «antes de encender» (0046): checkout, contra entrega y catálogo.
+  "PRECIO_CAMBIO", "TELEFONO_REQUERIDO", "PAIS_ORIGEN_REQUERIDO",
+  // B3 «antes de encender» (0047): la marca «Me escribió a tiempo».
+  "PAGO_CON_INTENTOS", "ESCRIBIO_FUERA_DE_PLAZO", "ESCRIBIO_ANTES_DEL_PEDIDO",
+  // B3 «antes de encender» (0047): «Cerrar sin aviso» solo en tardíos.
+  "SOLO_TARDIOS",
+  // B3 «antes de encender» (0047): fecha de la transferencia al reactivar o compensar.
+  "FALTA_FECHA_TRANSFERENCIA", "FECHA_TRANSFERENCIA_INVALIDA",
+  // B3-bis T22 (0047 §5): el faltante de «monto incompleto» va de más de 0 a menos que el total.
+  "FALTANTE_INVALIDO",
+  // B4 «antes de encender» (0048): inventario, cancelación en camino, devoluciones y bonificación.
+  "STOCK_APARTADO", "STOCK_INSUFICIENTE", "DELTA_INVALIDO", "DESCUENTO_EXCEDE_TOPE", "FOTOS_REQUERIDAS",
+  "CAUSA_NO_APLICA", "BONIFICACION_FUERA_DE_RANGO", "REGRESO_NO_PENDIENTE", "EXISTENCIA_NO_ENVIADA",
+  "DESCUENTO_INVALIDO", "MOTIVO_DANO_INVALIDO",
+  // B4 T10 (0048 §3.1): cancelar en camino con la devolución de lo de existencia abierta.
+  "DEVOLUCION_ABIERTA",
+  // B4 T6 (0048 §4.4): la explicación que lee la clienta cuando su reclamación no procede.
+  "EXPLICACION_INVALIDA",
+  // B4 T7 (C/H4): lo arma la acción del panel, no la BD: la clienta ya cambió a saldo a favor.
+  "CAMBIO_A_SALDO",
+  // B4 T14 (0048 §10.3): reactivar un pedido cuyo pago incompleto ya se le devolvió.
+  "RECIBIDO_YA_DEVUELTO",
+  // B4 T13 (0048 §2.3, §3.1 y §9.2): la nota de «Paquete por volver» y la nota interna al cancelar
+  // dicen qué falló (antes caían en MOTIVO_INVALIDO, «Elige un motivo de la lista»).
+  "NOTA_REGRESO_INVALIDA", "NOTA_INTERNA_LARGA",
+  // B4-bis T17 (0048 §5.3): la nota de la bonificación de más de 500 dice eso, no «falta la constancia».
+  "NOTA_LARGA",
+  // B4-bis T18 (0048 §13): reponer la pieza de una reclamación; SIN_PIEZA_PARA_REPONER lo arma la
+  // acción del panel con el STOCK_INSUFICIENTE de reponer_pieza.
+  "REPOSICION_NO_APLICA", "PIEZAS_REPOSICION_INVALIDAS", "GUIA_INVALIDA", "SIN_PIEZA_PARA_REPONER",
+  // B4-bis T18b (0048 §3.1): un paquete perdido ya repuesto no se cancela también por «paquete perdido».
+  "REPOSICION_HECHA",
+  // B5 T1 (0049 H01; T&C 6.12): la oferta por retraso solo termina con la llegada registrada.
+  "LLEGADA_NO_REGISTRADA",
+  // B5 T2 (0049 PV-02; T&C 6.1): con pedidos por llegar, la fecha solo se mueve con «Cambiar fecha y avisar».
+  "FECHA_CON_PEDIDOS",
+  // B5 T7 (0049 PV-06; T&C 6.9): el plazo nuevo para liquidar una preventa.
+  "SIN_PENA", "SIN_SALDO_PREVENTA", "PLAZO_SIN_EMPEZAR", "SIN_PIEZA_REVERSA",
+  // B5 T13, revisión (0049; T&C 7.3): el paquete de la preventa en un mixto con lo de existencia enviado aparte.
+  "EXISTENCIA_YA_ENVIADA",
+  // B5-bis T14, revisión (0049; T&C 8.2): cancelar solo la preventa con el comprobante del saldo en revisión
+  // y una transferencia incompleta: primero se rechaza la ronda por lo que falta.
+  "SALDO_INCOMPLETO_SOLO_PREVENTA",
+  // B6 T10 (0049): la fecha del aviso de la clienta no puede ser anterior a la compra (2); sin lo de
+  // existencia vivo, «solo la preventa» es cancelar todo el pedido (3).
+  "AVISO_ANTERIOR_AL_PEDIDO", "SIN_EXISTENCIA_VIVA",
+  // B7-ter T1 (D-a; 0048/0049): las fechas que captura la dueña no pueden ser de antes de la compra.
+  "FECHA_ANTERIOR_AL_PEDIDO",
+  // B7-ter T3 (0048 §14.4): la base tampoco deja preparar ni enviar con saldo de preventa por liquidar.
+  "SALDO_PREVENTA_PENDIENTE",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 
@@ -60,6 +110,12 @@ describe("mensajeDeError (§3.7)", () => {
     for (const c of DEL_CONTRATO) {
       expect(mensajeDeError(c), c).not.toMatch(/\bapp\b|crédito|garantía|depósito/i);
     }
+  });
+
+  it("REPOSICION_HECHA dice por qué no se cancela y qué hacer si la pieza nueva también se perdió (B4-bis T18b)", () => {
+    expect(mensajeDeError("REPOSICION_HECHA")).toBe(
+      "Ese paquete ya se repuso con otra pieza: no se puede reembolsar también. Si la pieza nueva también se perdió, abre una reclamación nueva.",
+    );
   });
 
   it("MIXTO_NO_ATRASADO no afirma nada falso: también sale con la preventa ya lista o sin preventa", () => {

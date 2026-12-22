@@ -6,8 +6,9 @@ import {
   listarMisSaldos,
   POR_PAGINA_CUENTA,
 } from "@/lib/datos/cuenta";
+import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { esSaldoVigente, sumarSaldoVigente } from "@/lib/checkout/saldo";
 import { fechaCorta } from "@/lib/fecha-corta";
-import { ZONA_TIENDA } from "@/lib/fechas";
 import { pesos } from "@/lib/formato";
 import { presentacionEstado } from "@/lib/mi-pedido/estado-pedido";
 import { fechaDia } from "@/lib/plazos/formato";
@@ -15,10 +16,6 @@ import { fechaDia } from "@/lib/plazos/formato";
 export const metadata: Metadata = {
   title: "Mis preventas y saldo · Saskesita",
 };
-
-/** Hoy en hora del Centro como AAAA-MM-DD, para compararlo con `expira_en` (date). */
-const hoyCentro = () =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: ZONA_TIENDA }).format(new Date());
 
 /**
  * Saldo a favor vigente y preventas activas (spec §4 y A.5). El saldo vence al
@@ -38,11 +35,10 @@ export default async function PreventasPage({
     listarMisSaldos(),
   ]);
 
-  const hoy = hoyCentro();
-  const vigentes = saldos.filter(
-    (s) => s.estado === "disponible" && s.monto > 0 && (!s.expira_en || s.expira_en >= hoy),
-  );
-  const saldoTotal = vigentes.reduce((acc, s) => acc + s.monto, 0);
+  // FX-02: el mismo saldo vigente que ofrece el checkout y aplica crear_pedido.
+  const hoy = hoyEnTienda();
+  const vigentes = saldos.filter((s) => esSaldoVigente(s, hoy));
+  const saldoTotal = sumarSaldoVigente(saldos, hoy);
   const renglones = pedidos
     .filter((p) => p.estado !== "cancelado")
     .flatMap((pedido) =>

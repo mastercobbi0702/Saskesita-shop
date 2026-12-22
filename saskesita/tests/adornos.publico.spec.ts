@@ -6,6 +6,7 @@
  */
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { adornosQueCompiten, type MedidaAdornos } from "./helpers/adornos";
 
 const RUTAS = [
   "/",
@@ -18,22 +19,24 @@ const RUTAS = [
   "/producto/no-existe-qa-adornos",
 ];
 
-type Medida = { lcp: number; lcpUrl: string; adornos: { url: string; inicio: number; bytes: number }[] };
-
-/** LCP (ms desde el inicio y, si es imagen, su URL) y cada recurso de /adornos/ con su inicio y sus bytes. */
-async function medir(page: Page): Promise<Medida> {
+/**
+ * `load`, el último candidato a LCP (hora, URL si es imagen y cuándo bajó) y cada recurso de
+ * /adornos/ con su inicio y sus bytes.
+ */
+async function medir(page: Page): Promise<MedidaAdornos> {
   return page.evaluate(async () => {
-    const ultimo = await new Promise<{ lcp: number; lcpUrl: string }>((listo) => {
+    const ultimo = await new Promise<{ lcp: number; lcpUrl: string; lcpCarga: number }>((listo) => {
       new PerformanceObserver((lista) => {
-        const e = lista.getEntries().at(-1) as (PerformanceEntry & { url?: string }) | undefined;
-        listo({ lcp: e?.startTime ?? 0, lcpUrl: e?.url ?? "" });
+        const e = lista.getEntries().at(-1) as (PerformanceEntry & { url?: string; loadTime?: number }) | undefined;
+        listo({ lcp: e?.startTime ?? 0, lcpUrl: e?.url ?? "", lcpCarga: e?.loadTime ?? 0 });
       }).observe({ type: "largest-contentful-paint", buffered: true });
-      window.setTimeout(() => listo({ lcp: 0, lcpUrl: "" }), 3000);
+      window.setTimeout(() => listo({ lcp: 0, lcpUrl: "", lcpCarga: 0 }), 3000);
     });
+    const navegacion = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming;
     const adornos = (performance.getEntriesByType("resource") as PerformanceResourceTiming[])
       .filter((r) => new URL(r.name).pathname.startsWith("/adornos/"))
       .map((r) => ({ url: r.name, inicio: r.startTime, bytes: r.encodedBodySize }));
-    return { ...ultimo, adornos };
+    return { ...ultimo, load: navegacion.loadEventStart, adornos };
   });
 }
 
@@ -56,12 +59,10 @@ test.describe("E9 · adornos", () => {
       await page.waitForTimeout(1000); // las mascotas llegan después de `load`
       const arriba = await medir(page);
       expect(arriba.lcp, "LCP medido").toBeGreaterThan(0);
-      // En un estado vacío la mascota (llega después de `load`) puede ser el elemento más grande y
-      // volverse el LCP: ahí no compite con nada. Cualquier otro adorno pedido antes del LCP falla.
-      expect(
-        arriba.adornos.filter((a) => a.inicio < arriba.lcp && a.url !== arriba.lcpUrl),
-        "adornos pedidos antes del LCP",
-      ).toEqual([]);
+      expect(arriba.load, "load medido").toBeGreaterThan(0);
+      // Antes del LCP = le compite la red: pedido antes de `load` o, si el LCP es una foto, antes de
+      // que bajara. En un estado vacío la mascota puede ser el LCP (tests/helpers/adornos.ts).
+      expect(adornosQueCompiten(arriba), "adornos pedidos antes del LCP").toEqual([]);
       expect(kb(arriba.adornos), "adornos sobre el pliegue (KB)").toBeLessThanOrEqual(60);
 
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));

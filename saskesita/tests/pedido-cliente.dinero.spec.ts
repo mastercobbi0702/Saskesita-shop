@@ -12,6 +12,7 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import { admin, crearUsuario } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
@@ -123,6 +124,7 @@ test.describe("E2E · detalle de pedido en Mi cuenta (crea pedido real)", () => 
     await page
       .getByRole("radio", { name: /Transferencia manual/ })
       .check({ force: true });
+    await marcarCasillasLegales(page);
     await page.getByRole("button", { name: /Confirmar pedido/ }).click();
     await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
     const numero = page.url().split("/").pop()!;
@@ -208,6 +210,88 @@ test.describe("E2E · detalle de pedido en Mi cuenta (crea pedido real)", () => 
     await expect(principal.getByText(/\$40\.00 · Vence el \d{1,2} de [a-z]+ de \d{4}/)).toBeVisible();
     await expect(principal.getByText("$60.00 · No caduca")).toBeVisible();
     await expect(principal.getByText(/Liquidar/)).toHaveCount(0);
+  });
+
+  // B2 T4 · FX-02 (Política 8.1 / T&C 11.3: «al pagar solo se usa el saldo vigente»).
+  test("el saldo vencido no se ofrece ni se descuenta", async ({ page }) => {
+    const { email, clienteId } = await crearClienteMarca("pcli4");
+    const v = await crearVariante({ precio: 850, stock: 10 });
+    // Venció ayer (hora del Centro) y sigue 'disponible': el cron de las 04:30 no ha pasado.
+    const [{ ayer }] = await consultaPg<{ ayer: string }>(
+      "select ((now() at time zone 'America/Mexico_City')::date - 1)::text as ayer",
+    );
+    const a = admin();
+    const { data: saldos, error } = await a
+      .from("saldos_a_favor")
+      .insert([
+        { cliente_id: clienteId, monto: 100, origen: "otro", estado: "disponible", expira_en: ayer },
+        { cliente_id: clienteId, monto: 50, origen: "otro", estado: "disponible" },
+      ])
+      .select("id, expira_en");
+    expect(error).toBeNull();
+    const vencido = saldos!.find((s) => s.expira_en === ayer)!.id;
+    const vigente = saldos!.find((s) => s.expira_en !== ayer)!.id;
+
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem("saskesita_cookies_v1", "1");
+      } catch {
+        /* sin storage */
+      }
+    });
+    await page.addInitScript(
+      ([clave, art]) =>
+        window.localStorage.setItem(clave as string, JSON.stringify([art])),
+      [CLAVE_CARRITO, articulo(v.varianteId, 850)] as const,
+    );
+    await iniciarSesion(page, email);
+
+    // «Mis preventas y saldo» suma solo el vigente.
+    await page.goto("/cuenta/preventas");
+    const principal = page.getByRole("main");
+    await expect(principal.getByText("Saldo a favor disponible")).toBeVisible();
+    await expect(principal.getByText("$50.00", { exact: true })).toBeVisible();
+    await expect(principal.getByText(/\$1(00|50)\.00/)).toHaveCount(0);
+
+    // El checkout ofrece solo los $50.00 vigentes.
+    await page.goto("/checkout");
+    const casilla = page.getByRole("checkbox", { name: /Usar mi saldo a favor/ });
+    await expect(casilla).toBeVisible();
+    await expect(page.getByText(/Usar mi saldo a favor/)).toContainText("$50.00");
+    await expect(page.getByText(/Usar mi saldo a favor/)).not.toContainText("$150.00");
+    await casilla.check();
+    await expect(page.getByText("−$50.00")).toBeVisible();
+
+    await page.getByPlaceholder("Tu nombre completo").fill("QA Saldo Vencido");
+    await page.getByPlaceholder("correo@ejemplo.com").fill(`${MARCA}-pcli4p@saskesita.test`);
+    await page.getByPlaceholder("Calle, número, colonia").fill("Calle de Prueba 4");
+    await page.getByPlaceholder("Acapulco").fill("Acapulco");
+    await page.getByPlaceholder("Guerrero").fill("Guerrero");
+    await page.getByPlaceholder("39300").fill("39300");
+    await page.getByRole("radio", { name: /Estafeta/ }).check({ force: true });
+    await page.getByRole("radio", { name: /Transferencia manual/ }).check({ force: true });
+    await marcarCasillasLegales(page);
+    await page.getByRole("button", { name: /Confirmar pedido/ }).click();
+    await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
+    const numero = page.url().split("/").pop()!;
+
+    // BD: se aplicaron solo los 50 vigentes; la fila vencida quedó igual.
+    const { data: pedido } = await a
+      .from("pedidos")
+      .select("cliente_id, total, saldo_aplicado")
+      .eq("numero", numero)
+      .single();
+    expect(pedido!.cliente_id).toBe(clienteId);
+    expect(Number(pedido!.total)).toBe(1050);
+    expect(Number(pedido!.saldo_aplicado)).toBe(50);
+    const { data: filas } = await a
+      .from("saldos_a_favor")
+      .select("id, monto, estado, expira_en")
+      .eq("cliente_id", clienteId);
+    const fila = (id: string) => filas!.find((f) => f.id === id)!;
+    expect(fila(vencido)).toMatchObject({ estado: "disponible", expira_en: ayer });
+    expect(Number(fila(vencido).monto)).toBe(100);
+    expect(fila(vigente).estado).toBe("usado");
   });
 
   test("Mis preventas y Mis pedidos: la preventa cancelada no cuenta como activa, la activa enlaza a su «Mi pedido» y los cancelados van al final", async ({

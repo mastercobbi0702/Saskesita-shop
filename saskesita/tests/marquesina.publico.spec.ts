@@ -18,7 +18,10 @@ test.describe("Marquesina de avisos", () => {
     await expect(marquesina.getByRole("listitem").first()).toContainText(
       "Envío gratis en compras desde $5,000.00",
     );
-    expect(await estadoCinta(page)).toBe("running");
+    // B7-bis T2 (CI nocturno 50709318254): el ratón virtual empieza en (0, 0), encima de la
+    // marquesina, y el `:hover` la pausa (Chromium sin pantalla en Linux): se aleja antes de medir.
+    await page.mouse.move(5, 700);
+    await expect.poll(() => estadoCinta(page)).toBe("running");
 
     await marquesina.getByText("Pausar avisos").click();
     await expect(marquesina.getByRole("switch", { name: "Pausar avisos" })).toBeChecked();

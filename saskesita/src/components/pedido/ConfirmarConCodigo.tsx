@@ -12,6 +12,10 @@ import { conFallo } from "@/lib/errores/codigos";
  * el pedido ya salió), la clienta puede pedir otro sin recargar (residual 3,
  * H7). Cada llamada va en `conFallo`: red caída u origen ajeno no deja el botón
  * colgado ni muestra un código crudo (residual 4).
+ * Siempre recarga «Mi pedido» al terminar (revisión de B7 T8): la acción cambia otras partes de la
+ * página; si la tarjeta que lo contiene ya no sale, la confirmación la pinta «Lo que sigue».
+ * B6 T10 (13): `listo` se fija al confirmar; la recarga puede cambiarlo (al cancelar «Solo la
+ * preventa» el pedido ya no tiene preventa y el padre pasaría «Cancelaste tu compra»).
  */
 export function ConfirmarConCodigo({
   porSesion,
@@ -33,6 +37,7 @@ export function ConfirmarConCodigo({
   const [codigo, setCodigo] = useState("");
   const [aviso, setAviso] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [listoFijo, setListoFijo] = useState<string | null>(null);
   const [pendiente, iniciar] = useTransition();
   const idNota = useId();
 
@@ -45,6 +50,7 @@ export function ConfirmarConCodigo({
       despues();
     });
   const terminar = () => {
+    setListoFijo(listo);
     setFase("listo");
     router.refresh();
   };
@@ -121,7 +127,7 @@ export function ConfirmarConCodigo({
       ) : null}
       {fase === "listo" ? (
         <p role="status" className="mt-3 text-[13.5px] text-verde-osc">
-          {listo}
+          {listoFijo ?? listo}
         </p>
       ) : null}
       {error ? (

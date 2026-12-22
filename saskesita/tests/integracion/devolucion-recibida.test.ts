@@ -9,11 +9,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
+import { comoPostgres, comoUsuario, enTransaccion } from "../helpers/pedido-confiable";
 import {
   codigoCancelacion,
   codigoDe,
   compensacionesDe,
   datos,
+  idDeDevolucion,
   entregar,
   enviar,
   i7Rotos,
@@ -62,7 +64,9 @@ describe.skipIf(!HAY_DB)("marcar_devolucion_recibida y rechazar_devolucion (0036
     p: { id: string },
     o: { tipo?: string; ids?: string[] | null; avisado?: string } = {},
   ): Promise<string> {
-    return datos<string>(
+    // El mensaje es de minutos atrás: la compra fue antes (B7-ter T1, D-a).
+    await sql("update public.pedidos set creado_en = least(creado_en, now() - interval '30 days') where id = $1", [p.id]);
+    return idDeDevolucion(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,
         p_tipo: o.tipo ?? "revocacion",
@@ -213,18 +217,112 @@ describe.skipIf(!HAY_DB)("marcar_devolucion_recibida y rechazar_devolucion (0036
     expect(await compensacionesDe(p.id)).toHaveLength(1);
   });
 
-  it("rechazo con motivo de lista cerrada; después ya no se puede recibir", async () => {
+  /** Los avisos «devolucion_rechazada» del pedido (nacen descartados con la tienda apagada; se encolan igual). */
+  const avisosRechazo = (pedidoId: string) =>
+    sql<{ datos: Record<string, unknown>; clave_idem: string; para: string }>(
+      "select datos, clave_idem, para from public.avisos where pedido_id = $1 and tipo = 'devolucion_rechazada'",
+      [pedidoId],
+    );
+
+  // B4 T6 (C/H3; T&C 8.4, D2): «pieza usada» ya no es rechazo total (va por descuento con fotos); el
+  // rechazo encola el correo con el motivo, una sola vez.
+  it("rechazo con motivo de lista cerrada y su correo; después ya no se puede recibir", async () => {
     const p = await entregado();
     const id = await solicitada(p);
     const rechazar = (quien: UsuarioPrueba, motivo: string) =>
-      quien.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: motivo, p_nota: "La caja llegó usada" });
+      quien.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: motivo, p_nota: "Faltó la caja" });
 
-    expect(codigoDe(await rechazar(auxiliar, "pieza_usada"))).toBe("ROL_INSUFICIENTE");
+    expect(codigoDe(await rechazar(auxiliar, "incompleta"))).toBe("ROL_INSUFICIENTE");
     expect(codigoDe(await rechazar(jefa, "no_me_gusto"))).toBe("MOTIVO_INVALIDO");
-    datos(await rechazar(jefa, "pieza_usada"));
-    expect(datos<{ ya_rechazada: boolean }>(await rechazar(jefa, "pieza_usada")).ya_rechazada).toBe(true);
+    expect(codigoDe(await rechazar(jefa, "pieza_usada"))).toBe("MOTIVO_INVALIDO");
+    // «No procede» es de las reclamaciones, no de una revocación.
+    expect(codigoDe(await rechazar(jefa, "no_procede"))).toBe("MOTIVO_INVALIDO");
+    expect(await avisosRechazo(p.id)).toEqual([]);
+
+    datos(await rechazar(jefa, "incompleta"));
+    expect(await avisosRechazo(p.id)).toEqual([
+      { datos: { devolucion_id: id, motivo: "incompleta" }, clave_idem: `devolucion_rechazada:${id}`, para: "clienta" },
+    ]);
+    const [d] = await sql<{ estado: string; motivo_rechazo: string }>(
+      "select estado, motivo_rechazo from public.devoluciones where id = $1",
+      [id],
+    );
+    expect(d).toEqual({ estado: "rechazada", motivo_rechazo: "incompleta" });
+
+    expect(datos<{ ya_rechazada: boolean }>(await rechazar(jefa, "sin_empaque")).ya_rechazada).toBe(true);
+    expect(await avisosRechazo(p.id)).toHaveLength(1);
     expect(codigoDe(await recibir(jefa, id))).toBe("DEVOLUCION_NO_RECIBIBLE");
     expect((await pedidoDe(p.id)).estado).toBe("entregado");
+  });
+
+  it("sin_empaque también rechaza una revocación", async () => {
+    const p = await entregado();
+    const id = await solicitada(p);
+    datos(await jefa.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: "sin_empaque", p_nota: "Sin su caja" }));
+    expect((await avisosRechazo(p.id)).map((a) => a.datos)).toEqual([{ devolucion_id: id, motivo: "sin_empaque" }]);
+  });
+
+  it("una reclamación solo «no procede», con una explicación de 10 a 300 caracteres que viaja en el correo", async () => {
+    const p = await entregado();
+    const id = await solicitada(p, { tipo: "defecto" });
+    const rechazar = (motivo: string, nota: string | null) =>
+      jefa.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: motivo, p_nota: nota as string });
+
+    expect(codigoDe(await rechazar("incompleta", "Faltó la caja de la figura"))).toBe("MOTIVO_INVALIDO");
+    expect(codigoDe(await rechazar("sin_empaque", "Faltó la caja de la figura"))).toBe("MOTIVO_INVALIDO");
+    for (const corta of [null, "", "  corta   ", "x".repeat(301)]) {
+      expect(codigoDe(await rechazar("no_procede", corta)), String(corta)).toBe("EXPLICACION_INVALIDA");
+    }
+    expect(await avisosRechazo(p.id)).toEqual([]);
+
+    // Recibida (la tienda ya revisó la pieza), la reclamación todavía se puede rechazar.
+    datos(await recibir(jefa, id));
+    datos(await rechazar("no_procede", "  El rayón no viene de fábrica.  "));
+    expect(await avisosRechazo(p.id)).toEqual([
+      {
+        datos: { devolucion_id: id, motivo: "no_procede", explicacion: "El rayón no viene de fábrica." },
+        clave_idem: `devolucion_rechazada:${id}`,
+        para: "clienta",
+      },
+    ]);
+    const [d] = await sql<{ estado: string; motivo_rechazo: string }>(
+      "select estado, motivo_rechazo from public.devoluciones where id = $1",
+      [id],
+    );
+    expect(d).toEqual({ estado: "rechazada", motivo_rechazo: "no_procede" });
+  });
+
+  // B4 T6: los bordes válidos de la explicación (10 y 300 caracteres; los espacios alrededor se
+  // recortan antes de medir) y el de 9, que ya no alcanza.
+  it("la explicación de «no procede» acepta 10 y 300 caracteres, también 300 con espacios alrededor", async () => {
+    const casos: [string, string][] = [
+      ["x".repeat(10), "x".repeat(10)],
+      ["y".repeat(300), "y".repeat(300)],
+      [`   ${"z".repeat(300)}  `, "z".repeat(300)],
+    ];
+    for (const [nota, explicacion] of casos) {
+      const p = await entregado();
+      const id = await solicitada(p, { tipo: "defecto" });
+      const rechazar = (n: string) =>
+        jefa.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: "no_procede", p_nota: n });
+      expect(codigoDe(await rechazar("x".repeat(9)))).toBe("EXPLICACION_INVALIDA");
+      datos(await rechazar(nota));
+      expect((await avisosRechazo(p.id)).map((a) => a.datos), `${nota.length}`).toEqual([
+        { devolucion_id: id, motivo: "no_procede", explicacion },
+      ]);
+    }
+  });
+
+  // B4 T6 (T&C 8.5 «Al recibirlas, las revisamos y te devolvemos lo que pagaste por ellas»): recibir
+  // una revocación es aceptarla (reingresa, cancela piezas y compensa); el rechazo va en su lugar.
+  it("una revocación ya recibida no se rechaza después", async () => {
+    const p = await entregado();
+    const id = await solicitada(p);
+    datos(await recibir(jefa, id));
+    expect(
+      codigoDe(await jefa.sb.rpc("rechazar_devolucion", { p_devolucion_id: id, p_motivo: "incompleta", p_nota: "Tarde" })),
+    ).toBe("DEVOLUCION_NO_RECIBIBLE");
+    expect(await avisosRechazo(p.id)).toEqual([]);
   });
 
   it("contra entrega pagada en efectivo: la revocación ofrece efectivo", async () => {
@@ -295,19 +393,29 @@ describe.skipIf(!HAY_DB)("marcar_devolucion_recibida y rechazar_devolucion (0036
       expect(await i7Rotos()).toEqual([]);
     });
 
-    /** Bandera del abogado: la revocación descuenta el envío de ida. Siempre se restaura. */
-    async function conBandera<T>(fn: () => Promise<T>): Promise<T> {
-      const [{ valor }] = await sql<{ valor: Record<string, unknown> }>(
-        "select valor from public.configuracion where clave = 'banderas_legales'",
-      );
-      const poner = (v: unknown) =>
-        sql("update public.configuracion set valor = $1::jsonb where clave = 'banderas_legales'", [JSON.stringify(v)]);
-      await poner({ ...valor, revocacion_descuenta_envio: true });
-      try {
-        return await fn();
-      } finally {
-        await poner(valor);
-      }
+    /**
+     * Bandera del abogado: la revocación descuenta el envío de ida. Es global: la bandera, la
+     * recepción y lo que se revisa viven en una transacción que se deshace. Corrida de cierre de
+     * B7-bis: confirmada, también descontaba el envío a las revocaciones de otros archivos que
+     * corrían a la vez (devolucion-descuento recibió $250 en vez de $450). Devuelve las
+     * compensaciones del pedido en el orden en que nacieron.
+     */
+    async function recibirConBandera(quien: UsuarioPrueba, id: string, pedidoId: string) {
+      return enTransaccion(async (t) => {
+        await t.query(
+          `update public.configuracion set valor = jsonb_set(valor, '{revocacion_descuenta_envio}', 'true')
+            where clave = 'banderas_legales'`,
+        );
+        await comoUsuario(t, quien.userId);
+        await t.query("select public.marcar_devolucion_recibida($1, $2, null)", [id, "Llegó sin usar y en su caja"]);
+        await comoPostgres(t);
+        const { rows } = await t.query<{ causa: string; monto_de_pago: number }>(
+          `select causa, monto_de_pago::float8 as monto_de_pago from public.compensaciones
+            where pedido_id = $1 order by creado_en, id`,
+          [pedidoId],
+        );
+        return rows;
+      });
     }
 
     it("con la bandera del abogado, la T20 descuenta el envío de ida", async () => {
@@ -316,18 +424,21 @@ describe.skipIf(!HAY_DB)("marcar_devolucion_recibida y rechazar_devolucion (0036
       expect(envio_costo).toBeGreaterThan(0);
       const id = await solicitada(p);
 
-      await conBandera(async () => datos(await recibir(jefa, id)));
+      const comps = await recibirConBandera(jefa, id, p.id);
 
-      expect((await compensacionesDe(p.id))[0].monto_de_pago).toBe(total - envio_costo);
+      expect(comps[0].monto_de_pago).toBe(total - envio_costo);
     });
 
     it("con la bandera, el envío original que ya se compensó como envio_no_prestado no se descuenta dos veces", async () => {
       const p = await soloExistenciaEnviada();
       const id = await solicitada(p);
 
-      await conBandera(async () => datos(await recibir(auxiliar, id)));
+      const comps = await recibirConBandera(auxiliar, id, p.id);
 
-      expect(await montos(p), "la pieza completa: el envío de ida ya salió en envio_no_prestado").toEqual([
+      expect(
+        comps.map((c) => `${c.causa}:${c.monto_de_pago}`).sort(),
+        "la pieza completa: el envío de ida ya salió en envio_no_prestado",
+      ).toEqual([
         "envio_no_prestado:200",
         "revocacion:300",
         "revocacion:500",

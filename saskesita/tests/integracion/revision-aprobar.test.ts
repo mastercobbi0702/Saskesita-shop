@@ -10,6 +10,10 @@
  *                           abierto; solo la administradora).
  * Lo recibido de más nace como compensación «excedente» y se avisa.
  *
+ * B3 T7 (0047, A/H12, D5): la fecha de la transferencia es obligatoria para
+ * reactivar o compensar un tardío y para compensar un pedido abierto; va del
+ * día del pedido a hoy, y si se capturó al adjuntar, vale esa.
+ *
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -35,14 +39,37 @@ const DB = admin();
 const HOY = new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
 let nRef = 0;
 
-/** Vence un pedido de transferencia y espera a que el proceso lo cancele. */
-async function vencido(pedidoId: string) {
-  await envejecerPedido(pedidoId, 49);
+/**
+ * Vence un pedido de transferencia y espera a que el proceso lo cancele. Por
+ * omisión el plazo venció hace ~1 h; con más horas, venció hace `horas - 48`.
+ */
+async function vencido(pedidoId: string, horas = 49) {
+  await envejecerPedido(pedidoId, horas);
   for (let i = 0; i < 15 && (await pedidoDe(pedidoId)).estado !== "cancelado"; i++) {
     await DB.rpc("liberar_reservas_vencidas");
     await new Promise((ok) => setTimeout(ok, 100));
   }
   expect((await pedidoDe(pedidoId)).estado).toBe("cancelado");
+}
+
+/** Día del vencimiento del pago (hora del Centro) y el día siguiente. */
+async function venceDe(pagoId: string): Promise<{ dia: string; siguiente: string }> {
+  const [f] = await sql<{ dia: string; siguiente: string }>(
+    `select (vence_en at time zone 'America/Mexico_City')::date::text as dia,
+            ((vence_en at time zone 'America/Mexico_City')::date + 1)::text as siguiente
+       from public.pagos where id = $1`,
+    [pagoId],
+  );
+  return f;
+}
+
+/** Día anterior al del pedido (hora del Centro). */
+async function antesDelPedido(pedidoId: string): Promise<string> {
+  const [f] = await sql<{ d: string }>(
+    "select ((creado_en at time zone 'America/Mexico_City')::date - 1)::text as d from public.pedidos where id = $1",
+    [pedidoId],
+  );
+  return f.d;
 }
 
 describe.skipIf(!HAY_DB)("3b · aprobar_revision", () => {
@@ -102,15 +129,66 @@ describe.skipIf(!HAY_DB)("3b · aprobar_revision", () => {
     await conComprobante(p.pagoId); // llegó otro mientras se revisaba
     expect((await aprobar(aux, p.pagoId, {}, viejos)).error?.message ?? "").toContain("REVISION_CAMBIO");
 
-    for (const extra of [{ p_modo: "otro" }, { p_monto_recibido: 500.005 }, { p_fecha_transferencia: "2999-01-01" }]) {
+    for (const extra of [{ p_modo: "otro" }, { p_monto_recibido: 500.005 }]) {
       const r = await aprobar(aux, p.pagoId, extra);
       expect(r.error?.message ?? "", JSON.stringify(extra)).toContain("MOTIVO_INVALIDO");
     }
+    // B3 T7 (0047): una fecha posterior a hoy tiene su propio código.
+    expect((await aprobar(aux, p.pagoId, { p_fecha_transferencia: "2999-01-01" })).error?.message ?? "").toContain(
+      "FECHA_TRANSFERENCIA_INVALIDA",
+    );
 
     expect((await aprobar(aux, p.pagoId)).error).toBeNull();
     const otra = await aprobar(aux, p.pagoId, {}, viejos);
     expect(otra.error, otra.error?.message).toBeNull();
     expect(otra.data).toEqual({ ok: false, ya_revisado: true });
+  }, 120_000);
+
+  it("FECHA_TRANSFERENCIA_INVALIDA si la fecha es anterior al día del pedido, en los dos modos (B3 T7)", async () => {
+    const v = await crearVariante({ precio: 300, stock: 5 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await conComprobante(p.pagoId);
+    const antes = await antesDelPedido(p.id);
+
+    for (const extra of [
+      { p_fecha_transferencia: antes },
+      { p_fecha_transferencia: antes, p_modo: "registrar_y_compensar" },
+    ]) {
+      const r = await aprobar(jefa, p.pagoId, extra);
+      expect(r.error?.message ?? "", JSON.stringify(extra)).toContain("FECHA_TRANSFERENCIA_INVALIDA");
+    }
+    expect((await pagoDe(p.pagoId)).estado).toBe("pendiente");
+    expect((await pedidoDe(p.id)).estado).toBe("por_validar");
+
+    // El mismo día del pedido sí vale.
+    const r = await aprobar(aux, p.pagoId, { p_fecha_transferencia: HOY });
+    expect(r.error, r.error?.message).toBeNull();
+    expect((await pagoDe(p.pagoId)).fecha_transferencia).toBe(HOY);
+  }, 120_000);
+
+  it("una fecha mal guardada al adjuntar no traba «Aprobar» de un pedido abierto, pero sí compensar (B3 T7)", async () => {
+    const v = await crearVariante({ precio: 300, stock: 5 });
+    const a = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    const b = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    for (const p of [a, b]) {
+      await conComprobante(p.pagoId);
+      await sql("update public.pagos set fecha_transferencia = $2::date where id = $1", [
+        p.pagoId,
+        await antesDelPedido(p.id),
+      ]);
+    }
+
+    // «✓ Aprobar» de un pedido abierto no pide fecha ni deja corregirla: la guardada no cuenta.
+    const r = await aprobar(aux, a.pagoId);
+    expect(r.error, r.error?.message).toBeNull();
+    expect((await pedidoDe(a.id)).estado).toBe("pagado");
+
+    // Compensar sí la usa: la guardada mala se rechaza; la del panel la corrige.
+    const modo = { p_modo: "registrar_y_compensar" };
+    expect((await aprobar(jefa, b.pagoId, modo)).error?.message ?? "").toContain("FECHA_TRANSFERENCIA_INVALIDA");
+    const k = await aprobar(jefa, b.pagoId, { ...modo, p_fecha_transferencia: HOY });
+    expect(k.error, k.error?.message).toBeNull();
+    expect((await pagoDe(b.pagoId)).fecha_transferencia).toBe(HOY);
   }, 120_000);
 
   it("MONTO_INSUFICIENTE si llegó menos; REFERENCIA_REPETIDA si la clave de rastreo ya se usó", async () => {
@@ -169,7 +247,7 @@ describe.skipIf(!HAY_DB)("3b · aprobar_revision", () => {
     await vencido(p.id);
     await conComprobante(p.pagoId);
 
-    const r = await aprobar(aux, p.pagoId);
+    const r = await aprobar(aux, p.pagoId, { p_fecha_transferencia: HOY });
     expect(r.error, r.error?.message).toBeNull();
     expect(r.data).toMatchObject({ ok: true, estado: "pagado", reactivado: true });
     expect(await pedidoDe(p.id)).toMatchObject({
@@ -195,32 +273,74 @@ describe.skipIf(!HAY_DB)("3b · aprobar_revision", () => {
     expect((await aprobar(aux, viejo.pagoId)).error?.message ?? "").toContain("NO_REACTIVABLE");
   }, 120_000);
 
-  it("un tardío sin piezas se compensa: pago_tardio, o cancelacion_con_pago si entró antes de vencer (A.5)", async () => {
-    const v = await crearVariante({ precio: 300, stock: 2 });
-    const sinFecha = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
-    const aTiempo = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
-    await vencido(sinFecha.id);
-    await vencido(aTiempo.id);
-    await pedir([{ variante_id: v.varianteId, cantidad: 2 }]); // otra clienta aparta las dos piezas
-    await conComprobante(sinFecha.pagoId);
-    await conComprobante(aTiempo.pagoId);
-    const [{ d }] = await sql<{ d: string }>(
-      "select (vence_en at time zone 'America/Mexico_City')::date::text as d from public.pagos where id = $1",
-      [aTiempo.pagoId],
-    );
+  it("un tardío sin fecha da FALTA_FECHA_TRANSFERENCIA y no cambia nada (B3 T7, A/H12)", async () => {
+    const v = await crearVariante({ precio: 300, stock: 1 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await vencido(p.id);
+    await pedir([{ variante_id: v.varianteId, cantidad: 1 }]); // otra clienta aparta la pieza
+    await conComprobante(p.pagoId);
 
-    const r1 = await aprobar(aux, sinFecha.pagoId);
+    for (const extra of [{}, { p_modo: "registrar_y_compensar" }]) {
+      const r = await aprobar(aux, p.pagoId, extra);
+      expect(r.error?.message ?? "", JSON.stringify(extra)).toContain("FALTA_FECHA_TRANSFERENCIA");
+    }
+
+    expect(await pagoDe(p.pagoId)).toMatchObject({
+      estado: "pendiente",
+      monto_recibido: null,
+      referencia_externa: null,
+      fecha_transferencia: null,
+    });
+    expect((await comprobantesDe(p.pagoId)).map((c) => c.estado_revision)).toEqual(["en_revision"]);
+    expect(await compensacionesDe(p.id)).toEqual([]);
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", requiere_reembolso: false });
+  }, 120_000);
+
+  it("un tardío sin piezas se compensa: pago_tardio si la fecha es posterior al vencimiento, cancelacion_con_pago si es el mismo día (A.5)", async () => {
+    const v = await crearVariante({ precio: 300, stock: 2 });
+    const tarde = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    const aTiempo = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    // Vencieron hace ~49 h: el día siguiente al vencimiento ya no es futuro.
+    await vencido(tarde.id, 97);
+    await vencido(aTiempo.id, 97);
+    await pedir([{ variante_id: v.varianteId, cantidad: 2 }]); // otra clienta aparta las dos piezas
+    await conComprobante(tarde.pagoId);
+    await conComprobante(aTiempo.pagoId);
+
+    const r1 = await aprobar(aux, tarde.pagoId, { p_fecha_transferencia: (await venceDe(tarde.pagoId)).siguiente });
     expect(r1.error, r1.error?.message).toBeNull();
     expect(r1.data).toMatchObject({ ok: true, reactivado: false, causa: "pago_tardio" });
-    const r2 = await aprobar(aux, aTiempo.pagoId, { p_fecha_transferencia: d });
+    const r2 = await aprobar(aux, aTiempo.pagoId, { p_fecha_transferencia: (await venceDe(aTiempo.pagoId)).dia });
+    expect(r2.error, r2.error?.message).toBeNull();
     expect(r2.data).toMatchObject({ ok: true, reactivado: false, causa: "cancelacion_con_pago" });
 
-    expect(await pedidoDe(sinFecha.id)).toMatchObject({ estado: "cancelado", requiere_reembolso: true });
-    expect((await pagoDe(sinFecha.pagoId)).estado).toBe("aprobado");
-    const [c] = await compensacionesDe(sinFecha.id);
+    expect(await pedidoDe(tarde.id)).toMatchObject({ estado: "cancelado", requiere_reembolso: true });
+    expect((await pagoDe(tarde.pagoId)).estado).toBe("aprobado");
+    const [c] = await compensacionesDe(tarde.id);
     expect(c).toMatchObject({ causa: "pago_tardio", opciones: ["reembolso", "credito"] });
     expect(Number(c.monto_de_pago)).toBe(500);
     expect(await inventarioDe(v.varianteId), "la reserva ajena sigue").toEqual({ stock_actual: 2, stock_reservado: 2 });
+  }, 120_000);
+
+  it("vale la fecha que se capturó al adjuntar desde el panel: aprobar sin fecha usa esa (B3 T7, D5)", async () => {
+    const v = await crearVariante({ precio: 300, stock: 1 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    await vencido(p.id);
+    await pedir([{ variante_id: v.varianteId, cantidad: 1 }]); // otra clienta aparta la pieza
+    const { dia } = await venceDe(p.pagoId);
+    const adj = await aux.sb.rpc("adjuntar_comprobante_panel", {
+      p_pago_id: p.pagoId,
+      p_ruta: null,
+      p_nota: "Lo vi en mi banco (prueba B3 T7)",
+      p_sha256: null,
+      p_fecha_transferencia: dia,
+    });
+    expect(adj.error, adj.error?.message).toBeNull();
+
+    const r = await aprobar(aux, p.pagoId);
+    expect(r.error, r.error?.message).toBeNull();
+    expect(r.data).toMatchObject({ ok: true, reactivado: false, causa: "cancelacion_con_pago" });
+    expect((await pagoDe(p.pagoId)).fecha_transferencia).toBe(dia);
   }, 120_000);
 
   it("registrar_y_compensar en un pedido abierto: solo la administradora; cancela, libera y compensa (T18)", async () => {
@@ -230,7 +350,13 @@ describe.skipIf(!HAY_DB)("3b · aprobar_revision", () => {
     const modo = { p_modo: "registrar_y_compensar" };
 
     expect((await aprobar(aux, p.pagoId, modo)).error?.message ?? "").toContain("ROL_INSUFICIENTE");
-    const r = await aprobar(jefa, p.pagoId, modo);
+    // B3 T7 (0047): compensar un pedido abierto también pide la fecha; sin ella no se cae nada.
+    expect((await aprobar(jefa, p.pagoId, modo)).error?.message ?? "").toContain("FALTA_FECHA_TRANSFERENCIA");
+    expect((await pedidoDe(p.id)).estado).toBe("por_validar");
+    expect(await inventarioDe(v.varianteId)).toEqual({ stock_actual: 5, stock_reservado: 2 });
+    expect(await compensacionesDe(p.id)).toEqual([]);
+
+    const r = await aprobar(jefa, p.pagoId, { ...modo, p_fecha_transferencia: HOY });
     expect(r.error, r.error?.message).toBeNull();
     expect(r.data).toMatchObject({ ok: true, modo: "registrar_y_compensar", causa: "cancelacion_con_pago" });
 
@@ -251,7 +377,7 @@ describe.skipIf(!HAY_DB)("3b · aprobar_revision", () => {
     await cancelarComo(proveedor.id, "proveedor");
     await conComprobante(clienta.pagoId);
     await conComprobante(proveedor.pagoId);
-    const modo = { p_modo: "registrar_y_compensar" };
+    const modo = { p_modo: "registrar_y_compensar", p_fecha_transferencia: HOY };
 
     expect((await aprobar(aux, clienta.pagoId, modo)).data).toMatchObject({ ok: true, causa: "revocacion" });
     expect((await aprobar(aux, proveedor.pagoId, modo)).data).toMatchObject({ ok: true, causa: "proveedor" });
@@ -262,16 +388,17 @@ describe.skipIf(!HAY_DB)("3b · aprobar_revision", () => {
     const p = await pedir([{ variante_id: pv.varianteId, cantidad: 1 }]);
     await conComprobante(p.pagoId);
     expect((await aprobar(aux, p.pagoId)).error).toBeNull();
+    // El saldo venció ayer y el pedido se canceló por plazo; ella transfirió hoy (B3 T7: con fecha).
     const [saldo] = await sql<{ id: string }>(
       `insert into public.pagos(pedido_id, tipo, monto, estado, concepto, vence_en)
-       values ($1, 'transferencia_manual', 500, 'pendiente', 'saldo', now() + interval '7 days') returning id`,
+       values ($1, 'transferencia_manual', 500, 'pendiente', 'saldo', now() - interval '1 day') returning id`,
       [p.id],
     );
     await cancelarComo(p.id, "plazo");
     await conComprobante(saldo.id);
 
     expect((await aprobar(aux, saldo.id)).error?.message ?? "").toContain("NO_REACTIVABLE");
-    const r = await aprobar(aux, saldo.id, { p_modo: "registrar_y_compensar" });
+    const r = await aprobar(aux, saldo.id, { p_modo: "registrar_y_compensar", p_fecha_transferencia: HOY });
     expect(r.error, r.error?.message).toBeNull();
     expect(r.data).toMatchObject({ ok: true, causa: "pago_tardio" });
     expect((await pedidoDe(p.id)).estado).toBe("cancelado");

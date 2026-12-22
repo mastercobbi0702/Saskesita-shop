@@ -17,12 +17,14 @@
  */
 import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
+import { marcarCasillasLegales } from "./helpers/checkout";
 import {
   admin,
   anonimo,
   crearAdmin,
   type UsuarioPrueba,
 } from "./helpers/clientes";
+import { crearPedidoComoTienda } from "./helpers/crear-pedido";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import {
   asegurarConfig,
@@ -111,6 +113,7 @@ async function comprarPorUI(page: Page, emailPedido: string): Promise<string> {
   await page
     .getByRole("radio", { name: /Transferencia manual/ })
     .check({ force: true });
+  await marcarCasillasLegales(page);
   await page.getByRole("button", { name: /Confirmar pedido/ }).click();
   await page.waitForURL(/\/pedido\/SK-\d+/, { timeout: 20_000 });
   return page.url().split("/").pop()!;
@@ -222,12 +225,14 @@ test.describe("E2E · puntos: otorgamiento y canje (crea pedidos reales)", () =>
     });
     expect(errLogin).toBeNull();
 
-    const { data: creado, error: errPedido } = await sb.rpc("crear_pedido", {
-      payload: payloadPedido(
+    // Como la tienda (B7 T2): service role con el auth_uid de su sesión.
+    const { data: creado, error: errPedido } = await crearPedidoComoTienda(
+      payloadPedido(
         [{ variante_id: vPuntos.varianteId, cantidad: 1 }],
         { email: `${MARCA}-ptos2rpc@saskesita.test` },
       ),
-    });
+      sb,
+    );
     expect(errPedido).toBeNull();
 
     // Los 8 puntos llegan al validarse el pago (0031), no al pedir.

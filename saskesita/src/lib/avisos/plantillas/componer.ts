@@ -4,6 +4,7 @@
  * lo vuelve HTML con la marca + versión de texto + pie legal. Todo valor se
  * escapa aquí, una sola vez. La copia sale de docs/legal/ (A.7).
  */
+import { ETIQUETA_CANCELACION_PANEL } from "@/lib/avisos/cancelacion-panel";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { boton, envolver, escaparHtml, fila } from "@/lib/correo/plantillas";
 import { formatearInstante } from "@/lib/fechas";
@@ -49,6 +50,18 @@ export interface Compensacion {
   clabe_ultimos4: string | null;
   motivo_devolucion: string | null;
   saldo_expira_en: string | null;
+  /** B4-bis T15: concepto del pago del que salió (lo recibido de un envío aparte: «envio_extra»). */
+  pago_concepto?: string | null;
+  /**
+   * B4-bis T15: por qué se cerró ese pago (pagos.cerrado_motivo). Con «envio_extra_vencido» el cargo
+   * anterior del envío aparte venció y, al pedirlo otra vez, nació uno nuevo.
+   */
+  pago_cerrado_motivo?: string | null;
+  /**
+   * B4-bis T17: el supuesto de una bonificación (0048 §5.3). Lo trae el render de la 0048 §9 para el
+   * recordatorio de los 7 y 21 días, que solo lleva `compensacion_id`. Opcional en los renders viejos.
+   */
+  bonificacion_supuesto?: string | null;
 }
 export interface PedidoRender {
   id: string;
@@ -73,6 +86,11 @@ export interface PedidoRender {
   pena_tope: string | null;
   legado: boolean;
   es_mixto: boolean;
+  /**
+   * B4-bis T15: si un pago tardío todavía reactiva el pedido (`_pedido_reactivable` de la 0048, al
+   * armar el render: ya incluye el plazo y la ventana del tardío). Opcional en los renders viejos.
+   */
+  reactivable?: boolean;
 }
 /** Forma de `avisos.render` (la arma `_render_aviso` en la 0036 §F). */
 export interface Render {
@@ -108,6 +126,21 @@ export interface Render {
   };
   saldo: { monto: number; expira_en: string } | null;
   tiempos_entrega: { paqueteria?: Record<string, { min: number; max: number }>; acapulco?: string } | null;
+  /**
+   * B3-bis T23: lo que falta del pago del aviso si un comprobante se rechazó por «monto incompleto»
+   * (regla única de `src/lib/mi-pedido/reglas.ts`). No lo congela la BD: lo agrega el trabajador al
+   * enviar (`src/lib/avisos/faltante.ts`), solo en los correos que piden pagar. Sin él, no falta nada.
+   */
+  faltante_vigente?: number;
+  /**
+   * B4 T13 (0048 §9, C/H9): el saldo a favor que volvió por este pedido y hasta cuándo vale (null =
+   * no caduca). Solo en «Cancelaste tu compra», «Cancelamos tu pedido» y «Recibimos tu devolución».
+   */
+  saldos_devueltos?: SaldoDevuelto[];
+}
+export interface SaldoDevuelto {
+  monto: number;
+  expira_en: string | null;
 }
 
 export interface Contenido {
@@ -161,6 +194,145 @@ export function sinVacios(xs: (string | null | undefined | false | 0)[]): string
 }
 
 export const num = (r: Render) => r.pedido?.numero ?? "";
+
+/**
+ * Una opción de compensación como renglón del correo. Vive aquí, no en dinero.ts ni en pago.ts,
+ * porque index.ts reparte como plantilla todo lo que exportan esos archivos (B4 T14 la usa en
+ * `cancelado_plazo`).
+ */
+export function opcion(o: string, c: Compensacion): string {
+  switch (o) {
+    case "reembolso":
+      // La bonificación no es un reembolso: es un pago aparte (B4 T9).
+      if (c.causa === "bonificacion") return `Transferencia de ${pesos(c.monto_de_pago)} a tu cuenta bancaria`;
+      return `Reembolso por transferencia de ${pesos(c.monto_de_pago)}${c.monto_de_saldo > 0 ? ` (y ${pesos(c.monto_de_saldo)} vuelven a tu saldo a favor)` : ""}`;
+    case "credito":
+      return `Saldo a favor de ${pesos(c.monto_base)}${c.bono_pct ? `, más ${c.bono_pct} % extra sobre lo que pagaste por la pieza` : ""}`;
+    case "esperar":
+      return "Seguir esperando tu pieza";
+    case "efectivo":
+      // B4 T13 (C/H10; Política 6.4): contra entrega pagada en efectivo se devuelve en efectivo.
+      if (c.causa === "bonificacion") return `Efectivo de ${pesos(c.monto_de_pago)}`;
+      return `Reembolso en efectivo de ${pesos(c.monto_de_pago)}${c.monto_de_saldo > 0 ? ` (y ${pesos(c.monto_de_saldo)} vuelven a tu saldo a favor)` : ""}`;
+    case "abonar_saldo":
+      return `Abonar ${pesos(c.monto_base)} a tu saldo pendiente`;
+    default:
+      return o;
+  }
+}
+
+/**
+ * B4 T13 (C/H9; T&C 8.6 y 11.3): una línea por vigencia del saldo a favor que se le regresó
+ * (`saldos_devueltos`, 0048 §9). Sin saldo devuelto, ninguna.
+ */
+export function lineasSaldoDevuelto(r: Render): string[] {
+  const porVigencia = new Map<string | null, number>();
+  for (const s of r.saldos_devueltos ?? []) {
+    const monto = Number(s.monto);
+    if (monto > 0) porVigencia.set(s.expira_en, (porVigencia.get(s.expira_en) ?? 0) + monto);
+  }
+  return [...porVigencia].map(
+    ([vence, monto]) =>
+      `Regresamos ${pesos(monto)} a tu saldo a favor; ${vence ? `vale hasta el ${dia(vence)}` : "no caduca"}.`,
+  );
+}
+
+// De qué es cada cantidad que se devuelve (la causa de la compensación).
+const DE_QUE: Record<string, string> = {
+  envio_no_prestado: "del envío que ya no hace falta",
+  pago_incompleto: "de lo que ya nos habías transferido de un pago que quedó incompleto",
+  excedente: "de lo que pagaste de más",
+};
+// B4-bis T15: lo que llegó del cargo del envío aparte de un mixto, que se cerró sin cobrarse.
+const ENVIO_APARTE = "de lo que ya nos habías transferido para el envío aparte de tus piezas en existencia";
+const deQue = (c: Compensacion) =>
+  c.causa === "pago_incompleto" && c.pago_concepto === "envio_extra"
+    ? ENVIO_APARTE
+    : (DE_QUE[c.causa] ?? "de lo que pagaste");
+/** «a», «a y b», «a, b y c». */
+const unir = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} y ${xs.at(-1)}`);
+/** Plazo del reembolso (T&C 8.6), con «reembolso» entre las opciones. */
+const PLAZO_REEMBOLSO = "Hacemos el reembolso a más tardar 5 días hábiles después de que confirmes tu cuenta.";
+
+/**
+ * B4 T13 (C/H10): lo que se devuelve con una cancelación o una devolución, con las opciones REALES
+ * de cada compensación (también «en efectivo», Política 6.4). Lo que ya está resuelto (la tienda
+ * registró lo que eligió) no vuelve a ofrecerse. Sin compensaciones, ninguna línea.
+ */
+export function lineasDevolucion(r: Render): string[] {
+  const cs = r.compensaciones;
+  const abiertas = cs.filter((c) => c.estado === "esperando_eleccion");
+  const lineas: string[] = [];
+  if (abiertas.length) {
+    lineas.push(`Te devolvemos ${unir(abiertas.map((c) => `${pesos(c.monto_base)} ${deQue(c)}`))}.`);
+    for (const c of abiertas) {
+      lineas.push(
+        abiertas.length > 1
+          ? `Por ${pesos(c.monto_base)} ${deQue(c)}, elige en «Mi pedido»:`
+          : "Elige en «Mi pedido» una de estas opciones:",
+        ...c.opciones.map((o) => `• ${opcion(o, c)}`),
+      );
+    }
+    if (abiertas.some((c) => c.opciones.includes("reembolso"))) lineas.push(PLAZO_REEMBOLSO);
+  }
+  for (const c of cs) {
+    // B4-bis T17 (n.º 3): lo que volvió al saldo y hasta cuándo vale el saldo a favor (T&C 11.3).
+    // Lo que volvió al saldo es monto_credito: _aplicar_eleccion lo llena solo si de verdad volvió
+    // (con cuenta); monto_de_saldo es lo que se pagó con saldo.
+    if (c.estado === "transferido") {
+      const volvio = c.monto_credito ?? 0;
+      const saldo = volvio > 0 ? ` (y ${pesos(volvio)} volvieron a tu saldo a favor)` : "";
+      lineas.push(`Ya te devolvimos ${pesos(c.monto_transferir ?? c.monto_de_pago)} ${deQue(c)}${saldo}.`);
+    } else if (c.estado === "credito_emitido") {
+      const vale = c.saldo_expira_en ? `vale hasta el ${dia(c.saldo_expira_en)}` : "no caduca";
+      lineas.push(`Ya te devolvimos ${pesos(c.monto_credito ?? c.monto_base)} ${deQue(c)} como saldo a favor; ${vale}.`);
+    } else if (c.estado === "credito_pendiente_cuenta") {
+      // B7 T3: sin cuenta no le llega otro correo (la premisa descarta su compensacion_ofrecida, 0047
+      // §6): aquí mismo le decimos cómo reclamarlo. «o inicia sesión» (M10): pudo comprar sin sesión
+      // aunque ya tuviera cuenta, como dice «Mi pedido» (EleccionCompensacion).
+      lineas.push(
+        `Te devolvemos como saldo a favor ${pesos(c.monto_credito ?? c.monto_base)} ${deQue(c)}. Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido».`,
+      );
+    } else if (c.estado === "por_transferir") {
+      lineas.push(`Ya registramos cómo quieres recibir ${pesos(c.monto_base)} ${deQue(c)}; te escribimos aparte con los detalles.`);
+    }
+  }
+  return lineas;
+}
+
+/**
+ * B4 T3 (C/H17, D9): si la tienda canceló por una causa suya (T&C 9.1 a y b) o
+ * la paquetería perdió el paquete (7.3), el correo dice cómo pedir la
+ * bonificación. Con «paquete_regreso» (7.4) la clienta eligió cancelar: no aplica.
+ * B7 T3: aquí (y no en dinero.ts) porque también la usa `cancelado` (estado.ts).
+ */
+const CON_BONIFICACION = new Set(["danada_antes_envio", "error_inventario", "paquete_perdido"]);
+/** Cuando la clienta ya eligió (no hay «opciones anteriores»): Política de devoluciones 3.3, sin parafrasear (R12). */
+export const BONIFICACION_33 =
+  "Además puedes pedir una bonificación de al menos el 20 % de lo que pagaste, en dinero " +
+  "(artículos 92 y 92 Ter de la Ley Federal de Protección al Consumidor). " +
+  "Pídela por correo o por WhatsApp: te respondemos en 3 días hábiles y la resolvemos en un máximo de 15 días.";
+
+/**
+ * ¿La compensación de esta cancelación desde el panel da derecho a la bonificación (9.4)?
+ * La causa viaja en `datos.causa_cancelacion`; el recordatorio de los 7 y 21 días
+ * (`programar_recordatorios`) y el aviso «cancelado» no la llevan, así que ahí sale de la
+ * etiqueta fija del pedido.
+ */
+export function conBonificacion(r: Render, c: Compensacion): boolean {
+  if (c.causa !== "cancelacion_con_pago") return false;
+  let causa = r.datos?.causa_cancelacion;
+  if (typeof causa !== "string" && r.pedido?.cancelado_origen === "panel") {
+    causa = Object.keys(ETIQUETA_CANCELACION_PANEL).find(
+      (k) => ETIQUETA_CANCELACION_PANEL[k] === r.pedido?.motivo_cancelacion,
+    );
+  }
+  return typeof causa === "string" && CON_BONIFICACION.has(causa);
+}
+
+/** Con «reembolso» entre las opciones: el código por correo y el plazo para transferir. */
+export const CODIGO_REEMBOLSO =
+  "Por seguridad, para un reembolso te enviamos un código a este correo. Te lo transferimos a más tardar 5 días hábiles después de que confirmes tu cuenta.";
 
 /** Borrador legal §4.6, «Datos». */
 export function datosParaPagar(r: Render, monto = r.pago?.monto ?? 0): string | null {

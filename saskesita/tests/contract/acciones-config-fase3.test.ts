@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
   crearClienteAdmin: vi.fn(),
   exigirMismoOrigen: vi.fn(),
   obtenerUsuarioAdmin: vi.fn(),
-  revalidateTag: vi.fn(),
+  updateTag: vi.fn(),
   after: vi.fn(),
   capturarError: vi.fn(),
 }));
@@ -19,7 +19,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
 vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: m.crearClienteAdmin }));
 vi.mock("@/lib/seguridad/origen", () => ({ exigirMismoOrigen: m.exigirMismoOrigen }));
 vi.mock("@/lib/auth/roles", () => ({ obtenerUsuarioAdmin: m.obtenerUsuarioAdmin }));
-vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: m.capturarError }));
@@ -118,7 +118,7 @@ describe("guardarConfigAction", () => {
       datos_despues: { clave: "proveedor", valor: normal },
       actor_auth_uid: "uid-jefa",
     });
-    expect(m.revalidateTag).toHaveBeenCalledWith("config", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("config");
   });
 
   it("de plazos mezcla solo las dos sub-claves legales con el valor actual", async () => {
@@ -185,6 +185,32 @@ describe("guardarConfigAction", () => {
     expect(m.capturarError).toHaveBeenCalledWith("panel.config.bitacora", expect.anything(), {
       clave: "horario_atencion",
     });
+  });
+});
+
+// B6 T7 (D11): en el panel, guardar el Aviso de privacidad es publicarlo; con corchetes del borrador no se guarda.
+describe("guardarConfigAction · Aviso de privacidad", () => {
+  it("con corchetes del borrador no se publica ni llega a la BD", async () => {
+    const { upsert } = sesion({ legal_aviso_privacidad: { contenido: "Aviso anterior." } });
+    expect(
+      await guardarConfigAction("legal_aviso_privacidad", { contenido: "Vigente desde el [FECHA DEL AVISO]" }),
+    ).toEqual({
+      ok: false,
+      error: "Antes de publicar, llena o borra lo que está entre corchetes: [FECHA DEL AVISO]",
+    });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("sin corchetes se publica e invalida legales", async () => {
+    const { upsert } = sesion({ legal_aviso_privacidad: { contenido: "Aviso anterior." } });
+    bitacora();
+    const contenido = "Vigente desde el 15 de enero de 2027 · Versión 1\n\nLee los [Términos](/legal/terminos).";
+    expect(await guardarConfigAction("legal_aviso_privacidad", { contenido })).toEqual({ ok: true });
+    expect(upsert).toHaveBeenCalledWith(
+      { clave: "legal_aviso_privacidad", valor: { contenido } },
+      { onConflict: "clave" },
+    );
+    expect(m.updateTag).toHaveBeenCalledWith("legales");
   });
 });
 
@@ -276,8 +302,8 @@ describe("publicarTerminosAction (A.3: versiones inmutables)", () => {
       p_texto: "## 1. Quién te vende\nSaskesita.",
       p_incluye_pena_l2: true,
     });
-    expect(m.revalidateTag).toHaveBeenCalledWith("legales", "max");
-    expect(m.revalidateTag).toHaveBeenCalledWith("config", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("legales");
+    expect(m.updateTag).toHaveBeenCalledWith("config");
   });
 
   it("una versión que no es mayor que la vigente vuelve como VERSION_INVALIDA", async () => {
@@ -285,6 +311,6 @@ describe("publicarTerminosAction (A.3: versiones inmutables)", () => {
     expect(
       await publicarTerminosAction({ version: "1.0", texto: "## Términos\nTexto.", incluyePenaL2: false }),
     ).toMatchObject({ ok: false, codigo: "VERSION_INVALIDA" });
-    expect(m.revalidateTag).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
   });
 });

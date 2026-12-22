@@ -196,22 +196,30 @@ describe.skipIf(!HAY_DB)("Cancelar mi compra · pedido completo (0036 §E3)", ()
     expect(await i7Rotos()).toEqual([]);
   });
 
-  it("con comprobante en revisión y sin dinero: se archiva con «Cerrar sin aviso»", async () => {
+  it("con comprobante en revisión y sin dinero: se rechaza con aviso del motivo y sin compensación (B3 T5)", async () => {
     const u = await crearUsuario();
     const p = await pedir([{ precio: 350 }], { clienta: u });
     const ids = await conRonda(jefa, p.pagoId);
     datos(await porSesion(p, u));
 
+    // «No aparece en mi estado de cuenta» ya no se cierra sin aviso: se rechaza y la clienta
+    // recibe el motivo (T&C 4.5; 0047, D1).
+    const motivo = "No aparece en el estado de cuenta (prueba 3e)";
     datos(
-      await jefa.sb.rpc("cerrar_revision_sin_aviso", {
+      await jefa.sb.rpc("rechazar_revision", {
         p_pago_id: p.pagoId,
-        p_motivo: "sin_deposito_en_estado_de_cuenta",
-        p_nota: "No aparece en el estado de cuenta (prueba 3e)",
+        p_comprobante_ids: ids,
+        p_motivo: motivo,
       }),
     );
     const { data } = await DB.from("comprobantes").select("estado_revision").in("id", ids);
-    expect(data!.map((c) => c.estado_revision)).toEqual(["archivado"]);
+    expect(data!.map((c) => c.estado_revision)).toEqual(["rechazado"]);
     expect(await compensacionesDe(p.id)).toEqual([]);
+    const avisos = await sql<{ datos: Record<string, unknown> }>(
+      "select datos from public.avisos where pedido_id = $1 and tipo = 'comprobante_rechazado'",
+      [p.id],
+    );
+    expect(avisos.map((a) => a.datos)).toEqual([expect.objectContaining({ motivo, tardio: true })]);
   });
 
   it("un comprobante que llega después de cancelar nunca reactiva el pedido", async () => {

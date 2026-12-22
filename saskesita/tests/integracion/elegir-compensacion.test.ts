@@ -4,9 +4,12 @@
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PLANTILLAS } from "@/lib/avisos/plantillas";
+import type { Render } from "@/lib/avisos/plantillas/componer";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { cancelarComo, crearPedidoMercadoPago, idsDe } from "../helpers/pedido-y-pago";
+import { comoPostgres, comoServicio, comoUsuario, enTransaccion } from "../helpers/pedido-confiable";
 import { asegurarConfig, crearVariante, limpiarTodo, payloadPedido } from "../helpers/siembra";
 import {
   codigoCancelacion,
@@ -249,6 +252,41 @@ describe.skipIf(!HAY_DB)("elegir_compensacion (0036 §E8)", () => {
     expect((await compensacionesDe(p.id))[0].saldo_id).toBeNull();
   });
 
+  // B7-bis T1 (2): la invitada que elige saldo a favor por WhatsApp (la dueña lo registra) queda en
+  // credito_pendiente_cuenta. Antes no le salía ningún correo: credito_emitido solo salía con la
+  // cuenta. Ahora sale, y le dice cómo reclamarlo en «Mi pedido».
+  it("invitada que elige saldo a favor por WhatsApp: queda pendiente de cuenta y le sale el correo de cómo reclamarlo", async () => {
+    const { p, c } = await revocacion();
+    const porWhatsApp = () =>
+      jefa.sb.rpc("registrar_eleccion_compensacion", {
+        p_id: c.id,
+        p_opcion: "credito",
+        p_clabe: null,
+        p_titular: null,
+        p_banco: null,
+        p_telefono_coincide: true,
+        p_nota: "Prefiere saldo a favor, lo dijo por WhatsApp",
+      });
+    const r = datos<{ ok: boolean; estado: string }>(await porWhatsApp());
+    expect(r).toMatchObject({ ok: true, estado: "credito_pendiente_cuenta" });
+
+    const avisos = await sql<{ premisa: boolean; render: Render }>(
+      `select public._premisa_aviso(a) as premisa, public._render_aviso(a) as render
+         from public.avisos a where a.pedido_id = $1 and a.tipo = 'credito_emitido'`,
+      [p.id],
+    );
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].premisa).toBe(true);
+    const texto = PLANTILLAS.credito_emitido(avisos[0].render, "https://saskesitashop.com.mx").parrafos.join(" ");
+    expect(texto).toContain(`Te dimos ${"$"}${c.monto_de_pago.toFixed(2)} de saldo a favor.`);
+    expect(texto).toContain(
+      "Para usarlo, crea una cuenta o inicia sesión con el correo de este pedido y reclámalo en «Mi pedido».",
+    );
+    // Repetir el registro no encola otro.
+    datos(await porWhatsApp());
+    expect((await tiposDeAviso(p.id)).filter((t) => t === "credito_emitido")).toHaveLength(1);
+  });
+
   it("doble clic y clics simultáneos: una sola elección", async () => {
     const u = await crearUsuario();
     const { p, c } = await revocacion(u);
@@ -392,24 +430,37 @@ describe.skipIf(!HAY_DB)("elegir_compensacion (0036 §E8)", () => {
   });
 
   it("un día inhábil agregado por la administradora no alarga transferir_antes_de", async () => {
-    const [{ dia }] = await sql<{ dia: string }>(
-      "select to_char((public._mas_dias_habiles(now(), 1) at time zone 'America/Mexico_City')::date, 'YYYY-MM-DD') as dia",
-    );
-    datos(await jefa.sb.rpc("agregar_dia_inhabil", { p_fecha: dia, p_motivo: "Vacaciones (prueba 3e)" }));
-    try {
-      const { p, c } = await revocacion();
-      const k = datos<{ codigo: string }>(await pedirCodigo(p, c.id, "reembolso", CLABE_A));
-      datos(await elegir(p, c.id, "reembolso", { codigo: k.codigo, clabe: CLABE_A }));
-      const [r] = await sql<{ solo_fijos: boolean; con_agregados: boolean }>(
+    const { p, c } = await revocacion();
+    // El día inhábil es global: se agrega, se elige y se lee dentro de una transacción que se deshace.
+    // Antes se cometía (y se borraba al final): en ese rato, las suites que corren a la par calculaban
+    // sus plazos con un día de más (corrida de cierre de B7-bis: el devolver_hasta de
+    // devolucion-mixto-atrasado salió un día después que el de su propia lectura).
+    await enTransaccion(async (t) => {
+      const uno = async <T>(texto: string, params: unknown[] = []) => (await t.query(texto, params)).rows[0] as T;
+      const { dia } = await uno<{ dia: string }>(
+        "select to_char((public._mas_dias_habiles(now(), 1) at time zone 'America/Mexico_City')::date, 'YYYY-MM-DD') as dia",
+      );
+      await comoUsuario(t, jefa.userId);
+      await t.query("select public.agregar_dia_inhabil($1::date, $2)", [dia, "Vacaciones (prueba 3e)"]);
+      await comoServicio(t);
+      const { k } = await uno<{ k: { codigo: string } }>(
+        "select public.solicitar_codigo_confirmacion($1, $2, null, $3, 'reembolso', $4) as k",
+        [p.numero, p.token, c.id, CLABE_A],
+      );
+      const { r } = await uno<{ r: { ok: boolean } }>(
+        "select public.elegir_compensacion($1, $2, null, $3, 'reembolso', $4, $5, 'Ana Pérez López', 'BBVA') as r",
+        [p.numero, p.token, c.id, k.codigo, CLABE_A],
+      );
+      expect(r.ok, JSON.stringify(r)).toBe(true);
+      await comoPostgres(t);
+      const plazo = await uno<{ solo_fijos: boolean; con_agregados: boolean }>(
         `select transferir_antes_de = public._mas_dias_habiles(elegido_en, 5, true) as solo_fijos,
                 transferir_antes_de = public._mas_dias_habiles(elegido_en, 5, false) as con_agregados
            from public.compensaciones where id = $1`,
         [c.id],
       );
-      expect(r).toEqual({ solo_fijos: true, con_agregados: false });
-    } finally {
-      await sql("delete from public.dias_inhabiles where fecha = $1::date and not fijo", [dia]);
-    }
+      expect(plazo).toEqual({ solo_fijos: true, con_agregados: false });
+    });
   });
 
   it("pago de más en un anticipo: «abonarlo al saldo» sube el anticipo y baja el saldo (A.5, RL-23)", async () => {

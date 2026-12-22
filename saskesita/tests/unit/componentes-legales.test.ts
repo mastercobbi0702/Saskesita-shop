@@ -26,6 +26,7 @@ const config = (activo: boolean): ConfigCheckout => ({
   preventaNoLiquidada: "saldo_a_favor", penaTope: "todo_lo_adelantado", legado: "saldo_a_favor",
 });
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
+const SITIO = process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesitashop.com.mx";
 
 const mi = {
   numero: "SK-01023", estado: "pendiente_pago", paso: "esperando_pago", tipo: "contado",
@@ -68,12 +69,82 @@ describe("QuienTeVende", () => {
 });
 
 describe("AvisoSimplificado", () => {
+  /** Texto que lee la clienta: sin etiquetas, con el enlace «Aviso de privacidad.» al final. */
+  const texto = (t: string) => t.replace(/<[^>]+>/g, "");
+
   it("inactiva: nada; activa: una línea por contexto con enlace al aviso", () => {
     expect(html(createElement(AvisoSimplificado, { contexto: "checkout", activo: false }))).toBe("");
     for (const contexto of ["checkout", "comprobante", "clabe", "boletin", "avisame"] as const) {
       const t = html(createElement(AvisoSimplificado, { contexto, activo: true }));
       expect(t, contexto).toContain('href="/legal/aviso-privacidad"');
       expect(t, contexto).toContain("Aviso de privacidad");
+    }
+  });
+
+  // B6 T3 (E/P-07): texto corto del boletín del documento legal (cap. 6, «Textos cortos»).
+  it("boletín con responsable: el texto del documento legal con el nombre comercial", () => {
+    const t = html(createElement(AvisoSimplificado, { contexto: "boletin", activo: true, responsable: "Saskesita QA" }));
+    expect(texto(t)).toBe(
+      "Saskesita QA usa tu correo solo para enviarte su boletín; te das de baja cuando quieras con el enlace de cada boletín, como explica nuestro Aviso de privacidad.",
+    );
+    expect(t).toContain('href="/legal/aviso-privacidad"');
+  });
+
+  it("boletín sin responsable: «Usamos…nuestro»", () => {
+    for (const responsable of [undefined, null, "", "  "]) {
+      const t = html(createElement(AvisoSimplificado, { contexto: "boletin", activo: true, responsable }));
+      expect(texto(t), String(responsable)).toBe(
+        "Usamos tu correo solo para enviarte nuestro boletín; te das de baja cuando quieras con el enlace de cada boletín, como explica nuestro Aviso de privacidad.",
+      );
+    }
+  });
+
+  // B6 T3, ajuste del maestro (E/P-10): registro y «Continuar con Google», con el proveedor.
+  it("registro: nombre comercial y razón social del proveedor, con enlace al aviso", () => {
+    const t = html(
+      createElement(AvisoSimplificado, {
+        contexto: "registro",
+        activo: true,
+        responsable: "Saskesita QA",
+        razonSocial: "Persona de Prueba QA",
+      }),
+    );
+    expect(texto(t)).toBe(
+      "Saskesita QA, de Persona de Prueba QA, usa tu nombre y correo (o los que nos da Google si entras con Google) para crear y administrar tu cuenta, como explica nuestro Aviso de privacidad.",
+    );
+    expect(t).toContain('href="/legal/aviso-privacidad"');
+  });
+
+  it("registro sin proveedor completo o con la tienda apagada: nada", () => {
+    const casos = [
+      { activo: true },
+      { activo: true, responsable: "Saskesita QA" },
+      { activo: true, razonSocial: "Persona de Prueba QA" },
+      { activo: true, responsable: " ", razonSocial: "Persona de Prueba QA" },
+      { activo: false, responsable: "Saskesita QA", razonSocial: "Persona de Prueba QA" },
+    ];
+    for (const props of casos) {
+      expect(html(createElement(AvisoSimplificado, { contexto: "registro", ...props })), JSON.stringify(props)).toBe("");
+    }
+  });
+
+  it("los demás contextos no cambian (decisión D4)", () => {
+    const esperados = {
+      checkout: "Usamos tus datos para procesar tu pedido, como explica nuestro Aviso de privacidad.",
+      comprobante:
+        "Tu comprobante solo lo ve la tienda y lo usamos para verificar tu pago, como explica nuestro Aviso de privacidad.",
+      clabe: "Usamos tu CLABE solo para enviarte tu reembolso, como explica nuestro Aviso de privacidad.",
+      avisame: "Usamos tu correo solo para avisarte cuando llegue esta pieza, como explica nuestro Aviso de privacidad.",
+    } as const;
+    for (const [contexto, esperado] of Object.entries(esperados)) {
+      const t = html(
+        createElement(AvisoSimplificado, {
+          contexto: contexto as keyof typeof esperados,
+          activo: true,
+          responsable: "Saskesita QA",
+        }),
+      );
+      expect(texto(t), contexto).toBe(esperado);
     }
   });
 });
@@ -84,10 +155,33 @@ describe("TicketCompra", () => {
     expect(t).not.toContain("Calle Secreta 1");
     expect(t).toContain("Centro, Acapulco, CP 39300");
     expect(t).toContain("caja con esquina golpeada");
-    expect(t).toContain("Términos aceptados: versión 1.0 del 28 de noviembre de 2026");
+    expect(t).toContain("Términos aceptados: versión 1.0");
     expect(t).toContain("No es comprobante fiscal");
     expect(t).toContain("Por ahora la tienda no emite factura (CFDI).");
     expect(t).toContain("Te vende:");
+  });
+
+  // B2 T10 (A/H14; T&C 3.8 y docs/legal §4.6): como el correo de pedido recibido,
+  // fecha de publicación y enlace a la versión aceptada; además, la fecha de
+  // aceptación. La URL va como texto porque el ticket se imprime.
+  it("términos: versión, fecha de publicación, enlace a esa versión y fecha de aceptación", () => {
+    const conPublicacion = {
+      ...mi,
+      terminos: { version: "1.0", publicado_en: "2026-11-20T18:00:00Z", aceptados_en: "2026-11-28T18:00:00Z" },
+    } as MiPedido;
+    const t = html(createElement(TicketCompra, { mi: conPublicacion, config: config(true) }));
+    const enlace = `${SITIO}/legal/terminos?v=1.0`;
+    expect(t).toContain("Términos aceptados: versión 1.0 del 20 de noviembre de 2026");
+    expect(t).toContain(`href="${enlace}"`);
+    expect(t).toContain(`>${enlace}</a>`);
+    expect(t).toContain(`(<a href="${enlace}">${enlace}</a>), aceptados el 28 de noviembre de 2026`);
+  });
+
+  it("términos sin fecha de publicación: versión, enlace y fecha de aceptación", () => {
+    const t = html(createElement(TicketCompra, { mi, config: config(true) }));
+    const enlace = `${SITIO}/legal/terminos?v=1.0`;
+    expect(t).toContain(`Términos aceptados: versión 1.0 (<a href="${enlace}">${enlace}</a>), aceptados el 28 de noviembre de 2026`);
+    expect(t).not.toContain("versión 1.0 del");
   });
 
   it("con la tienda inactiva el ticket sale sin los textos legales nuevos", () => {

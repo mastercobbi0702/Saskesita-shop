@@ -25,10 +25,11 @@ export function useAccionPanel() {
   const [pendiente, iniciar] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
-  function ejecutar(
-    accion: () => Promise<{ ok: boolean; error?: string }>,
+  /** `aviso`: lo que se anuncia tras la recarga; como función, se arma con lo que respondió la acción. */
+  function ejecutar<R extends { ok: boolean; error?: string }>(
+    accion: () => Promise<R>,
     confirmar?: string | Confirmacion,
-    aviso?: string,
+    aviso?: string | ((r: R) => string),
   ) {
     setError(null);
     void (async () => {
@@ -41,7 +42,8 @@ export function useAccionPanel() {
           setError(r.error ?? "No se pudo completar la acción.");
           return;
         }
-        if (aviso) guardarAviso(aviso);
+        const texto = typeof aviso === "function" ? aviso(r as R) : aviso;
+        if (texto) guardarAviso(texto);
         window.location.reload();
       });
     })();

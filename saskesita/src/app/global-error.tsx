@@ -10,17 +10,17 @@ import { useEffect } from "react";
 export default function GlobalError({
   error,
   reset,
-  unstable_retry,
+  retry,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
-  unstable_retry?: () => void;
+  retry?: () => void;
 }) {
   useEffect(() => {
     console.error(error);
   }, [error]);
 
-  const reintentar = () => (unstable_retry ?? reset)();
+  const reintentar = () => (retry ?? reset)();
 
   return (
     <html lang="es">

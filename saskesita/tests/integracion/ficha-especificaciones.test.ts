@@ -62,7 +62,7 @@ describe.skipIf(!HAY_DB)("Integración · ficha con especificaciones (M1)", () =
       activo: false,
     });
     const v1 = await crearVariante({ precio: 900 });
-    const v2 = await crearVariante({ precio: 900 });
+    const v2 = await crearVariante({ precio: 900, paisOrigen: null });
     slugCompleto = await slugDe(v1.productoId, {
       fabricante_id: fabricanteId,
       franquicia_id: serieId,

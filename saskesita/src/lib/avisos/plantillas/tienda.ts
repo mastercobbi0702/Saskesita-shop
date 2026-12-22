@@ -1,6 +1,11 @@
+import { ETIQUETA_METODO_PAGO } from "@/lib/pagos/metodos";
 import { dia, fecha, num, pesos, sinVacios, type Plantilla } from "./componer";
 
 const panelPedido = (id?: string) => (id ? `/panel/pedidos/${id}` : "/panel/pedidos");
+
+// B7-bis T5: la forma de pago con su nombre, no el valor interno. B7-ter T2 ([20]): las mismas
+// etiquetas que el panel, del módulo compartido.
+const METODO_PAGO: Record<string, string> = ETIQUETA_METODO_PAGO;
 
 export const tienda_pedido_nuevo: Plantilla = (r) => {
   const agrupados = (r.datos as { agrupados?: string[] }).agrupados;
@@ -14,7 +19,7 @@ export const tienda_pedido_nuevo: Plantilla = (r) => {
   return {
     asunto: `Pedido nuevo ${num(r)} · ${pesos(r.pedido?.total ?? 0)}`,
     titulo: "Pedido nuevo",
-    parrafos: sinVacios([`Pedido ${num(r)} por ${pesos(r.pedido?.total ?? 0)}.`, r.pedido?.metodo_pago && `Forma de pago: ${r.pedido.metodo_pago}.`]),
+    parrafos: sinVacios([`Pedido ${num(r)} por ${pesos(r.pedido?.total ?? 0)}.`, r.pedido?.metodo_pago && `Forma de pago: ${METODO_PAGO[r.pedido.metodo_pago] ?? r.pedido.metodo_pago}.`]),
     ruta: panelPedido(r.pedido?.id),
   };
 };
@@ -46,6 +51,28 @@ export const tienda_pago_tardio: Plantilla = (r) =>
 
 export const tienda_reembolso_por_transferir: Plantilla = (r) => {
   const c = r.compensaciones[0];
+  // B4-bis T15 (0048 §10.3): al reactivar, aprobar_revision anula el reembolso de lo recibido que ya
+  // estaba «por transferir» (datos.anulado). El render se arma al enviar: si el aviso de antes sale ya
+  // con la compensación cancelada, tampoco dice «Transferir». Ya no se puede marcar como transferido.
+  // B5 T7 (0049): _revertir_pena_preventa también lo anula (datos.pena_revertida): la clienta no
+  // completó su pago; lo que llegó vuelve a contar para el saldo de su preventa.
+  if (r.datos.anulado === true || c?.estado === "cancelada")
+    return {
+      asunto: `Reembolso anulado: no lo transfieras · ${num(r)}`,
+      titulo: "Reembolso anulado",
+      parrafos: sinVacios([
+        c &&
+          `Se anuló el reembolso de ${pesos(c.monto_transferir ?? c.monto_de_pago)} del pedido ${num(r)}${
+            r.datos.anulado !== true
+              ? ""
+              : r.datos.pena_revertida === true
+                ? ": se revirtió la pena de su preventa y ese dinero vuelve a contar para su saldo"
+                : ": la clienta completó su pago y ese dinero pasó al pedido"
+          }.`,
+        "No lo transfieras. Si ya lo transferiste, ese dinero se contó dos veces: revisa el pedido y habla con la clienta.",
+      ]),
+      ruta: panelPedido(r.pedido?.id),
+    };
   return {
     asunto: `Reembolso por transferir · ${num(r)}`,
     titulo: "Reembolso por transferir",

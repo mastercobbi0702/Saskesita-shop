@@ -8,7 +8,7 @@ import {
 } from "@/lib/datos/acciones-revision";
 import { createClient } from "@/lib/supabase/client";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
-import { useAhoraLocal } from "../../_componentes/ahora-local";
+import { useHoyTienda } from "../../_componentes/ahora-local";
 
 const ACEPTA = "image/png,image/jpeg,image/webp,application/pdf";
 
@@ -17,14 +17,26 @@ const ACEPTA = "image/png,image/jpeg,image/webp,application/pdf";
  * El archivo sube directo a Storage con la URL firmada (sin el límite de 1 MB
  * de las Server Actions) y el servidor revisa los bytes antes de registrarlo.
  * shortcut: no reduce imágenes en el navegador como la tienda web; si los adjuntos pesan, reutilizar la reducción de SubirComprobante (3g).
+ *
+ * B7-bis T5: el saldo que cerró el vencimiento de la preventa (detalle del pedido, casoSaldoVencido) pide
+ * la fecha, que decide si se quita la pena (`pideFecha`). Se revisa antes de subir el archivo. B7-ter T1
+ * (D-d): ya no hay fecha máxima en un mixto vivo: después de la gracia, la BD lo acepta como tardío.
  */
-export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedidoId: string }) {
+export function AdjuntarComprobante({
+  pagoId,
+  pedidoId,
+  pideFecha = false,
+}: {
+  pagoId: string;
+  pedidoId: string;
+  pideFecha?: boolean;
+}) {
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
   const [modo, setModo] = useState<null | "archivo" | "banco">(null);
   const [archivo, setArchivo] = useState<File | null>(null);
   const [nota, setNota] = useState("");
   const [fecha, setFecha] = useState("");
-  const ahora = useAhoraLocal();
+  const hoy = useHoyTienda();
 
   async function subir(f: File) {
     const prep = await prepararAdjuntoPanelAction({ pagoId, mime: f.type, tamano: f.size });
@@ -34,6 +46,12 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
       .uploadToSignedUrl(prep.datos.ruta, prep.datos.token, f, { contentType: f.type });
     if (fallo) return { ok: false, error: "No se pudo subir el archivo. Intenta de nuevo." };
     return confirmarAdjuntoPanelAction({ pagoId, ruta: prep.datos.ruta, nota, fechaTransferencia: fecha || null });
+  }
+
+  /** Lo que falla de la fecha, o null (B7-bis T5). */
+  function faltaFecha(): string | null {
+    if (pideFecha && !fecha) return "Escribe la fecha de la transferencia: con ella se sabe si entró a tiempo.";
+    return null;
   }
 
   // Al abrir, el formulario arranca vacío: «Volver» no deja el archivo, la nota ni la fecha de la vez anterior.
@@ -50,7 +68,8 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
       <span className={CLASES.etiqueta}>Fecha de la transferencia (de tu estado de cuenta)</span>
       <input
         type="date"
-        max={ahora?.slice(0, 10)}
+        max={hoy}
+        required={pideFecha}
         value={fecha}
         onChange={(e) => setFecha(e.target.value)}
         className={CLASES.campo}
@@ -85,7 +104,9 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
             type="button"
             disabled={pendiente}
             className={CLASES.primario}
-            onClick={() => (archivo ? ejecutar(() => subir(archivo)) : avisar("Elige el archivo."))}
+            onClick={() =>
+              !archivo ? avisar("Elige el archivo.") : faltaFecha() ? avisar(faltaFecha()) : ejecutar(() => subir(archivo))
+            }
           >
             Adjuntar
           </button>
@@ -118,7 +139,9 @@ export function AdjuntarComprobante({ pagoId, pedidoId }: { pagoId: string; pedi
             onClick={() =>
               nota.trim().length < 5
                 ? avisar("Escribe qué viste (5 caracteres o más).")
-                : ejecutar(() => loViEnMiBancoAction({ pagoId, pedidoId, nota, fechaTransferencia: fecha || null }))
+                : faltaFecha()
+                  ? avisar(faltaFecha())
+                  : ejecutar(() => loViEnMiBancoAction({ pagoId, pedidoId, nota, fechaTransferencia: fecha || null }))
             }
           >
             Registrar

@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { TIENDA_ENCENDIDA } from "./helpers/entorno";
 
 /**
  * Pruebas E2E del carrito (`/carrito`), sin sesión.
@@ -193,8 +194,17 @@ test.describe("Carrito", () => {
 
     await page.goto("/carrito");
 
-    // El resumen muestra el bloque de anticipo y el saldo posterior.
-    await expect(page.getByText("Hoy pagas el anticipo:")).toBeVisible();
-    await expect(page.getByText("Saldo a liquidar después:")).toBeVisible();
+    // El resumen muestra el bloque de anticipo y el saldo posterior. Con la tienda encendida
+    // (B7 T2), con el texto de docs/legal §3.4.
+    if (TIENDA_ENCENDIDA) {
+      await expect(
+        page.getByText(
+          /^Hoy pagas \$[\d,]+\.\d{2} \(anticipos y piezas en existencia; el envío se suma en el pago\)\. Cuando llegue la preventa pagarás \$[\d,]+\.\d{2}\.$/,
+        ),
+      ).toBeVisible();
+    } else {
+      await expect(page.getByText("Hoy pagas el anticipo:")).toBeVisible();
+      await expect(page.getByText("Saldo a liquidar después:")).toBeVisible();
+    }
   });
 });

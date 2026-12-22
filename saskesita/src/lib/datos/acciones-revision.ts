@@ -1,7 +1,7 @@
 "use server";
 
 import { createHash, randomUUID } from "node:crypto";
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import {
   EXTENSION_POR_MIME,
   esMimeComprobante,
@@ -29,9 +29,15 @@ import {
  */
 
 export type ModoAprobacion = "surtir" | "registrar_y_compensar";
-export type MotivoCierre = "no_corresponde" | "duplicado" | "sin_deposito_en_estado_de_cuenta";
+/** B3 T10 (0047 §5): «No aparece en mi estado de cuenta» ya no se cierra; se rechaza con aviso. */
+export type MotivoCierre = "no_corresponde" | "duplicado";
 
 const NOTA_ADJUNTO = "Comprobante de WhatsApp";
+/**
+ * B7-bis T5: PAGO_NO_ACEPTA_COMPROBANTE en el panel es un pago cerrado (p. ej. el saldo que cerró el vencimiento
+ * y la BD no reabrió); el texto general («no se paga con comprobante») es el de la tienda web.
+ */
+const PAGO_CERRADO = "Este pago ya está cerrado y no acepta comprobante. Recarga la página para ver qué se puede hacer.";
 // Estas RPC aceptan null en el parámetro; el tipo generado no lo refleja.
 const NULO = null as unknown as string;
 
@@ -71,7 +77,7 @@ export async function aprobarRevisionAction(e: {
   );
   if (r.ok) {
     // Surtir o reactivar descuenta inventario.
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(e.pedidoId);
   }
   return r;
@@ -115,6 +121,31 @@ export async function cerrarRevisionSinAvisoAction(e: {
       p_nota: e.nota.trim(),
     }),
   );
+}
+
+/**
+ * «Me escribió a tiempo» (B3 T12; 0047 §3, D3): la clienta sin intentos escribió
+ * antes de su plazo y el pedido ya no se cancela solo. La BD revisa el rol, la
+ * hora y la nota. Sin correo: «Mi pedido» lo dice.
+ */
+export async function registrarClientaEscribioAction(e: {
+  pagoId: string;
+  escribioEn: string;
+  nota: string;
+}): Promise<ResultadoPanel> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  const r = resolverRpc(
+    await supabase.rpc("registrar_clienta_escribio", {
+      p_pago_id: e.pagoId,
+      p_escribio_en: e.escribioEn,
+      p_nota: e.nota.trim(),
+    }),
+  );
+  // Aquí MOTIVO_INVALIDO es la hora o la nota: este formulario no tiene lista de motivos.
+  return !r.ok && r.codigo === "MOTIVO_INVALIDO"
+    ? { ...r, error: "Escribe la hora del mensaje y una nota de al menos 5 letras." }
+    : r;
 }
 
 /**
@@ -187,6 +218,12 @@ export async function confirmarAdjuntoPanelAction(e: {
     }),
   );
   if (r.ok) avisarDespues(pedido.datos);
+  // B7-bis T5: la BD no registró la ronda (p. ej. el saldo que cerró el vencimiento y no se reabrió): el archivo sobra.
+  if (!r.ok && r.codigo === "PAGO_NO_ACEPTA_COMPROBANTE") {
+    const { error: errorBorrado } = await bucket.remove([e.ruta]);
+    if (errorBorrado) capturarError("panel.adjunto.borrado", errorBorrado, { pagoId: e.pagoId });
+    return { ...r, error: PAGO_CERRADO };
+  }
   return r;
 }
 
@@ -210,6 +247,7 @@ export async function loViEnMiBancoAction(e: {
     }),
   );
   if (r.ok) avisarDespues(e.pedidoId);
+  if (!r.ok && r.codigo === "PAGO_NO_ACEPTA_COMPROBANTE") return { ...r, error: PAGO_CERRADO };
   return r;
 }
 

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import { AvisoEnlaceNuevo } from "@/components/pedido/AvisoEnlaceNuevo";
 import { FormularioRecuperar } from "@/components/pedido/FormularioRecuperar";
-import { leerTokenViejo } from "@/lib/acceso/cookie";
+import { leerAvisoEnlaceNuevo, leerTokenViejo } from "@/lib/acceso/cookie";
 import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import MascotaTrasCarga from "@/components/tienda/MascotaTrasCarga";
 
@@ -11,8 +12,10 @@ export const metadata: Metadata = {
 
 /**
  * Recuperación del enlace de «Mi pedido» (spec §4). Llega aquí `/p/<token>`
- * con un token vencido (`?motivo=vencido`, con la cookie corta) o la clienta
- * desde «Recuperar mi enlace».
+ * con un token vencido (`?motivo=vencido`, con la cookie corta), «Genera uno
+ * nuevo» de «Mi pedido» (con el aviso corto de un solo uso; B7-ter T2, [14]: ya
+ * no con `?motivo=nuevo`, que cualquiera podía armar) o la clienta desde
+ * «Recuperar mi enlace».
  */
 export default async function RecuperarPage({
   searchParams,
@@ -20,7 +23,13 @@ export default async function RecuperarPage({
   searchParams: Promise<{ motivo?: string; numero?: string }>;
 }) {
   const sp = await searchParams;
-  const [config, viejo] = await Promise.all([obtenerConfigCheckout(), leerTokenViejo()]);
+  const [config, viejo, avisoNuevo] = await Promise.all([
+    obtenerConfigCheckout(),
+    leerTokenViejo(),
+    leerAvisoEnlaceNuevo(),
+  ]);
+  // B7-ter T2 ([14]): solo con la tienda activa (antes, ese correo sale descartado).
+  const enlaceNuevo = config.pedidoConfiableActivo && avisoNuevo !== null;
   return (
     <div className="mx-auto max-w-[560px] px-4 py-10 sm:px-7">
       {/* «Al teléfono» (Sección 3 §5): consultar el pedido. */}
@@ -30,7 +39,9 @@ export default async function RecuperarPage({
         </span>
         <h1 className="font-serif text-[30px] font-medium italic text-tinta">Recupera tu pedido</h1>
       </div>
-      {sp.motivo === "vencido" ? (
+      {/* B7-bis T4: viene de «¿Compartiste este enlace? Genera uno nuevo» (SeguridadEnlace). */}
+      <AvisoEnlaceNuevo mostrar={enlaceNuevo} />
+      {sp.motivo === "vencido" && !enlaceNuevo ? (
         <p className="mt-3 text-[14px] text-tinta">
           Tu enlace ya no funciona: venció o lo reemplazaste por uno nuevo.
         </p>
@@ -39,8 +50,9 @@ export default async function RecuperarPage({
         Escribe tu número de pedido y el correo con el que compraste. Te enviamos un código para abrirlo.
       </p>
       <FormularioRecuperar
-        numeroInicial={sp.numero ?? ""}
-        enlaceVencido={Boolean(viejo)}
+        numeroInicial={sp.numero ?? (enlaceNuevo ? avisoNuevo : "")}
+        // Con el enlace nuevo ya en camino no se ofrece otro por un enlace vencido de antes.
+        enlaceVencido={Boolean(viejo) && !enlaceNuevo}
         activo={config.pedidoConfiableActivo}
         whatsapp={config.contacto?.whatsapp ?? null}
       />

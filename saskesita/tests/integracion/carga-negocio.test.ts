@@ -32,6 +32,8 @@ import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
 import { violacionesInvariantes } from "../helpers/invariantes";
 import { conComprobante, consultaPg, vencerPago } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
+import { CAUSA_PRUEBA } from "../helpers/compensaciones";
+import { CANDADO_MEDICIONES, tomarCandado } from "../helpers/candado";
 
 // `crearClientePublico` (que usa el catálogo) lee estas variables.
 process.env.NEXT_PUBLIC_SUPABASE_URL = entorno.url;
@@ -206,7 +208,12 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de la fase 3", ()
     );
   }
 
+  /** Suelta el candado de las mediciones (ver busqueda-costo.test.ts). */
+  let soltarMediciones: () => Promise<void> = async () => {};
+
   beforeAll(async () => {
+    // Mientras corren los 1000 flujos nadie mide tiempos en la misma base (CANDADO_MEDICIONES).
+    soltarMediciones = await tomarCandado(CANDADO_MEDICIONES);
     await asegurarConfig();
     // Mercado Pago entra en la fase 3 detrás de su bandera: la carga la prende y la regresa.
     const [mp] = await consultaPg<{ valor: unknown }>("select valor from public.configuracion where clave = 'mercadopago'");
@@ -279,12 +286,16 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de la fase 3", ()
   }, 300_000);
 
   afterAll(async () => {
-    await consultaPg("update public.configuracion set valor = $1::jsonb where clave = 'mercadopago'", [
-      JSON.stringify(mercadoPagoAntes),
-    ]);
-    await limpiarTodo();
-    // Red de seguridad: si una corrida ANTERIOR murió en `beforeAll`, sus productos quedaron.
-    await limpiarProductosDePrueba();
+    try {
+      await consultaPg("update public.configuracion set valor = $1::jsonb where clave = 'mercadopago'", [
+        JSON.stringify(mercadoPagoAntes),
+      ]);
+      await limpiarTodo();
+      // Red de seguridad: si una corrida ANTERIOR murió en `beforeAll`, sus productos quedaron.
+      await limpiarProductosDePrueba();
+    } finally {
+      await soltarMediciones();
+    }
   }, 180_000);
 
   it("corre 1000 flujos y mantiene el inventario y las invariantes I1–I9", async () => {
@@ -502,7 +513,7 @@ describe.skipIf(!ACTIVA)("Carga · 100 productos y 1000 flujos de la fase 3", ()
       // ── 6 %: CANCELAR desde el panel un pedido pagado (ofrece reembolso o saldo a favor) ──
       else if (dado < 0.9 && pagados.length > 0) {
         const g = sacar(pagados);
-        const e = fallo(await jefa.sb.rpc("cancelar_pedido_panel", { p_pedido_id: g.pedidoId, p_motivo: "Prueba de carga" }));
+        const e = fallo(await jefa.sb.rpc("cancelar_pedido_panel", { p_pedido_id: g.pedidoId, p_motivo: CAUSA_PRUEBA }));
         if (e) anota("cancelar_pedido_panel", e);
         else cuenta("pedido_cancelado");
       }

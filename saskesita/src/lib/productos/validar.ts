@@ -16,15 +16,72 @@ export interface DatosProductoValidar {
   anticipoMinimoMonto: number | null;
   fechaEstimadaLlegada: string | null;
   paisOrigen: string | null;
-  variantes: { stock: number; precioOverride: number | null; sku: string | null; detallesEmpaque: string | null }[];
+  variantes: {
+    stock: number;
+    /** Stock con el que se abrió el editor (variante existente); null o ausente si es nueva. */
+    stockOriginal?: number | null;
+    precioOverride: number | null;
+    sku: string | null;
+    detallesEmpaque: string | null;
+  }[];
   /** Fase 5 (spec preventas §1): opcionales; null o ausente = sin cierre, sin cupo, sin límite. */
   preventaCierreEn?: string | null;
   preventaCupo?: number | null;
   preventaLimitePorPersona?: number | null;
 }
 
+/**
+ * Tope de `ajustar_inventario` (0048 §2.1): el editor guarda el stock como la diferencia
+ * con lo que había al abrirlo, y la RPC rechaza más de 9,999 piezas de una vez.
+ */
+export const TOPE_CAMBIO_STOCK = 9999;
+
+export interface OpcionesValidar {
+  /**
+   * B5 T3 (B/PV-02; T&C 6.1): la preventa tiene pedidos por llegar, así que la
+   * fecha no se mueve desde el editor (solo con «Cambiar fecha y avisar»). La
+   * fecha que trae es la que ya tenía: aunque haya pasado, no impide guardar lo
+   * demás (D5), pero solo si el producto ya estaba activo (`estadoPrevio`).
+   */
+  fechaBloqueada?: boolean;
+  /**
+   * B5-bis T15 (3): el estado con el que estaba guardado el producto (null o
+   * ausente = alta). Con la fecha bloqueada, activarlo desde borrador o inactivo
+   * sigue exigiendo una fecha futura.
+   */
+  estadoPrevio?: EstadoProducto | null;
+  /**
+   * B6 T10 (7): la preventa se canceló (`preventa_cancelada_en`). Para ella no
+   * existe «Cambiar fecha y avisar»: activarla con la fecha bloqueada y vencida
+   * tiene su propio mensaje.
+   */
+  preventaCancelada?: boolean;
+}
+
+/** RL-14: una preventa activa lleva fecha estimada futura. */
+export const ERROR_FECHA_FUTURA = "Una preventa activa necesita una fecha estimada de llegada futura.";
+
+/**
+ * B5-bis T15 (3): el editor se abrió con la fecha bloqueada y al guardar ya no hay piezas por
+ * llegar; su campo de fecha sigue deshabilitado en pantalla. Lo responde la Server Action.
+ */
+export const ERROR_RECARGAR_FECHA =
+  "Esta preventa ya no tiene piezas por llegar y su fecha estimada ya pasó: recarga la página para poder cambiar la fecha aquí.";
+
+/** B5-bis T15 (3): la fecha bloqueada no se perdona al activarla; se cambia avisando. */
+export const ERROR_ACTIVAR_FECHA_VENCIDA =
+  "Para activar esta preventa necesita una fecha estimada de llegada futura. Como tiene piezas por llegar, cámbiala primero con «Cambiar fecha y avisar» en Preventas (les avisa por correo) y después actívala.";
+
+/** B6 T10 (7): lo mismo con la preventa cancelada, que no tiene «Cambiar fecha y avisar». */
+export const ERROR_ACTIVAR_PREVENTA_CANCELADA =
+  "Esta preventa está cancelada y todavía tiene piezas por llegar: no se puede activar con su fecha vencida. Termina de cancelarla en Preventas («Cancelar la preventa a todas», después de revisar sus comprobantes) y luego ponle una fecha futura.";
+
 /** `hoy` = YYYY-MM-DD en hora del Centro. Devuelve el primer error o null. */
-export function validarProducto(d: DatosProductoValidar, hoy: string): string | null {
+export function validarProducto(
+  d: DatosProductoValidar,
+  hoy: string,
+  opciones: OpcionesValidar = {},
+): string | null {
   if (!d.nombre.trim()) return "El nombre del producto es obligatorio.";
   if (!Number.isFinite(d.precioBase) || d.precioBase < 0) {
     return "El precio base debe ser un número mayor o igual a 0.";
@@ -46,9 +103,13 @@ export function validarProducto(d: DatosProductoValidar, hoy: string): string | 
     if (d.fechaEstimadaLlegada && !/^\d{4}-\d{2}-\d{2}$/.test(d.fechaEstimadaLlegada)) {
       return "La fecha estimada de llegada no es válida.";
     }
-    // RL-14: ninguna preventa activa sin fecha, y la fecha es futura.
+    // RL-14: ninguna preventa activa sin fecha, y la fecha es futura (salvo la bloqueada de una
+    // preventa que ya estaba activa, B5 T3 y B5-bis T15).
     if (d.estado === "activo" && (!d.fechaEstimadaLlegada || d.fechaEstimadaLlegada <= hoy)) {
-      return "Una preventa activa necesita una fecha estimada de llegada futura.";
+      if (!opciones.fechaBloqueada) return ERROR_FECHA_FUTURA;
+      if (opciones.estadoPrevio !== "activo") {
+        return opciones.preventaCancelada ? ERROR_ACTIVAR_PREVENTA_CANCELADA : ERROR_ACTIVAR_FECHA_VENCIDA;
+      }
     }
     // Fase 5 (spec preventas §1): toda preventa lleva fecha (chk_productos_preventa_fecha), también en borrador.
     if (!d.fechaEstimadaLlegada) {
@@ -71,6 +132,10 @@ export function validarProducto(d: DatosProductoValidar, hoy: string): string | 
   for (const v of d.variantes) {
     if (!Number.isInteger(v.stock) || v.stock < 0) {
       return "El stock de cada variante debe ser un entero mayor o igual a 0.";
+    }
+    // B4 T11: el mismo tope que ajustar_inventario; una variante nueva cuenta desde 0.
+    if (Math.abs(v.stock - (typeof v.stockOriginal === "number" ? v.stockOriginal : 0)) > TOPE_CAMBIO_STOCK) {
+      return "El stock de una variante puede cambiar como máximo 9,999 piezas cada vez que guardas; si necesitas más, hazlo en dos pasos.";
     }
     if (v.precioOverride != null && (!Number.isFinite(v.precioOverride) || v.precioOverride < 0)) {
       return "El precio de cada variante debe ser un número mayor o igual a 0.";

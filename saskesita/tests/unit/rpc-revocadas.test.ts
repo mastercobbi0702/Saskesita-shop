@@ -49,6 +49,12 @@ describe("Unit · RPC que el encendido y la 0037 revocan", () => {
     expect(llamadas("consumir_rate_limit")).toEqual([join("lib", "seguridad", "rate-limit.ts")]);
   });
 
+  it("suscribir_boletin y baja_boletin solo las llama acciones-boletin.ts (service role, 0050)", () => {
+    const acciones = [join("lib", "datos", "acciones-boletin.ts")];
+    expect(llamadas("suscribir_boletin")).toEqual(acciones);
+    expect(llamadas("baja_boletin")).toEqual(acciones);
+  });
+
   it("fuera de rate-limit.ts, dentroDelLimite solo se llama con el cliente admin", () => {
     const conSesion = FUENTES.filter((f) => f.ruta !== join("lib", "seguridad", "rate-limit.ts")).flatMap((f) =>
       [...f.texto.matchAll(/dentroDelLimite\(\s*([A-Za-z_$][\w$]*)/g)]

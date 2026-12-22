@@ -3,14 +3,17 @@
  *   - vencer contra subir el comprobante del saldo, 20 veces: nunca queda un
  *     pedido cancelado (ni un saldo cerrado) con una ronda abierta;
  *   - llegada contra cancelación del proveedor: gana una y el inventario cuadra.
+ * B7: la carrera es contra `_vencer_preventa` de ESE pedido (vencerUno), que revalida la ronda
+ * con todo bloqueado; el proceso global (vencer_anticipos_preventa) cancelaba también lo que
+ * otras suites tenían a medio probar en paralelo (preventa-revertir-pena).
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
+import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { conComprobante } from "../helpers/pedido-confiable";
 import { sql } from "../helpers/pedido-y-pago";
-import { datos, pagoSaldo, preventaVerificada, vencerSaldo } from "../helpers/preventas";
+import { datos, pagoSaldo, preventaVerificada, vencerSaldo, vencerUno } from "../helpers/preventas";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
@@ -36,7 +39,7 @@ describe.skipIf(!HAY_DB)("3d · carreras de preventa", () => {
       const pago = (await pagoSaldo(p.id))!.id as string;
       await vencerSaldo(pago, 4);
 
-      await Promise.allSettled([admin().rpc("vencer_anticipos_preventa"), conComprobante(pago)]);
+      await Promise.allSettled([vencerUno(p.id, pago), conComprobante(pago)]);
 
       const [r] = await sql<{ estado: string; cerrado: boolean; ronda: number }>(
         `select pe.estado::text as estado, g.cerrado_en is not null as cerrado,

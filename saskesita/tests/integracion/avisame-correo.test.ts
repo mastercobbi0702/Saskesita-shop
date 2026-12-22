@@ -107,4 +107,112 @@ describe.skipIf(!credencialesPresentes())("Integración · correo de «Avísame�
       expect(estado.correos).toHaveLength(1);
     });
   });
+
+  // B7-bis T3 (CAT-07/9): los dos «Avísame» de preventa también salen por el trabajador real,
+  // con el texto completo, el botón a la ficha y la baja, y cada persona queda avisada una vez.
+  it("preventa: «Se liberó un lugar» y «Volvió a abrir la preventa» salen completos, una sola vez", async () => {
+    const preventa = (await crearVariante({ precio: 900, esPreventa: true, nombre: `${MARCA} Correo Preventa` }))
+      .productoId;
+    const lugar = `${MARCA}-correo-lugar@saskesita.test`;
+    const reabre = `${MARCA}-correo-reabre@saskesita.test`;
+    await enTransaccion(async (c) => {
+      await c.query(
+        "update public.configuracion set valor = jsonb_set(valor, '{activo}', 'true') where clave = 'pedido_confiable'",
+      );
+      await c.query(
+        "update public.configuracion set valor = jsonb_set(coalesce(valor, '{}'::jsonb), '{pausado}', 'false') where clave = 'avisos'",
+      );
+      const cierre = (ms: number) =>
+        c.query("update public.productos set preventa_cierre_en = $2::timestamptz where id = $1", [
+          preventa,
+          new Date(Date.now() + ms).toISOString(),
+        ]);
+      // Cerrada: las dos se apuntan desde la ficha (la fase 5 trae el cierre).
+      await cierre(-3_600_000);
+      await comoServicio(c);
+      for (const [tipo, email] of [
+        ["preventa_lugar", lugar],
+        ["preventa_reabre", reabre],
+      ]) {
+        const alta = await c.query<{ r: string }>("select public.suscribir_avisame($1, $2::uuid, $3) as r", [
+          tipo,
+          preventa,
+          email,
+        ]);
+        expect(alta.rows[0].r, tipo).toBe("ok");
+      }
+      await comoPostgres(c);
+      const filas = (
+        await c.query<{ id: string; email: string; slug: string; nombre: string; baja_token: string }>(
+          `select a.id, a.email, p.slug, p.nombre, a.baja_token
+             from public.avisame a join public.productos p on p.id = a.producto_id
+            where a.email = any($1)`,
+          [[lugar, reabre]],
+        )
+      ).rows;
+      expect(filas).toHaveLength(2);
+      const ids = new Set(filas.map((f) => f.id));
+      // La dueña vuelve a abrirla (el trigger de la fase 5 dispara el aviso).
+      await cierre(86_400_000);
+
+      puente.rpc = async (fn, args) => {
+        await comoServicio(c);
+        try {
+          const claves = Object.keys(args).filter((k) => args[k] !== undefined);
+          const r = await c.query(
+            `select * from public.${fn}(${claves.map((k, i) => `${k} => $${i + 1}`).join(", ")})`,
+            claves.map((k) => args[k]),
+          );
+          // shortcut: como arriba, solo los avisos de esta prueba.
+          const data =
+            fn === "tomar_avisos" ? r.rows.filter((a) => ids.has(a.datos?.avisame_id)) : (r.rows[0]?.[fn] ?? null);
+          return { data, error: null };
+        } finally {
+          await comoPostgres(c);
+        }
+      };
+
+      expect(await procesarAvisos({ limite: 50 })).toEqual({ enviados: 2, fallidos: 0 });
+      expect(estado.correos).toHaveLength(2);
+      const esperado = {
+        [lugar]: {
+          asunto: (n: string) => `Se liberó un lugar en la preventa de ${n}`,
+          frase: (n: string) => `Se liberó un lugar en la preventa de ${n}.`,
+          prisa: "No podemos guardarte el lugar: si la quieres, apártala pronto, porque se puede volver a llenar.",
+        },
+        [reabre]: {
+          asunto: (n: string) => `Volvió a abrir la preventa de ${n}`,
+          frase: (n: string) => `La preventa de ${n} volvió a abrir.`,
+          prisa: "No podemos guardarte el lugar: si la quieres, apártala pronto, porque se puede volver a cerrar.",
+        },
+      };
+      for (const f of filas) {
+        const correo = estado.correos.find((x) => x.para.includes(f.email));
+        expect(correo, f.email).toBeDefined();
+        const e = esperado[f.email];
+        expect(correo!.para).toEqual([f.email]);
+        expect(correo!.asunto).toBe(e.asunto(f.nombre));
+        expect(correo!.texto).toContain(e.frase(f.nombre));
+        expect(correo!.texto).toContain(e.prisa);
+        expect(correo!.texto).toContain(
+          "Te escribimos porque pediste que te avisáramos. Es el único correo que te mandamos por este aviso.",
+        );
+        expect(correo!.texto).toContain("Ver la preventa");
+        expect(correo!.html).toContain(`${SITIO}/producto/${f.slug}`);
+        expect(correo!.texto).toContain(`${SITIO}/avisame/baja/${f.baja_token}`);
+        expect(correo!.texto).not.toMatch(/Ver mi pedido|Recuperar mi pedido|Abrir mi cuenta/);
+      }
+
+      // Las dos quedan avisadas; cerrarla y abrirla otra vez ya no les escribe.
+      const avisadas = await c.query<{ n: number }>(
+        "select count(*)::int as n from public.avisame where id = any($1) and avisado_en is not null",
+        [[...ids]],
+      );
+      expect(avisadas.rows[0].n).toBe(2);
+      await cierre(-3_600_000);
+      await cierre(2 * 86_400_000);
+      expect(await procesarAvisos({ limite: 50 })).toEqual({ enviados: 0, fallidos: 0 });
+      expect(estado.correos).toHaveLength(2);
+    });
+  });
 });

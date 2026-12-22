@@ -9,17 +9,21 @@ vi.mock("server-only", () => ({}));
 const m = vi.hoisted(() => ({
   createClient: vi.fn(),
   exigirMismoOrigen: vi.fn(),
-  revalidateTag: vi.fn(),
+  updateTag: vi.fn(),
   after: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: m.createClient }));
 vi.mock("@/lib/seguridad/origen", () => ({ exigirMismoOrigen: m.exigirMismoOrigen }));
-vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
 
-import { cancelarPedidoAction, registrarCancelacionClientaAction } from "@/lib/datos/acciones-cancelacion";
+import {
+  cancelarPedidoAction,
+  cancelarSoloPreventaAction,
+  registrarCancelacionClientaAction,
+} from "@/lib/datos/acciones-cancelacion";
 import {
   corregirCorreoAction,
   marcarAvisoRebotadoAction,
@@ -29,6 +33,7 @@ import {
   cancelarPreventaAction,
   enviarLoDeExistenciaAction,
   iniciarPlazoLiquidacionAction,
+  marcarExistenciaEntregadaAction,
   registrarLlegadaAction,
   registrarPedidoExistenciaAction,
 } from "@/lib/datos/acciones-preventa";
@@ -43,24 +48,42 @@ beforeEach(() => {
 });
 
 describe("cancelarPedidoAction", () => {
-  it("sin constancia ofrece la elección y repone el catálogo", async () => {
+  it("sin constancia ofrece la elección y repone el catálogo; la causa va como código y la nota interna aparte", async () => {
     const sb = clienteFalso();
     m.createClient.mockResolvedValue(sb);
     const r = await cancelarPedidoAction({
       pedidoId: PEDIDO,
-      motivo: "  Se agotó con el proveedor  ",
+      causa: "error_inventario",
+      notaInterna: "  Se vendió en el bazar y no se descontó  ",
       destino: "ofrecer_eleccion",
       constancia: null,
     });
     expect(r.ok).toBe(true);
     expect(sb.rpc).toHaveBeenCalledWith("cancelar_pedido_panel", {
       p_pedido_id: PEDIDO,
-      p_motivo: "Se agotó con el proveedor",
+      p_motivo: "error_inventario",
       p_destino: "ofrecer_eleccion",
       p_constancia: undefined,
+      p_nota_interna: "Se vendió en el bazar y no se descontó",
     });
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
     expect(m.after).toHaveBeenCalledTimes(1);
+  });
+
+  it("sin nota interna no manda texto vacío (B4 T3)", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await cancelarPedidoAction({
+      pedidoId: PEDIDO,
+      causa: "danada_antes_envio",
+      notaInterna: "   ",
+      destino: "ofrecer_eleccion",
+      constancia: null,
+    });
+    expect(sb.rpc).toHaveBeenCalledWith(
+      "cancelar_pedido_panel",
+      expect.objectContaining({ p_motivo: "danada_antes_envio", p_nota_interna: undefined }),
+    );
   });
 
   it("con destino crédito manda la constancia y traduce CONSTANCIA_REQUERIDA", async () => {
@@ -69,13 +92,27 @@ describe("cancelarPedidoAction", () => {
     });
     m.createClient.mockResolvedValue(sb);
     const constancia = { medio: "whatsapp" as const, fecha: AVISADO, telefono_coincide: true, nota: "" };
-    const r = await cancelarPedidoAction({ pedidoId: PEDIDO, motivo: "Ya no lo quiere", destino: "credito", constancia });
+    const r = await cancelarPedidoAction({ pedidoId: PEDIDO, causa: "paquete_perdido", destino: "credito", constancia });
     expect(sb.rpc).toHaveBeenCalledWith(
       "cancelar_pedido_panel",
-      expect.objectContaining({ p_destino: "credito", p_constancia: constancia }),
+      expect.objectContaining({ p_motivo: "paquete_perdido", p_destino: "credito", p_constancia: constancia }),
     );
     expect(r).toMatchObject({ ok: false, codigo: "CONSTANCIA_REQUERIDA" });
     expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("traduce CAUSA_NO_APLICA", async () => {
+    const sb = clienteFalso({
+      cancelar_pedido_panel: { data: null, error: { message: "CAUSA_NO_APLICA" } },
+    });
+    m.createClient.mockResolvedValue(sb);
+    const r = await cancelarPedidoAction({
+      pedidoId: PEDIDO,
+      causa: "paquete_regreso",
+      destino: "ofrecer_eleccion",
+      constancia: null,
+    });
+    expect(r).toMatchObject({ ok: false, codigo: "CAUSA_NO_APLICA" });
   });
 });
 
@@ -102,13 +139,120 @@ describe("registrarCancelacionClientaAction", () => {
   });
 });
 
+/** B5-bis T14 (T&C 8.1–8.3 y 7.4): «Cancelar solo la preventa (la clienta lo pidió)». */
+describe("cancelarSoloPreventaAction", () => {
+  const base = { pedidoId: PEDIDO, origen: "correo" as const, avisadoEn: AVISADO, telefonoCoincide: true, nota: "  Pidió cancelar la preventa  " };
+
+  it("sin comprobante en revisión no manda lo que llegó; con él, monto, fecha y referencia", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await cancelarSoloPreventaAction(base);
+    await cancelarSoloPreventaAction({ ...base, recibido: { monto: 50, fechaTransferencia: "2026-12-18", referencia: " REF-1 " } });
+    expect(sb.rpc).toHaveBeenNthCalledWith(1, "cancelar_solo_preventa_panel", {
+      p_pedido_id: PEDIDO,
+      p_origen: "correo",
+      p_avisado_en: AVISADO,
+      p_telefono_coincide: true,
+      p_nota: "Pidió cancelar la preventa",
+      p_monto_recibido: undefined,
+      p_fecha_transferencia: undefined,
+      p_referencia: undefined,
+    });
+    expect(sb.rpc).toHaveBeenNthCalledWith(
+      2,
+      "cancelar_solo_preventa_panel",
+      expect.objectContaining({ p_monto_recibido: 50, p_fecha_transferencia: "2026-12-18", p_referencia: "REF-1" }),
+    );
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
+  });
+
+  it("traduce el código de la BD y no avisa", async () => {
+    const sb = clienteFalso({
+      cancelar_solo_preventa_panel: { data: { ok: false, error: "COMPROBANTE_POR_REVISAR" }, error: null },
+    });
+    m.createClient.mockResolvedValue(sb);
+    const r = await cancelarSoloPreventaAction(base);
+    expect(r).toMatchObject({ ok: false, codigo: "COMPROBANTE_POR_REVISAR" });
+    expect(m.after).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * B7-quater T1 ([7] y [8]): «vacía = hoy» y «vacío = ahora» los pone la BASE (`v_hoy` de la tienda y
+ * `now()`), no el navegador ni el servidor de Next: con el campo vacío la acción manda nulo. Así no
+ * queda la ventana de los relojes (el de la computadora de la dueña adelantado, o el del servidor de
+ * Next unos segundos delante del de la base justo después de la medianoche de la tienda), en la que la
+ * base veía la fecha o la hora como futura. Una fecha o una hora escrita pasa tal cual.
+ */
+describe("la fecha y la hora vacías las pone la base: la acción manda nulo", () => {
+  it("cancelarPedidoAction: constancia con la fecha vacía → nula; escrita, tal cual", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    const constancia = { medio: "whatsapp" as const, fecha: "", telefono_coincide: true, nota: "Prefiero saldo a favor" };
+    await cancelarPedidoAction({ pedidoId: PEDIDO, causa: "danada_antes_envio", destino: "credito", constancia });
+    await cancelarPedidoAction({
+      pedidoId: PEDIDO,
+      causa: "danada_antes_envio",
+      destino: "credito",
+      constancia: { ...constancia, fecha: "2026-12-18" },
+    });
+    expect(sb.rpc).toHaveBeenNthCalledWith(
+      1,
+      "cancelar_pedido_panel",
+      expect.objectContaining({ p_constancia: { ...constancia, fecha: null } }),
+    );
+    expect(sb.rpc).toHaveBeenNthCalledWith(
+      2,
+      "cancelar_pedido_panel",
+      expect.objectContaining({ p_constancia: { ...constancia, fecha: "2026-12-18" } }),
+    );
+    // El objeto de quien llamó no se toca.
+    expect(constancia.fecha).toBe("");
+  });
+
+  it("cancelarSoloPreventaAction: la fecha de la transferencia vacía → nula; escrita, tal cual", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    const base = { pedidoId: PEDIDO, origen: "whatsapp" as const, avisadoEn: AVISADO, telefonoCoincide: true, nota: "Ya no quiero la preventa" };
+    await cancelarSoloPreventaAction({ ...base, recibido: { monto: 50, fechaTransferencia: "" } });
+    await cancelarSoloPreventaAction({ ...base, recibido: { monto: 50, fechaTransferencia: "2026-12-18" } });
+    expect(sb.rpc).toHaveBeenNthCalledWith(
+      1,
+      "cancelar_solo_preventa_panel",
+      expect.objectContaining({ p_monto_recibido: 50, p_fecha_transferencia: null }),
+    );
+    expect(sb.rpc).toHaveBeenNthCalledWith(
+      2,
+      "cancelar_solo_preventa_panel",
+      expect.objectContaining({ p_fecha_transferencia: "2026-12-18" }),
+    );
+  });
+
+  it("«Cuándo avisó» y «Cuándo lo pidió» vacíos → p_avisado_en nulo; escritos, tal cual", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    const clienta = { pedidoId: PEDIDO, origen: "whatsapp" as const, telefonoCoincide: true, nota: "Escribió que ya no lo quiere" };
+    await registrarCancelacionClientaAction({ ...clienta, avisadoEn: null, itemIds: null });
+    await cancelarSoloPreventaAction({ ...clienta, avisadoEn: null });
+    await registrarPedidoExistenciaAction({ pedidoId: PEDIDO, origen: "correo", avisadoEn: null, nota: "Lo pidió por correo" });
+    await registrarCancelacionClientaAction({ ...clienta, avisadoEn: AVISADO, itemIds: null });
+    const enviados = sb.rpc.mock.calls.map(([fn, args]) => [fn, (args as { p_avisado_en?: unknown }).p_avisado_en]);
+    expect(enviados).toEqual([
+      ["cancelar_por_clienta_panel", null],
+      ["cancelar_solo_preventa_panel", null],
+      ["enviar_existencia_mixto", null],
+      ["cancelar_por_clienta_panel", AVISADO],
+    ]);
+  });
+});
+
 describe("preventa", () => {
   it("registra la llegada de los renglones marcados", async () => {
     const sb = clienteFalso();
     m.createClient.mockResolvedValue(sb);
     await registrarLlegadaAction(PEDIDO, [R1]);
     expect(sb.rpc).toHaveBeenCalledWith("registrar_llegada", { p_pedido_id: PEDIDO, p_item_ids: [R1] });
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
   });
 
   it("sin disponible para apartar vuelve SIN_STOCK_PREVENTA", async () => {
@@ -118,15 +262,27 @@ describe("preventa", () => {
     expect(await registrarLlegadaAction(PEDIDO, [R1])).toMatchObject({ ok: false, codigo: "SIN_STOCK_PREVENTA" });
   });
 
-  it("cancela renglones de preventa por proveedor", async () => {
+  it("cancela renglones de preventa por proveedor; la nota interna viaja en p_motivo, sin espacios", async () => {
     const sb = clienteFalso();
     m.createClient.mockResolvedValue(sb);
-    await cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "proveedor", motivo: "Descontinuado" });
+    await cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "proveedor", notaInterna: "  Descontinuado  " });
     expect(sb.rpc).toHaveBeenCalledWith("cancelar_preventa_renglones", {
       p_pedido_id: PEDIDO,
       p_item_ids: [R1],
       p_causa: "proveedor",
       p_motivo: "Descontinuado",
+    });
+  });
+
+  it("B4 T13 · sin nota interna también cancela (la clienta lee la etiqueta fija de la causa)", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "retraso" });
+    expect(sb.rpc).toHaveBeenCalledWith("cancelar_preventa_renglones", {
+      p_pedido_id: PEDIDO,
+      p_item_ids: [R1],
+      p_causa: "retraso",
+      p_motivo: "",
     });
   });
 
@@ -147,6 +303,15 @@ describe("preventa", () => {
       p_guia: "EST123",
     });
     expect(m.after).toHaveBeenCalledTimes(2);
+  });
+
+  // B4 T10 (C/H8; D12 y D13): la fecha desde la que corren sus 5 días hábiles; sin correo.
+  it("«Lo de existencia ya se entregó» llama a marcar_existencia_entregada y no encola avisos", async () => {
+    const sb = clienteFalso({ marcar_existencia_entregada: { data: { ok: true }, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    expect(await marcarExistenciaEntregadaAction(PEDIDO)).toMatchObject({ ok: true });
+    expect(sb.rpc).toHaveBeenCalledWith("marcar_existencia_entregada", { p_pedido_id: PEDIDO });
+    expect(m.after).not.toHaveBeenCalled();
   });
 });
 
@@ -178,16 +343,21 @@ describe("correo y avisos", () => {
 /** 3k · Tarea 17 (3i n.º 6): toda acción del detalle exige el mismo origen ANTES de tocar la BD. */
 describe("exigirMismoOrigen", () => {
   const llamadas: [string, () => Promise<unknown>][] = [
-    ["cancelarPedidoAction", () => cancelarPedidoAction({ pedidoId: PEDIDO, motivo: "Ya no lo quiere", destino: "ofrecer_eleccion", constancia: null })],
+    ["cancelarPedidoAction", () => cancelarPedidoAction({ pedidoId: PEDIDO, causa: "error_inventario", destino: "ofrecer_eleccion", constancia: null })],
     [
       "registrarCancelacionClientaAction",
       () => registrarCancelacionClientaAction({ pedidoId: PEDIDO, origen: "whatsapp", avisadoEn: AVISADO, telefonoCoincide: true, nota: "Escribió que ya no lo quiere", itemIds: null }),
     ],
+    [
+      "cancelarSoloPreventaAction",
+      () => cancelarSoloPreventaAction({ pedidoId: PEDIDO, origen: "whatsapp", avisadoEn: AVISADO, telefonoCoincide: true, nota: "Pidió cancelar la preventa" }),
+    ],
     ["registrarLlegadaAction", () => registrarLlegadaAction(PEDIDO, [R1])],
     ["iniciarPlazoLiquidacionAction", () => iniciarPlazoLiquidacionAction("66666666-6666-4666-8666-666666666666", PEDIDO)],
-    ["cancelarPreventaAction", () => cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "proveedor", motivo: "Descontinuado" })],
+    ["cancelarPreventaAction", () => cancelarPreventaAction({ pedidoId: PEDIDO, itemIds: [R1], causa: "proveedor", notaInterna: "Descontinuado" })],
     ["registrarPedidoExistenciaAction", () => registrarPedidoExistenciaAction({ pedidoId: PEDIDO, origen: "correo", avisadoEn: AVISADO, nota: "Lo pidió por correo" })],
     ["enviarLoDeExistenciaAction", () => enviarLoDeExistenciaAction({ pedidoId: PEDIDO, paqueteria: "estafeta", guia: "EST123" })],
+    ["marcarExistenciaEntregadaAction", () => marcarExistenciaEntregadaAction(PEDIDO)],
     ["reenviarEnlaceAction", () => reenviarEnlaceAction(PEDIDO, false)],
     ["corregirCorreoAction", () => corregirCorreoAction(PEDIDO, "bien@ejemplo.mx", "Se equivocó")],
     ["marcarAvisoRebotadoAction", () => marcarAvisoRebotadoAction(42, "El buzón no existe")],

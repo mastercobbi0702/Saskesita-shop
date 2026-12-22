@@ -1,8 +1,8 @@
 /**
  * Dobles para probar las Server Actions y las rutas de «Mi pedido» (3g)
  * contra la Supabase LOCAL. Solo se simula lo que no existe fuera de Next:
- * `next/headers` (cookies y cabeceras), `after()`, la sesión, Resend y el
- * trabajador de correos. El cliente admin es el service role real de pruebas.
+ * `next/headers` (cookies y cabeceras), `after()`, `updateTag` (B2 T13), la
+ * sesión, Resend y el trabajador de correos. El cliente admin es el service role real de pruebas.
  *
  * Uso en cada archivo de prueba (los `vi.mock` se elevan solos):
  *   vi.mock("next/headers", async () => (await import("../helpers/acciones-servidor")).moduloHeaders);
@@ -34,6 +34,8 @@ export const estado = {
   correos: [] as CorreoCapturado[],
   usuarioId: null as string | null,
   procesados: [] as { limite?: number; pedidoId?: string }[],
+  /** Etiquetas que invalidaron las acciones con `updateTag` (B2 T13). */
+  etiquetas: [] as string[],
 };
 
 /** Estado limpio y una IP nueva (cada prueba con su propio límite por IP). */
@@ -48,6 +50,7 @@ export function reiniciar(): void {
   estado.correos = [];
   estado.usuarioId = null;
   estado.procesados = [];
+  estado.etiquetas = [];
 }
 
 /** Corre lo que las acciones dejaron en `after()`. */
@@ -76,6 +79,13 @@ export const moduloHeaders = {
     },
   }),
   headers: async () => estado.cabeceras,
+};
+
+/** `updateTag` real solo vale dentro de una Server Action de Next: aquí se anota. */
+export const moduloCache = {
+  updateTag: (etiqueta: string): void => {
+    estado.etiquetas.push(etiqueta);
+  },
 };
 
 export const moduloAdmin = { crearClienteAdmin: () => admin() };

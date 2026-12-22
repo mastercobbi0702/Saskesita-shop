@@ -7,18 +7,14 @@
  * auth.setup.ts), como admin-productos-crud.dinero.spec.ts.
  */
 import "./helpers/setup-ws";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import { test, expect } from "./fixtures";
+import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
-const SESION_ADMIN = "tests/.auth/admin.json";
-const HAY_SESION_ADMIN = existsSync(resolve(process.cwd(), SESION_ADMIN));
-
 test.use({
-  storageState: HAY_SESION_ADMIN ? SESION_ADMIN : { cookies: [], origins: [] },
+  storageState: ESTADO_SESION,
 });
 
 /** Inserta con service_role y devuelve el id. */
@@ -82,10 +78,11 @@ test.describe("Panel · Series y Fabricantes", () => {
     await page.getByLabel("Nombre", { exact: true }).fill(nombre.toUpperCase());
     await page.getByLabel("Slug (URL)").fill(`${MARCA}-jujutsu-2`);
     await page.getByRole("button", { name: "Crear serie" }).click();
-    // Acotado a <main>: el anunciador de rutas de Next también tiene role=alert.
-    await expect(page.getByRole("main").getByRole("alert")).toHaveText(
-      "Ya existe una serie con ese nombre o ese slug.",
-    );
+    // Acotado a la ficha del formulario: el anunciador de rutas de Next también tiene role=alert, y
+    // el banner «Alertas del panel» de <main> también (B7-bis T2: sale, p. ej., si un proceso
+    // automático de la base local falló en las últimas 24 h).
+    const ficha = page.locator("section").filter({ has: page.getByRole("button", { name: "Crear serie" }) });
+    await expect(ficha.getByRole("alert")).toHaveText("Ya existe una serie con ese nombre o ese slug.");
   });
 
   test("crea un fabricante", async ({ page }) => {

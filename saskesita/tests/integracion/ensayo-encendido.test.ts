@@ -17,33 +17,19 @@ import { Client } from "pg";
 import { describe, expect, it } from "vitest";
 import { credencialesPresentes } from "../helpers/entorno";
 import { DB_URL } from "../helpers/limpieza";
-import { huella, JOBS_ENCENDIDO, leerSql, prepararCompuertas, type Huella } from "../helpers/encendido-bd";
+import { huella, leerSql, prepararCompuertas } from "../helpers/encendido-bd";
+import {
+  CLAVES_ENCENDIDO,
+  respaldarEncendido,
+  restaurarEncendido,
+  type RespaldoEncendido,
+} from "../helpers/suite-encendida";
 
 const FASE = process.env.PRUEBA_ENSAYO;
 const SASKESITA = fileURLToPath(new URL("../../", import.meta.url));
 const RESPALDO = join(SASKESITA, "node_modules", ".cache", "ensayo-0036.json");
-const CLAVES = [
-  "pedido_confiable",
-  "compensaciones_preventa",
-  "proveedor",
-  "tiempos_entrega",
-  "tarifas_envio_desde_4",
-  "avisos",
-  "datos_bancarios",
-  // El encendido borra textos_legales.politica_preventa y la desactivación no lo devuelve.
-  "textos_legales",
-];
 const VERSION_ENSAYO = "0.0";
 const PRUEBA_ENSAYO = "prueba:ensayo-0036-";
-
-interface Respaldo {
-  inicio: string;
-  huella: Huella;
-  config: { clave: string; valor: unknown }[];
-  productosSinFecha: string[];
-  jobsInactivos: string[];
-  jobAvisosCreado: boolean;
-}
 
 async function conectar(): Promise<Client> {
   const c = new Client({ connectionString: DB_URL });
@@ -58,28 +44,8 @@ describe.skipIf(!credencialesPresentes() || FASE !== "activar")("Ensayo · encen
     try {
       const antes = await huella(c);
       expect(antes.activo, "la base local debe empezar apagada").toBe(false);
-      const respaldo: Respaldo = {
-        inicio: new Date().toISOString(),
-        huella: antes,
-        config: (
-          await c.query<{ clave: string; valor: unknown }>(
-            "select clave, valor from public.configuracion where clave = any($1)",
-            [CLAVES],
-          )
-        ).rows,
-        productosSinFecha: (
-          await c.query<{ id: string }>(
-            "select id from public.productos where es_preventa and fecha_estimada_llegada is null",
-          )
-        ).rows.map((r) => r.id),
-        jobsInactivos: (
-          await c.query<{ jobname: string }>(
-            "select jobname from cron.job where jobname = any($1) and not active",
-            [JOBS_ENCENDIDO],
-          )
-        ).rows.map((r) => r.jobname),
-        jobAvisosCreado: !(await c.query("select 1 from cron.job where jobname = 'avisos-saskesita'")).rowCount,
-      };
+      // Lo mismo que respalda la suite encendida (B7 T2, tests/helpers/suite-encendida.ts).
+      const respaldo = await respaldarEncendido(c);
       mkdirSync(dirname(RESPALDO), { recursive: true });
       writeFileSync(RESPALDO, JSON.stringify(respaldo, null, 2));
 
@@ -106,45 +72,19 @@ describe.skipIf(!credencialesPresentes() || FASE !== "activar")("Ensayo · encen
 
 describe.skipIf(!credencialesPresentes() || FASE !== "desactivar")("Ensayo · apagar y limpiar", () => {
   it("apaga, vuelve a la huella de antes y deja la base como estaba", async () => {
-    const r = JSON.parse(readFileSync(RESPALDO, "utf8")) as Respaldo;
+    const r = JSON.parse(readFileSync(RESPALDO, "utf8")) as RespaldoEncendido;
     const c = await conectar();
     try {
       await c.query(leerSql("supabase/reversa/0036_desactivar.sql"));
       expect(await huella(c)).toEqual(r.huella);
 
-      // terminos_versiones es inmutable (trigger): la limpieza va con los triggers apagados.
-      await c.query("begin");
-      await c.query("set local session_replication_role = replica");
-      for (const { clave, valor } of r.config) {
-        await c.query("update public.configuracion set valor = $2::jsonb where clave = $1", [clave, JSON.stringify(valor)]);
-      }
-      await c.query("update public.productos set fecha_estimada_llegada = null where id = any($1::uuid[])", [
-        r.productosSinFecha,
-      ]);
-      // Con replica tampoco se revisan las llaves foráneas: primero se sueltan los pedidos que
-      // los e2e crearon con la versión del ensayo, para no dejar referencias rotas.
-      await c.query("update public.pedidos set version_terminos = null where version_terminos = $1", [
-        VERSION_ENSAYO,
-      ]);
-      await c.query("delete from public.terminos_versiones where version = $1", [VERSION_ENSAYO]);
-      await c.query("delete from public.avisos where tipo = 'prueba' and clave_idem like $1", [`${PRUEBA_ENSAYO}%`]);
-      await c.query("delete from public.avisos where clave_idem like 'act:%' and creado_en >= $1", [r.inicio]);
-      // Lo que encolaron los e2e con la tienda encendida no debe salir después.
-      await c.query(
-        `update public.avisos set descartado_en = now(), ultimo_error = 'ensayo'
-          where creado_en >= $1 and enviado_en is null and descartado_en is null`,
-        [r.inicio],
-      );
-      if (r.jobAvisosCreado) await c.query("select cron.unschedule('avisos-saskesita')");
-      await c.query("select cron.alter_job(jobid, active := false) from cron.job where jobname = any($1)", [
-        r.jobsInactivos,
-      ]);
-      await c.query("commit");
+      // El resto (config, productos, versión de prueba, avisos y jobs), igual que la suite encendida.
+      await restaurarEncendido(c, r, { version: VERSION_ENSAYO, clavePrueba: PRUEBA_ENSAYO, etiqueta: "ensayo" });
 
       const config = (
         await c.query<{ clave: string; valor: unknown }>(
           "select clave, valor from public.configuracion where clave = any($1)",
-          [CLAVES],
+          [CLAVES_ENCENDIDO],
         )
       ).rows;
       expect(config.sort((a, b) => a.clave.localeCompare(b.clave))).toEqual(

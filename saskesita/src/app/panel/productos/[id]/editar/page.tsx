@@ -54,6 +54,8 @@ export default async function PaginaEditarProducto({
     preventaCierreEn: producto.preventaCierreEn,
     preventaCupo: producto.preventaCupo,
     preventaLimitePorPersona: producto.preventaLimitePorPersona,
+    preventasPorLlegar: producto.preventasPorLlegar,
+    preventaCancelada: producto.preventaCancelada,
     imagenes: producto.imagenes,
     variantes: producto.variantes,
     clasificacion: producto.clasificacion,

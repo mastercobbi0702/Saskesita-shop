@@ -1,12 +1,18 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import { errorAlPublicar } from "@/lib/productos/publicar";
 import { createClient } from "@/lib/supabase/server";
+import { codigoDe, mensajeDeError } from "@/lib/errores/codigos";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
-import { validarProducto as validarDatosProducto } from "@/lib/productos/validar";
-import { contarPreventasAbiertas } from "./productos-admin";
+import {
+  ERROR_FECHA_FUTURA,
+  ERROR_RECARGAR_FECHA,
+  validarProducto as validarDatosProducto,
+  type OpcionesValidar,
+} from "@/lib/productos/validar";
+import { contarPreventasAbiertas, contarPreventasPorLlegar } from "./productos-admin";
 import type {
   AnticipoPct,
   AtributoFicha,
@@ -21,7 +27,7 @@ import {
 /**
  * Server Actions del alta y edición de productos (catálogo del panel).
  *
- * El admin autenticado escribe gracias a las políticas RLS `*_admin_all`
+ * La administradora escribe gracias a las políticas RLS `*_escribe_administradora`
  * (no se usa service_role). Aun así, cada acción valida primero que quien la
  * invoca sea personal administrativo, y traduce los errores de la base a
  * mensajes claros para el cliente.
@@ -79,6 +85,12 @@ export interface ProductoInput {
   /** URLs públicas de las imágenes (bucket `productos`). Vacío si no hay. */
   imagenes: string[];
   variantes: VarianteInput[];
+  /**
+   * B5-bis T15 (3): el editor se abrió con la fecha bloqueada (había piezas por llegar), así que
+   * su campo de fecha no se puede editar. Si al guardar ya no hay piezas por llegar y la fecha ya
+   * pasó, se le pide recargar en vez de pedirle una fecha que no puede escribir.
+   */
+  fechaBloqueadaAlAbrir?: boolean;
 }
 
 export type ResultadoCrear =
@@ -109,16 +121,14 @@ export async function generarSlug(texto: string): Promise<string> {
 
 /** Código Postgres de violación de UNIQUE. */
 const ERR_UNIQUE = "23505";
-/** check_violation: p. ej. dejar menos stock que lo apartado (0017). */
-const ERR_CHECK = "23514";
 
 /**
  * Valida la entrada del producto con las reglas de la fase 3
  * (src/lib/productos/validar.ts) y, aparte, que cada variante existente traiga
  * el stock con el que se abrió el editor (el stock se guarda como diferencia).
  */
-function validarProducto(datos: ProductoInput): string | null {
-  const error = validarDatosProducto(datos, hoyEnTienda());
+function validarProducto(datos: ProductoInput, opciones: OpcionesValidar = {}): string | null {
+  const error = validarDatosProducto(datos, hoyEnTienda(), opciones);
   if (error) return error;
   for (const v of datos.variantes) {
     if (
@@ -172,6 +182,24 @@ function sanearAtributos(atributos: AtributoFicha[] | undefined): Json {
   // El cliente tipado espera `Json` para la columna jsonb; el arreglo de
   // {etiqueta, valor} es JSON válido (el cast salva la falta de index signature).
   return limpios as unknown as Json;
+}
+
+/**
+ * Aviso de SKU repetido. El editor ya no muestra las variantes retiradas (las que se quitaron
+ * después de tener ventas): si el SKU es de una de ellas, el aviso dice por qué no la ve.
+ */
+async function avisoSkuEnUso(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  sku: string | null,
+): Promise<string> {
+  const { data } = await supabase
+    .from("variantes")
+    .select("activo")
+    .eq("sku", textoOpcional(sku) ?? "")
+    .maybeSingle<{ activo: boolean }>();
+  return data?.activo === false
+    ? `El SKU "${sku}" es de una variante que se quitó después de tener ventas: se guarda para el historial de sus pedidos y no sale en el editor. Usa otro SKU.`
+    : `El SKU "${sku}" ya está en uso por otra variante.`;
 }
 
 /**
@@ -299,7 +327,7 @@ export async function crearProductoAction(
       if (errVar?.code === ERR_UNIQUE) {
         return {
           ok: false,
-          error: `El SKU "${v.sku}" ya está en uso por otra variante.`,
+          error: await avisoSkuEnUso(supabase, v.sku),
         };
       }
       return { ok: false, error: "No se pudo crear una de las variantes." };
@@ -321,7 +349,7 @@ export async function crearProductoAction(
 
   // El catálogo público está cacheado (unstable_cache); invalidamos para que el
   // producto nuevo aparezca de inmediato y no en hasta 60 s.
-  revalidateTag("productos", "max");
+  updateTag("productos");
   return { ok: true, id: productoId };
 }
 
@@ -350,13 +378,55 @@ export async function actualizarProductoAction(
     return { ok: false, error: "No autorizado." };
   }
 
-  const errorValidacion = validarProducto(datos);
-  if (errorValidacion) return { ok: false, error: errorValidacion };
+  const supabase = await createClient();
+  const { data: previo, error: errPrevio } = await supabase
+    .from("productos")
+    .select("estado, es_preventa, fecha_estimada_llegada, preventa_cancelada_en")
+    .eq("id", id)
+    .maybeSingle<{
+      estado: EstadoProducto;
+      es_preventa: boolean;
+      fecha_estimada_llegada: string | null;
+      preventa_cancelada_en: string | null;
+    }>();
+  if (errPrevio) return { ok: false, error: "No se pudo leer el producto." };
+
+  // B5 T3 (B/PV-02; T&C 6.1): con piezas por llegar, la fecha solo se mueve con
+  // «Cambiar fecha y avisar», que les avisa por correo. Lo demás sí se guarda,
+  // aunque la fecha que ya tenía haya pasado (D5). El candado de la BD
+  // (trg_productos_fecha_con_pedidos, 0049) cubre la carrera.
+  let porLlegar = 0;
+  if (previo?.es_preventa && datos.esPreventa) {
+    const piezas = await contarPreventasPorLlegar(supabase, id);
+    if (piezas === null) {
+      return { ok: false, error: "No se pudo revisar si la preventa tiene pedidos por llegar." };
+    }
+    porLlegar = piezas;
+    if (porLlegar > 0 && datos.fechaEstimadaLlegada !== previo.fecha_estimada_llegada) {
+      return {
+        ok: false,
+        error: `Este producto tiene ${porLlegar} pieza(s) en preventa por llegar. Para cambiar la fecha usa «Cambiar fecha y avisar» en Preventas: les avisa por correo.`,
+      };
+    }
+  }
+
+  // B5-bis T15 (3): la fecha bloqueada solo se perdona si el producto ya estaba activo.
+  const errorValidacion = validarProducto(datos, {
+    fechaBloqueada: porLlegar > 0,
+    estadoPrevio: previo?.estado ?? null,
+    // B6 T10 (7): sin «Cambiar fecha y avisar» para una preventa cancelada.
+    ...(previo?.preventa_cancelada_en ? { preventaCancelada: true } : {}),
+  });
+  if (errorValidacion) {
+    if (datos.fechaBloqueadaAlAbrir && porLlegar === 0 && errorValidacion === ERROR_FECHA_FUTURA) {
+      return { ok: false, error: ERROR_RECARGAR_FECHA };
+    }
+    return { ok: false, error: errorValidacion };
+  }
 
   const clasificacion = prepararClasificacion(datos.clasificacion);
   if (!clasificacion.ok) return { ok: false, error: clasificacion.error };
 
-  const supabase = await createClient();
   const espejo = await marcaDeFabricante(
     supabase,
     clasificacion.valor.fabricante_id,
@@ -364,13 +434,8 @@ export async function actualizarProductoAction(
   if (!espejo.ok) return { ok: false, error: espejo.error };
 
   // Spec panel-hoy §6: no pasa a activo sin foto ni país de origen. Si ya estaba
-  // activo se deja editar (sale en «Hoy» hasta que se complete).
-  const { data: previo, error: errPrevio } = await supabase
-    .from("productos")
-    .select("estado")
-    .eq("id", id)
-    .maybeSingle<{ estado: EstadoProducto }>();
-  if (errPrevio) return { ok: false, error: "No se pudo leer el producto." };
+  // activo se deja editar sin foto (sale en «Hoy» hasta que se complete), pero no
+  // sin país (A/H13; con la tienda encendida la BD también lo exige, 0046).
   const errorPublicacion = errorAlPublicar(
     { estado: datos.estado, imagenes: datos.imagenes ?? [], paisOrigen: datos.paisOrigen },
     previo?.estado ?? null,
@@ -439,14 +504,21 @@ export async function actualizarProductoAction(
         error: `Ya existe otro producto con el slug "${slug}". Cambia el nombre o el slug.`,
       };
     }
+    // B5 T3: entre el conteo y el guardado entró un pedido y el candado de la BD paró la fecha.
+    if (codigoDe(errProd.message) === "FECHA_CON_PEDIDOS") {
+      return { ok: false, error: mensajeDeError("FECHA_CON_PEDIDOS") };
+    }
     return { ok: false, error: "No se pudo actualizar el producto." };
   }
 
   // 2) Determinar qué variantes hay que borrar (existían y ya no se enviaron).
+  // B7 T5: solo entre las activas, que son las que carga el editor; las ya
+  // retiradas (C-011, abajo) no se vuelven a tocar.
   const { data: existentes, error: errExist } = await supabase
     .from("variantes")
     .select("id")
-    .eq("producto_id", id);
+    .eq("producto_id", id)
+    .eq("activo", true);
 
   if (errExist) {
     return { ok: false, error: "No se pudieron leer las variantes actuales." };
@@ -529,7 +601,7 @@ export async function actualizarProductoAction(
         if (errUpd.code === ERR_UNIQUE) {
           return {
             ok: false,
-            error: `El SKU "${v.sku}" ya está en uso por otra variante.`,
+            error: await avisoSkuEnUso(supabase, v.sku),
           };
         }
         return { ok: false, error: "No se pudo actualizar una variante." };
@@ -549,11 +621,14 @@ export async function actualizarProductoAction(
           p_nota: "ajuste_manual_editor",
         });
         if (errInv) {
+          // La 0048 ya no recorta a 0: si la resta no cabe (se vendió con el
+          // editor abierto) o deja menos de lo apartado, avisa con su código.
+          const codigo = codigoDe(errInv.message);
           return {
             ok: false,
             error:
-              errInv.code === ERR_CHECK
-                ? "No puedes dejar menos piezas de las que ya están apartadas en pedidos abiertos."
+              codigo === "STOCK_APARTADO" || codigo === "STOCK_INSUFICIENTE"
+                ? mensajeDeError(codigo)
                 : "No se pudo actualizar el inventario.",
           };
         }
@@ -578,7 +653,7 @@ export async function actualizarProductoAction(
         if (errVar?.code === ERR_UNIQUE) {
           return {
             ok: false,
-            error: `El SKU "${v.sku}" ya está en uso por otra variante.`,
+            error: await avisoSkuEnUso(supabase, v.sku),
           };
         }
         return { ok: false, error: "No se pudo crear una nueva variante." };
@@ -600,6 +675,6 @@ export async function actualizarProductoAction(
   }
 
   // Invalida la caché del catálogo público para reflejar los cambios al instante.
-  revalidateTag("productos", "max");
+  updateTag("productos");
   return { ok: true };
 }

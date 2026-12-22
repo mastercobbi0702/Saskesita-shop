@@ -247,6 +247,77 @@ describe.skipIf(!HAY_DB)("tareas_hoy() (fase 6)", () => {
     });
   }, 90_000);
 
+  // B5 T12 (7): una reclamación «repuesta» (reponer_pieza, 0048 §13) sin la guía de la pieza nueva
+  // sigue siendo tarea: nada más le recordaba a la dueña mandar la guía prometida. Con la guía, sale.
+  it("reclamaciones: la repuesta sin guía de la pieza nueva cuenta; con guía, no (B5 T12)", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("set transaction isolation level repeatable read");
+      const antes = await tareas(c, jefa.userId);
+
+      async function repuesta(guia: string | null): Promise<string> {
+        const p = await nuevoPedido(c, v.varianteId);
+        await c.query(
+          `insert into public.devoluciones
+             (pedido_id, tipo, estado, solicitada_en, avisado_en, origen_aviso, repuesta_en, reposicion_piezas,
+              reposicion_guia, reposicion_paqueteria)
+           values ($1, 'defecto', 'repuesta', $2, $2, 'correo', $3, '[]'::jsonb, $4::text,
+                   case when $4::text is null then null else 'estafeta'::public.paqueteria end)`,
+          [p.id, hace(5), hace(2), guia],
+        );
+        return p.numero;
+      }
+      await repuesta("GUIA-REPUESTA-T12");
+      const sinGuia = await repuesta(null);
+
+      const despues = await tareas(c, jefa.userId);
+      expect(subio(antes, despues, "reclamaciones")).toEqual({ total: 1, rojos: 0, ambar: 0 });
+      // Si no hay otra más vieja, es el caso que se muestra (desde que se repuso).
+      if (total(antes, "reclamaciones") === 0) expect(de(despues, "reclamaciones")?.caso?.etiqueta).toBe(sinGuia);
+    });
+  }, 90_000);
+
+  // B5 T12 (3; revisión): _vencer_preventa deja la incidencia PREVENTA_PAGADA_SIN_PIEZA cuando una
+  // preventa pagada completa no tiene su pieza en el inventario (datos legados). El pedido pasa a
+  // «pagado» (listo para preparar) y nada se lo mostraba a la dueña: ahora es una tarea mientras el
+  // pedido no sale (pagado o en preparación), una por pedido.
+  it("preventas: la preventa pagada sin su pieza cuenta en rojo mientras el pedido no sale (B5 T12)", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("set transaction isolation level repeatable read");
+      const antes = await tareas(c, jefa.userId);
+      const antesAux = await tareas(c, aux.userId);
+
+      async function sinPieza(estado: string, veces = 1): Promise<string> {
+        const p = await nuevoPedido(c, v.varianteId);
+        await sinTriggers(c, async () => {
+          await c.query("update public.pedidos set estado = $2::public.estado_pedido where id = $1", [p.id, estado]);
+        });
+        for (let i = 0; i < veces; i++) {
+          await c.query(
+            `insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+             values ('vencer_anticipos_preventa', $1, 'PREVENTA_PAGADA_SIN_PIEZA:' || $2 || ':1', $3)`,
+            [p.id, v.varianteId, hace(3 - i)],
+          );
+        }
+        return p.numero;
+      }
+      const pagado = await sinPieza("pagado", 2); // dos incidencias del mismo pedido: una tarea
+      await sinPieza("en_preparacion");
+      await sinPieza("enviado"); // ya salió: no cuenta
+
+      const despues = await tareas(c, jefa.userId);
+      expect(subio(antes, despues, "preventas_sin_pieza")).toEqual({ total: 2, rojos: 2, ambar: 0 });
+      if (total(antes, "preventas_sin_pieza") === 0) {
+        expect(de(despues, "preventas_sin_pieza")?.caso?.etiqueta).toBe(pagado);
+      }
+      // La auxiliar prepara los pedidos: también la ve.
+      expect(subio(antesAux, await tareas(c, aux.userId), "preventas_sin_pieza")).toEqual({
+        total: 2,
+        rojos: 2,
+        ambar: 0,
+      });
+    });
+  }, 90_000);
+
   it("retraso a menos de 24 h, liquidación en gracia, contra entrega de hoy y enviado a más de 20 días hábiles", async () => {
     await enTransaccion(async (c) => {
       await c.query("set transaction isolation level repeatable read");
@@ -336,6 +407,70 @@ describe.skipIf(!HAY_DB)("tareas_hoy() (fase 6)", () => {
       expect(subio(antes, despues, "avisame")).toEqual({ total: 1, rojos: 0, ambar: 0 });
       // El almacén también la ve (inventario).
       expect(de(await tareas(c, almacen.userId), "avisame")).toBeDefined();
+    });
+  }, 60_000);
+
+  // B7-bis T7 (P2/9): el resumen de «Todo al día» cuenta lo de HOY (hora del Centro), contra la base.
+  it("resumen del día: pedidos nuevos, comprobantes aprobados y envíos de hoy; lo de ayer y lo que no cambió de estado no cuentan", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("set transaction isolation level repeatable read");
+      const antes = await tareas(c, aux.userId);
+
+      // +1 pedido nuevo (creado ahora).
+      const p = await nuevoPedido(c, v.varianteId);
+      await sinTriggers(c, async () => {
+        // +1 comprobante aprobado hoy; el aprobado hace 2 días no cuenta.
+        for (const [revisado, sufijo] of [
+          [new Date().toISOString(), "hoy"],
+          [hace(2), "antier"],
+        ]) {
+          await c.query(
+            `insert into public.comprobantes (pago_id, archivo_url, origen, estado_revision, revisado_en)
+             values ($1, $2, 'panel', 'aceptado', $3)`,
+            [p.pago_id, `${MARCA}/panel/${p.pago_id}-${sufijo}.png`, revisado],
+          );
+        }
+        // +1 envío de hoy (en preparación → enviado); el de hace 2 días y el que ya estaba enviado, no.
+        for (const [antesEstado, cuando] of [
+          ["en_preparacion", new Date().toISOString()],
+          ["en_preparacion", hace(2)],
+          ["enviado", new Date().toISOString()],
+        ]) {
+          await c.query(
+            `insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues, creado_en)
+             values ('pedidos', $1, 'UPDATE', jsonb_build_object('estado', $2::text), '{"estado": "enviado"}'::jsonb, $3)`,
+            [p.id, antesEstado, cuando],
+          );
+        }
+      });
+
+      const despues = await tareas(c, aux.userId);
+      const r0 = antes.resumen!;
+      const r1 = despues.resumen!;
+      expect({
+        pedidos_nuevos: r1.pedidos_nuevos - r0.pedidos_nuevos,
+        comprobantes_aprobados: r1.comprobantes_aprobados - r0.comprobantes_aprobados,
+        envios: r1.envios - r0.envios,
+      }).toEqual({ pedidos_nuevos: 1, comprobantes_aprobados: 1, envios: 1 });
+
+      // Y las cifras son las de la base desde la medianoche del Centro.
+      const { rows } = await c.query<{ pedidos: number; comprobantes: number; envios: number }>(
+        `with hoy as (select (date_trunc('day', now() at time zone 'America/Mexico_City')
+                              at time zone 'America/Mexico_City') as ini)
+         select (select count(*)::int from public.pedidos, hoy where creado_en >= hoy.ini) as pedidos,
+                (select count(*)::int from public.comprobantes, hoy
+                  where estado_revision = 'aceptado' and revisado_en >= hoy.ini) as comprobantes,
+                (select count(*)::int from public.auditoria_pedidos a, hoy
+                  where a.tabla = 'pedidos' and a.creado_en >= hoy.ini and a.datos_despues->>'estado' = 'enviado'
+                    and a.datos_antes->>'estado' is distinct from 'enviado') as envios`,
+      );
+      expect(r1).toEqual({
+        pedidos_nuevos: rows[0].pedidos,
+        comprobantes_aprobados: rows[0].comprobantes,
+        envios: rows[0].envios,
+      });
+      // El almacén no tiene resumen: su «Todo al día» dice «No tienes pendientes.».
+      expect((await tareas(c, almacen.userId)).resumen).toBeNull();
     });
   }, 60_000);
 });

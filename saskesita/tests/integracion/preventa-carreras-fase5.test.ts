@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { reservasCuadran } from "../helpers/pedido-confiable";
+import { CAUSA_PRUEBA } from "../helpers/compensaciones";
 import { codigoDe, datos } from "../helpers/preventas";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 import { crearPreventaProducto, enFila, renglonDe } from "../helpers/fila";
@@ -64,7 +65,7 @@ describe.skipIf(!credencialesPresentes())("Fase 5 · carreras de la fila", () =>
       // esperar los pedidos de la fila, las dos se esperarían entre sí (40P01).
       const [salto, cancelacion] = await Promise.all([
         jefa.sb.rpc("saltar_en_fila", { p_item_id: rb.id, p_motivo: "No contesta desde hace un mes" }),
-        jefa2.sb.rpc("cancelar_pedido_panel", { p_pedido_id: a.id, p_motivo: "La clienta ya no la quiere" }),
+        jefa2.sb.rpc("cancelar_pedido_panel", { p_pedido_id: a.id, p_motivo: CAUSA_PRUEBA }),
       ]);
       expect(cancelacion.error, `repetición ${i}: ${cancelacion.error?.message}`).toBeNull();
       // Si la cancelación gana, la pieza que soltó pudo pasar a b antes de saltarla: entonces ya no está en la

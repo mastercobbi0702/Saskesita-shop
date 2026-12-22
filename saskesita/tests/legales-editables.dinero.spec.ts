@@ -19,17 +19,13 @@
  * sin esa sesión.
  */
 import "./helpers/setup-ws";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import { test, expect } from "./fixtures";
+import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { admin } from "./helpers/clientes";
-import { credencialesPresentes, MARCA } from "./helpers/entorno";
-
-const SESION_ADMIN = "tests/.auth/admin.json";
-const HAY_SESION_ADMIN = existsSync(resolve(process.cwd(), SESION_ADMIN));
+import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
 
 test.use({
-  storageState: HAY_SESION_ADMIN ? SESION_ADMIN : { cookies: [], origins: [] },
+  storageState: ESTADO_SESION,
 });
 
 const CLAVE = "legal_devoluciones";
@@ -54,6 +50,10 @@ const H2_FALLBACK = "1. Garantía de los artículos";
 
 test.describe("E2E · Documento legal editable (guardar → público → fallback)", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
+  test.skip(
+    TIENDA_ENCENDIDA,
+    "Solo con la tienda apagada: encendida, /legal/devoluciones publica la política fase 3 y no el texto editable (legales-fase3.encendido.spec.ts); el Aviso editable publicado lo revisa legales.publico.spec.ts.",
+  );
   test.skip(
     !HAY_SESION_ADMIN,
     "Sin sesión admin (tests/.auth/admin.json): se omite.",

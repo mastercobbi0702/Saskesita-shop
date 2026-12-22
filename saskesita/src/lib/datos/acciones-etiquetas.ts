@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
@@ -13,7 +13,7 @@ import {
 
 /**
  * Server Actions de Series y Fabricantes (Sección 6 §2.9), con el patrón de
- * acciones-categorias.ts: la RLS `*_admin_all` de M1 autoriza la escritura y
+ * acciones-categorias.ts: la RLS `*_escribe_administradora` (0045) autoriza la escritura y
  * cada acción comprueba antes que sea la administradora activa.
  */
 
@@ -35,9 +35,9 @@ async function cliente(): Promise<SupabaseClient> {
 }
 
 function refrescar(): void {
-  revalidateTag("productos", "max");
-  revalidateTag("franquicias", "max");
-  revalidateTag("fabricantes", "max");
+  updateTag("productos");
+  updateTag("franquicias");
+  updateTag("fabricantes");
 }
 
 export async function guardarEtiquetaAction(

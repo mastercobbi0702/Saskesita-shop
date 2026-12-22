@@ -1,11 +1,12 @@
 /**
- * Pruebas de RLS de la tabla `suscriptores` (migración 0024) contra la
- * Supabase LOCAL.
+ * Pruebas de RLS de la tabla `suscriptores` contra la Supabase LOCAL.
  *
- * La tabla tiene RLS habilitado y SOLO la política `suscriptores_admin_all`
- * (es_admin): la lista de correos del boletín es dato personal y NADIE salvo
- * el admin debe poder leerla. El alta pública ocurre exclusivamente vía la RPC
- * SECURITY DEFINER `suscribir_boletin` (sin INSERT directo para anon/cliente).
+ * La lista de correos del boletín es dato personal. Desde la 0045 §1b solo la
+ * administradora la lee y la borra (las pruebas por rol del personal están en
+ * `personal-permisos-0045.test.ts`), y nadie inserta ni cambia directo. Desde la
+ * 0050 (B6 T1), el alta (`suscribir_boletin`) y la baja (`baja_boletin`) solo
+ * las llama el servidor: ni el anónimo ni una cliente pueden apuntar correos
+ * ajenos ni borrarlos llamando las RPC directo.
  *
  * Se SALTAN si no hay credenciales (CI sin Docker).
  */
@@ -30,8 +31,8 @@ describe.skipIf(!HAY_DB)("RLS · suscriptores (boletín)", () => {
   beforeAll(async () => {
     cliente = await crearUsuario();
     adminUser = await crearAdmin();
-    // Siembra por el ÚNICO camino público: la RPC.
-    const { data, error } = await anonimo().rpc("suscribir_boletin", {
+    // Siembra por el único camino que queda: el servidor (0050).
+    const { data, error } = await admin().rpc("suscribir_boletin", {
       p_email: EMAIL,
     });
     if (error || data !== "ok")
@@ -114,29 +115,45 @@ describe.skipIf(!HAY_DB)("RLS · suscriptores (boletín)", () => {
     expect(sigue.data).not.toBeNull(); // sigue existiendo
   });
 
-  // ───────────────── El flujo permitido SÍ funciona (RPC) ─────────────────
-  it("el alta vía RPC funciona para el ANÓNIMO (flujo permitido)", async () => {
+  // ──────────── Las RPC del boletín: solo el servidor (0050) ────────────
+  it("un ANÓNIMO no puede llamar suscribir_boletin (42501) ni deja fila", async () => {
     const email = `${MARCA}-alta-anon@saskesita.test`;
-    const { data, error } = await anonimo().rpc("suscribir_boletin", {
-      p_email: email,
-    });
-    expect(error).toBeNull();
-    expect(data).toBe("ok");
-    // La fila quedó (verificado con service_role, que omite RLS).
+    const { error } = await anonimo().rpc("suscribir_boletin", { p_email: email });
+    expect(error?.code).toBe("42501");
     const fila = await admin()
       .from("suscriptores")
       .select("email")
       .eq("email", email)
       .maybeSingle();
-    expect(fila.data).not.toBeNull();
+    expect(fila.data).toBeNull();
   });
 
-  it("el alta vía RPC también funciona para un CLIENTE autenticado", async () => {
+  it("un CLIENTE autenticado tampoco puede llamar suscribir_boletin (42501)", async () => {
     const email = `${MARCA}-alta-cli@saskesita.test`;
-    const { data, error } = await cliente.sb.rpc("suscribir_boletin", {
-      p_email: email,
-    });
-    expect(error).toBeNull();
-    expect(data).toBe("ok");
+    const { error } = await cliente.sb.rpc("suscribir_boletin", { p_email: email });
+    expect(error?.code).toBe("42501");
+    const fila = await admin()
+      .from("suscriptores")
+      .select("email")
+      .eq("email", email)
+      .maybeSingle();
+    expect(fila.data).toBeNull();
+  });
+
+  it("ni el ANÓNIMO ni un CLIENTE pueden llamar baja_boletin (42501); la fila sigue", async () => {
+    const { data: fila } = await admin()
+      .from("suscriptores")
+      .select("baja_token")
+      .eq("email", EMAIL)
+      .single();
+    const token = (fila as { baja_token: string }).baja_token;
+    expect((await anonimo().rpc("baja_boletin", { p_token: token })).error?.code).toBe("42501");
+    expect((await cliente.sb.rpc("baja_boletin", { p_token: token })).error?.code).toBe("42501");
+    const sigue = await admin()
+      .from("suscriptores")
+      .select("id")
+      .eq("email", EMAIL)
+      .maybeSingle();
+    expect(sigue.data).not.toBeNull();
   });
 });

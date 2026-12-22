@@ -61,13 +61,25 @@ function Campo({ etiqueta, children }: { etiqueta: string; children: ReactNode }
   );
 }
 
-function Casilla({ etiqueta, checked, onChange }: { etiqueta: string; checked: boolean; onChange: (v: boolean) => void }) {
+function Casilla({
+  etiqueta,
+  checked,
+  onChange,
+  describe,
+}: {
+  etiqueta: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  /** id (o ids, separados por espacio) del texto que explica la casilla (aria-describedby). */
+  describe?: string;
+}) {
   return (
     <label className="flex items-start gap-2 text-sm text-tinta">
       <input
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
+        aria-describedby={describe}
         className="mt-1 h-4 w-4 accent-rosa-vivo"
       />
       <span>{etiqueta}</span>
@@ -107,7 +119,41 @@ export function FormCorreosTienda({ inicial, pruebas }: { inicial: AvisosConfig;
         <Campo etiqueta="Correos que reciben los avisos de la tienda (uno por línea)">
           <textarea value={correos} onChange={(e) => setCorreos(e.target.value)} rows={3} className={CLASES.campo} />
         </Campo>
-        <Casilla etiqueta="Pausar los avisos (no sale ningún correo hasta quitar la pausa)" checked={pausado} onChange={setPausado} />
+        {/* B7-bis T8 (FX-13): la pausa solo detiene la bandeja de avisos (spec §7). Antes decía «no sale
+            ningún correo», pero los códigos que pide la clienta (cancelar o devolver es su derecho, T&C 8.1),
+            los correos de la cuenta (Supabase Auth: confirmar y cambiar la contraseña) y el correo diario de
+            stock bajo no pasan por la bandeja y sí salen. Lo que caduca en la pausa ya no sale al quitarla:
+            «Recibimos tu pedido» (con la fecha límite, T&C 4.2), el recordatorio de pago (caduca al vencer)
+            y el «¡Llegó!» de una preventa, que es donde arranca su plazo. Los plazos siguen corriendo,
+            pero B7-ter T1 (D-c; T&C 4.2): si el recordatorio del pago no salió, liberar_reservas_vencidas
+            no cancela al vencer: recorre el plazo 24 horas, hasta dos veces, y a la tercera cancela.
+            «Extender en bloque» sigue siendo la herramienta para una pausa larga (spec pedido-confiable §3.6). */}
+        <Casilla
+          etiqueta="Pausar los avisos"
+          checked={pausado}
+          onChange={setPausado}
+          describe="correos-pausa-nota correos-pausa-plazos correos-pausa-preventas"
+        />
+        <div className="space-y-1 text-xs text-gris">
+          <p id="correos-pausa-nota">
+            En pausa no sale ningún aviso, ni a las clientas ni a la tienda; sí salen los códigos que pide la
+            clienta, los correos para confirmar su cuenta o cambiar su contraseña y el correo diario de stock bajo.
+            Al quitar la pausa sale lo que esperaba, salvo lo que ya caducó: «Recibimos tu pedido» caduca a las 24
+            horas, «¡Llegó tu preventa!» a los 7 días y cada recordatorio de pago al vencer su plazo.
+          </p>
+          <p id="correos-pausa-plazos">
+            Los plazos para pagar siguen corriendo. Si por la pausa a un pedido por transferencia no le salió su
+            recordatorio, al vencer no se cancela: su plazo se recorre 24 horas, hasta dos veces, y si sigue sin
+            salir se cancela. Si la pausa dura, usa «Extender en bloque» en Comprobantes, pestaña «Esperando
+            pago»: alarga los pagos que vencen en las próximas 24 horas.
+          </p>
+          <p id="correos-pausa-preventas">
+            El plazo para pagar el saldo de una preventa empieza cuando sale su «¡Llegó!»; si caducó, avísale por
+            WhatsApp y pulsa «Ya le avisé» en Comprobantes, pestaña «Esperando pago». Si por la pausa no le salió su
+            recordatorio o el aviso de su gracia, al vencer no se cobra la pena: su plazo se recorre hasta dos veces
+            y, si siguen sin salir, la preventa se cancela y lo que pagó queda como saldo a favor que no caduca.
+          </p>
+        </div>
         <button type="submit" disabled={guardar.pendiente} className={CLASES.primario}>
           Guardar correos
         </button>
@@ -173,6 +219,48 @@ export function FormHorario({ inicial }: { inicial: { texto: string } }) {
         </Campo>
         <button type="submit" disabled={pendiente} className={CLASES.primario}>
           Guardar horario
+        </button>
+        <MensajesAccion pendiente={pendiente} error={error} />
+      </form>
+    </Tarjeta>
+  );
+}
+
+/**
+ * B4 T5 (D1; T&C 8.5 «A DEFINIR CON EL ABOGADO»): tope del descuento por daño de una
+ * devolución, en % de lo pagado por las piezas que vuelven. Se cambia aquí cuando el abogado decida.
+ */
+export function FormTopeDescuento({ inicial }: { inicial: number }) {
+  const { pendiente, error, ejecutar } = useAccionPanel();
+  const [pct, setPct] = useState(String(inicial));
+  return (
+    <Tarjeta
+      id="tope-descuento"
+      titulo="Descuento por daño en devoluciones"
+      descripcion="Lo más que se puede descontar cuando una pieza regresa dañada, en % de lo que se pagó por las piezas que vuelven. Siempre con fotos del daño."
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          ejecutar(() => guardarConfigAction("devoluciones", { descuento_dano_tope_pct: Number(pct) }));
+        }}
+        className="space-y-3"
+      >
+        <Campo etiqueta="Tope del descuento por daño (%)">
+          <input
+            type="number"
+            min="1"
+            max="50"
+            step="1"
+            inputMode="numeric"
+            value={pct}
+            onChange={(e) => setPct(e.target.value)}
+            required
+            className={`${CLASES.campo} font-mono`}
+          />
+        </Campo>
+        <button type="submit" disabled={pendiente} className={CLASES.primario}>
+          Guardar tope
         </button>
         <MensajesAccion pendiente={pendiente} error={error} />
       </form>

@@ -28,8 +28,9 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
-import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal, vencerHastaCancelar } from "../helpers/pedido-confiable";
 import { crearPedidoMercadoPago, envejecerPedido } from "../helpers/pedido-y-pago";
+import { vencerUno } from "../helpers/preventas";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -228,8 +229,8 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     await envejecer(aOchoDias.id, 8);
     await envejecer(transferencia.id, 3);
 
-    const lib = await DB.rpc("liberar_reservas_vencidas");
-    expect(lib.error, lib.error?.message).toBeNull();
+    // Los dos: si otra corrida de liberar_reservas_vencidas tiene tomado uno (SKIP LOCKED), se espera.
+    await vencerHastaCancelar(aOchoDias.id, transferencia.id);
 
     expect(
       (await pedido(aDosDias.numero)).estado,
@@ -314,8 +315,15 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     expect(lista.error, lista.error?.message).toBeNull();
     const hace = new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString();
     await DB.from("pagos").update({ vence_en: hace }).eq("pedido_id", p1.id).eq("concepto", "saldo");
-    const venc = await DB.rpc("vencer_anticipos_preventa");
-    expect(venc.error, venc.error?.message).toBeNull();
+    // B7: el vencimiento de ESTOS pedidos (vencerUno), no el proceso global, que también cancelaba
+    // lo que otras suites tenían a medio probar en paralelo (preventa-revertir-pena).
+    const { data: saldoP1 } = await DB.from("pagos")
+      .select("id")
+      .eq("pedido_id", p1.id)
+      .eq("concepto", "saldo")
+      .single();
+    expect(await vencerUno(p1.id, saldoP1!.id as string)).toBe("vencido");
+    expect(await vencerUno(p2.id, null), "vencer no toca una compra sin pago").toBe("omitido");
 
     expect((await pedido(p1.numero)).estado).toBe("cancelado");
     expect((await pedido(p2.numero)).estado, "vencer no toca una compra sin pago").toBe(

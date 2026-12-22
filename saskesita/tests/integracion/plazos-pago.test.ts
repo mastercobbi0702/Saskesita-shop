@@ -19,6 +19,7 @@ import { credencialesPresentes } from "../helpers/entorno";
 import { DB_URL } from "../helpers/limpieza";
 import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
 import { avisosDePedido, pagoDe, pedidoDe, pedir, revertido, sql } from "../helpers/pedido-y-pago";
+import { confirmado } from "../helpers/preventas-bd";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
@@ -48,6 +49,26 @@ describe.skipIf(!HAY_DB)("3b · extender plazos de pago", () => {
     return pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
   }
 
+  /**
+   * B7: deja el plazo vencido hace `horasAtras` y la auxiliar lo extiende `horas`, en UNA
+   * transacción que se confirma. Así `liberar_reservas_vencidas()`, que otras suites corren en
+   * paralelo, nunca ve el plazo vencido sin extender: con los procesos en bucle, el pedido se
+   * cancelaba en medio y extender respondía PEDIDO_CERRADO (reproducido).
+   */
+  const vencidoYExtendido = (pagoId: string, horasAtras: number, horas: number) =>
+    confirmado(async (c) => {
+      await c.query("update public.pagos set vence_en = now() - make_interval(hours => $2) where id = $1", [
+        pagoId,
+        horasAtras,
+      ]);
+      await c.query("select set_config('request.jwt.claims', $1, true)", [
+        JSON.stringify({ sub: aux.userId, role: "authenticated" }),
+      ]);
+      // B7-bis T2: como la auxiliar de verdad (authenticated), no como postgres con sus claims.
+      await c.query("set local role authenticated");
+      await c.query("select public.extender_plazo_pago($1, $2, $3)", [pagoId, horas, MOTIVO]);
+    });
+
   it("extiende 24 h, avisa a la clienta y deja el motivo en la bitácora", async () => {
     const p = await unPedido();
     const antes = Date.parse(String((await pagoDe(p.pagoId)).vence_en));
@@ -71,11 +92,13 @@ describe.skipIf(!HAY_DB)("3b · extender plazos de pago", () => {
 
   it("si el plazo ya pasó (el proceso aún no corre), cuenta desde ahora", async () => {
     const p = await unPedido();
-    await sql("update public.pagos set vence_en = now() - interval '5 hours' where id = $1", [p.pagoId]);
+    await vencidoYExtendido(p.pagoId, 5, 2);
 
-    expect((await extender(aux, p.pagoId, 2)).error).toBeNull();
-
-    const faltan = (Date.parse(String((await pagoDe(p.pagoId)).vence_en)) - Date.now()) / HORA;
+    // Con el reloj de la base, no el de la Mac (el contenedor a veces va atrasado).
+    const [{ faltan }] = await sql<{ faltan: number }>(
+      "select extract(epoch from vence_en - now())::float8 / 3600 as faltan from public.pagos where id = $1",
+      [p.pagoId],
+    );
     expect(faltan).toBeGreaterThan(1.9);
     expect(faltan).toBeLessThanOrEqual(2);
   }, 120_000);
@@ -227,9 +250,8 @@ describe.skipIf(!HAY_DB)("3b · extender plazos de pago", () => {
 
   it("un plazo vencido y extendido antes de que corra el proceso ya no se cancela", async () => {
     const p = await unPedido();
-    await sql("update public.pagos set vence_en = now() - interval '1 hour' where id = $1", [p.pagoId]);
+    await vencidoYExtendido(p.pagoId, 1, 2);
 
-    expect((await extender(aux, p.pagoId, 2)).error).toBeNull();
     expect((await DB.rpc("liberar_reservas_vencidas")).error).toBeNull();
 
     expect((await pedidoDe(p.id)).estado).toBe("pendiente_pago");
@@ -238,9 +260,8 @@ describe.skipIf(!HAY_DB)("3b · extender plazos de pago", () => {
   it("lo mismo con contra entrega (§10 caso 23)", async () => {
     const v = await crearVariante({ precio: 300, stock: 10 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }], { metodo: "contra_entrega", cp: "39300" });
-    await sql("update public.pagos set vence_en = now() - interval '1 hour' where id = $1", [p.pagoId]);
+    await vencidoYExtendido(p.pagoId, 1, 2);
 
-    expect((await extender(aux, p.pagoId, 2)).error).toBeNull();
     expect((await DB.rpc("liberar_reservas_vencidas")).error).toBeNull();
 
     expect((await pedidoDe(p.id)).estado).toBe("pendiente_pago");

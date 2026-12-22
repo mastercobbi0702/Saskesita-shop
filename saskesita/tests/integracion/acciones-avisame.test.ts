@@ -1,7 +1,7 @@
 /**
  * Fase 4 · `avisameAction` contra la Supabase local, con los dobles de 3g
  * (next/headers y cliente admin): valida, revisa el origen y la bandera de la
- * tienda, limita por correo y apunta sin revelar si ya estaba.
+ * tienda, limita por correo y por IP y apunta sin revelar si ya estaba.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -20,6 +20,39 @@ import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { consultaPg } from "../helpers/pedido-confiable";
 import { crearVariante, limpiarTodo } from "../helpers/siembra";
 
+const MUCHOS = "Hiciste muchos intentos. Espera un rato y vuelve a intentarlo.";
+
+/** La clave del límite por IP de «Avísame»: `limitePorIp("avisame", 10, 3600)` → `avisame:<ip>`. */
+const claveIp = (ip: string) => `avisame:${ip}`;
+
+/** Una IP de esta corrida (la limpieza borra sus contadores por la MARCA). */
+const ipDe = (nombre: string) => `prueba-${MARCA}-${nombre}`;
+
+/**
+ * B7 T7 · La ventana de `consumir_rate_limit` es FIJA y se alinea a la hora del reloj de la base
+ * (0020): si la prueba cruza el cambio de hora, el conteo vuelve a empezar, como está diseñado, y la
+ * 11.ª alta entraría. Antes de cada alta se deja el conteo de la hora en curso y el de la siguiente
+ * en lo que ya se consumió: caiga en la hora que caiga, el alta n cuenta como la n.ª de su hora, sin
+ * depender del reloj.
+ */
+async function yaHubo(ip: string, altas: number): Promise<void> {
+  await consultaPg(
+    `insert into public.rate_limits (clave, ventana_inicio, conteo)
+     select $1, h.inicio, $2
+       from (select to_timestamp(floor(extract(epoch from now()) / 3600) * 3600) as hora) s
+       cross join lateral (values (s.hora), (s.hora + interval '1 hour')) as h(inicio)
+     on conflict (clave, ventana_inicio) do update set conteo = excluded.conteo`,
+    [claveIp(ip), altas],
+  );
+}
+
+/** Una alta desde `ip`. */
+async function altaDesde(ip: string, correo: string, objetivo: string) {
+  reiniciar();
+  estado.cabeceras.set("x-real-ip", ip);
+  return avisameAction({}, datos({ tipo: "reposicion", objetivo, correo }));
+}
+
 function datos(campos: Record<string, string>): FormData {
   const f = new FormData();
   for (const [k, v] of Object.entries(campos)) f.set(k, v);
@@ -36,6 +69,12 @@ describe.skipIf(!credencialesPresentes())("Integración · avisameAction", () =>
     tienda.activo = true;
   });
   afterAll(async () => {
+    // Los contadores por IP de la corrida y los de cada correo con la MARCA (`avisame:<correo>`,
+    // dentroDelLimite): sin borrarlos se quedaban en la base un día entero.
+    await consultaPg("delete from public.rate_limits where clave like $1 or clave like $2", [
+      `${claveIp(ipDe(""))}%`,
+      `avisame:${MARCA.toLowerCase()}-%`,
+    ]);
     await limpiarTodo();
   });
 
@@ -58,6 +97,27 @@ describe.skipIf(!credencialesPresentes())("Integración · avisameAction", () =>
     expect(await avisameAction({}, datos({ tipo: "reposicion", objetivo: "1; drop", correo }))).toEqual({
       error: "No pudimos identificar el producto.",
     });
+  });
+
+  // B7-bis T3 · CAT-07/4: la respuesta de suscribir_avisame llega a la clienta como un mensaje claro.
+  it("con la página vieja y la pieza ya con existencias: «¡Ya hay piezas! Recarga…» y no apunta a nadie", async () => {
+    const conPiezas = (await crearVariante({ precio: 210, stock: 2 })).varianteId;
+    const correo = `${MARCA}-yahay@saskesita.test`;
+    expect(await avisameAction({}, datos({ tipo: "reposicion", objetivo: conPiezas, correo }))).toEqual({
+      error: "¡Ya hay piezas! Recarga la página para comprarla.",
+    });
+    expect(await consultaPg("select 1 from public.avisame where email = $1", [correo])).toHaveLength(0);
+  });
+
+  it("si el producto ya no está (inactivo o que no existe): «Ese producto ya no está disponible.»", async () => {
+    const inactivo = (await crearVariante({ precio: 220, stock: 0, estado: "inactivo" })).varianteId;
+    const correo = `${MARCA}-yanoesta@saskesita.test`;
+    for (const objetivo of [inactivo, "00000000-0000-4000-8000-000000000000"]) {
+      expect(await avisameAction({}, datos({ tipo: "reposicion", objetivo, correo }))).toEqual({
+        error: "Ese producto ya no está disponible.",
+      });
+    }
+    expect(await consultaPg("select 1 from public.avisame where email = $1", [correo])).toHaveLength(0);
   });
 
   it("con otro origen no apunta a nadie", async () => {
@@ -85,5 +145,44 @@ describe.skipIf(!credencialesPresentes())("Integración · avisameAction", () =>
     reiniciar();
     const r = await avisameAction({}, datos({ tipo: "reposicion", objetivo: agotada, correo }));
     expect(r.error).toMatch(/muchos intentos/);
+  });
+
+  // B7 T7 (inv: Catálogo 14): 10 altas por hora por IP. Mal calibrado, bloquearía a las clientas
+  // que comparten red (o no frenaría a un bot que apunta correos ajenos).
+  it("limita por IP: 10 altas en la hora entran y la 11.ª devuelve el mensaje de límite sin apuntar a nadie", async () => {
+    const ip = ipDe("limite-ip");
+    const correo = (n: number) => `${MARCA}-ip${n}@saskesita.test`;
+    for (let n = 1; n <= 10; n++) {
+      await yaHubo(ip, n - 1);
+      expect(await altaDesde(ip, correo(n), agotada), `alta ${n}`).toEqual({ ok: true });
+    }
+    await yaHubo(ip, 10);
+    expect(await altaDesde(ip, correo(11), agotada)).toEqual({ error: MUCHOS });
+
+    const apuntadas = await consultaPg<{ email: string }>(
+      "select email from public.avisame where email like $1 order by email",
+      [`${MARCA}-ip%`],
+    );
+    expect(apuntadas.map((a) => a.email).sort()).toEqual(
+      Array.from({ length: 10 }, (_, i) => correo(i + 1)).sort(),
+    );
+    // El conteo es por la IP y de una hora: la ventana que consumió la 11.ª alta empieza en punto y
+    // llegó a 11. B7-bis T2: solo esa fila (la única que pasa de 10; yaHubo dejó las dos en 10). Con
+    // `ventana_inicio <= now()`, si la hora cambiaba a media prueba salían las dos.
+    expect(
+      await consultaPg(
+        `select (extract(epoch from ventana_inicio)::bigint % 3600)::int as segundos_tras_la_hora, conteo
+           from public.rate_limits where clave = $1 and conteo > 10`,
+        [claveIp(ip)],
+      ),
+    ).toEqual([{ segundos_tras_la_hora: 0, conteo: 11 }]);
+  });
+
+  it("el límite es de cada IP: con una bloqueada, otra IP sí entra", async () => {
+    const llena = ipDe("llena");
+    await yaHubo(llena, 10);
+    expect(await altaDesde(llena, `${MARCA}-llena@saskesita.test`, agotada)).toEqual({ error: MUCHOS });
+    expect(await altaDesde(ipDe("otra"), `${MARCA}-otra@saskesita.test`, agotada)).toEqual({ ok: true });
+    expect(await consultaPg("select 1 from public.avisame where email = $1", [`${MARCA}-llena@saskesita.test`])).toHaveLength(0);
   });
 });

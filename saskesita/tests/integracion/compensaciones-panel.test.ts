@@ -27,6 +27,7 @@ import {
 const HAY_DB = credencialesPresentes();
 const DB = admin();
 const CLABE = "012180001234567899";
+const OTRA_CLABE = "012180009876543215";
 
 describe.skipIf(!HAY_DB)("Compensaciones desde el panel (0036 §E10)", () => {
   let jefa: UsuarioPrueba;
@@ -177,11 +178,55 @@ describe.skipIf(!HAY_DB)("Compensaciones desde el panel (0036 §E10)", () => {
     expect(await i7Rotos()).toEqual([]);
   });
 
+  // B5 T13 (1): la clave del aviso a la tienda distingue cada elección. Con la clave fija
+  // 'tienda_reemb:<id>', la segunda elección (otra CLABE tras el rebote) no le llegaba a la tienda.
+  it("rebotó y vuelve a elegir reembolso con otra CLABE: la tienda recibe otro «Reembolso por transferir»", async () => {
+    const p = await pedir([{ precio: 400 }]);
+    await pagar(jefa, p.pagoId);
+    const { codigo } = await codigoCancelacion(p);
+    datos(await DB.rpc("cancelar_por_clienta", {
+      p_numero: p.numero, p_token: p.token, p_auth_uid: null, p_codigo: codigo, p_item_ids: null,
+    }));
+    const [c] = await compensacionesDe(p.id);
+    const avisosTienda = () =>
+      sql<{ clave_idem: string; datos: { compensacion_id: string } }>(
+        `select clave_idem, datos from public.avisos
+          where pedido_id = $1 and tipo = 'tienda_reembolso_por_transferir' order by id`,
+        [p.id],
+      );
+
+    datos(await registrar(jefa, c.id, "reembolso"));
+    expect(await avisosTienda()).toHaveLength(1);
+    await sql("update public.compensaciones set disponible_desde = now() - interval '1 minute' where id = $1", [c.id]);
+    datos(await transferida(c.id));
+    datos(await jefa.sb.rpc("reabrir_compensacion", { p_id: c.id, p_motivo: "El banco la rechazó: cuenta cancelada" }));
+
+    datos(await registrar(jefa, c.id, "reembolso", { clabe: OTRA_CLABE }));
+    const [d] = await compensacionesDe(p.id);
+    expect(d).toMatchObject({ estado: "por_transferir", opcion_elegida: "reembolso" });
+    const [cuenta] = await sql<{ clabe: string }>(
+      "select clabe from public.compensacion_cuentas where compensacion_id = $1",
+      [c.id],
+    );
+    expect(cuenta.clabe).toBe(OTRA_CLABE);
+    const tienda = await avisosTienda();
+    expect(tienda, "un aviso a la tienda por cada elección").toHaveLength(2);
+    expect(new Set(tienda.map((a) => a.clave_idem)).size).toBe(2);
+    expect(tienda.map((a) => a.datos.compensacion_id)).toEqual([c.id, c.id]);
+    expect(await i7Rotos()).toEqual([]);
+  });
+
   it("contra entrega en efectivo: se entrega en un punto con fecha y nota, sin CLABE", async () => {
     const { p, c } = await revocacion({ metodo: "contra_entrega" });
     expect(c.opciones).toEqual(["efectivo", "reembolso", "credito"]);
     datos(await registrar(jefa, c.id, "efectivo", { nota: "Prefiere efectivo; la vemos en el Zócalo" }));
     const hace = new Date(Date.now() - 3600_000).toISOString();
+
+    // B7-ter T1 (D-a): «se entregó el…» no puede ser anterior a la compra (el pedido se hizo hace un momento).
+    expect(
+      codigoDe(await transferida(c.id, { medio: "efectivo", entregado: hace, punto: "Zócalo de Acapulco", nota: "Entregado en mano" })),
+    ).toBe("FECHA_ANTERIOR_AL_PEDIDO");
+    await sql("update public.pedidos set creado_en = creado_en - interval '2 hours' where id = $1", [p.id]);
 
     expect(codigoDe(await transferida(c.id, { medio: "transferencia" }))).toBe("OPCION_NO_DISPONIBLE");
     expect(codigoDe(await transferida(c.id, { medio: "efectivo", punto: "Zócalo de Acapulco", nota: "Entregado en mano" }))).toBe(

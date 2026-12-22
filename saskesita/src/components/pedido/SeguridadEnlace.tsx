@@ -3,22 +3,39 @@
 import { useState, useTransition } from "react";
 import { olvidarDispositivoAction, rotarEnlaceAction } from "@/lib/datos/acciones-mi-pedido";
 import { conFallo } from "@/lib/errores/codigos";
+import { AVISO_ENLACE_NUEVO } from "./AvisoEnlaceNuevo";
 
 /**
  * «Seguridad del enlace» (spec §4 y legal §12.3). «Genera uno nuevo» solo con
  * la tienda activa: antes del encendido su correo sale descartado (3c, duda 8).
+ * `porSesion` (`mi.por_sesion`): el pedido se abrió con la sesión de su dueña.
  */
-export function SeguridadEnlace({ numero, activo }: { numero: string; activo: boolean }) {
+export function SeguridadEnlace({
+  numero,
+  activo,
+  porSesion = false,
+}: {
+  numero: string;
+  activo: boolean;
+  porSesion?: boolean;
+}) {
   const [pendiente, iniciar] = useTransition();
-  const [mensaje, setMensaje] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [listo, setListo] = useState(false);
 
   const rotar = () =>
     iniciar(async () => {
       setError(null);
       const r = await conFallo(rotarEnlaceAction(numero));
       if (!r.ok) return setError(r.error);
-      setMensaje("Listo: te enviamos un enlace nuevo al correo de tu pedido. Este enlace ya no funciona.");
+      // B7-ter T2 ([13]): con la sesión de la dueña del pedido, ella lo sigue viendo por su sesión (la
+      // página se vuelve a pintar con acceso): el «Listo» va aquí y no se va a «Recupera tu pedido».
+      if (porSesion) return setListo(true);
+      // B7-bis T4: por el enlace, la acción olvida la cookie y Next vuelve a pintar el pedido sin
+      // acceso (esta tarjeta desaparece): el «Listo» va en /pedido/recuperar, como «Cerrar en este
+      // dispositivo». B7-ter T2 ([14]): lo dice el aviso de un solo uso que deja la acción, no la URL.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign(`/pedido/recuperar?numero=${encodeURIComponent(numero)}`);
     });
   const cerrar = () =>
     iniciar(async () => {
@@ -48,9 +65,9 @@ export function SeguridadEnlace({ numero, activo }: { numero: string; activo: bo
           Cerrar en este dispositivo
         </button>
       </div>
-      {mensaje ? (
+      {listo ? (
         <p role="status" className="mt-3 text-[13px] text-verde">
-          {mensaje}
+          {AVISO_ENLACE_NUEVO}
         </p>
       ) : null}
       {error ? (

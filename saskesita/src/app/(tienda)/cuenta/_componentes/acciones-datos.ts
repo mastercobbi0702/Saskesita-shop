@@ -1,8 +1,9 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { miClienteId } from "@/lib/datos/cuenta";
 
-/** Resultado de actualizar los datos básicos del cliente. */
+/** Resultado de las acciones de Mis datos (guardar datos y quitar una dirección). */
 export type ResultadoDatos = { ok: true } | { ok: false; error: string };
 
 /**
@@ -41,4 +42,25 @@ export async function actualizarMisDatosAction(
     };
   }
   return { ok: true };
+}
+
+/**
+ * «Quitar» en Mis direcciones: borra una dirección guardada de la clienta con
+ * sesión. Con su sesión (RLS `direcciones_delete_propias`, 0002) y, además,
+ * filtrado por su propia ficha: la administradora lee las direcciones de todas
+ * (0045 §1c) y aquí solo se toca lo suyo.
+ */
+export async function quitarMiDireccion(id: string): Promise<ResultadoDatos> {
+  const clienteId = await miClienteId();
+  if (!clienteId) return { ok: false, error: "Inicia sesión para continuar." };
+  const fallo = { ok: false, error: "No se pudo quitar la dirección. Inténtalo de nuevo." } as const;
+  if (typeof id !== "string" || !id) return fallo;
+
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("direcciones")
+    .delete()
+    .eq("id", id)
+    .eq("cliente_id", clienteId);
+  return error ? fallo : { ok: true };
 }

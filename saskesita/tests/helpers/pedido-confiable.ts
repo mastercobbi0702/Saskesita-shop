@@ -13,7 +13,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Client } from "pg";
-import { admin, anonimo, type UsuarioPrueba } from "./clientes";
+import { admin, type UsuarioPrueba } from "./clientes";
+import { crearPedidoComoTienda } from "./crear-pedido";
 import { MARCA } from "./entorno";
 import { DB_URL } from "./limpieza";
 import { crearVariante, payloadPedido } from "./siembra";
@@ -100,7 +101,8 @@ export interface PedidoPrueba {
 }
 
 /**
- * Crea un pedido real con `crear_pedido` (anon, o con la sesión de `cliente`).
+ * Crea un pedido real con `crear_pedido` como la tienda web: service role y, con `cliente`, su
+ * `auth_uid` (B7 T2: con la tienda encendida anon y authenticated ya no la ejecutan).
  * Con `preventa`, el producto lleva fecha estimada a 120 días: la exige
  * `crear_pedido` desde 3b (PREVENTA_SIN_FECHA) y no estorba antes.
  */
@@ -127,14 +129,14 @@ export async function crearPedidoPrueba(
       .eq("id", v.productoId);
     if (error) throw new Error(`crearPedidoPrueba fecha: ${error.message}`);
   }
-  const sb = opts.cliente?.sb ?? anonimo();
-  const r = await sb.rpc("crear_pedido", {
-    payload: payloadPedido([{ variante_id: v.varianteId, cantidad: opts.cantidad ?? 1 }], {
+  const r = await crearPedidoComoTienda(
+    payloadPedido([{ variante_id: v.varianteId, cantidad: opts.cantidad ?? 1 }], {
       metodo: opts.metodo ?? "transferencia_manual",
       email: opts.cliente?.email,
       cp: "39300",
     }),
-  });
+    opts.cliente?.sb,
+  );
   if (r.error) throw new Error(`crear_pedido: ${r.error.message}`);
   const numero = (r.data as { numero: string }).numero;
   const [p] = await consultaPg<{ id: string; pago_id: string }>(
@@ -175,6 +177,25 @@ export async function vencerPago(pagoId: string, horasAtras = 1): Promise<void> 
     .update({ vence_en: new Date(Date.now() - horasAtras * 3_600_000).toISOString() })
     .eq("id", pagoId);
   if (error) throw new Error(`vencerPago: ${error.message}`);
+}
+
+/**
+ * Corre `liberar_reservas_vencidas()` hasta que estos pedidos queden cancelados (hasta ~3 s).
+ * Otras suites la corren en paralelo sobre la misma base: si su transacción tiene bloqueado
+ * uno de estos pedidos sin confirmar, esta corrida lo salta (SKIP LOCKED) y leerlo justo
+ * después lo da sin cancelar (corrida de cierre de B7-bis: «cancelado por plazo» de
+ * mi-pedido). No afirma nada: si alguno sigue sin cancelar, lo dice la prueba que lo pidió.
+ */
+export async function vencerHastaCancelar(...pedidoIds: string[]): Promise<void> {
+  for (let i = 0; i < 15; i++) {
+    await consultaPg("select public.liberar_reservas_vencidas()");
+    const [f] = await consultaPg<{ vivos: number }>(
+      "select count(*)::int as vivos from public.pedidos where id = any($1::uuid[]) and estado <> 'cancelado'",
+      [pedidoIds],
+    );
+    if (f.vivos === 0) return;
+    await new Promise((ok) => setTimeout(ok, 200));
+  }
 }
 
 export interface AvisoDePrueba {
@@ -341,12 +362,14 @@ export async function pedidoConToken(
     if (error) throw new Error(`pedidoConToken fecha: ${error.message}`);
     items.push({ variante_id: v.varianteId, cantidad: 1 });
   }
-  const r = await (opts.sb ?? anonimo()).rpc("crear_pedido", {
-    payload: payloadPedido(items, {
+  // Como la tienda (B7 T2): service role y, con `sb` de una clienta, su auth_uid.
+  const r = await crearPedidoComoTienda(
+    payloadPedido(items, {
       metodo: opts.metodo ?? "transferencia_manual",
       cp: "39300",
     }),
-  });
+    opts.sb,
+  );
   if (r.error) throw new Error(`pedidoConToken crear_pedido: ${r.error.message}`);
   const d = r.data as { numero: string; token?: string };
   if (!d.token?.startsWith("skp_")) {
@@ -423,9 +446,12 @@ export async function subirComprobanteDePrueba(opts: {
   };
 }
 
-/** Borra por la API de Storage lo que subió este archivo de pruebas (el SQL directo está bloqueado). */
-export async function borrarSubidasDePrueba(): Promise<void> {
-  const rutas = rutasSubidas.splice(0);
+/**
+ * Borra por la API de Storage lo que subió este archivo de pruebas (el SQL directo está bloqueado).
+ * `otras`: rutas que subió el navegador en un e2e, que este archivo no anotó.
+ */
+export async function borrarSubidasDePrueba(otras: string[] = []): Promise<void> {
+  const rutas = [...rutasSubidas.splice(0), ...otras];
   for (let i = 0; i < rutas.length; i += 100) {
     await admin().storage.from("comprobantes").remove(rutas.slice(i, i + 100));
   }

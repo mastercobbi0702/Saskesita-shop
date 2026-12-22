@@ -16,6 +16,9 @@
  *   DESTINO                   — carpeta de salida (por defecto ./comprobantes_backup). Cada
  *                               bucket va en su subcarpeta: DESTINO/comprobantes/… y
  *                               DESTINO/reembolsos/….
+ *   PREFIJO                   — opcional: solo los archivos bajo esa carpeta de cada bucket.
+ *                               Sin él, el bucket completo. Lo usa la prueba
+ *                               (respaldo-buckets.test.ts) para bajar solo lo suyo.
  *
  * Un bucket que todavía no existe (reembolsos antes de aplicar la 0036) se omite con aviso.
  * Si algún archivo no baja, termina con código 2.
@@ -29,6 +32,7 @@ const URL = process.env.SUPABASE_URL;
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const BUCKETS = ["comprobantes", "reembolsos"];
 const DESTINO = process.env.DESTINO || "comprobantes_backup";
+const PREFIJO = process.env.PREFIJO || "";
 
 if (!URL || !KEY) {
   console.error("Faltan SUPABASE_URL y/o SUPABASE_SERVICE_ROLE_KEY.");
@@ -86,7 +90,7 @@ async function respaldarBucket(bucket) {
     throw new Error(`getBucket('${bucket}'): ${sinBucket.message}`);
   }
 
-  const rutas = await listarArchivos(bucket);
+  const rutas = await listarArchivos(bucket, PREFIJO);
   console.log(`Bucket '${bucket}': ${rutas.length} archivos.`);
   let bajados = 0;
   for (const ruta of rutas) {

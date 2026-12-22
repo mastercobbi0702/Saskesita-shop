@@ -10,9 +10,17 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { admin, type UsuarioPrueba } from "./clientes";
 import { conComprobante } from "./pedido-confiable";
 import { rondaDe, type PedidoCreado } from "./pedido-y-pago";
+import { decidirSinSesion, exigirSesion, faltaSesion } from "./sesion";
 
 const SESION_ADMIN = "tests/.auth/admin.json";
 export const HAY_SESION_ADMIN = existsSync(resolve(process.cwd(), SESION_ADMIN));
+// B7 T1: con EXIGIR_SESION=1 la spec que importa esto falla al cargarse si no hay sesión de
+// admin, en lugar de saltarse todas sus pruebas (tests/helpers/sesion.ts). Solo en Playwright:
+// las suites de Vitest que usan estos ayudantes no usan la sesión del navegador, y en el CI
+// `npm run test:db` corre antes del proyecto setup (tests/unit/panel-cobro-sin-sesion.test.ts).
+if (!process.env.VITEST && decidirSinSesion({ hay: HAY_SESION_ADMIN, exigir: exigirSesion() }) === "fallar") {
+  throw faltaSesion(`la sesión de admin (${SESION_ADMIN})`);
+}
 /** El proyecto `dinero` no define storageState: se carga la sesión de admin aquí. */
 export const ESTADO_SESION = HAY_SESION_ADMIN ? SESION_ADMIN : { cookies: [], origins: [] };
 
@@ -89,19 +97,37 @@ export function tarjetaDe(page: Page, numero: string): Locator {
   });
 }
 
-/** Aprueba con el monto que coincide; reintenta si el clic cae antes de hidratar. */
-export async function aprobarEnTarjeta(tarjeta: Locator): Promise<void> {
+/**
+ * B7-ter T3: la tarjeta tiene que estar en la página antes de pulsar. Sin esto, si la página aún no la
+ * pintaba (un `goto` en un contexto de `nuevoContexto` no espera a `networkidle`), el «ya no está» del
+ * final se cumplía de entrada y el ayudante regresaba sin aprobar ni rechazar nada.
+ */
+async function tarjetaPintada(tarjeta: Locator): Promise<void> {
+  await expect(tarjeta, "la tarjeta del pedido está en la página").not.toHaveCount(0, { timeout: 30_000 });
+}
+
+/**
+ * Aprueba con el monto que coincide; reintenta si el clic cae antes de hidratar.
+ * Con `fecha` (AAAA-MM-DD) llena «Fecha de la transferencia», que la 0047 pide
+ * para reactivar o compensar un tardío (B3 T7) y el panel para reactivar o
+ * compensar (B3 T11): sin ella, «Confirmar aprobación» solo avisa.
+ */
+export async function aprobarEnTarjeta(tarjeta: Locator, fecha?: string): Promise<void> {
+  await tarjetaPintada(tarjeta);
   await expect(async () => {
     if ((await tarjeta.count()) > 0) {
       const confirmar = tarjeta.getByRole("button", { name: "Confirmar aprobación" });
-      if (await confirmar.isVisible()) await confirmar.click({ timeout: 2_000 });
-      else await tarjeta.getByRole("button", { name: /^✓ (Aprobar|Reactivar)$/ }).click({ timeout: 2_000 });
+      if (await confirmar.isVisible()) {
+        if (fecha) await tarjeta.getByLabel("Fecha de la transferencia (de tu estado de cuenta)").fill(fecha);
+        await confirmar.click({ timeout: 2_000 });
+      } else await tarjeta.getByRole("button", { name: /^✓ (Aprobar|Reactivar)$/ }).click({ timeout: 2_000 });
     }
     await expect(tarjeta).toHaveCount(0, { timeout: 5_000 });
   }).toPass({ timeout: 30_000 });
 }
 
 export async function rechazarEnTarjeta(tarjeta: Locator, motivo: string): Promise<void> {
+  await tarjetaPintada(tarjeta);
   await expect(async () => {
     if ((await tarjeta.count()) > 0) {
       const confirmar = tarjeta.getByRole("button", { name: "Confirmar rechazo" });

@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
   crearClienteAdmin: vi.fn(),
   exigirMismoOrigen: vi.fn(),
   firmaCoincide: vi.fn(),
-  revalidateTag: vi.fn(),
+  updateTag: vi.fn(),
   after: vi.fn(),
   capturarError: vi.fn(),
 }));
@@ -23,7 +23,7 @@ vi.mock("@/lib/archivos/firma-archivo", async (original) => ({
   ...(await original<typeof import("@/lib/archivos/firma-archivo")>()),
   firmaCoincide: m.firmaCoincide,
 }));
-vi.mock("next/cache", () => ({ revalidateTag: m.revalidateTag }));
+vi.mock("next/cache", () => ({ updateTag: m.updateTag }));
 vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: m.capturarError }));
@@ -37,7 +37,9 @@ import {
   loViEnMiBancoAction,
   prepararAdjuntoPanelAction,
   rechazarRevisionAction,
+  registrarClientaEscribioAction,
 } from "@/lib/datos/acciones-revision";
+import { mensajeDeError } from "@/lib/errores/codigos";
 import { clienteFalso, servicioFalso } from "../helpers/panel-falso";
 
 const PAGO = "11111111-1111-4111-8111-111111111111";
@@ -45,6 +47,7 @@ const PEDIDO = "22222222-2222-4222-8222-222222222222";
 const OTRO = "33333333-3333-4333-8333-333333333333";
 const CONCEPTO_PAGO = { pagos: { pedido_id: PEDIDO } };
 const ARCHIVO = "44444444-4444-4444-8444-444444444444";
+const PAGO_CERRADO = "Este pago ya está cerrado y no acepta comprobante. Recarga la página para ver qué se puede hacer.";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -73,7 +76,7 @@ describe("aprobarRevisionAction", () => {
       p_modo: "surtir",
       p_fecha_transferencia: undefined,
     });
-    expect(m.revalidateTag).toHaveBeenCalledWith("productos", "max");
+    expect(m.updateTag).toHaveBeenCalledWith("productos");
     expect(m.after).toHaveBeenCalledTimes(1);
   });
 
@@ -92,7 +95,7 @@ describe("aprobarRevisionAction", () => {
     });
     expect(r).toMatchObject({ ok: false, codigo: "REVISION_CAMBIO" });
     expect(m.after).not.toHaveBeenCalled();
-    expect(m.revalidateTag).not.toHaveBeenCalled();
+    expect(m.updateTag).not.toHaveBeenCalled();
   });
 });
 
@@ -116,6 +119,28 @@ describe("rechazarRevisionAction", () => {
       p_faltante: 120,
     });
     expect(m.after).toHaveBeenCalledTimes(1);
+  });
+
+  it("un faltante igual o mayor que el total vuelve como FALTANTE_INVALIDO, con su mensaje, y no dispara avisos (B3-bis T22)", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ rechazar_revision: { data: null, error: { message: "FALTANTE_INVALIDO" } } }),
+    );
+    const r = await rechazarRevisionAction({
+      pagoId: PAGO,
+      pedidoId: PEDIDO,
+      comprobanteIds: ["c1"],
+      motivo: "Faltan 900 pesos",
+      montoIncompleto: true,
+      faltante: 900,
+    });
+    expect(r).toEqual({
+      ok: false,
+      codigo: "FALTANTE_INVALIDO",
+      error:
+        "Lo que falta debe ser mayor que cero, menor que el total del pago y no más de lo que faltaba antes: cuenta todo lo que llegó, también lo que ya se le devolvió.",
+    });
+    expect(m.capturarError).not.toHaveBeenCalled();
+    expect(m.after).not.toHaveBeenCalled();
   });
 
   it("un rechazo común no manda faltante", async () => {
@@ -152,6 +177,61 @@ describe("cerrarRevisionSinAvisoAction", () => {
       p_nota: "Ya lo aprobé en el SK-01020",
     });
     expect(m.after).not.toHaveBeenCalled();
+  });
+});
+
+describe("registrarClientaEscribioAction (B3 T12, A/H3)", () => {
+  it("llama registrar_clienta_escribio con la hora y la nota, sin disparar avisos", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    const r = await registrarClientaEscribioAction({
+      pagoId: PAGO,
+      escribioEn: "2026-12-19T16:30:00.000Z",
+      nota: "  Me mandó su comprobante por WhatsApp  ",
+    });
+    expect(r.ok).toBe(true);
+    expect(m.exigirMismoOrigen).toHaveBeenCalledTimes(1);
+    expect(sb.rpc).toHaveBeenCalledWith("registrar_clienta_escribio", {
+      p_pago_id: PAGO,
+      p_escribio_en: "2026-12-19T16:30:00.000Z",
+      p_nota: "Me mandó su comprobante por WhatsApp",
+    });
+    // Sin correo (D3): «Mi pedido» lo dice.
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("traduce PAGO_CON_INTENTOS", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ registrar_clienta_escribio: { data: null, error: { message: "PAGO_CON_INTENTOS" } } }),
+    );
+    const r = await registrarClientaEscribioAction({
+      pagoId: PAGO,
+      escribioEn: "2026-12-19T16:30:00.000Z",
+      nota: "Me escribió por WhatsApp",
+    });
+    expect(r).toEqual({ ok: false, codigo: "PAGO_CON_INTENTOS", error: mensajeDeError("PAGO_CON_INTENTOS") });
+    // B3-bis T20 (c): la RPC también deja marcar con 8 comprobantes, no solo tras 3 rechazos.
+    expect(r.ok ? "" : r.error).toBe(
+      "La clienta todavía puede subir comprobantes desde el sitio; esto solo se marca cuando ya no puede subir más (3 rechazos u 8 comprobantes).",
+    );
+  });
+
+  it("MOTIVO_INVALIDO dice qué falta en este formulario (la hora y la nota), no «Elige un motivo de la lista.»", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ registrar_clienta_escribio: { data: null, error: { message: "MOTIVO_INVALIDO" } } }),
+    );
+    const r = await registrarClientaEscribioAction({
+      pagoId: PAGO,
+      escribioEn: "2026-12-19T16:30:00.000Z",
+      nota: "hola",
+    });
+    expect(r).toEqual({
+      ok: false,
+      codigo: "MOTIVO_INVALIDO",
+      error: "Escribe la hora del mensaje y una nota de al menos 5 letras.",
+    });
+    // El texto global no cambia: los formularios con lista lo siguen usando.
+    expect(mensajeDeError("MOTIVO_INVALIDO")).toBe("Elige un motivo de la lista.");
   });
 });
 
@@ -306,6 +386,24 @@ describe("confirmarAdjuntoPanelAction", () => {
     });
     expect(m.after).toHaveBeenCalledTimes(1);
   });
+
+  // B7-bis T5 (revisión): el saldo que cerró el vencimiento y la BD no reabre (_revertir_pena_preventa
+  // regresa null): el comprobante no se registra, así que el archivo ya subido sobra.
+  it("si la BD no acepta comprobante en ese pago (PAGO_NO_ACEPTA_COMPROBANTE), borra el archivo y dice que está cerrado", async () => {
+    const sb = clienteFalso(
+      { adjuntar_comprobante_panel: { data: null, error: { message: "PAGO_NO_ACEPTA_COMPROBANTE" } } },
+      CONCEPTO_PAGO,
+    );
+    m.createClient.mockResolvedValue(sb);
+    const s = servicioFalso(BYTES);
+    m.crearClienteAdmin.mockReturnValue(s.cliente);
+    m.firmaCoincide.mockReturnValue(true);
+    const ruta = `pedidos/${PEDIDO}/${PAGO}/${ARCHIVO}.pdf`;
+    const r = await confirmarAdjuntoPanelAction({ pagoId: PAGO, ruta, nota: "", fechaTransferencia: "2026-11-27" });
+    expect(r).toEqual({ ok: false, codigo: "PAGO_NO_ACEPTA_COMPROBANTE", error: PAGO_CERRADO });
+    expect(s.bucket.remove).toHaveBeenCalledWith([ruta]);
+    expect(m.after).not.toHaveBeenCalled();
+  });
 });
 
 describe("loViEnMiBancoAction", () => {
@@ -333,6 +431,19 @@ describe("loViEnMiBancoAction", () => {
       p_sha256: null,
       p_fecha_transferencia: "2026-11-27",
     });
+  });
+
+  it("si la BD no acepta comprobante en ese pago, dice que está cerrado (no «no se paga con comprobante»)", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ adjuntar_comprobante_panel: { data: null, error: { message: "PAGO_NO_ACEPTA_COMPROBANTE" } } }),
+    );
+    const r = await loViEnMiBancoAction({
+      pagoId: PAGO,
+      pedidoId: PEDIDO,
+      nota: "Lo vi en BBVA a las 10:15",
+      fechaTransferencia: "2026-11-27",
+    });
+    expect(r).toEqual({ ok: false, codigo: "PAGO_NO_ACEPTA_COMPROBANTE", error: PAGO_CERRADO });
   });
 });
 

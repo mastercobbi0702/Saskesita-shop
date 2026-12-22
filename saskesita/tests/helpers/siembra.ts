@@ -3,12 +3,19 @@
  * Todo lo creado lleva la `MARCA` de la corrida para poder borrarlo después.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { conCandadoConfig } from "./candado";
 import { admin } from "./clientes";
 import { MARCA } from "./entorno";
 import { limpiarPorMarca } from "./limpieza";
 
 let nProd = 0;
 let nPedido = 0;
+let nTel = 0;
+
+/** Teléfono de prueba único por corrida (10 dígitos, empieza con 5; no es de nadie). */
+export function telefonoPrueba(): string {
+  return `5${String(Date.now()).slice(-7)}${String(nTel++ % 100).padStart(2, "0")}`;
+}
 
 export interface Variante {
   productoId: string;
@@ -18,7 +25,7 @@ export interface Variante {
 
 /**
  * Crea un producto activo con una variante e inventario. Devuelve los ids.
- * Por defecto: producto de contado, activo, con stock 10.
+ * Por defecto: producto de contado, activo, con stock 10 y país «Japón».
  */
 export async function crearVariante(opts: {
   precio: number;
@@ -47,6 +54,11 @@ export async function crearVariante(opts: {
   franquiciaId?: string | null;
   /** Precio de la variante (`precio_override`); null = el `precio_base`. */
   precioOverride?: number | null;
+  /**
+   * País de origen; por omisión «Japón». Con la tienda encendida la 0046 no deja
+   * un producto activo sin país (A/H13). `null` = sin país (solo con la tienda apagada).
+   */
+  paisOrigen?: string | null;
 }): Promise<Variante> {
   const a = admin();
   const n = nProd++;
@@ -68,6 +80,7 @@ export async function crearVariante(opts: {
           ? null
           : (opts.anticipoPct ?? (opts.esPreventa ? 50 : null)),
       anticipo_minimo_monto: opts.anticipoMinimoMonto ?? null,
+      pais_origen: opts.paisOrigen !== undefined ? opts.paisOrigen : "Japón",
       fecha_estimada_llegada:
         opts.fechaEstimada !== undefined
           ? opts.fechaEstimada
@@ -122,22 +135,26 @@ export async function inventarioDe(
  * para que las aserciones de totales sean deterministas independientemente del
  * seed. Tarifas alineadas al T&C oficial (igual que el seed y producción):
  * estafeta 200 / fedex 250 / correos 100; gratis a partir de 5000.
+ * B7 T5: con el candado de la configuración (tests/helpers/candado.ts), para no
+ * pisar a media prueba a config-dinero.dinero.spec.ts, que las cambia por el panel.
  */
 export async function asegurarConfig(): Promise<void> {
-  const a = admin();
-  await a.from("configuracion").upsert(
-    {
-      clave: "tarifas_envio",
-      valor: { estafeta: 200, fedex: 250, correos: 100 },
-    },
-    { onConflict: "clave" },
-  );
-  await a
-    .from("configuracion")
-    .upsert(
-      { clave: "umbral_envio_gratis", valor: { monto: 5000 } },
+  await conCandadoConfig(async () => {
+    const a = admin();
+    await a.from("configuracion").upsert(
+      {
+        clave: "tarifas_envio",
+        valor: { estafeta: 200, fedex: 250, correos: 100 },
+      },
       { onConflict: "clave" },
     );
+    await a
+      .from("configuracion")
+      .upsert(
+        { clave: "umbral_envio_gratis", valor: { monto: 5000 } },
+        { onConflict: "clave" },
+      );
+  });
 }
 
 /** Construye un payload de checkout válido para `crear_pedido`. */
@@ -161,10 +178,18 @@ export function payloadPedido(
     // correo O teléfono. El correo ya es único por corrida (MARCA); un teléfono
     // fijo, en cambio, chocaría con pedidos de OTRAS corridas (la limpieza borra
     // por MARCA, no por teléfono). El cap por teléfono se cubre aparte.
-    telefono: null,
+    // B2 T8 (A/H5): con contra entrega y la tienda encendida, crear_pedido pide
+    // el WhatsApp; va uno único por llamada, que no choca con nadie.
+    telefono: opts.metodo === "contra_entrega" ? telefonoPrueba() : null,
     paqueteria: opts.paqueteria ?? "estafeta",
     metodo_pago: opts.metodo ?? "transferencia_manual",
     usar_saldo: opts.usarSaldo ?? false,
+    // B7 T2: las casillas que exige crear_pedido con la tienda encendida (0040: Términos y, con
+    // saldo de preventa en modo «retener», la pena; la privacidad la exige la acción). Con la
+    // tienda apagada se ignoran. Una prueba de «falta aceptar» las pone en false.
+    acepta_terminos: true,
+    acepta_privacidad: true,
+    acepta_pena_preventa: true,
     direccion: {
       calle: "Calle de Prueba 1",
       ciudad: "Acapulco",

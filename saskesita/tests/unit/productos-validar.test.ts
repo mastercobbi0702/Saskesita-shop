@@ -78,6 +78,23 @@ describe("validarProducto", () => {
       validarProducto({ ...BASE, variantes: [BASE.variantes[0], { ...BASE.variantes[0] }] }, HOY),
     ).toMatch(/SKUs repetidos/);
   });
+
+  // B4 T11 (revisión de T1): el editor manda a ajustar_inventario la diferencia de stock,
+  // y la 0048 rechaza un cambio de más de 9,999 piezas (DELTA_INVALIDO). Se dice antes.
+  it("el stock de una variante cambia como máximo 9,999 piezas por guardado (el tope de ajustar_inventario)", () => {
+    const con = (stock: number, stockOriginal?: number | null) => ({
+      ...BASE,
+      variantes: [{ ...BASE.variantes[0], stock, stockOriginal }],
+    });
+    // Variante existente: cuenta la diferencia con lo que tenía al abrir el editor.
+    expect(validarProducto(con(10_004, 5), HOY)).toBeNull();
+    expect(validarProducto(con(10_005, 5), HOY)).toMatch(/9,999 piezas/);
+    expect(validarProducto(con(0, 10_000), HOY)).toMatch(/9,999 piezas/);
+    expect(validarProducto(con(1, 10_000), HOY)).toBeNull();
+    // Variante nueva: se cuenta desde 0.
+    expect(validarProducto(con(9_999), HOY)).toBeNull();
+    expect(validarProducto(con(10_000, null), HOY)).toMatch(/en dos pasos/);
+  });
 });
 
 describe("fase 5 · cierre, cupo y límite por persona (spec preventas §1 y §6)", () => {
@@ -98,5 +115,65 @@ describe("fase 5 · cierre, cupo y límite por persona (spec preventas §1 y §6
 
   it("en un producto de contado no se revisan", () => {
     expect(validarProducto({ ...BASE, preventaCupo: 0, preventaCierreEn: "x" }, HOY)).toBeNull();
+  });
+});
+
+describe("B5 T3 · B/PV-02: fecha bloqueada por pedidos por llegar (T&C 6.1, D5)", () => {
+  const AYER = "2026-11-27";
+
+  const YA_ACTIVO = { fechaBloqueada: true, estadoPrevio: "activo" } as const;
+
+  it("con la fecha bloqueada, una fecha ya pasada no impide guardar lo demás", () => {
+    expect(validarProducto({ ...PREVENTA, fechaEstimadaLlegada: AYER }, HOY, YA_ACTIVO)).toBeNull();
+    // Lo demás se sigue revisando.
+    expect(validarProducto({ ...PREVENTA, fechaEstimadaLlegada: AYER, nombre: " " }, HOY, YA_ACTIVO)).toMatch(
+      /nombre/,
+    );
+  });
+
+  // B5-bis T15 (3): el bloqueo solo perdona la fecha vencida de una preventa que YA estaba activa.
+  it("de borrador o inactivo a activo con la fecha vencida y piezas por llegar: manda a «Cambiar fecha y avisar»", () => {
+    const vencida = { ...PREVENTA, fechaEstimadaLlegada: AYER };
+    for (const estadoPrevio of ["borrador", "inactivo", null, undefined] as const) {
+      expect(validarProducto(vencida, HOY, { fechaBloqueada: true, estadoPrevio }), String(estadoPrevio)).toBe(
+        "Para activar esta preventa necesita una fecha estimada de llegada futura. Como tiene piezas por llegar, cámbiala primero con «Cambiar fecha y avisar» en Preventas (les avisa por correo) y después actívala.",
+      );
+    }
+    // Si no se activa, la fecha vencida no estorba (sigue inactiva).
+    expect(
+      validarProducto({ ...vencida, estado: "inactivo" }, HOY, { fechaBloqueada: true, estadoPrevio: "inactivo" }),
+    ).toBeNull();
+  });
+
+  // B6 T10 (7): una preventa cancelada (preventa_cancelada_en) no tiene «Cambiar fecha y avisar» (Preventas solo
+  // ofrece terminar de cancelarla): su mensaje no manda ahí.
+  it("con la preventa cancelada, activarla con la fecha vencida tiene su propio mensaje (sin «Cambiar fecha y avisar»)", () => {
+    const vencida = { ...PREVENTA, fechaEstimadaLlegada: AYER };
+    for (const estadoPrevio of ["borrador", "inactivo", null] as const) {
+      const r = validarProducto(vencida, HOY, { fechaBloqueada: true, estadoPrevio, preventaCancelada: true });
+      expect(r, String(estadoPrevio)).toBe(
+        "Esta preventa está cancelada y todavía tiene piezas por llegar: no se puede activar con su fecha vencida. Termina de cancelarla en Preventas («Cancelar la preventa a todas», después de revisar sus comprobantes) y luego ponle una fecha futura.",
+      );
+      expect(r).not.toContain("Cambiar fecha y avisar");
+    }
+    // Sin activarla no estorba; y sin cancelar, el mensaje de siempre.
+    expect(
+      validarProducto({ ...vencida, estado: "inactivo" }, HOY, {
+        fechaBloqueada: true,
+        estadoPrevio: "inactivo",
+        preventaCancelada: true,
+      }),
+    ).toBeNull();
+    expect(
+      validarProducto(vencida, HOY, { fechaBloqueada: true, estadoPrevio: "inactivo", preventaCancelada: false }),
+    ).toMatch(/Cambiar fecha y avisar/);
+  });
+
+  it("sin la opción (o sin bloqueo) sigue exigiendo una fecha futura en la preventa activa", () => {
+    const vencida = { ...PREVENTA, fechaEstimadaLlegada: AYER };
+    expect(validarProducto(vencida, HOY)).toBe("Una preventa activa necesita una fecha estimada de llegada futura.");
+    expect(validarProducto(vencida, HOY, { fechaBloqueada: false })).toBe(
+      "Una preventa activa necesita una fecha estimada de llegada futura.",
+    );
   });
 });

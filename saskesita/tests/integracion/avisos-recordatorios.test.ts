@@ -11,6 +11,7 @@ import {
   conectar,
   fijarActivo,
   insertarAviso,
+  type PedidoSql,
   sembrarPedido,
 } from "../helpers/avisos-sql";
 
@@ -235,5 +236,116 @@ describe.skipIf(!hay)("programar_recordatorios", () => {
     );
     expect(rows.map((r) => r.clave_idem)).toEqual([`saldo_vence:${pronto}`]);
     expect(rows[0].datos.saldo_id).toBe(pronto);
+  });
+});
+
+/**
+ * 0047 T6 (V6, A/H3, D6): la premisa no deja salir «súbelo» ni «ahora puedes subir» a quien ya
+ * no puede subir otro comprobante (3 rondas rechazadas u 8 comprobantes).
+ */
+describe.skipIf(!hay)("premisa del pago sin intentos (0047, V6)", () => {
+  /**
+   * Rechaza `rondas` rondas del pago a mano (insert + update, como
+   * pedido-confiable-comprobantes.test.ts) y regresa el pedido al estado de espera, como
+   * rechazar_revision (0036 G1).
+   */
+  async function rechazarRondas(
+    p: PedidoSql,
+    rondas: number,
+    o: { pagoId?: string; regresaA?: string } = {},
+  ): Promise<string> {
+    const pago = o.pagoId ?? p.pagoIds[0];
+    for (let r = 0; r < rondas; r++) {
+      await c.query(
+        `insert into public.comprobantes (pago_id, archivo_url)
+         values ($1::uuid, 'pedidos/' || $2::text || '/' || $1::text || '/' || gen_random_uuid() || '.png')`,
+        [pago, p.id],
+      );
+      await c.query(
+        `update public.comprobantes set estado_revision = 'rechazado', motivo_rechazo = 'No se lee el monto',
+                tipo_rechazo = 'otro', revisado_en = now()
+          where pago_id = $1 and estado_revision = 'en_revision'`,
+        [pago],
+      );
+    }
+    await c.query("select set_config('saskesita.aviso_especifico', 'on', true)");
+    await c.query("update public.pedidos set estado = $2::public.estado_pedido where id = $1", [
+      p.id,
+      o.regresaA ?? "pendiente_pago",
+    ]);
+    await c.query("select set_config('saskesita.aviso_especifico', 'off', true)");
+    return pago;
+  }
+  const premisa = async (avisoId: string | number): Promise<boolean> =>
+    (
+      await c.query<{ ok: boolean }>("select public._premisa_aviso(a) as ok from public.avisos a where a.id = $1", [
+        avisoId,
+      ])
+    ).rows[0].ok;
+  const recordatorio = async (pedidoId: string) => {
+    const a = (await avisosSql(c, pedidoId)).find((x) => x.tipo === "recordatorio_pago");
+    expect(a, "programar_recordatorios encoló el recordatorio").toBeDefined();
+    return a!;
+  };
+  const extendido = (p: PedidoSql, pago: string, datos: Record<string, unknown> = {}) =>
+    insertarAviso(c, {
+      pedidoId: p.id,
+      tipo: "plazo_extendido",
+      datos: { pago_id: pago, vence_en: en(48), ...datos },
+    });
+
+  it("3 rondas rechazadas y plazo en 20 h: el recordatorio normal se encola pero no sale", async () => {
+    const p = await sembrarPedido(c, { pagos: [{ venceEn: en(20) }] });
+    await rechazarRondas(p, 3);
+    await programar();
+    const a = await recordatorio(p.id);
+    expect(a.datos).toEqual({ pago_id: p.pagoIds[0] });
+    expect(await premisa(a.id)).toBe(false);
+  });
+
+  it("el recordatorio «escríbenos» (sin_subida) con la misma clave sí sale; con la marca, no", async () => {
+    const p = await sembrarPedido(c, { pagos: [{ venceEn: en(20) }] });
+    const pago = await rechazarRondas(p, 3);
+    await programar();
+    const a = await recordatorio(p.id);
+    await c.query(`update public.avisos set datos = datos || '{"sin_subida": true}'::jsonb where id = $1`, [a.id]);
+    expect(await premisa(a.id)).toBe(true);
+    // «Me escribió a tiempo» (D3/D6): con la marca no sale recordatorio.
+    await c.query("update public.pagos set clienta_escribio_en = now() - interval '1 hour' where id = $1", [pago]);
+    expect(await premisa(a.id)).toBe(false);
+  });
+
+  it("plazo_extendido: sin intentos no sale; con intentos sí", async () => {
+    const sin = await sembrarPedido(c, { pagos: [{ venceEn: en(20) }] });
+    const con = await sembrarPedido(c, { pagos: [{ venceEn: en(20) }] });
+    const pagoSin = await rechazarRondas(sin, 3);
+    const pagoCon = await rechazarRondas(con, 2);
+    expect(await premisa(await extendido(sin, pagoSin))).toBe(false);
+    expect(await premisa(await extendido(con, pagoCon))).toBe(true);
+  });
+
+  it("plazo_extendido con plazo_nuevo (saldo de preventa, B5 T7) sí sale aunque haya 3 rechazos", async () => {
+    const p = await sembrarPedido(c, {
+      estado: "preventa_anticipo",
+      renglones: [{ preventa: true }],
+      pagos: [
+        { concepto: "anticipo", estado: "aprobado", monto: 250 },
+        { concepto: "saldo", monto: 250, venceEn: en(40) },
+      ],
+    });
+    const saldo = await rechazarRondas(p, 3, { pagoId: p.pagoIds[1], regresaA: "preventa_anticipo" });
+    expect(await premisa(await extendido(p, saldo))).toBe(false);
+    expect(await premisa(await extendido(p, saldo, { plazo_nuevo: true }))).toBe(true);
+  });
+
+  it("regresión: sin rechazos salen el recordatorio normal y plazo_extendido; «escríbenos» no", async () => {
+    const p = await sembrarPedido(c, { pagos: [{ venceEn: en(20) }] });
+    await programar();
+    const a = await recordatorio(p.id);
+    expect(await premisa(a.id)).toBe(true);
+    expect(await premisa(await extendido(p, p.pagoIds[0]))).toBe(true);
+    // Un «escríbenos» a quien aún puede subir diría algo falso.
+    await c.query(`update public.avisos set datos = datos || '{"sin_subida": true}'::jsonb where id = $1`, [a.id]);
+    expect(await premisa(a.id)).toBe(false);
   });
 });

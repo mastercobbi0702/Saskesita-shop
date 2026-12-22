@@ -18,6 +18,7 @@ import {
   i7Rotos,
   pagar,
   pedir,
+  pedirDeHaceUnMes,
   sql,
   tiposDeAviso,
   type PedidoPrueba,
@@ -143,6 +144,8 @@ describe.skipIf(!HAY_DB)("Arnés de I7 (0036 §E)", () => {
       const u = await crearUsuario();
       const p = await pedir([{ precio: 400 }], { clienta: u });
       await pagar(jefa, p.pagoId);
+      // B6 T10 (2): el aviso de hace un minuto no puede ser anterior a la compra.
+      await sql("update public.pedidos set creado_en = creado_en - interval '1 day' where id = $1", [p.id]);
 
       const [a, b] = await Promise.all([
         porSesion(p, u),
@@ -162,7 +165,8 @@ describe.skipIf(!HAY_DB)("Arnés de I7 (0036 §E)", () => {
   it("carrera: dos compensaciones manuales por todo lo pagado → una pasa y la otra BOLSA_EXCEDIDA", async () => {
     for (let i = 0; i < REPETICIONES; i++) {
       const u = await crearUsuario();
-      const p = await pedir([{ precio: 400 }], { clienta: u });
+      // El reclamo es de hace una hora: la compra fue antes (B7-ter T1, D-a).
+      const p = await pedirDeHaceUnMes([{ precio: 400 }], { clienta: u });
       await pagar(jefa, p.pagoId);
       const { r } = await bolsa(p.id);
       const manual = () =>

@@ -1,3 +1,4 @@
+import { ETIQUETA_METODO_PAGO } from "@/lib/pagos/metodos";
 import type {
   EstadoPedido,
   MetodoPago,
@@ -72,16 +73,9 @@ export function etiquetaEstado(estado: EstadoPedido): string {
   return ESTADO_PEDIDO[estado].etiqueta;
 }
 
-const METODO_PAGO: Record<MetodoPago, string> = {
-  mercadopago: "Mercado Pago",
-  spei_auto: "SPEI automático",
-  transferencia_manual: "Transferencia manual",
-  contra_entrega: "Contra entrega",
-};
-
-/** Texto legible para un método de pago. */
+/** Texto legible para un método de pago (B7-ter T2, [20]: del módulo compartido con el correo a la tienda). */
 export function etiquetaMetodo(metodo: MetodoPago | null): string {
-  return metodo ? METODO_PAGO[metodo] : "—";
+  return metodo ? ETIQUETA_METODO_PAGO[metodo] : "—";
 }
 
 const ESTADO_PRODUCTO: Record<EstadoProducto, EstiloEstado> = {

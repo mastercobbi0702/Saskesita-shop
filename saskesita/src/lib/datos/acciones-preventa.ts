@@ -2,7 +2,7 @@
 
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { createClient } from "@/lib/supabase/server";
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import type { Paqueteria } from "@/types/database";
 import type { MedioConstancia } from "./acciones-cancelacion";
 import { contarPreventasAbiertas } from "./productos-admin";
@@ -42,18 +42,22 @@ export async function registrarLlegadaAction(pedidoId: string, itemIds: string[]
     await supabase.rpc("registrar_llegada", { p_pedido_id: pedidoId, p_item_ids: itemIds }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(pedidoId);
   }
   return r;
 }
 
-/** «Cancelar preventa (proveedor / retraso)» (solo administradora; §9.5). */
+/**
+ * «Cancelar preventa (proveedor / retraso)» (solo administradora; §9.5). B4 T13: la clienta lee la
+ * etiqueta fija de la causa (T&C 6.10 y 6.11, 0048 §10.4); la nota es interna, opcional y de hasta
+ * 500 caracteres: queda en la bitácora (la RPC la recibe en p_motivo).
+ */
 export async function cancelarPreventaAction(e: {
   pedidoId: string;
   itemIds: string[];
   causa: "proveedor" | "retraso";
-  motivo: string;
+  notaInterna?: string;
 }): Promise<ResultadoPanel> {
   await exigirMismoOrigen();
   const supabase = await createClient();
@@ -62,11 +66,11 @@ export async function cancelarPreventaAction(e: {
       p_pedido_id: e.pedidoId,
       p_item_ids: e.itemIds,
       p_causa: e.causa,
-      p_motivo: e.motivo.trim(),
+      p_motivo: (e.notaInterna ?? "").trim(),
     }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues(e.pedidoId);
   }
   return r;
@@ -79,7 +83,8 @@ export async function cancelarPreventaAction(e: {
 export async function registrarPedidoExistenciaAction(e: {
   pedidoId: string;
   origen: MedioConstancia;
-  avisadoEn: string;
+  /** ISO; nulo = ahora: lo pone la base (B7-quater T1, [7]). */
+  avisadoEn: string | null;
   nota: string;
 }): Promise<ResultadoPanel> {
   await exigirMismoOrigen();
@@ -88,7 +93,7 @@ export async function registrarPedidoExistenciaAction(e: {
     await supabase.rpc("enviar_existencia_mixto", {
       p_pedido_id: e.pedidoId,
       p_origen: e.origen,
-      p_avisado_en: e.avisadoEn,
+      p_avisado_en: e.avisadoEn ?? (null as unknown as string),
       p_nota: e.nota.trim(),
     }),
   );
@@ -113,6 +118,17 @@ export async function enviarLoDeExistenciaAction(e: {
   );
   if (r.ok) avisarDespues(e.pedidoId);
   return r;
+}
+
+/**
+ * «Lo de existencia ya se entregó» (B4 T10, C/H8; D12): fija `existencia_entregada_en` si la
+ * clienta no tocó «Ya las recibí»; desde ahí corren sus 5 días hábiles para devolver esas piezas.
+ * Idempotente. No encola avisos (D13: «Mi pedido» muestra la fecha) ni toca el catálogo.
+ */
+export async function marcarExistenciaEntregadaAction(pedidoId: string): Promise<ResultadoPanel> {
+  await exigirMismoOrigen();
+  const supabase = await createClient();
+  return resolverRpc(await supabase.rpc("marcar_existencia_entregada", { p_pedido_id: pedidoId }));
 }
 
 // ---------------------------------------------------------------------------
@@ -171,7 +187,7 @@ export async function registrarLlegadaProductoAction(e: {
     }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues();
   }
   return r;
@@ -203,8 +219,59 @@ export async function cambiarFechaEstimadaAction(e: {
     }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues();
+  }
+  return r;
+}
+
+/** Respuesta de `dar_plazo_nuevo_preventa` (0049 §PV-06). */
+export interface ResultadoPlazoNuevo {
+  ok: true;
+  /** «sin_cambio»: su plazo ya terminaba después; «devuelto»: sin pieza, se ofrece todo lo adelantado. */
+  resultado?: "plazo_nuevo" | "sin_cambio" | "devuelto";
+  vence_en?: string;
+  /** Se revirtió la pena: la pieza se volvió a apartar. */
+  revertida?: boolean;
+  compensacion_id?: string | null;
+  monto?: number;
+  /** Ya se le había ofrecido devolver lo adelantado: no cambió nada. */
+  ya_aplicado?: boolean;
+  /** B6 T10 (8): con «devuelto», true solo si se revisó el inventario y la pieza ya no estaba. */
+  sin_pieza?: boolean;
+  /**
+   * B6 T10 (8): por qué se devolvió en vez de revertir la pena: sin la pieza, con el saldo ya registrado
+   * («Registrar el pago y compensar»), con lo que llegó del saldo ya devuelto, o sin reversa posible.
+   */
+  motivo?: "sin_pieza" | "saldo_registrado" | "recibido_devuelto" | "sin_reversa";
+}
+
+/**
+ * B5 T8 (B/PV-06; T&C 6.9, viñeta «No aplicamos esta pena…», y aviso 4 «Siempre»): «Dar plazo nuevo y
+ * avisarle». Solo la administradora (lo revisa la BD), con causa y nota de 5 a 500 caracteres, que
+ * queda en la bitácora. Antes de la pena, 7 días desde hoy más 3 de gracia; con la pena ya aplicada,
+ * la revierte si la pieza sigue en la tienda o le ofrece devolver todo lo adelantado.
+ */
+export async function darPlazoNuevoPreventaAction(e: {
+  pedidoId: string;
+  causa: "falla_nuestra" | "fuerza_mayor";
+  nota: string;
+}): Promise<ResultadoPanel<ResultadoPlazoNuevo>> {
+  await exigirMismoOrigen();
+  const nota = typeof e.nota === "string" ? e.nota.trim() : "";
+  // Como char_length de la BD: cuenta caracteres, no unidades UTF-16.
+  const largo = [...nota].length;
+  if (!["falla_nuestra", "fuerza_mayor"].includes(e.causa) || largo < 5 || largo > 500) {
+    return fallo("MOTIVO_INVALIDO");
+  }
+  const supabase = await createClient();
+  const r = resolverRpc<ResultadoPlazoNuevo>(
+    await supabase.rpc("dar_plazo_nuevo_preventa", { p_pedido_id: e.pedidoId, p_causa: e.causa, p_nota: nota }),
+  );
+  if (r.ok) {
+    // Revertir la pena vuelve a apartar la pieza: el catálogo cambia (R10).
+    if (r.datos.revertida === true) updateTag("productos");
+    avisarDespues(e.pedidoId);
   }
   return r;
 }
@@ -220,7 +287,7 @@ export async function cancelarPreventaProductoAction(e: {
     await supabase.rpc("cancelar_preventa_producto", { p_producto_id: e.productoId, p_nota: e.nota.trim() }),
   );
   if (r.ok) {
-    revalidateTag("productos", "max");
+    updateTag("productos");
     avisarDespues();
   }
   return r;
@@ -238,7 +305,7 @@ export async function cerrarPreventaAhoraAction(productoId: string): Promise<Res
     .eq("id", productoId)
     .eq("es_preventa", true);
   if (error) return fallo("ERROR_DESCONOCIDO");
-  revalidateTag("productos", "max");
+  updateTag("productos");
   return { ok: true, datos: {} };
 }
 
@@ -273,6 +340,6 @@ export async function pasarAExistenciaAction(productoId: string): Promise<Result
     })
     .eq("id", productoId);
   if (error) return fallo("ERROR_DESCONOCIDO");
-  revalidateTag("productos", "max");
+  updateTag("productos");
   return { ok: true, datos: {} };
 }

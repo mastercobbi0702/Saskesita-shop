@@ -4,18 +4,24 @@
  * revocacion). Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
+import { crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { conComprobante } from "../helpers/pedido-confiable";
 import { avisosDePedido, compensacionesDe, pedidoDe, revertido, sql, type Fila } from "../helpers/pedido-y-pago";
 import {
   codigoDe,
   comoSesion,
+  confirmado,
   crearPreventa,
   datos,
+  entregarAvisosSaldo,
+  fijarRegla,
   pagoSaldo,
   preventaVerificada,
   renglonesDe,
+  terminosConL2,
+  vencerSaldo,
+  vencerUno,
   type PedidoPreventa,
 } from "../helpers/preventas";
 import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
@@ -205,6 +211,65 @@ describe.skipIf(!HAY_DB)("3d · cancelar renglones de preventa (0036 §D7)", () 
     );
   });
 
+  // B7-bis T1 (1; 0036 E7b): el par de la devolución parcial (devolucion-parcial-puntos.test.ts). Tras
+  // la reversa de la pena el pedido vuelve a preventa_anticipo y conserva los puntos que ganó al vencer
+  // (la preventa pagada completa, que se quedó). Si se cancela esa, le tocan solo los puntos de lo vivo y
+  // pagado completo: la preventa sin liquidar no gana puntos (como el trigger). Antes contaba la viva sin
+  // liquidar y se quedaba con 10 puntos de una preventa de $1,000 de la que solo pagó el anticipo.
+  it("B7-bis T1 · tras la reversa de la pena, cancelar la preventa pagada completa no deja puntos de la que sigue sin liquidar", async () => {
+    const l2 = await terminosConL2(true);
+    const clienta = await crearUsuario();
+    const p = await preventaVerificada(
+      jefa,
+      [
+        { precio: 2000, preventa: true, anticipo: 2000 },
+        { precio: 1000, preventa: true },
+      ],
+      { clienta },
+    );
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
+    const saldo = (await pagoSaldo(p.id))!.id as string;
+    // Vence con la pena: la de $1,000 se cae; la pagada completa se queda y el pedido gana sus 20 puntos.
+    expect(
+      await confirmado(async (c) => {
+        await vencerSaldo(saldo, 4, c);
+        await fijarRegla(p.id, { regla: "retener", acepto: true, version: l2 }, c);
+        await entregarAvisosSaldo(p.id, saldo, undefined, c);
+        return vencerUno(p.id, saldo, c);
+      }),
+    ).toBe("vencido");
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "pagado" });
+    expect((await puntosDe(p.id, clienta.clienteId!)).pedido).toBe(20);
+
+    // Plazo nuevo (T&C 6.9): se revierte la pena, el pedido vuelve a esperar el saldo y conserva los 20.
+    datos(
+      await jefa.sb.rpc("dar_plazo_nuevo_preventa", {
+        p_pedido_id: p.id,
+        p_causa: "falla_nuestra",
+        p_nota: "No le llegaron los avisos (prueba de puntos)",
+      }),
+    );
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "preventa_anticipo" });
+    expect((await puntosDe(p.id, clienta.clienteId!)).pedido).toBe(20);
+
+    // Ella cancela la pagada completa (3e, revocación): lo que sigue vivo no está liquidado, no le queda ningún punto.
+    expect(await nucleo(p, [p.itemIds[0]], "revocacion")).toMatchObject({ ok: true, total: false });
+    const d = await puntosDe(p.id, clienta.clienteId!);
+    expect(d.pedido).toBe(0);
+    expect(d.cuenta).toBe(d.libro);
+  }, 240_000);
+
+  /** Puntos netos del pedido, la cuenta de la clienta y su libro. */
+  async function puntosDe(pedidoId: string, clienteId: string) {
+    const [f] = await sql<{ pedido: number; cuenta: number; libro: number }>(
+      `select coalesce((select sum(m.delta) from public.movimientos_puntos m where m.pedido_id = $1), 0)::int as pedido,
+              coalesce((select cp.puntos from public.cuenta_puntos cp where cp.cliente_id = $2), 0)::int as cuenta,
+              coalesce((select sum(m.delta) from public.movimientos_puntos m where m.cliente_id = $2), 0)::int as libro`,
+      [pedidoId, clienteId],
+    );
+    return f;
+  }
+
   it("en pendiente_pago se cae el pedido entero, sin compensación (R = 0)", async () => {
     const p = await crearPreventa([{ precio: 1000, preventa: true }]);
 
@@ -223,10 +288,69 @@ describe.skipIf(!HAY_DB)("3d · cancelar renglones de preventa (0036 §D7)", () 
     expect(await vivas(p.id)).toHaveLength(1);
   });
 
-  it("solo la administradora, solo proveedor o retraso y con motivo", async () => {
+  it("solo la administradora, solo proveedor o retraso; la nota interna, de hasta 500", async () => {
     const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
     expect(codigoDe(await cancelar(auxiliar, p, p.itemIds))).toBe("ROL_INSUFICIENTE");
     expect(codigoDe(await cancelar(jefa, p, p.itemIds, "revocacion"))).toBe("MOTIVO_INVALIDO");
-    expect(codigoDe(await cancelar(jefa, p, p.itemIds, "proveedor", "ya"))).toBe("MOTIVO_INVALIDO");
+    // B4 T13: p_motivo ya no es lo que lee la clienta, es una nota interna; larga, su propio código.
+    expect(codigoDe(await cancelar(jefa, p, p.itemIds, "proveedor", "x".repeat(501)))).toBe("NOTA_INTERNA_LARGA");
+    expect((await vivas(p.id)).length).toBe(0);
+  });
+
+  // ── B4 T13 · causas fijas (T&C 6.10 y 6.11): la nota interna nunca llega a la clienta ──
+
+  const ETIQUETA = {
+    proveedor: "El proveedor canceló tu preventa.",
+    retraso: "Tu preventa se retrasó más de 90 días de la fecha estimada.",
+  };
+  const NOTA = "Nos avisó el distribuidor por correo (nota interna B4 T13)";
+  const bitacora = async (pedidoId: string) =>
+    (
+      await sql<{ datos_despues: Fila }>(
+        `select datos_despues from public.auditoria_pedidos
+          where tabla = 'pedidos' and registro_id = $1 and accion = 'CANCELAR_PREVENTA_PANEL' order by id`,
+        [pedidoId],
+      )
+    ).map((f) => f.datos_despues);
+  const renders = async (pedidoId: string) =>
+    (
+      await sql<{ tipo: string; r: unknown }>(
+        "select a.tipo, public._render_aviso(a) as r from public.avisos a where a.pedido_id = $1 order by a.id",
+        [pedidoId],
+      )
+    ).map((x) => ({ tipo: x.tipo, texto: JSON.stringify(x.r) }));
+
+  for (const causa of ["proveedor", "retraso"] as const) {
+    it(`B4 T13 · ${causa}, caída total: «Cancelamos tu pedido» lleva la etiqueta fija y la nota solo va a la bitácora`, async () => {
+      const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
+      datos(await cancelar(jefa, p, p.itemIds, causa, `  ${NOTA}  `));
+
+      expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", motivo_cancelacion: ETIQUETA[causa] });
+      expect(await bitacora(p.id)).toEqual([
+        expect.objectContaining({ causa, nota_interna: NOTA, renglones: p.itemIds, total: true }),
+      ]);
+      const rs = await renders(p.id);
+      expect(rs.map((x) => x.tipo)).toContain("cancelado");
+      for (const x of rs) expect(x.texto, x.tipo).not.toContain("distribuidor");
+      expect(rs.find((x) => x.tipo === "cancelado")?.texto).toContain(ETIQUETA[causa]);
+    });
+  }
+
+  it("B4 T13 · sin anticipo verificado (pendiente_pago) también la etiqueta fija; sin nota, la bitácora no la inventa", async () => {
+    const p = await crearPreventa([{ precio: 1000, preventa: true }]);
+    datos(await cancelar(jefa, p, p.itemIds, "proveedor", "   "));
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", motivo_cancelacion: ETIQUETA.proveedor });
+    expect(await bitacora(p.id)).toEqual([expect.objectContaining({ causa: "proveedor", nota_interna: null })]);
+  });
+
+  it("B4 T13 · la cancelación del producto entero (0040) tampoco manda su nota a la clienta", async () => {
+    const p = await preventaVerificada(jefa, [{ precio: 1000, preventa: true }]);
+    const [{ producto_id }] = await sql<{ producto_id: string }>(
+      "select v.producto_id from public.pedido_items i join public.variantes v on v.id = i.variante_id where i.id = $1",
+      [p.itemIds[0]],
+    );
+    datos(await jefa.sb.rpc("cancelar_preventa_producto", { p_producto_id: producto_id, p_nota: NOTA }));
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", motivo_cancelacion: ETIQUETA.proveedor });
+    for (const x of await renders(p.id)) expect(x.texto, x.tipo).not.toContain("distribuidor");
   });
 });

@@ -79,14 +79,26 @@ describe.skipIf(!ACTIVA)("0036_activar.sql", () => {
     ["prueba_inmediata", "update public.avisos set enviado_en = null where tipo = 'prueba' and datos ->> 'programado' = 'false'"],
     ["prueba_programada", "update public.avisos set enviado_en = null where tipo = 'prueba' and datos ->> 'programado' = 'true'"],
     ["jobs activos", "select cron.alter_job(jobid, active := false) from cron.job where jobname = 'recordatorios-saskesita'"],
+    // B7 T9: el job de avisos vive en el snippet con Vault (0036_programar_avisos.sql); si no se corrió, falta.
+    ["jobs activos: faltan avisos-saskesita", "select cron.unschedule('avisos-saskesita')"],
     ["correos_tienda", "update public.configuracion set valor = jsonb_set(valor, '{correos_tienda}', '[]') where clave = 'avisos'"],
     ["proveedor", "update public.configuracion set valor = valor - 'rfc' where clave = 'proveedor'"],
+    // D/H05 (opción a): el correo de Contacto no es el del proveedor que citan los Términos y el Aviso.
+    ["contacto_proveedor", "update public.configuracion set valor = jsonb_set(valor, '{email}', '\"otra@saskesita.test\"') where clave = 'contacto'"],
     ["tarifas_envio_desde_4", "update public.configuracion set valor = valor - 'fedex' where clave = 'tarifas_envio_desde_4'"],
     ["tiempos_entrega", "update public.configuracion set valor = jsonb_set(valor, '{acapulco}', '\"\"') where clave = 'tiempos_entrega'"],
     ["datos_bancarios", "update public.configuracion set valor = jsonb_set(valor, '{clabe}', '\"012180001234567890\"') where clave = 'datos_bancarios'"],
+    // B2 T9 (A/H13): un producto activo sin país de origen (con la tienda apagada sí se puede).
+    ["productos_sin_pais", `insert into public.productos (nombre, slug, precio_base, estado)
+                            values ('QA encendido sin país', 'qa-encendido-sin-pais', 100, 'activo')`],
     ["terminos", `insert into public.terminos_versiones (version, texto, sha256, incluye_pena_l2, publicado_en)
                   values ('999.1', 'Vigentes desde el [FECHA DE PUBLICACIÓN]', encode(extensions.digest('x', 'sha256'), 'hex'),
                           true, now() + interval '1 second')`],
+    // B6 T7 (D/H07): sin el Aviso de privacidad publicado la tienda muestra el viejo.
+    ["aviso_privacidad", "delete from public.configuracion where clave = 'legal_aviso_privacidad'"],
+    // B7 T9 (M12): sin los días inhábiles de los próximos meses, los plazos en días hábiles se cuentan mal.
+    ["festivos: carga los días inhábiles del año siguiente (public.dias_inhabiles)",
+     "delete from public.dias_inhabiles where fecha > current_date"],
   ];
 
   it.each(COMPUERTAS)("sin «%s» no enciende y no cambia nada", async (nombre, romper) => {
@@ -135,7 +147,87 @@ describe.skipIf(!ACTIVA)("0036_activar.sql", () => {
       await c.query(
         `insert into public.terminos_versiones (version, texto, sha256, incluye_pena_l2, publicado_en)
          values ('999.1', $1, encode(extensions.digest('x', 'sha256'), 'hex'), true, now() + interval '1 second')`,
-        ["Consulta el [Aviso de privacidad](/legal/privacidad) y la cláusula [1]."],
+        [
+          "Consulta el [Aviso de privacidad](/legal/privacidad) y la cláusula [1]. " +
+            "Aviso de privacidad, versión del 15 de enero de 2027.",
+        ],
+      );
+      expect(await errorSql(c, ACTIVAR)).toBeNull();
+      expect(await estaActiva(c)).toBe(true);
+    });
+  });
+
+  // B6 T7: la compuerta del aviso es la función de la 0050; sin ella lo dice, y lo demás se revisa igual.
+  it("sin la 0050 no enciende: aviso_privacidad pide aplicarla", async () => {
+    await enTransaccion(async (c) => {
+      await prepararCompuertas(c);
+      await c.query("drop function public.pendientes_aviso_privacidad(boolean)");
+      const antes = await huella(c);
+      expect(await errorSql(c, ACTIVAR)).toBe("ENCENDIDO_BLOQUEADO: aviso_privacidad: falta aplicar la migración 0050");
+      expect(await huella(c)).toEqual(antes);
+    });
+  });
+
+  it("aviso con otra fecha, con corchetes o con copias de seguridad no enciende", async () => {
+    for (const [aviso, falta] of [
+      ["Vigente desde el 16 de enero de 2027", "aviso_privacidad: debe decir «Vigente desde el 15 de enero de 2027»"],
+      ["Vigente desde el 15 de enero de 2027. [NOMBRE COMERCIAL]", "aviso_privacidad: tiene texto entre corchetes del borrador: [NOMBRE COMERCIAL]"],
+      ["Vigente desde el 15 de enero de 2027. Copias de seguridad: cifradas.", "aviso_privacidad: menciona copias de seguridad"],
+    ]) {
+      await enTransaccion(async (c) => {
+        await prepararCompuertas(c);
+        await c.query(
+          "update public.configuracion set valor = jsonb_build_object('contenido', $1::text) where clave = 'legal_aviso_privacidad'",
+          [aviso],
+        );
+        const error = await errorSql(c, ACTIVAR);
+        expect(error ?? "", aviso).toMatch(/^ENCENDIDO_BLOQUEADO: /);
+        const faltas = error!.replace(/^ENCENDIDO_BLOQUEADO: /, "").split(" · ");
+        expect(faltas, aviso).toHaveLength(1);
+        expect(faltas[0].startsWith(falta), faltas[0]).toBe(true);
+        expect(await estaActiva(c)).toBe(false);
+      });
+    }
+  });
+
+  // D/H05: el número se compara por sus últimos 10 dígitos (el WhatsApp lleva la lada 52 para wa.me)
+  // y el correo sin mayúsculas.
+  it("contacto_proveedor: el WhatsApp debe ser el teléfono del proveedor, con o sin lada y espacios", async () => {
+    await enTransaccion(async (c) => {
+      await prepararCompuertas(c);
+      const contacto = (v: Record<string, string>) =>
+        c.query("update public.configuracion set valor = valor || $1::jsonb where clave = 'contacto'", [
+          JSON.stringify(v),
+        ]);
+      await contacto({ whatsapp: "+52 744 111 2222" });
+      const error = await errorSql(c, ACTIVAR);
+      expect(error ?? "").toMatch(/^ENCENDIDO_BLOQUEADO: contacto_proveedor: .*WhatsApp/);
+      expect(error).not.toContain(" · ");
+      expect(error).not.toMatch(/correo/);
+
+      await contacto({ whatsapp: "+52 1 (744) 000-0000", email: "QA-Tienda@Saskesita.test" });
+      expect(await errorSql(c, ACTIVAR)).toBeNull();
+      expect(await estaActiva(c)).toBe(true);
+    });
+  });
+
+  // B7 T9 (M12): cuentan los oficiales (fijo); un día propio de la administradora (agregar_dia_inhabil)
+  // no carga el año. Con los oficiales hasta 179 días no enciende; hasta 181, sí.
+  it("festivos: solo cuentan los oficiales y bastan 180 días", async () => {
+    await enTransaccion(async (c) => {
+      await prepararCompuertas(c);
+      await c.query("delete from public.dias_inhabiles where fecha > current_date");
+      await c.query(
+        `insert into public.dias_inhabiles (fecha, motivo, fijo)
+         values (current_date + 179, 'Oficial de prueba (B7 T9)', true),
+                (current_date + 400, 'Vacaciones de prueba (B7 T9)', false)`,
+      );
+      expect(await errorSql(c, ACTIVAR)).toBe(
+        "ENCENDIDO_BLOQUEADO: festivos: carga los días inhábiles del año siguiente (public.dias_inhabiles)",
+      );
+      expect(await estaActiva(c)).toBe(false);
+      await c.query(
+        "insert into public.dias_inhabiles (fecha, motivo, fijo) values (current_date + 181, 'Oficial de prueba (B7 T9)', true)",
       );
       expect(await errorSql(c, ACTIVAR)).toBeNull();
       expect(await estaActiva(c)).toBe(true);
@@ -151,6 +243,16 @@ describe.skipIf(!ACTIVA)("0036_activar.sql", () => {
       await c.query("update public.productos set fecha_estimada_llegada = null where id = $1", [preventa.productoId]);
       const error = await errorSql(c, ACTIVAR);
       expect(error ?? "").toMatch(/^ENCENDIDO_BLOQUEADO: preventas_sin_fecha: 1 /);
+      expect(await estaActiva(c)).toBe(false);
+    });
+  });
+
+  it("productos activos sin país no encienden (productos_sin_pais, A/H13)", async () => {
+    await enTransaccion(async (c) => {
+      await prepararCompuertas(c);
+      await c.query("update public.productos set pais_origen = null where id = $1", [preventa.productoId]);
+      const error = await errorSql(c, ACTIVAR);
+      expect(error ?? "").toMatch(/^ENCENDIDO_BLOQUEADO: .*productos_sin_pais: 1 /);
       expect(await estaActiva(c)).toBe(false);
     });
   });

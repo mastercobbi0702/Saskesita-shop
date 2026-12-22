@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
+import { updateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
@@ -16,7 +16,7 @@ import { LONGITUD_MAX_CONTENIDO_LEGAL } from "@/lib/legales/formato";
 import { capturarError } from "@/lib/observabilidad";
 import { validarPortada } from "@/lib/portada/marquesina";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
-import { esClabeValida, normalizarClabe } from "@/lib/validacion";
+import { esClabeValida, esCorreoValido, normalizarClabe } from "@/lib/validacion";
 import type { Json } from "@/types/supabase";
 import { leerCompuertasMercadoPago } from "./configuracion-fase3";
 import { avisarDespues, fallo, resolverRpc, type ResultadoPanel } from "./resultado-panel";
@@ -163,11 +163,24 @@ function validarValorConfig(
           error: "Facebook e Instagram deben ser texto (URL).",
         };
       }
+      // B7-bis T7 (P16/5): el pie, /contacto y los botones arman `mailto:` y `wa.me` con esto; mal
+      // escritos quedaban enlaces muertos. Vacíos se aceptan: la tienda web solo oculta el dato.
+      const email = valor.email.trim();
+      const whatsapp = valor.whatsapp.trim();
+      if (email && !esCorreoValido(email)) {
+        return { ok: false, error: "El correo no es válido: escríbelo completo, como nombre@dominio.com." };
+      }
+      // wa.me necesita la lada del país: 52 (o 521, el 1 de celular) y los 10 dígitos, que en México
+      // no empiezan con 0 ni con 1. Es la regla de telefonoMx (validacion.ts) y crear_pedido (0046),
+      // pero aquí la lada es obligatoria.
+      if (whatsapp && !(/^[\d\s+().-]+$/.test(whatsapp) && /^521?[2-9]\d{9}$/.test(whatsapp.replace(/\D/g, "")))) {
+        return { ok: false, error: "Escribe el WhatsApp con la lada de México: +52 y los 10 dígitos." };
+      }
       return {
         ok: true,
         valor: {
-          whatsapp: valor.whatsapp,
-          email: valor.email,
+          whatsapp,
+          email,
           ciudad: valor.ciudad,
           facebook: typeof valor.facebook === "string" ? valor.facebook : "",
           instagram: typeof valor.instagram === "string" ? valor.instagram : "",
@@ -202,6 +215,17 @@ function validarValorConfig(
           ok: false,
           error: `El contenido supera el máximo de ${LONGITUD_MAX_CONTENIDO_LEGAL.toLocaleString("es-MX")} caracteres.`,
         };
+      }
+      // B6 T7 (D11): guardar el Aviso de privacidad es publicarlo, así que no se publica
+      // con los corchetes del borrador; mismo mensaje que publicarTerminosAction.
+      if (clave === "legal_aviso_privacidad") {
+        const pendientes = pendientesDelBorrador(contenido);
+        if (pendientes.length > 0) {
+          return {
+            ok: false,
+            error: `Antes de publicar, llena o borra lo que está entre corchetes: ${pendientes.slice(0, 5).join(" · ")}`,
+          };
+        }
       }
       return { ok: true, valor: { contenido } };
     }
@@ -285,14 +309,14 @@ async function escribirClave(supabase: Cliente, clave: string, valor: unknown): 
 
   // La config (envío, datos bancarios, contacto, proveedor…) está cacheada con
   // el tag "config"; los documentos legales, con "legales".
-  revalidateTag("config", "max");
-  if (clave.startsWith("legal_")) revalidateTag("legales", "max");
+  updateTag("config");
+  if (clave.startsWith("legal_")) updateTag("legales");
   // Fase 6: la marquesina se cachea aparte (obtenerMarquesina).
-  if (clave === "portada") revalidateTag("portada", "max");
+  if (clave === "portada") updateTag("portada");
   // S6-4: cambia qué listan el catálogo y la búsqueda (fase 7b).
   if (clave === "mostrar_agotados") {
-    revalidateTag("productos", "max");
-    revalidateTag("catalogo", "max");
+    updateTag("productos");
+    updateTag("catalogo");
   }
   return { ok: true };
 }
@@ -413,8 +437,8 @@ export async function publicarTerminosAction(e: {
   );
   if (r.ok) {
     // /legal/terminos (3h) y la versión vigente de obtener_config_publica.
-    revalidateTag("legales", "max");
-    revalidateTag("config", "max");
+    updateTag("legales");
+    updateTag("config");
   }
   return r;
 }

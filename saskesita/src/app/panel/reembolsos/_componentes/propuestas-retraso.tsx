@@ -27,7 +27,8 @@ export function ConfirmarPropuestas({ formId }: { formId: string }) {
       className="mb-5 flex flex-wrap items-center gap-3 rounded-md border border-linea bg-white px-5 py-4"
     >
       <p className="flex-1 text-sm text-gris">
-        Marca las propuestas que quieres ofrecer ya. Las que no confirmes ni descartes salen solas a los 3 días hábiles.
+        Marca las propuestas que quieres ofrecer ya. Las demás salen solas a los 3 días hábiles, salvo que antes
+        registres la llegada de la pieza.
       </p>
       <button type="submit" disabled={pendiente} className={CLASES.primario}>
         Confirmar las seleccionadas

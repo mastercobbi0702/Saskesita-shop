@@ -1,7 +1,13 @@
 import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
-import { cargarRondas } from "@/lib/datos/comprobantes-admin";
+import {
+  cargarRondas,
+  pedidosConExistenciaFuera,
+  pedidosConPreventaCaida,
+  reembolsosPorAnular,
+} from "@/lib/datos/comprobantes-admin";
 import { numerosConMismoArchivo } from "@/lib/datos/revision-rapida";
+import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { AvisoTrasRecarga } from "../../_componentes/aviso-tras-recarga";
 import { AccionesRonda } from "../_componentes/acciones-ronda";
@@ -67,6 +73,12 @@ export default async function RevisionRapida({
   }
 
   const numeros = fila.mismo_sha_otro_pedido ? await numerosConMismoArchivo(sb, fila) : [];
+  // B4-bis T15: el reembolso «por transferir» que aprobar anularía (cliente de servicio: ya pasó requiereRol).
+  const porAnular = await reembolsosPorAnular(crearClienteAdmin(), [fila.pago_id]);
+  // B4-bis T18b: con lo de existencia fuera, «registrar y compensar» no aplica.
+  const conExistenciaFuera = await pedidosConExistenciaFuera(crearClienteAdmin(), [fila.pedido_id]);
+  // B7-ter T1 (D-d): el saldo de una preventa que venció, con el pedido vivo con lo de existencia.
+  const conPreventaCaida = await pedidosConPreventaCaida(crearClienteAdmin(), [fila.pedido_id]);
   const siguiente = i + 1 < carga.filas.length ? `?${pedidoId ? `pedido=${pedidoId}&` : ""}i=${i + 1}` : null;
 
   return (
@@ -88,6 +100,10 @@ export default async function RevisionRapida({
             esAdministradora={admin.rol === "administradora"}
             motivoNoReactivable={null}
             avisoTrasRecarga
+            reembolsoPorAnular={porAnular.get(fila.pago_id)}
+            existenciaFuera={conExistenciaFuera.has(fila.pedido_id)}
+            saldoCaido={fila.concepto === "saldo" && conPreventaCaida.has(fila.pedido_id)}
+            adelantadoEnSaldo={conPreventaCaida.get(fila.pedido_id) === true}
           />
         </TarjetaRonda>
       </ul>

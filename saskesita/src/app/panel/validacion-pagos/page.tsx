@@ -9,10 +9,14 @@ import {
   PESTANAS,
   pestanaDe,
   POR_PAGINA_COMPROBANTES,
+  pedidosConExistenciaFuera,
+  pedidosConPreventaCaida,
+  reembolsosPorAnular,
   type Carga,
   type Pestana,
 } from "@/lib/datos/comprobantes-admin";
 import { motivoNoReactivable } from "@/lib/comprobantes/revision";
+import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { EncabezadoPanel } from "../_componentes/etiquetas";
 import { AccionesEsperando } from "./_componentes/acciones-esperando";
@@ -148,6 +152,18 @@ export default async function PaginaComprobantes({
   } else {
     const c = await cargarRondas(supabase, pestana, pagina, pedidoId);
     total = c.ok ? c.total : null;
+    // B4-bis T15: el reembolso «por transferir» que aprobar anularía (cliente de servicio: ya pasó requiereRol).
+    const porAnular = await reembolsosPorAnular(crearClienteAdmin(), c.ok ? c.filas.map((f) => f.pago_id) : []);
+    // B4-bis T18b: con lo de existencia fuera, «registrar y compensar» no aplica (solo cuenta en «Por revisar»).
+    const conExistenciaFuera =
+      pestana === "por-revisar"
+        ? await pedidosConExistenciaFuera(crearClienteAdmin(), c.ok ? c.filas.map((f) => f.pedido_id) : [])
+        : new Set<string>();
+    // B7-ter T1 (D-d): el saldo de una preventa que venció, con el pedido vivo con lo de existencia.
+    const conPreventaCaida =
+      pestana === "por-revisar"
+        ? await pedidosConPreventaCaida(crearClienteAdmin(), c.ok ? c.filas.map((f) => f.pedido_id) : [])
+        : new Map<string, boolean>();
     lista = (
       <Resultado carga={c} vacio={VACIO[pestana]}>
         {(filas) => (
@@ -159,6 +175,10 @@ export default async function PaginaComprobantes({
                   tardio={pestana === "tardios"}
                   esAdministradora={esAdministradora}
                   motivoNoReactivable={pestana === "tardios" ? motivoNoReactivable(f) : null}
+                  reembolsoPorAnular={porAnular.get(f.pago_id)}
+                  existenciaFuera={conExistenciaFuera.has(f.pedido_id)}
+                  saldoCaido={f.concepto === "saldo" && conPreventaCaida.has(f.pedido_id)}
+                  adelantadoEnSaldo={conPreventaCaida.get(f.pedido_id) === true}
                 />
               </TarjetaRonda>
             ))}

@@ -6,7 +6,8 @@ import { listaTarifas, type DatosLegales } from "@/lib/legales/textos-checkout";
 export const LIQUIDAR_DIAS = 7;
 export const GRACIA_DIAS = 3;
 
-const SITIO = process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesitashop.com.mx";
+/** URL pública de la tienda web; también la usa el ticket de «Mi pedido» (B2 T10). */
+export const SITIO = process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesitashop.com.mx";
 
 /** Domicilio del proveedor (A.5) en una línea: «Calle 1, Colonia, C.P. 39300, Municipio, Estado». */
 export function domicilioEnUnaLinea(d: {

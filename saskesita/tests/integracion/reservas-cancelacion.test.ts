@@ -31,7 +31,7 @@ import {
   limpiarTodo,
   payloadPedido,
 } from "../helpers/siembra";
-import { conComprobante, rechazoDeLegado, rpcComoPersonal } from "../helpers/pedido-confiable";
+import { conComprobante, rechazoDeLegado, rpcComoPersonal, vencerHastaCancelar } from "../helpers/pedido-confiable";
 import { envejecerPedido, rondaDe } from "../helpers/pedido-y-pago";
 
 const HAY_DB = credencialesPresentes();
@@ -180,8 +180,7 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
     const hace = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
     await DB.from("pedidos").update({ creado_en: hace }).eq("id", rechazado.id);
 
-    const lib = await DB.rpc("liberar_reservas_vencidas");
-    expect(lib.error, lib.error?.message).toBeNull();
+    await vencerHastaCancelar(rechazado.id);
 
     const { data: ped } = await DB.from("pedidos")
       .select("estado")
@@ -209,10 +208,10 @@ describe.skipIf(!HAY_DB)("Reservas: cancelar y vencer sin liberar de más (0033)
     // 0036: el plazo nuevo vive en el pago; 49 h después ya pasó.
     await envejecerPedido(rechazado.id, 49);
 
-    for (let i = 0; i < 2; i++) {
-      const lib = await DB.rpc("liberar_reservas_vencidas");
-      expect(lib.error, lib.error?.message).toBeNull();
-    }
+    // Hasta que se cancele y una vez más: la segunda vuelta ya no libera nada.
+    await vencerHastaCancelar(rechazado.id);
+    const lib = await DB.rpc("liberar_reservas_vencidas");
+    expect(lib.error, lib.error?.message).toBeNull();
 
     const { data: ped } = await DB.from("pedidos")
       .select("estado")

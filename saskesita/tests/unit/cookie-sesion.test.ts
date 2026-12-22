@@ -46,16 +46,26 @@ describe("Unit · obtenerMiSaldoDisponible", () => {
     expect(estado.createClient).not.toHaveBeenCalled();
   });
 
-  it("con cookie de sesión suma los saldos disponibles", async () => {
+  it("con cookie de sesión suma los saldos vigentes", async () => {
     estado.nombres = ["sb-abc123-auth-token"];
+    // Primero busca la ficha de la usuaria (B1 T2), luego suma sus saldos
+    // vigentes (B2 T4: disponible, con monto y sin vencer).
+    const vigentes = [
+      { monto: "10.5", estado: "disponible", expira_en: null },
+      { monto: 5, estado: "disponible", expira_en: "2999-12-31" },
+    ];
     estado.createClient.mockResolvedValue({
-      from: () => ({
+      auth: { getUser: async () => ({ data: { user: { id: "u1" } } }) },
+      from: (tabla: string) => ({
         select: () => ({
-          eq: async () => ({ data: [{ monto: "10.5" }, { monto: 5 }] }),
+          eq: () =>
+            tabla === "clientes"
+              ? { maybeSingle: async () => ({ data: { id: "c1" }, error: null }) }
+              : { eq: () => ({ gt: () => ({ or: async () => ({ data: vigentes }) }) }) },
         }),
       }),
     });
     expect(await obtenerMiSaldoDisponible()).toBe(15.5);
-    expect(estado.createClient).toHaveBeenCalledTimes(1);
+    expect(estado.createClient).toHaveBeenCalled();
   });
 });

@@ -25,6 +25,7 @@ import {
   type PedidoConToken,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
+import { CAUSA_PRUEBA } from "../helpers/compensaciones";
 
 const HAY_DB = credencialesPresentes();
 const DB = admin();
@@ -126,7 +127,7 @@ describe.skipIf(!HAY_DB)("Carrera: subida contra cancelación (20 repeticiones)"
         }),
         jefa.sb.rpc("cancelar_pedido_panel", {
           p_pedido_id: p.id,
-          p_motivo: "Carrera de prueba contra la subida",
+          p_motivo: CAUSA_PRUEBA,
         }),
       ]);
       expect(reg.error, reg.error?.message).toBeNull();

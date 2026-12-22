@@ -6,12 +6,13 @@ import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
 /**
  * Rendimiento con foto real en el HTML (Sección 6 · E4/E6). Los productos del
- * seed no tienen foto, así que se siembra uno. La URL usa el patrón permitido
- * en next.config (remotePatterns); la foto no necesita existir: se mira el
- * HTML, el srcset y el ancho que elige el navegador.
+ * seed no tienen foto, así que se siembra uno. La foto es un sticker de
+ * `public/`: la sirve el mismo servidor local y /_next/image la optimiza sin
+ * salir a internet. Antes apuntaba al Storage público de producción, y el
+ * optimizador pedía allá una foto que no existe (400). Se mira el HTML, el
+ * srcset y el ancho que elige el navegador.
  */
-const FOTO =
-  "https://hnhregqfoosabkworvgt.supabase.co/storage/v1/object/public/productos/qa-rendimiento.jpg";
+const FOTO = "/stickers/saskesita-04.png";
 
 test.describe("Rendimiento · ficha y tarjetas con foto (siembra)", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
@@ -43,7 +44,7 @@ test.describe("Rendimiento · ficha y tarjetas con foto (siembra)", () => {
     // y además precarga la foto con un <link> en el <head>: se busca el <img>.
     const foto = /<img\b[^>]*fetchpriority="high"[^>]*>/i.exec(html);
     expect(foto, "no hay <img> con fetchPriority=high").not.toBeNull();
-    expect(foto![0]).toContain("qa-rendimiento.jpg");
+    expect(foto![0]).toContain("saskesita-04.png");
     expect(foto!.index).toBeLessThan(40_000);
   });
 
@@ -64,13 +65,33 @@ test.describe("Rendimiento · ficha y tarjetas con foto (siembra)", () => {
           .getByRole("main")
           .locator('img[src*="/_next/image"]')
           .first();
-        await expect
-          .poll(() =>
-            foto.evaluate((img: HTMLImageElement) =>
-              new URL(img.currentSrc, location.href).searchParams.get("w"),
-            ),
-          )
-          .toBe(ancho);
+        await expect(foto).toBeVisible();
+        // No se lee el currentSrc de la tarjeta: Chromium emulando un celular a
+        // veces precarga antes el candidato de escritorio (268px → 640w/828w) y,
+        // si esa respuesta ya está en caché cuando la <img> elige, se queda con
+        // ella. Con la foto de producción eso no pasaba porque daba 400 y nunca
+        // quedaba en caché. Para medir solo lo que deciden srcset + sizes con el
+        // viewport real, se copian a una <img> nueva con URLs `about:blank#<ancho>`,
+        // que nunca están en caché (data: no sirve: Chromium no lo elige bien).
+        const elegido = await foto.evaluate(async (img: HTMLImageElement) => {
+          const prueba = new Image();
+          prueba.sizes = img.sizes;
+          prueba.srcset = img.srcset
+            .split(",")
+            .map((candidato) => {
+              const [url, descriptor] = candidato.trim().split(/\s+/);
+              return `about:blank#${new URL(url, location.href).searchParams.get("w")} ${descriptor}`;
+            })
+            .join(", ");
+          prueba.alt = "";
+          prueba.style.position = "absolute";
+          document.body.append(prueba);
+          await new Promise((listo) => setTimeout(listo, 0));
+          const w = new URL(prueba.currentSrc).hash.slice(1);
+          prueba.remove();
+          return w;
+        });
+        expect(elegido).toBe(ancho);
       });
     });
   }
