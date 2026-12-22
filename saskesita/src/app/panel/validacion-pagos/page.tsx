@@ -10,6 +10,7 @@ import {
   pestanaDe,
   POR_PAGINA_COMPROBANTES,
   pedidosConExistenciaFuera,
+  pedidosConPreventaCaida,
   reembolsosPorAnular,
   type Carga,
   type Pestana,
@@ -158,6 +159,11 @@ export default async function PaginaComprobantes({
       pestana === "por-revisar"
         ? await pedidosConExistenciaFuera(crearClienteAdmin(), c.ok ? c.filas.map((f) => f.pedido_id) : [])
         : new Set<string>();
+    // B7-ter T1 (D-d): el saldo de una preventa que venció, con el pedido vivo con lo de existencia.
+    const conPreventaCaida =
+      pestana === "por-revisar"
+        ? await pedidosConPreventaCaida(crearClienteAdmin(), c.ok ? c.filas.map((f) => f.pedido_id) : [])
+        : new Set<string>();
     lista = (
       <Resultado carga={c} vacio={VACIO[pestana]}>
         {(filas) => (
@@ -171,6 +177,7 @@ export default async function PaginaComprobantes({
                   motivoNoReactivable={pestana === "tardios" ? motivoNoReactivable(f) : null}
                   reembolsoPorAnular={porAnular.get(f.pago_id)}
                   existenciaFuera={conExistenciaFuera.has(f.pedido_id)}
+                  saldoCaido={f.concepto === "saldo" && conPreventaCaida.has(f.pedido_id)}
                 />
               </TarjetaRonda>
             ))}

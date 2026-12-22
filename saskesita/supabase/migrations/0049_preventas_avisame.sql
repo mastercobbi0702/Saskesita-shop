@@ -50,6 +50,13 @@
 --   invitada que elige saldo a favor por WhatsApp le sale su correo (_aplicar_eleccion); «Mi pedido»
 --   recibe la compensación de la devolución (_mi_pedido_cancelacion); «Ventas por mes» descuenta el
 --   cupón y cuenta solo lo vendido (ventas_por_mes, redefinida desde la 0042).
+-- - B7-ter T1 (T&C 6.9): _revertir_pena_preventa y dar_plazo_nuevo_preventa leen la regla aplicada
+--   de _regla_vencida_aplicada (0047), no del aviso que se purga a los 180 días (1); el saldo de una
+--   preventa vencida en un mixto que sigue vivo con lo de existencia se reabre como tardío y
+--   «Registrar el pago y compensar» (aprobar_revision) lo devuelve sin cancelar el pedido; si entró a
+--   tiempo, sin pena (devuelve también lo adelantado que se retuvo, SIN_PENA_PREVENTA) (D-d); y la
+--   fecha de la constancia de cancelar_pedido_panel no puede ser anterior a la compra
+--   (FECHA_ANTERIOR_AL_PEDIDO, D-a).
 -- Redefine (desde su definición vigente, copiada completa): las que cada
 -- sección diga; la guarda de abajo pide las que el bloque toma de 0036, 0039,
 -- 0040 y 0042. version_esquema() sigue en 36.
@@ -83,6 +90,11 @@ do $$ begin
   -- Guarda de cadena (R2): lo que dejó la 0048.
   if to_regprocedure('public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])') is null then
     raise exception 'Falta la 0048 (registrar_bonificacion_pedido): aplícala antes';
+  end if;
+  -- 0049 (B7-ter T1, 1): la regla aplicada de la preventa vencida (0047 §9) que leen
+  -- _revertir_pena_preventa y dar_plazo_nuevo_preventa.
+  if to_regprocedure('public._regla_vencida_aplicada(uuid)') is null then
+    raise exception 'Falta la 0047 (_regla_vencida_aplicada): aplícala antes';
   end if;
 end $$;
 
@@ -366,6 +378,8 @@ create trigger trg_variantes_avisame
 --   orquestador): lo que llegó en rondas de «monto incompleto» vuelve al pago;
 -- - (B5-bis T15, 1) de las preventas pagadas completas que vendió el vencimiento vuelve solo lo
 --   que de verdad se vendió (sus venta_web), no la cantidad entera.
+-- - (B7-ter T1, 1) la regla aplicada sale de _regla_vencida_aplicada (0047 §9), no del aviso;
+-- - (B7-ter T1, D-d) sin reversa, el pago se reabre como tardío también con el pedido vivo.
 -- La llaman adjuntar_comprobante_panel (0036, con la fecha del estado de cuenta) y
 -- dar_plazo_nuevo_preventa (abajo, con la bandera). Mismos permisos (ninguno).
 create or replace function public._revertir_pena_preventa(p_pago_id uuid, p_fecha_transferencia date)
@@ -398,8 +412,9 @@ begin
   select * into v_p from public.pedidos where id = v_pg.pedido_id for update;
 
   -- ¿Se aplicó la pena? La regla APLICADA queda en el aviso del vencimiento (D5).
-  v_pena := exists (select 1 from public.avisos a
-                     where a.clave_idem = 'vencida:' || v_p.id and a.datos ->> 'regla' = 'retener');
+  -- 0049 (B7-ter T1, 1): sin depender de ese aviso, que mantenimiento_diario borra a los 180 días
+  -- (_regla_vencida_aplicada, 0047 §9).
+  v_pena := public._regla_vencida_aplicada(v_p.id) = 'retener';
   v_limite := ((v_pg.vence_en + make_interval(days => public._plazo('gracia_liquidar_dias')::int))
                at time zone 'America/Mexico_City')::date;
 
@@ -419,7 +434,12 @@ begin
     -- dueña devuelve lo transferido con «Registrar y compensar» (pago_tardio, A.5).
     -- 0049: con la bandera del plazo nuevo no se reabre como tardío (dar_plazo_nuevo_preventa
     -- devuelve entonces lo adelantado).
-    if v_p.estado = 'cancelado' and not v_sin_pena then
+    -- 0049 (B7-ter T1, D-d; T&C 6.9): también con el pedido vivo (un mixto que sigue con lo de
+    -- existencia: Logística ya usó el envío original o lo está preparando). Antes el pago seguía
+    -- cerrado y el saldo que la clienta sí transfirió no se podía registrar ni devolver. Ahora entra
+    -- como tardío y aprobar_revision («Registrar el pago y compensar») lo devuelve sin tocar el
+    -- pedido; si fue a tiempo, además quita la pena (devuelve todo lo adelantado por la preventa).
+    if not v_sin_pena then  -- 0049 (B7-ter T1, D-d): era «v_p.estado = 'cancelado' and not v_sin_pena»
       update public.pagos set cerrado_en = null, cerrado_motivo = null where id = p_pago_id;
       return jsonb_build_object('ok', true, 'revertida', false, 'resultado', 'tardio');
     end if;
@@ -798,8 +818,10 @@ begin
     end if;
   elsif v_tardio or (v_pg.estado = 'pendiente' and v_pg.cerrado_motivo in ('preventa_vencida', 'mixto_vencido')) then
     -- B · Después de la pena: solo si se retuvo (la regla aplicada vive en el aviso, D5 de 0036).
-    if not exists (select 1 from public.avisos a
-                    where a.clave_idem = 'vencida:' || p_pedido_id and a.datos ->> 'regla' = 'retener') then
+    -- 0049 (B7-ter T1, 1): sin depender de ese aviso, que mantenimiento_diario borra a los 180 días
+    -- (_regla_vencida_aplicada, 0047 §9): la caja «Cancelamos tu preventa» promete el plazo nuevo sin
+    -- fecha de fin.
+    if public._regla_vencida_aplicada(p_pedido_id) <> 'retener' then
       raise exception 'SIN_PENA';
     end if;
     if exists (select 1 from public.auditoria_pedidos a
@@ -1918,6 +1940,9 @@ declare
   v_dp        numeric;           -- 0049 (T12, 6; revisión)
   v_ds        numeric;           -- 0049 (T12, 6; revisión)
   v_marca     jsonb;             -- 0049 (T14, 2)
+  v_caida     boolean := false;  -- 0049 (B7-ter T1, D-d)
+  v_limite    date;              -- 0049 (B7-ter T1, D-d)
+  v_ret       numeric;           -- 0049 (B7-ter T1, D-d)
 begin
   if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
   -- 0047: la fecha futura ya no es MOTIVO_INVALIDO: la revisa FECHA_TRANSFERENCIA_INVALIDA (abajo).
@@ -1996,8 +2021,18 @@ begin
   -- 0048 (T18b): las salidas que sí existen: aprobar el pago («surtir») y devolver la preventa con la
   -- revocación cuando se reciba (marcar_devolucion_recibida), o rechazar la ronda antes de que la
   -- clienta cancele.
+  -- 0049 (B7-ter T1, D-d; T&C 6.9): el saldo de una preventa que venció en un mixto que sigue vivo con
+  -- lo de existencia (_revertir_pena_preventa lo reabrió como tardío): ya no hay preventa que surtir.
+  -- «Registrar el pago y compensar» lo registra y lo devuelve sin tocar el pedido (abajo).
+  v_caida := v_abierto and v_pago.concepto = 'saldo'
+             and exists (select 1 from public.pedido_items i
+                          where i.pedido_id = v_ped.id and i.es_preventa and i.cancelacion_causa = 'no_liquidado')
+             and not exists (select 1 from public.pedido_items i
+                              where i.pedido_id = v_ped.id and i.es_preventa and i.cancelado_en is null);
+  if v_caida and p_modo = 'surtir' then raise exception 'PEDIDO_ESTADO_NO_VALIDABLE'; end if;
   if p_modo = 'registrar_y_compensar' and v_abierto
      and not v_solo_prev  -- 0049 (T12, 6)
+     and not v_caida      -- 0049 (B7-ter T1, D-d)
      and (v_ped.estado in ('enviado', 'en_reparto', 'entregado')
           or (v_ped.existencia_enviada_en is not null
               and exists (select 1 from public.pedido_items i
@@ -2073,6 +2108,65 @@ begin
         now() + interval '7 days');
       return jsonb_build_object('ok', true, 'modo', p_modo, 'solo_preventa', true,
                                 'compensacion_id', v_comp, 'causa', 'revocacion');
+    end if;
+    -- 0049 (B7-ter T1, D-d; T&C 6.9 y el correo preventa_vencida: «Si ya habías transferido tu saldo
+    -- antes del … escríbenos con él y lo revisamos»): el pedido sigue con lo de existencia; se aprueba
+    -- sin surtir (trg_pagos_sincroniza_comprobantes acepta la ronda) y se devuelve lo que llegó (menos lo
+    -- que ya se le ofreció de él). Si la transferencia fue a tiempo (la misma fecha límite de
+    -- _revertir_pena_preventa: el vencimiento más los días de gracia), no hay pena: una sola
+    -- compensación «no_liquidado» con todo lo adelantado por la preventa (lo retenido del anticipo más
+    -- el saldo) y el correo «sin pena», como dar_plazo_nuevo_preventa; queda en la bitácora
+    -- (SIN_PENA_PREVENTA). Si fue tarde, solo el saldo, como pago tardío.
+    if v_caida then
+      update public.pagos set estado = 'aprobado' where id = p_pago_id;
+      v_limite := ((v_pago.vence_en + make_interval(days => public._plazo('gracia_liquidar_dias')::int))
+                   at time zone 'America/Mexico_City')::date;
+      select coalesce(sum(k.monto_de_pago + k.monto_de_saldo), 0) into v_ofrecido
+        from public.compensaciones k
+       where k.pedido_id = v_ped.id and k.pago_id = p_pago_id and k.causa = 'pago_incompleto'
+         and k.estado not in ('cancelada', 'sin_efecto', 'propuesta');
+      v_sobra := greatest(v_recibido - v_ofrecido, 0);
+      v_causa := 'pago_tardio';
+      if v_fecha <= v_limite then
+        v_causa := 'no_liquidado';
+        -- Lo retenido: el mismo cálculo que dar_plazo_nuevo_preventa (sin pena, D3).
+        select greatest(coalesce(sum(i.anticipo_monto), 0)
+                        - coalesce((select sum(k.monto_de_pago + k.monto_de_saldo)
+                                      from public.compensaciones k
+                                     where k.pedido_id = v_ped.id and k.causa = 'no_liquidado'
+                                       and k.estado not in ('cancelada', 'sin_efecto', 'propuesta')), 0), 0)
+          into v_ret
+          from public.pedido_items i
+         where i.pedido_id = v_ped.id and i.es_preventa and i.cancelacion_causa = 'no_liquidado';
+        v_sobra := v_sobra + v_ret;
+      end if;
+      select * into v_b from public._bolsa(v_ped.id);
+      v_dp := least(v_sobra, v_b.bp);
+      v_ds := least(v_sobra - v_dp, v_b.bs);
+      if v_dp + v_ds > 0 then
+        v_comp := public._crear_compensacion(v_ped.id, v_causa, array['reembolso', 'credito'], v_dp, v_ds,
+                    case when v_causa = 'pago_tardio' then p_pago_id end, null, 'esperando_eleccion',
+                    case when v_causa = 'no_liquidado'
+                         then 'Sin pena (cláusula 6.9): la transferencia del saldo fue a tiempo' end);
+        perform public._encolar_aviso(v_ped.id, 'compensacion_ofrecida', 'clienta',
+          jsonb_strip_nulls(jsonb_build_object('compensacion_id', v_comp,
+                                               'sin_pena', case when v_causa = 'no_liquidado' then true end)),
+          'comp_of:' || v_comp, now() + interval '7 days');
+      end if;
+      -- Con las dos reglas: «Mi pedido» dice «sin pena» (con «saldo a favor», si no, diría que lo
+      -- adelantado está en su saldo a favor con el monto de esta compensación).
+      if v_causa = 'no_liquidado'
+         and not exists (select 1 from public.auditoria_pedidos a
+                          where a.tabla = 'pagos' and a.registro_id = p_pago_id
+                            and a.accion = 'SIN_PENA_PREVENTA') then
+        insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+        values ('pagos', p_pago_id, 'SIN_PENA_PREVENTA',
+                jsonb_build_object('tardio', true),
+                jsonb_build_object('causa', 'saldo_a_tiempo', 'nota', 'Transferencia del ' || v_fecha,
+                                   'compensacion_id', v_comp, 'monto', v_dp + v_ds, 'motivo', 'sin_reversa'));
+      end if;
+      return jsonb_build_object('ok', true, 'modo', p_modo, 'compensacion_id', v_comp, 'causa', v_causa,
+                                'sin_pena', v_causa = 'no_liquidado');
     end if;
     if v_abierto then
       -- T18: se cae todo mientras el pago sigue pendiente, para que
@@ -2924,7 +3018,8 @@ begin
    where pedido_id = p_pedido_id and estado = 'pendiente'
    order by id for update;
   select id, estado, metodo_pago,
-         existencia_enviada_en, existencia_entregada_en  -- 0048 (T10)
+         existencia_enviada_en, existencia_entregada_en,  -- 0048 (T10)
+         creado_en                                        -- 0049 (B7-ter T1, D-a)
     into v_ped
     from public.pedidos where id = p_pedido_id for update;
   if not found then raise exception 'PEDIDO_INEXISTENTE'; end if;
@@ -3016,6 +3111,11 @@ begin
   exception when others then
     v_fecha := null;
   end;
+  -- 0049 (B7-ter T1, D-a): lo que eligió la clienta no puede ser de antes del día de la compra
+  --       (hora del Centro). Sin otro límite más fino: la dueña puede registrar tarde lo que pasó.
+  if v_fecha is not null and v_fecha < (v_ped.creado_en at time zone 'America/Mexico_City')::date then
+    raise exception 'FECHA_ANTERIOR_AL_PEDIDO';
+  end if;
   v_eleccion := coalesce(v_c->>'medio', '') in ('whatsapp', 'correo')
     and v_fecha is not null and v_fecha <= v_hoy
     and v_c->'telefono_coincide' = 'true'::jsonb

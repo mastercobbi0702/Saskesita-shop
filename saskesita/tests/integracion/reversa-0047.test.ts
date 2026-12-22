@@ -3,9 +3,10 @@
  * definición vigente de antes (copia literal de la 0036, con los mismos
  * permisos; _premisa_aviso_pedido es el cuerpo de _premisa_aviso de la 0036,
  * que la 0039 renombró) y la vista v_pagos_esperando a la de la 0036. Quita lo
- * que la 0047 creó: _pago_sin_subida, registrar_clienta_escribio, la columna
- * pagos.clienta_escribio_en y la clave plazos.sin_intentos_espera_horas.
- * Huella: md5 de pg_get_functiondef de las 9 funciones (y sus permisos),
+ * que la 0047 creó: _pago_sin_subida, _regla_vencida_aplicada (B7-ter T1),
+ * registrar_clienta_escribio, la columna pagos.clienta_escribio_en y la clave
+ * plazos.sin_intentos_espera_horas.
+ * Huella: md5 de pg_get_functiondef de las 10 funciones (y sus permisos),
  * pg_get_viewdef de la vista, la columna y la clave. Reversa → H0; 0047 → H1;
  * 0047 otra vez → H1; reversa → H0. La reversa no corre si hay un pago
  * pendiente con la marca «Me escribió a tiempo» ni si la 0048 sigue aplicada
@@ -60,6 +61,7 @@ const REDEFINIDAS = [
 /** Las que la 0047 crea. */
 const NUEVAS = [
   "_pago_sin_subida(uuid)",
+  "_regla_vencida_aplicada(uuid)", // B7-ter T1
   "registrar_clienta_escribio(uuid,timestamp with time zone,text)",
 ];
 const nombreDe = (firma: string) => firma.slice(0, firma.indexOf("("));

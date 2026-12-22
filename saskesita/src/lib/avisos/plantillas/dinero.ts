@@ -57,12 +57,19 @@ const ENVIO_APARTE_NO_SE_COBRA =
 const ENVIO_APARTE_VENCIDO =
   "Te devolvemos lo que ya nos habías transferido para el cargo anterior del envío aparte de tus piezas en existencia, que venció sin completarse. " +
   "El envío que volviste a pedir tiene un cargo nuevo, independiente de esta devolución.";
+/**
+ * B7-ter T1 (D-d, 0049): el saldo de una preventa que venció, transferido tarde. El pedido puede seguir
+ * vivo (un mixto con lo de existencia): lo que se canceló fue la preventa.
+ */
+const SALDO_TARDIO = "Tu pago del saldo llegó después de que se canceló tu preventa.";
 const causa = (c: Compensacion) =>
   c.causa === "pago_incompleto" && c.pago_concepto === "envio_extra"
     ? c.pago_cerrado_motivo === "envio_extra_vencido"
       ? ENVIO_APARTE_VENCIDO
       : ENVIO_APARTE_NO_SE_COBRA
-    : CAUSA[c.causa];
+    : c.causa === "pago_tardio" && c.pago_concepto === "saldo"
+      ? SALDO_TARDIO
+      : CAUSA[c.causa];
 /**
  * B4 T9 (C/H5; T&C 9.4 y 13.2, D8): por qué se da la bonificación (`datos.supuesto`, 0048 §5.3). El
  * recordatorio de los 7 y 21 días solo trae `compensacion_id`: B4-bis T17 lo toma del supuesto de la

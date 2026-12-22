@@ -436,7 +436,6 @@ export default async function PaginaPedidoDetalle({
                     pagoId={saldoVencido.pagoId}
                     pedidoId={pedido.id}
                     pideFecha={saldoVencido.pideFecha}
-                    fechaHasta={saldoVencido.fechaHasta}
                   />
                 ) : null}
               </div>

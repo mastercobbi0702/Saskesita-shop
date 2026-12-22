@@ -6,7 +6,6 @@ import {
   loViEnMiBancoAction,
   prepararAdjuntoPanelAction,
 } from "@/lib/datos/acciones-revision";
-import { fechaDia } from "@/lib/plazos/formato";
 import { createClient } from "@/lib/supabase/client";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 import { useHoyTienda } from "../../_componentes/ahora-local";
@@ -20,19 +19,17 @@ const ACEPTA = "image/png,image/jpeg,image/webp,application/pdf";
  * shortcut: no reduce imágenes en el navegador como la tienda web; si los adjuntos pesan, reutilizar la reducción de SubirComprobante (3g).
  *
  * B7-bis T5: el saldo que cerró el vencimiento de la preventa (detalle del pedido, casoSaldoVencido) pide
- * la fecha, que decide si se quita la pena (`pideFecha`), y en un mixto vivo no deja una posterior al fin
- * de su gracia (`fechaHasta`): la BD no reabriría el pago. Se revisa antes de subir el archivo.
+ * la fecha, que decide si se quita la pena (`pideFecha`). Se revisa antes de subir el archivo. B7-ter T1
+ * (D-d): ya no hay fecha máxima en un mixto vivo: después de la gracia, la BD lo acepta como tardío.
  */
 export function AdjuntarComprobante({
   pagoId,
   pedidoId,
   pideFecha = false,
-  fechaHasta = null,
 }: {
   pagoId: string;
   pedidoId: string;
   pideFecha?: boolean;
-  fechaHasta?: string | null;
 }) {
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
   const [modo, setModo] = useState<null | "archivo" | "banco">(null);
@@ -54,9 +51,6 @@ export function AdjuntarComprobante({
   /** Lo que falla de la fecha, o null (B7-bis T5). */
   function faltaFecha(): string | null {
     if (pideFecha && !fecha) return "Escribe la fecha de la transferencia: con ella se sabe si entró a tiempo.";
-    if (fechaHasta && fecha > fechaHasta) {
-      return `Esa transferencia entró después del ${fechaDia(fechaHasta)}, fin de su gracia: la pena se queda y este saldo ya no acepta comprobante.`;
-    }
     return null;
   }
 

@@ -3127,7 +3127,7 @@ export type Database = {
           p_pedido_id: string
           p_tipo: string
         }
-        Returns: string
+        Returns: Json
       }
       registrar_eleccion_compensacion: {
         Args: {

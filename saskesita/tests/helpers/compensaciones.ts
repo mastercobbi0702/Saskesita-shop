@@ -31,6 +31,11 @@ export function datos<T = Record<string, unknown>>(r: Respuesta): T {
   return r.data as T;
 }
 
+/** B7-ter T1 (D-b): registrar_devolucion_panel devuelve {devolucion_id, ya_existia}; aquí, el id. */
+export function idDeDevolucion(r: Respuesta): string {
+  return datos<{ devolucion_id: string; ya_existia: boolean }>(r).devolucion_id;
+}
+
 /** Código de error de una RPC, venga como excepción o como {ok:false, error}. */
 export function codigoDe(r: Respuesta): string | undefined {
   return r.error?.message ?? (r.data as { error?: string } | null)?.error ?? undefined;

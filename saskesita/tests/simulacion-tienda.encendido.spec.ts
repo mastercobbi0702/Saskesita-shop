@@ -56,7 +56,7 @@ import {
   cerrarBandeja,
   correoSimulacion,
   estadoDe,
-  horaLocal,
+  horaLocalDe,
   ir,
   llenarCarrito,
   llenarCheckout,
@@ -269,12 +269,15 @@ test.describe("E2E · simulación de punta a punta con la tienda encendida (B7 T
               [p.id],
             )
           )[0].n === 1;
+        // B7-ter T1 (D-a): «la mandó el…» no puede ser de antes de la compra, que fue hace un momento
+        // (paso 1); el minuto en curso del reloj de la BD nunca es futuro ni anterior a la compra.
+        const [{ ahora }] = await consultaPg<{ ahora: Date }>("select date_trunc('minute', now()) as ahora");
         await expect(async () => {
           if (!(await enviada())) {
             const guia = tarjeta.getByLabel("Guía de regreso (opcional)");
             if (!(await guia.isVisible())) await tarjeta.getByText("Registrar que la mandó", { exact: true }).click({ timeout: 2_000 });
             await guia.fill(`${MARCA}-REGRESO`, { timeout: 2_000 });
-            await tarjeta.getByLabel("Fecha y hora en que la entregó a la paquetería").fill(horaLocal(3 * 60_000));
+            await tarjeta.getByLabel("Fecha y hora en que la entregó a la paquetería").fill(horaLocalDe(ahora));
             await tarjeta.getByRole("button", { name: "Guardar envío" }).click({ timeout: 2_000 });
           }
           expect(await enviada()).toBe(true);

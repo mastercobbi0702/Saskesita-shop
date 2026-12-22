@@ -421,7 +421,10 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
     expect(await vivas(p.id, "envio_no_prestado")).toHaveLength(0);
   });
 
-  it("lo de existencia ya salió y vence con pena, pero Logística ya puso otra guía: no se revierte", async () => {
+  // B7-ter T1 (D-d; T&C 6.9): la preventa no vuelve (el envío original ya se usó), pero el saldo que la
+  // clienta transfirió entra como tardío para registrarlo y devolverlo («Registrar el pago y compensar»;
+  // preventa-revertir-pena.test.ts). Antes el pago seguía cerrado y ese dinero no tenía salida.
+  it("lo de existencia ya salió y vence con pena, pero Logística ya puso otra guía: no se revierte; el saldo entra como tardío", async () => {
     const p = await existenciaEnviada();
     expect(await llegaYVence(p, true)).toBe("vencido");
     const pago = (await pagoSaldo(p.id))!.id as string;
@@ -432,9 +435,10 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
       fechaCentro(-2),
     ]);
 
-    expect(r).toBeNull();
-    expect(await pagoSaldo(p.id)).toMatchObject({ cerrado_motivo: "mixto_vencido" });
-    expect((await pedidoDe(p.id)).estado).toBe("enviado");
+    expect(r).toEqual({ ok: true, revertida: false, resultado: "tardio" });
+    expect(await pagoSaldo(p.id)).toMatchObject({ estado: "pendiente", cerrado_en: null, cerrado_motivo: null });
+    expect((await renglonesDe(p))[1].cancelado_en, "la preventa no vuelve").not.toBeNull();
+    expect(await pedidoDe(p.id)).toMatchObject({ estado: "enviado", guia_tracking: "OTRA-GUIA" });
   });
 
   it("lo de existencia no ha salido: la preventa se cae y el pedido sigue en pagado (cancelación y vencimiento)", async () => {

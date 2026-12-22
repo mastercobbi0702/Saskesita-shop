@@ -11,6 +11,7 @@ import {
   codigoCancelacion,
   codigoDe,
   datos,
+  idDeDevolucion,
   entregar,
   enviar,
   pagar,
@@ -148,7 +149,7 @@ describe.skipIf(!HAY_DB)("Devoluciones: solicitud y registro (0036 §E6)", () =>
     const fuera = await enviado();
     for (const p of [dentro, fuera]) await entregar(p.id, "2026-09-14T12:00:00-06:00");
 
-    const id = datos<string>(await registrar(auxiliar, dentro, { avisado: "2026-09-22T23:30:00-06:00" }));
+    const id = idDeDevolucion(await registrar(auxiliar, dentro, { avisado: "2026-09-22T23:30:00-06:00" }));
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     expect(codigoDe(await registrar(auxiliar, fuera, { avisado: "2026-09-23T00:30:00-06:00" }))).toBe(
       "FUERA_DE_PLAZO",
@@ -166,21 +167,31 @@ describe.skipIf(!HAY_DB)("Devoluciones: solicitud y registro (0036 §E6)", () =>
     );
   });
 
-  it("el panel no acepta un aviso futuro y dos clics dan el mismo id", async () => {
+  // B7-ter T1 (D-b): la segunda vez dice que ya existía (el panel lo avisa en vez de recargar).
+  it("el panel no acepta un aviso futuro y dos clics dan el mismo id, la segunda vez con «ya existía»", async () => {
     const p = await enviado();
     const futuro = new Date(Date.now() + 3600_000).toISOString();
     expect(codigoDe(await registrar(jefa, p, { avisado: futuro }))).toBe("AVISO_FUTURO");
     const hace = new Date(Date.now() - 3600_000).toISOString();
-    const a = datos<string>(await registrar(jefa, p, { avisado: hace }));
-    const b = datos<string>(await registrar(jefa, p, { avisado: hace }));
-    expect(b).toBe(a);
+    type Registro = { devolucion_id: string; ya_existia: boolean };
+    const a = datos<Registro>(await registrar(jefa, p, { avisado: hace }));
+    expect(a).toEqual({ devolucion_id: expect.stringMatching(/^[0-9a-f-]{36}$/), ya_existia: false });
+    expect(datos<Registro>(await registrar(jefa, p, { avisado: hace }))).toEqual({ devolucion_id: a.devolucion_id, ya_existia: true });
+    // Una revocación abierta: otra con otra hora (otras piezas) también devuelve la que había.
+    const otra = new Date(Date.now() - 1800_000).toISOString();
+    expect(datos<Registro>(await registrar(jefa, p, { avisado: otra, ids: [p.itemIds[0]] }))).toEqual({
+      devolucion_id: a.devolucion_id,
+      ya_existia: true,
+    });
+    const [{ n }] = await sql<{ n: number }>("select count(*)::int as n from public.devoluciones where pedido_id = $1", [p.id]);
+    expect(n).toBe(1);
   });
 
   it("reclamación por defecto: 15 días para responder y la nota como evidencia", async () => {
     const p = await enviado();
     await entregar(p.id);
     const avisado = new Date(Date.now() - 2 * 86_400_000).toISOString();
-    const id = datos<string>(
+    const id = idDeDevolucion(
       await registrar(jefa, p, { tipo: "defecto", avisado, nota: "Llegó con la caja rota; mandó 3 fotos" }),
     );
     const [d] = await sql<{ responder_antes_de: Date; evidencias: string; estado: string }>(
@@ -203,7 +214,7 @@ describe.skipIf(!HAY_DB)("Devoluciones: solicitud y registro (0036 §E6)", () =>
   it("marcar enviada guarda la guía de regreso; con fecha futura → AVISO_FUTURO", async () => {
     const p = await enviado();
     await entregar(p.id);
-    const id = datos<string>(await registrar(jefa, p, { avisado: new Date(Date.now() - 60_000).toISOString() }));
+    const id = idDeDevolucion(await registrar(jefa, p, { avisado: new Date(Date.now() - 60_000).toISOString() }));
     const futuro = new Date(Date.now() + 3600_000).toISOString();
     expect(
       codigoDe(await auxiliar.sb.rpc("marcar_devolucion_enviada", { p_devolucion_id: id, p_guia: "EST123", p_enviado_en: futuro })),
@@ -214,6 +225,24 @@ describe.skipIf(!HAY_DB)("Devoluciones: solicitud y registro (0036 §E6)", () =>
       [id],
     );
     expect(d).toEqual({ guia_regreso: "EST123", medio_regreso: "paqueteria", enviado: true });
+  });
+
+  // B7-ter T1 (D-a): «la mandó el…» no puede ser anterior a la compra (sin otro límite más fino: la dueña
+  // puede registrar tarde lo que pasó antes). Al minuto de la compra sí vale (el panel captura minutos).
+  it("marcar enviada con una fecha anterior a la compra → FECHA_ANTERIOR_AL_PEDIDO; al minuto de la compra, sí", async () => {
+    const p = await enviado();
+    await entregar(p.id);
+    const id = idDeDevolucion(await registrar(jefa, p, { avisado: new Date(Date.now() - 60_000).toISOString() }));
+    const [{ creado }] = await sql<{ creado: Date }>("select creado_en as creado from public.pedidos where id = $1", [p.id]);
+    const minuto = new Date(Math.floor(creado.getTime() / 60_000) * 60_000);
+    const marcar = (en: Date) =>
+      auxiliar.sb.rpc("marcar_devolucion_enviada", { p_devolucion_id: id, p_guia: "EST124", p_enviado_en: en.toISOString() });
+    expect(codigoDe(await marcar(new Date(minuto.getTime() - 1000)))).toBe("FECHA_ANTERIOR_AL_PEDIDO");
+    const [antes] = await sql<{ enviado: boolean }>("select enviado_en is not null as enviado from public.devoluciones where id = $1", [id]);
+    expect(antes.enviado).toBe(false);
+    datos(await marcar(minuto));
+    const [d] = await sql<{ enviado_en: Date }>("select enviado_en from public.devoluciones where id = $1", [id]);
+    expect(d.enviado_en.getTime()).toBe(minuto.getTime());
   });
 
   it("5 códigos malos seguidos responden CODIGO_INVALIDO (sin excepción) y el correcto ya no sirve (n.º 4)", async () => {

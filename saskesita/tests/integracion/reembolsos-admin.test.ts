@@ -13,7 +13,7 @@ import {
   cargarSistemaAnterior,
 } from "@/lib/datos/reembolsos-admin";
 import { anonimo, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
-import { datos, entregar, enviar, pagar, pedir, sql } from "../helpers/compensaciones";
+import { datos, idDeDevolucion, entregar, enviar, pagar, pedir, sql } from "../helpers/compensaciones";
 import { propuestaRetraso } from "../helpers/reembolsos-e2e";
 import { credencialesPresentes } from "../helpers/entorno";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
@@ -181,7 +181,7 @@ describe.skipIf(!HAY_DB)("cargadores de «Reembolsos y créditos» (3j)", () => 
     await pagar(jefa, p.pagoId);
     await enviar(p.id);
     await entregar(p.id);
-    const id = datos<string>(
+    const id = idDeDevolucion(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,
         p_tipo: "defecto",

@@ -15,6 +15,7 @@ import {
   codigoDe,
   compensacionesDe,
   datos,
+  idDeDevolucion,
   entregar,
   enviar,
   i7Rotos,
@@ -63,7 +64,7 @@ describe.skipIf(!HAY_DB)("marcar_devolucion_recibida y rechazar_devolucion (0036
     p: { id: string },
     o: { tipo?: string; ids?: string[] | null; avisado?: string } = {},
   ): Promise<string> {
-    return datos<string>(
+    return idDeDevolucion(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,
         p_tipo: o.tipo ?? "revocacion",

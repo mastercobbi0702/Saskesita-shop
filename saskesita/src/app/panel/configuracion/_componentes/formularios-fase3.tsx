@@ -124,9 +124,10 @@ export function FormCorreosTienda({ inicial, pruebas }: { inicial: AvisosConfig;
             los correos de la cuenta (Supabase Auth: confirmar y cambiar la contraseña) y el correo diario de
             stock bajo no pasan por la bandeja y sí salen. Lo que caduca en la pausa ya no sale al quitarla:
             «Recibimos tu pedido» (con la fecha límite, T&C 4.2), el recordatorio de pago (caduca al vencer)
-            y el «¡Llegó!» de una preventa, que es donde arranca su plazo. Los plazos siguen corriendo
-            (liberar_reservas_vencidas cancela a las 48 h sin mirar si salió el recordatorio, T&C 4.2 y 4.6):
-            «Extender en bloque» es la herramienta para eso (spec pedido-confiable §3.6). */}
+            y el «¡Llegó!» de una preventa, que es donde arranca su plazo. Los plazos siguen corriendo,
+            pero B7-ter T1 (D-c; T&C 4.2): si el recordatorio del pago no salió, liberar_reservas_vencidas
+            no cancela al vencer: recorre el plazo 24 horas, hasta dos veces, y a la tercera cancela.
+            «Extender en bloque» sigue siendo la herramienta para una pausa larga (spec pedido-confiable §3.6). */}
         <Casilla
           etiqueta="Pausar los avisos"
           checked={pausado}
@@ -141,9 +142,10 @@ export function FormCorreosTienda({ inicial, pruebas }: { inicial: AvisosConfig;
             horas, «¡Llegó tu preventa!» a los 7 días y cada recordatorio de pago al vencer su plazo.
           </p>
           <p id="correos-pausa-plazos">
-            Los plazos para pagar siguen corriendo: un pedido por transferencia vence a las 48 horas aunque no le
-            haya llegado su recordatorio. Si la pausa dura, usa «Extender en bloque» en Comprobantes, pestaña
-            «Esperando pago»: alarga los pagos que vencen en las próximas 24 horas.
+            Los plazos para pagar siguen corriendo. Si por la pausa a un pedido por transferencia no le salió su
+            recordatorio, al vencer no se cancela: su plazo se recorre 24 horas, hasta dos veces, y si sigue sin
+            salir se cancela. Si la pausa dura, usa «Extender en bloque» en Comprobantes, pestaña «Esperando
+            pago»: alarga los pagos que vencen en las próximas 24 horas.
           </p>
           <p id="correos-pausa-preventas">
             El plazo para pagar el saldo de una preventa empieza cuando sale su «¡Llegó!»; si caducó, avísale por

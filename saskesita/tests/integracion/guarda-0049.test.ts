@@ -40,6 +40,8 @@ const PROPIAS = [
   "public._disparar_avisame_preventa(uuid)",
 ];
 const DE_LA_0048 = "public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])";
+/** B7-ter T1 (1): la regla aplicada de la preventa vencida (0047 §9). */
+const DE_LA_0047 = "public._regla_vencida_aplicada(uuid)";
 
 describe.skipIf(!credencialesPresentes())("0049 · guarda", () => {
   it("deja pasar la pila con la 0048", async () => {
@@ -51,6 +53,7 @@ describe.skipIf(!credencialesPresentes())("0049 · guarda", () => {
   it.each([
     ...PROPIAS.map((firma) => [firma, /GUARDA_0049/] as const),
     [DE_LA_0048, /0048/] as const,
+    [DE_LA_0047, /0047 \(_regla_vencida_aplicada\)/] as const,
   ])("se detiene si falta %s", async (firma, motivo) => {
     await enTransaccion(async (c) => {
       await c.query(`alter function ${firma} rename to t0_guarda_0049_oculta`);

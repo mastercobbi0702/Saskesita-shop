@@ -814,7 +814,8 @@ describe.skipIf(!ACTIVA)(`Simulación · un mes en la base (semilla ${SEMILLA})`
     const enEfectivo = cs.filter((k) => k.medio === "efectivo");
     const c = enEfectivo.length && r.probabilidad(0.5) ? r.elegir(enEfectivo) : r.elegir(cs);
     const efectivo = c.medio === "efectivo";
-    const [t] = await q<{ t: Date }>("select now() - interval '1 minute' as t");
+    // B7-ter T1 (D-a): no antes de la compra (al minuto), que puede ser de hace unos segundos.
+    const [t] = await q<{ t: Date }>("select date_trunc('minute', now()) as t");
     resultado(
       efectivo ? "entregado_en_efectivo" : "transferido",
       await jefa.sb.rpc("marcar_compensacion_transferida", {

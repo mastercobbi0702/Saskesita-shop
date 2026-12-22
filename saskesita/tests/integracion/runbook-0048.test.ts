@@ -136,7 +136,7 @@ const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
 const SE_QUEDA = "**ii) Lo que se quedó porque tiene datos.**";
 const TRAS_REVERSA_FUNCIONES = "**iii) Cada función, como antes de la 0048.**";
 
-/** Las 20 que la 0048 redefine con la misma firma. */
+/** Las 23 que la 0048 redefine con la misma firma (ordenadas: la previa e las compara así). */
 const REDEFINIDAS = [
   // B4-bis T16: el bloque del retraso solo en la primera elección (cambiar a saldo a favor, T&C 10.7).
   "public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)",
@@ -150,11 +150,16 @@ const REDEFINIDAS = [
   "public._render_aviso_pedido(public.avisos)",
   "public._vencer_preventa(uuid,uuid)",
   "public.ajustar_inventario(uuid,integer,text,text)",
+  // B7-ter T1: devuelve justo lo que encoló.
+  "public.anunciar_enlaces_pedidos_abiertos(timestamptz)",
   "public.aprobar_revision(uuid,uuid[],numeric,text,text,date)",
   "public.cancelar_pedido(uuid,text)",
   "public.cancelar_preventa_renglones(uuid,uuid[],text,text)",
   "public.confirmar_recibido(text,text,uuid)",
   "public.liberar_reservas_vencidas()",
+  // B7-ter T1 (D-a): las fechas que captura la dueña, no antes de la compra.
+  "public.marcar_compensacion_transferida(uuid,text,text,text,timestamptz,text,text)",
+  "public.marcar_devolucion_enviada(uuid,text,timestamptz)",
   "public.marcar_devolucion_recibida(uuid,text,text)",
   "public.rechazar_devolucion(uuid,text,text)",
   // B4-bis T15: la 0048 la topa con lo recibido sin registrar (pedido vivo).
@@ -564,7 +569,7 @@ describe.skipIf(!credencialesPresentes())(
       );
       for (const [firma, md5] of esperadas)
         expect(md5, firma).toBe(md5AntesDe0048(nombreDe(firma)));
-      // Con la 0048 aplicada, las 20 tienen otra definición, las 2 de antes faltan y ningún permiso se movió.
+      // Con la 0048 aplicada, las 23 tienen otra definición, las 2 de antes faltan y ningún permiso se movió.
       expect(
         porFirma(await consultaPg<{ firma: string; problema: string }>(sql)),
       ).toEqual(

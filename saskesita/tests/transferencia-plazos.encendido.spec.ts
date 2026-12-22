@@ -7,9 +7,10 @@
  *     encola el recordatorio de 24 h (la bandeja está en pausa: no se envía);
  *  3. la auxiliar rechaza el comprobante y la clienta ve el motivo, el plazo
  *     nuevo y los intentos que le quedan;
- *  4. con el plazo vencido, el proceso cancela por plazo, libera la reserva y
- *     encola `cancelado_plazo` con las rondas rechazadas; la clienta ve la
- *     ventana del pago tardío;
+ *  4. con el plazo vencido y su recordatorio sin salir (bandeja en pausa), el
+ *     proceso recorre el plazo 24 h dos veces (B7-ter T1, D-c; T&C 4.2); a la
+ *     tercera cancela por plazo, libera la reserva y encola `cancelado_plazo`
+ *     con las rondas rechazadas; la clienta ve la ventana del pago tardío;
  *  5. el comprobante tardío entra en revisión, se avisa a las dos y sale en
  *     «Pagos tardíos».
  * El proceso automático cancela TODO lo vencido de la base local: corre sola.
@@ -176,7 +177,34 @@ test.describe("E2E · plazos de la transferencia con la tienda encendida (B3 T15
       await expect(loQueSigue.getByRole("button", { name: "Subir comprobante" })).toBeVisible();
     });
 
-    await test.step("4. Vencido el plazo, el proceso cancela por plazo, libera la reserva y avisa", async () => {
+    // B7-ter T1 (D-c; T&C 4.2): su recordatorio se encoló y no salió (la bandeja está en pausa), así que
+    // al vencer el plazo se recorre 24 horas con un recordatorio nuevo, hasta dos veces; a la tercera se cancela.
+    await test.step("4a. Vencido el plazo sin que saliera su recordatorio, se recorre 24 h, dos veces", async () => {
+      for (const vuelta of [1, 2]) {
+        await consultaPg("update public.pagos set vence_en = now() - interval '1 minute' where id = $1", [p.pago_id]);
+        // pg_cron también corre el proceso: si lo tomó primero, la siguiente vuelta ya lo ve recorrido.
+        await expect(async () => {
+          await procesoAutomatico(page);
+          expect((await pagoDe(p.pago_id)).vence_en.getTime()).toBeGreaterThan(Date.now() + 23 * 3_600_000);
+        }).toPass({ timeout: 60_000 });
+        expect((await pedidoDe(p.id)).estado, `vuelta ${vuelta}`).toBe("pendiente_pago");
+        const recorridos = await consultaPg<{ n: number }>(
+          `select count(*)::int as n from public.procesos_incidencias
+            where pedido_id = $1 and error = 'RECORDATORIO_NO_ENTREGADO:recordatorio_pago:' || $2`,
+          [p.id, p.pago_id],
+        );
+        expect(recorridos[0].n, `vuelta ${vuelta}`).toBe(vuelta);
+        // La clave como la arma la base (el epoch redondeado, igual que en el paso 2).
+        const [{ clave }] = await consultaPg<{ clave: string }>(
+          "select 'rec:' || id || ':' || extract(epoch from vence_en)::bigint as clave from public.pagos where id = $1",
+          [p.pago_id],
+        );
+        const recordatorios = await avisosDe(p.id, ["recordatorio_pago"]);
+        expect(recordatorios.map((a) => a.clave_idem), "un recordatorio nuevo para el plazo recorrido").toContain(clave);
+      }
+    });
+
+    await test.step("4. Vencido el plazo por tercera vez, el proceso cancela por plazo, libera la reserva y avisa", async () => {
       expect((await inventarioDe(v.varianteId)).stock_reservado).toBe(1);
       await consultaPg("update public.pagos set vence_en = now() - interval '1 minute' where id = $1", [p.pago_id]);
       // pg_cron también corre el proceso: si tomó el pedido primero, la siguiente vuelta ya lo ve cancelado.

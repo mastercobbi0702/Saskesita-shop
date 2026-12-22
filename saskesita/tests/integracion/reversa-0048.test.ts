@@ -42,7 +42,7 @@ const A0046 = "0046_checkout_precios_saldo.sql";
 const A0047 = "0047_pagos_comprobantes.sql";
 
 /**
- * Las 20 que la 0048 redefine con la misma firma y la migración con su
+ * Las 23 que la 0048 redefine con la misma firma y la migración con su
  * definición vigente antes de la 0048 (R1). `enArchivo` es el nombre con que esa
  * migración la define: la 0039 renombró _render_aviso a _render_aviso_pedido sin
  * tocar su cuerpo.
@@ -71,6 +71,11 @@ const REDEFINIDAS: { firma: string; archivo: string; enArchivo?: string }[] = [
   },
   { firma: "_vencer_preventa(uuid,uuid)", archivo: A0036 },
   { firma: "ajustar_inventario(uuid,integer,text,text)", archivo: A0005 },
+  // B7-ter T1: devuelve justo lo que encoló.
+  {
+    firma: "anunciar_enlaces_pedidos_abiertos(timestamp with time zone)",
+    archivo: A0036,
+  },
   {
     firma: "aprobar_revision(uuid,uuid[],numeric,text,text,date)",
     archivo: A0047,
@@ -82,6 +87,16 @@ const REDEFINIDAS: { firma: string; archivo: string; enArchivo?: string }[] = [
   },
   { firma: "confirmar_recibido(text,text,uuid)", archivo: A0036 },
   { firma: "liberar_reservas_vencidas()", archivo: A0047 },
+  // B7-ter T1 (D-a): las fechas que captura la dueña, no antes de la compra.
+  {
+    firma:
+      "marcar_compensacion_transferida(uuid,text,text,text,timestamp with time zone,text,text)",
+    archivo: A0036,
+  },
+  {
+    firma: "marcar_devolucion_enviada(uuid,text,timestamp with time zone)",
+    archivo: A0036,
+  },
   { firma: "marcar_devolucion_recibida(uuid,text,text)", archivo: A0036 },
   { firma: "rechazar_devolucion(uuid,text,text)", archivo: A0036 },
   // B4-bis T15: la 0048 la topa con lo recibido sin registrar (pedido vivo).
@@ -90,6 +105,7 @@ const REDEFINIDAS: { firma: string; archivo: string; enArchivo?: string }[] = [
       "registrar_compensacion_manual(uuid,text,numeric,text[],text,timestamp with time zone,uuid)",
     archivo: A0036,
   },
+  // B7-ter T1 (D-b): la 0048 la hace devolver jsonb; la reversa la borra antes de crearla.
   {
     firma:
       "registrar_devolucion_panel(uuid,text,text,timestamp with time zone,uuid[],text)",

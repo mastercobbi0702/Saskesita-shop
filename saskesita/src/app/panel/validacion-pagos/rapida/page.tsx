@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
-import { cargarRondas, pedidosConExistenciaFuera, reembolsosPorAnular } from "@/lib/datos/comprobantes-admin";
+import {
+  cargarRondas,
+  pedidosConExistenciaFuera,
+  pedidosConPreventaCaida,
+  reembolsosPorAnular,
+} from "@/lib/datos/comprobantes-admin";
 import { numerosConMismoArchivo } from "@/lib/datos/revision-rapida";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -72,6 +77,8 @@ export default async function RevisionRapida({
   const porAnular = await reembolsosPorAnular(crearClienteAdmin(), [fila.pago_id]);
   // B4-bis T18b: con lo de existencia fuera, «registrar y compensar» no aplica.
   const conExistenciaFuera = await pedidosConExistenciaFuera(crearClienteAdmin(), [fila.pedido_id]);
+  // B7-ter T1 (D-d): el saldo de una preventa que venció, con el pedido vivo con lo de existencia.
+  const conPreventaCaida = await pedidosConPreventaCaida(crearClienteAdmin(), [fila.pedido_id]);
   const siguiente = i + 1 < carga.filas.length ? `?${pedidoId ? `pedido=${pedidoId}&` : ""}i=${i + 1}` : null;
 
   return (
@@ -95,6 +102,7 @@ export default async function RevisionRapida({
             avisoTrasRecarga
             reembolsoPorAnular={porAnular.get(fila.pago_id)}
             existenciaFuera={conExistenciaFuera.has(fila.pedido_id)}
+            saldoCaido={fila.concepto === "saldo" && conPreventaCaida.has(fila.pedido_id)}
           />
         </TarjetaRonda>
       </ul>

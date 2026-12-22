@@ -215,7 +215,11 @@ export async function cerrarBandeja(): Promise<void> {
 
 /** `AAAA-MM-DDThh:mm` de hace `msAtras` en la hora de esta máquina (la del navegador de la prueba). */
 export function horaLocal(msAtras: number): string {
-  const d = new Date(Date.now() - msAtras);
+  return horaLocalDe(new Date(Date.now() - msAtras));
+}
+
+/** `AAAA-MM-DDThh:mm` de ese instante en la hora de esta máquina (la del navegador de la prueba). */
+export function horaLocalDe(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }

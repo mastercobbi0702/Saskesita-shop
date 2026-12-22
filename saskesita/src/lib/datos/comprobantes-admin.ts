@@ -253,6 +253,42 @@ export async function pedidosConExistenciaFuera(
   return fuera;
 }
 
+/**
+ * B7-ter T1 (D-d; 0049, T&C 6.9): ¿la preventa de este pedido ya se canceló por no liquidarse y el
+ * pedido sigue vivo con lo de existencia? El criterio de `aprobar_revision` para el saldo que
+ * `_revertir_pena_preventa` reabrió como tardío: algún renglón de preventa `no_liquidado` y ninguno de
+ * preventa vivo (con el pedido cancelado, la ronda está en «Pagos tardíos»).
+ */
+export function preventaCaida(p: {
+  estado: string;
+  pedido_items: { es_preventa: boolean; cancelado_en: string | null; cancelacion_causa: string | null }[] | null;
+}): boolean {
+  const items = p.pedido_items ?? [];
+  return (
+    p.estado !== "cancelado" &&
+    items.some((i) => i.es_preventa && i.cancelacion_causa === "no_liquidado") &&
+    !items.some((i) => i.es_preventa && i.cancelado_en === null)
+  );
+}
+
+/** B7-ter T1 (D-d): los pedidos de estas rondas que cumplen `preventaCaida` (como `pedidosConExistenciaFuera`). */
+export async function pedidosConPreventaCaida(
+  sbServicio: SupabaseClient | null,
+  pedidoIds: string[],
+): Promise<Set<string>> {
+  const caidos = new Set<string>();
+  if (!sbServicio || pedidoIds.length === 0) return caidos;
+  const { data, error } = await sbServicio
+    .from("pedidos")
+    .select("id, estado, pedido_items(es_preventa, cancelado_en, cancelacion_causa)")
+    .in("id", [...new Set(pedidoIds)]);
+  if (error || !data) return caidos;
+  for (const p of data as unknown as (Parameters<typeof preventaCaida>[0] & { id: string })[]) {
+    if (preventaCaida(p)) caidos.add(p.id);
+  }
+  return caidos;
+}
+
 /** Esperando pago: primero lo que espera aviso (sin plazo) y luego lo que vence antes. */
 export async function cargarEsperando(
   sb: SupabaseClient,

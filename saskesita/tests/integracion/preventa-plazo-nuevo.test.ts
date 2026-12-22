@@ -883,6 +883,16 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
     return { r, c: PLANTILLAS[r.tipo as keyof typeof PLANTILLAS](r, "https://saskesitashop.com.mx") };
   }
 
+  // B7-ter T1 (1; [1]): mantenimiento_diario borra el aviso del vencimiento a los 180 días. El panel saca la
+  // regla aplicada con el mismo respaldo que _regla_vencida_aplicada (0047 §9): sin el aviso, sigue
+  // ofreciendo «Dar plazo nuevo» después de la pena, como lo acepta la base.
+  it("sin el aviso del vencimiento (purgado), el panel sigue ofreciendo el plazo nuevo después de la pena", async () => {
+    const x = await conPena({});
+    await sql("delete from public.avisos where clave_idem = $1", [`vencida:${x.p.id}`]);
+    expect(await comoElPanel(x.p.id)).toEqual({ conPena: true });
+    expect(datos<Resultado>(await plazoNuevo(jefa, x.p.id))).toMatchObject({ resultado: "plazo_nuevo", revertida: true });
+  });
+
   it("T8·1 · con la pieza: el panel ofrece el botón antes y después de la pena, y el correo pide solo lo que falta", async () => {
     const x = await conPena({ incompleto: 100 });
     expect(await comoElPanel(x.p.id), "después de la pena").toEqual({ conPena: true });

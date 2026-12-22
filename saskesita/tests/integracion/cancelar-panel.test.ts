@@ -145,6 +145,11 @@ describe.skipIf(!HAY_DB)("3b · cancelar_pedido_panel y _caida_total", () => {
       const r = await cancelar(jefa, p.id, { p_destino: "credito", p_constancia: mala });
       expect(r.error?.message ?? "", JSON.stringify(mala)).toContain("CONSTANCIA_REQUERIDA");
     }
+    // B7-ter T1 (D-a): la fecha de lo que eligió la clienta no puede ser anterior al día de la compra.
+    const ayer = new Date(Date.now() - 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+    const antes = await cancelar(jefa, p.id, { p_destino: "credito", p_constancia: { ...CONSTANCIA, fecha: ayer } });
+    expect(antes.error?.message ?? "").toContain("FECHA_ANTERIOR_AL_PEDIDO");
+    expect(await compensacionesDe(p.id)).toHaveLength(0);
 
     const r = await cancelar(jefa, p.id, { p_destino: "credito", p_constancia: CONSTANCIA });
     expect(r.error, r.error?.message).toBeNull();

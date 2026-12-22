@@ -33,6 +33,7 @@ import {
   conRonda,
   darSaldo,
   datos,
+  idDeDevolucion,
   hoyCentro,
   i7Rotos,
   pagar,
@@ -251,7 +252,7 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
     expect(codigoDe(await solicitar(p))).toBe("FUERA_DE_PLAZO");
     expect(codigoDe(await registrar(p))).toBe("FUERA_DE_PLAZO");
     // Una reclamación no tiene esa ventana.
-    expect(datos<string>(await registrar(p, { tipo: "defecto" }))).toMatch(/^[0-9a-f-]{36}$/);
+    expect(idDeDevolucion(await registrar(p, { tipo: "defecto" }))).toMatch(/^[0-9a-f-]{36}$/);
 
     await sql("update public.pedidos set existencia_entregada_en = null where id = $1", [p.id]);
     expect(datos<{ ok: boolean }>(await solicitar(p)).ok).toBe(true);
@@ -343,10 +344,10 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
 
   it("7 · el panel registra una reclamación por defecto en ese estado, de lo de existencia", async () => {
     const p = await mixto();
-    const id = datos<string>(await registrar(p, { tipo: "defecto" }));
+    const id = idDeDevolucion(await registrar(p, { tipo: "defecto" }));
     expect(await devolucionDe(id)).toEqual({ estado: "solicitada", tipo: "defecto", pedido_item_ids: [p.existencia] });
     // Y una revocación desde el panel, también solo de lo de existencia.
-    const rev = datos<string>(await registrar(p));
+    const rev = idDeDevolucion(await registrar(p));
     expect(await devolucionDe(rev)).toEqual({ estado: "solicitada", tipo: "revocacion", pedido_item_ids: [p.existencia] });
   }, 120_000);
 

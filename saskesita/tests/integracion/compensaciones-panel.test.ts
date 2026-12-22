@@ -222,6 +222,12 @@ describe.skipIf(!HAY_DB)("Compensaciones desde el panel (0036 §E10)", () => {
     datos(await registrar(jefa, c.id, "efectivo", { nota: "Prefiere efectivo; la vemos en el Zócalo" }));
     const hace = new Date(Date.now() - 3600_000).toISOString();
 
+    // B7-ter T1 (D-a): «se entregó el…» no puede ser anterior a la compra (el pedido se hizo hace un momento).
+    expect(
+      codigoDe(await transferida(c.id, { medio: "efectivo", entregado: hace, punto: "Zócalo de Acapulco", nota: "Entregado en mano" })),
+    ).toBe("FECHA_ANTERIOR_AL_PEDIDO");
+    await sql("update public.pedidos set creado_en = creado_en - interval '2 hours' where id = $1", [p.id]);
+
     expect(codigoDe(await transferida(c.id, { medio: "transferencia" }))).toBe("OPCION_NO_DISPONIBLE");
     expect(codigoDe(await transferida(c.id, { medio: "efectivo", punto: "Zócalo de Acapulco", nota: "Entregado en mano" }))).toBe(
       "AVISO_FUTURO",

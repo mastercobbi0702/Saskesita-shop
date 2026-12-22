@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Reversa de 0048_postventa_dinero.sql (plan «antes de encender», B4).
 -- Restaura la definición que era vigente ANTES de la 0048 (copia literal, con
--- los permisos que tenía) de las 20 funciones que la 0048 redefine:
+-- los permisos que tenía) de las 23 funciones que la 0048 redefine:
 -- - ajustar_inventario (0005:328-350): con el recorte a 0 y search_path public.
 -- - cancelar_pedido (0034:565-637): cancelar en camino repone en seguida.
 -- - De la 0036: _bolsa (1183-1206) y _compensaciones_tope (1214-1252), sin lo
@@ -9,7 +9,8 @@
 --   bonificación dentro de la bolsa; _pagos_guarda (1432-1455); _vencer_preventa
 --   (5169-5394), _cancelar_renglones_preventa (5602-5824) y
 --   cancelar_preventa_renglones (5829-5846); solicitar_devolucion (6788-6857),
---   confirmar_recibido (6862-6899), registrar_devolucion_panel (6904-6972),
+--   confirmar_recibido (6862-6899), registrar_devolucion_panel (6904-6972; la
+--   de la 0048 devuelve jsonb desde B7-ter T1 y se borra antes de crearla),
 --   marcar_devolucion_recibida (7019-7179) y rechazar_devolucion (7184-7220);
 --   registrar_compensacion_manual (8051-8114; B4-bis T15, sin el tope de lo
 --   recibido sin registrar; B4-bis T18, sin «repuesta»); _mi_pedido_cancelacion
@@ -17,6 +18,9 @@
 --   _mi_pedido_compensaciones (8128-8158; B4-bis T17, sin credito);
 --   _render_aviso_pedido: el cuerpo de
 --   _render_aviso (8441-8616), que la 0039 renombró sin tocarlo.
+--   B7-ter T1: anunciar_enlaces_pedidos_abiertos (4481-4515),
+--   marcar_devolucion_enviada (6979-7014) y marcar_compensacion_transferida
+--   (7814-7894), sin el límite de la fecha de la compra ni el conteo exacto.
 -- - De la 0046: _aplicar_eleccion (806-1018; B4-bis T16: el bloque del
 --   retraso vuelve a correr también al cambiar de reembolso a saldo a favor).
 -- - De la 0047: liberar_reservas_vencidas (278-458) y aprobar_revision
@@ -542,6 +546,43 @@ end;
 $$;
 revoke all on function public.cancelar_pedido_panel(uuid, text, text, jsonb) from public, anon, authenticated;
 grant execute on function public.cancelar_pedido_panel(uuid, text, text, jsonb) to authenticated;
+
+-- >>> anunciar_enlaces_pedidos_abiertos · copia literal de 0036_pedido_confiable.sql:4481-4515 (B7-ter T1)
+create or replace function public.anunciar_enlaces_pedidos_abiertos(p_desde timestamptz)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r   record;
+  v_n int := 0;
+begin
+  perform public._solo_servidor();
+  -- Apagada, el aviso nacería descartado y su clave bloquearía el anuncio real.
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    raise exception 'PEDIDO_CONFIABLE_INACTIVO';
+  end if;
+  for r in
+    select pe.id, 'seg:' || pe.id || ':enlace_pedido:' || floor(extract(epoch from p_desde))::bigint as clave
+      from public.pedidos pe
+     where pe.creado_en >= p_desde
+       and pe.eliminado_en is null
+       and pe.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado',
+                         'en_preparacion', 'enviado', 'en_reparto')
+     order by pe.creado_en
+  loop
+    -- _encolar_aviso devuelve el id existente si la clave ya estaba: se cuenta antes.
+    continue when exists (select 1 from public.avisos av where av.clave_idem = r.clave);
+    perform public._encolar_aviso(r.id, 'enlace_pedido', 'clienta', '{}'::jsonb, r.clave,
+                                  now() + interval '24 hours');
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end;
+$$;
+revoke all on function public.anunciar_enlaces_pedidos_abiertos(timestamptz) from public, anon, authenticated;
+grant execute on function public.anunciar_enlaces_pedidos_abiertos(timestamptz) to service_role;
 
 -- >>> _vencer_preventa · copia literal de 0036_pedido_confiable.sql:5169-5394
 create or replace function public._vencer_preventa(p_pedido_id uuid, p_pago_id uuid)
@@ -1136,6 +1177,17 @@ $$;
 revoke all on function public.confirmar_recibido(text, text, uuid) from public, anon, authenticated;
 grant execute on function public.confirmar_recibido(text, text, uuid) to service_role;
 
+-- >>> registrar_devolucion_panel: la de la 0048 devuelve jsonb (B7-ter T1, D-b) y create or replace no
+--     cambia lo que devuelve una función: se borra antes. Si ya devuelve uuid (otra corrida), se queda.
+do $$
+begin
+  if exists (select 1 from pg_proc
+              where oid = to_regprocedure('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)')
+                and prorettype = 'jsonb'::regtype) then
+    drop function public.registrar_devolucion_panel(uuid, text, text, timestamptz, uuid[], text);
+  end if;
+end $$;
+
 -- >>> registrar_devolucion_panel · copia literal de 0036_pedido_confiable.sql:6904-6972
 create or replace function public.registrar_devolucion_panel(
   p_pedido_id uuid, p_tipo text, p_origen text, p_avisado_en timestamptz, p_item_ids uuid[], p_nota text)
@@ -1208,6 +1260,44 @@ end;
 $$;
 revoke all on function public.registrar_devolucion_panel(uuid, text, text, timestamptz, uuid[], text) from public, anon, authenticated;
 grant execute on function public.registrar_devolucion_panel(uuid, text, text, timestamptz, uuid[], text) to authenticated;
+
+-- >>> marcar_devolucion_enviada · copia literal de 0036_pedido_confiable.sql:6979-7014 (B7-ter T1)
+create or replace function public.marcar_devolucion_enviada(p_devolucion_id uuid, p_guia text, p_enviado_en timestamptz)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid uuid;
+  d     public.devoluciones;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_enviado_en is not null and p_enviado_en > now() then
+    return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
+  end if;
+  select pedido_id into v_pid from public.devoluciones where id = p_devolucion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+  perform public._bloquear_pedido(v_pid);
+  select * into d from public.devoluciones where id = p_devolucion_id for update;
+  if d.estado <> 'solicitada' then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+
+  update public.devoluciones
+     set enviado_en = coalesce(p_enviado_en, now()),
+         guia_regreso = nullif(btrim(coalesce(p_guia, '')), ''),
+         medio_regreso = 'paqueteria'
+   where id = d.id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.marcar_devolucion_enviada(uuid, text, timestamptz) from public, anon, authenticated;
+grant execute on function public.marcar_devolucion_enviada(uuid, text, timestamptz) to authenticated;
 
 -- >>> marcar_devolucion_recibida · copia literal de 0036_pedido_confiable.sql:7019-7179
 create or replace function public.marcar_devolucion_recibida(
@@ -1414,6 +1504,89 @@ end;
 $$;
 revoke all on function public.rechazar_devolucion(uuid, text, text) from public, anon, authenticated;
 grant execute on function public.rechazar_devolucion(uuid, text, text) to authenticated;
+
+-- >>> marcar_compensacion_transferida · copia literal de 0036_pedido_confiable.sql:7814-7894 (B7-ter T1)
+create or replace function public.marcar_compensacion_transferida(
+  p_id uuid, p_referencia text, p_ruta text, p_medio text default 'transferencia',
+  p_entregado_en timestamptz default null, p_punto_entrega text default null, p_nota text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid   uuid;
+  c       public.compensaciones;
+  v_medio text := coalesce(p_medio, 'transferencia');
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_id for update;
+  if c.estado = 'transferido' then
+    return jsonb_build_object('ok', true, 'ya_transferida', true);
+  end if;
+  -- D12: el panel propone el medio guardado; entre transferencia y Mercado Pago puede cambiarlo
+  -- (p. ej., si Mercado Pago ya no deja devolver), pero el efectivo solo se marca como efectivo.
+  if c.estado <> 'por_transferir'
+     or v_medio not in ('transferencia', 'efectivo', 'mercadopago')
+     or (v_medio = 'efectivo') <> (coalesce(c.medio_devolucion, 'transferencia') = 'efectivo') then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+  if c.disponible_desde is not null and now() < c.disponible_desde then
+    return jsonb_build_object('ok', false, 'error', 'DISPONIBLE_DESDE_FUTURO');
+  end if;
+
+  if v_medio in ('transferencia', 'mercadopago') then  -- en Mercado Pago, la referencia es el folio del pago
+    if char_length(btrim(coalesce(p_referencia, ''))) < 4 then
+      return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+    end if;
+    if p_ruta is not null and (
+         p_ruta !~ ('^' || c.id::text || '/[0-9a-f-]{36}[.](png|jpg|jpeg|webp|pdf)$')
+         or not exists (select 1 from storage.objects o where o.bucket_id = 'reembolsos' and o.name = p_ruta)) then
+      return jsonb_build_object('ok', false, 'error', 'RUTA_INVALIDA');
+    end if;
+  else
+    if p_entregado_en is null or p_entregado_en > now() then
+      return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
+    end if;
+    if p_punto_entrega is null or p_punto_entrega not in (
+         'Walmart Las Palmas Diamante (Colosio)', 'Zócalo de Acapulco', 'Galerías Acapulco', 'Galerías Diana') then
+      return jsonb_build_object('ok', false, 'error', 'PUNTO_INVALIDO');
+    end if;
+    if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+      return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+    end if;
+  end if;
+
+  update public.compensaciones
+     set estado = 'transferido',
+         medio_devolucion = v_medio,
+         transferido_en = case when v_medio = 'efectivo' then p_entregado_en else now() end,
+         transferido_por = auth.uid(),
+         referencia = nullif(btrim(coalesce(p_referencia, '')), ''),
+         ruta_comprobante_transferencia = p_ruta,
+         entregado_efectivo_en = case when v_medio = 'efectivo' then p_entregado_en end,
+         punto_entrega = case when v_medio = 'efectivo' then p_punto_entrega end,
+         nota = concat_ws(' · ', nota, nullif(btrim(coalesce(p_nota, '')), '')),
+         actualizado_en = now()
+   where id = c.id and estado = 'por_transferir';
+  perform public._encolar_aviso(c.pedido_id, 'reembolso_transferido', 'clienta',
+    jsonb_build_object('compensacion_id', c.id),
+    'reembolso_transferido:' || c.id || ':' || floor(extract(epoch from now()))::bigint, now() + interval '7 days');
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.marcar_compensacion_transferida(uuid, text, text, text, timestamptz, text, text)
+  from public, anon, authenticated;
+grant execute on function public.marcar_compensacion_transferida(uuid, text, text, text, timestamptz, text, text)
+  to authenticated;
 
 -- >>> registrar_bonificacion · copia literal de 0036_pedido_confiable.sql:7999-8045
 create or replace function public.registrar_bonificacion(p_compensacion_id uuid, p_monto numeric, p_nota text)

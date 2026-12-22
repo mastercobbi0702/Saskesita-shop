@@ -63,17 +63,19 @@ const CLAVE_CARRITO = "saskesita_carrito_v1";
 const CRON = { authorization: `Bearer ${process.env.CRON_SECRET}` };
 /**
  * Lo que el panel le explica a la dueña junto a la casilla (B7-bis T8), un párrafo por renglón: qué
- * sale en la pausa y qué caduca; que los plazos de pago siguen corriendo sin su recordatorio (T&C 4.2
- * y 4.6) y qué hacer; y qué pasa con las preventas (T&C 6.5, 6.9 y 14.2).
+ * sale en la pausa y qué caduca; que los plazos de pago siguen corriendo y, sin su recordatorio, se
+ * recorren (T&C 4.2; B7-ter T1) y qué hacer; y qué pasa con las preventas (T&C 6.5, 6.9 y 14.2).
  */
 const NOTA_PAUSA = [
   "En pausa no sale ningún aviso, ni a las clientas ni a la tienda; sí salen los códigos que pide la " +
     "clienta, los correos para confirmar su cuenta o cambiar su contraseña y el correo diario de stock " +
     "bajo. Al quitar la pausa sale lo que esperaba, salvo lo que ya caducó: «Recibimos tu pedido» caduca " +
     "a las 24 horas, «¡Llegó tu preventa!» a los 7 días y cada recordatorio de pago al vencer su plazo.",
-  "Los plazos para pagar siguen corriendo: un pedido por transferencia vence a las 48 horas aunque no le " +
-    "haya llegado su recordatorio. Si la pausa dura, usa «Extender en bloque» en Comprobantes, pestaña " +
-    "«Esperando pago»: alarga los pagos que vencen en las próximas 24 horas.",
+  // B7-ter T1 (D-c; T&C 4.2): el pedido por transferencia sin su recordatorio ya no vence a las 48 horas.
+  "Los plazos para pagar siguen corriendo. Si por la pausa a un pedido por transferencia no le salió su " +
+    "recordatorio, al vencer no se cancela: su plazo se recorre 24 horas, hasta dos veces, y si sigue sin " +
+    "salir se cancela. Si la pausa dura, usa «Extender en bloque» en Comprobantes, pestaña «Esperando " +
+    "pago»: alarga los pagos que vencen en las próximas 24 horas.",
   "El plazo para pagar el saldo de una preventa empieza cuando sale su «¡Llegó!»; si caducó, avísale por " +
     "WhatsApp y pulsa «Ya le avisé» en Comprobantes, pestaña «Esperando pago». Si por la pausa no le salió " +
     "su recordatorio o el aviso de su gracia, al vencer no se cobra la pena: su plazo se recorre hasta dos " +

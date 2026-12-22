@@ -71,6 +71,8 @@ const INTERNAS = [
   "puntos_segun_estado_pedido()",
   // B3 T1 (0047): ¿la clienta ya no puede subir comprobante a ese pago?
   "_pago_sin_subida(uuid)",
+  // B7-ter T1 (0047 §9): la regla aplicada de la preventa vencida, sin depender del aviso que se purga.
+  "_regla_vencida_aplicada(uuid)",
   // B4 T4 (0048 §4.1): el cuerpo común de recibir una devolución, con o sin descuento.
   "_recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)",
   // B4 T14 (0048 §10): lo recibido en un pago incompleto (fijado al rechazar) y su compensación.

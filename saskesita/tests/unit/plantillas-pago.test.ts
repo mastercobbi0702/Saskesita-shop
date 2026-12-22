@@ -435,6 +435,21 @@ describe("cancelado_plazo (transferencia)", () => {
       }
     });
 
+    // B7-ter T1 (D-d): el saldo de una preventa que venció, transferido tarde, se devuelve con el pedido
+    // vivo (un mixto que sigue con lo de existencia): no se puede decir «se canceló tu pedido».
+    it("el saldo de una preventa vencida que llegó tarde dice que se canceló la preventa, no el pedido", () => {
+      const tardio = { ...incompleta, causa: "pago_tardio", pago_concepto: "saldo" };
+      for (const tipo of ["compensacion_ofrecida", "compensacion_recordatorio"] as const) {
+        const { texto } = correo(tipo, { compensaciones: [tardio], datos: { compensacion_id: "k1" } });
+        expect(texto, tipo).toContain("Tu pago del saldo llegó después de que se canceló tu preventa.");
+        expect(texto, tipo).not.toContain("se canceló tu pedido");
+      }
+      const otro = { ...incompleta, causa: "pago_tardio", pago_concepto: "completo" };
+      expect(correo("compensacion_ofrecida", { compensaciones: [otro], datos: { compensacion_id: "k1" } }).texto).toContain(
+        "Tu pago llegó después de que se canceló tu pedido.",
+      );
+    });
+
     // B4-bis T15: «compensacion_ofrecida» de lo recibido (otra ronda incompleta ya cancelado) dice lo
     // mismo que «Mi pedido»: la advertencia solo si el pedido todavía se reactiva.
     it("la oferta de lo recibido advierte que elegir cierra la reactivación solo si el pedido se reactiva", () => {

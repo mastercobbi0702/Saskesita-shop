@@ -232,6 +232,9 @@ const MENSAJES = {
   // B6 T10 (0049; punto 3): sin piezas de existencia vivas, «solo la preventa» es cancelar todo el pedido.
   SIN_EXISTENCIA_VIVA:
     "Este pedido ya no tiene piezas de existencia: lo que corresponde es cancelar todo el pedido. Recarga la página para ver la opción.",
+  // B7-ter T1 (D-a; 0048/0049): «la mandó el…», «se entregó el…» y la fecha de lo que eligió la clienta
+  // no pueden ser de antes de la compra.
+  FECHA_ANTERIOR_AL_PEDIDO: "La fecha no puede ser anterior a la compra.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

@@ -136,7 +136,10 @@ test.describe("E2E · B7-bis T6: postventa y dinero por el panel (área 5)", () 
     return { p, varianteId: v.varianteId, antes };
   }
 
-  /** Pagado, enviado y entregado hace una hora, con sus renglones (precios) en orden. */
+  /**
+   * Comprado ayer, pagado, enviado y entregado hace una hora, con sus renglones (precios) en orden.
+   * B7-ter T1 (D-a): las fechas que captura la dueña no pueden ser de antes de la compra.
+   */
   async function entregado(precios: number[]): Promise<{ p: PedidoCreado; varianteIds: string[] }> {
     const varianteIds: string[] = [];
     for (const precio of precios) varianteIds.push((await crearVariante({ precio, stock: 3 })).varianteId);
@@ -149,6 +152,7 @@ test.describe("E2E · B7-bis T6: postventa y dinero por el panel (área 5)", () 
     await consultaPg("update public.pedidos set estado = 'entregado', entregado_en = now() - interval '1 hour' where id = $1", [
       p.id,
     ]);
+    await consultaPg("update public.pedidos set creado_en = creado_en - interval '1 day' where id = $1", [p.id]);
     return { p, varianteIds };
   }
 
@@ -341,6 +345,10 @@ test.describe("E2E · B7-bis T6: postventa y dinero por el panel (área 5)", () 
     const v = await crearVariante({ precio: 360, stock: 3 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }], { metodo: "contra_entrega", cp: "39300" });
     ok(await jefa.sb.rpc("registrar_pago_contra_entrega", { p_pedido_id: p.id }), "registrar_pago_contra_entrega");
+    // [22] y B7-ter T1 (D-a): la compra fue hace 3 h, así que el efectivo entregado hace 45 min es
+    // posterior a la compra. La base no pide más (D-a): la dueña puede registrar tarde la cancelación
+    // y lo que eligió la clienta, aunque aquí se registren al momento.
+    await consultaPg("update public.pedidos set creado_en = creado_en - interval '3 hours' where id = $1", [p.id]);
     const total = await pagadoDe(p.id);
     ok(
       await jefa.sb.rpc("cancelar_pedido_panel", {
@@ -513,7 +521,8 @@ test.describe("E2E · B7-bis T6: postventa y dinero por el panel (área 5)", () 
     const antes = await inventarioDe(varianteIds[0]);
     const devolucion = await devolucionRegistrada(p);
     const guia = `${MARCA}-REGRESO`;
-    const cuando = horaLocal(2 * 3_600_000);
+    // [22]: la mandó después de pedir la devolución (hace 30 min), no antes.
+    const cuando = horaLocal(10 * 60_000);
 
     await ir(page, `/panel/reembolsos?pestana=devoluciones&pedido=${p.id}`);
     const tarjeta = page.getByRole("article", { name: `Pedido #${p.numero}` });
@@ -605,7 +614,7 @@ test.describe("E2E · B7-bis T6: postventa y dinero por el panel (área 5)", () 
     const registro = page.getByRole("region", { name: "Registrar una devolución o reclamación" });
     // La hora del mensaje identifica la solicitud (la misma hora y tipo es la misma solicitud): el
     // segundo mensaje, el del resto, llegó después.
-    const registrar = async (pieza: string | null, haceMinutos: number) => {
+    const llenar = async (pieza: string | null, haceMinutos: number) => {
       await ir(page, "/panel/reembolsos?pestana=devoluciones");
       await registro.getByLabel("Número de pedido").fill(p.numero);
       await expect(async () => {
@@ -620,6 +629,9 @@ test.describe("E2E · B7-bis T6: postventa y dinero por el panel (área 5)", () 
       if (pieza) await registro.getByRole("checkbox", { name: new RegExp(pieza) }).check();
       await registro.getByLabel("Nota o evidencias").fill("Quiere devolver piezas; no las abrió");
       await registro.getByRole("button", { name: "Registrar", exact: true }).click();
+    };
+    const registrar = async (pieza: string | null, haceMinutos: number) => {
+      await llenar(pieza, haceMinutos);
       // La recarga dura limpia el formulario: así se sabe que la acción terminó.
       await expect(registro.getByLabel("Tipo")).toHaveCount(0, { timeout: 15_000 });
     };
@@ -641,6 +653,21 @@ test.describe("E2E · B7-bis T6: postventa y dinero por el panel (área 5)", () 
       [p.id],
     );
     expect(d1.ids).toEqual([primera.id]);
+
+    // B7-ter T1 (D-b): con esa devolución abierta, registrar la otra pieza (otro mensaje, otra hora) no
+    // crea otra solicitud: el panel lo dice y no recarga como si hubiera salido bien.
+    const segunda = nombres.find((n) => n.variante === varianteIds[1])!;
+    await llenar(segunda.nombre, 10);
+    await expect(registro).toContainText(
+      "Ya había una solicitud abierta de este pedido; no se creó otra. Si son piezas distintas, revisa la que ya está registrada: otra devolución se registra cuando esa se resuelva, y otra reclamación, con la hora de su propio mensaje.",
+      { timeout: 15_000 },
+    );
+    await expect(registro.getByLabel("Tipo"), "sin recarga: el formulario sigue lleno").toHaveValue("revocacion");
+    expect(
+      await consultaPg("select 1 from public.devoluciones where pedido_id = $1", [p.id]),
+      "no se creó otra solicitud",
+    ).toHaveLength(1);
+
     await recibir("Esas piezas regresan al inventario y nace el reembolso por el valor de esas piezas, sin envío.");
     expect(await estadoDe(p.id)).toBe("entregado");
     expect((await compensaciones(p.id)).map((c) => [c.causa, c.pago])).toEqual([["revocacion", 300]]);

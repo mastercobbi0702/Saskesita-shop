@@ -12,6 +12,9 @@
 -- - §2 · A/H3 (V4): tras 3 rechazos u 8 comprobantes la clienta ya no puede
 --   subir, pero la administradora adjunta desde el panel el comprobante bueno
 --   (T&C 4.5). El tope de 3 en revisión sigue para todos.
+--   B7-ter T1 (D-d): el panel también adjunta el saldo de una preventa que se
+--   canceló por no liquidarse en un mixto que sigue vivo con lo de existencia
+--   (ya enviado o en preparación), para registrarlo y compensarlo (0049).
 -- - §3 · A/H3 (D3): registrar_clienta_escribio, la RPC del panel que pone la
 --   marca «Me escribió a tiempo» en el pago inicial sin intentos.
 -- - §4 · A/H3 y A/H2: liberar_reservas_vencidas no cancela un pedido con la
@@ -34,6 +37,9 @@
 --   intentos. Sigue con security_invoker.
 -- - §9 · B3-bis T21 (§4.6 «Monto incompleto»): mi_pedido lleva el faltante de
 --   cada ronda previa, para que «Mi pedido» diga cuánto falta como el correo.
+--   B7-ter T1 (1): _regla_vencida_aplicada, nueva e interna, da la regla de la
+--   preventa vencida que se aplicó sin depender del aviso que se purga; la leen
+--   mi_pedido y, en la 0049, _revertir_pena_preventa y dar_plazo_nuevo_preventa.
 -- version_esquema() sigue en 36.
 --
 -- Reversa: supabase/reversa/reversa-0047.sql
@@ -119,7 +125,9 @@ declare
   v_ultima  smallint;
   v_cerrada boolean;
 begin
-  select g.id, g.pedido_id, g.estado, g.tipo, g.cerrado_en into v_pago
+  select g.id, g.pedido_id, g.estado, g.tipo, g.cerrado_en,
+         g.concepto  -- 0047 (B7-ter T1, D-d)
+    into v_pago
     from public.pagos g where g.id = new.pago_id for update;
   if not found then
     raise exception 'PAGO_NO_ACEPTA_COMPROBANTE';
@@ -164,7 +172,13 @@ begin
     else
       raise exception 'PEDIDO_CERRADO';
     end if;
-  elsif v_ped.estado not in ('pendiente_pago','por_validar','preventa_anticipo') then
+  elsif v_ped.estado not in ('pendiente_pago','por_validar','preventa_anticipo')
+        -- 0047 (B7-ter T1, D-d): el panel adjunta el saldo de una preventa que venció en un mixto que
+        -- sigue vivo con lo de existencia (_revertir_pena_preventa lo reabrió como tardío, 0049).
+        and not (new.origen = 'panel' and v_pago.concepto = 'saldo'
+                 and exists (select 1 from public.pedido_items i
+                              where i.pedido_id = v_pago.pedido_id and i.es_preventa
+                                and i.cancelacion_causa = 'no_liquidado')) then
     raise exception 'PEDIDO_CERRADO';
   end if;
 
@@ -1041,6 +1055,31 @@ grant select on public.v_pagos_esperando to authenticated;
 -- <<< 0047 §8
 
 -- >>> 0047 §9 · «Mi pedido» dice cuánto falta (B3-bis T21; §4.6 «Monto incompleto»)
+-- 0047 (B7-ter T1, 1): la regla de la preventa vencida que se APLICÓ, sin depender del aviso
+-- `vencida:<pedido>` que mantenimiento_diario (0046) borra a los 180 días (aviso de privacidad §5).
+-- Primero el aviso (D5 de la 0036); sin él, lo que no se purga: el saldo a favor sin pena lo emite el
+-- sistema (compensación no_liquidado viva con elegido_por 'sistema': _vencer_preventa y el legado B10
+-- de la 0036), y si no está, se aplicó la pena. La misma regla que tenía mi_pedido (B7-bis T1, ronda
+-- 2); la leen también _revertir_pena_preventa y dar_plazo_nuevo_preventa (0049): pasados los 180
+-- días la dueña todavía puede quitar la pena (T&C 6.9, aviso 4 de §3.6). Solo tiene sentido con un
+-- renglón 'no_liquidado'. Nadie de fuera la ejecuta.
+create or replace function public._regla_vencida_aplicada(p_pedido_id uuid)
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce((select a.datos ->> 'regla' from public.avisos a
+                    where a.clave_idem = 'vencida:' || p_pedido_id),
+                  case when exists (select 1 from public.compensaciones k
+                                     where k.pedido_id = p_pedido_id and k.causa = 'no_liquidado'
+                                       and k.elegido_por = 'sistema'
+                                       and k.estado not in ('propuesta', 'cancelada', 'sin_efecto'))
+                       then 'saldo_a_favor' else 'retener' end);
+$$;
+revoke all on function public._regla_vencida_aplicada(uuid) from public, anon, authenticated, service_role;
+
 -- Copia completa de mi_pedido (0036:4240-4442, su definición vigente; R1). El
 -- único cambio: cada ronda previa lleva faltante, para que «Mi pedido» diga
 -- «Recibimos $X; faltan $Y.» como el correo comprobante_rechazado cuando la
@@ -1273,13 +1312,8 @@ begin
                          join public.auditoria_pedidos a
                            on a.registro_id = pg.id and a.tabla = 'pagos' and a.accion = 'SIN_PENA_PREVENTA'
                         where pg.pedido_id = v_p.id) then 'sin_pena'
-          else coalesce((select a.datos ->> 'regla' from public.avisos a
-                          where a.clave_idem = 'vencida:' || v_p.id),
-                        case when exists (select 1 from public.compensaciones k
-                                           where k.pedido_id = v_p.id and k.causa = 'no_liquidado'
-                                             and k.elegido_por = 'sistema'
-                                             and k.estado not in ('propuesta', 'cancelada', 'sin_efecto'))
-                             then 'saldo_a_favor' else 'retener' end)
+          -- 0047 (B7-ter T1, 1): la misma regla, ahora en _regla_vencida_aplicada (arriba).
+          else public._regla_vencida_aplicada(v_p.id)
         end,
         'pena_tope', coalesce(v_p.pena_tope, 'todo_lo_adelantado'),
         'adelantado', (select coalesce(sum(i.anticipo_monto), 0) from public.pedido_items i

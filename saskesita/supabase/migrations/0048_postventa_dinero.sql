@@ -94,6 +94,14 @@
 --   descuento) quita los puntos de las piezas devueltas (_recibir_devolucion, §4.1). El pedido sigue
 --   entregado y el trigger de puntos no corría: la clienta se quedaba con ellos (0036 E7b: los
 --   renglones cancelados no suman).
+-- - B7-ter T1, en las secciones donde viven: liberar_reservas_vencidas recorre 24 h, hasta dos
+--   veces, el plazo de un pago por transferencia cuyo recordatorio no salió (pausa de los avisos; T&C
+--   4.2), y a la tercera cancela (D-c, §10.2); registrar_devolucion_panel devuelve
+--   {devolucion_id, ya_existia} para que el panel diga que la solicitud ya existía (D-b, §4.6). Y
+--   §14: anunciar_enlaces_pedidos_abiertos devuelve justo lo que encoló (6), y las fechas que
+--   captura la dueña en marcar_devolucion_enviada y en la entrega en efectivo de
+--   marcar_compensacion_transferida no pueden ser anteriores a la compra (D-a,
+--   FECHA_ANTERIOR_AL_PEDIDO).
 -- Redefine (desde su definición vigente, copiada completa): ajustar_inventario
 -- (0005), cancelar_pedido (0034), _bolsa, _compensaciones_tope,
 -- solicitar_devolucion, confirmar_recibido, registrar_devolucion_panel,
@@ -104,7 +112,9 @@
 -- (0036, renombrada en la 0039), _aplicar_eleccion (0046; B4-bis T16),
 -- liberar_reservas_vencidas y aprobar_revision
 -- (0047; dueña B3 en la §1.1 del plan: T14 las toma y la reversa-0048 las
--- restaura desde la 0047).
+-- restaura desde la 0047), anunciar_enlaces_pedidos_abiertos,
+-- marcar_devolucion_enviada y marcar_compensacion_transferida (0036; B7-ter T1).
+-- registrar_devolucion_panel cambia lo que devuelve (de uuid a jsonb; B7-ter T1).
 -- cancelar_pedido_panel cambia de firma (gana p_nota_interna) y
 -- registrar_bonificacion se borra (la sustituye registrar_bonificacion_pedido,
 -- §5.3). version_esquema() sigue en 36.
@@ -1543,9 +1553,22 @@ grant execute on function public.solicitar_devolucion(text, text, uuid, text, uu
 --        reclamación: la preventa no ha salido), la ventana de la revocación
 --        desde existencia_entregada_en y EXISTENCIA_NO_ENVIADA si todavía no
 --        sale. Mismo rol y mismos permisos (0036:6973-6976).
+--        B7-ter T1 (D-b): devuelve {devolucion_id, ya_existia} (era el uuid a secas) para que el panel
+--        diga que ya había una solicitud y no se creó otra, en vez de recargar como si hubiera salido
+--        bien. Cambia el tipo que devuelve: «create or replace» no puede, así que se borra antes la de
+--        uuid (solo si sigue siendo esa: la migración se puede volver a correr).
+do $$
+begin
+  if (select p.prorettype from pg_proc p
+       where p.oid = to_regprocedure('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)'))
+     = 'uuid'::regtype then
+    drop function public.registrar_devolucion_panel(uuid, text, text, timestamptz, uuid[], text);
+  end if;
+end;
+$$;
 create or replace function public.registrar_devolucion_panel(
   p_pedido_id uuid, p_tipo text, p_origen text, p_avisado_en timestamptz, p_item_ids uuid[], p_nota text)
-returns uuid
+returns jsonb  -- 0048 (B7-ter T1, D-b): era uuid
 language plpgsql
 security definer
 set search_path = ''
@@ -1594,7 +1617,7 @@ begin
    order by solicitada_en desc
    limit 1;
   if found then
-    return v_dev;
+    return jsonb_build_object('devolucion_id', v_dev, 'ya_existia', true);  -- 0048 (B7-ter T1, D-b)
   end if;
 
   if p_item_ids is not null and exists (
@@ -1635,7 +1658,7 @@ begin
     perform public._encolar_aviso(v.id, 'devolucion_solicitada', 'clienta',
       jsonb_build_object('devolucion_id', v_dev), 'devolucion_solicitada:' || v_dev, now() + interval '7 days');
   end if;
-  return v_dev;
+  return jsonb_build_object('devolucion_id', v_dev, 'ya_existia', false);  -- 0048 (B7-ter T1, D-b)
 end;
 $$;
 revoke all on function public.registrar_devolucion_panel(uuid, text, text, timestamptz, uuid[], text)
@@ -2134,6 +2157,13 @@ create trigger trg_comprobantes_recibido_cancelado
 --         (datos.compensacion_id y datos.recibido): sus opciones van en el mismo correo.
 --         «-- 0048 (T15)»: y datos.reactivable, si un tardío todavía lo reactiva
 --         (_pedido_reactivable, §10.8): solo entonces el correo le dice que no elija.
+--         «-- 0048 (B7-ter T1, 2)» (T&C 4.2: «Te enviamos un recordatorio por correo 24 horas antes de
+--         que venza tu plazo»): si el recordatorio del pago inicial por transferencia se encoló vivo y el
+--         del plazo vigente no se entregó (la pausa de los avisos lo detuvo, caducó o falló), no se
+--         cancela: el plazo se recorre 24 horas con un recordatorio nuevo, como el saldo de una preventa
+--         (AVISO_NO_ENTREGADO de _vencer_preventa), hasta dos veces; a la tercera se cancela. Cada
+--         recorrido deja RECORDATORIO_NO_ENTREGADO en procesos_incidencias. Sin un recordatorio vivo (la
+--         tienda apagada lo encola descartado, «inactivo») vence como siempre.
 create or replace function public.liberar_reservas_vencidas()
 returns int
 language plpgsql
@@ -2157,6 +2187,8 @@ declare
   v_subio    boolean;
   v_comp     uuid;    -- 0048 (T14)
   b          record;  -- 0048 (T14)
+  v_vence    timestamptz;  -- 0048 (B7-ter T1, 2)
+  v_nuevo    timestamptz;  -- 0048 (B7-ter T1, 2)
 begin
   for r_pedido in
     select p.id, p.metodo_pago
@@ -2257,6 +2289,34 @@ begin
          and coalesce(c.tipo_rechazo, 'otro') <> 'monto_incompleto';
       v_sin := v_pago_ini is not null and public._pago_sin_subida(v_pago_ini);
       v_subio := exists (select 1 from public.comprobantes c where c.pago_id = v_pago_ini);
+
+      -- 0048 (B7-ter T1, 2; T&C 4.2): el recordatorio del plazo vigente no salió (pausa de los avisos,
+      -- caducó o falló) y sí se encoló vivo alguno: se recorre el plazo, hasta dos veces.
+      if r_pedido.metodo_pago = 'transferencia_manual' and v_pago_ini is not null then
+        select g.vence_en into v_vence from public.pagos g where g.id = v_pago_ini;
+        if exists (select 1 from public.avisos a
+                    where a.tipo = 'recordatorio_pago' and a.datos ->> 'pago_id' = v_pago_ini::text
+                      and a.ultimo_error is distinct from 'inactivo')
+           and not exists (select 1 from public.avisos a
+                            where a.tipo = 'recordatorio_pago'
+                              and a.clave_idem = 'rec:' || v_pago_ini || ':' || extract(epoch from v_vence)::bigint
+                              and a.enviado_en is not null and a.descartado_en is null and a.rebotado_en is null)
+           and (select count(*) from public.procesos_incidencias i
+                 where i.pedido_id = r_pedido.id and i.proceso = 'liberar_reservas_vencidas'
+                   and i.error = 'RECORDATORIO_NO_ENTREGADO:recordatorio_pago:' || v_pago_ini) < 2 then
+          v_nuevo := now() + make_interval(hours => coalesce(public._plazo('recordatorio_horas_antes'), 24)::int);
+          -- recordatorio_en = ahora: programar_recordatorios no encola otro para este plazo (misma clave).
+          update public.pagos set vence_en = v_nuevo, recordatorio_en = now() where id = v_pago_ini;
+          perform public._encolar_aviso(r_pedido.id, 'recordatorio_pago', 'clienta',
+                    jsonb_strip_nulls(jsonb_build_object('pago_id', v_pago_ini,
+                                                         'sin_subida', case when v_sin then true end)),
+                    'rec:' || v_pago_ini || ':' || extract(epoch from v_nuevo)::bigint, v_nuevo, now());
+          insert into public.procesos_incidencias (proceso, pedido_id, error)
+          values ('liberar_reservas_vencidas', r_pedido.id,
+                  'RECORDATORIO_NO_ENTREGADO:recordatorio_pago:' || v_pago_ini);
+          continue;
+        end if;
+      end if;
 
       -- Libera la reserva de contado solo si el pedido aún la sostiene (0033),
       -- en orden de variante_id (§3.1).
@@ -4457,6 +4517,197 @@ revoke all on function public.reponer_pieza(uuid, jsonb, text, text) from public
 grant execute on function public.reponer_pieza(uuid, jsonb, text, text) to authenticated;
 
 -- <<< 0048 §13
+
+-- >>> 0048 §14 · B7-ter T1: lo que el panel y el encendido cuentan (R1)
+
+-- §14.1 · anunciar_enlaces_pedidos_abiertos: copia COMPLETA de la 0036 (0036:4478-4515; ninguna de
+--         0037–0047 la redefine), con el cambio marcado «-- 0048 (B7-ter T1, 6)». Mismos permisos (solo
+--         el servidor). El número que devuelve es exactamente lo que encoló: antes miraba si la clave
+--         existía y llamaba a _encolar_aviso, que devuelve el id existente si la clave ya estaba; si
+--         otra transacción (un _aviso_seguridad con la misma clave en ese segundo) confirmaba entre las
+--         dos cosas, la contaba como suya. Ahora inserta él mismo con «on conflict do nothing» y cuenta
+--         las filas que insertó (get diagnostics). Con la tienda encendida (la guarda de arriba) el
+--         aviso nace vivo, como con _encolar_aviso. Los pedidos se leen «for key share»: la llave
+--         foránea de avisos se revisa al final de la sentencia y, si otra transacción borraba un
+--         pedido mientras tanto (solo la limpieza de pedidos de prueba lo hace), fallaba el anuncio
+--         entero; así espera a ese borrado y se salta el pedido que ya no está.
+-- Después del encendido (3k, Paso 6): un enlace_pedido por pedido abierto creado
+-- desde p_desde. La clave usa el epoch de p_desde, así que repetirlo no duplica;
+-- devuelve solo los nuevos.
+create or replace function public.anunciar_enlaces_pedidos_abiertos(p_desde timestamptz)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_n int := 0;
+begin
+  perform public._solo_servidor();
+  -- Apagada, el aviso nacería descartado y su clave bloquearía el anuncio real.
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    raise exception 'PEDIDO_CONFIABLE_INACTIVO';
+  end if;
+  -- 0048 (B7-ter T1, 6): una sola inserción; cuenta lo que de verdad insertó (era un ciclo que
+  -- contaba antes de llamar a _encolar_aviso).
+  insert into public.avisos (pedido_id, tipo, para, datos, clave_idem, caduca_en, enviar_desde)
+  select pe.id, 'enlace_pedido', 'clienta', '{}'::jsonb,
+         'seg:' || pe.id || ':enlace_pedido:' || floor(extract(epoch from p_desde))::bigint,
+         now() + interval '24 hours', now()
+    from public.pedidos pe
+   where pe.creado_en >= p_desde
+     and pe.eliminado_en is null
+     and pe.estado in ('pendiente_pago', 'por_validar', 'preventa_anticipo', 'pagado',
+                       'en_preparacion', 'enviado', 'en_reparto')
+   order by pe.creado_en
+     for key share of pe
+  on conflict (clave_idem) do nothing;
+  get diagnostics v_n = row_count;
+  return v_n;
+end;
+$$;
+revoke all on function public.anunciar_enlaces_pedidos_abiertos(timestamptz) from public, anon, authenticated;
+grant execute on function public.anunciar_enlaces_pedidos_abiertos(timestamptz) to service_role;
+
+-- §14.2 · marcar_devolucion_enviada: copia COMPLETA de la 0036 (0036:6978-7014; ninguna de 0037–0047 la
+--         redefine), con el cambio marcado «-- 0048 (B7-ter T1, D-a)». Mismos permisos. «La mandó el…»
+--         no puede ser anterior a la compra (al minuto: el panel captura minutos); sin otro límite más
+--         fino (ni la entrega ni la solicitud): la dueña puede registrar tarde lo que pasó antes.
+-- [P] La clienta entregó la pieza a la paquetería (guía de regreso opcional).
+create or replace function public.marcar_devolucion_enviada(p_devolucion_id uuid, p_guia text, p_enviado_en timestamptz)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid uuid;
+  d     public.devoluciones;
+  v_compra timestamptz;  -- 0048 (B7-ter T1, D-a)
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_enviado_en is not null and p_enviado_en > now() then
+    return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
+  end if;
+  select pedido_id into v_pid from public.devoluciones where id = p_devolucion_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+  perform public._bloquear_pedido(v_pid);
+  select * into d from public.devoluciones where id = p_devolucion_id for update;
+  if d.estado <> 'solicitada' then
+    return jsonb_build_object('ok', false, 'error', 'DEVOLUCION_NO_RECIBIBLE');
+  end if;
+  -- 0048 (B7-ter T1, D-a): no antes de la compra.
+  select creado_en into v_compra from public.pedidos where id = v_pid;
+  if p_enviado_en is not null and p_enviado_en < date_trunc('minute', v_compra) then
+    return jsonb_build_object('ok', false, 'error', 'FECHA_ANTERIOR_AL_PEDIDO');
+  end if;
+
+  update public.devoluciones
+     set enviado_en = coalesce(p_enviado_en, now()),
+         guia_regreso = nullif(btrim(coalesce(p_guia, '')), ''),
+         medio_regreso = 'paqueteria'
+   where id = d.id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.marcar_devolucion_enviada(uuid, text, timestamptz) from public, anon, authenticated;
+grant execute on function public.marcar_devolucion_enviada(uuid, text, timestamptz) to authenticated;
+
+-- §14.3 · marcar_compensacion_transferida: copia COMPLETA de la 0036 (0036:7813-7894; ninguna de
+--         0037–0047 la redefine), con el cambio marcado «-- 0048 (B7-ter T1, D-a)». Mismos permisos.
+--         «Se entregó el…» (efectivo) no puede ser anterior a la compra, como en §14.2.
+-- [P] La dueña transfirió fuera del sitio (o entregó el efectivo en un punto de Acapulco).
+create or replace function public.marcar_compensacion_transferida(
+  p_id uuid, p_referencia text, p_ruta text, p_medio text default 'transferencia',
+  p_entregado_en timestamptz default null, p_punto_entrega text default null, p_nota text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pid   uuid;
+  c       public.compensaciones;
+  v_medio text := coalesce(p_medio, 'transferencia');
+begin
+  if not public.es_personal('{administradora}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  select pedido_id into v_pid from public.compensaciones where id = p_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+
+  perform public._bloquear_pedido(v_pid);
+  select * into c from public.compensaciones where id = p_id for update;
+  if c.estado = 'transferido' then
+    return jsonb_build_object('ok', true, 'ya_transferida', true);
+  end if;
+  -- D12: el panel propone el medio guardado; entre transferencia y Mercado Pago puede cambiarlo
+  -- (p. ej., si Mercado Pago ya no deja devolver), pero el efectivo solo se marca como efectivo.
+  if c.estado <> 'por_transferir'
+     or v_medio not in ('transferencia', 'efectivo', 'mercadopago')
+     or (v_medio = 'efectivo') <> (coalesce(c.medio_devolucion, 'transferencia') = 'efectivo') then
+    return jsonb_build_object('ok', false, 'error', 'OPCION_NO_DISPONIBLE');
+  end if;
+  if c.disponible_desde is not null and now() < c.disponible_desde then
+    return jsonb_build_object('ok', false, 'error', 'DISPONIBLE_DESDE_FUTURO');
+  end if;
+
+  if v_medio in ('transferencia', 'mercadopago') then  -- en Mercado Pago, la referencia es el folio del pago
+    if char_length(btrim(coalesce(p_referencia, ''))) < 4 then
+      return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+    end if;
+    if p_ruta is not null and (
+         p_ruta !~ ('^' || c.id::text || '/[0-9a-f-]{36}[.](png|jpg|jpeg|webp|pdf)$')
+         or not exists (select 1 from storage.objects o where o.bucket_id = 'reembolsos' and o.name = p_ruta)) then
+      return jsonb_build_object('ok', false, 'error', 'RUTA_INVALIDA');
+    end if;
+  else
+    if p_entregado_en is null or p_entregado_en > now() then
+      return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
+    end if;
+    -- 0048 (B7-ter T1, D-a): no antes de la compra.
+    if p_entregado_en < (select date_trunc('minute', pe.creado_en) from public.pedidos pe where pe.id = v_pid) then
+      return jsonb_build_object('ok', false, 'error', 'FECHA_ANTERIOR_AL_PEDIDO');
+    end if;
+    if p_punto_entrega is null or p_punto_entrega not in (
+         'Walmart Las Palmas Diamante (Colosio)', 'Zócalo de Acapulco', 'Galerías Acapulco', 'Galerías Diana') then
+      return jsonb_build_object('ok', false, 'error', 'PUNTO_INVALIDO');
+    end if;
+    if char_length(btrim(coalesce(p_nota, ''))) < 5 then
+      return jsonb_build_object('ok', false, 'error', 'CONSTANCIA_REQUERIDA');
+    end if;
+  end if;
+
+  update public.compensaciones
+     set estado = 'transferido',
+         medio_devolucion = v_medio,
+         transferido_en = case when v_medio = 'efectivo' then p_entregado_en else now() end,
+         transferido_por = auth.uid(),
+         referencia = nullif(btrim(coalesce(p_referencia, '')), ''),
+         ruta_comprobante_transferencia = p_ruta,
+         entregado_efectivo_en = case when v_medio = 'efectivo' then p_entregado_en end,
+         punto_entrega = case when v_medio = 'efectivo' then p_punto_entrega end,
+         nota = concat_ws(' · ', nota, nullif(btrim(coalesce(p_nota, '')), '')),
+         actualizado_en = now()
+   where id = c.id and estado = 'por_transferir';
+  perform public._encolar_aviso(c.pedido_id, 'reembolso_transferido', 'clienta',
+    jsonb_build_object('compensacion_id', c.id),
+    'reembolso_transferido:' || c.id || ':' || floor(extract(epoch from now()))::bigint, now() + interval '7 days');
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.marcar_compensacion_transferida(uuid, text, text, text, timestamptz, text, text)
+  from public, anon, authenticated;
+grant execute on function public.marcar_compensacion_transferida(uuid, text, text, text, timestamptz, text, text)
+  to authenticated;
+
+-- <<< 0048 §14
 
 notify pgrst, 'reload schema';
 commit;

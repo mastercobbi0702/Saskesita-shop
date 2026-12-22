@@ -141,6 +141,7 @@ const REDEFINIDAS = [
 ];
 const NUEVAS = [
   "public._pago_sin_subida(uuid)",
+  "public._regla_vencida_aplicada(uuid)", // B7-ter T1
   "public.registrar_clienta_escribio(uuid,timestamptz,text)",
 ];
 

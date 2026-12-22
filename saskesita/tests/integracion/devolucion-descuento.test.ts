@@ -20,6 +20,7 @@ import {
   compensacionesDe,
   darSaldo,
   datos,
+  idDeDevolucion,
   entregar,
   enviar,
   i7Rotos,
@@ -274,7 +275,7 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
     await sinCambios(p, dev, e0);
 
     const q = await entregado([{ precio: 250 }]);
-    const defecto = datos<string>(
+    const defecto = idDeDevolucion(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: q.id,
         p_tipo: "defecto",
@@ -434,7 +435,7 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
         "update public.pedidos set estado = 'enviado', existencia_enviada_en = now(), guia_existencia = 'GUIA-B4', guia_tracking = 'GUIA-B4' where id = $1",
         [p.id],
       );
-      const dev = datos<string>(
+      const dev = idDeDevolucion(
         await jefa.sb.rpc("registrar_devolucion_panel", {
           p_pedido_id: p.id,
           p_tipo: "revocacion",

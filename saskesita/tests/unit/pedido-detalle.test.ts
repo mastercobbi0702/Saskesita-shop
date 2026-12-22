@@ -467,6 +467,17 @@ describe("resumenBitacora · plazo nuevo de una preventa (B5 T8)", () => {
     ).toBe(
       `Sin pena (falla nuestra): se le ofreció devolver ${pesos(150)} de lo adelantado · Nota: No le llegó el aviso`,
     );
+    // B7-ter T1 (D-d): «Registrar el pago y compensar» del saldo de un mixto vivo que entró a tiempo.
+    expect(
+      resumenBitacora({
+        ...e,
+        accion: "SIN_PENA_PREVENTA",
+        datos_antes: { tardio: true },
+        datos_despues: { causa: "saldo_a_tiempo", nota: "Transferencia del 2026-12-10", monto: 1000 },
+      }),
+    ).toBe(
+      `Sin pena (el saldo se transfirió a tiempo): se le ofreció devolver ${pesos(1000)} de lo adelantado · Nota: Transferencia del 2026-12-10`,
+    );
   });
 });
 
@@ -524,7 +535,6 @@ describe("casoSaldoVencido (B7-bis T5)", () => {
       pagoId: "saldo",
       adjuntar: true,
       pideFecha: true,
-      fechaHasta: null,
       texto: `${LEAD} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el 12 de diciembre de 2026 (fin de su gracia), se quita la pena y su preventa sigue; si no, pasa a «Pagos tardíos».`,
     });
     // Sin los días de gracia (no se pudo leer la configuración), sin la fecha exacta.
@@ -533,52 +543,59 @@ describe("casoSaldoVencido (B7-bis T5)", () => {
     );
   });
 
-  it("mixto pagado con la pena: pide la fecha y no acepta una posterior a su gracia (la BD no reabriría el pago)", () => {
+  // B7-ter T1 (D-d): después de su gracia ya no se rechaza: la BD lo acepta como tardío y se compensa.
+  it("mixto pagado con la pena: pide la fecha; después de su gracia entra y se compensa sin cancelar el pedido", () => {
     expect(casoSaldoVencido(mixto(), R, 3)).toEqual({
       pagoId: "saldo",
       adjuntar: true,
       pideFecha: true,
-      fechaHasta: "2026-12-12",
-      texto: `${LEAD} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el 12 de diciembre de 2026 (fin de su gracia), se quita la pena y su preventa sigue. Si entró después, la pena se queda y este saldo ya no acepta comprobante.`,
+      texto: `${LEAD} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el 12 de diciembre de 2026 (fin de su gracia), se quita la pena y su preventa sigue. Si entró después, la pena se queda: en «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió.`,
     });
-    expect(casoSaldoVencido(mixto(), R, null)).toMatchObject({ adjuntar: true, pideFecha: true, fechaHasta: null });
+    expect(casoSaldoVencido(mixto(), R, null)).toMatchObject({ adjuntar: true, pideFecha: true });
   });
 
   it("mixto enviado, en reparto o entregado con la guía de lo de existencia (n.º 20): también quita la pena", () => {
     for (const estado of ["enviado", "en_reparto", "entregado"]) {
       const p = mixto({ estado, existencia_enviada_en: "2026-12-05T10:00:00Z", guia_tracking: "G1", guia_existencia: "G1" });
-      expect(casoSaldoVencido(p, R, 3)).toMatchObject({ adjuntar: true, fechaHasta: "2026-12-12" });
+      expect(casoSaldoVencido(p, R, 3)).toMatchObject({ adjuntar: true, pideFecha: true });
+      expect(casoSaldoVencido(p, R, 3)?.texto).toContain("se quita la pena y su preventa sigue");
     }
   });
 
-  it("mixto que Logística ya mandó con su propia guía o ya preparó: no se ofrece y dice por qué", () => {
-    const yaSalio = `${LEAD} Esta pena ya no se puede quitar desde aquí: lo de existencia ya salió con su propia guía. Este saldo ya no acepta comprobante.`;
+  // B7-ter T1 (D-d; T&C 6.9): antes no se ofrecía (la BD no reabría el pago).
+  const TODO =
+    "En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el 12 de diciembre de 2026 (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.";
+  it("mixto que Logística ya mandó con su propia guía o ya preparó: se adjunta y se compensa; a tiempo, sin pena", () => {
+    const yaSalio = `${LEAD} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: lo de existencia ya salió con su propia guía. ${TODO}`;
     for (const p of [
       mixto({ estado: "enviado", guia_tracking: "G2" }),
       mixto({ estado: "en_reparto", guia_tracking: "G2" }),
       mixto({ estado: "entregado", guia_tracking: "G2" }),
       mixto({ estado: "enviado", existencia_enviada_en: "2026-12-05T10:00:00Z", guia_tracking: "G2", guia_existencia: "G1" }),
     ]) {
-      expect(casoSaldoVencido(p, R, 3)).toEqual({ pagoId: "saldo", adjuntar: false, pideFecha: false, fechaHasta: null, texto: yaSalio });
+      expect(casoSaldoVencido(p, R, 3)).toEqual({ pagoId: "saldo", adjuntar: true, pideFecha: true, texto: yaSalio });
     }
-    expect(casoSaldoVencido(mixto({ estado: "en_preparacion" }), R, 3)).toMatchObject({
-      adjuntar: false,
-      texto: `${LEAD} Esta pena ya no se puede quitar desde aquí: lo de existencia ya está en preparación para enviarse. Este saldo ya no acepta comprobante.`,
+    expect(casoSaldoVencido(mixto({ estado: "en_preparacion" }), R, 3)).toEqual({
+      pagoId: "saldo",
+      adjuntar: true,
+      pideFecha: true,
+      texto: `${LEAD} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: lo de existencia ya está en preparación para enviarse. ${TODO}`,
     });
   });
 
-  it("con la regla «saldo a favor» no hubo pena: cancelada entra como tardío, sin pedir fecha; el mixto no se ofrece", () => {
+  it("con la regla «saldo a favor» no hubo pena: cancelada entra como tardío, sin pedir fecha; el mixto se compensa", () => {
     const sinPena = { ...R, reglaVencimiento: "saldo_a_favor" };
     expect(casoSaldoVencido(cancelada(), sinPena, 3)).toEqual({
       pagoId: "saldo",
       adjuntar: true,
       pideFecha: false,
-      fechaHasta: null,
       texto: `${LEAD} Adjúntalo: pasa a «Pagos tardíos». No hubo pena que quitar: al vencer, lo adelantado pasó a su saldo a favor.`,
     });
-    expect(casoSaldoVencido(mixto(), sinPena, 3)).toMatchObject({
-      adjuntar: false,
-      texto: `${LEAD} No hubo pena que quitar: al vencer, lo adelantado pasó a su saldo a favor. Este saldo ya no acepta comprobante.`,
+    expect(casoSaldoVencido(mixto(), sinPena, 3)).toEqual({
+      pagoId: "saldo",
+      adjuntar: true,
+      pideFecha: true,
+      texto: `${LEAD} Adjúntalo con la fecha de tu estado de cuenta. No hubo pena que quitar: al vencer, lo adelantado pasó a su saldo a favor. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió. El pedido no se cancela.`,
     });
     // Sin el aviso del vencimiento (la BD lo toma como sin pena), sin decir que pasó a saldo a favor.
     expect(casoSaldoVencido(cancelada(), { ...R, reglaVencimiento: null }, 3)?.texto).toBe(
@@ -599,8 +616,9 @@ describe("casoSaldoVencido (B7-bis T5)", () => {
         texto: `${LEAD} Adjúntalo: pasa a «Pagos tardíos». ${razon}`,
       });
       expect(casoSaldoVencido(mixto(), x, 3)).toMatchObject({
-        adjuntar: false,
-        texto: `${LEAD} ${razon} Este saldo ya no acepta comprobante.`,
+        adjuntar: true,
+        pideFecha: true,
+        texto: `${LEAD} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: la clienta ya eligió cómo recibir lo que le devolvimos al cancelarse su preventa. ${TODO}`,
       });
     }
     for (const x of [
@@ -629,8 +647,7 @@ describe("casoSaldoVencido (B7-bis T5)", () => {
         pagoId: "saldo",
         adjuntar: false,
         pideFecha: false,
-        fechaHasta: null,
-        texto: `${LEAD} Esta pena ya no se puede quitar desde aquí. Este saldo ya no acepta comprobante.`,
+          texto: `${LEAD} Esta pena ya no se puede quitar desde aquí. Este saldo ya no acepta comprobante.`,
       });
     }
   });

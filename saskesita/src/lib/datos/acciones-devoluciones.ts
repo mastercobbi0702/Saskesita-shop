@@ -86,6 +86,13 @@ export async function buscarPedidoDevolucionAction(numero: string): Promise<Resu
   };
 }
 
+/**
+ * B7-ter T1 (D-b): la base devuelve la solicitud que ya había (misma hora y tipo, o una devolución
+ * abierta) en vez de crear otra. El panel lo dice en lugar de recargar como si hubiera salido bien.
+ */
+const SOLICITUD_YA_ABIERTA =
+  "Ya había una solicitud abierta de este pedido; no se creó otra. Si son piezas distintas, revisa la que ya está registrada: otra devolución se registra cuando esa se resuelva, y otra reclamación, con la hora de su propio mensaje.";
+
 export async function registrarDevolucionAction(e: {
   pedidoId: string;
   tipo: TipoDevolucion;
@@ -96,7 +103,7 @@ export async function registrarDevolucionAction(e: {
 }): Promise<ResultadoPanel<string>> {
   await exigirMismoOrigen();
   const supabase = await createClient();
-  const r = resolverRpc<string>(
+  const r = resolverRpc<{ devolucion_id: string; ya_existia: boolean }>(
     await supabase.rpc("registrar_devolucion_panel", {
       p_pedido_id: e.pedidoId,
       p_tipo: e.tipo,
@@ -106,8 +113,10 @@ export async function registrarDevolucionAction(e: {
       p_nota: e.nota.trim(),
     }),
   );
-  if (r.ok) avisarDespues(e.pedidoId);
-  return r;
+  if (!r.ok) return r;
+  if (r.datos.ya_existia) return { ok: false, codigo: "SOLICITUD_YA_ABIERTA", error: SOLICITUD_YA_ABIERTA };
+  avisarDespues(e.pedidoId);
+  return { ok: true, datos: r.datos.devolucion_id };
 }
 
 /** La clienta entregó la pieza a la paquetería (la guía es opcional, COH-09). */

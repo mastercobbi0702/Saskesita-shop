@@ -12,6 +12,7 @@ import {
   codigoDe,
   compensacionesDe,
   datos,
+  idDeDevolucion,
   entregar,
   enviar,
   i7Rotos,
@@ -74,7 +75,7 @@ describe.skipIf(!HAY_DB)("Compensación manual de reclamaciones (0036 §E11)", (
     await enviar(p.id);
     await entregar(p.id);
     const reclamado = new Date(Date.now() - 2 * 86_400_000).toISOString();
-    const dev = datos<string>(await jefa.sb.rpc("registrar_devolucion_panel", {
+    const dev = idDeDevolucion(await jefa.sb.rpc("registrar_devolucion_panel", {
       p_pedido_id: p.id, p_tipo: "defecto", p_origen: "whatsapp", p_avisado_en: reclamado,
       p_item_ids: [p.itemIds[0]], p_nota: "Llegó rota; 3 fotos",
     }));
@@ -97,7 +98,7 @@ describe.skipIf(!HAY_DB)("Compensación manual de reclamaciones (0036 §E11)", (
     const p = await pedir([{ precio: 300 }]);
     await pagar(jefa, p.pagoId);
     await enviar(p.id);
-    const dev = datos<string>(await jefa.sb.rpc("registrar_devolucion_panel", {
+    const dev = idDeDevolucion(await jefa.sb.rpc("registrar_devolucion_panel", {
       p_pedido_id: p.id, p_tipo: "paquete_perdido", p_origen: "correo",
       p_avisado_en: new Date(Date.now() - 3600_000).toISOString(), p_item_ids: null, p_nota: "La guía dice extraviado",
     }));
@@ -174,7 +175,7 @@ describe.skipIf(!HAY_DB)("Compensación manual de reclamaciones (0036 §E11)", (
     await enviar(otro.id);
 
     const devolucion = async (q: PedidoPrueba, tipo: string, haceHoras: number) =>
-      datos<string>(await jefa.sb.rpc("registrar_devolucion_panel", {
+      idDeDevolucion(await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: q.id, p_tipo: tipo, p_origen: "correo",
         p_avisado_en: new Date(Date.now() - haceHoras * 3600_000).toISOString(),
         p_item_ids: null, p_nota: "Aviso por correo (prueba)",

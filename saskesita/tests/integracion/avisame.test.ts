@@ -897,7 +897,7 @@ describe.skipIf(!credencialesPresentes())("Integración · Avísame (0039)", () 
         const dev = (
           await c.query<{ id: string }>(
             `select public.registrar_devolucion_panel($1, 'revocacion', 'whatsapp', now() - interval '30 minutes',
-                                                      null, 'Quiere devolverlo (B5 T6)') as id`,
+                                                      null, 'Quiere devolverlo (B5 T6)') ->> 'devolucion_id' as id`,
             [p.id],
           )
         ).rows[0].id;

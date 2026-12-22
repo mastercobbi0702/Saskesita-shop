@@ -27,6 +27,7 @@ import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import {
   codigoCancelacion,
   datos,
+  idDeDevolucion,
   entregar,
   enviar,
   pagar,
@@ -201,7 +202,7 @@ describe.skipIf(!HAY_DB)(
 
     it("devolucion_rechazada: la reclamación que no procede nace viva con la explicación", async () => {
       const p = await pagado([300], true);
-      const dev = datos<string>(
+      const dev = idDeDevolucion(
         await jefa.sb.rpc("registrar_devolucion_panel", {
           p_pedido_id: p.id,
           p_tipo: "defecto",

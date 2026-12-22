@@ -12,7 +12,7 @@ import { admin, anonimo, crearAdmin, crearUsuario, type UsuarioPrueba } from "..
 import { credencialesPresentes } from "../helpers/entorno";
 import { DB_URL } from "../helpers/limpieza";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
-import { codigoDe, compensacionesDe, datos, entregar, enviar, pagar, pedir } from "../helpers/compensaciones";
+import { codigoDe, compensacionesDe, datos, idDeDevolucion, entregar, enviar, pagar, pedir } from "../helpers/compensaciones";
 
 const HAY_DB = credencialesPresentes();
 const NADA = "00000000-0000-0000-0000-000000000000";
@@ -139,7 +139,7 @@ describe.skipIf(!HAY_DB)("RLS · roles de compensaciones y devoluciones (3e)", (
     await pagar(jefa, q.pagoId);
     await enviar(q.id);
     await entregar(q.id);
-    const dev = datos<string>(await auxiliar.sb.rpc("registrar_devolucion_panel", {
+    const dev = idDeDevolucion(await auxiliar.sb.rpc("registrar_devolucion_panel", {
       p_pedido_id: q.id, p_tipo: "defecto", p_origen: "whatsapp", p_avisado_en: HACE_UN_MINUTO(),
       p_item_ids: null, p_nota: "Llegó rota (prueba de roles 3e)",
     }));

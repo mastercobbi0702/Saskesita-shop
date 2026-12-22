@@ -78,7 +78,8 @@ export interface ExtrasPedido {
   devoluciones: DevolucionDetalle[];
   /**
    * B5 T8 (D9): la regla que aplicó el vencimiento de la preventa (`datos.regla` del aviso
-   * `vencida:<pedido>`, la misma que mira `dar_plazo_nuevo_preventa`); null si no venció.
+   * `vencida:<pedido>`, la misma que mira `dar_plazo_nuevo_preventa`); null si no venció. B7-ter T1 (1):
+   * sin ese aviso (se borra a los 180 días), el respaldo de `_regla_vencida_aplicada` (0047 §9).
    */
   reglaVencimiento: string | null;
   /**
@@ -103,7 +104,7 @@ export async function cargarExtrasPedido(
   pagoIds: string[],
 ): Promise<ExtrasPedido | null> {
   const pagos = pagoIds.length > 0 ? pagoIds : [NINGUNO];
-  const [comprobantes, avisos, bitacora, compensaciones, devoluciones, vencida, sinPena] = await Promise.all([
+  const [comprobantes, avisos, bitacora, compensaciones, devoluciones, vencida, sinPena, respaldo] = await Promise.all([
     sb
       .from("comprobantes")
       .select("id, pago_id, ronda, estado_revision, motivo_rechazo, tipo_rechazo, faltante, recibido, revisado_en, subido_en, origen, mime, archivo_url, nota")
@@ -132,16 +133,32 @@ export async function cargarExtrasPedido(
     sb.from("avisos").select("regla:datos->>regla").eq("clave_idem", `vencida:${pedidoId}`).maybeSingle(),
     // B5-bis T16 (2): aparte de la bitácora (tope de 50), como lo mira dar_plazo_nuevo_preventa.
     sb.from("auditoria_pedidos").select("id").eq("accion", "SIN_PENA_PREVENTA").in("registro_id", pagos).limit(1),
+    // B7-ter T1 (1; [1]): el respaldo de _regla_vencida_aplicada (0047 §9) para cuando mantenimiento_diario
+    // ya borró el aviso del vencimiento (180 días): ¿hay renglones que cayeron por no liquidar y una
+    // compensación «no_liquidado» viva que eligió el sistema (la regla «saldo a favor»)?
+    Promise.all([
+      sb.from("pedido_items").select("id").eq("pedido_id", pedidoId).eq("cancelacion_causa", "no_liquidado").limit(1),
+      sb
+        .from("compensaciones")
+        .select("id")
+        .eq("pedido_id", pedidoId)
+        .eq("causa", "no_liquidado")
+        .eq("elegido_por", "sistema")
+        .not("estado", "in", "(propuesta,cancelada,sin_efecto)")
+        .limit(1),
+    ]),
   ]);
   if (comprobantes.error || avisos.error || bitacora.error || compensaciones.error || devoluciones.error) return null;
-  if (vencida.error || sinPena.error) return null;
+  if (vencida.error || sinPena.error || respaldo[0].error || respaldo[1].error) return null;
+  const regla = (vencida.data as { regla: string | null } | null)?.regla ?? null;
   return {
     comprobantes: (comprobantes.data ?? []) as ComprobanteDetalle[],
     avisos: (avisos.data ?? []) as AvisoDetalle[],
     bitacora: (bitacora.data ?? []) as EntradaBitacora[],
     compensaciones: (compensaciones.data ?? []) as CompensacionDetalle[],
     devoluciones: (devoluciones.data ?? []) as DevolucionDetalle[],
-    reglaVencimiento: (vencida.data as { regla: string | null } | null)?.regla ?? null,
+    reglaVencimiento:
+      regla ?? ((respaldo[0].data ?? []).length === 0 ? null : (respaldo[1].data ?? []).length > 0 ? "saldo_a_favor" : "retener"),
     sinPenaPreventa: (sinPena.data ?? []).length > 0,
   };
 }
@@ -204,6 +221,8 @@ const MOMENTO_SOLO_PREVENTA: Record<string, string> = {
 const CAUSA_PLAZO_NUEVO: Record<string, string> = {
   falla_nuestra: "falla nuestra",
   fuerza_mayor: "caso fortuito o fuerza mayor",
+  // B7-ter T1 (D-d; 0049): «Registrar el pago y compensar» del saldo de un mixto vivo que entró a tiempo.
+  saldo_a_tiempo: "el saldo se transfirió a tiempo",
 };
 
 /**
@@ -267,12 +286,13 @@ export interface SaldoVencidoDetalle {
   texto: string;
   /** La fecha de la transferencia decide si se quita la pena: sin ella no se adjunta. */
   pideFecha: boolean;
-  /** «AAAA-MM-DD» del fin de su gracia: una fecha posterior no se adjunta (la BD no reabriría el pago). */
-  fechaHasta: string | null;
 }
 
 const PREGUNTA_SALDO = "¿Te mandó por WhatsApp el comprobante de su saldo?";
 const NO_SE_QUITA = "Esta pena ya no se puede quitar desde aquí";
+/** B7-ter T1 (D-d): la salida del saldo que entra como tardío con el pedido vivo. */
+const COMPENSAR = "en «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió";
+const COMPENSAR_MAYUS = "En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió";
 
 /**
  * B7-bis T5 (T&C 6.9: «si tu pago entró a tiempo, no aplicamos la pena»): el saldo que cerró el
@@ -282,10 +302,12 @@ const NO_SE_QUITA = "Esta pena ya no se puede quitar desde aquí";
  * rechaza: se quita la pena si hubo pena (regla «retener» del aviso `vencida:<pedido>`), el pedido está
  * pagado, cancelado por el vencimiento o enviado/en reparto/entregado con la guía de lo de existencia
  * (n.º 20), queda un renglón `no_liquidado` y la clienta no eligió ya lo que nació al vencer; además la
- * fecha de la transferencia cae dentro de la gracia (la escribe la dueña). Si no, con el pedido
- * cancelado el comprobante entra como tardío; con un mixto vivo la BD no reabre el pago
- * (PAGO_NO_ACEPTA_COMPROBANTE), así que no se ofrece y se dice por qué. `graciaDias`: `plazos.
- * gracia_liquidar_dias` (null si no se pudo leer: el texto no da la fecha y decide la BD).
+ * fecha de la transferencia cae dentro de la gracia (la escribe la dueña). Si no, el comprobante entra
+ * como tardío: con el pedido cancelado, a «Pagos tardíos»; con un mixto vivo (B7-ter T1, D-d), a «Por
+ * revisar», donde «Registrar el pago y compensar» lo devuelve sin cancelar el pedido (y, si fue a
+ * tiempo, también lo adelantado: sin pena). Sin un renglón `no_liquidado`, la BD no lo acepta: no se
+ * ofrece y se dice por qué. `graciaDias`: `plazos.gracia_liquidar_dias` (null si no se pudo leer: el
+ * texto no da la fecha y decide la BD).
  */
 export function casoSaldoVencido(
   pedido: {
@@ -322,6 +344,54 @@ export function casoSaldoVencido(
   if (!saldo) return null;
   const cancelado = pedido.estado === "cancelado";
   const enCamino = ["enviado", "en_reparto", "entregado"].includes(pedido.estado);
+  // La fecha límite de la BD: (vence_en + gracia) en hora del Centro, la del día.
+  const limite = saldo.vence_en && graciaDias !== null ? hoyEnTienda(new Date(masDias(saldo.vence_en, graciaDias))) : null;
+  const cuando = limite ? `a más tardar el ${fechaDia(limite)} (fin de su gracia)` : "antes de que acabara su gracia";
+  const inicio = `${PREGUNTA_SALDO} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró ${cuando}, se quita la pena y su preventa sigue`;
+  const eligio = extras.compensaciones.some(
+    (k) =>
+      (k.causa === "no_liquidado" || (k.causa === "envio_no_prestado" && k.pago_id === null)) &&
+      !["esperando_eleccion", "cancelada", "sin_efecto"].includes(k.estado),
+  );
+  const noLiquidado = pedido.pedido_items.some((i) => i.es_preventa && i.cancelacion_causa === "no_liquidado");
+
+  // B7-ter T1 (D-d; 0049, T&C 6.9): con el pedido vivo (un mixto con lo de existencia), si la pena no se
+  // quita con la preventa de vuelta, la BD reabre el pago como tardío: el comprobante entra y en
+  // «Comprobantes» se registra y se compensa sin cancelar el pedido. Si fue a tiempo, no hay pena:
+  // también se devuelve todo lo adelantado por la preventa. Antes no se ofrecía (la BD no lo aceptaba).
+  if (!cancelado) {
+    if (!noLiquidado) {
+      // Sin renglón que cayó por no liquidar, la BD tampoco acepta el comprobante.
+      return { pagoId: saldo.id, adjuntar: false, pideFecha: false, texto: `${PREGUNTA_SALDO} ${NO_SE_QUITA}. Este saldo ya no acepta comprobante.` };
+    }
+    const vuelve =
+      extras.reglaVencimiento === "retener" &&
+      !eligio &&
+      (pedido.estado === "pagado" ||
+        (enCamino && pedido.existencia_enviada_en !== null && pedido.guia_tracking === pedido.guia_existencia));
+    if (vuelve) {
+      return { pagoId: saldo.id, adjuntar: true, pideFecha: true, texto: `${inicio}. Si entró después, la pena se queda: ${COMPENSAR}.` };
+    }
+    const saldoAFavor = extras.reglaVencimiento === "saldo_a_favor";
+    const porque = saldoAFavor
+      ? "No hubo pena que quitar: al vencer, lo adelantado pasó a su saldo a favor."
+      : `Su preventa ya no puede volver${
+          eligio
+            ? ": la clienta ya eligió cómo recibir lo que le devolvimos al cancelarse su preventa"
+            : enCamino
+              ? ": lo de existencia ya salió con su propia guía"
+              : pedido.estado === "en_preparacion"
+                ? ": lo de existencia ya está en preparación para enviarse"
+                : ""
+        }.`;
+    const todo = saldoAFavor ? "" : ` y, si la transferencia entró ${cuando}, también todo lo que adelantó por la preventa: no hay pena`;
+    return {
+      pagoId: saldo.id,
+      adjuntar: true,
+      pideFecha: true,
+      texto: `${PREGUNTA_SALDO} Adjúntalo con la fecha de tu estado de cuenta. ${porque} ${COMPENSAR_MAYUS}${todo}. El pedido no se cancela.`,
+    };
+  }
 
   let razon: string | null = null;
   if (extras.reglaVencimiento !== "retener") {
@@ -329,57 +399,19 @@ export function casoSaldoVencido(
       extras.reglaVencimiento === "saldo_a_favor"
         ? "No hubo pena que quitar: al vencer, lo adelantado pasó a su saldo a favor."
         : `${NO_SE_QUITA}.`;
-  } else if (
-    !(
-      pedido.estado === "pagado" ||
-      (cancelado && pedido.cancelado_origen === "preventa_vencida") ||
-      (enCamino && pedido.existencia_enviada_en !== null && pedido.guia_tracking === pedido.guia_existencia)
-    )
-  ) {
-    razon = enCamino
-      ? `${NO_SE_QUITA}: lo de existencia ya salió con su propia guía.`
-      : pedido.estado === "en_preparacion"
-        ? `${NO_SE_QUITA}: lo de existencia ya está en preparación para enviarse.`
-        : cancelado
-          ? `${NO_SE_QUITA}: el pedido se canceló por otra causa.`
-          : `${NO_SE_QUITA}.`;
-  } else if (
-    extras.compensaciones.some(
-      (k) =>
-        (k.causa === "no_liquidado" || (k.causa === "envio_no_prestado" && k.pago_id === null)) &&
-        !["esperando_eleccion", "cancelada", "sin_efecto"].includes(k.estado),
-    )
-  ) {
+  } else if (pedido.cancelado_origen !== "preventa_vencida") {
+    razon = `${NO_SE_QUITA}: el pedido se canceló por otra causa.`;
+  } else if (eligio) {
     razon = `${NO_SE_QUITA}: la clienta ya eligió cómo recibir lo que le devolvimos al cancelarse su preventa.`;
-  } else if (!pedido.pedido_items.some((i) => i.es_preventa && i.cancelacion_causa === "no_liquidado")) {
+  } else if (!noLiquidado) {
     // Sin renglón que reactivar la BD tampoco reabre el pago (ni como tardío): no se ofrece.
-    return { pagoId: saldo.id, adjuntar: false, pideFecha: false, fechaHasta: null, texto: `${PREGUNTA_SALDO} ${NO_SE_QUITA}. Este saldo ya no acepta comprobante.` };
+    return { pagoId: saldo.id, adjuntar: false, pideFecha: false, texto: `${PREGUNTA_SALDO} ${NO_SE_QUITA}. Este saldo ya no acepta comprobante.` };
   }
 
   if (razon) {
-    return cancelado
-      ? { pagoId: saldo.id, adjuntar: true, pideFecha: false, fechaHasta: null, texto: `${PREGUNTA_SALDO} Adjúntalo: pasa a «Pagos tardíos». ${razon}` }
-      : {
-          pagoId: saldo.id,
-          adjuntar: false,
-          pideFecha: false,
-          fechaHasta: null,
-          texto: `${PREGUNTA_SALDO} ${razon} Este saldo ya no acepta comprobante.`,
-        };
+    return { pagoId: saldo.id, adjuntar: true, pideFecha: false, texto: `${PREGUNTA_SALDO} Adjúntalo: pasa a «Pagos tardíos». ${razon}` };
   }
-  // La fecha límite de la BD: (vence_en + gracia) en hora del Centro, la del día.
-  const limite = saldo.vence_en && graciaDias !== null ? hoyEnTienda(new Date(masDias(saldo.vence_en, graciaDias))) : null;
-  const cuando = limite ? `a más tardar el ${fechaDia(limite)} (fin de su gracia)` : "antes de que acabara su gracia";
-  const inicio = `${PREGUNTA_SALDO} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró ${cuando}, se quita la pena y su preventa sigue`;
-  return cancelado
-    ? { pagoId: saldo.id, adjuntar: true, pideFecha: true, fechaHasta: null, texto: `${inicio}; si no, pasa a «Pagos tardíos».` }
-    : {
-        pagoId: saldo.id,
-        adjuntar: true,
-        pideFecha: true,
-        fechaHasta: limite,
-        texto: `${inicio}. Si entró después, la pena se queda y este saldo ya no acepta comprobante.`,
-      };
+  return { pagoId: saldo.id, adjuntar: true, pideFecha: true, texto: `${inicio}; si no, pasa a «Pagos tardíos».` };
 }
 
 export function resumenBitacora(e: EntradaBitacora): string {

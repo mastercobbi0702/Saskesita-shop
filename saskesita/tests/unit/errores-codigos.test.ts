@@ -90,6 +90,8 @@ const DEL_CONTRATO = [
   // B6 T10 (0049): la fecha del aviso de la clienta no puede ser anterior a la compra (2); sin lo de
   // existencia vivo, «solo la preventa» es cancelar todo el pedido (3).
   "AVISO_ANTERIOR_AL_PEDIDO", "SIN_EXISTENCIA_VIVA",
+  // B7-ter T1 (D-a; 0048/0049): las fechas que captura la dueña no pueden ser de antes de la compra.
+  "FECHA_ANTERIOR_AL_PEDIDO",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

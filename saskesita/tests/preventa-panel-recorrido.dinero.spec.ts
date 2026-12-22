@@ -279,7 +279,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     await expect(tarjetaDe(page, x.p.numero)).toBeVisible();
   });
 
-  test("PV-09/11: un mixto con la pena: sin fecha o tarde no se adjunta; a tiempo, quita la pena y la preventa sigue", async ({
+  test("PV-09/11: un mixto con la pena: sin fecha no se adjunta; a tiempo, quita la pena y la preventa sigue", async ({
     page,
   }) => {
     test.setTimeout(150_000);
@@ -290,7 +290,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     const pagos = page.getByRole("region", { name: "Pagos" });
     await expect(
       pagos.getByText(
-        `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), se quita la pena y su preventa sigue. Si entró después, la pena se queda y este saldo ya no acepta comprobante.`,
+        `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), se quita la pena y su preventa sigue. Si entró después, la pena se queda: en «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió.`,
       ),
     ).toBeVisible();
     await abrir(pagos, "Adjuntar comprobante de WhatsApp", "Archivo del comprobante");
@@ -300,14 +300,9 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     const fecha = pagos.getByLabel("Fecha de la transferencia (de tu estado de cuenta)");
     const adjuntar = pagos.getByRole("button", { name: "Adjuntar" });
 
-    // Sin fecha no se sabe si entró a tiempo; tarde (ayer), la BD no reabriría el pago. Ninguno sube nada.
+    // Sin fecha no se sabe si entró a tiempo: no sube nada. (B7-ter T1, D-d: tarde ya entra, como tardío.)
     await adjuntar.click();
     await expect(pagos.getByRole("alert")).toHaveText("Escribe la fecha de la transferencia: con ella se sabe si entró a tiempo.");
-    await fecha.fill(fechaCentro(-1));
-    await adjuntar.click();
-    await expect(pagos.getByRole("alert")).toHaveText(
-      `Esa transferencia entró después del ${finDeGracia()}, fin de su gracia: la pena se queda y este saldo ya no acepta comprobante.`,
-    );
     expect(await comprobantesDe(x.saldo)).toEqual([]);
     expect(await pagoDe(x.saldo)).toMatchObject({ estado: "pendiente", cerrado_motivo: "mixto_vencido" });
 
@@ -343,10 +338,15 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     ]);
   });
 
-  test("PV-09/11: un mixto que Logística ya mandó con su propia guía: la pena ya no se quita y no se ofrece adjuntar", async ({
+  // B7-ter T1 (D-d; T&C 6.9 y el correo preventa_vencida: «Si ya habías transferido tu saldo antes del …
+  // escríbenos con él y lo revisamos»): antes no se ofrecía adjuntar y la pena se quedaba aunque el saldo
+  // hubiera entrado a tiempo. Ahora el comprobante entra, la preventa no vuelve (el envío ya se usó) y
+  // «Registrar el pago y compensar» le devuelve todo lo adelantado por la preventa, sin cancelar el pedido.
+  test("PV-09/11: un mixto que Logística ya mandó con su propia guía: el saldo a tiempo se registra y se devuelve todo, sin pena", async ({
     page,
+    browser,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(150_000);
     const x = await conPena(true);
     // «Marcar como enviado» del panel (acciones-envios): lo de existencia sale con su guía.
     const u = await jefa.sb
@@ -355,17 +355,56 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
       .eq("id", x.p.id);
     expect(u.error, u.error?.message).toBeNull();
 
-    await irA(page, `/panel/pedidos/${x.p.id}`);
-    const pagos = page.getByRole("region", { name: "Pagos" });
-    await expect(
-      pagos.getByText(
-        `${PREGUNTA} Esta pena ya no se puede quitar desde aquí: lo de existencia ya salió con su propia guía. Este saldo ya no acepta comprobante.`,
-      ),
-    ).toBeVisible();
-    await expect(pagos.getByRole("button", { name: "Adjuntar comprobante de WhatsApp" })).toHaveCount(0);
-    await expect(pagos.getByRole("button", { name: "Lo vi en mi banco" })).toHaveCount(0);
-    expect(await pagoDe(x.saldo)).toMatchObject({ estado: "pendiente", cerrado_motivo: "mixto_vencido" });
+    await adjuntarEnDetalle(
+      page,
+      x,
+      fechaCentro(-2),
+      `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: lo de existencia ya salió con su propia guía. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.`,
+    );
+    expect(await pagoDe(x.saldo)).toMatchObject({ estado: "pendiente", cerrado_en: null, fecha_transferencia: fechaCentro(-2) });
+    expect((await pedidoDe(x.p.id)).estado, "el pedido no se mueve").toBe("enviado");
+
+    // En «Comprobantes»: sin «✓ Aprobar» (no hay preventa que surtir); «Registrar el pago y compensar» no cancela.
+    await irA(page, `/panel/validacion-pagos?pedido=${x.p.id}`);
+    const tarjeta = tarjetaDe(page, x.p.numero);
+    await expect(tarjeta).toContainText("Es el saldo de una preventa que ya se canceló por no liquidarse: no hay nada que surtir.");
+    await expect(tarjeta.getByRole("button", { name: "✓ Aprobar" })).toHaveCount(0);
+    await abrir(tarjeta, "Registrar el pago y compensar", "Fecha de la transferencia (de tu estado de cuenta)");
+    await tarjeta.getByLabel("Fecha de la transferencia (de tu estado de cuenta)").fill(fechaCentro(-2));
+    await tarjeta.getByRole("button", { name: "Confirmar aprobación" }).click();
+    const dialogo = page.locator("dialog[data-confirmacion][open]");
+    await expect(dialogo).toContainText("el pedido sigue con lo de existencia: no se cancela");
+    await dialogo.locator("[data-confirmar]").click();
+    await expect.poll(async () => (await pagoDe(x.saldo)).estado, { timeout: 20_000 }).toBe("aprobado");
+
+    const comps = await consultaPg<{ causa: string; estado: string; monto: number }>(
+      `select causa::text as causa, estado::text as estado, (monto_de_pago + monto_de_saldo)::float8 as monto
+         from public.compensaciones where pedido_id = $1 and estado not in ('cancelada', 'sin_efecto') order by creado_en`,
+      [x.p.id],
+    );
+    const [{ precio }] = await consultaPg<{ precio: number }>(
+      "select (precio_unitario * cantidad)::float8 as precio from public.pedido_items where pedido_id = $1 and es_preventa",
+      [x.p.id],
+    );
+    // Todo lo adelantado por la preventa: el anticipo que retuvo la pena más el saldo que transfirió.
+    expect(comps.filter((c) => c.causa === "no_liquidado")).toEqual([{ causa: "no_liquidado", estado: "esperando_eleccion", monto: precio }]);
     expect((await pedidoDe(x.p.id)).estado).toBe("enviado");
+    const [aviso] = await consultaPg<{ sin_pena: boolean }>(
+      "select (datos ->> 'sin_pena')::boolean as sin_pena from public.avisos where pedido_id = $1 and tipo = 'compensacion_ofrecida'",
+      [x.p.id],
+    );
+    expect(aviso, "el correo dice «No aplicamos la pena…»").toEqual({ sin_pena: true });
+
+    // «Mi pedido» lo dice igual.
+    const contexto = await nuevoContexto(browser);
+    try {
+      const clienta = await abrirMiPedido(contexto, x.p);
+      await expect(clienta.getByRole("main")).toContainText(
+        "No aplicamos la pena de tu preventa (cláusula 6.9): te devolvemos todo lo que adelantaste por ella.",
+      );
+    } finally {
+      await contexto.close();
+    }
   });
 
   test("PV-02/3: el cupo y el cierre que se cambian en el editor valen en la siguiente compra", async ({ page }) => {

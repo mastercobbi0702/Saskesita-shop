@@ -120,7 +120,7 @@ describe("buscarPedidoDevolucionAction", () => {
 
 describe("registrar, enviada, recibida y rechazar", () => {
   it("registrar manda null si no se eligieron piezas y devuelve el id", async () => {
-    const sb = clienteFalso({ registrar_devolucion_panel: { data: DEV, error: null } });
+    const sb = clienteFalso({ registrar_devolucion_panel: { data: { devolucion_id: DEV, ya_existia: false }, error: null } });
     m.createClient.mockResolvedValue(sb);
     const r = await registrarDevolucionAction({
       pedidoId: PEDIDO,
@@ -140,6 +140,27 @@ describe("registrar, enviada, recibida y rechazar", () => {
       p_nota: "Me escribió por WhatsApp",
     });
     expect(m.after).toHaveBeenCalledTimes(1);
+  });
+
+  // B7-ter T1 (D-b): si la base devolvió la solicitud que ya había, el panel lo dice y no recarga.
+  it("si ya había una solicitud abierta, no la da por registrada: lo dice", async () => {
+    const sb = clienteFalso({ registrar_devolucion_panel: { data: { devolucion_id: DEV, ya_existia: true }, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    const r = await registrarDevolucionAction({
+      pedidoId: PEDIDO,
+      tipo: "revocacion",
+      origen: "whatsapp",
+      avisadoEn: "2026-11-27T17:30:00.000Z",
+      itemIds: [ITEM],
+      nota: "Quiere devolver otra pieza",
+    });
+    expect(r).toEqual({
+      ok: false,
+      codigo: "SOLICITUD_YA_ABIERTA",
+      error:
+        "Ya había una solicitud abierta de este pedido; no se creó otra. Si son piezas distintas, revisa la que ya está registrada: otra devolución se registra cuando esa se resuelva, y otra reclamación, con la hora de su propio mensaje.",
+    });
+    expect(m.after).not.toHaveBeenCalled();
   });
 
   it("enviada sin guía manda null", async () => {

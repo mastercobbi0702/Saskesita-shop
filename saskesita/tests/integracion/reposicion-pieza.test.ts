@@ -17,8 +17,8 @@ import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/
 import {
   codigoDe,
   compensacionesDe,
-  type Renglon,
   datos,
+  idDeDevolucion,
   entregar,
   enviar,
   hoyCentro,
@@ -29,6 +29,7 @@ import {
   sql,
   tiposDeAviso,
   type PedidoPrueba,
+  type Renglon,
 } from "../helpers/compensaciones";
 import { credencialesPresentes } from "../helpers/entorno";
 import { comoPostgres, comoUsuario, enTransaccion } from "../helpers/pedido-confiable";
@@ -66,7 +67,7 @@ describe.skipIf(!HAY_DB)("B4-bis T18 · reponer la pieza de una reclamación (T&
     await pagar(jefa, p.pagoId);
     await enviar(p.id);
     if (entregado) await entregar(p.id);
-    const dev = datos<string>(
+    const dev = idDeDevolucion(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,
         p_tipo: tipo,
@@ -284,7 +285,7 @@ describe.skipIf(!HAY_DB)("B4-bis T18 · reponer la pieza de una reclamación (T&
     ).toBe("DEVOLUCION_NO_RECIBIBLE");
 
     // Una revocación (8.1) no se repone: se devuelve y se reembolsa.
-    const rev = datos<string>(
+    const rev = idDeDevolucion(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,
         p_tipo: "revocacion",
@@ -418,7 +419,7 @@ describe.skipIf(!HAY_DB)("B4-bis T18 · reponer la pieza de una reclamación (T&
   // que compensa solo lo de ella (T&C 7.3: la pieza nueva o el reembolso, no los dos).
   it("mixto con los dos paquetes perdidos: la reposición de lo de existencia no bloquea el envío de la preventa", async () => {
     const { p, existencia, preventa } = await mixtoConExistenciaFuera();
-    const dev = datos<string>(
+    const dev = idDeDevolucion(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,
         p_tipo: "paquete_perdido",
@@ -448,7 +449,7 @@ describe.skipIf(!HAY_DB)("B4-bis T18 · reponer la pieza de una reclamación (T&
     expect(await devolucion(dev)).toMatchObject({ estado: "repuesta" });
 
     // La salida: la reclamación del paquete de la preventa, compensada solo por lo de ella ($100).
-    const devPreventa = datos<string>(
+    const devPreventa = idDeDevolucion(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,
         p_tipo: "paquete_perdido",
@@ -498,7 +499,7 @@ describe.skipIf(!HAY_DB)("B4-bis T18 · reponer la pieza de una reclamación (T&
   it("mixto con lo de existencia enviado aparte: la preventa ya repuesta y perdida otra vez da REPOSICION_HECHA", async () => {
     const { p, preventa } = await mixtoConExistenciaFuera();
     await saleLaPreventa(p, preventa);
-    const dev = datos<string>(
+    const dev = idDeDevolucion(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,
         p_tipo: "paquete_perdido",
@@ -525,7 +526,7 @@ describe.skipIf(!HAY_DB)("B4-bis T18 · reponer la pieza de una reclamación (T&
   // el que va en camino): ese envío ya se repuso y la guarda lo sigue viendo.
   it("mixto cuya preventa se cayó: el único envío es lo de existencia ya repuesto y sigue dando REPOSICION_HECHA", async () => {
     const { p, existencia, preventa } = await mixtoConExistenciaFuera();
-    const dev = datos<string>(
+    const dev = idDeDevolucion(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,
         p_tipo: "paquete_perdido",

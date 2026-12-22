@@ -15,8 +15,8 @@
 -- La vista v_pagos_esperando vuelve a la de la 0036 (0036:2002-2026, permisos
 -- de 2028-2033): drop y create, porque create or replace no quita columnas.
 -- Y quita lo que la 0047 creó: registrar_clienta_escribio, _pago_sin_subida,
--- la columna pagos.clienta_escribio_en y la clave
--- plazos.sin_intentos_espera_horas.
+-- _regla_vencida_aplicada (B7-ter T1; el mi_pedido de la 0036 no la usa), la
+-- columna pagos.clienta_escribio_en y la clave plazos.sin_intentos_espera_horas.
 -- No corre:
 -- - si la 0048 sigue aplicada (la cadena se revierte de la 0050 hacia atrás);
 -- - si hay un pago pendiente con la marca «Me escribió a tiempo»: sin la 0047,
@@ -966,6 +966,7 @@ grant select on public.v_pagos_esperando to authenticated;
 -- >>> Lo que creó la 0047. Ya nada lo llama: las 7 de arriba y la vista son las de antes.
 drop function if exists public.registrar_clienta_escribio(uuid, timestamptz, text);
 drop function if exists public._pago_sin_subida(uuid);
+drop function if exists public._regla_vencida_aplicada(uuid);
 alter table public.pagos drop column if exists clienta_escribio_en;
 update public.configuracion
    set valor = valor - 'sin_intentos_espera_horas'

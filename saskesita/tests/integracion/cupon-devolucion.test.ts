@@ -27,6 +27,7 @@ import {
   CAUSA_PRUEBA,
   darSaldo,
   datos,
+  idDeDevolucion,
   entregar,
   enviar,
   pagar,
@@ -214,7 +215,7 @@ describe.skipIf(!HAY_DB)("T5 · cupón: la devolución del uso", () => {
     await entregar(p.id);
     expect(await usosDe(cupon.id)).toBe(BASE + 1);
 
-    const devolucion = datos<string>(
+    const devolucion = idDeDevolucion(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,
         p_tipo: "revocacion",
