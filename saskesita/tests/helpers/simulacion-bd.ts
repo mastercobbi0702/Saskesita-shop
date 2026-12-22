@@ -71,6 +71,8 @@ export interface Dia {
   plazos: number;
   compensaciones: number;
   avisos_saldo: number;
+  /** Recordatorios de pagos por transferencia vencidos que el envío de correos ya habría entregado. */
+  recordatorios_pago: number;
   liberados: number;
   vencidas: number;
   /** Pedidos en por_validar (comprobante subido a tiempo) cuyo plazo ya pasó cuando corrió el cron. */
@@ -90,7 +92,11 @@ export interface DiaPasado {
  *     `vencerSaldo`, pero de uno en uno: un pago de 48 horas vence al segundo día. Lo mismo el
  *     reloj de cada compensación viva (`disponible_desde`, 24 horas, y `transferir_antes_de`);
  *  2. de cada saldo de preventa vencido, los avisos que el envío de correos ya habría entregado
- *     (`entregarAvisosSaldo`): sin ellos el vencimiento recorre el plazo (A.3) y nunca cancela;
+ *     (`entregarAvisosSaldo`): sin ellos el vencimiento recorre el plazo (A.3) y nunca cancela.
+ *     Lo mismo el recordatorio de cada pago por transferencia vencido, para su plazo vigente (T&C
+ *     4.2; B7-ter T1, D-c): sin él, liberar_reservas_vencidas recorre el plazo
+ *     (RECORDATORIO_NO_ENTREGADO) en lugar de cancelar. La corrida no tiene envío de correos: la
+ *     tienda encendida los encola vivos y aquí se dan por entregados 24 horas antes del plazo;
  *  3. los procesos del cron, en orden: liberar_reservas_vencidas, programar_recordatorios,
  *     vencer_anticipos_preventa y mantenimiento_diario.
  * Antes de los procesos anota los pedidos en por_validar con el plazo ya vencido (la clienta subió
@@ -124,6 +130,22 @@ export async function pasarUnDia(patron: string): Promise<DiaPasado> {
     [patron],
   );
   for (const s of saldos) await entregarAvisosSaldo(s.pedido_id, s.id);
+  // El pago inicial (contado o anticipo) que liberar_reservas_vencidas revisa: misma clave que
+  // programar_recordatorios para el plazo vigente.
+  const recordatorios = await consultaPg(
+    `insert into public.avisos (pedido_id, tipo, para, datos, clave_idem, caduca_en, enviado_en)
+     select g.pedido_id, 'recordatorio_pago', 'clienta', jsonb_build_object('pago_id', g.id),
+            'rec:' || g.id || ':' || extract(epoch from g.vence_en)::bigint, g.vence_en,
+            g.vence_en - interval '24 hours'
+       from public.pagos g join public.pedidos p on p.id = g.pedido_id
+      where p.email like $1 and p.metodo_pago = 'transferencia_manual'
+        and g.tipo = 'transferencia_manual' and coalesce(g.concepto, 'completo') in ('completo', 'anticipo')
+        and g.estado = 'pendiente' and g.cerrado_en is null and g.monto > 0 and g.vence_en < now()
+     on conflict (clave_idem) do update
+       set enviado_en = excluded.enviado_en, descartado_en = null, ultimo_error = null, rebotado_en = null
+     returning id`,
+    [patron],
+  );
   const enRevision = await consultaPg<{ id: string }>(
     `select p.id from public.pedidos p
       where p.email like $1 and p.estado = 'por_validar'
@@ -148,6 +170,7 @@ export async function pasarUnDia(patron: string): Promise<DiaPasado> {
       plazos: plazos.length,
       compensaciones: compensaciones.length,
       avisos_saldo: saldos.length,
+      recordatorios_pago: recordatorios.length,
       liberados: Number(l.n),
       vencidas: Number(v.n),
       por_validar_vencidos: enRevision.length,
@@ -546,7 +569,8 @@ export async function invariantesDelDia(o: {
   // Los procesos del cron atrapan por pedido cualquier excepción (`exception when others` → una fila
   // aquí) y siguen: un error de SQL dentro de ellos deja el pedido como estaba y no rompe nada a la
   // vista. También anotan aquí AVISO_NO_ENTREGADO (el vencimiento recorrió el plazo porque faltó un
-  // aviso; pasarUnDia los entrega) y PREVENTA_PAGADA_SIN_PIEZA (0049). Ninguna es de esperar.
+  // aviso; pasarUnDia los entrega), RECORDATORIO_NO_ENTREGADO (lo mismo con el recordatorio de un pago
+  // por transferencia, 0048) y PREVENTA_PAGADA_SIN_PIEZA (0049). Ninguna es de esperar.
   for (const i of await consultaPg<{ proceso: string; error: string | null; numero: string | null }>(
     `select i.proceso, i.error, p.numero
        from public.procesos_incidencias i left join public.pedidos p on p.id = i.pedido_id
