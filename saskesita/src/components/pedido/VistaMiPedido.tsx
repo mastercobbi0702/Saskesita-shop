@@ -228,7 +228,9 @@ export function VistaMiPedido({
         </section>
       </div>
 
-      {contexto === "enlace" ? <SeguridadEnlace numero={mi.numero} activo={config.pedidoConfiableActivo} /> : null}
+      {contexto === "enlace" ? (
+        <SeguridadEnlace numero={mi.numero} activo={config.pedidoConfiableActivo} porSesion={mi.por_sesion} />
+      ) : null}
 
       <PortalImpresion>
         <TicketCompra mi={mi} config={config} />

@@ -1,14 +1,11 @@
+import { ETIQUETA_METODO_PAGO } from "@/lib/pagos/metodos";
 import { dia, fecha, num, pesos, sinVacios, type Plantilla } from "./componer";
 
 const panelPedido = (id?: string) => (id ? `/panel/pedidos/${id}` : "/panel/pedidos");
 
-// B7-bis T5: la forma de pago con su nombre (las etiquetas del panel), no el valor interno.
-const METODO_PAGO: Record<string, string> = {
-  transferencia_manual: "Transferencia manual",
-  contra_entrega: "Contra entrega",
-  mercadopago: "Mercado Pago",
-  spei_auto: "SPEI automático",
-};
+// B7-bis T5: la forma de pago con su nombre, no el valor interno. B7-ter T2 ([20]): las mismas
+// etiquetas que el panel, del módulo compartido.
+const METODO_PAGO: Record<string, string> = ETIQUETA_METODO_PAGO;
 
 export const tienda_pedido_nuevo: Plantilla = (r) => {
   const agrupados = (r.datos as { agrupados?: string[] }).agrupados;

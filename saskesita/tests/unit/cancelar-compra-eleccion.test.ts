@@ -143,3 +143,57 @@ describe("«Tu devolución» dice lo que pasó con el dinero (B7-bis T1, 3)", ()
     expect(caja(null)).toContain("Recibimos tu pieza. Tu reembolso está en proceso.");
   });
 });
+
+// B7-ter T2 ([4]): «elige arriba» solo si lo que está por elegir es la compensación DE LA DEVOLUCIÓN.
+// Antes bastaba cualquier compensación en esperando_eleccion (una reclamación, el envío…): con el
+// dinero de la devolución ya en saldo a favor, la caja decía «elige arriba cómo recibir tu dinero».
+describe("«Tu devolución» · «elige arriba» solo con SU compensación por elegir (B7-ter T2, [4])", () => {
+  beforeEach(() => reiniciar());
+
+  const ELIGE = "Tu devolución está lista: elige arriba cómo recibir tu dinero.";
+
+  function caja(o: { comp: Props["compensacionDevolucion"]; porElegir: boolean; compensacionId?: string | null }): string {
+    const p: Props = {
+      ...props,
+      estado: "entregado" as EstadoPedido,
+      cancelar: {
+        puede_cancelar: false,
+        solo_preventa: false,
+        cancelar_hasta: null,
+        devolucion: {
+          id: "d1", estado: "compensada", devolver_hasta: null, enviar_antes_de: null,
+          compensacion_id: o.compensacionId === undefined ? "c1" : o.compensacionId,
+        },
+      } as CancelarMiPedido,
+      porElegir: o.porElegir,
+      compensacionDevolucion: o.comp,
+    };
+    const raiz = montar(CancelarCompra, p) as Nodo;
+    const [hijo] = buscar(raiz, (n) => typeof n.type === "function" && (n.type as { name: string }).name === "CajaDevolucion");
+    return texto(montar(hijo.type as (q: unknown) => unknown, hijo.props));
+  }
+
+  it("su compensación ya en saldo a favor y OTRA por elegir (una reclamación): no dice «elige arriba»", () => {
+    const t = caja({ comp: "credito_emitido", porElegir: true });
+    expect(t).not.toContain(ELIGE);
+    expect(t).toContain("Recibimos tu pieza. Te devolvimos tu dinero como saldo a favor.");
+  });
+
+  it("su compensación ya transferida y otra por elegir: «Ya te devolvimos tu dinero.»", () => {
+    const t = caja({ comp: "transferido", porElegir: true });
+    expect(t).not.toContain(ELIGE);
+    expect(t).toContain("Recibimos tu pieza. Ya te devolvimos tu dinero.");
+  });
+
+  it("su compensación por elegir: «elige arriba», aunque no haya otra", () => {
+    expect(caja({ comp: "esperando_eleccion", porElegir: true })).toContain(ELIGE);
+    expect(caja({ comp: "esperando_eleccion", porElegir: false })).toContain(ELIGE);
+  });
+
+  it("sin compensacion_id (renglón viejo): se queda con lo de antes, cualquier compensación por elegir", () => {
+    expect(caja({ comp: null, porElegir: true, compensacionId: null })).toContain(ELIGE);
+    expect(caja({ comp: null, porElegir: false, compensacionId: null })).toContain(
+      "Recibimos tu pieza. Tu reembolso está en proceso.",
+    );
+  });
+});

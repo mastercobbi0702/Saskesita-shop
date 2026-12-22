@@ -88,6 +88,12 @@ export interface ExtrasPedido {
    * 0049 §PV-06). Se lee aparte: en las 50 entradas de la bitácora podía quedar fuera.
    */
   sinPenaPreventa: boolean;
+  /**
+   * B7-ter T2 ([17]): la clienta ya eligió lo que nació al vencer la preventa
+   * (clientaEligioLoDelVencimiento). Con service role (`servidor`): la auxiliar no lee compensaciones
+   * (RLS) y con su sesión casoSaldoVencido nunca lo veía.
+   */
+  yaEligioVencimiento: boolean;
 }
 
 export interface ResumenAccesos {
@@ -103,7 +109,8 @@ const NINGUNO = "00000000-0000-0000-0000-000000000000";
  * `servidor` (opcional): cliente con service role, creado DESPUÉS de `requiereRol`. Solo lee el respaldo
  * de la regla del vencimiento (si hay una compensación «no_liquidado» viva del sistema; solo su id): la
  * auxiliar no lee compensaciones (RLS) y con su sesión el respaldo daba «retener» en lugar de «saldo a
- * favor» (revisión de B7-ter T1). Sin él, se lee con `sb`.
+ * favor» (revisión de B7-ter T1). B7-ter T2 ([17]): y si la clienta ya eligió lo que nació al vencer
+ * (solo causa, estado y pago de esas compensaciones; sale como sí/no). Sin él, se lee con `sb`.
  */
 export async function cargarExtrasPedido(
   sb: SupabaseClient,
@@ -112,7 +119,7 @@ export async function cargarExtrasPedido(
   servidor?: SupabaseClient | null,
 ): Promise<ExtrasPedido | null> {
   const pagos = pagoIds.length > 0 ? pagoIds : [NINGUNO];
-  const [comprobantes, avisos, bitacora, compensaciones, devoluciones, vencida, sinPena, respaldo] = await Promise.all([
+  const [comprobantes, avisos, bitacora, compensaciones, devoluciones, vencida, sinPena, respaldo, delVencimiento] = await Promise.all([
     sb
       .from("comprobantes")
       .select("id, pago_id, ronda, estado_revision, motivo_rechazo, tipo_rechazo, faltante, recibido, revisado_en, subido_en, origen, mime, archivo_url, nota")
@@ -155,9 +162,15 @@ export async function cargarExtrasPedido(
         .not("estado", "in", "(propuesta,cancelada,sin_efecto)")
         .limit(1),
     ]),
+    // B7-ter T2 ([17]): lo que nació al vencer y si la clienta ya lo eligió, también con la auxiliar.
+    (servidor ?? sb)
+      .from("compensaciones")
+      .select("causa, estado, pago_id")
+      .eq("pedido_id", pedidoId)
+      .in("causa", ["no_liquidado", "envio_no_prestado"]),
   ]);
   if (comprobantes.error || avisos.error || bitacora.error || compensaciones.error || devoluciones.error) return null;
-  if (vencida.error || sinPena.error || respaldo[0].error || respaldo[1].error) return null;
+  if (vencida.error || sinPena.error || respaldo[0].error || respaldo[1].error || delVencimiento.error) return null;
   const regla = (vencida.data as { regla: string | null } | null)?.regla ?? null;
   return {
     comprobantes: (comprobantes.data ?? []) as ComprobanteDetalle[],
@@ -168,7 +181,25 @@ export async function cargarExtrasPedido(
     reglaVencimiento:
       regla ?? ((respaldo[0].data ?? []).length === 0 ? null : (respaldo[1].data ?? []).length > 0 ? "saldo_a_favor" : "retener"),
     sinPenaPreventa: (sinPena.data ?? []).length > 0,
+    yaEligioVencimiento: clientaEligioLoDelVencimiento(
+      (delVencimiento.data ?? []) as { causa: string; estado: string; pago_id: string | null }[],
+    ),
   };
+}
+
+/**
+ * La clienta ya eligió lo que nació al vencer la preventa: una compensación «no_liquidado» (o el envío no
+ * prestado sin pago, el que nació al vencer) fuera de esperando_eleccion, cancelada y sin_efecto. La misma
+ * condición que _revertir_pena_preventa (0049): con ella la pena ya no se quita.
+ */
+export function clientaEligioLoDelVencimiento(
+  compensaciones: { causa: string; estado: string; pago_id: string | null }[],
+): boolean {
+  return compensaciones.some(
+    (k) =>
+      (k.causa === "no_liquidado" || (k.causa === "envio_no_prestado" && k.pago_id === null)) &&
+      !["esperando_eleccion", "cancelada", "sin_efecto"].includes(k.estado),
+  );
 }
 
 /**
@@ -328,8 +359,8 @@ const COMPENSAR_MAYUS = "En «Comprobantes», «Registrar el pago y compensar» 
  * fecha de la transferencia cae dentro de la gracia (la escribe la dueña). Si no, el comprobante entra
  * como tardío: con el pedido cancelado, a «Pagos tardíos»; con un mixto vivo (B7-ter T1, D-d), a «Por
  * revisar», donde «Registrar el pago y compensar» lo devuelve sin cancelar el pedido (y, si fue a
- * tiempo, también lo adelantado: sin pena). Sin un renglón `no_liquidado`, la BD no lo acepta: no se
- * ofrece y se dice por qué. `graciaDias`: `plazos.gracia_liquidar_dias` (null si no se pudo leer: el
+ * tiempo, también lo adelantado: sin pena). Sin un renglón `no_liquidado` no se ofrece y se dice por
+ * qué (con la fecha a tiempo la BD no lo acepta; B7-ter T2, [19]). `graciaDias`: `plazos.gracia_liquidar_dias` (null si no se pudo leer: el
  * texto no da la fecha y decide la BD). Revisión 2 de B7-ter T1 (D-d): también el saldo caído de un mixto
  * vivo ya reabierto como tardío cuya ronda se rechazó (`reabierto`): se vuelve a adjuntar con la fecha.
  */
@@ -357,7 +388,7 @@ export function casoSaldoVencido(
       cerrado_motivo: string | null;
     }[];
   },
-  extras: { reglaVencimiento: string | null; compensaciones: { causa: string; estado: string; pago_id: string | null }[] },
+  extras: { reglaVencimiento: string | null; yaEligioVencimiento: boolean },
   graciaDias: number | null,
 ): SaldoVencidoDetalle | null {
   const saldo = pedido.pagos
@@ -408,11 +439,8 @@ export function casoSaldoVencido(
   const enCamino = ["enviado", "en_reparto", "entregado"].includes(pedido.estado);
   const cuando = cuandoDe(saldo);
   const inicio = `${PREGUNTA_SALDO} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró ${cuando}, se quita la pena y su preventa sigue`;
-  const eligio = extras.compensaciones.some(
-    (k) =>
-      (k.causa === "no_liquidado" || (k.causa === "envio_no_prestado" && k.pago_id === null)) &&
-      !["esperando_eleccion", "cancelada", "sin_efecto"].includes(k.estado),
-  );
+  // B7-ter T2 ([17]): calculado con service role (cargarExtrasPedido), también con la auxiliar.
+  const eligio = extras.yaEligioVencimiento;
   const noLiquidado = pedido.pedido_items.some((i) => i.es_preventa && i.cancelacion_causa === "no_liquidado");
 
   // B7-ter T1 (D-d; 0049, T&C 6.9): con el pedido vivo (un mixto con lo de existencia), si la pena no se
@@ -466,7 +494,11 @@ export function casoSaldoVencido(
   } else if (eligio) {
     razon = `${NO_SE_QUITA}: la clienta ya eligió cómo recibir lo que le devolvimos al cancelarse su preventa.`;
   } else if (!noLiquidado) {
-    // Sin renglón que reactivar la BD tampoco reabre el pago (ni como tardío): no se ofrece.
+    // Sin renglón que reactivar (B7-ter T2, [19]): con una fecha a tiempo, _revertir_pena_preventa (0049)
+    // no tiene qué revertir y regresa null, y la BD no acepta el comprobante; con una fecha tardía o sin
+    // fecha sí reabriría el pago como tardío (la fecha se revisa antes que los renglones). Es casi
+    // inalcanzable (el vencimiento con pena siempre deja el renglón) y no se sabe qué fecha escribirá la
+    // dueña: por prudencia no se ofrece.
     return { pagoId: saldo.id, adjuntar: false, pideFecha: false, texto: `${PREGUNTA_SALDO} ${NO_SE_QUITA}. Este saldo ya no acepta comprobante.` };
   }
 

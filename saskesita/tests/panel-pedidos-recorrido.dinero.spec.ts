@@ -5,7 +5,7 @@
  *    almacén ven solo sus tarjetas.
  *  - P3/2 y P3/3 · la lista de pedidos: cada filtro de estado y el paso de página, contra la base.
  *  - P3/4 · el detalle cuadra con la base: artículos, subtotal, descuento, envío, total, saldo a
- *    favor, dirección, pagos y datos de la clienta.
+ *    favor, lo que se cobra («Por cobrar»), dirección, pagos y datos de la clienta.
  *  - P4/10 · dos personas mueven el mismo pedido a la vez (con la base real, sin simular).
  *  - P5/2, P5/3 y PANT-PANEL/18 · Envíos: cada filtro lista solo su estado; desde la tarjeta se
  *    prepara, se captura la guía y se cobra una contra entrega.
@@ -397,6 +397,9 @@ test.describe("E2E · B7-bis T7: el panel de pedidos de la pantalla a la base", 
     await expect(cifra("Envío · estafeta")).toContainText(pesos(base.envio));
     await expect(cifra("Total")).toContainText(pesos(base.total));
     await expect(cifra("Saldo a favor aplicado")).toContainText(`−${pesos(base.saldo)}`);
+    // B7-ter T2 ([26]): y lo que de verdad se cobra (total − saldo aplicado), igual al pago: $1,000.
+    expect(base.total - base.saldo).toBe(base.monto);
+    await expect(cifra("Por cobrar")).toContainText(pesos(base.monto));
 
     const direccion = page.locator("section").filter({ has: page.getByRole("heading", { name: "Dirección de envío" }) });
     await expect(direccion.locator("address")).toContainText("Calle de Prueba 1");

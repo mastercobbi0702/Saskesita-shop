@@ -8,7 +8,7 @@ import { cargarExtrasPedido, estadoAviso, resumirAccesos } from "@/lib/datos/ped
 import { admin, anonimo, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { conComprobante, consultaPg } from "../helpers/pedido-confiable";
-import { pedir } from "../helpers/pedido-y-pago";
+import { pedir, rondaDe } from "../helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
 
 const hay = credencialesPresentes();
@@ -83,5 +83,46 @@ describe.skipIf(!hay)("cargador del detalle del pedido (3i)", () => {
     expect(sin!.sinPenaPreventa).toBe(false);
     // Sin pagos tampoco (el uuid que nunca existe evita un `.in()` vacío).
     expect((await cargarExtrasPedido(jefa.sb, otro.id, []))!.sinPenaPreventa).toBe(false);
+  });
+
+  // B7-ter T2 ([17]): la regla compensaciones_select_administradora no deja leer compensaciones a la
+  // auxiliar; con su sesión, «la clienta ya eligió lo que nació al vencer» salía siempre que no, y el
+  // detalle le prometía quitar la pena. Con el cliente de servicio (creado después de requiereRol, como
+  // en la página) sale como es, y solo como sí/no.
+  it("con la sesión de la auxiliar, «la clienta ya eligió» lo lee con el cliente de servicio", async () => {
+    const v = await crearVariante({ precio: 380, stock: 3 });
+    const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
+    // Pagado: la compensación sale de lo que entró (la bolsa del pedido).
+    await conComprobante(p.pagoId);
+    const [{ monto }] = await consultaPg<{ monto: number }>("select monto::float8 as monto from public.pagos where id = $1", [p.pagoId]);
+    const aprobado = await jefa.sb.rpc("aprobar_revision", {
+      p_pago_id: p.pagoId,
+      p_comprobante_ids: await rondaDe(p.pagoId),
+      p_monto_recibido: monto,
+      p_referencia: null,
+    });
+    expect(aprobado.error, aprobado.error?.message).toBeNull();
+    const sembrar = (causa: string, estado: string) =>
+      consultaPg(
+        `insert into public.compensaciones (pedido_id, causa, opciones, monto_de_pago, monto_de_saldo, estado)
+         values ($1, $2, array['reembolso', 'credito'], 100, 0, $3)`,
+        [p.id, causa, estado],
+      );
+    await sembrar("no_liquidado", "esperando_eleccion");
+    const porElegir = await cargarExtrasPedido(aux.sb, p.id, [p.pagoId], admin());
+    expect(porElegir!.yaEligioVencimiento, "por elegir todavía no cuenta").toBe(false);
+
+    await consultaPg(
+      "update public.compensaciones set estado = 'por_transferir', elegido_por = 'clienta_enlace' where pedido_id = $1",
+      [p.id],
+    );
+    const suya = await cargarExtrasPedido(aux.sb, p.id, [p.pagoId]);
+    expect(suya!.compensaciones, "la auxiliar no lee compensaciones").toEqual([]);
+    expect(suya!.yaEligioVencimiento, "con su sesión no lo ve").toBe(false);
+    const conServicio = await cargarExtrasPedido(aux.sb, p.id, [p.pagoId], admin());
+    expect(conServicio!.compensaciones, "la lista sigue siendo la de su sesión").toEqual([]);
+    expect(conServicio!.yaEligioVencimiento).toBe(true);
+    // La administradora lo ve también sin el cliente de servicio.
+    expect((await cargarExtrasPedido(jefa.sb, p.id, [p.pagoId]))!.yaEligioVencimiento).toBe(true);
   });
 });

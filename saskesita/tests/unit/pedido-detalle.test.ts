@@ -4,6 +4,7 @@ import { pesos } from "@/lib/formato";
 import {
   casoPlazoNuevo,
   casoSaldoVencido,
+  clientaEligioLoDelVencimiento,
   estadoAviso,
   hoyCentro,
   recibidoSinRegistrar,
@@ -542,7 +543,9 @@ describe("casoSaldoVencido (B7-bis T5)", () => {
       pagos: [anticipo, saldo({ cerrado_motivo: "mixto_vencido" })],
       ...cambios,
     });
-  const R = { reglaVencimiento: "retener" as string | null, compensaciones: [] as { causa: string; estado: string; pago_id: string | null }[] };
+  // B7-ter T2 ([17]): «la clienta ya eligió» llega calculado (clientaEligioLoDelVencimiento, con service role
+  // en cargarExtrasPedido): la auxiliar no lee compensaciones y con su sesión la lista salía vacía.
+  const R = { reglaVencimiento: "retener" as string | null, yaEligioVencimiento: false };
 
   it("sin un saldo que cerró el vencimiento (abierto, aprobado, cerrado por otra causa o sin saldo): nada", () => {
     expect(casoSaldoVencido(cancelada({}, [anticipo, saldo({ cerrado_en: null, cerrado_motivo: null })]), R, 3)).toBeNull();
@@ -625,32 +628,35 @@ describe("casoSaldoVencido (B7-bis T5)", () => {
   });
 
   it("si la clienta ya eligió lo que nació al vencer, la pena ya no se quita (pendientes de elegir, canceladas o sin efecto no cuentan)", () => {
-    const eligio = (causa: string, estado: string, pago_id: string | null = null) => ({
-      ...R,
-      compensaciones: [{ causa, estado, pago_id }],
-    });
+    const eligio = (causa: string, estado: string, pago_id: string | null = null) =>
+      clientaEligioLoDelVencimiento([{ causa, estado, pago_id }]);
+    expect(eligio("no_liquidado", "por_transferir")).toBe(true);
+    expect(eligio("envio_no_prestado", "credito_emitido")).toBe(true);
+    for (const [causa, estado, pago] of [
+      ["no_liquidado", "esperando_eleccion", null],
+      ["no_liquidado", "cancelada", null],
+      ["envio_no_prestado", "sin_efecto", null],
+      ["envio_no_prestado", "por_transferir", "otro-pago"],
+      ["pago_incompleto", "por_transferir", "saldo"],
+    ] as const) {
+      expect(eligio(causa, estado, pago), `${causa} ${estado}`).toBe(false);
+    }
+    expect(clientaEligioLoDelVencimiento([])).toBe(false);
+
+    const ya = { ...R, yaEligioVencimiento: true };
     const razon = "Esta pena ya no se puede quitar desde aquí: la clienta ya eligió cómo recibir lo que le devolvimos al cancelarse su preventa.";
-    for (const x of [eligio("no_liquidado", "por_transferir"), eligio("envio_no_prestado", "credito_emitido")]) {
-      expect(casoSaldoVencido(cancelada(), x, 3)).toMatchObject({
-        adjuntar: true,
-        pideFecha: false,
-        texto: `${LEAD} Adjúntalo: pasa a «Pagos tardíos». ${razon}`,
-      });
-      expect(casoSaldoVencido(mixto(), x, 3)).toMatchObject({
-        adjuntar: true,
-        pideFecha: true,
-        texto: `${LEAD} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: la clienta ya eligió cómo recibir lo que le devolvimos al cancelarse su preventa. ${TODO}`,
-      });
-    }
-    for (const x of [
-      eligio("no_liquidado", "esperando_eleccion"),
-      eligio("no_liquidado", "cancelada"),
-      eligio("envio_no_prestado", "sin_efecto"),
-      eligio("envio_no_prestado", "por_transferir", "otro-pago"),
-      eligio("pago_incompleto", "por_transferir", "saldo"),
-    ]) {
-      expect(casoSaldoVencido(mixto(), x, 3)).toMatchObject({ adjuntar: true, pideFecha: true });
-    }
+    expect(casoSaldoVencido(cancelada(), ya, 3)).toMatchObject({
+      adjuntar: true,
+      pideFecha: false,
+      texto: `${LEAD} Adjúntalo: pasa a «Pagos tardíos». ${razon}`,
+    });
+    expect(casoSaldoVencido(mixto(), ya, 3)).toMatchObject({
+      adjuntar: true,
+      pideFecha: true,
+      texto: `${LEAD} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: la clienta ya eligió cómo recibir lo que le devolvimos al cancelarse su preventa. ${TODO}`,
+    });
+    expect(casoSaldoVencido(mixto(), R, 3)).toMatchObject({ adjuntar: true, pideFecha: true });
+    expect(casoSaldoVencido(mixto(), R, 3)?.texto).toContain("se quita la pena y su preventa sigue");
   });
 
   it("cancelada por otra causa después del vencimiento: entra como tardío", () => {
@@ -661,7 +667,10 @@ describe("casoSaldoVencido (B7-bis T5)", () => {
     });
   });
 
-  it("sin un renglón «no_liquidado» la BD no reabre el pago (ni como tardío): no se ofrece", () => {
+  // B7-ter T2 ([19]): con la fecha a tiempo la BD no tiene renglón que reactivar y no acepta el comprobante
+  // (_revertir_pena_preventa regresa null); con una tardía o sin fecha sí lo reabriría como tardío. Casi
+  // inalcanzable (el vencimiento con pena siempre deja el renglón): por prudencia no se ofrece.
+  it("sin un renglón «no_liquidado» no se ofrece (con la fecha a tiempo la BD no lo acepta)", () => {
     const sinRenglon = { pedido_items: [{ es_preventa: true, cancelacion_causa: "proveedor" }] };
     for (const p of [cancelada(sinRenglon), mixto(sinRenglon)]) {
       expect(casoSaldoVencido(p, R, 3)).toEqual({

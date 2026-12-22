@@ -96,6 +96,20 @@ describe.skipIf(!credencialesPresentes())("enlace y recuperación (3g)", () => {
     const r = await rotarEnlaceAction(p.numero);
     expect(r).toEqual({ ok: false, error: expect.stringMatching(/^No pudimos abrir este pedido/) });
     expect(JSON.stringify(r)).not.toMatch(/SIN_ACCESO/);
+    // B7-ter T2 ([14]): sin rotar, no hay «Listo» que dar.
+    expect(estado.galletas.has("sk_enlace_nuevo")).toBe(false);
+  });
+
+  // B7-ter T2 ([14]): el «Listo» de /pedido/recuperar ya no se fía de `?motivo=nuevo`: lo dice un aviso
+  // corto de un solo uso que solo deja una rotación que salió bien (el navegador lo borra al mostrarlo).
+  it("rotar deja el aviso corto de un solo uso para /pedido/recuperar, con el número del pedido", async () => {
+    const p = await pedidoConToken();
+    estado.galletas.set("sk_token", { value: p.token });
+    expect(await rotarEnlaceAction(p.numero)).toEqual({ ok: true });
+    const g = estado.galletas.get("sk_enlace_nuevo");
+    expect(g).toMatchObject({ value: p.numero, httpOnly: false, sameSite: "lax", path: "/pedido/recuperar" });
+    expect(g!.maxAge).toBeGreaterThan(0);
+    expect(g!.maxAge).toBeLessThanOrEqual(300);
   });
 
   it("«Cerrar en este dispositivo» revoca el token en la BD", async () => {

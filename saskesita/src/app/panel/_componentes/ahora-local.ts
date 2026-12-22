@@ -28,12 +28,5 @@ export function useHoyTienda(): string | undefined {
   return useSyncExternalStore(sinSuscripcion, () => hoyEnTienda(new Date()), () => undefined);
 }
 
-/**
- * La fecha escrita o, si se dejó vacía, la de hoy EN LA TIENDA (America/Mexico_City), que es con
- * la que la base la compara. La del navegador fallaba en la noche o con otra zona horaria: con el
- * navegador en UTC a las 01:43 del 21 mandaba el 21 cuando en la tienda aún es el 20, y la base
- * la rechazaba por futura (B7-bis T2).
- */
-export function fechaOHoy(fecha: string, ahora: Date = new Date()): string {
-  return fecha || hoyEnTienda(ahora);
-}
+// B7-ter T2 ([6]): la fecha que se deja vacía («vacía = hoy») ya no la calcula el navegador
+// (era `fechaOHoy`): la pone el servidor en las acciones de cancelación (acciones-cancelacion.ts).

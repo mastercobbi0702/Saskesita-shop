@@ -1,6 +1,7 @@
 "use server";
 
 import { updateTag } from "next/cache";
+import { hoyEnTienda } from "@/lib/checkout/entrega";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { createClient } from "@/lib/supabase/server";
 import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-panel";
@@ -20,6 +21,12 @@ import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-pan
  *   T&C 8.1–8.3 y 7.4): la clienta pidió cancelar solo la preventa con lo de
  *   existencia ya fuera, el saldo aprobado o el paquete de vuelta; con el
  *   comprobante del saldo en revisión registra lo que llegó (`recibido`).
+ *
+ * B7-ter T2 ([6]): una fecha que la dueña deja vacía («vacía = hoy»: la de la constancia y la de la
+ * transferencia) la pone AQUÍ el servidor, con su reloj y la fecha de la tienda (America/Mexico_City),
+ * que es con la que la base la compara. Con el reloj del navegador, una computadora adelantada (o en
+ * otra zona) justo después de la medianoche de la tienda mandaba «mañana» y la base respondía «Falta
+ * la constancia».
  */
 
 export type DestinoCancelacion = "ofrecer_eleccion" | "reembolso" | "credito" | "fuera_del_sitio";
@@ -33,6 +40,7 @@ export type MedioConstancia = "whatsapp" | "correo";
 /** `{medio, fecha, telefono_coincide, nota}` de COH-21; CLABE en reembolso y referencia fuera del sitio. */
 export type Constancia = {
   medio: MedioConstancia;
+  /** «AAAA-MM-DD»; vacía = hoy en la tienda (la pone el servidor). */
   fecha: string;
   telefono_coincide: boolean;
   nota: string;
@@ -57,7 +65,7 @@ export async function cancelarPedidoAction(e: {
       p_pedido_id: e.pedidoId,
       p_motivo: e.causa,
       p_destino: e.destino,
-      p_constancia: e.constancia ?? undefined,
+      p_constancia: e.constancia ? { ...e.constancia, fecha: e.constancia.fecha || hoyEnTienda() } : undefined,
       p_nota_interna: e.notaInterna?.trim() || undefined,
     }),
   );
@@ -102,7 +110,10 @@ export async function cancelarSoloPreventaAction(e: {
   avisadoEn: string;
   telefonoCoincide: boolean;
   nota: string;
-  /** Solo con el comprobante del saldo en revisión: lo que llegó por la transferencia. */
+  /**
+   * Solo con el comprobante del saldo en revisión: lo que llegó por la transferencia. `fechaTransferencia`
+   * vacía = hoy en la tienda (la pone el servidor).
+   */
   recibido?: { monto: number; fechaTransferencia: string; referencia?: string } | null;
 }): Promise<ResultadoPanel> {
   await exigirMismoOrigen();
@@ -115,7 +126,7 @@ export async function cancelarSoloPreventaAction(e: {
       p_telefono_coincide: e.telefonoCoincide,
       p_nota: e.nota.trim(),
       p_monto_recibido: e.recibido?.monto,
-      p_fecha_transferencia: e.recibido?.fechaTransferencia,
+      p_fecha_transferencia: e.recibido ? e.recibido.fechaTransferencia || hoyEnTienda() : undefined,
       p_referencia: e.recibido?.referencia?.trim() || undefined,
     }),
   );

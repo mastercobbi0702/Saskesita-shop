@@ -6,38 +6,13 @@
  * Lo mismo con el tope (`max`) de los calendarios de solo fecha: era la fecha del navegador, así
  * que con el navegador adelantado dejaba elegir «mañana» en la tienda (y la base lo rechazaba) y
  * con el navegador atrasado no dejaba elegir hoy (revisión de T2).
+ * B7-ter T2 ([6]): la fecha vacía ya no la calcula el navegador (era `fechaOHoy`): la pone el
+ * servidor (acciones-cancelacion.ts; lo prueba tests/contract/acciones-detalle.test.ts). Aquí queda el tope.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fechaOHoy } from "@/app/panel/_componentes/ahora-local";
-
-describe("fechaOHoy · la fecha vacía es hoy en la tienda, no en el navegador", () => {
-  const zonaAntes = process.env.TZ;
-  beforeEach(() => {
-    process.env.TZ = "UTC";
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-12-21T01:43:00Z"));
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    if (zonaAntes === undefined) delete process.env.TZ;
-    else process.env.TZ = zonaAntes;
-  });
-
-  it("vacía: con el navegador en UTC a las 01:43 del 21, en la tienda todavía es el 20", () => {
-    expect(fechaOHoy("")).toBe("2026-12-20");
-  });
-
-  it("escrita: se respeta tal cual", () => {
-    expect(fechaOHoy("2026-12-18")).toBe("2026-12-18");
-  });
-
-  it("acepta el instante para probarla sin relojes falsos", () => {
-    expect(fechaOHoy("", new Date("2026-12-21T06:30:00Z"))).toBe("2026-12-21");
-  });
-});
+import { describe, expect, it } from "vitest";
 
 describe("Calendarios de solo fecha del panel · el tope es hoy en la tienda", () => {
   const PANEL = fileURLToPath(new URL("../../src/app/panel", import.meta.url));

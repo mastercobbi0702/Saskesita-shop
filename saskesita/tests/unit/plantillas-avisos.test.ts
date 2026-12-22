@@ -1368,3 +1368,34 @@ describe("B7-bis T5 · tienda_pedido_nuevo dice la forma de pago con su nombre",
     expect(PLANTILLAS.tienda_pedido_nuevo(r, SITIO).parrafos.at(-1)).toBe(`Forma de pago: ${etiqueta}.`);
   });
 });
+
+// B7-ter T2 ([20]): las etiquetas de la forma de pago vivían dos veces (la plantilla y el panel): si
+// cambiaba una, el correo y el panel decían cosas distintas. Ahora salen de un solo módulo de src/lib.
+describe("B7-ter T2 · la forma de pago, con las mismas etiquetas en el correo y en el panel", () => {
+  const RAIZ = join(__dirname, "..", "..", "src");
+
+  it("la plantilla y el panel dicen lo del módulo compartido, para cada forma de pago", async () => {
+    const { ETIQUETA_METODO_PAGO } = await import("@/lib/pagos/metodos");
+    const { etiquetaMetodo } = await import("@/app/panel/_componentes/etiquetas");
+    expect(Object.keys(ETIQUETA_METODO_PAGO).sort()).toEqual(
+      ["contra_entrega", "mercadopago", "spei_auto", "transferencia_manual"],
+    );
+    for (const [metodo, etiqueta] of Object.entries(ETIQUETA_METODO_PAGO)) {
+      expect(etiquetaMetodo(metodo as keyof typeof ETIQUETA_METODO_PAGO)).toBe(etiqueta);
+      const base = renderCompleto({ tipo: "tienda_pedido_nuevo" });
+      const r = { ...base, pedido: { ...base.pedido!, metodo_pago: metodo } };
+      expect(PLANTILLAS.tienda_pedido_nuevo(r, SITIO).parrafos.at(-1)).toBe(`Forma de pago: ${etiqueta}.`);
+    }
+    expect(etiquetaMetodo(null)).toBe("—");
+  });
+
+  it("ni la plantilla ni el panel tienen su propia copia de las etiquetas", () => {
+    for (const archivo of [
+      join(RAIZ, "lib", "avisos", "plantillas", "tienda.ts"),
+      join(RAIZ, "app", "panel", "_componentes", "etiquetas.tsx"),
+    ]) {
+      const texto = readFileSync(archivo, "utf8");
+      expect(texto, archivo).not.toMatch(/"Transferencia manual"|"SPEI automático"|"Contra entrega"/);
+    }
+  });
+});

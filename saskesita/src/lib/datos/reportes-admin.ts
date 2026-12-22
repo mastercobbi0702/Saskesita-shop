@@ -553,6 +553,7 @@ export async function listarClientes(
       count: "exact",
     })
     .order("creado_en", { ascending: false })
+    .order("id", { ascending: false }) // B7-ter T2 ([35]): desempate entre páginas, como listarPedidos
     .range(desde, hasta);
 
   if (clientesRes.error || !clientesRes.data) return { filas: [], total: 0 };

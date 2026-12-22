@@ -301,6 +301,130 @@ test.describe("E2E · Detalle del pedido", () => {
     }
   });
 
+  test("B7-ter T2 ([7]): «Cancelar solo la preventa» con la fecha de la transferencia vacía guarda hoy en la tienda, aunque el navegador esté en otro día", async ({
+    browser,
+  }) => {
+    test.setTimeout(150_000);
+    // [6]: «vacía = hoy» lo pone el servidor (acciones-cancelacion.ts) con la fecha de la tienda; el
+    // panel manda la cadena vacía. Mismas dos zonas que la prueba de arriba: Kiritimati («mañana» en
+    // el navegador, la base la rechazaría por futura) o Pago Pago («ayer», anterior a la compra).
+    const hoyTienda = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+    const [{ hora }] = await sql<{ hora: number }>(
+      "select extract(hour from now() at time zone 'America/Mexico_City')::int as hora",
+    );
+    const timezoneId = hora >= 4 ? "Pacific/Kiritimati" : "Pacific/Pago_Pago";
+
+    // Un mixto (existencia $300 + preventa $100 al 50 %) con lo de existencia ya enviado aparte, la
+    // preventa llegada y el comprobante del saldo ($50) en revisión.
+    const ex = await crearVariante({ precio: 300, stock: 3 });
+    const pv = await crearVariante({ precio: 100, stock: 3, esPreventa: true });
+    const p = await pedir(
+      [
+        { variante_id: ex.varianteId, cantidad: 1 },
+        { variante_id: pv.varianteId, cantidad: 1 },
+      ],
+      { extra: ACEPTA_PREVENTA },
+    );
+    await aprobarPorRpc(jefa, p);
+    // El panel no acepta un aviso anterior a la compra: la compra fue hace una hora y avisó hace 10 minutos.
+    await sql("update public.pedidos set creado_en = creado_en - interval '1 hour' where id = $1", [p.id]);
+    await sql(
+      `update public.pedido_items
+          set llegada_prometida = (now() at time zone 'America/Mexico_City')::date - 1
+        where pedido_id = $1 and es_preventa`,
+      [p.id],
+    );
+    const pidio = await jefa.sb.rpc("enviar_existencia_mixto", {
+      p_pedido_id: p.id,
+      p_origen: "whatsapp",
+      p_avisado_en: new Date(Date.now() - 30 * 60_000).toISOString(),
+      p_nota: "Mándame ya lo que sí tienes, porfa",
+    });
+    expect(pidio.error, pidio.error?.message).toBeNull();
+    const [cargo] = await sql<{ id: string; monto: string; estado: string }>(
+      "select id, monto::text as monto, estado::text as estado from public.pagos where pedido_id = $1 and concepto = 'envio_extra'",
+      [p.id],
+    );
+    if (cargo?.estado === "pendiente") {
+      await conComprobante(cargo.id);
+      const r = await jefa.sb.rpc("aprobar_revision", {
+        p_pago_id: cargo.id,
+        p_comprobante_ids: await rondaDe(cargo.id),
+        p_monto_recibido: Number(cargo.monto),
+        p_referencia: null,
+      });
+      expect(r.error, r.error?.message).toBeNull();
+    }
+    const enviar = await jefa.sb.rpc("enviar_lo_de_existencia", {
+      p_pedido_id: p.id,
+      p_paqueteria: "estafeta",
+      p_guia: "GUIA-B7TER-T2",
+    });
+    expect(enviar.error, enviar.error?.message).toBeNull();
+    const llegada = await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null });
+    expect(llegada.error, llegada.error?.message).toBeNull();
+    const [saldo] = await sql<{ id: string; monto: number }>(
+      "select id, monto::float8 as monto from public.pagos where pedido_id = $1 and concepto = 'saldo' and estado = 'pendiente'",
+      [p.id],
+    );
+    expect(saldo.monto).toBe(50);
+    await conComprobante(saldo.id);
+
+    const ctx = await nuevoContexto(browser, { storageState: ESTADO_SESION, timezoneId });
+    const page = await ctx.newPage();
+    try {
+      expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe(timezoneId);
+      await irA(page, `/panel/pedidos/${p.id}`);
+      const zona = region(page, "Cancelar pedido");
+      await expect(zona).toContainText("Hay un comprobante por revisar");
+      await abrir(zona, "Cancelar solo la preventa (la clienta lo pidió)", "Qué dijo la clienta (copia su mensaje)");
+      // Avisó hace 10 minutos (en la hora del navegador, como lo escribe la dueña).
+      const avisoLocal = await page.evaluate(() => {
+        const d = new Date(Date.now() - 10 * 60_000);
+        d.setSeconds(0, 0);
+        return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+      });
+      await zona.getByLabel("¿Por dónde avisó?").selectOption("whatsapp");
+      await zona.getByLabel("Cuándo avisó (vacío = ahora)").fill(avisoLocal);
+      await zona.getByLabel("Qué dijo la clienta (copia su mensaje)").fill("Ya no quiero la preventa, cancélenla");
+      await zona.getByLabel("El teléfono del mensaje coincide con el del pedido").check();
+      await expect(zona.getByLabel("Cuánto llegó del saldo en total (suma todas sus transferencias)")).toHaveValue("50");
+      // La fecha de la transferencia se deja vacía; su tope es hoy en la tienda, no en el navegador.
+      const campoFecha = zona.getByLabel("Fecha de la transferencia (vacío = hoy)");
+      await expect(async () => {
+        expect(await campoFecha.getAttribute("max", { timeout: 2_000 })).toBe(hoyTienda());
+      }).toPass({ timeout: 10_000 });
+      await expect(campoFecha).toHaveValue("");
+      const antes = hoyTienda();
+      const causa = async () =>
+        (
+          await sql<{ causa: string | null }>(
+            "select cancelacion_causa::text as causa from public.pedido_items where pedido_id = $1 and es_preventa",
+            [p.id],
+          )
+        )[0].causa;
+      await zona.getByRole("button", { name: "Registrar que canceló la preventa" }).click();
+      await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
+      // Si el panel muestra un error, la prueba lo dice (en vez de esperar sin más).
+      const alerta = zona.getByRole("alert");
+      await expect
+        .poll(async () => ((await alerta.count()) > 0 ? `error: ${await alerta.first().innerText()}` : await causa()), {
+          timeout: 20_000,
+        })
+        .toBe("revocacion");
+      // Lo que llegó del saldo quedó registrado con la fecha de hoy en la tienda (ni «mañana» ni «ayer»).
+      const [guardado] = await sql<{ estado: string; fecha: string | null }>(
+        "select estado::text as estado, fecha_transferencia::text as fecha from public.pagos where id = $1",
+        [saldo.id],
+      );
+      expect(guardado.estado).toBe("aprobado");
+      expect([antes, hoyTienda()]).toContain(guardado.fecha);
+      expect((await pedidoDe(p.id)).guia_existencia).toBe("GUIA-B7TER-T2");
+    } finally {
+      await ctx.close();
+    }
+  });
+
   test("«La clienta canceló» por WhatsApp deja el origen clienta", async ({ page }) => {
     const v = await crearVariante({ precio: 630, stock: 4 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);

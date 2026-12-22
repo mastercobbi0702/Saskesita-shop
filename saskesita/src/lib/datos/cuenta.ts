@@ -100,6 +100,7 @@ export async function listarMisPedidosResumen(
     .select(SELECT_PEDIDO_RESUMEN, { count: "exact" })
     .eq("cliente_id", id)
     .order("creado_en", { ascending: false })
+    .order("id", { ascending: false }) // B7-ter T2 ([35]): desempate entre páginas, como listarPedidos
     .range(desde, hasta);
   if (error || !data) return { filas: [], total: 0 };
   return { filas: data as unknown as PedidoResumen[], total: count ?? 0 };
@@ -132,6 +133,7 @@ export async function listarMovimientosPuntos(
     .select("*", { count: "exact" })
     .eq("cliente_id", id)
     .order("creado_en", { ascending: false })
+    .order("id", { ascending: false }) // B7-ter T2 ([35]): desempate entre páginas, como listarPedidos
     .range(desde, hasta);
   if (error || !data) return { filas: [], total: 0 };
   return { filas: data as MovimientoPuntosRow[], total: count ?? 0 };

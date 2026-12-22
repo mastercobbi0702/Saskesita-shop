@@ -1,5 +1,6 @@
 import "server-only";
 import { cookies } from "next/headers";
+import { COOKIE_AVISO_ENLACE_NUEVO, RUTA_RECUPERAR, VIDA_AVISO_ENLACE_NUEVO } from "./aviso-enlace-nuevo";
 
 /**
  * Cookie del enlace privado de «Mi pedido» (spec §3.8 y §4). Una por pedido:
@@ -9,7 +10,6 @@ import { cookies } from "next/headers";
  */
 const COOKIE = "sk_token";
 const COOKIE_VIEJO = "sk_token_viejo";
-const RUTA_RECUPERAR = "/pedido/recuperar";
 
 const seguro = () => process.env.NODE_ENV === "production";
 
@@ -62,4 +62,25 @@ export async function leerTokenViejo(): Promise<string | null> {
 
 export async function olvidarTokenViejo(): Promise<void> {
   (await cookies()).set(COOKIE_VIEJO, "", { path: RUTA_RECUPERAR, maxAge: 0 });
+}
+
+/**
+ * B7-ter T2 ([14]): «Genera uno nuevo» salió bien. Aviso corto (2 min) y de un solo uso para que
+ * /pedido/recuperar diga «Listo…»: antes bastaba `?motivo=nuevo`, que cualquiera podía armar. Lo borra
+ * el navegador al mostrarlo (AvisoEnlaceNuevo), por eso no es httpOnly; solo lleva el número.
+ */
+export async function fijarAvisoEnlaceNuevo(numero: string): Promise<void> {
+  (await cookies()).set(COOKIE_AVISO_ENLACE_NUEVO, numero, {
+    httpOnly: false,
+    secure: seguro(),
+    sameSite: "lax",
+    path: RUTA_RECUPERAR,
+    maxAge: VIDA_AVISO_ENLACE_NUEVO,
+  });
+}
+
+/** El número del pedido del aviso, si lo hay y tiene forma de número de pedido. */
+export async function leerAvisoEnlaceNuevo(): Promise<string | null> {
+  const valor = (await cookies()).get(COOKIE_AVISO_ENLACE_NUEVO)?.value;
+  return valor && /^[A-Za-z0-9#-]{1,20}$/.test(valor) ? valor : null;
 }

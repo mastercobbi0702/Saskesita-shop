@@ -297,10 +297,19 @@ export default async function PaginaPedidoDetalle({
                 <span className="font-mono font-semibold">{pesos(pedido.total)}</span>
               </div>
               {Number(pedido.saldo_aplicado ?? 0) > 0 ? (
-                <div className="flex justify-between text-gris">
-                  <span>Saldo a favor aplicado</span>
-                  <span className="font-mono">−{pesos(Number(pedido.saldo_aplicado))}</span>
-                </div>
+                <>
+                  <div className="flex justify-between text-gris">
+                    <span>Saldo a favor aplicado</span>
+                    <span className="font-mono">−{pesos(Number(pedido.saldo_aplicado))}</span>
+                  </div>
+                  {/* B7-ter T2 ([26]): lo que de verdad se cobra, sin que la dueña tenga que restarlo. */}
+                  <div className="flex justify-between text-tinta">
+                    <span>Por cobrar</span>
+                    <span className="font-mono font-semibold">
+                      {pesos(Number(pedido.total) - Number(pedido.saldo_aplicado))}
+                    </span>
+                  </div>
+                </>
               ) : null}
             </div>
 

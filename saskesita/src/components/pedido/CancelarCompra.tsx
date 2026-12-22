@@ -49,7 +49,7 @@ const DEVOLUCION = {
   // deja así sin nada que devolver): lo mismo que el correo devolucion_recibida, sin prometer un
   // reembolso. Con el descuento por daño que se comió lo que quedaba, NADA_POR_DEVOLVER_CON_DESCUENTO.
   recibida: `Recibimos tu pieza. ${NADA_POR_DEVOLVER}`,
-  // «compensada» ya no cambia: «elige arriba» solo mientras haya una compensación por elegir.
+  // «compensada» ya no cambia: «elige arriba» solo mientras SU compensación esté por elegir.
   compensada: "Recibimos tu pieza. Tu reembolso está en proceso.",
   // B4 T6 (C/H3): con un motivo de la lista se dice por qué (RECHAZO_DEVOLUCION); sin él, solo esto.
   rechazada: "No pudimos aceptar tu devolución.",
@@ -75,7 +75,10 @@ type Props = {
   porSesion: boolean;
   activo: boolean;
   whatsapp?: string | null;
-  /** Hay una compensación esperando la elección de la clienta (su tarjeta va arriba). */
+  /**
+   * Hay una compensación esperando la elección de la clienta (su tarjeta va arriba). Solo decide
+   * «elige arriba» en «Tu devolución» si la devolución no trae su `compensacion_id` (B7-ter T2, [4]).
+   */
   porElegir?: boolean;
   /** B7-bis T1 (3): en qué va la compensación de la devolución (`devolucion.compensacion_id`). */
   compensacionDevolucion?: EstadoCompensacion | null;
@@ -123,6 +126,10 @@ function CajaDevolucion({
   comp: EstadoCompensacion | null;
 }) {
   const rechazada = d.estado === "rechazada";
+  // B7-ter T2 ([4]): «elige arriba» solo si lo que está por elegir es SU compensación (la de la
+  // devolución). Otra por elegir (una reclamación, el envío…) no es este dinero. Sin `compensacion_id`
+  // (un renglón de antes) se queda con lo de antes: cualquier compensación por elegir.
+  const eligeArriba = d.compensacion_id ? comp === "esperando_eleccion" : porElegir;
   // B4 T6 (C/H3; T&C 8.4, D3): por qué no se aceptó y que la tienda le regresa sus piezas.
   const razon =
     rechazada && d.motivo_rechazo && Object.hasOwn(RECHAZO_DEVOLUCION, d.motivo_rechazo)
@@ -132,7 +139,7 @@ function CajaDevolucion({
     <div className={CAJA}>
       <h3 className="mb-2 font-serif text-[16px] text-tinta">Tu devolución</h3>
       <p className="text-[13.5px] text-tinta">
-        {d.estado === "compensada" && porElegir
+        {d.estado === "compensada" && eligeArriba
           ? "Tu devolución está lista: elige arriba cómo recibir tu dinero."
           : d.estado === "recibida" && d.descuento_dano
             ? `Recibimos tu pieza. ${NADA_POR_DEVOLVER_CON_DESCUENTO}`

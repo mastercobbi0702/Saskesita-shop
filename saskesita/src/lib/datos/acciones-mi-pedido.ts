@@ -16,6 +16,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { updateTag } from "next/cache";
 import { after } from "next/server";
 import {
+  fijarAvisoEnlaceNuevo,
   fijarCookieAcceso,
   leerTokenPedido,
   leerTokenViejo,
@@ -238,6 +239,8 @@ export async function rotarEnlaceAction(numero: string): Promise<Resultado> {
   const r = await llamar("rotar_accesos", await acceso(numero));
   if (!r.ok) return r;
   await olvidarCookie(numero);
+  // B7-ter T2 ([14]): el «Listo» de /pedido/recuperar sale con este aviso de un solo uso, no con la URL.
+  await fijarAvisoEnlaceNuevo(numero);
   avisar();
   return { ok: true };
 }

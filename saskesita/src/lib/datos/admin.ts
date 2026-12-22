@@ -261,6 +261,8 @@ export async function listarInventario(
       { count: "exact" },
     )
     .order("creado_en", { ascending: true })
+    // B7-ter T2 ([35]): el id desempata (las variantes de la semilla comparten creado_en).
+    .order("id", { ascending: true })
     .order("creado_en", { referencedTable: "movimientos_inventario", ascending: false })
     .limit(ULTIMOS_MOVIMIENTOS, { referencedTable: "movimientos_inventario" });
 
@@ -356,6 +358,8 @@ export async function listarProductosAdmin(
     .from("productos")
     .select("*, categorias(nombre), variantes(id)", { count: "exact" })
     .order("creado_en", { ascending: false })
+    // B7-ter T2 ([35]): el id desempata (los productos de la semilla comparten creado_en).
+    .order("id", { ascending: false })
     .range(desde, hasta);
 
   if (error || !data) return { filas: [], total: 0 };

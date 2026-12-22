@@ -290,6 +290,47 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     await expect(tarjetaDe(page, x.p.numero)).toBeVisible();
   });
 
+  // B7-ter T2 ([17]): la auxiliar no lee compensaciones (RLS); el detalle no veía que la clienta ya eligió
+  // lo que nació al vencer y, con su sesión, le prometía «se quita la pena y su preventa sigue» (la base
+  // lo manda a «Pagos tardíos»). Ahora ese sí/no se lee con el cliente de servicio.
+  test("PV-09/11 (B7-ter T2): con la sesión de la auxiliar, si la clienta ya eligió lo del vencimiento, no promete quitar la pena", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(150_000);
+    const x = await conPena();
+    // La clienta ya eligió (reembolso) lo que nació al vencer.
+    const elegidas = await consultaPg<{ id: string }>(
+      `update public.compensaciones
+          set estado = 'por_transferir', elegido_por = 'clienta_enlace', elegido_en = now()
+        where pedido_id = $1 and estado = 'esperando_eleccion'
+          and (causa = 'no_liquidado' or (causa = 'envio_no_prestado' and pago_id is null))
+       returning id`,
+      [x.p.id],
+    );
+    expect(elegidas.length, "al vencer nació algo que la clienta elige").toBeGreaterThan(0);
+    const YA_ELIGIO = `${PREGUNTA} Adjúntalo: pasa a «Pagos tardíos». Esta pena ya no se puede quitar desde aquí: la clienta ya eligió cómo recibir lo que le devolvimos al cancelarse su preventa.`;
+
+    // La administradora (control).
+    await irA(page, `/panel/pedidos/${x.p.id}`);
+    await expect(page.getByRole("region", { name: "Pagos" }).getByText(YA_ELIGIO)).toBeVisible();
+
+    const aux = await crearAdmin("auxiliar");
+    const ctxAux = await nuevoContexto(browser);
+    try {
+      const pg = await ctxAux.newPage();
+      await entrarPorPantalla(pg, aux.email, aux.password);
+      await irA(pg, `/panel/pedidos/${x.p.id}`);
+      const pagos = pg.getByRole("region", { name: "Pagos" });
+      await expect(pagos.getByText(YA_ELIGIO)).toBeVisible();
+      await expect(pagos.getByText("se quita la pena y su preventa sigue", { exact: false })).toHaveCount(0);
+      // Se puede adjuntar: entra como tardío.
+      await expect(pagos.getByRole("button", { name: "Adjuntar comprobante de WhatsApp" })).toBeVisible();
+    } finally {
+      await ctxAux.close();
+    }
+  });
+
   test("PV-09/11: un mixto con la pena: sin fecha no se adjunta; a tiempo, quita la pena y la preventa sigue", async ({
     page,
   }) => {

@@ -1055,7 +1055,8 @@ describe("CancelarPedido · causas cerradas (B4 T3, C/H17 y D9)", () => {
       destino: "ofrecer_eleccion",
       constancia: {
         medio: "whatsapp",
-        fecha: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        // B7-ter T2 ([6]): vacía la manda vacía; «hoy» lo pone el servidor (acciones-cancelacion.ts).
+        fecha: "",
         telefono_coincide: true,
         nota: "Que mejor se cancele, no voy a estar",
       },
@@ -1266,6 +1267,22 @@ describe("CancelarPedido · cancelar solo la preventa (B5-bis T14; T&C 8.2, 8.3 
     await esperar();
     expect(solo).toHaveBeenCalledWith(
       expect.objectContaining({ recibido: { monto: 50, fechaTransferencia: "2026-12-18", referencia: "REF-9" } }),
+    );
+  });
+
+  // B7-ter T2 ([6]): «Fecha de la transferencia (vacío = hoy)» vacía se manda vacía: «hoy» lo pone el
+  // servidor con su reloj y la fecha de la tienda, no el navegador.
+  it("con la fecha de la transferencia vacía la manda vacía (la pone el servidor)", async () => {
+    const p = { ...base, rondaEnRevision: true, saldoEnRevision: 50 };
+    let a = abrir(p);
+    expect(props(campoPorId(a, "input", "id-fecha-transferencia")).value).toBe("");
+    escribir(campoPorId(a, "textarea", "id-dijo"), "Ya no quiero la preventa");
+    marcarTelefono(a);
+    a = montar(CancelarPedido, p);
+    pulsar(a, "Registrar que canceló la preventa");
+    await esperar();
+    expect(solo).toHaveBeenCalledWith(
+      expect.objectContaining({ recibido: { monto: 50, fechaTransferencia: "", referencia: undefined } }),
     );
   });
 

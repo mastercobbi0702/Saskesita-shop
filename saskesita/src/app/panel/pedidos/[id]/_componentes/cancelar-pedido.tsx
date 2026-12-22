@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useId, useState } from "react";
 import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
-import { fechaOHoy, useAhoraLocal, useHoyTienda } from "@/app/panel/_componentes/ahora-local";
+import { useAhoraLocal, useHoyTienda } from "@/app/panel/_componentes/ahora-local";
 import {
   cancelarPedidoAction,
   cancelarSoloPreventaAction,
@@ -150,7 +150,7 @@ export function CancelarPedido({
   const [fecha, setFecha] = useState("");
   const [fechaHora, setFechaHora] = useState("");
   const ahora = useAhoraLocal();
-  const hoy = useHoyTienda(); // tope de los calendarios de solo fecha
+  const hoy = useHoyTienda(); // solo el tope (`max`) de los calendarios de solo fecha
   const [coincide, setCoincide] = useState(false);
   const [nota, setNota] = useState("");
   const [clabe, setClabe] = useState("");
@@ -251,7 +251,8 @@ export function CancelarPedido({
     const constancia: Constancia | null = pideNota
       ? {
           medio,
-          fecha: fechaOHoy(fecha),
+          // B7-ter T2 ([6]): vacía se manda vacía; «hoy» en la tienda lo pone el servidor.
+          fecha,
           telefono_coincide: coincide,
           nota: nota.trim(),
           ...(destino === "reembolso" && reembolsoPor !== "mercadopago"
@@ -321,7 +322,7 @@ export function CancelarPedido({
           recibido: conComprobante
             ? {
                 monto,
-                fechaTransferencia: fechaOHoy(fechaTransferencia),
+                fechaTransferencia, // vacía = hoy: la pone el servidor (B7-ter T2, [6])
                 referencia: referenciaSaldo.trim() || undefined,
               }
             : null,

@@ -17,13 +17,16 @@
 import "./helpers/setup-ws";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
-import { ipDePrueba } from "./helpers/acceso";
+import { entrarPorPantalla, ipDePrueba, nuevoContexto } from "./helpers/acceso";
+import { crearUsuario } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
 import { borrarCorreosPara, esperarCorreo } from "./helpers/mailpit";
 import { consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
 import { cerrarBandeja, correoSimulacion, llenarCarrito, llenarCheckout, mxn, numeroAlConfirmar } from "./helpers/simulacion";
+
+const LISTO = "Listo: te enviamos un enlace nuevo al correo de tu pedido. Este enlace ya no funciona.";
 
 /** La fecha y hora como las escribe el correo (`fechaHora`), armada aquí con Intl. */
 const enCentro = (instante: Date | string) =>
@@ -215,16 +218,20 @@ test.describe("E2E · correos y enlaces de la compra con la tienda encendida (B7
 
     await seguridad.getByRole("button", { name: "¿Compartiste este enlace? Genera uno nuevo" }).click();
     // La acción olvida la cookie y la página del pedido ya no se puede ver: el aviso sale en
-    // /pedido/recuperar, con el número precargado.
-    await expect(page).toHaveURL(new RegExp(`/pedido/recuperar\\?motivo=nuevo&numero=${p.numero}$`));
-    await expect(
-      page
-        .getByRole("status")
-        .filter({ hasText: "Listo: te enviamos un enlace nuevo al correo de tu pedido. Este enlace ya no funciona." }),
-    ).toBeVisible();
+    // /pedido/recuperar, con el número precargado. B7-ter T2 ([14]): lo dice el aviso de un solo uso
+    // que deja la acción, no la URL.
+    await expect(page).toHaveURL(new RegExp(`/pedido/recuperar\\?numero=${p.numero}$`));
+    await expect(page.getByRole("status").filter({ hasText: LISTO })).toBeVisible();
     await expect(page.getByLabel("Número de pedido")).toHaveValue(p.numero);
     expect(await accesosVivos(p.id)).toBe(0);
     expect(await avisosDe(p.id, "enlaces_revocados")).toEqual([{ enviado: false }]);
+    // Es de un solo uso: al volver a cargar ya no sale; y armar `?motivo=nuevo` tampoco lo muestra.
+    await page.reload();
+    await expect(page.getByLabel("Número de pedido")).toHaveValue(p.numero);
+    await expect(page.getByText(LISTO)).toHaveCount(0);
+    await page.goto(`/pedido/recuperar?motivo=nuevo&numero=${p.numero}`);
+    await expect(page.getByLabel("Número de pedido")).toHaveValue(p.numero);
+    await expect(page.getByText(LISTO)).toHaveCount(0);
 
     // El viejo ya no abre nada.
     await page.goto(`/p/${p.token}`);
@@ -253,5 +260,38 @@ test.describe("E2E · correos y enlaces de la compra con la tienda encendida (B7
     await expect(page.getByRole("heading", { level: 1, name: `Pedido #${p.numero}` })).toHaveCount(0);
     await page.goto(nuevo);
     await expect(page).toHaveURL(/\/pedido\/recuperar\?motivo=vencido$/);
+  });
+
+  test("B7-ter T2 ([13]): con su sesión, «Genera uno nuevo» la deja en su pedido con el «Listo» (no la manda a «Recupera tu pedido»)", async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    // Una clienta con cuenta que acaba de comprar: abre su pedido por el enlace del correo, pero la
+    // tienda web la reconoce por su sesión (mi_pedido da por_sesion).
+    const clienta = await crearUsuario();
+    const p = await pedidoConToken({ sb: clienta.sb });
+    await consultaPg("update public.pedidos set cliente_id = $2 where id = $1", [p.id, clienta.clienteId]);
+    const contexto = await nuevoContexto(browser);
+    const page = await contexto.newPage();
+    try {
+      await entrarPorPantalla(page, clienta.email, clienta.password);
+      await page.goto(`/p/${p.token}`);
+      await expect(page).toHaveURL(new RegExp(`/pedido/${p.numero}$`));
+      const seguridad = page.getByRole("region", { name: "Seguridad del enlace" });
+      await seguridad.getByRole("button", { name: "¿Compartiste este enlace? Genera uno nuevo" }).click();
+      await expect(seguridad.getByRole("status").filter({ hasText: LISTO })).toBeVisible();
+      // Sigue en su pedido, que ve por su sesión: ni «Recupera tu pedido» ni el formulario del código.
+      await expect(page).toHaveURL(new RegExp(`/pedido/${p.numero}$`));
+      await expect(page.getByRole("heading", { level: 1, name: `Pedido #${p.numero}` })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Recupera tu pedido" })).toHaveCount(0);
+      expect(await accesosVivos(p.id)).toBe(0);
+      expect(await avisosDe(p.id, "enlaces_revocados")).toEqual([{ enviado: false }]);
+      // El enlace viejo ya no sirve, aunque ella lo siga viendo con su sesión.
+      expect(await vivo(`/p/${p.token}`)).toBe(false);
+      await page.reload();
+      await expect(page.getByRole("heading", { level: 1, name: `Pedido #${p.numero}` })).toBeVisible();
+    } finally {
+      await contexto.close();
+    }
   });
 });
