@@ -88,7 +88,11 @@ test.describe("E2E · bonificación aparte desde el detalle del pedido (B4 T9, C
       [numero],
     );
     await aprobarPorRpc(jefa, { id: p.id, numero, pagoId: p.pago_id, respuesta: {} });
-    await consultaPg("update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-B4T9' where id = $1", [p.id]);
+    // La compra fue antes que el reclamo de ayer (B7-ter T1, D-a): un mes antes del envío.
+    await consultaPg(
+      "update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-B4T9', creado_en = now() - interval '30 days' where id = $1",
+      [p.id],
+    );
     await consultaPg(
       "update public.pedidos set estado = 'entregado', entregado_en = now() - interval '1 hour' where id = $1",
       [p.id],

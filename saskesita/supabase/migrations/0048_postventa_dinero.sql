@@ -102,6 +102,10 @@
 --   captura la dueña en marcar_devolucion_enviada y en la entrega en efectivo de
 --   marcar_compensacion_transferida no pueden ser anteriores a la compra (D-a,
 --   FECHA_ANTERIOR_AL_PEDIDO).
+--   Revisión de B7-ter T1 (D-a): tampoco la hora del mensaje de registrar_devolucion_panel (decide
+--   FUERA_DE_PLAZO, §4.6) ni la del reclamo de registrar_compensacion_manual (§10.9) y
+--   registrar_bonificacion_pedido (§5.3). Y el motivo de un pedido cancelado tras recorrer su plazo
+--   ya no dice «48 h» (§10.2).
 -- Redefine (desde su definición vigente, copiada completa): ajustar_inventario
 -- (0005), cancelar_pedido (0034), _bolsa, _compensaciones_tope,
 -- solicitar_devolucion, confirmar_recibido, registrar_devolucion_panel,
@@ -1553,6 +1557,8 @@ grant execute on function public.solicitar_devolucion(text, text, uuid, text, uu
 --        reclamación: la preventa no ha salido), la ventana de la revocación
 --        desde existencia_entregada_en y EXISTENCIA_NO_ENVIADA si todavía no
 --        sale. Mismo rol y mismos permisos (0036:6973-6976).
+--        Revisión de B7-ter T1 (D-a): FECHA_ANTERIOR_AL_PEDIDO si la hora del mensaje es de antes de
+--        la compra.
 --        B7-ter T1 (D-b): devuelve {devolucion_id, ya_existia} (era el uuid a secas) para que el panel
 --        diga que ya había una solicitud y no se creó otra, en vez de recargar como si hubiera salido
 --        bien. Cambia el tipo que devuelve: «create or replace» no puede, así que se borra antes la de
@@ -1594,6 +1600,11 @@ begin
   v := public._bloquear_pedido(p_pedido_id);
   if v.id is null then
     raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  -- 0048 (revisión de B7-ter T1, D-a): la hora del mensaje decide FUERA_DE_PLAZO (abajo); una anterior
+  -- al minuto de la compra es un error de captura. Sin otro límite más fino.
+  if p_avisado_en < date_trunc('minute', v.creado_en) then
+    raise exception 'FECHA_ANTERIOR_AL_PEDIDO';
   end if;
   -- 0048 (T10): el mismo criterio de §4.5.
   v_espera := v.existencia_enviada_en is not null
@@ -2164,6 +2175,7 @@ create trigger trg_comprobantes_recibido_cancelado
 --         (AVISO_NO_ENTREGADO de _vencer_preventa), hasta dos veces; a la tercera se cancela. Cada
 --         recorrido deja RECORDATORIO_NO_ENTREGADO en procesos_incidencias. Sin un recordatorio vivo (la
 --         tienda apagada lo encola descartado, «inactivo») vence como siempre.
+--         Revisión de B7-ter T1: el pedido que se cancela tras recorrerlo ya no dice «plazo de 48 h».
 create or replace function public.liberar_reservas_vencidas()
 returns int
 language plpgsql
@@ -2348,7 +2360,12 @@ begin
              motivo_cancelacion = case r_pedido.metodo_pago
                when 'contra_entrega' then 'Venció el apartado de 72 h de contra entrega'
                when 'mercadopago' then 'Venció el plazo de 24 h para pagar con Mercado Pago'
-               else 'Venció el plazo de 48 h para subir el comprobante'
+               -- 0048 (revisión de B7-ter T1, 2): si se recorrió (arriba), el plazo ya no fue de 48 h.
+               else case when exists (select 1 from public.procesos_incidencias i
+                                       where i.pedido_id = r_pedido.id and i.proceso = 'liberar_reservas_vencidas'
+                                         and i.error = 'RECORDATORIO_NO_ENTREGADO:recordatorio_pago:' || v_pago_ini)
+                         then 'Venció el plazo para subir el comprobante (se recorrió porque su recordatorio no salió)'
+                         else 'Venció el plazo de 48 h para subir el comprobante' end
              end,
              cancelado_en = now()
        where id = r_pedido.id;
@@ -3398,7 +3415,9 @@ revoke all on function public._pedido_reactivable(uuid, uuid) from public, anon,
 --         se resta: ya nació como «pago_incompleto» (§10.7, _vencer_preventa), ya está en Kp y fuera de
 --         Bp; restarlo otra vez bloquearía un reclamo legítimo (revisión de T15). Con el pedido
 --         cancelado, Bp como antes (lo recibido ya es de ella). B4-bis T18: una reclamación ya
---         repuesta (§13) no se compensa (T&C 7.3: reposición o reembolso). Mismos permisos.
+--         repuesta (§13) no se compensa (T&C 7.3: reposición o reembolso). Revisión de B7-ter T1
+--         (D-a): la hora del reclamo no puede ser anterior a la compra (FECHA_ANTERIOR_AL_PEDIDO).
+--         Mismos permisos.
 create or replace function public.registrar_compensacion_manual(
   p_pedido_id uuid, p_causa text, p_monto_de_pago numeric, p_opciones text[], p_nota text,
   p_reclamado_en timestamptz default null, p_devolucion_id uuid default null)
@@ -3433,6 +3452,10 @@ begin
   v := public._bloquear_pedido(p_pedido_id);
   if v.id is null then
     raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  -- 0048 (revisión de B7-ter T1, D-a): la hora del reclamo no puede ser anterior a la compra.
+  if p_reclamado_en < date_trunc('minute', v.creado_en) then
+    raise exception 'FECHA_ANTERIOR_AL_PEDIDO';
   end if;
   if p_opciones is null or cardinality(p_opciones) = 0
      or not (p_opciones <@ public._opciones_devolucion(v.id)) then
@@ -3642,6 +3665,8 @@ revoke all on function public._compensaciones_tope() from public, anon, authenti
 --          el panel dice «Ya estaba registrada una bonificación de $X».
 --        B4-bis T17 (marcado «-- 0048 (T17)»): una nota de más de 500 caracteres da NOTA_LARGA, no
 --        CONSTANCIA_REQUERIDA («falta la constancia»), que queda para la de menos de 5.
+--        Revisión de B7-ter T1 (D-a): la hora del reclamo no puede ser anterior a la compra
+--        (FECHA_ANTERIOR_AL_PEDIDO).
 create or replace function public.registrar_bonificacion_pedido(
   p_pedido_id uuid,
   p_supuesto text,
@@ -3687,6 +3712,10 @@ begin
   v := public._bloquear_pedido(p_pedido_id);
   if v.id is null then
     raise exception 'PEDIDO_INEXISTENTE';
+  end if;
+  -- 0048 (revisión de B7-ter T1, D-a): la hora del reclamo no puede ser anterior a la compra.
+  if p_reclamado_en < date_trunc('minute', v.creado_en) then
+    raise exception 'FECHA_ANTERIOR_AL_PEDIDO';
   end if;
 
   -- La misma llamada (dos pestañas, un reenvío): la misma bonificación.

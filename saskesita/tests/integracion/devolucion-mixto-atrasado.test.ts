@@ -38,6 +38,7 @@ import {
   i7Rotos,
   pagar,
   pedir,
+  pedirDeHaceUnMes,
   sql,
   tiposDeAviso,
   type Comp,
@@ -96,12 +97,13 @@ describe.skipIf(!HAY_DB)("B4 T10 · devolver lo de existencia de un mixto atrasa
 
   /**
    * Existencia $300 + preventa $100 con el anticipo verificado y atrasada; con `enviada`, lo de existencia ya salió.
+   * Comprado hace un mes: los avisos que registra el panel son de minutos atrás (B7-ter T1, D-a).
    * Con `saldoAFavor`, la clienta lo tiene antes de comprar y lo usa en el pedido.
    */
   async function mixto(enviada = true, saldoAFavor = 0): Promise<Mixto> {
     const clienta = await crearUsuario();
     if (saldoAFavor > 0) await darSaldo(clienta.clienteId!, saldoAFavor);
-    const p = await pedir([{ precio: 300 }, { precio: 100, preventa: true }], {
+    const p = await pedirDeHaceUnMes([{ precio: 300 }, { precio: 100, preventa: true }], {
       clienta,
       usarSaldo: saldoAFavor > 0,
     });

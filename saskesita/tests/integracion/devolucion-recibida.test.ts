@@ -64,6 +64,8 @@ describe.skipIf(!HAY_DB)("marcar_devolucion_recibida y rechazar_devolucion (0036
     p: { id: string },
     o: { tipo?: string; ids?: string[] | null; avisado?: string } = {},
   ): Promise<string> {
+    // El mensaje es de minutos atrás: la compra fue antes (B7-ter T1, D-a).
+    await sql("update public.pedidos set creado_en = least(creado_en, now() - interval '30 days') where id = $1", [p.id]);
     return idDeDevolucion(
       await jefa.sb.rpc("registrar_devolucion_panel", {
         p_pedido_id: p.id,

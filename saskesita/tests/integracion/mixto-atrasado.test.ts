@@ -390,6 +390,8 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
     { desde: "entregado", panel: ["en_reparto", "entregado"] },
   ])("lo de existencia ya salió, vence con pena y la transferencia fue a tiempo: se revierte de punta a punta (desde $desde)", async ({ desde, panel }) => {
     const p = await existenciaEnviada();
+    // La transferencia es de hace 2 días: la compra fue antes (B7-ter T1, D-a).
+    await sql("update public.pedidos set creado_en = now() - interval '30 days' where id = $1", [p.id]);
     expect(await llegaYVence(p, true)).toBe("vencido");
     const pago = (await pagoSaldo(p.id))!.id as string;
     // El panel avanza el pedido con un update directo (acciones-envios; _pedidos_escritura_directa).

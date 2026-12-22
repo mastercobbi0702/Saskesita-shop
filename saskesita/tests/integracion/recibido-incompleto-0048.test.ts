@@ -46,6 +46,7 @@ import {
   pagar,
   pedidoDe,
   pedir,
+  pedirDeHaceUnMes,
   sql,
   type Comp,
 } from "../helpers/compensaciones";
@@ -1184,7 +1185,8 @@ describe.skipIf(!HAY_DB)("B4 T14 · lo recibido en un pago incompleto se devuelv
   }, 180_000);
 
   it("T15·5 · mixto con el saldo incompleto que vence: lo de existencia sigue y su reclamo de paquetería toma Bp completo", async () => {
-    const p = await pedir([{ precio: 300 }, { precio: 1000, preventa: true }]);
+    // El reclamo es de un día atrás: la compra fue antes (B7-ter T1, D-a).
+    const p = await pedirDeHaceUnMes([{ precio: 300 }, { precio: 1000, preventa: true }]);
     await pagar(jefa, p.pagoId);
     datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: p.id, p_item_ids: null }));
     const pago = (await pagoSaldo(p.id))!.id as string;

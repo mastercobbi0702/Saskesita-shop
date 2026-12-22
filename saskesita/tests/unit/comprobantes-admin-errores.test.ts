@@ -6,7 +6,14 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
-import { cargarArchivados, cargarEsperando, cargarRondas, reembolsosPorAnular } from "@/lib/datos/comprobantes-admin";
+import {
+  cargarArchivados,
+  cargarEsperando,
+  cargarRondas,
+  pedidosConPreventaCaida,
+  preventaCaida,
+  reembolsosPorAnular,
+} from "@/lib/datos/comprobantes-admin";
 
 type Respuesta = { data: unknown; error: { message: string } | null; count?: number | null };
 
@@ -127,5 +134,36 @@ describe("reembolsosPorAnular", () => {
     expect(c.usadas()).toBe(0);
     expect((await reembolsosPorAnular(null, ["p1"])).size).toBe(0);
     expect((await reembolsosPorAnular(clienteEnCola([FALLA]).sb, ["p1"])).size).toBe(0);
+  });
+});
+
+// B7-ter T1 (revisión; D-d): «la preventa cayó» se define por el saldo, como _preventa_caida (0047 §9):
+// algún renglón de preventa cancelado por no liquidarse y ninguna preventa viva con saldo pendiente. Una
+// preventa pagada al 100 % sigue viva tras el vencimiento (sin saldo) y no impide registrar el saldo que
+// sí cayó; antes se pedía «ninguna preventa viva» y la tarjeta se quedaba con «✓ Aprobar».
+describe("preventaCaida", () => {
+  const existencia = { es_preventa: false, cancelado_en: null, cancelacion_causa: null, saldo_monto: 0 };
+  const caida = { es_preventa: true, cancelado_en: "2026-12-14T06:00:00Z", cancelacion_causa: "no_liquidado", saldo_monto: 0 };
+  const pagada = { es_preventa: true, cancelado_en: null, cancelacion_causa: null, saldo_monto: 0 };
+  const conSaldo = { es_preventa: true, cancelado_en: null, cancelacion_causa: null, saldo_monto: "500.00" };
+
+  it("con otra preventa pagada al 100 % en el mismo mixto, sí cayó", () => {
+    expect(preventaCaida({ estado: "enviado", pedido_items: [existencia, pagada, caida] })).toBe(true);
+    expect(preventaCaida({ estado: "pagado", pedido_items: [existencia, caida] })).toBe(true);
+  });
+
+  it("con una preventa viva con saldo pendiente, sin renglón no liquidado o con el pedido cancelado: no", () => {
+    expect(preventaCaida({ estado: "pagado", pedido_items: [existencia, caida, conSaldo] })).toBe(false);
+    expect(preventaCaida({ estado: "pagado", pedido_items: [existencia, pagada] })).toBe(false);
+    expect(preventaCaida({ estado: "cancelado", pedido_items: [caida] })).toBe(false);
+    expect(preventaCaida({ estado: "pagado", pedido_items: null })).toBe(false);
+  });
+
+  it("pedidosConPreventaCaida lee el saldo de cada renglón", async () => {
+    const { sb, llamadas } = clienteEnCola([
+      { data: [{ id: "a", estado: "enviado", pedido_items: [existencia, pagada, caida] }], error: null },
+    ]);
+    expect([...(await pedidosConPreventaCaida(sb, ["a"]))]).toEqual(["a"]);
+    expect(llamadas.find((l) => l.metodo === "select")?.args[0]).toContain("saldo_monto");
   });
 });

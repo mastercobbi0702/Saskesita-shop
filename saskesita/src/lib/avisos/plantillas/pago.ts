@@ -162,6 +162,7 @@ export const comprobante_rechazado: Plantilla = (r) => {
     tardio?: boolean;
     tardio_hasta?: string;
     sin_subida?: boolean;
+    preventa_caida?: boolean;
   };
   const propio = Number(d.faltante ?? 0);
   // B3-bis T23 (regla única): el faltante de este rechazo o, si fue por otro motivo, el que sigue
@@ -190,6 +191,15 @@ export const comprobante_rechazado: Plantilla = (r) => {
   ];
   // Sin poder subir: cuánto falta (B3-bis T21) o el motivo, igual que el aviso de «Mi pedido».
   const queFallo = faltante > 0 ? [...motivoAntes, recibido] : [noAceptado(d.motivo)];
+  // B7-ter T1 (revisión; D-d, 0047 rechazar_revision): el saldo de una preventa que ya se canceló por no
+  // liquidarse en un mixto que sigue vivo con lo de existencia. Ese plazo ya venció y no se recorre (la BD
+  // no manda vence_en sino preventa_caida); ella ya no puede subir y ese saldo ya no se debe: ni «sube
+  // otro», ni cuánto falta, ni datos bancarios (no la invitamos a transferir otra vez).
+  if (d.preventa_caida === true)
+    return correo(false, [
+      noAceptado(d.motivo),
+      "Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Si sí nos transferiste ese saldo, escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero.",
+    ]);
   // 0047 (V3, D8): el pedido ya estaba cancelado (tardío). La BD no manda vence_en (ya venció)
   // y, si la ventana de 7 días sigue abierta, manda tardio y tardio_hasta. Sin datos bancarios.
   if (d.tardio === true || (!d.vence_en && r.pedido?.estado === "cancelado")) {

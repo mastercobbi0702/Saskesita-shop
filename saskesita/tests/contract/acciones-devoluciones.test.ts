@@ -143,6 +143,8 @@ describe("registrar, enviada, recibida y rechazar", () => {
   });
 
   // B7-ter T1 (D-b): si la base devolvió la solicitud que ya había, el panel lo dice y no recarga.
+  // Revisión: la que ya había puede ser la misma (doble clic, o la misma hora y tipo aunque ya se haya
+  // resuelto) o una revocación abierta: el texto ya no dice que siempre es «una solicitud abierta».
   it("si ya había una solicitud abierta, no la da por registrada: lo dice", async () => {
     const sb = clienteFalso({ registrar_devolucion_panel: { data: { devolucion_id: DEV, ya_existia: true }, error: null } });
     m.createClient.mockResolvedValue(sb);
@@ -158,7 +160,7 @@ describe("registrar, enviada, recibida y rechazar", () => {
       ok: false,
       codigo: "SOLICITUD_YA_ABIERTA",
       error:
-        "Ya había una solicitud abierta de este pedido; no se creó otra. Si son piezas distintas, revisa la que ya está registrada: otra devolución se registra cuando esa se resuelva, y otra reclamación, con la hora de su propio mensaje.",
+        "Esta solicitud ya estaba registrada (con la misma hora del mensaje) o hay una devolución de este pedido que sigue abierta; no se creó otra. Si es otro mensaje, regístralo con su propia hora; otra devolución se registra cuando se resuelva la abierta.",
     });
     expect(m.after).not.toHaveBeenCalled();
   });

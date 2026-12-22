@@ -56,7 +56,10 @@
 --   «Registrar el pago y compensar» (aprobar_revision) lo devuelve sin cancelar el pedido; si entró a
 --   tiempo, sin pena (devuelve también lo adelantado que se retuvo, SIN_PENA_PREVENTA) (D-d); y la
 --   fecha de la constancia de cancelar_pedido_panel no puede ser anterior a la compra
---   (FECHA_ANTERIOR_AL_PEDIDO, D-a).
+--   (FECHA_ANTERIOR_AL_PEDIDO, D-a). Revisión de B7-ter T1: la preventa «cayó» por su saldo
+--   (_preventa_caida, 0047: otra preventa del mixto pagada al 100 % no lo impide), la fecha límite sale
+--   del vencimiento con que se cerró el saldo (_limite_saldo_vencido, 0047), no de pagos.vence_en, y
+--   «Dar plazo nuevo» (T&C 6.9) también vale con ese saldo reabierto como tardío en un mixto vivo.
 -- Redefine (desde su definición vigente, copiada completa): las que cada
 -- sección diga; la guarda de abajo pide las que el bloque toma de 0036, 0039,
 -- 0040 y 0042. version_esquema() sigue en 36.
@@ -95,6 +98,12 @@ do $$ begin
   -- _revertir_pena_preventa y dar_plazo_nuevo_preventa.
   if to_regprocedure('public._regla_vencida_aplicada(uuid)') is null then
     raise exception 'Falta la 0047 (_regla_vencida_aplicada): aplícala antes';
+  end if;
+  -- 0049 (revisión de B7-ter T1): la preventa caída y la fecha límite del saldo (0047 §9) que leen
+  -- aprobar_revision, _revertir_pena_preventa y dar_plazo_nuevo_preventa.
+  if to_regprocedure('public._preventa_caida(uuid)') is null
+     or to_regprocedure('public._limite_saldo_vencido(uuid)') is null then
+    raise exception 'Falta la 0047 (_preventa_caida y _limite_saldo_vencido): aplícala antes';
   end if;
 end $$;
 
@@ -379,7 +388,8 @@ create trigger trg_variantes_avisame
 -- - (B5-bis T15, 1) de las preventas pagadas completas que vendió el vencimiento vuelve solo lo
 --   que de verdad se vendió (sus venta_web), no la cantidad entera.
 -- - (B7-ter T1, 1) la regla aplicada sale de _regla_vencida_aplicada (0047 §9), no del aviso;
--- - (B7-ter T1, D-d) sin reversa, el pago se reabre como tardío también con el pedido vivo.
+-- - (B7-ter T1, D-d) sin reversa, el pago se reabre como tardío también con el pedido vivo;
+-- - (revisión de B7-ter T1) la fecha límite sale de _limite_saldo_vencido (0047 §9), no de vence_en.
 -- La llaman adjuntar_comprobante_panel (0036, con la fecha del estado de cuenta) y
 -- dar_plazo_nuevo_preventa (abajo, con la bandera). Mismos permisos (ninguno).
 create or replace function public._revertir_pena_preventa(p_pago_id uuid, p_fecha_transferencia date)
@@ -415,8 +425,9 @@ begin
   -- 0049 (B7-ter T1, 1): sin depender de ese aviso, que mantenimiento_diario borra a los 180 días
   -- (_regla_vencida_aplicada, 0047 §9).
   v_pena := public._regla_vencida_aplicada(v_p.id) = 'retener';
-  v_limite := ((v_pg.vence_en + make_interval(days => public._plazo('gracia_liquidar_dias')::int))
-               at time zone 'America/Mexico_City')::date;
+  -- 0049 (revisión de B7-ter T1): el vencimiento con que se cerró el saldo, de la bitácora (_limite_saldo_vencido,
+  -- 0047 §9), la misma fecha que aprobar_revision; era vence_en + gracia.
+  v_limite := public._limite_saldo_vencido(p_pago_id);
 
   -- 0049: con la bandera del plazo nuevo no se mira la fecha de la transferencia.
   if not v_pena or (not v_sin_pena and (p_fecha_transferencia is null or p_fecha_transferencia > v_limite))
@@ -801,7 +812,11 @@ begin
   v_nuevo := public._fin_de_dia(now() + make_interval(days => public._plazo('liquidar_dias')::int));
   -- Revisión de T7: venció con el pedido cancelado (todo preventa) y el panel lo adjuntó con fecha
   -- tardía: el pago quedó reabierto (o ya aprobado con «registrar y compensar») sin cerrado_motivo.
-  v_tardio := v_p.estado = 'cancelado' and v_p.cancelado_origen = 'preventa_vencida'
+  -- 0049 (revisión de B7-ter T1; T&C 6.9): también en un mixto que sigue vivo con lo de existencia cuya
+  -- preventa cayó (_preventa_caida, 0047 §9): el panel ya lo reabrió como tardío (D-d). La falla nuestra o
+  -- la fuerza mayor siguen valiendo; antes daba PEDIDO_CERRADO o PAGO_NO_PENDIENTE.
+  v_tardio := ((v_p.estado = 'cancelado' and v_p.cancelado_origen = 'preventa_vencida')
+               or public._preventa_caida(p_pedido_id))  -- 0049 (revisión de B7-ter T1)
               and v_pg.cerrado_motivo is null
               and (v_pg.estado = 'aprobado' or (v_pg.estado = 'pendiente' and v_pg.cerrado_en is null));
 
@@ -836,7 +851,10 @@ begin
         raise exception 'COMPROBANTE_EN_REVISION';
       end if;
       -- Se vuelve a cerrar como lo dejó el vencimiento (pedido cancelado: todo era preventa).
-      update public.pagos set cerrado_en = now(), cerrado_motivo = 'preventa_vencida'
+      -- 0049 (revisión de B7-ter T1): con el pedido vivo, como un mixto ('mixto_vencido').
+      update public.pagos
+         set cerrado_en = now(),
+             cerrado_motivo = case when v_p.estado = 'cancelado' then 'preventa_vencida' else 'mixto_vencido' end
        where id = v_pg.id
       returning * into v_pg;
     end if;
@@ -2024,11 +2042,9 @@ begin
   -- 0049 (B7-ter T1, D-d; T&C 6.9): el saldo de una preventa que venció en un mixto que sigue vivo con
   -- lo de existencia (_revertir_pena_preventa lo reabrió como tardío): ya no hay preventa que surtir.
   -- «Registrar el pago y compensar» lo registra y lo devuelve sin tocar el pedido (abajo).
-  v_caida := v_abierto and v_pago.concepto = 'saldo'
-             and exists (select 1 from public.pedido_items i
-                          where i.pedido_id = v_ped.id and i.es_preventa and i.cancelacion_causa = 'no_liquidado')
-             and not exists (select 1 from public.pedido_items i
-                              where i.pedido_id = v_ped.id and i.es_preventa and i.cancelado_en is null);
+  -- Revisión: por el saldo (_preventa_caida, 0047 §9); otra preventa del mixto pagada al 100 % sigue viva
+  -- tras el vencimiento y no lo impide (antes el comprobante quedaba atorado o cancelaba el pedido entero).
+  v_caida := v_abierto and v_pago.concepto = 'saldo' and public._preventa_caida(v_ped.id);
   if v_caida and p_modo = 'surtir' then raise exception 'PEDIDO_ESTADO_NO_VALIDABLE'; end if;
   if p_modo = 'registrar_y_compensar' and v_abierto
      and not v_solo_prev  -- 0049 (T12, 6)
@@ -2119,8 +2135,9 @@ begin
     -- (SIN_PENA_PREVENTA). Si fue tarde, solo el saldo, como pago tardío.
     if v_caida then
       update public.pagos set estado = 'aprobado' where id = p_pago_id;
-      v_limite := ((v_pago.vence_en + make_interval(days => public._plazo('gracia_liquidar_dias')::int))
-                   at time zone 'America/Mexico_City')::date;
+      -- Revisión: el vencimiento con que se cerró el saldo (_limite_saldo_vencido, 0047 §9), no vence_en:
+      -- si algo lo recorrió con el pago reabierto, una transferencia tardía contaría como a tiempo.
+      v_limite := public._limite_saldo_vencido(p_pago_id);
       select coalesce(sum(k.monto_de_pago + k.monto_de_saldo), 0) into v_ofrecido
         from public.compensaciones k
        where k.pedido_id = v_ped.id and k.pago_id = p_pago_id and k.causa = 'pago_incompleto'

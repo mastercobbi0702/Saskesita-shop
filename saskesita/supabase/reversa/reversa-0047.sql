@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Reversa de 0047_pagos_comprobantes.sql (plan «antes de encender», B3).
 -- Restaura la definición que era vigente ANTES de la 0047 (copia literal de la
--- 0036, con los mismos revoke y grant) de las 7 funciones que la 0047 redefine:
+-- 0036, con los mismos revoke y grant) de las 8 funciones que la 0047 redefine:
 -- - rechazar_revision (0036:9360-9460, G1) y cerrar_revision_sin_aviso
 --   (0036:9464-9524, G2): «Cerrar sin aviso» en cualquier ronda y el rechazo
 --   de un tardío con el plazo vencido.
@@ -12,10 +12,14 @@
 -- - _premisa_aviso_pedido: el cuerpo de _premisa_aviso (0036:8351-8437), que la
 --   0039 renombró a _premisa_aviso_pedido sin tocarlo.
 -- - mi_pedido (0036:4240-4442): las rondas previas sin el faltante.
+-- - adjuntar_comprobante_panel (0036:2949-3017): sin el piso de la fecha de la
+--   transferencia en el día de la compra (B7-ter T1, revisión).
 -- La vista v_pagos_esperando vuelve a la de la 0036 (0036:2002-2026, permisos
 -- de 2028-2033): drop y create, porque create or replace no quita columnas.
 -- Y quita lo que la 0047 creó: registrar_clienta_escribio, _pago_sin_subida,
--- _regla_vencida_aplicada (B7-ter T1; el mi_pedido de la 0036 no la usa), la
+-- _regla_vencida_aplicada (B7-ter T1; el mi_pedido de la 0036 no la usa),
+-- _preventa_caida y _limite_saldo_vencido (B7-ter T1, revisión; solo los usan la
+-- 0047 y la 0049, que ya se revirtió), la
 -- columna pagos.clienta_escribio_en y la clave plazos.sin_intentos_espera_horas.
 -- No corre:
 -- - si la 0048 sigue aplicada (la cadena se revierte de la 0050 hacia atrás);
@@ -963,10 +967,83 @@ select pg.id as pago_id,
 revoke all on public.v_pagos_esperando from public, anon, authenticated;
 grant select on public.v_pagos_esperando to authenticated;
 
--- >>> Lo que creó la 0047. Ya nada lo llama: las 7 de arriba y la vista son las de antes.
+-- >>> adjuntar_comprobante_panel · copia literal de 0036_pedido_confiable.sql:2949-3017
+create or replace function public.adjuntar_comprobante_panel(
+  p_pago_id uuid,
+  p_ruta text,
+  p_nota text,
+  p_sha256 text,
+  p_fecha_transferencia date)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pago  record;
+  v_id    uuid;
+  v_dueno uuid;
+  v_ronda smallint;
+  v_pena  jsonb;
+  v_ruta  text := nullif(btrim(coalesce(p_ruta, '')), '');
+  v_nota  text := nullif(btrim(coalesce(p_nota, '')), '');
+begin
+  if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  if (v_ruta is null and char_length(coalesce(v_nota, '')) < 5)
+     or char_length(coalesce(v_nota, '')) > 500
+     or p_sha256 !~ '^[0-9a-f]{64}$'
+     or p_fecha_transferencia > (now() at time zone 'America/Mexico_City')::date then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  if v_ruta like '/%' or v_ruta like '%..%' or char_length(v_ruta) > 300 then
+    raise exception 'RUTA_INVALIDA';
+  end if;
+
+  -- Locks (§3.1): pago → pedido; el trigger BEFORE de 3a los vuelve a tomar en el mismo orden.
+  select id, pedido_id, tipo, estado, cerrado_en into v_pago
+    from public.pagos where id = p_pago_id for update;
+  if not found then raise exception 'PAGO_INEXISTENTE'; end if;
+  if v_pago.tipo <> 'transferencia_manual' then raise exception 'METODO_NO_VALIDABLE_MANUALMENTE'; end if;
+  perform 1 from public.pedidos where id = v_pago.pedido_id for update;
+
+  -- Idempotencia por ruta (uq_comprobantes_archivo).
+  if v_ruta is not null then
+    select id, pago_id into v_id, v_dueno from public.comprobantes where archivo_url = v_ruta;
+    if found then
+      if v_dueno <> p_pago_id then raise exception 'RUTA_INVALIDA'; end if;
+      return jsonb_build_object('ok', true, 'ya_registrado', true, 'comprobante_id', v_id);
+    end if;
+  end if;
+  if v_pago.estado <> 'pendiente' then raise exception 'PAGO_NO_PENDIENTE'; end if;
+
+  -- Un pago cerrado (saldo de una preventa vencida, A.3) solo acepta el
+  -- comprobante si 3d revierte la pena y lo reabre.
+  if v_pago.cerrado_en is not null then
+    v_pena := public._revertir_pena_preventa(p_pago_id, p_fecha_transferencia);
+  end if;
+
+  update public.pagos
+     set fecha_transferencia = coalesce(p_fecha_transferencia, fecha_transferencia)
+   where id = p_pago_id;
+
+  perform set_config('saskesita.via_rpc', 'on', true);
+  insert into public.comprobantes(pago_id, archivo_url, origen, subido_por, sha256, nota)
+  values (p_pago_id, v_ruta, 'panel', auth.uid(), p_sha256, v_nota)
+  returning id, ronda into v_id, v_ronda;
+  perform set_config('saskesita.via_rpc', 'off', true);
+
+  return jsonb_build_object('ok', true, 'comprobante_id', v_id, 'ronda', v_ronda, 'pena', v_pena);
+end;
+$$;
+revoke all on function public.adjuntar_comprobante_panel(uuid, text, text, text, date) from public, anon, authenticated;
+grant execute on function public.adjuntar_comprobante_panel(uuid, text, text, text, date) to authenticated;
+
+-- >>> Lo que creó la 0047. Ya nada lo llama: las 8 de arriba y la vista son las de antes.
 drop function if exists public.registrar_clienta_escribio(uuid, timestamptz, text);
 drop function if exists public._pago_sin_subida(uuid);
 drop function if exists public._regla_vencida_aplicada(uuid);
+drop function if exists public._preventa_caida(uuid);
+drop function if exists public._limite_saldo_vencido(uuid);
 alter table public.pagos drop column if exists clienta_escribio_en;
 update public.configuracion
    set valor = valor - 'sin_intentos_espera_horas'

@@ -223,6 +223,25 @@ describe("comprobante_rechazado", () => {
     expect(abierto(datos).asunto).toBe("Revisamos tu comprobante · SK-01023");
   });
 
+  // B7-ter T1 (revisión; D-d, 0047 rechazar_revision): el saldo de una preventa que ya se canceló por no
+  // liquidarse en un mixto que sigue vivo (lo de existencia). Ese plazo ya venció y no se recorre: la BD no
+  // manda vence_en sino preventa_caida. La clienta ya no puede subir nada y ese saldo ya no se debe: no se le
+  // pide otro comprobante ni se le dan los datos bancarios (no la invitamos a transferir otra vez).
+  it("saldo de una preventa ya cancelada en un mixto vivo (preventa_caida): escríbenos, sin «sube otro», sin plazo ni CLABE", () => {
+    const { asunto, texto, completo } = correo("comprobante_rechazado", {
+      pago: { ...base.pago!, concepto: "saldo" },
+      datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 2, faltante: 100, preventa_caida: true },
+    });
+    expect(asunto).toBe("Revisamos tu comprobante · SK-01023");
+    expect(texto).toBe(
+      `No pudimos aceptar tu comprobante: ${MOTIVO} Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Si sí nos transferiste ese saldo, escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero.`,
+    );
+    expect(texto).not.toMatch(/sube/i);
+    expect(texto).not.toContain("faltan");
+    expect(texto).not.toContain(fechaHora(VENCIO));
+    expect(completo).not.toContain("CLABE");
+  });
+
   // B3-bis T22 (b): en toda rama que no le pide subir otro comprobante, el asunto es el título.
   it("cancelado fuera de la ventana del tardío (escríbenos… te devolvemos), aun con intentos: asunto «Revisamos tu comprobante»", () => {
     const { asunto, texto } = correo("comprobante_rechazado", {

@@ -659,7 +659,7 @@ test.describe("E2E · B7-bis T6: postventa y dinero por el panel (área 5)", () 
     const segunda = nombres.find((n) => n.variante === varianteIds[1])!;
     await llenar(segunda.nombre, 10);
     await expect(registro).toContainText(
-      "Ya había una solicitud abierta de este pedido; no se creó otra. Si son piezas distintas, revisa la que ya está registrada: otra devolución se registra cuando esa se resuelva, y otra reclamación, con la hora de su propio mensaje.",
+      "Esta solicitud ya estaba registrada (con la misma hora del mensaje) o hay una devolución de este pedido que sigue abierta; no se creó otra. Si es otro mensaje, regístralo con su propia hora; otra devolución se registra cuando se resuelva la abierta.",
       { timeout: 15_000 },
     );
     await expect(registro.getByLabel("Tipo"), "sin recarga: el formulario sigue lleno").toHaveValue("revocacion");

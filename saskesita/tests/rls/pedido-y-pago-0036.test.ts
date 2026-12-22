@@ -73,6 +73,9 @@ const INTERNAS = [
   "_pago_sin_subida(uuid)",
   // B7-ter T1 (0047 §9): la regla aplicada de la preventa vencida, sin depender del aviso que se purga.
   "_regla_vencida_aplicada(uuid)",
+  // Revisión de B7-ter T1 (0047 §9): la preventa caída (por el saldo) y la fecha límite del saldo vencido.
+  "_preventa_caida(uuid)",
+  "_limite_saldo_vencido(uuid)",
   // B4 T4 (0048 §4.1): el cuerpo común de recibir una devolución, con o sin descuento.
   "_recibir_devolucion(uuid,text,text,numeric,text,text[],boolean)",
   // B4 T14 (0048 §10): lo recibido en un pago incompleto (fijado al rechazar) y su compensación.

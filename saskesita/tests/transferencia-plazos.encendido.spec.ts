@@ -216,7 +216,8 @@ test.describe("E2E · plazos de la transferencia con la tienda encendida (B3 T15
       expect(await pedidoDe(p.id)).toEqual({
         estado: "cancelado",
         cancelado_origen: "plazo",
-        motivo_cancelacion: "Venció el plazo de 48 h para subir el comprobante",
+        // Revisión de B7-ter T1: el plazo se recorrió, ya no fueron 48 h.
+        motivo_cancelacion: "Venció el plazo para subir el comprobante (se recorrió porque su recordatorio no salió)",
       });
       expect((await inventarioDe(v.varianteId)).stock_reservado).toBe(0);
       const avisos = await avisosDe(p.id, ["cancelado_plazo"]);

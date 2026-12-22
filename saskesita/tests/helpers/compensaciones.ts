@@ -277,16 +277,39 @@ export async function tiposDeAviso(pedidoId: string): Promise<string[]> {
   return (data ?? []).map((a) => a.tipo as string);
 }
 
-/** Logística directa como postgres (sin la matriz del panel). */
-export async function enviar(pedidoId: string): Promise<void> {
-  await sql("update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-3E' where id = $1", [
-    pedidoId,
-  ]);
+/**
+ * Como `pedir`, con la compra hace 30 días. Revisión de B7-ter T1 (D-a): lo que la dueña registra después
+ * (la hora del reclamo o del mensaje) no puede ser anterior a la compra, y las pruebas lo fechan horas o
+ * días atrás.
+ */
+export async function pedirDeHaceUnMes(...args: Parameters<typeof pedir>): Promise<PedidoPrueba> {
+  const p = await pedir(...args);
+  await sql("update public.pedidos set creado_en = least(creado_en, now() - interval '30 days') where id = $1", [p.id]);
+  return p;
 }
 
+/**
+ * Logística directa como postgres (sin la matriz del panel). Revisión de B7-ter T1 (D-a): un pedido que
+ * sale ya tiene días, como en la vida real: la compra fue hace al menos 30. Lo que la dueña registra
+ * después (la hora del mensaje, la del reclamo, la fecha de una transferencia) no puede ser anterior a
+ * la compra (FECHA_ANTERIOR_AL_PEDIDO, FECHA_TRANSFERENCIA_INVALIDA).
+ */
+export async function enviar(pedidoId: string): Promise<void> {
+  await sql(
+    `update public.pedidos
+        set estado = 'enviado', guia_tracking = 'GUIA-3E', creado_en = least(creado_en, now() - interval '30 days')
+      where id = $1`,
+    [pedidoId],
+  );
+}
+
+/** Entregado (por omisión, ahora). La compra fue al menos 30 días antes de la entrega (ver `enviar`). */
 export async function entregar(pedidoId: string, entregadoEn?: string): Promise<void> {
   await sql(
-    "update public.pedidos set estado = 'entregado', entregado_en = coalesce($2::timestamptz, now()) where id = $1",
+    `update public.pedidos
+        set estado = 'entregado', entregado_en = coalesce($2::timestamptz, now()),
+            creado_en = least(creado_en, coalesce($2::timestamptz, now()) - interval '30 days')
+      where id = $1`,
     [pedidoId, entregadoEn ?? null],
   );
 }

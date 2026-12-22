@@ -167,14 +167,18 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
    * vencido hace 5 días (ya pasó la gracia de 3), regla «retener» aceptada con términos L2 y sus
    * avisos entregados; el vencimiento corre en una transacción que se confirma.
    */
-  async function conPena(mixto = false): Promise<Caso> {
+  async function conPena(mixto = false, pagada = false): Promise<Caso> {
     const pv = await crearPreventaProducto({ stock: 1 });
     // El mixto lleva además una pieza de existencia: al vencer, el pedido sigue (pagado) con ella.
     const ex = mixto ? await crearVariante({ precio: 300, stock: 2 }) : null;
+    // Revisión de B7-ter T1: con `pagada`, otra preventa del mismo mixto pagada al 100 % (sin saldo), que
+    // sigue viva después del vencimiento.
+    const cien = mixto && pagada ? await crearVariante({ precio: 600, stock: 1, esPreventa: true, anticipoPct: 100 }) : null;
     const p = ex
       ? await pedir([
           { variante_id: ex.varianteId, cantidad: 1 },
           { variante_id: pv.varianteId, cantidad: 1 },
+          ...(cien ? [{ variante_id: cien.varianteId, cantidad: 1 }] : []),
         ])
       : await apartar(pv.varianteId);
     await verificar(jefa, p);
@@ -405,6 +409,94 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     } finally {
       await contexto.close();
     }
+  });
+
+  // Revisión de B7-ter T1 (T&C 6.9): la preventa «se cayó» se mide por el saldo. Con otra preventa del
+  // mismo mixto pagada al 100 % (viva, sin saldo), «Comprobantes» antes la trataba como un saldo normal
+  // (ofrecía «✓ Aprobar», que la BD rechaza) y la BD no compensaba. Ahora sigue el camino del saldo caído.
+  const CAIDA = "Es el saldo de una preventa que ya se canceló por no liquidarse: no hay nada que surtir.";
+  /** «Registrar el pago y compensar» en «Comprobantes», con la fecha de la transferencia. */
+  async function registrarYCompensar(page: Page, x: Caso, fecha: string): Promise<void> {
+    await irA(page, `/panel/validacion-pagos?pedido=${x.p.id}`);
+    const tarjeta = tarjetaDe(page, x.p.numero);
+    await expect(tarjeta).toContainText(CAIDA);
+    await expect(tarjeta.getByRole("button", { name: "✓ Aprobar" })).toHaveCount(0);
+    await abrir(tarjeta, "Registrar el pago y compensar", "Fecha de la transferencia (de tu estado de cuenta)");
+    await tarjeta.getByLabel("Fecha de la transferencia (de tu estado de cuenta)").fill(fecha);
+    await tarjeta.getByRole("button", { name: "Confirmar aprobación" }).click();
+    const dialogo = page.locator("dialog[data-confirmacion][open]");
+    await expect(dialogo).toContainText("el pedido sigue con lo de existencia: no se cancela");
+    await dialogo.locator("[data-confirmar]").click();
+    await expect.poll(async () => (await pagoDe(x.saldo)).estado, { timeout: 20_000 }).toBe("aprobado");
+  }
+  const vivasDe = async (pedidoId: string) =>
+    consultaPg<{ causa: string; monto: number }>(
+      `select causa::text as causa, (monto_de_pago + monto_de_saldo)::float8 as monto
+         from public.compensaciones where pedido_id = $1 and estado not in ('cancelada', 'sin_efecto') order by creado_en`,
+      [pedidoId],
+    );
+  const preventasDe = async (pedidoId: string) =>
+    consultaPg<{ precio: number; causa: string | null; viva: boolean }>(
+      `select precio_unitario::float8 as precio, cancelacion_causa as causa, cancelado_en is null as viva
+         from public.pedido_items where pedido_id = $1 and es_preventa order by precio_unitario`,
+      [pedidoId],
+    );
+
+  test("PV-09/11 (revisión): un mixto con otra preventa pagada al 100 % que ya salió: el saldo a tiempo se compensa todo, sin pena", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const x = await conPena(true, true);
+    expect(await preventasDe(x.p.id), "la pagada al 100 % sigue viva; la otra cayó").toEqual([
+      { precio: 600, causa: null, viva: true },
+      { precio: 1000, causa: "no_liquidado", viva: false },
+    ]);
+    const u = await jefa.sb
+      .from("pedidos")
+      .update({ paqueteria: "estafeta", guia_tracking: `${MARCA}-EXIST2`, estado: "enviado" })
+      .eq("id", x.p.id);
+    expect(u.error, u.error?.message).toBeNull();
+
+    await adjuntarEnDetalle(
+      page,
+      x,
+      fechaCentro(-2),
+      `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: lo de existencia ya salió con su propia guía. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.`,
+    );
+    await registrarYCompensar(page, x, fechaCentro(-2));
+
+    // Todo lo adelantado por la que cayó (anticipo retenido más el saldo transferido), sin pena.
+    expect((await vivasDe(x.p.id)).filter((c) => c.causa === "no_liquidado")).toEqual([{ causa: "no_liquidado", monto: 1000 }]);
+    expect((await pedidoDe(x.p.id)).estado).toBe("enviado");
+    expect((await preventasDe(x.p.id))[0], "la pagada al 100 % no se toca").toEqual({ precio: 600, causa: null, viva: true });
+  });
+
+  test("PV-09/11 (revisión): un mixto pagado con otra preventa pagada al 100 %: el saldo tarde se compensa como pago tardío", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const x = await conPena(true, true);
+    expect((await pedidoDe(x.p.id)).estado, "el mixto sigue con lo de existencia").toBe("pagado");
+    const [{ monto }] = await consultaPg<{ monto: number }>("select monto::float8 as monto from public.pagos where id = $1", [
+      x.saldo,
+    ]);
+
+    // Entró ayer: su gracia acabó antier. La pena se queda y el comprobante entra como tardío.
+    await adjuntarEnDetalle(
+      page,
+      x,
+      fechaCentro(-1),
+      `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), se quita la pena y su preventa sigue. Si entró después, la pena se queda: en «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió.`,
+    );
+    expect((await pedidoDe(x.p.id)).estado, "el pedido no se mueve").toBe("pagado");
+    await registrarYCompensar(page, x, fechaCentro(-1));
+
+    // Solo lo transferido: la pena sigue.
+    const vivas = await vivasDe(x.p.id);
+    expect(vivas.filter((c) => c.causa === "pago_tardio")).toEqual([{ causa: "pago_tardio", monto }]);
+    expect(vivas.filter((c) => c.causa === "no_liquidado")).toEqual([]);
+    expect((await pedidoDe(x.p.id)).estado).toBe("pagado");
+    expect((await preventasDe(x.p.id))[0]).toEqual({ precio: 600, causa: null, viva: true });
   });
 
   test("PV-02/3: el cupo y el cierre que se cambian en el editor valen en la siguiente compra", async ({ page }) => {

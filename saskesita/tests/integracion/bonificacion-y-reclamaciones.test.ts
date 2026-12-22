@@ -18,7 +18,8 @@ import {
   i7Rotos,
   pagar,
   pedidoDe,
-  pedir,
+  // Los reclamos se fechan horas o días atrás: la compra fue antes (B7-ter T1, D-a).
+  pedirDeHaceUnMes as pedir,
   sql,
   tiposDeAviso,
   type PedidoPrueba,
@@ -92,6 +93,21 @@ describe.skipIf(!HAY_DB)("Compensación manual de reclamaciones (0036 §E11)", (
     expect(d).toEqual({ estado: "compensada", compensacion_id: id });
     expect(await tiposDeAviso(p.id)).toContain("compensacion_ofrecida");
     expect((await pedidoDe(p.id)).estado).toBe("entregado");
+  });
+
+  // Revisión de B7-ter T1 (4; D-a): la hora del reclamo no puede ser anterior a la compra (error de captura).
+  it("la hora del reclamo anterior a la compra → FECHA_ANTERIOR_AL_PEDIDO, sin rastro", async () => {
+    const p = await pedir([{ precio: 300 }]);
+    await pagar(jefa, p.pagoId);
+    await enviar(p.id);
+    await entregar(p.id);
+    const [{ creado }] = await sql<{ creado: Date }>("select creado_en as creado from public.pedidos where id = $1", [p.id]);
+    const antes = new Date(Math.floor(creado.getTime() / 60_000) * 60_000 - 1000).toISOString();
+    expect(codigoDe(await manual(p, { reclamado: antes }))).toBe("FECHA_ANTERIOR_AL_PEDIDO");
+    expect(await compensacionesDe(p.id)).toEqual([]);
+    expect(datos<string>(await manual(p, { reclamado: creado.toISOString() }))).toMatch(
+      /^[0-9a-f-]{36}$/,
+    );
   });
 
   it("paquete perdido antes de llegar: causa paqueteria", async () => {

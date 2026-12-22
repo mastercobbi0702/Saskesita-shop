@@ -28,7 +28,8 @@ import {
   i7Rotos,
   pagar,
   pedidoDe,
-  pedir,
+  // Los reclamos se fechan horas o días atrás: la compra fue antes (B7-ter T1, D-a).
+  pedirDeHaceUnMes as pedir,
   sql,
   type PedidoPrueba,
   type Renglon,
@@ -273,6 +274,10 @@ describe.skipIf(!HAY_DB)("registrar_bonificacion_pedido (0048 §5, C/H5)", () =>
 
     expect(codigoDe(await bonificar(p, { monto: 100, reclamado: manana }))).toBe("AVISO_FUTURO");
     expect(codigoDe(await bonificar(p, { monto: 100, reclamado: null }))).toBe("AVISO_FUTURO");
+    // Revisión de B7-ter T1 (4; D-a): la hora del reclamo no puede ser anterior a la compra.
+    const [{ creado }] = await sql<{ creado: Date }>("select creado_en as creado from public.pedidos where id = $1", [p.id]);
+    const antesDeComprar = new Date(Math.floor(creado.getTime() / 60_000) * 60_000 - 1000).toISOString();
+    expect(codigoDe(await bonificar(p, { monto: 100, reclamado: antesDeComprar }))).toBe("FECHA_ANTERIOR_AL_PEDIDO");
     expect(codigoDe(await bonificar(p, { monto: 100, supuesto: "otro" }))).toBe("MOTIVO_INVALIDO");
     expect(codigoDe(await bonificar(p, { monto: 100, supuesto: null }))).toBe("MOTIVO_INVALIDO");
     expect(codigoDe(await bonificar(p, { monto: 100, nota: "ok" }))).toBe("CONSTANCIA_REQUERIDA");

@@ -15,6 +15,8 @@
 --   B7-ter T1 (D-d): el panel también adjunta el saldo de una preventa que se
 --   canceló por no liquidarse en un mixto que sigue vivo con lo de existencia
 --   (ya enviado o en preparación), para registrarlo y compensarlo (0049).
+--   Revisión de B7-ter T1: «cayó» se mide por el saldo (_preventa_caida, §9):
+--   otra preventa del mismo mixto pagada al 100 % no lo impide.
 -- - §3 · A/H3 (D3): registrar_clienta_escribio, la RPC del panel que pone la
 --   marca «Me escribió a tiempo» en el pago inicial sin intentos.
 -- - §4 · A/H3 y A/H2: liberar_reservas_vencidas no cancela un pedido con la
@@ -26,6 +28,9 @@
 --   con el plazo vencido, dice si la clienta ya no puede subir (sin_subida) y
 --   el rechazo que la deja sin intentos encola el recordatorio «escríbenos».
 --   El faltante de «monto incompleto» es menor que el monto del pago (B3-bis T22).
+--   Revisión de B7-ter T1: el rechazo del saldo de una preventa caída en un mixto
+--   vivo (reabierto como tardío) no recorre el plazo ni le pide otro comprobante:
+--   el aviso va sin vence_en y con preventa_caida («escríbenos por WhatsApp»).
 -- - §6 · A/H3 (V6, D6): la premisa de los avisos de pedido no deja salir el
 --   «súbelo» ni «Te dimos más tiempo» a quien ya no puede subir (salvo el plazo
 --   nuevo de preventa, datos.plazo_nuevo), ni recordatorio con la marca.
@@ -40,6 +45,14 @@
 --   B7-ter T1 (1): _regla_vencida_aplicada, nueva e interna, da la regla de la
 --   preventa vencida que se aplicó sin depender del aviso que se purga; la leen
 --   mi_pedido y, en la 0049, _revertir_pena_preventa y dar_plazo_nuevo_preventa.
+--   Revisión de B7-ter T1: _preventa_caida (la preventa del pedido vivo cayó por
+--   no liquidarse y no queda otra con saldo) y _limite_saldo_vencido (la fecha
+--   límite del saldo: el vencimiento con que se cerró, de la bitácora, más la
+--   gracia), nuevas e internas; las leen §2, §5 y, en la 0049, aprobar_revision,
+--   _revertir_pena_preventa y dar_plazo_nuevo_preventa.
+-- - §10 · B7-ter T1 (D-a): adjuntar_comprobante_panel (de la 0036) no acepta una
+--   fecha de la transferencia anterior a la compra (FECHA_TRANSFERENCIA_INVALIDA):
+--   esa fecha decide si se quita la pena de una preventa.
 -- version_esquema() sigue en 36.
 --
 -- Reversa: supabase/reversa/reversa-0047.sql
@@ -175,10 +188,9 @@ begin
   elsif v_ped.estado not in ('pendiente_pago','por_validar','preventa_anticipo')
         -- 0047 (B7-ter T1, D-d): el panel adjunta el saldo de una preventa que venció en un mixto que
         -- sigue vivo con lo de existencia (_revertir_pena_preventa lo reabrió como tardío, 0049).
+        -- Revisión: con el criterio de aprobar_revision (_preventa_caida, §9), por el saldo.
         and not (new.origen = 'panel' and v_pago.concepto = 'saldo'
-                 and exists (select 1 from public.pedido_items i
-                              where i.pedido_id = v_pago.pedido_id and i.es_preventa
-                                and i.cancelacion_causa = 'no_liquidado')) then
+                 and public._preventa_caida(v_pago.pedido_id)) then
     raise exception 'PEDIDO_CERRADO';
   end if;
 
@@ -510,6 +522,7 @@ declare
   v_origen       text;
   v_cancelado_en timestamptz;
   v_tardio_hasta timestamptz;
+  v_caida        boolean;  -- 0047 (B7-ter T1, revisión)
 begin
   if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
   if char_length(v_motivo) not between 5 and 500
@@ -562,7 +575,14 @@ begin
   end if;
 
   v_vence := v_pago.vence_en;
-  if v_estado <> 'cancelado' then
+  -- 0047 (B7-ter T1, revisión; T&C 6.9): el saldo de una preventa que cayó por no liquidarse en un mixto
+  -- que sigue vivo con lo de existencia (el panel lo adjuntó y _revertir_pena_preventa, 0049, lo reabrió
+  -- como tardío). Es el tardío del pedido cancelado: ese plazo ya venció y no se recorre (con un plazo
+  -- nuevo, otro comprobante tardío contaría como a tiempo y la pena se devolvería), el pedido no cambia
+  -- de estado y el aviso no lleva vence_en ni le pide otro comprobante: ella ya no puede subir
+  -- (_pago_subible) y ese saldo ya no se debe; si sí lo transfirió, nos escribe (preventa_caida).
+  v_caida := v_estado <> 'cancelado' and v_pago.concepto = 'saldo' and public._preventa_caida(v_pago.pedido_id);
+  if v_estado <> 'cancelado' and not v_caida then  -- 0047 (B7-ter T1, revisión): era «v_estado <> 'cancelado'»
     -- Plazo nuevo de al menos 48 h (§6); el recordatorio se rearma solo si
     -- queda ventana para él más 12 h.
     v_vence := greatest(coalesce(v_pago.vence_en, now()),
@@ -604,7 +624,9 @@ begin
   -- pide subir otro (B3-bis T19).
   perform public._encolar_aviso(v_pago.pedido_id, 'comprobante_rechazado', 'clienta',
     jsonb_strip_nulls(jsonb_build_object('pago_id', p_pago_id, 'motivo', v_motivo,
-                                         'vence_en', case when v_estado <> 'cancelado' then v_vence end,
+                                         -- 0047 (B7-ter T1, revisión): ni en el saldo de una preventa caída.
+                                         'vence_en', case when v_estado <> 'cancelado' and not v_caida then v_vence end,
+                                         'preventa_caida', case when v_caida then true end,
                                          'intentos_restantes', v_restantes, 'faltante', v_faltante,
                                          'tardio', case when v_tardio_hasta is not null then true end,
                                          'tardio_hasta', v_tardio_hasta,
@@ -622,7 +644,9 @@ begin
       v_vence - make_interval(hours => public._plazo('recordatorio_horas_antes')::int));
   end if;
 
-  return jsonb_build_object('ok', true, 'vence_en', v_vence, 'intentos_restantes', v_restantes);
+  -- 0047 (B7-ter T1, revisión): sin plazo que mostrar en el saldo de una preventa caída.
+  return jsonb_build_object('ok', true, 'vence_en', case when not v_caida then v_vence end,
+                            'intentos_restantes', v_restantes);
 end;
 $$;
 revoke all on function public.rechazar_revision(uuid, uuid[], text, text, numeric) from public, anon, authenticated;
@@ -1080,6 +1104,57 @@ as $$
 $$;
 revoke all on function public._regla_vencida_aplicada(uuid) from public, anon, authenticated, service_role;
 
+-- 0047 (revisión de B7-ter T1, D-d; T&C 6.9): ¿la preventa de este pedido VIVO cayó por no liquidarse?
+-- Algún renglón de preventa cancelado por eso ('no_liquidado') y ninguna preventa viva con saldo por
+-- pagar. Se mide por el saldo: _vencer_preventa cancela las que tienen saldo y deja vivas, sin saldo, las
+-- pagadas al 100 %, que no impiden registrar el saldo que sí cayó. Es el criterio del panel adjuntando el
+-- saldo (§2), del rechazo (§5) y, en la 0049, de aprobar_revision y dar_plazo_nuevo_preventa; con el
+-- pedido cancelado es el tardío de siempre. Nadie de fuera la ejecuta.
+create or replace function public._preventa_caida(p_pedido_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from public.pedidos p where p.id = p_pedido_id and p.estado <> 'cancelado')
+     and exists (select 1 from public.pedido_items i
+                  where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelacion_causa = 'no_liquidado')
+     and not exists (select 1 from public.pedido_items i
+                      where i.pedido_id = p_pedido_id and i.es_preventa and i.cancelado_en is null
+                        and i.saldo_monto > 0);
+$$;
+revoke all on function public._preventa_caida(uuid) from public, anon, authenticated, service_role;
+
+-- 0047 (revisión de B7-ter T1, D-d; T&C 6.9): la fecha límite del saldo de una preventa vencida, en hora
+-- del Centro: el vencimiento con que el saldo se cerró por última vez como 'preventa_vencida' o
+-- 'mixto_vencido' (la bitácora del pago, trg_audit_pagos de la 0017, que no se purga) más los días de
+-- gracia. No pagos.vence_en: si algo lo recorre con el pago reabierto como tardío, una transferencia
+-- tardía contaría como a tiempo y la tienda devolvería la pena. Sin esa fila (un saldo que nunca se
+-- cerró así), pagos.vence_en. La leen _revertir_pena_preventa y aprobar_revision (0049). Nadie de fuera
+-- la ejecuta.
+create or replace function public._limite_saldo_vencido(p_pago_id uuid)
+returns date
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select ((coalesce((select (a.datos_despues ->> 'vence_en')::timestamptz
+                       from public.auditoria_pedidos a
+                      where a.tabla = 'pagos' and a.registro_id = p_pago_id and a.accion = 'UPDATE'
+                        and a.datos_despues ->> 'cerrado_motivo' in ('preventa_vencida', 'mixto_vencido')
+                        and a.datos_antes ->> 'cerrado_motivo' is distinct from a.datos_despues ->> 'cerrado_motivo'
+                      order by a.id desc
+                      limit 1),
+                    g.vence_en)
+           + make_interval(days => public._plazo('gracia_liquidar_dias')::int))
+          at time zone 'America/Mexico_City')::date
+    from public.pagos g
+   where g.id = p_pago_id;
+$$;
+revoke all on function public._limite_saldo_vencido(uuid) from public, anon, authenticated, service_role;
+
 -- Copia completa de mi_pedido (0036:4240-4442, su definición vigente; R1). El
 -- único cambio: cada ronda previa lleva faltante, para que «Mi pedido» diga
 -- «Recibimos $X; faltan $Y.» como el correo comprobante_rechazado cuando la
@@ -1331,6 +1406,89 @@ $$;
 revoke all on function public.mi_pedido(text, text, uuid) from public, anon, authenticated;
 grant execute on function public.mi_pedido(text, text, uuid) to service_role;
 -- <<< 0047 §9
+
+-- >>> 0047 §10 · La fecha de la transferencia no puede ser anterior a la compra (B7-ter T1, D-a)
+-- adjuntar_comprobante_panel, copia completa de la 0036 (0036:2949-3017, su definición vigente: no la
+-- redefine ninguna de 0037–0046; R1), con el cambio marcado «-- 0047 (B7-ter T1, D-a)»: la fecha que
+-- escribe la dueña (la del estado de cuenta) decide si _revertir_pena_preventa (0049) quita la pena de
+-- una preventa; una anterior al día de la compra (hora del Centro) es un error de captura y responde
+-- FECHA_TRANSFERENCIA_INVALIDA, la de aprobar_revision (§7). La futura sigue siendo MOTIVO_INVALIDO.
+-- Sin otro límite más fino. Mismos permisos.
+create or replace function public.adjuntar_comprobante_panel(
+  p_pago_id uuid,
+  p_ruta text,
+  p_nota text,
+  p_sha256 text,
+  p_fecha_transferencia date)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_pago  record;
+  v_id    uuid;
+  v_dueno uuid;
+  v_ronda smallint;
+  v_pena  jsonb;
+  v_ruta  text := nullif(btrim(coalesce(p_ruta, '')), '');
+  v_nota  text := nullif(btrim(coalesce(p_nota, '')), '');
+  v_creado timestamptz;  -- 0047 (B7-ter T1, D-a)
+begin
+  if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
+  if (v_ruta is null and char_length(coalesce(v_nota, '')) < 5)
+     or char_length(coalesce(v_nota, '')) > 500
+     or p_sha256 !~ '^[0-9a-f]{64}$'
+     or p_fecha_transferencia > (now() at time zone 'America/Mexico_City')::date then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  if v_ruta like '/%' or v_ruta like '%..%' or char_length(v_ruta) > 300 then
+    raise exception 'RUTA_INVALIDA';
+  end if;
+
+  -- Locks (§3.1): pago → pedido; el trigger BEFORE de 3a los vuelve a tomar en el mismo orden.
+  select id, pedido_id, tipo, estado, cerrado_en into v_pago
+    from public.pagos where id = p_pago_id for update;
+  if not found then raise exception 'PAGO_INEXISTENTE'; end if;
+  if v_pago.tipo <> 'transferencia_manual' then raise exception 'METODO_NO_VALIDABLE_MANUALMENTE'; end if;
+  select creado_en into v_creado from public.pedidos where id = v_pago.pedido_id for update;  -- 0047 (B7-ter T1, D-a): era «perform 1»
+  -- 0047 (B7-ter T1, D-a): no antes del día de la compra (hora del Centro).
+  if p_fecha_transferencia < (v_creado at time zone 'America/Mexico_City')::date then
+    raise exception 'FECHA_TRANSFERENCIA_INVALIDA';
+  end if;
+
+  -- Idempotencia por ruta (uq_comprobantes_archivo).
+  if v_ruta is not null then
+    select id, pago_id into v_id, v_dueno from public.comprobantes where archivo_url = v_ruta;
+    if found then
+      if v_dueno <> p_pago_id then raise exception 'RUTA_INVALIDA'; end if;
+      return jsonb_build_object('ok', true, 'ya_registrado', true, 'comprobante_id', v_id);
+    end if;
+  end if;
+  if v_pago.estado <> 'pendiente' then raise exception 'PAGO_NO_PENDIENTE'; end if;
+
+  -- Un pago cerrado (saldo de una preventa vencida, A.3) solo acepta el
+  -- comprobante si 3d revierte la pena y lo reabre.
+  if v_pago.cerrado_en is not null then
+    v_pena := public._revertir_pena_preventa(p_pago_id, p_fecha_transferencia);
+  end if;
+
+  update public.pagos
+     set fecha_transferencia = coalesce(p_fecha_transferencia, fecha_transferencia)
+   where id = p_pago_id;
+
+  perform set_config('saskesita.via_rpc', 'on', true);
+  insert into public.comprobantes(pago_id, archivo_url, origen, subido_por, sha256, nota)
+  values (p_pago_id, v_ruta, 'panel', auth.uid(), p_sha256, v_nota)
+  returning id, ronda into v_id, v_ronda;
+  perform set_config('saskesita.via_rpc', 'off', true);
+
+  return jsonb_build_object('ok', true, 'comprobante_id', v_id, 'ronda', v_ronda, 'pena', v_pena);
+end;
+$$;
+revoke all on function public.adjuntar_comprobante_panel(uuid, text, text, text, date) from public, anon, authenticated;
+grant execute on function public.adjuntar_comprobante_panel(uuid, text, text, text, date) to authenticated;
+-- <<< 0047 §10
 
 notify pgrst, 'reload schema';
 commit;

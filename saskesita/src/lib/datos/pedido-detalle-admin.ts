@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { hoyEnTienda } from "@/lib/checkout/entrega";
+import { preventaCaida } from "@/lib/datos/comprobantes-admin";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { pesos } from "@/lib/formato";
 import { recibidoVigente } from "@/lib/mi-pedido/reglas";
@@ -98,10 +99,17 @@ export interface ResumenAccesos {
 // Un uuid que nunca existe: evita un `.in()` vacío cuando el pedido no tiene pagos.
 const NINGUNO = "00000000-0000-0000-0000-000000000000";
 
+/**
+ * `servidor` (opcional): cliente con service role, creado DESPUÉS de `requiereRol`. Solo lee el respaldo
+ * de la regla del vencimiento (si hay una compensación «no_liquidado» viva del sistema; solo su id): la
+ * auxiliar no lee compensaciones (RLS) y con su sesión el respaldo daba «retener» en lugar de «saldo a
+ * favor» (revisión de B7-ter T1). Sin él, se lee con `sb`.
+ */
 export async function cargarExtrasPedido(
   sb: SupabaseClient,
   pedidoId: string,
   pagoIds: string[],
+  servidor?: SupabaseClient | null,
 ): Promise<ExtrasPedido | null> {
   const pagos = pagoIds.length > 0 ? pagoIds : [NINGUNO];
   const [comprobantes, avisos, bitacora, compensaciones, devoluciones, vencida, sinPena, respaldo] = await Promise.all([
@@ -138,7 +146,7 @@ export async function cargarExtrasPedido(
     // compensación «no_liquidado» viva que eligió el sistema (la regla «saldo a favor»)?
     Promise.all([
       sb.from("pedido_items").select("id").eq("pedido_id", pedidoId).eq("cancelacion_causa", "no_liquidado").limit(1),
-      sb
+      (servidor ?? sb)
         .from("compensaciones")
         .select("id")
         .eq("pedido_id", pedidoId)
@@ -237,13 +245,21 @@ const CAUSA_PLAZO_NUEVO: Record<string, string> = {
  *    favor», la de omisión, no hubo pena y la RPC da SIN_PENA, D9); y no se le ofreció ya devolver
  *    lo adelantado (`sinPenaPreventa`: `SIN_PENA_PREVENTA` del saldo, leído aparte de la bitácora en
  *    `cargarExtrasPedido`, B5-bis T16).
+ * Revisión de B7-ter T1 (D-d): «tardío» también es el saldo reabierto (o registrado) de un mixto que
+ * sigue vivo con lo de existencia y cuya preventa cayó (`preventaCaida`, el `_preventa_caida` que mira la
+ * RPC): la falla nuestra o la fuerza mayor siguen valiendo.
  * Si sigue la pieza lo decide la BD.
  */
 export function casoPlazoNuevo(
   pedido: {
     estado: string;
     cancelado_origen: string | null;
-    pedido_items: { es_preventa: boolean; cancelacion_causa: string | null }[];
+    pedido_items: {
+      es_preventa: boolean;
+      cancelacion_causa: string | null;
+      cancelado_en?: string | null;
+      saldo_monto?: number | string | null;
+    }[];
     pagos: {
       concepto: string;
       estado: string;
@@ -270,8 +286,8 @@ export function casoPlazoNuevo(
   const vencido =
     saldo.estado === "pendiente" && ["preventa_vencida", "mixto_vencido"].includes(saldo.cerrado_motivo ?? "");
   const tardio =
-    pedido.estado === "cancelado" &&
-    pedido.cancelado_origen === "preventa_vencida" &&
+    ((pedido.estado === "cancelado" && pedido.cancelado_origen === "preventa_vencida") ||
+      preventaCaida(pedido)) && // B7-ter T1 (revisión, D-d): o un mixto vivo cuya preventa cayó
     !saldo.cerrado_motivo &&
     (saldo.estado === "aprobado" || (saldo.estado === "pendiente" && !saldo.cerrado_en));
   return vencido || tardio ? { conPena: true } : null;
@@ -316,7 +332,12 @@ export function casoSaldoVencido(
     existencia_enviada_en: string | null;
     guia_tracking: string | null;
     guia_existencia: string | null;
-    pedido_items: { es_preventa: boolean; cancelacion_causa: string | null }[];
+    pedido_items: {
+      es_preventa: boolean;
+      cancelacion_causa: string | null;
+      cancelado_en?: string | null;
+      saldo_monto?: number | string | null;
+    }[];
     pagos: {
       id: string;
       tipo: string;
@@ -360,8 +381,10 @@ export function casoSaldoVencido(
   // «Comprobantes» se registra y se compensa sin cancelar el pedido. Si fue a tiempo, no hay pena:
   // también se devuelve todo lo adelantado por la preventa. Antes no se ofrecía (la BD no lo aceptaba).
   if (!cancelado) {
-    if (!noLiquidado) {
-      // Sin renglón que cayó por no liquidar, la BD tampoco acepta el comprobante.
+    // Revisión de B7-ter T1: el criterio de _preventa_caida (0047 §9), el de _comprobantes_antes_insertar,
+    // por el saldo: otra preventa pagada al 100 % no lo impide; una viva con saldo por pagar, sí.
+    if (!preventaCaida(pedido)) {
+      // Sin renglón que cayó por no liquidar (o con otra preventa viva por liquidar), la BD tampoco acepta el comprobante.
       return { pagoId: saldo.id, adjuntar: false, pideFecha: false, texto: `${PREGUNTA_SALDO} ${NO_SE_QUITA}. Este saldo ya no acepta comprobante.` };
     }
     const vuelve =

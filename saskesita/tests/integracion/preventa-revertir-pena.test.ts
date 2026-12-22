@@ -9,7 +9,7 @@
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
+import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { conComprobante, enTransaccion, rpcComoPersonal, rpcServidor } from "../helpers/pedido-confiable";
 import { compensacionesDe, pedidoDe, rondaDe, sql, type Fila } from "../helpers/pedido-y-pago";
@@ -33,6 +33,7 @@ import { asegurarConfig, inventarioDe, limpiarTodo } from "../helpers/siembra";
 import { CAUSA_PRUEBA } from "../helpers/compensaciones";
 import { PLANTILLAS } from "@/lib/avisos/plantillas";
 import type { Render } from "@/lib/avisos/plantillas/componer";
+import { cargarExtrasPedido } from "@/lib/datos/pedido-detalle-admin";
 
 const HAY_DB = credencialesPresentes();
 const MIXTO: RenglonPrueba[] = [{ precio: 300 }, { precio: 1000, preventa: true, stock: 1 }];
@@ -195,8 +196,8 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
         p_fecha_transferencia: fecha,
       });
     /** Mixto vencido; la compra fue hace 30 días (la fecha de la transferencia no puede ser anterior). */
-    async function mixtoVencido(estado: "enviado" | "en_preparacion", pena = true) {
-      const x = await vencida({ renglones: MIXTO, pena });
+    async function mixtoVencido(estado: "enviado" | "en_preparacion" | "pagado", pena = true, renglones = MIXTO) {
+      const x = await vencida({ renglones, pena });
       await sql("update public.pedidos set estado = $2, creado_en = now() - interval '30 days' where id = $1", [
         x.p.id,
         estado,
@@ -217,6 +218,30 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
         "select datos_despues as d from public.auditoria_pedidos where tabla = 'pagos' and registro_id = $1 and accion = 'SIN_PENA_PREVENTA'",
         [pago],
       );
+
+    const rechazarRonda = async (pago: string) =>
+      datos<Fila>(
+        await jefa.sb.rpc("rechazar_revision", {
+          p_pago_id: pago,
+          p_comprobante_ids: await rondaDe(pago),
+          p_motivo: "No se ve la referencia del banco",
+          p_tipo: "otro",
+        }),
+      );
+    const plazoNuevo = (pedidoId: string) =>
+      jefa.sb.rpc("dar_plazo_nuevo_preventa", {
+        p_pedido_id: pedidoId,
+        p_causa: "falla_nuestra",
+        p_nota: "El sitio no dejó subir el comprobante",
+      });
+    /** Lo existencia (300), una preventa pagada al 100 % (600) y la que cae (1000, anticipo 500 y saldo 500). */
+    const MIXTO_PAGADA: RenglonPrueba[] = [
+      { precio: 300 },
+      { precio: 600, preventa: true, anticipoPct: 100 },
+      { precio: 1000, preventa: true, stock: 1 },
+    ];
+    const vivas = async (pedidoId: string) =>
+      (await compensacionesDe(pedidoId)).filter((c) => !["cancelada", "sin_efecto", "propuesta"].includes(c.estado as string));
 
     it("con la pena y lo de existencia ya enviado, a tiempo: registra el saldo y devuelve todo lo adelantado, sin pena", async () => {
       const x = await mixtoVencido("enviado");
@@ -281,6 +306,144 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
       });
       expect(mi?.preventa_vencida).toMatchObject({ regla: "sin_pena" });
       expect(await bolsaNegativa(x.p.id), "I7: la bolsa no queda negativa").toBe(false);
+    });
+
+    // Revisión de B7-ter T1 (1): rechazar el comprobante del saldo reabierto NO es el de un pedido abierto.
+    // Antes movía el plazo a 48 h desde ahora (así un segundo comprobante tardío contaba como a tiempo: la
+    // tienda devolvía la pena) y el correo le pedía otro comprobante con los datos bancarios.
+    it("tarde, rechazado y adjuntado otra vez: el rechazo no recorre el plazo ni pide otro comprobante, y sigue siendo tardío", async () => {
+      const x = await mixtoVencido("enviado");
+      const antes = (await pagoSaldo(x.p.id))!;
+      const recordatorio = async () =>
+        (await sql<{ r: Date | null }>("select recordatorio_en as r from public.pagos where id = $1", [x.pago]))[0].r;
+      const recordatorioAntes = await recordatorio();
+
+      expect((await adjuntar(x.pago, fechaCentro(0))).pena).toEqual({ ok: true, revertida: false, resultado: "tardio" });
+      expect(await rechazarRonda(x.pago)).toMatchObject({ ok: true, vence_en: null });
+
+      const g = (await pagoSaldo(x.p.id))!;
+      expect(g).toMatchObject({ estado: "pendiente", cerrado_en: null });
+      expect((g.vence_en as Date).getTime(), "el plazo vencido no se recorre").toBe((antes.vence_en as Date).getTime());
+      expect(await recordatorio(), "ni su recordatorio").toEqual(recordatorioAntes);
+      expect((await pedidoDe(x.p.id)).estado).toBe("enviado");
+      const [aviso] = await sql<{ datos: Fila; render: Render }>(
+        "select a.datos, public._render_aviso(a) as render from public.avisos a where a.pedido_id = $1 and a.tipo = 'comprobante_rechazado'",
+        [x.p.id],
+      );
+      expect(aviso.datos).toMatchObject({ preventa_caida: true });
+      expect(aviso.datos).not.toHaveProperty("vence_en");
+      const correo = PLANTILLAS.comprobante_rechazado(aviso.render, "https://saskesitashop.com.mx");
+      expect(correo.asunto).toMatch(/^Revisamos tu comprobante/);
+      expect(correo.parrafos.join(" ")).toContain("escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero.");
+      expect(correo.parrafos.join(" ")).not.toMatch(/sube otro|CLABE/i);
+
+      // El panel lo vuelve a adjuntar (ya abierto: no pasa por la reversa) y lo registra: sigue tarde.
+      expect((await adjuntar(x.pago, fechaCentro(0))).pena).toBeNull();
+      const r = datos<Fila>(await compensar(x.pago, fechaCentro(0)));
+
+      expect(r).toMatchObject({ ok: true, causa: "pago_tardio", sin_pena: false });
+      expect((await vivas(x.p.id)).filter((c) => c.causa === "pago_tardio" || c.causa === "no_liquidado")).toEqual([
+        expect.objectContaining({ causa: "pago_tardio", monto_de_pago: 500, pago_id: x.pago }),
+      ]);
+      expect(await sinPena(x.pago), "la pena retenida se queda").toEqual([]);
+      expect(await bolsaNegativa(x.p.id)).toBe(false);
+    });
+
+    // Revisión de B7-ter T1 (1, punto 2): la fecha límite sale del vencimiento con que se cerró el saldo
+    // (la bitácora del pago), no de pagos.vence_en: si algo lo recorre con el pago reabierto, no cambia.
+    it("si algo recorre el plazo del saldo reabierto, la fecha límite sigue siendo la del vencimiento: tarde sigue tarde", async () => {
+      const x = await mixtoVencido("en_preparacion");
+      await adjuntar(x.pago, fechaCentro(0));
+      await sql("update public.pagos set vence_en = now() + interval '2 days' where id = $1", [x.pago]);
+
+      expect(datos<Fila>(await compensar(x.pago, fechaCentro(0)))).toMatchObject({ causa: "pago_tardio", sin_pena: false });
+      expect(await sinPena(x.pago)).toEqual([]);
+    });
+
+    // Revisión de B7-ter T1 (2): la preventa «cayó» por su saldo: otra preventa del mismo mixto pagada al
+    // 100 % sigue viva tras el vencimiento y no impide registrar el saldo (antes quedaba atorado).
+    it("con otra preventa pagada al 100 % en el mismo mixto, enviado y a tiempo: devuelve lo adelantado de la que cayó, sin pena", async () => {
+      const x = await mixtoVencido("enviado", true, MIXTO_PAGADA);
+      expect((await renglonesDe(x.p)).map((i) => i.cancelacion_causa)).toEqual([null, null, "no_liquidado"]);
+
+      expect((await adjuntar(x.pago, fechaCentro(-2))).pena).toEqual({ ok: true, revertida: false, resultado: "tardio" });
+      expect(codigoDe(await compensar(x.pago, fechaCentro(-2), "surtir"))).toBe("PEDIDO_ESTADO_NO_VALIDABLE");
+      const r = datos<Fila>(await compensar(x.pago, fechaCentro(-2)));
+
+      expect(r).toMatchObject({ ok: true, causa: "no_liquidado", sin_pena: true });
+      expect((await vivas(x.p.id)).filter((c) => c.causa === "no_liquidado")).toEqual([
+        expect.objectContaining({ id: r.compensacion_id, monto_de_pago: 1000 }),
+      ]);
+      expect(await pedidoDe(x.p.id)).toMatchObject({ estado: "enviado", cancelado_en: null });
+      expect((await renglonesDe(x.p)).map((i) => i.cancelado_en === null), "la pagada al 100 % sigue").toEqual([true, true, false]);
+      expect(await bolsaNegativa(x.p.id)).toBe(false);
+    });
+
+    it("con otra preventa pagada al 100 % en el mismo mixto, pagado y tarde: lo devuelve como pago tardío sin cancelar el pedido", async () => {
+      const x = await mixtoVencido("pagado", true, MIXTO_PAGADA);
+
+      expect((await adjuntar(x.pago, fechaCentro(0))).pena).toEqual({ ok: true, revertida: false, resultado: "tardio" });
+      const r = datos<Fila>(await compensar(x.pago, fechaCentro(0)));
+
+      expect(r).toMatchObject({ ok: true, causa: "pago_tardio", sin_pena: false });
+      expect((await vivas(x.p.id)).map((c) => [c.causa, c.monto_de_pago])).toEqual([["pago_tardio", 500]]);
+      expect(await pedidoDe(x.p.id)).toMatchObject({ estado: "pagado", cancelado_en: null });
+      expect((await renglonesDe(x.p)).map((i) => i.cancelado_en === null)).toEqual([true, true, false]);
+      expect(await bolsaNegativa(x.p.id)).toBe(false);
+    });
+
+    // Revisión de B7-ter T1 (3; T&C 6.9): la falla nuestra o la fuerza mayor siguen valiendo con el saldo
+    // reabierto en un mixto vivo. Antes daba PEDIDO_CERRADO o PAGO_NO_PENDIENTE (y antes de D-d, sin
+    // reabrir, devolvía lo adelantado).
+    it("«Dar plazo nuevo» tras rechazar la ronda tardía: vuelve a cerrar el saldo y devuelve lo adelantado", async () => {
+      const x = await mixtoVencido("enviado");
+      await adjuntar(x.pago, fechaCentro(0));
+      expect(codigoDe(await plazoNuevo(x.p.id))).toBe("COMPROBANTE_EN_REVISION");
+      await rechazarRonda(x.pago);
+
+      const r = datos<Fila>(await plazoNuevo(x.p.id));
+
+      expect(r).toMatchObject({ ok: true, resultado: "devuelto", monto: 500, motivo: "sin_reversa" });
+      expect(await pagoSaldo(x.p.id)).toMatchObject({ estado: "pendiente", cerrado_motivo: "mixto_vencido" });
+      expect((await vivas(x.p.id)).filter((c) => c.causa === "no_liquidado")).toEqual([
+        expect.objectContaining({ id: r.compensacion_id, monto_de_pago: 500 }),
+      ]);
+      expect((await pedidoDe(x.p.id)).estado).toBe("enviado");
+      expect(datos<Fila>(await plazoNuevo(x.p.id))).toEqual({ ok: true, ya_aplicado: true });
+    });
+
+    it("«Dar plazo nuevo» tras registrar el pago tardío: devuelve además lo adelantado, una vez", async () => {
+      const x = await mixtoVencido("enviado");
+      await adjuntar(x.pago, fechaCentro(0));
+      expect(datos<Fila>(await compensar(x.pago, fechaCentro(0)))).toMatchObject({ causa: "pago_tardio" });
+
+      const r = datos<Fila>(await plazoNuevo(x.p.id));
+
+      expect(r).toMatchObject({ ok: true, resultado: "devuelto", monto: 500, motivo: "saldo_registrado" });
+      expect((await vivas(x.p.id)).map((c) => [c.causa, c.monto_de_pago]).sort()).toEqual([
+        ["no_liquidado", 500],
+        ["pago_tardio", 500],
+      ]);
+      expect(await bolsaNegativa(x.p.id)).toBe(false);
+      expect(datos<Fila>(await plazoNuevo(x.p.id))).toEqual({ ok: true, ya_aplicado: true });
+    });
+
+    // Revisión de B7-ter T1 (4; D-a): la fecha de la transferencia decide si se quita la pena; una anterior a
+    // la compra es un error de captura (FECHA_TRANSFERENCIA_INVALIDA) y no toca nada.
+    it("la fecha de la transferencia no puede ser anterior a la compra: no adjunta ni quita la pena; el día de la compra, sí", async () => {
+      const x = await mixtoVencido("pagado");
+      const r = await jefa.sb.rpc("adjuntar_comprobante_panel", {
+        p_pago_id: x.pago,
+        p_ruta: null,
+        p_nota: "Me mandó su comprobante por WhatsApp",
+        p_sha256: null,
+        p_fecha_transferencia: fechaCentro(-31),
+      });
+      expect(codigoDe(r)).toBe("FECHA_TRANSFERENCIA_INVALIDA");
+      expect(await pagoSaldo(x.p.id)).toMatchObject({ estado: "pendiente", cerrado_motivo: "mixto_vencido" });
+      expect(await rondaDe(x.pago)).toEqual([]);
+
+      expect((await adjuntar(x.pago, fechaCentro(-30))).pena).toMatchObject({ revertida: true });
     });
   });
 
@@ -404,6 +567,8 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
 
   it("de punta a punta: adjuntar_comprobante_panel revierte la pena y deja la ronda por revisar", async () => {
     const x = await vencida();
+    // La transferencia (hace 2 días) no puede ser anterior a la compra (B7-ter T1, D-a): la compra fue antes.
+    await sql("update public.pedidos set creado_en = now() - interval '30 days' where id = $1", [x.p.id]);
 
     const r = await jefa.sb.rpc("adjuntar_comprobante_panel", {
       p_pago_id: x.pago,
@@ -496,6 +661,20 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
         return { con: await regla(con.p), sin: await regla(sin.p) };
       });
       expect(tras).toEqual({ con: "retener", sin: "saldo_a_favor" });
+    });
+
+    // Revisión de B7-ter T1: el detalle del panel lee la misma regla sin el aviso. El respaldo mira las
+    // compensaciones, que la auxiliar no lee (RLS): con su sesión salía «retener» en lugar de «saldo a
+    // favor». Se lee con el cliente de servidor que la página crea después de requiereRol.
+    it("sin el aviso, el detalle de la auxiliar también ve «saldo a favor» (el respaldo se lee con el servidor)", async () => {
+      const aux = await crearAdmin("auxiliar");
+      const sin = await vencida({ pena: false });
+      await sql("delete from public.avisos where clave_idem = $1", [`vencida:${sin.p.id}`]);
+      const pagos = (await sql<{ id: string }>("select id from public.pagos where pedido_id = $1", [sin.p.id])).map(
+        (g) => g.id,
+      );
+      expect((await cargarExtrasPedido(aux.sb, sin.p.id, pagos, admin()))!.reglaVencimiento).toBe("saldo_a_favor");
+      expect((await cargarExtrasPedido(jefa.sb, sin.p.id, pagos, admin()))!.reglaVencimiento).toBe("saldo_a_favor");
     });
 
     // B7-ter T1 (1; problema [1]): la caja «Cancelamos tu preventa» promete sin fecha de fin «escríbenos:

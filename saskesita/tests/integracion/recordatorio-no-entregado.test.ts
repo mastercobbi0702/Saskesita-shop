@@ -105,7 +105,10 @@ describe.skipIf(!HAY_DB)("Recordatorio de pago no entregado: el plazo se recorre
       "select motivo_cancelacion from public.pedidos where id = $1",
       [p.id],
     );
-    expect(motivo.motivo_cancelacion).toBe("Venció el plazo de 48 h para subir el comprobante");
+    // Revisión de B7-ter T1: el plazo ya no fue de 48 h; el motivo dice que se recorrió.
+    expect(motivo.motivo_cancelacion).toBe(
+      "Venció el plazo para subir el comprobante (se recorrió porque su recordatorio no salió)",
+    );
   });
 
   it("el recordatorio caducó o falló: también se recorre", async () => {

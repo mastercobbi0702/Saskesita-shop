@@ -26,6 +26,7 @@ import {
   pagar,
   pedidoDe,
   pedir,
+  pedirDeHaceUnMes,
   sql,
   tiposDeAviso,
   type PedidoPrueba,
@@ -380,7 +381,8 @@ describe.skipIf(!HAY_DB)("B4-bis T18 · reponer la pieza de una reclamación (T&
 
   /** Mixto atrasado (existencia de $300 y preventa de $100) con lo de existencia ya enviado aparte. */
   async function mixtoConExistenciaFuera(): Promise<{ p: PedidoPrueba; existencia: string; preventa: string }> {
-    const p = await pedir([{ precio: 300 }, { precio: 100, preventa: true }]);
+    // Comprado hace un mes: los avisos del panel son de una hora atrás (B7-ter T1, D-a).
+    const p = await pedirDeHaceUnMes([{ precio: 300 }, { precio: 100, preventa: true }]);
     const [existencia, preventa] = p.itemIds;
     await pagar(jefa, p.pagoId);
     await atrasar([preventa], 1);

@@ -72,8 +72,12 @@ export async function aPorTransferir(jefa: UsuarioPrueba, compensacionId: string
 export async function pedidoEntregado(jefa: UsuarioPrueba, precio = 380): Promise<PedidoCreado> {
   const p = await pagado(jefa, precio);
   await sql("update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-3J' where id = $1", [p.id]);
+  // La compra fue un mes antes de la entrega: lo que la dueña registra después (la hora del mensaje
+  // o del reclamo) no puede ser anterior a ella (B7-ter T1, D-a).
   await sql(
-    "update public.pedidos set estado = 'entregado', entregado_en = now() - interval '1 hour' where id = $1",
+    `update public.pedidos
+        set estado = 'entregado', entregado_en = now() - interval '1 hour', creado_en = now() - interval '30 days'
+      where id = $1`,
     [p.id],
   );
   return p;

@@ -89,9 +89,11 @@ export async function buscarPedidoDevolucionAction(numero: string): Promise<Resu
 /**
  * B7-ter T1 (D-b): la base devuelve la solicitud que ya había (misma hora y tipo, o una devolución
  * abierta) en vez de crear otra. El panel lo dice en lugar de recargar como si hubiera salido bien.
+ * Revisión: la que ya había puede ser esta misma (doble clic, o la misma hora y tipo aunque ya se haya
+ * resuelto) o una revocación que sigue abierta; el texto cubre los dos casos.
  */
 const SOLICITUD_YA_ABIERTA =
-  "Ya había una solicitud abierta de este pedido; no se creó otra. Si son piezas distintas, revisa la que ya está registrada: otra devolución se registra cuando esa se resuelva, y otra reclamación, con la hora de su propio mensaje.";
+  "Esta solicitud ya estaba registrada (con la misma hora del mensaje) o hay una devolución de este pedido que sigue abierta; no se creó otra. Si es otro mensaje, regístralo con su propia hora; otra devolución se registra cuando se resuelva la abierta.";
 
 export async function registrarDevolucionAction(e: {
   pedidoId: string;

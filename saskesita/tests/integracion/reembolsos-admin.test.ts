@@ -137,6 +137,8 @@ describe.skipIf(!HAY_DB)("cargadores de «Reembolsos y créditos» (3j)", () => 
   it("Por atender: una bonificación abierta no saca al pedido ni baja su Bp", async () => {
     const desde = new Date(Date.now() - 3_600_000).toISOString();
     const { p, compensacionId } = await cancelarPagado(440);
+    // El reclamo es de hace una hora: la compra fue antes (B7-ter T1, D-a).
+    await sql("update public.pedidos set creado_en = now() - interval '30 days' where id = $1", [p.id]);
     datos(
       await jefa.sb.rpc("cancelar_compensacion", { p_id: compensacionId, p_nota: "Se registrará a mano (B4 T9)" }),
     );

@@ -42,6 +42,8 @@ const PROPIAS = [
 const DE_LA_0048 = "public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])";
 /** B7-ter T1 (1): la regla aplicada de la preventa vencida (0047 §9). */
 const DE_LA_0047 = "public._regla_vencida_aplicada(uuid)";
+/** Revisión de B7-ter T1: la preventa caída y la fecha límite del saldo (0047 §9). */
+const DE_LA_0047_REVISION = ["public._preventa_caida(uuid)", "public._limite_saldo_vencido(uuid)"];
 
 describe.skipIf(!credencialesPresentes())("0049 · guarda", () => {
   it("deja pasar la pila con la 0048", async () => {
@@ -54,6 +56,7 @@ describe.skipIf(!credencialesPresentes())("0049 · guarda", () => {
     ...PROPIAS.map((firma) => [firma, /GUARDA_0049/] as const),
     [DE_LA_0048, /0048/] as const,
     [DE_LA_0047, /0047 \(_regla_vencida_aplicada\)/] as const,
+    ...DE_LA_0047_REVISION.map((firma) => [firma, /0047 \(_preventa_caida y _limite_saldo_vencido\)/] as const),
   ])("se detiene si falta %s", async (firma, motivo) => {
     await enTransaccion(async (c) => {
       await c.query(`alter function ${firma} rename to t0_guarda_0049_oculta`);

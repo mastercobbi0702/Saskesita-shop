@@ -255,19 +255,28 @@ export async function pedidosConExistenciaFuera(
 
 /**
  * B7-ter T1 (D-d; 0049, T&C 6.9): ¿la preventa de este pedido ya se canceló por no liquidarse y el
- * pedido sigue vivo con lo de existencia? El criterio de `aprobar_revision` para el saldo que
- * `_revertir_pena_preventa` reabrió como tardío: algún renglón de preventa `no_liquidado` y ninguno de
- * preventa vivo (con el pedido cancelado, la ronda está en «Pagos tardíos»).
+ * pedido sigue vivo con lo de existencia? El criterio de `_preventa_caida` (0047 §9), el de
+ * `aprobar_revision` para el saldo que `_revertir_pena_preventa` reabrió como tardío: algún renglón de
+ * preventa `no_liquidado` y ninguna preventa viva con saldo por pagar (con el pedido cancelado, la ronda
+ * está en «Pagos tardíos»). Revisión: se mide por el saldo; otra preventa del mismo mixto pagada al
+ * 100 % sigue viva tras el vencimiento, sin saldo, y no lo impide.
  */
 export function preventaCaida(p: {
   estado: string;
-  pedido_items: { es_preventa: boolean; cancelado_en: string | null; cancelacion_causa: string | null }[] | null;
+  pedido_items:
+    | {
+        es_preventa: boolean;
+        cancelado_en?: string | null;
+        cancelacion_causa: string | null;
+        saldo_monto?: number | string | null;
+      }[]
+    | null;
 }): boolean {
   const items = p.pedido_items ?? [];
   return (
     p.estado !== "cancelado" &&
     items.some((i) => i.es_preventa && i.cancelacion_causa === "no_liquidado") &&
-    !items.some((i) => i.es_preventa && i.cancelado_en === null)
+    !items.some((i) => i.es_preventa && !i.cancelado_en && Number(i.saldo_monto ?? 0) > 0)
   );
 }
 
@@ -280,7 +289,7 @@ export async function pedidosConPreventaCaida(
   if (!sbServicio || pedidoIds.length === 0) return caidos;
   const { data, error } = await sbServicio
     .from("pedidos")
-    .select("id, estado, pedido_items(es_preventa, cancelado_en, cancelacion_causa)")
+    .select("id, estado, pedido_items(es_preventa, cancelado_en, cancelacion_causa, saldo_monto)")
     .in("id", [...new Set(pedidoIds)]);
   if (error || !data) return caidos;
   for (const p of data as unknown as (Parameters<typeof preventaCaida>[0] & { id: string })[]) {

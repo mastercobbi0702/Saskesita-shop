@@ -430,9 +430,10 @@ describe.skipIf(!HAY_DB)("recibir_devolucion_con_descuento (0048 §4, C/H3)", ()
       await darSaldo(u.clienteId!, 450);
       const p = await pedir([{ precio: 300 }, { precio: 400, preventa: true }], { clienta: u, usarSaldo: true });
       await pagar(jefa, p.pagoId);
-      // Lo de existencia ya salió y la preventa sigue esperando (v_espera, como T21).
+      // Lo de existencia ya salió y la preventa sigue esperando (v_espera, como T21); la compra fue antes (B7-ter T1, D-a).
       await sql(
-        "update public.pedidos set estado = 'enviado', existencia_enviada_en = now(), guia_existencia = 'GUIA-B4', guia_tracking = 'GUIA-B4' where id = $1",
+        `update public.pedidos set estado = 'enviado', existencia_enviada_en = now(), guia_existencia = 'GUIA-B4',
+                guia_tracking = 'GUIA-B4', creado_en = now() - interval '30 days' where id = $1`,
         [p.id],
       );
       const dev = idDeDevolucion(

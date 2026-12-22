@@ -187,6 +187,23 @@ describe.skipIf(!HAY_DB)("Devoluciones: solicitud y registro (0036 §E6)", () =>
     expect(n).toBe(1);
   });
 
+  // Revisión de B7-ter T1 (4; D-a): la hora del mensaje decide FUERA_DE_PLAZO; una anterior a la compra
+  // es un error de captura. Al minuto de la compra sí vale (el panel captura minutos).
+  it("registrar con una hora del mensaje anterior a la compra → FECHA_ANTERIOR_AL_PEDIDO; al minuto de la compra, sí", async () => {
+    const p = await enviado();
+    const [{ creado }] = await sql<{ creado: Date }>("select creado_en as creado from public.pedidos where id = $1", [p.id]);
+    const minuto = new Date(Math.floor(creado.getTime() / 60_000) * 60_000);
+    expect(codigoDe(await registrar(jefa, p, { avisado: new Date(minuto.getTime() - 1000).toISOString() }))).toBe(
+      "FECHA_ANTERIOR_AL_PEDIDO",
+    );
+    expect(codigoDe(await registrar(jefa, p, { tipo: "defecto", avisado: "2026-01-02T10:00:00-06:00" }))).toBe(
+      "FECHA_ANTERIOR_AL_PEDIDO",
+    );
+    const [{ n }] = await sql<{ n: number }>("select count(*)::int as n from public.devoluciones where pedido_id = $1", [p.id]);
+    expect(n).toBe(0);
+    expect(idDeDevolucion(await registrar(jefa, p, { avisado: minuto.toISOString() }))).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
   it("reclamación por defecto: 15 días para responder y la nota como evidencia", async () => {
     const p = await enviado();
     await entregar(p.id);

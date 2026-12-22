@@ -118,9 +118,11 @@ export default async function PaginaPedidoDetalle({
 
   const supabase = await createClient();
   // pedido_accesos no tiene SELECT para authenticated (3a): service role DESPUÉS de requiereRol, solo agregados.
+  // El respaldo de la regla del vencimiento mira compensaciones, que la auxiliar no lee (revisión de B7-ter T1).
+  const servidor = crearClienteAdmin();
   const [extras, accesos] = await Promise.all([
-    cargarExtrasPedido(supabase, pedido.id, pedido.pagos.map((p) => p.id)),
-    resumirAccesos(crearClienteAdmin(), pedido.id),
+    cargarExtrasPedido(supabase, pedido.id, pedido.pagos.map((p) => p.id), servidor),
+    resumirAccesos(servidor, pedido.id),
   ]);
 
   const numero = pedido.numero.replace(/^#+/, "");

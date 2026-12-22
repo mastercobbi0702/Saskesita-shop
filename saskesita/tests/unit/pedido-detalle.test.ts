@@ -404,6 +404,27 @@ describe("casoPlazoNuevo (B5 T8)", () => {
     ).toBeNull();
   });
 
+  // B7-ter T1 (revisión; D-d, T&C 6.9): en un mixto vivo cuya preventa cayó, el panel adjunta el saldo como
+  // tardío (pago reabierto sin cerrado_motivo) y «Registrar el pago y compensar» lo aprueba. La falla nuestra
+  // o la fuerza mayor siguen valiendo: dar_plazo_nuevo_preventa entra por la rama B, como con el cancelado.
+  it("tardío en un mixto vivo cuya preventa cayó (reabierto o registrado): sí; con otra preventa viva con saldo, no", () => {
+    const items = [
+      { es_preventa: false, cancelacion_causa: null, cancelado_en: null, saldo_monto: 0 },
+      { es_preventa: true, cancelacion_causa: "no_liquidado", cancelado_en: "2026-12-14T06:00:00Z", saldo_monto: 0 },
+      // Otra preventa pagada al 100 %: sigue viva, sin saldo.
+      { es_preventa: true, cancelacion_causa: null, cancelado_en: null, saldo_monto: 0 },
+    ];
+    const vivo = (s: ReturnType<typeof saldo>, estado = "enviado", renglones = items) =>
+      casoPlazoNuevo({ ...pedido({ estado }, [anticipo, s]), pedido_items: renglones }, false, R);
+    expect(vivo(saldo())).toEqual({ conPena: true });
+    expect(vivo(saldo({ estado: "aprobado" }))).toEqual({ conPena: true });
+    expect(vivo(saldo(), "pagado")).toEqual({ conPena: true });
+    // Una preventa viva con saldo pendiente: ese saldo no es de una preventa caída.
+    expect(vivo(saldo(), "enviado", [...items, { es_preventa: true, cancelacion_causa: null, cancelado_en: null, saldo_monto: 500 }])).toBeNull();
+    // Sin renglón que cayó por no liquidarse, tampoco.
+    expect(vivo(saldo(), "enviado", [items[0], items[2]])).toBeNull();
+  });
+
   it("toma el saldo más reciente", () => {
     const viejo = saldo({ creado_en: "2026-11-20T10:00:00Z", cerrado_en: "2026-11-25T10:00:00Z", cerrado_motivo: "otro" });
     expect(casoPlazoNuevo(pedido({}, [saldo(), viejo, anticipo]))).toEqual({ conPena: false });
@@ -650,6 +671,29 @@ describe("casoSaldoVencido (B7-bis T5)", () => {
           texto: `${LEAD} Esta pena ya no se puede quitar desde aquí. Este saldo ya no acepta comprobante.`,
       });
     }
+  });
+
+  // Revisión de B7-ter T1: en el mixto vivo, el mismo criterio que _preventa_caida (0047 §9) y que
+  // _comprobantes_antes_insertar: se mide por el saldo. Otra preventa pagada al 100 % (sin saldo) no lo
+  // impide; una preventa viva con saldo por pagar, sí (la BD no acepta el comprobante).
+  it("mixto vivo: otra preventa pagada al 100 % no impide adjuntar; una viva con saldo por pagar, sí", () => {
+    const con = (otra: Record<string, unknown>) =>
+      mixto({
+        estado: "enviado",
+        guia_tracking: "G2",
+        pedido_items: [
+          { es_preventa: false, cancelacion_causa: null, cancelado_en: null, saldo_monto: 0 },
+          { es_preventa: true, cancelacion_causa: "no_liquidado", cancelado_en: "2026-12-14T06:00:00Z", saldo_monto: 0 },
+          { es_preventa: true, cancelacion_causa: null, cancelado_en: null, ...otra },
+        ],
+      });
+    expect(casoSaldoVencido(con({ saldo_monto: 0 }), R, 3)).toMatchObject({ adjuntar: true, pideFecha: true });
+    expect(casoSaldoVencido(con({ saldo_monto: "500.00" }), R, 3)).toEqual({
+      pagoId: "saldo",
+      adjuntar: false,
+      pideFecha: false,
+      texto: `${LEAD} Esta pena ya no se puede quitar desde aquí. Este saldo ya no acepta comprobante.`,
+    });
   });
 
   it("toma el saldo más reciente", () => {

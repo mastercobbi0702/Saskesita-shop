@@ -72,7 +72,11 @@ async function pedidoPagado(jefa: UsuarioPrueba, precio: number, entregado: bool
     [numero],
   );
   await aprobarPorRpc(jefa, { id: p.id, numero, pagoId: p.pago_id, respuesta: {} });
-  await consultaPg("update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-T18' where id = $1", [p.id]);
+  // La compra fue antes que el mensaje de la reclamación (B7-ter T1, D-a): un mes antes del envío.
+  await consultaPg(
+    "update public.pedidos set estado = 'enviado', guia_tracking = 'GUIA-T18', creado_en = now() - interval '30 days' where id = $1",
+    [p.id],
+  );
   if (entregado) {
     await consultaPg(
       "update public.pedidos set estado = 'entregado', entregado_en = now() - interval '1 hour' where id = $1",
