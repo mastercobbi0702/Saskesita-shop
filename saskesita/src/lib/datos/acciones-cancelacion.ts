@@ -1,10 +1,12 @@
 "use server";
 
 import { updateTag } from "next/cache";
-import { hoyEnTienda } from "@/lib/checkout/entrega";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { createClient } from "@/lib/supabase/server";
 import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-panel";
+
+/** Nulo en un argumento que los tipos generados piden como texto: la base pone el valor (B7-quater T1). */
+const NULO = null as unknown as string;
 
 /**
  * Cancelaciones desde el panel (spec §3.6, A.2 y A.5 COH-21).
@@ -22,11 +24,12 @@ import { avisarDespues, resolverRpc, type ResultadoPanel } from "./resultado-pan
  *   existencia ya fuera, el saldo aprobado o el paquete de vuelta; con el
  *   comprobante del saldo en revisión registra lo que llegó (`recibido`).
  *
- * B7-ter T2 ([6]): una fecha que la dueña deja vacía («vacía = hoy»: la de la constancia y la de la
- * transferencia) la pone AQUÍ el servidor, con su reloj y la fecha de la tienda (America/Mexico_City),
- * que es con la que la base la compara. Con el reloj del navegador, una computadora adelantada (o en
- * otra zona) justo después de la medianoche de la tienda mandaba «mañana» y la base respondía «Falta
- * la constancia».
+ * B7-quater T1 ([7] y [8]): lo que la dueña deja vacío («vacía = hoy»: la fecha de la constancia y la de
+ * la transferencia; «vacío = ahora»: cuándo avisó la clienta) se manda NULO y lo pone la base, con su
+ * reloj: `v_hoy` de la tienda (America/Mexico_City) y `now()`. Ni el navegador (una computadora
+ * adelantada mandaba «mañana» o una hora futura y la base respondía «Falta la constancia» o
+ * AVISO_FUTURO) ni el servidor de Next (unos segundos delante de la base justo después de la medianoche
+ * de la tienda, B7-ter T2 [6]).
  */
 
 export type DestinoCancelacion = "ofrecer_eleccion" | "reembolso" | "credito" | "fuera_del_sitio";
@@ -40,7 +43,7 @@ export type MedioConstancia = "whatsapp" | "correo";
 /** `{medio, fecha, telefono_coincide, nota}` de COH-21; CLABE en reembolso y referencia fuera del sitio. */
 export type Constancia = {
   medio: MedioConstancia;
-  /** «AAAA-MM-DD»; vacía = hoy en la tienda (la pone el servidor). */
+  /** «AAAA-MM-DD»; vacía = hoy en la tienda (se manda nula y la pone la base). */
   fecha: string;
   telefono_coincide: boolean;
   nota: string;
@@ -65,7 +68,7 @@ export async function cancelarPedidoAction(e: {
       p_pedido_id: e.pedidoId,
       p_motivo: e.causa,
       p_destino: e.destino,
-      p_constancia: e.constancia ? { ...e.constancia, fecha: e.constancia.fecha || hoyEnTienda() } : undefined,
+      p_constancia: e.constancia ? { ...e.constancia, fecha: e.constancia.fecha || null } : undefined,
       p_nota_interna: e.notaInterna?.trim() || undefined,
     }),
   );
@@ -80,7 +83,8 @@ export async function cancelarPedidoAction(e: {
 export async function registrarCancelacionClientaAction(e: {
   pedidoId: string;
   origen: MedioConstancia;
-  avisadoEn: string;
+  /** ISO; nulo = ahora (lo pone la base). */
+  avisadoEn: string | null;
   telefonoCoincide: boolean;
   nota: string;
   itemIds: string[] | null;
@@ -91,7 +95,7 @@ export async function registrarCancelacionClientaAction(e: {
     await supabase.rpc("cancelar_por_clienta_panel", {
       p_pedido_id: e.pedidoId,
       p_origen: e.origen,
-      p_avisado_en: e.avisadoEn,
+      p_avisado_en: e.avisadoEn ?? NULO,
       p_telefono_coincide: e.telefonoCoincide,
       p_nota: e.nota.trim(),
       p_item_ids: e.itemIds ?? undefined,
@@ -107,12 +111,13 @@ export async function registrarCancelacionClientaAction(e: {
 export async function cancelarSoloPreventaAction(e: {
   pedidoId: string;
   origen: MedioConstancia;
-  avisadoEn: string;
+  /** ISO; nulo = ahora (lo pone la base). */
+  avisadoEn: string | null;
   telefonoCoincide: boolean;
   nota: string;
   /**
    * Solo con el comprobante del saldo en revisión: lo que llegó por la transferencia. `fechaTransferencia`
-   * vacía = hoy en la tienda (la pone el servidor).
+   * vacía = hoy en la tienda (se manda nula y la pone la base).
    */
   recibido?: { monto: number; fechaTransferencia: string; referencia?: string } | null;
 }): Promise<ResultadoPanel> {
@@ -122,11 +127,11 @@ export async function cancelarSoloPreventaAction(e: {
     await supabase.rpc("cancelar_solo_preventa_panel", {
       p_pedido_id: e.pedidoId,
       p_origen: e.origen,
-      p_avisado_en: e.avisadoEn,
+      p_avisado_en: e.avisadoEn ?? NULO,
       p_telefono_coincide: e.telefonoCoincide,
       p_nota: e.nota.trim(),
       p_monto_recibido: e.recibido?.monto,
-      p_fecha_transferencia: e.recibido ? e.recibido.fechaTransferencia || hoyEnTienda() : undefined,
+      p_fecha_transferencia: e.recibido ? e.recibido.fechaTransferencia || NULO : undefined,
       p_referencia: e.recibido?.referencia?.trim() || undefined,
     }),
   );

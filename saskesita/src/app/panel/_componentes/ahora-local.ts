@@ -29,4 +29,5 @@ export function useHoyTienda(): string | undefined {
 }
 
 // B7-ter T2 ([6]): la fecha que se deja vacía («vacía = hoy») ya no la calcula el navegador
-// (era `fechaOHoy`): la pone el servidor en las acciones de cancelación (acciones-cancelacion.ts).
+// (era `fechaOHoy`). B7-quater T1 ([8]): las acciones de cancelación la mandan nula y la pone la base,
+// con su reloj y la fecha de la tienda (acciones-cancelacion.ts).

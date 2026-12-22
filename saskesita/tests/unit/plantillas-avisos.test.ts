@@ -1284,6 +1284,22 @@ describe("B5 T8 · plazo nuevo de una preventa y lo devuelto sin pena (T&C 6.9)"
     expect(texto("compensacion_ofrecida", r)).not.toMatch(ANGLICISMOS);
   });
 
+  // B7-quater T1 ([3]; D-d): el saldo de una preventa caída llegó a tiempo y no había nada retenido que
+  // devolver (regla «saldo a favor», o la pena ya se había quitado): aprobar_revision (0049) marca el aviso
+  // con saldo_a_tiempo (y adelantado_en_saldo con «saldo a favor») en lugar de sin_pena.
+  const A_TIEMPO_EN_SALDO = "Te devolvemos el saldo que nos transferiste; lo que adelantaste ya está en tu saldo a favor.";
+  it("compensacion_ofrecida con datos.saldo_a_tiempo: solo el saldo; ni «sin pena» ni «no se liquidó a tiempo»", () => {
+    const r = sinPena({ compensacion_id: "c1", saldo_a_tiempo: true, adelantado_en_saldo: true });
+    const c = PLANTILLAS.compensacion_ofrecida(r, SITIO);
+    expect(c.parrafos[0]).toBe(A_TIEMPO_EN_SALDO);
+    expect(c.parrafos.join(" ")).not.toMatch(/No aplicamos la pena|no se liquidó a tiempo/);
+    expect(texto("compensacion_ofrecida", r)).not.toMatch(ANGLICISMOS);
+    // Sin adelantado_en_saldo (la pena ya se había quitado y lo adelantado se le ofreció aparte).
+    expect(PLANTILLAS.compensacion_ofrecida(sinPena({ compensacion_id: "c1", saldo_a_tiempo: true }), SITIO).parrafos[0]).toBe(
+      "Te devolvemos el saldo que nos transferiste.",
+    );
+  });
+
   it("compensacion_ofrecida de una preventa no liquidada sin la bandera: la causa de siempre", () => {
     const c = PLANTILLAS.compensacion_ofrecida(sinPena({ compensacion_id: "c1" }), SITIO);
     expect(c.parrafos[0]).toBe("Tu preventa se canceló porque no se liquidó a tiempo.");
@@ -1291,7 +1307,10 @@ describe("B5 T8 · plazo nuevo de una preventa y lo devuelto sin pena (T&C 6.9)"
 
   // El recordatorio de los 7 y 21 días (programar_recordatorios, 0036) solo trae compensacion_id: el
   // trabajador toma la bandera del primer ofrecimiento (comp_of:<id>) para no contradecirlo.
-  const avisosFalsos = (fila: { sin_pena: string | null } | null, error: { code: string } | null = null) => {
+  const avisosFalsos = (
+    fila: { sin_pena: string | null; saldo_a_tiempo?: string | null; adelantado_en_saldo?: string | null } | null,
+    error: { code: string } | null = null,
+  ) => {
     const llamadas: unknown[][] = [];
     const sb = {
       from: (...a: unknown[]) => {
@@ -1312,13 +1331,29 @@ describe("B5 T8 · plazo nuevo de una preventa y lo devuelto sin pena (T&C 6.9)"
     return { sb: sb as never, llamadas };
   };
   const recordatorio = (datos: Record<string, unknown>) => ({ ...sinPena(datos), tipo: "compensacion_recordatorio" });
+  const SELECT_MARCAS =
+    "sin_pena:datos->>sin_pena,saldo_a_tiempo:datos->>saldo_a_tiempo,adelantado_en_saldo:datos->>adelantado_en_saldo";
+
+  it("compensacion_recordatorio del saldo que llegó a tiempo: el trabajador copia saldo_a_tiempo y adelantado_en_saldo (B7-quater T1)", async () => {
+    const { sb, llamadas } = avisosFalsos({ sin_pena: null, saldo_a_tiempo: "true", adelantado_en_saldo: "true" });
+    const r = await conSinPena(sb, recordatorio({ compensacion_id: "c1" }));
+    expect(llamadas).toContainEqual(["select", SELECT_MARCAS]);
+    expect(r.datos).toEqual({ compensacion_id: "c1", saldo_a_tiempo: true, adelantado_en_saldo: true });
+    const c = PLANTILLAS.compensacion_recordatorio(r, SITIO);
+    expect(c.parrafos[0]).toBe(A_TIEMPO_EN_SALDO);
+    const soloSaldo = await conSinPena(
+      avisosFalsos({ sin_pena: null, saldo_a_tiempo: "true", adelantado_en_saldo: null }).sb,
+      recordatorio({ compensacion_id: "c1" }),
+    );
+    expect(soloSaldo.datos).toEqual({ compensacion_id: "c1", saldo_a_tiempo: true });
+  });
 
   it("compensacion_recordatorio de lo devuelto sin pena: el trabajador lo marca y dice «No aplicamos la pena…»", async () => {
     const { sb, llamadas } = avisosFalsos({ sin_pena: "true" });
     const r = await conSinPena(sb, recordatorio({ compensacion_id: "c1" }));
     expect(llamadas).toEqual([
       ["from", "avisos"],
-      ["select", "sin_pena:datos->>sin_pena"],
+      ["select", SELECT_MARCAS],
       ["eq", "clave_idem", "comp_of:c1"],
     ]);
     expect(r.datos).toEqual({ compensacion_id: "c1", sin_pena: true });

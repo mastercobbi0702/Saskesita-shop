@@ -201,6 +201,12 @@ export interface CompensacionMiPedido {
    * Con "efectivo", la bonificación se «entrega» («Te entregamos tu bonificación…»). Opcional para los literales.
    */
   medio_devolucion?: "transferencia" | "efectivo" | "mercadopago" | null;
+  /**
+   * B7-quater T1 ([3]; 0049, D-d): la que devuelve el saldo de una preventa caída que la dueña registró como
+   * transferido a tiempo (aprobar_revision; SIN_PENA_PREVENTA o SALDO_A_TIEMPO_PREVENTA en la bitácora).
+   * «Cancelamos tu preventa» ya no dice «porque no recibimos tu saldo…». Opcional para los literales.
+   */
+  saldo_a_tiempo?: boolean;
 }
 
 /** B7-bis T1 (4): la llena `mi_pedido` (0047) desde los renglones que canceló el vencimiento (`no_liquidado`). */

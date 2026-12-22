@@ -52,7 +52,8 @@ interface Mixto extends PedidoPrueba {
 
 interface Constancia {
   origen?: string;
-  avisado?: string;
+  /** null = «Cuándo avisó» vacío: lo pone la base (B7-quater T1, [7]). */
+  avisado?: string | null;
   tel?: boolean;
   nota?: string;
   monto?: number | null;
@@ -134,7 +135,7 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
     quien.sb.rpc("cancelar_solo_preventa_panel", {
       p_pedido_id: p.id,
       p_origen: o.origen ?? "whatsapp",
-      p_avisado_en: o.avisado ?? hace(3),
+      p_avisado_en: o.avisado === undefined ? hace(3) : (o.avisado as string),
       p_telefono_coincide: o.tel ?? true,
       p_nota: o.nota ?? NOTA,
       p_monto_recibido: o.monto ?? null,
@@ -266,8 +267,9 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
       expect(await estadoDe(p.id)).toBe("pagado");
       expect((await renglonesDe(p)).preventa.causa).toBeNull();
       expect(await compensacionesDe(p.id)).toEqual([]);
-      // En el mismo minuto de la compra sí vale: el panel manda «Cuándo avisó» sin segundos (ahoraLocal),
-      // y con el campo vacío es este minuto. La compra, a la mitad del minuto. Cuenta desde el aviso.
+      // En el mismo minuto de la compra sí vale: el panel manda «Cuándo avisó» sin segundos (con el campo
+      // vacío manda nulo y la base pone now(), B7-quater T1). La compra, a la mitad del minuto. Cuenta
+      // desde el aviso.
       await sql("update public.pedidos set creado_en = date_trunc('minute', creado_en) + interval '30.5 seconds' where id = $1", [
         p.id,
       ]);
@@ -294,6 +296,46 @@ describe.skipIf(!HAY_DB)("B5-bis T14 · cancelar solo la preventa (T&C 8.1–8.3
     }, 240_000);
 
     // B6 T10 (3): sin lo de existencia vivo no es «solo la preventa»: es cancelar todo el pedido.
+    // B7-quater T1 ([7] y [8]): «Cuándo avisó (vacío = ahora)» y «Fecha de la transferencia (vacío = hoy)»
+    // llegan nulos: los pone la BASE (now() y hoy en la tienda con su reloj), no el navegador ni Next.
+    it("sin «Cuándo avisó» ni la fecha de la transferencia (nulos): ahora y hoy, con el reloj de la base", async () => {
+      const ahoraBase = async () =>
+        (
+          await sql<{ ahora: Date; hoy: string }>(
+            "select now() as ahora, ((now() at time zone 'America/Mexico_City')::date)::text as hoy",
+          )
+        )[0];
+      // Con el saldo aprobado.
+      const p = await mixto();
+      await saldoAprobado(p);
+      const antes = await ahoraBase();
+      expect(datos<{ ok: boolean }>(await cancelarPanel(jefa, p, { avisado: null }))).toMatchObject({ ok: true });
+      const despues = await ahoraBase();
+      const cancelado = (await renglonesDe(p)).preventa.cancelado_en!.getTime();
+      expect(cancelado).toBeGreaterThanOrEqual(antes.ahora.getTime());
+      expect(cancelado).toBeLessThanOrEqual(despues.ahora.getTime());
+
+      // Con el comprobante del saldo en revisión y sin fecha guardada al adjuntarlo: la transferencia es de hoy.
+      const q = await mixto();
+      const saldo = await llega(q);
+      await conRonda(jefa, saldo.id);
+      await sql("update public.pagos set fecha_transferencia = null where id = $1", [saldo.id]);
+      const antesQ = await ahoraBase();
+      const r = datos<{ ok: boolean; solo_preventa: boolean }>(
+        await cancelarPanel(jefa, q, { avisado: null, monto: saldo.monto, fecha: null }),
+      );
+      const despuesQ = await ahoraBase();
+      expect(r).toMatchObject({ ok: true, solo_preventa: true });
+      const [g] = await sql<{ fecha: string }>("select fecha_transferencia::text as fecha from public.pagos where id = $1", [
+        saldo.id,
+      ]);
+      expect([antesQ.hoy, despuesQ.hoy]).toContain(g.fecha);
+      const canceladoQ = (await renglonesDe(q)).preventa.cancelado_en!.getTime();
+      expect(canceladoQ).toBeGreaterThanOrEqual(antesQ.ahora.getTime());
+      expect(canceladoQ).toBeLessThanOrEqual(despuesQ.ahora.getTime());
+      expect(await i7Rotos()).toEqual([]);
+    }, 240_000);
+
     it("sin piezas de existencia vivas responde SIN_EXISTENCIA_VIVA sin tocar nada (ni la bitácora)", async () => {
       const clienta = await crearUsuario();
       const p = await pedir([{ precio: 100, preventa: true }], { clienta });

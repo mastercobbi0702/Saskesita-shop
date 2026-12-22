@@ -103,6 +103,7 @@ export default async function RevisionRapida({
             reembolsoPorAnular={porAnular.get(fila.pago_id)}
             existenciaFuera={conExistenciaFuera.has(fila.pedido_id)}
             saldoCaido={fila.concepto === "saldo" && conPreventaCaida.has(fila.pedido_id)}
+            adelantadoEnSaldo={conPreventaCaida.get(fila.pedido_id) === true}
           />
         </TarjetaRonda>
       </ul>

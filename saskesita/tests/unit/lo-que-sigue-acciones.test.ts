@@ -947,6 +947,50 @@ describe("«Lo que sigue» · «Cancelamos tu preventa» con su motivo (B7-bis T
       expect(cancelada(vencida())).not.toContain(OTRAS);
     });
 
+    // B7-quater T1 ([3]; D-d): la dueña registró que el saldo SÍ entró a tiempo (aprobar_revision de una
+    // preventa caída: la compensación lleva saldo_a_tiempo). La caja ya no dice «porque no recibimos tu
+    // saldo ni tu cancelación antes del …» ni ofrece el plazo nuevo. Con lo retenido devuelto, «sin pena»;
+    // con «saldo a favor», solo se devuelve el saldo y lo adelantado sigue en su saldo a favor.
+    describe("el saldo llegó a tiempo (B7-quater T1, [3])", () => {
+      const A_TIEMPO = "Cancelamos tu preventa de Figura B al vencer su plazo para liquidar. Revisamos tu comprobante: tu saldo nos llegó a tiempo.";
+      const saldo = comp({ id: "k9", monto_de_pago: 500, estado: "esperando_eleccion", saldo_a_tiempo: true });
+
+      it("con la pena (regla «sin_pena» tras devolver lo retenido): sin pena y sin «no recibimos tu saldo»", () => {
+        const h = con(vencida({ regla: "sin_pena" }), [comp({ id: "k9", monto_de_pago: 600, estado: "esperando_eleccion", saldo_a_tiempo: true })]);
+        expect(h).toContain(
+          `${A_TIEMPO} No aplicamos la pena de tu preventa (cláusula 6.9): te devolvemos todo lo que adelantaste por ella.</p>`,
+        );
+        expect(h).not.toContain("no recibimos tu saldo");
+        expect(h).not.toContain(FALLA);
+      });
+
+      it("con «saldo a favor»: se devuelve el saldo y lo adelantado ya está en su saldo a favor, sin «sin pena»", () => {
+        const h = con(vencida({ regla: "saldo_a_favor", adelantado: 500 }), [comp({ monto_de_pago: 500 }), saldo]);
+        expect(h).toContain(
+          `${A_TIEMPO} Te devolvemos el saldo que nos transferiste; lo que adelantaste ya está en tu saldo a favor.</p>`,
+        );
+        expect(h).not.toContain("no recibimos tu saldo");
+        expect(h).not.toContain("No aplicamos la pena");
+        expect(h).not.toContain(FALLA);
+      });
+
+      it("con «saldo a favor» e invitada sin cuenta: cómo reclamar lo de la compensación del vencimiento, no la del saldo", () => {
+        const sistema = comp({ monto_de_pago: 500, estado: "credito_pendiente_cuenta", requiere_sesion: true });
+        // mi_pedido las ordena por creación; aquí la del saldo va primero a propósito.
+        expect(con(vencida({ regla: "saldo_a_favor", adelantado: 500 }), [saldo, sistema])).toContain(
+          `lo que adelantaste ya está en tu saldo a favor. ${RECLAMA}</p>`,
+        );
+        expect(con(vencida({ regla: "saldo_a_favor", adelantado: 500 }), [saldo, comp({ monto_de_pago: 500 })])).not.toContain(RECLAMA);
+      });
+
+      it("sin saldo a tiempo, la variante B toma la compensación del vencimiento aunque haya otra «no_liquidado»", () => {
+        const otra = comp({ id: "k8", monto_de_pago: 77, estado: "esperando_eleccion", saldo_a_tiempo: false });
+        expect(con(vencida({ regla: "saldo_a_favor", adelantado: 500 }), [comp({ monto_de_pago: 500 }), otra])).toContain(
+          "Lo que pagaste ($500.00) ya está en tu saldo a favor. No caduca.",
+        );
+      });
+    });
+
     it("sin la fecha límite: «antes de tu fecha límite», nunca «antes del tu fecha límite»", () => {
       const h = con(vencida({ gracia_hasta: null }), []);
       expect(h).toContain("ni tu cancelación antes de tu fecha límite.");

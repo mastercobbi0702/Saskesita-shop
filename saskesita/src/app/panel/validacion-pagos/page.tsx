@@ -163,7 +163,7 @@ export default async function PaginaComprobantes({
     const conPreventaCaida =
       pestana === "por-revisar"
         ? await pedidosConPreventaCaida(crearClienteAdmin(), c.ok ? c.filas.map((f) => f.pedido_id) : [])
-        : new Set<string>();
+        : new Map<string, boolean>();
     lista = (
       <Resultado carga={c} vacio={VACIO[pestana]}>
         {(filas) => (
@@ -178,6 +178,7 @@ export default async function PaginaComprobantes({
                   reembolsoPorAnular={porAnular.get(f.pago_id)}
                   existenciaFuera={conExistenciaFuera.has(f.pedido_id)}
                   saldoCaido={f.concepto === "saldo" && conPreventaCaida.has(f.pedido_id)}
+                  adelantadoEnSaldo={conPreventaCaida.get(f.pedido_id) === true}
                 />
               </TarjetaRonda>
             ))}

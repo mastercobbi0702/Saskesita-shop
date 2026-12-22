@@ -62,6 +62,14 @@ const ENVIO_APARTE_VENCIDO =
  * vivo (un mixto con lo de existencia): lo que se canceló fue la preventa.
  */
 const SALDO_TARDIO = "Tu pago del saldo llegó después de que se canceló tu preventa.";
+/**
+ * B7-quater T1 ([3]; D-d, 0049): el saldo de una preventa caída llegó a tiempo y no había nada retenido que
+ * devolver (aprobar_revision marca el aviso con `saldo_a_tiempo`, no con `sin_pena`). Con la regla «saldo a
+ * favor» (`adelantado_en_saldo`) lo adelantado ya está en su saldo a favor; si la pena ya se había quitado
+ * antes, lo adelantado se le ofreció aparte.
+ */
+const SALDO_A_TIEMPO = "Te devolvemos el saldo que nos transferiste.";
+const SALDO_A_TIEMPO_EN_SALDO = "Te devolvemos el saldo que nos transferiste; lo que adelantaste ya está en tu saldo a favor.";
 const causa = (c: Compensacion) =>
   c.causa === "pago_incompleto" && c.pago_concepto === "envio_extra"
     ? c.pago_cerrado_motivo === "envio_extra_vencido"
@@ -131,6 +139,7 @@ function ofrecer(r: Render, recordatorio: boolean): Contenido {
   const c = primera(r);
   if (c.causa === "bonificacion") return ofrecerBonificacion(r, c, recordatorio);
   const bonificacion = conBonificacion(r, c);
+  const marcas = r.datos as { sin_pena?: boolean; saldo_a_tiempo?: boolean; adelantado_en_saldo?: boolean };
   return {
     asunto: recordatorio ? `Todavía no eliges cómo recibir tu dinero · ${num(r)}` : `Elige cómo recibir tu dinero · ${num(r)}`,
     titulo: recordatorio ? "Te esperamos para elegir" : "Elige cómo recibir tu dinero",
@@ -138,9 +147,13 @@ function ofrecer(r: Render, recordatorio: boolean): Contenido {
       // B5 T8 (B/PV-06; T&C 6.9): sin pieza para el plazo nuevo, dar_plazo_nuevo_preventa (0049)
       // ofrece devolver todo lo adelantado y marca el aviso con datos.sin_pena. El recordatorio de los
       // 7 y 21 días solo trae compensacion_id: el trabajador le copia la bandera (conSinPena).
-      (r.datos as { sin_pena?: boolean }).sin_pena === true
+      marcas.sin_pena === true
         ? "No aplicamos la pena de tu preventa (cláusula 6.9): te devolvemos todo lo que adelantaste por ella."
-        : causa(c),
+        : marcas.saldo_a_tiempo === true // B7-quater T1 ([3])
+          ? marcas.adelantado_en_saldo === true
+            ? SALDO_A_TIEMPO_EN_SALDO
+            : SALDO_A_TIEMPO
+          : causa(c),
       "Elige en «Mi pedido» una de estas opciones:",
       ...c.opciones.map((o) => `• ${opcion(o, c)}`),
       c.opciones.includes("reembolso") && CODIGO_REEMBOLSO,

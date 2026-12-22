@@ -607,6 +607,17 @@ export function resumenBitacora(e: EntradaBitacora): string {
       .filter(Boolean)
       .join(" · ");
   }
+  // B7-quater T1 ([3]; 0049): el saldo de una preventa caída llegó a tiempo y no había nada retenido que
+  // devolver (regla «saldo a favor»): se le devuelve lo que transfirió, sin «Sin pena».
+  if (e.accion === "SALDO_A_TIEMPO_PREVENTA") {
+    const d = e.datos_despues ?? {};
+    return [
+      `El saldo se transfirió a tiempo: se le ofreció devolver ${pesos(Number(d.monto ?? 0))} de lo que transfirió`,
+      typeof d.nota === "string" && d.nota ? `Nota: ${d.nota}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   if (e.tabla === "pedidos" && e.accion === "INSERT") return "Pedido creado";
   if (e.accion === "PEDIR_ENVIO_EXISTENCIA") return "La clienta pidió el envío de lo de existencia";
   // `pedidos` no tiene columna para la paquetería de lo de existencia: solo queda aquí (3d n.º 8).

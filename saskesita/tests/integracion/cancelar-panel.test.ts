@@ -165,6 +165,24 @@ describe.skipIf(!HAY_DB)("3b · cancelar_pedido_panel y _caida_total", () => {
     expect(emitido?.datos).toMatchObject({ compensacion_id: c.id, causa_cancelacion: CAUSA_PRUEBA });
   }, 120_000);
 
+  // B7-quater T1 ([8]): «Fecha del mensaje (vacío = hoy)» llega nula: el día lo pone la BASE (hoy en la
+  // tienda, con su reloj), no el navegador ni el servidor de Next, que pueden ir adelantados.
+  it("destino credito con la fecha de la constancia nula, vacía o sin ella: es hoy en la tienda, con el reloj de la base", async () => {
+    const sinFecha = { medio: CONSTANCIA.medio, telefono_coincide: true, nota: CONSTANCIA.nota };
+    for (const constancia of [{ ...sinFecha, fecha: null }, { ...sinFecha, fecha: "" }, sinFecha]) {
+      const clienta = await crearUsuario();
+      const p = await pagado(400, { sb: clienta.sb, email: clienta.email });
+      const [{ hoy }] = await sql<{ hoy: string }>(
+        "select ((now() at time zone 'America/Mexico_City')::date)::text as hoy",
+      );
+      const r = await cancelar(jefa, p.id, { p_destino: "credito", p_constancia: constancia });
+      expect(r.error, `${JSON.stringify(constancia)}: ${r.error?.message}`).toBeNull();
+      const [c] = await compensacionesDe(p.id);
+      expect(c).toMatchObject({ estado: "credito_emitido", opcion_elegida: "credito", elegido_por: "tienda_whatsapp" });
+      expect(c.constancia).toMatchObject({ medio: "whatsapp", fecha: hoy, telefono_coincide: true });
+    }
+  }, 120_000);
+
   it("destino reembolso: exige CLABE válida; queda por transferir con 24 h de espera", async () => {
     const p = await pagado(400);
     const conClabe = { ...CONSTANCIA, clabe: CLABE, titular: "Ana López", banco: "Banamex" };

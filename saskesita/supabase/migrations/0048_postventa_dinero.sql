@@ -2204,9 +2204,15 @@ declare
   b          record;  -- 0048 (T14)
   v_vence    timestamptz;  -- 0048 (B7-ter T1, 2)
   v_nuevo    timestamptz;  -- 0048 (B7-ter T1, 2)
+  -- 0048 (B7-quater T1, [4]): desde cuándo está encendida la tienda (null si está apagada) y cuántas horas
+  -- antes del plazo sale el recordatorio.
+  v_activado timestamptz := case when coalesce((public._config('pedido_confiable') ->> 'activo')::boolean, false)
+                                 then (public._config('pedido_confiable') ->> 'activado_en')::timestamptz end;
+  v_h_rec    int := coalesce(public._plazo('recordatorio_horas_antes'), 24)::int;
 begin
   for r_pedido in
-    select p.id, p.metodo_pago
+    select p.id, p.metodo_pago,
+           p.creado_en  -- 0048 (B7-quater T1, [4])
       from public.pedidos p
      where p.estado in ('pendiente_pago', 'por_validar')
        -- 0034: nunca un pedido con un pago ya aprobado.
@@ -2307,11 +2313,16 @@ begin
 
       -- 0048 (B7-ter T1, 2; T&C 4.2): el recordatorio del plazo vigente no salió (pausa de los avisos,
       -- caducó o falló) y sí se encoló vivo alguno: se recorre el plazo, hasta dos veces.
+      -- 0048 (B7-quater T1, [4]): también si nunca se encoló (el proceso que lo programa falló o no corrió)
+      -- con la tienda encendida: solo queda fuera el pedido que nació con la tienda apagada (antes de
+      -- activado_en) o cuyo plazo no daba para el recordatorio de 24 h antes (tocaba antes del pedido).
       if r_pedido.metodo_pago = 'transferencia_manual' and v_pago_ini is not null then
         select g.vence_en into v_vence from public.pagos g where g.id = v_pago_ini;
-        if exists (select 1 from public.avisos a
-                    where a.tipo = 'recordatorio_pago' and a.datos ->> 'pago_id' = v_pago_ini::text
-                      and a.ultimo_error is distinct from 'inactivo')
+        if (exists (select 1 from public.avisos a
+                     where a.tipo = 'recordatorio_pago' and a.datos ->> 'pago_id' = v_pago_ini::text
+                       and a.ultimo_error is distinct from 'inactivo')
+            or (r_pedido.creado_en >= v_activado                                          -- 0048 (B7-quater T1, [4])
+                and v_vence - make_interval(hours => v_h_rec) >= r_pedido.creado_en))      -- 0048 (B7-quater T1, [4])
            and not exists (select 1 from public.avisos a
                             where a.tipo = 'recordatorio_pago'
                               and a.clave_idem = 'rec:' || v_pago_ini || ':' || extract(epoch from v_vence)::bigint

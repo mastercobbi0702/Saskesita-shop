@@ -305,8 +305,8 @@ test.describe("E2E · Detalle del pedido", () => {
     browser,
   }) => {
     test.setTimeout(150_000);
-    // [6]: «vacía = hoy» lo pone el servidor (acciones-cancelacion.ts) con la fecha de la tienda; el
-    // panel manda la cadena vacía. Mismas dos zonas que la prueba de arriba: Kiritimati («mañana» en
+    // [6]: «vacía = hoy» lo pone la base (B7-quater T1, [8]: la acción la manda nula) con la fecha de la
+    // tienda; el panel manda la cadena vacía. Mismas dos zonas que la prueba de arriba: Kiritimati («mañana» en
     // el navegador, la base la rechazaría por futura) o Pago Pago («ayer», anterior a la compra).
     const hoyTienda = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
     const [{ hora }] = await sql<{ hora: number }>(

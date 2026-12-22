@@ -62,6 +62,12 @@
 --   «Dar plazo nuevo» (T&C 6.9) también vale con ese saldo reabierto como tardío en un mixto vivo.
 --   Revisión 2 de B7-ter T1 (D-c): «Hoy» (tareas_hoy, avisos_sin_entregar) también cuenta el
 --   recordatorio de un pago por transferencia que no salió (RECORDATORIO_NO_ENTREGADO, 0048).
+-- - B7-quater T1 (textos que decían algo falso): con la regla «saldo a favor», el saldo de la preventa
+--   caída que entró a tiempo se devuelve sin decir «sin pena» (SALDO_A_TIEMPO_PREVENTA; «sin pena» solo
+--   cuando se devuelve lo retenido) y «Mi pedido» lo sabe (_mi_pedido_compensaciones, saldo_a_tiempo);
+--   y lo que la dueña deja vacío en el panel («vacío = ahora», «vacía = hoy») llega nulo y lo pone la
+--   base (cancelar_por_clienta_panel, cancelar_solo_preventa_panel, cancelar_pedido_panel y
+--   enviar_existencia_mixto, redefinida desde la 0036).
 -- Redefine (desde su definición vigente, copiada completa): las que cada
 -- sección diga; la guarda de abajo pide las que el bloque toma de 0036, 0039,
 -- 0040 y 0042. version_esquema() sigue en 36.
@@ -89,7 +95,9 @@ do $$ begin
      or to_regprocedure('public.cancelar_por_clienta_panel(uuid,text,timestamptz,boolean,text,uuid[])') is null
      or to_regprocedure('public._avisame_encolar(uuid)') is null
      -- 0049 (B7 T0, 2): el disparo de preventa de la 0039, que se redefine.
-     or to_regprocedure('public._disparar_avisame_preventa(uuid)') is null then
+     or to_regprocedure('public._disparar_avisame_preventa(uuid)') is null
+     -- 0049 (B7-quater T1, [7]): «Lo de existencia» del panel (0036 §D9), que se redefine.
+     or to_regprocedure('public.enviar_existencia_mixto(uuid,text,timestamptz,text)') is null then
     raise exception 'GUARDA_0049: faltan 0036/0039/0040/0042';
   end if;
   -- Guarda de cadena (R2): lo que dejó la 0048.
@@ -1965,6 +1973,7 @@ declare
   v_caida     boolean := false;  -- 0049 (B7-ter T1, D-d)
   v_limite    date;              -- 0049 (B7-ter T1, D-d)
   v_ret       numeric;           -- 0049 (B7-ter T1, D-d)
+  v_en_saldo  boolean;           -- 0049 (B7-quater T1, [3]): lo adelantado ya está en su saldo a favor
 begin
   if not public.es_personal('{administradora,auxiliar}') then raise exception 'ROL_INSUFICIENTE'; end if;
   -- 0047: la fecha futura ya no es MOTIVO_INVALIDO: la revisa FECHA_TRANSFERENCIA_INVALIDA (abajo).
@@ -2148,6 +2157,7 @@ begin
          and k.estado not in ('cancelada', 'sin_efecto', 'propuesta');
       v_sobra := greatest(v_recibido - v_ofrecido, 0);
       v_causa := 'pago_tardio';
+      v_ret := 0;  -- 0049 (B7-quater T1, [3])
       if v_fecha <= v_limite then
         v_causa := 'no_liquidado';
         -- Lo retenido: el mismo cálculo que dar_plazo_nuevo_preventa (sin pena, D3).
@@ -2164,19 +2174,34 @@ begin
       select * into v_b from public._bolsa(v_ped.id);
       v_dp := least(v_sobra, v_b.bp);
       v_ds := least(v_sobra - v_dp, v_b.bs);
+      v_en_saldo := v_causa = 'no_liquidado' and v_ret = 0
+                    and public._regla_vencida_aplicada(v_ped.id) = 'saldo_a_favor';  -- 0049 (B7-quater T1, [3])
       if v_dp + v_ds > 0 then
+        -- 0049 (B7-quater T1, [3]): la nota que ve la dueña en Reembolsos dice «Sin pena» solo si se devuelve
+        -- lo retenido.
         v_comp := public._crear_compensacion(v_ped.id, v_causa, array['reembolso', 'credito'], v_dp, v_ds,
                     case when v_causa = 'pago_tardio' then p_pago_id end, null, 'esperando_eleccion',
-                    case when v_causa = 'no_liquidado'
-                         then 'Sin pena (cláusula 6.9): la transferencia del saldo fue a tiempo' end);
+                    case when v_causa = 'no_liquidado' and v_ret > 0
+                           then 'Sin pena (cláusula 6.9): la transferencia del saldo fue a tiempo'
+                         when v_en_saldo
+                           then 'El saldo se transfirió a tiempo: se le devuelve lo que transfirió; lo adelantado ya está en su saldo a favor.'
+                         when v_causa = 'no_liquidado'
+                           then 'El saldo se transfirió a tiempo: se le devuelve lo que transfirió.' end);
+        -- 0049 (B7-quater T1, [3]): «sin pena» solo si de verdad se devuelve lo retenido (la regla
+        -- «retener»). Con «saldo a favor» no hubo pena: lo adelantado ya está en su saldo a favor y solo se
+        -- devuelve el saldo (saldo_a_tiempo; adelantado_en_saldo dice que lo adelantado está ahí, para el
+        -- correo: si la pena ya se había quitado antes, lo adelantado ya se le ofreció aparte).
         perform public._encolar_aviso(v_ped.id, 'compensacion_ofrecida', 'clienta',
           jsonb_strip_nulls(jsonb_build_object('compensacion_id', v_comp,
-                                               'sin_pena', case when v_causa = 'no_liquidado' then true end)),
+                                               'sin_pena', case when v_causa = 'no_liquidado' and v_ret > 0 then true end,
+                                               'saldo_a_tiempo', case when v_causa = 'no_liquidado' and v_ret = 0 then true end,
+                                               'adelantado_en_saldo', case when v_en_saldo then true end)),
           'comp_of:' || v_comp, now() + interval '7 days');
       end if;
-      -- Con las dos reglas: «Mi pedido» dice «sin pena» (con «saldo a favor», si no, diría que lo
-      -- adelantado está en su saldo a favor con el monto de esta compensación).
-      if v_causa = 'no_liquidado'
+      -- Con lo retenido devuelto, «Mi pedido» dice «sin pena» (SIN_PENA_PREVENTA). 0049 (B7-quater T1, [3]):
+      -- sin nada retenido (regla «saldo a favor», o la pena ya se había quitado), SALDO_A_TIEMPO_PREVENTA:
+      -- la regla se queda y «Mi pedido» dice que el saldo llegó a tiempo (_mi_pedido_compensaciones).
+      if v_causa = 'no_liquidado' and v_ret > 0
          and not exists (select 1 from public.auditoria_pedidos a
                           where a.tabla = 'pagos' and a.registro_id = p_pago_id
                             and a.accion = 'SIN_PENA_PREVENTA') then
@@ -2185,9 +2210,15 @@ begin
                 jsonb_build_object('tardio', true),
                 jsonb_build_object('causa', 'saldo_a_tiempo', 'nota', 'Transferencia del ' || v_fecha,
                                    'compensacion_id', v_comp, 'monto', v_dp + v_ds, 'motivo', 'sin_reversa'));
+      elsif v_causa = 'no_liquidado' and v_ret = 0 then  -- 0049 (B7-quater T1, [3])
+        insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues)
+        values ('pagos', p_pago_id, 'SALDO_A_TIEMPO_PREVENTA',
+                jsonb_build_object('tardio', true),
+                jsonb_build_object('causa', 'saldo_a_tiempo', 'nota', 'Transferencia del ' || v_fecha,
+                                   'compensacion_id', v_comp, 'monto', v_dp + v_ds));
       end if;
       return jsonb_build_object('ok', true, 'modo', p_modo, 'compensacion_id', v_comp, 'causa', v_causa,
-                                'sin_pena', v_causa = 'no_liquidado');
+                                'sin_pena', v_causa = 'no_liquidado' and v_ret > 0);  -- 0049 (B7-quater T1, [3])
     end if;
     if v_abierto then
       -- T18: se cae todo mientras el pago sigue pendiente, para que
@@ -3131,7 +3162,10 @@ begin
 
   -- 0048: la constancia (A.5, COH-21) se evalúa una vez; antes solo dentro del destino.
   begin
-    v_fecha := (v_c->>'fecha')::date;
+    -- 0049 (B7-quater T1, [8]): «Fecha del mensaje (vacío = hoy)»: con la constancia y la fecha nula, vacía
+    --       o ausente, el día lo pone la base (hoy en la tienda, con su reloj), no el navegador ni Next.
+    v_fecha := coalesce(nullif(btrim(v_c->>'fecha'), '')::date,
+                        case when p_constancia is not null then v_hoy end);
   exception when others then
     v_fecha := null;
   end;
@@ -3355,7 +3389,18 @@ as $$
            'monto_transferir', c.monto_transferir,  -- 0049 (T13, 9)
            'transferido_en', c.transferido_en,      -- 0049 (T13, 9)
            -- 0049 (B6 T10, 9): en efectivo (bonificación en tienda) «Mi pedido» dice «Te entregamos…».
-           'medio_devolucion', c.medio_devolucion)
+           'medio_devolucion', c.medio_devolucion,
+           -- 0049 (B7-quater T1, [3]): la que devuelve el saldo de una preventa caída que llegó a tiempo
+           -- (aprobar_revision: SIN_PENA_PREVENTA o SALDO_A_TIEMPO_PREVENTA de ese saldo). «Mi pedido» ya no
+           -- dice «porque no recibimos tu saldo… antes del …» y no la toma por la del vencimiento.
+           'saldo_a_tiempo', c.causa = 'no_liquidado'
+             and exists (select 1
+                           from public.pagos pg
+                           join public.auditoria_pedidos a on a.registro_id = pg.id and a.tabla = 'pagos'
+                          where pg.pedido_id = c.pedido_id
+                            and a.accion in ('SIN_PENA_PREVENTA', 'SALDO_A_TIEMPO_PREVENTA')
+                            and a.datos_despues ->> 'causa' = 'saldo_a_tiempo'
+                            and a.datos_despues ->> 'compensacion_id' = c.id::text))
            order by c.creado_en, c.id), '[]'::jsonb)
     from public.compensaciones c
    where c.pedido_id = p_pedido_id
@@ -3894,6 +3939,9 @@ begin
   if p_origen is null or p_origen not in ('correo', 'whatsapp') then
     return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
   end if;
+  -- 0049 (B7-quater T1, [7]): «Cuándo avisó (vacío = ahora)»: nulo es ahora, con el reloj de la base (el
+  --       de la computadora de la dueña, adelantado, daba AVISO_FUTURO).
+  p_avisado_en := coalesce(p_avisado_en, now());
   if p_avisado_en is null or p_avisado_en > now() then
     return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
   end if;
@@ -3967,8 +4015,11 @@ begin
       from public.comprobantes c
      where c.pago_id = v_pago and c.estado_revision = 'en_revision';
     perform set_config('saskesita.solo_preventa', jsonb_build_object('pedido_id', v.id)::text, true);
+    -- 0049 (B7-quater T1, [8]): «Fecha de la transferencia (vacío = hoy)»: nula es hoy en la tienda, con
+    --       el reloj de la base (antes la ponía el servidor de Next, unos segundos delante de la base).
     v_res := public.aprobar_revision(v_pago, v_ronda, p_monto_recibido, p_referencia,
-                                     'registrar_y_compensar', p_fecha_transferencia);
+                                     'registrar_y_compensar',
+                                     coalesce(p_fecha_transferencia, (now() at time zone 'America/Mexico_City')::date));
     perform set_config('saskesita.solo_preventa', '', true);
     if not coalesce((v_res ->> 'solo_preventa')::boolean, false) then
       -- No fue la cancelación de solo la preventa: se deshace todo.
@@ -4038,6 +4089,9 @@ begin
   if p_origen is null or p_origen not in ('correo', 'whatsapp') then
     return jsonb_build_object('ok', false, 'error', 'MOTIVO_INVALIDO');
   end if;
+  -- 0049 (B7-quater T1, [7]): «Cuándo avisó (vacío = ahora)»: nulo es ahora, con el reloj de la base (el
+  --       de la computadora de la dueña, adelantado, daba AVISO_FUTURO).
+  p_avisado_en := coalesce(p_avisado_en, now());
   if p_avisado_en is null or p_avisado_en > now() then
     return jsonb_build_object('ok', false, 'error', 'AVISO_FUTURO');
   end if;
@@ -4072,6 +4126,47 @@ revoke all on function public.cancelar_por_clienta_panel(uuid, text, timestamptz
   from public, anon, authenticated;
 grant execute on function public.cancelar_por_clienta_panel(uuid, text, timestamptz, boolean, text, uuid[])
   to authenticated;
+
+-- ── B7-quater T1 ([7]) · «vacío = ahora» lo pone la base ──
+-- enviar_existencia_mixto, copiada completa de 0036:6173-6203 (no la redefine ninguna de 0037–0048), con
+-- un cambio marcado «-- 0049 (B7-quater T1, [7])»: «Cuándo lo pidió» vacío llega nulo y es now(). Mismos
+-- permisos.
+-- [P administradora, auxiliar] Lo pidió por correo o WhatsApp: la fecha del
+-- mensaje (no futura) y la nota quedan en la bitácora.
+create or replace function public.enviar_existencia_mixto(
+  p_pedido_id uuid, p_origen text, p_avisado_en timestamptz, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_res jsonb;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_origen is null or p_origen not in ('correo', 'whatsapp')
+     or char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  -- 0049 (B7-quater T1, [7]): «Cuándo lo pidió (vacío = ahora)»: nulo es ahora, con el reloj de la base
+  --       (el de la computadora de la dueña, adelantado, daba AVISO_FUTURO).
+  p_avisado_en := coalesce(p_avisado_en, now());
+  if p_avisado_en is null or p_avisado_en > now() then
+    raise exception 'AVISO_FUTURO';
+  end if;
+  v_res := public._crear_cargo_envio_extra(p_pedido_id);
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues, actor_auth_uid)
+  values ('pedidos', p_pedido_id, 'PEDIR_ENVIO_EXISTENCIA', null,
+          jsonb_build_object('origen', p_origen, 'avisado_en', p_avisado_en, 'nota', btrim(p_nota),
+                             'pago_id', v_res ->> 'pago_id'),
+          auth.uid());
+  return v_res;
+end;
+$$;
+revoke all on function public.enviar_existencia_mixto(uuid, text, timestamptz, text) from public, anon, authenticated;
+grant execute on function public.enviar_existencia_mixto(uuid, text, timestamptz, text) to authenticated;
 
 -- ── T15 · el cron de avisos barre «Avísame» (B5-bis T15, 5) ──
 -- disparar_avisos, copiada completa de 0036:9140-9177 (no la redefine ninguna de 0037–0048), con el

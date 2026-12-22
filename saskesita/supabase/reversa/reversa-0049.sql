@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Reversa de 0049_preventas_avisame.sql (plan «antes de encender», B5).
 -- Restaura la definición que era vigente ANTES de la 0049 (copia literal, con
--- los permisos que tenía) de las 22 funciones que la 0049 redefine:
+-- los permisos que tenía) de las 23 funciones que la 0049 redefine:
 -- - De la 0036: descartar_oferta_retraso (5957-6000; vuelve «Sí viene, con
 --   fecha»), _revertir_pena_preventa (5454-5595; sin la bandera del plazo nuevo)
 --   y _bolsa_caida (2432-2466; lo retenido por la pena L2 solo resta las
@@ -38,6 +38,11 @@
 --   sin el cupón y con todo lo que no esté cancelado, aunque no esté vendido), con su
 --   comentario. T1 también cambió _cancelar_renglones_preventa, _aplicar_eleccion,
 --   cancelar_pedido_panel y _mi_pedido_cancelacion, que ya vuelven a la 0048.
+-- - B7-quater T1 (lo que la dueña deja vacío lo pone la base): enviar_existencia_mixto
+--   de la 0036 (6173-6203; un «Cuándo lo pidió» nulo es AVISO_FUTURO). T1 también
+--   cambió aprobar_revision, _mi_pedido_compensaciones, cancelar_pedido_panel y
+--   cancelar_por_clienta_panel, que ya vuelven a la 0036 o la 0048, y
+--   cancelar_solo_preventa_panel, que se quita.
 -- Quita lo que la 0049 creó: dar_plazo_nuevo_preventa, cancelar_solo_preventa_panel
 -- (B5-bis T14) y los 3 triggers con sus
 -- funciones (trg_productos_fecha_con_pedidos con _productos_fecha_con_pedidos,
@@ -46,7 +51,7 @@
 -- valores de la 0036 ('ya_llego' y 'si_viene_con_fecha'): siempre cabe.
 -- Lo que la 0049 dejó en los datos se queda, porque es válido con las funciones
 -- de antes: los plazos nuevos dados (pagos.vence_en), sus avisos y su bitácora
--- (PLAZO_NUEVO_PREVENTA, SIN_PENA_PREVENTA), las incidencias
+-- (PLAZO_NUEVO_PREVENTA, SIN_PENA_PREVENTA, SALDO_A_TIEMPO_PREVENTA), las incidencias
 -- PREVENTA_PAGADA_SIN_PIEZA, los pedidos que T12 dejó «entregado» desde «Ya las
 -- recibí» y las compensaciones de una preventa cancelada con el saldo en
 -- revisión (T12, 6) o, con B5-bis T14, después del saldo (con su constancia en
@@ -2889,6 +2894,40 @@ begin
 end;
 $$;
 revoke all on function public._disparar_avisame_preventa(uuid) from public, anon, authenticated, service_role;
+
+-- >>> enviar_existencia_mixto · copia literal de 0036_pedido_confiable.sql:6173-6203 (B7-quater T1, [7]: sin
+-- «vacío = ahora»: un aviso nulo es AVISO_FUTURO)
+create or replace function public.enviar_existencia_mixto(
+  p_pedido_id uuid, p_origen text, p_avisado_en timestamptz, p_nota text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_res jsonb;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if p_origen is null or p_origen not in ('correo', 'whatsapp')
+     or char_length(btrim(coalesce(p_nota, ''))) < 5 then
+    raise exception 'MOTIVO_INVALIDO';
+  end if;
+  if p_avisado_en is null or p_avisado_en > now() then
+    raise exception 'AVISO_FUTURO';
+  end if;
+  v_res := public._crear_cargo_envio_extra(p_pedido_id);
+  insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues, actor_auth_uid)
+  values ('pedidos', p_pedido_id, 'PEDIR_ENVIO_EXISTENCIA', null,
+          jsonb_build_object('origen', p_origen, 'avisado_en', p_avisado_en, 'nota', btrim(p_nota),
+                             'pago_id', v_res ->> 'pago_id'),
+          auth.uid());
+  return v_res;
+end;
+$$;
+revoke all on function public.enviar_existencia_mixto(uuid, text, timestamptz, text) from public, anon, authenticated;
+grant execute on function public.enviar_existencia_mixto(uuid, text, timestamptz, text) to authenticated;
 
 notify pgrst, 'reload schema';
 commit;

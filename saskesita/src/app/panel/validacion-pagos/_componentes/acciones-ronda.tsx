@@ -29,6 +29,12 @@ const TEXTO_CAIDA = "El pedido se cancela y se libera lo apartado: se registra e
  */
 export const TEXTO_SALDO_CAIDO =
   "Su preventa ya se canceló por no liquidarse y el pedido sigue con lo de existencia: no se cancela. Se registra el pago y nace una compensación con lo que transfirió; si la transferencia entró a más tardar el último día de su gracia, no hay pena y también se le devuelve todo lo que adelantó por la preventa.";
+/**
+ * B7-quater T1 ([3]; 0049): con la regla «saldo a favor» no hubo pena: lo adelantado ya está en su saldo a
+ * favor y aprobar_revision solo devuelve lo que transfirió (antes la tarjeta decía lo mismo que con la pena).
+ */
+export const TEXTO_SALDO_CAIDO_EN_SALDO =
+  "Su preventa ya se canceló por no liquidarse y el pedido sigue con lo de existencia: no se cancela. Se registra el pago y nace una compensación con lo que transfirió. Lo que adelantó por la preventa ya está en su saldo a favor: no se le devuelve otra vez.";
 const TEXTO_SOLO_PREVENTA =
   "Si la clienta pidió cancelar solo la preventa, regístralo en el detalle del pedido con «Cancelar solo la preventa (la clienta lo pidió)».";
 
@@ -55,6 +61,7 @@ export function AccionesRonda({
   reembolsoPorAnular = 0,
   existenciaFuera = false,
   saldoCaido = false,
+  adelantadoEnSaldo = false,
 }: {
   fila: FilaRonda;
   tardio: boolean;
@@ -80,6 +87,8 @@ export function AccionesRonda({
    * lo registra y compensa aunque lo de existencia ya haya salido.
    */
   saldoCaido?: boolean;
+  /** B7-quater T1 ([3]): con `saldoCaido`, lo adelantado ya está en su saldo a favor (regla «saldo a favor»). */
+  adelantadoEnSaldo?: boolean;
 }) {
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
   const [abierto, setAbierto] = useState<Abierto>(null);
@@ -117,6 +126,7 @@ export function AccionesRonda({
   // botón está a la vista (abajo, `sinCompensar`); si no, la salida que hay.
   // B7-ter T1 (D-d): el saldo de una preventa caída solo se registra y se compensa.
   const caido = !tardio && saldoCaido;
+  const textoCaido = adelantadoEnSaldo ? TEXTO_SALDO_CAIDO_EN_SALDO : TEXTO_SALDO_CAIDO;
   const ofreceCompensar = (tardio || esAdministradora) && (tardio || caido || !existenciaFuera);
   const salidaSinFaltante = ofreceCompensar
     ? "recházala con «Otro…» o usa «Registrar el pago y compensar»."
@@ -154,7 +164,7 @@ export function AccionesRonda({
         }),
       // Con el pedido abierto, compensar es una caída total (_caida_total): se cancela y se libera lo apartado.
       modo === "registrar_y_compensar" && !tardio
-        ? `¿Registrar el pago y compensar? ${caido ? TEXTO_SALDO_CAIDO : TEXTO_CAIDA}`
+        ? `¿Registrar el pago y compensar? ${caido ? textoCaido : TEXTO_CAIDA}`
         : undefined,
       avisoTrasRecarga ? avisoAprobacion(modo, fila.numero) : undefined,
     );
@@ -250,7 +260,7 @@ export function AccionesRonda({
             {tardio
               ? "El pedido no se surte: se registra el pago y nace una compensación para la clienta."
               : caido
-                ? TEXTO_SALDO_CAIDO
+                ? textoCaido
                 : TEXTO_CAIDA}
           </p>
         ) : null}

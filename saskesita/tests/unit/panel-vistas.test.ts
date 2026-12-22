@@ -105,7 +105,12 @@ import {
 import { RegistrarBonificacion } from "@/app/panel/pedidos/[id]/_componentes/registrar-bonificacion";
 import { CancelarPedido } from "@/app/panel/pedidos/[id]/_componentes/cancelar-pedido";
 import { seOfreceAlVolver } from "@/app/panel/pedidos/[id]/_componentes/al-volver";
-import { cancelarPedidoAction, cancelarSoloPreventaAction } from "@/lib/datos/acciones-cancelacion";
+import {
+  cancelarPedidoAction,
+  cancelarSoloPreventaAction,
+  registrarCancelacionClientaAction,
+} from "@/lib/datos/acciones-cancelacion";
+import { registrarPedidoExistenciaAction } from "@/lib/datos/acciones-preventa";
 import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-pedido";
 import { PaquetePorVolver } from "@/app/panel/pedidos/[id]/_componentes/paquete-por-volver";
 import { MensajesAccion } from "@/app/panel/_componentes/accion-panel";
@@ -267,6 +272,33 @@ describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abier
     (props(a as never).ref as typeof ref).current = { focus: foco };
     correrEfectos();
     expect(foco).toHaveBeenCalledTimes(2);
+  });
+});
+
+// B7-quater T1 ([3]; D-d, T&C 6.9): el saldo de una preventa caída. Con la pena («retener»), si entró a
+// tiempo se le devuelve también lo retenido; con «saldo a favor» no hubo pena: lo adelantado ya está en su
+// saldo a favor y solo se devuelve lo que transfirió. Antes las dos decían «también se le devuelve todo lo
+// que adelantó».
+describe("AccionesRonda · el saldo de una preventa caída según la regla que se aplicó (B7-quater T1)", () => {
+  const fila = { pago_id: "pg", pedido_id: "pd", monto: 500, concepto: "saldo", comprobantes: [] } as never;
+  const ronda = (adelantadoEnSaldo: boolean) =>
+    montar(AccionesRonda, { fila, tardio: false, esAdministradora: true, motivoNoReactivable: null, saldoCaido: true, adelantadoEnSaldo });
+  const abierta = (adelantadoEnSaldo: boolean) => {
+    pulsar(ronda(adelantadoEnSaldo), "Registrar el pago y compensar");
+    return texto(ronda(adelantadoEnSaldo));
+  };
+
+  it("con la pena: si entró a tiempo, también lo que adelantó", () => {
+    const t = abierta(false);
+    expect(t).toContain("no hay pena y también se le devuelve todo lo que adelantó por la preventa");
+    expect(t).not.toContain("ya está en su saldo a favor");
+  });
+
+  it("con «saldo a favor»: lo adelantado ya está en su saldo a favor; no dice que se le devuelve otra vez", () => {
+    const t = abierta(true);
+    expect(t).toContain("Lo que adelantó por la preventa ya está en su saldo a favor");
+    expect(t).not.toContain("también se le devuelve todo lo que adelantó");
+    expect(t).not.toContain("no hay pena");
   });
 });
 
@@ -1055,7 +1087,7 @@ describe("CancelarPedido · causas cerradas (B4 T3, C/H17 y D9)", () => {
       destino: "ofrecer_eleccion",
       constancia: {
         medio: "whatsapp",
-        // B7-ter T2 ([6]): vacía la manda vacía; «hoy» lo pone el servidor (acciones-cancelacion.ts).
+        // B7-ter T2 ([6]): vacía la manda vacía; «hoy» lo pone la base (B7-quater T1, [8]; la acción la manda nula).
         fecha: "",
         telefono_coincide: true,
         nota: "Que mejor se cancele, no voy a estar",
@@ -1270,9 +1302,9 @@ describe("CancelarPedido · cancelar solo la preventa (B5-bis T14; T&C 8.2, 8.3 
     );
   });
 
-  // B7-ter T2 ([6]): «Fecha de la transferencia (vacío = hoy)» vacía se manda vacía: «hoy» lo pone el
-  // servidor con su reloj y la fecha de la tienda, no el navegador.
-  it("con la fecha de la transferencia vacía la manda vacía (la pone el servidor)", async () => {
+  // B7-ter T2 ([6]): «Fecha de la transferencia (vacío = hoy)» vacía se manda vacía: «hoy» lo pone la
+  // base con su reloj y la fecha de la tienda (B7-quater T1, [8]), no el navegador.
+  it("con la fecha de la transferencia vacía la manda vacía (la pone la base)", async () => {
     const p = { ...base, rondaEnRevision: true, saldoEnRevision: 50 };
     let a = abrir(p);
     expect(props(campoPorId(a, "input", "id-fecha-transferencia")).value).toBe("");
@@ -1416,6 +1448,86 @@ describe("CancelarPedido · cancelar solo la preventa (B5-bis T14; T&C 8.2, 8.3 
     expect(
       boton(montar(CancelarPedido, { ...base, existencia: null, enCamino: true, paqueteDeLaPreventa: false }), SOLO_PREVENTA),
     ).toBeUndefined();
+  });
+});
+
+/**
+ * B7-quater T1 ([7]): «Cuándo avisó (vacío = ahora)» y «Cuándo lo pidió (vacío = ahora)» vacíos se mandan
+ * nulos: la hora la pone la base (`now()`), no el reloj de la computadora de la dueña. Con el reloj
+ * adelantado más que los segundos que llevaba el minuto, la base veía la hora como futura (AVISO_FUTURO).
+ */
+describe("«vacío = ahora» lo pone la base: el panel manda nulo (B7-quater T1, [7])", () => {
+  const base = { pedidoId: "pd", rondaEnRevision: false, conPagoAprobado: true, esAdministradora: true, preventaIds: [] };
+  const clienta = vi.mocked(registrarCancelacionClientaAction);
+  const solo = vi.mocked(cancelarSoloPreventaAction);
+  const existencia = vi.mocked(registrarPedidoExistenciaAction);
+  beforeEach(() => {
+    clienta.mockClear();
+    solo.mockClear();
+    existencia.mockClear();
+    existencia.mockResolvedValue({ ok: true, datos: {} });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // El reloj de la computadora va un día adelante: lo que mande no puede salir de aquí.
+    vi.setSystemTime(new Date("2030-01-01T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("«La clienta canceló…» sin «Cuándo avisó» manda avisadoEn nulo; escrito, la hora escrita", async () => {
+    let a = montar(CancelarPedido, base);
+    pulsar(a, "La clienta canceló…");
+    a = montar(CancelarPedido, base);
+    expect(props(campos(a, "input", (p) => p.type === "datetime-local")[0]).value).toBe("");
+    escribir(campoPorId(a, "textarea", "id-dijo"), "Escribió que ya no lo quiere");
+    marcarTelefono(a);
+    a = montar(CancelarPedido, base);
+    pulsar(a, "Registrar cancelación de la clienta");
+    await esperar();
+    expect(clienta).toHaveBeenCalledWith(expect.objectContaining({ avisadoEn: null }));
+    a = montar(CancelarPedido, base);
+    escribir(campos(a, "input", (p) => p.type === "datetime-local")[0], "2026-12-01T10:30");
+    a = montar(CancelarPedido, base);
+    pulsar(a, "Registrar cancelación de la clienta");
+    await esperar();
+    expect(clienta).toHaveBeenLastCalledWith(
+      expect.objectContaining({ avisadoEn: new Date("2026-12-01T10:30").toISOString() }),
+    );
+  });
+
+  it("«Cancelar solo la preventa» sin «Cuándo avisó» manda avisadoEn nulo", async () => {
+    const p = { ...base, preventaIds: ["r-pv"], conPreventa: false, existencia: "en_camino" as const };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, SOLO_PREVENTA);
+    a = montar(CancelarPedido, p);
+    escribir(campoPorId(a, "textarea", "id-dijo"), "Ya no quiero la preventa");
+    marcarTelefono(a);
+    a = montar(CancelarPedido, p);
+    pulsar(a, "Registrar que canceló la preventa");
+    await esperar();
+    expect(solo).toHaveBeenCalledWith(expect.objectContaining({ avisadoEn: null, recibido: null }));
+  });
+
+  it("«Registrar lo que pidió» (lo de existencia) sin «Cuándo lo pidió» manda avisadoEn nulo", async () => {
+    const renglon = {
+      id: "r1", producto_nombre: "Pluma", variante_desc: null, cantidad: 1, es_preventa: true, saldo_monto: 10,
+      llegada_prometida: null, llegada_registrada_en: null, cancelado_en: null, cancelacion_causa: null,
+    };
+    const p = {
+      pedidoId: "pd", estado: "preventa_anticipo", esAdministradora: true, paqueteria: null,
+      resumen: { preventa: [renglon], porLlegar: [renglon], mixto: true, atrasado: true },
+      existencia: { listaEn: null, guia: null, cargoPendiente: false, enviadaEn: null, entregadaEn: null },
+    } as never;
+    let a = montar(PreventaPedido, p);
+    expect(texto(a)).toContain("Cuándo lo pidió (vacío = ahora)");
+    escribir(campoPorId(a, "input", "id-nota"), "Que me manden ya lo de existencia");
+    a = montar(PreventaPedido, p);
+    pulsar(a, "Registrar lo que pidió");
+    await esperar();
+    expect(existencia).toHaveBeenCalledWith({
+      pedidoId: "pd",
+      origen: "whatsapp",
+      avisadoEn: null,
+      nota: "Que me manden ya lo de existencia",
+    });
   });
 });
 

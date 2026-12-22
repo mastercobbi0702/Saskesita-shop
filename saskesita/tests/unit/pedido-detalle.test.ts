@@ -501,6 +501,20 @@ describe("resumenBitacora · plazo nuevo de una preventa (B5 T8)", () => {
       `Sin pena (el saldo se transfirió a tiempo): se le ofreció devolver ${pesos(1000)} de lo adelantado · Nota: Transferencia del 2026-12-10`,
     );
   });
+
+  // B7-quater T1 ([3]; 0049): sin nada retenido que devolver (regla «saldo a favor») ya no es «Sin pena».
+  it("SALDO_A_TIEMPO_PREVENTA dice que el saldo llegó a tiempo y cuánto se le ofreció devolver de él", () => {
+    expect(
+      resumenBitacora({
+        ...e,
+        accion: "SALDO_A_TIEMPO_PREVENTA",
+        datos_antes: { tardio: true },
+        datos_despues: { causa: "saldo_a_tiempo", nota: "Transferencia del 2026-12-10", monto: 500 },
+      }),
+    ).toBe(
+      `El saldo se transfirió a tiempo: se le ofreció devolver ${pesos(500)} de lo que transfirió · Nota: Transferencia del 2026-12-10`,
+    );
+  });
 });
 
 // B7-bis T5 (revisión; T&C 6.9): el saldo que cerró el vencimiento de la preventa. El detalle ofrece

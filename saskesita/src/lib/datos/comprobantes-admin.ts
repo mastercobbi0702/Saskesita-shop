@@ -280,20 +280,40 @@ export function preventaCaida(p: {
   );
 }
 
-/** B7-ter T1 (D-d): los pedidos de estas rondas que cumplen `preventaCaida` (como `pedidosConExistenciaFuera`). */
+/**
+ * B7-ter T1 (D-d): los pedidos de estas rondas que cumplen `preventaCaida` (como `pedidosConExistenciaFuera`).
+ * B7-quater T1 ([3]): con cada uno, si lo adelantado ya está en su saldo a favor (la regla «saldo a favor»: el
+ * sistema lo abonó al vencer con una compensación `no_liquidado` viva, el respaldo de
+ * `_regla_vencida_aplicada`, 0047). Así «Registrar el pago y compensar» no dice que también se le devuelve.
+ */
 export async function pedidosConPreventaCaida(
   sbServicio: SupabaseClient | null,
   pedidoIds: string[],
-): Promise<Set<string>> {
-  const caidos = new Set<string>();
+): Promise<Map<string, boolean>> {
+  const caidos = new Map<string, boolean>();
   if (!sbServicio || pedidoIds.length === 0) return caidos;
   const { data, error } = await sbServicio
     .from("pedidos")
-    .select("id, estado, pedido_items(es_preventa, cancelado_en, cancelacion_causa, saldo_monto)")
+    .select(
+      "id, estado, pedido_items(es_preventa, cancelado_en, cancelacion_causa, saldo_monto), compensaciones(causa, elegido_por, estado)",
+    )
     .in("id", [...new Set(pedidoIds)]);
   if (error || !data) return caidos;
-  for (const p of data as unknown as (Parameters<typeof preventaCaida>[0] & { id: string })[]) {
-    if (preventaCaida(p)) caidos.add(p.id);
+  type Fila = Parameters<typeof preventaCaida>[0] & {
+    id: string;
+    compensaciones: { causa: string; elegido_por: string | null; estado: string }[] | null;
+  };
+  for (const p of data as unknown as Fila[]) {
+    if (!preventaCaida(p)) continue;
+    caidos.set(
+      p.id,
+      (p.compensaciones ?? []).some(
+        (k) =>
+          k.causa === "no_liquidado" &&
+          k.elegido_por === "sistema" &&
+          !["propuesta", "cancelada", "sin_efecto"].includes(k.estado),
+      ),
+    );
   }
   return caidos;
 }

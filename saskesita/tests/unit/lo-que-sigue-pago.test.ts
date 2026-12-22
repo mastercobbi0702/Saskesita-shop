@@ -718,3 +718,55 @@ describe("«Mi pedido» · contra entrega cancelada por plazo (B7 T9, T&C 5.5)",
     expect(h).not.toContain("Si se te pasó");
   });
 });
+
+/**
+ * B7-quater T1 ([2]; D-d, T&C 6.9): el panel adjuntó el saldo de una preventa que ya se canceló por no
+ * liquidarse, en un mixto que sigue vivo con lo de existencia. `_pago_vigente` devuelve ese saldo con su
+ * ronda en revisión, pero ya no se debe: «Mi pedido» dice lo mismo que el correo `comprobante_recibido`
+ * (saldoDePreventaCaida de pago.ts), sin «tu pedido ya no vence» ni «Avísale a la tienda por WhatsApp que
+ * ya lo subiste» (lo subió la tienda).
+ */
+describe("«Mi pedido» · el saldo de una preventa caída que adjuntó la tienda, en revisión (B7-quater T1, D-d)", () => {
+  const SUBIDO = "2026-12-20T18:00:00Z";
+  const existencia = base.renglones[0];
+  const preventaCaida = {
+    ...existencia, id: "r2", producto_nombre: "Figura Preventa", precio_unitario: 1000, es_preventa: true,
+    anticipo_monto: 500, saldo_monto: 500, cancelado_en: "2026-12-19T06:00:00Z", cancelacion_causa: "no_liquidado" as const,
+  };
+  const enRevision = pago(3, {
+    concepto: "saldo", monto: 500, vence_en: VENCIO, puede_subir: false, motivo_no_subir: null,
+    ronda: [{ id: null, subido_en: SUBIDO, estado: "en_revision", propio: false }], rondas_previas: [],
+  });
+  const mixto = (renglones: MiPedido["renglones"]) =>
+    html({ estado: "enviado", paso: "enviado", tipo: "mixto", renglones, pago: enRevision });
+  const correoDelSaldo = () =>
+    PLANTILLAS.comprobante_recibido(
+      renderCompleto({
+        tipo: "comprobante_recibido",
+        pago: { ...renderCompleto().pago!, concepto: "saldo" },
+        pedido: { ...renderCompleto().pedido!, estado: "enviado" },
+        renglones: [
+          { ...renderCompleto().renglones[0], es_preventa: false },
+          { ...renderCompleto().renglones[0], es_preventa: true, cancelado_en: "2026-12-19T06:00:00Z",
+            cancelacion_causa: "no_liquidado", saldo_monto: 500 },
+        ],
+      }),
+      "https://saskesitashop.com.mx",
+    );
+
+  it("dice lo mismo que el correo: ni «tu pedido ya no vence» ni el botón de avisar por WhatsApp", () => {
+    const h = mixto([existencia, preventaCaida]);
+    const c = correoDelSaldo();
+    expect(c.parrafos[0], "el correo es el del saldo caído").toMatch(/^Tu preventa ya se canceló/);
+    for (const p of c.parrafos) expect(h).toContain(p);
+    expect(h).not.toContain("ya no vence");
+    expect(h).not.toContain("Avísale a la tienda por WhatsApp que ya lo subiste");
+  });
+
+  it("con la preventa viva (saldo por pagar) sigue siendo la revisión de siempre", () => {
+    const h = mixto([existencia, { ...preventaCaida, cancelado_en: null, cancelacion_causa: null }]);
+    expect(h).toContain("tu pedido ya no vence");
+    expect(h).toContain("Avísale a la tienda por WhatsApp que ya lo subiste");
+    expect(h).not.toContain("Tu preventa ya se canceló");
+  });
+});

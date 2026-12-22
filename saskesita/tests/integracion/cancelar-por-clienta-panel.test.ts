@@ -40,7 +40,7 @@ describe.skipIf(!HAY_DB)("cancelar_por_clienta_panel (0036 §E5)", () => {
   async function registrar(
     quien: UsuarioPrueba,
     p: PedidoPrueba,
-    o: { origen?: string; avisado?: string; tel?: boolean; nota?: string; ids?: string[] | null } = {},
+    o: { origen?: string; avisado?: string | null; tel?: boolean; nota?: string; ids?: string[] | null } = {},
   ) {
     // B6 T10 (2): el aviso no puede ser anterior a la compra; aquí se avisa «hace horas» de una compra
     // de hace un mes.
@@ -48,7 +48,8 @@ describe.skipIf(!HAY_DB)("cancelar_por_clienta_panel (0036 §E5)", () => {
     return quien.sb.rpc("cancelar_por_clienta_panel", {
       p_pedido_id: p.id,
       p_origen: o.origen ?? "whatsapp",
-      p_avisado_en: o.avisado ?? hace(2),
+      // B7-quater T1 ([7]): `avisado: null` es «Cuándo avisó» vacío (lo pone la base).
+      p_avisado_en: o.avisado === undefined ? hace(2) : (o.avisado as string),
       p_telefono_coincide: o.tel ?? true,
       p_nota: o.nota ?? "Me escribió: «ya no la quiero, cancélenla»",
       p_item_ids: o.ids ?? null,
@@ -77,6 +78,24 @@ describe.skipIf(!HAY_DB)("cancelar_por_clienta_panel (0036 §E5)", () => {
       registrado_por: auxiliar.userId,
     });
     expect(new Date(c.constancia!.fecha as string).toISOString()).toBe(avisado);
+  });
+
+  // B7-quater T1 ([7]): «Cuándo avisó (vacío = ahora)» llega nulo: la hora la pone la BASE (now()), no el
+  // reloj de la computadora de la dueña, que adelantado daba AVISO_FUTURO.
+  it("sin «Cuándo avisó» (nulo) cuenta desde ahora, con el reloj de la base", async () => {
+    const p = await pedir([{ precio: 500 }]);
+    await pagar(jefa, p.pagoId);
+    const [{ antes }] = await sql<{ antes: Date }>("select now() as antes");
+    expect(datos<{ ok: boolean }>(await registrar(auxiliar, p, { avisado: null }))).toMatchObject({ ok: true });
+    const [{ despues }] = await sql<{ despues: Date }>("select now() as despues");
+
+    const ped = await pedidoDe(p.id);
+    expect(ped.estado).toBe("cancelado");
+    const cancelado = new Date(ped.cancelado_en!).getTime();
+    expect(cancelado).toBeGreaterThanOrEqual(antes.getTime());
+    expect(cancelado).toBeLessThanOrEqual(despues.getTime());
+    const [c] = await compensacionesDe(p.id);
+    expect(new Date(c.constancia!.fecha as string).getTime()).toBe(cancelado);
   });
 
   it("aviso futuro → AVISO_FUTURO", async () => {

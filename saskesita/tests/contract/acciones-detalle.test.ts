@@ -3,7 +3,7 @@
  * constancia, «la clienta canceló», llegada por renglón, cancelar preventa, lo
  * de existencia, corregir correo y marcar un aviso como rebotado.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 const m = vi.hoisted(() => ({
@@ -178,22 +178,14 @@ describe("cancelarSoloPreventaAction", () => {
 });
 
 /**
- * B7-ter T2 ([6] y [7]): «vacía = hoy» lo pone el SERVIDOR con su reloj y la fecha de la tienda
- * (America/Mexico_City), no el navegador: con el reloj de la computadora adelantado (o en otra zona)
- * justo después de la medianoche de la tienda, la base veía la fecha como futura y respondía «Falta la
- * constancia». El panel manda la cadena vacía; una fecha escrita pasa tal cual.
+ * B7-quater T1 ([7] y [8]): «vacía = hoy» y «vacío = ahora» los pone la BASE (`v_hoy` de la tienda y
+ * `now()`), no el navegador ni el servidor de Next: con el campo vacío la acción manda nulo. Así no
+ * queda la ventana de los relojes (el de la computadora de la dueña adelantado, o el del servidor de
+ * Next unos segundos delante del de la base justo después de la medianoche de la tienda), en la que la
+ * base veía la fecha o la hora como futura. Una fecha o una hora escrita pasa tal cual.
  */
-describe("la fecha vacía de la constancia y de la transferencia es hoy en la tienda, con el reloj del servidor", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    // 01:43 del 21 en UTC = 19:43 del 20 en la tienda.
-    vi.setSystemTime(new Date("2026-12-21T01:43:00Z"));
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("cancelarPedidoAction: constancia con la fecha vacía → hoy en la tienda; escrita, tal cual", async () => {
+describe("la fecha y la hora vacías las pone la base: la acción manda nulo", () => {
+  it("cancelarPedidoAction: constancia con la fecha vacía → nula; escrita, tal cual", async () => {
     const sb = clienteFalso();
     m.createClient.mockResolvedValue(sb);
     const constancia = { medio: "whatsapp" as const, fecha: "", telefono_coincide: true, nota: "Prefiero saldo a favor" };
@@ -207,7 +199,7 @@ describe("la fecha vacía de la constancia y de la transferencia es hoy en la ti
     expect(sb.rpc).toHaveBeenNthCalledWith(
       1,
       "cancelar_pedido_panel",
-      expect.objectContaining({ p_constancia: { ...constancia, fecha: "2026-12-20" } }),
+      expect.objectContaining({ p_constancia: { ...constancia, fecha: null } }),
     );
     expect(sb.rpc).toHaveBeenNthCalledWith(
       2,
@@ -218,7 +210,7 @@ describe("la fecha vacía de la constancia y de la transferencia es hoy en la ti
     expect(constancia.fecha).toBe("");
   });
 
-  it("cancelarSoloPreventaAction: la fecha de la transferencia vacía → hoy en la tienda; escrita, tal cual", async () => {
+  it("cancelarSoloPreventaAction: la fecha de la transferencia vacía → nula; escrita, tal cual", async () => {
     const sb = clienteFalso();
     m.createClient.mockResolvedValue(sb);
     const base = { pedidoId: PEDIDO, origen: "whatsapp" as const, avisadoEn: AVISADO, telefonoCoincide: true, nota: "Ya no quiero la preventa" };
@@ -227,13 +219,30 @@ describe("la fecha vacía de la constancia y de la transferencia es hoy en la ti
     expect(sb.rpc).toHaveBeenNthCalledWith(
       1,
       "cancelar_solo_preventa_panel",
-      expect.objectContaining({ p_monto_recibido: 50, p_fecha_transferencia: "2026-12-20" }),
+      expect.objectContaining({ p_monto_recibido: 50, p_fecha_transferencia: null }),
     );
     expect(sb.rpc).toHaveBeenNthCalledWith(
       2,
       "cancelar_solo_preventa_panel",
       expect.objectContaining({ p_fecha_transferencia: "2026-12-18" }),
     );
+  });
+
+  it("«Cuándo avisó» y «Cuándo lo pidió» vacíos → p_avisado_en nulo; escritos, tal cual", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    const clienta = { pedidoId: PEDIDO, origen: "whatsapp" as const, telefonoCoincide: true, nota: "Escribió que ya no lo quiere" };
+    await registrarCancelacionClientaAction({ ...clienta, avisadoEn: null, itemIds: null });
+    await cancelarSoloPreventaAction({ ...clienta, avisadoEn: null });
+    await registrarPedidoExistenciaAction({ pedidoId: PEDIDO, origen: "correo", avisadoEn: null, nota: "Lo pidió por correo" });
+    await registrarCancelacionClientaAction({ ...clienta, avisadoEn: AVISADO, itemIds: null });
+    const enviados = sb.rpc.mock.calls.map(([fn, args]) => [fn, (args as { p_avisado_en?: unknown }).p_avisado_en]);
+    expect(enviados).toEqual([
+      ["cancelar_por_clienta_panel", null],
+      ["cancelar_solo_preventa_panel", null],
+      ["enviar_existencia_mixto", null],
+      ["cancelar_por_clienta_panel", AVISADO],
+    ]);
   });
 });
 

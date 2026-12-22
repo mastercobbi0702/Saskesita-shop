@@ -8,7 +8,9 @@
  * saldo (§10 caso 28). Sin reversa, el pago se reabre como tardío (A.5).
  * Se SALTA sin Supabase local.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { admin, crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { conComprobante, enTransaccion, rpcComoPersonal, rpcServidor } from "../helpers/pedido-confiable";
@@ -35,6 +37,34 @@ import { PLANTILLAS } from "@/lib/avisos/plantillas";
 import type { Render } from "@/lib/avisos/plantillas/componer";
 import { cargarExtrasPedido } from "@/lib/datos/pedido-detalle-admin";
 import { violacionesInvariantes } from "../helpers/invariantes";
+import { LoQueSigue } from "@/components/pedido/LoQueSigue";
+import { SALDO_CAIDO_EN_REVISION } from "@/lib/mi-pedido/reglas";
+import type { MiPedido } from "@/lib/mi-pedido/tipos";
+
+// B7-quater T1 ([2] y [3]): «Mi pedido» se pinta con lo que devuelve mi_pedido (HTML estático; las piezas
+// de cliente, con sus acciones simuladas, como en tests/unit/lo-que-sigue-pago.test.ts).
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
+vi.mock("@/lib/datos/acciones-mi-pedido", () => ({
+  prepararSubidaAction: vi.fn(),
+  confirmarSubidaAction: vi.fn(),
+  pedirCodigoConfirmacionAction: vi.fn(),
+  elegirCompensacionAction: vi.fn(),
+  reclamarCreditoAction: vi.fn(),
+  solicitarCodigoCancelacionAction: vi.fn(),
+  cancelarCompraAction: vi.fn(),
+  solicitarDevolucionAction: vi.fn(),
+  confirmarRecibidoAction: vi.fn(),
+  pedirEnvioExistenciaAction: vi.fn(),
+}));
+vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/datos/acciones-pedido", () => ({ iniciarPagoMercadoPagoAction: vi.fn() }));
+
+/** «Lo que sigue» de «Mi pedido» por su enlace, con lo que devuelve mi_pedido. */
+async function miPedidoHtml(p: PedidoPreventa): Promise<{ mi: MiPedido; html: string }> {
+  const mi = (await rpcServidor<MiPedido | null>("mi_pedido", { p_numero: p.numero, p_token: p.token, p_auth_uid: null }))!;
+  const ctx = { activo: true, whatsapp: "+52 744 000 1234", graciaDias: 3, haySesion: false };
+  return { mi, html: renderToStaticMarkup(createElement(LoQueSigue, { mi, ctx })) };
+}
 
 const HAY_DB = credencialesPresentes();
 const MIXTO: RenglonPrueba[] = [{ precio: 300 }, { precio: 1000, preventa: true, stock: 1 }];
@@ -219,6 +249,20 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
         "select datos_despues as d from public.auditoria_pedidos where tabla = 'pagos' and registro_id = $1 and accion = 'SIN_PENA_PREVENTA'",
         [pago],
       );
+    /** B7-quater T1 ([3]): el saldo llegó a tiempo y no había nada retenido que devolver (regla «saldo a favor»). */
+    const saldoATiempo = async (pago: string) =>
+      sql<{ d: Fila }>(
+        "select datos_despues as d from public.auditoria_pedidos where tabla = 'pagos' and registro_id = $1 and accion = 'SALDO_A_TIEMPO_PREVENTA'",
+        [pago],
+      );
+    /** El correo «Elige cómo recibir tu dinero» de esa compensación, como lo arma el trabajador. */
+    const correoOfrecida = async (comp: string) => {
+      const [f] = await sql<{ render: Render }>(
+        "select public._render_aviso(a) as render from public.avisos a where a.clave_idem = $1",
+        [`comp_of:${comp}`],
+      );
+      return PLANTILLAS.compensacion_ofrecida(f.render, "https://saskesitashop.com.mx");
+    };
 
     const rechazarRonda = async (pago: string) =>
       datos<Fila>(
@@ -266,15 +310,43 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
       expect(PLANTILLAS.comprobante_recibido(recibido.render, "https://saskesitashop.com.mx").parrafos.join(" ")).toBe(
         "Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Revisamos tu comprobante y, si tu transferencia nos llegó, te devolvemos ese dinero. Te avisamos por correo en cuanto lo revisemos.",
       );
+      // B7-quater T1 ([2]): «Mi pedido» dice lo mismo que ese correo: ni «tu pedido ya no vence» ni «Avísale a
+      // la tienda por WhatsApp que ya lo subiste» (lo subió la tienda).
+      const enRevision = await miPedidoHtml(x.p);
+      expect(enRevision.mi.pago, "mi_pedido trae el saldo en revisión").toMatchObject({ concepto: "saldo" });
+      expect(enRevision.mi.pago?.ronda).toHaveLength(1);
+      for (const t of SALDO_CAIDO_EN_REVISION) expect(enRevision.html).toContain(t);
+      expect(enRevision.html).not.toContain("ya no vence");
+      expect(enRevision.html).not.toContain("Avísale a la tienda por WhatsApp que ya lo subiste");
+      expect(enRevision.mi.pago, "ella ya no sube ni reemplaza comprobantes de ese saldo").toMatchObject({
+        puede_subir: false,
+        puede_reemplazar: false,
+      });
       // «✓ Aprobar» surtiría una preventa que ya no está en el pedido.
       expect(codigoDe(await compensar(x.pago, fechaCentro(-2), "surtir"))).toBe("PEDIDO_ESTADO_NO_VALIDABLE");
 
       const r = datos<Fila>(await compensar(x.pago, fechaCentro(-2)));
 
       expect(r).toMatchObject({ ok: true, causa: "no_liquidado", sin_pena: true });
+      // B7-quater T1 ([3]): la caja «Cancelamos tu preventa» ya no dice «porque no recibimos tu saldo… antes
+      // del …»: la dueña registró que sí entró a tiempo.
+      const aTiempo = await miPedidoHtml(x.p);
+      expect(aTiempo.mi.preventa_vencida).toMatchObject({ regla: "sin_pena" });
+      expect(aTiempo.mi.compensaciones.find((c) => c.id === r.compensacion_id)).toMatchObject({ saldo_a_tiempo: true });
+      expect(aTiempo.html).toContain("Revisamos tu comprobante: tu saldo nos llegó a tiempo.");
+      expect(aTiempo.html).toContain(
+        "No aplicamos la pena de tu preventa (cláusula 6.9): te devolvemos todo lo que adelantaste por ella.",
+      );
+      expect(aTiempo.html).not.toContain("porque no recibimos tu saldo");
+      expect(await saldoATiempo(x.pago), "con lo retenido devuelto es SIN_PENA_PREVENTA").toEqual([]);
       const comps = (await compensacionesDe(x.p.id)).filter((c) => c.causa === "no_liquidado");
       expect(comps, "anticipo 500 + saldo 500, en una sola").toEqual([
-        expect.objectContaining({ id: r.compensacion_id, monto_de_pago: 1000, estado: "esperando_eleccion" }),
+        expect.objectContaining({
+          id: r.compensacion_id,
+          monto_de_pago: 1000,
+          estado: "esperando_eleccion",
+          nota: "Sin pena (cláusula 6.9): la transferencia del saldo fue a tiempo",
+        }),
       ]);
       expect(await ofrecida(x.p.id, r.compensacion_id as string)).toMatchObject({ sin_pena: true });
       expect(await sinPena(x.pago)).toEqual([{ d: expect.objectContaining({ causa: "saldo_a_tiempo", monto: 1000 }) }]);
@@ -302,28 +374,46 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
       expect(await bolsaNegativa(x.p.id), "I7: la bolsa no queda negativa").toBe(false);
     });
 
-    it("con la regla «saldo a favor» y a tiempo: el saldo transferido se devuelve o se abona (lo adelantado ya se abonó)", async () => {
+    // B7-quater T1 ([3]): con «saldo a favor» no hubo pena ni nada retenido que devolver: lo adelantado ya
+    // está en su saldo a favor y solo se devuelve el saldo. Antes decía «sin pena» (correo, bitácora, «Mi
+    // pedido»): «No aplicamos la pena de tu preventa… te devolvemos todo lo que adelantaste por ella».
+    it("con la regla «saldo a favor» y a tiempo: solo se devuelve el saldo; no dice «sin pena» y lo adelantado sigue en su saldo a favor", async () => {
       const x = await mixtoVencido("enviado", false);
 
       expect((await adjuntar(x.pago, fechaCentro(-2))).pena).toEqual({ ok: true, revertida: false, resultado: "tardio" });
       const r = datos<Fila>(await compensar(x.pago, fechaCentro(-2)));
 
-      expect(r).toMatchObject({ ok: true, causa: "no_liquidado", sin_pena: true });
+      expect(r).toMatchObject({ ok: true, causa: "no_liquidado", sin_pena: false });
       expect((await compensacionesDe(x.p.id)).find((c) => c.id === r.compensacion_id)).toMatchObject({
         monto_de_pago: 500,
         opciones: ["reembolso", "credito"],
         estado: "esperando_eleccion",
+        // La nota que ve la dueña en Reembolsos tampoco dice «Sin pena».
+        nota: "El saldo se transfirió a tiempo: se le devuelve lo que transfirió; lo adelantado ya está en su saldo a favor.",
       });
-      // A tiempo: «sin pena» en la bitácora y en «Mi pedido» (si no, diría que lo adelantado está en su
-      // saldo a favor con el monto de esta compensación).
-      expect(await sinPena(x.pago)).toEqual([{ d: expect.objectContaining({ causa: "saldo_a_tiempo", monto: 500 }) }]);
-      const mi = await rpcServidor<{ preventa_vencida: Fila | null }>("mi_pedido", {
-        p_numero: x.p.numero,
-        p_token: x.p.token,
-        p_auth_uid: null,
+      expect(await ofrecida(x.p.id, r.compensacion_id as string)).toEqual({
+        compensacion_id: r.compensacion_id,
+        saldo_a_tiempo: true,
+        adelantado_en_saldo: true,
       });
-      expect(mi?.preventa_vencida).toMatchObject({ regla: "sin_pena" });
+      expect((await correoOfrecida(r.compensacion_id as string)).parrafos[0]).toBe(
+        "Te devolvemos el saldo que nos transferiste; lo que adelantaste ya está en tu saldo a favor.",
+      );
+      expect(await sinPena(x.pago), "no hubo pena").toEqual([]);
+      expect(await saldoATiempo(x.pago)).toEqual([
+        { d: expect.objectContaining({ causa: "saldo_a_tiempo", monto: 500, compensacion_id: r.compensacion_id }) },
+      ]);
+      const { mi, html } = await miPedidoHtml(x.p);
+      expect(mi.preventa_vencida).toMatchObject({ regla: "saldo_a_favor" });
+      // La del vencimiento (la emitió el sistema) va primero; la del saldo es la que llegó a tiempo.
+      expect(mi.compensaciones.filter((c) => c.causa === "no_liquidado").map((c) => c.saldo_a_tiempo)).toEqual([false, true]);
+      expect(html).toContain("Revisamos tu comprobante: tu saldo nos llegó a tiempo.");
+      expect(html).toContain("Te devolvemos el saldo que nos transferiste; lo que adelantaste ya está en tu saldo a favor.");
+      expect(html).not.toContain("porque no recibimos tu saldo");
+      expect(html).not.toContain("No aplicamos la pena");
+      expect(html, "ya lo revisó la dueña: no ofrece el plazo nuevo").not.toContain("te damos un plazo nuevo");
       expect(await bolsaNegativa(x.p.id), "I7: la bolsa no queda negativa").toBe(false);
+      expect(await invariantesDe(x.p.numero)).toEqual([]);
     });
 
     // Revisión de B7-ter T1 (1): rechazar el comprobante del saldo reabierto NO es el de un pedido abierto.

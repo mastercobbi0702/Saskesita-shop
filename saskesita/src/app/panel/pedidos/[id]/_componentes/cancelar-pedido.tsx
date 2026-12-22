@@ -65,13 +65,6 @@ const PREVENTA_POR_VOLVER =
 const SOLO_PREVENTA_TRAS_REVISAR = `Lo de existencia ya salió: si la clienta pidió cancelar solo la preventa, revisa primero ese comprobante y luego usa «${SOLO_PREVENTA}».`;
 const SOLO_PREVENTA_LA_ADMINISTRADORA = `Lo de existencia ya salió: si la clienta pidió cancelar solo la preventa, la administradora lo registra aquí con «${SOLO_PREVENTA}» y lo que llegó del saldo.`;
 
-/** «AAAA-MM-DDThh:mm» de este minuto en la hora del navegador (para un `datetime-local`). */
-export function ahoraLocal(): string {
-  const d = new Date();
-  d.setSeconds(0, 0);
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
-
 /**
  * Cancelar desde el panel (spec §8.4, A.2 y A.5 COH-21).
  * - «Cancelar pedido»: causa cerrada (B4 T3), nota interna opcional y, con
@@ -251,7 +244,7 @@ export function CancelarPedido({
     const constancia: Constancia | null = pideNota
       ? {
           medio,
-          // B7-ter T2 ([6]): vacía se manda vacía; «hoy» en la tienda lo pone el servidor.
+          // B7-quater T1 ([8]): vacía se manda vacía (la acción la manda nula); «hoy» en la tienda lo pone la base.
           fecha,
           telefono_coincide: coincide,
           nota: nota.trim(),
@@ -288,7 +281,8 @@ export function CancelarPedido({
         registrarCancelacionClientaAction({
           pedidoId,
           origen: medio,
-          avisadoEn: new Date(fechaHora || ahoraLocal()).toISOString(),
+          // B7-quater T1 ([7]): vacío = ahora lo pone la base (now()), no el reloj de la computadora.
+          avisadoEn: fechaHora ? new Date(fechaHora).toISOString() : null,
           telefonoCoincide: coincide,
           nota,
           itemIds: soloPreventa ? preventaIds : null,
@@ -316,13 +310,14 @@ export function CancelarPedido({
         cancelarSoloPreventaAction({
           pedidoId,
           origen: medio,
-          avisadoEn: new Date(fechaHora || ahoraLocal()).toISOString(),
+          // B7-quater T1 ([7]): vacío = ahora lo pone la base (now()), no el reloj de la computadora.
+          avisadoEn: fechaHora ? new Date(fechaHora).toISOString() : null,
           telefonoCoincide: coincide,
           nota,
           recibido: conComprobante
             ? {
                 monto,
-                fechaTransferencia, // vacía = hoy: la pone el servidor (B7-ter T2, [6])
+                fechaTransferencia, // vacía = hoy: la pone la base (B7-quater T1, [8])
                 referencia: referenciaSaldo.trim() || undefined,
               }
             : null,

@@ -235,6 +235,30 @@ describe.skipIf(!HAY_DB)("3d · mixto con la preventa atrasada (0036 §D9)", () 
     expect(b.datos).toMatchObject({ origen: "whatsapp", pago_id: r.pago_id });
   });
 
+  // B7-quater T1 ([7]): «Cuándo lo pidió (vacío = ahora)» llega nulo: la hora la pone la BASE (now()), no
+  // el reloj de la computadora de la dueña, que adelantado daba AVISO_FUTURO.
+  it("panel: sin «Cuándo lo pidió» (nulo) la hora es ahora, con el reloj de la base", async () => {
+    const p = await mixto();
+    const [{ antes }] = await sql<{ antes: Date }>("select now() as antes");
+    const r = datos<Fila>(
+      await auxiliar.sb.rpc("enviar_existencia_mixto", {
+        p_pedido_id: p.id,
+        p_origen: "correo",
+        p_avisado_en: null as unknown as string,
+        p_nota: "Pidió por correo que se le mande ya",
+      }),
+    );
+    const [{ despues }] = await sql<{ despues: Date }>("select now() as despues");
+    expect(r).toMatchObject({ ok: true });
+    const [b] = await sql<{ avisado: Date }>(
+      `select (datos_despues->>'avisado_en')::timestamptz as avisado from public.auditoria_pedidos
+        where registro_id = $1 and accion = 'PEDIR_ENVIO_EXISTENCIA'`,
+      [p.id],
+    );
+    expect(b.avisado.getTime()).toBeGreaterThanOrEqual(antes.getTime());
+    expect(b.avisado.getTime()).toBeLessThanOrEqual(despues.getTime());
+  });
+
   // Residual 3c·10 (H1 del preflight): el cargo y el saldo no deben convivir, porque
   // _pago_vigente solo muestra uno y el cargo quedaría escondido o huérfano.
   it("preventa ya lista (legado) con saldo pendiente: MIXTO_NO_ATRASADO y no nace cargo", async () => {

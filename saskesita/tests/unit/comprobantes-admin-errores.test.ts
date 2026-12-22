@@ -161,9 +161,33 @@ describe("preventaCaida", () => {
 
   it("pedidosConPreventaCaida lee el saldo de cada renglón", async () => {
     const { sb, llamadas } = clienteEnCola([
-      { data: [{ id: "a", estado: "enviado", pedido_items: [existencia, pagada, caida] }], error: null },
+      { data: [{ id: "a", estado: "enviado", pedido_items: [existencia, pagada, caida], compensaciones: [] }], error: null },
     ]);
-    expect([...(await pedidosConPreventaCaida(sb, ["a"]))]).toEqual(["a"]);
+    expect([...(await pedidosConPreventaCaida(sb, ["a"])).keys()]).toEqual(["a"]);
     expect(llamadas.find((l) => l.metodo === "select")?.args[0]).toContain("saldo_monto");
+  });
+
+  // B7-quater T1 ([3]): con la regla «saldo a favor» el sistema ya abonó lo adelantado (compensación
+  // no_liquidado viva que emitió el sistema, el respaldo de _regla_vencida_aplicada): la tarjeta lo dice.
+  it("pedidosConPreventaCaida dice si lo adelantado ya está en su saldo a favor (lo abonó el sistema)", async () => {
+    const sistema = { causa: "no_liquidado", elegido_por: "sistema", estado: "credito_emitido" };
+    const { sb, llamadas } = clienteEnCola([
+      {
+        data: [
+          { id: "a", estado: "enviado", pedido_items: [existencia, caida], compensaciones: [sistema] },
+          { id: "b", estado: "enviado", pedido_items: [existencia, caida], compensaciones: [{ ...sistema, estado: "cancelada" }] },
+          { id: "c", estado: "enviado", pedido_items: [existencia, caida], compensaciones: [{ ...sistema, elegido_por: "clienta" }] },
+          { id: "d", estado: "enviado", pedido_items: [existencia, caida], compensaciones: null },
+        ],
+        error: null,
+      },
+    ]);
+    expect(Object.fromEntries(await pedidosConPreventaCaida(sb, ["a", "b", "c", "d"]))).toEqual({
+      a: true,
+      b: false,
+      c: false,
+      d: false,
+    });
+    expect(llamadas.find((l) => l.metodo === "select")?.args[0]).toContain("compensaciones(causa, elegido_por, estado)");
   });
 });

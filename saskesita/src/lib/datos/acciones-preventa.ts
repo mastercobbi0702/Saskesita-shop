@@ -83,7 +83,8 @@ export async function cancelarPreventaAction(e: {
 export async function registrarPedidoExistenciaAction(e: {
   pedidoId: string;
   origen: MedioConstancia;
-  avisadoEn: string;
+  /** ISO; nulo = ahora: lo pone la base (B7-quater T1, [7]). */
+  avisadoEn: string | null;
   nota: string;
 }): Promise<ResultadoPanel> {
   await exigirMismoOrigen();
@@ -92,7 +93,7 @@ export async function registrarPedidoExistenciaAction(e: {
     await supabase.rpc("enviar_existencia_mixto", {
       p_pedido_id: e.pedidoId,
       p_origen: e.origen,
-      p_avisado_en: e.avisadoEn,
+      p_avisado_en: e.avisadoEn ?? (null as unknown as string),
       p_nota: e.nota.trim(),
     }),
   );

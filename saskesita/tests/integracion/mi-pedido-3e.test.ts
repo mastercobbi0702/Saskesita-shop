@@ -34,6 +34,8 @@ const CLAVES_COMP = [
   "transferido_en",
   // B6 T10 (9; 0049): cómo se le devolvió («Te entregamos tu bonificación…» en efectivo).
   "medio_devolucion",
+  // B7-quater T1 ([3]; 0049): la que devuelve el saldo de una preventa caída que llegó a tiempo.
+  "saldo_a_tiempo",
 ].sort();
 
 interface CompMiPedido {
@@ -113,7 +115,7 @@ describe.skipIf(!HAY_DB)("mi_pedido · compensaciones y cancelar (0036 §E12)", 
     });
   });
 
-  it("pagado y cancelado: la revocación sale con sus 14 claves; pide código por enlace y no por sesión", async () => {
+  it("pagado y cancelado: la revocación sale con sus 16 claves; pide código por enlace y no por sesión", async () => {
     const u = await crearUsuario();
     const p = await pedir([{ precio: 400 }], { clienta: u });
     await pagar(jefa, p.pagoId);

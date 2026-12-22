@@ -38,6 +38,8 @@ const PROPIAS = [
   "public.disparar_avisos()",
   // B7 T0 (2): el disparo de preventa de la 0039, que la 0049 redefine (en orden de id).
   "public._disparar_avisame_preventa(uuid)",
+  // B7-quater T1 ([7]): «Lo de existencia» del panel, de la 0036, que la 0049 redefine (vacío = ahora).
+  "public.enviar_existencia_mixto(uuid,text,timestamptz,text)",
 ];
 const DE_LA_0048 = "public.registrar_bonificacion_pedido(uuid,text,numeric,timestamptz,text,uuid[])";
 /** B7-ter T1 (1): la regla aplicada de la preventa vencida (0047 §9). */

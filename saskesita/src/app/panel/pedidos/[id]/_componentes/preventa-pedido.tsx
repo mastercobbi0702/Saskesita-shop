@@ -16,7 +16,6 @@ import {
 import type { RenglonDetalle, ResumenPreventa } from "@/lib/datos/pedido-detalle-admin";
 import { PAQUETERIAS } from "@/lib/envios";
 import type { EstadoPedido, Paqueteria } from "@/types/database";
-import { ahoraLocal } from "./cancelar-pedido";
 
 // Los cuatro valores de pedido_items.cancelacion_causa (mapa §3.1.1).
 const CAUSA: Record<string, string> = {
@@ -377,7 +376,8 @@ export function PreventaPedido({
                     registrarPedidoExistenciaAction({
                       pedidoId,
                       origen: medio,
-                      avisadoEn: new Date(cuando || ahoraLocal()).toISOString(),
+                      // B7-quater T1 ([7]): vacío = ahora lo pone la base (now()).
+                      avisadoEn: cuando ? new Date(cuando).toISOString() : null,
                       nota,
                     }),
                   );

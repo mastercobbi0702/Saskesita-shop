@@ -136,3 +136,38 @@ export function elegirCierraReactivar(
     !haVencido(cancelacion.tardio_hasta, ahora)
   );
 }
+
+/**
+ * B7-quater T1 ([2]; D-d, T&C 6.9): ¿es el saldo de una preventa que ya se canceló por no liquidarse,
+ * con el pedido vivo (un mixto que siguió con lo de existencia)? El criterio de `_preventa_caida`
+ * (0047): algún renglón de preventa `no_liquidado` y ninguna preventa viva con saldo por pagar. El
+ * panel adjunta ese saldo para registrarlo y devolverlo: ya no se debe. Lo usan el correo
+ * `comprobante_recibido` (pago.ts, revisión 2 de B7-ter T1) y «Mi pedido» (LoQueSigue).
+ */
+export function esSaldoDePreventaCaida(
+  concepto: string | null | undefined,
+  estadoPedido: string | null | undefined,
+  renglones: readonly {
+    es_preventa: boolean;
+    cancelado_en: string | null;
+    cancelacion_causa: string | null;
+    saldo_monto: number | string | null;
+  }[],
+): boolean {
+  if (concepto !== "saldo" || !estadoPedido || estadoPedido === "cancelado") return false;
+  const preventas = renglones.filter((x) => x.es_preventa);
+  return (
+    preventas.some((x) => x.cancelacion_causa === "no_liquidado") &&
+    !preventas.some((x) => !x.cancelado_en && Number(x.saldo_monto ?? 0) > 0)
+  );
+}
+
+/**
+ * Revisión 2 de B7-ter T1 (D-d): lo que dicen el correo `comprobante_recibido` y, desde B7-quater T1
+ * ([2]), «Mi pedido» del saldo de una preventa caída en revisión: ni «tu pedido ya no vence» ni que
+ * suba otro (lo subió la tienda).
+ */
+export const SALDO_CAIDO_EN_REVISION = [
+  "Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Revisamos tu comprobante y, si tu transferencia nos llegó, te devolvemos ese dinero.",
+  "Te avisamos por correo en cuanto lo revisemos.",
+] as const;
