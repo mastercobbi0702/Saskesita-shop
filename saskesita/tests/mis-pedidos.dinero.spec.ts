@@ -6,7 +6,7 @@
  *  - F5/6 · el número de un pedido ajeno tecleado en la dirección da la página 404;
  *  - F5/8 · con más de 20 pedidos, «Siguiente →» y «← Anterior» recorren las páginas;
  *  - F11/4 · la clienta que se registra por la pantalla aparece en /panel/clientes con su número de
- *    pedidos.
+ *    pedidos, aunque haya otras más nuevas que la pasen a otra página.
  * Cada prueba crea sus cuentas y pedidos (MARCA) y entra con su propia IP (`nuevoContexto`). Los
  * estados de «en camino» se ponen por SQL, como hace pedido-cliente.dinero.spec.ts: aquí se prueba
  * lo que pinta la lista, no el camino del panel (eso lo cubren envios.dinero y detalle-pedido.dinero).
@@ -20,6 +20,9 @@ import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { consultaPg } from "./helpers/pedido-confiable";
 import { asegurarConfig, crearVariante, limpiarTodo, payloadPedido } from "./helpers/siembra";
+
+/** /panel/clientes: 25 por página (listarClientes, src/lib/datos/reportes-admin.ts). */
+const POR_PAGINA_CLIENTES = 25;
 
 /** Pesos como los pinta la tienda web (`pesos` de src/lib/formato), armado aquí. */
 const mxn = (n: number) =>
@@ -240,11 +243,25 @@ test.describe("E2E · «Mis pedidos» en Mi cuenta (B7-bis T3)", () => {
         expect(r.error).toBeNull();
       }
 
-      await page.goto("/panel/clientes");
-      await expect(page.getByRole("heading", { name: "Clientes", level: 1 })).toBeVisible();
-      // La más reciente va primero; con otras pruebas dando de alta cuentas, se busca su fila.
+      // B7-ter T3 ([11]): la lista va de la más nueva a la más vieja, 25 por página. Otras pruebas dan de
+      // alta cuentas a la par y empujan la suya a la página siguiente; aquí se dan de alta 26 después de
+      // ella para que siempre le pase. Su página se calcula con su lugar en la base, en el mismo intento.
+      await consultaPg(
+        `insert into public.clientes (nombre, email)
+         select 'Relleno ' || g, $1 || '-relleno-' || g || '@saskesita.test' from generate_series(1, 26) g`,
+        [MARCA],
+      );
       const fila = page.locator("tbody tr").filter({ hasText: correo });
-      await expect(fila).toHaveCount(1);
+      await expect(async () => {
+        const [{ antes }] = await consultaPg<{ antes: number }>(
+          `select count(*)::int as antes from public.clientes c, public.clientes yo
+            where yo.email = $1 and (c.creado_en, c.id) > (yo.creado_en, yo.id)`,
+          [correo],
+        );
+        await page.goto(`/panel/clientes?pagina=${Math.floor(antes / POR_PAGINA_CLIENTES)}`);
+        await expect(page.getByRole("heading", { name: "Clientes", level: 1 })).toBeVisible();
+        await expect(fila).toHaveCount(1, { timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
       await expect(fila.getByText(nombre, { exact: true })).toBeVisible();
       await expect(fila.locator("td").nth(3)).toHaveText("2");
       await expect(fila.getByText("Sin teléfono")).toBeVisible();

@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Reversa de 0048_postventa_dinero.sql (plan «antes de encender», B4).
 -- Restaura la definición que era vigente ANTES de la 0048 (copia literal, con
--- los permisos que tenía) de las 23 funciones que la 0048 redefine:
+-- los permisos que tenía) de las 24 funciones que la 0048 redefine:
 -- - ajustar_inventario (0005:328-350): con el recorte a 0 y search_path public.
 -- - cancelar_pedido (0034:565-637): cancelar en camino repone en seguida.
 -- - De la 0036: _bolsa (1183-1206) y _compensaciones_tope (1214-1252), sin lo
@@ -21,6 +21,8 @@
 --   B7-ter T1: anunciar_enlaces_pedidos_abiertos (4481-4515),
 --   marcar_devolucion_enviada (6979-7014) y marcar_compensacion_transferida
 --   (7814-7894), sin el límite de la fecha de la compra ni el conteo exacto.
+-- - De la 0037: _pedidos_escritura_directa (53-84; B7-ter T3), sin la guarda del
+--   saldo de preventa por liquidar.
 -- - De la 0046: _aplicar_eleccion (806-1018; B4-bis T16: el bloque del
 --   retraso vuelve a correr también al cambiar de reembolso a saldo a favor).
 -- - De la 0047: liberar_reservas_vencidas (278-458) y aprobar_revision
@@ -1587,6 +1589,40 @@ revoke all on function public.marcar_compensacion_transferida(uuid, text, text, 
   from public, anon, authenticated;
 grant execute on function public.marcar_compensacion_transferida(uuid, text, text, text, timestamptz, text, text)
   to authenticated;
+
+-- >>> _pedidos_escritura_directa · copia literal de 0037_pedido_confiable_cierre.sql:53-84 (B7-ter T3)
+create or replace function public._pedidos_escritura_directa()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_paso   text;
+begin
+  if current_user not in ('authenticated', 'anon') then
+    return new;
+  end if;
+  if (to_jsonb(new) - array['estado','paqueteria','guia_tracking'])
+     is distinct from (to_jsonb(old) - array['estado','paqueteria','guia_tracking']) then
+    raise exception 'TRANSICION_SOLO_POR_RPC';
+  end if;
+  if new.estado is distinct from old.estado then
+    v_paso := old.estado::text || '>' || new.estado::text;
+    if v_paso = any (array['pagado>en_preparacion', 'pagado>enviado', 'en_preparacion>enviado',
+                           'enviado>en_reparto', 'enviado>entregado', 'en_reparto>entregado']) then
+      return new;
+    end if;
+    if new.metodo_pago = 'contra_entrega'
+       and v_paso = any (array['pagado>entregado', 'en_preparacion>entregado']) then
+      return new;
+    end if;
+    raise exception 'TRANSICION_SOLO_POR_RPC';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._pedidos_escritura_directa() from public, anon, authenticated, service_role;
 
 -- >>> registrar_bonificacion · copia literal de 0036_pedido_confiable.sql:7999-8045
 create or replace function public.registrar_bonificacion(p_compensacion_id uuid, p_monto numeric, p_nota text)

@@ -98,12 +98,22 @@ export function tarjetaDe(page: Page, numero: string): Locator {
 }
 
 /**
+ * B7-ter T3: la tarjeta tiene que estar en la página antes de pulsar. Sin esto, si la página aún no la
+ * pintaba (un `goto` en un contexto de `nuevoContexto` no espera a `networkidle`), el «ya no está» del
+ * final se cumplía de entrada y el ayudante regresaba sin aprobar ni rechazar nada.
+ */
+async function tarjetaPintada(tarjeta: Locator): Promise<void> {
+  await expect(tarjeta, "la tarjeta del pedido está en la página").not.toHaveCount(0, { timeout: 30_000 });
+}
+
+/**
  * Aprueba con el monto que coincide; reintenta si el clic cae antes de hidratar.
  * Con `fecha` (AAAA-MM-DD) llena «Fecha de la transferencia», que la 0047 pide
  * para reactivar o compensar un tardío (B3 T7) y el panel para reactivar o
  * compensar (B3 T11): sin ella, «Confirmar aprobación» solo avisa.
  */
 export async function aprobarEnTarjeta(tarjeta: Locator, fecha?: string): Promise<void> {
+  await tarjetaPintada(tarjeta);
   await expect(async () => {
     if ((await tarjeta.count()) > 0) {
       const confirmar = tarjeta.getByRole("button", { name: "Confirmar aprobación" });
@@ -117,6 +127,7 @@ export async function aprobarEnTarjeta(tarjeta: Locator, fecha?: string): Promis
 }
 
 export async function rechazarEnTarjeta(tarjeta: Locator, motivo: string): Promise<void> {
+  await tarjetaPintada(tarjeta);
   await expect(async () => {
     if ((await tarjeta.count()) > 0) {
       const confirmar = tarjeta.getByRole("button", { name: "Confirmar rechazo" });

@@ -180,19 +180,40 @@ async function descartarPendientes(pedidoIds: string[]): Promise<void> {
   );
 }
 
+/** Desde 10 «Pedido nuevo» enviados en la última hora, tomar_avisos (0036) junta los que esperan en un solo correo. */
+const AGRUPA_DESDE = 10;
+
 /**
- * Antes de abrir la bandeja, lo que otras specs de la corrida dejaron esperando se descarta (como
+ * Antes de abrir la bandeja, TODO lo que espera y no es de los pedidos de esta prueba se descarta (como
  * `abrirBandeja` de postventa-correos): así no sale junto con lo de esta prueba ni la empuja a agrupar
- * los «Pedido nuevo» (tomar_avisos los junta en uno desde 10 enviados en una hora).
+ * los «Pedido nuevo». B7-ter T3 ([28]): sin filtrar por la MARCA, porque en la pasada con la tienda
+ * encendida cada proyecto corre en otro proceso con otra MARCA, y los pedidos de la clienta QA sembrada
+ * no la llevan. El proyecto `encendido` corre con `--workers 1`: nadie más espera su correo a la vez.
+ * Y si los «Pedido nuevo» que ya salieron en la última hora, más los de esta prueba, llegan al
+ * agrupado, falla aquí y lo dice, en lugar de agotar los 90 s esperando un correo que salió agrupado.
  */
 async function descartarAjenos(propios: string[]): Promise<void> {
   await consultaPg(
     `update public.avisos set descartado_en = now(), ultimo_error = 'e2e_t8'
       where enviado_en is null and descartado_en is null
-        and pedido_id in (select id from public.pedidos where email like $1)
-        and not (pedido_id = any($2::uuid[]))`,
-    [`${MARCA}%`, propios],
+        and (pedido_id is null or not (pedido_id = any($1::uuid[])))`,
+    [propios],
   );
+  const [{ enviados, suyos }] = await consultaPg<{ enviados: number; suyos: number }>(
+    `select (select count(*)::int from public.avisos
+              where tipo = 'tienda_pedido_nuevo' and enviado_en > now() - interval '1 hour') as enviados,
+            (select count(*)::int from public.avisos
+              where tipo = 'tienda_pedido_nuevo' and enviado_en is null and descartado_en is null
+                and pedido_id = any($1::uuid[])) as suyos`,
+    [propios],
+  );
+  // El último de los suyos sale con `enviados + suyos − 1` ya enviados en la hora.
+  expect(
+    enviados + suyos - 1,
+    `Ya salieron ${enviados} «Pedido nuevo» en la última hora y esta prueba manda ${suyos}: desde ` +
+      `${AGRUPA_DESDE} en una hora tomar_avisos los junta en un solo correo y esta prueba espera cada uno ` +
+      "por separado. Espera a que pase la hora o corre esta spec sola.",
+  ).toBeLessThan(AGRUPA_DESDE);
 }
 
 const emailDe = async (pedidoId: string) =>

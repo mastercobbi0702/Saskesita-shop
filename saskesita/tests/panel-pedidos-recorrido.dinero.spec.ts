@@ -148,25 +148,55 @@ test.describe("E2E · B7-bis T7: el panel de pedidos de la pantalla a la base", 
     const v = await crearVariante({ precio: 330, stock: 3 });
     const telefono = telefonoPrueba();
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }], { extra: { telefono } });
-    // Vence hoy y es el caso más urgente de la cola (la tarjeta enseña el que vence primero).
-    await consultaPg("update public.pagos set vence_en = now() - interval '2 days' where id = $1", [p.pagoId]);
-
-    await ir(page, "/panel");
-    const tarjeta = tarjetaHoy(page, "Esperando pago que vence hoy");
-    await expect(tarjeta).toBeVisible();
-    await expect(tarjeta.getByRole("link", { name: new RegExp(`^${p.numero} · vence `) })).toHaveAttribute(
-      "href",
-      `/panel/pedidos/${p.id}`,
+    // B7-ter T3 ([24] y [38]): vence hoy, con una fecha fija muy vieja para ser casi siempre el caso más
+    // urgente de la cola, y con la marca «Me escribió a tiempo» (D3) para que ningún
+    // liberar_reservas_vencidas de otra prueba (ni el de pg_cron a la hora en punto) lo cancele antes de
+    // que cargue /panel. La cola sigue mostrándolo (v_pagos_esperando no mira la marca).
+    await consultaPg(
+      "update public.pagos set vence_en = '2001-01-01 12:00-06', clienta_escribio_en = now() where id = $1",
+      [p.pagoId],
     );
-    const whatsapp = tarjeta.getByRole("link", { name: "Escribir por WhatsApp" });
+
+    // El mensaje que se arma para este pedido: el número de la clienta y el texto listo.
     const esperado = enlaceWhatsAppPago(telefono, p.numero);
     expect(esperado).toBe(
       `https://wa.me/52${telefono}?text=${encodeURIComponent(
         `Hola, te escribo de Saskesita por tu pedido ${p.numero}: hoy vence el plazo para subir tu comprobante. Si necesitas más tiempo, dime y te lo amplío.`,
       )}`,
     );
-    await expect(whatsapp).toHaveAttribute("href", esperado!);
-    await expect(whatsapp).toHaveAttribute("target", "_blank");
+
+    // La tarjeta enseña el que vence primero en TODA la base: se compara contra el primer caso que dice
+    // la base en el mismo intento (el mismo filtro que tareas_hoy, 0049, y v_pagos_esperando, 0047), sin
+    // suponer que es el de esta prueba. Si otra prueba atrasa un pago más viejo, se ve ese.
+    const tarjeta = tarjetaHoy(page, "Esperando pago que vence hoy");
+    await expect(async () => {
+      // Los que vencen primero (puede haber empate: la tarjeta enseña cualquiera de ellos).
+      const primeros = await consultaPg<{ pedido_id: string; numero: string; telefono: string | null }>(
+        `with cola as (
+           select pe.id as pedido_id, pe.numero, pe.telefono, pg.vence_en
+             from public.pagos pg join public.pedidos pe on pe.id = pg.pedido_id
+            where pg.estado = 'pendiente' and pg.cerrado_en is null and pe.estado = 'pendiente_pago'
+              and pg.tipo = 'transferencia_manual' and pg.concepto in ('completo', 'anticipo')
+              and pg.vence_en <= public._fin_de_dia(now())
+              and not exists (select 1 from public.comprobantes c
+                               where c.pago_id = pg.id and c.estado_revision = 'en_revision'))
+         select pedido_id, numero, telefono from cola where vence_en = (select min(vence_en) from cola)`,
+      );
+      expect(primeros.length, "el pago de esta prueba sigue esperando").toBeGreaterThan(0);
+      await ir(page, "/panel");
+      await expect(tarjeta).toBeVisible({ timeout: 5_000 });
+      const enlace = tarjeta.getByRole("link", { name: / · vence / });
+      const numero = ((await enlace.textContent({ timeout: 2_000 })) ?? "").split(" · vence ")[0].trim();
+      const primero = primeros.find((x) => x.numero === numero);
+      expect(primero, `la tarjeta enseña ${numero}; la base dice ${primeros.map((x) => x.numero).join(", ")}`).toBeTruthy();
+      await expect(enlace).toHaveAttribute("href", `/panel/pedidos/${primero!.pedido_id}`, { timeout: 2_000 });
+      const whatsapp = tarjeta.getByRole("link", { name: "Escribir por WhatsApp" });
+      const suyo = enlaceWhatsAppPago(primero!.telefono, primero!.numero);
+      if (suyo) {
+        await expect(whatsapp).toHaveAttribute("href", suyo, { timeout: 2_000 });
+        await expect(whatsapp).toHaveAttribute("target", "_blank", { timeout: 2_000 });
+      } else await expect(whatsapp).toHaveCount(0, { timeout: 2_000 });
+    }).toPass({ timeout: 60_000 });
     await expect(tarjeta.getByRole("link", { name: "Extender: Esperando pago que vence hoy" })).toHaveAttribute(
       "href",
       "/panel/validacion-pagos?pestana=esperando",

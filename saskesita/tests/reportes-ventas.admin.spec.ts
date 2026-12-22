@@ -5,6 +5,12 @@ import { test, expect } from "./fixtures";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { DB_URL } from "./helpers/limpieza";
 import { ESPERADO_FX07, PEDIDOS_FX07, POR_MES_FX07 } from "./helpers/reportes-fx07";
+import {
+  agregarVentas,
+  type CompensacionVentaRow,
+  type PedidoVentaRow,
+  type RenglonVentaRow,
+} from "../src/lib/reportes/ventas-agregadas";
 
 /** Reportes gana «Ventas por mes» (spec panel-hoy §1, «Métricas»). Proyecto `admin`, solo lectura. */
 test("Reportes muestra las ventas por mes y por tipo", async ({ page }) => {
@@ -68,6 +74,48 @@ async function cifras(page: Page) {
   };
 }
 
+/** TODAS las filas de la base, sin los filtros de reporteVentas: agregarVentas decide qué cuenta. */
+async function filasDeLaBase() {
+  const c = new Client({ connectionString: DB_URL });
+  await c.connect();
+  try {
+    return {
+      pedidos: (await c.query<PedidoVentaRow>("select id, estado, subtotal, descuento, envio_costo from public.pedidos")).rows,
+      renglones: (
+        await c.query<RenglonVentaRow>(
+          "select pedido_id, es_preventa, precio_unitario, cantidad, cancelado_en from public.pedido_items",
+        )
+      ).rows,
+      compensaciones: (
+        await c.query<CompensacionVentaRow>(
+          "select pedido_id, causa, estado, monto_de_pago, monto_de_saldo from public.compensaciones",
+        )
+      ).rows,
+    };
+  } finally {
+    await c.end();
+  }
+}
+
+/** Las cifras de Reportes que suman esas filas (sin los pedidos `fuera`), en centavos como `cifras`. */
+function cifrasDe(f: Awaited<ReturnType<typeof filasDeLaBase>>, fuera: string[] = []) {
+  const v = agregarVentas(
+    f.pedidos.filter((p) => !fuera.includes(p.id)),
+    f.renglones.filter((r) => !fuera.includes(r.pedido_id)),
+    f.compensaciones.filter((k) => !fuera.includes(k.pedido_id)),
+  );
+  const cent = (n: number) => Math.round(n * 100);
+  return {
+    total: cent(v.totalVendido),
+    productos: cent(v.productos),
+    envio: cent(v.envio),
+    reclamaciones: cent(v.reclamaciones),
+    devuelto: cent(v.devuelto),
+    pedidos: v.numPedidos,
+    ticket: cent(v.ticketPromedio),
+  };
+}
+
 /** Corre `fn` en una conexión sin disparadores ni llaves foráneas (como la limpieza) y la confirma. */
 async function sinDisparadores(fn: (c: Client) => Promise<void>): Promise<void> {
   const c = new Client({ connectionString: DB_URL });
@@ -91,8 +139,12 @@ async function sinDisparadores(fn: (c: Client) => Promise<void>): Promise<void> 
  * reclamación, un cancelado con su reembolso y tres que nunca fueron venta) sembrados de verdad en la
  * base, como en tests/integracion/ventas-por-mes.test.ts pero confirmados. Su paso a pagado va hace
  * 11 meses, un mes sin otras ventas: su fila de «Ventas por mes» es solo de ellos. «Total vendido» y
- * las demás tarjetas cuentan toda la base: se comparan antes y después, con el candado exclusivo
- * (ninguna otra prueba crea ni cancela pedidos mientras tanto). Se borran al terminar.
+ * las demás tarjetas cuentan toda la base, y los `beforeAll`/`afterAll` de otras specs (que el candado
+ * no cubre) crean y borran pedidos a la par. B7-ter T3 ([27]): ya no se restan cifras globales leídas en
+ * momentos distintos. En un mismo intento se leen todas las filas de la base, la pantalla y otra vez
+ * las filas (si cambiaron en medio, se repite): la pantalla es `agregarVentas(todas)` y
+ * `agregarVentas(todas) − agregarVentas(sin lo sembrado)` es ESPERADO_FX07. El candado exclusivo
+ * queda para que dos copias de esta prueba no siembren a la vez en el mismo mes. Se borran al terminar.
  */
 test.describe("FX-07/3 · Reportes al centavo con cupón, cancelación parcial, preventa y devolución", () => {
   test.use({ configGlobal: "exclusivo" });
@@ -119,7 +171,7 @@ test.describe("FX-07/3 · Reportes al centavo con cupón, cancelación parcial, 
       .getByRole("row")
       .filter({ has: page.getByRole("rowheader", { name: nombre, exact: true }) });
 
-    const antes = await cifras(page);
+    await page.goto("/panel/reportes");
     await expect(filaDelMes, `${nombre} no tiene otras ventas`).toHaveCount(0);
     try {
       await sinDisparadores(async (c) => {
@@ -162,26 +214,35 @@ test.describe("FX-07/3 · Reportes al centavo con cupón, cancelación parcial, 
         }
       });
 
-      const despues = await cifras(page);
       const cent = (n: number) => Math.round(n * 100);
-      expect({
-        total: despues.total - antes.total,
-        productos: despues.productos - antes.productos,
-        envio: despues.envio - antes.envio,
-        reclamaciones: despues.reclamaciones - antes.reclamaciones,
-        devuelto: despues.devuelto - antes.devuelto,
-        pedidos: despues.pedidos - antes.pedidos,
-      }).toEqual({
-        total: cent(ESPERADO_FX07.totalVendido),
-        productos: cent(ESPERADO_FX07.productos),
-        envio: cent(ESPERADO_FX07.envio),
-        reclamaciones: cent(ESPERADO_FX07.reclamaciones),
-        devuelto: cent(ESPERADO_FX07.devuelto),
-        pedidos: ESPERADO_FX07.numPedidos,
-      });
-      // Las cifras siguen cuadrando entre sí con estos pedidos.
-      expect(despues.productos + despues.envio - despues.reclamaciones).toBe(despues.total);
-      expect(Math.abs(despues.ticket - despues.total / despues.pedidos)).toBeLessThanOrEqual(0.5);
+      await expect(async () => {
+        const filas = await filasDeLaBase();
+        const pantalla = await cifras(page);
+        const todas = cifrasDe(filas);
+        expect(cifrasDe(await filasDeLaBase()), "la base cambió mientras se leía la pantalla").toEqual(todas);
+        // La pantalla es lo que suman todas las filas de la base…
+        expect(pantalla).toEqual(todas);
+        // …y lo sembrado sube justo lo de estos pedidos.
+        const sin = cifrasDe(filas, ids);
+        expect({
+          total: todas.total - sin.total,
+          productos: todas.productos - sin.productos,
+          envio: todas.envio - sin.envio,
+          reclamaciones: todas.reclamaciones - sin.reclamaciones,
+          devuelto: todas.devuelto - sin.devuelto,
+          pedidos: todas.pedidos - sin.pedidos,
+        }).toEqual({
+          total: cent(ESPERADO_FX07.totalVendido),
+          productos: cent(ESPERADO_FX07.productos),
+          envio: cent(ESPERADO_FX07.envio),
+          reclamaciones: cent(ESPERADO_FX07.reclamaciones),
+          devuelto: cent(ESPERADO_FX07.devuelto),
+          pedidos: ESPERADO_FX07.numPedidos,
+        });
+        // Las cifras siguen cuadrando entre sí con estos pedidos.
+        expect(pantalla.productos + pantalla.envio - pantalla.reclamaciones).toBe(pantalla.total);
+        expect(Math.abs(pantalla.ticket - pantalla.total / pantalla.pedidos)).toBeLessThanOrEqual(0.5);
+      }).toPass({ timeout: 60_000 });
 
       // Su mes: existencia, preventa y total al centavo; el total es lo que subió «Productos».
       await expect(filaDelMes).toHaveCount(1);

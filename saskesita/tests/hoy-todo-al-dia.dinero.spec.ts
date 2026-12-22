@@ -6,11 +6,20 @@
  * stock bajo y «Avísame». Esta prueba aparta, SOLO mientras dura, lo que hoy le toca al almacén
  * (oculta esas variantes y marca esos «Avísame» como avisados) y lo devuelve tal cual al final.
  * Corre con el candado de la configuración EXCLUSIVO (tests/helpers/candado.ts): ninguna otra
- * prueba corre mientras tanto, así que nadie ve el catálogo con esas variantes ocultas.
+ * prueba corre mientras tanto, así que nadie ve el catálogo con esas variantes ocultas. El candado no
+ * cubre los `beforeAll` de otras specs, que pueden sembrar una pieza con poco stock a la mitad
+ * (B7-ter T3, [25]): el apartar se repite dentro del mismo `toPass` que espera «Todo al día ✦», junta
+ * los ids y el `finally` devuelve todos.
+ * Si la corrida se corta antes del `finally`, lo apartado queda anotado en
+ * `node_modules/.cache/hoy-todo-al-dia.json` y la siguiente corrida de esta prueba lo devuelve antes de
+ * empezar. A mano: `update public.variantes set activo = true where id = any(<variantes>)` y luego
+ * `update public.avisame set avisado_en = null where id = any(<avisame>)`, con los ids de ese archivo.
  * El resumen con cifras de la administradora y la auxiliar se prueba contra la base en
  * tests/integracion/tareas-hoy.test.ts (resumen del día) y su texto en tests/unit/hoy-tareas.test.ts.
  */
 import "./helpers/setup-ws";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test, expect } from "./fixtures";
 import { entrarPorPantalla, ipDePrueba, nuevoContexto } from "./helpers/acceso";
 import { crearAdmin } from "./helpers/clientes";
@@ -20,6 +29,20 @@ import { crearVariante, limpiarTodo } from "./helpers/siembra";
 import { ir } from "./helpers/simulacion";
 
 test.use({ configGlobal: "exclusivo" });
+
+/** Lo apartado mientras corre (__dirname: Playwright carga las specs como CommonJS). */
+const APARTADO = join(__dirname, "..", "node_modules", ".cache", "hoy-todo-al-dia.json");
+interface Apartado {
+  variantes: string[];
+  avisame: string[];
+}
+
+/** Devuelve lo apartado: las variantes vuelven mientras sus «Avísame» siguen apartadas (el disparo no encola nada). */
+async function devolver(a: Apartado): Promise<void> {
+  await consultaPg("update public.variantes set activo = true where id = any($1::uuid[])", [a.variantes]);
+  await consultaPg("update public.avisame set avisado_en = null where id = any($1::uuid[])", [a.avisame]);
+  rmSync(APARTADO, { force: true });
+}
 
 test.describe("E2E · B7-bis T7: «Hoy» sin pendientes (P2/9)", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
@@ -46,25 +69,47 @@ test.describe("E2E · B7-bis T7: «Hoy» sin pendientes (P2/9)", () => {
       [conAviso.varianteId, `${MARCA}-hoy@saskesita.test`],
     );
 
+    // Una corrida anterior que se cortó dejó algo apartado: primero se devuelve.
+    if (existsSync(APARTADO)) await devolver(JSON.parse(readFileSync(APARTADO, "utf8")) as Apartado);
+
     // Lo que hoy le toca al almacén (la misma condición que tareas_hoy, 0049), apartado un momento.
     // Primero las «Avísame» y luego las variantes: ocultas ya no son comprables y sus «Avísame» se
     // quedarían sin apartar; al reactivarlas, trg_variantes_avisame les encolaría el aviso.
-    const avisados = await consultaPg<{ id: string }>(
-      `update public.avisame a set avisado_en = now()
-        where a.avisado_en is null and public._avisame_comprable(a)
-       returning a.id`,
-    );
-    const ocultas = await consultaPg<{ id: string }>(
-      `update public.variantes v set activo = false
-         from public.inventario i, public.productos p
-        where i.variante_id = v.id and p.id = v.producto_id and v.activo
-          and p.estado = 'activo' and not p.es_preventa and i.stock_actual <= 3
-       returning v.id`,
-    );
+    const apartado: Apartado = { variantes: [], avisame: [] };
+    // Los ids se anotan ANTES de tocarlos: si el proceso muere a la mitad, la siguiente corrida los devuelve.
+    const anotar = (ids: { id: string }[], en: string[]) => {
+      en.push(...ids.map((r) => r.id));
+      mkdirSync(dirname(APARTADO), { recursive: true });
+      writeFileSync(APARTADO, JSON.stringify(apartado));
+      return ids.map((r) => r.id);
+    };
+    const apartar = async () => {
+      const avisame = anotar(
+        await consultaPg<{ id: string }>(
+          "select a.id from public.avisame a where a.avisado_en is null and public._avisame_comprable(a)",
+        ),
+        apartado.avisame,
+      );
+      await consultaPg("update public.avisame set avisado_en = now() where id = any($1::uuid[])", [avisame]);
+      const variantes = anotar(
+        await consultaPg<{ id: string }>(
+          `select v.id from public.variantes v
+             join public.inventario i on i.variante_id = v.id
+             join public.productos p on p.id = v.producto_id
+            where v.activo and p.estado = 'activo' and not p.es_preventa and i.stock_actual <= 3`,
+        ),
+        apartado.variantes,
+      );
+      await consultaPg("update public.variantes set activo = false where id = any($1::uuid[])", [variantes]);
+    };
     try {
-      await ir(page, "/panel");
       const vacio = page.getByRole("region", { name: "Todo al día ✦" });
-      await expect(vacio).toBeVisible();
+      // Si un gancho de otra spec sembró algo a la mitad, se aparta también en la siguiente vuelta.
+      await expect(async () => {
+        await apartar();
+        await ir(page, "/panel");
+        await expect(vacio).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: 60_000 });
       await expect(vacio).toContainText("No tienes pendientes.");
       await expect(page.getByRole("list", { name: "Tareas de hoy" })).toHaveCount(0);
 
@@ -76,11 +121,7 @@ test.describe("E2E · B7-bis T7: «Hoy» sin pendientes (P2/9)", () => {
       ).toBeVisible();
       await expect(page.getByRole("region", { name: "Todo al día ✦" })).toHaveCount(0);
     } finally {
-      // Al revés: las variantes vuelven mientras sus «Avísame» siguen apartadas (el disparo no encola nada).
-      await consultaPg("update public.variantes set activo = true where id = any($1::uuid[])", [ocultas.map((r) => r.id)]);
-      await consultaPg("update public.avisame set avisado_en = null where id = any($1::uuid[])", [
-        avisados.map((r) => r.id),
-      ]);
+      await devolver(apartado);
       await ctx.close();
     }
 

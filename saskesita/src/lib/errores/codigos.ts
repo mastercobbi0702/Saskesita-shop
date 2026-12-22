@@ -235,6 +235,8 @@ const MENSAJES = {
   // B7-ter T1 (D-a; 0048/0049): «la mandó el…», «se entregó el…» y la fecha de lo que eligió la clienta
   // no pueden ser de antes de la compra.
   FECHA_ANTERIOR_AL_PEDIDO: "La fecha no puede ser anterior a la compra.",
+  // B7-ter T3 (0048 §14.4): el mismo texto que ya da la acción de envíos (acciones-envios.ts).
+  SALDO_PREVENTA_PENDIENTE: "No se puede enviar: hay saldo de preventa pendiente de liquidar.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

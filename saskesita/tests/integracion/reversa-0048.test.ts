@@ -1,7 +1,7 @@
 /**
  * B4 T12 · reversa-0048.sql regresa las funciones que la 0048 redefine a su
  * definición vigente de antes (copia literal de la 0005, la 0034, la 0036, la
- * 0046 y la 0047, con los mismos permisos; _render_aviso_pedido es el cuerpo de
+ * 0037, la 0046 y la 0047, con los mismos permisos; _render_aviso_pedido es el cuerpo de
  * _render_aviso de la 0036, que la 0039 renombró), vuelve a crear
  * cancelar_pedido_panel de 4 argumentos y registrar_bonificacion, y quita lo
  * que la 0048 creó: las 14 funciones nuevas, los 3 triggers (2 de comprobantes y 1 de pagos),
@@ -38,11 +38,12 @@ const ACTIVA = credencialesPresentes() && process.env.PRUEBA_ENCENDIDO === "1";
 const A0005 = "0005_admin_cuenta_puntos.sql";
 const A0034 = "0034_endurecimiento_auditoria.sql";
 const A0036 = "0036_pedido_confiable.sql";
+const A0037 = "0037_pedido_confiable_cierre.sql";
 const A0046 = "0046_checkout_precios_saldo.sql";
 const A0047 = "0047_pagos_comprobantes.sql";
 
 /**
- * Las 23 que la 0048 redefine con la misma firma y la migración con su
+ * Las 24 que la 0048 redefine con la misma firma y la migración con su
  * definición vigente antes de la 0048 (R1). `enArchivo` es el nombre con que esa
  * migración la define: la 0039 renombró _render_aviso a _render_aviso_pedido sin
  * tocar su cuerpo.
@@ -64,6 +65,8 @@ const REDEFINIDAS: { firma: string; archivo: string; enArchivo?: string }[] = [
   // B4-bis T17: «Mi pedido» dice de cuánto sería el saldo a favor (credito).
   { firma: "_mi_pedido_compensaciones(uuid,boolean)", archivo: A0036 },
   { firma: "_pagos_guarda()", archivo: A0036 },
+  // B7-ter T3: tampoco deja preparar ni enviar con saldo de preventa por liquidar.
+  { firma: "_pedidos_escritura_directa()", archivo: A0037 },
   {
     firma: "_render_aviso_pedido(avisos)",
     archivo: A0036,

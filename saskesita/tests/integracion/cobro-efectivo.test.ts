@@ -229,7 +229,8 @@ describe.skipIf(!HAY_DB)("Cobro en efectivo contra entrega (0033)", () => {
     await envejecer(aOchoDias.id, 8);
     await envejecer(transferencia.id, 3);
 
-    await vencerHastaCancelar(aOchoDias.id);
+    // Los dos: si otra corrida de liberar_reservas_vencidas tiene tomado uno (SKIP LOCKED), se espera.
+    await vencerHastaCancelar(aOchoDias.id, transferencia.id);
 
     expect(
       (await pedido(aDosDias.numero)).estado,

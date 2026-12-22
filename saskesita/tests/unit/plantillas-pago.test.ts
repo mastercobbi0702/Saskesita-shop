@@ -568,6 +568,25 @@ describe("pedido_recibido de contra entrega", () => {
   });
 });
 
+// B7-ter T3 ([15]; F3/6): el saldo a favor cubre todo un pedido por transferencia (crear_pedido deja
+// el pago en $0 y el pedido pagado solo): el correo no le pide transferir nada.
+describe("pedido_recibido pagado con el saldo a favor", () => {
+  it("«Pagado con tu saldo a favor.», sin CLABE ni «Tienes 48 horas…»", () => {
+    const pedido = { ...base.pedido!, estado: "pagado", saldo_aplicado: base.pedido!.total, es_mixto: false };
+    const { texto, completo } = correo("pedido_recibido", {
+      pedido,
+      pago: { ...base.pago!, monto: 0, estado: "aprobado", vence_en: null },
+      renglones: [base.renglones[0]],
+      preventa: null,
+    });
+    expect(texto).toContain(`Tu pedido ${pedido.numero} quedó registrado. Pagado con tu saldo a favor.`);
+    expect(completo).toContain(`Saldo a favor aplicado: −${pesos(pedido.total)}`);
+    expect(completo).toContain(`A pagar ahora: ${pesos(0)}`);
+    for (const fuera of ["CLABE", "Paga ", "Tienes 48 horas", "Sube todos tus comprobantes", "Transfiere el monto exacto"])
+      expect(completo).not.toContain(fuera);
+  });
+});
+
 // B3-bis T23 (b): tras un rechazo por «monto incompleto», los recordatorios piden solo lo que
 // falta (el faltante vigente, que el trabajador agrega al enviar) y los datos bancarios van por eso.
 describe("recordatorios con dinero de menos (B3-bis T23)", () => {

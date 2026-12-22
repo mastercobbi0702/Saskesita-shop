@@ -4,8 +4,9 @@
  * cupón, uno con una devolución parcial y una reclamación), uno cancelado con su reembolso y tres que
  * nunca fueron venta (corrección de la revisión de T1): una preventa en preventa_anticipo que canceló
  * el proveedor con su anticipo de vuelta, un pedido en por_validar que canceló la tienda con el pago
- * recibido y una preventa vencida con la pena «retener». Lo devuelto es una cifra aparte: no mueve
- * «Total vendido». Las mismas cifras las usan la prueba unitaria de `agregarVentas` y la de
+ * recibido y una preventa vencida con la pena «retener». Y dos que pasaron por pagado pero ya no son venta
+ * (B7-ter T3): uno de vuelta en preventa_anticipo y otro en por_validar. Lo devuelto es una cifra aparte:
+ * no mueve «Total vendido». Las mismas cifras las usan la prueba unitaria de `agregarVentas` y la de
  * integración de `ventas_por_mes()` (que los siembra en una transacción que se deshace).
  */
 import type {
@@ -156,6 +157,31 @@ export const PEDIDOS_FX07: PedidoFx[] = [
     renglones: [{ precio: 900, cantidad: 1, es_preventa: true, cancelado: "no_liquidado" }],
     compensaciones: [],
     nuncaVendido: true,
+  },
+  // I y J (B7-ter T3, [3]) · pasaron por pagado (la bitácora lo dice) pero hoy no son venta: un mixto que
+  // volvió a preventa_anticipo y otro que volvió a por_validar (la reversa de la pena regresa el pedido).
+  // Con renglones vivos y sin compensaciones: no cuentan en ninguna cifra ni en «Ventas por mes». Si
+  // ventas_por_mes volviera a contar «todo lo que no está cancelado», los sumaría a su mes.
+  {
+    clave: "I",
+    estado: "preventa_anticipo",
+    subtotal: 1100,
+    descuento: 0,
+    envio_costo: 150,
+    renglones: [
+      { precio: 300, cantidad: 1 },
+      { precio: 800, cantidad: 1, es_preventa: true },
+    ],
+    compensaciones: [],
+  },
+  {
+    clave: "J",
+    estado: "por_validar",
+    subtotal: 450,
+    descuento: 0,
+    envio_costo: 99,
+    renglones: [{ precio: 450, cantidad: 1 }],
+    compensaciones: [],
   },
 ];
 

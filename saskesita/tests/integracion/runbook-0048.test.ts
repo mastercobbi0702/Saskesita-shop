@@ -6,7 +6,7 @@
  * cuerpo) es la del archivo de la 0048. Las consultas de lo que detiene la
  * reversa listan lo que la detendría. La verificación tras la reversa da lo
  * esperado después de correr reversa-0048.sql: cada función con el md5 de su
- * definición de antes (0005, 0034, 0036, 0046 y 0047) y sus permisos. La previa b ve
+ * definición de antes (0005, 0034, 0036, 0037, 0046 y 0047) y sus permisos. La previa b ve
  * la última migración registrada. Corre el SQL tal como está escrito en el
  * runbook; lo que cambia el esquema va en una transacción que se deshace. El
  * caso que corre la reversa toma candados fuertes y solo corre con
@@ -92,6 +92,7 @@ const ANTES: Record<string, string> = {
   cancelar_pedido: "0034_endurecimiento_auditoria.sql",
   aprobar_revision: "0047_pagos_comprobantes.sql",
   liberar_reservas_vencidas: "0047_pagos_comprobantes.sql",
+  _pedidos_escritura_directa: "0037_pedido_confiable_cierre.sql",
 };
 const cuerpoAntesDe0048 = (nombre: string) =>
   cuerpo(
@@ -136,7 +137,7 @@ const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
 const SE_QUEDA = "**ii) Lo que se quedó porque tiene datos.**";
 const TRAS_REVERSA_FUNCIONES = "**iii) Cada función, como antes de la 0048.**";
 
-/** Las 23 que la 0048 redefine con la misma firma (ordenadas: la previa e las compara así). */
+/** Las 24 que la 0048 redefine con la misma firma (ordenadas: la previa e las compara así). */
 const REDEFINIDAS = [
   // B4-bis T16: el bloque del retraso solo en la primera elección (cambiar a saldo a favor, T&C 10.7).
   "public._aplicar_eleccion(uuid,text,text,text,text,text,timestamptz)",
@@ -147,6 +148,8 @@ const REDEFINIDAS = [
   // B4-bis T17: «Mi pedido» dice de cuánto sería el saldo a favor (credito).
   "public._mi_pedido_compensaciones(uuid,boolean)",
   "public._pagos_guarda()",
+  // B7-ter T3: tampoco deja preparar ni enviar con saldo de preventa por liquidar.
+  "public._pedidos_escritura_directa()",
   "public._render_aviso_pedido(public.avisos)",
   "public._vencer_preventa(uuid,uuid)",
   "public.ajustar_inventario(uuid,integer,text,text)",
@@ -569,7 +572,7 @@ describe.skipIf(!credencialesPresentes())(
       );
       for (const [firma, md5] of esperadas)
         expect(md5, firma).toBe(md5AntesDe0048(nombreDe(firma)));
-      // Con la 0048 aplicada, las 23 tienen otra definición, las 2 de antes faltan y ningún permiso se movió.
+      // Con la 0048 aplicada, las 24 tienen otra definición, las 2 de antes faltan y ningún permiso se movió.
       expect(
         porFirma(await consultaPg<{ firma: string; problema: string }>(sql)),
       ).toEqual(

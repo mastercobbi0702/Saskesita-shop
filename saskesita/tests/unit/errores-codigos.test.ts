@@ -92,6 +92,8 @@ const DEL_CONTRATO = [
   "AVISO_ANTERIOR_AL_PEDIDO", "SIN_EXISTENCIA_VIVA",
   // B7-ter T1 (D-a; 0048/0049): las fechas que captura la dueña no pueden ser de antes de la compra.
   "FECHA_ANTERIOR_AL_PEDIDO",
+  // B7-ter T3 (0048 §14.4): la base tampoco deja preparar ni enviar con saldo de preventa por liquidar.
+  "SALDO_PREVENTA_PENDIENTE",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

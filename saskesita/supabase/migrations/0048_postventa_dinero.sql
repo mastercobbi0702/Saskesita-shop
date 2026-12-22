@@ -106,6 +106,8 @@
 --   FUERA_DE_PLAZO, §4.6) ni la del reclamo de registrar_compensacion_manual (§10.9) y
 --   registrar_bonificacion_pedido (§5.3). Y el motivo de un pedido cancelado tras recorrer su plazo
 --   ya no dice «48 h» (§10.2).
+-- - B7-ter T3, §14.4: la escritura directa del panel (_pedidos_escritura_directa) tampoco prepara
+--   ni envía con saldo de preventa por liquidar (SALDO_PREVENTA_PENDIENTE).
 -- Redefine (desde su definición vigente, copiada completa): ajustar_inventario
 -- (0005), cancelar_pedido (0034), _bolsa, _compensaciones_tope,
 -- solicitar_devolucion, confirmar_recibido, registrar_devolucion_panel,
@@ -117,7 +119,8 @@
 -- liberar_reservas_vencidas y aprobar_revision
 -- (0047; dueña B3 en la §1.1 del plan: T14 las toma y la reversa-0048 las
 -- restaura desde la 0047), anunciar_enlaces_pedidos_abiertos,
--- marcar_devolucion_enviada y marcar_compensacion_transferida (0036; B7-ter T1).
+-- marcar_devolucion_enviada y marcar_compensacion_transferida (0036; B7-ter T1),
+-- _pedidos_escritura_directa (0037; B7-ter T3).
 -- registrar_devolucion_panel cambia lo que devuelve (de uuid a jsonb; B7-ter T1).
 -- cancelar_pedido_panel cambia de firma (gana p_nota_interna) y
 -- registrar_bonificacion se borra (la sustituye registrar_bonificacion_pedido,
@@ -4735,6 +4738,53 @@ revoke all on function public.marcar_compensacion_transferida(uuid, text, text, 
   from public, anon, authenticated;
 grant execute on function public.marcar_compensacion_transferida(uuid, text, text, text, timestamptz, text, text)
   to authenticated;
+
+-- §14.4 · _pedidos_escritura_directa: copia COMPLETA de la 0037 (0037:53-84; ninguna de 0038–0047 la
+--         redefine), con el cambio marcado «-- 0048 (B7-ter T3)». Mismos permisos (ninguno). La base
+--         revisaba solo el paso de estado: «pagado» → «En preparación» o «Enviado» pasaba aunque una pieza
+--         de preventa tuviera saldo por liquidar. Ningún camino deja así un pedido (liquidar pone el saldo
+--         en 0) y la acción del panel ya lo revisa (acciones-envios.ts); esto es la defensa de la base,
+--         con la misma condición. Sigue SECURITY INVOKER: la administradora y la auxiliar, las únicas que
+--         cambian pedidos (0045 §1d), leen pedido_items. Lo de existencia de un mixto sale por RPC
+--         (enviar_lo_de_existencia), que corre como postgres y no pasa por aquí.
+create or replace function public._pedidos_escritura_directa()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_paso   text;
+begin
+  if current_user not in ('authenticated', 'anon') then
+    return new;
+  end if;
+  if (to_jsonb(new) - array['estado','paqueteria','guia_tracking'])
+     is distinct from (to_jsonb(old) - array['estado','paqueteria','guia_tracking']) then
+    raise exception 'TRANSICION_SOLO_POR_RPC';
+  end if;
+  if new.estado is distinct from old.estado then
+    v_paso := old.estado::text || '>' || new.estado::text;
+    if v_paso = any (array['pagado>en_preparacion', 'pagado>enviado', 'en_preparacion>enviado',
+                           'enviado>en_reparto', 'enviado>entregado', 'en_reparto>entregado']) then
+      -- 0048 (B7-ter T3): preparar o enviar con saldo de preventa por liquidar, no.
+      if new.estado in ('en_preparacion', 'enviado')
+         and exists (select 1 from public.pedido_items i
+                      where i.pedido_id = new.id and i.es_preventa and i.saldo_monto > 0) then
+        raise exception 'SALDO_PREVENTA_PENDIENTE';
+      end if;
+      return new;
+    end if;
+    if new.metodo_pago = 'contra_entrega'
+       and v_paso = any (array['pagado>entregado', 'en_preparacion>entregado']) then
+      return new;
+    end if;
+    raise exception 'TRANSICION_SOLO_POR_RPC';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public._pedidos_escritura_directa() from public, anon, authenticated, service_role;
 
 -- <<< 0048 §14
 

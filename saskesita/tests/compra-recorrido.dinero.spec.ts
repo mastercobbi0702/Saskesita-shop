@@ -31,7 +31,7 @@ import { admin, crearUsuario, type UsuarioPrueba } from "./helpers/clientes";
 import { crearPedidoComoTienda } from "./helpers/crear-pedido";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { PNG_1X1 } from "./helpers/panel-cobro";
-import { borrarSubidasDePrueba, consultaPg } from "./helpers/pedido-confiable";
+import { borrarSubidasDePrueba, consultaPg, reservasCuadran } from "./helpers/pedido-confiable";
 import { pedir } from "./helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo, payloadPedido, telefonoPrueba } from "./helpers/siembra";
 import {
@@ -219,8 +219,12 @@ test.describe("E2E · la compra de la pantalla a la base (B7-bis T4, área 3)", 
     await expect(cantidad).toHaveText("3");
     expect(await carritoGuardado(page)).toEqual([expect.objectContaining({ cantidad: 3, stockMax: 3 })]);
 
-    // Otra clienta apartó una: al volver a abrir el carrito, el tope es 2.
-    await consultaPg("update public.inventario set stock_reservado = 1 where variante_id = $1", [v.varianteId]);
+    // Otra clienta apartó una con su pedido (B7-ter T3, [16]: un pedido de verdad, no stock_reservado
+    // escrito a mano): al volver a abrir el carrito, el tope es 2 y la base queda cuadrada (I4).
+    const otra = await crearPedidoComoTienda(payloadPedido([{ variante_id: v.varianteId, cantidad: 1 }]));
+    expect(otra.error, otra.error?.message).toBeNull();
+    expect(await inventarioDe(v.varianteId)).toEqual({ stock_actual: 3, stock_reservado: 1 });
+    expect(await reservasCuadran([v.varianteId])).toEqual([]);
     await ir(page, "/carrito");
     await expect(avisos.filter({ hasText: `Solo quedan 2 piezas de ${nombre}; ajustamos tu carrito.` })).toBeVisible();
     await expect(cantidad).toHaveText("2");

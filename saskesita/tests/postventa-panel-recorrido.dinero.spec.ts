@@ -203,7 +203,12 @@ test.describe("E2E · B7-bis T6: postventa y dinero por el panel (área 5)", () 
       await expect(acciones.getByPlaceholder("Número de guía de la paquetería…")).toHaveCount(0);
     });
 
-    await test.step("la base rechaza el cambio directo del personal (trg_pedidos_escritura_directa)", async () => {
+    await test.step("la base rechaza el cambio directo del personal por el estado (trg_pedidos_escritura_directa)", async () => {
+      // B7-ter T3 ([23]): aquí la base rechaza por el ESTADO, no por el saldo: preventa_anticipo →
+      // en_preparacion/enviado no está en la matriz de la 0037, así que da TRANSICION_SOLO_POR_RPC. La
+      // guarda del saldo (SALDO_PREVENTA_PENDIENTE, 0048 §14.4) es la de un pedido «pagado» con saldo,
+      // que se prueba en tests/rls/pedido-confiable-escritura-directa.test.ts; el paso siguiente prueba
+      // la de la acción.
       const preparar = await jefa.sb.from("pedidos").update({ estado: "en_preparacion" }).eq("id", p.id);
       expect(preparar.error?.message ?? "").toContain("TRANSICION_SOLO_POR_RPC");
       const enviar = await jefa.sb

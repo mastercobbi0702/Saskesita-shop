@@ -2,6 +2,9 @@
  * B7-bis T3 · «Avísame» con la tienda ENCENDIDA, desde la pantalla (área 2 de la matriz):
  *  - CAT-07/5 · en una preventa con el cupo lleno, la clienta se apunta en «Avísame si se libera un
  *    lugar»; en una cerrada, en «Avísame si abren más». Queda su suscripción del tipo correcto.
+ *  - CAT-07/4 · con la ficha agotada abierta entran piezas: al enviar «Avísame», la pantalla dice
+ *    «¡Ya hay piezas! Recarga la página para comprarla.» y no apunta a nadie (B7-ter T3, [12]; la
+ *    acción, en tests/integracion/acciones-avisame.test.ts).
  *  - CAT-07/6 · la tarjeta agotada del catálogo dice «Avísame cuando vuelva».
  *  - CAT-05/6 · una variante agotada junto a otra con piezas: al cambiar de una a otra se alterna
  *    entre el formulario «Avísame cuando vuelva» y «Agregar al carrito» (apagada, en
@@ -75,6 +78,28 @@ test.describe("E2E · «Avísame» en la ficha y el catálogo con la tienda ence
       );
       expect(filas, tipo).toEqual([{ tipo, producto_id: p.productoId, avisado_en: null }]);
     }
+  });
+
+  test("con la ficha agotada abierta entran piezas: «¡Ya hay piezas! Recarga…» y no apunta a nadie (CAT-07/4)", async ({
+    page,
+  }) => {
+    const v = await crearVariante({ precio: 240, stock: 0 });
+    const { slug } = await productoDe(v.productoId);
+    const correo = `${MARCA}-e2e-yahay@saskesita.test`;
+    await page.goto(`/producto/${slug}`);
+    const form = page.getByRole("form", { name: "Avísame cuando vuelva" });
+    const boton = form.getByRole("button", { name: "Avísame" });
+    // El formulario ya hidratado: el mensaje lo pinta el estado de la acción en el navegador.
+    await expect
+      .poll(() => boton.evaluate((el) => Object.keys(el).some((k) => k.startsWith("__reactProps$"))), { timeout: 20_000 })
+      .toBe(true);
+    await form.getByLabel("Avísame cuando vuelva").fill(correo);
+    // Mientras la clienta tiene la ficha abierta, entran existencias.
+    await consultaPg("update public.inventario set stock_actual = 2 where variante_id = $1", [v.varianteId]);
+    await boton.click();
+    await expect(form.getByRole("alert")).toHaveText("¡Ya hay piezas! Recarga la página para comprarla.");
+    await expect(page.getByRole("status").filter({ hasText: "¡Listo!" })).toHaveCount(0);
+    expect(await consultaPg("select 1 from public.avisame where email = $1", [correo])).toHaveLength(0);
   });
 
   test("la tarjeta agotada del catálogo dice «Avísame cuando vuelva» (CAT-07/6)", async ({ page }) => {
