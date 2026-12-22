@@ -34,7 +34,14 @@ import {
   verificar,
   type PreventaProducto,
 } from "./helpers/fila";
-import { aprobarEnTarjeta, ESTADO_SESION, HAY_SESION_ADMIN, PNG_1X1, tarjetaDe } from "./helpers/panel-cobro";
+import {
+  aprobarEnTarjeta,
+  ESTADO_SESION,
+  HAY_SESION_ADMIN,
+  PNG_1X1,
+  rechazarEnTarjeta,
+  tarjetaDe,
+} from "./helpers/panel-cobro";
 import {
   borrarSubidasDePrueba,
   conComprobante,
@@ -441,6 +448,76 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
          from public.pedido_items where pedido_id = $1 and es_preventa order by precio_unitario`,
       [pedidoId],
     );
+
+  // Revisión 2 de B7-ter T1 (D-d; T&C 6.9): rechazada la ronda del saldo caído de un mixto vivo,
+  // rechazar_revision lo deja pendiente y abierto, sin ronda y fuera de «Esperando pago», y el correo le pide
+  // su comprobante por WhatsApp («te devolvemos tu dinero»). Antes el detalle no ofrecía cómo registrarlo y
+  // «Ver en Comprobantes →» llevaba a «Esperando pago», donde no sale.
+  test("PV-09/11 (revisión 2): rechazada la ronda del saldo caído, se adjunta otra vez desde el detalle y se compensa, sin pena", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const x = await conPena(true);
+    const u = await jefa.sb
+      .from("pedidos")
+      .update({ paqueteria: "estafeta", guia_tracking: `${MARCA}-EXIST3`, estado: "enviado" })
+      .eq("id", x.p.id);
+    expect(u.error, u.error?.message).toBeNull();
+    await adjuntarEnDetalle(
+      page,
+      x,
+      fechaCentro(-2),
+      `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: lo de existencia ya salió con su propia guía. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.`,
+    );
+
+    // «✕ Rechazar» en «Comprobantes».
+    await irA(page, `/panel/validacion-pagos?pedido=${x.p.id}`);
+    await rechazarEnTarjeta(tarjetaDe(page, x.p.numero), "No se ve la referencia del banco");
+    await expect
+      .poll(async () => (await comprobantesDe(x.saldo)).map((c) => c.estado_revision), { timeout: 20_000 })
+      .toEqual(["rechazado"]);
+    expect(await pagoDe(x.saldo)).toMatchObject({ estado: "pendiente", cerrado_en: null, cerrado_motivo: null });
+    expect((await pedidoDe(x.p.id)).estado).toBe("enviado");
+
+    // El detalle lo ofrece otra vez, sin mandar a «Esperando pago».
+    await irA(page, `/panel/pedidos/${x.p.id}`);
+    const pagos = page.getByRole("region", { name: "Pagos" });
+    await expect(
+      pagos.getByText(
+        `¿Te mandó otro comprobante de su saldo? Adjúntalo con la fecha de tu estado de cuenta. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.`,
+      ),
+    ).toBeVisible();
+    await expect(pagos.getByRole("link", { name: "Ver en Comprobantes →" })).toHaveCount(0);
+    await abrir(pagos, "Adjuntar comprobante de WhatsApp", "Archivo del comprobante");
+    await pagos
+      .getByLabel("Archivo del comprobante")
+      .setInputFiles({ name: "comprobante.png", mimeType: "image/png", buffer: PNG_1X1 });
+    await pagos.getByLabel("Fecha de la transferencia (de tu estado de cuenta)").fill(fechaCentro(-2));
+    await pagos.getByRole("button", { name: "Adjuntar" }).click();
+    await expect.poll(async () => (await rondaDe(x.saldo)).length, { timeout: 20_000 }).toBe(1);
+    const otro = (await comprobantesDe(x.saldo)).find((c) => c.estado_revision === "en_revision")!;
+    expect(otro).toMatchObject({ origen: "panel", ronda: 2 });
+    subidos.push(String(otro.archivo_url));
+
+    // Ya con su ronda, el detalle manda a «Por revisar» y ahí se registra y se compensa.
+    await expect(async () => {
+      await irA(page, `/panel/pedidos/${x.p.id}`);
+      await expect(pagos.getByRole("link", { name: "Ver en Comprobantes →" })).toHaveAttribute(
+        "href",
+        `/panel/validacion-pagos?pedido=${x.p.id}`,
+        { timeout: 3_000 },
+      );
+    }).toPass({ timeout: 30_000 });
+    await registrarYCompensar(page, x, fechaCentro(-2));
+
+    // A tiempo: todo lo adelantado por la preventa (anticipo retenido + saldo), sin pena y sin cancelar.
+    const [{ precio }] = await consultaPg<{ precio: number }>(
+      "select (precio_unitario * cantidad)::float8 as precio from public.pedido_items where pedido_id = $1 and es_preventa",
+      [x.p.id],
+    );
+    expect((await vivasDe(x.p.id)).filter((c) => c.causa === "no_liquidado")).toEqual([{ causa: "no_liquidado", monto: precio }]);
+    expect((await pedidoDe(x.p.id)).estado).toBe("enviado");
+  });
 
   test("PV-09/11 (revisión): un mixto con otra preventa pagada al 100 % que ya salió: el saldo a tiempo se compensa todo, sin pena", async ({
     page,

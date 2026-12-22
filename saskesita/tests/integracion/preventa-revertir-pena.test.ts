@@ -34,6 +34,7 @@ import { CAUSA_PRUEBA } from "../helpers/compensaciones";
 import { PLANTILLAS } from "@/lib/avisos/plantillas";
 import type { Render } from "@/lib/avisos/plantillas/componer";
 import { cargarExtrasPedido } from "@/lib/datos/pedido-detalle-admin";
+import { violacionesInvariantes } from "../helpers/invariantes";
 
 const HAY_DB = credencialesPresentes();
 const MIXTO: RenglonPrueba[] = [{ precio: 300 }, { precio: 1000, preventa: true, stock: 1 }];
@@ -242,6 +243,12 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
     ];
     const vivas = async (pedidoId: string) =>
       (await compensacionesDe(pedidoId)).filter((c) => !["cancelada", "sin_efecto", "propuesta"].includes(c.estado as string));
+    /**
+     * Revisión 2 de B7-ter T1 (D-d): las invariantes del runbook (I1–I9) de este pedido. La compra se movió
+     * 30 días atrás: el corte de I8 e I9 va antes. I1 marcaba «enviado con un comprobante en revisión».
+     */
+    const invariantesDe = async (numero: string) =>
+      (await violacionesInvariantes(new Date(Date.now() - 60 * 86_400_000))).filter((v) => v.clave === numero);
 
     it("con la pena y lo de existencia ya enviado, a tiempo: registra el saldo y devuelve todo lo adelantado, sin pena", async () => {
       const x = await mixtoVencido("enviado");
@@ -250,6 +257,15 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
       expect(await pagoSaldo(x.p.id)).toMatchObject({ estado: "pendiente", cerrado_en: null });
       expect(await rondaDe(x.pago)).toHaveLength(1);
       expect((await pedidoDe(x.p.id)).estado, "el pedido no se mueve").toBe("enviado");
+      expect(await invariantesDe(x.p.numero), "la ronda del saldo caído no rompe I1").toEqual([]);
+      // Revisión 2: el «Recibimos tu comprobante» no le dice «Tu pedido ya no vence»: se le devuelve.
+      const [recibido] = await sql<{ render: Render }>(
+        "select public._render_aviso(a) as render from public.avisos a where a.pedido_id = $1 and a.tipo = 'comprobante_recibido' and a.clave_idem = $2",
+        [x.p.id, `comp:${x.pago}:1`],
+      );
+      expect(PLANTILLAS.comprobante_recibido(recibido.render, "https://saskesitashop.com.mx").parrafos.join(" ")).toBe(
+        "Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Revisamos tu comprobante y, si tu transferencia nos llegó, te devolvemos ese dinero. Te avisamos por correo en cuanto lo revisemos.",
+      );
       // «✓ Aprobar» surtiría una preventa que ya no está en el pedido.
       expect(codigoDe(await compensar(x.pago, fechaCentro(-2), "surtir"))).toBe("PEDIDO_ESTADO_NO_VALIDABLE");
 
@@ -266,12 +282,14 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
       expect(await pedidoDe(x.p.id)).toMatchObject({ estado: "enviado", cancelado_en: null });
       expect((await renglonesDe(x.p))[1].cancelacion_causa, "la preventa sigue cancelada").toBe("no_liquidado");
       expect(await bolsaNegativa(x.p.id), "I7: la bolsa no queda negativa").toBe(false);
+      expect(await invariantesDe(x.p.numero)).toEqual([]);
     });
 
     it("con la pena, en preparación y tarde: registra el saldo y lo devuelve como pago tardío; la pena sigue", async () => {
       const x = await mixtoVencido("en_preparacion");
 
       expect((await adjuntar(x.pago, fechaCentro(0))).pena).toEqual({ ok: true, revertida: false, resultado: "tardio" });
+      expect(await invariantesDe(x.p.numero), "la ronda del saldo caído no rompe I1").toEqual([]);
       const r = datos<Fila>(await compensar(x.pago, fechaCentro(0)));
 
       expect(r).toMatchObject({ ok: true, causa: "pago_tardio", sin_pena: false });
@@ -338,7 +356,9 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
       expect(correo.parrafos.join(" ")).not.toMatch(/sube otro|CLABE/i);
 
       // El panel lo vuelve a adjuntar (ya abierto: no pasa por la reversa) y lo registra: sigue tarde.
+      expect(await invariantesDe(x.p.numero), "rechazada, tampoco").toEqual([]);
       expect((await adjuntar(x.pago, fechaCentro(0))).pena).toBeNull();
+      expect(await invariantesDe(x.p.numero), "adjuntado otra vez, tampoco").toEqual([]);
       const r = datos<Fila>(await compensar(x.pago, fechaCentro(0)));
 
       expect(r).toMatchObject({ ok: true, causa: "pago_tardio", sin_pena: false });
@@ -383,6 +403,7 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
       const x = await mixtoVencido("pagado", true, MIXTO_PAGADA);
 
       expect((await adjuntar(x.pago, fechaCentro(0))).pena).toEqual({ ok: true, revertida: false, resultado: "tardio" });
+      expect(await invariantesDe(x.p.numero), "pagado con la ronda del saldo caído: no rompe I1").toEqual([]);
       const r = datos<Fila>(await compensar(x.pago, fechaCentro(0)));
 
       expect(r).toMatchObject({ ok: true, causa: "pago_tardio", sin_pena: false });

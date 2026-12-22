@@ -99,6 +99,14 @@ describe("armarTarjetas", () => {
     expect(COLAS.preventas_sin_pieza.parte(2)).toBe("2 pedidos pagados sin su pieza de preventa");
   });
 
+  // Revisión 2 de B7-ter T1 (D-c): la cola también cuenta el recordatorio de un pago por transferencia que no
+  // salió (RECORDATORIO_NO_ENTREGADO), no solo el aviso de liquidación de una preventa: dice «de pago».
+  it("los avisos sin entregar dicen «de pago» (liquidación de una preventa o recordatorio del pago) y llevan a los correos", () => {
+    expect(COLAS.avisos_sin_entregar.parte(1)).toBe("1 aviso de pago sin entregar");
+    expect(COLAS.avisos_sin_entregar.parte(3)).toBe("3 avisos de pago sin entregar");
+    expect(COLAS.avisos_sin_entregar.href).toBe("/panel/configuracion#correos");
+  });
+
   it("el botón lleva a la primera cola con pendientes", () => {
     const [t] = armarTarjetas([cola("sin_foto", 0), cola("stock_bajo", 1)], "administradora", AHORA);
     expect(t.href).toBe("/panel/inventario");

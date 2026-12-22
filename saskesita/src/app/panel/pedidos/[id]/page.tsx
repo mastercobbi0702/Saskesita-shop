@@ -4,6 +4,7 @@ import { AdjuntarComprobante } from "@/app/panel/validacion-pagos/_componentes/a
 import { requiereRol } from "@/lib/auth/roles";
 import { etiquetaConcepto, fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { obtenerPedido } from "@/lib/datos/admin";
+import { preventaCaida } from "@/lib/datos/comprobantes-admin";
 import {
   cargarExtrasPedido,
   casoPlazoNuevo,
@@ -77,13 +78,15 @@ function plazoDe(pg: { estado: EstadoPago; vence_en: string | null; cerrado_en: 
 
 /**
  * B7-bis T5: los días de gracia vigentes (`plazos.gracia_liquidar_dias`, los que lee
- * _revertir_pena_preventa), solo si hay un saldo que cerró el vencimiento; null si no se pudo leer.
+ * _revertir_pena_preventa), solo si hay un saldo que cerró el vencimiento o (revisión 2 de B7-ter T1,
+ * D-d) la preventa de un pedido vivo cayó, cuyo saldo reabierto ya no tiene ese motivo; null si no se pudo leer.
  */
 async function graciaDias(
   sb: Awaited<ReturnType<typeof createClient>>,
   pagos: { cerrado_motivo: string | null }[],
+  caida: boolean,
 ): Promise<number | null> {
-  if (!pagos.some((p) => ["preventa_vencida", "mixto_vencido"].includes(p.cerrado_motivo ?? ""))) return null;
+  if (!caida && !pagos.some((p) => ["preventa_vencida", "mixto_vencido"].includes(p.cerrado_motivo ?? ""))) return null;
   const { data } = await sb.from("configuracion").select("valor").eq("clave", "plazos").maybeSingle();
   const dias = Number((data?.valor as { gracia_liquidar_dias?: unknown } | null)?.gracia_liquidar_dias);
   return Number.isInteger(dias) && dias >= 0 ? dias : null;
@@ -148,9 +151,14 @@ export default async function PaginaPedidoDetalle({
   const saldoVencido =
     rondaEnRevision || !extras
       ? null
-      : casoSaldoVencido(pedido, extras, await graciaDias(supabase, pedido.pagos));
+      : casoSaldoVencido(pedido, extras, await graciaDias(supabase, pedido.pagos, preventaCaida(pedido)));
   // Cancelado y sin ronda en revisión, Comprobantes no lo muestra: lo útil es «Adjuntar» en «Pagos» (B3-bis T20).
-  const verEnComprobantes = pagoAbierto && (pedido.estado !== "cancelado" || rondaEnRevision);
+  // Revisión 2 de B7-ter T1 (D-d): tampoco el saldo caído de un mixto vivo ya reabierto (su ronda se
+  // rechazó): no sale en «Esperando pago»; se adjunta aquí (saldoVencido.reabierto).
+  const otroPagoAbierto = pedido.pagos.some(
+    (p) => p.estado === "pendiente" && !p.cerrado_en && !(saldoVencido?.reabierto && p.id === saldoVencido.pagoId),
+  );
+  const verEnComprobantes = pagoAbierto && (rondaEnRevision || (pedido.estado !== "cancelado" && otroPagoAbierto));
   const cargoExtraPendiente = pedido.pagos.some(
     (p) => p.concepto === "envio_extra" && p.estado === "pendiente" && !p.cerrado_en,
   );

@@ -1,7 +1,7 @@
 /**
  * B7 T6 (Panel 9) · las 6 colas de «Hoy» que no tenían prueba de conteo en
  * tareas_hoy() (0049 §T12, 7): pagos tardíos, sin guía, esperando elección más
- * de 7 días, avisos de liquidación sin entregar, preventas sin fecha y stock
+ * de 7 días, avisos de pago sin entregar, preventas sin fecha y stock
  * bajo. Si la consulta de una cola se rompe, la tarea desaparece de la bandeja y
  * la dueña no se entera.
  *
@@ -224,6 +224,35 @@ describe.skipIf(!HAY_DB)("tareas_hoy(): las colas sin prueba de conteo (B7 T6)",
         expect(de(despues, "avisos_sin_entregar")?.caso?.etiqueta).toBe(reciente);
       }
       // Su tarjeta lleva a Configuración (correos): solo la administradora.
+      expect(de(await tareas(c, aux.userId), "avisos_sin_entregar")).toBeUndefined();
+    });
+  }, 60_000);
+
+  // Revisión 2 de B7-ter T1 (D-c; T&C 4.2): liberar_reservas_vencidas (0048) le recorre el plazo a un pago por
+  // transferencia cuyo recordatorio no salió y deja RECORDATORIO_NO_ENTREGADO. Como el aviso de liquidación,
+  // sale en «Hoy» para que la dueña busque a la clienta por WhatsApp (antes solo quedaba en las incidencias).
+  it("el recordatorio de pago que no salió (RECORDATORIO_NO_ENTREGADO) también cuenta, en los últimos 14 días", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("set transaction isolation level repeatable read");
+      const antes = await tareas(c, jefa.userId);
+
+      async function incidencia(horas: number): Promise<string> {
+        const p = await sembrarPedido(c, { estado: "pendiente_pago" });
+        await c.query(
+          `insert into public.procesos_incidencias (proceso, pedido_id, error, creado_en)
+           values ('liberar_reservas_vencidas', $1, 'RECORDATORIO_NO_ENTREGADO:recordatorio_pago:' || gen_random_uuid(), $2)`,
+          [p.id, hace(horas)],
+        );
+        return p.numero;
+      }
+      const reciente = await incidencia(2);
+      await incidencia(15 * 24); // pasó la ventana de 14 días
+
+      const despues = await tareas(c, jefa.userId);
+      expect(subio(antes, despues, "avisos_sin_entregar")).toEqual({ total: 1, rojos: 1, ambar: 0 });
+      if (total(antes, "avisos_sin_entregar") === 0) {
+        expect(de(despues, "avisos_sin_entregar")?.caso?.etiqueta).toBe(reciente);
+      }
       expect(de(await tareas(c, aux.userId), "avisos_sin_entregar")).toBeUndefined();
     });
   }, 60_000);

@@ -35,6 +35,60 @@ const base = renderCompleto();
 const cancelado = { ...base.pedido!, estado: "cancelado" };
 const VENCIO = base.pago!.vence_en!;
 
+// Revisión 2 de B7-ter T1 (D-d): el panel adjunta el saldo de una preventa que ya se canceló por no
+// liquidarse en un mixto que sigue vivo (lo de existencia). _comprobantes_despues_insertar encola
+// comprobante_recibido porque el pedido no está cancelado, pero «Tu pedido ya no vence mientras lo
+// revisamos» no dice lo que pasa: ese saldo ya no se debe; lo revisamos y se le devuelve.
+describe("comprobante_recibido", () => {
+  const renglon = (cambios: Record<string, unknown>) => ({ ...base.renglones[0], es_preventa: true, ...cambios });
+  const caida = renglon({ saldo_monto: 0, cancelado_en: "2026-12-10T06:00:00Z", cancelacion_causa: "no_liquidado" });
+  const saldo = { ...base.pago!, concepto: "saldo" };
+  const CAIDA =
+    "Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Revisamos tu comprobante y, si tu transferencia nos llegó, te devolvemos ese dinero. Te avisamos por correo en cuanto lo revisemos.";
+
+  it("normal: el pedido ya no vence mientras lo revisamos", () => {
+    const { asunto, texto } = correo("comprobante_recibido", { datos: { pago_id: "p1", ronda: 1 } });
+    expect(asunto).toBe("Recibimos tu comprobante · SK-01023");
+    expect(texto).toContain("Tu pedido ya no vence mientras lo revisamos");
+    expect(texto).toContain("Te avisamos por correo en cuanto verifiquemos tu pago.");
+  });
+
+  it("el saldo de una preventa caída en un pedido vivo: lo revisamos y se le devuelve; nada de «ya no vence»", () => {
+    for (const estado of ["pagado", "en_preparacion", "enviado"]) {
+      const { asunto, texto } = correo("comprobante_recibido", {
+        pedido: { ...base.pedido!, estado },
+        pago: saldo,
+        renglones: [base.renglones[0], caida],
+        datos: { pago_id: "p1", ronda: 1 },
+      });
+      expect(asunto, estado).toBe("Recibimos tu comprobante · SK-01023");
+      expect(texto, estado).toBe(CAIDA);
+    }
+    // Otra preventa del mismo mixto pagada al 100 % (viva, sin saldo) no lo cambia (_preventa_caida, 0047).
+    const conPagada = correo("comprobante_recibido", {
+      pedido: { ...base.pedido!, estado: "enviado" },
+      pago: saldo,
+      renglones: [base.renglones[0], renglon({ saldo_monto: 0 }), caida],
+      datos: { pago_id: "p1", ronda: 1 },
+    });
+    expect(conPagada.texto).toBe(CAIDA);
+  });
+
+  it("el saldo de una preventa viva (con saldo por pagar) o el pago inicial: el texto de siempre", () => {
+    for (const cambios of [
+      { pago: saldo, renglones: [base.renglones[0], renglon({ saldo_monto: 500 })] },
+      { pago: base.pago!, renglones: [base.renglones[0], caida] },
+    ]) {
+      const { texto } = correo("comprobante_recibido", {
+        pedido: { ...base.pedido!, estado: "por_validar" },
+        datos: { pago_id: "p1", ronda: 1 },
+        ...cambios,
+      });
+      expect(texto).toContain("Tu pedido ya no vence mientras lo revisamos");
+    }
+  });
+});
+
 describe("recordatorio_pago", () => {
   it("normal: datos para pagar, el plazo con «hora del Centro» y qué pasa si no llega", () => {
     const { asunto, texto, r } = correo("recordatorio_pago", { datos: { pago_id: "p1" } });

@@ -60,6 +60,8 @@
 --   (_preventa_caida, 0047: otra preventa del mixto pagada al 100 % no lo impide), la fecha límite sale
 --   del vencimiento con que se cerró el saldo (_limite_saldo_vencido, 0047), no de pagos.vence_en, y
 --   «Dar plazo nuevo» (T&C 6.9) también vale con ese saldo reabierto como tardío en un mixto vivo.
+--   Revisión 2 de B7-ter T1 (D-c): «Hoy» (tareas_hoy, avisos_sin_entregar) también cuenta el
+--   recordatorio de un pago por transferencia que no salió (RECORDATORIO_NO_ENTREGADO, 0048).
 -- Redefine (desde su definición vigente, copiada completa): las que cada
 -- sección diga; la guarda de abajo pide las que el bloque toma de 0036, 0039,
 -- 0040 y 0042. version_esquema() sigue en 36.
@@ -997,6 +999,8 @@ grant execute on function public.dar_plazo_nuevo_preventa(uuid, text, text) to a
 -- (7) tareas_hoy (0042:36-333, la única definición): cuenta como reclamación la «repuesta» sin guía.
 --     Revisión de T12 (3): también la cola nueva «preventas_sin_pieza» (la incidencia de (3), una por
 --     pedido mientras sigue pagado o en preparación), en la tarjeta «Preventas» de «Hoy».
+--     Revisión 2 de B7-ter T1 (D-c): «avisos_sin_entregar» también cuenta el recordatorio de un pago por
+--     transferencia que no salió (RECORDATORIO_NO_ENTREGADO, que deja liberar_reservas_vencidas, 0048).
 -- Para el cierre (T11): las cinco entran en reversa-0049 (regresan a la 0048 y tareas_hoy a la 0042)
 -- y en la huella md5 del runbook §0049.
 
@@ -2544,11 +2548,14 @@ begin
      group by pe.id, pe.numero
     union all
     -- Preventas con un aviso de liquidación sin entregar (3d deja la incidencia; A.3).
+    -- 0049 (revisión 2 de B7-ter T1, D-c): y el recordatorio de un pago por transferencia que no salió, al
+    -- que liberar_reservas_vencidas (0048) le recorrió el plazo: la misma regla que el de las preventas.
     select 'avisos_sin_entregar', i.pedido_id, pe.numero, i.creado_en, null, null, 'rojo',
            extract(epoch from i.creado_en)
       from public.procesos_incidencias i
       join public.pedidos pe on pe.id = i.pedido_id
-     where i.error like 'AVISO_NO_ENTREGADO:%' and i.creado_en >= now() - interval '14 days'
+     where (i.error like 'AVISO_NO_ENTREGADO:%' or i.error like 'RECORDATORIO_NO_ENTREGADO:%')
+       and i.creado_en >= now() - interval '14 days'
     union all
     -- 0049 (T12, 3; revisión): una preventa pagada completa se quedó sin su pieza al vencer
     -- (_vencer_preventa deja PREVENTA_PAGADA_SIN_PIEZA; datos legados) y el pedido quedó listo para

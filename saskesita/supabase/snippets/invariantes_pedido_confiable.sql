@@ -12,7 +12,16 @@ with desde as (
                   'infinity'::timestamptz) as t
 ),
 ronda_abierta as (
-  select distinct g.pedido_id
+  select g.pedido_id,
+         -- 0047 (B7-ter T1, D-d): el saldo de una preventa que cayó por no liquidarse (algún renglón
+         -- 'no_liquidado' y ninguna preventa viva con saldo por pagar; el criterio de _preventa_caida, en
+         -- línea para no depender de la 0047).
+         g.concepto = 'saldo'
+           and exists (select 1 from public.pedido_items i
+                        where i.pedido_id = g.pedido_id and i.es_preventa and i.cancelacion_causa = 'no_liquidado')
+           and not exists (select 1 from public.pedido_items i
+                            where i.pedido_id = g.pedido_id and i.es_preventa and i.cancelado_en is null
+                              and i.saldo_monto > 0) as saldo_caido
     from public.comprobantes co
     join public.pagos g on g.id = co.pago_id
    where co.estado_revision = 'en_revision' and g.estado = 'pendiente' and g.cerrado_en is null
@@ -20,13 +29,19 @@ ronda_abierta as (
 )
 -- I1: por_validar ⟺ hay un comprobante en revisión sobre un pago pendiente sin cerrar (el cargo
 --     envio_extra no cuenta: su comprobante deja al pedido en preventa_anticipo).
+--     0047 (B7-ter T1, D-d): salvo el saldo de una preventa caída en un pedido vivo (un mixto que siguió
+--     con lo de existencia: pagado, en preparación, enviado…). El panel lo adjunta para registrarlo y
+--     devolverlo, y _comprobantes_despues_insertar solo pasa a por_validar desde pendiente_pago o
+--     preventa_anticipo: el pedido se queda como está mientras su ronda espera revisión. Esa ronda no
+--     cuenta para «<estado> con un comprobante en revisión»; sí para que un por_validar tenga la suya.
 select 'I1' as invariante, pe.numero as clave, 'por_validar sin comprobante en revisión' as detalle
   from public.pedidos pe
  where pe.estado = 'por_validar' and pe.id not in (select ra.pedido_id from ronda_abierta ra)
 union all
 select 'I1', pe.numero, pe.estado::text || ' con un comprobante en revisión'
   from public.pedidos pe
- where pe.estado not in ('por_validar', 'cancelado') and pe.id in (select ra.pedido_id from ronda_abierta ra)
+ where pe.estado not in ('por_validar', 'cancelado')
+   and pe.id in (select ra.pedido_id from ronda_abierta ra where not ra.saldo_caido)
 union all
 -- I2: a lo sumo un pago inicial de transferencia y un pago de saldo pendientes por pedido.
 select 'I2', pe.numero, count(*) || ' pagos ' || x.grupo || ' pendientes'

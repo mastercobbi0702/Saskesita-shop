@@ -700,4 +700,56 @@ describe("casoSaldoVencido (B7-bis T5)", () => {
     const viejo = saldo({ id: "viejo", creado_en: "2026-11-20T10:00:00Z" });
     expect(casoSaldoVencido(cancelada({}, [viejo, anticipo, saldo()]), R, 3)?.pagoId).toBe("saldo");
   });
+
+  // Revisión 2 de B7-ter T1 (D-d): el panel adjuntó el saldo de la preventa caída en un mixto vivo y la ronda
+  // se rechazó. rechazar_revision (0047) lo deja pendiente y abierto (sin cerrado_en ni motivo), sin ronda y
+  // sin «Esperando pago»; el correo le pide su comprobante por WhatsApp. Antes el detalle no ofrecía nada.
+  it("mixto vivo con el saldo caído reabierto y sin ronda (la rechazaron): se vuelve a adjuntar con la fecha", () => {
+    const reabierto = saldo({ cerrado_en: null, cerrado_motivo: null });
+    const OTRO = "¿Te mandó otro comprobante de su saldo? Adjúntalo con la fecha de tu estado de cuenta.";
+    for (const estado of ["pagado", "en_preparacion", "enviado", "en_reparto", "entregado"]) {
+      expect(casoSaldoVencido(mixto({ estado, pagos: [anticipo, reabierto] }), R, 3), estado).toEqual({
+        pagoId: "saldo",
+        adjuntar: true,
+        pideFecha: true,
+        reabierto: true,
+        texto: `${OTRO} ${TODO}`,
+      });
+    }
+    expect(
+      casoSaldoVencido(mixto({ pagos: [anticipo, reabierto] }), { ...R, reglaVencimiento: "saldo_a_favor" }, 3),
+    ).toEqual({
+      pagoId: "saldo",
+      adjuntar: true,
+      pideFecha: true,
+      reabierto: true,
+      texto: `${OTRO} No hubo pena que quitar: al vencer, lo adelantado pasó a su saldo a favor. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió. El pedido no se cancela.`,
+    });
+    // Sin los días de gracia, sin la fecha exacta.
+    expect(casoSaldoVencido(mixto({ pagos: [anticipo, reabierto] }), R, null)?.texto).toContain(
+      "si la transferencia entró antes de que acabara su gracia, también todo lo que adelantó",
+    );
+  });
+
+  it("saldo abierto que no es el de una preventa caída en un pedido vivo: nada (lo atienden otras salidas)", () => {
+    const reabierto = saldo({ cerrado_en: null, cerrado_motivo: null });
+    // Cancelado: el tardío de siempre («Pagos tardíos», pagoTardio en la página).
+    expect(casoSaldoVencido(cancelada({}, [anticipo, reabierto]), R, 3)).toBeNull();
+    // La preventa sigue viva con su saldo por pagar: es el saldo normal («Esperando pago»).
+    const viva = {
+      pedido_items: [
+        { es_preventa: false, cancelacion_causa: null, cancelado_en: null, saldo_monto: 0 },
+        { es_preventa: true, cancelacion_causa: null, cancelado_en: null, saldo_monto: 500 },
+      ],
+    };
+    expect(casoSaldoVencido(mixto({ ...viva, pagos: [anticipo, reabierto] }), R, 3)).toBeNull();
+    // Ya registrado (aprobado), de otro método o de otro concepto: nada.
+    for (const g of [
+      saldo({ cerrado_en: null, cerrado_motivo: null, estado: "aprobado" }),
+      saldo({ cerrado_en: null, cerrado_motivo: null, tipo: "mercado_pago" }),
+      saldo({ cerrado_en: null, cerrado_motivo: null, concepto: "envio_extra" }),
+    ]) {
+      expect(casoSaldoVencido(mixto({ pagos: [anticipo, g] }), R, 3)).toBeNull();
+    }
+  });
 });

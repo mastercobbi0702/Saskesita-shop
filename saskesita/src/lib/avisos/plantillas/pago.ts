@@ -135,13 +135,34 @@ export const recordatorio_pago: Plantilla = (r) => {
   };
 };
 
+/**
+ * Revisión 2 de B7-ter T1 (D-d): ¿es el saldo de una preventa que ya se canceló por no liquidarse, con el
+ * pedido vivo (un mixto que siguió con lo de existencia)? El criterio de `_preventa_caida` (0047): algún
+ * renglón de preventa `no_liquidado` y ninguna preventa viva con saldo por pagar.
+ */
+function saldoDePreventaCaida(r: Render): boolean {
+  if (r.pago?.concepto !== "saldo" || !r.pedido || r.pedido.estado === "cancelado") return false;
+  const preventas = r.renglones.filter((x) => x.es_preventa);
+  return (
+    preventas.some((x) => x.cancelacion_causa === "no_liquidado") &&
+    !preventas.some((x) => !x.cancelado_en && Number(x.saldo_monto ?? 0) > 0)
+  );
+}
+
 export const comprobante_recibido: Plantilla = (r) => ({
   asunto: `Recibimos tu comprobante · ${num(r)}`,
   titulo: "Recibimos tu comprobante",
-  parrafos: sinVacios([
-    `Tu pedido ya no vence mientras lo revisamos${r.tienda.horario ? ` (${r.tienda.horario})` : ""}.`,
-    "Te avisamos por correo en cuanto verifiquemos tu pago.",
-  ]),
+  // Revisión 2 de B7-ter T1 (D-d): el panel adjuntó el saldo de su preventa caída para registrarlo y
+  // devolverlo; ese saldo ya no se debe, así que «ya no vence» no dice lo que pasa.
+  parrafos: saldoDePreventaCaida(r)
+    ? [
+        "Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Revisamos tu comprobante y, si tu transferencia nos llegó, te devolvemos ese dinero.",
+        "Te avisamos por correo en cuanto lo revisemos.",
+      ]
+    : sinVacios([
+        `Tu pedido ya no vence mientras lo revisamos${r.tienda.horario ? ` (${r.tienda.horario})` : ""}.`,
+        "Te avisamos por correo en cuanto verifiquemos tu pago.",
+      ]),
 });
 
 export const comprobante_tardio_recibido: Plantilla = (r) => ({

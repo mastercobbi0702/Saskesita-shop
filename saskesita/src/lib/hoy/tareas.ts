@@ -168,9 +168,11 @@ export const COLAS: Record<ClaveCola, DefCola> = {
     href: "/panel/preventas",
     caso: "pedido",
   },
+  // El aviso de liquidación de una preventa (AVISO_NO_ENTREGADO) o, desde la revisión 2 de B7-ter T1 (D-c),
+  // el recordatorio de un pago por transferencia al que se le recorrió el plazo (RECORDATORIO_NO_ENTREGADO).
   avisos_sin_entregar: {
     seccion: "configuracion",
-    parte: (n) => pl(n, "aviso de liquidación sin entregar", "avisos de liquidación sin entregar"),
+    parte: (n) => pl(n, "aviso de pago sin entregar", "avisos de pago sin entregar"),
     href: "/panel/configuracion#correos",
     caso: "pedido",
   },

@@ -302,9 +302,16 @@ export interface SaldoVencidoDetalle {
   texto: string;
   /** La fecha de la transferencia decide si se quita la pena: sin ella no se adjunta. */
   pideFecha: boolean;
+  /**
+   * Revisión 2 de B7-ter T1 (D-d): el saldo caído de un mixto vivo ya reabierto como tardío (su ronda se
+   * rechazó). No sale en «Esperando pago»: el detalle no enlaza allá.
+   */
+  reabierto?: true;
 }
 
 const PREGUNTA_SALDO = "¿Te mandó por WhatsApp el comprobante de su saldo?";
+/** Revisión 2 de B7-ter T1 (D-d): el saldo caído ya se adjuntó una vez y esa ronda se rechazó. */
+const PREGUNTA_OTRO = "¿Te mandó otro comprobante de su saldo?";
 const NO_SE_QUITA = "Esta pena ya no se puede quitar desde aquí";
 /** B7-ter T1 (D-d): la salida del saldo que entra como tardío con el pedido vivo. */
 const COMPENSAR = "en «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió";
@@ -323,7 +330,8 @@ const COMPENSAR_MAYUS = "En «Comprobantes», «Registrar el pago y compensar» 
  * revisar», donde «Registrar el pago y compensar» lo devuelve sin cancelar el pedido (y, si fue a
  * tiempo, también lo adelantado: sin pena). Sin un renglón `no_liquidado`, la BD no lo acepta: no se
  * ofrece y se dice por qué. `graciaDias`: `plazos.gracia_liquidar_dias` (null si no se pudo leer: el
- * texto no da la fecha y decide la BD).
+ * texto no da la fecha y decide la BD). Revisión 2 de B7-ter T1 (D-d): también el saldo caído de un mixto
+ * vivo ya reabierto como tardío cuya ronda se rechazó (`reabierto`): se vuelve a adjuntar con la fecha.
  */
 export function casoSaldoVencido(
   pedido: {
@@ -362,12 +370,43 @@ export function casoSaldoVencido(
         ["preventa_vencida", "mixto_vencido"].includes(g.cerrado_motivo ?? ""),
     )
     .sort((a, b) => Date.parse(b.creado_en) - Date.parse(a.creado_en))[0];
-  if (!saldo) return null;
+  // La fecha límite de la BD: (vence_en + gracia) en hora del Centro, la del día.
+  const cuandoDe = (g: { vence_en: string | null }) => {
+    const limite = g.vence_en && graciaDias !== null ? hoyEnTienda(new Date(masDias(g.vence_en, graciaDias))) : null;
+    return limite ? `a más tardar el ${fechaDia(limite)} (fin de su gracia)` : "antes de que acabara su gracia";
+  };
+  if (!saldo) {
+    // Revisión 2 de B7-ter T1 (D-d; T&C 6.9): el saldo caído de un mixto vivo que el panel ya adjuntó
+    // (_revertir_pena_preventa lo reabrió como tardío) y cuya ronda se rechazó: rechazar_revision (0047)
+    // lo deja pendiente, sin cerrado_en ni motivo y sin plazo nuevo; no sale en «Esperando pago» y el
+    // correo le pide su comprobante por WhatsApp. La BD lo acepta otra vez (_comprobantes_antes_insertar,
+    // el mismo _preventa_caida); ya abierto, no pasa por la reversa de la pena. Con una ronda en revisión
+    // la página no llama aquí.
+    const reabierto =
+      pedido.estado !== "cancelado" && preventaCaida(pedido)
+        ? pedido.pagos
+            .filter(
+              (g) =>
+                g.tipo === "transferencia_manual" && g.concepto === "saldo" && g.estado === "pendiente" && !g.cerrado_en,
+            )
+            .sort((a, b) => Date.parse(b.creado_en) - Date.parse(a.creado_en))[0]
+        : undefined;
+    if (!reabierto) return null;
+    const dinero =
+      extras.reglaVencimiento === "saldo_a_favor"
+        ? `No hubo pena que quitar: al vencer, lo adelantado pasó a su saldo a favor. ${COMPENSAR_MAYUS}`
+        : `${COMPENSAR_MAYUS} y, si la transferencia entró ${cuandoDe(reabierto)}, también todo lo que adelantó por la preventa: no hay pena`;
+    return {
+      pagoId: reabierto.id,
+      adjuntar: true,
+      pideFecha: true,
+      reabierto: true,
+      texto: `${PREGUNTA_OTRO} Adjúntalo con la fecha de tu estado de cuenta. ${dinero}. El pedido no se cancela.`,
+    };
+  }
   const cancelado = pedido.estado === "cancelado";
   const enCamino = ["enviado", "en_reparto", "entregado"].includes(pedido.estado);
-  // La fecha límite de la BD: (vence_en + gracia) en hora del Centro, la del día.
-  const limite = saldo.vence_en && graciaDias !== null ? hoyEnTienda(new Date(masDias(saldo.vence_en, graciaDias))) : null;
-  const cuando = limite ? `a más tardar el ${fechaDia(limite)} (fin de su gracia)` : "antes de que acabara su gracia";
+  const cuando = cuandoDe(saldo);
   const inicio = `${PREGUNTA_SALDO} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró ${cuando}, se quita la pena y su preventa sigue`;
   const eligio = extras.compensaciones.some(
     (k) =>

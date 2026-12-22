@@ -54,6 +54,42 @@ describe.skipIf(!credencialesPresentes())("Invariantes I1–I9 (supabase/snippet
     });
   });
 
+  // Revisión 2 de B7-ter T1 (D-d): el panel adjunta el saldo de una preventa que cayó por no liquidarse en un
+  // mixto que siguió vivo; el pedido se queda en su estado (pagado, enviado…) mientras la ronda espera
+  // revisión. No es violación. Con la preventa viva y su saldo por pagar, la misma ronda sí lo es.
+  it("I1 · la ronda del saldo de una preventa caída en un pedido vivo no es violación; con la preventa viva, sí", async () => {
+    for (const [caida, esperado] of [[true, []], [false, ["I1"]]] as const) {
+      await enTransaccion(async (c) => {
+        await c.query("set local lock_timeout = '5s'");
+        await c.query("set local session_replication_role = replica");
+        // pagado (lo de existencia por preparar): con la preventa viva sin llegar, enviado sería además I8.
+        await c.query("update public.pedidos set estado = 'pagado' where id = $1", [p.extra.id]);
+        if (caida) {
+          await c.query(
+            `update public.pedido_items set cancelado_en = now(), cancelacion_causa = 'no_liquidado', saldo_monto = 0
+              where pedido_id = $1 and es_preventa`,
+            [p.extra.id],
+          );
+        }
+        const pago = (
+          await c.query(
+            `insert into public.pagos (pedido_id, tipo, monto, estado, concepto)
+             values ($1, 'transferencia_manual', 450, 'pendiente', 'saldo') returning id`,
+            [p.extra.id],
+          )
+        ).rows[0].id;
+        await c.query(
+          "insert into public.comprobantes (pago_id, archivo_url, origen, estado_revision, ronda) values ($1, $2, 'panel', 'en_revision', 1)",
+          [pago, `${MARCA}/i1caida/${pago}.png`],
+        );
+        const v = await violacionesInvariantes(inicio, c);
+        expect(v.filter((x) => x.clave === p.extra.numero).map((x) => x.invariante), caida ? "caída" : "viva").toEqual(
+          esperado,
+        );
+      });
+    }
+  });
+
   it("I3 · el comprobante que el panel adjunta tras 8 de la clienta no es violación (0047 §2: el panel no tiene el tope de 8)", async () => {
     await enTransaccion(async (c) => {
       await c.query("set local lock_timeout = '5s'");
