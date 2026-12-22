@@ -21,16 +21,20 @@ const HAY_DB = credencialesPresentes();
 
 type Recordatorio = "pendiente" | "caducado" | "fallido" | "entregado" | "inactivo" | "ninguno";
 
-/** El plazo del pago vencido hace una hora y su recordatorio en el estado pedido (clave del plazo vigente). */
+/**
+ * El plazo del pago vencido hace una hora y su recordatorio en el estado pedido (clave del plazo
+ * vigente), en UNA sentencia: con el pago ya vencido y el recordatorio aún sin encolar, la
+ * liberar_reservas_vencidas de otra suite lo veía «sin recordatorio» y lo cancelaba (corrida de
+ * cierre de B7-ter).
+ */
 async function vencerCon(p: PedidoPrueba, rec: Recordatorio): Promise<void> {
   await consultaPg(
-    `update public.pagos set vence_en = now() - interval '1 hour', recordatorio_en = now() - interval '25 hours'
-      where id = $1`,
-    [p.pagoId],
-  );
-  if (rec === "ninguno") return;
-  await consultaPg(
-    `insert into public.avisos (pedido_id, tipo, para, datos, clave_idem, caduca_en, enviar_desde,
+    `with g as (
+       update public.pagos set vence_en = now() - interval '1 hour', recordatorio_en = now() - interval '25 hours'
+        where id = $2
+       returning id, vence_en
+     )
+     insert into public.avisos (pedido_id, tipo, para, datos, clave_idem, caduca_en, enviar_desde,
                                 enviado_en, descartado_en, ultimo_error)
      select $1, 'recordatorio_pago', 'clienta', jsonb_build_object('pago_id', g.id),
             'rec:' || g.id || ':' || extract(epoch from g.vence_en)::bigint, g.vence_en,
@@ -39,7 +43,7 @@ async function vencerCon(p: PedidoPrueba, rec: Recordatorio): Promise<void> {
             case when $3 in ('caducado', 'inactivo') then g.vence_en - interval '20 hours' end,
             case $3 when 'caducado' then 'caducado' when 'inactivo' then 'inactivo'
                     when 'fallido' then 'Resend 500' end
-       from public.pagos g where g.id = $2
+       from g where $3 <> 'ninguno'
      on conflict (clave_idem) do nothing`,
     [p.id, p.pagoId, rec],
   );
