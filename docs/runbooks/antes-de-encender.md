@@ -19,6 +19,7 @@ Está en `.superpowers/scripts/`, fuera del repositorio, como `etapa-a.sh`. Corr
   - **Revisión previa (solo lectura).** Antes del primer respaldo y del primer APLICAR, mientras falte alguna de las 6, revisa lo que detendría la cadena a la mitad. Si algo no cuadra, se detiene sin cambiar nada, dice en palabras qué encontró y en qué migración, y deja el informe en el Escritorio (`antes-de-encender-revision-….txt`). Revisa, en este orden:
     1. **Lo que las migraciones esperan encontrar**, con las lecturas de `.superpowers/prod/antes-de-encender/revision-previa/` (las arma `cadena/lecturas.mjs` con las previas de cada sección):
        - las funciones que redefine cada migración pendiente, con el md5 normalizado de su cuerpo (las previas «Las funciones que la 00NN redefine» de la §0046 a la §0050). Revisa las que ya deben estar como las espera su migración: las que ninguna migración de la cadena todavía pendiente cambia antes. Las otras las revisan las previas de su migración, cuando le toca;
+       - lo de antes de la cadena que piden las previas a) «Lo que la 00NN necesita» de la §0046 a la §0050 (`11-necesita-de-antes`, copiadas tal cual): claves de `plazos`, funciones, tablas, columnas y políticas. Con el mismo filtro: deja fuera lo que crea antes una migración de la cadena todavía pendiente. Si faltara algo, la cadena se detendría a la mitad, con la 0045 o la 0046 ya aplicadas; así se detiene antes del primer respaldo y dice qué falta y qué migración lo pide;
        - mientras falte la 0048, los nombres de los tres CHECK de la 0036 que la 0048 cambia por su nombre (su previa d);
        - mientras falte la 0049, el CHECK `compensaciones_descarte_motivo_check` de la 0036, que la 0049 lee y cambia por su nombre (la primera columna de su previa d).
     2. **Los pedidos.** Lista los que hay: solo el número, estado, fecha y total, nunca el correo, el teléfono, el nombre ni la dirección. Producción no tiene clientas: los que haya son de demostración (#1001 a #1005 de `0003_seed.sql`) o de prueba (SK-…). Si hay alguno, ofrece borrarlos antes de la cadena con `limpiar-pedidos.sh` (abajo, «Limpieza de los pedidos de prueba»). Es lo único de la revisión previa que escribe en la base, y solo si escribes «BORRAR <n>», con n el número de pedidos que listó. Cualquier otra respuesta lo detiene sin cambiar nada.
@@ -61,14 +62,17 @@ Está en `.superpowers/scripts/`, fuera del repositorio, como `etapa-a.sh`. Corr
 - que una copia alterada se detiene;
 - que la previa b ve una versión larga nueva;
 - que `funciones.md5` coincide con las migraciones, también en los atributos;
-- que la revisión previa se detiene sin cambiar nada si una función que espera una migración pendiente tiene otro cuerpo, si falta uno de los tres CHECK de la 0048 o si el CHECK de la 0036 que lee la 0049 no está con su nombre;
-- que la lista de pedidos no trae datos personales y que cualquier respuesta que no sea «BORRAR <n>» detiene la cadena sin cambiar nada;
-- la corrida completa: con «BORRAR <n>» borra los pedidos (con el respaldo antes), deja el catálogo, las cuentas y la configuración como estaban, recalcula los puntos, los usos de los cupones y `stock_reservado`, y la cadena sigue;
+- que la revisión previa se detiene sin cambiar nada si una función que espera una migración pendiente tiene otro cuerpo, si falta uno de los tres CHECK de la 0048, si el CHECK de la 0036 que lee la 0049 no está con su nombre o si falta algo de antes de la cadena que pide una previa a) (una clave de `plazos` de la 0047, una tabla de la 0050);
+- que los pedidos de prueba traen todo lo que la limpieza recorre: además de los tres de arriba, una preventa vencida (su compensación con su renglón) y un pedido con cupón devuelto por revocación (la devolución y su compensación, que se nombran una a la otra; la CLABE; un código de «Mi pedido»; una incidencia). Se crean con la sesión en UTC+14 y, en la base en 0050, en UTC−12: las fechas que capturan son las de la Ciudad de México, así que el ensayo pasa a cualquier hora;
+- que la lista de pedidos no trae datos personales, que antes de «BORRAR <n>» dice lo que recalcula y que cualquier respuesta que no sea «BORRAR <n>» detiene la cadena sin cambiar nada;
+- que un pedido nuevo entre la lista y el borrado da `LIMPIEZA_CAMBIO`, y un `stock_reservado` descuadrado de antes, `LIMPIEZA_INCOMPLETA`: en los dos, «NO se borró nada» y los datos quedan iguales;
+- la corrida completa: con «BORRAR <n>» borra los pedidos (con el respaldo antes), deja el catálogo, las cuentas y la configuración como estaban, recalcula los puntos, los usos de los cupones (también el del pedido devuelto, que tiene `credito_devuelto`) y `stock_reservado`, y la cadena sigue;
 - que una segunda corrida no hace nada, y que sin la marca de publicada no pide los datos de acceso;
 - que una comprobación de despliegue que falla detiene la cadena;
 - que la reversa con la tienda encendida se detiene, y la reversa de la 0050 a la 0045 con un solo LISTO y la vuelta. Deja la misma huella por función de todo `public`.
 - el candado de `aplicar-0036.sh encender`;
-- la 0049 con una compensación «si_viene_con_fecha» de verdad: las previas lo anotan, la 0049 deja el CHECK `NOT VALID` y la verificación lo acepta; si el CHECK ya está validado o no está, se detiene.
+- la 0049 con una compensación «si_viene_con_fecha» de verdad: las previas lo anotan, la 0049 deja el CHECK `NOT VALID` y la verificación lo acepta; si el CHECK ya está validado o no está, se detiene;
+- la limpieza en una base con la cadena (0050): también borra cómo se usó el saldo a favor (`saldo_consumos`) y su verificación cuadra con las invariantes de la 0050.
 
 `cadena/lecturas.mjs` arma desde esta guía las lecturas de `prod/` (también las de la revisión previa y las de la limpieza). `cadena/fijar.mjs` fija las copias desde la rama. Los dos tienen un modo `revisar`.
 
@@ -83,7 +87,7 @@ Producción no tiene clientas: los pedidos que haya son de demostración (#1001 
 **Cómo corre:**
 
 1. Exige la tienda apagada y muestra los pedidos (lectura a) y lo que cuelga de ellos (lectura b).
-2. Pide escribir «BORRAR <n>», con n el número de pedidos de la lista. Cualquier otra respuesta: ALTO sin cambiar nada.
+2. Dice lo que va a borrar y lo que recalcula («No borro productos, cuentas ni configuración. Solo recalculo los puntos de las cuentas que ganaron o gastaron puntos con estos pedidos (pueden quedar en negativo), los usos de los cupones y las piezas que esos pedidos tenían apartadas.») y pide escribir «BORRAR <n>», con n el número de pedidos de la lista. Cualquier otra respuesta: ALTO sin cambiar nada.
 3. Hace el respaldo del día (roles, esquema y datos, cifrado), si todavía no hay uno de hoy.
 4. Corre la copia fijada en UNA transacción (`psql --single-transaction -v ON_ERROR_STOP=1`). Si en ese momento ya no hay exactamente n pedidos, se cae con `LIMPIEZA_CAMBIO` y no cambia nada. Antes del commit revisa que no quede ningún pedido ni nada que los nombre, que `stock_reservado` cuadre y que los cinco candados estén puestos; si no, se cae con `LIMPIEZA_INCOMPLETA` y tampoco cambia nada.
 5. Termina con la verificación (abajo) y las invariantes del dinero (la copia que vale para la última migración aplicada), y deja la marca `limpiar-pedidos-hecha`.
@@ -97,7 +101,7 @@ Producción no tiene clientas: los pedidos que haya son de demostración (#1001 
 
 Los `trg_impedir_borrado_*` se apagan solo dentro de esa transacción y se vuelven a poner antes del commit.
 
-**Qué recalcula:** los puntos de las cuentas afectadas (se les quita lo que esos pedidos les dieron o quitaron), los usos de los cupones que usaron (si no se habían devuelto) y `stock_reservado` de las variantes que apartaban: sin pedidos, nada queda apartado.
+**Qué recalcula:** los puntos de las cuentas afectadas (se les quita lo que esos pedidos les dieron o quitaron), los usos de los cupones que usaron, recontados contra los pedidos que quedan (ninguno: quedan en 0), y `stock_reservado` de las variantes que apartaban: sin pedidos, nada queda apartado. Los usos no se fían de `credito_devuelto`: la preventa vencida y la devolución recibida lo ponen sin devolver el uso del cupón.
 
 **Qué no toca:** el catálogo (productos, variantes, `stock_actual` y los movimientos de inventario, que quedan sin pedido), las cuentas y la configuración. La bitácora de los pedidos (`auditoria_pedidos`) se queda y además anota lo que se borró. Borrar el resto de los datos de prueba es el punto 7 de la Etapa B. Tampoco toca los archivos de los comprobantes, reembolsos y devoluciones en el almacenamiento: desde SQL no se borran. La lectura 4 dice cuántos quedan para la Etapa B.
 

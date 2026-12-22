@@ -15,8 +15,10 @@
 --      comprobantes, accesos y códigos de «Mi pedido», incidencias de los procesos, pagos, el saldo a favor
 --      nacido de esos pedidos, sus movimientos de puntos y los pedidos con sus renglones.
 --   3. Recalcula lo que cuelga de ellos: los puntos de las cuentas afectadas (se les quita lo que esos
---      pedidos les dieron o quitaron), los usos de los cupones que usaron y no se devolvieron, y el
---      stock_reservado de las variantes que apartaban (lo que sostienen los pedidos que quedan: ninguno).
+--      pedidos les dieron o quitaron), los usos de los cupones que usaron (recontados contra los pedidos que
+--      quedan: ninguno) y el stock_reservado de las variantes que apartaban (lo que sostienen los pedidos que
+--      quedan: ninguno). Los usos no se fían de credito_devuelto: _vencer_preventa y la revocación de
+--      marcar_devolucion_recibida lo ponen en true sin restar el uso del cupón (B7-ter T4).
 --   4. Vuelve a encender los trg_impedir_borrado_* y revisa, antes del commit, que no quede ningún pedido
 --      ni nada que los nombre, que stock_reservado cuadre en todas las variantes y que los 5 candados estén
 --      puestos (si no, LIMPIEZA_INCOMPLETA y no cambia nada).
@@ -50,7 +52,7 @@ end $limpiar$;
 
 -- Lo que se va, tomado una sola vez (todas las filas de pedidos, que ya no pueden cambiar).
 create temp table _lp_pedidos on commit drop as
-  select id, cliente_id, cupon_id, credito_devuelto from public.pedidos;
+  select id, cliente_id, cupon_id from public.pedidos;
 create temp table _lp_variantes on commit drop as
   select distinct i.variante_id from public.pedido_items i
    where i.pedido_id in (select id from _lp_pedidos) and i.variante_id is not null;
@@ -63,8 +65,7 @@ create temp table _lp_compensaciones on commit drop as
   select k.id from public.compensaciones k
    where k.pedido_id in (select id from _lp_pedidos) or k.saldo_id in (select id from _lp_saldos);
 create temp table _lp_cupones on commit drop as
-  select cupon_id, count(*)::int as usos from _lp_pedidos
-   where cupon_id is not null and not credito_devuelto group by cupon_id;
+  select distinct cupon_id from _lp_pedidos where cupon_id is not null;
 
 -- 2. Lo ligado a esos pedidos, de las hojas hacia los pedidos.
 delete from public.compensacion_renglones
@@ -99,10 +100,10 @@ update public.cuenta_puntos cp
    set puntos = cp.puntos - p.delta, actualizado_en = now()
   from _lp_puntos p
  where cp.cliente_id = p.cliente_id and p.delta <> 0;
+-- usos_actuales solo cuenta pedidos: se recuenta contra los que quedan (ninguno; LIMPIEZA_CAMBIO lo asegura).
 update public.cupones c
-   set usos_actuales = greatest(0, c.usos_actuales - u.usos)
-  from _lp_cupones u
- where c.id = u.cupon_id;
+   set usos_actuales = (select count(*) from public.pedidos p where p.cupon_id = c.id)
+ where c.id in (select cupon_id from _lp_cupones);
 update public.inventario i
    set stock_reservado = d.esperado, actualizado_en = now()
   from public._descuadre_reservas((select coalesce(array_agg(variante_id), '{}') from _lp_variantes)) d

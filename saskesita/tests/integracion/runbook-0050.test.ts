@@ -305,6 +305,33 @@ describe("Runbook §0050 y runbook del encendido · texto", () => {
     for (const campo of ["email", "telefono", "nombre", "direccion"]) expect(lista).not.toContain(campo);
   });
 
+  // B7-ter T4: la revisión previa también corre lo que piden las previas a) «Lo que la 00NN necesita» de antes de la
+  // cadena; la limpieza recuenta los usos de los cupones (no se fía de credito_devuelto), dice en la Terminal qué
+  // recalcula y su ensayo cubre la base en 0050 (saldo_consumos) y cualquier hora del día.
+  it("la guía explica lo que la revisión previa pide de antes de la cadena, el recuento de los cupones y el ensayo nuevo", () => {
+    const s = RUNBOOK.slice(RUNBOOK.indexOf("## El script `antes-de-encender.sh`"), RUNBOOK.indexOf("## §0045"));
+    for (const t of [
+      "`11-necesita-de-antes`",
+      "«Lo que la 00NN necesita»",
+      "recontados contra los pedidos que quedan",
+      "`credito_devuelto`",
+      "`LIMPIEZA_INCOMPLETA`",
+      "No borro productos, cuentas ni configuración.",
+      "`saldo_consumos`",
+      "a cualquier hora",
+    ])
+      expect(s, t).toContain(t);
+    expect(s).not.toContain("los usos de los cupones que usaron (si no se habían devuelto)");
+    // El snippet recuenta los usos contra los pedidos que quedan: credito_devuelto no dice si el uso se devolvió
+    // (_vencer_preventa y la revocación de marcar_devolucion_recibida lo ponen sin restarlo).
+    const limpieza = readFileSync(
+      fileURLToPath(new URL("../../supabase/snippets/limpiar_pedidos_de_prueba.sql", import.meta.url)),
+      "utf8",
+    );
+    expect(limpieza.replace(/--.*$/gm, "")).not.toContain("credito_devuelto");
+    expect(limpieza).toContain("set usos_actuales = (select count(*) from public.pedidos p where p.cupon_id = c.id)");
+  });
+
   // B7-bis T9: qué copia del snippet de invariantes vale en cada sección, y las filas I4 sin darlas por hechas.
   it("§0045 a §0047: la versión del snippet de invariantes es la copia fijada de prod/, y las filas I4 no se dan por hechas", () => {
     const seccion = (id: string) => {
