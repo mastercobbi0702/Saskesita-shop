@@ -6,7 +6,8 @@
  * siquiera ve los pedidos: su cambio afecta 0 filas. Lo que usa el panel viejo
  * (estado en la matriz, paquetería y guía; stock real) sigue funcionando.
  * B7-ter T3 (0048 §14.4): preparar o enviar un «pagado» con saldo de preventa
- * por liquidar → SALDO_PREVENTA_PENDIENTE.
+ * por liquidar → SALDO_PREVENTA_PENDIENTE; B7-quater T2 ([14]): también enviar uno
+ * «en preparación».
  * Se SALTA sin Supabase local.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -113,6 +114,16 @@ describe.skipIf(!HAY_DB)("3a · escritura directa (TRANSICION_SOLO_POR_RPC)", ()
       expect(r.error?.message ?? "", JSON.stringify(cambio)).toMatch(/SALDO_PREVENTA_PENDIENTE/);
     }
     expect(await estado(pv.id)).toBe("pagado");
+    // B7-quater T2 ([14]): el tercer paso que cubre la guarda, «En preparación» → «Enviado», con el saldo
+    // todavía por liquidar (se fuerza igual que arriba).
+    await consultaPg("update public.pedidos set estado = 'en_preparacion' where id = $1", [pv.id]);
+    const envio = await aux.sb
+      .from("pedidos")
+      .update({ estado: "enviado", paqueteria: "estafeta", guia_tracking: `${MARCA}-NO-SALE-2` })
+      .eq("id", pv.id);
+    expect(envio.error?.message ?? "", "en_preparacion → enviado").toMatch(/SALDO_PREVENTA_PENDIENTE/);
+    expect(await estado(pv.id)).toBe("en_preparacion");
+    await consultaPg("update public.pedidos set estado = 'pagado' where id = $1", [pv.id]);
     // Liquidado (saldo en cero), el mismo paso sí pasa.
     await consultaPg("update public.pedido_items set saldo_monto = 0 where pedido_id = $1 and es_preventa", [pv.id]);
     const ok = await aux.sb.from("pedidos").update({ estado: "en_preparacion" }).eq("id", pv.id);

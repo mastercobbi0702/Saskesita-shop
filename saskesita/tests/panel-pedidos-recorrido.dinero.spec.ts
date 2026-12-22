@@ -171,18 +171,29 @@ test.describe("E2E · B7-bis T7: el panel de pedidos de la pantalla a la base", 
     const tarjeta = tarjetaHoy(page, "Esperando pago que vence hoy");
     await expect(async () => {
       // Los que vencen primero (puede haber empate: la tarjeta enseña cualquiera de ellos).
-      const primeros = await consultaPg<{ pedido_id: string; numero: string; telefono: string | null }>(
+      // B7-quater T2 ([12]): también el pago de esta prueba (sigue en la cola: pendiente, sin cerrar, vence
+      // hoy y nadie lo canceló), aunque la tarjeta enseñe otro que venza antes.
+      const cola = await consultaPg<{
+        pago_id: string;
+        pedido_id: string;
+        numero: string;
+        telefono: string | null;
+        primero: boolean;
+      }>(
         `with cola as (
-           select pe.id as pedido_id, pe.numero, pe.telefono, pg.vence_en
+           select pg.id as pago_id, pe.id as pedido_id, pe.numero, pe.telefono, pg.vence_en
              from public.pagos pg join public.pedidos pe on pe.id = pg.pedido_id
             where pg.estado = 'pendiente' and pg.cerrado_en is null and pe.estado = 'pendiente_pago'
               and pg.tipo = 'transferencia_manual' and pg.concepto in ('completo', 'anticipo')
               and pg.vence_en <= public._fin_de_dia(now())
               and not exists (select 1 from public.comprobantes c
                                where c.pago_id = pg.id and c.estado_revision = 'en_revision'))
-         select pedido_id, numero, telefono from cola where vence_en = (select min(vence_en) from cola)`,
+         select pago_id, pedido_id, numero, telefono, vence_en = (select min(vence_en) from cola) as primero
+           from cola where vence_en = (select min(vence_en) from cola) or pago_id = $1`,
+        [p.pagoId],
       );
-      expect(primeros.length, "el pago de esta prueba sigue esperando").toBeGreaterThan(0);
+      expect(cola.map((x) => x.pago_id), "el pago de esta prueba sigue esperando").toContain(p.pagoId);
+      const primeros = cola.filter((x) => x.primero);
       await ir(page, "/panel");
       await expect(tarjeta).toBeVisible({ timeout: 5_000 });
       const enlace = tarjeta.getByRole("link", { name: / · vence / });

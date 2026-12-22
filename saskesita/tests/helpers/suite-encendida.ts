@@ -18,6 +18,12 @@
  * si vive, no toca nada (otra corrida está en curso). Con la base ya encendida sin archivo (un
  * ensayo a medias) aborta: se apaga con `PRUEBA_ENSAYO=desactivar` (tests/integracion/ensayo-encendido.test.ts).
  *
+ * B7-quater T2: después del activar (que los exige activos), los jobs `*-saskesita` de pg_cron quedan en
+ * PAUSA mientras corre la suite (`cron.alter_job(…, active := false)`): en la pila local liberar-reservas
+ * corre a los :00 y los recordatorios a los :15, y a media corrida podían cancelar o recorrer plazos de
+ * pedidos que otras pruebas estaban revisando. Los que se pausan quedan anotados en el respaldo ANTES de pausarlos
+ * (`jobsPausados`) y `apagarSuite` los reactiva antes de restaurar, también la corrida que limpia una cortada.
+ *
  * B7-bis T2: solo la base de la pila local (`exigirBaseLocal`, tests/helpers/guardas-encendida.ts);
  * «vive» compara el pid Y su hora de arranque (un pid que el sistema le dio a otro programa no es la
  * corrida), y cada mensaje dice cómo salir de verdad.
@@ -78,6 +84,8 @@ export interface RespaldoEncendido {
 interface RespaldoSuite extends RespaldoEncendido {
   /** El proceso que encendió (el runner de Playwright): solo él apaga. */
   pid: number;
+  /** B7-quater T2: los jobs de pg_cron que la suite pausó; el apagado los reactiva. */
+  jobsPausados?: string[];
   /** Su hora de arranque (`ps -o lstart=`): con el pid, dice si sigue vivo (B7-bis T2). */
   arranque?: string | null;
 }
@@ -262,6 +270,13 @@ export async function encenderSuite({ archivo = ARCHIVO_SUITE, revalidar, dbUrl 
       if (!h.activo || Object.values(h.permisos).some(Boolean) || Object.keys(h.politicas).length > 0) {
         throw new Error(`El activar no dejó la tienda encendida con los permisos reales: ${JSON.stringify(h)}`);
       }
+      // B7-quater T2: pg_cron en pausa mientras corre la suite. Primero se anota qué se pausa (si la
+      // corrida se corta, la siguiente los reactiva con el respaldo) y luego se pausa.
+      const activos = (
+        await c.query<{ jobname: string }>("select jobname from cron.job where jobname like '%-saskesita' and active")
+      ).rows.map((j) => j.jobname);
+      writeFileSync(archivo, JSON.stringify({ ...leerRespaldo(archivo), jobsPausados: activos }, null, 2));
+      await c.query("select cron.alter_job(jobid, active := false) from cron.job where jobname = any($1)", [activos]);
     });
     await revalidar();
   } catch (e) {
@@ -294,6 +309,13 @@ export async function apagarSuite({
     return;
   }
   const despues = await conPg(dbUrl, async (c) => {
+    // B7-quater T2: primero vuelven los jobs que pausó la suite; restaurarEncendido deja luego como
+    // estaban los que ya estaban apagados antes de encender y quita el de los avisos si lo creó.
+    if (r.jobsPausados?.length) {
+      await c.query("select cron.alter_job(jobid, active := true) from cron.job where jobname = any($1)", [
+        r.jobsPausados,
+      ]);
+    }
     await restaurarEncendido(c, r, { version: VERSION_SUITE, clavePrueba: PRUEBA_SUITE, etiqueta: "suite encendida" });
     return huella(c);
   });

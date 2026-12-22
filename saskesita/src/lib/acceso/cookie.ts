@@ -1,5 +1,5 @@
 import "server-only";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { COOKIE_AVISO_ENLACE_NUEVO, RUTA_RECUPERAR, VIDA_AVISO_ENLACE_NUEVO } from "./aviso-enlace-nuevo";
 
 /**
@@ -11,7 +11,28 @@ import { COOKIE_AVISO_ENLACE_NUEVO, RUTA_RECUPERAR, VIDA_AVISO_ENLACE_NUEVO } fr
 const COOKIE = "sk_token";
 const COOKIE_VIEJO = "sk_token_viejo";
 
-const seguro = () => process.env.NODE_ENV === "production";
+/** El nombre del Host sin puerto ni corchetes: ¿es la propia máquina? */
+function esLaPropiaMaquina(host: string | null): boolean {
+  if (!host) return false;
+  const nombre = host.trim().toLowerCase().replace(/:\d+$/, "").replace(/^\[(.*)\]$/, "$1");
+  return (
+    nombre === "localhost" ||
+    nombre.endsWith(".localhost") ||
+    nombre === "::1" ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(nombre)
+  );
+}
+
+/**
+ * `Secure` en producción. B7-quater T2: salvo cuando el build de producción corre en la propia
+ * máquina por http (las E2E y el CI nocturno): el WebKit de Linux (libsoup) tira las cookies `Secure`
+ * que fija un http://localhost, así que «Mi pedido» salía sin acceso en el iPhone del CI. En la propia
+ * máquina nada sale a la red; la tienda de verdad nunca tiene un Host así y sin Host va `Secure`.
+ */
+async function seguro(): Promise<boolean> {
+  if (process.env.NODE_ENV !== "production") return false;
+  return !esLaPropiaMaquina((await headers()).get("host"));
+}
 
 export function rutaPedido(numero: string): string {
   return `/pedido/${encodeURIComponent(numero)}`;
@@ -27,7 +48,7 @@ export async function fijarCookieAcceso(
   if (!(maxAge > 0)) return;
   (await cookies()).set(COOKIE, token, {
     httpOnly: true,
-    secure: seguro(),
+    secure: await seguro(),
     sameSite: "lax",
     path: rutaPedido(numero),
     maxAge,
@@ -48,7 +69,7 @@ export async function olvidarCookie(numero: string): Promise<void> {
 export async function fijarTokenViejo(token: string): Promise<void> {
   (await cookies()).set(COOKIE_VIEJO, token, {
     httpOnly: true,
-    secure: seguro(),
+    secure: await seguro(),
     sameSite: "lax",
     path: RUTA_RECUPERAR,
     maxAge: 900,
@@ -72,7 +93,7 @@ export async function olvidarTokenViejo(): Promise<void> {
 export async function fijarAvisoEnlaceNuevo(numero: string): Promise<void> {
   (await cookies()).set(COOKIE_AVISO_ENLACE_NUEVO, numero, {
     httpOnly: false,
-    secure: seguro(),
+    secure: await seguro(),
     sameSite: "lax",
     path: RUTA_RECUPERAR,
     maxAge: VIDA_AVISO_ENLACE_NUEVO,

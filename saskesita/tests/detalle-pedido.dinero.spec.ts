@@ -308,7 +308,12 @@ test.describe("E2E · Detalle del pedido", () => {
     // [6]: «vacía = hoy» lo pone la base (B7-quater T1, [8]: la acción la manda nula) con la fecha de la
     // tienda; el panel manda la cadena vacía. Mismas dos zonas que la prueba de arriba: Kiritimati («mañana» en
     // el navegador, la base la rechazaría por futura) o Pago Pago («ayer», anterior a la compra).
-    const hoyTienda = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+    // B7-quater T2 ([6]): la zona sola no distinguía el arreglo, porque el panel de antes ya sacaba la fecha
+    // de la tienda con la zona de la tienda. Lo que corrige es el RELOJ de la computadora: aquí va un día
+    // adelantado (`clock.setFixedTime`). Con el panel de antes mandaría «mañana» y la base la rechazaría.
+    const DIA = 86_400_000;
+    const hoyTienda = (ms = Date.now()) =>
+      new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
     const [{ hora }] = await sql<{ hora: number }>(
       "select extract(hour from now() at time zone 'America/Mexico_City')::int as hora",
     );
@@ -371,28 +376,33 @@ test.describe("E2E · Detalle del pedido", () => {
     await conComprobante(saldo.id);
 
     const ctx = await nuevoContexto(browser, { storageState: ESTADO_SESION, timezoneId });
+    // El reloj de la computadora de la dueña, un día adelante.
+    const relojNavegador = Date.now() + DIA;
+    await ctx.clock.setFixedTime(relojNavegador);
     const page = await ctx.newPage();
     try {
       expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe(timezoneId);
       await irA(page, `/panel/pedidos/${p.id}`);
+      expect(await page.evaluate(() => Date.now()), "el reloj del navegador va un día adelante").toBe(relojNavegador);
       const zona = region(page, "Cancelar pedido");
       await expect(zona).toContainText("Hay un comprobante por revisar");
       await abrir(zona, "Cancelar solo la preventa (la clienta lo pidió)", "Qué dijo la clienta (copia su mensaje)");
-      // Avisó hace 10 minutos (en la hora del navegador, como lo escribe la dueña).
-      const avisoLocal = await page.evaluate(() => {
-        const d = new Date(Date.now() - 10 * 60_000);
+      // Avisó hace 10 minutos de verdad, escrito en la hora del navegador (su zona), como lo escribe la dueña.
+      const avisoLocal = await page.evaluate((ms) => {
+        const d = new Date(ms);
         d.setSeconds(0, 0);
         return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-      });
+      }, Date.now() - 10 * 60_000);
       await zona.getByLabel("¿Por dónde avisó?").selectOption("whatsapp");
       await zona.getByLabel("Cuándo avisó (vacío = ahora)").fill(avisoLocal);
       await zona.getByLabel("Qué dijo la clienta (copia su mensaje)").fill("Ya no quiero la preventa, cancélenla");
       await zona.getByLabel("El teléfono del mensaje coincide con el del pedido").check();
       await expect(zona.getByLabel("Cuánto llegó del saldo en total (suma todas sus transferencias)")).toHaveValue("50");
-      // La fecha de la transferencia se deja vacía; su tope es hoy en la tienda, no en el navegador.
+      // La fecha de la transferencia se deja vacía. Su tope es «hoy en la tienda» según el reloj de la
+      // computadora (la pantalla no tiene otro; con este reloj, mañana), sin importar la zona del navegador.
       const campoFecha = zona.getByLabel("Fecha de la transferencia (vacío = hoy)");
       await expect(async () => {
-        expect(await campoFecha.getAttribute("max", { timeout: 2_000 })).toBe(hoyTienda());
+        expect(await campoFecha.getAttribute("max", { timeout: 2_000 })).toBe(hoyTienda(relojNavegador));
       }).toPass({ timeout: 10_000 });
       await expect(campoFecha).toHaveValue("");
       const antes = hoyTienda();
@@ -412,7 +422,8 @@ test.describe("E2E · Detalle del pedido", () => {
           timeout: 20_000,
         })
         .toBe("revocacion");
-      // Lo que llegó del saldo quedó registrado con la fecha de hoy en la tienda (ni «mañana» ni «ayer»).
+      // Lo que llegó del saldo quedó registrado con la fecha de hoy en la tienda según la base (ni la
+      // «mañana» del reloj de la computadora ni «ayer»).
       const [guardado] = await sql<{ estado: string; fecha: string | null }>(
         "select estado::text as estado, fecha_transferencia::text as fecha from public.pagos where id = $1",
         [saldo.id],

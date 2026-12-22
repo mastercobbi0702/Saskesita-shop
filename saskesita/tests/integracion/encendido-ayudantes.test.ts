@@ -9,6 +9,9 @@
  *   globalTeardown de Playwright con `TIENDA_ENCENDIDA=1`: encienden con el activar real
  *   (`0036_activar.sql`, los mismos permisos que producción encendida) y al terminar dejan la
  *   huella y la configuración como estaban. Una corrida a medias se detecta.
+ *   B7-quater T2: mientras corre, los jobs de pg_cron de la tienda quedan en pausa (en la pila local
+ *   liberar-reservas corre a los :00 y los recordatorios a los :15, a media corrida) y al apagar,
+ *   también tras una corrida cortada, vuelven como estaban.
  *
  * Confirma cambios en la configuración global y enciende la base de verdad: corre SOLA.
  *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/encendido-ayudantes.test.ts
@@ -20,7 +23,7 @@ import { Client } from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { credencialesPresentes } from "../helpers/entorno";
 import { apagarTienda, encenderTienda } from "../helpers/encendido";
-import { huella } from "../helpers/encendido-bd";
+import { huella, JOBS_ENCENDIDO } from "../helpers/encendido-bd";
 import { DB_URL } from "../helpers/limpieza";
 import { arranqueDe, puertoDbLocal } from "../helpers/guardas-encendida";
 import { apagarSuite, CLAVES_ENCENDIDO, encenderSuite, VERSION_SUITE } from "../helpers/suite-encendida";
@@ -164,6 +167,39 @@ describe.skipIf(!ACTIVA)("Integración · ayudantes del encendido (B7 T2)", () =
     await expect(encenderSuite({ archivo: ARCHIVO, revalidar: sinServidor })).rejects.toThrow(/a medias/);
     expect(existsSync(ARCHIVO)).toBe(false);
     expect(await conPg(huella)).toEqual(antes);
+  }, 120_000);
+
+  it("B7-quater T2: con la suite encendida los jobs de pg_cron de la tienda no corren; al apagar (aun tras una corrida cortada) vuelven como estaban", async () => {
+    const jobs = () =>
+      conPg(
+        async (c) =>
+          (
+            await c.query<{ jobname: string; active: boolean }>(
+              "select jobname, active from cron.job where jobname like '%-saskesita' order by jobname",
+            )
+          ).rows,
+      );
+    const antes = await jobs();
+    expect(antes.length, "la pila local trae los jobs de las migraciones").toBeGreaterThan(0);
+
+    await encenderSuite({ archivo: ARCHIVO, revalidar: sinServidor });
+    const encendida = await jobs();
+    // Existen (el activar los exige y programa el de los avisos), pero ninguno se lanza.
+    expect(encendida.map((j) => j.jobname)).toEqual([...JOBS_ENCENDIDO].sort());
+    expect(encendida.filter((j) => j.active), "ningún job activo mientras corre la suite").toEqual([]);
+    // Lo anotado en el respaldo es lo que se pausó: con eso se devuelven aunque la corrida se corte.
+    const r = JSON.parse(readFileSync(ARCHIVO, "utf8")) as { jobsPausados?: string[] };
+    expect([...(r.jobsPausados ?? [])].sort()).toEqual([...JOBS_ENCENDIDO].sort());
+
+    await apagarSuite({ archivo: ARCHIVO, revalidar: sinServidor });
+    expect(await jobs()).toEqual(antes);
+
+    // Una corrida cortada (su proceso ya no vive): la siguiente apaga con el respaldo y los devuelve.
+    await encenderSuite({ archivo: ARCHIVO, revalidar: sinServidor });
+    const cortada = JSON.parse(readFileSync(ARCHIVO, "utf8")) as Record<string, unknown>;
+    writeFileSync(ARCHIVO, JSON.stringify({ ...cortada, pid: 2 ** 22 + 7 }));
+    await expect(encenderSuite({ archivo: ARCHIVO, revalidar: sinServidor })).rejects.toThrow(/a medias/);
+    expect(await jobs()).toEqual(antes);
   }, 120_000);
 
   it("con una SUPABASE_DB_URL que no es la pila local, ni enciende ni apaga (B7-bis T2)", async () => {

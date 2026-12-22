@@ -76,31 +76,43 @@ test.describe("E2E · B7-bis T7: «Hoy» sin pendientes (P2/9)", () => {
     // Primero las «Avísame» y luego las variantes: ocultas ya no son comprables y sus «Avísame» se
     // quedarían sin apartar; al reactivarlas, trg_variantes_avisame les encolaría el aviso.
     const apartado: Apartado = { variantes: [], avisame: [] };
-    // Los ids se anotan ANTES de tocarlos: si el proceso muere a la mitad, la siguiente corrida los devuelve.
-    const anotar = (ids: { id: string }[], en: string[]) => {
-      en.push(...ids.map((r) => r.id));
+    const guardar = (a: Apartado) => {
       mkdirSync(dirname(APARTADO), { recursive: true });
-      writeFileSync(APARTADO, JSON.stringify(apartado));
-      return ids.map((r) => r.id);
+      writeFileSync(APARTADO, JSON.stringify(a));
+    };
+    /**
+     * B7-quater T2 ([11]): apartar es atómico. Los candidatos se anotan ANTES de tocarlos (si el proceso
+     * muere a la mitad, la siguiente corrida los devuelve); el UPDATE vuelve a exigir la condición
+     * (`avisado_en is null` / `activo`) y en `apartado` solo quedan los que él cambió (`returning`). Así,
+     * si en medio el proceso real avisó una «Avísame» u otra prueba ocultó una variante, el finally no
+     * la «devuelve».
+     */
+    const apartarDe = async (que: keyof Apartado, candidatos: { id: string }[], cambiar: string) => {
+      const ids = candidatos.map((r) => r.id);
+      guardar({ ...apartado, [que]: [...apartado[que], ...ids] });
+      const cambiados = await consultaPg<{ id: string }>(cambiar, [ids]);
+      apartado[que].push(...cambiados.map((r) => r.id));
+      guardar(apartado);
     };
     const apartar = async () => {
-      const avisame = anotar(
+      await apartarDe(
+        "avisame",
         await consultaPg<{ id: string }>(
           "select a.id from public.avisame a where a.avisado_en is null and public._avisame_comprable(a)",
         ),
-        apartado.avisame,
+        `update public.avisame set avisado_en = now()
+          where id = any($1::uuid[]) and avisado_en is null returning id`,
       );
-      await consultaPg("update public.avisame set avisado_en = now() where id = any($1::uuid[])", [avisame]);
-      const variantes = anotar(
+      await apartarDe(
+        "variantes",
         await consultaPg<{ id: string }>(
           `select v.id from public.variantes v
              join public.inventario i on i.variante_id = v.id
              join public.productos p on p.id = v.producto_id
             where v.activo and p.estado = 'activo' and not p.es_preventa and i.stock_actual <= 3`,
         ),
-        apartado.variantes,
+        "update public.variantes set activo = false where id = any($1::uuid[]) and activo returning id",
       );
-      await consultaPg("update public.variantes set activo = false where id = any($1::uuid[])", [variantes]);
     };
     try {
       const vacio = page.getByRole("region", { name: "Todo al día ✦" });

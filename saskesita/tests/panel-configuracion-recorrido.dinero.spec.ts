@@ -324,9 +324,9 @@ test.describe("E2E · B7-bis T7: la configuración de la tienda de la pantalla a
         consentimiento_expreso_clabe: !banderas.consentimiento_expreso_clabe,
       });
 
-      // Bitácora: el interruptor y las cuatro claves de las reglas, todas de la administradora de la sesión.
+      // Bitácora: el interruptor y las cuatro claves de las reglas (las que esperó el poll de arriba),
+      // todas de la administradora de la sesión.
       const asientos = await asientosDesde(desde, CLAVES);
-      expect(asientos.map((a) => a.clave).sort()).toEqual([...CLAVES].sort());
       const yo = await idAdminSesion();
       for (const a of asientos) expect([a.rol, a.activa, a.actor], a.clave).toEqual(["administradora", true, yo]);
       const dePlazos = asientos.find((a) => a.clave === "plazos")!;

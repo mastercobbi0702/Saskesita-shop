@@ -145,7 +145,17 @@ interface Caso {
   pv: PreventaProducto;
   p: PedidoCreado;
   saldo: string;
+  /**
+   * B7-quater T2: hoy en la tienda según la BASE al sembrar el caso (el mismo now() con que se venció
+   * el saldo). Las fechas de la prueba salen de aquí y no del reloj al revisar: si la corrida cruza la
+   * medianoche del Centro, la gracia sigue siendo la que se sembró.
+   */
+  hoy: string;
 }
+
+/** `n` días desde el día en que se sembró el caso (fecha AAAA-MM-DD de la tienda). */
+const dia = (x: Caso, n: number) =>
+  new Date(Date.parse(`${x.hoy}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => {
   test.skip(!credencialesPresentes(), "Sin Supabase local: se omite.");
@@ -194,21 +204,25 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     ok(await rpcComoPersonal(jefa, "iniciar_plazo_liquidacion", { p_pago_id: saldo }), "iniciar_plazo_liquidacion");
     // El pedido se hizo hace un mes: la fecha de la transferencia cabe entre su creación y hoy.
     await consultaPg("update public.pedidos set creado_en = creado_en - interval '30 days' where id = $1", [p.id]);
-    const r = await confirmado(async (c) => {
+    const { r, hoy } = await confirmado(async (c) => {
+      // El día de la tienda en la base, en la misma transacción (el mismo now()) que vence el saldo.
+      const [{ hoy }] = (
+        await c.query<{ hoy: string }>("select ((now() at time zone 'America/Mexico_City')::date)::text as hoy")
+      ).rows;
       await vencerSaldo(saldo, 5, c);
       await fijarRegla(p.id, { regla: "retener", acepto: true, version: l2 }, c);
       await entregarAvisosSaldo(p.id, saldo, undefined, c);
-      return vencerUno(p.id, saldo, c);
+      return { r: await vencerUno(p.id, saldo, c), hoy };
     });
     expect(r, "se aplicó la pena").toBe("vencido");
-    return { pv, p, saldo };
+    return { pv, p, saldo, hoy };
   }
 
   // conPena vence el saldo al fin del día de hace 5 días: su gracia de 3 acabó al fin de antier.
-  const finDeGracia = () => fechaDia(fechaCentro(-2));
+  const finDeGracia = (x: Caso) => fechaDia(dia(x, -2));
   const PREGUNTA = "¿Te mandó por WhatsApp el comprobante de su saldo?";
-  const textoCancelada = () =>
-    `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), se quita la pena y su preventa sigue; si no, pasa a «Pagos tardíos».`;
+  const textoCancelada = (x: Caso) =>
+    `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el ${finDeGracia(x)} (fin de su gracia), se quita la pena y su preventa sigue; si no, pasa a «Pagos tardíos».`;
 
   /** Cambios de estado del pedido en la bitácora (trg_audit_pedidos), del más viejo al más nuevo. */
   const cambiosDeEstado = async (pedidoId: string) =>
@@ -224,7 +238,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     ).map((f) => f.paso);
 
   /** «Adjuntar comprobante de WhatsApp» en «Pagos» del detalle, con la fecha del estado de cuenta. */
-  async function adjuntarEnDetalle(page: Page, x: Caso, fecha: string, texto = textoCancelada()): Promise<void> {
+  async function adjuntarEnDetalle(page: Page, x: Caso, fecha: string, texto = textoCancelada(x)): Promise<void> {
     await irA(page, `/panel/pedidos/${x.p.id}`);
     const pagos = page.getByRole("region", { name: "Pagos" });
     await expect(pagos.getByText(texto)).toBeVisible();
@@ -248,7 +262,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     expect(await pedidoDe(x.p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "preventa_vencida" });
 
     // Entró dos días después de su plazo: dentro de la gracia de 3.
-    await adjuntarEnDetalle(page, x, fechaCentro(-3));
+    await adjuntarEnDetalle(page, x, dia(x, -3));
 
     // Sin la pena, el pedido vuelve a la preventa con su comprobante en revisión.
     expect(await pedidoDe(x.p.id)).toMatchObject({ estado: "por_validar", cancelado_en: null, cancelado_origen: null });
@@ -256,7 +270,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
       estado: "pendiente",
       cerrado_en: null,
       cerrado_motivo: null,
-      fecha_transferencia: fechaCentro(-3),
+      fecha_transferencia: dia(x, -3),
     });
     const [renglon] = await consultaPg<{ cancelado: boolean; apartadas: number }>(
       "select cancelado_en is not null as cancelado, piezas_apartadas as apartadas from public.pedido_items where pedido_id = $1",
@@ -276,7 +290,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     const x = await conPena();
 
     // Entró ayer: su gracia acabó hace dos días.
-    await adjuntarEnDetalle(page, x, fechaCentro(-1));
+    await adjuntarEnDetalle(page, x, dia(x, -1));
 
     expect(await pedidoDe(x.p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "preventa_vencida" });
     expect(await pagoDe(x.saldo)).toMatchObject({ estado: "pendiente", cerrado_en: null });
@@ -342,7 +356,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     const pagos = page.getByRole("region", { name: "Pagos" });
     await expect(
       pagos.getByText(
-        `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), se quita la pena y su preventa sigue. Si entró después, la pena se queda: en «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió.`,
+        `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el ${finDeGracia(x)} (fin de su gracia), se quita la pena y su preventa sigue. Si entró después, la pena se queda: en «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió.`,
       ),
     ).toBeVisible();
     await abrir(pagos, "Adjuntar comprobante de WhatsApp", "Archivo del comprobante");
@@ -359,7 +373,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     expect(await pagoDe(x.saldo)).toMatchObject({ estado: "pendiente", cerrado_motivo: "mixto_vencido" });
 
     // Antier, el último día de su gracia: se quita la pena, la preventa vuelve y su comprobante queda en revisión.
-    await fecha.fill(fechaCentro(-2));
+    await fecha.fill(dia(x, -2));
     await adjuntar.click();
     await expect.poll(async () => (await rondaDe(x.saldo)).length, { timeout: 20_000 }).toBe(1);
     const [c] = await comprobantesDe(x.saldo);
@@ -376,7 +390,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
       estado: "pendiente",
       cerrado_en: null,
       cerrado_motivo: null,
-      fecha_transferencia: fechaCentro(-2),
+      fecha_transferencia: dia(x, -2),
     });
     const renglones = await consultaPg<{ preventa: boolean; cancelado: boolean; apartadas: number }>(
       `select es_preventa as preventa, cancelado_en is not null as cancelado, piezas_apartadas as apartadas
@@ -410,10 +424,10 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     await adjuntarEnDetalle(
       page,
       x,
-      fechaCentro(-2),
-      `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: lo de existencia ya salió con su propia guía. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.`,
+      dia(x, -2),
+      `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: lo de existencia ya salió con su propia guía. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el ${finDeGracia(x)} (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.`,
     );
-    expect(await pagoDe(x.saldo)).toMatchObject({ estado: "pendiente", cerrado_en: null, fecha_transferencia: fechaCentro(-2) });
+    expect(await pagoDe(x.saldo)).toMatchObject({ estado: "pendiente", cerrado_en: null, fecha_transferencia: dia(x, -2) });
     expect((await pedidoDe(x.p.id)).estado, "el pedido no se mueve").toBe("enviado");
 
     // En «Comprobantes»: sin «✓ Aprobar» (no hay preventa que surtir); «Registrar el pago y compensar» no cancela.
@@ -422,7 +436,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     await expect(tarjeta).toContainText("Es el saldo de una preventa que ya se canceló por no liquidarse: no hay nada que surtir.");
     await expect(tarjeta.getByRole("button", { name: "✓ Aprobar" })).toHaveCount(0);
     await abrir(tarjeta, "Registrar el pago y compensar", "Fecha de la transferencia (de tu estado de cuenta)");
-    await tarjeta.getByLabel("Fecha de la transferencia (de tu estado de cuenta)").fill(fechaCentro(-2));
+    await tarjeta.getByLabel("Fecha de la transferencia (de tu estado de cuenta)").fill(dia(x, -2));
     await tarjeta.getByRole("button", { name: "Confirmar aprobación" }).click();
     const dialogo = page.locator("dialog[data-confirmacion][open]");
     await expect(dialogo).toContainText("el pedido sigue con lo de existencia: no se cancela");
@@ -507,8 +521,8 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     await adjuntarEnDetalle(
       page,
       x,
-      fechaCentro(-2),
-      `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: lo de existencia ya salió con su propia guía. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.`,
+      dia(x, -2),
+      `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: lo de existencia ya salió con su propia guía. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el ${finDeGracia(x)} (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.`,
     );
 
     // «✕ Rechazar» en «Comprobantes».
@@ -525,7 +539,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     const pagos = page.getByRole("region", { name: "Pagos" });
     await expect(
       pagos.getByText(
-        `¿Te mandó otro comprobante de su saldo? Adjúntalo con la fecha de tu estado de cuenta. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.`,
+        `¿Te mandó otro comprobante de su saldo? Adjúntalo con la fecha de tu estado de cuenta. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el ${finDeGracia(x)} (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.`,
       ),
     ).toBeVisible();
     await expect(pagos.getByRole("link", { name: "Ver en Comprobantes →" })).toHaveCount(0);
@@ -533,7 +547,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     await pagos
       .getByLabel("Archivo del comprobante")
       .setInputFiles({ name: "comprobante.png", mimeType: "image/png", buffer: PNG_1X1 });
-    await pagos.getByLabel("Fecha de la transferencia (de tu estado de cuenta)").fill(fechaCentro(-2));
+    await pagos.getByLabel("Fecha de la transferencia (de tu estado de cuenta)").fill(dia(x, -2));
     await pagos.getByRole("button", { name: "Adjuntar" }).click();
     await expect.poll(async () => (await rondaDe(x.saldo)).length, { timeout: 20_000 }).toBe(1);
     const otro = (await comprobantesDe(x.saldo)).find((c) => c.estado_revision === "en_revision")!;
@@ -549,7 +563,7 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
         { timeout: 3_000 },
       );
     }).toPass({ timeout: 30_000 });
-    await registrarYCompensar(page, x, fechaCentro(-2));
+    await registrarYCompensar(page, x, dia(x, -2));
 
     // A tiempo: todo lo adelantado por la preventa (anticipo retenido + saldo), sin pena y sin cancelar.
     const [{ precio }] = await consultaPg<{ precio: number }>(
@@ -578,10 +592,10 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     await adjuntarEnDetalle(
       page,
       x,
-      fechaCentro(-2),
-      `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: lo de existencia ya salió con su propia guía. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.`,
+      dia(x, -2),
+      `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta. Su preventa ya no puede volver: lo de existencia ya salió con su propia guía. En «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió y, si la transferencia entró a más tardar el ${finDeGracia(x)} (fin de su gracia), también todo lo que adelantó por la preventa: no hay pena. El pedido no se cancela.`,
     );
-    await registrarYCompensar(page, x, fechaCentro(-2));
+    await registrarYCompensar(page, x, dia(x, -2));
 
     // Todo lo adelantado por la que cayó (anticipo retenido más el saldo transferido), sin pena.
     expect((await vivasDe(x.p.id)).filter((c) => c.causa === "no_liquidado")).toEqual([{ causa: "no_liquidado", monto: 1000 }]);
@@ -603,11 +617,11 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     await adjuntarEnDetalle(
       page,
       x,
-      fechaCentro(-1),
-      `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el ${finDeGracia()} (fin de su gracia), se quita la pena y su preventa sigue. Si entró después, la pena se queda: en «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió.`,
+      dia(x, -1),
+      `${PREGUNTA} Adjúntalo con la fecha de tu estado de cuenta: si la transferencia entró a más tardar el ${finDeGracia(x)} (fin de su gracia), se quita la pena y su preventa sigue. Si entró después, la pena se queda: en «Comprobantes», «Registrar el pago y compensar» le devuelve lo que transfirió.`,
     );
     expect((await pedidoDe(x.p.id)).estado, "el pedido no se mueve").toBe("pagado");
-    await registrarYCompensar(page, x, fechaCentro(-1));
+    await registrarYCompensar(page, x, dia(x, -1));
 
     // Solo lo transferido: la pena sigue.
     const vivas = await vivasDe(x.p.id);

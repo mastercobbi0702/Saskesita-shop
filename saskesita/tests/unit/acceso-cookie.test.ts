@@ -1,10 +1,15 @@
 /** Fase 3g · cookie del enlace privado (`sk_token`) y del enlace vencido. */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Fijada = { nombre: string; valor: string; opciones: Record<string, unknown> };
-const jar = vi.hoisted(() => ({ fijadas: [] as Fijada[], valores: new Map<string, string>() }));
+const jar = vi.hoisted(() => ({
+  fijadas: [] as Fijada[],
+  valores: new Map<string, string>(),
+  host: null as string | null,
+}));
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({
+  headers: async () => new Headers(jar.host ? { host: jar.host } : {}),
   cookies: async () => ({
     get: (n: string) => (jar.valores.has(n) ? { name: n, value: jar.valores.get(n)! } : undefined),
     set: (nombre: string, valor: string, opciones: Record<string, unknown>) => {
@@ -14,13 +19,17 @@ vi.mock("next/headers", () => ({
 }));
 
 import {
-  fijarCookieAcceso, fijarTokenViejo, leerTokenPedido, leerTokenViejo,
+  fijarAvisoEnlaceNuevo, fijarCookieAcceso, fijarTokenViejo, leerTokenPedido, leerTokenViejo,
   olvidarCookie, olvidarTokenViejo, rutaPedido,
 } from "@/lib/acceso/cookie";
 
 beforeEach(() => {
   jar.fijadas = [];
   jar.valores.clear();
+  jar.host = null;
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("cookie de acceso (§3.8)", () => {
@@ -66,5 +75,53 @@ describe("cookie de acceso (§3.8)", () => {
     expect(await leerTokenViejo()).toBe("skp_viejo");
     await olvidarTokenViejo();
     expect(jar.fijadas[1]).toMatchObject({ nombre: "sk_token_viejo", opciones: { maxAge: 0 } });
+  });
+});
+
+/**
+ * B7-quater T2: el CI nocturno (runs 50944405772 y 51048381345) abría «Mi pedido» por su enlace en el
+ * WebKit de Linux (iPhone) contra el build de producción en http://localhost y la página salía SIN
+ * acceso: ese WebKit (libsoup) tira las cookies `Secure` que fija un http://localhost; el de macOS y
+ * Chromium sí las guardan. En producción la cookie va `Secure` siempre; solo en la propia máquina
+ * (localhost, 127.x, [::1]), donde nada sale a la red, va sin `Secure` para que todos los navegadores
+ * la guarden.
+ */
+describe("Secure de las cookies del enlace (B7-quater T2)", () => {
+  const expira = () => new Date(Date.now() + 3600_000).toISOString();
+  const seguras = async () => {
+    jar.fijadas = [];
+    await fijarCookieAcceso("SK-01023", "skp_abc", expira());
+    await fijarTokenViejo("skp_viejo");
+    await fijarAvisoEnlaceNuevo("SK-01023");
+    return jar.fijadas.map((f) => [f.nombre, f.opciones.secure]);
+  };
+
+  it("en producción, con el dominio de la tienda (o sin Host), las tres van Secure", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    for (const host of ["saskesitashop.com.mx", "www.saskesitashop.com.mx:443", "localhost.saskesitashop.com.mx", null]) {
+      jar.host = host;
+      expect(await seguras(), String(host)).toEqual([
+        ["sk_token", true],
+        ["sk_token_viejo", true],
+        ["sk_enlace_nuevo", true],
+      ]);
+    }
+  });
+
+  it("en producción pero en la propia máquina (localhost, 127.x, [::1]) van sin Secure", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    for (const host of ["localhost:3000", "localhost", "127.0.0.1:3100", "[::1]:3000", "tienda.localhost:3000"]) {
+      jar.host = host;
+      expect(await seguras(), host).toEqual([
+        ["sk_token", false],
+        ["sk_token_viejo", false],
+        ["sk_enlace_nuevo", false],
+      ]);
+    }
+  });
+
+  it("fuera de producción (next dev, Vitest) van sin Secure, como antes", async () => {
+    jar.host = "saskesitashop.com.mx";
+    expect((await seguras()).map(([, s]) => s)).toEqual([false, false, false]);
   });
 });

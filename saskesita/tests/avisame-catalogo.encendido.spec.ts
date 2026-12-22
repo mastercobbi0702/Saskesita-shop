@@ -13,9 +13,12 @@
  *   PRUEBA_ENCENDIDO=1 CRON_SECRET=<desechable> RESEND_API_KEY= \
  *     npx playwright test -c playwright.fase7a.config.ts --project=encendido --workers 1 \
  *     tests/avisame-catalogo.encendido.spec.ts
- * Cada página con su propia IP (el alta de «Avísame» tiene límite por IP). Limpia por MARCA.
+ * Cada página con su propia IP (el alta de «Avísame» tiene límite por IP) y cada correo único por
+ * ejecución (B7-quater T2, [13]: el límite por correo es de 5 al día y MARCA es la misma en todo el
+ * proceso: con --repeat-each=6 la sexta vuelta daba «demasiados intentos»). Limpia por MARCA.
  */
 import "./helpers/setup-ws";
+import { randomUUID } from "node:crypto";
 import { test, expect } from "./fixtures";
 import { ipDePrueba } from "./helpers/acceso";
 import { admin } from "./helpers/clientes";
@@ -29,6 +32,9 @@ test.describe.configure({ mode: "serial" });
 
 // Con la tienda encendida crear_pedido exige la casilla de términos.
 const CON_TERMINOS = { extra: { acepta_terminos: true } };
+
+/** Un correo de esta ejecución: con MARCA (la limpieza borra por ella) y un sufijo que no se repite. */
+const correoUnico = (que: string) => `${MARCA}-e2e-${que}-${randomUUID().slice(0, 8)}@saskesita.test`;
 
 const productoDe = async (productoId: string) =>
   (await consultaPg<{ slug: string; nombre: string }>("select slug, nombre from public.productos where id = $1", [productoId]))[0];
@@ -63,7 +69,7 @@ test.describe("E2E · «Avísame» en la ficha y el catálogo con la tienda ence
       [cerrada, "Avísame si abren más", "si abren más lugares", "preventa_reabre"],
     ] as const) {
       const { slug, nombre } = await productoDe(p.productoId);
-      const correo = `${MARCA}-e2e-${tipo}@saskesita.test`;
+      const correo = correoUnico(tipo);
       await page.goto(`/producto/${slug}`);
       const form = page.getByRole("form", { name: formulario });
       await form.getByLabel(formulario).fill(correo);
@@ -85,7 +91,7 @@ test.describe("E2E · «Avísame» en la ficha y el catálogo con la tienda ence
   }) => {
     const v = await crearVariante({ precio: 240, stock: 0 });
     const { slug } = await productoDe(v.productoId);
-    const correo = `${MARCA}-e2e-yahay@saskesita.test`;
+    const correo = correoUnico("yahay");
     await page.goto(`/producto/${slug}`);
     const form = page.getByRole("form", { name: "Avísame cuando vuelva" });
     const boton = form.getByRole("button", { name: "Avísame" });
