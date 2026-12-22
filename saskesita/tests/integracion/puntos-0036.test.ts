@@ -12,7 +12,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { conComprobante, rpcComoPersonal } from "../helpers/pedido-confiable";
+import { conComprobante, rpcComoPersonal, vencerHastaCancelar } from "../helpers/pedido-confiable";
 import { envejecerPedido, pedidoDe, pedir, sql } from "../helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, limpiarTodo } from "../helpers/siembra";
 
@@ -55,9 +55,7 @@ describe.skipIf(!HAY_DB)("3b · trigger 13 de puntos (0036)", () => {
       email: clienta.email,
     });
     await envejecerPedido(p.id, 49);
-    for (let i = 0; i < 15 && (await pedidoDe(p.id)).estado !== "cancelado"; i++) {
-      await DB.rpc("liberar_reservas_vencidas");
-    }
+    await vencerHastaCancelar(p.id);
     expect((await pedidoDe(p.id)).estado).toBe("cancelado");
 
     // Pago tardío: el comprobante llega y la dueña aprueba (T16).

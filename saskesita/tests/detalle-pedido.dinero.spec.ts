@@ -22,7 +22,7 @@ import {
   PNG_1X1,
   tarjetaDe,
 } from "./helpers/panel-cobro";
-import { conComprobante, vencerPago } from "./helpers/pedido-confiable";
+import { conComprobante, vencerHastaCancelar, vencerPago } from "./helpers/pedido-confiable";
 import { comprobantesDe, compensacionesDe, pedidoDe, pedir, rondaDe, sql } from "./helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "./helpers/siembra";
 
@@ -500,7 +500,7 @@ test.describe("E2E · Detalle del pedido", () => {
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     // El camino real: el plazo vence y el proceso lo cancela con origen «plazo».
     await vencerPago(p.pagoId);
-    await sql("select public.liberar_reservas_vencidas()");
+    await vencerHastaCancelar(p.id);
     expect(await pedidoDe(p.id)).toMatchObject({ estado: "cancelado", cancelado_origen: "plazo" });
 
     await irA(page, `/panel/pedidos/${p.id}`);

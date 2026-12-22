@@ -43,6 +43,7 @@ import {
   borrarSubidasDePrueba,
   consultaPg,
   reservasCuadran,
+  vencerHastaCancelar,
   vencerPago,
 } from "./helpers/pedido-confiable";
 import { CLABE_PRUEBA } from "./helpers/reembolsos-e2e";
@@ -694,7 +695,7 @@ test.describe("E2E · simulación de punta a punta con la tienda encendida (B7 T
 
       await test.step("3. Vence el plazo para pagar: el pedido se cancela y el cupón recupera su uso", async () => {
         await vencerPago(p.pagoId, 1);
-        await consultaPg("select public.liberar_reservas_vencidas()");
+        await vencerHastaCancelar(p.id);
         const [ped] = await consultaPg<{ estado: string; origen: string }>(
           "select estado::text as estado, cancelado_origen as origen from public.pedidos where id = $1",
           [p.id],

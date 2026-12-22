@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
 import { DB_URL } from "../helpers/limpieza";
-import { comoUsuario, rpcComoPersonal } from "../helpers/pedido-confiable";
+import { comoUsuario, rpcComoPersonal, vencerHastaCancelar } from "../helpers/pedido-confiable";
 import { avisosDePedido, envejecerPedido, pagoDe, pedidoDe, pedir, sql } from "../helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "../helpers/siembra";
 
@@ -144,11 +144,7 @@ describe.skipIf(!HAY_DB)("3b · contra entrega desde el panel (0036)", () => {
     const sinPieza = await contraEntrega(1);
     await envejecerPedido(conPieza.id, 73);
     await envejecerPedido(sinPieza.id, 73);
-    for (let i = 0; i < 15; i++) {
-      const [a, b] = [await pedidoDe(conPieza.id), await pedidoDe(sinPieza.id)];
-      if (a.estado === "cancelado" && b.estado === "cancelado") break;
-      await DB.rpc("liberar_reservas_vencidas");
-    }
+    await vencerHastaCancelar(conPieza.id, sinPieza.id);
     // Otra clienta aparta la única pieza de la segunda variante.
     await pedir([{ variante_id: sinPieza.varianteId, cantidad: 1 }]);
 

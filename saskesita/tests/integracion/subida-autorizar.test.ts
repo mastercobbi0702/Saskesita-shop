@@ -16,6 +16,7 @@ import {
   rpcServidor,
   subirComprobanteDePrueba,
   tokenDe,
+  vencerHastaCancelar,
   type PedidoConToken,
 } from "../helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
@@ -122,7 +123,7 @@ describe.skipIf(!HAY_DB)("Autorizar la subida de un comprobante (0036 §C)", () 
     await consultaPg("update public.pagos set vence_en = now() - interval '1 minute' where id = $1", [
       porPlazo.pagoId,
     ]);
-    await consultaPg("select public.liberar_reservas_vencidas()");
+    await vencerHastaCancelar(porPlazo.id);
     const { data: ped } = await DB.from("pedidos")
       .select("estado, cancelado_origen")
       .eq("id", porPlazo.id)

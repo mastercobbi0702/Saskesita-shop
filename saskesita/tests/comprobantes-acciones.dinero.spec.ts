@@ -19,7 +19,7 @@ import {
   rechazarEnTarjeta,
   tarjetaDe,
 } from "./helpers/panel-cobro";
-import { vencerPago } from "./helpers/pedido-confiable";
+import { vencerHastaCancelar, vencerPago } from "./helpers/pedido-confiable";
 import {
   avisosDePedido,
   cancelarComo,
@@ -28,7 +28,6 @@ import {
   pagoDe,
   pedidoDe,
   pedir,
-  sql,
 } from "./helpers/pedido-y-pago";
 import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "./helpers/siembra";
 
@@ -156,7 +155,7 @@ test.describe("E2E · Comprobantes (acciones de ronda)", () => {
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     // B3 T5 (0047): «Cerrar sin aviso» solo en tardíos (SOLO_TARDIOS en un pedido abierto).
     await vencerPago(p.pagoId);
-    await sql("select public.liberar_reservas_vencidas()");
+    await vencerHastaCancelar(p.id);
     expect((await pedidoDe(p.id)).cancelado_origen).toBe("plazo");
     await adjuntarArchivo(jefa, p, PNG_1X1, "image/png", "png");
 
@@ -182,7 +181,7 @@ test.describe("E2E · Comprobantes (acciones de ronda)", () => {
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
     // El camino real: el plazo vence y el proceso lo cancela con origen «plazo» y libera la reserva.
     await vencerPago(p.pagoId);
-    await sql("select public.liberar_reservas_vencidas()");
+    await vencerHastaCancelar(p.id);
     expect((await pedidoDe(p.id)).cancelado_origen).toBe("plazo");
     await adjuntarArchivo(jefa, p, PNG_1X1, "image/png", "png");
 

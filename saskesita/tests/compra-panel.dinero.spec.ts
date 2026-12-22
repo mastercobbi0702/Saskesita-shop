@@ -17,8 +17,14 @@ import { entrarPorPantalla, ipDePrueba, nuevoContexto } from "./helpers/acceso";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { adjuntarArchivo, ESTADO_SESION, HAY_SESION_ADMIN, PNG_1X1, tarjetaDe } from "./helpers/panel-cobro";
-import { borrarSubidasDePrueba, conComprobante, consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
-import { cancelarComo, comprobantesDe, pagoDe, pedidoDe, rondaDe, sql } from "./helpers/pedido-y-pago";
+import {
+  borrarSubidasDePrueba,
+  conComprobante,
+  consultaPg,
+  pedidoConToken,
+  vencerHastaCancelar,
+} from "./helpers/pedido-confiable";
+import { cancelarComo, comprobantesDe, pagoDe, pedidoDe, rondaDe } from "./helpers/pedido-y-pago";
 import { asegurarConfig, limpiarTodo } from "./helpers/siembra";
 
 test.use({ storageState: ESTADO_SESION });
@@ -129,7 +135,7 @@ test.describe("E2E · el cobro en el panel, de la pantalla a la base (B7-bis T4,
     // Un pago tardío: venció, el proceso lo canceló por plazo y después llegó su comprobante.
     const tardio = await pedidoConToken();
     await consultaPg("update public.pagos set vence_en = now() - interval '1 minute' where id = $1", [tardio.pagoId]);
-    await sql("select public.liberar_reservas_vencidas()");
+    await vencerHastaCancelar(tardio.id);
     expect((await pedidoDe(tardio.id)).cancelado_origen).toBe("plazo");
     await conComprobante(tardio.pagoId);
 
