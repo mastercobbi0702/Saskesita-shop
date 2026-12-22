@@ -156,19 +156,22 @@ test.describe("E2E · B7-bis T7: la configuración de la tienda de la pantalla a
       await expect.poll(async () => (await valorEnBase<{ texto: string }>("horario_atencion")).texto).toBe(horario);
 
       // La bitácora: un asiento por guardado (los dos rechazados no dejan nada), con quien lo hizo: la
-      // administradora de la sesión (activa), no solo «alguna administradora».
+      // administradora de la sesión (activa), no solo «alguna administradora». El asiento lo escribe la
+      // acción DESPUÉS de guardar el valor (anotarBitacora): se espera a él, no basta con ver el valor.
       const yo = await idAdminSesion();
-      expect(await asientosDesde(desde, CLAVES)).toEqual([
-        { clave: "contacto", antes: contactoAntes, despues: contactoNuevo, rol: "administradora", activa: true, actor: yo },
-        {
-          clave: "horario_atencion",
-          antes: horarioAntes,
-          despues: { texto: horario },
-          rol: "administradora",
-          activa: true,
-          actor: yo,
-        },
-      ]);
+      await expect
+        .poll(() => asientosDesde(desde, CLAVES), { timeout: 15_000 })
+        .toEqual([
+          { clave: "contacto", antes: contactoAntes, despues: contactoNuevo, rol: "administradora", activa: true, actor: yo },
+          {
+            clave: "horario_atencion",
+            antes: horarioAntes,
+            despues: { texto: horario },
+            rol: "administradora",
+            activa: true,
+            actor: yo,
+          },
+        ]);
 
       // La clienta, sin sesión, ve el contacto nuevo en /contacto con sus enlaces.
       const ctx = await nuevoContexto(browser);
@@ -224,12 +227,16 @@ test.describe("E2E · B7-bis T7: la configuración de la tienda de la pantalla a
       await dias.getByRole("button", { name: "Guardar tiempos" }).click();
       await expect.poll(() => valorEnBase("tiempos_entrega")).toEqual(tiempos);
 
-      const asientos = await asientosDesde(desde, CLAVES);
+      // Los asientos llegan después de los valores (anotarBitacora): se esperan.
       const yo = await idAdminSesion();
-      expect(asientos.map((a) => [a.clave, a.despues, a.rol, a.activa, a.actor])).toEqual([
-        ["tarifas_envio_desde_4", tarifas, "administradora", true, yo],
-        ["tiempos_entrega", tiempos, "administradora", true, yo],
-      ]);
+      await expect
+        .poll(async () => (await asientosDesde(desde, CLAVES)).map((a) => [a.clave, a.despues, a.rol, a.activa, a.actor]), {
+          timeout: 15_000,
+        })
+        .toEqual([
+          ["tarifas_envio_desde_4", tarifas, "administradora", true, yo],
+          ["tiempos_entrega", tiempos, "administradora", true, yo],
+        ]);
 
       // crear_pedido cobra la tarifa nueva desde 4 piezas (y la de siempre con 3).
       const v = await crearVariante({ precio: 100, stock: 10 });
@@ -304,7 +311,12 @@ test.describe("E2E · B7-bis T7: la configuración de la tienda de la pantalla a
       const dialogo = page.locator("dialog[data-confirmacion][open]");
       await expect(dialogo).toContainText("Estas reglas dependen del visto bueno del abogado y quedan en la bitácora. ¿Guardar?");
       await dialogo.locator("[data-confirmar]").click();
-      await expect.poll(async () => (await valorEnBase<Record<string, unknown>>("plazos")).pena_preventa_tope).toBe(topeNuevo);
+      // La acción guarda las cuatro claves una tras otra y deja el asiento de cada una después de su
+      // valor (anotarBitacora): con los cinco asientos ya está todo escrito (antes se esperaba solo el
+      // tope de `plazos`, y `banderas_legales`, que va después, podía no estar todavía).
+      await expect
+        .poll(async () => (await asientosDesde(desde, CLAVES)).map((a) => a.clave).sort(), { timeout: 15_000 })
+        .toEqual([...CLAVES].sort());
       // Las sub-claves que la pantalla no toca se conservan.
       expect(await valorEnBase("plazos")).toEqual({ ...plazos, pena_preventa_tope: topeNuevo });
       expect(await valorEnBase("banderas_legales")).toEqual({
