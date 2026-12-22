@@ -95,10 +95,35 @@ describe.skipIf(!HAY_DB)("Mantenimiento: huérfanos y anuncio de enlaces (0036 �
         `update public.configuracion set valor = jsonb_set(valor, '{activo}', 'true')
           where clave = 'pedido_confiable'`,
       );
-      const n1 = Number((await c.query<{ n: number }>(
-        "select public.anunciar_enlaces_pedidos_abiertos($1) as n", [ped!.creado_en],
-      )).rows[0].n);
-      expect(n1).toBeGreaterThanOrEqual(1);
+      // Las filas con la clave de este corte: las de esta transacción (creado_en = now()) y las de
+      // otras. Otras suites crean pedidos y piden su enlace en paralelo, y `_aviso_seguridad` usa la
+      // misma clave si cae en el mismo segundo que el corte. Si esa otra transacción confirma mientras
+      // el anuncio inserta el suyo, el anuncio lo cuenta aunque la fila sea de la otra (corrida de
+      // cierre de B7-bis: devolvió 5 y esta transacción tenía 4). Lo que cuenta de más nunca pasa de
+      // lo que las otras dejaron con esa clave mientras tanto.
+      const corte = async () => {
+        const { rows } = await c.query<{ nuestras: string; otras: string }>(
+          `select count(*) filter (where creado_en = now()) as nuestras,
+                  count(*) filter (where creado_en <> now()) as otras
+             from public.avisos
+            where clave_idem like '%:enlace_pedido:' || floor(extract(epoch from $1::timestamptz))::bigint`,
+          [ped!.creado_en],
+        );
+        return { nuestras: Number(rows[0].nuestras), otras: Number(rows[0].otras) };
+      };
+      /** Anuncia y revisa que devuelva solo lo que encoló (con la holgura de las otras transacciones). */
+      const anunciar = async (motivo: string) => {
+        const antes = await corte();
+        const n = Number((await c.query<{ n: number }>(
+          "select public.anunciar_enlaces_pedidos_abiertos($1) as n", [ped!.creado_en],
+        )).rows[0].n);
+        const despues = await corte();
+        const nuevas = despues.nuestras - antes.nuestras;
+        expect(n, motivo).toBeGreaterThanOrEqual(nuevas);
+        expect(n, motivo).toBeLessThanOrEqual(nuevas + (despues.otras - antes.otras));
+        return n;
+      };
+      expect(await anunciar("la primera vez cuenta lo que encoló")).toBeGreaterThanOrEqual(1);
 
       const deAbierto = await c.query<{ clave_idem: string }>(
         "select clave_idem from public.avisos where pedido_id = $1 and tipo = 'enlace_pedido'", [abierto.id],
@@ -110,22 +135,9 @@ describe.skipIf(!HAY_DB)("Mantenimiento: huérfanos y anuncio de enlaces (0036 �
       );
       expect(deCancelado.rows).toHaveLength(0);
 
-      // Otras suites crean pedidos y emiten avisos de seguridad en paralelo (con el
-      // mismo epoch si caen en el mismo segundo): n2 puede no ser 0, y solo cuentan
-      // las filas de esta transacción (creado_en = now()) con la clave de este corte.
-      const conCorte = async () =>
-        Number((await c.query<{ n: string }>(
-          `select count(*) as n from public.avisos
-            where creado_en = now()
-              and clave_idem like '%:enlace_pedido:' || floor(extract(epoch from $1::timestamptz))::bigint`,
-          [ped!.creado_en],
-        )).rows[0].n);
-      const antes = await conCorte();
-      expect(antes).toBe(n1);
-      const n2 = Number((await c.query<{ n: number }>(
-        "select public.anunciar_enlaces_pedidos_abiertos($1) as n", [ped!.creado_en],
-      )).rows[0].n);
-      expect(n2, "solo cuenta los avisos nuevos").toBe((await conCorte()) - antes);
+      // La segunda vez solo encola los pedidos abiertos que llegaron después (de otras suites): n
+      // puede no ser 0, pero no vuelve a contar lo ya anunciado.
+      await anunciar("la segunda vez solo cuenta los avisos nuevos");
       const otraVez = await c.query(
         "select 1 from public.avisos where pedido_id = $1 and tipo = 'enlace_pedido'", [abierto.id],
       );
