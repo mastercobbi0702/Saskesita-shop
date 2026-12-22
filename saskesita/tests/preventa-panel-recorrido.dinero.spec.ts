@@ -59,6 +59,7 @@ import {
   vencerSaldo,
   vencerUno,
 } from "./helpers/preventas-bd";
+import { esperarRecarga } from "./helpers/recarga-panel";
 import { CLABE_PRUEBA } from "./helpers/reembolsos-e2e";
 import { asegurarConfig, crearVariante, inventarioDe, limpiarTodo } from "./helpers/siembra";
 import { mxn, pulsarHasta } from "./helpers/simulacion";
@@ -713,7 +714,12 @@ test.describe("E2E · B7-bis T5: preventas por el panel (inv:preventas)", () => 
     await irA(page, `/panel/pedidos/${p.id}`);
     const acciones = page.locator("section").filter({ has: page.getByRole("heading", { name: "Acciones", exact: true }) });
     const estado = async () => String((await pedidoDe(p.id)).estado);
-    await pulsarHasta(acciones.getByRole("button", { name: "→ En preparación" }), async () => (await estado()) === "en_preparacion");
+    // La base cambia antes de que llegue la recarga dura con que termina la acción (bug de Next #86055): sin
+    // esperarla, la guía de abajo podía caer en la página vieja («pagado»), que al responder la acción vuelve
+    // a habilitar sus botones.
+    await esperarRecarga(page, () =>
+      pulsarHasta(acciones.getByRole("button", { name: "→ En preparación" }), async () => (await estado()) === "en_preparacion"),
+    );
     // Se repite entero en cada intento: escrito antes de hidratar, React borraría la guía.
     await expect(async () => {
       if ((await estado()) !== "enviado") {

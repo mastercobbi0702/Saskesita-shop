@@ -9,6 +9,7 @@ import { test, expect } from "./fixtures";
 import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { sql } from "./helpers/pedido-y-pago";
+import { esperarRecarga } from "./helpers/recarga-panel";
 
 test.use({ storageState: ESTADO_SESION });
 test.describe.configure({ mode: "serial" });
@@ -51,16 +52,19 @@ test.describe("E2E · Configuración de la fase 3", () => {
     const correos = page.getByRole("region", { name: "Correos de la tienda" });
     const lista = correos.getByLabel("Correos que reciben los avisos de la tienda (uno por línea)");
     await lista.fill(correo);
-    await correos.getByRole("button", { name: "Guardar correos" }).click();
+    // Cada botón recarga la página al terminar (bug de Next #86055) y lo de abajo mira la recargada. Si la
+    // lista ya tenía un correo (la suite encendida), la página vieja ya habilitaba las pruebas y ya listaba
+    // las de antes: sin esperar, las aserciones pasaban sobre ella y los clics caían en la que se iba.
+    await esperarRecarga(page, () => correos.getByRole("button", { name: "Guardar correos" }).click());
     // Con la lista guardada (tras la recarga) se habilitan las pruebas.
     await expect(correos.getByRole("button", { name: "Enviar prueba", exact: true })).toBeEnabled();
     await expect(lista).toHaveValue(correo);
     await page.waitForLoadState("networkidle");
 
-    await correos.getByRole("button", { name: "Enviar prueba", exact: true }).click();
+    await esperarRecarga(page, () => correos.getByRole("button", { name: "Enviar prueba", exact: true }).click());
     await expect(correos.getByText(/^Inmediata · creada/)).toBeVisible();
     await page.waitForLoadState("networkidle");
-    await correos.getByRole("button", { name: "Enviar prueba programada" }).click();
+    await esperarRecarga(page, () => correos.getByRole("button", { name: "Enviar prueba programada" }).click());
     await expect(correos.getByText(/^Programada · creada/)).toBeVisible();
 
     // La lista muestra las dos últimas pruebas, también las de antes (con la suite encendida, las

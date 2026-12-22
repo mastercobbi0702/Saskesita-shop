@@ -29,6 +29,7 @@ import { credencialesPresentes } from "./helpers/entorno";
 import { aprobarPorRpc, ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { consultaPg } from "./helpers/pedido-confiable";
 import { pedir, type PedidoCreado } from "./helpers/pedido-y-pago";
+import { esperarRecarga } from "./helpers/recarga-panel";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
 
 test.describe.configure({ mode: "serial" });
@@ -124,26 +125,38 @@ test.describe("E2E · el camino del panel hasta «Entregado» y «Ya lo recibí�
     await page.waitForLoadState("networkidle");
     const zona = acciones(page);
 
+    // Cada paso espera la recarga dura con que termina la acción (bug de Next #86055): la base cambia
+    // antes de que llegue, y el paso siguiente podía caer en la página vieja, que al responder la acción
+    // vuelve a habilitar sus botones con el estado de antes («→ Entregado» con `desde` «enviado»: la
+    // base responde ERROR_PEDIDO_CAMBIO y solo el reintento lo salvaba).
     await test.step("«→ En preparación»", async () => {
-      await pulsarHasta(zona.getByRole("button", { name: "→ En preparación" }), async () => (await estado()) === "en_preparacion");
+      await esperarRecarga(page, () =>
+        pulsarHasta(zona.getByRole("button", { name: "→ En preparación" }), async () => (await estado()) === "en_preparacion"),
+      );
     });
 
     await test.step("Paquetería y guía con «Marcar como enviado»", async () => {
       // Se repite entero en cada intento: escrito antes de hidratar, React borraría la guía.
-      await expect(async () => {
-        if ((await estado()) !== "enviado") {
-          await zona.getByRole("button", { name: /Estafeta/ }).click({ timeout: 2_000 });
-          await zona.getByPlaceholder("Número de guía de la paquetería…").fill(GUIA, { timeout: 2_000 });
-          await zona.getByRole("button", { name: "Marcar como enviado" }).click({ timeout: 2_000 });
-        }
-        expect(await estado()).toBe("enviado");
-      }).toPass({ timeout: 30_000 });
+      await esperarRecarga(page, () =>
+        expect(async () => {
+          if ((await estado()) !== "enviado") {
+            await zona.getByRole("button", { name: /Estafeta/ }).click({ timeout: 2_000 });
+            await zona.getByPlaceholder("Número de guía de la paquetería…").fill(GUIA, { timeout: 2_000 });
+            await zona.getByRole("button", { name: "Marcar como enviado" }).click({ timeout: 2_000 });
+          }
+          expect(await estado()).toBe("enviado");
+        }).toPass({ timeout: 30_000 }),
+      );
       expect(await leer(p.id)).toMatchObject({ paqueteria: "estafeta", guia_tracking: GUIA });
     });
 
     await test.step("«→ En reparto» y «→ Entregado»", async () => {
-      await pulsarHasta(zona.getByRole("button", { name: "→ En reparto" }), async () => (await estado()) === "en_reparto");
-      await pulsarHasta(zona.getByRole("button", { name: "→ Entregado" }), async () => (await estado()) === "entregado");
+      await esperarRecarga(page, () =>
+        pulsarHasta(zona.getByRole("button", { name: "→ En reparto" }), async () => (await estado()) === "en_reparto"),
+      );
+      await esperarRecarga(page, () =>
+        pulsarHasta(zona.getByRole("button", { name: "→ Entregado" }), async () => (await estado()) === "entregado"),
+      );
       // Tras la recarga propia del panel: ya no admite más cambios.
       await expect(zona).toContainText("no admite más cambios de estado", { timeout: 15_000 });
     });

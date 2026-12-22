@@ -10,6 +10,7 @@ import { credencialesPresentes } from "./helpers/entorno";
 import { conComprobante, consultaPg } from "./helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "./helpers/siembra";
 import { apartar, crearPreventaProducto, disponible, enFila, renglonDe } from "./helpers/fila";
+import { esperarRecarga } from "./helpers/recarga-panel";
 
 test.describe.configure({ mode: "serial" });
 
@@ -54,9 +55,14 @@ test.describe("E2E · panel «Preventas» (fase 5)", () => {
     expect(await disponible(p.varianteId)).toBe(0);
 
     await previa.getByRole("button", { name: "Confirmar llegada" }).click();
-    await page.locator("dialog[data-confirmacion][open] [data-confirmar]").click();
+    // La acción termina con la recarga dura del panel (bug de Next #86055): lo de abajo mira la recargada.
+    await esperarRecarga(page, () => page.locator("dialog[data-confirmacion][open] [data-confirmar]").click());
     await expect.poll(async () => (await renglonDe(a.id, p.varianteId)).llegada, { timeout: 15_000 }).toBe(true);
     expect(await renglonDe(b.id, p.varianteId)).toMatchObject({ llegada: false, piezas_apartadas: 0 });
+    // «En fila» de B ya estaba antes de la llegada: sin la recarga, eso pasaba sobre la página vieja. La
+    // recargada ya no trae la vista previa y A tiene su pieza.
+    await expect(previa).toHaveCount(0);
+    await expect(fila.getByRole("row").filter({ hasText: a.numero })).toContainText("1 / 1");
     await expect(fila.getByRole("row").filter({ hasText: b.numero })).toContainText("En fila");
   });
 
