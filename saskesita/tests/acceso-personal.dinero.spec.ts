@@ -630,4 +630,62 @@ test.describe("E2E · Acceso del personal", () => {
     const { error } = await sb.auth.updateUser({ password: "OtraClave5678!" });
     expect(error?.code).toBe("insufficient_aal");
   });
+
+  test("con sesión, /registro lleva a cada rol del personal a donde lo lleva /login, sin bucle (F2/7)", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(90_000);
+    const origen = new URL(baseURL!).origin;
+
+    // Ya dentro, /login no distingue el rol: el personal sin código pendiente
+    // termina en /cuenta (al panel vuelve por su enlace). /registro, igual.
+    for (const rol of ["administradora", "auxiliar", "almacen"]) {
+      const integrante = await crearAdmin(rol);
+      const ctx = await nuevoContexto(browser);
+      await soloLaTiendaWeb(ctx, origen);
+      const p = await ctx.newPage();
+      try {
+        await entrarPorPantalla(p, integrante.email, integrante.password);
+        await expect(p).toHaveURL(`${origen}/panel`);
+        for (const ruta of ["/login", "/registro"]) {
+          await p.goto(ruta);
+          await expect(p, `${rol} en ${ruta}`).toHaveURL(`${origen}/cuenta`);
+          await expect(
+            p.getByRole("heading", { name: "Mis pedidos", level: 1 }),
+          ).toBeVisible();
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+  });
+
+  test("con la 2FA pendiente, /login y /registro llevan al código (F2/7)", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(60_000);
+    const origen = new URL(baseURL!).origin;
+
+    // aal1 con un factor verificado: las dos mandan a /verificar-2fa.
+    const jefa = await crearAdmin();
+    await enrolarTotp(jefa);
+    const ctx = await nuevoContexto(browser);
+    await soloLaTiendaWeb(ctx, origen);
+    const p = await ctx.newPage();
+    try {
+      await entrarPorPantalla(p, jefa.email, jefa.password);
+      await expect(p).toHaveURL(`${origen}/verificar-2fa?redirect=%2Fpanel`);
+      for (const ruta of ["/login", "/registro"]) {
+        await p.goto(ruta);
+        await expect(p, ruta).toHaveURL(`${origen}/verificar-2fa`);
+        await expect(
+          p.getByRole("textbox", { name: "Código de verificación" }),
+        ).toBeVisible();
+      }
+    } finally {
+      await ctx.close();
+    }
+  });
 });
