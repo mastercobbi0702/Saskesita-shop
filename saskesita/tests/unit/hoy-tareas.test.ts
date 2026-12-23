@@ -112,6 +112,13 @@ describe("armarTarjetas", () => {
     expect(t.href).toBe("/panel/inventario");
   });
 
+  // H5 (P2/4): las contra entregas por coordinar siguen en «pendiente de pago»; la bandeja de Envíos sin
+  // filtro solo trae pagados, en preparación, enviados y en reparto. El botón abre su filtro.
+  it("«Contra entregas por coordinar» lleva al filtro de contra entregas de Envíos", () => {
+    const [t] = armarTarjetas([cola("contra_entrega", 2, { rojos: 1, ambar: 1 })], "auxiliar", AHORA);
+    expect(t).toMatchObject({ clave: "contra_entrega", semaforo: "rojo", href: "/panel/envios?estado=contra_entrega" });
+  });
+
   it("«Revisar» abre la revisión rápida", () => {
     const [t] = armarTarjetas([cola("comprobantes", 1)], "auxiliar", AHORA);
     expect(t.href).toBe("/panel/validacion-pagos/rapida");

@@ -94,10 +94,11 @@ export const COLAS: Record<ClaveCola, DefCola> = {
     href: "/panel/pedidos?estado=cancelado",
     caso: "pedido",
   },
+  // H5: siguen en «pendiente de pago» y la bandeja de Envíos sin filtro no las trae (solo pagados en adelante).
   contra_entrega: {
     seccion: "envios",
     parte: (n) => `${n} hoy o mañana`,
-    href: "/panel/envios",
+    href: "/panel/envios?estado=contra_entrega",
     caso: "pedido",
     vence: "apartado hasta el",
   },
