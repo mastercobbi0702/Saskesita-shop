@@ -113,15 +113,19 @@ jobs:
         run: |
           CLAVE_CLIENTE="$(openssl rand -hex 16)"
           CLAVE_ADMIN="$(openssl rand -hex 16)"
+          CLAVE_AUXILIAR="$(openssl rand -hex 16)"
           SECRETO_CRON="$(openssl rand -hex 24)"
           echo "::add-mask::$CLAVE_CLIENTE"
           echo "::add-mask::$CLAVE_ADMIN"
+          echo "::add-mask::$CLAVE_AUXILIAR"
           echo "::add-mask::$SECRETO_CRON"
           {
             echo "QA_CLIENTE_EMAIL=qa.cliente@saskesita.test"
             echo "QA_CLIENTE_PASSWORD=$CLAVE_CLIENTE"
             echo "QA_ADMIN_EMAIL=qa.admin@saskesita.test"
             echo "QA_ADMIN_PASSWORD=$CLAVE_ADMIN"
+            echo "QA_AUXILIAR_EMAIL=qa.auxiliar@saskesita.test"
+            echo "QA_AUXILIAR_PASSWORD=$CLAVE_AUXILIAR"
             echo "CRON_SECRET=$SECRETO_CRON"
           } >> "$GITHUB_ENV"
 

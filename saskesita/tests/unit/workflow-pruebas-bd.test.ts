@@ -50,8 +50,16 @@ describe("Unit · CI nocturno de verdad (pruebas-bd.yml)", () => {
   });
 
   it("escribe en $GITHUB_ENV, antes de sembrar, todos los nombres que lee el script", () => {
+    // H4: también la auxiliar QA (tests/.auth/auxiliar.json), con su propia contraseña al azar.
     expect(NOMBRES_QA).toEqual(
-      expect.arrayContaining(["QA_CLIENTE_EMAIL", "QA_CLIENTE_PASSWORD", "QA_ADMIN_EMAIL", "QA_ADMIN_PASSWORD"]),
+      expect.arrayContaining([
+        "QA_CLIENTE_EMAIL",
+        "QA_CLIENTE_PASSWORD",
+        "QA_ADMIN_EMAIL",
+        "QA_ADMIN_PASSWORD",
+        "QA_AUXILIAR_EMAIL",
+        "QA_AUXILIAR_PASSWORD",
+      ]),
     );
     const cuentas = paso(/QA_ADMIN_PASSWORD=/);
     expect(PASOS[cuentas]).toContain('>> "$GITHUB_ENV"');

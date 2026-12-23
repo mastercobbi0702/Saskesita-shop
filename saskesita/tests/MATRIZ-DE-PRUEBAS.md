@@ -111,7 +111,7 @@ npm run test:e2e:report    # abre el reporte HTML del último run
 | **Postventa y dinero** (B4: ajuste de inventario, paquete que vuelve, devolución con descuento por daño, bonificación aparte, cambio a saldo a favor, mixto atrasado, pago incompleto, «Entregado» y «Ya lo recibí»; B4-bis: reponer la pieza, reclamaciones, cancelación, reembolso y devolución rechazada con sus correos) | `reembolsos` `.dinero.spec.ts` · `admin-inventario.admin.spec.ts` · `bonificacion` · `devoluciones-dano` · `mixto-devolucion` · `pago-incompleto` · `postventa-entrega` · `reclamaciones` · `postventa-correos` `.encendido.spec.ts` |  18   |   ✅   |
 | **Preventas y «Avísame»** (B5: la fecha con pedidos por llegar solo se mueve avisando, «Cambiar fecha y avisar» por pantalla, «Avísame» al reponer y al reactivar, «Dar plazo nuevo y avisarle», el ciclo completo de una preventa; B5-bis: cancelar solo la preventa desde «Mi pedido» y desde el panel con la constancia) | `preventas-editor` · `preventa-plazo-nuevo` `.dinero.spec.ts` · `preventa-ciclo` · `preventas-ficha` · `avisame` · `cancelar-solo-preventa` `.encendido.spec.ts` |  21   |   ✅   |
 | **Privacidad, boletín y cookies** (B6: el boletín solo con la tienda encendida, su baja desde el enlace, «Dar de baja» y «Descargar la lista» en el panel, los avisos cortos del pie y del registro, «Preferencias de cookies» y la medición sin rutas privadas) | `boletin` · `boletin-baja` · `cookies-preferencias` · `medicion-privada` · `aviso-registro` `.publico.spec.ts` · `admin-boletin.admin.spec.ts` · `boletin` · `aviso-registro` `.encendido.spec.ts` |  28   |   ✅   |
-| **Setup** (login de cliente y admin de prueba)                                                                                                    | `auth.setup.ts`                                                                                                                                                                                                                                      |   2   |   ✅   |
+| **Setup** (login de cliente, admin y auxiliar de prueba)                                                                                          | `auth.setup.ts`                                                                                                                                                                                                                                      |   3   |   ✅   |
 
 ## Qué se verifica en cada elemento
 
@@ -145,7 +145,9 @@ Cada área tiene su tabla completa (Página | Elemento | Caso | Resultado espera
 Los specs con sesión usan cuentas de prueba cuyas contraseñas viven en
 `saskesita/.env.test.local` (ignorado por git): `QA_CLIENTE_*` y `QA_ADMIN_*`.
 Las cuentas (`qa.cliente@saskesita.test`, `qa.admin@saskesita.test`) existen en
-Supabase. Sin ese archivo, los proyectos `cliente`/`admin` se omiten.
+Supabase. Sin ese archivo, los proyectos `cliente`/`admin` se omiten. La auxiliar
+(`qa.auxiliar@saskesita.test`, H4) entra con `QA_AUXILIAR_*` si están y, si no,
+con la contraseña de `QA_ADMIN_PASSWORD`; `scripts/sembrar-qa.mjs` la siembra.
 
 ## Hallazgos (no son bugs funcionales)
 
