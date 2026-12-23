@@ -54,6 +54,7 @@ Si no hay credenciales, esas suites se **saltan** de forma elegante (el CI rápi
 - `crear-pedido.ts` — `crearPedidoComoTienda()`: llama `crear_pedido` como la tienda web (service role con `auth_uid`), porque con la tienda encendida anon y authenticated ya no la ejecutan (B7 T2).
 - `checkout.ts` — `marcarCasillasLegales(page)`: con la tienda encendida marca las casillas de términos, privacidad y pena de preventa antes de «Confirmar»; con la tienda apagada comprueba que no aparecen.
 - `suite-encendida.ts` — `encenderSuite()` / `apagarSuite()` del globalSetup y globalTeardown de la pasada con `TIENDA_ENCENDIDA=1`, y el respaldo y la restauración que comparte con el ensayo de 3k.
+- `axe.ts` — `axeDePagina(page, titulo)`: axe de toda la página después de esperar el `<title>` exacto del estado. Úsalo cuando axe corre tras una acción o una navegación del lado del cliente: Next pinta el cuerpo nuevo un instante antes que el `<title>` y, en ese hueco, axe reporta «document-title» (H1).
 
 ## Añadir pruebas
 
