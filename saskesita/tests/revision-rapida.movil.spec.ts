@@ -8,6 +8,7 @@
  */
 import "./helpers/setup-ws";
 import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
 import { credencialesPresentes } from "./helpers/entorno";
@@ -32,6 +33,15 @@ test.describe("E2E · Revisión rápida en el celular", () => {
     await limpiarTodo();
   });
 
+  /**
+   * El aviso tras la recarga dura. Con filtro por su texto: mientras React revela el streaming
+   * (src/app/panel/loading.tsx) hay una copia oculta de la página con su propio `[data-aviso-recarga]`
+   * vacío, y sin filtro el localizador ve dos (como en preventa-plazo-nuevo.dinero.spec.ts).
+   */
+  async function avisoTrasRecarga(page: Page, aviso: string) {
+    await expect(page.locator("[data-aviso-recarga]").filter({ hasText: aviso })).toHaveText(aviso);
+  }
+
   async function rondaNueva() {
     const v = await crearVariante({ precio: 410, stock: 3 });
     const p = await pedir([{ variante_id: v.varianteId, cantidad: 1 }]);
@@ -49,7 +59,7 @@ test.describe("E2E · Revisión rápida en el celular", () => {
     await page.getByRole("button", { name: "✓ Aprobar" }).click();
     await page.getByRole("button", { name: "Confirmar aprobación" }).click();
 
-    await expect(page.locator("[data-aviso-recarga]")).toHaveText(`Aprobado ${p.numero} · no queda ninguno`);
+    await avisoTrasRecarga(page, `Aprobado ${p.numero} · no queda ninguno`);
     await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
     expect((await pedidoDe(p.id)).estado).toBe("pagado");
   });
@@ -62,7 +72,7 @@ test.describe("E2E · Revisión rápida en el celular", () => {
     await expect(page.getByLabel("Motivo (lo verá la clienta)")).toHaveValue(MOTIVO_REFERENCIA);
     await page.getByRole("button", { name: "Confirmar rechazo" }).click();
 
-    await expect(page.locator("[data-aviso-recarga]")).toHaveText(`Rechazado ${p.numero} · no queda ninguno`);
+    await avisoTrasRecarga(page, `Rechazado ${p.numero} · no queda ninguno`);
     const [c] = await comprobantesDe(p.pagoId);
     expect(c).toMatchObject({ estado_revision: "rechazado", motivo_rechazo: MOTIVO_REFERENCIA });
   });

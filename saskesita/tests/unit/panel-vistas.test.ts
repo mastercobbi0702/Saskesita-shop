@@ -2147,7 +2147,12 @@ describe("B4-bis T17 · textos del panel de postventa", () => {
       guardar.mockClear();
       Object.assign(window, { history: { replaceState: reemplazar } });
       Object.assign(window.location, { pathname: "/panel/pedidos/p1" });
-      vi.stubGlobal("sessionStorage", { setItem: guardar, getItem: vi.fn(), removeItem: vi.fn() });
+      // El aviso se guarda empaquetado con el origen del documento (aviso-guardado.ts): aquí importa su texto.
+      vi.stubGlobal("sessionStorage", {
+        setItem: (k: string, v: string) => guardar(k, JSON.parse(v).t),
+        getItem: vi.fn(),
+        removeItem: vi.fn(),
+      });
     });
 
     const registrar = async () => {

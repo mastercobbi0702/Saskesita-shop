@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { conFallo } from "@/lib/errores/codigos";
+import { empaquetarAviso } from "./aviso-guardado";
 import { pedirConfirmacion, type Confirmacion } from "./confirmacion";
 
 /** Lo que se anuncia después de la recarga dura (revisión rápida, spec panel-hoy §3). */
@@ -9,7 +10,8 @@ export const CLAVE_AVISO = "sk-panel-aviso";
 
 function guardarAviso(texto: string) {
   try {
-    sessionStorage.setItem(CLAVE_AVISO, texto);
+    // Con el origen de ESTE documento: solo lo consume el recargado (aviso-guardado.ts).
+    sessionStorage.setItem(CLAVE_AVISO, empaquetarAviso(texto, performance.timeOrigin, Date.now()));
   } catch {
     // Sin almacenamiento (modo privado estricto): la acción se hizo; solo no se anuncia.
   }
