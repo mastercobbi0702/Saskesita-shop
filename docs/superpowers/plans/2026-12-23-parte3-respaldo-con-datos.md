@@ -1,0 +1,4162 @@
+# Parte 3 · Respaldo diario con datos en un segundo proyecto de Supabase Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Cambiar el respaldo diario de solo esquema (`backup-db.yml`) por uno con base y archivos, cifrado en el runner y guardado en un segundo proyecto gratis de Supabase («saskesita-respaldos»), con una prueba semanal de restauración y un script para revisar o restaurar de verdad, sin guardar ningún dato en GitHub.
+
+**Architecture:** Scripts pequeños con una sola tarea cada uno, en `scripts/respaldo/` (bash y Node sin dependencias) más `scripts/respaldar-archivos.mjs` (Node + `@supabase/supabase-js`). Dos workflows los encadenan: `respaldo-diario.yml` (volcar → archivos → armar y cifrar → subir → comprobar → limpiar) y `probar-restauracion.yml` (bajar el último → levantar una Supabase local desechable → restaurar la base → restaurar los archivos → comparar). El usuario corre los mismos scripts, en copias fijadas con huella, con `.superpowers/scripts/restaurar-respaldo.sh` (sobre `lib-prod.sh`). Todo se prueba en local contra la pila de trabajo, usando un depósito de la misma pila como «proyecto de respaldos» y una segunda pila desechable (puertos 54340–54349) como destino.
+
+**Tech Stack:** Supabase CLI 3.5.0 (`supabase db dump --remote`, `supabase start --workdir`), PostgreSQL 17 / psql, GnuPG (AES256 simétrico), Node 22 + `@supabase/supabase-js` 2.120.0, bash (3.2 en la Mac del usuario, 5 en el runner), GitHub Actions (`actions/checkout@v7`, `actions/setup-node@v7`, `supabase/setup-cli@v3`), Vitest (proyectos `unit` e `integracion`).
+
+**Spec:** `docs/superpowers/specs/2026-12-23-buscador-correccion-respaldo-design.md` (Parte 3, líneas 139–220).
+
+## Global Constraints
+
+- Nunca leer, crear, copiar ni modificar archivos `.env*`.
+- Nunca conectarse a producción ni al proyecto de respaldos (`hnhregqfoosabkworvgt`, `*.supabase.co`, pooler, `saskesitashop.com.mx`, `--linked`, `db push`): solo la pila local saskesita (API 54331, BD 54332 `psql "postgresql://postgres:postgres@127.0.0.1:54332/postgres"`, Mailpit 54334) y la pila desechable de esta parte (project_id `saskesita-restaurar`, API 54341, BD 54342, puertos 54340–54349).
+- Nunca los puertos 54321/54322/55321/55322 (otro proyecto). Nunca `supabase stop --all` (no apagar mushimushi2 ni la pila de trabajo): la pila desechable se baja con `bash scripts/respaldo/pila-temporal.sh bajar DIR`.
+- Nunca `npm run types:db` (`src/types/supabase.ts` se edita a mano; esta parte no lo toca). `saskesita/supabase/config.toml` no se edita ni se sube.
+- La ejecución es en el worktree `/Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a`, rama `feat/panel-y-respaldo`. Los comandos se corren desde `saskesita/` de ese worktree (`cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/saskesita`); las rutas de **Files** son relativas a la raíz del worktree.
+- Vitest: proyectos `unit`, `contract`, `integracion`, `rls` (`npm run test:unit` / `test:contract` / `test:db`). Pruebas nuevas con `--retry=0`. Esta parte no tiene E2E ni pantallas: no aplica Playwright.
+- Datos de prueba con `MARCA` (`tests/helpers/entorno.ts`); depósitos de prueba `respaldos-${MARCA}…`; correos `@saskesita.test`. Las pruebas que copian un script para que encuentre `@supabase/supabase-js` lo copian en `saskesita/.respaldo-prueba-*` (ya está en `saskesita/.gitignore`).
+- Commits: `git add <rutas explícitas>` (nunca `-A` ni `.`), mensaje en español terminado en una línea en blanco y `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. El repo es PÚBLICO: nada de secretos ni datos reales (las pruebas usan la frase `frase-de-prueba-no-es-secreta`).
+- Los registros de GitHub son públicos: ningún paso ni script imprime datos, rutas de archivos de clientas, URLs de proyectos ni claves; solo cifras, tamaños, nombres de tablas y de depósitos. Lo derivado de un secreto se enmascara con `::add-mask::`.
+- En GitHub no se guarda ningún dato: ni `upload-artifact`, ni `actions/cache`, ni `set -x` en los workflows de respaldo.
+- Todo lo que se escribe en el proyecto de respaldos va cifrado (GPG AES256 con `BACKUP_PASS`, frase por un descriptor, nunca como argumento) y con nombre `.gpg`.
+- CLI de Supabase fija en `3.5.0` en los dos workflows nuevos (la misma de `pruebas-bd.yml`), con `--remote` (no `--db-url`).
+- Acciones de GitHub: `actions/checkout@v7`, `actions/setup-node@v7` (Node 22), `supabase/setup-cli@v3` (las del PR #120 `chore/dependencias`).
+- `@supabase/supabase-js` exacta `2.120.0` (la del `saskesita/package-lock.json` y de `lib-prod.sh`), instalada con `--ignore-scripts` fuera del repositorio.
+- Depósitos respaldados: `comprobantes`, `reembolsos`, `devoluciones`, `productos`. Depósito destino: `respaldos` (privado). Nombres: `base/AAAA-MM-DD-HHMM.tar.gz.gpg`, `indices/AAAA-MM-DD-HHMM.json.gpg`, `archivos/<sha256>.gpg` (hora UTC).
+- Topes: `data.sql` de 2 KB o menos falla; paquete cifrado de más de 45 MiB (47185920 bytes) falla; limpieza a los 90 días; la prueba semanal falla si el último respaldo tiene más de 36 horas; aviso si el proyecto de respaldos pasa de 800 MiB (el plan gratis da 1 GB).
+- `BACKUP_PASS` de 12 caracteres o más (igual que `lib-prod.sh`).
+- Textos para la dueña y el usuario en español de México, sin anglicismos, «tienda web» (no «app»). Esta parte no agrega textos para la clienta; el texto futuro del Aviso de privacidad va en la lista para el abogado (al final).
+- La matriz R15 (`/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/reorganizacion/inventario-flujos-2026-12-16.json`, fuera de git) se actualiza con python (`indent=2`, `ensure_ascii=False`) y `python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz/verificar-referencias.py` debe salir en 0.
+- Los scripts de `.superpowers/` (fuera de git) siguen el estilo de `lib-prod.sh`: bash 3.2, `${1+"$@"}` para listas vacías con `set -u`, claves solo por entorno o `read -s`.
+
+## Lo que ya se verificó al escribir este plan (2026-12-23)
+
+- **Ruta real del script viejo:** `scripts/respaldar-comprobantes.mjs` está en la raíz del repositorio (no en `saskesita/scripts/`). Se queda: `lib-prod.sh` (`respaldar_archivos`) y las copias fijadas de `prod/0036` y `prod/0037` lo usan con su huella.
+- **`supabase db dump` (CLI 3.5.0, `--dry-run` contra la pila local):**
+  - El volcado de **datos** excluye `information_schema`, `pg_*`, `graphql*`, `pgsodium*`, `vault`, `extensions`, `realtime`, `_realtime`, `supabase_migrations`, `_analytics`, `_supavisor`, `pgbouncer` y las tablas `auth.schema_migrations`, `storage.migrations`, `supabase_functions.migrations`; **incluye** `auth`, `storage` (las filas de `storage.buckets` y `storage.objects`), `cron` y `net`. Empieza con `SET session_replication_role = replica;` y termina con `RESET ALL;`.
+  - El volcado de **esquema** excluye `auth`, `storage`, `cron`, `net`, `extensions` y `supabase_migrations`, comenta la publicación `supabase_realtime`, los event triggers y los privilegios de `supabase_admin`, y reescribe a `CREATE TABLE IF NOT EXISTS` / `CREATE OR REPLACE FUNCTION|TRIGGER`. En el volcado de la pila local: 65 `CREATE POLICY`, todas de `public`; **ninguna** de `storage.objects` y **ningún** disparador sobre `auth.users`; `version_esquema()` sí viene (`… AS $$ select 36 $$;`).
+  - En el catálogo local hay 8 políticas propias sobre `storage.objects` (0014, 0036, 0037, 0045, 0048) y el disparador propio `trg_crear_cliente` sobre `auth.users` (0005: `execute function public.crear_cliente_para_usuario()`). Por eso el respaldo agrega `extras.sql` (Tarea 7).
+- **Documentación de Supabase «Backup and Restore using the CLI»:** volcar `roles.sql` (`--role-only`), `schema.sql` y `data.sql` (`--use-copy --data-only -x storage.buckets_vectors -x storage.vector_indexes`); restaurar con `psql --single-transaction --variable ON_ERROR_STOP=1 --file roles.sql --file schema.sql --command 'SET session_replication_role = replica' --file data.sql`; los cambios propios en `auth` y `storage` (disparadores, políticas de `storage.objects`) se recrean aparte; los archivos de Storage no viajan en el volcado (solo sus metadatos) y se suben después con `upsert: true`; errores conocidos: comentar `ALTER … OWNER TO "supabase_admin"` en `schema.sql` y el `GRANT "postgres" TO "cli_login_postgres" …` de `roles.sql`. No viajan: historial de migraciones, secretos de Vault, ajustes de Auth, llaves de la API, Realtime.
+- **Pausa del plan gratis** (https://supabase.com/docs/guides/platform/free-project-pausing y https://supabase.com/kb/faqs/platform/free-project-pausing, leídas el 2026-12-23): un proyecto gratis se pausa si «no recibe suficiente actividad de base de datos de usuarios en la última semana» («normalmente unas pocas peticiones a la base cada día»); avisan por correo cerca de una semana antes; se puede reactivar durante un año. No dicen si Storage cuenta. **Decisión:** la corrida diaria ya hace decenas de peticiones a Storage (que consulta `storage.objects` en la base) y además manda un **pulso** mínimo a la base (`auth.admin.listUsers({ page: 1, perPage: 1 })`, Tarea 4) que solo avisa si falla. El runbook dice qué hacer si llega el correo de pausa.
+- **`storage.objects` en la restauración:** las políticas de `comprobantes`, `reembolsos`, `devoluciones` y `productos` revisan la carpeta (`storage.foldername(name)`), no el `owner`; subir con la service role (owner nulo) no cambia quién puede leer.
+- **Vault:** `disparar_avisos` lee `saskesita_url_avisos` y `saskesita_cron_secret` de Vault, que no viaja. La cola de `pg_net` (`net.http_request_queue`) puede traer la clave del cron en sus cabeceras: se excluye del volcado para que una restauración nunca vuelva a mandar esas llamadas.
+
+## Mapa de archivos
+
+| Archivo | Responsabilidad | Tarea |
+|---|---|---|
+| `scripts/respaldo/inventario.mjs` | Inventario del volcado (filas por `COPY`, `version_esquema`, extras, archivos) y su comparación; sin dependencias | 1 |
+| `scripts/respaldo/armar-paquete.sh` | Inventario + `tar.gz` + cifrado + tope de 45 MiB; borra lo que queda en claro | 2 |
+| `scripts/respaldar-archivos.mjs` | Todo lo que habla con Storage: archivos, comprobar, subir-base, bajar-base, pulso, limpiar, restaurar | 3, 4, 5, 9 |
+| `scripts/respaldo/pila-temporal.sh` + `pila-restaurar.toml` | Supabase local desechable y vacía (54340–54349) | 6 |
+| `scripts/respaldo/volcar-base.sh` + `consulta-extras.sql` | Volcado de solo lectura: roles, esquema, datos, extras, última migración | 7 |
+| `scripts/respaldo/restaurar-base.sh` | Restauración en una transacción y comparación con el inventario | 8 |
+| `.github/workflows/respaldo-diario.yml` (borra `backup-db.yml`) | Corrida diaria | 10 |
+| `.github/workflows/probar-restauracion.yml` | Prueba semanal | 11 |
+| `.superpowers/scripts/restaurar-respaldo.sh`, `fijar-respaldo.py`, `prod/respaldo/` y el arnés `pruebas/probar-restaurar-respaldo.sh` (fuera de git) | Revisar o restaurar, para el usuario, con copias fijadas por huella | 12 |
+| `docs/runbooks/respaldo.md`, `saskesita/tests/README.md` | Runbook y tabla de pruebas que corren solas | 13 |
+| `.superpowers/scripts/matriz/cierre-parte3-respaldo.py` y la matriz R15 (fuera de git) | FX-14, paso «Hay que restaurar…» (índice 1; `7/FX-14/2` en la numeración de `verificar-referencias.py`) cubierto, y dos pasos nuevos (`7/FX-14/3` respaldo diario, `7/FX-14/4` prueba semanal) | 14 |
+
+Pruebas: `saskesita/tests/unit/respaldo-inventario.test.ts` (1), `saskesita/tests/unit/respaldo-paquete.test.ts` (2), `saskesita/tests/integracion/respaldar-archivos.test.ts` (3, 4), `saskesita/tests/integracion/respaldo-limpieza.test.ts` (5), `saskesita/tests/integracion/restaurar-respaldo.test.ts` (6–9, solo con `PRUEBA_RESTAURACION=1`), `saskesita/tests/unit/respaldo-workflow.test.ts` reescrita (10, 11, 13), arnés `.superpowers/scripts/pruebas/probar-restaurar-respaldo.sh` (12).
+
+---
+
+### Task 1: Inventario del volcado (`scripts/respaldo/inventario.mjs`)
+
+**Files:**
+- Create: `scripts/respaldo/inventario.mjs`
+- Test: `saskesita/tests/unit/respaldo-inventario.test.ts`
+
+**Interfaces:**
+- Consumes: nada (Node 22, sin dependencias).
+- Produces (CLI; errores por stderr como `inventario.mjs <orden>: <mensaje>`; salidas 0 bien, 1 error, 4 filas que no cuadran):
+  - `node scripts/respaldo/inventario.mjs armar CARPETA NOMBRE` → lee `CARPETA/{roles,schema,extras,data}.sql`, `CARPETA/archivos.json` (`{"archivos": {"<depósito>/<ruta>": {"sha256","bytes","tipo","huella"}}}`) y, si existe, `CARPETA/ultima-migracion.txt`; escribe `CARPETA/manifiesto.json` = `{ formato: 1, nombre, fecha (ISO), version_esquema: number, ultima_migracion: string|null, bytes: {"roles.sql","schema.sql","extras.sql","data.sql"}, extras: { politicas, disparadores }, tablas: {"esquema.tabla": filas} (ordenadas), archivos (ordenados) }`; imprime `Inventario NOMBRE: T tablas y F filas; P políticas y D disparadores de auth y storage; A archivos (B bytes); version_esquema V; última migración M.`
+  - `… filtrar DATA_SQL SALIDA` → copia sin los bloques `COPY` de 0 filas; imprime `Datos: quité K bloques COPY vacíos (no traen filas).`
+  - `… columnas DATA_SQL` → imprime un `do $columnas$ … $columnas$;` que hace `raise exception 'RESTAURAR_COLUMNAS_FALTAN: <esquema.tabla(columna), …>'` si en el catálogo del destino falta una columna de `auth` o `storage` que un `COPY` con filas llena (o `select 1 where false;` si no hay ninguna).
+  - `… conteos MANIFIESTO` → imprime un `select '<tabla>' as tabla, case when to_regclass('"e"."t"') is null then -1 else … end as filas … union all … order by 1;`
+  - `… comparar MANIFIESTO CONTEOS` → `CONTEOS` trae `tabla|filas` por renglón (`-1` = no existe); una tabla con 0 filas en el inventario que falta o sale en 0 cuenta como igual; imprime `Filas por tabla: N tablas y M filas, iguales al inventario.` o la lista `  ✗ <tabla>: inventario n, restaurada m|sin la tabla` y sale con 4.
+  - `… campo MANIFIESTO ruta.punteada` → imprime el valor (o falla si no existe).
+
+- [ ] **Step 1: Escribir la prueba que falla**
+
+Crear `saskesita/tests/unit/respaldo-inventario.test.ts`:
+
+```ts
+/**
+ * Parte 3 · inventario del respaldo diario (scripts/respaldo/inventario.mjs). Cuenta las filas de
+ * cada COPY del volcado sin otra consulta a producción, lee version_esquema del esquema y nunca
+ * imprime datos (los registros de GitHub son públicos).
+ */
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const INVENTARIO = fileURLToPath(new URL("../../../scripts/respaldo/inventario.mjs", import.meta.url));
+
+const DATA = [
+  "SET session_replication_role = replica;",
+  "",
+  "--",
+  "-- Data for Name: users; Type: TABLE DATA; Schema: auth; Owner: supabase_auth_admin",
+  "--",
+  "",
+  'COPY "auth"."users" ("instance_id", "id", "email") FROM stdin;',
+  "\\N\t11111111-1111-1111-1111-111111111111\tana@saskesita.test",
+  "\\N\t22222222-2222-2222-2222-222222222222\tbeto@saskesita.test",
+  "\\.",
+  "",
+  'COPY "auth"."sessions" ("id", "user_id") FROM stdin;',
+  "\\.",
+  "",
+  'COPY "public"."pedidos" ("id", "numero", "notas") FROM stdin;',
+  "1\tSK-00001\tprimera línea\\nsegunda línea",
+  "2\tSK-00002\t\\N",
+  "3\tSK-00003\tdato-secreto-de-prueba",
+  "\\.",
+  "",
+  'COPY "public"."notas" ("texto") FROM stdin;',
+  'COPY "public"."falsa" ("id") FROM stdin;',
+  "\\.",
+  "",
+  'COPY "public"."vacia" ("id") FROM stdin;',
+  "\\.",
+  "",
+  'COPY "storage"."objects" ("id", "bucket_id", "name") FROM stdin;',
+  "aaaaaaaa-0000-0000-0000-000000000001\tcomprobantes\tqa/ruta-secreta.png",
+  "\\.",
+  "",
+  "RESET ALL;",
+  "",
+].join("\n");
+
+const SCHEMA = [
+  'CREATE OR REPLACE FUNCTION "public"."version_esquema"() RETURNS integer',
+  '    LANGUAGE "sql" IMMUTABLE SECURITY DEFINER',
+  "    SET \"search_path\" TO ''",
+  "    AS $$ select 36 $$;",
+  "",
+].join("\n");
+
+const EXTRAS = [
+  "-- extras.sql",
+  "drop policy if exists comprobantes_select_propio on storage.objects;",
+  "create policy comprobantes_select_propio on storage.objects as permissive for select to authenticated using ((bucket_id = 'comprobantes'::text));",
+  "drop trigger if exists trg_crear_cliente on auth.users;",
+  "CREATE TRIGGER trg_crear_cliente AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION public.crear_cliente_para_usuario();",
+  "",
+].join("\n");
+
+const ARCHIVOS = {
+  archivos: {
+    "comprobantes/qa/ruta-secreta.png": { sha256: "a".repeat(64), bytes: 8, tipo: "image/png", huella: "e|8|t" },
+  },
+};
+
+let dir = "";
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "inventario-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** Escribe la carpeta de un volcado (con reemplazos) y la devuelve. */
+function carpeta(cambios: Record<string, string> = {}): string {
+  const archivos: Record<string, string> = {
+    "roles.sql": "-- roles\n",
+    "schema.sql": SCHEMA,
+    "data.sql": DATA,
+    "extras.sql": EXTRAS,
+    "archivos.json": JSON.stringify(ARCHIVOS),
+    "ultima-migracion.txt": "0050\n",
+    ...cambios,
+  };
+  for (const [n, t] of Object.entries(archivos)) writeFileSync(join(dir, n), t);
+  return dir;
+}
+
+function correr(...args: string[]) {
+  return spawnSync(process.execPath, [INVENTARIO, ...args], { encoding: "utf8" });
+}
+
+describe("Unit · inventario del respaldo (scripts/respaldo/inventario.mjs)", () => {
+  it("armar cuenta las filas de cada COPY y no imprime datos", () => {
+    const r = correr("armar", carpeta(), "2026-12-23-0800");
+    expect(r.status, r.stderr).toBe(0);
+    const m = JSON.parse(readFileSync(join(dir, "manifiesto.json"), "utf8"));
+    expect(m.formato).toBe(1);
+    expect(m.nombre).toBe("2026-12-23-0800");
+    expect(m.fecha).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
+    expect(m.version_esquema).toBe(36);
+    expect(m.ultima_migracion).toBe("0050");
+    expect(m.tablas).toEqual({
+      "auth.sessions": 0,
+      "auth.users": 2,
+      "public.notas": 1,
+      "public.pedidos": 3,
+      "public.vacia": 0,
+      "storage.objects": 1,
+    });
+    expect(Object.keys(m.tablas)).toEqual(Object.keys(m.tablas).sort());
+    expect(m.extras).toEqual({ politicas: 1, disparadores: 1 });
+    expect(m.archivos).toEqual(ARCHIVOS.archivos);
+    expect(m.bytes["data.sql"]).toBe(Buffer.byteLength(DATA));
+    expect(r.stdout.trim()).toBe(
+      "Inventario 2026-12-23-0800: 6 tablas y 7 filas; 1 políticas y 1 disparadores de auth y storage; " +
+        "1 archivos (8 bytes); version_esquema 36; última migración 0050.",
+    );
+    for (const secreto of ["ana@saskesita.test", "dato-secreto-de-prueba", "ruta-secreta"]) {
+      expect(r.stdout + r.stderr).not.toContain(secreto);
+    }
+  });
+
+  it("un COPY sin «\\.» (volcado cortado) falla sin imprimir datos", () => {
+    const cortado = DATA.slice(0, DATA.indexOf("2\tSK-00002"));
+    const r = correr("armar", carpeta({ "data.sql": cortado }), "2026-12-23-0800");
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("el COPY de public.pedidos no termina (falta «\\.»): el volcado está cortado");
+    expect(r.stderr).not.toContain("SK-00001");
+  });
+
+  it("sin version_esquema() o con un nombre que no es AAAA-MM-DD-HHMM, falla", () => {
+    const sinVersion = correr("armar", carpeta({ "schema.sql": "-- nada\n" }), "2026-12-23-0800");
+    expect(sinVersion.status).toBe(1);
+    expect(sinVersion.stderr).toContain("no encontré public.version_esquema() en schema.sql");
+    const malNombre = correr("armar", carpeta(), "ayer");
+    expect(malNombre.status).toBe(1);
+    expect(malNombre.stderr).toContain("el nombre «ayer» no es AAAA-MM-DD-HHMM");
+  });
+
+  it("filtrar quita solo los COPY sin filas", () => {
+    carpeta();
+    const r = correr("filtrar", join(dir, "data.sql"), join(dir, "filtrado.sql"));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe("Datos: quité 2 bloques COPY vacíos (no traen filas).");
+    const f = readFileSync(join(dir, "filtrado.sql"), "utf8");
+    expect(f).not.toContain('COPY "auth"."sessions"');
+    expect(f).not.toContain('COPY "public"."vacia"');
+    expect(f).toContain('COPY "auth"."users"');
+    expect(f).toContain('COPY "public"."notas"');
+  });
+
+  it("columnas revisa en el catálogo las columnas de auth y storage que traen filas", () => {
+    carpeta();
+    const r = correr("columnas", join(dir, "data.sql"));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("RESTAURAR_COLUMNAS_FALTAN");
+    expect(r.stdout).toContain("pg_catalog.pg_attribute");
+    expect(r.stdout).toContain("('auth', 'users', 'email')");
+    expect(r.stdout).toContain("('storage', 'objects', 'name')");
+    expect(r.stdout).not.toContain("'pedidos'");
+    expect(r.stdout).not.toContain("'sessions'");
+    expect(r.stdout).not.toContain("ana@saskesita.test");
+  });
+
+  it("conteos y comparar: iguales sale 0; distintos o sin la tabla sale 4", () => {
+    expect(correr("armar", carpeta(), "2026-12-23-0800").status).toBe(0);
+    const man = join(dir, "manifiesto.json");
+    const sql = correr("conteos", man);
+    expect(sql.status, sql.stderr).toBe(0);
+    expect(sql.stdout).toContain("select 'public.pedidos' as tabla");
+    expect(sql.stdout).toContain(`to_regclass('"public"."pedidos"')`);
+    expect(sql.stdout).toContain("union all");
+    const iguales = "auth.sessions|-1\nauth.users|2\npublic.notas|1\npublic.pedidos|3\npublic.vacia|0\nstorage.objects|1\n";
+    writeFileSync(join(dir, "c1.txt"), iguales);
+    const ok = correr("comparar", man, join(dir, "c1.txt"));
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout.trim()).toBe("Filas por tabla: 6 tablas y 7 filas, iguales al inventario.");
+    writeFileSync(
+      join(dir, "c2.txt"),
+      iguales.replace("public.pedidos|3", "public.pedidos|2").replace("public.notas|1", "public.notas|-1"),
+    );
+    const mal = correr("comparar", man, join(dir, "c2.txt"));
+    expect(mal.status).toBe(4);
+    expect(mal.stdout).toContain("✗ public.pedidos: inventario 3, restaurada 2");
+    expect(mal.stdout).toContain("✗ public.notas: inventario 1, restaurada sin la tabla");
+  });
+
+  it("campo imprime un valor del inventario y falla si no existe", () => {
+    expect(correr("armar", carpeta(), "2026-12-23-0800").status).toBe(0);
+    const man = join(dir, "manifiesto.json");
+    expect(correr("campo", man, "version_esquema").stdout.trim()).toBe("36");
+    expect(correr("campo", man, "extras.politicas").stdout.trim()).toBe("1");
+    const no = correr("campo", man, "no.existe");
+    expect(no.status).toBe(1);
+    expect(no.stderr).toContain("el inventario no trae «no.existe»");
+  });
+});
+```
+
+- [ ] **Step 2: Correrla y ver que falla**
+
+Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-inventario.test.ts`
+Expected: FAIL en las 7 pruebas: el proceso sale con 1 y `Cannot find module '…/scripts/respaldo/inventario.mjs'`.
+
+- [ ] **Step 3: Escribir `scripts/respaldo/inventario.mjs`**
+
+```js
+#!/usr/bin/env node
+/**
+ * Respaldo diario (Parte 3) · inventario del volcado. Sin dependencias.
+ * Lee los .sql de `supabase db dump` y NUNCA imprime datos: solo nombres de tablas y cifras
+ * (los registros de GitHub Actions son públicos).
+ *
+ *   node inventario.mjs armar CARPETA NOMBRE        escribe CARPETA/manifiesto.json
+ *   node inventario.mjs filtrar DATA_SQL SALIDA     copia DATA_SQL sin los COPY vacíos
+ *   node inventario.mjs columnas DATA_SQL           SQL que revisa, en el catálogo del destino, las
+ *                                                   columnas de auth y storage que el respaldo llena
+ *   node inventario.mjs conteos MANIFIESTO          SQL que cuenta las filas de cada tabla
+ *   node inventario.mjs comparar MANIFIESTO CONTEOS compara (CONTEOS: «tabla|filas» por renglón)
+ *   node inventario.mjs campo MANIFIESTO a.b        imprime un campo del inventario
+ *
+ * Salidas: 0 bien; 1 error; 4 las filas no cuadran con el inventario.
+ */
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const NOMBRE = /^\d{4}-\d{2}-\d{2}-\d{4}$/;
+const COPY = /^COPY "((?:[^"]|"")+)"\."((?:[^"]|"")+)"(?: \((.*)\))? FROM stdin;$/;
+/** Esquemas cuyas tablas crea la plataforma (GoTrue y Storage), no el respaldo. */
+const DE_PLATAFORMA = new Set(["auth", "storage"]);
+
+class Falla extends Error {
+  constructor(mensaje, codigo = 1) {
+    super(mensaje);
+    this.codigo = codigo;
+  }
+}
+
+const lit = (s) => `'${String(s).replaceAll("'", "''")}'`;
+const ident = (s) => `"${String(s).replaceAll('"', '""')}"`;
+const ordenar = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
+
+function leer(ruta, que) {
+  if (!existsSync(ruta)) throw new Falla(`falta ${que}`);
+  return readFileSync(ruta, "utf8");
+}
+
+/**
+ * Los COPY de un volcado, en orden: { tabla: "esquema.nombre", esquema, nombre, columnas, filas,
+ * inicio, fin } (inicio y fin: renglón del COPY y de su «\.»). Dentro de un bloque cada renglón es
+ * una fila (COPY escapa los saltos de línea como \n), así que un dato que parezca un COPY nunca
+ * abre otro bloque.
+ */
+function bloquesCopy(texto) {
+  const ls = texto.split("\n");
+  const bloques = [];
+  for (let i = 0; i < ls.length; i++) {
+    const m = COPY.exec(ls[i]);
+    if (!m) continue;
+    const esquema = m[1].replaceAll('""', '"');
+    const nombre = m[2].replaceAll('""', '"');
+    const columnas = m[3] ? m[3].split(", ").map((c) => c.replace(/^"|"$/g, "").replaceAll('""', '"')) : [];
+    let j = i + 1;
+    while (j < ls.length && ls[j] !== "\\.") j++;
+    if (j >= ls.length) throw new Falla(`el COPY de ${esquema}.${nombre} no termina (falta «\\.»): el volcado está cortado`);
+    bloques.push({ tabla: `${esquema}.${nombre}`, esquema, nombre, columnas, filas: j - i - 1, inicio: i, fin: j });
+    i = j;
+  }
+  return bloques;
+}
+
+function leerManifiesto(ruta) {
+  let m;
+  try {
+    m = JSON.parse(leer(ruta, "el inventario (manifiesto.json)"));
+  } catch (e) {
+    if (e instanceof Falla) throw e;
+    throw new Falla("el inventario no es un JSON válido");
+  }
+  if (m?.formato !== 1 || typeof m.tablas !== "object" || typeof m.archivos !== "object") {
+    throw new Falla("el inventario no tiene el formato 1");
+  }
+  return m;
+}
+
+function armar(carpeta, nombre) {
+  if (!carpeta || !NOMBRE.test(nombre ?? "")) throw new Falla(`el nombre «${nombre ?? ""}» no es AAAA-MM-DD-HHMM`);
+  const ruta = (f) => join(carpeta, f);
+  leer(ruta("roles.sql"), "roles.sql en la carpeta");
+  const schema = leer(ruta("schema.sql"), "schema.sql en la carpeta");
+  const data = leer(ruta("data.sql"), "data.sql en la carpeta");
+  const extras = leer(ruta("extras.sql"), "extras.sql en la carpeta");
+  let archivos;
+  try {
+    archivos = JSON.parse(leer(ruta("archivos.json"), "archivos.json en la carpeta")).archivos;
+  } catch (e) {
+    if (e instanceof Falla) throw e;
+    throw new Falla("archivos.json no es un JSON válido");
+  }
+  if (!archivos || typeof archivos !== "object") throw new Falla("archivos.json no trae «archivos»");
+  // version_esquema() es una función (0036): su número está en el esquema, no en los datos.
+  const v = /FUNCTION "public"\."version_esquema"\(\)[\s\S]*?\$\$\s*select\s+(\d+)\s*;?\s*\$\$/i.exec(schema);
+  if (!v) throw new Falla("no encontré public.version_esquema() en schema.sql");
+  const ultima = existsSync(ruta("ultima-migracion.txt"))
+    ? readFileSync(ruta("ultima-migracion.txt"), "utf8").trim() || null
+    : null;
+  const tablas = {};
+  for (const b of bloquesCopy(data)) tablas[b.tabla] = (tablas[b.tabla] ?? 0) + b.filas;
+  const renglones = extras.split("\n");
+  const manifiesto = {
+    formato: 1,
+    nombre,
+    fecha: new Date().toISOString(),
+    version_esquema: Number(v[1]),
+    ultima_migracion: ultima,
+    bytes: Object.fromEntries(["roles.sql", "schema.sql", "extras.sql", "data.sql"].map((f) => [f, statSync(ruta(f)).size])),
+    extras: {
+      politicas: renglones.filter((l) => /^create policy /i.test(l)).length,
+      disparadores: renglones.filter((l) => /^CREATE (CONSTRAINT )?TRIGGER /.test(l)).length,
+    },
+    tablas: ordenar(tablas),
+    archivos: ordenar(archivos),
+  };
+  writeFileSync(ruta("manifiesto.json"), JSON.stringify(manifiesto, null, 1));
+  const filas = Object.values(tablas).reduce((a, n) => a + n, 0);
+  const bytesArchivos = Object.values(archivos).reduce((a, x) => a + (Number(x?.bytes) || 0), 0);
+  console.log(
+    `Inventario ${nombre}: ${Object.keys(tablas).length} tablas y ${filas} filas; ` +
+      `${manifiesto.extras.politicas} políticas y ${manifiesto.extras.disparadores} disparadores de auth y storage; ` +
+      `${Object.keys(archivos).length} archivos (${bytesArchivos} bytes); ` +
+      `version_esquema ${manifiesto.version_esquema}; última migración ${ultima ?? "?"}.`,
+  );
+}
+
+function filtrar(entrada, salida) {
+  if (!entrada || !salida) throw new Falla("uso: inventario.mjs filtrar DATA_SQL SALIDA");
+  const texto = leer(entrada, "el data.sql");
+  const quitar = new Set();
+  let n = 0;
+  for (const b of bloquesCopy(texto)) {
+    if (b.filas > 0) continue;
+    for (let i = b.inicio; i <= b.fin; i++) quitar.add(i);
+    n++;
+  }
+  writeFileSync(salida, texto.split("\n").filter((_, i) => !quitar.has(i)).join("\n"));
+  console.log(`Datos: quité ${n} bloques COPY vacíos (no traen filas).`);
+}
+
+function columnas(entrada) {
+  if (!entrada) throw new Falla("uso: inventario.mjs columnas DATA_SQL");
+  const valores = [];
+  for (const b of bloquesCopy(leer(entrada, "el data.sql"))) {
+    if (!DE_PLATAFORMA.has(b.esquema) || b.filas === 0) continue;
+    for (const c of b.columnas) valores.push(`(${lit(b.esquema)}, ${lit(b.nombre)}, ${lit(c)})`);
+  }
+  if (!valores.length) {
+    console.log("select 1 where false;");
+    return;
+  }
+  console.log(`do $columnas$
+declare faltan text;
+begin
+  select string_agg(format('%s.%s(%s)', v.e, v.t, v.c), ', ' order by v.e, v.t, v.c) into faltan
+    from (values
+      ${valores.join(",\n      ")}
+    ) as v(e, t, c)
+   where not exists (
+     select 1
+       from pg_catalog.pg_attribute a
+       join pg_catalog.pg_class r on r.oid = a.attrelid
+       join pg_catalog.pg_namespace n on n.oid = r.relnamespace
+      where n.nspname = v.e and r.relname = v.t and a.attname = v.c and a.attnum > 0 and not a.attisdropped);
+  if faltan is not null then
+    raise exception 'RESTAURAR_COLUMNAS_FALTAN: %', left(faltan, 600);
+  end if;
+end $columnas$;`);
+}
+
+function conteos(manifiesto) {
+  const m = leerManifiesto(manifiesto);
+  const partes = Object.keys(m.tablas).map((t) => {
+    const i = t.indexOf(".");
+    const id = `${ident(t.slice(0, i))}.${ident(t.slice(i + 1))}`;
+    return (
+      `select ${lit(t)} as tabla, case when to_regclass(${lit(id)}) is null then -1 ` +
+      `else (xpath('/row/c/text()', query_to_xml(${lit(`select count(*) as c from ${id}`)}, false, true, '')))[1]::text::bigint end as filas`
+    );
+  });
+  console.log(partes.length ? `${partes.join("\nunion all\n")}\norder by 1;` : "select '' as tabla, 0 as filas where false;");
+}
+
+function comparar(manifiesto, archivo) {
+  const m = leerManifiesto(manifiesto);
+  const reales = new Map();
+  for (const l of leer(archivo ?? "", "el archivo de conteos").split("\n")) {
+    if (!l.trim()) continue;
+    const i = l.lastIndexOf("|");
+    reales.set(l.slice(0, i), Number(l.slice(i + 1)));
+  }
+  const malas = [];
+  let filas = 0;
+  for (const [t, n] of Object.entries(m.tablas)) {
+    filas += n;
+    const r = reales.get(t);
+    if (n === 0 && (r === -1 || r === 0)) continue; // una tabla vacía que el destino no tiene no pierde nada
+    if (r === undefined || r === -1) malas.push(`  ✗ ${t}: inventario ${n}, restaurada sin la tabla`);
+    else if (r !== n) malas.push(`  ✗ ${t}: inventario ${n}, restaurada ${r}`);
+  }
+  const total = Object.keys(m.tablas).length;
+  if (malas.length) {
+    console.log(`Filas por tabla: ${malas.length} de ${total} tablas no cuadran con el inventario:`);
+    console.log(malas.join("\n"));
+    throw new Falla("las filas no cuadran con el inventario", 4);
+  }
+  console.log(`Filas por tabla: ${total} tablas y ${filas} filas, iguales al inventario.`);
+}
+
+function campo(manifiesto, ruta) {
+  let v = leerManifiesto(manifiesto);
+  for (const k of (ruta ?? "").split(".")) v = v?.[k];
+  if (v === undefined || v === null) throw new Falla(`el inventario no trae «${ruta ?? ""}»`);
+  console.log(typeof v === "object" ? JSON.stringify(v) : String(v));
+}
+
+const ORDENES = { armar, filtrar, columnas, conteos, comparar, campo };
+const [orden, ...args] = process.argv.slice(2);
+try {
+  if (!Object.hasOwn(ORDENES, orden ?? "")) throw new Falla(`uso: inventario.mjs ${Object.keys(ORDENES).join("|")} …`);
+  ORDENES[orden](...args);
+} catch (e) {
+  console.error(`inventario.mjs ${orden ?? ""}: ${e instanceof Falla ? e.message : `error inesperado (${e?.code ?? e?.name ?? "?"})`}`);
+  process.exit(e instanceof Falla ? e.codigo : 1);
+}
+```
+
+- [ ] **Step 4: Correrla y ver que pasa**
+
+Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-inventario.test.ts`
+Expected: PASS (7 pruebas).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add ../scripts/respaldo/inventario.mjs tests/unit/respaldo-inventario.test.ts
+git commit -m "feat(respaldo): inventario del volcado (filas por COPY, version_esquema, extras)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 2: Paquete cifrado de la base (`scripts/respaldo/armar-paquete.sh`)
+
+**Files:**
+- Create: `scripts/respaldo/armar-paquete.sh`
+- Test: `saskesita/tests/unit/respaldo-paquete.test.ts`
+
+**Interfaces:**
+- Consumes: `node scripts/respaldo/inventario.mjs armar CARPETA NOMBRE` (Tarea 1); `gpg`, `tar`.
+- Produces: `BACKUP_PASS=… [LIMITE_BYTES=…] bash scripts/respaldo/armar-paquete.sh CARPETA AAAA-MM-DD-HHMM` → deja en `CARPETA` `paquete.tar.gz.gpg` (tar.gz de `roles.sql schema.sql extras.sql data.sql manifiesto.json`, cifrado AES256), `manifiesto.json.gpg` y `manifiesto.json` (en claro); borra `*.sql` y `paquete.tar.gz` también si falla. Imprime la línea del inventario y `Paquete NOMBRE: N bytes cifrados (índice: M bytes).` Sale con 1 y `armar-paquete: <motivo>` en stderr si falta algo, `data.sql` pesa 2 KB o menos, `BACKUP_PASS` falta o tiene menos de 12 caracteres, o el paquete pasa de `LIMITE_BYTES` (por omisión 47185920).
+
+- [ ] **Step 1: Escribir la prueba que falla**
+
+Crear `saskesita/tests/unit/respaldo-paquete.test.ts`:
+
+```ts
+/**
+ * Parte 3 · paquete de la base del respaldo diario (scripts/respaldo/armar-paquete.sh): inventario,
+ * tar.gz, GPG AES256 con BACKUP_PASS, tope de 45 MiB y nada en claro al terminar.
+ */
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const SCRIPT = fileURLToPath(new URL("../../../scripts/respaldo/armar-paquete.sh", import.meta.url));
+const FRASE = "frase-de-prueba-no-es-secreta";
+const PATH = `${dirname(process.execPath)}:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`;
+const SCHEMA = 'CREATE OR REPLACE FUNCTION "public"."version_esquema"() RETURNS integer\n    AS $$ select 36 $$;\n';
+
+let dir = "";
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "paquete-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** Una carpeta de volcado con `filas` renglones en public.relleno. */
+function preparar(filas: number): string {
+  const renglones = Array.from({ length: filas }, (_, i) => `${i}\tdato-de-prueba-${i}`);
+  const data = ['COPY "public"."relleno" ("id", "texto") FROM stdin;', ...renglones, "\\.", ""].join("\n");
+  writeFileSync(join(dir, "roles.sql"), "-- roles\n");
+  writeFileSync(join(dir, "schema.sql"), SCHEMA);
+  writeFileSync(join(dir, "extras.sql"), "-- sin extras\n");
+  writeFileSync(join(dir, "data.sql"), data);
+  writeFileSync(join(dir, "archivos.json"), JSON.stringify({ archivos: {} }));
+  writeFileSync(join(dir, "ultima-migracion.txt"), "0050\n");
+  return dir;
+}
+
+function correr(carpeta: string, nombre: string, extra: Record<string, string> = {}) {
+  return spawnSync("bash", [SCRIPT, carpeta, nombre], {
+    env: { ...process.env, PATH, BACKUP_PASS: FRASE, ...extra },
+    encoding: "utf8",
+  });
+}
+
+describe("Unit · paquete cifrado de la base (scripts/respaldo/armar-paquete.sh)", () => {
+  it("arma, cifra y deja solo el paquete, el índice y el inventario", () => {
+    const r = correr(preparar(150), "2026-12-23-0800");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain(
+      "Inventario 2026-12-23-0800: 1 tablas y 150 filas; 0 políticas y 0 disparadores de auth y storage; " +
+        "0 archivos (0 bytes); version_esquema 36; última migración 0050.",
+    );
+    expect(r.stdout).toMatch(/^Paquete 2026-12-23-0800: \d+ bytes cifrados \(índice: \d+ bytes\)\.$/m);
+    expect(readdirSync(dir).sort()).toEqual([
+      "archivos.json",
+      "manifiesto.json",
+      "manifiesto.json.gpg",
+      "paquete.tar.gz.gpg",
+      "ultima-migracion.txt",
+    ]);
+    const abrir = spawnSync(
+      "bash",
+      ["-c", 'printf "%s" "$FRASE" | gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 -d "$1" | tar tzf - | sort', "_", join(dir, "paquete.tar.gz.gpg")],
+      { env: { ...process.env, PATH, FRASE }, encoding: "utf8" },
+    );
+    expect(abrir.stdout.split("\n").filter(Boolean)).toEqual(["data.sql", "extras.sql", "manifiesto.json", "roles.sql", "schema.sql"]);
+    expect(readFileSync(join(dir, "manifiesto.json.gpg")).includes("relleno")).toBe(false);
+    expect(r.stdout + r.stderr).not.toContain("dato-de-prueba");
+  });
+
+  it("si data.sql pesa 2 KB o menos, falla y borra lo que había en claro", () => {
+    const r = correr(preparar(5), "2026-12-23-0800");
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("armar-paquete: data.sql pesa 2 KB o menos: el respaldo no trae datos.");
+    expect(readdirSync(dir)).not.toContain("data.sql");
+    expect(readdirSync(dir)).not.toContain("paquete.tar.gz.gpg");
+  });
+
+  it("si el paquete pasa del tope, falla y no lo deja", () => {
+    const r = correr(preparar(150), "2026-12-23-0800", { LIMITE_BYTES: "100" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("pasa del tope de 100 bytes");
+    expect(r.stderr).toContain("Hay que partirlo: avísale a Claude.");
+    expect(readdirSync(dir)).not.toContain("paquete.tar.gz.gpg");
+    expect(readdirSync(dir)).not.toContain("paquete.tar.gz");
+  });
+
+  it("sin BACKUP_PASS o con una frase corta no arma nada", () => {
+    const sin = correr(preparar(150), "2026-12-23-0800", { BACKUP_PASS: "" });
+    expect(sin.status).toBe(1);
+    expect(sin.stderr).toContain("falta BACKUP_PASS");
+    const corta = correr(preparar(150), "2026-12-23-0800", { BACKUP_PASS: "corta" });
+    expect(corta.status).toBe(1);
+    expect(corta.stderr).toContain("BACKUP_PASS tiene menos de 12 caracteres.");
+    expect(readdirSync(dir)).not.toContain("paquete.tar.gz.gpg");
+  });
+
+  it("si el inventario falla (nombre mal), no deja nada en claro", () => {
+    const r = correr(preparar(150), "ayer");
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("el nombre «ayer» no es AAAA-MM-DD-HHMM");
+    expect(readdirSync(dir).filter((f) => f.endsWith(".sql"))).toEqual([]);
+  });
+});
+```
+
+- [ ] **Step 2: Correrla y ver que falla**
+
+Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-paquete.test.ts`
+Expected: FAIL en las 5 pruebas: `bash: …/scripts/respaldo/armar-paquete.sh: No such file or directory` (status 127).
+
+- [ ] **Step 3: Escribir `scripts/respaldo/armar-paquete.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Respaldo diario (Parte 3) · arma y cifra el paquete de la base.
+#   BACKUP_PASS=… bash scripts/respaldo/armar-paquete.sh CARPETA AAAA-MM-DD-HHMM
+# CARPETA trae roles.sql, schema.sql, extras.sql, data.sql y archivos.json (y, si hay,
+# ultima-migracion.txt). Deja:
+#   paquete.tar.gz.gpg    roles, esquema, extras, datos e inventario, cifrados (GPG AES256)
+#   manifiesto.json.gpg   el inventario cifrado (va a indices/ para la limpieza)
+#   manifiesto.json       el inventario en claro (para comprobar; la carpeta es temporal)
+# y borra los .sql y el tar.gz en claro, también si algo falla. La frase va por la entrada de
+# gpg, nunca como argumento. Solo imprime cifras. LIMITE_BYTES cambia el tope (45 MiB).
+# Salidas: 0 bien; 1 error.
+set -euo pipefail
+DIR=${1:-}; NOMBRE=${2:-}
+falla() { echo "armar-paquete: $1" >&2; exit 1; }
+[ -n "$DIR" ] && [ -n "$NOMBRE" ] || falla "uso: armar-paquete.sh CARPETA AAAA-MM-DD-HHMM"
+[ -d "$DIR" ] || falla "no existe la carpeta."
+AQUI=$(cd "$(dirname "$0")" && pwd)
+LIMITE=${LIMITE_BYTES:-47185920}
+limpiar() { rm -f "$DIR/paquete.tar.gz" "$DIR/roles.sql" "$DIR/schema.sql" "$DIR/extras.sql" "$DIR/data.sql"; }
+trap limpiar EXIT
+[ -n "${BACKUP_PASS:-}" ] || falla "falta BACKUP_PASS (la frase para cifrar)."
+[ ${#BACKUP_PASS} -ge 12 ] || falla "BACKUP_PASS tiene menos de 12 caracteres."
+command -v gpg >/dev/null || falla "no encuentro gpg."
+for f in roles.sql schema.sql extras.sql data.sql archivos.json; do
+  [ -f "$DIR/$f" ] || falla "falta $f en la carpeta."
+done
+peso() { wc -c <"$1" | tr -d ' '; }
+[ "$(peso "$DIR/data.sql")" -gt 2048 ] || falla "data.sql pesa 2 KB o menos: el respaldo no trae datos."
+node "$AQUI/inventario.mjs" armar "$DIR" "$NOMBRE" || falla "no pude armar el inventario."
+tar czf "$DIR/paquete.tar.gz" -C "$DIR" roles.sql schema.sql extras.sql data.sql manifiesto.json
+cifrar() {   # cifrar ENTRADA SALIDA
+  printf '%s' "$BACKUP_PASS" | gpg --batch --yes --quiet --no-symkey-cache --pinentry-mode loopback \
+    --passphrase-fd 0 --symmetric --cipher-algo AES256 -o "$2" "$1"
+}
+cifrar "$DIR/paquete.tar.gz" "$DIR/paquete.tar.gz.gpg" || falla "gpg no pudo cifrar el paquete."
+cifrar "$DIR/manifiesto.json" "$DIR/manifiesto.json.gpg" || falla "gpg no pudo cifrar el inventario."
+lista=$(printf '%s' "$BACKUP_PASS" | gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 \
+  -d "$DIR/paquete.tar.gz.gpg" | tar tzf - | sort | tr '\n' ' ') || falla "el paquete cifrado no se pudo abrir de prueba."
+[ "$lista" = "data.sql extras.sql manifiesto.json roles.sql schema.sql " ] || falla "el paquete cifrado no trae lo esperado."
+bytes=$(peso "$DIR/paquete.tar.gz.gpg")
+if [ "$bytes" -gt "$LIMITE" ]; then
+  rm -f "$DIR/paquete.tar.gz.gpg" "$DIR/manifiesto.json.gpg"
+  falla "el paquete cifrado pesa ${bytes} bytes y pasa del tope de ${LIMITE} bytes (45 MiB; el plan gratis acepta hasta 50 MB por archivo). Hay que partirlo: avísale a Claude."
+fi
+echo "Paquete ${NOMBRE}: ${bytes} bytes cifrados (índice: $(peso "$DIR/manifiesto.json.gpg") bytes)."
+```
+
+Después: `chmod +x ../scripts/respaldo/armar-paquete.sh` y `bash -n ../scripts/respaldo/armar-paquete.sh` (sin salida).
+
+- [ ] **Step 4: Correrla y ver que pasa**
+
+Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-paquete.test.ts tests/unit/respaldo-inventario.test.ts`
+Expected: PASS (12 pruebas).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add ../scripts/respaldo/armar-paquete.sh tests/unit/respaldo-paquete.test.ts
+git commit -m "feat(respaldo): paquete cifrado de la base con tope de 45 MiB y nada en claro
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 3: Archivos de los cuatro depósitos, cifrados y sin repetir (`scripts/respaldar-archivos.mjs`: `archivos` y `comprobar`)
+
+**Files:**
+- Create: `scripts/respaldar-archivos.mjs`
+- Test: `saskesita/tests/integracion/respaldar-archivos.test.ts`
+
+**Interfaces:**
+- Consumes: `@supabase/supabase-js` (la del `node_modules` junto al script: en las pruebas, la de `saskesita/`; en el workflow, 2.120.0 instalada en una carpeta temporal), `gpg`.
+- Produces (CLI `node scripts/respaldar-archivos.mjs <orden> …`; errores por stderr como `respaldar-archivos.mjs <orden>: <mensaje>` sin URLs ni claves; salidas 0 bien, 1 error, 2 algunos archivos del origen no se pudieron bajar):
+  - `archivos CARPETA` — entorno `ORIGEN_URL`, `ORIGEN_KEY`, `RESPALDO_URL`, `RESPALDO_KEY`, `RESPALDO_DEPOSITO` (por omisión `respaldos`), `BACKUP_PASS`, `PREFIJO` (solo pruebas). Crea el depósito privado si falta (`Creé el depósito privado «X» en el proyecto de respaldos.`); falla si es público; lista los depósitos `comprobantes`, `reembolsos`, `devoluciones`, `productos` (falla si alguno no existe en el origen); toma del índice más reciente el `sha256` de lo que no cambió (`huella` = `eTag|size|updated_at`) y baja lo demás; sube cada contenido nuevo como `archivos/<sha256>.gpg` (nunca pisa); escribe `CARPETA/archivos.json` = `{"archivos": {"<depósito>/<ruta>": {"sha256","bytes","tipo","huella"}}}`. Imprime `Depósito «X»: N archivos, B bytes.` por depósito y `Archivos: N en el inventario; bajados B, sin cambios S; subidos al respaldo U.`
+  - `comprobar MANIFIESTO` — entorno `RESPALDO_*`. Imprime `Inventario: N archivos (D contenidos distintos); en el respaldo: E.`; falla con `faltan K archivos del inventario en archivos/ del respaldo`.
+  - Funciones internas que usan las tareas 4, 5 y 9 (mismo archivo): `cliente(urlVar, keyVar): Promise<SupabaseClient>`, `cifrar(buf): Promise<Buffer>`, `descifrar(buf): Promise<Buffer>`, `sha256(buf): string`, `listarCarpeta(sb, carpeta): Promise<Map<nombre, bytes>>`, `asegurarDeposito(sb)`, `subirAlRespaldo(sb, ruta, cifrado): Promise<"subido"|"ya_estaba">` (único camino de escritura al respaldo; rechaza rutas que no terminan en `.gpg`), `bajar(sb, deposito, ruta): Promise<Buffer>`, `leerIndice(sb, archivo)`, `indiceMasReciente(sb)`, `leerManifiesto(ruta)`, constantes `DEPOSITOS`, `DEPOSITO`, `NOMBRE`, clase `Falla(mensaje, codigo)`, objeto `ORDENES`.
+
+- [ ] **Step 1: Escribir la prueba que falla**
+
+Crear `saskesita/tests/integracion/respaldar-archivos.test.ts`:
+
+```ts
+/**
+ * Parte 3 · scripts/respaldar-archivos.mjs contra la Supabase LOCAL. Un depósito de la misma pila
+ * (`respaldos-<MARCA>`) hace de «proyecto de respaldos». Solo lista lo de esta corrida
+ * (PREFIJO = MARCA): otras suites suben y borran archivos en paralelo. Copia el script dentro de
+ * saskesita/ para que encuentre @supabase/supabase-js.
+ */
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { admin } from "../helpers/clientes";
+import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
+
+const SASKESITA = fileURLToPath(new URL("../../", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../../scripts/respaldar-archivos.mjs", import.meta.url));
+const FRASE = "frase-de-prueba-no-es-secreta";
+const PATH = `${dirname(process.execPath)}:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`;
+const DEP = `respaldos-${MARCA}`;
+const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+const PDF = Buffer.from("%PDF-1.4\n%respaldo de prueba\n");
+const WEBP = Buffer.from("RIFF0000WEBPVP8 prueba");
+const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 2, 3]);
+const ORIGEN = [
+  { dep: "comprobantes", ruta: `${MARCA}/respaldo/c.png`, buf: PNG, tipo: "image/png" },
+  { dep: "reembolsos", ruta: `${MARCA}/respaldo/r.pdf`, buf: PDF, tipo: "application/pdf" },
+  { dep: "devoluciones", ruta: `${MARCA}/respaldo/d.webp`, buf: WEBP, tipo: "image/webp" },
+  { dep: "productos", ruta: `${MARCA}/respaldo/p1.jpg`, buf: JPG, tipo: "image/jpeg" },
+  { dep: "productos", ruta: `${MARCA}/respaldo/p2.jpg`, buf: JPG, tipo: "image/jpeg" },
+];
+
+/** gpg con la frase de prueba (no es secreta: solo existe en estas pruebas). */
+function gpg(args: string[], entrada: Buffer | string): Buffer {
+  const r = spawnSync("gpg", ["--batch", "--quiet", "--no-symkey-cache", "--pinentry-mode", "loopback", "--passphrase", FRASE, ...args], {
+    input: entrada,
+    env: { ...process.env, PATH },
+  });
+  if (r.status !== 0) throw new Error(`gpg: ${String(r.stderr)}`);
+  return r.stdout;
+}
+const descifrar = (b: Buffer) => gpg(["-d"], b);
+
+describe.skipIf(!credencialesPresentes())("scripts/respaldar-archivos.mjs (archivos al proyecto de respaldos)", () => {
+  let trabajo = "";
+
+  function correr(args: string[], extra: Record<string, string> = {}) {
+    return spawnSync(process.execPath, [join(trabajo, "respaldar-archivos.mjs"), ...args], {
+      env: {
+        ...process.env,
+        PATH,
+        ORIGEN_URL: entorno.url,
+        ORIGEN_KEY: entorno.serviceKey,
+        RESPALDO_URL: entorno.url,
+        RESPALDO_KEY: entorno.serviceKey,
+        RESPALDO_DEPOSITO: DEP,
+        BACKUP_PASS: FRASE,
+        PREFIJO: MARCA,
+        ...extra,
+      },
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+  }
+
+  /** Nombres que hay en una carpeta del depósito de respaldos. */
+  async function enRespaldo(carpeta: string): Promise<string[]> {
+    const { data, error } = await admin().storage.from(DEP).list(carpeta, { limit: 1000 });
+    if (error) throw new Error(error.message);
+    return (data ?? []).filter((e) => e.id !== null).map((e) => e.name).sort();
+  }
+
+  beforeAll(async () => {
+    trabajo = mkdtempSync(join(SASKESITA, ".respaldo-prueba-"));
+    cpSync(SCRIPT, join(trabajo, "respaldar-archivos.mjs"));
+    const a = admin();
+    for (const o of ORIGEN) {
+      const { error } = await a.storage.from(o.dep).upload(o.ruta, o.buf, { contentType: o.tipo, upsert: true });
+      expect(error, error?.message).toBeNull();
+    }
+  }, 60_000);
+
+  afterAll(async () => {
+    const a = admin();
+    for (const o of ORIGEN) await a.storage.from(o.dep).remove([o.ruta]);
+    for (const d of [DEP, `${DEP}-publico`]) {
+      await a.storage.emptyBucket(d);
+      await a.storage.deleteBucket(d);
+    }
+    if (trabajo) rmSync(trabajo, { recursive: true, force: true });
+  }, 60_000);
+
+  it("la primera corrida crea el depósito privado, sube cada contenido una vez y escribe el inventario", async () => {
+    const salida = join(trabajo, "c1");
+    const r = correr(["archivos", salida]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain(`Creé el depósito privado «${DEP}» en el proyecto de respaldos.`);
+    expect(r.stdout).toContain("Depósito «productos»: 2 archivos,");
+    expect(r.stdout).toContain("Archivos: 5 en el inventario; bajados 5, sin cambios 0; subidos al respaldo 4.");
+    const inv = JSON.parse(readFileSync(join(salida, "archivos.json"), "utf8")).archivos;
+    expect(Object.keys(inv).sort()).toEqual(ORIGEN.map((o) => `${o.dep}/${o.ruta}`).sort());
+    for (const o of ORIGEN) {
+      expect(inv[`${o.dep}/${o.ruta}`]).toMatchObject({ sha256: sha(o.buf), bytes: o.buf.length, tipo: o.tipo });
+    }
+    expect(await enRespaldo("archivos")).toEqual([...new Set(ORIGEN.map((o) => `${sha(o.buf)}.gpg`))].sort());
+    const { data: dep } = await admin().storage.getBucket(DEP);
+    expect(dep?.public).toBe(false);
+    // Los registros de GitHub son públicos: ni rutas de archivos ni la URL del proyecto.
+    expect(r.stdout + r.stderr).not.toContain("/respaldo/");
+    expect(r.stdout + r.stderr).not.toContain(entorno.url);
+  }, 150_000);
+
+  it("cada .gpg se descifra igual al original y no trae el contenido en claro", async () => {
+    for (const o of ORIGEN) {
+      const { data, error } = await admin().storage.from(DEP).download(`archivos/${sha(o.buf)}.gpg`);
+      expect(error).toBeNull();
+      const cifrado = Buffer.from(await (data as Blob).arrayBuffer());
+      expect(cifrado.includes(o.buf)).toBe(false);
+      expect(descifrar(cifrado)).toEqual(o.buf);
+    }
+  }, 60_000);
+
+  it("sin índice anterior vuelve a bajar todo, pero no sube lo que ya está", () => {
+    const r = correr(["archivos", join(trabajo, "c2")]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("Archivos: 5 en el inventario; bajados 5, sin cambios 0; subidos al respaldo 0.");
+    expect(r.stdout).not.toContain("Creé el depósito");
+  }, 150_000);
+
+  it("comprobar encuentra cada sha256 del inventario en archivos/ y avisa si falta uno", async () => {
+    const inv = JSON.parse(readFileSync(join(trabajo, "c2", "archivos.json"), "utf8")).archivos;
+    const man = join(trabajo, "manifiesto-prueba.json");
+    writeFileSync(man, JSON.stringify({ formato: 1, tablas: {}, archivos: inv }));
+    const ok = correr(["comprobar", man]);
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout.trim()).toBe("Inventario: 5 archivos (4 contenidos distintos); en el respaldo: 4.");
+    await admin().storage.from(DEP).remove([`archivos/${sha(PDF)}.gpg`]);
+    const mal = correr(["comprobar", man]);
+    expect(mal.status).toBe(1);
+    expect(mal.stderr).toContain("faltan 1 archivos del inventario en archivos/ del respaldo");
+    const otra = correr(["archivos", join(trabajo, "c3")]);
+    expect(otra.status, otra.stderr).toBe(0);
+    expect(otra.stdout).toContain("subidos al respaldo 1.");
+    expect(correr(["comprobar", man]).status).toBe(0);
+  }, 300_000);
+
+  it("se niega a usar un depósito de respaldos público", async () => {
+    await admin().storage.createBucket(`${DEP}-publico`, { public: true });
+    const r = correr(["archivos", join(trabajo, "c4")], { RESPALDO_DEPOSITO: `${DEP}-publico` });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`el depósito «${DEP}-publico» del proyecto de respaldos es público`);
+  }, 60_000);
+
+  it("sin BACKUP_PASS no baja nada", () => {
+    const r = correr(["archivos", join(trabajo, "c5")], { BACKUP_PASS: "" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("faltan variables de entorno: BACKUP_PASS");
+  });
+});
+```
+
+- [ ] **Step 2: Correrla y ver que falla**
+
+Run: `npx vitest run --project integracion --retry=0 tests/integracion/respaldar-archivos.test.ts`
+Expected: FAIL: `cpSync` no encuentra `…/scripts/respaldar-archivos.mjs` (`ENOENT`) en `beforeAll`; las 6 pruebas fallan.
+
+- [ ] **Step 3: Escribir `scripts/respaldar-archivos.mjs`**
+
+```js
+#!/usr/bin/env node
+/**
+ * Respaldo diario (Parte 3) · archivos de los depósitos en el proyecto de respaldos.
+ * Sucesor de respaldar-comprobantes.mjs (que se queda: lo usan los scripts de producción).
+ *
+ * Todo lo que escribe en el proyecto de respaldos va cifrado con GPG AES256 (BACKUP_PASS) y con
+ * nombre .gpg, y pasa por subirAlRespaldo(). Solo imprime cifras y tamaños: nunca rutas de
+ * archivos de clientas, URLs ni claves (los registros de GitHub Actions son públicos).
+ *
+ * Órdenes:
+ *   archivos CARPETA            lista los 4 depósitos del origen; baja lo nuevo o cambiado (lo demás
+ *                               lo toma del índice más reciente); sube cada contenido UNA vez como
+ *                               archivos/<sha256>.gpg; escribe CARPETA/archivos.json
+ *   comprobar MANIFIESTO        cada sha256 del inventario está en archivos/
+ *   subir-base CARPETA NOMBRE   paquete.tar.gz.gpg → base/NOMBRE.tar.gz.gpg y manifiesto.json.gpg →
+ *                               indices/NOMBRE.json.gpg (nunca pisa)
+ *   bajar-base NOMBRE|ultimo CARPETA [--max-horas N]
+ *                               baja un paquete a CARPETA/paquete.tar.gz.gpg (y CARPETA/nombre.txt)
+ *   limpiar [--dias 90]         borra base/ e indices/ viejos y los archivos/ que ningún índice
+ *                               vigente pide; el respaldo más reciente nunca se borra
+ *   restaurar MANIFIESTO        sube los archivos del inventario al proyecto RESTAURAR_* (upsert)
+ *                               y los lee de vuelta
+ *   pulso                       una consulta mínima a la base del proyecto de respaldos
+ *
+ * Entorno: ORIGEN_URL y ORIGEN_KEY (producción); RESPALDO_URL, RESPALDO_KEY y RESPALDO_DEPOSITO
+ * (por omisión «respaldos»); RESTAURAR_URL y RESTAURAR_KEY (destino de «restaurar»); BACKUP_PASS.
+ * Solo en pruebas: PREFIJO (una carpeta de cada depósito) y AHORA (la hora actual, ISO).
+ * Salidas: 0 bien; 1 error; 2 algunos archivos del origen no se pudieron bajar.
+ */
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const DEPOSITOS = ["comprobantes", "reembolsos", "devoluciones", "productos"];
+const DEPOSITO = process.env.RESPALDO_DEPOSITO || "respaldos";
+const NOMBRE = /^\d{4}-\d{2}-\d{2}-\d{4}$/;
+
+class Falla extends Error {
+  constructor(mensaje, codigo = 1) {
+    super(mensaje);
+    this.codigo = codigo;
+  }
+}
+
+function exigir(...nombres) {
+  const faltan = nombres.filter((n) => !process.env[n]);
+  if (faltan.length) throw new Falla(`faltan variables de entorno: ${faltan.join(", ")}`);
+}
+
+/** Quita de un texto las URLs y las claves del entorno. */
+function tapar(texto) {
+  let t = String(texto);
+  for (const v of ["ORIGEN_URL", "RESPALDO_URL", "RESTAURAR_URL", "ORIGEN_KEY", "RESPALDO_KEY", "RESTAURAR_KEY", "BACKUP_PASS"]) {
+    const valor = process.env[v];
+    if (valor) t = t.replaceAll(valor, `<${v}>`);
+  }
+  return t.replace(/https?:\/\/[^\s"')]+/g, "<url>");
+}
+
+async function cliente(urlVar, keyVar) {
+  exigir(urlVar, keyVar);
+  if (typeof globalThis.WebSocket === "undefined") throw new Falla("hace falta Node 22 o más reciente");
+  const { createClient } = await import("@supabase/supabase-js");
+  return createClient(process.env[urlVar], process.env[keyVar], {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+const ordenar = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
+
+/** gpg simétrico; la frase va por el descriptor 3 (nunca como argumento ni por el entorno de gpg). */
+function gpg(args, entrada) {
+  exigir("BACKUP_PASS");
+  return new Promise((resolve, reject) => {
+    const p = spawn(
+      "gpg",
+      ["--batch", "--quiet", "--no-symkey-cache", "--pinentry-mode", "loopback", "--passphrase-fd", "3", ...args],
+      { stdio: ["pipe", "pipe", "pipe", "pipe"] },
+    );
+    const salida = [];
+    let error = "";
+    p.stdout.on("data", (d) => salida.push(d));
+    p.stderr.on("data", (d) => {
+      error += d;
+    });
+    p.on("error", () => reject(new Falla("no encuentro gpg")));
+    p.on("close", (codigo) =>
+      codigo === 0
+        ? resolve(Buffer.concat(salida))
+        : reject(new Falla(`gpg falló (${error.trim().split("\n")[0] || `salida ${codigo}`})`)),
+    );
+    p.stdin.on("error", () => {});
+    p.stdio[3].on("error", () => {});
+    p.stdio[3].end(process.env.BACKUP_PASS);
+    p.stdin.end(entrada);
+  });
+}
+const cifrar = (buf) => gpg(["--symmetric", "--cipher-algo", "AES256", "--output", "-"], buf);
+const descifrar = (buf) => gpg(["--decrypt"], buf);
+
+/** Archivos de un depósito (recorre las carpetas): { ruta, bytes, tipo, huella }. */
+async function listar(sb, deposito, prefijo = "") {
+  const archivos = [];
+  for (let offset = 0; ; offset += 100) {
+    const { data, error } = await sb.storage
+      .from(deposito)
+      .list(prefijo, { limit: 100, offset, sortBy: { column: "name", order: "asc" } });
+    if (error) throw new Falla(`no pude listar el depósito «${deposito}» (${error.message})`);
+    for (const e of data ?? []) {
+      const ruta = prefijo ? `${prefijo}/${e.name}` : e.name;
+      if (e.id === null) {
+        archivos.push(...(await listar(sb, deposito, ruta)));
+      } else {
+        const m = e.metadata ?? {};
+        archivos.push({
+          ruta,
+          bytes: Number(m.size) || 0,
+          tipo: m.mimetype || "application/octet-stream",
+          huella: `${m.eTag ?? ""}|${m.size ?? ""}|${e.updated_at ?? ""}`,
+        });
+      }
+    }
+    if ((data ?? []).length < 100) break;
+  }
+  return archivos;
+}
+
+/** Nombre → bytes de una carpeta (sin subcarpetas) del depósito de respaldos. */
+async function listarCarpeta(sb, carpeta) {
+  const hay = new Map();
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await sb.storage
+      .from(DEPOSITO)
+      .list(carpeta, { limit: 1000, offset, sortBy: { column: "name", order: "asc" } });
+    if (error) throw new Falla(`no pude listar ${carpeta}/ en el respaldo (${error.message})`);
+    for (const e of data ?? []) if (e.id !== null) hay.set(e.name, Number(e.metadata?.size) || 0);
+    if ((data ?? []).length < 1000) break;
+  }
+  return hay;
+}
+
+/** Primera corrida: crea el depósito privado. Nunca usa uno público. */
+async function asegurarDeposito(sb) {
+  const { data, error } = await sb.storage.getBucket(DEPOSITO);
+  if (error) {
+    if (!/not found/i.test(error.message)) throw new Falla(`no pude revisar el depósito «${DEPOSITO}» (${error.message})`);
+    const c = await sb.storage.createBucket(DEPOSITO, { public: false });
+    if (c.error) throw new Falla(`no pude crear el depósito «${DEPOSITO}» (${c.error.message})`);
+    console.log(`Creé el depósito privado «${DEPOSITO}» en el proyecto de respaldos.`);
+    return;
+  }
+  if (data?.public) {
+    throw new Falla(`el depósito «${DEPOSITO}» del proyecto de respaldos es público: ponlo privado en Supabase (Storage) antes de seguir`);
+  }
+}
+
+/** El ÚNICO camino para escribir en el proyecto de respaldos: solo lo cifrado (.gpg) y sin pisar. */
+async function subirAlRespaldo(sb, ruta, cifrado) {
+  if (!ruta.endsWith(".gpg")) throw new Falla("solo se sube al respaldo lo cifrado (.gpg)");
+  const { error } = await sb.storage.from(DEPOSITO).upload(ruta, cifrado, { contentType: "application/octet-stream", upsert: false });
+  if (!error) return "subido";
+  if (/already exists|duplicate/i.test(error.message)) return "ya_estaba";
+  throw new Falla(`no pude subir al respaldo (${error.message})`);
+}
+
+async function bajar(sb, deposito, ruta) {
+  const { data, error } = await sb.storage.from(deposito).download(ruta);
+  if (error || !data) throw new Falla(`no pude bajar un archivo de «${deposito}» (${error?.message || "sin mensaje"})`);
+  return Buffer.from(await data.arrayBuffer());
+}
+
+async function leerIndice(sb, archivo) {
+  const claro = await descifrar(await bajar(sb, DEPOSITO, `indices/${archivo}`));
+  try {
+    return JSON.parse(claro.toString("utf8"));
+  } catch {
+    throw new Falla("un índice del respaldo no es un JSON válido");
+  }
+}
+
+async function indiceMasReciente(sb) {
+  const nombres = [...(await listarCarpeta(sb, "indices")).keys()]
+    .filter((n) => NOMBRE.test(n.replace(/\.json\.gpg$/, "")) && n.endsWith(".json.gpg"))
+    .sort();
+  return nombres.length ? leerIndice(sb, nombres.at(-1)) : null;
+}
+
+function leerManifiesto(ruta) {
+  let m;
+  try {
+    m = JSON.parse(readFileSync(ruta, "utf8"));
+  } catch {
+    throw new Falla("no pude leer el inventario (manifiesto.json)");
+  }
+  if (m?.formato !== 1 || typeof m.archivos !== "object" || typeof m.tablas !== "object") {
+    throw new Falla("el inventario no tiene el formato 1");
+  }
+  return m;
+}
+
+async function archivos(carpeta) {
+  if (!carpeta) throw new Falla("uso: respaldar-archivos.mjs archivos CARPETA");
+  exigir("BACKUP_PASS");
+  const origen = await cliente("ORIGEN_URL", "ORIGEN_KEY");
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  await asegurarDeposito(respaldo);
+  const yaEnRespaldo = await listarCarpeta(respaldo, "archivos");
+  const anterior = (await indiceMasReciente(respaldo))?.archivos ?? {};
+  const inventario = {};
+  let bajados = 0;
+  let sinCambios = 0;
+  let subidos = 0;
+  let fallidos = 0;
+  for (const dep of DEPOSITOS) {
+    const { error } = await origen.storage.getBucket(dep);
+    if (error) throw new Falla(`el depósito «${dep}» no existe en el origen (${error.message})`);
+    const lista = await listar(origen, dep, process.env.PREFIJO || "");
+    let bytes = 0;
+    for (const a of lista) {
+      const clave = `${dep}/${a.ruta}`;
+      const previo = anterior[clave];
+      let sha;
+      if (previo && previo.huella === a.huella && yaEnRespaldo.has(`${previo.sha256}.gpg`)) {
+        sha = previo.sha256;
+        sinCambios++;
+      } else {
+        let buf;
+        try {
+          buf = await bajar(origen, dep, a.ruta);
+        } catch (e) {
+          fallidos++;
+          console.error(`✗ un archivo de «${dep}» no se pudo bajar (${tapar(e.message)})`);
+          continue;
+        }
+        sha = sha256(buf);
+        bajados++;
+        if (!yaEnRespaldo.has(`${sha}.gpg`)) {
+          if ((await subirAlRespaldo(respaldo, `archivos/${sha}.gpg`, await cifrar(buf))) === "subido") subidos++;
+          yaEnRespaldo.set(`${sha}.gpg`, buf.length);
+        }
+      }
+      inventario[clave] = { sha256: sha, bytes: a.bytes, tipo: a.tipo, huella: a.huella };
+      bytes += a.bytes;
+    }
+    console.log(`Depósito «${dep}»: ${lista.length} archivos, ${bytes} bytes.`);
+  }
+  mkdirSync(carpeta, { recursive: true });
+  writeFileSync(join(carpeta, "archivos.json"), JSON.stringify({ archivos: ordenar(inventario) }, null, 1));
+  console.log(
+    `Archivos: ${Object.keys(inventario).length} en el inventario; bajados ${bajados}, sin cambios ${sinCambios}; subidos al respaldo ${subidos}.`,
+  );
+  if (fallidos) throw new Falla(`${fallidos} archivos no se pudieron bajar del origen; el inventario va sin ellos`, 2);
+}
+
+async function comprobar(manifiesto) {
+  if (!manifiesto) throw new Falla("uso: respaldar-archivos.mjs comprobar MANIFIESTO");
+  const m = leerManifiesto(manifiesto);
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  const hay = await listarCarpeta(respaldo, "archivos");
+  const shas = new Set(Object.values(m.archivos).map((a) => a.sha256));
+  const faltan = [...shas].filter((s) => !hay.has(`${s}.gpg`)).length;
+  console.log(`Inventario: ${Object.keys(m.archivos).length} archivos (${shas.size} contenidos distintos); en el respaldo: ${shas.size - faltan}.`);
+  if (faltan) throw new Falla(`faltan ${faltan} archivos del inventario en archivos/ del respaldo`);
+}
+
+// ── Órdenes disponibles ──
+const ORDENES = {
+  archivos,
+  comprobar,
+};
+
+const [orden, ...args] = process.argv.slice(2);
+try {
+  if (!Object.hasOwn(ORDENES, orden ?? "")) throw new Falla(`uso: respaldar-archivos.mjs ${Object.keys(ORDENES).join("|")} …`);
+  await ORDENES[orden](...args);
+} catch (e) {
+  const mensaje = e instanceof Falla ? e.message : `error inesperado (${e?.message ?? e})`;
+  console.error(`respaldar-archivos.mjs ${orden ?? ""}: ${tapar(mensaje)}`);
+  process.exit(e instanceof Falla ? e.codigo : 1);
+}
+```
+
+- [ ] **Step 4: Correrla y ver que pasa**
+
+Run: `npx vitest run --project integracion --retry=0 tests/integracion/respaldar-archivos.test.ts`
+Expected: PASS (6 pruebas). Si «Depósito «devoluciones»» falla con un tipo no permitido, revisa que la pila tenga la 0048 (`allowed_mime_types` de `devoluciones`: png, jpeg, webp).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add ../scripts/respaldar-archivos.mjs tests/integracion/respaldar-archivos.test.ts
+git commit -m "feat(respaldo): archivos de los cuatro depósitos cifrados en el proyecto de respaldos, sin repetir
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 4: Subir, bajar y el pulso (`subir-base`, `bajar-base`, `pulso`) + solo bajar lo cambiado
+
+**Files:**
+- Modify: `scripts/respaldar-archivos.mjs` (funciones nuevas antes de `// ── Órdenes disponibles ──` y tres entradas en `ORDENES`)
+- Test: `saskesita/tests/integracion/respaldar-archivos.test.ts` (cuatro pruebas nuevas al final del `describe`)
+
+**Interfaces:**
+- Consumes: `cliente`, `asegurarDeposito`, `subirAlRespaldo`, `listarCarpeta`, `bajar`, `Falla`, `NOMBRE`, `DEPOSITO` (Tarea 3).
+- Produces:
+  - `subir-base CARPETA NOMBRE` — sube `CARPETA/manifiesto.json.gpg` como `indices/NOMBRE.json.gpg` y luego `CARPETA/paquete.tar.gz.gpg` como `base/NOMBRE.tar.gz.gpg` (el índice primero: si el paquete fallara, la limpieza no borraría archivos que ese paquete pide). Imprime `Subí el paquete NOMBRE (x bytes) y su índice (y bytes).`; falla con `ya había un paquete NOMBRE en el respaldo`.
+  - `bajar-base NOMBRE|ultimo CARPETA [--max-horas N]` — escribe `CARPETA/paquete.tar.gz.gpg` y `CARPETA/nombre.txt` (`NOMBRE\n`); imprime `Paquete NOMBRE: x bytes, de hace h.h horas.`; con `--max-horas` falla si el elegido tiene más: `el respaldo más reciente (NOMBRE) tiene h.h horas: más de N. ¿Falló el respaldo diario? …`; falla con `no hay un paquete NOMBRE en el respaldo` y `el respaldo no tiene ningún paquete en base/`. La hora sale del nombre (UTC) contra `AHORA` o el reloj.
+  - `pulso` — `auth.admin.listUsers({ page: 1, perPage: 1 })` contra `RESPALDO_*`; imprime `Pulso: el proyecto de respaldos respondió (cuenta como uso de su base).`
+  - Funciones internas: `fechaDeNombre(nombre): number` (ms UTC), `ahora(): number`.
+
+- [ ] **Step 1: Leer qué cuenta como uso para la pausa del plan gratis (sin credenciales)**
+
+Con WebFetch, abrir https://supabase.com/docs/guides/platform/free-project-pausing y https://supabase.com/kb/faqs/platform/free-project-pausing y comprobar que siguen diciendo lo anotado arriba (pausa por falta de «actividad de base de datos» en 7 días; el aviso por correo). Si la página ahora dice que Storage cuenta, el pulso se queda igual (no estorba); si dice que hace falta otra cosa (p. ej. una petición a la API REST), anótalo en «Notas para quien ejecuta» y avísale al orquestador antes de seguir.
+
+- [ ] **Step 2: Escribir las pruebas que fallan**
+
+En `saskesita/tests/integracion/respaldar-archivos.test.ts`:
+
+1. Cambiar el import de `node:fs` por:
+
+```ts
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+```
+
+2. Debajo de `const descifrar = (b: Buffer) => gpg(["-d"], b);` agregar:
+
+```ts
+const cifrar = (t: string) => gpg(["--symmetric", "--cipher-algo", "AES256", "-o", "-"], t);
+```
+
+3. Agregar al final del `describe` (antes del `});` que lo cierra):
+
+```ts
+  it("subir-base sube paquete e índice cifrados y se niega a pisar uno que ya existe", async () => {
+    const c = join(trabajo, "paquete");
+    mkdirSync(c, { recursive: true });
+    writeFileSync(join(c, "paquete.tar.gz.gpg"), Buffer.from("paquete-falso-cifrado"));
+    const inv = JSON.parse(readFileSync(join(trabajo, "c3", "archivos.json"), "utf8")).archivos;
+    writeFileSync(join(c, "manifiesto.json.gpg"), cifrar(JSON.stringify({ formato: 1, tablas: {}, archivos: inv })));
+    const indice = readFileSync(join(c, "manifiesto.json.gpg")).length;
+    const r = correr(["subir-base", c, "2026-12-22-0800"]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe(`Subí el paquete 2026-12-22-0800 (21 bytes) y su índice (${indice} bytes).`);
+    expect(await enRespaldo("base")).toEqual(["2026-12-22-0800.tar.gz.gpg"]);
+    expect(await enRespaldo("indices")).toEqual(["2026-12-22-0800.json.gpg"]);
+    const otra = correr(["subir-base", c, "2026-12-22-0800"]);
+    expect(otra.status).toBe(1);
+    expect(otra.stderr).toContain("ya había un paquete 2026-12-22-0800 en el respaldo");
+  }, 60_000);
+
+  it("con el índice anterior solo baja lo cambiado", async () => {
+    const r = correr(["archivos", join(trabajo, "c6")]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("Archivos: 5 en el inventario; bajados 0, sin cambios 5; subidos al respaldo 0.");
+    const nuevo = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9]);
+    const { error } = await admin().storage.from("comprobantes").upload(ORIGEN[0].ruta, nuevo, { contentType: "image/png", upsert: true });
+    expect(error).toBeNull();
+    const r2 = correr(["archivos", join(trabajo, "c7")]);
+    expect(r2.status, r2.stderr).toBe(0);
+    expect(r2.stdout).toContain("Archivos: 5 en el inventario; bajados 1, sin cambios 4; subidos al respaldo 1.");
+    const inv = JSON.parse(readFileSync(join(trabajo, "c7", "archivos.json"), "utf8")).archivos;
+    expect(inv[`comprobantes/${ORIGEN[0].ruta}`].sha256).toBe(sha(nuevo));
+  }, 300_000);
+
+  it("bajar-base: el último o uno por nombre, y falla si el último tiene más de 36 horas", () => {
+    const c = join(trabajo, "paquete");
+    writeFileSync(join(c, "paquete.tar.gz.gpg"), Buffer.from("otro-paquete-falso"));
+    const s = correr(["subir-base", c, "2026-12-23-0800"]);
+    expect(s.status, s.stderr).toBe(0);
+    const b = join(trabajo, "bajada");
+    const ok = correr(["bajar-base", "ultimo", b, "--max-horas", "36"], { AHORA: "2026-12-24T19:00:00Z" });
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout.trim()).toBe("Paquete 2026-12-23-0800: 18 bytes, de hace 35.0 horas.");
+    expect(readFileSync(join(b, "paquete.tar.gz.gpg"), "utf8")).toBe("otro-paquete-falso");
+    expect(readFileSync(join(b, "nombre.txt"), "utf8")).toBe("2026-12-23-0800\n");
+    const viejo = correr(["bajar-base", "ultimo", b, "--max-horas", "36"], { AHORA: "2026-12-24T21:00:00Z" });
+    expect(viejo.status).toBe(1);
+    expect(viejo.stderr).toContain("el respaldo más reciente (2026-12-23-0800) tiene 37.0 horas: más de 36");
+    const porNombre = correr(["bajar-base", "2026-12-22-0800", b], { AHORA: "2026-12-24T21:00:00Z" });
+    expect(porNombre.status, porNombre.stderr).toBe(0);
+    expect(readFileSync(join(b, "paquete.tar.gz.gpg"), "utf8")).toBe("paquete-falso-cifrado");
+    const no = correr(["bajar-base", "2026-01-01-0000", b]);
+    expect(no.status).toBe(1);
+    expect(no.stderr).toContain("no hay un paquete 2026-01-01-0000 en el respaldo");
+  }, 120_000);
+
+  it("pulso: una consulta mínima a la base del proyecto de respaldos", () => {
+    const r = correr(["pulso"]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe("Pulso: el proyecto de respaldos respondió (cuenta como uso de su base).");
+  });
+```
+
+- [ ] **Step 3: Correrlas y ver que fallan**
+
+Run: `npx vitest run --project integracion --retry=0 tests/integracion/respaldar-archivos.test.ts`
+Expected: las 6 de la Tarea 3 pasan; las 4 nuevas FAIL con `respaldar-archivos.mjs subir-base: uso: respaldar-archivos.mjs archivos|comprobar …` (y lo mismo con `bajar-base` y `pulso`); «solo baja lo cambiado» falla porque no hay índice: `bajados 5, sin cambios 0`.
+
+- [ ] **Step 4: Implementar**
+
+En `scripts/respaldar-archivos.mjs`, justo antes de la línea `// ── Órdenes disponibles ──`, agregar:
+
+```js
+/** Hora UTC (ms) de un nombre AAAA-MM-DD-HHMM. */
+function fechaDeNombre(nombre) {
+  const [, a, mes, d, h, mi] = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})$/.exec(nombre);
+  return Date.UTC(Number(a), Number(mes) - 1, Number(d), Number(h), Number(mi));
+}
+const ahora = () => (process.env.AHORA ? Date.parse(process.env.AHORA) : Date.now());
+
+async function subirBase(carpeta, nombre) {
+  if (!carpeta || !NOMBRE.test(nombre ?? "")) throw new Falla("uso: respaldar-archivos.mjs subir-base CARPETA AAAA-MM-DD-HHMM");
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  await asegurarDeposito(respaldo);
+  const indice = readFileSync(join(carpeta, "manifiesto.json.gpg"));
+  const paquete = readFileSync(join(carpeta, "paquete.tar.gz.gpg"));
+  // Primero el índice: si el paquete no llegara, la limpieza no borraría archivos que ese paquete pide.
+  if ((await subirAlRespaldo(respaldo, `indices/${nombre}.json.gpg`, indice)) === "ya_estaba") {
+    throw new Falla(`ya había un paquete ${nombre} en el respaldo`);
+  }
+  if ((await subirAlRespaldo(respaldo, `base/${nombre}.tar.gz.gpg`, paquete)) === "ya_estaba") {
+    throw new Falla(`ya había un paquete ${nombre} en el respaldo`);
+  }
+  console.log(`Subí el paquete ${nombre} (${paquete.length} bytes) y su índice (${indice.length} bytes).`);
+}
+
+async function bajarBase(cual, carpeta, ...resto) {
+  if (!cual || !carpeta) throw new Falla("uso: respaldar-archivos.mjs bajar-base AAAA-MM-DD-HHMM|ultimo CARPETA [--max-horas N]");
+  const i = resto.indexOf("--max-horas");
+  const max = i >= 0 ? Number(resto[i + 1]) : null;
+  if (i >= 0 && !(max > 0)) throw new Falla("--max-horas necesita un número de horas");
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  const nombres = [...(await listarCarpeta(respaldo, "base")).keys()]
+    .filter((n) => n.endsWith(".tar.gz.gpg"))
+    .map((n) => n.replace(/\.tar\.gz\.gpg$/, ""))
+    .filter((n) => NOMBRE.test(n))
+    .sort();
+  if (!nombres.length) throw new Falla("el respaldo no tiene ningún paquete en base/");
+  const nombre = cual === "ultimo" ? nombres.at(-1) : cual;
+  if (!nombres.includes(nombre)) throw new Falla(`no hay un paquete ${NOMBRE.test(nombre) ? nombre : "con ese nombre"} en el respaldo`);
+  const horas = (ahora() - fechaDeNombre(nombre)) / 3_600_000;
+  if (max !== null && horas > max) {
+    throw new Falla(
+      `el respaldo más reciente (${nombre}) tiene ${horas.toFixed(1)} horas: más de ${max}. ` +
+        "¿Falló el respaldo diario? Revisa sus corridas en GitHub (Actions → «Respaldo diario»)",
+    );
+  }
+  const buf = await bajar(respaldo, DEPOSITO, `base/${nombre}.tar.gz.gpg`);
+  mkdirSync(carpeta, { recursive: true });
+  writeFileSync(join(carpeta, "paquete.tar.gz.gpg"), buf);
+  writeFileSync(join(carpeta, "nombre.txt"), `${nombre}\n`);
+  console.log(`Paquete ${nombre}: ${buf.length} bytes, de hace ${horas.toFixed(1)} horas.`);
+}
+
+/** El plan gratis pausa un proyecto sin actividad de base de datos en 7 días: una consulta mínima. */
+async function pulso() {
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  const { error } = await respaldo.auth.admin.listUsers({ page: 1, perPage: 1 });
+  if (error) throw new Falla(`el proyecto de respaldos no respondió (${error.message})`);
+  console.log("Pulso: el proyecto de respaldos respondió (cuenta como uso de su base).");
+}
+
+```
+
+Y en `ORDENES`, después de la línea `  comprobar,`, agregar:
+
+```js
+  "subir-base": subirBase,
+  "bajar-base": bajarBase,
+  pulso,
+```
+
+- [ ] **Step 5: Correrlas y ver que pasan**
+
+Run: `npx vitest run --project integracion --retry=0 tests/integracion/respaldar-archivos.test.ts`
+Expected: PASS (10 pruebas).
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add ../scripts/respaldar-archivos.mjs tests/integracion/respaldar-archivos.test.ts
+git commit -m "feat(respaldo): subir y bajar el paquete de la base, tope de 36 h, pulso y solo bajar lo cambiado
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 5: Limpieza a los 90 días (`limpiar`)
+
+**Files:**
+- Modify: `scripts/respaldar-archivos.mjs` (función `limpiar` antes de `// ── Órdenes disponibles ──` y su entrada en `ORDENES`)
+- Test: `saskesita/tests/integracion/respaldo-limpieza.test.ts`
+
+**Interfaces:**
+- Consumes: `cliente`, `listarCarpeta`, `leerIndice`, `fechaDeNombre`, `ahora`, `exigir`, `Falla`, `NOMBRE`, `DEPOSITO` (tareas 3 y 4).
+- Produces: `limpiar [--dias N]` (por omisión 90) — entorno `RESPALDO_*`, `BACKUP_PASS`, `AHORA` (pruebas). Viejo = nombre con hora UTC anterior a `ahora − N días`, salvo el más reciente (nunca se borra). Antes de borrar nada lee **todos** los índices vigentes (si uno no abre, sale con 1 sin borrar nada); borra `base/` e `indices/` viejos y los `archivos/` que ningún índice vigente pide (si no queda ningún índice vigente, no borra archivos). Imprime `Limpieza: borré X paquetes y Y índices de más de N días, y Z archivos que ya no pide ningún índice. Quedan P paquetes, A archivos y B bytes.` y, por encima de 800 MiB, `::warning::` (en GitHub) o `AVISO: ` (fuera) `el proyecto de respaldos ya usa M MiB de 1 GiB del plan gratis. Avísale a Claude.`
+
+- [ ] **Step 1: Escribir la prueba que falla**
+
+Crear `saskesita/tests/integracion/respaldo-limpieza.test.ts`:
+
+```ts
+/**
+ * Parte 3 · limpieza del proyecto de respaldos (respaldar-archivos.mjs limpiar): borra lo de más de
+ * 90 días, nunca el respaldo más reciente, y solo los archivos que ya no pide ningún índice vigente.
+ * Un depósito de la pila local (`respaldos-<MARCA>-l`) hace de proyecto de respaldos; los índices
+ * se cifran con la frase de prueba y los nombres de archivo son sha256 inventados.
+ */
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { admin } from "../helpers/clientes";
+import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
+
+const SASKESITA = fileURLToPath(new URL("../../", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../../scripts/respaldar-archivos.mjs", import.meta.url));
+const FRASE = "frase-de-prueba-no-es-secreta";
+const PATH = `${dirname(process.execPath)}:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`;
+const DEP = `respaldos-${MARCA}-l`;
+const [X, Y, Z, W, V] = ["a", "b", "c", "d", "e"].map((c) => c.repeat(64));
+
+function cifrar(texto: string): Buffer {
+  const r = spawnSync("gpg", ["--batch", "--quiet", "--no-symkey-cache", "--pinentry-mode", "loopback", "--passphrase", FRASE, "--symmetric", "--cipher-algo", "AES256", "-o", "-"], {
+    input: texto,
+    env: { ...process.env, PATH },
+  });
+  if (r.status !== 0) throw new Error(String(r.stderr));
+  return r.stdout;
+}
+
+/** Un índice (manifiesto) que pide estos sha256. */
+const indice = (...shas: string[]) =>
+  cifrar(JSON.stringify({ formato: 1, tablas: {}, archivos: Object.fromEntries(shas.map((s, i) => [`comprobantes/q/${i}.png`, { sha256: s, bytes: 1, tipo: "image/png", huella: "" }])) }));
+
+describe.skipIf(!credencialesPresentes())("respaldar-archivos.mjs limpiar (90 días)", () => {
+  let trabajo = "";
+
+  async function subir(ruta: string, buf: Buffer) {
+    const { error } = await admin().storage.from(DEP).upload(ruta, buf, { contentType: "application/octet-stream", upsert: true });
+    if (error) throw new Error(`${ruta}: ${error.message}`);
+  }
+  async function hay(carpeta: string): Promise<string[]> {
+    const { data, error } = await admin().storage.from(DEP).list(carpeta, { limit: 1000 });
+    if (error) throw new Error(error.message);
+    return (data ?? []).filter((e) => e.id !== null).map((e) => e.name).sort();
+  }
+  function limpiar(ahora: string) {
+    return spawnSync(process.execPath, [join(trabajo, "respaldar-archivos.mjs"), "limpiar", "--dias", "90"], {
+      env: { ...process.env, PATH, RESPALDO_URL: entorno.url, RESPALDO_KEY: entorno.serviceKey, RESPALDO_DEPOSITO: DEP, BACKUP_PASS: FRASE, AHORA: ahora },
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+  }
+
+  beforeAll(async () => {
+    trabajo = mkdtempSync(join(SASKESITA, ".respaldo-prueba-"));
+    cpSync(SCRIPT, join(trabajo, "respaldar-archivos.mjs"));
+    const { error } = await admin().storage.createBucket(DEP, { public: false });
+    expect(error, error?.message).toBeNull();
+    await subir("base/2026-09-01-0800.tar.gz.gpg", Buffer.from("paquete-viejo"));
+    await subir("indices/2026-09-01-0800.json.gpg", indice(X, Y));
+    await subir("base/2026-12-01-0800.tar.gz.gpg", Buffer.from("paquete-vigente"));
+    await subir("indices/2026-12-01-0800.json.gpg", indice(Y, Z));
+    for (const s of [X, Y, Z, W]) await subir(`archivos/${s}.gpg`, Buffer.from(`contenido-${s.slice(0, 1)}`));
+  }, 120_000);
+
+  afterAll(async () => {
+    await admin().storage.emptyBucket(DEP);
+    await admin().storage.deleteBucket(DEP);
+    if (trabajo) rmSync(trabajo, { recursive: true, force: true });
+  }, 60_000);
+
+  it("borra lo de más de 90 días y los archivos que ya no pide ningún índice vigente", async () => {
+    const r = limpiar("2026-12-23T12:00:00Z");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toMatch(
+      /^Limpieza: borré 1 paquetes y 1 índices de más de 90 días, y 2 archivos que ya no pide ningún índice\. Quedan 1 paquetes, 2 archivos y \d+ bytes\.$/m,
+    );
+    expect(await hay("base")).toEqual(["2026-12-01-0800.tar.gz.gpg"]);
+    expect(await hay("indices")).toEqual(["2026-12-01-0800.json.gpg"]);
+    expect(await hay("archivos")).toEqual([`${Y}.gpg`, `${Z}.gpg`]);
+  }, 120_000);
+
+  it("el respaldo más reciente nunca se borra, aunque tenga más de 90 días", async () => {
+    const r = limpiar("2027-12-31T00:00:00Z");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("Limpieza: borré 0 paquetes y 0 índices de más de 90 días, y 0 archivos");
+    expect(await hay("base")).toEqual(["2026-12-01-0800.tar.gz.gpg"]);
+    expect(await hay("archivos")).toEqual([`${Y}.gpg`, `${Z}.gpg`]);
+  }, 120_000);
+
+  it("si un índice vigente no se abre, no borra nada", async () => {
+    await subir("base/2026-12-20-0800.tar.gz.gpg", Buffer.from("paquete-nuevo"));
+    await subir("indices/2026-12-20-0800.json.gpg", Buffer.from("esto no está cifrado"));
+    await subir(`archivos/${V}.gpg`, Buffer.from("contenido-e"));
+    const r = limpiar("2026-12-23T12:00:00Z");
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("respaldar-archivos.mjs limpiar: gpg falló");
+    expect(await hay("archivos")).toEqual([`${V}.gpg`, `${Y}.gpg`, `${Z}.gpg`].sort());
+    expect(await hay("base")).toEqual(["2026-12-01-0800.tar.gz.gpg", "2026-12-20-0800.tar.gz.gpg"]);
+  }, 120_000);
+});
+```
+
+- [ ] **Step 2: Correrla y ver que falla**
+
+Run: `npx vitest run --project integracion --retry=0 tests/integracion/respaldo-limpieza.test.ts`
+Expected: FAIL en las 3: `respaldar-archivos.mjs limpiar: uso: respaldar-archivos.mjs archivos|comprobar|subir-base|bajar-base|pulso …` (salida 1).
+
+- [ ] **Step 3: Implementar**
+
+En `scripts/respaldar-archivos.mjs`, antes de `// ── Órdenes disponibles ──`:
+
+```js
+async function limpiar(...args) {
+  const i = args.indexOf("--dias");
+  const dias = i >= 0 ? Number(args[i + 1]) : 90;
+  if (!(dias >= 1)) throw new Falla("--dias necesita un número de días");
+  exigir("BACKUP_PASS");
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  const corte = ahora() - dias * 86_400_000;
+  const nombreDe = (n) => n.replace(/\.(tar\.gz|json)\.gpg$/, "");
+  const base = await listarCarpeta(respaldo, "base");
+  const indices = await listarCarpeta(respaldo, "indices");
+  const todos = [...new Set([...base.keys(), ...indices.keys()].map(nombreDe).filter((n) => NOMBRE.test(n)))].sort();
+  const masNuevo = todos.at(-1);
+  const viejos = new Set(todos.filter((n) => n !== masNuevo && fechaDeNombre(n) < corte));
+  // Antes de borrar nada se leen TODOS los índices vigentes: si uno no abre, no se borra nada.
+  const vigentes = [...indices.keys()].filter((n) => NOMBRE.test(nombreDe(n)) && !viejos.has(nombreDe(n)));
+  const pedidos = new Set();
+  for (const n of vigentes) {
+    for (const a of Object.values((await leerIndice(respaldo, n))?.archivos ?? {})) pedidos.add(`${a.sha256}.gpg`);
+  }
+  const archivosHay = await listarCarpeta(respaldo, "archivos");
+  const borrarArchivos = vigentes.length ? [...archivosHay.keys()].filter((n) => !pedidos.has(n)) : [];
+  const borrarBase = [...base.keys()].filter((n) => viejos.has(nombreDe(n)));
+  const borrarIndices = [...indices.keys()].filter((n) => viejos.has(nombreDe(n)));
+  const rutas = [
+    ...borrarBase.map((n) => `base/${n}`),
+    ...borrarIndices.map((n) => `indices/${n}`),
+    ...borrarArchivos.map((n) => `archivos/${n}`),
+  ];
+  for (let j = 0; j < rutas.length; j += 100) {
+    const { error } = await respaldo.storage.from(DEPOSITO).remove(rutas.slice(j, j + 100));
+    if (error) throw new Falla(`no pude borrar en el respaldo (${error.message})`);
+  }
+  const suma = (mapa, quitar) => [...mapa].filter(([n]) => !quitar.includes(n)).reduce((a, [, b]) => a + b, 0);
+  const total = suma(base, borrarBase) + suma(indices, borrarIndices) + suma(archivosHay, borrarArchivos);
+  console.log(
+    `Limpieza: borré ${borrarBase.length} paquetes y ${borrarIndices.length} índices de más de ${dias} días, ` +
+      `y ${borrarArchivos.length} archivos que ya no pide ningún índice. ` +
+      `Quedan ${base.size - borrarBase.length} paquetes, ${archivosHay.size - borrarArchivos.length} archivos y ${total} bytes.`,
+  );
+  if (total > 800 * 1024 * 1024) {
+    const prefijo = process.env.GITHUB_ACTIONS === "true" ? "::warning::" : "AVISO: ";
+    console.log(`${prefijo}el proyecto de respaldos ya usa ${Math.round(total / 1048576)} MiB de 1 GiB del plan gratis. Avísale a Claude.`);
+  }
+}
+
+```
+
+Y en `ORDENES`, después de `  pulso,`:
+
+```js
+  limpiar,
+```
+
+- [ ] **Step 4: Correrla y ver que pasa**
+
+Run: `npx vitest run --project integracion --retry=0 tests/integracion/respaldo-limpieza.test.ts tests/integracion/respaldar-archivos.test.ts`
+Expected: PASS (13 pruebas).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add ../scripts/respaldar-archivos.mjs tests/integracion/respaldo-limpieza.test.ts
+git commit -m "feat(respaldo): limpieza a los 90 días sin borrar lo que pide un índice vigente
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 6: Supabase local desechable para restaurar (`scripts/respaldo/pila-temporal.sh` + `pila-restaurar.toml`)
+
+**Files:**
+- Create: `scripts/respaldo/pila-temporal.sh`
+- Create: `scripts/respaldo/pila-restaurar.toml`
+- Test: `saskesita/tests/integracion/restaurar-respaldo.test.ts` (nuevo; corre solo con `PRUEBA_RESTAURACION=1`)
+
+**Interfaces:**
+- Consumes: Supabase CLI (`supabase start --workdir`, `supabase status --workdir -o env`, `supabase stop --workdir --no-backup`), Docker.
+- Produces:
+  - `bash scripts/respaldo/pila-temporal.sh levantar DIR` → copia `pila-restaurar.toml` a `DIR/supabase/config.toml`, levanta la pila `saskesita-restaurar` (API 54341, BD 54342, vacía) y escribe `DIR/pila.env` (600) con `RESTAURAR_URL=http://127.0.0.1:54341`, `RESTAURAR_KEY=<service role local>`, `PGHOST=127.0.0.1`, `PGPORT=54342`, `PGUSER=postgres`, `PGPASSWORD=postgres`, `PGDATABASE=postgres`, `PGSSLMODE=disable`. Imprime `Pila temporal lista: API en 54341 y base en 54342 (vacía).` Falla si 54341 o 54342 ya están ocupados (`el puerto N ya está ocupado: …`). En GitHub enmascara la clave.
+  - `bash scripts/respaldo/pila-temporal.sh bajar DIR` → `supabase stop --workdir DIR --no-backup` (nunca `--all`); se niega si `DIR/supabase/config.toml` no es de `saskesita-restaurar` (`DIR no es una pila temporal de restauración: no la bajo.`). Imprime `Pila temporal detenida y sus datos borrados.`
+  - En la prueba: el arnés completo del archivo (`correr`, `consultar`, `pilaEnv`, `beforeAll` que copia el script, sube dos archivos de prueba y levanta la pila; `afterAll` que la baja y limpia) que reusan las tareas 7, 8 y 9.
+
+- [ ] **Step 1: Comprobar que Docker responde (sin tocar nada)**
+
+Run: `docker info --format '{{.ServerVersion}}'`
+Expected: una versión en menos de 30 s. Si no responde, detente y avísale al orquestador (al escribir este plan, un `supabase db dump` de prueba dejó a Docker Desktop sin responder: hay que revisarlo antes de levantar una segunda pila). Comprueba también que 54341 y 54342 están libres: `lsof -nP -iTCP:54341 -iTCP:54342 -sTCP:LISTEN` sin salida.
+
+- [ ] **Step 2: Escribir la prueba que falla**
+
+Crear `saskesita/tests/integracion/restaurar-respaldo.test.ts`:
+
+```ts
+/**
+ * Parte 3 · restauración probada en local (sola, con PRUEBA_RESTAURACION=1). Vuelca la pila de
+ * trabajo como el respaldo diario vuelca producción, arma y sube el paquete a un depósito de la
+ * misma pila (el «proyecto de respaldos»), lo baja y lo restaura en una Supabase DESECHABLE aparte
+ * (scripts/respaldo/pila-temporal.sh: project_id saskesita-restaurar, puertos 54340–54349; nunca
+ * 54321/54322/55321/55322 ni la pila de trabajo). Compara con la pila de trabajo y restaura los
+ * archivos. Tarda varios minutos (levanta una pila y vuelca la base). Necesita Docker, psql y gpg.
+ */
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { admin } from "../helpers/clientes";
+import { credencialesPresentes, MARCA } from "../helpers/entorno";
+import { DB_URL } from "../helpers/limpieza";
+
+const RAIZ = fileURLToPath(new URL("../../../", import.meta.url));
+const SASKESITA = fileURLToPath(new URL("../../", import.meta.url));
+const S = (r: string) => join(RAIZ, "scripts", r);
+const PATH = `${dirname(process.execPath)}:/opt/homebrew/opt/libpq/bin:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`;
+const DESTINO_URL = "postgresql://postgres:postgres@127.0.0.1:54342/postgres";
+const DEP = `respaldos-${MARCA}-r`;
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7]);
+const PDF = Buffer.from("%PDF-1.4\n%restauración de prueba\n");
+const ARCHIVOS = [
+  { dep: "comprobantes", ruta: `${MARCA}/restaurar/c.png`, buf: PNG, tipo: "image/png" },
+  { dep: "reembolsos", ruta: `${MARCA}/restaurar/r.pdf`, buf: PDF, tipo: "application/pdf" },
+];
+const conRestauracion = process.env.PRUEBA_RESTAURACION === "1" && credencialesPresentes();
+
+function correr(cmd: string, args: string[], extra: Record<string, string> = {}, timeout = 900_000) {
+  return spawnSync(cmd, args, { env: { ...process.env, PATH, ...extra }, encoding: "utf8", timeout });
+}
+
+async function consultar(url: string, sql: string, params: unknown[] = []) {
+  const c = new Client({ connectionString: url });
+  await c.connect();
+  try {
+    return (await c.query(sql, params)).rows;
+  } finally {
+    await c.end();
+  }
+}
+
+describe.skipIf(!conRestauracion)("Restauración del respaldo en una Supabase local desechable", () => {
+  let trabajo = ""; // dentro de saskesita/: ahí el script encuentra @supabase/supabase-js
+  let pila = ""; // fuera del repositorio
+  const js = () => join(trabajo, "respaldar-archivos.mjs");
+
+  function pilaEnv(): Record<string, string> {
+    return Object.fromEntries(
+      readFileSync(join(pila, "pila.env"), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
+    );
+  }
+
+  beforeAll(async () => {
+    trabajo = mkdtempSync(join(SASKESITA, ".respaldo-prueba-"));
+    cpSync(S("respaldar-archivos.mjs"), js());
+    for (const f of ARCHIVOS) {
+      const { error } = await admin().storage.from(f.dep).upload(f.ruta, f.buf, { contentType: f.tipo, upsert: true });
+      expect(error, error?.message).toBeNull();
+    }
+    pila = mkdtempSync(join(tmpdir(), "pila-restaurar-"));
+    const r = correr("bash", [S("respaldo/pila-temporal.sh"), "levantar", pila]);
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+  }, 900_000);
+
+  afterAll(async () => {
+    if (pila) {
+      correr("bash", [S("respaldo/pila-temporal.sh"), "bajar", pila]);
+      rmSync(pila, { recursive: true, force: true });
+    }
+    const a = admin();
+    for (const f of ARCHIVOS) await a.storage.from(f.dep).remove([f.ruta]);
+    await a.storage.emptyBucket(DEP);
+    await a.storage.deleteBucket(DEP);
+    if (trabajo) rmSync(trabajo, { recursive: true, force: true });
+  }, 300_000);
+
+  it("la pila temporal queda en 54341/54342, vacía y con su propio project_id", async () => {
+    const env = pilaEnv();
+    expect(env.RESTAURAR_URL).toBe("http://127.0.0.1:54341");
+    expect(env.PGPORT).toBe("54342");
+    expect(readFileSync(join(pila, "supabase", "config.toml"), "utf8")).toContain('project_id = "saskesita-restaurar"');
+    const [vacia] = await consultar(DESTINO_URL, "select count(*)::int as n from pg_catalog.pg_tables where schemaname = 'public'");
+    expect(vacia.n).toBe(0);
+    // La pila de trabajo sigue en su puerto, con sus tablas.
+    expect(DB_URL).not.toContain(":54342/");
+    const [deTrabajo] = await consultar(DB_URL, "select count(*)::int as n from pg_catalog.pg_tables where schemaname = 'public'");
+    expect(deTrabajo.n).toBeGreaterThan(20);
+  }, 60_000);
+
+  it("no levanta otra encima y no baja una carpeta que no es de la pila temporal", () => {
+    const otra = mkdtempSync(join(tmpdir(), "pila-otra-"));
+    try {
+      const r = correr("bash", [S("respaldo/pila-temporal.sh"), "levantar", otra]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("el puerto 54341 ya está ocupado");
+      mkdirSync(join(otra, "supabase"), { recursive: true });
+      writeFileSync(join(otra, "supabase", "config.toml"), 'project_id = "saskesita"\n');
+      const b = correr("bash", [S("respaldo/pila-temporal.sh"), "bajar", otra]);
+      expect(b.status).toBe(1);
+      expect(b.stderr).toContain("no es una pila temporal de restauración: no la bajo.");
+    } finally {
+      rmSync(otra, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
+```
+
+- [ ] **Step 3: Correrla y ver que falla**
+
+Run: `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts`
+Expected: FAIL en `beforeAll`: `bash: …/scripts/respaldo/pila-temporal.sh: No such file or directory` (status 127); las 2 pruebas fallan. Sin `PRUEBA_RESTAURACION=1` el archivo se salta (comprobar: `npx vitest run --project integracion tests/integracion/restaurar-respaldo.test.ts` → `2 skipped`).
+
+- [ ] **Step 4: Escribir `scripts/respaldo/pila-restaurar.toml`**
+
+```toml
+# Supabase local DESECHABLE para probar la restauración del respaldo (scripts/respaldo/pila-temporal.sh).
+# Puertos 54340–54349: nunca los de la pila de trabajo (54321–54329 en el repositorio, 54331–54334 en
+# fase7a) ni los de otro proyecto (55321/55322). Sin migraciones ni semilla: la base empieza vacía y
+# se llena con el respaldo. La versión de Postgres es la de producción.
+project_id = "saskesita-restaurar"
+
+[api]
+enabled = true
+port = 54341
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54342
+shadow_port = 54340
+major_version = 17
+
+[db.pooler]
+enabled = false
+port = 54349
+
+[db.migrations]
+enabled = false
+
+[db.seed]
+enabled = false
+
+[realtime]
+enabled = false
+
+[studio]
+enabled = false
+port = 54343
+
+[local_smtp]
+enabled = false
+port = 54344
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:3000"
+
+[edge_runtime]
+enabled = false
+inspector_port = 54346
+
+[analytics]
+enabled = false
+port = 54347
+```
+
+- [ ] **Step 5: Escribir `scripts/respaldo/pila-temporal.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Respaldo (Parte 3) · una Supabase local DESECHABLE y vacía para restaurar un respaldo y revisarlo.
+#   bash scripts/respaldo/pila-temporal.sh levantar DIR
+#   bash scripts/respaldo/pila-temporal.sh bajar DIR
+# project_id «saskesita-restaurar», puertos 54340–54349 (pila-restaurar.toml), sin migraciones ni
+# semilla. Nunca toca la pila de trabajo (54331–54334) ni la de otro proyecto (54321/54322,
+# 55321/55322): «bajar» solo detiene saskesita-restaurar (nunca --all) y borra sus datos.
+# «levantar» deja DIR/pila.env (permisos 600) con RESTAURAR_URL, RESTAURAR_KEY y PGHOST, PGPORT,
+# PGUSER, PGPASSWORD, PGDATABASE y PGSSLMODE de su base. Salidas: 0 bien; 1 error.
+set -euo pipefail
+ORDEN=${1:-}; DIR=${2:-}
+AQUI=$(cd "$(dirname "$0")" && pwd)
+PROYECTO_PILA="saskesita-restaurar"
+falla() { echo "pila-temporal: $1" >&2; exit 1; }
+[ -n "$DIR" ] || falla "uso: pila-temporal.sh levantar|bajar DIR"
+ocupado() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+case "$ORDEN" in
+  levantar)
+    for p in 54341 54342; do
+      if ocupado "$p"; then
+        falla "el puerto ${p} ya está ocupado: ¿quedó prendida otra pila de restauración? Bájala con: bash ${AQUI}/pila-temporal.sh bajar <su carpeta>"
+      fi
+    done
+    mkdir -p "$DIR/supabase"
+    cp "$AQUI/pila-restaurar.toml" "$DIR/supabase/config.toml"
+    supabase start --workdir "$DIR" -x realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor \
+      >"$DIR/levantar.log" 2>&1 || { tail -5 "$DIR/levantar.log" >&2; falla "supabase start no pudo levantar la pila temporal."; }
+    ENV=$(supabase status --workdir "$DIR" -o env 2>/dev/null) || falla "supabase status no respondió."
+    URL=$(printf '%s\n' "$ENV" | sed -n 's/^API_URL="\(.*\)"$/\1/p')
+    KEY=$(printf '%s\n' "$ENV" | sed -n 's/^SERVICE_ROLE_KEY="\(.*\)"$/\1/p')
+    [ -n "$URL" ] && [ -n "$KEY" ] || falla "no encontré la URL o la clave de la pila temporal."
+    [ "$URL" = "http://127.0.0.1:54341" ] || falla "la pila temporal quedó en otra dirección."
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::add-mask::${KEY}"; fi
+    umask 077
+    {
+      echo "RESTAURAR_URL=${URL}"
+      echo "RESTAURAR_KEY=${KEY}"
+      echo "PGHOST=127.0.0.1"
+      echo "PGPORT=54342"
+      echo "PGUSER=postgres"
+      echo "PGPASSWORD=postgres"
+      echo "PGDATABASE=postgres"
+      echo "PGSSLMODE=disable"
+    } >"$DIR/pila.env"
+    echo "Pila temporal lista: API en 54341 y base en 54342 (vacía)."
+    ;;
+  bajar)
+    if [ -f "$DIR/supabase/config.toml" ]; then
+      grep -q "^project_id = \"${PROYECTO_PILA}\"$" "$DIR/supabase/config.toml" \
+        || falla "${DIR} no es una pila temporal de restauración: no la bajo."
+    else
+      mkdir -p "$DIR/supabase"
+      cp "$AQUI/pila-restaurar.toml" "$DIR/supabase/config.toml"
+    fi
+    supabase stop --workdir "$DIR" --no-backup >"$DIR/bajar.log" 2>&1 \
+      || { tail -3 "$DIR/bajar.log" >&2; falla "supabase stop no pudo bajar la pila temporal."; }
+    echo "Pila temporal detenida y sus datos borrados."
+    ;;
+  *) falla "uso: pila-temporal.sh levantar|bajar DIR" ;;
+esac
+```
+
+Después: `chmod +x ../scripts/respaldo/pila-temporal.sh` y `bash -n ../scripts/respaldo/pila-temporal.sh`.
+
+- [ ] **Step 6: Correrla y ver que pasa**
+
+Run: `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts`
+Expected: PASS (2 pruebas). Al terminar: `lsof -nP -iTCP:54341 -sTCP:LISTEN` sin salida (la pila se bajó) y `docker ps --format '{{.Names}}' | grep -c saskesita-restaurar` da `0`. Si `supabase start` se queja de una llave de `pila-restaurar.toml`, compárala con la sección del mismo nombre de `saskesita/supabase/config.toml` (solo leer) y ajusta solo el `.toml` nuevo.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add ../scripts/respaldo/pila-temporal.sh ../scripts/respaldo/pila-restaurar.toml tests/integracion/restaurar-respaldo.test.ts
+git commit -m "feat(respaldo): Supabase local desechable (54340–54349) para probar la restauración
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 7: Volcado de solo lectura con extras (`scripts/respaldo/volcar-base.sh` + `consulta-extras.sql`)
+
+**Files:**
+- Create: `scripts/respaldo/volcar-base.sh`
+- Create: `scripts/respaldo/consulta-extras.sql`
+- Modify: `saskesita/tests/integracion/restaurar-respaldo.test.ts` (constantes y dos pruebas)
+
+**Interfaces:**
+- Consumes: Supabase CLI 3.5.0 (`supabase db dump --remote`), `psql`; `inventario.mjs` (T1), `armar-paquete.sh` (T2), `respaldar-archivos.mjs archivos|subir-base|bajar-base` (T3, T4), el arnés de la prueba (T6).
+- Produces:
+  - `DB_URL=… bash scripts/respaldo/volcar-base.sh CARPETA` → `CARPETA/roles.sql` (`--role-only`), `schema.sql`, `data.sql` (`--data-only --use-copy -x storage.buckets_vectors -x storage.vector_indexes -x cron.job_run_details -x net._http_response -x net.http_request_queue`), `extras.sql` (2 renglones de comentario + las sentencias de `consulta-extras.sql`), `ultima-migracion.txt` (`NNNN` o vacío). Imprime `Volcado: roles R bytes, esquema S bytes, datos D bytes; extras: P políticas y T disparadores de auth y storage; última migración M.` Errores: `volcar-base: <motivo>` y las últimas 4 líneas del registro sin cadenas `postgres(ql)://…`.
+  - `scripts/respaldo/consulta-extras.sql` — lectura (con `search_path = ''`) que da, por renglón, `drop policy if exists …;` + `create policy … ;` de cada política sobre tablas de `auth` y `storage`, y `drop trigger if exists …;` + `CREATE TRIGGER …;` (de `pg_get_triggerdef`) de cada disparador no interno sobre esas tablas cuya función está fuera de `auth` y `storage`. La usa también `restaurar-base.sh` (T8) para contar los del destino.
+
+- [ ] **Step 1: Releer la guía de respaldo de la CLI (sin credenciales)**
+
+Con WebFetch, abrir https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore y confirmar los tres volcados (`--role-only`; sin opción; `--use-copy --data-only -x storage.buckets_vectors -x storage.vector_indexes`), que los disparadores y las políticas propias de `auth` y `storage` se recrean aparte, y que los archivos se suben con `upsert`. Si la guía cambió, anótalo en «Notas para quien ejecuta» y avísale al orquestador.
+
+- [ ] **Step 2: Escribir las pruebas que fallan**
+
+En `saskesita/tests/integracion/restaurar-respaldo.test.ts`:
+
+1. Cambiar el import de `../helpers/entorno` por:
+
+```ts
+import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
+```
+
+2. Debajo de `const DEP = \`respaldos-${MARCA}-r\`;` agregar:
+
+```ts
+const FRASE = "frase-de-prueba-no-es-secreta";
+const NOMBRE = "2026-12-23-0800";
+```
+
+3. Debajo de `const js = () => join(trabajo, "respaldar-archivos.mjs");` agregar:
+
+```ts
+  const volcado = () => join(trabajo, "volcado");
+  const base = () => join(trabajo, "base");
+  const entornoRespaldo = () => ({
+    ORIGEN_URL: entorno.url,
+    ORIGEN_KEY: entorno.serviceKey,
+    RESPALDO_URL: entorno.url,
+    RESPALDO_KEY: entorno.serviceKey,
+    RESPALDO_DEPOSITO: DEP,
+    BACKUP_PASS: FRASE,
+    PREFIJO: MARCA,
+  });
+```
+
+4. Agregar al final del `describe` (antes del `});` que lo cierra):
+
+```ts
+  it("vuelca la pila de trabajo: los datos traen storage.objects y cron.job, sin las bitácoras", async () => {
+    const r = correr("bash", [S("respaldo/volcar-base.sh"), volcado()], { DB_URL });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toMatch(
+      /^Volcado: roles \d+ bytes, esquema \d+ bytes, datos \d+ bytes; extras: \d+ políticas y \d+ disparadores de auth y storage; última migración \d{4}\.$/m,
+    );
+    const data = readFileSync(join(volcado(), "data.sql"), "utf8");
+    for (const t of ['"storage"."objects"', '"storage"."buckets"', '"cron"."job"', '"auth"."users"', '"public"."pedidos"']) {
+      expect(data).toContain(`COPY ${t} (`);
+    }
+    // Las filas de storage.objects SÍ viajan en data.sql (los archivos no: van aparte).
+    expect(data).toContain(ARCHIVOS[0].ruta);
+    for (const t of ['"cron"."job_run_details"', '"net"."http_request_queue"', '"net"."_http_response"', '"storage"."buckets_vectors"', '"storage"."vector_indexes"']) {
+      expect(data).not.toContain(`COPY ${t} (`);
+    }
+    const extras = readFileSync(join(volcado(), "extras.sql"), "utf8");
+    expect(extras).toContain("create policy comprobantes_select_propio on storage.objects ");
+    expect(extras).toMatch(
+      /^CREATE TRIGGER trg_crear_cliente AFTER INSERT ON auth\.users FOR EACH ROW EXECUTE FUNCTION public\.crear_cliente_para_usuario\(\);$/m,
+    );
+    const [m] = await consultar(DB_URL, "select max(version) as v from supabase_migrations.schema_migrations where version ~ '^[0-9]{4}$'");
+    expect(readFileSync(join(volcado(), "ultima-migracion.txt"), "utf8").trim()).toBe(m.v);
+    expect(r.stdout + r.stderr).not.toContain("postgres:postgres@");
+  }, 900_000);
+
+  it("arma el paquete con su inventario, lo sube cifrado y lo vuelve a bajar igual", async () => {
+    const a = correr(process.execPath, [js(), "archivos", volcado()], entornoRespaldo(), 300_000);
+    expect(a.status, a.stderr).toBe(0);
+    expect(a.stdout).toContain("Archivos: 2 en el inventario; bajados 2, sin cambios 0; subidos al respaldo 2.");
+    const p = correr("bash", [S("respaldo/armar-paquete.sh"), volcado(), NOMBRE], { BACKUP_PASS: FRASE });
+    expect(p.status, p.stderr).toBe(0);
+    const s = correr(process.execPath, [js(), "subir-base", volcado(), NOMBRE], entornoRespaldo());
+    expect(s.status, s.stderr).toBe(0);
+    const bajada = join(trabajo, "bajada");
+    const b = correr(process.execPath, [js(), "bajar-base", "ultimo", bajada], entornoRespaldo());
+    expect(b.status, b.stderr).toBe(0);
+    expect(readFileSync(join(bajada, "paquete.tar.gz.gpg"))).toEqual(readFileSync(join(volcado(), "paquete.tar.gz.gpg")));
+    mkdirSync(base(), { recursive: true });
+    const abrir = correr(
+      "bash",
+      ["-c", 'printf "%s" "$FRASE" | gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 -d "$1" | tar xzf - -C "$2"', "_", join(bajada, "paquete.tar.gz.gpg"), base()],
+      { FRASE },
+    );
+    expect(abrir.status, abrir.stderr).toBe(0);
+    const m = JSON.parse(readFileSync(join(base(), "manifiesto.json"), "utf8"));
+    const [f] = await consultar(
+      DB_URL,
+      `select (select count(*)::int from public.pedidos) as pedidos,
+              (select count(*)::int from auth.users) as usuarios,
+              (select count(*)::int from storage.objects where bucket_id <> $1) as objetos,
+              (select count(*)::int from cron.job) as jobs,
+              public.version_esquema() as version`,
+      [DEP],
+    );
+    expect(m.tablas["public.pedidos"]).toBe(f.pedidos);
+    expect(m.tablas["auth.users"]).toBe(f.usuarios);
+    expect(m.tablas["storage.objects"]).toBe(f.objetos);
+    expect(m.tablas["cron.job"]).toBe(f.jobs);
+    expect(m.version_esquema).toBe(f.version);
+    expect(Object.keys(m.archivos).sort()).toEqual(ARCHIVOS.map((x) => `${x.dep}/${x.ruta}`).sort());
+  }, 900_000);
+```
+
+- [ ] **Step 3: Correrlas y ver que fallan**
+
+Run: `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts`
+Expected: las 2 de la Tarea 6 pasan; «vuelca la pila de trabajo» FAIL con `bash: …/scripts/respaldo/volcar-base.sh: No such file or directory`; «arma el paquete» FAIL porque `volcado/` no tiene `data.sql` (`armar-paquete: falta roles.sql en la carpeta.` o el inventario sin archivos).
+
+- [ ] **Step 4: Escribir `scripts/respaldo/consulta-extras.sql`**
+
+```sql
+-- Políticas y disparadores PROPIOS sobre tablas de auth y storage, como sentencias listas para psql.
+-- `supabase db dump` no los trae (excluye esos esquemas) y la guía de respaldo de Supabase pide
+-- recrearlos aparte. SOLO LECTURA: volcar-base.sh y restaurar-base.sh la corren con
+-- search_path = '' para que las expresiones salgan con su esquema.
+-- Disparadores: solo los que llaman a una función fuera de auth y storage (p. ej. trg_crear_cliente
+-- de la 0005); los de la plataforma ya vienen en cualquier proyecto de Supabase.
+select s.sentencia
+  from (
+    select 1 as grupo, p.schemaname::text as esquema, p.tablename::text as tabla, p.policyname::text as nombre, 1 as orden,
+           format('drop policy if exists %I on %I.%I;', p.policyname, p.schemaname, p.tablename) as sentencia
+      from pg_catalog.pg_policies p
+     where p.schemaname in ('auth', 'storage')
+    union all
+    select 1, p.schemaname::text, p.tablename::text, p.policyname::text, 2,
+           format('create policy %I on %I.%I as %s for %s to %s%s%s;',
+                  p.policyname, p.schemaname, p.tablename, lower(p.permissive), lower(p.cmd),
+                  (select string_agg(case when r = 'public' then 'public' else quote_ident(r) end, ', ')
+                     from unnest(p.roles) as r),
+                  coalesce(' using (' || p.qual || ')', ''),
+                  coalesce(' with check (' || p.with_check || ')', ''))
+      from pg_catalog.pg_policies p
+     where p.schemaname in ('auth', 'storage')
+    union all
+    select 2, n.nspname::text, c.relname::text, t.tgname::text, 1,
+           format('drop trigger if exists %I on %I.%I;', t.tgname, n.nspname, c.relname)
+      from pg_catalog.pg_trigger t
+      join pg_catalog.pg_class c on c.oid = t.tgrelid
+      join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+      join pg_catalog.pg_proc f on f.oid = t.tgfoid
+      join pg_catalog.pg_namespace fn on fn.oid = f.pronamespace
+     where not t.tgisinternal and n.nspname in ('auth', 'storage') and fn.nspname not in ('auth', 'storage')
+    union all
+    select 2, n.nspname::text, c.relname::text, t.tgname::text, 2,
+           pg_catalog.pg_get_triggerdef(t.oid) || ';'
+      from pg_catalog.pg_trigger t
+      join pg_catalog.pg_class c on c.oid = t.tgrelid
+      join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+      join pg_catalog.pg_proc f on f.oid = t.tgfoid
+      join pg_catalog.pg_namespace fn on fn.oid = f.pronamespace
+     where not t.tgisinternal and n.nspname in ('auth', 'storage') and fn.nspname not in ('auth', 'storage')
+  ) as s
+ order by s.grupo, s.esquema, s.tabla, s.nombre, s.orden;
+```
+
+Comprobar a mano (solo lectura, pila local): `psql "postgresql://postgres:postgres@127.0.0.1:54332/postgres" -X -q -A -t -c "set search_path = ''" -f ../scripts/respaldo/consulta-extras.sql | grep -c '^create policy '` → `8`, y `… | grep '^CREATE TRIGGER'` → la línea de `trg_crear_cliente`.
+
+- [ ] **Step 5: Escribir `scripts/respaldo/volcar-base.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Respaldo diario (Parte 3) · vuelca la base de DB_URL en CARPETA, en solo lectura.
+#   DB_URL=… bash scripts/respaldo/volcar-base.sh CARPETA     (DB_URL nunca se imprime)
+# Deja:
+#   roles.sql             supabase db dump --role-only
+#   schema.sql            supabase db dump (esquema; excluye auth, storage, cron, net…)
+#   data.sql              supabase db dump --data-only --use-copy, sin bitácoras ni la cola de pg_net
+#                         (una restauración nunca debe volver a mandar esas llamadas)
+#   extras.sql            políticas y disparadores propios sobre auth y storage (consulta-extras.sql)
+#   ultima-migracion.txt  la versión más alta del historial de migraciones (informativa: el
+#                         historial no viaja en el respaldo)
+# Solo imprime tamaños y cifras. Necesita Docker (supabase db dump) y psql. Salidas: 0 bien; 1 error.
+set -euo pipefail
+DIR=${1:-}
+[ -n "$DIR" ] || { echo "uso: volcar-base.sh CARPETA" >&2; exit 1; }
+[ -n "${DB_URL:-}" ] || { echo "volcar-base: falta DB_URL." >&2; exit 1; }
+AQUI=$(cd "$(dirname "$0")" && pwd)
+export PGAPPNAME=saskesita-respaldo-diario PGCONNECT_TIMEOUT=15
+mkdir -p "$DIR"
+LOG=$(mktemp)
+trap 'rm -f "$LOG"' EXIT
+tapar() { sed -E 's#postgres(ql)?://[^[:space:]"]*#<cadena oculta>#g'; }
+falla() { echo "volcar-base: $1" >&2; tail -4 "$LOG" | tapar >&2; exit 1; }
+peso() { wc -c <"$DIR/$1" | tr -d ' '; }
+volcar() {   # volcar ARCHIVO [opciones de supabase db dump…]
+  local f=$1; shift
+  supabase db dump --remote="$DB_URL" ${1+"$@"} -f "$DIR/$f" >"$LOG" 2>&1 || falla "supabase db dump (${f}) falló:"
+}
+volcar roles.sql --role-only
+volcar schema.sql
+volcar data.sql --data-only --use-copy \
+  -x storage.buckets_vectors -x storage.vector_indexes \
+  -x cron.job_run_details -x net._http_response -x net.http_request_queue
+{
+  echo "-- extras.sql (volcar-base.sh): políticas y disparadores propios sobre tablas de auth y storage."
+  echo "-- Van después de schema.sql: llaman a funciones de public."
+  psql "$DB_URL" -X -q -A -t -v ON_ERROR_STOP=1 \
+    -c "set default_transaction_read_only = on" -c "set search_path = ''" -f "$AQUI/consulta-extras.sql"
+} >"$DIR/extras.sql" 2>"$LOG" || falla "no pude leer las políticas y los disparadores de auth y storage:"
+psql "$DB_URL" -X -q -A -t -v ON_ERROR_STOP=1 -c "set default_transaction_read_only = on" -f - \
+  >"$DIR/ultima-migracion.txt" 2>"$LOG" <<'SQL' || falla "no pude leer la última migración:"
+select coalesce((
+  select (xpath('/row/m/text()', query_to_xml(
+            'select max(version) as m from supabase_migrations.schema_migrations where version ~ ''^[0-9]{4}$''',
+            false, true, '')))[1]::text
+   where to_regclass('supabase_migrations.schema_migrations') is not null), '');
+SQL
+pol=$(grep -c '^create policy ' "$DIR/extras.sql" || true)
+dis=$(grep -cE '^CREATE (CONSTRAINT )?TRIGGER ' "$DIR/extras.sql" || true)
+ult=$(tr -d '[:space:]' <"$DIR/ultima-migracion.txt")
+echo "Volcado: roles $(peso roles.sql) bytes, esquema $(peso schema.sql) bytes, datos $(peso data.sql) bytes; extras: ${pol} políticas y ${dis} disparadores de auth y storage; última migración ${ult:-?}."
+```
+
+Después: `chmod +x ../scripts/respaldo/volcar-base.sh` y `bash -n ../scripts/respaldo/volcar-base.sh`.
+
+- [ ] **Step 6: Correrlas y ver que pasan**
+
+Run: `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts`
+Expected: PASS (4 pruebas). El volcado de datos de la pila local tarda unos minutos; si en 10 minutos no termina, detente (no repitas en bucle), revisa `docker ps` con `timeout 30` y avísale al orquestador.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add ../scripts/respaldo/volcar-base.sh ../scripts/respaldo/consulta-extras.sql tests/integracion/restaurar-respaldo.test.ts
+git commit -m "feat(respaldo): volcado de solo lectura con las políticas y disparadores propios de auth y storage
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 8: Restaurar la base y compararla con el inventario (`scripts/respaldo/restaurar-base.sh`)
+
+**Files:**
+- Create: `scripts/respaldo/restaurar-base.sh`
+- Modify: `saskesita/tests/integracion/restaurar-respaldo.test.ts` (import y tres pruebas)
+
+**Interfaces:**
+- Consumes: `inventario.mjs filtrar|columnas|conteos|comparar|campo` (T1), `consulta-extras.sql` (T7), `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`, `psql`, `node`.
+- Produces: `PGHOST=… PGPORT=… PGUSER=… PGPASSWORD=… PGDATABASE=… [PGSSLMODE=…] [INVARIANTES=…] bash scripts/respaldo/restaurar-base.sh CARPETA [--pausar-cron]`. Salidas: 0 todo cuadra; 1 error o destino con tablas en `public`; 3 faltan columnas de `auth`/`storage` (`RESTAURAR_COLUMNAS_FALTAN: …` en stderr, sin tocar nada); 4 `version_esquema`, filas o extras no cuadran; 5 las invariantes no salen vacías. Imprime, en orden: `Datos: quité K bloques COPY vacíos (no traen filas).` (lo imprime `inventario.mjs filtrar`), `Columnas: el destino tiene todas las de auth y storage que el respaldo llena.`, `Base restaurada en una sola transacción (roles, esquema, extras y datos).`, `version_esquema V, igual al inventario.`, `Filas por tabla: …`, `Extras: P políticas y D disparadores de auth y storage, iguales al inventario.`, `pg_cron: procesos A activos de N.`, `Invariantes I1–I9: vacías.` o `Invariantes: I4 2; …`, y `Restauración de la base: todo cuadra con el inventario.` si sale 0.
+
+- [ ] **Step 1: Escribir las pruebas que fallan**
+
+En `saskesita/tests/integracion/restaurar-respaldo.test.ts`:
+
+1. Cambiar el import de `node:fs` por:
+
+```ts
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+```
+
+2. Agregar al final del `describe`:
+
+```ts
+  it("restaura roles, esquema, extras y datos en la pila temporal y todo cuadra con el inventario", async () => {
+    const invariantes = await consultar(DB_URL, readFileSync(join(SASKESITA, "supabase/snippets/invariantes_pedido_confiable.sql"), "utf8"));
+    const porCodigo = new Map<string, number>();
+    for (const f of invariantes) porCodigo.set(f.invariante, (porCodigo.get(f.invariante) ?? 0) + 1);
+    const [fuente] = await consultar(DB_URL, "select public.version_esquema() as v, (select count(*)::int from cron.job) as jobs, (select count(*)::int from public.clientes) as clientas");
+
+    const r = correr("bash", [S("respaldo/restaurar-base.sh"), base(), "--pausar-cron"], pilaEnv());
+    // Con invariantes en la fuente (la semilla local trae dos I4), la restauración las trae iguales y sale con 5.
+    expect(r.status, r.stdout + r.stderr).toBe(porCodigo.size ? 5 : 0);
+    expect(r.stdout).toContain("Base restaurada en una sola transacción (roles, esquema, extras y datos).");
+    expect(r.stdout).toContain(`version_esquema ${fuente.v}, igual al inventario.`);
+    expect(r.stdout).toMatch(/^Filas por tabla: \d+ tablas y \d+ filas, iguales al inventario\.$/m);
+    expect(r.stdout).toMatch(/^Extras: \d+ políticas y \d+ disparadores de auth y storage, iguales al inventario\.$/m);
+    expect(r.stdout).toContain(`pg_cron: procesos 0 activos de ${fuente.jobs}.`);
+    if (porCodigo.size) {
+      const texto = [...porCodigo.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([k, n]) => `${k} ${n}`)
+        .join("; ");
+      expect(r.stdout).toContain(`Invariantes: ${texto}.`);
+    } else {
+      expect(r.stdout).toContain("Invariantes I1–I9: vacías.");
+    }
+    // trg_crear_cliente no corrió al cargar auth.users (replica): las mismas clientas que en la fuente.
+    const [copia] = await consultar(DESTINO_URL, "select count(*)::int as clientas from public.clientes");
+    expect(copia.clientas).toBe(fuente.clientas);
+    const [ultimo] = await consultar(DB_URL, "select id::text as id, numero from public.pedidos order by creado_en desc, id desc limit 1");
+    if (ultimo) {
+      const [igual] = await consultar(DESTINO_URL, "select numero from public.pedidos where id = $1", [ultimo.id]);
+      expect(igual.numero).toBe(ultimo.numero);
+    }
+    // Las políticas propias de storage.objects quedaron en el destino.
+    const [pol] = await consultar(DESTINO_URL, "select count(*)::int as n from pg_policies where schemaname = 'storage' and policyname = 'comprobantes_select_propio'");
+    expect(pol.n).toBe(1);
+  }, 900_000);
+
+  it("se niega a restaurar encima de una base con datos", () => {
+    const r = correr("bash", [S("respaldo/restaurar-base.sh"), base()], pilaEnv());
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/la base destino no está vacía \(public tiene \d+ tablas\)/);
+  }, 120_000);
+
+  it("si el destino no tiene una columna de auth que el respaldo llena, se detiene antes de tocar nada (salida 3)", () => {
+    const raro = join(trabajo, "base-rara");
+    cpSync(base(), raro, { recursive: true });
+    appendFileSync(
+      join(raro, "data.sql"),
+      '\nCOPY "auth"."users" ("id", "columna_que_no_existe") FROM stdin;\n00000000-0000-0000-0000-000000000001\tx\n\\.\n',
+    );
+    const r = correr("bash", [S("respaldo/restaurar-base.sh"), raro], pilaEnv());
+    expect(r.status).toBe(3);
+    expect(r.stderr).toContain("RESTAURAR_COLUMNAS_FALTAN: auth.users(columna_que_no_existe)");
+  }, 120_000);
+```
+
+- [ ] **Step 2: Correrlas y ver que fallan**
+
+Run: `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts`
+Expected: las 4 anteriores pasan; las 3 nuevas FAIL con status 127 (`…/scripts/respaldo/restaurar-base.sh: No such file or directory`).
+
+- [ ] **Step 3: Escribir `scripts/respaldo/restaurar-base.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Respaldo (Parte 3) · restaura un paquete de la base y lo compara con su inventario.
+#   PGHOST=… PGPORT=… PGUSER=… PGPASSWORD=… PGDATABASE=… [PGSSLMODE=…] \
+#     bash scripts/respaldo/restaurar-base.sh CARPETA [--pausar-cron]
+# CARPETA: roles.sql, schema.sql, extras.sql, data.sql y manifiesto.json ya descifrados.
+# La base destino debe estar VACÍA (un proyecto nuevo de Supabase o la pila temporal): nunca se
+# restaura encima de datos.
+#
+# Orden y por qué:
+#   1. Columnas: las tablas de auth y storage las crea la plataforma, no el respaldo. Si el destino
+#      es de una versión sin alguna columna que los datos llenan, se detiene antes de tocar nada.
+#      Los COPY sin filas se quitan antes (no traen nada y pueden ser de tablas que el destino no tiene).
+#   2. Vacío: public no debe tener tablas.
+#   3. UNA transacción (--single-transaction, ON_ERROR_STOP): roles → esquema → extras (políticas y
+#      disparadores de auth y storage, que llaman a funciones del esquema) → datos con
+#      session_replication_role = replica (sin disparadores ni llaves foráneas: el volcado no viene
+#      en orden de dependencias y trg_crear_cliente no debe duplicar clientas) → cierre (vuelve a
+#      origin y avisa a pg_cron de sus procesos; con --pausar-cron los deja inactivos). Los datos
+#      traen las filas de storage.buckets y storage.objects; los archivos se suben después con
+#      «respaldar-archivos.mjs restaurar» (upsert sobre esas filas).
+#   4. Compara: version_esquema, filas por tabla, extras, procesos de pg_cron e invariantes.
+# Solo imprime cifras: un error en los datos sale solo con su SQLSTATE (nunca el renglón).
+# Salidas: 0 bien; 1 error o destino con datos; 3 faltan columnas; 4 no cuadra con el inventario;
+# 5 las invariantes I1–I9 no salen vacías.
+set -euo pipefail
+DIR=${1:-}; PAUSAR=false
+if [ "${2:-}" = "--pausar-cron" ]; then PAUSAR=true; fi
+falla() { echo "restaurar-base: $1" >&2; exit "${2:-1}"; }
+[ -n "$DIR" ] || falla "uso: restaurar-base.sh CARPETA [--pausar-cron]"
+AQUI=$(cd "$(dirname "$0")" && pwd)
+INVENTARIO="$AQUI/inventario.mjs"
+INVARIANTES=${INVARIANTES:-$AQUI/../../saskesita/supabase/snippets/invariantes_pedido_confiable.sql}
+export PGAPPNAME=saskesita-restaurar PGCONNECT_TIMEOUT=15
+for f in roles.sql schema.sql extras.sql data.sql manifiesto.json; do
+  [ -f "$DIR/$f" ] || falla "falta $f en la carpeta."
+done
+[ -f "$INVARIANTES" ] || falla "no encuentro las invariantes (invariantes_pedido_confiable.sql)."
+[ -n "${PGHOST:-}" ] && [ -n "${PGPORT:-}" ] || falla "faltan PGHOST y PGPORT de la base destino."
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+q() { psql -X -q -A -t -v ON_ERROR_STOP=1 "$@"; }
+
+# 1. Columnas de auth y storage (sin tocar nada)
+node "$INVENTARIO" filtrar "$DIR/data.sql" "$T/data.sql"
+node "$INVENTARIO" columnas "$T/data.sql" >"$T/columnas.sql"
+if ! q -f "$T/columnas.sql" >/dev/null 2>"$T/err"; then
+  if grep -q RESTAURAR_COLUMNAS_FALTAN "$T/err"; then
+    grep -o 'RESTAURAR_COLUMNAS_FALTAN: .*' "$T/err" | head -1 >&2
+    falla "el destino no tiene columnas de auth o storage que el respaldo llena: su versión de Supabase es más vieja que la del respaldo. No se restauró nada." 3
+  fi
+  head -3 "$T/err" >&2
+  falla "no me pude conectar a la base destino (o no pude revisar sus columnas)."
+fi
+echo "Columnas: el destino tiene todas las de auth y storage que el respaldo llena."
+
+# 2. Destino vacío
+n=$(q -c "select count(*) from pg_catalog.pg_tables where schemaname = 'public'" 2>"$T/err") \
+  || { head -3 "$T/err" >&2; falla "no me pude conectar a la base destino."; }
+[ "$n" = 0 ] || falla "la base destino no está vacía (public tiene ${n} tablas). Restaura solo en un proyecto nuevo."
+
+# 3. Una sola transacción
+sed -E '/cli_login_postgres/ s/^/-- (restaurar-base) /' "$DIR/roles.sql" >"$T/roles.sql"
+sed -E 's/^(ALTER .* OWNER TO "supabase_admin";)$/-- (restaurar-base) \1/' "$DIR/schema.sql" >"$T/schema.sql"
+cat >"$T/cierre.sql" <<SQL
+set session_replication_role = origin;
+do \$cierre\$
+begin
+  if to_regclass('cron.job') is not null then
+    perform cron.alter_job(j.jobid, active := (case when ${PAUSAR} then false else j.active end))
+       from cron.job j;
+  end if;
+end \$cierre\$;
+SQL
+if ! psql -X -q -v ON_ERROR_STOP=1 --single-transaction -P pager=off \
+    -f "$T/roles.sql" -f "$T/schema.sql" -f "$DIR/extras.sql" \
+    -c '\set VERBOSITY sqlstate' -c '\set SHOW_CONTEXT never' \
+    -c 'set session_replication_role = replica' -f "$T/data.sql" \
+    -c '\set VERBOSITY default' -f "$T/cierre.sql" >"$T/salida" 2>"$T/err"; then
+  grep -E 'ERROR|FATAL' "$T/err" | head -3 >&2 || true
+  falla "psql falló al restaurar; como era una sola transacción, el destino quedó como estaba."
+fi
+echo "Base restaurada en una sola transacción (roles, esquema, extras y datos)."
+
+# 4. Comparar con el inventario
+cod=0
+ESP=$(node "$INVENTARIO" campo "$DIR/manifiesto.json" version_esquema)
+V=$(q -c "select public.version_esquema()" 2>"$T/err") || { head -3 "$T/err" >&2; falla "no pude leer version_esquema() en el destino."; }
+if [ "$V" = "$ESP" ]; then
+  echo "version_esquema ${V}, igual al inventario."
+else
+  echo "  ✗ version_esquema: inventario ${ESP}, restaurada ${V}"; cod=4
+fi
+node "$INVENTARIO" conteos "$DIR/manifiesto.json" >"$T/conteos.sql"
+q -F '|' -f "$T/conteos.sql" >"$T/conteos.txt" 2>"$T/err" || { head -3 "$T/err" >&2; falla "no pude contar las filas del destino."; }
+rc=0
+node "$INVENTARIO" comparar "$DIR/manifiesto.json" "$T/conteos.txt" || rc=$?
+case "$rc" in 0) ;; 4) cod=4 ;; *) falla "no pude comparar las filas con el inventario." ;; esac
+ESP_P=$(node "$INVENTARIO" campo "$DIR/manifiesto.json" extras.politicas)
+ESP_D=$(node "$INVENTARIO" campo "$DIR/manifiesto.json" extras.disparadores)
+q -c "set search_path = ''" -f "$AQUI/consulta-extras.sql" >"$T/extras-destino.sql" 2>"$T/err" \
+  || { head -3 "$T/err" >&2; falla "no pude leer las políticas y los disparadores del destino."; }
+P=$(grep -c '^create policy ' "$T/extras-destino.sql" || true)
+D=$(grep -cE '^CREATE (CONSTRAINT )?TRIGGER ' "$T/extras-destino.sql" || true)
+if [ "$P" = "$ESP_P" ] && [ "$D" = "$ESP_D" ]; then
+  echo "Extras: ${P} políticas y ${D} disparadores de auth y storage, iguales al inventario."
+else
+  echo "  ✗ extras: inventario ${ESP_P} políticas y ${ESP_D} disparadores; restaurada ${P} y ${D}"; cod=4
+fi
+if [ "$(q -c "select to_regclass('cron.job') is not null")" = t ]; then
+  echo "pg_cron: procesos $(q -c "select count(*) filter (where active) || ' activos de ' || count(*) from cron.job")."
+else
+  echo "pg_cron: el destino no tiene pg_cron."
+fi
+q -F '|' -f "$INVARIANTES" >"$T/inv.txt" 2>"$T/err" || { head -3 "$T/err" >&2; falla "no pude correr las invariantes."; }
+if [ -s "$T/inv.txt" ]; then
+  echo "Invariantes: $(cut -d'|' -f1 "$T/inv.txt" | sort | uniq -c | awk '{printf "%s%s %s", (NR > 1 ? "; " : ""), $2, $1}')."
+  if [ "$cod" = 0 ]; then cod=5; fi
+else
+  echo "Invariantes I1–I9: vacías."
+fi
+if [ "$cod" = 0 ]; then echo "Restauración de la base: todo cuadra con el inventario."; fi
+exit "$cod"
+```
+
+Después: `chmod +x ../scripts/respaldo/restaurar-base.sh` y `bash -n ../scripts/respaldo/restaurar-base.sh`.
+
+- [ ] **Step 4: Correrlas y ver que pasan**
+
+Run: `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts`
+Expected: PASS (7 pruebas). Si la transacción falla, mira la primera línea `ERROR` que imprime (en el esquema sale el mensaje completo; en los datos solo el SQLSTATE): `42501` en `schema.sql` → otro `ALTER … OWNER` que falta comentar; `42P07` → el destino no estaba vacío; `23505` en los datos → una tabla de auth o storage que la plataforma llena al arrancar (anótala en «Notas para quien ejecuta» y avísale al orquestador antes de excluirla).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add ../scripts/respaldo/restaurar-base.sh tests/integracion/restaurar-respaldo.test.ts
+git commit -m "feat(respaldo): restaurar la base en una transacción y compararla con el inventario
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 9: Restaurar los archivos (`respaldar-archivos.mjs restaurar`)
+
+**Files:**
+- Modify: `scripts/respaldar-archivos.mjs` (función `restaurar` antes de `// ── Órdenes disponibles ──` y su entrada en `ORDENES`)
+- Modify: `saskesita/tests/integracion/restaurar-respaldo.test.ts` (import y tres pruebas)
+
+**Interfaces:**
+- Consumes: `cliente`, `leerManifiesto`, `bajar`, `descifrar`, `sha256`, `exigir`, `Falla`, `DEPOSITO` (T3); la base ya restaurada en el destino (T8: trae `storage.buckets` y las filas de `storage.objects`).
+- Produces: `restaurar MANIFIESTO` — entorno `RESPALDO_*`, `RESTAURAR_URL`, `RESTAURAR_KEY`, `BACKUP_PASS`. Falla si `RESTAURAR_URL` es igual a `RESPALDO_URL` (`el destino de la restauración es el proyecto de respaldos: ahí no se restaura`) o si falta un depósito en el destino (`el depósito «X» no existe en el destino: restaura primero la base (trae storage.buckets)`). Por cada contenido: baja `archivos/<sha>.gpg`, lo descifra, revisa su sha256 y lo sube a cada `depósito/ruta` que lo usa con `upsert: true` y su `tipo`; luego lee de vuelta cada uno y revisa su sha256. Imprime `Archivos: N del inventario (D contenidos distintos, B bytes) restaurados; L leídos de vuelta con su sha256.`
+
+- [ ] **Step 1: Escribir las pruebas que fallan**
+
+En `saskesita/tests/integracion/restaurar-respaldo.test.ts`:
+
+1. Debajo de `import { fileURLToPath } from "node:url";` agregar:
+
+```ts
+import { createClient } from "@supabase/supabase-js";
+```
+
+2. Agregar al final del `describe`:
+
+```ts
+  it("la base restaurada trae las filas de storage.objects, pero todavía no el contenido", async () => {
+    const env = pilaEnv();
+    const [fila] = await consultar(DESTINO_URL, "select count(*)::int as n from storage.objects where bucket_id = 'comprobantes' and name = $1", [ARCHIVOS[0].ruta]);
+    expect(fila.n).toBe(1);
+    const objetivo = createClient(env.RESTAURAR_URL, env.RESTAURAR_KEY, { auth: { persistSession: false } });
+    const { error } = await objetivo.storage.from("comprobantes").download(ARCHIVOS[0].ruta);
+    expect(error).not.toBeNull();
+  }, 60_000);
+
+  it("restaurar sube cada archivo con upsert sobre su fila y lo lee de vuelta con su sha256", async () => {
+    const env = pilaEnv();
+    const r = correr(
+      process.execPath,
+      [js(), "restaurar", join(base(), "manifiesto.json")],
+      { ...entornoRespaldo(), RESTAURAR_URL: env.RESTAURAR_URL, RESTAURAR_KEY: env.RESTAURAR_KEY },
+      300_000,
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe(
+      `Archivos: 2 del inventario (2 contenidos distintos, ${PNG.length + PDF.length} bytes) restaurados; 2 leídos de vuelta con su sha256.`,
+    );
+    const objetivo = createClient(env.RESTAURAR_URL, env.RESTAURAR_KEY, { auth: { persistSession: false } });
+    for (const f of ARCHIVOS) {
+      const { data, error } = await objetivo.storage.from(f.dep).download(f.ruta);
+      expect(error).toBeNull();
+      expect(Buffer.from(await (data as Blob).arrayBuffer())).toEqual(f.buf);
+    }
+    expect(r.stdout + r.stderr).not.toContain("/restaurar/");
+  }, 300_000);
+
+  it("restaurar se detiene si el destino no tiene el depósito o si el destino es el proyecto de respaldos", () => {
+    const env = pilaEnv();
+    const man = join(trabajo, "manifiesto-sin-deposito.json");
+    writeFileSync(man, JSON.stringify({ formato: 1, tablas: {}, archivos: { "no-existe/x.png": { sha256: "f".repeat(64), bytes: 1, tipo: "image/png", huella: "" } } }));
+    const sinDep = correr(process.execPath, [js(), "restaurar", man], { ...entornoRespaldo(), RESTAURAR_URL: env.RESTAURAR_URL, RESTAURAR_KEY: env.RESTAURAR_KEY });
+    expect(sinDep.status).toBe(1);
+    expect(sinDep.stderr).toContain("el depósito «no-existe» no existe en el destino: restaura primero la base");
+    const alRespaldo = correr(process.execPath, [js(), "restaurar", man], { ...entornoRespaldo(), RESTAURAR_URL: entorno.url, RESTAURAR_KEY: entorno.serviceKey });
+    expect(alRespaldo.status).toBe(1);
+    expect(alRespaldo.stderr).toContain("el destino de la restauración es el proyecto de respaldos: ahí no se restaura");
+  }, 120_000);
+```
+
+- [ ] **Step 2: Correrlas y ver que fallan**
+
+Run: `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts`
+Expected: las 7 anteriores y «la base restaurada trae las filas de storage.objects» pasan; las otras 2 FAIL con `respaldar-archivos.mjs restaurar: uso: respaldar-archivos.mjs archivos|comprobar|subir-base|bajar-base|pulso|limpiar …`.
+
+- [ ] **Step 3: Implementar**
+
+En `scripts/respaldar-archivos.mjs`, antes de `// ── Órdenes disponibles ──`:
+
+```js
+async function restaurar(manifiesto) {
+  if (!manifiesto) throw new Falla("uso: respaldar-archivos.mjs restaurar MANIFIESTO");
+  const m = leerManifiesto(manifiesto);
+  exigir("BACKUP_PASS", "RESTAURAR_URL", "RESTAURAR_KEY");
+  if (process.env.RESTAURAR_URL === process.env.RESPALDO_URL) {
+    throw new Falla("el destino de la restauración es el proyecto de respaldos: ahí no se restaura");
+  }
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  // El destino de una restauración (un proyecto nuevo o la pila temporal), nunca el respaldo.
+  const objetivo = await cliente("RESTAURAR_URL", "RESTAURAR_KEY");
+  const porSha = new Map();
+  for (const [clave, a] of Object.entries(m.archivos)) {
+    const i = clave.indexOf("/");
+    if (i < 1) throw new Falla("el inventario trae un archivo sin depósito");
+    if (!porSha.has(a.sha256)) porSha.set(a.sha256, []);
+    porSha.get(a.sha256).push({ deposito: clave.slice(0, i), ruta: clave.slice(i + 1), tipo: a.tipo || "application/octet-stream" });
+  }
+  for (const dep of new Set([...porSha.values()].flat().map((x) => x.deposito))) {
+    const { error } = await objetivo.storage.getBucket(dep);
+    if (error) throw new Falla(`el depósito «${dep}» no existe en el destino: restaura primero la base (trae storage.buckets)`);
+  }
+  let restaurados = 0;
+  let bytes = 0;
+  let leidos = 0;
+  for (const [sha, items] of porSha) {
+    const buf = await descifrar(await bajar(respaldo, DEPOSITO, `archivos/${sha}.gpg`));
+    if (sha256(buf) !== sha) throw new Falla("un archivo del respaldo no coincide con su sha256 al descifrarlo");
+    for (const x of items) {
+      // upsert: la fila de storage.objects ya llegó con la base; sin upsert la subida dice «ya existe».
+      const { error } = await objetivo.storage.from(x.deposito).upload(x.ruta, buf, { contentType: x.tipo, upsert: true });
+      if (error) throw new Falla(`no pude subir un archivo a «${x.deposito}» del destino (${error.message})`);
+      restaurados++;
+      bytes += buf.length;
+    }
+  }
+  for (const [sha, items] of porSha) {
+    for (const x of items) {
+      if (sha256(await bajar(objetivo, x.deposito, x.ruta)) !== sha) {
+        throw new Falla(`un archivo de «${x.deposito}» no se lee igual en el destino`);
+      }
+      leidos++;
+    }
+  }
+  console.log(
+    `Archivos: ${restaurados} del inventario (${porSha.size} contenidos distintos, ${bytes} bytes) restaurados; ${leidos} leídos de vuelta con su sha256.`,
+  );
+}
+
+```
+
+Y en `ORDENES`, después de `  limpiar,`:
+
+```js
+  restaurar,
+```
+
+- [ ] **Step 4: Correrlas y ver que pasan**
+
+Run: `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts`
+Expected: PASS (10 pruebas). Si la subida con `upsert` sobre la fila restaurada falla en Storage, NO cambies a borrar filas de `storage.objects` por tu cuenta: anota el error en «Notas para quien ejecuta» y avísale al orquestador (la guía de Supabase usa justo `upsert: true`).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add ../scripts/respaldar-archivos.mjs tests/integracion/restaurar-respaldo.test.ts
+git commit -m "feat(respaldo): restaurar los archivos sobre la base restaurada y leerlos de vuelta
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 10: Workflow diario (`respaldo-diario.yml`), adiós a `backup-db.yml` y su prueba reescrita
+
+**Files:**
+- Create: `.github/workflows/respaldo-diario.yml`
+- Delete: `.github/workflows/backup-db.yml`
+- Modify (reescribir completo): `saskesita/tests/unit/respaldo-workflow.test.ts`
+
+**Interfaces:**
+- Consumes: `scripts/respaldo/volcar-base.sh` (T7), `scripts/respaldo/armar-paquete.sh` (T2), `scripts/respaldar-archivos.mjs pulso|archivos|subir-base|bajar-base|comprobar|limpiar` (T3–T5). Secretos: `SUPABASE_DB_URL`, `BACKUP_PASS`, `PROD_SUPABASE_URL`, `PROD_SUPABASE_SERVICE_ROLE_KEY`, `RESPALDO_SUPABASE_URL`, `RESPALDO_SUPABASE_SERVICE_ROLE_KEY`.
+- Produces: el workflow «Respaldo diario» (cron `0 8 * * *` + `workflow_dispatch`, `contents: read`, concurrencia `respaldo-diario` sin cancelar) que deja, por corrida, `base/AAAA-MM-DD-HHMM.tar.gz.gpg`, `indices/AAAA-MM-DD-HHMM.json.gpg` y los `archivos/<sha256>.gpg` nuevos en el depósito `respaldos`. Variables entre pasos (`$GITHUB_ENV`): `TRABAJO`, `NOMBRE`, `ARCHIVOS_INCOMPLETOS`.
+
+- [ ] **Step 1: Reescribir la prueba (falla)**
+
+Reemplazar todo `saskesita/tests/unit/respaldo-workflow.test.ts` por:
+
+```ts
+/**
+ * Parte 3 · El respaldo diario guarda base y archivos CIFRADOS en un segundo proyecto de Supabase
+ * («saskesita-respaldos») y no guarda ningún dato en GitHub: el repositorio es público y cualquiera
+ * con cuenta puede bajar los artefactos de Actions. Reemplaza a backup-db.yml (solo esquema).
+ * Diseño: docs/superpowers/specs/2026-12-23-buscador-correccion-respaldo-design.md (Parte 3).
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const raiz = (r: string) => fileURLToPath(new URL(`../../../${r}`, import.meta.url));
+const leer = (r: string) => readFileSync(raiz(r), "utf8");
+/** Solo las líneas que se ejecutan (sin comentarios de YAML ni de bash). */
+const activo = (t: string) =>
+  t
+    .split("\n")
+    .filter((l) => !l.trimStart().startsWith("#"))
+    .join("\n");
+
+const DIARIO = activo(leer(".github/workflows/respaldo-diario.yml"));
+const SCRIPT = leer("scripts/respaldar-archivos.mjs");
+const VOLCAR = leer("scripts/respaldo/volcar-base.sh");
+const LOCK = JSON.parse(leer("saskesita/package-lock.json"));
+
+describe("Unit · respaldo diario (respaldo-diario.yml)", () => {
+  it("reemplaza a backup-db.yml: corre a diario y a mano, solo lee el código y una corrida a la vez", () => {
+    expect(existsSync(raiz(".github/workflows/backup-db.yml"))).toBe(false);
+    expect(DIARIO).toMatch(/schedule:\s*\n\s*- cron: "0 8 \* \* \*"/);
+    expect(DIARIO).toContain("workflow_dispatch:");
+    expect(DIARIO).toMatch(/permissions:\s*\n\s*contents: read/);
+    expect(DIARIO).toMatch(/concurrency:\s*\n\s*group: respaldo-diario\s*\n\s*cancel-in-progress: false/);
+  });
+
+  it("no guarda nada en GitHub: ni artefactos, ni caché, ni trazas del shell", () => {
+    expect(DIARIO).not.toContain("upload-artifact");
+    expect(DIARIO).not.toContain("actions/cache");
+    expect(DIARIO).not.toMatch(/cache:\s*npm/);
+    expect(DIARIO).not.toMatch(/set -x|set -o xtrace/);
+  });
+
+  it("vuelca roles, esquema y datos con la CLI fija 3.5.0, sin bitácoras ni la cola de pg_net", () => {
+    expect(DIARIO).toMatch(/uses: supabase\/setup-cli@v3\s*\n\s*with:\s*\n\s*version: 3\.5\.0/);
+    expect(activo(leer(".github/workflows/pruebas-bd.yml"))).toMatch(/version: 3\.5\.0/);
+    expect(DIARIO).toContain('bash scripts/respaldo/volcar-base.sh "$TRABAJO/base"');
+    expect(VOLCAR).toContain('--remote="$DB_URL"');
+    expect(VOLCAR).toContain("--role-only");
+    expect(VOLCAR).toContain("--data-only --use-copy");
+    for (const t of ["storage.buckets_vectors", "storage.vector_indexes", "cron.job_run_details", "net._http_response", "net.http_request_queue"]) {
+      expect(VOLCAR).toContain(`-x ${t}`);
+    }
+  });
+
+  it("todo lo que escribe en el proyecto de respaldos pasa por subirAlRespaldo y lleva .gpg", () => {
+    expect(SCRIPT.match(/\.upload\(/g)).toHaveLength(2);
+    expect(SCRIPT).toContain('if (!ruta.endsWith(".gpg"))');
+    expect(SCRIPT).toContain('.from(DEPOSITO).upload(ruta, cifrado, { contentType: "application/octet-stream", upsert: false })');
+    // La otra subida es la de «restaurar», hacia el DESTINO de una restauración (nunca al respaldo).
+    expect(SCRIPT).toContain("objetivo.storage.from(x.deposito).upload(x.ruta, buf, { contentType: x.tipo, upsert: true })");
+    expect(SCRIPT).toContain('const objetivo = await cliente("RESTAURAR_URL", "RESTAURAR_KEY");');
+    const rutas = [...SCRIPT.matchAll(/subirAlRespaldo\(respaldo, `([^`]+)`/g)].map((m) => m[1]);
+    expect(rutas).toHaveLength(3);
+    for (const r of rutas) expect(r).toMatch(/\.gpg$/);
+    expect(SCRIPT).toContain("createBucket(DEPOSITO, { public: false })");
+  });
+
+  it("respalda los cuatro depósitos y limpia a los 90 días", () => {
+    expect(SCRIPT).toContain('const DEPOSITOS = ["comprobantes", "reembolsos", "devoluciones", "productos"];');
+    expect(DIARIO).toContain('respaldar-archivos.mjs" archivos "$TRABAJO/base"');
+    expect(DIARIO).toContain('respaldar-archivos.mjs" limpiar --dias 90');
+  });
+
+  it("comprueba lo subido: lo vuelve a bajar, lo descifra, lista el tar y busca cada archivo", () => {
+    expect(DIARIO).toContain('bash scripts/respaldo/armar-paquete.sh "$TRABAJO/base" "$NOMBRE"');
+    expect(DIARIO).toContain('respaldar-archivos.mjs" subir-base "$TRABAJO/base" "$NOMBRE"');
+    expect(DIARIO).toContain('respaldar-archivos.mjs" bajar-base "$NOMBRE" "$TRABAJO/comprobar"');
+    expect(DIARIO).toContain("cmp -s");
+    expect(DIARIO).toContain("tar tzf");
+    expect(DIARIO).toContain('respaldar-archivos.mjs" comprobar "$TRABAJO/comprobar/manifiesto.json"');
+  });
+
+  it("usa los seis secretos, los revisa antes de empezar y enmascara lo que se deriva de ellos", () => {
+    for (const s of ["SUPABASE_DB_URL", "BACKUP_PASS", "PROD_SUPABASE_URL", "PROD_SUPABASE_SERVICE_ROLE_KEY", "RESPALDO_SUPABASE_URL", "RESPALDO_SUPABASE_SERVICE_ROLE_KEY"]) {
+      expect(DIARIO).toContain(`secrets.${s}`);
+    }
+    expect(DIARIO).toContain("::add-mask::");
+    expect(DIARIO).toContain("${#BACKUP_PASS} -lt 12");
+    expect(DIARIO).toContain('"$PROD_SUPABASE_URL" = "$RESPALDO_SUPABASE_URL"');
+  });
+
+  it("instala la misma @supabase/supabase-js que la tienda web, sin scripts de instalación", () => {
+    expect(DIARIO).toContain(`SUPABASE_JS: "${LOCK.packages["node_modules/@supabase/supabase-js"].version}"`);
+    expect(DIARIO).toContain("npm install --ignore-scripts");
+  });
+
+  it("el pulso solo avisa si falla (no tumba el respaldo)", () => {
+    expect(DIARIO).toContain('respaldar-archivos.mjs" pulso || echo "::warning::');
+  });
+});
+```
+
+- [ ] **Step 2: Correrla y ver que falla**
+
+Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-workflow.test.ts`
+Expected: FAIL al cargar el archivo: `ENOENT: no such file or directory, open '…/.github/workflows/respaldo-diario.yml'`.
+
+- [ ] **Step 3: Escribir `.github/workflows/respaldo-diario.yml` y borrar `backup-db.yml`**
+
+```yaml
+# Respaldo diario de la tienda web (Parte 3; docs/runbooks/respaldo.md). Reemplaza a backup-db.yml.
+#
+# Base (roles, esquema, extras y datos) y archivos de los depósitos comprobantes, reembolsos,
+# devoluciones y productos, CIFRADOS en el runner (GPG AES256 con BACKUP_PASS) y guardados en el
+# depósito privado «respaldos» del proyecto «saskesita-respaldos» (un segundo proyecto gratis de
+# Supabase). En GitHub no se guarda NINGÚN dato: no hay artefactos ni caché, y los registros solo
+# muestran cifras y tamaños (el repositorio es público). Cada archivo se guarda una sola vez
+# (archivos/<sha256>.gpg) y la limpieza borra lo de más de 90 días.
+#
+# Secretos (los pone el usuario; ver el runbook): SUPABASE_DB_URL, BACKUP_PASS, PROD_SUPABASE_URL,
+# PROD_SUPABASE_SERVICE_ROLE_KEY, RESPALDO_SUPABASE_URL y RESPALDO_SUPABASE_SERVICE_ROLE_KEY.
+# Si falla, GitHub manda un correo; el runbook dice qué hacer en cada paso.
+name: Respaldo diario
+
+on:
+  schedule:
+    - cron: "0 8 * * *" # ≈02:00 CDMX
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: respaldo-diario
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  respaldo:
+    name: Base y archivos al proyecto de respaldos (cifrados)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUPABASE_JS: "2.120.0" # la del saskesita/package-lock.json (lo revisa tests/unit/respaldo-workflow.test.ts)
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v7
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Instalar Supabase CLI
+        uses: supabase/setup-cli@v3
+        with:
+          # Versión FIJA, la misma de pruebas-bd.yml y probar-restauracion.yml.
+          version: 3.5.0
+
+      - name: Revisar los secretos y preparar la carpeta de trabajo
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+          PROD_SUPABASE_URL: ${{ secrets.PROD_SUPABASE_URL }}
+          PROD_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.PROD_SUPABASE_SERVICE_ROLE_KEY }}
+          RESPALDO_SUPABASE_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          falta=""
+          for v in SUPABASE_DB_URL BACKUP_PASS PROD_SUPABASE_URL PROD_SUPABASE_SERVICE_ROLE_KEY RESPALDO_SUPABASE_URL RESPALDO_SUPABASE_SERVICE_ROLE_KEY; do
+            [ -n "${!v}" ] || falta="$falta $v"
+          done
+          if [ -n "$falta" ]; then echo "Faltan secretos en GitHub:$falta (ver docs/runbooks/respaldo.md)." >&2; exit 1; fi
+          if [ ${#BACKUP_PASS} -lt 12 ]; then echo "BACKUP_PASS tiene menos de 12 caracteres." >&2; exit 1; fi
+          if [ "$PROD_SUPABASE_URL" = "$RESPALDO_SUPABASE_URL" ]; then
+            echo "PROD_SUPABASE_URL y RESPALDO_SUPABASE_URL son el mismo proyecto: los respaldos van a otro." >&2; exit 1
+          fi
+          # Lo que se deriva de un secreto no se enmascara solo: servidores, referencias y la contraseña.
+          for u in "$PROD_SUPABASE_URL" "$RESPALDO_SUPABASE_URL"; do
+            h=${u#*://}; h=${h%%/*}
+            echo "::add-mask::$h"
+            echo "::add-mask::${h%%.*}"
+          done
+          resto=${SUPABASE_DB_URL#*://}
+          usuario=${resto%%@*}
+          servidor=${resto#*@}; servidor=${servidor%%[:/?]*}
+          echo "::add-mask::$servidor"
+          if [ "${usuario#*:}" != "$usuario" ]; then echo "::add-mask::${usuario#*:}"; fi
+          echo "TRABAJO=$RUNNER_TEMP/respaldo" >> "$GITHUB_ENV"
+          echo "NOMBRE=$(date -u +%Y-%m-%d-%H%M)" >> "$GITHUB_ENV"
+
+      - name: Preparar los scripts con @supabase/supabase-js (fuera del repositorio)
+        run: |
+          mkdir -p "$TRABAJO/js" "$TRABAJO/base"
+          chmod 700 "$TRABAJO"
+          cp scripts/respaldar-archivos.mjs "$TRABAJO/js/"
+          cd "$TRABAJO/js"
+          echo '{"private": true}' > package.json
+          npm install --ignore-scripts --no-save --no-audit --no-fund --silent "@supabase/supabase-js@${SUPABASE_JS}"
+
+      # El plan gratis pausa un proyecto sin actividad de base de datos en una semana
+      # (https://supabase.com/docs/guides/platform/free-project-pausing): una consulta mínima.
+      - name: Pulso al proyecto de respaldos (para que el plan gratis no lo pause)
+        env:
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+        run: node "$TRABAJO/js/respaldar-archivos.mjs" pulso || echo "::warning::El pulso al proyecto de respaldos falló; el respaldo sigue."
+
+      - name: Volcar la base de producción (roles, esquema, extras y datos; solo lectura)
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: bash scripts/respaldo/volcar-base.sh "$TRABAJO/base"
+
+      - name: Archivos de los cuatro depósitos (cifrados; solo sube lo nuevo)
+        env:
+          ORIGEN_URL: ${{ secrets.PROD_SUPABASE_URL }}
+          ORIGEN_KEY: ${{ secrets.PROD_SUPABASE_SERVICE_ROLE_KEY }}
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: |
+          rc=0
+          node "$TRABAJO/js/respaldar-archivos.mjs" archivos "$TRABAJO/base" || rc=$?
+          if [ "$rc" = 2 ]; then
+            echo "ARCHIVOS_INCOMPLETOS=1" >> "$GITHUB_ENV"
+            echo "::warning::Algunos archivos no se pudieron bajar; sigo con la base y al final el respaldo sale en rojo."
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
+
+      - name: Armar y cifrar el paquete de la base
+        env:
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: bash scripts/respaldo/armar-paquete.sh "$TRABAJO/base" "$NOMBRE"
+
+      - name: Subir el paquete y su índice
+        env:
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+        run: node "$TRABAJO/js/respaldar-archivos.mjs" subir-base "$TRABAJO/base" "$NOMBRE"
+
+      - name: Comprobar lo subido (bajarlo, descifrarlo, listarlo y buscar cada archivo)
+        env:
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: |
+          mkdir -p "$TRABAJO/comprobar"
+          node "$TRABAJO/js/respaldar-archivos.mjs" bajar-base "$NOMBRE" "$TRABAJO/comprobar"
+          cmp -s "$TRABAJO/base/paquete.tar.gz.gpg" "$TRABAJO/comprobar/paquete.tar.gz.gpg" \
+            || { echo "El paquete bajado no es igual al que se subió." >&2; exit 1; }
+          printf '%s' "$BACKUP_PASS" | gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 \
+            -d "$TRABAJO/comprobar/paquete.tar.gz.gpg" > "$TRABAJO/comprobar/paquete.tar.gz"
+          lista=$(tar tzf "$TRABAJO/comprobar/paquete.tar.gz" | sort | tr '\n' ' ')
+          [ "$lista" = "data.sql extras.sql manifiesto.json roles.sql schema.sql " ] \
+            || { echo "El paquete no trae lo esperado: $lista" >&2; exit 1; }
+          tar xzf "$TRABAJO/comprobar/paquete.tar.gz" -C "$TRABAJO/comprobar" manifiesto.json
+          node "$TRABAJO/js/respaldar-archivos.mjs" comprobar "$TRABAJO/comprobar/manifiesto.json"
+          echo "Paquete $NOMBRE comprobado: se descifra y trae $lista"
+
+      - name: Limpiar lo de más de 90 días
+        env:
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: node "$TRABAJO/js/respaldar-archivos.mjs" limpiar --dias 90
+
+      - name: ¿Faltaron archivos?
+        if: env.ARCHIVOS_INCOMPLETOS == '1'
+        run: |
+          echo "Algunos archivos de los depósitos no se pudieron bajar hoy (ver el paso «Archivos»). La base sí quedó respaldada." >&2
+          exit 1
+
+      - name: Borrar la carpeta de trabajo
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/respaldo"
+```
+
+Luego:
+
+```bash
+git rm ../.github/workflows/backup-db.yml
+python3 -c "import sys, yaml; yaml.safe_load(open(sys.argv[1])); print('ok')" ../.github/workflows/respaldo-diario.yml
+```
+
+Expected: `rm '.github/workflows/backup-db.yml'` y `ok`.
+
+- [ ] **Step 4: Correrla y ver que pasa**
+
+Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-workflow.test.ts`
+Expected: PASS (9 pruebas).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add ../.github/workflows/respaldo-diario.yml tests/unit/respaldo-workflow.test.ts
+git commit -m "feat(respaldo): respaldo diario con datos y archivos cifrados en el proyecto de respaldos (reemplaza backup-db.yml)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+(El `git rm` del paso 3 ya dejó el borrado preparado; este commit lo lleva.)
+
+---
+
+### Task 11: Prueba semanal de restauración (`probar-restauracion.yml`)
+
+**Files:**
+- Create: `.github/workflows/probar-restauracion.yml`
+- Modify: `saskesita/tests/unit/respaldo-workflow.test.ts` (constantes y un `describe` nuevo al final)
+
+**Interfaces:**
+- Consumes: `respaldar-archivos.mjs bajar-base|restaurar` (T4, T9), `pila-temporal.sh` (T6), `restaurar-base.sh` (T8). Secretos: `BACKUP_PASS`, `RESPALDO_SUPABASE_URL`, `RESPALDO_SUPABASE_SERVICE_ROLE_KEY`.
+- Produces: el workflow «Probar restauración» (cron `0 11 * * 1` + `workflow_dispatch`, `contents: read`, concurrencia `probar-restauracion`). Falla (y GitHub manda el correo) si el último respaldo tiene más de 36 horas, si la base no cuadra (salida 3/4 de `restaurar-base.sh`), si las invariantes no salen vacías (salida 5) o si un archivo no se restaura o no se lee igual.
+
+- [ ] **Step 1: Escribir la prueba que falla**
+
+En `saskesita/tests/unit/respaldo-workflow.test.ts`, debajo de `const LOCK = …;` agregar:
+
+```ts
+const PROBAR = activo(leer(".github/workflows/probar-restauracion.yml"));
+const RESTAURAR_BASE = leer("scripts/respaldo/restaurar-base.sh");
+```
+
+y al final del archivo:
+
+```ts
+describe("Unit · prueba semanal de restauración (probar-restauracion.yml)", () => {
+  it("corre una vez por semana y a mano, solo lee el código y no guarda nada en GitHub", () => {
+    const cron = /- cron: "([^"]+)"/.exec(PROBAR)?.[1] ?? "";
+    const [, , diaDelMes, mes, diaDeLaSemana] = cron.split(" ");
+    expect(diaDelMes).toBe("*");
+    expect(mes).toBe("*");
+    expect(diaDeLaSemana).toMatch(/^[0-6]$/);
+    expect(PROBAR).toContain("workflow_dispatch:");
+    expect(PROBAR).toMatch(/permissions:\s*\n\s*contents: read/);
+    expect(PROBAR).not.toContain("upload-artifact");
+    expect(PROBAR).not.toContain("actions/cache");
+    expect(PROBAR).not.toMatch(/set -x|set -o xtrace/);
+  });
+
+  it("baja el respaldo más reciente y falla si tiene más de 36 horas", () => {
+    expect(PROBAR).toContain('respaldar-archivos.mjs" bajar-base ultimo "$TRABAJO/paquete" --max-horas 36');
+  });
+
+  it("restaura en una Supabase local desechable con la misma CLI fija", () => {
+    expect(PROBAR).toMatch(/uses: supabase\/setup-cli@v3\s*\n\s*with:\s*\n\s*version: 3\.5\.0/);
+    expect(PROBAR).toContain('bash scripts/respaldo/pila-temporal.sh levantar "$TRABAJO/pila"');
+    expect(PROBAR).toContain("bash scripts/respaldo/pila-temporal.sh bajar");
+    expect(PROBAR).toContain('bash scripts/respaldo/restaurar-base.sh "$TRABAJO/base" --pausar-cron');
+    expect(PROBAR).toContain('respaldar-archivos.mjs" restaurar "$TRABAJO/base/manifiesto.json"');
+  });
+
+  it("compara filas, version_esquema, extras e invariantes, con los datos en replica y en una transacción", () => {
+    expect(RESTAURAR_BASE).toContain("saskesita/supabase/snippets/invariantes_pedido_confiable.sql");
+    expect(RESTAURAR_BASE).toContain("set session_replication_role = replica");
+    expect(RESTAURAR_BASE).toContain("--single-transaction");
+    expect(RESTAURAR_BASE).toContain('"$INVENTARIO" comparar');
+    expect(RESTAURAR_BASE).toContain("select public.version_esquema()");
+    // Un error en los datos sale solo con su SQLSTATE: nunca el renglón (los registros son públicos).
+    expect(RESTAURAR_BASE).toContain("\\set VERBOSITY sqlstate");
+    expect(RESTAURAR_BASE).toContain("\\set SHOW_CONTEXT never");
+  });
+});
+```
+
+- [ ] **Step 2: Correrla y ver que falla**
+
+Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-workflow.test.ts`
+Expected: FAIL al cargar: `ENOENT … .github/workflows/probar-restauracion.yml`.
+
+- [ ] **Step 3: Escribir `.github/workflows/probar-restauracion.yml`**
+
+```yaml
+# Prueba semanal de restauración (Parte 3; docs/runbooks/respaldo.md).
+#
+# Baja el respaldo más reciente del proyecto de respaldos (falla si tiene más de 36 horas: el
+# respaldo diario no está corriendo), lo descifra, levanta en el runner una Supabase local VACÍA y
+# desechable (scripts/respaldo/pila-temporal.sh, con la misma CLI fija), restaura roles, esquema,
+# extras y datos (los datos con session_replication_role = replica) y compara filas por tabla,
+# version_esquema, extras e invariantes (deben salir vacías) contra el inventario; luego restaura
+# los archivos y los lee de vuelta. Solo imprime cifras. Si algo falla, GitHub manda un correo.
+name: Probar restauración
+
+on:
+  schedule:
+    - cron: "0 11 * * 1" # lunes ≈05:00 CDMX, después del respaldo de las 08:00 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probar-restauracion
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  restaurar:
+    name: Restaurar el último respaldo en una Supabase local y compararlo
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUPABASE_JS: "2.120.0"
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v7
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Instalar Supabase CLI
+        uses: supabase/setup-cli@v3
+        with:
+          # Versión FIJA, la misma de respaldo-diario.yml y pruebas-bd.yml.
+          version: 3.5.0
+
+      - name: Revisar los secretos y preparar la carpeta de trabajo
+        env:
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+          RESPALDO_SUPABASE_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          falta=""
+          for v in BACKUP_PASS RESPALDO_SUPABASE_URL RESPALDO_SUPABASE_SERVICE_ROLE_KEY; do
+            [ -n "${!v}" ] || falta="$falta $v"
+          done
+          if [ -n "$falta" ]; then echo "Faltan secretos en GitHub:$falta (ver docs/runbooks/respaldo.md)." >&2; exit 1; fi
+          h=${RESPALDO_SUPABASE_URL#*://}; h=${h%%/*}
+          echo "::add-mask::$h"
+          echo "::add-mask::${h%%.*}"
+          echo "TRABAJO=$RUNNER_TEMP/restaurar" >> "$GITHUB_ENV"
+
+      - name: Preparar los scripts con @supabase/supabase-js (fuera del repositorio)
+        run: |
+          mkdir -p "$TRABAJO/js" "$TRABAJO/base"
+          chmod 700 "$TRABAJO"
+          cp scripts/respaldar-archivos.mjs "$TRABAJO/js/"
+          cd "$TRABAJO/js"
+          echo '{"private": true}' > package.json
+          npm install --ignore-scripts --no-save --no-audit --no-fund --silent "@supabase/supabase-js@${SUPABASE_JS}"
+
+      - name: Bajar el respaldo más reciente (falla si tiene más de 36 horas)
+        env:
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+        run: node "$TRABAJO/js/respaldar-archivos.mjs" bajar-base ultimo "$TRABAJO/paquete" --max-horas 36
+
+      - name: Descifrar y abrir el paquete
+        env:
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: |
+          printf '%s' "$BACKUP_PASS" | gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 \
+            -d "$TRABAJO/paquete/paquete.tar.gz.gpg" | tar xzf - -C "$TRABAJO/base"
+          echo "Paquete $(cat "$TRABAJO/paquete/nombre.txt") abierto: $(ls "$TRABAJO/base" | sort | tr '\n' ' ')"
+
+      - name: Levantar una Supabase local vacía (puertos 54340–54349)
+        run: bash scripts/respaldo/pila-temporal.sh levantar "$TRABAJO/pila"
+
+      - name: Restaurar la base y compararla con el inventario
+        run: |
+          set -a; . "$TRABAJO/pila/pila.env"; set +a
+          bash scripts/respaldo/restaurar-base.sh "$TRABAJO/base" --pausar-cron
+
+      - name: Restaurar los archivos y leerlos de vuelta
+        env:
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: |
+          set -a; . "$TRABAJO/pila/pila.env"; set +a
+          node "$TRABAJO/js/respaldar-archivos.mjs" restaurar "$TRABAJO/base/manifiesto.json"
+
+      - name: Bajar la Supabase local y borrar la carpeta de trabajo
+        if: always()
+        run: |
+          bash scripts/respaldo/pila-temporal.sh bajar "${TRABAJO:-$RUNNER_TEMP/restaurar}/pila" || true
+          rm -rf "${TRABAJO:-$RUNNER_TEMP/restaurar}"
+```
+
+Luego: `python3 -c "import sys, yaml; yaml.safe_load(open(sys.argv[1])); print('ok')" ../.github/workflows/probar-restauracion.yml` → `ok`.
+
+- [ ] **Step 4: Correrla y ver que pasa**
+
+Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-workflow.test.ts`
+Expected: PASS (13 pruebas).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add ../.github/workflows/probar-restauracion.yml tests/unit/respaldo-workflow.test.ts
+git commit -m "feat(respaldo): prueba semanal de restauración en una Supabase local desechable (falla con más de 36 h)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 12: Revisar o restaurar desde la Mac (`.superpowers/scripts/restaurar-respaldo.sh`) y su arnés
+
+Todo esto vive **fuera de git** (`.superpowers/` está en `.git/info/exclude`): no hay commit. Lo corre la usuaria en su Mac (con la clave del proyecto de respaldos, que Claude nunca usa); Claude solo lo prueba con `DESTINO=local` contra la pila local.
+
+**Files:**
+- Create: `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/pruebas/probar-restaurar-respaldo.sh`
+- Create: `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/fijar-respaldo.py`
+- Create: `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/restaurar-respaldo.sh`
+- Create (lo hace `fijar-respaldo.py fijar`): `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/prod/respaldo/` con `respaldar-archivos.mjs`, `inventario.mjs`, `restaurar-base.sh`, `consulta-extras.sql`, `pila-temporal.sh`, `pila-restaurar.toml`, `invariantes_pedido_confiable.sql` y `ORIGEN.txt`
+
+**Interfaces:**
+- Consumes: `lib-prod.sh` (`MODO`, `TMP`, `ERR`, `PROD`, `ESTADO`, `GANCHO_SALIDA`, `PROYECTO`, `SUPABASE_JS`, `alto`, `paso`, `bien`, `ojo`, `ocultar`, `pista`, `leer_oculto`, `leer_linea`, `preguntar_seguir`, `partir_uri` (pone `URI`, `CLAVE`, `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGSSLMODE`), `verificar_huella`, `marca`, `mostrar_marcas`, `node22`); de la rama (copias fijadas): `respaldar-archivos.mjs bajar-base|restaurar` (T4, T9), `restaurar-base.sh` (T8; salidas 0/1/3/4/5), `pila-temporal.sh levantar|bajar` (T6; `pila.env`), `inventario.mjs`, `consulta-extras.sql`, `pila-restaurar.toml`, `invariantes_pedido_confiable.sql`.
+- Produces:
+  - `bash restaurar-respaldo.sh revisar [AAAA-MM-DD-HHMM]` → baja (`ultimo` por omisión), descifra, levanta la pila temporal, `restaurar-base.sh --pausar-cron`, `respaldar-archivos.mjs restaurar`, baja la pila; marca `respaldo-revisado` (`paquete=NOMBRE`); última línea `✔ El respaldo NOMBRE se restauró completo en una Supabase de prueba y cuadra con su inventario. No se tocó la tienda web ni el respaldo.`
+  - `bash restaurar-respaldo.sh restaurar [AAAA-MM-DD-HHMM]` → destino nuevo y vacío (se niega si es el proyecto de respaldos, si `public` tiene tablas o, en local, si el puerto es 54321/54322/54331/54332/55321/55322), confirmación escribiendo `RESTAURAR`, restaura base (sin pausar pg_cron) y archivos; marca `respaldo-restaurado` (`paquete=…`, `api=…`); imprime «Lo que el respaldo NO trae…».
+  - `estado` (marcas `respaldo-*`) y `ayuda`. Sin argumentos hace `revisar` (el modo por omisión del diseño).
+  - `python3 fijar-respaldo.py fijar|revisar` → copia los 7 archivos desde `.worktrees/fase7a` (con todo en commit) y reescribe la línea `HUELLAS="…"   # lo llena fijar-respaldo.py`; `revisar` sale con 1 si algo no es igual a la rama.
+
+- [ ] **Step 1: Escribir el arnés (la prueba que falla)**
+
+Crear `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/pruebas/probar-restaurar-respaldo.sh`:
+
+```bash
+#!/bin/bash
+# probar-restaurar-respaldo.sh · Pruebas de restaurar-respaldo.sh (Parte 3), SOLO contra la pila local.
+# Arma un respaldo de verdad de la base local (54332) y de sus depósitos (API 54331) con los scripts de la rama
+# (fase7a), lo guarda cifrado en un depósito «respaldos-arnes-<hora>» de la MISMA pila local (hace de proyecto de
+# respaldos) y prueba restaurar-respaldo.sh con DESTINO=local. Nunca habla con producción ni con el proyecto de
+# respaldos; nunca usa los puertos 54321/54322/55321/55322.
+#
+# Antes: la pila local saskesita levantada (54331/54332) y Docker con lugar para la pila temporal (54340–54349
+# libres). Tarda varios minutos (levanta y baja la pila temporal tres veces). Al final borra el depósito de prueba
+# y baja la pila temporal. Con CONSERVAR=1 deja las salidas (o0, o1, …) en la carpeta temporal.
+#
+# Pruebas:
+#   0. Arma el respaldo con volcar-base, archivos, armar-paquete y subir-base.
+#   1. «revisar» lo restaura en la pila temporal, la base y los archivos cuadran, deja la marca y baja la pila;
+#      la salida no trae la clave ni la frase.
+#   2. Una copia fijada alterada (PROD_PRUEBA) da ALTO por la huella y no levanta nada.
+#   3. «restaurar» sin escribir RESTAURAR da ALTO y el destino sigue vacío.
+#   4. «restaurar» hacia la base 54332 (la pila de trabajo) da ALTO antes de conectarse.
+#   5. «restaurar» hacia otra pila temporal vacía restaura base y archivos, deja la marca y las cuentas cuadran.
+#   6. Un segundo «restaurar» al mismo destino da ALTO: no está vacía.
+#   7. No queda la pila temporal ni el depósito de prueba.
+set -uo pipefail
+export PATH="/opt/homebrew/bin:/opt/homebrew/opt/libpq/bin:/usr/local/bin:/usr/bin:/bin"
+export LC_ALL=C
+DB="postgresql://postgres:postgres@127.0.0.1:54332/postgres"
+DB_DESTINO="postgresql://postgres:postgres@127.0.0.1:54342/postgres"
+SP="/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers"
+SC="${SP}/scripts"
+WT="/Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a"
+SK="${WT}/saskesita"
+T=$(mktemp -d "${TMPDIR:-/tmp}/probar-respaldo.XXXXXX")
+DEP="respaldos-arnes-$(date +%Y%m%d%H%M%S)"
+FRASE="frase-del-arnes-no-es-secreta"
+NOMBRE=$(date -u +%Y-%m-%d-%H%M)
+API=""; KEY=""; DKEY=""
+FALLAS=0; N=0
+ok() { N=$((N + 1)); echo "  ✓ $1"; }
+mal() { N=$((N + 1)); FALLAS=$((FALLAS + 1)); echo "  ✗ $1"; }
+prueba() { echo; echo "── $1"; }
+contiene() { grep -qF -- "$2" "$1"; }
+libre() { ! (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+cuenta() { psql "$1" -X -q -A -t -c "$2"; }
+# node con los datos del «proyecto de respaldos» (la pila local) y la frase del arnés.
+js() {
+  ( cd "$T/js" && env ORIGEN_URL="$API" ORIGEN_KEY="$KEY" RESPALDO_URL="$API" RESPALDO_KEY="$KEY" \
+      RESPALDO_DEPOSITO="$DEP" BACKUP_PASS="$FRASE" node "$@" )
+}
+# correr SALIDA [VAR=valor …] -- SUBCOMANDO [ARGS…]   (restaurar-respaldo.sh en el ensayo local)
+correr() {
+  local out=$1 extra
+  extra=()
+  shift
+  while [ "$1" != "--" ]; do extra+=("$1"); shift; done
+  shift
+  env DESTINO=local MARCAS_LOCAL="$T/marcas" RESPALDO_URL_LOCAL="$API" RESPALDO_KEY_LOCAL="$KEY" \
+      RESPALDO_DEPOSITO_LOCAL="$DEP" CLAVE_CIFRADO_LOCAL="$FRASE" NODE_MODULES_LOCAL="${SK}/node_modules" \
+      ${extra[@]+"${extra[@]}"} bash "${SC}/restaurar-respaldo.sh" "$@" >"$out" 2>&1 </dev/null
+}
+limpiar() {
+  bash "${WT}/scripts/respaldo/pila-temporal.sh" bajar "$T/destino" >/dev/null 2>&1 || true
+  if [ -n "$KEY" ] && [ -f "$T/js/borrar-deposito.mjs" ]; then
+    js borrar-deposito.mjs >/dev/null 2>&1 || echo "  (no pude borrar el depósito ${DEP} de la pila local)"
+  fi
+  if [ "${CONSERVAR:-}" = 1 ]; then echo "(salidas en ${T})"; else rm -rf "$T"; fi
+}
+trap limpiar EXIT
+
+[ -f "${SC}/restaurar-respaldo.sh" ] || { echo "Falta ${SC}/restaurar-respaldo.sh"; exit 1; }
+psql "$DB" -X -q -A -t -c "select 1" >/dev/null 2>&1 || { echo "La base local (54332) no responde."; exit 1; }
+{ libre 54341 && libre 54342; } || { echo "54341 o 54342 ocupados: baja antes la pila temporal (pila-temporal.sh bajar)."; exit 1; }
+ENV_LOCAL=$(cd "$SK" && supabase status -o env 2>/dev/null) || { echo "supabase status no respondió en ${SK}."; exit 1; }
+API=$(printf '%s\n' "$ENV_LOCAL" | sed -n 's/^API_URL="\(.*\)"$/\1/p')
+KEY=$(printf '%s\n' "$ENV_LOCAL" | sed -n 's/^SERVICE_ROLE_KEY="\(.*\)"$/\1/p')
+if [ "$API" != "http://127.0.0.1:54331" ] || [ -z "$KEY" ]; then KEY=""; echo "La pila local no está en 54331 (salió «${API}»): no sigo."; exit 1; fi
+
+mkdir -p "$T/js" "$T/base" "$T/marcas"
+cp "${WT}/scripts/respaldar-archivos.mjs" "$T/js/"
+ln -s "${SK}/node_modules" "$T/js/node_modules"
+cat >"$T/js/borrar-deposito.mjs" <<'EOF'
+import { createClient } from "@supabase/supabase-js";
+const sb = createClient(process.env.RESPALDO_URL, process.env.RESPALDO_KEY, { auth: { persistSession: false } });
+const dep = process.env.RESPALDO_DEPOSITO;
+for (const carpeta of ["base", "indices", "archivos"]) {
+  for (;;) {
+    const { data, error } = await sb.storage.from(dep).list(carpeta, { limit: 1000 });
+    if (error || !data) break;
+    const rutas = data.filter((e) => e.id !== null).map((e) => `${carpeta}/${e.name}`);
+    if (rutas.length === 0) break;
+    const r = await sb.storage.from(dep).remove(rutas);
+    if (r.error) throw new Error(r.error.message);
+  }
+}
+const borrar = await sb.storage.deleteBucket(dep);
+if (borrar.error && !/not found/i.test(borrar.error.message)) throw new Error(borrar.error.message);
+const { data } = await sb.storage.getBucket(dep);
+console.log(data ? "sigue" : "borrado");
+EOF
+
+# ── 0 ──────────────────────────────────────────────────────────────────────────
+prueba "0 · un respaldo de la pila local, con los scripts de la rama, en el depósito ${DEP}"
+DB_URL="$DB" bash "${WT}/scripts/respaldo/volcar-base.sh" "$T/base" >"$T/o0" 2>&1 \
+  && js respaldar-archivos.mjs archivos "$T/base" >>"$T/o0" 2>&1 \
+  && BACKUP_PASS="$FRASE" bash "${WT}/scripts/respaldo/armar-paquete.sh" "$T/base" "$NOMBRE" >>"$T/o0" 2>&1 \
+  && js respaldar-archivos.mjs subir-base "$T/base" "$NOMBRE" >>"$T/o0" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && contiene "$T/o0" "Subí el paquete ${NOMBRE}"; then ok "respaldo ${NOMBRE} armado y subido"
+else mal "no pude armar el respaldo (rc ${rc}): $(tail -4 "$T/o0")"; exit 1; fi
+
+# ── 1 ──────────────────────────────────────────────────────────────────────────
+prueba "1 · «revisar» restaura el respaldo en la pila temporal y cuadra"
+correr "$T/o1" -- revisar; rc=$?
+if [ "$rc" = 0 ] && contiene "$T/o1" "filas, iguales al inventario." && contiene "$T/o1" "Archivos: " \
+   && contiene "$T/o1" "El respaldo ${NOMBRE} se restauró completo"; then ok "revisar: base y archivos cuadran"
+else mal "revisar falló (rc ${rc}): $(tail -8 "$T/o1")"; fi
+grep -q "^paquete=${NOMBRE}$" "$T/marcas/respaldo-revisado" 2>/dev/null \
+  && ok "marca respaldo-revisado con el paquete" || mal "sin la marca respaldo-revisado"
+{ libre 54341 && libre 54342; } && ok "la pila temporal quedó abajo" || mal "la pila temporal sigue arriba"
+if contiene "$T/o1" "$KEY" || contiene "$T/o1" "$FRASE"; then mal "la salida trae la clave o la frase"; else ok "la salida no trae la clave ni la frase"; fi
+
+# ── 2 ──────────────────────────────────────────────────────────────────────────
+prueba "2 · una copia fijada alterada da ALTO por la huella"
+mkdir -p "$T/prod" && cp -R "${SP}/prod/respaldo" "$T/prod/respaldo"
+printf '\n# una línea de más\n' >>"$T/prod/respaldo/restaurar-base.sh"
+correr "$T/o2" PROD_PRUEBA="$T/prod" -- revisar; rc=$?
+[ "$rc" != 0 ] && contiene "$T/o2" "la huella SHA-256 de restaurar-base.sh no coincide" \
+  && ok "ALTO por la huella" || mal "no se detuvo por la huella (rc ${rc}): $(tail -4 "$T/o2")"
+libre 54341 && ok "no levantó la pila temporal" || mal "levantó la pila temporal"
+
+# ── 3 a 6 ──────────────────────────────────────────────────────────────────────
+prueba "3 a 6 · «restaurar» hacia otra pila temporal vacía (hace de proyecto nuevo)"
+bash "${WT}/scripts/respaldo/pila-temporal.sh" levantar "$T/destino" >"$T/o3p" 2>&1 \
+  || { mal "no pude levantar la pila destino: $(tail -3 "$T/o3p")"; exit 1; }
+DKEY=$(sed -n 's/^RESTAURAR_KEY=//p' "$T/destino/pila.env")
+DEST=(DB_URL_LOCAL="$DB_DESTINO" DESTINO_URL_LOCAL="http://127.0.0.1:54341" DESTINO_KEY_LOCAL="$DKEY")
+
+correr "$T/o3" "${DEST[@]}" CONFIRMAR_LOCAL=NO -- restaurar; rc=$?
+[ "$rc" != 0 ] && contiene "$T/o3" "cancelaste (no escribiste RESTAURAR)" \
+  && ok "3 · sin RESTAURAR: ALTO" || mal "3 · no se detuvo (rc ${rc}): $(tail -4 "$T/o3")"
+[ "$(cuenta "$DB_DESTINO" "select count(*) from pg_catalog.pg_tables where schemaname = 'public'")" = 0 ] \
+  && ok "3 · el destino sigue vacío" || mal "3 · el destino cambió"
+
+correr "$T/o4" DB_URL_LOCAL="$DB" DESTINO_URL_LOCAL="http://127.0.0.1:54341" DESTINO_KEY_LOCAL="$DKEY" \
+  CONFIRMAR_LOCAL=RESTAURAR -- restaurar; rc=$?
+[ "$rc" != 0 ] && contiene "$T/o4" "el puerto 54332 es de una pila de trabajo" \
+  && ok "4 · la base 54332: ALTO" || mal "4 · no se detuvo por el puerto (rc ${rc}): $(tail -4 "$T/o4")"
+
+correr "$T/o5" "${DEST[@]}" CONFIRMAR_LOCAL=RESTAURAR -- restaurar; rc=$?
+if [ "$rc" = 0 ] && contiene "$T/o5" "filas, iguales al inventario." && contiene "$T/o5" "Archivos: " \
+   && contiene "$T/o5" "Lo que el respaldo NO trae"; then ok "5 · restaurar: base y archivos"
+else mal "5 · restaurar falló (rc ${rc}): $(tail -8 "$T/o5")"; fi
+grep -q "^paquete=${NOMBRE}$" "$T/marcas/respaldo-restaurado" 2>/dev/null \
+  && ok "5 · marca respaldo-restaurado" || mal "5 · sin la marca respaldo-restaurado"
+for t in public.productos public.clientes public.pedidos auth.users; do
+  a=$(cuenta "$DB" "select count(*) from ${t}"); b=$(cuenta "$DB_DESTINO" "select count(*) from ${t}")
+  [ "$a" = "$b" ] && ok "5 · ${t}: ${a} filas en las dos" || mal "5 · ${t}: origen ${a}, destino ${b}"
+done
+# storage.objects solo de los cuatro depósitos: el depósito ${DEP} se llenó DESPUÉS del volcado.
+CUATRO="select count(*) from storage.objects where bucket_id in ('comprobantes', 'reembolsos', 'devoluciones', 'productos')"
+a=$(cuenta "$DB" "$CUATRO"); b=$(cuenta "$DB_DESTINO" "$CUATRO")
+[ "$a" = "$b" ] && ok "5 · storage.objects de los cuatro depósitos: ${a} en los dos" || mal "5 · storage.objects: origen ${a}, destino ${b}"
+
+correr "$T/o6" "${DEST[@]}" CONFIRMAR_LOCAL=RESTAURAR -- restaurar; rc=$?
+[ "$rc" != 0 ] && contiene "$T/o6" "la base destino no está vacía" \
+  && ok "6 · segundo restaurar: ALTO (no está vacía)" || mal "6 · no se detuvo (rc ${rc}): $(tail -4 "$T/o6")"
+
+# ── 7 ──────────────────────────────────────────────────────────────────────────
+prueba "7 · limpieza"
+bash "${WT}/scripts/respaldo/pila-temporal.sh" bajar "$T/destino" >"$T/o7" 2>&1
+{ libre 54341 && libre 54342; } && ok "la pila destino quedó abajo" || mal "la pila destino sigue arriba: $(tail -3 "$T/o7")"
+[ "$(js borrar-deposito.mjs 2>&1)" = borrado ] && ok "el depósito ${DEP} quedó borrado" || mal "el depósito ${DEP} sigue"
+
+echo; echo "Resultado: $((N - FALLAS)) de ${N} bien."
+[ "$FALLAS" = 0 ]
+```
+
+Luego: `chmod +x /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/pruebas/probar-restaurar-respaldo.sh && bash -n /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/pruebas/probar-restaurar-respaldo.sh`
+
+- [ ] **Step 2: Correrlo y ver que falla**
+
+Run: `bash /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/pruebas/probar-restaurar-respaldo.sh`
+Expected: FAIL, sale con 1 y dice `Falta /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/restaurar-respaldo.sh`.
+
+- [ ] **Step 3: Escribir `fijar-respaldo.py`**
+
+Crear `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/fijar-respaldo.py`:
+
+```python
+#!/usr/bin/env python3
+"""fijar-respaldo.py · Fija en .superpowers/prod/respaldo/ las copias que usa restaurar-respaldo.sh (Parte 3)
+y pone sus huellas SHA-256 en la línea HUELLAS de ese script.
+  python3 fijar-respaldo.py fijar     copia desde la rama (todo en commit) y reescribe HUELLAS y ORIGEN.txt
+  python3 fijar-respaldo.py revisar   dice si alguna copia o huella ya no es igual a la rama (sale con 1)
+"""
+import hashlib
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+RAIZ = Path("/Users/charlycn/Desktop/Proyectos/saskesitashop")
+WT = RAIZ / ".worktrees/fase7a"
+SP = RAIZ / ".superpowers"
+DEST = SP / "prod/respaldo"
+SCRIPT = SP / "scripts/restaurar-respaldo.sh"
+ORIGENES = {
+    "respaldar-archivos.mjs": "scripts/respaldar-archivos.mjs",
+    "inventario.mjs": "scripts/respaldo/inventario.mjs",
+    "restaurar-base.sh": "scripts/respaldo/restaurar-base.sh",
+    "consulta-extras.sql": "scripts/respaldo/consulta-extras.sql",
+    "pila-temporal.sh": "scripts/respaldo/pila-temporal.sh",
+    "pila-restaurar.toml": "scripts/respaldo/pila-restaurar.toml",
+    "invariantes_pedido_confiable.sql": "saskesita/supabase/snippets/invariantes_pedido_confiable.sql",
+}
+PATRON = re.compile(r'^HUELLAS="[^"]*"   # lo llena fijar-respaldo\.py$', re.M)
+
+
+def sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", "-C", str(WT), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def main() -> None:
+    modo = sys.argv[1] if len(sys.argv) > 1 else "revisar"
+    if modo not in ("fijar", "revisar"):
+        sys.exit("uso: fijar-respaldo.py fijar|revisar")
+    texto = SCRIPT.read_text(encoding="utf-8")
+    if len(PATRON.findall(texto)) != 1:
+        sys.exit(f'{SCRIPT.name}: no encontré una sola línea HUELLAS="…"   # lo llena fijar-respaldo.py')
+    problemas = 0
+    lineas, origen = [], []
+    for nombre, ruta in ORIGENES.items():
+        src = WT / ruta
+        if not src.is_file():
+            sys.exit(f"no existe {ruta} en la rama")
+        if git("status", "--porcelain", "--", ruta):
+            if modo == "fijar":
+                sys.exit(f"{ruta} tiene cambios sin commit: haz el commit antes de fijar.")
+            print(f"sin commit {ruta}")
+            problemas += 1
+        commit = git("log", "-1", "--format=%H", "--", ruta)
+        if not commit:
+            sys.exit(f"{ruta} no tiene commits en la rama.")
+        dst = DEST / nombre
+        if modo == "fijar":
+            DEST.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+        elif not dst.is_file() or sha(dst) != sha(src):
+            print(f"distinta {nombre} (la copia fijada no es igual a {ruta})")
+            problemas += 1
+        lineas.append(f"{nombre}|{sha(src)}")
+        origen.append(f"{nombre}  {ruta}  {commit}")
+    nuevo = 'HUELLAS="' + "\n".join(lineas) + '"   # lo llena fijar-respaldo.py'
+    if modo == "fijar":
+        SCRIPT.write_text(PATRON.sub(lambda _m: nuevo, texto), encoding="utf-8")
+        (DEST / "ORIGEN.txt").write_text("\n".join(origen) + "\n", encoding="utf-8")
+        print(f"Fijé {len(lineas)} copias en {DEST} y sus huellas en {SCRIPT.name}.")
+        return
+    if PATRON.search(texto).group(0) != nuevo:
+        print(f"las huellas de {SCRIPT.name} no son las de la rama")
+        problemas += 1
+    print("Copias y huellas iguales a la rama." if problemas == 0 else f"{problemas} problemas.")
+    sys.exit(1 if problemas else 0)
+
+
+main()
+```
+
+- [ ] **Step 4: Escribir `restaurar-respaldo.sh`**
+
+Crear `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/restaurar-respaldo.sh` (bash 3.2: sin arreglos asociativos ni `${v,,}`):
+
+```bash
+#!/bin/bash
+# restaurar-respaldo.sh · Revisa o restaura el respaldo diario de la tienda web (Parte 3).
+# Runbook: docs/runbooks/respaldo.md («Revisar un respaldo en tu Mac» y «Restaurar de verdad»).
+#
+#   bash restaurar-respaldo.sh [revisar] [AAAA-MM-DD-HHMM]      (sin argumentos: revisar el más reciente)
+#       Baja el respaldo (el más reciente, o el de esa fecha y hora UTC) del proyecto «saskesita-respaldos», lo
+#       descifra en una carpeta temporal, levanta en tu Mac una Supabase de prueba VACÍA (Docker, puertos
+#       54340–54349), restaura ahí la base y los archivos, compara todo con el inventario del respaldo, imprime
+#       cifras y baja la Supabase de prueba. No toca la tienda web ni el respaldo.
+#   bash restaurar-respaldo.sh restaurar [AAAA-MM-DD-HHMM]
+#       Lo mismo, pero hacia un proyecto de Supabase NUEVO y vacío (el día que de verdad haga falta). Pide
+#       escribir RESTAURAR y al final dice lo que hay que hacer a mano.
+#   bash restaurar-respaldo.sh estado      las marcas (respaldo-revisado, respaldo-restaurado)
+#   bash restaurar-respaldo.sh ayuda
+#
+# Usa copias fijadas (huella SHA-256 en HUELLAS) de los scripts de la rama, en .superpowers/prod/respaldo/ (las
+# pone fijar-respaldo.py). Las claves y la contraseña de los respaldos se leen sin eco y viajan por el entorno.
+#
+# Ensayo local (solo para las pruebas de Claude: pruebas/probar-restaurar-respaldo.sh): DESTINO=local con
+# RESPALDO_URL_LOCAL, RESPALDO_KEY_LOCAL, RESPALDO_DEPOSITO_LOCAL, CLAVE_CIFRADO_LOCAL y NODE_MODULES_LOCAL; para
+# «restaurar», además DB_URL_LOCAL, DESTINO_URL_LOCAL, DESTINO_KEY_LOCAL y CONFIRMAR_LOCAL (la respuesta a
+# «RESTAURAR»). Nunca acepta los puertos de las pilas de trabajo (54321/54322, 54331/54332, 55321/55322).
+if [ $# -eq 0 ]; then set -- revisar; fi   # el diseño: «revisar» es el modo por omisión
+ID="respaldo"
+TITULO="Respaldo diario: revisar o restaurar"
+RUNBOOK="docs/runbooks/respaldo.md"
+RESPALDO_PROD="${HOME}/Desktop"   # lib-prod.sh la pide; este script no deja respaldos en ninguna carpeta
+HUELLAS=""   # lo llena fijar-respaldo.py
+. "$(cd "$(dirname "$0")" && pwd)/lib-prod.sh"
+
+if [ "$MODO" = produccion ]; then
+  # Nada automático fuera del ensayo local.
+  unset RESPALDO_URL_LOCAL RESPALDO_KEY_LOCAL RESPALDO_DEPOSITO_LOCAL DESTINO_URL_LOCAL DESTINO_KEY_LOCAL
+fi
+COPIAS="${TMP}/copias"
+FIJADOS="respaldar-archivos.mjs inventario.mjs restaurar-base.sh consulta-extras.sql pila-temporal.sh pila-restaurar.toml invariantes_pedido_confiable.sql"
+PUERTOS_DE_TRABAJO="54321 54322 54331 54332 55321 55322"
+R_URL=""; R_KEY=""; R_DEP="respaldos"; FRASE=""; D_URL=""; D_KEY=""; NODO=""; PAQUETE=""; PILA=""
+
+tapar() {   # tapar "texto"  -> sin cadenas de conexión ni las claves de este script
+  local t; t=$(ocultar "$1")
+  if [ -n "$R_KEY" ]; then t=${t//"$R_KEY"/<oculto>}; fi
+  if [ -n "$D_KEY" ]; then t=${t//"$D_KEY"/<oculto>}; fi
+  if [ -n "$FRASE" ]; then t=${t//"$FRASE"/<oculto>}; fi
+  printf '%s' "$t"
+}
+ref_de() { local h=${1#*://}; h=${h%%/*}; printf '%s' "${h%%.*}"; }   # https://REF.supabase.co -> REF
+
+herramientas() {
+  paso "Herramientas"
+  NODO=$(node22) || alto "necesito Node 22 o más reciente y no lo encontré. Instálalo con: brew install node   y vuelve a correr."
+  command -v gpg >/dev/null || alto "no encuentro gpg. Instálalo con: brew install gnupg   y vuelve a correr."
+  command -v psql >/dev/null || alto "no encuentro psql. Instálalo con: brew install libpq   y vuelve a correr."
+  bien "Node $("$NODO" --version), gpg y psql"
+}
+herramientas_pila() {
+  command -v supabase >/dev/null || alto "no encuentro la CLI de Supabase. Instálala con: brew install supabase/tap/supabase"
+  docker info >/dev/null 2>&1 || alto "Docker no está abierto (la Supabase de prueba corre en Docker). Abre Docker Desktop, espera a que diga «running» y vuelve a correr."
+  bien "CLI de Supabase $(supabase --version 2>/dev/null | head -1) y Docker abierto"
+}
+preparar_copias() {
+  local n
+  mkdir -p "$COPIAS"
+  for n in $FIJADOS; do
+    [ -f "${PROD}/${n}" ] || alto "no encuentro la copia fijada ${PROD}/${n}. Avísale a Claude."
+    cp "${PROD}/${n}" "${COPIAS}/${n}"
+    verificar_huella "${COPIAS}/${n}"
+  done
+  bien "Copias fijadas revisadas (huella SHA-256)."
+}
+preparar_js() {
+  if [ "$MODO" = local ] && [ -n "${NODE_MODULES_LOCAL:-}" ]; then
+    ln -s "$NODE_MODULES_LOCAL" "${COPIAS}/node_modules"
+  else
+    echo "… instalando @supabase/supabase-js@${SUPABASE_JS} en una carpeta temporal (fuera del repositorio)"
+    ( cd "$COPIAS" && echo '{"private": true}' >package.json \
+      && env -u PGPASSWORD -u PGUSER -u PGHOST -u PGPORT -u PGDATABASE -u PGSSLMODE PATH="$(dirname "$NODO"):$PATH" \
+         npm install --ignore-scripts --no-save --no-audit --no-fund --silent "@supabase/supabase-js@${SUPABASE_JS}" ) \
+      >"${TMP}/npm.log" 2>&1 || alto "npm no pudo instalar @supabase/supabase-js: $(tail -3 "${TMP}/npm.log")"
+  fi
+}
+pedir_respaldo() {
+  paso "Proyecto de respaldos"
+  if [ "$MODO" = local ]; then
+    R_URL=${RESPALDO_URL_LOCAL:-}; R_KEY=${RESPALDO_KEY_LOCAL:-}; R_DEP=${RESPALDO_DEPOSITO_LOCAL:-respaldos}
+    FRASE=${CLAVE_CIFRADO_LOCAL:-}
+    [ -n "$R_URL" ] && [ -n "$R_KEY" ] && [ -n "$FRASE" ] \
+      || alto "con DESTINO=local hacen falta RESPALDO_URL_LOCAL, RESPALDO_KEY_LOCAL y CLAVE_CIFRADO_LOCAL."
+    case "$R_URL" in http://127.0.0.1:*|http://localhost:*) ;; *) alto "con DESTINO=local el respaldo debe estar en 127.0.0.1." ;; esac
+  else
+    cat <<EOF
+Necesito tres datos del proyecto «saskesita-respaldos» (NO el de la tienda web):
+ 1. Abre https://supabase.com/dashboard/projects y entra a «saskesita-respaldos».
+ 2. Su Project URL es https://<referencia>.supabase.co: la referencia es lo que sigue a /project/ en la
+    dirección del navegador.
+ 3. Su clave «service_role» está en Project Settings → API Keys (pestaña «Legacy»; o una «Secret key» sb_secret_…).
+ 4. Ten a la mano la contraseña de los respaldos (BACKUP_PASS, la de tu gestor de contraseñas).
+EOF
+    leer_linea R_URL 'Pega la Project URL de «saskesita-respaldos» y pulsa Enter: '
+    R_URL=$(printf '%s' "$R_URL" | tr -d '\r\n '); R_URL=${R_URL%/}
+    case "$R_URL" in https://*.supabase.co) ;; *) alto "eso no parece una Project URL (https://….supabase.co)." ;; esac
+    [ "$(ref_de "$R_URL")" != "$PROYECTO" ] || alto "esa es la URL de la tienda web, no la de «saskesita-respaldos»."
+    leer_oculto R_KEY 'Pega la clave service_role de «saskesita-respaldos» y pulsa Enter (no se verá nada): ' || alto "no pude leer la clave."
+    [ -n "$R_KEY" ] || alto "no pegaste la clave."
+    leer_oculto FRASE 'Escribe la contraseña de los respaldos (BACKUP_PASS) y pulsa Enter (no se verá nada): ' || alto "no pude leer la contraseña."
+    [ ${#FRASE} -ge 12 ] || alto "esa contraseña tiene menos de 12 caracteres: no es la de los respaldos."
+  fi
+  bien "Datos del proyecto de respaldos listos (la clave y la contraseña no se muestran)."
+}
+correr_js() {   # correr_js ORDEN [ARGS…]   -> muestra la salida tapada; devuelve el código de node
+  local rc=0
+  ( cd "$COPIAS" && env -u PGPASSWORD -u PGUSER -u PGHOST -u PGPORT -u PGDATABASE -u PGSSLMODE \
+      RESPALDO_URL="$R_URL" RESPALDO_KEY="$R_KEY" RESPALDO_DEPOSITO="$R_DEP" BACKUP_PASS="$FRASE" \
+      RESTAURAR_URL="$D_URL" RESTAURAR_KEY="$D_KEY" "$NODO" respaldar-archivos.mjs "$@" ) >"${TMP}/js.log" 2>&1 || rc=$?
+  tapar "$(cat "${TMP}/js.log")" | sed 's/^/    /'; echo
+  return $rc
+}
+bajar_y_abrir() {   # bajar_y_abrir NOMBRE|ultimo
+  local f
+  paso "Bajar y descifrar el respaldo"
+  mkdir -p "${TMP}/paquete" "${TMP}/base"
+  correr_js bajar-base "$1" "${TMP}/paquete" || alto "no pude bajar el respaldo «$1» (arriba dice por qué)."
+  PAQUETE=$(cat "${TMP}/paquete/nombre.txt")
+  printf '%s' "$FRASE" | gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 \
+      -d "${TMP}/paquete/paquete.tar.gz.gpg" 2>"$ERR" | tar xzf - -C "${TMP}/base" 2>>"$ERR" \
+    || alto "no pude descifrar o abrir el paquete ${PAQUETE}: ¿es la contraseña de los respaldos (BACKUP_PASS)?"
+  for f in roles.sql schema.sql extras.sql data.sql manifiesto.json; do
+    [ -f "${TMP}/base/${f}" ] || alto "el paquete ${PAQUETE} no trae ${f}."
+  done
+  bien "Paquete ${PAQUETE} descifrado en una carpeta temporal (se borra al terminar)."
+}
+bajar_pila() {
+  if [ -n "$PILA" ]; then
+    if bash "${COPIAS}/pila-temporal.sh" bajar "$PILA" >"${TMP}/bajar.log" 2>&1; then
+      echo "🧹 Bajé la Supabase de prueba (y borré sus datos)."
+    else
+      echo "⚠️  No pude bajar la Supabase de prueba: $(tail -2 "${TMP}/bajar.log"). Bájala con: supabase stop --project-id saskesita-restaurar --no-backup" >&2
+    fi
+    PILA=""
+  fi
+}
+cargar_pila() {
+  paso "Supabase de prueba en tu Mac (vacía; puertos 54340–54349)"
+  herramientas_pila
+  PILA="${TMP}/pila"
+  GANCHO_SALIDA=bajar_pila
+  bash "${COPIAS}/pila-temporal.sh" levantar "$PILA" >"${TMP}/pila.log" 2>&1 \
+    || alto "no pude levantar la Supabase de prueba: $(tail -3 "${TMP}/pila.log")"
+  sed 's/^/    /' "${TMP}/pila.log"
+  D_URL=$(sed -n 's/^RESTAURAR_URL=//p' "${PILA}/pila.env")
+  D_KEY=$(sed -n 's/^RESTAURAR_KEY=//p' "${PILA}/pila.env")
+  export PGHOST=127.0.0.1 PGPORT=54342 PGUSER=postgres PGPASSWORD=postgres PGDATABASE=postgres PGSSLMODE=disable
+}
+restaurar_base() {   # restaurar_base [--pausar-cron]
+  local rc=0
+  paso "Restaurar la base y compararla con el inventario"
+  INVARIANTES="${COPIAS}/invariantes_pedido_confiable.sql" PATH="$(dirname "$NODO"):$PATH" \
+    bash "${COPIAS}/restaurar-base.sh" "${TMP}/base" ${1+"$1"} >"${TMP}/base.log" 2>&1 || rc=$?
+  tapar "$(cat "${TMP}/base.log")" | sed 's/^/    /'; echo
+  case "$rc" in
+    0) bien "La base cuadra con el inventario del paquete ${PAQUETE}." ;;
+    5) ojo "La base cuadra, pero las invariantes I1–I9 no salen vacías: así estaban los datos cuando se hizo el respaldo. Mándale a Claude las líneas «Invariantes» de arriba." ;;
+    3) alto "el destino es de una versión de Supabase más vieja que la del respaldo (le faltan columnas de auth o storage). No se restauró nada." ;;
+    4) alto "la base restaurada NO cuadra con el inventario (arriba dice qué). No sigas con los archivos: mándale a Claude lo de arriba." ;;
+    *) alto "la restauración de la base falló (código ${rc}; arriba dice por qué)." ;;
+  esac
+}
+restaurar_archivos() {
+  paso "Restaurar los archivos y leerlos de vuelta"
+  correr_js restaurar "${TMP}/base/manifiesto.json" || alto "no se pudieron restaurar los archivos (arriba dice por qué)."
+  grep -q '^Archivos: ' "${TMP}/js.log" || alto "no vi la línea «Archivos: …» de la restauración de archivos."
+  bien "Archivos restaurados y leídos de vuelta."
+}
+pedir_destino() {
+  local p puerto n
+  paso "Proyecto destino (NUEVO y vacío)"
+  if [ "$MODO" = local ]; then
+    [ -n "${DB_URL_LOCAL:-}" ] && [ -n "${DESTINO_URL_LOCAL:-}" ] && [ -n "${DESTINO_KEY_LOCAL:-}" ] \
+      || alto "con DESTINO=local hacen falta DB_URL_LOCAL, DESTINO_URL_LOCAL y DESTINO_KEY_LOCAL."
+    URI_PEGADO=$DB_URL_LOCAL
+    partir_uri "$URI_PEGADO"
+    case "$PGHOST" in localhost|127.0.0.1) ;; *) alto "con DESTINO=local solo acepto una base en 127.0.0.1." ;; esac
+    D_URL=$DESTINO_URL_LOCAL; D_KEY=$DESTINO_KEY_LOCAL
+    case "$D_URL" in http://127.0.0.1:*|http://localhost:*) ;; *) alto "con DESTINO=local la API destino debe estar en 127.0.0.1." ;; esac
+    puerto=${D_URL##*:}; puerto=${puerto%%/*}
+    for p in $PUERTOS_DE_TRABAJO; do
+      if [ "$PGPORT" = "$p" ] || [ "$puerto" = "$p" ]; then
+        alto "el puerto ${p} es de una pila de trabajo (la de la tienda web o la de otro proyecto): ahí no se restaura."
+      fi
+    done
+    [ -n "$CLAVE" ] || CLAVE=postgres
+    [ -n "$PGSSLMODE" ] || PGSSLMODE=disable
+  else
+    { stty -echo </dev/tty; } 2>/dev/null || true
+    cat <<EOF
+Ahora el proyecto de Supabase NUEVO donde va la tienda web restaurada (debe estar vacío):
+ 1. Abre https://supabase.com/dashboard/projects y entra al proyecto nuevo.
+ 2. Botón «Connect» de arriba → «Connection String» → «Session pooler»: copia el URI (empieza con postgresql://).
+    Déjalo con [YOUR-PASSWORD] tal cual: te pido la contraseña aparte.
+ 3. Su Project URL es https://<referencia>.supabase.co (la referencia es lo que sigue a /project/ en la dirección).
+ 4. Su clave «service_role» está en Project Settings → API Keys.
+EOF
+    leer_oculto URI_PEGADO 'Pega el URI y pulsa Enter (no se verá nada al pegar; es normal): ' || alto "no pude leer lo que pegaste."
+    partir_uri "$URI_PEGADO"
+    case "$PGHOST" in localhost|127.0.0.1) alto "esa cadena apunta a tu computadora, no a un proyecto de Supabase." ;; esac
+    [ "$PGPORT" != 6543 ] || alto "pegaste el URI de «Transaction pooler» (puerto 6543). Copia el de «Session pooler» (puerto 5432)."
+    case "$URI" in *"$(ref_de "$R_URL")"*) alto "esa base es la del proyecto de respaldos: ahí no se restaura." ;; esac
+    if [ -z "$CLAVE" ] || [ "$CLAVE" = "[YOUR-PASSWORD]" ]; then
+      leer_oculto CLAVE 'Escribe o pega la contraseña de la base del proyecto nuevo y pulsa Enter (no se verá nada): ' \
+        || alto "no pude leer la contraseña."
+      [ -n "$CLAVE" ] || alto "no escribiste la contraseña."
+    fi
+    [ -n "$PGSSLMODE" ] || PGSSLMODE=require
+    leer_linea D_URL 'Pega la Project URL del proyecto nuevo y pulsa Enter: '
+    D_URL=$(printf '%s' "$D_URL" | tr -d '\r\n '); D_URL=${D_URL%/}
+    case "$D_URL" in https://*.supabase.co) ;; *) alto "eso no parece una Project URL (https://….supabase.co)." ;; esac
+    case "$URI" in *"$(ref_de "$D_URL")"*) ;; *) alto "el URI de la base y la Project URL no son del mismo proyecto." ;; esac
+    leer_oculto D_KEY 'Pega la clave service_role del proyecto nuevo y pulsa Enter (no se verá nada): ' || alto "no pude leer la clave."
+    [ -n "$D_KEY" ] || alto "no pegaste la clave."
+    if [ "$(ref_de "$D_URL")" = "$PROYECTO" ]; then
+      preguntar_seguir "el destino es el proyecto de la tienda web (${PROYECTO}). Solo tiene sentido si su base quedó VACÍA; si tiene datos, el script se va a detener."
+    fi
+  fi
+  [ "$D_URL" != "$R_URL" ] || alto "el destino es el proyecto de respaldos: ahí no se restaura."
+  export PGHOST PGPORT PGUSER PGDATABASE PGSSLMODE
+  export PGPASSWORD="$CLAVE"
+  unset PGSERVICE PGSERVICEFILE PGOPTIONS
+  n=$(psql -X -q -A -t -v ON_ERROR_STOP=1 -c "set default_transaction_read_only = on" \
+        -c "select count(*) from pg_catalog.pg_tables where schemaname = 'public'" 2>"$ERR") \
+    || alto "no me pude conectar a la base destino. $(pista)"
+  [ "$n" = 0 ] || alto "la base destino no está vacía (public tiene ${n} tablas). Solo se restaura en un proyecto nuevo, sin nada."
+  bien "Base destino en ${PGHOST} (puerto ${PGPORT}): vacía. La contraseña no se muestra."
+}
+confirmar_restaurar() {
+  local RESP=""
+  cat <<EOF
+
+  ############################################################
+  ##   RESTAURAR el respaldo ${PAQUETE}
+  ##   en la base ${PGHOST} (puerto ${PGPORT})
+  ##   y en la API ${D_URL}
+  ############################################################
+Se van a crear las tablas, cargar los datos y subir los archivos del respaldo en ese proyecto.
+La base va en una sola transacción: si algo falla, queda como estaba (vacía).
+EOF
+  if [ "$MODO" = local ] && [ -n "${CONFIRMAR_LOCAL:-}" ]; then
+    RESP=$CONFIRMAR_LOCAL; echo "(ensayo local: respuesta automática «${RESP}»)"
+  else
+    leer_linea RESP 'Para seguir escribe RESTAURAR (en mayúsculas) y pulsa Enter. Cualquier otra cosa cancela: '
+  fi
+  [ "$RESP" = "RESTAURAR" ] || alto "cancelaste (no escribiste RESTAURAR). No se cambió nada."
+}
+despues_de_restaurar() {
+  cat <<EOF
+
+Lo que el respaldo NO trae y hay que hacer a mano (docs/runbooks/respaldo.md, «Después de restaurar»):
+ • Los secretos del Vault saskesita_url_avisos y saskesita_cron_secret (los usan los procesos de pg_cron;
+   hasta ponerlos, los avisos automáticos fallan).
+ • La configuración de Auth (URL del sitio, redirecciones, correo SMTP y plantillas).
+ • En Vercel: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY y SUPABASE_SERVICE_ROLE_KEY del
+   proyecto nuevo, y volver a publicar.
+ • En GitHub: SUPABASE_DB_URL, PROD_SUPABASE_URL y PROD_SUPABASE_SERVICE_ROLE_KEY del proyecto nuevo (el
+   respaldo diario).
+ • El historial de migraciones no viaja: avísale a Claude antes de la próxima migración.
+EOF
+}
+nombre_valido() {
+  case "$1" in
+    ultimo|[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9]) ;;
+    *) alto "«$1» no es un nombre de respaldo: usa AAAA-MM-DD-HHMM (hora UTC, p. ej. 2026-12-23-0800) o nada para el más reciente." ;;
+  esac
+}
+
+cmd_revisar() {
+  nombre_valido "$1"
+  echo "Revisar el respaldo «$1»: se restaura en una Supabase de prueba en tu Mac. No toca la tienda web ni el respaldo."
+  herramientas; preparar_copias; preparar_js; pedir_respaldo; bajar_y_abrir "$1"
+  cargar_pila
+  restaurar_base --pausar-cron
+  restaurar_archivos
+  bajar_pila; GANCHO_SALIDA=""
+  marca respaldo-revisado "paquete=${PAQUETE}"
+  echo; bien "El respaldo ${PAQUETE} se restauró completo en una Supabase de prueba y cuadra con su inventario. No se tocó la tienda web ni el respaldo."
+}
+cmd_restaurar() {
+  nombre_valido "$1"
+  herramientas; preparar_copias; preparar_js; pedir_respaldo; pedir_destino; bajar_y_abrir "$1"
+  confirmar_restaurar
+  restaurar_base
+  restaurar_archivos
+  marca respaldo-restaurado "paquete=${PAQUETE}" "api=${D_URL}"
+  echo; bien "El respaldo ${PAQUETE} quedó restaurado en el proyecto nuevo y cuadra con su inventario."
+  despues_de_restaurar
+}
+cmd_ayuda() {
+  cat <<EOF
+${TITULO}   (runbook: ${RUNBOOK})
+  bash ${YO} revisar [AAAA-MM-DD-HHMM]     restaura el respaldo en una Supabase de prueba en tu Mac y lo compara
+  bash ${YO} restaurar [AAAA-MM-DD-HHMM]   lo restaura en un proyecto de Supabase NUEVO y vacío (pide RESTAURAR)
+  bash ${YO} estado                        las marcas
+Sin fecha usa el respaldo más reciente. Necesitas Docker abierto (para «revisar»), la Project URL y la clave
+service_role de «saskesita-respaldos» y la contraseña de los respaldos (BACKUP_PASS).
+EOF
+}
+
+case "$1" in
+  revisar)         cmd_revisar "${2:-ultimo}" ;;
+  restaurar)       cmd_restaurar "${2:-ultimo}" ;;
+  estado)          mostrar_marcas ;;
+  ayuda|-h|--help) cmd_ayuda ;;
+  *)               echo "No conozco «$1»." >&2; cmd_ayuda; exit 1 ;;
+esac
+```
+
+Luego: `chmod +x /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/restaurar-respaldo.sh && bash -n /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/restaurar-respaldo.sh && /bin/bash --version | head -1` (el `bash` de macOS es 3.2: el script debe pasar `bash -n` con él).
+
+- [ ] **Step 5: Fijar las copias y sus huellas**
+
+Las Tareas 1–9 ya están en commit en `.worktrees/fase7a` (si no, `fijar` se niega). Correr:
+
+```bash
+python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/fijar-respaldo.py fijar
+python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/fijar-respaldo.py revisar
+grep -c '|' /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/restaurar-respaldo.sh
+```
+
+Expected: `Fijé 7 copias en …/.superpowers/prod/respaldo y sus huellas en restaurar-respaldo.sh.`, luego `Copias y huellas iguales a la rama.` (sale con 0). El `grep -c` cuenta líneas con `|` (las 7 huellas y otras del script): debe ser mayor que 7. `bash /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/restaurar-respaldo.sh ayuda` imprime la ayuda sin pedir nada.
+
+- [ ] **Step 6: Correr el arnés y ver que pasa**
+
+Run (en segundo plano: levanta la pila temporal tres veces; hasta 20 minutos): `bash /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/pruebas/probar-restaurar-respaldo.sh`
+Expected: todas las líneas con `✓` y al final `Resultado: N de N bien.` (sale con 0). Si la prueba 1 da salida 3 de `restaurar-base.sh` (faltan columnas de `auth`/`storage`), la CLI de la Mac (`/opt/homebrew/bin/supabase`) es más vieja que la que hizo el volcado: anota su versión y avísale al orquestador (no la actualices sin preguntar). Si Docker deja de responder (`docker info` no vuelve en 1 minuto), detén el arnés, no reinicies Docker por tu cuenta y avísale al orquestador.
+
+- [ ] **Step 7: Sin commit**
+
+Los cuatro archivos y `prod/respaldo/` están fuera de git (`.superpowers/` está en `.git/info/exclude`). Comprobar: `git -C /Users/charlycn/Desktop/Proyectos/saskesitashop check-ignore -q .superpowers/scripts/restaurar-respaldo.sh && echo fuera-de-git` → `fuera-de-git`. Cada vez que cambie uno de los 7 orígenes en la rama: commit, `fijar-respaldo.py fijar` y volver a correr el arnés.
+
+---
+
+### Task 13: Runbook del respaldo y la fila de la prueba que corre sola
+
+**Files:**
+- Create: `docs/runbooks/respaldo.md`
+- Modify: `saskesita/tests/README.md` (tabla «Pruebas que corren solas (fase 3)»: una fila al final)
+
+**Interfaces:**
+- Consumes: los nombres exactos de las Tareas 1–12 (workflows, pasos, secretos, salidas 3/4/5, `restaurar-respaldo.sh revisar|restaurar`).
+- Produces: `docs/runbooks/respaldo.md` con las secciones `## Qué se respalda, dónde y cuándo`, `## Cómo te enteras si algo falla`, `## Los secretos`, `## Si «Respaldo diario» sale en rojo`, `## Si «Probar restauración» sale en rojo`, `## Revisar un respaldo en tu Mac`, `## Restaurar de verdad`, `## Después de restaurar`, `## Límites del plan gratis`, `## Riesgos aceptados`, `## Aviso de privacidad` (las cita `restaurar-respaldo.sh` y la matriz, Tarea 14).
+
+- [ ] **Step 1: Escribir la prueba que falla**
+
+En `saskesita/tests/unit/respaldo-workflow.test.ts`, al final:
+
+```ts
+describe("Unit · runbook del respaldo (docs/runbooks/respaldo.md)", () => {
+  const RUNBOOK = leer("docs/runbooks/respaldo.md");
+
+  it("tiene las secciones que citan los scripts y la matriz", () => {
+    for (const s of [
+      "## Qué se respalda, dónde y cuándo",
+      "## Cómo te enteras si algo falla",
+      "## Los secretos",
+      "## Si «Respaldo diario» sale en rojo",
+      "## Si «Probar restauración» sale en rojo",
+      "## Revisar un respaldo en tu Mac",
+      "## Restaurar de verdad",
+      "## Después de restaurar",
+      "## Límites del plan gratis",
+      "## Riesgos aceptados",
+      "## Aviso de privacidad",
+    ]) {
+      expect(RUNBOOK).toContain(s);
+    }
+  });
+
+  it("nombra los seis secretos y no trae ninguna clave", () => {
+    for (const s of ["SUPABASE_DB_URL", "BACKUP_PASS", "PROD_SUPABASE_URL", "PROD_SUPABASE_SERVICE_ROLE_KEY", "RESPALDO_SUPABASE_URL", "RESPALDO_SUPABASE_SERVICE_ROLE_KEY"]) {
+      expect(RUNBOOK).toContain(`\`${s}\``);
+    }
+    expect(RUNBOOK).not.toMatch(/eyJ[A-Za-z0-9_-]{20,}|sb_secret_[A-Za-z0-9]|postgres(ql)?:\/\/[^\s`]*@/);
+  });
+});
+```
+
+- [ ] **Step 2: Correrla y ver que falla**
+
+Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-workflow.test.ts`
+Expected: FAIL: `ENOENT … docs/runbooks/respaldo.md` (las 13 anteriores no llegan a correr porque el `describe` nuevo lee al cargarse; al crear el runbook, pasan las 15).
+
+- [ ] **Step 3: Escribir `docs/runbooks/respaldo.md`**
+
+````markdown
+# Respaldo diario con datos (Parte 3)
+
+Diseño: `docs/superpowers/specs/2026-12-23-buscador-correccion-respaldo-design.md` (Parte 3). Reemplaza a
+`backup-db.yml`, que solo guardaba el esquema (sin datos).
+
+## Qué se respalda, dónde y cuándo
+
+- **Todos los días a las 08:00 UTC** (≈ 2:00 a. m. de la Ciudad de México) corre en GitHub Actions
+  **«Respaldo diario»** (`.github/workflows/respaldo-diario.yml`).
+- Todo va **cifrado** con la contraseña `BACKUP_PASS` (GPG AES256) **antes de salir** del servidor de GitHub, al
+  depósito privado `respaldos` del proyecto de Supabase **«saskesita-respaldos»** (un segundo proyecto gratis,
+  aparte del de la tienda web):
+  - `base/AAAA-MM-DD-HHMM.tar.gz.gpg`: la base completa (roles, esquema, políticas y disparadores de `auth` y
+    `storage`, y datos: también las cuentas de Auth y las filas de Storage) con su inventario (`manifiesto.json`:
+    filas por tabla, `version_esquema` y la lista de archivos con su sha256).
+  - `indices/AAAA-MM-DD-HHMM.json.gpg`: el mismo inventario, aparte.
+  - `archivos/<sha256>.gpg`: cada archivo de los depósitos `comprobantes`, `reembolsos`, `devoluciones` y
+    `productos`, **una sola vez** (si no cambia, no se vuelve a subir).
+- En GitHub **no se guarda ningún dato**: ni artefactos ni caché. Los registros (que son públicos) solo muestran
+  cifras y tamaños.
+- Al final se borra lo de **más de 90 días** (el respaldo más reciente nunca se borra) y los archivos que ya no
+  pide ningún respaldo vigente.
+- **Los lunes a las 11:00 UTC** corre **«Probar restauración»** (`.github/workflows/probar-restauracion.yml`): baja
+  el respaldo más reciente, lo restaura en una Supabase vacía dentro de GitHub, compara filas, `version_esquema`,
+  políticas, disparadores e invariantes, restaura los archivos y los lee de vuelta.
+- Cada corrida hace además una consulta mínima al proyecto de respaldos (el «pulso»): el plan gratis pausa un
+  proyecto que pasa una semana sin uso de su base.
+
+## Cómo te enteras si algo falla
+
+GitHub manda un correo a la cuenta dueña del repositorio cuando una de estas corridas sale en rojo. Abre el
+enlace del correo y mándaselo a Claude. Para correrlas a mano: en GitHub, pestaña **Actions** → elige
+«Respaldo diario» o «Probar restauración» → **Run workflow**.
+
+## Los secretos
+
+En GitHub → **Settings → Secrets and variables → Actions**:
+
+| Secreto | Qué es | Cuidado |
+| --- | --- | --- |
+| `SUPABASE_DB_URL` | La cadena de conexión de la base de la tienda web («Session pooler», con la contraseña) | Si cambias la contraseña de la base, actualízala aquí el mismo día |
+| `BACKUP_PASS` | La contraseña con la que se cifra todo (12 caracteres o más) | **No la cambies.** Los archivos ya guardados se reutilizan; con otra contraseña no se podrían abrir. Si hay que cambiarla, avísale a Claude antes |
+| `PROD_SUPABASE_URL` | La Project URL de la tienda web (`https://<referencia>.supabase.co`) | |
+| `PROD_SUPABASE_SERVICE_ROLE_KEY` | La clave `service_role` de la tienda web (solo lee los cuatro depósitos) | |
+| `RESPALDO_SUPABASE_URL` | La Project URL de «saskesita-respaldos» | Nunca la misma que la de la tienda web (el respaldo se niega) |
+| `RESPALDO_SUPABASE_SERVICE_ROLE_KEY` | La clave `service_role` de «saskesita-respaldos» | |
+
+Guarda `BACKUP_PASS` también en tu gestor de contraseñas: sin ella ningún respaldo se puede abrir.
+
+## Si «Respaldo diario» sale en rojo
+
+Mira qué paso quedó en rojo:
+
+- **Revisar los secretos…**: falta un secreto, `BACKUP_PASS` es corta o las dos Project URL son la misma. El
+  mensaje dice cuál; corrígelo en GitHub y córrelo a mano.
+- **Volcar la base de producción…**: casi siempre es la contraseña de `SUPABASE_DB_URL` (¿cambió?) o un problema
+  de Supabase. Córrelo a mano una vez; si vuelve a fallar, avísale a Claude.
+- **Archivos de los cuatro depósitos…**: si dice que un depósito no existe o que la clave no sirve, revisa
+  `PROD_SUPABASE_SERVICE_ROLE_KEY`. Si solo «algunos archivos no se pudieron bajar», la base sí quedó respaldada
+  y el paso «¿Faltaron archivos?» sale en rojo al final: córrelo a mano; si se repite, avísale a Claude.
+- **Armar y cifrar el paquete…**: «pesa 2 KB o menos» (el volcado salió vacío) o «pasa de 47185920 bytes» (el
+  paquete ya no cabe en el límite de 50 MB por archivo del plan gratis): avísale a Claude.
+- **Subir el paquete…** o **Comprobar lo subido…**: revisa `RESPALDO_SUPABASE_URL` y su clave, y que el proyecto
+  «saskesita-respaldos» no esté pausado (en su página de Supabase sale un botón para reanudarlo).
+- **Limpiar lo de más de 90 días**: si sale el aviso de que ya usa más de 800 MiB de 1 GiB, avísale a Claude.
+
+## Si «Probar restauración» sale en rojo
+
+- **«el respaldo más reciente (…) tiene … horas: más de 36»**: el respaldo diario no está corriendo. Mira la
+  pestaña Actions: si «Respaldo diario» está en rojo, sigue la sección anterior; si dice que está desactivado,
+  actívalo (GitHub apaga los programados de un repositorio público tras 60 días sin actividad).
+- **Restaurar la base…** con **salida 3** («faltan columnas de auth o storage»): la Supabase de prueba es más
+  vieja que la de producción; hay que subir la versión fija de la CLI (3.5.0) en los workflows. Avísale a Claude.
+- **Salida 4** («no cuadra con el inventario»): el respaldo está incompleto o la restauración perdió algo.
+  Avísale a Claude **ese mismo día**.
+- **Salida 5** («Invariantes: …»): la restauración cuadra, pero los datos de la tienda web ya traían un pedido
+  descuadrado. Avísale a Claude con las líneas «Invariantes».
+- **Restaurar los archivos…**: falta un archivo en el respaldo o no se lee igual. Avísale a Claude.
+
+## Revisar un respaldo en tu Mac
+
+Para ver con tus ojos que un respaldo sirve (Docker Desktop abierto):
+
+```bash
+bash /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/restaurar-respaldo.sh revisar
+```
+
+Te pide la Project URL y la clave `service_role` de «saskesita-respaldos» y la contraseña de los respaldos.
+Restaura el más reciente en una Supabase de prueba en tu Mac, imprime cifras, la baja y borra todo lo temporal.
+No toca la tienda web. Para uno anterior agrega su nombre (hora UTC): `… revisar 2026-12-23-0800`.
+
+## Restaurar de verdad
+
+Solo si la base de la tienda web se perdió o se dañó. **Antes, habla con Claude.**
+
+1. Crea un proyecto **nuevo** en Supabase (misma región), sin nada.
+2. Corre:
+
+   ```bash
+   bash /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/restaurar-respaldo.sh restaurar
+   ```
+
+   Pide los datos del proyecto de respaldos, el URI («Session pooler») y la contraseña de la base del proyecto
+   nuevo, su Project URL y su clave `service_role`. Se niega si el destino tiene tablas o si es el proyecto de
+   respaldos. Escribe `RESTAURAR` para seguir. La base va en una sola transacción y luego se suben los archivos.
+3. Haz lo de la sección siguiente.
+
+## Después de restaurar
+
+Lo que el respaldo **no** trae:
+
+- Los secretos del Vault `saskesita_url_avisos` y `saskesita_cron_secret` (los usan los procesos de pg_cron;
+  hasta ponerlos, los avisos automáticos fallan).
+- La configuración de Auth (URL del sitio, redirecciones, correo SMTP y plantillas).
+- Las claves del proyecto nuevo en Vercel (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` y
+  `SUPABASE_SERVICE_ROLE_KEY`) y volver a publicar.
+- Los secretos `SUPABASE_DB_URL`, `PROD_SUPABASE_URL` y `PROD_SUPABASE_SERVICE_ROLE_KEY` de GitHub, con los del
+  proyecto nuevo.
+- El historial de migraciones (`supabase_migrations`): avísale a Claude antes de la próxima migración.
+
+## Límites del plan gratis
+
+- 1 GB de almacenamiento por proyecto y 50 MB por archivo: el paquete de la base se detiene antes de 45 MiB y la
+  limpieza avisa al pasar de 800 MiB.
+- Un proyecto gratis se pausa tras una semana sin uso de su base: el pulso diario lo evita. Si llega un correo de
+  Supabase diciendo que lo va a pausar, avísale a Claude.
+- Cada cuenta tiene 2 proyectos gratis: la tienda web y «saskesita-respaldos».
+
+## Riesgos aceptados
+
+- El respaldo vive con el mismo proveedor (Supabase), en otro proyecto: si se pierde la cuenta, se pierden los
+  dos. Está cifrado, y la contraseña solo la tienes tú y GitHub.
+- Hasta 24 horas de datos se pueden perder (un respaldo al día).
+- Si cambia `BACKUP_PASS` sin avisar, los respaldos viejos ya no se pueden abrir con la nueva.
+
+## Aviso de privacidad
+
+Después de dos semanas en verde de los dos workflows, el Aviso de privacidad puede decir (texto para el abogado):
+«Guardamos copias de seguridad cifradas de la información de la tienda, en un proyecto aparte del mismo
+proveedor; se borran a los 90 días.»
+````
+
+- [ ] **Step 4: Agregar la fila de la prueba que corre sola**
+
+En `saskesita/tests/README.md`, debajo de la última fila de la tabla «Pruebas que corren solas (fase 3)» (la de `PRUEBA_SIMULACION=1 …`), agregar:
+
+```markdown
+| `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts` | El respaldo de punta a punta contra la pila local (Parte 3): vuelca la base (roles, esquema, extras y datos), arma y cifra el paquete, lo sube y lo baja de un depósito de prueba, levanta una Supabase desechable (`scripts/respaldo/pila-temporal.sh`, puertos 54340–54349) y restaura ahí la base en una transacción, la compara con el inventario (filas, `version_esquema`, extras e invariantes) y restaura los archivos. Necesita Docker con lugar para la segunda pila; la baja al terminar |
+```
+
+- [ ] **Step 5: Correr la prueba y ver que pasa**
+
+Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-workflow.test.ts`
+Expected: PASS (15 pruebas).
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add ../docs/runbooks/respaldo.md tests/README.md tests/unit/respaldo-workflow.test.ts
+git commit -m "docs(respaldo): runbook del respaldo diario, la prueba semanal y la restauración
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 14: Matriz R15 y verificación completa
+
+La matriz numera los pasos desde 1 (`verificar-referencias.py` y los `cierre-*.py` usan `ia/FX-14/i+1`): el paso de restaurar es `7/FX-14/2` (índice 1 de la lista; el diseño lo llama «FX-14/1» contando desde 0). Los dos pasos nuevos quedan como `7/FX-14/3` y `7/FX-14/4`.
+
+**Files:**
+- Create: `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz/cierre-parte3-respaldo.py` (fuera de git)
+- Modify: `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/reorganizacion/inventario-flujos-2026-12-16.json` (fuera de git, con el script)
+
+**Interfaces:**
+- Consumes: `aplicar.py` (`resolver(ruta, texto)` → `ruta:línea` de la única línea que declara una prueba y contiene `texto`; `MATRIZ`), los títulos de las pruebas de las Tareas 1–11.
+- Produces: `7/FX-14/2` en `cubierto` (sin `decision`), `7/FX-14/3` y `7/FX-14/4` nuevos en `cubierto`, y `resumen` recontado. `python3 cierre-parte3-respaldo.py [--escribir]`, re-ejecutable.
+
+- [ ] **Step 1: Escribir el script de la matriz**
+
+Crear `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz/cierre-parte3-respaldo.py`:
+
+```python
+#!/usr/bin/env python3
+"""Parte 3 (respaldo con datos): el paso de restaurar de FX-14 queda cubierto y se agregan el respaldo diario
+y la prueba semanal; recuenta el resumen.
+
+Uso: python3 cierre-parte3-respaldo.py [--escribir]. Re-ejecutable: no duplica pasos ni referencias.
+"""
+import json, os, sys
+D = os.path.dirname(os.path.abspath(__file__))
+src = open(os.path.join(D, 'aplicar.py')).read().replace('\nmain()\n', '\n')
+A = {'__file__': os.path.join(D, 'aplicar.py')}; exec(compile(src, 'aplicar', 'exec'), A)
+resolver, MATRIZ = A['resolver'], A['MATRIZ']
+T = 'tests/'
+RI, RP, RW = T + 'unit/respaldo-inventario.test.ts', T + 'unit/respaldo-paquete.test.ts', T + 'unit/respaldo-workflow.test.ts'
+RA, RL = T + 'integracion/respaldar-archivos.test.ts', T + 'integracion/respaldo-limpieza.test.ts'
+RR = T + 'integracion/restaurar-respaldo.test.ts'
+
+RESTAURAR = {
+    'pantalla': '.superpowers/scripts/restaurar-respaldo.sh (revisar y restaurar) y .github/workflows/probar-restauracion.yml',
+    'pruebas': [(RR, 'restaura roles, esquema, extras y datos en la pila temporal'),
+                (RR, 'se niega a restaurar encima de una base con datos'),
+                (RR, 'si el destino no tiene una columna de auth que el respaldo llena'),
+                (RR, 'restaurar sube cada archivo con upsert sobre su fila'),
+                (RR, 'restaurar se detiene si el destino no tiene el depósito'),
+                (RW, 'compara filas, version_esquema, extras e invariantes')],
+    'nota': 'restaurar-respaldo.sh (revisar en una Supabase de prueba en la Mac; restaurar hacia un proyecto nuevo, '
+            'escribiendo RESTAURAR) lo prueba el arnés .superpowers/scripts/pruebas/probar-restaurar-respaldo.sh contra la '
+            'pila local. Lo que no viaja (Vault, Auth, claves, historial de migraciones) está en docs/runbooks/respaldo.md, '
+            '«Después de restaurar».',
+}
+NUEVOS = [
+    {'paso': 'Cada día se respaldan la base con datos y los archivos de comprobantes, reembolsos, devoluciones y productos, '
+             'cifrados, en el proyecto de respaldos, y se borra lo de más de 90 días',
+     'pantalla': '.github/workflows/respaldo-diario.yml',
+     'pruebas': [(RI, 'armar cuenta las filas de cada COPY y no imprime datos'),
+                 (RP, 'arma, cifra y deja solo el paquete, el índice y el inventario'),
+                 (RA, 'la primera corrida crea el depósito privado'),
+                 (RA, 'con el índice anterior solo baja lo cambiado'),
+                 (RA, 'subir-base sube paquete e índice cifrados'),
+                 (RL, 'borra lo de más de 90 días y los archivos que ya no pide'),
+                 (RR, 'vuelca la pila de trabajo: los datos traen storage.objects'),
+                 (RW, 'no guarda nada en GitHub: ni artefactos'),
+                 (RW, 'todo lo que escribe en el proyecto de respaldos pasa por subirAlRespaldo')],
+     'nota': 'En GitHub no queda ningún dato (sin artefactos ni caché). La primera corrida contra producción la lanza la '
+             'dueña (pasos del usuario de la Parte 3).'},
+    {'paso': 'Cada semana se restaura el respaldo más reciente en una Supabase vacía y se compara con su inventario; '
+             'falla si el respaldo tiene más de 36 horas',
+     'pantalla': '.github/workflows/probar-restauracion.yml',
+     'pruebas': [(RA, 'bajar-base: el último o uno por nombre, y falla si el último tiene más de 36 horas'),
+                 (RR, 'la pila temporal queda en 54341/54342'),
+                 (RR, 'restaura roles, esquema, extras y datos en la pila temporal'),
+                 (RW, 'baja el respaldo más reciente y falla si tiene más de 36 horas'),
+                 (RW, 'restaura en una Supabase local desechable con la misma CLI fija')],
+     'nota': 'Si falla, GitHub manda un correo; qué hacer según la salida (3, 4 o 5) está en docs/runbooks/respaldo.md.'},
+]
+
+
+def refs(lista):
+    return [resolver(r, t) for r, t in lista]
+
+
+def main():
+    escribir = '--escribir' in sys.argv
+    m = json.load(open(MATRIZ))
+    area = m['areas'][7]
+    if area['area'] != 'faltantes':
+        raise SystemExit('el área 7 no es «faltantes»')
+    fx = next(f for f in area['flujos'] if f['id'] == 'FX-14')
+    p = fx['pasos'][1]
+    if not p['paso'].startswith('Hay que restaurar la base y los comprobantes'):
+        raise SystemExit('FX-14 índice 1 no es el paso de restaurar: ' + p['paso'][:80])
+    p.update({'pantalla': RESTAURAR['pantalla'], 'estado': 'cubierto', 'pruebas': refs(RESTAURAR['pruebas']),
+              'falta': '', 'nota': RESTAURAR['nota']})
+    p.pop('decision', None)
+    for n in NUEVOS:
+        datos = {'paso': n['paso'], 'pantalla': n['pantalla'], 'estado': 'cubierto', 'pruebas': refs(n['pruebas']),
+                 'falta': '', 'nota': n['nota']}
+        hay = next((q for q in fx['pasos'] if q['paso'] == n['paso']), None)
+        if hay is None:
+            fx['pasos'].append(datos)
+        else:
+            hay.clear(); hay.update(datos)
+    c = {'cubierto': 0, 'parcial': 0, 'sin_prueba': 0}
+    total = 0
+    for a in m['areas']:
+        for f in a['flujos']:
+            for q in f['pasos']:
+                c[q['estado']] += 1; total += 1
+    m['resumen'] = {'pasos': total, 'cubiertos': c['cubierto'], 'parciales': c['parcial'], 'sin_prueba': c['sin_prueba']}
+    print(f"FX-14: {len(fx['pasos'])} pasos; resumen {m['resumen']}")
+    if escribir:
+        json.dump(m, open(MATRIZ, 'w'), ensure_ascii=False, indent=2)
+        print('Matriz escrita.')
+
+
+main()
+```
+
+- [ ] **Step 2: Ver qué cambiaría y escribirlo**
+
+Run:
+
+```bash
+python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz/cierre-parte3-respaldo.py
+python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz/cierre-parte3-respaldo.py --escribir
+python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz/cierre-parte3-respaldo.py --escribir
+python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz/verificar-referencias.py; echo "salida $?"
+```
+
+Expected: la primera imprime `FX-14: 4 pasos; resumen {…}` sin escribir; la segunda y la tercera, lo mismo y `Matriz escrita.` (la tercera no duplica: sigue en 4 pasos). Si antes el resumen era `{'pasos': 776, 'cubiertos': 751, 'parciales': 15, 'sin_prueba': 10}`, queda `{'pasos': 778, 'cubiertos': 754, 'parciales': 15, 'sin_prueba': 9}`. `verificar-referencias.py` termina con `salida 0`. Si `resolver` dice `DECISIÓN sin línea única`, el título de esa prueba cambió al implementarla: usa en el script un pedazo del título real que sea único (no cambies la prueba para que cuadre).
+
+- [ ] **Step 3: Verificación completa (desde `saskesita/` del worktree fase7a)**
+
+```bash
+npx tsc --noEmit
+npm run lint
+npm run test:ci
+npx vitest run --project integracion --retry=0 tests/integracion/respaldar-archivos.test.ts tests/integracion/respaldo-limpieza.test.ts
+PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts
+python3 -c "import sys, yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]; print('yaml ok')" ../.github/workflows/respaldo-diario.yml ../.github/workflows/probar-restauracion.yml
+bash -n ../scripts/respaldo/armar-paquete.sh ../scripts/respaldo/volcar-base.sh ../scripts/respaldo/restaurar-base.sh ../scripts/respaldo/pila-temporal.sh && echo "bash ok"
+python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/fijar-respaldo.py revisar
+bash /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/pruebas/probar-restaurar-respaldo.sh
+git -C .. grep -nE 'eyJ[A-Za-z0-9_-]{20,}|sb_secret_[A-Za-z0-9]{8,}|hnhregqfoosabkworvgt' -- scripts/respaldo scripts/respaldar-archivos.mjs .github/workflows/respaldo-diario.yml .github/workflows/probar-restauracion.yml docs/runbooks/respaldo.md saskesita/tests/unit/respaldo-*.test.ts saskesita/tests/integracion/respaldar-archivos.test.ts saskesita/tests/integracion/respaldo-limpieza.test.ts saskesita/tests/integracion/restaurar-respaldo.test.ts; echo "grep $?"
+```
+
+Expected: `tsc` y `lint` sin errores; `test:ci` en verde (incluye `respaldo-inventario`, `respaldo-paquete` y `respaldo-workflow`, 15 pruebas esta última, y `pruebas-sin-produccion`); las dos de integración en verde (10 + 3 pruebas); la de restauración en verde (10 pruebas); `yaml ok`; `bash ok`; `Copias y huellas iguales a la rama.`; el arnés `Resultado: N de N bien.`; y el `git grep` sin coincidencias (`grep 1`). La de restauración y el arnés levantan la pila temporal: córrelos uno después del otro, nunca a la vez (los dos usan 54341/54342).
+
+- [ ] **Step 4: Sin commit**
+
+La matriz y su script están fuera de git. Si en el paso 3 algo falló y se corrigió, el arreglo va en su propio commit con `git add <rutas explícitas>` y se repite el paso 3 completo.
+
+---
+
+### Task 15: Lo que hace el usuario (el orquestador se lo pasa en el chat, por tandas)
+
+Nada de esto lo hace Claude: son los pasos con cuentas del usuario. El orquestador copia el texto de cada tanda en el chat tal cual (sin documentos de guía) y espera la respuesta antes de la siguiente. No hay commit.
+
+**Files:** ninguno.
+
+**Interfaces:**
+- Consumes: la rama `feat/panel-y-respaldo` en un PR (la tanda 3 va después de que el usuario fusione ese PR; Claude nunca fusiona) y, antes, el PR #120 `chore/dependencias` fusionado o el conflicto de `backup-db.yml` resuelto (ver «Notas para quien ejecuta»).
+- Produces: el proyecto «saskesita-respaldos», los 4 secretos nuevos, `BACKUP_PASS` confirmada y las dos primeras corridas en verde (o el enlace de la que salió en rojo).
+
+- [ ] **Step 1: Tanda 1 · crear el proyecto de respaldos**
+
+> 1. Abre https://supabase.com/dashboard/projects y pulsa **New project**.
+> 2. Organización: la misma de la tienda web. Nombre: `saskesita-respaldos`. Contraseña de la base: pulsa **Generate a password** y guárdala en tu gestor de contraseñas (no se pone en GitHub). Región: la misma de la tienda web (la ves en https://supabase.com/dashboard/project/hnhregqfoosabkworvgt/settings/general, en «Region»). Plan: **Free**.
+> 3. Pulsa **Create new project** y espera a que diga que está listo (un par de minutos).
+> 4. Si Supabase dice que ya tienes 2 proyectos gratis activos, **detente** y avísame: no pauses ni borres nada.
+> 5. Cuando esté listo, avísame con un «listo».
+
+- [ ] **Step 2: Tanda 2 · los secretos de GitHub**
+
+> 1. En el proyecto nuevo, la **Project URL** es `https://<referencia>.supabase.co`: la referencia es lo que sigue a `/project/` en la dirección del navegador. Anótala aparte (no me la mandes).
+> 2. Su clave: Project Settings → **API Keys** → pestaña **Legacy API Keys** → `service_role` → **Reveal** → copiar.
+> 3. Abre https://github.com/mastercobbi0702/Saskesita-shop/settings/secrets/actions y, con **New repository secret**, crea estos 4 (nombre exacto, valor pegado, **Add secret**):
+>    - `PROD_SUPABASE_URL` = `https://hnhregqfoosabkworvgt.supabase.co`
+>    - `PROD_SUPABASE_SERVICE_ROLE_KEY` = la clave `service_role` de la tienda web, de https://supabase.com/dashboard/project/hnhregqfoosabkworvgt/settings/api-keys (pestaña **Legacy API Keys**, **Reveal**, copiar)
+>    - `RESPALDO_SUPABASE_URL` = la Project URL de `saskesita-respaldos`
+>    - `RESPALDO_SUPABASE_SERVICE_ROLE_KEY` = la clave `service_role` de `saskesita-respaldos`
+> 4. En esa misma página confirma que ya están `BACKUP_PASS` y `SUPABASE_DB_URL` (no los toques).
+> 5. ¿Tienes guardada en tu gestor de contraseñas la contraseña que pusiste en `BACKUP_PASS`? GitHub no deja volver a verla, y sin ella ningún respaldo se puede abrir. Si **no** la tienes: inventa una nueva de 12 caracteres o más, guárdala en tu gestor y ponla en `BACKUP_PASS` con el lápiz (**Update secret**). Hoy todavía no hay respaldos con datos, así que cambiarla ahora no rompe nada; después ya no se cambia.
+> 6. Avísame «listo» y si tuviste que cambiar `BACKUP_PASS` (sin decirme cuál es).
+
+- [ ] **Step 3: Tanda 3 · las dos primeras corridas (después de fusionar el PR)**
+
+> 1. Abre https://github.com/mastercobbi0702/Saskesita-shop/actions/workflows/respaldo-diario.yml, pulsa **Run workflow** y otra vez **Run workflow** (rama `main`).
+> 2. Espera a que termine (unos 5 a 10 minutos) y dime si salió en verde o en rojo; si salió en rojo, mándame el enlace de la corrida.
+> 3. Ya en verde, haz lo mismo en https://github.com/mastercobbi0702/Saskesita-shop/actions/workflows/probar-restauracion.yml (tarda unos 10 a 15 minutos) y dime cómo salió.
+> 4. Para que te llegue el correo si un día falla: abre https://github.com/settings/notifications, busca **Actions** y deja marcado **Email** con **Only notify for failed workflows**.
+
+- [ ] **Step 4: Tanda 4 (opcional) · revisar un respaldo en tu Mac**
+
+> Con Docker Desktop abierto, pega en la Terminal:
+>
+> ```bash
+> bash /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/restaurar-respaldo.sh revisar
+> ```
+>
+> Te pide la Project URL y la clave `service_role` de `saskesita-respaldos` y la contraseña de los respaldos. Al final debe decir «El respaldo … se restauró completo en una Supabase de prueba y cuadra con su inventario». Mándame las últimas 15 líneas.
+
+---
+
+## Textos para el abogado
+
+Esta parte no cambia ningún texto que vea la clienta en la tienda web. Queda pendiente, para cuando «Probar restauración» salga en verde dos semanas seguidas (Etapa B, `pendientes_aviso_privacidad(p_respaldo_con_datos)` de la 0050):
+
+1. Aviso de privacidad, punto de copias de seguridad: «Guardamos copias de seguridad cifradas de la información de la tienda, en un proyecto aparte del mismo proveedor; se borran a los 90 días.»
+
+Los mensajes de `restaurar-respaldo.sh` y del runbook son para la dueña, no para la clienta.
+
+## Revisión propia
+
+**Cobertura del diseño (Parte 3):**
+
+| Diseño | Tarea |
+|---|---|
+| Destino: segundo proyecto gratis «saskesita-respaldos», depósito privado `respaldos`, cifrado en el runner | 3 (`asegurarDeposito`, `subirAlRespaldo`), 10, 15 |
+| Nada en GitHub; registros solo con cifras | 10, 11 (sin artefactos, caché ni `set -x`; `::add-mask::`), pruebas de la 10 y la 11 |
+| Seis secretos | 10, 11, 13, 15 |
+| Diario + `workflow_dispatch`, `contents: read`, concurrencia, CLI 3.5.0 con `--remote` | 7, 10 |
+| Base: roles, esquema, datos `--data-only --use-copy`; falla con 2 KB o menos | 7, 2 |
+| Inventario: fecha, `version_esquema`, filas por `COPY`, archivos | 1 |
+| Archivos de los cuatro depósitos con sha256; solo sube lo nuevo; `archivos/<sha256>.gpg` | 3, 4 |
+| Paquete `base/AAAA-MM-DD-HHMM.tar.gz.gpg`; tope de 45 MiB; índice aparte en `indices/` | 2, 4 |
+| Comprobación: bajar, descifrar, listar el tar; cada sha256 en `archivos/` | 3 (`comprobar`), 10 |
+| Limpieza a los 90 días por índices | 5, 10 |
+| Que el proyecto gratis no se pause (verificado en la documentación) | 4 (paso de lectura y `pulso`), 10 |
+| Primera corrida crea el depósito privado | 3 |
+| Prueba semanal: más de 36 h falla; misma CLI; roles, esquema y datos en `replica`; filas, `version_esquema`, invariantes vacías; archivos con `upsert` y lectura | 4, 6, 8, 9, 11 |
+| `restaurar-respaldo.sh` bash 3.2, `revisar` (por omisión) y `restaurar` (URI, service role y frase sin eco; `RESTAURAR`), `lib-prod.sh`, probado solo en local | 12 |
+| `respaldo-workflow.test.ts` reescrita (sin `upload-artifact`, `.gpg`, cuatro depósitos, 90 días, CLI fija, 36 h) | 10, 11 |
+| Integración local de `respaldar-archivos.mjs` (solo lo nuevo, descifra igual, la limpieza respeta índices) | 3, 4, 5 |
+| Restauración en un destino desechable en otro puerto, nunca los de otros proyectos | 6, 8, 9, 12 |
+| Runbook `docs/runbooks/respaldo.md` | 13 |
+| Aviso de privacidad tras dos semanas en verde (texto para el abogado) | 13, «Textos para el abogado» |
+| Pasos del usuario | 15 |
+| Matriz FX-14 | 14 |
+
+**Desvíos del diseño (con su razón):**
+- `version_esquema` se lee de `schema.sql`, no de `data.sql`: es una función (`select 36`), no una fila.
+- Se agrega `extras.sql` (políticas de `storage.objects` y el disparador `trg_crear_cliente` de `auth.users`): el volcado de esquema no trae `auth` ni `storage` y la guía de Supabase dice recrearlos aparte.
+- El volcado de datos excluye además `cron.job_run_details`, `net._http_response` y `net.http_request_queue` (bitácoras y la cola de `pg_net`, que puede traer la clave del cron).
+- El destino de las pruebas de restauración no es un Postgres suelto sino una Supabase local desechable (project_id `saskesita-restaurar`, 54340–54349): la restauración necesita los esquemas `auth` y `storage` y la API de Storage para subir los archivos.
+- Los archivos se bajan con un caché por huella (`eTag|size|updated_at`) del índice anterior para no bajar de producción, cada día, lo que no cambió.
+- Si algunos archivos no se pudieron bajar, la base igual se sube y el workflow sale en rojo al final (`ARCHIVOS_INCOMPLETOS`).
+- `restaurar` no pausa pg_cron (la tienda restaurada debe seguir sus procesos); `revisar` y la prueba semanal sí (`--pausar-cron`).
+- `scripts/respaldar-comprobantes.mjs` no se borra: `lib-prod.sh` y las copias fijadas de `prod/0036` y `prod/0037` lo usan.
+
+**Marcadores:** revisado: ningún «TBD», «TODO», «similar a la tarea N» ni prueba sin código. Las URLs con `<referencia>` de la Tarea 15 y del runbook son instrucciones para el usuario (la referencia la ve en su navegador), no huecos del plan.
+
+**Nombres:** `subirAlRespaldo`, `asegurarDeposito`, `DEPOSITO`/`RESPALDO_DEPOSITO`, `RESTAURAR_URL`/`RESTAURAR_KEY`, `pila.env`, `paquete.tar.gz.gpg`, `nombre.txt`, `manifiesto.json`, `archivos.json`, salidas 3/4/5 y los textos `Filas por tabla: … iguales al inventario.`, `Archivos: …`, `Pulso: …` se usan igual en las Tareas 1–14. El orden de salida de `restaurar-base.sh` (Tarea 8) es `Datos: quité…` y luego `Columnas: …`.
+
+## Notas para quien ejecuta
+
+- **PR #120 (`chore/dependencias`) primero.** Este plan usa `actions/checkout@v7`, `actions/setup-node@v7` y `supabase/setup-cli@v3` (las de #120). Si #120 se fusiona antes, al actualizar esta rama habrá un conflicto «modify/delete» en `.github/workflows/backup-db.yml`: se resuelve **borrándolo** (`git rm .github/workflows/backup-db.yml`). Si esta rama se fusionara antes que #120, `pruebas-bd.yml` seguiría con `setup-cli@v1` (no se toca aquí para no chocar con #120).
+- **No se editan** las menciones viejas a `backup-db.yml` en `docs/runbooks/antes-de-encender.md` (≈ línea 2367), `docs/runbooks/0036-pedido-confiable.md` (≈ líneas 33–35) ni el comentario de `pruebas-bd.yml` (≈ línea 75): hay pruebas que leen esos runbooks y #120 toca `pruebas-bd.yml`. Quedan como pendiente menor para después de fusionar.
+- **El worktree `fase7a` estaba en `test/huecos-e2e`** cuando se escribió este plan: antes de la Tarea 1, `git -C /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a status` y cambiar a `feat/panel-y-respaldo` solo si no hay cambios sin commit (si los hay, avisar al orquestador).
+- **Docker:** al escribir el plan, un `supabase db dump` de solo lectura contra la pila local no terminó y Docker Desktop dejó de responder. Antes de las Tareas 6–9 y 12 revisa `docker info` (si no vuelve en un minuto, avisa al orquestador; no reinicies Docker por tu cuenta: hay otra pila, mushimushi2). Si un comando de Docker o de la CLI pasa de 10 minutos, detenlo y avisa.
+- **Pila temporal:** solo una a la vez (54341/54342 fijos). Nunca `supabase stop --all`; para bajarla, `bash ../scripts/respaldo/pila-temporal.sh bajar <su carpeta>` o, si se borró la carpeta, `supabase stop --project-id saskesita-restaurar --no-backup`.
+- **Copias fijadas:** cada vez que cambie en la rama uno de los 7 archivos que usa `restaurar-respaldo.sh` (`respaldar-archivos.mjs`, `inventario.mjs`, `restaurar-base.sh`, `consulta-extras.sql`, `pila-temporal.sh`, `pila-restaurar.toml`, `invariantes_pedido_confiable.sql`): commit, `python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/fijar-respaldo.py fijar` y volver a correr el arnés.
+- **Riesgos que solo se ven en producción:** (1) si GoTrue o Storage de producción tienen columnas que la CLI 3.5.0 no crea, la prueba semanal sale con la salida 3: hay que subir la versión fija de la CLI en los dos workflows (y en `pruebas-bd.yml`); (2) si las invariantes de producción no salen vacías, la prueba semanal sale con la salida 5 aunque la restauración esté bien; (3) GitHub desactiva los workflows programados de un repositorio público tras 60 días sin actividad (el runbook lo dice); (4) el usuario puede no tener lugar para un segundo proyecto gratis (la Tarea 15 lo detiene).
+- **Claude nunca** usa las claves del proyecto de respaldos ni de producción, nunca corre `restaurar-respaldo.sh` sin `DESTINO=local` y nunca lanza los workflows: eso es la Tarea 15, del usuario.
