@@ -104,15 +104,24 @@ describe.skipIf(!credencialesPresentes())("Integración · suscribirBoletinActio
     await expect(bajaBoletinAction(f)).rejects.toThrow(`REDIRECT:/boletin/baja/${token}?hecho=1`);
   });
 
-  it("bajaBoletinAction con otro origen no borra la fila", async () => {
-    const correo = `${MARCA}-baja-origen@saskesita.test`;
+  // H3 · FX-09/4: antes de borrar, la baja revisa que la petición venga de la propia tienda web
+  // (exigirMismoOrigen). Un sitio ajeno, o una petición hecha a mano sin Origin, no da de baja a
+  // nadie aunque traiga el token bueno.
+  it.each([
+    { caso: "de otro sitio", nombre: "otro-sitio", origen: "https://otro.example" },
+    { caso: "del mismo host en otro puerto", nombre: "otro-puerto", origen: "http://localhost:4000" },
+    { caso: "«null» (un iframe aislado)", nombre: "nulo", origen: "null" },
+    { caso: "ausente (una petición hecha a mano)", nombre: "sin-origin", origen: null },
+  ])("bajaBoletinAction con el Origin $caso: ORIGEN_INVALIDO, no redirige y la fila sigue", async ({ nombre, origen }) => {
+    const correo = `${MARCA}-baja-origen-${nombre}@saskesita.test`;
     expect(await suscribirBoletinAction({}, datos(correo))).toEqual({ ok: true });
     const [{ baja_token: token }] = (await filas(correo)) as { baja_token: string }[];
     reiniciar();
-    estado.cabeceras.set("origin", "https://otro.example");
+    if (origen === null) estado.cabeceras.delete("origin");
+    else estado.cabeceras.set("origin", origen);
     const f = new FormData();
     f.set("token", token);
-    await expect(bajaBoletinAction(f)).rejects.not.toThrow(/REDIRECT/);
+    await expect(bajaBoletinAction(f)).rejects.toThrow("ORIGEN_INVALIDO");
     expect(await filas(correo)).toHaveLength(1);
   });
 

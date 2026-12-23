@@ -55,6 +55,7 @@ Si no hay credenciales, esas suites se **saltan** de forma elegante (el CI rápi
 - `checkout.ts` — `marcarCasillasLegales(page)`: con la tienda encendida marca las casillas de términos, privacidad y pena de preventa antes de «Confirmar»; con la tienda apagada comprueba que no aparecen.
 - `suite-encendida.ts` — `encenderSuite()` / `apagarSuite()` del globalSetup y globalTeardown de la pasada con `TIENDA_ENCENDIDA=1`, y el respaldo y la restauración que comparte con el ensayo de 3k.
 - `axe.ts` — `axeDePagina(page, titulo)`: axe de toda la página después de esperar el `<title>` exacto del estado. Úsalo cuando axe corre tras una acción o una navegación del lado del cliente: Next pinta el cuerpo nuevo un instante antes que el `<title>` y, en ese hueco, axe reporta «document-title» (H1).
+- `origen-accion.ts` — `accionConOrigen(page, origen, disparar)`: reenvía el POST real de una acción del servidor (su cuerpo y su `next-action`) con otro `Origin`, o sin él (`null`), y devuelve el estado HTTP con que respondió el servidor. Sirve para probar de punta a punta la barrera `exigirMismoOrigen`: con otro `Origin` la petición ya la detiene Next; sin `Origin`, Next la deja pasar y solo la acción la detiene (H3).
 
 ## Añadir pruebas
 
