@@ -18,8 +18,8 @@
  * (contexto nuevo, sin cookies). La clienta llega a /cuenta, la
  * administradora a /panel y la recuperación a /restablecer; el mismo enlace
  * no sirve dos veces. El correo real se lee de Mailpit. La cuenta de Google
- * muestra «Conectado con Google». El botón real de Google no se puede pulsar
- * en local (no hay proveedor): queda fuera.
+ * muestra «Conectado con Google». El botón de Google con el regreso por un
+ * code PKCE válido se prueba en auth-callback-pkce.dinero.spec.ts (H7).
  *
  * T10 (F4/6, F9/3, PANT-AUTH/6): el camino feliz de la recuperación. Con
  * sesión abierta en dos aparatos, la clienta cambia la contraseña desde el
