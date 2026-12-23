@@ -3045,6 +3045,8 @@ Todo lo de esta tarea vive fuera de git, en `/Users/charlycn/Desktop/Proyectos/s
 - Consumes: `lib-prod.sh` y `lib-cadena.sh` (subcomandos `respaldo`, `previas`, `aplicar`, `verificar`, `reversa`, `estado`); `aplicar-0051.sh` y `.superpowers/prod/0051/` de la Parte 1, con la misma forma que `aplicar-0050.sh` (`ID`, `ANTERIOR="0050"`, marcas `0051-…`); la §0052 del runbook (Tarea 3); la migración y la reversa ya en commits (Tareas 1 y 2).
 - Produces: `aplicar-0052.sh` (`ID="0052"`, `ANTERIOR="0051"`, `SIGUIENTE=""`, rama `feat/panel-y-respaldo`, marca de publicada `mejoras-panel-publicada`), que usa `mejoras-panel.sh` (Tarea 12); en `lib-cadena.sh`, las variables `RAMA_CADENA` y `PUBLICADA_CADENA` (con los valores de antes por omisión).
 
+> **Cruce con la Parte 1 (revisión del orquestador, 2026-12-23):** la Tarea 13 de la Parte 1 ya aplica en `lib-cadena.sh` este mismo texto (`RAMA_CADENA`, `PUBLICADA_CADENA`, `PUBLICADA_MARCA`, el `retirar_marca "$PUBLICADA_MARCA"` y la línea del encabezado) y, en `fijar.mjs`, `RAMA_DE`, la `"0051"` en el ciclo y la línea de `ORIGEN.txt`; y deja en `aplicar-0051.sh` las líneas `RAMA_CADENA`/`PUBLICADA_CADENA`. Por eso, si el `grep` del Paso 1 ya las encuentra: **saltar el Paso 2**; en el **Paso 3** solo cambiar `SIGUIENTE=""` por `SIGUIENTE="0052"` (y el comentario); en el **Paso 6** solo agregar `"0052"` al ciclo de `fijar.mjs`. Si alguna falta, aplicarla como dicen esos pasos. Las cifras exactas de la matriz (`resumen`) pueden haber cambiado por el workflow de huecos: lo que se comprueba es la diferencia (+pasos, +cubiertos), no el número absoluto.
+
 - [ ] **Paso 1: lo que tiene que estar antes (Parte 1) y cómo está hoy**
 
 ```bash
