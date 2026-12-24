@@ -21,6 +21,8 @@ const DIARIO = activo(leer(".github/workflows/respaldo-diario.yml"));
 const SCRIPT = leer("scripts/respaldar-archivos.mjs");
 const VOLCAR = leer("scripts/respaldo/volcar-base.sh");
 const LOCK = JSON.parse(leer("saskesita/package-lock.json"));
+const PROBAR = activo(leer(".github/workflows/probar-restauracion.yml"));
+const RESTAURAR_BASE = leer("scripts/respaldo/restaurar-base.sh");
 
 describe("Unit · respaldo diario (respaldo-diario.yml)", () => {
   it("reemplaza a backup-db.yml: corre a diario y a mano, solo lee el código y una corrida a la vez", () => {
@@ -96,5 +98,54 @@ describe("Unit · respaldo diario (respaldo-diario.yml)", () => {
 
   it("el pulso solo avisa si falla (no tumba el respaldo)", () => {
     expect(DIARIO).toContain('respaldar-archivos.mjs" pulso || echo "::warning::');
+  });
+});
+
+describe("Unit · prueba semanal de restauración (probar-restauracion.yml)", () => {
+  it("corre una vez por semana y a mano, solo lee el código y no guarda nada en GitHub", () => {
+    const cron = /- cron: "([^"]+)"/.exec(PROBAR)?.[1] ?? "";
+    const [, , diaDelMes, mes, diaDeLaSemana] = cron.split(" ");
+    expect(diaDelMes).toBe("*");
+    expect(mes).toBe("*");
+    expect(diaDeLaSemana).toMatch(/^[0-6]$/);
+    expect(PROBAR).toContain("workflow_dispatch:");
+    expect(PROBAR).toMatch(/permissions:\s*\n\s*contents: read/);
+    expect(PROBAR).not.toContain("upload-artifact");
+    expect(PROBAR).not.toContain("actions/cache");
+    expect(PROBAR).not.toMatch(/set -x|set -o xtrace/);
+  });
+
+  it("baja el respaldo más reciente y falla si tiene más de 36 horas", () => {
+    expect(PROBAR).toContain('respaldar-archivos.mjs" bajar-base ultimo "$TRABAJO/paquete" --max-horas 36');
+  });
+
+  it("restaura en una Supabase local desechable con la misma CLI fija", () => {
+    expect(PROBAR).toMatch(/uses: supabase\/setup-cli@v3\s*\n\s*with:\s*\n\s*version: 3\.5\.0/);
+    expect(PROBAR).toContain('bash scripts/respaldo/pila-temporal.sh levantar "$TRABAJO/pila"');
+    expect(PROBAR).toContain("bash scripts/respaldo/pila-temporal.sh bajar");
+    expect(PROBAR).toContain('bash scripts/respaldo/restaurar-base.sh "$TRABAJO/base" --pausar-cron');
+    expect(PROBAR).toContain('respaldar-archivos.mjs" restaurar "$TRABAJO/base/manifiesto.json"');
+  });
+
+  it("compara filas, version_esquema, extras e invariantes, con los datos en replica y en una transacción", () => {
+    expect(RESTAURAR_BASE).toContain("saskesita/supabase/snippets/invariantes_pedido_confiable.sql");
+    expect(RESTAURAR_BASE).toContain("set session_replication_role = replica");
+    expect(RESTAURAR_BASE).toContain("--single-transaction");
+    expect(RESTAURAR_BASE).toContain('"$INVENTARIO" comparar');
+    expect(RESTAURAR_BASE).toContain("select public.version_esquema()");
+    // Un error en los datos sale solo con su SQLSTATE: nunca el renglón (los registros son públicos).
+    expect(RESTAURAR_BASE).toContain("\\set VERBOSITY sqlstate");
+    expect(RESTAURAR_BASE).toContain("\\set SHOW_CONTEXT never");
+  });
+
+  it("pausa las tareas de pg_cron restauradas antes de que corran y reporta cuántas", () => {
+    // Dentro de la misma transacción: ninguna tarea restaurada llega a estar activa en el runner.
+    expect(RESTAURAR_BASE).toContain("perform cron.alter_job(j.jobid, active := false) from cron.job j;");
+    expect(RESTAURAR_BASE).toContain('node "$INVENTARIO" cron "$DIR/manifiesto.json"');
+    expect(PROBAR).toContain('bash scripts/respaldo/restaurar-base.sh "$TRABAJO/base" --pausar-cron | tee "$TRABAJO/base.log"');
+    expect(PROBAR).toContain(`grep '^pg_cron: ' "$TRABAJO/base.log" >>"$GITHUB_STEP_SUMMARY"`);
+    // Siempre con --pausar-cron: sin él, restaurar-base.sh vuelve a activar las tareas después de comparar (Enmienda R2).
+    expect(PROBAR.match(/restaurar-base\.sh[^\n]*/g)).toEqual(['restaurar-base.sh "$TRABAJO/base" --pausar-cron | tee "$TRABAJO/base.log"']);
+    expect(RESTAURAR_BASE).toContain('node "$INVENTARIO" activar "$DIR/manifiesto.json"');
   });
 });
