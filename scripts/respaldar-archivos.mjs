@@ -324,6 +324,51 @@ async function pulso() {
   console.log("Pulso: el proyecto de respaldos respondió (cuenta como uso de su base).");
 }
 
+async function limpiar(...args) {
+  const i = args.indexOf("--dias");
+  const dias = i >= 0 ? Number(args[i + 1]) : 90;
+  if (!(dias >= 1)) throw new Falla("--dias necesita un número de días");
+  exigir("BACKUP_PASS");
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  const corte = ahora() - dias * 86_400_000;
+  const nombreDe = (n) => n.replace(/\.(tar\.gz|json)\.gpg$/, "");
+  const base = await listarCarpeta(respaldo, "base");
+  const indices = await listarCarpeta(respaldo, "indices");
+  const todos = [...new Set([...base.keys(), ...indices.keys()].map(nombreDe).filter((n) => NOMBRE.test(n)))].sort();
+  const masNuevo = todos.at(-1);
+  const viejos = new Set(todos.filter((n) => n !== masNuevo && fechaDeNombre(n) < corte));
+  // Antes de borrar nada se leen TODOS los índices vigentes: si uno no abre, no se borra nada.
+  const vigentes = [...indices.keys()].filter((n) => NOMBRE.test(nombreDe(n)) && !viejos.has(nombreDe(n)));
+  const pedidos = new Set();
+  for (const n of vigentes) {
+    for (const a of Object.values((await leerIndice(respaldo, n))?.archivos ?? {})) pedidos.add(`${a.sha256}.gpg`);
+  }
+  const archivosHay = await listarCarpeta(respaldo, "archivos");
+  const borrarArchivos = vigentes.length ? [...archivosHay.keys()].filter((n) => !pedidos.has(n)) : [];
+  const borrarBase = [...base.keys()].filter((n) => viejos.has(nombreDe(n)));
+  const borrarIndices = [...indices.keys()].filter((n) => viejos.has(nombreDe(n)));
+  const rutas = [
+    ...borrarBase.map((n) => `base/${n}`),
+    ...borrarIndices.map((n) => `indices/${n}`),
+    ...borrarArchivos.map((n) => `archivos/${n}`),
+  ];
+  for (let j = 0; j < rutas.length; j += 100) {
+    const { error } = await respaldo.storage.from(DEPOSITO).remove(rutas.slice(j, j + 100));
+    if (error) throw new Falla(`no pude borrar en el respaldo (${error.message})`);
+  }
+  const suma = (mapa, quitar) => [...mapa].filter(([n]) => !quitar.includes(n)).reduce((a, [, b]) => a + b, 0);
+  const total = suma(base, borrarBase) + suma(indices, borrarIndices) + suma(archivosHay, borrarArchivos);
+  console.log(
+    `Limpieza: borré ${borrarBase.length} paquetes y ${borrarIndices.length} índices de más de ${dias} días, ` +
+      `y ${borrarArchivos.length} archivos que ya no pide ningún índice. ` +
+      `Quedan ${base.size - borrarBase.length} paquetes, ${archivosHay.size - borrarArchivos.length} archivos y ${total} bytes.`,
+  );
+  if (total > 800 * 1024 * 1024) {
+    const prefijo = process.env.GITHUB_ACTIONS === "true" ? "::warning::" : "AVISO: ";
+    console.log(`${prefijo}el proyecto de respaldos ya usa ${Math.round(total / 1048576)} MiB de 1 GiB del plan gratis. Avísale a Claude.`);
+  }
+}
+
 // ── Órdenes disponibles ──
 const ORDENES = {
   archivos,
@@ -331,6 +376,7 @@ const ORDENES = {
   "subir-base": subirBase,
   "bajar-base": bajarBase,
   pulso,
+  limpiar,
 };
 
 const [orden, ...args] = process.argv.slice(2);
