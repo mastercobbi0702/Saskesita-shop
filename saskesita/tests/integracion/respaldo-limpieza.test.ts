@@ -17,6 +17,8 @@ const SCRIPT = fileURLToPath(new URL("../../../scripts/respaldar-archivos.mjs", 
 const FRASE = "frase-de-prueba-no-es-secreta";
 const PATH = `${dirname(process.execPath)}:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH}`;
 const DEP = `respaldos-${MARCA}-l`;
+/** Un segundo depósito, sin ningún índice. */
+const DEP2 = `respaldos-${MARCA}-l2`;
 const [X, Y, Z, W, V] = ["a", "b", "c", "d", "e"].map((c) => c.repeat(64));
 
 function cifrar(texto: string): Buffer {
@@ -35,18 +37,18 @@ const indice = (...shas: string[]) =>
 describe.skipIf(!credencialesPresentes())("respaldar-archivos.mjs limpiar (90 días)", () => {
   let trabajo = "";
 
-  async function subir(ruta: string, buf: Buffer) {
-    const { error } = await admin().storage.from(DEP).upload(ruta, buf, { contentType: "application/octet-stream", upsert: true });
+  async function subir(ruta: string, buf: Buffer, dep = DEP) {
+    const { error } = await admin().storage.from(dep).upload(ruta, buf, { contentType: "application/octet-stream", upsert: true });
     if (error) throw new Error(`${ruta}: ${error.message}`);
   }
-  async function hay(carpeta: string): Promise<string[]> {
-    const { data, error } = await admin().storage.from(DEP).list(carpeta, { limit: 1000 });
+  async function hay(carpeta: string, dep = DEP): Promise<string[]> {
+    const { data, error } = await admin().storage.from(dep).list(carpeta, { limit: 1000 });
     if (error) throw new Error(error.message);
     return (data ?? []).filter((e) => e.id !== null).map((e) => e.name).sort();
   }
-  function limpiar(ahora: string) {
+  function limpiar(ahora: string, dep = DEP) {
     return spawnSync(process.execPath, [join(trabajo, "respaldar-archivos.mjs"), "limpiar", "--dias", "90"], {
-      env: { ...process.env, PATH, RESPALDO_URL: entorno.url, RESPALDO_KEY: entorno.serviceKey, RESPALDO_DEPOSITO: DEP, BACKUP_PASS: FRASE, AHORA: ahora },
+      env: { ...process.env, PATH, RESPALDO_URL: entorno.url, RESPALDO_KEY: entorno.serviceKey, RESPALDO_DEPOSITO: dep, BACKUP_PASS: FRASE, AHORA: ahora },
       encoding: "utf8",
       timeout: 120_000,
     });
@@ -65,8 +67,10 @@ describe.skipIf(!credencialesPresentes())("respaldar-archivos.mjs limpiar (90 d�
   }, 120_000);
 
   afterAll(async () => {
-    await admin().storage.emptyBucket(DEP);
-    await admin().storage.deleteBucket(DEP);
+    for (const d of [DEP, DEP2]) {
+      await admin().storage.emptyBucket(d);
+      await admin().storage.deleteBucket(d);
+    }
     if (trabajo) rmSync(trabajo, { recursive: true, force: true });
   }, 60_000);
 
@@ -93,10 +97,25 @@ describe.skipIf(!credencialesPresentes())("respaldar-archivos.mjs limpiar (90 d�
     await subir("base/2026-12-20-0800.tar.gz.gpg", Buffer.from("paquete-nuevo"));
     await subir("indices/2026-12-20-0800.json.gpg", Buffer.from("esto no está cifrado"));
     await subir(`archivos/${V}.gpg`, Buffer.from("contenido-e"));
-    const r = limpiar("2026-12-23T12:00:00Z");
+    // Corte el 2026-12-10: el 2026-12-01 ya es viejo y el 2026-12-20 (el del índice roto) es el más
+    // reciente. Ni el viejo se borra: primero se leen todos los índices vigentes.
+    const r = limpiar("2027-03-10T12:00:00Z");
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("respaldar-archivos.mjs limpiar: gpg falló");
     expect(await hay("archivos")).toEqual([`${V}.gpg`, `${Y}.gpg`, `${Z}.gpg`].sort());
     expect(await hay("base")).toEqual(["2026-12-01-0800.tar.gz.gpg", "2026-12-20-0800.tar.gz.gpg"]);
+    expect(await hay("indices")).toEqual(["2026-12-01-0800.json.gpg", "2026-12-20-0800.json.gpg"]);
+  }, 120_000);
+
+  it("si no queda ningún índice vigente, no borra ningún archivo", async () => {
+    const { error } = await admin().storage.createBucket(DEP2, { public: false });
+    expect(error, error?.message).toBeNull();
+    await subir("base/2026-12-01-0800.tar.gz.gpg", Buffer.from("paquete-sin-indice"), DEP2);
+    await subir(`archivos/${X}.gpg`, Buffer.from("contenido-a"), DEP2);
+    const r = limpiar("2026-12-23T12:00:00Z", DEP2);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("Limpieza: borré 0 paquetes y 0 índices de más de 90 días, y 0 archivos");
+    expect(await hay("archivos", DEP2)).toEqual([`${X}.gpg`]);
+    expect(await hay("base", DEP2)).toEqual(["2026-12-01-0800.tar.gz.gpg"]);
   }, 120_000);
 });
