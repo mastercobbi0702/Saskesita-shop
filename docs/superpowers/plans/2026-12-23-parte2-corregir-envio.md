@@ -42,7 +42,7 @@
 | `saskesita/supabase/migrations/0052_corregir_envio.sql` | 1 | Crear: la función, permisos, comentarios |
 | `saskesita/tests/integracion/corregir-envio.test.ts` | 1 | Crear: la función contra la pila |
 | `saskesita/tests/rls/funciones-servidor.test.ts` | 1 | Modificar: `PANEL_3C` (líneas 38 y 130) |
-| `saskesita/src/types/supabase.ts` | 1 | Modificar: tipo de la RPC (después de la línea 2833) |
+| `saskesita/src/types/supabase.ts` | 1 | Modificar: tipo de la RPC (después de la línea 2842; era la 2833 antes de D3) |
 | `saskesita/src/lib/errores/codigos.ts` | 1 | Modificar: 3 mensajes (antes de la línea 239, `} as const`) |
 | `saskesita/tests/unit/errores-codigos.test.ts` | 1 | Modificar: `DEL_CONTRATO` (después de la línea 95) |
 | `saskesita/supabase/reversa/reversa-0052.sql` | 2 | Crear |
@@ -96,7 +96,7 @@
 - Create: `saskesita/supabase/migrations/0052_corregir_envio.sql`
 - Create: `saskesita/tests/integracion/corregir-envio.test.ts`
 - Modify: `saskesita/tests/rls/funciones-servidor.test.ts:38` y `:130`
-- Modify: `saskesita/src/types/supabase.ts` (después de la línea 2833, el cierre de `corregir_correo_pedido`)
+- Modify: `saskesita/src/types/supabase.ts` (después de la línea 2842, el cierre de `corregir_correo_pedido`; D3 le sumó 9 líneas antes)
 - Modify: `saskesita/src/lib/errores/codigos.ts` (antes de `} as const satisfies Record<string, string>;`, hoy línea 240)
 - Modify: `saskesita/tests/unit/errores-codigos.test.ts` (después de `"SALDO_PREVENTA_PENDIENTE",`, hoy línea 95)
 
@@ -648,7 +648,7 @@ Esperado: las dos veces `BEGIN`, `SET`, `SET`, `DO`, `CREATE FUNCTION`, `REVOKE`
 
 - [ ] **Paso 7: agregar el tipo de la RPC a mano (R4)**
 
-En `saskesita/src/types/supabase.ts`, justo después del bloque de `corregir_correo_pedido` (línea 2833):
+En `saskesita/src/types/supabase.ts`, justo después del bloque de `corregir_correo_pedido` (hoy cierra en la línea 2842: D3 sumó `_enviados_sin_entregar` más arriba; manda el texto, no el número):
 
 ```ts
       corregir_envio_pedido: {
@@ -2907,13 +2907,14 @@ npm run test:unit
 npm run test:contract
 npm run test:db
 PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0052.test.ts tests/integracion/runbook-0052.test.ts
+PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0051.test.ts tests/integracion/runbook-0051.test.ts
 PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0050.test.ts tests/integracion/runbook-0050.test.ts tests/integracion/reversa-0049.test.ts
 npx tsc --noEmit
 npm run lint
 npm run build
 ```
 
-Esperado: todo en verde. Las reversas de la 0050 y la 0049 siguen pasando con la 0052 en la pila (la 0052 no depende de lo que esas reversas quitan).
+Esperado: todo en verde. Las reversas de la 0051, la 0050 y la 0049 siguen pasando con la 0052 en la pila (la 0052 no depende de lo que esas reversas quitan: solo nombra `buscar_pedidos_panel` en su guarda, al aplicarse). Desde D3 (`644cab2`), `sin0050` de `tests/helpers/reversas.ts` corre antes `sin0051`: las pruebas de la 0050 y la 0049 también quitan la 0051 (con `reversa-0051.sql`, que devuelve `tareas_hoy` a la de la 0049) dentro de su transacción, con la 0052 puesta. Las de la 0051 (Parte 1) se suman a esta corrida por eso mismo: su ciclo corre la reversa y la 0051 con la 0052 encima.
 
 - [ ] **Paso 3: regresión de Playwright con la tienda apagada**
 
@@ -2938,11 +2939,19 @@ Esperado: todo en verde.
 ```bash
 cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a
 BASE="$(git log --reverse --format=%H --grep='(0052)' | head -1)~1"
-python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz/reubicar-por-titulo.py "$BASE"
-python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz/reubicar-por-titulo.py "$BASE" --escribir
+M=/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz
+SALIDA="$(mktemp)"
+python3 "$M/reubicar-por-titulo.py" "$BASE" >"$SALIDA"; cat "$SALIDA"
+# Ni un «SIN» ni un «MUEVE» fuera de las pruebas que cambió esta parte. (Sin «grep -q -v»: con la entrada vacía, el
+# grep de macOS sale en 0.)
+OTRAS="$(grep '^SIN' "$SALIDA"; grep '^MUEVE' "$SALIDA" | grep -v -e ' tests/unit/plantillas-avisos\.test\.ts:' \
+  -e ' tests/contract/acciones-detalle\.test\.ts:' -e ' tests/contract/avisos-procesar\.test\.ts:' \
+  -e ' tests/unit/pedido-detalle\.test\.ts:' -e ' tests/rls/funciones-servidor\.test\.ts:' -e ' tests/unit/errores-codigos\.test\.ts:')"
+if [ -n "$OTRAS" ]; then echo "ALTO: no escribo"; else python3 "$M/reubicar-por-titulo.py" "$BASE" --escribir; fi
+rm -f "$SALIDA"
 ```
 
-Esperado: lista las referencias movidas en `plantillas-avisos.test.ts`, `acciones-detalle.test.ts`, `avisos-procesar.test.ts`, `pedido-detalle.test.ts`, `funciones-servidor.test.ts` y `errores-codigos.test.ts` (las que tenga la matriz) y las escribe.
+Esperado: lista las referencias movidas en `plantillas-avisos.test.ts`, `acciones-detalle.test.ts`, `avisos-procesar.test.ts`, `pedido-detalle.test.ts`, `funciones-servidor.test.ts` y `errores-codigos.test.ts` (las que tenga la matriz), con `0 sin destino`, y las escribe (`escrita`). Si dice `ALTO`, **no escribas**: entre la Tarea 1 y esta alguien movió otras pruebas referenciadas y ya puso al día sus referencias (por ejemplo, la Tarea 11 o la 12 de la Parte 1, si corrieron después de la Tarea 1 de esta parte); el script las movería mal y `verificar-referencias.py` no lo vería (las dos líneas declaran una prueba). Detente y avisa al orquestador con la lista.
 
 - [ ] **Paso 6: marcar FX-05/0 y agregar los pasos nuevos**
 
@@ -4221,3 +4230,6 @@ El correo no lleva enlace a «Mi pedido» ni el teléfono completo, y usa el pie
    - El respaldo de los 4 depósitos se hace con `BUCKETS` en el script de hoy, no con un script nuevo.
 6. **Comandos con la suite encendida**: `CRON_SECRET=desechable-0052` es un valor de prueba, no un secreto. Nunca quites `RESEND_API_KEY=` de la orden: sin eso, la E2E del correo se salta (para no mandar correos de verdad).
 7. **Commits:** uno por tarea (1–9 y el Paso 3 de la 12), con `git add` de rutas explícitas desde `.worktrees/fase7a`; la 10, la 11 y el resto de la 12 no tienen commit (fuera de git). Nada se fusiona: el merge lo hace el usuario con `mejoras-panel.sh` (escribe FUSIONAR).
+8. **La 0051 desde D3 (revisado en la tarea A de la Parte 1, 2026-12-24).** La 0051 ya no son solo las tres funciones del buscador: desde `644cab2` también trae «Enviados sin entregar» con una sola regla (§4 `_enviados_sin_entregar()`, §5 `enviados_sin_entregar_panel()` y §6 `tareas_hoy`, la de la 0049 con esa cola leyendo §4), y su reversa devuelve `tareas_hoy` a la de la 0049. Lo que este plan da por hecho de la 0051 sigue igual: la guarda de cadena y la previa a de la §0052 usan `buscar_pedidos_panel(text,integer)`, que la 0051 sigue creando; la previa b espera `0051`; la §0052 va después de la §0051 y antes de `## Etapa B`; `aplicar-0051.sh` tiene la forma de `aplicar-0050.sh` (su `funciones.md5` trae seis funciones, que no tocan las huellas de la 0052); y en los ensayos, después de la reversa de la 0051 la huella de `public` vuelve a la de antes, porque `tareas_hoy` regresa literal. Lo único que cambió aquí: la línea de `corregir_correo_pedido` en `src/types/supabase.ts` (2842, antes 2833) y la regresión de la Tarea 10, Paso 2 (`sin0050` corre antes `sin0051`; se suman las pruebas de la 0051).
+9. **D1 y D2 (cierre anterior, revisados): no cambian nada de este plan.** D1 (`d500599`): con sesión, `/login` y `/registro` llevan al personal activo a `/panel` (antes, a `/cuenta`). La E2E de la Tarea 9 usa la sesión compartida de la administradora para `page` y abre un contexto nuevo para la auxiliar (`nuevoContexto` + `entrarPorPantalla`, que abre `/login` sin sesión), así que no lo toca. Si una prueba nueva cambiara de usuario en un contexto que ya tiene sesión, no llames otra vez a `entrarPorPantalla`: `/login` la manda a `/panel` sin formulario y el helper fallaría por tiempo al buscar «Correo»; abre otro contexto. D2 (`557a257`): guardar un producto en el panel rechaza dos variantes con la misma talla y el mismo color (`validarProducto`, sin migración); este plan no guarda productos desde el panel y `crearVariante` siembra directo en la base, así que no aplica.
+10. **La matriz y `reubicar-por-titulo.py`.** El script mueve cada referencia de un archivo que cambió desde `BASE` como si estuviera en `BASE`: si alguien movió otras pruebas referenciadas después de la Tarea 1 y ya las puso al día, las movería mal sin que el verificador lo vea. Por eso la Tarea 10, Paso 5, no escribe si sale un `MUEVE` de otro archivo o un `SIN` (en la Parte 1, con `09b5ee1` de base, movía mal `F13/4`).
