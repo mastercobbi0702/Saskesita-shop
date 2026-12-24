@@ -60,19 +60,20 @@ jobs:
 
     steps:
       - name: Descargar el código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Node.js 22
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: saskesita/package-lock.json
 
       - name: Instalar Supabase CLI
-        uses: supabase/setup-cli@v1
+        uses: supabase/setup-cli@v3
         with:
-          # Versión FIJA, la misma que backup-db.yml. La v3 exige [local_smtp]
+          # Versión FIJA de la CLI, la misma que backup-db.yml (la v3 de la acción
+          # solo cambia cómo se instala: desde npm). La CLI 3 exige [local_smtp]
           # (antes [inbucket]) en config.toml y aplica funciones `BEGIN ATOMIC`.
           version: 3.5.0
 
@@ -173,7 +174,7 @@ jobs:
       # También si la corrida se cancela o se le acaba el tiempo (B7-bis T2).
       - name: Subir el reporte de Playwright si algo falla
         if: ${{ !success() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-report
           path: saskesita/playwright-report

@@ -37,12 +37,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Instalar Supabase CLI
-        uses: supabase/setup-cli@v1
+        uses: supabase/setup-cli@v3
         with:
-          # Versión FIJA (no `latest`): con `latest`, setup-cli consulta la API de
-          # GitHub para resolver la última release y choca con su rate limit
-          # ("Failed to resolve latest Supabase CLI release: rate limit exceeded").
-          # Fijar la versión evita esa llamada. Misma versión que pruebas-bd.yml.
+          # Versión FIJA (no `latest`), la misma que pruebas-bd.yml: una CLI
+          # nueva puede cambiar lo que acepta config.toml o lo que vuelca el dump.
+          # (Con setup-cli v1, `latest` además chocaba con el rate limit de la API
+          # de GitHub; la v3 instala la CLI desde npm.)
           version: 3.5.0
 
       - name: Generar dump lógico
@@ -66,7 +66,7 @@ jobs:
           done
 
       - name: Guardar como artefacto (retención 90 días)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: backup-db-${{ github.run_id }}
           path: backup-*.sql.gpg
