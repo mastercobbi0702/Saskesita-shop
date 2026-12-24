@@ -1349,7 +1349,13 @@ function fechaDeNombre(nombre) {
   const [, a, mes, d, h, mi] = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})$/.exec(nombre);
   return Date.UTC(Number(a), Number(mes) - 1, Number(d), Number(h), Number(mi));
 }
-const ahora = () => (process.env.AHORA ? Date.parse(process.env.AHORA) : Date.now());
+function ahora() {
+  if (!process.env.AHORA) return Date.now();
+  const t = Date.parse(process.env.AHORA);
+  // Con NaN el tope de horas no frenaría nada (horas > max sale falso).
+  if (Number.isNaN(t)) throw new Falla("AHORA no es una fecha (AAAA-MM-DDTHH:MM:SSZ)");
+  return t;
+}
 
 async function subirBase(carpeta, nombre) {
   if (!carpeta || !NOMBRE.test(nombre ?? "")) throw new Falla("uso: respaldar-archivos.mjs subir-base CARPETA AAAA-MM-DD-HHMM");
@@ -1417,6 +1423,68 @@ Y en `ORDENES`, después de la línea `  comprobar,`, agregar:
 
 Run: `npx vitest run --project integracion --retry=0 tests/integracion/respaldar-archivos.test.ts`
 Expected: PASS (10 pruebas).
+
+> **Cierre, tarea M (2026-12-24).** La revisión de esta tarea encontró tres caminos de error de la interfaz sin prueba (pulso que falla, `base/` sin paquetes, `base/NOMBRE` que ya existe sin su índice) y que un `AHORA` mal escrito daba `NaN` y el tope de horas no frenaba nada. Se agregaron cuatro pruebas al final del `describe`, cada una con su propio depósito (se pueden correr solas con `-t`), y `ahora()` falla con `AHORA no es una fecha (AAAA-MM-DDTHH:MM:SSZ)`. Con eso el archivo tiene 14 pruebas. Arriba de `enRespaldo`:
+
+```ts
+  /** Depósitos que crea una sola prueba para no depender de las anteriores (se borran al final). */
+  const propios: string[] = [];
+  async function depositoPropio(sufijo: string): Promise<string> {
+    const d = `${DEP}-${sufijo}`;
+    const { error } = await admin().storage.createBucket(d, { public: false });
+    expect(error, error?.message).toBeNull();
+    propios.push(d);
+    return d;
+  }
+```
+
+y en el `afterAll`, `for (const d of [DEP, `${DEP}-publico`, ...propios]) {` (el import de `node:fs` suma `existsSync`). Las pruebas:
+
+```ts
+  it("pulso: si el proyecto de respaldos no responde, sale con 1 y no muestra la clave", () => {
+    const r = correr(["pulso"], { RESPALDO_KEY: "clave-que-no-sirve" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("respaldar-archivos.mjs pulso: el proyecto de respaldos no respondió (");
+    expect(r.stdout).not.toContain("Pulso:");
+    expect(r.stdout + r.stderr).not.toContain("clave-que-no-sirve");
+  });
+
+  it("bajar-base en un respaldo sin ningún paquete: lo dice y no baja nada", async () => {
+    const dep = await depositoPropio("vacio");
+    const b = join(trabajo, "bajada-vacia");
+    const r = correr(["bajar-base", "ultimo", b], { RESPALDO_DEPOSITO: dep });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("el respaldo no tiene ningún paquete en base/");
+    expect(existsSync(b)).toBe(false);
+  }, 60_000);
+
+  it("subir-base: si base/ ya tiene ese paquete aunque falte su índice, se niega y no lo pisa", async () => {
+    const dep = await depositoPropio("pisar");
+    const ya = Buffer.from("paquete-que-ya-estaba");
+    const { error } = await admin().storage.from(dep).upload("base/2026-12-20-0800.tar.gz.gpg", ya);
+    expect(error, error?.message).toBeNull();
+    const c = join(trabajo, "paquete-pisar");
+    mkdirSync(c, { recursive: true });
+    writeFileSync(join(c, "paquete.tar.gz.gpg"), Buffer.from("paquete-nuevo"));
+    writeFileSync(join(c, "manifiesto.json.gpg"), cifrar(JSON.stringify({ formato: 1, tablas: {}, archivos: {} })));
+    const r = correr(["subir-base", c, "2026-12-20-0800"], { RESPALDO_DEPOSITO: dep });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("ya había un paquete 2026-12-20-0800 en el respaldo");
+    const { data } = await admin().storage.from(dep).download("base/2026-12-20-0800.tar.gz.gpg");
+    expect(Buffer.from(await (data as Blob).arrayBuffer())).toEqual(ya);
+  }, 60_000);
+
+  it("bajar-base con AHORA mal escrita falla en lugar de saltarse el tope de horas", async () => {
+    const dep = await depositoPropio("ahora");
+    const { error } = await admin().storage.from(dep).upload("base/2026-12-20-0800.tar.gz.gpg", Buffer.from("paquete"));
+    expect(error, error?.message).toBeNull();
+    const b = join(trabajo, "bajada-ahora");
+    const r = correr(["bajar-base", "ultimo", b, "--max-horas", "36"], { RESPALDO_DEPOSITO: dep, AHORA: "ayer" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("respaldar-archivos.mjs bajar-base: AHORA no es una fecha (AAAA-MM-DDTHH:MM:SSZ)");
+    expect(existsSync(b)).toBe(false);
+  }, 60_000);
+```
 
 - [ ] **Step 6: Commit**
 

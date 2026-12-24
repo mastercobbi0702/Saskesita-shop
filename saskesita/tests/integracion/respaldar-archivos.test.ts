@@ -6,7 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -65,6 +65,16 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-archivos.mjs (archi
     });
   }
 
+  /** Depósitos que crea una sola prueba para no depender de las anteriores (se borran al final). */
+  const propios: string[] = [];
+  async function depositoPropio(sufijo: string): Promise<string> {
+    const d = `${DEP}-${sufijo}`;
+    const { error } = await admin().storage.createBucket(d, { public: false });
+    expect(error, error?.message).toBeNull();
+    propios.push(d);
+    return d;
+  }
+
   /** Nombres que hay en una carpeta del depósito de respaldos. */
   async function enRespaldo(carpeta: string): Promise<string[]> {
     const { data, error } = await admin().storage.from(DEP).list(carpeta, { limit: 1000 });
@@ -85,7 +95,7 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-archivos.mjs (archi
   afterAll(async () => {
     const a = admin();
     for (const o of ORIGEN) await a.storage.from(o.dep).remove([o.ruta]);
-    for (const d of [DEP, `${DEP}-publico`]) {
+    for (const d of [DEP, `${DEP}-publico`, ...propios]) {
       await a.storage.emptyBucket(d);
       await a.storage.deleteBucket(d);
     }
@@ -217,4 +227,48 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-archivos.mjs (archi
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout.trim()).toBe("Pulso: el proyecto de respaldos respondió (cuenta como uso de su base).");
   });
+
+  it("pulso: si el proyecto de respaldos no responde, sale con 1 y no muestra la clave", () => {
+    const r = correr(["pulso"], { RESPALDO_KEY: "clave-que-no-sirve" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("respaldar-archivos.mjs pulso: el proyecto de respaldos no respondió (");
+    expect(r.stdout).not.toContain("Pulso:");
+    expect(r.stdout + r.stderr).not.toContain("clave-que-no-sirve");
+  });
+
+  it("bajar-base en un respaldo sin ningún paquete: lo dice y no baja nada", async () => {
+    const dep = await depositoPropio("vacio");
+    const b = join(trabajo, "bajada-vacia");
+    const r = correr(["bajar-base", "ultimo", b], { RESPALDO_DEPOSITO: dep });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("el respaldo no tiene ningún paquete en base/");
+    expect(existsSync(b)).toBe(false);
+  }, 60_000);
+
+  it("subir-base: si base/ ya tiene ese paquete aunque falte su índice, se niega y no lo pisa", async () => {
+    const dep = await depositoPropio("pisar");
+    const ya = Buffer.from("paquete-que-ya-estaba");
+    const { error } = await admin().storage.from(dep).upload("base/2026-12-20-0800.tar.gz.gpg", ya);
+    expect(error, error?.message).toBeNull();
+    const c = join(trabajo, "paquete-pisar");
+    mkdirSync(c, { recursive: true });
+    writeFileSync(join(c, "paquete.tar.gz.gpg"), Buffer.from("paquete-nuevo"));
+    writeFileSync(join(c, "manifiesto.json.gpg"), cifrar(JSON.stringify({ formato: 1, tablas: {}, archivos: {} })));
+    const r = correr(["subir-base", c, "2026-12-20-0800"], { RESPALDO_DEPOSITO: dep });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("ya había un paquete 2026-12-20-0800 en el respaldo");
+    const { data } = await admin().storage.from(dep).download("base/2026-12-20-0800.tar.gz.gpg");
+    expect(Buffer.from(await (data as Blob).arrayBuffer())).toEqual(ya);
+  }, 60_000);
+
+  it("bajar-base con AHORA mal escrita falla en lugar de saltarse el tope de horas", async () => {
+    const dep = await depositoPropio("ahora");
+    const { error } = await admin().storage.from(dep).upload("base/2026-12-20-0800.tar.gz.gpg", Buffer.from("paquete"));
+    expect(error, error?.message).toBeNull();
+    const b = join(trabajo, "bajada-ahora");
+    const r = correr(["bajar-base", "ultimo", b, "--max-horas", "36"], { RESPALDO_DEPOSITO: dep, AHORA: "ayer" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("respaldar-archivos.mjs bajar-base: AHORA no es una fecha (AAAA-MM-DDTHH:MM:SSZ)");
+    expect(existsSync(b)).toBe(false);
+  }, 60_000);
 });

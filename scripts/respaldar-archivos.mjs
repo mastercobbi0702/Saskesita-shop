@@ -270,7 +270,13 @@ function fechaDeNombre(nombre) {
   const [, a, mes, d, h, mi] = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})$/.exec(nombre);
   return Date.UTC(Number(a), Number(mes) - 1, Number(d), Number(h), Number(mi));
 }
-const ahora = () => (process.env.AHORA ? Date.parse(process.env.AHORA) : Date.now());
+function ahora() {
+  if (!process.env.AHORA) return Date.now();
+  const t = Date.parse(process.env.AHORA);
+  // Con NaN el tope de horas no frenaría nada (horas > max sale falso).
+  if (Number.isNaN(t)) throw new Falla("AHORA no es una fecha (AAAA-MM-DDTHH:MM:SSZ)");
+  return t;
+}
 
 async function subirBase(carpeta, nombre) {
   if (!carpeta || !NOMBRE.test(nombre ?? "")) throw new Falla("uso: respaldar-archivos.mjs subir-base CARPETA AAAA-MM-DD-HHMM");
