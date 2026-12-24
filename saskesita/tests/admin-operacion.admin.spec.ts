@@ -149,6 +149,17 @@ test.describe("Panel · Clientes (/panel/clientes)", () => {
     const filas = page.locator("tbody tr");
     expect(await filas.count()).toBeGreaterThanOrEqual(1);
   });
+
+  test("cada fila enlaza a la ficha de la clienta", async ({ page }) => {
+    // Parte 1 (0051): el nombre abre /panel/clientes/<id>; la ficha solo se lee, no se cambia nada.
+    const enlace = page.locator("tbody tr").first().getByRole("link");
+    await expect(enlace).toHaveAttribute("href", /^\/panel\/clientes\/[0-9a-f-]{36}$/);
+    await enlace.click();
+    await page.waitForURL(/\/panel\/clientes\/[0-9a-f-]{36}$/);
+    await expect(page.getByRole("heading", { name: "Datos", level: 2 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^Pedidos \(\d+\)$/, level: 2 })).toBeVisible();
+    await expect(page.getByRole("link", { name: "← Volver a Clientes" })).toBeVisible();
+  });
 });
 
 // ---------------------------------------------------------------------------
