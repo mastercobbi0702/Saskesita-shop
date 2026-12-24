@@ -83,6 +83,16 @@ describe("Unit · paquete cifrado de la base (scripts/respaldo/armar-paquete.sh)
     expect(readdirSync(dir)).not.toContain("paquete.tar.gz");
   });
 
+  it("si LIMITE_BYTES no es un número de bytes, falla y no arma nada (no se salta el tope)", () => {
+    for (const limite of ["45M", "-1", " "]) {
+      const r = correr(preparar(150), "2026-12-23-0800", { LIMITE_BYTES: limite });
+      expect(r.status, `«${limite}»`).toBe(1);
+      expect(r.stderr).toContain("armar-paquete: LIMITE_BYTES no es un número de bytes.");
+      expect(readdirSync(dir)).not.toContain("paquete.tar.gz.gpg");
+      expect(readdirSync(dir).filter((f) => f.endsWith(".sql"))).toEqual([]);
+    }
+  });
+
   it("sin BACKUP_PASS o con una frase corta no arma nada", () => {
     const sin = correr(preparar(150), "2026-12-23-0800", { BACKUP_PASS: "" });
     expect(sin.status).toBe(1);

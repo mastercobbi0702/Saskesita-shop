@@ -18,6 +18,7 @@ AQUI=$(cd "$(dirname "$0")" && pwd)
 LIMITE=${LIMITE_BYTES:-47185920}
 limpiar() { rm -f "$DIR/paquete.tar.gz" "$DIR/roles.sql" "$DIR/schema.sql" "$DIR/extras.sql" "$DIR/data.sql"; }
 trap limpiar EXIT
+case $LIMITE in ''|*[!0-9]*) falla "LIMITE_BYTES no es un número de bytes." ;; esac
 [ -n "${BACKUP_PASS:-}" ] || falla "falta BACKUP_PASS (la frase para cifrar)."
 [ ${#BACKUP_PASS} -ge 12 ] || falla "BACKUP_PASS tiene menos de 12 caracteres."
 command -v gpg >/dev/null || falla "no encuentro gpg."

@@ -646,6 +646,16 @@ describe("Unit · paquete cifrado de la base (scripts/respaldo/armar-paquete.sh)
     expect(readdirSync(dir)).not.toContain("paquete.tar.gz");
   });
 
+  it("si LIMITE_BYTES no es un número de bytes, falla y no arma nada (no se salta el tope)", () => {
+    for (const limite of ["45M", "-1", " "]) {
+      const r = correr(preparar(150), "2026-12-23-0800", { LIMITE_BYTES: limite });
+      expect(r.status, `«${limite}»`).toBe(1);
+      expect(r.stderr).toContain("armar-paquete: LIMITE_BYTES no es un número de bytes.");
+      expect(readdirSync(dir)).not.toContain("paquete.tar.gz.gpg");
+      expect(readdirSync(dir).filter((f) => f.endsWith(".sql"))).toEqual([]);
+    }
+  });
+
   it("sin BACKUP_PASS o con una frase corta no arma nada", () => {
     const sin = correr(preparar(150), "2026-12-23-0800", { BACKUP_PASS: "" });
     expect(sin.status).toBe(1);
@@ -668,7 +678,7 @@ describe("Unit · paquete cifrado de la base (scripts/respaldo/armar-paquete.sh)
 - [ ] **Step 2: Correrla y ver que falla**
 
 Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-paquete.test.ts`
-Expected: FAIL en las 5 pruebas: `bash: …/scripts/respaldo/armar-paquete.sh: No such file or directory` (status 127).
+Expected: FAIL en las 6 pruebas: `bash: …/scripts/respaldo/armar-paquete.sh: No such file or directory` (status 127). (Cierre, tarea M: la sexta, «si LIMITE_BYTES no es un número de bytes», se agregó después; sin el `case`, `[ "$bytes" -gt "45M" ]` fallaba dentro del `if` y el tope se saltaba con salida 0.)
 
 - [ ] **Step 3: Escribir `scripts/respaldo/armar-paquete.sh`**
 
@@ -693,6 +703,7 @@ AQUI=$(cd "$(dirname "$0")" && pwd)
 LIMITE=${LIMITE_BYTES:-47185920}
 limpiar() { rm -f "$DIR/paquete.tar.gz" "$DIR/roles.sql" "$DIR/schema.sql" "$DIR/extras.sql" "$DIR/data.sql"; }
 trap limpiar EXIT
+case $LIMITE in ''|*[!0-9]*) falla "LIMITE_BYTES no es un número de bytes." ;; esac
 [ -n "${BACKUP_PASS:-}" ] || falla "falta BACKUP_PASS (la frase para cifrar)."
 [ ${#BACKUP_PASS} -ge 12 ] || falla "BACKUP_PASS tiene menos de 12 caracteres."
 command -v gpg >/dev/null || falla "no encuentro gpg."
@@ -725,7 +736,7 @@ Después: `chmod +x ../scripts/respaldo/armar-paquete.sh` y `bash -n ../scripts/
 - [ ] **Step 4: Correrla y ver que pasa**
 
 Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-paquete.test.ts tests/unit/respaldo-inventario.test.ts`
-Expected: PASS (12 pruebas).
+Expected: PASS (13 pruebas; 12 antes del cierre, tarea M).
 
 - [ ] **Step 5: Commit**
 
