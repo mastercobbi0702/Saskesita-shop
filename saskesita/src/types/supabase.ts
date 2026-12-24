@@ -2579,6 +2579,15 @@ export type Database = {
         Returns: number
       }
       _enmascarar_correo: { Args: { p_email: string }; Returns: string }
+      _enviados_sin_entregar: {
+        Args: never
+        Returns: {
+          enviado_en: string
+          numero: string
+          pedido_id: string
+          telefono: string
+        }[]
+      }
       _fila_preventa: {
         Args: { p_con_saltadas?: boolean; p_variante_id: string }
         Returns: string[]
@@ -2877,6 +2886,13 @@ export type Database = {
         Returns: Json
       }
       entregar_contra_entrega: { Args: { p_pedido_id: string }; Returns: Json }
+      enviados_sin_entregar_panel: {
+        Args: never
+        Returns: {
+          enviado_en: string
+          pedido_id: string
+        }[]
+      }
       enviar_aviso_prueba: { Args: { p_programado: boolean }; Returns: number }
       enviar_existencia_mixto: {
         Args: {

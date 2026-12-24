@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
 import { FILTROS_ENVIO, listarPedidosEnvio, type FiltroEnvio } from "@/lib/datos/envios-admin";
 import { pesos } from "@/lib/formato";
+import { DIAS_HABILES_SIN_ENTREGAR } from "@/lib/hoy/tareas";
 import Paginacion from "@/components/ui/Paginacion";
 import { BadgeEstado, EncabezadoPanel } from "../_componentes/etiquetas";
 import { PanelAccionesPedido } from "../pedidos/[id]/_componentes/panel-acciones-pedido";
@@ -12,8 +13,8 @@ const POR_PAGINA = 25;
 /**
  * Bandeja de envíos (spec §8.5): pedidos en `pagado` / `en_preparacion` /
  * `enviado` / `en_reparto`, más los filtros «Esperando pago» (para no enviar lo
- * que no se ha cobrado) y «Contra entrega por cobrar». Cada tarjeta usa el mismo
- * Client Component de acciones que el detalle.
+ * que no se ha cobrado), «Contra entrega por cobrar» y «Sin entregar» (los atorados
+ * de «Hoy», D3). Cada tarjeta usa el mismo Client Component de acciones que el detalle.
  */
 
 const FILTROS: { etiqueta: string; valor?: FiltroEnvio }[] = [
@@ -24,6 +25,7 @@ const FILTROS: { etiqueta: string; valor?: FiltroEnvio }[] = [
   { etiqueta: "En reparto", valor: "en_reparto" },
   { etiqueta: "Esperando pago", valor: "esperando_pago" },
   { etiqueta: "Contra entrega por cobrar", valor: "contra_entrega" },
+  { etiqueta: "Sin entregar", valor: "sin_entregar" },
 ];
 
 const VALIDOS = new Set<string>(FILTROS_ENVIO);
@@ -73,6 +75,13 @@ export default async function PaginaEnvios({
           );
         })}
       </nav>
+
+      {filtro === "sin_entregar" && (
+        <p className="mb-4 text-sm text-tinta">
+          Enviados sin entregar hace más de {DIAS_HABILES_SIN_ENTREGAR} días hábiles, del envío más viejo al más
+          reciente.
+        </p>
+      )}
 
       {pedidos.length === 0 ? (
         <div className="rounded-md border border-linea bg-white px-6 py-10 text-center text-sm text-gris">

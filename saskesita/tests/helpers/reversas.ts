@@ -2,7 +2,8 @@
  * Las reversas de la cadena «antes de encender» van de la 0050 hacia atrás:
  * cada una se niega a correr si la siguiente sigue aplicada. Las pruebas de una
  * reversa anterior corren antes, en la misma transacción que se deshace, las
- * reversas de las migraciones que ya estén en la pila.
+ * reversas de las migraciones que ya estén en la pila. Encima de la 0050, la
+ * 0053 redefine tareas_hoy (de la 0049): se quita antes (sin0053).
  */
 import { existsSync } from "node:fs";
 import type { Client } from "pg";
@@ -44,12 +45,27 @@ export async function sinDatosDe0049(c: Client): Promise<void> {
 }
 
 /**
+ * Si la 0053 está aplicada (existe _enviados_sin_entregar), la quita con
+ * reversa-0053.sql (D3): tareas_hoy vuelve a la de la 0049. La 0053 no deja
+ * datos. Todo se deshace con la transacción.
+ */
+export async function sin0053(c: Client): Promise<void> {
+  const { rows } = await c.query<{ con0053: boolean }>(
+    "select to_regprocedure('public._enviados_sin_entregar()') is not null as con0053",
+  );
+  if (!rows[0].con0053) return;
+  const error = await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0053.sql")));
+  if (error) throw new Error(`reversa-0053.sql falló: ${error}`);
+}
+
+/**
  * Si la 0050 está aplicada (existe baja_boletin o pendientes_aviso_privacidad,
  * las marcas que mira la guarda de reversa-0049.sql), la quita con
  * reversa-0050.sql (B6 T9). La 0050 no deja datos que la detengan. Todo se
  * deshace con la transacción.
  */
 export async function sin0050(c: Client): Promise<void> {
+  await sin0053(c); // la cadena se revierte de la más nueva hacia atrás
   const { rows } = await c.query<{ con0050: boolean }>(
     `select to_regprocedure('public.baja_boletin(uuid)') is not null
               or to_regprocedure('public.pendientes_aviso_privacidad(boolean)') is not null as con0050`,
