@@ -7,7 +7,10 @@
 # 55321/55322): «bajar» solo detiene saskesita-restaurar (nunca --all) y borra sus datos.
 # «levantar» deja DIR/pila.env (permisos 600) con RESTAURAR_URL, RESTAURAR_KEY y PGHOST, PGPORT,
 # PGUSER, PGPASSWORD, PGDATABASE y PGSSLMODE de su base. Salidas: 0 bien; 1 error.
+# La CLI (3.5.0) toma SUPABASE_PROJECT_ID antes que el config.toml: con esa variable puesta, «bajar»
+# apagaría y borraría OTRA pila. Por eso se borra al empezar y «bajar» nombra su project_id.
 set -euo pipefail
+unset SUPABASE_PROJECT_ID
 ORDEN=${1:-}; DIR=${2:-}
 AQUI=$(cd "$(dirname "$0")" && pwd)
 PROYECTO_PILA="saskesita-restaurar"
@@ -49,10 +52,9 @@ case "$ORDEN" in
       grep -q "^project_id = \"${PROYECTO_PILA}\"$" "$DIR/supabase/config.toml" \
         || falla "${DIR} no es una pila temporal de restauración: no la bajo."
     else
-      mkdir -p "$DIR/supabase"
-      cp "$AQUI/pila-restaurar.toml" "$DIR/supabase/config.toml"
+      mkdir -p "$DIR"
     fi
-    supabase stop --workdir "$DIR" --no-backup >"$DIR/bajar.log" 2>&1 \
+    supabase stop --project-id "$PROYECTO_PILA" --no-backup >"$DIR/bajar.log" 2>&1 \
       || { tail -3 "$DIR/bajar.log" >&2; falla "supabase stop no pudo bajar la pila temporal."; }
     echo "Pila temporal detenida y sus datos borrados."
     ;;

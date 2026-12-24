@@ -72,15 +72,21 @@ describe.skipIf(!conRestauracion)("Restauración del respaldo en una Supabase lo
   }, 900_000);
 
   afterAll(async () => {
+    let bajar: ReturnType<typeof correr> | undefined;
     if (pila) {
-      correr("bash", [S("respaldo/pila-temporal.sh"), "bajar", pila]);
-      rmSync(pila, { recursive: true, force: true });
+      bajar = correr("bash", [S("respaldo/pila-temporal.sh"), "bajar", pila]);
+      // La carpeta solo se borra si la pila bajó; si no, se queda (con su bajar.log) para bajarla a mano.
+      if (bajar.status === 0) rmSync(pila, { recursive: true, force: true });
     }
     const a = admin();
     for (const f of ARCHIVOS) await a.storage.from(f.dep).remove([f.ruta]);
     await a.storage.emptyBucket(DEP);
     await a.storage.deleteBucket(DEP);
     if (trabajo) rmSync(trabajo, { recursive: true, force: true });
+    expect(
+      bajar?.status ?? 0,
+      `no pude bajar la pila temporal; bájala con: bash scripts/respaldo/pila-temporal.sh bajar ${pila}\n${bajar?.stderr ?? ""}`,
+    ).toBe(0);
   }, 300_000);
 
   it("la pila temporal queda en 54341/54342, vacía y con su propio project_id", async () => {
