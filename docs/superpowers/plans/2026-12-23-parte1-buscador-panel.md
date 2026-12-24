@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Que la dueña encuentre en segundos el pedido o a la clienta que le escribe por WhatsApp: una caja «Buscar pedido o clienta» en la cabecera del panel lleva directo al pedido (con el número) o a una lista de pedidos y clientas (con el correo, el nombre o el teléfono), y de ahí a la ficha de la clienta con sus datos, su saldo a favor, sus puntos, sus direcciones y todos sus pedidos, también los que hizo como invitada. Además, dejar listo cómo llevar la 0051 a producción (`aplicar-0051.sh`, ensayado contra la pila local).
+**Goal:** Que la dueña encuentre en segundos el pedido o a la clienta que le escribe por WhatsApp: una caja «Buscar pedido o clienta» en la cabecera del panel lleva directo al pedido (con el número) o a una lista de pedidos y clientas (con el correo, el nombre o el teléfono), y de ahí a la ficha de la clienta con sus datos, su saldo a favor, sus puntos, sus direcciones y todos sus pedidos, también los que hizo como invitada. Además, dejar listo cómo llevar la 0051 a producción (`aplicar-0051.sh`, ensayado contra la pila local). Desde la corrección de D3 (2026-12-24), la 0051 también lleva «Enviados sin entregar» con una sola regla (§4 a §6: el «Ver» de esa tarjeta de «Hoy» abre solo los atorados en Envíos); su código y sus pruebas ya están en la rama, y el runbook (Tarea 6) y `aplicar-0051.sh` (Tarea 13) la cubren.
 
 **Architecture:** Tres funciones SQL de solo lectura en la migración `0051_buscador_panel.sql` (`buscar_pedidos_panel`, `buscar_clientas_panel`, `pedidos_de_clienta_panel`), `SECURITY INVOKER` (la RLS de la 0045 decide las filas) y con el rol revisado adentro; la búsqueda normaliza en línea (minúsculas, sin acentos, prefijo de palabra y una segunda pasada con `word_similarity`). Dos capas de datos (`src/lib/datos/buscar-panel.ts`, `src/lib/datos/clientas-admin.ts`) y un módulo puro (`src/lib/panel/busqueda.ts`) alimentan tres pantallas de servidor: la caja en el layout del panel (formulario GET, sin JavaScript), `/panel/buscar` y `/panel/clientes/[id]`. Producción: el runbook §0051 en `docs/runbooks/antes-de-encender.md` y `aplicar-0051.sh` sobre `lib-prod.sh` y `lib-cadena.sh` (fuera de git).
 
@@ -42,12 +42,12 @@
 
 | Archivo (desde la raíz del worktree) | Tarea | Qué |
 |---|---|---|
-| `saskesita/supabase/migrations/0051_buscador_panel.sql` | 1, 2, 3 | Crear: guardas y las tres funciones |
+| `saskesita/supabase/migrations/0051_buscador_panel.sql` | 1, 2, 3 | Crear: guardas y las tres funciones (D3 le sumó §4 a §6, ya en la rama) |
 | `saskesita/tests/integracion/buscador-panel.test.ts` | 1, 2, 3 | Crear: las tres funciones contra la pila |
 | `saskesita/tests/rls/buscador-panel.test.ts` | 4 | Crear: por rol y por la API |
 | `saskesita/tests/integracion/buscador-panel-costo.test.ts` | 4 | Crear: 150 ms con 5,000 pedidos y 2,000 clientas |
-| `saskesita/supabase/reversa/reversa-0051.sql` | 5 | Crear |
-| `saskesita/tests/integracion/reversa-0051.test.ts` | 5 | Crear |
+| `saskesita/supabase/reversa/reversa-0051.sql` | 5 | Ya hecha en la corrección de D3: solo se comprueba |
+| `saskesita/tests/integracion/reversa-0051.test.ts` | 5 | Ya hecha en la corrección de D3: solo se comprueba |
 | `docs/runbooks/antes-de-encender.md` | 6 | Modificar: `## §0051` antes de `## Etapa B · lo que falta para encender` |
 | `saskesita/tests/integracion/runbook-0051.test.ts` | 6 | Crear |
 | `saskesita/src/types/supabase.ts` | 7 | Modificar: 3 entradas de `Functions` |
@@ -1295,228 +1295,42 @@ EOF
 
 ### Task 5: `reversa-0051.sql` con su prueba (ciclo H0/H1 y guardas)
 
-**Files:**
-- Create: `saskesita/supabase/reversa/reversa-0051.sql`
-- Create: `saskesita/tests/integracion/reversa-0051.test.ts`
+> **Hecha en la corrección de D3 (ronda 1, 2026-12-24),** en el commit `fix(d3): «Enviados sin entregar» va dentro de la 0051 …`. «Enviados sin entregar» con una sola regla (decisión del usuario del 2026-12-23) iba en una 0053 que no estaba en el plan de producción (diseño, «Producción»: solo la 0051 y la 0052); se metió en la 0051 (§4 a §6) y su reversa tenía que existir ya. Lo que quedó en la rama:
+>
+> - `saskesita/supabase/reversa/reversa-0051.sql` (era `reversa-0053.sql`, más las tres `drop` del buscador que este plan traía en su Paso 3): devuelve `tareas_hoy` a la de la 0049 (copia literal, con su comentario y sus permisos) y quita las cinco funciones (`enviados_sin_entregar_panel`, `_enviados_sin_entregar`, `pedidos_de_clienta_panel`, `buscar_clientas_panel` y `buscar_pedidos_panel`). Nada la detiene; re-ejecutable.
+> - `saskesita/tests/integracion/reversa-0051.test.ts`: la prueba que este plan traía, con estos cambios. La forma pide las cinco funciones creadas, `tareas_hoy` redefinida y las cinco `drop`, y que la única `create` de la reversa sea `tareas_hoy`. Se suman las de D3: la `tareas_hoy` de la reversa es la de la 0049, literal; la de la 0051 es la de la 0049 salvo su cola `enviados_sin_entregar`; la regla trae el `from` y el `where` de antes, línea por línea; y el ciclo H0/H1 de `tareas_hoy` y las dos nuevas, con sus permisos. La de las guardas suma `_mas_dias_habiles` y otra `tareas_hoy` (`GUARDA_0051: tareas_hoy no es la de la 0049`) y **no** renombra el diccionario `unaccent`: es de `supabase_admin` y `postgres` no puede (`must be owner of text search dictionary unaccent`), ni dentro de una transacción.
+> - `saskesita/tests/helpers/reversas.ts`: `sin0051` (antes `sin0053`), que `sin0050` corre primero.
+>
+> Quien llegue a esta tarea **no escribe nada**: solo comprueba con el Paso 1.
 
-**Interfaces:**
-- Consumes: la migración completa (Tareas 1–3); `leerSql`, `sinTransaccion` (`tests/helpers/encendido-bd.ts`), `enTransaccion`, `errorSql`, `credencialesPresentes`.
-- Produces: `reversa-0051.sql` (quita las tres funciones; nada más); los títulos de prueba que usa la matriz (Tarea 12).
+**Files:** ninguno (ya están en la rama).
 
-- [ ] **Paso 1: la prueba que falla**
-
-Crear `saskesita/tests/integracion/reversa-0051.test.ts`:
-
-```ts
-/**
- * Parte 1 (0051) · reversa-0051.sql deja la base como estaba antes de la 0051: quita las tres funciones del
- * buscador y nada más (la 0051 no redefine ninguna, no toca tablas, índices ni políticas). Huella: md5 de
- * pg_get_functiondef, permisos, security definer y configuración de las tres funciones, las políticas de
- * pedidos y clientes y version_esquema(). Reversa → H0; reversa otra vez → H0; 0051 → H1; 0051 otra vez →
- * H1; reversa → H0. Las guardas: sin la 0050 («Falta la 0050») o sin lo que usa (GUARDA_0051) no aplica.
- * Corre DENTRO de transacciones que se deshacen; quita y renombra funciones y renombra una columna de
- * pedidos (candado fuerte), así que esa parte corre SOLA:
- *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0051.test.ts
- * La forma de los dos archivos solo los lee: corre siempre.
- */
-import type { Client } from "pg";
-import { describe, expect, it } from "vitest";
-import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
-import { credencialesPresentes } from "../helpers/entorno";
-import { enTransaccion, errorSql } from "../helpers/pedido-confiable";
-
-const ACTIVA = credencialesPresentes() && process.env.PRUEBA_ENCENDIDO === "1";
-const A0051 = "0051_buscador_panel.sql";
-const FIRMAS = ["buscar_clientas_panel(text,integer)", "buscar_pedidos_panel(text,integer)", "pedidos_de_clienta_panel(uuid)"];
-const NOMBRES = FIRMAS.map((f) => f.slice(0, f.indexOf("(")));
-
-interface Funcion {
-  firma: string;
-  md5: string;
-  acl: string;
-  definer: boolean;
-  config: string | null;
-}
-interface Huella {
-  funciones: Funcion[];
-  politicas: string[];
-  version: number;
-}
-
-async function huella(c: Client): Promise<Huella> {
-  const funciones = (
-    await c.query<Funcion>(
-      `select p.oid::regprocedure::text as firma, md5(pg_get_functiondef(p.oid)) as md5,
-              p.proacl::text as acl, p.prosecdef as definer, p.proconfig::text as config
-         from pg_proc p
-        where p.pronamespace = 'public'::regnamespace and p.proname = any($1)
-        order by 1`,
-      [NOMBRES],
-    )
-  ).rows;
-  const { rows } = await c.query<Omit<Huella, "funciones">>(
-    `select coalesce((select array_agg(tablename || '.' || policyname || ' ' || cmd || ' ' || array_to_string(roles, ',')
-                                       || ' ' || coalesce(qual, '') || ' ' || coalesce(with_check, '')
-                                       order by tablename::text collate "C", policyname::text collate "C")
-                        from pg_policies where schemaname = 'public' and tablename in ('pedidos', 'clientes')), '{}')
-              as politicas,
-            public.version_esquema() as version`,
-  );
-  return { funciones, ...rows[0] };
-}
-
-async function puede(c: Client, rol: string, firma: string): Promise<boolean> {
-  const { rows } = await c.query<{ si: boolean }>("select has_function_privilege($1, $2::regprocedure, 'execute') as si", [
-    rol,
-    `public.${firma}`,
-  ]);
-  return rows[0].si;
-}
-
-// Solo lee archivos: corre siempre, con o sin la base local.
-describe("reversa-0051.sql · forma", () => {
-  const MIG = leerSql(`supabase/migrations/${A0051}`);
-  const REV = leerSql("supabase/reversa/reversa-0051.sql");
-
-  it("la 0051 crea exactamente las tres funciones y la reversa las quita, sin tocar políticas, con begin; y commit; en su propia línea", () => {
-    const creadas = [...new Set([...MIG.matchAll(/create (?:or replace )?function public\.([a-z_0-9]+)\(/g)].map((m) => m[1]))];
-    expect(creadas.sort()).toEqual([...NOMBRES].sort());
-    const quitadas = [...REV.matchAll(/^drop function if exists public\.([a-z_0-9]+)\(([^)]*)\);$/gm)].map(
-      (m) => `${m[1]}(${m[2].replace(/\s+/g, "")})`,
-    );
-    expect(quitadas.sort()).toEqual([...FIRMAS].sort());
-    for (const sql of [MIG, REV]) {
-      expect(sql).not.toMatch(/^\s*(create|drop|alter)\s+(policy|table|index)\b/im);
-      expect(() => sinTransaccion(sql)).not.toThrow();
-      expect(sql).toMatch(/^set local lock_timeout = '5s';$/m);
-      expect(sql).toMatch(/^set local statement_timeout = '60s';$/m);
-      expect(sql).toMatch(/^notify pgrst, 'reload schema';$/m);
-    }
-  });
-});
-
-describe.skipIf(!ACTIVA)("reversa-0051.sql", () => {
-  const MIGRACION = sinTransaccion(leerSql(`supabase/migrations/${A0051}`));
-  const REVERSA = sinTransaccion(leerSql("supabase/reversa/reversa-0051.sql"));
-
-  it("reversa → H0; reversa otra vez → H0; 0051 → H1; 0051 otra vez → H1; reversa → H0", async () => {
-    await enTransaccion(async (c) => {
-      await c.query("set local lock_timeout = '5s'");
-      const h1 = await huella(c);
-      expect(h1.funciones.map((f) => f.firma)).toEqual(FIRMAS);
-      for (const f of h1.funciones) expect(f.definer, f.firma).toBe(false);
-      for (const firma of FIRMAS) {
-        expect(await puede(c, "anon", firma), `anon ${firma}`).toBe(false);
-        expect(await puede(c, "authenticated", firma), `authenticated ${firma}`).toBe(true);
-        expect(await puede(c, "service_role", firma), `service_role ${firma}`).toBe(false);
-      }
-      expect(h1.version).toBe(36);
-
-      expect(await errorSql(c, REVERSA)).toBeNull();
-      const h0 = await huella(c);
-      expect(h0.funciones).toEqual([]);
-      expect(h0.politicas).toEqual(h1.politicas);
-      expect(h0.version).toBe(36);
-
-      expect(await errorSql(c, REVERSA)).toBeNull();
-      expect(await huella(c)).toEqual(h0);
-      expect(await errorSql(c, MIGRACION)).toBeNull();
-      expect(await huella(c)).toEqual(h1);
-      expect(await errorSql(c, MIGRACION)).toBeNull();
-      expect(await huella(c)).toEqual(h1);
-      expect(await errorSql(c, REVERSA)).toBeNull();
-      expect(await huella(c)).toEqual(h0);
-    });
-  });
-
-  it("la 0051 no aplica sin la 0050 ni sin lo que usa (guardas)", async () => {
-    const intento = async (preparar: string, esperado: RegExp) =>
-      enTransaccion(async (c) => {
-        await c.query("set local lock_timeout = '5s'");
-        await c.query(preparar);
-        expect(await errorSql(c, MIGRACION), preparar).toMatch(esperado);
-      });
-    await intento(
-      "alter function public.pendientes_aviso_privacidad(boolean) rename to pendientes_aviso_privacidad_x",
-      /Falta la 0050 \(pendientes_aviso_privacidad\): aplícala antes/,
-    );
-    await intento("alter function public.es_personal(public.rol_admin[]) rename to es_personal_x", /GUARDA_0051/);
-    await intento("alter function public.es_administradora() rename to es_administradora_x", /GUARDA_0051/);
-    await intento("alter text search dictionary extensions.unaccent rename to unaccent_x", /GUARDA_0051/);
-    await intento("alter table public.pedidos rename column eliminado_en to eliminado_en_x", /GUARDA_0051/);
-  });
-});
-```
-
-- [ ] **Paso 2: correr y ver que falla**
+- [ ] **Paso 1: la reversa dos veces, la 0051 dos veces (R6), y las pruebas**
 
 ```bash
-npx vitest run --project integracion tests/integracion/reversa-0051.test.ts
-```
-
-Esperado: «reversa-0051.sql · forma» falla con `ENOENT: no such file or directory, open '…/supabase/reversa/reversa-0051.sql'` (el `describe` con la base se salta sin `PRUEBA_ENCENDIDO=1`).
-
-- [ ] **Paso 3: escribir la reversa**
-
-Crear `saskesita/supabase/reversa/reversa-0051.sql`:
-
-```sql
--- ============================================================================
--- Saskesita · Reversa de la 0051 · Buscador del panel y ficha de clienta
--- ----------------------------------------------------------------------------
--- Quita las tres funciones que crea la 0051 (buscar_pedidos_panel,
--- buscar_clientas_panel y pedidos_de_clienta_panel). La 0051 no redefine
--- ninguna función ni toca tablas, índices ni políticas: no hay nada que
--- regresar. No deja datos: nada la detiene. Re-ejecutable.
--- Orden: primero se revierte el código (el panel llama a estas funciones), después la base.
--- Guía: docs/runbooks/antes-de-encender.md §0051, «Reversa».
--- ============================================================================
-begin;
-set local lock_timeout = '5s';
-set local statement_timeout = '60s';
-
-drop function if exists public.pedidos_de_clienta_panel(uuid);
-drop function if exists public.buscar_clientas_panel(text, integer);
-drop function if exists public.buscar_pedidos_panel(text, integer);
-
-notify pgrst, 'reload schema';
-commit;
-```
-
-- [ ] **Paso 4: la reversa dos veces, la 0051 dos veces (R6), y las pruebas**
-
-```bash
-export PATH="/opt/homebrew/opt/libpq/bin:$PATH"
+export PATH="/opt/homebrew/bin:/opt/homebrew/opt/libpq/bin:$PATH"
 DB="postgresql://postgres:postgres@127.0.0.1:54332/postgres"
+CUENTA="select count(*) || '|' || (select md5(prosrc) from pg_proc where oid = 'public.tareas_hoy()'::regprocedure)
+          from pg_proc where pronamespace = 'public'::regnamespace
+           and proname in ('buscar_pedidos_panel','buscar_clientas_panel','pedidos_de_clienta_panel',
+                           '_enviados_sin_entregar','enviados_sin_entregar_panel')"
 for i in 1 2; do psql "$DB" -v ON_ERROR_STOP=1 -f supabase/reversa/reversa-0051.sql || break; done
-psql "$DB" -X -A -t -c "select count(*) from pg_proc where proname in ('buscar_pedidos_panel','buscar_clientas_panel','pedidos_de_clienta_panel')"
+psql "$DB" -X -A -t -c "$CUENTA"
 for i in 1 2; do psql "$DB" -v ON_ERROR_STOP=1 -f supabase/migrations/0051_buscador_panel.sql || break; done
-psql "$DB" -X -A -t -c "select count(*) from pg_proc where proname in ('buscar_pedidos_panel','buscar_clientas_panel','pedidos_de_clienta_panel')"
+psql "$DB" -X -A -t -c "$CUENTA"
 npx vitest run --project integracion tests/integracion/reversa-0051.test.ts
 PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0051.test.ts
 ```
 
-Esperado: cada `psql` termina en `COMMIT` sin `ERROR`; los conteos dan `0` y después `3`; sin `PRUEBA_ENCENDIDO`, 1 en verde y 2 saltadas; con `PRUEBA_ENCENDIDO=1` (sola), 3 de 3.
+Esperado: cada `psql` termina en `COMMIT` sin `ERROR`; las cuentas dan `0|2a7c51ce84a3b989343b0b94195b5a1c` (la `tareas_hoy` de la 0049) y después `5|cbc2fd2f26a5c01cc76e0f0d350ef5ae` (la de la 0051; si una tarea cambió el SQL, otro md5, pero distinto del de la 0049); sin `PRUEBA_ENCENDIDO`, 4 en verde y 3 saltadas; con `PRUEBA_ENCENDIDO=1` (sola), 7 de 7. Si algo falla, **detente** y avisa al orquestador.
 
-- [ ] **Paso 5: commit**
-
-```bash
-git add supabase/reversa/reversa-0051.sql tests/integracion/reversa-0051.test.ts
-git commit -F - <<'EOF'
-feat(0051): reversa-0051.sql con su prueba de ciclo y de guardas
-
-La reversa quita las tres funciones del buscador y nada más. La prueba revisa
-la forma de los dos archivos (siempre) y, sola con PRUEBA_ENCENDIDO=1, el
-ciclo H0/H1 (funciones, permisos, políticas de pedidos y clientes y
-version_esquema) y que la 0051 no aplica sin la 0050 ni sin lo que usa.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-EOF
-```
+- [ ] **Paso 2: sin commit**
 
 ---
 
 ### Task 6: Runbook §0051 con su prueba
+
+> **Enmienda D3 (corrección de la ronda 1, 2026-12-24):** la 0051 trae además «Enviados sin entregar» con una sola regla (decisión del usuario del 2026-12-23): §4 `_enviados_sin_entregar()`, §5 `enviados_sin_entregar_panel()` y §6 `tareas_hoy`, la de la 0049 con esa cola leyendo §4. Antes iba en una 0053 aparte que no estaba en el plan de producción (diseño, «Producción»: solo la 0051 y la 0052). La sección y la prueba de abajo ya la cubren: la previa c (`tareas_hoy` es la de la 0049, md5 `2a7c51ce84a3b989343b0b94195b5a1c`), cinco funciones en la verificación 1 a 3 (más la huella de `tareas_hoy`) y la reversa que trae la `tareas_hoy` de la 0049. Se probaron tal cual contra la pila local (10 de 10 con `PRUEBA_ENCENDIDO=1`) y se sacaron del árbol: esta tarea es la que los escribe y hace el commit.
 
 **Files:**
 - Modify: `docs/runbooks/antes-de-encender.md` (insertar la sección justo antes de la línea `## Etapa B · lo que falta para encender`; hoy es la línea 2449 y la anterior, la 2447, es `---`)
@@ -1524,9 +1338,9 @@ EOF
 
 **Interfaces:**
 - Consumes: la migración y la reversa (Tareas 1–5); `historialComoProduccion`, `registrarFueraDeLaCadena`, `VERSION_0033` (`tests/helpers/historial.ts`); `consultaPg`, `enTransaccion`, `errorSql`, `leerSql`, `sinTransaccion`.
-- Produces: las marcas en negritas de la §0051, que copia `cadena/lecturas.mjs` (Tarea 13) y que la Parte 2 da por hechas: `**a) Lo que la 0051 necesita.**`, `**b) Todavía no se aplicó.**` (esperado `t|f|0050|20261003004736`), `**1. Las funciones nuevas.**`, `**2. Permisos de las funciones.**`, `**3. Huella por función.**`, `**4. Nada se encendió.**` (esperado `36|f`), `**i) Lo nuevo ya no está.**` (esperado `t`).
+- Produces: las marcas en negritas de la §0051, que copia `cadena/lecturas.mjs` (Tarea 13) y que la Parte 2 da por hechas: `**a) Lo que la 0051 necesita.**`, `**b) Todavía no se aplicó.**` (esperado `t|f|0050|20261003004736`), `**c) tareas_hoy es la de la 0049.**` (esperado `t`), `**1. Las funciones nuevas.**`, `**2. Permisos de las funciones.**`, `**3. Huella por función.**`, `**4. Nada se encendió.**` (esperado `36|f`), `**i) Lo nuevo ya no está.**` (esperado `t|t`).
 
-- [ ] **Paso 1: los atributos reales de las tres funciones**
+- [ ] **Paso 1: los atributos reales de las cinco funciones nuevas y de `tareas_hoy`**
 
 ```bash
 export PATH="/opt/homebrew/opt/libpq/bin:$PATH"
@@ -1540,18 +1354,23 @@ select p.oid::regprocedure::text, md5(p.prosrc),
                  'devuelve=' || pg_get_function_result(p.oid),
                  'argumentos=' || pg_get_function_arguments(p.oid))
   from pg_proc p
- where p.proname in ('buscar_pedidos_panel','buscar_clientas_panel','pedidos_de_clienta_panel') order by 1"
+ where p.pronamespace = 'public'::regnamespace
+   and p.proname in ('buscar_pedidos_panel','buscar_clientas_panel','pedidos_de_clienta_panel',
+                     '_enviados_sin_entregar','enviados_sin_entregar_panel','tareas_hoy') order by 1"
 ```
 
-Esperado (tres líneas):
+Esperado (seis líneas; así salieron en la pila local el 2026-12-24):
 
 ```
+_enviados_sin_entregar()|d75c7d39c383d6319f146c120d0cd172|invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(pedido_id uuid, numero text, telefono text, enviado_en timestamp with time zone) argumentos=
 buscar_clientas_panel(text,integer)|9c7d4fcad52505f4e6e5feac20a7f73b|invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(id uuid, nombre text, email text, telefono text, creado_en timestamp with time zone, pedidos bigint) argumentos=p_q text, p_limite integer DEFAULT 30
 buscar_pedidos_panel(text,integer)|0dba058a847296bab940abb47160fdb1|invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(id uuid, numero text, nombre_destinatario text, email text, telefono text, estado estado_pedido, metodo_pago metodo_pago, total numeric, creado_en timestamp with time zone) argumentos=p_q text, p_limite integer DEFAULT 30
+enviados_sin_entregar_panel()|19efaaa79377fa59b823a192b99b0b20|definer stable search_path="" lenguaje=plpgsql strict=false devuelve=TABLE(pedido_id uuid, enviado_en timestamp with time zone) argumentos=
 pedidos_de_clienta_panel(uuid)|0872978a93d4d7ea950d101d46939c69|invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(id uuid, numero text, nombre_destinatario text, email text, telefono text, estado estado_pedido, metodo_pago metodo_pago, total numeric, creado_en timestamp with time zone, como_invitada boolean) argumentos=p_cliente_id uuid
+tareas_hoy()|cbc2fd2f26a5c01cc76e0f0d350ef5ae|definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=
 ```
 
-Si algo sale distinto (otro md5 porque la Tarea 1, 2 o 3 corrigió el SQL, u otro texto de atributos), en el Paso 3 usa lo que salió aquí, no lo de este plan.
+Si algo sale distinto (otro md5 porque una tarea corrigió el SQL, u otro texto de atributos), en el Paso 4 usa lo que salió aquí, no lo de este plan.
 
 - [ ] **Paso 2: la prueba que falla**
 
@@ -1562,7 +1381,8 @@ Crear `saskesita/tests/integracion/runbook-0051.test.ts`:
  * Parte 1 (0051) · Las previas y la verificación del runbook §0051 (docs/runbooks/antes-de-encender.md) dan
  * lo esperado en la pila con la 0051 y ven lo que se sale de lo esperado: algo que falta, un permiso de más
  * o de menos, una función con otra definición u otros atributos. La huella por función (md5 del cuerpo) es
- * la del archivo de la 0051. Corre el SQL tal como está escrito en el runbook; lo que cambia el esquema va
+ * la del archivo de la 0051, también la de tareas_hoy (D3: la 0051 la redefine; la previa c y la verificación
+ * tras la reversa miran que sea la de la 0049). Corre el SQL tal como está escrito en el runbook; lo que cambia el esquema va
  * en una transacción que se deshace. El caso que corre la reversa solo corre con PRUEBA_ENCENDIDO=1, solo:
  *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/runbook-0051.test.ts
  */
@@ -1616,16 +1436,24 @@ const huellas = (sql: string) => [...sql.matchAll(/\('(public\.[^']+)', '([0-9a-
 
 const PREVIA_A = "**a) Lo que la 0051 necesita.**";
 const PREVIA_B = "**b) Todavía no se aplicó.**";
+const PREVIA_C = "**c) tareas_hoy es la de la 0049.**";
 const FUNCIONES = "**1. Las funciones nuevas.**";
 const PERMISOS = "**2. Permisos de las funciones.**";
 const HUELLA = "**3. Huella por función.**";
 const APAGADA = "**4. Nada se encendió.**";
 const TRAS_REVERSA = "**i) Lo nuevo ya no está.**";
 const NUEVAS = [
+  "public._enviados_sin_entregar()",
   "public.buscar_clientas_panel(text,integer)",
   "public.buscar_pedidos_panel(text,integer)",
+  "public.enviados_sin_entregar_panel()",
   "public.pedidos_de_clienta_panel(uuid)",
 ];
+/** D3: la 0051 redefine tareas_hoy; su huella también es la del archivo. */
+const CON_HUELLA = [...NUEVAS, "public.tareas_hoy()"].sort();
+/** Las filas de una consulta, ordenadas en JS (el orden de `order by 1` depende de la intercalación). */
+const ordenadas = <T extends object>(filas: T[]) =>
+  [...filas].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 
 // Solo texto: corre siempre.
 describe("Runbook §0051 · texto", () => {
@@ -1645,6 +1473,9 @@ describe("Runbook §0051 · texto", () => {
       "`0050-verificada`",
       "`feat/panel-y-respaldo`",
       "tests/integracion/buscador-panel-costo.test.ts",
+      "tests/integracion/enviados-sin-entregar.test.ts",
+      "`_enviados_sin_entregar()`",
+      "`enviados_sin_entregar_panel()`",
     ])
       expect(s, t).toContain(t);
     // Después de la §0050 y antes de la lista de la Etapa B (la Parte 2 pone su §0052 después de esta).
@@ -1662,7 +1493,9 @@ describe.skipIf(!credencialesPresentes())("Runbook §0051 · previas y verificac
       await c.query("set local lock_timeout = '5s'");
       await c.query("alter function public.pendientes_aviso_privacidad(boolean) rename to pendientes_aviso_privacidad_x");
       await c.query("alter function public.es_administradora() rename to es_administradora_x");
-      expect((await c.query(consulta(PREVIA_A))).rows).toEqual([
+      await c.query("alter function public._mas_dias_habiles(timestamptz, integer, boolean) rename to _mas_dias_habiles_x");
+      expect(ordenadas((await c.query(consulta(PREVIA_A))).rows)).toEqual([
+        { falta: "public._mas_dias_habiles(timestamptz,integer,boolean)" },
         { falta: "public.es_administradora()" },
         { falta: "public.pendientes_aviso_privacidad(boolean)" },
       ]);
@@ -1684,6 +1517,10 @@ describe.skipIf(!credencialesPresentes())("Runbook §0051 · previas y verificac
     });
   });
 
+  it("previa c: con la 0051 aplicada, su tareas_hoy ya no es la de la 0049 (false)", async () => {
+    expect(await consultaPg(consulta(PREVIA_C))).toEqual([{ tareas_hoy_de_la_0049: false }]);
+  });
+
   it("1 · las funciones nuevas están; y ve la que falta", async () => {
     expect(await consultaPg(consulta(FUNCIONES))).toEqual([]);
     await enTransaccion(async (c) => {
@@ -1702,18 +1539,24 @@ describe.skipIf(!credencialesPresentes())("Runbook §0051 · previas y verificac
       await c.query("grant execute on function public.buscar_pedidos_panel(text, integer) to anon");
       await c.query("revoke execute on function public.buscar_clientas_panel(text, integer) from authenticated");
       await c.query("grant execute on function public.pedidos_de_clienta_panel(uuid) to service_role");
-      expect((await c.query(consulta(PERMISOS))).rows).toEqual([
-        { firma: "public.buscar_clientas_panel(text,integer)", problema: "authenticated ya no la ejecuta" },
-        { firma: "public.buscar_pedidos_panel(text,integer)", problema: "anon la ejecuta" },
-        { firma: "public.pedidos_de_clienta_panel(uuid)", problema: "service_role la ejecuta" },
-      ]);
+      await c.query("grant execute on function public._enviados_sin_entregar() to authenticated");
+      await c.query("revoke execute on function public.enviados_sin_entregar_panel() from authenticated");
+      expect(ordenadas((await c.query(consulta(PERMISOS))).rows)).toEqual(
+        ordenadas([
+          { firma: "public._enviados_sin_entregar()", problema: "authenticated la ejecuta" },
+          { firma: "public.buscar_clientas_panel(text,integer)", problema: "authenticated ya no la ejecuta" },
+          { firma: "public.buscar_pedidos_panel(text,integer)", problema: "anon la ejecuta" },
+          { firma: "public.enviados_sin_entregar_panel()", problema: "authenticated ya no la ejecuta" },
+          { firma: "public.pedidos_de_clienta_panel(uuid)", problema: "service_role la ejecuta" },
+        ]),
+      );
     });
   });
 
   it("3 · la huella por función es la del archivo de la 0051 y ve otra definición u otros atributos", async () => {
     const sql = consulta(HUELLA);
     const esperadas = huellas(sql);
-    expect(esperadas.map(([f]) => f).sort()).toEqual(NUEVAS);
+    expect(esperadas.map(([f]) => f).sort()).toEqual(CON_HUELLA);
     for (const [firma, h] of esperadas) expect(h, firma).toBe(md5(cuerpo(nombreDe(firma))));
     expect(await consultaPg(sql)).toEqual([]);
     await enTransaccion(async (c) => {
@@ -1738,6 +1581,14 @@ describe.skipIf(!credencialesPresentes())("Runbook §0051 · previas y verificac
         },
       ]);
     });
+    // D3: la tareas_hoy de la 0049 (sin leer la regla) ya no es la de la 0051.
+    await enTransaccion(async (c) => {
+      await c.query("set local lock_timeout = '5s'");
+      const m0049 = leerSql("supabase/migrations/0049_preventas_avisame.sql");
+      const desde = m0049.indexOf("create or replace function public.tareas_hoy()");
+      await c.query(m0049.slice(desde, m0049.indexOf("$$;", desde) + 3));
+      expect((await c.query(sql)).rows).toEqual([{ firma: "public.tareas_hoy()", problema: "otra definición" }]);
+    });
   });
 
   it("4 · nada se encendió", async () => {
@@ -1745,7 +1596,9 @@ describe.skipIf(!credencialesPresentes())("Runbook §0051 · previas y verificac
   });
 
   it("tras la reversa: con la 0051 aplicada, i en false", async () => {
-    expect(await consultaPg(consulta(TRAS_REVERSA))).toEqual([{ sin_funciones_nuevas: false }]);
+    expect(await consultaPg(consulta(TRAS_REVERSA))).toEqual([
+      { sin_funciones_nuevas: false, tareas_hoy_de_la_0049: false },
+    ]);
   });
 
   // La reversa quita funciones: corre sola, como reversa-0051.test.ts.
@@ -1753,9 +1606,12 @@ describe.skipIf(!credencialesPresentes())("Runbook §0051 · previas y verificac
     await enTransaccion(async (c) => {
       await c.query("set local lock_timeout = '5s'");
       expect(await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0051.sql")))).toBeNull();
-      expect((await c.query(consulta(TRAS_REVERSA))).rows).toEqual([{ sin_funciones_nuevas: true }]);
+      expect((await c.query(consulta(TRAS_REVERSA))).rows).toEqual([
+        { sin_funciones_nuevas: true, tareas_hoy_de_la_0049: true },
+      ]);
       expect((await c.query(consulta(PREVIA_B))).rows[0]).toMatchObject({ sin_funciones: true });
-      expect((await c.query(consulta(FUNCIONES))).rows).toHaveLength(3);
+      expect((await c.query(consulta(PREVIA_C))).rows).toEqual([{ tareas_hoy_de_la_0049: true }]);
+      expect((await c.query(consulta(FUNCIONES))).rows).toHaveLength(5);
     });
   });
 });
@@ -1774,13 +1630,13 @@ Esperado: todas fallan con `El runbook no tiene la sección §0051` (la que corr
 En `docs/runbooks/antes-de-encender.md`, justo antes de la línea `## Etapa B · lo que falta para encender`, insertar este bloque (termina con `---` y una línea en blanco, como las otras secciones):
 
 ````markdown
-## §0051 · Buscador del panel y ficha de clienta
+## §0051 · Buscador del panel y ficha de clienta, y «Enviados sin entregar» con una sola regla
 
-Archivos: `saskesita/supabase/migrations/0051_buscador_panel.sql` y su reversa, `saskesita/supabase/reversa/reversa-0051.sql`. Rama: `feat/panel-y-respaldo` (Parte 1 del diseño `docs/superpowers/specs/2026-12-23-buscador-correccion-respaldo-design.md`).
+Archivos: `saskesita/supabase/migrations/0051_buscador_panel.sql` y su reversa, `saskesita/supabase/reversa/reversa-0051.sql`. Rama: `feat/panel-y-respaldo` (Parte 1 del diseño `docs/superpowers/specs/2026-12-23-buscador-correccion-respaldo-design.md`, y D3, la decisión del usuario del 2026-12-23 sobre «Enviados sin entregar»).
 
 ### Qué hace
 
-Cuando una clienta escribe por WhatsApp, la dueña ya no pasa páginas de `/panel/pedidos` para dar con su pedido (inventario R15: FX-04/0, FX-04/1 y FX-04/3). La 0051 solo agrega tres funciones de lectura:
+Cuando una clienta escribe por WhatsApp, la dueña ya no pasa páginas de `/panel/pedidos` para dar con su pedido (inventario R15: FX-04/0, FX-04/1 y FX-04/3). Para eso la 0051 agrega tres funciones de lectura:
 
 - **`buscar_pedidos_panel(p_q, p_limite)`.** Pedidos por número (las mismas formas que `_pedido_por_numero`: «SK-00042», «sk42», «#42» o «42»), por teléfono (7 o más dígitos con espacios, guiones, paréntesis, punto o `+52`; compara los últimos 10) o por texto: cada palabra, sin acentos ni mayúsculas, debe ser el principio de una palabra del número, el correo o el nombre de quien recibe. Si eso no da nada, una segunda pasada tolera un error de dedo (`word_similarity` de 0.6 o más, en palabras de 4 letras o más, como `buscar_catalogo`). Sin los pedidos eliminados, los más recientes primero, 30 por omisión (de 1 a 100). La usan la administradora y la auxiliar.
 - **`buscar_clientas_panel(p_q, p_limite)`.** Clientas por teléfono o por texto (nombre y correo), con su número de pedidos (los de su cuenta, sin los eliminados). Solo la administradora.
@@ -1788,12 +1644,18 @@ Cuando una clienta escribe por WhatsApp, la dueña ya no pasa páginas de `/pane
 
 Las tres son `SECURITY INVOKER` (la RLS de la 0045 decide qué filas lee cada quien) y además revisan el rol adentro: sin el rol regresan 0 filas (la RLS sola dejaría a la clienta ver sus propios pedidos). El anónimo no puede llamarlas.
 
-**Funciones.** Crea 3; no redefine ninguna. Usa sin redefinir `es_personal` (0036), `es_administradora` (0034), `word_similarity` (pg_trgm, 0018) y `extensions.unaccent` (0038). No toca tablas, índices ni políticas. `version_esquema()` sigue en 36. Sin índices nuevos: `tests/integracion/buscador-panel-costo.test.ts` pide 150 ms o menos por búsqueda con 5,000 pedidos y 2,000 clientas.
+Además (D3), el botón «Ver» de la tarjeta «Enviados sin entregar» de «Hoy», que abría toda la bandeja de `/panel/envios`, abre solo los atorados (`/panel/envios?estado=sin_entregar`). Para que la lista y la tarjeta cuenten lo mismo, la regla sale de `tareas_hoy()` a una función que las dos leen:
+
+- **`_enviados_sin_entregar()`.** Enviados o en reparto cuya última entrada «→ enviado» de la bitácora es de hace más de 20 días hábiles: la misma consulta que tenía la cola, sin cambios. Es interna: no la ejecutan ni el panel (`authenticated`) ni el servidor (`service_role`).
+- **`enviados_sin_entregar_panel()`.** La lista del filtro «Sin entregar» de Envíos (el pedido y cuándo salió), del envío más viejo al más reciente. `SECURITY DEFINER` con la puerta de Envíos: la administradora (con su 2FA) o la auxiliar; si no, `ROL_INSUFICIENTE`.
+- **`tareas_hoy()`.** Se reemplaza por la de la 0049 con su cola «Enviados sin entregar» leyendo la regla. Nada más cambia: «Hoy» cuenta lo mismo que antes.
+
+**Funciones.** Crea 5 y redefine 1 (`tareas_hoy`, la de la 0049). Usa sin redefinir `es_personal` (0036), `es_administradora` (0034), `word_similarity` (pg_trgm, 0018), `extensions.unaccent` (0038) y `_mas_dias_habiles` (0036). No toca tablas, índices ni políticas. `version_esquema()` sigue en 36. Sin índices nuevos: `tests/integracion/buscador-panel-costo.test.ts` pide 150 ms o menos por búsqueda con 5,000 pedidos y 2,000 clientas.
 
 **Los dos órdenes.**
 
-- Con el código nuevo y el SQL viejo, la caja «Buscar pedido o clienta» aparece pero `/panel/buscar` y la ficha muestran la página de error (las funciones no existen). Por eso el SQL va primero.
-- Con el SQL nuevo y el código viejo no cambia nada: nadie llama a las funciones nuevas.
+- Con el código nuevo y el SQL viejo, la caja «Buscar pedido o clienta» aparece pero `/panel/buscar`, la ficha y el filtro «Sin entregar» de Envíos muestran la página de error (las funciones no existen). Por eso el SQL va primero.
+- Con el SQL nuevo y el código viejo no cambia nada: nadie llama a las funciones nuevas y «Hoy» cuenta lo mismo.
 
 **Datos.** No hay datos que migrar.
 
@@ -1805,7 +1667,8 @@ Las tres son `SECURITY INVOKER` (la RLS de la 0045 decide qué filas lee cada qu
 select falta from (
   select f as falta from unnest(array[
     'public.pendientes_aviso_privacidad(boolean)', 'public.es_personal(public.rol_admin[])',
-    'public.es_administradora()', 'public.word_similarity(text,text)', 'extensions.unaccent(regdictionary,text)'
+    'public.es_administradora()', 'public.word_similarity(text,text)', 'extensions.unaccent(regdictionary,text)',
+    'public.tareas_hoy()', 'public._mas_dias_habiles(timestamptz,integer,boolean)'
   ]) as f where to_regprocedure(f) is null
   union all
   select 'diccionario extensions.unaccent'
@@ -1825,7 +1688,9 @@ select falta from (
 ```sql
 select to_regprocedure('public.buscar_pedidos_panel(text,integer)') is null
          and to_regprocedure('public.buscar_clientas_panel(text,integer)') is null
-         and to_regprocedure('public.pedidos_de_clienta_panel(uuid)') is null as sin_funciones,
+         and to_regprocedure('public.pedidos_de_clienta_panel(uuid)') is null
+         and to_regprocedure('public._enviados_sin_entregar()') is null
+         and to_regprocedure('public.enviados_sin_entregar_panel()') is null as sin_funciones,
        coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
        (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima,
        (select max(version) from supabase_migrations.schema_migrations where version !~ '^\d{4}$') as ultima_larga;
@@ -1836,9 +1701,17 @@ Regla «max de 4 dígitos | max de las largas», como en la previa b de la §004
 - Si sale `false | false | 0051 | 20261003004736`, la 0051 ya está aplicada: pasa a la verificación.
 - Si `tienda_encendida` sale en `true`, **detente**: la 0051 se aplica con la tienda apagada, como la cadena.
 
+**c) tareas_hoy es la de la 0049.** Esperado: `true`. La 0051 la reemplaza completa: si sale `false` con la 0051 sin aplicar (previa b en `true`), alguien la cambió después de la 0049; **detente** y avisa. Con la 0051 ya aplicada sale `false`: pasa a la verificación.
+
+```sql
+select md5(p.prosrc) = '2a7c51ce84a3b989343b0b94195b5a1c' as tareas_hoy_de_la_0049
+  from pg_proc p
+ where p.oid = to_regprocedure('public.tareas_hoy()');
+```
+
 ### Aplicar
 
-Lo hace `aplicar-0051.sh` (fuera del repositorio, en `.superpowers/scripts/`; lo corre la cadena de las mejoras del panel y también sirve suelto, con los subcomandos `respaldo`, `previas`, `aplicar`, `verificar`, `reversa` y `estado`). Candado: la marca `0050-verificada`, la tienda apagada y el PR de `feat/panel-y-respaldo` sin fusionar (primero el SQL, después el merge). Respaldo del día (roles, esquema y datos, cifrado), las previas de arriba y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada en `.superpowers/prod/0051/` (con su huella SHA-256). Registra la versión `0051` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable: si se corre dos veces, el resultado es el mismo. No toca tablas, así que no espera candados de las tablas. `GUARDA_0051` o «Falta la 0050»: falta una migración anterior; **detente**.
+Lo hace `aplicar-0051.sh` (fuera del repositorio, en `.superpowers/scripts/`; lo corre la cadena de las mejoras del panel y también sirve suelto, con los subcomandos `respaldo`, `previas`, `aplicar`, `verificar`, `reversa` y `estado`). Candado: la marca `0050-verificada`, la tienda apagada y el PR de `feat/panel-y-respaldo` sin fusionar (primero el SQL, después el merge). Respaldo del día (roles, esquema y datos, cifrado), las previas de arriba y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada en `.superpowers/prod/0051/` (con su huella SHA-256). Registra la versión `0051` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable: si se corre dos veces, el resultado es el mismo. No toca tablas, así que no espera candados de las tablas. `GUARDA_0051` o «Falta la 0050»: falta una migración anterior, o `tareas_hoy` no es la de la 0049 (previa c); **detente**.
 
 ### Verificación (solo lectura)
 
@@ -1847,18 +1720,21 @@ Lo hace `aplicar-0051.sh` (fuera del repositorio, en `.superpowers/scripts/`; lo
 ```sql
 select 'función ' || f as falta
   from unnest(array['public.buscar_pedidos_panel(text,integer)', 'public.buscar_clientas_panel(text,integer)',
-                    'public.pedidos_de_clienta_panel(uuid)']) as f
+                    'public.pedidos_de_clienta_panel(uuid)', 'public._enviados_sin_entregar()',
+                    'public.enviados_sin_entregar_panel()']) as f
  where to_regprocedure(f) is null
  order by 1;
 ```
 
-**2. Permisos de las funciones.** Solo el panel (`authenticated`, con la sesión de la dueña o de la auxiliar) las ejecuta: ni el anónimo (`anon`) ni el servidor (`service_role`). Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+**2. Permisos de las funciones.** Solo el panel (`authenticated`, con la sesión de la dueña o de la auxiliar) ejecuta las cuatro que llama; `_enviados_sin_entregar` (la regla) no la ejecuta nadie de fuera. Ni el anónimo (`anon`) ni el servidor (`service_role`) ejecutan ninguna. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
 
 ```sql
-with esperadas(firma) as (values
-  ('public.buscar_clientas_panel(text,integer)'),
-  ('public.buscar_pedidos_panel(text,integer)'),
-  ('public.pedidos_de_clienta_panel(uuid)')
+with esperadas(firma, panel) as (values
+  ('public._enviados_sin_entregar()', false),
+  ('public.buscar_clientas_panel(text,integer)', true),
+  ('public.buscar_pedidos_panel(text,integer)', true),
+  ('public.enviados_sin_entregar_panel()', true),
+  ('public.pedidos_de_clienta_panel(uuid)', true)
 )
 select e.firma, x.problema
   from esperadas e
@@ -1866,20 +1742,24 @@ select e.firma, x.problema
   cross join lateral (values
     (case when p.oid is null then 'falta' end),
     (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
-    (case when not has_function_privilege('authenticated', p.oid, 'execute') then 'authenticated ya no la ejecuta' end),
+    (case when e.panel and not has_function_privilege('authenticated', p.oid, 'execute') then 'authenticated ya no la ejecuta' end),
+    (case when not e.panel and has_function_privilege('authenticated', p.oid, 'execute') then 'authenticated la ejecuta' end),
     (case when has_function_privilege('service_role', p.oid, 'execute') then 'service_role la ejecuta' end)
   ) as x(problema)
  where x.problema is not null
  order by 1, 2;
 ```
 
-**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0051, y sus atributos (como en la §0045). Esperado: **ninguna fila**.
+**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0051, y sus atributos (como en la §0045): las cinco nuevas y `tareas_hoy`. Esperado: **ninguna fila**.
 
 ```sql
 with esperadas(firma, md5, atributos) as (values
+  ('public._enviados_sin_entregar()', 'd75c7d39c383d6319f146c120d0cd172', 'invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(pedido_id uuid, numero text, telefono text, enviado_en timestamp with time zone) argumentos='),
   ('public.buscar_clientas_panel(text,integer)', '9c7d4fcad52505f4e6e5feac20a7f73b', 'invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(id uuid, nombre text, email text, telefono text, creado_en timestamp with time zone, pedidos bigint) argumentos=p_q text, p_limite integer DEFAULT 30'),
   ('public.buscar_pedidos_panel(text,integer)', '0dba058a847296bab940abb47160fdb1', 'invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(id uuid, numero text, nombre_destinatario text, email text, telefono text, estado estado_pedido, metodo_pago metodo_pago, total numeric, creado_en timestamp with time zone) argumentos=p_q text, p_limite integer DEFAULT 30'),
-  ('public.pedidos_de_clienta_panel(uuid)', '0872978a93d4d7ea950d101d46939c69', 'invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(id uuid, numero text, nombre_destinatario text, email text, telefono text, estado estado_pedido, metodo_pago metodo_pago, total numeric, creado_en timestamp with time zone, como_invitada boolean) argumentos=p_cliente_id uuid')
+  ('public.enviados_sin_entregar_panel()', '19efaaa79377fa59b823a192b99b0b20', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=TABLE(pedido_id uuid, enviado_en timestamp with time zone) argumentos='),
+  ('public.pedidos_de_clienta_panel(uuid)', '0872978a93d4d7ea950d101d46939c69', 'invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(id uuid, numero text, nombre_destinatario text, email text, telefono text, estado estado_pedido, metodo_pago metodo_pago, total numeric, creado_en timestamp with time zone, como_invitada boolean) argumentos=p_cliente_id uuid'),
+  ('public.tareas_hoy()', 'cbc2fd2f26a5c01cc76e0f0d350ef5ae', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=')
 ), reales as (
   select e.*, p.oid, md5(p.prosrc) as md5_real,
          concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
@@ -1909,6 +1789,7 @@ select public.version_esquema() as version_esquema,
 
 **5. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok`. Además, a mano, con la sesión de la dueña:
 
+- En «Hoy», si sale la tarjeta «Enviados sin entregar», su «Ver» abre Envíos con el filtro «Sin entregar» y el texto «Enviados sin entregar hace más de 20 días hábiles, …», con tantos pedidos como dice la tarjeta.
 - La cabecera del panel muestra «Buscar pedido o clienta». Con el número de un pedido lleva directo a su detalle; con un nombre, a `/panel/buscar` con «Pedidos (n)» y «Clientas (n)».
 - En `/panel/clientes`, el nombre de cada clienta abre su ficha, con «Datos», «Saldo a favor y puntos», «Direcciones guardadas» y «Pedidos (n)».
 - No hay variables nuevas en Vercel.
@@ -1916,34 +1797,39 @@ select public.version_esquema() as version_esquema,
 ### Textos nuevos
 
 - **Para la clienta:** ninguno (nada va al abogado).
-- **Para la dueña (panel):** la caja («Buscar pedido o clienta», «Número de pedido, correo, nombre o teléfono», «Buscar»); `/panel/buscar` («Buscar», «Escribe el número de pedido, el correo, el nombre o el teléfono (al menos 2 letras o números).», «Resultados para «…»», «Pedidos (n)», «Clientas (n)», «Mostramos los 30 más recientes. Escribe algo más para afinar la búsqueda.», «Ningún pedido coincide.», «Ninguna clienta coincide.», «No encontramos nada con "…".», las columnas «Recibe» y «Cliente», «Sin teléfono», «como invitada» y el enlace «Ver» de cada pedido); la ficha («← Volver a Clientes», «Clienta desde el …», «Datos», «Correo», «Teléfono», «Cómo se registró», «Correo y contraseña», «Google», «Alta», «Saldo a favor y puntos», «Saldo a favor vigente», «Puntos», «Vence el …», «No caduca», «Sin saldo a favor vigente.», «Direcciones guardadas», «Principal», «No tiene direcciones guardadas.», «Pedidos (n)», «Los marcados «como invitada» los hizo sin entrar a su cuenta, con su mismo correo o teléfono.» y «Todavía no tiene pedidos.»).
+- **Para la dueña (panel):** en Envíos, el filtro «Sin entregar» y «Enviados sin entregar hace más de 20 días hábiles, del envío más viejo al más reciente.» (D3); la caja («Buscar pedido o clienta», «Número de pedido, correo, nombre o teléfono», «Buscar»); `/panel/buscar` («Buscar», «Escribe el número de pedido, el correo, el nombre o el teléfono (al menos 2 letras o números).», «Resultados para «…»», «Pedidos (n)», «Clientas (n)», «Mostramos los 30 más recientes. Escribe algo más para afinar la búsqueda.», «Ningún pedido coincide.», «Ninguna clienta coincide.», «No encontramos nada con "…".», las columnas «Recibe» y «Cliente», «Sin teléfono», «como invitada» y el enlace «Ver» de cada pedido); la ficha («← Volver a Clientes», «Clienta desde el …», «Datos», «Correo», «Teléfono», «Cómo se registró», «Correo y contraseña», «Google», «Alta», «Saldo a favor y puntos», «Saldo a favor vigente», «Puntos», «Vence el …», «No caduca», «Sin saldo a favor vigente.», «Direcciones guardadas», «Principal», «No tiene direcciones guardadas.», «Pedidos (n)», «Los marcados «como invitada» los hizo sin entrar a su cuenta, con su mismo correo o teléfono.» y «Todavía no tiene pedidos.»).
 
 ### Reversa
 
-**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Si solo se revierte la base con el código nuevo publicado, pasa lo de «Los dos órdenes» de arriba (`/panel/buscar` y la ficha muestran la página de error).
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Si solo se revierte la base con el código nuevo publicado, pasa lo de «Los dos órdenes» de arriba (`/panel/buscar`, la ficha y el filtro «Sin entregar» muestran la página de error).
 
 - La corre `aplicar-0051.sh reversa`. Si después de la 0051 se aplicó otra migración que la necesite, la reversa de esa va primero (el script lo revisa con su marca).
 - **Nada la detiene:** la 0051 no deja datos.
-- Borra las tres funciones. No toca tablas, índices, políticas ni otras funciones.
+- Devuelve `tareas_hoy` a la de la 0049 (copia literal, con sus permisos) y borra las cinco funciones nuevas. No toca tablas, índices, políticas ni otras funciones.
 - Es re-ejecutable.
 
 **Verificación tras la reversa.** Una consulta.
 
-**i) Lo nuevo ya no está.** Esperado: `true`.
+**i) Lo nuevo ya no está.** Esperado: `true | true` (sin las cinco funciones y con la `tareas_hoy` de la 0049).
 
 ```sql
 select to_regprocedure('public.buscar_pedidos_panel(text,integer)') is null
        and to_regprocedure('public.buscar_clientas_panel(text,integer)') is null
-       and to_regprocedure('public.pedidos_de_clienta_panel(uuid)') is null as sin_funciones_nuevas;
+       and to_regprocedure('public.pedidos_de_clienta_panel(uuid)') is null
+       and to_regprocedure('public._enviados_sin_entregar()') is null
+       and to_regprocedure('public.enviados_sin_entregar_panel()') is null as sin_funciones_nuevas,
+       (select md5(p.prosrc) = '2a7c51ce84a3b989343b0b94195b5a1c'
+          from pg_proc p where p.oid = to_regprocedure('public.tareas_hoy()')) as tareas_hoy_de_la_0049;
 ```
 
 ### Ensayo en local
 
 Pila local saskesita (BD 54332), con la 0051 en `saskesita/supabase/migrations/`:
 
-- La 0051 dos veces seguidas con `psql -v ON_ERROR_STOP=1` (re-ejecutable) y `reversa-0051.sql` dos veces: sin las tres funciones; la 0051 otras dos veces: otra vez las tres.
-- `tests/integracion/reversa-0051.test.ts`: la 0051 solo crea las tres funciones y la reversa solo las quita (sin políticas, con `begin;` y `commit;` en su propia línea); con `PRUEBA_ENCENDIDO=1`, en una transacción que se deshace, la reversa da H0, otra vez H0, la 0051 da H1, otra vez H1 y la reversa vuelve a H0 (funciones, permisos, políticas de `pedidos` y `clientes` y `version_esquema()`), y la 0051 no aplica sin la 0050 ni sin lo que usa.
-- `tests/integracion/runbook-0051.test.ts` corre las previas a y b, la verificación 1 a 4 y la verificación tras la reversa tal como están escritas aquí, y ve lo que falta, un permiso de más o de menos y una función con otra definición u otros atributos. La previa b da `0050` con el historial como el de producción.
+- La 0051 dos veces seguidas con `psql -v ON_ERROR_STOP=1` (re-ejecutable) y `reversa-0051.sql` dos veces: sin las cinco funciones y con la `tareas_hoy` de la 0049; la 0051 otras dos veces: otra vez las cinco.
+- `tests/integracion/reversa-0051.test.ts`: la 0051 crea las tres funciones del buscador y las dos de «Enviados sin entregar», y redefine `tareas_hoy` (la de la 0049 con esa cola leyendo la regla, que es la consulta de antes, línea por línea); la reversa quita las cinco y trae la `tareas_hoy` de la 0049 literal (sin políticas, con `begin;` y `commit;` en su propia línea); con `PRUEBA_ENCENDIDO=1`, en una transacción que se deshace, la reversa da H0, otra vez H0, la 0051 da H1, otra vez H1 y la reversa vuelve a H0 (funciones, permisos, políticas de `pedidos` y `clientes`, `version_esquema()` y `tareas_hoy`), y la 0051 no aplica sin la 0050, sin lo que usa ni sobre otra `tareas_hoy`.
+- `tests/integracion/runbook-0051.test.ts` corre las previas a, b y c, la verificación 1 a 4 y la verificación tras la reversa tal como están escritas aquí, y ve lo que falta, un permiso de más o de menos y una función con otra definición u otros atributos. La previa b da `0050` con el historial como el de producción.
+- `tests/integracion/enviados-sin-entregar.test.ts`: la lista trae lo que cuenta la cola de «Hoy» en la misma foto de la base, solo la leen la administradora (con su 2FA) y la auxiliar, y la regla cuenta los días hábiles que dicen los textos (`DIAS_HABILES_SIN_ENTREGAR`).
 - `tests/integracion/buscador-panel.test.ts` (las formas del número, el correo, el nombre sin acentos, el teléfono, el error de dedo, los eliminados, el tope y la ficha con los pedidos de invitada), `tests/rls/buscador-panel.test.ts` (lo que recibe cada rol por la API) y `tests/integracion/buscador-panel-costo.test.ts` (150 ms o menos con 5,000 pedidos y 2,000 clientas).
 - `aplicar-0051.sh` se ensaya contra la pila local con `.superpowers/scripts/pruebas/probar-aplicar-0051.sh` (fuera del repositorio), desde `npx supabase db reset --version 0050` y con el historial como el de producción: sus candados, el camino completo, la reversa y la vuelta hacia adelante.
 
@@ -1958,7 +1844,7 @@ npx vitest run --project integracion tests/integracion/runbook-0051.test.ts test
 PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/runbook-0051.test.ts
 ```
 
-Esperado: la primera, todas en verde salvo las que se saltan sin `PRUEBA_ENCENDIDO` (en la 0051, la de la reversa); la segunda, 9 de 9. Si la 3 dice `otros atributos: …`, el texto de atributos del runbook no es el del Paso 1: corrige el runbook con lo que dio el Paso 1.
+Esperado: la primera, todas en verde salvo las que se saltan sin `PRUEBA_ENCENDIDO` (en la 0051, la de la reversa); la segunda, 10 de 10. Si la 3 dice `otros atributos: …`, el texto de atributos del runbook no es el del Paso 1: corrige el runbook con lo que dio el Paso 1.
 
 - [ ] **Paso 6: commit**
 
@@ -1967,8 +1853,10 @@ git add ../docs/runbooks/antes-de-encender.md tests/integracion/runbook-0051.tes
 git commit -F - <<'EOF'
 docs(0051): runbook §0051 con sus previas, verificación, reversa y ensayo
 
-La §0051 va entre la §0050 y la lista de la Etapa B: qué hace, las previas
-(lo que necesita y que no se aplicó), cómo la aplica aplicar-0051.sh, la
+La §0051 va entre la §0050 y la lista de la Etapa B: qué hace (el buscador
+y, de D3, «Enviados sin entregar» con una sola regla), las previas (lo que
+necesita, que no se aplicó y que tareas_hoy es la de la 0049), cómo la
+aplica aplicar-0051.sh, la
 verificación (funciones, permisos, huella por función con md5 y atributos,
 y que nada se encendió), los textos nuevos (solo de la dueña), la reversa y
 el ensayo en local. runbook-0051.test.ts corre ese SQL tal cual.
@@ -3915,7 +3803,7 @@ EOF
 ### Task 12: `tests/README.md` y la matriz R15 (FX-04, PANT-PANEL y FX-16)
 
 **Files:**
-- Modify: `saskesita/tests/README.md` (una fila en «Pruebas que corren solas», después de la de la 0045 a la 0050)
+- Modify: `saskesita/tests/README.md` (una fila en «Pruebas que corren solas», después de la de la 0045 a la 0050; `reversa-0051.test.ts` ya va en esa fila desde la corrección de D3, así que la nueva solo lleva el runbook)
 - Create (fuera de git): `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz/cierre-buscador-0051.py`
 - Modify (fuera de git): `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/reorganizacion/inventario-flujos-2026-12-16.json`
 
@@ -3929,33 +3817,35 @@ EOF
 python3 - <<'EOF'
 p = "tests/README.md"
 s = open(p, encoding="utf-8").read()
-ancla = "tests/integracion/reversa-0050.test.ts tests/integracion/runbook-0050.test.ts` |"
+ancla = "tests/integracion/runbook-0050.test.ts tests/integracion/reversa-0051.test.ts` |"
 i = s.index(ancla)
 fin = s.index("\n", i)
 fila = ("\n| `PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism "
-        "tests/integracion/reversa-0051.test.ts tests/integracion/runbook-0051.test.ts` | La 0051 (buscador del "
-        "panel y ficha de clienta, Parte 1): su reversa da H0, otra vez H0, la 0051 H1, otra vez H1 y la reversa H0 "
-        "(funciones, permisos, políticas de `pedidos` y `clientes` y `version_esquema()`); no aplica sin la 0050 ni "
-        "sin lo que usa (guardas), y la verificación del runbook §0051 tras la reversa. Dentro de transacciones que "
-        "se deshacen, pero quitan y renombran funciones y una columna de `pedidos` (candado fuerte) |")
-assert s.count(ancla) == 1 and "reversa-0051.test.ts" not in s
+        "tests/integracion/runbook-0051.test.ts` | El runbook §0051 (buscador del panel y ficha de clienta, Parte 1, "
+        "y «Enviados sin entregar» con una sola regla, D3): sus previas a, b y c, la verificación 1 a 4 y la "
+        "verificación tras la reversa tal como están escritas, con lo que no cuadra (una función que falta, un "
+        "permiso de más o de menos, otra definición u otros atributos). La reversa de la 0051 va en la fila de "
+        "arriba, con la cadena. Dentro de transacciones que se deshacen, pero quitan, redefinen y renombran "
+        "funciones (candado fuerte) |")
+assert s.count(ancla) == 1 and "runbook-0051.test.ts" not in s
 open(p, "w", encoding="utf-8").write(s[:fin] + fila + s[fin:])
 print("fila agregada")
 EOF
-grep -n "reversa-0051.test.ts" tests/README.md
+grep -n "runbook-0051.test.ts" tests/README.md
 ```
 
-Esperado: `fila agregada` y una sola línea con `reversa-0051.test.ts`, justo después de la de la 0045 a la 0050.
+Esperado: `fila agregada` y una sola línea con `runbook-0051.test.ts`, justo después de la de la 0045 a la 0051 (la cadena, que ya trae `reversa-0051.test.ts`).
 
 - [ ] **Paso 2: commit del README**
 
 ```bash
 git add tests/README.md
 git commit -F - <<'EOF'
-docs(0051): tests/README.md con la reversa y el runbook de la 0051
+docs(0051): tests/README.md con el runbook de la 0051
 
-Las dos corren solas con PRUEBA_ENCENDIDO=1 (quitan y renombran funciones y
-una columna de pedidos dentro de transacciones que se deshacen).
+Corre solo con PRUEBA_ENCENDIDO=1 (quita, redefine y renombra funciones
+dentro de transacciones que se deshacen). La reversa de la 0051 ya va en la
+fila de la cadena desde la corrección de D3.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 EOF
@@ -4052,18 +3942,19 @@ PANT_NUEVOS = [
 ]
 FX16 = {
     'id': 'FX-16',
-    'nombre': 'Llevar la 0051 (buscador del panel y ficha de clienta) a producción con su runbook (docs/runbooks/antes-de-encender.md §0051): previas, guarda, verificación, reversa y guía',
+    'nombre': 'Llevar la 0051 (buscador del panel y ficha de clienta, y «Enviados sin entregar» con una sola regla) a producción con su runbook (docs/runbooks/antes-de-encender.md §0051): previas, guarda, verificación, reversa y guía',
     'roles': ['usuario (con el script de producción)'],
     'importancia': 'alto',
     'pasos': [
         ('Antes de aplicar, las previas del runbook ven que la base tiene lo que la 0051 necesita y que todavía no se aplicó (con el historial como el de producción)',
-         [(RB, 'previa a: ninguna fila'), (RB, 'previa b: con la 0051 aplicada')]),
-        ('La 0051 aborta sin la 0050 o sin lo que usa (guardas) y se aplica dos veces seguidas sin error (re-ejecutable)',
+         [(RB, 'previa a: ninguna fila'), (RB, 'previa b: con la 0051 aplicada'), (RB, 'previa c: con la 0051 aplicada')]),
+        ('La 0051 aborta sin la 0050, sin lo que usa o sobre otra tareas_hoy (guardas) y se aplica dos veces seguidas sin error (re-ejecutable)',
          [(RV, 'la 0051 no aplica sin la 0050'), (RV, 'reversa → H0; reversa otra vez')]),
         ('Después de aplicar, la verificación del runbook cuadra (las funciones, sus permisos, la huella por función igual a la del archivo y nada encendido) y ve lo que no cuadra',
          [(RB, '1 · las funciones nuevas'), (RB, '2 · permisos'), (RB, '3 · la huella por función'), (RB, '4 · nada se encendió')]),
-        ('La reversa quita solo las tres funciones (H0 y H1) y la consulta «tras la reversa» del runbook lo comprueba',
-         [(RV, 'la 0051 crea exactamente las tres funciones'), (RV, 'reversa → H0; reversa otra vez'),
+        ('La reversa quita las cinco funciones y devuelve tareas_hoy a la de la 0049 (H0 y H1), y la consulta «tras la reversa» del runbook lo comprueba',
+         [(RV, 'la 0051 crea las tres funciones del buscador'), (RV, 'reversa → H0; reversa otra vez'),
+          (RV, 'reversa-0051 trae la tareas_hoy de la 0049, literal'), (RV, 'D3: la reversa deja tareas_hoy como en la 0049'),
           (RB, 'tras la reversa: con la 0051 aplicada'), (RB, 'tras la reversa: lo nuevo ya no está')]),
         ('La guía del runbook explica qué hace, los dos órdenes, cómo la aplica aplicar-0051.sh, los textos nuevos, la reversa y el ensayo en local',
          [(RB, '§0051 tiene qué hace')]),
@@ -4163,6 +4054,8 @@ La matriz y su script viven en `.superpowers/` (fuera de git). El README ya tien
 
 ### Task 13: `aplicar-0051.sh` con sus lecturas fijadas, su ensayo local y el cierre del bloque (R6)
 
+> **Enmienda D3 (corrección de la ronda 1, 2026-12-24):** la 0051 trae también «Enviados sin entregar» con una sola regla (§4 `_enviados_sin_entregar`, §5 `enviados_sin_entregar_panel` y §6 `tareas_hoy`, ver la enmienda de la Tarea 6). Lo que cambia aquí, ya escrito abajo: el `QUE_HACE` de `aplicar-0051.sh`, la previa c en `MANIFIESTO["0051"]` (`12-tareas-hoy`, esperado `t`), «Lo nuevo ya no está» con `t|t`, `funciones.md5` con seis líneas y, en el ensayo, cinco funciones nuevas y la huella de seis. Con la reversa, `tareas_hoy` vuelve a la de la 0049 literal, así que la huella de `public` sigue regresando a H0.
+
 **Files (todo fuera de git, en `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/`):**
 - Modify: `scripts/lib-cadena.sh` (la rama del PR y la marca de publicada salen de `RAMA_CADENA` y `PUBLICADA_CADENA`; con los mismos nombres y el mismo texto que la Parte 2, Tarea 11, Paso 2)
 - Create: `scripts/aplicar-0051.sh`
@@ -4242,7 +4135,10 @@ RAMA_CADENA="feat/panel-y-respaldo"
 PUBLICADA_CADENA="mejoras-panel-publicada"
 QUE_HACE="  • buscar_pedidos_panel y buscar_clientas_panel: el buscador del panel (número, correo, nombre o teléfono).
   • pedidos_de_clienta_panel: los pedidos de la ficha de clienta (los de su cuenta y los de invitada).
-  • Solo funciones de lectura nuevas: no toca tablas, políticas ni otras funciones; con el código viejo no cambia nada."
+  • _enviados_sin_entregar y enviados_sin_entregar_panel: «Enviados sin entregar» con una sola regla; el «Ver» de
+    esa tarjeta de «Hoy» abre solo los atorados en Envíos.
+  • tareas_hoy: la de la 0049 con esa cola leyendo la regla; «Hoy» cuenta lo mismo.
+  • No toca tablas ni políticas; con el código viejo no cambia nada."
 . "$(cd "$(dirname "$0")" && pwd)/lib-prod.sh"
 . "$(cd "$(dirname "$0")" && pwd)/lib-cadena.sh"
 principal "$@"
@@ -4263,11 +4159,12 @@ En `$SP/scripts/cadena/lecturas.mjs`:
   "0051": [
     ["previas", "10-necesita", "**a) Lo que la 0051 necesita.**", NADA],
     ["previas", "11-sin-aplicar", "**b) Todavía no se aplicó.**", "t|f|0050|20261003004736"],
+    ["previas", "12-tareas-hoy", "**c) tareas_hoy es la de la 0049.**", "t"],
     ["verificar", "10-objetos", "**1. Las funciones nuevas.**", NADA],
     ["verificar", "11-permisos", "**2. Permisos de las funciones.**", NADA],
     ["verificar", "12-huella", "**3. Huella por función.**", NADA],
     ["verificar", "13-version", "**4. Nada se encendió.**", "36|f"],
-    ["reversa-verificar", "10-lo-nuevo", "**i) Lo nuevo ya no está.**", "t"],
+    ["reversa-verificar", "10-lo-nuevo", "**i) Lo nuevo ya no está.**", "t|t"],
   ],
 ```
 
@@ -4286,11 +4183,11 @@ cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/cadena
 node lecturas.mjs generar
 node lecturas.mjs revisar
 cat ../../prod/0051/funciones.md5
-cat ../../prod/0051/previas/11-sin-aplicar.esperado ../../prod/0051/verificar/13-version.esperado ../../prod/0051/reversa-verificar/10-lo-nuevo.esperado
+cat ../../prod/0051/previas/11-sin-aplicar.esperado ../../prod/0051/previas/12-tareas-hoy.esperado ../../prod/0051/verificar/13-version.esperado ../../prod/0051/reversa-verificar/10-lo-nuevo.esperado
 cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/saskesita
 ```
 
-Esperado: `generar` escribe solo archivos de `0051/` (`10-necesita.sql` y su `.esperado` vacío, `11-sin-aplicar.sql` y `.esperado`, `verificar/10-objetos` a `13-version` con sus `.esperado`, `reversa-verificar/10-lo-nuevo` y `.esperado`, y `funciones.md5`); nada de la 0045 a la 0050. `revisar` termina con «… (0045 en adelante, la limpieza y la revisión previa) son iguales al runbook.» y sale en 0. `funciones.md5` trae 3 líneas de datos, iguales a las del Paso 1 de la Tarea 6 (`public.buscar_clientas_panel(text,integer)|<md5>|invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(…) argumentos=p_q text, p_limite integer DEFAULT 30`, y las otras dos). Los `.esperado`: `t|f|0050|20261003004736`, `36|f` y `t`.
+Esperado: `generar` escribe solo archivos de `0051/` (`10-necesita.sql` y su `.esperado` vacío, `11-sin-aplicar.sql` y `.esperado`, `12-tareas-hoy.sql` y `.esperado`, `verificar/10-objetos` a `13-version` con sus `.esperado`, `reversa-verificar/10-lo-nuevo` y `.esperado`, y `funciones.md5`); nada de la 0045 a la 0050. `revisar` termina con «… (0045 en adelante, la limpieza y la revisión previa) son iguales al runbook.» y sale en 0. `funciones.md5` trae 6 líneas de datos, iguales a las del Paso 1 de la Tarea 6 (`public.buscar_clientas_panel(text,integer)|<md5>|invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(…) argumentos=p_q text, p_limite integer DEFAULT 30`, las otras cuatro nuevas y `public.tareas_hoy()`). Los `.esperado`: `t|f|0050|20261003004736`, `t`, `36|f` y `t|t`.
 
 Si `generar` dice «no trae su consulta» o «tiene dos veces», la marca en negritas del runbook no es única en la §0051 o hay otra marca en negritas al inicio de una línea antes de su bloque `sql`: corrige el runbook (Tarea 6, con un commit `docs(0051): …`), no el manifiesto.
 
@@ -4390,7 +4287,8 @@ contiene() { grep -qF -- "$2" "$1"; }
 ultima() { psqlq -c "select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}\$'"; }
 nuevas() {
   psqlq -c "select count(*) from pg_proc where pronamespace = 'public'::regnamespace
-              and proname in ('buscar_pedidos_panel', 'buscar_clientas_panel', 'pedidos_de_clienta_panel')"
+              and proname in ('buscar_pedidos_panel', 'buscar_clientas_panel', 'pedidos_de_clienta_panel',
+                              '_enviados_sin_entregar', 'enviados_sin_entregar_panel')"
 }
 # Huella de todas las funciones de public: firma, md5 de su definición y permisos.
 huella_public() {
@@ -4451,9 +4349,9 @@ prueba "4 · aplicar: la 0051 aplicada y verificada"
 corre aplicar-0051.sh aplicar "${T}/o4"; rc=$?
 [ "$rc" = 0 ] && contiene "${T}/o4" "La 0051 quedó aplicada y verificada." && [ -f "$M/0051-verificada" ] \
   && ok "verificada: la huella por función y las lecturas del runbook cuadran" || mal "rc ${rc}: $(tail -6 "${T}/o4")"
-contiene "${T}/o4" "Huella por función: las 3 funciones de funciones.md5" \
-  && ok "la huella revisó las tres funciones" || mal "la huella no dijo 3 funciones"
-[ "$(ultima)" = 0051 ] && [ "$(nuevas)" = 3 ] && ok "registrada como 0051 y con las tres funciones" \
+contiene "${T}/o4" "Huella por función: las 6 funciones de funciones.md5" \
+  && ok "la huella revisó las seis funciones (las cinco nuevas y tareas_hoy)" || mal "la huella no dijo 6 funciones"
+[ "$(ultima)" = 0051 ] && [ "$(nuevas)" = 5 ] && ok "registrada como 0051 y con las cinco funciones nuevas" \
   || mal "historial en $(ultima); funciones: $(nuevas)"
 H1=$(huella_public)
 
@@ -4466,9 +4364,9 @@ prueba "6 · la reversa"
 corre aplicar-0051.sh reversa "${T}/o6"; rc=$?
 [ "$rc" = 0 ] && contiene "${T}/o6" "La 0051 quedó revertida." && ok "revertida; «Lo nuevo ya no está» cuadra" \
   || mal "rc ${rc}: $(tail -5 "${T}/o6")"
-[ "$(nuevas)" = 0 ] && [ "$(ultima)" = 0050 ] && ok "sin las tres funciones y fuera del historial" \
+[ "$(nuevas)" = 0 ] && [ "$(ultima)" = 0050 ] && ok "sin las cinco funciones y fuera del historial" \
   || mal "historial en $(ultima); funciones: $(nuevas)"
-[ "$(huella_public)" = "$H0" ] && ok "las funciones de public, como antes de la 0051 (H0)" || mal "la huella de public no es H0"
+[ "$(huella_public)" = "$H0" ] && ok "las funciones de public, como antes de la 0051 (H0, con la tareas_hoy de la 0049)" || mal "la huella de public no es H0"
 [ ! -f "$M/0051-verificada" ] && [ ! -f "$M/0051-aplicada" ] && [ ! -f "$M/0051-previas" ] \
   && ok "retiró sus marcas" || mal "siguen sus marcas"
 [ -f "$M/antes-de-encender-publicada" ] && ok "no retiró la marca de la cadena anterior (antes-de-encender-publicada)" \
@@ -4565,10 +4463,11 @@ Todo lo de esta tarea vive en `.superpowers/` (fuera de git). No empujes ni fusi
 10. El runbook de la 0051 es una sección `## §0051` de `docs/runbooks/antes-de-encender.md` (como pide R8 y espera la Parte 2), no un runbook aparte.
 11. `aplicar-0051.sh` respalda solo la base (roles, esquema y datos); los archivos de los 4 depósitos los respalda `mejoras-panel.sh` (Parte 2). `SIGUIENTE=""` hasta que la Parte 2 lo cambie a `"0052"`.
 12. No se agrega guarda a `reversa-0050.sql` contra la 0051 puesta: lo detiene `lib-cadena.sh` por `SIGUIENTE` y las marcas, como en la cadena.
+13. **D3 va dentro de la 0051 (corrección de la ronda 1, 2026-12-24).** «Enviados sin entregar» con una sola regla (decisión del usuario del 2026-12-23) se escribió primero como una 0053 aparte, que no estaba en el plan de producción (el diseño, «Producción», solo lleva la 0051 y la 0052): si el PR se fusionaba antes de aplicarla, el filtro «Sin entregar» de Envíos llamaba una función que no existe. Como la parte de producción de la 0051 (Tareas 5, 6 y 13) aún no estaba escrita, sus §1 a §3 pasaron a ser los §4 a §6 de la 0051 y `reversa-0053.sql` pasó a `reversa-0051.sql` (Tarea 5, ya hecha). La 0051 ya no es «solo tres funciones de lectura»: crea cinco y redefine `tareas_hoy` (la de la 0049, con esa cola leyendo la regla; la previa c revisa que sea esa antes de aplicar y la reversa la trae literal). La cadena de producción sigue siendo 0051 → 0052.
 
 **Nombres que se repiten entre tareas (revisados):** `buscar_pedidos_panel(text,integer)`, `buscar_clientas_panel(text,integer)`, `pedidos_de_clienta_panel(uuid)`; `GUARDA_0051`, «Falta la 0050 (pendientes_aviso_privacidad): aplícala antes»; `TOPE_BUSQUEDA`, `limpiarBusqueda`, `caracteresUtiles`, `esNumeroDePedido`, `digitosDeNumero`, `pedidoDestino`, `comoSeRegistro`; `FilaPedidoPanel`, `FilaClientaPanel`, `FilaPedidoSql`, `filaPedidoPanel`, `buscarPedidosPanel`, `buscarClientasPanel`, `FichaClienta`, `obtenerFichaClienta`, `pedidosDeClientaPanel`; `CajaBusqueda`, `TablaPedidosPanel`; `#buscar-panel`; las marcas en negritas de la §0051 (Tarea 6) = `MANIFIESTO["0051"]` (Tarea 13); los títulos de prueba que busca la matriz (Tarea 12) = los de las Tareas 1 a 11; `aplicar-0051.sh`, `RAMA_CADENA`, `PUBLICADA_CADENA`, `PUBLICADA_MARCA`, `RAMA_DE`, `mejoras-panel-publicada` (iguales a la Parte 2).
 
-**Sin marcadores pendientes:** cada paso con código lo trae completo; los únicos valores que se confirman al ejecutar son los md5 y los atributos de las tres funciones (Tarea 3, Paso 4, y Tarea 6, Paso 1), que salen de la pila.
+**Sin marcadores pendientes:** cada paso con código lo trae completo; los únicos valores que se confirman al ejecutar son los md5 y los atributos de las funciones (Tarea 3, Paso 4, y Tarea 6, Paso 1: las cinco nuevas y `tareas_hoy`), que salen de la pila.
 
 ## Notas para quien ejecuta
 

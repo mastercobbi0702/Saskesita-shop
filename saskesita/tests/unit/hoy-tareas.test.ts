@@ -120,7 +120,7 @@ describe("armarTarjetas", () => {
   });
 
   // D3 (decisión del usuario, 2026-12-23): «Ver» abre solo los atorados, no toda la bandeja de Envíos. El
-  // filtro lee la misma regla que la cola (_enviados_sin_entregar, 0053).
+  // filtro lee la misma regla que la cola (_enviados_sin_entregar, 0051 §4).
   it("«Enviados sin entregar» lleva al filtro de los atorados de Envíos", () => {
     const [t] = armarTarjetas([cola("enviados_sin_entregar", 2, { ambar: 2 })], "auxiliar", AHORA);
     expect(t).toMatchObject({

@@ -75,9 +75,9 @@ interface DefCola {
 const pl = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
 
 /**
- * «Enviados sin entregar»: más de estos días hábiles desde que el pedido salió. Lo cuenta la regla de la
- * base `_enviados_sin_entregar()` (0053), que leen la cola de «Hoy» y el filtro de Envíos; aquí solo va en
- * los textos.
+ * «Enviados sin entregar»: más de estos días hábiles desde que el pedido salió. Lo cuenta la regla de la base
+ * `_enviados_sin_entregar()` (0051 §4), que leen la cola de «Hoy» y el filtro de Envíos; aquí solo va en los
+ * textos. Si cambia, cambia también la regla: enviados-sin-entregar.test.ts exige el mismo número.
  */
 export const DIAS_HABILES_SIN_ENTREGAR = 20;
 

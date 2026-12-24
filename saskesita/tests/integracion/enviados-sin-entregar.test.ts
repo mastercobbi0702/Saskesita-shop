@@ -1,15 +1,18 @@
 /**
- * D3 (decisión del usuario, 2026-12-23; 0053) · «Enviados sin entregar» con una sola regla: la cola de
+ * D3 (decisión del usuario, 2026-12-23; 0051 §4–§6) · «Enviados sin entregar» con una sola regla: la cola de
  * «Hoy» (tareas_hoy) y el filtro de Envíos (enviados_sin_entregar_panel) leen _enviados_sin_entregar():
  * enviados o en reparto cuya última entrada «→ enviado» de la bitácora es de hace más de 20 días hábiles.
  * En la misma foto de la base (REPEATABLE READ, todo se deshace) la lista trae justo lo que la cola cuenta,
  * del envío más viejo al más reciente, sin lo enviado hace poco ni lo ya entregado. Piden el rol de Envíos
- * (administradora y auxiliar); el anónimo no puede llamarla y la regla no la llama nadie de fuera.
- * Se SALTA sin Supabase local.
+ * (administradora y auxiliar); el anónimo no puede llamarla y la regla no la llama nadie de fuera. Los
+ * textos de la tarjeta y de la lista dicen DIAS_HABILES_SIN_ENTREGAR: la regla cuenta ese mismo número.
+ * La parte con la base se SALTA sin Supabase local.
  *   npx vitest run --project integracion tests/integracion/enviados-sin-entregar.test.ts
  */
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DIAS_HABILES_SIN_ENTREGAR } from "@/lib/hoy/tareas";
+import { leerSql } from "../helpers/encendido-bd";
 import { anonimo, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { comoPostgres, comoServicio, comoUsuario, enTransaccion, errorSql } from "../helpers/pedido-confiable";
@@ -61,7 +64,22 @@ async function cuentaDeHoy(c: Client, userId: string): Promise<number> {
   return rows[0].n;
 }
 
-describe.skipIf(!HAY_DB)("«Enviados sin entregar»: la misma regla en «Hoy» y en Envíos (0053)", () => {
+/** Cuenta «más de N días hábiles» desde el inicio del día hábil N + 1 (como la regla, 0051 §4). */
+const LIMITE_DE_LA_REGLA = `public._mas_dias_habiles(env.en, ${DIAS_HABILES_SIN_ENTREGAR + 1}) - interval '23 hours 59 minutes 59 seconds'`;
+
+// Solo lee archivos: corre siempre.
+describe("«Enviados sin entregar»: los textos dicen los días hábiles que cuenta la regla", () => {
+  it("_enviados_sin_entregar de la 0051 cuenta más de DIAS_HABILES_SIN_ENTREGAR días hábiles, con una sola cuenta", () => {
+    const sql = leerSql("supabase/migrations/0051_buscador_panel.sql");
+    const desde = sql.indexOf("create or replace function public._enviados_sin_entregar()");
+    expect(desde).toBeGreaterThan(0);
+    const regla = sql.slice(desde, sql.indexOf("$$;", desde));
+    expect(regla).toContain(LIMITE_DE_LA_REGLA);
+    expect(regla.match(/_mas_dias_habiles\(/g)).toHaveLength(1);
+  });
+});
+
+describe.skipIf(!HAY_DB)("«Enviados sin entregar»: la misma regla en «Hoy» y en Envíos (0051)", () => {
   let jefa: UsuarioPrueba;
   let aux: UsuarioPrueba;
   let almacen: UsuarioPrueba;
@@ -132,6 +150,15 @@ describe.skipIf(!HAY_DB)("«Enviados sin entregar»: la misma regla en «Hoy» y
       expect(await errorSql(c, "select * from public._enviados_sin_entregar()")).toMatch(
         /permission denied for function _enviados_sin_entregar\b/,
       );
+    });
+  });
+
+  it("la regla de la base cuenta los días hábiles que dicen los textos", async () => {
+    await enTransaccion(async (c) => {
+      const { rows } = await c.query<{ src: string }>(
+        "select prosrc as src from pg_proc where oid = 'public._enviados_sin_entregar()'::regprocedure",
+      );
+      expect(rows[0].src).toContain(LIMITE_DE_LA_REGLA);
     });
   });
 

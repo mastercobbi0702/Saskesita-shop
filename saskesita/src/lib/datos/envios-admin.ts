@@ -18,7 +18,7 @@ export const ESTADOS_ENVIO: EstadoPedido[] = ["pagado", "en_preparacion", "envia
 
 /**
  * Un estado de envío, «esperando pago», las contra entregas por cobrar o los enviados sin entregar (los
- * atorados de la cola de «Hoy»: `enviados_sin_entregar_panel`, la misma regla, 0053).
+ * atorados de la cola de «Hoy»: `enviados_sin_entregar_panel`, la misma regla, 0051 §5).
  */
 export type FiltroEnvio = EstadoPedido | "esperando_pago" | "contra_entrega" | "sin_entregar";
 
@@ -93,15 +93,19 @@ export async function listarPedidosEnvio(
   if (filtro === "sin_entregar") {
     // La base dice cuáles son y en qué orden (del envío más viejo al más reciente); aquí solo se pagina.
     // shortcut: trae todos los atorados (unos cuantos; PostgREST corta en max_rows = 1,000).
+    // Si falla (la función no existe porque el SQL no se aplicó, o ROL_INSUFICIENTE), lanza: una lista
+    // vacía diría «0 pedido(s)» mientras la tarjeta de «Hoy» cuenta los atorados.
     const { data: atorados, error } = await supabase.rpc("enviados_sin_entregar_panel");
-    if (error || !atorados) return { filas: [], total: 0 };
+    if (error) throw new Error(`enviados_sin_entregar_panel: ${error.code ?? ""} ${error.message}`);
+    if (!atorados) return { filas: [], total: 0 };
     const ids = atorados.slice(desde, hasta + 1).map((a) => a.pedido_id);
     if (ids.length === 0) return { filas: [], total: atorados.length };
     const { data, error: e2 } = await supabase
       .from("pedidos")
       .select(SELECT_ENVIO + "pagos(estado, cerrado_en)")
       .in("id", ids);
-    if (e2 || !data) return { filas: [], total: 0 };
+    if (e2) throw new Error(`listarPedidosEnvio (sin_entregar): ${e2.code ?? ""} ${e2.message}`);
+    if (!data) return { filas: [], total: 0 };
     const porId = new Map((data as unknown as PedidoEnvioRow[]).map((p) => [p.id, p]));
     const filas = ids.flatMap((id) => {
       const p = porId.get(id);

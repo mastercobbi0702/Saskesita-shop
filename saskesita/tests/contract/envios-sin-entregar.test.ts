@@ -1,7 +1,9 @@
 /**
- * D3 · Filtro «Sin entregar» de Envíos: la base (enviados_sin_entregar_panel, 0053) dice cuáles son y en qué
- * orden; listarPedidosEnvio solo pagina. Pide a `pedidos` solo los de la página, los deja en el orden de la
- * base aunque PostgREST los devuelva en otro, y el total es el de los atorados.
+ * D3 · Filtro «Sin entregar» de Envíos: la base (enviados_sin_entregar_panel, 0051 §5) dice cuáles son y en
+ * qué orden; listarPedidosEnvio solo pagina. Pide a `pedidos` solo los de la página, los deja en el orden de
+ * la base aunque PostgREST los devuelva en otro, y el total es el de los atorados. Si la base falla (la
+ * función no existe porque el SQL no se aplicó, o ROL_INSUFICIENTE), lanza: la página de error lo dice, en vez
+ * de una lista vacía que contradiga la tarjeta de «Hoy».
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -69,8 +71,13 @@ describe("listarPedidosEnvio · sin_entregar", () => {
     expect(pedidos).toEqual([]);
   });
 
-  it("si la base lo niega (ROL_INSUFICIENTE), la lista sale vacía", async () => {
-    baseFalsa([], { message: "ROL_INSUFICIENTE" });
-    expect(await listarPedidosEnvio("sin_entregar")).toEqual({ filas: [], total: 0 });
+  it("si la base lo niega (ROL_INSUFICIENTE), lanza en vez de mostrarla vacía", async () => {
+    baseFalsa([], { code: "P0001", message: "ROL_INSUFICIENTE" });
+    await expect(listarPedidosEnvio("sin_entregar")).rejects.toThrow(/enviados_sin_entregar_panel: P0001 ROL_INSUFICIENTE/);
+  });
+
+  it("si la función no existe (el SQL sin aplicar), lanza en vez de mostrarla vacía", async () => {
+    baseFalsa([], { code: "PGRST202", message: "Could not find the function public.enviados_sin_entregar_panel" });
+    await expect(listarPedidosEnvio("sin_entregar")).rejects.toThrow(/enviados_sin_entregar_panel: PGRST202/);
   });
 });

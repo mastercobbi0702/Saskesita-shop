@@ -1,98 +1,26 @@
 -- ============================================================================
--- Saskesita · 0053 · «Enviados sin entregar»: una sola regla para «Hoy» y para Envíos
--- (decisión del usuario del 2026-12-23, D3 del cierre de feat/panel-y-respaldo)
+-- Saskesita · Reversa de la 0051 · Buscador del panel y ficha de clienta, y
+-- «Enviados sin entregar» con una sola regla (D3)
 -- ----------------------------------------------------------------------------
--- Qué cambia y por qué: el botón «Ver» de la tarjeta «Enviados sin entregar» de «Hoy» llevaba
--- a toda la bandeja de /panel/envios; ahora abre solo los atorados
--- (/panel/envios?estado=sin_entregar). Para que la lista y la tarjeta cuenten lo mismo, la
--- regla sale de tareas_hoy() a una función y las dos la leen:
--- - §1 · _enviados_sin_entregar(): enviados o en reparto cuya última entrada «→ enviado» de
---   auditoria_pedidos es de hace más de 20 días hábiles (20 = DIAS_HABILES_SIN_ENTREGAR de
---   src/lib/hoy/tareas.ts: cuenta desde el inicio del día hábil 21, _mas_dias_habiles(en, 21)
---   menos 23:59:59). Es la consulta que tenía tareas_hoy (0042, copiada en la 0049), sin
---   cambios. Interna: no la ejecutan authenticated ni service_role, como _mas_dias_habiles.
--- - §2 · enviados_sin_entregar_panel(): la lista del filtro de Envíos (pedido_id y
---   enviado_en), del envío más viejo al más reciente; el id desempata. SECURITY DEFINER (lee
---   la bitácora y _mas_dias_habiles) con la puerta de Envíos: es_personal de administradora o
---   auxiliar (es_admin, con la 2FA de la 0034); si no, ROL_INSUFICIENTE.
--- - §3 · tareas_hoy(), copiada completa de la 0049 (0049:2381-2700; ni la 0050 ni la 0051 la
---   redefinen): su cola enviados_sin_entregar lee §1. Nada más cambia.
--- Nuevas: §1 y §2. Redefine: tareas_hoy. No toca tablas, índices ni políticas.
--- version_esquema() sigue en 36.
---
--- Reversa: supabase/reversa/reversa-0053.sql
+-- Deja la base como estaba ANTES de la 0051:
+-- - tareas_hoy vuelve a su definición de la 0049 (0049_preventas_avisame.sql
+--   2381-2700, copia literal, con su comentario y sus permisos): la cola
+--   enviados_sin_entregar lleva su consulta adentro otra vez.
+-- - Quita las cinco funciones que crea la 0051: enviados_sin_entregar_panel()
+--   (§5), _enviados_sin_entregar() (§4), pedidos_de_clienta_panel,
+--   buscar_clientas_panel y buscar_pedidos_panel (§3 a §1).
+-- La 0051 no toca tablas, índices ni políticas: no hay nada más que regresar.
+-- No deja datos: nada la detiene. Re-ejecutable.
+-- Orden: primero se revierte el código (el panel llama a estas funciones: sin
+-- ellas, /panel/buscar, la ficha de clienta y el filtro «Sin entregar» de
+-- Envíos muestran la página de error), después la base.
+-- Guía: docs/runbooks/antes-de-encender.md §0051, «Reversa».
 -- ============================================================================
 begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '60s';
 
-do $$ begin
-  -- Lo que esta migración usa sin redefinir, y la tareas_hoy que reemplaza (la de la 0049, la
-  -- única con la cola preventas_sin_pieza).
-  if to_regprocedure('public.pendientes_aviso_privacidad(boolean)') is null then
-    raise exception 'Falta la 0050 (pendientes_aviso_privacidad): aplícala antes';
-  end if;
-  if to_regprocedure('public.tareas_hoy()') is null
-     or to_regprocedure('public._mas_dias_habiles(timestamptz,integer,boolean)') is null
-     or to_regprocedure('public.es_personal(public.rol_admin[])') is null then
-    raise exception 'GUARDA_0053: falta tareas_hoy (0042), _mas_dias_habiles o es_personal (0036)';
-  end if;
-  if position('preventas_sin_pieza' in (select p.prosrc from pg_proc p
-                                         where p.oid = 'public.tareas_hoy()'::regprocedure)) = 0 then
-    raise exception 'GUARDA_0053: tareas_hoy no es la de la 0049 (sin la cola preventas_sin_pieza)';
-  end if;
-end $$;
-
--- ── §1 · La regla (interna) ─────────────────────────────────────────────────
-create or replace function public._enviados_sin_entregar()
-returns table (pedido_id uuid, numero text, telefono text, enviado_en timestamptz)
-language sql
-stable
-security invoker
-set search_path = ''
-as $$
-  -- La fecha de envío sale de la bitácora: la última vez que el pedido pasó a «enviado».
-  select pe.id, pe.numero, pe.telefono, env.en
-    from public.pedidos pe
-    join lateral (
-      select max(a.creado_en) as en
-        from public.auditoria_pedidos a
-       where a.registro_id = pe.id and a.tabla = 'pedidos'
-         and a.datos_despues ->> 'estado' = 'enviado'
-         and a.datos_antes ->> 'estado' is distinct from 'enviado'
-    ) env on true
-   where pe.estado in ('enviado', 'en_reparto')
-     and now() >= public._mas_dias_habiles(env.en, 21) - interval '23 hours 59 minutes 59 seconds'
-$$;
-comment on function public._enviados_sin_entregar() is
-  'Regla única de «Enviados sin entregar» (más de 20 días hábiles desde el último paso a enviado): la leen tareas_hoy() y enviados_sin_entregar_panel().';
-revoke all on function public._enviados_sin_entregar() from public, anon, authenticated, service_role;
-
--- ── §2 · La lista del filtro de Envíos (administradora y auxiliar) ──────────
-create or replace function public.enviados_sin_entregar_panel()
-returns table (pedido_id uuid, enviado_en timestamptz)
-language plpgsql
-stable
-security definer
-set search_path = ''
-as $$
-begin
-  if not public.es_personal('{administradora,auxiliar}') then
-    raise exception 'ROL_INSUFICIENTE';
-  end if;
-  return query
-    select s.pedido_id, s.enviado_en
-      from public._enviados_sin_entregar() s
-     order by s.enviado_en, s.pedido_id;
-end;
-$$;
-comment on function public.enviados_sin_entregar_panel() is
-  'Envíos, filtro «Enviados sin entregar»: los atorados de la cola de «Hoy», del envío más viejo al más reciente.';
-revoke all on function public.enviados_sin_entregar_panel() from public, anon, authenticated;
-grant execute on function public.enviados_sin_entregar_panel() to authenticated;
-
--- ── §3 · tareas_hoy, copiada completa de la 0049 (0049:2381-2700) ───────────
--- Solo cambia la cola enviados_sin_entregar: ahora lee §1.
+-- tareas_hoy, como en la 0049 (copia literal).
 create or replace function public.tareas_hoy()
 returns jsonb
 language plpgsql
@@ -321,10 +249,19 @@ begin
      where e.tipo = 'transferencia_manual' and e.concepto in ('completo', 'anticipo')
        and e.vence_en <= v_fin_hoy
     union all
-    -- Enviados hace más de 20 días hábiles sin entregar: la regla de §1, la misma que lee Envíos (0053).
-    select 'enviados_sin_entregar', s.pedido_id, s.numero, s.enviado_en, null, s.telefono, 'ambar',
-           extract(epoch from s.enviado_en)
-      from public._enviados_sin_entregar() s
+    -- Enviados hace más de 20 días hábiles sin entregar (la fecha de envío sale de la bitácora).
+    select 'enviados_sin_entregar', pe.id, pe.numero, env.en, null, pe.telefono, 'ambar',
+           extract(epoch from env.en)
+      from public.pedidos pe
+      join lateral (
+        select max(a.creado_en) as en
+          from public.auditoria_pedidos a
+         where a.registro_id = pe.id and a.tabla = 'pedidos'
+           and a.datos_despues ->> 'estado' = 'enviado'
+           and a.datos_antes ->> 'estado' is distinct from 'enviado'
+      ) env on true
+     where pe.estado in ('enviado', 'en_reparto')
+       and now() >= public._mas_dias_habiles(env.en, 21) - interval '23 hours 59 minutes 59 seconds'
     union all
     -- Catálogo: activos sin foto, sin país de origen (A.6), preventas sin fecha y stock bajo.
     select 'sin_foto', p.id, p.nombre, p.creado_en, null, null, null, extract(epoch from p.creado_en)
@@ -404,6 +341,15 @@ comment on function public.tareas_hoy() is
   'Panel «Hoy» (fase 6): conteo, semáforo y caso más viejo de cada cola del día, filtrados por rol. Una sola consulta.';
 revoke all on function public.tareas_hoy() from public, anon, authenticated;
 grant execute on function public.tareas_hoy() to authenticated;
+
+-- §5 y §4 · La lista de Envíos y la regla (tareas_hoy ya no la lee).
+drop function if exists public.enviados_sin_entregar_panel();
+drop function if exists public._enviados_sin_entregar();
+
+-- §3 a §1 · El buscador y la ficha de clienta.
+drop function if exists public.pedidos_de_clienta_panel(uuid);
+drop function if exists public.buscar_clientas_panel(text, integer);
+drop function if exists public.buscar_pedidos_panel(text, integer);
 
 notify pgrst, 'reload schema';
 commit;
