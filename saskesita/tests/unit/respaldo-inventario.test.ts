@@ -124,6 +124,7 @@ describe("Unit · inventario del respaldo (scripts/respaldo/inventario.mjs)", ()
       politicas: 1,
       disparadores: 1,
       cron: ["resumen-retrasos-saskesita", "vencer-anticipos-saskesita"],
+      cron_pausadas: ["resumen-retrasos-saskesita"],
       vault: ["saskesita_cron_secret", "saskesita_url_avisos"],
     });
     expect(m.archivos).toEqual(ARCHIVOS.archivos);
@@ -226,6 +227,55 @@ describe("Unit · inventario del respaldo (scripts/respaldo/inventario.mjs)", ()
     expect(mal.stdout).toContain("  ✗ falta la tarea resumen-retrasos-saskesita");
     expect(mal.stdout).toContain("  ✗ sobra la tarea otra-tarea");
     expect(mal.stderr).toContain("las tareas de pg_cron no cuadran con el inventario");
+  });
+
+  it("armar anota qué tareas de pg_cron venían pausadas, también con comillas o diagonales en el nombre", () => {
+    // Así las cita format('%L') en consulta-extras.sql: dobla las comillas y, con diagonales invertidas, antepone E.
+    const extras = [
+      EXTRAS,
+      "select cron.schedule('la ''rara''', '0 1 * * *', 'select 1;');",
+      "select cron.alter_job(job_id := (select jobid from cron.job where jobname = 'la ''rara'''), active := false);",
+      "select cron.schedule(E'con\\\\diagonal', '0 2 * * *', 'select 2;');",
+      "select cron.alter_job(job_id := (select jobid from cron.job where jobname = E'con\\\\diagonal'), active := false);",
+      "select cron.schedule('activa', '0 3 * * *', 'select 3;');",
+      "",
+    ].join("\n");
+    const r = correr("armar", carpeta({ "extras.sql": extras }), "2026-12-23-0800");
+    expect(r.status, r.stderr).toBe(0);
+    const m = JSON.parse(readFileSync(join(dir, "manifiesto.json"), "utf8"));
+    expect(m.extras.cron).toEqual(["activa", "con\\diagonal", "la 'rara'", "resumen-retrasos-saskesita", "vencer-anticipos-saskesita"]);
+    expect(m.extras.cron_pausadas).toEqual(["con\\diagonal", "la 'rara'", "resumen-retrasos-saskesita"]);
+  });
+
+  it("activar vuelve a activar solo las tareas que el respaldo traía activas y revisa que queden así", () => {
+    expect(correr("armar", carpeta(), "2026-12-23-0800").status).toBe(0);
+    const man = join(dir, "manifiesto.json");
+    const r = correr("activar", man);
+    expect(r.status, r.stderr).toBe(0);
+    const activas = "array['vencer-anticipos-saskesita']::text[]";
+    expect(r.stdout).toContain(
+      `perform cron.alter_job(j.jobid, active := true) from cron.job j where j.jobname = any (${activas});`,
+    );
+    expect(r.stdout).toContain(`where j.active is distinct from coalesce(j.jobname = any (${activas}), false)`);
+    expect(r.stdout).toContain("raise exception 'RESTAURAR_CRON_ACTIVAS: ");
+    expect(r.stdout).toContain(
+      "'pg_cron: volví a activar %s tareas, las que el respaldo traía activas; %s siguen pausadas, como venían.'",
+    );
+    // La que venía pausada ni se nombra: se queda como la dejó el cierre de la transacción.
+    expect(r.stdout).not.toContain("resumen-retrasos-saskesita");
+    // Un inventario que no dice cuáles venían pausadas no activa nada (las tareas se quedan pausadas).
+    const m = JSON.parse(readFileSync(man, "utf8"));
+    delete m.extras.cron_pausadas;
+    writeFileSync(man, JSON.stringify(m));
+    const viejo = correr("activar", man);
+    expect(viejo.status).toBe(1);
+    expect(viejo.stdout).toBe("");
+    expect(viejo.stderr).toContain("el inventario no dice qué tareas de pg_cron venían pausadas («extras.cron_pausadas»)");
+    // Sin tareas en el respaldo no toca cron.job (en el destino podría ni existir).
+    expect(correr("armar", carpeta({ "extras.sql": "-- sin extras\n" }), "2026-12-23-0800").status).toBe(0);
+    const sin = correr("activar", man);
+    expect(sin.status, sin.stderr).toBe(0);
+    expect(sin.stdout.trim()).toBe("select 'pg_cron: el respaldo no trae tareas; no hay nada que volver a activar.';");
   });
 
   it("vault da el comando para crear a mano cada secreto y de dónde sale su valor, nunca el valor", () => {

@@ -12,6 +12,8 @@
  *   node inventario.mjs comparar MANIFIESTO CONTEOS compara (CONTEOS: «tabla|filas» por renglón)
  *   node inventario.mjs cron MANIFIESTO TAREAS      compara las tareas de pg_cron del destino (TAREAS:
  *                                                   «nombre|t|f» por renglón) con las del inventario
+ *   node inventario.mjs activar MANIFIESTO          SQL que vuelve a activar las tareas de pg_cron que el
+ *                                                   respaldo traía activas (las demás siguen pausadas)
  *   node inventario.mjs vault MANIFIESTO            los secretos de Vault que hay que crear a mano
  *                                                   (solo nombres y de dónde sale cada valor)
  *   node inventario.mjs campo MANIFIESTO a.b        imprime un campo del inventario
@@ -27,6 +29,7 @@ const COPY = /^COPY "((?:[^"]|"")+)"\."((?:[^"]|"")+)"(?: \((.*)\))? FROM stdin;
 const DE_PLATAFORMA = new Set(["auth", "storage"]);
 /** Renglones de extras.sql (consulta-extras.sql): la tarea de pg_cron, citada con format('%L'), y el nombre de Vault. */
 const CRON = /^select cron\.schedule\((E?)'((?:[^']|'')*)', /;
+const CRON_PAUSADA = /^select cron\.alter_job\(job_id := \(select jobid from cron\.job where jobname = (E?)'((?:[^']|'')*)'\), active := false\);$/;
 const VAULT = /^-- vault: (.*)$/;
 /** De dónde sale el valor de cada secreto de Vault de la tienda (el respaldo nunca lo trae). */
 const ORIGEN_VAULT = {
@@ -45,9 +48,10 @@ const lit = (s) => `'${String(s).replaceAll("'", "''")}'`;
 const ident = (s) => `"${String(s).replaceAll('"', '""')}"`;
 const ordenar = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
 
-/** El nombre de la tarea de un renglón «select cron.schedule('nombre', …);» (o null). */
-function nombreCron(renglon) {
-  const m = CRON.exec(renglon);
+/** El nombre de la tarea de un renglón «select cron.schedule('nombre', …);» o, con PAUSADA, del
+ *  «select cron.alter_job(… jobname = 'nombre'), active := false);» de una tarea pausada (o null). */
+function nombreCron(renglon, patron = CRON) {
+  const m = patron.exec(renglon);
   if (!m) return null;
   const n = m[2].replaceAll("''", "'");
   return m[1] ? n.replaceAll("\\\\", "\\") : n;
@@ -130,7 +134,8 @@ function armar(carpeta, nombre) {
     extras: {
       politicas: renglones.filter((l) => /^create policy /i.test(l)).length,
       disparadores: renglones.filter((l) => /^CREATE (CONSTRAINT )?TRIGGER /.test(l)).length,
-      cron: renglones.map(nombreCron).filter((n) => n !== null).sort(),
+      cron: renglones.map((l) => nombreCron(l)).filter((n) => n !== null).sort(),
+      cron_pausadas: renglones.map((l) => nombreCron(l, CRON_PAUSADA)).filter((n) => n !== null).sort(),
       vault: renglones.flatMap((l) => VAULT.exec(l)?.[1] ?? []).sort(),
     },
     tablas: ordenar(tablas),
@@ -253,6 +258,30 @@ function cron(manifiesto, archivo) {
   console.log(`pg_cron: ${reales.size} tareas restauradas, las mismas del inventario; ${activas} activas.`);
 }
 
+function activar(manifiesto) {
+  const extras = leerManifiesto(manifiesto).extras;
+  const todas = extras?.cron;
+  const pausadas = extras?.cron_pausadas;
+  if (!Array.isArray(todas) || !Array.isArray(pausadas)) {
+    throw new Falla("el inventario no dice qué tareas de pg_cron venían pausadas («extras.cron_pausadas»)");
+  }
+  if (!todas.length) {
+    console.log("select 'pg_cron: el respaldo no trae tareas; no hay nada que volver a activar.';");
+    return;
+  }
+  const activas = `array[${todas.filter((n) => !pausadas.includes(n)).map(lit).join(", ")}]::text[]`;
+  console.log(`do $activar$
+begin
+  perform cron.alter_job(j.jobid, active := true) from cron.job j where j.jobname = any (${activas});
+  if exists (select 1 from cron.job j where j.active is distinct from coalesce(j.jobname = any (${activas}), false)) then
+    raise exception 'RESTAURAR_CRON_ACTIVAS: las tareas activas no son las que el respaldo traía activas';
+  end if;
+end $activar$;
+select format('pg_cron: volví a activar %s tareas, las que el respaldo traía activas; %s siguen pausadas, como venían.',
+              count(*) filter (where active), count(*) filter (where not active))
+  from cron.job;`);
+}
+
 function vault(manifiesto) {
   const nombres = leerManifiesto(manifiesto).extras?.vault;
   if (!Array.isArray(nombres)) throw new Falla("el inventario no trae «extras.vault»");
@@ -278,7 +307,7 @@ function campo(manifiesto, ruta) {
   console.log(typeof v === "object" ? JSON.stringify(v) : String(v));
 }
 
-const ORDENES = { armar, filtrar, columnas, conteos, comparar, cron, vault, campo };
+const ORDENES = { armar, filtrar, columnas, conteos, comparar, cron, activar, vault, campo };
 const [orden, ...args] = process.argv.slice(2);
 try {
   if (!Object.hasOwn(ORDENES, orden ?? "")) throw new Falla(`uso: inventario.mjs ${Object.keys(ORDENES).join("|")} …`);
