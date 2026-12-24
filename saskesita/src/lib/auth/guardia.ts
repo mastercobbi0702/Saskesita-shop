@@ -16,7 +16,11 @@ import { rutaInternaSegura } from "@/lib/auth/rutas";
  *     todo el personal, así que no hay bucle (F13/5). A una clienta sin rol
  *     no se le manda ahí: el layout del panel la regresa a /cuenta.
  *  4. Con sesión en /login o /registro: al código si está pendiente (con el
- *     destino, si es interno); si no, al destino interno o a /cuenta.
+ *     destino, si es interno); si no, al destino interno y, sin él, el
+ *     personal activo a /panel y los demás a /cuenta (D1, 2026-12-23).
+ *     `soyPersonal` se pide solo en ese último caso; da falso a quien se dio
+ *     de baja o no tiene fila en usuarios_admin. Con ENFORCE_2FA, /panel
+ *     lleva al personal sin factor a Seguridad, que ya no redirige: sin bucle.
  */
 export interface ConsultasSesion {
   requiere2fa(): Promise<boolean>;
@@ -71,12 +75,15 @@ export async function decidirRedireccion(
   }
 
   if (ruta === "/login" || ruta === "/registro") {
-    const crudo = new URLSearchParams(busqueda).get("redirect");
+    const destino = rutaInternaSegura(
+      new URLSearchParams(busqueda).get("redirect"),
+      "",
+    );
     if (await consultas.requiere2fa()) {
-      const destino = rutaInternaSegura(crudo, "");
       return destino ? conRedirect("/verificar-2fa", destino) : "/verificar-2fa";
     }
-    return rutaInternaSegura(crudo, "/cuenta");
+    if (destino) return destino;
+    return (await consultas.soyPersonal()) ? "/panel" : "/cuenta";
   }
 
   return null;

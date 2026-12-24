@@ -26,13 +26,17 @@
  * Cada uno termina en /login y el panel vuelve a pedir el inicio de sesión;
  * salir en la computadora no saca al celular.
  *
+ * D1 (F2/7, decisión del 2026-12-23): con sesión, /login y /registro llevan
+ * al personal activo a /panel y a quien se dio de baja, como a la clienta, a
+ * /cuenta; con la 2FA pendiente, al código.
+ *
  * Cada prueba crea su propia administradora con `crearAdmin()` (nunca se
  * enrola un factor en la sesión compartida de tests/.auth/admin.json), entra
  * por la pantalla con su propia IP (`nuevoContexto`) y `limpiarTodo` borra
  * todo al final, factores y sesiones incluidos.
  */
 import "./helpers/setup-ws";
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext, Page, Response } from "@playwright/test";
 import { Client } from "pg";
 import { test, expect } from "./fixtures";
 import {
@@ -76,6 +80,18 @@ async function soloLaTiendaWeb(
         body: "<p>fuera de la tienda web</p>",
       }),
   );
+}
+
+/**
+ * Las rutas por las que pasó una navegación, de la primera a la última,
+ * siguiendo las redirecciones: así se ve si alguien pasó por el panel.
+ */
+function recorrido(respuesta: Response | null): string[] {
+  const rutas: string[] = [];
+  for (let r = respuesta?.request() ?? null; r; r = r.redirectedFrom()) {
+    rutas.unshift(new URL(r.url()).pathname);
+  }
+  return rutas;
 }
 
 /** Destino con segmentos de punto: al resolverlos queda «//evil.com». */
@@ -509,6 +525,11 @@ test.describe("E2E · Acceso del personal", () => {
       // Tampoco entra por otra dirección del panel.
       await pg.goto("/panel/pedidos");
       await expect(pg).toHaveURL(`${origen}/cuenta`);
+      // Y /login y /registro la tratan como clienta: directo a /cuenta, sin
+      // pasar por el panel (D1).
+      for (const ruta of ["/login", "/registro"]) {
+        expect(recorrido(await pg.goto(ruta)), ruta).toEqual([ruta, "/cuenta"]);
+      }
     } finally {
       await ctx.close();
     }
@@ -631,15 +652,17 @@ test.describe("E2E · Acceso del personal", () => {
     expect(error?.code).toBe("insufficient_aal");
   });
 
-  test("con sesión, /registro lleva a cada rol del personal a donde lo lleva /login, sin bucle (F2/7)", async ({
+  test("con sesión, /login y /registro llevan a cada rol del personal a /panel, sin bucle (F2/7, D1)", async ({
     browser,
     baseURL,
   }) => {
     test.setTimeout(90_000);
     const origen = new URL(baseURL!).origin;
 
-    // Ya dentro, /login no distingue el rol: el personal sin código pendiente
-    // termina en /cuenta (al panel vuelve por su enlace). /registro, igual.
+    // Ya dentro, el personal sin código pendiente vuelve al panel desde las
+    // dos (decisión del 2026-12-23); la clienta sigue yendo a /cuenta
+    // (cuenta.cliente.spec.ts). Un destino que saldría de la tienda web se
+    // descarta y también termina en /panel.
     for (const rol of ["administradora", "auxiliar", "almacen"]) {
       const integrante = await crearAdmin(rol);
       const ctx = await nuevoContexto(browser);
@@ -648,11 +671,12 @@ test.describe("E2E · Acceso del personal", () => {
       try {
         await entrarPorPantalla(p, integrante.email, integrante.password);
         await expect(p).toHaveURL(`${origen}/panel`);
-        for (const ruta of ["/login", "/registro"]) {
-          await p.goto(ruta);
-          await expect(p, `${rol} en ${ruta}`).toHaveURL(`${origen}/cuenta`);
+        for (const ruta of ["/login", "/registro", `/login?redirect=${CON_PUNTOS}`]) {
+          const inicio = new URL(ruta, origen).pathname;
+          expect(recorrido(await p.goto(ruta)), `${rol} en ${ruta}`).toEqual([inicio, "/panel"]);
+          await expect(p).toHaveURL(`${origen}/panel`);
           await expect(
-            p.getByRole("heading", { name: "Mis pedidos", level: 1 }),
+            p.getByRole("heading", { name: "Hoy", level: 1 }),
           ).toBeVisible();
         }
       } finally {
