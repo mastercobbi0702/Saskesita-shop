@@ -46,8 +46,8 @@
 | `saskesita/tests/integracion/buscador-panel.test.ts` | 1, 2, 3 | Crear: las tres funciones contra la pila |
 | `saskesita/tests/rls/buscador-panel.test.ts` | 4 | Crear: por rol y por la API |
 | `saskesita/tests/integracion/buscador-panel-costo.test.ts` | 4 | Crear: 150 ms con 5,000 pedidos y 2,000 clientas |
-| `saskesita/supabase/reversa/reversa-0051.sql` | 5 | Ya hecha en la corrección de D3: solo se comprueba |
-| `saskesita/tests/integracion/reversa-0051.test.ts` | 5 | Ya hecha en la corrección de D3: solo se comprueba |
+| `saskesita/supabase/reversa/reversa-0051.sql` | 5 | Hecha en `644cab2` (corrección de D3); comprobada en la tarea A |
+| `saskesita/tests/integracion/reversa-0051.test.ts` | 5 | Hecha en `644cab2`; `2504375` le suma el anónimo en la regla (tarea A) |
 | `docs/runbooks/antes-de-encender.md` | 6 | Modificar: `## §0051` antes de `## Etapa B · lo que falta para encender` |
 | `saskesita/tests/integracion/runbook-0051.test.ts` | 6 | Crear |
 | `saskesita/src/types/supabase.ts` | 7 | Modificar: 3 entradas de `Functions` |
@@ -69,7 +69,7 @@
 | `saskesita/tests/guardias.publico.spec.ts` | 11 | Modificar: 3 rutas |
 | `saskesita/tests/admin-operacion.admin.spec.ts` | 11 | Modificar: una prueba en «Panel · Clientes» |
 | `saskesita/tests/README.md` | 12 | Modificar: fila de la 0051 en «Pruebas que corren solas» |
-| matriz R15 y `.superpowers/scripts/matriz/cierre-buscador-0051.py` (fuera de git) | 12 | FX-04, PANT-PANEL y FX-16 |
+| matriz R15 y `.superpowers/scripts/matriz/cierre-buscador-0051.py` (fuera de git) | 12 | FX-04, PANT-PANEL y FX-16; y las pruebas de D3 en F1/10, P2/5 y PANT-PANEL/18 |
 | `.superpowers/scripts/lib-cadena.sh`, `cadena/lecturas.mjs`, `cadena/fijar.mjs`, `aplicar-0051.sh`, `pruebas/probar-aplicar-0051.sh`, `prod/0051/` (fuera de git) | 13 | Producción de la 0051 y su ensayo |
 
 ## Interfaces que comparte todo el plan
@@ -1316,19 +1316,26 @@ EOF
 
 ---
 
-### Task 5: `reversa-0051.sql` con su prueba (ciclo H0/H1 y guardas)
+### Task 5: `reversa-0051.sql` con su prueba (ciclo H0/H1 y guardas) — HECHA (`644cab2`, comprobada en la tarea A)
 
-> **Hecha en la corrección de D3 (ronda 1, 2026-12-24),** en el commit `fix(d3): «Enviados sin entregar» va dentro de la 0051 …`. «Enviados sin entregar» con una sola regla (decisión del usuario del 2026-12-23) iba en una 0053 que no estaba en el plan de producción (diseño, «Producción»: solo la 0051 y la 0052); se metió en la 0051 (§4 a §6) y su reversa tenía que existir ya. Lo que quedó en la rama:
+> **Hecha en la corrección de D3 (ronda 1, 2026-12-24),** en el commit `644cab2` (`fix(d3): «Enviados sin entregar» va dentro de la 0051 …`). «Enviados sin entregar» con una sola regla (decisión del usuario del 2026-12-23) iba en una 0053 que no estaba en el plan de producción (diseño, «Producción»: solo la 0051 y la 0052); se metió en la 0051 (§4 a §6) y su reversa tenía que existir ya. Lo que quedó en la rama:
 >
 > - `saskesita/supabase/reversa/reversa-0051.sql` (era `reversa-0053.sql`, más las tres `drop` del buscador que este plan traía en su Paso 3): devuelve `tareas_hoy` a la de la 0049 (copia literal, con su comentario y sus permisos) y quita las cinco funciones (`enviados_sin_entregar_panel`, `_enviados_sin_entregar`, `pedidos_de_clienta_panel`, `buscar_clientas_panel` y `buscar_pedidos_panel`). Nada la detiene; re-ejecutable.
 > - `saskesita/tests/integracion/reversa-0051.test.ts`: la prueba que este plan traía, con estos cambios. La forma pide las cinco funciones creadas, `tareas_hoy` redefinida y las cinco `drop`, y que la única `create` de la reversa sea `tareas_hoy`. Se suman las de D3: la `tareas_hoy` de la reversa es la de la 0049, literal; la de la 0051 es la de la 0049 salvo su cola `enviados_sin_entregar`; la regla trae el `from` y el `where` de antes, línea por línea; y el ciclo H0/H1 de `tareas_hoy` y las dos nuevas, con sus permisos. La de las guardas suma `_mas_dias_habiles` y otra `tareas_hoy` (`GUARDA_0051: tareas_hoy no es la de la 0049`) y **no** renombra el diccionario `unaccent`: es de `supabase_admin` y `postgres` no puede (`must be owner of text search dictionary unaccent`), ni dentro de una transacción.
 > - `saskesita/tests/helpers/reversas.ts`: `sin0051` (antes `sin0053`), que `sin0050` corre primero.
 >
 > Quien llegue a esta tarea **no escribe nada**: solo comprueba con el Paso 1.
+>
+> **Comprobada en la tarea A (2026-12-24),** contra lo que pedía esta tarea antes de D3 (`23f9946`):
+>
+> - **Forma.** La 0051 crea las tres del buscador y las dos de D3 y redefine `tareas_hoy`; la reversa quita cada una de las cinco con su `drop function if exists` y su única `create` es `tareas_hoy`; ninguna de las dos toca políticas, tablas ni índices; `begin;` y `commit;` en su propia línea, los dos `set local` y `notify pgrst`. Completa.
+> - **Ciclo H0/H1/H0.** El del buscador, igual al que traía esta tarea (funciones, `security invoker`, permisos de `anon`, `authenticated` y `service_role`, políticas de `pedidos` y `clientes`, `version_esquema()` en 36), y el de D3. Al de D3 le faltaba el `anon` de `_enviados_sin_entregar()` (esta tarea pedía los tres roles en cada función que crea la 0051): lo suma `2504375`. Con la revocación quitada solo en memoria y la pila armada con esa 0051, la prueba de antes pasaba y la nueva falla en esa línea.
+> - **Guardas.** Sin la 0050 («Falta la 0050»), sin `es_personal`, sin `es_administradora`, sin `pedidos.eliminado_en` (`GUARDA_0051`), más las de D3 (`_mas_dias_habiles` y otra `tareas_hoy`). **Falta solo el caso del diccionario `unaccent`** (y no hay uno de `word_similarity`): los dos son de `supabase_admin` y `postgres` no los puede renombrar (`must be owner of text search dictionary unaccent`), ni en una transacción que se deshace. Esa rama de la guarda sigue en la 0051 sin prueba que la rompa; la previa a del runbook (Tarea 6) la lee igual en producción.
+> - **Conteos.** El Paso 1 dio, en la pila local: `0|2a7c51ce84a3b989343b0b94195b5a1c` después de la reversa (dos veces, la segunda con los `NOTICE … does not exist, skipping`), `5|cbc2fd2f26a5c01cc76e0f0d350ef5ae` después de la 0051 (dos veces), 4 en verde y 3 saltadas sin `PRUEBA_ENCENDIDO`, y 7 de 7 con `PRUEBA_ENCENDIDO=1`. La línea nueva no cambia los conteos.
 
 **Files:** ninguno (ya están en la rama).
 
-- [ ] **Paso 1: la reversa dos veces, la 0051 dos veces (R6), y las pruebas**
+- [x] **Paso 1: la reversa dos veces, la 0051 dos veces (R6), y las pruebas**
 
 ```bash
 export PATH="/opt/homebrew/bin:/opt/homebrew/opt/libpq/bin:$PATH"
@@ -1347,13 +1354,15 @@ PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism te
 
 Esperado: cada `psql` termina en `COMMIT` sin `ERROR`; las cuentas dan `0|2a7c51ce84a3b989343b0b94195b5a1c` (la `tareas_hoy` de la 0049) y después `5|cbc2fd2f26a5c01cc76e0f0d350ef5ae` (la de la 0051; si una tarea cambió el SQL, otro md5, pero distinto del de la 0049); sin `PRUEBA_ENCENDIDO`, 4 en verde y 3 saltadas; con `PRUEBA_ENCENDIDO=1` (sola), 7 de 7. Si algo falla, **detente** y avisa al orquestador.
 
-- [ ] **Paso 2: sin commit**
+- [x] **Paso 2: sin commit**
 
 ---
 
 ### Task 6: Runbook §0051 con su prueba
 
 > **Enmienda D3 (corrección de la ronda 1, 2026-12-24):** la 0051 trae además «Enviados sin entregar» con una sola regla (decisión del usuario del 2026-12-23): §4 `_enviados_sin_entregar()`, §5 `enviados_sin_entregar_panel()` y §6 `tareas_hoy`, la de la 0049 con esa cola leyendo §4. Antes iba en una 0053 aparte que no estaba en el plan de producción (diseño, «Producción»: solo la 0051 y la 0052). La sección y la prueba de abajo ya la cubren: la previa c (`tareas_hoy` es la de la 0049, md5 `2a7c51ce84a3b989343b0b94195b5a1c`), cinco funciones en la verificación 1 a 3 (más la huella de `tareas_hoy`) y la reversa que trae la `tareas_hoy` de la 0049. Se probaron tal cual contra la pila local (10 de 10 con `PRUEBA_ENCENDIDO=1`) y se sacaron del árbol: esta tarea es la que los escribe y hace el commit.
+>
+> **Comprobada otra vez en la tarea A (2026-12-24),** con la 0051 de la rama (sin cambios desde `644cab2`; `fcde27a` solo tocó sus pruebas): las seis huellas cubren todo lo que la 0051 crea o cambia (las tres del buscador, las dos de D3 y `tareas_hoy`). El Paso 1 dio las seis líneas de abajo tal cual, y los md5 de los cuerpos del archivo son esos mismos (`2a7c51ce…` es el de `tareas_hoy` en la 0049 y en la reversa). La sección del Paso 4 y la prueba del Paso 2, puestas en el árbol y quitadas después, dieron 29 en verde y 4 saltadas (con `runbook-0050.test.ts`) y 10 de 10 con `PRUEBA_ENCENDIDO=1`; `tsc` y `eslint` (TypeScript 6 y eslint 10, del #120) sin errores. La línea de `## Etapa B · lo que falta para encender` sigue en la 2449 y la 2447 es `---`.
 
 **Files:**
 - Modify: `docs/runbooks/antes-de-encender.md` (insertar la sección justo antes de la línea `## Etapa B · lo que falta para encender`; hoy es la línea 2449 y la anterior, la 2447, es `---`)
@@ -3823,7 +3832,9 @@ EOF
 
 ---
 
-### Task 12: `tests/README.md` y la matriz R15 (FX-04, PANT-PANEL y FX-16)
+### Task 12: `tests/README.md` y la matriz R15 (FX-04, PANT-PANEL, FX-16 y lo de D3 en «Hoy» y Envíos)
+
+> **Enmienda de la tarea A (2026-12-24):** (1) el `BASE` del Paso 3 ya no es el padre del primer commit `(0051):`: desde ahí, D1 (`d500599`), D3, los merges de `test/huecos-e2e` y de `main` movieron pruebas cuyas referencias la matriz ya tiene al día, y `reubicar-por-titulo.py` las leería como si fueran de esa base (con `09b5ee1`, hoy movería `F13/4` de `tests/unit/guardia-sesion.test.ts:256`, «necesitaSegundoFactor (falla cerrado)», a `:306`, «redirigirConCookies», y `verificar-referencias.py` no lo vería: las dos líneas declaran una prueba). Ahora es el padre del commit de la Tarea 11, la única de esta parte que cambia pruebas que ya existían, y el paso se detiene si algo fuera de sus dos archivos se movería. (2) El script suma las pruebas de D3 (`92a23d8` y `644cab2`) a los tres pasos que ya hablan de «Enviados sin entregar»: F1/10, P2/5 y PANT-PANEL/18 (sin pasos nuevos; las cifras del resumen no cambian por eso). (3) Las cifras de hoy del Paso 5.
 
 **Files:**
 - Modify: `saskesita/tests/README.md` (una fila en «Pruebas que corren solas», después de la de la 0045 a la 0050; `reversa-0051.test.ts` ya va en esa fila desde la corrección de D3, así que la nueva solo lleva el runbook)
@@ -3832,7 +3843,7 @@ EOF
 
 **Interfaces:**
 - Consumes: los títulos de prueba de las Tareas 1 a 11 (ya en commits: `resolver` lee `HEAD`); `aplicar.py` (`resolver`, `MATRIZ`), `reubicar-por-titulo.py`, `verificar-referencias.py`.
-- Produces: FX-04 con 5 pasos cubiertos; PANT-PANEL con 2 pasos nuevos al final; el flujo FX-16 (5 pasos). La Parte 2 solo toca FX-05: no choca.
+- Produces: FX-04 con 5 pasos cubiertos; PANT-PANEL con 2 pasos nuevos al final; el flujo FX-16 (5 pasos); las pruebas de D3 (la regla, la lista del filtro «Sin entregar» y el botón de «Hoy») en F1/10, P2/5 y PANT-PANEL/18, con la nota de F1/10 al día («Sin E2E de esa tarjeta» ya no es cierto desde H5) y una nota en PANT-PANEL/18. La Parte 2 solo toca FX-05: no choca.
 
 - [ ] **Paso 1: la fila de `tests/README.md`**
 
@@ -3878,15 +3889,23 @@ EOF
 
 ```bash
 cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a
-BASE="$(git log --reverse --format=%H -F --grep='(0051):' main..HEAD | head -1)~1"
-git log -1 --format='%h %s' "$BASE"
+# El padre del commit de la Tarea 11: la única de esta parte que cambia pruebas que ya existían.
+T11="$(git log -1 --format=%H -F --grep='test(0051): E2E del buscador y la ficha por rol' HEAD)"
+[ -n "$T11" ] || T11="$(git log -1 --format=%H -- saskesita/tests/guardias.publico.spec.ts)"
+BASE="${T11}~1"
+git log -1 --format='%h %s' "$T11"; git log -1 --format='%h %s' "$BASE"
 M=/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz
-python3 "$M/reubicar-por-titulo.py" "$BASE"
-python3 "$M/reubicar-por-titulo.py" "$BASE" --escribir
+SALIDA="$(mktemp)"
+python3 "$M/reubicar-por-titulo.py" "$BASE" >"$SALIDA"; cat "$SALIDA"
+# Ni un «SIN» ni un «MUEVE» fuera de los dos archivos de la Tarea 11. (Sin «grep -q -v»: con la entrada vacía, el
+# grep de macOS sale en 0.)
+OTRAS="$(grep '^SIN' "$SALIDA"; grep '^MUEVE' "$SALIDA" | grep -v -e ' tests/guardias\.publico\.spec\.ts:' -e ' tests/admin-operacion\.admin\.spec\.ts:')"
+if [ -n "$OTRAS" ]; then echo "ALTO: no escribo"; else python3 "$M/reubicar-por-titulo.py" "$BASE" --escribir; fi
+rm -f "$SALIDA"
 cd saskesita
 ```
 
-Esperado: `BASE` es el último commit antes de la Tarea 1 (hoy, `9b12de4 docs(plan): partes 2 …` o el que tenga la rama); la primera corrida lista las referencias de `tests/guardias.publico.spec.ts` y `tests/admin-operacion.admin.spec.ts` que se movieron (las de la línea 153 en adelante de `admin-operacion`: «Reportes», «Configuración»…), y la segunda las escribe.
+Esperado: `T11` es el `test(0051): E2E del buscador y la ficha por rol, guardias y el enlace de Clientes` de la Tarea 11 y `BASE` el commit anterior (el de la Tarea 10, si nada se metió en medio); la corrida lista solo referencias de `tests/guardias.publico.spec.ts` y `tests/admin-operacion.admin.spec.ts` que se movieron (las de la línea 153 en adelante de `admin-operacion`: «Reportes», «Configuración»…) con `0 sin destino`, y la segunda las escribe (`escrita`). **No uses de base el padre del primer commit `(0051):`** (`09b5ee1`): D1, D3 y los merges de `test/huecos-e2e` y de `main` movieron después otras pruebas cuyas referencias ya están al día, y el script las movería mal (hoy, `F13/4`: `guardia-sesion.test.ts:256` → `:306`). Si el filtro dice `ALTO` o sale algún `SIN`, **no escribas**: después de la Tarea 11 alguien movió otras pruebas referenciadas; detente y avisa al orquestador con la lista.
 
 - [ ] **Paso 4: el script de la matriz**
 
@@ -3900,8 +3919,10 @@ Crear `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matr
   lo que ve cada rol.
 - PANT-PANEL: /14 suma el enlace a la ficha; dos pasos nuevos al final (/panel/buscar y la ficha).
 - FX-16 (nuevo): la 0051 a producción con su runbook (§0051).
+- D3 (0051 §4 a §6, 92a23d8 y 644cab2): las pruebas de la regla, de la lista del filtro «Sin entregar» y del botón
+  de «Hoy» en F1/10, P2/5 y PANT-PANEL/18 (sin pasos nuevos); la nota de F1/10 al día y una en PANT-PANEL/18.
 Antes, reubicar-por-titulo.py <base> --escribir (las líneas que movieron guardias y admin-operacion).
-Uso: python3 cierre-buscador-0051.py [--escribir]. Re-ejecutable: no duplica pasos ni referencias.
+Uso: python3 cierre-buscador-0051.py [--escribir]. Re-ejecutable: no duplica pasos, referencias ni notas.
 """
 import json, os, sys
 D = os.path.dirname(os.path.abspath(__file__))
@@ -3915,6 +3936,8 @@ PAG, CAJA, FICHA = T+'unit/panel-buscar-pagina.test.ts', T+'unit/caja-busqueda-p
 E2E, AO, GU = T+'buscador-panel.dinero.spec.ts', T+'admin-operacion.admin.spec.ts', T+'guardias.publico.spec.ts'
 RB, RV = T+'integracion/runbook-0051.test.ts', T+'integracion/reversa-0051.test.ts'
 E_JEFA, E_AUX, E_ALM = (E2E, 'administradora: el número lleva al detalle'), (E2E, 'auxiliar: busca y ve pedidos'), (E2E, 'almacén: no ve la caja')
+HT, HC = T+'unit/hoy-tareas.test.ts', T+'hoy-colas.admin.spec.ts'
+ESE, CES = T+'integracion/enviados-sin-entregar.test.ts', T+'contract/envios-sin-entregar.test.ts'
 
 FX04 = {
     1: {'paso': 'Busca el pedido por número, correo, nombre o teléfono con la caja «Buscar pedido o clienta» de la cabecera del panel',
@@ -3984,6 +4007,25 @@ FX16 = {
          [(RB, '§0051 tiene qué hace')]),
     ],
 }
+# D3: «Ver» de «Enviados sin entregar» abre solo los atorados; la tarjeta y la lista leen la misma regla.
+D3_REGLA = [(ESE, 'la lista trae lo que cuenta la cola'), (ESE, 'la regla de la base cuenta los días hábiles que dicen los textos'),
+            (ESE, 'cuenta más de DIAS_HABILES_SIN_ENTREGAR días hábiles')]
+D3_BOTON = [(HT, '«Enviados sin entregar» lleva al filtro de los atorados de Envíos'), (HC, 'cada tarjeta enseña el caso sembrado')]
+D3_LISTA = [(CES, 'lee la lista de la base y deja la página en su orden'), (CES, 'si la base lo niega (ROL_INSUFICIENTE)'),
+            (CES, 'si la función no existe (el SQL sin aplicar)'), (ESE, 'la lista trae lo que cuenta la cola'),
+            (ESE, 'el almacén, la clienta y una administradora con 2FA a medias'), (ESE, 'nadie de fuera llama la regla'),
+            (ESE, 'el anónimo no puede llamar la lista'), (HC, 'cada tarjeta enseña el caso sembrado')]
+NOTA_F1_10 = ('Desde H5, hoy-colas.admin abre esa tarjeta en el navegador; desde D3 (0051 §4 a §6), su «Ver» abre solo los '
+              'atorados (/panel/envios?estado=sin_entregar), con la misma regla que la cola (_enviados_sin_entregar).')
+NOTA_PANT18 = ('Desde D3 (0051 §5), también el filtro «Sin entregar» (/panel/envios?estado=sin_entregar): los enviados o en '
+               'reparto de hace más de 20 días hábiles, los mismos que cuenta «Hoy».')
+D3_PASOS = [  # (área, flujo, paso, su texto, pruebas, nota que pone o None)
+    (4, 'F1', 10, 'Alerta en «Hoy» de pedidos enviados hace más de 20 días hábiles sin entregar', D3_BOTON + D3_REGLA, NOTA_F1_10),
+    (5, 'P2', 5, 'Reclamaciones y devoluciones con semáforo; retrasos, liquidaciones en gracia, contra entrega de hoy y mañana, '
+                 'enviados de más de 20 días hábiles', D3_BOTON + D3_REGLA, None),
+    (6, 'PANT-PANEL', 18, 'Bandeja de Envíos con filtros (esperando pago, contra entrega por cobrar) y acciones en la tarjeta',
+     D3_LISTA, NOTA_PANT18),
+]
 
 def refs(lista):
     out = []
@@ -3997,6 +4039,17 @@ def sumar(paso, nuevas):
     for r in nuevas:
         if r not in paso['pruebas']:
             paso['pruebas'].append(r); n += 1
+    return n
+
+def d3(m):
+    """Las pruebas de D3 en los pasos que ya hablan de «Enviados sin entregar». Devuelve cuántas referencias sumó."""
+    n = 0
+    for ia, fid, num, texto, lista, nota in D3_PASOS:
+        p = next(f for f in m['areas'][ia]['flujos'] if f['id'] == fid)['pasos'][num - 1]
+        if p['paso'] != texto: raise SystemExit(f'{fid}/{num} no es «{texto[:50]}…»: revisa a mano')
+        if p['estado'] != 'cubierto': raise SystemExit(f'{fid}/{num} no está cubierto: revisa a mano')
+        n += sumar(p, refs(lista))
+        if nota: p['nota'] = nota
     return n
 
 def main():
@@ -4033,6 +4086,8 @@ def main():
         falt['flujos'].append(fx16)
     for p, (_, lista) in zip(fx16['pasos'], FX16['pasos']):
         agregadas += sumar(p, refs(lista))
+    de_d3 = d3(m)
+    agregadas += de_d3
 
     c = {'cubierto': 0, 'parcial': 0, 'sin_prueba': 0}; total = 0
     for a in m['areas']:
@@ -4041,7 +4096,7 @@ def main():
                 c[p['estado']] += 1; total += 1
     antes = m['resumen']
     m['resumen'] = {'pasos': total, 'cubiertos': c['cubierto'], 'parciales': c['parcial'], 'sin_prueba': c['sin_prueba']}
-    print(f'{agregadas} referencias nuevas; FX-04 con {len(fx04["pasos"])} pasos; PANT-PANEL con {len(pant["pasos"])}; '
+    print(f'{agregadas} referencias nuevas ({de_d3} de D3); FX-04 con {len(fx04["pasos"])} pasos; PANT-PANEL con {len(pant["pasos"])}; '
           f'FX-16 con {len(fx16["pasos"])}; resumen {antes} → {m["resumen"]}')
     if escribir:
         json.dump(m, open(MATRIZ, 'w'), ensure_ascii=False, indent=2)
@@ -4062,13 +4117,13 @@ tail -c 1 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/reorganiz
 ```
 
 Esperado:
-- la primera corrida dice `resumen {…} → {…}` con **+8 pasos, +11 cubiertos y −3 sin prueba** (hoy, sin la Parte 2: de `{'pasos': 776, 'cubiertos': 753, 'parciales': 13, 'sin_prueba': 10}` a `{'pasos': 784, 'cubiertos': 764, 'parciales': 13, 'sin_prueba': 7}`), FX-04 con 5 pasos, PANT-PANEL con 27 y FX-16 con 5;
+- la primera corrida dice `… referencias nuevas (17 de D3)` y `resumen {…} → {…}` con **+8 pasos, +11 cubiertos y −3 sin prueba** (lo de D3 no suma pasos; el 2026-12-24, sin la Parte 2: de `{'pasos': 776, 'cubiertos': 755, 'parciales': 11, 'sin_prueba': 10}` a `{'pasos': 784, 'cubiertos': 766, 'parciales': 11, 'sin_prueba': 7}`; si la matriz cambió antes, manda la diferencia), FX-04 con 5 pasos, PANT-PANEL con 27 y FX-16 con 5;
 - la segunda escribe;
-- la tercera dice `0 referencias nuevas` y el mismo resumen (re-ejecutable);
+- la tercera dice `0 referencias nuevas (0 de D3)` y el mismo resumen (re-ejecutable);
 - `verificar-referencias.py` termina con `0 rotas; 0 pasos con estado incoherente` y `salida: 0`;
 - el último byte del archivo es `7d` (`}`, sin salto de línea al final, como antes).
 
-Si `resolver` dice `DECISIÓN sin línea única`, el título de la prueba cambió (o prettier lo partió de otra forma): usa en el script un pedazo del título que sí esté en la línea de la declaración, sin tocar la prueba. Si `verificar-referencias.py` da rotas en archivos que esta parte no tocó, no son de aquí: anótalas y avisa.
+Si `resolver` dice `DECISIÓN sin línea única`, el título de la prueba cambió (o prettier lo partió de otra forma): usa en el script un pedazo del título que sí esté en la línea de la declaración, sin tocar la prueba. Si `verificar-referencias.py` da rotas en archivos que esta parte no tocó, no son de aquí: anótalas y avisa. Si `d3` dice `… no es «…»` o `no está cubierto`, alguien cambió ese paso de la matriz: detente y avisa (no lo busques por otro número). La parte de D3 se ensayó en la tarea A sobre una copia en memoria de la matriz: 17 referencias (5 en F1/10, 4 en P2/5 y 8 en PANT-PANEL/18), y 0 la segunda vez.
 
 - [ ] **Paso 6: sin commit**
 
@@ -4079,6 +4134,8 @@ La matriz y su script viven en `.superpowers/` (fuera de git). El README ya tien
 ### Task 13: `aplicar-0051.sh` con sus lecturas fijadas, su ensayo local y el cierre del bloque (R6)
 
 > **Enmienda D3 (corrección de la ronda 1, 2026-12-24):** la 0051 trae también «Enviados sin entregar» con una sola regla (§4 `_enviados_sin_entregar`, §5 `enviados_sin_entregar_panel` y §6 `tareas_hoy`, ver la enmienda de la Tarea 6). Lo que cambia aquí, ya escrito abajo: el `QUE_HACE` de `aplicar-0051.sh`, la previa c en `MANIFIESTO["0051"]` (`12-tareas-hoy`, esperado `t`), «Lo nuevo ya no está» con `t|t`, `funciones.md5` con seis líneas y, en el ensayo, cinco funciones nuevas y la huella de seis. Con la reversa, `tareas_hoy` vuelve a la de la 0049 literal, así que la huella de `public` sigue regresando a H0.
+>
+> **Comprobada en la tarea A (2026-12-24), sin correr nada de esta tarea:** las anclas de abajo existen tal cual (`lib-cadena.sh`: línea 22 `RAMA="fix/antes-de-encender"`, 229 `retirar_marca "antes-de-encender-publicada"` y 10 la de `QUE_HACE`; `lecturas.mjs`: 2 el comentario, 133 la de «B7-bis T9», 156 la de `"0050": "**3. Huella por función.**",` y 420 el mensaje final; `fijar.mjs`: 4 el comentario, 30 `RUNBOOK`, 57 el ciclo y 71 la línea de `ORIGEN.txt`), y los textos que busca el ensayo salen de `lib-cadena.sh` y `lib-prod.sh` (`falta la marca`, `no es de hoy`, `el PR de ${RAMA} está ${st}`, `no coincide`, `Huella por función: las ${n} funciones de funciones.md5`, `ya está registrada en el historial`, `quedó aplicada y verificada`, `quedó revertida`, `(ninguna todavía)`, `Candado: exige …`). Hoy `node lecturas.mjs revisar` (175 lecturas, 0045 a 0050) y `node fijar.mjs revisar` salen al día, y `aplicar-0051.sh` y `prod/0051/` no existen. Las seis líneas que tendrá `funciones.md5` son las del Paso 1 de la Tarea 6 (comprobadas contra la pila y contra el archivo).
 
 **Files (todo fuera de git, en `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/`):**
 - Modify: `scripts/lib-cadena.sh` (la rama del PR y la marca de publicada salen de `RAMA_CADENA` y `PUBLICADA_CADENA`; con los mismos nombres y el mismo texto que la Parte 2, Tarea 11, Paso 2)
@@ -4503,5 +4560,7 @@ Todo lo de esta tarea vive en `.superpowers/` (fuera de git). No empujes ni fusi
 6. **Las pruebas también pasan por `tsc`.** `tsconfig` incluye `**/*.ts`: las pruebas se revisan con `npx tsc --noEmit` (y el hook de `pre-push` corre `npm run lint` y `npx tsc --noEmit`). Por eso cada tarea con código corre `tsc`.
 7. **Next 16.** Antes de las Tareas 9 y 10, leer `saskesita/AGENTS.md` y las páginas de `redirect`, `notFound` y `page` en `node_modules/next/dist/docs/app/api-reference/`. Con `src/app/panel/loading.tsx` la página va en streaming: el `redirect` y el `requiereRol` llegan al navegador como redirección del lado del cliente; las E2E esperan la URL (`waitForURL` / `toHaveURL`), no un 307.
 8. **Commits y empuje.** Un commit por tarea con código (Tareas 1 a 12; la 13 no tiene archivos en git). Nunca fusionar. Empujar y abrir el PR en borrador lo decide el orquestador.
+9. **D1 y D2 (cierre anterior, revisados en la tarea A): no cambian nada de este plan.** D1 (`d500599`): con sesión, `/login` y `/registro` llevan al personal activo a `/panel` (antes, a `/cuenta`); después de entrar por la pantalla, el personal sigue llegando a `/panel`. Las E2E de la Tarea 11 abren un contexto nuevo por rol (`nuevoContexto` + `entrarPorPantalla`, que abre `/login` sin sesión) y las guardias corren sin sesión, así que no lo tocan. Si alguna prueba nueva cambiara de usuario en un contexto que ya tiene sesión, no llames otra vez a `entrarPorPantalla`: `/login` la manda a `/panel` sin formulario y el helper fallaría por tiempo al buscar el campo «Correo»; abre otro contexto. D2 (`557a257`): la acción de guardar producto rechaza dos variantes con la misma talla y el mismo color (`validarProducto`, sin migración); este plan no guarda productos desde el panel y `crearVariante` siembra directo en la base, así que no aplica.
+10. **La matriz y `reubicar-por-titulo.py`.** El script mueve cada referencia de un archivo que cambió desde `BASE` como si estuviera en `BASE`: con una base vieja mueve mal las que ya estaban al día y el verificador no lo ve (ver la Tarea 12, Paso 3). Usa siempre como base el commit justo antes de las pruebas que moviste, y no escribas si sale un `MUEVE` de otro archivo o un `SIN`.
 
 
