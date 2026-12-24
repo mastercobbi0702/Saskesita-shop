@@ -298,11 +298,27 @@ describe.skipIf(!HAY_DB)("buscar_pedidos_panel (0051)", () => {
     await enTransaccion(async (c) => {
       const x = await sembrar(c, () => pedido(c, { nombre: `Ximena ${L} Quintanar` }));
       expect(ids(await buscarPedidos(c, `quintanar ${L}`))).toEqual([x]); // primera pasada
-      expect(ids(await buscarPedidos(c, `quintamar ${L}`))).toEqual([x]); // error de dedo: segunda pasada
-      expect(await buscarPedidos(c, `qin ${L}`)).toEqual([]); // menos de 4 letras: no se tolera
+      // Error de dedo (la t junto a la r): word_similarity 0.8, con margen sobre el 0.6 del umbral.
+      expect(ids(await buscarPedidos(c, `quintanat ${L}`))).toEqual([x]); // segunda pasada
       // Si la primera pasada encuentra algo, no hay segunda.
-      const y = await sembrar(c, () => pedido(c, { nombre: `Ximena ${L} Quintamarco` }));
-      expect(ids(await buscarPedidos(c, `quintamar ${L}`))).toEqual([y]);
+      const y = await sembrar(c, () => pedido(c, { nombre: `Ximena ${L} Quintanatzin` }));
+      expect(ids(await buscarPedidos(c, `quintanat ${L}`))).toEqual([y]);
+    });
+  });
+
+  it("la segunda pasada no tolera palabras de menos de 4 letras ni palabras con dígitos", async () => {
+    await enTransaccion(async (c) => {
+      // Sin esas dos reglas las dos entrarían: word_similarity('ana', ' juliana andrade') da 1
+      // («ana» al final de una palabra y «an» al principio de la siguiente) y
+      // word_similarity('ximena1909', ' ximena1990') da 0.73.
+      const [j, x] = await sembrar(c, async () => [
+        await pedido(c, { nombre: `Juliana Andrade ${L}` }),
+        await pedido(c, { nombre: `Ximena ${L}`, email: `${MARCA}-ximena1990@saskesita.test` }),
+      ]);
+      expect(ids(await buscarPedidos(c, `juliana ${L}`))).toEqual([j]);
+      expect(await buscarPedidos(c, `ana ${L}`)).toEqual([]); // 3 letras: no se tolera
+      expect(ids(await buscarPedidos(c, `ximena1990 ${L}`))).toEqual([x]);
+      expect(await buscarPedidos(c, `ximena1909 ${L}`)).toEqual([]); // con dígitos: va exacta
     });
   });
 
@@ -543,7 +559,7 @@ npx vitest run --project integracion tests/integracion/buscador-panel.test.ts
 npx vitest run --project unit tests/unit/errores-codigos-sql.test.ts
 ```
 
-Esperado: 8 de 8 en la primera; la segunda en verde (la 0051 no agrega códigos). Si «un error de dedo» falla en `quintamar`, revisa con `select public.word_similarity('quintamar', ' x quintanar')` (debe dar 0.7) antes de tocar nada.
+Esperado: 9 de 9 en la primera; la segunda en verde (la 0051 no agrega códigos). Si «un error de dedo» falla en `quintanat`, revisa con `select public.word_similarity('quintanat', ' x quintanar')` (debe dar 0.8) antes de tocar nada. (Cierre, tarea M: el error de dedo era `quintamar`, que da justo 0.6, sin margen sobre el umbral; y `qin` daba 0.25, así que no probaba la regla de 4 letras: la prueba nueva usa `ana` frente a «Juliana Andrade», que da 1, y `ximena1909` frente a «ximena1990», 0.73.)
 
 - [ ] **Paso 6: commit**
 
@@ -784,7 +800,7 @@ Esperado: dos veces `COMMIT` sin `ERROR`.
 npx vitest run --project integracion tests/integracion/buscador-panel.test.ts
 ```
 
-Esperado: 10 de 10.
+Esperado: 11 de 11 (la Tarea 1 quedó con 9 en el cierre, tarea M).
 
 - [ ] **Paso 6: commit**
 
@@ -862,17 +878,24 @@ describe.skipIf(!HAY_DB)("pedidos_de_clienta_panel (0051)", () => {
       const r = await sembrar(c, async () => {
         const sola = await clienta(c, { nombre: `Sola ${L}`, email: null, telefono: null });
         const corta = await clienta(c, { nombre: `Corta ${L}`, email: "  ", telefono: "12345" });
+        const vacia = await clienta(c, { nombre: `Vacía ${L}`, email: "", telefono: "" });
         return {
           sola,
           corta,
+          vacia,
           deSola: await pedido(c, { clienteId: sola }),
           deCorta: await pedido(c, { clienteId: corta }),
+          deVacia: await pedido(c, { clienteId: vacia }),
           invitada: await pedido(c, { email: `${MARCA}-x${L}@saskesita.test` }),
-          conLaMismaCola: await pedido(c, { telefono: "5550012345" }),
+          // El mismo teléfono corto que Corta: con menos de 10 dígitos no se junta.
+          conLaMismaCola: await pedido(c, { telefono: "12345" }),
+          // Sin dígitos en el teléfono y con el correo en blanco: un dato vacío tampoco junta.
+          sinDatos: await pedido(c, { telefono: "sin dato", email: "  " }),
         };
       });
       expect(ids(await ficha(c, r.sola))).toEqual([r.deSola]);
       expect(ids(await ficha(c, r.corta))).toEqual([r.deCorta]);
+      expect(ids(await ficha(c, r.vacia))).toEqual([r.deVacia]);
       expect(await ficha(c, "00000000-0000-4000-8000-000000000000")).toEqual([]);
     });
   });
@@ -961,7 +984,7 @@ Esperado: dos veces `COMMIT`; python y psql dan los mismos tres md5: `buscar_ped
 npx vitest run --project integracion tests/integracion/buscador-panel.test.ts
 ```
 
-Esperado: 12 de 12.
+Esperado: 13 de 13 (la Tarea 1 quedó con 9 en el cierre, tarea M).
 
 - [ ] **Paso 6: commit**
 
@@ -3898,7 +3921,8 @@ FX04 = {
         'pantalla': '/panel/buscar',
         'pruebas': [(INT, 'número de pedido en sus cuatro formas'), (INT, 'correo completo, parcial y en mayúsculas'),
                     (INT, 'nombre sin acentos o incompleto'), (INT, 'teléfono con espacios, guiones'),
-                    (INT, 'un error de dedo en el nombre'), (INT, 'un pedido eliminado no aparece'),
+                    (INT, 'un error de dedo en el nombre'), (INT, 'la segunda pasada no tolera palabras'),
+                    (INT, 'un pedido eliminado no aparece'),
                     (INT, 'el tope: 30 por omisión, de 1 a 100'), (INT, 'sin texto útil (vacía, una letra o solo signos)'),
                     (MOD, 'limpiarBusqueda: el primer valor'), (MOD, 'caracteresUtiles: solo letras'),
                     (CON, 'buscarPedidosPanel llama a buscar_pedidos_panel'), (CON, 'un error de la base lanza con el nombre de la función'),

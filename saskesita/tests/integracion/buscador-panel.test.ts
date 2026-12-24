@@ -182,11 +182,27 @@ describe.skipIf(!HAY_DB)("buscar_pedidos_panel (0051)", () => {
     await enTransaccion(async (c) => {
       const x = await sembrar(c, () => pedido(c, { nombre: `Ximena ${L} Quintanar` }));
       expect(ids(await buscarPedidos(c, `quintanar ${L}`))).toEqual([x]); // primera pasada
-      expect(ids(await buscarPedidos(c, `quintamar ${L}`))).toEqual([x]); // error de dedo: segunda pasada
-      expect(await buscarPedidos(c, `qin ${L}`)).toEqual([]); // menos de 4 letras: no se tolera
+      // Error de dedo (la t junto a la r): word_similarity 0.8, con margen sobre el 0.6 del umbral.
+      expect(ids(await buscarPedidos(c, `quintanat ${L}`))).toEqual([x]); // segunda pasada
       // Si la primera pasada encuentra algo, no hay segunda.
-      const y = await sembrar(c, () => pedido(c, { nombre: `Ximena ${L} Quintamarco` }));
-      expect(ids(await buscarPedidos(c, `quintamar ${L}`))).toEqual([y]);
+      const y = await sembrar(c, () => pedido(c, { nombre: `Ximena ${L} Quintanatzin` }));
+      expect(ids(await buscarPedidos(c, `quintanat ${L}`))).toEqual([y]);
+    });
+  });
+
+  it("la segunda pasada no tolera palabras de menos de 4 letras ni palabras con dígitos", async () => {
+    await enTransaccion(async (c) => {
+      // Sin esas dos reglas las dos entrarían: word_similarity('ana', ' juliana andrade') da 1
+      // («ana» al final de una palabra y «an» al principio de la siguiente) y
+      // word_similarity('ximena1909', ' ximena1990') da 0.73.
+      const [j, x] = await sembrar(c, async () => [
+        await pedido(c, { nombre: `Juliana Andrade ${L}` }),
+        await pedido(c, { nombre: `Ximena ${L}`, email: `${MARCA}-ximena1990@saskesita.test` }),
+      ]);
+      expect(ids(await buscarPedidos(c, `juliana ${L}`))).toEqual([j]);
+      expect(await buscarPedidos(c, `ana ${L}`)).toEqual([]); // 3 letras: no se tolera
+      expect(ids(await buscarPedidos(c, `ximena1990 ${L}`))).toEqual([x]);
+      expect(await buscarPedidos(c, `ximena1909 ${L}`)).toEqual([]); // con dígitos: va exacta
     });
   });
 
@@ -378,17 +394,24 @@ describe.skipIf(!HAY_DB)("pedidos_de_clienta_panel (0051)", () => {
       const r = await sembrar(c, async () => {
         const sola = await clienta(c, { nombre: `Sola ${L}`, email: null, telefono: null });
         const corta = await clienta(c, { nombre: `Corta ${L}`, email: "  ", telefono: "12345" });
+        const vacia = await clienta(c, { nombre: `Vacía ${L}`, email: "", telefono: "" });
         return {
           sola,
           corta,
+          vacia,
           deSola: await pedido(c, { clienteId: sola }),
           deCorta: await pedido(c, { clienteId: corta }),
+          deVacia: await pedido(c, { clienteId: vacia }),
           invitada: await pedido(c, { email: `${MARCA}-x${L}@saskesita.test` }),
-          conLaMismaCola: await pedido(c, { telefono: "5550012345" }),
+          // El mismo teléfono corto que Corta: con menos de 10 dígitos no se junta.
+          conLaMismaCola: await pedido(c, { telefono: "12345" }),
+          // Sin dígitos en el teléfono y con el correo en blanco: un dato vacío tampoco junta.
+          sinDatos: await pedido(c, { telefono: "sin dato", email: "  " }),
         };
       });
       expect(ids(await ficha(c, r.sola))).toEqual([r.deSola]);
       expect(ids(await ficha(c, r.corta))).toEqual([r.deCorta]);
+      expect(ids(await ficha(c, r.vacia))).toEqual([r.deVacia]);
       expect(await ficha(c, "00000000-0000-4000-8000-000000000000")).toEqual([]);
     });
   });
