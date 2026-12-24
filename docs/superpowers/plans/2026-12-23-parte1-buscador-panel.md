@@ -1129,7 +1129,7 @@ psql "postgresql://postgres:postgres@127.0.0.1:54332/postgres" -v ON_ERROR_STOP=
 npx vitest run --project rls tests/rls/buscador-panel.test.ts -t "el anónimo"
 ```
 
-Esperado: la primera corrida falla (`expected undefined to be '42501'`: con el permiso, el anónimo recibe 0 filas en vez del error); la 0051 otra vez quita el permiso (`revoke all … from … anon`) y la segunda pasa.
+Esperado: la primera corrida falla en el mensaje (`expected 'permission denied for function es_personal' to match /permission denied for function buscar_pedidos_panel\b/i`): con el permiso de más, el anónimo pasa la primera puerta y topa con `es_personal`, que tampoco puede ejecutar; por eso la prueba exige que el 42501 nombre la función llamada. La 0051 otra vez quita el permiso (`revoke all … from … anon`) y la segunda pasa. (Corregido por el orquestador el 2026-12-23: la versión anterior de la prueba solo pedía «permission denied» y no fallaba.)
 
 - [ ] **Paso 4: la prueba de costo**
 
