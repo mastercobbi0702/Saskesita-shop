@@ -1,7 +1,7 @@
 # Suite de pruebas · Saskesita
 
 Pirámide de pruebas en cuatro niveles, organizada por **proyectos de Vitest**
-(`vitest.config.ts`) más las pruebas **E2E** de Playwright.
+(`vitest.config.mts`) más las pruebas **E2E** de Playwright.
 
 | Proyecto                    | Carpeta                  |  Necesita BD  | Qué cubre                                                                                                                                                                                                                                                                               |
 | --------------------------- | ------------------------ | :-----------: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
