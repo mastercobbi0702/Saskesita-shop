@@ -2741,6 +2741,31 @@ export type Database = {
       baja_avisame: { Args: { p_token: string }; Returns: boolean }
       baja_boletin: { Args: { p_token: string }; Returns: boolean }
       buscar_catalogo: { Args: { p_filtros: Json }; Returns: Json }
+      buscar_clientas_panel: {
+        Args: { p_limite?: number; p_q: string }
+        Returns: {
+          creado_en: string
+          email: string
+          id: string
+          nombre: string
+          pedidos: number
+          telefono: string
+        }[]
+      }
+      buscar_pedidos_panel: {
+        Args: { p_limite?: number; p_q: string }
+        Returns: {
+          creado_en: string
+          email: string
+          estado: Database["public"]["Enums"]["estado_pedido"]
+          id: string
+          metodo_pago: Database["public"]["Enums"]["metodo_pago"]
+          nombre_destinatario: string
+          numero: string
+          telefono: string
+          total: number
+        }[]
+      }
       cambiar_fecha_estimada: {
         Args: { p_fecha: string; p_nota?: string; p_producto_id: string }
         Returns: Json
@@ -3004,6 +3029,21 @@ export type Database = {
           pedido_id: string
           piezas: number
           regreso_pendiente_desde: string
+        }[]
+      }
+      pedidos_de_clienta_panel: {
+        Args: { p_cliente_id: string }
+        Returns: {
+          como_invitada: boolean
+          creado_en: string
+          email: string
+          estado: Database["public"]["Enums"]["estado_pedido"]
+          id: string
+          metodo_pago: Database["public"]["Enums"]["metodo_pago"]
+          nombre_destinatario: string
+          numero: string
+          telefono: string
+          total: number
         }[]
       }
       pedir_envio_existencia: {
