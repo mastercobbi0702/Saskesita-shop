@@ -55,18 +55,27 @@ Guarda `BACKUP_PASS` también en tu gestor de contraseñas: sin ella ningún res
 
 Mira qué paso quedó en rojo:
 
-- **Revisar los secretos…**: falta un secreto, `BACKUP_PASS` es corta o las dos Project URL son la misma. El
-  mensaje dice cuál; corrígelo en GitHub y córrelo a mano.
+- **Revisar los secretos…**: falta un secreto, `BACKUP_PASS` es corta, las dos Project URL son la misma o
+  `SUPABASE_DB_URL` es el de «Transaction pooler» (puerto 6543; va el de «Session pooler», puerto 5432). El mensaje
+  dice cuál; corrígelo en GitHub y córrelo a mano.
 - **Volcar la base de producción…**: casi siempre es la contraseña de `SUPABASE_DB_URL` (¿cambió?) o un problema
   de Supabase. Córrelo a mano una vez; si vuelve a fallar, avísale a Claude.
-- **Archivos de los cuatro depósitos…**: si dice que un depósito no existe o que la clave no sirve, revisa
+- **Archivos de los cuatro depósitos…**: si el mensaje habla del depósito «respaldos» o de «el respaldo», el
+  problema es del proyecto de respaldos: revisa `RESPALDO_SUPABASE_URL` y su clave, y que «saskesita-respaldos» no
+  esté pausado (en su página de Supabase sale el botón para reanudarlo); el paso «Pulso…» lo avisa antes, en
+  amarillo. Si dice que otro depósito no existe en el origen o que la clave no sirve, revisa
   `PROD_SUPABASE_SERVICE_ROLE_KEY`. Si solo «algunos archivos no se pudieron bajar», la base sí quedó respaldada
   y el paso «¿Faltaron archivos?» sale en rojo al final: córrelo a mano; si se repite, avísale a Claude.
 - **Armar y cifrar el paquete…**: «pesa 2 KB o menos» (el volcado salió vacío) o «pasa de 47185920 bytes» (el
   paquete ya no cabe en el límite de 50 MB por archivo del plan gratis): avísale a Claude.
 - **Subir el paquete…** o **Comprobar lo subido…**: revisa `RESPALDO_SUPABASE_URL` y su clave, y que el proyecto
-  «saskesita-respaldos» no esté pausado (en su página de Supabase sale un botón para reanudarlo).
-- **Limpiar lo de más de 90 días**: si sale el aviso de que ya usa más de 800 MiB de 1 GiB, avísale a Claude.
+  «saskesita-respaldos» no esté pausado (en su página de Supabase sale un botón para reanudarlo). También puede
+  ser que el proyecto de respaldos se quedó sin espacio (1 GiB del plan gratis). Si no es nada de eso, avísale a
+  Claude: este paso también falla si el paquete bajado no es igual al que se subió, si `BACKUP_PASS` no lo abre o
+  si faltan archivos en el respaldo.
+- **Limpiar lo de más de 90 días**: si sale en rojo, avísale a Claude. El aviso de que ya usa más de 800 MiB de
+  1 GiB sale en amarillo en este paso y no deja la corrida en rojo (GitHub no manda correo por él): si lo ves al
+  abrir una corrida, avísale a Claude.
 
 ## Si «Probar restauración» sale en rojo
 
@@ -97,7 +106,9 @@ cifras, la baja y borra todo lo temporal. No toca la tienda web. Para uno anteri
 
 Solo si la base de la tienda web se perdió o se dañó. **Antes, habla con Claude.**
 
-1. Crea un proyecto **nuevo** en Supabase (misma región), sin nada.
+1. Crea un proyecto **nuevo** en Supabase (misma región), sin nada. Si el proyecto de la tienda web todavía
+   existe, el plan gratis no deja crear un tercero: NO pauses ni borres «saskesita-respaldos» (de ahí sale el
+   respaldo); Claude te dice si conviene pasar a Pro un mes o dejar vacío el de la tienda.
 2. Corre:
 
    ```bash
@@ -139,7 +150,10 @@ Lo que el respaldo **no** trae:
 
   Después borra la consulta del editor (los valores no deben quedar guardados). Para revisar, sin ver valores:
   `select name from vault.secrets order by name;` debe mostrar los dos nombres. Hasta crearlos, los avisos
-  automáticos no salen (el panel muestra la incidencia `FALTAN_SECRETOS_VAULT`).
+  automáticos no salen: si hay correos pendientes, a la media hora el panel avisa
+  «Hay correos sin enviar desde hace más de 30 minutos.». Para confirmar que es por los secretos, en el SQL Editor:
+  `select creado_en from public.procesos_incidencias where error = 'FALTAN_SECRETOS_VAULT' order by 1 desc limit 5;`
+  (si salen renglones de los últimos minutos, todavía faltan).
 - La configuración de Auth (URL del sitio, redirecciones, correo SMTP y plantillas).
 - Las claves del proyecto nuevo en Vercel (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` y
   `SUPABASE_SERVICE_ROLE_KEY`) y volver a publicar.

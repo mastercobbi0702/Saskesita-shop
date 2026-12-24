@@ -4,7 +4,10 @@
  * con cuenta puede bajar los artefactos de Actions. Reemplaza a backup-db.yml (solo esquema).
  * Diseño: docs/superpowers/specs/2026-12-23-buscador-correccion-respaldo-design.md (Parte 3).
  */
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -23,6 +26,60 @@ const VOLCAR = leer("scripts/respaldo/volcar-base.sh");
 const LOCK = JSON.parse(leer("saskesita/package-lock.json"));
 const PROBAR = activo(leer(".github/workflows/probar-restauracion.yml"));
 const RESTAURAR_BASE = leer("scripts/respaldo/restaurar-base.sh");
+
+/**
+ * Un paso de un workflow por su nombre: su `if:` y su `run:` sin la sangría del YAML (cierre, tarea M).
+ * Así las pruebas corren el bash de verdad, como GitHub (`bash --noprofile --norc -eo pipefail`).
+ */
+function paso(yml: string, nombre: string): { si?: string; run: string } {
+  const ls = yml.split("\n");
+  const i = ls.findIndex((l) => l.trim() === `- name: ${nombre}`);
+  if (i < 0) throw new Error(`no hay un paso «${nombre}»`);
+  const sangria = " ".repeat(ls[i].indexOf("-") + 2);
+  let si: string | undefined;
+  let run = "";
+  for (let j = i + 1; j < ls.length && (!ls[j].trim() || ls[j].startsWith(sangria)); j++) {
+    const l = ls[j].slice(sangria.length);
+    if (l.startsWith("if: ")) si = l.slice(4);
+    else if (l.startsWith("run: ") && l !== "run: |") run = l.slice(5);
+    else if (l === "run: |") {
+      const cuerpo: string[] = [];
+      while (j + 1 < ls.length && (!ls[j + 1].trim() || ls[j + 1].startsWith(`${sangria}  `))) {
+        cuerpo.push(ls[++j].slice(sangria.length + 2));
+      }
+      run = cuerpo.join("\n").trimEnd();
+    }
+  }
+  return { si, run };
+}
+
+function correrPaso(run: string, env: Record<string, string>) {
+  return spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", run], {
+    env: { NODE_ENV: "test", PATH: process.env.PATH ?? "", ...env }, // sin heredar el ambiente (ni secretos de afuera)
+    encoding: "utf8",
+  });
+}
+
+/** Una carpeta temporal para un caso; se borra siempre. */
+function enCarpeta(prueba: (dir: string) => void) {
+  const dir = mkdtempSync(join(tmpdir(), "respaldo-paso-"));
+  try {
+    prueba(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const DIARIO_YML = leer(".github/workflows/respaldo-diario.yml");
+const PROBAR_YML = leer(".github/workflows/probar-restauracion.yml");
+/** Los seis secretos de prueba que pide «Revisar los secretos…» (ninguno es real). */
+const SECRETOS_DE_PRUEBA = {
+  BACKUP_PASS: "frase-de-prueba-larga",
+  PROD_SUPABASE_URL: "https://tienda-de-prueba.invalid",
+  PROD_SUPABASE_SERVICE_ROLE_KEY: "clave-de-prueba-tienda",
+  RESPALDO_SUPABASE_URL: "https://respaldos-de-prueba.invalid",
+  RESPALDO_SUPABASE_SERVICE_ROLE_KEY: "clave-de-prueba-respaldos",
+};
 
 describe("Unit · respaldo diario (respaldo-diario.yml)", () => {
   it("reemplaza a backup-db.yml: corre a diario y a mano, solo lee el código y una corrida a la vez", () => {
@@ -79,6 +136,7 @@ describe("Unit · respaldo diario (respaldo-diario.yml)", () => {
     expect(DIARIO).toContain('respaldar-archivos.mjs" bajar-base "$NOMBRE" "$TRABAJO/comprobar"');
     expect(DIARIO).toContain("cmp -s");
     expect(DIARIO).toContain("tar tzf");
+    expect(DIARIO).toContain('[ "$lista" = "data.sql extras.sql manifiesto.json roles.sql schema.sql " ]');
     expect(DIARIO).toContain('respaldar-archivos.mjs" comprobar "$TRABAJO/comprobar/manifiesto.json"');
   });
 
@@ -98,6 +156,87 @@ describe("Unit · respaldo diario (respaldo-diario.yml)", () => {
 
   it("el pulso solo avisa si falla (no tumba el respaldo)", () => {
     expect(DIARIO).toContain('respaldar-archivos.mjs" pulso || echo "::warning::');
+  });
+
+  it("si faltan archivos (salida 2 de «archivos») sigue con la base y la corrida sale en rojo al final; otro error la detiene ahí", () => {
+    enCarpeta((dir) => {
+      mkdirSync(join(dir, "bin"));
+      // Un `node` falso que sale con SALIDA_FALSA, como «respaldar-archivos.mjs archivos».
+      writeFileSync(join(dir, "bin", "node"), '#!/bin/bash\nexit "$SALIDA_FALSA"\n');
+      chmodSync(join(dir, "bin", "node"), 0o755);
+      const archivos = paso(DIARIO_YML, "Archivos de los cuatro depósitos (cifrados; solo sube lo nuevo)");
+      const correr = (salida: number) => {
+        const githubEnv = join(dir, `github-env-${salida}`);
+        writeFileSync(githubEnv, "");
+        const r = correrPaso(archivos.run, {
+          PATH: `${join(dir, "bin")}:${process.env.PATH}`,
+          SALIDA_FALSA: String(salida),
+          TRABAJO: dir,
+          GITHUB_ENV: githubEnv,
+        });
+        return { status: r.status, env: readFileSync(githubEnv, "utf8"), stdout: r.stdout };
+      };
+      const faltan = correr(2);
+      expect(faltan.status).toBe(0);
+      expect(faltan.env).toBe("ARCHIVOS_INCOMPLETOS=1\n");
+      expect(faltan.stdout).toContain("::warning::Algunos archivos no se pudieron bajar");
+      expect(correr(0)).toMatchObject({ status: 0, env: "" });
+      expect(correr(1)).toMatchObject({ status: 1, env: "" });
+      const alFinal = paso(DIARIO_YML, "¿Faltaron archivos?");
+      expect(alFinal.si).toBe("env.ARCHIVOS_INCOMPLETOS == '1'");
+      expect(correrPaso(alFinal.run, {}).status).toBe(1);
+      // Después de subir, comprobar y limpiar: la base sí queda respaldada.
+      expect(DIARIO_YML.indexOf("- name: ¿Faltaron archivos?")).toBeGreaterThan(DIARIO_YML.indexOf("- name: Limpiar lo de más de 90 días"));
+    });
+  });
+
+  it("al final borra la carpeta de trabajo (la que anota «Revisar los secretos…»), aunque algo haya fallado", () => {
+    const borrar = paso(DIARIO_YML, "Borrar la carpeta de trabajo");
+    expect(borrar.si).toBe("always()");
+    expect(DIARIO_YML.trimEnd().endsWith(`run: ${borrar.run}`)).toBe(true); // el último paso
+    enCarpeta((dir) => {
+      const githubEnv = join(dir, "github-env");
+      writeFileSync(githubEnv, "");
+      const revisar = paso(DIARIO_YML, "Revisar los secretos y preparar la carpeta de trabajo");
+      const r = correrPaso(revisar.run, {
+        ...SECRETOS_DE_PRUEBA,
+        SUPABASE_DB_URL: "postgresql://postgres:clave-de-prueba@servidor-de-prueba.invalid:5432/postgres",
+        RUNNER_TEMP: dir,
+        GITHUB_ENV: githubEnv,
+      });
+      expect(r.status, r.stderr).toBe(0);
+      const trabajo = /^TRABAJO=(.*)$/m.exec(readFileSync(githubEnv, "utf8"))?.[1] ?? "";
+      expect(trabajo).toBe(join(dir, "respaldo"));
+      mkdirSync(join(trabajo, "base"), { recursive: true });
+      writeFileSync(join(trabajo, "base", "data.sql"), "datos de prueba");
+      expect(correrPaso(borrar.run, { RUNNER_TEMP: dir }).status).toBe(0);
+      expect(existsSync(trabajo)).toBe(false);
+    });
+  });
+
+  it("rechaza un SUPABASE_DB_URL de «Transaction pooler» (puerto 6543): volcar-base.sh necesita una sola sesión", () => {
+    const revisar = paso(DIARIO_YML, "Revisar los secretos y preparar la carpeta de trabajo");
+    enCarpeta((dir) => {
+      const correr = (dbUrl: string) => {
+        const githubEnv = join(dir, "github-env");
+        writeFileSync(githubEnv, "");
+        const r = correrPaso(revisar.run, { ...SECRETOS_DE_PRUEBA, SUPABASE_DB_URL: dbUrl, RUNNER_TEMP: dir, GITHUB_ENV: githubEnv });
+        return { status: r.status, stderr: r.stderr, env: readFileSync(githubEnv, "utf8") };
+      };
+      const url = (resto: string) => `postgresql://postgres.ref-de-prueba:clave-de-prueba@servidor-de-prueba.invalid${resto}`;
+      for (const u of [url(":6543/postgres"), url(":6543?sslmode=require"), url(":6543")]) {
+        const r = correr(u);
+        expect(r.status, u).toBe(1);
+        expect(r.stderr).toContain("«Transaction pooler» (puerto 6543)");
+        expect(r.stderr).not.toContain("clave-de-prueba");
+        expect(r.env).toBe("");
+      }
+      for (const u of [url(":5432/postgres"), url("/postgres"), url(":5432/postgres?sslmode=require")]) {
+        const r = correr(u);
+        expect(r.status, `${u}\n${r.stderr}`).toBe(0);
+        expect(r.env).toMatch(/^TRABAJO=.*\nNOMBRE=\d{4}-\d{2}-\d{2}-\d{4}\n$/);
+      }
+    });
   });
 });
 
@@ -148,6 +287,31 @@ describe("Unit · prueba semanal de restauración (probar-restauracion.yml)", ()
     expect(PROBAR.match(/restaurar-base\.sh[^\n]*/g)).toEqual(['restaurar-base.sh "$TRABAJO/base" --pausar-cron | tee "$TRABAJO/base.log"']);
     expect(RESTAURAR_BASE).toContain('node "$INVENTARIO" activar "$DIR/manifiesto.json"');
   });
+
+  it("nunca recibe secretos de producción; una corrida a la vez y el servidor del proyecto de respaldos enmascarado", () => {
+    // Solo los tres del proyecto de respaldos: la prueba semanal no puede tocar producción.
+    expect([...new Set([...PROBAR.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]))].sort()).toEqual([
+      "BACKUP_PASS",
+      "RESPALDO_SUPABASE_SERVICE_ROLE_KEY",
+      "RESPALDO_SUPABASE_URL",
+    ]);
+    expect(PROBAR).not.toMatch(/SUPABASE_DB_URL|PROD_SUPABASE_/);
+    expect(PROBAR).toMatch(/concurrency:\s*\n\s*group: probar-restauracion\s*\n\s*cancel-in-progress: false/);
+    enCarpeta((dir) => {
+      const githubEnv = join(dir, "github-env");
+      writeFileSync(githubEnv, "");
+      const r = correrPaso(paso(PROBAR_YML, "Revisar los secretos y preparar la carpeta de trabajo").run, {
+        BACKUP_PASS: SECRETOS_DE_PRUEBA.BACKUP_PASS,
+        RESPALDO_SUPABASE_URL: "https://ref-de-prueba.respaldos.invalid",
+        RESPALDO_SUPABASE_SERVICE_ROLE_KEY: SECRETOS_DE_PRUEBA.RESPALDO_SUPABASE_SERVICE_ROLE_KEY,
+        RUNNER_TEMP: dir,
+        GITHUB_ENV: githubEnv,
+      });
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout.split("\n")).toEqual(expect.arrayContaining(["::add-mask::ref-de-prueba.respaldos.invalid", "::add-mask::ref-de-prueba"]));
+      expect(readFileSync(githubEnv, "utf8")).toBe(`TRABAJO=${join(dir, "restaurar")}\n`);
+    });
+  });
 });
 
 describe("Unit · runbook del respaldo (docs/runbooks/respaldo.md)", () => {
@@ -185,5 +349,36 @@ describe("Unit · runbook del respaldo (docs/runbooks/respaldo.md)", () => {
     expect(RUNBOOK).toContain("select vault.create_secret('<valor>', 'saskesita_url_avisos');");
     expect(RUNBOOK).toContain("`CRON_SECRET`");
     expect(RUNBOOK).toContain("/api/avisos/procesar");
+  });
+
+  it("dice lo que de verdad se ve en cada falla: el panel, el paso en rojo y el plan gratis (cierre, tarea M)", () => {
+    /** Un punto de una lista del runbook, desde su inicio hasta el siguiente, en un solo renglón. */
+    const punto = (inicio: string, siguiente = "\n- ") => {
+      const i = RUNBOOK.indexOf(inicio);
+      expect(i, inicio).toBeGreaterThan(-1);
+      const fin = RUNBOOK.indexOf(siguiente, i + inicio.length);
+      return RUNBOOK.slice(i, fin < 0 ? undefined : fin).replace(/\s+/g, " ");
+    };
+    // El panel no muestra FALTAN_SECRETOS_VAULT por su nombre: alertas_panel() (0036) solo avisa de correos sin enviar.
+    expect(RUNBOOK).not.toContain("el panel muestra la incidencia");
+    expect(leer("saskesita/supabase/migrations/0036_pedido_confiable.sql")).toContain("'Hay correos sin enviar desde hace más de 30 minutos.'");
+    const vault = punto("- **Los dos secretos de Vault.**");
+    expect(vault).toContain("«Hay correos sin enviar desde hace más de 30 minutos.»");
+    expect(vault).toContain("select creado_en from public.procesos_incidencias where error = 'FALTAN_SECRETOS_VAULT' order by 1 desc limit 5;");
+    // «Revisar los secretos…» también se detiene con el «Transaction pooler».
+    expect(punto("- **Revisar los secretos…**")).toContain("«Transaction pooler» (puerto 6543");
+    // Con el proyecto de respaldos pausado o su clave mal, el primer paso en rojo es «Archivos…» (asegurarDeposito).
+    expect(SCRIPT).toContain('process.env.RESPALDO_DEPOSITO || "respaldos"');
+    const archivos = punto("- **Archivos de los cuatro depósitos…**");
+    for (const t of ["depósito «respaldos»", "`RESPALDO_SUPABASE_URL`", "no esté pausado", "«Pulso…»", "`PROD_SUPABASE_SERVICE_ROLE_KEY`"]) {
+      expect(archivos).toContain(t);
+    }
+    const subir = punto("- **Subir el paquete…**");
+    expect(subir).toContain("1 GiB");
+    expect(subir).toContain("avísale a Claude");
+    // El aviso de los 800 MiB no deja la corrida en rojo ni manda correo.
+    expect(punto("- **Limpiar lo de más de 90 días**", "\n\n")).toContain("no deja la corrida en rojo");
+    // Con la tienda web todavía en pie, el plan gratis no deja un tercer proyecto: nunca pausar el de respaldos.
+    expect(punto("1. Crea un proyecto **nuevo**", "\n2. ")).toContain("NO pauses ni borres «saskesita-respaldos»");
   });
 });

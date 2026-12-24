@@ -80,6 +80,12 @@ jobs:
           servidor=${resto#*@}; servidor=${servidor%%[:/?]*}
           echo "::add-mask::$servidor"
           if [ "${usuario#*:}" != "$usuario" ]; then echo "::add-mask::${usuario#*:}"; fi
+          # volcar-base.sh necesita que sus «set» sigan en la misma sesión: el «Transaction pooler» (6543) puede
+          # mandar cada -c de psql a otra conexión. Cierre, tarea M.
+          puerto=${resto#*@}; puerto=${puerto#*:}; puerto=${puerto%%[/?]*}
+          if [ "$puerto" = 6543 ]; then
+            echo "SUPABASE_DB_URL es el de «Transaction pooler» (puerto 6543): pon el de «Session pooler» (puerto 5432; ver docs/runbooks/respaldo.md)." >&2; exit 1
+          fi
           echo "TRABAJO=$RUNNER_TEMP/respaldo" >> "$GITHUB_ENV"
           echo "NOMBRE=$(date -u +%Y-%m-%d-%H%M)" >> "$GITHUB_ENV"
 
