@@ -31,10 +31,17 @@
 # Salidas: 0 bien; 1 error o destino con datos; 3 faltan columnas; 4 no cuadra con el inventario;
 # 5 las invariantes I1–I9 no salen vacías.
 set -euo pipefail
-DIR=${1:-}; PAUSAR=false
-if [ "${2:-}" = "--pausar-cron" ]; then PAUSAR=true; fi
 falla() { echo "restaurar-base: $1" >&2; exit "${2:-1}"; }
-[ -n "$DIR" ] || falla "uso: restaurar-base.sh CARPETA [--pausar-cron]"
+# Un segundo argumento distinto de --pausar-cron (o uno de más) se rechaza: si no, restauraría de verdad.
+USO="uso: restaurar-base.sh CARPETA [--pausar-cron]"
+DIR=${1:-}; PAUSAR=false
+[ $# -le 2 ] || falla "$USO"
+case "${2:-}" in
+  "") ;;
+  --pausar-cron) PAUSAR=true ;;
+  *) falla "$USO" ;;
+esac
+[ -n "$DIR" ] || falla "$USO"
 AQUI=$(cd "$(dirname "$0")" && pwd)
 INVENTARIO="$AQUI/inventario.mjs"
 INVARIANTES=${INVARIANTES:-$AQUI/../../saskesita/supabase/snippets/invariantes_pedido_confiable.sql}
@@ -115,7 +122,9 @@ if [ "$P" = "$ESP_P" ] && [ "$D" = "$ESP_D" ]; then
 else
   echo "  ✗ extras: inventario ${ESP_P} políticas y ${ESP_D} disparadores; restaurada ${P} y ${D}"; cod=4
 fi
-if [ "$(q -c "select to_regclass('cron.job') is not null")" = t ]; then
+HAY_CRON=$(q -c "select to_regclass('cron.job') is not null" 2>"$T/err") \
+  || { head -3 "$T/err" >&2; falla "no pude leer las tareas de pg_cron del destino."; }
+if [ "$HAY_CRON" = t ]; then
   q -F '|' -c "select coalesce(jobname, ''), active from cron.job order by 1" >"$T/cron.txt" 2>"$T/err" \
     || { head -3 "$T/err" >&2; falla "no pude leer las tareas de pg_cron del destino."; }
 else
