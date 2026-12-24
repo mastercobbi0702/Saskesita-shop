@@ -265,10 +265,72 @@ async function comprobar(manifiesto) {
   if (faltan) throw new Falla(`faltan ${faltan} archivos del inventario en archivos/ del respaldo`);
 }
 
+/** Hora UTC (ms) de un nombre AAAA-MM-DD-HHMM. */
+function fechaDeNombre(nombre) {
+  const [, a, mes, d, h, mi] = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})$/.exec(nombre);
+  return Date.UTC(Number(a), Number(mes) - 1, Number(d), Number(h), Number(mi));
+}
+const ahora = () => (process.env.AHORA ? Date.parse(process.env.AHORA) : Date.now());
+
+async function subirBase(carpeta, nombre) {
+  if (!carpeta || !NOMBRE.test(nombre ?? "")) throw new Falla("uso: respaldar-archivos.mjs subir-base CARPETA AAAA-MM-DD-HHMM");
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  await asegurarDeposito(respaldo);
+  const indice = readFileSync(join(carpeta, "manifiesto.json.gpg"));
+  const paquete = readFileSync(join(carpeta, "paquete.tar.gz.gpg"));
+  // Primero el índice: si el paquete no llegara, la limpieza no borraría archivos que ese paquete pide.
+  if ((await subirAlRespaldo(respaldo, `indices/${nombre}.json.gpg`, indice)) === "ya_estaba") {
+    throw new Falla(`ya había un paquete ${nombre} en el respaldo`);
+  }
+  if ((await subirAlRespaldo(respaldo, `base/${nombre}.tar.gz.gpg`, paquete)) === "ya_estaba") {
+    throw new Falla(`ya había un paquete ${nombre} en el respaldo`);
+  }
+  console.log(`Subí el paquete ${nombre} (${paquete.length} bytes) y su índice (${indice.length} bytes).`);
+}
+
+async function bajarBase(cual, carpeta, ...resto) {
+  if (!cual || !carpeta) throw new Falla("uso: respaldar-archivos.mjs bajar-base AAAA-MM-DD-HHMM|ultimo CARPETA [--max-horas N]");
+  const i = resto.indexOf("--max-horas");
+  const max = i >= 0 ? Number(resto[i + 1]) : null;
+  if (i >= 0 && !(max > 0)) throw new Falla("--max-horas necesita un número de horas");
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  const nombres = [...(await listarCarpeta(respaldo, "base")).keys()]
+    .filter((n) => n.endsWith(".tar.gz.gpg"))
+    .map((n) => n.replace(/\.tar\.gz\.gpg$/, ""))
+    .filter((n) => NOMBRE.test(n))
+    .sort();
+  if (!nombres.length) throw new Falla("el respaldo no tiene ningún paquete en base/");
+  const nombre = cual === "ultimo" ? nombres.at(-1) : cual;
+  if (!nombres.includes(nombre)) throw new Falla(`no hay un paquete ${NOMBRE.test(nombre) ? nombre : "con ese nombre"} en el respaldo`);
+  const horas = (ahora() - fechaDeNombre(nombre)) / 3_600_000;
+  if (max !== null && horas > max) {
+    throw new Falla(
+      `el respaldo más reciente (${nombre}) tiene ${horas.toFixed(1)} horas: más de ${max}. ` +
+        "¿Falló el respaldo diario? Revisa sus corridas en GitHub (Actions → «Respaldo diario»)",
+    );
+  }
+  const buf = await bajar(respaldo, DEPOSITO, `base/${nombre}.tar.gz.gpg`);
+  mkdirSync(carpeta, { recursive: true });
+  writeFileSync(join(carpeta, "paquete.tar.gz.gpg"), buf);
+  writeFileSync(join(carpeta, "nombre.txt"), `${nombre}\n`);
+  console.log(`Paquete ${nombre}: ${buf.length} bytes, de hace ${horas.toFixed(1)} horas.`);
+}
+
+/** El plan gratis pausa un proyecto sin actividad de base de datos en 7 días: una consulta mínima. */
+async function pulso() {
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  const { error } = await respaldo.auth.admin.listUsers({ page: 1, perPage: 1 });
+  if (error) throw new Falla(`el proyecto de respaldos no respondió (${error.message})`);
+  console.log("Pulso: el proyecto de respaldos respondió (cuenta como uso de su base).");
+}
+
 // ── Órdenes disponibles ──
 const ORDENES = {
   archivos,
   comprobar,
+  "subir-base": subirBase,
+  "bajar-base": bajarBase,
+  pulso,
 };
 
 const [orden, ...args] = process.argv.slice(2);

@@ -6,7 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -41,6 +41,7 @@ function gpg(args: string[], entrada: Buffer | string): Buffer {
   return r.stdout;
 }
 const descifrar = (b: Buffer) => gpg(["-d"], b);
+const cifrar = (t: string) => gpg(["--symmetric", "--cipher-algo", "AES256", "-o", "-"], t);
 
 describe.skipIf(!credencialesPresentes())("scripts/respaldar-archivos.mjs (archivos al proyecto de respaldos)", () => {
   let trabajo = "";
@@ -156,5 +157,64 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-archivos.mjs (archi
     const r = correr(["archivos", join(trabajo, "c5")], { BACKUP_PASS: "" });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("faltan variables de entorno: BACKUP_PASS");
+  });
+
+  it("subir-base sube paquete e índice cifrados y se niega a pisar uno que ya existe", async () => {
+    const c = join(trabajo, "paquete");
+    mkdirSync(c, { recursive: true });
+    writeFileSync(join(c, "paquete.tar.gz.gpg"), Buffer.from("paquete-falso-cifrado"));
+    const inv = JSON.parse(readFileSync(join(trabajo, "c3", "archivos.json"), "utf8")).archivos;
+    writeFileSync(join(c, "manifiesto.json.gpg"), cifrar(JSON.stringify({ formato: 1, tablas: {}, archivos: inv })));
+    const indice = readFileSync(join(c, "manifiesto.json.gpg")).length;
+    const r = correr(["subir-base", c, "2026-12-22-0800"]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe(`Subí el paquete 2026-12-22-0800 (21 bytes) y su índice (${indice} bytes).`);
+    expect(await enRespaldo("base")).toEqual(["2026-12-22-0800.tar.gz.gpg"]);
+    expect(await enRespaldo("indices")).toEqual(["2026-12-22-0800.json.gpg"]);
+    const otra = correr(["subir-base", c, "2026-12-22-0800"]);
+    expect(otra.status).toBe(1);
+    expect(otra.stderr).toContain("ya había un paquete 2026-12-22-0800 en el respaldo");
+  }, 60_000);
+
+  it("con el índice anterior solo baja lo cambiado", async () => {
+    const r = correr(["archivos", join(trabajo, "c6")]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("Archivos: 5 en el inventario; bajados 0, sin cambios 5; subidos al respaldo 0.");
+    const nuevo = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9]);
+    const { error } = await admin().storage.from("comprobantes").upload(ORIGEN[0].ruta, nuevo, { contentType: "image/png", upsert: true });
+    expect(error).toBeNull();
+    const r2 = correr(["archivos", join(trabajo, "c7")]);
+    expect(r2.status, r2.stderr).toBe(0);
+    expect(r2.stdout).toContain("Archivos: 5 en el inventario; bajados 1, sin cambios 4; subidos al respaldo 1.");
+    const inv = JSON.parse(readFileSync(join(trabajo, "c7", "archivos.json"), "utf8")).archivos;
+    expect(inv[`comprobantes/${ORIGEN[0].ruta}`].sha256).toBe(sha(nuevo));
+  }, 300_000);
+
+  it("bajar-base: el último o uno por nombre, y falla si el último tiene más de 36 horas", () => {
+    const c = join(trabajo, "paquete");
+    writeFileSync(join(c, "paquete.tar.gz.gpg"), Buffer.from("otro-paquete-falso"));
+    const s = correr(["subir-base", c, "2026-12-23-0800"]);
+    expect(s.status, s.stderr).toBe(0);
+    const b = join(trabajo, "bajada");
+    const ok = correr(["bajar-base", "ultimo", b, "--max-horas", "36"], { AHORA: "2026-12-24T19:00:00Z" });
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout.trim()).toBe("Paquete 2026-12-23-0800: 18 bytes, de hace 35.0 horas.");
+    expect(readFileSync(join(b, "paquete.tar.gz.gpg"), "utf8")).toBe("otro-paquete-falso");
+    expect(readFileSync(join(b, "nombre.txt"), "utf8")).toBe("2026-12-23-0800\n");
+    const viejo = correr(["bajar-base", "ultimo", b, "--max-horas", "36"], { AHORA: "2026-12-24T21:00:00Z" });
+    expect(viejo.status).toBe(1);
+    expect(viejo.stderr).toContain("el respaldo más reciente (2026-12-23-0800) tiene 37.0 horas: más de 36");
+    const porNombre = correr(["bajar-base", "2026-12-22-0800", b], { AHORA: "2026-12-24T21:00:00Z" });
+    expect(porNombre.status, porNombre.stderr).toBe(0);
+    expect(readFileSync(join(b, "paquete.tar.gz.gpg"), "utf8")).toBe("paquete-falso-cifrado");
+    const no = correr(["bajar-base", "2026-01-01-0000", b]);
+    expect(no.status).toBe(1);
+    expect(no.stderr).toContain("no hay un paquete 2026-01-01-0000 en el respaldo");
+  }, 120_000);
+
+  it("pulso: una consulta mínima a la base del proyecto de respaldos", () => {
+    const r = correr(["pulso"]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe("Pulso: el proyecto de respaldos respondió (cuenta como uso de su base).");
   });
 });
