@@ -231,5 +231,49 @@ comment on function public.buscar_clientas_panel(text, integer) is
 revoke all on function public.buscar_clientas_panel(text, integer) from public, anon, authenticated, service_role;
 grant execute on function public.buscar_clientas_panel(text, integer) to authenticated;
 
+-- ── §3 · Los pedidos de una clienta, para su ficha (solo la administradora) ─
+create or replace function public.pedidos_de_clienta_panel(p_cliente_id uuid)
+returns table (
+  id uuid,
+  numero text,
+  nombre_destinatario text,
+  email text,
+  telefono text,
+  estado public.estado_pedido,
+  metodo_pago public.metodo_pago,
+  total numeric,
+  creado_en timestamptz,
+  como_invitada boolean
+)
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  with c as (
+    select cl.id,
+           nullif(lower(btrim(cl.email)), '') as email,
+           case when length(regexp_replace(coalesce(cl.telefono, ''), '[^0-9]', '', 'g')) >= 10
+                then right(regexp_replace(cl.telefono, '[^0-9]', '', 'g'), 10) end as tel10
+      from public.clientes cl
+     where cl.id = p_cliente_id
+       and (select public.es_administradora())
+  )
+  select p.id, p.numero, p.direccion_envio ->> 'nombre_destinatario', p.email, p.telefono,
+         p.estado, p.metodo_pago, p.total, p.creado_en, p.cliente_id is null
+    from public.pedidos p, c
+   where p.eliminado_en is null
+     and (p.cliente_id = c.id
+          or (p.cliente_id is null
+              and ((c.email is not null and lower(btrim(p.email)) = c.email)
+                   or (c.tel10 is not null and p.telefono is not null
+                       and right(regexp_replace(p.telefono, '[^0-9]', '', 'g'), 10) = c.tel10))))
+   order by p.creado_en desc, p.id desc;
+$$;
+comment on function public.pedidos_de_clienta_panel(uuid) is
+  'Ficha de clienta (0051): los pedidos de su cuenta y los de invitada con su mismo correo o los mismos últimos 10 dígitos de teléfono (como_invitada). Solo la administradora.';
+revoke all on function public.pedidos_de_clienta_panel(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.pedidos_de_clienta_panel(uuid) to authenticated;
+
 notify pgrst, 'reload schema';
 commit;

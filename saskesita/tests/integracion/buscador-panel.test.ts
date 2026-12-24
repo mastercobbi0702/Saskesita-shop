@@ -334,3 +334,62 @@ describe.skipIf(!HAY_DB)("buscar_clientas_panel (0051)", () => {
     });
   });
 });
+
+interface FilaFicha extends FilaPedido {
+  como_invitada: boolean;
+}
+async function ficha(c: Client, id: string): Promise<FilaFicha[]> {
+  return (await c.query<FilaFicha>("select * from public.pedidos_de_clienta_panel($1::uuid)", [id])).rows;
+}
+
+describe.skipIf(!HAY_DB)("pedidos_de_clienta_panel (0051)", () => {
+  it("ficha: los de su cuenta y los de invitada por correo o teléfono, sin los de otra cuenta con el mismo teléfono", async () => {
+    await enTransaccion(async (c) => {
+      const t = tel10();
+      const correo = `${MARCA}-carla.${L}@saskesita.test`;
+      const r = await sembrar(c, async () => {
+        const carla = await clienta(c, {
+          nombre: `Carla ${L}`,
+          email: correo,
+          telefono: `(${t.slice(0, 3)}) ${t.slice(3, 6)} ${t.slice(6)}`,
+        });
+        const otra = await clienta(c, { nombre: `Otra ${L}`, telefono: t });
+        return {
+          carla,
+          otra,
+          cuenta: await pedido(c, { clienteId: carla, minutos: 30 }),
+          porCorreo: await pedido(c, { email: ` ${correo.toUpperCase()} `, minutos: 20 }),
+          porTelefono: await pedido(c, { telefono: `+52 1 ${t}`, minutos: 10 }),
+          deOtra: await pedido(c, { clienteId: otra, telefono: t, minutos: 5 }),
+          ajeno: await pedido(c, { telefono: tel10(), minutos: 3 }),
+          eliminado: await pedido(c, { email: correo, eliminado: true }),
+        };
+      });
+      const f = await ficha(c, r.carla);
+      expect(ids(f)).toEqual([r.porTelefono, r.porCorreo, r.cuenta]);
+      expect(f.map((x) => x.como_invitada)).toEqual([true, true, false]);
+      // La otra cuenta con el mismo teléfono: el suyo y el de invitada con ese teléfono, nunca el de Carla.
+      expect(ids(await ficha(c, r.otra))).toEqual([r.deOtra, r.porTelefono]);
+    });
+  });
+
+  it("ficha: una clienta sin correo ni teléfono solo trae los de su cuenta; un id que no existe, nada", async () => {
+    await enTransaccion(async (c) => {
+      const r = await sembrar(c, async () => {
+        const sola = await clienta(c, { nombre: `Sola ${L}`, email: null, telefono: null });
+        const corta = await clienta(c, { nombre: `Corta ${L}`, email: "  ", telefono: "12345" });
+        return {
+          sola,
+          corta,
+          deSola: await pedido(c, { clienteId: sola }),
+          deCorta: await pedido(c, { clienteId: corta }),
+          invitada: await pedido(c, { email: `${MARCA}-x${L}@saskesita.test` }),
+          conLaMismaCola: await pedido(c, { telefono: "5550012345" }),
+        };
+      });
+      expect(ids(await ficha(c, r.sola))).toEqual([r.deSola]);
+      expect(ids(await ficha(c, r.corta))).toEqual([r.deCorta]);
+      expect(await ficha(c, "00000000-0000-4000-8000-000000000000")).toEqual([]);
+    });
+  });
+});
