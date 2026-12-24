@@ -5,7 +5,7 @@
  * `supabase` falso en el PATH que solo anota cómo lo llamaron: no levanta ni apaga nada real.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,5 +71,23 @@ describe("Unit · blanco de la pila temporal (scripts/respaldo/pila-temporal.sh)
     expect(l[0].startsWith(`start --workdir ${pila} -x `), l[0]).toBe(true);
     expect(l[0]).toMatch(/ \| SUPABASE_PROJECT_ID=<sin>$/);
     expect(l[1]).toBe(`status --workdir ${pila} -o env | SUPABASE_PROJECT_ID=<sin>`);
+  });
+
+  it.skipIf(!puertosLibres)("«levantar» deja pila.env con permisos 600: la clave de la pila y los datos de su base", () => {
+    const pila = join(dir, "pila");
+    const r = correr("levantar", pila);
+    expect(r.status, r.stderr).toBe(0);
+    expect((statSync(join(pila, "pila.env")).mode & 0o777).toString(8)).toBe("600");
+    expect(readFileSync(join(pila, "pila.env"), "utf8").split("\n")).toEqual([
+      "RESTAURAR_URL=http://127.0.0.1:54341",
+      "RESTAURAR_KEY=clave-falsa-de-prueba",
+      "PGHOST=127.0.0.1",
+      "PGPORT=54342",
+      "PGUSER=postgres",
+      "PGPASSWORD=postgres",
+      "PGDATABASE=postgres",
+      "PGSSLMODE=disable",
+      "",
+    ]);
   });
 });

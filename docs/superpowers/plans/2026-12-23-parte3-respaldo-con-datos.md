@@ -1722,7 +1722,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Create: `scripts/respaldo/pila-temporal.sh`
 - Create: `scripts/respaldo/pila-restaurar.toml`
 - Test: `saskesita/tests/integracion/restaurar-respaldo.test.ts` (nuevo; corre solo con `PRUEBA_RESTAURACION=1`)
-- Test (Enmienda R): `saskesita/tests/unit/respaldo-pila-temporal.test.ts` (siempre corre; `supabase` falso)
+- Test (Enmienda R): `saskesita/tests/unit/respaldo-pila-temporal.test.ts` (siempre corre; `supabase` falso; desde el cierre, tarea M, revisa también que `levantar` deje `pila.env` con permisos 600 y sus 8 renglones)
 
 **Interfaces:**
 - Consumes: Supabase CLI (`supabase start --workdir`, `supabase status --workdir -o env`, `supabase stop --project-id saskesita-restaurar --no-backup`), Docker.
@@ -4525,7 +4525,7 @@ bash /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/prueba
 git -C .. grep -nE 'eyJ[A-Za-z0-9_-]{20,}|sb_secret_[A-Za-z0-9]{8,}|hnhregqfoosabkworvgt' -- scripts/respaldo scripts/respaldar-archivos.mjs .github/workflows/respaldo-diario.yml .github/workflows/probar-restauracion.yml docs/runbooks/respaldo.md saskesita/tests/unit/respaldo-*.test.ts saskesita/tests/integracion/respaldar-archivos.test.ts saskesita/tests/integracion/respaldo-limpieza.test.ts saskesita/tests/integracion/restaurar-respaldo.test.ts; echo "grep $?"
 ```
 
-Expected: `tsc` y `lint` sin errores; `test:ci` en verde (incluye `respaldo-inventario` (9 pruebas), `respaldo-paquete`, `respaldo-pila-temporal` (2) y `respaldo-workflow` (17), y `pruebas-sin-produccion`); las dos de integración en verde (10 + 3 pruebas); la de restauración en verde (10 pruebas); `yaml ok`; `bash ok`; `Copias y huellas iguales a la rama.`; el arnés `Resultado: N de N bien.`; y el `git grep` sin coincidencias (`grep 1`). La de restauración y el arnés levantan la pila temporal: córrelos uno después del otro, nunca a la vez (los dos usan 54341/54342).
+Expected: `tsc` y `lint` sin errores; `test:ci` en verde (incluye `respaldo-inventario` (9 pruebas), `respaldo-paquete`, `respaldo-pila-temporal` (3) y `respaldo-workflow` (17), y `pruebas-sin-produccion`); las dos de integración en verde (14 + 4 pruebas; eran 10 + 3 antes del cierre, tarea M); la de restauración en verde (10 pruebas); `yaml ok`; `bash ok`; `Copias y huellas iguales a la rama.`; el arnés `Resultado: N de N bien.`; y el `git grep` sin coincidencias (`grep 1`). La de restauración y el arnés levantan la pila temporal: córrelos uno después del otro, nunca a la vez (los dos usan 54341/54342).
 
 - [ ] **Step 4: Sin commit**
 
