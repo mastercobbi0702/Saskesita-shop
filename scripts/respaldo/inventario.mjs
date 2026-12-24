@@ -10,9 +10,13 @@
  *                                                   columnas de auth y storage que el respaldo llena
  *   node inventario.mjs conteos MANIFIESTO          SQL que cuenta las filas de cada tabla
  *   node inventario.mjs comparar MANIFIESTO CONTEOS compara (CONTEOS: «tabla|filas» por renglón)
+ *   node inventario.mjs cron MANIFIESTO TAREAS      compara las tareas de pg_cron del destino (TAREAS:
+ *                                                   «nombre|t|f» por renglón) con las del inventario
+ *   node inventario.mjs vault MANIFIESTO            los secretos de Vault que hay que crear a mano
+ *                                                   (solo nombres y de dónde sale cada valor)
  *   node inventario.mjs campo MANIFIESTO a.b        imprime un campo del inventario
  *
- * Salidas: 0 bien; 1 error; 4 las filas no cuadran con el inventario.
+ * Salidas: 0 bien; 1 error; 4 las filas o las tareas de pg_cron no cuadran con el inventario.
  */
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +25,14 @@ const NOMBRE = /^\d{4}-\d{2}-\d{2}-\d{4}$/;
 const COPY = /^COPY "((?:[^"]|"")+)"\."((?:[^"]|"")+)"(?: \((.*)\))? FROM stdin;$/;
 /** Esquemas cuyas tablas crea la plataforma (GoTrue y Storage), no el respaldo. */
 const DE_PLATAFORMA = new Set(["auth", "storage"]);
+/** Renglones de extras.sql (consulta-extras.sql): la tarea de pg_cron, citada con format('%L'), y el nombre de Vault. */
+const CRON = /^select cron\.schedule\((E?)'((?:[^']|'')*)', /;
+const VAULT = /^-- vault: (.*)$/;
+/** De dónde sale el valor de cada secreto de Vault de la tienda (el respaldo nunca lo trae). */
+const ORIGEN_VAULT = {
+  saskesita_cron_secret: "el mismo valor que CRON_SECRET en Vercel (Settings → Environment Variables, Production)",
+  saskesita_url_avisos: "la dirección de los avisos de la tienda web: https://<dominio de la tienda web>/api/avisos/procesar",
+};
 
 class Falla extends Error {
   constructor(mensaje, codigo = 1) {
@@ -32,6 +44,14 @@ class Falla extends Error {
 const lit = (s) => `'${String(s).replaceAll("'", "''")}'`;
 const ident = (s) => `"${String(s).replaceAll('"', '""')}"`;
 const ordenar = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
+
+/** El nombre de la tarea de un renglón «select cron.schedule('nombre', …);» (o null). */
+function nombreCron(renglon) {
+  const m = CRON.exec(renglon);
+  if (!m) return null;
+  const n = m[2].replaceAll("''", "'");
+  return m[1] ? n.replaceAll("\\\\", "\\") : n;
+}
 
 function leer(ruta, que) {
   if (!existsSync(ruta)) throw new Falla(`falta ${que}`);
@@ -110,6 +130,8 @@ function armar(carpeta, nombre) {
     extras: {
       politicas: renglones.filter((l) => /^create policy /i.test(l)).length,
       disparadores: renglones.filter((l) => /^CREATE (CONSTRAINT )?TRIGGER /.test(l)).length,
+      cron: renglones.map(nombreCron).filter((n) => n !== null).sort(),
+      vault: renglones.flatMap((l) => VAULT.exec(l)?.[1] ?? []).sort(),
     },
     tablas: ordenar(tablas),
     archivos: ordenar(archivos),
@@ -208,6 +230,47 @@ function comparar(manifiesto, archivo) {
   console.log(`Filas por tabla: ${total} tablas y ${filas} filas, iguales al inventario.`);
 }
 
+function cron(manifiesto, archivo) {
+  const m = leerManifiesto(manifiesto);
+  const esperadas = m.extras?.cron;
+  if (!Array.isArray(esperadas)) throw new Falla("el inventario no trae «extras.cron»");
+  const reales = new Map();
+  for (const l of leer(archivo ?? "", "el archivo de tareas").split("\n")) {
+    if (!l.trim()) continue;
+    const i = l.lastIndexOf("|");
+    reales.set(l.slice(0, i), l.slice(i + 1) === "t");
+  }
+  const malas = [
+    ...esperadas.filter((n) => !reales.has(n)).map((n) => `  ✗ falta la tarea ${n}`),
+    ...[...reales.keys()].filter((n) => !esperadas.includes(n)).map((n) => `  ✗ sobra la tarea ${n}`),
+  ];
+  if (malas.length) {
+    console.log(`pg_cron: las tareas no cuadran con el inventario (inventario ${esperadas.length}, restauradas ${reales.size}):`);
+    console.log(malas.join("\n"));
+    throw new Falla("las tareas de pg_cron no cuadran con el inventario", 4);
+  }
+  const activas = [...reales.values()].filter(Boolean).length;
+  console.log(`pg_cron: ${reales.size} tareas restauradas, las mismas del inventario; ${activas} activas.`);
+}
+
+function vault(manifiesto) {
+  const nombres = leerManifiesto(manifiesto).extras?.vault;
+  if (!Array.isArray(nombres)) throw new Falla("el inventario no trae «extras.vault»");
+  if (!nombres.length) {
+    console.log("Vault: el inventario no anota secretos de Vault; no hay que crear ninguno.");
+    return;
+  }
+  console.log(
+    `Vault: el respaldo trae solo los nombres de ${nombres.length} secretos, nunca sus valores. Créalos a mano en el ` +
+      "SQL Editor del proyecto nuevo, uno por uno, con el valor en lugar de <valor> (y borra la consulta al terminar):",
+  );
+  for (const n of nombres) {
+    const origen = Object.hasOwn(ORIGEN_VAULT, n) ? ORIGEN_VAULT[n] : "no sé de dónde sale: pregúntale a Claude antes de crearlo";
+    console.log(`  select vault.create_secret('<valor>', ${lit(n)});`);
+    console.log(`    <valor>: ${origen}.`);
+  }
+}
+
 function campo(manifiesto, ruta) {
   let v = leerManifiesto(manifiesto);
   for (const k of (ruta ?? "").split(".")) v = v?.[k];
@@ -215,7 +278,7 @@ function campo(manifiesto, ruta) {
   console.log(typeof v === "object" ? JSON.stringify(v) : String(v));
 }
 
-const ORDENES = { armar, filtrar, columnas, conteos, comparar, campo };
+const ORDENES = { armar, filtrar, columnas, conteos, comparar, cron, vault, campo };
 const [orden, ...args] = process.argv.slice(2);
 try {
   if (!Object.hasOwn(ORDENES, orden ?? "")) throw new Falla(`uso: inventario.mjs ${Object.keys(ORDENES).join("|")} …`);

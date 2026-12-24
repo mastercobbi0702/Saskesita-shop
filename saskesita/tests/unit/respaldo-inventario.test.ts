@@ -62,6 +62,11 @@ const EXTRAS = [
   "create policy comprobantes_select_propio on storage.objects as permissive for select to authenticated using ((bucket_id = 'comprobantes'::text));",
   "drop trigger if exists trg_crear_cliente on auth.users;",
   "CREATE TRIGGER trg_crear_cliente AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION public.crear_cliente_para_usuario();",
+  "select cron.schedule('vencer-anticipos-saskesita', '0 9 * * *', 'select public.vencer_anticipos_preventa();');",
+  "select cron.schedule('resumen-retrasos-saskesita', '0 14 * * *', 'do $$ begin perform public.resumen_diario_tienda(); end $$;');",
+  "select cron.alter_job(job_id := (select jobid from cron.job where jobname = 'resumen-retrasos-saskesita'), active := false);",
+  "-- vault: saskesita_url_avisos",
+  "-- vault: saskesita_cron_secret",
   "",
 ].join("\n");
 
@@ -115,7 +120,12 @@ describe("Unit · inventario del respaldo (scripts/respaldo/inventario.mjs)", ()
       "storage.objects": 1,
     });
     expect(Object.keys(m.tablas)).toEqual(Object.keys(m.tablas).sort());
-    expect(m.extras).toEqual({ politicas: 1, disparadores: 1 });
+    expect(m.extras).toEqual({
+      politicas: 1,
+      disparadores: 1,
+      cron: ["resumen-retrasos-saskesita", "vencer-anticipos-saskesita"],
+      vault: ["saskesita_cron_secret", "saskesita_url_avisos"],
+    });
     expect(m.archivos).toEqual(ARCHIVOS.archivos);
     expect(m.bytes["data.sql"]).toBe(Buffer.byteLength(DATA));
     expect(r.stdout.trim()).toBe(
@@ -200,5 +210,39 @@ describe("Unit · inventario del respaldo (scripts/respaldo/inventario.mjs)", ()
     const no = correr("campo", man, "no.existe");
     expect(no.status).toBe(1);
     expect(no.stderr).toContain("el inventario no trae «no.existe»");
+  });
+
+  it("cron compara las tareas de pg_cron del destino por nombre: iguales sale 0; si falta o sobra una, 4", () => {
+    expect(correr("armar", carpeta(), "2026-12-23-0800").status).toBe(0);
+    const man = join(dir, "manifiesto.json");
+    writeFileSync(join(dir, "t1.txt"), "resumen-retrasos-saskesita|f\nvencer-anticipos-saskesita|f\n");
+    const ok = correr("cron", man, join(dir, "t1.txt"));
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout.trim()).toBe("pg_cron: 2 tareas restauradas, las mismas del inventario; 0 activas.");
+    writeFileSync(join(dir, "t2.txt"), "otra-tarea|t\nvencer-anticipos-saskesita|t\n");
+    const mal = correr("cron", man, join(dir, "t2.txt"));
+    expect(mal.status).toBe(4);
+    expect(mal.stdout).toContain("pg_cron: las tareas no cuadran con el inventario (inventario 2, restauradas 2):");
+    expect(mal.stdout).toContain("  ✗ falta la tarea resumen-retrasos-saskesita");
+    expect(mal.stdout).toContain("  ✗ sobra la tarea otra-tarea");
+    expect(mal.stderr).toContain("las tareas de pg_cron no cuadran con el inventario");
+  });
+
+  it("vault da el comando para crear a mano cada secreto y de dónde sale su valor, nunca el valor", () => {
+    const extras = `${EXTRAS}-- vault: otro_secreto\n`;
+    expect(correr("armar", carpeta({ "extras.sql": extras }), "2026-12-23-0800").status).toBe(0);
+    const r = correr("vault", join(dir, "manifiesto.json"));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("Vault: el respaldo trae solo los nombres de 3 secretos, nunca sus valores.");
+    expect(r.stdout).toContain("  select vault.create_secret('<valor>', 'saskesita_cron_secret');");
+    expect(r.stdout).toContain("<valor>: el mismo valor que CRON_SECRET en Vercel");
+    expect(r.stdout).toContain("  select vault.create_secret('<valor>', 'saskesita_url_avisos');");
+    expect(r.stdout).toContain("<valor>: la dirección de los avisos de la tienda web: https://<dominio de la tienda web>/api/avisos/procesar.");
+    expect(r.stdout).toContain("  select vault.create_secret('<valor>', 'otro_secreto');");
+    expect(r.stdout).toContain("<valor>: no sé de dónde sale: pregúntale a Claude antes de crearlo.");
+    expect(correr("armar", carpeta({ "extras.sql": "-- sin extras\n" }), "2026-12-23-0800").status).toBe(0);
+    expect(correr("vault", join(dir, "manifiesto.json")).stdout.trim()).toBe(
+      "Vault: el inventario no anota secretos de Vault; no hay que crear ninguno.",
+    );
   });
 });
