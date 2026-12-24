@@ -1,0 +1,282 @@
+#!/usr/bin/env node
+/**
+ * Respaldo diario (Parte 3) · archivos de los depósitos en el proyecto de respaldos.
+ * Sucesor de respaldar-comprobantes.mjs (que se queda: lo usan los scripts de producción).
+ *
+ * Todo lo que escribe en el proyecto de respaldos va cifrado con GPG AES256 (BACKUP_PASS) y con
+ * nombre .gpg, y pasa por subirAlRespaldo(). Solo imprime cifras y tamaños: nunca rutas de
+ * archivos de clientas, URLs ni claves (los registros de GitHub Actions son públicos).
+ *
+ * Órdenes:
+ *   archivos CARPETA            lista los 4 depósitos del origen; baja lo nuevo o cambiado (lo demás
+ *                               lo toma del índice más reciente); sube cada contenido UNA vez como
+ *                               archivos/<sha256>.gpg; escribe CARPETA/archivos.json
+ *   comprobar MANIFIESTO        cada sha256 del inventario está en archivos/
+ *   subir-base CARPETA NOMBRE   paquete.tar.gz.gpg → base/NOMBRE.tar.gz.gpg y manifiesto.json.gpg →
+ *                               indices/NOMBRE.json.gpg (nunca pisa)
+ *   bajar-base NOMBRE|ultimo CARPETA [--max-horas N]
+ *                               baja un paquete a CARPETA/paquete.tar.gz.gpg (y CARPETA/nombre.txt)
+ *   limpiar [--dias 90]         borra base/ e indices/ viejos y los archivos/ que ningún índice
+ *                               vigente pide; el respaldo más reciente nunca se borra
+ *   restaurar MANIFIESTO        sube los archivos del inventario al proyecto RESTAURAR_* (upsert)
+ *                               y los lee de vuelta
+ *   pulso                       una consulta mínima a la base del proyecto de respaldos
+ *
+ * Entorno: ORIGEN_URL y ORIGEN_KEY (producción); RESPALDO_URL, RESPALDO_KEY y RESPALDO_DEPOSITO
+ * (por omisión «respaldos»); RESTAURAR_URL y RESTAURAR_KEY (destino de «restaurar»); BACKUP_PASS.
+ * Solo en pruebas: PREFIJO (una carpeta de cada depósito) y AHORA (la hora actual, ISO).
+ * Salidas: 0 bien; 1 error; 2 algunos archivos del origen no se pudieron bajar.
+ */
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const DEPOSITOS = ["comprobantes", "reembolsos", "devoluciones", "productos"];
+const DEPOSITO = process.env.RESPALDO_DEPOSITO || "respaldos";
+const NOMBRE = /^\d{4}-\d{2}-\d{2}-\d{4}$/;
+
+class Falla extends Error {
+  constructor(mensaje, codigo = 1) {
+    super(mensaje);
+    this.codigo = codigo;
+  }
+}
+
+function exigir(...nombres) {
+  const faltan = nombres.filter((n) => !process.env[n]);
+  if (faltan.length) throw new Falla(`faltan variables de entorno: ${faltan.join(", ")}`);
+}
+
+/** Quita de un texto las URLs y las claves del entorno. */
+function tapar(texto) {
+  let t = String(texto);
+  for (const v of ["ORIGEN_URL", "RESPALDO_URL", "RESTAURAR_URL", "ORIGEN_KEY", "RESPALDO_KEY", "RESTAURAR_KEY", "BACKUP_PASS"]) {
+    const valor = process.env[v];
+    if (valor) t = t.replaceAll(valor, `<${v}>`);
+  }
+  return t.replace(/https?:\/\/[^\s"')]+/g, "<url>");
+}
+
+async function cliente(urlVar, keyVar) {
+  exigir(urlVar, keyVar);
+  if (typeof globalThis.WebSocket === "undefined") throw new Falla("hace falta Node 22 o más reciente");
+  const { createClient } = await import("@supabase/supabase-js");
+  return createClient(process.env[urlVar], process.env[keyVar], {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+const ordenar = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
+
+/** gpg simétrico; la frase va por el descriptor 3 (nunca como argumento ni por el entorno de gpg). */
+function gpg(args, entrada) {
+  exigir("BACKUP_PASS");
+  return new Promise((resolve, reject) => {
+    const p = spawn(
+      "gpg",
+      ["--batch", "--quiet", "--no-symkey-cache", "--pinentry-mode", "loopback", "--passphrase-fd", "3", ...args],
+      { stdio: ["pipe", "pipe", "pipe", "pipe"] },
+    );
+    const salida = [];
+    let error = "";
+    p.stdout.on("data", (d) => salida.push(d));
+    p.stderr.on("data", (d) => {
+      error += d;
+    });
+    p.on("error", () => reject(new Falla("no encuentro gpg")));
+    p.on("close", (codigo) =>
+      codigo === 0
+        ? resolve(Buffer.concat(salida))
+        : reject(new Falla(`gpg falló (${error.trim().split("\n")[0] || `salida ${codigo}`})`)),
+    );
+    p.stdin.on("error", () => {});
+    p.stdio[3].on("error", () => {});
+    p.stdio[3].end(process.env.BACKUP_PASS);
+    p.stdin.end(entrada);
+  });
+}
+const cifrar = (buf) => gpg(["--symmetric", "--cipher-algo", "AES256", "--output", "-"], buf);
+const descifrar = (buf) => gpg(["--decrypt"], buf);
+
+/** Archivos de un depósito (recorre las carpetas): { ruta, bytes, tipo, huella }. */
+async function listar(sb, deposito, prefijo = "") {
+  const archivos = [];
+  for (let offset = 0; ; offset += 100) {
+    const { data, error } = await sb.storage
+      .from(deposito)
+      .list(prefijo, { limit: 100, offset, sortBy: { column: "name", order: "asc" } });
+    if (error) throw new Falla(`no pude listar el depósito «${deposito}» (${error.message})`);
+    for (const e of data ?? []) {
+      const ruta = prefijo ? `${prefijo}/${e.name}` : e.name;
+      if (e.id === null) {
+        archivos.push(...(await listar(sb, deposito, ruta)));
+      } else {
+        const m = e.metadata ?? {};
+        archivos.push({
+          ruta,
+          bytes: Number(m.size) || 0,
+          tipo: m.mimetype || "application/octet-stream",
+          huella: `${m.eTag ?? ""}|${m.size ?? ""}|${e.updated_at ?? ""}`,
+        });
+      }
+    }
+    if ((data ?? []).length < 100) break;
+  }
+  return archivos;
+}
+
+/** Nombre → bytes de una carpeta (sin subcarpetas) del depósito de respaldos. */
+async function listarCarpeta(sb, carpeta) {
+  const hay = new Map();
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await sb.storage
+      .from(DEPOSITO)
+      .list(carpeta, { limit: 1000, offset, sortBy: { column: "name", order: "asc" } });
+    if (error) throw new Falla(`no pude listar ${carpeta}/ en el respaldo (${error.message})`);
+    for (const e of data ?? []) if (e.id !== null) hay.set(e.name, Number(e.metadata?.size) || 0);
+    if ((data ?? []).length < 1000) break;
+  }
+  return hay;
+}
+
+/** Primera corrida: crea el depósito privado. Nunca usa uno público. */
+async function asegurarDeposito(sb) {
+  const { data, error } = await sb.storage.getBucket(DEPOSITO);
+  if (error) {
+    if (!/not found/i.test(error.message)) throw new Falla(`no pude revisar el depósito «${DEPOSITO}» (${error.message})`);
+    const c = await sb.storage.createBucket(DEPOSITO, { public: false });
+    if (c.error) throw new Falla(`no pude crear el depósito «${DEPOSITO}» (${c.error.message})`);
+    console.log(`Creé el depósito privado «${DEPOSITO}» en el proyecto de respaldos.`);
+    return;
+  }
+  if (data?.public) {
+    throw new Falla(`el depósito «${DEPOSITO}» del proyecto de respaldos es público: ponlo privado en Supabase (Storage) antes de seguir`);
+  }
+}
+
+/** El ÚNICO camino para escribir en el proyecto de respaldos: solo lo cifrado (.gpg) y sin pisar. */
+async function subirAlRespaldo(sb, ruta, cifrado) {
+  if (!ruta.endsWith(".gpg")) throw new Falla("solo se sube al respaldo lo cifrado (.gpg)");
+  const { error } = await sb.storage.from(DEPOSITO).upload(ruta, cifrado, { contentType: "application/octet-stream", upsert: false });
+  if (!error) return "subido";
+  if (/already exists|duplicate/i.test(error.message)) return "ya_estaba";
+  throw new Falla(`no pude subir al respaldo (${error.message})`);
+}
+
+async function bajar(sb, deposito, ruta) {
+  const { data, error } = await sb.storage.from(deposito).download(ruta);
+  if (error || !data) throw new Falla(`no pude bajar un archivo de «${deposito}» (${error?.message || "sin mensaje"})`);
+  return Buffer.from(await data.arrayBuffer());
+}
+
+async function leerIndice(sb, archivo) {
+  const claro = await descifrar(await bajar(sb, DEPOSITO, `indices/${archivo}`));
+  try {
+    return JSON.parse(claro.toString("utf8"));
+  } catch {
+    throw new Falla("un índice del respaldo no es un JSON válido");
+  }
+}
+
+async function indiceMasReciente(sb) {
+  const nombres = [...(await listarCarpeta(sb, "indices")).keys()]
+    .filter((n) => NOMBRE.test(n.replace(/\.json\.gpg$/, "")) && n.endsWith(".json.gpg"))
+    .sort();
+  return nombres.length ? leerIndice(sb, nombres.at(-1)) : null;
+}
+
+function leerManifiesto(ruta) {
+  let m;
+  try {
+    m = JSON.parse(readFileSync(ruta, "utf8"));
+  } catch {
+    throw new Falla("no pude leer el inventario (manifiesto.json)");
+  }
+  if (m?.formato !== 1 || typeof m.archivos !== "object" || typeof m.tablas !== "object") {
+    throw new Falla("el inventario no tiene el formato 1");
+  }
+  return m;
+}
+
+async function archivos(carpeta) {
+  if (!carpeta) throw new Falla("uso: respaldar-archivos.mjs archivos CARPETA");
+  exigir("BACKUP_PASS");
+  const origen = await cliente("ORIGEN_URL", "ORIGEN_KEY");
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  await asegurarDeposito(respaldo);
+  const yaEnRespaldo = await listarCarpeta(respaldo, "archivos");
+  const anterior = (await indiceMasReciente(respaldo))?.archivos ?? {};
+  const inventario = {};
+  let bajados = 0;
+  let sinCambios = 0;
+  let subidos = 0;
+  let fallidos = 0;
+  for (const dep of DEPOSITOS) {
+    const { error } = await origen.storage.getBucket(dep);
+    if (error) throw new Falla(`el depósito «${dep}» no existe en el origen (${error.message})`);
+    const lista = await listar(origen, dep, process.env.PREFIJO || "");
+    let bytes = 0;
+    for (const a of lista) {
+      const clave = `${dep}/${a.ruta}`;
+      const previo = anterior[clave];
+      let sha;
+      if (previo && previo.huella === a.huella && yaEnRespaldo.has(`${previo.sha256}.gpg`)) {
+        sha = previo.sha256;
+        sinCambios++;
+      } else {
+        let buf;
+        try {
+          buf = await bajar(origen, dep, a.ruta);
+        } catch (e) {
+          fallidos++;
+          console.error(`✗ un archivo de «${dep}» no se pudo bajar (${tapar(e.message)})`);
+          continue;
+        }
+        sha = sha256(buf);
+        bajados++;
+        if (!yaEnRespaldo.has(`${sha}.gpg`)) {
+          if ((await subirAlRespaldo(respaldo, `archivos/${sha}.gpg`, await cifrar(buf))) === "subido") subidos++;
+          yaEnRespaldo.set(`${sha}.gpg`, buf.length);
+        }
+      }
+      inventario[clave] = { sha256: sha, bytes: a.bytes, tipo: a.tipo, huella: a.huella };
+      bytes += a.bytes;
+    }
+    console.log(`Depósito «${dep}»: ${lista.length} archivos, ${bytes} bytes.`);
+  }
+  mkdirSync(carpeta, { recursive: true });
+  writeFileSync(join(carpeta, "archivos.json"), JSON.stringify({ archivos: ordenar(inventario) }, null, 1));
+  console.log(
+    `Archivos: ${Object.keys(inventario).length} en el inventario; bajados ${bajados}, sin cambios ${sinCambios}; subidos al respaldo ${subidos}.`,
+  );
+  if (fallidos) throw new Falla(`${fallidos} archivos no se pudieron bajar del origen; el inventario va sin ellos`, 2);
+}
+
+async function comprobar(manifiesto) {
+  if (!manifiesto) throw new Falla("uso: respaldar-archivos.mjs comprobar MANIFIESTO");
+  const m = leerManifiesto(manifiesto);
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  const hay = await listarCarpeta(respaldo, "archivos");
+  const shas = new Set(Object.values(m.archivos).map((a) => a.sha256));
+  const faltan = [...shas].filter((s) => !hay.has(`${s}.gpg`)).length;
+  console.log(`Inventario: ${Object.keys(m.archivos).length} archivos (${shas.size} contenidos distintos); en el respaldo: ${shas.size - faltan}.`);
+  if (faltan) throw new Falla(`faltan ${faltan} archivos del inventario en archivos/ del respaldo`);
+}
+
+// ── Órdenes disponibles ──
+const ORDENES = {
+  archivos,
+  comprobar,
+};
+
+const [orden, ...args] = process.argv.slice(2);
+try {
+  if (!Object.hasOwn(ORDENES, orden ?? "")) throw new Falla(`uso: respaldar-archivos.mjs ${Object.keys(ORDENES).join("|")} …`);
+  await ORDENES[orden](...args);
+} catch (e) {
+  const mensaje = e instanceof Falla ? e.message : `error inesperado (${e?.message ?? e})`;
+  console.error(`respaldar-archivos.mjs ${orden ?? ""}: ${tapar(mensaje)}`);
+  process.exit(e instanceof Falla ? e.codigo : 1);
+}
