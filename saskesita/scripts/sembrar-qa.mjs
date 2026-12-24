@@ -8,6 +8,11 @@
  *
  * Uso:  node scripts/sembrar-qa.mjs
  *
+ * Siembra la clienta, la administradora y la auxiliar QA (H4: las E2E de «Pedidos» con su rol). Las
+ * variables de la auxiliar son opcionales: sin `QA_AUXILIAR_EMAIL` es qa.auxiliar@saskesita.test y
+ * sin `QA_AUXILIAR_PASSWORD` entra con la contraseña de la administradora QA, así que en local no
+ * hace falta tocar `.env.test.local`. tests/auth.setup.ts usa los mismos valores.
+ *
  * Lee `.env.local`, `.env.test.local` y el entorno; si una variable está en los dos, manda
  * el entorno (como en el resto de la suite). El CI nocturno no tiene los archivos: pone en
  * el entorno la pila local que levantó y las cuentas QA, con contraseñas al azar en cada
@@ -111,3 +116,19 @@ const { error } = await a.from("usuarios_admin").upsert(
 );
 if (error) throw new Error(`usuarios_admin: ${error.message}`);
 console.log("admin QA dado de alta en usuarios_admin ✅");
+
+// H4: la auxiliar QA, con su fila de usuarios_admin con el rol auxiliar.
+const auxiliarEmail = test.QA_AUXILIAR_EMAIL || "qa.auxiliar@saskesita.test";
+const auxiliarId = await asegurarUsuario(auxiliarEmail, test.QA_AUXILIAR_PASSWORD || test.QA_ADMIN_PASSWORD);
+const { error: errorAuxiliar } = await a.from("usuarios_admin").upsert(
+  {
+    auth_user_id: auxiliarId,
+    nombre: "QA Auxiliar",
+    email: auxiliarEmail,
+    rol: "auxiliar",
+    activo: true,
+  },
+  { onConflict: "auth_user_id" },
+);
+if (errorAuxiliar) throw new Error(`usuarios_admin (auxiliar): ${errorAuxiliar.message}`);
+console.log("auxiliar QA lista:", auxiliarEmail);

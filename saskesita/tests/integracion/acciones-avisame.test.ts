@@ -1,7 +1,7 @@
 /**
  * Fase 4 · `avisameAction` contra la Supabase local, con los dobles de 3g
  * (next/headers y cliente admin): valida, revisa el origen y la bandera de la
- * tienda, limita por correo y por IP y apunta sin revelar si ya estaba.
+ * tienda, limita por correo y por IP y apunta sin revelar si ya estaba (H3: y la baja, el origen).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -14,7 +14,7 @@ vi.mock("@/lib/datos/config-publica", () => ({
   obtenerConfigCheckout: async () => ({ pedidoConfiableActivo: tienda.activo }),
 }));
 
-import { avisameAction } from "@/lib/datos/acciones-avisame";
+import { avisameAction, bajaAvisameAction } from "@/lib/datos/acciones-avisame";
 import { estado, reiniciar } from "../helpers/acciones-servidor";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { consultaPg } from "../helpers/pedido-confiable";
@@ -184,5 +184,48 @@ describe.skipIf(!credencialesPresentes())("Integración · avisameAction", () =>
     expect(await altaDesde(llena, `${MARCA}-llena@saskesita.test`, agotada)).toEqual({ error: MUCHOS });
     expect(await altaDesde(ipDe("otra"), `${MARCA}-otra@saskesita.test`, agotada)).toEqual({ ok: true });
     expect(await consultaPg("select 1 from public.avisame where email = $1", [`${MARCA}-llena@saskesita.test`])).toHaveLength(0);
+  });
+
+  // H3 · CAT-07/11: «Darme de baja» es una Server Action y, antes de borrar, revisa que la petición
+  // venga de la propia tienda web (exigirMismoOrigen). Un sitio ajeno, o una petición hecha a mano
+  // sin Origin, no da de baja a nadie aunque traiga el token bueno de la suscripción.
+  describe("bajaAvisameAction · origen de la petición", () => {
+    /** Una suscripción real (alta por la acción) y su token de baja. */
+    async function apuntada(nombre: string): Promise<{ correo: string; token: string }> {
+      const correo = `${MARCA}-baja-${nombre}@saskesita.test`;
+      expect(await altaDesde(ipDe(`baja-${nombre}`), correo, agotada)).toEqual({ ok: true });
+      const [{ baja_token: token }] = await consultaPg<{ baja_token: string }>(
+        "select baja_token from public.avisame where email = $1",
+        [correo],
+      );
+      return { correo, token };
+    }
+    const baja = (token: string) => bajaAvisameAction(datos({ token }));
+    const sigue = (correo: string) => consultaPg("select 1 from public.avisame where email = $1", [correo]);
+
+    it.each([
+      { caso: "de otro sitio", nombre: "otro-sitio", origen: "https://otro.example" },
+      { caso: "del mismo host en otro puerto", nombre: "otro-puerto", origen: "http://localhost:4000" },
+      { caso: "«null» (un iframe aislado)", nombre: "nulo", origen: "null" },
+      { caso: "ausente (una petición hecha a mano)", nombre: "sin-origin", origen: null },
+    ])("con el Origin $caso: ORIGEN_INVALIDO, no redirige y la suscripción sigue", async ({ nombre, origen }) => {
+      const { correo, token } = await apuntada(nombre);
+      reiniciar();
+      if (origen === null) estado.cabeceras.delete("origin");
+      else estado.cabeceras.set("origin", origen);
+      await expect(baja(token)).rejects.toThrow("ORIGEN_INVALIDO");
+      expect(await sigue(correo)).toHaveLength(1);
+    });
+
+    it("con el mismo origen borra solo la suya y va a ?hecho=1", async () => {
+      const suya = await apuntada("mismo-origen");
+      const otra = await apuntada("se-queda");
+      reiniciar();
+      await expect(baja(suya.token)).rejects.toMatchObject({
+        digest: expect.stringContaining(`;/avisame/baja/${suya.token}?hecho=1;`),
+      });
+      expect(await sigue(suya.correo)).toHaveLength(0);
+      expect(await sigue(otra.correo)).toHaveLength(1);
+    });
   });
 });

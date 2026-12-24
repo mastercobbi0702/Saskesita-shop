@@ -8,6 +8,7 @@ import "./helpers/setup-ws";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA, TIENDA_ENCENDIDA } from "./helpers/entorno";
+import { accionConOrigen } from "./helpers/origen-accion";
 import { consultaPg } from "./helpers/pedido-confiable";
 import { crearVariante, limpiarTodo } from "./helpers/siembra";
 
@@ -59,5 +60,40 @@ test.describe("E2E · «Avísame» con la tienda apagada", () => {
     await page.getByRole("button", { name: "Darme de baja" }).click();
     await expect(page.getByRole("heading", { name: "Listo" })).toBeVisible();
     expect(await consultaPg("select 1 from public.avisame where email = $1", [correo])).toHaveLength(0);
+  });
+
+  // H3 · CAT-07/11: «Darme de baja» es una acción del servidor que exige el mismo origen
+  // (exigirMismoOrigen). Su POST real, con el token bueno, reenviado desde otro sitio o sin Origin
+  // no da de baja a nadie; sin Origin, Next deja pasar la petición y solo la acción la detiene. El
+  // mismo botón desde la tienda web sí la da de baja: el token era bueno.
+  test("la baja pedida desde otro sitio o sin Origin no borra la suscripción; desde la tienda web sí", async ({ page }) => {
+    const v = await crearVariante({ precio: 350, stock: 0 });
+    const correo = `${MARCA}-e2e-baja-origen@saskesita.test`;
+    const alta = await admin().rpc("suscribir_avisame", {
+      p_tipo: "reposicion",
+      p_objetivo: v.varianteId,
+      p_email: correo,
+    });
+    expect(alta.data).toBe("ok");
+    const [fila] = await consultaPg<{ baja_token: string }>(
+      "select baja_token from public.avisame where email = $1",
+      [correo],
+    );
+    const sigue = () => consultaPg("select 1 from public.avisame where email = $1", [correo]);
+    const boton = page.getByRole("button", { name: "Darme de baja" });
+
+    for (const origen of ["https://otro.example", null]) {
+      await page.goto(`/avisame/baja/${fila.baja_token}`);
+      const estado = await accionConOrigen(page, origen, () => boton.click());
+      expect(estado, `Origin ${origen ?? "ausente"}`).toBe(500);
+      await expect(page.getByRole("heading", { name: "Ups, ocurrió un error" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Listo" })).toHaveCount(0);
+      expect(await sigue(), `Origin ${origen ?? "ausente"}`).toHaveLength(1);
+    }
+
+    await page.goto(`/avisame/baja/${fila.baja_token}`);
+    await boton.click();
+    await expect(page.getByRole("heading", { name: "Listo" })).toBeVisible();
+    expect(await sigue()).toHaveLength(0);
   });
 });

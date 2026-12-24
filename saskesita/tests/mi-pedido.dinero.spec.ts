@@ -6,10 +6,10 @@
  * violaciones critical ni serious). Proyecto `dinero` (sin sesión). Limpia por MARCA.
  */
 import "./helpers/setup-ws";
-import AxeBuilder from "@axe-core/playwright";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
+import { axeDePagina } from "./helpers/axe";
 import { marcarCasillasLegales } from "./helpers/checkout";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { crearAdmin } from "./helpers/clientes";
@@ -22,13 +22,13 @@ const PNG = Buffer.concat([
   Buffer.from(randomUUID()),
 ]);
 
-/** Gate de accesibilidad: sin violaciones critical ni serious (WCAG 2.0 A/AA y 2.2 AA). */
-async function pasaAxe(page: Page, estado: string) {
-  // Tras el router.refresh() de una acción, el cuerpo nuevo puede pintarse un instante antes de
-  // que vuelva el <title>: axe revisa la página ya asentada (B7 T2: «document-title» parpadeó una
-  // vez en la suite encendida).
-  await expect(page).toHaveTitle(/\S/);
-  const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag22aa"]).analyze();
+const MI_PEDIDO = "Mi pedido · Saskesita";
+const RECUPERAR = "Recupera tu pedido · Saskesita";
+/** Gate de accesibilidad: sin violaciones critical ni serious (WCAG 2.0 A/AA y 2.2 AA), con el título exacto
+ *  del estado ya puesto: tras el redirect o el router.refresh() de una acción, el cuerpo nuevo se pinta un
+ *  instante antes que el <title> («document-title» parpadeó en B7 T2 y en H1; `tests/helpers/axe.ts`). */
+async function pasaAxe(page: Page, titulo: string, estado: string) {
+  const r = await axeDePagina(page, titulo, ["wcag2a", "wcag2aa", "wcag22aa"]);
   const graves = r.violations
     .filter((v) => v.impact === "critical" || v.impact === "serious")
     .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`);
@@ -96,7 +96,7 @@ test.describe("E2E · «Mi pedido» (3g)", () => {
     // Por enlace no se muestra la calle (spec §3.4), ni en la pantalla ni en el ticket.
     await expect(principal.getByText("Calle de Prueba 1")).toHaveCount(0);
     await expect(ticket).not.toContainText("Calle de Prueba 1");
-    await pasaAxe(page, "esperando tu pago");
+    await pasaAxe(page, MI_PEDIDO, "esperando tu pago");
   });
 
   test("el enlace del correo abre el pedido sin dejar el token en la URL y la clienta sube su comprobante", async ({ page }) => {
@@ -114,7 +114,7 @@ test.describe("E2E · «Mi pedido» (3g)", () => {
     await expect(page.getByRole("main").getByText("Por pagar ahora")).toHaveCount(0);
     const filas = await consultaPg("select 1 from public.comprobantes where pago_id = $1", [p.pagoId]);
     expect(filas).toHaveLength(1);
-    await pasaAxe(page, "comprobante en revisión");
+    await pasaAxe(page, MI_PEDIDO, "comprobante en revisión");
 
     // Pagó en dos transferencias (spec §10, caso 3): agrega otro comprobante a la misma ronda.
     await expect(page.getByRole("button", { name: "Agregar otro comprobante" })).toBeVisible();
@@ -171,7 +171,7 @@ test.describe("E2E · «Mi pedido» (3g)", () => {
       "href", `/pedido/recuperar?numero=${p.numero}`,
     );
     await expect(page.getByText(p.email)).toHaveCount(0);
-    await pasaAxe(page, "sin acceso");
+    await pasaAxe(page, MI_PEDIDO, "sin acceso");
   });
 });
 
@@ -193,7 +193,7 @@ test.describe("E2E · recuperar el pedido (3g)", () => {
     await expect(page.getByRole("heading", { name: "Recupera tu pedido", level: 1 })).toBeVisible();
     await expect(page.getByText(/Tu enlace ya no funciona/)).toBeVisible();
     await expect(page.getByText(p.email)).toHaveCount(0);
-    await pasaAxe(page, "enlace vencido");
+    await pasaAxe(page, RECUPERAR, "enlace vencido");
   });
 
   test("número + correo + código abren el pedido con una recarga dura", async ({ page }) => {
@@ -206,7 +206,7 @@ test.describe("E2E · recuperar el pedido (3g)", () => {
     // El botón se desmonta: el foco va al campo del código y el aviso se lee con él (no cae al body).
     await expect(page.getByLabel("Código de 6 dígitos")).toBeFocused();
     await expect(page.getByLabel("Código de 6 dígitos")).toHaveAccessibleDescription(/Si los datos coinciden, te enviamos un código/);
-    await pasaAxe(page, "recuperar: código");
+    await pasaAxe(page, RECUPERAR, "recuperar: código");
 
     // El código del correo no se puede leer (en la BD solo vive su hash): se
     // espera a que el after() de la acción lo emita y se pide uno nuevo con
@@ -240,7 +240,7 @@ test.describe("E2E · recuperar el pedido (3g)", () => {
     await expect(page.getByRole("alert").filter({ hasText: "No pudimos completar la acción" })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("button", { name: "Enviarme un código" })).toBeEnabled();
     await page.mouse.move(0, 0); // el hover:opacity-90 del botón (estilo de la casa) baja el contraste solo mientras el cursor está encima
-    await pasaAxe(page, "recuperar: error en pantalla");
+    await pasaAxe(page, RECUPERAR, "recuperar: error en pantalla");
   });
 
   test("/pedido y /p van con no-store, no-referrer y noindex", async ({ request }) => {
@@ -282,7 +282,7 @@ test.describe("E2E · elegir y cancelar desde «Mi pedido» (3g)", () => {
     await page.goto(`/p/${p.token}`);
     const principal = page.getByRole("main");
     await expect(principal.getByRole("heading", { name: "Cancelar mi compra" })).toBeVisible();
-    await pasaAxe(page, "cancelar mi compra");
+    await pasaAxe(page, MI_PEDIDO, "cancelar mi compra");
 
     await principal.getByRole("button", { name: "Cancelar mi compra" }).click();
     await expect(principal.getByLabel("Código de 6 dígitos")).toBeVisible();
@@ -302,7 +302,7 @@ test.describe("E2E · elegir y cancelar desde «Mi pedido» (3g)", () => {
     expect((await consultaPg<{ o: string }>(
       "select cancelado_origen as o from public.pedidos where id = $1", [p.id],
     ))[0].o).toBe("clienta");
-    await pasaAxe(page, "cancelado");
+    await pasaAxe(page, MI_PEDIDO, "cancelado");
   });
 
   /** Un pago de $100 de más aprobado por la administradora: deja la compensación `excedente` por elegir (A.5). */
@@ -334,7 +334,7 @@ test.describe("E2E · elegir y cancelar desde «Mi pedido» (3g)", () => {
     await page.goto(`/p/${p.token}`);
     const principal = page.getByRole("main");
     await expect(principal.getByRole("heading", { name: /Tienes \$100\.00 a tu favor/ })).toBeVisible();
-    await pasaAxe(page, "elegir compensación");
+    await pasaAxe(page, MI_PEDIDO, "elegir compensación");
     await principal.getByLabel("Saldo a favor en la tienda").check();
     await principal.getByRole("button", { name: "Continuar" }).click();
     // Al pasar de «elegir» a «código» el foco va al campo y el aviso se lee con él (no cae al body).
@@ -355,7 +355,7 @@ test.describe("E2E · elegir y cancelar desde «Mi pedido» (3g)", () => {
     expect((await consultaPg<{ estado: string }>(
       "select estado from public.compensaciones where id = $1", [comp.id],
     ))[0].estado).toBe("credito_pendiente_cuenta");
-    await pasaAxe(page, "saldo a favor por reclamar");
+    await pasaAxe(page, MI_PEDIDO, "saldo a favor por reclamar");
   });
 
   test("residual 3: con el código de la compensación ya pedido, se puede pedir otro o cambiar la elección", async ({ page }) => {
@@ -379,7 +379,7 @@ test.describe("E2E · elegir y cancelar desde «Mi pedido» (3g)", () => {
         ))[0],
       )
       .toEqual({ n: 2, vigentes: 1 });
-    await pasaAxe(page, "compensación: otro código");
+    await pasaAxe(page, MI_PEDIDO, "compensación: otro código");
 
     await principal.getByRole("button", { name: "Cambiar mi elección" }).click();
     await expect(principal.getByLabel("Saldo a favor en la tienda")).toBeChecked();
@@ -420,7 +420,7 @@ test.describe("E2E · elegir y cancelar desde «Mi pedido» (3g)", () => {
         ))[0].n,
       )
       .toBe(1);
-    await pasaAxe(page, "pedir otro código");
+    await pasaAxe(page, MI_PEDIDO, "pedir otro código");
   });
 
   test("residual 4: si se cae la conexión al cancelar, avisa con un mensaje claro y deja reintentar", async ({ page }) => {
@@ -435,6 +435,6 @@ test.describe("E2E · elegir y cancelar desde «Mi pedido» (3g)", () => {
     await expect(principal.getByRole("alert")).toContainText("No pudimos completar la acción", { timeout: 15_000 });
     await expect(principal.getByRole("button", { name: "Cancelar mi compra" })).toBeEnabled();
     await page.mouse.move(0, 0); // el hover del botón (estilo de la casa) baja el contraste solo con el cursor encima
-    await pasaAxe(page, "cancelar: error en pantalla");
+    await pasaAxe(page, MI_PEDIDO, "cancelar: error en pantalla");
   });
 });

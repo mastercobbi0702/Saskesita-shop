@@ -310,4 +310,19 @@ test.describe("Mi cuenta · sin bucles de redirección (regresión)", () => {
       page.getByRole("heading", { name: "Mis pedidos", level: 1 }),
     ).toBeVisible();
   });
+
+  // F2/7: /registro con sesión hace lo mismo que /login. Sin la regla del
+  // proxy, la clienta vería «Crear cuenta» ya con su sesión abierta.
+  test("una clienta con sesión que abre /registro termina en /cuenta, sin bucle (F2/7)", async ({
+    page,
+  }) => {
+    await page.goto("/registro");
+    await expect(page).toHaveURL(/\/cuenta$/);
+    await expect(
+      page.getByRole("heading", { name: "Mis pedidos", level: 1 }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Crear cuenta" }),
+    ).toHaveCount(0);
+  });
 });

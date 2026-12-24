@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CLAVE_AVISO } from "./accion-panel";
+import { leerAviso } from "./aviso-guardado";
 
 /**
  * Después de la recarga dura (bug de Next #86055): anuncia lo que se hizo en un
@@ -12,8 +13,11 @@ export function AvisoTrasRecarga({ sufijo }: { sufijo?: string }) {
   useEffect(() => {
     let guardado: string | null = null;
     try {
-      guardado = sessionStorage.getItem(CLAVE_AVISO);
-      sessionStorage.removeItem(CLAVE_AVISO);
+      // Solo el documento recargado lo consume; el viejo (que puede pintar este componente antes de irse)
+      // lo deja donde está.
+      const leido = leerAviso(sessionStorage.getItem(CLAVE_AVISO), performance.timeOrigin, Date.now());
+      if (leido.borrar) sessionStorage.removeItem(CLAVE_AVISO);
+      guardado = leido.texto;
     } catch {
       return; // sin almacenamiento no hay aviso
     }

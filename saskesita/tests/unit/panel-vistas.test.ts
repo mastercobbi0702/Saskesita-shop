@@ -115,6 +115,7 @@ import { PreventaPedido } from "@/app/panel/pedidos/[id]/_componentes/preventa-p
 import { PaquetePorVolver } from "@/app/panel/pedidos/[id]/_componentes/paquete-por-volver";
 import { MensajesAccion } from "@/app/panel/_componentes/accion-panel";
 import { aLocal } from "@/app/panel/_componentes/ahora-local";
+import { hoyEnTienda } from "@/lib/checkout/entrega";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import {
   boton,
@@ -161,11 +162,10 @@ beforeEach(() => {
 });
 afterEach(() => esperar());
 
-const HOY = () => {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-};
+// Hoy EN LA TIENDA (America/Mexico_City), como lo calculan los calendarios del panel (useHoyTienda). Con
+// la fecha de la máquina, el CI (en UTC) fallaba todos los días de las 18:00 a las 24:00 de México
+// (run 51470623033: «expected '2026-12-23' to be '2026-12-24'»).
+const HOY = () => hoyEnTienda(new Date());
 
 describe("AccionesRonda · «Registrar el pago y compensar» con el pedido abierto (3i n.º 3)", () => {
   const fila = { pago_id: "pg", pedido_id: "pd", monto: 500, comprobantes: [] } as never;
@@ -2147,7 +2147,12 @@ describe("B4-bis T17 · textos del panel de postventa", () => {
       guardar.mockClear();
       Object.assign(window, { history: { replaceState: reemplazar } });
       Object.assign(window.location, { pathname: "/panel/pedidos/p1" });
-      vi.stubGlobal("sessionStorage", { setItem: guardar, getItem: vi.fn(), removeItem: vi.fn() });
+      // El aviso se guarda empaquetado con el origen del documento (aviso-guardado.ts): aquí importa su texto.
+      vi.stubGlobal("sessionStorage", {
+        setItem: (k: string, v: string) => guardar(k, JSON.parse(v).t),
+        getItem: vi.fn(),
+        removeItem: vi.fn(),
+      });
     });
 
     const registrar = async () => {

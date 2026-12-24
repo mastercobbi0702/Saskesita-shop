@@ -3,21 +3,22 @@
  * Funciona aun con la tienda apagada: quien se suscribió debe poder irse siempre.
  * Abrir el enlace no da de baja a nadie (un lector de correo que lo abre no borra
  * el correo): hay que confirmar con el botón, que es un POST (bajaBoletinAction).
- * Un código que no existe responde igual que una baja hecha. Los tres estados
- * (confirmar, «Listo» y el error) pasan axe con `wcag2a` y `wcag2aa` (B7 T0, 8).
+ * Un código que no existe responde igual que una baja hecha. Los tres estados (confirmar,
+ * «Listo» y el error) llevan su título y pasan axe con `wcag2a` y `wcag2aa` (B7 T0, 8; H1).
  */
 import "./helpers/setup-ws";
-import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { test, expect } from "./fixtures";
 import { admin } from "./helpers/clientes";
 import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { consultaPg } from "./helpers/pedido-confiable";
+import { axeDePagina } from "./helpers/axe";
+import { accionConOrigen } from "./helpers/origen-accion";
 
-/** axe sobre toda la página (B7 T0, 8). */
+/** axe sobre toda la página (B7 T0, 8), con el título de sus tres estados ya puesto (H1, helpers/axe.ts). */
 async function sinViolaciones(page: Page): Promise<void> {
-  const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  const axe = await axeDePagina(page, "Dejar de recibir el boletín · Saskesita");
   expect(axe.violations).toEqual([]);
 }
 
@@ -84,5 +85,34 @@ test.describe("Boletín · baja desde el enlace del correo", () => {
   test("la página no se indexa", async ({ page }) => {
     await page.goto(`/boletin/baja/${randomUUID()}`);
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex.*nofollow/);
+  });
+
+  // H3 · FX-09/4: «Darme de baja» es una acción del servidor que exige el mismo origen
+  // (exigirMismoOrigen). Su POST real, con el token bueno, reenviado desde otro sitio o sin Origin
+  // no borra el correo; sin Origin, Next deja pasar la petición y solo la acción la detiene. El
+  // mismo botón desde la tienda web sí lo borra: el token era bueno.
+  test("la baja pedida desde otro sitio o sin Origin no borra el correo; desde la tienda web sí", async ({ page }) => {
+    const correo = `${MARCA}-boletin-baja-origen@saskesita.test`;
+    const alta = await admin().rpc("suscribir_boletin", { p_email: correo });
+    expect(alta.error, alta.error?.message).toBeNull();
+    const [{ baja_token }] = await consultaPg<{ baja_token: string }>(
+      "select baja_token from public.suscriptores where email = $1",
+      [correo],
+    );
+    const boton = page.getByRole("button", { name: "Darme de baja" });
+
+    for (const origen of ["https://otro.example", null]) {
+      await page.goto(`/boletin/baja/${baja_token}`);
+      const estado = await accionConOrigen(page, origen, () => boton.click());
+      expect(estado, `Origin ${origen ?? "ausente"}`).toBe(500);
+      await expect(page.getByRole("heading", { name: "Ups, ocurrió un error" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Listo" })).toHaveCount(0);
+      expect(await filas(correo), `Origin ${origen ?? "ausente"}`).toHaveLength(1);
+    }
+
+    await page.goto(`/boletin/baja/${baja_token}`);
+    await boton.click();
+    await expect(page.getByRole("heading", { name: "Listo" })).toBeVisible();
+    expect(await filas(correo)).toHaveLength(0);
   });
 });

@@ -13,9 +13,9 @@ import { test, expect } from "./fixtures";
  *
  * Del callback se prueba el camino de error: sin `code`/`token_hash` (o con un
  * `code` o un `token_hash` inválidos) el route handler redirige a
- * `/login?error=auth` — nunca un error 500. Los enlaces válidos con
- * `token_hash` (los de las plantillas de correo, B1 T9) se prueban en
- * `cuenta-acceso.dinero.spec.ts`, que siembra cuentas.
+ * `/login?error=auth` — nunca un error 500. Los `token_hash` válidos (B1 T9)
+ * se prueban en `cuenta-acceso.dinero.spec.ts` y el `code` PKCE válido en
+ * `auth-callback-pkce.dinero.spec.ts` (H7), que siembran cuentas.
  */
 
 /** Botón de Google visible/habilitado y SIN botón de Facebook. */

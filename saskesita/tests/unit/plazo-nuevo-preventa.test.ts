@@ -41,7 +41,8 @@ const error = (arbol: unknown) => props(buscar(arbol, (n) => n.type === Mensajes
 const recarga = vi.fn();
 const guardado: Record<string, string> = {};
 vi.stubGlobal("window", { location: { reload: recarga } });
-vi.stubGlobal("sessionStorage", { setItem: (k: string, v: string) => (guardado[k] = v) });
+// El aviso se guarda empaquetado con el origen del documento (aviso-guardado.ts): aquí importa su texto.
+vi.stubGlobal("sessionStorage", { setItem: (k: string, v: string) => (guardado[k] = JSON.parse(v).t) });
 
 const PEDIDO = "66666666-6666-4666-8666-666666666666";
 const NOTA = "El sitio no le dejó subir su comprobante";
