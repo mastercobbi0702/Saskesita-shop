@@ -2908,13 +2908,13 @@ npm run test:contract
 npm run test:db
 PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0052.test.ts tests/integracion/runbook-0052.test.ts
 PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0051.test.ts tests/integracion/runbook-0051.test.ts
-PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0050.test.ts tests/integracion/runbook-0050.test.ts tests/integracion/reversa-0049.test.ts
+PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/reversa-0050.test.ts tests/integracion/runbook-0050.test.ts tests/integracion/reversa-0049.test.ts tests/integracion/runbook-0049.test.ts
 npx tsc --noEmit
 npm run lint
 npm run build
 ```
 
-Esperado: todo en verde. Las reversas de la 0051, la 0050 y la 0049 siguen pasando con la 0052 en la pila (la 0052 no depende de lo que esas reversas quitan: solo nombra `buscar_pedidos_panel` en su guarda, al aplicarse). Desde D3 (`644cab2`), `sin0050` de `tests/helpers/reversas.ts` corre antes `sin0051`: las pruebas de la 0050 y la 0049 también quitan la 0051 (con `reversa-0051.sql`, que devuelve `tareas_hoy` a la de la 0049) dentro de su transacción, con la 0052 puesta. Las de la 0051 (Parte 1) se suman a esta corrida por eso mismo: su ciclo corre la reversa y la 0051 con la 0052 encima.
+Esperado: todo en verde. Las reversas de la 0051, la 0050 y la 0049 siguen pasando con la 0052 en la pila (la 0052 no depende de lo que esas reversas quitan: solo nombra `buscar_pedidos_panel` en su guarda, al aplicarse). Desde D3 (`644cab2`), `sin0050` de `tests/helpers/reversas.ts` corre antes `sin0051`: las pruebas de la 0049 hacia atrás (reversa y runbook de la 0046 a la 0049, por `sin0047`…`sin0050`) también quitan la 0051 (con `reversa-0051.sql`, que devuelve `tareas_hoy` a la de la 0049) dentro de su transacción, con la 0052 puesta; aquí las representan `reversa-0049` y `runbook-0049`, que recorren ese camino completo. Las de la 0050 (`reversa-0050.test.ts` y `runbook-0050.test.ts`) no usan `tests/helpers/reversas.ts`: corren `reversa-0050.sql` sin quitar antes la 0051. Las de la 0051 (Parte 1) se suman a esta corrida por eso mismo: su ciclo corre la reversa y la 0051 con la 0052 encima.
 
 - [ ] **Paso 3: regresión de Playwright con la tienda apagada**
 

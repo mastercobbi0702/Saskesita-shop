@@ -3834,7 +3834,7 @@ EOF
 
 ### Task 12: `tests/README.md` y la matriz R15 (FX-04, PANT-PANEL, FX-16 y lo de D3 en «Hoy» y Envíos)
 
-> **Enmienda de la tarea A (2026-12-24):** (1) el `BASE` del Paso 3 ya no es el padre del primer commit `(0051):`: desde ahí, D1 (`d500599`), D3, los merges de `test/huecos-e2e` y de `main` movieron pruebas cuyas referencias la matriz ya tiene al día, y `reubicar-por-titulo.py` las leería como si fueran de esa base (con `09b5ee1`, hoy movería `F13/4` de `tests/unit/guardia-sesion.test.ts:256`, «necesitaSegundoFactor (falla cerrado)», a `:306`, «redirigirConCookies», y `verificar-referencias.py` no lo vería: las dos líneas declaran una prueba). Ahora es el padre del commit de la Tarea 11, la única de esta parte que cambia pruebas que ya existían, y el paso se detiene si algo fuera de sus dos archivos se movería. (2) El script suma las pruebas de D3 (`92a23d8` y `644cab2`) a los tres pasos que ya hablan de «Enviados sin entregar»: F1/10, P2/5 y PANT-PANEL/18 (sin pasos nuevos; las cifras del resumen no cambian por eso). (3) Las cifras de hoy del Paso 5.
+> **Enmienda de la tarea A (2026-12-24):** (1) el `BASE` del Paso 3 ya no es el padre del primer commit `(0051):`: desde ahí, D1 (`d500599`), D3, los merges de `test/huecos-e2e` y de `main` movieron pruebas cuyas referencias la matriz ya tiene al día, y `reubicar-por-titulo.py` las leería como si fueran de esa base (con `09b5ee1`, hoy movería `F13/4` de `tests/unit/guardia-sesion.test.ts:256`, «necesitaSegundoFactor (falla cerrado)», a `:306`, «redirigirConCookies», y `verificar-referencias.py` no lo vería: las dos líneas declaran una prueba). Ahora es el padre del commit de la Tarea 11, la única de esta parte que cambia pruebas que ya existían, y el paso se detiene si algo fuera de sus dos archivos se movería. (2) El script suma las pruebas de D3 (`92a23d8` y `644cab2`) a los tres pasos que ya hablan de «Enviados sin entregar»: F1/10, P2/5 y PANT-PANEL/18 (sin pasos nuevos; las cifras del resumen no cambian por eso). (3) Las cifras de hoy del Paso 5. **Cierre, tarea M (2026-12-24):** el Paso 3 ya no corre `reubicar-por-titulo.py` (la Tarea 11 y la tarea M ya reubicaron lo que movieron): solo revisa que las Tareas 6 a 10 no hayan cambiado pruebas que ya existían y que el verificador salga en 0.
 
 **Files:**
 - Modify: `saskesita/tests/README.md` (una fila en «Pruebas que corren solas», después de la de la 0045 a la 0050; `reversa-0051.test.ts` ya va en esa fila desde la corrección de D3, así que la nueva solo lleva el runbook)
@@ -3885,27 +3885,25 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 EOF
 ```
 
-- [ ] **Paso 3: reubicar las referencias que movieron las guardias y `admin-operacion`**
+- [ ] **Paso 3: revisar que la matriz ya esté al día (sin correr `reubicar-por-titulo.py`)**
+
+> **Cierre, tarea M (2026-12-24): este paso ya no reubica.** El agente de la Tarea 11 reubicó en la matriz las 19 referencias que movió `d44be63` (con `BASE` = `3f74dbd`), y la tarea M del cierre (`2d7fd32`: el recorrido de «cada fila enlaza a la ficha de la clienta» dentro de un `toPass`) reubicó las 9 que movió ella, con `BASE` = su padre. El reubicar que antes iba aquí, con `BASE` = `3f74dbd`, daría «0 movidas; 19 sin destino» y el `ALTO` (y con la tarea M encima, movería mal las suyas). Aquí solo se revisa: (1) que ninguna tarea de la 6 a la 10 haya cambiado una prueba que ya existía y que nadie reubicó (`reubicar-por-titulo.py` solo mueve lo que cambió desde su `BASE`, y si la línea vieja cae en otra prueba, ni la guarda ni el verificador lo ven: pasaría, por ejemplo, si la Tarea 9 tuviera que ajustar `tests/unit/panel-layout-alertas.test.ts`, que la matriz cita 4 veces); y (2) que el verificador salga en 0.
 
 ```bash
 cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a
-# El padre del commit de la Tarea 11: la única de esta parte que cambia pruebas que ya existían.
+T6="$(git log -1 --format=%H -F --grep='docs(0051): runbook §0051' HEAD)"
 T11="$(git log -1 --format=%H -F --grep='test(0051): E2E del buscador y la ficha por rol' HEAD)"
-[ -n "$T11" ] || T11="$(git log -1 --format=%H -- saskesita/tests/guardias.publico.spec.ts)"
-BASE="${T11}~1"
-git log -1 --format='%h %s' "$T11"; git log -1 --format='%h %s' "$BASE"
-M=/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz
-SALIDA="$(mktemp)"
-python3 "$M/reubicar-por-titulo.py" "$BASE" >"$SALIDA"; cat "$SALIDA"
-# Ni un «SIN» ni un «MUEVE» fuera de los dos archivos de la Tarea 11. (Sin «grep -q -v»: con la entrada vacía, el
-# grep de macOS sale en 0.)
-OTRAS="$(grep '^SIN' "$SALIDA"; grep '^MUEVE' "$SALIDA" | grep -v -e ' tests/guardias\.publico\.spec\.ts:' -e ' tests/admin-operacion\.admin\.spec\.ts:')"
-if [ -n "$OTRAS" ]; then echo "ALTO: no escribo"; else python3 "$M/reubicar-por-titulo.py" "$BASE" --escribir; fi
-rm -f "$SALIDA"
+if [ -z "$T6" ] || [ -z "$T11" ]; then
+  echo "ALTO: no encuentro los commits de las Tareas 6 y 11"
+else
+  CAMBIADAS="$(git diff --name-only --diff-filter=M "${T6}~1" "${T11}~1" -- saskesita/tests)"
+  if [ -n "$CAMBIADAS" ]; then echo "ALTO: las Tareas 6 a 10 cambiaron pruebas que ya existían:"; echo "$CAMBIADAS"; fi
+fi
+python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matriz/verificar-referencias.py
 cd saskesita
 ```
 
-Esperado: `T11` es el `test(0051): E2E del buscador y la ficha por rol, guardias y el enlace de Clientes` de la Tarea 11 y `BASE` el commit anterior (el de la Tarea 10, si nada se metió en medio); la corrida lista solo referencias de `tests/guardias.publico.spec.ts` y `tests/admin-operacion.admin.spec.ts` que se movieron (las de la línea 153 en adelante de `admin-operacion`: «Reportes», «Configuración»…) con `0 sin destino`, y la segunda las escribe (`escrita`). **No uses de base el padre del primer commit `(0051):`** (`09b5ee1`): D1, D3 y los merges de `test/huecos-e2e` y de `main` movieron después otras pruebas cuyas referencias ya están al día, y el script las movería mal (hoy, `F13/4`: `guardia-sesion.test.ts:256` → `:306`). Si el filtro dice `ALTO` o sale algún `SIN`, **no escribas**: después de la Tarea 11 alguien movió otras pruebas referenciadas; detente y avisa al orquestador con la lista.
+Esperado: ningún `ALTO` (hoy, de `2434186~1` a `3f74dbd`, ninguna prueba que ya existía cambió) y `… 0 rotas; 0 pasos con estado incoherente; resumen cuadra …`. Si sale un `ALTO` o alguna referencia rota, **no escribas en la matriz**: detente y avisa al orquestador con la lista (esas pruebas se reubican con `BASE` = el padre del commit que las cambió; nota 10). **Nunca uses de base el padre del primer commit `(0051):`** (`09b5ee1`): D1, D3 y los merges de `test/huecos-e2e` y de `main` movieron después otras pruebas cuyas referencias ya están al día, y el script las movería mal (con esa base, `F13/4`: `guardia-sesion.test.ts:256` → `:306`).
 
 - [ ] **Paso 4: el script de la matriz**
 
@@ -3921,7 +3919,8 @@ Crear `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/matr
 - FX-16 (nuevo): la 0051 a producción con su runbook (§0051).
 - D3 (0051 §4 a §6, 92a23d8 y 644cab2): las pruebas de la regla, de la lista del filtro «Sin entregar» y del botón
   de «Hoy» en F1/10, P2/5 y PANT-PANEL/18 (sin pasos nuevos); la nota de F1/10 al día y una en PANT-PANEL/18.
-Antes, reubicar-por-titulo.py <base> --escribir (las líneas que movieron guardias y admin-operacion).
+Las líneas que movieron guardias y admin-operacion ya están reubicadas (Tarea 11 y tarea M del cierre): antes, solo
+verificar-referencias.py en 0 (Paso 3).
 Uso: python3 cierre-buscador-0051.py [--escribir]. Re-ejecutable: no duplica pasos, referencias ni notas.
 """
 import json, os, sys
@@ -4561,6 +4560,6 @@ Todo lo de esta tarea vive en `.superpowers/` (fuera de git). No empujes ni fusi
 7. **Next 16.** Antes de las Tareas 9 y 10, leer `saskesita/AGENTS.md` y las páginas de `redirect`, `notFound` y `page` en `node_modules/next/dist/docs/app/api-reference/`. Con `src/app/panel/loading.tsx` la página va en streaming: el `redirect` y el `requiereRol` llegan al navegador como redirección del lado del cliente; las E2E esperan la URL (`waitForURL` / `toHaveURL`), no un 307.
 8. **Commits y empuje.** Un commit por tarea con código (Tareas 1 a 12; la 13 no tiene archivos en git). Nunca fusionar. Empujar y abrir el PR en borrador lo decide el orquestador.
 9. **D1 y D2 (cierre anterior, revisados en la tarea A): no cambian nada de este plan.** D1 (`d500599`): con sesión, `/login` y `/registro` llevan al personal activo a `/panel` (antes, a `/cuenta`); después de entrar por la pantalla, el personal sigue llegando a `/panel`. Las E2E de la Tarea 11 abren un contexto nuevo por rol (`nuevoContexto` + `entrarPorPantalla`, que abre `/login` sin sesión) y las guardias corren sin sesión, así que no lo tocan. Si alguna prueba nueva cambiara de usuario en un contexto que ya tiene sesión, no llames otra vez a `entrarPorPantalla`: `/login` la manda a `/panel` sin formulario y el helper fallaría por tiempo al buscar el campo «Correo»; abre otro contexto. D2 (`557a257`): la acción de guardar producto rechaza dos variantes con la misma talla y el mismo color (`validarProducto`, sin migración); este plan no guarda productos desde el panel y `crearVariante` siembra directo en la base, así que no aplica.
-10. **La matriz y `reubicar-por-titulo.py`.** El script mueve cada referencia de un archivo que cambió desde `BASE` como si estuviera en `BASE`: con una base vieja mueve mal las que ya estaban al día y el verificador no lo ve (ver la Tarea 12, Paso 3). Usa siempre como base el commit justo antes de las pruebas que moviste, y no escribas si sale un `MUEVE` de otro archivo o un `SIN`.
+10. **La matriz y `reubicar-por-titulo.py`.** El script mueve cada referencia de un archivo que cambió desde `BASE` como si estuviera en `BASE`: con una base vieja mueve mal las que ya estaban al día y el verificador no lo ve (ver la Tarea 12, Paso 3). Usa siempre como base el commit justo antes de las pruebas que moviste, y no escribas si sale un `MUEVE` de otro archivo o un `SIN`. **Cada tarea reubica lo suyo:** si una tarea cambia una prueba que ya existía y que la matriz cita (de la 6 a la 10 no debería pasar; la Tarea 9, por ejemplo, corre `tests/unit/panel-layout-alertas.test.ts` sin cambiarla), reubica esas referencias en esa misma tarea, con `BASE` = el padre de su commit, y lo dice en su informe: la Tarea 12 ya no reubica (cierre, tarea M).
 
 
