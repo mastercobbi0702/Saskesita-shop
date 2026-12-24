@@ -149,3 +149,41 @@ describe("Unit · prueba semanal de restauración (probar-restauracion.yml)", ()
     expect(RESTAURAR_BASE).toContain('node "$INVENTARIO" activar "$DIR/manifiesto.json"');
   });
 });
+
+describe("Unit · runbook del respaldo (docs/runbooks/respaldo.md)", () => {
+  const RUNBOOK = leer("docs/runbooks/respaldo.md");
+
+  it("tiene las secciones que citan los scripts y la matriz", () => {
+    for (const s of [
+      "## Qué se respalda, dónde y cuándo",
+      "## Cómo te enteras si algo falla",
+      "## Los secretos",
+      "## Si «Respaldo diario» sale en rojo",
+      "## Si «Probar restauración» sale en rojo",
+      "## Revisar un respaldo en tu Mac",
+      "## Restaurar de verdad",
+      "## Después de restaurar",
+      "## Límites del plan gratis",
+      "## Riesgos aceptados",
+      "## Aviso de privacidad",
+    ]) {
+      expect(RUNBOOK).toContain(s);
+    }
+  });
+
+  it("nombra los seis secretos y no trae ninguna clave", () => {
+    for (const s of ["SUPABASE_DB_URL", "BACKUP_PASS", "PROD_SUPABASE_URL", "PROD_SUPABASE_SERVICE_ROLE_KEY", "RESPALDO_SUPABASE_URL", "RESPALDO_SUPABASE_SERVICE_ROLE_KEY"]) {
+      expect(RUNBOOK).toContain(`\`${s}\``);
+    }
+    expect(RUNBOOK).not.toMatch(/eyJ[A-Za-z0-9_-]{20,}|sb_secret_[A-Za-z0-9]|postgres(ql)?:\/\/[^\s`]*@/);
+  });
+
+  it("dice que las tareas de pg_cron vuelven solas y da los comandos de Vault, sin valores", () => {
+    expect(RUNBOOK).toContain("se restauran solas");
+    expect(RUNBOOK).toContain("se quedaron pausadas");
+    expect(RUNBOOK).toContain("select vault.create_secret('<valor>', 'saskesita_cron_secret');");
+    expect(RUNBOOK).toContain("select vault.create_secret('<valor>', 'saskesita_url_avisos');");
+    expect(RUNBOOK).toContain("`CRON_SECRET`");
+    expect(RUNBOOK).toContain("/api/avisos/procesar");
+  });
+});
