@@ -151,5 +151,85 @@ comment on function public.buscar_pedidos_panel(text, integer) is
 revoke all on function public.buscar_pedidos_panel(text, integer) from public, anon, authenticated, service_role;
 grant execute on function public.buscar_pedidos_panel(text, integer) to authenticated;
 
+-- ── §2 · Buscar clientas (solo la administradora) ───────────────────────────
+create or replace function public.buscar_clientas_panel(p_q text, p_limite integer default 30)
+returns table (
+  id uuid,
+  nombre text,
+  email text,
+  telefono text,
+  creado_en timestamptz,
+  pedidos bigint
+)
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  with entrada as (
+    select btrim(left(coalesce(p_q, ''), 200)) as crudo
+     where (select public.es_administradora())
+  ),
+  q as (
+    select upper(e.crudo) ~ '^(SK-?|#)?[0-9]+$' as es_numero,
+           case when e.crudo ~ '^[0-9[:space:]().+-]+$'
+                 and length(regexp_replace(e.crudo, '[^0-9]', '', 'g')) >= 7
+                then right(regexp_replace(e.crudo, '[^0-9]', '', 'g'), 10) end as tel,
+           btrim(regexp_replace(lower(extensions.unaccent('extensions.unaccent'::regdictionary, e.crudo)),
+                                '[^a-z0-9]+', ' ', 'g')) as norm
+      from entrada e
+  ),
+  palabras as (
+    select array_agg(x.t order by x.o) as toks
+      from (select u.t, min(u.o) as o
+              from q, unnest(string_to_array(q.norm, ' ')) with ordinality as u(t, o)
+             where u.t <> ''
+             group by u.t
+             order by min(u.o)
+             limit 6) x
+  ),
+  docs as materialized (
+    select c.id,
+           ' ' || btrim(regexp_replace(lower(extensions.unaccent('extensions.unaccent'::regdictionary,
+                    concat_ws(' ', c.nombre, c.email))), '[^a-z0-9]+', ' ', 'g')) as d
+      from public.clientes c, q
+     where not q.es_numero and q.tel is null and length(replace(q.norm, ' ', '')) >= 2
+  ),
+  estricta as (
+    select d.id
+      from docs d, palabras w
+     where not exists (select 1 from unnest(w.toks) as k(t) where strpos(d.d, ' ' || k.t) = 0)
+  ),
+  tolerante as (
+    select d.id
+      from docs d, palabras w
+     where not exists (select 1 from estricta)
+       and not exists (
+         select 1 from unnest(w.toks) as k(t)
+          where strpos(d.d, ' ' || k.t) = 0
+            and not (length(k.t) >= 4 and k.t !~ '[0-9]' and public.word_similarity(k.t, d.d) >= 0.6))
+  ),
+  cand as (
+    select c.id
+      from public.clientes c, q
+     where q.tel is not null and c.telefono is not null
+       and right(regexp_replace(c.telefono, '[^0-9]', '', 'g'), 10) like ('%' || q.tel)
+    union
+    select e.id from estricta e
+    union
+    select t.id from tolerante t
+  )
+  select c.id, c.nombre, c.email, c.telefono, c.creado_en,
+         (select count(*) from public.pedidos p where p.cliente_id = c.id and p.eliminado_en is null)
+    from public.clientes c
+   where c.id in (select x.id from cand x)
+   order by c.creado_en desc, c.id desc
+   limit least(greatest(coalesce(p_limite, 30), 1), 100);
+$$;
+comment on function public.buscar_clientas_panel(text, integer) is
+  'Buscador del panel (0051): clientas por teléfono o texto (nombre y correo), con su número de pedidos. Solo la administradora.';
+revoke all on function public.buscar_clientas_panel(text, integer) from public, anon, authenticated, service_role;
+grant execute on function public.buscar_clientas_panel(text, integer) to authenticated;
+
 notify pgrst, 'reload schema';
 commit;

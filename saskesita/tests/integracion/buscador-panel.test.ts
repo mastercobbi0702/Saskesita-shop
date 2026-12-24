@@ -239,3 +239,98 @@ describe.skipIf(!HAY_DB)("buscar_pedidos_panel (0051)", () => {
     });
   });
 });
+
+interface FilaClienta {
+  id: string;
+  nombre: string | null;
+  email: string | null;
+  telefono: string | null;
+  creado_en: Date;
+  pedidos: string;
+}
+
+let nc = 0;
+/** Una clienta sin cuenta de auth (solo la fila de clientes). `null` deja el campo vacío. */
+async function clienta(
+  c: Client,
+  o: { nombre?: string | null; email?: string | null; telefono?: string | null; minutos?: number } = {},
+): Promise<string> {
+  nc += 1;
+  const { rows } = await c.query<{ id: string }>(
+    `insert into public.clientes (nombre, email, telefono, creado_en)
+     values ($1, $2, $3, now() - make_interval(mins => $4::int)) returning id`,
+    [
+      o.nombre === undefined ? `Clienta ${L}` : o.nombre,
+      o.email === undefined ? `${MARCA}-c${nc}@saskesita.test` : o.email,
+      o.telefono ?? null,
+      o.minutos ?? 0,
+    ],
+  );
+  return rows[0].id;
+}
+
+async function buscarClientas(c: Client, q: string | null, limite?: number | null): Promise<FilaClienta[]> {
+  const r =
+    limite === undefined
+      ? await c.query<FilaClienta>("select * from public.buscar_clientas_panel($1::text)", [q])
+      : await c.query<FilaClienta>("select * from public.buscar_clientas_panel($1::text, $2::int)", [q, limite]);
+  return r.rows;
+}
+
+describe.skipIf(!HAY_DB)("buscar_clientas_panel (0051)", () => {
+  it("clientas por nombre, correo y teléfono, con su número de pedidos (sin los eliminados)", async () => {
+    await enTransaccion(async (c) => {
+      const t = tel10();
+      const correo = `${MARCA}-ana.${L}@saskesita.test`;
+      const [a, b] = await sembrar(c, async () => {
+        const a = await clienta(c, {
+          nombre: "Ana María López",
+          email: correo,
+          telefono: `+52 ${t.slice(0, 3)} ${t.slice(3, 6)} ${t.slice(6)}`,
+        });
+        const b = await clienta(c, { nombre: `Beatriz ${L}` });
+        await pedido(c, { clienteId: a });
+        await pedido(c, { clienteId: a });
+        await pedido(c, { clienteId: a, eliminado: true });
+        return [a, b];
+      });
+      expect(solo(await buscarClientas(c, "ana lopez"), [a, b])).toEqual([a]);
+      for (const q of [
+        `ana lopez ${L}`,
+        correo,
+        correo.toUpperCase(),
+        `${MARCA}-ana`,
+        t,
+        `+52 (${t.slice(0, 3)}) ${t.slice(3, 6)}-${t.slice(6)}`,
+        t.slice(3),
+        `lopes ana ${L}`, // error de dedo: la segunda pasada
+      ])
+        expect(ids(await buscarClientas(c, q)), q).toEqual([a]);
+      const conL = await buscarClientas(c, L);
+      expect(ids(conL).sort()).toEqual(orden([a, b]));
+      expect(Number(conL.find((f) => f.id === a)!.pedidos)).toBe(2);
+      expect(Number(conL.find((f) => f.id === b)!.pedidos)).toBe(0);
+      // Por número de pedido no se buscan clientas.
+      expect(await buscarClientas(c, "SK-00001")).toEqual([]);
+    });
+  });
+
+  it("el tope de clientas: 30 por omisión, las más recientes primero", async () => {
+    await enTransaccion(async (c) => {
+      await sembrar(c, () =>
+        c.query(
+          `insert into public.clientes (nombre, email, creado_en)
+           select 'Tope ' || $2::text || ' ' || g, $1 || '-ctope' || g || '@saskesita.test',
+                  now() - make_interval(mins => g)
+             from generate_series(1, 35) g`,
+          [MARCA, L],
+        ),
+      );
+      const correos = (filas: FilaClienta[]) => filas.map((f) => f.email);
+      const primeras = (k: number) => Array.from({ length: k }, (_, i) => `${MARCA}-ctope${i + 1}@saskesita.test`);
+      expect(correos(await buscarClientas(c, `tope ${L}`))).toEqual(primeras(30));
+      expect(correos(await buscarClientas(c, `tope ${L}`, 100))).toEqual(primeras(35));
+      expect(correos(await buscarClientas(c, `tope ${L}`, 0))).toEqual(primeras(1));
+    });
+  });
+});
